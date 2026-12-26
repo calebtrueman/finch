@@ -253,6 +253,12 @@ getter_for(Class cls, NSString *key)
 {
     SEL s = selector(@"replaceObjectIn%@AtIndex:withObject:", capitalized(_key));
     if ([_object respondsToSelector:s]) ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(_object, s, i, o);
+    else if ([_object respondsToSelector:selector(@"insertObject:in%@AtIndex:", capitalized(_key))] &&
+             [_object respondsToSelector:selector(@"removeObjectFrom%@AtIndex:", capitalized(_key))]) {
+        [[o retain] autorelease]; /* (it may be one of the array's) */
+        [self removeObjectAtIndex:i];
+        [self insertObject:o atIndex:i];
+    }
     else [self _finchChange:NSKeyValueChangeReplacement at:i with:^(NSMutableArray *m) { [m replaceObjectAtIndex:i withObject:o]; }];
 }
 

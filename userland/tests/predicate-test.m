@@ -181,6 +181,22 @@ main(int argc, char **argv)
         printf("equal: %d %d\n", [[NSPredicate predicateWithFormat:@"a == 1"] isEqual:[NSPredicate predicateWithFormat:@"a = 1"]],
             [[NSPredicate predicateWithFormat:@"a == 1"] isEqual:[NSPredicate predicateWithFormat:@"a == 2"]]);
 
+        /* Archiving: the keys, and what comes back */
+        for (NSString *format in @[ @"a = 1", @"a.b != 'x'", @"a BETWEEN {1, 2}", @"a IN[c] b", @"a MATCHES[cd] 'x' OR NOT (b ENDSWITH 'y' AND c >= 2)",
+                 @"ANY a.b = $v", @"SELF = nil", @"a + 1 = 2", @"a[FIRST] = 1", @"SUBQUERY(a, $x, $x.b = 1).@count > 0", @"TERNARY(a = 1, 2, 3) = 2",
+                 @"FUNCTION(a, 'foo:', 1) = 1", @"a = CAST(1, 'NSDate')", @"TRUEPREDICATE", @"FALSEPREDICATE" ]) {
+            NSPredicate *p = [NSPredicate predicateWithFormat:format];
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject:p requiringSecureCoding:YES error:NULL];
+            NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+            NSMutableSet *keys = [NSMutableSet set];
+            for (id object in plist[@"$objects"])
+                if ([object isKindOfClass:[NSDictionary class]]) [keys addObjectsFromArray:object[@"$classname"] ? @[object[@"$classname"]] : [object allKeys]];
+            [keys minusSet:[NSSet setWithObjects:@"NSArray", @"NSMutableArray", nil]]; /* (an aggregate's is either) */
+            printf("archived %s\n", [[[keys allObjects] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String);
+            NSPredicate *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSPredicate class] fromData:data error:NULL];
+            printf("  back %s equal %d\n", masked(back.predicateFormat), [back isEqual:p]);
+        }
+
         /* Filtering */
         NSArray *people = @[@{@"name": @"Ann", @"age": @20}, @{@"name": @"Bob", @"age": @35}, @{@"name": @"cy", @"age": @40}];
         NSPredicate *old = [NSPredicate predicateWithFormat:@"age >= 35"];

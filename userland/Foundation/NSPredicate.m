@@ -46,7 +46,10 @@ EXPRESSION_CLASS(NSAnyKeyExpression)
 EXPRESSION_CLASS(NSBlockExpression)
 EXPRESSION_CLASS(NSTernaryExpression)
 EXPRESSION_CLASS(NSSymbolicExpression)   /* FIRST, LAST, SIZE in subscripts */
+EXPRESSION_CLASS(NSKeyPathSpecifierExpression) /* a key path's own path, in archives */
 #undef EXPRESSION_CLASS
+@interface _NSPredicateUtilities : NSObject @end /* the target of the built-in functions, in archives */
+@implementation _NSPredicateUtilities @end
 
 static Class
 expression_class(NSExpressionType type)
@@ -145,8 +148,170 @@ static id evaluate_predicate(NSPredicate *p, id object, NSMutableDictionary *bin
 }
 
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
-- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; return nil; }
-- (void)encodeWithCoder:(NSCoder *)coder { }
+
+/* MARK: Archiving */
+
+/* Apple's keys. A key path is a call of valueForKey: or valueForKeyPath: with the path as
+   its one argument; the built-in functions' target is the class _NSPredicateUtilities;
+   nil is a constant of the class "$null". */
+static NSExpression *
+key_path_specifier(NSString *path)
+{
+    NSExpression *e = [[[NSKeyPathSpecifierExpression alloc] initWithExpressionType:(NSExpressionType)10] autorelease];
+    e->_value = [path copy];
+    return e;
+}
+
+/* (a key path of something else than the evaluated object is a function here) */
+- (Class)classForCoder
+{
+    BOOL path = _expressionType == NSFunctionExpressionType && _operand && [_value isEqualToString:@"valueForKeyPath:"];
+    return path ? [NSKeyPathExpression class] : [self class];
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    if (_expressionType == NSBlockExpressionType)
+        FinchRaise(NSInvalidArgumentException, "NSBlockExpression cannot be encoded or decoded");
+    if ([self isKindOfClass:[NSSymbolicExpression class]]) {
+        [coder encodeInteger:11 forKey:@"NSExpressionType"];
+        [coder encodeObject:_value forKey:@"NSToken"];
+        return;
+    }
+    if (_expressionType != NSKeyPathExpressionType || [self isKindOfClass:[NSKeyPathSpecifierExpression class]])
+        [coder encodeInteger:_expressionType forKey:@"NSExpressionType"];
+    if ([self isKindOfClass:[NSKeyPathSpecifierExpression class]]) {
+        [coder encodeObject:_value forKey:@"NSKeyPath"];
+        return;
+    }
+    switch (_expressionType) {
+    case NSConstantValueExpressionType:
+        if (!_value) [coder encodeObject:@"$null" forKey:@"NSConstantValueClassName"];
+        else if (object_isClass(_value)) [coder encodeObject:NSStringFromClass(_value) forKey:@"NSConstantValueClassName"];
+        else [coder encodeObject:_value forKey:@"NSConstantValue"];
+        break;
+    case NSVariableExpressionType: [coder encodeObject:_value forKey:@"NSVariable"]; break;
+    case NSKeyPathExpressionType:
+        [coder encodeInteger:NSKeyPathExpressionType forKey:@"NSExpressionType"];
+        [coder encodeObject:[NSExpression expressionForEvaluatedObject] forKey:@"NSOperand"];
+        [coder encodeObject:[_value rangeOfString:@"."].location == NSNotFound ? @"valueForKey:" : @"valueForKeyPath:" forKey:@"NSSelectorName"];
+        [coder encodeObject:[NSMutableArray arrayWithObject:key_path_specifier(_value)] forKey:@"NSArguments"];
+        break;
+    case NSFunctionExpressionType:
+        [coder encodeObject:_operand ?: [NSExpression expressionForConstantValue:[_NSPredicateUtilities class]] forKey:@"NSOperand"];
+        [coder encodeObject:_value forKey:@"NSSelectorName"];
+        if ([self classForCoder] == [NSKeyPathExpression class])
+            [coder encodeObject:[NSMutableArray arrayWithObject:key_path_specifier([[_arguments firstObject] constantValue])] forKey:@"NSArguments"];
+        else
+            [coder encodeObject:_arguments forKey:@"NSArguments"];
+        break;
+    case NSAggregateExpressionType: [coder encodeObject:_arguments forKey:@"NSCollection"]; break;
+    case NSUnionSetExpressionType: case NSIntersectSetExpressionType: case NSMinusSetExpressionType:
+        [coder encodeObject:_operand forKey:@"NSLeftExpression"];
+        [coder encodeObject:_right forKey:@"NSRightExpression"];
+        break;
+    case NSSubqueryExpressionType:
+        [coder encodeObject:_operand forKey:@"NSExpression"];
+        [coder encodeObject:_value forKey:@"NSVariable"];
+        [coder encodeObject:_predicate forKey:@"NSSubpredicate"];
+        break;
+    case NSConditionalExpressionType:
+        [coder encodeObject:_predicate forKey:@"NSPredicate"];
+        [coder encodeObject:_operand forKey:@"NSTrueExpression"];
+        [coder encodeObject:_right forKey:@"NSFalseExpression"];
+        break;
+    default: break;
+    }
+}
+
+- (id)_finchDecode:(NSCoder *)coder key:(NSString *)key class:(Class)cls
+{
+    id v = [coder decodeObjectOfClass:cls forKey:key];
+    return [v isKindOfClass:cls] ? v : nil;
+}
+
+- (NSArray *)_finchDecodeExpressions:(NSCoder *)coder key:(NSString *)key
+{
+    NSArray *a = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSExpression class], nil] forKey:key];
+    if (![a isKindOfClass:[NSArray class]]) return nil;
+    for (id e in a) if (![e isKindOfClass:[NSExpression class]]) return nil;
+    return a;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    NSExpressionType type = (NSExpressionType)[coder decodeIntegerForKey:@"NSExpressionType"];
+    if (!(self = [super init])) return nil;
+    _expressionType = type;
+    Class text = [NSString class], expression = [NSExpression class];
+    BOOL ok = YES;
+    if ([self isKindOfClass:[NSSymbolicExpression class]]) {
+        _expressionType = NSConstantValueExpressionType;
+        ok = (_value = [[self _finchDecode:coder key:@"NSToken" class:text] copy]) != nil;
+    } else if ([self isKindOfClass:[NSKeyPathSpecifierExpression class]]) {
+        ok = (_value = [[self _finchDecode:coder key:@"NSKeyPath" class:text] copy]) != nil;
+    } else if ([self isKindOfClass:[NSConstantValueExpression class]]) {
+        NSString *name = [self _finchDecode:coder key:@"NSConstantValueClassName" class:text];
+        if (name) {
+            /* (only the functions' own target is a class: any other name stays nil) */
+            if ([name isEqualToString:@"_NSPredicateUtilities"]) _value = [[_NSPredicateUtilities class] retain];
+        } else {
+            _value = [[coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSDictionary class], [NSSet class], [NSOrderedSet class],
+                [NSString class], [NSNumber class], [NSDate class], [NSData class], [NSNull class], [NSUUID class], [NSURL class], nil]
+                forKey:@"NSConstantValue"] retain];
+        }
+    } else if ([self isKindOfClass:[NSVariableExpression class]]) {
+        ok = (_value = [[self _finchDecode:coder key:@"NSVariable" class:text] copy]) != nil;
+    } else if ([self isKindOfClass:[NSKeyPathExpression class]]) {
+        NSExpression *path = [[self _finchDecodeExpressions:coder key:@"NSArguments"] firstObject];
+        NSExpression *target = [self _finchDecode:coder key:@"NSOperand" class:expression];
+        if (![path->_value isKindOfClass:text] || !target) {
+            ok = NO;
+        } else if (target->_expressionType == NSEvaluatedObjectExpressionType) {
+            _expressionType = NSKeyPathExpressionType;
+            _value = [path->_value copy];
+        } else {
+            _expressionType = NSFunctionExpressionType;
+            _value = @"valueForKeyPath:";
+            _operand = [target retain];
+            _arguments = [@[ [NSExpression expressionForConstantValue:path->_value] ] retain];
+        }
+    } else if ([self isKindOfClass:[NSFunctionExpression class]]) {
+        NSExpression *target = [self _finchDecode:coder key:@"NSOperand" class:expression];
+        if (target && !(target->_expressionType == NSConstantValueExpressionType && target->_value == [_NSPredicateUtilities class]))
+            _operand = [target retain];
+        _value = [[self _finchDecode:coder key:@"NSSelectorName" class:text] copy];
+        _arguments = [[self _finchDecodeExpressions:coder key:@"NSArguments"] copy];
+        ok = _value && target;
+    } else if ([self isKindOfClass:[NSAggregateExpression class]]) {
+        _arguments = [[self _finchDecodeExpressions:coder key:@"NSCollection"] copy];
+        ok = _arguments != nil;
+    } else if ([self isKindOfClass:[NSSetExpression class]]) {
+        _operand = [[self _finchDecode:coder key:@"NSLeftExpression" class:expression] retain];
+        _right = [[self _finchDecode:coder key:@"NSRightExpression" class:expression] retain];
+        ok = _operand && _right;
+    } else if ([self isKindOfClass:[NSSubqueryExpression class]]) {
+        _operand = [[self _finchDecode:coder key:@"NSExpression" class:expression] retain];
+        _value = [[self _finchDecode:coder key:@"NSVariable" class:text] copy];
+        _predicate = [[self _finchDecode:coder key:@"NSSubpredicate" class:[NSPredicate class]] retain];
+        ok = _operand && _value && _predicate;
+    } else if ([self isKindOfClass:[NSTernaryExpression class]]) {
+        _predicate = [[self _finchDecode:coder key:@"NSPredicate" class:[NSPredicate class]] retain];
+        _operand = [[self _finchDecode:coder key:@"NSTrueExpression" class:expression] retain];
+        _right = [[self _finchDecode:coder key:@"NSFalseExpression" class:expression] retain];
+        ok = _predicate && _operand && _right;
+    } else if ([self isKindOfClass:[NSSelfExpression class]]) {
+        _expressionType = NSEvaluatedObjectExpressionType;
+    } else if (![self isKindOfClass:[NSAnyKeyExpression class]]) {
+        ok = NO;
+    }
+    if (!ok) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
 - (void)allowEvaluation { }
 
 + (NSExpression *)expressionForConstantValue:(id)obj
@@ -323,6 +488,18 @@ joined(NSArray *expressions)
 }
 
 - (NSString *)predicateFormat { return [self description]; }
+
+- (BOOL)isEqual:(id)object
+{
+    if (object == self) return YES;
+    if (![object isKindOfClass:[NSExpression class]]) return NO;
+    NSExpression *o = object;
+    if (o->_expressionType != _expressionType) return NO;
+    if (_expressionType == NSConstantValueExpressionType) return o->_value == _value || [_value isEqual:o->_value];
+    return [[self description] isEqualToString:[o description]];
+}
+
+- (NSUInteger)hash { return [[self description] hash]; }
 
 /* MARK: Evaluation */
 
@@ -940,7 +1117,7 @@ mdq_or(MDQuery *q)
     return YES;
 }
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
-- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; return nil; }
+- (instancetype)initWithCoder:(NSCoder *)coder { return [super init]; }
 - (void)encodeWithCoder:(NSCoder *)coder { }
 - (BOOL)isEqual:(id)object { return object == self || ([object isKindOfClass:[NSPredicate class]] && [[self predicateFormat] isEqualToString:[object predicateFormat]]); }
 - (NSUInteger)hash { return [[self predicateFormat] hash]; }
@@ -959,6 +1136,8 @@ mdq_or(MDQuery *q)
 
 @implementation NSBlockPredicate
 - (void)dealloc { [_block release]; [super dealloc]; }
+- (void)encodeWithCoder:(NSCoder *)coder { FinchRaise(NSInvalidArgumentException, "NSBlockPredicate cannot be encoded or decoded"); }
+- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; FinchRaise(NSInvalidArgumentException, "NSBlockPredicate cannot be encoded or decoded"); }
 - (NSString *)predicateFormat { return [NSString stringWithFormat:@"BLOCKPREDICATE(%p)", _block]; }
 - (BOOL)evaluateWithObject:(id)object substitutionVariables:(NSDictionary *)bindings { return _block(object, bindings); }
 @end
@@ -994,6 +1173,86 @@ substitute(NSExpression *e, NSDictionary *vars)
     default: return e;
     }
 }
+
+/* MARK: - Operators in archives */
+
+/* What a comparison is, as Apple's archives hold it: an object of a class per kind of
+   operator, with its type, modifier and options. */
+@interface NSPredicateOperator : NSObject <NSSecureCoding> {
+@public
+    NSPredicateOperatorType _type;
+    NSComparisonPredicateModifier _modifier;
+    NSComparisonPredicateOptions _options;
+    NSString *_selectorName;
+}
+@end
+@interface NSEqualityPredicateOperator : NSPredicateOperator @end
+@interface NSComparisonPredicateOperator : NSPredicateOperator @end
+@interface NSStringPredicateOperator : NSPredicateOperator @end
+@interface NSLikePredicateOperator : NSStringPredicateOperator @end
+@interface NSMatchingPredicateOperator : NSStringPredicateOperator @end
+@interface NSSubstringPredicateOperator : NSStringPredicateOperator @end
+@interface NSInPredicateOperator : NSStringPredicateOperator @end
+@interface NSBetweenPredicateOperator : NSPredicateOperator @end
+@interface NSCustomPredicateOperator : NSPredicateOperator @end
+
+static Class
+operator_class(NSPredicateOperatorType type)
+{
+    switch (type) {
+    case NSEqualToPredicateOperatorType: case NSNotEqualToPredicateOperatorType: return [NSEqualityPredicateOperator class];
+    case NSMatchesPredicateOperatorType: return [NSMatchingPredicateOperator class];
+    case NSLikePredicateOperatorType: return [NSLikePredicateOperator class];
+    case NSBeginsWithPredicateOperatorType: case NSEndsWithPredicateOperatorType: return [NSSubstringPredicateOperator class];
+    case NSInPredicateOperatorType: case NSContainsPredicateOperatorType: return [NSInPredicateOperator class];
+    case NSBetweenPredicateOperatorType: return [NSBetweenPredicateOperator class];
+    case NSCustomSelectorPredicateOperatorType: return [NSCustomPredicateOperator class];
+    default: return [NSComparisonPredicateOperator class];
+    }
+}
+
+@implementation NSPredicateOperator
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)dealloc { [_selectorName release]; [super dealloc]; }
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    [coder encodeInteger:_type forKey:@"NSOperatorType"];
+    [coder encodeInteger:_modifier forKey:@"NSModifier"];
+    if ([self isKindOfClass:[NSStringPredicateOperator class]]) [coder encodeInteger:_options forKey:@"NSFlags"];
+    if ([self isKindOfClass:[NSEqualityPredicateOperator class]]) {
+        [coder encodeBool:_type == NSNotEqualToPredicateOperatorType forKey:@"NSNegate"];
+        [coder encodeInteger:_options forKey:@"NSOptions"];
+    }
+    if ([self isKindOfClass:[NSComparisonPredicateOperator class]]) {
+        [coder encodeInteger:_type forKey:@"NSVariant"];
+        [coder encodeInteger:_options forKey:@"NSOptions"];
+    }
+    if ([self isKindOfClass:[NSSubstringPredicateOperator class]])
+        [coder encodeInteger:_type == NSEndsWithPredicateOperatorType forKey:@"NSPosition"];
+    if (_selectorName) [coder encodeObject:_selectorName forKey:@"NSSelectorName"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    if ((self = [super init])) {
+        _type = [coder decodeIntegerForKey:@"NSOperatorType"];
+        _modifier = [coder decodeIntegerForKey:@"NSModifier"];
+        _options = [coder decodeIntegerForKey:[self isKindOfClass:[NSStringPredicateOperator class]] ? @"NSFlags" : @"NSOptions"];
+        _selectorName = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSSelectorName"] copy];
+    }
+    return self;
+}
+@end
+@implementation NSEqualityPredicateOperator @end
+@implementation NSComparisonPredicateOperator @end
+@implementation NSStringPredicateOperator @end
+@implementation NSLikePredicateOperator @end
+@implementation NSMatchingPredicateOperator @end
+@implementation NSSubstringPredicateOperator @end
+@implementation NSInPredicateOperator @end
+@implementation NSBetweenPredicateOperator @end
+@implementation NSCustomPredicateOperator @end
 
 /* MARK: - NSComparisonPredicate */
 
@@ -1041,7 +1300,31 @@ enum { UTI_CONFORMS_TO = 2000, UTI_EQUALS = 2001 };
     return self;
 }
 
-- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; return nil; }
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    NSPredicateOperator *op = [[[operator_class(_type) alloc] init] autorelease];
+    op->_type = _type;
+    op->_modifier = _modifier;
+    op->_options = _options;
+    if (_selector) op->_selectorName = [NSStringFromSelector(_selector) copy];
+    [coder encodeObject:op forKey:@"NSPredicateOperator"];
+    [coder encodeObject:_rightExpr forKey:@"NSRightExpression"];
+    [coder encodeObject:_left forKey:@"NSLeftExpression"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    NSPredicateOperator *op = [coder decodeObjectOfClass:[NSPredicateOperator class] forKey:@"NSPredicateOperator"];
+    NSExpression *left = [coder decodeObjectOfClass:[NSExpression class] forKey:@"NSLeftExpression"];
+    NSExpression *right = [coder decodeObjectOfClass:[NSExpression class] forKey:@"NSRightExpression"];
+    if (![op isKindOfClass:[NSPredicateOperator class]] || ![left isKindOfClass:[NSExpression class]] || ![right isKindOfClass:[NSExpression class]]) {
+        [self release];
+        return nil;
+    }
+    if ((self = [self initWithLeftExpression:left rightExpression:right modifier:op->_modifier type:op->_type options:op->_options]) && op->_selectorName)
+        _selector = NSSelectorFromString(op->_selectorName);
+    return self;
+}
 
 - (void)dealloc
 {
@@ -1256,7 +1539,24 @@ compare(id l, id r, NSPredicateOperatorType type, NSComparisonPredicateOptions o
     return self;
 }
 
-- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; return nil; }
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    [coder encodeInteger:_type forKey:@"NSCompoundPredicateType"];
+    [coder encodeObject:_subpredicates forKey:@"NSSubpredicates"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    NSCompoundPredicateType type = [coder decodeIntegerForKey:@"NSCompoundPredicateType"];
+    NSArray *subs = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSPredicate class], nil] forKey:@"NSSubpredicates"];
+    BOOL ok = [subs isKindOfClass:[NSArray class]] && type <= NSOrPredicateType && (type != NSNotPredicateType || [subs count]);
+    for (id p in ok ? subs : nil) if (![p isKindOfClass:[NSPredicate class]]) ok = NO;
+    if (!ok) {
+        [self release];
+        return nil;
+    }
+    return [self initWithType:type subpredicates:subs];
+}
 - (void)dealloc { [_subpredicates release]; [super dealloc]; }
 - (NSCompoundPredicateType)compoundPredicateType { return _type; }
 - (NSArray *)subpredicates { return _subpredicates; }
@@ -1394,7 +1694,7 @@ tokenize(Parser *p)
             if (i >= n) parse_error(p);
             i++;
             t.kind = T_STRING;
-            t.text = [str retain];
+            t.text = [str copy];
         } else if (c == '%') {
             NSUInteger start = i++;
             while (i < n && strchr("lhqz", (char)[s characterAtIndex:i])) i++;
