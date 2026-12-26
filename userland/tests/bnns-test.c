@@ -2764,6 +2764,101 @@ static void test_fused(void) {
     }
 }
 
+/* BNNSGraph's compile options, and what it does without a model. The messages' text is each library's own. */
+
+#define UNDECLARED(NAME, TYPE) \
+    void BNNSGraphCompileOptionsSet##NAME(bnns_graph_compile_options_t options, TYPE value); \
+    TYPE BNNSGraphCompileOptionsGet##NAME(bnns_graph_compile_options_t options);
+UNDECLARED(CompilationEnableSignposts, bool)
+UNDECLARED(FileWriteFSyncBarrier, bool)
+UNDECLARED(PreallocateOutputFile, bool)
+UNDECLARED(ShapeBounding, bool)
+UNDECLARED(ValidateMILFile, bool)
+UNDECLARED(BlockSize, uint32_t)
+UNDECLARED(DeduplicationMode, uint32_t)
+UNDECLARED(DownconvertMode, uint32_t)
+UNDECLARED(UpconvertMode, uint32_t)
+UNDECLARED(PredefinedOptimizations, uint32_t)
+UNDECLARED(Target, uint32_t)
+UNDECLARED(WeightsFD, int)
+
+static void graph_message(BNNSGraphMessageLevel level, const char *message, const char *location, bnns_user_message_data_t *data) {
+    printf("message level %u, text %d, location %d, data %s\n", level, message && *message, location != NULL, data ? (char *)data->data : "none");
+}
+
+static void test_graph(void) {
+    for (int k = 0; k < 2; k++) {
+        bnns_graph_compile_options_t o = {0};
+        if (!k) o = BNNSGraphCompileOptionsMakeDefault();
+        printf("options %d\n", o.data != NULL);
+#define OPTION(NAME, VALUE) do { \
+        printf(#NAME " %d", (int)BNNSGraphCompileOptionsGet##NAME(o)); \
+        BNNSGraphCompileOptionsSet##NAME(o, VALUE); \
+        printf(" %d\n", (int)BNNSGraphCompileOptionsGet##NAME(o)); \
+    } while (0)
+        OPTION(TargetSingleThread, true);
+        OPTION(GenerateDebugInfo, true);
+        OPTION(OptimizationPreference, BNNSGraphOptimizationPreferenceIRSize);
+        OPTION(OutputFD, 5);
+        OPTION(CompilationEnableSignposts, true);
+        OPTION(FileWriteFSyncBarrier, false);
+        OPTION(PreallocateOutputFile, false);
+        OPTION(ShapeBounding, true);
+        OPTION(ValidateMILFile, false);
+        OPTION(BlockSize, 64);
+        OPTION(DeduplicationMode, 2);
+        OPTION(DownconvertMode, 2);
+        OPTION(UpconvertMode, 2);
+        OPTION(PredefinedOptimizations, 3);
+        OPTION(Target, 4);
+        OPTION(WeightsFD, 6);
+        char path[] = "/out";
+        for (int i = 0; i < 3; i++) {
+            const char *p = BNNSGraphCompileOptionsGetOutputPath(o);
+            printf("path %s fd %d\n", p ? p : "none", BNNSGraphCompileOptionsGetOutputFD(o));
+            BNNSGraphCompileOptionsSetOutputPath(o, i ? NULL : path);
+            path[1] = 'x'; /* the options have their own copy */
+        }
+        BNNSGraphCompileOptionsDestroy(o);
+    }
+    bnns_user_message_data_t data = {5, "user"};
+    for (int k = 0; k < 6; k++) {
+        bnns_graph_compile_options_t o = BNNSGraphCompileOptionsMakeDefault();
+        BNNSGraphCompileOptionsSetMessageLogCallback(o, graph_message, k == 1 ? NULL : &data);
+        if (k == 2) BNNSGraphCompileOptionsSetMessageLogMask(o, 0);
+        if (k == 3) BNNSGraphCompileOptionsSetMessageLogMask(o, BNNSGraphMessageLevelError);
+        if (k == 4) BNNSGraphCompileOptionsSetMessageLogMask(o, BNNSGraphMessageLevelWarning);
+        bnns_graph_t g = BNNSGraphCompileFromFile(k == 5 ? "/usr" : "/nonexistent.mlmodelc", NULL, o);
+        printf("compile %d: %d %zu\n", k, g.data != NULL, g.size);
+        BNNSGraphCompileOptionsDestroy(o);
+    }
+    bnns_graph_t g = {0};
+    bnns_graph_context_t c = BNNSGraphContextMake(g), s = BNNSGraphContextMakeStreaming(g, NULL, 0, NULL);
+    printf("contexts %d %zu %d %zu\n", c.data != NULL, c.size, s.data != NULL, s.size);
+    const char *names[1] = {0};
+    const uint16_t *factors[1] = {0};
+    size_t count = 7;
+    BNNSGraphArgumentIntent intent = 9;
+    BNNSTensor t = {0};
+    bnns_graph_argument_t argument = {0};
+    uint64_t one = 1;
+    bnns_graph_shape_t shape = {1, &one};
+    printf("%zd %zd %zd %zd %zd\n", BNNSGraphGetInputCount(g, NULL), BNNSGraphGetOutputCount(g, NULL), BNNSGraphGetArgumentCount(g, NULL),
+        BNNSGraphGetFunctionCount(g), BNNSGraphGetArgumentPosition(g, NULL, "x"));
+    printf("%d %d %d %d\n", BNNSGraphGetInputNames(g, NULL, 1, names), BNNSGraphGetOutputNames(g, NULL, 1, names),
+        BNNSGraphGetArgumentNames(g, NULL, 1, names), BNNSGraphGetFunctionNames(g, 1, names));
+    printf("%d %d %d %u %zu\n", BNNSGraphGetArgumentIntents(g, NULL, 1, &intent), BNNSGraphGetArgumentInterleaveFactors(g, NULL, 1, factors, &count),
+        BNNSGraphTensorFillStrides(g, NULL, "x", &t), intent, count);
+    BNNSGraphContextEnableNanAndInfChecks(c, true);
+    printf("%d %d %d %d %d %zd %d\n", BNNSGraphContextSetDynamicShapes(c, NULL, 1, &shape), BNNSGraphContextSetBatchSize(c, NULL, 1),
+        BNNSGraphContextSetArgumentType(c, BNNSGraphArgumentTypeTensor), BNNSGraphContextSetStreamingAdvanceCount(c, 1),
+        BNNSGraphContextExecute(c, NULL, 1, &argument, 0, NULL), BNNSGraphContextGetWorkspaceSize(c, NULL),
+        BNNSGraphContextGetTensor(c, NULL, "x", true, &t));
+    printf("%d %d %d\n", BNNSGraphContextSetWorkspaceAllocationCallback(c, NULL, NULL, 0, NULL),
+        BNNSGraphContextSetOutputAllocationCallback(c, NULL, NULL, 0, NULL), BNNSGraphContextSetMessageLogMask(c, 0));
+    BNNSGraphContextDestroy(c);
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -2799,6 +2894,7 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"neighbors", test_neighbors},
     {"sparse", test_sparse},
     {"fused", test_fused},
+    {"graph", test_graph},
 };
 
 int main(int argc, char **argv) {
