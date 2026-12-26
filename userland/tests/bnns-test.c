@@ -2571,6 +2571,199 @@ static void test_neighbors(void) {
         BNNSCreateNearestNeighbors(8, 0, 3, F32, NULL) != NULL, BNNSCreateNearestNeighbors(8, 2, 0, F32, NULL) != NULL);
 }
 
+/* Sparse weights of fully connected layers. The packed form is each library's own. */
+
+/* Exported by macOS without a declaration. */
+int BNNSNDArrayFullyConnectedSparsify(const BNNSNDArrayDescriptor *in, BNNSNDArrayDescriptor *out, const BNNSSparsityParameters *sparse_params,
+    const size_t batch_size, void *workspace, const size_t workspace_size, const BNNSFilterParameters *filter_params);
+int BNNSDirectApplyFullyConnectedBatch(const BNNSLayerParametersFullyConnected *layer_params, const BNNSFilterParameters *filter_params,
+    size_t batch_size, size_t input_stride, size_t output_stride);
+
+static void test_sparse(void) {
+    enum { IN = 32, OUT = 16 };
+    static float w[OUT * IN], x[2 * IN];
+    static uint64_t values[OUT * IN], pairs[2 * OUT * IN], columns[OUT * IN], starts[OUT + 1], from[2 * IN], to[2 * OUT], all[OUT * IN];
+    for (int i = 0; i < 2 * IN; i++) x[i] = (float)(i % 7) - 3;
+    for (int k = 0; k < 24; k++) {
+        uint32_t type = all_types[k % 4], index = (uint32_t[]){U32, I64, U16}[k / 8];
+        bool column_major = k & 4;
+        size_t n = 0;
+        for (size_t o = 0; o < OUT; o++) {
+            set(index, starts, o, (double)n);
+            for (size_t i = 0; i < IN; i++) {
+                w[o * IN + i] = (o * 7 + i * 5) % 6 ? 0 : (float)(o + 1) + (float)i / 8;
+                set(type, all, column_major ? i * OUT + o : o * IN + i, w[o * IN + i]);
+                if (!w[o * IN + i]) continue;
+                set(index, pairs, 2 * n + column_major, (double)i), set(index, pairs, 2 * n + !column_major, (double)o);
+                set(index, columns, n, (double)i), set(type, values, n++, w[o * IN + i]);
+            }
+        }
+        set(index, starts, OUT, (double)n);
+        Desc shape = desc(column_major ? CM : RM, type, NULL, column_major ? OUT : IN, column_major ? IN : OUT, 0, 0), dense = shape, packed[3] = {{0}};
+        dense.data = all;
+        Desc list = desc(RM, index, pairs, 2, n, 0, 0), v = desc(VEC, type, values, n, 0, 0, 0), c = desc(VEC, index, columns, n, 0, 0, 0),
+            s = desc(VEC, index, starts, OUT + 1, 0, 0, 0);
+        int r[] = {BNNSNDArrayFullyConnectedSparsifySparseCOO(&shape, &list, &v, &packed[0], NULL, 1, NULL, 0, NULL),
+            BNNSNDArrayFullyConnectedSparsifySparseCSR(&shape, &c, &s, &v, &packed[1], NULL, 1, NULL, 0, NULL),
+            BNNSNDArrayFullyConnectedSparsify(&dense, &packed[2], NULL, 1, NULL, 0, NULL)};
+        for (int way = 0; way < 3; way++) {
+            if (way == 1 && column_major) continue; /* macOS's takes the columns for the rows */
+            printf("sparse %d way %d: %d, layout %x type %x size %zu %zu, data %d fits %d is its stride %d\n", k, way, r[way], packed[way].layout,
+                packed[way].data_type, packed[way].size[0], packed[way].size[1], packed[way].data != NULL,
+                packed[way].stride[0] <= OUT * IN * 4, packed[way].stride[0] == BNNSNDArrayGetDataSize(&packed[way]));
+            if (r[way]) continue;
+            for (size_t t = 0; t < 3; t++) {
+                for (size_t i = 0; i < 2 * IN; i++) set(all_types[t], from, i, x[i]);
+                memset(to, 0, sizeof to);
+                BNNSLayerParametersFullyConnected p = {.i_desc = desc(VEC, all_types[t], from, IN, 0, 0, 0), .w_desc = packed[way],
+                    .o_desc = desc(VEC, all_types[t], to, OUT, 0, 0, 0)};
+                if (t == 0) p.bias = desc(VEC, F32, x, OUT, 0, 0, 0), p.activation.function = BNNSActivationFunctionTanh, p.activation.alpha = 1;
+                BNNSFilter f = BNNSFilterCreateLayerFullyConnected(&p, NULL);
+                printf("  %s %d", tn(all_types[t]), f != NULL);
+                printf(" %d %d:", BNNSFilterApplyBatch(f, 2, from, IN, to, OUT), BNNSDirectApplyFullyConnectedBatch(&p, NULL, 2, IN, OUT));
+                for (size_t i = 0; i < 2 * OUT; i++) printf(" %.*g", t ? 2 : 3, el(all_types[t], to, i));
+                printf("\n");
+                BNNSFilterDestroy(f);
+            }
+            free(packed[way].data);
+        }
+    }
+    uint32_t two[] = {3, 1, 2, 0};
+    float five[] = {5, 6};
+    char work[1024];
+    static float space[256];
+    for (int k = 0; k < 7; k++) { /* macOS also takes odd layouts, lists of another length and indices in float */
+        Desc shape = desc(RM, F32, NULL, 8, 16, 0, 0), list = desc(RM, U32, two, 2, 2, 0, 0), v = desc(VEC, F32, five, 2, 0, 0, 0), out = {0};
+        size_t size = 0;
+        switch (k) {
+        case 1: size = 1024; break;
+        case 2: size = 512; break;
+        case 3: out.data = space; break;
+        case 4: v.size[0] = 0; break;
+        case 5: shape.size[0] = 0; break;
+        case 6: shape.data_type = F16; break;
+        }
+        int r = BNNSNDArrayFullyConnectedSparsifySparseCOO(&shape, &list, &v, &out, NULL, 0, size ? work : NULL, size, NULL);
+        printf("sparsify %d: %d, in place %d type %x\n", k, r, out.data == space, out.data_type);
+    }
+}
+
+/* A compute or arithmetic layer fused with a normalization or quantization. */
+
+static void show_short(const char *name, BNNSDataType t, const void *p, size_t n) {
+    printf("%s:", name);
+    for (size_t i = 0; i < n; i++) printf(" %.3g", fabs(el(t, p, i)) < 1. / 256 ? 0 : el(t, p, i));
+    printf("\n");
+}
+
+static void fused_case(int first, int second, int variant) {
+    static float in[80], w[60], bias[8], beta[256], gamma[256], mean[8], var[8], out[256], od[256], id[2][80], dw[60], db[8], dbeta[256], dgamma[256];
+    for (int i = 0; i < 80; i++) in[i] = (float)(i * 7 % 11) - 5 + (float)i / 8;
+    for (int i = 0; i < 60; i++) w[i] = (float)((i * 5) % 7 - 3) / 4;
+    for (int i = 0; i < 8; i++) bias[i] = (float)i / 2, mean[i] = (float)i / 8, var[i] = (float)(i + 1);
+    for (int i = 0; i < 256; i++) beta[i] = (float)(i % 5) - 1, gamma[i] = 1 + (float)(i % 4) / 2, od[i] = (float)(i * 3 % 5 - 2) / 2, out[i] = 0;
+    memset(id, 0, sizeof id), memset(dw, 0, sizeof dw), memset(db, 0, sizeof db);
+    memset(dbeta, 0, sizeof dbeta), memset(dgamma, 0, sizeof dgamma);
+    BNNSLayerParametersConvolution conv = {.i_desc = desc(CHW, F32, NULL, 4, 4, 2, 0), .w_desc = desc(OIHW, F32, w, 3, 3, 2, 3),
+        .o_desc = desc(CHW, F32, NULL, first == 1 ? 6 : 2, first == 1 ? 6 : 2, 3, 0), .bias = desc(VEC, F32, bias, 3, 0, 0, 0),
+        .x_stride = 1, .y_stride = 1};
+    BNNSLayerParametersFullyConnected dense = {.i_desc = desc(VEC, F32, NULL, 8, 0, 0, 0), .w_desc = desc(RM, F32, w, 8, 6, 0, 0),
+        .o_desc = desc(VEC, F32, NULL, 6, 0, 0, 0), .bias = desc(VEC, F32, bias, 6, 0, 0, 0)};
+    Desc image = desc(CHW, F32, NULL, 2, 2, 3, 0);
+    BNNSArithmeticBinary fields = {.in1 = image, .in1_type = BNNSSample, .in2 = image, .in2_type = BNNSSample, .out = image, .out_type = BNNSSample};
+    BNNSLayerParametersArithmetic arithmetic = {.arithmetic_function = BNNSArithmeticMultiply, .arithmetic_function_fields = &fields};
+    BNNSFilterType types[] = {(BNNSFilterType[]){BNNSConvolution, BNNSTransposedConvolution, BNNSFullyConnected, BNNSArithmetic}[first],
+        second > 3 ? BNNSQuantization : (BNNSFilterType[]){BNNSBatchNorm, BNNSInstanceNorm, BNNSLayerNorm, BNNSGroupNorm}[second]};
+    Desc o = first == 2 ? dense.o_desc : conv.o_desc, i = first == 2 ? dense.i_desc : first == 3 ? image : conv.i_desc;
+    size_t channels = first == 2 ? 6 : 3, on = first == 1 ? 108 : first == 2 ? 6 : 12, n = first == 2 ? 8 : first == 3 ? 12 : 32;
+    BNNSLayerParametersNormalization norm = {.i_desc = o, .o_desc = o, .beta_desc = desc(VEC, F32, NULL, channels, 0, 0, 0),
+        .moving_mean_desc = desc(VEC, F32, mean, channels, 0, 0, 0), .moving_variance_desc = desc(VEC, F32, var, channels, 0, 0, 0),
+        .momentum = .875f, .epsilon = 1e-3f, .num_groups = 3, .activation = {.function = BNNSActivationFunctionTanh, .alpha = 1, .beta = 1}};
+    if (second == 2) norm.beta_desc = o;
+    norm.gamma_desc = norm.beta_desc;
+    norm.beta_desc.data = beta, norm.gamma_desc.data = gamma;
+    BNNSLayerParametersQuantization quant = {.i_desc = o, .o_desc = o};
+    quant.o_desc.data_type = I8;
+    if (second > 4) quant.scale = desc(VEC, F32, gamma, second == 6 ? 2 : channels, 0, 0, 0);
+    if (second > 4) quant.bias = desc(VEC, F32, beta, second == 6 ? 2 : channels, 0, 0, 0);
+    if (second > 4) quant.axis_mask = second == 6 ? (first == 2 ? 2 : 8) : (first == 2 ? 1 : 4);
+    if (variant == 7) conv.bias.data = dense.bias.data = NULL;
+    const void *layers[] = {(const void *[]){&conv, &conv, &dense, &arithmetic}[first], second > 3 ? (void *)&quant : (void *)&norm};
+    BNNSFilterParameters params = {.flags = BNNSFlagsUseClientPtr};
+    BNNSFilter f = BNNSFilterCreateFusedLayer(2, types, layers, &params);
+    printf("fused %d %d %d: %d", first, second, variant, f != NULL);
+    if (!f) {
+        printf("\n");
+        return;
+    }
+    const void *ins[] = {in, in + 30};
+    size_t strides[] = {n, n};
+    bool training = variant != 1;
+    int r = first == 3 ? BNNSFusedFilterApplyMultiInputBatch(f, 2, 2, ins, strides, out, on, training)
+                       : BNNSFusedFilterApplyBatch(f, 2, in, n, out, on, training);
+    printf(" apply %d\n", r);
+    show_short("out", second > 3 ? I8 : F32, out, 2 * on);
+    if (second < 2) show_short("mean", F32, mean, channels), show_short("variance", F32, var, channels);
+    if (training && second < 4) {
+        Desc odelta = o, delta[] = {i, i}, weights = first == 2 ? dense.w_desc : conv.w_desc, b = first == 2 ? dense.bias : conv.bias,
+            be = norm.beta_desc, ga = norm.gamma_desc;
+        odelta.data = od, delta[0].data = id[0], delta[1].data = id[1], weights.data = dw, b.data = db, be.data = dbeta, ga.data = dgamma;
+        Desc *all[] = {&weights, &b, &be, &ga}, *two[] = {&be, &ga}, *deltas[] = {&delta[0], &delta[1]};
+        if (variant == 2) all[0] = NULL;
+        if (variant == 3 || variant == 7) all[1] = NULL;
+        if (variant == 4) all[2] = all[3] = two[0] = two[1] = NULL;
+        const void *y = variant == 5 ? NULL : out;
+        r = first == 3 ? BNNSFusedFilterApplyBackwardMultiInputBatch(f, 2, 2, ins, strides, deltas, strides, y, on, &odelta, on, variant == 6 ? NULL : two)
+                       : BNNSFusedFilterApplyBackwardBatch(f, 2, in, n, &delta[0], n, y, on, &odelta, on, variant == 6 ? NULL : all);
+        printf("backward %d\n", r);
+        if (!r) {
+            show_short("in", F32, id[0], 2 * n), show_short("in2", F32, id[1], first == 3 ? 24 : 0);
+            show_short("weights", F32, dw, first == 3 ? 0 : 54), show_short("bias", F32, db, 6);
+            show_short("beta", F32, dbeta, second == 2 ? on : channels), show_short("gamma", F32, dgamma, second == 2 ? on : channels);
+        }
+    }
+    BNNSFilterDestroy(f);
+}
+
+static void test_fused(void) {
+    for (int first = 0; first < 4; first++)
+        for (int second = 0; second < 7; second++) fused_case(first, second, 0);
+    for (int variant = 1; variant < 8; variant++)
+        for (int first = 0; first < 4; first++) fused_case(first, first == 2, variant);
+    float w[16] = {1, 2, 3}, x[8] = {1, 2, 3, 4}, y[8] = {0};
+    for (int k = 0; k < 12; k++) {
+        BNNSLayerParametersFullyConnected dense = {.i_desc = desc(VEC, F32, NULL, 4, 0, 0, 0), .w_desc = desc(RM, F32, w, 4, 4, 0, 0),
+            .o_desc = desc(VEC, F32, NULL, 4, 0, 0, 0)};
+        BNNSLayerParametersQuantization quant = {.i_desc = dense.o_desc, .o_desc = dense.o_desc};
+        quant.o_desc.data_type = I8;
+        BNNSFilterType types[] = {BNNSFullyConnected, BNNSQuantization, BNNSQuantization};
+        const void *layers[] = {&dense, &quant, &quant};
+        size_t n = 2;
+        switch (k) {
+        case 1: n = 1; break;
+        case 2: n = 3; break;
+        case 3: types[0] = BNNSQuantization; layers[0] = &quant; break;
+        case 4: types[1] = BNNSFullyConnected; layers[1] = &dense; break;
+        case 5: quant.i_desc.size[0] = quant.o_desc.size[0] = 3; break;
+        case 6: quant.i_desc.data_type = F16; break;
+        case 7: quant.i_desc.stride[0] = 2; break;
+        case 8: layers[1] = NULL; break;
+        case 9: quant.o_desc.data_type = BOOLE; break;
+        case 10: dense.w_desc.size[1] = 3; break;
+        case 11: n = 0; break;
+        }
+        BNNSFilter f = BNNSFilterCreateFusedLayer(n, types, layers, NULL);
+        printf("fused create %d: %d\n", k, f != NULL);
+        if (!k) { /* macOS crashes without data */
+            printf("%d", BNNSFusedFilterApplyBatch(NULL, 1, x, 4, y, 4, false));
+            printf(" %d", BNNSFusedFilterApplyBatch(f, 0, x, 4, y, 4, false));
+            printf(" %d", BNNSFusedFilterApplyBatch(f, 1, x, 0, y, 0, false));
+            printf(" %d\n", BNNSFusedFilterApplyBatch(f, 2, x, 0, y, 0, false));
+        }
+        BNNSFilterDestroy(f);
+    }
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -2604,6 +2797,8 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"attention", test_attention},
     {"quantization", test_quantization},
     {"neighbors", test_neighbors},
+    {"sparse", test_sparse},
+    {"fused", test_fused},
 };
 
 int main(int argc, char **argv) {

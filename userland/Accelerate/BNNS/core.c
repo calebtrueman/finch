@@ -209,7 +209,8 @@ size_t BNNSNDArrayGetDataSize(const BNNSNDArrayDescriptor *array) {
     size_t bytes = array ? bn_type_size(array->data_type) : 0;
     if (!rank || !bytes) return 0;
     if (array->layout == BNNSDataLayoutVector) return array->size[0] * bytes;
-    if (array->layout == BNNSDataLayoutFullyConnectedSparse || array->layout == BNNSDataLayoutMHA_DHK) return 0;
+    if (array->layout == BNNSDataLayoutFullyConnectedSparse) return bn_packed_size(array);
+    if (array->layout == BNNSDataLayoutMHA_DHK) return 0;
     if (array->layout == BNNSDataLayoutConvolutionWeightsOIHW_Pack32)
         return 32 * array->size[0] * array->size[1] * array->size[2] * ((array->size[3] + 31) / 32);
     bool reversed = bn_first_major(array->layout) || array->layout == BNNSDataLayoutRowMajorMatrix;

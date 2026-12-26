@@ -161,6 +161,14 @@ Desc bn_layer_data(const BNNSLayerData *d, BNNSDataLayout layout, size_t a, size
 /* Keeps weights: a copy, unless the client asked for its own pointer to be used. */
 bool bn_filter_keep(const bn_filter *f, Desc *d, void **copy);
 
+/* The output descriptor among an arithmetic layer's, or NULL. */
+const Desc *bn_arithmetic_out(const BNNSLayerParametersArithmetic *p);
+
+/* The size in bytes of sparse weights, or 0 if they weren't packed by this library. */
+size_t bn_packed_size(const Desc *w);
+/* Sparse weights as a dense row-major matrix, whose data is to be freed. */
+bool bn_unpack(const Desc *w, size_t inputs, size_t outputs, Desc *dense);
+
 /* Quantization, for its own function and for fused filters */
 typedef struct {
     View in, out, scale, bias; /* scale and bias have p NULL if there is none */

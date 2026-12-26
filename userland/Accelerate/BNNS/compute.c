@@ -315,6 +315,15 @@ BNNSFilter BNNSFilterCreateLayerFullyConnected(const BNNSLayerParametersFullyCon
     Compute c = {.kernel = {1, 1}, .stride = {1, 1}, .dilation = {1, 1}, .groups = 1};
     View w;
     if (!p || !p->w_desc.data || !as_channels(&p->i_desc, &c.in) || !as_channels(&p->o_desc, &c.out)) return NULL;
+    if (p->w_desc.layout == BNNSDataLayoutFullyConnectedSparse) {
+        BNNSLayerParametersFullyConnected dense = *p;
+        if (!bn_unpack(&p->w_desc, c.in.n[2], c.out.n[2], &dense.w_desc)) return NULL;
+        BNNSFilterParameters copy = params ? *params : (BNNSFilterParameters){0};
+        copy.flags &= ~(uint32_t)BNNSFlagsUseClientPtr; /* which also means it can't be trained */
+        BNNSFilter f = BNNSFilterCreateLayerFullyConnected(&dense, &copy);
+        free(dense.w_desc.data);
+        return f;
+    }
     uint32_t in = c.in.type, wt = p->w_desc.data_type, out = c.out.type;
     bool columns = p->w_desc.layout == BNNSDataLayoutColumnMajorMatrix;
     if ((p->w_desc.layout != BNNSDataLayoutRowMajorMatrix && !columns) || !bn_view(&p->w_desc, &w)) return NULL;

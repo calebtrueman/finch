@@ -216,6 +216,17 @@ done:
     return result;
 }
 
+const Desc *bn_arithmetic_out(const BNNSLayerParametersArithmetic *p) {
+    const void *fields = p->arithmetic_function_fields;
+    if (!fields) return NULL;
+    switch (inputs_of(p->arithmetic_function)) {
+    case 1: return &((const BNNSArithmeticUnary *)fields)->out;
+    case 2: return &((const BNNSArithmeticBinary *)fields)->out;
+    case 3: return &((const BNNSArithmeticTernary *)fields)->out;
+    default: return NULL;
+    }
+}
+
 BNNSFilter BNNSFilterCreateLayerArithmetic(const BNNSLayerParametersArithmetic *p, const BNNSFilterParameters *params) {
     if (!p || !p->arithmetic_function_fields) return NULL;
     Arithmetic l = {.function = p->arithmetic_function, .inputs = inputs_of(p->arithmetic_function), .activation = p->activation};
