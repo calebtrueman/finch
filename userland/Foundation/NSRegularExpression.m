@@ -557,6 +557,11 @@ detector_pattern(NSTextCheckingTypes types)
     if (types & NSTextCheckingTypeLink) {
         [alts addObject:@"(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"];
         [alts addObject:@"(?<url>(?:[A-Za-z][A-Za-z0-9+.-]*://|www\\.)[^\\s<>\"]+[^\\s<>\".,;:!?)\\]'])"];
+        /* a name alone, under the domains people write that way */
+        [alts addObject:@"(?<site>(?<![A-Za-z0-9@._/-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+"
+                         "(?i:com|org|net|edu|gov|info|biz|at|au|be|br|ca|ch|cn|co|cz|de|dk|es|eu|fi|fr|gr|hk|hu|ie|il|in|io|is|it|jp|kr|"
+                         "me|mx|nl|no|nz|pl|pt|ro|ru|se|sg|tr|tv|tw|ua|uk|us|za)"
+                         "(?![A-Za-z0-9-]|\\.[A-Za-z0-9])(?::\\d+)?(?:/(?:[^\\s<>\"]*[^\\s<>\".,;:!?)\\]'])?)?)"];
     }
     if (types & NSTextCheckingTypePhoneNumber)
         [alts addObject:@"(?<phone>(?:\\+\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,4}\\)|\\d{2,4})[\\s.-]?\\d{3}[\\s.-]?\\d{3,4})"];
@@ -585,6 +590,7 @@ detector_pattern(NSTextCheckingTypes types)
                       usingBlock:(void (NS_NOESCAPE ^)(NSTextCheckingResult *, NSMatchingFlags, BOOL *))block
 {
     NSUInteger email = [self _finchGroupNumberWithName:@"email"], url = [self _finchGroupNumberWithName:@"url"];
+    NSUInteger site = [self _finchGroupNumberWithName:@"site"];
     NSUInteger phone = [self _finchGroupNumberWithName:@"phone"];
     [super enumerateMatchesInString:string options:options range:range usingBlock:^(NSTextCheckingResult *r, NSMatchingFlags flags, BOOL *stop) {
         NSTextCheckingResult *out = nil;
@@ -596,6 +602,8 @@ detector_pattern(NSTextCheckingTypes types)
             } else if (url != NSNotFound && url < groups && [r rangeAtIndex:url].location != NSNotFound) {
                 NSString *u = [text hasPrefix:@"www."] ? [@"http://" stringByAppendingString:text] : text;
                 out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:u]];
+            } else if (site != NSNotFound && site < groups && [r rangeAtIndex:site].location != NSNotFound) {
+                out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:[@"http://" stringByAppendingString:text]]];
             } else if (phone != NSNotFound && phone < groups && [r rangeAtIndex:phone].location != NSNotFound) {
                 out = [NSTextCheckingResult phoneNumberCheckingResultWithRange:[r range] phoneNumber:text];
             }
