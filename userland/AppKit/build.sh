@@ -44,7 +44,7 @@ done
     -enable-library-evolution -module-link-name swiftAppKit -target arm64e-apple-macos26.0 -sdk "${SDKROOT}" \
     -swift-version 5 -O "${HERE}"/*.swift -o "${OBJ}/AppKit-swift.o" \
     -emit-module-interface-path "${OBJ}/AppKit.swiftinterface" \
-    $(for l in Metal CoreImage QuartzCore UniformTypeIdentifiers XPC os IOKit Dispatch _Builtin_float; do
+    $(for l in Metal CoreImage QuartzCore XPC os IOKit Dispatch _Builtin_float; do
         echo -Xfrontend -disable-autolink-library -Xfrontend swift$l; done)   # only the Swift libraries it uses
 
 log "linking"

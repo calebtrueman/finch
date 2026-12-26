@@ -147,6 +147,21 @@ static NSInteger next_tag = 1;
     return @[];
 }
 
+- (NSArray<NSString *> *)guessesForWord:(NSString *)word
+{
+    return [self guessesForWordRange:NSMakeRange(0, [word length]) inString:word language:[self language] inSpellDocumentWithTag:0];
+}
+
+- (NSInteger)requestCandidatesForSelectedRange:(NSRange)selectedRange inString:(NSString *)stringToCheck types:(NSTextCheckingTypes)types
+                                       options:(NSDictionary<NSTextCheckingOptionKey, id> *)options inSpellDocumentWithTag:(NSInteger)tag
+                             completionHandler:(void (^)(NSInteger, NSArray<NSTextCheckingResult *> *))completionHandler
+{
+    NSInteger sequence = next_tag++;
+    if (completionHandler)
+        completionHandler(sequence, @[]);
+    return sequence;
+}
+
 - (NSString *)correctionForWordRange:(NSRange)range inString:(NSString *)string language:(NSString *)language
               inSpellDocumentWithTag:(NSInteger)tag
 {

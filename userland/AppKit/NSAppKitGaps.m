@@ -743,3 +743,26 @@ static char file_wrapper_icon_key;
 }
 
 @end
+
+#pragma mark - Attachments kept in files
+
+@implementation NSMutableAttributedString (FinchAttachmentFiles)
+/* Attachments whose files changed since they were read, in the document at the path, are read again. */
+- (void)updateAttachmentsFromPath:(NSString *)path
+{
+    [self enumerateAttribute:NSAttachmentAttributeName
+                     inRange:NSMakeRange(0, [self length])
+                     options:0
+                  usingBlock:^(NSTextAttachment *attachment, NSRange range, BOOL *stop) {
+                      NSFileWrapper *wrapper = [attachment fileWrapper];
+                      NSString *file = [wrapper filename] ? [path stringByAppendingPathComponent:[wrapper filename]] : nil;
+                      if (file && [wrapper needsToBeUpdatedFromPath:file])
+                          [wrapper updateFromPath:file];
+                  }];
+}
+@end
+
+@implementation NSBundle (FinchContextHelp)
+/* (the help Help Builder put in a bundle's Help.plist; no tool has made one for years) */
+- (NSAttributedString *)contextHelpForKey:(NSHelpManagerContextHelpKey)key { return nil; }
+@end

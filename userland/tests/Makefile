@@ -1618,7 +1618,7 @@ $(OUT)/finch-persistent-document-test: persistent-document-test.m controller-sup
 	$(CC) $(CFLAGS) -fobjc-arc -fblocks -Wno-nonnull -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework CoreData
 $(OUT)/finch-appkit-small4-test: appkit-small4-test.m controller-support.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -fblocks -Wno-nonnull -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AppKit
+	$(CC) $(CFLAGS) -fobjc-arc -fblocks -Wno-nonnull -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AppKit -framework CoreImage
 $(OUT)/finch-tree-test: tree-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit

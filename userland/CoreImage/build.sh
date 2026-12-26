@@ -15,6 +15,6 @@ CFLAGS="-Wno-incomplete-implementation -Wno-objc-property-implementation -Wno-de
 "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage 7 1.0.1 com.apple.CoreImage 19.0.0 \
     "${HERE}"/CIConstants.m "${HERE}"/CIColor.m "${HERE}"/CIImage.m "${HERE}"/CIContext.m "${HERE}"/CIFilter.m \
-    "${HERE}"/CIFilterTable.m "${HERE}"/CIMisc.m \
+    "${HERE}"/CIFilterTable.m "${HERE}"/CIMisc.m "${HERE}"/CIAppKit.m \
     -- -framework Foundation -framework CoreGraphics -framework ImageIO -lobjc
 plutil -replace CFBundleVersion -string 1592.80.2 "${FW}/Versions/A/Resources/Info.plist"

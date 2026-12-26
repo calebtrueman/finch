@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Menus' selection modes and palettes, and AppKit's old C functions: the window lists,
- * interface styles, bitmaps, OpenGL's options and the data detector type names.
+ * interface styles, bitmaps, OpenGL's options and the data detector type names; what
+ * a pasteboard item's text looks like; Core Image's images and colours from AppKit's.
  * Shows nothing. Compared with Apple's.
  */
 #import "controller-support.h"
+#import <CoreImage/CoreImage.h>
 #import <OpenGL/gl.h>
 
 /* (AppKit's header declares them; Foundation has them) */
@@ -133,6 +135,67 @@ functions(void)
     }
 }
 
+static void
+detection(void)
+{
+    out(@"detection");
+    NSSet *patterns = [NSSet setWithObjects:NSPasteboardDetectionPatternProbableWebURL, NSPasteboardDetectionPatternProbableWebSearch,
+                                            NSPasteboardDetectionPatternNumber, nil];
+    for (NSString *text in @[ @"https://apple.com", @"apple.com", @"hello world", @"42", @"4.5 ", @"see https://apple.com/a now", @"" ]) {
+        NSPasteboardItem *item = [NSPasteboardItem new];
+        [item setString:text forType:NSPasteboardTypeString];
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        [board clearContents];
+        if (text.length)
+            [board writeObjects:@[ item ]];
+        if ([text isEqual:@"42"])
+            item = board.pasteboardItems[0];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [item detectPatternsForPatterns:patterns
+                      completionHandler:^(NSSet *found, NSError *error) {
+                          out(@"  [%@] %@ %@", text, [[found.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "],
+                              error.userInfo);
+                          dispatch_semaphore_signal(done);
+                      }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        [item detectValuesForPatterns:patterns
+                    completionHandler:^(NSDictionary *found, NSError *error) {
+                        for (NSString *key in [found.allKeys sortedArrayUsingSelector:@selector(compare:)])
+                            out(@"    [%@] %@", found[key], error);
+                        dispatch_semaphore_signal(done);
+                    }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        [board releaseGlobally];
+    }
+}
+
+static void
+core_image(void)
+{
+    out(@"Core Image");
+    CIColor *color = [[CIColor alloc] initWithColor:[NSColor colorWithCalibratedRed:.2 green:.4 blue:.6 alpha:.5]];
+    out(@"  colour %.3f %.3f %.3f %.3f", color.red, color.green, color.blue, color.alpha);
+    NSBitmapImageRep *(^make)(void) = ^{
+        return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:4 pixelsHigh:4 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                                                         isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    };
+    NSBitmapImageRep *from = make();
+    for (NSInteger i = 0; i < 16; i++) {
+        NSUInteger p[4] = {(NSUInteger)(i % 4) * 80, (NSUInteger)(i / 4) * 80, 0, 255};
+        [from setPixel:p atX:i % 4 y:i / 4];
+    }
+    CIImage *image = [[CIImage alloc] initWithBitmapImageRep:from];
+    out(@"  extent %@", NSStringFromRect(image.extent));
+    for (int empty = 0; empty < 2; empty++) {
+        NSBitmapImageRep *to = make();
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:to];
+        [image drawInRect:NSMakeRect(0, 0, 4, 4) fromRect:empty ? NSZeroRect : image.extent operation:NSCompositingOperationCopy fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
+        out(@"  drawn %@", [NSData dataWithBytes:to.bitmapData length:to.bytesPerRow * 4]);
+    }
+}
+
 int
 main(void)
 {
@@ -141,6 +204,8 @@ main(void)
         [NSApplication sharedApplication];
         menus();
         functions();
+        detection();
+        core_image();
     }
     return 0;
 }

@@ -2,8 +2,12 @@
 // AppKit's Swift overlay, the rest: NSWorkspace's and NSApplication's typed notification
 // messages (made from notifications, turned into them, observed), the frame-resize cursor's
 // positions and directions, @ViewLoading and @WindowLoading, palette menus, pop-up buttons
-// with a menu, the screen's areas and old version numbers; compared with Apple's.
+// with a menu, the screen's areas, old version numbers, images and colours named by asset
+// symbols, and images, colours and sounds as Transferable; compared with Apple's.
 import AppKit
+import CoreTransferable
+import DeveloperToolsSupport
+import UniformTypeIdentifiers
 
 final class Pane: NSViewController {
   var loads = 0
@@ -26,6 +30,20 @@ final class Panel: NSWindowController {
   }
 }
 
+struct Unwilling: Error {}
+
+struct Note: Transferable {
+  var text: String
+  static var transferRepresentation: some TransferRepresentation {
+    DataRepresentation(contentType: .png) { Data("png \($0.text)".utf8) } importing: { data in
+      if data.isEmpty { throw Unwilling() }
+      return Note(text: "from png")
+    }
+    DataRepresentation(contentType: .image) { Data("image \($0.text)".utf8) } importing: { _ in Note(text: "from image") }
+    DataRepresentation(exportedContentType: .plainText) { _ in throw Unwilling() }
+  }
+}
+
 func describe(_ n: Notification) -> String {
   let info = (n.userInfo ?? [:]).map { k, v -> String in
     let value = v is NSRunningApplication ? "application" : (v as? URL)?.absoluteString ?? "\(v)"
@@ -36,7 +54,7 @@ func describe(_ n: Notification) -> String {
 
 @main
 struct Main {
-  @MainActor static func main() {
+  @MainActor static func main() async {
     _ = NSApplication.shared
     let me = NSRunningApplication.current
     let url = URL(fileURLWithPath: "/Volumes/One"), old = URL(fileURLWithPath: "/Volumes/Old")
@@ -150,5 +168,50 @@ struct Main {
     print("  displays agree", screens.allSatisfy { $0.cgDirectDisplayID == $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID })
     print("versions", [NSAppKitVersion.number10_14, .number10_14_1, .number10_14_2, .number10_14_3, .number10_14_4, .number10_14_5, .number10_15].map(\.rawValue))
     print("OpenGL", NSOpenGLContext.openGLVersion, NSOpenGLGlobalOption.formatCacheSize.globalValue, NSOpenGLGlobalOption.retainRenderers.globalValue)
+    await assets()
+  }
+
+  @MainActor static func assets() async {
+    print("assets")
+    let finder = Bundle(path: "/System/Library/CoreServices/Finder.app")!
+    let icon = NSImage(resource: ImageResource(name: "Finder", bundle: finder))
+    print("  image", icon.size.width > 0, icon.name() ?? "unnamed")
+    let colors = Bundle(path: "/System/Library/PrivateFrameworks/SiriTranslationUI.framework")!
+    if NSColor(named: "translationTint", bundle: colors) != nil {
+      let c = NSColor(resource: ColorResource(name: "translationTint", bundle: colors))
+      print("  colour", c.type.rawValue, c.usingColorSpace(.sRGB) == NSColor(named: "translationTint", bundle: colors)?.usingColorSpace(.sRGB))
+    }
+
+    print("transferring")
+    func types(_ t: [UTType]) -> [String] { t.map(\.identifier) }
+    print("  image", types(NSImage.exportedContentTypes()), types(NSImage.importedContentTypes()))
+    print("  colour", types(NSColor.exportedContentTypes()), types(NSColor.importedContentTypes()))
+    print("  sound", types(NSSound.exportedContentTypes()), types(NSSound.importedContentTypes()))
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let png = rep.representation(using: .png, properties: [:])!
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 5, height: 5)), pdf = view.dataWithPDF(inside: view.bounds)
+    for (name, image) in [("png", NSImage(data: png)!), ("pdf", NSImage(data: pdf)!), ("empty", NSImage(size: .zero))] { print("  ", name, types(image.exportedContentTypes())) }
+    let same = try? await NSImage(data: pdf)!.exported(as: .pdf)
+    print("  the same PDF", same == pdf)
+    for (type, data) in [(UTType.image, png), (.png, png), (.image, Data([1, 2, 3]))] {
+      do { print("  imported", try await NSImage(importing: data, contentType: type).size) } catch { print("  not imported", error.localizedDescription) }
+    }
+    let color = NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 1), type = NSColor.exportedContentTypes()[0]
+    do {
+      let data = try await color.exported(as: type)
+      print("  colour", data == (try NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: true)), try await NSColor(importing: data, contentType: type) == color)
+    } catch { print("  colour", error) }
+    let file = URL(fileURLWithPath: "/System/Library/Sounds/Tink.aiff"), sound = NSSound(contentsOf: file, byReference: false)!
+    do { print("  sound", try await NSSound(importing: Data(contentsOf: file), contentType: .audio).duration == sound.duration) } catch { print("  sound", error) }
+    do {
+      let data = try await sound.exported(as: .audio)
+      print("  archived", data == (try NSKeyedArchiver.archivedData(withRootObject: sound, requiringSecureCoding: true)))
+    } catch { print("  sound", error) }
+    for type in [UTType.png, .image, .jpeg, .item, .plainText, .utf8PlainText, .pdf] {
+      do { print("  ", type.identifier, String(decoding: try await Note(text: "x").exported(as: type), as: UTF8.self)) } catch { print("  ", type.identifier, error) }
+      do { print("    ", try await Note(importing: Data("d".utf8), contentType: type).text) } catch { print("    ", error) }
+    }
+    do { print("  ", try await Note(importing: Data(), contentType: .png).text) } catch { print("  ", error) }
   }
 }

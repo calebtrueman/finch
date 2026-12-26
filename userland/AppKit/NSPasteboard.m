@@ -195,6 +195,11 @@ plist_of(NSData *d)
 - (NSData *)_finchDataForItem:(uint64_t)item type:(NSString *)type;
 @end
 
+@interface NSPasteboardItem (FinchWritten)
+- (void)_finchWasWritten;
+- (BOOL)_finchOnPasteboard;
+@end
+
 /* An item: one being written (its values and data providers, kept here), or one on a
    pasteboard (its types, and data read from the pasteboard when asked for). */
 @implementation NSPasteboardItem {
@@ -204,7 +209,11 @@ plist_of(NSData *d)
     NSPasteboard *_board;  /* (on a pasteboard) */
     uint64_t _itemID;
     NSArray<NSString *> *_boardTypes;
+    BOOL _wasWritten;
 }
+
+- (void)_finchWasWritten { _wasWritten = YES; }
+- (BOOL)_finchOnPasteboard { return _board || _wasWritten; }
 
 - (instancetype)init
 {
@@ -510,6 +519,7 @@ set_item1(NSPasteboard *self, id value, NSString *type)
         if ([o isKindOfClass:[NSPasteboardItem class]]) {
             NSPasteboardItem *pi = o;
             _written[@(item)] = pi;
+            [pi _finchWasWritten];
             NSDictionary *providers = [pi _finchProviders];
             for (NSString *t in [pi types]) {
                 if ([t isEqualToString:NSStringPboardType]) /* (the alias of the modern type, written as it) */
@@ -784,34 +794,10 @@ NSGetFileTypes(NSArray<NSPasteboardType> *pboardTypes)
 
 /* MARK: - Filtering and detection */
 
-@implementation NSPasteboard (FinchFilteringAndDetection)
-
-/* (Finch has no filter services: the pasteboard holds what was given as it is) */
-+ (NSPasteboard *)pasteboardByFilteringFile:(NSString *)filename
-{
-    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
-    [pb declareTypes:@[ NSFilenamesPboardType ] owner:nil];
-    [pb setPropertyList:filename ? @[ filename ] : @[] forType:NSFilenamesPboardType];
-    return pb;
-}
-
-+ (NSPasteboard *)pasteboardByFilteringData:(NSData *)data ofType:(NSPasteboardType)type
-{
-    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
-    if (type) {
-        [pb clearContents];
-        [pb setData:data forType:type];
-    }
-    return pb;
-}
-
-+ (NSPasteboard *)pasteboardByFilteringTypesInPasteboard:(NSPasteboard *)pboard { return pboard; }
-
 /* What the pasteboard's text looks like, by the patterns asked about. */
 static NSDictionary *
-detect_values(NSPasteboard *pb, NSSet *patterns)
+detect_values(NSString *s, NSSet *patterns)
 {
-    NSString *s = [pb stringForType:NSPasteboardTypeString];
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     if (![s length]) return found;
     NSString *trimmed = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -823,14 +809,14 @@ detect_values(NSPasteboard *pb, NSSet *patterns)
         NSString *scheme = [[r.URL scheme] lowercaseString];
         if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
             web = YES;
-            firstWeb = [r.URL absoluteString];
+            firstWeb = [s substringWithRange:r.range];
             break;
         }
     }
     if ([patterns containsObject:NSPasteboardDetectionPatternProbableWebURL] && web) found[NSPasteboardDetectionPatternProbableWebURL] = firstWeb;
     if ([patterns containsObject:NSPasteboardDetectionPatternProbableWebSearch] && !web && [trimmed length] &&
         [trimmed rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location == NSNotFound)
-        found[NSPasteboardDetectionPatternProbableWebSearch] = trimmed;
+        found[NSPasteboardDetectionPatternProbableWebSearch] = s;
     if ([patterns containsObject:NSPasteboardDetectionPatternNumber]) {
         NSNumberFormatter *f = [[[NSNumberFormatter alloc] init] autorelease];
         f.numberStyle = NSNumberFormatterDecimalStyle;
@@ -858,27 +844,26 @@ detect_values(NSPasteboard *pb, NSSet *patterns)
     return found;
 }
 
-- (void)detectPatternsForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
-                completionHandler:(void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *))completionHandler
+static void
+tell_patterns(NSString *s, NSSet *patterns, void (^completionHandler)(NSSet *, NSError *))
 {
-    NSSet *found = [NSSet setWithArray:[detect_values(self, patterns) allKeys]];
+    NSSet *found = [NSSet setWithArray:[detect_values(s, patterns) allKeys]];
     completionHandler = [[completionHandler copy] autorelease];
     dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, nil); });
 }
 
-- (void)detectValuesForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
-              completionHandler:(void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *))completionHandler
+static void
+tell_values(NSString *s, NSSet *patterns, void (^completionHandler)(NSDictionary *, NSError *))
 {
-    NSDictionary *found = detect_values(self, patterns);
+    NSDictionary *found = detect_values(s, patterns);
     completionHandler = [[completionHandler copy] autorelease];
     dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, nil); });
 }
 
-- (void)detectMetadataForTypes:(NSSet<NSPasteboardMetadataType> *)types
-             completionHandler:(void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *))completionHandler
+static void
+tell_metadata(NSString *type, NSSet *types, void (^completionHandler)(NSDictionary *, NSError *))
 {
     NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
-    NSString *type = [[self types] firstObject];
     Class utType = NSClassFromString(@"UTType");
     id contentType = [types containsObject:NSPasteboardMetadataTypeContentType] && type && utType
                          ? [utType performSelector:@selector(typeWithIdentifier:) withObject:type]
@@ -886,6 +871,82 @@ detect_values(NSPasteboard *pb, NSSet *patterns)
     if (contentType) metadata[NSPasteboardMetadataTypeContentType] = contentType;
     completionHandler = [[completionHandler copy] autorelease];
     dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(metadata, nil); });
+}
+
+@implementation NSPasteboard (FinchFilteringAndDetection)
+
+/* (Finch has no filter services: the pasteboard holds what was given as it is) */
++ (NSPasteboard *)pasteboardByFilteringFile:(NSString *)filename
+{
+    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+    [pb declareTypes:@[ NSFilenamesPboardType ] owner:nil];
+    [pb setPropertyList:filename ? @[ filename ] : @[] forType:NSFilenamesPboardType];
+    return pb;
+}
+
++ (NSPasteboard *)pasteboardByFilteringData:(NSData *)data ofType:(NSPasteboardType)type
+{
+    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+    if (type) {
+        [pb clearContents];
+        [pb setData:data forType:type];
+    }
+    return pb;
+}
+
++ (NSPasteboard *)pasteboardByFilteringTypesInPasteboard:(NSPasteboard *)pboard { return pboard; }
+
+- (void)detectPatternsForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
+                completionHandler:(void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *))completionHandler
+{
+    tell_patterns([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+}
+
+- (void)detectValuesForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
+              completionHandler:(void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *))completionHandler
+{
+    tell_values([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+}
+
+- (void)detectMetadataForTypes:(NSSet<NSPasteboardMetadataType> *)types
+             completionHandler:(void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *))completionHandler
+{
+    tell_metadata([[self types] firstObject], types, completionHandler);
+}
+
+@end
+
+@implementation NSPasteboardItem (FinchDetection)
+
+static void
+tell_not_yet(void (^completionHandler)(id, NSError *))
+{
+    NSError *error = [NSError errorWithDomain:NSCocoaErrorDomain code:67587 userInfo:@{
+        NSDebugDescriptionErrorKey : @"Detection unavailable because NSPasteboardItem is not yet associated with a pasteboard instance."
+    }];
+    completionHandler = [[completionHandler copy] autorelease];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(nil, error); });
+}
+
+- (void)detectPatternsForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
+                completionHandler:(void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *))completionHandler
+{
+    if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
+    tell_patterns([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+}
+
+- (void)detectValuesForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
+              completionHandler:(void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *))completionHandler
+{
+    if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
+    tell_values([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+}
+
+- (void)detectMetadataForTypes:(NSSet<NSPasteboardMetadataType> *)types
+             completionHandler:(void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *))completionHandler
+{
+    if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
+    tell_metadata([[self types] firstObject], types, completionHandler);
 }
 
 @end

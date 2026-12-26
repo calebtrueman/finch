@@ -150,6 +150,9 @@ steps=(
     "ApplicationServices|userland/ApplicationServices/build.sh"
     "UIFoundation|userland/UIFoundation/build.sh"
     "CoreUI|userland/CoreUI/build.sh"
+    # (the Swift overlay in AppKit makes its images transferable, and takes assets' names)
+    "CoreTransferable|userland/CoreTransferable/build.sh"
+    "DeveloperToolsSupport|userland/DeveloperToolsSupport/build.sh"
     "AppKit|userland/AppKit/build.sh"
     # Now-playing values, remote commands and artwork over AppKit.
     "MediaPlayer|userland/MediaPlayer/build.sh"
