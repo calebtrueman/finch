@@ -13,6 +13,57 @@ static NSString *CDKeyForSetter(SEL selector) {
                                           withString:[[part substringToIndex:1] lowercaseString]];
 }
 
+// What changed since processPendingChanges last told: an object is in one of the sets.
+// Changes made on the main thread are told at the end of the run loop's turn, unless
+// they're processed before; the contexts waiting for that aren't retained.
+static CFMutableSetRef CDWaitingContexts;
+static NSLock *CDWaitingLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; CDWaitingContexts = CFSetCreateMutable(NULL, 0, NULL); });
+    return lock;
+}
+
+static void CDProcessWaitingContexts(void) {
+    [CDWaitingLock() lock];
+    NSMutableArray *contexts = [NSMutableArray array];
+    for (id context in (NSSet *)CDWaitingContexts) [contexts addObject:context];
+    CFSetRemoveAllValues(CDWaitingContexts);
+    [CDWaitingLock() unlock];
+    for (NSManagedObjectContext *context in contexts) [context processPendingChanges];
+}
+
+static void CDForgetWaitingContext(NSManagedObjectContext *context) {
+    [CDWaitingLock() lock];
+    CFSetRemoveValue(CDWaitingContexts, context);
+    [CDWaitingLock() unlock];
+}
+
+static NSMutableSet *CDPendingSet(NSManagedObjectContext *context, NSString *key) {
+    NSMutableDictionary *pending = CDGet(context, @"pending");
+    if (!pending) { pending = [NSMutableDictionary dictionary]; CDSet(context, @"pending", pending); }
+    NSMutableSet *set = [pending objectForKey:key];
+    if (!set) { set = [NSMutableSet set]; [pending setObject:set forKey:key]; }
+    return set;
+}
+
+static void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManagedObject *object) {
+    if (!context || !object) return;
+    NSMutableSet *inserted = CDPendingSet(context, NSInsertedObjectsKey), *updated = CDPendingSet(context, NSUpdatedObjectsKey);
+    if ([key isEqualToString:NSUpdatedObjectsKey] && [inserted containsObject:object]) return;
+    if ([key isEqualToString:NSDeletedObjectsKey]) { [inserted removeObject:object]; [updated removeObject:object]; }
+    [CDPendingSet(context, key) addObject:object];
+    if (![NSThread isMainThread] || context.concurrencyType == NSPrivateQueueConcurrencyType) return;
+    [CDWaitingLock() lock];
+    BOOL first = CFSetGetCount(CDWaitingContexts) == 0;
+    CFSetAddValue(CDWaitingContexts, context);
+    [CDWaitingLock() unlock];
+    if (first) {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ CDProcessWaitingContexts(); });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+}
+
 void CDObjectSetValue(NSManagedObject *object, id value, NSString *key, BOOL markChanged) {
     NSMutableDictionary *values = CDGet(object, @"values");
     if (!values) { values = [NSMutableDictionary dictionary]; CDSet(object, @"values", values); }
@@ -23,6 +74,7 @@ void CDObjectSetValue(NSManagedObject *object, id value, NSString *key, BOOL mar
     [changed setObject:value ?: [NSNull null] forKey:key];
     NSManagedObjectContext *context = object.managedObjectContext;
     if (context && !object.isInserted && !object.isDeleted) [CDGet(context, @"updatedObjects") addObject:object];
+    if (context && !object.isDeleted) CDNoteChange(context, NSUpdatedObjectsKey, object);
 }
 
 void CDRekeyRegisteredObjects(NSManagedObjectContext *context) {
@@ -369,8 +421,7 @@ NSManagedObject *CDRegisterFetchedObject(NSManagedObjectContext *context, NSEnti
     CDSet(object, @"context", [NSValue valueWithNonretainedObject:context]);
     CDSet(object, @"inserted", [NSNumber numberWithBool:NO]);
     CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
-    [context insertObject:object];
-    [CDGet(context, @"insertedObjects") removeObject:object];
+    [CDGet(context, @"registeredObjects") setObject:object forKey:CDObjectKey(objectID)];
     CDSet(object, @"inserted", [NSNumber numberWithBool:NO]);
     [object awakeFromFetch];
     return [object autorelease];
@@ -383,6 +434,12 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     CDSet(object, @"deleted", [NSNumber numberWithBool:NO]);
     CDSet(object, @"committedValues", [[CDGet(object, @"values") copy] autorelease]);
     [CDGet(object, @"changedValues") removeAllObjects];
+}
+
+static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL subentities) {
+    for (NSEntityDescription *candidate = entity; candidate; candidate = subentities ? candidate.superentity : nil)
+        if ([candidate.name isEqualToString:name]) return YES;
+    return NO;
 }
 
 @implementation NSManagedObjectContext
@@ -473,6 +530,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     CDSet(object, @"updated", [NSNumber numberWithBool:NO]);
     [CDGet(self, @"insertedObjects") addObject:object];
     [CDGet(self, @"registeredObjects") setObject:object forKey:CDObjectKey(object.objectID)];
+    CDNoteChange(self, NSInsertedObjectsKey, object);
 }
 - (void)deleteObject:(NSManagedObject *)object {
     if (!object || object.managedObjectContext != self || object.isDeleted) return;
@@ -480,6 +538,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     if (object.isInserted) [CDGet(self, @"insertedObjects") removeObject:object];
     else [CDGet(self, @"deletedObjects") addObject:object];
     [CDGet(self, @"updatedObjects") removeObject:object];
+    CDNoteChange(self, NSDeletedObjectsKey, object);
     CDSet(object, @"deleted", [NSNumber numberWithBool:YES]);
     CDSet(object, @"inserted", [NSNumber numberWithBool:NO]);
     for (NSRelationshipDescription *relationship in [object.entity.relationshipsByName allValues]) {
@@ -489,9 +548,10 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
             else if ([value isKindOfClass:[NSSet class]]) for (NSManagedObject *related in value) [self deleteObject:related];
         } else if (relationship.deleteRule == NSNullifyDeleteRule) {
             if ([value isKindOfClass:[NSManagedObject class]] && relationship.inverseRelationship)
-                [value setValue:nil forKey:relationship.inverseRelationship.name];
-            else if ([value isKindOfClass:[NSSet class]] && relationship.inverseRelationship)
-                for (NSManagedObject *related in value) [related setValue:nil forKey:relationship.inverseRelationship.name];
+                CDInverseRemove(value, relationship.inverseRelationship, object);
+            else if (relationship.isToMany && relationship.inverseRelationship)
+                for (NSManagedObject *related in relationship.isOrdered ? [value array] : [value allObjects])
+                    CDInverseRemove(related, relationship.inverseRelationship, object);
         }
     }
 }
@@ -538,7 +598,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     NSMutableArray *result = [NSMutableArray arrayWithArray:persisted];
     if (request.includesPendingChanges) {
         for (NSManagedObject *object in self.insertedObjects)
-            if ([object.entity.name isEqualToString:request.entityName] && (!request.predicate || [request.predicate evaluateWithObject:object])) [result addObject:object];
+            if (CDIsEntityOf(object.entity, request.entityName, request.includesSubentities) && ![result containsObject:object] && (!request.predicate || [request.predicate evaluateWithObject:object])) [result addObject:object];
         for (NSManagedObject *object in self.deletedObjects) [result removeObject:object];
     }
     if (request.sortDescriptors.count) [result sortUsingDescriptors:request.sortDescriptors];
@@ -577,6 +637,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     for (NSManagedObject *object in self.deletedObjects) if (![object validateForDelete:error]) return NO;
     for (NSManagedObject *object in self.insertedObjects) [object willSave];
     for (NSManagedObject *object in self.updatedObjects) [object willSave];
+    [self processPendingChanges];
     if (self.parentContext) {
         NSManagedObjectContext *parent = self.parentContext;
         for (NSManagedObject *object in self.insertedObjects) {
@@ -615,8 +676,13 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
         [object willTurnIntoFault];
         [object didTurnIntoFault];
     }
+    NSArray *gone = [[CDGet(self, @"registeredObjects") allValues] valueForKey:@"objectID"];
     [CDGet(self, @"registeredObjects") removeAllObjects];
     [self rollback];
+    [CDGet(self, @"pending") removeAllObjects];
+    if (gone.count)
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self
+                                                          userInfo:[NSDictionary dictionaryWithObject:gone forKey:NSInvalidatedAllObjectsKey]];
 }
 - (void)refreshObject:(NSManagedObject *)object mergeChanges:(BOOL)flag {
     if (!object || object.managedObjectContext != self) return;
@@ -630,14 +696,22 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
     }
     [CDGet(object, @"changedValues") removeAllObjects];
     [CDGet(self, @"updatedObjects") removeObject:object];
+    [CDPendingSet(self, NSUpdatedObjectsKey) removeObject:object];
+    CDNoteChange(self, NSRefreshedObjectsKey, object);
 }
 - (void)refreshAllObjects { for (NSManagedObject *object in self.registeredObjects) [self refreshObject:object mergeChanges:NO]; }
 - (void)detectConflictsForObject:(NSManagedObject *)object { if (object) [CDGet(self, @"conflictObjects") addObject:object]; }
 - (void)assignObject:(id)object toPersistentStore:(NSPersistentStore *)store { if ([object isKindOfClass:[NSManagedObject class]]) CDSet([object objectID], @"persistentStore", store); }
 - (void)processPendingChanges {
-    if (!self.hasChanges) return;
-    NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:self.insertedObjects, NSInsertedObjectsKey,
-                          self.updatedObjects, NSUpdatedObjectsKey, self.deletedObjects, NSDeletedObjectsKey, nil];
+    CDForgetWaitingContext(self);
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    NSDictionary *pending = CDGet(self, @"pending");
+    for (NSString *key in pending) {
+        NSSet *objects = [pending objectForKey:key];
+        if (objects.count) [info setObject:[NSSet setWithSet:objects] forKey:key];
+    }
+    if (!info.count) return;
+    CDSet(self, @"pending", [NSMutableDictionary dictionary]);
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:info];
 }
 - (void)mergeChangesFromContextDidSaveNotification:(NSNotification *)notification {
@@ -649,6 +723,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
             if (object && [value isKindOfClass:[NSManagedObject class]]) {
                 CDSet(object, @"values", [[CDGet(value, @"values") mutableCopy] autorelease]);
                 [object awakeFromSnapshotEvents:NSSnapshotEventRefresh];
+                CDNoteChange(self, NSRefreshedObjectsKey, object);
             }
         }
     }
@@ -682,6 +757,7 @@ void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store) {
 - (id)initWithCoder:(NSCoder *)coder { (void)coder; return [self initWithConcurrencyType:NSMainQueueConcurrencyType]; }
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.name forKey:@"NSName"]; }
 - (void)dealloc {
+    CDForgetWaitingContext(self);
     dispatch_queue_t queue = CDGet(self, @"queue");
     if (queue && self.concurrencyType != NSMainQueueConcurrencyType) dispatch_queue_set_specific(queue, @selector(_finchContextQueue), NULL, NULL);
     [super dealloc];

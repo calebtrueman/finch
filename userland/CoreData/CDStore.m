@@ -1087,6 +1087,12 @@ NSArray *CDStoreFetch(NSManagedObjectContext *context, NSFetchRequest *request, 
     NSEntityDescription *entity = [coordinator.managedObjectModel.entitiesByName objectForKey:entityName];
     if (!entity) { CDReturnError(error, CDError(134060, [NSString stringWithFormat:@"No entity named %@ exists in the model.", entityName ?: @"(null)"])); return nil; }
     NSMutableArray *objects = [NSMutableArray array];
+    // (each concrete entity has its own rows)
+    NSMutableArray *kinds = [NSMutableArray arrayWithObject:entity];
+    for (NSUInteger i = 0; request.includesSubentities && i < kinds.count; i++)
+        [kinds addObjectsFromArray:[(NSEntityDescription *)[kinds objectAtIndex:i] subentities] ?: [NSArray array]];
+    for (NSEntityDescription *kind in [[kinds copy] autorelease])
+        if (kind.isAbstract) [kinds removeObject:kind];
     NSArray *stores = request.affectedStores ?: coordinator.persistentStores;
     for (NSPersistentStore *store in stores) {
         if (CDIsCustomStore(store)) {
@@ -1097,23 +1103,25 @@ NSArray *CDStoreFetch(NSManagedObjectContext *context, NSFetchRequest *request, 
         }
         sqlite3 *db = CDStoreDatabase(store);
         if (!db) continue;
-        NSMutableArray *properties = [NSMutableArray array];
-        NSString *sql = CDSelectRows(entity, properties);
-        sqlite3_stmt *statement = NULL;
-        if (sqlite3_prepare_v2(db, [sql UTF8String], -1, &statement, NULL) != SQLITE_OK) {
-            CDReturnError(error, CDSQLiteError(db, @"Could not prepare a fetch"));
-            return nil;
+        for (NSEntityDescription *kind in kinds) {
+            NSMutableArray *properties = [NSMutableArray array];
+            NSString *sql = CDSelectRows(kind, properties);
+            sqlite3_stmt *statement = NULL;
+            if (sqlite3_prepare_v2(db, [sql UTF8String], -1, &statement, NULL) != SQLITE_OK) {
+                CDReturnError(error, CDSQLiteError(db, @"Could not prepare a fetch"));
+                return nil;
+            }
+            while (sqlite3_step(statement) == SQLITE_ROW) {
+                NSInteger primaryKey = sqlite3_column_int64(statement, 0);
+                NSManagedObject *object = CDRegisterFetchedObject(context, kind, store, primaryKey);
+                BOOL preserveChanges = object.isUpdated && !request.shouldRefreshRefetchedObjects;
+                CDApplyRow(object, store, statement, properties, preserveChanges);
+                CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
+                [object awakeFromFetch];
+                if ((!request.predicate || [request.predicate evaluateWithObject:object]) && ![objects containsObject:object]) [objects addObject:object];
+            }
+            sqlite3_finalize(statement);
         }
-        while (sqlite3_step(statement) == SQLITE_ROW) {
-            NSInteger primaryKey = sqlite3_column_int64(statement, 0);
-            NSManagedObject *object = CDRegisterFetchedObject(context, entity, store, primaryKey);
-            BOOL preserveChanges = object.isUpdated && !request.shouldRefreshRefetchedObjects;
-            CDApplyRow(object, store, statement, properties, preserveChanges);
-            CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
-            [object awakeFromFetch];
-            if ((!request.predicate || [request.predicate evaluateWithObject:object]) && ![objects containsObject:object]) [objects addObject:object];
-        }
-        sqlite3_finalize(statement);
     }
     return objects;
 }
