@@ -1428,6 +1428,397 @@ static void test_pooling(void) {
     }
 }
 
+static void test_normalization(void) {
+    static float scale[256], offset[256], mean[16], variance[16];
+    for (uint32_t type = 1; type < 7; type++)
+        for (int k = 0; k < 34; k++) {
+            compute_values();
+            for (int i = 0; i < 256; i++) scale[i] = (float)(i % 5) * .5f - .75f, offset[i] = (float)(i % 3) - .5f;
+            for (int i = 0; i < 16; i++) mean[i] = (float)i * .1f, variance[i] = 1 + (float)i * .25f;
+            BNNSLayerParametersNormalization p = {.i_desc = desc(CHW, F32, 0, 3, 2, 4, 0), .o_desc = desc(CHW, F32, 0, 3, 2, 4, 0),
+                .beta_desc = desc(VEC, F32, offset, 4, 0, 0, 0), .gamma_desc = desc(VEC, F32, scale, 4, 0, 0, 0),
+                .moving_mean_desc = desc(VEC, F32, mean, 4, 0, 0, 0), .moving_variance_desc = desc(VEC, F32, variance, 4, 0, 0, 0),
+                .momentum = .9f, .epsilon = .01f, .num_groups = 2, .normalization_axis = 0};
+            if (type == BNNSLayerNorm) p.beta_desc = desc(CHW, F32, offset, 3, 2, 4, 0), p.gamma_desc = desc(CHW, F32, scale, 3, 2, 4, 0);
+            Desc *beta = &p.beta_desc, *gamma = &p.gamma_desc;
+            const BNNSFilterParameters *params = NULL;
+            size_t n = 24, sx = 24, sy = 24, batch = 2;
+            switch (k) {
+            case 0: break;
+            case 1: beta->data = NULL; break;
+            case 2: gamma->data = NULL; break;
+            case 3: beta->data = gamma->data = NULL; break;
+            case 4: p.moving_mean_desc.data = NULL; break;
+            case 5: p.moving_variance_desc.data = NULL; break;
+            case 6: p.moving_mean_desc.data = p.moving_variance_desc.data = NULL; break;
+            case 7: p.activation.function = BNNSActivationFunctionTanh; break;
+            case 8: p.activation.function = BNNSActivationFunctionSoftmax; break;
+            case 9: p.activation.function = BNNSActivationFunctionAbs; break;
+            case 10: params = &client; break;
+            case 11: p.normalization_axis = 1, beta->size[2] = gamma->size[2] = type == BNNSLayerNorm; break;
+            case 12: p.normalization_axis = 2, beta->size[2] = gamma->size[2] = type == BNNSLayerNorm;
+                if (type == BNNSLayerNorm) beta->size[1] = gamma->size[1] = 1; break;
+            case 13: p.normalization_axis = 1, *beta = desc(LM2, F32, offset, 3, 2, 0, 0), *gamma = desc(LM2, F32, scale, 3, 2, 0, 0); break;
+            case 14: p.normalization_axis = 2, *beta = desc(VEC, F32, offset, 3, 0, 0, 0), *gamma = desc(VEC, F32, scale, 3, 0, 0, 0); break;
+            case 15: p.normalization_axis = 3; break;
+            case 16: p.num_groups = 1; break;
+            case 17: p.num_groups = 4; break;
+            case 18: p.num_groups = 3; break;
+            case 19: p.num_groups = 0; break;
+            case 20: p.momentum = 1.5f; break;
+            case 21: p.epsilon = 0; break;
+            case 22: p.i_desc.stride[0] = 1, p.i_desc.stride[1] = 4, p.i_desc.stride[2] = 9, sx = 40; break;
+            case 23: p.i_desc.stride[0] = 2; break;
+            case 24: p.i_desc = desc(VEC, F32, 0, 4, 0, 0, 0), p.o_desc = p.i_desc, n = sx = sy = 4;
+                if (type == BNNSLayerNorm) *beta = desc(VEC, F32, offset, 4, 0, 0, 0), *gamma = desc(VEC, F32, scale, 4, 0, 0, 0); break;
+            case 25: p.o_desc.size[0] = 4; break;
+            case 26: beta->size[0]--; break;
+            case 27: p.moving_mean_desc.data_type = F16; break;
+            /* (Apple's takes integer types and other layouts, and writes nonsense) */
+            case 28: p.normalization_axis = 1; break;
+            case 29: p.momentum = 0; break;
+            case 30: batch = 1; break;
+            case 31: batch = 3; break;
+            case 32: sx = 0; break;
+            case 33: p.i_desc.stride[0] = 1, p.i_desc.stride[1] = 4, p.i_desc.stride[2] = 9, p.o_desc.stride[0] = 1, p.o_desc.stride[1] = 5, p.o_desc.stride[2] = 10, sx = 40, sy = 41; break;
+            }
+            BNNSFilter filter = BNNSFilterCreateLayerNormalization((BNNSFilterType)type, &p, params);
+            printf("normalization %u case %d%s\n", type, k, filter ? "" : ": refused");
+            if (!filter) continue;
+            Desc x = p.i_desc, y = p.o_desc, db = *beta, dg = *gamma;
+            x.data = gradient_x, y.data = gradient_y, db.data = gradient_b, dg.data = gradient_w;
+            int r = BNNSNormalizationFilterApplyBatch(filter, batch, input, sx, result, sy, false);
+            printf("  infer %d", r);
+            show("", F32, result, batch * sy + 1);
+            printf("  backward before training %d\n",
+                BNNSNormalizationFilterApplyBackwardBatch(filter, batch, &x, sx, result, sy, &y, sy, beta->data ? &db : NULL, gamma->data ? &dg : NULL));
+            r = BNNSNormalizationFilterApplyBatch(filter, batch, input, sx, result, sy, true);
+            printf("  train %d", r);
+            show("", F32, result, batch * sy + 1);
+            show("    mean", F32, mean, 5);
+            show("    variance", F32, variance, 5);
+            if (k == 24 && type == BNNSGroupNorm) { /* the gradient of two values is all rounding */
+                BNNSFilterDestroy(filter);
+                continue;
+            }
+            memset(gradient_x, 0, sizeof gradient_x);
+            r = BNNSNormalizationFilterApplyBackwardBatch(filter, batch, &x, sx, result, sy, &y, sy, beta->data ? &db : NULL, gamma->data ? &dg : NULL);
+            printf("  backward %d", r);
+            show("", F32, gradient_x, batch * sx + 1);
+            show("    beta", F32, gradient_b, 24);
+            show("    gamma", F32, gradient_w, 24);
+            printf("  generic %d\n", BNNSFilterApplyBatch(filter, batch, input, sx, result, sy));
+            BNNSFilterDestroy(filter);
+        }
+    static const char *const how[] = {"again", "no in", "no beta", "no gamma", "no out_delta", "no out", "accumulate in",
+        "accumulate beta", "batch 0", "batch 3", "batch 1", "f16 in", "bf16 all"};
+    for (uint32_t type = 2; type < 6; type++) {
+        compute_values();
+        BNNSLayerParametersNormalization p = {.i_desc = desc(CHW, F32, 0, 3, 2, 4, 0), .o_desc = desc(CHW, F32, 0, 3, 2, 4, 0),
+            .beta_desc = desc(VEC, F32, offset, 4, 0, 0, 0), .gamma_desc = desc(VEC, F32, scale, 4, 0, 0, 0),
+            .momentum = .9f, .epsilon = .01f, .num_groups = 2, .activation = {.function = BNNSActivationFunctionTanh}};
+        if (type == BNNSLayerNorm) p.beta_desc = desc(CHW, F32, offset, 3, 2, 4, 0), p.gamma_desc = desc(CHW, F32, scale, 3, 2, 4, 0);
+        BNNSFilter filter = BNNSFilterCreateLayerNormalization((BNNSFilterType)type, &p, NULL);
+        BNNSNormalizationFilterApplyBatch(filter, 2, input, 24, result, 24, true);
+        for (size_t k = 0; k < COUNT(how); k++) {
+            if (k == 4 || k == 9 || k == 10) continue; /* Apple's crashes, or takes the wrong number of inputs */
+            compute_values();
+            BNNSNormalizationFilterApplyBatch(filter, 2, input, 24, result, 24, true);
+            Desc x = p.i_desc, y = p.o_desc, b = p.beta_desc, g = p.gamma_desc;
+            x.data = gradient_x, y.data = gradient_y, b.data = gradient_b, g.data = gradient_w;
+            memset(gradient_b, 0, sizeof gradient_b);
+            memset(gradient_w, 0, sizeof gradient_w);
+            if (k == 6) x.flags = BNNSNDArrayFlagBackpropAccumulate;
+            if (k == 7) b.flags = BNNSNDArrayFlagBackpropAccumulate;
+            if (k == 11) x.data_type = F16;
+            if (k == 12) x.data_type = b.data_type = g.data_type = BF16;
+            int r = BNNSNormalizationFilterApplyBackwardBatch(filter, k == 8 ? 0 : k == 9 ? 3 : k == 10 ? 1 : 2, k == 1 ? NULL : &x, 24,
+                k == 5 ? NULL : result, 24, k == 4 ? NULL : &y, 24, k == 2 ? NULL : &b, k == 3 ? NULL : &g);
+            printf("normalization %u gradients, %s: %d", type, how[k], r);
+            show("", x.data_type, gradient_x, 24);
+            show("  beta", b.data_type, gradient_b, 5);
+            show("  gamma", g.data_type, gradient_w, 5);
+        }
+        BNNSFilterDestroy(filter);
+        for (size_t i = 0; i < 3; i++)
+            for (size_t o = 0; o < 3; o++)
+                for (size_t g = 0; g < 3; g++) {
+                    char from[256], to[256], b[256];
+                    values(types[i], from, 24), values(types[g], b, 24);
+                    memset(to, 0, sizeof to);
+                    p.i_desc.data_type = types[i], p.o_desc.data_type = types[o], p.beta_desc.data_type = p.gamma_desc.data_type = types[g];
+                    p.beta_desc.data = p.gamma_desc.data = b;
+                    filter = BNNSFilterCreateLayerNormalization((BNNSFilterType)type, &p, NULL);
+                    if (!filter) continue;
+                    printf("normalization %u %s to %s by %s: %d", type, tn(types[i]), tn(types[o]), tn(types[g]),
+                        BNNSNormalizationFilterApplyBatch(filter, 1, from, 24, to, 24, true));
+                    show("", types[o], to, 24);
+                    BNNSFilterDestroy(filter);
+                }
+    }
+}
+
+/* Layers that move elements */
+
+static void show_layer(const char *name, BNNSFilter filter, Desc in, Desc out, size_t nx, size_t ny) {
+    printf("%s%s\n", name, filter ? "" : ": refused");
+    if (!filter) return;
+    printf("  apply %d", BNNSFilterApplyBatch(filter, 2, input, nx, result, ny));
+    show(" y", F32, result, 2 * ny + 1);
+    in.data = gradient_x, out.data = gradient_y;
+    for (uint32_t flags = 0; flags < 2; flags++) {
+        in.flags = flags;
+        printf("  backward %d", BNNSFilterApplyBackwardBatch(filter, 2, input, nx, &in, nx, result, ny, &out, ny, NULL, NULL));
+        show(" dx", F32, gradient_x, 2 * nx + 1);
+    }
+    BNNSFilterDestroy(filter);
+}
+
+static const BNNSDataType all_types[] = {F32, F16, BF16, I8, U8, I16, U16, I32, U32, I64, U64, BOOLE};
+
+static void test_padding(void) {
+    static const size_t sizes[][4] = {{1, 2, 0, 0}, {2, 2, 1, 0}, {3, 0, 0, 1}, {0, 0, 0, 0}, {4, 0, 0, 0}, {2, 1, 2, 2}, {1, 1, 1, 1}, {0, 2, 1, 1}};
+    for (uint32_t mode = 0; mode < 4; mode++)
+        for (size_t k = 0; k < COUNT(sizes); k++) {
+            const size_t *s = sizes[k];
+            float value = -9;
+            compute_values();
+            BNNSLayerParametersPadding p = {.i_desc = desc(CHW, F32, 0, 3, 2, 2, 0), .padding_mode = mode,
+                .o_desc = desc(CHW, F32, 0, 3 + s[0] + s[1] + (k == 6), 2 + s[2] + s[3], 2, 0),
+                .padding_size = {{s[0], s[1]}, {s[2], s[3]}}};
+            memcpy(&p.padding_value, &value, 4);
+            char name[64];
+            snprintf(name, sizeof name, "padding mode %u case %zu", mode, k);
+            show_layer(name, BNNSFilterCreateLayerPadding(&p, NULL), p.i_desc, p.o_desc, 12, p.o_desc.size[0] * p.o_desc.size[1] * 2);
+        }
+    static const uint32_t layouts[] = {VEC, RM, CM, 0x18000, FM1, LM2, FM2, CHW, LM3, FM3, LM4, FM4, 0x58000};
+    for (size_t i = 0; i < COUNT(layouts); i++)
+        for (size_t o = 0; o < COUNT(layouts); o++) {
+            BNNSLayerParametersPadding p = {.i_desc = desc(layouts[i], F32, 0, 3, 3, 2, 2), .o_desc = desc(layouts[o], F32, 0, 4, 3, 2, 2),
+                .padding_size = {{1, 0}}};
+            if (layouts[o] == RM && layouts[i] != RM) continue; /* macOS's leaves gaps */
+            p.i_desc.size[4] = p.o_desc.size[4] = 1;
+            BNNSFilter filter = BNNSFilterCreateLayerPadding(&p, NULL);
+            compute_values();
+            printf("%x to %x %s\n", layouts[i], layouts[o], filter ? "ok" : "refused");
+            if (filter) showr(" apply", BNNSFilterApply(filter, input, result), F32, result, 49);
+            BNNSFilterDestroy(filter);
+        }
+    for (size_t i = 0; i < 9; i++)
+        for (size_t o = 0; o < COUNT(all_types); o++) {
+            BNNSDataType t = all_types[i];
+            char in[256], out[256] = {0};
+            uint64_t bits = 0;
+            set(t, &bits, 0, 3);
+            values(t, in, 8);
+            BNNSLayerParametersPadding p = {.i_desc = desc(VEC, t, 0, 3, 0, 0, 0), .o_desc = desc(VEC, all_types[o], 0, 5, 0, 0, 0),
+                .padding_size = {{1, 1}}, .padding_value = (uint32_t)bits};
+            BNNSFilter filter = BNNSFilterCreateLayerPadding(&p, NULL);
+            printf("padding type %zu to %zu %s", i, o, filter ? "" : "refused\n");
+            if (filter) showr("", BNNSFilterApply(filter, in, out), t, out, 6);
+            BNNSFilterDestroy(filter);
+        }
+}
+
+static void test_permute(void) {
+    static const size_t orders[][3] = {{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {2, 0, 1}, {1, 0, 2}, {0, 1, 3}};
+    static const uint32_t layouts[] = {CHW, LM3, FM3};
+    for (size_t k = 0; k < COUNT(orders); k++)
+        for (size_t l = 0; l < 9; l++) {
+            size_t n[4] = {2, 3, 4, 1};
+            compute_values();
+            BNNSLayerParametersPermute p = {.i_desc = desc(layouts[l / 3], F32, 0, 2, 3, 4, 0),
+                .o_desc = desc(layouts[l % 3], F32, 0, n[orders[k][0]], n[orders[k][1]], n[orders[k][2]], 0)};
+            memcpy(p.permutation, orders[k], sizeof orders[k]);
+            char name[64];
+            snprintf(name, sizeof name, "permute %zu layouts %zu", k, l);
+            show_layer(name, BNNSFilterCreateLayerPermute(&p, NULL), p.i_desc, p.o_desc, 24, 24);
+            BNNSFilter filter = BNNSFilterCreateLayerPermute(&p, NULL);
+            if (!filter) continue;
+            Desc dx = p.i_desc, dy = p.o_desc;
+            dx.data = gradient_x, dy.data = gradient_y;
+            showr("  permute's own", BNNSPermuteFilterApplyBackwardBatch(filter, 2, &dx, 24, &dy, 24), F32, gradient_x, 49);
+            dx.data = gradient_y;
+            printf("  in place %d\n", BNNSPermuteFilterApplyBackwardBatch(filter, 2, &dx, 24, &dy, 24));
+            BNNSFilterDestroy(filter);
+        }
+    for (size_t i = 0; i < COUNT(all_types); i++)
+        for (size_t o = 0; o < COUNT(all_types); o++) {
+            char in[256], out[256] = {0};
+            values(all_types[i], in, 8);
+            BNNSLayerParametersPermute p = {.i_desc = desc(RM, all_types[i], 0, 3, 2, 0, 0), .o_desc = desc(RM, all_types[o], 0, 2, 3, 0, 0),
+                .permutation = {1, 0}};
+            BNNSFilter filter = BNNSFilterCreateLayerPermute(&p, NULL);
+            printf("permute type %zu to %zu %s", i, o, filter ? "" : "refused\n");
+            if (filter) showr("", BNNSFilterApply(filter, in, out), all_types[o], out, 7);
+            BNNSFilterDestroy(filter);
+        }
+}
+
+static void test_embedding(void) {
+    static float dictionary[64];
+    /* (macOS's aborts for a dictionary of one axis and for types it can't convert) */
+    for (int k = 0; k < 17; k++) {
+        int32_t in[8] = {0, 3, 3, 1, 2, 0, 4, 3};
+        compute_values();
+        for (int i = 0; i < 64; i++) dictionary[i] = (float)i + 1;
+        BNNSLayerParametersEmbedding p = {.i_desc = desc(VEC, I32, 0, 4, 0, 0, 0), .dictionary = desc(LM2, F32, dictionary, 3, 5, 0, 0),
+            .o_desc = desc(LM2, F32, 0, 3, 4, 0, 0), .padding_idx = 99};
+        switch (k) {
+        case 1: p.padding_idx = 3; break;
+        case 2: p.max_norm = 10; break;
+        case 3: p.max_norm = 10, p.norm_type = 1; break;
+        case 4: p.max_norm = 10, p.norm_type = 3; break;
+        case 5: p.max_norm = 10, p.norm_type = INFINITY; break;
+        case 6: p.flags = BNNSEmbeddingFlagScaleGradientByFrequency; break;
+        case 7: in[1] = 7; break;
+        case 8: in[1] = -1; break;
+        case 9: p.dictionary.layout = FM2; break;
+        case 10: p.i_desc = desc(LM2, I32, 0, 2, 2, 0, 0), p.o_desc = desc(LM3, F32, 0, 3, 2, 2, 0); break;
+        case 11: p.dictionary.layout = CM; break;
+        case 12: p.dictionary.layout = RM; break;
+        case 13: p.dictionary = desc(LM3, F32, dictionary, 3, 1, 5, 0), p.o_desc = desc(LM3, F32, 0, 3, 1, 4, 0); break;
+        case 14: p.o_desc.size[0] = 4; break;
+        case 15: p.o_desc.layout = FM2; break;
+        case 16: p.i_desc.data_type = F32; break;
+        }
+        BNNSFilter filter = BNNSFilterCreateLayerEmbedding(&p, NULL);
+        printf("embedding case %d%s\n", k, filter ? "" : ": refused");
+        if (!filter) continue;
+        printf("  apply %d", BNNSFilterApplyBatch(filter, 2, in, 4, result, 12));
+        show(" y", F32, result, 25);
+        show("  dictionary", F32, dictionary, 16);
+        Desc dw = p.dictionary, dy = p.o_desc;
+        dw.data = gradient_w, dy.data = gradient_y;
+        for (uint32_t flags = 0; flags < 2; flags++) {
+            dw.flags = flags;
+            printf("  backward %d", BNNSFilterApplyBackwardBatch(filter, 2, in, 4, NULL, 0, result, 12, &dy, 12, &dw, NULL));
+            show(" dw", F32, gradient_w, 16);
+        }
+        BNNSFilterDestroy(filter);
+    }
+    for (size_t i = 3; i < 11; i++)
+        for (size_t t = 0; t < COUNT(all_types); t++) {
+            char in[64], table[256], out[256] = {0};
+            for (size_t k = 0; k < 4; k++) set(all_types[i], in, k, (double)((k * 3) % 5));
+            values(all_types[t], table, 16);
+            BNNSLayerParametersEmbedding p = {.i_desc = desc(VEC, all_types[i], 0, 4, 0, 0, 0), .padding_idx = 99,
+                .dictionary = desc(LM2, all_types[t], table, 3, 5, 0, 0), .o_desc = desc(LM2, all_types[t], 0, 3, 4, 0, 0)};
+            BNNSFilter filter = BNNSFilterCreateLayerEmbedding(&p, NULL);
+            printf("embedding type %zu of %zu %s", i, t, filter ? "" : "refused\n");
+            if (filter) showr("", BNNSFilterApply(filter, in, out), all_types[t], out, 13);
+            BNNSFilterDestroy(filter);
+        }
+}
+
+/* The elements are random, so what is compared is the share kept, the scale and what goes together. */
+static void test_dropout(void) {
+    static float ones[24000], y[24000], dx[24000];
+    for (int i = 0; i < 24000; i++) ones[i] = 1;
+    for (int c = 0; c < 16; c++)
+        for (int r = 0; r < 4; r++) {
+            float rate = (float[]){0, .25f, .5f, 1}[r];
+            BNNSLayerParametersDropout p = {.i_desc = desc(CHW, F32, 0, 20, 30, 20, 0), .o_desc = desc(CHW, F32, 0, 20, 30, 20, 0),
+                .rate = rate, .seed = 5, .control = (uint8_t)c};
+            BNNSFilter filter = BNNSFilterCreateLayerDropout(&p, NULL);
+            int result = BNNSFilterApplyBatch(filter, 2, ones, 12000, y, 12000);
+            Desc x = p.i_desc, o = p.o_desc;
+            x.data = dx, o.data = ones;
+            int back = BNNSFilterApplyBackwardBatch(filter, 2, ones, 12000, &x, 12000, y, 12000, &o, 12000, NULL, NULL);
+            size_t kept = 0, other = 0, along[4] = {0};
+            for (size_t i = 0; i < 24000; i++) {
+                kept += y[i] != 0;
+                other += y[i] != 0 && fabsf(y[i] * (1 - rate) - 1) > 1e-6f;
+                along[0] += i % 20 && y[i] != y[i - 1];
+                along[1] += i / 20 % 30 && y[i] != y[i - 20];
+                along[2] += i / 600 % 20 && y[i] != y[i - 600];
+                along[3] += i >= 12000 && y[i] != y[i - 12000];
+            }
+            bool share = c & 7 ? true : fabs((double)kept / 24000 - (1 - rate)) < .02;
+            printf("dropout %d rate %g: %d, %d, share %s, others %zu, varies %d %d %d %d, same mask %d\n", c, rate, result, back,
+                share ? "right" : "wrong", other, !!along[0], !!along[1], !!along[2], c & 7 ? 0 : !!along[3], !memcmp(dx, y, sizeof y));
+            BNNSFilterDestroy(filter);
+        }
+    for (size_t i = 0; i < COUNT(all_types); i++)
+        for (size_t o = 0; o < COUNT(all_types); o++) {
+            BNNSLayerParametersDropout p = {.i_desc = desc(VEC, all_types[i], 0, 4, 0, 0, 0), .o_desc = desc(VEC, all_types[o], 0, 4, 0, 0, 0), .rate = .5f};
+            BNNSFilter filter = BNNSFilterCreateLayerDropout(&p, NULL);
+            if (filter) printf("dropout type %zu to %zu\n", i, o);
+            BNNSFilterDestroy(filter);
+        }
+    for (int k = 0; k < 3; k++) {
+        BNNSLayerParametersDropout p = {.i_desc = desc(VEC, F32, 0, 4, 0, 0, 0), .o_desc = desc(VEC, F32, 0, 4 + (k == 2), 0, 0, 0),
+            .rate = (float[]){-.1f, 1.1f, .5f}[k]};
+        printf("dropout bad %d %s\n", k, BNNSFilterCreateLayerDropout(&p, NULL) ? "ok" : "refused");
+    }
+}
+
+static void test_resize(void) {
+    static const size_t sizes[][2] = {{4, 8}, {4, 12}, {8, 4}, {12, 4}, {4, 6}, {4, 5}, {4, 7}, {5, 3}, {7, 4}, {4, 3}, {1, 4}, {4, 1}, {6, 2}, {4, 4}, {2, 6}};
+    for (uint32_t method = 0; method < 3; method++)
+        for (int corners = 0; corners < 2; corners++) {
+            char name[64];
+            for (size_t k = 0; k < COUNT(sizes); k++) {
+                if (method == 1 && corners && sizes[k][1] == 1) continue; /* not a number in macOS */
+                compute_values();
+                BNNSLayerParametersResize p = {.method = method, .align_corners = corners,
+                    .i_desc = desc(VEC, F32, 0, sizes[k][0], 0, 0, 0), .o_desc = desc(VEC, F32, 0, sizes[k][1], 0, 0, 0)};
+                snprintf(name, sizeof name, "resize method %u corners %d case %zu", method, corners, k);
+                show_layer(name, BNNSFilterCreateLayerResize(&p, NULL), p.i_desc, p.o_desc, sizes[k][0], sizes[k][1]);
+            }
+            static const uint32_t layouts[] = {LM2, FM2, CM, RM, CHW, LM3, LM4, FM4};
+            for (size_t k = 0; k < COUNT(layouts); k++) {
+                compute_values();
+                BNNSLayerParametersResize p = {.method = method, .align_corners = corners,
+                    .i_desc = desc(layouts[k], F32, 0, 3, 2, 2, 2), .o_desc = desc(layouts[k], F32, 0, 5, 4, 2, 2)};
+                size_t rest = k < 4 ? 1 : k < 6 ? 2 : 4;
+                snprintf(name, sizeof name, "resize method %u corners %d layout %x", method, corners, layouts[k]);
+                show_layer(name, BNNSFilterCreateLayerResize(&p, NULL), p.i_desc, p.o_desc, 6 * rest, 20 * rest);
+            }
+        }
+    for (size_t i = 0; i < COUNT(all_types); i++)
+        for (size_t o = 0; o < COUNT(all_types); o++) {
+            BNNSLayerParametersResize p = {.i_desc = desc(VEC, all_types[i], 0, 4, 0, 0, 0), .o_desc = desc(VEC, all_types[o], 0, 8, 0, 0, 0)};
+            BNNSFilter filter = BNNSFilterCreateLayerResize(&p, NULL);
+            char in[64], out[128];
+            values(all_types[i], in, 4);
+            if (filter) printf("resize type %zu to %zu", i, o), showr("", BNNSFilterApply(filter, in, out), all_types[o], out, 8);
+            BNNSFilterDestroy(filter);
+        }
+}
+
+static void test_cropresize(void) {
+    static const float boxes[][8] = {{1, 2, 4, 6, 0, 0, 3, 3}, {.5f, 1, 3, 7, 1, 1, 7, 8}, {-1, -2, 9, 10, -.5f, 6.5f, 6.5f, 7.5f}, {4, 6, 1, 2, 2, 2, 2, 2}};
+    for (uint32_t sampling = 0; sampling < 6; sampling++) {
+        if (sampling == BNNSLinearSamplingUnalignCorners) continue; /* macOS's ignores the box */
+        for (uint32_t box = 0; box < 4; box++)
+            for (size_t k = 0; k < COUNT(boxes); k++)
+                for (int variant = 0; variant < 5; variant++) {
+                    if (!sampling && box == 3 && k == 1 && variant == 2) continue; /* rounding decides what is inside */
+                    compute_values();
+                    float roi[10];
+                    memcpy(roi, boxes[k], sizeof boxes[k]);
+                    BNNSLayerParametersCropResize p = {.normalized_coordinates = variant == 1, .spatial_scale = variant == 2 ? .5f : 1,
+                        .extrapolation_value = -5, .sampling_mode = sampling, .box_coordinate_mode = box, .method = BNNSInterpolationMethodLinear};
+                    if (variant == 1) for (int i = 0; i < 8; i++) roi[i] /= 8;
+                    size_t width = variant == 3 ? 1 : 4, batch = 2;
+                    Desc in = desc(LM4, F32, input, 8, 7, 2, 2), r = desc(LM2, F32, roi, 4, 2, 0, 0);
+                    if (variant == 4) {
+                        memcpy(roi + 1, boxes[k], 16), memcpy(roi + 6, boxes[k] + 4, 16);
+                        roi[0] = 1, roi[5] = 0, r.size[0] = 5, batch = 1;
+                    }
+                    Desc out = desc(0x58000, F32, result, width, 3, 2, batch);
+                    out.size[4] = 2;
+                    printf("crop sampling %u box %u case %zu %d: %d", sampling, box, k, variant, BNNSCropResize(&p, &in, &r, &out, NULL));
+                    show("", F32, result, width * 3 * 2 * batch * 2 + 1);
+                    if (sampling == 5) continue;
+                    in.data = gradient_x, out.data = gradient_y;
+                    printf("  back %d", BNNSCropResizeBackward(&p, &in, &r, &out, NULL));
+                    show("", F32, gradient_x, 225);
+                }
+    }
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -1445,6 +1836,13 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"convolution", test_convolution},
     {"convolution2", test_convolution2},
     {"pooling", test_pooling},
+    {"normalization", test_normalization},
+    {"padding", test_padding},
+    {"permute", test_permute},
+    {"embedding", test_embedding},
+    {"dropout", test_dropout},
+    {"resize", test_resize},
+    {"cropresize", test_cropresize},
 };
 
 int main(int argc, char **argv) {

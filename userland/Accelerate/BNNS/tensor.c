@@ -5,7 +5,7 @@
 
 /* The conversions BNNSCopy makes: between floats, float to int32, any type to float32 and
  * integers to wider ones of the same signedness. */
-static bool convertible(uint32_t from, uint32_t to) {
+bool bn_convertible(uint32_t from, uint32_t to) {
     if (!bn_type_size(from) || !bn_type_size(to)) return false;
     if (from == to || to == BN_F32) return true;
     if (from == BNNSDataTypeBoolean) return false;
@@ -38,9 +38,9 @@ static void move(const View *to, size_t o, const View *from, size_t i) {
 }
 
 /* to[i] = from[i] over to's sizes; like macOS, `from`'s own sizes don't matter. */
-static int copy(const View *to, const View *from) {
+int bn_copy(const View *to, const View *from) {
     if (!to->p || !from->p) return BN_FAIL;
-    if (!convertible(from->type, to->type)) return BN_UNSUPPORTED;
+    if (!bn_convertible(from->type, to->type)) return BN_UNSUPPORTED;
     if (!bn_count(to)) return 0;
     size_t idx[BN_RANK] = {0};
     do move(to, bn_off(to, idx), from, bn_off(from, idx));
@@ -57,7 +57,7 @@ int BNNSCopy(BNNSNDArrayDescriptor *dest, const BNNSNDArrayDescriptor *src, cons
         uint32_t other = matrix_layout(dest->layout) ? src->layout : dest->layout;
         if (other == BNNSDataLayoutColumnMajorMatrix || bn_first_major(other)) return BN_UNSUPPORTED;
     }
-    return copy(&to, &from);
+    return bn_copy(&to, &from);
 }
 
 int BNNSTranspose(BNNSNDArrayDescriptor *dest, const BNNSNDArrayDescriptor *src, size_t axis0, size_t axis1,
@@ -71,7 +71,7 @@ int BNNSTranspose(BNNSNDArrayDescriptor *dest, const BNNSNDArrayDescriptor *src,
     from.n[axis1] = n;
     from.s[axis1] = s;
     if (!bn_same_sizes(&to, &from)) return BN_UNSUPPORTED;
-    return copy(&to, &from);
+    return bn_copy(&to, &from);
 }
 
 /* Tiling */

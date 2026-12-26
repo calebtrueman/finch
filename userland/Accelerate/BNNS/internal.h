@@ -96,6 +96,18 @@ void bn_add(const View *v, const float *in); /* v += in */
 /* Stores a gradient as its descriptor's flags ask: set or accumulate. */
 void bn_store_delta(const Desc *d, const View *v, const float *in);
 
+/* The conversions BNNSCopy makes, and a copy over to's sizes. */
+bool bn_convertible(uint32_t from, uint32_t to);
+int bn_copy(const View *to, const View *from);
+
+/* A small generator for what needs no documented sequence (Steele, Lea and Flood's SplitMix64). */
+static inline uint64_t bn_random(uint64_t *state) {
+    uint64_t z = *state += 0x9e3779b97f4a7c15;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
+    return z ^ (z >> 31);
+}
+
 /* Activations */
 bool bn_activation_known(uint32_t function);
 bool bn_activation_elementwise(uint32_t function);
