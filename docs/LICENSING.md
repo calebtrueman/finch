@@ -62,6 +62,8 @@ Contributions are accepted under the same dual license (inbound = outbound).
 | Asahi **documentation** (wiki, register notes) | Docs | Use as reference |
 | Asahi Linux kernel code, **dual-licensed** files (e.g. `drivers/gpu/drm/asahi`: `GPL-2.0-only OR MIT`) | MIT option | Import under MIT. Keep the SPDX line and copyright. |
 | Asahi Linux kernel code, **GPL-only** files | GPL-2.0 | **Reference only, under the clean-room rule** |
+| Aurora Silicon kernel, **dual-licensed** files (most of `drivers/gpu/drm/{asahi,apple}`, `drivers/soc/apple`; the Apple device trees) | MIT option | May be imported under MIT, file by file, after the provenance check below. Keep the SPDX line and copyright. |
+| Aurora Silicon kernel's **GPL-only** files, and Aura (Aurora's boot loader, `MIT AND GPL-2.0-only`) | GPL-2.0 | **Reference only, under the clean-room rule.** Take the MIT parts of the boot loader from m1n1. |
 | GNUstep | LGPL | Case by case. Dynamic linking is fine; avoid copying it into APSL/MIT files. |
 | Darling | GPL-3.0 | Ideas and research only. No code. |
 | Apple proprietary binaries (kexts, frameworks, firmware) | Apple EULA | **Never committed, never redistributed.** Since 2026-10-08 only the kexts (and firmware) are loaded, from the user's own macOS install at runtime. Closed libraries and frameworks are never loaded. |
@@ -102,6 +104,20 @@ kext produces something nobody can legally distribute.
    Linux source line by line.
 3. When a driver is substantially informed by a specific Linux driver, record that in the
    commit message so provenance is auditable.
+
+### Aurora Silicon
+
+Aurora's [policies](https://aurorasilicon.org/docs/policies/) say its approach to
+decompilation differs from Asahi's, and ask that nothing derived from its work go to
+upstream projects. So:
+
+1. An `OR MIT` line covers only what its author had the right to license. Before
+   importing a file, read its history and comments for signs that it was transcribed
+   from decompiled Apple code. If so, or if in doubt, use only the hardware facts and
+   write the code ourselves.
+2. Never import binary blobs or firmware tables from it.
+3. Pin the commit, and record the source file in the commit message.
+4. Don't send findings that came from Aurora to Asahi, m1n1 or QEMU.
 
 ## Firmware
 

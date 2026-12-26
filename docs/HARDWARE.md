@@ -9,13 +9,21 @@
 | macOS | 26.4.1 (25E253) |
 | Kernel | `xnu-12377.101.15~1/RELEASE_ARM64_T8132` (source tag published upstream ✔) |
 
-## Asahi coverage by SoC (as of Oct 2026)
+## Open coverage by SoC (as of Dec 2026)
 
-| SoC | Asahi status | Implication for Finch |
+| SoC | Asahi Linux | Aurora Silicon |
 |---|---|---|
-| M1 / M2 family | Mature, well documented | Best driver-replacement target |
-| M3 family | Officially supported since Sep 2026 (GPU 3D still weak) | Good |
-| M4 / M5 | Bring-up in progress | Least documentation; we'd be doing original RE |
+| M1 / M2 family | Mature, well documented | Supported (Asahi's work) |
+| M3 family | Officially supported since Sep 2026 (GPU 3D still weak) | Supported |
+| M4 family | Bring-up in progress | Mostly working by its own records |
+| M5, M6, A18 Pro | M5 bring-up in progress | Supported to varying degrees |
+
+[Aurora Silicon](https://aurorasilicon.org/) began as a fork of Asahi's boot loader and
+kernel. Its [validation board](https://github.com/aurora-silicon/hardware-validation)
+reports the display, NVMe, SMC, USB-C, input, sound, Wi-Fi, Bluetooth, GPU and sleep
+working on M4 Macs, mostly the MacBook Airs and the Mac mini. On this Mac's board
+(j604), most entries were still untested on 2026-12-26. Finch has not checked any of
+these results itself.
 
 ## Test strategy: M4 only
 
@@ -62,7 +70,18 @@ so internal space stays free for the Tier 3 container (≥40 GB).
 
 ## M4-specific reality
 
-Asahi's M4 (T8132) work is still in progress. For Phase 3, we'll be doing original
-reverse engineering on M4 alongside them, using m1n1 hypervisor tracing of macOS, not
-just reading their docs. Their M1–M3 findings still carry over heavily; Apple reuses
-most IP blocks across generations.
+Phase 3's first reference for the M4 (T8132) is Aurora's
+[kernel](https://github.com/aurora-silicon/linux) (read at `757d24901d5f`):
+
+- `arch/arm64/boot/dts/apple/t8132*.dtsi` and `t8132-j604*.dts*` (`GPL-2.0+ OR MIT`)
+  describe this Mac's devices, power domains and tunables.
+- `drivers/gpu/drm/asahi`, `drivers/gpu/drm/apple` (DCP) and most of
+  `drivers/soc/apple` are dual-licensed with MIT.
+- The AIC, DART page-table and NVMe drivers are GPL-only, and `rtkit.c`, `sart.c` and
+  `macsmc.c` are partly so: facts only, under the clean-room rule.
+- Its boot loader, [Aura](https://github.com/aurora-silicon/aura), has notes on running
+  under SPTM (`docs/sptm-*.md`). Aurora's changes there are GPL-only; use m1n1 for code.
+
+[LICENSING.md](LICENSING.md) has the import rules. What Aurora doesn't cover we find by
+tracing macOS under a hypervisor, and every fact taken from it is checked on this Mac
+before a driver writes to the hardware.

@@ -42,7 +42,7 @@ a user-facing requirement. Each check needs the evidence listed.
 ### Install and boot
 - [ ] The isolated Finch APFS container on the M4, with permissive security for it only (paused).
 - [ ] The Finch root image on its own APFS volume (bare metal).
-- [ ] Open drivers, boot path first: AIC and DART; ANS (NVMe); DCP (displays); SMC and PMGR (power, sleep, battery); USB, keyboard, trackpad, audio; Wi-Fi and Bluetooth; AGX with Mesa's asahi driver.
+- [ ] Open drivers, boot path first: AIC and DART; ANS (NVMe); DCP (displays); SMC and PMGR (power, sleep, battery); USB, keyboard, trackpad, audio; Wi-Fi and Bluetooth; AGX with Mesa's asahi driver. Aurora Silicon's M4 device trees and dual-licensed drivers are the first reference ([HARDWARE.md](HARDWARE.md)).
 - [ ] Standalone install with no macOS on the Mac, offline as far as the hardware allows, run from recoveryOS, with a working recovery path.
 - [ ] Switching the booted system version (updates).
 - [ ] POSIX conformance runs, alongside the bare-metal userland.
