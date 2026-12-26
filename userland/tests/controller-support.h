@@ -14,7 +14,7 @@
     } while (0)
 
 /* Addresses, and the private name of mutable arrays, masked. */
-static NSString *
+__attribute__((unused)) static NSString *
 scrubbed(NSString *s)
 {
     if (!s)
@@ -25,7 +25,7 @@ scrubbed(NSString *s)
     return [s stringByReplacingOccurrencesOfString:@"\r" withString:@"/"];
 }
 
-static NSString *
+__attribute__((unused)) static NSString *
 path_string(NSIndexPath *p)
 {
     if (!p)
@@ -36,7 +36,7 @@ path_string(NSIndexPath *p)
     return [parts componentsJoinedByString:@"."];
 }
 
-static NSString *
+__attribute__((unused)) static NSString *
 paths_string(NSArray *paths)
 {
     NSMutableArray *a = [NSMutableArray array];
@@ -45,7 +45,7 @@ paths_string(NSArray *paths)
     return [NSString stringWithFormat:@"[%@]", [a componentsJoinedByString:@" "]];
 }
 
-static NSIndexPath *
+__attribute__((unused)) static NSIndexPath *
 path(NSString *s)
 {
     NSIndexPath *p = nil;
@@ -64,13 +64,13 @@ paths(NSString *s)
     return a;
 }
 
-static NSString *
+__attribute__((unused)) static NSString *
 name_of(id object)
 {
     return object ? ([object valueForKey:@"name"] ?: @"?") : @"nil";
 }
 
-static NSString *
+__attribute__((unused)) static NSString *
 names(NSArray *objects)
 {
     NSMutableArray *a = [NSMutableArray array];
@@ -80,7 +80,7 @@ names(NSArray *objects)
 }
 
 /* A node's subtree, as name(children...); "*" for the root. */
-static NSString *
+__attribute__((unused)) static NSString *
 tree_string(NSTreeNode *node)
 {
     NSMutableString *s = [NSMutableString stringWithString:node.indexPath.length ? name_of(node.representedObject) : @"*"];

@@ -1784,7 +1784,9 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     if (!view || ![view respondsToSelector:@selector(setObjectValue:)])
         return;
     if ([self _finchProvidesObjectValues])
-        [(id)view setObjectValue:[self _finchObjectValueForColumn:column row:row]];
+        /* (a cell view shows the row's object, whatever the column's value is bound to) */
+        [(id)view setObjectValue:([column _finchHasValueBinding] ? [self _finchContentObjectAtRow:row] : nil)
+                                     ?: [self _finchObjectValueForColumn:column row:row]];
 }
 
 - (NSTableRowView *)_finchMakeRowView:(NSInteger)row
@@ -2586,8 +2588,9 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
 
 - (Class)_finchValueClassForBinding:(NSString *)binding
 {
-    if ([binding isEqualToString:NSContentBinding] || [binding isEqualToString:NSSortDescriptorsBinding])
-        return [NSArray class];
+    if ([binding isEqualToString:NSContentBinding] || [binding isEqualToString:NSSortDescriptorsBinding] ||
+        [binding isEqualToString:NSDoubleClickArgumentBinding] || [binding isEqualToString:NSDoubleClickTargetBinding])
+        return [NSObject class];
     if ([binding isEqualToString:NSSelectionIndexesBinding])
         return [NSIndexSet class];
     if ([binding isEqualToString:NSRowHeightBinding])
@@ -2642,10 +2645,16 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     [super _finchBindingChanged:b];
 }
 
+- (NSDictionary *)_finchDefaultOptionsForBinding:(NSString *)binding
+{
+    if ([binding isEqualToString:NSSelectionIndexesBinding] || [binding isEqualToString:NSSortDescriptorsBinding])
+        return FinchSelectionBindingOptions();
+    return [super _finchDefaultOptionsForBinding:binding];
+}
+
 - (void)_finchBindingRemoved:(NSString *)binding
 {
-    if ([binding isEqualToString:NSContentBinding])
-        [self reloadData];
+    /* (the rows stay as they were until reloaded, as Apple's) */
     [super _finchBindingRemoved:binding];
 }
 

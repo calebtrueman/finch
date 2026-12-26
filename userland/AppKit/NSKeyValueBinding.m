@@ -716,6 +716,16 @@ control_value_options(BOOL text)
     return d;
 }
 
+/* Those of a selection or sort descriptors binding. */
+NSDictionary *
+FinchSelectionBindingOptions(void)
+{
+    NSMutableDictionary *d = [[generic_options() mutableCopy] autorelease];
+    [d setObject:@NO forKey:NSAlwaysPresentsApplicationModalAlertsBindingOption];
+    [d setObject:@NO forKey:NSValidatesImmediatelyBindingOption];
+    return d;
+}
+
 #pragma mark - NSObject's bindings
 
 static NSMutableDictionary *exposed_by_class; /* class name -> NSMutableArray */
@@ -1026,6 +1036,11 @@ apply_conditions(NSControl *control, _FinchBinding *b, int kind)
         return [NSNumber class];
     if ([binding isEqualToString:NSFontBinding])
         return [NSFont class];
+    if ([binding isEqualToString:NSFontBoldBinding] || [binding isEqualToString:NSFontItalicBinding] ||
+        [binding isEqualToString:NSFontSizeBinding])
+        return [NSNumber class];
+    if ([binding isEqualToString:NSFontNameBinding] || [binding isEqualToString:NSFontFamilyNameBinding])
+        return [NSString class];
     if ([binding isEqualToString:NSTextColorBinding])
         return [NSColor class];
     return [super _finchValueClassForBinding:binding];

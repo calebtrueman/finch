@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Column browser: item delegates use Finch row views; old delegates receive
- * an NSMatrix. Both paths share branch loading, paths and selection. */
+ * an NSMatrix, as do browsers bound to a tree of nodes (a tree controller's
+ * arrangedObjects). All share branch loading, paths and selection. */
 #import "NSControl_Finch.h"
+#import "NSKeyValueBinding_Finch.h"
 #include <math.h>
 #import <objc/message.h>
 NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
@@ -11,6 +13,11 @@ NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
 - (void)_finchUserSelect:(NSIndexSet *)indexes column:(NSInteger)column doubleClick:(BOOL)doubleClick;
 - (CGFloat)_finchHeightOfRow:(NSInteger)row column:(NSInteger)column;
 - (void)_finchKey:(NSEvent *)event column:(NSInteger)column;
+- (NSTreeNode *)_finchBoundRoot;
+- (void)_finchShowNode:(NSTreeNode *)node inCell:(NSBrowserCell *)cell;
+- (NSString *)_finchBoundValueKey;
+- (void)_finchFollowBoundTree;
+- (void)_finchPushSelectedPaths;
 @end
 @interface FinchBrowserRows : NSView {
   @public
@@ -29,9 +36,34 @@ NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
     NSMatrix *matrix;
     CGFloat width;
     NSInteger index;
+    NSString *watched; /* the key path watched on the items (tree nodes), or nil */
 }
+- (void)watch:(NSString *)keyPath;
 @end
+static char nodeContext;
 @implementation FinchBrowserColumn
+/* Bound rows are drawn again when their value changes. */
+- (void)watch:(NSString *)keyPath
+{
+    if (watched)
+        for (NSTreeNode *node in items)
+            [node removeObserver:self forKeyPath:watched context:&nodeContext];
+    [watched release];
+    watched = [keyPath copy];
+    if (watched)
+        for (NSTreeNode *node in items)
+            [node addObserver:self forKeyPath:watched options:0 context:&nodeContext];
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context
+{
+    if (context == &nodeContext)
+        [rows setNeedsDisplay:YES];
+    else
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
 - (instancetype)init
 {
     if ((self = [super init])) {
@@ -43,6 +75,7 @@ NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
 }
 - (void)dealloc
 {
+    [self watch:nil];
     [scroll removeFromSuperview];
     [items release];
     [cells release];
@@ -119,6 +152,22 @@ NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
 }
 @end
 
+/* The matrix's selected cells, the first one its selected cell. */
+static void
+select_in_matrix(NSMatrix *matrix, NSIndexSet *rows)
+{
+    [matrix deselectAllCells];
+    if (rows.count == 1) {
+        [matrix selectCellAtRow:rows.firstIndex column:0];
+        return;
+    }
+    [rows enumerateIndexesWithOptions:NSEnumerationReverse
+                           usingBlock:^(NSUInteger row, BOOL *stop) {
+                             [matrix setSelectionFrom:row to:row anchor:row highlight:YES];
+                             [[matrix cellAtRow:row column:0] setHighlighted:NO];
+                           }];
+}
+
 @implementation NSBrowser {
     NSMutableArray *_columns;
     NSBrowserCell *_prototype;
@@ -132,7 +181,7 @@ NSNotificationName NSBrowserColumnConfigurationDidChangeNotification =
     NSInteger _maximumVisible, _firstVisible;
     NSBrowserColumnResizingType _resizing;
     BOOL _loaded, _itemBased, _reuse, _horizontal, _autohide, _separates, _titled, _multiple, _branches, _empty,
-        _previousTitle, _arrowAction, _allResize, _typeSelect;
+        _previousTitle, _arrowAction, _allResize, _typeSelect, _pushingPaths;
 }
 + (Class)cellClass
 {
@@ -400,7 +449,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     FinchBrowserColumn *c = [[FinchBrowserColumn alloc] init];
     c->index = old + 1;
     if (c->index == 0)
-        c->parent = [_root retain];
+        c->parent = [([self _finchBoundRoot] ?: _root) retain];
     else
         c->parent = [[self itemAtRow:[self selectedRowInColumn:old] inColumn:old] retain];
     c->width = _defaultWidth > 0 ? MAX(_minWidth, _defaultWidth) : _minWidth;
@@ -442,11 +491,13 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     FinchBrowserColumn *c = [self _finchColumn:index];
     if (!c)
         return;
+    BOOL bound = [self _finchBoundRoot] != nil;
     NSMutableArray *oldSelection = [NSMutableArray array];
     [c->selection enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
       if (row < c->cells.count)
-          [oldSelection addObject:_itemBased && row < c->items.count ? c->items[row] : [c->cells[row] stringValue]];
+          [oldSelection addObject:(_itemBased || bound) && row < c->items.count ? c->items[row] : [c->cells[row] stringValue]];
     }];
+    [c watch:nil];
     [c->items removeAllObjects];
     [c->cells removeAllObjects];
     [c->selection removeAllIndexes];
@@ -466,7 +517,12 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
             [c->cells addObject:cell];
         }
     } else if (c->matrix) {
-        if ([_delegate respondsToSelector:@selector(browser:createRowsForColumn:inMatrix:)])
+        if (bound) {
+            [c->items addObjectsFromArray:[c->parent childNodes]];
+            [c->matrix renewRows:c->items.count columns:1];
+            NSString *key = [self _finchBoundValueKey];
+            [c watch:key ? [@"representedObject." stringByAppendingString:key] : nil];
+        } else if ([_delegate respondsToSelector:@selector(browser:createRowsForColumn:inMatrix:)])
             [_delegate browser:self createRowsForColumn:index inMatrix:c->matrix];
         else {
             NSInteger count = [_delegate respondsToSelector:@selector(browser:numberOfRowsInColumn:)]
@@ -481,16 +537,13 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     }
     for (NSUInteger row = 0; row < c->cells.count; row++) {
         NSBrowserCell *cell = [self loadedCellAtRow:row column:index];
-        id value = _itemBased ? c->items[row] : cell.stringValue;
+        id value = _itemBased || bound ? c->items[row] : cell.stringValue;
         if ([oldSelection containsObject:value])
             [c->selection addIndex:row];
         cell.state = [c->selection containsIndex:row] ? NSControlStateValueOn : NSControlStateValueOff;
     }
     if (c->matrix) {
-        [c->matrix deselectAllCells];
-        [c->selection enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
-          [c->matrix selectCellAtRow:row column:0];
-        }];
+        select_in_matrix(c->matrix, c->selection);
     }
     BOOL branch = c->selection.count == 1 && ![[self loadedCellAtRow:c->selection.firstIndex column:index] isLeaf];
     FinchBrowserColumn *next = [self _finchColumn:index + 1];
@@ -519,6 +572,8 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     if (!c || row < 0 || row >= (NSInteger)c->cells.count)
         return nil;
     NSBrowserCell *cell = c->cells[row];
+    if (!_itemBased && row < (NSInteger)c->items.count)
+        [self _finchShowNode:c->items[row] inCell:cell];
     if ([_delegate respondsToSelector:@selector(browser:willDisplayCell:atRow:column:)])
         [_delegate browser:self willDisplayCell:cell atRow:row column:index];
     cell.loaded = YES;
@@ -536,6 +591,8 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
 }
 - (BOOL)isLeafItem:(id)item
 {
+    if (!_itemBased && [item isKindOfClass:[NSTreeNode class]])
+        return [item isLeaf];
     return [_delegate respondsToSelector:@selector(browser:isLeafItem:)] ? [_delegate browser:self isLeafItem:item]
                                                                          : YES;
 }
@@ -579,10 +636,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     for (NSUInteger row = 0; row < c->cells.count; row++)
         [c->cells[row] setState:[selection containsIndex:row] ? NSControlStateValueOn : NSControlStateValueOff];
     if (c->matrix) {
-        [c->matrix deselectAllCells];
-        [selection enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
-          [c->matrix selectCellAtRow:row column:0];
-        }];
+        select_in_matrix(c->matrix, selection);
     }
     [self setLastColumn:index];
     if (selection.count == 1) {
@@ -642,6 +696,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
     if (_itemBased && [_delegate respondsToSelector:@selector(browser:selectionIndexesForProposedSelection:inColumn:)])
         indexes = [_delegate browser:self selectionIndexesForProposedSelection:indexes inColumn:index];
     [self selectRowIndexes:indexes inColumn:index];
+    [self _finchPushSelectedPaths];
     if (doubleClick && _doubleAction)
         [self sendAction:_doubleAction to:self.target];
     else
@@ -676,7 +731,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
 }
 - (void)selectAll:(id)sender
 {
-    NSInteger index = MAX(0, self.selectedColumn);
+    NSInteger index = MAX(0, self.lastColumn);
     FinchBrowserColumn *c = [self _finchColumn:index];
     if (!_multiple || !c)
         return;
@@ -708,8 +763,11 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
         NSCell *cell = [self selectedCellInColumn:i];
         if (!cell)
             break;
-        [parts addObject:cell.stringValue ?: @""];
+        if (cell.stringValue.length)
+            [parts addObject:cell.stringValue];
     }
+    if (!parts.count)
+        return @"";
     return [_separator stringByAppendingString:[parts componentsJoinedByString:_separator]];
 }
 - (NSString *)path
@@ -769,7 +827,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
 {
     id item = _root;
     if (!_itemBased)
-        return nil;
+        return [[self _finchBoundRoot] descendantNodeAtIndexPath:path];
     for (NSUInteger i = 0; i < path.length; i++) {
         NSUInteger row = [path indexAtPosition:i];
         NSInteger count = [_delegate browser:self numberOfChildrenOfItem:item];
@@ -786,7 +844,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
             [self selectRowIndexes:[NSIndexSet indexSet] inColumn:0];
         return;
     }
-    if (!_itemBased)
+    if (!_itemBased && ![self _finchBoundRoot])
         [NSException raise:NSInternalInconsistencyException format:@"Index paths require an item delegate"];
     if (!_loaded)
         [self loadColumnZero];
@@ -1232,5 +1290,133 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
 }
 - (void)setAcceptsArrowKeys:(BOOL)flag
 {
+}
+#pragma mark Bindings
+/* The bound tree's root node, unless there's an item delegate. */
+- (NSTreeNode *)_finchBoundRoot
+{
+    _FinchBinding *b = _itemBased ? nil : FinchBindingFor(self, NSContentBinding);
+    id root = b ? [b rawValue] : nil;
+    return [root isKindOfClass:[NSTreeNode class]] ? root : nil;
+}
+/* "arrangedObjects.name": the key in each object. */
+- (NSString *)_finchBoundValueKey
+{
+    _FinchBinding *b = FinchBindingFor(self, NSContentValuesBinding);
+    NSRange dot = b ? [b->_keyPath rangeOfString:@"."] : NSMakeRange(NSNotFound, 0);
+    return dot.location == NSNotFound ? nil : [b->_keyPath substringFromIndex:NSMaxRange(dot)];
+}
+- (void)_finchShowNode:(NSTreeNode *)node inCell:(NSBrowserCell *)cell
+{
+    cell.leaf = node.isLeaf;
+    cell.representedObject = node;
+    NSString *key = [self _finchBoundValueKey];
+    if (!key)
+        return; /* (without contentValues the rows are blank, as Apple's) */
+    _FinchBinding *b = FinchBindingFor(self, NSContentValuesBinding);
+    id value = [node.representedObject valueForKeyPath:key];
+    if (b->_transformer)
+        value = [b->_transformer transformedValue:value];
+    cell.objectValue = value;
+}
+/* Select as far down as these paths go; those that share the first one's parent. */
+- (void)_finchSelectPaths:(NSArray *)paths
+{
+    NSIndexPath *first = paths.count && [paths[0] length] ? paths[0] : nil;
+    if (!first) {
+        [self selectRowIndexes:[NSIndexSet indexSet] inColumn:0];
+        return;
+    }
+    NSUInteger last = first.length - 1;
+    for (NSUInteger depth = 0; depth < last; depth++) {
+        FinchBrowserColumn *c = [self _finchColumn:depth];
+        NSUInteger row = [first indexAtPosition:depth];
+        if (!c || row >= c->cells.count)
+            return;
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] inColumn:depth];
+    }
+    NSIndexPath *parent = [first indexPathByRemovingLastIndex];
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    for (NSIndexPath *path in paths)
+        if (path.length == first.length && [[path indexPathByRemovingLastIndex] isEqual:parent])
+            [rows addIndex:[path indexAtPosition:last]];
+    [self selectRowIndexes:rows inColumn:last];
+}
+- (void)_finchFollowSelectedPaths
+{
+    _FinchBinding *b = FinchBindingFor(self, NSSelectionIndexPathsBinding);
+    if (!b || _pushingPaths || ![self _finchBoundRoot])
+        return;
+    id paths = [b rawValue];
+    paths = [paths isKindOfClass:[NSArray class]] ? paths : @[];
+    if (![paths isEqual:self.selectionIndexPaths])
+        [self _finchSelectPaths:paths];
+}
+- (void)_finchPushSelectedPaths
+{
+    _FinchBinding *b = FinchBindingFor(self, NSSelectionIndexPathsBinding);
+    if (!b || _pushingPaths)
+        return;
+    _pushingPaths = YES;
+    [b push:self.selectionIndexPaths];
+    _pushingPaths = NO;
+}
+/* The columns again from the tree, selecting the same rows, or the controller's. */
+- (void)_finchFollowBoundTree
+{
+    NSArray *paths = self.selectionIndexPaths;
+    [self loadColumnZero];
+    if (paths.count)
+        [self _finchSelectPaths:paths];
+    [self _finchFollowSelectedPaths];
+}
++ (NSArray *)_finchBuiltinBindings
+{
+    return @[
+        NSContentBinding, NSContentValuesBinding, NSEnabledBinding, NSFontBinding, NSFontBoldBinding,
+        NSFontFamilyNameBinding, NSFontItalicBinding, NSFontNameBinding, NSFontSizeBinding, NSHiddenBinding,
+        NSSelectionIndexPathsBinding, NSToolTipBinding, NSValueBinding
+    ];
+}
+- (BOOL)_finchHandlesBinding:(NSString *)binding
+{
+    return [@[ NSContentBinding, NSContentValuesBinding, NSSelectionIndexPathsBinding ] containsObject:binding] ||
+           [super _finchHandlesBinding:binding];
+}
+- (Class)_finchValueClassForBinding:(NSString *)binding
+{
+    if ([@[ NSContentBinding, NSContentValuesBinding, NSSelectionIndexPathsBinding ] containsObject:binding])
+        return [NSObject class];
+    if ([binding isEqualToString:NSValueBinding])
+        return Nil;
+    if ([binding isEqualToString:NSFontBoldBinding] || [binding isEqualToString:NSFontItalicBinding] ||
+        [binding isEqualToString:NSFontSizeBinding])
+        return [NSNumber class];
+    if ([binding isEqualToString:NSFontNameBinding] || [binding isEqualToString:NSFontFamilyNameBinding])
+        return [NSString class];
+    return [super _finchValueClassForBinding:binding];
+}
+- (NSDictionary *)_finchDefaultOptionsForBinding:(NSString *)binding
+{
+    if ([@[ NSContentBinding, NSContentValuesBinding, NSSelectionIndexPathsBinding ] containsObject:binding])
+        return FinchSelectionBindingOptions();
+    return [super _finchDefaultOptionsForBinding:binding];
+}
+- (void)_finchBindingChanged:(_FinchBinding *)b
+{
+    NSString *name = b->_name;
+    if ([name isEqualToString:NSContentBinding] || [name isEqualToString:NSContentValuesBinding])
+        [self _finchFollowBoundTree];
+    else if ([name isEqualToString:NSSelectionIndexPathsBinding])
+        [self _finchFollowSelectedPaths];
+    else
+        [super _finchBindingChanged:b];
+}
+- (void)_finchBindingRemoved:(NSString *)binding
+{
+    if ([binding isEqualToString:NSContentBinding] || [binding isEqualToString:NSContentValuesBinding])
+        [self loadColumnZero];
+    else if (![binding isEqualToString:NSSelectionIndexPathsBinding])
+        [super _finchBindingRemoved:binding];
 }
 @end

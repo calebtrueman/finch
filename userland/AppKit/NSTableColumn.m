@@ -34,6 +34,7 @@
     NSCell *_headerCell, *_dataCell;
     NSString *_headerToolTip;
     NSSortDescriptor *_sortPrototype;
+    BOOL _sortFromBinding; /* the prototype was made by the value binding */
     BOOL _editable, _hidden;
 }
 
@@ -236,6 +237,7 @@ clamp_width(NSTableColumn *self, CGFloat w)
 
 - (void)setSortDescriptorPrototype:(NSSortDescriptor *)prototype
 {
+    _sortFromBinding = NO;
     [_sortPrototype autorelease];
     _sortPrototype = [prototype copy];
 }
@@ -330,6 +332,11 @@ clamp_width(NSTableColumn *self, CGFloat w)
         return [NSNumber class];
     if ([binding isEqualToString:NSFontBinding])
         return [NSFont class];
+    if ([binding isEqualToString:NSFontBoldBinding] || [binding isEqualToString:NSFontItalicBinding] ||
+        [binding isEqualToString:NSFontSizeBinding])
+        return [NSNumber class];
+    if ([binding isEqualToString:NSFontNameBinding] || [binding isEqualToString:NSFontFamilyNameBinding])
+        return [NSString class];
     if ([binding isEqualToString:NSTextColorBinding])
         return [NSColor class];
     return [super _finchValueClassForBinding:binding];
@@ -349,28 +356,57 @@ split_value_path(NSString *keyPath, NSString **content, NSString **key)
     *key = [keyPath substringFromIndex:NSMaxRange(dot)];
 }
 
+- (NSDictionary *)_finchDefaultOptionsForBinding:(NSString *)binding
+{
+    if (![binding isEqualToString:NSValueBinding])
+        return [super _finchDefaultOptionsForBinding:binding];
+    NSMutableDictionary *d = [[FinchSelectionBindingOptions() mutableCopy] autorelease];
+    [d addEntriesFromDictionary:@{
+        NSAllowsEditingMultipleValuesSelectionBindingOption : @YES,
+        NSConditionallySetsEditableBindingOption : @YES,
+        NSConditionallySetsEnabledBindingOption : @NO,
+        NSContinuouslyUpdatesValueBindingOption : @NO,
+        NSCreatesSortDescriptorBindingOption : @YES,
+        NSMultipleValuesPlaceholderBindingOption : @"Multiple Values",
+        NSNoSelectionPlaceholderBindingOption : @"No Selection",
+        NSNotApplicablePlaceholderBindingOption : @"Not Applicable",
+    }];
+    return d;
+}
+
+static void
+bind_table(NSTableView *t, NSString *binding, id object, NSString *keyPath)
+{
+    [t bind:binding toObject:object withKeyPath:keyPath options:nil];
+    _FinchBinding *b = FinchBindingFor(t, binding);
+    if (b)
+        b->_fromColumn = YES;
+}
+
 - (void)_finchBindingChanged:(_FinchBinding *)b
 {
     NSString *name = b->_name;
     if ([name isEqualToString:NSValueBinding]) {
         NSString *content, *key;
         split_value_path(b->_keyPath, &content, &key);
-        if (!_sortPrototype && key)
+        if (!_sortPrototype && key && [[b->_options objectForKey:NSCreatesSortDescriptorBindingOption] boolValue]) {
+            _sortFromBinding = YES;
             _sortPrototype = [[NSSortDescriptor alloc] initWithKey:key ascending:YES selector:@selector(compare:)];
+        }
         NSTableView *t = _tableView;
         if (t && !FinchBindingFor(t, NSContentBinding)) {
-            [t bind:NSContentBinding toObject:b->_observed withKeyPath:content options:nil];
+            bind_table(t, NSContentBinding, b->_observed, content);
             if ([b->_observed isKindOfClass:[NSArrayController class]]) {
                 if (!FinchBindingFor(t, NSSelectionIndexesBinding))
-                    [t bind:NSSelectionIndexesBinding toObject:b->_observed withKeyPath:@"selectionIndexes" options:nil];
+                    bind_table(t, NSSelectionIndexesBinding, b->_observed, @"selectionIndexes");
                 if (!FinchBindingFor(t, NSSortDescriptorsBinding))
-                    [t bind:NSSortDescriptorsBinding toObject:b->_observed withKeyPath:@"sortDescriptors" options:nil];
+                    bind_table(t, NSSortDescriptorsBinding, b->_observed, @"sortDescriptors");
             }
             if ([b->_observed isKindOfClass:[NSTreeController class]]) {
                 if (!FinchBindingFor(t, NSSelectionIndexPathsBinding))
-                    [t bind:NSSelectionIndexPathsBinding toObject:b->_observed withKeyPath:@"selectionIndexPaths" options:nil];
+                    bind_table(t, NSSelectionIndexPathsBinding, b->_observed, @"selectionIndexPaths");
                 if (!FinchBindingFor(t, NSSortDescriptorsBinding))
-                    [t bind:NSSortDescriptorsBinding toObject:b->_observed withKeyPath:@"sortDescriptors" options:nil];
+                    bind_table(t, NSSortDescriptorsBinding, b->_observed, @"sortDescriptors");
             }
         }
         [t _finchRowsChanged];
@@ -387,6 +423,30 @@ split_value_path(NSString *keyPath, NSString **content, NSString **key)
         return;
     }
     [super _finchBindingChanged:b];
+}
+
+/* The last bound column takes away the table's bindings that the columns made. */
+- (void)_finchBindingRemoved:(NSString *)binding
+{
+    if (![binding isEqualToString:NSValueBinding]) {
+        [super _finchBindingRemoved:binding];
+        return;
+    }
+    if (_sortFromBinding)
+        [self setSortDescriptorPrototype:nil];
+    NSTableView *t = _tableView;
+    for (NSTableColumn *c in [t tableColumns])
+        if (FinchBindingFor(c, NSValueBinding))
+            return;
+    for (NSString *name in
+         @[ NSSortDescriptorsBinding, NSSelectionIndexesBinding, NSSelectionIndexPathsBinding, NSContentBinding ]) {
+        _FinchBinding *b = FinchBindingFor(t, name);
+        if (!b || !b->_fromColumn)
+            continue;
+        [t unbind:name];
+        if ([name isEqualToString:NSContentBinding] && [t isKindOfClass:[NSOutlineView class]])
+            [t reloadData]; /* (a table view's rows stay until reloaded) */
+    }
 }
 
 /* The value a cell-based column's binding gives a row: the row's object's value for the key. */

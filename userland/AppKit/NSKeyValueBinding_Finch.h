@@ -22,6 +22,9 @@ FINCH_PRIVATE id FinchBindingFor(id object, NSString *binding);
 /* Give the bound object a value, as the user would have (reverse-transformed). */
 FINCH_PRIVATE void FinchBindingPush(id object, NSString *binding, id value);
 
+/* The options (with their defaults) of a table's selection and sort descriptors bindings. */
+FINCH_PRIVATE NSDictionary *FinchSelectionBindingOptions(void);
+
 /* A binding: the receiver (not retained), the bound object and key path, the options
    (every option the binding understands, NSNull where unset). */
 @interface _FinchBinding : NSObject <NSEditor> {
@@ -34,6 +37,7 @@ FINCH_PRIVATE void FinchBindingPush(id object, NSString *binding, id value);
     NSDictionary *_options;
     NSValueTransformer *_transformer;
     BOOL _pushing, _editing, _connected;
+    BOOL _fromColumn; /* a table's, made by a column's value binding */
 }
 - (void)_finchConnect;
 - (void)_finchDisconnect;

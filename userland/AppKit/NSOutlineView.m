@@ -86,6 +86,7 @@ static const CGFloat disclosure_width = 13;
     NSMutableData *_levels;   /* each row's level (NSInteger) */
     NSInteger _maxLevel;
     BOOL _autoresizesOutline, _followsCell, _strongRefs, _built, _autosaveExpanded;
+    BOOL _followingTree; /* reloading for the content binding */
     BOOL _pushingPaths; /* the selection binding is being pushed or followed */
 }
 
@@ -352,7 +353,7 @@ row_level(NSOutlineView *self, NSInteger row)
         if (!n)
             continue;
         [nodes addObject:n];
-        for (NSTreeNode *up = [n parentNode]; up && up != root; up = [up parentNode])
+        for (NSTreeNode *up = [n parentNode]; [up parentNode]; up = [up parentNode])
             if (![_expanded containsObject:up])
                 expand = YES;
     }
@@ -360,7 +361,7 @@ row_level(NSOutlineView *self, NSInteger row)
     if (expand)
         for (NSTreeNode *n in nodes) {
             NSMutableArray *chain = [NSMutableArray array];
-            for (NSTreeNode *up = [n parentNode]; up && up != root; up = [up parentNode])
+            for (NSTreeNode *up = [n parentNode]; [up parentNode]; up = [up parentNode])
                 [chain insertObject:up atIndex:0];
             for (NSTreeNode *up in chain)
                 if (![_expanded containsObject:up])
@@ -392,20 +393,45 @@ row_level(NSOutlineView *self, NSInteger row)
 - (Class)_finchValueClassForBinding:(NSString *)binding
 {
     if ([binding isEqualToString:NSSelectionIndexPathsBinding])
-        return [NSArray class];
+        return [NSObject class];
     return [super _finchValueClassForBinding:binding];
+}
+
+- (NSDictionary *)_finchDefaultOptionsForBinding:(NSString *)binding
+{
+    if ([binding isEqualToString:NSSelectionIndexPathsBinding] || [binding isEqualToString:NSContentBinding])
+        return FinchSelectionBindingOptions();
+    return [super _finchDefaultOptionsForBinding:binding];
+}
+
+/* The rows follow the tree; the selection is the controller's, not the old rows'. */
+- (void)_finchFollowBoundTree
+{
+    BOOL was = _pushingPaths;
+    NSIndexSet *rows = [self selectedRowIndexes];
+    _pushingPaths = _followingTree = YES;
+    [self reloadData];
+    _pushingPaths = was;
+    _followingTree = NO;
+    NSIndexSet *kept = [self selectedRowIndexes];
+    [self _finchFollowSelectedPaths];
+    if (![kept isEqualToIndexSet:rows] && [kept isEqualToIndexSet:[self selectedRowIndexes]])
+        [self _finchPostSelectionChange];
+}
+
+- (void)_finchRowsChanged
+{
+    if ([self _finchBoundRoot])
+        [self _finchFollowBoundTree];
+    else
+        [super _finchRowsChanged];
 }
 
 - (void)_finchBindingChanged:(_FinchBinding *)b
 {
     NSString *name = b->_name;
     if ([name isEqualToString:NSContentBinding]) {
-        /* the rows follow the tree; the selection is the controller's, not the old rows' */
-        BOOL was = _pushingPaths;
-        _pushingPaths = YES;
-        [self reloadData];
-        _pushingPaths = was;
-        [self _finchFollowSelectedPaths];
+        [self _finchFollowBoundTree];
         return;
     }
     if ([name isEqualToString:NSSelectionIndexPathsBinding]) {
@@ -415,11 +441,17 @@ row_level(NSOutlineView *self, NSInteger row)
     [super _finchBindingChanged:b];
 }
 
-/* (the rows stay as they were until reloaded, as Apple's) */
+/* (the rows, no longer selected, stay as they were until reloaded, as Apple's) */
 - (void)_finchBindingRemoved:(NSString *)binding
 {
-    if ([binding isEqualToString:NSContentBinding])
+    if ([binding isEqualToString:NSContentBinding]) {
+        BOOL was = _pushingPaths;
+        _pushingPaths = YES;
+        if ([[self selectedRowIndexes] count])
+            [self _finchSetSelectedRows:[NSIndexSet indexSet] anchor:-1 notify:YES];
+        _pushingPaths = was;
         return;
+    }
     [super _finchBindingRemoved:binding];
 }
 
@@ -804,26 +836,24 @@ row_level(NSOutlineView *self, NSInteger row)
 {
     /* keep what's expanded; ask for children again */
     [_children removeAllObjects];
-    if (!_built || [self dataSource] || [self _finchBoundRoot]) {
-        NSIndexSet *sel = [self selectedRowIndexes];
-        NSMutableArray *selItems = [NSMutableArray array];
-        [sel enumerateIndexesUsingBlock:^(NSUInteger r, BOOL *stop) {
-            if (r < [_items count])
-                [selItems addObject:[_items objectAtIndex:r]];
-        }];
-        [self _finchBuildRows];
-        [super reloadData];
-        NSMutableIndexSet *now = [NSMutableIndexSet indexSet];
-        for (id it in selItems) {
-            NSUInteger r = [_items indexOfObjectIdenticalTo:it];
-            if (r != NSNotFound)
-                [now addIndex:r];
-        }
-        if (![now isEqualToIndexSet:[self selectedRowIndexes]])
-            [self _finchSetSelectedRows:now anchor:[now count] ? (NSInteger)[now lastIndex] : -1 notify:YES];
-    } else {
-        [super reloadData];
+    NSIndexSet *sel = [self selectedRowIndexes];
+    NSMutableArray *selItems = [NSMutableArray array];
+    [sel enumerateIndexesUsingBlock:^(NSUInteger r, BOOL *stop) {
+        if (r < [_items count])
+            [selItems addObject:[_items objectAtIndex:r]];
+    }];
+    [self _finchBuildRows];
+    [super reloadData];
+    NSMutableIndexSet *now = [NSMutableIndexSet indexSet];
+    for (id it in selItems) {
+        NSUInteger r = [_items indexOfObjectIdenticalTo:it];
+        if (r != NSNotFound)
+            [now addIndex:r];
     }
+    if (_followingTree)
+        [self _finchQuietlySelect:now anchor:[now count] ? (NSInteger)[now lastIndex] : -1];
+    else if (![now isEqualToIndexSet:[self selectedRowIndexes]])
+        [self _finchSetSelectedRows:now anchor:[now count] ? (NSInteger)[now lastIndex] : -1 notify:YES];
 }
 
 - (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren
