@@ -69,7 +69,7 @@ struct TransferEntry<Item>: @unchecked Sendable {
     func data(of item: Item) async throws -> Data {
         if let exportsData { return try await exportsData(item) }
         if let exportsFile { return try Data(contentsOf: try await exportsFile(item).file) }
-        throw TransferError.notExportable(contentType)
+        throw TransferableError.exportFailed
     }
 
     /// An item from data in this entry's type (a file import gets a temporary copy).
@@ -80,20 +80,37 @@ struct TransferEntry<Item>: @unchecked Sendable {
             try data.write(to: url)
             return try await importsFile(ReceivedTransferredFile(file: url, isOriginalFile: false))
         }
-        throw TransferError.notImportable(contentType)
+        throw TransferableError.importFailed
     }
 }
 
-enum TransferError: Error, CustomStringConvertible {
-    case notExportable(UTType?)
-    case notImportable(UTType?)
+/// What a caller is told: Apple's codes and words.
+enum TransferableError: Error, CustomNSError, CustomStringConvertible {
+    case noContentType(UTType?)
+    case importFailed
+    case exportFailed
+
+    static var errorDomain: String { "CoreTransferable.TransferableError" }
+    var errorCode: Int {
+        switch self {
+        case .noContentType: 0
+        case .importFailed: 3
+        case .exportFailed: 4
+        }
+    }
 
     var description: String {
         switch self {
-        case .notExportable(let t): "no representation exports \(t?.identifier ?? "any type")"
-        case .notImportable(let t): "no representation imports \(t?.identifier ?? "any type")"
+        case .noContentType(let t): "[CoreTransferable] No content types conforming to \(t?.identifier ?? "any type") found."
+        case .importFailed: "[CoreTransferble] Importing the item failed for an unknown reason."
+        case .exportFailed: "[CoreTransferble] Exporting the item failed for an unknown reason."
         }
     }
+}
+
+/// What went wrong inside a representation isn't told.
+func orFail<T>(_ failure: TransferableError, _ body: () async throws -> T) async throws -> T {
+    do { return try await body() } catch { throw failure }
 }
 
 func temporaryFile(type: UTType, name: String? = nil) -> URL {
@@ -518,27 +535,27 @@ extension Transferable {
         let candidates = entries(of: Self.self).filter { $0.canImport && matches($0.contentType, contentType) }
         for e in candidates {
             if let importsFile = e.importsFile {
-                self = try await importsFile(ReceivedTransferredFile(file: file, isOriginalFile: true))
+                self = try await orFail(.importFailed) { try await importsFile(ReceivedTransferredFile(file: file, isOriginalFile: true)) }
                 return
             }
             if let importsData = e.importsData {
-                self = try await importsData(try Data(contentsOf: file))
+                self = try await orFail(.importFailed) { try await importsData(try Data(contentsOf: file)) }
                 return
             }
         }
-        throw TransferError.notImportable(contentType)
+        throw TransferableError.importFailed
     }
 
     public init(importing data: Data, contentType: UTType?) async throws {
         guard let e = entries(of: Self.self).first(where: { $0.canImport && matches($0.contentType, contentType) }) else {
-            throw TransferError.notImportable(contentType)
+            throw TransferableError.importFailed
         }
-        self = try await e.item(from: data)
+        self = try await orFail(.importFailed) { try await e.item(from: data) }
     }
 
     public func export(to destinationDirectory: URL, contentType: UTType?) async throws -> URL {
         guard let e = exportEntries().first(where: { matches($0.contentType, contentType) }) else {
-            throw TransferError.notExportable(contentType)
+            throw TransferableError.noContentType(contentType)
         }
         let name = e.suggestedFileName?(self) ?? "Item"
         var dest = destinationDirectory.appendingPathComponent(name)
@@ -566,9 +583,9 @@ extension Transferable {
 
     public func exported(as contentType: UTType?) async throws -> Data {
         guard let e = exportEntries().first(where: { matches($0.contentType, contentType) }) else {
-            throw TransferError.notExportable(contentType)
+            throw TransferableError.noContentType(contentType)
         }
-        return try await e.data(of: self)
+        return try await orFail(.exportFailed) { try await e.data(of: self) }
     }
 
     /// The entries this item can be exported through (their conditions hold for it).
@@ -577,10 +594,10 @@ extension Transferable {
     }
 }
 
-/// A content type matches the one asked for, or any when none is.
+/// A content type is the one asked for or a kind of it, or any when none is asked for.
 func matches(_ type: UTType, _ wanted: UTType?) -> Bool {
     guard let wanted else { return true }
-    return type.conforms(to: wanted) || wanted.conforms(to: type)
+    return type.conforms(to: wanted)
 }
 
 func unique(_ types: [UTType]) -> [UTType] {
@@ -655,12 +672,12 @@ extension NSItemProvider {
         let available = registeredTypeIdentifiers
         guard let e = entries(of: T.self).first(where: { e in e.canImport && available.contains { UTType($0).map { matches($0, e.contentType) } ?? false } }),
               let identifier = available.first(where: { UTType($0).map { matches($0, e.contentType) } ?? false }) else {
-            completionHandler(.failure(TransferError.notImportable(nil)))
+            completionHandler(.failure(TransferableError.importFailed))
             return Progress(totalUnitCount: 0)
         }
         return loadDataRepresentation(forTypeIdentifier: identifier) { data, error in
             guard let data else {
-                completionHandler(.failure(error ?? TransferError.notImportable(e.contentType)))
+                completionHandler(.failure(error ?? TransferableError.importFailed))
                 return
             }
             Task {
