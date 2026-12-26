@@ -94,6 +94,11 @@ public func CGContextDrawImage(_ c: CGContext?, _ rect: CGRect, _ image: CGImage
 public func CGContextDrawTiledImage(_ c: CGContext?, _ rect: CGRect, _ image: CGImage?) 
   { fatalError() }
 
+@available(*, unavailable, message:"Use draw(_:in:by:options:)")
+public func CGContextDrawImageApplyingToneMapping(_ c: CGContext?, _ rect: CGRect, _ image: CGImage?,
+  applying: CGToneMapping, options: CFDictionary?) -> Bool
+  { fatalError() }
+
 @available(*, unavailable, renamed:"getter:CGContext.textPosition(self:)")
 public func CGContextGetTextPosition(_ c: CGContext?) -> CGPoint 
   { fatalError() }
