@@ -136,7 +136,7 @@ typedef struct {
 enum bn_kind {
     BN_FC = 1, BN_CONV, BN_TCONV, BN_POOL, BN_ACTIVATION, BN_NORM, BN_ARITHMETIC, BN_PERMUTE, BN_DROPOUT,
     BN_PADDING, BN_MATMUL, BN_CONTRACTION, BN_RESIZE, BN_ATTENTION, BN_REDUCTION, BN_FUSED, BN_EMBEDDING,
-    BN_LOSS, BN_QUANTIZATION,
+    BN_LOSS, BN_NEIGHBORS,
 };
 
 struct bn_filter {
@@ -160,3 +160,12 @@ Desc bn_image(const BNNSImageStackDescriptor *d);
 Desc bn_layer_data(const BNNSLayerData *d, BNNSDataLayout layout, size_t a, size_t b, size_t c, size_t e);
 /* Keeps weights: a copy, unless the client asked for its own pointer to be used. */
 bool bn_filter_keep(const bn_filter *f, Desc *d, void **copy);
+
+/* Quantization, for its own function and for fused filters */
+typedef struct {
+    View in, out, scale, bias; /* scale and bias have p NULL if there is none */
+    int axis;                  /* the axis they go along: rank for the batch, -1 for none */
+    bool back;
+} bn_quantization;
+bool bn_quantizer(const BNNSLayerParametersQuantization *p, size_t batch, bn_quantization *q);
+void bn_quantize(const bn_quantization *q, size_t batch, const void *in, size_t in_stride, void *out, size_t out_stride);

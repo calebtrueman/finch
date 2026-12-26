@@ -2458,6 +2458,119 @@ static void test_attention(void) {
     free(m);
 }
 
+/* Quantization */
+
+static void test_quantization(void) {
+    static const double numbers[] = {-3.5, -2.5, -1.5, -.5, .5, 1.5, 2.5, 300, -300, 1e10, -1e10, NAN, INFINITY, .49999997, 1.4999, 70000};
+    static float scales[] = {.5f, .3f, 1, -1, 2, 7}, biases[] = {1, .5f, 0, -2, 3, 100};
+    uint64_t in[32], out[32];
+    for (int f = 0; f < 3; f++)
+        for (size_t a = 0; a < COUNT(all_types); a++)
+            for (size_t b = 0; b < COUNT(all_types); b++)
+                for (int k = 0; k < 4; k++) {
+                    for (int i = 0; i < 16; i++) {
+                        double v = numbers[i];
+                        if (a > 2) {
+                            if (!(fabs(v) < 1e9)) v = i;
+                            v = fmod(trunc(v), all_types[a] == I8 || all_types[a] == U8 ? 120 : 30000);
+                            if (all_types[a] & BNNSDataTypeUIntBit || all_types[a] == BOOLE) v = fabs(v);
+                        }
+                        set(all_types[a], in, (size_t)i, v);
+                    }
+                    memset(out, 0, sizeof out);
+                    BNNSLayerParametersQuantization p = {.function = f, .i_desc = desc(VEC, all_types[a], in, 16, 0, 0, 0),
+                        .o_desc = desc(VEC, all_types[b], out, 16, 0, 0, 0)};
+                    if (k & 1) p.scale = desc(VEC, F32, scales, 1, 0, 0, 0);
+                    if (k & 2) p.bias = desc(VEC, F32, biases, 1, 0, 0, 0);
+                    int r = BNNSDirectApplyQuantizer(&p, NULL, 1, 16, 16);
+                    printf("quantizer %d %s %s %d: %d", f, tn(all_types[a]), tn(all_types[b]), k, r);
+                    show("", all_types[b], out, 16);
+                }
+    float x[64];
+    int8_t y[64];
+    uint16_t half[8];
+    for (int i = 0; i < 64; i++) x[i] = (float)(i * 7 % 23) - 11.4f;
+    for (int i = 0; i < 6; i++) set(F16, half, (size_t)i, scales[i]);
+    for (int k = 0; k < 30; k++) {
+        BNNSLayerParametersQuantization p = {.i_desc = desc(CHW, F32, x, 3, 2, 4, 0), .o_desc = desc(CHW, I8, y, 3, 2, 4, 0),
+            .scale = desc(VEC, F32, scales, 1, 0, 0, 0), .bias = desc(VEC, F32, biases, 1, 0, 0, 0)};
+        size_t batch = 2;
+        switch (k) {
+        case 0: break;
+        case 1: p.axis_mask = 1, p.scale.size[0] = p.bias.size[0] = 3; break;
+        case 2: p.axis_mask = 2, p.scale.size[0] = p.bias.size[0] = 2; break;
+        case 3: p.axis_mask = 4, p.scale.size[0] = p.bias.size[0] = 4; break;
+        case 4: p.axis_mask = 8, p.scale.size[0] = p.bias.size[0] = 2; break;
+        case 5: p.axis_mask = 16; break;
+        case 6: p.axis_mask = 3; break;
+        case 7: p.axis_mask = 1; break;
+        case 8: p.scale.size[0] = 2; break;
+        case 9: p.axis_mask = 4, p.scale.data = NULL, p.bias.size[0] = 4; break;
+        case 10: p.axis_mask = 4, p.scale = desc(VEC, F16, half, 4, 0, 0, 0), p.bias.data = NULL; break;
+        case 11: p.i_desc.stride[0] = 1, p.i_desc.stride[1] = 4, p.i_desc.stride[2] = 8; break;
+        case 12: p.o_desc.stride[0] = 1, p.o_desc.stride[1] = 3, p.o_desc.stride[2] = 7; break;
+        case 13: p.o_desc.size[0] = 2; break;
+        case 14: p.o_desc.layout = LM3; break;
+        case 15: p.i_desc.data = NULL; break;
+        case 16: p.o_desc.data = NULL; break;
+        case 17: batch = 0; break;
+        case 18: p.scale.layout = LM2, p.scale.size[1] = 1; break;
+        case 19: p.i_desc.layout = p.o_desc.layout = LM3; break;
+        case 20: p.i_desc.layout = p.o_desc.layout = FM3, p.axis_mask = 1, p.scale.size[0] = p.bias.size[0] = 3; break;
+        case 21: p.i_desc = desc(RM, F32, x, 3, 4, 0, 0), p.o_desc = desc(RM, I8, y, 3, 4, 0, 0), p.axis_mask = 1, p.scale.size[0] = p.bias.size[0] = 3; break;
+        case 22: p.i_desc = desc(OIHW, F32, x, 3, 2, 2, 2), p.o_desc = desc(OIHW, I8, y, 3, 2, 2, 2), p.axis_mask = 8, p.scale.size[0] = p.bias.size[0] = 2; break;
+        case 23: p.scale.stride[0] = 2, p.axis_mask = 2, p.scale.size[0] = p.bias.size[0] = 2; break;
+        case 24: p.i_desc.data_scale = 3, p.o_desc.data_scale = 5; break;
+        case 25: p.i_desc.data_scale = 3, p.i_desc.data_bias = 1; break;
+        case 26: p.i_desc = desc(BNNSDataLayout5DLastMajor, F32, x, 3, 2, 2, 2), p.o_desc = desc(BNNSDataLayout5DLastMajor, I8, y, 3, 2, 2, 2), p.i_desc.size[4] = p.o_desc.size[4] = 1; break;
+        case 27: p.i_desc = desc(FM2, F32, x, 3, 4, 0, 0), p.o_desc = desc(FM2, I8, y, 3, 4, 0, 0), p.axis_mask = 4, p.scale.size[0] = p.bias.size[0] = 2; break;
+        case 28: p.scale.data_type = I32; break;
+        case 29: batch = 1; break;
+        }
+        memset(y, 77, sizeof y);
+        printf("quantizer case %d", k);
+        showr("", BNNSDirectApplyQuantizer(&p, NULL, batch, 25, 26), I8, y, 60);
+    }
+}
+
+/* Nearest neighbours */
+
+static void show_neighbors(BNNSNearestNeighbors k, int sample, uint32_t type, int n) {
+    int indices[128];
+    uint8_t distances[512];
+    for (int i = 0; i < 128; i++) indices[i] = 77;
+    fill(type, distances, 128, 77);
+    printf("  %d: %d", sample, BNNSNearestNeighborsGetInfo(k, sample, indices, distances));
+    for (int i = 0; i < n; i++) printf(" %d(%.3g)", indices[i], el(type, distances, (size_t)i));
+    printf("\n");
+}
+
+static void test_neighbors(void) {
+    for (int t = 0; t < 2; t++)
+        for (unsigned int kept = 1; kept < 6; kept++)
+            for (unsigned int features = 1; features < 6; features += 2) {
+                uint32_t type = all_types[t];
+                uint8_t x[512];
+                for (unsigned int i = 0; i < 100; i++) set(type, x, i, (double)(i * i * 31 % 17) - 8 + (double)(i % 3) / 4);
+                BNNSNearestNeighbors k = BNNSCreateNearestNeighbors(12, features, kept, type, NULL);
+                printf("neighbors %s %u of %u\n", tn(type), kept, features);
+                show_neighbors(k, 0, type, 6);
+                size_t step = features * (type == F32 ? 4 : 2);
+                /* macOS's crashes with fewer than 3 samples */
+                printf(" load %d\n", BNNSNearestNeighborsLoad(k, 4, x));
+                show_neighbors(k, -1, type, 21), show_neighbors(k, 3, type, 6), show_neighbors(k, 4, type, 6);
+                printf(" load %d\n", BNNSNearestNeighborsLoad(k, 1, x + 4 * step));
+                printf(" load %d\n", BNNSNearestNeighborsLoad(k, 6, x + 5 * step));
+                show_neighbors(k, -1, type, 56), show_neighbors(k, 9, type, 6), show_neighbors(k, 11, type, 6);
+                printf(" load %d %d\n", BNNSNearestNeighborsLoad(k, 0, x), BNNSNearestNeighborsLoad(k, 1, x));
+                show_neighbors(k, 0, type, 6), show_neighbors(k, 11, type, 6);
+                printf(" nowhere to put it %d %d\n", BNNSNearestNeighborsGetInfo(k, 0, NULL, NULL), BNNSNearestNeighborsGetInfo(k, -1, NULL, NULL));
+                BNNSDestroyNearestNeighbors(k);
+            }
+    printf("none: samples %d, features %d, neighbors %d\n", BNNSCreateNearestNeighbors(0, 2, 3, F32, NULL) != NULL,
+        BNNSCreateNearestNeighbors(8, 0, 3, F32, NULL) != NULL, BNNSCreateNearestNeighbors(8, 2, 0, F32, NULL) != NULL);
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -2489,6 +2602,8 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"random", test_random},
     {"lstm", test_lstm},
     {"attention", test_attention},
+    {"quantization", test_quantization},
+    {"neighbors", test_neighbors},
 };
 
 int main(int argc, char **argv) {
