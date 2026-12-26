@@ -6,22 +6,22 @@ This report compares public C declarations and SDK export lists, Objective-C cla
 
 Behavior-verified counts come from item IDs in build/compat-results/*.json. Generated comparison records count only when the item's run matches the saved SDK, test code, and Finch image for this report, the Finch image was loaded during the run, and both sides produced output. Standalone verified IDs without item records are kept as history but are not counted. These checks cover the recorded safe inputs, not every input an API can accept. Constant checks also merge into the framework files. The full name-by-name report is kept in build/api-coverage.json.
 
-Overall: **50.6%** (271,370 of 535,953 API items across 842 parsed frameworks or dylibs).
+Overall: **62.0%** (332,230 of 535,953 API items across 842 parsed frameworks or dylibs).
 
 7 frameworks or dylibs had a parse or load issue and are left out of the overall percentage. 141 parsed successfully but had no public macOS API items.
 
 | Framework or dylib | API items | Present | Missing | Coverage | Behavior verified | Status |
 |---|---:|---:|---:|---:|---:|---|
-| Accelerate | 13,547 | 2,694 | 10,853 | 19.9% | 0/13547 | complete |
-| Accelerate/vecLib | 12,956 | 2,235 | 10,721 | 17.3% | 0/12956 | complete |
+| Accelerate | 13,547 | 12,982 | 565 | 95.8% | 0/13547 | complete |
+| Accelerate/vecLib | 12,956 | 12,391 | 565 | 95.6% | 0/12956 | complete |
 | Accelerate/vecLib/libBNNS | 269 | 0 | 269 | 0.0% | 0/269 | complete |
-| Accelerate/vecLib/libLinearAlgebra | 42 | 0 | 42 | 0.0% | 0/42 | complete |
-| Accelerate/vecLib/libQuadrature | 1 | 0 | 1 | 0.0% | 0/1 | complete |
+| Accelerate/vecLib/libLinearAlgebra | 42 | 42 | 0 | 100.0% | 0/42 | complete |
+| Accelerate/vecLib/libQuadrature | 1 | 1 | 0 | 100.0% | 0/1 | complete |
 | Accelerate/vecLib/libSparse | 4 | 0 | 4 | 0.0% | 0/4 | complete |
-| Accelerate/vecLib/libSparseBLAS | 127 | 0 | 127 | 0.0% | 0/127 | complete |
+| Accelerate/vecLib/libSparseBLAS | 127 | 127 | 0 | 100.0% | 0/127 | complete |
 | Accelerate/vecLib/libvDSP | 469 | 469 | 0 | 100.0% | 0/469 | complete |
 | Accelerate/vecLib/libvMisc | 582 | 542 | 40 | 93.1% | 0/582 | complete |
-| Accelerate/vImage | 591 | 459 | 132 | 77.7% | 0/591 | complete |
+| Accelerate/vImage | 591 | 591 | 0 | 100.0% | 0/591 | complete |
 | Accessibility | 318 | 301 | 17 | 94.7% | 14/318 | complete |
 | Accounts | 70 | 41 | 29 | 58.6% | 16/70 | complete |
 | ACIPCBTLib | 0 | 0 | 0 | 0.0% | 0/0 | empty |
@@ -279,7 +279,7 @@ Overall: **50.6%** (271,370 of 535,953 API items across 842 parsed frameworks or
 | libcharset.1 | 2 | 2 | 0 | 100.0% | 0/2 | complete |
 | libCheckFix | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libChineseTokenizer | 8 | 0 | 8 | 0.0% | 0/8 | complete |
-| libclapack | 9,998 | 4 | 9,994 | 0.0% | 0/9998 | complete |
+| libclapack | 9,998 | 9,990 | 8 | 99.9% | 0/9998 | complete |
 | libcmark-gfm | 223 | 0 | 223 | 0.0% | 0/223 | complete |
 | libcmph | 32 | 0 | 32 | 0.0% | 0/32 | complete |
 | libcodedirectory | 39 | 0 | 39 | 0.0% | 0/39 | complete |
@@ -343,7 +343,7 @@ Overall: **50.6%** (271,370 of 535,953 API items across 842 parsed frameworks or
 | libexslt | 17 | 0 | 17 | 0.0% | 0/17 | complete |
 | libexslt.0 | 17 | 0 | 17 | 0.0% | 0/17 | complete |
 | libextension | 2,916 | 2,631 | 285 | 90.2% | 0/2916 | complete |
-| libf77lapack | 9,998 | 4 | 9,994 | 0.0% | 0/9998 | complete |
+| libf77lapack | 9,998 | 9,990 | 8 | 99.9% | 0/9998 | complete |
 | libfakelink | 12 | 0 | 12 | 0.0% | 0/12 | complete |
 | libFDR | 293 | 0 | 293 | 0.0% | 0/293 | complete |
 | libFDR_osx | 293 | 0 | 293 | 0.0% | 0/293 | complete |
@@ -397,7 +397,7 @@ Overall: **50.6%** (271,370 of 535,953 API items across 842 parsed frameworks or
 | libktrace | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libkxld | 13 | 0 | 13 | 0.0% | 0/13 | complete |
 | liblangid | 14 | 0 | 14 | 0.0% | 0/14 | complete |
-| liblapack | 9,998 | 4 | 9,994 | 0.0% | 0/9998 | complete |
+| liblapack | 9,998 | 9,990 | 8 | 99.9% | 0/9998 | complete |
 | liblaunch | 83 | 0 | 83 | 0.0% | 0/83 | complete |
 | libLaunchServicesSupport | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | liblber | 294 | 0 | 294 | 0.0% | 0/294 | complete |
@@ -847,7 +847,7 @@ Overall: **50.6%** (271,370 of 535,953 API items across 842 parsed frameworks or
 | usd/libusd_ms | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | UserNotifications | 144 | 118 | 26 | 81.9% | 7/144 | complete |
 | UserNotificationsUI | 12 | 0 | 12 | 0.0% | 0/12 | complete |
-| vecLib | 12,956 | 2,235 | 10,721 | 17.3% | 0/12956 | complete |
+| vecLib | 12,956 | 12,391 | 565 | 95.6% | 0/12956 | complete |
 | VideoDecodeAcceleration | 8 | 0 | 8 | 0.0% | 0/8 | complete |
 | VideoSubscriberAccount | 214 | 0 | 214 | 0.0% | 0/214 | complete |
 | VideoToolbox | 578 | 504 | 74 | 87.2% | 323/578 | complete |
@@ -1040,7 +1040,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | MailKit | 135 |
 | swift/libswiftShazamKit | 134 |
 | CalendarStore | 129 |
-| Accelerate/vecLib/libSparseBLAS | 127 |
 | CoreHaptics | 127 |
 | GLUT | 127 |
 | libIOAccessoryManager | 127 |
@@ -1148,7 +1147,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | RelevanceKit | 46 |
 | FinanceKit | 45 |
 | Carbon/CommonPanels | 43 |
-| Accelerate/vecLib/libLinearAlgebra | 42 |
 | Carbon/SpeechRecognition | 42 |
 | swift/libswiftMetricKit | 42 |
 | IdentityLookup | 41 |
@@ -1283,7 +1281,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | NetFS | 5 |
 | ssh-keychain | 5 |
 | swift/libswiftDemangle | 5 |
-| Accelerate/vecLib/libSparse | 4 |
 | AdServices | 4 |
 | KernelManagement | 4 |
 | libAHTRestore | 4 |
@@ -1324,7 +1321,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | Message | 2 |
 | MetalPerformanceShaders/MPSFunctions | 2 |
 | ProximityReaderStub | 2 |
-| Accelerate/vecLib/libQuadrature | 1 |
 | AppleScriptObjC | 1 |
 | Kernel | 1 |
 | libAmber | 1 |
@@ -1349,18 +1345,18 @@ Priority score is missing API items multiplied by the number of apps app-sweep.p
 
 | Framework or dylib | Missing API items | Apps blocked | Score |
 |---|---:|---:|---:|
-| WebKit | 2,908 | 34 | 98,872 |
-| SwiftUI | 3,515 | 25 | 87,875 |
-| AppKit | 2,071 | 23 | 47,633 |
-| AppIntents | 3,048 | 15 | 45,720 |
-| MetalPerformanceShaders | 2,675 | 7 | 18,725 |
+| WebKit | 2,908 | 38 | 110,504 |
+| SwiftUI | 3,515 | 26 | 91,390 |
+| AppKit | 2,071 | 25 | 51,775 |
+| AppIntents | 3,048 | 16 | 48,768 |
+| MetalPerformanceShaders | 2,675 | 8 | 21,400 |
 | Carbon | 1,494 | 12 | 17,928 |
 | ApplicationServices | 1,194 | 15 | 17,910 |
 | Foundation | 1,309 | 10 | 13,090 |
+| MetalPerformanceShaders/MPSNeuralNetwork | 1,541 | 8 | 12,328 |
 | QuartzCore | 1,122 | 10 | 11,220 |
 | Quartz | 2,192 | 5 | 10,960 |
-| MetalPerformanceShaders/MPSNeuralNetwork | 1,541 | 7 | 10,787 |
-| CoreML | 900 | 11 | 9,900 |
+| CoreML | 900 | 12 | 10,800 |
 | RealityKit | 4,501 | 2 | 9,002 |
 | CoreServices | 509 | 17 | 8,653 |
 | RealityFoundation | 4,295 | 2 | 8,590 |

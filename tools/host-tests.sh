@@ -51,7 +51,7 @@ COMPARE=(
     "cf-classes-test|" "distnotify-test|" "file-replace-test|" "new-classes-test|" "websocket-test|" "do-test|" "foundation-edges-test|" "appkit-edges-test|" "appkit-classes-test|" "archive-test|" "predicate-test|" "measurement-test|" "bridge-test|" "streams-test|" "documents-test|"
     "files-test|" "xmlparser-test|" "cfnotify-test|" "l10n-test|" "uti-test|" "cg-test|" "cg-overlay-test|" "cg-private-test|" "cg-region-test|" "foundation-overlay-test|" \
     "cg-draw-test|userland/tests/cg-draw-reference.bin" "cgpdf-test|" "imageio-test|"
-    "ct-test|" "quartzcore-test|" "calayer-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|"
+    "ct-test|" "quartzcore-test|" "calayer-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|"
     "appkit-containers-test|" "appkit-controls-test|${B}/controls-test.nib" "appkit-menu-test|${B}/menu-test.nib"
     "appkit-text-test|${B}/appkit-text-test.nib" "appkit-document-test|${B}" "nib-test|${B}/nib-test.nib"
     "appkit-layout-test|${B}" "appkit-bindings-test|${B}/appkit-bindings-test.nib" "appkit-panels-test|"
@@ -60,7 +60,7 @@ COMPARE=(
 )
 # Finch-only window-server tests and their expected output
 EXPECT=(window controls-window menu-window text-window panels-window tables-window statusbar drag-window screencapture avplayer opengl)
-FINCH_ONLY=("ws-test|${SERVER}" "cloudkit-unavailable-test|" "contacts-search-links-fetch-test|--fetch-local" "quartzcore-renderer-test|" "security-core-test|" "security-keychain-encryption-test|" "keychain-crypto-test|" "security-keychain-storage-test|" "security-trust-settings-test|" "security-roots-test|userland/tests/security-https-chain.pem" "audiounit-test|" "audioqueue-test|" "avaudio-buffer-test|" "avaudio-services-test|" "configd-daemon-test|" "console-policy-test|" "corebluetooth-unsupported-test|" "cryptotokenkit-empty-test|")
+FINCH_ONLY=("ws-test|${SERVER}" "lapack-qz-test|" "cloudkit-unavailable-test|" "contacts-search-links-fetch-test|--fetch-local" "quartzcore-renderer-test|" "security-core-test|" "security-keychain-encryption-test|" "keychain-crypto-test|" "security-keychain-storage-test|" "security-trust-settings-test|" "security-roots-test|userland/tests/security-https-chain.pem" "audiounit-test|" "audioqueue-test|" "avaudio-buffer-test|" "avaudio-services-test|" "configd-daemon-test|" "console-policy-test|" "corebluetooth-unsupported-test|" "cryptotokenkit-empty-test|")
 
 want() {
     [[ $# -eq 0 || -z "${SELECTED}" ]] && return 0

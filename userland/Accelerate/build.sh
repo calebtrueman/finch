@@ -60,18 +60,63 @@ library() {
     codesign -f -s - "${ROOT}${install}" 2>/dev/null
 }
 
+# lapack NAME SUFFIX FLAGS...: LAPACK 3.12 from OpenBLAS's C sources for one integer size, under
+# Apple's symbol names (LAPACK/names.py)
+LAPACK_SRC="${OBJ}/lapack-src"  # a patched copy of OpenBLAS's lapack-netlib
+LAPACK_TBDS=("${SDK_FW}/vecLib.framework/Versions/A/libLAPACK.tbd" "${SDK_FW}/vecLib.framework/Versions/A/libBLAS.tbd")
+lapack() {
+    local name="$1" suffix="$2"
+    shift 2
+    local names="${OBJ}/lapack-${name}.h" flags=()
+    "${HERE}/LAPACK/names.py" header "${LAPACK_SRC}" "${LAPACK_TBDS[@]}" "${suffix}" > "${names}"
+    # The third-party sources are compiled without warnings, with overflow and aliasing as Fortran has them.
+    flags=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -O2 -g -fno-common -std=gnu17 -w
+        -fwrapv -fno-strict-aliasing -include "${names}" "$@")
+    "${HERE}/LAPACK/names.py" sources "${LAPACK_SRC}" "${LAPACK_TBDS[@]}" | CC="${CC}" OUT="${OBJ}/LAPACK" NAME="${name}" \
+        xargs -P "$(sysctl -n hw.ncpu)" -n 16 bash -c 'set -e
+            split=0; flags=()
+            for arg in "$@"; do
+                if [[ "${arg}" == -- ]]; then split=1
+                elif [[ "${split}" == 0 ]]; then flags+=("${arg}")
+                else
+                    base="$(basename "${arg}" .c)"; more=()
+                    [[ "${base}" =~ ^[sdcz]gg(ev|es)3$ ]] && more=(-DFINCH_QZ3)
+                    "${CC}" "${flags[@]}" ${more[@]+"${more[@]}"} -c "${arg}" -o "${OUT}/${base}-${NAME}.o" || exit 255
+                fi
+            done' lapack "${flags[@]}" --
+    for source in "${HERE}/LAPACK/extra.c" "${OBJ}/laqz.c"; do
+        "${CC}" "${flags[@]}" -c "${source}" -o "${OBJ}/LAPACK/finch-$(basename "${source}" .c)-${name}.o"
+    done
+}
+
 log "compiling vecLib's libraries and vImage"
 compile vDSP "${HERE}"/vDSP/*.c
 compile vMisc "${HERE}"/vMisc/*.c
 "${HERE}/BLAS/gen-abi.py" "${SDK_FW}/vecLib.framework/Versions/A/Headers" \
     "${SDK_FW}/vecLib.framework/Versions/A/libBLAS.tbd" > "${OBJ}/blas-abi.c"
 compile BLAS "${HERE}/BLAS/blas.c" "${OBJ}/blas-abi.c"
-compile LAPACK "${HERE}"/LAPACK/*.c
 compile vImage "${HERE}"/vImage/*.c
 compile Quadrature "${HERE}"/Quadrature/*.c
 compile LinearAlgebra "${HERE}"/LinearAlgebra/*.c "${HERE}"/LinearAlgebra/*.m
 compile SparseBLAS "${HERE}"/SparseBLAS/*.c
 compile Sparse "${HERE}"/Sparse/*.c
+
+log "compiling LAPACK for 32- and 64-bit integers"
+"${FINCH_ROOT}/tools/fetch-src.sh" OpenBLAS
+mkdir -p "${OBJ}/LAPACK" "${LAPACK_SRC}"
+for part in SRC INSTALL LICENSE; do
+    cp -cR "${FINCH_ROOT}/build/src/OpenBLAS/lapack-netlib/${part}" "${LAPACK_SRC}/${part}"
+done
+for patch in "${HERE}"/LAPACK/patches/*.patch; do patch -s -p1 -d "${LAPACK_SRC}" < "${patch}"; done
+"${HERE}/LAPACK/laqz.py" "${LAPACK_SRC}/SRC" > "${OBJ}/laqz.c"
+"${HERE}/LAPACK/legacy.py" "${SDK_FW}/vecLib.framework/Versions/A/Headers" "${LAPACK_TBDS[0]}" > "${OBJ}/lapack-legacy.c"
+lapack lp64 '$NEWLAPACK'
+lapack ilp64 '$NEWLAPACK$ILP64' -DLAPACK_ILP64
+compile LAPACK "${OBJ}/lapack-legacy.c"
+NOTICES="${ROOT}/usr/share/finch/licenses/lapack"
+mkdir -p "${NOTICES}"
+install -m 0644 "${LAPACK_SRC}/LICENSE" "${NOTICES}/LICENSE"
+install -m 0644 "${FINCH_ROOT}/build/src/OpenBLAS/LICENSE" "${NOTICES}/LICENSE.OpenBLAS"
 
 library "${VECLIB}/libvDSP.dylib" "${SDK_FW}/vecLib.framework/Versions/A/libvDSP.tbd" 1126.100.7 "${OBJ}/vDSP"
 library "${VECLIB}/libvMisc.dylib" "${SDK_FW}/vecLib.framework/Versions/A/libvMisc.tbd" 1126.100.7 "${OBJ}/vMisc"

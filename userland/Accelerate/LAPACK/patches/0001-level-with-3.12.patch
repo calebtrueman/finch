@@ -1,0 +1,368 @@
+Bring OpenBLAS's C translation of LAPACK level with LAPACK 3.12's Fortran where it lags:
+?geqrt2's, ?latsqr's and ?laswlq's argument checks and [cz]uncsd2by1's check of LRWORK.
+Remove the debugging output left in sgelsd.
+Applied to build/obj/Accelerate/lapack-src. Same licence as LAPACK (BSD-3-Clause).
+
+--- a/SRC/cgeqrt2.c
++++ b/SRC/cgeqrt2.c
+@@ -702,10 +702,10 @@
+ 
+     /* Function Body */
+     *info = 0;
+-    if (*m < 0) {
++    if (*n < 0) {
++	*info = -2;
++    } else if (*m < *n) {
+ 	*info = -1;
+-    } else if (*n < 0) {
+-	*info = -2;
+     } else if (*lda < f2cmax(1,*m)) {
+ 	*info = -4;
+     } else if (*ldt < f2cmax(1,*n)) {
+--- a/SRC/claswlq.c
++++ b/SRC/claswlq.c
+@@ -738,10 +738,10 @@
+ 	*info = -2;
+     } else if (*mb < 1 || *mb > *m && *m > 0) {
+ 	*info = -3;
+-    } else if (*nb <= *m) {
++    } else if (*nb <= 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *mb) {
+ 	*info = -8;
+     } else if (*lwork < *m * *mb && ! lquery) {
+--- a/SRC/clatsqr.c
++++ b/SRC/clatsqr.c
+@@ -738,12 +738,12 @@
+ 	*info = -1;
+     } else if (*n < 0 || *m < *n) {
+ 	*info = -2;
+-    } else if (*mb <= *n) {
++    } else if (*mb < 1) {
+ 	*info = -3;
+     } else if (*nb < 1 || *nb > *n && *n > 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *nb) {
+ 	*info = -8;
+     } else if (*lwork < *n * *nb && ! lquery) {
+--- a/SRC/cuncsd2by1.c
++++ b/SRC/cuncsd2by1.c
+@@ -1161,6 +1161,9 @@
+ 	if (*lwork < lworkmin && ! lquery) {
+ 	    *info = -19;
+ 	}
++	if (*lrwork < lrworkmin && ! lquery) {
++	    *info = -21;
++	}
+     }
+     if (*info != 0) {
+ 	i__1 = -(*info);
+--- a/SRC/dgeqrt2.c
++++ b/SRC/dgeqrt2.c
+@@ -686,10 +686,10 @@
+ 
+     /* Function Body */
+     *info = 0;
+-    if (*m < 0) {
++    if (*n < 0) {
++	*info = -2;
++    } else if (*m < *n) {
+ 	*info = -1;
+-    } else if (*n < 0) {
+-	*info = -2;
+     } else if (*lda < f2cmax(1,*m)) {
+ 	*info = -4;
+     } else if (*ldt < f2cmax(1,*n)) {
+--- a/SRC/dlaswlq.c
++++ b/SRC/dlaswlq.c
+@@ -722,10 +722,10 @@
+ 	*info = -2;
+     } else if (*mb < 1 || *mb > *m && *m > 0) {
+ 	*info = -3;
+-    } else if (*nb <= *m) {
++    } else if (*nb <= 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *mb) {
+ 	*info = -8;
+     } else if (*lwork < *m * *mb && ! lquery) {
+--- a/SRC/dlatsqr.c
++++ b/SRC/dlatsqr.c
+@@ -722,12 +722,12 @@
+ 	*info = -1;
+     } else if (*n < 0 || *m < *n) {
+ 	*info = -2;
+-    } else if (*mb <= *n) {
++    } else if (*mb < 1) {
+ 	*info = -3;
+     } else if (*nb < 1 || *nb > *n && *n > 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *nb) {
+ 	*info = -8;
+     } else if (*lwork < *n * *nb && ! lquery) {
+--- a/SRC/sgelsd.c
++++ b/SRC/sgelsd.c
+@@ -548,7 +548,6 @@
+     --s;
+     --work;
+     --iwork;
+-fprintf(stdout,"start of SGELSD\n");
+     /* Function Body */
+     *info = 0;
+     minmn = f2cmin(*m,*n);
+@@ -731,7 +730,6 @@
+ /*     Quick return if possible. */
+ 
+     if (*m == 0 || *n == 0) {
+-	    fprintf(stdout,"SGELSD quickreturn rank=0\n");
+ 	*rank = 0;
+ 	return;
+     }
+@@ -754,23 +752,18 @@
+     if (anrm > 0.f && anrm < smlnum) {
+ 
+ /*        Scale matrix norm up to SMLNUM. */
+-fprintf(stdout,"scaling A up to SML\n");
+ 	slascl_("G", &c__0, &c__0, &anrm, &smlnum, m, n, &a[a_offset], lda, 
+ 		info);
+ 	iascl = 1;
+     } else if (anrm > bignum) {
+ 
+ /*        Scale matrix norm down to BIGNUM. */
+-
+-fprintf(stdout,"scaling A down to BIG\n");
+ 	slascl_("G", &c__0, &c__0, &anrm, &bignum, m, n, &a[a_offset], lda, 
+ 		info);
+ 	iascl = 2;
+     } else if (anrm == 0.f) {
+ 
+ /*        Matrix all zero. Return zero solution. */
+-
+-fprintf(stdout,"A is zero soln\n");
+ 	i__1 = f2cmax(*m,*n);
+ 	slaset_("F", &i__1, nrhs, &c_b81, &c_b81, &b[b_offset], ldb);
+ 	slaset_("F", &minmn, &c__1, &c_b81, &c_b81, &s[1], &c__1);
+@@ -785,7 +778,6 @@
+     if (bnrm > 0.f && bnrm < smlnum) {
+ 
+ /*        Scale matrix norm up to SMLNUM. */
+-fprintf(stdout,"scaling B up to SML\n");
+ 
+ 	slascl_("G", &c__0, &c__0, &bnrm, &smlnum, m, nrhs, &b[b_offset], ldb,
+ 		 info);
+@@ -793,7 +785,6 @@
+     } else if (bnrm > bignum) {
+ 
+ /*        Scale matrix norm down to BIGNUM. */
+-fprintf(stdout,"scaling B down to BIG\n");
+ 
+ 	slascl_("G", &c__0, &c__0, &bnrm, &bignum, m, nrhs, &b[b_offset], ldb,
+ 		 info);
+@@ -804,14 +795,12 @@
+ 
+     if (*m < *n) {
+ 	i__1 = *n - *m;
+-fprintf(stdout,"zeroing parts of B \n");
+ 	slaset_("F", &i__1, nrhs, &c_b81, &c_b81, &b[*m + 1 + b_dim1], ldb);
+     }
+ 
+ /*     Overdetermined case. */
+ 
+     if (*m >= *n) {
+-fprintf(stdout,"overdetermined, path 1 \n");
+ 
+ /*        Path 1 - overdetermined or exactly determined. */
+ 
+@@ -819,7 +808,6 @@
+ 	if (*m >= mnthr) {
+ 
+ /*           Path 1a - overdetermined, with many more rows than columns. */
+-fprintf(stdout,"overdetermined, path 1a \n");
+ 
+ 	    mm = *n;
+ 	    itau = 1;
+@@ -873,7 +861,6 @@
+ 	slalsd_("U", &smlsiz, n, nrhs, &s[1], &work[ie], &b[b_offset], ldb, 
+ 		rcond, rank, &work[nwork], &iwork[1], info);
+ 	if (*info != 0) {
+-		fprintf(stdout,"info !=0 nach slalsd\n");
+ 	    goto L10;
+ 	}
+ 
+@@ -884,7 +871,6 @@
+ 		b[b_offset], ldb, &work[nwork], &i__1, info);
+ 
+     } else /* if(complicated condition) */ {
+-fprintf(stdout,"not overdetermined \n");
+ /* Computing MAX */
+ 	i__1 = *m, i__2 = (*m << 1) - 4, i__1 = f2cmax(i__1,i__2), i__1 = f2cmax(
+ 		i__1,*nrhs), i__2 = *n - *m * 3, i__1 = f2cmax(i__1,i__2);
+@@ -892,8 +878,6 @@
+ 
+ /*        Path 2a - underdetermined, with many more columns than rows */
+ /*        and sufficient workspace for an efficient algorithm. */
+-
+-fprintf(stdout,"not overdetermined, path 2a\n");
+ 
+ 	    ldwork = *m;
+ /* Computing MAX */
+@@ -974,7 +958,6 @@
+ 	} else {
+ 
+ /*        Path 2 - remaining underdetermined cases. */
+-fprintf(stdout,"other underdetermined, path 2");
+ 
+ 	    ie = 1;
+ 	    itauq = ie + *m;
+@@ -1015,24 +998,20 @@
+ /*     Undo scaling. */
+ 
+     if (iascl == 1) {
+-	    fprintf(stdout," unscaling a1\n");
+ 	slascl_("G", &c__0, &c__0, &anrm, &smlnum, n, nrhs, &b[b_offset], ldb,
+ 		 info);
+ 	slascl_("G", &c__0, &c__0, &smlnum, &anrm, &minmn, &c__1, &s[1], &
+ 		minmn, info);
+     } else if (iascl == 2) {
+-	    fprintf(stdout," unscaling a2\n");
+ 	slascl_("G", &c__0, &c__0, &anrm, &bignum, n, nrhs, &b[b_offset], ldb,
+ 		 info);
+ 	slascl_("G", &c__0, &c__0, &bignum, &anrm, &minmn, &c__1, &s[1], &
+ 		minmn, info);
+     }
+     if (ibscl == 1) {
+-	    fprintf(stdout," unscaling b1\n");
+ 	slascl_("G", &c__0, &c__0, &smlnum, &bnrm, n, nrhs, &b[b_offset], ldb,
+ 		 info);
+     } else if (ibscl == 2) {
+-	    fprintf(stdout," unscaling b2\n");
+ 	slascl_("G", &c__0, &c__0, &bignum, &bnrm, n, nrhs, &b[b_offset], ldb,
+ 		 info);
+     }
+@@ -1040,7 +1019,6 @@
+ L10:
+     work[1] = (real) maxwrk;
+     iwork[1] = liwork;
+-fprintf(stdout, "end of SGELSD\n");
+     return;
+ 
+ /*     End of SGELSD */
+--- a/SRC/sgeqrt2.c
++++ b/SRC/sgeqrt2.c
+@@ -684,10 +684,10 @@
+ 
+     /* Function Body */
+     *info = 0;
+-    if (*m < 0) {
++    if (*n < 0) {
++	*info = -2;
++    } else if (*m < *n) {
+ 	*info = -1;
+-    } else if (*n < 0) {
+-	*info = -2;
+     } else if (*lda < f2cmax(1,*m)) {
+ 	*info = -4;
+     } else if (*ldt < f2cmax(1,*n)) {
+--- a/SRC/slaswlq.c
++++ b/SRC/slaswlq.c
+@@ -722,10 +722,10 @@
+ 	*info = -2;
+     } else if (*mb < 1 || *mb > *m && *m > 0) {
+ 	*info = -3;
+-    } else if (*nb <= *m) {
++    } else if (*nb <= 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *mb) {
+ 	*info = -8;
+     } else if (*lwork < *m * *mb && ! lquery) {
+--- a/SRC/slatsqr.c
++++ b/SRC/slatsqr.c
+@@ -722,12 +722,12 @@
+ 	*info = -1;
+     } else if (*n < 0 || *m < *n) {
+ 	*info = -2;
+-    } else if (*mb <= *n) {
++    } else if (*mb < 1) {
+ 	*info = -3;
+     } else if (*nb < 1 || *nb > *n && *n > 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *nb) {
+ 	*info = -8;
+     } else if (*lwork < *n * *nb && ! lquery) {
+--- a/SRC/zgeqrt2.c
++++ b/SRC/zgeqrt2.c
+@@ -704,10 +704,10 @@
+ 
+     /* Function Body */
+     *info = 0;
+-    if (*m < 0) {
++    if (*n < 0) {
++	*info = -2;
++    } else if (*m < *n) {
+ 	*info = -1;
+-    } else if (*n < 0) {
+-	*info = -2;
+     } else if (*lda < f2cmax(1,*m)) {
+ 	*info = -4;
+     } else if (*ldt < f2cmax(1,*n)) {
+--- a/SRC/zlaswlq.c
++++ b/SRC/zlaswlq.c
+@@ -739,10 +739,10 @@
+ 	*info = -2;
+     } else if (*mb < 1 || *mb > *m && *m > 0) {
+ 	*info = -3;
+-    } else if (*nb <= *m) {
++    } else if (*nb <= 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *mb) {
+ 	*info = -8;
+     } else if (*lwork < *m * *mb && ! lquery) {
+--- a/SRC/zlatsqr.c
++++ b/SRC/zlatsqr.c
+@@ -739,12 +739,12 @@
+ 	*info = -1;
+     } else if (*n < 0 || *m < *n) {
+ 	*info = -2;
+-    } else if (*mb <= *n) {
++    } else if (*mb < 1) {
+ 	*info = -3;
+     } else if (*nb < 1 || *nb > *n && *n > 0) {
+ 	*info = -4;
+     } else if (*lda < f2cmax(1,*m)) {
+-	*info = -5;
++	*info = -6;
+     } else if (*ldt < *nb) {
+ 	*info = -8;
+     } else if (*lwork < *n * *nb && ! lquery) {
+--- a/SRC/zuncsd2by1.c
++++ b/SRC/zuncsd2by1.c
+@@ -1169,6 +1169,9 @@
+ 	if (*lwork < lworkmin && ! lquery) {
+ 	    *info = -19;
+ 	}
++	if (*lrwork < lrworkmin && ! lquery) {
++	    *info = -21;
++	}
+     }
+     if (*info != 0) {
+ 	i__1 = -(*info);

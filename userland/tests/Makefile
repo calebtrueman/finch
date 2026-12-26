@@ -73,6 +73,7 @@ all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
+all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
 all: $(OUT)/finch-videotoolbox-test
 all: $(OUT)/finch-contacts-search-links-test
 all: $(OUT)/finch-contacts-search-links-fetch-test
@@ -134,6 +135,18 @@ $(OUT)/finch-sparseblas-test: sparseblas-test.c
 $(OUT)/finch-sparse-test: sparse-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -w -o $@ $< -framework Accelerate
+
+# LAPACK's drivers in four types, tuning tables, the CLAPACK interface and every routine's argument
+# checks (diff Apple's and Finch's); and the large QZ problems that crash macOS's (Finch only).
+$(OUT)/lapack-args.c: lapack-args.py
+	@mkdir -p $(OUT)
+	./lapack-args.py "$$(xcrun --sdk macosx --show-sdk-path)/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/Headers" > $@
+
+$(OUT)/finch-lapack-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
+	$(CC) $(CFLAGS) -w -I$(OUT) -o $@ $< -framework Accelerate
+
+$(OUT)/finch-lapack-qz-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
+	$(CC) $(CFLAGS) -w -DLAPACK_QZ -I$(OUT) -o $@ $< -framework Accelerate
 
 # vImage function by function, hashed outputs (diff Apple's and Finch's).
 $(OUT)/finch-vimage-test: vimage-test.c

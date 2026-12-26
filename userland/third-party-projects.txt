@@ -6,3 +6,5 @@ sqlite-amalgamation 3.54.0 https://www.sqlite.org/2026/sqlite-amalgamation-35400
 openh264 v2.6.0 https://github.com/cisco/openh264.git
 libvpx v1.17.0 https://github.com/webmproject/libvpx.git
 dav1d 1.5.4 https://github.com/videolan/dav1d.git
+# Only lapack-netlib (LAPACK 3.12 in C) is built, into Accelerate's libLAPACK.
+OpenBLAS v0.3.34 https://github.com/OpenMathLib/OpenBLAS.git

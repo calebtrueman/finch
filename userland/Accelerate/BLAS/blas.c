@@ -163,7 +163,7 @@ void finch_SetBLASParamErrorProc(ParamErrorProc proc) { param_error = proc; }
 
 void finch_xerbla_(const char *name, const long *info)
 {
-    fprintf(stderr, " ** On entry to %6s, parameter number %2ld had an illegal value\n", name, *info);
+    printf("** On entry to %6s, parameter number %2ld had an illegal value\n", name, *info);
 }
 
 void finch_cblas_vxerbla(long p, const char *routine, const char *form, va_list args)

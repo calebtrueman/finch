@@ -10,7 +10,7 @@ Accelerate.framework/Versions/A/Accelerate          re-exports vecLib and vImage
     libvDSP.dylib     all of vDSP
     libvMisc.dylib    vForce, vfp, vBasicOps, vBigNum, vectorOps
     libBLAS.dylib     BLAS levels 1-3: CBLAS and Fortran, in every ABI
-    libLAPACK.dylib   LAPACK (the calls apps import)
+    libLAPACK.dylib   LAPACK 3.12, in every ABI
     libQuadrature.dylib     quadrature_integrate
     libLinearAlgebra.dylib  la_object_t matrices, vectors and splats
     libSparseBLAS.dylib     Sparse/BLAS.h, all four scalar types
@@ -256,12 +256,46 @@ documents (P L D L' P' = SAS, half-solves composing to a solve, A = QRP)
 rather than entry by entry. Private, undocumented exports (matrix file I/O,
 the AMD/COLAMD entry points, rank-two updates) are not provided.
 
+## LAPACK
+
+libLAPACK is LAPACK 3.12.0, the version macOS reports, built from the C
+translation that OpenBLAS v0.3.34 ships in `lapack-netlib` (BSD-3-Clause; only
+that folder is used, the BLAS is Finch's). macOS exports each routine up to six
+times: `dgetrf$NEWLAPACK` (`lapack.h`, 32-bit integers),
+`dgetrf$NEWLAPACK$ILP64` (64-bit), and `dgetrf_`, `dgetrf`, `DGETRF` and
+`DGETRF_` (`clapack.h`). All of the names in Apple's `.tbd` are there except
+`?lasd9`, which no header declares.
+
+- `LAPACK/names.py` writes the `#define`s that give each source file Apple's
+  symbol names. Pivot and work arrays hold integers, so nothing can convert at
+  the boundary: the sources are compiled once per integer size.
+- `LAPACK/legacy.py` writes the CLAPACK interface from the SDK's headers. There
+  subroutines return an `int` 0 and real functions a `double`.
+- `LAPACK/laqz.py` translates `?laqz0`-`?laqz4` (multishift QZ) from LAPACK's
+  Fortran at build time, as OpenBLAS's C files for them are empty. `?ggev3` and
+  `?gges3` call them, as in 3.12.
+- `LAPACK/extra.c` has what the C sources lack or get wrong: the machine
+  constants, `LSAMEN` (theirs always answers no), `?LARFP` (dropped by LAPACK,
+  kept by Apple), and the CLAPACK routines whose interface has changed.
+- `LAPACK/patches/` brings a few argument checks level with the Fortran and
+  removes debugging output.
+
+`lapack-test` compares the drivers in all four types, `ilaenv`'s tuning table,
+the machine constants and the CLAPACK interface, and calls each of the 1,500 or
+so routines that report `INFO` with invalid and empty arguments in both integer
+sizes: `INFO` and messages match macOS's. Known differences:
+
+- macOS's `?gges3` and `?ggev3` crash from order 75 on: its `ilaenv` answers -1
+  to `ISPEC` 17, which `?laqz0` divides by. Finch's `ilaenv` answers the same,
+  but its `?laqz0` then uses the reference value, and works
+  (`lapack-qz-test`).
+- `?geqrf` and `?gelqf` ask for slightly less work space than Apple's own.
+- `?potrf`'s error message has the routine's full name.
+- Speed is that of Finch's BLAS, on one thread.
+
 ## The rest
 
-LAPACK has only the calls imported by the apps found on this Mac: `dgels_`,
-`dgetrf_`, `dgetri_` and `dgtsv_` (`LAPACK/lapack.c`). BNNS is not
-implemented. Complete LAPACK is planned
-from a permissively licensed implementation.
+BNNS is not implemented.
 
 ## Build and check
 
@@ -272,8 +306,9 @@ use libSystem and the math library. Test runners put the nested frameworks
 vecLib's folder on `DYLD_LIBRARY_PATH`, as dyld finds those by leaf name.
 
 `userland/tests/accelerate-test.c`, `vdsp-test.c`, `vmisc-test.c`, `blas-test.c` and
-`vimage-test.c` and `quadrature-test.c` run the
+`vimage-test.c`, `quadrature-test.c`, `lapack-test.c` and the others run the
 same calls against Apple's framework and Finch's, and `tools/host-tests.sh`
-compares their printed results. All routines here were written for Finch. No
-Apple binary, closed Apple code or outside source code was copied, so
-Accelerate adds no third-party package or licence notice.
+compares their printed results. All routines here were written for
+Finch, except LAPACK (above), whose licences ship in
+`/usr/share/finch/licenses/lapack/`. No Apple binary or closed Apple code was
+copied.
