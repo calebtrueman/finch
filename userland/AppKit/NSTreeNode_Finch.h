@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* NSTreeNode's storage, for NSTreeController's nodes (NSController.m). */
+/* NSTreeNode's storage, for NSTreeController's nodes (NSTreeController.m). */
 #import <AppKit/NSTreeNode.h>
 
 @interface NSTreeNode (FinchStorage)
@@ -9,4 +9,7 @@
 - (void)_finchSetChildren:(NSArray *)children;
 - (void)_finchInsertChild:(NSTreeNode *)child atIndex:(NSUInteger)index;
 - (void)_finchRemoveChildAtIndex:(NSUInteger)index;
+/* Key-value coding's changes of childNodes. */
+- (void)insertObject:(NSTreeNode *)node inChildNodesAtIndex:(NSUInteger)index;
+- (void)removeObjectFromChildNodesAtIndex:(NSUInteger)index;
 @end

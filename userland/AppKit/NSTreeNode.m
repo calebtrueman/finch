@@ -2,7 +2,7 @@
 /*
  * NSTreeNode: a node of a tree, holding an object; its children are nodes too. A node
  * added under another leaves the parent it had, as Apple's does; a node with no
- * children is a leaf. NSTreeController's nodes are a subclass (NSController.m).
+ * children is a leaf. NSTreeController's nodes are a subclass (NSTreeController.m).
  */
 #import <AppKit/AppKit.h>
 #import "NSTreeNode_Finch.h"
@@ -47,9 +47,12 @@
 
 - (NSMutableArray *)_finchChildStorage { return _children; }
 
+/* (the stored array itself, as Apple's: it changes with the node) */
 - (NSArray *)childNodes
 {
-    return _children ? [[_children mutableCopy] autorelease] : [NSMutableArray array];
+    if (!_children)
+        _children = [[NSMutableArray alloc] init];
+    return [[_children retain] autorelease];
 }
 
 - (NSMutableArray *)mutableChildNodes
@@ -60,22 +63,22 @@
 - (NSUInteger)countOfChildNodes { return [[self childNodes] count]; }
 - (id)objectInChildNodesAtIndex:(NSUInteger)index { return [[self childNodes] objectAtIndex:index]; }
 
-/* (the node leaves its old parent first; an index past the end appends) */
+/* (an index past the end raises, as an array's; the node leaves another parent it had,
+   which notifies it, but added again to its own it's there twice) */
 - (void)_finchInsertChild:(NSTreeNode *)child atIndex:(NSUInteger)index
 {
-    [child retain];
-    NSTreeNode *old = child->_parent;
-    if (old) {
-        NSUInteger at = [old->_children indexOfObjectIdenticalTo:child];
-        if (at != NSNotFound) {
-            if (old == self && at < index)
-                index--;
-            [old _finchRemoveChildAtIndex:at];
-        }
-    }
     if (!_children)
         _children = [[NSMutableArray alloc] init];
-    [_children insertObject:child atIndex:MIN(index, [_children count])];
+    if (!child || index > [_children count]) /* (raises, before anything moved) */
+        [_children insertObject:child atIndex:index];
+    [child retain];
+    NSTreeNode *old = child->_parent;
+    if (old && old != self) {
+        NSUInteger at = [old->_children indexOfObjectIdenticalTo:child];
+        if (at != NSNotFound)
+            [[old mutableChildNodes] removeObjectAtIndex:at];
+    }
+    [_children insertObject:child atIndex:index];
     child->_parent = self;
     [child release];
 }
@@ -83,7 +86,8 @@
 - (void)_finchRemoveChildAtIndex:(NSUInteger)index
 {
     NSTreeNode *child = [_children objectAtIndex:index];
-    child->_parent = nil;
+    if (child->_parent == self)
+        child->_parent = nil;
     [_children removeObjectAtIndex:index];
 }
 
@@ -108,12 +112,6 @@
 - (void)insertObject:(NSTreeNode *)node inChildNodesAtIndex:(NSUInteger)index { [self _finchInsertChild:node atIndex:index]; }
 - (void)removeObjectFromChildNodesAtIndex:(NSUInteger)index { [self _finchRemoveChildAtIndex:index]; }
 
-- (void)replaceObjectInChildNodesAtIndex:(NSUInteger)index withObject:(NSTreeNode *)node
-{
-    [self _finchRemoveChildAtIndex:index];
-    [self _finchInsertChild:node atIndex:index];
-}
-
 #pragma mark Paths and sorting
 
 - (NSIndexPath *)indexPath
@@ -131,7 +129,7 @@
 
 - (NSTreeNode *)descendantNodeAtIndexPath:(NSIndexPath *)indexPath
 {
-    NSTreeNode *n = self;
+    NSTreeNode *n = [indexPath length] ? self : nil;
     for (NSUInteger i = 0; n && i < [indexPath length]; i++) {
         NSArray *kids = [n childNodes];
         NSUInteger at = [indexPath indexAtPosition:i];
@@ -160,21 +158,24 @@ NSArray *FinchTreeNodeSortDescriptors(NSArray *sortDescriptors) { return node_de
 - (void)sortWithSortDescriptors:(NSArray<NSSortDescriptor *> *)sortDescriptors recursively:(BOOL)recursively
 {
     NSArray *kids = [self childNodes];
-    if ([sortDescriptors count] && [kids count] > 1)
+    if ([sortDescriptors count] && [kids count] > 1) {
+        [self willChangeValueForKey:@"childNodes"];
         [self _finchSetChildren:[kids sortedArrayUsingDescriptors:node_descriptors(sortDescriptors)]];
+        [self didChangeValueForKey:@"childNodes"];
+    }
     if (recursively)
         for (NSTreeNode *c in [self childNodes])
             [c sortWithSortDescriptors:sortDescriptors recursively:YES];
 }
 
-/* As Apple's: the node, then its children by index. */
+/* As Apple's: the node, then its children by index (with returns, not newlines). */
 - (NSString *)description
 {
     NSMutableString *s = [NSMutableString stringWithFormat:@"<%@: %p>, child nodes {", [self class], self];
     NSArray *kids = [self childNodes];
     for (NSUInteger i = 0; i < [kids count]; i++)
-        [s appendFormat:@"\t%lu:%@", (unsigned long)i, kids[i]];
-    [s appendString:@"}"];
+        [s appendFormat:@"\r\t%lu:%@", (unsigned long)i, kids[i]];
+    [s appendString:[kids count] ? @"\r}" : @"}"];
     return s;
 }
 

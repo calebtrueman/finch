@@ -1123,30 +1123,6 @@ accessories(NSSplitViewItem *item, void *key)
 - (void)_finchSelectTabFromToolbar:(NSToolbarItem *)sender { [self setSelectedTabViewItemIndex:[sender tag]]; }
 @end
 
-#pragma mark - Object controllers' Core Data settings
-
-/* (no Core Data: the settings are kept for when there is; fetching finds nothing) */
-static char moc_key, entity_key, fetch_predicate_key, lazy_key;
-
-@implementation NSObjectController (FinchCoreData)
-- (NSManagedObjectContext *)managedObjectContext { return objc_getAssociatedObject(self, &moc_key); }
-- (void)setManagedObjectContext:(NSManagedObjectContext *)c { objc_setAssociatedObject(self, &moc_key, c, OBJC_ASSOCIATION_RETAIN); }
-- (NSString *)entityName { return objc_getAssociatedObject(self, &entity_key); }
-- (void)setEntityName:(NSString *)name { objc_setAssociatedObject(self, &entity_key, [[name copy] autorelease], OBJC_ASSOCIATION_RETAIN); }
-- (NSPredicate *)fetchPredicate { return objc_getAssociatedObject(self, &fetch_predicate_key); }
-- (void)setFetchPredicate:(NSPredicate *)p { objc_setAssociatedObject(self, &fetch_predicate_key, p, OBJC_ASSOCIATION_RETAIN); }
-- (BOOL)usesLazyFetching { return [objc_getAssociatedObject(self, &lazy_key) boolValue]; }
-- (void)setUsesLazyFetching:(BOOL)flag { objc_setAssociatedObject(self, &lazy_key, @(flag), OBJC_ASSOCIATION_RETAIN); }
-- (NSFetchRequest *)defaultFetchRequest { return nil; }
-- (IBAction)fetch:(id)sender {}
-- (BOOL)fetchWithRequest:(NSFetchRequest *)fetchRequest merge:(BOOL)merge error:(NSError **)error
-{
-    if (error)
-        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFeatureUnsupportedError userInfo:nil];
-    return NO;
-}
-@end
-
 #pragma mark - Application, responders, events
 
 @implementation NSApplication (FinchWindowingMore)
