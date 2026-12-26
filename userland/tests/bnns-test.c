@@ -2334,6 +2334,130 @@ static void test_lstm(void) {
     }
 }
 
+/* Multihead attention: 2 targets of 4, 3 sources with keys of 3 and values of 2, 2 heads */
+
+typedef struct {
+    float q[32], k[32], v[32], qw[32], kw[32], vw[32], ow[64], qb[8], kb[8], vb[8], ob[8], ke[8], ve[8], y[32];
+} Heads;
+
+static BNNSLayerParametersMultiheadAttention heads_params(Heads *m, BNNSDataLayout two, BNNSDataLayout three, int biases, bool extra, bool zero) {
+    BNNSLayerParametersMultiheadAttention p = {.add_zero_attn = zero};
+    p.query.target_desc = desc(two, F32, m->q, 2, 4, 0, 0), p.key.target_desc = desc(two, F32, m->k, 3, 3, 0, 0);
+    p.value.target_desc = desc(two, F32, m->v, 3, 2, 0, 0), p.output.target_desc = desc(two, F32, m->y, 2, 4, 0, 0);
+    p.query.weights = desc(three, F32, m->qw, 4, 2, 2, 0), p.key.weights = desc(three, F32, m->kw, 3, 2, 2, 0);
+    p.value.weights = desc(three, F32, m->vw, 2, 3, 2, 0), p.output.weights = desc(two, F32, m->ow, 6, 4, 0, 0);
+    if (biases & 1) p.query.bias = desc(two, F32, m->qb, 2, 2, 0, 0);
+    if (biases & 2) p.key.bias = desc(two, F32, m->kb, 2, 2, 0, 0);
+    if (biases & 4) p.value.bias = desc(two, F32, m->vb, 3, 2, 0, 0);
+    if (biases & 8) p.output.bias = desc(VEC, F32, m->ob, 4, 0, 0, 0);
+    if (extra) p.key_attn_bias = desc(two, F32, m->ke, 2, 2, 0, 0), p.value_attn_bias = desc(two, F32, m->ve, 3, 2, 0, 0);
+    return p;
+}
+
+static void run_heads(Heads *m, const BNNSLayerParametersMultiheadAttention *p, size_t batch, const Desc *mask, const Desc *add, uint32_t flags) {
+    BNNSFilter f = BNNSFilterCreateLayerMultiheadAttention(p, NULL);
+    if (!f) {
+        printf(" refused\n");
+        return;
+    }
+    for (int i = 0; i < 32; i++) m->y[i] = 77;
+    size_t size = 0, work = 0;
+    int asked = BNNSApplyMultiheadAttention(f, batch, m->q, 9, m->k, 10, mask, 4, m->v, 8, m->y, 12, add, &size, NULL, &work, NULL);
+    void *cache = calloc(1, size + 64), *space = calloc(1, work + 64);
+    printf(" sizes %d %d %d", asked, size > 0, work > 0);
+    showr("", BNNSApplyMultiheadAttention(f, batch, m->q, 9, m->k, 10, mask, 4, m->v, 8, m->y, 12, add, &size, cache, &work, space), F32, m->y, 24);
+    Heads *d = malloc(sizeof *d);
+    for (size_t i = 0; i < sizeof *d / 4; i++) ((float *)d)[i] = 77;
+    for (int i = 0; i < 32; i++) d->y[i] = (float)(i * 7 % 5) - 1.5f;
+    BNNSLayerParametersMultiheadAttention t = heads_params(d, p->query.target_desc.layout, p->query.weights.layout, 15, p->key_attn_bias.data != NULL, false);
+    t.query.target_desc.stride[2] = 9, t.key.target_desc.stride[2] = 10, t.value.target_desc.stride[2] = 8, t.output.target_desc.stride[2] = 12;
+    t.query.target_desc.flags = t.key.weights.flags = t.value.bias.flags = flags;
+    Desc *extra_key = t.key_attn_bias.data ? &t.key_attn_bias : NULL, *extra_value = extra_key ? &t.value_attn_bias : NULL;
+    size_t need = 0;
+    asked = BNNSApplyMultiheadAttentionBackward(f, batch, m->q, 9, &t.query, m->k, 10, mask, 4, &t.key, m->v, 8, &t.value, add,
+        extra_key, extra_value, m->y, 12, &t.output, size, cache, &need, NULL);
+    /* macOS asks for less work space than it then needs. */
+    printf(" backward %d %d %d\n", asked, need > 0, BNNSApplyMultiheadAttentionBackward(f, batch, m->q, 9, &t.query, m->k, 10, mask, 4, &t.key, m->v, 8,
+        &t.value, add, extra_key, extra_value, m->y, 12, &t.output, size, cache, NULL, NULL));
+    show("  dq", F32, d->q, 18), show("  dk", F32, d->k, 20), show("  dv", F32, d->v, 16);
+    show("  dqw", F32, d->qw, 17), show("  dkw", F32, d->kw, 13), show("  dvw", F32, d->vw, 13), show("  dow", F32, d->ow, 25);
+    show("  dqb", F32, d->qb, 5), show("  dkb", F32, d->kb, 5), show("  dvb", F32, d->vb, 7), show("  dob", F32, d->ob, 5);
+    show("  dke", F32, d->ke, 5), show("  dve", F32, d->ve, 7);
+    free(cache), free(space), free(d);
+    BNNSFilterDestroy(f);
+}
+
+static void test_attention(void) {
+    static const BNNSDataLayout twos[] = {LM2, FM2, CM}, threes[] = {LM3, FM3, CHW};
+    Heads *m = calloc(1, sizeof *m);
+    for (size_t i = 0; i < offsetof(Heads, y) / 4; i++) ((float *)m)[i] = (float)((i * 7919 + i / 13 * 31) % 257) / 160 - .8f;
+    for (int k = 0; k < 9; k++) {
+        BNNSLayerParametersMultiheadAttention p = heads_params(m, twos[k / 3], threes[k % 3], 0, false, false);
+        printf("layouts %d", k);
+        run_heads(m, &p, 1, NULL, NULL, 0);
+    }
+    for (int k = 0; k < 64; k++) {
+        BNNSLayerParametersMultiheadAttention p = heads_params(m, FM2, FM3, k & 15, k & 16, k & 32);
+        printf("options %d", k);
+        run_heads(m, &p, 1 + k % 2, NULL, NULL, 0);
+    }
+    static const uint8_t keys[8] = {0, 1, 0, 0, 1, 0, 0, 0}, not[24] = {0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0};
+    static const float some[24] = {.5f, -1, 0, .25f, 1, -2, .5f, -.5f, .75f, 0, 0, 1, -1, -.25f, .125f, .5f, 0, 0, 0, 1, 2, 3, 4, 5};
+    for (int k = 0; k < 26; k++) {
+        BNNSLayerParametersMultiheadAttention p = heads_params(m, FM2, FM3, 15, k & 1, k & 2);
+        Desc mask = desc(VEC, BOOLE, keys, 3, 0, 0, 0), add = {0};
+        bool bytes = k % 2 == 0;
+        if (k == 12) continue; /* a target that may attend to nothing: not a number, here and there */
+        switch (k / 2) {
+        case 0: break;
+        case 1: add = desc(FM2, bytes ? BOOLE : F32, NULL, 2, 3, 0, 0); break;
+        case 2: add = desc(LM2, bytes ? BOOLE : F32, NULL, 2, 3, 0, 0); break;
+        case 3: add = desc(FM3, bytes ? BOOLE : F32, NULL, 2, 2, 3, 0); break;
+        case 4: add = desc(LM3, bytes ? BOOLE : F32, NULL, 2, 2, 3, 0); break;
+        case 5: add = desc(FM4, bytes ? BOOLE : F32, NULL, 2, 2, 2, 3); break;
+        case 6: add = desc(LM4, bytes ? BOOLE : F32, NULL, 2, 2, 2, 3); break;
+        case 7: add = desc(FM2, bytes ? BOOLE : F32, NULL, 3, 2, 0, 0); break;
+        case 8: add = desc(FM4, bytes ? BOOLE : F32, NULL, 1, 2, 2, 3); break;
+        case 9: add = desc(VEC, bytes ? BOOLE : F32, NULL, 6, 0, 0, 0); break;
+        case 10: add = desc(FM2, F16, NULL, 2, 3, 0, 0); break;
+        case 11: mask.data_type = U8; break;
+        case 12: mask.size[0] = 4; break;
+        }
+        add.data = (void *)(bytes ? (const void *)not : some);
+        printf("masks %d", k);
+        run_heads(m, &p, 2, k > 1 && k < 22 && k % 4 < 2 ? NULL : &mask, k < 2 || k > 21 ? NULL : &add, 0);
+    }
+    for (int k = 0; k < 21; k++) {
+        BNNSLayerParametersMultiheadAttention p = heads_params(m, FM2, FM3, 15, true, false);
+        uint32_t flags = 0;
+        switch (k) {
+        case 0: p.key_attn_bias.data = NULL; break;
+        case 1: case 2: continue; /* without weights macOS's crashes */
+        case 3: p.query.weights.size[0] = 3; break;
+        case 4: p.query.weights.size[1] = 3; break;
+        case 5: p.key.weights.size[2] = 1; break;
+        case 6: p.value.weights.size[1] = 2; break;
+        case 7: p.output.weights.size[0] = 5; break;
+        case 8: p.output.target_desc.size[0] = 3; break;
+        case 9: p.output.target_desc.size[1] = 3; break;
+        case 10: p.value.target_desc.size[0] = 2; break;
+        case 11: p.query.bias.size[0] = 3; break;
+        case 12: p.output.bias.size[0] = 3; break;
+        case 13: p.key_attn_bias.size[1] = 1; break;
+        case 14: p.query.target_desc.data_type = I8; break;
+        case 15: p.query.target_desc = desc(FM3, F32, m->q, 2, 4, 1, 0); break;
+        case 16: p.output.bias = desc(FM2, F32, m->ob, 4, 1, 0, 0); break;
+        case 17: p.dropout = 1.5f; break;
+        case 18: p.dropout = -1; break;
+        case 19: flags = BNNSNDArrayFlagBackpropAccumulate; break;
+        case 20: p.query.target_desc = desc(RM, F32, m->q, 2, 4, 0, 0); break;
+        }
+        printf("case %d", k);
+        run_heads(m, &p, 2, NULL, NULL, flags);
+    }
+    free(m);
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -2364,6 +2488,7 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"clip", test_clip},
     {"random", test_random},
     {"lstm", test_lstm},
+    {"attention", test_attention},
 };
 
 int main(int argc, char **argv) {
