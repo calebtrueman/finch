@@ -1,0 +1,1031 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * libBNNS, run on Apple's Accelerate and Finch's and compared (tools/host-tests.sh).
+ * The first line names the image that was loaded. Without arguments every section runs;
+ * otherwise only the named ones do.
+ */
+#include <Accelerate/Accelerate.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define F32 BNNSDataTypeFloat32
+#define F16 BNNSDataTypeFloat16
+#define BF16 BNNSDataTypeBFloat16
+#define I8 BNNSDataTypeInt8
+#define U8 BNNSDataTypeUInt8
+#define I16 BNNSDataTypeInt16
+#define U16 BNNSDataTypeUInt16
+#define I32 BNNSDataTypeInt32
+#define U32 BNNSDataTypeUInt32
+#define I64 BNNSDataTypeInt64
+#define U64 BNNSDataTypeUInt64
+#define BOOLE BNNSDataTypeBoolean
+#define VEC BNNSDataLayoutVector
+#define RM BNNSDataLayoutRowMajorMatrix
+#define CM BNNSDataLayoutColumnMajorMatrix
+#define CHW BNNSDataLayoutImageCHW
+#define OIHW BNNSDataLayoutConvolutionWeightsOIHW
+#define FM1 BNNSDataLayout1DFirstMajor
+#define FM2 BNNSDataLayout2DFirstMajor
+#define FM3 BNNSDataLayout3DFirstMajor
+#define FM4 BNNSDataLayout4DFirstMajor
+#define FM5 BNNSDataLayout5DFirstMajor
+#define LM2 BNNSDataLayout2DLastMajor
+#define LM3 BNNSDataLayout3DLastMajor
+#define LM4 BNNSDataLayout4DLastMajor
+#define COUNT(a) (sizeof(a) / sizeof *(a))
+
+typedef BNNSNDArrayDescriptor Desc;
+
+static const BNNSDataType types[] = {F32, F16, BF16, I8, U8, I16, U16, I32, U32, I64, U64, BOOLE};
+
+static const char *tn(BNNSDataType t) {
+    switch (t) {
+    case F32: return "f32"; case F16: return "f16"; case BF16: return "bf16"; case I8: return "i8";
+    case U8: return "u8"; case I16: return "i16"; case U16: return "u16"; case I32: return "i32";
+    case U32: return "u32"; case I64: return "i64"; case U64: return "u64"; case BOOLE: return "bool";
+    default: return "?";
+    }
+}
+
+static double el(BNNSDataType t, const void *p, size_t i) {
+    union { uint32_t u; float f; } x;
+    switch (t) {
+    case F32: return ((const float *)p)[i];
+    case F16: return ((const __fp16 *)p)[i];
+    case BF16: x.u = (uint32_t)((const uint16_t *)p)[i] << 16; return x.f;
+    case I8: return ((const int8_t *)p)[i];
+    case U8: case BOOLE: return ((const uint8_t *)p)[i];
+    case I16: return ((const int16_t *)p)[i];
+    case U16: return ((const uint16_t *)p)[i];
+    case I32: return ((const int32_t *)p)[i];
+    case U32: return ((const uint32_t *)p)[i];
+    case I64: return (double)((const int64_t *)p)[i];
+    case U64: return (double)((const uint64_t *)p)[i];
+    default: return 0;
+    }
+}
+
+static void set(BNNSDataType t, void *p, size_t i, double v) {
+    union { uint32_t u; float f; } x;
+    switch (t) {
+    case F32: ((float *)p)[i] = (float)v; break;
+    case F16: ((__fp16 *)p)[i] = (__fp16)v; break;
+    case BF16: x.f = (float)v; ((uint16_t *)p)[i] = (uint16_t)(x.u >> 16); break;
+    case I8: ((int8_t *)p)[i] = (int8_t)v; break;
+    case U8: case BOOLE: ((uint8_t *)p)[i] = (uint8_t)v; break;
+    case I16: ((int16_t *)p)[i] = (int16_t)v; break;
+    case U16: ((uint16_t *)p)[i] = (uint16_t)v; break;
+    case I32: ((int32_t *)p)[i] = (int32_t)v; break;
+    case U32: ((uint32_t *)p)[i] = (uint32_t)v; break;
+    case I64: ((int64_t *)p)[i] = (int64_t)v; break;
+    case U64: ((uint64_t *)p)[i] = (uint64_t)v; break;
+    default: break;
+    }
+}
+
+static Desc desc(BNNSDataLayout layout, BNNSDataType type, const void *data, size_t a, size_t b, size_t c, size_t d) {
+    Desc r = {.layout = layout, .size = {a, b, c, d}, .data = (void *)data, .data_type = type};
+    return r;
+}
+
+static bool first_major(BNNSDataLayout layout) { return (layout & 0xffff) == 0x8001; }
+
+static void fill(BNNSDataType t, void *p, size_t n, double v) {
+    for (size_t i = 0; i < n; i++) set(t, p, i, v);
+}
+
+/* Small repeatable values with a fractional part. */
+static double value(size_t i) { return (double)((i * 37 + 11) % 23) * 0.25 - 2.5; }
+static void values(BNNSDataType t, void *p, size_t n) {
+    bool whole = t != F32 && t != F16 && t != BF16;
+    for (size_t i = 0; i < n; i++) {
+        double v = value(i);
+        if (whole) v = t == BOOLE ? v > 0 : t == U8 || t == U16 || t == U32 || t == U64 ? fabs(trunc(v * 4)) : trunc(v * 4);
+        set(t, p, i, v);
+    }
+}
+
+/* Numbers to a precision both libraries' arithmetic agrees to, relative to the largest. */
+static void show(const char *name, BNNSDataType t, const void *p, size_t n) {
+    double top = 0, unit = 0;
+    for (size_t i = 0; i < n; i++)
+        if (isfinite(el(t, p, i))) top = fmax(top, fabs(el(t, p, i)));
+    if (top && (t == F32 || t == F16 || t == BF16)) unit = pow(10, floor(log10(top * 1.01)) - (t == F32 ? 3 : 1));
+    printf("%s:", name);
+    for (size_t i = 0; i < n; i++) {
+        double v = el(t, p, i);
+        if (unit && isfinite(v)) v = floor(v / unit + .637) * unit; /* off centre, to split no ties */
+        printf(" %.10g", v == 0 ? 0 : v);
+    }
+    printf("\n");
+}
+static void showr(const char *name, int result, BNNSDataType t, const void *p, size_t n) {
+    printf("%s %d", name, result);
+    if (result == 0 && n) show("", t, p, n);
+    else printf("\n");
+}
+
+/* Descriptors, sizes and conversions */
+
+static void test_descriptors(void) {
+    static const uint32_t layouts[] = {VEC, 0x18000, FM1, RM, CM, LM2, FM2, 0x21001, CHW, 0x30001, 0x30002, 0x30003,
+        LM3, FM3, OIHW, 0x40001, 0x40002, 0x40010, LM4, FM4, 0x58000, FM5, 0x68000, 0x68001, 0x78000, 0x78001,
+        0x88000, 0x88001, 0, 0x20005, 0x98000, 0x50000, 0x8000};
+    float x[8];
+    for (size_t i = 0; i < COUNT(layouts); i++) {
+        Desc d = desc(layouts[i], F32, x, 2, 3, 4, 5);
+        for (int k = 4; k < 8; k++) d.size[k] = 2;
+        printf("layout %x rank %zd size %zu", layouts[i], BNNSDataLayoutGetRank(layouts[i]), BNNSNDArrayGetDataSize(&d));
+        d.stride[0] = 2;
+        printf(" %zu", BNNSNDArrayGetDataSize(&d));
+        d.stride[0] = 1;
+        d.stride[1] = 10;
+        printf(" %zu", BNNSNDArrayGetDataSize(&d));
+        d.data_type = F16;
+        printf(" %zu\n", BNNSNDArrayGetDataSize(&d));
+    }
+    static const uint32_t all[] = {F32, F16, BF16, I8, U8, I16, U16, I32, U32, I64, U64, BOOLE, 0, 0x20001, 0x20004,
+        0x40003, 0x40006, 0x80001, 0x80008, 0x10000};
+    for (size_t i = 0; i < COUNT(all); i++) {
+        Desc d = desc(RM, all[i], x, 5, 3, 0, 0);
+        BNNSTensor t = {.data_type = all[i], .rank = 2, .shape = {3, 5}, .stride = {5, 1}};
+        printf("type %x: %zu %zu\n", all[i], BNNSNDArrayGetDataSize(&d), BNNSTensorGetAllocationSize(&t));
+    }
+    Desc empty = desc(VEC, F32, x, 0, 0, 0, 0), null = desc(VEC, F32, NULL, 5, 0, 0, 0);
+    printf("empty %zu null data %zu\n", BNNSNDArrayGetDataSize(&empty), BNNSNDArrayGetDataSize(&null));
+    static const struct { uint8_t rank; ssize_t shape[3], stride[3]; } tensors[] = {{0, {0}, {0}}, {1, {5}, {1}},
+        {1, {5}, {3}}, {2, {3, 5}, {7, 1}}, {2, {3, 5}, {1, 3}}, {2, {-1, 5}, {5, 1}}, {2, {3, 5}, {-1, 1}},
+        {2, {0, 5}, {5, 1}}, {2, {3, 5}, {0, 0}}, {2, {3, 5}, {0, 1}}, {3, {2, 3, 4}, {24, 8, 2}},
+        {2, {(ssize_t)1 << 40, (ssize_t)1 << 40}, {(ssize_t)1 << 40, 1}}};
+    for (size_t i = 0; i < COUNT(tensors); i++) {
+        BNNSTensor t = {.data_type = F32, .rank = tensors[i].rank};
+        for (int k = 0; k < 3; k++) {
+            t.shape[k] = tensors[i].shape[k];
+            t.stride[k] = tensors[i].stride[k];
+        }
+        printf("tensor %zu: %zd\n", i, BNNSTensorGetAllocationSize(&t));
+    }
+}
+
+static void test_convert(void) {
+    static const double v[] = {-3.5, -2.5, -1.5, -.5, 0, .5, 1.5, 2.5, 3.49, 100.7, 130, -130, 300, -40000, 70000, 3e9,
+        -3e9, 0};
+    enum { N = COUNT(v) };
+    for (size_t i = 0; i < COUNT(types); i++)
+        for (size_t o = 0; o < COUNT(types); o++)
+            for (int s = 0; s < 3; s++) {
+                BNNSDataType in = types[i], out = types[o];
+                int64_t from[N] = {0}, to[N] = {0};
+                double low = in == I8 ? -128 : in == I16 ? -32768 : in == I32 ? -2147483648. : in == I64 ? -4e9 : 0;
+                double high = in == BOOLE ? 1 : in == I8 ? 127 : in == U8 ? 255 : in == I16 ? 32767 : in == U16 ? 65535
+                    : in == I32 ? 2147483647. : 4294967295.;
+                for (int k = 0; k < N; k++) set(in, from, k, i < 3 ? v[k] : fmin(fmax(trunc(v[k]), low), high));
+                BNNSLayerParametersActivation p = {.i_desc = desc(VEC, in, from, N, 0, 0, 0),
+                    .o_desc = desc(VEC, out, to, N, 0, 0, 0)};
+                Desc *d = s == 1 ? &p.o_desc : &p.i_desc;
+                if (s) {
+                    d->data_scale = 2;
+                    d->data_bias = 1;
+                }
+                printf("%s to %s scaled %d", tn(in), tn(out), s);
+                showr("", BNNSDirectApplyActivationBatch(&p, NULL, 1, N, N), out, to, N);
+            }
+}
+
+/* Activations */
+
+static void test_activation(void) {
+    static const float x[] = {-7, -3.5f, -2, -1, -.5f, -.1f, 0, .1f, .5f, 1, 2, 2.9f, 3.5f, 6.5f, 20, -30};
+    enum { N = COUNT(x) };
+    static const float ab[][2] = {{1, 1}, {.5f, 2}, {-.3f, .7f}};
+    float y[N], dx[N], dy[N];
+    for (int k = 0; k < N; k++) dy[k] = 1 + k * .5f;
+    for (uint32_t f = 0; f < 37; f++) {
+        if (f == BNNSActivationFunctionGumbel || f == BNNSActivationFunctionGumbelMax) continue;
+        if (f == BNNSActivationFunctionIntegerLinearSaturate || f == BNNSActivationFunctionIntegerLinearSaturatePerChannel)
+            continue; /* Apple's writes nothing from float to float */
+        for (size_t c = 0; c < COUNT(ab); c++) {
+            if (f == BNNSActivationFunctionCELU && ab[c][0] < 0) continue; /* overflows */
+            BNNSLayerParametersActivation p = {.i_desc = desc(VEC, F32, NULL, N, 0, 0, 0),
+                .o_desc = desc(VEC, F32, NULL, N, 0, 0, 0),
+                .activation = {.function = f, .alpha = ab[c][0], .beta = ab[c][1], .iscale = 3, .ioffset = 4, .ishift = 1}};
+            BNNSFilter l = BNNSFilterCreateLayerActivation(&p, NULL);
+            printf("activation %u (%g, %g) %s\n", f, ab[c][0], ab[c][1], l ? "made" : "refused");
+            if (!l) continue;
+            showr("  y", BNNSFilterApply(l, x, y), F32, y, N);
+            Desc in_delta = desc(VEC, F32, dx, N, 0, 0, 0), out_delta = desc(VEC, F32, dy, N, 0, 0, 0);
+            fill(F32, dx, N, 0);
+            showr("  dx both", BNNSFilterApplyBackwardBatch(l, 1, x, N, &in_delta, N, y, N, &out_delta, N, NULL, NULL),
+                F32, dx, N);
+            fill(F32, dx, N, 0);
+            showr("  dx in", BNNSFilterApplyBackwardBatch(l, 1, x, N, &in_delta, N, NULL, N, &out_delta, N, NULL, NULL),
+                F32, dx, N);
+            fill(F32, dx, N, 0);
+            showr("  dx out", BNNSFilterApplyBackwardBatch(l, 1, NULL, N, &in_delta, N, y, N, &out_delta, N, NULL, NULL),
+                F32, dx, N);
+            float dw = 7;
+            Desc weights = desc(VEC, F32, &dw, 1, 0, 0, 0);
+            showr("  dw", BNNSFilterApplyBackwardBatch(l, 1, x, N, &in_delta, N, y, N, &out_delta, N, &weights, NULL),
+                F32, &dw, 1);
+            BNNSFilterDestroy(l);
+        }
+    }
+}
+
+static void test_activation2(void) {
+    float x[128], y[128], dx[128], dy[128];
+    values(F32, x, 128);
+    values(F32, dy, 128);
+    /* softmax over chosen axes, batches, strides and layouts */
+    static const uint32_t functions[] = {BNNSActivationFunctionSoftmax, BNNSActivationFunctionLogSoftmax,
+        BNNSActivationFunctionTanh, BNNSActivationFunctionPReLUPerChannel};
+    static const uint32_t layouts[] = {CHW, FM3, LM3};
+    for (size_t f = 0; f < COUNT(functions); f++)
+        for (size_t l = 0; l < COUNT(layouts); l++)
+            for (uint32_t axes = 0; axes < 9; axes++) {
+                BNNSLayerParametersActivation p = {.i_desc = desc(layouts[l], F32, NULL, 2, 3, 4, 0),
+                    .o_desc = desc(layouts[l], F32, NULL, 2, 3, 4, 0), .axis_flags = axes,
+                    .activation = {.function = functions[f], .alpha = .5f, .beta = 1}};
+                if (axes == 3) p.i_desc.stride[1] = p.o_desc.stride[1] = 5;
+                size_t step = axes == 3 ? 60 : 30;
+                BNNSFilter filter = BNNSFilterCreateLayerActivation(&p, NULL);
+                printf("%u layout %x axes %u %s\n", functions[f], layouts[l], axes, filter ? "made" : "refused");
+                if (!filter) continue;
+                fill(F32, y, 128, 9);
+                showr("  y", BNNSFilterApplyBatch(filter, 2, x, step, y, step), F32, y, 2 * step);
+                Desc in_delta = p.i_desc, out_delta = p.o_desc, dw = desc(VEC, F32, NULL, 4, 0, 0, 0);
+                float slopes[4] = {1, 2, 3, 4};
+                in_delta.data = dx;
+                out_delta.data = dy;
+                dw.data = slopes;
+                fill(F32, dx, 128, 9);
+                /* Apple's gradient over axes that aren't next to each other stops after the first group */
+                if (f < 2 && (axes == 5 || axes == 3)) continue;
+                Desc *w = functions[f] == BNNSActivationFunctionPReLUPerChannel ? &dw : NULL;
+                showr("  dx", BNNSFilterApplyBackwardBatch(filter, 2, x, step, &in_delta, step, y, step, &out_delta,
+                    step, w, NULL), F32, dx, 2 * step);
+                if (w) show("  dw", F32, slopes, 4);
+                BNNSFilterDestroy(filter);
+            }
+    /* other types */
+    for (size_t i = 0; i < COUNT(types); i++)
+        for (size_t o = 0; o < COUNT(types); o++) {
+            char from[128], to[128] = {0};
+            values(types[i], from, 12);
+            BNNSLayerParametersActivation p = {.i_desc = desc(VEC, types[i], from, 12, 0, 0, 0),
+                .o_desc = desc(VEC, types[o], to, 12, 0, 0, 0),
+                .activation = {.function = BNNSActivationFunctionRectifiedLinear}};
+            printf("relu %s to %s", tn(types[i]), tn(types[o]));
+            showr("", BNNSDirectApplyActivationBatch(&p, NULL, 1, 12, 12), types[o], to, 12);
+        }
+    /* refusals */
+    BNNSLayerParametersActivation p = {.i_desc = desc(VEC, F32, x, 5, 0, 0, 0), .o_desc = desc(VEC, F32, y, 5, 0, 0, 0)};
+    BNNSLayerParametersActivation q = p;
+    q.o_desc.size[0] = 4;
+    printf("sizes differ %d\n", BNNSFilterCreateLayerActivation(&q, NULL) != NULL);
+    q = p;
+    q.activation.function = 99;
+    printf("unknown function %d\n", BNNSFilterCreateLayerActivation(&q, NULL) != NULL);
+    q = p;
+    q.i_desc.layout = q.o_desc.layout = 0x20005;
+    printf("unknown layout %d\n", BNNSFilterCreateLayerActivation(&q, NULL) != NULL);
+    q = p;
+    q.o_desc.layout = FM1;
+    printf("layouts differ %d\n", BNNSFilterCreateLayerActivation(&q, NULL) != NULL);
+    printf("no filter %d\n", BNNSFilterApply(NULL, x, y));
+    BNNSFilterDestroy(NULL);
+    BNNSFilter filter = BNNSFilterCreateLayerActivation(&p, NULL);
+    printf("no output %d\n", BNNSFilterApply(filter, x, NULL));
+    printf("two inputs %d\n", BNNSFilterApplyTwoInput(filter, x, x, y));
+    BNNSFilterDestroy(filter);
+    /* the parameters of a made filter */
+    for (uint32_t f = 0; f < 8; f++)
+        for (int target = 0; target < 3; target++) {
+            q = p;
+            q.activation.function = f;
+            q.activation.alpha = 2;
+            q.activation.beta = 3;
+            filter = BNNSFilterCreateLayerActivation(&q, NULL);
+            Desc d = BNNSGetPointer(filter, target);
+            printf("pointer %u %d: layout %x size %zu stride %zu type %x value %g\n", f, target, d.layout, d.size[0],
+                d.stride[0], d.data_type, d.data ? *(float *)d.data : -1);
+            BNNSFilterDestroy(filter);
+        }
+    BNNSVectorDescriptor v = {.size = 8, .data_type = F32};
+    BNNSActivation tanh = {.function = BNNSActivationFunctionTanh};
+    filter = BNNSFilterCreateVectorActivationLayer(&v, &v, &tanh, NULL);
+    showr("vector activation", BNNSFilterApply(filter, x, y), F32, y, 8);
+    BNNSFilterDestroy(filter);
+}
+
+/* Copy, transpose, tile and the rest of tensor.c */
+
+static void test_copy(void) {
+    float x[64], y[64];
+    char big[256], out[256];
+    values(F32, x, 64);
+    static const uint32_t two[] = {RM, CM, LM2, FM2}, three[] = {CHW, LM3, FM3}, four[] = {OIHW, LM4, FM4};
+    static const struct { const uint32_t *layouts; int count; } sets[] = {{two, 4}, {three, 3}, {four, 3}};
+    for (size_t s = 0; s < COUNT(sets); s++)
+        for (int i = 0; i < sets[s].count; i++)
+            for (int o = 0; o < sets[s].count; o++)
+                for (int strided = 0; strided < 3; strided++) {
+                    Desc from = desc(sets[s].layouts[i], F32, x, 2, 3, 2, 2), to = desc(sets[s].layouts[o], F32, y, 2, 3, 2, 2);
+                    if (strided == 1) from.stride[0] = 2;
+                    if (strided == 2) to.stride[1] = 4;
+                    fill(F32, y, 64, 9);
+                    printf("copy %x to %x strided %d", from.layout, to.layout, strided);
+                    showr("", BNNSCopy(&to, &from, NULL), F32, y, 60);
+                }
+    for (size_t i = 0; i < COUNT(types); i++)
+        for (size_t o = 0; o < COUNT(types); o++) {
+            values(types[i], big, 12);
+            Desc from = desc(VEC, types[i], big, 12, 0, 0, 0), to = desc(VEC, types[o], out, 12, 0, 0, 0);
+            printf("copy %s to %s", tn(types[i]), tn(types[o]));
+            showr("", BNNSCopy(&to, &from, NULL), types[o], out, 12);
+        }
+    Desc from = desc(RM, F32, x, 1, 3, 0, 0), to = desc(RM, F32, y, 4, 3, 0, 0);
+    showr("copy repeating", BNNSCopy(&to, &from, NULL), F32, y, 12);
+    from = desc(LM3, F32, x, 2, 1, 3, 0);
+    to = desc(LM3, F32, y, 2, 2, 3, 0);
+    showr("copy repeating the middle", BNNSCopy(&to, &from, NULL), F32, y, 12);
+    from.layout = 0x20005;
+    showr("copy unknown layout", BNNSCopy(&to, &from, NULL), F32, y, 12);
+    from = desc(RM, F32, x, 2, 3, 0, 0);
+    showr("copy ranks differ", BNNSCopy(&to, &from, NULL), F32, y, 12);
+    for (size_t l = 0; l < 3; l++)
+        for (size_t a = 0; a < 4; a++)
+            for (size_t b = 0; b < 4; b++) {
+                size_t n[3] = {2, 3, 4};
+                from = desc(three[l], F32, x, n[0], n[1], n[2], 0);
+                if (a < 3 && b < 3) {
+                    size_t t = n[a];
+                    n[a] = n[b];
+                    n[b] = t;
+                }
+                to = desc(three[l], F32, y, n[0], n[1], n[2], 0);
+                printf("transpose %x %zu %zu", three[l], a, b);
+                showr("", BNNSTranspose(&to, &from, a, b, NULL), F32, y, 24);
+            }
+}
+
+static void test_tile(void) {
+    float x[64], y[96];
+    values(F32, x, 64);
+    static const uint32_t layouts[] = {CHW, LM3, FM3};
+    static const size_t sizes[][3] = {{2, 3, 2}, {4, 3, 2}, {2, 6, 4}, {6, 3, 2}, {4, 6, 4}, {3, 3, 2}, {1, 3, 2}, {2, 3, 0}};
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (size_t s = 0; s < COUNT(sizes); s++) {
+            Desc in = desc(layouts[l], F32, x, 2, 3, 2, 0), out = desc(layouts[l], F32, y, sizes[s][0], sizes[s][1], sizes[s][2], 0);
+            fill(F32, y, 96, 9);
+            printf("tile %x %zu", layouts[l], s);
+            showr("", BNNSTile(&in, &out, NULL), F32, y, 96);
+            if (s == 5 || s == 6 || s == 7) continue;
+            Desc down = in, up = out;
+            down.data = y;
+            up.data = x;
+            for (int accumulate = 0; accumulate < 2; accumulate++) {
+                down.flags = accumulate;
+                fill(F32, y, 96, 9);
+                printf("tile backward %x %zu %d", layouts[l], s, accumulate);
+                if (sizes[s][0] * sizes[s][1] * sizes[s][2] > 64) { printf("\n"); continue; }
+                showr("", BNNSTileBackward(&down, &up, NULL), F32, y, 12);
+            }
+        }
+    char big[256], out[256];
+    for (size_t i = 0; i < COUNT(types); i++) {
+        values(types[i], big, 4);
+        memset(out, 0, sizeof out);
+        Desc in = desc(RM, types[i], big, 2, 2, 0, 0), to = desc(RM, types[i], out, 4, 2, 0, 0);
+        printf("tile %s", tn(types[i]));
+        showr("", BNNSTile(&in, &to, NULL), types[i], out, 8);
+    }
+}
+
+static void test_gather(void) {
+    float x[64], y[64];
+    values(F32, x, 64);
+    static const uint32_t layouts[] = {CHW, LM3, FM3};
+    int32_t line[] = {1, 0, 1}, full[24], bad[] = {1, 5, 0}, negative[] = {1, -1, 0};
+    for (int k = 0; k < 24; k++) full[k] = k % 2;
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (size_t axis = 0; axis < 4; axis++) {
+            size_t n[3] = {2, 3, 2}, m[3] = {2, 3, 2};
+            if (axis < 3) m[axis] = 3;
+            Desc in = desc(layouts[l], F32, x, n[0], n[1], n[2], 0), out = desc(layouts[l], F32, y, m[0], m[1], m[2], 0);
+            Desc index = desc(VEC, I32, line, 3, 0, 0, 0);
+            fill(F32, y, 64, 9);
+            printf("gather %x %zu", layouts[l], axis);
+            showr("", BNNSGather(axis, &in, &index, &out, NULL), F32, y, 20);
+            index = desc(layouts[l], I32, full, m[0], m[1], m[2], 0);
+            printf("gather full %x %zu", layouts[l], axis);
+            showr("", BNNSGather(axis, &in, &index, &out, NULL), F32, y, 20);
+            for (int op = 0; op < 2; op++) {
+                Desc few = out, many = in;
+                few.data = x;
+                many.data = y;
+                fill(F32, y, 64, 9);
+                printf("scatter full %x %zu %d", layouts[l], axis, op);
+                if (!op) { printf("\n"); continue; } /* the order is undefined */
+                showr("", BNNSScatter(axis, BNNSReduceFunctionSum, &few, &index, &many, NULL), F32, y, 20);
+            }
+        }
+    Desc in = desc(LM2, F32, x, 4, 3, 0, 0), out = desc(LM2, F32, y, 4, 3, 0, 0), index = desc(VEC, I32, bad, 3, 0, 0, 0);
+    printf("gather out of range %d\n", BNNSGather(1, &in, &index, &out, NULL));
+    index.data = negative;
+    printf("gather negative %d\n", BNNSGather(1, &in, &index, &out, NULL));
+    fill(F32, y, 12, 0);
+    showr("scatter negative", BNNSScatter(1, BNNSReduceFunctionSum, &in, &index, &out, NULL), F32, y, 12);
+    index = desc(VEC, I32, line, 2, 0, 0, 0);
+    printf("gather wrong count %d\n", BNNSGather(1, &in, &index, &out, NULL));
+    int32_t order[] = {2, 0, 1};
+    index = desc(VEC, I32, order, 3, 0, 0, 0);
+    showr("scatter none", BNNSScatter(1, BNNSReduceFunctionNone, &in, &index, &out, NULL), F32, y, 12);
+    for (uint32_t op = 0; op < 17; op++)
+        if (op != BNNSReduceFunctionSum && op != BNNSReduceFunctionNone)
+            printf("scatter op %u %d\n", op, BNNSScatter(1, op, &in, &index, &out, NULL));
+    char data[256], from[256], to[256];
+    for (size_t t = 0; t < COUNT(types); t++) {
+        for (int k = 0; k < 3; k++) set(types[t], data, k, order[k]);
+        index = desc(VEC, types[t], data, 3, 0, 0, 0);
+        fill(F32, y, 12, 9);
+        printf("gather by %s", tn(types[t]));
+        showr("", BNNSGather(1, &in, &index, &out, NULL), F32, y, 12);
+        index = desc(VEC, I32, order, 3, 0, 0, 0);
+        for (size_t o = 0; o < COUNT(types); o++) {
+            values(types[t], from, 12);
+            fill(types[o], to, 12, 1);
+            Desc a = desc(LM2, types[t], from, 4, 3, 0, 0), b = desc(LM2, types[o], to, 4, 3, 0, 0);
+            if (t == o) { /* Apple's reads the wrong bytes when they differ */
+                printf("gather %s", tn(types[t]));
+                showr("", BNNSGather(1, &a, &index, &b, NULL), types[o], to, 12);
+            }
+            fill(types[o], to, 12, 1);
+            printf("scatter %s to %s", tn(types[t]), tn(types[o]));
+            showr("", BNNSScatter(1, BNNSReduceFunctionSum, &a, &index, &b, NULL), types[o], to, 12);
+        }
+    }
+    /* index vectors of 1 to 3 coordinates */
+    static const uint32_t matrices[] = {FM2, LM2, RM};
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (size_t m = 0; m < COUNT(matrices); m++)
+            for (size_t known = 1; known < 4; known++) {
+                int32_t vectors[12];
+                for (int k = 0; k < 12; k++) vectors[k] = (k * 5 + 1) % 7 % 2;
+                Desc input = desc(layouts[l], F32, x, 2, 3, 2, 0), points = desc(matrices[m], I32, vectors, 4, known, 0, 0);
+                static const size_t tail[] = {3, 2};
+                uint32_t shapes[] = {VEC, first_major(layouts[l]) ? FM2 : LM2, first_major(layouts[l]) ? FM3 : LM3};
+                Desc output = desc(shapes[3 - known], F32, y, 4, known < 3 ? tail[known - 1] : 0, known < 2 ? 2 : 0, 0);
+                fill(F32, y, 64, 9);
+                printf("gatherND %x by %x %zu", layouts[l], matrices[m], known);
+                showr("", BNNSGatherND(&input, &points, &output, NULL), F32, y, 26);
+                input.data = y;
+                output.data = x;
+                fill(F32, y, 64, 9);
+                printf("scatterND %x by %x %zu", layouts[l], matrices[m], known);
+                showr("", BNNSScatterND(BNNSReduceFunctionSum, &output, &points, &input, NULL), F32, y, 26);
+            }
+}
+
+static void test_shuffle(void) {
+    float x[400], y[400];
+    for (int k = 0; k < 400; k++) x[k] = k;
+    for (uint32_t type = 0; type < 5; type++)
+        for (int rank = 4; rank < 6; rank++) /* Apple's fails or crashes at rank 3 */
+            for (int first = 0; first < 2; first++) {
+                size_t deep[5] = {3, 2, 8, 2, 1}, wide[5] = {6, 4, 2, 2, 1};
+                Desc a = {.data_type = F32, .data = x, .layout = (uint32_t)rank << 16 | 0x8000 | first}, b = a;
+                b.data = y;
+                bool up = type == 0 || type == 2;
+                for (int k = 0; k < rank; k++) {
+                    a.size[first ? rank - 1 - k : k] = up ? deep[k] : wide[k];
+                    b.size[first ? rank - 1 - k : k] = up ? wide[k] : deep[k];
+                }
+                fill(F32, y, 400, 9);
+                printf("shuffle %u rank %d first %d", type, rank, first);
+                showr("", BNNSShuffle(type, &a, &b, NULL), F32, y, 96);
+            }
+    Desc a = desc(CHW, F32, x, 3, 2, 4, 0), b = desc(CHW, F32, y, 6, 4, 1, 0);
+    showr("shuffle chw", BNNSShuffle(0, &a, &b, NULL), F32, y, 24);
+    b.size[0] = 5;
+    printf("shuffle wrong sizes %d\n", BNNSShuffle(0, &a, &b, NULL));
+    a = desc(LM2, F32, x, 3, 2, 0, 0);
+    b = desc(LM2, F32, y, 6, 4, 0, 0);
+    printf("shuffle rank 2 %d\n", BNNSShuffle(0, &a, &b, NULL));
+    static const uint32_t layouts[] = {LM2, FM2, LM3, FM3, CHW, VEC}; /* Apple's reads size[2] of matrices */
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (int lower = -1; lower < 3; lower++)
+            for (int upper = -1; upper < 3; upper++) {
+                a = desc(layouts[l], F32, x + 1, 4, 3, 2, 0);
+                b = desc(layouts[l], F32, y, 4, 3, 2, 0);
+                fill(F32, y, 24, 9);
+                printf("band %x %d %d", layouts[l], lower, upper);
+                showr("", BNNSBandPart(lower, upper, &a, &b, NULL), F32, y, 24);
+            }
+    for (size_t t = 0; t < COUNT(types); t++) {
+        char from[128], to[128] = {0};
+        fill(types[t], from, 12, 1);
+        a = desc(LM2, types[t], from, 4, 3, 0, 0);
+        b = desc(LM2, types[t], to, 4, 3, 0, 0);
+        printf("band %s", tn(types[t]));
+        showr("", BNNSBandPart(0, 1, &a, &b, NULL), types[t], to, 12);
+        float wide[24];
+        a = desc(LM4, types[t], from, 1, 1, 4, 1);
+        b = desc(LM4, types[t], wide, 2, 2, 1, 1);
+        printf("shuffle %s", tn(types[t]));
+        showr("", BNNSShuffle(0, &a, &b, NULL), types[t], wide, 4);
+    }
+}
+
+static void test_compare(void) {
+    char a[256], b[256];
+    uint8_t out[64];
+    for (size_t t = 0; t < COUNT(types); t++)
+        for (uint32_t op = 0; op < 13; op++) {
+            values(types[t], a, 12);
+            values(types[t], b, 12);
+            for (int k = 0; k < 6; k++) set(types[t], b, k, el(types[t], a, 11 - k));
+            Desc x = desc(LM2, types[t], a, 4, 3, 0, 0), y = desc(LM2, types[t], b, 4, 3, 0, 0), o = desc(LM2, BOOLE, out, 4, 3, 0, 0);
+            printf("compare %s %u", tn(types[t]), op);
+            showr("", BNNSCompareTensor(&x, &y, op, &o), BOOLE, out, 12);
+        }
+    float x[24], y[24];
+    values(F32, x, 24);
+    values(F32, y, 24);
+    x[2] = NAN;
+    x[5] = 3;
+    static const uint32_t layouts[] = {VEC, RM, CM, LM2, FM2, CHW, LM3, FM3, OIHW, LM4, FM4};
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (int k = 0; k < 6; k++) {
+            Desc p = desc(layouts[l], F32, x, 2, 3, 2, 2), q = p, o = p;
+            q.data = y;
+            o.data = out;
+            o.data_type = BOOLE;
+            if (k == 1) p.size[0] = 1;
+            if (k == 2) q.size[1] = 1;
+            if (k == 3) p.size[0] = q.size[0] = 1;
+            if (k == 4) q.size[0] = 3;
+            if (k == 5) o.stride[0] = 2;
+            memset(out, 7, sizeof out);
+            printf("compare %x case %d", layouts[l], k);
+            showr("", BNNSCompareTensor(&p, &q, BNNSRelationalOperatorLessEqual, &o), BOOLE, out, k == 5 ? 48 : 24);
+        }
+    Desc p = desc(VEC, F32, x, 6, 0, 0, 0), q = desc(VEC, F16, y, 6, 0, 0, 0), o = desc(VEC, BOOLE, out, 6, 0, 0, 0);
+    printf("compare types differ %d\n", BNNSCompareTensor(&p, &q, 0, &o));
+    q = p;
+    o.data_type = F32;
+    printf("compare to f32 %d\n", BNNSCompareTensor(&p, &q, 0, &o));
+    o.data_type = U8;
+    printf("compare to u8 %d\n", BNNSCompareTensor(&p, &q, 0, &o));
+    o.data_type = BOOLE;
+    printf("compare nothing %d %d %d\n", BNNSCompareTensor(NULL, &q, 0, &o), BNNSCompareTensor(&p, NULL, 0, &o),
+        BNNSCompareTensor(&p, &q, 0, NULL));
+    q = desc(LM2, F32, x, 6, 1, 0, 0);
+    printf("compare layouts differ %d\n", BNNSCompareTensor(&p, &q, 0, &o));
+}
+
+static void test_topk(void) {
+    float x[96], y[64];
+    int32_t where[64];
+    uint8_t yes[64];
+    values(F32, x, 96);
+    static const uint32_t layouts[] = {VEC, LM2, FM2, RM, LM3, FM3, CHW};
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (size_t axis = 0; axis < 4; axis++)
+            for (size_t K = 0; K < 6; K++) {
+                int rank = (int)(layouts[l] >> 16);
+                if (K == 0 || (axis < 3 && (int)axis < rank && K > (size_t[]){4, 3, 2}[axis])) continue;
+                if ((int)axis >= rank && K != 1) continue;
+                Desc in = desc(layouts[l], F32, x, 4, 3, 2, 0), best = in, index;
+                best.data = y;
+                best.size[axis] = K;
+                index = best;
+                index.data = where;
+                index.data_type = I32;
+                fill(F32, y, 64, 9);
+                fill(I32, where, 64, 9);
+                printf("topk %x axis %zu K %zu", layouts[l], axis, K);
+                showr("", BNNSDirectApplyTopK(K, axis, 2, &in, 24, &best, 24, &index, 24, NULL), F32, y, 48);
+                show("  at", I32, where, 48);
+            }
+    static const uint32_t sources[] = {LM2, FM2, RM, LM3, FM3, CHW};
+    for (size_t l = 0; l < COUNT(sources); l++)
+        for (size_t axis = 0; axis < 3; axis++)
+            for (size_t K = 1; K < 4; K++) {
+                int rank = (int)(sources[l] >> 16);
+                if ((int)axis >= rank) continue;
+                size_t n[3] = {4, 3, 2}, rest[3] = {0};
+                for (int k = 0, j = 0; k < rank; k++)
+                    if (k != (int)axis) rest[j++] = n[k];
+                Desc in = desc(sources[l], F32, x, 4, 3, 2, 0);
+                Desc test = desc(rank == 2 ? VEC : first_major(sources[l]) ? FM2 : LM2, I32, where, rest[0], rest[1], 0, 0), out = test;
+                out.data = yes;
+                out.data_type = BOOLE;
+                for (int k = 0; k < 64; k++) where[k] = k % (int)n[axis];
+                memset(yes, 7, 64);
+                printf("in topk %x axis %zu K %zu", sources[l], axis, K);
+                showr("", BNNSDirectApplyInTopK(K, axis, 2, &in, 24, &test, 12, &out, 12, NULL), BOOLE, yes, 24);
+            }
+    Desc in = desc(VEC, F32, x, 8, 0, 0, 0), best = desc(VEC, F32, y, 3, 0, 0, 0), none = desc(VEC, I32, NULL, 3, 0, 0, 0);
+    showr("topk without indices", BNNSDirectApplyTopK(3, 0, 1, &in, 0, &best, 0, &none, 0, NULL), F32, y, 3);
+    best.data_type = F16;
+    printf("topk types differ %d\n", BNNSDirectApplyTopK(3, 0, 1, &in, 0, &best, 0, &none, 0, NULL));
+    best.data_type = F32;
+    best.size[0] = 4;
+    printf("topk wrong K %d\n", BNNSDirectApplyTopK(3, 0, 1, &in, 0, &best, 0, &none, 0, NULL));
+    char from[128], to[128], at[128];
+    for (size_t t = 0; t < COUNT(types); t++) {
+        values(types[t], from, 8);
+        in = desc(VEC, types[t], from, 8, 0, 0, 0);
+        best = desc(VEC, types[t], to, 3, 0, 0, 0);
+        printf("topk %s", tn(types[t]));
+        showr("", BNNSDirectApplyTopK(3, 0, 1, &in, 0, &best, 0, &none, 0, NULL), types[t], to, 3);
+        in = desc(VEC, F32, x, 8, 0, 0, 0);
+        best = desc(VEC, F32, y, 3, 0, 0, 0);
+        Desc index = desc(VEC, types[t], at, 3, 0, 0, 0);
+        printf("topk at %s", tn(types[t]));
+        showr("", BNNSDirectApplyTopK(3, 0, 1, &in, 0, &best, 0, &index, 0, NULL), types[t], at, 3);
+    }
+}
+
+/* Matrix products and contractions */
+
+static void test_matmul(void) {
+    float a[96], b[96], c[96];
+    values(F32, a, 96);
+    for (int k = 0; k < 96; k++) b[k] = (float)value(k + 5);
+    static const uint32_t layouts[][3] = {{RM, RM, RM}, {CM, CM, CM}, {LM2, LM2, LM2}, {FM2, FM2, FM2}, {RM, LM2, LM2},
+        {FM3, FM3, FM3}, {LM3, LM3, LM3}, {CHW, CHW, CHW}, {FM3, FM2, FM3}, {LM2, LM3, LM3}};
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (int k = 0; k < 4; k++) {
+            /* A 4x3, B 3x2 as rows by columns */
+            size_t n[3][2] = {{4, 3}, {3, 2}, {4, 2}};
+            if (k & 1) { n[0][0] = 3; n[0][1] = 4; }
+            if (k & 2) { n[1][0] = 2; n[1][1] = 3; }
+            for (int order = 0; order < 2; order++) {
+                Desc d[3];
+                for (int m = 0; m < 3; m++) {
+                    int rank = (int)(layouts[l][m] >> 16);
+                    d[m] = desc(layouts[l][m], F32, m == 0 ? a : m == 1 ? b : c, 0, 0, 0, 0);
+                    if (rank == 2) {
+                        d[m].size[0] = n[m][order];
+                        d[m].size[1] = n[m][!order];
+                    } else if (order) {
+                        d[m].size[0] = n[m][1];
+                        d[m].size[1] = n[m][0];
+                        d[m].size[2] = 2;
+                    } else {
+                        d[m].size[0] = 2;
+                        d[m].size[1] = n[m][0];
+                        d[m].size[2] = n[m][1];
+                    }
+                }
+                fill(F32, c, 96, 9);
+                printf("matmul %zu trans %d order %d", l, k, order);
+                showr("", BNNSMatMul(k & 1, k & 2, .5f, d, d + 1, d + 2, NULL, NULL), F32, c, 24);
+            }
+        }
+    char x[256], y[256], z[256];
+    for (size_t t = 0; t < COUNT(types); t++)
+        for (size_t o = 0; o < COUNT(types); o++) {
+            values(types[t], x, 6);
+            values(types[t], y, 6);
+            memset(z, 0, sizeof z);
+            Desc d = desc(FM2, types[t], x, 2, 3, 0, 0), e = desc(FM2, types[t], y, 3, 2, 0, 0), f = desc(FM2, types[o], z, 2, 2, 0, 0);
+            printf("matmul %s to %s", tn(types[t]), tn(types[o]));
+            showr("", BNNSMatMul(false, false, 1, &d, &e, &f, NULL, NULL), types[o], z, 4);
+        }
+}
+
+static void backward(const char *name, BNNSFilter f, bool two, const Desc *a, const Desc *b, const Desc *o, const Desc *w,
+    size_t sa, size_t sb, size_t so) {
+    float up[128], da[128], db[128], dw[128];
+    for (int k = 0; k < 128; k++) up[k] = (float)value(k + 9);
+    for (int accumulate = 0; accumulate < 2; accumulate++) {
+        fill(F32, da, 128, 1);
+        fill(F32, db, 128, 1);
+        fill(F32, dw, 128, 1);
+        Desc in = *a, in2 = b ? *b : *a, out = *o, weights = w ? *w : *a;
+        in.data = da;
+        in2.data = db;
+        weights.data = dw;
+        out.data = up;
+        in.flags = in2.flags = weights.flags = accumulate;
+        int r = two ? BNNSFilterApplyBackwardTwoInputBatch(f, 2, a->data, sa, &in, sa, b->data, sb, &in2, sb, o->data, so, &out, so, NULL, NULL)
+            : BNNSFilterApplyBackwardBatch(f, 2, a->data, sa, &in, sa, o->data, so, &out, so, w ? &weights : NULL, NULL);
+        printf("  %s backward %d: %d\n", name, accumulate, r);
+        if (r) continue;
+        show("    da", F32, da, 2 * sa);
+        if (two) show("    db", F32, db, 2 * sb);
+        if (w) show("    dw", F32, dw, 12);
+    }
+}
+
+static void test_contraction(void) {
+    float a[128], b[128], c[128];
+    values(F32, a, 128);
+    for (int k = 0; k < 128; k++) b[k] = (float)value(k + 5);
+    for (int kind = 0; kind < 4; kind++)
+        for (int k = 0; k < 4; k++)
+            for (int beta = 0; beta < 2; beta++) {
+                BNNSLayerParametersBroadcastMatMul p = {.alpha = .5f, .beta = beta, .transA = k & 1, .transB = k & 2,
+                    .quadratic = kind == 1, .a_is_weights = kind == 2, .b_is_weights = kind == 3,
+                    .iA_desc = desc(FM3, F32, a, 2, 3, 3, 0), .iB_desc = desc(FM2, F32, b, 3, 3, 0, 0), .o_desc = desc(FM3, F32, c, 2, 3, 3, 0)};
+                if (kind == 1) p.iB_desc = p.iA_desc;
+                BNNSFilter f = BNNSFilterCreateLayerBroadcastMatMul(&p, NULL);
+                printf("matmul layer %d trans %d beta %d %s\n", kind, k, beta, f ? "made" : "refused");
+                if (!f) continue;
+                fill(F32, c, 128, 1);
+                showr("  two", BNNSFilterApplyTwoInputBatch(f, 2, a, 18, b, 9, c, 18), F32, c, 36);
+                fill(F32, c, 128, 1);
+                showr("  one", BNNSFilterApplyBatch(f, 2, kind == 2 ? b : a, kind == 2 ? 9 : 18, c, 18), F32, c, 36);
+                if (kind == 0) backward("two", f, true, &p.iA_desc, &p.iB_desc, &p.o_desc, NULL, 18, 9, 18);
+                if (kind == 1) backward("square", f, false, &p.iA_desc, NULL, &p.o_desc, NULL, 18, 0, 18);
+                if (kind == 2) backward("weights a", f, false, &p.iB_desc, NULL, &p.o_desc, &p.iA_desc, 9, 0, 18);
+                if (kind == 3) backward("weights b", f, false, &p.iA_desc, NULL, &p.o_desc, &p.iB_desc, 18, 0, 18);
+                BNNSFilterDestroy(f);
+            }
+    static const struct { const char *s; int na, nb, no; size_t a[3], b[3], o[3]; } ops[] = {
+        {"a_ijp, b_ijq -> o_pq", 3, 3, 2, {2, 3, 2}, {2, 3, 4}, {2, 4}},
+        {"a_ij -> c_ji", 2, 0, 2, {2, 3}, {0}, {3, 2}},
+        {"a_ij -> c_i", 2, 0, 1, {2, 3}, {0}, {2}},
+        {"a_ij, b_jk -> c_ik", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"a_ij,b_jk->c_ik", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"a_ij, w_jk -> c_ik", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"w_ij, b_jk -> c_ik", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"x_ij, x_ik -> c_jk", 2, 2, 2, {2, 3}, {2, 3}, {3, 3}},
+        {"a_ij, b_ij -> c_ij", 2, 2, 2, {2, 3}, {2, 3}, {2, 3}},
+        {"a_i, b_j -> c_ij", 1, 1, 2, {2}, {3}, {2, 3}},
+        {"a_i, b_i -> c_ij", 1, 1, 2, {2}, {2}, {2, 3}},
+        {"a_*ij, b_*jk -> c_*ik", 3, 2, 3, {2, 2, 3}, {3, 2}, {2, 2, 2}},
+        {"a_ij, b_jk -> c_ik", 2, 2, 2, {2, 3}, {2, 4}, {2, 4}},
+        {"a_ij, b_jk -> c_ik", 2, 2, 2, {2, 1}, {3, 4}, {2, 4}},
+        {"a_ij, b_jk", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+        {"a_ij, b_jk -> c_ikl", 2, 2, 2, {2, 3}, {3, 4}, {2, 4}},
+    };
+    static const uint32_t shapes[2][4] = {{VEC, VEC, FM2, FM3}, {VEC, VEC, LM2, LM3}};
+    for (int last = 0; last < 2; last++)
+        for (size_t k = 0; k < COUNT(ops); k++) {
+            if (last && ops[k].a[1] == 1) continue; /* Apple's writes nothing */
+            BNNSLayerParametersTensorContraction p = {.operation = ops[k].s, .alpha = 2, .beta = 0,
+                .iA_desc = desc(shapes[last][ops[k].na], F32, a, ops[k].a[0], ops[k].a[1], ops[k].a[2], 0),
+                .iB_desc = desc(shapes[last][ops[k].nb], F32, b, ops[k].b[0], ops[k].b[1], ops[k].b[2], 0),
+                .o_desc = desc(shapes[last][ops[k].no], F32, c, ops[k].o[0], ops[k].o[1], ops[k].o[2], 0)};
+            BNNSFilter f = BNNSFilterCreateLayerTensorContraction(&p, NULL);
+            printf("contraction %d \"%s\" %s\n", last, ops[k].s, f ? "made" : "refused");
+            if (!f) continue;
+            fill(F32, c, 128, 1);
+            showr("  two", BNNSFilterApplyTwoInputBatch(f, 2, a, 24, b, 24, c, 24), F32, c, 48);
+            fill(F32, c, 128, 1);
+            showr("  one", BNNSFilterApplyBatch(f, 2, a, 24, c, 24), F32, c, 48);
+            if (k == 0 || k == 3 || k == 8) backward("two", f, true, &p.iA_desc, &p.iB_desc, &p.o_desc, NULL, 24, 24, 24);
+            if (k == 1 || k == 2 || k == 7) backward("one", f, false, &p.iA_desc, NULL, &p.o_desc, NULL, 24, 0, 24);
+            if (k == 5) backward("weights", f, false, &p.iA_desc, NULL, &p.o_desc, &p.iB_desc, 24, 0, 24);
+            BNNSFilterDestroy(f);
+        }
+    static const uint32_t grams[][2] = {{FM3, FM2}, {LM3, LM2}, {CHW, LM2}, {CHW, RM}, {CHW, CM}};
+    for (size_t k = 0; k < COUNT(grams); k++)
+        for (size_t n = 2; n < 5; n++) {
+            BNNSLayerParametersGram p = {.alpha = .5f, .i_desc = desc(grams[k][0], F32, a, 2, 3, 4, 0), .o_desc = desc(grams[k][1], F32, c, n, n, 0, 0)};
+            BNNSFilter f = BNNSFilterCreateLayerGram(&p, NULL);
+            printf("gram %zu %zu %s\n", k, n, f ? "made" : "refused");
+            if (!f) continue;
+            fill(F32, c, 128, 1);
+            showr("  y", BNNSFilterApplyBatch(f, 2, a, 24, c, 24), F32, c, 48);
+            backward("gram", f, false, &p.i_desc, NULL, &p.o_desc, NULL, 24, 0, 24);
+            BNNSFilterDestroy(f);
+        }
+}
+
+/* Arithmetic */
+
+static int inputs_of(uint32_t function) {
+    if (function == BNNSArithmeticMultiplyAdd || function == BNNSArithmeticSelect) return 3;
+    return function < 4 || function == 21 || function == 26 || function == 27 || function == 29 || function == 30 ||
+        (function >= 37 && function <= 39) ? 2 : 1;
+}
+
+static BNNSFilter arithmetic(uint32_t function, const Desc *d, const BNNSDescriptorType *t, BNNSActivation activation) {
+    BNNSArithmeticUnary one = {.in = d[0], .in_type = t[0], .out = d[3], .out_type = t[3]};
+    BNNSArithmeticBinary two = {.in1 = d[0], .in1_type = t[0], .in2 = d[1], .in2_type = t[1], .out = d[3], .out_type = t[3]};
+    BNNSArithmeticTernary three = {.in1 = d[0], .in1_type = t[0], .in2 = d[1], .in2_type = t[1], .in3 = d[2],
+        .in3_type = t[2], .out = d[3], .out_type = t[3]};
+    int n = inputs_of(function);
+    BNNSLayerParametersArithmetic p = {.arithmetic_function = function, .activation = activation,
+        .arithmetic_function_fields = n == 1 ? (void *)&one : n == 2 ? (void *)&two : (void *)&three};
+    return BNNSFilterCreateLayerArithmetic(&p, NULL);
+}
+
+static void test_arithmetic(void) {
+    static const float a[] = {-3.5f, -2, -1.5f, -.5f, 0, .25f, .5f, 1, 1.5f, 2.5f, 3, 7};
+    static const float b[] = {2, -.5f, 1.5f, 3, 0, 1, .25f, 1, -2, 2.5f, 0, .5f}, c[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    enum { N = COUNT(a) };
+    static const uint8_t yes[N] = {1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0};
+    static const uint32_t some[] = {F32, F16, BF16};
+    char x[3][64], y[64], d[3][64], up[64];
+    BNNSDescriptorType kinds[4] = {BNNSSample, BNNSSample, BNNSSample, BNNSSample};
+    for (uint32_t f = 0; f < 43; f++)
+        for (size_t t = 0; t < 3; t++) {
+            int n = f > 40 ? 1 : inputs_of(f);
+            Desc e[4];
+            const void *in[3] = {x[0], x[1], x[2]};
+            size_t strides[3] = {N, N, N};
+            for (int k = 0; k < N; k++) {
+                set(some[t], x[0], k, a[k]);
+                set(some[t], x[1], k, b[k]);
+                set(some[t], x[2], k, c[k]);
+                set(some[t], up, k, 1 + k);
+            }
+            for (int k = 0; k < 4; k++) e[k] = desc(VEC, some[t], NULL, N, 0, 0, 0);
+            if (f == BNNSArithmeticSelect) {
+                e[0].data_type = BOOLE;
+                in[0] = yes;
+            }
+            BNNSFilter l = arithmetic(f, e, kinds, (BNNSActivation){0});
+            printf("arithmetic %u %s %s\n", f, tn(some[t]), l ? "made" : "refused");
+            if (!l) continue;
+            /* Apple's erf is wrong below 0, and its bfloat16 square root of 0 is NaN */
+            int skip = f == BNNSArithmeticErf ? 4 : f == BNNSArithmeticSquareRoot && t == 2 ? 5 : 0;
+            memset(y, 0, sizeof y);
+            showr("  y", BNNSArithmeticFilterApplyBatch(l, 1, n, in, strides, y, N), some[t], y + skip * (t ? 2 : 4), N - skip);
+            if (t && (f == 4 || (f >= 11 && f <= 20) || f == 35)) continue; /* rounded either way */
+            Desc delta[3], out = e[3], *deltas[3];
+            for (int k = 0; k < 3; k++) {
+                delta[k] = e[3];
+                delta[k].data = d[k];
+                deltas[k] = f == BNNSArithmeticSelect && k == 0 ? NULL : &delta[k];
+                memset(d[k], 0, 64);
+            }
+            out.data = up;
+            int r = BNNSArithmeticFilterApplyBackwardBatch(l, 1, n, in, strides, deltas, strides, y, N, &out, N);
+            printf("  backward %d\n", r);
+            for (int k = 0; k < n && !r; k++) show("    d", some[t], d[k], N);
+            BNNSFilterDestroy(l);
+        }
+}
+
+static void test_arithmetic2(void) {
+    float x[3][64], y[64], d[3][64], up[64];
+    for (int k = 0; k < 3; k++)
+        for (int i = 0; i < 64; i++) x[k][i] = (float)value((size_t)(i + 7 * k)) + (k == 1 ? 4 : 0);
+    values(F32, up, 64);
+    static const uint32_t layouts[] = {CHW, LM3, FM3}, functions[] = {BNNSArithmeticAdd, BNNSArithmeticDivide, BNNSArithmeticMultiplyAdd};
+    const void *in[3] = {x[0], x[1], x[2]};
+    /* broadcasting, samples, parameters and constants, activations */
+    for (size_t l = 0; l < COUNT(layouts); l++)
+        for (size_t f = 0; f < COUNT(functions); f++)
+            for (int k = 0; k < 9; k++) {
+                Desc e[4];
+                BNNSDescriptorType kinds[4] = {BNNSSample, BNNSSample, BNNSSample, BNNSSample};
+                for (int j = 0; j < 4; j++) e[j] = desc(layouts[l], F32, NULL, 2, 3, 2, 0);
+                BNNSActivation activation = {.function = BNNSActivationFunctionIdentity};
+                if (k == 1) e[1].size[0] = 1;
+                if (k == 2) e[0].size[1] = e[1].size[2] = 1;
+                if (k == 3) e[1].size[0] = e[1].size[1] = e[1].size[2] = 1;
+                if (k == 4) kinds[1] = BNNSParameter;
+                if (k == 5) { kinds[1] = BNNSConstant; e[1].size[1] = 1; }
+                if (k == 6) activation.function = BNNSActivationFunctionTanh;
+                if (k == 7) e[1].size[0] = 3;
+                if (k == 8) e[3].stride[0] = 2;
+                BNNSFilter filter = arithmetic(functions[f], e, kinds, activation);
+                printf("arithmetic %u layout %x case %d %s\n", functions[f], layouts[l], k, filter ? "made" : "refused");
+                if (!filter) continue;
+                size_t strides[3] = {12, 12, 12}, n = inputs_of(functions[f]), step = k == 8 ? 24 : 12;
+                fill(F32, y, 64, 9);
+                showr("  y", BNNSArithmeticFilterApplyBatch(filter, 2, n, in, strides, y, step), F32, y, 2 * step);
+                for (int flags = 0; flags < 2; flags++) {
+                    Desc delta[3], out = e[3], *deltas[3];
+                    for (int j = 0; j < 3; j++) {
+                        fill(F32, d[j], 64, 1);
+                        delta[j] = e[j];
+                        delta[j].data = d[j];
+                        delta[j].flags = flags;
+                        deltas[j] = kinds[j] == BNNSConstant ? NULL : &delta[j];
+                    }
+                    out.data = up;
+                    int r = BNNSArithmeticFilterApplyBackwardBatch(filter, 2, n, in, strides, deltas, strides, y, step, &out, step);
+                    printf("  backward %d %d\n", flags, r);
+                    /* (Apple's also clears what a broadcast gradient's stride skips) */
+                    for (size_t j = 0; j < n && !r; j++) {
+                        size_t count = e[j].size[0] * e[j].size[1] * e[j].size[2];
+                        show("    d", F32, d[j], count);
+                        if (kinds[j] == BNNSSample) show("    d", F32, d[j] + 12, count);
+                    }
+                }
+                BNNSFilterDestroy(filter);
+            }
+    Desc e[4];
+    BNNSDescriptorType kinds[4] = {BNNSSample, BNNSSample, BNNSSample, BNNSSample};
+    for (int j = 0; j < 4; j++) e[j] = desc(VEC, F32, NULL, 4, 0, 0, 0);
+    BNNSFilter f = arithmetic(BNNSArithmeticAdd, e, kinds, (BNNSActivation){0});
+    size_t strides[3] = {4, 4, 4}, none[3] = {0};
+    printf("wrong counts %d %d\n", BNNSArithmeticFilterApplyBatch(f, 1, 1, in, strides, y, 4), BNNSArithmeticFilterApplyBatch(f, 1, 3, in, strides, y, 4));
+    printf("no batch %d no output %d\n", BNNSArithmeticFilterApplyBatch(f, 0, 2, in, strides, y, 4), BNNSArithmeticFilterApplyBatch(f, 1, 2, in, strides, NULL, 4));
+    printf("no strides %d %d\n", BNNSArithmeticFilterApplyBatch(f, 1, 2, in, none, y, 0), BNNSArithmeticFilterApplyBatch(f, 2, 2, in, none, y, 4));
+    printf("general %d %d\n", BNNSFilterApply(f, x[0], y), BNNSFilterApplyTwoInput(f, x[0], x[1], y));
+    printf("no filter %d\n", BNNSArithmeticFilterApplyBatch(NULL, 1, 2, in, strides, y, 4));
+    BNNSFilterDestroy(f);
+    e[1].layout = FM1;
+    printf("layouts differ %d\n", arithmetic(BNNSArithmeticAdd, e, kinds, (BNNSActivation){0}) != NULL);
+}
+
+/* Reductions */
+
+static void test_reduction(void) {
+    float x[64], w[64], y[64], up[64], dx[64], dw[64];
+    values(F32, x, 64);
+    for (int k = 0; k < 64; k++) w[k] = (float)(k % 4) * .5f, up[k] = (float)(k + 1);
+    static const uint32_t layouts[] = {CHW, LM3, FM3};
+    for (uint32_t f = 0; f < 17; f++) {
+        if (f == BNNSReduceFunctionProduct) /* (Apple's gradient divides by the elements, so none are 0) */
+            for (int k = 0; k < 64; k++) x[k] += .125f, w[k] += .5f;
+        for (size_t l = 0; l < COUNT(layouts); l++)
+            for (int axes = 0; axes < 8; axes++)
+                for (int weighted = 0; weighted < 2; weighted++) {
+                    if (l && axes != 1 && axes != 6) continue;
+                    if (f == BNNSReduceFunctionMeanNonZero && !weighted) continue; /* Apple's is 0 or the sum */
+                    if (f == BNNSReduceFunctionProduct && axes == 7) continue; /* large enough to round */
+                    if (f == BNNSReduceFunctionNone && axes) continue; /* Apple's traps */
+                    BNNSLayerParametersReduction p = {.i_desc = desc(layouts[l], F32, x, 2, 3, 4, 0), .reduce_func = f, .epsilon = 4,
+                        .w_desc = desc(layouts[l], F32, weighted ? w : NULL, 2, 3, 4, 0),
+                        .o_desc = desc(layouts[l], F32, y, axes & 1 ? 1 : 2, axes & 2 ? 1 : 3, axes & 4 ? 1 : 4, 0)};
+                    size_t n = p.o_desc.size[0] * p.o_desc.size[1] * p.o_desc.size[2];
+                    fill(F32, y, 64, 9);
+                    printf("reduce %u layout %x axes %d weighted %d", f, layouts[l], axes, weighted);
+                    showr("", BNNSDirectApplyReduction(&p, NULL), F32, y, n);
+                    BNNSFilter filter = BNNSFilterCreateLayerReduction(&p, NULL);
+                    printf("  %s\n", filter ? "made" : "refused");
+                    if (!filter) continue;
+                    fill(F32, y, 64, 9);
+                    showr("  y", BNNSFilterApplyBatch(filter, 2, x, 24, y, n), F32, y, 2 * n);
+                    Desc in = p.i_desc, out = p.o_desc, weights = p.w_desc;
+                    in.data = dx;
+                    out.data = up;
+                    weights.data = dw;
+                    for (int flags = 0; flags < 2; flags++) {
+                        in.flags = weights.flags = flags;
+                        fill(F32, dx, 64, 1);
+                        fill(F32, dw, 64, 1);
+                        int r = BNNSFilterApplyBackwardBatch(filter, 2, x, 24, &in, 24, y, n, &out, n, weighted ? &weights : NULL, NULL);
+                        showr("  dx", r, F32, dx, 48);
+                        if (weighted && !r) show("  dw", F32, dw, 24);
+                    }
+                    BNNSFilterDestroy(filter);
+                }
+    }
+    char from[128], to[128];
+    for (uint32_t f = 0; f < 17; f++)
+        for (size_t i = 0; i < COUNT(types) && f != BNNSReduceFunctionNone; i++)
+            for (size_t o = 0; o < COUNT(types); o++) {
+                /* Apple's succeeds but writes nothing for other pairs */
+                BNNSDataType a = types[i], b = types[o];
+                bool index = f == BNNSReduceFunctionArgMax || f == BNNSReduceFunctionArgMin;
+                bool logical = f == BNNSReduceFunctionLogicalOr || f == BNNSReduceFunctionLogicalAnd;
+                bool wide = f >= BNNSReduceFunctionMean && a == F16 && b == F32;
+                if (index ? !((a == F32 || a == F16) && (b == F32 || b == U16 || b == I32 || b == I64))
+                        : logical ? !((a == F32 || a == F16) && (b == a || b == BOOLE))
+                        : f == BNNSReduceFunctionMeanNonZero || !(wide || (a == b && (a == F32 || a == F16 || a == BF16 || a == I32))))
+                    continue;
+                values(types[i], from, 8);
+                memset(to, 0, sizeof to);
+                BNNSLayerParametersReduction p = {.i_desc = desc(LM2, types[i], from, 4, 2, 0, 0), .reduce_func = f, .epsilon = 9,
+                    .o_desc = desc(LM2, types[o], to, 1, 2, 0, 0)};
+                printf("reduce %u %s to %s", f, tn(types[i]), tn(types[o]));
+                showr("", BNNSDirectApplyReduction(&p, NULL), types[o], to, 2);
+            }
+}
+
+static const struct { const char *name; void (*run)(void); } sections[] = {
+    {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
+    {"copy", test_copy},
+    {"tile", test_tile},
+    {"gather", test_gather},
+    {"shuffle", test_shuffle},
+    {"compare", test_compare},
+    {"topk", test_topk},
+    {"matmul", test_matmul},
+    {"contraction", test_contraction},
+    {"arithmetic", test_arithmetic},
+    {"arithmetic2", test_arithmetic2},
+    {"reduction", test_reduction},
+};
+
+int main(int argc, char **argv) {
+    Dl_info info = {0};
+    dladdr((const void *)BNNSFilterApply, &info);
+    printf("libBNNS: %s\n", info.dli_fname);
+    if (getenv("UNBUFFERED")) setvbuf(stdout, NULL, _IONBF, 0);
+    for (size_t i = 0; i < COUNT(sections); i++) {
+        bool run = argc < 2;
+        for (int k = 1; k < argc; k++) run |= !strcmp(argv[k], sections[i].name);
+        if (!run) continue;
+        printf("== %s\n", sections[i].name);
+        sections[i].run();
+    }
+    return 0;
+}

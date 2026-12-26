@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Finch's Accelerate, laid out as Apple's: the Accelerate umbrella re-exports vecLib and
 # vImage, and vecLib re-exports its libraries (libvDSP, libvMisc, libBLAS, libLAPACK,
-# libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse).
+# libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS).
 # Each library exports what Apple's .tbd lists and Finch defines (tbd-exports.py).
 #
 #   userland/Accelerate/build.sh
@@ -100,6 +100,7 @@ compile Quadrature "${HERE}"/Quadrature/*.c
 compile LinearAlgebra "${HERE}"/LinearAlgebra/*.c "${HERE}"/LinearAlgebra/*.m
 compile SparseBLAS "${HERE}"/SparseBLAS/*.c
 compile Sparse "${HERE}"/Sparse/*.c
+compile BNNS "${HERE}"/BNNS/*.c
 
 log "compiling LAPACK for 32- and 64-bit integers"
 "${FINCH_ROOT}/tools/fetch-src.sh" OpenBLAS
@@ -131,6 +132,7 @@ library "${VECLIB}/libSparseBLAS.dylib" "${SDK_FW}/vecLib.framework/Versions/A/l
     "${OBJ}/SparseBLAS"
 library "${VECLIB}/libSparse.dylib" "${SDK_FW}/vecLib.framework/Versions/A/libSparse.tbd" 1126.100.7 \
     "${OBJ}/Sparse" "${ROOT}${VECLIB}/libSparseBLAS.dylib"
+library "${VECLIB}/libBNNS.dylib" "${SDK_FW}/vecLib.framework/Versions/A/libBNNS.tbd" 1961.100.57 "${OBJ}/BNNS"
 
 # umbrella NAME INSTALL CURRENT BUNDLE_ID SHORT REEXPORT...
 umbrella() {
@@ -151,7 +153,7 @@ umbrella vecLib "${VECLIB}/vecLib" 1126.100.7 com.apple.Accelerate.vecLib 3.11 \
     "${ROOT}${VECLIB}/libvMisc.dylib" "${ROOT}${VECLIB}/libvDSP.dylib" "${ROOT}${VECLIB}/libBLAS.dylib" \
     "${ROOT}${VECLIB}/libLAPACK.dylib" "${ROOT}${VECLIB}/libQuadrature.dylib" \
     "${ROOT}${VECLIB}/libLinearAlgebra.dylib" "${ROOT}${VECLIB}/libSparseBLAS.dylib" \
-    "${ROOT}${VECLIB}/libSparse.dylib"
+    "${ROOT}${VECLIB}/libSparse.dylib" "${ROOT}${VECLIB}/libBNNS.dylib"
 
 log "linking vImage"
 "${HERE}/tbd-exports.py" "${SDK_FW}/vImage.framework/Versions/A/vImage.tbd" "${OBJ}/vImage"/*.o > "${OBJ}/vImage.exports"

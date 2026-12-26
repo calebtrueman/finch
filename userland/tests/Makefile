@@ -76,6 +76,7 @@ all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test
 all: $(OUT)/finch-urlsession-http2-test
 all: $(OUT)/finch-blas-args-test
 all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
+all: $(OUT)/finch-bnns-test
 all: $(OUT)/finch-videotoolbox-test
 all: $(OUT)/finch-contacts-search-links-test
 all: $(OUT)/finch-contacts-search-links-fetch-test
@@ -157,6 +158,9 @@ $(OUT)/finch-lapack-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
 
 $(OUT)/finch-lapack-qz-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
 	$(CC) $(CFLAGS) -w -DLAPACK_QZ -I$(OUT) -o $@ $< -framework Accelerate
+$(OUT)/finch-bnns-test: bnns-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -w -o $@ $< -framework Accelerate
 
 # vImage function by function, hashed outputs (diff Apple's and Finch's).
 $(OUT)/finch-vimage-test: vimage-test.c
