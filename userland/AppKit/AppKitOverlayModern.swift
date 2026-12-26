@@ -918,7 +918,7 @@ extension NSCursor {
   }
 
   public enum FrameResizeDirection : Int8, CaseIterable {
-    case inward
+    case inward = 1
     case outward
     public struct Set : OptionSet, Equatable, Hashable {
       public typealias Element = NSCursor.FrameResizeDirection.Set
@@ -929,7 +929,7 @@ extension NSCursor {
       public static let inward = Set(rawValue: 1 << 1)
       public static let outward = Set(rawValue: 1 << 2)
       public static let all: Set = [.inward, .outward]
-      public init(_ direction: NSCursor.FrameResizeDirection) { self.init(rawValue: 1 << (direction.rawValue + 1)) }
+      public init(_ direction: NSCursor.FrameResizeDirection) { self.init(rawValue: 1 << direction.rawValue) }
     }
   }
 
@@ -1013,22 +1013,6 @@ extension NSStoryboard {
       fatalError("NSStoryboard: no \(Controller.self) for identifier \(identifier)")
     }
     return c
-  }
-}
-
-// MARK: - High dynamic range notifications
-
-extension NSApplication {
-  @available(macOS 26.0, *)
-  public struct ShouldBeginSuppressingHighDynamicRangeContent {
-    public static var name: Notification.Name { Notification.Name("NSApplicationShouldBeginSuppressingHighDynamicRangeContentNotification") }
-    public typealias Subject = NSApplication
-  }
-
-  @available(macOS 26.0, *)
-  public struct ShouldEndSuppressingHighDynamicRangeContent {
-    public static var name: Notification.Name { Notification.Name("NSApplicationShouldEndSuppressingHighDynamicRangeContentNotification") }
-    public typealias Subject = NSApplication
   }
 }
 

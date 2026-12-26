@@ -103,6 +103,12 @@ typedef NS_ENUM(NSInteger, RepKind) {
 }
 @end
 
+/* (declared by AppKit, but Foundation has them) */
+__attribute__((visibility("default"))) NSString *const NSTypeIdentifierDateText = @"com.apple.structured-text.date";
+__attribute__((visibility("default"))) NSString *const NSTypeIdentifierAddressText = @"com.apple.structured-text.address";
+__attribute__((visibility("default"))) NSString *const NSTypeIdentifierPhoneNumberText = @"com.apple.structured-text.telephone-number";
+__attribute__((visibility("default"))) NSString *const NSTypeIdentifierTransitInformationText = @"com.apple.structured-text.transit-information";
+
 @implementation FinchItemRep
 - (void)dealloc
 {

@@ -601,13 +601,20 @@ CGLGetVirtualScreen(CGLContextObj ctx, GLint *screen)
     return kCGLNoError;
 }
 
-static GLint global_options[16];
+/* (the format cache's size, clearing it, keeping renderers, resetting, ..., the build cache: from 501) */
+static GLint global_options[6] = {5, 0, 1, 0, 1, 0};
+
+static GLint *
+global_option(CGLGlobalOption pname)
+{
+    return pname >= kCGLGOFormatCacheSize && pname < kCGLGOFormatCacheSize + 6 ? &global_options[pname - kCGLGOFormatCacheSize] : NULL;
+}
 
 FINCH_EXPORT CGLError
 CGLSetGlobalOption(CGLGlobalOption pname, const GLint *params)
 {
-    if ((unsigned)pname < 16 && params)
-        global_options[pname] = params[0];
+    if (global_option(pname) && params)
+        *global_option(pname) = params[0];
     return kCGLNoError;
 }
 
@@ -616,7 +623,7 @@ CGLGetGlobalOption(CGLGlobalOption pname, GLint *params)
 {
     if (!params)
         return kCGLBadAddress;
-    params[0] = (unsigned)pname < 16 ? global_options[pname] : 0;
+    params[0] = global_option(pname) ? *global_option(pname) : 0;
     return kCGLNoError;
 }
 

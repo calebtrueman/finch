@@ -58,7 +58,6 @@ static BOOL menu_bar_visible = YES;
     NSMenuItem *_highlighted;  /* not retained */
     NSUserInterfaceItemIdentifier _identifier;
     NSAppearance *_appearance;
-    NSArray<NSMenuItem *> *_selectedItems;
     CGFloat _minimumWidth;
     NSUserInterfaceLayoutDirection _direction;
     NSMenuPresentationStyle _presentationStyle;
@@ -100,7 +99,6 @@ static BOOL menu_bar_visible = YES;
     [_font release];
     [_identifier release];
     [_appearance release];
-    [_selectedItems release];
     [super dealloc];
 }
 
@@ -229,8 +227,24 @@ static BOOL menu_bar_visible = YES;
 - (void)setPresentationStyle:(NSMenuPresentationStyle)style { _presentationStyle = style; }
 - (NSMenuSelectionMode)selectionMode { return _selectionMode; }
 - (void)setSelectionMode:(NSMenuSelectionMode)mode { _selectionMode = mode; }
-- (NSArray<NSMenuItem *> *)selectedItems { return _selectedItems ?: @[]; }
-- (void)setSelectedItems:(NSArray<NSMenuItem *> *)items { [_selectedItems autorelease]; _selectedItems = [items copy]; }
+- (NSArray<NSMenuItem *> *)selectedItems
+{
+    NSMutableArray *selected = [NSMutableArray array];
+    for (NSMenuItem *i in _items)
+        if ([i state] == NSControlStateValueOn)
+            [selected addObject:i];
+    return selected;
+}
+/* (an item that is selected already is deselected, listed or not, as Apple's) */
+- (void)setSelectedItems:(NSArray<NSMenuItem *> *)items
+{
+    for (NSMenuItem *i in _items) {
+        if ([i state] == NSControlStateValueOn)
+            [i setState:NSControlStateValueOff];
+        else if ([items containsObject:i])
+            [i setState:NSControlStateValueOn];
+    }
+}
 /* (the menu whose delegate's menuNeedsUpdate: is running) */
 static NSMenu *updating_menu;
 
@@ -475,6 +489,7 @@ validate(NSMenuItem *item)
     if (![item isEnabled])
         return NO;
     [item retain];
+    [self _finchSelectItem:item];
     FinchBindingsMenuItemChosen(item);  /* NSKeyValueBinding.m */
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSDictionary *info = @{@"MenuItem" : item};
@@ -654,20 +669,75 @@ sync_windows_menu(NSMenu *menu)
 
 #pragma mark - Palettes
 
+static const char palette_color_key, palette_handler_key;
+
+static NSMenu *
+palette_menu(Class cls, NSArray<NSColor *> *colors, NSArray<NSString *> *titles, NSImage *image, void (^handler)(NSMenu *))
+{
+    NSMenu *m = [[[cls alloc] initWithTitle:@""] autorelease];
+    m->_presentationStyle = NSMenuPresentationStylePalette;
+    m->_selectionMode = NSMenuSelectionModeSelectAny;
+    m->_m.noAutoenable = YES;
+    NSUInteger n = 0;
+    for (NSColor *color in colors) {
+        NSMenuItem *item = [m addItemWithTitle:n < [titles count] ? [titles objectAtIndex:n] : @"" action:NULL keyEquivalent:@""];
+        [item setImage:image];
+        objc_setAssociatedObject(item, &palette_color_key, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        n++;
+    }
+    objc_setAssociatedObject(m, &palette_handler_key, handler, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return m;
+}
+
+/* What a menu draws beside an item: its image, or a palette's colour as a dot or tinting the image. */
+NSImage *
+FinchMenuItemShownImage(NSMenuItem *item)
+{
+    NSImage *image = [item image];
+    NSColor *color = objc_getAssociatedObject(item, &palette_color_key);
+    if (!color)
+        return image;
+    return [NSImage imageWithSize:image ? [image size] : NSMakeSize(14, 14)
+                          flipped:NO
+                   drawingHandler:^BOOL(NSRect r) {
+                       [color set];
+                       if (image) {
+                           [image drawInRect:r];
+                           NSRectFillUsingOperation(r, NSCompositingOperationSourceAtop);
+                       } else {
+                           [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, 1, 1)] fill];
+                       }
+                       return YES;
+                   }];
+}
+
+/* A chosen item is selected, or no longer: alone among the items with its action and target, or beside them. */
+- (void)_finchSelectItem:(NSMenuItem *)item
+{
+    BOOL palette = _presentationStyle == NSMenuPresentationStylePalette;
+    if (_selectionMode == NSMenuSelectionModeAutomatic && !palette)
+        return;
+    BOOL on = [item state] != NSControlStateValueOn;
+    if (_selectionMode != NSMenuSelectionModeSelectAny)
+        for (NSMenuItem *i in _items)
+            if (i != item && [i state] != NSControlStateValueOff && [i action] == [item action] && [i target] == [item target])
+                [i setState:NSControlStateValueOff];
+    [item setState:on ? NSControlStateValueOn : NSControlStateValueOff];
+    void (^handler)(NSMenu *) = objc_getAssociatedObject(self, &palette_handler_key);
+    if (handler)
+        handler(self);
+}
+
 + (instancetype)paletteMenuWithColors:(NSArray<NSColor *> *)colors titles:(NSArray<NSString *> *)titles
                      selectionHandler:(void (^)(NSMenu *))handler
 {
-    NSMenu *m = [[[self alloc] initWithTitle:@""] autorelease];
-    m->_presentationStyle = NSMenuPresentationStylePalette;
-    for (NSString *t in titles)
-        [m addItemWithTitle:t action:NULL keyEquivalent:@""];
-    return m;
+    return palette_menu(self, colors, titles, nil, handler);
 }
 
 + (instancetype)paletteMenuWithColors:(NSArray<NSColor *> *)colors titles:(NSArray<NSString *> *)titles
                         templateImage:(NSImage *)image selectionHandler:(void (^)(NSMenu *))handler
 {
-    return [self paletteMenuWithColors:colors titles:titles selectionHandler:handler];
+    return palette_menu(self, colors, titles, image, handler);
 }
 
 @end

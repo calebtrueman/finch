@@ -751,6 +751,58 @@ FinchAppKitSwiftRowResizeCursor(NSUInteger directions)
     return [[NSCursor rowResizeCursorInDirections:(NSVerticalDirections)directions] retain];
 }
 
+#pragma mark - The old window and style functions
+
+/* A Carbon app about to use AppKit: the application object is all it needs. */
+BOOL
+NSApplicationLoad(void)
+{
+    return [NSApplication sharedApplication] != nil;
+}
+
+static NSArray<NSNumber *> *
+window_numbers(BOOL everyApp)
+{
+    return [NSWindow windowNumbersWithOptions:everyApp ? NSWindowNumberListAllApplications : 0];
+}
+
+static void
+list_windows(BOOL everyApp, NSInteger size, NSInteger *list)
+{
+    NSInteger n = 0;
+    for (NSNumber *number in window_numbers(everyApp)) {
+        if (n >= size)
+            break;
+        list[n++] = [number integerValue];
+    }
+}
+
+void NSCountWindows(NSInteger *count) { *count = (NSInteger)[window_numbers(NO) count]; }
+void NSWindowList(NSInteger size, NSInteger *list) { list_windows(NO, size, list); }
+
+/* (context 0 is every application's) */
+void NSCountWindowsForContext(NSInteger context, NSInteger *count) { *count = (NSInteger)[window_numbers(context == 0) count]; }
+void NSWindowListForContext(NSInteger context, NSInteger size, NSInteger *list) { list_windows(context == 0, size, list); }
+
+NSInteger
+NSGetWindowServerMemory(NSInteger context, NSInteger *virtualMemory, NSInteger *windowBackingMemory, NSString **windowDumpString)
+{
+    if (virtualMemory)
+        *virtualMemory = 0;
+    if (windowBackingMemory)
+        *windowBackingMemory = 0;
+    if (windowDumpString)
+        *windowDumpString = @"";
+    return -1;
+}
+
+/* Always the Macintosh's, whatever the defaults and the responder say. */
+NSInterfaceStyle
+NSInterfaceStyleForKey(NSString *key, NSResponder *responder)
+{
+    return NSMacintoshInterfaceStyle;
+}
+
 #pragma mark - Menus and toolbars
 
 @implementation NSMenu (FinchWindowingMore)
@@ -1179,13 +1231,14 @@ accessories(NSSplitViewItem *item, void *key)
 }
 @end
 
-static char responder_activity_key, interface_style_key;
+static char responder_activity_key;
 @implementation NSResponder (FinchWindowingMore)
 - (NSUserActivity *)userActivity { return objc_getAssociatedObject(self, &responder_activity_key); }
 - (void)setUserActivity:(NSUserActivity *)a { objc_setAssociatedObject(self, &responder_activity_key, a, OBJC_ASSOCIATION_RETAIN); }
 - (void)updateUserActivityState:(NSUserActivity *)userActivity {}
-- (NSInterfaceStyle)interfaceStyle { return [objc_getAssociatedObject(self, &interface_style_key) unsignedIntegerValue]; }
-- (void)setInterfaceStyle:(NSInterfaceStyle)s { objc_setAssociatedObject(self, &interface_style_key, @(s), OBJC_ASSOCIATION_RETAIN); }
+/* (kept by no one since the other styles went) */
+- (NSInterfaceStyle)interfaceStyle { return NSNoInterfaceStyle; }
+- (void)setInterfaceStyle:(NSInterfaceStyle)s {}
 - (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue { [self encodeRestorableStateWithCoder:coder]; }
 + (NSArray<Class> *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath { return @[]; }
 @end

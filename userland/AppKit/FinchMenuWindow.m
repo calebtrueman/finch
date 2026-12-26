@@ -228,7 +228,7 @@ current_modifiers(void)
         maxTitle = MAX(maxTitle, w + [i indentationLevel] * INDENT);
         maxIndent = MAX(maxIndent, [i indentationLevel] * INDENT);
         maxKey = MAX(maxKey, [FinchMenuKeyEquivalentString(i) sizeWithAttributes:attrs].width);
-        images |= [i image] != nil;
+        images |= FinchMenuItemShownImage(i) != nil;
         submenus |= [i hasSubmenu];
     }
     _textX = ([_menu showsStateColumn] ? STATE_WIDTH : NO_STATE_WIDTH) + (images ? 22 : 0);
@@ -365,10 +365,11 @@ draw_arrow(CGFloat x, CGFloat midY, NSColor *color)
             }
         }
         CGFloat x = _textX + [item indentationLevel] * INDENT;
-        if ([item image]) {
-            NSSize s = [[item image] size];
+        NSImage *image = FinchMenuItemShownImage(item);
+        if (image) {
+            NSSize s = [image size];
             CGFloat w = MIN(s.width, 16), h = MIN(s.height, 16);
-            [[item image] drawInRect:NSMakeRect(x - 22 + floor((16 - w) / 2), floor(NSMidY(r) - h / 2), w, h)
+            [image drawInRect:NSMakeRect(x - 22 + floor((16 - w) / 2), floor(NSMidY(r) - h / 2), w, h)
                             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:enabled ? 1 : 0.5
                       respectFlipped:YES hints:nil];
         }

@@ -555,6 +555,54 @@ NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultB
     return r;
 }
 
+/* Over a window, as its sheet, while the caller waits. */
+static NSInteger
+run_panel_on_window(NSAlertStyle style, NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton,
+                    NSString *otherButton, NSWindow *window, va_list ap)
+{
+    NSAlert *a = legacy_alert(style, title, defaultButton, alternateButton, otherButton, msgFormat, ap);
+    if (!window)
+        return [a runModal];
+    [a beginSheetModalForWindow:window
+              completionHandler:^(NSModalResponse code) {
+                  [NSApp stopModalWithCode:code];
+              }];
+    return [NSApp runModalForWindow:[a window]];
+}
+
+NSInteger
+NSRunAlertPanelRelativeToWindow(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton,
+                                   NSString *otherButton, NSWindow *docWindow, ...)
+{
+    va_list ap;
+    va_start(ap, docWindow);
+    NSInteger r = run_panel_on_window(NSAlertStyleWarning, title, msgFormat, defaultButton, alternateButton, otherButton, docWindow, ap);
+    va_end(ap);
+    return r;
+}
+
+NSInteger
+NSRunInformationalAlertPanelRelativeToWindow(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton,
+                                   NSString *otherButton, NSWindow *docWindow, ...)
+{
+    va_list ap;
+    va_start(ap, docWindow);
+    NSInteger r = run_panel_on_window(NSAlertStyleInformational, title, msgFormat, defaultButton, alternateButton, otherButton, docWindow, ap);
+    va_end(ap);
+    return r;
+}
+
+NSInteger
+NSRunCriticalAlertPanelRelativeToWindow(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton,
+                                   NSString *otherButton, NSWindow *docWindow, ...)
+{
+    va_list ap;
+    va_start(ap, docWindow);
+    NSInteger r = run_panel_on_window(NSAlertStyleCritical, title, msgFormat, defaultButton, alternateButton, otherButton, docWindow, ap);
+    va_end(ap);
+    return r;
+}
+
 /* The sheet versions: the delegate's didEnd and didDismiss selectors are called as
    - (void)sheetDidEnd:(NSWindow *)sheet returnCode:(NSInteger)code contextInfo:(void *)info. */
 static void

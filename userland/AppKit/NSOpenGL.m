@@ -55,6 +55,9 @@ static struct {
     CGLError (*lock)(CGLContextObj);
     CGLError (*unlock)(CGLContextObj);
     CGLError (*setDrawable)(CGLContextObj, GLsizei, GLsizei, void (*)(CGLContextObj, void *), void *);
+    CGLError (*setOption)(CGLGlobalOption, GLint);
+    CGLError (*getOption)(CGLGlobalOption, GLint *);
+    void (*getVersion)(GLint *, GLint *);
     const void *(*getPixels)(CGLContextObj, GLsizei *, GLsizei *, GLint *);
 } cgl;
 
@@ -86,10 +89,36 @@ load_cgl(void)
     SYM(lock, "CGLLockContext");
     SYM(unlock, "CGLUnlockContext");
     SYM(setDrawable, "FinchCGLSetDrawable");
+    SYM(setOption, "CGLSetOption");
+    SYM(getOption, "CGLGetOption");
+    SYM(getVersion, "CGLGetVersion");
     SYM(getPixels, "FinchCGLGetPixels");
 #undef SYM
     ok = cgl.choose && cgl.create && cgl.setCurrent && cgl.setDrawable && cgl.getPixels;
     return ok;
+}
+
+#pragma mark - Global options
+
+void
+NSOpenGLSetOption(NSOpenGLGlobalOption pname, GLint param)
+{
+    if (load_cgl() && cgl.setOption)
+        cgl.setOption((CGLGlobalOption)pname, param);
+}
+
+void
+NSOpenGLGetOption(NSOpenGLGlobalOption pname, GLint *param)
+{
+    if (load_cgl() && cgl.getOption)
+        cgl.getOption((CGLGlobalOption)pname, param);
+}
+
+void
+NSOpenGLGetVersion(GLint *major, GLint *minor)
+{
+    if (load_cgl() && cgl.getVersion)
+        cgl.getVersion(major, minor);
 }
 
 #pragma mark - Pixel formats

@@ -152,6 +152,17 @@ void NSSetFocusRingStyle(NSFocusRingPlacement placement) {}
 void NSBeep(void) {}
 void NSDisableScreenUpdates(void) {}
 void NSEnableScreenUpdates(void) {}
+void
+NSDrawBitmap(NSRect rect, NSInteger width, NSInteger height, NSInteger bps, NSInteger spp, NSInteger bpp, NSInteger bpr, BOOL isPlanar,
+             BOOL hasAlpha, NSColorSpaceName colorSpaceName, const unsigned char *const data[5])
+{
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:(unsigned char **)data pixelsWide:width pixelsHigh:height
+                                                                 bitsPerSample:bps samplesPerPixel:spp hasAlpha:hasAlpha isPlanar:isPlanar
+                                                                colorSpaceName:colorSpaceName bytesPerRow:bpr bitsPerPixel:bpp];
+    [rep drawInRect:rect];
+    [rep release];
+}
+
 void NSCopyBits(NSInteger srcGState, NSRect srcRect, NSPoint destPoint) {}
 
 void

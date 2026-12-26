@@ -21,6 +21,8 @@
 - (void)_finchPrepareToOpen;
 /* Sends the item's action with the will/did-send notifications; NO if the item is disabled. */
 - (BOOL)_finchSendActionForItem:(NSMenuItem *)item;
+/* The item's state after it is chosen, by the menu's selection mode. */
+- (void)_finchSelectItem:(NSMenuItem *)item;
 @end
 
 @interface NSMenuItem (Finch)
@@ -41,6 +43,9 @@
 
 /* The key equivalent as the menu shows it: the modifier glyphs (⌃⌥⇧⌘) and the key. */
 FINCH_PRIVATE NSString *FinchMenuKeyEquivalentString(NSMenuItem *item);
+
+/* The image a menu draws beside the item: its own, or a palette colour. */
+FINCH_PRIVATE NSImage *FinchMenuItemShownImage(NSMenuItem *item);
 
 /* The size a menu draws at (FinchMenuWindow.m). */
 FINCH_PRIVATE NSSize FinchMenuSize(NSMenu *menu);
