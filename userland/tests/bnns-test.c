@@ -1819,6 +1819,375 @@ static void test_cropresize(void) {
     }
 }
 
+/* Losses */
+
+static float labels[256], weights[256];
+
+static void loss_values(void) {
+    compute_values();
+    for (int i = 0; i < 256; i++) {
+        input[i] = (float)(i * 7 % 11) * .08f + .05f;
+        labels[i] = i % 3 == 0;
+        weights[i] = (float)(i % 4) * .5f;
+        gradient_y[i] = (float)(i % 7) - 2;
+    }
+}
+
+static void run_loss(const char *name, const void *params, Desc in, Desc out, size_t batch, size_t stride, size_t weigh, uint32_t flags) {
+    BNNSFilter filter = BNNSFilterCreateLayerLoss(params, NULL);
+    printf("%s%s\n", name, filter ? "" : ": refused");
+    if (!filter) return;
+    size_t n = batch * stride;
+    in.data = gradient_x, in.flags = flags, out.data = gradient_y;
+    printf("  loss %d", BNNSLossFilterApplyBatch(filter, batch, input, stride, labels, stride, weigh ? weights : NULL, weigh, result, &in, stride));
+    show("", F32, result, n + 1);
+    show("    dx", F32, gradient_x, n + 1);
+    printf("  backward %d", BNNSLossFilterApplyBackwardBatch(filter, batch, input, stride, &in, stride, labels, stride,
+        weigh ? weights : NULL, weigh, &out, out.size[0] > 1 ? out.size[0] / batch : 0));
+    show("", F32, gradient_x, n + 1);
+    BNNSFilterDestroy(filter);
+}
+
+static void test_loss(void) {
+    static const size_t weigh[] = {0, 1, 2, 6, 3, 12};
+    char name[96];
+    for (uint32_t f = 0; f < 12; f++) {
+        if (f == BNNSLossFunctionYolo) continue;
+        for (uint32_t reduction = 0; reduction < 5; reduction++) {
+            for (size_t w = 0; w < COUNT(weigh); w++)
+                for (int smooth = 0; smooth < 2; smooth++) {
+                    if (smooth && f != 1 && f != 2 && f != 4) continue;
+                    loss_values();
+                    BNNSLayerParametersLossHuber p = {.function = f, .reduction = reduction, .i_desc = desc(VEC, F32, 0, 3, 0, 0, 0),
+                        .o_desc = desc(VEC, F32, 0, reduction ? 1 : f == 1 ? 2 : 6, 0, 0, 0), .huber_delta = f == 4 ? 1 - .7f * (float)smooth : .1f * (float)smooth};
+                    snprintf(name, sizeof name, "loss %u reduction %u weights %zu smooth %d", f, reduction, weigh[w], smooth);
+                    run_loss(name, &p, p.i_desc, p.o_desc, 2, 3, weigh[w], 0);
+                }
+            for (int k = 0; k < 6; k++) {
+                loss_values();
+                BNNSLayerParametersLossHuber p = {.function = f, .reduction = reduction, .i_desc = desc(VEC, F32, 0, 3, 0, 0, 0),
+                    .o_desc = desc(VEC, F32, 0, reduction ? 1 : f == 1 ? 2 : 6, 0, 0, 0), .huber_delta = f == 4};
+                snprintf(name, sizeof name, "loss %u reduction %u case %d", f, reduction, k);
+                if (k == 0) weights[0] = 3, run_loss(name, &p, p.i_desc, p.o_desc, 2, 3, 1, 0);
+                if (k == 1) run_loss(name, &p, p.i_desc, p.o_desc, 2, 4, 0, 1);
+                if (k == 2) run_loss(name, &p, p.i_desc, p.o_desc, 2, 2, 0, 0);
+                if (k == 3) p.i_desc.stride[0] = 2, run_loss(name, &p, p.i_desc, p.o_desc, 1, 6, 0, 0);
+                if (k == 4) p.o_desc.size[0] = 7, run_loss(name, &p, p.i_desc, p.o_desc, 1, 3, 0, 0);
+                if (k == 5) p.i_desc.data_type = p.o_desc.data_type = F16, run_loss(name, &p, p.i_desc, p.o_desc, 1, 3, 0, 0);
+            }
+            for (size_t w = 0; w < 4; w++) {
+                size_t given = (size_t[]){0, 1, 2, 24}[w];
+                loss_values();
+                BNNSLayerParametersLossHuber p = {.function = f, .reduction = reduction, .i_desc = desc(CHW, F32, 0, 3, 2, 2, 0),
+                    .o_desc = desc(VEC, F32, 0, reduction ? 1 : 24, 0, 0, 0), .huber_delta = f == 4};
+                snprintf(name, sizeof name, "loss %u reduction %u of images, weights %zu", f, reduction, given);
+                run_loss(name, &p, p.i_desc, p.o_desc, 2, 12, given, 0);
+                p.i_desc = desc(LM4, F32, 0, 2, 1, 3, 2);
+                snprintf(name, sizeof name, "loss %u reduction %u of four axes, weights %zu", f, reduction, given);
+                run_loss(name, &p, p.i_desc, p.o_desc, 2, 12, given, 0);
+            }
+        }
+    }
+}
+
+static void test_yolo(void) {
+    for (int k = 0; k < 26; k++) {
+        size_t batch = 1, anchors = 3;
+        BNNSLayerParametersLossYolo p = {.function = BNNSLossFunctionYolo, .reduction = BNNSLossReductionSum, .number_of_grid_columns = 1,
+            .number_of_grid_rows = 1, .number_of_anchor_boxes = 3, .anchor_box_size = 8, .scale_xy = 1, .scale_wh = 2, .scale_object = 3,
+            .scale_no_object = .5f, .scale_classification = .25f, .object_minimum_iou = .5f, .no_object_maximum_iou = .4f};
+        float shapes[] = {.5f, .4f, .3f, .3f, 1, .2f};
+        p.anchors_data = shapes;
+        compute_values();
+        for (int i = 0; i < 256; i++) input[i] *= .4f, gradient_y[i] = 2, labels[i] = 0;
+        for (int i = 0; i < 32; i++) {
+            float *l = labels + 8 * i;
+            l[0] = l[1] = .5f, l[2] = .4f, l[3] = .3f, l[4] = 1, l[5 + i % 3] = 1;
+        }
+        switch (k) {
+        case 1: p.scale_xy = 0; break;
+        case 2: p.scale_wh = 0; break;
+        case 3: p.scale_object = 0; break;
+        case 4: p.scale_no_object = 0; break;
+        case 5: p.scale_classification = 0; break;
+        case 6: p.rescore = true; break;
+        case 7: p.object_minimum_iou = 0; break;
+        case 8: p.no_object_maximum_iou = .9f; break;
+        case 9: p.no_object_maximum_iou = 0, p.object_minimum_iou = .9f; break;
+        case 10: p.huber_delta = .1f; break;
+        case 11: labels[4] = 0; break;
+        case 12: labels[12] = labels[20] = 0; break;
+        case 13: batch = 2; break;
+        case 14: batch = 2, labels[28] = 0; break;
+        case 15: p.number_of_grid_columns = 2; break;
+        case 16: p.number_of_grid_columns = 2, p.number_of_grid_rows = 3, labels[4] = labels[28] = labels[76] = 0; break;
+        case 17: labels[2] = 0; break;
+        case 18: for (int i = 0; i < 6; i++) shapes[i] = 1; break;
+        case 19: p.anchor_box_size = 5; break;
+        case 20: p.anchors_data = NULL; break;
+        case 21: p.object_minimum_iou = -1; break;
+        case 22: p.rescore = true, p.no_object_maximum_iou = .9f; break;
+        case 23: labels[3] = 0; break;
+        case 24: labels[2] = 0, p.scale_xy = p.scale_object = p.scale_classification = 0; break;
+        case 25: labels[2] = labels[3] = 0; break;
+        }
+        size_t n = p.number_of_grid_columns * p.number_of_grid_rows * anchors * p.anchor_box_size;
+        p.i_desc = desc(VEC, F32, 0, n, 0, 0, 0), p.o_desc = desc(VEC, F32, 0, 1, 0, 0, 0);
+        char name[32];
+        snprintf(name, sizeof name, "yolo %d", k);
+        run_loss(name, &p, p.i_desc, p.o_desc, batch, n, 0, 0);
+    }
+}
+
+/* Optimizers */
+
+static void run_optimizer(const char *name, uint32_t function, const void *fields, int each, int k) {
+    static float w[2][16], g[2][16], a[6][16];
+    static Desc dw[2], dg[2], da[6];
+    Desc *pw[2], *pa[6];
+    const Desc *pg[2];
+    BNNSDataType type = k == 1 ? BF16 : k == 2 ? F16 : F32;
+    for (int i = 0; i < 6; i++) {
+        size_t n = i % 2 ? 4 : 6;
+        BNNSDataLayout layout = i % 2 ? VEC : LM2;
+        da[i] = desc(layout, type, a[i], i % 2 ? 4 : 3, i % 2 ? 0 : 2, 0, 0), pa[i] = &da[i];
+        for (size_t j = 0; j < n; j++) set(type, a[i], j, i < 2 ? (double)(j % 3) * .1 : 0);
+        if (i > 1) continue;
+        dw[i] = dg[i] = da[i], dw[i].data = w[i], dg[i].data = g[i], pw[i] = &dw[i], pg[i] = &dg[i];
+        for (size_t j = 0; j < n; j++) set(type, w[i], j, value(j + 3 * (size_t)i)), set(type, g[i], j, value(j * 5 + (size_t)i) * .5);
+    }
+    if (k == 3) dg[1].data_type = I32;
+    if (k == 4) dw[0].stride[0] = 1, dw[0].stride[1] = 4;
+    if (k == 5) dg[0].size[0] = 2, dg[0].size[1] = 3;
+    if (k == 6) dg[0].data_type = F32, dw[0].data_type = F32, da[0].layout = CM;
+    int r = 0;
+    for (int step = 0; step < 3; step++) r |= BNNSOptimizerStep(function, fields, 2, pw, pg, k == 7 ? NULL : pa, NULL);
+    printf("%s case %d: %d\n", name, k, r);
+    if (r) return;
+    for (int i = 0; i < 2; i++) show("  w", type, w[i], i % 2 ? 4 : 6);
+    for (int i = 0; i < 2 * each; i++) show("  a", type, a[i], i % 2 ? 4 : 6);
+}
+
+static void test_optimizer(void) {
+    char name[96];
+    for (int k = 0; k < 8; k++)
+        for (uint32_t variant = 0; variant < 4; variant++)
+            for (int nesterov = 0; nesterov < 2; nesterov++)
+                for (int m = 0; m < 2; m++) {
+                    BNNSOptimizerSGDMomentumFields p = {.learning_rate = .1f, .momentum = m ? .9f : 0, .gradient_scale = 2,
+                        .nesterov = nesterov, .sgd_momentum_variant = variant};
+                    snprintf(name, sizeof name, "sgd %u%s momentum %d", variant, nesterov ? " nesterov" : "", m);
+                    run_optimizer(name, BNNSOptimizerFunctionSGDMomentum, &p, m, k);
+                }
+    for (uint32_t regular = 0; regular < 4; regular++)
+        for (uint32_t clip = 0; clip < 5; clip++)
+            for (int k = 0; k < 3; k++) {
+                if (regular == 3 && clip) continue;
+                snprintf(name, sizeof name, "regular %u clip %u norm %d", regular, clip, k);
+                float most = k == 1 ? 100 : .75f, known = k == 2 ? 5 : 0;
+                BNNSOptimizerSGDMomentumWithClippingFields s = {.learning_rate = .1f, .momentum = .5f, .gradient_scale = 2, .regularization_scale = .3f,
+                    .regularization_func = regular, .clipping_func = clip, .clip_gradients_min = -.5f, .clip_gradients_max = .75f,
+                    .clip_gradients_max_norm = most, .clip_gradients_use_norm = known};
+                run_optimizer(name, BNNSOptimizerFunctionSGDMomentumWithClipping, &s, 1, 0);
+                BNNSOptimizerRMSPropWithClippingFields r = {.learning_rate = .1f, .alpha = .7f, .epsilon = .01f, .momentum = .5f, .gradient_scale = 2,
+                    .regularization_scale = .3f, .regularization_func = regular, .clipping_func = clip, .clip_gradients_min = -.5f,
+                    .clip_gradients_max = .75f, .clip_gradients_max_norm = most, .clip_gradients_use_norm = known};
+                run_optimizer(name, BNNSOptimizerFunctionRMSPropWithClipping, &r, 2, 0);
+                BNNSOptimizerAdamWithClippingFields a = {.learning_rate = .1f, .beta1 = .8f, .beta2 = .9f, .time_step = 2, .epsilon = .01f, .gradient_scale = 2,
+                    .regularization_scale = .3f, .regularization_func = regular, .clipping_func = clip, .clip_gradients_min = -.5f,
+                    .clip_gradients_max = .75f, .clip_gradients_max_norm = most, .clip_gradients_use_norm = known};
+                run_optimizer(name, BNNSOptimizerFunctionAdamWithClipping, &a, 2, 0);
+                run_optimizer(name, BNNSOptimizerFunctionAdamWWithClipping, &a, 2, 0);
+                run_optimizer(name, BNNSOptimizerFunctionAdamAMSGradWithClipping, &a, 3, 0);
+                run_optimizer(name, BNNSOptimizerFunctionAdamWAMSGradWithClipping, &a, 3, 0);
+            }
+    for (int k = 0; k < 8; k++)
+        for (int clip = 0; clip < 2; clip++) {
+            snprintf(name, sizeof name, "clip %d", clip);
+            BNNSOptimizerAdamFields a = {.learning_rate = .1f, .beta1 = .8f, .beta2 = .9f, .time_step = 3, .epsilon = .01f, .gradient_scale = 1.5f,
+                .regularization_scale = .3f, .regularization_func = 2, .clip_gradients = clip, .clip_gradients_min = -.5f, .clip_gradients_max = .75f};
+            run_optimizer("adam", BNNSOptimizerFunctionAdam, &a, 2, k);
+            run_optimizer("adamw", BNNSOptimizerFunctionAdamW, &a, 2, k);
+            run_optimizer("adam amsgrad", BNNSOptimizerFunctionAdamAMSGrad, &a, 3, k);
+            run_optimizer("adamw amsgrad", BNNSOptimizerFunctionAdamWAMSGrad, &a, 3, k);
+            for (int centered = 0; centered < 2; centered++)
+                for (int m = 0; m < 2; m++) {
+                    BNNSOptimizerRMSPropFields r = {.learning_rate = .1f, .alpha = .7f, .epsilon = .01f, .centered = centered, .momentum = m ? .5f : 0,
+                        .gradient_scale = 1.5f, .clip_gradients = clip, .clip_gradients_min = -.5f, .clip_gradients_max = .75f};
+                    run_optimizer("rmsprop", BNNSOptimizerFunctionRMSProp, &r, 1 + centered + m, k);
+                }
+        }
+    for (int k = 0; k < 9; k++) {
+        BNNSOptimizerAdamFields a = {.learning_rate = .1f, .beta1 = .8f, .beta2 = .9f, .time_step = 1, .epsilon = .01f, .gradient_scale = 1};
+        BNNSOptimizerRMSPropFields r = {.learning_rate = .1f, .alpha = (float[]){0, 1, -1, 2, .5f, .5f, .5f, .5f, .5f}[k], .epsilon = .01f, .gradient_scale = 1};
+        if (k == 0) a.beta1 = -.1f;
+        if (k == 1) a.beta1 = 1;
+        if (k == 2) a.beta2 = -.1f;
+        if (k == 3) a.beta2 = 1;
+        if (k == 4) a.time_step = 0;
+        if (k == 5) a.time_step = .5f;
+        if (k == 6) a.beta1 = 0;
+        if (k == 7) a.beta2 = 0;
+        run_optimizer(k < 8 ? "adam limits" : "no such function", k < 8 ? BNNSOptimizerFunctionAdam : 99, &a, 2, 0);
+        run_optimizer("rmsprop limits", BNNSOptimizerFunctionRMSProp, &r, 1, 0);
+    }
+}
+
+static void test_clip(void) {
+    for (int k = 0; k < 6; k++) {
+        float in[2][32], out[2][32];
+        for (size_t i = 0; i < 32; i++) in[0][i] = (float)value(i), in[1][i] = (float)value(i * 3), out[0][i] = out[1][i] = 77;
+        Desc from[2] = {desc(CHW, F32, in[0], 2, 3, 2, 0), desc(VEC, F32, in[1], 5, 0, 0, 0)}, to[2] = {from[0], from[1]};
+        to[0].data = out[0], to[1].data = out[1];
+        if (k == 1) from[0].layout = to[0].layout = FM3;
+        if (k == 2) for (int i = 0; i < 2; i++) from[i].stride[0] = to[i].stride[0] = 2;
+        if (k == 3) to[0].stride[0] = 2;
+        if (k == 4) to[0].data_type = from[0].data_type = F16;
+        if (k == 5) to[0].size[0] = 3, to[0].size[1] = 2;
+        printf("clip case %d\n", k);
+        showr("  value", BNNSClipByValue(&to[0], &from[0], -1, .75f), F32, out[0], 26);
+        for (uint32_t axes = 0; axes < 9; axes++) showr("  norm", BNNSClipByNorm(&to[0], &from[0], 2.5f, axes), F32, out[0], 26);
+        Desc *pto[] = {&to[0], &to[1]};
+        const Desc *pfrom[] = {&from[0], &from[1]};
+        for (int i = 0; i < 4; i++) {
+            showr("  global", BNNSClipByGlobalNorm(pto, pfrom, 2, i == 2 ? 100 : 3, i == 1 ? 4 : i == 3 ? 2 : 0), F32, out[0], 26);
+            show("  global", F32, out[1], 11);
+        }
+        for (uint32_t axes = 0; axes < 9; axes++)
+            for (int type = 0; type < 2; type++) {
+                float norm[16], dy[16], dx[32];
+                size_t kept[3], n = 0;
+                for (int i = 0; i < 3; i++) if (axes && !(axes >> i & 1)) kept[n++] = from[0].size[i];
+                Desc y = n < 1 ? desc(VEC, F32, norm, 1, 0, 0, 0) : n < 2 ? desc(VEC, F32, norm, kept[0], 0, 0, 0)
+                    : n < 3 ? desc(k == 1 ? FM2 : LM2, F32, norm, kept[0], kept[1], 0, 0) : desc(CHW, F32, norm, kept[0], kept[1], kept[2], 0);
+                for (int i = 0; i < 16; i++) norm[i] = 77, dy[i] = (float)i + 1;
+                for (int i = 0; i < 32; i++) if (!in[0][i]) in[0][i] = .125f; /* the slope of a norm of 0 is not a number in macOS */
+                for (int i = 0; i < 32; i++) dx[i] = 1;
+                printf("  axes %u type %d", axes, type);
+                showr(" norm", BNNSComputeNorm(&y, &from[0], type, axes), F32, norm, 13);
+                Desc x = from[0];
+                x.data = dx, x.flags = k == 1, y.data = dy;
+                showr("    back", BNNSComputeNormBackward(in[0], &x, norm, &y, type, axes), F32, dx, 26);
+            }
+    }
+}
+
+/* Random numbers: a seed's are the same everywhere */
+
+static void show_state(BNNSRandomGenerator g) {
+    uint64_t s[8] = {0};
+    printf("  state %zu, %d:", BNNSRandomGeneratorStateSize(g), BNNSRandomGeneratorGetState(g, sizeof s, s));
+    for (int i = 0; i < 5; i++) printf(" %llx", s[i]);
+    printf("\n");
+}
+
+static void test_random(void) {
+    static const uint64_t seeds[] = {0, 1, 99, 0x0123456789abcdef, UINT64_MAX};
+    static float big[6000];
+    float out[64];
+    for (size_t s = 0; s < COUNT(seeds); s++) {
+        BNNSRandomGenerator g = BNNSCreateRandomGeneratorWithSeed(BNNSRandomGeneratorMethodAES_CTR, seeds[s], NULL);
+        printf("seed %llx\n", seeds[s]);
+        show_state(g);
+        for (size_t t = 0; t < 3; t++)
+            for (int k = 0; k < 7; k++) {
+                static const float ranges[][2] = {{0, 1}, {-1, 1}, {2, 6}, {-.5f, .25f}, {0, 0}, {1, 0}, {.1f, 3}};
+                if (k > 3 && (t || k < 6)) continue; /* errors: below */
+                Desc d = desc(VEC, all_types[t], out, 9, 0, 0, 0);
+                fill(all_types[t], out, 32, 77);
+                printf("%zu %d", t, k);
+                showr(" uniform", BNNSRandomFillUniformFloat(g, &d, ranges[k][0], ranges[k][1]), all_types[t], out, 10);
+                fill(all_types[t], out, 32, 77);
+                showr("  normal", BNNSRandomFillNormalFloat(g, &d, ranges[k][0], ranges[k][1]), all_types[t], out, 9);
+            }
+        show_state(g);
+        for (size_t t = 3; t < 11; t++)
+            for (int k = 0; k < 10; k++) {
+                static const int64_t ranges[][2] = {{0, 10}, {-3, 4}, {0, 256}, {0, 255}, {0, 100000}, {INT64_MIN, INT64_MAX}, {0, 1ll << 40},
+                    {5, 6}, {100, 127}, {0, 1ll << 31}};
+                int64_t whole[16] = {0};
+                Desc d = desc(VEC, all_types[t], whole, 9, 0, 0, 0);
+                printf("%zu %d", t, k);
+                showr(" uniform", BNNSRandomFillUniformInt(g, &d, ranges[k][0], ranges[k][1]), all_types[t], whole, 10);
+            }
+        show_state(g);
+        for (size_t t = 3; t < 11; t++)
+            for (int k = 0; k < 5; k++) {
+                static uint64_t many[100];
+                Desc d = desc(VEC, all_types[t], many, 99, 0, 0, 0);
+                printf("many %zu %d", t, k);
+                showr("", BNNSRandomFillUniformInt(g, &d, 0, (int64_t[]){6, 65, 256, 100000, 1ll << 40}[k]), all_types[t], many, 99);
+                d = desc(LM2, all_types[t], many, 19, 3, 0, 0), d.stride[0] = 1, d.stride[1] = 21;
+                showr(" rows", BNNSRandomFillUniformInt(g, &d, 0, 100), all_types[t], many, 61);
+            }
+        show_state(g);
+        /* across the generator's window, and back */
+        uint64_t saved[8] = {0};
+        BNNSRandomGeneratorGetState(g, sizeof saved, saved);
+        for (int again = 0; again < 2; again++) {
+            for (size_t n = 1; n < 6000; n = n * 3 + 1) {
+                Desc d = desc(VEC, F32, big, n, 0, 0, 0);
+                BNNSRandomFillUniformFloat(g, &d, 0, 1);
+                show(" last", F32, big + n - 1, 1);
+            }
+            show_state(g);
+            printf("  set %d\n", BNNSRandomGeneratorSetState(g, sizeof saved, saved));
+        }
+        for (int k = 0; k < 6; k++) {
+            Desc d = desc((BNNSDataLayout[]){LM2, FM2, CHW}[k / 2], F32, out, 3, k > 3 ? 1 : 3, k > 3 ? 3 : 0, 0);
+            if (k % 2) d.stride[0] = 1, d.stride[1] = 4, d.stride[2] = k > 3 ? 5 : 0;
+            fill(F32, out, 32, 77);
+            showr("strides", BNNSRandomFillUniformFloat(g, &d, 0, 1), F32, out, 16);
+            if (!(k % 2)) showr("  normal", BNNSRandomFillNormalFloat(g, &d, 0, 1), F32, out, 9);
+            else printf("  normal %d %g %g\n", BNNSRandomFillNormalFloat(g, &d, 0, 1), rint(out[0] * 1e3), rint(out[5] * 1e3));
+        }
+        for (int k = 0; k < 8; k++) {
+            float p[8] = {.1f, .2f, .3f, .4f, .4f, .3f, .2f, .1f};
+            if (k & 1) for (int i = 0; i < 8; i++) p[i] = logf(p[i]);
+            if (k == 2) for (int i = 0; i < 8; i++) p[i] = 1;
+            Desc y = desc(LM2, F32, out, 8, 2, 0, 0), probabilities = desc(LM2, F32, p, 4, 2, 0, 0);
+            if (k == 3) y = desc(VEC, F32, out, 16, 0, 0, 0), probabilities = desc(VEC, F32, p, 8, 0, 0, 0);
+            if (k == 4) y = desc(FM2, F32, out, 2, 8, 0, 0), probabilities = desc(FM2, F32, p, 2, 4, 0, 0);
+            if (k == 6) y = desc(LM2, F32, out, 8, 1, 0, 0);
+            if (k == 7) continue;
+            fill(F32, out, 32, 77);
+            printf("categorical %d", k);
+            showr("", BNNSRandomFillCategoricalFloat(g, &y, &probabilities, k & 1), F32, out, 17);
+        }
+        show_state(g);
+        BNNSDestroyRandomGenerator(g);
+    }
+    /* A new generator for each error, since macOS's stays locked after one. */
+    for (int k = 0; k < 16; k++) {
+        BNNSRandomGenerator g = BNNSCreateRandomGeneratorWithSeed(BNNSRandomGeneratorMethodAES_CTR, 1, NULL);
+        Desc d = desc(VEC, F32, out, 8, 0, 0, 0), i = desc(VEC, I32, out, 8, 0, 0, 0), p = desc(VEC, F32, big, 4, 0, 0, 0), m = desc(LM2, F32, big, 4, 1, 0, 0);
+        int r = 1;
+        switch (k) {
+        case 0: r = BNNSRandomFillUniformFloat(g, &d, 0, 0); break;
+        case 1: r = BNNSRandomFillUniformFloat(g, &d, 1, 0); break;
+        case 2: d.data_type = F16, r = BNNSRandomFillUniformFloat(g, &d, .1f, 3); break;
+        case 3: d.data_type = BF16, r = BNNSRandomFillUniformFloat(g, &d, 0, .1f); break;
+        case 4: r = BNNSRandomFillUniformFloat(g, &i, 0, 1); break;
+        case 5: r = BNNSRandomFillNormalFloat(g, &d, 0, 0); break;
+        case 6: r = BNNSRandomFillNormalFloat(g, &d, 0, -1); break;
+        case 7: r = BNNSRandomFillNormalFloat(g, &i, 0, 1); break;
+        case 8: r = BNNSRandomFillUniformInt(g, &i, 5, 5); break;
+        case 9: r = BNNSRandomFillUniformInt(g, &i, 3, 1); break;
+        case 10: i.data_type = BOOLE, r = BNNSRandomFillUniformInt(g, &i, 0, 1); break;
+        case 11: r = BNNSRandomFillUniformInt(g, &d, 0, 1); break;
+        case 12: r = BNNSRandomFillCategoricalFloat(g, &i, &p, false); break;
+        case 14: r = BNNSRandomGeneratorGetState(g, 39, out); break;
+        case 15: r = BNNSRandomGeneratorSetState(g, 8, out); break;
+        case 13: r = BNNSRandomFillCategoricalFloat(g, &d, &m, false); break;
+        }
+        printf("random error %d: %d\n", k, r);
+    }
+    BNNSRandomGenerator g = BNNSCreateRandomGenerator(BNNSRandomGeneratorMethodAES_CTR, NULL), h = BNNSCreateRandomGenerator(BNNSRandomGeneratorMethodAES_CTR, NULL);
+    uint64_t a[5], b[5];
+    BNNSRandomGeneratorGetState(g, 40, a), BNNSRandomGeneratorGetState(h, 40, b);
+    printf("own seeds differ %d; other method %s\n", a[0] != b[0], BNNSCreateRandomGeneratorWithSeed(1, 1, NULL) ? "ok" : "refused");
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -1843,6 +2212,11 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"dropout", test_dropout},
     {"resize", test_resize},
     {"cropresize", test_cropresize},
+    {"loss", test_loss},
+    {"yolo", test_yolo},
+    {"optimizer", test_optimizer},
+    {"clip", test_clip},
+    {"random", test_random},
 };
 
 int main(int argc, char **argv) {
