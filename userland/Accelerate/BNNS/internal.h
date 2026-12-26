@@ -143,5 +143,8 @@ struct bn_filter {
 void *bn_filter_new(size_t size, enum bn_kind kind, const BNNSFilterParameters *params);
 void *bn_filter_alloc(const bn_filter *f, size_t size);
 void bn_filter_release(const bn_filter *f, void *p);
+/* The first API's descriptors as the second's. */
+Desc bn_image(const BNNSImageStackDescriptor *d);
+Desc bn_layer_data(const BNNSLayerData *d, BNNSDataLayout layout, size_t a, size_t b, size_t c, size_t e);
 /* Keeps weights: a copy, unless the client asked for its own pointer to be used. */
 bool bn_filter_keep(const bn_filter *f, Desc *d, void **copy);

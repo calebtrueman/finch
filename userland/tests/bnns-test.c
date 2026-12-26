@@ -117,7 +117,7 @@ static void show(const char *name, BNNSDataType t, const void *p, size_t n) {
     if (top && (t == F32 || t == F16 || t == BF16)) unit = pow(10, floor(log10(top * 1.01)) - (t == F32 ? 3 : 1));
     printf("%s:", name);
     for (size_t i = 0; i < n; i++) {
-        double v = el(t, p, i);
+        double v = t == F32 && top < 3e-6 ? 0 : el(t, p, i); /* what is left of a sum of 0 */
         if (unit && isfinite(v)) v = floor(v / unit + .637) * unit; /* off centre, to split no ties */
         printf(" %.10g", v == 0 ? 0 : v);
     }
@@ -1000,6 +1000,434 @@ static void test_reduction(void) {
             }
 }
 
+static float input[4096], coefficients[4096], offsets[64], result[4096], gradient_x[4096], gradient_w[4096], gradient_b[64], gradient_y[4096];
+static const BNNSFilterParameters client = {.flags = BNNSFlagsUseClientPtr};
+
+static void compute_values(void) {
+    for (int k = 0; k < 4096; k++) {
+        input[k] = (float)value((size_t)k);
+        coefficients[k] = (float)value((size_t)k * 7 + 3) * .5f;
+        gradient_y[k] = (float)value((size_t)k * 5 + 1);
+        result[k] = 77;
+        gradient_x[k] = gradient_w[k] = 7;
+    }
+    for (int k = 0; k < 64; k++) offsets[k] = (float)(k % 5) - 1.5f, gradient_b[k] = 7;
+}
+
+/* One layer forwards over two inputs, then its gradients. */
+static void run_compute(BNNSFilter filter, Desc in, Desc out, Desc weights, size_t channels, uint32_t flags) {
+    if (!filter) {
+        printf("  refused\n");
+        return;
+    }
+    size_t nx = in.size[0] * (in.layout == CHW ? in.size[1] * in.size[2] : 1);
+    size_t ny = out.size[0] * (out.layout == CHW ? out.size[1] * out.size[2] : 1);
+    size_t nw = weights.size[0] * weights.size[1] * (weights.size[2] ? weights.size[2] * weights.size[3] : 1);
+    int r = BNNSFilterApplyBatch(filter, 2, input, nx, result, ny);
+    printf("  apply %d", r);
+    show(" y", F32, result, 2 * ny + 1);
+    in.data = gradient_x, out.data = gradient_y, weights.data = gradient_w;
+    Desc bias = desc(VEC, F32, gradient_b, channels, 0, 0, 0);
+    in.flags = flags;
+    r = BNNSFilterApplyBackwardBatch(filter, 2, input, nx, &in, nx, result, ny, &out, ny, &weights, &bias);
+    printf("  backward %d", r);
+    show(" dx", F32, gradient_x, 2 * nx);
+    show("    dw", F32, gradient_w, nw);
+    show("    db", F32, gradient_b, channels);
+    BNNSFilterDestroy(filter);
+}
+
+static void test_dense(void) {
+    static const uint32_t functions[] = {BNNSActivationFunctionIdentity, BNNSActivationFunctionTanh, BNNSActivationFunctionSoftmax,
+        BNNSActivationFunctionRectifiedLinear, BNNSActivationFunctionLogSoftmax, BNNSActivationFunctionSigmoid, 99};
+    for (size_t f = 0; f < COUNT(functions); f++)
+        for (int columns = 0; columns < 2; columns++)
+            for (int bias = 0; bias < 2; bias++) {
+                compute_values();
+                BNNSLayerParametersFullyConnected p = {.i_desc = desc(VEC, F32, 0, 5, 0, 0, 0), .o_desc = desc(VEC, F32, 0, 3, 0, 0, 0),
+                    .w_desc = columns ? desc(CM, F32, coefficients, 3, 5, 0, 0) : desc(RM, F32, coefficients, 5, 3, 0, 0),
+                    .activation = {.function = functions[f], .alpha = .5f}};
+                if (bias) p.bias = desc(VEC, F32, offsets, 3, 0, 0, 0);
+                printf("dense function %u columns %d bias %d\n", functions[f], columns, bias);
+                run_compute(BNNSFilterCreateLayerFullyConnected(&p, NULL), p.i_desc, p.o_desc, p.w_desc, 3, 0);
+            }
+    char in[256], weights[256], out[256];
+    for (size_t i = 0; i < COUNT(types); i++)
+        for (size_t w = 0; w < COUNT(types); w++)
+            for (size_t o = 0; o < 3; o++)
+                for (int scaled = 0; scaled < 2; scaled++) {
+                    values(types[i], in, 16);
+                    values(types[w], weights, 16);
+                    memset(out, 0, sizeof out);
+                    BNNSLayerParametersFullyConnected p = {.i_desc = desc(VEC, types[i], 0, 4, 0, 0, 0),
+                        .o_desc = desc(VEC, types[o], 0, 3, 0, 0, 0), .w_desc = desc(RM, types[w], weights, 4, 3, 0, 0)};
+                    if (scaled) {
+                        p.i_desc.data_scale = .5f, p.i_desc.data_bias = 1, p.w_desc.data_scale = .25f, p.w_desc.data_bias = -1;
+                        p.bias = desc(VEC, F32, offsets, 3, 0, 0, 0);
+                    }
+                    BNNSFilter filter = BNNSFilterCreateLayerFullyConnected(&p, NULL);
+                    if (!filter) continue;
+                    int r = BNNSFilterApplyBatch(filter, 2, in, 4, out, 3);
+                    printf("dense %s by %s to %s scaled %d %d", tn(types[i]), tn(types[w]), tn(types[o]), scaled, r);
+                    show("", types[o], out, 6);
+                    BNNSFilterDestroy(filter);
+                }
+    for (int k = 0; k < 12; k++) {
+        compute_values();
+        BNNSLayerParametersFullyConnected p = {.i_desc = desc(VEC, F32, 0, 5, 0, 0, 0), .o_desc = desc(VEC, F32, 0, 3, 0, 0, 0),
+            .w_desc = desc(RM, F32, coefficients, 5, 3, 0, 0)};
+        switch (k) {
+        case 0: p.w_desc.data = NULL; break;
+        case 1: p.i_desc.size[0] = 4; break;
+        case 2: p.o_desc.size[0] = 4; break;
+        case 3: p.w_desc.layout = LM2; break;
+        case 4: p.i_desc = desc(CHW, F32, 0, 5, 1, 1, 0); break;
+        case 5: p.i_desc = desc(CHW, F32, 0, 1, 1, 5, 0); break;
+        case 6: p.o_desc = desc(FM1, F32, 0, 3, 0, 0, 0); break;
+        case 7: p.o_desc = desc(LM3, F32, 0, 1, 1, 3, 0); break;
+        case 8: p.w_desc.stride[0] = 1, p.w_desc.stride[1] = 7; break;
+        case 9: p.w_desc.stride[1] = 4; break;
+        case 10: p.i_desc.data_type = BOOLE; break;
+        case 11: p.bias = desc(VEC, F16, offsets, 3, 0, 0, 0); break;
+        }
+        BNNSFilter filter = BNNSFilterCreateLayerFullyConnected(&p, NULL);
+        printf("dense case %d: %s\n", k, filter ? "made" : "refused");
+        if (filter) printf(" %d", BNNSFilterApply(filter, input, result));
+        if (filter) show("", F32, result, 4);
+        BNNSFilterDestroy(filter);
+    }
+    for (int k = 0; k < 6; k++) { /* what the gradients need */
+        compute_values();
+        BNNSLayerParametersFullyConnected p = {.i_desc = desc(VEC, F32, 0, 5, 0, 0, 0), .o_desc = desc(VEC, F32, 0, 3, 0, 0, 0),
+            .w_desc = desc(RM, F32, coefficients, 5, 3, 0, 0), .activation = {.function = k == 2 ? BNNSActivationFunctionTanh : BNNSActivationFunctionIdentity}};
+        BNNSFilter filter = BNNSFilterCreateLayerFullyConnected(&p, NULL);
+        Desc dx = p.i_desc, dy = p.o_desc, dw = p.w_desc;
+        dx.data = gradient_x, dy.data = gradient_y, dw.data = gradient_w;
+        if (k == 3) dx.flags = dw.flags = BNNSNDArrayFlagBackpropAccumulate;
+        if (k == 4) dx.data_type = BF16;
+        if (k == 5) dy.data_type = F16;
+        int r = BNNSFilterApplyBackwardBatch(filter, 1, k == 1 ? NULL : input, 5, &dx, 5, NULL, 0, k ? &dy : NULL, 3, k == 1 ? NULL : &dw, NULL);
+        printf("dense gradients %d: %d", k, r);
+        show("", dx.data_type, gradient_x, 5);
+        show("  dw", F32, gradient_w, 15);
+        BNNSFilterDestroy(filter);
+    }
+}
+
+static BNNSLayerParametersConvolution plain_convolution(bool transposed) {
+    BNNSLayerParametersConvolution p = {.i_desc = desc(CHW, F32, 0, 5, 4, 4, 0), .o_desc = desc(CHW, F32, 0, 3, 3, 6, 0)};
+    if (transposed) p.i_desc = desc(CHW, F32, 0, 3, 3, 4, 0), p.o_desc = desc(CHW, F32, 0, 5, 4, 6, 0);
+    p.w_desc = desc(OIHW, F32, coefficients, 3, 2, 4, 6);
+    p.bias = desc(VEC, F32, offsets, 6, 0, 0, 0);
+    return p;
+}
+
+static void test_convolution(void) {
+    for (int transposed = 0; transposed < 2; transposed++)
+        for (int k = 0; k < 43; k++) {
+            compute_values();
+            BNNSLayerParametersConvolution p = plain_convolution(transposed);
+            Desc *large = transposed ? &p.o_desc : &p.i_desc, *small = transposed ? &p.i_desc : &p.o_desc;
+            const BNNSFilterParameters *params = &client;
+            uint32_t flags = 0;
+            switch (k) {
+            case 0: break;
+            case 1: params = NULL; break;
+            case 2: p.bias.data = NULL; break;
+            case 3: p.x_stride = 2, p.y_stride = 3, large->size[0] = 7, large->size[1] = 8; break;
+            case 4: p.x_dilation_stride = 2, p.y_dilation_stride = 3, large->size[0] = 7, large->size[1] = 6; break;
+            case 5: p.x_padding = 1, p.y_padding = 1, large->size[0] = 3, large->size[1] = 2; break;
+            case 6: p.pad[0] = 2, p.pad[1] = 1, p.pad[2] = 0, p.pad[3] = 1, large->size[0] = 2, large->size[1] = 3; break;
+            case 7: p.x_padding = 1, p.pad[0] = 2, large->size[0] = 3; break;
+            case 8: p.y_padding = 1, p.pad[0] = 2, large->size[0] = 3; break;
+            case 9: p.groups = 2, p.w_desc.size[2] = 2; break;
+            case 10: p.groups = 2, p.w_desc.size[2] = 2, params = NULL; break;
+            case 11: p.groups = 3; break;
+            case 12: p.i_desc.size[2] = p.o_desc.size[2] = p.w_desc.size[3] = p.groups = 6, p.w_desc.size[2] = 1; break;
+            case 13: p.activation.function = BNNSActivationFunctionTanh; break;
+            /* one row of output: Apple's input gradient takes softmax by rows */
+            case 14: p.activation.function = BNNSActivationFunctionSoftmax, large->size[1] = 2, small->size[1] = 1; break;
+            case 15: p.activation.function = BNNSActivationFunctionAbs; break;
+            case 16: p.activation.function = BNNSActivationFunctionRectifiedLinear; break;
+            case 17: p.w_desc.layout = BNNSDataLayoutConvolutionWeightsOIHrWr; break;
+            case 18: p.w_desc.layout = BNNSDataLayoutConvolutionWeightsIOHrWr; break;
+            case 19: p.w_desc.layout = BNNSDataLayoutConvolutionWeightsIOHrWr, p.w_desc.size[2] = 6, p.w_desc.size[3] = 4; break;
+            case 20: p.w_desc.layout = BNNSDataLayoutConvolutionWeightsOIHW_Pack32; break;
+            case 21: large->size[0]++; break;
+            case 22: large->size[1]--; break;
+            case 23: small->size[0]--; break;
+            case 24: p.i_desc.size[2]--; break;
+            case 25: p.o_desc.size[2]--; break;
+            case 26: p.w_desc.stride[0] = 1, p.w_desc.stride[1] = 2; break;
+            case 27: p.i_desc.layout = LM3; break;
+            case 28: p.o_desc.layout = FM3; break;
+            case 29: p.x_stride = 2, p.x_dilation_stride = 2, p.x_padding = 2, large->size[0] = 5; break;
+            case 30: p.w_desc = desc(OIHW, F32, coefficients, 1, 1, 4, 6), large->size[0] = small->size[0], large->size[1] = small->size[1]; break;
+            case 31: p.x_stride = 3, p.y_stride = 2, large->size[0] = 10, large->size[1] = 7; break;
+            case 32: p.w_desc.data_type = BOOLE; break;
+            case 33: p.w_desc.data_type = I64; break;
+            case 34: p.i_desc.data_type = I64; break;
+            case 35: p.o_desc.size[1] = 0; break;
+            case 36: flags = BNNSNDArrayFlagBackpropAccumulate; break;
+            case 37: p.activation.function = BNNSActivationFunctionLogSoftmax, large->size[1] = 2, small->size[1] = 1; break;
+            case 38: p.activation.function = BNNSActivationFunctionClamp, p.activation.alpha = -2, p.activation.beta = 2; break;
+            case 39: p.x_dilation_stride = 1, p.y_dilation_stride = 1, p.x_stride = 1; break;
+            case 40: p.groups = 2, p.w_desc.size[2] = 2, p.x_stride = 2, large->size[0] = 7; break;
+            case 42:
+                p.activation.function = BNNSActivationFunctionSoftmax;
+                large->size[0] = 3, large->size[1] = 2, small->size[0] = small->size[1] = 1;
+                break;
+            case 41: p.groups = 2, p.w_desc.size[2] = 2, p.w_desc.layout = BNNSDataLayoutConvolutionWeightsOIHrWr; break;
+            }
+            if (transposed && (k == 14 || k == 37 || k == 42)) continue;
+            printf("convolution %d transposed %d\n", k, transposed);
+            BNNSFilter filter = transposed ? BNNSFilterCreateLayerTransposedConvolution(&p, params) : BNNSFilterCreateLayerConvolution(&p, params);
+            run_compute(filter, p.i_desc, p.o_desc, p.w_desc, p.o_desc.size[2], flags);
+        }
+}
+
+static void test_convolution2(void) {
+    static const char *const how[] = {"all", "no out_delta", "no in", "no in, dx only", "no out", "no out, tanh", "nothing", "dx f16",
+        "dx stride", "dw accumulates", "db accumulates", "short out stride", "dx data", "dw OIHrWr"};
+    for (int transposed = 0; transposed < 2; transposed++)
+        for (size_t k = 0; k < COUNT(how); k++) {
+            compute_values();
+            BNNSLayerParametersConvolution p = plain_convolution(transposed);
+            if (k == 5) p.activation.function = BNNSActivationFunctionTanh;
+            BNNSFilter filter = transposed ? BNNSFilterCreateLayerTransposedConvolution(&p, &client) : BNNSFilterCreateLayerConvolution(&p, &client);
+            Desc x = p.i_desc, y = p.o_desc, w = p.w_desc, b = p.bias, *dx = &x, *dy = &y, *dw = &w, *db = &b;
+            size_t nx = x.size[0] * x.size[1] * x.size[2], ny = y.size[0] * y.size[1] * y.size[2], sy = ny;
+            x.data = gradient_x, y.data = gradient_y, w.data = gradient_w, b.data = gradient_b;
+            const void *in = input, *out = result;
+            switch (k) {
+            case 1: dy = NULL; break;
+            case 2: in = NULL; break;
+            case 3: in = NULL, dw = NULL, db = NULL; break;
+            case 4: case 5: out = NULL; break;
+            case 6: dx = dw = db = NULL; break;
+            case 7: x.data_type = F16; break;
+            case 8: x.stride[0] = 2; break;
+            case 9: w.flags = BNNSNDArrayFlagBackpropAccumulate; break;
+            case 10: b.flags = BNNSNDArrayFlagBackpropAccumulate; break;
+            case 11: sy = ny - 1; break;
+            case 12: x.data = NULL; break;
+            case 13: w.layout = BNNSDataLayoutConvolutionWeightsOIHrWr; break;
+            }
+            int r = BNNSFilterApplyBackwardBatch(filter, 2, in, nx, dx, nx, out, sy, dy, sy, dw, db);
+            printf("convolution gradients transposed %d, %s: %d", transposed, how[k], r);
+            show("", F32, gradient_x, r ? 1 : 2 * nx);
+            show("  dw", F32, gradient_w, r ? 1 : 40);
+            show("  db", F32, gradient_b, 7);
+            BNNSFilterDestroy(filter);
+        }
+    char in[512], weights[512], out[512];
+    for (int transposed = 0; transposed < 2; transposed++)
+        for (size_t i = 0; i < COUNT(types); i++)
+            for (size_t w = 0; w < COUNT(types); w++)
+                for (size_t o = 0; o < COUNT(types); o++)
+                    for (int scaled = 0; scaled < 2; scaled++) {
+                        bool plain = types[i] == I8 && types[w] == I8 && types[o] == I32;
+                        bool bytes = (types[i] == I8 || types[i] == U8) && (types[w] == I8 || types[w] == U8);
+                        /* Apple's makes the other integer outputs, but writes floats to them; its scaled byte outputs are noise */
+                        if (o > 2 && (transposed || !bytes || (scaled && !plain) || types[o] == I64 || types[o] == U64 || types[o] == BOOLE)) continue;
+                        values(types[i], in, 32);
+                        values(types[w], weights, 32);
+                        memset(out, 0, sizeof out);
+                        BNNSLayerParametersConvolution p = {.i_desc = desc(CHW, types[i], 0, 3, 3, 1, 0),
+                            .o_desc = desc(CHW, types[o], 0, 2, 2, 2, 0), .w_desc = desc(OIHW, types[w], weights, 2, 2, 1, 2)};
+                        if (transposed) p.i_desc.size[0] = p.i_desc.size[1] = 2, p.o_desc.size[0] = p.o_desc.size[1] = 3;
+                        if (scaled) {
+                            p.i_desc.data_scale = .5f, p.i_desc.data_bias = 1, p.w_desc.data_scale = .25f, p.w_desc.data_bias = -1;
+                            p.bias = desc(VEC, F32, offsets, 2, 0, 0, 0);
+                        }
+                        BNNSFilter filter = transposed ? BNNSFilterCreateLayerTransposedConvolution(&p, NULL) : BNNSFilterCreateLayerConvolution(&p, NULL);
+                        if (!filter) continue;
+                        int r = BNNSFilterApply(filter, in, out);
+                        printf("convolution transposed %d %s by %s to %s scaled %d: %d", transposed, tn(types[i]), tn(types[w]), tn(types[o]), scaled, r);
+                        show("", types[o], out, transposed ? 18 : 8);
+                        BNNSFilterDestroy(filter);
+                    }
+    compute_values();
+    BNNSImageStackDescriptor from = {.width = 5, .height = 4, .channels = 4, .row_stride = 5, .image_stride = 20, .data_type = F32};
+    BNNSImageStackDescriptor to = {.width = 3, .height = 3, .channels = 6, .row_stride = 4, .image_stride = 13, .data_type = F32};
+    for (int k = 0; k < 6; k++) {
+        BNNSConvolutionLayerParameters p = {.x_stride = 1, .y_stride = 1, .k_width = 3, .k_height = 2, .in_channels = 4, .out_channels = 6,
+            .weights = {.data = coefficients, .data_type = F32}, .bias = {.data = offsets, .data_type = F32}};
+        if (k == 1) p.in_channels = 3;
+        if (k == 2) p.k_width = 4;
+        if (k == 3) p.x_stride = 0;
+        if (k == 4) p.bias.data = NULL;
+        if (k == 5) from.row_stride = 0, from.image_stride = 0;
+        BNNSFilter filter = BNNSFilterCreateConvolutionLayer(&from, &to, &p, NULL);
+        printf("older convolution %d: %s", k, filter ? "made" : "refused\n");
+        if (!filter) continue;
+        for (int j = 0; j < 80; j++) result[j] = 77;
+        printf(" %d", BNNSFilterApply(filter, input, result));
+        show("", F32, result, 80);
+        BNNSFilterDestroy(filter);
+    }
+    for (int k = 0; k < 4; k++) {
+        BNNSVectorDescriptor a = {.size = 5, .data_type = F32}, b = {.size = 3, .data_type = F32};
+        BNNSFullyConnectedLayerParameters p = {.in_size = 5, .out_size = 3, .weights = {.data = coefficients, .data_type = F32},
+            .bias = {.data = offsets, .data_type = F32}, .activation = {.function = BNNSActivationFunctionTanh}};
+        if (k == 1) p.in_size = 4;
+        if (k == 2) b.size = 4;
+        if (k == 3) p.bias.data = NULL;
+        BNNSFilter filter = BNNSFilterCreateFullyConnectedLayer(&a, &b, &p, NULL);
+        printf("older dense %d: %s", k, filter ? "made" : "refused\n");
+        if (!filter) continue;
+        printf(" %d", BNNSFilterApply(filter, input, result));
+        show("", F32, result, 3);
+        BNNSFilterDestroy(filter);
+    }
+}
+
+static void show_indices(const char *name, const size_t *p, size_t n) {
+    printf("%s:", name);
+    for (size_t i = 0; i < n; i++) printf(" %zu", p[i]);
+    printf("\n");
+}
+
+static void test_pooling(void) {
+    static size_t indices[256];
+    for (uint32_t f = 0; f < 6; f++)
+        for (int k = 0; k < 32; k++) {
+            if (f == BNNSPoolingFunctionUnMax) continue; /* with the maxima below */
+            compute_values();
+            for (int i = 0; i < 256; i++) indices[i] = 777;
+            BNNSLayerParametersPooling p = {.i_desc = desc(CHW, F32, 0, 5, 4, 2, 0), .o_desc = desc(CHW, F32, 0, 3, 2, 2, 0),
+                .pooling_function = f, .k_width = 3, .k_height = 2, .x_stride = 1, .y_stride = 2};
+            size_t nx = 40, ny = 12;
+            const void *in = input;
+            void *out = result;
+            switch (k) {
+            case 0: break;
+            case 1: p.i_desc.stride[0] = 1, p.i_desc.stride[1] = 7, p.i_desc.stride[2] = 30, nx = 60; break;
+            case 2: p.o_desc.stride[0] = 1, p.o_desc.stride[1] = 5, p.o_desc.stride[2] = 11, ny = 22; break;
+            case 3: p.x_padding = 1, p.o_desc.size[0] = 5, ny = 20; break;
+            case 4: p.pad[0] = 1, p.pad[2] = 1, p.o_desc.size[0] = 4, p.o_desc.size[1] = 3, ny = 24; break;
+            case 5: p.x_dilation_stride = 2, p.o_desc.size[0] = 1, ny = 4; break;
+            case 6: p.o_desc.size[0] = 4, ny = 16; break;
+            case 7: p.o_desc.size[0] = 5, ny = 20; break;
+            case 8: p.o_desc.size[0] = 6; break;
+            case 9: p.pad[1] = 2, p.pad[3] = 1, p.o_desc.size[0] = 6, ny = 24; break;
+            case 10: p.bias = desc(VEC, F32, offsets, 2, 0, 0, 0); break;
+            case 11: p.activation.function = BNNSActivationFunctionTanh; break;
+            case 12: p.activation.function = BNNSActivationFunctionSoftmax, p.o_desc.size[1] = 1, ny = 6; break;
+            case 13: p.activation.function = BNNSActivationFunctionAbs; break;
+            case 14: p.k_width = 0; break;
+            case 15: p.x_stride = 0; break;
+            case 16: p.o_desc.size[2] = 1; break;
+            case 17: p.i_desc.layout = LM3; break;
+            case 18: p.o_desc.data_type = F16; break;
+            case 19: p.x_stride = 3, p.o_desc.size[0] = 2, ny = 8; break;
+            case 20: p.k_width = 5, p.k_height = 4, p.o_desc.size[0] = p.o_desc.size[1] = 1, ny = 2; break;
+            case 21: p.k_width = 6, p.o_desc.size[0] = 1, ny = 4; break;
+            case 22: p.x_padding = 1, p.pad[0] = 2, p.o_desc.size[0] = 5, ny = 20; break;
+            case 23: in = NULL; break;
+            case 24: out = NULL; break;
+            case 25: p.activation.function = 99; break;
+            case 26: p.o_desc.size[0] = 0; break;
+            case 27: ny = 11; break;
+            case 28: nx = 39; break;
+            case 29: p.k_width = 2, p.o_desc.size[0] = 4, ny = 16; break;
+            case 30: p.y_dilation_stride = 3, p.o_desc.size[1] = 1, ny = 6; break;
+            case 31: p.x_dilation_stride = 1; break;
+            }
+            /* Apple's crashes for NULL when not finding maxima */
+            if ((k == 23 || k == 24) && f) continue;
+            BNNSFilter filter = BNNSFilterCreateLayerPooling(&p, NULL);
+            printf("pooling %u case %d%s\n", f, k, filter ? "" : ": refused");
+            if (!filter) continue;
+            int r = BNNSPoolingFilterApplyBatch(filter, 2, in, nx, out, ny, f ? NULL : indices, ny);
+            printf("  apply %d", r);
+            show("", F32, result, 2 * ny + 1);
+            if (!f) show_indices("  indices", indices, 2 * ny + 1);
+            /* Apple's gradients of windows outside the image, or averages that overhang it, or of softmax, disagree with its outputs */
+            if (r || k == 9 || k == 12 || (f == BNNSPoolingFunctionAverageCountIncludePadding && (k == 4 || k == 6 || k == 7 || k == 19 || k == 21))) {
+                BNNSFilterDestroy(filter);
+                continue;
+            }
+            r = BNNSFilterApplyBatch(filter, 2, in, nx, out, ny);
+            printf("  generic apply %d", r);
+            show("", F32, result, 2 * ny + 1);
+            Desc x = p.i_desc, y = p.o_desc, b = desc(VEC, F32, gradient_b, 2, 0, 0, 0);
+            x.data = gradient_x, y.data = gradient_y, b.data = gradient_b;
+            for (int with = 0; with < (f ? 1 : 2); with++) {
+                x.flags = b.flags = with ? BNNSNDArrayFlagBackpropAccumulate : 0;
+                r = BNNSPoolingFilterApplyBackwardBatch(filter, 2, input, nx, &x, nx, result, ny, &y, ny, &b, with ? indices : NULL, ny);
+                printf("  backward %d", r);
+                show("", F32, gradient_x, 2 * nx + 1);
+                show("    db", F32, gradient_b, 3);
+            }
+            r = BNNSFilterApplyBackwardBatch(filter, 2, input, nx, NULL, nx, result, ny, &y, ny, NULL, &b);
+            printf("  generic backward %d", r);
+            show("", F32, gradient_b, 3);
+            r = BNNSPoolingFilterApplyBackwardBatch(filter, 2, input, nx, &x, nx, result, ny, NULL, ny, &b, NULL, ny);
+            printf("  backward without out_delta %d\n", r);
+            BNNSFilterDestroy(filter);
+            if (f) continue;
+            BNNSLayerParametersPooling q = p;
+            q.pooling_function = BNNSPoolingFunctionUnMax;
+            q.i_desc = p.o_desc, q.o_desc = p.i_desc;
+            filter = BNNSFilterCreateLayerPooling(&q, NULL);
+            printf("  unpooling%s\n", filter ? "" : ": refused");
+            if (!filter) continue;
+            memset(input, 0, sizeof input); /* Apple's clears the gaps between rows too */
+            r = BNNSPoolingFilterApplyBatch(filter, 2, result, ny, input, nx, indices, ny);
+            printf("  apply %d", r);
+            show("", F32, input, 2 * nx + 1);
+            printf("  without indices %d\n", BNNSPoolingFilterApplyBatch(filter, 2, result, ny, input, nx, NULL, ny));
+            x = q.i_desc, y = q.o_desc;
+            x.data = gradient_x, y.data = gradient_y;
+            r = BNNSPoolingFilterApplyBackwardBatch(filter, 2, result, ny, &x, ny, input, nx, &y, nx, &b, indices, ny);
+            printf("  backward %d", r);
+            show("", F32, gradient_x, 2 * ny + 1);
+            show("    db", F32, gradient_b, 3);
+            BNNSFilterDestroy(filter);
+        }
+    char from[256], to[256], marks[512];
+    for (uint32_t f = 0; f < 5; f++)
+        for (size_t t = 0; t < COUNT(types); t++)
+            for (size_t o = 0; o < COUNT(types); o++) {
+                BNNSLayerParametersPooling p = {.i_desc = desc(CHW, types[t], 0, 4, 4, 2, 0), .o_desc = desc(CHW, types[o], 0, 2, 2, 2, 0),
+                    .pooling_function = f, .k_width = 2, .k_height = 2, .x_stride = 2, .y_stride = 2};
+                BNNSFilter filter = BNNSFilterCreateLayerPooling(&p, NULL);
+                if (!filter) continue;
+                values(types[t], from, 32);
+                memset(marks, 0, sizeof marks);
+                memset(to, 0, sizeof to);
+                printf("pooling %u %s to %s: %d", f, tn(types[t]), tn(types[o]),
+                    BNNSPoolingFilterApplyBatchEx(filter, 1, from, 32, to, 8, U32, marks, 8));
+                show("", types[o], to, 8);
+                BNNSFilterDestroy(filter);
+            }
+    for (size_t t = 0; t < COUNT(types); t++) {
+        compute_values();
+        BNNSLayerParametersPooling p = {.i_desc = desc(CHW, F32, 0, 4, 4, 2, 0), .o_desc = desc(CHW, F32, 0, 2, 2, 2, 0),
+            .k_width = 2, .k_height = 2, .x_stride = 2, .y_stride = 2};
+        BNNSFilter filter = BNNSFilterCreateLayerPooling(&p, NULL);
+        memset(marks, 0, sizeof marks);
+        printf("pooling indices %s: %d", tn(types[t]), BNNSPoolingFilterApplyBatchEx(filter, 1, input, 32, result, 8, types[t], marks, 8));
+        show("", types[t], marks, 9);
+        BNNSFilterDestroy(filter);
+    }
+    for (int k = 0; k < 3; k++) {
+        compute_values();
+        BNNSImageStackDescriptor a = {.width = 5, .height = 4, .channels = 2, .row_stride = 5, .image_stride = 20, .data_type = F32};
+        BNNSImageStackDescriptor b = {.width = 3, .height = 2, .channels = 2, .row_stride = 3, .image_stride = 6, .data_type = F32};
+        BNNSPoolingLayerParameters p = {.x_stride = 1, .y_stride = 2, .k_width = 3, .k_height = 2, .in_channels = 2, .out_channels = 2,
+            .pooling_function = BNNSPoolingFunctionAverageCountIncludePadding, .bias = {.data = k == 2 ? NULL : offsets, .data_type = F32}};
+        if (k == 1) p.in_channels = 3;
+        BNNSFilter filter = BNNSFilterCreatePoolingLayer(&a, &b, &p, NULL);
+        printf("older pooling %d: %s", k, filter ? "made" : "refused\n");
+        if (!filter) continue;
+        printf(" %d", BNNSFilterApply(filter, input, result));
+        show("", F32, result, 13);
+        BNNSFilterDestroy(filter);
+    }
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -1013,6 +1441,10 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"arithmetic", test_arithmetic},
     {"arithmetic2", test_arithmetic2},
     {"reduction", test_reduction},
+    {"dense", test_dense},
+    {"convolution", test_convolution},
+    {"convolution2", test_convolution2},
+    {"pooling", test_pooling},
 };
 
 int main(int argc, char **argv) {
