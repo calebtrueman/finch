@@ -73,6 +73,7 @@ all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
+all: $(OUT)/finch-urlsession-http2-test
 all: $(OUT)/finch-blas-args-test
 all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
 all: $(OUT)/finch-videotoolbox-test
@@ -415,6 +416,16 @@ $(OUT)/finch-swift-overlay-test: swift-overlay-test.swift
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $< \
 	    $(foreach l,Metal Spatial OSLog UniformTypeIdentifiers CoreImage QuartzCore simd,-Xfrontend -disable-autolink-library -Xfrontend swift$(l))
 	codesign -f -s - -i org.finch.test.swift-overlay $@
+
+# NSURLSession over HTTP/2 against a server of its own, compared with Apple's.
+CRYPTO := ../../build/obj/corecrypto-openssl
+$(OUT)/finch-urlsession-http2-test: urlsession-http2-test.m http2-test-server.c ../Foundation/nghttp2.sh $(CRYPTO)/libssl.a
+	@mkdir -p $(OUT)
+	../Foundation/nghttp2.sh
+	$(CC) $(CFLAGS) -Wno-unused-parameter -DNGHTTP2_STATICLIB -I../../build/obj/nghttp2/include -I$(CRYPTO)/include \
+	    -I../../build/src/openssl/include -c http2-test-server.c -o $(OUT)/http2-test-server.o
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ urlsession-http2-test.m $(OUT)/http2-test-server.o \
+	    ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework Foundation
 
 # Network.framework's Swift API over loopback sockets, compared with Apple's.
 $(OUT)/finch-network-test: network-test.swift network-test-tls-server.c ../../build/obj/corecrypto-openssl/libssl.a ../../build/obj/corecrypto-openssl/libcrypto.a

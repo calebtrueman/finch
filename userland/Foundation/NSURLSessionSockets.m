@@ -295,7 +295,7 @@ close_payload(NSInteger code, NSData *reason)
     if (![self _finchStartRunning])
         return;
     [self retain];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    _FinchURLLoadAsync(^{
         @autoreleasepool {
             [self _run];
         }
@@ -763,7 +763,7 @@ expected_accept(NSString *key)
     if (![self _finchStartRunning])
         return;
     [self retain];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    _FinchURLLoadAsync(^{
         @autoreleasepool {
             NSURLComponents *u = [[NSURLComponents new] autorelease];
             u.scheme = @"http";

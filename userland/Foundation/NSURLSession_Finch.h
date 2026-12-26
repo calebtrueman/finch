@@ -20,6 +20,9 @@ __attribute__((visibility("hidden"))) BOOL conn_write(Connection *c, const void 
 __attribute__((visibility("hidden"))) void conn_close(Connection *c);
 __attribute__((visibility("hidden"))) NSError *url_error(NSInteger code, NSURL *url, NSString *description);
 
+/* Run a block that waits on the network or a delegate, on a thread of the loads' own. */
+__attribute__((visibility("hidden"))) void _FinchURLLoadAsync(void (^block)(void));
+
 /* conn_open for a task: an https connection's server trust goes to the task's
    delegate as for its other loads. 0, or the NSURLError code. */
 __attribute__((visibility("hidden"))) NSInteger _FinchURLTaskConnect(NSURLSessionTask *task, Connection *c, NSURL *url,

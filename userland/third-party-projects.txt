@@ -8,3 +8,5 @@ libvpx v1.17.0 https://github.com/webmproject/libvpx.git
 dav1d 1.5.4 https://github.com/videolan/dav1d.git
 # Only lapack-netlib (LAPACK 3.12 in C) is built, into Accelerate's libLAPACK.
 OpenBLAS v0.3.34 https://github.com/OpenMathLib/OpenBLAS.git
+# Only lib/ is built: HTTP/2 framing and HPACK for Foundation's URL loading.
+nghttp2 v1.72.0 https://github.com/nghttp2/nghttp2.git

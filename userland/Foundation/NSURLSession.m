@@ -6,7 +6,8 @@
  * Foundation itself and loads:
  *   - file: URLs, by reading the file;
  *   - data: URLs (RFC 2397), base64 or percent-encoded;
- *   - http: and https: URLs over HTTP/1.1 (TLS through OpenSSL, linked privately,
+ *   - http: and https: URLs over HTTP/1.1, and HTTP/2 where the server has it
+ *     (NSURLSessionHTTP2.m) (TLS through OpenSSL, linked privately,
  *     verifying the server against /etc/ssl/cert.pem), following redirects, with
  *     chunked and length-delimited bodies.
  * Tasks run on a private queue; completion handlers and delegate calls go to the
@@ -24,6 +25,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <os/lock.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <openssl/err.h>
 #include <openssl/md5.h>
@@ -33,6 +35,7 @@
 #include <unistd.h>
 
 #include "NSURLSession_Finch.h"
+#include "NSURLSessionHTTP2_Finch.h"
 
 const int64_t NSURLSessionTransferSizeUnknown = -1;
 const float NSURLSessionTaskPriorityDefault = 0.5f;
@@ -303,20 +306,43 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 
 #pragma mark - NSURLResponse
 
-/* The usual extension of a MIME type, for suggested file names. */
-static NSString *
-extension_for_mime(NSString *type)
+/* The extensions of a MIME type's files, for suggested file names: first the one to add to a name
+   without a fitting one, then the others that fit (*: any does). */
+static NSArray *
+extensions_for_mime(NSString *type)
 {
     static NSDictionary *exts;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-      exts = [@{@"text/html" : @"html", @"text/plain" : @"txt", @"application/json" : @"json", @"image/png" : @"png",
-                @"image/jpeg" : @"jpeg", @"image/gif" : @"gif", @"application/pdf" : @"pdf", @"text/xml" : @"xml",
-                @"application/xml" : @"xml", @"text/css" : @"css", @"text/javascript" : @"js", @"text/rtf" : @"rtf",
-                @"image/svg+xml" : @"svg", @"image/heic" : @"heic", @"application/zip" : @"zip", @"text/csv" : @"csv",
-                @"application/octet-stream" : @"bin"} retain];
+      exts = [@{
+                @"text/plain" : @"txt text c h m mm cc cpp cxx hpp swift php py rb pl sh bash zsh csh command js mjs ts md markdown csv tsv log tex java kt go rs lua sql r s patch diff",
+                @"text/html" : @"html htm shtml", @"text/css" : @"css", @"text/javascript" : @"js mjs",
+                @"text/xml" : @"xml xhtml xht plist svg svgz rss mobileconfig",
+                @"application/xml" : @"xml xhtml xht plist svg svgz rss mobileconfig", @"application/xhtml+xml" : @"xhtml xht",
+                @"text/csv" : @"csv", @"text/markdown" : @"md markdown", @"text/rtf" : @"rtf", @"text/calendar" : @"ics",
+                @"text/vcard" : @"vcf vcard", @"text/x-vcard" : @"vcf vcard", @"application/json" : @"json",
+                @"application/pdf" : @"pdf", @"application/postscript" : @"ps eps", @"application/zip" : @"zip *",
+                @"application/gzip" : @"gz *", @"application/x-gzip" : @"gz *", @"application/x-tar" : @"tar *",
+                @"application/x-bzip2" : @"bz2 *", @"application/x-7z-compressed" : @"7z *", @"application/msword" : @"doc",
+                @"application/vnd.openxmlformats-officedocument.wordprocessingml.document" : @"docx",
+                @"application/vnd.ms-excel" : @"xls",
+                @"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : @"xlsx",
+                @"application/vnd.ms-powerpoint" : @"ppt",
+                @"application/vnd.openxmlformats-officedocument.presentationml.presentation" : @"pptx",
+                @"application/epub+zip" : @"epub", @"application/java-archive" : @"jar *",
+                @"application/x-apple-diskimage" : @"dmg *", @"application/rss+xml" : @"rss", @"image/png" : @"png",
+                @"image/jpeg" : @"jpeg jpg jpe", @"image/jpg" : @"jpeg jpg jpe", @"image/gif" : @"gif",
+                @"image/tiff" : @"tiff tif", @"image/bmp" : @"bmp dib", @"image/webp" : @"webp", @"image/heic" : @"heic",
+                @"image/heif" : @"heif", @"image/avif" : @"avif", @"image/svg+xml" : @"svg svgz",
+                @"image/vnd.microsoft.icon" : @"ico", @"image/vnd.adobe.photoshop" : @"psd", @"audio/mpeg" : @"mp3",
+                @"audio/mp3" : @"mp3", @"audio/mp4" : @"mp4 m4a", @"audio/x-m4a" : @"m4a", @"audio/aac" : @"aac",
+                @"audio/wav" : @"wav wave", @"audio/x-wav" : @"wav wave", @"audio/aiff" : @"aiff aif",
+                @"audio/x-aiff" : @"aiff aif", @"audio/flac" : @"flac", @"audio/ogg" : @"ogg oga", @"audio/midi" : @"midi mid",
+                @"video/mp4" : @"mp4 m4v", @"video/quicktime" : @"mov qt", @"video/x-m4v" : @"m4v",
+                @"video/mpeg" : @"mpg mpeg", @"video/webm" : @"webm", @"video/x-msvideo" : @"avi", @"video/3gpp" : @"3gp",
+                @"font/ttf" : @"ttf", @"font/otf" : @"otf"} retain];
     });
-    return type ? exts[[type lowercaseString]] : nil;
+    return type ? [exts[[type lowercaseString]] componentsSeparatedByString:@" "] : nil;
 }
 
 @implementation NSURLResponse {
@@ -351,6 +377,11 @@ extension_for_mime(NSString *type)
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
 - (NSURL *)URL { return _URL; }
 - (NSString *)MIMEType { return _MIMEType; }
+- (void)_finchSetMIMEType:(NSString *)type
+{
+    [_MIMEType autorelease];
+    _MIMEType = [type copy];
+}
 - (long long)expectedContentLength { return _length; }
 - (NSString *)textEncodingName { return _encoding; }
 
@@ -361,8 +392,10 @@ extension_for_mime(NSString *type)
         name = [_URL host] ?: @"Unknown";
     if ([name isEqualToString:@"Unknown"])
         return name;
-    if (![[name pathExtension] length] && extension_for_mime(_MIMEType))
-        name = [name stringByAppendingPathExtension:extension_for_mime(_MIMEType)];
+    NSArray *extensions = extensions_for_mime(_MIMEType);
+    NSString *own = [[name pathExtension] lowercaseString];
+    if (extensions && ![extensions containsObject:own] && !([own length] && [extensions containsObject:@"*"]))
+        name = [name stringByAppendingPathExtension:extensions[0]];
     return name;
 }
 
@@ -487,6 +520,10 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
     FinchMetricResponseEnd,
 };
 
+@interface NSURLResponse (Finch)
+- (void)_finchSetMIMEType:(NSString *)type;
+@end
+
 @interface NSURLSessionTaskTransactionMetrics (Finch)
 - (instancetype)_finchInitWithRequest:(NSURLRequest *)request;
 - (void)_finchSetDate:(NSDate *)date field:(FinchMetricDateField)field;
@@ -497,6 +534,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 - (void)_finchSetResponseHeaderBytes:(int64_t)headerBytes bodyBytes:(int64_t)bodyBytes decodedBytes:(int64_t)decodedBytes;
 - (void)_finchSetAddressesWithSocket:(int)fd;
 - (void)_finchSetTLSVersion:(uint16_t)version cipherSuite:(uint16_t)cipherSuite;
+- (void)_finchSetReusedConnection:(BOOL)reused;
 @end
 
 @interface NSURLSessionTaskMetrics (Finch)
@@ -514,6 +552,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 @implementation NSURLSessionTaskTransactionMetrics {
     NSURLRequest *_request;
     NSURLResponse *_response;
+    BOOL _reusedConnection;
     NSDate *_fetchStartDate, *_domainLookupStartDate, *_domainLookupEndDate, *_connectStartDate, *_connectEndDate;
     NSDate *_secureConnectionStartDate, *_secureConnectionEndDate, *_requestStartDate, *_requestEndDate;
     NSDate *_responseStartDate, *_responseEndDate;
@@ -580,7 +619,8 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 - (NSDate *)responseEndDate { return _responseEndDate; }
 - (NSString *)networkProtocolName { return _networkProtocolName; }
 - (BOOL)isProxyConnection { return NO; }
-- (BOOL)isReusedConnection { return NO; }
+- (BOOL)isReusedConnection { return _reusedConnection; }
+- (void)_finchSetReusedConnection:(BOOL)reused { _reusedConnection = reused; }
 - (NSURLSessionTaskMetricsResourceFetchType)resourceFetchType { return _resourceFetchType; }
 - (int64_t)countOfRequestHeaderBytesSent { return _requestHeaderBytes; }
 - (int64_t)countOfRequestBodyBytesSent { return _requestBodyBytes; }
@@ -839,6 +879,7 @@ mime_for_extension(NSString *ext)
 }
 
 static NSInteger conn_server_trust(Connection *c, NSURL *url);
+static NSInteger conn_open_offering(Connection *c, NSURL *url, NSTimeInterval timeout, BOOL http2);
 
 ssize_t
 conn_read(Connection *c, void *buf, size_t n)
@@ -880,6 +921,9 @@ static int
 fd_bio_write(BIO *b, const char *buf, int n)
 {
     ssize_t w = write((int)(intptr_t)BIO_get_data(b), buf, (size_t)n);
+    BIO_clear_retry_flags(b);
+    if (w < 0 && (errno == EAGAIN || errno == EINTR))
+        BIO_set_retry_write(b);
     return (int)w;
 }
 
@@ -887,6 +931,9 @@ static int
 fd_bio_read(BIO *b, char *buf, int n)
 {
     ssize_t r = read((int)(intptr_t)BIO_get_data(b), buf, (size_t)n);
+    BIO_clear_retry_flags(b);
+    if (r < 0 && (errno == EAGAIN || errno == EINTR))
+        BIO_set_retry_read(b);
     return (int)r;
 }
 
@@ -912,6 +959,21 @@ fd_bio_method(void)
 
 NSInteger
 conn_open(Connection *c, NSURL *url, NSTimeInterval timeout)
+{
+    return conn_open_offering(c, url, timeout, NO);
+}
+
+static void
+record_tls(const Connection *c)
+{
+    const SSL_CIPHER *cipher = SSL_get_current_cipher(c->ssl);
+    [current_transaction_metrics _finchSetTLSVersion:(uint16_t)SSL_version(c->ssl)
+                                           cipherSuite:cipher ? SSL_CIPHER_get_protocol_id(cipher) : 0];
+}
+
+/* http2: offer the server HTTP/2 (conn_http2 says whether it took it). */
+static NSInteger
+conn_open_offering(Connection *c, NSURL *url, NSTimeInterval timeout, BOOL http2)
 {
     c->fd = -1;
     c->ssl = NULL;
@@ -945,6 +1007,7 @@ conn_open(Connection *c, NSURL *url, NSTimeInterval timeout)
         struct timeval tv = {(time_t)timeout, 0};
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
         if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
             c->fd = fd;
             break;
@@ -966,6 +1029,10 @@ conn_open(Connection *c, NSURL *url, NSTimeInterval timeout)
     SSL_CTX_set_verify(c->ctx, SSL_VERIFY_NONE, NULL);
     c->ssl = SSL_new(c->ctx);
     SSL_set_tlsext_host_name(c->ssl, [host UTF8String]);
+    if (http2) {
+        static const unsigned char protocols[] = "\x02h2\x08http/1.1";
+        SSL_set_alpn_protos(c->ssl, protocols, sizeof protocols - 1);
+    }
     BIO *bio = BIO_new(fd_bio_method());
     BIO_set_data(bio, (void *)(intptr_t)c->fd);
     BIO_set_init(bio, 1);
@@ -976,11 +1043,19 @@ conn_open(Connection *c, NSURL *url, NSTimeInterval timeout)
         return NSURLErrorSecureConnectionFailed;
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricSecureConnectionEnd];
-        const SSL_CIPHER *cipher = SSL_get_current_cipher(c->ssl);
-        [current_transaction_metrics _finchSetTLSVersion:(uint16_t)SSL_version(c->ssl)
-                                               cipherSuite:cipher ? SSL_CIPHER_get_protocol_id(cipher) : 0];
+        record_tls(c);
     }
     return 0;
+}
+
+static BOOL
+conn_http2(const Connection *c)
+{
+    const unsigned char *protocol = NULL;
+    unsigned int length = 0;
+    if (c->ssl)
+        SSL_get0_alpn_selected(c->ssl, &protocol, &length);
+    return length == 2 && !memcmp(protocol, "h2", 2);
 }
 
 /* The cookie storage of the session loading on this thread (set around each load; nil when
@@ -994,17 +1069,64 @@ cookie_store(void)
     return current_cookies_set ? current_cookies : [NSHTTPCookieStorage sharedHTTPCookieStorage];
 }
 
+/* A task's load while it's on the network, set on the loading thread around it: the socket or
+   stream it's using, kept so that a cancel can end it, and the session's HTTP/2 connections. */
+typedef struct {
+    os_unfair_lock lock;
+    int sock; /* (-1: none) */
+    HTTP2Stream *stream;
+    BOOL cancelled;
+    HTTP2Pool *pool;
+    float priority;
+} Transfer;
+static __thread Transfer *current_transfer;
+
+/* What the load uses now (-1, NULL: nothing). */
+static void
+transfer_use(Transfer *t, int sock, HTTP2Stream *stream)
+{
+    if (!t)
+        return;
+    os_unfair_lock_lock(&t->lock);
+    t->sock = sock;
+    t->stream = stream;
+    if (t->cancelled && sock >= 0)
+        shutdown(sock, SHUT_RDWR);
+    if (t->cancelled && stream)
+        http2_cancel(stream);
+    os_unfair_lock_unlock(&t->lock);
+}
+
+static void
+transfer_cancel(Transfer *t)
+{
+    os_unfair_lock_lock(&t->lock);
+    t->cancelled = YES;
+    if (t->sock >= 0)
+        shutdown(t->sock, SHUT_RDWR);
+    if (t->stream)
+        http2_cancel(t->stream);
+    os_unfair_lock_unlock(&t->lock);
+}
+
+static BOOL
+transfer_cancelled(Transfer *t)
+{
+    if (!t)
+        return NO;
+    os_unfair_lock_lock(&t->lock);
+    BOOL cancelled = t->cancelled;
+    os_unfair_lock_unlock(&t->lock);
+    return cancelled;
+}
+
 /* A download task's file, which a successful response's body streams into (a resumed one's
-   206 response appending to what's there), set on the loading thread around its load. The
-   socket is kept so a cancel can cut the connection. */
+   206 response appending to what's there), set on the loading thread around its load. */
 typedef struct {
     int fd;
     int64_t offset;   /* bytes in the file from before, by the resume data (0 for a new download) */
     int64_t written;  /* bytes in it now */
     int64_t expected; /* the whole size, when the response says */
-    int sock;
-    BOOL cancelled;
-    os_unfair_lock lock;
     NSHTTPURLResponse *response; /* (retained) the response whose body went into the file */
     void (^progress)(void);
     void (^resumed)(void); /* (a 206 continuing the file) */
@@ -1115,47 +1237,74 @@ body_feed(Body *b, const char *p, size_t n)
     }
 }
 
-/* One request and its response over HTTP/1.1 (the connection closes after it). Each
-   Set-Cookie line comes back on its own in setCookies (folded together they'd be ambiguous).
-   A body cut short is an error (NSURLErrorNetworkConnectionLost). With a download on this
-   thread, a successful response's body goes into its file, and nothing comes back. */
-static NSData *
-load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outResponse, NSInteger *outError, NSMutableArray *setCookies)
+/* Header names macOS shows capitalized in a response over HTTP/2, where they travel in lower case. */
+static NSString *
+http2_header_name(const char *name)
 {
-    if (current_transaction_metrics)
-        [current_transaction_metrics _finchSetResourceFetchType:NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad];
-    Connection c;
-    NSInteger err = conn_open(&c, url, [request timeoutInterval] > 0 ? [request timeoutInterval] : 60);
-    if (!err)
-        err = conn_server_trust(&c, url);
-    if (err) {
-        conn_close(&c);
-        *outError = err;
-        return nil;
-    }
+    static NSDictionary *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      NSMutableDictionary *d = [NSMutableDictionary dictionary];
+      for (NSString *n in @[
+               @"Accept", @"Accept-Encoding", @"Accept-Language", @"Accept-Ranges", @"Access-Control-Allow-Origin", @"Age", @"Alt-Svc",
+               @"Authentication-Info", @"Authorization", @"Cache-Control", @"Connection", @"Content-Disposition", @"Content-Encoding",
+               @"Content-Language", @"Content-Length", @"Content-Location", @"Content-Range", @"Content-Type", @"Cookie", @"Date",
+               @"Etag", @"Expect", @"Expires", @"Host", @"If-Modified-Since", @"If-None-Match", @"If-Range", @"Last-Modified", @"Link",
+               @"Location", @"Origin", @"Pragma", @"Priority", @"Proxy-Authenticate", @"Proxy-Authorization", @"Range", @"Referer",
+               @"Server", @"Set-Cookie", @"Set-Cookie2", @"Strict-Transport-Security", @"User-Agent", @"Vary", @"Via",
+               @"Www-Authenticate"
+           ])
+          d[[n lowercaseString]] = n;
+      known = [d copy];
+    });
+    NSString *n = [[[NSString alloc] initWithBytes:name length:strlen(name) encoding:NSISOLatin1StringEncoding] autorelease];
+    return known[n] ?: n;
+}
+
+/* The urgency in HTTP/2's priority header for a task's priority, as macOS maps them. */
+static int
+http2_urgency(float priority)
+{
+    if (priority < 0.4f)
+        return priority < 0.1f ? 7 : priority < 0.2f ? 6 : priority < 0.3f ? 5 : 4;
+    return priority <= 0.55f ? 3 : priority <= 0.7f ? 2 : priority < 0.85f ? 1 : 0;
+}
+
+/* A request ready to send: its target, headers (name, value) and body. */
+typedef struct {
+    NSString *target, *authority;
+    NSMutableArray<NSArray<NSString *> *> *fields;
+    NSData *body;
+} Outgoing;
+
+static Outgoing
+outgoing_request(NSURLRequest *request, NSURL *url)
+{
+    Outgoing o = {.fields = [NSMutableArray array], .body = [request HTTPBody]};
     NSString *path = [(NSString *)CFURLCopyPath((CFURLRef)url) autorelease];
     if (![path length])
         path = @"/";
     NSString *query = [url query];
-    NSString *pq = query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
-    NSMutableString *head = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\n", [request HTTPMethod], pq,
-                                                              [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host]];
+    o.target = query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
+    o.authority = [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host];
     NSDictionary *fields = [request allHTTPHeaderFields] ?: @{};
-    BOOL hasUA = NO, hasAccept = NO;
+    BOOL hasUA = NO, hasAccept = NO, hasType = NO;
     for (NSString *k in fields) {
-        [head appendFormat:@"%@: %@\r\n", k, fields[k]];
+        [o.fields addObject:@[ k, fields[k] ]];
         hasUA |= [k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame;
         hasAccept |= [k caseInsensitiveCompare:@"Accept"] == NSOrderedSame;
+        hasType |= [k caseInsensitiveCompare:@"Content-Type"] == NSOrderedSame;
     }
     if (!hasUA)
-        [head appendFormat:@"User-Agent: %@ (Finch)\r\n", [[NSProcessInfo processInfo] processName]];
+        [o.fields addObject:@[ @"User-Agent", [NSString stringWithFormat:@"%@ (Finch)", [[NSProcessInfo processInfo] processName]] ]];
     if (!hasAccept)
-        [head appendString:@"Accept: */*\r\n"];
-    NSData *body = [request HTTPBody];
+        [o.fields addObject:@[ @"Accept", @"*/*" ]];
+    if (!hasType && [o.body length] && [[request HTTPMethod] isEqualToString:@"POST"])
+        [o.fields addObject:@[ @"Content-Type", @"application/x-www-form-urlencoded" ]];
     NSURL *uploadFile = [NSURLProtocol propertyForKey:@"_FinchUploadFile" inRequest:request];
-    if (!body && uploadFile)
-        body = [NSData dataWithContentsOfURL:uploadFile] ?: [NSData data];
-    if (!body && [request HTTPBodyStream]) {
+    if (!o.body && uploadFile)
+        o.body = [NSData dataWithContentsOfURL:uploadFile] ?: [NSData data];
+    if (!o.body && [request HTTPBodyStream]) {
         /* (a body stream is read whole and sent with its length) */
         NSInputStream *in = [request HTTPBodyStream];
         NSMutableData *all = [NSMutableData data];
@@ -1165,46 +1314,61 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         while ((n = [in read:buf maxLength:sizeof buf]) > 0)
             [all appendBytes:buf length:(NSUInteger)n];
         [in close];
-        body = all;
+        o.body = all;
     }
-    if (body || ![[request HTTPMethod] isEqualToString:@"GET"])
-        [head appendFormat:@"Content-Length: %lu\r\n", (unsigned long)[body length]];
+    if (o.body || ![[request HTTPMethod] isEqualToString:@"GET"])
+        [o.fields addObject:@[ @"Content-Length", [NSString stringWithFormat:@"%lu", (unsigned long)[o.body length]] ]];
+    return o;
+}
+
+/* A response's status line and headers as they came. */
+typedef struct {
+    NSInteger status;
+    NSString *version, *protocol; /* for the response, and for the metrics */
+    NSMutableDictionary *fields;
+    int64_t bytes; /* the head's, on the wire */
+    NSData *rest;  /* what was read past it, of the body */
+} Incoming;
+
+static void
+incoming_field(Incoming *in, NSString *name, NSString *value, NSMutableArray *setCookies)
+{
+    if ([name caseInsensitiveCompare:@"Set-Cookie"] == NSOrderedSame)
+        [setCookies addObject:value];
+    in->fields[name] = in->fields[name] ? [NSString stringWithFormat:@"%@, %@", in->fields[name], value] : value;
+}
+
+/* Send a request over HTTP/1.1, and read the response's head. 0, or an NSURLError code. */
+static NSInteger
+http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies)
+{
+    Outgoing o = outgoing_request(request, url);
+    NSMutableString *head = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\n", [request HTTPMethod], o.target, o.authority];
+    for (NSArray *field in o.fields)
+        [head appendFormat:@"%@: %@\r\n", field[0], field[1]];
     [head appendString:@"Connection: close\r\n\r\n"];
     NSData *headData = [head dataUsingEncoding:NSUTF8StringEncoding];
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestStart];
         [current_transaction_metrics _finchSetRequestHeaderBytes:0 bodyBytes:0];
     }
-    BOOL wroteHead = conn_write(&c, [headData bytes], [headData length]);
-    uint64_t headerBytes = c.bytesWritten;
-    BOOL wroteBody = wroteHead && (!body || conn_write(&c, [body bytes], [body length]));
+    BOOL wroteHead = conn_write(c, [headData bytes], [headData length]);
+    uint64_t headerBytes = c->bytesWritten;
+    BOOL wroteBody = wroteHead && (!o.body || conn_write(c, [o.body bytes], [o.body length]));
     if (current_transaction_metrics)
         [current_transaction_metrics _finchSetRequestHeaderBytes:(int64_t)headerBytes
-                                                       bodyBytes:(int64_t)(c.bytesWritten - headerBytes)];
-    if (!wroteHead || !wroteBody) {
-        conn_close(&c);
-        *outError = NSURLErrorNetworkConnectionLost;
-        return nil;
-    }
+                                                       bodyBytes:(int64_t)(c->bytesWritten - headerBytes)];
+    if (!wroteHead || !wroteBody)
+        return NSURLErrorNetworkConnectionLost;
     if (current_transaction_metrics)
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestEnd];
-    Download *download = current_download;
-    if (download) {
-        os_unfair_lock_lock(&download->lock);
-        download->sock = c.fd;
-        BOOL cancelled = download->cancelled;
-        os_unfair_lock_unlock(&download->lock);
-        if (cancelled)
-            shutdown(c.fd, SHUT_RDWR);
-    }
-    /* the head */
     NSMutableData *all = [NSMutableData data];
     char buf[16384];
     ssize_t n;
     NSUInteger end = 0;
     BOOL found = NO;
     BOOL recordedResponseStart = NO;
-    while (!found && (n = conn_read(&c, buf, sizeof buf)) > 0) {
+    while (!found && (n = conn_read(c, buf, sizeof buf)) > 0) {
         if (!recordedResponseStart && current_transaction_metrics) {
             [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseStart];
             recordedResponseStart = YES;
@@ -1219,63 +1383,253 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
                 break;
             }
     }
-    const char *bytes = [all bytes];
-    NSUInteger len = [all length];
-    if (!found) {
-        if (download) {
-            os_unfair_lock_lock(&download->lock);
-            download->sock = -1;
-            os_unfair_lock_unlock(&download->lock);
-        }
-        conn_close(&c);
-        *outError = len ? NSURLErrorBadServerResponse : NSURLErrorTimedOut;
-        return nil;
-    }
-    NSString *headerText = [[[NSString alloc] initWithBytes:bytes length:end encoding:NSISOLatin1StringEncoding] autorelease];
+    if (!found)
+        return [all length] ? NSURLErrorBadServerResponse : NSURLErrorTimedOut;
+    NSString *headerText = [[[NSString alloc] initWithBytes:[all bytes] length:end encoding:NSISOLatin1StringEncoding] autorelease];
     NSArray *lines = [headerText componentsSeparatedByString:@"\r\n"];
     NSArray *status = [lines[0] componentsSeparatedByString:@" "];
-    if ([status count] < 2) {
-        if (download) {
-            os_unfair_lock_lock(&download->lock);
-            download->sock = -1;
-            os_unfair_lock_unlock(&download->lock);
-        }
-        conn_close(&c);
-        *outError = NSURLErrorBadServerResponse;
-        return nil;
-    }
-    NSMutableDictionary *h = [NSMutableDictionary dictionary];
+    if ([status count] < 2)
+        return NSURLErrorBadServerResponse;
+    in->status = [status[1] integerValue];
+    in->version = status[0];
+    NSString *protocol = [status[0] lowercaseString];
+    in->protocol = [@"http/" stringByAppendingString:[protocol hasPrefix:@"http/"] ? [protocol substringFromIndex:5] : protocol];
+    in->fields = [NSMutableDictionary dictionary];
     for (NSUInteger i = 1; i < [lines count]; i++) {
         NSRange colon = [lines[i] rangeOfString:@":"];
         if (colon.location == NSNotFound)
             continue;
-        NSString *k = [lines[i] substringToIndex:colon.location];
-        NSString *v = [[lines[i] substringFromIndex:NSMaxRange(colon)]
-            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if ([k caseInsensitiveCompare:@"Set-Cookie"] == NSOrderedSame)
-            [setCookies addObject:v];
-        h[k] = h[k] ? [NSString stringWithFormat:@"%@, %@", h[k], v] : v;
+        incoming_field(in, [lines[i] substringToIndex:colon.location],
+                       [[lines[i] substringFromIndex:NSMaxRange(colon)]
+                           stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]],
+                       setCookies);
     }
-    *outResponse = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:[status[1] integerValue] HTTPVersion:status[0]
-                                              headerFields:h] autorelease];
+    in->bytes = (int64_t)(end + 4);
+    in->rest = [all subdataWithRange:NSMakeRange(end + 4, [all length] - end - 4)];
+    return 0;
+}
+
+/* The same over HTTP/2: *outStream is left with the body to read. retry: the server never
+   handled the request. */
+static NSInteger
+http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies,
+               HTTP2Stream **outStream, BOOL *retry)
+{
+    Outgoing o = outgoing_request(request, url);
+    Transfer *transfer = current_transfer;
+    NSTimeInterval timeout = [request timeoutInterval] > 0 ? [request timeoutInterval] : 60;
+    NSMutableArray<NSArray<NSString *> *> *fields = [NSMutableArray array];
+    BOOL hasPriority = NO;
+    for (NSArray<NSString *> *field in o.fields) {
+        NSString *name = [field[0] lowercaseString];
+        if ([name isEqualToString:@"host"]) {
+            o.authority = field[1];
+        } else if ([name isEqualToString:@"cookie"]) {
+            for (NSString *crumb in [field[1] componentsSeparatedByString:@"; "])
+                [fields addObject:@[ name, crumb ]];
+        } else if (![@[ @"connection", @"keep-alive", @"proxy-connection", @"transfer-encoding", @"upgrade", @"te" ] containsObject:name]) {
+            hasPriority |= [name isEqualToString:@"priority"];
+            [fields addObject:@[ name, field[1] ]];
+        }
+    }
+    if (!hasPriority)
+        [fields addObject:@[ @"priority", [NSString stringWithFormat:@"u=%d, i", http2_urgency(transfer ? transfer->priority : 0.5f)] ]];
+    NSArray *pseudo = @[ @[ @":method", [request HTTPMethod] ], @[ @":scheme", [[url scheme] lowercaseString] ],
+                         @[ @":authority", o.authority ], @[ @":path", o.target ] ];
+    NSArray<NSArray<NSString *> *> *every = [pseudo arrayByAddingObjectsFromArray:fields];
+    HTTP2Field *sent = calloc([every count], sizeof *sent);
+    size_t count = 0;
+    for (NSArray<NSString *> *field in every)
+        sent[count++] = (HTTP2Field){[field[0] UTF8String], [field[1] UTF8String]};
+    if (current_transaction_metrics)
+        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestStart];
+    HTTP2Stream *stream = http2_request(c, sent, count, o.body, timeout);
+    free(sent);
+    *retry = !stream;
+    if (!stream)
+        return NSURLErrorNetworkConnectionLost;
+    transfer_use(transfer, -1, stream);
+    in->fields = [NSMutableDictionary dictionary];
+    NSInteger error = http2_response(stream, ^(const char *name, const char *value) {
+        if (name[0] == ':') {
+            in->status = atoi(value);
+            return;
+        }
+        NSString *v = [[[NSString alloc] initWithBytes:value length:strlen(value) encoding:NSISOLatin1StringEncoding] autorelease];
+        incoming_field(in, http2_header_name(name), v, setCookies);
+    }, retry);
     if (current_transaction_metrics) {
-        NSString *protocol = [status[0] lowercaseString];
-        if ([protocol hasPrefix:@"http/"])
-            protocol = [protocol substringFromIndex:5];
-        [current_transaction_metrics _finchSetNetworkProtocolName:[@"http/" stringByAppendingString:protocol]];
+        int64_t headersSent, bodySent;
+        http2_counts(stream, &headersSent, &bodySent, &in->bytes);
+        [current_transaction_metrics _finchSetRequestHeaderBytes:headersSent bodyBytes:bodySent];
+        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestEnd];
+        if (!error)
+            [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseStart];
+    }
+    if (error) {
+        transfer_use(transfer, -1, NULL);
+        http2_finish(stream);
+        return error;
+    }
+    in->version = @"HTTP/2.0";
+    in->protocol = @"h2";
+    in->rest = [NSData data];
+    *outStream = stream;
+    return 0;
+}
+
+/* Send the request over the session's HTTP/2 connection to its origin, or a new connection of
+   whichever protocol the server picks, and read the response's head. 0 and one of c (open, HTTP/1.1)
+   and *stream to read the body from, or an NSURLError code. */
+static NSInteger
+http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **stream, Incoming *in, NSMutableArray *setCookies)
+{
+    Transfer *transfer = current_transfer;
+    NSTimeInterval timeout = [request timeoutInterval] > 0 ? [request timeoutInterval] : 60;
+    HTTP2Pool *pool = transfer && [[[url scheme] lowercaseString] isEqualToString:@"https"] ? transfer->pool : NULL;
+    NSString *origin = [NSString stringWithFormat:@"%@:%d", [[url host] lowercaseString], [url port] ? [[url port] intValue] : 443];
+    BOOL idempotent = ![@[ @"POST", @"PATCH", @"CONNECT" ] containsObject:[request HTTPMethod]];
+    for (int attempt = 0;; attempt++) {
+        if (transfer_cancelled(transfer))
+            return NSURLErrorCancelled;
+        HTTP2Connection *shared = pool ? http2_pool_find(pool, origin) : NULL;
+        BOOL reused = shared != NULL;
+        if (reused && current_transaction_metrics) {
+            NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
+            [metrics _finchSetReusedConnection:YES];
+            http2_connection_inspect(shared, ^(const Connection *open) {
+              [metrics _finchSetAddressesWithSocket:open->fd];
+              record_tls(open);
+            });
+        }
+        if (!shared) {
+            [current_transaction_metrics _finchSetReusedConnection:NO];
+            NSInteger error = conn_open_offering(c, url, timeout, pool != NULL);
+            if (!error)
+                error = conn_server_trust(c, url);
+            BOOL http2 = !error && conn_http2(c);
+            if (pool)
+                shared = http2_pool_connected(pool, origin, http2 ? c : NULL, !error && !http2);
+            if (error) {
+                conn_close(c);
+                return error;
+            }
+            if (!http2) {
+                transfer_use(transfer, c->fd, NULL);
+                error = http1_exchange(c, request, url, in, setCookies);
+                if (error) {
+                    transfer_use(transfer, -1, NULL);
+                    conn_close(c);
+                }
+                return error;
+            }
+            if (!shared)
+                return NSURLErrorNetworkConnectionLost;
+        }
+        [current_transaction_metrics _finchSetNetworkProtocolName:@"h2"];
+        BOOL retry = NO;
+        NSInteger error = http2_exchange(shared, request, url, in, setCookies, stream, &retry);
+        http2_connection_release(shared);
+        /* A request the server refused goes again, as does one on a connection that turns out to
+           have been closed while it wasn't in use, if doing it twice is harmless. */
+        retry |= error == NSURLErrorNetworkConnectionLost && reused && idempotent;
+        if (!error || !retry || attempt == 3)
+            return error;
+    }
+}
+
+/* The type of a body that came without one, by its first bytes, as macOS guesses it. */
+static NSString *
+sniffed_type(const uint8_t *p, size_t n)
+{
+    static const struct {
+        const char *bytes;
+        size_t offset, length;
+        NSString *type;
+    } signatures[] = {
+        {"\x89PNG\r\n\x1a\n", 0, 8, @"image/png"},
+        {"GIF87a", 0, 6, @"image/gif"},
+        {"GIF89a", 0, 6, @"image/gif"},
+        {"\xff\xd8\xff", 0, 3, @"image/jpeg"},
+        {"BM", 0, 2, @"image/bmp"},
+        {"%PDF-", 0, 5, @"application/pdf"},
+        {"%!PS-Adobe-", 0, 11, @"application/postscript"},
+        {"PK\3\4", 0, 4, @"application/zip"},
+        {"\x1f\x8b\x08", 0, 3, @"application/x-gzip"},
+        {"ID3", 0, 3, @"audio/mpeg"},
+        {"ftypmp4", 4, 7, @"video/mp4"},
+        {"<?xml", 0, 5, @"text/xml"},
+        {"\xfe\xff", 0, 2, @"text/plain"},
+        {"\xff\xfe", 0, 2, @"text/plain"},
+        {"\xef\xbb\xbf", 0, 3, @"text/plain"},
+    };
+    for (size_t i = 0; i < sizeof signatures / sizeof *signatures; i++)
+        if (n >= signatures[i].offset + signatures[i].length && !memcmp(p + signatures[i].offset, signatures[i].bytes, signatures[i].length))
+            return signatures[i].type;
+    size_t at = 0;
+    while (at < n && strchr("\t\n\f\r ", p[at]) && p[at])
+        at++;
+    static const char *const tags[] = {"<!DOCTYPE HTML", "<HTML", "<HEAD", "<SCRIPT", "<IFRAME", "<H1", "<DIV", "<FONT", "<TABLE", "<A",
+                                       "<STYLE", "<TITLE", "<B", "<BODY", "<BR", "<P"};
+    for (size_t i = 0; i < sizeof tags / sizeof *tags; i++) {
+        size_t length = strlen(tags[i]);
+        if (n - at > length && !strncasecmp((const char *)p + at, tags[i], length) && (p[at + length] == ' ' || p[at + length] == '>'))
+            return @"text/html";
+    }
+    if (n - at >= 4 && !memcmp(p + at, "<!--", 4))
+        return @"text/html";
+    for (size_t i = 0; i < MIN(n, (size_t)512); i++)
+        if (p[i] <= 0x08 || p[i] == 0x0b || (p[i] >= 0x0e && p[i] <= 0x1a) || (p[i] >= 0x1c && p[i] <= 0x1f))
+            return @"application/octet-stream";
+    return @"text/plain";
+}
+
+/* One request and its response, over HTTP/1.1 (the connection closes after it) or HTTP/2. Each
+   Set-Cookie line comes back on its own in setCookies (folded together they'd be ambiguous).
+   A body cut short is an error (NSURLErrorNetworkConnectionLost). With a download on this
+   thread, a successful response's body goes into its file, and nothing comes back. */
+static NSData *
+load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outResponse, NSInteger *outError, NSMutableArray *setCookies)
+{
+    if (current_transaction_metrics)
+        [current_transaction_metrics _finchSetResourceFetchType:NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad];
+    Connection c = {.fd = -1};
+    HTTP2Stream *stream = NULL;
+    Transfer *transfer = current_transfer;
+    Download *download = current_download;
+    Incoming in = {0};
+    NSInteger err = http_exchange(request, url, &c, &stream, &in, setCookies);
+    if (err) {
+        *outError = err;
+        return nil;
+    }
+    *outResponse = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:in.status HTTPVersion:in.version headerFields:in.fields] autorelease];
+    if (current_transaction_metrics) {
+        [current_transaction_metrics _finchSetNetworkProtocolName:in.protocol];
         [current_transaction_metrics _finchSetResponse:*outResponse];
-        [current_transaction_metrics _finchSetResponseHeaderBytes:(int64_t)(end + 4) bodyBytes:0 decodedBytes:0];
+        [current_transaction_metrics _finchSetResponseHeaderBytes:in.bytes bodyBytes:0 decodedBytes:0];
     }
     /* the body */
     NSInteger code = [*outResponse statusCode];
     Body rb = {.length = -1, .memory = [NSMutableData data]};
-    rb.chunked = [[[*outResponse valueForHTTPHeaderField:@"Transfer-Encoding"] lowercaseString] containsString:@"chunked"];
+    rb.chunked = !stream && [[[*outResponse valueForHTTPHeaderField:@"Transfer-Encoding"] lowercaseString] containsString:@"chunked"];
     NSString *length = [*outResponse valueForHTTPHeaderField:@"Content-Length"];
     if (!rb.chunked && length)
         rb.length = [length longLongValue];
     if ([[request HTTPMethod] isEqualToString:@"HEAD"] || code == 204 || code == 304 || code < 200)
         rb.length = 0, rb.chunked = NO;
     NSInteger failure = 0;
+    char buf[16384];
+    ssize_t n = 0;
+    BOOL bodiless = !rb.chunked && rb.length == 0;
+    if (![*outResponse valueForHTTPHeaderField:@"Content-Type"]) {
+        if (![in.rest length] && !bodiless && (n = stream ? http2_read(stream, buf, sizeof buf) : conn_read(&c, buf, sizeof buf)) > 0)
+            in.rest = [NSData dataWithBytes:buf length:(NSUInteger)n];
+        /* (a chunked body's first size line isn't part of it) */
+        const uint8_t *first = [in.rest bytes], *line = rb.chunked && [in.rest length] ? memchr(first, '\n', [in.rest length]) : NULL;
+        size_t skipped = line ? (size_t)(line + 1 - first) : 0;
+        [*outResponse _finchSetMIMEType:sniffed_type(first + skipped, bodiless ? 0 : [in.rest length] - skipped)];
+    }
     if (download && code >= 200 && code < 300) {
         /* a 206 continues the file where the resume data left it; anything else starts it again */
         NSString *range = [*outResponse valueForHTTPHeaderField:@"Content-Range"];
@@ -1302,34 +1656,31 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         else
             rb.hooks = hooks;
     }
+    int64_t responseBodyWireBytes = (int64_t)[in.rest length];
     if (!failure) {
-        body_feed(&rb, bytes + end + 4, len - end - 4);
-    }
-    int64_t responseBodyWireBytes = (int64_t)(len - end - 4);
-    if (!failure) {
-        while (!rb.done && !rb.failed && (n = conn_read(&c, buf, sizeof buf)) > 0) {
+        body_feed(&rb, [in.rest bytes], [in.rest length]);
+        while (n >= 0 && !rb.done && !rb.failed && (n = stream ? http2_read(stream, buf, sizeof buf) : conn_read(&c, buf, sizeof buf)) > 0) {
             responseBodyWireBytes += n;
             body_feed(&rb, buf, (size_t)n);
         }
+        if (stream && n < 0)
+            failure = http2_error(stream) ?: NSURLErrorNetworkConnectionLost;
     }
     if (current_transaction_metrics) {
         int64_t decodedBytes = rb.download ? MAX((int64_t)0, rb.download->written - rb.download->offset) : (int64_t)[rb.memory length];
-        [current_transaction_metrics _finchSetResponseHeaderBytes:(int64_t)(end + 4) bodyBytes:responseBodyWireBytes decodedBytes:decodedBytes];
+        [current_transaction_metrics _finchSetResponseHeaderBytes:in.bytes bodyBytes:responseBodyWireBytes decodedBytes:decodedBytes];
         if (rb.done || (!rb.chunked && rb.length == 0))
             [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseEnd];
     }
-    BOOL cancelled = NO;
-    if (download) {
-        os_unfair_lock_lock(&download->lock);
-        download->sock = -1;
-        cancelled = download->cancelled;
-        os_unfair_lock_unlock(&download->lock);
-    }
-    conn_close(&c);
+    transfer_use(transfer, -1, NULL);
+    if (stream)
+        http2_finish(stream);
+    else
+        conn_close(&c);
     if (!failure && rb.failed)
         failure = NSURLErrorCannotWriteToFile;
     if (!failure && !rb.done && (rb.chunked || rb.length >= 0))
-        failure = cancelled ? NSURLErrorCancelled : NSURLErrorNetworkConnectionLost;
+        failure = transfer_cancelled(transfer) ? NSURLErrorCancelled : NSURLErrorNetworkConnectionLost;
     if (failure) {
         *outError = failure;
         return nil;
@@ -1906,6 +2257,70 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
 NSData *_FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, NSURLRequest *request,
     NSURLResponse **outResponse, NSError **outError, NSData *(*plain)(NSURLRequest *, NSURLResponse **, NSError **));
 
+/* Loads block their threads: on the network, on another load's connection, on the delegate's
+   answers. They can't do so on dispatch's shared threads, which are few, and which the delegate
+   queue needs to answer; so they have their own, up to a number no app should reach. */
+enum { LOAD_THREADS = 512, LOAD_THREAD_IDLE_SECONDS = 5 };
+static pthread_mutex_t loads_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t loads_changed = PTHREAD_COND_INITIALIZER;
+static NSMutableArray *loads_waiting;
+static int load_threads, load_threads_idle;
+
+static void *
+load_thread(void *unused)
+{
+    pthread_setname_np("org.finch.urlsession.load");
+    pthread_mutex_lock(&loads_lock);
+    for (;;) {
+        while (![loads_waiting count]) {
+            struct timespec limit = {LOAD_THREAD_IDLE_SECONDS, 0};
+            load_threads_idle++;
+            int error = pthread_cond_timedwait_relative_np(&loads_changed, &loads_lock, &limit);
+            load_threads_idle--;
+            if (error == ETIMEDOUT && ![loads_waiting count]) {
+                load_threads--;
+                pthread_mutex_unlock(&loads_lock);
+                return NULL;
+            }
+        }
+        void (^block)(void) = [loads_waiting[0] retain];
+        [loads_waiting removeObjectAtIndex:0];
+        pthread_mutex_unlock(&loads_lock);
+        @autoreleasepool {
+            block();
+            [block release];
+        }
+        pthread_mutex_lock(&loads_lock);
+    }
+}
+
+void
+_FinchURLLoadAsync(void (^block)(void))
+{
+    pthread_mutex_lock(&loads_lock);
+    if (!loads_waiting)
+        loads_waiting = [NSMutableArray new];
+    void (^copy)(void) = [block copy];
+    [loads_waiting addObject:copy];
+    [copy release];
+    if ((int)[loads_waiting count] > load_threads_idle && load_threads < LOAD_THREADS) {
+        pthread_attr_t attributes;
+        pthread_t thread;
+        pthread_attr_init(&attributes);
+        pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0);
+        if (pthread_create(&thread, &attributes, load_thread, NULL) == 0)
+            load_threads++;
+        pthread_attr_destroy(&attributes);
+    }
+    pthread_cond_signal(&loads_changed);
+    pthread_mutex_unlock(&loads_lock);
+}
+
+@interface NSURLSession ()
+- (HTTP2Pool *)_finchHTTP2Pool;
+@end
+
 @interface NSURLSessionTask ()
 - (instancetype)_finchInitWithSession:(NSURLSession *)session request:(NSURLRequest *)request identifier:(NSUInteger)ident
                              download:(BOOL)download
@@ -1928,6 +2343,7 @@ NSData *_FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask
     NSString *_description;
     float _priority;
     Download *_loading;              /* a download's, while it loads */
+    Transfer *_transfer;             /* any load's */
     NSDictionary *_resumeInfo;       /* a resumed download's resume data */
     void (^_resumeHandler)(NSData *); /* cancelByProducingResumeData:'s */
     BOOL _loadsToFile;               /* (an http(s) download, which counts its bytes as it writes) */
@@ -2019,13 +2435,13 @@ NSData *_FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask
     NSString *scheme = [[[request URL] scheme] lowercaseString];
     if (download && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
         _loadsToFile = YES;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        _FinchURLLoadAsync(^{
           [self _finchDownload:request configuration:configuration];
           [self release];
         });
         return;
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    _FinchURLLoadAsync(^{
       NSURLResponse *response = nil;
       NSError *error = nil;
       Hooks hooks = {0};
@@ -2033,7 +2449,17 @@ NSData *_FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask
       /* (through the cache and any protocol classes, NSURLCache.m) */
       [self _finchEnterLoad:configuration hooks:&hooks];
       current_metrics_collector = _metricsCollector;
+      Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .priority = _priority};
+      @synchronized(self) {
+          _transfer = &transfer;
+          transfer.cancelled = _state == NSURLSessionTaskStateCompleted; /* (cancelled before it began) */
+      }
+      current_transfer = &transfer;
       NSData *data = _FinchURLLoad(configuration, self, request, &response, &error, load);
+      current_transfer = NULL;
+      @synchronized(self) {
+          _transfer = NULL;
+      }
       current_transaction_metrics = nil;
       current_metrics_collector = nil;
       [self _finchLeaveLoad];
@@ -2183,8 +2609,8 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     if (!path)
         path = [NSTemporaryDirectory() stringByAppendingPathComponent:
                                            [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [[NSUUID UUID] UUIDString]]];
-    Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT, 0600), .offset = offset, .sock = -1,
-                   .expected = -1, .lock = OS_UNFAIR_LOCK_INIT};
+    Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT, 0600), .offset = offset, .expected = -1};
+    Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .priority = _priority};
     if (dl.fd < 0) {
         [self _finchFinishWithResult:nil response:nil
                                error:url_error(NSURLErrorCannotCreateFile, [request URL], @"cannot create file")];
@@ -2237,6 +2663,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
         };
     @synchronized(self) {
         _loading = &dl;
+        _transfer = &transfer;
     }
     NSURLResponse *response = nil;
     NSError *error = nil;
@@ -2245,7 +2672,9 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     [self _finchEnterLoad:configuration hooks:&hooks];
     current_metrics_collector = _metricsCollector;
     current_download = &dl;
+    current_transfer = &transfer;
     load(request, &response, &error);
+    current_transfer = NULL;
     current_download = NULL;
     current_transaction_metrics = nil;
     current_metrics_collector = nil;
@@ -2254,6 +2683,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     BOOL finished;
     @synchronized(self) {
         _loading = NULL;
+        _transfer = NULL;
         handler = [[_resumeHandler retain] autorelease];
         finished = _state == NSURLSessionTaskStateCompleted;
         _received = dl.written;
@@ -2262,7 +2692,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     close(dl.fd);
     NSHTTPURLResponse *got = [dl.response autorelease];
     NSData *resumeData = nil;
-    if (error || dl.cancelled) {
+    if (error || transfer.cancelled) {
         NSString *etag = [got valueForHTTPHeaderField:@"ETag"], *date = [got valueForHTTPHeaderField:@"Last-Modified"];
         if (got && dl.written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
             NSMutableDictionary *info = [NSMutableDictionary dictionary];
@@ -2282,7 +2712,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
         } else {
             unlink([path fileSystemRepresentation]);
         }
-        if (dl.cancelled)
+        if (transfer.cancelled)
             error = url_error(NSURLErrorCancelled, [_original URL], @"cancelled");
         if (resumeData) {
             NSMutableDictionary *userInfo = [[[error userInfo] mutableCopy] autorelease];
@@ -2301,18 +2731,12 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     [self _finchFinishWithResult:[NSURL fileURLWithPath:path] response:response error:nil];
 }
 
-/* Cut a download's connection, if it's loading; it ends with NSURLErrorCancelled. */
-- (BOOL)_finchInterruptDownload
+/* Cut the load's connection or stream, if there is one; it ends with NSURLErrorCancelled. */
+- (void)_finchInterruptLoad
 {
     @synchronized(self) {
-        if (!_loading)
-            return NO;
-        os_unfair_lock_lock(&_loading->lock);
-        _loading->cancelled = YES;
-        if (_loading->sock >= 0)
-            shutdown(_loading->sock, SHUT_RDWR);
-        os_unfair_lock_unlock(&_loading->lock);
-        return YES;
+        if (_transfer)
+            transfer_cancel(_transfer);
     }
 }
 
@@ -2321,7 +2745,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     @synchronized(self) {
         if (_loading && !_resumeHandler) {
             _resumeHandler = [handler copy];
-            [self _finchInterruptDownload];
+            [self _finchInterruptLoad];
             return;
         }
     }
@@ -2373,7 +2797,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 
 - (void)cancel
 {
-    [self _finchInterruptDownload];
+    [self _finchInterruptLoad];
     [self _finchFinishWithResult:nil response:nil
                            error:url_error(NSURLErrorCancelled, [_original URL], @"cancelled")];
 }
@@ -2494,7 +2918,10 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     NSUInteger _nextIdentifier;
     NSString *_description;
     NSHashTable *_tasks; /* (weak) the tasks made, for -getAllTasksWithCompletionHandler: */
+    HTTP2Pool *_http2;
 }
+
+- (HTTP2Pool *)_finchHTTP2Pool { return _http2; }
 
 + (NSURLSession *)sharedSession
 {
@@ -2531,6 +2958,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
         }
         _nextIdentifier = 1;
         _tasks = [[NSHashTable weakObjectsHashTable] retain];
+        _http2 = http2_pool_create();
     }
     return self;
 }
@@ -2542,6 +2970,8 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     [_queue release];
     [_description release];
     [_tasks release];
+    if (_http2)
+        http2_pool_free(_http2);
     [super dealloc];
 }
 
@@ -2674,6 +3104,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
 
 - (void)finishTasksAndInvalidate
 {
+    http2_pool_close(_http2);
     id d = _delegate;
     [_queue addOperationWithBlock:^{
       if ([d respondsToSelector:@selector(URLSession:didBecomeInvalidWithError:)])

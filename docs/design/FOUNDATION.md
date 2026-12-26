@@ -119,6 +119,20 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   as Apple's do. The existing `finch-urlsession-test` still matches Apple's run;
   `finch-urlsession-trust-test` matches Apple's with a generated self-signed certificate.
   NTLM remains to come.
+- 2026-12-26: HTTP/2. An https request offers it in the TLS handshake, and a session keeps
+  one connection per origin that its tasks share (`NSURLSessionHTTP2.m`); requests that
+  start together wait for the first one's connection. Framing and header compression are
+  nghttp2's (MIT, linked in with its symbols hidden). Each connection has a thread for its
+  socket, and the loading threads block on their streams, whose flow control windows open as
+  they read. Refused streams, and harmless requests on a connection that had closed while
+  idle, are sent again. Cancelling a task now ends its transfer over either protocol; before,
+  a data task's ran on unseen. Loads run on threads of their own rather than
+  dispatch's: 64 of them waiting at once used to leave none for the delegate queue. A body sent without a Content-Type gets the type macOS would
+  guess, and suggested file names follow the type as macOS's do.
+  `finch-urlsession-http2-test` runs a server of its own (`http2-test-server.c`) and matches
+  Apple's run. Differences: macOS gives downloads a connection of their own; HTTP/1.1
+  connections are still closed after each request; bodies aren't requested compressed or
+  decompressed; HTTP/3 isn't there.
 - 2026-10-17: closed 607 items in the Foundation API audit. Added URL component formatting
   and parsing, locale-aware `PersonNameComponents` formatting and parsing, and measurement
   styles with usage-based unit choice, attributed number and unit parts, temperature options,

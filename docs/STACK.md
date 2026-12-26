@@ -114,6 +114,7 @@ flowchart TB
     skia["Skia, FreeType,<br/>HarfBuzz"]:::upstream
     sqlite["SQLite"]:::upstream
     openssl["OpenSSL<br/>(static)"]:::upstream
+    nghttp2["nghttp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     objc["libobjc"]:::apple
     xpc["libxpc"]:::finch
@@ -135,6 +136,7 @@ flowchart TB
     ct --> cf
     foundation --> cf --> icu
     foundation --> security --> openssl
+    foundation --> nghttp2
     security --> cf
     foundation --> objc
     cf --> sys
@@ -161,7 +163,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; no BNNS yet ([design](design/ACCELERATE.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events, AppleScript, printing to PDF |
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
-| Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch | Objective-C, class for class ([design](design/FOUNDATION.md)) |
+| Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1 and HTTP/2 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL, swift-crypto) | Keys, certificates, trust, keychains, code signatures ([design](design/SECURITY.md)) |
 | Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/Bonjour (Swift and C API), accounts |

@@ -56,7 +56,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] QuartzCore: on-screen animation playback and a render server.
 - [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.
 - [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
-- [ ] Networking: NTLM, HTTP/2; Network's newer Swift API (NetworkConnection, QUIC, WebSocket, framers); NetworkExtension.
+- [ ] Networking: NTLM, compressed bodies, reused HTTP/1.1 connections, HTTP/3; Network's newer Swift API (NetworkConnection, QUIC, WebSocket, framers); NetworkExtension.
 - [ ] Media: AVFoundation export sessions, compositions, audio mixes, AVMovie; compressed audio conversion; ScreenCaptureKit audio and HDR; screen recording.
 - [ ] Missing frameworks apps import, in [APPS.md](APPS.md)'s blocking order (WebKit, VideoToolbox's codecs, MetalKit, ...).
 - [ ] Cameras and scanners (device modules, with Phase 3 USB).
