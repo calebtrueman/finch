@@ -10,7 +10,7 @@
  * PDF parser and writes the document out again with what Quartz's API adds
  * on top: page boxes (Skia only writes a media box at the origin), links
  * and destinations, the information dictionary, outlines, metadata, output
- * intents, and encryption (the standard security handler, revision 4,
+ * intents, tags, and encryption (the standard security handler, revision 4,
  * AES-128, as Apple's writes it).
  */
 #include "CGContextInternal.h"
@@ -22,10 +22,12 @@
 #include "include/core/SkStream.h"
 #include "include/docs/SkPDFDocument.h"
 #include "include/docs/SkPDFJpegHelpers.h"
+#include "src/core/SkCanvasPriv.h"
 #include <CommonCrypto/CommonRandom.h>
 #include <math.h>
 #include <string.h>
 #include <time.h>
+#include <zlib.h>
 #include <map>
 
 CG_PRIVATE struct CGContext *CGContextCreateBase(int type, size_t width, size_t height);
@@ -76,6 +78,15 @@ struct Page {
     std::vector<Annot> annots;
 };
 
+/* A tag begun with CGPDFContextBeginTag: an element of the structure tree. */
+struct Tag {
+    CGPDFTagType type;
+    CFDictionaryRef properties;
+    long parent;          /* index of the enclosing tag, or -1 */
+    size_t page;          /* where it began */
+    bool in_content;      /* its marks are in that page's own content stream */
+};
+
 struct Writer {
     CGDataConsumerRef consumer;
     SkDynamicMemoryWStream *stream;
@@ -88,7 +99,8 @@ struct Writer {
     bool in_page, closed;
     CFDataRef metadata;
     CFDictionaryRef outline;
-    int tag_depth;
+    std::vector<Tag> tags;     /* in the order begun: tag i has the marked-content identifier i + 1 */
+    std::vector<size_t> open;  /* the tags not yet ended, innermost last */
 };
 }  // namespace
 
@@ -204,12 +216,37 @@ CGPDFContextBeginPage(CGContextRef c, CFDictionaryRef info)
     CGContextState(c).clip = media;
 }
 
+/*
+ * Tagged PDF. Skia takes its structure tree before drawing starts, so Finch marks the content itself: each
+ * end of a tag draws a rectangle no caller would, and the final pass replaces the rectangle's operators
+ * with BDC and EMC. The rectangle covers the page's width, so clipping it to the page doesn't drop it.
+ */
+static const float kMarkLeft = -1048576, kMarkWidth = 2097152, kMarkHeight = 0.25f;
+static const char kMarkTail[] = " 0 2097152 .25 re\nf\n";
+static const size_t kMarkLimit = 1 << 19;  /* past this, left isn't exact */
+
+static void
+draw_mark(CGContextRef c, size_t tag, bool end)
+{
+    if (!c->canvas || tag >= kMarkLimit)
+        return;
+    c->canvas->save();
+    SkCanvasPriv::ResetClip(c->canvas);
+    c->canvas->resetMatrix();
+    c->canvas->drawRect(SkRect::MakeXYWH(kMarkLeft - (float)(2 * tag + end), 0, kMarkWidth, kMarkHeight), SkPaint());
+    c->canvas->restore();
+}
+
 void
 CGPDFContextEndPage(CGContextRef c)
 {
     Writer *w = writer(c);
     if (!w || !w->in_page)
         return;
+    /* a tag left open goes on to the next page in the structure tree, but its marks must end with the content */
+    for (size_t i = w->open.size(); i-- > 0;)
+        if (w->tags[w->open[i]].page == w->pages.size() - 1)
+            draw_mark(c, w->open[i], true);
     w->doc->endPage();
     c->canvas = NULL;
     w->in_page = false;
@@ -307,9 +344,34 @@ CGPDFContextSetOutline(CGContextRef c, CFDictionaryRef outline)
     w->outline = outline ? (CFDictionaryRef)CFRetain(outline) : NULL;
 }
 
-/* Tagged PDF and structure trees aren't written yet: Skia takes its structure tree before drawing starts. */
-void CGPDFContextBeginTag(CGContextRef c, CGPDFTagType type, CFDictionaryRef properties) { if (writer(c)) writer(c)->tag_depth++; }
-void CGPDFContextEndTag(CGContextRef c) { if (writer(c) && writer(c)->tag_depth) writer(c)->tag_depth--; }
+/* Tags are part of a page: outside one, both calls are ignored but for ending a tag left open. */
+void
+CGPDFContextBeginTag(CGContextRef c, CGPDFTagType type, CFDictionaryRef properties)
+{
+    Writer *w = writer(c);
+    if (!w || !w->in_page)
+        return;
+    size_t tag = w->tags.size();
+    w->tags.push_back(Tag{type, properties ? CFDictionaryCreateCopy(NULL, properties) : NULL,
+                          w->open.empty() ? -1 : (long)w->open.back(), w->pages.size() - 1, false});
+    w->open.push_back(tag);
+    draw_mark(c, tag, false);
+}
+
+void
+CGPDFContextEndTag(CGContextRef c)
+{
+    Writer *w = writer(c);
+    if (!w || w->open.empty())
+        return;
+    size_t tag = w->open.back();
+    w->open.pop_back();
+    if (w->in_page && w->tags[tag].page == w->pages.size() - 1)
+        draw_mark(c, tag, true);
+}
+
+/* For PDFKit, which copies tagged pages between documents. Like Apple's, they add nothing to a document whose
+   pages are drawn; Finch's PDFKit writes its documents itself. */
 void CGPDFContextSetParentTree(CGContextRef c, CGPDFDictionaryRef tree) {}
 void CGPDFContextSetIDTree(CGContextRef c, CGPDFDictionaryRef tree) {}
 void CGPDFContextSetPageTagStructureTree(CGContextRef c, CFDictionaryRef tree) {}
@@ -731,6 +793,120 @@ outline_level(Build &b, CFArrayRef items, CGPDFObject parent, const std::vector<
     return n ? refs[0] : b.null();
 }
 
+/* Turn the marks draw_mark left in a content stream into marked-content operators. A tag whose two ends are
+   in different streams (it began inside a transparency layer and ended outside) isn't marked. */
+static void
+mark_content(Writer *w, Build &b, CGPDFObject *o, bool page_content)
+{
+    if (!o || o->type != kCGPDFObjectTypeStream)
+        return;
+    CGPDFDataFormat format;
+    CFDataRef data = CGPDFStreamCopyData(o->stream, &format);
+    if (!data)
+        return;
+    std::string in((const char *)CFDataGetBytePtr(data), (size_t)CFDataGetLength(data)), out;
+    CFRelease(data);
+    struct Mark {
+        size_t start, end, tag;
+        bool ends, paired;
+    };
+    std::vector<Mark> marks;
+    std::vector<size_t> open;
+    for (size_t at = 0; (at = in.find(kMarkTail, at)) != std::string::npos;) {
+        size_t start = at, end = at + strlen(kMarkTail);
+        while (start && (isdigit((unsigned char)in[start - 1]) || in[start - 1] == '-'))
+            start--;
+        long code = (long)kMarkLeft - strtol(in.c_str() + start, NULL, 10);
+        at = end;
+        if (code < 0 || (size_t)code / 2 >= w->tags.size())
+            continue;
+        Mark m{start, end, (size_t)code / 2, (code & 1) != 0, false};
+        if (!m.ends) {
+            open.push_back(marks.size());
+        } else if (!open.empty() && marks[open.back()].tag == m.tag) {
+            m.paired = marks[open.back()].paired = true;
+            open.pop_back();
+        }
+        marks.push_back(m);
+    }
+    if (marks.empty())
+        return;
+    size_t done = 0;
+    for (const Mark &m : marks) {
+        out.append(in, done, m.start - done);
+        done = m.end;
+        if (!m.paired)
+            continue;
+        if (m.ends) {
+            out += "EMC\n";
+            continue;
+        }
+        char bdc[48];
+        snprintf(bdc, sizeof bdc, "/P << /MCID %zu >> BDC\n", m.tag + 1);
+        out += bdc;
+        w->tags[m.tag].in_content = page_content;
+    }
+    out.append(in, done, std::string::npos);
+    uLongf n = compressBound(out.size());
+    std::vector<uint8_t> z(n);
+    compress2(z.data(), &n, (const Bytef *)out.data(), out.size(), Z_DEFAULT_COMPRESSION);
+    CGPDFObject dict = b.dict();
+    for (auto &e : ((CGPDFDictionary *)o->stream->dict)->entries)
+        if (strcmp(e.first, "Filter") && strcmp(e.first, "DecodeParms") && strcmp(e.first, "Length"))
+            dict.dict->set(e.first, e.second);
+    dict.dict->set("Filter", b.name("FlateDecode"));
+    *o = b.stream(dict, z.data(), n);
+}
+
+/* The structure tree: the tags under one Document element, as Apple writes it. */
+static CGPDFObject
+structure_tree(Writer *w, Build &b, const std::vector<CGPDFObject> &page_refs)
+{
+    static const struct {
+        const CFStringRef *key;
+        const char *name;
+    } texts[] = {{&kCGPDFTagPropertyTitleText, "T"}, {&kCGPDFTagPropertyLanguageText, "Lang"},
+                 {&kCGPDFTagPropertyAlternativeText, "Alt"}, {&kCGPDFTagPropertyActualText, "ActualText"}};
+    CGPDFObject root = b.dict(), document = b.dict(), top = b.array();
+    CGPDFObject root_ref = b.add(root), document_ref = b.add(document);
+    root.dict->set("Type", b.name("StructTreeRoot"));
+    root.dict->set("K", document_ref);
+    document.dict->set("Type", b.name("StructElem"));
+    document.dict->set("S", b.name("Document"));
+    document.dict->set("P", root_ref);
+    document.dict->set("K", top);
+    std::vector<CGPDFObject> elements, refs, kids(w->tags.size(), b.null());
+    for (size_t i = 0; i < w->tags.size(); i++) {
+        const Tag &t = w->tags[i];
+        CGPDFObject e = b.dict();
+        elements.push_back(e);
+        refs.push_back(b.add(e));
+        const char *type = CGPDFTagTypeGetName(t.type);
+        e.dict->set("Type", b.name("StructElem"));
+        e.dict->set("S", b.name(type ? type + 1 : "NonStruct"));
+        e.dict->set("P", t.parent < 0 ? document_ref : refs[(size_t)t.parent]);
+        for (auto &text : texts) {
+            CFTypeRef v = t.properties ? CFDictionaryGetValue(t.properties, *text.key) : NULL;
+            if (v && CFGetTypeID(v) == CFStringGetTypeID())
+                e.dict->set(text.name, b.text((CFStringRef)v));
+        }
+        if (t.parent >= 0 && kids[(size_t)t.parent].type == kCGPDFObjectTypeNull)
+            kids[(size_t)t.parent] = b.array();
+        (t.parent < 0 ? top : kids[(size_t)t.parent]).array->items.push_back(refs.back());
+    }
+    for (size_t i = 0; i < w->tags.size(); i++) {
+        const Tag &t = w->tags[i];
+        if (kids[i].type == kCGPDFObjectTypeArray) {
+            elements[i].dict->set("K", kids[i]);
+            continue;
+        }
+        if (t.in_content && t.page < page_refs.size())
+            elements[i].dict->set("Pg", page_refs[t.page]);
+        elements[i].dict->set("K", b.integer((long)i + 1));
+    }
+    return root_ref;
+}
+
 /* Read Skia's file back and write the document as Quartz's API describes it. */
 static CFDataRef
 finish(Writer *w, CFDataRef skia)
@@ -767,6 +943,19 @@ finish(Writer *w, CFDataRef skia)
     std::vector<CGPDFObject> page_refs;
     for (auto *p : pages)
         page_refs.push_back(b.ref(numbers[p]));
+
+    /* marked content, in the pages and in the transparency layers they draw */
+    for (size_t i = 0; !w->tags.empty() && i < pages.size(); i++) {
+        const CGPDFObject *contents = pages[i]->find("Contents");
+        if (contents && contents->type == kCGPDFObjectTypeRef && contents->ref.num < max)
+            mark_content(w, b, objects[contents->ref.num], true);
+    }
+    for (uint32_t n = 1; !w->tags.empty() && n < max; n++) {
+        const char *subtype = NULL;
+        if (objects[n] && objects[n]->type == kCGPDFObjectTypeStream &&
+            CGPDFDictionaryGetName(objects[n]->stream->dict, "Subtype", &subtype) && !strcmp(subtype, "Form"))
+            mark_content(w, b, objects[n], false);
+    }
 
     /* pages: boxes, a translation when the media box isn't at the origin, links */
     static const char *box_names[5] = {"MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"};
@@ -831,6 +1020,12 @@ finish(Writer *w, CFDataRef skia)
     /* the catalog */
     if (root) {
         CGPDFDictionary *cat = (CGPDFDictionary *)root;
+        if (!w->tags.empty()) {
+            CGPDFObject info = b.dict();
+            info.dict->set("Marked", b.boolean(true));
+            cat->set("MarkInfo", info);
+            cat->set("StructTreeRoot", structure_tree(w, b, page_refs));
+        }
         if (w->metadata) {
             CGPDFObject md = b.dict();
             md.dict->set("Type", b.name("Metadata"));
@@ -1097,6 +1292,9 @@ CGPDFContextFinalize(CGContextRef c)
         CFRelease(w->metadata);
     if (w->outline)
         CFRelease(w->outline);
+    for (auto &t : w->tags)
+        if (t.properties)
+            CFRelease(t.properties);
     for (auto &p : w->pages)
         for (auto &a : p.annots) {
             if (a.url)
