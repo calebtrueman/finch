@@ -49,7 +49,7 @@
         NSPersistentStoreCoordinator *coordinator = [[[NSClassFromString(@"NSPersistentStoreCoordinator") alloc]
                                                        initWithManagedObjectModel:[self managedObjectModel]] autorelease];
         NSManagedObjectContext *context = [[[NSClassFromString(@"NSManagedObjectContext") alloc]
-                                             initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+                                             initWithConcurrencyType:NSConfinementConcurrencyType] autorelease];
         [context setPersistentStoreCoordinator:coordinator];
         [self setManagedObjectContext:context];
     }
@@ -95,32 +95,89 @@
     return [self configurePersistentStoreCoordinatorForURL:url ofType:fileType modelConfiguration:nil storeOptions:nil error:error];
 }
 
+static NSError *
+cocoa_error(NSInteger code, NSURL *url)
+{
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{ NSURLErrorKey : url, NSFilePathErrorKey : [url path] ?: @"" }];
+}
+
 - (BOOL)readFromURL:(NSURL *)absoluteURL ofType:(NSString *)typeName error:(NSError **)error
 {
-    return [self configurePersistentStoreCoordinatorForURL:absoluteURL ofType:typeName modelConfiguration:nil storeOptions:nil error:error];
+    /* (adding a store would make a missing file) */
+    if (![absoluteURL checkResourceIsReachableAndReturnError:NULL]) {
+        if (error) *error = cocoa_error(NSFileReadNoSuchFileError, absoluteURL);
+        return NO;
+    }
+    if ([self configurePersistentStoreCoordinatorForURL:absoluteURL ofType:typeName modelConfiguration:nil storeOptions:nil error:error]) return YES;
+    if (error) *error = cocoa_error(NSFileReadCorruptFileError, absoluteURL);
+    return NO;
+}
+
+/* What changed in this event is saved too: its undo group ends now, so that it doesn't
+   mark the saved document edited later. */
+- (void)saveToURL:(NSURL *)url ofType:(NSString *)typeName forSaveOperation:(NSSaveOperationType)op
+    completionHandler:(void (^)(NSError *))completionHandler
+{
+    [_context processPendingChanges];
+    NSUndoManager *undo = [_context undoManager];
+    if ([undo groupsByEvent] && [undo groupingLevel] == 1 && ![undo isUndoing] && ![undo isRedoing]) [undo endUndoGrouping];
+    [super saveToURL:url ofType:typeName forSaveOperation:op completionHandler:completionHandler];
+}
+
+/* Another file's store: the document's moves there, over a file the user chose to replace. */
+- (BOOL)_finchMoveStore:(NSPersistentStore *)store toURL:(NSURL *)url type:(NSString *)storeType error:(NSError **)error
+{
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSURL *aside = nil;
+    if ([url checkResourceIsReachableAndReturnError:NULL]) {
+        aside = [url URLByAppendingPathExtension:[[NSUUID UUID] UUIDString]];
+        if (![files moveItemAtURL:url toURL:aside error:error]) return NO;
+    }
+    NSPersistentStoreCoordinator *coordinator = [_context persistentStoreCoordinator];
+    BOOL moved = [coordinator migratePersistentStore:store toURL:url options:[store options] withType:storeType error:error] != nil;
+    if (!aside) return moved;
+    if (moved) {
+        [files removeItemAtURL:aside error:NULL];
+    } else {
+        [files removeItemAtURL:url error:NULL];
+        [files moveItemAtURL:aside toURL:url error:NULL];
+    }
+    return moved;
 }
 
 - (BOOL)writeToURL:(NSURL *)absoluteURL ofType:(NSString *)typeName forSaveOperation:(NSSaveOperationType)saveOperation
 originalContentsURL:(NSURL *)absoluteOriginalContentsURL error:(NSError **)error
 {
     (void)absoluteOriginalContentsURL;
+    if (saveOperation == NSSaveToOperation)
+        [NSException raise:NSInternalInconsistencyException format:@"NSPersistentDocument does not support save-to."];
     NSManagedObjectContext *context = [self managedObjectContext];
     NSPersistentStoreCoordinator *coordinator = [context persistentStoreCoordinator];
     NSPersistentStore *store = [[coordinator persistentStores] firstObject];
     NSString *storeType = [self persistentStoreTypeForFileType:typeName];
     if (!store) {
-        if (![coordinator addPersistentStoreWithType:storeType configuration:nil URL:absoluteURL options:nil error:error]) return NO;
-    } else if (![[store URL] isEqual:absoluteURL]) {
-        if (saveOperation == NSSaveToOperation || saveOperation == NSAutosaveElsewhereOperation) {
+        [[NSFileManager defaultManager] removeItemAtURL:absoluteURL error:NULL];
+        if (![self configurePersistentStoreCoordinatorForURL:absoluteURL ofType:typeName modelConfiguration:nil storeOptions:nil error:error]) return NO;
+    } else if (![[[store URL] URLByStandardizingPath] isEqual:[absoluteURL URLByStandardizingPath]]) {
+        if (saveOperation == NSAutosaveElsewhereOperation) {
             /* a copy: save, then write the store's contents to the new place */
             if ([context hasChanges] && ![context save:error]) return NO;
             NSPersistentStoreCoordinator *copy = [[[[coordinator class] alloc] initWithManagedObjectModel:[coordinator managedObjectModel]] autorelease];
-            NSPersistentStore *source = [copy addPersistentStoreWithType:[store type] configuration:nil URL:[store URL] options:nil error:error];
+            NSPersistentStore *source = [copy addPersistentStoreWithType:[store type] configuration:nil URL:[store URL] options:[store options] error:error];
+            [[NSFileManager defaultManager] removeItemAtURL:absoluteURL error:NULL];
             return source && [copy migratePersistentStore:source toURL:absoluteURL options:nil withType:storeType error:error] != nil;
         }
-        if (![coordinator migratePersistentStore:store toURL:absoluteURL options:nil withType:storeType error:error]) return NO;
+        if (![self _finchMoveStore:store toURL:absoluteURL type:storeType error:error]) return NO;
     }
     return ![context hasChanges] || [context save:error];
+}
+
+- (void)close
+{
+    [super close];
+    [_context reset];
+    NSPersistentStoreCoordinator *coordinator = [_context persistentStoreCoordinator];
+    for (NSPersistentStore *store in [coordinator persistentStores]) [coordinator removePersistentStore:store error:NULL];
 }
 
 - (BOOL)revertToContentsOfURL:(NSURL *)inAbsoluteURL ofType:(NSString *)inTypeName error:(NSError **)outError
