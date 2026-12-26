@@ -65,7 +65,7 @@ all: $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-
 
 all: $(OUT)/finch-appkit-containers2-render-test $(OUT)/finch-appkit-controls2-render-test $(OUT)/finch-appkit-color-browser-render-test
 all: $(OUT)/finch-console-policy-test
-all: $(OUT)/finch-cg-private-test $(OUT)/finch-cg-region-test $(OUT)/finch-coreservices-option-keys-test
+all: $(OUT)/finch-cg-api-test $(OUT)/finch-cg-private-test $(OUT)/finch-cg-region-test $(OUT)/finch-coreservices-option-keys-test
 all: $(OUT)/finch-cfxml-test
 all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
@@ -565,6 +565,12 @@ $(OUT)/finch-cg-overlay-test: cg-overlay-test.swift
 	xcrun -sdk macosx swiftc -parse-as-library -target arm64e-apple-macos26.0 -O -o $@ $< -framework CoreGraphics -framework CoreFoundation
 	codesign -f -s - -i org.finch.test.cg-overlay $@
 
+# The API beyond drawing: displays, colour conversion, HDR, adaptive contexts, line/path operations,
+# tagged PDF and the private classes.
+$(OUT)/finch-cg-api-test: cg-api-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CoreGraphics
+
 $(OUT)/finch-cg-private-test: cg-private-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreGraphics -framework CoreFoundation
@@ -638,7 +644,7 @@ $(OUT)/finch-font-replacements-test: font-replacements-test.m
 # The window server and CoreGraphics' client for it (Finch-only: compare with ws-test.expected).
 $(OUT)/finch-ws-test: ws-test.c
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO
+	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO -framework IOSurface
 
 # AppKit's core without a screen: responders, events, views, windows, actions (diff Apple's run and Finch's).
 $(OUT)/finch-appkit-core-test: appkit-core-test.m

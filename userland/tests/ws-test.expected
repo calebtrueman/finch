@@ -26,3 +26,22 @@ where a was (60,100): 43 58 74 255
 b ordered out (300,220): 43 58 74 255
 b out: [2 "Red" 0,0 100x80 on] [1 "Desktop" 0,0 400x300 on] [3 "Blue" 150,120 200x120]
 a destroyed: [1 "Desktop" 0,0 400x300 on] [3 "Blue" 150,120 200x120]
+begin configuration: 0
+origin 0 mode 0 no mode 1001
+stop mirroring 0 mirror itself 1001 unknown display 1001
+complete 0
+cancel 0
+current mode 400x300 switch to it 0
+mask round trip 1
+gamma capacity 256 get 0 samples 256 first 0 last 1
+set the identity 0 anything else 1006 by formula 0 1006
+stream: 1 start 0
+stream frame 1: 800x600 time 1 dirty 0,0 800x600 pixel 43 58 74
+first frame: came
+stream frame 2: 800x600 time 1 dirty 64,64 128x128 pixel 255 255 0
+after ordering a window in: came
+stop 0
+stream stopped: surface 0
+stopped: told
+register for refreshes: 0
+refreshed: 32,32 64x64

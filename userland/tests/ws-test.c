@@ -3,12 +3,16 @@
  * finch-ws-test: the window server and its client library in CoreGraphics
  * (docs/design/WINDOWSERVER.md). Starts a headless server on a private
  * socket, makes windows, draws into them, and checks the composited screen,
- * the window list, stacking, input routing and resizing. Finch-only (Apple
+ * the window list, stacking, input routing and resizing, then display
+ * configuration, transfer tables, display streams and screen refresh
+ * callbacks, which need a display that is safe to change. Finch-only (Apple
  * has no such API): its output is compared with ws-test.expected.
  *
  *   finch-ws-test [path to finch-windowserver]
  */
 #include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include <dispatch/dispatch.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -120,9 +124,119 @@ list(const char *label)
     CFRelease(a);
 }
 
+/* Obsolete in the SDK, but still imported. */
+CFDictionaryRef current_mode(CGDirectDisplayID d) __asm__("_CGDisplayCurrentMode");
+CGError switch_mode(CGDirectDisplayID d, CFDictionaryRef mode) __asm__("_CGDisplaySwitchToMode");
+CGError register_refresh(CGScreenRefreshCallback callback, void *info) __asm__("_CGRegisterScreenRefreshCallback");
+void unregister_refresh(CGScreenRefreshCallback callback, void *info) __asm__("_CGUnregisterScreenRefreshCallback");
+typedef void (^frame_handler)(int32_t status, uint64_t time, IOSurfaceRef surface, const void *update);
+CFTypeRef stream_create(CGDirectDisplayID d, size_t w, size_t h, int32_t format, CFDictionaryRef properties,
+                        dispatch_queue_t queue, frame_handler handler) __asm__("_CGDisplayStreamCreateWithDispatchQueue");
+CGError stream_start(CFTypeRef s) __asm__("_CGDisplayStreamStart");
+CGError stream_stop(CFTypeRef s) __asm__("_CGDisplayStreamStop");
+const CGRect *update_rects(const void *u, int32_t type, size_t *count) __asm__("_CGDisplayStreamUpdateGetRects");
+
+static void
+configuration(void)
+{
+    CGDirectDisplayID d = CGMainDisplayID();
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d);
+    CGDisplayConfigRef c = NULL;
+    printf("begin configuration: %d\n", CGBeginDisplayConfiguration(&c));
+    printf("origin %d mode %d no mode %d\n", CGConfigureDisplayOrigin(c, d, 0, 0),
+           CGConfigureDisplayWithDisplayMode(c, d, mode, NULL), CGConfigureDisplayWithDisplayMode(c, d, NULL, NULL));
+    printf("stop mirroring %d mirror itself %d unknown display %d\n", CGConfigureDisplayMirrorOfDisplay(c, d, 0),
+           CGConfigureDisplayMirrorOfDisplay(c, d, d), CGConfigureDisplayOrigin(c, d + 99, 0, 0));
+    printf("complete %d\n", CGCompleteDisplayConfiguration(c, kCGConfigureForSession));
+    CGBeginDisplayConfiguration(&c);
+    printf("cancel %d\n", CGCancelDisplayConfiguration(c));
+    CGDisplayModeRelease(mode);
+    int64_t w = 0, h = 0;
+    CFDictionaryRef m = current_mode(d);
+    CFNumberGetValue(CFDictionaryGetValue(m, CFSTR("Width")), kCFNumberSInt64Type, &w);
+    CFNumberGetValue(CFDictionaryGetValue(m, CFSTR("Height")), kCFNumberSInt64Type, &h);
+    printf("current mode %lldx%lld switch to it %d\n", w, h, switch_mode(d, m));
+    CGOpenGLDisplayMask mask = CGDisplayIDToOpenGLDisplayMask(d);
+    printf("mask round trip %d\n", mask && CGOpenGLDisplayMaskToDisplayID(mask) == d);
+
+    CGGammaValue r[256], g[256], b[256];
+    uint32_t n = 0;
+    printf("gamma capacity %u get %d", CGDisplayGammaTableCapacity(d), CGGetDisplayTransferByTable(d, 256, r, g, b, &n));
+    printf(" samples %u first %g last %g\n", n, r[0], r[n - 1]);
+    printf("set the identity %d", CGSetDisplayTransferByTable(d, n, r, g, b));
+    for (uint32_t i = 0; i < n; i++)
+        r[i] /= 2;
+    printf(" anything else %d by formula %d %d\n", CGSetDisplayTransferByTable(d, n, r, g, b),
+           CGSetDisplayTransferByFormula(d, 0, 1, 1, 0, 1, 1, 0, 1, 1), CGSetDisplayTransferByFormula(d, 0, 1, 2, 0, 1, 2, 0, 1, 2));
+}
+
+/* A stream's first frame is the whole screen, a later one says what changed, and a last call says it stopped. */
+static void
+stream(uint32_t window)
+{
+    dispatch_queue_t queue = dispatch_queue_create("ws-test.stream", NULL);
+    dispatch_semaphore_t frame = dispatch_semaphore_create(0), stopped = dispatch_semaphore_create(0);
+    __block int frames = 0;
+    CFTypeRef s = stream_create(CGMainDisplayID(), 800, 600, 'BGRA', NULL, queue,
+        ^(int32_t status, uint64_t time, IOSurfaceRef surface, const void *update) {
+            if (status == 3) {  /* stopped */
+                printf("stream stopped: surface %d\n", surface != NULL);
+                dispatch_semaphore_signal(stopped);
+            }
+            if (status)  /* idle */
+                return;
+            size_t n = 0;
+            const CGRect *rects = update_rects(update, 2, &n);  /* dirty */
+            CGRect all = CGRectNull;
+            for (size_t i = 0; i < n; i++)
+                all = CGRectUnion(all, rects[i]);
+            IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+            const uint8_t *p = (const uint8_t *)IOSurfaceGetBaseAddress(surface) + 100 * IOSurfaceGetBytesPerRow(surface) + 100 * 4;
+            printf("stream frame %d: %zux%zu time %d dirty %g,%g %gx%g pixel %d %d %d\n", ++frames, IOSurfaceGetWidth(surface),
+                   IOSurfaceGetHeight(surface), time != 0, all.origin.x, all.origin.y, all.size.width, all.size.height, p[2],
+                   p[1], p[0]);
+            IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+            dispatch_semaphore_signal(frame);
+        });
+    printf("stream: %d start %d\n", s != NULL, s ? stream_start(s) : -1);
+    if (!s)
+        return;
+    dispatch_time_t (^soon)(void) = ^{ return dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC); };
+    printf("first frame: %s\n", dispatch_semaphore_wait(frame, soon()) ? "none" : "came");
+    FWSOrderWindow(window, FWS_ORDER_ABOVE, 0);
+    printf("after ordering a window in: %s\n", dispatch_semaphore_wait(frame, soon()) ? "none" : "came");
+    printf("stop %d\n", stream_stop(s));
+    printf("stopped: %s\n", dispatch_semaphore_wait(stopped, soon()) ? "not told" : "told");
+    CFRelease(s);
+}
+
+static CGRect refreshed;
+static void
+refresh(uint32_t count, const CGRect *rects, void *info)
+{
+    (void)info;
+    for (uint32_t i = 0; i < count; i++)
+        refreshed = CGRectUnion(refreshed, rects[i]);
+    CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+static void
+screen_refresh(uint32_t window)
+{
+    refreshed = CGRectNull;
+    printf("register for refreshes: %d\n", register_refresh(refresh, NULL));
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false);  /* (the baseline) */
+    refreshed = CGRectNull;
+    FWSOrderWindow(window, FWS_ORDER_OUT, 0);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false);
+    printf("refreshed: %g,%g %gx%g\n", refreshed.origin.x, refreshed.origin.y, refreshed.size.width, refreshed.size.height);
+    unregister_refresh(refresh, NULL);
+}
+
 int
 main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     const char *server = argc > 1 ? argv[1] : "/usr/libexec/finch-windowserver";
     char sock[64];
     snprintf(sock, sizeof sock, "/tmp/finch-ws-test.%d", getpid());
@@ -203,6 +317,13 @@ main(int argc, char **argv)
     list("b out");
     FWSDestroyWindow(a);
     list("a destroyed");
+
+    /* the display */
+    configuration();
+    uint32_t c = FWSCreateWindow((FWSRect){32, 32, 64, 64}, 0, FWS_WINDOW_OPAQUE);
+    fill(c, 1, 1, 0, 1);
+    stream(c);
+    screen_refresh(c);
 
     kill(pid, SIGTERM);
     waitpid(pid, NULL, 0);
