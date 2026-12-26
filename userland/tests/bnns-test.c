@@ -2188,6 +2188,152 @@ static void test_random(void) {
     printf("own seeds differ %d; other method %s\n", a[0] != b[0], BNNSCreateRandomGeneratorWithSeed(1, 1, NULL) ? "ok" : "refused");
 }
 
+/* LSTM */
+
+typedef struct {
+    float w[4][256], w1[4][256], r[4][256], p[4][256], b[4][64], x[256], h[64], c[64], y[256], hy[64], cy[64];
+    BNNSLayerParametersLSTM params;
+} Lstm;
+
+static BNNSLSTMGateDescriptor *lstm_gate(Lstm *m, int g) {
+    return (BNNSLSTMGateDescriptor *[]){&m->params.input_gate, &m->params.forget_gate, &m->params.candidate_gate, &m->params.output_gate}[g];
+}
+
+static void lstm_start(Lstm *m, size_t in, size_t hidden, size_t batch, size_t layers, size_t steps, bool two, bool peephole) {
+    memset(m, 0, sizeof *m);
+    for (size_t i = 0; i < offsetof(Lstm, y) / 4; i++) ((float *)m)[i] = (float)((i * 7919 + i / 13 * 31) % 257) / 160 - .8f;
+    for (size_t i = 0; i < 256; i++) m->y[i] = 77;
+    for (size_t i = 0; i < 64; i++) m->hy[i] = m->cy[i] = 77;
+    BNNSLayerParametersLSTM *p = &m->params;
+    p->input_size = in, p->hidden_size = hidden, p->batch_size = batch, p->num_layers = layers, p->seq_len = steps;
+    p->lstm_flags = two ? BNNSLayerFlagsLSTMBidirectional : 0;
+    p->input_descriptor.data_desc = desc(0, F32, m->x, 0, 0, 0, 0), p->output_descriptor.data_desc = desc(0, F32, m->y, 0, 0, 0, 0);
+    p->input_descriptor.hidden_desc = desc(0, F32, m->h, 0, 0, 0, 0), p->output_descriptor.hidden_desc = desc(0, F32, m->hy, 0, 0, 0, 0);
+    p->input_descriptor.cell_state_desc = desc(0, F32, m->c, 0, 0, 0, 0), p->output_descriptor.cell_state_desc = desc(0, F32, m->cy, 0, 0, 0, 0);
+    for (int g = 0; g < 4; g++) {
+        BNNSLSTMGateDescriptor *d = lstm_gate(m, g);
+        d->iw_desc[0] = desc(0, F32, m->w[g], 0, 0, 0, 0), d->hw_desc = desc(0, F32, m->r[g], 0, 0, 0, 0), d->b_desc = desc(0, F32, m->b[g], 0, 0, 0, 0);
+        if (layers > 1) d->iw_desc[1] = desc(0, F32, m->w1[g], 0, 0, 0, 0);
+        if (peephole) d->cw_desc = desc(0, F32, m->p[g], 0, 0, 0, 0);
+        d->activation.function = g == 2 ? BNNSActivationFunctionTanh : BNNSActivationFunctionSigmoid;
+    }
+    p->hidden_activation.function = BNNSActivationFunctionTanh;
+}
+
+static void lstm_show(const char *name, Lstm *m, int result) {
+    printf("%s %d\n", name, result);
+    show("  y", F32, m->y, 50), show("  h", F32, m->hy, 26), show("  c", F32, m->cy, 26);
+}
+
+static bool lstm_accumulate;
+
+/* The gradients: d has the same shape, with what comes in in its outputs. */
+static void lstm_back(Lstm *m, Lstm *d, bool cache) {
+    d->params = m->params;
+    ptrdiff_t shift = (char *)d - (char *)m;
+#define SHIFT(x) ((x).data = (x).data ? (char *)(x).data + shift : NULL)
+    SHIFT(d->params.input_descriptor.data_desc), SHIFT(d->params.input_descriptor.hidden_desc), SHIFT(d->params.input_descriptor.cell_state_desc);
+    SHIFT(d->params.output_descriptor.data_desc), SHIFT(d->params.output_descriptor.hidden_desc), SHIFT(d->params.output_descriptor.cell_state_desc);
+    for (int g = 0; g < 4; g++) {
+        BNNSLSTMGateDescriptor *q = lstm_gate(d, g);
+        SHIFT(q->iw_desc[0]), SHIFT(q->iw_desc[1]), SHIFT(q->hw_desc), SHIFT(q->cw_desc), SHIFT(q->b_desc);
+    }
+    for (size_t i = 0; i < offsetof(Lstm, y) / 4; i++) ((float *)d)[i] = 77;
+    for (size_t i = 0; i < 256; i++) d->y[i] = (float)(i % 5) - 1.5f;
+    for (size_t i = 0; i < 64; i++) d->hy[i] = (float)(i % 3) - .5f, d->cy[i] = (float)(i % 4) - 1;
+    if (lstm_accumulate) d->params.input_descriptor.data_desc.flags = BNNSNDArrayFlagBackpropAccumulate;
+    size_t size = BNNSComputeLSTMTrainingCacheCapacity(&m->params);
+    void *tape = cache ? malloc(size) : NULL;
+    int first = cache ? BNNSDirectApplyLSTMBatchTrainingCaching(&m->params, NULL, tape, size) : 0;
+    printf(" backward %d %d\n", first, BNNSDirectApplyLSTMBatchBackward(&m->params, &d->params, NULL, tape, size));
+    free(tape);
+    show("  dx", F32, d->x, 37), show("  dh", F32, d->h, 26), show("  dc", F32, d->c, 26);
+    for (int g = 0; g < 4; g++) show("  dw", F32, d->w[g], 26), show("  dw1", F32, d->w1[g], 26), show("  dr", F32, d->r[g], 34), show("  db", F32, d->b[g], 13);
+    /* macOS adds the output gate's of every layer to the first layer's. */
+    for (int g = 0; g < 4; g++) if (g < 3 || m->params.num_layers < 2) show("  dp", F32, d->p[g], 34);
+}
+
+static void test_lstm(void) {
+    Lstm *m = malloc(sizeof *m), *d = malloc(sizeof *d);
+    for (int k = 0; k < 64; k++) {
+        lstm_start(m, k & 32 ? 4 : 3, 2, k & 1 ? 2 : 1, k & 2 ? 2 : 1, k & 4 ? 3 : 1, k & 8, k & 16);
+        printf("%d", k);
+        lstm_show("", m, BNNSDirectApplyLSTMBatchTrainingCaching(&m->params, NULL, NULL, 0));
+        lstm_back(m, d, k & 1);
+    }
+    static const char *names[] = {"no h, c", "no h out", "no c out", "no y", "no bias", "no recurrent weights", "no input weights", "NSE in", "NSE",
+        "lengths 2 1 1", "lengths, two directions", "lengths, two layers", "no later input weights", "relu", "softmax", "scaled tanh", "identity",
+        "x strides", "y strides", "h strides", "h out strides", "x f16", "weights bf16", "y f16", "x i8", "RM weights", "LM2 weights", "accumulate",
+        "batch 0", "steps 0", "layers 0", "input 0", "hidden 0", "dropout without a cache", "h size", "weights' size", "weights' layers", "FM3 x", "NSE sizes",
+        "separate directions", "one direction's size", "bias size", "x size"};
+    for (int k = 0; k < (int)COUNT(names); k++) {
+        static const uint32_t lengths[] = {2, 1, 1, 0};
+        static uint16_t half[4][256];
+        BNNSLayerParametersLSTM *p = &m->params;
+        BNNSLSTMDataDescriptor *in = &p->input_descriptor, *out = &p->output_descriptor;
+        lstm_start(m, 3, 2, 2, k == 11 || k == 12 ? 2 : 1, 3, k == 10 || k == 39 || k == 40, k == 13);
+        if (k >= 9 && k <= 11) p->sequence_descriptor = desc(VEC, U32, lengths, 3, 0, 0, 0);
+        Desc *x = &in->data_desc, *y = &out->data_desc;
+        for (int g = 0; g < 4; g++) {
+            BNNSLSTMGateDescriptor *q = lstm_gate(m, g);
+            if (k == 4) q->b_desc.data = NULL;
+            if (k == 5) q->hw_desc.data = NULL;
+            if (k == 6) q->iw_desc[0].data = NULL;
+            if (k == 12) q->iw_desc[1].data = NULL;
+            if (k == 13) q->activation.function = BNNSActivationFunctionRectifiedLinear;
+            if (k == 14) q->activation.function = BNNSActivationFunctionSoftmax;
+            if (k == 16) q->activation.function = BNNSActivationFunctionIdentity;
+            if (k == 22) {
+                for (int i = 0; i < 256; i++) set(BF16, half[g], i, m->w[g][i]);
+                q->iw_desc[0] = desc(0, BF16, half[g], 0, 0, 0, 0);
+            }
+            if (k == 25) q->iw_desc[0] = desc(RM, F32, m->w[g], 3, 2, 0, 0);
+            if (k == 26) q->iw_desc[0] = desc(LM2, F32, m->w[g], 3, 2, 0, 0);
+            if (k == 35) q->iw_desc[0].size[0] = 2;
+            if (k == 36) q->iw_desc[0] = desc(LM4, F32, m->w[g], 3, 2, 1, 2);
+            if (k == 41) q->b_desc = desc(VEC, F32, m->b[g], 3, 0, 0, 0);
+        }
+        switch (k) {
+        case 0: in->hidden_desc.data = in->cell_state_desc.data = NULL; break;
+        case 1: out->hidden_desc.data = NULL; break;
+        case 2: out->cell_state_desc.data = NULL; break;
+        case 3: y->data = NULL; break;
+        case 8: y->layout = BNNSDataLayoutNSE; /* fall through */
+        case 7: x->layout = BNNSDataLayoutNSE; break;
+        case 13: p->hidden_activation.function = BNNSActivationFunctionRectifiedLinear; break;
+        case 15: p->hidden_activation = (BNNSActivation){.function = BNNSActivationFunctionScaledTanh, .alpha = 2, .beta = .5f}; break;
+        case 17: x->stride[0] = 1, x->stride[1] = 4, x->stride[2] = 9; break;
+        case 18: y->stride[0] = 1, y->stride[1] = 3, y->stride[2] = 7; break;
+        case 19: in->hidden_desc.stride[0] = 1, in->hidden_desc.stride[1] = 3; break;
+        case 20: out->hidden_desc.stride[0] = 1, out->hidden_desc.stride[1] = 3; break;
+        case 21: for (int i = 0; i < 256; i++) set(F16, half[0], i, m->x[i]); *x = desc(0, F16, half, 0, 0, 0, 0); break;
+        case 23: y->data_type = F16; break;
+        case 24: for (int i = 0; i < 256; i++) set(I8, half[0], i, rintf(m->x[i] * 4)); *x = desc(0, I8, half, 0, 0, 0, 0); break;
+        case 28: p->batch_size = 0; break;
+        case 29: p->seq_len = 0; break;
+        case 30: p->num_layers = 0; break;
+        case 31: p->input_size = 0; break;
+        case 32: p->hidden_size = 0; break;
+        case 33: p->num_layers = 2, p->dropout = .5f; break;
+        case 34: in->hidden_desc.size[0] = 3; break;
+        case 37: *x = desc(FM3, F32, m->x, 3, 2, 3, 0); break;
+        case 38: *x = desc(BNNSDataLayoutNSE, F32, m->x, 3, 3, 2, 0), *y = desc(BNNSDataLayoutNSE, F32, m->y, 2, 3, 2, 0); break;
+        case 39: *y = desc(LM4, F32, m->y, 2, 2, 2, 3); break;
+        case 40: *y = desc(LM3, F32, m->y, 2, 2, 3, 0); break;
+        case 42: x->size[1] = 3; break;
+        }
+        int r = BNNSDirectApplyLSTMBatchTrainingCaching(p, NULL, NULL, 0);
+        if (k == 23) show("  y f16", F16, m->y, 14);
+        printf("%d %s:", k, names[k]);
+        if (k == 23) for (int i = 0; i < 12; i++) m->y[i] = 0;
+        lstm_show("", m, r);
+        if (r || k == 21 || k == 22 || k == 23 || k == 24) continue; /* the gradients' types are f32 */
+        if (k == 0 || k == 5 || k == 31) continue; /* macOS's crashes, is wrong, or runs for ever */
+        lstm_accumulate = k == 27;
+        lstm_back(m, d, k & 1);
+    }
+}
+
 static const struct { const char *name; void (*run)(void); } sections[] = {
     {"descriptors", test_descriptors}, {"convert", test_convert}, {"activation", test_activation}, {"activation2", test_activation2},
     {"copy", test_copy},
@@ -2217,6 +2363,7 @@ static const struct { const char *name; void (*run)(void); } sections[] = {
     {"optimizer", test_optimizer},
     {"clip", test_clip},
     {"random", test_random},
+    {"lstm", test_lstm},
 };
 
 int main(int argc, char **argv) {
