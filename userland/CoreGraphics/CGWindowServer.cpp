@@ -14,8 +14,8 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <atomic>
 #include <dispatch/dispatch.h>
-#include <vector>
 #include <unistd.h>
 #include <deque>
 #include <map>
@@ -227,11 +227,24 @@ wait_reply(uint32_t s, std::vector<uint8_t> *reply, int *fd)
     }
 }
 
+/* Chromium's sandboxed processes ask to be kept from the window server for good. */
+static std::atomic<bool> connections_denied{false};
+
+extern "C" CGError CGSSetDenyWindowServerConnections(bool deny);
+CGError
+CGSSetDenyWindowServerConnections(bool deny)
+{
+    connections_denied = deny;
+    return kCGErrorSuccess;
+}
+
 static bool
 connect_locked(void)
 {
     if (ws_fd >= 0)
         return true;
+    if (connections_denied)
+        return false;
     if (!pending) {
         pending = new std::deque<FWSEvent>();
         buffers = new std::map<uint32_t, Mapping>();
@@ -439,7 +452,15 @@ FWSFlushWindow(uint32_t w, FWSRect r)
 }
 FWS_EXPORT void FWSMakeKeyWindow(uint32_t w) { simple(FWS_MAKE_KEY, w, NULL, 0); }
 FWS_EXPORT void FWSWarpCursor(double x, double y) { FWSPoint p = {x, y}; simple(FWS_WARP_CURSOR, 0, &p, sizeof p); }
-FWS_EXPORT void FWSSetCursorVisible(bool v) { FWSInt i = {v}; simple(FWS_SET_CURSOR_VISIBLE, 0, &i, sizeof i); }
+static std::atomic<bool> cursor_shown{true};
+extern "C" CG_PRIVATE bool CGCursorShown(void) { return cursor_shown; }
+FWS_EXPORT void
+FWSSetCursorVisible(bool v)
+{
+    cursor_shown = v;
+    FWSInt i = {v};
+    simple(FWS_SET_CURSOR_VISIBLE, 0, &i, sizeof i);
+}
 FWS_EXPORT void FWSPostEvent(const FWSEvent *e) { simple(FWS_POST_EVENT, 0, e, sizeof *e); }
 
 /* A drag message to another app's window, or a reply to one (FWS_EVENT_DRAG, _REPLY). */

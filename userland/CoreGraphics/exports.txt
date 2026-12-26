@@ -3,6 +3,9 @@ _kCG*
 _FWS*
 _$s*
 _CPS*
+__CGSDefaultConnection
+_OBJC_CLASS_$_CG*
+_OBJC_METACLASS_$_CG*
 __swift_FORCE_LOAD_$_swiftCoreGraphics
 
 _kCGAdaptiveMaximumBitDepth

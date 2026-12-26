@@ -53,6 +53,9 @@ CG_PRIVATE void *CGTypeCreateInstance(CFTypeID type, size_t size);
 /* "<CGFoo 0x...>" plus an optional suffix, as Apple's descriptions start. */
 CG_PRIVATE CFStringRef CGTypeCopyDescriptionPrefix(CFTypeRef cf, const char *name);
 
+/* Tell CGErrorSetCallback's callback. */
+CG_PRIVATE void CGErrorRaise(void);
+
 /* Write to a data consumer. */
 CG_PRIVATE size_t CGDataConsumerPutBytesInternal(CGDataConsumerRef c, const void *bytes, size_t count);
 

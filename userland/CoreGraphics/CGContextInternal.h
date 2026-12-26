@@ -38,10 +38,14 @@ struct CGGState {
     CGFloat font_size, char_spacing;
     CGTextDrawingMode text_mode;
     CGSize pattern_phase;
+    CGContentToneMappingInfo tone_mapping; /* its options retained */
+    float edr_headroom;           /* CGContextSetEDRTargetHeadroom's; negative: the space's own */
     bool layer;                   /* this level began a transparency layer */
 };
 
-enum { CG_CONTEXT_BITMAP, CG_CONTEXT_PDF, CG_CONTEXT_LAYER };
+enum { CG_CONTEXT_BITMAP, CG_CONTEXT_PDF, CG_CONTEXT_LAYER, CG_CONTEXT_ADAPTIVE };
+
+struct CGAdaptiveState;
 
 struct CGContext {
     CGRuntimeBase base;
@@ -70,8 +74,18 @@ struct CGContext {
     sk_sp<SkColorFilter> *filter; /* every drawing's colours pass through it (Quartz filters), or NULL */
     int interpolation_min, interpolation_max; /* CGContextSetInterpolationQualityRange's (kept) */
     bool for_layer;               /* a CGLayer's (a bitmap context underneath) */
+    CGAdaptiveState *adaptive;    /* an adaptive bitmap context's */
 };
 
+CG_PRIVATE struct CGContext *CGContextCreateBase(int type, size_t width, size_t height);
+/* `image` (NULL: none) says how `sk`, its pixels, is drawn. */
+CG_PRIVATE void CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImage> sk, bool tiled);
+/* Adaptive bitmap contexts (CGAdaptiveContext.cpp). */
+CG_PRIVATE void CGAdaptiveContextFinalize(CGContextRef c);
+CG_PRIVATE void CGAdaptiveContextNoteColor(CGContextRef c, CGColorSpaceRef space, CGFloat alpha, float headroom);
+CG_PRIVATE void CGAdaptiveContextNoteImage(CGContextRef c, CGImageRef image);
+CG_PRIVATE CGImageRef CGAdaptiveContextCreateImage(CGContextRef c);
+CG_PRIVATE void CGAdaptiveContextFlush(CGContextRef c);
 /* A work buffer's pixels to the client's memory (CGBitmapContext.cpp). */
 CG_PRIVATE void CGContextSyncToClient(CGContextRef c, const SkIRect &r);
 /* Fill the clip with a shader given in user space, with the state's alpha, blend mode and shadow. */

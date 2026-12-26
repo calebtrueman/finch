@@ -594,6 +594,34 @@ CGPostMouseEvent(CGPoint mouseCursorPosition, boolean_t updateMouseCursorPositio
     return kCGErrorSuccess;
 }
 
+extern "C" CGError
+CGPostScrollWheelEvent(CGWheelCount wheelCount, int32_t wheel1, ...)
+{
+    int32_t w[3] = {wheel1, 0, 0};
+    va_list ap;
+    va_start(ap, wheel1);
+    for (uint32_t i = 1; i < wheelCount && i < 3; i++)
+        w[i] = va_arg(ap, int32_t);
+    va_end(ap);
+    CGEventRef e = scroll_event(NULL, kCGScrollEventUnitLine, wheelCount, w);
+    if (!e)
+        return kCGErrorIllegalArgument;
+    post(e);
+    CFRelease(e);
+    return kCGErrorSuccess;
+}
+
+/* How the user's own input is held back after events are posted. The window server never
+   holds it back, so the default states are taken, and stopping the user's input isn't. */
+extern "C" CGError CGEnableEventStateCombining(boolean_t combineState) { return kCGErrorSuccess; }
+extern "C" CGError CGInhibitLocalEvents(boolean_t inhibit) { return inhibit ? kCGErrorNotImplemented : kCGErrorSuccess; }
+extern "C" CGError CGSetLocalEventsFilterDuringSuppressionState(CGEventFilterMask filter, CGEventSuppressionState state) { return kCGErrorSuccess; }
+extern "C" CGError CGSetLocalEventsSuppressionInterval(CFTimeInterval seconds) { return seconds >= 0 ? kCGErrorSuccess : kCGErrorRangeCheck; }
+
+/* (Finch's window server is reached by a socket: there is no Mach port to give) */
+extern "C" CFMachPortRef CGWindowServerCFMachPort(void) { return NULL; }
+extern "C" CFMachPortRef CGWindowServerCreateServerPort(void) { return NULL; }
+
 /* --- taps: no input monitoring for apps yet, as on a Mac that hasn't allowed it --- */
 
 extern "C" CFMachPortRef

@@ -43,6 +43,8 @@ gstate_release(CGGState &g)
         CFRelease(g.fill_pattern_space);
     if (g.stroke_pattern_space)
         CFRelease(g.stroke_pattern_space);
+    if (g.tone_mapping.options)
+        CFRelease(g.tone_mapping.options);
 }
 
 static void
@@ -60,6 +62,8 @@ gstate_retain(CGGState &g)
         CFRetain(g.fill_pattern_space);
     if (g.stroke_pattern_space)
         CFRetain(g.stroke_pattern_space);
+    if (g.tone_mapping.options)
+        CFRetain(g.tone_mapping.options);
 }
 
 static void
@@ -77,6 +81,8 @@ context_finalize(CFTypeRef cf)
         CGBitmapContextFinalize(c);
     if (c->type == CG_CONTEXT_PDF)
         CGPDFContextFinalize(c);
+    if (c->type == CG_CONTEXT_ADAPTIVE)
+        CGAdaptiveContextFinalize(c);
     delete c->surface;
     delete c->filter;
     delete c->work;
@@ -93,8 +99,9 @@ context_desc(CFTypeRef cf)
     struct CGContext *c = (struct CGContext *)cf;
     const char *type = c->type == CG_CONTEXT_BITMAP ? "kCGContextTypeBitmap"
                        : c->type == CG_CONTEXT_PDF  ? "kCGContextTypePDF"
+                       : c->type == CG_CONTEXT_ADAPTIVE ? "kCGContextTypeAdaptiveBitmap"
                                                     : "kCGContextTypeLayer";
-    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGContext %p [%s]>"), c, type);
+    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGContext %p> (%s)"), c, type);
 }
 
 static const CGRuntimeClass context_class = {
@@ -138,6 +145,7 @@ CGContextCreateBase(int type, size_t width, size_t height)
     g.clip = CGRectMake(0, 0, width, height);
     g.font_size = 0;
     g.text_mode = kCGTextFill;
+    g.edr_headroom = -1;
     c->base_ctm = CGAffineTransformMake(1, 0, 0, -1, 0, height);
     c->private_base_ctm = CGAffineTransformIdentity;
     c->path = CGPathCreateMutable();
@@ -158,7 +166,13 @@ CGContextRelease(CGContextRef c)
         CFRelease(c);
 }
 
-void CGContextFlush(CGContextRef c) {}
+void
+CGContextFlush(CGContextRef c)
+{
+    if (c && c->adaptive)
+        CGAdaptiveContextFlush(c);
+}
+
 void CGContextSynchronize(CGContextRef c) {}
 void CGContextSynchronizeAttributes(CGContextRef c) {}
 
@@ -380,8 +394,54 @@ CGContextSetShadow(CGContextRef c, CGSize offset, CGFloat blur)
 }
 
 void CGContextSetPatternPhase(CGContextRef c, CGSize phase) { if (c) CGContextState(c).pattern_phase = phase; }
-bool CGContextSetEDRTargetHeadroom(CGContextRef c, float headroom) { return false; }
-float CGContextGetEDRTargetHeadroom(CGContextRef c) { return 1; }
+
+/* Only a context whose space goes past white has a headroom to set: 0 (unset) or at
+   least 1. An HDR space starts with its own, others that go past white with none. */
+static bool
+goes_past_white(CGContextRef c)
+{
+    return c->space && (CGColorSpaceUsesExtendedRange(c->space) || CGColorSpaceIsHDR(c->space));
+}
+
+bool
+CGContextSetEDRTargetHeadroom(CGContextRef c, float headroom)
+{
+    if (!c || !goes_past_white(c))
+        return false;
+    CGContextState(c).edr_headroom = headroom > 0 ? fmaxf(1, headroom) : 0;
+    return true;
+}
+
+float
+CGContextGetEDRTargetHeadroom(CGContextRef c)
+{
+    if (!c)
+        return 0;
+    if (!goes_past_white(c))
+        return 1;
+    float h = CGContextState(c).edr_headroom;
+    return h >= 0 ? h : CGColorSpaceIsHDR(c->space) ? kCGDefaultHDRImageContentHeadroom : 0;
+}
+
+/* How HDR images are to be tone-mapped (kept; Finch draws them clipped to the context). */
+void
+CGContextSetContentToneMappingInfo(CGContextRef c, CGContentToneMappingInfo info)
+{
+    if (!c)
+        return;
+    if (info.options)
+        CFRetain(info.options);
+    CGGState &g = CGContextState(c);
+    if (g.tone_mapping.options)
+        CFRelease(g.tone_mapping.options);
+    g.tone_mapping = info;
+}
+
+CGContentToneMappingInfo
+CGContextGetContentToneMappingInfo(CGContextRef c)
+{
+    return c ? CGContextState(c).tone_mapping : (CGContentToneMappingInfo){kCGToneMappingDefault, NULL};
+}
 
 #pragma mark - Colours
 
@@ -742,6 +802,8 @@ CGContextColor(CGContextRef c, CGColorRef color)
 {
     if (!c->draw_space)
         return SkColor4f{0, 0, 0, (float)CGColorGetAlpha(color)};
+    if (c->adaptive)
+        CGAdaptiveContextNoteColor(c, color->space, CGColorGetAlpha(color), fmaxf(1, CGColorGetContentHeadroom(color)));
     CGFloat out[CG_COLOR_MAX_COMPONENTS];
     CGColorSpaceConvertComponents(color->space, color->comps, c->draw_space, out);
     CGFloat a = color->comps[color->n - 1];
@@ -756,6 +818,8 @@ CGContextConvertComponents(CGContextRef c, CGColorSpaceRef space, const CGFloat 
     size_t n = CGColorSpaceGetNumberOfComponents(space);
     if (!c->draw_space)
         return SkColor4f{0, 0, 0, (float)v[n]};
+    if (c->adaptive)
+        CGAdaptiveContextNoteColor(c, space, v[n], 1);
     CGFloat out[CG_COLOR_MAX_COMPONENTS];
     CGColorSpaceConvertComponents(space, v, c->draw_space, out);
     if (CGColorSpaceGetModel(c->draw_space) == kCGColorSpaceModelMonochrome)
@@ -1304,6 +1368,8 @@ CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImag
 {
     if (!c->canvas || !sk)
         return;
+    if (c->adaptive && image)
+        CGAdaptiveContextNoteImage(c, image);
     CGGState &g = CGContextState(c);
     SkMatrix m = image_matrix(c, rect, sk->width(), sk->height());
     SkPaint paint;

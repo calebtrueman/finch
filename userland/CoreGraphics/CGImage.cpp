@@ -121,11 +121,12 @@ CGImageCreate(size_t width, size_t height, size_t bitsPerComponent, size_t bitsP
               bool shouldInterpolate, CGColorRenderingIntent intent)
 {
     CGImageAlphaInfo a = (CGImageAlphaInfo)(bitmapInfo & kCGBitmapAlphaInfoMask);
-    if (a == kCGImageAlphaOnly && !space)
-        return image_create(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, NULL, 0, provider, decode,
-                            shouldInterpolate, intent, true);
-    return image_create(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, space, bitmapInfo, provider,
-                        decode, shouldInterpolate, intent, false);
+    bool mask = a == kCGImageAlphaOnly && !space;
+    CGImageRef im = image_create(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, mask ? NULL : space, mask ? 0 : bitmapInfo,
+                                 provider, decode, shouldInterpolate, intent, mask);
+    if (!im)
+        CGErrorRaise();
+    return im;
 }
 
 CGImageRef
@@ -154,7 +155,7 @@ CGImageCreateCopy(CGImageRef im)
     return im ? (CGImageRef)CFRetain(im) : NULL;
 }
 
-static struct CGImage *image_clone(CGImageRef im);
+CG_PRIVATE struct CGImage *image_clone(CGImageRef im);
 
 /* A copy of an extended-range or HDR image with its headroom set (0, unset, or at least
    1); NULL for a standard-range image or a headroom below 1, as Apple's. */
@@ -209,11 +210,13 @@ CGImageWriteToFile(CGImageRef im, const char *path)
     return ok;
 }
 
-static struct CGImage *
+struct CGImage *
 image_clone(CGImageRef im)
 {
     struct CGImage *c = image_create(im->width, im->height, im->bpc, im->bpp, im->bpr, im->space, im->info,
                                      im->provider, im->decode, im->interpolate, im->intent, im->is_mask);
+    if (c)
+        c->headroom = im->headroom, c->average_light = im->average_light;
     if (c && im->mask)
         c->mask = (CGImageRef)CFRetain(im->mask);
     if (c && im->masking) {
@@ -279,6 +282,8 @@ CGImageCreateWithImageInRect(CGImageRef im, CGRect rect)
     CFRelease(sub);
     struct CGImage *c = image_create(w, h, im->bpc, im->bpp, bpr, im->space, im->info, p, im->decode,
                                      im->interpolate, im->intent, im->is_mask);
+    if (c)
+        c->headroom = im->headroom;
     CFRelease(p);
     if (c && im->mask)
         c->mask = (CGImageRef)CFRetain(im->mask);
@@ -343,8 +348,8 @@ const CGFloat *CGImageGetDecode(CGImageRef im) { return im ? im->decode : NULL; 
 bool CGImageGetShouldInterpolate(CGImageRef im) { return im && im->interpolate; }
 CGColorRenderingIntent CGImageGetRenderingIntent(CGImageRef im) { return im ? im->intent : kCGRenderingIntentDefault; }
 CFStringRef CGImageGetUTType(CGImageRef im) { return im ? im->uttype : NULL; }
-/* (an image in a standard-range space has a headroom of 1; an extended-range or HDR one
-   has none until it's given one, as Apple's) */
+/* (an image in a standard-range space has a headroom of 1, one in an HDR space Apple's
+   default, and an extended-range one none, until it's given one) */
 float
 CGImageGetContentHeadroom(CGImageRef im)
 {
@@ -352,7 +357,7 @@ CGImageGetContentHeadroom(CGImageRef im)
         return 0;
     if (im->headroom > 0 || !im->space)
         return im->headroom;
-    return CGColorSpaceUsesExtendedRange(im->space) || CGColorSpaceIsHDR(im->space) ? 0 : 1;
+    return CGColorSpaceIsHDR(im->space) ? kCGDefaultHDRImageContentHeadroom : CGColorSpaceUsesExtendedRange(im->space) ? 0 : 1;
 }
 bool CGImageShouldToneMap(CGImageRef im) { return false; }
 bool CGImageContainsImageSpecificToneMappingMetadata(CGImageRef im) { return false; }

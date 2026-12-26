@@ -21,6 +21,7 @@ struct CGImage {
     CGFloat *masking;       /* CGImageCreateWithMaskingColors */
     CFStringRef uttype;
     float headroom;
+    float average_light;    /* 0: not given */
     CFDataRef data;         /* the provider's bytes, read once */
     void *skimage;          /* cached SkImage */
 };

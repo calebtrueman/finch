@@ -18,6 +18,8 @@ typedef struct {
 
 extern "C" {
 CGSConnectionID CGSMainConnectionID(void);
+CGSConnectionID _CGSDefaultConnection(void);
+CGError CGSSetWindowWarp(CGSConnectionID cid, CGSWindowID wid, int width, int height, const void *mesh);
 CGError CGSSetSecureEventInput(CGSConnectionID cid, bool enabled);
 CGError CGSSetWindowBackgroundBlurRadiusWithOpacityHint(CGSConnectionID cid, CGSWindowID wid, int radius,
                                                         CGFloat opacityHint);
@@ -33,6 +35,20 @@ CGSConnectionID
 CGSMainConnectionID(void)
 {
     return (CGSConnectionID)getpid();
+}
+
+CGSConnectionID
+_CGSDefaultConnection(void)
+{
+    return CGSMainConnectionID();
+}
+
+/* A window drawn through a mesh, which Finch's window server can't: only taking the mesh
+   away succeeds. */
+CGError
+CGSSetWindowWarp(CGSConnectionID cid, CGSWindowID wid, int width, int height, const void *mesh)
+{
+    return !width && !height ? kCGErrorSuccess : kCGErrorNotImplemented;
 }
 
 static atomic_int secure_input;

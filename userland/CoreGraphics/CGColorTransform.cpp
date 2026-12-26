@@ -14,6 +14,8 @@
 #include "CGImageInternal.h"
 #include <dlfcn.h>
 
+CG_PRIVATE struct CGImage *image_clone(CGImageRef im);
+
 #define CG_EXTERN_C extern "C" __attribute__((visibility("default")))
 
 CG_EXTERN_C const CFStringRef kCGColorTransformBlackPointCompensation = CFSTR("kCGColorTransformBlackPointCompensation");
@@ -241,9 +243,9 @@ CGImageCreateCopyWithRenderingIntent(CGImageRef image, CGColorRenderingIntent in
 {
     if (!image || intent > kCGRenderingIntentSaturation)
         return NULL;
-    CGImageRef copy = CGImageCreateCopy(image);
+    struct CGImage *copy = image_clone(image);
     if (copy)
-        ((struct CGImage *)copy)->intent = intent;
+        copy->intent = intent;
     return copy;
 }
 
@@ -277,8 +279,68 @@ CGPSContextCreate(CGDataConsumerRef consumer, const CGRect *mediaBox, CFDictiona
     return NULL;
 }
 
+static const CGRuntimeClass ps_converter_class = {0, "CGPSConverter", NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+static CFTypeID ps_converter_type;
+
+CG_EXTERN_C CFTypeID
+CGPSConverterGetTypeID(void)
+{
+    return CGTypeRegister(&ps_converter_class, &ps_converter_type);
+}
+
+/* (no converter is ever made, so none is converting) */
+CG_EXTERN_C bool
+CGPSConverterIsConverting(CGPSConverterRef converter)
+{
+    return false;
+}
+
 CG_EXTERN_C bool
 CGPSConverterConvertFromURLToURL(void *converter, CFURLRef from, CFURLRef to, CFDictionaryRef options)
 {
     return false;
+}
+
+/* MARK: - Tone mapping */
+
+CG_EXTERN_C CFDictionaryRef
+CGEXRToneMappingGammaGetDefaultOptions(void)
+{
+    static CFDictionaryRef options;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const CFStringRef keys[4] = {kCGEXRToneMappingGammaDefog, kCGEXRToneMappingGammaExposure, kCGEXRToneMappingGammaKneeLow,
+                                     kCGEXRToneMappingGammaKneeHigh};
+        const float values[4] = {0, 0, 0, 5};
+        CFMutableDictionaryRef gamma = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        for (int i = 0; i < 4; i++) {
+            CFNumberRef n = CFNumberCreate(NULL, kCFNumberFloatType, &values[i]);
+            CFDictionarySetValue(gamma, keys[i], n);
+            CFRelease(n);
+        }
+        CFStringRef key = CFSTR("kCGApplyEXRToneMappingGamma");
+        options = CFDictionaryCreate(NULL, (const void **)&key, (const void **)&gamma, 1, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+        CFRelease(gamma);
+    });
+    return options;
+}
+
+/* MARK: - Errors */
+
+/* Called when an image or a bitmap context can't be made from what it was given, the
+   errors apps look for (Apple's calls it for others it logs too). */
+static CGErrorCallback error_callback;
+
+CG_EXTERN_C void
+CGErrorSetCallback(CGErrorCallback callback)
+{
+    error_callback = callback;
+}
+
+extern "C" CG_PRIVATE void
+CGErrorRaise(void)
+{
+    if (error_callback)
+        error_callback();
 }

@@ -96,6 +96,7 @@ size_t CGContextGetLineDashCount(CGContextRef c);
 void CGContextGetLineDashPattern(CGContextRef c, CGFloat *phase, CGFloat *lengths, size_t count);
 void CGContextSetCTM(CGContextRef c, CGAffineTransform t);
 void CGContextSetFontSmoothingBackgroundColor(CGContextRef c, CGColorRef color);
+bool CGFontRenderingGetFontSmoothingDisabled(void);
 CGContextRef CGWindowContextCreate(CGSConnectionID cid, CGSWindowID wid, CFDictionaryRef options);
 CGImageRef CGWindowContextCreateImage(CGContextRef c);
 void *CGFontGetParserFont(CGFontRef font);
@@ -683,6 +684,8 @@ CGContextSetCTM(CGContextRef c, CGAffineTransform t)
 
 /* (Finch smooths text over whatever is drawn below it; the colour isn't needed) */
 void CGContextSetFontSmoothingBackgroundColor(CGContextRef c, CGColorRef color) {}
+/* (text is antialiased in gray, never in the screen's subpixels) */
+bool CGFontRenderingGetFontSmoothingDisabled(void) { return true; }
 
 /* --- what Finch doesn't have yet --- */
 

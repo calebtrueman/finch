@@ -56,6 +56,8 @@ supported(size_t bpc, size_t bpp, CGColorSpaceRef space, CGBitmapInfo info)
             return premul_last;
         if (bpc == 16 && bpp == 16 && !fl)
             return none;
+        if (bpc == 16 && bpp == 16)
+            return none && order == kCGBitmapByteOrder16Little;
         if (bpc == 32 && bpp == 32)
             return fl && none;
         return false;
@@ -113,9 +115,9 @@ native_type(size_t bpc, size_t bpp, CGColorSpaceRef space, CGBitmapInfo info, Sk
     return kUnknown_SkColorType;
 }
 
-CGContextRef
-CGBitmapContextCreateWithData(void *data, size_t width, size_t height, size_t bpc, size_t bpr, CGColorSpaceRef space,
-                              uint32_t info, CGBitmapContextReleaseDataCallback release, void *release_info)
+static CGContextRef
+bitmap_create(void *data, size_t width, size_t height, size_t bpc, size_t bpr, CGColorSpaceRef space,
+              uint32_t info, CGBitmapContextReleaseDataCallback release, void *release_info)
 {
     if (!width || !height || width > 0x7fffff || height > 0x7fffff)
         return NULL;
@@ -178,6 +180,16 @@ CGBitmapContextCreateWithData(void *data, size_t width, size_t height, size_t bp
     }
     c->surface = new sk_sp<SkSurface>(surface);
     c->canvas = surface->getCanvas();
+    return c;
+}
+
+CGContextRef
+CGBitmapContextCreateWithData(void *data, size_t width, size_t height, size_t bpc, size_t bpr, CGColorSpaceRef space,
+                              uint32_t info, CGBitmapContextReleaseDataCallback release, void *release_info)
+{
+    CGContextRef c = bitmap_create(data, width, height, bpc, bpr, space, info, release, release_info);
+    if (!c)
+        CGErrorRaise();
     return c;
 }
 
@@ -335,6 +347,8 @@ CGBitmapContextGetAlphaInfo(CGContextRef c)
 CGImageRef
 CGBitmapContextCreateImage(CGContextRef c)
 {
+    if (c && c->adaptive)
+        return CGAdaptiveContextCreateImage(c);
     if (!is_bitmap(c))
         return NULL;
     CFDataRef bytes = CFDataCreate(NULL, (const UInt8 *)c->data, (CFIndex)(c->bpr * c->height));
