@@ -868,6 +868,8 @@ def swift_symbol_present(check, exports, normalized_exports=None, sorted_exports
     if check.get("kind") == "Constructor":
         candidates += [symbol[:-1] + "C" for symbol in candidates if symbol.endswith("c")]
     candidates = [normalized_swift_symbol(symbol) for symbol in candidates if symbol]
+    # A resilient class's own members are reached, and exported, only through dispatch thunks.
+    candidates += [symbol + "Tj" for symbol in candidates]
     normalized = normalized_exports
     if normalized is None:
         normalized = {normalized_swift_symbol(symbol) for symbol in exports}
