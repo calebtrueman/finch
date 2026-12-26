@@ -73,6 +73,7 @@ all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
+all: $(OUT)/finch-blas-args-test
 all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
 all: $(OUT)/finch-videotoolbox-test
 all: $(OUT)/finch-contacts-search-links-test
@@ -135,6 +136,14 @@ $(OUT)/finch-sparseblas-test: sparseblas-test.c
 $(OUT)/finch-sparse-test: sparse-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -w -o $@ $< -framework Accelerate
+
+# What every BLAS routine does with bad arguments (diff Apple's and Finch's).
+$(OUT)/blas-args.c: blas-args.py
+	@mkdir -p $(OUT)
+	./blas-args.py "$$(xcrun --sdk macosx --show-sdk-path)/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/Headers" > $@
+
+$(OUT)/finch-blas-args-test: blas-args-test.c $(OUT)/blas-args.c
+	$(CC) $(CFLAGS) -w -I$(OUT) -o $@ $< -framework Accelerate
 
 # LAPACK's drivers in four types, tuning tables, the CLAPACK interface and every routine's argument
 # checks (diff Apple's and Finch's); and the large QZ problems that crash macOS's (Finch only).

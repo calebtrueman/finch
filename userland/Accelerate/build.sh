@@ -94,7 +94,7 @@ compile vDSP "${HERE}"/vDSP/*.c
 compile vMisc "${HERE}"/vMisc/*.c
 "${HERE}/BLAS/gen-abi.py" "${SDK_FW}/vecLib.framework/Versions/A/Headers" \
     "${SDK_FW}/vecLib.framework/Versions/A/libBLAS.tbd" > "${OBJ}/blas-abi.c"
-compile BLAS "${HERE}/BLAS/blas.c" "${OBJ}/blas-abi.c"
+CPATH="${HERE}/BLAS" compile BLAS "${HERE}/BLAS/blas.c" "${HERE}/BLAS/check.c" "${OBJ}/blas-abi.c"
 compile vImage "${HERE}"/vImage/*.c
 compile Quadrature "${HERE}"/Quadrature/*.c
 compile LinearAlgebra "${HERE}"/LinearAlgebra/*.c "${HERE}"/LinearAlgebra/*.m

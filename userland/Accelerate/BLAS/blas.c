@@ -156,11 +156,6 @@ double finch_dcabs1_(const double complex *z) { return fabs(creal(*z)) + fabs(ci
 
 /* MARK: - Errors */
 
-typedef void (*ParamErrorProc)(const char *function, const char *parameter, const int *value, const int *expected);
-static ParamErrorProc param_error;
-
-void finch_SetBLASParamErrorProc(ParamErrorProc proc) { param_error = proc; }
-
 void finch_xerbla_(const char *name, const long *info)
 {
     printf("** On entry to %6s, parameter number %2ld had an illegal value\n", name, *info);

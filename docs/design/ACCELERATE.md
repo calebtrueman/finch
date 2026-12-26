@@ -104,6 +104,18 @@ Where Apple's departs from the reference BLAS, Finch's follows Apple's:
 `herk` and `her2k` keep beta times the imaginary part of the diagonal rather
 than zeroing it.
 
+Bad arguments are caught in the wrappers (`check.c`), with macOS's outcome: the
+handler set with `SetBLASParamErrorProc` is called and the routine returns, or,
+with no handler, a message is printed and the program exits with status 255.
+The 32-bit, 64-bit and legacy interfaces each have their own handler. A bad
+Fortran letter goes to `xerbla`. What the handler gets differs by routine, and
+is copied: most give the first bad argument's number, complex level 2 names
+every bad argument and gives its value, and most of level 1 checks nothing.
+`blas-args-test` compares all 294 routines, with each argument wrong in turn and
+with several wrong at once. Level 3's extra line on stderr is worded a little
+differently, and `appleblas_?geadd` returns after a report, as the header says,
+where macOS's runs on.
+
 ## vImage
 
 `userland/Accelerate/vImage/` is Finch's vImage, one file per header area:

@@ -49,7 +49,7 @@ a user-facing requirement. Each check needs the evidence listed.
 
 ### Frameworks
 Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILITY.md)).
-- [ ] Accelerate: BNNS; the BLAS's error reports (macOS prints the bad argument and exits, or calls the program's handler). Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers.
+- [ ] Accelerate: BNNS. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers.
 - [ ] Foundation: the rest of the public API, by what apps use.
 - [ ] CoreGraphics, CoreText, ImageIO: tagged PDF; HEIF reading, XMP, GIF writing; CoreText justification as Apple's, colour glyphs, font fallback details.
 - [ ] AppKit: `NSTreeController`, outline-view bindings, Core Data's controllers; every public class and method, as Apple's answer them.
