@@ -237,6 +237,16 @@ API_UNAVAILABLE_END
         self.assertTrue(coverage.swift_module_item_present(
             alias, {"s:Example.Element"}, set()))
 
+    def test_inlined_swift_api_is_checked_by_its_declaration(self):
+        root = {"children": [
+            {"declKind": "Func", "name": "applying", "printedName": "applying()", "usr": "s:Example.applying",
+             "mangledName": "$sExample8applyingyyF", "moduleName": "Example",
+             "declAttributes": ["AlwaysEmitIntoClient", "AccessControl"]},
+        ]}
+        check = coverage.swift_nodes(root, "Example")[0]["check"]
+        self.assertTrue(coverage.swift_module_item_present(check, {check["usr"]}, set()))
+        self.assertFalse(coverage.swift_module_item_present(check, set(), set()))
+
     def test_behavior_results_set_item_ids(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

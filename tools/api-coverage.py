@@ -30,8 +30,9 @@ APP_SWEEP_CACHE = ROOT / "build/api-coverage-app-sweep.json"
 REPORT_MARKDOWN = ROOT / "docs/COMPATIBILITY.md"
 RESPONDER_SOURCE = ROOT / "tools/api-audit/responds.m"
 RESPONDER = ROOT / "build/tools/api-coverage-responds"
-CACHE_SCHEMA = 4
+CACHE_SCHEMA = 5
 OBJC_FILTER_SCHEMA = 1
+INTERFACE_NAME = "arm64e-apple-macos.swiftinterface"
 _RUNTIME_IDENTITY_UNSET = object()
 TARGET = "arm64e-apple-macosx"
 SWIFT_DECL_KINDS = {
@@ -463,6 +464,7 @@ def swift_nodes(root, module_name):
                     item_id = "swift:" + usr
                     check = {"type": "swift", "usr": usr, "mangled": mangled,
                              "kind": kind, "protocol_req": bool(node.get("protocolReq")),
+                             "inlined": "AlwaysEmitIntoClient" in attrs,
                              "accessors": []}
                     for accessor in node.get("accessors", []):
                         symbol = accessor.get("mangledName")
@@ -526,7 +528,9 @@ def stage_module_files(root, spec, files):
     module_dir = include_path / f"{module}.swiftmodule"
     module_dir.mkdir(parents=True, exist_ok=True)
     for source in files:
-        link = module_dir / source.name
+        # The compiler looks for the target's name; under any other it would silently load the SDK's
+        # module instead, and compare Apple's declarations with themselves.
+        link = module_dir / (INTERFACE_NAME if source.suffix == ".swiftinterface" else source.name)
         try:
             if link.is_symlink() or link.exists():
                 link.unlink()
@@ -886,6 +890,10 @@ def swift_module_item_present(check, own_usrs, exports, normalized_exports=None,
     if check.get("kind") in ("TypeAlias", "AssociatedType"):
         # These are compile-time declarations and have no standalone link symbol.
         return True
+    if check.get("inlined"):
+        # @_alwaysEmitIntoClient: the compiler copies the body into every client and emits no symbol,
+        # in Apple's framework either, so declaring it is all a framework can do.
+        return True
     if not check.get("mangled") and not check.get("accessors"):
         return True
     return swift_symbol_present(check, exports, normalized_exports, sorted_exports)
@@ -902,7 +910,7 @@ def prepare_finch_modules(specs, build_root):
         bundle = build_root / "System/Library/Frameworks" / spec["relative_path"]
         module_dir = bundle / "Modules" / f"{name}.swiftmodule"
         candidates = [
-            module_dir / "arm64e-apple-macos.swiftinterface",
+            module_dir / INTERFACE_NAME,
             ROOT / "build/obj" / name / f"{name}.swiftinterface",
         ]
         interface = next((candidate for candidate in candidates if candidate.is_file()), None)
@@ -918,7 +926,9 @@ def prepare_finch_modules(specs, build_root):
             if package_root.is_dir():
                 package_modules.extend(path for path in package_root.rglob("Modules")
                                        if path.is_dir() and any(path.glob("*.swiftmodule")))
-        include_paths = list(dict.fromkeys([include_path, *sorted(package_modules)]))
+        # Clang helper modules the interface imports (Combine's).
+        helpers = [path.parent for path in (ROOT / "build/obj" / name).glob("*/module.modulemap")]
+        include_paths = list(dict.fromkeys([include_path, *sorted(package_modules), *sorted(helpers)]))
         staged[spec["id"]] = {
             "interface": bool(interface), "module": name,
             "include_path": include_paths,

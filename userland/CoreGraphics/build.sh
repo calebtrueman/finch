@@ -57,7 +57,8 @@ done
 "$(xcrun -f swiftc)" -c -wmo -module-name CoreGraphics -import-underlying-module -parse-as-library \
     -enable-library-evolution -module-link-name swiftCoreGraphics -target arm64e-apple-macos26.0 -sdk "${SDKROOT}" \
     -Xfrontend -disable-all-autolinking -Xfrontend -disable-force-load-symbols \
-    -swift-version 5 -O "${HERE}"/swift/*.swift -o "${OBJ}/CoreGraphics-swift.o"
+    -swift-version 5 -O -emit-module-interface-path "${OBJ}/CoreGraphics.swiftinterface" \
+    -emit-module-path "${OBJ}/CoreGraphics.swiftmodule" "${HERE}"/swift/*.swift -o "${OBJ}/CoreGraphics-swift.o"
 
 # CGFloat moved from CoreGraphics to CoreFoundation's overlay; programs built before macOS 14 still look
 # for it here, so its symbols are re-exported, as Apple's CoreGraphics does. (The SDK's list, less the
