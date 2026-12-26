@@ -47,7 +47,7 @@ static NSMutableSet *CDPendingSet(NSManagedObjectContext *context, NSString *key
     return set;
 }
 
-static void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManagedObject *object) {
+void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManagedObject *object) {
     if (!context || !object) return;
     NSMutableSet *inserted = CDPendingSet(context, NSInsertedObjectsKey), *updated = CDPendingSet(context, NSUpdatedObjectsKey);
     if ([key isEqualToString:NSUpdatedObjectsKey] && [inserted containsObject:object]) return;
@@ -67,6 +67,8 @@ static void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManag
 void CDObjectSetValue(NSManagedObject *object, id value, NSString *key, BOOL markChanged) {
     NSMutableDictionary *values = CDGet(object, @"values");
     if (!values) { values = [NSMutableDictionary dictionary]; CDSet(object, @"values", values); }
+    if (markChanged) CDUndoNoteObject(object.managedObjectContext, object, YES);
+    else CDUndoNoteLoaded(object, key, value);
     if (value) [values setObject:value forKey:key]; else [values removeObjectForKey:key];
     if (!markChanged) return;
     NSMutableDictionary *changed = CDGet(object, @"changedValues");
@@ -367,9 +369,19 @@ static BOOL CDAddModeledAccessor(Class cls, SEL selector, NSAttributeDescription
         void (*notify)(id, SEL) = (void (*)(id, SEL))[self methodForSelector:selector];
         notify(self, selector);
     }
+    NSManagedObjectContext *context = self.managedObjectContext;
+    if (context && !self.isDeleted && [self.entity.propertiesByName objectForKey:key]) CDUndoNoteObject(context, self, YES);
     [super willChangeValueForKey:key];
 }
-- (void)didChangeValueForKey:(NSString *)key { [super didChangeValueForKey:key]; }
+// (an accessor that sets the primitive value itself changes the object by saying so here)
+- (void)didChangeValueForKey:(NSString *)key {
+    NSManagedObjectContext *context = self.managedObjectContext;
+    if (context && !self.isDeleted && !CDGet(context, @"restoring") && [self.entity.propertiesByName objectForKey:key]) {
+        id value = [CDGet(self, @"values") objectForKey:key], changed = [CDGet(self, @"changedValues") objectForKey:key];
+        if (changed != (value ?: [NSNull null])) CDObjectSetValue(self, value, key, YES);
+    }
+    [super didChangeValueForKey:key];
+}
 - (void)willChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)kind usingObjects:(NSSet *)objects {
     [super willChangeValueForKey:key withSetMutation:kind usingObjects:objects];
 }
@@ -466,7 +478,17 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     return self;
 }
 - (NSPersistentStoreCoordinator *)persistentStoreCoordinator { return CDGet(self, @"coordinator"); }
-- (void)setPersistentStoreCoordinator:(NSPersistentStoreCoordinator *)coordinator { CDSet(self, @"coordinator", coordinator); }
+- (void)setPersistentStoreCoordinator:(NSPersistentStoreCoordinator *)coordinator {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSString *name = NSPersistentStoreCoordinatorStoresDidChangeNotification;
+    if (self.persistentStoreCoordinator) [center removeObserver:self name:name object:self.persistentStoreCoordinator];
+    CDSet(self, @"coordinator", coordinator);
+    if (coordinator) [center addObserver:self selector:@selector(_finchStoresChanged:) name:name object:coordinator];
+}
+- (void)_finchStoresChanged:(NSNotification *)notification {
+    NSArray *moved = [notification.userInfo objectForKey:NSUUIDChangedPersistentStoresKey];
+    if (moved.count > 2) CDFollowMigration(self, [moved objectAtIndex:2]);
+}
 - (NSManagedObjectContext *)parentContext { return CDGet(self, @"parentContext"); }
 - (void)setParentContext:(NSManagedObjectContext *)context { CDSet(self, @"parentContext", context); }
 - (NSString *)name { return CDGet(self, @"name"); }
@@ -516,14 +538,15 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
-- (void)undo { [self.undoManager undo]; }
-- (void)redo { [self.undoManager redo]; }
+- (void)undo { [self processPendingChanges]; [self.undoManager undo]; }
+- (void)redo { [self processPendingChanges]; [self.undoManager redo]; }
 - (BOOL)shouldHandleInaccessibleFault:(NSManagedObject *)fault forObjectID:(NSManagedObjectID *)objectID triggeredByProperty:(NSPropertyDescription *)property {
     (void)fault; (void)objectID; (void)property;
     return self.shouldDeleteInaccessibleFaults;
 }
 - (void)insertObject:(NSManagedObject *)object {
     if (!object || (object.managedObjectContext && object.managedObjectContext != self)) return;
+    CDUndoNoteObject(self, object, NO);
     CDSet(object, @"context", [NSValue valueWithNonretainedObject:self]);
     CDSet(object, @"inserted", [NSNumber numberWithBool:YES]);
     CDSet(object, @"deleted", [NSNumber numberWithBool:NO]);
@@ -535,6 +558,7 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
 - (void)deleteObject:(NSManagedObject *)object {
     if (!object || object.managedObjectContext != self || object.isDeleted) return;
     [object prepareForDeletion];
+    CDUndoNoteObject(self, object, YES);
     if (object.isInserted) [CDGet(self, @"insertedObjects") removeObject:object];
     else [CDGet(self, @"deletedObjects") addObject:object];
     [CDGet(self, @"updatedObjects") removeObject:object];
@@ -587,6 +611,7 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     return nil;
 }
 - (NSArray *)executeFetchRequest:(NSFetchRequest *)request error:(NSError **)error {
+    if (request.includesPendingChanges) [self processPendingChanges];
     if (!CDGet(request, @"entity") && request.entityName) {
         NSManagedObjectContext *owner = self;
         while (owner && !owner.persistentStoreCoordinator) owner = owner.parentContext;
@@ -649,7 +674,11 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
             for (NSString *key in object.changedValues) [copy setValue:[object valueForKey:key] forKey:key];
         }
         for (NSManagedObject *object in self.deletedObjects) [parent deleteObject:[parent objectWithID:object.objectID]];
-        [self rollback];
+        for (NSManagedObject *object in [[self.insertedObjects setByAddingObjectsFromSet:self.updatedObjects] allObjects])
+            CDObjectDidPersist(object, object.objectID.persistentStore);
+        [CDGet(self, @"insertedObjects") removeAllObjects];
+        [CDGet(self, @"updatedObjects") removeAllObjects];
+        [CDGet(self, @"deletedObjects") removeAllObjects];
         return YES;
     }
     if (!self.persistentStoreCoordinator) return CDReturnError(error, CDError(134080, @"The context has no persistent store coordinator."));
@@ -658,6 +687,8 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     return YES;
 }
 - (void)rollback {
+    [self.undoManager removeAllActionsWithTarget:self];
+    CDUndoForgetNotes(self);
     for (NSManagedObject *object in self.insertedObjects) CDSet(object, @"inserted", [NSNumber numberWithBool:NO]);
     for (NSManagedObject *object in self.registeredObjects) {
         NSDictionary *committed = [object committedValuesForKeys:nil];
@@ -704,6 +735,7 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
 - (void)assignObject:(id)object toPersistentStore:(NSPersistentStore *)store { if ([object isKindOfClass:[NSManagedObject class]]) CDSet([object objectID], @"persistentStore", store); }
 - (void)processPendingChanges {
     CDForgetWaitingContext(self);
+    CDUndoRegister(self);
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     NSDictionary *pending = CDGet(self, @"pending");
     for (NSString *key in pending) {
@@ -758,6 +790,8 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.name forKey:@"NSName"]; }
 - (void)dealloc {
     CDForgetWaitingContext(self);
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self.undoManager removeAllActionsWithTarget:self];
     dispatch_queue_t queue = CDGet(self, @"queue");
     if (queue && self.concurrencyType != NSMainQueueConcurrencyType) dispatch_queue_set_specific(queue, @selector(_finchContextQueue), NULL, NULL);
     [super dealloc];

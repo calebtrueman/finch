@@ -723,6 +723,16 @@ static NSMutableDictionary *CDStoreClasses(void) {
     return classes;
 }
 
+@interface NSPersistentStoreCoordinator (FinchStores)
+- (NSPersistentStore *)_finchAttachStoreWithType:(NSString *)type configuration:(NSString *)configuration URL:(NSURL *)url
+                                         options:(NSDictionary *)options error:(NSError **)error;
+@end
+
+static void CDTellStoresChanged(NSPersistentStoreCoordinator *coordinator, NSString *key, NSArray *value) {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSPersistentStoreCoordinatorStoresDidChangeNotification object:coordinator
+                                                      userInfo:[NSDictionary dictionaryWithObject:value forKey:key]];
+}
+
 @implementation NSPersistentStoreCoordinator
 - (instancetype)init {
     NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
@@ -755,6 +765,12 @@ static NSMutableDictionary *CDStoreClasses(void) {
     return YES;
 }
 - (NSPersistentStore *)addPersistentStoreWithType:(NSString *)type configuration:(NSString *)configuration URL:(NSURL *)url options:(NSDictionary *)options error:(NSError **)error {
+    NSPersistentStore *store = [self _finchAttachStoreWithType:type configuration:configuration URL:url options:options error:error];
+    if (store) CDTellStoresChanged(self, NSAddedPersistentStoresKey, [NSArray arrayWithObject:store]);
+    return store;
+}
+- (NSPersistentStore *)_finchAttachStoreWithType:(NSString *)type configuration:(NSString *)configuration URL:(NSURL *)url
+                                         options:(NSDictionary *)options error:(NSError **)error {
     Class storeClass = Nil;
     @synchronized (CDStoreClasses()) { storeClass = [CDStoreClasses() objectForKey:type]; }
     if (storeClass && [type isEqualToString:NSSQLiteStoreType]) storeClass = Nil;
@@ -785,10 +801,12 @@ static NSMutableDictionary *CDStoreClasses(void) {
 - (BOOL)removePersistentStore:(NSPersistentStore *)store error:(NSError **)error {
     NSMutableArray *stores = CDGet(self, @"stores");
     if (![stores containsObject:store]) return CDReturnError(error, CDError(134080, @"The store is not attached to this coordinator."));
+    [[store retain] autorelease];
     [store willRemoveFromPersistentStoreCoordinator:self];
     [stores removeObject:store];
     sqlite3 *db = CDStoreDatabase(store);
     if (db) { sqlite3_close(db); CDSet(store, @"database", nil); }
+    CDTellStoresChanged(self, NSRemovedPersistentStoresKey, [NSArray arrayWithObject:store]);
     return YES;
 }
 - (void)setMetadata:(NSDictionary *)metadata forPersistentStore:(NSPersistentStore *)store { store.metadata = metadata; }
@@ -915,13 +933,21 @@ static NSMutableDictionary *CDStoreClasses(void) {
     return CDReturnError(error, CDError(134000, @"iCloud ubiquitous stores are not supported."));
 }
 - (NSPersistentStore *)migratePersistentStore:(NSPersistentStore *)store toURL:(NSURL *)url options:(NSDictionary *)options withType:(NSString *)type error:(NSError **)error {
-    if (![self.persistentStores containsObject:store] || ![type isEqualToString:NSSQLiteStoreType] || !store.URL) {
-        CDReturnError(error, CDError(134110, @"This store migration is not supported."));
+    if (![self.persistentStores containsObject:store]) {
+        CDReturnError(error, CDError(134080, @"The store is not attached to this coordinator."));
         return nil;
     }
-    if (![self removePersistentStore:store error:error]) return nil;
-    if (![NSFileManager.defaultManager copyItemAtURL:store.URL toURL:url error:error]) return nil;
-    return [self addPersistentStoreWithType:type configuration:store.configurationName URL:url options:options error:error];
+    // The objects are written to the new store; contexts follow them there, then the old one goes.
+    NSPersistentStore *moved = [self _finchAttachStoreWithType:type configuration:store.configurationName URL:url options:options error:error];
+    if (!moved) return nil;
+    NSArray *ids = CDCopyStoreContents(self, store, moved, error);
+    if (ids && [moved isKindOfClass:[NSAtomicStore class]] && !ids.count && ![(NSAtomicStore *)moved save:error]) ids = nil;
+    if (!ids) {
+        [CDGet(self, @"stores") removeObject:moved];
+        return nil;
+    }
+    CDTellStoresChanged(self, NSUUIDChangedPersistentStoresKey, [NSArray arrayWithObjects:store, moved, ids, nil]);
+    return [self removePersistentStore:store error:error] ? moved : nil;
 }
 - (BOOL)destroyPersistentStoreAtURL:(NSURL *)url withType:(NSString *)type options:(NSDictionary *)options error:(NSError **)error {
     (void)options;
@@ -1195,7 +1221,7 @@ BOOL CDStoreSave(NSManagedObjectContext *context, NSError **error) {
     NSMutableSet *deletedIDs = [NSMutableSet set];
     for (NSManagedObject *object in inserted) { [insertedIDs addObject:object.objectID]; CDObjectDidPersist(object, CDStoreForObject(object, stores)); }
     for (NSManagedObject *object in updated) { [updatedIDs addObject:object.objectID]; CDObjectDidPersist(object, CDStoreForObject(object, stores)); }
-    for (NSManagedObject *object in deleted) { [deletedIDs addObject:object.objectID]; CDSet(object, @"deleted", [NSNumber numberWithBool:YES]); }
+    for (NSManagedObject *object in deleted) { [deletedIDs addObject:object.objectID]; CDSet(object, @"deleted", [NSNumber numberWithBool:YES]); CDSet(object, @"deletionSaved", [NSNumber numberWithBool:YES]); }
     NSDictionary *objectChanges = [NSDictionary dictionaryWithObjectsAndKeys:
                                    [NSSet setWithArray:inserted], NSInsertedObjectsKey,
                                    [NSSet setWithArray:updated], NSUpdatedObjectsKey,

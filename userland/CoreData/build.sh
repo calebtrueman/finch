@@ -29,6 +29,7 @@ FINCH_OBJC_FLAGS="-Wno-deprecated-declarations" \
     "${HERE}/CDXMLStore.m" \
     "${HERE}/CDBinaryStore.m" \
     "${HERE}/CDContext.m" \
+    "${HERE}/CDUndo.m" \
     "${HERE}/CDContainer.m" \
     "${HERE}/CDFetchedResultsController.m" \
     "${HERE}/CDExtensions.m" \

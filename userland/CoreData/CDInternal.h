@@ -77,4 +77,11 @@ BOOL CDMigrateWithMapping(NSMigrationManager *manager, NSURL *sourceURL, NSStrin
 NSPersistentStoreResult *CDExecuteBatchInsert(NSPersistentStoreCoordinator *coordinator, NSBatchInsertRequest *request, NSError **error);
 NSPersistentStoreResult *CDExecuteCloudKitEventRequest(NSPersistentCloudKitContainerEventRequest *request);
 void CDRegisterBuiltInStores(NSMutableDictionary *classes);
+void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManagedObject *object);
+void CDUndoNoteObject(NSManagedObjectContext *context, NSManagedObject *object, BOOL present);
+void CDUndoNoteLoaded(NSManagedObject *object, NSString *key, id value);
+void CDUndoRegister(NSManagedObjectContext *context);
+void CDUndoForgetNotes(NSManagedObjectContext *context);
+void CDFollowMigration(NSManagedObjectContext *context, NSArray *ids);
+NSArray *CDCopyStoreContents(NSPersistentStoreCoordinator *coordinator, NSPersistentStore *from, NSPersistentStore *to, NSError **error);
 void CDRegisterBinaryStore(NSMutableDictionary *classes);
