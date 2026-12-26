@@ -344,7 +344,7 @@ draws (`userland/tests/app-test.c`).
   NSFontManager on Liberation Sans and Inter) prints the same against Apple's AppKit and Finch's on
   the host; the October 9 follow-up below records the VM result. Table and column bindings
   are covered in the tables entry below; `NSTreeController` and outline view bindings in the
-  October 12 entry. Not yet: `NSDictionaryController`, collection view bindings, Core Data (managed object contexts, fetching), validation alerts, display patterns,
+  October 12 entry. Tree controllers in full, browsers and Core Data in the December 26 entry. Not yet: collection view bindings, validation alerts, display patterns,
   font bindings beyond `font` (fontBold, fontSize...), the font panel's collections and effects,
   font collections kept on disk; Apple's `convertWeight:` quirks with italics and light faces are
   not copied.
@@ -892,3 +892,31 @@ draws (`userland/tests/app-test.c`).
   and a menu representation is told its menu. CoreText reports a system font face's
   weight and bold trait (semibold and heavier are bold, as Apple's) and fonts' family
   class, so bold survives an RTF copy.
+- 2026-12-26: the controllers in full. `NSTreeController` (`NSTreeController.m`) arranges
+  its content in proxy nodes by its children, count and leaf key paths, sorts, selects by
+  index path, inserts, removes and moves nodes, observes its model, and is decoded from
+  nibs (`finch-tree-controller-test`). The object, array and tree controllers fetch from
+  a managed object context: entity name, predicate, sort descriptors, lazy fetching,
+  objects made and deleted in the context (`finch-controllers-coredata-test`). Outline
+  views (view- and cell-based) and browsers are bound to a tree controller by content,
+  selection index paths and sort descriptors, and follow it as it changes
+  (`finch-outline-tree-test`, `finch-browser-bindings-test`). `NSPersistentDocument` saves
+  under another name or type with any store, reverts, undoes and closes as Apple's; Core
+  Data contexts undo, and stores migrate between types (`finch-persistent-document-test`).
+  Known differences: how often `arrangedObjects` and selection notifications repeat; an
+  outline keeps its row selection when sort descriptors are cleared (Apple's view-based
+  one loses it); a browser shows a selected branch's column after its content changes;
+  things that raise or abort in Apple's (ordered-set content, a lazily fetching object
+  controller) work.
+- 2026-12-26: another API gap pass. Menus select items by `selectionMode` within a group of
+  the same target and action, and palettes are made as Apple's, though Finch lists them as
+  rows with colour dots rather than side by side. The Swift overlay has the typed messages
+  for `NSWorkspace`'s and `NSApplication`'s notifications, `@ViewLoading`, `@WindowLoading`,
+  resize cursors' positions, asset symbols' images and colours, and `Transferable` images,
+  colours and sounds, so AppKit now links CoreTransferable and DeveloperToolsSupport (built
+  first). The old C functions (window lists, `NSDrawBitmap`, OpenGL's options, alerts over
+  a window) are there, and pasteboard items detect what their text looks like. Tests:
+  `finch-appkit-swift3-test`, `finch-appkit-small4-test`. Not yet, of what is public: symbol
+  effects (`NSImageView`; no Symbols framework), the detected links, addresses and
+  events (no DataDetection), CloudKit shares in item providers, `#Preview`, correction
+  indicators and inline predictions in the spell checker, `decodeNXColor`.

@@ -84,10 +84,17 @@ name, primary key, attribute values ordered by name with a null per relationship
 related keys by relationship name); transformable values are archived as themselves.
 `coredata-binary-test` reads and writes it across systems.
 
+A context with an undo manager registers one undo action per processed event
+(`CDUndo.m`): what each object was before it first changed, put back by undoing and
+taken again for redoing, before and after saves. `migratePersistentStore:` writes a
+store's objects to a new store of any file type; contexts follow it through the
+coordinator's stores-changed notification, keeping their unsaved changes
+(`persistent-document-test`).
+
 Several parts remain unsupported. Migrations that change an attribute's type,
 many-to-many relationship storage, persistent history, CloudKit mirroring,
 and Core Spotlight indexing return an error or report that they are
-unavailable. The binary store is also unavailable.
+unavailable.
 
 Build the dependency and framework with:
 
