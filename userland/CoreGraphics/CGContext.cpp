@@ -1407,10 +1407,77 @@ CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     CGContextDrawSkImage(c, CGRectStandardize(rect), image, CGImageGetSkImage(image), true);
 }
 
+/* The image with its light mapped from its own headroom down to the target's, in extended linear
+   sRGB. NULL when that conversion isn't possible. */
+static CGImageRef
+tone_mapped(CGImageRef image, float target, CGToneMapping method, CFDictionaryRef options)
+{
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+    CGColorConversionInfoRef map =
+        CGColorConversionInfoCreateForToneMapping(linear, CGImageGetContentHeadroom(image), linear, target, method, options, NULL);
+    CGBitmapInfo info = (CGBitmapInfo)((uint32_t)kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Little);
+    CGContextRef from = map ? CGBitmapContextCreate(NULL, w, h, 32, w * 16, linear, info) : NULL;
+    CGContextRef to = map ? CGBitmapContextCreate(NULL, w, h, 32, w * 16, linear, info) : NULL;
+    CGImageRef mapped = NULL;
+    if (from && to) {
+        CGContextDrawImage(from, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
+        CGColorBufferFormat f = {0, info, 32, 128, w * 16};
+        if (CGColorConversionInfoConvertData(map, w, h, CGBitmapContextGetData(to), f, CGBitmapContextGetData(from), f, NULL))
+            mapped = CGBitmapContextCreateImage(to);
+    }
+    CGContextRelease(from);
+    CGContextRelease(to);
+    if (map)
+        CFRelease(map);
+    CGColorSpaceRelease(linear);
+    return mapped;
+}
+
+/* Which methods apply to which image and context is Apple's, as observed; when one doesn't, nothing is
+   drawn. EXR gamma, which Apple accepts for an HDR image going to an SDR context, isn't implemented
+   and says so by failing. */
 bool
 CGContextDrawImageApplyingToneMapping(CGContextRef c, CGRect r, CGImageRef image, CGToneMapping method,
                                       CFDictionaryRef options)
 {
+    if (!c)
+        return false;
+    CGColorSpaceRef to = CGBitmapContextGetColorSpace(c), from = image ? CGImageGetColorSpace(image) : NULL;
+    bool to_hdr = to && CGColorSpaceIsHDR(to), from_hdr = from && CGColorSpaceIsHDR(from);
+    bool sdr = from && !from_hdr && !CGColorSpaceUsesExtendedRange(from);
+    if (method == kCGToneMappingDefault || !image || (to_hdr && sdr)) {
+        CGContextDrawImage(c, r, image);
+        return true;
+    }
+    float headroom = CGImageGetContentHeadroom(image), target = CGContextGetEDRTargetHeadroom(c);
+    if (sdr || headroom <= 1)
+        return false;
+    switch (method) {
+    case kCGToneMappingReferenceWhiteBased: {
+        if (target < 1) {
+            if (to && CGColorSpaceUsesExtendedRange(to))
+                return false; /* no headroom asked for: nothing to map to */
+            target = 1;
+        }
+        CGImageRef mapped = tone_mapped(image, target, method, options);
+        if (!mapped)
+            return false;
+        CGContextDrawImage(c, r, mapped);
+        CGImageRelease(mapped);
+        return true;
+    }
+    case kCGToneMappingITURecommended:
+        if (!from_hdr && !to_hdr)
+            return false;
+        break;
+    case kCGToneMappingNone:
+        if (to_hdr && !from_hdr)
+            return false;
+        break;
+    default:
+        return false;
+    }
     CGContextDrawImage(c, r, image);
     return true;
 }
