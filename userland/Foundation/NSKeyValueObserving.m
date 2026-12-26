@@ -24,6 +24,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <pthread.h>
 
 #include "Foundation_Finch.h"
@@ -440,6 +441,72 @@ replace_at(id self, SEL _cmd, NSUInteger i, id obj)
     [self didChange:NSKeyValueChangeReplacement valuesAtIndexes:idx forKey:key];
 }
 
+/* Mutable dictionaries have no setters: their keys are observed through these, which all
+   end up in the first two. */
+static void
+dict_set(id self, SEL _cmd, id obj, id key)
+{
+    BOOL tell = [key isKindOfClass:[NSString class]];
+    if (tell) [self willChangeValueForKey:key];
+    ((void (*)(id, SEL, id, id))class_getMethodImplementation(original_class(self), @selector(setObject:forKey:)))(self, @selector(setObject:forKey:), obj, key);
+    if (tell) [self didChangeValueForKey:key];
+}
+
+static void
+dict_remove(id self, SEL _cmd, id key)
+{
+    BOOL tell = [key isKindOfClass:[NSString class]] && [self objectForKey:key];
+    if (tell) [self willChangeValueForKey:key];
+    ((void (*)(id, SEL, id))class_getMethodImplementation(original_class(self), @selector(removeObjectForKey:)))(self, @selector(removeObjectForKey:), key);
+    if (tell) [self didChangeValueForKey:key];
+}
+
+static void
+dict_set_value(id self, SEL _cmd, id obj, id key)
+{
+    if (obj) [self setObject:obj forKey:key];
+    else [self removeObjectForKey:key];
+}
+
+static void
+dict_remove_keys(id self, SEL _cmd, NSArray *keys)
+{
+    for (id key in keys) [self removeObjectForKey:key];
+}
+
+static void
+dict_remove_all(id self, SEL _cmd)
+{
+    for (id key in [self allKeys]) [self removeObjectForKey:key];
+}
+
+static void
+dict_add(id self, SEL _cmd, NSDictionary *other)
+{
+    for (id key in [other allKeys]) [self setObject:[other objectForKey:key] forKey:key];
+}
+
+static void
+dict_set_all(id self, SEL _cmd, NSDictionary *other)
+{
+    other = [[other copy] autorelease];
+    [self removeAllObjects];
+    [self addEntriesFromDictionary:other];
+}
+
+static void
+observe_dictionary(Class kvo)
+{
+    class_addMethod(kvo, @selector(setObject:forKey:), (IMP)dict_set, "v32@0:8@16@24");
+    class_addMethod(kvo, @selector(setObject:forKeyedSubscript:), (IMP)dict_set_value, "v32@0:8@16@24");
+    class_addMethod(kvo, @selector(setValue:forKey:), (IMP)dict_set_value, "v32@0:8@16@24");
+    class_addMethod(kvo, @selector(removeObjectForKey:), (IMP)dict_remove, "v24@0:8@16");
+    class_addMethod(kvo, @selector(removeObjectsForKeys:), (IMP)dict_remove_keys, "v24@0:8@16");
+    class_addMethod(kvo, @selector(removeAllObjects), (IMP)dict_remove_all, "v16@0:8");
+    class_addMethod(kvo, @selector(addEntriesFromDictionary:), (IMP)dict_add, "v24@0:8@16");
+    class_addMethod(kvo, @selector(setDictionary:), (IMP)dict_set_all, "v24@0:8@16");
+}
+
 static Class
 kvo_class_class(id self, SEL _cmd)
 {
@@ -542,6 +609,7 @@ install_notifying(id obj, NSString *key)
         IMP imp = setter_imp(arg);
         if (imp) override(kvo, setters[i], imp, method_getTypeEncoding(m), key);
     }
+    if ([obj isKindOfClass:[NSMutableDictionary class]]) observe_dictionary(kvo);
     struct { NSString *fmt; IMP imp; } indexed[] = {
         { @"insertObject:in%@AtIndex:", (IMP)insert_at },
         { @"removeObjectFrom%@AtIndex:", (IMP)remove_at },
@@ -552,7 +620,8 @@ install_notifying(id obj, NSString *key)
         Method m = class_getInstanceMethod(original, s);
         if (m) override(kvo, s, indexed[i].imp, method_getTypeEncoding(m), key);
     }
-    if (object_getClass(obj) != kvo) {
+    Dl_info image;
+    if (object_getClass(obj) != kvo && !dladdr(obj, &image)) { /* (a program's constants can't change class, nor value) */
         __NSKVOInfo *info = info_of(obj, YES);
         info->_original = original;
         object_setClass(obj, kvo);

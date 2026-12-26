@@ -241,6 +241,30 @@ notified_only(void)
     [m removeObserver:o forKeyPath:@"child.thumbnail" context:(void *)7];
 }
 
+/* A mutable dictionary's keys, by every way of changing them; and a constant one. */
+static void
+dictionaries(void)
+{
+    NSMutableDictionary *d = [@{ @"name" : @"a" } mutableCopy];
+    Observer *o = [Observer new];
+    [d addObserver:o forKeyPath:@"name" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)8];
+    [d setValue:@"b" forKey:@"name"];
+    d[@"name"] = @"c";
+    [d setObject:@"d" forKey:@"name"];
+    [d setObject:@"d" forKey:@"other"];
+    [d removeObjectForKey:@"name"];
+    [d setValue:nil forKey:@"name"];
+    [d addEntriesFromDictionary:@{ @"name" : @"e", @"more" : @"m" }];
+    [d removeObjectsForKeys:@[ @"name", @"other" ]];
+    [d setDictionary:@{ @"name" : @"f" }];
+    [d removeAllObjects];
+    printf("dictionary: %lu\n", (unsigned long)d.count);
+    [d removeObserver:o forKeyPath:@"name" context:(void *)8];
+    NSDictionary *constant = @{ @"name" : @"a" };
+    [constant addObserver:o forKeyPath:@"name" options:NSKeyValueObservingOptionInitial | NSKeyValueObservingOptionNew context:(void *)9];
+    [constant removeObserver:o forKeyPath:@"name" context:(void *)9];
+}
+
 int
 main(int argc, char **argv)
 {
@@ -250,6 +274,7 @@ main(int argc, char **argv)
         indexes();
         geometry();
         notified_only();
+        dictionaries();
     }
     return 0;
 }
