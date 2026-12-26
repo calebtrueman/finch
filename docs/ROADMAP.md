@@ -51,7 +51,7 @@ a user-facing requirement. Each check needs the evidence listed.
 Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILITY.md)).
 - [ ] Accelerate: BNNS. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers.
 - [ ] Foundation: the rest of the public API, by what apps use.
-- [ ] CoreGraphics, CoreText, ImageIO: tagged PDF; HEIF reading, XMP, GIF writing; CoreText justification as Apple's, colour glyphs, font fallback details.
+- [ ] CoreGraphics, CoreText, ImageIO: tone-mapped drawing by default and with EXR gamma, colour-managed CMYK; HEIF reading, XMP, GIF writing; CoreText justification as Apple's, colour glyphs, font fallback details.
 - [ ] AppKit: `NSTreeController`, outline-view bindings, Core Data's controllers; every public class and method, as Apple's answer them.
 - [ ] QuartzCore: on-screen animation playback and a render server.
 - [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.

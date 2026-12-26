@@ -457,8 +457,7 @@ The tests follow Foundation's:
   and first-page renders match closely. Two CG-wide fixes came with it:
   images draw smoothed at the default quality even when they ask not to be
   (as Apple's do), and a text-smoothing layer covers only its glyphs.
-- Known gaps (PDF): tagged PDF (`CGPDFContextBeginTag` and the structure
-  trees) is accepted but not written; drawing outside the media box is cut
+- Known gaps (PDF): drawing outside the media box is cut
   off by Skia's page (Apple's keeps it in the content); encryption is
   written as AES-128 whatever key length is asked for, and linearized output
   isn't produced. JPEG 2000, JBIG2 and CCITT images aren't decoded,
@@ -514,3 +513,35 @@ The tests follow Foundation's:
   match Apple's on the host. The app sweep moved from 19 apps missing 240 imports
   across 87 names to 19 apps missing 226 imports across 82 names. Most remaining
   imports need Finch's display, window-server or virtual-display services.
+- 2026-12-26: The rest of the public API: all 1,176 items of the macOS 26.4 SDK are
+  declared and exported (`tools/api-coverage.py`; 308 were missing). Coverage says a call
+  exists, not that it does everything Apple's does; the differences are listed below.
+  - **Swift overlay.** Complete, in `swift/`. It must not link Foundation, so autolinking is
+    off and `build.sh` names the libraries. `CGFloat`'s symbols are re-exported from
+    CoreFoundation's overlay, where they now live. The build writes the module's interface
+    to `build/obj/CoreGraphics` for the coverage tool. Apple's SPI-only symbols are left out.
+  - **Tagged PDF.** Skia wants its structure tree before drawing starts, so Finch draws a
+    marker rectangle where a tag begins or ends and replaces the markers with `BDC`/`EMC`
+    when it finishes the file, then writes the structure tree itself. The tree matches
+    Apple's. Differences: no `ParentTree` or `IDTree` reference (Apple's point at objects it
+    doesn't write); a tag left open is closed at the end of its page; an unknown tag type is
+    written as `NonStruct`. `CGPDFContextSetParentTree`, `SetIDTree` and
+    `SetPageTagStructureTree` do nothing, as they had no visible effect in Apple's output.
+  - **Displays** (`CGDisplayConfig.cpp`, `CGDisplayStream.cpp`). The window server has one
+    display in one mode. Asking for what it has succeeds; anything else fails, and a
+    transfer table other than the identity returns `kCGErrorNotImplemented`. Display
+    streams compare screen captures, so a moved area is reported as redrawn. Creating a
+    `CGVirtualDisplay` returns nil and remote PDF proxies fail.
+  - **HDR.** Headroom, light-level statistics, adaptive contexts and tone-mapping
+    conversions. `CGContextDrawImageApplyingToneMapping` maps with the reference-white
+    method, draws unmapped with the ITU and "none" methods, and fails where Apple's does.
+    Differences: the curve is Skia's, up to about 10% of a channel from Apple's in places
+    (0.050 for Apple's 0.060; 0.818 for 0.893); EXR gamma fails where Apple's accepts it, and
+    reference white into a PQ context fails too; an ordinary draw of an HDR image clips
+    rather than maps. Apple's mapped draws came out blank from command line tools, so
+    Finch's mapped pixels haven't been compared.
+  - **Colour conversion.** Within 1 in 255 for the RGB conversions compared, but PQ to
+    sRGB without tone mapping differs by more (182 for Apple's 175). Finch also converts
+    between RGB and gray or CMYK data in cases Apple's refuses.
+  - `cg-api-test` and `cg-overlay-test` compare all this with Apple's, using only displays
+    that don't exist; `ws-test` checks the display calls on Finch's window server.
