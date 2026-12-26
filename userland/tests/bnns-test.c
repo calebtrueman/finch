@@ -76,7 +76,7 @@ static void set(BNNSDataType t, void *p, size_t i, double v) {
     case F16: ((__fp16 *)p)[i] = (__fp16)v; break;
     case BF16: x.f = (float)v; ((uint16_t *)p)[i] = (uint16_t)(x.u >> 16); break;
     case I8: ((int8_t *)p)[i] = (int8_t)v; break;
-    case U8: case BOOLE: ((uint8_t *)p)[i] = (uint8_t)v; break;
+    case U8: case BOOLE: ((uint8_t *)p)[i] = (uint8_t)(int64_t)v; break;
     case I16: ((int16_t *)p)[i] = (int16_t)v; break;
     case U16: ((uint16_t *)p)[i] = (uint16_t)v; break;
     case I32: ((int32_t *)p)[i] = (int32_t)v; break;

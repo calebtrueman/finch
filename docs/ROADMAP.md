@@ -49,7 +49,7 @@ a user-facing requirement. Each check needs the evidence listed.
 
 ### Frameworks
 Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILITY.md)).
-- [ ] Accelerate: BNNS. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers.
+- [ ] Accelerate: BNNSGraph's model compiler. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers, BNNS's layers and tensor operations.
 - [ ] Foundation: the rest of the public API, by what apps use.
 - [ ] CoreGraphics, CoreText, ImageIO: tone-mapped drawing by default and with EXR gamma, colour-managed CMYK; HEIF reading, XMP, GIF writing; CoreText justification as Apple's, colour glyphs, font fallback details.
 - [ ] AppKit: every public class and method, as Apple's answer them. Controllers and their bindings (trees, outlines, browsers, Core Data, documents) are done; symbol effects and detected pasteboard values need Finch's own Symbols and DataDetection first.

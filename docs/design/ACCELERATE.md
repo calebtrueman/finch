@@ -15,6 +15,7 @@ Accelerate.framework/Versions/A/Accelerate          re-exports vecLib and vImage
     libLinearAlgebra.dylib  la_object_t matrices, vectors and splats
     libSparseBLAS.dylib     Sparse/BLAS.h, all four scalar types
     libSparse.dylib         Sparse/Solve.h: direct and iterative sparse solvers
+    libBNNS.dylib           neural-network layers and tensor operations
   Frameworks/vImage.framework/Versions/A/vImage     vImage (the calls apps import)
 ```
 
@@ -305,9 +306,112 @@ sizes: `INFO` and messages match macOS's. Known differences:
 - `?potrf`'s error message has the routine's full name.
 - Speed is that of Finch's BLAS, on one thread.
 
-## The rest
+## BNNS
 
-BNNS is not implemented.
+`userland/Accelerate/BNNS/` is libBNNS: every function the BNNS headers
+declare. The code is plain loops over strided views, written to be right
+rather than fast; it isn't tuned for the hardware as macOS's is.
+
+| File | What it has |
+| --- | --- |
+| `core.c`, `filter.c` | Descriptors, layouts, types, and the filter object |
+| `activation.c`, `arithmetic.c`, `reduction.c`, `contraction.c`, `tensor.c` | Element operations, reductions, matrix products, copies, gather/scatter, top-k |
+| `compute.c`, `pooling.c`, `normalization.c`, `shape.c`, `resize.c` | Dense, convolution, transposed convolution, pooling, normalization, padding, permute, embedding, dropout, resize and crop |
+| `lstm.c`, `attention.c`, `quantize.c`, `sparse.c`, `fused.c` | LSTM, multihead attention, quantization, sparse dense layers, fused layers |
+| `loss.c`, `optimizer.c`, `random.c`, `neighbors.c` | Losses, optimizers and clipping, random numbers, nearest neighbours |
+| `graph.c` | BNNSGraph's options and its failures |
+
+Results, return codes, accepted types and layouts, and gradients follow
+macOS's, found by running it. The random generator is AES-128 in counter
+mode and gives macOS's exact sequences.
+
+**BNNSGraph can't run anything.** It executes compiled Core ML models, which
+Finch can't compile. `BNNSGraphCompileFromFile` always reports an error to the
+message callback and returns an empty graph, as macOS does for a bad model, and
+every call on an empty graph or context fails with macOS's codes. Compile options
+are stored and read back.
+
+Where macOS crashes, writes outside its buffers or contradicts its own forward
+pass, Finch doesn't follow it:
+
+- **Bad arguments.** NULL pointers, wrong sizes, out-of-range indices, unknown loss
+  reductions and NaN dropout rates return an error. A dense layer with sparse
+  weights needs matching sizes. Nearest neighbours refuse more samples than
+  the maximum. Integer convolution outputs, odd weight layouts for transposed
+  convolution, and non-image layouts for normalization are refused.
+- **Gradients.** These agree with the forward pass for softmax over any axes
+  and after convolution or pooling, for pooling windows that overhang the image,
+  for LSTM output peepholes in stacked layers and for LSTMs without initial
+  states. A zero norm's clipping gradient is 0, not NaN. Broadcast gradients
+  and unpooling don't clear the gaps between strides.
+- **Values.** `erf` is right below 0. Resizing to one sample with aligned
+  corners takes the first, and downsampling works over three or more axes.
+  Crop-and-resize honours the box with unaligned corners. Reductions, gathers and
+  bf16 losses convert between types macOS mishandles. Rank-3 shuffles, band
+  parts of matrix layouts and direct dense layers with dense weights work.
+- **Attention that may attend to nothing** gives NaN in slightly different places.
+- **After an error the random generator still works**; macOS's stays locked.
+
+These differ without either being wrong:
+
+- Dropout drops at the same rate but not the same elements.
+- Packed sparse weights have Finch's own format, so their size differs, and so
+  does whether a very small matrix is worth packing. macOS's and Finch's packed data
+  can't be exchanged. Sparse weights can't be trained in either.
+- LSTM and attention cache and workspace sizes differ; the size a query gives is enough.
+- Messages have Finch's own text, and nothing is logged without a callback.
+
+The `.tbd` also lists symbols with no public declaration. Finch has those whose
+use is evident from a declared sibling: `BNNSNDArrayFullyConnectedSparsify`,
+`BNNSDirectApplyFullyConnectedBatch` and twelve pairs of graph compile options.
+These 104 are not provided:
+
+- Layers and helpers (after `BNNS`): `AffineGridSample`, `BitTranspose`,
+  `ClearNetwork`, `ComputeSimilarities`, `ComputeTwoVariablePolynomial_D1_d16`,
+  `ComputeTwoVariablePolynomial_D2_d15`, `ComputeTwoVariablePolynomial_D3_d14`,
+  `ComputeTwoVariablePolynomial_S1_d16`, `ComputeTwoVariablePolynomial_S2_d15`,
+  `ComputeTwoVariablePolynomial_S3_d14`, `Dequantize`,
+  `FilterCreateBatchLayerFullyConnected`,
+  `FilterCreateLayerDepthwiseConvolution`, `FilterCreateLayerSparseEmbedding`,
+  `FilterCreateLayerSparseFullyConnected`, `FilterGetState`,
+  `FilterGetStateSize`, `FilterSetState`, `FunctionGRUFusedGates`, `GumbelMax`,
+  `InitGumbel`, `NDArrayConvolutionSparsify`,
+  `NDArrayConvolutionSparsifySparseCOO`, `RepackWeightsFromFile`,
+  `ReplaceByDelegateOpsMLIR`, `SGemvDWS`, `SGemvDiscontiguousDWS`,
+  `SegmentCoreMLIR`, `SetNetwork`, `Setup`, `SparseEmbeddingApplyBackward`,
+  `SparseEmbeddingGetDense`, `SparseEmbeddingOptimizerStep`,
+  `SparseGetRepresentation`, `SparseSetRepresentation`.
+- The first versions of functions the headers now bind to `_v2` symbols (after
+  `BNNSGraph`): `CompileFromFile`, `ContextDestroy`, `ContextExecute`,
+  `ContextGetWorkspaceSize`, `ContextSetDynamicShapes`, `GetInputNames`,
+  `GetOutputNames`.
+- Other graph functions (after `BNNSGraph`): `AnalyzeIRSize`, `CompileMLIR`,
+  `CompileOptionShareIOPointer`, `CompileOptionsGetUserData`,
+  `CompileOptionsGetWeightsPath`, `CompileOptionsSetInputFormat`,
+  `CompileOptionsSetOutputPathWithPermissions`,
+  `CompileOptionsSetOutputPathWithPermissionsAndProtectionClass`,
+  `CompileOptionsSetTargetByChipsetID`, `CompileOptionsSetUserData`,
+  `CompileOptionsSetWeightsPathWithPermissions`, `ContextCreate`,
+  `ContextEnablePerformanceData`, `ContextEnableSignposts`,
+  `ContextGetArgPosition`, `ContextGetArgumentPosition`,
+  `ContextGetContextSize`, `ContextGetTensorDescriptor`,
+  `ContextGetTensorDescriptor_v2`, `ContextInitialize`,
+  `ContextMakeExperimentalStateSupport`, `ContextMakeFromFile`,
+  `ContextMakeWithLogging`, `ContextPerformanceDataGetExecutionCount`,
+  `ContextPerformanceDataGetTotalExecutionTime`, `ContextReplaceAllFunctions`,
+  `ContextReplaceFunctions`, `ContextSetAdvancedWorkspaceReuse`,
+  `ContextSetArgType`, `ContextSetDebugIntermediates_v3`,
+  `ContextSetDynamicSizes`, `ContextSetInternalValidation`,
+  `ContextSetWeights`, `DumpIR_v2`, `E5Validate`,
+  `E5ValidateGetSupportedVersion`, `Execute`, `Execute_v2`, `GetArgPosition`,
+  `GetDebugString`, `GetNumInputs`, `GetNumOutputs`, `GetOperationCount`,
+  `GetOperationTypeName`, `GetPackageVersion`, `GetPerformanceDataSize`,
+  `GetSize`, `GetTensor`, `GetTensorDescriptor`, `GetTensorDescriptor_v2`,
+  `GetUserData`, `GetWorkspaceSize`, `GetWorkspaceSize_v2`, `IRtoDot_v2`,
+  `IRtoModelExplorerDict`, `OptionsCreateDefault`, `OptionsSetDebugInfo`,
+  `OptionsSetDownconvertMode`, `OptionsSetOptimizationPreference`,
+  `OptionsSetOutputPath`, `OptionsSetPredefinedOptimizations`,
+  `OptionsSetSingleThread`.
 
 ## Build and check
 
@@ -318,7 +422,7 @@ use libSystem and the math library. Test runners put the nested frameworks
 vecLib's folder on `DYLD_LIBRARY_PATH`, as dyld finds those by leaf name.
 
 `userland/tests/accelerate-test.c`, `vdsp-test.c`, `vmisc-test.c`, `blas-test.c` and
-`vimage-test.c`, `quadrature-test.c`, `lapack-test.c` and the others run the
+`vimage-test.c`, `quadrature-test.c`, `lapack-test.c`, `bnns-test.c` and the others run the
 same calls against Apple's framework and Finch's, and `tools/host-tests.sh`
 compares their printed results. All routines here were written for
 Finch, except LAPACK (above), whose licences ship in

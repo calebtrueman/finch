@@ -158,6 +158,8 @@ $(OUT)/finch-lapack-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
 
 $(OUT)/finch-lapack-qz-test: lapack-test.c lapack-numeric.inc $(OUT)/lapack-args.c
 	$(CC) $(CFLAGS) -w -DLAPACK_QZ -I$(OUT) -o $@ $< -framework Accelerate
+
+# BNNS against Apple's, results and return codes (diff Apple's and Finch's).
 $(OUT)/finch-bnns-test: bnns-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -w -o $@ $< -framework Accelerate
