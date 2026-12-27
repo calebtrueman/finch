@@ -95,26 +95,30 @@ enum _FinchWindows {
             dumpWindowSizing("pre-show", hostingVC: hostingVC, window: windowVC.window, preferred: initialSize,
                              fitting: hostingVC.view.fittingSize)
         }
-        windowVC.showWindow(nil)
-        // the window at its content's size, centered (a window opened later doesn't take it
-        // from its controller by itself)
+        // the window at its content's size and in its place before it is shown, or it would be
+        // seen to jump there
+        var restored = false
         if let window = windowVC.window {
             // measured again now that it's in the window: with content under the title bar,
-            // the measure includes the title bar's height
+            // the measure includes the title bar's height, which the first layout tells it
+            hostingVC.view.layoutSubtreeIfNeeded()
             let size = initialContentSize(for: hostingVC, options: options)
-            dumpWindowSizing("post-show", hostingVC: hostingVC, window: window, preferred: initialSize, fitting: size)
             if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
                window.contentRect(forFrameRect: window.frame).size != size {
                 window.setContentSize(size)
             }
             place(window, options, hostingVC)
             // a Window scene's frame is kept under its id, as Apple's ("NSWindow Frame main")
-            var restored = false
-            DispatchQueue.main.async { window._finchFocusDefaultIfNone() }
             if case let .string(name) = item.id, singleWindowIDs.contains(name) {
                 restored = window.setFrameUsingName(name)
                 window.setFrameAutosaveName(name)
             }
+            window.layoutIfNeeded()
+        }
+        windowVC.showWindow(nil)
+        if let window = windowVC.window {
+            dumpWindowSizing("post-show", hostingVC: hostingVC, window: window, preferred: initialSize, fitting: window.frame.size)
+            DispatchQueue.main.async { window._finchFocusDefaultIfNone() }
             // what the first renders tell the content (the title bar's height, read from the
             // window) can change its size: measured again over the next two turns
             dumpViewSize("restored a saved frame: \(restored)", window.frame.size)
@@ -133,7 +137,6 @@ enum _FinchWindows {
                 }
                 settle(2)
             }
-            dumpWindowSizing("post-size", hostingVC: hostingVC, window: window, preferred: initialSize, fitting: size)
             if shouldDumpViewSizing {
                 let measured = hostingVC.host.sizeThatFits(_ProposedSize(width: window.contentView?.bounds.width, height: nil))
                 dumpViewSize("post-show measured at window width", measured)

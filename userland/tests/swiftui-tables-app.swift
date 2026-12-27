@@ -44,7 +44,18 @@ struct Entries: View {
 
 @main
 struct Tables: App {
-    init() { setvbuf(stdout, nil, _IONBF, 0) }
+    init() {
+        setvbuf(stdout, nil, _IONBF, 0)
+        // the window has its size and place before it is seen
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                MainActor.assumeIsolated {
+                    guard let window = note.object as? NSWindow, window.isVisible, window.title == "Tables" else { return }
+                    print("the shown window changed: \(window.frame)")
+                }
+            }
+        }
+    }
 
     var body: some Scene {
         Window("Tables", id: "tables") { Entries().frame(minWidth: 300, minHeight: 300) }
