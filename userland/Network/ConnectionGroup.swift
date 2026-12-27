@@ -55,6 +55,14 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
                        isFinal: isFinal, antecedent: antecedent, metadata: metadata)
         }
 
+        public init(nw: nw_content_context_t) {
+            connectionParameters = nil
+            extractHandler = nil
+            let context = (nw as AnyObject as? NWConcreteContentContext)?.swiftContext ?? .defaultMessage
+            super.init(identifier: context.identifier, expiration: context.expirationMilliseconds, priority: context.relativePriority,
+                       isFinal: context.isFinal, antecedent: context.antecedent, metadata: context.protocolMetadata)
+        }
+
         fileprivate init(remote: NWEndpoint, local: NWEndpoint?, path: NWPath?,
                          using parameters: NWParameters,
                          reply: @escaping (Data?, Message) -> Void,
@@ -118,8 +126,9 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
         set { lock.withLock { newConnection = newValue } }
     }
 
+    @preconcurrency
     final public func setReceiveHandler(maximumMessageSize: Int = Int.max, rejectOversizedMessages: Bool = true,
-                                        handler: (@Sendable (Message, Data?, Bool) -> Void)?) {
+                                        handler: (@Sendable (_ message: Message, _ content: Data?, _ isComplete: Bool) -> Void)?) {
         lock.withLock {
             self.maximumMessageSize = max(0, maximumMessageSize)
             self.rejectOversizedMessages = rejectOversizedMessages

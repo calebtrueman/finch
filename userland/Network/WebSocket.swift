@@ -85,6 +85,10 @@ public class NWProtocolWebSocket: NWProtocol, @unchecked Sendable {
             self.opcode = opcode
             super.init(definition: NWProtocolWebSocket.definition)
         }
+        /* (as Apple's: a ping that was never sent is answered so when it goes) */
+        deinit {
+            if let pongHandler { pongHandler.queue.async { pongHandler.handler(networkError(ECANCELED)) } }
+        }
         public var closeCode: CloseCode {
             get { (try? CloseCode(rawValue: rawCloseCode)) ?? .protocolCode(.noStatusReceived) }
             set { rawCloseCode = newValue.rawCode }
@@ -126,7 +130,7 @@ final class WebSocketLayer: ProtocolLayer {
     private var messageLength = 0
     private var text: TextValidator?
     private var sendingFragments = false
-    private var closeSent = false
+    private var closeSent = false, closeReceived = false
     private var pings: [(payload: Data, queue: DispatchQueue, handler: (NWError?) -> Void)] = []
 
     private static let headLimit = 64 * 1024
@@ -152,7 +156,7 @@ final class WebSocketLayer: ProtocolLayer {
         var target = url.path(percentEncoded: true)
         if !target.hasPrefix("/") { target = "/" + target }
         if let query = url.query(percentEncoded: true) { target += "?" + query }
-        var head = "GET \(target) HTTP/1.1\r\nHost: \(host.contains(":") ? "[\(host)]" : host)\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        var head = "GET \(target) HTTP/1.1\r\nHost: \(host.contains(":") ? "[\(host)]" : host)\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n"
         if !options.subprotocols.isEmpty { head += "Sec-WebSocket-Protocol: \(options.subprotocols.joined(separator: ","))\r\n" }
         for (name, value) in options.headers { head += "\(name): \(value)\r\n" }
@@ -339,6 +343,7 @@ final class WebSocketLayer: ProtocolLayer {
             let isValid = payload.isEmpty || (code != 1005 && code != 1006 && code != 1015 && (try? NWProtocolWebSocket.CloseCode(rawValue: code)) != nil)
             if isValid {
                 metadata.rawCloseCode = code
+                closeReceived = true
                 if !closeSent { writeFrame(.close, payload, isFinal: true) }
                 closeSent = true
             }
@@ -382,7 +387,10 @@ final class WebSocketLayer: ProtocolLayer {
         switch metadata.opcode {
         case .ping, .pong:
             guard data.count <= 125 else { throw networkError(EPROTO) }
-            if metadata.opcode == .ping, let handler = metadata.pongHandler { pings.append((data, handler.queue, handler.handler)) }
+            if metadata.opcode == .ping, let handler = metadata.pongHandler {
+                metadata.pongHandler = nil
+                pings.append((data, handler.queue, handler.handler))
+            }
             writeFrame(metadata.opcode, data, isFinal: true)
         case .close:
             guard data.count != 1, data.count <= 123 else { throw networkError(EPROTO) }
@@ -390,6 +398,7 @@ final class WebSocketLayer: ProtocolLayer {
             closeSent = true
             writeFrame(.close, code == 1005 ? Data() : Data([UInt8(code >> 8), UInt8(code & 255)]) + data, isFinal: true)
         case .cont, .text, .binary:
+            guard metadata.opcode != .cont || sendingFragments else { throw networkError(EPROTO) }
             if data.isEmpty && !complete { return }
             writeFrame(sendingFragments ? .cont : metadata.opcode, data, isFinal: complete)
             sendingFragments = !complete
@@ -398,9 +407,13 @@ final class WebSocketLayer: ProtocolLayer {
 
     override func finish(_ error: NWError?) {
         isFinished = true
+        /* (as Apple's: after a close from the peer they hear nothing) */
+        if !closeReceived { abandonPings() }
+    }
+    private func abandonPings() {
         let unanswered = pings
         pings = []
-        unanswered.forEach { ping in ping.queue.async { ping.handler(networkError(ECANCELED)) } }
+        unanswered.forEach { ping in ping.queue.async { ping.handler(networkError(ECONNABORTED)) } }
     }
 }
 

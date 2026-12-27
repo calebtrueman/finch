@@ -1112,16 +1112,18 @@ final class TLSLayer: ProtocolLayer {
                 queue.async {
                     guard let self, !self.isFinished, self.isDeciding else { return }
                     self.isDeciding = false
-                    if accepted { self.resume() } else { self.core.fail(.tls(errSSLXCertChainInvalid), permanently: true) }
+                    if accepted { self.resume() } else { self.core.fail(.tls(errSSLBadCert)) }
                 }
             }
             if !asked {
                 isDeciding = false
                 /* (a client that needn't give a certificate gave none) */
-                if core.isServer { step() } else { core.fail(.tls(errSSLXCertChainInvalid), permanently: true) }
+                if core.isServer { step() } else { core.fail(.tls(errSSLBadCert)) }
             }
         default:
-            core.fail(.tls(status), permanently: true)
+            /* (as Apple's: whatever was wrong with the certificate, it's a bad certificate) */
+            let judgements = [errSSLXCertChainInvalid, errSSLUnknownRootCert, errSSLNoRootCert, errSSLCertExpired, errSSLCertNotYetValid, errSSLHostNameMismatch]
+            core.fail(.tls(judgements.contains(status) ? errSSLBadCert : status))
         }
     }
 

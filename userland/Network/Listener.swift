@@ -121,6 +121,11 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     /* A socket launchd made for this job. (Finch's launchd hands none out by key yet.) */
     public convenience init?(launchd key: String, using parameters: NWParameters) { return nil }
 
+    /* (as Apple's: a key launchd has no socket for is a mistake in the job, and stops it) */
+    public convenience init(launchdSocketKey: String, parameters: NWParameters) {
+        self.init(launchd: launchdSocketKey, using: parameters)!
+    }
+
     public convenience init(service: Service, using parameters: NWParameters) throws {
         try self.init(using: parameters, on: .any)
         self.service = service
