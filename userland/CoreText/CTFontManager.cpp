@@ -125,9 +125,13 @@ static CTFontDescriptorRef
 descriptor_for(CGFontRef f)
 {
     CFStringRef ps = CGFontCopyPostScriptName(f);
-    CTFontDescriptorRef d = CTFontDescriptorCreateWithNameAndSize(ps ? ps : CFSTR(""), 0);
-    if (ps)
-        CFRelease(ps);
+    if (!ps)
+        ps = CFSTR("");
+    CFDictionaryRef a = CFDictionaryCreate(NULL, (const void **)&kCTFontNameAttribute, (const void **)&ps, 1,
+                                           &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithGraphicsFont(f, a);
+    CFRelease(a);
+    CFRelease(ps);
     return d;
 }
 
@@ -188,10 +192,16 @@ CTFontManagerCreateFontDescriptorFromData(CFDataRef data)
         CFRelease(p);
     if (!f)
         return NULL;
-    CTFontRegistryAddGraphicsFont(f);
     CTFontDescriptorRef d = descriptor_for(f);
     CFRelease(f);
     return d;
+}
+
+/* (FreeType and HarfBuzz check what they read, whichever of the two is asked) */
+extern "C" __attribute__((visibility("default"))) CTFontDescriptorRef
+CTFontManagerCreateMemorySafeFontDescriptorFromData(CFDataRef data)
+{
+    return CTFontManagerCreateFontDescriptorFromData(data);
 }
 
 CFArrayRef

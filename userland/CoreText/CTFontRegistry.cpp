@@ -352,38 +352,55 @@ font_at(const CTInstalledFont &face)
     return f;
 }
 
-/* A registered or installed font by PostScript, full or family name. */
+/* (CoreText compares font names ignoring case) */
+static bool
+same_name(const std::string &a, const std::string &b)
+{
+    return a.size() == b.size() && !strcasecmp(a.c_str(), b.c_str());
+}
+
+static CGFontRef copy_named_exactly(const std::string &n, bool (*same)(const std::string &, const std::string &));
+
+/* A registered or installed font by PostScript, full or family name: as it is written, or in another case. */
 static CGFontRef
 copy_named(const std::string &n)
+{
+    CGFontRef f = copy_named_exactly(n, [](const std::string &a, const std::string &b) { return a == b; });
+    return f ? f : copy_named_exactly(n, same_name);
+}
+
+static CGFontRef
+copy_named_exactly(const std::string &n, bool (*same)(const std::string &, const std::string &))
 {
     pthread_mutex_lock(&lock);
     CGFontRef found = NULL;
     if (registered) {
-        auto it = registered->find(n);
-        if (it == registered->end()) {
-            for (auto *names : {registered_full, registered_family}) {
-                auto by = names->find(n);
-                if (by != names->end() && (it = registered->find(by->second)) != registered->end())
-                    break;
+        for (auto &kv : *registered)
+            if (!found && same(kv.first, n))
+                found = kv.second;
+        for (auto *names : {registered_full, registered_family})
+            for (auto &kv : *names) {
+                auto it = found || !same(kv.first, n) ? registered->end() : registered->find(kv.second);
+                if (it != registered->end())
+                    found = it->second;
             }
-        }
-        if (it != registered->end())
-            found = (CGFontRef)CFRetain(it->second);
+        if (found)
+            CFRetain(found);
     }
     pthread_mutex_unlock(&lock);
     if (found)
         return found;
     const std::vector<CTInstalledFont> &all = CTInstalledFonts();
     for (auto &f : all)
-        if (f.postscript == n)
+        if (same(f.postscript, n))
             return font_at(f);
     for (auto &f : all)
-        if (f.full == n)
+        if (same(f.full, n))
             return font_at(f);
     /* a family: its regular face if it has one */
     const CTInstalledFont *pick = NULL;
     for (auto &f : all)
-        if (f.family == n && (!pick || f.style == "Regular"))
+        if (same(f.family, n) && (!pick || f.style == "Regular"))
             pick = &f;
     return pick ? font_at(*pick) : NULL;
 }
@@ -400,6 +417,39 @@ CTFontRegistryCopyGraphicsFont(CFStringRef name)
             f = copy_named(alias);
     }
     return f;
+}
+
+std::vector<CTFamilyFace>
+CTFontRegistryFamilyFaces(const std::string &family)
+{
+    std::vector<CTFamilyFace> out;
+    auto add = [&](const std::string &postscript, CGFontRef cg, const CTInstalledFont *file) {
+        for (auto &f : out)
+            if (f.postscript == postscript)
+                return;
+        out.push_back({postscript, cg ? (CGFontRef)CFRetain(cg) : font_at(*file)});
+    };
+    std::vector<std::pair<std::string, CGFontRef>> own;
+    pthread_mutex_lock(&lock);
+    if (registered)
+        for (auto &kv : *registered)
+            own.push_back({kv.first, (CGFontRef)CFRetain(kv.second)});
+    pthread_mutex_unlock(&lock);
+    for (auto &kv : own) {
+        if (CFDataRef t = CGFontCopyTableForTag(kv.second, 'name')) {
+            const uint8_t *b = CFDataGetBytePtr(t);
+            size_t n = (size_t)CFDataGetLength(t);
+            std::string f = name_from_table(b, n, 16);
+            if (same_name(f.empty() ? name_from_table(b, n, 1) : f, family))
+                add(kv.first, kv.second, NULL);
+            CFRelease(t);
+        }
+        CFRelease(kv.second);
+    }
+    for (auto &f : CTInstalledFonts())
+        if (same_name(f.family, family))
+            add(f.postscript, NULL, &f);
+    return out;
 }
 
 /* Is a style name (name ID 17 or 2) the face with these traits, at the family's regular width and weight? */

@@ -207,3 +207,10 @@ CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef style, CTParagraphStyle
     default: return false;
     }
 }
+
+extern "C" __attribute__((visibility("default"))) void
+CTParagraphStyleSetCompositionLanguage(CTParagraphStyleRef style, uint8_t language)
+{
+    if (style)
+        ((struct __CTParagraphStyle *)style)->values.composition_language = language;
+}

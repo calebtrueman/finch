@@ -16,6 +16,7 @@ struct __CTRun {
     std::vector<CGPoint> *positions;   /* from the line's origin */
     std::vector<CGSize> *advances;
     std::vector<CFIndex> *indices;     /* into the attributed string */
+    std::vector<CGPoint> *origins;     /* each glyph's offset from the pen (a mark's, mostly) */
     double width;
     double tracking;                   /* added after each glyph */
     bool delegated;                    /* a run delegate's: its metrics, and nothing drawn */
@@ -33,10 +34,11 @@ struct __CTLine {
     std::vector<CGFloat> *carets;      /* offset of each string index, and of the end */
     std::vector<CGFloat> *secondary;   /* the other one, where the direction changes */
     bool right_to_left;                /* the paragraph's direction */
+    int8_t forced_level;               /* 1 + the embedding level given for all of it, or 0: the text decides */
 };
 
 CT_PRIVATE CTFontRef CTDefaultFont(void);
-CT_PRIVATE CTLineRef CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range);
+CT_PRIVATE CTLineRef CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level = 0);
 CT_PRIVATE CTLineRef CTLineCreateSlice(CTLineRef whole, CFRange range);
 CT_PRIVATE bool CTLineHasRightToLeft(CTLineRef l);
 CT_PRIVATE struct __CTLine *CTLineCreateCopy(CTLineRef l);

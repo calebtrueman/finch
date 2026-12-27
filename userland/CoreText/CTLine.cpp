@@ -20,6 +20,9 @@
 
 extern "C" Boolean CTLineIsRightToLeft(CTLineRef line);
 
+/* CTRunStatus: some glyphs are drawn off the pen (CTRunGetBaseAdvancesAndOrigins) */
+static const CTRunStatus kStatusHasOrigins = (CTRunStatus)(1 << 4);
+
 #pragma mark - CTRun
 
 static void
@@ -34,6 +37,7 @@ run_finalize(CFTypeRef cf)
     delete r->positions;
     delete r->advances;
     delete r->indices;
+    delete r->origins;
 }
 
 static CFStringRef
@@ -63,6 +67,7 @@ run_new(void)
     r->positions = new std::vector<CGPoint>();
     r->advances = new std::vector<CGSize>();
     r->indices = new std::vector<CFIndex>();
+    r->origins = new std::vector<CGPoint>();
     r->text_matrix = CGAffineTransformIdentity;
     return r;
 }
@@ -111,11 +116,23 @@ CTRunGetBaseAdvancesAndOrigins(CTRunRef r, CFRange range, CGSize *advances, CGPo
     range = glyph_range(r, range);
     for (CFIndex i = 0; i < range.length; i++) {
         CFIndex k = range.location + i;
+        CGPoint o = (*r->origins)[(size_t)k];
+        /* from pen to pen, without the offsets the glyphs are drawn at */
         if (advances)
-            advances[i] = (*r->advances)[(size_t)k];
+            advances[i] = CGSizeMake((*r->advances)[(size_t)k].width + o.x -
+                                         ((size_t)k + 1 < r->origins->size() ? (*r->origins)[(size_t)k + 1].x : 0), 0);
         if (origins)
-            origins[i] = CGPointMake(0, (*r->positions)[(size_t)k].y);
+            origins[i] = o;
     }
+}
+
+/* From the run's start to its first glyph. */
+extern "C" __attribute__((visibility("default"))) CGSize
+CTRunGetInitialAdvance(CTRunRef r)
+{
+    if (!r || r->origins->empty())
+        return CGSizeZero;
+    return CGSizeMake(r->origins->front().x, r->origins->front().y);
 }
 
 CGFloat
@@ -429,6 +446,7 @@ shape(const Piece &p, CFIndex base, const UniChar *chars, CFIndex nchars)
             run->positions->push_back(CGPointMake(x, 0));
             run->advances->push_back(CGSizeMake(dw, 0));
             run->indices->push_back(p.range.location + i);
+            run->origins->push_back(CGPointZero);
             x += dw;
         }
         run->width = x;
@@ -439,8 +457,13 @@ shape(const Piece &p, CFIndex base, const UniChar *chars, CFIndex nchars)
                         (int)p.range.length);
     hb_buffer_set_direction(buf, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_guess_segment_properties(buf);
+    /* right-to-left text set left to right is shaped as it is read, then turned around */
+    bool turned = !rtl && hb_script_get_horizontal_direction(hb_buffer_get_script(buf)) == HB_DIRECTION_RTL;
+    if (turned)
+        hb_buffer_set_direction(buf, HB_DIRECTION_RTL);
     std::vector<hb_feature_t> features;
     bool lig_set;
+    const std::vector<hb_feature_t> *set = (const std::vector<hb_feature_t> *)font->features;
     double lig = number_attribute(p.attributes, kCTLigatureAttributeName, 1, &lig_set);
     if (lig_set && lig == 0) {
         for (const char *tag : {"liga", "clig", "dlig", "hlig", "rlig"}) {
@@ -456,8 +479,12 @@ shape(const Piece &p, CFIndex base, const UniChar *chars, CFIndex nchars)
     if (kern_set && tracking == 0)
         features.push_back({hb_tag_from_string("kern", 4), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
     double tracking_attr = number_attribute(p.attributes, kCTTrackingAttributeName, 0);
+    if (set) /* the font's own settings stand over the text's */
+        features.insert(features.end(), set->begin(), set->end());
     hb_buffer_set_flags(buf, (hb_buffer_flags_t)(HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES));
     hb_shape((hb_font_t *)font->hb, buf, features.data(), (unsigned)features.size());
+    if (turned)
+        hb_buffer_reverse_clusters(buf);
     unsigned n;
     hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &n);
     hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buf, &n);
@@ -485,6 +512,9 @@ shape(const Piece &p, CFIndex base, const UniChar *chars, CFIndex nchars)
         run->positions->push_back(CGPointMake(x + pos[i].x_offset * s, pos[i].y_offset * s));
         run->advances->push_back(CGSizeMake(adv, 0));
         run->indices->push_back((CFIndex)info[i].cluster + base);
+        run->origins->push_back(CGPointMake(pos[i].x_offset * s, pos[i].y_offset * s));
+        if (pos[i].x_offset || pos[i].y_offset)
+            run->status |= kStatusHasOrigins;
         x += adv;
     }
     hb_buffer_destroy(buf);
@@ -719,6 +749,7 @@ CTLineCreateCopy(CTLineRef l)
         n->positions = new std::vector<CGPoint>(*r->positions);
         n->advances = new std::vector<CGSize>(*r->advances);
         n->indices = new std::vector<CFIndex>(*r->indices);
+        n->origins = new std::vector<CGPoint>(*r->origins);
         CFArrayAppendValue(runs, n);
         CFRelease(n);
     }
@@ -758,11 +789,12 @@ CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index)
 }
 
 CTLineRef
-CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range)
+CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level)
 {
     struct __CTLine *l = (struct __CTLine *)CTTypeCreateInstance(CTLineGetTypeID(), sizeof(struct __CTLine));
     l->string = (CFAttributedStringRef)CFRetain(string);
     l->range = range;
+    l->forced_level = forced_level;
     CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     l->runs = runs;
     CFStringRef s = CFAttributedStringGetString(string);
@@ -780,7 +812,11 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range)
     }
     bool rtl_paragraph = range.length && CTParagraphIsRightToLeft(string, range.location);
     has_rtl = has_rtl || rtl_paragraph;
-    if (has_rtl && U_SUCCESS(err)) {
+    if (forced_level) {
+        /* one direction for all of it, whatever its characters are */
+        std::fill(levels.begin(), levels.end(), (UBiDiLevel)(forced_level - 1));
+        has_rtl = l->right_to_left = (forced_level - 1) & 1;
+    } else if (has_rtl && U_SUCCESS(err)) {
         ubidi_setPara(bidi, (const UChar *)chars.data(), (int32_t)range.length, rtl_paragraph ? 1 : 0, NULL, &err);
         if (U_SUCCESS(err)) {
             for (CFIndex i = 0; i < range.length; i++)
@@ -938,6 +974,7 @@ CTLineCreateSlice(CTLineRef whole, CFRange range)
             n->positions->push_back(CGPointMake(p.x - start_x, p.y));
             n->advances->push_back((*r->advances)[k]);
             n->indices->push_back(idx);
+            n->origins->push_back((*r->origins)[k]);
             n->width += (*r->advances)[k].width;
         }
         x += n->width;
@@ -1175,15 +1212,16 @@ CTLineCreateTruncatedLine(CTLineRef l, double width, CTLineTruncationType type, 
     t->string = (CFAttributedStringRef)CFRetain(l->string);
     t->range = l->range;
     t->right_to_left = l->right_to_left;
+    t->forced_level = l->forced_level;
     CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     t->runs = runs;
     bool reshape = CTLineHasRightToLeft(l) || l->right_to_left;
     CTLineRef parts[3] = {NULL, token, NULL};
     CFRange before = CFRangeMake(l->range.location, a), after = CFRangeMake(l->range.location + b, n - b);
     if (before.length)
-        parts[0] = reshape ? CTLineCreateWithAttributedSubstring(l->string, before) : CTLineCreateSlice(l, before);
+        parts[0] = reshape ? CTLineCreateWithAttributedSubstring(l->string, before, l->forced_level) : CTLineCreateSlice(l, before);
     if (after.length)
-        parts[2] = reshape ? CTLineCreateWithAttributedSubstring(l->string, after) : CTLineCreateSlice(l, after);
+        parts[2] = reshape ? CTLineCreateWithAttributedSubstring(l->string, after, l->forced_level) : CTLineCreateSlice(l, after);
     double x = 0;
     for (int k = 0; k < 3; k++) {
         int which = t->right_to_left ? 2 - k : k;

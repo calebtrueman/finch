@@ -232,6 +232,7 @@ apply(struct __CTLine *l, const std::vector<Item> &items, CFIndex text_end)
         std::vector<CGPoint> positions;
         std::vector<CGSize> advances;
         std::vector<CFIndex> indices;
+        std::vector<CGPoint> origins;
         double before = shift, dropped = 0;
         for (size_t g = 0; g < r->glyphs->size(); g++) {
             CGPoint p = (*r->positions)[g];
@@ -249,6 +250,7 @@ apply(struct __CTLine *l, const std::vector<Item> &items, CFIndex text_end)
             positions.push_back(p);
             advances.push_back(a);
             indices.push_back(index);
+            origins.push_back((*r->origins)[g]);
             while (item < items.size() && (items[item].run < (size_t)ri ||
                                            (items[item].run == (size_t)ri && items[item].last < g)))
                 item++;
@@ -271,6 +273,7 @@ apply(struct __CTLine *l, const std::vector<Item> &items, CFIndex text_end)
                         positions.push_back(CGPointMake(pen + k * each, 0));
                         advances.push_back(CGSizeMake(each, 0));
                         indices.push_back(index);
+                        origins.push_back(CGPointZero);
                     }
                     advances.back().width = next - positions.back().x;
                     r->status |= kStatusHasInsertedGlyphs;
@@ -281,6 +284,7 @@ apply(struct __CTLine *l, const std::vector<Item> &items, CFIndex text_end)
             }
         }
         *r->glyphs = glyphs, *r->positions = positions, *r->advances = advances, *r->indices = indices;
+        *r->origins = origins;
         r->width += shift - before - dropped;
         l->glyph_count += (CFIndex)glyphs.size();
     }

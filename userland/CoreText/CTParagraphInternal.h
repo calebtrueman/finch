@@ -14,6 +14,7 @@ struct CTParagraphValues {
     CGFloat paragraph_spacing, paragraph_spacing_before, max_line_spacing, min_line_spacing;
     CGFloat line_spacing_adjustment;
     CTLineBoundsOptions bounds_options;
+    uint64_t composition_language; /* CTCompositionLanguage, kept for who asks (lines are set the same) */
 };
 
 struct __CTParagraphStyle {

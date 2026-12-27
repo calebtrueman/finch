@@ -782,6 +782,12 @@ $(OUT)/finch-ct-layout-test: ct-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework CoreFoundation
 
+# What WebKit asks of CoreText (CSS families and weights, web fonts, shaping in place).
+all: $(OUT)/finch-ct-css-test
+$(OUT)/finch-ct-css-test: ct-css-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework Foundation
+
 $(OUT)/finch-ct-fonts-test: ct-fonts-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework Foundation

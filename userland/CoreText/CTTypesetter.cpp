@@ -23,6 +23,7 @@ struct __CTTypesetter {
     UBreakIterator *clusters;
     CTLineRef whole;   /* the text shaped once; lines are cut from it */
     bool reshape;      /* bidi text: lines are shaped on their own */
+    int8_t forced_level;
 };
 
 static void
@@ -65,7 +66,12 @@ CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef string, C
     t->lines = ubrk_open(UBRK_LINE, "en", (const UChar *)t->chars->data(), (int32_t)n, &err);
     err = U_ZERO_ERROR;
     t->clusters = ubrk_open(UBRK_CHARACTER, "en", (const UChar *)t->chars->data(), (int32_t)n, &err);
-    t->whole = CTLineCreateWithAttributedSubstring(t->string, CFRangeMake(0, n));
+    CFTypeRef level = options ? CFDictionaryGetValue(options, kCTTypesetterOptionForcedEmbeddingLevel) : NULL;
+    int forced;
+    if (level && CFGetTypeID(level) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)level, kCFNumberIntType, &forced) &&
+        forced >= 0 && forced < 126)
+        t->forced_level = (int8_t)(forced + 1);
+    t->whole = CTLineCreateWithAttributedSubstring(t->string, CFRangeMake(0, n), t->forced_level);
     t->reshape = CTLineHasRightToLeft(t->whole);
     /* (left-to-right text in a paragraph set right to left, too) */
     for (CFIndex i = 0; i < n && !t->reshape;) {
@@ -82,6 +88,59 @@ CTTypesetterRef
 CTTypesetterCreateWithAttributedString(CFAttributedStringRef string)
 {
     return CTTypesetterCreateWithAttributedStringAndOptions(string, NULL);
+}
+
+typedef const UniChar *(*UniCharProvider)(CFIndex index, CFIndex *count, CFDictionaryRef *attributes, void *info);
+typedef void (*UniCharDispose)(const UniChar *chars, void *info);
+
+/* The text a provider gives, asked for piece by piece until it has no more. */
+static CFAttributedStringRef
+provided_string(UniCharProvider provide, UniCharDispose dispose, void *info)
+{
+    CFMutableAttributedStringRef s = CFAttributedStringCreateMutable(NULL, 0);
+    CFAttributedStringBeginEditing(s);
+    for (CFIndex at = 0;;) {
+        CFIndex count = 0;
+        CFDictionaryRef attributes = NULL;
+        const UniChar *chars = provide(at, &count, &attributes, info);
+        if (!chars)
+            break;
+        if (count > 0) {
+            CFStringRef piece = CFStringCreateWithCharacters(NULL, chars, count);
+            CFAttributedStringReplaceString(s, CFRangeMake(at, 0), piece);
+            CFAttributedStringSetAttributes(s, CFRangeMake(at, count), attributes, true);
+            CFRelease(piece);
+        }
+        if (dispose)
+            dispose(chars, info);
+        if (count <= 0)
+            break;
+        at += count;
+    }
+    CFAttributedStringEndEditing(s);
+    return s;
+}
+
+extern "C" __attribute__((visibility("default"))) CTTypesetterRef
+CTTypesetterCreateWithUniCharProviderAndOptions(UniCharProvider provide, UniCharDispose dispose, void *info, CFDictionaryRef options)
+{
+    if (!provide)
+        return NULL;
+    CFAttributedStringRef s = provided_string(provide, dispose, info);
+    CTTypesetterRef t = CTTypesetterCreateWithAttributedStringAndOptions(s, options);
+    CFRelease(s);
+    return t;
+}
+
+extern "C" __attribute__((visibility("default"))) CTLineRef
+CTLineCreateWithUniCharProvider(UniCharProvider provide, UniCharDispose dispose, void *info)
+{
+    if (!provide)
+        return NULL;
+    CFAttributedStringRef s = provided_string(provide, dispose, info);
+    CTLineRef l = CTLineCreateWithAttributedString(s);
+    CFRelease(s);
+    return l;
 }
 
 static bool
@@ -109,7 +168,7 @@ hard_end(CTTypesetterRef t, CFIndex start)
 static CTLineRef
 make_line(CTTypesetterRef t, CFRange range)
 {
-    return t->reshape ? CTLineCreateWithAttributedSubstring(t->string, range) : CTLineCreateSlice(t->whole, range);
+    return t->reshape ? CTLineCreateWithAttributedSubstring(t->string, range, t->forced_level) : CTLineCreateSlice(t->whole, range);
 }
 
 /* The width of [start, end): less trailing whitespace for line breaks, all of it for cluster breaks. */

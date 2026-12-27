@@ -28,6 +28,7 @@ const TextStyle styles[] = {
     {"UICTFontTextStyleCaption1", 10, 0},        {"UICTFontTextStyleCaption2", 10, 0},
     {"UICTFontTextStyleCaption3", 10.5, 0.23},   {"UICTFontTextStyleExtraLargeTitle", 36, 0.4},
     {"UICTFontTextStyleExtraLargeTitle2", 28, 0.4},
+    {"UICTFontTextStyleTitle4", 38, 0},
 };
 
 const TextStyle *
@@ -132,12 +133,6 @@ CTFontDescriptorCreateForUIType(CTFontUIFontType type, CGFloat size, CFStringRef
     return d;
 }
 
-CT_SPI CTFontDescriptorRef
-CTFontDescriptorCreateWithAttributesAndOptions(CFDictionaryRef attributes, uint32_t options)
-{
-    return CTFontDescriptorCreateWithAttributes(attributes);
-}
-
 CT_SPI CGFloat
 CTFontDescriptorGetTextStyleSize(CFStringRef textStyle, CFStringRef sizeCategory, int32_t platform, const CGFloat *weight,
                                  const CGFloat *size)
@@ -150,6 +145,12 @@ CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef textStyle, CFString
 {
     const TextStyle *s = style_named(textStyle);
     return system_descriptor(s->size, s->weight, attributes);
+}
+
+CT_SPI CTFontDescriptorRef
+CTFontDescriptorCreateWithTextStyle(CFStringRef textStyle, CFStringRef sizeCategory, CFStringRef language)
+{
+    return CTFontDescriptorCreateWithTextStyleAndAttributes(textStyle, sizeCategory, NULL);
 }
 
 CT_SPI CTFontSymbolicTraits

@@ -5,11 +5,15 @@
  */
 #include "CTInternal.h"
 #include <Block.h>
+#include <stdatomic.h>
 #include <dispatch/dispatch.h>
 
 struct __CTFontDescriptor {
     CTRuntimeBase base;
     CFDictionaryRef attributes;
+    CGFontRef font;            /* the font it was made from, or NULL: its name finds one */
+    uint32_t options;
+    _Atomic(CTFontRef) resolved; /* that font, for the attributes it doesn't hold: made when first asked */
 };
 
 static void
@@ -18,12 +22,22 @@ desc_finalize(CFTypeRef cf)
     struct __CTFontDescriptor *d = (struct __CTFontDescriptor *)cf;
     if (d->attributes)
         CFRelease(d->attributes);
+    if (d->font)
+        CFRelease(d->font);
+    if (CTFontRef f = d->resolved)
+        CFRelease(f);
 }
 
 static Boolean
 desc_equal(CFTypeRef a, CFTypeRef b)
 {
-    return CFEqual(((CTFontDescriptorRef)a)->attributes, ((CTFontDescriptorRef)b)->attributes);
+    CTFontDescriptorRef x = (CTFontDescriptorRef)a, y = (CTFontDescriptorRef)b;
+    if (!CFEqual(x->attributes, y->attributes))
+        return false;
+    /* (fonts of the same name from different data differ; one by name alone is the installed one) */
+    return x->font == y->font || !x->font || !y->font ||
+           CFEqual(CFAutorelease(CTFontCreateFromGraphicsFont(x->font, 12, NULL)),
+                   CFAutorelease(CTFontCreateFromGraphicsFont(y->font, 12, NULL)));
 }
 
 static CFHashCode
@@ -61,6 +75,45 @@ CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes)
 }
 
 CTFontDescriptorRef
+CTFontDescriptorCreateWithGraphicsFont(CGFontRef font, CFDictionaryRef attributes)
+{
+    struct __CTFontDescriptor *d = (struct __CTFontDescriptor *)CTFontDescriptorCreateWithAttributes(attributes);
+    d->font = font ? (CGFontRef)CFRetain(font) : NULL;
+    return d;
+}
+
+CGFontRef CTFontDescriptorGetGraphicsFont(CTFontDescriptorRef d) { return d ? d->font : NULL; }
+uint32_t CTFontDescriptorGetStoredOptions(CTFontDescriptorRef d) { return d ? d->options : 0; }
+
+extern "C" CTFontDescriptorRef
+CTFontDescriptorCreateWithAttributesAndOptions(CFDictionaryRef attributes, uint32_t options)
+{
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes(attributes);
+    ((struct __CTFontDescriptor *)d)->options = options;
+    return d;
+}
+
+/* A copy with these attributes, which stands for the same font unless they name another. */
+static CTFontDescriptorRef
+copy_of(CTFontDescriptorRef original, CFDictionaryRef attributes)
+{
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributesAndOptions(attributes, original->options);
+    bool same = original->font != NULL;
+    for (CFStringRef key : {kCTFontNameAttribute, kCTFontFamilyNameAttribute}) {
+        CFTypeRef old = CFDictionaryGetValue(original->attributes, key), now = CFDictionaryGetValue(attributes, key);
+        if (!same || old == now || !now || (old && CFEqual(old, now)))
+            continue;
+        CFStringRef own = key == kCTFontNameAttribute ? CGFontCopyPostScriptName(original->font) : NULL;
+        same = own && CFEqual(own, now);
+        if (own)
+            CFRelease(own);
+    }
+    if (same)
+        ((struct __CTFontDescriptor *)d)->font = (CGFontRef)CFRetain(original->font);
+    return d;
+}
+
+CTFontDescriptorRef
 CTFontDescriptorCreateWithNameAndSize(CFStringRef name, CGFloat size)
 {
     CFMutableDictionaryRef a = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -90,7 +143,7 @@ CTFontDescriptorCreateCopyWithAttributes(CTFontDescriptorRef original, CFDiction
         for (CFIndex i = 0; i < n; i++)
             CFDictionarySetValue(a, keys[(size_t)i], vals[(size_t)i]);
     }
-    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes(a);
+    CTFontDescriptorRef d = copy_of(original, a);
     CFRelease(a);
     return d;
 }
@@ -151,7 +204,21 @@ CTFontDescriptorCreateCopyWithVariation(CTFontDescriptorRef original, CFNumberRe
 CTFontDescriptorRef
 CTFontDescriptorCreateCopyWithFeature(CTFontDescriptorRef original, CFNumberRef type, CFNumberRef selector)
 {
-    return original ? (CTFontDescriptorRef)CFRetain(original) : NULL;
+    if (!original || !type || !selector)
+        return original ? (CTFontDescriptorRef)CFRetain(original) : NULL;
+    const void *keys[] = {kCTFontFeatureTypeIdentifierKey, kCTFontFeatureSelectorIdentifierKey}, *vals[] = {type, selector};
+    CFDictionaryRef setting =
+        CFDictionaryCreate(NULL, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFTypeRef old = CFDictionaryGetValue(original->attributes, kCTFontFeatureSettingsAttribute);
+    CFMutableArrayRef all = old && CFGetTypeID(old) == CFArrayGetTypeID()
+                                ? CFArrayCreateMutableCopy(NULL, 0, (CFArrayRef)old)
+                                : CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFArrayAppendValue(all, setting);
+    CFDictionaryRef add = CFDictionaryCreate(NULL, (const void **)&kCTFontFeatureSettingsAttribute, (const void **)&all, 1,
+                                             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(original, add);
+    CFRelease(add), CFRelease(all), CFRelease(setting);
+    return d;
 }
 
 CFDictionaryRef
@@ -170,19 +237,21 @@ CTFontDescriptorCopyAttribute(CTFontDescriptorRef d, CFStringRef attribute)
         return CFRetain(v);
     if (CFEqual(attribute, kCTFontSizeAttribute) || CFEqual(attribute, kCTFontMatrixAttribute))
         return NULL;
-    /* from the font it names */
-    CFStringRef name = (CFStringRef)CFDictionaryGetValue(d->attributes, kCTFontNameAttribute);
-    if (!name)
-        return NULL;
-    CGFontRef cg = CTFontRegistryCopyGraphicsFont(name);
-    if (!cg)
-        return NULL;
-    CTFontRef f = CTFontCreateWithGraphicsFont(cg, 0, NULL, NULL);
-    CFRelease(cg);
-    CFTypeRef out = f ? CTFontCopyAttribute(f, attribute) : NULL;
-    if (f)
-        CFRelease(f);
-    return out;
+    /* from the font it stands for or names, or whose family it does */
+    CTFontRef f = d->resolved;
+    if (!f) {
+        CFStringRef name = (CFStringRef)CFDictionaryGetValue(d->attributes, kCTFontNameAttribute);
+        CGFontRef cg = d->font ? (CGFontRef)CFRetain(d->font) : name ? CTFontRegistryCopyGraphicsFont(name) : NULL;
+        if (!cg)
+            return NULL;
+        CFRelease(cg);
+        CTFontRef made = CTFontCreateFromDescriptor(d, 0, NULL);
+        if (atomic_compare_exchange_strong(&((struct __CTFontDescriptor *)d)->resolved, &f, made))
+            f = made;
+        else if (made)
+            CFRelease(made);
+    }
+    return f ? CTFontCopyAttribute(f, attribute) : NULL;
 }
 
 CFTypeRef
@@ -191,33 +260,6 @@ CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef d, CFStringRef attrib
     if (language)
         *language = NULL;
     return CTFontDescriptorCopyAttribute(d, attribute);
-}
-
-CFArrayRef
-CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef mandatoryAttributes)
-{
-    CTFontDescriptorRef m = CTFontDescriptorCreateMatchingFontDescriptor(d, mandatoryAttributes);
-    if (!m)
-        return NULL;
-    CFArrayRef a = CFArrayCreate(NULL, (const void **)&m, 1, &kCFTypeArrayCallBacks);
-    CFRelease(m);
-    return a;
-}
-
-CTFontDescriptorRef
-CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef d, CFSetRef mandatoryAttributes)
-{
-    if (!d)
-        return NULL;
-    CTFontRef f = CTFontCreateWithFontDescriptor(d, 0, NULL);
-    if (!f)
-        return NULL;
-    CFStringRef ps = CTFontCopyPostScriptName(f);
-    CTFontDescriptorRef out = CTFontDescriptorCreateWithNameAndSize(ps, 0);
-    if (ps)
-        CFRelease(ps);
-    CFRelease(f);
-    return out;
 }
 
 bool

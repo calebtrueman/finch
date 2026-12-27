@@ -64,7 +64,26 @@ struct __CTFont {
     std::vector<double> *coords;
     CFArrayRef cascade;                /* the fallback list its attributes gave (descriptors), or NULL */
     std::vector<CTFontRef> *fallbacks; /* fonts made for text it lacks: the list's, then the system's */
+    void *features;                    /* std::vector<hb_feature_t>: what its feature settings turn on and off, or NULL */
 };
+
+/* Attributes the SDK's headers don't declare (CTConstants.c). */
+extern "C" const CFStringRef kCTFontPostScriptNameAttribute, kCTFontCSSWeightAttribute, kCTFontCSSWidthAttribute,
+    kCTFontReferenceURLAttribute, kCTFontUserInstalledAttribute, kCTFontFallbackOptionAttribute;
+
+/* The font a descriptor stands for, when it was made from one (its data may have no name another
+   font doesn't have): kept through copies until they name another. */
+CT_PRIVATE CTFontDescriptorRef CTFontDescriptorCreateWithGraphicsFont(CGFontRef font, CFDictionaryRef attributes);
+CT_PRIVATE CGFontRef CTFontDescriptorGetGraphicsFont(CTFontDescriptorRef d);
+CT_PRIVATE uint32_t CTFontDescriptorGetStoredOptions(CTFontDescriptorRef d);
+/* A font as its descriptor asks, which doesn't keep the descriptor. */
+CT_PRIVATE CTFontRef CTFontCreateFromDescriptor(CTFontDescriptorRef d, CGFloat size, const CGAffineTransform *matrix);
+CT_PRIVATE CTFontRef CTFontCreateFromGraphicsFont(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix);
+
+/* Feature settings (kCTFontFeatureSettingsAttribute) for HarfBuzz (CTFontFeatures.cpp). */
+CT_PRIVATE void *CTFontFeaturesCreate(CFTypeRef settings);
+CT_PRIVATE void CTFontFeaturesDestroy(void *features);
+CT_PRIVATE bool CTFontFeaturesEqual(const void *a, const void *b);
 
 /* A table of the font's file (face 0), or NULL. */
 CT_PRIVATE const uint8_t *CTFontTable(CTFontRef f, uint32_t tag, size_t *length);
