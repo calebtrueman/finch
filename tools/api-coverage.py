@@ -30,7 +30,7 @@ APP_SWEEP_CACHE = ROOT / "build/api-coverage-app-sweep.json"
 REPORT_MARKDOWN = ROOT / "docs/COMPATIBILITY.md"
 RESPONDER_SOURCE = ROOT / "tools/api-audit/responds.m"
 RESPONDER = ROOT / "build/tools/api-coverage-responds"
-CACHE_SCHEMA = 5
+CACHE_SCHEMA = 6
 OBJC_FILTER_SCHEMA = 1
 INTERFACE_NAME = "arm64e-apple-macos.swiftinterface"
 _RUNTIME_IDENTITY_UNSET = object()
@@ -450,11 +450,15 @@ def add_item(items, item_id, kind, name, check):
 
 def swift_nodes(root, module_name):
     found = {}
-    def walk(node):
+    def walk(node, imported=False):
         if isinstance(node, dict):
             kind = node.get("declKind")
             attrs = node.get("declAttributes", [])
-            if (kind in SWIFT_DECL_KINDS and node.get("usr") and
+            # What stands in a C or Objective-C type itself, not in an extension of it, was made by
+            # the compiler as it read the header (a C enum's rawValue, say). Every client makes its
+            # own, so no library has it or can lack it.
+            made = imported and not node.get("isFromExtension")
+            if (kind in SWIFT_DECL_KINDS and node.get("usr") and not made and
                     not any(a in attrs for a in ("SPI", "SPIAccessControl", "Unavailable", "Hidden")) and
                     not node.get("name", "").startswith("_") and
                     (node.get("moduleName") in (None, module_name))):
@@ -472,11 +476,15 @@ def swift_nodes(root, module_name):
                             check["accessors"].append(symbol)
                     label = node.get("printedName") or node.get("name") or usr
                     found[item_id] = {"id": item_id, "kind": "swift", "name": label, "check": check}
+            if kind:
+                # (c:@M@ is a type written in Swift, for Objective-C to see)
+                usr = node.get("usr", "")
+                imported = made or (usr.startswith("c:") and not usr.startswith("c:@M@"))
             for value in node.values():
-                walk(value)
+                walk(value, imported)
         elif isinstance(node, list):
             for value in node:
-                walk(value)
+                walk(value, imported)
     walk(root)
     return list(found.values())
 
@@ -773,6 +781,39 @@ def dylib_spec(tbd, sdk):
             "binary": None}
 
 
+def framework_stubs(specs):
+    """Other names in the SDK for a framework's own library, each with that framework's ID.
+
+    A library that moved into a framework (libswiftNetwork), and an umbrella's link to a framework
+    that also stands by itself, have stubs with that framework's install name. They are the same
+    image, which counts once, and by the framework's headers: a bare stub's list has no headers to
+    tell what in it is public. Umbrellas still count it through what they re-export."""
+    by_install = {}
+    for spec in specs:
+        if not spec.get("tbd"):
+            continue
+        try:
+            install = tbd_exports(spec["tbd"])["install_name"]
+        except (OSError, RuntimeError):
+            continue
+        if install:
+            by_install.setdefault(install, []).append(spec)
+    stubs = {}
+    for install, same in by_install.items():
+        # (a framework's library is named as the framework; libBLAS.dylib inside vecLib isn't)
+        path = Path(install)
+        if not any(parent.name == path.name + ".framework" for parent in path.parents):
+            continue
+        frameworks = [spec for spec in same if spec["kind"] == "framework"]
+        if not frameworks:
+            continue
+        own = min(frameworks, key=lambda spec: (spec["id"].count("/"), spec["id"]))
+        for spec in same:
+            if spec is not own:
+                stubs[spec["id"]] = own["id"]
+    return stubs
+
+
 def framework_specs(sdk):
     specs = []
     framework_root = sdk / "System/Library/Frameworks"
@@ -793,6 +834,8 @@ def framework_specs(sdk):
     unique = {}
     for spec in specs:
         unique[spec["id"]] = spec
+    for spec_id, framework_id in framework_stubs(unique.values()).items():
+        del unique[spec_id]
     return sorted(unique.values(), key=lambda item: item["id"].casefold())
 
 
@@ -1434,7 +1477,9 @@ def markdown_report(report):
         "do not prove matching behavior. Public framework bundles, including nested "
         "subframeworks, and public dylib stubs under usr/lib, including its subfolders, "
         "are included. PrivateFrameworks "
-        "and underscore-named framework bundles are excluded.", "",
+        "and underscore-named framework bundles are excluded. A stub that is another name "
+        "for a listed framework's library is counted once, with that framework, and what the "
+        "Swift compiler itself adds to imported C types is not counted.", "",
         "Behavior-verified counts come from item IDs in build/compat-results/*.json. "
         "Generated comparison records count only when the item's run matches the saved SDK, "
         "test code, and Finch image for this report, the Finch image was loaded during the run, "

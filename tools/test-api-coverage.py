@@ -123,6 +123,36 @@ exports:
         self.assertEqual(by_id["Parent/libChild"]["kind"], "dylib")
         self.assertIn("rdma/libibverbs", by_id)
 
+    def test_other_names_for_a_frameworks_library_are_not_counted_again(self):
+        def stub(install, symbol):
+            return (f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64e-macos ]\ninstall-name: '{install}'\n"
+                    f"exports:\n  - targets: [ arm64e-macos ]\n    symbols: [ {symbol} ]\n")
+
+        with tempfile.TemporaryDirectory() as folder:
+            sdk = Path(folder)
+            frameworks = sdk / "System/Library/Frameworks"
+            thing = frameworks / "Thing.framework/Versions/A"
+            thing.mkdir(parents=True)
+            install = "/System/Library/Frameworks/Thing.framework/Versions/A/"
+            (thing / "Thing.tbd").write_text(stub(install + "Thing", "_thing"))
+            (thing / "libPart.tbd").write_text(stub(install + "libPart.dylib", "_part"))
+            nested = frameworks / "Umbrella.framework/Frameworks/Thing.framework"
+            nested.mkdir(parents=True)
+            (nested / "Thing.tbd").write_text(stub(install + "Thing", "_thing"))
+            (frameworks / "Umbrella.framework/Umbrella.tbd").write_text(
+                stub("/System/Library/Frameworks/Umbrella.framework/Umbrella", "_umbrella") +
+                f"reexported-libraries:\n  - targets: [ arm64e-macos ]\n    libraries: [ '{install}Thing' ]\n")
+            swift = sdk / "usr/lib/swift"
+            swift.mkdir(parents=True)
+            (swift / "libswiftThing.tbd").write_text(stub(install + "Thing", "_thing"))
+            (swift.parent / "libpart.tbd").write_text(stub(install + "libPart.dylib", "_part"))
+            (swift.parent / "libother.tbd").write_text(stub("/usr/lib/libother.dylib", "_other"))
+            specs = coverage.framework_specs(sdk)
+            coverage.resolve_reexports(specs, sdk)
+        by_id = {spec["id"]: spec for spec in specs}
+        self.assertEqual(set(by_id), {"Thing", "Umbrella", "libpart", "libother"})
+        self.assertEqual(by_id["Umbrella"]["reexport_ids"], ["Thing"])
+
     def test_reexported_apis_join_the_parent_manifest(self):
         item = {"id": "c:_childCall", "kind": "C symbol", "name": "childCall",
                 "check": {"type": "symbol", "symbol": "_childCall"}}
@@ -226,6 +256,29 @@ API_UNAVAILABLE_END
         self.assertTrue(coverage.swift_symbol_present(items[0]["check"], {"_$sExample4sendyyF"}))
         type_check = {"kind": "Struct", "mangled": "$sExample5ThingV", "accessors": []}
         self.assertTrue(coverage.swift_symbol_present(type_check, {"_$sExample5ThingVMa"}))
+
+    def test_members_the_compiler_gives_imported_types_are_left_out(self):
+        root = {"children": [
+            {"declKind": "Struct", "name": "state_t", "usr": "c:@EA@state_t", "moduleName": "Example", "children": [
+                {"declKind": "Var", "name": "rawValue", "usr": "s:So7state_ta8rawValues6UInt32Vvp",
+                 "mangledName": "$sSo7state_ta8rawValues6UInt32Vvp", "moduleName": "Example"},
+                {"declKind": "Var", "name": "isLast", "usr": "s:So7state_ta7ExampleE6isLastSbvp",
+                 "mangledName": "$sSo7state_ta7ExampleE6isLastSbvp", "moduleName": "Example",
+                 "isFromExtension": True},
+                {"declKind": "Struct", "name": "Part", "usr": "s:So7state_ta7ExampleE4PartV",
+                 "mangledName": "$sSo7state_ta7ExampleE4PartV", "moduleName": "Example", "isFromExtension": True,
+                 "children": [{"declKind": "Var", "name": "size", "usr": "s:So7state_ta7ExampleE4PartV4sizeSivp",
+                               "mangledName": "$sSo7state_ta7ExampleE4PartV4sizeSivp", "moduleName": "Example"}]}]},
+            {"declKind": "Struct", "name": "Own", "usr": "s:7Example3OwnV", "mangledName": "$s7Example3OwnV",
+             "moduleName": "Example", "children": [
+                {"declKind": "Var", "name": "rawValue", "usr": "s:7Example3OwnV8rawValueSivp",
+                 "mangledName": "$s7Example3OwnV8rawValueSivp", "moduleName": "Example"}]},
+            {"declKind": "Class", "name": "View", "usr": "c:@M@Example@objc(cs)View", "mangledName": "$s7Example4ViewC",
+             "moduleName": "Example", "children": [
+                {"declKind": "Var", "name": "subjects", "usr": "s:7Example4ViewC8subjectsSaySSGvp",
+                 "mangledName": "$s7Example4ViewC8subjectsSaySSGvp", "moduleName": "Example"}]}]}
+        self.assertEqual([item["name"] for item in coverage.swift_nodes(root, "Example") if item["name"] != "View"],
+                         ["isLast", "Part", "size", "Own", "rawValue", "subjects"])
 
     def test_swift_symbols_cover_constructor_and_enum_case_abi_names(self):
         constructor = {"kind": "Constructor", "mangled": "$sExample5ThingV3rawACSi_tKc"}
