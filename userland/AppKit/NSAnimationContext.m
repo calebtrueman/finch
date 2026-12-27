@@ -22,6 +22,7 @@
     CAMediaTimingFunction *_timing;
     void (^_completion)(void);
     BOOL _implicit;
+    NSMutableArray *_ending;   /* a group's handler, for its transaction to run */
 }
 
 static NSString *const kStack = @"FinchAnimationContextStack";
@@ -53,6 +54,7 @@ stack(void)
 {
     [_timing release];
     [_completion release];
+    [_ending release];
     [super dealloc];
 }
 
@@ -70,6 +72,16 @@ stack(void)
     [outer setCompletionHandler:nil];
     [stack() addObject:c];
     [c release];
+    /* a transaction to match: its animations take the group's timing, and end before the handler */
+    NSMutableArray *ending = c->_ending = [[NSMutableArray alloc] init];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        if ([ending count])
+            ((void (^)(void))ending[0])();
+    }];
+    [CATransaction setAnimationDuration:outer->_duration];
+    if (outer->_timing)
+        [CATransaction setAnimationTimingFunction:outer->_timing];
 }
 
 + (void)endGrouping
@@ -80,9 +92,11 @@ stack(void)
     NSAnimationContext *saved = [[[s lastObject] retain] autorelease];
     NSAnimationContext *current = [self currentContext];
     if (current->_completion)
-        dispatch_async(dispatch_get_main_queue(), current->_completion);
-    [current setDuration:saved->_duration];
-    [current setTimingFunction:saved->_timing];
+        [saved->_ending addObject:current->_completion];
+    [CATransaction commit];
+    current->_duration = saved->_duration;
+    [current->_timing autorelease];
+    current->_timing = [saved->_timing retain];
     [current setAllowsImplicitAnimation:saved->_implicit];
     [current setCompletionHandler:saved->_completion];
     [s removeLastObject];
@@ -108,9 +122,20 @@ stack(void)
 }
 
 - (NSTimeInterval)duration { return _duration; }
-- (void)setDuration:(NSTimeInterval)d { _duration = d; }
+- (void)setDuration:(NSTimeInterval)d
+{
+    _duration = d;
+    if ([stack() count] > 1)
+        [CATransaction setAnimationDuration:d];
+}
 - (CAMediaTimingFunction *)timingFunction { return _timing; }
-- (void)setTimingFunction:(CAMediaTimingFunction *)f { [_timing autorelease]; _timing = [f retain]; }
+- (void)setTimingFunction:(CAMediaTimingFunction *)f
+{
+    [_timing autorelease];
+    _timing = [f retain];
+    if ([stack() count] > 1)
+        [CATransaction setAnimationTimingFunction:f];
+}
 - (void (^)(void))completionHandler { return _completion; }
 - (void)setCompletionHandler:(void (^)(void))h { [_completion autorelease]; _completion = [h copy]; }
 - (BOOL)allowsImplicitAnimation { return _implicit; }

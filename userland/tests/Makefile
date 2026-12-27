@@ -613,6 +613,16 @@ $(STAND_IN): usernotification-stand-in.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -dynamiclib -install_name @executable_path/$(@F) -o $@ $<
 
+# Core Animation's timing and values (as macOS's), and on Finch's screen.
+all: $(OUT)/finch-ca-animation-test $(OUT)/finch-appkit-animation-window-test
+$(OUT)/finch-ca-animation-test: ca-animation-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework QuartzCore -framework AppKit -framework OpenGL
+
+$(OUT)/finch-appkit-animation-window-test: appkit-animation-window-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
 all: $(OUT)/finch-appkit-notices-window-test
 $(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(STAND_IN) -framework AppKit -lbsm ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics

@@ -8,9 +8,11 @@
  * nothing, as there's no animation clock yet.
  */
 #import <CoreText/CoreText.h>
-#import <QuartzCore/QuartzCore.h>
+#import "CAPlay_Finch.h"
 
 @interface CALayer (FinchPrivate)
+- (void)_finchWillChange:(NSString *)key;
+- (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay;
 - (void)_finchRenderInContext:(CGContextRef)cg;
 - (void)_finchDrawContent:(CGContextRef)cg;
 @end
@@ -31,13 +33,20 @@ set_color(CGColorRef *slot, CGColorRef c)
 
 #define COPY_PROP(type, get, set, ivar)                 \
     -(type)get { return ivar; }                         \
-    -(void)set:(type)v { [ivar autorelease]; ivar = [v copy]; }
+    -(void)set:(type)v { [self _finchWillChange:@#get]; [ivar autorelease]; ivar = [v copy]; [self _finchChanged]; }
 #define SCALAR_PROP(type, get, set, ivar) \
     -(type)get { return ivar; }           \
-    -(void)set:(type)v { ivar = v; }
+    -(void)set:(type)v                    \
+    {                                     \
+        if (!memcmp(&v, &ivar, sizeof v)) \
+            return;                       \
+        [self _finchWillChange:@#get];    \
+        ivar = v;                         \
+        [self _finchChanged];             \
+    }
 #define COLOR_PROP(get, set, ivar)        \
     -(CGColorRef)get { return ivar; }     \
-    -(void)set:(CGColorRef)c { set_color(&ivar, c); }
+    -(void)set:(CGColorRef)c { [self _finchWillChange:@#get]; set_color(&ivar, c); [self _finchChanged]; }
 
 #pragma mark CAShapeLayer
 
@@ -81,9 +90,11 @@ set_color(CGColorRef *slot, CGColorRef c)
 - (CGPathRef)path { return _path; }
 - (void)setPath:(CGPathRef)p
 {
+    [self _finchWillChange:@"path"];
     CGPathRef copy = p ? CGPathCreateCopy(p) : NULL;
     CGPathRelease(_path);
     _path = copy;
+    [self _finchChanged];
 }
 COLOR_PROP(fillColor, setFillColor, _fillColor)
 COLOR_PROP(strokeColor, setStrokeColor, _strokeColor)
@@ -111,7 +122,9 @@ SCALAR_PROP(CGFloat, lineDashPhase, setLineDashPhase, _lineDashPhase)
             CGContextFillPath(cg);
     }
     if (_strokeColor && _lineWidth > 0 && _strokeEnd > _strokeStart) {
-        CGContextAddPath(cg, _path);
+        CGPathRef part = _strokeStart > 0 || _strokeEnd < 1 ? FinchPathPart(_path, _strokeStart, _strokeEnd) : CGPathRetain(_path);
+        CGContextAddPath(cg, part);
+        CGPathRelease(part);
         CGContextSetStrokeColorWithColor(cg, _strokeColor);
         CGContextSetLineWidth(cg, _lineWidth);
         CGContextSetMiterLimit(cg, _miterLimit);
@@ -421,14 +434,7 @@ SCALAR_PROP(float, instanceAlphaOffset, setInstanceAlphaOffset, _da)
         CGContextSaveGState(cg);
         CGContextConcatCTM(cg, t);
         CGContextSetAlpha(cg, MIN(alpha, 1));
-        for (CALayer *s in [self sublayers]) {
-            CGContextSaveGState(cg);
-            CGRect f = [s frame];
-            CGRect b = [s bounds];
-            CGContextTranslateCTM(cg, f.origin.x - b.origin.x, f.origin.y - b.origin.y);
-            [s _finchRenderInContext:cg];
-            CGContextRestoreGState(cg);
-        }
+        [self _finchDrawSublayers:cg after:_instanceDelay * (double)i];
         CGContextRestoreGState(cg);
     }
 }

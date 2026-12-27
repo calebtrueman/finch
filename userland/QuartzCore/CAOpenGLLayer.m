@@ -4,7 +4,7 @@
  * Finch uses Mesa's software CGL context, then hands its pixels to the same
  * CoreGraphics path as other layer contents.
  */
-#import <QuartzCore/QuartzCore.h>
+#import "CAPlay_Finch.h"
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
@@ -222,6 +222,8 @@ release_pixels(void *info, const void *data, size_t size)
 
 - (void)dealloc
 {
+    if (_layer)
+        FinchLayerSetRendered(_layer, NO);
     [_layer release];
     CGLReleaseContext(_context);
     CGColorSpaceRelease(_colorspace);
@@ -232,8 +234,12 @@ release_pixels(void *info, const void *data, size_t size)
 - (void)setLayer:(CALayer *)layer
 {
     [layer retain];
+    if (_layer)
+        FinchLayerSetRendered(_layer, NO);
     [_layer release];
     _layer = layer;
+    if (layer)
+        FinchLayerSetRendered(layer, YES);
     _updates = CGRectNull;
 }
 
@@ -279,7 +285,7 @@ release_pixels(void *info, const void *data, size_t size)
         return;
     CGContextClearRect(cg, CGRectMake(0, 0, width, height));
     CGContextTranslateCTM(cg, -_bounds.origin.x, -_bounds.origin.y);
-    [_layer renderInContext:cg];
+    FinchCALayerDraw(_layer, cg, _frameTime);
 
     const void *pixels = CGBitmapContextGetData(cg);
     size_t rowBytes = CGBitmapContextGetBytesPerRow(cg);
@@ -308,7 +314,7 @@ release_pixels(void *info, const void *data, size_t size)
     _updates = CGRectNull;
 }
 
-- (CFTimeInterval)nextFrameTime { return INFINITY; }
+- (CFTimeInterval)nextFrameTime { return FinchIsPlaying(_layer) ? _frameTime : INFINITY; }
 - (void)endFrame { _frameOpen = NO; }
 
 @end

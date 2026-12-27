@@ -11,6 +11,7 @@
  * calls -drawRect: with an NSGraphicsContext whose CTM is the view's.
  */
 #import "AppKit_Finch.h"
+#import <QuartzCore/QuartzCore.h>
 #import "NSView_Finch.h"
 #import <objc/runtime.h>
 
@@ -363,13 +364,37 @@ did_move_to_window(NSView *view, NSWindow *window)
  * it is; a view given a layer hosts that one. Finch has no render server: when the view
  * tree draws, a view's layer is rendered (its contents, own drawing and sublayers) in the
  * view's bounds after the view draws itself and before its subviews, and layer changes
- * mark the view that shows them for display (FinchCALayerDidChange).
+ * and the frames of their animations mark the view that shows them for display
+ * (FinchCALayerDidChange).
  */
 /* OpenGL surfaces (NSOpenGLView's and other GL views'): asked for, kept. */
 - (BOOL)wantsBestResolutionOpenGLSurface { return _f.bestResolutionGL; }
 - (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag { _f.bestResolutionGL = flag; }
 - (BOOL)wantsExtendedDynamicRangeOpenGLSurface { return _f.extendedRangeGL; }
 - (void)setWantsExtendedDynamicRangeOpenGLSurface:(BOOL)flag { _f.extendedRangeGL = flag; }
+
+/* As its layer's delegate: a view's own layer changes at once, but for what a group that allows
+   implicit animation changes. */
+- (id)actionForLayer:(CALayer *)layer forKey:(NSString *)key
+{
+    static NSSet *animated, *transitions;
+    if (!animated) {
+        animated = [[NSSet alloc] initWithObjects:@"bounds", @"position", @"zPosition", @"anchorPoint", @"transform", @"sublayerTransform", @"opacity",
+                                                  @"backgroundColor", @"borderColor", @"borderWidth", @"cornerRadius", @"shadowColor", @"shadowOpacity",
+                                                  @"shadowOffset", @"shadowRadius", @"contentsRect", nil];
+        transitions = [[NSSet alloc] initWithObjects:@"hidden", @"onOrderIn", @"onOrderOut", nil];
+    }
+    if (![[NSAnimationContext currentContext] allowsImplicitAnimation] || [key isEqualToString:@"contents"])
+        return [NSNull null];
+    if ([transitions containsObject:key])
+        return [CATransition animation];
+    if (![animated containsObject:key])
+        return nil;
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:key];
+    [a setFromValue:[([layer presentationLayer] ?: layer) valueForKey:key]];
+    [a setTimingFunction:[CATransaction animationTimingFunction]];
+    return a;
+}
 
 - (BOOL)wantsLayer { return _f.wantsLayer; }
 - (BOOL)_finchHasBackingLayer { return _layer && _f.layerBacked && [_layer delegate] == (id)self; }
@@ -1433,7 +1458,11 @@ render_layer(NSView *view, CGContextRef cg, NSRect r, CGAffineTransform base)
        layer's geometry, so its contentsAreFlipped is YES; Finch's SwiftUI and layer drawing
        still expect this arrangement.) */
     [layer layoutIfNeeded];
-    [layer renderInContext:cg];
+    extern void FinchCALayerDraw(CALayer *, CGContextRef, CFTimeInterval) __attribute__((weak_import));
+    if (FinchCALayerDraw)
+        FinchCALayerDraw(layer, cg, CACurrentMediaTime());   /* (as it is animated now) */
+    else
+        [layer renderInContext:cg];
     CGContextRestoreGState(cg);
 }
 
@@ -1453,9 +1482,20 @@ layer_changed(CALayer *layer)
         fprintf(stderr, "display: layer %p changed outside a view's tree (root %p, owner %p)\n", layer, root, owner);
 }
 
+/* Whether a tree of layers is on the screen, where its animations play. */
+static BOOL
+layer_is_shown(CALayer *root)
+{
+    NSView *owner = objc_getAssociatedObject(root, &layer_owner_key);
+    return owner && [owner layer] == root && [[owner window] isVisible];
+}
+
 void
 FinchViewInstallLayerHook(void)
 {
+    extern BOOL (*FinchCALayerIsShown)(CALayer *) __attribute__((weak_import));
+    if (&FinchCALayerIsShown && !FinchCALayerIsShown)
+        FinchCALayerIsShown = layer_is_shown;
     extern void (*FinchCALayerDidChange)(CALayer *) __attribute__((weak_import));
     if (&FinchCALayerDidChange && !FinchCALayerDidChange)
         FinchCALayerDidChange = layer_changed;

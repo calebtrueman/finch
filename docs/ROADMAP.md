@@ -53,7 +53,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] Foundation: the rest of the public API, by what apps use.
 - [ ] CoreGraphics, CoreText, ImageIO: tone-mapped drawing by default and with EXR gamma, colour-managed CMYK; writing HEIC and AVIF, depth and gain maps; OpenType-SVG glyphs. Done: AVIF, and HEIC pixels where the optional HEVC module is built (`FINCH_HEVC=1`), GIF writing, XMP and metadata, justification, colour glyphs and font fallback as macOS's.
 - [ ] AppKit: every public class and method, as Apple's answer them. Controllers and their bindings (trees, outlines, browsers, Core Data, documents) are done; symbol effects move whole symbols, as Finch's have no layers; pasteboards detect links, email addresses, phone numbers and numbers, and not yet postal addresses, dates, money, flights or parcels.
-- [ ] QuartzCore: on-screen animation playback and a render server.
+- [ ] QuartzCore: transitions, animator proxies, perspective and a render server. Done: layer animations play on the screen, timed and valued as macOS's.
 - [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.
 - [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
 - [ ] Networking: HTTP/3; QUIC, DTLS and proxies in Network (its Swift and C API are there, WebSocket, framers and structured connections included); NetworkExtension.

@@ -1,6 +1,6 @@
 # QuartzCore (Core Animation)
 
-Updated 2026-10-17.
+Updated 2026-12-27.
 
 Finch builds its own `QuartzCore.framework` from `userland/QuartzCore`. It uses
 manual retain and release, like Finch's Foundation and AppKit. It does not use
@@ -14,12 +14,33 @@ the view that owns a layer when its contents need a redraw. `renderInContext:`
 draws a layer tree into a CoreGraphics bitmap. Shape, gradient and text layers
 draw through CoreGraphics and CoreText. Replicator layers draw their copies.
 
-Animations keep their values and callbacks, but Finch has no render server or
-animation clock to play them. An added animation is removed after a short turn
-and its delegate is told that it did not finish. `presentationLayer` returns
-nil, `modelLayer` returns the layer itself, and layer timing setters do not
-change a clock. `CADisplayLink` uses a run-loop timer, so its ticks are not tied
-to screen refresh.
+### Animations
+
+Finch has no render server: the process that owns a layer tree also animates it.
+
+- `CAPlay.m` is the clock. A commit, at the end of the outermost transaction or of the main
+  run loop's turn, starts the animations added to trees that show (in a visible window, or
+  a `CARenderer`'s). A 60 Hz timer, which runs only while something plays, has the views
+  that show them draw again, and ends what is over: delegates, then keys, are as Core
+  Animation's, and a transaction's completion block waits for its animations.
+- `CAValues.m` works out the values: timing (begin, speed, offset, repeats, reversing, fill
+  modes), from/to/by, keyframes in every calculation mode, along paths and with rotation,
+  springs, groups, additive and cumulative animations, value functions, and key paths into
+  points, sizes, rectangles and transforms. Transforms are taken apart to mix them.
+- `presentationLayer` is a copy of the layer (`initWithLayer:`) with those values, as of the
+  last commit. Windows draw animated layers as their presentation; an app's own
+  `renderInContext:` draws the model, as Core Animation's.
+- Changing an animatable property of a layer that shows adds the same implicit animation as
+  Core Animation. A view's own layer changes at once unless an `NSAnimationContext` group
+  allows implicit animation. Groups are transactions, so their handlers wait too.
+- Layers have their own timing (`speed`, `timeOffset`, `beginTime`), and time converts
+  between layers.
+
+Not there, or different: a `CATransition` takes its time and tells its delegate, but the new
+state shows at once; `CADisplayLink` and the clock are run-loop timers, not tied to the
+screen's refresh, and stop while the main thread is busy; view and window `animator` proxies
+still set their values at once; `renderInContext:` flattens 3D to its affine part, so
+perspective doesn't show.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit
 particles. `CAMetalLayer` keeps its public settings, but there is no Metal
@@ -35,7 +56,7 @@ contents. The hook is Finch's own; Apple's CGL has no such entry points.
 `CARenderer` accepts a CGL context, draws its layer tree into a CoreGraphics
 bitmap, then copies the bitmap into the context with OpenGL. It tracks the union
 of requested update rectangles, but each render draws the full bounds. Its next
-frame time is infinite because it has no animation clock.
+frame time is the current one while its layers animate, and infinite otherwise.
 
 The renderer honors its CoreGraphics color-space option. The Metal texture and
 Metal command-queue paths are unavailable without a Metal device. The OpenGL
@@ -90,6 +111,10 @@ Music imports private `CAMeshTransform`, and Weather imports private
 `CADisplay`. Finch leaves these out because it has no matching private service.
 
 ## Checks
+
+`ca-animation-test` compares 117 lines of animation behaviour with Core Animation, with the
+layers' clock stopped and moved by hand. `appkit-animation-window-test` watches the headless
+window server's screen while layers move, fade, stroke and draw themselves (Finch only).
 
 `userland/tests/coreimage-test.m` compares typed filter properties and selected
 filter output pixels with Apple's framework. `userland/tests/quartzcore-test.m`

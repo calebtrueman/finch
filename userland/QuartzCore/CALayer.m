@@ -7,12 +7,16 @@
  * transform (its affine part, for frames and conversions). Rendering is
  * -renderInContext:, through CoreGraphics: background, contents (with its
  * gravity), the layer's own drawing, sublayers by zPosition, border, with
- * corner masking, opacity and shadow. Finch has no render server yet, so
- * animations are kept but not played: model values are what draws.
+ * corner masking, opacity and shadow. That draws the model's values, as
+ * Core Animation's does; what a screen shows is drawn by FinchCALayerDraw,
+ * where a layer that is animated draws as its presentation (CAPlay.m has the
+ * clock, CAValues.m the values).
  */
-#import <QuartzCore/QuartzCore.h>
+#import "CAPlay_Finch.h"
 #import <objc/runtime.h>
 #include <ctype.h>
+#include <dlfcn.h>
+#include <pthread.h>
 
 /* NSImage, which is AppKit's: asked for through this, without linking AppKit. */
 @interface NSObject (FinchContentsImage)
@@ -26,11 +30,14 @@ __attribute__((visibility("default"))) void (*FinchCALayerDidChange)(CALayer *la
 static void
 changed(CALayer *layer)
 {
-    if (FinchCALayerDidChange)
+    if (FinchCALayerDidChange && [layer modelLayer] == layer)
         FinchCALayerDidChange(layer);
 }
 
 @interface CALayer (FinchPrivate)
+- (void)_finchWillChange:(NSString *)key;
+- (void)_finchDrawContents:(id)contents in:(CGContextRef)cg;
+- (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay;
 - (void)_finchRenderInContext:(CGContextRef)cg;
 - (void)_finchDrawContent:(CGContextRef)cg;
 @end
@@ -40,6 +47,14 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
 @interface CALayer (FinchSwiftUIProperties)
 - (BOOL)allowsHitTesting; /* CAPrivate2.m */
 @end
+
+static void
+set_color(CGColorRef *slot, CGColorRef c)
+{
+    CGColorRetain(c);
+    CGColorRelease(*slot);
+    *slot = c;
+}
 
 @implementation CALayer {
     CGRect _bounds;
@@ -70,6 +85,14 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
     CAAutoresizingMask _autoresizingMask;
     id<CALayoutManager> _layoutManager;
     NSMutableArray *_constraints;
+    CALayer *_model;       /* a presentation layer's, retained */
+    CALayer *_masked;      /* the layer this one masks, not retained */
+    NSMutableDictionary<NSString *, id> *_shown;   /* values changed since the last commit, as they were (NSNull: nil) */
+    FinchTiming _timing, _committedTiming;
+    BOOL _autoreverses;
+    CAMediaTimingFillMode _fillMode;
+    id _fadeFrom;          /* contents a presentation layer fades from, and how far it is */
+    CGFloat _fade;
     struct {
         unsigned hidden : 1;
         unsigned masksToBounds : 1;
@@ -83,6 +106,7 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
         unsigned shouldRasterize : 1;
         unsigned allowsEdgeAntialiasing : 1;
         unsigned allowsGroupOpacity : 1;
+        unsigned committed : 1;   /* in a tree that shows, as of the last commit */
     } _f;
 }
 
@@ -119,11 +143,45 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
         _edgeMask = kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
         _f.doubleSided = YES;
         _f.allowsGroupOpacity = YES;
+        _timing.speed = 1;
+        _timing.duration = INFINITY;
+        _committedTiming = _timing;
+        _fillMode = [kCAFillModeRemoved copy];
     }
     return self;
 }
 
-/* A copy of another layer's model values: what -presentationLayer and -initWithLayer: start from. */
+/* The instance variables a class of QuartzCore's or AVFoundation's own adds to a layer, copied: what a
+   presentation layer needs to draw as its model does. Objects are retained. */
+static void
+copy_ivars(Class cls, id from, id to)
+{
+    unsigned count = 0;
+    Ivar *ivars = class_copyIvarList(cls, &count);
+    for (unsigned i = 0; i < count; i++) {
+        const char *type = ivar_getTypeEncoding(ivars[i]);
+        ptrdiff_t at = ivar_getOffset(ivars[i]);
+        NSUInteger size = 0;
+        if (!type || !*type)
+            continue;
+        NSGetSizeAndAlignment(type, &size, NULL);
+        void *a = (char *)from + at, *b = (char *)to + at;
+        BOOL cf = !strncmp(type, "^{CG", 4) || (!strcmp(type, "^v") && !strcmp(ivar_getName(ivars[i]), "_font"));
+        if (type[0] == '@' || cf) {
+            CFTypeRef v = *(CFTypeRef *)a, old = *(CFTypeRef *)b;
+            if (v)
+                CFRetain(v);
+            *(CFTypeRef *)b = v;
+            if (old)
+                CFRelease(old);
+        } else if (type[0] != '^') {
+            memcpy(b, a, size);
+        }
+    }
+    free(ivars);
+}
+
+/* A copy of another layer's own values: what -presentationLayer starts from. */
 - (instancetype)initWithLayer:(id)other
 {
     self = [self init];
@@ -132,15 +190,47 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
         _bounds = o->_bounds;
         _position = o->_position;
         _anchorPoint = o->_anchorPoint;
+        _anchorPointZ = o->_anchorPointZ;
         _zPosition = o->_zPosition;
         _transform = o->_transform;
         _sublayerTransform = o->_sublayerTransform;
+        _contentsRect = o->_contentsRect;
+        _contentsCenter = o->_contentsCenter;
+        _contentsScale = o->_contentsScale;
+        _rasterizationScale = o->_rasterizationScale;
         _opacity = o->_opacity;
-        _f = o->_f;
-        [self setContents:o->_contents];
-        [self setBackgroundColor:o->_backgroundColor];
-        _cornerRadius = o->_cornerRadius;
+        _shadowOpacity = o->_shadowOpacity;
+        _shadowRadius = o->_shadowRadius;
+        _shadowOffset = o->_shadowOffset;
         _borderWidth = o->_borderWidth;
+        _cornerRadius = o->_cornerRadius;
+        _maskedCorners = o->_maskedCorners;
+        _edgeMask = o->_edgeMask;
+        _delegate = o->_delegate;
+        _autoresizingMask = o->_autoresizingMask;
+        _timing = o->_timing;
+        _autoreverses = o->_autoreverses;
+        _f = o->_f;
+        _f.committed = NO;
+        set_color(&_backgroundColor, o->_backgroundColor);
+        set_color(&_borderColor, o->_borderColor);
+        set_color(&_shadowColor, o->_shadowColor);
+        CGPathRetain(o->_shadowPath);
+        _shadowPath = o->_shadowPath;
+        [_contentsGravity release], _contentsGravity = [o->_contentsGravity copy];
+        [_minFilter release], _minFilter = [o->_minFilter copy];
+        [_magFilter release], _magFilter = [o->_magFilter copy];
+        [_fillMode release], _fillMode = [o->_fillMode copy];
+        _contents = [o->_contents retain];
+        _name = [o->_name copy];
+        _style = [o->_style copy];
+        _actions = [o->_actions copy];
+        _values = [o->_values mutableCopy];
+        for (Class c = [o class]; c && c != [CALayer class]; c = class_getSuperclass(c)) {
+            const char *image = class_getImageName(c);
+            if (image && [self isKindOfClass:c] && (strstr(image, "/QuartzCore.framework/") || strstr(image, "/AVFoundation.framework/")))
+                copy_ivars(c, o, self);
+        }
     }
     return self;
 }
@@ -176,6 +266,12 @@ void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGIm
 {
     for (CALayer *s in _sublayers)
         s->_superlayer = nil;
+    if (_mask && _mask->_masked == self)
+        _mask->_masked = nil;
+    [_model release];
+    [_shown release];
+    [_fillMode release];
+    [_fadeFrom release];
     [_sublayers release];
     [_mask release];
     [_contents release];
@@ -398,6 +494,8 @@ dynamic_property(Class cls, SEL sel, BOOL *setter, NSString **key)
 /* As Core Animation's: any key may be set and read back. */
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
 {
+    if (_f.committed && value != _values[key] && ![value isEqual:_values[key]])
+        [self _finchWillChange:key];
     if (!_values)
         _values = [[NSMutableDictionary alloc] init];
     if (value)
@@ -412,6 +510,62 @@ dynamic_property(Class cls, SEL sel, BOOL *setter, NSString **key)
     return v ?: [[self class] defaultValueForKey:key];
 }
 
+/* As Core Animation's: a CGColor, CGPath or CGImage property is an object by its key, and key
+   paths go into points, sizes, rectangles and transforms. */
+static BOOL
+is_cf_property(id layer, SEL getter)
+{
+    Method m = class_getInstanceMethod(object_getClass(layer), getter);
+    const char *type = m ? method_getTypeEncoding(m) : NULL;
+    return type && !strncmp(type, "^{CG", 4);
+}
+
+- (id)valueForKey:(NSString *)key
+{
+    SEL getter = NSSelectorFromString(key);
+    if (is_cf_property(self, getter))
+        return ((id (*)(id, SEL))[self methodForSelector:getter])(self, getter);
+    return [super valueForKey:key];
+}
+
+- (void)setValue:(id)value forKey:(NSString *)key
+{
+    if ([key length] && is_cf_property(self, NSSelectorFromString(key))) {
+        SEL setter = NSSelectorFromString([NSString stringWithFormat:@"set%@%@:", [[key substringToIndex:1] uppercaseString], [key substringFromIndex:1]]);
+        if ([self respondsToSelector:setter]) {
+            ((void (*)(id, SEL, id))[self methodForSelector:setter])(self, setter, value);
+            return;
+        }
+    }
+    [super setValue:value forKey:key];
+}
+
+- (id)valueForKeyPath:(NSString *)path
+{
+    NSRange dot = [path rangeOfString:@"."];
+    if (dot.location != NSNotFound) {
+        id whole = [self valueForKey:[path substringToIndex:dot.location]];
+        id part = FinchValuePart(whole, [path substringFromIndex:NSMaxRange(dot)]);
+        if (part)
+            return part;
+    }
+    return [super valueForKeyPath:path];
+}
+
+- (void)setValue:(id)value forKeyPath:(NSString *)path
+{
+    NSRange dot = [path rangeOfString:@"."];
+    if (dot.location != NSNotFound) {
+        NSString *key = [path substringToIndex:dot.location];
+        id whole = FinchValueBySettingPart([self valueForKey:key], [path substringFromIndex:NSMaxRange(dot)], value);
+        if (whole) {
+            [self setValue:whole forKey:key];
+            return;
+        }
+    }
+    [super setValue:value forKeyPath:path];
+}
+
 #pragma mark Geometry
 
 - (CGRect)bounds { return _bounds; }
@@ -420,6 +574,9 @@ dynamic_property(Class cls, SEL sel, BOOL *setter, NSString **key)
 {
     BOOL resized = !CGSizeEqualToSize(bounds.size, _bounds.size);
     CGSize old = _bounds.size;
+    if (CGRectEqualToRect(bounds, _bounds))
+        return;
+    [self _finchWillChange:@"bounds"];
     _bounds = bounds;
     if (resized) {
         if (_f.needsDisplayOnBoundsChange)
@@ -431,35 +588,71 @@ dynamic_property(Class cls, SEL sel, BOOL *setter, NSString **key)
 }
 
 - (CGPoint)position { return _position; }
-- (void)setPosition:(CGPoint)p { _position = p; changed(self); }
+- (void)setPosition:(CGPoint)p {
+    if (CGPointEqualToPoint(p, _position))
+        return;
+    [self _finchWillChange:@"position"];
+    _position = p;
+    changed(self);
+}
 - (CGPoint)anchorPoint { return _anchorPoint; }
-- (void)setAnchorPoint:(CGPoint)p { _anchorPoint = p; }
+- (void)setAnchorPoint:(CGPoint)p {
+    if (CGPointEqualToPoint(p, _anchorPoint))
+        return;
+    [self _finchWillChange:@"anchorPoint"];
+    _anchorPoint = p;
+    changed(self);
+}
 - (CGFloat)zPosition { return _zPosition; }
-- (void)setZPosition:(CGFloat)z { _zPosition = z; }
+- (void)setZPosition:(CGFloat)z {
+    if (z == _zPosition)
+        return;
+    [self _finchWillChange:@"zPosition"];
+    _zPosition = z;
+    changed(self);
+}
 - (CGFloat)anchorPointZ { return _anchorPointZ; }
-- (void)setAnchorPointZ:(CGFloat)z { _anchorPointZ = z; }
+- (void)setAnchorPointZ:(CGFloat)z {
+    if (z == _anchorPointZ)
+        return;
+    [self _finchWillChange:@"anchorPointZ"];
+    _anchorPointZ = z;
+    changed(self);
+}
 - (CATransform3D)transform { return _transform; }
-- (void)setTransform:(CATransform3D)t { _transform = t; changed(self); }
+- (void)setTransform:(CATransform3D)t {
+    if (CATransform3DEqualToTransform(t, _transform))
+        return;
+    [self _finchWillChange:@"transform"];
+    _transform = t;
+    changed(self);
+}
 - (CATransform3D)sublayerTransform { return _sublayerTransform; }
-- (void)setSublayerTransform:(CATransform3D)t { _sublayerTransform = t; }
+- (void)setSublayerTransform:(CATransform3D)t {
+    if (CATransform3DEqualToTransform(t, _sublayerTransform))
+        return;
+    [self _finchWillChange:@"sublayerTransform"];
+    _sublayerTransform = t;
+    changed(self);
+}
 - (CGAffineTransform)affineTransform { return CATransform3DGetAffineTransform(_transform); }
-- (void)setAffineTransform:(CGAffineTransform)m { _transform = CATransform3DMakeAffineTransform(m); changed(self); }
+- (void)setAffineTransform:(CGAffineTransform)m { [self setTransform:CATransform3DMakeAffineTransform(m)]; }
 
 /* From this layer's coordinates to its superlayer's (the affine part of the transform). */
 static CGAffineTransform
-to_super(CALayer *l)
+to_parent(CALayer *l, CALayer *parent)
 {
     CGFloat ax = l->_bounds.size.width * l->_anchorPoint.x, ay = l->_bounds.size.height * l->_anchorPoint.y;
     CGAffineTransform t = CGAffineTransformMakeTranslation(-l->_bounds.origin.x - ax, -l->_bounds.origin.y - ay);
     t = CGAffineTransformConcat(t, CATransform3DGetAffineTransform(l->_transform));
     t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(l->_position.x, l->_position.y));
     /* a geometry-flipped superlayer puts its sublayers y down, flipped within its bounds */
-    if (l->_superlayer && l->_superlayer->_f.geometryFlipped) {
-        CGRect b = l->_superlayer->_bounds;
+    if (parent && parent->_f.geometryFlipped) {
+        CGRect b = parent->_bounds;
         t = CGAffineTransformConcat(t, CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(b) + CGRectGetMaxY(b)));
     }
-    if (l->_superlayer && !CATransform3DIsIdentity(l->_superlayer->_sublayerTransform)) {
-        CALayer *s = l->_superlayer;
+    if (parent && !CATransform3DIsIdentity(parent->_sublayerTransform)) {
+        CALayer *s = parent;
         CGFloat sx = s->_bounds.origin.x + s->_bounds.size.width * s->_anchorPoint.x;
         CGFloat sy = s->_bounds.origin.y + s->_bounds.size.height * s->_anchorPoint.y;
         CGAffineTransform st = CGAffineTransformMakeTranslation(-sx, -sy);
@@ -468,6 +661,12 @@ to_super(CALayer *l)
         t = CGAffineTransformConcat(t, st);
     }
     return t;
+}
+
+static CGAffineTransform
+to_super(CALayer *l)
+{
+    return to_parent(l, l->_superlayer);
 }
 
 - (CGRect)frame
@@ -484,8 +683,8 @@ to_super(CALayer *l)
         size = CGRectApplyAffineTransform(CGRectMake(0, 0, size.width, size.height), inv).size;
     }
     [self setBounds:CGRectMake(_bounds.origin.x, _bounds.origin.y, size.width, size.height)];
-    _position = CGPointMake(frame.origin.x + frame.size.width * _anchorPoint.x,
-                            frame.origin.y + frame.size.height * _anchorPoint.y);
+    [self setPosition:CGPointMake(frame.origin.x + frame.size.width * _anchorPoint.x,
+                                  frame.origin.y + frame.size.height * _anchorPoint.y)];
 }
 
 /*
@@ -515,8 +714,8 @@ between(CALayer *from, CALayer *to)
 - (CGPoint)convertPoint:(CGPoint)p toLayer:(CALayer *)l { return CGPointApplyAffineTransform(p, between(self, l)); }
 - (CGRect)convertRect:(CGRect)r fromLayer:(CALayer *)l { return CGRectApplyAffineTransform(r, between(l, self)); }
 - (CGRect)convertRect:(CGRect)r toLayer:(CALayer *)l { return CGRectApplyAffineTransform(r, between(self, l)); }
-- (CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(CALayer *)l { return t; }
-- (CFTimeInterval)convertTime:(CFTimeInterval)t toLayer:(CALayer *)l { return t; }
+- (CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(CALayer *)l { return FinchLayerConvertTime(t, l, self); }
+- (CFTimeInterval)convertTime:(CFTimeInterval)t toLayer:(CALayer *)l { return FinchLayerConvertTime(t, self, l); }
 
 - (BOOL)containsPoint:(CGPoint)p
 {
@@ -582,8 +781,17 @@ between(CALayer *from, CALayer *to)
 
 #pragma mark The tree
 
-- (CALayer *)superlayer { return _superlayer; }
-- (NSArray<CALayer *> *)sublayers { return _sublayers ? [[_sublayers copy] autorelease] : nil; }
+- (CALayer *)superlayer { return _model ? [_model->_superlayer presentationLayer] : _superlayer; }
+- (NSArray<CALayer *> *)sublayers
+{
+    if (_model) {
+        NSMutableArray *all = [NSMutableArray array];
+        for (CALayer *s in _model->_sublayers)
+            [all addObject:[s presentationLayer] ?: s];
+        return [all count] ? all : nil;
+    }
+    return _sublayers ? [[_sublayers copy] autorelease] : nil;
+}
 
 - (void)setSublayers:(NSArray<CALayer *> *)sublayers
 {
@@ -599,10 +807,13 @@ between(CALayer *from, CALayer *to)
         return;
     [layer retain];
     [layer removeFromSuperlayer];
+    [self _finchWillChange:@"sublayers"];
     if (!_sublayers)
         _sublayers = [[NSMutableArray alloc] init];
     [_sublayers insertObject:layer atIndex:MIN(index, (unsigned)[_sublayers count])];
     layer->_superlayer = self;
+    if (_f.committed)
+        FinchLayerNeedsCommit(layer);
     [layer release];
     [self setNeedsLayout];
 }
@@ -640,16 +851,114 @@ between(CALayer *from, CALayer *to)
     if (!s)
         return;
     changed(s);
+    [s _finchWillChange:@"sublayers"];
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
     _superlayer = nil;
     [s->_sublayers removeObjectIdenticalTo:self];
     [s setNeedsLayout];
 }
 
 - (CALayer *)mask { return _mask; }
-- (void)setMask:(CALayer *)m { [_mask autorelease]; _mask = [m retain]; }
+- (void)setMask:(CALayer *)m
+{
+    if (m == _mask)
+        return;
+    [self _finchWillChange:@"mask"];
+    if (_mask && _mask->_masked == self) {
+        _mask->_masked = nil;
+        if (_mask->_f.committed)
+            FinchLayerNeedsCommit(_mask);
+    }
+    [_mask autorelease];
+    _mask = [m retain];
+    if (m) {
+        m->_masked = self;
+        if (_f.committed)
+            FinchLayerNeedsCommit(m);
+    }
+    changed(self);
+}
 
-- (CALayer *)presentationLayer { return nil; }
-- (CALayer *)modelLayer { return self; }
+/* What shows, as of the last commit: nil for a layer that isn't in a tree that shows. */
+- (CALayer *)presentationLayer
+{
+    if (_model)
+        return self;
+    return _f.committed ? [self _finchPresentationAt:CACurrentMediaTime()] : nil;
+}
+- (CALayer *)modelLayer { return _model ?: self; }
+
+- (CALayer *)_finchPresentationAt:(CFTimeInterval)time
+{
+    FinchLayerLock();
+    CALayer *p = [[[self class] alloc] initWithLayer:self];
+    p->_model = [self retain];
+    p->_superlayer = _superlayer;
+    p->_f.committed = NO;
+    for (NSString *key in _shown)
+        [p setValue:_shown[key] == [NSNull null] ? nil : _shown[key] forKey:key];
+    if ([_animationKeys count]) {
+        CFTimeInterval local = FinchLayerTime(self, time, YES);
+        for (NSString *key in _animationKeys) {
+            CAAnimation *a = _animations[key];
+            if (![a _finchBegun])
+                continue;
+            FinchAnimationApply(a, local, p);
+            /* (a layer that draws what is animated draws it anew) */
+            if ([a isKindOfClass:[CAPropertyAnimation class]] && [[self class] needsDisplayForKey:[(CAPropertyAnimation *)a keyPath]])
+                p->_f.needsDisplay = YES;
+        }
+    }
+    FinchLayerUnlock();
+    return [p autorelease];
+}
+
+- (void)_finchCrossfadeFrom:(id)contents amount:(CGFloat)amount
+{
+    [_fadeFrom autorelease];
+    _fadeFrom = [contents retain];
+    _fade = MAX(0, MIN(1, amount));
+}
+
+- (CALayer *)_finchParent { return _superlayer ?: _masked; }
+- (BOOL)_finchCommitted { return _f.committed; }
+- (void)_finchChanged { changed(self); }
+- (FinchTiming)_finchTiming:(BOOL)committed { return committed ? _committedTiming : _timing; }
+- (NSArray<NSString *> *)_finchAnimationKeys { return _animationKeys; }
+
+- (void)_finchSetCommitted:(BOOL)flag
+{
+    _f.committed = flag;
+    [self _finchCommitValues];
+    [_mask _finchSetCommitted:flag];
+    for (CALayer *s in _sublayers)
+        [s _finchSetCommitted:flag];
+    /* (what was kept after it ended goes with the tree too) */
+    if (!flag)
+        for (NSString *key in [[_animationKeys copy] autorelease])
+            if ([_animations[key] _finchBegun] && [_animations[key] isRemovedOnCompletion] == NO)
+                [self removeAnimationForKey:key];
+}
+
+- (void)_finchCommitValues
+{
+    [_shown removeAllObjects];
+    _committedTiming = _timing;
+}
+
+/* A property is about to change: until the next commit the old value shows, and the key's
+   action runs. Only for layers that show, as Core Animation's. */
+- (void)_finchWillChange:(NSString *)key
+{
+    if (!_f.committed || _model)
+        return;
+    if (!_shown)
+        _shown = [[NSMutableDictionary alloc] init];
+    if (!_shown[key] && ![key isEqualToString:@"sublayers"] && ![key isEqualToString:@"mask"])
+        _shown[key] = [self valueForKey:key] ?: [NSNull null];
+    FinchLayerWillChange(self, key);
+}
 
 #pragma mark Layout
 
@@ -681,11 +990,20 @@ between(CALayer *from, CALayer *to)
 #define FLAG(get, set, field)                 \
     -(BOOL)get { return _f.field; }          \
     -(void)set:(BOOL)v { _f.field = v; changed(self); }
+#define SHOWN_FLAG(get, set, field)           \
+    -(BOOL)get { return _f.field; }          \
+    -(void)set:(BOOL)v                       \
+    {                                        \
+        if (v != _f.field)                   \
+            [self _finchWillChange:@#field]; \
+        _f.field = v;                        \
+        changed(self);                       \
+    }
 
-FLAG(isHidden, setHidden, hidden)
-FLAG(masksToBounds, setMasksToBounds, masksToBounds)
+SHOWN_FLAG(isHidden, setHidden, hidden)
+SHOWN_FLAG(masksToBounds, setMasksToBounds, masksToBounds)
 FLAG(isDoubleSided, setDoubleSided, doubleSided)
-FLAG(isGeometryFlipped, setGeometryFlipped, geometryFlipped)
+SHOWN_FLAG(isGeometryFlipped, setGeometryFlipped, geometryFlipped)
 FLAG(isOpaque, setOpaque, opaque)
 FLAG(needsDisplayOnBoundsChange, setNeedsDisplayOnBoundsChange, needsDisplayOnBoundsChange)
 FLAG(drawsAsynchronously, setDrawsAsynchronously, drawsAsynchronously)
@@ -693,6 +1011,7 @@ FLAG(shouldRasterize, setShouldRasterize, shouldRasterize)
 FLAG(allowsEdgeAntialiasing, setAllowsEdgeAntialiasing, allowsEdgeAntialiasing)
 FLAG(allowsGroupOpacity, setAllowsGroupOpacity, allowsGroupOpacity)
 #undef FLAG
+#undef SHOWN_FLAG
 
 - (BOOL)contentsAreFlipped
 {
@@ -704,13 +1023,39 @@ FLAG(allowsGroupOpacity, setAllowsGroupOpacity, allowsGroupOpacity)
 }
 
 - (float)opacity { return _opacity; }
-- (void)setOpacity:(float)o { _opacity = o; changed(self); }
+- (void)setOpacity:(float)o {
+    if (o == _opacity)
+        return;
+    [self _finchWillChange:@"opacity"];
+    _opacity = o;
+    changed(self);
+}
 - (id)contents { return _contents; }
-- (void)setContents:(id)c { [c retain]; [_contents release]; _contents = c; changed(self); }
+- (void)setContents:(id)c
+{
+    if (c != _contents)
+        [self _finchWillChange:@"contents"];
+    [c retain];
+    [_contents release];
+    _contents = c;
+    changed(self);
+}
 - (CGRect)contentsRect { return _contentsRect; }
-- (void)setContentsRect:(CGRect)r { _contentsRect = r; }
+- (void)setContentsRect:(CGRect)r {
+    if (CGRectEqualToRect(r, _contentsRect))
+        return;
+    [self _finchWillChange:@"contentsRect"];
+    _contentsRect = r;
+    changed(self);
+}
 - (CGRect)contentsCenter { return _contentsCenter; }
-- (void)setContentsCenter:(CGRect)r { _contentsCenter = r; }
+- (void)setContentsCenter:(CGRect)r {
+    if (CGRectEqualToRect(r, _contentsCenter))
+        return;
+    [self _finchWillChange:@"contentsCenter"];
+    _contentsCenter = r;
+    changed(self);
+}
 - (CALayerContentsGravity)contentsGravity { return _contentsGravity; }
 - (void)setContentsGravity:(CALayerContentsGravity)g { [_contentsGravity autorelease]; _contentsGravity = [g copy]; }
 - (CALayerContentsFilter)minificationFilter { return _minFilter; }
@@ -720,42 +1065,102 @@ FLAG(allowsGroupOpacity, setAllowsGroupOpacity, allowsGroupOpacity)
 - (float)minificationFilterBias { return 0; }
 - (void)setMinificationFilterBias:(float)b {}
 - (CGFloat)contentsScale { return _contentsScale; }
-- (void)setContentsScale:(CGFloat)s { _contentsScale = s; }
+- (void)setContentsScale:(CGFloat)s {
+    if (s == _contentsScale)
+        return;
+    [self _finchWillChange:@"contentsScale"];
+    _contentsScale = s;
+    changed(self);
+}
 - (CGFloat)rasterizationScale { return _rasterizationScale; }
 - (void)setRasterizationScale:(CGFloat)s { _rasterizationScale = s; }
 - (CALayerContentsFormat)contentsFormat { return kCAContentsFormatRGBA8Uint; }
 - (void)setContentsFormat:(CALayerContentsFormat)f {}
 
-static void
-set_color(CGColorRef *slot, CGColorRef c)
-{
-    CGColorRetain(c);
-    CGColorRelease(*slot);
-    *slot = c;
-}
-
 - (CGColorRef)backgroundColor { return _backgroundColor; }
-- (void)setBackgroundColor:(CGColorRef)c { set_color(&_backgroundColor, c); changed(self); }
+- (void)setBackgroundColor:(CGColorRef)c {
+    if (CGColorEqualToColor(c, _backgroundColor))
+        return;
+    [self _finchWillChange:@"backgroundColor"];
+    set_color(&_backgroundColor, c);
+    changed(self);
+}
 - (CGColorRef)borderColor { return _borderColor; }
-- (void)setBorderColor:(CGColorRef)c { set_color(&_borderColor, c); }
+- (void)setBorderColor:(CGColorRef)c {
+    if (CGColorEqualToColor(c, _borderColor))
+        return;
+    [self _finchWillChange:@"borderColor"];
+    set_color(&_borderColor, c);
+    changed(self);
+}
 - (CGColorRef)shadowColor { return _shadowColor; }
-- (void)setShadowColor:(CGColorRef)c { set_color(&_shadowColor, c); }
+- (void)setShadowColor:(CGColorRef)c {
+    if (CGColorEqualToColor(c, _shadowColor))
+        return;
+    [self _finchWillChange:@"shadowColor"];
+    set_color(&_shadowColor, c);
+    changed(self);
+}
 - (CGFloat)borderWidth { return _borderWidth; }
-- (void)setBorderWidth:(CGFloat)w { _borderWidth = w; }
+- (void)setBorderWidth:(CGFloat)w {
+    if (w == _borderWidth)
+        return;
+    [self _finchWillChange:@"borderWidth"];
+    _borderWidth = w;
+    changed(self);
+}
 - (CGFloat)cornerRadius { return _cornerRadius; }
-- (void)setCornerRadius:(CGFloat)r { _cornerRadius = r; }
+- (void)setCornerRadius:(CGFloat)r {
+    if (r == _cornerRadius)
+        return;
+    [self _finchWillChange:@"cornerRadius"];
+    _cornerRadius = r;
+    changed(self);
+}
 - (CACornerMask)maskedCorners { return _maskedCorners; }
-- (void)setMaskedCorners:(CACornerMask)m { _maskedCorners = m; }
+- (void)setMaskedCorners:(CACornerMask)m {
+    if (m == _maskedCorners)
+        return;
+    [self _finchWillChange:@"maskedCorners"];
+    _maskedCorners = m;
+    changed(self);
+}
 - (CALayerCornerCurve)cornerCurve { return kCACornerCurveCircular; }
 - (void)setCornerCurve:(CALayerCornerCurve)c {}
 - (float)shadowOpacity { return _shadowOpacity; }
-- (void)setShadowOpacity:(float)o { _shadowOpacity = o; }
+- (void)setShadowOpacity:(float)o {
+    if (o == _shadowOpacity)
+        return;
+    [self _finchWillChange:@"shadowOpacity"];
+    _shadowOpacity = o;
+    changed(self);
+}
 - (CGSize)shadowOffset { return _shadowOffset; }
-- (void)setShadowOffset:(CGSize)o { _shadowOffset = o; }
+- (void)setShadowOffset:(CGSize)o {
+    if (CGSizeEqualToSize(o, _shadowOffset))
+        return;
+    [self _finchWillChange:@"shadowOffset"];
+    _shadowOffset = o;
+    changed(self);
+}
 - (CGFloat)shadowRadius { return _shadowRadius; }
-- (void)setShadowRadius:(CGFloat)r { _shadowRadius = r; }
+- (void)setShadowRadius:(CGFloat)r {
+    if (r == _shadowRadius)
+        return;
+    [self _finchWillChange:@"shadowRadius"];
+    _shadowRadius = r;
+    changed(self);
+}
 - (CGPathRef)shadowPath { return _shadowPath; }
-- (void)setShadowPath:(CGPathRef)p { CGPathRetain(p); CGPathRelease(_shadowPath); _shadowPath = p; }
+- (void)setShadowPath:(CGPathRef)p {
+    if (p == _shadowPath)
+        return;
+    [self _finchWillChange:@"shadowPath"];
+    CGPathRetain(p);
+    CGPathRelease(_shadowPath);
+    _shadowPath = p;
+    changed(self);
+}
 - (CAEdgeAntialiasingMask)edgeAntialiasingMask { return _edgeMask; }
 - (void)setEdgeAntialiasingMask:(CAEdgeAntialiasingMask)m { _edgeMask = m; }
 - (id<CALayerDelegate>)delegate { return _delegate; }
@@ -885,6 +1290,55 @@ rounded(CGRect r, CGFloat radius)
     return CGPathCreateWithRoundedRect(r, radius, radius, NULL);
 }
 
+/* While a screen's view of a tree is drawn, the time it is drawn for; otherwise (an app's own
+   -renderInContext:) 0, and the model's values draw. */
+static _Thread_local CFTimeInterval drawn_for;
+
+static CALayer *
+as_drawn(CALayer *l)
+{
+    if (!drawn_for || !l->_f.committed || (![l->_animationKeys count] && ![l->_shown count]))
+        return l;
+    if (l->_f.needsDisplay)
+        [l display];
+    return [l _finchPresentationAt:drawn_for];
+}
+
+/* A tree as it shows at a time: what a window or a CARenderer draws. */
+__attribute__((visibility("default"))) void
+FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
+{
+    FinchLayerWillDraw(layer);
+    CFTimeInterval outer = drawn_for;
+    drawn_for = time;
+    [as_drawn(layer) _finchRenderInContext:cg];
+    drawn_for = outer;
+}
+
+/* The sublayers by zPosition, as they were `delay` ago (a replicator's further copies). */
+- (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay
+{
+    CFTimeInterval now = drawn_for;
+    if (now)
+        drawn_for = now - delay;
+    NSMutableArray *drawn = [NSMutableArray array];
+    for (CALayer *s in (_model ?: self)->_sublayers)
+        [drawn addObject:as_drawn(s)];
+    NSArray *ordered = [drawn sortedArrayWithOptions:NSSortStable
+                                          usingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
+                                              return a->_zPosition < b->_zPosition ? NSOrderedAscending
+                                                     : a->_zPosition > b->_zPosition ? NSOrderedDescending
+                                                                                     : NSOrderedSame;
+                                          }];
+    for (CALayer *s in ordered) {
+        CGContextSaveGState(cg);
+        CGContextConcatCTM(cg, to_parent(s, self));
+        [s _finchRenderInContext:cg];
+        CGContextRestoreGState(cg);
+    }
+    drawn_for = now;
+}
+
 /* The layer in its own coordinates; the caller has placed them. */
 - (void)_finchRenderInContext:(CGContextRef)cg
 {
@@ -901,7 +1355,8 @@ rounded(CGRect r, CGFloat radius)
     /* A layer composites as a group only when it has to: partly transparent, casting a
        shadow, or masked. Otherwise it draws straight through (a group for every layer made
        each redraw of a layer-heavy window, SwiftUI's above all, cost a full blit per layer). */
-    BOOL group = _opacity < 1 || (_shadowOpacity > 0 && _shadowColor) || _mask;
+    CALayer *mask = (_model ?: self)->_mask;
+    BOOL group = _opacity < 1 || (_shadowOpacity > 0 && _shadowColor) || mask;
     if (group) {
         if ((_f.masksToBounds || !_sublayers.count) && !(_shadowOpacity > 0 && _shadowColor))
             CGContextBeginTransparencyLayerWithRect(cg, _bounds, NULL);
@@ -922,35 +1377,18 @@ rounded(CGRect r, CGFloat radius)
     }
     if (_f.needsDisplay)
         [self display];
-    if (_contents && CFGetTypeID((CFTypeRef)_contents) == CGImageGetTypeID()) {
-        CGImageRef image = (CGImageRef)_contents;
-        CGRect r = contents_rect(self, CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image)));
+    if (_fadeFrom && _fade < 1) {
+        /* one under the other, which is solid where both are */
+        [self _finchDrawContents:_fadeFrom in:cg];
         CGContextSaveGState(cg);
-        if ([self contentsAreFlipped]) {
-            CGContextTranslateCTM(cg, 0, CGRectGetMinY(r) + CGRectGetMaxY(r));
-            CGContextScaleCTM(cg, 1, -1);
-        }
-        FinchLayerDrawContentsImage(self, cg, r, image);
+        CGContextSetAlpha(cg, _fade);
+        [self _finchDrawContents:_contents in:cg];
         CGContextRestoreGState(cg);
-    } else if (_contents && [_contents respondsToSelector:@selector(CGImageForProposedRect:context:hints:)]) {
-        CGRect r = _bounds;
-        CGImageRef image = [_contents CGImageForProposedRect:&r context:nil hints:nil];
-        if (image)
-            CGContextDrawImage(cg, contents_rect(self, CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image))), image);
+    } else {
+        [self _finchDrawContents:_contents in:cg];
     }
     [self _finchDrawContent:cg];
-    NSArray *ordered = [_sublayers sortedArrayWithOptions:NSSortStable
-                                          usingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
-                                              return a->_zPosition < b->_zPosition ? NSOrderedAscending
-                                                     : a->_zPosition > b->_zPosition ? NSOrderedDescending
-                                                                                     : NSOrderedSame;
-                                          }];
-    for (CALayer *s in ordered) {
-        CGContextSaveGState(cg);
-        CGContextConcatCTM(cg, to_super(s));
-        [s _finchRenderInContext:cg];
-        CGContextRestoreGState(cg);
-    }
+    [self _finchDrawSublayers:cg after:0];
     CGContextRestoreGState(cg);
     if (_borderWidth > 0 && _borderColor) {
         CGPathRef inner = _cornerRadius > 0
@@ -963,19 +1401,40 @@ rounded(CGRect r, CGFloat radius)
         CGPathRelease(inner);
     }
     CGPathRelease(shape);
-    if (_mask) {
+    if (mask) {
+        mask = as_drawn(mask);
         /* the mask, in this layer's space, keeps what's under its opaque parts */
         CGContextSaveGState(cg);
         CGContextSetBlendMode(cg, kCGBlendModeDestinationIn);
         CGContextBeginTransparencyLayer(cg, NULL);
-        CGContextConcatCTM(cg, to_super(_mask));
-        [_mask _finchRenderInContext:cg];
+        CGContextConcatCTM(cg, to_super(mask));
+        [mask _finchRenderInContext:cg];
         CGContextEndTransparencyLayer(cg);
         CGContextRestoreGState(cg);
     }
     if (group)
         CGContextEndTransparencyLayer(cg);
     CGContextRestoreGState(cg);
+}
+
+- (void)_finchDrawContents:(id)contents in:(CGContextRef)cg
+{
+    if (contents && CFGetTypeID((CFTypeRef)contents) == CGImageGetTypeID()) {
+        CGImageRef image = (CGImageRef)contents;
+        CGRect r = contents_rect(self, CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image)));
+        CGContextSaveGState(cg);
+        if ([self contentsAreFlipped]) {
+            CGContextTranslateCTM(cg, 0, CGRectGetMinY(r) + CGRectGetMaxY(r));
+            CGContextScaleCTM(cg, 1, -1);
+        }
+        FinchLayerDrawContentsImage(self, cg, r, image);
+        CGContextRestoreGState(cg);
+    } else if (contents && [contents respondsToSelector:@selector(CGImageForProposedRect:context:hints:)]) {
+        CGRect r = _bounds;
+        CGImageRef image = [contents CGImageForProposedRect:&r context:nil hints:nil];
+        if (image)
+            CGContextDrawImage(cg, contents_rect(self, CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image))), image);
+    }
 }
 
 /* What a subclass draws itself, without contents (a shape, a gradient), over the contents and under the sublayers. */
@@ -989,6 +1448,45 @@ rounded(CGRect r, CGFloat radius)
 #pragma mark Actions and animations
 
 + (id<CAAction>)defaultActionForKey:(NSString *)event { return nil; }
+
+static BOOL
+is_one_of(const char *const *names, NSString *key)
+{
+    for (; *names; names++)
+        if (!strcmp(*names, [key UTF8String]))
+            return YES;
+    return NO;
+}
+
+/* What a change does by itself: animate from what shows, or make a transition. */
+static id
+default_action(CALayer *l, NSString *key)
+{
+    static const char *const animated[] = {"bounds", "position", "zPosition", "anchorPoint", "anchorPointZ", "transform", "sublayerTransform",
+        "contents", "contentsRect", "contentsCenter", "contentsScale", "opacity", "backgroundColor", "borderColor", "borderWidth", "cornerRadius",
+        "shadowColor", "shadowOpacity", "shadowOffset", "shadowRadius",
+        "fillColor", "strokeColor", "strokeStart", "strokeEnd", "lineWidth", "miterLimit", "lineDashPhase",
+        "colors", "locations", "startPoint", "endPoint", "fontSize", "foregroundColor",
+        "instanceCount", "instanceDelay", "instanceTransform", "instanceColor", "instanceRedOffset", "instanceGreenOffset", "instanceBlueOffset",
+        "instanceAlphaOffset", "birthRate", "lifetime", "emitterPosition", "emitterZPosition", "emitterDepth", "emitterSize", "velocity", "scale",
+        "spin", NULL};
+    static const char *const transitions[] = {"hidden", "sublayers", "masksToBounds", "mask", "maskedCorners", "geometryFlipped", "filters",
+        "backgroundFilters", "compositingFilter", NULL};
+    if (!l->_f.committed)
+        return nil;
+    if (is_one_of(transitions, key))
+        return [CATransition animation];
+    if (!is_one_of(animated, key) || ![l respondsToSelector:NSSelectorFromString(key)])
+        return nil;
+    id now = [[l presentationLayer] valueForKey:key];
+    if (!now && ![key isEqualToString:@"contents"])
+        return nil;
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:key];
+    [a setFromValue:now];
+    [a setFillMode:kCAFillModeBackwards];
+    [a setTimingFunction:[CATransaction animationTimingFunction] ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault]];
+    return a;
+}
 
 /* As Core Animation's: the delegate, the actions dictionary, the style, then the class. */
 - (id<CAAction>)actionForKey:(NSString *)event
@@ -1004,7 +1502,8 @@ rounded(CGRect r, CGFloat radius)
     a = _style[@"actions"][event];
     if (a)
         return a == [NSNull null] ? nil : a;
-    return [[self class] defaultActionForKey:event];
+    a = [[self class] defaultActionForKey:event];
+    return a ?: default_action(self, event);
 }
 
 - (void)addAnimation:(CAAnimation *)anim forKey:(NSString *)key
@@ -1015,28 +1514,32 @@ rounded(CGRect r, CGFloat radius)
         _animations = [[NSMutableDictionary alloc] init];
         _animationKeys = [[NSMutableArray alloc] init];
     }
+    if ([anim isKindOfClass:[CATransition class]])
+        key = kCATransition;
     if (!key)
         key = [NSString stringWithFormat:@"finch.%p", anim];
     CAAnimation *copy = [[anim copy] autorelease];
-    if (!_animations[key])
-        [_animationKeys addObject:key];
+    if (![copy duration])
+        [copy setDuration:[CATransaction animationDuration]];
+    FinchLayerLock();
+    CAAnimation *old = [[_animations[key] retain] autorelease];
+    if (old)
+        [_animationKeys removeObject:key];
+    [_animationKeys addObject:key];
     _animations[key] = copy;
-    /* No render server plays it: it ends unplayed a turn later, after the transaction's completion. */
-    [self retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        dispatch_async(dispatch_get_main_queue(), ^{
-            id delegate = [copy delegate];
-            if ([delegate respondsToSelector:@selector(animationDidStart:)])
-                [delegate animationDidStart:copy];
-            if ([copy isRemovedOnCompletion] && _animations[key] == copy) {
-                [_animations removeObjectForKey:key];
-                [_animationKeys removeObject:key];
-            }
-            if ([delegate respondsToSelector:@selector(animationDidStop:finished:)])
-                [delegate animationDidStop:copy finished:NO];
-            [self release];
-        });
-    });
+    if (old)
+        FinchAnimationRemoved(self, old);
+    FinchAnimationAdded(self, copy, key);
+    FinchLayerUnlock();
+}
+
+/* An animation that is over, or never could play. */
+- (void)_finchForget:(CAAnimation *)animation key:(NSString *)key
+{
+    if (_animations[key] != animation)
+        return;
+    [_animations removeObjectForKey:key];
+    [_animationKeys removeObject:key];
 }
 
 - (CAAnimation *)animationForKey:(NSString *)key { return _animations[key]; }
@@ -1044,33 +1547,70 @@ rounded(CGRect r, CGFloat radius)
 
 - (void)removeAnimationForKey:(NSString *)key
 {
+    CAAnimation *a = [[_animations[key] retain] autorelease];
+    if (!a)
+        return;
+    FinchLayerLock();
     [_animations removeObjectForKey:key];
     [_animationKeys removeObject:key];
+    FinchAnimationRemoved(self, a);
+    FinchLayerUnlock();
+    changed(self);
 }
 
 - (void)removeAllAnimations
 {
-    [_animations removeAllObjects];
-    [_animationKeys removeAllObjects];
+    for (NSString *key in [[_animationKeys copy] autorelease])
+        [self removeAnimationForKey:key];
 }
 
 #pragma mark CAMediaTiming (a layer's own timing)
 
-- (CFTimeInterval)beginTime { return 0; }
-- (void)setBeginTime:(CFTimeInterval)t {}
-- (CFTimeInterval)duration { return 0; }
-- (void)setDuration:(CFTimeInterval)d {}
-- (float)speed { return 1; }
-- (void)setSpeed:(float)s {}
-- (CFTimeInterval)timeOffset { return 0; }
-- (void)setTimeOffset:(CFTimeInterval)t {}
-- (float)repeatCount { return 0; }
-- (void)setRepeatCount:(float)c {}
-- (CFTimeInterval)repeatDuration { return 0; }
-- (void)setRepeatDuration:(CFTimeInterval)d {}
-- (BOOL)autoreverses { return NO; }
-- (void)setAutoreverses:(BOOL)f {}
-- (CAMediaTimingFillMode)fillMode { return kCAFillModeRemoved; }
-- (void)setFillMode:(CAMediaTimingFillMode)m {}
+- (CFTimeInterval)beginTime { return _timing.beginTime; }
+- (void)setBeginTime:(CFTimeInterval)v
+{
+    _timing.beginTime = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (CFTimeInterval)timeOffset { return _timing.timeOffset; }
+- (void)setTimeOffset:(CFTimeInterval)v
+{
+    _timing.timeOffset = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (CFTimeInterval)duration { return _timing.duration; }
+- (void)setDuration:(CFTimeInterval)v
+{
+    _timing.duration = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (CFTimeInterval)repeatDuration { return _timing.repeatDuration; }
+- (void)setRepeatDuration:(CFTimeInterval)v
+{
+    _timing.repeatDuration = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (float)speed { return _timing.speed; }
+- (void)setSpeed:(float)v
+{
+    _timing.speed = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (float)repeatCount { return _timing.repeatCount; }
+- (void)setRepeatCount:(float)v
+{
+    _timing.repeatCount = v;
+    if (_f.committed)
+        FinchLayerNeedsCommit(self);
+}
+- (BOOL)autoreverses { return _autoreverses; }
+- (void)setAutoreverses:(BOOL)f { _autoreverses = f; }
+- (CAMediaTimingFillMode)fillMode { return _fillMode; }
+- (void)setFillMode:(CAMediaTimingFillMode)m { [_fillMode autorelease], _fillMode = [m copy]; }
 
 @end

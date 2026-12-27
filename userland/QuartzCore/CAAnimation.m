@@ -4,10 +4,11 @@
  *
  * The objects keep what the app gives them and answer as Core Animation's
  * do (defaults, copying, the spring's settling time, the timing curves).
- * Nothing plays them yet: CALayer ends each one as it's added.
+ * CAPlay.m plays them, and CAValues.m has what they make of their values.
  */
-#import <QuartzCore/QuartzCore.h>
+#import "CAPlay_Finch.h"
 #include <math.h>
+#include <pthread.h>
 
 /* Keep the public optional delegate methods available to runtime clients. */
 __attribute__((used)) static Protocol *
@@ -166,6 +167,7 @@ bezier(double a, double b, double t)
 @protected
     NSMutableDictionary *_v;
     id _delegate;
+    BOOL _begun;   /* (a commit has started it) */
 }
 
 + (instancetype)animation
@@ -264,6 +266,9 @@ OBJECT(CAMediaTimingFunction *, timingFunction, setTimingFunction, @"timingFunct
     [_delegate release];
     _delegate = d;
 }
+
+- (BOOL)_finchBegun { return _begun; }
+- (void)_finchSetBegun:(BOOL)flag { _begun = flag; }
 
 - (CAFrameRateRange)preferredFrameRateRange { return CAFrameRateRangeDefault; }
 - (void)setPreferredFrameRateRange:(CAFrameRateRange)r {}
@@ -395,13 +400,16 @@ OBJECT(NSArray<CAAnimation *> *, animations, setAnimations, @"animations")
 
 /*
  * A stack of open transactions per thread. The values of the innermost are
- * what the class answers; outside any, the defaults. A completion block runs
- * on the main queue once the transaction it belongs to is committed, as
- * Core Animation's runs when that transaction's animations are done.
+ * what the class answers; outside any, the defaults. The first may be the
+ * implicit one, which the run loop commits. A completion block runs on the
+ * main queue once its transaction is committed and the animations that were
+ * added in it are done.
  */
 @interface FinchTransaction : NSObject {
 @public
     NSMutableDictionary *values;
+    FinchCompletion *completion;
+    BOOL implicit;
 }
 @end
 @implementation FinchTransaction
@@ -415,6 +423,26 @@ OBJECT(NSArray<CAAnimation *> *, animations, setAnimations, @"animations")
 - (void)dealloc
 {
     [values release];
+    [completion release];
+    [super dealloc];
+}
+@end
+
+@implementation FinchCompletion
+- (void)_check
+{
+    if (!closed || waiting || !block)
+        return;
+    dispatch_async(dispatch_get_main_queue(), block);
+    [block release];
+    block = NULL;
+}
+- (void)enter { @synchronized(self) { waiting++; } }
+- (void)leave { @synchronized(self) { waiting--, [self _check]; } }
+- (void)close { @synchronized(self) { closed = YES, [self _check]; } }
+- (void)dealloc
+{
+    [block release];
     [super dealloc];
 }
 @end
@@ -433,6 +461,52 @@ stack(void)
     return s;
 }
 
+NSArray<FinchCompletion *> *
+FinchOpenCompletions(void)
+{
+    NSMutableArray *all = [NSMutableArray array];
+    for (FinchTransaction *t in stack())
+        if (t->completion)
+            [all addObject:t->completion];
+    return all;
+}
+
+void
+FinchEnsureTransaction(void)
+{
+    if ([stack() count] || !pthread_main_np())
+        return;
+    FinchTransaction *t = [[FinchTransaction alloc] init];
+    t->implicit = YES;
+    [stack() addObject:t];
+    [t release];
+    FinchCommitWhenIdle();
+}
+
+BOOL
+FinchExplicitTransactionOpen(void)
+{
+    FinchTransaction *t = [stack() lastObject];
+    return t && !t->implicit;
+}
+
+static void
+end_innermost(void)
+{
+    NSMutableArray *s = stack();
+    FinchTransaction *t = [[[s lastObject] retain] autorelease];
+    [s removeLastObject];
+    [t->completion close];
+}
+
+void
+FinchCloseImplicitTransaction(void)
+{
+    FinchTransaction *t = [stack() lastObject];
+    if (t && t->implicit)
+        end_innermost();
+}
+
 @implementation CATransaction
 
 + (void)begin
@@ -444,22 +518,25 @@ stack(void)
 
 + (void)commit
 {
-    NSMutableArray *s = stack();
-    FinchTransaction *t = [[[s lastObject] retain] autorelease];
-    if (!t)
+    if (!FinchExplicitTransactionOpen())
         return;
-    [s removeLastObject];
-    void (^block)(void) = t->values[kCATransactionCompletionBlock];
-    if (block)
-        dispatch_async(dispatch_get_main_queue(), block);
+    if ([stack() count] == 1)
+        FinchCommit();
+    end_innermost();
 }
 
-+ (void)flush {}
-+ (void)lock {}
-+ (void)unlock {}
++ (void)flush
+{
+    if (!FinchExplicitTransactionOpen())
+        FinchCommit();
+}
++ (void)lock { FinchLayerLock(); }
++ (void)unlock { FinchLayerUnlock(); }
 
 + (id)valueForKey:(NSString *)key
 {
+    if ([key isEqualToString:kCATransactionCompletionBlock])
+        return [self completionBlock];
     for (FinchTransaction *t in [stack() reverseObjectEnumerator]) {
         id v = t->values[key];
         if (v)
@@ -470,6 +547,11 @@ stack(void)
 
 + (void)setValue:(id)value forKey:(NSString *)key
 {
+    if ([key isEqualToString:kCATransactionCompletionBlock]) {
+        [self setCompletionBlock:value];
+        return;
+    }
+    FinchEnsureTransaction();
     FinchTransaction *t = [stack() lastObject];
     if (!t)
         return;
@@ -492,11 +574,26 @@ stack(void)
 }
 + (BOOL)disableActions { return [[self valueForKey:kCATransactionDisableActions] boolValue]; }
 + (void)setDisableActions:(BOOL)flag { [self setValue:@(flag) forKey:kCATransactionDisableActions]; }
-+ (void (^)(void))completionBlock { return [self valueForKey:kCATransactionCompletionBlock]; }
++ (void (^)(void))completionBlock
+{
+    for (FinchTransaction *t in [stack() reverseObjectEnumerator])
+        if (t->completion)
+            return t->completion->block;
+    return nil;
+}
 
 + (void)setCompletionBlock:(void (^)(void))block
 {
-    [self setValue:[[block copy] autorelease] forKey:kCATransactionCompletionBlock];
+    FinchEnsureTransaction();
+    FinchTransaction *t = [stack() lastObject];
+    if (!t)
+        return;
+    /* (one set again replaces it for the animations still to be added) */
+    [t->completion close];
+    [t->completion release];
+    t->completion = block ? [[FinchCompletion alloc] init] : nil;
+    if (block)
+        t->completion->block = [block copy];
 }
 
 @end

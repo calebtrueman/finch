@@ -1,0 +1,16 @@
+at first: 400 points at 10 100
+ends at once: 0
+moved: goes one way 1, passes through values between 1
+then: 400 points at 290 100, completed 1, keys 0
+fades: goes one way 1, passes through values between 1
+stays faded: 0 points, the model's opacity 1
+back: 400 points
+paused partway: 1, holds 1
+gone: 0
+a quarter stroked: 750 points
+strokes: goes one way 1, passes through values between 1
+stroked: 3000 points
+draws itself: goes one way 1, passes through values between 1
+drawn again and again 1, then as it is: 1000 points
+a view's own layer changes at once: 1.00, keys 0
+in a group that allows it, slowly: 1, handler waits 1, then runs 1, all white 1
