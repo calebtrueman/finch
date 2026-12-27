@@ -3,7 +3,8 @@
  * finch-appkit-symbol-motion-test: symbol effects moving in a window on Finch's window
  * server. Counts how often an image view is drawn: many times while an effect runs, never
  * once it is over, taken off or out of sight, again when it is back; and measures what is
- * drawn halfway. Finch-only (it starts a headless server): compare with
+ * drawn halfway. Then how each layer of a symbol looks over an effect: the starts, lengths and
+ * turns are those measured of Apple's (see NSImageViewSymbolEffects.m). Finch-only (it starts a headless server): compare with
  * appkit-symbol-motion-test.expected.
  *
  *   finch-appkit-symbol-motion-test [path to finch-windowserver]
@@ -67,6 +68,67 @@ measure(NSView *v, double *width, double *alpha)
                 x0 = MIN(x0, x), x1 = MAX(x1, x);
         }
     *width = x1 < 0 ? 0 : x1 - x0 + 1;
+}
+
+@interface NSImageView (FinchLooks)
+- (NSArray<NSArray<NSNumber *> *> *)_finchSymbolLooksAfter:(double)seconds;
+@end
+
+@interface NSImage (FinchLayers)
++ (NSArray<NSString *> *)_finchSymbolNames;
+- (NSArray<NSImage *> *)_finchSymbolLayers;
+@end
+
+static NSImage *
+symbol(NSString *name)
+{
+    return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]
+        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:60 weight:NSFontWeightRegular]];
+}
+
+/* What of each layer an effect changes (0 opacity, 1 scale, 2 angle), a column for every few hundredths of a second. */
+static void
+table(const char *what, NSString *name, NSSymbolEffect *effect, int column, double step, int steps)
+{
+    NSImageView *v = [NSImageView imageViewWithImage:symbol(name)];
+    if ([effect isKindOfClass:[NSSymbolAppearEffect class]])
+        [v addSymbolEffect:[NSSymbolDisappearEffect effect] options:[NSSymbolEffectOptions options] animated:NO];
+    [v addSymbolEffect:effect];
+    NSUInteger n = 1;
+    for (int i = 0; i <= steps; i++)
+        n = MAX(n, [v _finchSymbolLooksAfter:i * step].count);
+    printf("%s, every %g s:\n", what, step);
+    for (NSUInteger k = 0; k < n; k++) {
+        printf("  %lu:", k);
+        for (int i = 0; i <= steps; i++) {
+            NSArray *looks = [v _finchSymbolLooksAfter:i * step];
+            printf(" %.2f", [looks[MIN(k, looks.count - 1)][column] doubleValue]);
+        }
+        printf("\n");
+    }
+}
+
+/* A symbol's layers drawn over each other are the symbol. */
+static double
+apart(NSImage *whole, NSArray<NSImage *> *layers)
+{
+    NSBitmapImageRep *made[2];
+    for (int i = 0; i < 2; i++) {
+        made[i] = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:160 pixelsHigh:160 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                                                            isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:made[i]];
+        for (NSImage *one in i ? layers.reverseObjectEnumerator.allObjects : @[ whole ])
+            [one drawInRect:NSMakeRect(20, 20, whole.size.width, whole.size.height)];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    double off = 0, all = 0;
+    for (int y = 0; y < 160; y++)
+        for (int x = 0; x < 160; x++) {
+            double a = [made[0] colorAtX:x y:y].alphaComponent, b = [made[1] colorAtX:x y:y].alphaComponent;
+            off += fabs(a - b), all += a;
+        }
+    return off / all;
 }
 
 int
@@ -152,6 +214,38 @@ main(int argc, char **argv)
         }
         pump(0.2);
         printf("let go while turning: %s\n", gone ? "kept" : "gone");
+
+        table("bounce", @"wifi", [NSSymbolBounceEffect effect], 1, 0.05, 15);
+        table("bounce, the whole symbol", @"wifi", [[NSSymbolBounceEffect effect] effectWithWholeSymbol], 1, 0.05, 15);
+        table("scale up", @"wifi", [NSSymbolScaleEffect scaleUpEffect], 1, 0.025, 10);
+        table("scale down", @"wifi", [NSSymbolScaleEffect scaleDownEffect], 1, 0.025, 10);
+        table("appear", @"wifi", [NSSymbolAppearEffect effect], 0, 0.025, 10);
+        table("disappear", @"wifi", [NSSymbolDisappearEffect effect], 0, 0.02, 9);
+        table("wiggle", @"wifi", [NSSymbolWiggleEffect wiggleClockwiseEffect], 2, 0.0625, 15);
+        table("breathe", @"wifi", [NSSymbolBreatheEffect effect], 1, 0.25, 12);
+        table("pulse", @"wifi", [NSSymbolPulseEffect effect], 0, 0.25, 8);
+        table("rotate", @"wifi", [NSSymbolRotateEffect effect], 2, 0.25, 8);
+        table("filling up", @"wifi", [NSSymbolVariableColorEffect effect], 0, 1 / 6., 15);
+        table("one at a time", @"wifi", [[NSSymbolVariableColorEffect effect] effectWithIterative], 0, 1 / 6., 13);
+        table("filling up and back", @"wifi", [[[NSSymbolVariableColorEffect effect] effectWithCumulative] effectWithReversing], 0, 1 / 6., 18);
+        table("one at a time and back, hidden", @"wifi",
+              [[[[NSSymbolVariableColorEffect effect] effectWithIterative] effectWithReversing] effectWithHideInactiveLayers], 0, 1 / 6., 12);
+        table("a speaker's waves", @"speaker.wave.3.fill", [NSSymbolVariableColorEffect effect], 0, 1 / 3., 8);
+        table("a symbol of one layer", @"heart.fill", [NSSymbolBounceEffect effect], 1, 0.05, 15);
+
+        int several = 0, wrong = 0;
+        for (NSString *base in [NSImage _finchSymbolNames])
+            for (NSString *with in @[ @"", @".fill", @".circle", @".circle.fill", @".slash", @".badge.plus" ]) {
+                NSImage *s = symbol([base stringByAppendingString:with]);
+                NSArray<NSImage *> *each = [s _finchSymbolLayers];
+                if (!each)
+                    continue;
+                several++;
+                double off = apart(s, each);
+                if (off > 0.02)
+                    wrong++, printf("%s%s: its %lu layers differ from it by %.3f\n", base.UTF8String, with.UTF8String, each.count, off);
+            }
+        printf("symbols of several layers: %s, their layers make them: %s\n", several > 50 ? "many" : "few", wrong ? "no" : "yes");
         kill(pid, SIGTERM);
         waitpid(pid, NULL, 0);
         unlink(sock);

@@ -17,6 +17,49 @@ typedef void (^Drawer)(NSRect r);
 /* (symbol images set it for their weight while they draw) */
 static CGFloat kStroke = 1.5;
 
+/*
+ * A symbol's layers, which its effects move one after another: 0 goes first. Apple's symbols have a mark, a badge or a
+ * slash before what it is on, and the front before the back. A glyph says which layer it draws next; what it doesn't
+ * say is of the first. Only one of them is drawn when an effect asks for it, else all.
+ */
+static struct {
+    int only;    /* the layer to draw, or -1 */
+    int first;   /* the glyph's own first layer: badges and slashes come before it */
+    int count;   /* as many as there were */
+    BOOL layered; /* a symbol is being drawn whose glyph has its layers apart */
+    BOOL saved;
+} layers = {.only = -1};
+
+static void
+start_layer(int k)
+{
+    layers.count = MAX(layers.count, k + 1);
+    if (layers.only < 0)
+        return;
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (layers.saved)
+        CGContextRestoreGState(cg);
+    CGContextSaveGState(cg);
+    layers.saved = YES;
+    if (k != layers.only)
+        CGContextClipToRect(cg, CGRectZero);
+}
+
+static void
+end_layers(void)
+{
+    if (layers.saved)
+        CGContextRestoreGState([NSGraphicsContext currentContext].CGContext);
+    layers.saved = NO;
+}
+
+static void
+on_layer(int k)
+{
+    if (layers.layered)
+        start_layer(layers.first + k);
+}
+
 static NSBezierPath *
 stroke_path(void)
 {
@@ -231,7 +274,7 @@ static void
 waves(CGFloat x, CGFloat cy, int n)
 {
     for (int i = 0; i < n; i++)
-        arc(x, cy, 3 + 3.5 * i, -45, 45, NO);
+        on_layer(i + 1), arc(x, cy, 3 + 3.5 * i, -45, 45, NO);
 }
 
 static void
@@ -1090,7 +1133,9 @@ symbol_glyphs(void)
             shape(NO, [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(w - 5, 2, 4, 4)]);
         });
         add(@"plusminus", 12, 13, @"plus or minus", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             plus(w / 2, h - 4, 3.5);
+            on_layer(1);
             line(2, 1.5, w - 2, 1.5);
         });
         add(@"plus.forwardslash.minus", 17, 14, nil, ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1099,7 +1144,9 @@ symbol_glyphs(void)
             line(w - 6, 4, w - 1, 4);
         });
         add(@"delete.left", 17, 14, @"delete", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(YES, NO, 1, h / 2, 6, h - 1.5, w - 1.5, h - 1.5, w - 1.5, 1.5, 6, 1.5);
+            on_layer(0);
             cross(w * 0.64, h / 2, 2.5);
         });
         alias(@"delete.backward", @"delete.left");
@@ -1120,7 +1167,7 @@ symbol_glyphs(void)
         });
         add(@"ellipsis", 16, 4, @"more", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 0; i < 3; i++)
-                circle(2.5 + i * (w - 5) / 2, h / 2, 1.4, YES);
+                on_layer(i), circle(2.5 + i * (w - 5) / 2, h / 2, 1.4, YES);
         });
         add(@"star", 17, 16, @"favorite", ^(CGFloat w, CGFloat h, BOOL f) { shape(f, star_path(w / 2, h / 2 - 0.5, w / 2 - 1)); });
         add(@"heart", 16, 14, @"love", ^(CGFloat w, CGFloat h, BOOL f) { shape(f, heart_path(w, h)); });
@@ -1150,11 +1197,15 @@ symbol_glyphs(void)
         add(@"arrow.right", 15, 12, @"forward", ^(CGFloat w, CGFloat h, BOOL f) { arrow(1.5, h / 2, w - 1.5, h / 2, 5); });
         alias(@"arrow.backward", @"arrow.left"), alias(@"arrow.forward", @"arrow.right");
         add(@"arrow.left.arrow.right", 17, 14, @"swap", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             arrow(1.5, h * 0.7, w - 1.5, h * 0.7, 4);
+            on_layer(1);
             arrow(w - 1.5, h * 0.3, 1.5, h * 0.3, 4);
         });
         add(@"arrow.up.arrow.down", 15, 15, @"sort", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             arrow(w * 0.3, 1.5, w * 0.3, h - 1.5, 4);
+            on_layer(1);
             arrow(w * 0.7, h - 1.5, w * 0.7, 1.5, 4);
         });
         add(@"arrow.clockwise", 15, 16, @"refresh", ^(CGFloat w, CGFloat h, BOOL f) { curved_arrow(w / 2, h / 2, w / 2 - 2, 120, -200); });
@@ -1174,11 +1225,15 @@ symbol_glyphs(void)
         });
         alias(@"arrow.uturn.left", @"arrow.uturn.backward"), alias(@"arrow.uturn.right", @"arrow.uturn.forward");
         add(@"rotate.left", 15, 16, @"rotate left", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 1.5, w * 0.6, h * 0.5, 1.5, NO);
+            on_layer(0);
             curved_arrow(w * 0.55, h * 0.55, w * 0.38, 0, 110);
         });
         add(@"rotate.right", 15, 16, @"rotate right", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(w * 0.4 - 1.5, 1.5, w * 0.6, h * 0.5, 1.5, NO);
+            on_layer(0);
             curved_arrow(w * 0.45, h * 0.55, w * 0.38, 180, 70);
         });
         void (^tri)(NSString *, int) = ^(NSString *n, int dir) {
@@ -1248,8 +1303,11 @@ symbol_glyphs(void)
             circle(w / 2, h * 0.38, h * 0.22, NO);
         });
         add(@"camera.filters", 16, 15, @"filters", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             circle(w * 0.5, h * 0.66, w * 0.27, NO);
+            on_layer(2);
             circle(w * 0.33, h * 0.36, w * 0.27, NO);
+            on_layer(1);
             circle(w * 0.67, h * 0.36, w * 0.27, NO);
         });
         add(@"photo", 18, 14, @"photo", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1258,12 +1316,17 @@ symbol_glyphs(void)
             circle(w * 0.7, h * 0.7, 1.5, YES);
         });
         add(@"photo.on.rectangle", 19, 15, @"photos", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             rrect(1.5, 1, w - 6, h - 5, 2, f);
+            on_layer(1);
             POLY(NO, NO, 4.5, h - 3.5, w - 1.5, h - 3.5, w - 1.5, 4);
+            on_layer(0);
             POLY(NO, NO, 2.5, 3, w * 0.33, h * 0.42, w * 0.5, h * 0.26, w - 6.5, 3);
         });
         add(@"pip", 18, 14, @"picture in picture", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 1, w - 3, h - 2, 2, NO);
+            on_layer(0);
             rrect(w * 0.5, 3, w * 0.38, h * 0.4, 1, YES);
         });
         add(@"aspectratio", 17, 14, @"aspect ratio", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1280,7 +1343,9 @@ symbol_glyphs(void)
         });
         alias(@"document", @"doc");
         add(@"doc.on.doc", 16, 17, @"copy", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(NO, NO, 4.5, h - 1.5, w - 1.5, h - 1.5, w - 1.5, 5);
+            on_layer(0);
             shape(f, doc_path(1.5, 1, w - 5, h - 4));
         });
         alias(@"document.on.document", @"doc.on.doc");
@@ -1302,30 +1367,44 @@ symbol_glyphs(void)
             POLY(NO, NO, w * 0.35, h - 4, w * 0.35, h - 1.5, w * 0.65, h - 1.5, w * 0.65, h - 4);
         });
         add(@"square.and.arrow.up", 15, 18, @"Share", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(NO, NO, w * 0.3, h * 0.6, 1.5, h * 0.6, 1.5, 1.5, w - 1.5, 1.5, w - 1.5, h * 0.6, w * 0.7, h * 0.6);
+            on_layer(0);
             arrow(w / 2, h * 0.3, w / 2, h - 1.5, 4);
         });
         add(@"square.and.arrow.down", 15, 18, @"Save", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(NO, NO, w * 0.3, h * 0.6, 1.5, h * 0.6, 1.5, 1.5, w - 1.5, 1.5, w - 1.5, h * 0.6, w * 0.7, h * 0.6);
+            on_layer(0);
             arrow(w / 2, h - 1.5, w / 2, h * 0.3, 4);
         });
         add(@"square.and.arrow.up.on.square", 17, 19, @"Share", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 1.5, w - 6, h * 0.55, 2, NO);
+            on_layer(2);
             POLY(NO, NO, 4.5, h * 0.55 + 1.5, 4.5, h * 0.65, w - 1.5, h * 0.65, w - 1.5, 4.5, w - 4.5, 4.5);
+            on_layer(0);
             arrow(w * 0.42, h * 0.3, w * 0.42, h - 1.5, 3.5);
         });
         add(@"square.and.pencil", 17, 16, @"compose", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(NO, NO, w * 0.55, h - 2.5, 1.5, h - 2.5, 1.5, 1.5, w - 3.5, 1.5, w - 3.5, h * 0.45);
+            on_layer(0);
             POLY(YES, f, w * 0.38, h * 0.4, w - 3, h - 1.5, w - 1, h - 3.5, w * 0.48, h * 0.3, w * 0.35, h * 0.27);
         });
         add(@"plus.square.on.square", 17, 17, @"duplicate", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             POLY(NO, NO, 4.5, h - 1.5, w - 1.5, h - 1.5, w - 1.5, 4.5);
+            on_layer(0);
             rrect(1.5, 1.5, w - 5, h - 5, 2, f);
             plus((w - 2) / 2, (h - 2) / 2, w * 0.18);
         });
         add(@"printer", 17, 16, @"print", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, h * 0.3, w - 3, h * 0.42, 2, f);
+            on_layer(2);
             POLY(NO, NO, w * 0.25, h * 0.72, w * 0.25, h - 1.5, w * 0.75, h - 1.5, w * 0.75, h * 0.72);
+            on_layer(0);
             POLY(YES, NO, w * 0.25, 1.5, w * 0.75, 1.5, w * 0.75, h * 0.42, w * 0.25, h * 0.42);
         });
         add(@"book", 17, 14, @"book", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1364,7 +1443,9 @@ symbol_glyphs(void)
             [p moveToPoint:NSMakePoint(1.5, h * 0.35)];
             [p curveToPoint:NSMakePoint(w * 0.4, h * 0.45) controlPoint1:NSMakePoint(w * 0.15, h) controlPoint2:NSMakePoint(w * 0.3, h * 0.9)];
             [p curveToPoint:NSMakePoint(w - 1.5, h * 0.55) controlPoint1:NSMakePoint(w * 0.5, 0) controlPoint2:NSMakePoint(w * 0.75, h * 0.9)];
+            on_layer(0);
             [p stroke];
+            on_layer(1);
             line(1.5, 1.5, w - 1.5, 1.5);
         });
 
@@ -1377,44 +1458,52 @@ symbol_glyphs(void)
         });
         add(@"magnifyingglass", 16, 15, @"Search", ^(CGFloat w, CGFloat h, BOOL f) { magnifier(w * 0.4, h * 0.6, h * 0.34); });
         add(@"plus.magnifyingglass", 16, 15, @"zoom in", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             magnifier(w * 0.4, h * 0.6, h * 0.34);
+            on_layer(0);
             plus(w * 0.4, h * 0.6, h * 0.16);
         });
         add(@"minus.magnifyingglass", 16, 15, @"zoom out", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             magnifier(w * 0.4, h * 0.6, h * 0.34);
+            on_layer(0);
             line(w * 0.4 - h * 0.16, h * 0.6, w * 0.4 + h * 0.16, h * 0.6);
         });
         add(@"slider.horizontal.3", 17, 15, @"adjust", ^(CGFloat w, CGFloat h, BOOL f) {
             CGFloat knobs[3] = {0.65, 0.3, 0.55};
             for (int i = 0; i < 3; i++) {
                 CGFloat y = 2 + i * (h - 4) / 2;
+                on_layer(2 - i);
                 line(1.5, y, w - 1.5, y);
                 circle(1.5 + knobs[i] * (w - 3), y, 1.8, YES);
             }
         });
         add(@"slider.horizontal.below.rectangle", 17, 16, @"adjust", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             rrect(1.5, h * 0.42, w - 3, h * 0.55, 2, f);
+            on_layer(1);
             line(1.5, 2.5, w - 1.5, 2.5);
             circle(w * 0.6, 2.5, 1.8, YES);
         });
         add(@"list.bullet", 17, 13, @"list", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 0; i < 3; i++) {
                 CGFloat y = 2 + i * (h - 4) / 2;
+                on_layer(2 - i);
                 circle(2, y, 1.2, YES);
                 line(5.5, y, w - 1.5, y);
             }
         });
         add(@"line.3.horizontal", 16, 11, @"menu", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 0; i < 3; i++)
-                line(1.5, 1.5 + i * (h - 3) / 2, w - 1.5, 1.5 + i * (h - 3) / 2);
+                on_layer(2 - i), line(1.5, 1.5 + i * (h - 3) / 2, w - 1.5, 1.5 + i * (h - 3) / 2);
         });
         add(@"line.3.horizontal.decrease", 16, 11, @"filter", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 0; i < 3; i++)
-                line(1.5 + i * 2.5, h - 1.5 - i * (h - 3) / 2, w - 1.5 - i * 2.5, h - 1.5 - i * (h - 3) / 2);
+                on_layer(i), line(1.5 + i * 2.5, h - 1.5 - i * (h - 3) / 2, w - 1.5 - i * 2.5, h - 1.5 - i * (h - 3) / 2);
         });
         add(@"square.grid.2x2", 15, 15, @"grid", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 0; i < 4; i++)
-                rrect(1.5 + (i % 2) * (w / 2), 1.5 + (i / 2) * (h / 2), w / 2 - 3, h / 2 - 3, 1.5, f);
+                on_layer((i % 2) + (i < 2 ? 2 : 0)), rrect(1.5 + (i % 2) * (w / 2), 1.5 + (i / 2) * (h / 2), w / 2 - 3, h / 2 - 3, 1.5, f);
         });
         alias(@"rectangle.grid.2x2", @"square.grid.2x2");
         add(@"sidebar.leading", 18, 14, @"sidebar", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1474,9 +1563,12 @@ symbol_glyphs(void)
             circle(w / 2, h / 2, 1.2, YES);
         });
         add(@"wind", 17, 13, @"wind", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             arc(w * 0.7, h * 0.75, 2.5, 270, 170, NO);
             line(1.5, h * 0.75 - 2.5, w * 0.7, h * 0.75 - 2.5);
+            on_layer(1);
             line(1.5, h * 0.48, w - 1.5, h * 0.48);
+            on_layer(2);
             arc(w * 0.62, h * 0.22, 2.5, 90, 190, YES);
             line(1.5, h * 0.22 + 2.5, w * 0.62, h * 0.22 + 2.5);
         });
@@ -1489,8 +1581,10 @@ symbol_glyphs(void)
             line(1.5, h * 0.66, w - 1.5, h * 0.66);
         });
         add(@"translate", 18, 16, @"translate", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, h * 0.3, w * 0.55, h * 0.65, 2, NO);
             text(@"A", NSMakeRect(1.5, h * 0.3, w * 0.55, h * 0.65), h * 0.5, NSFontWeightSemibold, 0, nil);
+            on_layer(0);
             rrect(w * 0.45, 1.5, w * 0.5, h * 0.55, 2, f);
         });
 
@@ -1524,8 +1618,10 @@ symbol_glyphs(void)
                 [ring stroke];
         });
         add(@"person.2", 19, 14, @"people", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             circle(w * 0.35, h * 0.72, h * 0.2, f);
             arc(w * 0.35, 1.5, w * 0.3, 0, 180, NO);
+            on_layer(0);
             circle(w * 0.72, h * 0.68, h * 0.17, f);
             arc(w * 0.75, 3, w * 0.22, 0, 120, NO);
         });
@@ -1537,7 +1633,9 @@ symbol_glyphs(void)
         add(@"mappin.and.ellipse", 16, 16, @"location", ^(CGFloat w, CGFloat h, BOOL f) {
             NSBezierPath *e = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1.5, 1, w - 3, 4)];
             e.lineWidth = kStroke;
+            on_layer(1);
             [e stroke];
+            on_layer(0);
             circle(w / 2, h * 0.7, h * 0.2, f);
             line(w / 2, h * 0.5, w / 2, 3);
         });
@@ -1554,8 +1652,10 @@ symbol_glyphs(void)
         });
         alias(@"message", @"bubble.left");
         add(@"exclamationmark.bubble", 16, 15, @"feedback", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 4, w - 3, h - 5.5, 5, f);
             POLY(YES, f, 3, 5, 2, 1, 7, 4.5);
+            on_layer(0);
             line(w / 2, h * 0.5, w / 2, h - 4);
             circle(w / 2, 6.5, 0.9, YES);
         });
@@ -1583,16 +1683,26 @@ symbol_glyphs(void)
             line(w * 0.3, h - 3, w * 0.3, h - 0.5);
             line(w * 0.7, h - 3, w * 0.7, h - 0.5);
         });
-        add(@"clock", 15, 15, @"clock", ^(CGFloat w, CGFloat h, BOOL f) { clock_face(w / 2, h / 2, w / 2 - 1); });
+        add(@"clock", 15, 15, @"clock", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
+            circle(w / 2, h / 2, w / 2 - 1, NO);
+            on_layer(0);
+            line(w / 2, h / 2, w / 2, h / 2 + (w / 2 - 1) * 0.6);
+            line(w / 2, h / 2, w / 2 + (w / 2 - 1) * 0.45, h / 2);
+        });
         add(@"calendar.badge.clock", 17, 16, @"schedule", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 3, w - 6, h - 4.5, 2, f);
             line(1.5, h * 0.72, w - 4.5, h * 0.72);
+            on_layer(0);
             clock_face(w - 4.5, 4.5, 4);
         });
 
         /* weather, devices, the rest */
         add(@"sun.max", 17, 17, @"brightness", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(0);
             circle(w / 2, h / 2, w * 0.2, f);
+            on_layer(1);
             for (int i = 0; i < 8; i++) {
                 CGFloat a = i * M_PI / 4;
                 line(w / 2 + w * 0.32 * cos(a), h / 2 + h * 0.32 * sin(a), w / 2 + w * 0.44 * cos(a), h / 2 + h * 0.44 * sin(a));
@@ -1625,12 +1735,15 @@ symbol_glyphs(void)
             [p appendBezierPathWithArcWithCenter:NSMakePoint(4.5, 7) radius:3 startAngle:270 endAngle:90 clockwise:YES];
             [p appendBezierPathWithArcWithCenter:NSMakePoint(w * 0.55, h * 0.68) radius:h * 0.28 startAngle:170 endAngle:20 clockwise:YES];
             [p appendBezierPathWithArcWithCenter:NSMakePoint(w - 4, 7) radius:3 startAngle:90 endAngle:-90 clockwise:YES];
+            on_layer(1);
             [p stroke];
+            on_layer(0);
             arrow(w / 2, h * 0.55, w / 2, 1.5, 3.5);
         });
         add(@"wifi", 17, 13, @"Wi-Fi", ^(CGFloat w, CGFloat h, BOOL f) {
             for (int i = 1; i <= 3; i++)
-                arc(w / 2, 2, i * (h - 3) / 3, 45, 135, NO);
+                on_layer(i), arc(w / 2, 2, i * (h - 3) / 3, 45, 135, NO);
+            on_layer(0);
             circle(w / 2, 2, 1.3, YES);
         });
         add(@"mic", 11, 16, @"microphone", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1678,7 +1791,9 @@ symbol_glyphs(void)
             text(@"A", NSMakeRect(w * 0.45, 0, w * 0.55, h), h * 0.75, NSFontWeightMedium, 0, nil);
         });
         add(@"character.textbox", 16, 16, @"text box", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 1.5, w - 3, h - 3, 3, f);
+            on_layer(0);
             text(@"A", NSMakeRect(1.5, 1.5, w - 3, h - 3), h * 0.55, NSFontWeightMedium, 0, nil);
         });
         add(@"hand.thumbsup", 15, 15, @"like", ^(CGFloat w, CGFloat h, BOOL f) {
@@ -1690,8 +1805,10 @@ symbol_glyphs(void)
             POLY(YES, f, 6, h - 1.5, w - 2.5, h - 1.5, w - 1.5, h * 0.45, w * 0.62, h * 0.4, w * 0.62, 1.5, w * 0.5, 1.5, 6, h * 0.45);
         });
         add(@"filemenu.and.selection", 17, 15, @"menu", ^(CGFloat w, CGFloat h, BOOL f) {
+            on_layer(1);
             rrect(1.5, 1.5, w - 3, h - 3, 2, NO);
             line(1.5, h - 4.5, w - 1.5, h - 4.5);
+            on_layer(0);
             rrect(3.5, h * 0.35, w - 7, 3.5, 1, YES);
         });
     });
@@ -1775,7 +1892,7 @@ static char symbol_name_key, symbol_config_key;
 
 /* The symbol image for a name and configuration, or nil for a name with no glyph. */
 static NSImage *
-symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *description, BOOL allowPrivate)
+symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *description, BOOL allowPrivate, int only, int *count)
 {
     ParsedSymbol ps;
     if (![name isKindOfClass:[NSString class]] || !parse_symbol(name, &ps))
@@ -1802,6 +1919,9 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
     ParsedSymbol p = ps;
     NSImage *im = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect dst) {
         CGFloat saved = kStroke;
+        BOOL layered = !p.enclosure && !p.slash;
+        layers.only = only, layers.count = 1, layers.saved = NO;
+        layers.first = p.badge ? 1 : 0;
         kStroke = stroke;
         [NSGraphicsContext saveGraphicsState];
         NSAffineTransform *t = [NSAffineTransform transform];
@@ -1816,6 +1936,7 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
                                                                                       xRadius:3.5
                                                                                       yRadius:3.5];
             outline.lineWidth = kStroke;
+            start_layer(p.fill ? 0 : 1);
             if (p.fill) {
                 CGContextBeginTransparencyLayer(cg, NULL);
                 [outline fill];
@@ -1823,6 +1944,8 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
             } else {
                 [outline stroke];
             }
+            if (!p.fill) /* (a glyph cut out of a filled one is one with it) */
+                start_layer(0);
             /* the glyph at 55%, centred */
             CGFloat s = 0.55 * MIN(gw / g->w, gh / g->h);
             NSAffineTransform *in = [NSAffineTransform transform];
@@ -1837,15 +1960,21 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
             if (p.fill)
                 CGContextEndTransparencyLayer(cg);
         } else {
+            start_layer(p.slash ? 1 : layers.first);
+            layers.layered = layered;
             g->draw(g->w, g->h, p.fill);
+            layers.layered = NO;
         }
+        end_layers();
         if (p.slash) {
             /* a stroke corner to corner, with a gap cut beside it */
             CGContextSaveGState(cg);
             CGContextSetBlendMode(cg, kCGBlendModeClear);
             line(1, gh, gw, 1);
             CGContextRestoreGState(cg);
+            start_layer(0);
             line(1.5, gh - 0.5, gw - 0.5, 1.5);
+            end_layers();
         }
         if (p.badge == 4) {
             /* the badge glyph in the bottom-right corner, the glyph cut away around it */
@@ -1855,6 +1984,7 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
             CGContextSetBlendMode(cg, kCGBlendModeClear);
             circle(cx, cy, r + 1.2, YES);
             CGContextRestoreGState(cg);
+            start_layer(0);
             CGFloat s = 2 * r / MAX(b->w, b->h);
             NSAffineTransform *in = [NSAffineTransform transform];
             [in translateXBy:cx - b->w * s / 2 yBy:cy - b->h * s / 2];
@@ -1865,12 +1995,14 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
             b->draw(b->w, b->h, p.fill);
             [NSGraphicsContext restoreGraphicsState];
             kStroke = stroke;
+            end_layers();
         } else if (p.badge) {
             CGFloat r = MIN(gw, gh) * 0.24, cx = gw - r, cy = r;
             CGContextSaveGState(cg);
             CGContextSetBlendMode(cg, kCGBlendModeClear);
             circle(cx, cy, r + 1, YES);
             CGContextRestoreGState(cg);
+            start_layer(0);
             circle(cx, cy, r, YES);
             CGContextSaveGState(cg);
             CGContextSetBlendMode(cg, kCGBlendModeClear);
@@ -1882,9 +2014,13 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
             else
                 POLY(NO, NO, cx - r * 0.5, cy, cx - r * 0.1, cy - r * 0.45, cx + r * 0.55, cy + r * 0.45);
             CGContextRestoreGState(cg);
+            end_layers();
         }
         [NSGraphicsContext restoreGraphicsState];
         kStroke = saved;
+        layers.only = -1;
+        if (count)
+            *count = layers.count;
         return YES;
     }];
     im.template = YES;
@@ -1899,14 +2035,14 @@ symbol_image(NSString *name, NSImageSymbolConfiguration *config, NSString *descr
 __attribute__((visibility("hidden"))) NSImage *
 FinchSymbolImage(NSString *name, NSImageSymbolConfiguration *config, NSString *description)
 {
-    return symbol_image(name, config, description, NO);
+    return symbol_image(name, config, description, NO, -1, NULL);
 }
 
 /* Private symbols too: the SPI, and an existing symbol image reconfigured. */
 __attribute__((visibility("hidden"))) NSImage *
 FinchPrivateSymbolImage(NSString *name, NSImageSymbolConfiguration *config, NSString *description)
 {
-    return symbol_image(name, config, description, YES);
+    return symbol_image(name, config, description, YES, -1, NULL);
 }
 
 /* For -imageWithSymbolConfiguration: and -symbolConfiguration (NSImage.m): the name a
@@ -1923,9 +2059,55 @@ FinchSymbolImageConfiguration(NSImage *image)
     return objc_getAssociatedObject(image, &symbol_config_key);
 }
 
-/* Every base glyph's name, for tests. */
-__attribute__((visibility("hidden"))) NSArray<NSString *> *
-FinchSymbolNames(void)
+static char symbol_layers_key;
+
+/* A symbol image's layers as images of their own, the one that moves first first; nil for one of a single layer. */
+__attribute__((visibility("hidden"))) NSArray<NSImage *> *
+FinchSymbolLayerImages(NSImage *image)
 {
-    return [symbol_glyphs().allKeys sortedArrayUsingSelector:@selector(compare:)];
+    NSString *name = FinchSymbolImageName(image);
+    if (!name)
+        return nil;
+    NSArray *made = objc_getAssociatedObject(image, &symbol_layers_key);
+    if (!made) {
+        /* (counted by drawing it) */
+        int count = 1;
+        NSImageSymbolConfiguration *config = FinchSymbolImageConfiguration(image);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef cg = CGBitmapContextCreate(NULL, 1, 1, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO]];
+        [symbol_image(name, config, nil, YES, -1, &count) drawInRect:NSMakeRect(0, 0, 1, 1)];
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(cg);
+        NSMutableArray *each = [NSMutableArray array];
+        for (int k = 0; count > 1 && k < count; k++) {
+            NSImage *one = symbol_image(name, config, nil, YES, k, NULL);
+            one.template = image.template;
+            one.size = image.size;
+            [each addObject:one];
+        }
+        made = each;
+        objc_setAssociatedObject(image, &symbol_layers_key, made, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return made.count ? made : nil;
 }
+
+/* Which of a symbol's layers are for a value (a signal's strength, a volume): from which on, or NSNotFound. */
+__attribute__((visibility("hidden"))) NSUInteger
+FinchSymbolFirstVariableLayer(NSImage *image)
+{
+    ParsedSymbol ps;
+    NSString *name = FinchSymbolImageName(image);
+    if (!name || !parse_symbol(name, &ps) || ps.enclosure || ps.slash || ps.badge)
+        return NSNotFound;
+    NSString *base = [name hasSuffix:@".fill"] ? [name substringToIndex:name.length - 5] : name;
+    return [base isEqual:@"wifi"] || [base isEqual:@"ellipsis"] ? 0 : [base hasPrefix:@"speaker.wave."] ? 1 : NSNotFound;
+}
+
+/* For tests: every base glyph's name, and a symbol's layers. */
+@implementation NSImage (FinchSymbolLayers)
++ (NSArray<NSString *> *)_finchSymbolNames { return [symbol_glyphs().allKeys sortedArrayUsingSelector:@selector(compare:)]; }
+- (NSArray<NSImage *> *)_finchSymbolLayers { return FinchSymbolLayerImages(self); }
+@end

@@ -931,15 +931,19 @@ draws (`userland/tests/app-test.c`).
   Bounce, pulse, breathe, scale, appear, disappear, wiggle, rotate and the replace
   transitions animate, with speed (half to double), repeat counts, delays and continuous
   motion. Durations, sizes and curves follow measurements of Apple's; the arriving half of
-  a replacement could not be measured and mirrors the leaving half. State behaves as Apple's:
+  a replacement grows from half its size, solid from the start. State behaves as Apple's:
   an effect put on without animation only leaves its scale or hides the symbol, removing a
   type stops its motion but keeps that state, removing all clears it, and images that aren't
   symbols have no effects. The view redraws at 60 Hz only while something moves and can be
   seen. macOS has no completion handlers or contexts for these methods; those are UIKit's.
-  Finch's symbols are drawn in one piece, so these differ from Apple's: by-layer effects
-  move the whole symbol; variable colour fades the whole symbol instead of running through
-  its layers; draw on and draw off fade as appear and disappear do (what Apple's does for
-  symbols without drawing data); magic replace always uses its fallback. Tests:
+  Since 2026-12-27 effects move a symbol's layers one after another, as Apple's do unless
+  asked for by whole symbol: a mark, badge or slash before what it is on, the front before the
+  back. `NSSystemImages.m` marks the layers of its glyphs and draws them apart; variable colour
+  runs through a signal's or a speaker's waves and the dots of an ellipsis, filling up or one
+  at a time, and back. When each layer starts, how far it goes and how long it takes are
+  measurements of Apple's. These still differ: draw on and draw off fade as appear and
+  disappear do (what Apple's does for symbols without drawing data); magic replace always uses
+  its fallback; one run of variable colour fades back to full, where Apple's jumps. Tests:
   `finch-appkit-symbol-effects-test`, `finch-appkit-symbol-effects-swift-test` (both against
   Apple's) and `finch-appkit-symbol-motion-test` (Finch's window server).
 - 2026-12-27: lines are as tall as on macOS in the system's fonts. Cells round a system font's
