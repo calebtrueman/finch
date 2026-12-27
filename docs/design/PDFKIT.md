@@ -12,10 +12,30 @@ rotation and annotations, draws through CoreGraphics and makes thumbnails. The
 asynchronous find calls scan a page at a time and post the document and page
 notifications as they go.
 
-The current `PDFView` draws the selected page in an AppKit view. It supports page
-navigation and history, display and scale settings, zoom, selection and printing.
-`PDFThumbnailView` draws page thumbnails and marks the current page. These views do not
-yet match every PDFKit layout mode, delegate callback or annotation interaction.
+## Views
+
+`PDFView` holds a scroll view whose document view is in the pages' points; the scale factor
+is the scroll view's magnification. `_layout:` gives every page its place for the mode,
+direction, box, margins, book and right-to-left settings, with macOS's numbers, and all
+conversions, scrolling and drawing use those places. Changes to the document's pages lay it
+out again. Going somewhere puts the page's top, or the destination's point, at the top of the
+view and keeps the place left for `goBack:`. The view takes the mouse and keys itself, so
+subclasses can too: it selects text by characters, words and lines, follows links, presses
+buttons, edits text fields and choices, and opens notes. Overlay views are asked for when
+their page comes into view. Printing puts one page on each sheet.
+
+`PDFThumbnailView` shows thumbnails in columns that scroll, follows and leads its PDF view,
+selects several pages, and moves, takes and gives pages by dragging.
+
+Where Finch differs on purpose:
+
+- Facing pages read from the right are mirrored. Apple's swaps their places, so pages of
+  unequal widths overlap. In a book's last row Apple's left page is a margin too low.
+- `goBack:` returns to the very place left. Apple's loses the margin above a page.
+- Changing to a horizontal layout stays at the current page. Apple's goes to the first.
+- `rowSizeForPage:` in the continuous modes is the row's own height.
+- `PDFActionResetForm` gives text fields their default values.
+- `drawPage:toContext:` is called on the main thread, once for each page drawn.
 
 ## Text
 
@@ -75,11 +95,15 @@ actions, saving and reading back, another program's file, page changes, drawing 
 subclasses, burning in and passwords. Text that is drawn is compared only by its rough
 place, because the fonts are not the same. `pdfkit-text-test` compares the text, lines and places
 of pages written by hand with every text operator and kind of font, and every way to
-select and find.
+select and find. `pdfkit-view-test` compares PDFView's defaults, nib keys, every mode's
+layout, scale, navigation, points, actions, drawing hooks, overlays and clicks, in windows
+that are never shown.
 
 ## Open
 
-- `PDFView` and `PDFThumbnailView`, as said above.
+- `PDFView`'s menu has no Look Up, Translate or Search; `enableDataDetectors`,
+  `inMarkupMode` and `greekingThreshold` are kept but change nothing.
+- Notes open as plain text, and signature fields can't be signed.
 - The write options `SaveImagesAsJPEG`, `OptimizeImagesForScreen` and
   `SaveTextFromOCR`, and `PDFPageImage`'s compression quality, have no effect.
 - `selectionForRange:` gives nil where Apple's gives an empty selection.

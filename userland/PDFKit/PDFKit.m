@@ -10,16 +10,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-NSString * const PDFDocumentDidUnlockNotification = @"PDFDocumentDidUnlockNotification";
-NSString * const PDFDocumentDidBeginFindNotification = @"PDFDocumentDidBeginFindNotification";
-NSString * const PDFDocumentDidEndFindNotification = @"PDFDocumentDidEndFindNotification";
-NSString * const PDFDocumentDidBeginPageFindNotification = @"PDFDocumentDidBeginPageFindNotification";
-NSString * const PDFDocumentDidEndPageFindNotification = @"PDFDocumentDidEndPageFindNotification";
-NSString * const PDFDocumentDidFindMatchNotification = @"PDFDocumentDidFindMatchNotification";
-NSString * const PDFDocumentDidBeginWriteNotification = @"PDFDocumentDidBeginWriteNotification";
-NSString * const PDFDocumentDidEndWriteNotification = @"PDFDocumentDidEndWriteNotification";
-NSString * const PDFDocumentDidBeginPageWriteNotification = @"PDFDocumentDidBeginPageWriteNotification";
-NSString * const PDFDocumentDidEndPageWriteNotification = @"PDFDocumentDidEndPageWriteNotification";
+NSString * const PDFDocumentChangedPrivately = @"FinchPDFDocumentChanged";
+NSString * const PDFDocumentDidUnlockNotification = @"PDFDocumentDidUnlock";
+NSString * const PDFDocumentDidBeginFindNotification = @"PDFDidBeginDocumentFind";
+NSString * const PDFDocumentDidEndFindNotification = @"PDFDidEndDocumentFind";
+NSString * const PDFDocumentDidBeginPageFindNotification = @"PDFDidBeginPageFind";
+NSString * const PDFDocumentDidEndPageFindNotification = @"PDFDidEndPageFind";
+NSString * const PDFDocumentDidFindMatchNotification = @"PDFDidFindMatch";
+NSString * const PDFDocumentDidBeginWriteNotification = @"PDFDidBeginDocumentWrite";
+NSString * const PDFDocumentDidEndWriteNotification = @"PDFDidEndDocumentWrite";
+NSString * const PDFDocumentDidBeginPageWriteNotification = @"PDFDidBeginPageWrite";
+NSString * const PDFDocumentDidEndPageWriteNotification = @"PDFDidEndPageWrite";
 NSString * const PDFDocumentFoundSelectionKey = @"PDFDocumentFoundSelection";
 NSString * const PDFDocumentPageIndexKey = @"PDFDocumentPageIndex";
 PDFDocumentAttribute const PDFDocumentTitleAttribute = @"Title";
@@ -597,6 +598,49 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
 - (void)dealloc { [_fdocument release]; [_franges release]; [_fcolor release]; [super dealloc]; }
 @end
 
+/* One of the document's pages on each sheet. */
+PDF_PRIVATE @interface PDFPrintView : NSView {
+    PDFDocument *_fdocument; PDFPrintScalingMode _fscaling; BOOL _frotates; NSSize _fpaper; NSRect _froom;
+}
+- (instancetype)initWithDocument:(PDFDocument *)document info:(NSPrintInfo *)info scaling:(PDFPrintScalingMode)scaling rotate:(BOOL)rotates;
+@end
+@implementation PDFPrintView
+- (instancetype)initWithDocument:(PDFDocument *)document info:(NSPrintInfo *)info scaling:(PDFPrintScalingMode)scaling rotate:(BOOL)rotates
+{
+    NSSize paper = info.paperSize;
+    if (paper.width <= 0 || paper.height <= 0) paper = NSMakeSize(612, 792);
+    if (!(self = [super initWithFrame:NSMakeRect(0, 0, paper.width, paper.height * MAX(1, document.pageCount))])) return nil;
+    _fdocument = [document retain]; _fscaling = scaling; _frotates = rotates; _fpaper = paper; _froom = info.imageablePageBounds;
+    if (NSIsEmptyRect(_froom)) _froom = NSMakeRect(0, 0, paper.width, paper.height);
+    return self;
+}
+- (BOOL)knowsPageRange:(NSRangePointer)range { *range = NSMakeRange(1, _fdocument.pageCount); return YES; }
+- (NSRect)rectForPage:(NSInteger)page { return NSMakeRect(0, _fpaper.height * ((NSInteger)_fdocument.pageCount - page), _fpaper.width, _fpaper.height); }
+- (void)drawRect:(NSRect)dirty
+{
+    CGContextRef context = [NSGraphicsContext currentContext].CGContext;
+    for (NSUInteger i = 0; i < _fdocument.pageCount; i++) {
+        NSRect sheet = [self rectForPage:(NSInteger)i + 1];
+        if (!NSIntersectsRect(NSInsetRect(sheet, 0, 1), dirty)) continue;
+        PDFPage *page = [_fdocument pageAtIndex:i]; CGSize size = [page boundsForBox:kPDFDisplayBoxCropBox].size;
+        if (page.rotation % 180) size = CGSizeMake(size.height, size.width);
+        BOOL turn = _frotates && (size.width > size.height) != (_fpaper.width > _fpaper.height) && size.width != size.height;
+        CGFloat width = turn ? size.height : size.width, height = turn ? size.width : size.height, scale = 1;
+        if (_fscaling != kPDFPrintPageScaleNone && width > 0 && height > 0) scale = MIN(NSWidth(_froom) / width, NSHeight(_froom) / height);
+        if (_fscaling == kPDFPrintPageScaleDownToFit) scale = MIN(1, scale);
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, sheet);
+        CGContextTranslateCTM(context, sheet.origin.x + (_fscaling ? NSMidX(_froom) : _fpaper.width / 2), sheet.origin.y + (_fscaling ? NSMidY(_froom) : _fpaper.height / 2));
+        if (turn) CGContextRotateCTM(context, M_PI_2);
+        CGContextScaleCTM(context, scale, scale);
+        CGContextTranslateCTM(context, -size.width / 2, -size.height / 2);
+        [page drawWithBox:kPDFDisplayBoxCropBox toContext:context];
+        CGContextRestoreGState(context);
+    }
+}
+- (void)dealloc { [_fdocument release]; [super dealloc]; }
+@end
+
 @implementation PDFDocument
 - (void)_start { _fpages = [NSMutableArray new]; _fattributes = [NSMutableDictionary new]; _fdirty = YES; }
 - (instancetype)init
@@ -902,11 +946,15 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
 - (NSPrintOperation *)printOperationForPrintInfo:(NSPrintInfo *)printInfo scalingMode:(PDFPrintScalingMode)scaleMode autoRotate:(BOOL)doRotate
 {
     if (!_fpages.count) return nil;
-    PDFView *view = [[PDFView alloc] initWithFrame:NSMakeRect(0, 0, 612, 792)];
-    view.document = self;
-    NSPrintOperation *operation = [NSPrintOperation printOperationWithView:view printInfo:printInfo ?: [NSPrintInfo sharedPrintInfo]];
-    [view release];
-    (void)scaleMode; (void)doRotate;
+    NSPrintInfo *info = [[(printInfo ?: [NSPrintInfo sharedPrintInfo]) copy] autorelease];
+    PDFPrintView *view = [[[PDFPrintView alloc] initWithDocument:self info:info scaling:scaleMode rotate:doRotate] autorelease];
+    /* the view places pages on the whole sheet itself */
+    info.topMargin = info.bottomMargin = info.leftMargin = info.rightMargin = 0;
+    info.horizontalPagination = info.verticalPagination = NSPrintingPaginationModeClip;
+    info.horizontallyCentered = info.verticallyCentered = NO;
+    NSPrintOperation *operation = [NSPrintOperation printOperationWithView:view printInfo:info];
+    NSString *title = _fattributes[PDFDocumentTitleAttribute] ?: _furl.lastPathComponent.stringByDeletingPathExtension;
+    if (title.length) operation.jobTitle = title;
     return operation;
 }
 - (PDFSelection *)outlineItemForSelection:(PDFSelection *)selection
@@ -923,7 +971,7 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     (void)index;
     return nil;
 }
-- (void)_markDirty { _fdirty = YES; }
+- (void)_markDirty { _fdirty = YES; [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentChangedPrivately object:self]; }
 - (id)copyWithZone:(NSZone *)zone
 {
     NSData *data = self.dataRepresentation;

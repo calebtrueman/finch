@@ -146,6 +146,9 @@ PDF_PRIVATE
 - (void)_setDocument:(PDFDocument *)document parent:(PDFOutline *)parent root:(BOOL)root;
 @end
 
+/* Pages, boxes, turns or annotations changed: views lay out again. */
+PDF_PRIVATE extern NSString * const PDFDocumentChangedPrivately;
+
 #pragma mark - Writing (PDFWriter.m)
 
 /* A whole document or, with `document` nil, pages alone. nil if it can't be written. */
