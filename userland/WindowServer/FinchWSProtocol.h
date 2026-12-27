@@ -217,7 +217,7 @@ enum { FWS_DRAG_ENTER = 1, FWS_DRAG_UPDATE = 2, FWS_DRAG_EXIT = 3, FWS_DRAG_DROP
 typedef struct {
     uint32_t type;
     uint32_t window;          /* the window it goes to, or 0 */
-    double timestamp;         /* seconds since boot */
+    double timestamp;         /* seconds since boot, as systemUptime; posting: when it happened, or 0 */
     double x, y;              /* in the window, points, y down from its top */
     double screen_x, screen_y;
     uint64_t modifiers;       /* CGEventFlags */

@@ -33,11 +33,15 @@ show(const char *what, NSWindow *w)
     printf("%s: %g,%g %gx%g\n", what, f.origin.x, f.origin.y, f.size.width, f.size.height);
 }
 
+/* When events happen, as they say: each step is 0.12 seconds after the one before, however long the test
+   takes to get to it (in an emulated guest that can be more than a double click's half second). */
+static double event_time;
+
 /* A pointer event at a point of the screen, y up as AppKit has it. */
 static void
 post(uint32_t type, double x, double y, uint64_t modifiers)
 {
-    FWSEvent e = {.type = type, .screen_x = x, .screen_y = 600 - y, .modifiers = modifiers};
+    FWSEvent e = {.type = type, .screen_x = x, .screen_y = 600 - y, .modifiers = modifiers, .timestamp = event_time};
     FWSPostEvent(&e);
 }
 
@@ -81,6 +85,7 @@ run_steps(void)
     next_step = 0;
     double pause = getenv("FINCH_TEST_TICK") ? atof(getenv("FINCH_TEST_TICK")) : 0.12;
     NSTimer *t = [NSTimer timerWithTimeInterval:pause repeats:YES block:^(NSTimer *x) {
+      event_time += 0.12;
       if (next_step < steps.count)
           steps[next_step++]();
     }];
@@ -132,6 +137,7 @@ main(int argc, char **argv)
     if (argc < 2)
         return 2;
     setenv("FINCH_THEME", "Fieldwork", 1);
+    event_time = NSProcessInfo.processInfo.systemUptime;
     setvbuf(stdout, NULL, _IOLBF, 0);
     char sock[64];
     snprintf(sock, sizeof sock, "/tmp/finch-fww-test.%d", getpid());
@@ -235,7 +241,7 @@ main(int argc, char **argv)
                 step(^{ post(FWS_EVENT_LEFT_UP, 300, NSMaxY(a.frame) - 8, 0); });
             }
             step(^{ show(i ? "again" : "once", a); });
-            step(^{ usleep(600000); }); /* (or it's a triple click) */
+            step(^{ usleep(600000), event_time += 0.6; }); /* (or it's a triple click) */
         }
         run_steps();
         printf("zoomed %d\n", a.isZoomed);

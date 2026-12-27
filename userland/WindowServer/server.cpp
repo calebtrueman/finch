@@ -105,9 +105,7 @@ consume(Bytes &b, size_t n)
 static double
 now(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec / 1e9;
+    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
 }
 
 #pragma mark - Shared memory
@@ -808,8 +806,12 @@ static uint32_t input_counts[32];
 static void
 handle_input(FWSEvent e)
 {
-    e.timestamp = now();
-    last_input = e.timestamp;
+    /* The event's own time, from where it was made (FWSPostEvent, read_viewer), so that a server
+       that gets to it late still sees a double click; never one still to come. */
+    double at = now();
+    if (!(e.timestamp > 0 && e.timestamp < at))
+        e.timestamp = at;
+    last_input = std::max(last_input, e.timestamp);
     bool key = e.type == FWS_EVENT_KEY_DOWN || e.type == FWS_EVENT_KEY_UP;
     bool unrecorded = key && secure_input();
     if (e.type < 32 && !unrecorded)
@@ -838,7 +840,7 @@ handle_input(FWSEvent e)
     bool up = e.type == FWS_EVENT_LEFT_UP || e.type == FWS_EVENT_RIGHT_UP || e.type == FWS_EVENT_OTHER_UP;
     if (down) {
         double t = e.timestamp;
-        if (t - last_click_time < 0.5 && fabs(e.screen_x - last_click_x) < 4 && fabs(e.screen_y - last_click_y) < 4)
+        if (fabs(t - last_click_time) < 0.5 && fabs(e.screen_x - last_click_x) < 4 && fabs(e.screen_y - last_click_y) < 4)
             click_count++;
         else
             click_count = 1;
@@ -1422,6 +1424,22 @@ main(int argc, char **argv)
     surface = SkSurfaces::WrapPixels(info, screen.ptr, (size_t)pixel_w * 4);
     damage_all();
     composite();
+/* The viewer's clock is the host's, and events can wait in the line or in here. What's
+   constant is the difference between the clocks, which the event that waited least shows best. (Both
+   may drift: one that seems over two seconds late starts the comparison again.) */
+static double viewer_clock = INFINITY;
+
+static double
+viewer_time(double theirs)
+{
+    double at = now();
+    if (!(theirs > 0))
+        return at;
+    if (at - theirs < viewer_clock || at - theirs > viewer_clock + 2)
+        viewer_clock = at - theirs;
+    return theirs + viewer_clock;
+}
+
 
     int listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un addr = {};
@@ -1435,6 +1453,7 @@ main(int argc, char **argv)
     /* (every user can reach the system's; who gets in is decided on accepting them) */
     if (bind(listen_fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
         (access_now.system && chmod(socket_path, 0666) < 0) || listen(listen_fd, 16) < 0) {
+    viewer_clock = INFINITY;
         logf("can't listen on %s: %s", socket_path, strerror(errno));
         return 1;
     }
@@ -1470,11 +1489,13 @@ main(int argc, char **argv)
         }
         viewer_tty = true;
         viewer_attached = false;
+            viewer_clock = INFINITY;
     }
     logf("%gx%g points at %gx on %s%s", screen_w, screen_h, scale, socket_path,
          viewer_tty_path ? ", viewer on the line" : viewer_port ? ", viewer port open" : " (headless)");
 
     contexts_start(socket_path);
+            e.timestamp = viewer_time(e.timestamp);
 
     double frame_interval = 1.0 / refresh, last = 0;
     for (;;) {

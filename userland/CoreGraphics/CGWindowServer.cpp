@@ -487,7 +487,16 @@ FWSSetCursorVisible(bool v)
     FWSInt i = {v};
     simple(FWS_SET_CURSOR_VISIBLE, 0, &i, sizeof i);
 }
-FWS_EXPORT void FWSPostEvent(const FWSEvent *e) { simple(FWS_POST_EVENT, 0, e, sizeof *e); }
+/* (it happens now, unless it says when: the server may be some time getting to it) */
+FWS_EXPORT void
+FWSPostEvent(const FWSEvent *e)
+{
+    FWSEvent at = *e;
+    if (!(at.timestamp > 0))
+        at.timestamp = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+    simple(FWS_POST_EVENT, 0, &at, sizeof at);
+    memset_s(&at, sizeof at, 0, sizeof at);
+}
 
 /* A drag message to another app's window, or a reply to one (FWS_EVENT_DRAG, _REPLY). */
 FWS_EXPORT void FWSSendDrag(const FWSEvent *e) { simple(FWS_DRAG, 0, e, sizeof *e); }
