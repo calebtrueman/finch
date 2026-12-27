@@ -24,7 +24,7 @@ static IOSurfaceRef
 surface(void)
 {
     return IOSurfaceCreate((CFDictionaryRef)@{(id)kIOSurfaceWidth : @16, (id)kIOSurfaceHeight : @16,
-                                              (id)kIOSurfaceBytesPerElement : @4, (id)kIOSurfacePixelFormat : @('BGRA')});
+                                              (id)kIOSurfaceBytesPerElement : @4, (id)kIOSurfacePixelFormat : @((uint32_t)'BGRA')});
 }
 
 /* Lets the program run until the surface is (or isn't) in use. */

@@ -981,7 +981,7 @@ $(OUT)/finch-appkit-busy-loop-test: appkit-busy-loop-test.m
 all: $(OUT)/finch-appkit-layer-surface-test
 $(OUT)/finch-appkit-layer-surface-test: appkit-layer-surface-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -o $@ $< -framework AppKit
+	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework QuartzCore -framework IOSurface
 
 # Alerts, sheets, open and save panels and launching on the window server (Finch-only: compare with
 # appkit-panels-window-test.expected).
