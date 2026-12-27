@@ -314,7 +314,7 @@ IOSurfaceLookupFromMachPort(mach_port_t port)
         return NULL;
     Header h = *(Header *)addr;
     mach_vm_deallocate(mach_task_self(), addr, kPage);
-    if (h.magic != kMagic || h.allocSize > (1ull << 40))
+    if (h.magic != kMagic || h.allocSize > (1ull << 38)) /* (times a height of 2^24 it fits 64 bits) */
         return NULL;
     mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1);
     IOSurface *s = [[IOSurface alloc] _finchInitWithEntry:port size:kPixels + round_up(h.allocSize, kPage)];

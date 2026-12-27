@@ -92,6 +92,8 @@ image_over(CFTypeRef owner, const void *base, size_t w, size_t h, size_t bpc, si
     return image;
 }
 
+enum { kMostPixels = 16384 }; /* a side */
+
 static inline uint8_t
 clamp(int v)
 {
@@ -106,8 +108,11 @@ convert_420(IOSurfaceRef s, BOOL full)
     size_t cw = IOSurfaceGetWidthOfPlane(s, 1), ch = IOSurfaceGetHeightOfPlane(s, 1);
     size_t yrow = IOSurfaceGetBytesPerRowOfPlane(s, 0), crow = IOSurfaceGetBytesPerRowOfPlane(s, 1);
     const uint8_t *luma = IOSurfaceGetBaseAddressOfPlane(s, 0), *chroma = IOSurfaceGetBaseAddressOfPlane(s, 1);
-    if (IOSurfaceGetPlaneCount(s) != 2 || cw * 2 < w || ch * 2 < h || yrow < w || crow < cw * 2)
+    if (IOSurfaceGetPlaneCount(s) != 2 || cw * 2 < w || ch * 2 < h || yrow < w || crow < cw * 2 || w > kMostPixels || h > kMostPixels)
         return NULL;
+    for (size_t i = 0; i < 2; i++) /* (see FinchSurfaceCreateImage) */
+        if (IOSurfaceGetElementWidthOfPlane(s, i) != 1 || IOSurfaceGetElementHeightOfPlane(s, i) != 1)
+            return NULL;
     /* the matrix the surface names (Rec. 709 if none), as fractions of 65536 */
     NSString *matrix = [[(id)IOSurfaceCopyValue(s, CFSTR("IOSurfaceYCbCrMatrix")) autorelease] description];
     double kr = 0.2126, kb = 0.0722;
@@ -201,7 +206,10 @@ FinchSurfaceCreateImage(IOSurfaceRef s, BOOL opaque, CGColorSpaceRef untagged)
     default:
         return NULL;
     }
-    if (bpe * 8 != bpp || row < w * bpe || !base)
+    /* (a surface may be another process's, which said what it is: its memory holds its rows of
+       elements, which are its pixels only if each is one, and it has no planes) */
+    if (bpe * 8 != bpp || row < w * bpe || !base || IOSurfaceGetPlaneCount(s) || IOSurfaceGetElementWidth(s) != 1 ||
+        IOSurfaceGetElementHeight(s) != 1 || w > kMostPixels || h > kMostPixels)
         return NULL;
     CGColorSpaceRef space = surface_space(s, untagged);
     CGImageRef image = image_over(s, base, w, h, bpc, bpp, row, space, info);

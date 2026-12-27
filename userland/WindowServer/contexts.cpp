@@ -68,6 +68,7 @@ struct Client {
     mach_port_t notify;     /* where it listens */
     uint32_t batch = 0;     /* the last one sent; */
     bool waiting = false;   /* and it isn't acknowledged */
+    bool deaf = false;      /* it doesn't take its messages: to be dropped */
     std::map<uint32_t, Subscription> hosted;
     std::set<uint32_t> contexts;
     std::map<uint32_t, mach_port_t> surfaces; /* global ones it made */
@@ -197,19 +198,30 @@ update(Client *c)
             s.sent = k;
         }
         /* (its port holds a thousand messages, and no more than one batch comes at a time; one
-           that's given up is a process that no longer listens) */
-        FRSSend(&m, c->notify, MACH_PORT_NULL, 100);
+           that's given up is a process that no longer listens, and mustn't hold up the others) */
+        if (FRSSend(&m, c->notify, MACH_PORT_NULL, 100) != KERN_SUCCESS) {
+            c->deaf = true;
+            break;
+        }
     }
     c->waiting = true;
 }
+
+static void drop_client(Client *c);
 
 static void
 update_all(void)
 {
     for (auto &kv : contexts)
         settle(kv.second);
-    for (auto &kv : clients)
+    std::vector<Client *> deaf;
+    for (auto &kv : clients) {
         update(kv.second);
+        if (kv.second->deaf)
+            deaf.push_back(kv.second);
+    }
+    for (Client *c : deaf)
+        drop_client(c);
 }
 
 static void
