@@ -2,7 +2,8 @@
 /*
  * CoreMedia's clocks, timebases and their synchronisation, Finch's. The host time
  * clock counts mach_absolute_time in nanoseconds (timescale 10^9), as Apple's does; an
- * audio device clock follows it (Finch has no audio hardware clocks yet). A timebase is
+ * audio device clock follows it (Finch has no audio hardware clocks yet). A derived clock
+ * gets its time from its maker's callbacks (CoreMediaIO's stream clocks). A timebase is
  * an anchor (its time at a time of its source, a clock or another timebase) and a rate:
  * its time is the anchor plus the source's elapsed time at that rate. Timers (run loop
  * timers and dispatch sources) are moved whenever the timebase's time or rate changes
@@ -11,16 +12,41 @@
 #include "CMInternal.h"
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct OpaqueCMClock *MutableClock;
 typedef struct OpaqueCMTimebase *MutableTimebase;
+
+/* How a derived clock's maker keeps its time (Apple's layout). */
+typedef struct {
+    size_t version; /* 1 */
+    size_t storageSize;
+    CFStringRef (*copyDescription)(CMClockRef clock);
+    void (*finalize)(CMClockRef clock);
+    Boolean (*mightDrift)(CMClockRef clock, CMClockRef otherClock);
+    double (*rate)(CMClockRef clock);
+    OSStatus (*getAnchorTime)(CMClockRef clock, CMTime *clockTimeOut, CMTime *referenceClockTimeOut);
+} DerivedClockCallbacks;
+
+typedef struct {
+    const DerivedClockCallbacks *callbacks;
+    pthread_mutex_t lock;
+    double minimumInterval; /* between calls to getAnchorTime, in seconds */
+    bool anchored, jumped;
+    CMTime anchor, reference; /* the clock's time at a time of the host's */
+    double rate;
+    CMTime offset; /* from the maker's times to the clock's, which never jumps back */
+    max_align_t storage[];
+} DerivedClock;
 
 struct OpaqueCMClock {
     CFRuntimeBase base;
     const char *kind;
     bool invalid;
+    DerivedClock *derived;
 };
 
 typedef struct {
@@ -43,8 +69,24 @@ struct OpaqueCMTimebase {
 };
 
 static void
+clear_derived(MutableClock c)
+{
+    if (!c->derived)
+        return;
+    if (!c->invalid && c->derived->callbacks->finalize)
+        c->derived->callbacks->finalize(c);
+    memset(c->derived->storage, 0, c->derived->callbacks->storageSize);
+}
+
+static void
 clock_finalize(CFTypeRef cf)
 {
+    MutableClock c = (MutableClock)cf;
+    if (!c->derived)
+        return;
+    clear_derived(c);
+    pthread_mutex_destroy(&c->derived->lock);
+    free(c->derived);
 }
 
 static CFStringRef clock_description(CFTypeRef cf);
@@ -114,12 +156,123 @@ CMClockGetHostTimeClock(void)
     return host;
 }
 
+/* --- derived clocks (private in Apple's too, for its other media frameworks) --- */
+
+OSStatus
+FigDerivedClockCreateWithGetTimeCallback(CFAllocatorRef allocator, const DerivedClockCallbacks *callbacks, CMClockRef referenceClock,
+                                         CMTime minimumInterval, uint32_t flags, CMClockRef *clockOut)
+{
+    if (!callbacks || !callbacks->getAnchorTime || !clockOut)
+        return kCMClockError_MissingRequiredParameter;
+    if (callbacks->version != 1)
+        return kCMClockError_InvalidParameter;
+    MutableClock c = make_clock(allocator, NULL);
+    DerivedClock *d = c ? calloc(1, sizeof(DerivedClock) + callbacks->storageSize) : NULL;
+    if (!d) {
+        if (c)
+            CFRelease(c);
+        return kCMClockError_AllocationFailed;
+    }
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&d->lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+    d->callbacks = callbacks;
+    d->minimumInterval = CMTIME_IS_NUMERIC(minimumInterval) ? CMTimeGetSeconds(minimumInterval) : 0;
+    d->rate = 1;
+    c->derived = d;
+    *clockOut = c;
+    return noErr;
+}
+
+void *
+FigDerivedClockGetDerivedStorage(CMClockRef clock)
+{
+    return is_clock(clock) && clock->derived ? clock->derived->storage : NULL;
+}
+
+/* The maker's times jumped: called while it's asked for one, or before. */
+void
+FigDerivedClockDiscontinuityOccurred(CMClockRef clock)
+{
+    if (is_clock(clock) && clock->derived)
+        clock->derived->jumped = true;
+}
+
+static CMTime
+advance(CMTime t, CMTime elapsed, double rate)
+{
+    return CMTimeAdd(t, rate == 1 ? elapsed : CMTimeMultiplyByFloat64(elapsed, rate));
+}
+
+/* The clock's time at a recent time of the host's, and its rate since. The clock starts at
+ * the host's time and goes on from there by its maker's times. */
+static void
+derived_anchor(CMClockRef c, CMTime *anchor, CMTime *reference, double *rate)
+{
+    DerivedClock *d = c->derived;
+    CMTime now = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time());
+    pthread_mutex_lock(&d->lock);
+    if (!d->anchored || CMTimeGetSeconds(CMTimeSubtract(now, d->reference)) >= d->minimumInterval) {
+        CMTime time = kCMTimeInvalid, at = now;
+        bool started = CMTIME_IS_NUMERIC(d->offset);
+        CMTime expected = d->anchored ? advance(d->anchor, CMTimeSubtract(now, d->reference), d->rate) : now;
+        if (d->callbacks->getAnchorTime(c, &time, &at) == noErr) {
+            time = CMTimeConvertScale(time, 1000000000, kCMTimeRoundingMethod_Default);
+            if (!started || d->jumped)
+                d->offset = CMTimeSubtract(expected, time);
+            d->anchor = CMTimeAdd(time, d->offset);
+            d->reference = at;
+        } else {
+            d->anchor = expected;
+            d->reference = now;
+        }
+        d->jumped = false;
+        d->anchored = true;
+    }
+    d->rate = d->callbacks->rate ? d->callbacks->rate(c) : 1;
+    *anchor = d->anchor;
+    *reference = d->reference;
+    *rate = d->rate;
+    pthread_mutex_unlock(&d->lock);
+}
+
+/* A clock's time at a time of the host's, and the other way round. */
+static CMTime
+from_host(CMClockRef c, CMTime host)
+{
+    if (!c->derived)
+        return host;
+    CMTime anchor, reference;
+    double rate;
+    derived_anchor(c, &anchor, &reference, &rate);
+    return advance(anchor, CMTimeSubtract(host, reference), rate);
+}
+
+static CMTime
+to_host(CMClockRef c, CMTime t)
+{
+    if (!c->derived)
+        return t;
+    CMTime anchor, reference;
+    double rate;
+    derived_anchor(c, &anchor, &reference, &rate);
+    return rate ? advance(reference, CMTimeSubtract(t, anchor), 1 / rate) : kCMTimeInvalid;
+}
+
+static double
+clock_rate(CMClockRef c)
+{
+    return c->derived && !c->invalid && c->derived->callbacks->rate ? c->derived->callbacks->rate(c) : 1;
+}
+
 CMTime
 CMClockGetTime(CMClockRef clock)
 {
     if (!is_clock(clock) || clock->invalid)
         return kCMTimeInvalid;
-    return CMClockMakeHostTimeFromSystemUnits(mach_absolute_time());
+    return from_host(clock, CMClockMakeHostTimeFromSystemUnits(mach_absolute_time()));
 }
 
 OSStatus
@@ -129,22 +282,33 @@ CMClockGetAnchorTime(CMClockRef clock, CMTime *clockTimeOut, CMTime *referenceCl
         return kCMClockError_MissingRequiredParameter;
     if (clock->invalid)
         return kCMClockError_UnsupportedOperation;
-    *clockTimeOut = *referenceClockTimeOut = CMClockGetTime(clock);
+    double rate;
+    if (clock->derived)
+        derived_anchor(clock, clockTimeOut, referenceClockTimeOut, &rate);
+    else
+        *clockTimeOut = *referenceClockTimeOut = CMClockGetTime(clock);
     return noErr;
 }
 
 Boolean
 CMClockMightDrift(CMClockRef clock, CMClockRef otherClock)
 {
-    /* (every clock Finch has follows the host clock) */
-    return false;
+    /* (every other clock Finch has follows the host clock) */
+    if (clock == otherClock || !is_clock(clock) || !is_clock(otherClock))
+        return false;
+    CMClockRef c = clock->derived ? clock : otherClock;
+    if (!c->derived)
+        return false;
+    return c->derived->callbacks->mightDrift ? c->derived->callbacks->mightDrift(c, c == clock ? otherClock : clock) : true;
 }
 
 void
 CMClockInvalidate(CMClockRef clock)
 {
-    if (is_clock(clock) && clock != CMClockGetHostTimeClock())
+    if (is_clock(clock) && clock != CMClockGetHostTimeClock() && !clock->invalid) {
+        clear_derived((MutableClock)clock);
         ((MutableClock)clock)->invalid = true;
+    }
 }
 
 static OSStatus
@@ -208,8 +372,12 @@ clock_description(CFTypeRef cf)
     CMClockRef c = (CMClockRef)cf;
     CMTime now = CMClockGetTime(c);
     CFStringRef t = CMTimeCopyDescription(NULL, now);
-    CFStringRef s = CFStringCreateWithFormat(NULL, NULL, CFSTR("FigClock[%s]: %p retainCount: %ld allocator: %p current time: %@ = %f seconds"), c->kind,
-                                             cf, (long)CFGetRetainCount(cf), CFGetAllocator(cf), t, CMTimeGetSeconds(now));
+    CFStringRef name = !c->derived ? CFStringCreateWithCString(NULL, c->kind, kCFStringEncodingUTF8) :
+        c->derived->callbacks->copyDescription && !c->invalid ? c->derived->callbacks->copyDescription(c) : NULL;
+    CFStringRef s = CFStringCreateWithFormat(NULL, NULL, CFSTR("FigClock[%@]: %p retainCount: %ld allocator: %p current time: %@ = %f seconds"),
+                                             name ? name : CFSTR(""), cf, (long)CFGetRetainCount(cf), CFGetAllocator(cf), t, CMTimeGetSeconds(now));
+    if (name)
+        CFRelease(name);
     CFRelease(t);
     return s;
 }
@@ -833,6 +1001,8 @@ CMSyncConvertTime(CMTime time, CMClockOrTimebaseRef fromClockOrTimebase, CMClock
                 CMTime t = time;
                 for (size_t k = 0; k < i; k++)
                     t = up(a[k], t);
+                if (a[i] != b[j])
+                    t = from_host((CMClockRef)b[j], to_host((CMClockRef)a[i], t));
                 for (size_t k = j; k-- > 0;)
                     t = down(b[k], t);
                 return t;
@@ -846,7 +1016,7 @@ rate_to_clock(CFTypeRef x)
     double r = 1;
     for (; is_timebase(x); x = ((CMTimebaseRef)x)->source)
         r *= CMTimebaseGetRate((CMTimebaseRef)x);
-    return r;
+    return is_clock(x) ? r * clock_rate((CMClockRef)x) : r;
 }
 
 Float64
@@ -906,7 +1076,9 @@ CMSyncGetRelativeRateAndAnchorTime(CMClockOrTimebaseRef ofClockOrTimebase, CMClo
 Boolean
 CMSyncMightDrift(CMClockOrTimebaseRef clockOrTimebase1, CMClockOrTimebaseRef clockOrTimebase2)
 {
-    return false;
+    CFTypeRef a[16], b[16];
+    size_t na = chain(clockOrTimebase1, a), nb = chain(clockOrTimebase2, b);
+    return na && nb && is_clock(a[na - 1]) && is_clock(b[nb - 1]) && CMClockMightDrift((CMClockRef)a[na - 1], (CMClockRef)b[nb - 1]);
 }
 
 CMTime

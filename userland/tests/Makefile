@@ -1149,6 +1149,10 @@ all: $(OUT)/finch-corehaptics-test
 $(OUT)/finch-corehaptics-test: corehaptics-test.m
 	$(CC) $(CFLAGS) -fobjc-arc $< -framework CoreHaptics -framework Foundation -o $@
 
+all: $(OUT)/finch-coremediaio-test
+$(OUT)/finch-coremediaio-test: coremediaio-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-deprecated-declarations $< -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -framework CoreFoundation -framework Foundation -o $@
+
 all: $(OUT)/finch-cups-test
 $(OUT)/finch-cups-test: cups-test.c
 	$(CC) $(CFLAGS) $< -lcups -o $@

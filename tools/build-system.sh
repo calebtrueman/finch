@@ -248,6 +248,8 @@ steps=(
     "IOSurface|userland/IOSurface/build.sh"
     "GSS|userland/GSS/build.sh"
     "CoreMedia|userland/CoreMedia/build.sh"
+    # CoreMediaIO: a machine without cameras, and what camera extensions are written with
+    "CoreMediaIO|userland/CoreMediaIO/build.sh"
     # Vision's CPU image requests use CoreGraphics, ImageIO, CoreImage and CoreMedia.
     "Vision|userland/Vision/build.sh"
     "VideoToolbox|userland/VideoToolbox/build.sh"
