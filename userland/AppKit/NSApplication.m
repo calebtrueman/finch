@@ -393,6 +393,11 @@ set_current(NSApplication *app, NSEvent *e)
         [[NSNotificationCenter defaultCenter] postNotificationName:@"FinchWindowsChangedNotification" object:self];
         return;
     }
+    if (e->type == FWS_EVENT_SCREEN_LOCKED) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"FinchScreenLockedNotification" object:self
+                                                          userInfo:@{@"locked" : @(e->button != 0)}];
+        return;
+    }
     if (e->type == FWS_EVENT_DRAG || e->type == FWS_EVENT_DRAG_REPLY) {
         /* a drag from another app over one of ours, or another app's answer to ours */
         extern void FinchDragMessage(const FWSEvent *e); /* (NSDraggingSession.m) */

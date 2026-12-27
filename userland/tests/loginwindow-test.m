@@ -73,13 +73,19 @@ fake_power(bool restart)
     return EBUSY;
 }
 
+/* Wren's is Night. (FINCH_TEST_NIGHT, for pictures: everyone's is the process's own.) */
+bool FWSClaimRole(int32_t role);
+static int fake_look(const char *name) { return getenv("FINCH_TEST_NIGHT") ? -1 : !strcmp(name, "wren"); }
+
 static int
 screen(int people, const char *file)
 {
     static const char *const names[][2] = {{"robin", "Robin Example"}, {"wren", "Wren Example"}, {"jay", "Jay Example"}};
     said = fopen(file, "a");
     setlinebuf(said);
-    for (count = 0; count < (size_t)people; count++) {
+    bool lock = people < 0;
+    FWSClaimRole(FWS_ROLE_LOGIN_WINDOW);
+    for (count = 0; count < (size_t)(lock ? 1 : people); count++) {
         all[count].uid = 501 + (uid_t)count;
         strlcpy(all[count].name, names[count][0], sizeof all[count].name);
         strlcpy(all[count].full, names[count][1], sizeof all[count].full);
@@ -89,8 +95,10 @@ screen(int people, const char *file)
         mark.size = NSMakeSize(mark.size.width / 2, mark.size.height / 2);
         [mark setName:name];
     }
-    static const struct login_system fake = {fake_people, fake_computer, fake_check, fake_begin, fake_create, fake_valid, fake_suggest, fake_power};
-    login_window_run(&fake, NULL);
+    static const struct login_system fake = {fake_people, fake_computer, fake_check, fake_begin, fake_create, fake_valid, fake_suggest, fake_power, fake_look, false};
+    static const struct login_system fake_lock = {.people = fake_people, .computer = fake_computer, .check = fake_check, .begin = fake_begin,
+                                                  .look = fake_look, .unlocking = true};
+    login_window_run(lock ? &fake_lock : &fake, NULL);
     return 0;
 }
 
@@ -147,6 +155,20 @@ pixels(void)
     return d;
 }
 
+/* Whether what the server draws, and the sheet over it, are Night's. */
+static void
+night(const char *when)
+{
+    usleep(400000);
+    CGImageRef im = FWSCopyScreenImage();
+    NSData *d = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(im)));
+    const uint8_t *p = d.bytes;
+    size_t row = CGImageGetBytesPerRow(im);
+    printf("%s: the desktop is %s, the sheet %s\n", when, p[1190 * row + 40] < 128 ? "Night's" : "Day's",
+           p[600 * row + (420 + 20) * 4] < 128 ? "Night's" : "Day's");
+    CGImageRelease(im);
+}
+
 static pid_t
 start_screen(int people)
 {
@@ -157,7 +179,7 @@ start_screen(int people)
     char *args[] = {exe, "screen", n, (char *)file.fileSystemRepresentation, getenv("FINCH_TEST_NIGHT") ? "-AppleInterfaceStyle" : NULL, "Dark", NULL};
     pid_t p = 0;
     posix_spawn(&p, exe, NULL, NULL, args, environ);
-    printf("%d people: the login window shows %d, secure input %d\n", people, shown(@"Login Window"), until(^BOOL { return secure(); }));
+    printf("%d people: the login window shows %d, secure input %d\n", people, shown(people < 0 ? @"Lock" : @"Login Window"), until(^BOOL { return secure(); }));
     usleep(300000);
     return p;
 }
@@ -202,6 +224,21 @@ main(int argc, char **argv)
         asked("an account that can't log in");
         usleep(400000);
         picture(@"login-closed.png");
+        night("the second person");
+        key(125, 0xF701, 0), key(125, 0xF701, 0); /* down twice: someone who isn't listed */
+        night("someone else, after a person of Day");
+        type(@"heron");
+        tab();
+        type(@"wrong again");
+        printf("the other account's password: secure input %d\n", secure());
+        enter();
+        asked("an account that isn't listed");
+        usleep(400000);
+        picture(@"login-other.png");
+        key(48, 0x19, NSEventModifierFlagShift); /* back to the name, and up to the people */
+        key(126, 0xF700, 0), key(126, 0xF700, 0);
+        usleep(200000);
+        printf("a listed person again: secure input %d\n", secure());
         tab(), tab();
         usleep(200000);
         printf("the keyboard is a button's: secure input %d\n", secure());
@@ -223,6 +260,22 @@ main(int argc, char **argv)
         waitpid(login, &status, 0);
         printf("the login window is done: %d, windows left %d\n", WIFEXITED(status) && !WEXITSTATUS(status),
                find(^BOOL(const FWSWindowInfo *w) { return !strcmp(w->title, "Login Window"); }, NULL));
+
+        login = start_screen(-1);
+        picture(@"lock.png");
+        type(@"no");
+        enter();
+        asked("the lock, a wrong password");
+        usleep(400000);
+        key(53, 0x1b, 0);
+        key(12, 'q', NSEventModifierFlagCommand);
+        key(13, 'w', NSEventModifierFlagCommand);
+        usleep(300000);
+        printf("Escape, Command-Q and Command-W: it's still there %d\n", waitpid(login, NULL, WNOHANG) == 0 && secure());
+        type(@(kRight));
+        enter();
+        asked("the right one");
+        waitpid(login, &status, 0);
 
         login = 0;
         char exe[4096], *args[] = {exe, "screen", "0", (char *)file.fileSystemRepresentation, getenv("FINCH_TEST_NIGHT") ? "-AppleInterfaceStyle" : NULL, "Dark", NULL};

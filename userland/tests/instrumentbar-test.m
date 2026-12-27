@@ -34,6 +34,7 @@
 
 bool FWSClaimRole(int32_t role);
 void FWSSetSession(uid_t uid, bool open);
+void FWSUnlock(void);
 void FWSSetEventHandler(void (*callback)(const FWSEvent *e, void *info), void *info);
 
 /* An app that stays open while there's a file that says so. */
@@ -54,6 +55,10 @@ app(NSString *name)
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     static Stays *stays;
     NSApp.delegate = stays = [Stays new];
+    if ([name isEqualToString:@"Quiet"]) { /* an app that never has a window */
+        [NSApp run];
+        return 0;
+    }
     NSMenu *bar = [NSMenu new];
     for (NSString *title in @[ name, @"File", @"Edit" ]) {
         NSMenuItem *i = [bar addItemWithTitle:title action:nil keyEquivalent:@""];
@@ -363,11 +368,11 @@ main(int argc, char **argv)
         FWSSetSession(getuid(), true);
         click(30, 12);
         until(^BOOL { return launcher(); });
-        key("lo", 37);
+        key("log", 37);
         usleep(300000);
         picture(@"2026-12-27-fieldwork-logout-typed.png");
         key("\r", 36);
-        printf("\"lo\" and Return: it asks %d\n", alert_shown(bar));
+        printf("\"log\" and Return: it asks %d\n", alert_shown(bar));
         picture(@"2026-12-27-fieldwork-logout-ask.png");
         key("\x1b", 53);
         wait_active(@"Two", "Escape");
@@ -376,7 +381,7 @@ main(int argc, char **argv)
         void (^log_out)(void) = ^{
           click(30, 12);
           until(^BOOL { return launcher(); });
-          key("lo", 37);
+          key("log", 37);
           usleep(200000);
           key("\r", 36);
           alert_shown(bar);
@@ -414,7 +419,7 @@ main(int argc, char **argv)
         key(" ", 49);
         usleep(600000);
         picture(@"2026-12-27-fieldwork-logout-menu.png");
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
             FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 125, .length = 1, .characters = {NSDownArrowFunctionKey},
                           .unmodified = {NSDownArrowFunctionKey}};
             FWSPostEvent(&e);
@@ -423,9 +428,46 @@ main(int argc, char **argv)
             usleep(50000);
         }
         key("\r", 36);
-        printf("Tab, Space and the second: it asks %d\n", alert_shown(bar));
+        printf("Tab, Space and the third: it asks %d\n", alert_shown(bar));
         key("\r", 36);
         printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(10));
+
+        printf("-- the keyboard's ways\n");
+        /* (a real session is there before its bar) */
+        kill(bar, SIGKILL);
+        waitpid(bar, NULL, 0);
+        bar = start(bar_path);
+        until(^BOOL { return window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
+        usleep(500000);
+        p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
+        shown(@"One");
+        wait_active(@"One", "One again");
+        void (^q)(uint64_t) = ^(uint64_t modifiers) {
+          FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 12, .length = 1, .characters = {'q'}, .unmodified = {'q'}, .modifiers = modifiers};
+          FWSPostEvent(&e);
+          e.type = FWS_EVENT_KEY_UP;
+          FWSPostEvent(&e);
+        };
+        FWSInputState now;
+        q(NSEventModifierFlagCommand | NSEventModifierFlagControl);
+        printf("Control-Command-Q: asked of the login window: %d, locked %d\n", request_after(5),
+               FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
+        usleep(300000);
+        picture(@"2026-12-27-fieldwork-lock-covered.png");
+        q(NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
+        printf("locked, the keys do nothing: %d, One runs %d\n", request_after(2), runs(p1));
+        FWSUnlock();
+        wait_active(@"One", "unlocked");
+        q(NSEventModifierFlagCommand | NSEventModifierFlagShift);
+        printf("Shift-Command-Q: it asks %d\n", alert_shown(bar));
+        key("\x1b", 53);
+        wait_active(@"One", "Escape");
+        pid_t quiet = start([make_app(@"Quiet") stringByAppendingPathComponent:@"Contents/MacOS/Quiet"]);
+        sleep(2);
+        printf("Quiet has no window: %d, and runs: %d\n", !find(^BOOL(const FWSWindowInfo *x) { return x->pid == quiet; }, NULL), runs(quiet));
+        q(NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
+        printf("with Option: One quits %d, Quiet %d, asked of the login window: %d\n", ended(p1), ended(quiet), request_after(10));
+
         FWSSetSession(getuid(), false);
         printf("the session ends, the bar with %d, the Rail with %d\n", status_of(bar), status_of(rail));
 

@@ -1,0 +1,6 @@
+# screensaver: auth (Finch)
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Unlocking the screen (loginwindow --lock): whoever is asked has a session already, so the password
+# is all there is to check.
+auth       required       pam_unix.so
+account    required       pam_unix.so

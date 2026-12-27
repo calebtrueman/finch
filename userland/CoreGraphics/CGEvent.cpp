@@ -818,6 +818,10 @@ CGSessionCopyCurrentDictionary(void)
     CFRelease(c);
     CFDictionarySetValue(d, kCGSessionOnConsoleKey, kCFBooleanTrue);
     CFDictionarySetValue(d, kCGSessionLoginDoneKey, kCFBooleanTrue);
+    /* (there only while it's so, as on macOS) */
+    FWSInputState st;
+    if (input_state(kCGEventSourceStateCombinedSessionState, &st) && (st.flags & FWS_INPUT_LOCKED))
+        CFDictionarySetValue(d, CFSTR("CGSSessionScreenIsLocked"), kCFBooleanTrue);
     return d;
 }
 

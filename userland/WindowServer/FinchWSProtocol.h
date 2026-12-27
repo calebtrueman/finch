@@ -46,6 +46,9 @@ enum {
     FWS_SET_SESSION,       /* FWSSession, from the login window: someone has logged in, or out */
     FWS_SESSION_REQUEST,   /* FWSInt (FWS_SESSION_*), from the Instrument Bar: the login window is asked for it */
     FWS_SECURE_INPUT,      /* FWSInt: whether this client is taking a password */
+    FWS_UNLOCK,            /* from the login window: the screen is the session's again (FWS_SESSION_LOCK) */
+    FWS_SET_NIGHT,         /* FWSInt, from the desktop's own processes: Day or Night, for what the server draws */
+    FWS_LIST_CLIENTS,      /* replies the clients' pids (int32_t), in the order they connected */
     /* server -> client */
     FWS_REPLY = 100,
     FWS_EVENT,
@@ -208,6 +211,8 @@ enum {
     FWS_EVENT_INSTRUMENTS_CHANGED = 1010,
     /* to the login window: the user asks to log out, restart or shut down (FWS_SESSION_* in button) */
     FWS_EVENT_SESSION_REQUEST = 1011,
+    /* to the Instrument Bar: the screen has been locked (button 1) or unlocked (0) */
+    FWS_EVENT_SCREEN_LOCKED = 1012,
 };
 
 /* A drag message's phase (FWS_EVENT_DRAG's key_code). */
@@ -245,7 +250,7 @@ typedef struct {
 } FWSGuide;
 
 /* The desktop's own processes: one client has each, until it goes. */
-enum { FWS_ROLE_INSTRUMENT_BAR = 1, FWS_ROLE_RAIL = 2, FWS_ROLE_LOGIN_WINDOW = 3 };
+enum { FWS_ROLE_INSTRUMENT_BAR = 1, FWS_ROLE_RAIL = 2, FWS_ROLE_LOGIN_WINDOW = 3, FWS_ROLE_LOCK = 4 };
 
 /* FWS_SET_SESSION. When a session ends (or its login window goes), so does every other
    client's connection. */
@@ -255,7 +260,11 @@ typedef struct {
 } FWSSession;
 
 /* FWS_SESSION_REQUEST */
-enum { FWS_SESSION_LOG_OUT = 1, FWS_SESSION_RESTART = 2, FWS_SESSION_SHUT_DOWN = 3 };
+enum { FWS_SESSION_LOG_OUT = 1, FWS_SESSION_RESTART = 2, FWS_SESSION_SHUT_DOWN = 3,
+       /* The server locks the screen itself, at once, and then tells the login window, which asks for the
+          password in a process with FWS_ROLE_LOCK. Until the login window says FWS_UNLOCK the server draws
+          and gives input to that process alone, and to nobody while there is none. */
+       FWS_SESSION_LOCK = 4 };
 
 /* FWS_SET_INSTRUMENTS: what the active app leaves of the menu bar at its left and right, points */
 typedef struct {
@@ -280,7 +289,7 @@ typedef struct {
    window is key, and it has FWS_SECURE_INPUT on), the server keeps no record of the keys
    and gives other clients none: they aren't in FWSInputState, and a hot key needs Command or
    Control. */
-enum { FWS_INPUT_SECURE = 1, FWS_INPUT_SESSION = 2 /* there's a login window to log out to */ };
+enum { FWS_INPUT_SECURE = 1, FWS_INPUT_SESSION = 2 /* there's a login window to log out to */, FWS_INPUT_LOCKED = 4 };
 
 /* reply to FWS_INPUT_STATE: what the user is holding down, and where the cursor is */
 typedef struct {

@@ -3,8 +3,10 @@
  * finch-ws-session-test: what the window server does for a graphical login, over its wire
  * protocol, as four clients: the login window, the Instrument Bar, an app and one that
  * watches the keys. Secure input keeps a password's keys from the watcher; a request to log
- * out reaches the login window, and nothing else gets it; when the session ends, the
- * other clients are gone. Finch-only: compare with ws-session-test.expected.
+ * out reaches the login window, and nothing else gets it; the screen's lock covers the
+ * session until the login window says otherwise, whatever becomes of the lock's process;
+ * a double click is one by the events' own times; when the session ends, the other clients
+ * are gone. Finch-only: compare with ws-session-test.expected.
  *
  *   finch-ws-session-test SERVER
  */
@@ -15,9 +17,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "../WindowServer/FinchWSProtocol.h"
 
@@ -131,6 +135,99 @@ press(int from, uint32_t key, uint64_t modifiers, uint32_t type)
     request(from, FWS_POST_EVENT, 0, &e, sizeof e);
 }
 
+/* A pixel of a picture of the screen, or of all the windows, as a client gets it. */
+static uint32_t
+pixel(int fd, bool capture, uint32_t x, uint32_t y)
+{
+    FWSCapture all = {{0, 0, 0, 0}, FWS_CAPTURE_DESKTOP, 0};
+    FWSHeader h;
+    FWSBuffer b = {0};
+    char control[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = {&h, sizeof h};
+    struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+    uint32_t got = 0;
+    request(fd, capture ? FWS_CAPTURE : FWS_SNAPSHOT, 0, &all, capture ? sizeof all : 0);
+    for (;;) {
+        m.msg_controllen = sizeof control;
+        if (recvmsg(fd, &m, MSG_WAITALL) != sizeof h)
+            return 0;
+        char body[8192];
+        if (h.size > sizeof body || !take(fd, body, h.size))
+            return 0;
+        if (h.type == FWS_REPLY) {
+            memcpy(&b, body, sizeof b);
+            break;
+        }
+    }
+    struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+    if (!c || c->cmsg_type != SCM_RIGHTS)
+        return 0;
+    int shared;
+    memcpy(&shared, CMSG_DATA(c), sizeof shared);
+    void *p = mmap(NULL, b.length, PROT_READ, MAP_SHARED, shared, 0);
+    if (p != MAP_FAILED) {
+        memcpy(&got, (char *)p + y * b.bytes_per_row + 4 * x, 4);
+        munmap(p, b.length);
+    }
+    close(shared);
+    return got & 0xffffff;
+}
+
+/* A window of one colour, in front. */
+static uint32_t
+painted(int fd, FWSRect r, int level, uint32_t colour)
+{
+    FWSWindowSpec spec = {r, level, FWS_WINDOW_OPAQUE};
+    FWSHeader h;
+    FWSBuffer b = {0};
+    char control[CMSG_SPACE(sizeof(int))], body[8192];
+    struct iovec iov = {&h, sizeof h};
+    struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control};
+    request(fd, FWS_CREATE_WINDOW, 0, &spec, sizeof spec);
+    do {
+        m.msg_controllen = sizeof control;
+        if (recvmsg(fd, &m, MSG_WAITALL) != sizeof h || h.size > sizeof body || !take(fd, body, h.size))
+            return 0;
+    } while (h.type != FWS_REPLY);
+    memcpy(&b, body, sizeof b);
+    int shared;
+    memcpy(&shared, CMSG_DATA(CMSG_FIRSTHDR(&m)), sizeof shared);
+    uint32_t *p = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, shared, 0);
+    for (size_t i = 0; p != MAP_FAILED && i < b.length / 4; i++)
+        p[i] = colour;
+    close(shared);
+    FWSOrder order = {FWS_ORDER_ABOVE, 0};
+    FWSFlush flush = {{0, 0, r.width, r.height}};
+    request(fd, FWS_ORDER, b.window, &order, sizeof order);
+    request(fd, FWS_FLUSH, b.window, &flush, sizeof flush);
+    state(fd);
+    return b.window;
+}
+
+static void
+clear(int fd)
+{
+    char junk[8192];
+    while (next(fd, junk, sizeof junk) > 0)
+        ;
+}
+
+/* A press and release at a point, at a time (0: now); the click count of the press that comes. */
+static uint32_t
+click(int from, int to, double x, double y, double at)
+{
+    FWSEvent e = {.type = FWS_EVENT_LEFT_DOWN, .screen_x = x, .screen_y = y, .timestamp = at};
+    request(from, FWS_POST_EVENT, 0, &e, sizeof e);
+    e.type = FWS_EVENT_LEFT_UP;
+    request(from, FWS_POST_EVENT, 0, &e, sizeof e);
+    state(from);
+    uint32_t count = 0;
+    while (next(to, &e, sizeof e) > 0)
+        if (e.type == FWS_EVENT_LEFT_DOWN)
+            count = e.click_count;
+    return count;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -202,6 +299,79 @@ main(int argc, char **argv)
     request(spy, FWS_MAKE_KEY, buffer.window, NULL, 0);
     printf("another window is key: flags %u\n", state(spy).flags);
 
+    printf("a double click by the events' times\n");
+    uint32_t red = painted(app, (FWSRect){300, 200, 200, 200}, 0, 0xffff0000);
+    double t = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+    printf("  presses 0.2 s apart that come over 0.5 s apart: %u, ", click(login, app, 400, 300, t));
+    sleep(1);
+    printf("%u\n", click(login, app, 400, 300, t + 0.2));
+    printf("  0.7 s apart: %u\n", click(login, app, 400, 300, t + 0.9));
+    sleep(1);
+    printf("  one from the future, then one now: %u, ", click(login, app, 400, 300, t + 1000));
+    printf("%u\n", click(login, app, 400, 300, 0));
+
+    printf("the lock\n");
+    FWSInt lock = {FWS_SESSION_LOCK};
+    request(app, FWS_MAKE_KEY, red, NULL, 0);
+    state(app), clear(app), clear(bar), clear(login), clear(spy);
+    printf("  the app's window shows: %06x\n", pixel(login, false, 480, 380));
+    int lid = client("lock", 1005);
+    printf("  its place before there's a lock: %d\n", claim(lid, FWS_ROLE_LOCK));
+    request(app, FWS_SESSION_REQUEST, 0, &lock, sizeof lock);
+    printf("  an app asks: flags %u\n", state(app).flags);
+    request(bar, FWS_SESSION_REQUEST, 0, &lock, sizeof lock);
+    request(bar, FWS_SESSION_REQUEST, 0, &lock, sizeof lock);
+    printf("  the bar does, twice: flags %u\n", state(bar).flags);
+    heard("login", login);
+    uint32_t desk = pixel(login, false, 10, 10);
+    printf("  the app's window is covered before anyone asks for a password: %d\n", pixel(login, false, 480, 380) == desk);
+    clear(app), clear(spy);
+    press(login, 0, 0, FWS_EVENT_KEY_DOWN);
+    press(login, 0, 0x100000, FWS_EVENT_KEY_DOWN);
+    printf("  keys and clicks go to no one: click %u, keys %02x\n", click(login, app, 400, 300, 0), state(spy).keys[0]);
+    heard("app", app);
+    heard("watcher", spy);
+    printf("  its place: %d\n", claim(lid, FWS_ROLE_LOCK));
+    uint32_t cover = painted(lid, (FWSRect){0, 0, 800, 600}, 0, 0xff00ff00);
+    request(lid, FWS_MAKE_KEY, cover, NULL, 0);
+    state(lid);
+    /* the app tries to get in front, take the keyboard and see */
+    FWSInt high = {2000}, me = {1003};
+    request(app, FWS_SET_LEVEL, red, &high, sizeof high);
+    request(app, FWS_MAKE_KEY, red, NULL, 0);
+    request(app, FWS_ACTIVATE_APP, 0, &me, sizeof me);
+    state(app);
+    printf("  the screen: %06x, and what a capture gets of the app's window %06x, of the lock %06x\n", pixel(login, false, 480, 380),
+           pixel(app, true, 400, 300), pixel(app, true, 100, 500) == desk ? 0 : 1);
+    clear(lid), clear(app);
+    press(login, 0, 0, FWS_EVENT_KEY_DOWN);
+    printf("  a click: the lock %u\n", click(login, lid, 400, 300, 0));
+    press(login, 0, 0, FWS_EVENT_KEY_DOWN);
+    heard("lock", lid);
+    heard("app", app);
+    request(app, FWS_UNLOCK, 0, NULL, 0);
+    request(lid, FWS_UNLOCK, 0, NULL, 0);
+    state(lid);
+    printf("  the app and the lock itself say it's over: flags %u\n", state(app).flags);
+    close(lid);
+    usleep(300000);
+    printf("  the lock's process goes: flags %u, covered %d\n", state(app).flags, pixel(login, false, 480, 380) == desk);
+    clear(app);
+    press(login, 0, 0, FWS_EVENT_KEY_DOWN);
+    heard("app", app);
+    lid = client("lock", 1006);
+    printf("  another has its place: %d\n", claim(lid, FWS_ROLE_LOCK));
+    clear(bar);
+    request(login, FWS_UNLOCK, 0, NULL, 0);
+    printf("  the login window does: flags %u\n", state(login).flags);
+    FWSInputState after = state(app);
+    printf("  the app is active %d, its window shows: %06x\n", after.active_pid == 1003, pixel(login, false, 480, 380));
+    clear(app);
+    press(login, 0, 0, FWS_EVENT_KEY_DOWN);
+    heard("app", app);
+    close(lid);
+    clear(login), clear(bar);
+
     request(app, FWS_SESSION_REQUEST, 0, &log_out, sizeof log_out);
     state(app);
     printf("an app asks to log out\n");
@@ -219,10 +389,13 @@ main(int argc, char **argv)
 
     /* a login window that's gone takes its session with it */
     bar = client("bar", 1002);
+    claim(bar, FWS_ROLE_INSTRUMENT_BAR);
     session.open = 1;
     request(login, FWS_SET_SESSION, 0, &session, sizeof session);
     state(login);
     printf("another session: flags %u\n", state(bar).flags);
+    request(bar, FWS_SESSION_REQUEST, 0, &lock, sizeof lock);
+    printf("it's locked: flags %u\n", state(bar).flags);
     close(login);
     printf("its login window goes\n");
     heard("bar", bar);

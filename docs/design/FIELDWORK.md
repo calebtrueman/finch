@@ -193,12 +193,17 @@ time, where the Instrument Bar will have them. In the middle is one sheet of sla
 
 - **The people** who can log in, by name, with the account's name in the technical face; the
   chosen one is a sage row. Accounts are the directory's: a uid from 501 on, with a shell.
+  "Other User…", the last row, brings a field for the name of an account that isn't listed (root's isn't
+  taken). It never says which of name and password was wrong.
 - **The password**, a field that shows a dot for each character. The up and down arrows
   choose a person from it.
 - **What was refused**, in words, in a place kept for it, so nothing moves or shakes. It doesn't
   say more than it should: a wrong password is a wrong password. From the fourth
   on, each takes a second longer to answer, up to ten.
 - **Restart** and **Shut Down**.
+
+The screen is in the chosen person's own appearance, Day or Night, and the desktop under it too. A
+process that has become that person reads the setting, so root opens no file of theirs.
 
 Everything can be reached with Tab, whatever the keyboard settings say, and what has the
 keyboard has an accent ring. A system with no account yet has the first account's form
@@ -212,9 +217,15 @@ needs. Nobody is logged in without one unless `autoLoginUser` in
 `/Library/Preferences/com.apple.loginwindow` names them, a file that only root may write; it counts
 once each time the system starts, and leaves the login keychain locked.
 
-**Logging out.** The launcher's foot has the user's name, a button that opens a menu: Log Out,
+**The lock.** Lock Screen (⌃⌘Q, or in the launcher) covers the screen until the user's password is
+given. The window server does the covering, at once and by itself (`WINDOWSERVER.md`, "The lock"); then the login
+window's session process starts another, `loginwindow --lock`, which asks for the password on the same sheet,
+with nobody to choose and no Restart. Only its exit with one status, after PAM's `screensaver` stack has said yes,
+opens the screen. If it ends in any other way the screen stays covered and another one starts.
+
+**Logging out.** The launcher's foot has the user's name, a button that opens a menu: Lock Screen, Log Out,
 Restart, Shut Down (Tab goes to it from the field). Typing the beginning of one in the launcher finds
-it too, after the apps. The bar asks once; then the apps, frontmost first, get the quit
+it too, after the apps. ⇧⌘Q asks to log out from anywhere, and with ⌥ it doesn't ask. The bar asks once; then the apps, frontmost first, get the quit
 Apple event one after the other, and an app that takes over a second to answer comes
 forward, as it's probably asking something. An app that says no, or hasn't answered in a minute, stops
 it, and the bar says which; the apps behind it are left alone. When every app has quit, the bar asks
@@ -392,11 +403,10 @@ without touching the compatibility stack.
   the screen had when they started.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
-  people; a hint after wrong passwords; an account not in the list can't be typed;
+  people; a hint after wrong passwords;
   composed characters (dead keys, input methods) in the password; opening the last session's apps
-  again; ⇧⌘Q; an app that never had a window isn't asked to quit; it has the root
-  account's appearance, Day unless that's changed; locking the screen and switching
-  users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
+  again; the lock doesn't come by itself after a while, or with sleep; the shortcuts are at the Q of
+  a US keyboard, whatever the layout; no switching between users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
   apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
   console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's
   domain, the console user and restarting, which the host can't.

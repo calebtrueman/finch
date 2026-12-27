@@ -36,8 +36,12 @@ struct login_system {
     bool (*create)(const char *full, const char *account, const char *password, const char *computer, char *error, size_t size);
     bool (*account_name_valid)(const char *name);
     void (*suggest_name)(const char *full, char *out, size_t size);
-    /* Restart, or shut down; an errno value if the system won't. */
+    /* Restart, or shut down; an errno value if the system won't. Null: it isn't offered. */
     int (*power)(bool restart);
+    /* A person's own appearance: 1 Night, 0 Day, -1 unknown. Called off the main thread. */
+    int (*look)(const char *name);
+    /* It's the lock of a session: the one person is its user, and LOGIN_YES opens it. */
+    bool unlocking;
 };
 
 /* Shows the screen, with a line to say already if there is one, and runs until begin() has been
@@ -52,6 +56,12 @@ bool login_automatic_user(char *out, size_t size);
 void login_begin_automatic(const char *name);
 /* The rest of a login, in a process that never had the password (main.m --session). */
 int login_session(uid_t uid);
+/* The lock of that user's session (main.m --lock): asks for their password, and exits with
+   LOCK_OPENED when it has been given. Nothing else means that. */
+enum { LOCK_OPENED = 77 };
+int login_lock(uid_t uid);
+/* Prints the user's appearance, as that user (main.m --look): root reads no file of theirs. */
+int login_look(uid_t uid);
 /* Whether the last login window couldn't start a login (asked once). */
 bool login_failed_before(void);
 /* What a login window that crashed has left running. */

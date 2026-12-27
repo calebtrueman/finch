@@ -67,6 +67,24 @@ it stops when another app's window is key: a process that forgets to turn it off
 keep hot keys from the rest. The server and the client library clear the buffers that keys
 went through.
 
+### The lock
+
+`FWS_SESSION_LOCK`, from the Instrument Bar while there is a session, locks the screen in the server itself, before
+anyone is asked for a password. From then until the login window's `FWS_UNLOCK` the server draws, and gives
+the pointer and the keyboard to, windows of the client with `FWS_ROLE_LOCK` only (root's, on the system's server). If
+that client goes, there is just the desktop, and nobody gets the input. Hot keys do nothing, the state of the keys isn't
+told, a capture has only the capturer's own windows in it, and the session's processes can't post events. A drag
+under way ends without a drop. Apps go on running and drawing; the one that was active is again
+afterwards. Should the login window itself go, so does the session, with all its clients. `CGSessionCopyCurrentDictionary`
+has `CGSSessionScreenIsLocked` meanwhile, and the bar posts `com.apple.screenIsLocked` and `…Unlocked`.
+`ws-session-test` tries the ways round it.
+
+### When events happen
+
+An event's time is when it was made, on `systemUptime`'s clock: `FWSPostEvent` writes it in the posting process, and a
+viewer's own times are carried over to the server's clock by the smallest difference seen between the two. Click counts
+are counted from those times, so two clicks are a double click however late the server or the app gets to them.
+
 The messages are in `userland/WindowServer/FinchWSProtocol.h`:
 
 - connection: hello (the client's pid and name) and the display's size,

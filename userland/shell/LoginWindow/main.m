@@ -30,6 +30,8 @@ main(int argc, char **argv)
             fprintf(stderr, "loginwindow: launchd starts it, as root\n");
             return 1;
         }
+        if (argc == 3 && !strcmp(argv[1], "--look"))
+            return login_look((uid_t)strtoul(argv[2], NULL, 10));
         if (!finch_system_display(&display))
             return 0;
         /* what's typed here goes to no core file, nor to another server than the system's */
@@ -37,6 +39,8 @@ main(int argc, char **argv)
         unsetenv(FWS_SOCKET_ENV);
         if (argc == 3 && !strcmp(argv[1], "--session"))
             return login_session((uid_t)strtoul(argv[2], NULL, 10));
+        if (argc == 3 && !strcmp(argv[1], "--lock"))
+            return login_lock((uid_t)strtoul(argv[2], NULL, 10));
 
         login_clean_up();
         for (int i = 0; !FWSConnect(); i++) {

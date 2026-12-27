@@ -135,8 +135,22 @@ checked {launchctl bootout gui/501 2>/dev/null; test $? -ne 0 && launchctl print
 # neither log nor process list nor core file has a password
 checked {! grep -rqF -D skip -f /var/root/right /var/log /private/var/run 2>/dev/null && ! grep -rqF -D skip -f /var/root/wrong /var/log /private/var/run 2>/dev/null && ! ps -axww -o command | grep -F -f /var/root/right && test -z "$(find /cores -name 'core.*' 2>/dev/null)"} password-is-nowhere
 
+# the lock (Control-Command-Q): it has the keyboard, it comes back when its process is ended, and only
+# the password opens it
+checked {d key 12 113 0x140000 && sleep 1 && d locked} lock
+window Lock lock-window
+checked {d secure && pkill -9 -f 'loginwindow --lock' && sleep 1 && d locked} lock-outlives-its-process
+checked {sleep 5} lock-again
+window Lock lock-window-again
+checked {sleep 3; d typefile /var/root/wrong} lock-wrong-password
+enter lock-wrong-return
+checked {sleep 60; d locked} lock-holds
+checked {d typefile /var/root/right} lock-right-password
+enter lock-right-return
+checked {i=0; while [ $i -lt 300 ] && d locked; do sleep 1; i=$((i + 1)); done; ! d locked && d session && d window Rail 30} unlocked
+
 if {$phase eq "first"} {
-    command lo log-out
+    command log log-out
     expect -re $root_prompt {}
     window "Login Window" login-window-again
     checked {i=0; while [ $i -lt 120 ] && launchctl print gui/501 >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done; ! launchctl print gui/501 >/dev/null 2>&1} session-ended

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # The graphical login on a new system (tools/vm/graphical-login.exp): the first account made in
 # the login window, a refused password, a login with its launchd domain, console user and desktop,
-# another user kept off the screen, log out, and shut down from the launcher; then a second boot
+# another user kept off the screen, the lock, log out, and shut down from the launcher; then a second boot
 # that logs in again and restarts. The window server draws on no display (finch_display=headless); a
 # program in the guest types and clicks (userland/tests/login-driver.c). To look at the same
 # thing: tools/vm/desktop.sh --login. Uses a fresh copy of the new-system data disk. Build the

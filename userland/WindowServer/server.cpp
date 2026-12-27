@@ -102,6 +102,8 @@ consume(Bytes &b, size_t n)
     b.resize(left);
 }
 
+/* Seconds since the start of the system, less its sleep: the clock of NSProcessInfo's systemUptime,
+   which events' timestamps are read against. */
 static double
 now(void)
 {
@@ -305,12 +307,18 @@ fieldwork(void)
     return on;
 }
 
-/* Night: FINCH_APPEARANCE=Night (the session sets it with AppleInterfaceStyle Dark). */
+/* Night: as the login window and the Instrument Bar say (the user's AppleInterfaceStyle); until
+   then, FINCH_APPEARANCE. */
+static int night_now = -1;
+
 static bool
 night(void)
 {
-    const char *a = getenv("FINCH_APPEARANCE");
-    return a && !strcasecmp(a, "Night");
+    if (night_now < 0) {
+        const char *a = getenv("FINCH_APPEARANCE");
+        night_now = a && !strcasecmp(a, "Night");
+    }
+    return night_now;
 }
 
 static SkRRect
@@ -373,6 +381,21 @@ draw_desktop(SkCanvas *c)
     bg.setColor(!fieldwork() ? SkColorSetRGB(0x2b, 0x3a, 0x4a)
                 : night() ? SkColorSetRGB(0x18, 0x1d, 0x1c) : SkColorSetRGB(0xf0, 0xef, 0xe9));
     c->drawPaint(bg);
+}
+
+/* The screen is locked: only the lock's own process has windows on it, and gets input. */
+static bool locked;
+
+static bool
+is_lock(const Client *c)
+{
+    return c->roles & 1u << FWS_ROLE_LOCK;
+}
+
+static bool
+in_reach(const Window *w)
+{
+    return !locked || is_lock(w->owner);
 }
 
 /* A window at its place on the screen (pixels), with its shadow unless asked not to;
@@ -479,8 +502,10 @@ composite(void)
     c->clipRect(SkRect::Make(damage));
     draw_desktop(c);
     for (Window *w : stacking())
-        draw_window(c, w, damage);
-    draw_guides(c);
+        if (in_reach(w))
+            draw_window(c, w, damage);
+    if (!locked)
+        draw_guides(c);
     draw_cursor(c);
     c->restore();
     /* to the viewer */
@@ -649,7 +674,7 @@ window_at(double x, double y)
     std::vector<Window *> s = stacking();
     for (auto it = s.rbegin(); it != s.rend(); ++it) {
         Window *w = *it;
-        if (w->flags & FWS_WINDOW_IGNORES_MOUSE)
+        if ((w->flags & FWS_WINDOW_IGNORES_MOUSE) || !in_reach(w))
             continue;
         if (x >= w->frame.x && x < w->frame.x + w->frame.width && y >= w->frame.y && y < w->frame.y + w->frame.height)
             return w;
@@ -660,7 +685,7 @@ window_at(double x, double y)
 static void
 deliver(Window *w, FWSEvent e)
 {
-    if (!w)
+    if (!w || !in_reach(w))
         return;
     e.window = w->id;
     e.x = e.screen_x - w->frame.x;
@@ -678,7 +703,7 @@ relay_drag(Client *from, FWSEvent e)
 {
     if (e.type == FWS_EVENT_DRAG) {
         auto it = windows.find(e.window);
-        if (it == windows.end()) {
+        if (it == windows.end() || !in_reach(it->second)) {
             FWSEvent r = e;
             r.type = FWS_EVENT_DRAG_REPLY;
             r.modifiers = 0;
@@ -767,7 +792,7 @@ static bool
 secure_input(void)
 {
     auto key = windows.find(key_window);
-    return key != windows.end() && key->second->owner->secure;
+    return locked || (key != windows.end() && key->second->owner->secure);
 }
 
 struct HotKey {
@@ -781,7 +806,7 @@ static const uint64_t kHotKeyModifiers = 0x100000 | 0x20000 | 0x80000 | 0x40000;
 static bool
 hotkey(const FWSEvent &e)
 {
-    if (e.type != FWS_EVENT_KEY_DOWN && e.type != FWS_EVENT_KEY_UP)
+    if ((e.type != FWS_EVENT_KEY_DOWN && e.type != FWS_EVENT_KEY_UP) || locked)
         return false;
     if (secure_input() && !(e.modifiers & (0x100000 | 0x40000)))
         return false;   /* (a key of a password's) */
@@ -902,6 +927,60 @@ set_session(bool open, uid_t uid)
     logf(open ? "session for user %u" : "session of user %u ended", uid);
 }
 
+/* The session's keyboard and active app, to have again after the lock. */
+static uint32_t key_unlocked;
+static int32_t active_unlocked;
+
+static void
+tell(uint32_t role, uint32_t type, uint32_t button)
+{
+    FWSEvent e = {};
+    e.type = type;
+    e.button = button;
+    for (Client *c : clients)
+        if (c->roles & 1u << role)
+            send_message(c, FWS_EVENT, 0, 0, &e, sizeof e);
+}
+
+static void
+set_locked(bool on)
+{
+    if (on == locked)
+        return;
+    if (on) {
+        /* what's under way ends here: a held button is let go, menus close, held keys are forgotten */
+        FWSEvent e = {};
+        e.timestamp = now();
+        e.screen_x = cursor_x, e.screen_y = cursor_y;
+        down_outside(nullptr, e);
+        for (uint32_t b = 0; b < 32; b++)
+            if (buttons_down & 1ull << b && windows.count(capture_window)) {
+                e.type = b == 0 ? FWS_EVENT_LEFT_UP : b == 1 ? FWS_EVENT_RIGHT_UP : FWS_EVENT_OTHER_UP;
+                e.button = b;
+                deliver(windows[capture_window], e);
+            }
+        pointer_over(nullptr, e);
+        buttons_down = 0, capture_window = 0;
+        memset(keys_down, 0, sizeof keys_down);
+        key_unlocked = key_window, active_unlocked = active_pid;
+        key_window = 0;
+        set_active(0);
+        cursor_visible = true;
+        locked = true;
+    } else {
+        locked = false;
+        capture_window = 0, buttons_down = 0;
+        key_window = windows.count(key_unlocked) ? key_unlocked : 0;
+        bool there = false;
+        for (Client *c : clients)
+            there |= c->pid == active_unlocked;
+        set_active(there ? active_unlocked : 0, there);
+    }
+    damage_all();
+    tell(FWS_ROLE_INSTRUMENT_BAR, FWS_EVENT_SCREEN_LOCKED, on);
+    logf(on ? "the screen is locked" : "the screen is unlocked");
+}
+
 #pragma mark - Requests
 
 static void
@@ -921,7 +1000,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         c->name.assign(m->name, strnlen(m->name, sizeof m->name));
         FWSDisplayInfo d = display_info(c);
         send_message(c, FWS_REPLY, h.serial, 0, &d, sizeof d);
-        if (!active_pid)
+        if (!active_pid && !locked)
             set_active(c->pid);
         break;
     }
@@ -1039,7 +1118,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         }
         break;
     case FWS_WARP_CURSOR:
-        if (want(sizeof(FWSPoint))) {
+        if (want(sizeof(FWSPoint)) && (!locked || is_lock(c))) {
             damage_cursor();
             cursor_x = ((const FWSPoint *)body)->x;
             cursor_y = ((const FWSPoint *)body)->y;
@@ -1047,13 +1126,20 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         }
         break;
     case FWS_SET_CURSOR_VISIBLE:
-        if (want(sizeof(FWSInt))) {
+        if (want(sizeof(FWSInt)) && (!locked || is_lock(c))) {
             cursor_visible = ((const FWSInt *)body)->value != 0;
             damage_cursor();
         }
         break;
     case FWS_MAKE_KEY:
         if (Window *w = find_window(c, h.window)) {
+            if (!in_reach(w)) {
+                /* (for when the screen is unlocked) */
+                key_unlocked = w->id;
+                if (!(w->flags & FWS_WINDOW_NONACTIVATING))
+                    active_unlocked = c->pid;
+                break;
+            }
             if ((w->flags & FWS_WINDOW_NONACTIVATING) && key_window != w->id)
                 key_before = key_window;
             key_window = w->id;
@@ -1063,13 +1149,16 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         }
         break;
     case FWS_ACTIVATE_APP:
-        if (want(sizeof(FWSInt)))
+        if (want(sizeof(FWSInt)) && locked)
+            active_unlocked = ((const FWSInt *)body)->value;
+        else if (want(sizeof(FWSInt)))
             activate_app(((const FWSInt *)body)->value);
         break;
     case FWS_CLAIM_ROLE: {
         uint32_t role = want(sizeof(FWSInt)) ? (uint32_t)((const FWSInt *)body)->value : 0;
         FWSInt got = {role == FWS_ROLE_INSTRUMENT_BAR || role == FWS_ROLE_RAIL ||
-                      (role == FWS_ROLE_LOGIN_WINDOW && (!access_now.system || c->uid == 0))};
+                      ((role == FWS_ROLE_LOGIN_WINDOW || (role == FWS_ROLE_LOCK && locked)) &&
+                       (!access_now.system || c->uid == 0))};
         for (Client *o : clients)
             if (o != c && got.value && (o->roles & 1u << role))
                 got.value = 0;
@@ -1090,14 +1179,32 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         break;
     case FWS_SESSION_REQUEST:
         if (want(sizeof(FWSInt)) && (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR) && access_now.session) {
-            FWSEvent e = {};
-            e.type = FWS_EVENT_SESSION_REQUEST;
-            e.button = (uint32_t)((const FWSInt *)body)->value;
-            for (Client *o : clients)
-                if (o->roles & 1u << FWS_ROLE_LOGIN_WINDOW)
-                    send_message(o, FWS_EVENT, 0, 0, &e, sizeof e);
+            uint32_t request = (uint32_t)((const FWSInt *)body)->value;
+            if (request == FWS_SESSION_LOCK && locked)
+                break;
+            if (request == FWS_SESSION_LOCK)
+                set_locked(true);
+            tell(FWS_ROLE_LOGIN_WINDOW, FWS_EVENT_SESSION_REQUEST, request);
         }
         break;
+    case FWS_UNLOCK:
+        if (c->roles & 1u << FWS_ROLE_LOGIN_WINDOW)
+            set_locked(false);
+        break;
+    case FWS_SET_NIGHT:
+        if (want(sizeof(FWSInt)) && (c->roles & (1u << FWS_ROLE_LOGIN_WINDOW | 1u << FWS_ROLE_LOCK | 1u << FWS_ROLE_INSTRUMENT_BAR)) &&
+            night() != (((const FWSInt *)body)->value != 0)) {
+            night_now = !night_now;
+            damage_all();
+        }
+        break;
+    case FWS_LIST_CLIENTS: {
+        std::vector<int32_t> pids;
+        for (Client *o : clients)
+            pids.push_back(o->pid);
+        send_message(c, FWS_REPLY, h.serial, 0, pids.data(), pids.size() * sizeof(int32_t));
+        break;
+    }
     case FWS_SECURE_INPUT:
         if (want(sizeof(FWSInt)))
             c->secure = ((const FWSInt *)body)->value != 0;
@@ -1156,7 +1263,8 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         break;
     }
     case FWS_POST_EVENT:
-        if (want(sizeof(FWSEvent)))
+        /* (nobody in the session types or clicks for its user while the screen is locked) */
+        if (want(sizeof(FWSEvent)) && !(locked && access_now.system && c->uid != 0))
             handle_input(*(const FWSEvent *)body);
         break;
     case FWS_DRAG:
@@ -1189,7 +1297,8 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         st.last_event = last_input;
         memcpy(st.counts, input_counts, sizeof st.counts);
         st.active_pid = active_pid;
-        st.flags = (secure_input() ? FWS_INPUT_SECURE : 0) | (access_now.session ? FWS_INPUT_SESSION : 0);
+        st.flags = (secure_input() ? FWS_INPUT_SECURE : 0) | (access_now.session ? FWS_INPUT_SESSION : 0) |
+                   (locked ? FWS_INPUT_LOCKED : 0);
         st.instruments = instruments;
         send_message(c, FWS_REPLY, h.serial, 0, &st, sizeof st, -1);
         break;
@@ -1228,7 +1337,8 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
                 draw_desktop(canvas.get());
             for (Window *w : stacking()) {
                 bool in = std::find(listed.begin(), listed.end(), w->id) != listed.end();
-                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE))
+                /* (locked, a process sees its own windows, and never the lock) */
+                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE) && (!locked || w->owner == c))
                     draw_window(canvas.get(), w, area, cap.options & FWS_CAPTURE_SHADOWS);
             }
             if (cap.options & FWS_CAPTURE_CURSOR)
@@ -1243,7 +1353,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         composite();
         size_t len = (size_t)pixel_w * pixel_h * 4;
         Shm copy = shm_create(len);
-        if (copy.ptr)
+        if (copy.ptr && !(locked && access_now.system && c->uid != 0))
             memcpy(copy.ptr, screen.ptr, len);
         FWSBuffer b = {0, pixel_w, pixel_h, pixel_w * 4, copy.ptr ? len : 0};
         send_message(c, FWS_REPLY, h.serial, 0, &b, sizeof b, copy.fd);
@@ -1314,6 +1424,22 @@ read_client(Client *c)
 
 static Bytes viewer_in;
 
+/* The viewer's clock is the host's, and events can wait in the line or in here. What's
+   constant is the difference between the clocks, which the event that waited least shows best. (Both
+   may drift: one that seems over two seconds late starts the comparison again.) */
+static double viewer_clock = INFINITY;
+
+static double
+viewer_time(double theirs)
+{
+    double at = now();
+    if (!(theirs > 0))
+        return at;
+    if (at - theirs < viewer_clock || at - theirs > viewer_clock + 2)
+        viewer_clock = at - theirs;
+    return theirs + viewer_clock;
+}
+
 static void
 viewer_connected(int fd)
 {
@@ -1327,6 +1453,7 @@ viewer_connected(int fd)
     send_all(fd, &h, sizeof h);
     send_all(fd, &hello, sizeof hello);
     viewer_in.clear();
+    viewer_clock = INFINITY;
     damage_all();
     logf("viewer connected");
 }
@@ -1362,11 +1489,13 @@ read_viewer(void)
             write_all(viewer_fd, &hh, sizeof hh);
             write_all(viewer_fd, &hello, sizeof hello);
             viewer_attached = true;
+            viewer_clock = INFINITY;
             damage_all();
             logf("viewer attached");
         } else if (h.type == FWS_VIEWER_INPUT && h.length >= sizeof(FWSEvent)) {
             FWSEvent e;
             memcpy(&e, viewer_in.data() + off + sizeof h, sizeof e);
+            e.timestamp = viewer_time(e.timestamp);
             handle_input(e);
             memset_s(&e, sizeof e, 0, sizeof e);
         }
@@ -1424,22 +1553,6 @@ main(int argc, char **argv)
     surface = SkSurfaces::WrapPixels(info, screen.ptr, (size_t)pixel_w * 4);
     damage_all();
     composite();
-/* The viewer's clock is the host's, and events can wait in the line or in here. What's
-   constant is the difference between the clocks, which the event that waited least shows best. (Both
-   may drift: one that seems over two seconds late starts the comparison again.) */
-static double viewer_clock = INFINITY;
-
-static double
-viewer_time(double theirs)
-{
-    double at = now();
-    if (!(theirs > 0))
-        return at;
-    if (at - theirs < viewer_clock || at - theirs > viewer_clock + 2)
-        viewer_clock = at - theirs;
-    return theirs + viewer_clock;
-}
-
 
     int listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un addr = {};
@@ -1453,7 +1566,6 @@ viewer_time(double theirs)
     /* (every user can reach the system's; who gets in is decided on accepting them) */
     if (bind(listen_fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
         (access_now.system && chmod(socket_path, 0666) < 0) || listen(listen_fd, 16) < 0) {
-    viewer_clock = INFINITY;
         logf("can't listen on %s: %s", socket_path, strerror(errno));
         return 1;
     }
@@ -1489,13 +1601,11 @@ viewer_time(double theirs)
         }
         viewer_tty = true;
         viewer_attached = false;
-            viewer_clock = INFINITY;
     }
     logf("%gx%g points at %gx on %s%s", screen_w, screen_h, scale, socket_path,
          viewer_tty_path ? ", viewer on the line" : viewer_port ? ", viewer port open" : " (headless)");
 
     contexts_start(socket_path);
-            e.timestamp = viewer_time(e.timestamp);
 
     double frame_interval = 1.0 / refresh, last = 0;
     for (;;) {
@@ -1560,6 +1670,7 @@ viewer_time(double theirs)
             for (Client *c : std::vector<Client *>(clients))
                 if (!(c->roles & 1u << FWS_ROLE_LOGIN_WINDOW))
                     drop_client(c);
+            set_locked(false);
         }
         if (windows_changed) {
             /* (once for all that this turn brought) */

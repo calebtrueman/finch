@@ -21,6 +21,7 @@ bool FWSClaimRole(int32_t role);
 void FWSSetServerGoneHandler(void (*callback)(void));
 void FWSWatchWindows(bool on);
 void FWSSetInstruments(double left, double right);
+void FWSSetNight(bool on);
 
 /* The Dock's request for Launchpad (CoreDockSendNotification posts it): the launcher shows, or goes. */
 #define FINCH_LAUNCHER_NOTIFICATION "org.finch.dock.com.apple.launchpad.toggle"

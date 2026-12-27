@@ -32,7 +32,7 @@ the Rail slid: 0
 both run: Two is active
 no session: "log" and Return do nothing: 1
 the test is the login window: 1
-"lo" and Return: it asks 1
+"log" and Return: it asks 1
 Escape: Two is active
 nothing asked for: 0, both run: 1
 Two, in front, quits: 1
@@ -42,8 +42,17 @@ OK: One is active
 One doesn't answer: 1
 asked of the login window: 0
 it quits after all: 1
-Tab, Space and the second: it asks 1
+Tab, Space and the third: it asks 1
 One quits: 1, asked of the login window: 2
+-- the keyboard's ways
+One again: One is active
+Control-Command-Q: asked of the login window: 4, locked 1
+locked, the keys do nothing: 0, One runs 1
+unlocked: One is active
+Shift-Command-Q: it asks 1
+Escape: One is active
+Quiet has no window: 1, and runs: 1
+with Option: One quits 1, Quiet 1, asked of the login window: 1
 the session ends, the bar with 0, the Rail with 0
 -- the window server ends
 the bar ends with 0, the Rail with 0

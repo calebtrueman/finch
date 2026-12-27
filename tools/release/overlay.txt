@@ -10,6 +10,7 @@ userland/release/etc/shells /private/etc/shells
 userland/release/etc/finch/rc /private/etc/finch/rc
 userland/pam/pam.d/login /private/etc/pam.d/login
 userland/pam/pam.d/loginwindow /private/etc/pam.d/loginwindow
+userland/pam/pam.d/screensaver /private/etc/pam.d/screensaver
 userland/pam/pam.d/login.term /private/etc/pam.d/login.term
 userland/pam/pam.d/su /private/etc/pam.d/su
 userland/pam/pam.d/passwd /private/etc/pam.d/passwd

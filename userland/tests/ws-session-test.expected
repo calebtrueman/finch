@@ -13,16 +13,43 @@ secure 1: flags 3, keys 00, 0 key presses counted
   app: key key key up key
   watcher: hot key hot key up
 another window is key: flags 2
+a double click by the events' times
+  presses 0.2 s apart that come over 0.5 s apart: 1, 2
+  0.7 s apart: 1
+  one from the future, then one now: 1, 1
+the lock
+  the app's window shows: ff0000
+  its place before there's a lock: 0
+  an app asks: flags 3
+  the bar does, twice: flags 7
+  login: session request
+  the app's window is covered before anyone asks for a password: 1
+  keys and clicks go to no one: click 0, keys 00
+  app:
+  watcher:
+  its place: 1
+  the screen: 00ff00, and what a capture gets of the app's window ff0000, of the lock 000000
+  a click: the lock 1
+  lock: key
+  app:
+  the app and the lock itself say it's over: flags 7
+  the lock's process goes: flags 7, covered 1
+  app:
+  another has its place: 1
+  the login window does: flags 3
+  the app is active 1, its window shows: ff0000
+  app: key
 an app asks to log out
   login:
 the bar does
   login: session request
-the session ends: flags 0
+the session ends: flags 1
   login:
   bar: hung up
   app: hung up
   watcher: hung up
 another session: flags 2
+it's locked: flags 7
 its login window goes
   bar: hung up
 the next one has its place: 1, flags 0

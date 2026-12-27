@@ -547,10 +547,15 @@ draw_power(NSPoint c)
 - (void)showMenu
 {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Session"];
-    for (int r = FWS_SESSION_LOG_OUT; r <= FWS_SESSION_SHUT_DOWN; r++) {
-        NSMenuItem *i = [menu addItemWithTitle:[session_verb(r) stringByAppendingString:@"…"] action:@selector(choose:) keyEquivalent:@""];
+    for (int n = 0; n < 4; n++) {
+        int r = kSessionRequests[n];
+        BOOL keys = r == FWS_SESSION_LOCK || r == FWS_SESSION_LOG_OUT;
+        NSMenuItem *i = [menu addItemWithTitle:session_title(r) action:@selector(choose:) keyEquivalent:keys ? @"q" : @""];
+        i.keyEquivalentModifierMask = NSEventModifierFlagCommand | (r == FWS_SESSION_LOCK ? NSEventModifierFlagControl : NSEventModifierFlagShift);
         i.target = self;
         i.tag = r;
+        if (!n)
+            [menu addItem:[NSMenuItem separatorItem]];
     }
     _open = YES;
     [self setNeedsDisplay:YES];
@@ -576,7 +581,7 @@ draw_power(NSPoint c)
 
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityMenuButtonRole; }
-- (NSString *)accessibilityLabel { return [_name stringByAppendingString:@": log out, restart or shut down"]; }
+- (NSString *)accessibilityLabel { return [_name stringByAppendingString:@": lock the screen, log out, restart or shut down"]; }
 
 - (BOOL)accessibilityPerformPress
 {
@@ -710,9 +715,26 @@ power_changed(void *info)
     int token;
     notify_register_dispatch(FINCH_LAUNCHER_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int t) { [me toggleLauncher]; });
 
+    if (session_open())
+        session_keys();
+    /* the server's desktop is Day's or Night's with the user's apps */
+    FWSSetNight([[NSApp effectiveAppearance].name rangeOfString:@"Dark"].location != NSNotFound);
+    [nc addObserver:self selector:@selector(screenLocked:) name:@"FinchScreenLockedNotification" object:nil];
+
     [self localeChanged:nil];
     [self refresh];
     [_panel orderFrontRegardless];
+}
+
+/* As macOS tells the session's processes. (On the system's server only: a test's screen is nobody else's.) */
+- (void)screenLocked:(NSNotification *)n
+{
+    BOOL locked = [n.userInfo[@"locked"] boolValue];
+    if (locked)
+        [self closeLauncher];
+    if (!getenv(FWS_SOCKET_ENV))
+        [[NSDistributedNotificationCenter defaultCenter] postNotificationName:locked ? @"com.apple.screenIsLocked" : @"com.apple.screenIsUnlocked"
+                                                                       object:nil userInfo:nil deliverImmediately:YES];
 }
 
 /* What a part of the bar has to say in full. */
@@ -822,7 +844,7 @@ power_changed(void *info)
 - (void)end:(int)request
 {
     [self closeLauncher];
-    dispatch_async(dispatch_get_main_queue(), ^{ session_ask(request); });
+    dispatch_async(dispatch_get_main_queue(), ^{ session_ask(request, NO); });
 }
 
 /* Gone; the keyboard is the active app's again (the window server sees to that). */
@@ -850,11 +872,11 @@ power_changed(void *info)
     NSArray *found = [[begin arrayByAddingObjectsFromArray:word] arrayByAddingObjectsFromArray:have];
     _back.count = [NSString stringWithFormat:@"%lu APP%s", (unsigned long)found.count, found.count == 1 ? "" : "S"];
     /* the ways to end the session are found by their beginnings, after the apps; the list shows them only then */
-    for (int r = FWS_SESSION_LOG_OUT; r <= FWS_SESSION_SHUT_DOWN && _back.session && typed.length; r++)
-        if ([session_verb(r) rangeOfString:typed options:loose | NSAnchoredSearch].location == 0) {
+    for (int n = 0; n < 4 && _back.session && typed.length; n++)
+        if ([session_title(kSessionRequests[n]) rangeOfString:typed options:loose | NSAnchoredSearch].location == 0) {
             App *a = [App new];
-            a.name = [session_verb(r) stringByAppendingString:@"…"];
-            a.request = r;
+            a.name = session_title(kSessionRequests[n]);
+            a.request = kSessionRequests[n];
             found = [found arrayByAddingObject:a];
         }
     _list.apps = found;

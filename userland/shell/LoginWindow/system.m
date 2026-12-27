@@ -19,15 +19,19 @@
 #include <bsm/audit_session.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <os/log.h>
+#include <poll.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <utmpx.h>
 #include <xpc/xpc.h>
 #include "../../WindowServer/FinchWSProtocol.h"
@@ -50,6 +54,7 @@ int reboot3(uint64_t howto, ...);
 bool FWSConnect(void);
 bool FWSClaimRole(int32_t role);
 void FWSSetSession(uid_t uid, bool open);
+void FWSUnlock(void);
 void FWSSetServerGoneHandler(void (*callback)(void));
 bool FWSSetEventHandler(void (*callback)(const FWSEvent *, void *), void *info);
 
@@ -102,6 +107,68 @@ create(const char *full, const char *account, const char *password, const char *
     return r == FIRST_ACCOUNT_MADE;
 }
 
+/* The appearance is in a file that the user may write, or make a link or a pipe of, so a process
+   that is them reads it, for no longer than two seconds. */
+int
+login_look(uid_t uid)
+{
+    struct passwd *pw = getpwuid(uid);
+    if (!pw || !uid)
+        return 1;
+    NSString *file = [@(pw->pw_dir) stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
+    gid_t gid = pw->pw_gid;
+    if (setgroups(1, &gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0 || setuid(0) == 0)
+        return 1;
+    id style = [NSDictionary dictionaryWithContentsOfFile:file][@"AppleInterfaceStyle"];
+    putchar([style isEqual:@"Dark"] ? 'N' : 'D');
+    return 0;
+}
+
+static int
+run_self(char *mode, uid_t uid, int out, pid_t *pid)
+{
+    char number[16];
+    snprintf(number, sizeof number, "%u", uid);
+    char *args[] = {"loginwindow", mode, number, NULL}, *environment[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL};
+    posix_spawnattr_t attributes;
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    posix_spawn_file_actions_init(&files);
+    posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+    if (out >= 0)
+        posix_spawn_file_actions_adddup2(&files, out, 1);
+    else
+        posix_spawn_file_actions_addopen(&files, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addinherit_np(&files, 2);
+    int error = posix_spawn(pid, SELF, &files, &attributes, args, environment);
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&attributes);
+    return error;
+}
+
+static int
+look(const char *name)
+{
+    struct passwd *pw = getpwnam(name);
+    int ends[2];
+    pid_t pid;
+    char answer = 0;
+    if (!pw || !pw->pw_uid || pipe(ends) != 0)
+        return -1;
+    int error = run_self("--look", pw->pw_uid, ends[1], &pid);
+    close(ends[1]);
+    if (!error) {
+        struct pollfd p = {ends[0], POLLIN, 0};
+        if (poll(&p, 1, 2000) > 0 && read(ends[0], &answer, 1) != 1)
+            answer = 0;
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    close(ends[0]);
+    return answer == 'N' ? 1 : answer == 'D' ? 0 : -1;
+}
+
 #pragma mark - The password
 
 static const char *answering; /* during a check: the password field's own bytes */
@@ -141,12 +208,12 @@ finish(int status)
 }
 
 static int
-start(const char *name)
+start(const char *service, const char *name)
 {
     static struct pam_conv conv = {converse, NULL};
     if (pam)
         finish(PAM_SUCCESS);
-    int status = pam_start("loginwindow", name, &conv, &pam);
+    int status = pam_start(service, name, &conv, &pam);
     if (status == PAM_SUCCESS)
         status = pam_set_item(pam, PAM_TTY, "console");
     return status;
@@ -159,13 +226,21 @@ uid_of(const char *name)
     return pw && first_account_is_person(pw) ? pw->pw_uid : 0;
 }
 
-/* Is it the password, and may the account log in? On yes PAM's handle is kept for begin(). */
+/* Of any account that can log in, listed or not; root's work is done from an administrator's. */
+static uid_t
+any_uid_of(const char *name)
+{
+    struct passwd *pw = getpwnam(name);
+    const char *shell = pw && pw->pw_shell ? pw->pw_shell : "";
+    return pw && strcmp(shell, "/usr/bin/false") && strcmp(shell, "/sbin/nologin") && strcmp(shell, "/usr/sbin/nologin") ? pw->pw_uid : 0;
+}
+
 static enum login_answer
-check(const char *name, const char *password)
+check_with(const char *service, const char *name, const char *password)
 {
     static unsigned refusals;
-    uid_t uid = uid_of(name);
-    int status = uid ? start(name) : PAM_USER_UNKNOWN;
+    uid_t uid = any_uid_of(name);
+    int status = uid ? start(service, name) : PAM_USER_UNKNOWN;
     enum login_answer answer = LOGIN_YES;
     if (status == PAM_SUCCESS) {
         answering = password;
@@ -173,16 +248,16 @@ check(const char *name, const char *password)
         answering = NULL;
         if (status != PAM_SUCCESS)
             answer = status == PAM_AUTH_ERR || status == PAM_USER_UNKNOWN || status == PAM_MAXTRIES ? LOGIN_WRONG : LOGIN_FAILED;
-        else if ((status = pam_acct_mgmt(pam, 0)) != PAM_SUCCESS)
+        else if (!strcmp(service, "loginwindow") && (status = pam_acct_mgmt(pam, 0)) != PAM_SUCCESS)
             answer = LOGIN_CLOSED;
     } else {
-        answer = LOGIN_FAILED;
+        answer = uid ? LOGIN_FAILED : LOGIN_WRONG; /* (that there's no such account isn't said) */
     }
     if (answer == LOGIN_YES) {
         refusals = 0;
         return answer;
     }
-    os_log(logs(), "login refused for uid %u: %{public}s", uid, pam ? pam_strerror(pam, status) : "PAM didn't start");
+    os_log(logs(), "login refused for uid %u: %{public}s", uid, pam ? pam_strerror(pam, status) : uid ? "PAM didn't start" : "no such account");
     if (pam)
         finish(status);
     /* guessing gets slower: nothing for the first three, then a second more each time, to ten */
@@ -190,6 +265,12 @@ check(const char *name, const char *password)
         sleep(MIN(refusals - 3, 10));
     return answer;
 }
+
+/* Is it the password, and may the account log in? On yes PAM's handle is kept for begin(). */
+static enum login_answer check(const char *name, const char *password) { return check_with("loginwindow", name, password); }
+
+/* The session's user has logged in already: an account closed since still gets back to its work. */
+static enum login_answer check_lock(const char *name, const char *password) { return check_with("screensaver", name, password); }
 
 #pragma mark - Beginning
 
@@ -218,7 +299,7 @@ new_audit_session(uid_t uid)
 static void
 begin(const char *name)
 {
-    uid_t uid = uid_of(name);
+    uid_t uid = any_uid_of(name);
     char number[16];
     snprintf(number, sizeof number, "%u", uid);
     int status = PAM_SYSTEM_ERR;
@@ -267,7 +348,7 @@ login_automatic_user(char *out, size_t size)
 void
 login_begin_automatic(const char *name)
 {
-    if (start(name) == PAM_SUCCESS && pam_acct_mgmt(pam, 0) == PAM_SUCCESS)
+    if (start("loginwindow", name) == PAM_SUCCESS && pam_acct_mgmt(pam, 0) == PAM_SUCCESS)
         begin(name);
     os_log_error(logs(), "no automatic login for uid %u", uid_of(name));
     if (pam)
@@ -384,9 +465,41 @@ session_over(int request)
     leave(request < 0);
 }
 
+/* The server has covered the screen already. This process asks for the password in another, which
+   it starts again for as long as that ends any other way than with the password. */
+static void
+ask_to_unlock(void)
+{
+    static dispatch_source_t ends;
+    pid_t pid;
+    int error = run_self("--lock", session_uid, -1, &pid);
+    if (error) {
+        os_log_error(logs(), "can't start the lock: %{public}s", strerror(error));
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ ask_to_unlock(); });
+        return;
+    }
+    ends = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(ends, ^{
+        int status = 0;
+        if (waitpid(pid, &status, 0) != pid)
+            status = 0;
+        dispatch_source_cancel(ends);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == LOCK_OPENED) {
+            os_log(logs(), "uid %u unlocked the screen", session_uid);
+            FWSUnlock();
+            return;
+        }
+        os_log_error(logs(), "the lock ended without the password; starting it again");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ ask_to_unlock(); });
+    });
+    dispatch_resume(ends);
+}
+
 static void
 server_event(const FWSEvent *e, void *info)
 {
+    if (e->type == FWS_EVENT_SESSION_REQUEST && e->button == FWS_SESSION_LOCK)
+        ask_to_unlock(); /* (the server asks once for each time it locks) */
     if (e->type == FWS_EVENT_SESSION_REQUEST && e->button >= FWS_SESSION_LOG_OUT && e->button <= FWS_SESSION_SHUT_DOWN)
         session_over((int)e->button);
 }
@@ -444,5 +557,46 @@ power(bool restart)
 
 const struct login_system login_real_system = {
     .people = people, .computer = computer, .check = check, .begin = begin, .create = create,
-    .account_name_valid = first_account_name_valid, .suggest_name = first_account_suggest_name, .power = power,
+    .account_name_valid = first_account_name_valid, .suggest_name = first_account_suggest_name, .power = power, .look = look,
 };
+
+#pragma mark - The lock
+
+static struct login_person locked_person;
+
+static size_t
+only_person(struct login_person *out, size_t room)
+{
+    *out = locked_person;
+    return 1;
+}
+
+static void opened(const char *name) { _exit(LOCK_OPENED); }
+
+static void
+no_screen(void)
+{
+    _exit(1);
+}
+
+int
+login_lock(uid_t uid)
+{
+    struct passwd *pw = getpwuid(uid);
+    auditinfo_addr_t info;
+    if (!pw || getaudit_addr(&info, sizeof info) != 0 || info.ai_auid != uid) {
+        os_log_error(logs(), "--lock is for loginwindow itself");
+        return 1;
+    }
+    locked_person.uid = uid;
+    strlcpy(locked_person.name, pw->pw_name, sizeof locked_person.name);
+    strlcpy(locked_person.full, pw->pw_gecos ?: "", sizeof locked_person.full);
+    locked_person.full[strcspn(locked_person.full, ",")] = '\0';
+    if (!FWSConnect() || !FWSClaimRole(FWS_ROLE_LOCK))
+        return 1;
+    FWSSetServerGoneHandler(no_screen);
+    static const struct login_system system = {.people = only_person, .computer = computer, .check = check_lock, .begin = opened,
+                                               .look = look, .unlocking = true};
+    login_window_run(&system, NULL);
+    return 1;
+}

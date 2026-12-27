@@ -528,6 +528,27 @@ FWS_EXPORT void FWSSetInstruments(double left, double right) { FWSInstruments i 
 FWS_EXPORT void FWSSetSession(uid_t uid, bool open) { FWSSession s = {uid, open}; simple(FWS_SET_SESSION, 0, &s, sizeof s); }
 /* From the Instrument Bar: log out, restart or shut down (FWS_SESSION_*), when the apps have quit. */
 FWS_EXPORT void FWSRequestSession(int32_t request) { FWSInt v = {request}; simple(FWS_SESSION_REQUEST, 0, &v, sizeof v); }
+/* From the login window: the password was right. */
+FWS_EXPORT void FWSUnlock(void) { simple(FWS_UNLOCK, 0, NULL, 0); }
+/* From the desktop's own processes: whether the server's desktop and guides are Night's. */
+FWS_EXPORT void FWSSetNight(bool on) { FWSInt v = {on}; simple(FWS_SET_NIGHT, 0, &v, sizeof v); }
+/* The processes that have a connection, windows or not: how many, and up to `room` of them. */
+FWS_EXPORT size_t
+FWSListClients(int32_t *pids, size_t room)
+{
+    size_t n = 0;
+    pthread_mutex_lock(&lock);
+    if (connect_locked()) {
+        std::vector<uint8_t> reply;
+        uint32_t s = send_request(FWS_LIST_CLIENTS, 0, NULL, 0, true);
+        if (wait_reply(s, &reply, NULL)) {
+            n = reply.size() / sizeof(int32_t);
+            memcpy(pids, reply.data(), (n < room ? n : room) * sizeof(int32_t));
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return n;
+}
 /* This process is taking a password, or no longer (CGSSetSecureEventInput). */
 FWS_EXPORT void FWSSetSecureInput(bool on) { FWSInt v = {on}; simple(FWS_SECURE_INPUT, 0, &v, sizeof v); }
 

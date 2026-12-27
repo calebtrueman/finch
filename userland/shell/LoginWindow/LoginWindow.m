@@ -6,11 +6,13 @@
  * a system with no account yet, the form for the first. Restart and Shut Down are at its foot.
  *
  * Everything can be done from the keyboard, and what has it always shows. A refusal says what was
- * refused in words, in the same place.
+ * refused in words, in the same place. The lock of a session is the same screen for its one user.
  */
 #import "LoginWindow.h"
 #import "SecretField.h"
 #include "../../account-tools/account_tools.h"
+
+void FWSSetNight(bool on); /* (userland/CoreGraphics) */
 
 enum { kStrip = 24, kSheet = 380, kPad = 28, kPerson = 44, kSeen = 6 };
 
@@ -35,7 +37,7 @@ fill(NSRect r)
 #pragma mark - The people
 
 @interface PeopleView : NSView
-@property (nonatomic, copy) NSArray<NSDictionary *> *people; /* name, full */
+@property (nonatomic, copy) NSArray<NSDictionary *> *people; /* name, full; no name: someone who isn't listed */
 @property (nonatomic) NSInteger chosen;
 @property (nonatomic) BOOL enabled;
 @property (nonatomic, copy) void (^onChoose)(void);
@@ -84,7 +86,7 @@ fill(NSRect r)
         NSString *full = _people[i][@"full"], *name = _people[i][@"name"];
         NSMutableParagraphStyle *cut = [NSMutableParagraphStyle new];
         cut.lineBreakMode = NSLineBreakByTruncatingTail;
-        [full drawInRect:NSMakeRect(14, NSMinY(r) + 5, NSWidth(r) - 28, 18)
+        [full drawInRect:NSMakeRect(14, NSMinY(r) + (name ? 5 : 13), NSWidth(r) - 28, 18)
             withAttributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightMedium], NSParagraphStyleAttributeName : cut,
                              NSForegroundColorAttributeName : [NSColor labelColor]}];
         [name drawInRect:NSMakeRect(14, NSMinY(r) + 24, NSWidth(r) - 28, 14)
@@ -202,7 +204,10 @@ fill(NSRect r)
     NSArray<NSDictionary *> *_people;
     PeopleView *_list;
     SecretField *_password, *_again;
+    NSTextField *_who; /* the account's name, for someone who isn't listed */
     NSTextField *_full, *_account, *_computer, *_message;
+    NSMutableDictionary<NSString *, NSNumber *> *_looks;
+    dispatch_queue_t _looking;
     NSButton *_go, *_restart, *_shutDown;
     NSDateFormatter *_clock;
     NSTimer *_tick;
@@ -216,6 +221,8 @@ fill(NSRect r)
     if ((self = [super init])) {
         _system = system;
         _work = dispatch_queue_create("org.finch.loginwindow.work", DISPATCH_QUEUE_SERIAL);
+        _looking = dispatch_queue_create("org.finch.loginwindow.look", DISPATCH_QUEUE_SERIAL);
+        _looks = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -224,7 +231,7 @@ fill(NSRect r)
 {
     NSRect screen = [[NSScreen mainScreen] frame];
     _window = [[ScreenWindow alloc] initWithContentRect:screen styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    _window.title = @"Login Window";
+    _window.title = _system->unlocking ? @"Lock" : @"Login Window";
     _window.releasedWhenClosed = NO;
     _window.opaque = NO;
     _window.backgroundColor = [NSColor clearColor];
@@ -238,6 +245,7 @@ fill(NSRect r)
     _clock.dateFormat = [@"EEE d MMM  " stringByAppendingString:[NSDateFormatter dateFormatFromTemplate:@"jmm" options:0 locale:_clock.locale] ?: @"HH:mm"];
     [self tick];
     [self build];
+    [self look:1];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
@@ -312,12 +320,14 @@ fill(NSRect r)
         NSString *name = @(all[i].name) ?: @"?", *full = @(all[i].full);
         [people addObject:@{@"name" : name, @"full" : full.length ? full : name}];
     }
+    if (n && !_system->unlocking)
+        [people addObject:@{@"full" : @"Other User…"}];
     _people = people;
     [_password clear];
     [_again clear];
     [_sheet removeFromSuperview];
     _sheet = [[SheetView alloc] initWithFrame:NSMakeRect(0, 0, kSheet, 100)];
-    _list = nil, _again = nil, _full = nil, _account = nil, _computer = nil;
+    _list = nil, _again = nil, _who = nil, _full = nil, _account = nil, _computer = nil;
 
     char computer[256] = "";
     _system->computer(computer, sizeof computer);
@@ -326,11 +336,11 @@ fill(NSRect r)
     if (n) {
         [self label:@(computer) ?: @"Finch" font:title colour:[NSColor labelColor] y:y height:22];
         y += 36;
-        CGFloat h = MIN(n, (size_t)kSeen) * kPerson;
+        CGFloat h = MIN(people.count, (size_t)kSeen) * kPerson;
         NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(kPad, y, kSheet - 2 * kPad, h)];
         scroll.drawsBackground = NO;
-        scroll.hasVerticalScroller = n > kSeen;
-        _list = [[PeopleView alloc] initWithFrame:NSMakeRect(0, 0, kSheet - 2 * kPad, n * kPerson)];
+        scroll.hasVerticalScroller = people.count > kSeen;
+        _list = [[PeopleView alloc] initWithFrame:NSMakeRect(0, 0, kSheet - 2 * kPad, people.count * kPerson)];
         _list.people = people;
         _list.enabled = YES;
         __weak LoginScreen *me = self;
@@ -338,6 +348,12 @@ fill(NSRect r)
         scroll.documentView = _list;
         [_sheet addSubview:scroll];
         y += h + 14;
+        _who = [[NSTextField alloc] initWithFrame:NSMakeRect(kPad, y, kSheet - 2 * kPad, 26)];
+        _who.font = [NSFont systemFontOfSize:13];
+        _who.placeholderString = _who.accessibilityLabel = @"Account name";
+        _who.delegate = self;
+        _who.hidden = YES;
+        [_sheet addSubview:_who];
         _password = [self secret:@"Password" y:y labelled:NO];
         _password.moved = ^(NSInteger by) { [me move:by]; };
         y += 26;
@@ -365,26 +381,79 @@ fill(NSRect r)
     _message.frame = NSMakeRect(kPad - 2, y, kSheet - 2 * kPad + 4, 32);
     [_sheet addSubview:_message];
     y += 40;
-    _restart = [self button:@"Restart" action:@selector(restart:)];
-    _shutDown = [self button:@"Shut Down" action:@selector(shutDown:)];
-    _go = [self button:n ? @"Log In" : @"Create Account" action:@selector(go:)];
+    _restart = _system->power ? [self button:@"Restart" action:@selector(restart:)] : nil;
+    _shutDown = _system->power ? [self button:@"Shut Down" action:@selector(shutDown:)] : nil;
+    _go = [self button:_system->unlocking ? @"Unlock" : n ? @"Log In" : @"Create Account" action:@selector(go:)];
     _go.keyEquivalent = @"\r";
     [_restart setFrameOrigin:NSMakePoint(kPad, y)];
     [_shutDown setFrameOrigin:NSMakePoint(NSMaxX(_restart.frame) + 8, y)];
     [_go setFrameOrigin:NSMakePoint(kSheet - kPad - NSWidth(_go.frame), y)];
     y += NSHeight(_go.frame) + 22;
 
-    NSRect room = _window.contentView.bounds;
-    room.size.height -= kStrip;
-    _sheet.frame = NSMakeRect(floor(NSMidX(room) - kSheet / 2), floor(NSMidY(room) - y / 2), kSheet, y);
+    [self placeSheet:y];
     [_window.contentView addSubview:_sheet];
 
-    NSArray<NSView *> *order = n ? @[ _list, _password, _go, _restart, _shutDown ]
-                                 : @[ _full, _account, _password, _again, _computer, _go, _restart, _shutDown ];
+    NSArray<NSView *> *order = n ? @[ _list, _who, _password, _go ] : @[ _full, _account, _password, _again, _computer, _go ];
+    if (_system->power)
+        order = [order arrayByAddingObjectsFromArray:@[ _restart, _shutDown ]];
     for (NSUInteger i = 0; i < order.count; i++)
         order[i].nextKeyView = order[(i + 1) % order.count];
     [_window makeFirstResponder:n ? _password : _full];
     [self say:nil];
+}
+
+- (void)placeSheet:(CGFloat)height
+{
+    NSRect room = _window.contentView.bounds;
+    room.size.height -= kStrip;
+    _sheet.frame = NSMakeRect(floor(NSMidX(room) - kSheet / 2), floor(NSMidY(room) - height / 2), kSheet, height);
+    [_sheet setNeedsDisplay:YES];
+}
+
+- (BOOL)isOther { return _list && !_people[_list.chosen][@"name"]; }
+
+/* The field for an account's name comes and goes above the password. */
+- (void)showWho:(BOOL)shown
+{
+    if (shown == !_who.hidden)
+        return;
+    _who.hidden = !shown;
+    _who.stringValue = @"";
+    CGFloat by = shown ? 34 : -34;
+    for (NSView *v in [@[ _password, _message, _go ] arrayByAddingObjectsFromArray:_restart ? @[ _restart, _shutDown ] : @[]])
+        [v setFrameOrigin:NSMakePoint(NSMinX(v.frame), NSMinY(v.frame) + by)];
+    [self placeSheet:NSHeight(_sheet.frame) + by];
+}
+
+/* The chosen person's own appearance, once it's known; for a second at most, `wait` for it. (An account's name
+   that was typed changes nothing: that would say whether there is one.) */
+- (void)look:(double)wait
+{
+    NSString *name = _list ? _people[_list.chosen][@"name"] : nil;
+    if (!name || !_system->look)
+        return;
+    if (_looks[name])
+        return [self wear:_looks[name].intValue];
+    const struct login_system *system = _system;
+    dispatch_semaphore_t known = dispatch_semaphore_create(0);
+    dispatch_async(_looking, ^{
+        int look = system->look(name.UTF8String);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_looks[name] = @(look);
+            if (self->_list && [self->_people[self->_list.chosen][@"name"] isEqual:name])
+                [self wear:look];
+        });
+        dispatch_semaphore_signal(known);
+    });
+    if (wait > 0 && !dispatch_semaphore_wait(known, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC))))
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+}
+
+- (void)wear:(int)look
+{
+    _window.appearance = look < 0 ? nil : [NSAppearance appearanceNamed:look ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    FWSSetNight([_window.effectiveAppearance.name rangeOfString:@"Dark"].location != NSNotFound);
+    [_strip setNeedsDisplay:YES];
 }
 
 /* One line at the sheet's message: what was refused, or that Caps Lock is on. */
@@ -409,16 +478,18 @@ fill(NSRect r)
 {
     [_password clear];
     [self say:nil];
-    if ([_window firstResponder] != _list)
-        [_window makeFirstResponder:_password];
+    BOOL listed = [_window firstResponder] == _list;
+    [self showWho:[self isOther]];
+    if (!listed)
+        [_window makeFirstResponder:[self isOther] ? _who : _password];
+    [self look:0];
 }
 
 - (void)setBusy:(BOOL)busy
 {
     _busy = busy;
     _password.enabled = _again.enabled = _list.enabled = !busy;
-    for (NSControl *c in @[ _go, _restart, _shutDown ])
-        c.enabled = !busy;
+    _go.enabled = _restart.enabled = _shutDown.enabled = _who.enabled = !busy;
     for (NSTextField *f in _full ? @[ _full, _account, _computer ] : @[])
         f.enabled = !busy;
 }
@@ -435,11 +506,17 @@ fill(NSRect r)
 
 - (void)logIn
 {
+    BOOL other = [self isOther];
+    NSString *typed = other ? [self trimmed:_who] : nil;
+    if (other && !typed.length) {
+        [_window makeFirstResponder:_who];
+        return;
+    }
     if ([_password isEmpty]) {
         [_window makeFirstResponder:_password];
         return;
     }
-    char *name = strdup([_people[_list.chosen][@"name"] UTF8String]);
+    char *name = strdup([other ? typed : _people[_list.chosen][@"name"] UTF8String]);
     const struct login_system *system = _system;
     SecretField *password = _password;
     [_window makeFirstResponder:nil];
@@ -460,7 +537,8 @@ fill(NSRect r)
             }
             free(name);
             [self setBusy:NO];
-            [self say:answer == LOGIN_WRONG ? @"That isn’t the password for this account."
+            [self say:answer == LOGIN_WRONG && other ? @"No account has that name and password."
+                      : answer == LOGIN_WRONG ? @"That isn’t the password for this account."
                       : answer == LOGIN_CLOSED ? @"This account can’t log in now."
                                                : @"The password couldn’t be checked. The system log has the reason."];
             [self->_window makeFirstResponder:self->_password];
@@ -536,6 +614,10 @@ fill(NSRect r)
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command
 {
+    if (control == _who && (command == @selector(moveUp:) || command == @selector(moveDown:))) {
+        [self move:command == @selector(moveUp:) ? -1 : 1];
+        return YES;
+    }
     if (command != @selector(insertNewline:))
         return NO;
     [self go:nil];
