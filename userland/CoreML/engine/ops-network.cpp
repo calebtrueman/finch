@@ -41,6 +41,7 @@ static void convTranspose(Ctx &c) {
     if (w.rank() != x.rank()) fail("the weight has the wrong rank");
     Shape in = spatial(x), out(in.size());
     k::Window win = window(c, spatial(w), in, "valid");
+    if (win.pads.size() != 2 * in.size()) fail("the padding has the wrong length");
     std::string type = c.s("pad_type", "valid");
     Shape asked = c.ints("output_shape");
     if (!asked.empty() && asked.size() != x.rank()) fail("the output's shape has the wrong length");
@@ -367,7 +368,7 @@ static void rnn(Ctx &c) {
 
 // Images
 static int64_t target(double v) {
-    if (!(v >= 1 && v <= INT32_MAX)) fail("the new size is out of range");
+    if (!(v >= 1 && v <= 1 << 24)) fail("the new size is out of range");
     return static_cast<int64_t>(v);
 }
 static void upsampleNearest(Ctx &c) {

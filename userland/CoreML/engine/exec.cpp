@@ -264,11 +264,16 @@ std::vector<cm::Tensor> Ctx::tensors(const char *name) const {
     }
     return out;
 }
+// Sizes, offsets and counts: held to 32 bits, so that products of two of them can't overflow
+static int64_t moderate(int64_t v, const char *name) {
+    if (v > (int64_t(1) << 31) || v < -(int64_t(1) << 31)) fail("the parameter '%s' is out of range", name);
+    return v;
+}
 int64_t Ctx::i(const char *name, int64_t missing) const {
     if (!has(name)) return missing;
     const cm::Tensor &t = in(name);
     if (t.count() != 1) fail("the parameter '%s' isn't a single value", name);
-    return t.integer(0);
+    return moderate(t.integer(0), name);
 }
 double Ctx::d(const char *name, double missing) const {
     if (!has(name)) return missing;
@@ -284,10 +289,8 @@ std::string Ctx::s(const char *name, const char *missing) const {
 }
 std::vector<int64_t> Ctx::ints(const char *name, std::vector<int64_t> missing) const {
     if (!has(name)) return missing;
-    const Arg *a = find(name);
-    if (a->refs.size() == 1 && in(name).rank() <= 1) return in(name).integers();
     std::vector<int64_t> all;
-    for (auto &t : tensors(name)) for (auto v : t.integers()) all.push_back(v);
+    for (auto &t : tensors(name)) for (auto v : t.integers()) all.push_back(moderate(v, name));
     return all;
 }
 

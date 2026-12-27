@@ -272,7 +272,7 @@ static void pixelUnshuffle(Ctx &c) {
 }
 static void blocks(Ctx &c, const char *edges, Shape &b, Shape &p) {
     b = c.ints("block_shape");
-    p = c.in(edges).integers();
+    p = c.ints(edges);
     if (b.size() != 2 || p.size() != 4) fail("the blocks have the wrong length");
     for (auto v : b) if (v < 1 || v > INT32_MAX) fail("a block's size is out of range");
     for (auto v : p) if (v < 0) fail("'%s' is negative", edges);

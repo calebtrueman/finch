@@ -103,6 +103,8 @@ FCMFileRef FCMOpen(NSURL *url, NSError **error) {
         Bytes b = mil::mapFile(data.fileSystemRepresentation, f->owner);
         uint32_t type = at<uint32_t>(b, 0);
         uint64_t length = at<uint64_t>(b, kKind);
+        // (a pipeline's names the kinds of its models too)
+        if (type >= spec::Model::kPipelineClassifier && type <= spec::Model::kPipeline && length > 16) fail("it is a pipeline that was compiled by another Core ML. Its .mlmodel or .mlpackage can be compiled here");
         if (length > 16 || b.n < kKind + 8 + length) fail("coremldata.bin has an unknown layout");
         std::string kind(reinterpret_cast<const char *>(b.p) + kKind + 8, length);
         if (kind == "spec" && b.n >= kModel) {

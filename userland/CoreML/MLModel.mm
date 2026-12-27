@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Loading models and predicting with them.
 #import "ModelFile.h"
+#include <objc/runtime.h>
 #include <cmath>
 
 using namespace cm;
@@ -203,7 +204,10 @@ struct AppHost : Host {
     std::unique_ptr<Runner> custom(const spec::Model &m) override {
         NSString *name = FCMString(m.customModel->className);
         Class c = NSClassFromString(name);
-        if (!c || ![c instancesRespondToSelector:@selector(initWithModelDescription:parameterDictionary:error:)])
+        // The model names the class: it may be any, even one without NSObject's methods
+        Protocol *needed = @protocol(MLCustomModel);
+        SEL make = @selector(initWithModelDescription:parameterDictionary:error:), predict = @selector(predictionFromFeatures:options:error:);
+        if (!c || !needed || !class_getInstanceMethod(c, make) || !class_getInstanceMethod(c, predict))
             throw CustomError(FCMError(MLModelErrorCustomModel, @"Unable to load custom model ‘%@’ which requires an Objective-C class named ‘%@’. If you have defined this "
                                        "class in Swift you may need to annotate it with @objc(%@) in order to make it visible to the objective-c runtime via the required name.",
                                        name, name, name));

@@ -789,7 +789,7 @@ void Translator::layer(const spec::NeuralNetworkLayer &l) {
     case L::kReduceLogSumExp: return reduced("reduceLogSumExp", "reduce_log_sum_exp", *l.reduceLogSumExp);
     case L::kMatrixBandPart: return simple("matrixBandPart", "band_part", {{"lower", l.matrixBandPart->numLower}, {"upper", l.matrixBandPart->numUpper}});
     case L::kLowerTriangular: if (l.lowerTriangular->k < 0) break; return simple("lowerTriangular", "band_part", {{"lower", -1}, {"upper", l.lowerTriangular->k}});
-    case L::kUpperTriangular: if (l.upperTriangular->k > 0) break; return simple("upperTriangular", "band_part", {{"lower", -l.upperTriangular->k}, {"upper", -1}});
+    case L::kUpperTriangular: if (l.upperTriangular->k > 0 || l.upperTriangular->k < INT32_MIN) break; return simple("upperTriangular", "band_part", {{"lower", -l.upperTriangular->k}, {"upper", -1}});
     case L::kWhereBroadcastable: kinds.push_back("whereBroadcastable"); need(3, 3); op("select", {{"cond", flag(in[0])}, {"a", in[1]}, {"b", in[2]}}, out); return;
     case L::kLayerNormalization: {
         auto &p = *l.layerNormalization;

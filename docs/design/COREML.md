@@ -39,8 +39,8 @@ Of the `.mlmodelc` folders that Apple's compiler makes, and apps ship:
 
 - ML Programs (`model.mil`, `weights/weight.bin`, `coremldata.bin`) load and run.
 - The kinds whose `coremldata.bin` has the whole model load and run.
-- Neural networks in Apple's `espresso` files don't load. The error says so.
-- Compiled pipelines weren't looked at.
+- Neural networks in Apple's `espresso` files, tree ensembles (`_B0000.DAT`), nearest
+  neighbor classifiers and compiled pipelines don't load. The error says so.
 
 Models are untrusted. Every length, offset, shape, axis and index is checked when it is
 read, sizes are multiplied with overflow checks, and constants are only taken from inside
@@ -120,5 +120,12 @@ All against Apple's framework with `MLComputeUnitsCPUOnly`, by `tools/host-tests
   more), in Float16 by 2e-3 of the output's largest. The models known to differ are
   listed in the script with their reasons, and one that stops differing fails the test.
 - `coreml-overlay-test`: 85 lines on the Swift half; all the same.
+
+`userland/tests/coreml/fuzz.sh` builds the engine with ASan and UBSan and a program that
+damages those models (protobuf fields, MIL text, weights, plain bytes), reads what is left,
+and runs it if it loads. About 3.5 million damaged models found four integer overflows, a padding
+list read beyond its end, and image sizes that asked for gigabytes; all fixed. The Objective-C
+half was only given some 5000 damaged models and 400 damaged `coremldata.bin` files, without
+sanitizers; none crashed it after the padding fix.
 
 No large or trained model has been run, and speed hasn't been compared.
