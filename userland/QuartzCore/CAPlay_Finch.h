@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* How Finch plays animations, between CALayer, CAAnimation and CATransaction (CAPlay.m). */
 #import <QuartzCore/QuartzCore.h>
+#import <IOSurface/IOSurfaceRef.h>
 
 #define FINCH_HIDDEN __attribute__((visibility("hidden")))
 
@@ -70,6 +71,29 @@ FINCH_HIDDEN NSArray<FinchCompletion *> *FinchOpenCompletions(void);
 FINCH_HIDDEN void FinchEnsureTransaction(void);   /* the implicit one, committed by the run loop */
 FINCH_HIDDEN BOOL FinchExplicitTransactionOpen(void);
 FINCH_HIDDEN void FinchCloseImplicitTransaction(void);
+
+/* Layers shown by other processes (CARemote.m). */
+FINCH_HIDDEN void FinchContextLayerChanged(CALayer *layer);
+FINCH_HIDDEN BOOL FinchContextHasRoot(CALayer *root);          /* a context's layer: it shows */
+FINCH_HIDDEN BOOL FinchContextIsUnhosted(CALayer *layer);      /* in a context nobody shows now */
+FINCH_HIDDEN void FinchContextsPrepare(void);                  /* before a commit, and then */
+FINCH_HIDDEN BOOL FinchContextsCommit(void);                  /* (whether there are contexts) */
+FINCH_HIDDEN extern _Thread_local BOOL FinchLayersUnwatched, FinchDrawnMirrored, FinchHostFlipped;
+FINCH_HIDDEN CALayer *FinchLayerAsDrawn(CALayer *layer, CFTimeInterval time);
+FINCH_HIDDEN void FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg);
+@interface CALayer (FinchRemote)
+- (CGFloat)_finchFade:(id *)from;              /* how far a change of contents is, and what it's from */
+- (CGColorSpaceRef)_finchUntaggedSpace;        /* the space of surfaces that don't say (NULL: sRGB) */
+- (BOOL)contentsOpaque;
+- (BOOL)_finchDrawsOutside;
+- (uint64_t)_finchStamp;
+- (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay;
+- (void)_finchDrawContent:(CGContextRef)cg;
+@end
+
+/* Contents that are surfaces (CASurface.m): an IOSurface, or a pixel buffer's; else NULL. */
+FINCH_HIDDEN IOSurfaceRef FinchContentsSurface(id contents);
+FINCH_HIDDEN CGImageRef FinchSurfaceCreateImage(IOSurfaceRef surface, BOOL opaque, CGColorSpaceRef untagged) CF_RETURNS_RETAINED;
 
 /* The part of a path between two fractions of its length. */
 FINCH_HIDDEN CGPathRef FinchPathPart(CGPathRef path, double from, double to) CF_RETURNS_RETAINED;

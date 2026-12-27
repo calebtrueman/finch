@@ -91,6 +91,7 @@
        (global-name "com.apple.securityd.xpc")
        (global-name "com.apple.authd")
        (global-name "com.apple.windowserver.active")
+       (global-name "com.apple.CARenderServer")
        (global-name "com.apple.FontObjectsServer")
        (global-name "com.apple.fonts")
        (global-name "com.apple.coreservices.launchservicesd")

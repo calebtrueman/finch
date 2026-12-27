@@ -145,13 +145,21 @@
         [self _finchSetFailed:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
         return;
     }
-    CGImageRef image = [self _finchCopyImageFromPixelBuffer:(CVPixelBufferRef)imageBuffer];
-    if (!image) {
-        [self _finchSetFailed:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
-        return;
+    OSType format = CVPixelBufferGetPixelFormatType(imageBuffer);
+    if (CVPixelBufferGetIOSurface(imageBuffer) &&
+        (format == kCVPixelFormatType_32BGRA || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+         format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)) {
+        /* (shown from the buffer itself, here or in another process) */
+        self.contents = (__bridge id)imageBuffer;
+    } else {
+        CGImageRef image = [self _finchCopyImageFromPixelBuffer:(CVPixelBufferRef)imageBuffer];
+        if (!image) {
+            [self _finchSetFailed:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
+            return;
+        }
+        self.contents = (__bridge id)image;
+        CGImageRelease(image);
     }
-    self.contents = (__bridge id)image;
-    CGImageRelease(image);
     BOOL changed = !_finchReadyForDisplay;
     _finchReadyForDisplay = YES;
     _finchStatus = AVQueuedSampleBufferRenderingStatusRendering;

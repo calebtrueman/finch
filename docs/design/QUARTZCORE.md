@@ -16,7 +16,7 @@ draw through CoreGraphics and CoreText. Replicator layers draw their copies.
 
 ### Animations
 
-Finch has no render server: the process that owns a layer tree also animates it.
+Finch has no render server: the process that owns a layer tree also animates and draws it.
 
 - `CAPlay.m` is the clock. A commit, at the end of the outermost transaction or of the main
   run loop's turn, starts the animations added to trees that show (in a visible window, or
@@ -40,6 +40,66 @@ Not there, or different: a `CATransition` takes its time and tells its delegate,
 state shows at once; `CADisplayLink` and the clock are run-loop timers, not tied to the
 screen's refresh, and stop while the main thread is busy; `renderInContext:` flattens 3D to its affine part, so
 perspective doesn't show.
+
+### Showing another process's layers
+
+A browser's GPU process puts its layer tree in a `CAContext` and sends the context's ID to
+the app, which shows it in a `CALayerHost`. `CARemote.m` has both classes, `CASurface.m`
+draws IOSurfaces, and the broker between them is a thread of the window server
+(`userland/WindowServer/contexts.cpp`).
+
+- **Finding a context.** IDs are random 32-bit numbers that the broker makes, unique in the
+  system. As on macOS, any process of the session that knows an ID can show it, and an ID is
+  still a context's after `invalidate`. An ID nobody has shows nothing, and the host isn't
+  told that it doesn't exist. A process can subscribe to 4096 IDs at a time, which makes
+  guessing slow but not impossible: treat an ID as a name, not a secret, as on macOS.
+- **The way there** is Mach, not the window server's socket: IOSurfaces cross as Mach ports,
+  and the sandboxes of Chromium's and WebKit's GPU processes allow looking up
+  `com.apple.CARenderServer` but not a socket. The broker checks in under that name, and a
+  server on another socket (a test's) under a name made from the socket's path.
+  `FinchRSProtocol.h` has the messages.
+- **A commit** describes the whole tree as it shows at that moment, a few hundred bytes a
+  layer, and carries its surfaces. Animations are worked out in the context's process, whose
+  60 Hz clock commits each step only while somebody shows the context. Contents that are
+  IOSurfaces, or pixel buffers with one, go as they are and are never copied; an image is
+  copied into a surface once. Shapes, gradients and replicators go as properties, so the host
+  draws them at its own scale. Text, OpenGL and other layers that draw themselves are drawn
+  into a surface at their `contentsScale`, again only when they change.
+- **All or nothing.** A commit is sent when the outermost transaction ends (if several
+  threads are changing the tree, the last one's). The host's process makes a new tree from
+  it and swaps it in on its main thread, between two drawings. Contexts that changed together
+  arrive together.
+- **Pace.** The broker sends a process its next batch when it has taken the last one, and only
+  the newest commit of each context, so a slow host skips frames rather than queue them.
+  A host whose main thread is busy shows the old content. macOS's render server would go on.
+- **Surfaces in use.** The context's process holds a use count on a commit's surfaces until
+  the broker says it isn't the newest and nobody shows it. A host's process holds its own. So
+  `IOSurfaceIsInUse` tells an app which buffer it may draw in, and counts go with a process
+  that dies.
+- **Drawing.** The host draws the tree as a sublayer below its own: the root's position, the
+  host's bounds origin, transform, opacity and mask all count. Without `preservesFlip` the
+  context has y up whatever is around the host; with it, the flip goes on inside. Several hosts
+  can show one context, and a context can have hosts in it. One in itself isn't drawn twice.
+- **Fences.** `createFencePort` makes a port of the broker's. A commit that carries a right to
+  it, and the ones after it, wait until no other right is left, so commits of several contexts
+  appear at once; after one second they appear anyway. `invalidateFences` passes the context's.
+  A window's own layers don't wait for fences: they aren't in a `CAContext`.
+- **Ends.** When a context is invalidated, or its process dies (its Mach port has no senders),
+  hosts show nothing. When the last host goes, the surfaces go back to the app.
+- **In one process** (`localContext`, or without a window server) the same description is made
+  and read, without the broker.
+
+What a host reads is another process's data, so every count, index and number is checked, and
+a commit that doesn't parse shows nothing.
+
+These parts are Finch's own reading, since macOS's couldn't be seen without capturing the
+screen: what `preservesFlip` does, the fences' one second, and the context's `colorSpace`
+(surfaces that name no colour space are taken to be in it). `secure`, `level` and
+`inheritsSecurity` are kept but do nothing.
+
+Not there: `CAMetalDisplayLink`, whose updates carry a drawable, and Finch has no Metal device
+to make one; SkyLight's `SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a
+window either (`contentsCenter`, shadow paths, perspective, filters) isn't sent.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit
 particles. `CAMetalLayer` keeps its public settings, but there is no Metal
@@ -97,7 +157,7 @@ stub re-exports CoreImage, so Finch's QuartzCore build now re-exports Finch's
 CoreImage framework too.
 
 The audit follows QuartzCore's public re-exports, so its missing count also
-includes CoreImage APIs. It still lists display controls, remote layers and
+includes CoreImage APIs. It still lists display controls and
 Metal-only paths. Those need services or hardware Finch does not provide. The
 SDK-only `CAEAGLLayer` entry is unavailable on macOS. `CALayerDelegate` is built
 into a client when that client uses `@protocol(CALayerDelegate)`; the comparison
@@ -105,15 +165,23 @@ test checks its optional callback descriptions in that normal use.
 
 The 2026-10-16 app scan on this Mac no longer reported missing `CAOpenGLLayer` or
 `CARenderer` imports. Ten app bundles still have a QuartzCore import Finch does
-not provide: eight import private `CALayerHost` for remote layer content,
-Music imports private `CAMeshTransform`, and Weather imports private
-`CADisplay`. Finch leaves these out because it has no matching private service.
+not provide. Eight import private `CALayerHost`, which Finch has had since
+2026-12-27. Music imports private `CAMeshTransform`, and Weather imports private
+`CADisplay`. Finch leaves these two out because it has no matching private service.
 
 ## Checks
 
 `ca-animation-test` compares 117 lines of animation behaviour with Core Animation, with the
 layers' clock stopped and moved by hand. `appkit-animation-window-test` watches the headless
 window server's screen while layers move, fade, stroke and draw themselves (Finch only).
+
+`layerhost-window-test` (Finch only) starts processes that make contexts and shows them in a
+window of a headless server: every kind of layer against the same tree in the window itself,
+commits and buffers in flight, flips, several hosts, nesting, animation, fences, processes
+killed on either side, a sandboxed process and nonsense from a hostile one. With `--rate` it
+measures: on the M4, 60 frames a second at 3840 x 2160, with 8 ms of CPU a frame in the host's
+process. `surface-sharing-test` compares surfaces shared
+by two processes, and surfaces and `contentsRect` in layers, with Apple's.
 
 `userland/tests/coreimage-test.m` compares typed filter properties and selected
 filter output pixels with Apple's framework. `userland/tests/quartzcore-test.m`

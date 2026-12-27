@@ -1,0 +1,38 @@
+a context has an ID: 1
+it shows: 1, unlike the empty window 1, like the tree itself but for the text's edges 1
+the host has no sublayers: 1
+the same in a flipped layer: 1
+keeping the flip, the other way up but its pictures not: 1 ff0000 0000ff
+twice: ff0000 ff7f7f
+transactions on the main thread: torn 0, changes seen 1
+on another thread: torn 0, changes seen 1
+three buffers in turn: torn 0, changes seen 1, drew many 1
+the one that shows is in use: 1
+nobody shows it, but the context has it: 1
+without the context: 0
+video is red: 1
+a context in a context: 1 ff0000 around it cccccc
+the inner one changes: 1
+the outer one changes: 1 00ff00
+the inner one goes: 1
+one in itself: 1
+a context of the same process: 1, a layer knows its context 1, a window's has none 1
+changes: 1
+goes with its last reference: 1
+an animation there runs: one way 1, in steps 1
+a commit with a fence: port 1 handler 1
+before the other commits: ff0000 ff0000
+then both 1, one alone 0
+a fence that is never passed gives out after a second: 1 1
+or when it is cancelled: 1 1
+invalidated: 1
+another: 1
+its process killed: 1
+an ID nobody has: ffffff
+in use after the host went: 1
+sandboxed: 0, window server's socket 0
+shows its context: 1
+draws frames: 1
+a global surface by its ID: 1, its pixels 12345678; one that isn't: 0
+not after its process: 1
+nonsense is survived

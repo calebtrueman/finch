@@ -36,7 +36,7 @@ mkdir -p "${FW}/Versions/A"
     -install_name /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore \
     -current_version 1195.9 -compatibility_version 1.2 "${OBJ}"/*.o -o "${FW}/Versions/A/QuartzCore" \
     -F"${ROOT}/System/Library/Frameworks" -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
-    -framework OpenGL -Wl,-reexport_framework,CoreImage -lobjc
+    -framework OpenGL -framework IOSurface -Wl,-reexport_framework,CoreImage -lobjc
 ln -sfn A "${FW}/Versions/Current"
 ln -sfn Versions/Current/QuartzCore "${FW}/QuartzCore"
 "${FINCH_ROOT}/tools/mkframeworkplist.sh" "${FW}" A QuartzCore com.apple.QuartzCore QuartzCore 1.11 1195.9 English

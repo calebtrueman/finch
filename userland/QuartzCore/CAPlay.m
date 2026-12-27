@@ -62,7 +62,7 @@ is_shown(CALayer *layer)
 {
     CALayer *root = layer;
     for (CALayer *up; (up = [root _finchParent]);) root = up;
-    return (rendered && CFSetContainsValue(rendered, root)) || (FinchCALayerIsShown && FinchCALayerIsShown(root));
+    return (rendered && CFSetContainsValue(rendered, root)) || FinchContextHasRoot(root) || (FinchCALayerIsShown && FinchCALayerIsShown(root));
 }
 
 static BOOL
@@ -163,13 +163,14 @@ stop(FinchPlaying *p, BOOL finished)
     for (FinchPlaying *p in [[playing copy] autorelease]) {
         if (!clock_runs(p->layer)) continue;
         BOOL shows = ![p->animation isKindOfClass:[CATransition class]];
-        if (is_over(p)) {
+        BOOL over = is_over(p);
+        if (over) {
             [playing removeObjectIdenticalTo:p];
             if ([p->animation isRemovedOnCompletion]) [p->layer _finchForget:p->animation key:p->key];
             stop(p, YES);
-        } else if (is_shown(p->layer)) {
+        } else if (is_shown(p->layer) && !FinchContextIsUnhosted(p->layer)) {
             running = YES;
-        } else {   /* (in a window that's put away: endless ones wait until it draws again) */
+        } else {   /* (in a window that's put away, or a context nobody shows: endless ones wait until it draws again) */
             shows = NO;
             if (!isinf(FinchAnimationTotal(p->animation))) running = YES;
         }
@@ -309,13 +310,21 @@ run_commit_handlers(int phase)
 }
 
 static void commit_layers(void);
+static void run_clock(void);
 
 void
 FinchCommit(void)
 {
     run_commit_handlers(0);
+    FinchContextsPrepare();
     run_commit_handlers(1);
     commit_layers();
+    /* (no drawing here starts the clock of layers that show elsewhere) */
+    if (FinchContextsCommit()) {
+        FinchLayerLock();
+        run_clock();
+        FinchLayerUnlock();
+    }
     run_commit_handlers(2);
 }
 

@@ -667,6 +667,18 @@ $(OUT)/finch-appkit-animation-window-test: appkit-animation-window-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
+# IOSurfaces shared by two processes, and as layers' contents (compared with Apple's).
+all: $(OUT)/finch-surface-sharing-test
+$(OUT)/finch-surface-sharing-test: surface-sharing-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework QuartzCore -framework IOSurface -framework CoreGraphics
+
+# A process's layers in another's window (Finch-only).
+all: $(OUT)/finch-layerhost-window-test
+$(OUT)/finch-layerhost-window-test: layerhost-window-test.m ../WindowServer/FinchRSProtocol.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo -lsandbox ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
 all: $(OUT)/finch-appkit-notices-window-test
 $(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(STAND_IN) -framework AppKit -lbsm ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics

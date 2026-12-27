@@ -134,7 +134,7 @@ import; WebKit's own gaps remain. What WebCore's were for:
   blurs, and drawing into shared surfaces.
 - **`NSScrollerImp`, elastic scrolling and the kill ring** in AppKit, and CoreUI's control
   drawing, for scroll bars, form controls and editing.
-- **`CALayerHost`** in QuartzCore, below.
+- **`CALayerHost`** in QuartzCore: done, below.
 
 WebKit links strongly against private frameworks Finch doesn't have: AppServerSupport (1
 symbol), ApplePushService (3), AuthKit (1) and RunningBoardServices (5), plus
@@ -161,10 +161,10 @@ WebKit can't draw a page in the app's own process: `WKWebView` always starts the
    `NSRunLoop` and `_MultipleInstances` as WebKit's services have them. Tested with small
    services, not with WebKit's own.
 3. **Showing another process's layers.** The app shows a page's layers through `CAContext`
-   and `CALayerHost`. Finch's contexts have no identifier another process can use, because
-   there is no render server. The other route, WebKit's remote layer tree, sends layer
-   properties and IOSurfaces instead, and Finch's IOSurfaces do cross processes. It is the
-   one to try first.
+   and `CALayerHost`. Done, not yet tried with WebKit: contexts and fences work between
+   processes ([QUARTZCORE.md](QUARTZCORE.md), "Showing another process's layers"). The other
+   route, WebKit's remote layer tree, sends layer properties and IOSurfaces instead, and
+   Finch's IOSurfaces cross processes too.
 4. **The sandbox.** WebKit applies its profiles itself. Finch's libsandbox exports the calls
    it uses that were checked, but WebKit's own profiles haven't been compiled with it.
 5. **Entitlements.** The JIT in WebContent needs `allow-jit`.

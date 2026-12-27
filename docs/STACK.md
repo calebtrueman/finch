@@ -113,6 +113,7 @@ flowchart TB
     qc["QuartzCore"]:::finch
     coreimage["CoreImage"]:::finch
     coremedia["CoreMedia,<br/>CoreVideo"]:::finch
+    iosurface["IOSurface"]:::finch
     coredata["CoreData"]:::finch
     accelerate["Accelerate"]:::finch
     symbols["Symbols,<br/>DataDetection"]:::finch
@@ -147,6 +148,8 @@ flowchart TB
     appkit --> foundation
     avfoundation --> coremedia --> foundation
     avfoundation --> qc
+    qc --> iosurface --> foundation
+    coremedia --> iosurface
     coredata --> foundation
     coredata --> sqlite
     accelerate --> cg
@@ -184,12 +187,12 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Layer | Component | From | Notes |
 |---|---|---|---|
 | Apps | Apple's apps (Calculator, TextEdit, Stickies, Terminal, Grapher, Script Editor, Console, ...) | macOS, for testing | Run sandboxed in the VM on Finch's frameworks ([APPS.md](APPS.md)) |
-| Desktop | finch-windowserver | Finch | Windows over shared memory, Skia compositor, cursor, input, window capture ([design](design/WINDOWSERVER.md)) |
+| Desktop | finch-windowserver | Finch | Windows over shared memory, Skia compositor, cursor, input, window capture; hands layer trees and surfaces from process to process ([design](design/WINDOWSERVER.md)) |
 | Desktop | Fieldwork shell: the Rail | Finch | Pinned and running apps, workbench switcher, app launcher ([design](design/FIELDWORK.md)) |
 | App frameworks | AppKit, UIFoundation, Cocoa, ApplicationServices | Finch | Windows, views, controls, text (TextKit 1 and 2), nibs and storyboards, Auto Layout, bindings, panels, drag and drop, Fieldwork and Classic themes ([design](design/APPKIT.md)) |
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |
 | App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF; libhevc in an optional module for HEIC | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
-| App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers and their animations, played in the process; filters on the CPU, asset catalogs |
+| App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers and their animations, played in the process, and shown in others (`CAContext`, `CALayerHost`); filters on the CPU, asset catalogs |
 | App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL; Metal has no device yet |
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |

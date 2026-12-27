@@ -27,9 +27,17 @@
    need a redraw through this, and finds the view to redisplay. */
 __attribute__((visibility("default"))) void (*FinchCALayerDidChange)(CALayer *layer);
 
+/* (while this thread makes layers from another process's description, which nobody watches) */
+_Thread_local BOOL FinchLayersUnwatched;
+
 static void
 changed(CALayer *layer)
 {
+    if (FinchLayersUnwatched)
+        return;
+    static _Atomic uint64_t changes;
+    layer->_stamp = ++changes;
+    FinchContextLayerChanged(layer);
     if (FinchCALayerDidChange && [layer modelLayer] == layer)
         FinchCALayerDidChange(layer);
 }
@@ -87,6 +95,7 @@ set_color(CGColorRef *slot, CGColorRef c)
     NSMutableArray *_constraints;
     CALayer *_model;       /* a presentation layer's, retained */
     CALayer *_masked;      /* the layer this one masks, not retained */
+    uint64_t _stamp;
     NSMutableDictionary<NSString *, id> *_shown;   /* values changed since the last commit, as they were (NSNull: nil) */
     FinchTiming _timing, _committedTiming;
     BOOL _autoreverses;
@@ -1013,9 +1022,12 @@ FLAG(allowsGroupOpacity, setAllowsGroupOpacity, allowsGroupOpacity)
 #undef FLAG
 #undef SHOWN_FLAG
 
+/* (what another process's tree is in, where its host keeps the flip) */
+_Thread_local BOOL FinchHostFlipped;
+
 - (BOOL)contentsAreFlipped
 {
-    BOOL flipped = NO;
+    BOOL flipped = FinchHostFlipped;
     for (CALayer *l = self; l; l = l->_superlayer)
         if (l->_f.geometryFlipped)
             flipped = !flipped;
@@ -1304,15 +1316,47 @@ as_drawn(CALayer *l)
     return [l _finchPresentationAt:drawn_for];
 }
 
+/* Whether a tree is drawn into a space with y down, by who draws it (a flipped view). */
+_Thread_local BOOL FinchDrawnMirrored;
+
 /* A tree as it shows at a time: what a window or a CARenderer draws. */
 __attribute__((visibility("default"))) void
 FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
 {
     FinchLayerWillDraw(layer);
     CFTimeInterval outer = drawn_for;
+    BOOL outer_mirrored = FinchDrawnMirrored;
+    CGAffineTransform m = CGContextGetCTM(cg);
+    FinchDrawnMirrored = m.a * m.d - m.b * m.c < 0;
     drawn_for = time;
     [as_drawn(layer) _finchRenderInContext:cg];
     drawn_for = outer;
+    FinchDrawnMirrored = outer_mirrored;
+}
+
+/* What a commit sends of a layer to other processes: its presentation, its contents drawn. */
+CALayer *
+FinchLayerAsDrawn(CALayer *layer, CFTimeInterval time)
+{
+    CFTimeInterval outer = drawn_for;
+    drawn_for = time;
+    if (layer->_f.needsDisplay)
+        [layer display];
+    CALayer *p = as_drawn(layer);
+    if (p->_f.needsDisplay)
+        [p display];
+    drawn_for = outer;
+    return p;
+}
+
+/* A layer drawn where it would be as a sublayer of another, which it needn't be. */
+void
+FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg)
+{
+    CGContextSaveGState(cg);
+    CGContextConcatCTM(cg, to_parent(layer, parent));
+    [layer _finchRenderInContext:cg];
+    CGContextRestoreGState(cg);
 }
 
 /* The sublayers by zPosition, as they were `delay` ago (a replicator's further copies). */
@@ -1358,7 +1402,7 @@ FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
     CALayer *mask = (_model ?: self)->_mask;
     BOOL group = _opacity < 1 || (_shadowOpacity > 0 && _shadowColor) || mask;
     if (group) {
-        if ((_f.masksToBounds || !_sublayers.count) && !(_shadowOpacity > 0 && _shadowColor))
+        if ((_f.masksToBounds || (!_sublayers.count && ![self _finchDrawsOutside])) && !(_shadowOpacity > 0 && _shadowColor))
             CGContextBeginTransparencyLayerWithRect(cg, _bounds, NULL);
         else
             CGContextBeginTransparencyLayer(cg, NULL);
@@ -1417,12 +1461,37 @@ FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
     CGContextRestoreGState(cg);
 }
 
+/* (another number each time it changes, that no other layer ever has) */
+- (uint64_t)_finchStamp { return _stamp; }
+/* (whether its own drawing may go past its bounds) */
+- (BOOL)_finchDrawsOutside { return NO; }
+- (CGFloat)_finchFade:(id *)from { return _fadeFrom && _fade < 1 ? *from = _fadeFrom, _fade : 1; }
+
 - (void)_finchDrawContents:(id)contents in:(CGContextRef)cg
 {
+    /* (a surface's pixels where they are, without a copy) */
+    IOSurfaceRef surface = contents ? FinchContentsSurface(contents) : NULL;
+    CGImageRef pixels = surface ? FinchSurfaceCreateImage(surface, _f.opaque || [self contentsOpaque], [self _finchUntaggedSpace]) : NULL;
+    if (surface)
+        contents = [(id)pixels autorelease];
     if (contents && CFGetTypeID((CFTypeRef)contents) == CGImageGetTypeID()) {
         CGImageRef image = (CGImageRef)contents;
-        CGRect r = contents_rect(self, CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image)));
+        CGSize size = CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image));
+        CGRect part = _contentsRect, r = contents_rect(self, CGSizeMake(size.width * part.size.width, size.height * part.size.height));
         CGContextSaveGState(cg);
+        if ([_magFilter isEqualToString:kCAFilterNearest])
+            CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
+        if (!CGRectEqualToRect(part, CGRectMake(0, 0, 1, 1))) {
+            /* the part of the image contentsRect says fills the place; the rest is cut away */
+            if (!(part.size.width > 0) || !(part.size.height > 0)) {
+                CGContextRestoreGState(cg);
+                return;
+            }
+            CGContextClipToRect(cg, r);
+            r = CGRectMake(r.origin.x - part.origin.x * r.size.width / part.size.width,
+                           r.origin.y - part.origin.y * r.size.height / part.size.height,
+                           r.size.width / part.size.width, r.size.height / part.size.height);
+        }
         if ([self contentsAreFlipped]) {
             CGContextTranslateCTM(cg, 0, CGRectGetMinY(r) + CGRectGetMaxY(r));
             CGContextScaleCTM(cg, 1, -1);

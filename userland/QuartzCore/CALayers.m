@@ -59,6 +59,7 @@ set_color(CGColorRef *slot, CGColorRef c)
     CGFloat _lineWidth, _miterLimit, _strokeStart, _strokeEnd, _lineDashPhase;
     NSArray<NSNumber *> *_lineDashPattern;
 }
+- (BOOL)_finchDrawsOutside { return YES; }
 
 - (instancetype)init
 {

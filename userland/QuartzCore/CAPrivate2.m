@@ -4,10 +4,9 @@
  * their calls): constants (dynamic ranges, order actions, animation modes, filter names,
  * package types, context and snapshot keys), and the classes CAPortalLayer (a layer
  * showing another layer's content), CAPackage (a Core Animation archive's layers),
- * CAState and CAStateController (named layer states), CAContext (a layer tree's handle
- * for the render server); CATransform3DInterpolate and CACornerRadiiEqualToRadii.
- * Finch has no render server yet: contexts have no IDs other processes can use, and
- * snapshots of the screen can't be taken.
+ * CAState and CAStateController (named layer states); CATransform3DInterpolate and
+ * CACornerRadiiEqualToRadii. (CAContext and CALayerHost are in CARemote.m.)
+ * Finch has no render server: snapshots of the screen can't be taken.
  */
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -288,132 +287,6 @@ CACornerRadiiEqualToRadii(FinchCornerRadii a, FinchCornerRadii b)
 - (void)removeAllStateChanges
 {
     [_states removeAllObjects];
-}
-
-@end
-
-/* A layer that shows a context's layer tree. Finch's contexts are only this process's own, so another
-   process's identifier shows nothing. */
-@interface CALayerHost : CALayer
-@property (nonatomic) uint32_t contextId;
-@property BOOL inheritsSecurity;
-@property BOOL preservesFlip;
-- (void)_finchShow:(CALayer *)layer inPlaceOf:(CALayer *)old;
-@end
-
-static NSHashTable *all_hosts(void)
-{
-    static NSHashTable *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      table = [NSHashTable weakObjectsHashTable];
-    });
-    return table;
-}
-
-/* A layer tree's handle for the render server. */
-@interface CAContext : NSObject
-+ (instancetype)localContext;
-+ (instancetype)localContextWithOptions:(NSDictionary *)options;
-+ (instancetype)remoteContext;
-+ (instancetype)remoteContextWithOptions:(NSDictionary *)options;
-+ (instancetype)contextWithCGSConnection:(int)cid options:(NSDictionary *)options;
-+ (NSArray<CAContext *> *)allContexts;
-@property (strong) CALayer *layer;
-@property (readonly) uint32_t contextId;
-@property (copy) NSDictionary *options;
-@property (getter=isSecure) BOOL secure;
-@property float level;
-- (void)invalidate;
-@end
-
-@implementation CAContext {
-    uint32_t _id;
-    CALayer *_layer;
-}
-
-static NSHashTable *all_contexts(void)
-{
-    static NSHashTable *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      table = [NSHashTable weakObjectsHashTable];
-    });
-    return table;
-}
-
-+ (instancetype)_finchContextWithOptions:(NSDictionary *)options
-{
-    static uint32_t next = 1;
-    CAContext *c = [self new];
-    @synchronized(all_contexts()) {
-        c->_id = next++;
-        [all_contexts() addObject:c];
-    }
-    c.options = options;
-    return c;
-}
-
-+ (instancetype)localContext { return [self _finchContextWithOptions:nil]; }
-+ (instancetype)localContextWithOptions:(NSDictionary *)options { return [self _finchContextWithOptions:options]; }
-+ (instancetype)remoteContext { return [self _finchContextWithOptions:nil]; }
-+ (instancetype)remoteContextWithOptions:(NSDictionary *)options { return [self _finchContextWithOptions:options]; }
-+ (instancetype)contextWithCGSConnection:(int)cid options:(NSDictionary *)options { return [self _finchContextWithOptions:options]; }
-
-+ (NSArray<CAContext *> *)allContexts
-{
-    @synchronized(all_contexts()) {
-        return all_contexts().allObjects;
-    }
-}
-
-- (uint32_t)contextId { return _id; }
-
-+ (CAContext *)_finchContextWithId:(uint32_t)contextId
-{
-    for (CAContext *c in [self allContexts])
-        if (c.contextId == contextId)
-            return c;
-    return nil;
-}
-
-- (void)setLayer:(CALayer *)layer
-{
-    CALayer *old = _layer;
-    _layer = layer;
-    for (CALayerHost *host in all_hosts().allObjects)
-        if (host.contextId == _id)
-            [host _finchShow:layer inPlaceOf:old];
-}
-
-- (CALayer *)layer { return _layer; }
-
-- (void)invalidate
-{
-    self.layer = nil;
-    @synchronized(all_contexts()) {
-        [all_contexts() removeObject:self];
-    }
-}
-
-@end
-
-@implementation CALayerHost
-
-- (void)_finchShow:(CALayer *)layer inPlaceOf:(CALayer *)old
-{
-    if (old.superlayer == self)
-        [old removeFromSuperlayer];
-    if (layer)
-        [self addSublayer:layer];
-}
-
-- (void)setContextId:(uint32_t)contextId
-{
-    CALayer *old = [CAContext _finchContextWithId:_contextId].layer;
-    _contextId = contextId;
-    [all_hosts() addObject:self];
-    [self _finchShow:[CAContext _finchContextWithId:contextId].layer inPlaceOf:old];
 }
 
 @end

@@ -285,6 +285,7 @@ build/userland/finch-accounts-test /usr/local/bin/finch-accounts-test
 build/userland/finch-metal-test /usr/local/bin/finch-metal-test
 build/userland/finch-metalkit-test /usr/local/bin/finch-metalkit-test
 build/userland/finch-iosurface-test /usr/local/bin/finch-iosurface-test
+build/userland/finch-surface-sharing-test /usr/local/bin/finch-surface-sharing-test
 build/userland/finch-gss-test /usr/local/bin/finch-gss-test
 build/userland/finch-cfurl-test /usr/local/bin/finch-cfurl-test
 build/userland/finch-pasteboard-test /usr/local/bin/finch-pasteboard-test
@@ -586,6 +587,8 @@ build/userland/finch-cloudkit-overlay-test /usr/local/bin/finch-cloudkit-overlay
 build/userland/finch-ca-animation-test /usr/local/bin/finch-ca-animation-test
 build/userland/finch-appkit-animation-window-test /usr/local/bin/finch-appkit-animation-window-test
 userland/tests/appkit-animation-window-test.expected /usr/local/share/finch/appkit-animation-window-test.expected
+build/userland/finch-layerhost-window-test /usr/local/bin/finch-layerhost-window-test
+userland/tests/layerhost-window-test.expected /usr/local/share/finch/layerhost-window-test.expected
 build/userland/finch-appkit-animator-test /usr/local/bin/finch-appkit-animator-test
 build/userland/finch-javascriptcore-test /usr/local/bin/finch-javascriptcore-test
 build/userland/finch-javascriptcore-swift-test /usr/local/bin/finch-javascriptcore-swift-test
