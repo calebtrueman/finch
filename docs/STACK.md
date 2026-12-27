@@ -15,6 +15,7 @@ QuartzCore plays layer animations. Network speaks QUIC and
 DTLS and goes through proxies, and URL loading has HTTP/3. JavaScriptCore is Apple's own, built from its published
 WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `WebView` draws pages in the app; `WKWebView` is planned ([design](design/WEBKIT.md)).
 IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
+ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, and Security signs code ad hoc.
 
 ## Layers
 
@@ -202,7 +203,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), IOHIDLib.plugin (IOHIDFamily), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1; Finch for the frameworks' overlays | The Swift halves of CoreAudio, CoreMedia and others in `userland/swift/overlays` |
 | Libraries | libcups (CUPS's client library) | Apple open source, cups-522.3 (Apache 2.0) | IPP, destinations and PPD files; there is no print scheduler, so no printers |
-| Libraries | libcompression, libsandbox, libAccessibility (one setting), pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |
+| Libraries | libcompression, libsandbox, libAccessibility (one setting), libpmenergy, libpmsample, pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |
 | Libraries | zlib, bzip2, libxml2, libxslt, libedit, libresolv, libiconv, ncurses, OpenBSM, OpenPAM | Apple open source | |
 | Libraries | Skia m155, FreeType, HarfBuzz, libpng, libjpeg-turbo, libwebp, SQLite 3.54.0, Mesa 25.0.7, cmark-gfm, lzfse, lz4, brotli, liblzma, tzdata, open fonts | Third-party open source | Fonts in place of Apple's, which can't ship |
 | libSystem | Libc, libmalloc, libpthread, libplatform, libdispatch, Libinfo, Libnotify, dyld (with Finch's shared cache) | Apple open source | |
