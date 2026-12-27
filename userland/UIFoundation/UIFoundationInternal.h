@@ -31,6 +31,8 @@
 UIF_HIDDEN NSString *UIFFontAlias(NSString *name);
 /* The other way: the Apple font name a shipped font stands in for, or nil. */
 UIF_HIDDEN NSString *UIFAppleFontName(NSString *finchName);
+/* The name that finds a font again: the Apple font's that it was asked for as, where that is not as tall. */
+UIF_HIDDEN NSString *UIFFindingName(CTFontRef font);
 
 /* The text style a UI usage names (with Short, Tall, Emphasized and Italic before its name), if it does. */
 UIF_HIDDEN BOOL UIFTextStyleForUsage(NSString *usage, CGFloat *size, CGFloat *weight, BOOL *italic);

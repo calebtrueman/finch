@@ -388,6 +388,8 @@ copy_with_descriptor_traits(CTFontRef font, CFDictionaryRef traits, CGFloat size
         return NULL;
     if (system && (mono || serif))
         best = CTFontRegistryFaceAs(best, mono ? "SFMono-" : ".NewYork-");
+    else
+        best = CTFontRegistryFaceLike(best, font->cg);
     CTFontRef out = font_from_graphics(best, size > 0 ? size : CTFontGetSize(font), m);
     CFRelease(best);
     return out;
@@ -575,7 +577,39 @@ hhea_height(CTFontRef f, size_t at)
     return h && len >= 10 ? s16(h + at) * scale(f) : 0;
 }
 
-/* (the system's fonts' stand-ins report the heights of the ones they stand for: FinchFonts.h) */
+CFStringRef
+CTFontFinchCopyFindingName(CTFontRef f)
+{
+    return f ? CFStringCreateWithCString(NULL, CTFontRegistryFindingName(f->cg).c_str(), kCFStringEncodingUTF8) : NULL;
+}
+
+CFStringRef
+CTFontFinchCopyFaceName(CTFontRef f, CFStringRef face)
+{
+    char own[256];
+    const char *as = f && f->heights && face && CFStringGetCString(face, own, sizeof own, kCFStringEncodingUTF8)
+                         ? finch_font_name_in_family(own, CTFontRegistryFindingName(f->cg).c_str())
+                         : NULL;
+    return as ? CFStringCreateWithCString(NULL, as, kCFStringEncodingUTF8) : face ? (CFStringRef)CFRetain(face) : NULL;
+}
+
+/* (a real font by its family: one that an app brought, or a Mac's) */
+bool
+CTFontFinchIsSetSolid(CTFontRef f)
+{
+    if (!f || f->heights)
+        return f && f->heights->solid;
+    CFStringRef family = CTFontCopyFamilyName(f);
+    bool solid = false;
+    for (CFStringRef old : {CFSTR("Helvetica"), CFSTR("Times"), CFSTR("Courier"), CFSTR("Palatino"), CFSTR("Hoefler Text"), CFSTR("Skia"),
+                            CFSTR("STSong"), CFSTR("Sathu"), CFSTR("Silom"), CFSTR("Academy Engraved LET"), CFSTR("Party LET")})
+        solid |= family && CFEqual(family, old);
+    if (family)
+        CFRelease(family);
+    return solid;
+}
+
+/* (stand-ins report the heights of the ones they stand for: FinchFonts.h) */
 CGFloat CTFontGetAscent(CTFontRef f) { return f && f->heights ? f->heights->ascent * f->size : hhea_height(f, 4); }
 CGFloat CTFontGetDescent(CTFontRef f) { return f && f->heights ? f->heights->descent * f->size : 0 - hhea_height(f, 6); }
 CGFloat
@@ -835,6 +869,7 @@ CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, const CGAffineT
         if (cg && CFEqual(family, CFSTR("Fragment Mono")))
             cg = CTFontRegistryFaceAs(cg, "SFMono-");
     }
+    cg = CTFontRegistryFaceLike(cg, font->cg);
     if (family)
         CFRelease(family);
     if (!cg)
@@ -1190,10 +1225,10 @@ CTFontCopyFontDescriptor(CTFontRef f)
     if (asked)
         CFRelease(asked);
     CFStringRef ps = CTFontCopyPostScriptName(f);
-    char own[256];
-    if (f->heights && ps && CFStringGetCString(ps, own, sizeof own, kCFStringEncodingUTF8)) {
-        CFRelease(ps);
-        ps = CFStringCreateWithCString(NULL, finch_font_name_with_heights(own, f->heights), kCFStringEncodingUTF8);
+    if (f->heights) {
+        if (ps)
+            CFRelease(ps);
+        ps = CFStringCreateWithCString(NULL, CTFontRegistryFindingName(f->cg).c_str(), kCFStringEncodingUTF8);
     }
     CFNumberRef size = CFNumberCreate(NULL, kCFNumberCGFloatType, &f->size);
     CFDictionarySetValue(a, kCTFontNameAttribute, ps ? ps : CFSTR(""));

@@ -351,19 +351,10 @@ ellipsis(CFAttributedStringRef s, CFIndex i)
     return l;
 }
 
-/*
- * A line's heights in a frame. Helvetica, Times and Courier get a fifth of
- * their two heights more above, as on macOS; Liberation's fonts, which stand
- * in for them, count as they do.
- */
+/* A line's heights in a frame. Fonts set solid (Helvetica, Times) get a fifth of their two heights more above, as on macOS. */
 static void
 frame_line_heights(CTLineRef line, double *ascent, double *descent, double *leading)
 {
-    static const struct { CFStringRef family, stand_in; double descent; } printers[] = {
-        {CFSTR("Helvetica"), CFSTR("Liberation Sans"), 0.229980},
-        {CFSTR("Times"), CFSTR("Liberation Serif"), 0.25},
-        {CFSTR("Courier"), CFSTR("Liberation Mono"), 0.246094},
-    };
     double a = 0, d = 0, l = -INFINITY;
     CFIndex count = line->runs ? CFArrayGetCount(line->runs) : 0;
     bool any = false;
@@ -372,23 +363,10 @@ frame_line_heights(CTLineRef line, double *ascent, double *descent, double *lead
         double ra = CTRunAscent(run), rd = CTRunDescent(run), rl = 0;
         if (!run->delegated && run->font) {
             rl = CTFontGetLeading(run->font);
-            CFStringRef family = CTFontCopyFamilyName(run->font);
-            for (size_t k = 0; family && k < sizeof printers / sizeof *printers; k++) {
-                bool stand_in = CFEqual(family, printers[k].stand_in) && !run->font->heights &&
-                                CTFontRegistryIsInstalledFont(run->font->cg);
-                if (!stand_in && !CFEqual(family, printers[k].family))
-                    continue;
-                if (stand_in) {
-                    rd = printers[k].descent * CTFontGetSize(run->font);
-                    ra = CTFontGetSize(run->font) - rd;
-                    rl = 0;
-                }
+            if (CTFontFinchIsSetSolid(run->font)) {
                 ra += 0.2 * (ra + rd);
                 any = true;
-                break;
             }
-            if (family)
-                CFRelease(family);
         }
         a = std::max(a, ra), d = std::max(d, rd), l = std::max(l, rl);
     }

@@ -410,39 +410,21 @@ is_paragraph_break(unichar c)
     return c == '\n' || c == '\r' || c == 0x2029 || c == 0x85;
 }
 
+/* CoreText's: whether a font is one of those below, or was asked for as one. */
+extern bool CTFontFinchIsSetSolid(CTFontRef font);
+
 /*
  * A font's whole-point ascent and descent and its leading, as every Cocoa text layout takes them.
- * Helvetica, Times and Courier come from printers and leave no room between lines at all: they get
- * a fifth of their height more, above. Liberation's fonts, Finch's in their place, are as tall as
- * the ones they stand for.
+ * Helvetica, Times, Courier and a few more old ones leave no room between lines at all: they get
+ * a fifth of their height more, above.
  */
 void
 UIFFontHeights(CTFontRef f, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
 {
-    static const struct { CFStringRef family, standIn; CGFloat descent; } tight[] = {
-        {CFSTR("Helvetica"), CFSTR("Liberation Sans"), 0.229980},
-        {CFSTR("Times"), CFSTR("Liberation Serif"), 0.25},
-        {CFSTR("Courier"), CFSTR("Liberation Mono"), 0.246094},
-    };
-    CGFloat a = CTFontGetAscent(f), d = CTFontGetDescent(f), l = CTFontGetLeading(f), size = CTFontGetSize(f);
-    BOOL printers = NO;
-    CFStringRef family = fabs(a + d + l - size) < 0.16 * size ? CTFontCopyFamilyName(f) : NULL;
-    for (size_t i = 0; family && i < sizeof tight / sizeof *tight && !printers; i++) {
-        if (CFEqual(family, tight[i].standIn)) {
-            d = tight[i].descent * size;
-            a = size - d;
-            l = 0;
-            printers = YES;
-        } else {
-            printers = CFEqual(family, tight[i].family);
-        }
-    }
-    if (family)
-        CFRelease(family);
-    *ascent = round(a);
-    *descent = round(d);
-    *leading = l;
-    if (printers)
+    *ascent = round(CTFontGetAscent(f));
+    *descent = round(CTFontGetDescent(f));
+    *leading = CTFontGetLeading(f);
+    if (CTFontFinchIsSetSolid(f))
         *ascent += round(0.2 * (*ascent + *descent));
 }
 

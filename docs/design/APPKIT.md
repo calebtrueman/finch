@@ -97,8 +97,10 @@ draws (`userland/tests/app-test.c`).
   (`NSTextStorage`, `NSTextContainer`, `NSLayoutManager`: one glyph per
   character, rectangular containers, flowing across containers) share one layout
   (`UIFTextLayout.m`) that reproduces TextKit's: rounded line heights (Helvetica,
-  Times and Courier get a fifth more above, and so do Liberation's fonts in their
-  place), leading below the line in fractions of a point, line and
+  Times, Courier and Palatino get a fifth more above, and so do the fonts that stand
+  for them, but only when asked for by those names: a font keeps which one it was
+  found for, with its heights, in `userland/fonts/FinchFonts.h`, and `fontName` then
+  says that name), leading below the line in fractions of a point, line and
   paragraph spacing (`finch-text-metrics-test` compares these in TextKit 1, TextKit 2
   and string drawing), wrapping, alignment, truncation, the extra line fragment,
   pixel-snapped underlines and strikethroughs. AppKit classes (`NSGraphicsContext`,

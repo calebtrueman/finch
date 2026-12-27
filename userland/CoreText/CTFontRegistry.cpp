@@ -366,7 +366,7 @@ font_at(const CTInstalledFont &face)
 CGFontRef
 CTFontRegistryFaceAs(CGFontRef font, const char *asked)
 {
-    CFStringRef name = CTFontRegistryIsInstalledFont(font) ? CGFontCopyPostScriptName(font) : NULL;
+    CFStringRef name = CGFontCopyPostScriptName(font);
     std::string postscript = utf8(name);
     if (name)
         CFRelease(name);
@@ -388,7 +388,8 @@ CTFontRegistryFaceAs(CGFontRef font, const char *asked)
         if (data)
             CFRelease(data);
         if (as) {
-            objc_setAssociatedObject((id)as, &installed_key, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+            if (CTFontRegistryIsInstalledFont(font))
+                objc_setAssociatedObject((id)as, &installed_key, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
             CGFontFinchSetHeights(as, heights);
         }
     }
@@ -467,6 +468,29 @@ CTFontRegistryCopyGraphicsFont(CFStringRef name)
             f = CTFontRegistryFaceAs(f, n.c_str());
     }
     return f;
+}
+
+std::string
+CTFontRegistryFindingName(CGFontRef font)
+{
+    CFStringRef name = CGFontCopyPostScriptName(font);
+    std::string own = utf8(name);
+    if (name)
+        CFRelease(name);
+    return finch_font_name_with_heights(own.c_str(), CGFontFinchGetHeights(font));
+}
+
+CGFontRef
+CTFontRegistryFaceLike(CGFontRef font, CGFontRef like)
+{
+    if (!font || !like || !CGFontFinchGetHeights(like))
+        return font;
+    CFStringRef name = CGFontCopyPostScriptName(font);
+    std::string own = utf8(name);
+    if (name)
+        CFRelease(name);
+    const char *as = finch_font_name_in_family(own.c_str(), CTFontRegistryFindingName(like).c_str());
+    return as ? CTFontRegistryFaceAs(font, as) : font;
 }
 
 std::vector<CTFamilyFace>

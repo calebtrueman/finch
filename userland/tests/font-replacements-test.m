@@ -71,7 +71,9 @@ check_named_font(NSString *requested, NSString *expected)
     NSString *cgName = cg ? CFBridgingRelease(CGFontCopyPostScriptName(cg)) : nil;
     check([cgName isEqualToString:expected],
           [NSString stringWithFormat:@"%@ through CoreGraphics: expected %@, got %@", requested, expected, cgName]);
-    check([ns.fontName isEqualToString:expected],
+    /* (its own name may be the one it was asked for by, which finds it again as tall) */
+    NSString *drawn = ns ? CFBridgingRelease(CTFontCopyPostScriptName((__bridge CTFontRef)ns)) : nil;
+    check([drawn isEqualToString:expected] && [NSFont fontWithName:ns.fontName size:17].ascender == ns.ascender,
           [NSString stringWithFormat:@"%@ through NSFont: expected %@, got %@", requested, expected, ns.fontName]);
     check(ct && ns && fabs(CTFontGetSize(ct) - 17) < 1e-6 && fabs(ns.pointSize - 17) < 1e-6,
           [requested stringByAppendingString:@": point size stays 17"]);

@@ -213,14 +213,11 @@ font_answers_to(CTFontRef font, NSString *name)
     return alias && [alias caseInsensitiveCompare:names[0]] == NSOrderedSame;
 }
 
-/* The name that finds a font again: its descriptor's, as a few of Finch's fonts stand for several of Apple's. */
-static NSString *
-finding_name(CTFontRef font)
+NSString *
+UIFFindingName(CTFontRef font)
 {
-    CTFontDescriptorRef d = CTFontCopyFontDescriptor(font);
-    NSString *name = [(NSString *)CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) autorelease];
-    CFRelease(d);
-    return name;
+    extern CFStringRef CTFontFinchCopyFindingName(CTFontRef font);
+    return [(NSString *)CTFontFinchCopyFindingName(font) autorelease];
 }
 
 static NSFont *
@@ -471,7 +468,7 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
     CTFontRef ct = CTFontCreateWithFontDescriptor((CTFontDescriptorRef)d, fontSize, NULL);
     if (!ct)
         return nil;
-    NSString *ps = finding_name(ct);
+    NSString *ps = UIFFindingName(ct);
     CFRelease(ct);
     NSFont *f = font_named(ps, fontSize, NULL);
     NSNumber *sym = [traits isKindOfClass:[NSDictionary class]] ? traits[NSFontSymbolicTrait] : nil;
@@ -480,7 +477,7 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
         if (want && (CTFontGetSymbolicTraits((CTFontRef)f) & want) != want) {
             CTFontRef t = CTFontCreateCopyWithSymbolicTraits((CTFontRef)f, fontSize, NULL, want, want);
             if (t) {
-                NSString *tn = finding_name(t);
+                NSString *tn = UIFFindingName(t);
                 CFRelease(t);
                 NSFont *tf = font_named(tn, fontSize, NULL);
                 if (tf)
@@ -601,7 +598,7 @@ set_user_font(NSFont *font, NSString *nameKey, NSString *sizeKey)
 - (NSString *)fontName
 {
     UIFSystemFontInfo *info = system_font_info(self);
-    return info ? info->archiveName : [(NSString *)CTFontCopyPostScriptName(self._ctFont) autorelease];
+    return info ? info->archiveName : UIFFindingName(self._ctFont);
 }
 - (CGFloat)pointSize { return CTFontGetSize(self._ctFont); }
 
@@ -780,7 +777,7 @@ set_in_cgcontext(NSFont *font, CGContextRef cg)
             return f;
     }
     CGAffineTransform t = CTFontGetMatrix(self._ctFont);
-    NSFont *f = font_named(system_font_info(self) ? self.fontName : finding_name(self._ctFont), fontSize, &t);
+    NSFont *f = font_named(system_font_info(self) ? self.fontName : UIFFindingName(self._ctFont), fontSize, &t);
     return f ? f : self;
 }
 
@@ -803,7 +800,7 @@ set_in_cgcontext(NSFont *font, CGContextRef cg)
 - (void)encodeWithCoder:(NSCoder *)coder
 {
     UIFSystemFontInfo *info = system_font_info(self);
-    NSString *name = info ? info->archiveName : finding_name(self._ctFont);
+    NSString *name = info ? info->archiveName : UIFFindingName(self._ctFont);
     const CGFloat *m = self.matrix;
     CGFloat s = self.pointSize;
     BOOL plain = m[0] == s && m[1] == 0 && m[2] == 0 && m[3] == s && m[4] == 0 && m[5] == 0;

@@ -9,6 +9,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreText/CoreText.h>
+#include <string>
 #include <vector>
 
 #define CT_PRIVATE __attribute__((visibility("hidden")))
@@ -105,6 +106,16 @@ CT_PRIVATE void CTFontRegistryAddGraphicsFont(CGFontRef font);
 /* The same face where it stands for another font than its name's: with the heights (FinchFonts.h) of the
    Apple font `asked`. Releases `font`. */
 CT_PRIVATE CGFontRef CTFontRegistryFaceAs(CGFontRef font, const char *asked);
+/* Another face of the family, as the same Apple font `like` stands for, if it does. Releases `font`. */
+CT_PRIVATE CGFontRef CTFontRegistryFaceLike(CGFontRef font, CGFontRef like);
+/* The name that finds a font again: its own, or that of the Apple font it stands for. */
+CT_PRIVATE std::string CTFontRegistryFindingName(CGFontRef font);
+/* That name, for UIFoundation and AppKit; and the one `face` goes by in the family `font` stands for. */
+extern "C" __attribute__((visibility("default"))) CFStringRef CTFontFinchCopyFindingName(CTFontRef font);
+extern "C" __attribute__((visibility("default"))) CFStringRef CTFontFinchCopyFaceName(CTFontRef font, CFStringRef face);
+/* Whether lines give a font a fifth of its height more above: Helvetica, Times, Courier and Palatino, what was found
+   for those names, and a few old ones. For UIFoundation too. */
+extern "C" __attribute__((visibility("default"))) bool CTFontFinchIsSetSolid(CTFontRef font);
 /* Whether a font is an installed one the registry loaded, not one the program made or registered itself. */
 CT_PRIVATE bool CTFontRegistryIsInstalledFont(CGFontRef font);
 /* The file a registered font came from, and the file of a font by PostScript name. */

@@ -106,7 +106,7 @@ CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef ma
         std::string found = cg ? postscript_name(cg) : "";
         /* (not a full or a family name) */
         if (cg && (!strcasecmp(found.c_str(), postscript.c_str()) || finch_font_alias(postscript.c_str())))
-            add(named(found));
+            add(named(CTFontRegistryFindingName(cg)));
         if (cg)
             CFRelease(cg);
     } else {
@@ -127,7 +127,7 @@ CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef ma
         CTFontRef f = exists ? CTFontCreateFromDescriptor(d, 0, NULL) : NULL;
         std::string first = f ? postscript_name(f->cg) : "";
         if (f) {
-            add(named(first));
+            add(named(CTFontRegistryFindingName(f->cg)));
             CFRelease(f);
         }
         uint32_t want = 0;
@@ -148,8 +148,9 @@ CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef ma
                 ok = (CTFontGetSymbolicTraits(one) & want) == want;
                 CFRelease(one);
             }
+            const char *as = family.empty() ? NULL : finch_font_name_in_family(face.postscript.c_str(), family.c_str());
             if (ok)
-                add(named(face.postscript));
+                add(named(as ? as : face.postscript));
             if (face.font)
                 CFRelease(face.font);
         }
@@ -201,7 +202,7 @@ CTFontDescriptorCreateForCSSFamily(CFStringRef family, CFStringRef language)
                 CFRelease(s);
             if (!cg)
                 continue;
-            CTFontDescriptorRef d = named(postscript_name(cg));
+            CTFontDescriptorRef d = named(CTFontRegistryFindingName(cg));
             CFRelease(cg);
             return d;
         }

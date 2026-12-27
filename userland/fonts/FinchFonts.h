@@ -453,30 +453,85 @@ finch_font_alias(const char *name)
 }
 
 /*
- * A font's ascent, descent and leading, in ems. Programs lay out by those of
- * the system's fonts, so the fonts in their place report theirs instead of
- * their own: every face, as Apple's do.
+ * A font's ascent, descent and leading, in ems. Programs lay out by those of the fonts they ask for, so the ones in
+ * their place report theirs instead of their own. The same file stands for several (Liberation Sans for Helvetica,
+ * Helvetica Neue, Arial and Verdana), so it is the name a font was asked for by that decides, not its family; one
+ * asked for by its own name keeps its own.
  */
 struct FinchFontHeights {
     double ascent, descent, leading;
+    bool solid; /* set solid, as Helvetica, Times, Courier and Palatino are: lines give them a fifth of their height more, above */
 };
 
+/* The heights of Apple's fonts, by the beginning of their names without spaces and hyphens: the longest that fits
+ * counts. Those whose stand-in is as tall as they are (Arial, Menlo) aren't here, but where a shorter one would fit. */
+static inline const struct FinchFontHeights *
+finch_apple_font_heights(const char *asked)
+{
+    static const struct {
+        const char *name;
+        bool own;
+        struct FinchFontHeights heights;
+    } fonts[] = {
+        {"helvetica", false, {1577 / 2048.0, 471 / 2048.0, 0, true}},
+        {"helveticaneue", false, {.952, .213, .028, false}},
+        {"helveticaneueitalic", false, {.957, .213, .028, false}},
+        {"helveticaneuebold", false, {.975, .217, .029, false}},
+        {"helveticaneuemedium", false, {.975, .217, .029, false}},
+        {"helveticaneuelight", false, {.967, .213, .029, false}},
+        {"helveticaneuelightitalic", false, {.951, .213, .028, false}},
+        {"helveticaneuethin", false, {.967, .213, .029, false}},
+        {"helveticaneueultralight", false, {.931, .213, .027, false}},
+        {"helveticaneuecondensedbold", false, {.961, .221, .028, false}},
+        {"helveticaneuecondensedblack", false, {.972, .227, .028, false}},
+        {"times", false, {.75, .25, 0, true}},
+        {"timesnewroman", true, {}},
+        {"courier", false, {1544 / 2048.0, 504 / 2048.0, 0, true}},
+        {"couriernew", true, {}},
+        {"verdana", false, {2059 / 2048.0, 430 / 2048.0, 0, false}},
+        {"geneva", false, {1, .25, 171 / 2048.0, false}},
+        {"monaco", false, {1, .25, 171 / 2048.0, false}},
+        {"charter", false, {2007 / 2048.0, 492 / 2048.0, 0, false}},
+        {"palatino", false, {1685 / 2048.0, 568 / 2048.0, 0, true}},
+        {"sfmono", false, {1980 / 2048.0, 432 / 2048.0, 0, false}},
+        {".applesystemuifontmonospaced", false, {1980 / 2048.0, 432 / 2048.0, 0, false}},
+        {".sfnsmono", false, {1980 / 2048.0, 432 / 2048.0, 0, false}},
+        {".newyork", false, {1950 / 2048.0, 494 / 2048.0, 0, false}},
+    };
+    char plain[128];
+    size_t n = 0;
+    for (const char *c = asked; *c && n < sizeof plain - 1; c++)
+        if (*c != ' ' && *c != '-')
+            plain[n++] = *c;
+    plain[n] = 0;
+    const struct FinchFontHeights *found = NULL;
+    size_t longest = 0;
+    for (auto &f : fonts) {
+        size_t len = strlen(f.name);
+        if (len > longest && !strncasecmp(plain, f.name, len)) {
+            longest = len;
+            found = f.own ? NULL : &f.heights;
+        }
+    }
+    return found;
+}
+
 /* The heights an installed font reports, by its PostScript name and the name it was asked for by
- * (NULL: its own), or NULL for its own. Only DejaVu Sans Mono and Liberation Serif depend on the
- * latter: they stand for SF Mono's bold faces and New York, but for other fonts too. */
+ * (NULL: its own), or NULL for its own. */
 static inline const struct FinchFontHeights *
 finch_font_heights(const char *finch, const char *asked)
 {
-    static const struct FinchFontHeights sf = {1980 / 2048.0, 432 / 2048.0, 0}, new_york = {1950 / 2048.0, 494 / 2048.0, 0};
+    static const struct FinchFontHeights sf = {1980 / 2048.0, 432 / 2048.0, 0, false};
     for (const char *family : {"Inter-", "FragmentMono-", "OpenRunde-"})
         if (!strncmp(finch, family, strlen(family)))
             return &sf;
-    if (!asked)
-        return NULL;
-    for (const char *mono : {"SFMono-", "SF Mono", ".AppleSystemUIFontMonospaced", ".SFNSMono-"})
-        if (!strncasecmp(asked, mono, strlen(mono)))
-            return &sf;
-    return !strncasecmp(asked, ".NewYork-", 9) ? &new_york : NULL;
+    return asked ? finch_apple_font_heights(asked) : NULL;
+}
+
+static inline bool
+finch_font_same_heights(const struct FinchFontHeights *a, const struct FinchFontHeights *b)
+{
+    return a == b || (a && b && a->ascent == b->ascent && a->descent == b->descent && a->leading == b->leading && a->solid == b->solid);
 }
 
 /* The name that finds a font with these heights again, where its own name finds it as another
@@ -484,21 +539,47 @@ finch_font_heights(const char *finch, const char *asked)
 static inline const char *
 finch_font_name_with_heights(const char *finch, const struct FinchFontHeights *heights)
 {
-    static const char *const names[][2] = {
-        {"DejaVuSansMono-Bold", "SFMono-Bold"},          {"DejaVuSansMono-BoldOblique", "SFMono-BoldItalic"},
-        {"LiberationSerif", ".NewYork-Regular"},         {"LiberationSerif-Bold", ".NewYork-Bold"},
-        {"LiberationSerif-Italic", ".NewYork-RegularItalic"}, {"LiberationSerif-BoldItalic", ".NewYork-BoldItalic"},
-    };
-    for (size_t i = 0; heights && i < sizeof names / sizeof names[0]; i++)
-        if (!strcmp(names[i][0], finch))
-            return names[i][1];
-    return finch;
+    if (!heights || finch_font_same_heights(heights, finch_font_heights(finch, NULL)))
+        return finch;
+    const char *found = finch;
+    int best = 0;
+    for (const struct FinchFontAlias &a : finch_font_aliases) {
+        if (strcmp(a.finch, finch) || strchr(a.apple, ' ') || !finch_font_same_heights(heights, finch_font_heights(finch, a.apple)))
+            continue;
+        /* (a plain face before those of another weight that it stands for too, and light before thin) */
+        const char *face = strchr(a.apple, '-');
+        static const char *const plain[] = {"-Regular", "-Roman", "-Bold", "-Italic", "-Oblique", "-BoldItalic", "-BoldOblique", "-RegularItalic"};
+        static const char *const nearly[] = {"-Light", "-Medium", "-LightItalic", "-MediumItalic"};
+        int good = face ? 1 : 3;
+        for (const char *p : plain)
+            if (face && !strcmp(face, p))
+                good = 4;
+        for (const char *p : nearly)
+            if (face && !strcmp(face, p))
+                good = 2;
+        if (good > best)
+            best = good, found = a.apple;
+    }
+    return found;
 }
 
-static inline bool
-finch_font_same_heights(const struct FinchFontHeights *a, const struct FinchFontHeights *b)
+/* The name another face of a font's family goes by, given the one the font was asked for by: Helvetica-Bold for
+ * Liberation Sans's bold face and Helvetica. NULL when that family has no such face. */
+static inline const char *
+finch_font_name_in_family(const char *finch, const char *asked)
 {
-    return a == b || (a && b && a->ascent == b->ascent && a->descent == b->descent && a->leading == b->leading);
+    auto family = [](const char *name) {
+        std::string f;
+        for (; *name && *name != '-'; name++)
+            if (*name != ' ')
+                f += *name;
+        return f;
+    };
+    std::string wanted = family(asked);
+    for (const struct FinchFontAlias &a : finch_font_aliases)
+        if (!strcmp(a.finch, finch) && !strchr(a.apple, ' ') && !strcasecmp(family(a.apple).c_str(), wanted.c_str()))
+            return a.apple;
+    return NULL;
 }
 
 /* The other way: the Apple PostScript name a Finch font stands in for, for

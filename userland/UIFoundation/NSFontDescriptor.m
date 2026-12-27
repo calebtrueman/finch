@@ -277,7 +277,7 @@ text_style_with_traits(NSDictionary *attributes, NSFontDescriptorSymbolicTraits 
     if (!t)
         return nil;
     CTFontSymbolicTraits got = CTFontGetSymbolicTraits(t);
-    NSString *ps = [(NSString *)CTFontCopyPostScriptName(t) autorelease];
+    NSString *ps = UIFFindingName(t);
     CFRelease(t);
     if ((got & mask & symbolicTraits) != (mask & symbolicTraits))
         return nil;
@@ -332,7 +332,7 @@ text_style_with_traits(NSDictionary *attributes, NSFontDescriptorSymbolicTraits 
                         : CTFontCreateWithFontDescriptor(self._ctDescriptor, 0, NULL);
     if (!f)
         return nil;
-    NSString *ps = [(NSString *)CTFontCopyPostScriptName(f) autorelease];
+    NSString *ps = UIFFindingName(f);
     NSString *family = [(NSString *)CTFontCopyFamilyName(f) autorelease];
     NSString *face = [(NSString *)CTFontCopyName(f, kCTFontStyleNameKey) autorelease];
     BOOL ok = YES;

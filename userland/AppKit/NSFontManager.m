@@ -347,6 +347,22 @@ font_for_member(_FinchFontMember *m, CGFloat size)
     return m ? [NSFont fontWithName:m->_name size:size] : nil;
 }
 
+/* (CoreText's) What a face is called in the family another font stands for: Helvetica-Bold for Liberation Sans's bold
+ * one, beside a font asked for as Helvetica. */
+extern CFStringRef CTFontFinchCopyFaceName(CTFontRef font, CFStringRef face);
+
+/* A member of the family that stands for the one asked for. */
+static NSFont *
+font_in_family(_FinchFontMember *m, NSString *family, CGFloat size)
+{
+    CTFontRef asked = m && ![m->_family isEqual:family] ? CTFontCreateWithName((CFStringRef)family, 12, NULL) : NULL;
+    if (!asked)
+        return font_for_member(m, size);
+    NSString *name = [(NSString *)CTFontFinchCopyFaceName(asked, (CFStringRef)m->_name) autorelease];
+    CFRelease(asked);
+    return [NSFont fontWithName:name size:size];
+}
+
 /* The member at another font's size. Fragment Mono's bold faces are DejaVu Sans Mono's, asked for as SF Mono's: they
  * have its line heights then. */
 static NSFont *
@@ -359,7 +375,9 @@ font_like(_FinchFontMember *m, NSFont *font)
     }
     if (m && [m->_family isEqualToString:@"DejaVu Sans Mono"] && [[font familyName] isEqualToString:@"Fragment Mono"])
         return [NSFont fontWithName:(m->_traits & NSItalicFontMask) ? @"SFMono-BoldItalic" : @"SFMono-Bold" size:[font pointSize]];
-    return font_for_member(m, [font pointSize]);
+    if (!m)
+        return nil;
+    return [NSFont fontWithName:[(NSString *)CTFontFinchCopyFaceName((CTFontRef)font, (CFStringRef)m->_name) autorelease] size:[font pointSize]];
 }
 
 #pragma mark - NSFontManager
@@ -623,7 +641,7 @@ static NSFontManager *sharedManager;
 
 - (NSFont *)fontWithFamily:(NSString *)family traits:(NSFontTraitMask)traits weight:(NSInteger)weight size:(CGFloat)size
 {
-    return font_for_member(pick_member(catalogue_family(family), traits, weight, YES), size);
+    return font_in_family(pick_member(catalogue_family(family), traits, weight, YES), family, size);
 }
 
 #pragma mark Converting
@@ -652,7 +670,7 @@ static NSFontManager *sharedManager;
     if (!m)
         return font;
     _FinchFontMember *o = pick_member(catalogue_family(family), m->_traits & ~0x10000u, m->_weight, NO);
-    return font_for_member(o, [font pointSize]) ?: font;
+    return font_in_family(o, family, [font pointSize]) ?: font;
 }
 
 - (NSFont *)convertFont:(NSFont *)font toHaveTrait:(NSFontTraitMask)trait

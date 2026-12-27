@@ -289,6 +289,86 @@ fields(void)
         }
 }
 
+/* Fonts by name: the ones Finch has others for are as tall as Apple's, however they were asked for, and Liberation
+ * Sans, which stands for some of them, is itself under its own name. */
+static BOOL copied; /* a CTFont's copy: Apple's layout managers give those the fifth or not, by what else was asked for before */
+
+static void
+heights(NSString *what, NSFont *font)
+{
+    if (!font) {
+        P(@"%@: none", what);
+        return;
+    }
+    CTFontRef ct = (__bridge CTFontRef)font;
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:@"Hg\nHg\nHg" attributes:@{NSFontAttributeName : font}];
+    if (copied) {
+        CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+        P(@"%@: %.2f %.2f %.2f, framed %.2f", what, CTFontGetAscent(ct), CTFontGetDescent(ct), CTFontGetLeading(ct),
+          CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), NULL, CGSizeMake(1000, 1e6), NULL).height);
+        CFRelease(setter);
+        return;
+    }
+    NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:text];
+    NSLayoutManager *manager = [NSLayoutManager new];
+    NSTextContainer *container = [[NSTextContainer alloc] initWithSize:NSMakeSize(1000, 10000)];
+    [storage addLayoutManager:manager];
+    [manager addTextContainer:container];
+    (void)[manager glyphRangeForTextContainer:container];
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    CGSize framed = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), NULL, CGSizeMake(1000, 1e6), NULL);
+    CFRelease(setter);
+    NSStringDrawingOptions lines = NSStringDrawingUsesLineFragmentOrigin;
+    P(@"%@: %.2f %.2f %.2f, font %.2f %.2f %.2f, line %.2f, laid out %.2f baseline %.2f, drawn %.2f %.2f, framed %.2f", what, CTFontGetAscent(ct),
+      CTFontGetDescent(ct), CTFontGetLeading(ct), font.ascender, font.descender, font.leading, [manager defaultLineHeightForFont:font],
+      [manager usedRectForTextContainer:container].size.height, [manager locationForGlyphAtIndex:0].y,
+      [text boundingRectWithSize:NSMakeSize(1000, 1000) options:lines].size.height,
+      [text boundingRectWithSize:NSMakeSize(1000, 1000) options:lines | NSStringDrawingUsesFontLeading].size.height, framed.height);
+}
+
+static void
+named_fonts(void)
+{
+    if (![NSFont fontWithName:@"LiberationSans" size:12]) {
+        NSString *here = NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+        for (NSString *face in @[ @"Regular", @"Bold", @"Italic", @"BoldItalic" ])
+            CTFontManagerRegisterFontsForURL((__bridge CFURLRef)[NSURL fileURLWithPath:[here stringByAppendingFormat:@"/root/System/Library/Fonts/LiberationSans-%@.ttf", face]],
+                                             kCTFontManagerScopeProcess, NULL);
+    }
+    NSFontManager *fonts = NSFontManager.sharedFontManager;
+    for (NSString *name in @[ @"Arial", @"Helvetica", @"Helvetica Neue", @"Times", @"Times New Roman", @"Courier", @"Courier New", @"Liberation Sans",
+                              @"Verdana", @"Geneva", @"Monaco", @"Menlo", @"Charter", @"Palatino" ]) {
+        for (NSNumber *size in @[ @9, @11, @12, @13, @16, @20, @24, @37 ])
+            heights([NSString stringWithFormat:@"%@ %@", name, size], [NSFont fontWithName:name size:size.doubleValue]);
+        NSFont *font = [NSFont fontWithName:name size:12];
+        CTFontRef ct = (__bridge CTFontRef)font;
+        heights([name stringByAppendingString:@" converted to 20"], [fonts convertFont:font toSize:20]);
+        heights([name stringByAppendingString:@" from its descriptor"], [NSFont fontWithDescriptor:font.fontDescriptor size:20]);
+        heights([name stringByAppendingString:@" from its descriptor's attributes"],
+                [NSFont fontWithDescriptor:[NSFontDescriptor fontDescriptorWithFontAttributes:font.fontDescriptor.fontAttributes] size:20]);
+        heights([name stringByAppendingString:@" from the font's name"], [NSFont fontWithName:font.fontName size:20]);
+        heights([name stringByAppendingString:@" from the family"],
+                [NSFont fontWithDescriptor:[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute : name}] size:20]);
+        copied = YES;
+        heights([name stringByAppendingString:@" copied at 20"], CFBridgingRelease(CTFontCreateCopyWithAttributes(ct, 20, NULL, NULL)));
+        CGAffineTransform slanted = CGAffineTransformMake(1, 0, .2, 1, 0, 0);
+        heights([name stringByAppendingString:@" with a matrix"], CFBridgingRelease(CTFontCreateCopyWithAttributes(ct, 20, &slanted, NULL)));
+        copied = NO;
+        if ([name isEqual:@"Geneva"] || [name isEqual:@"Monaco"])
+            continue; /* (they have one face) */
+        heights([name stringByAppendingString:@" bold"], [fonts convertFont:[fonts convertFont:font toSize:20] toHaveTrait:NSBoldFontMask]);
+        heights([name stringByAppendingString:@" italic"], [fonts convertFont:[fonts convertFont:font toSize:20] toHaveTrait:NSItalicFontMask]);
+        copied = YES;
+        heights([name stringByAppendingString:@" bold by its traits"],
+                CFBridgingRelease(CTFontCreateCopyWithSymbolicTraits(ct, 20, NULL, kCTFontTraitBold, kCTFontTraitBold)));
+        heights([name stringByAppendingString:@" bold by its descriptor"],
+                [NSFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitBold] size:20]);
+        heights([name stringByAppendingString:@" bold in the family"],
+                [fonts fontWithFamily:name traits:NSBoldFontMask weight:9 size:20]);
+        copied = NO;
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -297,6 +377,7 @@ int main(void)
         dladdr((__bridge void *)NSLayoutManager.class, &info);
         fprintf(stderr, "NSLayoutManager from %s\n", info.dli_fname);
 
+        named_fonts();
         NSLayoutManager *manager = [NSLayoutManager new];
         for (NSString *name in @[@"Helvetica", @"Times-Roman", @"Courier", @"Helvetica-Bold", @"Times-Italic", @"Courier-Bold"])
             for (CGFloat size = 9; size < 40; size += 1.5) {
