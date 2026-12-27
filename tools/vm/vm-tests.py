@@ -155,7 +155,8 @@ SCRIPT_IMAGE_OVERRIDES = {
     },
 }
 # Not test programs, or run by another test.
-NOT_TESTS = {'app-test'}
+# (dns-configuration-test checks the network's DNS server, which this guest doesn't have)
+NOT_TESTS = {'app-test', 'dns-configuration-test'}
 
 
 def overlay():
@@ -280,7 +281,9 @@ def plan(selected):
             check, args, expected = OVERRIDES[name]
             tests.append((name, check, args, expected))
         elif name in finch_only:
-            tests.append((name, 'expected', finch_only[name], 'userland/tests/%s.expected' % name))
+            # (paths in the build's root are the guest's own)
+            args = finch_only[name].replace('${R}', '/System/Library').replace('build/root/', '/')
+            tests.append((name, 'expected', args, 'userland/tests/%s.expected' % name))
         elif name in EXIT_CHECKS:
             tests.append((name, 'exit', '', None))
         else:
