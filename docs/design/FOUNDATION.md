@@ -145,6 +145,14 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   resume data. Accept-Language comes from the user's first language, by a table of what
   macOS sends. Metrics reach the delegate before a download's file, and for tasks with
   completion handlers too. `finch-urlsession-coding-test` (384 lines) matches macOS's.
+- 2026-12-26: HTTP/1.1 connections are used again (`NSURLSessionHTTP1.m`). A session keeps
+  a connection after a whole response, for a minute or the server's shorter Keep-Alive time,
+  and opens at most `HTTPMaximumConnectionsPerHost` to a host, loads taking turns in order.
+  As on macOS, GET and HEAD go again, twice, when a connection ends without an answer
+  (-1005 after that); an answered password challenge leaves its connection; HTTP/1.0 needs
+  a keep-alive header; interim (1xx) responses are read past. macOS fails chunked bodies
+  with chunk extensions (-1017), which are valid HTTP: Finch reads them.
+  `finch-urlsession-keepalive-test` (64 lines) matches macOS's.
 - 2026-12-26: the command line's defaults and the registered ones belong to the process:
   every `NSUserDefaults` and `CFPreferencesCopyAppValue` for any app answer from them, so
   `-AppleLanguages '(fr)'` sets the preferred languages, as on macOS.

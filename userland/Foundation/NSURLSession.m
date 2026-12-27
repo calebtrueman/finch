@@ -36,6 +36,7 @@
 
 #include "NSURLSession_Finch.h"
 #import "NSURLSessionCoding_Finch.h"
+#import "NSURLSessionHTTP1_Finch.h"
 #include "NSURLSessionHTTP2_Finch.h"
 
 const int64_t NSURLSessionTransferSizeUnknown = -1;
@@ -1073,14 +1074,16 @@ cookie_store(void)
 }
 
 /* A task's load while it's on the network, set on the loading thread around it: the socket or
-   stream it's using, kept so that a cancel can end it, and the session's HTTP/2 connections. */
+   stream it's using, kept so that a cancel can end it, and the session's connections. */
 typedef struct {
     os_unfair_lock lock;
     int sock; /* (-1: none) */
     HTTP2Stream *stream;
     BOOL cancelled;
     HTTP2Pool *pool;
+    HTTP1Pool *http1;
     float priority;
+    BOOL unanswered; /* the last request's connection ended with nothing of a response read */
 } Transfer;
 static __thread Transfer *current_transfer;
 
@@ -1164,8 +1167,9 @@ answered_by_load(NSHTTPURLResponse *r)
    coding undone, and put into memory or a download's file. */
 typedef struct {
     BOOL chunked, done, failed;
+    BOOL ended; /* nothing of it, or past it, is left on the connection */
     int64_t length, got; /* (length -1: to the connection's end) */
-    int state;           /* chunked: 0 the size line, 1 its data, 2 the line end after it */
+    int state;           /* chunked: 0 the size line, 1 its data, 2 the line end after it, 3 trailers */
     uint64_t remaining;
     char line[64];
     int lineLength;
@@ -1225,9 +1229,12 @@ body_feed(Body *b, const char *p, size_t n)
         body_emit(b, p, take);
         b->got += (int64_t)take;
         b->done = b->length >= 0 && b->got == b->length;
+        b->ended = b->done && take == n;
         return;
     }
-    while (n && !b->done) {
+    if (b->ended && n)
+        b->ended = NO;
+    while (n && !b->ended) {
         if (b->state == 1) {
             size_t take = (size_t)MIN((uint64_t)n, b->remaining);
             body_emit(b, p, take);
@@ -1240,8 +1247,17 @@ body_feed(Body *b, const char *p, size_t n)
         char ch = *p++;
         n--;
         if (ch != '\n') {
-            if (b->state == 0 && b->lineLength < (int)sizeof b->line - 1)
+            if ((b->state == 0 || (b->state == 3 && ch != '\r')) && b->lineLength < (int)sizeof b->line - 1)
                 b->line[b->lineLength++] = ch;
+            continue;
+        }
+        if (b->state == 3) {
+            /* (trailers are read past, up to the empty line that ends them) */
+            if (!b->lineLength) {
+                b->ended = !n;
+                return;
+            }
+            b->lineLength = 0;
             continue;
         }
         if (b->state == 2) {
@@ -1254,7 +1270,7 @@ body_feed(Body *b, const char *p, size_t n)
         if (b->remaining)
             b->state = 1;
         else
-            b->done = YES; /* (trailers, if any, are left unread) */
+            b->done = YES, b->state = 3;
     }
 }
 
@@ -1366,15 +1382,16 @@ incoming_field(Incoming *in, NSString *name, NSString *value, NSMutableArray *se
     in->fields[name] = in->fields[name] ? [NSString stringWithFormat:@"%@, %@", in->fields[name], value] : value;
 }
 
-/* Send a request over HTTP/1.1, and read the response's head. 0, or an NSURLError code. */
+/* Send a request over HTTP/1.1, and read the response's head. keep: ask for the connection to stay
+   open after it. 0, or an NSURLError code. */
 static NSInteger
-http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies)
+http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies, BOOL keep)
 {
     Outgoing o = outgoing_request(request, url);
     NSMutableString *head = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\n", [request HTTPMethod], o.target, o.authority];
     for (NSArray *field in o.fields)
         [head appendFormat:@"%@: %@\r\n", field[0], field[1]];
-    [head appendString:@"Connection: close\r\n\r\n"];
+    [head appendString:keep ? @"Connection: keep-alive\r\n\r\n" : @"Connection: close\r\n\r\n"];
     NSData *headData = [head dataUsingEncoding:NSUTF8StringEncoding];
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestStart];
@@ -1386,39 +1403,55 @@ http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, N
     if (current_transaction_metrics)
         [current_transaction_metrics _finchSetRequestHeaderBytes:(int64_t)headerBytes
                                                        bodyBytes:(int64_t)(c->bytesWritten - headerBytes)];
-    if (!wroteHead || !wroteBody)
+    if (!wroteHead || !wroteBody) {
+        if (current_transfer)
+            current_transfer->unanswered = YES;
         return NSURLErrorNetworkConnectionLost;
+    }
     if (current_transaction_metrics)
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestEnd];
     NSMutableData *all = [NSMutableData data];
     char buf[16384];
-    ssize_t n;
-    NSUInteger end = 0;
-    BOOL found = NO;
+    NSUInteger end = 0, from = 0;
+    NSArray *lines, *status;
     BOOL recordedResponseStart = NO;
-    while (!found && (n = conn_read(c, buf, sizeof buf)) > 0) {
-        if (!recordedResponseStart && current_transaction_metrics) {
-            [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseStart];
-            recordedResponseStart = YES;
-        }
-        NSUInteger from = [all length] > 3 ? [all length] - 3 : 0;
-        [all appendBytes:buf length:(NSUInteger)n];
+    for (;;) {
         const char *b = [all bytes];
-        for (NSUInteger i = from; i + 3 < [all length]; i++)
-            if (!memcmp(b + i, "\r\n\r\n", 4)) {
-                end = i;
+        BOOL found = NO;
+        for (; from + 3 < [all length] && !found; from++)
+            if (!memcmp(b + from, "\r\n\r\n", 4)) {
+                end = from;
                 found = YES;
-                break;
             }
+        if (!found) {
+            ssize_t n = conn_read(c, buf, sizeof buf);
+            if (n <= 0 && [all length])
+                return NSURLErrorBadServerResponse;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                return NSURLErrorTimedOut;
+            if (n <= 0) {
+                if (current_transfer)
+                    current_transfer->unanswered = YES;
+                return NSURLErrorNetworkConnectionLost;
+            }
+            if (!recordedResponseStart && current_transaction_metrics)
+                [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseStart];
+            recordedResponseStart = YES;
+            [all appendBytes:buf length:(NSUInteger)n];
+            continue;
+        }
+        NSString *headerText = [[[NSString alloc] initWithBytes:[all bytes] length:end encoding:NSISOLatin1StringEncoding] autorelease];
+        lines = [headerText componentsSeparatedByString:@"\r\n"];
+        status = [lines[0] componentsSeparatedByString:@" "];
+        if ([status count] < 2)
+            return NSURLErrorBadServerResponse;
+        in->status = [status[1] integerValue];
+        if (in->status < 100 || in->status > 199 || in->status == 101)
+            break;
+        /* (an interim response: the real one follows it) */
+        [all replaceBytesInRange:NSMakeRange(0, end + 4) withBytes:NULL length:0];
+        from = 0;
     }
-    if (!found)
-        return [all length] ? NSURLErrorBadServerResponse : NSURLErrorTimedOut;
-    NSString *headerText = [[[NSString alloc] initWithBytes:[all bytes] length:end encoding:NSISOLatin1StringEncoding] autorelease];
-    NSArray *lines = [headerText componentsSeparatedByString:@"\r\n"];
-    NSArray *status = [lines[0] componentsSeparatedByString:@" "];
-    if ([status count] < 2)
-        return NSURLErrorBadServerResponse;
-    in->status = [status[1] integerValue];
     in->version = status[0];
     NSString *protocol = [status[0] lowercaseString];
     in->protocol = [@"http/" stringByAppendingString:[protocol hasPrefix:@"http/"] ? [protocol substringFromIndex:5] : protocol];
@@ -1509,8 +1542,31 @@ http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *
 /* Send the request over the session's HTTP/2 connection to its origin, or a new connection of
    whichever protocol the server picks, and read the response's head. 0 and one of c (open, HTTP/1.1)
    and *stream to read the body from, or an NSURLError code. */
+/* How long a connection may wait for another request after a response: 0 when it can't be used again. */
+static NSTimeInterval
+keep_time(const Incoming *in)
+{
+    NSString *connection = @"", *keepAlive = nil;
+    for (NSString *name in in->fields) {
+        if ([name caseInsensitiveCompare:@"Connection"] == NSOrderedSame)
+            connection = [in->fields[name] lowercaseString];
+        else if ([name caseInsensitiveCompare:@"Keep-Alive"] == NSOrderedSame)
+            keepAlive = [in->fields[name] lowercaseString];
+    }
+    BOOL old = ![[in->version uppercaseString] isEqualToString:@"HTTP/1.1"];
+    if ([connection containsString:@"close"] || (old && ![connection containsString:@"keep-alive"]))
+        return 0;
+    /* (macOS answers a password challenge on a new connection) */
+    if (in->status == 401 || in->status == 407)
+        return 0;
+    NSRange r = keepAlive ? [keepAlive rangeOfString:@"timeout="] : NSMakeRange(NSNotFound, 0);
+    double seconds = r.location == NSNotFound ? 60 : [[keepAlive substringFromIndex:NSMaxRange(r)] doubleValue];
+    return MIN(MAX(seconds, 0), 60);
+}
+
 static NSInteger
-http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **stream, Incoming *in, NSMutableArray *setCookies)
+http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **stream, Incoming *in, NSMutableArray *setCookies,
+              NSString **turn)
 {
     Transfer *transfer = current_transfer;
     NSTimeInterval timeout = [request timeoutInterval] > 0 ? [request timeoutInterval] : 60;
@@ -1531,26 +1587,50 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             });
         }
         if (!shared) {
-            [current_transaction_metrics _finchSetReusedConnection:NO];
-            NSInteger error = conn_open_offering(c, url, timeout, pool != NULL);
-            if (!error)
+            HTTP1Pool *http1 = transfer ? transfer->http1 : NULL;
+            NSString *host = [NSString stringWithFormat:@"%@://%@:%d", [[url scheme] lowercaseString], [[url host] lowercaseString],
+                                                        [url port] ? [[url port] intValue] : pool ? 443 : 80];
+            HTTP1Turn next = http1 ? http1_pool_begin(http1, host, c, ^{ return transfer_cancelled(transfer); }) : HTTP1_CONNECT;
+            NSInteger error = next == HTTP1_CANCELLED ? NSURLErrorCancelled : 0;
+            [current_transaction_metrics _finchSetReusedConnection:next == HTTP1_REUSE];
+            if (next == HTTP1_REUSE) {
+                struct timeval tv = {(time_t)timeout, 0};
+                setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+                setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+                c->bytesWritten = 0;
+                [current_transaction_metrics _finchSetAddressesWithSocket:c->fd];
+                if (c->ssl)
+                    record_tls(c);
+            }
+            if (next == HTTP1_CONNECT)
+                error = conn_open_offering(c, url, timeout, pool != NULL);
+            if (!error && next == HTTP1_CONNECT)
                 error = conn_server_trust(c, url);
             BOOL http2 = !error && conn_http2(c);
             if (pool)
                 shared = http2_pool_connected(pool, origin, http2 ? c : NULL, !error && !http2);
             if (error) {
-                conn_close(c);
+                if (next != HTTP1_CANCELLED)
+                    conn_close(c);
+                if (http1 && next != HTTP1_CANCELLED)
+                    http1_pool_end(http1, host, NULL, 0);
                 return error;
             }
             if (!http2) {
                 transfer_use(transfer, c->fd, NULL);
-                error = http1_exchange(c, request, url, in, setCookies);
+                error = http1_exchange(c, request, url, in, setCookies, http1 != NULL);
                 if (error) {
                     transfer_use(transfer, -1, NULL);
                     conn_close(c);
+                    if (http1)
+                        http1_pool_end(http1, host, NULL, 0);
+                } else if (http1) {
+                    *turn = host;
                 }
                 return error;
             }
+            if (http1)
+                http1_pool_end(http1, host, NULL, 0); /* (HTTP/2 connections aren't counted) */
             if (!shared)
                 return NSURLErrorNetworkConnectionLost;
         }
@@ -1626,7 +1706,8 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     Transfer *transfer = current_transfer;
     Download *download = current_download;
     Incoming in = {0};
-    NSInteger err = http_exchange(request, url, &c, &stream, &in, setCookies);
+    NSString *turn = nil; /* the origin whose turn this load has, by HTTP/1.1 */
+    NSInteger err = http_exchange(request, url, &c, &stream, &in, setCookies, &turn);
     if (err) {
         *outError = err;
         return nil;
@@ -1734,10 +1815,16 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
             [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseEnd];
     }
     transfer_use(transfer, -1, NULL);
-    if (stream)
+    if (stream) {
         http2_finish(stream);
-    else
-        conn_close(&c);
+    } else {
+        BOOL clean = !failure && !rb.failed && rb.ended && !transfer_cancelled(transfer) && !(c.ssl && SSL_pending(c.ssl));
+        NSTimeInterval idle = turn && clean ? keep_time(&in) : 0;
+        if (!idle)
+            conn_close(&c);
+        if (turn)
+            http1_pool_end(transfer->http1, turn, &c, idle);
+    }
     if (!failure && rb.failed)
         failure = NSURLErrorCannotWriteToFile;
     if (!failure && !rb.done && (rb.chunked || rb.length >= 0))
@@ -2109,6 +2196,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     NSURLCredential *used = nil;
     NSURLProtectionSpace *usedSpace = nil;
     NSInteger failures = 0;
+    int lost = 0;
     for (int hops = 0; hops < 16 + 8; hops++) {
         NSURLSessionTaskTransactionMetrics *metrics = [current_metrics_collector beginTransactionForRequest:r];
         current_transaction_metrics = metrics;
@@ -2121,6 +2209,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 [r setValue:cookie forHTTPHeaderField:@"Cookie"];
         }
         NSMutableArray *setCookies = [NSMutableArray array];
+        if (current_transfer)
+            current_transfer->unanswered = NO;
         NSData *d = load_http_once(r, [r URL], &resp, &code, setCookies);
         [metrics _finchSetResponse:resp];
         current_transaction_metrics = nil;
@@ -2131,6 +2221,15 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 mainDocumentURL:[r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL]];
         /* (a redirect's next request gets its own cookies) */
         [r setValue:nil forHTTPHeaderField:@"Cookie"];
+        /* A request that only reads goes again, twice, when its connection ends without an answer:
+           one kept from before may have been closing. */
+        if (code == NSURLErrorNetworkConnectionLost && current_transfer && current_transfer->unanswered && lost < 2 &&
+            !transfer_cancelled(current_transfer) && [@[ @"GET", @"HEAD" ] containsObject:[r HTTPMethod]]) {
+            lost++;
+            hops--;
+            continue;
+        }
+        lost = 0;
         if (code) {
             *outError = url_error(code, [r URL], nil);
             return nil;
@@ -2380,6 +2479,7 @@ _FinchURLLoadAsync(void (^block)(void))
 
 @interface NSURLSession ()
 - (HTTP2Pool *)_finchHTTP2Pool;
+- (HTTP1Pool *)_finchHTTP1Pool;
 @end
 
 @interface NSURLSessionTask ()
@@ -2510,7 +2610,8 @@ _FinchURLLoadAsync(void (^block)(void))
       /* (through the cache and any protocol classes, NSURLCache.m) */
       [self _finchEnterLoad:configuration hooks:&hooks];
       current_metrics_collector = _metricsCollector;
-      Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .priority = _priority};
+      Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
+                           .priority = _priority};
       @synchronized(self) {
           _transfer = &transfer;
           transfer.cancelled = _state == NSURLSessionTaskStateCompleted; /* (cancelled before it began) */
@@ -2671,7 +2772,8 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
         path = [NSTemporaryDirectory() stringByAppendingPathComponent:
                                            [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [[NSUUID UUID] UUIDString]]];
     Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT, 0600), .offset = offset, .expected = -1};
-    Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .priority = _priority};
+    Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
+                           .priority = _priority};
     if (dl.fd < 0) {
         [self _finchFinishWithResult:nil response:nil
                                error:url_error(NSURLErrorCannotCreateFile, [request URL], @"cannot create file")];
@@ -2984,9 +3086,11 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     NSString *_description;
     NSHashTable *_tasks; /* (weak) the tasks made, for -getAllTasksWithCompletionHandler: */
     HTTP2Pool *_http2;
+    HTTP1Pool *_http1;
 }
 
 - (HTTP2Pool *)_finchHTTP2Pool { return _http2; }
+- (HTTP1Pool *)_finchHTTP1Pool { return _http1; }
 
 + (NSURLSession *)sharedSession
 {
@@ -3024,6 +3128,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
         _nextIdentifier = 1;
         _tasks = [[NSHashTable weakObjectsHashTable] retain];
         _http2 = http2_pool_create();
+        _http1 = http1_pool_create([_configuration HTTPMaximumConnectionsPerHost]);
     }
     return self;
 }
@@ -3037,6 +3142,8 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     [_tasks release];
     if (_http2)
         http2_pool_free(_http2);
+    if (_http1)
+        http1_pool_free(_http1);
     [super dealloc];
 }
 
@@ -3170,6 +3277,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
 - (void)finishTasksAndInvalidate
 {
     http2_pool_close(_http2);
+    http1_pool_close(_http1);
     id d = _delegate;
     [_queue addOperationWithBlock:^{
       if ([d respondsToSelector:@selector(URLSession:didBecomeInvalidWithError:)])
