@@ -190,7 +190,7 @@ void __NSDateComponentsSetWeek(id dc, NSInteger week) { [(NSDateComponents *)dc 
 BOOL __NSDateComponentsIsLeapMonthSet(id dc) { return [[dc valueForKey:@"_leapMonthSet"] boolValue]; }
 BOOL __NSDateComponentsIsRepeatedDaySet(id dc) { return [[dc valueForKey:@"_repeatedDaySet"] boolValue]; }
 
-NSIndexPath *_NSIndexPathCreateFromIndexes(NSInteger index1, NSInteger index2)
+NSObject *_NSIndexPathCreateFromIndexes(NSInteger index1, NSInteger index2)
 {
     NSUInteger indexes[2] = { (NSUInteger)index1, (NSUInteger)index2 };
     return [[NSIndexPath alloc] initWithIndexes:indexes length:2];

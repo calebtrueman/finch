@@ -26,6 +26,29 @@ struct FoundationOverlayTest {
         let markdown = try NSAttributedString(markdown: "**bold**")
         print("markdown \(markdown.string) \(markdown.length) \(markdown.attributes(at: 0, effectiveRange: nil).count)")
 
+        // inline-only Markdown keeps every space and newline, and starts no blocks
+        for source in ["Hello ", "a  \nb", "x\n\n", " \n ", "`c` ", "a\\ ", "a\\\nb", "`a\nb`", "**a \nb** c", "# a\n- b\n\n> c",
+                       "http://a.b/c\nd", "_a_ b", "*(x)* ", "[l](http://a.b) \n", "x\r\ny ", "~~a~~ \n~~b~~", "a \"q\" ", "&amp; "] {
+            for syntax in [AttributedString.MarkdownParsingOptions.InterpretedSyntax.inlineOnlyPreservingWhitespace, .inlineOnly] {
+                let text = try AttributedString(markdown: source, options: .init(interpretedSyntax: syntax))
+                print("inline", source.debugDescription, text.runs.map { run in
+                    "\(String(text[run.range].characters).debugDescription) \(run.inlinePresentationIntent?.rawValue ?? 0) \(run.link?.absoluteString ?? "-")"
+                })
+            }
+        }
+        for source in ["x \n ", "a \n\n b ", "`c` ", "é  "] {
+            let text = try AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnly, appliesSourcePositionAttributes: true))
+            print("positions", source.debugDescription, text.runs.map { run in
+                run.markdownSourcePosition.map { "\($0.startLine).\($0.startColumn)-\($0.endLine).\($0.endColumn)" } ?? "-"
+            })
+        }
+        print("localized", String(localized: "Hello ").debugDescription)
+
+        for path in [IndexPath(), [4], [1, 0], [1, 2, 3]] {
+            let object = path as NSIndexPath
+            print("index path", object.length, (0..<object.length).map(object.index(atPosition:)), object as IndexPath == path)
+        }
+
         let archive = try NSKeyedArchiver.archivedData(
             withRootObject: [NSString(string: "red"), NSString(string: "blue")],
             requiringSecureCoding: true

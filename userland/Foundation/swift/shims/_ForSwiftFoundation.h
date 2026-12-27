@@ -121,7 +121,8 @@ FOUNDATION_EXPORT NSArray<NSString *> * _Nullable _NSDirectoryContentsFromCFURLE
     NSError * _Nullable * _Nullable error);
 
 // A two-index NSIndexPath.
-FOUNDATION_EXPORT NSIndexPath *_NSIndexPathCreateFromIndexes(NSInteger index1, NSInteger index2) NS_RETURNS_RETAINED;
+// (as NSObject, or Swift would make an IndexPath of it, whose reference is made here again)
+FOUNDATION_EXPORT NSObject *_NSIndexPathCreateFromIndexes(NSInteger index1, NSInteger index2) NS_RETURNS_RETAINED;
 
 // The current process's code signing identifier (Finch: its bundle identifier).
 FOUNDATION_EXPORT NSString * _Nullable _NSCodeSigningIdentifierForCurrentProcess(void);

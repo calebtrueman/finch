@@ -30,6 +30,10 @@ typedef struct {
     NSUInteger nextIdentity;
     BOOL sourcePositions;
     BOOL inlineOnly;
+    const char *parsed;    // what the parser is given of an inline-only source
+    unichar inlineNewline; // stands for the source's newlines, after a space
+    unichar inlineBreak;   // stands for its newlines after a backslash
+    BOOL inlineSuffix;     // the guard after a space at the end
 } MarkdownBuilder;
 
 typedef struct {
@@ -42,7 +46,9 @@ typedef struct {
 static NSString *const MarkdownLinkAttributeName = @"NSLink";
 static NSString *const MarkdownImageURLAttributeName = @"NSImageURL";
 static NSString *const MarkdownAlternateDescriptionAttributeName = @"NSAlternateDescription";
-static unichar const MarkdownInlineOnlyLinePrefix = 'x';
+/* Inline-only text is one line to the parser, whose newlines are line separators no block or
+ * hard break begins at, between guards that keep the spaces at its ends (see source_for_inline_only). */
+static unichar const MarkdownInlineOnlyPrefix = '(', MarkdownInlineOnlySuffix = '"';
 
 static NSUInteger
 next_identity(MarkdownBuilder *builder)
@@ -59,8 +65,18 @@ string_from_utf8(const char *bytes, NSUInteger length)
     return string ?: @"";
 }
 
+/* A column of an inline-only source, from its place in what the parser was given. */
+static NSInteger
+inline_source_column(MarkdownBuilder *builder, NSInteger column)
+{
+    NSInteger result = column - 1;
+    for (const char *c = builder->parsed; *c && c - builder->parsed < column; c++)
+        result += (*c == builder->inlineBreak) - (*c == builder->inlineNewline);
+    return result;
+}
+
 static NSAttributedStringMarkdownSourcePosition *
-source_position_for_node(MarkdownBuilder *builder, cmark_node *node, BOOL removedLinePrefix)
+source_position_for_node(MarkdownBuilder *builder, cmark_node *node, BOOL removedSuffix)
 {
     NSInteger startLine = cmark_node_get_start_line(node);
     NSInteger startColumn = cmark_node_get_start_column(node);
@@ -69,11 +85,8 @@ source_position_for_node(MarkdownBuilder *builder, cmark_node *node, BOOL remove
     if (startLine < 1 || startColumn < 1 || endLine < 1 || endColumn < 1)
         return nil;
     if (builder->inlineOnly) {
-        if (removedLinePrefix && startLine == endLine && startColumn == 1)
-            startColumn = 1;
-        else
-            startColumn = MAX(1, startColumn - 1);
-        endColumn = MAX(1, endColumn - 1);
+        startColumn = MAX(1, inline_source_column(builder, startColumn));
+        endColumn = MAX(1, inline_source_column(builder, endColumn - removedSuffix));
     }
     return [[[NSAttributedStringMarkdownSourcePosition alloc] initWithStartLine:startLine
                                                                    startColumn:startColumn
@@ -83,7 +96,7 @@ source_position_for_node(MarkdownBuilder *builder, cmark_node *node, BOOL remove
 
 static NSRange
 append_markdown_text(MarkdownBuilder *builder, NSString *string, cmark_node *node,
-                     MarkdownInlineAttributes inlineAttributes, BOOL removedLinePrefix,
+                     MarkdownInlineAttributes inlineAttributes, BOOL removedSuffix,
                      NSUInteger additionalIntent)
 {
     NSUInteger start = [builder->result length];
@@ -104,7 +117,7 @@ append_markdown_text(MarkdownBuilder *builder, NSString *string, cmark_node *nod
     if (builder->languageCode)
         [attributes setObject:builder->languageCode forKey:NSLanguageIdentifierAttributeName];
     if (builder->sourcePositions && node) {
-        NSAttributedStringMarkdownSourcePosition *position = source_position_for_node(builder, node, removedLinePrefix);
+        NSAttributedStringMarkdownSourcePosition *position = source_position_for_node(builder, node, removedSuffix);
         if (position)
             [attributes setObject:position forKey:NSMarkdownSourcePositionAttributeName];
     }
@@ -154,17 +167,36 @@ parse_inline_node(MarkdownBuilder *builder, cmark_node *node, MarkdownInlineAttr
     const char *typeName = cmark_node_get_type_string(node);
     if (type == CMARK_NODE_TEXT || type == CMARK_NODE_CODE || type == CMARK_NODE_HTML_INLINE) {
         NSString *text = text_for_node(node);
-        BOOL removedPrefix = NO;
-        if (builder->inlineOnly && cmark_node_get_start_column(node) == 1 &&
-            [text length] && [text characterAtIndex:0] == MarkdownInlineOnlyLinePrefix) {
-            text = [text substringFromIndex:1];
-            removedPrefix = YES;
+        BOOL removedSuffix = NO;
+        if (builder->inlineOnly) {
+            if (cmark_node_get_start_column(node) == 1 && [text length] && [text characterAtIndex:0] == MarkdownInlineOnlyPrefix)
+                text = [text substringFromIndex:1];
+            if (builder->inlineSuffix && !cmark_node_next(node) &&
+                cmark_node_get_type(cmark_node_parent(node)) == CMARK_NODE_PARAGRAPH &&
+                [text length] && [text characterAtIndex:[text length] - 1] == MarkdownInlineOnlySuffix) {
+                text = [text substringToIndex:[text length] - 1];
+                removedSuffix = YES;
+            }
+            NSString *newline = [NSString stringWithFormat:@" %C", builder->inlineNewline];
+            NSString *hardBreak = [NSString stringWithCharacters:&builder->inlineBreak length:1];
+            if (type == CMARK_NODE_CODE) {
+                text = [text stringByReplacingOccurrencesOfString:newline withString:@" "];
+                text = [text stringByReplacingOccurrencesOfString:hardBreak withString:@"\\ "];
+            } else {
+                text = [text stringByReplacingOccurrencesOfString:newline withString:@"\n"];
+                NSArray *lines = [text componentsSeparatedByString:hardBreak];
+                for (NSUInteger i = 0; i + 1 < [lines count]; i++) {
+                    append_markdown_text(builder, [lines objectAtIndex:i], node, attributes, NO, 0);
+                    append_markdown_text(builder, @"\n", NULL, attributes, NO, NSInlinePresentationIntentLineBreak);
+                }
+                text = [lines lastObject];
+            }
         }
         if (type == CMARK_NODE_HTML_INLINE)
             attributes.intent |= NSInlinePresentationIntentInlineHTML;
         if (type == CMARK_NODE_CODE)
             attributes.intent |= NSInlinePresentationIntentCode;
-        append_markdown_text(builder, text, node, attributes, removedPrefix, 0);
+        append_markdown_text(builder, text, node, attributes, removedSuffix, 0);
         return;
     }
     if (type == CMARK_NODE_SOFTBREAK || type == CMARK_NODE_LINEBREAK) {
@@ -383,32 +415,50 @@ parse_block_node(MarkdownBuilder *builder, cmark_node *node, NSPresentationInten
 }
 
 static NSString *
-source_for_inline_only(NSString *source)
+source_for_inline_only(NSString *source, unichar *newline, unichar *hardBreak, BOOL *suffix)
 {
-    NSMutableString *result = [NSMutableString string];
-    NSUInteger start = 0;
-    while (start < [source length]) {
-        NSRange newline = [source rangeOfString:@"\n" options:0 range:NSMakeRange(start, [source length] - start)];
-        NSUInteger end = newline.location == NSNotFound ? [source length] : newline.location;
-        [result appendFormat:@"%C", MarkdownInlineOnlyLinePrefix];
-        [result appendString:[source substringWithRange:NSMakeRange(start, end - start)]];
-        if (newline.location == NSNotFound)
-            break;
-        [result appendString:@"\n"];
-        start = newline.location + 1;
-    }
-    if (![source length])
+    *suffix = NO;
+    // (two control characters the source doesn't have)
+    unichar unused[2] = {0}, candidate = 0x1f;
+    for (int i = 0; i < 2; candidate--)
+        if ([source rangeOfString:[NSString stringWithCharacters:&candidate length:1]].location == NSNotFound)
+            unused[i++] = candidate;
+    *newline = unused[0];
+    *hardBreak = unused[1];
+    NSUInteger length = [source length];
+    if (!length)
         return @"";
-    if ([source characterAtIndex:[source length] - 1] == '\n')
-        [result appendFormat:@"%C", MarkdownInlineOnlyLinePrefix];
+    NSMutableString *result = [NSMutableString stringWithFormat:@"%C", MarkdownInlineOnlyPrefix];
+    BOOL escaping = NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = [source characterAtIndex:i];
+        if (c == '\r' || c == '\n') {
+            if (c == '\r' && i + 1 < length && [source characterAtIndex:i + 1] == '\n')
+                i++;
+            if (escaping)
+                [result replaceCharactersInRange:NSMakeRange([result length] - 1, 1) withString:[NSString stringWithCharacters:hardBreak length:1]];
+            else
+                [result appendFormat:@" %C", *newline];
+            escaping = NO;
+        } else {
+            [result appendString:[NSString stringWithCharacters:&c length:1]];
+            escaping = c == '\\' && !escaping;
+        }
+    }
+    if ([[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[source characterAtIndex:length - 1]]) {
+        [result appendFormat:@"%C", MarkdownInlineOnlySuffix];
+        *suffix = YES;
+    }
     return result;
 }
 
 static NSAttributedString *
 parse_markdown_string(NSString *source, NSAttributedStringMarkdownParsingOptions *options, NSURL *baseURL)
 {
+    unichar inlineNewline = 0, inlineBreak = 0;
+    BOOL inlineSuffix = NO;
     NSString *parseSource = options.interpretedSyntax == NSAttributedStringMarkdownInterpretedSyntaxFull ?
-        source : source_for_inline_only(source);
+        source : source_for_inline_only(source, &inlineNewline, &inlineBreak, &inlineSuffix);
     NSData *data = [parseSource dataUsingEncoding:NSUTF8StringEncoding];
     if (!data)
         return nil;
@@ -445,7 +495,11 @@ parse_markdown_string(NSString *source, NSAttributedStringMarkdownParsingOptions
         .languageCode = options.languageCode,
         .nextIdentity = 0,
         .sourcePositions = options.appliesSourcePositionAttributes,
-        .inlineOnly = options.interpretedSyntax != NSAttributedStringMarkdownInterpretedSyntaxFull
+        .inlineOnly = options.interpretedSyntax != NSAttributedStringMarkdownInterpretedSyntaxFull,
+        .parsed = [parseSource UTF8String] ?: "",
+        .inlineNewline = inlineNewline,
+        .inlineBreak = inlineBreak,
+        .inlineSuffix = inlineSuffix
     };
     if (builder.inlineOnly) {
         MarkdownInlineAttributes inlineAttributes = {0};
