@@ -934,3 +934,11 @@ draws (`userland/tests/app-test.c`).
   symbols without drawing data); magic replace always uses its fallback. Tests:
   `finch-appkit-symbol-effects-test`, `finch-appkit-symbol-effects-swift-test` (both against
   Apple's) and `finch-appkit-symbol-motion-test` (Finch's window server).
+- 2026-12-26: detected pasteboard values, over DataDetection: `detectedPatterns`,
+  `detectedValues` and `detectedMetadata` in Swift on `NSPasteboard` and `NSPasteboardItem`,
+  and the Objective-C methods now give `DDMatch` objects as Apple's do. Only the first item
+  is looked at, and only its plain text (its file, for the content type); anything else gives
+  Apple's error, an empty pasteboard gives nothing, and a number is whatever the text starts
+  with. Links, email addresses, phone numbers, web URLs and searches, and numbers are
+  detected; postal addresses, calendar events, parcels, flights and amounts of money are not
+  yet (never reported). Test: `finch-pasteboard-detection-test`, against Apple's.

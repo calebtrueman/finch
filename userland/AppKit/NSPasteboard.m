@@ -9,6 +9,7 @@
  * NSPasteboardTypeString also reads back under the old NSStringPboardType, as on macOS.
  */
 #import "AppKit_Finch.h"
+#import <DataDetection/DataDetection.h>
 
 @interface NSPasteboardItem (FinchPasteboardIdentity)
 - (uint64_t)_finchItemID;
@@ -794,83 +795,159 @@ NSGetFileTypes(NSArray<NSPasteboardType> *pboardTypes)
 
 /* MARK: - Filtering and detection */
 
-/* What the pasteboard's text looks like, by the patterns asked about. */
+@interface DDMatch (FinchDetection)
++ (NSArray<DDMatch *> *)_finchMatchesInString:(NSString *)string;
+@end
+
+/* A number at the start of some text, after any space, whatever follows it: commas are
+   passed over wherever they are, digits are any script's. As Apple's: "1,234.5" is 1234.5,
+   "42 km" 42 and "12:30" 12; "$42" and "- 5" have none. */
+static NSNumber *
+leading_number(NSString *s)
+{
+    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
+    s = [s stringByReplacingOccurrencesOfString:@"," withString:@""];
+    NSUInteger n = [s length], i = 0;
+    while (i < n && [[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[s characterAtIndex:i]])
+        i++;
+    NSMutableString *plain = [NSMutableString string];
+    BOOL any = NO, point = NO, exponent = NO;
+    for (NSUInteger first = i; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if ([digits characterIsMember:c]) {
+            int value = 0; /* (its distance from its script's zero) */
+            while (value < 9 && [digits characterIsMember:c - value - 1])
+                value++;
+            [plain appendFormat:@"%d", value];
+            any = YES;
+        } else if ((c == '-' || c == '+') && i == first) {
+            [plain appendFormat:@"%c", c];
+        } else if (c == '.' && !point && !exponent) {
+            [plain appendString:@"."];
+            point = YES;
+        } else if ((c == 'e' || c == 'E') && any && !exponent && i + 1 < n) {
+            unichar next = [s characterAtIndex:i + 1];
+            BOOL sign = (next == '-' || next == '+') && i + 2 < n && [digits characterIsMember:[s characterAtIndex:i + 2]];
+            if (!sign && ![digits characterIsMember:next])
+                break;
+            [plain appendString:@"e"];
+            if (sign) {
+                [plain appendFormat:@"%c", next];
+                i++;
+            }
+            exponent = YES;
+        } else {
+            break;
+        }
+    }
+    return any ? [NSNumber numberWithDouble:strtod([plain UTF8String], NULL)] : nil;
+}
+
+/* What the text looks like, by the patterns asked about. A web URL is any link; text with
+   none is a search. Postal addresses, dates, parcels, flights and amounts of money are not
+   found (DataDetection). */
 static NSDictionary *
 detect_values(NSString *s, NSSet *patterns)
 {
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
-    if (![s length]) return found;
-    NSString *trimmed = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    /* (a web URL when there's an http(s) link in it; a search when there isn't, on one line) */
-    BOOL web = NO;
-    NSString *firstWeb = nil;
-    for (NSTextCheckingResult *r in [[NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:NULL] matchesInString:s options:0
-                                                                                                                      range:NSMakeRange(0, [s length])]) {
-        NSString *scheme = [[r.URL scheme] lowercaseString];
-        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
-            web = YES;
-            firstWeb = [s substringWithRange:r.range];
-            break;
-        }
-    }
-    if ([patterns containsObject:NSPasteboardDetectionPatternProbableWebURL] && web) found[NSPasteboardDetectionPatternProbableWebURL] = firstWeb;
-    if ([patterns containsObject:NSPasteboardDetectionPatternProbableWebSearch] && !web && [trimmed length] &&
-        [trimmed rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location == NSNotFound)
+    if (![[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length])
+        return found;
+    NSMutableArray *links = [NSMutableArray array], *emails = [NSMutableArray array], *phones = [NSMutableArray array];
+    for (DDMatch *m in [DDMatch _finchMatchesInString:s])
+        [[m isKindOfClass:[DDMatchLink class]] ? links : [m isKindOfClass:[DDMatchEmailAddress class]] ? emails : phones addObject:m];
+    if ([links count])
+        found[NSPasteboardDetectionPatternProbableWebURL] = [[links firstObject] matchedString];
+    else
         found[NSPasteboardDetectionPatternProbableWebSearch] = s;
-    if ([patterns containsObject:NSPasteboardDetectionPatternNumber]) {
-        NSNumberFormatter *f = [[[NSNumberFormatter alloc] init] autorelease];
-        f.numberStyle = NSNumberFormatterDecimalStyle;
-        NSNumber *n = [f numberFromString:trimmed];
-        if (n) found[NSPasteboardDetectionPatternNumber] = n;
-    }
-    NSTextCheckingTypes types = 0;
-    if ([patterns containsObject:NSPasteboardDetectionPatternLink] || [patterns containsObject:NSPasteboardDetectionPatternEmailAddress])
-        types |= NSTextCheckingTypeLink;
-    if ([patterns containsObject:NSPasteboardDetectionPatternPhoneNumber]) types |= NSTextCheckingTypePhoneNumber;
-    if (types) {
-        NSDataDetector *d = [NSDataDetector dataDetectorWithTypes:types error:NULL];
-        NSMutableArray *links = [NSMutableArray array], *emails = [NSMutableArray array], *phones = [NSMutableArray array];
-        for (NSTextCheckingResult *r in [d matchesInString:s options:0 range:NSMakeRange(0, [s length])]) {
-            if (r.resultType == NSTextCheckingTypePhoneNumber) [phones addObject:r.phoneNumber];
-            else if ([[r.URL scheme] isEqualToString:@"mailto"]) [emails addObject:[r.URL resourceSpecifier]];
-            else if (r.URL) [links addObject:r.URL];
-        }
-        if ([patterns containsObject:NSPasteboardDetectionPatternLink] && [links count]) found[NSPasteboardDetectionPatternLink] = links;
-        if ([patterns containsObject:NSPasteboardDetectionPatternEmailAddress] && [emails count])
-            found[NSPasteboardDetectionPatternEmailAddress] = emails;
-        if ([patterns containsObject:NSPasteboardDetectionPatternPhoneNumber] && [phones count])
-            found[NSPasteboardDetectionPatternPhoneNumber] = phones;
-    }
+    NSNumber *number = leading_number(s);
+    if (number)
+        found[NSPasteboardDetectionPatternNumber] = number;
+    if ([links count])
+        found[NSPasteboardDetectionPatternLink] = links;
+    if ([emails count])
+        found[NSPasteboardDetectionPatternEmailAddress] = emails;
+    if ([phones count])
+        found[NSPasteboardDetectionPatternPhoneNumber] = phones;
+    for (NSString *p in [found allKeys])
+        if (![patterns containsObject:p])
+            [found removeObjectForKey:p];
     return found;
 }
 
-static void
-tell_patterns(NSString *s, NSSet *patterns, void (^completionHandler)(NSSet *, NSError *))
+static NSError *
+detection_failed(void)
 {
-    NSSet *found = [NSSet setWithArray:[detect_values(s, patterns) allKeys]];
-    completionHandler = [[completionHandler copy] autorelease];
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, nil); });
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:67587 userInfo:@{
+        NSDebugDescriptionErrorKey : @"Pasteboard content detection failed.",
+        NSUnderlyingErrorKey : [NSError errorWithDomain:@"CFPasteboardErrorDomain" code:-10 userInfo:nil]
+    }];
+}
+
+/* What there is to look at: an item of the pasteboard, its first when asked of the whole
+   pasteboard, or nothing at all, which has no patterns. */
+static NSDictionary *
+detect(id source, BOOL empty, NSSet *patterns, NSError **error)
+{
+    *error = nil;
+    if (empty)
+        return @{};
+    static NSSet *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        known = [[NSSet alloc] initWithObjects:NSPasteboardDetectionPatternProbableWebURL, NSPasteboardDetectionPatternProbableWebSearch,
+                                               NSPasteboardDetectionPatternNumber, NSPasteboardDetectionPatternLink,
+                                               NSPasteboardDetectionPatternPhoneNumber, NSPasteboardDetectionPatternEmailAddress,
+                                               NSPasteboardDetectionPatternPostalAddress, NSPasteboardDetectionPatternCalendarEvent,
+                                               NSPasteboardDetectionPatternShipmentTrackingNumber,
+                                               NSPasteboardDetectionPatternFlightNumber, NSPasteboardDetectionPatternMoneyAmount, nil];
+    });
+    NSString *s = [patterns intersectsSet:known] ? [source stringForType:NSPasteboardTypeString] : nil;
+    if (!s) {
+        *error = detection_failed();
+        return @{};
+    }
+    return detect_values(s, patterns);
 }
 
 static void
-tell_values(NSString *s, NSSet *patterns, void (^completionHandler)(NSDictionary *, NSError *))
+tell_patterns(id source, BOOL empty, NSSet *patterns, void (^completionHandler)(NSSet *, NSError *))
 {
-    NSDictionary *found = detect_values(s, patterns);
+    NSError *error;
+    NSSet *found = [NSSet setWithArray:[detect(source, empty, patterns, &error) allKeys]];
     completionHandler = [[completionHandler copy] autorelease];
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, nil); });
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, error); });
 }
 
 static void
-tell_metadata(NSString *type, NSSet *types, void (^completionHandler)(NSDictionary *, NSError *))
+tell_values(id source, BOOL empty, NSSet *patterns, void (^completionHandler)(NSDictionary *, NSError *))
+{
+    NSError *error;
+    NSDictionary *found = detect(source, empty, patterns, &error);
+    completionHandler = [[completionHandler copy] autorelease];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(found, error); });
+}
+
+/* The content type is that of the file the item names, or what its name says when there is no
+   such file; nothing else has one. */
+static void
+tell_metadata(id source, BOOL empty, NSSet *types, void (^completionHandler)(NSDictionary *, NSError *))
 {
     NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
-    Class utType = NSClassFromString(@"UTType");
-    id contentType = [types containsObject:NSPasteboardMetadataTypeContentType] && type && utType
-                         ? [utType performSelector:@selector(typeWithIdentifier:) withObject:type]
-                         : nil;
-    if (contentType) metadata[NSPasteboardMetadataTypeContentType] = contentType;
+    NSError *error = nil;
+    if (!empty) {
+        NSString *file = [types containsObject:NSPasteboardMetadataTypeContentType] ? [source stringForType:NSPasteboardTypeFileURL] : nil;
+        NSURL *url = file ? [NSURL URLWithString:file] : nil;
+        id contentType = nil;
+        [url getResourceValue:&contentType forKey:NSURLContentTypeKey error:NULL];
+        if (!contentType && [[url pathExtension] length])
+            contentType = [(id)NSClassFromString(@"UTType") typeWithFilenameExtension:[url pathExtension]];
+        if (contentType)
+            metadata[NSPasteboardMetadataTypeContentType] = contentType;
+        else
+            error = detection_failed();
+    }
     completionHandler = [[completionHandler copy] autorelease];
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(metadata, nil); });
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ completionHandler(metadata, error); });
 }
 
 @implementation NSPasteboard (FinchFilteringAndDetection)
@@ -899,19 +976,22 @@ tell_metadata(NSString *type, NSSet *types, void (^completionHandler)(NSDictiona
 - (void)detectPatternsForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
                 completionHandler:(void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *))completionHandler
 {
-    tell_patterns([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+    NSPasteboardItem *first = [[self pasteboardItems] firstObject];
+    tell_patterns(first, !first, patterns, completionHandler);
 }
 
 - (void)detectValuesForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
               completionHandler:(void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *))completionHandler
 {
-    tell_values([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+    NSPasteboardItem *first = [[self pasteboardItems] firstObject];
+    tell_values(first, !first, patterns, completionHandler);
 }
 
 - (void)detectMetadataForTypes:(NSSet<NSPasteboardMetadataType> *)types
              completionHandler:(void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *))completionHandler
 {
-    tell_metadata([[self types] firstObject], types, completionHandler);
+    NSPasteboardItem *first = [[self pasteboardItems] firstObject];
+    tell_metadata(first, !first, types, completionHandler);
 }
 
 @end
@@ -932,21 +1012,21 @@ tell_not_yet(void (^completionHandler)(id, NSError *))
                 completionHandler:(void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *))completionHandler
 {
     if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
-    tell_patterns([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+    tell_patterns(self, NO, patterns, completionHandler);
 }
 
 - (void)detectValuesForPatterns:(NSSet<NSPasteboardDetectionPattern> *)patterns
               completionHandler:(void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *))completionHandler
 {
     if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
-    tell_values([self stringForType:NSPasteboardTypeString], patterns, completionHandler);
+    tell_values(self, NO, patterns, completionHandler);
 }
 
 - (void)detectMetadataForTypes:(NSSet<NSPasteboardMetadataType> *)types
              completionHandler:(void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *))completionHandler
 {
     if (![self _finchOnPasteboard]) return tell_not_yet(completionHandler);
-    tell_metadata([[self types] firstObject], types, completionHandler);
+    tell_metadata(self, NO, types, completionHandler);
 }
 
 @end

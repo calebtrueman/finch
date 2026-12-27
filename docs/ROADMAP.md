@@ -52,7 +52,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] Accelerate: BNNSGraph's model compiler. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers, BNNS's layers and tensor operations.
 - [ ] Foundation: the rest of the public API, by what apps use.
 - [ ] CoreGraphics, CoreText, ImageIO: tone-mapped drawing by default and with EXR gamma, colour-managed CMYK; HEIF reading, XMP, GIF writing; CoreText justification as Apple's, colour glyphs, font fallback details.
-- [ ] AppKit: every public class and method, as Apple's answer them. Controllers and their bindings (trees, outlines, browsers, Core Data, documents) are done; symbol effects move whole symbols, as Finch's have no layers; detected pasteboard values need Finch's own DataDetection first.
+- [ ] AppKit: every public class and method, as Apple's answer them. Controllers and their bindings (trees, outlines, browsers, Core Data, documents) are done; symbol effects move whole symbols, as Finch's have no layers; pasteboards detect links, email addresses, phone numbers and numbers, and not yet postal addresses, dates, money, flights or parcels.
 - [ ] QuartzCore: on-screen animation playback and a render server.
 - [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.
 - [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
