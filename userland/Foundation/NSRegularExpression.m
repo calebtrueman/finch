@@ -550,13 +550,31 @@ check_string_range(id self, SEL _cmd, NSString *string, NSRange range)
 
 @implementation NSDataDetector
 
+/* Telephone numbers as they're written, on their own: not digits out of a longer number or a
+ * code. In order: international (8 to 14 digits after the +), North American with its area
+ * code, vanity numbers, national ones starting with 0, and local ones (seven digits together
+ * only where the text says they're a number). */
+#define SEP "(?: ?[-./ ]? ?)"
+static NSString *const FinchPhonePattern =
+    @"(?<phone>(?<![\\p{L}\\p{N}$+]|\\d[-./]|\\d--)(?:"
+     "\\+(?=(?:[ ().-]{0,3}\\d){8,14}(?![ .-]?\\d))\\d{1,4}[ .-]?(?:\\(\\d{1,4}\\)[ .-]?)?\\d{1,14}(?:[ .-]\\d{1,8}){0,6}"
+     "|(?:1" SEP ")?(?:\\(\\d{3}\\)|\\d{3})" SEP "\\d{3}" SEP "\\d{4}\\d?"
+     "|1-8(?:00|33|44|55|66|77|88)-(?=(?:-?[A-Z0-9]){7,}(?![A-Za-z0-9]))[A-Z0-9]+(?:-[A-Z0-9]+)*"
+     "|0\\d{1,4}(?: \\d{2,4}){2,4}"
+     "|\\d{3}-\\d{2}-\\d{4}"
+     "|\\d{3}[-. ]\\d{4}\\d?"
+     "|(?<=(?i:tel|phone|fax|cell|mobile)[: ]{1,2})\\d{7}"
+     ")(?:,+\\d+)?(?![\\p{L}\\p{N}]|[-.]\\d)"
+     "(?:,? \\(?(?i:x|ext\\.? ?|extension )(?<extension>\\d{1,6})(?![\\p{L}\\p{N}])\\)?)?)";
+#undef SEP
+
 static NSString *
 detector_pattern(NSTextCheckingTypes types)
 {
     NSMutableArray *alts = [NSMutableArray array];
     if (types & NSTextCheckingTypeLink) {
         [alts addObject:@"(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"];
-        [alts addObject:@"(?<url>(?:[A-Za-z][A-Za-z0-9+.-]*://|www\\.)[^\\s<>\"]+[^\\s<>\".,;:!?)\\]'])"];
+        [alts addObject:@"(?<url>(?:[A-Za-z][A-Za-z0-9+.-]*://|www\\.)[^\\s<>\"]+[^\\s<>\".,;:!()\\[\\]{}']\\?{0,1})"];
         /* a name alone, under the domains people write that way */
         [alts addObject:@"(?<site>(?<![A-Za-z0-9@._/-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+"
                          "(?i:com|org|net|edu|gov|info|biz|at|au|be|br|ca|ch|cn|co|cz|de|dk|es|eu|fi|fr|gr|hk|hu|ie|il|in|io|is|it|jp|kr|"
@@ -564,7 +582,7 @@ detector_pattern(NSTextCheckingTypes types)
                          "(?![A-Za-z0-9-]|\\.[A-Za-z0-9])(?::\\d+)?(?:/(?:[^\\s<>\"]*[^\\s<>\".,;:!?)\\]'])?)?)"];
     }
     if (types & NSTextCheckingTypePhoneNumber)
-        [alts addObject:@"(?<phone>(?:\\+\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,4}\\)|\\d{2,4})[\\s.-]?\\d{3}[\\s.-]?\\d{3,4})"];
+        [alts addObject:FinchPhonePattern];
     return [alts count] ? [alts componentsJoinedByString:@"|"] : @"(?!)";
 }
 
@@ -591,7 +609,7 @@ detector_pattern(NSTextCheckingTypes types)
 {
     NSUInteger email = [self _finchGroupNumberWithName:@"email"], url = [self _finchGroupNumberWithName:@"url"];
     NSUInteger site = [self _finchGroupNumberWithName:@"site"];
-    NSUInteger phone = [self _finchGroupNumberWithName:@"phone"];
+    NSUInteger phone = [self _finchGroupNumberWithName:@"phone"], extension = [self _finchGroupNumberWithName:@"extension"];
     [super enumerateMatchesInString:string options:options range:range usingBlock:^(NSTextCheckingResult *r, NSMatchingFlags flags, BOOL *stop) {
         NSTextCheckingResult *out = nil;
         if (r) {
@@ -600,12 +618,29 @@ detector_pattern(NSTextCheckingTypes types)
             if (email != NSNotFound && email < groups && [r rangeAtIndex:email].location != NSNotFound) {
                 out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:[@"mailto:" stringByAppendingString:text]]];
             } else if (url != NSNotFound && url < groups && [r rangeAtIndex:url].location != NSNotFound) {
+                /* a closing bracket is the address's when its opening one is */
+                NSRange all = [r range];
+                while (NSMaxRange(all) < NSMaxRange(range)) {
+                    unichar c = [string characterAtIndex:NSMaxRange(all)];
+                    NSString *open = c == ')' ? @"(" : c == ']' ? @"[" : c == '}' ? @"{" : nil;
+                    if (!open || [text rangeOfString:open].location == NSNotFound) break;
+                    all.length++;
+                    text = [string substringWithRange:all];
+                }
                 NSString *u = [text hasPrefix:@"www."] ? [@"http://" stringByAppendingString:text] : text;
-                out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:u]];
+                out = [NSTextCheckingResult linkCheckingResultWithRange:all URL:[NSURL URLWithString:u]];
             } else if (site != NSNotFound && site < groups && [r rangeAtIndex:site].location != NSNotFound) {
                 out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:[@"http://" stringByAppendingString:text]]];
             } else if (phone != NSNotFound && phone < groups && [r rangeAtIndex:phone].location != NSNotFound) {
-                out = [NSTextCheckingResult phoneNumberCheckingResultWithRange:[r range] phoneNumber:text];
+                /* (the number to dial: a trunk "(0)" isn't, and an extension follows a semicolon) */
+                NSRange ext = [r rangeAtIndex:extension];
+                NSString *number = text;
+                if (ext.location != NSNotFound) {
+                    NSRange word = [text rangeOfString:@",? \\(?[xe][a-z.]* ?[0-9]+\\)?$" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
+                    number = [NSString stringWithFormat:@"%@;%@", [text substringToIndex:word.location], [string substringWithRange:ext]];
+                }
+                if ([number hasPrefix:@"+"]) number = [number stringByReplacingOccurrencesOfString:@"(0)" withString:@""];
+                out = [NSTextCheckingResult phoneNumberCheckingResultWithRange:[r range] phoneNumber:number];
             }
         }
         if (out || !r) block(out, flags, stop);

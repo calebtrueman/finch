@@ -12,6 +12,7 @@
  * most significant first, over the alphabet below. Worked out from macOS's
  * identifiers; the code is Finch's.
  */
+#include <sys/stat.h>
 #import <Foundation/Foundation.h>
 /* The SDK discourages public subclasses. This private subclass is needed to
  * give built-in identifiers the same runtime class Apple returns. */
@@ -314,6 +315,7 @@ for_tag(NSString *tag, NSString *tagClass, UTType *supertype, BOOL all, NSMutabl
     if (!supertype && (ext || mime))
         supertype = type_for(@"public.data");
     NSString *want = [tag lowercaseString];
+    UTType *general = nil;
     NSArray *keys = [[decls allKeys] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *k in keys) {
         UTFinchDecl *d = decls[k];
@@ -322,16 +324,20 @@ for_tag(NSString *tag, NSString *tagClass, UTType *supertype, BOOL all, NSMutabl
             if ([[v lowercaseString] isEqualToString:want]) {
                 UTType *t = type_for(d.identifier);
                 if (!supertype || [t conformsToType:supertype]) {
-                    if (!all)
-                        return t;
-                    [matches addObject:t];
+                    /* the most general of those listing it: plist is a property list, not a binary one */
+                    if (!general || [general conformsToType:t]) {
+                        general = t;
+                        [matches insertObject:t atIndex:0];
+                    } else {
+                        [matches addObject:t];
+                    }
                 }
                 break;
             }
         }
     }
-    if (all && [matches count])
-        return [matches firstObject];
+    if (general)
+        return general;
     /* none declared: a dynamic type, conforming to public.data unless told otherwise (not for pasteboard types) */
     NSString *conformance = supertype ? [supertype identifier] : nil;
     NSString *payload = [NSString stringWithFormat:@"%@%@=%@",
@@ -500,16 +506,23 @@ _UTFinchTypeIdentifierForPath(NSString *path, BOOL directory, BOOL package)
     if (directory) {
         if ([path isEqualToString:@"/"])
             return @"public.volume";
-        if (package) {
-            UTType *t = [ext length] ? [UTType typeWithFilenameExtension:ext
-                                                        conformingToType:[UTType typeWithIdentifier:@"com.apple.package"]]
-                                     : nil;
-            return t && ![t isDynamic] ? [t identifier] : @"com.apple.package";
-        }
-        return @"public.folder";
+        UTType *t = [ext length] ? [UTType typeWithFilenameExtension:ext conformingToType:[UTType typeWithIdentifier:@"public.directory"]] : nil;
+        return t && ![t isDynamic] ? [t identifier] : package ? @"com.apple.package" : @"public.folder";
     }
-    if (![ext length])
+    if (![ext length]) {
+        /* by what it is: a device, a pipe, a socket, or a file anyone may run */
+        struct stat st;
+        if (lstat([path fileSystemRepresentation], &st) != 0)
+            return @"public.data";
+        switch (st.st_mode & S_IFMT) {
+        case S_IFCHR: return @"public.character-special";
+        case S_IFBLK: return @"public.block-special";
+        case S_IFIFO: return @"public.named-pipe";
+        case S_IFSOCK: return @"public.socket";
+        case S_IFREG: return st.st_mode & 0111 ? @"public.unix-executable" : @"public.data";
+        }
         return @"public.data";
+    }
     return [[UTType typeWithFilenameExtension:ext] identifier];
 }
 
@@ -523,7 +536,10 @@ _UTFinchLocalizedDescription(NSString *identifier)
             @"public.folder" : @"Folder", @"com.apple.application-bundle" : @"Application",
             @"public.plain-text" : @"Plain Text Document", @"public.rtf" : @"Rich Text Document",
             @"com.apple.rtfd" : @"Rich Text Document with Attachments", @"public.volume" : @"Volume",
-            @"public.data" : @"Document", @"com.apple.package" : @"Package",
+            @"public.data" : @"Document", @"com.apple.package" : @"Package", @"com.apple.framework" : @"Folder",
+            @"public.unix-executable" : @"Unix Executable File", @"com.apple.property-list" : @"Property List",
+            @"com.apple.generic-bundle" : @"bundle", @"public.character-special" : @"item",
+            @"public.block-special" : @"item", @"public.named-pipe" : @"item", @"public.socket" : @"item",
         } retain];
     NSString *k = kinds[identifier];
     if (k)

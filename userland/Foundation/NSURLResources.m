@@ -41,10 +41,13 @@ package_extension(NSString *ext)
 {
     static NSSet *set;
     if (!set)
-        set = [[NSSet alloc] initWithObjects:@"app", @"bundle", @"framework", @"plugin", @"kext", @"rtfd", @"pkg",
+        set = [[NSSet alloc] initWithObjects:@"app", @"bundle", @"plugin", @"kext", @"rtfd", @"pkg",
                                              @"mpkg", @"xpc", @"appex", @"qlgenerator", @"mdimporter", @"prefPane",
                                              @"saver", @"dSYM", @"xcodeproj", @"xcworkspace", @"playground",
-                                             @"photoslibrary", @"pages", @"numbers", @"key", @"docset", nil];
+                                             @"photoslibrary", @"pages", @"numbers", @"key", @"docset", @"nib", @"wdgt",
+                                             @"service", @"menu", @"workflow", @"action", @"definition", @"scptd", @"osax",
+                                             @"sparsebundle", @"download", @"dext", @"systemextension", @"storyboardc",
+                                             @"xcdatamodeld", @"xctest", @"ideplugin", nil];
     return [set containsObject:ext];
 }
 
