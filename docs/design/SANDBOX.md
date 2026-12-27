@@ -44,7 +44,9 @@ Measured on macOS 26.4 with rules that deny everything of a kind, and followed b
   `connect` goes by `network-outbound`, `open` by `file-read-data` and `file-write-create`, and so on. The
   operation then decides. Where every such operation is denied outright, the number counts. WebKit's
   profiles deny every call they don't list, and don't list these. A few calls, such as `getpid` and `kill`,
-  are never refused by number; `poll`, `select` and `getsockopt` always are. The table is in the source.
+  are never refused by number; `poll`, `select` and `getsockopt` are whenever a rule denies them. The
+  table is in the source. WebKit's network profile lists `select` and not `poll`, so Finch's URL loading
+  waits with `select` (`userland/Foundation/FinchSocketWait.h`; `socket-wait-test` compares the two).
 - `system-socket` isn't asked for IPv4, IPv6 and UNIX sockets. What they connect, send or bind to is, and
   so is a number rule on `socket`, as above.
 - A datagram sent with an address is `network-outbound`, as a connect is.
