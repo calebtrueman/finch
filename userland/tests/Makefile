@@ -1104,8 +1104,8 @@ $(OUT)/finch-appkit-containers-test: appkit-containers-test.m
 
 # NSXPCConnection: finch-nsxpc-test inside FinchXPCTest.app with its XPC service
 # (Contents/XPCServices/org.finch.test.nsxpc.xpc). Run the app's executable: on
-# macOS launchd starts the bundled service; in the VM, finch-init does
-# (launchd/org.finch.test.nsxpc.plist). Diff Apple's run and Finch's.
+# macOS launchd starts the bundled service; in the VM, finch-init does.
+# finch-nsxpc-test runs it for the suites.
 NSXPC_APP := $(OUT)/apps/FinchXPCTest.app
 NSXPC_SVC := $(NSXPC_APP)/Contents/XPCServices/org.finch.test.nsxpc.xpc
 $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test: nsxpc-test.m nsxpc-service.m nsxpc-test.h apps/FinchXPCTest/Info.plist apps/FinchXPCTest/Service-Info.plist
@@ -1116,6 +1116,19 @@ $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test: nsxpc-test.m nsxpc-service.m nsxpc
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ nsxpc-test.m -framework Foundation
 	cp apps/FinchXPCTest/Info.plist $(NSXPC_APP)/Contents/Info.plist
 	codesign -f -s - -i org.finch.test.nsxpc-client $(NSXPC_APP)
+
+all: $(OUT)/finch-nsxpc-test $(OUT)/finch-xpc-multi-test
+$(OUT)/finch-nsxpc-test: app-exec.c $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test
+	$(CC) $(CFLAGS) -DAPP='"FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test"' -o $@ $<
+
+# XPC services in an app and in frameworks, and instances of them (apps/FinchXPCMulti/build.sh;
+# libxpc's `make test` also runs it on the host against finch-init's code).
+XPC_MULTI := $(OUT)/apps/FinchXPCMulti.app/Contents/MacOS/FinchXPCMulti
+$(XPC_MULTI): xpc-multi-test.c xpc-multi-service.m xpc-multi.h apps/FinchXPCMulti/build.sh
+	@mkdir -p $(OUT)/apps
+	apps/FinchXPCMulti/build.sh $(OUT)/apps $(CFLAGS)
+$(OUT)/finch-xpc-multi-test: app-exec.c $(XPC_MULTI)
+	$(CC) $(CFLAGS) -DAPP='"FinchXPCMulti.app/Contents/MacOS/FinchXPCMulti"' -o $@ $<
 
 $(OUT)/finch-xpc-service-test: xpc-service-test.c
 	@mkdir -p $(OUT)
