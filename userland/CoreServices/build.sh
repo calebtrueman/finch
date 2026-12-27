@@ -11,7 +11,8 @@
 #   FSEvents        file system event streams
 #   Metadata        MDItem over the file system
 #   LaunchServices  the UTType C API, the application database, opening, LSApplicationWorkspace & co.
-#   AE              Apple event descriptors, coercion, dispatch, the Object Support Library
+#   AE              Apple event descriptors, coercion, dispatch, sending between processes, the Object
+#                   Support Library
 #   SharedFileList  LSSharedFileList (recent items) kept in the user's defaults
 #
 # Each exports only what Apple's does (its SDK .tbd), plus Finch's own
@@ -106,7 +107,8 @@ build FSEvents 1413.100.6 1 com.apple.CoreServices.FSEvents 1413.100.6 1413.100.
 build Metadata 2418.4.13 1 com.apple.Metadata 26.4 2418.4.13.404 English "$(sub CarbonCore)" -framework Foundation -lobjc
 build LaunchServices 1141.1 1 com.apple.LaunchServices 1141.1 1141.1 en \
     "$(sub CarbonCore)" "$(sub Metadata)" -framework Foundation -framework UniformTypeIdentifiers -lobjc
-build AE 944 1 com.apple.AE 944 944 English "$(sub CarbonCore)" "$(sub LaunchServices)"
+# (HIToolbox links to it for its _FinchAE* calls, which the umbrella's SDK stub doesn't have)
+build AE 944 1 com.apple.AE 944 944 English "$(sub CarbonCore)" "$(sub LaunchServices)" -Wl,-allowable_client,HIToolbox
 build SharedFileList 225 1 com.apple.coreservices.SharedFileList 225 225 English \
     "$(sub CarbonCore)" "$(sub LaunchServices)" -framework Foundation -lobjc
 
@@ -127,3 +129,9 @@ ln -sfn Versions/Current/Frameworks "${FW}/Frameworks"
 "${FINCH_ROOT}/tools/mkframeworkplist.sh" "${FW}" A CoreServices com.apple.CoreServices CoreServices 1226 1226 en
 codesign -f -s - -i com.apple.CoreServices "${FW}/Versions/A/CoreServices" 2>/dev/null
 log "installed ${FW#"${FINCH_ROOT}/"}"
+
+log "open"
+mkdir -p "${FINCH_ROOT}/build/root/usr/bin"
+"${CC}" -arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -fno-objc-arc -Wall -Wextra -Werror \
+    -o "${FINCH_ROOT}/build/root/usr/bin/open" "${HERE}/open/open.m" -framework Foundation -framework CoreServices
+codesign -f -s - -i com.apple.open "${FINCH_ROOT}/build/root/usr/bin/open" 2>/dev/null

@@ -344,6 +344,7 @@ steps=(
     "firehose|oss libdispatch libfirehose_server && mkdir -p build/userland/lib && mv -f build/root/usr/lib/system/liblibfirehose_server.a build/userland/lib/libfirehose_server.a"
     "logd|make -s -C userland/logd"
     "pboard|make -s -C userland/pboard"
+    "appleeventsd|make -s -C userland/appleeventsd"
     # pbcopy and pbpaste (the pasteboard from the command line)
     "pbcopy|make -s -C userland/pbcopy"
     # Finch's sounds (made by userland/sounds/mksound.py)

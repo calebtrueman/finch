@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- finch-appleeventsd (userland/appleeventsd): where processes find each other's Apple event
+     ports. One for the system, started when a process first handles or sends an event. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.finch.appleeventsd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/finch-appleeventsd</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>org.finch.appleeventsd</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

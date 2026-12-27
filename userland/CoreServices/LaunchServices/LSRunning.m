@@ -69,3 +69,12 @@ _FinchLSPIDForBundleIdentifier(CFStringRef bundleID)
     }
     return 0;
 }
+
+/* For AE: the pid of the application at a URL, if it runs (or 0). */
+FINCH_EXPORT pid_t
+_FinchLSPIDForApplicationURL(CFURLRef url)
+{
+    @autoreleasepool {
+        return _LSRunningPIDForApplication([(NSURL *)url path]);
+    }
+}

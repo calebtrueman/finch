@@ -70,6 +70,9 @@ print_items(struct buf *b, const struct ae_items *items, bool keys, const struct
     static const AEKeyword hidden[] = {keyEventClassAttr, keyEventIDAttr, keyAddressAttr, keyReturnIDAttr,
                                        keyTransactionIDAttr, keyEventSourceAttr, keyInteractLevelAttr,
                                        keyTimeoutAttr, keyOriginalAddressAttr, keyOptionalKeywordAttr,
+                                       keySenderPIDAttr, keySenderEUIDAttr, keySenderEGIDAttr, keySenderUIDAttr,
+                                       keySenderGIDAttr, keySenderAuditTokenAttr, keyActualSenderAuditToken,
+                                       keyReplyPortAttr, kFinchAEActivateAttr,
                                        'repq'};
     bool first = true;
     puts_(b, " ");

@@ -9,6 +9,7 @@
  * item is errAEDescNotFound. Duplicates are deep copies.
  */
 #include "AE_Finch.h"
+#include <mach/mach.h>
 
 #define AE_MAGIC 0x46416544u /* 'FAeD' */
 
@@ -103,7 +104,7 @@ ae_find(struct ae_items *items, AEKeyword key)
 }
 
 static OSErr
-items_insert(struct ae_items *items, long at, AEKeyword key, const AEDesc *d)
+grow(struct ae_items *items)
 {
     if (items->count == items->cap) {
         long cap = items->cap ? items->cap * 2 : 4;
@@ -113,6 +114,25 @@ items_insert(struct ae_items *items, long at, AEKeyword key, const AEDesc *d)
         items->v = v;
         items->cap = cap;
     }
+    return noErr;
+}
+
+/* Appends an item, which takes the descriptor over (if it succeeds). */
+OSErr
+ae_items_append(struct ae_items *items, AEKeyword key, const AEDesc *d)
+{
+    OSErr e = grow(items);
+    if (!e)
+        items->v[items->count++] = (struct ae_item){key, *d};
+    return e;
+}
+
+static OSErr
+items_insert(struct ae_items *items, long at, AEKeyword key, const AEDesc *d)
+{
+    OSErr full = grow(items);
+    if (full)
+        return full;
     AEDesc copy;
     OSErr e = AEDuplicateDesc(d, &copy);
     if (e)
@@ -178,6 +198,8 @@ AEDisposeDesc(AEDesc *theAEDesc)
     if (s) {
         free_items(&s->items);
         free_items(&s->attrs);
+        if (s->reply_port)
+            mach_port_deallocate(mach_task_self(), s->reply_port);
         s->magic = 0;
         free(s);
     }

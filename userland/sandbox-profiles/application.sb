@@ -73,7 +73,7 @@
 (allow system-socket (socket-domain AF_UNIX))
 
 ;;; Finch's services an app uses: the window server (a UNIX socket), the
-;;; pasteboard, distributed notifications, Launch Services, keychains,
+;;; pasteboard, distributed notifications, Apple events, Launch Services, keychains,
 ;;; authorization and fonts.
 (allow network-outbound
        (literal "/tmp/finch-windowserver")
@@ -82,6 +82,7 @@
     (allow network-outbound (literal (param "WINDOW_SERVER_SOCKET"))))
 (allow mach-lookup
        (global-name "org.finch.pboard")
+       (global-name "org.finch.appleeventsd")
        (global-name "org.finch.openandsavepanel")
        (global-name "org.finch.distnoted")
        (global-name "org.finch.LaunchServices")

@@ -55,7 +55,7 @@ block-beta
     cxx["libc++,<br/>compiler-rt"]
     space:3
     t2["Processes"]
-    init["finch-init,<br/>logd, authd"]
+    init["finch-init, logd,<br/>authd,<br/>appleeventsd"]
     daemons["notifyd, configd,<br/>cron, shells"]
     space:4
     t1["Kernel"]
@@ -209,7 +209,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | libSystem | Libc, libmalloc, libpthread, libplatform, libdispatch, Libinfo, Libnotify, dyld (with Finch's shared cache) | Apple open source | |
 | libSystem | libxpc, libcorecrypto, libsystem_* (sandbox, trace, secinit, ...) | Finch | |
 | libSystem | libc++, compiler-rt | LLVM | |
-| Processes | finch-init, finch-logd, finch-pboardd, authd, finch-update, finch-setup, finch-distnoted, panel, dialog and alert agents (finch-usernotificationcenter shows CFUserNotification's), scutil, networksetup, security, kextload | Finch | |
+| Processes | finch-init, finch-logd, finch-pboardd, authd, finch-update, finch-setup, finch-distnoted, finch-appleeventsd (finds processes' Apple event ports), panel, dialog and alert agents (finch-usernotificationcenter shows CFUserNotification's), scutil, networksetup, security, kextload | Finch | |
 | Processes | notifyd, syslogd, configd, diskarbitrationd, mDNSResponder, cron, login, su, bash, zsh, file/shell/text/system commands | Apple open source | |
 | Kernel | XNU xnu-12377.101.15 | Apple open source | |
 | Kernel | FinchSandbox | Finch | Enforces compiled sandbox profiles |

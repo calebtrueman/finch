@@ -11,10 +11,11 @@ frameworks into the image.
 ## What works
 
 - LaunchServices registers app bundles and reads their document types and URL
-  schemes. It finds apps and handlers and launches local apps. Its type functions
-  use Finch's UniformTypeIdentifiers database.
+  schemes. It finds apps and handlers, launches local apps and sends them what to
+  open. Its type functions use Finch's UniformTypeIdentifiers database.
 - Apple event descriptors hold values, lists and records. They support copying,
-  coercion, flattening and local event handlers. Foundation owns
+  coercion and flattening, in the byte format macOS uses. Events go to handlers in
+  this process and in others (below). Foundation owns
   `NSAppleEventDescriptor`, `NSAppleEventManager` and `NSUserActivity`, as Apple
   does. LaunchServices re-exports the activity symbols that Apple exposes there.
 - CarbonCore covers the filesystem, resource and type helpers in the comparison
@@ -23,10 +24,71 @@ frameworks into the image.
 
 ## Current limits
 
-Apple events do not travel between processes yet. User activities keep local
-state; they do not reach Handoff, Spotlight or Siri. Metadata queries are basic
+User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries are basic
 filesystem queries. DictionaryServices and SearchKit are not implemented.
-Some Apple event suspension methods and private CoreServices helpers remain.
+Some private CoreServices helpers remain.
+
+## Apple events between processes
+
+A process that installs a handler, or asks for `AEGetRegisteredMachPort`, has a
+Mach port for events. `finch-appleeventsd` (`userland/appleeventsd`), one root
+LaunchDaemon with the service `org.finch.appleeventsd`, gives a sender the right to
+another process's port. The events do not go through it. `AESendMessage`
+(`AE/AETransport.c`) sends the flattened event as one Mach message with a send-once
+right for the reply; if the receiver dies, the kernel reports it on that right and
+the sender gets `connectionInvalid`.
+
+- **Addresses:** process serial number, process ID, bundle identifier, application
+  URL and Mach port. A PSN is `{1, pid}`, as in HIServices.
+- **Who sent it:** the sender attributes (process ID, user and group IDs, audit
+  token) come from the message's audit trailer. What a sender writes in them is
+  replaced.
+- **Who may send:** a process of the same user, or root. A sandboxed app also needs
+  the receiver's code-signing identifier in its
+  `com.apple.security.scripting-targets` or
+  `com.apple.security.temporary-exception.apple-events` entitlement; otherwise it
+  gets `errAEEventNotPermitted`. The access groups of `scripting-targets` are not
+  checked.
+- **Consent:** Finch has no prompt and no record of what a user allowed.
+  `AEDeterminePermissionToAutomateTarget` returns what a send would be allowed:
+  `noErr`, `errAEEventNotPermitted`, or `procNotFound` if the target handles no
+  events.
+- **Dispatch:** events are handled on the main run loop. While the main thread is in
+  `ReceiveNextEvent` and would take `kEventAppleEvent`, they go to the Carbon event
+  queue instead, and `AEProcessEvent` handles them.
+- **Suspending:** AE keeps a suspended event until it is resumed. HIToolbox's calls
+  and `NSAppleEventManager`'s are both over it.
+
+Launch Services (`LSOpen.m`) and `NSWorkspace` start an app suspended, ask the
+daemon to hold a port for it, send `oapp`, `odoc`, `pdoc` or `GURL` there, and let
+it run. The app finds the events waiting when it checks in. A running app gets
+`rapp`, `odoc`, `pdoc` or `GURL`; a file's sandbox extensions go in the event.
+AppKit (`FinchAppleEvents.m`) handles them and calls the delegate, between
+`applicationWillFinishLaunching:` and `applicationDidFinishLaunching:` at launch.
+`NSRunningApplication`'s `terminate` sends `quit`; it falls back to `SIGTERM` for
+a process that handles no events. If the daemon cannot be reached, files go on a
+new app's command line, as before.
+
+Differences from macOS, and what is missing:
+
+- A plain CoreFoundation tool's events are handled by its main run loop. macOS's
+  are not unless HIToolbox is loaded.
+- `AESend`'s idle and filter procedures are not called. `AEInteractWithUser`,
+  `AEResetTimer`, the `AEBuild` and `AEStream` calls and remote addresses are
+  missing.
+- Restarting `finch-appleeventsd` loses the registrations of running processes.
+- A sandboxed app cannot open other apps, because Launch Services runs inside the
+  caller.
+- `NSWorkspaceOpenConfiguration`'s `appleEvent` is not sent. An app that Launch
+  Services starts still comes to the front when the opener asked it not to.
+- AppleScript's `tell application` can activate, quit, open and open a location.
+  Other commands are not sent.
+
+`finch-appleevents-test` compares flattening, suspension and two-process events
+with Apple's. `finch-appleevents-finch-test` covers the daemon, the Carbon queue
+and app launching against `appleevents-finch-test.expected`, with a daemon under a
+private name (`FINCH_APPLEEVENTSD`). `tools/vm/test-appleevents.sh` runs them in the
+VM.
 
 The private `LSApplicationWorkspace.openApplicationWithBundleID:` call differs
 from Apple's for the test fixture. Apple's returns NO; Finch's local launcher

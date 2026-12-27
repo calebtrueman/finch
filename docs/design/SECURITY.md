@@ -280,7 +280,7 @@ handed to an app at launch comes with extensions: LaunchServices
 passes them in `FINCH_SANDBOX_EXTENSIONS`; `libsystem_secinit` takes that
 variable out of every process's environment and consumes the tokens once the
 sandbox is on, so a document opened from Finder or `open` is the app's to read
-and save. `application.sb` takes the app's window server socket as the
+and save. A running app gets them in the Apple event (CORESERVICES.md). `application.sb` takes the app's window server socket as the
 `WINDOW_SERVER_SOCKET` parameter (secinit passes `FINCH_WINDOWSERVER_SOCKET`,
 else `/private/tmp/finch-windowserver`) and allows connecting to just it.
 Foundation's atomic writes fall back to writing in place when the sandbox
