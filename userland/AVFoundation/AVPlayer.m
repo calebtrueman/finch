@@ -733,6 +733,8 @@ host_seconds(void)
     _fappliesMediaSelectionCriteriaAutomatically = flag;
 }
 + (BOOL)eligibleForHDRPlayback { return NO; }
+/* (for WebKit) The best range to play for displays: standard, as Finch plays no other; nil without displays. */
++ (NSString *)preferredVideoRangeForDisplays:(NSArray<NSNumber *> *)displays { return displays.count ? AVVideoRangeSDR : nil; }
 
 - (void)setMediaSelectionCriteria:(AVPlayerMediaSelectionCriteria *)criteria forMediaCharacteristic:(AVMediaCharacteristic)characteristic
 {

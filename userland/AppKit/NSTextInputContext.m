@@ -20,7 +20,11 @@ static NSString *const kUSLayout = @"com.apple.keylayout.US";
     BOOL _acceptsGlyphInfo;
     NSArray *_allowedLocales;
     NSString *_selectedSource;
+    BOOL _showsCursorAccessories;
 }
+/* (marks beside the cursor, as for Caps Lock or dictation: kept, Finch shows none) */
+- (BOOL)showsCursorAccessories { return _showsCursorAccessories; }
+- (void)setShowsCursorAccessories:(BOOL)flag { _showsCursorAccessories = flag; }
 
 static NSTextInputContext *active_context;
 
