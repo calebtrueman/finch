@@ -8,6 +8,7 @@
  * whole frame).
  */
 #include "ImageIOInternal.h"
+#include <atomic>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
@@ -131,6 +132,16 @@ sniff(const uint8_t *p, size_t n)
     return -1;
 }
 
+/* The only types this process reads, once it said so; every other stays unknown. */
+static std::atomic<CFArrayRef> allowed_types;
+
+static bool
+is_allowed(int format)
+{
+    CFArrayRef types = allowed_types;
+    return !types || CFArrayContainsValue(types, CFRangeMake(0, CFArrayGetCount(types)), uti_string(format));
+}
+
 /* Called with the lock held after the bytes change. */
 static void
 update(CGImageSourceRef s)
@@ -139,7 +150,7 @@ update(CGImageSourceRef s)
     size_t n = s->data ? (size_t)CFDataGetLength(s->data) : 0;
     if (!s->type) {
         int f = n ? sniff(p, n) : -1;
-        if (f < 0)
+        if (f < 0 || !is_allowed(f))
             return;
         s->type = uti_string(f);
         s->codec = formats[f].create();
@@ -395,8 +406,22 @@ CGImageSourceCopyAuxiliaryDataInfoAtIndex(CGImageSourceRef s, size_t i, CFString
 OSStatus
 CGImageSourceSetAllowableTypes(CFArrayRef types)
 {
-    return 0;
+    /* once in a process: what is refused can't be allowed again */
+    CFArrayRef none = NULL, copy = types ? CFArrayCreateCopy(NULL, types) : NULL;
+    if (copy && allowed_types.compare_exchange_strong(none, copy))
+        return noErr;
+    if (copy)
+        CFRelease(copy);
+    return -50; /* paramErr */
 }
+
+/* Every decoder here is software already. */
+extern "C" OSStatus CGImageSourceDisableHardwareDecoding(void);
+OSStatus CGImageSourceDisableHardwareDecoding(void) { return noErr; }
+
+/* Apple's says yes and still reads each type it writes itself; Finch has no riskier way of decoding to give up. */
+extern "C" OSStatus CGImageSourceEnableRestrictedDecoding(void);
+OSStatus CGImageSourceEnableRestrictedDecoding(void) { return noErr; }
 
 CGImageRef
 CGImageSourceCreateImageAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef options)

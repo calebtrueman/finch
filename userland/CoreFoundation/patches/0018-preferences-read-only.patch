@@ -1,0 +1,28 @@
+CFXMLPreferencesDomain.c: a process that called _CFPrefsSetReadOnly() keeps its changes in
+memory and writes no file, as Apple's CoreFoundation does (WebKit's processes).
+
+diff --git a/Sources/CoreFoundation/CFXMLPreferencesDomain.c b/Sources/CoreFoundation/CFXMLPreferencesDomain.c
+--- a/Sources/CoreFoundation/CFXMLPreferencesDomain.c
++++ b/Sources/CoreFoundation/CFXMLPreferencesDomain.c
+@@ -471,6 +471,8 @@
+ static void setXMLDomainIsWorldReadable(CFTypeRef context, void *domain, Boolean isWorldReadable) {
+     ((_CFXMLPreferencesDomain *)domain)->_isWorldReadable = isWorldReadable;
+ }
++
++CF_PRIVATE Boolean _CFPrefsAreReadOnly(void);
+ 
+ static Boolean synchronizeXMLDomain(CFTypeRef context, void *xmlDomain) {
+     _CFXMLPreferencesDomain *domain = (_CFXMLPreferencesDomain *)xmlDomain;
+@@ -490,6 +492,12 @@
+             CFRelease(cachedDict);
+             domain->_domainDict = NULL;
+         }
++        __CFUnlock(&domain->_lock);
++        return true;
++    }
++
++    if (_CFPrefsAreReadOnly()) {
++        // the process keeps its changes to itself: nothing is written, and that is a success
+         __CFUnlock(&domain->_lock);
+         return true;
+     }

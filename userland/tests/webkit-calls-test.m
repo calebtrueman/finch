@@ -120,6 +120,34 @@ commits(void)
     printf(", then %s\n", [order componentsJoinedByString:@", "].UTF8String);
 }
 
+extern OSStatus CGImageSourceSetAllowableTypes(CFArrayRef types), CGImageSourceDisableHardwareDecoding(void),
+    CGImageSourceEnableRestrictedDecoding(void);
+extern void _CFPrefsSetReadOnly(Boolean readOnly), _CFPrefsSetDirectModeEnabled(Boolean enabled);
+
+/* What WebKit's processes give up before they touch a page. For good, so it comes last. */
+static void
+restrictions(void)
+{
+    printf("no hardware %d, restricted %d\n", (int)CGImageSourceDisableHardwareDecoding(), (int)CGImageSourceEnableRestrictedDecoding());
+    static const unsigned char gif[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3b};
+    for (int k = 0; k < 2; k++) {
+        if (k)
+            printf("allow PNG: %d, then GIF: %d\n", (int)CGImageSourceSetAllowableTypes((__bridge CFArrayRef)@[ @"public.png" ]),
+                   (int)CGImageSourceSetAllowableTypes((__bridge CFArrayRef)@[ @"com.compuserve.gif" ]));
+        CGImageSourceRef s = CGImageSourceCreateWithData((__bridge CFDataRef)[NSData dataWithBytes:gif length:sizeof(gif)], NULL);
+        printf("a GIF: type %s, %zu images, status %d\n", CGImageSourceGetType(s) ? "known" : "unknown", CGImageSourceGetCount(s), (int)CGImageSourceGetStatus(s));
+        CFRelease(s);
+    }
+    _CFPrefsSetDirectModeEnabled(true);
+    _CFPrefsSetReadOnly(true);
+    CFStringRef app = CFSTR("org.finch.test.readonly");
+    CFPreferencesSetAppValue(CFSTR("key"), CFSTR("value"), app);
+    printf("read-only preferences: synchronize %d", CFPreferencesAppSynchronize(app));
+    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("key"), app);
+    NSString *file = [@"~/Library/Preferences/org.finch.test.readonly.plist" stringByExpandingTildeInPath];
+    printf(", value kept %d, file written %d\n", value != NULL, [[NSFileManager defaultManager] fileExistsAtPath:file]);
+}
+
 extern id nw_context_create(const char *name) __attribute__((ns_returns_retained));
 extern void nw_context_set_privacy_level(id context, int level);
 extern void nw_parameters_set_context(nw_parameters_t parameters, id context);
@@ -203,6 +231,7 @@ main(void)
         commits();
         names();
         xslt();
+        restrictions();
     }
     return 0;
 }

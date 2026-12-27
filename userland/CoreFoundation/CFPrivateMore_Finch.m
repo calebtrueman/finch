@@ -54,7 +54,19 @@ static CFPreferencesDomainRef container_preferences_domain(CFStringRef applicati
                                                              CFStringRef container);
 
 /* (Finch has no managed preferences: nothing is forced) */
-FINCH_EXPORT Boolean
+FINCH_EXPORT /* What a sandboxed helper sets before it reads any preference. Finch has no preferences daemon: every
+   process reads the files itself, which is Apple's "direct mode", so there is nothing to switch. */
+CF_EXPORT void _CFPrefsSetDirectModeEnabled(Boolean enabled);
+void _CFPrefsSetDirectModeEnabled(Boolean enabled) { (void)enabled; }
+
+/* From then on what the process sets stays in its memory, and synchronizing says it worked. */
+static _Atomic(Boolean) prefs_read_only;
+CF_EXPORT void _CFPrefsSetReadOnly(Boolean readOnly);
+CF_PRIVATE Boolean _CFPrefsAreReadOnly(void);
+void _CFPrefsSetReadOnly(Boolean readOnly) { prefs_read_only = readOnly; }
+Boolean _CFPrefsAreReadOnly(void) { return prefs_read_only; }
+
+Boolean
 CFPreferencesAppValueIsForced(CFStringRef key, CFStringRef applicationID)
 {
     return false;
