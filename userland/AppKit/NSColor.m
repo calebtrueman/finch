@@ -710,7 +710,7 @@ system_color(NSString *name)
         return [c isKindOfClass:[NSDynamicSystemColor class]] ? [(NSDynamicSystemColor *)c _resolved] : c;
     }
     CGFloat c[4] = {_r, _g, _b, _a};
-    if ([_catalog isEqualToString:@"System"])
+    if ([_catalog isEqualToString:@"System"] && !FinchStandardColorsWanted())
         FinchThemeColorComponents(_name, c); /* the theme's value, if it has one */
     return space_color([NSColorSpace sRGBColorSpace], c, 4);
 }

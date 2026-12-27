@@ -4,6 +4,7 @@
  * AppleInterfaceStyle Dark, or an app's or view's own) draw in the theme's
  * Night values (FinchTheme.m); Classic has light values only.
  */
+#import "FinchTheme.h"
 #import "NSView_Finch.h"
 
 NSAppearanceName const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
@@ -113,6 +114,19 @@ known(NSAppearanceName name)
 {
     [current autorelease];
     current = [appearance retain];
+}
+
+/* WebKit draws web pages between these two: a page gets the standard system colours, black on
+   white, whatever the theme (userland/WebKit/patches). They nest, thread by thread. A dark page
+   keeps the theme's Night values: Finch has no other dark ones. */
+static _Thread_local int standard_colors;
++ (void)_finchBeginStandardColors { standard_colors++; }
++ (void)_finchEndStandardColors { standard_colors--; }
+
+BOOL
+FinchStandardColorsWanted(void)
+{
+    return standard_colors > 0 && !FinchThemeIsNight();
 }
 
 + (NSAppearance *)currentDrawingAppearance

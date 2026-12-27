@@ -1,0 +1,43 @@
+A page's default colors are the standard ones, black on white, whatever theme Finch's AppKit draws in: sites are
+written for that. AppKit's two methods say where a page's colors begin and end.
+
+diff --git a/Source/WebCore/platform/mac/LocalDefaultSystemAppearance.mm b/Source/WebCore/platform/mac/LocalDefaultSystemAppearance.mm
+index 8173083b..27ed21e6 100644
+--- a/Source/WebCore/platform/mac/LocalDefaultSystemAppearance.mm
++++ b/Source/WebCore/platform/mac/LocalDefaultSystemAppearance.mm
+@@ -32,12 +32,26 @@
+ #import <AppKit/NSAppearance.h>
+ #import <pal/spi/mac/NSAppearanceSPI.h>
+ 
++// Finch's AppKit has themes. A page gets the standard system colors in any of them, as sites expect.
++@interface NSAppearance (FinchPages)
+++ (void)_finchBeginStandardColors;
+++ (void)_finchEndStandardColors;
++@end
++
+ namespace WebCore {
+ 
++static bool hasFinchThemes()
++{
++    static bool result = [NSAppearance respondsToSelector:@selector(_finchBeginStandardColors)];
++    return result;
++}
++
+ LocalDefaultSystemAppearance::LocalDefaultSystemAppearance(bool useDarkAppearance, const Color& tintColor)
+ {
+     m_savedSystemAppearance = [NSAppearance currentDrawingAppearance];
+     m_usingDarkAppearance = useDarkAppearance;
++    if (hasFinchThemes())
++        [NSAppearance _finchBeginStandardColors];
+ 
+ ALLOW_DEPRECATED_DECLARATIONS_BEGIN
+     RetainPtr appearance = [NSAppearance appearanceNamed:m_usingDarkAppearance ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+@@ -54,6 +68,8 @@
+ ALLOW_DEPRECATED_DECLARATIONS_BEGIN
+     [NSAppearance setCurrentAppearance:m_savedSystemAppearance.get()];
+ ALLOW_DEPRECATED_DECLARATIONS_END
++    if (hasFinchThemes())
++        [NSAppearance _finchEndStandardColors];
+ }
+ 
+ }

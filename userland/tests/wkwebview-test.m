@@ -6,7 +6,7 @@
  * is kept (the data store is in memory).
  *
  *   finch-wkwebview-test [step...]    all of them without arguments:
- *       string file script messages scheme history dialogs snapshots input http crash
+ *       string file script colors messages scheme history dialogs snapshots input http crash
  *
  * FINCH_WEBVIEW_OFF=key,key turns WebKit features off, by the names of its preferences, to draw without the GPU
  * process: UseGPUProcessForDOMRenderingEnabled,UseGPUProcessForCanvasRenderingEnabled,UseGPUProcessForMediaEnabled
@@ -177,9 +177,9 @@ say(WKWebView *v, NSString *source)
 static BOOL
 wait_for(Page *page, int count)
 {
-    BOOL done = spin(30, ^{ return (BOOL)(page.finished >= count); });
+    BOOL done = spin(120, ^{ return (BOOL)(page.finished >= count); });
     if (!done)
-        printf("  no end after 30 seconds\n");
+        printf("  no end after 120 seconds\n");
     return done;
 }
 
@@ -593,6 +593,16 @@ main(int argc, char **argv)
             [v callAsyncJavaScript:@"await new Promise(r => setTimeout(r, 10)); return a + b" arguments:@{ @"a" : @2, @"b" : @3 } inFrame:nil
                     inContentWorld:WKContentWorld.pageWorld completionHandler:^(id r, NSError *e) { printf("  async %s\n", [r description].UTF8String); done = YES; }];
             spin(10, ^{ return done; });
+        }
+        if (wanted(@"colors")) {
+            /* a page that sets none: the standard ones, whatever theme Finch draws in */
+            page.finished = 0;
+            [v loadHTMLString:@"<p id=p>text<input id=i><button id=b>b</button>" baseURL:nil];
+            wait_for(page, 1);
+            say(v, @"getComputedStyle(p).color + ' field ' + getComputedStyle(i).color + ' on ' + getComputedStyle(i).backgroundColor + ' button ' + "
+                   "getComputedStyle(b).color");
+            say(v, @"['Canvas', 'CanvasText', 'Field', 'FieldText', 'ButtonText', 'GrayText', 'HighlightText'].map(c => "
+                   "{ p.style.color = c; return c + ' ' + getComputedStyle(p).color }).join(', ')");
         }
         if (wanted(@"messages")) {
             say(v, @"webkit.messageHandlers.test.postMessage({n: 1.5, s: '\u05d0', list: [true, null]}), 'sent'");

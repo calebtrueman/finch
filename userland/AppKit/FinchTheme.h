@@ -18,6 +18,8 @@ FINCH_THEME_HIDDEN BOOL FinchThemeIsClassic(void);
 FINCH_THEME_HIDDEN BOOL FinchThemeIsNight(void);
 /* A system colour's value in the theme for the current appearance; NO if the theme leaves it out. */
 FINCH_THEME_HIDDEN BOOL FinchThemeColorComponents(NSString *name, CGFloat rgba[4]);
+/* Whether WebKit is drawing a light page, which takes the standard colours instead (NSAppearance.m). */
+FINCH_THEME_HIDDEN BOOL FinchStandardColorsWanted(void);
 /* A palette colour (canvas, slate, ink, graphite, accent, selection, outline, edgeHighlight), or nil. */
 FINCH_THEME_HIDDEN NSColor *FinchThemePaletteColor(NSString *name);
 /* A metric (window corner radii, outline widths, ...), or `fallback`. */

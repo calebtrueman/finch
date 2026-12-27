@@ -276,14 +276,15 @@ for entry in "${COMPARE[@]}"; do
         elif [[ "${name}" == wkwebview-test ]]; then
             "${bin}" > "${TMP}/apple" 2> "${TMP}/apple.err"
             apple_status=$?
-            # (a profile Finch's libsandbox compiles is for Finch's kernel)
+            # (a profile Finch's libsandbox compiles is for Finch's kernel. WebKit's processes find Finch's fonts by
+            # the last variable. They run in Finch's own theme, not Classic: pages look the same in both.)
             mkdir -p "${TMP}/weblib"
             cp -P "${TMP}/lib/"* "${TMP}/weblib/"
             rm "${TMP}/weblib/libsandbox.1.dylib"
             libs="${LIBS/${TMP}\/lib:/${TMP}/weblib:}"
             fw="${WEBKIT}:${WEBKIT}/WebKit.framework/Versions/A/Frameworks:${FW}"
             DYLD_FRAMEWORK_PATH="${fw}" DYLD_LIBRARY_PATH="${libs}" __XPC_DYLD_FRAMEWORK_PATH="${fw//build\/root/${FINCH_ROOT}/build/root}" \
-                __XPC_DYLD_LIBRARY_PATH="${libs//build\/root/${FINCH_ROOT}/build/root}" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" > "${TMP}/finch" 2> "${TMP}/finch.err"
+                __XPC_DYLD_LIBRARY_PATH="${libs//build\/root/${FINCH_ROOT}/build/root}" __XPC_FINCH_FONT_DIRS="${FINCH_ROOT}/${R}/Fonts" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" > "${TMP}/finch" 2> "${TMP}/finch.err"
             finch_status=$?
         else
             "${bin}" ${args} > "${TMP}/apple" 2> "${TMP}/apple.err"

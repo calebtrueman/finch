@@ -212,7 +212,7 @@ process; in the image they aren't there.
 ### WKWebView on Finch's frameworks
 
 `wkwebview-test` runs WebKit with its three processes (pages, network, GPU) on the build Mac, once
-with Apple's frameworks and once with Finch's. The 180 lines it prints are the same:
+with Apple's frameworks and once with Finch's. The 187 lines it prints are the same:
 
 - a page from a string and from a file: text, the box of every element, its colours in a snapshot;
 - script and its results, exceptions, `callAsyncJavaScript`, user scripts, message handlers;
@@ -238,10 +238,9 @@ perhaps for that reason.
 
 What differs or is missing:
 
-- a page that names no colours has those of Finch's theme, since WebKit asks AppKit for the text's
-  and the background's: dark grey on cream where Safari has black on white. A site that sets only one
-  of the two may look wrong;
-- a text field is 138 points wide where Apple's is 156, by the system font's average width;
+- a page that names no colours is black on white in every theme, as in Safari. A dark page
+  (`color-scheme: dark`) has the values of Finch's Night theme, not macOS's dark ones;
+- a text field is 155 points wide where Apple's is 156, by the system font's digits;
 - not tried: downloads, uploads, WebSocket, service workers, storage kept on disk, media, printing, PDF, full
   screen, drag and drop, input methods, the inspector, web extensions;
 - accessibility doesn't cross processes, there is no push and no passkeys, and WebGL, WebGPU, WebRTC and
@@ -270,6 +269,9 @@ Apple's published tree expects Apple's internal SDK in places. What the public o
 
 For WebKit there is a second patch, for what needs a system service Finch lacks (push, passwords
 kept by the system, process assertions), and settings that turn off WebTransport, Liquid Glass and a few smaller features.
+
+A third patch tells Finch's AppKit when WebCore asks it for a page's colours, so that these don't
+follow the theme.
 
 ### The plan
 
