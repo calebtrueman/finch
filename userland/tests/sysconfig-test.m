@@ -107,6 +107,12 @@ errors(void)
 }
 
 static void
+storeReleased(const void *info)
+{
+    ++*(int *)info;
+}
+
+static void
 store(void)
 {
     printf("== dynamic store\n");
@@ -171,6 +177,21 @@ store(void)
     printf("run loop source %d\n", src != NULL);
     if (src)
         CFRelease(src);
+    printf("dispatch queue beside a source %d", SCDynamicStoreSetDispatchQueue(s, dispatch_get_main_queue()));
+    printf(" error %d\n", SCError());
+    /* a store its owner lets go of lives while its source is in a run loop */
+    static int released;
+    released = 0;
+    SCDynamicStoreContext context = {0, &released, NULL, storeReleased, NULL};
+    SCDynamicStoreRef held = SCDynamicStoreCreate(NULL, CFSTR("finch-sysconfig-test-held"), NULL, &context);
+    CFRunLoopSourceRef source = SCDynamicStoreCreateRunLoopSource(NULL, held, 0);
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+    CFRelease(held);
+    printf("store released %d", released);
+    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+    printf(", source removed %d", released);
+    CFRelease(source);
+    printf(", source released %d\n", released);
     SCDynamicStoreRef q = SCDynamicStoreCreate(NULL, CFSTR("finch-sysconfig-test-q"), NULL, NULL);
     dispatch_queue_t queue = dispatch_queue_create("sc", NULL);
     printf("dispatch queue %d", SCDynamicStoreSetDispatchQueue(q, queue));

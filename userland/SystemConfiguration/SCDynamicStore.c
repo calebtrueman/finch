@@ -1090,11 +1090,18 @@ static void signalStore(Store *s)
 			CFRelease(s);
 		});
 	}
-	if (s->source) {
-		CFRunLoopSourceSignal(s->source);
-		for (CFIndex i = 0; s->runLoops && i < CFArrayGetCount(s->runLoops); i++)
-			CFRunLoopWakeUp((CFRunLoopRef)CFArrayGetValueAtIndex(s->runLoops, i));
+	pthread_mutex_lock(&storeLock);
+	CFRunLoopSourceRef source = s->source ? (CFRunLoopSourceRef)CFRetain(s->source) : NULL;
+	CFArrayRef runLoops = source && s->runLoops ? CFArrayCreateCopy(NULL, s->runLoops) : NULL;
+	pthread_mutex_unlock(&storeLock);
+	if (source) {
+		CFRunLoopSourceSignal(source);
+		for (CFIndex i = 0; runLoops && i < CFArrayGetCount(runLoops); i++)
+			CFRunLoopWakeUp((CFRunLoopRef)CFArrayGetValueAtIndex(runLoops, i));
+		CFRelease(source);
 	}
+	if (runLoops)
+		CFRelease(runLoops);
 }
 
 static void recordChanges(Store *s, CFArrayRef keys)
@@ -1312,7 +1319,15 @@ static void sourceCancel(void *info, CFRunLoopRef rl, CFStringRef mode)
 	CFIndex i = s->runLoops ? CFArrayGetFirstIndexOfValue(s->runLoops, CFRangeMake(0, CFArrayGetCount(s->runLoops)), rl) : kCFNotFound;
 	if (i != kCFNotFound)
 		CFArrayRemoveValueAtIndex(s->runLoops, i);
+	/* The source holds the store and the store the source, till it's in no run loop. */
+	CFRunLoopSourceRef unused = NULL;
+	if (s->runLoops && CFArrayGetCount(s->runLoops) == 0) {
+		unused = s->source;
+		s->source = NULL;
+	}
 	pthread_mutex_unlock(&storeLock);
+	if (unused)
+		CFRelease(unused);
 }
 
 CFRunLoopSourceRef SCDynamicStoreCreateRunLoopSource(CFAllocatorRef allocator, SCDynamicStoreRef store, CFIndex order)
@@ -1324,12 +1339,16 @@ CFRunLoopSourceRef SCDynamicStoreCreateRunLoopSource(CFAllocatorRef allocator, S
 		_SCErrorSet(kSCStatusNotifierActive);
 		return NULL;
 	}
+	/* The source holds the store: a program may release its store and remove the source later. */
+	pthread_mutex_lock(&storeLock);
 	if (!s->source) {
-		CFRunLoopSourceContext ctx = {0, s, NULL, NULL, NULL, NULL, NULL, sourceSchedule, sourceCancel, sourcePerform};
+		CFRunLoopSourceContext ctx = {0, s, CFRetain, CFRelease, NULL, NULL, NULL, sourceSchedule, sourceCancel, sourcePerform};
 		s->source = CFRunLoopSourceCreate(allocator, order, &ctx);
 	}
-	_SCErrorSet(kSCStatusOK);
-	return (CFRunLoopSourceRef)CFRetain(s->source);
+	CFRunLoopSourceRef source = s->source ? (CFRunLoopSourceRef)CFRetain(s->source) : NULL;
+	pthread_mutex_unlock(&storeLock);
+	_SCErrorSet(source ? kSCStatusOK : kSCStatusFailed);
+	return source;
 }
 
 Boolean SCDynamicStoreSetDispatchQueue(SCDynamicStoreRef store, dispatch_queue_t queue)
@@ -1338,7 +1357,7 @@ Boolean SCDynamicStoreSetDispatchQueue(SCDynamicStoreRef store, dispatch_queue_t
 		return false;
 	Store *s = (Store *)store;
 	if (queue && (s->queue || s->source)) {
-		_SCErrorSet(kSCStatusInvalidArgument);
+		_SCErrorSet(kSCStatusNotifierActive);
 		return false;
 	}
 	if (s->queue)
