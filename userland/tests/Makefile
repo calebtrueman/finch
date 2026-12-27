@@ -1328,7 +1328,8 @@ clean:
 	rm -f $(OUT)/finch-extaudiofile-test $(OUT)/finch-audiounit-test $(OUT)/finch-audioqueue-test $(OUT)/finch-avaudio-buffer-test $(OUT)/finch-mdnsd-test
 	rm -f $(OUT)/finch-avaudio-file-test $(OUT)/finch-avaudio-converter-test
 	rm -f $(OUT)/finch-configd-service-test $(OUT)/finch-diskarbitration-session-test
-	rm -f $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-contained-service
+	rm -f $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-contained-service $(OUT)/finch-configd-dns-test $(OUT)/finch-dns-configuration-test
+	rm -rf $(OUT)/configd-dns-test.include
 	rm -f $(OUT)/finch-account-tools-test
 	rm -f $(OUT)/finch-account-login-test
 	rm -f $(OUT)/finch-configd-network-test
@@ -1697,7 +1698,7 @@ all: $(OUT)/finch-avexport-test
 all: $(OUT)/finch-audiounit-effects-test $(OUT)/finch-avaudio-unit-test
 all: $(OUT)/finch-itemprovider-test $(OUT)/finch-formatters2-test $(OUT)/finch-urlcache-test $(OUT)/finch-appkit-small3-test $(OUT)/finch-compositional-test $(OUT)/finch-filepromise-test $(OUT)/finch-appkit-swift2-test $(OUT)/finch-private-calls-test $(OUT)/finch-mobilegestalt-test $(OUT)/finch-utilities-test $(OUT)/finch-foundation-audit-test $(OUT)/finch-tree-test $(OUT)/finch-tree-controller-test $(OUT)/finch-controllers-coredata-test $(OUT)/finch-browser-bindings-test $(OUT)/finch-outline-tree-test $(OUT)/finch-persistent-document-test $(OUT)/finch-appkit-swift3-test $(OUT)/finch-appkit-small4-test $(OUT)/finch-xml-test $(OUT)/finch-document-more-test $(OUT)/finch-textview-more-test $(OUT)/finch-windowing-more-test $(OUT)/finch-appkit-drag-window-test $(OUT)/finch-appkit-drag-apps-test $(OUT)/finch-outline-bindings-test $(OUT)/finch-typeselect-test $(OUT)/finch-screencapturekit-test $(OUT)/finch-appkit-screencapture-test $(OUT)/finch-appkit-compat-test $(OUT)/finch-pdf-image-rep-test $(OUT)/finch-sounddesc-test $(OUT)/finch-avasset-test $(OUT)/finch-avreader-test $(OUT)/finch-avwriter-test $(OUT)/finch-avimage-test $(OUT)/finch-avplayer-test $(OUT)/finch-appkit-avplayer-test $(OUT)/finch-opengl-test $(OUT)/finch-appkit-opengl-test $(OUT)/finch-appkit-typedstream-test $(OUT)/finch-system-images-test $(OUT)/finch-quartzfilters-test $(OUT)/finch-printcore-test $(OUT)/finch-symbols-test $(OUT)/finch-symbol-effects-test $(OUT)/finch-symbol-effects-swift-test $(OUT)/finch-appkit-symbol-effects-test $(OUT)/finch-appkit-symbol-motion-test $(OUT)/finch-appkit-symbol-effects-swift-test $(OUT)/finch-data-detection-test $(OUT)/finch-pasteboard-detection-test
 all: $(OUT)/finch-configd-service-test $(OUT)/finch-diskarbitration-session-test
-all: $(OUT)/finch-configd-daemon-test
+all: $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-dns-test $(OUT)/finch-dns-configuration-test
 all: $(OUT)/finch-configd-contained-service
 all: $(OUT)/finch-account-tools-test
 all: $(OUT)/finch-account-login-test
@@ -1764,12 +1765,19 @@ $(OUT)/finch-account-tools-test: ../account-tools/tests/account_tools_test.c ../
 $(OUT)/finch-account-login-test: account-login-test.c ../account-tools/account_tools.h ../../build/root/usr/lib/system/libfinchaccount.dylib
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -F$(shell xcrun --sdk macosx --show-sdk-path)/System/Library/Frameworks/OpenDirectory.framework/Frameworks -o $@ $< -L../../build/root/usr/lib/system -lfinchaccount -lpam -framework OpenDirectory -framework CoreFoundation
-$(OUT)/finch-configd-contained-service: configd-contained-service.c ../oss/configd.daemon.c
+$(OUT)/finch-configd-contained-service: configd-contained-service.c ../oss/configd.daemon.c ../oss/configd.dns.c
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreFoundation
-$(OUT)/finch-configd-daemon-test: configd-daemon-test.c ../oss/configd.daemon.c
+	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -I../../build/src/configd/dnsinfo -o $@ $< ../oss/configd.dns.c -framework CoreFoundation
+$(OUT)/finch-configd-dns-test: configd-dns-test.c ../oss/configd.dns.c ../oss/configd.dns.h
+	@mkdir -p $(OUT)/configd-dns-test.include/SystemConfiguration
+	@: > $(OUT)/configd-dns-test.include/SystemConfiguration/SCPrivate.h # (the reader wants it only for its log)
+	$(CC) $(CFLAGS) -fblocks -Wno-deprecated-declarations -Wno-unused-function -Wno-sign-compare -Wno-pointer-arith -I../../build/src/configd/dnsinfo -I$(OUT)/configd-dns-test.include -o $@ $<
+$(OUT)/finch-dns-configuration-test: dns-configuration-test.c
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreFoundation
+	$(CC) $(CFLAGS) -I../../build/src/configd/dnsinfo -o $@ $< -lresolv
+$(OUT)/finch-configd-daemon-test: configd-daemon-test.c ../oss/configd.daemon.c ../oss/configd.dns.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -I../../build/src/configd/dnsinfo -o $@ $< ../oss/configd.dns.c -framework CoreFoundation
 $(OUT)/finch-configd-service-test: configd-service-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fblocks -Wno-deprecated-declarations -o $@ $< -framework SystemConfiguration -framework CoreFoundation

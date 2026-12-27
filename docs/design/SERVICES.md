@@ -337,6 +337,20 @@ All nine checks in `tools/vm/test-settings.sh` pass (2026-10-11), including
 applying and removing a loopback address and writing DNS settings inside that
 private root. Unsupported network methods are refused before any changes.
 
+configd also answers `dns_configuration_copy()` (`userland/oss/configd.dns.c`, the
+service `com.apple.SystemConfiguration.DNSConfiguration`, 2026-12-27). Nothing did
+before, so the function returned NULL: Chromium then reports "Failed to read
+DnsConfig", and libresolv fell back to reading `/etc/resolv.conf`. The default resolver
+is made from that file, each file in `/etc/resolver` adds one, and the six multicast
+domains have theirs, with macOS's orders and options. The notification
+`com.apple.system.SystemConfiguration.dns_configuration` is posted when a file, an
+address or a route changes the answer. `finch-configd-dns-test` reads fixtures back
+with the pinned configd's own reader; `finch-dns-configuration-test` checks a running
+system and passes on macOS (it needs a network with a DNS server; not yet run in the
+VM). Open: per-interface ("scoped") and supplemental resolvers from network services,
+which configd has no source for; and with no `resolv.conf` the default resolver has no
+servers, as on a Mac without a network, so Chromium's message is right then.
+
 Apple's open-source Disk Arbitration daemon now builds against Finch's
 frameworks. Its launch job is included in the test image and install payload.
 A client opens and closes a disk-service session in QEMU (2026-10-11). The

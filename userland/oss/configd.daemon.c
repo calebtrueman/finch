@@ -45,6 +45,8 @@
 #define MAX_PLIST_SIZE (16 * 1024 * 1024)
 #define MAX_RESOLVER_SNAPSHOT_BYTES (64 * 1024)
 
+#include "configd.dns.h"
+
 /* The message carries the kernel token captured when it was received. */
 void xpc_dictionary_get_audit_token(xpc_object_t message, audit_token_t *token);
 
@@ -2325,6 +2327,8 @@ main(int argc, char **argv)
 		listenerEventHandler(event);
 	});
 	xpc_connection_resume(listener);
+	if (!configd_dns_start())
+		fprintf(stderr, "configd: no DNS configuration service\n");
 	dispatch_main();
 }
 #endif

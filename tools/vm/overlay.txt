@@ -316,6 +316,8 @@ build/userland/finch-avaudio-file-test /usr/local/bin/finch-avaudio-file-test
 build/userland/finch-avaudio-converter-test /usr/local/bin/finch-avaudio-converter-test
 build/userland/finch-configd-service-test /usr/local/bin/finch-configd-service-test
 build/userland/finch-configd-daemon-test /usr/local/bin/finch-configd-daemon-test
+build/userland/finch-configd-dns-test /usr/local/bin/finch-configd-dns-test
+build/userland/finch-dns-configuration-test /usr/local/bin/finch-dns-configuration-test
 build/userland/finch-configd-contained-service /usr/local/bin/finch-configd-contained-service
 build/userland/finch-configd-network-test /usr/local/bin/finch-configd-network-test
 build/userland/finch-account-tools-test /usr/local/bin/finch-account-tools-test

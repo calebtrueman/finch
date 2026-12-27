@@ -23,8 +23,11 @@ flags=(
 
 "${CC}" "${flags[@]}" \
     -c "${FINCH_ROOT}/userland/oss/configd.daemon.c" -o "${OBJ}/configd/configd.o"
+# (the layout of the DNS configuration is in the pinned configd's headers)
+"${CC}" "${flags[@]}" -I"${FINCH_ROOT}/build/src/configd/dnsinfo" \
+    -c "${FINCH_ROOT}/userland/oss/configd.dns.c" -o "${OBJ}/configd/configd.dns.o"
 "${CC}" -arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" \
-    "${OBJ}/configd/configd.o" \
+    "${OBJ}/configd/configd.o" "${OBJ}/configd/configd.dns.o" \
     -F"${FINCH_ROOT}/build/root/System/Library/Frameworks" -framework CoreFoundation \
     -L"${FINCH_ROOT}/build/userland/libxpc" -lxpc \
     -o "${OBJ}/configd/finch-configd"

@@ -1,0 +1,132 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * The DNS configuration configd serves, from files of this test's own, read
+ * back as dns_configuration_copy() reads it (the pinned configd's code).
+ * Nothing here depends on the network this computer is on.
+ */
+#include <stdio.h>
+static char fixtureFile[1024], fixtureFolder[1024];
+#define DNS_RESOLV_CONF fixtureFile
+#define DNS_RESOLVER_FOLDER fixtureFolder
+#include "../oss/configd.dns.c"
+#define my_log(level, format, ...) printf("reader: " format "\n", ##__VA_ARGS__)
+#include "dnsinfo_internal.h"
+
+static void write_file(const char *name, const char *text)
+{
+	char path[1100];
+	if (name)
+		snprintf(path, sizeof(path), "%s/%s", fixtureFolder, name);
+	else
+		strlcpy(path, fixtureFile, sizeof(path));
+	FILE *f = fopen(path, "w");
+	fputs(text, f);
+	fclose(f);
+}
+
+static void show(const char *kind, dns_resolver_t *r)
+{
+	printf("%s: domain %s, order %u, timeout %u, port %u, options %s, id %s\n", kind, r->domain ? r->domain : "none",
+	    r->search_order, r->timeout, r->port, r->options ? r->options : "none", r->cid ? r->cid : "none");
+	if (r->options && strcmp(r->options, "mdns") == 0)
+		return; /* (whose flags are the network's) */
+	for (int i = 0; i < r->n_nameserver; i++) {
+		char text[INET6_ADDRSTRLEN];
+		struct sockaddr *sa = r->nameserver[i];
+		const void *address = sa->sa_family == AF_INET ? (void *)&((struct sockaddr_in *)(void *)sa)->sin_addr
+		                                               : (void *)&((struct sockaddr_in6 *)(void *)sa)->sin6_addr;
+		inet_ntop(sa->sa_family, address, text, sizeof(text));
+		printf("  server %s port %u length %u\n", text, ntohs(((struct sockaddr_in *)(void *)sa)->sin_port), sa->sa_len);
+	}
+	for (int i = 0; i < r->n_search; i++)
+		printf("  search %s\n", r->search[i]);
+	for (int i = 0; i < r->n_sortaddr; i++) {
+		char a[INET_ADDRSTRLEN], m[INET_ADDRSTRLEN];
+		inet_ntop(AF_INET, &r->sortaddr[i]->address, a, sizeof(a));
+		inet_ntop(AF_INET, &r->sortaddr[i]->mask, m, sizeof(m));
+		printf("  sort %s %s\n", a, m);
+	}
+	if (r->n_nameserver)
+		printf("  flags %x, reach %x, interface %s\n", r->flags, r->reach_flags, r->if_name ? r->if_name : "none");
+}
+
+static void dump(const char *title)
+{
+	printf("== %s\n", title);
+	size_t length = 0;
+	uint8_t *bytes = configd_dns_configuration(7, &length);
+	if (bytes == NULL) {
+		printf("nothing\n");
+		return;
+	}
+	_dns_config_buf_t *copy = _dns_configuration_buffer_create(bytes, length);
+	dns_config_t *c = copy ? _dns_configuration_buffer_expand(copy) : NULL;
+	if (c == NULL) {
+		printf("the reader refuses it\n");
+	} else {
+		printf("version %u, generation %llu\n", c->version, (unsigned long long)c->generation);
+		for (int i = 0; i < c->n_resolver; i++)
+			show("resolver", c->resolver[i]);
+		for (int i = 0; i < c->n_scoped_resolver; i++)
+			show("scoped", c->scoped_resolver[i]);
+	}
+	free(copy);
+	free(bytes);
+}
+
+int main(void)
+{
+	char root[] = "/tmp/finch-configd-dns.XXXXXX";
+	if (mkdtemp(root) == NULL)
+		return 1;
+	snprintf(fixtureFile, sizeof(fixtureFile), "%s/resolv.conf", root);
+	snprintf(fixtureFolder, sizeof(fixtureFolder), "%s/resolver", root);
+	dump("no files");
+	write_file(NULL, "# comment\n; comment\nnameserver 127.0.0.1\nnameserver ::1\nnameserver 127.0.0.1.5353\nnameserver 127.0.0.9\n"
+	                 "nameserver\ndomain example.test.\nsearch a.test. b.test .\nsearch ignored.test\noptions ndots:2 timeout:3\n"
+	                 "sortlist 10.0.0.0/255.0.0.0 192.168.1.0\nunknown word\n");
+	dump("resolv.conf");
+	mkdir(fixtureFolder, 0755);
+	write_file("one.test", "nameserver 127.0.0.1\nport 54\ntimeout 9\nsearch_order 3\n");
+	write_file("two", "domain two.test\nnameserver not-an-address\nnameserver 127.0.0.1.99999\n");
+	write_file("three.test", "flags scoped a\ninterface lo0\nnameserver ::1\n");
+	write_file("empty", "");
+	write_file("numbers", "port 70000\ntimeout -1\nsearch_order 12x\nnameserver 127.0.0.1\n");
+	dump("and /etc/resolver");
+	/* more than anybody has: refused files, and a configuration that stays readable */
+	char *big = malloc(70000);
+	memset(big, 'a', 69999);
+	big[69999] = '\0';
+	write_file("big", big);
+	big[60000] = '\0';
+	memcpy(big, "options ", 8);
+	for (int i = 0; i < 5; i++) {
+		char name[32];
+		snprintf(name, sizeof(name), "long%d", i);
+		write_file(name, big);
+	}
+	size_t length = 0;
+	uint8_t *bytes = configd_dns_configuration(1, &length);
+	printf("== long files: %s\n", bytes && length > 300000 && length < 400000 ? "served" : "wrong");
+	free(bytes);
+	for (int i = 5; i < 12; i++) {
+		char name[32];
+		snprintf(name, sizeof(name), "long%d", i);
+		write_file(name, big);
+	}
+	dump("too much");
+	free(big);
+	const char *names[] = {"one.test", "two", "three.test", "empty", "numbers", "big"};
+	char path[1100];
+	for (size_t i = 0; i < 6 + 12; i++) {
+		if (i < 6)
+			snprintf(path, sizeof(path), "%s/%s", fixtureFolder, names[i]);
+		else
+			snprintf(path, sizeof(path), "%s/long%zu", fixtureFolder, i - 6);
+		unlink(path);
+	}
+	unlink(fixtureFile);
+	rmdir(fixtureFolder);
+	rmdir(root);
+	return 0;
+}
