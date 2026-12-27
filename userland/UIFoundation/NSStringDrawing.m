@@ -282,7 +282,7 @@ draw_at_point(NSAttributedString *s, NSDictionary *typing, CGPoint point)
 - (NSArray *)_finchLinesInSize:(CGSize)size context:(NSStringDrawingContext *)context truncated:(BOOL *)truncated
 {
     UIFLayoutParams p = {size.width, size.height, NSStringDrawingUsesLineFragmentOrigin, 0, NO, NO,
-                         UIFStringDrawingContextMaximumLines(context), NO, UIFStringDrawingContextWraps(context)};
+                         UIFStringDrawingContextMaximumLines(context), NO, UIFStringDrawingContextWraps(context), NO};
     UIFLayout L = UIFLayoutString(self, typing_attributes(self), p);
     NSMutableArray *lines = [NSMutableArray array];
     for (size_t i = 0; self.length && i < L.count; i++)
