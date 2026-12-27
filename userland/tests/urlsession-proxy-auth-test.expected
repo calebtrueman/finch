@@ -1,0 +1,247 @@
+== nobody has a password
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 407 no
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+== the delegate has
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+== the second is right
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 1, proposed user
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 3
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+== never right
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 1, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 2, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 3, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 4, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 5, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 6, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 7, proposed user
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 407 no
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 3
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 4
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 5
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 6
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 7
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 8
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: connection 9
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+== kept for the next
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed user
+  client: metrics: proxy false, reused true, protocol http/1.1, looked up false, connected false, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+  proxy: also read GET http://example.test/next HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 3
+  proxy: read GET http://example.test/next HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 4
+  proxy: read GET http://example.test/next HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+== not kept
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused true, protocol http/1.1, looked up false, connected false, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 407 no
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+  proxy: also read GET http://example.test/next HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 3
+  proxy: read GET http://example.test/next HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+== a scheme nobody knows
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 407 no
+  proxy: connection 1
+  proxy: read GET http://example.test/a?b HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+== a tunnel, nobody has a password
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: kCFErrorDomainCFNetwork 310
+  proxy: connection 1
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+== a tunnel, the delegate has
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 0, proposed nobody
+  client: session asked: NSURLAuthenticationMethodServerTrust for example.test, protocol https, proxy type none, realm none, failures 0, proposed nobody
+  client: metrics: proxy true, reused false, protocol http/1.1, looked up true, connected true, secured true, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+== a tunnel, on a new connection
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 0, proposed nobody
+  client: session asked: NSURLAuthenticationMethodServerTrust for example.test, protocol https, proxy type none, realm none, failures 0, proposed nobody
+  client: metrics: proxy true, reused false, protocol http/1.1, looked up true, connected true, secured true, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: connection 2
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjpwYXNz|Proxy-Connection: keep-alive
+== a tunnel, never right
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 0, proposed nobody
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 1, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 2, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 3, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 4, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 5, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 6, proposed user
+  client: task asked: NSURLAuthenticationMethodHTTPBasic for the proxy, protocol none, proxy type https, realm test, failures 7, proposed user
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: kCFErrorDomainCFNetwork 310
+  proxy: connection 1
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+  site: connection 1
+  site: read GET /a?b HTTP/1.1|Connection: keep-alive|Host: example.test
+  site: connection 2
+  site: read GET /a?b HTTP/1.1|Connection: keep-alive|Host: example.test
+== Digest
+  GET, uri http://example.test/a?b, answer right
+  client: task asked: NSURLAuthenticationMethodHTTPDigest for the proxy, protocol none, proxy type http, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+== Digest, a tunnel
+  CONNECT, uri example.test:443, answer right
+  client: task asked: NSURLAuthenticationMethodHTTPDigest for the proxy, protocol none, proxy type https, realm test, failures 0, proposed nobody
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1200
+== configured, no password
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1013
+  proxy: connection 1
+  proxy: read CONNECT example.test:80 HTTP/1.1|Connection: keep-alive|Host: example.test:80|Proxy-Connection: keep-alive
+== configured, the wrong password
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1013
+  proxy: connection 1
+  proxy: read CONNECT example.test:80 HTTP/1.1|Connection: keep-alive|Host: example.test:80|Proxy-Connection: keep-alive
+  proxy: read CONNECT example.test:80 HTTP/1.1|Connection: keep-alive|Host: example.test:80|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive
+== configured, only Digest offered
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1013
+  proxy: connection 1
+  proxy: read CONNECT example.test:80 HTTP/1.1|Connection: keep-alive|Host: example.test:80|Proxy-Connection: keep-alive
+== configured, not HTTP
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1000
+  proxy: connection 1
+  proxy: read CONNECT example.test:80 HTTP/1.1|Connection: keep-alive|Host: example.test:80|Proxy-Connection: keep-alive
+== configured, SOCKS wants a password nobody has
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1000
+  proxy: connection 1
+  proxy: read 05 01 00
+== configured, SOCKS takes one that wasn't offered
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1000
+  proxy: connection 1
+  proxy: read 05 01 00
+== configured, SOCKS refuses the password
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1013
+  proxy: connection 1
+  proxy: read 05 02 00 02
+  proxy: read 01 04 75 73 65 72 05 77 72 6f 6e 67
+== a server that says it's a proxy
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 407 no
+  server: connection 1
+  server: read GET / HTTP/1.1|Connection: keep-alive|Host: 127.0.0.1:PORT
+== the app's own Proxy-Authorization, without a proxy
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  server: connection 1
+  server: read GET / HTTP/1.1|Connection: keep-alive|Host: 127.0.0.1:PORT|X-Test: yes
+== the app's own Proxy-Authorization, with a tunnel
+  client: session asked: NSURLAuthenticationMethodServerTrust for example.test, protocol https, proxy type none, realm none, failures 0, proposed nobody
+  client: metrics: proxy true, reused false, protocol http/1.1, looked up true, connected true, secured true, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read CONNECT example.test:443 HTTP/1.1|Connection: keep-alive|Host: example.test|Proxy-Authorization: Basic own|Proxy-Connection: keep-alive
+  server: connection 1
+  server: read GET /a?b HTTP/1.1|Connection: keep-alive|Host: example.test
+== nobody there, going directly is allowed
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  direct: connection 1
+  direct: read GET / HTTP/1.1|Connection: keep-alive|Host: 0.0.0.0:PORT
+== nobody there, going directly is not allowed
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: NSURLErrorDomain -1004
+== a script
+  client: metrics: proxy false, reused false, protocol http/1.1, looked up true, connected true, secured false, to 127.0.0.1
+  client: got 200 page
+  proxy: connection 1
+  proxy: read GET http://0.0.0.0:PORT/ HTTP/1.1|Connection: keep-alive|Host: 0.0.0.0:PORT|Proxy-Connection: keep-alive
+== a script that can't be run
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: kCFErrorDomainCFNetwork 308
+  proxy: connection 1
+  proxy: read GET http://0.0.0.0:PORT/ HTTP/1.1|Connection: keep-alive|Host: 0.0.0.0:PORT|Proxy-Connection: keep-alive
+== a script that isn't there
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: kCFErrorDomainCFNetwork 308
+  proxy: connection 1
+  proxy: read GET http://0.0.0.0:PORT/ HTTP/1.1|Connection: keep-alive|Host: 0.0.0.0:PORT|Proxy-Connection: keep-alive
+== SOCKS 4
+  client: metrics: proxy false, reused false, protocol none, looked up false, connected false, secured false, to nowhere
+  client: failed: kCFErrorDomainCFNetwork 101
+  proxy: connection 1
+  proxy: read GET http://0.0.0.0:PORT/ HTTP/1.1|Connection: keep-alive|Host: 0.0.0.0:PORT|Proxy-Connection: keep-alive

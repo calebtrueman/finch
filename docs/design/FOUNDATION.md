@@ -125,7 +125,7 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   Apple's. Finch differs on purpose in two ways: it takes the time from the server's
   challenge, so this Mac's clock may be wrong, and it always answers with NTLMv2, where macOS
   falls back to version 1 for a server that sends no description of itself. Left: Negotiate
-  (Kerberos; a server that offers both is signed in to with NTLM), proxies, and CFNetwork's
+  (Kerberos; a server that offers both is signed in to with NTLM), and CFNetwork's
   own `CFHTTPAuthentication`.
 - 2026-12-26: HTTP/2. An https request offers it in the TLS handshake, and a session keeps
   one connection per origin that its tasks share (`NSURLSessionHTTP2.m`); requests that

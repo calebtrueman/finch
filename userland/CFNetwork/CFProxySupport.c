@@ -34,6 +34,16 @@ enabled(CFDictionaryRef s, CFStringRef key)
     return v != 0;
 }
 
+/* A proxy that is named counts as enabled unless its setting says otherwise. */
+static bool
+in_use(CFDictionaryRef s, CFStringRef key)
+{
+    CFTypeRef v = CFDictionaryGetValue(s, key);
+    if (v && CFGetTypeID(v) == CFBooleanGetTypeID())
+        return CFBooleanGetValue(v);
+    return !v || enabled(s, key);
+}
+
 static CFDictionaryRef
 proxy_entry(CFStringRef type, CFStringRef host, CFTypeRef port, int defaultPort)
 {
@@ -53,7 +63,7 @@ static void
 add_proxy(CFMutableArrayRef list, CFDictionaryRef s, CFStringRef enable, CFStringRef hostKey, CFStringRef portKey,
           CFStringRef type, int defaultPort, bool usePort)
 {
-    if (!enabled(s, enable))
+    if (!in_use(s, enable))
         return;
     CFStringRef host = CFDictionaryGetValue(s, hostKey);
     if (!host || CFGetTypeID(host) != CFStringGetTypeID() || !CFStringGetLength(host))
@@ -144,7 +154,7 @@ CFNetworkCopyProxiesForURL(CFURLRef url, CFDictionaryRef proxySettings)
     if (host)
         CFRelease(host);
     CFMutableArrayRef proxies = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    if (enabled(s, CFSTR("ProxyAutoConfigEnable"))) {
+    if (in_use(s, CFSTR("ProxyAutoConfigEnable"))) {
         CFStringRef script = CFDictionaryGetValue(s, CFSTR("ProxyAutoConfigJavaScript"));
         CFStringRef pac = CFDictionaryGetValue(s, CFSTR("ProxyAutoConfigURLString"));
         const void *keys[2] = {kCFProxyTypeKey, NULL}, *values[2] = {NULL, NULL};

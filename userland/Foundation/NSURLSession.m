@@ -38,6 +38,7 @@
 #include "NSURLSession_Finch.h"
 #import "NSURLSessionCoding_Finch.h"
 #import "NSURLSessionHTTP1_Finch.h"
+#import "NSURLSessionProxy_Finch.h"
 #import "NSHSTSStorage_Finch.h"
 #import "NSHTTPAlternativeServices_Finch.h"
 #import <objc/runtime.h>
@@ -624,6 +625,8 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 - (void)_finchSetRequestHeaderBytes:(int64_t)bytes bodyBytes:(int64_t)bodyBytes;
 - (void)_finchSetResponseHeaderBytes:(int64_t)headerBytes bodyBytes:(int64_t)bodyBytes decodedBytes:(int64_t)decodedBytes;
 - (void)_finchSetAddressesWithSocket:(int)fd;
+- (void)_finchSetConnection:(const Connection *)c; /* its addresses, and whether they're a proxy's */
+- (void)_finchForgetConnection;
 - (void)_finchSetTLSVersion:(uint16_t)version cipherSuite:(uint16_t)cipherSuite;
 - (void)_finchSetReusedConnection:(BOOL)reused;
 @end
@@ -643,7 +646,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 @implementation NSURLSessionTaskTransactionMetrics {
     NSURLRequest *_request;
     NSURLResponse *_response;
-    BOOL _reusedConnection;
+    BOOL _reusedConnection, _proxyConnection;
     NSDate *_fetchStartDate, *_domainLookupStartDate, *_domainLookupEndDate, *_connectStartDate, *_connectEndDate;
     NSDate *_secureConnectionStartDate, *_secureConnectionEndDate, *_requestStartDate, *_requestEndDate;
     NSDate *_responseStartDate, *_responseEndDate;
@@ -709,7 +712,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 - (NSDate *)responseStartDate { return _responseStartDate; }
 - (NSDate *)responseEndDate { return _responseEndDate; }
 - (NSString *)networkProtocolName { return _networkProtocolName; }
-- (BOOL)isProxyConnection { return NO; }
+- (BOOL)isProxyConnection { return _proxyConnection; }
 - (BOOL)isReusedConnection { return _reusedConnection; }
 - (void)_finchSetReusedConnection:(BOOL)reused { _reusedConnection = reused; }
 - (NSURLSessionTaskMetricsResourceFetchType)resourceFetchType { return _resourceFetchType; }
@@ -812,12 +815,44 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
     _decodedBodyBytes = decodedBytes;
 }
 
+- (void)_finchSetConnection:(const Connection *)c
+{
+    /* (as macOS's: a request that goes to an HTTP proxy itself isn't said to go through one) */
+    _proxyConnection = c->tunnelled;
+    if (!c->peer[0]) {
+        [self _finchSetAddressesWithSocket:c->fd];
+        return;
+    }
+    [_remoteAddress release];
+    _remoteAddress = [[NSString alloc] initWithUTF8String:c->peer];
+    [_remotePort release];
+    _remotePort = [[NSNumber alloc] initWithUnsignedShort:c->peerPort];
+}
+
+/* (one that was never open, as macOS's says nothing of) */
+- (void)_finchForgetConnection
+{
+    NSDate **dates[] = {&_domainLookupStartDate, &_domainLookupEndDate, &_connectStartDate, &_connectEndDate,
+                        &_secureConnectionStartDate, &_secureConnectionEndDate};
+    for (size_t i = 0; i < sizeof dates / sizeof dates[0]; i++) {
+        [*dates[i] release];
+        *dates[i] = nil;
+    }
+    [_localAddress release];
+    [_localPort release];
+    [_remoteAddress release];
+    [_remotePort release];
+    _localAddress = _remoteAddress = nil;
+    _localPort = _remotePort = nil;
+    _proxyConnection = NO;
+}
+
 - (void)_finchSetAddressesWithSocket:(int)fd
 {
     struct sockaddr_storage address;
     socklen_t length = sizeof(address);
     char text[INET6_ADDRSTRLEN];
-    if (getsockname(fd, (struct sockaddr *)&address, &length) == 0) {
+    if (getsockname(fd, (struct sockaddr *)&address, &length) == 0 && address.ss_family != AF_UNIX) {
         const void *bytes = address.ss_family == AF_INET ? (const void *)&((struct sockaddr_in *)&address)->sin_addr :
                                                             (const void *)&((struct sockaddr_in6 *)&address)->sin6_addr;
         if (inet_ntop(address.ss_family, bytes, text, sizeof(text))) {
@@ -830,7 +865,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
         _localPort = [[NSNumber alloc] initWithUnsignedShort:port];
     }
     length = sizeof(address);
-    if (getpeername(fd, (struct sockaddr *)&address, &length) == 0) {
+    if (getpeername(fd, (struct sockaddr *)&address, &length) == 0 && address.ss_family != AF_UNIX) {
         const void *bytes = address.ss_family == AF_INET ? (const void *)&((struct sockaddr_in *)&address)->sin_addr :
                                                             (const void *)&((struct sockaddr_in6 *)&address)->sin6_addr;
         if (inet_ntop(address.ss_family, bytes, text, sizeof(text))) {
@@ -970,6 +1005,8 @@ url_error(NSInteger code, NSURL *url, NSString *description)
     }
     if (description)
         info[NSLocalizedDescriptionKey] = description;
+    if (code > 0)
+        return [NSError errorWithDomain:@"kCFErrorDomainCFNetwork" code:code userInfo:info];
     return [NSURLError errorWithDomain:NSURLErrorDomain code:code userInfo:info];
 }
 
@@ -1013,7 +1050,14 @@ mime_for_extension(NSString *ext)
 
 static NSInteger conn_server_trust(Connection *c, NSURL *url);
 static NSInteger judge_trust(SecTrustRef trust, NSURL *url);
-static NSInteger conn_open_offering(Connection *c, NSURL *url, NSTimeInterval timeout, BOOL http2);
+
+static void
+socket_timeout(int fd, NSTimeInterval timeout)
+{
+    struct timeval tv = {(time_t)timeout, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
 
 ssize_t
 conn_read(Connection *c, void *buf, size_t n)
@@ -1047,6 +1091,9 @@ conn_close(Connection *c)
         SSL_CTX_free(c->ctx);
     if (c->fd >= 0)
         close(c->fd);
+    c->ssl = NULL; /* (nothing of it is left to close again) */
+    c->ctx = NULL;
+    c->fd = -1;
 }
 
 /* OpenSSL is built without sockets (no-sock), so TLS runs over a BIO of our own on the
@@ -1091,12 +1138,6 @@ fd_bio_method(void)
     return m;
 }
 
-NSInteger
-conn_open(Connection *c, NSURL *url, NSTimeInterval timeout)
-{
-    return conn_open_offering(c, url, timeout, NO);
-}
-
 static void
 record_tls(const Connection *c)
 {
@@ -1105,56 +1146,88 @@ record_tls(const Connection *c)
                                            cipherSuite:cipher ? SSL_CIPHER_get_protocol_id(cipher) : 0];
 }
 
-/* http2: offer the server HTTP/2 (conn_http2 says whether it took it). */
-static NSInteger
-conn_open_offering(Connection *c, NSURL *url, NSTimeInterval timeout, BOOL http2)
+/* A socket to a host, or -1 and the NSURLError code. */
+static int
+dial(NSString *host, int port, NSTimeInterval timeout, NSInteger *error)
 {
-    c->fd = -1;
-    c->ssl = NULL;
-    c->ctx = NULL;
-    c->bytesWritten = 0;
-    BOOL tls = [[[url scheme] lowercaseString] isEqualToString:@"https"];
-    NSString *host = [url host];
-    if (![host length])
-        return NSURLErrorBadURL;
-    int port = [url port] ? [[url port] intValue] : tls ? 443 : 80;
     struct addrinfo hints = {0}, *res = NULL;
     hints.ai_socktype = SOCK_STREAM;
     char portStr[8];
     snprintf(portStr, sizeof portStr, "%d", port);
-    struct in_addr ipv4;
-    struct in6_addr ipv6;
-    BOOL literalAddress = inet_pton(AF_INET, [host UTF8String], &ipv4) == 1 || inet_pton(AF_INET6, [host UTF8String], &ipv6) == 1;
-    if (current_transaction_metrics && !literalAddress)
-        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupStart];
-    int lookup = getaddrinfo([host UTF8String], portStr, &hints, &res);
-    if (lookup != 0 || !res)
-        return NSURLErrorCannotFindHost;
-    if (current_transaction_metrics && !literalAddress)
-        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupEnd];
-    if (current_transaction_metrics)
-        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectStart];
-    for (struct addrinfo *a = res; a; a = a->ai_next) {
-        int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
+    [metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupStart];
+    *error = NSURLErrorCannotFindHost;
+    if (getaddrinfo([host UTF8String], portStr, &hints, &res) != 0 || !res)
+        return -1;
+    [metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupEnd];
+    [metrics _finchSetDate:metric_now() field:FinchMetricConnectStart];
+    int fd = -1;
+    for (struct addrinfo *a = res; a && fd < 0; a = a->ai_next) {
+        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (fd < 0)
             continue;
-        struct timeval tv = {(time_t)timeout, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        socket_timeout(fd, timeout);
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
-        if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
-            c->fd = fd;
+        if (connect(fd, a->ai_addr, a->ai_addrlen) == 0)
             break;
-        }
         close(fd);
+        fd = -1;
     }
     freeaddrinfo(res);
-    if (c->fd < 0)
-        return NSURLErrorCannotConnectToHost;
-    if (current_transaction_metrics) {
-        [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectEnd];
-        [current_transaction_metrics _finchSetAddressesWithSocket:c->fd];
+    *error = fd < 0 ? NSURLErrorCannotConnectToHost : 0;
+    return fd;
+}
+
+static BOOL load_cancelled(void);
+
+/* What a proxy asks for a password before it opens a tunnel (proxy_tunnel's `answer`). */
+static NSString *proxy_password(NSHTTPURLResponse *response, NSString *type, NSString *method, NSString *uri, NSInteger *error);
+
+/* A connection to the URL's server, by the first of the routes that works. raw: not HTTP's, and without TLS.
+   http2: offer the server HTTP/2 (conn_http2 says whether it took it). */
+static NSInteger
+conn_open_offering(Connection *c, NSURL *url, NSArray<FinchRoute *> *routes, NSString *proxyAuthorization, NSTimeInterval timeout, BOOL raw, BOOL http2)
+{
+    *c = (Connection){.fd = -1};
+    BOOL tls = !raw && [[[url scheme] lowercaseString] isEqualToString:@"https"];
+    NSString *host = [url host];
+    if (![host length])
+        return NSURLErrorBadURL;
+    int port = [url port] ? [[url port] intValue] : tls ? 443 : 80;
+    NSInteger error = NSURLErrorCannotConnectToHost;
+    for (FinchRoute *route in routes) {
+        c->fallback = route != routes[0];
+        c->forward = c->tunnelled = NO;
+        if (route.kind == FinchRouteDirect) {
+            c->fd = dial(host, port, timeout, &error);
+        } else {
+            [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupStart];
+            [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupEnd];
+            [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectStart];
+            NSString *uri = [NSString stringWithFormat:@"%@:%d", host, port];
+            FinchTunnel tunnel = proxy_tunnel(route, host, port, timeout, proxyAuthorization, ^(FinchRoute *r) {
+                NSInteger unused;
+                return dial(r.host, r.port, timeout, &unused);
+            }, ^(NSHTTPURLResponse *response, NSInteger *ended) {
+                return proxy_password(response, NSURLProtectionSpaceHTTPSProxy, @"CONNECT", uri, ended);
+            });
+            c->fd = tunnel.fd;
+            c->forward = route.kind == FinchRouteForward;
+            c->tunnelled = !c->forward;
+            c->peerPort = tunnel.peerPort;
+            strlcpy(c->peer, tunnel.peer, sizeof c->peer);
+            error = tunnel.error;
+        }
+        if (c->fd >= 0)
+            break;
+        [current_transaction_metrics _finchForgetConnection];
+        if (error == NSURLErrorCancelled || load_cancelled())
+            break;
     }
+    if (c->fd < 0)
+        return error;
+    [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectEnd];
+    [current_transaction_metrics _finchSetConnection:c];
     if (!tls)
         return 0;
     c->ctx = SSL_CTX_new(TLS_client_method());
@@ -1268,6 +1341,12 @@ transfer_cancelled(Transfer *t)
     return cancelled;
 }
 
+static BOOL
+load_cancelled(void)
+{
+    return transfer_cancelled(current_transfer);
+}
+
 /* A download task's file, which a successful response's body streams into (a resumed one's
    206 response appending to what's there), set on the loading thread around its load. */
 typedef struct {
@@ -1307,6 +1386,39 @@ static __thread BOOL current_cookies_refused; /* policy: never. Those the storag
 static __thread _NSHTTPAlternativeServicesStorage *current_alternatives;
 static __thread BOOL current_no_http3; /* not _allowsHTTP3 */
 static __thread NSSet *current_suppressed; /* _suppressedAutoAddedHTTPHeaders */
+static __thread NSURLSessionConfiguration *current_configuration; /* (for its proxies) */
+
+/* A load's dealings with proxies that want a password. */
+static __thread struct {
+    NSURLCredential *used; /* retained, as the others */
+    NSURLProtectionSpace *space;
+    NSString *authorization; /* what the next request to an HTTP proxy, or for a tunnel, says */
+    BOOL once;               /* (good for that one alone) */
+    NSInteger failures;
+    BOOL forwarded;          /* the last request went to an HTTP proxy itself: a 407 is that one's */
+} current_proxy;
+
+static void
+proxy_forget(void)
+{
+    [current_proxy.used release];
+    [current_proxy.space release];
+    [current_proxy.authorization release];
+    memset(&current_proxy, 0, sizeof current_proxy);
+}
+
+/* The Proxy-Authorization a request takes, if any. */
+static NSString *
+proxy_authorization(NSURLRequest *request)
+{
+    NSString *value = [[current_proxy.authorization retain] autorelease];
+    if (current_proxy.once) {
+        [current_proxy.authorization release];
+        current_proxy.authorization = nil;
+        current_proxy.once = NO;
+    }
+    return value ?: [request valueForHTTPHeaderField:@"Proxy-Authorization"];
+}
 
 /* Where an earlier session learned that the origin has HTTP/3, or 0. */
 static int
@@ -1323,7 +1435,8 @@ answered_by_load(NSHTTPURLResponse *r)
 {
     NSInteger s = [r statusCode];
     return ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && [r valueForHTTPHeaderField:@"Location"]) ||
-           (s == 401 && (http_authentication_parameters(r, @"NTLM") || http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
+           ((s == 401 || (s == 407 && current_proxy.forwarded && http_authentication_parameters(r, @"NTLM") == nil)) &&
+            (http_authentication_parameters(r, @"NTLM") || http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
 }
 
 /* A response body as it arrives: by its length, chunked, or to the end of the connection; its
@@ -1479,6 +1592,12 @@ typedef struct {
     NSData *body;
 } Outgoing;
 
+static NSString *
+outgoing_authority(NSURL *url)
+{
+    return [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host];
+}
+
 static Outgoing
 outgoing_request(NSURLRequest *request, NSURL *url)
 {
@@ -1488,10 +1607,13 @@ outgoing_request(NSURLRequest *request, NSURL *url)
         path = @"/";
     NSString *query = [url query];
     o.target = query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
-    o.authority = [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host];
+    o.authority = outgoing_authority(url);
     NSDictionary *fields = [request allHTTPHeaderFields] ?: @{};
     BOOL hasUA = NO, hasAccept = NO, hasType = NO, hasEncoding = NO, hasLanguage = NO;
     for (NSString *k in fields) {
+        /* (a proxy's password is for the proxy: http1_exchange gives it to one. macOS tells the server as well) */
+        if ([k caseInsensitiveCompare:@"Proxy-Authorization"] == NSOrderedSame)
+            continue;
         [o.fields addObject:@[ k, fields[k] ]];
         hasUA |= [k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame;
         hasAccept |= [k caseInsensitiveCompare:@"Accept"] == NSOrderedSame;
@@ -1560,14 +1682,25 @@ static NSInteger
 http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies, BOOL keep)
 {
     Outgoing o = outgoing_request(request, url);
-    NSMutableString *head = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\n", [request HTTPMethod], o.target, o.authority];
+    /* (a proxy gets the whole URL) */
+    NSMutableString *head = [NSMutableString stringWithFormat:@"%@ %@%@ HTTP/1.1\r\nHost: %@\r\n", [request HTTPMethod],
+                                             c->forward ? [@"http://" stringByAppendingString:o.authority] : @"", o.target, o.authority];
     for (NSArray *field in o.fields)
         [head appendFormat:@"%@: %@\r\n", field[0], field[1]];
+    current_proxy.forwarded = c->forward;
+    if (c->forward) {
+        NSString *authorization = proxy_authorization(request);
+        if (authorization)
+            [head appendFormat:@"Proxy-Authorization: %@\r\n", authorization];
+        if (keep)
+            [head appendString:@"Proxy-Connection: keep-alive\r\n"];
+    }
     [head appendString:keep ? @"Connection: keep-alive\r\n\r\n" : @"Connection: close\r\n\r\n"];
     NSData *headData = [head dataUsingEncoding:NSUTF8StringEncoding];
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricRequestStart];
         [current_transaction_metrics _finchSetRequestHeaderBytes:0 bodyBytes:0];
+        [current_transaction_metrics _finchSetNetworkProtocolName:@"http/1.1"];
     }
     BOOL wroteHead = conn_write(c, [headData bytes], [headData length]);
     uint64_t headerBytes = c->bytesWritten;
@@ -1816,7 +1949,7 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
         handshake->held = NO;
         c->bytesWritten = 0;
         [current_transaction_metrics _finchSetReusedConnection:YES];
-        [current_transaction_metrics _finchSetAddressesWithSocket:c->fd];
+        [current_transaction_metrics _finchSetConnection:c];
         if (c->ssl)
             record_tls(c);
         transfer_use(transfer, c->fd, NULL);
@@ -1830,6 +1963,9 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
     HTTP2Pool *pool = !handshake && transfer && [[[url scheme] lowercaseString] isEqualToString:@"https"] ? transfer->pool : NULL;
     NSString *origin = https_origin(url);
     BOOL idempotent = ![@[ @"POST", @"PATCH", @"CONNECT" ] containsObject:[request HTTPMethod]];
+    NSArray<FinchRoute *> *routes = proxy_routes(current_configuration, url, NO);
+    BOOL proxied = [routes count] > 1 || routes[0].kind != FinchRouteDirect;
+    current_proxy.forwarded = NO;
     for (int attempt = 0;; attempt++) {
         if (transfer_cancelled(transfer))
             return NSURLErrorCancelled;
@@ -1843,7 +1979,8 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
               [metrics _finchSetTLSVersion:version cipherSuite:cipher];
             });
         }
-        int port = pool && !shared && !current_no_http3 ? http2_pool_http3_port(pool, origin, ![request assumesHTTP3Capable] ? stored_http3_port(url) : [url port] ? [[url port] intValue] : 443) : 0;
+        /* (QUIC goes through none of the proxies there are here) */
+        int port = pool && !shared && !proxied && !current_no_http3 ? http2_pool_http3_port(pool, origin, ![request assumesHTTP3Capable] ? stored_http3_port(url) : [url port] ? [[url port] intValue] : 443) : 0;
         HTTP2Connection *http3 = port ? begin_http3(url, port) : NULL;
         NSDate *began = metric_now();
         NSInteger refused = 0;
@@ -1859,22 +1996,22 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             HTTP1Pool *http1 = transfer && !handshake ? transfer->http1 : NULL;
             NSString *host = [NSString stringWithFormat:@"%@://%@:%d", [[url scheme] lowercaseString], [[url host] lowercaseString],
                                                         [url port] ? [[url port] intValue] : pool ? 443 : 80];
+            if (routes[0].kind == FinchRouteForward) /* (one connection there is for every host) */
+                host = [NSString stringWithFormat:@"proxy %@:%d", [routes[0].host lowercaseString], routes[0].port];
             HTTP1Turn next = http1 ? http1_pool_begin(http1, host, c, transfer->connectOnly, ^{ return transfer_cancelled(transfer); }) : HTTP1_CONNECT;
             __attribute__((cleanup(preconnecting_end), unused)) Preconnecting preconnecting = {
                 http1 && transfer->connectOnly && next == HTTP1_CONNECT ? http1 : NULL, host};
             NSInteger error = next == HTTP1_CANCELLED ? NSURLErrorCancelled : 0;
             [current_transaction_metrics _finchSetReusedConnection:next == HTTP1_REUSE];
             if (next == HTTP1_REUSE) {
-                struct timeval tv = {(time_t)timeout, 0};
-                setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-                setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+                socket_timeout(c->fd, timeout);
                 c->bytesWritten = 0;
-                [current_transaction_metrics _finchSetAddressesWithSocket:c->fd];
+                [current_transaction_metrics _finchSetConnection:c];
                 if (c->ssl)
                     record_tls(c);
             }
             if (next == HTTP1_CONNECT)
-                error = conn_open_offering(c, url, timeout, pool != NULL);
+                error = conn_open_offering(c, url, routes, proxied && routes[0].kind != FinchRouteForward ? proxy_authorization(request) : nil, timeout, NO, pool != NULL);
             if (http3 && next == HTTP1_CONNECT && settle_http3(http3, url, began, error ? timeout : 0, timeout, &refused)) {
                 http2_pool_adopt(pool, origin, refused ? NULL : http3);
                 conn_close(c);
@@ -1899,6 +2036,8 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             if (pool)
                 shared = http2_pool_connected(pool, origin, http2 ? c : NULL, !error && !http2);
             if (error) {
+                if (next == HTTP1_CONNECT && c->ssl)
+                    [current_transaction_metrics _finchForgetConnection];
                 if (next != HTTP1_CANCELLED)
                     conn_close(c);
                 if (http1 && next != HTTP1_CANCELLED)
@@ -1906,8 +2045,10 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
                 return error;
             }
             if (!http2 && transfer && transfer->connectOnly) {
-                if (http1)
+                if (http1 && !c->fallback)
                     http1_pool_end(http1, host, c, 60);
+                else if (http1)
+                    conn_close(c), http1_pool_end(http1, host, NULL, 0);
                 else
                     conn_close(c);
                 *c = (Connection){.fd = -1};
@@ -2154,7 +2295,7 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         http2_finish(stream);
     } else {
         BOOL clean = !failure && !rb.failed && rb.ended && !transfer_cancelled(transfer) && !(c.ssl && SSL_pending(c.ssl));
-        NSTimeInterval idle = turn && clean ? keep_time(&in, NO) : 0;
+        NSTimeInterval idle = turn && clean && !c.fallback ? keep_time(&in, NO) : 0;
         if (current_handshake && clean && code == 401 && keep_time(&in, YES) > 0) {
             current_handshake->connection = c;
             current_handshake->held = YES;
@@ -2186,13 +2327,13 @@ ntlm_challenge(NSHTTPURLResponse *r)
     return nil;
 }
 
-/* Parameters from a Basic or Digest WWW-Authenticate challenge; for NTLM, whether it is offered. */
+/* Parameters from a Basic or Digest challenge, a server's (401) or a proxy's (407); for NTLM, whether it is offered. */
 static NSDictionary *
 http_authentication_parameters(NSHTTPURLResponse *r, NSString *scheme)
 {
-    if ([r statusCode] != 401)
+    if ([r statusCode] != 401 && [r statusCode] != 407)
         return nil;
-    NSString *header = [r valueForHTTPHeaderField:@"WWW-Authenticate"];
+    NSString *header = [r valueForHTTPHeaderField:[r statusCode] == 407 ? @"Proxy-Authenticate" : @"WWW-Authenticate"];
     if (!header)
         return nil;
     NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
@@ -2285,7 +2426,7 @@ digest_quote(NSString *value)
 }
 
 static NSString *
-digest_authorization(NSURLCredential *credential, NSURLRequest *request, NSDictionary *challenge)
+digest_authorization(NSURLCredential *credential, NSString *method, NSString *uri, NSDictionary *challenge)
 {
     NSString *realm = challenge[@"realm"], *nonce = challenge[@"nonce"], *qops = challenge[@"qop"];
     NSString *algorithm = challenge[@"algorithm"] ?: @"MD5";
@@ -2299,12 +2440,6 @@ digest_authorization(NSURLCredential *credential, NSURLRequest *request, NSDicti
     if (!auth)
         return nil;
 
-    NSURL *url = [request URL];
-    NSString *path = [(NSString *)CFURLCopyPath((CFURLRef)url) autorelease];
-    if (![path length])
-        path = @"/";
-    NSString *query = [url query];
-    NSString *uri = query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
     unsigned char random[16];
     arc4random_buf(random, sizeof random);
     NSMutableString *cnonce = [NSMutableString stringWithCapacity:sizeof random * 2];
@@ -2312,7 +2447,7 @@ digest_authorization(NSURLCredential *credential, NSURLRequest *request, NSDicti
         [cnonce appendFormat:@"%02x", random[i]];
     NSString *nc = @"00000001", *qop = @"auth";
     NSString *ha1 = md5_hex([NSString stringWithFormat:@"%@:%@:%@", [credential user], realm, [credential password]]);
-    NSString *ha2 = md5_hex([NSString stringWithFormat:@"%@:%@", [request HTTPMethod], uri]);
+    NSString *ha2 = md5_hex([NSString stringWithFormat:@"%@:%@", method, uri]);
     NSString *response = md5_hex([NSString stringWithFormat:@"%@:%@:%@:%@:%@:%@", ha1, nonce, nc, cnonce, qop, ha2]);
     NSMutableString *header = [NSMutableString stringWithFormat:@"Digest username=%@, realm=%@, nonce=%@, uri=%@, response=%@, "
                                                                 "algorithm=MD5, qop=auth, nc=%@, cnonce=%@",
@@ -2321,6 +2456,17 @@ digest_authorization(NSURLCredential *credential, NSURLRequest *request, NSDicti
     if (challenge[@"opaque"])
         [header appendFormat:@", opaque=%@", digest_quote(challenge[@"opaque"])];
     return header;
+}
+
+/* What a request asks of its server: the path and query. */
+static NSString *
+request_uri(NSURL *url)
+{
+    NSString *path = [(NSString *)CFURLCopyPath((CFURLRef)url) autorelease];
+    if (![path length])
+        path = @"/";
+    NSString *query = [url query];
+    return query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
 }
 
 static NSURLCredentialStorage *
@@ -2373,6 +2519,70 @@ credential_store(void)
     [self answer:NSURLSessionAuthChallengeRejectProtectionSpace credential:nil];
 }
 @end
+
+/* A proxy wants a password: the delegate is asked, or the protection space's default credential is taken.
+   The header's value, nil when there is none to give; *error when the load is over. */
+static NSString *
+proxy_password(NSHTTPURLResponse *response, NSString *type, NSString *method, NSString *uri, NSInteger *error)
+{
+    NSDictionary *asked = http_authentication_parameters(response, @"Digest") ?: http_authentication_parameters(response, @"Basic");
+    if (!asked || current_proxy.failures >= 8)
+        return nil;
+    BOOL digest = [asked[@"scheme"] isEqualToString:@"Digest"];
+    NSURL *proxy = [response URL];
+    NSURLProtectionSpace *space = [[[NSURLProtectionSpace alloc]
+          initWithProxyHost:[proxy host] ?: @""
+                       port:[[proxy port] integerValue]
+                       type:type
+                      realm:[asked[@"realm"] length] ? asked[@"realm"] : nil
+       authenticationMethod:digest ? NSURLAuthenticationMethodHTTPDigest : NSURLAuthenticationMethodHTTPBasic] autorelease];
+    NSURLCredential *proposed = current_proxy.used ?: [credential_store() defaultCredentialForProtectionSpace:space], *credential = nil;
+    NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
+    if (current_hooks && current_hooks->challenge) {
+        FinchChallengeSender *sender = [[FinchChallengeSender new] autorelease];
+        NSURLAuthenticationChallenge *challenge = [[[NSURLAuthenticationChallenge alloc]
+            initWithProtectionSpace:space proposedCredential:proposed previousFailureCount:current_proxy.failures
+                    failureResponse:response error:nil sender:sender] autorelease];
+        disposition = current_hooks->challenge(challenge, &credential);
+    }
+    if (disposition == NSURLSessionAuthChallengeCancelAuthenticationChallenge) {
+        *error = NSURLErrorCancelled;
+        return nil;
+    }
+    if (disposition != NSURLSessionAuthChallengeUseCredential)
+        credential = current_proxy.failures || disposition == NSURLSessionAuthChallengeRejectProtectionSpace ? nil : proposed;
+    if (![credential user] || ![credential password])
+        return nil;
+    NSString *value = nil;
+    if (digest) {
+        value = digest_authorization(credential, method, uri, asked);
+    } else {
+        NSString *pair = [NSString stringWithFormat:@"%@:%@", [credential user], [credential password]];
+        value = [@"Basic " stringByAppendingString:[[pair dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]];
+    }
+    if (!value)
+        return nil;
+    current_proxy.failures++;
+    [current_proxy.used autorelease];
+    current_proxy.used = [credential retain];
+    [current_proxy.space autorelease];
+    current_proxy.space = [space retain];
+    return value;
+}
+
+/* The password was taken: it's kept, if its persistence allows. */
+static void
+proxy_accepted(void)
+{
+    if (current_proxy.used && [current_proxy.used persistence] != NSURLCredentialPersistenceNone) {
+        NSURLCredentialStorage *store = credential_store();
+        if (![store defaultCredentialForProtectionSpace:current_proxy.space])
+            [store setDefaultCredential:current_proxy.used forProtectionSpace:current_proxy.space];
+        else
+            [store setCredential:current_proxy.used forProtectionSpace:current_proxy.space];
+    }
+    current_proxy.failures = 0;
+}
 
 @interface NSURLProtectionSpace (FinchServerTrust)
 - (void)_finchSetServerTrust:(SecTrustRef)trust;
@@ -2713,13 +2923,31 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         }
         NSInteger s = [resp statusCode];
         NSString *loc = [resp valueForHTTPHeaderField:@"Location"];
+        /* (only a proxy's own 407: a server that says so gets nothing) */
+        if (s == 407 && current_proxy.forwarded) {
+            NSInteger ended = 0;
+            NSString *uri = [NSString stringWithFormat:@"http://%@%@", outgoing_authority([r URL]), request_uri([r URL])];
+            NSString *value = proxy_password(resp, NSURLProtectionSpaceHTTPProxy, [r HTTPMethod], uri, &ended);
+            if (ended) {
+                *outError = url_error(ended, [r URL], @"cancelled");
+                return nil;
+            }
+            if (value) {
+                [current_proxy.authorization release];
+                current_proxy.authorization = [value copy];
+                current_proxy.once = [value hasPrefix:@"Digest"];
+                continue;
+            }
+        } else if (current_proxy.used) {
+            proxy_accepted();
+        }
         if (answered && s != 401)
             failures = 0;
-        NSDictionary *auth = http_authentication_parameters(resp, @"NTLM");
+        NSDictionary *auth = s == 407 ? nil : http_authentication_parameters(resp, @"NTLM");
         BOOL ntlm = auth != nil;
-        if (!auth)
+        if (!auth && s != 407)
             auth = http_authentication_parameters(resp, @"Digest");
-        if (!auth)
+        if (!auth && s != 407)
             auth = http_authentication_parameters(resp, @"Basic");
         if (auth && failures < 8 && !declined) {
             BOOL digest = [auth[@"scheme"] caseInsensitiveCompare:@"Digest"] == NSOrderedSame;
@@ -2773,7 +3001,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
             if ([credential user] && [credential password]) {
                 NSString *value = nil;
                 if (digest)
-                    value = digest_authorization(credential, r, auth);
+                    value = digest_authorization(credential, [r HTTPMethod], request_uri(u), auth);
                 else {
                     NSString *pair = [NSString stringWithFormat:@"%@:%@", [credential user], [credential password]];
                     value = [[pair dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
@@ -2840,6 +3068,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
    _suppressedAutoAddedHTTPHeaders are acted on. The rest is kept and given back: Finch has one kind of loader, no
    proxies that sign in, no app single sign-on, and no priorities among an origin's connections to weigh. */
 @interface NSURLSessionConfiguration ()
+@property (copy) NSArray *proxyConfigurations; /* (Network.framework's header has it) */
 @property (retain) _NSHSTSStorage *_hstsStorage;
 @property (retain) _NSHTTPAlternativeServicesStorage *_alternativeServicesStorage;
 @property BOOL _allowsHSTSWithUntrustedRootCertificate;
@@ -2868,6 +3097,22 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     BOOL _ephemeral;
     _NSHSTSStorage *_hsts;
     _NSHTTPAlternativeServicesStorage *_alternatives;
+    NSArray *_proxies;
+}
+
+- (NSArray *)proxyConfigurations
+{
+    @synchronized(self) {
+        return [[_proxies retain] autorelease] ?: @[];
+    }
+}
+
+- (void)setProxyConfigurations:(NSArray *)proxies
+{
+    @synchronized(self) {
+        [_proxies autorelease];
+        _proxies = [proxies copy];
+    }
 }
 
 - (_NSHTTPAlternativeServicesStorage *)_alternativeServicesStorage
@@ -2958,6 +3203,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     [_identifier release];
     [_hsts release];
     [_alternatives release];
+    [_proxies release];
     [__suppressedAutoAddedHTTPHeaders release];
     [__sourceApplicationAuditTokenData release];
     [__sourceApplicationBundleIdentifier release];
@@ -2994,6 +3240,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     c.sharedContainerIdentifier = self.sharedContainerIdentifier;
     c.sessionSendsLaunchEvents = self.sessionSendsLaunchEvents;
     c.connectionProxyDictionary = self.connectionProxyDictionary;
+    c.proxyConfigurations = self.proxyConfigurations;
     c.TLSMinimumSupportedProtocol = self.TLSMinimumSupportedProtocol;
     c.TLSMaximumSupportedProtocol = self.TLSMaximumSupportedProtocol;
     c.TLSMinimumSupportedProtocolVersion = self.TLSMinimumSupportedProtocolVersion;
@@ -3105,6 +3352,8 @@ _FinchURLLoadAsync(void (^block)(void))
 - (void)_finchSetResumeInfo:(NSDictionary *)info;
 - (BOOL)_finchEverResumed;
 - (void)_finchHooks:(Hooks *)h dataDelegate:(BOOL)dataDelegate;
+- (void)_finchEnterLoad:(NSURLSessionConfiguration *)configuration hooks:(Hooks *)hooks;
+- (void)_finchLeaveLoad;
 @end
 
 /* WebKit's network process hears of an upgrade by HSTS, and may take it back. */
@@ -3440,12 +3689,20 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           });
           return [chosen autorelease];
         } copy] autorelease];
-    BOOL taskChallenge = [d respondsToSelector:@selector(URLSession:task:didReceiveChallenge:completionHandler:)];
-    BOOL sessionChallenge = !taskChallenge && [d respondsToSelector:@selector(URLSession:didReceiveChallenge:completionHandler:)];
-    if (taskChallenge || sessionChallenge)
+    /* What is the whole connection's is asked of the session's delegate first; a password for the request
+       only of the task's. */
+    BOOL taskAnswers = [d respondsToSelector:@selector(URLSession:task:didReceiveChallenge:completionHandler:)];
+    BOOL sessionAnswers = [d respondsToSelector:@selector(URLSession:didReceiveChallenge:completionHandler:)];
+    if (taskAnswers || sessionAnswers)
         h->challenge = [[^NSURLSessionAuthChallengeDisposition(NSURLAuthenticationChallenge *challenge, NSURLCredential **out) {
           __block NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
           __block NSURLCredential *credential = nil;
+          NSString *method = challenge.protectionSpace.authenticationMethod;
+          BOOL connections = [@[ NSURLAuthenticationMethodServerTrust, NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate,
+                                 NSURLAuthenticationMethodClientCertificate ] containsObject:method];
+          BOOL taskChallenge = !(connections && sessionAnswers);
+          if (taskChallenge && !taskAnswers)
+              return disposition;
           dispatch_semaphore_t done = dispatch_semaphore_create(0);
           void (^completion)(NSURLSessionAuthChallengeDisposition, NSURLCredential *) = [[^
               (NSURLSessionAuthChallengeDisposition answer, NSURLCredential *c) {
@@ -3522,6 +3779,8 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     current_hsts_untrusted = configuration._allowsHSTSWithUntrustedRootCertificate;
     current_no_http3 = !configuration._allowsHTTP3;
     current_suppressed = [configuration._suppressedAutoAddedHTTPHeaders retain];
+    current_configuration = [configuration retain];
+    proxy_forget();
     current_hooks = hooks;
 }
 
@@ -3540,6 +3799,9 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     [current_suppressed release];
     current_suppressed = nil;
     current_no_http3 = NO;
+    [current_configuration release];
+    current_configuration = nil;
+    proxy_forget();
     current_hooks = NULL;
 }
 
@@ -3809,21 +4071,35 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 @end
 
 /* An http(s) connection for a task, its server trust answered by the task's delegate. */
-NSInteger
-_FinchURLTaskConnect(NSURLSessionTask *task, Connection *c, NSURL *url, NSTimeInterval timeout)
+static NSInteger
+task_connect(NSURLSessionTask *task, Connection *c, NSURL *url, NSTimeInterval timeout, BOOL raw)
 {
     @autoreleasepool {
         Hooks hooks = {0};
         [task _finchHooks:&hooks dataDelegate:NO];
-        current_hooks = &hooks;
-        NSInteger error = conn_open(c, url, timeout);
+        NSURLSessionConfiguration *configuration = [task _finchSession].configuration;
+        [task _finchEnterLoad:configuration hooks:&hooks];
+        NSInteger error = conn_open_offering(c, url, proxy_routes(configuration, url, raw),
+                                             [[task originalRequest] valueForHTTPHeaderField:@"Proxy-Authorization"], timeout, raw, NO);
         if (!error)
             error = conn_server_trust(c, url);
-        current_hooks = NULL;
+        [task _finchLeaveLoad];
         if (error)
             conn_close(c);
         return error;
     }
+}
+
+NSInteger
+_FinchURLTaskConnect(NSURLSessionTask *task, Connection *c, NSURL *url, NSTimeInterval timeout)
+{
+    return task_connect(task, c, url, timeout, NO);
+}
+
+NSInteger
+_FinchURLTaskConnectRaw(NSURLSessionTask *task, Connection *c, NSURL *url, NSTimeInterval timeout)
+{
+    return task_connect(task, c, url, timeout, YES);
 }
 
 NSInteger

@@ -11,6 +11,7 @@ exec "${FINCH_ROOT}/tools/build-swift-framework.sh" Network 5812 \
     "${FINCH_ROOT}/userland/Network/SocketSupport.swift" \
     "${FINCH_ROOT}/userland/Network/Engine.swift" \
     "${FINCH_ROOT}/userland/Network/Proxy.swift" \
+    "${FINCH_ROOT}/userland/Network/ProxyTunnel.swift" \
     "${FINCH_ROOT}/userland/Network/WebSocket.swift" \
     "${FINCH_ROOT}/userland/Network/Framer.swift" \
     "${FINCH_ROOT}/userland/Network/QUIC.swift" \

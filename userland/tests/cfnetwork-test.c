@@ -453,6 +453,19 @@ proxies(void)
     CFDictionarySetValue(pac, CFSTR("ProxyAutoConfigURLString"), CFSTR("http://wpad/wpad.dat"));
     proxies_for("http://x.com/", pac);
     proxies_for("http://x.com/", CFDictionaryCreate(NULL, NULL, NULL, 0, NULL, NULL));
+    /* named, and nothing says whether it's enabled; then something does, each way */
+    CFMutableDictionaryRef named = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(named, CFSTR("HTTPProxy"), CFSTR("h.p"));
+    num(named, CFSTR("HTTPPort"), 99);
+    CFDictionarySetValue(named, CFSTR("SOCKSProxy"), CFSTR("k.p"));
+    proxies_for("http://x.com/", named);
+    CFTypeRef says[] = {kCFBooleanFalse, kCFBooleanTrue, CFSTR("1")};
+    for (int i = 0; i < 3; i++) {
+        CFDictionarySetValue(named, CFSTR("HTTPEnable"), says[i]);
+        proxies_for("http://x.com/", named);
+    }
+    CFDictionaryRemoveValue(pac, CFSTR("ProxyAutoConfigEnable"));
+    proxies_for("http://x.com/", pac);
     CFErrorRef e = NULL;
     CFArrayRef r = CFNetworkCopyProxiesForAutoConfigurationScript(
         CFSTR("function FindProxyForURL(url, host) { return \"PROXY a.b:3128; SOCKS c.d:1080; DIRECT\"; }"),

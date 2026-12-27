@@ -356,6 +356,8 @@ expected_accept(NSString *key)
     if (parts.percentEncodedQuery)
         target = [target stringByAppendingFormat:@"?%@", parts.percentEncodedQuery];
     NSString *host = [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host];
+    if (_c.forward) /* (an HTTP proxy gets the whole URL) */
+        target = [NSString stringWithFormat:@"http://%@%@", host, target];
     NSString *key = [self _handshakeKey];
     NSMutableString *head = [NSMutableString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: %@\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                                               @"Sec-WebSocket-Key: %@\r\nSec-WebSocket-Version: 13\r\n",
@@ -370,7 +372,7 @@ expected_accept(NSString *key)
     for (NSString *k in fields) {
         NSString *lower = [k lowercaseString];
         if ([lower isEqualToString:@"host"] || [lower isEqualToString:@"upgrade"] || [lower isEqualToString:@"connection"] ||
-            [lower isEqualToString:@"sec-websocket-key"] || [lower isEqualToString:@"sec-websocket-version"])
+            (!_c.forward && [lower isEqualToString:@"proxy-authorization"]) || [lower isEqualToString:@"sec-websocket-key"] || [lower isEqualToString:@"sec-websocket-version"])
             continue;
         [head appendFormat:@"%@: %@\r\n", k, fields[k]];
     }
@@ -769,9 +771,8 @@ expected_accept(NSString *key)
             u.scheme = @"http";
             u.host = _host;
             u.port = @(_port);
-            NSInteger failure = conn_open(&_c, u.URL, [[self originalRequest] timeoutInterval]);
+            NSInteger failure = _FinchURLTaskConnectRaw(self, &_c, u.URL, [[self originalRequest] timeoutInterval]);
             if (failure) {
-                conn_close(&_c);
                 _c.fd = -1;
                 NSError *error = failure == NSURLErrorCannotConnectToHost ? posix_error(ECONNREFUSED)
                                                                           : url_error(failure, u.URL, nil);

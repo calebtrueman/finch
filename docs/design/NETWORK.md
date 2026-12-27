@@ -142,6 +142,28 @@ proxy's answer is kept.
 Relays (MASQUE) and Oblivious HTTP aren't done: a connection that would use one, UDP and QUIC included,
 waits with `EOPNOTSUPP`, and goes directly only if the relay's `allowFailover` says so.
 
+### URL loading
+
+`URLSessionConfiguration` has `proxyConfigurations` (its Swift half is `ProxyTunnel.swift` here), and a
+session follows it, its `connectionProxyDictionary` and the system's settings; until 2026-12-27 it kept
+the dictionary and went past the proxy. The order is Apple's: a dictionary whose answer for the URL is a
+proxy, then `proxyConfigurations`, then the system's. A configuration always makes a tunnel, for http too;
+a dictionary's HTTP proxy gets http requests whole and a CONNECT for https. Neither carries HTTP/3.
+Foundation's half is `NSURLSessionProxy.m`; a tunnel through a configuration is opened by Network's own
+engine and handed over as a socket, so what the engine learns (relays) URL loading gets.
+
+Whatever can't be followed fails the load: a proxy that is not there or says no, a script that can't be
+fetched or run, SOCKS 4, a relay. Only `allowFailover`, or a script or list that says DIRECT, leads past.
+A 407 is answered with Basic or Digest, from the delegate, the credential storage or the configuration's
+own password, and only if a proxy of the session's sent it: a server that answers 407 gets nothing.
+
+`finch-urlsession-proxy-test` compares all this with Apple's, on the loopback;
+`finch-urlsession-proxy-auth-test` has the passwords and refusals for Finch alone. Different on purpose:
+the app's own `Proxy-Authorization` header goes to a proxy only (Apple's sends it to the server too), and an
+answer to CONNECT that isn't HTTP is an error. Open: NTLM and Negotiate proxies, SOCKS 4, a 407 for a
+WebSocket through an HTTP proxy, HTTP/3 through a proxy, and scripts that aren't constant (CFNetwork runs
+those that only return a string).
+
 ## Limits
 
 - Application-service discovery and its encrypted local-device connection require an
@@ -161,8 +183,6 @@ waits with `EOPNOTSUPP`, and goes directly only if the relay's `allowFailover` s
 - Raw Ethernet channels report `EOPNOTSUPP` when started.
 - `NetworkBrowser` and Bonjour listeners of the structured API have not been compared with
   macOS's, since that would advertise on the local network.
-- `URLSessionConfiguration.proxyConfigurations` is absent: Finch's URL loading has no
-  proxy support for it, and keeping the value would silently bypass the proxy.
 - Details that differ from macOS: a WebSocket frame that arrives together with the request
   is delivered (macOS's server drops it); after a failure all received messages come before
   the error (macOS's may attach it to the first); a server connection closes its socket when

@@ -75,6 +75,8 @@ build/userland/finch-network-quic-test /usr/local/bin/finch-network-quic-test
 build/userland/finch-network-dtls-test /usr/local/bin/finch-network-dtls-test
 build/userland/finch-network-proxy-test /usr/local/bin/finch-network-proxy-test
 build/userland/finch-network-proxy-auth-test /usr/local/bin/finch-network-proxy-auth-test
+build/userland/finch-urlsession-proxy-auth-test /usr/local/bin/finch-urlsession-proxy-auth-test
+build/userland/finch-urlsession-proxy-test /usr/local/bin/finch-urlsession-proxy-test
 build/userland/finch-quic-engine-test /usr/local/bin/finch-quic-engine-test
 build/userland/finch-dlopen /usr/local/bin/finch-dlopen
 build/userland/finch-pam-test /usr/local/bin/finch-pam-test
