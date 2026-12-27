@@ -450,6 +450,8 @@ func calls() async throws {
 @main
 struct Main {
     static func main() async throws {
+        /* (which way round 5/6 is goes by the region) */
+        UserDefaults.standard.setVolatileDomain(["AppleLanguages": ["en"], "AppleLocale": "en_US"], forName: UserDefaults.argumentDomain)
         setvbuf(stdout, nil, _IONBF, 0)
         loadedFrom()
         let only = CommandLine.arguments.dropFirst().first

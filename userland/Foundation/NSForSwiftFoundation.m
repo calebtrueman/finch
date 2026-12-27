@@ -248,6 +248,10 @@ CFDictionaryRef __CFXPreferencesCopyCurrentApplicationStateWithDeadlockAvoidance
         }
         CFRelease(keys);
     }
+    /* What the program was started with (-AppleLocale fr_FR) goes before what is stored. */
+    NSDictionary *arguments = [[NSUserDefaults standardUserDefaults] volatileDomainForName:NSArgumentDomain];
+    for (NSString *key in arguments)
+        CFDictionarySetValue(result, (__bridge const void *)key, (__bridge const void *)arguments[key]);
     return result;
 }
 
