@@ -134,7 +134,7 @@ static bool
 muted_by_tap(const Context *c)
 {
     for (const Tap *t = taps; t; t = t->next) {
-        if (!t->mute || !tap_selects(t, c))
+        if (!t->mute || !tap_selects(t, c) || (!t->others && t->process != c->process))
             continue;
         if (t->mute == 1)
             return true;
@@ -146,13 +146,14 @@ muted_by_tap(const Context *c)
     return false;
 }
 
-/* Adds what a tap heard during [at, at + frames) of clock to out. */
+/* Adds what a tap heard during [at, at + frames) of clock to out, for a reader: of other programs
+   only if it may. (Looked at for each block, as what a tap selects can change at any time.) */
 static void
-add_tap(const Tap *t, const Clock *clock, int64_t at, uint32_t frames, float *out, uint32_t stride)
+add_tap(const Tap *t, const Context *reader, const Clock *clock, int64_t at, uint32_t frames, float *out, uint32_t stride)
 {
     static __thread float part[BLOCK * FINCH_AUDIO_MAX_CHANNELS];
     for (const Context *c = contexts; c; c = c->next) {
-        if ((!c->output && !c->draining) || !tap_selects(t, c))
+        if ((!c->output && !c->draining) || !tap_selects(t, c) || (!reader->others && c->process != reader->process))
             continue;
         /* the channels it sends to the tap's device, or all of them */
         uint32_t first = 0, count = c->outs;
@@ -238,7 +239,7 @@ fill_inputs(Device *d, int64_t at, float *heard)
             for (uint32_t i = 0; i < a->partCount; i++) {
                 const Part *p = &a->parts[i];
                 if (p->tap)
-                    add_tap(p->tap, &d->clock, at, BLOCK, block + p->inFirst, c->ins);
+                    add_tap(p->tap, c, &d->clock, at, BLOCK, block + p->inFirst, c->ins);
                 else if (p->device == d)
                     for (uint32_t f = 0; f < BLOCK; f++)
                         memcpy(block + (size_t)f * c->ins + p->inFirst, heard + (size_t)f * d->ins, p->ins * sizeof(float));

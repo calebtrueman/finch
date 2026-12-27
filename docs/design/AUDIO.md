@@ -80,9 +80,11 @@ the sound was due, so it holds exactly what was played.
 
 ## Privacy
 
-Input devices ask TCC for the microphone. Taps of other programs ask for audio capture or
-screen capture. A refusal gives silence, as on macOS. Finch's TCC refuses the microphone today
-and has no way to ask about the rest; those stay allowed, as screen capture is, until it can ask.
+Input devices ask TCC for the microphone, and are silent without it. A tap hears other programs,
+and can silence them, only where audio capture or screen capture has been granted; its own
+program it always may. The mixer looks at this for each program and block, so a tap that is
+described anew after it started gains nothing. As on macOS a refusal is silence, not an error.
+Finch can't ask the user yet, and what nobody has decided is refused.
 
 ## Not there yet
 

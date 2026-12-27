@@ -29,7 +29,8 @@ enum {
     FinchAudioStopIO,
     FinchAudioCloseIO,
     FinchAudioListen,          /* the program wants changes in the list of processes too */
-    FinchAudioTest,            /* private servers only: selector 1 plugs the extra device in, 0 takes it out */
+    FinchAudioTest,            /* private servers only: selector 1 plugs the extra device in, 0 takes it out;
+                                  3 grants audio capture, 2 takes that back */
 };
 enum { FinchAudioInfo, FinchAudioGet, FinchAudioSet }; /* a property request's mode */
 /* What a value is: plain bytes, or a CF object as text or a binary plist. */

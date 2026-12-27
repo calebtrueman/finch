@@ -227,9 +227,9 @@ other_program(const char *path, double frequency, double amplitude, double secon
 }
 
 static void
-plug(BOOL in)
+tell_server(uint32_t what)
 {
-    /* (a request only a private server takes) */
+    /* (a request only a private server takes: FinchAudioTest) */
     extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
     static mach_port_t mine;
     mach_port_t reply = MACH_PORT_NULL;
@@ -247,13 +247,75 @@ plug(BOOL in)
         q.port.type = MACH_MSG_PORT_DESCRIPTOR;
         q.port.disposition = MACH_MSG_TYPE_COPY_SEND;
         q.op = i ? FinchAudioTest : FinchAudioConnect;
-        q.selector = in;
+        q.selector = what;
         mach_msg(&q.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT, q.header.msgh_size, sizeof m, reply, 2000, MACH_PORT_NULL);
         if (!i)
             mine = m.r.port.name;
 #undef q
     }
     mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+}
+
+static void plug(BOOL in) { tell_server(in); }
+static void grant_capture(BOOL yes) { tell_server(yes ? 3 : 2); }
+
+/* Without the user's leave a tap neither hears nor silences another program, however it is made;
+   this one it hears. */
+static void
+refused_taps(const char *path, AudioObjectID device, size_t *from)
+{
+    AudioObjectPropertyAddress pidTo = at(kAudioHardwarePropertyTranslatePIDToProcessObject, 'glob');
+    static const char *const names[] = {"of another", "of all", "of itself, then of all"};
+    for (int way = 0; way < 3; way++) {
+        pid_t other = other_program(path, 2000, 0.4, 2), us = getpid();
+        __block AudioObjectID process = 0;
+        AudioObjectID mine = 0;
+        UInt32 n = 4;
+        within(5, ^{
+            UInt32 size = 4;
+            AudioObjectGetPropertyData(1, &pidTo, sizeof other, &other, &size, &process);
+            return (BOOL)(process && u32(process, kAudioProcessPropertyIsRunningOutput, 'glob') == 1);
+        });
+        AudioObjectGetPropertyData(1, &pidTo, sizeof us, &us, &n, &mine);
+        CATapDescription *all = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]];
+        CATapDescription *d = way == 0 ? [[CATapDescription alloc] initStereoMixdownOfProcesses:@[ @(process) ]] :
+            way == 1 ? all : [[CATapDescription alloc] initStereoMixdownOfProcesses:@[ @(mine) ]];
+        d.privateTap = all.privateTap = YES;
+        d.muteBehavior = all.muteBehavior = way == 0 ? CATapMuted : CATapUnmuted;
+        AudioObjectID tap = 0, aggregate = 0;
+        AudioHardwareCreateProcessTap(d, &tap);
+        AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)@{
+            @kAudioAggregateDeviceUIDKey : @"org.finch.test.refused", @kAudioAggregateDeviceIsPrivateKey : @YES,
+            @kAudioAggregateDeviceMainSubDeviceKey : @"org.finch.audio.null",
+            @kAudioAggregateDeviceSubDeviceListKey : @[ @{@kAudioSubDeviceUIDKey : @"org.finch.audio.null"} ],
+            @kAudioAggregateDeviceTapListKey : @[ @{@kAudioSubTapUIDKey : str(tap, kAudioTapPropertyUID) ?: @""} ],
+        }, &aggregate);
+        Recorder r = {.samples = calloc(48000 * 4, 8), .room = 48000 * 4};
+        AudioDeviceIOProcID proc;
+        AudioDeviceCreateIOProcID(aggregate, record, &r, &proc);
+        OSStatus started = AudioDeviceStart(aggregate, proc), changed = 0;
+        if (way == 2) {
+            all.UUID = d.UUID;
+            AudioObjectPropertyAddress a = at(kAudioTapPropertyDescription, 'glob');
+            changed = AudioObjectSetPropertyData(tap, &a, 0, NULL, sizeof all, &all);
+        }
+        play_for(device, 1000, 0.5, 48000, 0.6);
+        AudioDeviceStop(aggregate, proc);
+        AudioDeviceDestroyIOProcID(aggregate, proc);
+        const float *p = r.samples + 2 * (r.frames / 4);
+        printf("refused, a tap %s: started %d %d, heard the program %.2f and us %s\n", names[way], started, changed,
+               tone(p, r.frames / 2, 2, 0, 2000, 48000), tone(p, r.frames / 2, 2, 0, 1000, 48000) > 0.2 ? "too" : "not");
+        AudioHardwareDestroyAggregateDevice(aggregate);
+        AudioHardwareDestroyProcessTap(tap);
+        free(r.samples);
+        waitpid(other, NULL, 0);
+        size_t frames;
+        double rate;
+        float *played = heard(device, from, &frames, &rate);
+        size_t when = loudest(played, frames, rate);
+        printf("  the device played it at %.2f\n", tone(played + 2 * when, 9600, 2, 0, 2000, rate));
+        free(played);
+    }
 }
 
 int
@@ -389,6 +451,8 @@ main(int argc, char **argv)
               @"its object goes with it");
 
         /* --- taps --- */
+        refused_taps(argv[0], device, &from);
+        grant_capture(YES);
         for (int muted = 0; muted < 2; muted++) {
             other = other_program(argv[0], 2000, 0.4, 1.5);
             process = 0;

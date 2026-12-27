@@ -33,6 +33,7 @@ Client *clients;
 static AudioObjectID next_id = 2;
 static mach_port_t port_set, internal_port;
 static const char *service_name;
+static bool test_capture; /* a private server's answer for TCC: audio capture is granted */
 static const char *state_path = "/Library/Preferences/Audio/org.finch.audiod.plist";
 static CFMutableDictionaryRef state; /* what's kept: the chosen defaults, and each device's settings */
 static Device *defaults[3];          /* output, input, system output */
@@ -398,35 +399,44 @@ stop_context(Context *c, bool now)
         running_changed(c);
 }
 
+/* Whether the user has granted a program a service. Nobody can be asked yet, so one that
+   nobody has decided on isn't. */
 static bool
-may_listen(const Client *client, const Device *d)
+granted(const Client *client, CFStringRef service)
 {
     static int (*preflight)(CFStringRef, audit_token_t, CFDictionaryRef);
     static bool looked;
-    if (service_name)
-        return true; /* (a private server is a test's own) */
     if (!looked) {
         void *tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY);
         if (tcc)
             preflight = (int (*)(CFStringRef, audit_token_t, CFDictionaryRef))dlsym(tcc, "TCCAccessPreflightWithAuditToken");
         looked = true;
     }
-    bool microphone = d->driver && d->ins, others = false;
-    for (uint32_t i = 0; i < d->partCount; i++) {
-        const Tap *t = d->parts[i].tap;
-        if (t)
-            others |= t->exclusive || t->bundleCount || t->processCount != 1 || t->processes[0] != client->id;
-        else
-            microphone |= d->parts[i].ins > 0;
-    }
-    if (!preflight)
-        return !microphone && !others;
-    enum { granted, denied };
-    if (microphone && preflight(CFSTR("kTCCServiceMicrophone"), client->token, NULL) != granted)
-        return false;
-    /* (TCC can't ask the user yet: what nobody decided is allowed, as screen capture is) */
-    return !others || preflight(CFSTR("kTCCServiceAudioCapture"), client->token, NULL) != denied ||
-           preflight(CFSTR("kTCCServiceScreenCapture"), client->token, NULL) == granted;
+    return preflight && preflight(service, client->token, NULL) == 0;
+}
+
+static bool
+may_record(const Client *client)
+{
+    return service_name || granted(client, CFSTR("kTCCServiceMicrophone")); /* (a private server is a test's own) */
+}
+
+/* Whether a program may hear, or silence, others with a tap. (Itself it always may.) */
+static bool
+may_tap_others(const Client *client)
+{
+    if (service_name)
+        return test_capture;
+    return granted(client, CFSTR("kTCCServiceAudioCapture")) || granted(client, CFSTR("kTCCServiceScreenCapture"));
+}
+
+static bool
+has_microphone(const Device *d)
+{
+    bool found = d->driver && d->ins;
+    for (uint32_t i = 0; i < d->partCount; i++)
+        found |= !d->parts[i].tap && d->parts[i].ins;
+    return found;
 }
 
 static OSStatus
@@ -489,9 +499,11 @@ start_io(Client *client, Device *d, uint32_t directions)
     for (uint32_t i = 0; i < d->partCount; i++)
         if (d->parts[i].device)
             device_start(d->parts[i].device);
-    bool silent = (directions & 2) && d->ins && !may_listen(client, d);
+    bool silent = (directions & 2) && has_microphone(d) && !may_record(client);
+    bool others = may_tap_others(client);
     os_unfair_lock_lock(&io_lock);
     c->silent = silent;
+    c->others = others;
     c->draining = false;
     c->output = (directions & 1) && c->outs;
     c->input = (directions & 2) && c->ins;
@@ -713,6 +725,8 @@ describe_tap(Tap *t, CFDictionaryRef d, const Client *client)
     t->mono = number(d, CFSTR("mono"), 0) != 0;
     t->mixdown = number(d, CFSTR("mixdown"), 0) != 0;
     t->mute = (int)number(d, CFSTR("mute"), 0);
+    t->process = client->id;
+    t->others = may_tap_others(client);
     t->device = NULL;
     if (text(CFDictionaryGetValue(d, CFSTR("device")), uid, sizeof uid) && !(t->device = find_device(uid, client)))
         return false;
@@ -1515,6 +1529,10 @@ serve(Client *client, FinchAudioRequest *q, FinchAudioReply *reply)
     case FinchAudioTest: {
         if (!service_name)
             return kAudioHardwareIllegalOperationError;
+        if (q->selector > 1) {
+            test_capture = q->selector == 3;
+            return noErr;
+        }
         Device *extra = find_device("org.finch.audio.extra", NULL);
         if (q->selector && !extra)
             audio_device_add(null_driver("org.finch.audio.extra", "Extra", NULL));

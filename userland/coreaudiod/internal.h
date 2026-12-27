@@ -46,6 +46,8 @@ typedef struct Tap {
     Client *client;
     bool private, exclusive, mono, mixdown;
     int mute;           /* CATapMuteBehavior */
+    AudioObjectID process; /* its program */
+    bool others;        /* it may act on other programs */
     char uid[64], name[256];
     CFDictionaryRef description;
     struct Device *device; /* only what goes to this one (NULL: any) */
@@ -103,6 +105,7 @@ typedef struct Context {
     uint64_t outOffset, inOffset;
     uint32_t outs, ins;
     bool output, input, draining, silent;
+    bool others; /* its taps may hear other programs */
     int64_t drainTo;
 } Context;
 

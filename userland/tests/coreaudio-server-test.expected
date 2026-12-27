@@ -28,6 +28,12 @@ ok: another program is a process object
 ok: the device runs, but not here
 two programs: 0.50 and 0.25
 ok: its object goes with it
+refused, a tap of another: started 0 0, heard the program 0.00 and us not
+  the device played it at 0.40
+refused, a tap of all: started 0 0, heard the program 0.00 and us too
+  the device played it at 0.40
+refused, a tap of itself, then of all: started 0 0, heard the program 0.00 and us too
+  the device played it at 0.40
 tap 0, aggregate 0, class 1, streams in 1 out 1
 not muted: the tap heard the program 0.40 and us 0.00, times bad 0
 destroyed 0 0, seen 0
