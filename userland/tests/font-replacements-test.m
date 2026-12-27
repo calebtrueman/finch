@@ -144,8 +144,8 @@ system_fonts(void)
         NSFontWeight weight;
         NSString *expected;
     } weights[] = {
-        {NSFontWeightUltraLight, @"Inter-ExtraLight"},
-        {NSFontWeightThin, @"Inter-Thin"},
+        {NSFontWeightUltraLight, @"Inter-Thin"}, /* (Inter calls its lightest Thin) */
+        {NSFontWeightThin, @"Inter-ExtraLight"},
         {NSFontWeightLight, @"Inter-Light"},
         {NSFontWeightRegular, @"Inter-Regular"},
         {NSFontWeightMedium, @"Inter-Medium"},

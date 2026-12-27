@@ -402,7 +402,7 @@ style_weight(const std::string &style, bool *italic)
         const char *word;
         CGFloat weight;
     } weights[] = {
-        {"extralight", -0.6}, {"ultralight", -0.6}, {"thin", -0.8},   {"light", -0.4},
+        {"extralight", -0.6}, {"ultralight", -0.8}, {"thin", -0.8},   {"light", -0.4},
         {"semibold", 0.3},    {"demibold", 0.3},    {"extrabold", 0.56}, {"ultrabold", 0.56},
         {"heavy", 0.56},      {"black", 0.62},      {"medium", 0.23},  {"bold", 0.4},
     };

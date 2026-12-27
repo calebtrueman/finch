@@ -143,7 +143,7 @@ ignoring case, as Apple's names do.
 | Menlo-Bold, SFMono-Bold, SFMono-Semibold; Menlo-Italic; Menlo-BoldItalic | DejaVuSansMono-Bold; -Oblique; -BoldOblique |
 | .AppleSystemUIFont, System Font, .SF NS, .SFNS-Regular, SF Pro, SF Pro Text, SF Pro Display, SFProText-Regular, LucidaGrande, .Keyboard | Inter-Regular |
 | .AppleSystemUIFontBold, .SFNS-Bold, SFProText-Bold, LucidaGrande-Bold | Inter-Bold |
-| SF weights: Ultralight, Thin, Light, Medium, Semibold, Heavy, Black (.SFNS-, SFProText-, SFProDisplay-) | Inter-ExtraLight, -Thin, -Light, -Medium, -SemiBold, -ExtraBold, -Black |
+| SF weights: Ultralight, Thin, Light, Medium, Semibold, Heavy, Black (.SFNS-, SFProText-, SFProDisplay-) | Inter-Thin, -ExtraLight, -Light, -Medium, -SemiBold, -ExtraBold, -Black |
 | .AppleSystemUIFontItalic; .AppleSystemUIFontEmphasizedItalic | Inter-Italic; Inter-BoldItalic |
 | SF Pro Rounded, SFProRounded-Regular, .SFNSRounded-Regular; Medium, Semibold, Bold forms | OpenRunde-Regular; -Medium, -Semibold, -Bold |
 | Charter, Charter-Roman; -Bold, -Italic, -BoldItalic | XCharter-Roman; -Bold, -Italic, -BoldItalic |

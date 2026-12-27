@@ -415,8 +415,8 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
             if (symbolic & kCTFontTraitItalic)
                 return nil; /* Open Runde has no italic face. */
             size_t i = weight_index(weight);
-            if ((symbolic & kCTFontTraitBold) && i < 6)
-                i = 6;
+            if ((symbolic & kCTFontTraitBold) && !traits[NSFontWeightTrait])
+                i = 6; /* (semibold is bold too, but says which) */
             NSString *rounded = i >= 6 ? @"SFProRounded-Bold" : i >= 5 ? @"SFProRounded-Semibold" :
                                 i >= 4 ? @"SFProRounded-Medium" : @"SFProRounded-Regular";
             return system_font(rounded, fontSize, attrs, rounded, kFontFlagBase);
