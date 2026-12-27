@@ -240,6 +240,9 @@ API_UNAVAILABLE_END
             enum_case, {"_$sExample5StateO4readyyA2CmFWC"}))
         self.assertTrue(coverage.swift_symbol_present(
             protocol_method, {"_$sExample8ProviderP4readyyyFTq"}))
+        marker = {"kind": "Protocol", "mangled": "$sExample6MarkerP", "accessors": []}
+        self.assertTrue(coverage.swift_symbol_present(marker, {"_$sExample6MarkerMp"}))
+        self.assertFalse(coverage.swift_symbol_present(marker, {"_$sExample6MarkerVMn"}))
 
     def test_swift_module_api_checks_symbols_when_the_declaration_has_one(self):
         usrs = {"s:Example.send"}
