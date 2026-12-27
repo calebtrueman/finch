@@ -1872,3 +1872,11 @@ $(OUT)/finch-auth-frameworks-test: auth-frameworks-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $< -framework AppKit -framework SecurityInterface -framework AuthenticationServices
 	codesign -f -s - -i org.finch.test.auth-frameworks $@
+
+# The Swift overlays (/usr/lib/swift/libswiftX.dylib), compared with Apple's.
+OVERLAY_TESTS = $(OUT)/finch-coreaudio-overlay-test
+all: $(OVERLAY_TESTS)
+$(OVERLAY_TESTS): $(OUT)/finch-%: %.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -o $@ $<
+	codesign -f -s - -i org.finch.test.$(patsubst %-test,%,$*) $@

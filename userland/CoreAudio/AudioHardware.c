@@ -16,37 +16,55 @@
 #include <math.h>
 #include <string.h>
 
-/* The system object's properties, and their sizes (0: a variable list, empty). */
+/* The system object's properties, their sizes (0: a variable list, empty) and whether
+ * Apple's lets them be set: the set Apple's system object has (it has no name, maker or
+ * base class). Finch refuses to set any, since nothing would come of it. */
 static UInt32
-system_property_size(AudioObjectPropertySelector s, Boolean *known)
+system_property_size(AudioObjectPropertySelector s, Boolean *known, Boolean *settable)
 {
     *known = true;
+    *settable = false;
     switch (s) {
     case kAudioHardwarePropertyDevices:
     case kAudioObjectPropertyOwnedObjects:
     case kAudioHardwarePropertyPlugInList:
     case kAudioHardwarePropertyBoxList:
     case kAudioHardwarePropertyClockDeviceList:
+    case kAudioHardwarePropertyTransportManagerList:
+    case kAudioHardwarePropertyProcessObjectList:
+    case kAudioHardwarePropertyTapList:
         return 0;
     case kAudioHardwarePropertyDefaultInputDevice:
     case kAudioHardwarePropertyDefaultOutputDevice:
     case kAudioHardwarePropertyDefaultSystemOutputDevice:
+        *settable = true;
+        return sizeof(AudioObjectID);
+    case kAudioObjectPropertyOwner:
+    case kAudioHardwarePropertyTranslateUIDToDevice:
+    case kAudioHardwarePropertyTranslateBundleIDToPlugIn:
+    case kAudioHardwarePropertyTranslateBundleIDToTransportManager:
+    case kAudioHardwarePropertyTranslateUIDToBox:
+    case kAudioHardwarePropertyTranslateUIDToClockDevice:
+    case kAudioHardwarePropertyTranslatePIDToProcessObject:
+    case kAudioHardwarePropertyTranslateUIDToTap:
         return sizeof(AudioObjectID);
     case kAudioHardwarePropertyMixStereoToMono:
-    case kAudioHardwarePropertyIsInitingOrExiting:
     case kAudioHardwarePropertySleepingIsAllowed:
     case kAudioHardwarePropertyUnloadingIsAllowed:
     case kAudioHardwarePropertyHogModeIsAllowed:
-    case kAudioHardwarePropertyUserSessionIsActiveOrHeadless:
-    case kAudioHardwarePropertyServiceRestarted:
     case kAudioHardwarePropertyPowerHint:
+    case kAudioHardwarePropertyUserIDChanged:
+    case kAudioHardwarePropertyProcessInputMute:
+    case kAudioHardwarePropertyProcessIsAudible:
+        *settable = true;
+        return sizeof(UInt32);
+    case kAudioHardwarePropertyIsInitingOrExiting:
+    case kAudioHardwarePropertyUserSessionIsActiveOrHeadless:
     case kAudioHardwarePropertyProcessIsMain:
         return sizeof(UInt32);
     case kAudioObjectPropertyClass:
-    case kAudioObjectPropertyBaseClass:
         return sizeof(AudioClassID);
-    case kAudioObjectPropertyName:
-    case kAudioObjectPropertyManufacturer:
+    case kAudioObjectPropertyCreator:
         return sizeof(CFStringRef);
     default:
         *known = false;
@@ -57,9 +75,9 @@ system_property_size(AudioObjectPropertySelector s, Boolean *known)
 Boolean
 AudioObjectHasProperty(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress)
 {
-    Boolean known = false;
+    Boolean known = false, settable;
     if (inObjectID == kAudioObjectSystemObject && inAddress)
-        system_property_size(inAddress->mSelector, &known);
+        system_property_size(inAddress->mSelector, &known, &settable);
     return known;
 }
 
@@ -68,10 +86,13 @@ AudioObjectIsPropertySettable(AudioObjectID inObjectID, const AudioObjectPropert
 {
     if (inObjectID != kAudioObjectSystemObject)
         return kAudioHardwareBadObjectError;
-    if (!AudioObjectHasProperty(inObjectID, inAddress))
+    Boolean known = false, settable = false;
+    if (inAddress)
+        system_property_size(inAddress->mSelector, &known, &settable);
+    if (!known)
         return kAudioHardwareUnknownPropertyError;
     if (outIsSettable)
-        *outIsSettable = false;
+        *outIsSettable = settable;
     return kAudioHardwareNoError;
 }
 
@@ -79,12 +100,12 @@ OSStatus
 AudioObjectGetPropertyDataSize(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress,
                                UInt32 inQualifierDataSize, const void *inQualifierData, UInt32 *outDataSize)
 {
-    Boolean known;
+    Boolean known, settable;
     if (inObjectID != kAudioObjectSystemObject)
         return kAudioHardwareBadObjectError;
     if (!inAddress || !outDataSize)
         return kAudioHardwareIllegalOperationError;
-    UInt32 size = system_property_size(inAddress->mSelector, &known);
+    UInt32 size = system_property_size(inAddress->mSelector, &known, &settable);
     if (!known)
         return kAudioHardwareUnknownPropertyError;
     *outDataSize = size;
@@ -95,12 +116,12 @@ OSStatus
 AudioObjectGetPropertyData(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress, UInt32 inQualifierDataSize,
                            const void *inQualifierData, UInt32 *ioDataSize, void *outData)
 {
-    Boolean known;
+    Boolean known, settable;
     if (inObjectID != kAudioObjectSystemObject)
         return kAudioHardwareBadObjectError;
     if (!inAddress || !ioDataSize)
         return kAudioHardwareIllegalOperationError;
-    UInt32 size = system_property_size(inAddress->mSelector, &known);
+    UInt32 size = system_property_size(inAddress->mSelector, &known, &settable);
     if (!known)
         return kAudioHardwareUnknownPropertyError;
     if (*ioDataSize < size || (size && !outData))
@@ -114,20 +135,15 @@ AudioObjectGetPropertyData(AudioObjectID inObjectID, const AudioObjectPropertyAd
     case kAudioObjectPropertyClass:
         *(AudioClassID *)outData = kAudioSystemObjectClassID;
         break;
-    case kAudioObjectPropertyBaseClass:
-        *(AudioClassID *)outData = kAudioObjectClassID;
-        break;
-    case kAudioObjectPropertyName:
-        *(CFStringRef *)outData = CFSTR("The Audio System");
-        break;
-    case kAudioObjectPropertyManufacturer:
-        *(CFStringRef *)outData = CFSTR("Finch");
+    case kAudioObjectPropertyCreator:
+        *(CFStringRef *)outData = CFSTR("com.apple.audio.CoreAudio");
         break;
     case kAudioHardwarePropertySleepingIsAllowed:
     case kAudioHardwarePropertyUnloadingIsAllowed:
     case kAudioHardwarePropertyHogModeIsAllowed:
     case kAudioHardwarePropertyUserSessionIsActiveOrHeadless:
     case kAudioHardwarePropertyProcessIsMain:
+    case kAudioHardwarePropertyProcessIsAudible:
         *(UInt32 *)outData = 1;
         break;
     default:
@@ -334,4 +350,25 @@ UInt64 AudioConvertNanosToHostTime(UInt64 nanos)
     mach_timebase_info_data_t info = host_timebase();
     __uint128_t value = (__uint128_t)nanos * info.denom / info.numer;
     return value > UINT64_MAX ? UINT64_MAX : (UInt64)value;
+}
+
+/* Device time: with no devices there is none to tell. */
+OSStatus
+AudioDeviceStartAtTime(AudioObjectID device, AudioDeviceIOProcID procID, AudioTimeStamp *ioRequestedStartTime, UInt32 flags)
+{
+    return kAudioHardwareBadDeviceError;
+}
+
+OSStatus AudioDeviceGetCurrentTime(AudioObjectID device, AudioTimeStamp *outTime) { return kAudioHardwareBadDeviceError; }
+
+OSStatus
+AudioDeviceTranslateTime(AudioObjectID device, const AudioTimeStamp *inTime, AudioTimeStamp *outTime)
+{
+    return kAudioHardwareBadDeviceError;
+}
+
+OSStatus
+AudioDeviceGetNearestStartTime(AudioObjectID device, AudioTimeStamp *ioRequestedStartTime, UInt32 flags)
+{
+    return kAudioHardwareBadDeviceError;
 }

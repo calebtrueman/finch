@@ -25,7 +25,8 @@
 #                Exception), built as Apple builds its libswiftSystem (module
 #                System, Darwin availability), and overlays/System's two
 #                entry points older apps import.
-#   XPC, UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage
+#   XPC, UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreAudio
+#                (with swift-5.2.5's buffer lists)
 #                Finch's own code (overlays/<Module>), over Finch's libxpc and
 #                frameworks.
 # Apple's SDK .swiftinterface files are the specification: the declarations,
@@ -228,6 +229,13 @@ overlay OSLog 10 1 "${HERE}/OSLog/OSLog.swift" "${WEAK_FOUNDATION[@]}"
 overlay QuartzCore 5 1 "${HERE}/QuartzCore/QuartzCore.swift" -framework QuartzCore -framework Foundation \
     -Xfrontend -disable-autolink-library -Xfrontend swiftMetal  # Finch has no Metal
 overlay CoreImage 2.2 1 "${HERE}/CoreImage/CoreImage.swift"
+
+# --- CoreAudio: buffer lists from swift-5.2.5; channel layouts, process taps and the audio
+# object classes are Finch's. (CoreAudio.framework, CoreMedia.framework and the others the
+# overlays below stand on are built before them: tools/build-system.sh.)
+FINCH_LINK=(-Xlinker -F"${ROOT}/System/Library/Frameworks")
+overlay CoreAudio 411.255 1 "${OLD52}/stdlib/public/Darwin/CoreAudio/CoreAudio.swift" "${HERE}"/CoreAudio/*.swift \
+    "${FINCH_LINK[@]}" -framework CoreAudio -framework Foundation
 
 # AVFoundation's public Swift async properties and convenience methods. The
 # source in overlays/AVFoundation is Finch-written and calls Finch's ObjC APIs.
