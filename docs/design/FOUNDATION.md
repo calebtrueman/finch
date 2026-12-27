@@ -118,7 +118,15 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   the peer; default handling checks it with `SecTrust`, while cancellation and rejection fail
   as Apple's do. The existing `finch-urlsession-test` still matches Apple's run;
   `finch-urlsession-trust-test` matches Apple's with a generated self-signed certificate.
-  NTLM remains to come.
+- 2026-12-26: NTLM (`NSURLSessionNTLM.m`, from Microsoft's published MS-NLMP). The
+  sign-in's two requests go over one HTTP/1.1 connection of the task's own, which isn't used
+  again; the first goes without the request's body. NTLM is chosen before Digest and Basic.
+  `finch-urlsession-ntlm-test` runs a server that checks the answers itself and matches
+  Apple's. Finch differs on purpose in two ways: it takes the time from the server's
+  challenge, so this Mac's clock may be wrong, and it always answers with NTLMv2, where macOS
+  falls back to version 1 for a server that sends no description of itself. Left: Negotiate
+  (Kerberos; a server that offers both is signed in to with NTLM), proxies, and CFNetwork's
+  own `CFHTTPAuthentication`.
 - 2026-12-26: HTTP/2. An https request offers it in the TLS handshake, and a session keeps
   one connection per origin that its tasks share (`NSURLSessionHTTP2.m`); requests that
   start together wait for the first one's connection. Framing and header compression are

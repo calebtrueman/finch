@@ -84,6 +84,8 @@ build/userland/finch-xmlparser-test /usr/local/bin/finch-xmlparser-test
 build/userland/finch-cg-test /usr/local/bin/finch-cg-test
 build/userland/finch-cg-draw-test /usr/local/bin/finch-cg-draw-test
 build/userland/finch-ct-test /usr/local/bin/finch-ct-test
+build/userland/finch-ct-layout-test /usr/local/bin/finch-ct-layout-test
+build/userland/finch-ct-fonts-test /usr/local/bin/finch-ct-fonts-test
 build/userland/finch-ctfonts-test /usr/local/bin/finch-ctfonts-test
 build/userland/finch-font-replacements-test /usr/local/bin/finch-font-replacements-test
 userland/tests/ctfonts-expected.txt /usr/local/share/finch/ctfonts-expected.txt
@@ -130,6 +132,9 @@ build/userland/doc-test.nib /usr/local/bin/doc-test.nib
 build/userland/vc-test.nib /usr/local/share/finch/vc-test.nib
 build/userland/finch-uti-test /usr/local/bin/finch-uti-test
 build/userland/finch-imageio-test /usr/local/bin/finch-imageio-test
+build/userland/finch-imageio-gif-test /usr/local/bin/finch-imageio-gif-test
+build/userland/finch-imageio-metadata-test /usr/local/bin/finch-imageio-metadata-test
+build/userland/finch-imageio-heif-test /usr/local/bin/finch-imageio-heif-test
 userland/tests/cg-draw-reference.bin /usr/local/share/finch/cg-draw-reference.bin
 build/userland/finch-cgpdf-test /usr/local/bin/finch-cgpdf-test
 userland/tests/cgpdf-reference.bin /usr/local/share/finch/cgpdf-reference.bin
@@ -460,6 +465,7 @@ build/userland/finch-sparse-test /usr/local/bin/finch-sparse-test
 build/userland/finch-urlsession-http2-test /usr/local/bin/finch-urlsession-http2-test
 build/userland/finch-urlsession-coding-test /usr/local/bin/finch-urlsession-coding-test
 build/userland/finch-urlsession-keepalive-test /usr/local/bin/finch-urlsession-keepalive-test
+build/userland/finch-urlsession-ntlm-test /usr/local/bin/finch-urlsession-ntlm-test
 build/userland/finch-defaults-arguments-test /usr/local/bin/finch-defaults-arguments-test
 build/userland/finch-bnns-test /usr/local/bin/finch-bnns-test
 build/userland/finch-coreservices-additions-test /usr/local/bin/finch-coreservices-additions-test

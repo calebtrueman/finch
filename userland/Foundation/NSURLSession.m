@@ -13,12 +13,13 @@
  * Tasks run on a private queue; completion handlers and delegate calls go to the
  * session's delegate queue. Responses are cached and custom protocols answer requests
  * through NSURLCache.m. Cookies are sent and kept through the session's cookie storage
- * (NSHTTPCookie.m). Basic, Digest and server-trust authentication challenges work; NTLM,
- * HTTP/2 and background sessions aren't there yet. WebSocket and stream tasks are in
+ * (NSHTTPCookie.m). Basic, Digest, NTLM (NSURLSessionNTLM.m) and server-trust
+ * authentication challenges work; background sessions aren't there yet. WebSocket and stream tasks are in
  * NSURLSessionSockets.m, over the connections here (NSURLSession_Finch.h).
  */
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#import "NSURLSessionNTLM_Finch.h"
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <fcntl.h>
@@ -1087,6 +1088,15 @@ typedef struct {
 } Transfer;
 static __thread Transfer *current_transfer;
 
+/* An NTLM sign-in, set on the loading thread around its two requests: they go over one HTTP/1.1
+   connection, which is the task's own and isn't used again after them (as macOS does; what it is
+   signed in as is the connection's, not the request's). */
+typedef struct {
+    Connection connection;
+    BOOL held; /* the connection waits for the second request */
+} Handshake;
+static __thread Handshake *current_handshake;
+
 /* What the load uses now (-1, NULL: nothing). */
 static void
 transfer_use(Transfer *t, int sock, HTTP2Stream *stream)
@@ -1160,7 +1170,7 @@ answered_by_load(NSHTTPURLResponse *r)
 {
     NSInteger s = [r statusCode];
     return ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && [r valueForHTTPHeaderField:@"Location"]) ||
-           (s == 401 && (http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
+           (s == 401 && (http_authentication_parameters(r, @"NTLM") || http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
 }
 
 /* A response body as it arrives: by its length, chunked, or to the end of the connection; its
@@ -1544,7 +1554,7 @@ http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *
    and *stream to read the body from, or an NSURLError code. */
 /* How long a connection may wait for another request after a response: 0 when it can't be used again. */
 static NSTimeInterval
-keep_time(const Incoming *in)
+keep_time(const Incoming *in, BOOL handshake)
 {
     NSString *connection = @"", *keepAlive = nil;
     for (NSString *name in in->fields) {
@@ -1557,7 +1567,7 @@ keep_time(const Incoming *in)
     if ([connection containsString:@"close"] || (old && ![connection containsString:@"keep-alive"]))
         return 0;
     /* (macOS answers a password challenge on a new connection) */
-    if (in->status == 401 || in->status == 407)
+    if (!handshake && (in->status == 401 || in->status == 407))
         return 0;
     NSRange r = keepAlive ? [keepAlive rangeOfString:@"timeout="] : NSMakeRange(NSNotFound, 0);
     double seconds = r.location == NSNotFound ? 60 : [[keepAlive substringFromIndex:NSMaxRange(r)] doubleValue];
@@ -1570,7 +1580,24 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
 {
     Transfer *transfer = current_transfer;
     NSTimeInterval timeout = [request timeoutInterval] > 0 ? [request timeoutInterval] : 60;
-    HTTP2Pool *pool = transfer && [[[url scheme] lowercaseString] isEqualToString:@"https"] ? transfer->pool : NULL;
+    Handshake *handshake = current_handshake;
+    if (handshake && handshake->held) {
+        *c = handshake->connection;
+        handshake->held = NO;
+        c->bytesWritten = 0;
+        [current_transaction_metrics _finchSetReusedConnection:YES];
+        [current_transaction_metrics _finchSetAddressesWithSocket:c->fd];
+        if (c->ssl)
+            record_tls(c);
+        transfer_use(transfer, c->fd, NULL);
+        NSInteger error = http1_exchange(c, request, url, in, setCookies, YES);
+        if (error) {
+            transfer_use(transfer, -1, NULL);
+            conn_close(c);
+        }
+        return error;
+    }
+    HTTP2Pool *pool = !handshake && transfer && [[[url scheme] lowercaseString] isEqualToString:@"https"] ? transfer->pool : NULL;
     NSString *origin = [NSString stringWithFormat:@"%@:%d", [[url host] lowercaseString], [url port] ? [[url port] intValue] : 443];
     BOOL idempotent = ![@[ @"POST", @"PATCH", @"CONNECT" ] containsObject:[request HTTPMethod]];
     for (int attempt = 0;; attempt++) {
@@ -1587,7 +1614,7 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             });
         }
         if (!shared) {
-            HTTP1Pool *http1 = transfer ? transfer->http1 : NULL;
+            HTTP1Pool *http1 = transfer && !handshake ? transfer->http1 : NULL;
             NSString *host = [NSString stringWithFormat:@"%@://%@:%d", [[url scheme] lowercaseString], [[url host] lowercaseString],
                                                         [url port] ? [[url port] intValue] : pool ? 443 : 80];
             HTTP1Turn next = http1 ? http1_pool_begin(http1, host, c, ^{ return transfer_cancelled(transfer); }) : HTTP1_CONNECT;
@@ -1618,7 +1645,7 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             }
             if (!http2) {
                 transfer_use(transfer, c->fd, NULL);
-                error = http1_exchange(c, request, url, in, setCookies, http1 != NULL);
+                error = http1_exchange(c, request, url, in, setCookies, http1 != NULL || handshake);
                 if (error) {
                     transfer_use(transfer, -1, NULL);
                     conn_close(c);
@@ -1819,8 +1846,11 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         http2_finish(stream);
     } else {
         BOOL clean = !failure && !rb.failed && rb.ended && !transfer_cancelled(transfer) && !(c.ssl && SSL_pending(c.ssl));
-        NSTimeInterval idle = turn && clean ? keep_time(&in) : 0;
-        if (!idle)
+        NSTimeInterval idle = turn && clean ? keep_time(&in, NO) : 0;
+        if (current_handshake && clean && code == 401 && keep_time(&in, YES) > 0) {
+            current_handshake->connection = c;
+            current_handshake->held = YES;
+        } else if (!idle)
             conn_close(&c);
         if (turn)
             http1_pool_end(transfer->http1, turn, &c, idle);
@@ -1836,7 +1866,19 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     return rb.download ? [NSData data] : rb.memory;
 }
 
-/* Parameters from a Basic or Digest WWW-Authenticate challenge. */
+/* The base64 part of an NTLM WWW-Authenticate challenge; nil without one. */
+static NSString *
+ntlm_challenge(NSHTTPURLResponse *r)
+{
+    for (NSString *part in [[r valueForHTTPHeaderField:@"WWW-Authenticate"] componentsSeparatedByString:@","]) {
+        NSString *offer = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([offer length] > 5 && [[offer substringToIndex:5] caseInsensitiveCompare:@"NTLM "] == NSOrderedSame)
+            return [[offer substringFromIndex:5] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    return nil;
+}
+
+/* Parameters from a Basic or Digest WWW-Authenticate challenge; for NTLM, whether it is offered. */
 static NSDictionary *
 http_authentication_parameters(NSHTTPURLResponse *r, NSString *scheme)
 {
@@ -1855,7 +1897,8 @@ http_authentication_parameters(NSHTTPURLResponse *r, NSString *scheme)
         NSUInteger end = NSMaxRange(candidate);
         BOOL startsScheme = (candidate.location == 0 || [header characterAtIndex:candidate.location - 1] == ',' ||
                              [space characterIsMember:[header characterAtIndex:candidate.location - 1]]) &&
-                            (end == [header length] || [space characterIsMember:[header characterAtIndex:end]]);
+                            (end == [header length] || [header characterAtIndex:end] == ',' ||
+                             [space characterIsMember:[header characterAtIndex:end]]);
         if (startsScheme) {
             found = candidate;
             break;
@@ -2140,8 +2183,17 @@ conn_server_trust(Connection *c, NSURL *url)
     return error;
 }
 
+/* A handshake that ends before its second request closes its connection. */
+static void
+handshake_end(Handshake *h)
+{
+    if (h->held)
+        conn_close(&h->connection);
+    h->held = NO;
+}
+
 /* Load a request, following up to 16 redirects (the delegate may stop one) and answering
-   Basic and Digest password challenges: the delegate's credential, or by default the
+   Basic, Digest and NTLM password challenges: the delegate's credential, or by default the
    URL's user and password, then the protection space's default credential in the session's
    storage. A credential that works is kept there, if its persistence allows. */
 static NSData *
@@ -2197,6 +2249,10 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     NSURLProtectionSpace *usedSpace = nil;
     NSInteger failures = 0;
     int lost = 0;
+    /* NTLM: 1 while saying hello (without the request's body), 2 while answering the server */
+    int signingIn = 0;
+    BOOL declined = NO;
+    __attribute__((cleanup(handshake_end))) Handshake handshake = {.connection = {.fd = -1}};
     for (int hops = 0; hops < 16 + 8; hops++) {
         NSURLSessionTaskTransactionMetrics *metrics = [current_metrics_collector beginTransactionForRequest:r];
         current_transaction_metrics = metrics;
@@ -2211,7 +2267,18 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         NSMutableArray *setCookies = [NSMutableArray array];
         if (current_transfer)
             current_transfer->unanswered = NO;
-        NSData *d = load_http_once(r, [r URL], &resp, &code, setCookies);
+        NSURLRequest *sent = r;
+        if (signingIn == 1) {
+            NSMutableURLRequest *hello = [[r mutableCopy] autorelease];
+            if ([r HTTPBody] || [r HTTPBodyStream])
+                [hello setHTTPBody:[NSData data]];
+            [hello setValue:nil forHTTPHeaderField:@"Content-Length"];
+            [hello setValue:ntlm_hello() forHTTPHeaderField:@"Authorization"];
+            sent = hello;
+        }
+        current_handshake = signingIn ? &handshake : NULL;
+        NSData *d = load_http_once(sent, [r URL], &resp, &code, setCookies);
+        current_handshake = NULL;
         [metrics _finchSetResponse:resp];
         current_transaction_metrics = nil;
         if (jar && !code)
@@ -2221,12 +2288,41 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 mainDocumentURL:[r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL]];
         /* (a redirect's next request gets its own cookies) */
         [r setValue:nil forHTTPHeaderField:@"Cookie"];
+        /* The server's half of the sign-in: the answer goes back on the same connection. Closed
+           instead, the sign-in starts again, twice. */
+        if (signingIn == 1 && !code && [resp statusCode] == 401) {
+            NSString *answer = ntlm_answer(ntlm_challenge(resp), [used user], [used password]);
+            signingIn = 0;
+            if (answer && !handshake.held) {
+                if (lost++ == 2) {
+                    *outError = url_error(NSURLErrorNetworkConnectionLost, [r URL], nil);
+                    return nil;
+                }
+                signingIn = 1;
+            } else if (answer) {
+                [r setValue:answer forHTTPHeaderField:@"Authorization"];
+                signingIn = 2;
+            }
+            if (!signingIn)
+                handshake_end(&handshake);
+            continue;
+        }
+        BOOL answered = signingIn == 2;
+        if (answered) {
+            handshake_end(&handshake);
+            [r setValue:nil forHTTPHeaderField:@"Authorization"]; /* (good once, on that connection) */
+            if (code != NSURLErrorNetworkConnectionLost)
+                signingIn = 0;
+        } else if (!code)
+            signingIn = 0;
         /* A request that only reads goes again, twice, when its connection ends without an answer:
            one kept from before may have been closing. */
         if (code == NSURLErrorNetworkConnectionLost && current_transfer && current_transfer->unanswered && lost < 2 &&
             !transfer_cancelled(current_transfer) && [@[ @"GET", @"HEAD" ] containsObject:[r HTTPMethod]]) {
             lost++;
             hops--;
+            if (signingIn)
+                signingIn = 1;
             continue;
         }
         lost = 0;
@@ -2236,10 +2332,15 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         }
         NSInteger s = [resp statusCode];
         NSString *loc = [resp valueForHTTPHeaderField:@"Location"];
-        NSDictionary *auth = http_authentication_parameters(resp, @"Digest");
+        if (answered && s != 401)
+            failures = 0;
+        NSDictionary *auth = http_authentication_parameters(resp, @"NTLM");
+        BOOL ntlm = auth != nil;
+        if (!auth)
+            auth = http_authentication_parameters(resp, @"Digest");
         if (!auth)
             auth = http_authentication_parameters(resp, @"Basic");
-        if (auth && failures < 8) {
+        if (auth && failures < 8 && !declined) {
             BOOL digest = [auth[@"scheme"] caseInsensitiveCompare:@"Digest"] == NSOrderedSame;
             NSURL *u = [r URL];
             NSString *scheme = [[u scheme] lowercaseString];
@@ -2248,8 +2349,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                         initWithHost:[u host]
                                 port:port
                             protocol:scheme
-                               realm:[auth[@"realm"] length] ? auth[@"realm"] : nil
-                authenticationMethod:digest ? NSURLAuthenticationMethodHTTPDigest : NSURLAuthenticationMethodHTTPBasic] autorelease];
+                               realm:ntlm ? [u host] : [auth[@"realm"] length] ? auth[@"realm"] : nil
+                authenticationMethod:ntlm ? NSURLAuthenticationMethodNTLM : digest ? NSURLAuthenticationMethodHTTPDigest : NSURLAuthenticationMethodHTTPBasic] autorelease];
             NSURLCredential *proposed = used ?: [credential_store() defaultCredentialForProtectionSpace:space];
             FinchChallengeSender *sender = [[FinchChallengeSender new] autorelease];
             NSURLAuthenticationChallenge *challenge = [[[NSURLAuthenticationChallenge alloc]
@@ -2275,6 +2376,18 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                                                          persistence:NSURLCredentialPersistenceForSession];
                 else if (failures == 0)
                     credential = proposed;
+            }
+            if (ntlm) {
+                /* (without one the request goes once more as it was, as macOS's does) */
+                if ([credential user] && [credential password]) {
+                    signingIn = 1;
+                    used = credential;
+                    usedSpace = space;
+                    failures++;
+                } else {
+                    declined = YES;
+                }
+                continue;
             }
             if ([credential user] && [credential password]) {
                 NSString *value = nil;

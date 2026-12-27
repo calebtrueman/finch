@@ -867,6 +867,11 @@ $(OUT)/finch-urlsession-keepalive-test: urlsession-keepalive-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 
+all: $(OUT)/finch-urlsession-ntlm-test
+$(OUT)/finch-urlsession-ntlm-test: urlsession-ntlm-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
+
 # Files' content types (diff against Apple's Foundation and UniformTypeIdentifiers)
 $(OUT)/finch-content-types-test: content-types-test.m
 	@mkdir -p $(OUT)
