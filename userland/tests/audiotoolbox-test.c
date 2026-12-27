@@ -58,6 +58,33 @@ event_changed(void *userData, void *object, const AudioUnitEvent *event, UInt64 
 }
 
 static void
+encode_rates(void)
+{
+    AudioFormatID formats[] = {kAudioFormatMPEG4AAC, kAudioFormatOpus, kAudioFormatFLAC, kAudioFormatLinearPCM, kAudioFormatAppleLossless,
+                               kAudioFormatMPEGLayer3};
+    for (int i = 0; i < 12; i++) {
+        AudioValueRange rates[64];
+        UInt32 size = i < 6 ? sizeof rates : sizeof *rates;
+        OSStatus e = AudioFormatGetProperty(kAudioFormatProperty_AvailableEncodeSampleRates, 4, &formats[i % 6], &size, rates);
+        printf("encode rates %d: %d", i, (int)e);
+        for (UInt32 k = 0; !e && k < size / sizeof *rates; k++)
+            printf(" %g-%g", rates[k].mMinimum, rates[k].mMaximum);
+        printf("\n");
+    }
+    for (int i = 0; i < 6; i++) {
+        static const double rates[] = {8000, 11025, 12000, 12345, 22050, 48000, 64000, 88200, 192000};
+        printf("format info %d:", i);
+        for (int k = 0; k < 9; k++) {
+            AudioStreamBasicDescription a = {rates[k], formats[i], 0, 0, 0, 0, 2, 0, 0};
+            UInt32 size = sizeof a;
+            OSStatus e = AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, NULL, &size, &a);
+            printf(" %d/%u", (int)e, a.mFramesPerPacket);
+        }
+        printf("\n");
+    }
+}
+
+static void
 formats(void)
 {
     AudioStreamBasicDescription f[] = {
@@ -994,6 +1021,7 @@ main(void)
     Dl_info info;
     dladdr((void *)AudioFormatGetProperty, &info);
     printf("%s\n", info.dli_fname);
+    encode_rates();
     formats();
     layouts();
     global_file_types();

@@ -95,10 +95,23 @@ fill_codec(AudioStreamBasicDescription *a)
             get_int(info, CFSTR("channels"), -1) == (long long)(a->mChannelsPerFrame > 2 ? 2 : a->mChannelsPerFrame ? a->mChannelsPerFrame : 2))
             best = info;
     }
-    /* (a rate not in the table: the defaults at 44.1 kHz, if the codec has them there) */
-    for (CFIndex i = 0; !best && a->mSampleRate == 0 && infos && i < CFArrayGetCount(infos); i++)
-        if (get_int(CFArrayGetValueAtIndex(infos, i), CFSTR("rate"), -1) == 44100)
+    /* (a rate not in the table: the defaults at 44.1 kHz for no rate, and for any rate of a codec that
+       isn't tied to some; MP3 has two more than the table, at its lower rates' defaults) */
+    long long like = a->mSampleRate == 0 ? 44100 : 0;
+    bool mp3 = a->mFormatID == kAudioFormatMPEGLayer3;
+    if (mp3 && (a->mSampleRate == 11025 || a->mSampleRate == 12000))
+        like = 22050;
+    for (CFIndex i = 0; !best && !like && !mp3 && infos && i < CFArrayGetCount(infos); i++)
+        if (get_int(CFArrayGetValueAtIndex(infos, i), CFSTR("rate"), -1) == 96000)
+            like = 44100;
+    for (CFIndex i = 0; !best && like && infos && i < CFArrayGetCount(infos); i++)
+        if (get_int(CFArrayGetValueAtIndex(infos, i), CFSTR("rate"), -1) == like)
             best = CFArrayGetValueAtIndex(infos, i);
+    if (!best && a->mFormatID == kAudioFormatOpus && a->mSampleRate == 12000) {
+        if (!a->mFramesPerPacket)
+            a->mFramesPerPacket = 30;
+        return noErr;
+    }
     if (!best)
         return '!dat'; /* (a rate the codec doesn't have, as Apple's answers) */
     if (!a->mFormatFlags)
@@ -492,6 +505,30 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
             memcpy(out, have, bytes);
         }
         *size = bytes;
+        return noErr;
+    }
+    case kAudioFormatProperty_AvailableEncodeSampleRates: {
+        /* (as on macOS: one range of nothing for formats that take any rate) */
+        NEED(UInt32);
+        static const Float64 aac[] = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000};
+        static const Float64 opus[] = {8000, 12000, 16000, 24000, 48000}, any[] = {0};
+        const Float64 *rates;
+        UInt32 n;
+        switch (*(const UInt32 *)specifier) {
+        case kAudioFormatMPEG4AAC: rates = aac, n = sizeof aac / sizeof *aac; break;
+        case kAudioFormatOpus: rates = opus, n = sizeof opus / sizeof *opus; break;
+        case kAudioFormatLinearPCM:
+        case kAudioFormatAppleLossless:
+        case kAudioFormatFLAC: rates = any, n = 1; break;
+        default: return kAudioFormatUnsupportedDataFormatError;
+        }
+        if (out) {
+            if (n == 1 ? *size != sizeof(AudioValueRange) : *size < n * sizeof(AudioValueRange))
+                return kAudioFormatBadPropertySizeError;
+            for (UInt32 i = 0; i < n; i++)
+                ((AudioValueRange *)out)[i] = (AudioValueRange){rates[i], rates[i]};
+        }
+        *size = n * (UInt32)sizeof(AudioValueRange);
         return noErr;
     }
     case kAudioFormatProperty_FormatList: {
