@@ -196,6 +196,11 @@ FIXES = [
     ('SwiftUICore/View/Container/ContainerValueKey.swift',
      'package struct ContainerValueViewTraitKey<Key>: _ViewTraitKey where',
      'package protocol _FinchContainerValueTrait {}\n\npackage struct ContainerValueViewTraitKey<Key>: _ViewTraitKey, _FinchContainerValueTrait where'),
+    # the user's accessibility display options (Finch/SwiftUI/DisplayOptions.swift)
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '            environment = EnvironmentValues()\n            environment.configureForRoot()\n',
+     '            environment = EnvironmentValues()\n            environment.configureForRoot()\n'
+     '            _FinchDisplayOptions.apply(to: &environment)\n'),
     # (these three in their structures, as their symbols say; the first is for apps built before
     # the closures had an isolation, the last for Finch/SwiftUICore/HDRColors.swift)
     ('SwiftUICore/Data/Binding/Binding.swift',

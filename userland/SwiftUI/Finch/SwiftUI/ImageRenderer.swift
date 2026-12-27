@@ -85,7 +85,7 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
             root = AnyView(content)
         }
 
-        let hostingView = NSHostingView(rootView: root)
+        let hostingView = NSHostingView(rootView: root._finchWithoutDisplayOptions())
         hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
         let size = CGSize(width: max(0, proposedSize.width ?? fittingSize.width),

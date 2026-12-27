@@ -497,3 +497,8 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   `renderAsync` that came and went). The table is never destroyed now. `swiftui-stress-test` has
   views animate, come and go in several processes, which end in the middle of it. It also found
   a `PhaseAnimator` that went round for ever once its view was gone.
+- 2026-12-27, windows and options:
+  - The accessibility display options (reduced motion and transparency, no meaning by colour alone,
+    inverted colours, contrast, button shapes) come from `NSWorkspace` and follow its
+    notification. A view's own value wins, and images are rendered without any.
+  - A window has its size and place, or its restored frame, before it is first shown.
