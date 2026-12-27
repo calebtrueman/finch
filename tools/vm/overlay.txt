@@ -279,6 +279,7 @@ build/userland/finch-smallprivate-test /usr/local/bin/finch-smallprivate-test
 build/userland/finch-quicklook-test /usr/local/bin/finch-quicklook-test
 build/userland/finch-exports-test /usr/local/bin/finch-exports-test
 build/userland/finch-cookies-test /usr/local/bin/finch-cookies-test
+build/userland/finch-coredata-entities-test /usr/local/bin/finch-coredata-entities-test
 build/userland/finch-coredata-test /usr/local/bin/finch-coredata-test
 build/userland/CoreDataTest.momd/CoreDataTest.mom /usr/local/share/finch/CoreDataTest.momd/CoreDataTest.mom
 build/userland/CoreDataTest.momd/VersionInfo.plist /usr/local/share/finch/CoreDataTest.momd/VersionInfo.plist

@@ -6,7 +6,8 @@
 @end
 
 @interface NSFetchedResultsController (FinchInternal)
-- (void)notifyDelegateFrom:(NSArray *)oldObjects to:(NSArray *)newObjects;
+- (BOOL)fetch:(NSError **)error;
+- (void)notifyDelegateOfChanges:(NSSet *)changed fromSections:(NSArray *)oldSections;
 - (void)contextObjectsDidChange:(NSNotification *)notification;
 @end
 
@@ -17,7 +18,7 @@
     return self;
 }
 - (NSString *)name { return CDGet(self, @"name"); }
-- (NSString *)indexTitle { return self.name.length ? [self.name substringToIndex:1] : @""; }
+- (NSString *)indexTitle { return self.name.length ? [[self.name substringToIndex:1] uppercaseString] : nil; }
 - (NSUInteger)numberOfObjects { return [self.objects count]; }
 - (NSArray *)objects { return CDGet(self, @"objects"); }
 @end
@@ -49,7 +50,7 @@ static NSIndexPath *CDIndexPath(NSUInteger section, NSUInteger row) {
     CDSet(self, @"delegate", value ? [NSValue valueWithNonretainedObject:value] : nil);
 }
 - (NSArray *)fetchedObjects { return CDGet(self, @"fetchedObjects"); }
-- (NSArray *)sections { return CDGet(self, @"sections") ?: [NSArray array]; }
+- (NSArray *)sections { return CDGet(self, @"sections"); }
 - (NSArray *)sectionIndexTitles {
     NSMutableArray *titles = [NSMutableArray array];
     for (id<NSFetchedResultsSectionInfo> section in self.sections)
@@ -67,61 +68,114 @@ static NSIndexPath *CDIndexPath(NSUInteger section, NSUInteger row) {
     return index == NSNotFound ? NSNotFound : (NSInteger)index;
 }
 + (void)deleteCacheWithName:(NSString *)name { (void)name; }
-- (BOOL)performFetch:(NSError **)error {
-    NSArray *oldObjects = self.fetchedObjects ?: [NSArray array];
+- (BOOL)performFetch:(NSError **)error { return [self fetch:error]; }
+- (BOOL)fetch:(NSError **)error {
     NSArray *objects = [self.managedObjectContext executeFetchRequest:self.fetchRequest error:error];
     if (!objects) return NO;
-    CDSet(self, @"fetchedObjects", [objects copy]);
     NSMutableArray *sections = [NSMutableArray array];
-    NSMutableArray *current = [NSMutableArray array];
-    NSString *currentName = nil;
-    for (NSManagedObject *object in objects) {
-        id value = self.sectionNameKeyPath ? [object valueForKeyPath:self.sectionNameKeyPath] : @"";
-        NSString *name = value ? [value description] : @"";
-        if (!currentName) currentName = name;
-        if (![currentName isEqualToString:name]) {
-            [sections addObject:[[[CDFetchedSection alloc] initWithName:currentName objects:current] autorelease]];
-            [current removeAllObjects];
-            currentName = name;
+    NSMutableSet *names = [NSMutableSet set];
+    NSString *keyPath = self.sectionNameKeyPath;
+    NSUInteger start = 0;
+    for (NSUInteger i = 0; i < objects.count; i = start) {
+        NSString *name = keyPath ? ([[[objects objectAtIndex:i] valueForKeyPath:keyPath] description] ?: @"") : @"";
+        for (start = i + 1; start < objects.count; start++)
+            if (keyPath && ![name isEqualToString:([[[objects objectAtIndex:start] valueForKeyPath:keyPath] description] ?: @"")]) break;
+        if ([names containsObject:name]) {
+            NSString *reason = [NSString stringWithFormat:@"The fetched object at index %lu has an out of order section name '%@'. Objects must be sorted by section name", (unsigned long)i, name];
+            NSLog(@"CoreData: error: (NSFetchedResultsController) %@", reason);
+            CDSet(self, @"fetchedObjects", nil);
+            CDSet(self, @"sections", nil);
+            if (error) *error = CDError(134060, reason);
+            return NO;
         }
-        [current addObject:object];
+        [names addObject:name];
+        [sections addObject:[[[CDFetchedSection alloc] initWithName:name objects:[objects subarrayWithRange:NSMakeRange(i, start - i)]] autorelease]];
     }
-    if (currentName) [sections addObject:[[[CDFetchedSection alloc] initWithName:currentName objects:current] autorelease]];
-    CDSet(self, @"sections", [sections copy]);
-    [self notifyDelegateFrom:oldObjects to:objects];
+    // (without sections by a key path there is one, which may be empty)
+    if (!keyPath && !sections.count)
+        [sections addObject:[[[CDFetchedSection alloc] initWithName:@"" objects:[NSArray array]] autorelease]];
+    CDSet(self, @"fetchedObjects", [[objects copy] autorelease]);
+    CDSet(self, @"sections", [[sections copy] autorelease]);
     return YES;
 }
-- (void)notifyDelegateFrom:(NSArray *)oldObjects to:(NSArray *)newObjects {
+/* Where each object is: its identifier to its index path. */
+static NSDictionary *CDPaths(NSArray *sections) {
+    NSMutableDictionary *paths = [NSMutableDictionary dictionary];
+    NSUInteger s = 0;
+    for (CDFetchedSection *section in sections) {
+        NSUInteger row = 0;
+        for (NSManagedObject *object in section.objects) [paths setObject:CDIndexPath(s, row++) forKey:object.objectID];
+        s++;
+    }
+    return paths;
+}
+/* Each object's section and place there among those that are in both, which only a move changes. */
+static NSDictionary *CDPlaces(NSArray *sections, NSDictionary *others) {
+    NSMutableDictionary *places = [NSMutableDictionary dictionary];
+    for (CDFetchedSection *section in sections) {
+        NSUInteger row = 0;
+        for (NSManagedObject *object in section.objects)
+            if ([others objectForKey:object.objectID])
+                [places setObject:[NSString stringWithFormat:@"%lu %@", (unsigned long)row++, section.name] forKey:object.objectID];
+    }
+    return places;
+}
+- (void)notifyDelegateOfChanges:(NSSet *)changed fromSections:(NSArray *)oldSections {
     id<NSFetchedResultsControllerDelegate> delegate = self.delegate;
-    if (!delegate || oldObjects == newObjects) return;
-    NSMutableDictionary *oldPositions = [NSMutableDictionary dictionary];
-    NSMutableDictionary *newPositions = [NSMutableDictionary dictionary];
-    for (NSUInteger i = 0; i < oldObjects.count; i++) oldPositions[[[oldObjects objectAtIndex:i] objectID]] = CDIndexPath(0, i);
-    for (NSUInteger i = 0; i < newObjects.count; i++) newPositions[[[newObjects objectAtIndex:i] objectID]] = CDIndexPath(0, i);
-    if ([delegate respondsToSelector:@selector(controllerWillChangeContent:)]) [delegate controllerWillChangeContent:self];
-    for (NSManagedObject *object in oldObjects) {
-        NSIndexPath *oldPath = [oldPositions objectForKey:object.objectID];
-        if (![newPositions objectForKey:object.objectID] && [delegate respondsToSelector:@selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
-            [delegate controller:self didChangeObject:object atIndexPath:oldPath forChangeType:NSFetchedResultsChangeDelete newIndexPath:nil];
+    NSArray *newSections = self.sections;
+    if (!delegate) return;
+    NSDictionary *oldPaths = CDPaths(oldSections), *newPaths = CDPaths(newSections);
+    NSDictionary *oldPlaces = CDPlaces(oldSections, newPaths), *newPlaces = CDPlaces(newSections, oldPaths);
+    NSMutableArray *events = [NSMutableArray array];
+    BOOL objects = [delegate respondsToSelector:@selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)];
+    BOOL sections = [delegate respondsToSelector:@selector(controller:didChangeSection:atIndex:forChangeType:)];
+    void (^tell)(id, NSIndexPath *, NSFetchedResultsChangeType, NSIndexPath *) =
+        ^(id object, NSIndexPath *from, NSFetchedResultsChangeType type, NSIndexPath *to) {
+            [events addObject:[[^{
+                if (objects) [delegate controller:self didChangeObject:object atIndexPath:from forChangeType:type newIndexPath:to];
+            } copy] autorelease]];
+        };
+    void (^tellSections)(NSArray *, NSArray *, NSFetchedResultsChangeType) = ^(NSArray *these, NSArray *others, NSFetchedResultsChangeType type) {
+        NSSet *names = [NSSet setWithArray:[others valueForKey:@"name"] ?: [NSArray array]];
+        [these enumerateObjectsUsingBlock:^(CDFetchedSection *section, NSUInteger index, BOOL *stop) {
+            if ([names containsObject:section.name]) return;
+            [events addObject:[[^{
+                if (sections) [delegate controller:self didChangeSection:section atIndex:index forChangeType:type];
+            } copy] autorelease]];
+        }];
+    };
+    if (self.sectionNameKeyPath) {
+        tellSections(oldSections, newSections, NSFetchedResultsChangeDelete);
+        tellSections(newSections, oldSections, NSFetchedResultsChangeInsert);
     }
-    for (NSManagedObject *object in newObjects) {
-        NSIndexPath *newPath = [newPositions objectForKey:object.objectID];
-        NSIndexPath *oldPath = [oldPositions objectForKey:object.objectID];
-        if (!oldPath) {
-            if ([delegate respondsToSelector:@selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
-                [delegate controller:self didChangeObject:object atIndexPath:nil forChangeType:NSFetchedResultsChangeInsert newIndexPath:newPath];
-        } else if (![oldPath isEqual:newPath]) {
-            if ([delegate respondsToSelector:@selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
-                [delegate controller:self didChangeObject:object atIndexPath:oldPath forChangeType:NSFetchedResultsChangeMove newIndexPath:newPath];
-        } else if (object.isUpdated && [delegate respondsToSelector:@selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)]) {
-            [delegate controller:self didChangeObject:object atIndexPath:oldPath forChangeType:NSFetchedResultsChangeUpdate newIndexPath:nil];
+    for (CDFetchedSection *section in oldSections)
+        for (NSManagedObject *object in section.objects)
+            if (![newPaths objectForKey:object.objectID])
+                tell(object, [oldPaths objectForKey:object.objectID], NSFetchedResultsChangeDelete, nil);
+    for (CDFetchedSection *section in newSections)
+        for (NSManagedObject *object in section.objects) {
+            NSIndexPath *from = [oldPaths objectForKey:object.objectID], *to = [newPaths objectForKey:object.objectID];
+            if (!from)
+                tell(object, nil, NSFetchedResultsChangeInsert, to);
+            else if ([changed containsObject:object])
+                tell(object, from, [[oldPlaces objectForKey:object.objectID] isEqual:[newPlaces objectForKey:object.objectID]]
+                         ? NSFetchedResultsChangeUpdate : NSFetchedResultsChangeMove, to);
         }
-    }
+    if (!events.count) return;
+    if ([delegate respondsToSelector:@selector(controllerWillChangeContent:)]) [delegate controllerWillChangeContent:self];
+    for (void (^event)(void) in events) event();
     if ([delegate respondsToSelector:@selector(controllerDidChangeContent:)]) [delegate controllerDidChangeContent:self];
 }
 - (void)contextObjectsDidChange:(NSNotification *)notification {
-    (void)notification;
-    if (CDGet(self, @"fetchedObjects")) [self performFetch:NULL];
+    if (!CDGet(self, @"fetchedObjects")) return;
+    NSMutableSet *changed = [NSMutableSet set];
+    for (NSString *key in @[NSUpdatedObjectsKey, NSRefreshedObjectsKey]) {
+        id objects = [notification.userInfo objectForKey:key];
+        if ([objects isKindOfClass:[NSSet class]]) [changed unionSet:objects];
+    }
+    NSArray *old = [[self.sections retain] autorelease];
+    [self fetch:NULL];
+    [self notifyDelegateOfChanges:changed fromSections:old];
 }
 - (id)objectAtIndexPath:(NSIndexPath *)indexPath {
     NSUInteger section = [indexPath indexAtPosition:0];
@@ -131,8 +185,13 @@ static NSIndexPath *CDIndexPath(NSUInteger section, NSUInteger row) {
     return row < objects.count ? [objects objectAtIndex:row] : nil;
 }
 - (NSIndexPath *)indexPathForObject:(id)object {
-    NSUInteger index = [self.fetchedObjects indexOfObject:object];
-    return index == NSNotFound ? nil : CDIndexPath(0, index);
+    NSUInteger s = 0;
+    for (CDFetchedSection *section in self.sections) {
+        NSUInteger index = [section.objects indexOfObject:object];
+        if (index != NSNotFound) return CDIndexPath(s, index);
+        s++;
+    }
+    return nil;
 }
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];

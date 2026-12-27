@@ -40,6 +40,7 @@ static inline BOOL CDReturnError(NSError **error, NSError *value) {
 
 NSManagedObject *CDNewObject(NSEntityDescription *entity, NSManagedObjectContext *context);
 NSManagedObject *CDRegisterFetchedObject(NSManagedObjectContext *context, NSEntityDescription *entity, NSPersistentStore *store, NSInteger primaryKey);
+void CDRegisterModelClasses(NSManagedObjectModel *model);
 NSManagedObjectID *CDMakeObjectID(NSEntityDescription *entity, NSPersistentStore *store, NSInteger primaryKey, BOOL temporary);
 void CDObjectDidPersist(NSManagedObject *object, NSPersistentStore *store);
 NSArray *CDStoreFetch(NSManagedObjectContext *context, NSFetchRequest *request, NSError **error);

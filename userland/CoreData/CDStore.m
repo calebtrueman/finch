@@ -743,6 +743,7 @@ static void CDTellStoresChanged(NSPersistentStoreCoordinator *coordinator, NSStr
     if (self) {
         CDSet(self, @"model", [model retain]);
         CDSet(model, @"inUse", [NSNumber numberWithBool:YES]);
+        CDRegisterModelClasses(model);
         CDSet(self, @"stores", [NSMutableArray array]);
         CDSet(self, @"lock", [[NSRecursiveLock alloc] init]);
     }

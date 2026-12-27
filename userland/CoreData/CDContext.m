@@ -182,79 +182,161 @@ static void CDObjectSetter(NSManagedObject *object, SEL selector, id value) {
     for (NSManagedObject *item in added) CDInverseAdd(item, inverse, object);
 }
 
-static BOOL CDBooleanGetter(NSManagedObject *object, SEL selector) {
-    return [CDObjectValue(object, NSStringFromSelector(selector)) boolValue];
-}
-
-static void CDBooleanSetter(NSManagedObject *object, SEL selector, BOOL value) {
-    CDObjectSetValue(object, [NSNumber numberWithBool:value], CDKeyForSetter(selector), YES);
-}
-
-static long long CDIntegerGetter(NSManagedObject *object, SEL selector) {
-    return [CDObjectValue(object, NSStringFromSelector(selector)) longLongValue];
-}
-
-static void CDIntegerSetter(NSManagedObject *object, SEL selector, long long value) {
-    CDObjectSetValue(object, [NSNumber numberWithLongLong:value], CDKeyForSetter(selector), YES);
-}
-
-static double CDFloatingGetter(NSManagedObject *object, SEL selector) {
-    return [CDObjectValue(object, NSStringFromSelector(selector)) doubleValue];
-}
-
-static void CDFloatingSetter(NSManagedObject *object, SEL selector, double value) {
-    CDObjectSetValue(object, [NSNumber numberWithDouble:value], CDKeyForSetter(selector), YES);
-}
-
-static BOOL CDAddModeledAccessor(Class cls, SEL selector, NSAttributeDescription *attribute) {
-    const char *types = NULL;
-    IMP implementation = NULL;
-    if (!attribute) return NO;
+/* The type a subclass declares an attribute's property with ('@' for objects), or, undeclared,
+ * the attribute's own. */
+static char CDAccessorType(Class cls, NSString *key, NSAttributeDescription *attribute) {
+    objc_property_t property = class_getProperty(cls, key.UTF8String);
+    const char *declared = property ? property_getAttributes(property) : NULL;
+    if (declared && declared[0] == 'T') return declared[1];
     switch (attribute.attributeType) {
-        case NSBooleanAttributeType:
-            types = @encode(BOOL); implementation = (IMP)CDBooleanGetter; break;
+        case NSBooleanAttributeType: return 'B';
         case NSInteger16AttributeType:
         case NSInteger32AttributeType:
-        case NSInteger64AttributeType:
-            types = @encode(long long); implementation = (IMP)CDIntegerGetter; break;
+        case NSInteger64AttributeType: return 'q';
         case NSFloatAttributeType:
-        case NSDoubleAttributeType:
-            types = @encode(double); implementation = (IMP)CDFloatingGetter; break;
+        case NSDoubleAttributeType: return 'd';
+        default: return '@';
+    }
+}
+
+#define CDNumberAccessors(type, get, box) \
+    getter = ^type(NSManagedObject *object) { return (type)[CDObjectValue(object, key) get]; }; \
+    setter = ^(NSManagedObject *object, type value) { CDSetWithNotice(object, [NSNumber box:value], key); }
+
+static BOOL CDAddModeledAccessor(Class cls, SEL selector, NSString *key, BOOL sets, NSAttributeDescription *attribute) {
+    char type = CDAccessorType(cls, key, attribute);
+    id getter = nil, setter = nil;
+    key = [[key copy] autorelease];
+    switch (type) {
+        case 'B': CDNumberAccessors(bool, boolValue, numberWithBool); break;
+        case 'c': CDNumberAccessors(signed char, charValue, numberWithChar); break;
+        case 's': CDNumberAccessors(short, shortValue, numberWithShort); break;
+        case 'S': CDNumberAccessors(unsigned short, unsignedShortValue, numberWithUnsignedShort); break;
+        case 'i': CDNumberAccessors(int, intValue, numberWithInt); break;
+        case 'I': CDNumberAccessors(unsigned, unsignedIntValue, numberWithUnsignedInt); break;
+        case 'q': CDNumberAccessors(long long, longLongValue, numberWithLongLong); break;
+        case 'Q': CDNumberAccessors(unsigned long long, unsignedLongLongValue, numberWithUnsignedLongLong); break;
+        case 'f': CDNumberAccessors(float, floatValue, numberWithFloat); break;
+        case 'd':
+            if (attribute.attributeType == NSDateAttributeType) {
+                getter = ^double(NSManagedObject *object) { return [CDObjectValue(object, key) timeIntervalSinceReferenceDate]; };
+                setter = ^(NSManagedObject *object, double value) {
+                    CDSetWithNotice(object, [NSDate dateWithTimeIntervalSinceReferenceDate:value], key);
+                };
+            } else {
+                CDNumberAccessors(double, doubleValue, numberWithDouble);
+            }
+            break;
         default:
-            types = @encode(id); implementation = (IMP)CDObjectGetter; break;
+            return class_addMethod(cls, selector, sets ? (IMP)CDObjectSetter : (IMP)CDObjectGetter, sets ? "v@:@" : "@@:");
     }
-    BOOL setter = [NSStringFromSelector(selector) hasPrefix:@"set"];
-    if (setter) {
-        if (attribute.attributeType == NSBooleanAttributeType) implementation = (IMP)CDBooleanSetter;
-        else if (attribute.attributeType == NSInteger16AttributeType || attribute.attributeType == NSInteger32AttributeType || attribute.attributeType == NSInteger64AttributeType) implementation = (IMP)CDIntegerSetter;
-        else if (attribute.attributeType == NSFloatAttributeType || attribute.attributeType == NSDoubleAttributeType) implementation = (IMP)CDFloatingSetter;
-        else implementation = (IMP)CDObjectSetter;
-        types = attribute.attributeType == NSBooleanAttributeType ? "v@:B" :
-                (attribute.attributeType == NSInteger16AttributeType || attribute.attributeType == NSInteger32AttributeType || attribute.attributeType == NSInteger64AttributeType) ? "v@:q" :
-                (attribute.attributeType == NSFloatAttributeType || attribute.attributeType == NSDoubleAttributeType) ? "v@:d" : "v@:@";
-    } else {
-        NSString *signature = [NSString stringWithFormat:@"%s@:", types];
-        return class_addMethod(cls, selector, implementation, [signature UTF8String]);
+    char types[] = {sets ? 'v' : type, '@', ':', sets ? type : 0, 0};
+    return class_addMethod(cls, selector, imp_implementationWithBlock(sets ? setter : getter), types);
+}
+
+/* add<Key>Object:, remove<Key>Object:, add<Key>: and remove<Key>: of a to-many relationship. */
+static BOOL CDAddCollectionAccessor(Class cls, SEL selector, NSEntityDescription *entity) {
+    NSString *name = NSStringFromSelector(selector);
+    BOOL adds = [name hasPrefix:@"add"];
+    NSUInteger prefix = adds ? 3 : [name hasPrefix:@"remove"] ? 6 : 0;
+    if (!prefix || ![name hasSuffix:@":"] || name.length < prefix + 2) return NO;
+    name = [name substringWithRange:NSMakeRange(prefix, name.length - prefix - 1)];
+    for (NSNumber *one in @[@YES, @NO]) {
+        BOOL single = one.boolValue;
+        NSString *key = name;
+        if (single && ![name hasSuffix:@"Object"]) continue;
+        if (single) key = [name substringToIndex:name.length - 6];
+        if (!key.length) continue;
+        SEL set = NSSelectorFromString([NSString stringWithFormat:@"set%@:", key]);
+        key = [[[key substringToIndex:1] lowercaseString] stringByAppendingString:[key substringFromIndex:1]];
+        NSRelationshipDescription *relationship = [entity.relationshipsByName objectForKey:key];
+        if (!relationship.isToMany) continue;
+        BOOL ordered = relationship.isOrdered;
+        id block = ^(NSManagedObject *object, id value) {
+            if (!value) return;
+            id old = CDObjectValue(object, key);
+            id members = [[(old ?: ordered ? [NSOrderedSet orderedSet] : [NSSet set]) mutableCopy] autorelease];
+            for (id member in single ? [NSArray arrayWithObject:value] : value) {
+                if (adds) [members addObject:member];
+                else [members removeObject:member];
+            }
+            CDObjectSetter(object, set, members);
+        };
+        return class_addMethod(cls, selector, imp_implementationWithBlock(block), "v@:@");
     }
-    return class_addMethod(cls, selector, implementation, types);
+    return NO;
+}
+
+/* The entities that name each class, of the models coordinators use. */
+static NSMutableDictionary *CDClassEntities(void) {
+    static NSMutableDictionary *entities;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ entities = [[NSMutableDictionary alloc] init]; });
+    return entities;
+}
+
+void CDRegisterModelClasses(NSManagedObjectModel *model) {
+    NSMutableDictionary *classes = CDClassEntities();
+    @synchronized (classes) {
+        for (NSEntityDescription *entity in model.entities) {
+            NSString *name = entity.managedObjectClassName;
+            if (!name.length || [name isEqualToString:@"NSManagedObject"]) continue;
+            NSHashTable *table = [classes objectForKey:name];
+            if (!table) {
+                table = [NSHashTable weakObjectsHashTable];
+                [classes setObject:table forKey:name];
+            }
+            [table addObject:entity];
+        }
+    }
+}
+
+static NSArray *CDEntitiesOfClass(Class cls) {
+    NSMutableDictionary *classes = CDClassEntities();
+    @synchronized (classes) {
+        return [[classes objectForKey:NSStringFromClass(cls)] allObjects] ?: [NSArray array];
+    }
+}
+
+/* The entity whose properties a class's accessors are for: its own, or its superclass's. */
+static NSEntityDescription *CDAccessorEntity(Class cls) {
+    for (; cls && cls != [NSManagedObject class]; cls = class_getSuperclass(cls)) {
+        NSEntityDescription *entity = [CDEntitiesOfClass(cls) firstObject];
+        if (entity) return entity;
+    }
+    return nil;
 }
 
 @implementation NSManagedObject
 + (BOOL)contextShouldIgnoreUnmodeledPropertyChanges { return NO; }
-+ (NSEntityDescription *)entity { return CDGet((id)self, @"entity"); }
-+ (NSFetchRequest *)fetchRequest { return [NSFetchRequest fetchRequestWithEntityName:NSStringFromClass(self)]; }
++ (NSEntityDescription *)entity {
+    if (self == [NSManagedObject class]) return nil;
+    NSArray *entities = CDEntitiesOfClass(self);
+    if (entities.count == 1) return [entities firstObject];
+    if (entities.count) {
+        NSLog(@"CoreData: warning: Multiple NSEntityDescriptions claim the NSManagedObject subclass '%@' so +entity is unable to disambiguate.", self);
+        for (NSEntityDescription *entity in entities)
+            NSLog(@"CoreData: warning:  \t '%@' (%p) from NSManagedObjectModel (%p) claims '%@'.", entity.name, entity, entity.managedObjectModel, self);
+    } else {
+        NSLog(@"CoreData: error: No NSEntityDescriptions in any model claim the NSManagedObject subclass '%@' so +entity is confused.  Have you loaded your NSManagedObjectModel yet ?", self);
+    }
+    NSLog(@"CoreData: error: +[%@ entity] Failed to find a unique match for an NSEntityDescription to a managed object subclass", self);
+    return nil;
+}
++ (NSFetchRequest *)fetchRequest {
+    return [NSFetchRequest fetchRequestWithEntityName:[[CDEntitiesOfClass(self) firstObject] name] ?: NSStringFromClass(self)];
+}
 + (BOOL)resolveInstanceMethod:(SEL)selector {
-    NSEntityDescription *entity = CDGet((id)self, @"entity");
+    NSEntityDescription *entity = CDAccessorEntity(self);
     if (!entity) return [super resolveInstanceMethod:selector];
     NSString *name = NSStringFromSelector(selector);
-    NSString *key = [name hasPrefix:@"set"] ? CDKeyForSetter(selector) : name;
+    BOOL sets = [name hasPrefix:@"set"] && [name hasSuffix:@":"];
+    NSString *key = sets ? CDKeyForSetter(selector) : name;
     NSAttributeDescription *attribute = [entity.attributesByName objectForKey:key];
-    if (attribute) return CDAddModeledAccessor(self, selector, attribute);
-    if ([entity.relationshipsByName objectForKey:key]) {
-        const char *types = [name hasPrefix:@"set"] ? "v@:@" : "@@:";
-        IMP implementation = [name hasPrefix:@"set"] ? (IMP)CDObjectSetter : (IMP)CDObjectGetter;
-        if (class_addMethod(self, selector, implementation, types)) return YES;
-    }
+    if (attribute) return CDAddModeledAccessor(self, selector, key, sets, attribute);
+    if ([entity.relationshipsByName objectForKey:key])
+        return class_addMethod(self, selector, sets ? (IMP)CDObjectSetter : (IMP)CDObjectGetter, sets ? "v@:@" : "@@:");
+    if (CDAddCollectionAccessor(self, selector, entity)) return YES;
     return [super resolveInstanceMethod:selector];
 }
 - (instancetype)initWithEntity:(NSEntityDescription *)entity insertIntoManagedObjectContext:(NSManagedObjectContext *)context {
@@ -281,8 +363,13 @@ static BOOL CDAddModeledAccessor(Class cls, SEL selector, NSAttributeDescription
     return [self initWithEntity:entity insertIntoManagedObjectContext:nil];
 }
 - (instancetype)initWithContext:(NSManagedObjectContext *)context {
-    NSEntityDescription *entity = [[self class] entity];
-    return [self initWithEntity:entity insertIntoManagedObjectContext:context];
+    // (the context's model's, when several name the class)
+    NSEntityDescription *entity = nil;
+    NSManagedObjectContext *root = context;
+    while (root.parentContext) root = root.parentContext;
+    for (NSEntityDescription *candidate in root.persistentStoreCoordinator.managedObjectModel.entities)
+        if ([candidate.managedObjectClassName isEqualToString:NSStringFromClass([self class])]) entity = candidate;
+    return [self initWithEntity:entity ?: [[self class] entity] insertIntoManagedObjectContext:context];
 }
 - (NSManagedObjectContext *)managedObjectContext { return [[[CDGet(self, @"context") nonretainedObjectValue] retain] autorelease]; }
 - (NSEntityDescription *)entity { return CDGet(self, @"entity"); }
@@ -687,6 +774,21 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     return YES;
 }
 - (void)rollback {
+    [self processPendingChanges];
+    NSSet *inserted = [NSSet setWithSet:self.insertedObjects];
+    NSMutableSet *restored = [NSMutableSet setWithSet:self.updatedObjects];
+    [restored unionSet:self.deletedObjects];
+    [restored minusSet:inserted];
+    [self forgetChanges];
+    for (NSManagedObject *object in inserted)
+        [CDGet(self, @"registeredObjects") removeObjectForKey:CDObjectKey(object.objectID)];
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if (inserted.count) [info setObject:inserted forKey:NSDeletedObjectsKey];
+    if (restored.count) [info setObject:restored forKey:NSRefreshedObjectsKey];
+    if (info.count)
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:info];
+}
+- (void)forgetChanges {
     [self.undoManager removeAllActionsWithTarget:self];
     CDUndoForgetNotes(self);
     for (NSManagedObject *object in self.insertedObjects) CDSet(object, @"inserted", [NSNumber numberWithBool:NO]);
@@ -709,7 +811,7 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     }
     NSArray *gone = [[CDGet(self, @"registeredObjects") allValues] valueForKey:@"objectID"];
     [CDGet(self, @"registeredObjects") removeAllObjects];
-    [self rollback];
+    [self forgetChanges];
     [CDGet(self, @"pending") removeAllObjects];
     if (gone.count)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self

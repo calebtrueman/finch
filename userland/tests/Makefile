@@ -255,6 +255,13 @@ $(OUT)/finch-cloudkit-unavailable-test: cloudkit-unavailable-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework CloudKit -framework Foundation
 
+# Entities' classes, their accessors, and fetched results controllers.
+all: $(OUT)/finch-coredata-entities-test
+$(OUT)/finch-coredata-entities-test: coredata-entities-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $< -framework CoreData
+	codesign -f -s - -i org.finch.test.coredata-entities $@
+
 # Compiled-model loading, fetches and SQLite stores shared with Apple's CoreData.
 $(OUT)/finch-coredata-test: coredata-test.swift $(OUT)/CoreDataTest.momd
 	@mkdir -p $(OUT)
