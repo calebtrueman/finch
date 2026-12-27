@@ -4,6 +4,8 @@
    unasked, isn't used again. */
 #import "NSURLSessionHTTP1_Finch.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <openssl/err.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -24,6 +26,7 @@ typedef struct Host {
     struct Host *next;
     char *name;
     NSInteger open; /* connections in use and idle */
+    NSInteger preconnecting; /* of those, being opened for whoever comes next */
     Idle *idle;     /* the last used first */
     Waiter *waiting;
 } Host;
@@ -158,15 +161,27 @@ http1_pool_free(HTTP1Pool *pool)
     pool_release(pool);
 }
 
+/* Nothing should come while a connection is idle, but that it's closing, and TLS 1.3's session tickets. */
 static BOOL
 still_open(const Connection *c)
 {
     struct pollfd p = {.fd = c->fd, .events = POLLIN};
-    return poll(&p, 1, 0) == 0;
+    if (poll(&p, 1, 0) == 0)
+        return YES;
+    if (!c->ssl)
+        return NO;
+    int flags = fcntl(c->fd, F_GETFL);
+    char byte;
+    fcntl(c->fd, F_SETFL, flags | O_NONBLOCK);
+    ERR_clear_error();
+    int n = SSL_peek(c->ssl, &byte, 1);
+    BOOL open = n <= 0 && SSL_get_error(c->ssl, n) == SSL_ERROR_WANT_READ;
+    fcntl(c->fd, F_SETFL, flags);
+    return open;
 }
 
 HTTP1Turn
-http1_pool_begin(HTTP1Pool *pool, NSString *origin, Connection *c, BOOL (^cancelled)(void))
+http1_pool_begin(HTTP1Pool *pool, NSString *origin, Connection *c, BOOL preconnect, BOOL (^cancelled)(void))
 {
     Idle *closing = NULL;
     HTTP1Turn turn = HTTP1_CANCELLED;
@@ -193,8 +208,9 @@ http1_pool_begin(HTTP1Pool *pool, NSString *origin, Connection *c, BOOL (^cancel
                     closing = i;
                 }
             }
-            if (turn == HTTP1_CANCELLED && h->open < pool->perHost) {
+            if (turn == HTTP1_CANCELLED && h->open < pool->perHost && (preconnect || !h->preconnecting)) {
                 h->open++;
+                h->preconnecting += preconnect;
                 turn = HTTP1_CONNECT;
             }
             if (turn != HTTP1_CANCELLED)
@@ -211,6 +227,15 @@ http1_pool_begin(HTTP1Pool *pool, NSString *origin, Connection *c, BOOL (^cancel
     pthread_mutex_unlock(&pool->lock);
     close_all(closing);
     return turn;
+}
+
+void
+http1_pool_preconnected(HTTP1Pool *pool, NSString *origin)
+{
+    pthread_mutex_lock(&pool->lock);
+    pool_host(pool, origin)->preconnecting--;
+    pthread_cond_broadcast(&pool->changed);
+    pthread_mutex_unlock(&pool->lock);
 }
 
 void

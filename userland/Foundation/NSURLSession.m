@@ -488,9 +488,26 @@ extensions_for_mime(NSString *type)
 
 @end
 
+@interface NSHTTPURLResponse (FinchServerTrust)
+- (SecTrustRef)_finchServerTrust;
+- (void)_finchSetServerTrust:(SecTrustRef)trust;
+@end
+
 @implementation NSHTTPURLResponse {
     NSInteger _status;
     NSDictionary *_fields;
+    SecTrustRef _trust;
+}
+
+/* The certificates of the server it came from, for CFNetwork (not archived). */
+- (SecTrustRef)_finchServerTrust { return _trust; }
+- (void)_finchSetServerTrust:(SecTrustRef)trust
+{
+    if (trust)
+        CFRetain(trust);
+    if (_trust)
+        CFRelease(_trust);
+    _trust = trust;
 }
 
 - (instancetype)initWithURL:(NSURL *)url statusCode:(NSInteger)statusCode HTTPVersion:(NSString *)version
@@ -524,6 +541,8 @@ extensions_for_mime(NSString *type)
 - (void)dealloc
 {
     [_fields release];
+    if (_trust)
+        CFRelease(_trust);
     [super dealloc];
 }
 
@@ -1271,6 +1290,8 @@ typedef struct {
     void (^current)(NSURLRequest *request); /* what the task loads now */
     NSDictionary *(^site)(void); /* for which site's sake, by the cookies' SameSite rules; nil: not said */
     NSString *(^partition)(void);
+    void (^trusted)(SecTrustRef trust, NSString *origin); /* a server's certificates were accepted */
+    SecTrustRef (^trust)(NSString *origin); /* the last accepted for it, or NULL */
     NSArray<NSHTTPCookie *> *(^cookies)(NSArray<NSHTTPCookie *> *set); /* those of a response that are kept, perhaps changed */
     NSURLSessionAuthChallengeDisposition (^challenge)(NSURLAuthenticationChallenge *challenge, NSURLCredential **credential);
     BOOL (^response)(NSURLResponse *response); /* NO: cancel the task */
@@ -1720,6 +1741,19 @@ https_origin(NSURL *url)
     return [NSString stringWithFormat:@"%@:%d", [[url host] lowercaseString], [url port] ? [[url port] intValue] : 443];
 }
 
+/* A connection being opened for others to use, until the end of the scope that opens it. */
+typedef struct {
+    HTTP1Pool *pool;
+    NSString *host;
+} Preconnecting;
+
+static void
+preconnecting_end(Preconnecting *p)
+{
+    if (p->pool)
+        http1_pool_preconnected(p->pool, p->host);
+}
+
 /* Begin an HTTP/3 connection, for the metrics too. NULL: the host has no address. */
 static HTTP2Connection *
 begin_http3(NSURL *url, int port)
@@ -1825,7 +1859,9 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             HTTP1Pool *http1 = transfer && !handshake ? transfer->http1 : NULL;
             NSString *host = [NSString stringWithFormat:@"%@://%@:%d", [[url scheme] lowercaseString], [[url host] lowercaseString],
                                                         [url port] ? [[url port] intValue] : pool ? 443 : 80];
-            HTTP1Turn next = http1 ? http1_pool_begin(http1, host, c, ^{ return transfer_cancelled(transfer); }) : HTTP1_CONNECT;
+            HTTP1Turn next = http1 ? http1_pool_begin(http1, host, c, transfer->connectOnly, ^{ return transfer_cancelled(transfer); }) : HTTP1_CONNECT;
+            __attribute__((cleanup(preconnecting_end), unused)) Preconnecting preconnecting = {
+                http1 && transfer->connectOnly && next == HTTP1_CONNECT ? http1 : NULL, host};
             NSInteger error = next == HTTP1_CANCELLED ? NSURLErrorCancelled : 0;
             [current_transaction_metrics _finchSetReusedConnection:next == HTTP1_REUSE];
             if (next == HTTP1_REUSE) {
@@ -2006,6 +2042,8 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         return nil;
     }
     *outResponse = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:in.status HTTPVersion:in.version headerFields:in.fields] autorelease];
+    if (current_hooks && current_hooks->trust && [[url scheme] caseInsensitiveCompare:@"https"] == NSOrderedSame)
+        [*outResponse _finchSetServerTrust:current_hooks->trust(https_origin(url))];
     NSString *alternative = transfer && transfer->pool && [[[url scheme] lowercaseString] isEqualToString:@"https"]
                                 ? [*outResponse valueForHTTPHeaderField:@"Alt-Svc"] : nil;
     if (alternative)
@@ -2416,6 +2454,20 @@ conn_server_trust(Connection *c, NSURL *url)
     return trust ? judge_trust(trust, url) : NSURLErrorSecureConnectionFailed;
 }
 
+/* Whether two trusts are for the same certificates, in the same order. (The one a credential holds may be a copy: a
+   web view's app answers for its network process. macOS takes a trust for any other certificate as well; Finch doesn't.) */
+static BOOL
+same_certificates(SecTrustRef a, SecTrustRef b)
+{
+    CFArrayRef x = SecTrustCopyCertificateChain(a), y = SecTrustCopyCertificateChain(b);
+    BOOL same = x && y && CFArrayGetCount(x) > 0 && CFEqual(x, y);
+    if (x)
+        CFRelease(x);
+    if (y)
+        CFRelease(y);
+    return same;
+}
+
 /* By the delegate, or by itself. Releases trust. */
 static NSInteger
 judge_trust(SecTrustRef trust, NSURL *url)
@@ -2450,10 +2502,12 @@ judge_trust(SecTrustRef trust, NSURL *url)
         error = NSURLErrorServerCertificateUntrusted;
     else if (disposition == NSURLSessionAuthChallengeUseCredential && !trusted) {
         SecTrustRef credentialTrust = [credential _finchTrust];
-        if (!credentialTrust || !CFEqual(credentialTrust, trust))
+        if (!credentialTrust || !(CFEqual(credentialTrust, trust) || same_certificates(credentialTrust, trust)))
             error = NSURLErrorServerCertificateUntrusted;
     } else if (!trusted)
         error = NSURLErrorServerCertificateUntrusted;
+    if (!error && current_hooks && current_hooks->trusted)
+        current_hooks->trusted(trust, https_origin(url));
     CFRelease(trust);
     /* (a host known to want HTTPS alone has no way around its certificate: RFC 6797, 8.4) */
     if (!error && !trusted && [current_hsts shouldPromoteHostToHTTPS:[url host]])
@@ -3038,6 +3092,8 @@ _FinchURLLoadAsync(void (^block)(void))
 }
 
 @interface NSURLSession ()
+- (void)_finchSetTrust:(SecTrustRef)trust ofOrigin:(NSString *)origin;
+- (SecTrustRef)_finchTrustOfOrigin:(NSString *)origin;
 - (HTTP2Pool *)_finchHTTP2Pool;
 - (HTTP1Pool *)_finchHTTP1Pool;
 @end
@@ -3342,6 +3398,8 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           _current = [request copy];
       }
     } copy] autorelease];
+    h->trusted = [[^(SecTrustRef trust, NSString *origin) { [session _finchSetTrust:trust ofOrigin:origin]; } copy] autorelease];
+    h->trust = [[^SecTrustRef(NSString *origin) { return [session _finchTrustOfOrigin:origin]; } copy] autorelease];
     h->cookies = [[^NSArray *(NSArray *set) {
       NSArray *(^transform)(NSArray *) = [self _cookieTransformCallback];
       return transform ? transform(set) ?: @[] : set;
@@ -3848,6 +3906,21 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     NSHashTable *_tasks; /* (weak) the tasks made, for -getAllTasksWithCompletionHandler: */
     HTTP2Pool *_http2;
     HTTP1Pool *_http1;
+    NSMutableDictionary *_trusts;
+}
+
+/* The certificates last accepted from an origin, which its responses then carry: a connection used again isn't asked. */
+- (void)_finchSetTrust:(SecTrustRef)trust ofOrigin:(NSString *)origin
+{
+    @synchronized(_trusts) {
+        _trusts[origin] = (id)trust;
+    }
+}
+- (SecTrustRef)_finchTrustOfOrigin:(NSString *)origin
+{
+    @synchronized(_trusts) {
+        return (SecTrustRef)[[_trusts[origin] retain] autorelease];
+    }
 }
 
 - (HTTP2Pool *)_finchHTTP2Pool { return _http2; }
@@ -3888,6 +3961,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
         }
         _nextIdentifier = 1;
         _tasks = [[NSHashTable weakObjectsHashTable] retain];
+        _trusts = [NSMutableDictionary new];
         _http2 = http2_pool_create();
         _http1 = http1_pool_create([_configuration HTTPMaximumConnectionsPerHost]);
     }
@@ -3901,6 +3975,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     [_queue release];
     [_description release];
     [_tasks release];
+    [_trusts release];
     if (_http2)
         http2_pool_free(_http2);
     if (_http1)

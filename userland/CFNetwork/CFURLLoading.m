@@ -125,8 +125,20 @@ CFURLResponseGetHTTPResponse(CFTypeRef cf)
     }
 }
 
-/* (Foundation's responses don't carry the server's trust; a challenge hands it over) */
-CFDictionaryRef _CFURLResponseGetSSLCertificateContext(CFTypeRef response) { return NULL; }
+@interface NSHTTPURLResponse (FinchServerTrust)
+- (SecTrustRef)_finchServerTrust;
+@end
+
+/* The server's certificates that a response of an https connection carries; NULL for any other. */
+CFDictionaryRef
+_CFURLResponseGetSSLCertificateContext(CFTypeRef cf)
+{
+    NSHTTPURLResponse *response = (NSHTTPURLResponse *)cf;
+    SecTrustRef trust = [response isKindOfClass:[NSHTTPURLResponse class]] ? [response _finchServerTrust] : NULL;
+    if (!trust)
+        return NULL;
+    return (CFDictionaryRef)[NSDictionary dictionaryWithObject:(id)trust forKey:(NSString *)kCFStreamPropertySSLPeerTrust];
+}
 
 /* MARK: - Caches */
 

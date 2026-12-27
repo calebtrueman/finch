@@ -23,6 +23,10 @@ static char server_dir[PATH_MAX];
 - (instancetype)initInMemoryStore;
 - (void)handleSTSHeader:(NSString *)header forURL:(NSURL *)url;
 @end
+CFDictionaryRef _CFURLResponseGetSSLCertificateContext(CFTypeRef response);
+@interface NSURLResponse (Private)
+- (CFTypeRef)_CFURLResponse;
+@end
 @interface NSURLSessionConfiguration (Private)
 @property (retain) _NSHSTSStorage *_hstsStorage;
 @end
@@ -32,7 +36,8 @@ typedef NS_ENUM(NSInteger, TrustAnswer) {
     TrustAnswerAccept,
     TrustAnswerCancel,
     TrustAnswerReject,
-    TrustAnswerAcceptQuietly /* (macOS asks more than once) */
+    TrustAnswerAcceptQuietly, /* (macOS asks more than once) */
+    TrustAnswerAcceptCopy     /* another trust for the same certificates, as a web view's app gives */
 };
 
 static void
@@ -52,6 +57,22 @@ write_file(const char *name, const char *contents)
         perror(path);
         exit(2);
     }
+}
+
+/* The certificates of a PEM file in the server's folder, as a trust of their own. */
+static SecTrustRef
+trust_from_file(const char *name)
+{
+    NSString *pem = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"%s/%s", server_dir, name] encoding:NSUTF8StringEncoding error:NULL];
+    NSArray *lines = [[pem componentsSeparatedByString:@"\n"] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH '-----'"]];
+    NSData *der = [[NSData alloc] initWithBase64EncodedString:[lines componentsJoinedByString:@""] options:0];
+    SecCertificateRef certificate = der ? SecCertificateCreateWithData(NULL, (__bridge CFDataRef)der) : NULL;
+    SecPolicyRef policy = SecPolicyCreateBasicX509();
+    SecTrustRef trust = NULL;
+    if (certificate)
+        SecTrustCreateWithCertificates(certificate, policy, &trust);
+    CFRelease(policy);
+    return trust;
 }
 
 static void
@@ -256,6 +277,9 @@ stop_server(void)
     case TrustAnswerAccept:
         completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust]);
         break;
+    case TrustAnswerAcceptCopy:
+        completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust_from_file("cert.pem")]);
+        break;
     case TrustAnswerCancel:
         completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
         break;
@@ -299,11 +323,16 @@ run_case(const char *name, TrustDelegateBase *delegate)
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSData *data = nil;
     __block NSError *failure = nil;
+    __block long certificates = -1;
     NSString *address = [NSString stringWithFormat:@"https://127.0.0.1:%d/body.txt", server_port];
     [[session dataTaskWithURL:[NSURL URLWithString:address]
             completionHandler:^(NSData *result, NSURLResponse *response, NSError *error) {
               data = result;
               failure = error;
+              CFDictionaryRef context = response ? _CFURLResponseGetSSLCertificateContext([response _CFURLResponse]) : NULL;
+              SecTrustRef trust = context ? (SecTrustRef)CFDictionaryGetValue(context, kCFStreamPropertySSLPeerTrust) : NULL;
+              if (trust)
+                  certificates = (long)CFArrayGetCount((CFArrayRef)CFAutorelease(SecTrustCopyCertificateChain(trust)));
               dispatch_semaphore_signal(done);
             }] resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -311,6 +340,7 @@ run_case(const char *name, TrustDelegateBase *delegate)
         printf("  error %ld\n", (long)failure.code);
     else
         printf("  body %s", [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] UTF8String] ?: "(nil)\n");
+    printf("  the response's trust has %ld certificates\n", certificates);
     [session finishTasksAndInvalidate];
 }
 
@@ -352,6 +382,7 @@ main(void)
         run_case("cancel task", [[TaskTrustDelegate alloc] initWithAnswer:TrustAnswerCancel]);
         run_case("default session", [[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerDefault]);
         run_case("reject session", [[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerReject]);
+        run_case("accept a copy", [[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerAcceptCopy]);
         run_strict();
         stop_server();
     }

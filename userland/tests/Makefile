@@ -1135,7 +1135,7 @@ $(OUT)/finch-urlsession-private-test: urlsession-private-test.m
 
 $(OUT)/finch-urlsession-trust-test: urlsession-trust-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Security
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Security -framework CFNetwork
 
 # NSTextFinder and the find bar through NSTextView (diff Apple's run and Finch's).
 $(OUT)/finch-textfinder-test: textfinder-test.m
