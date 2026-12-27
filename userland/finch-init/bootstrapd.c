@@ -79,6 +79,7 @@ struct service {
 	bool checked_in_once;       /* keep queued messages after a working job restarts */
 	bool destroyed_notification_armed;
 	pid_t registered_by;        /* the port is this process's own (0: finch-init made it) */
+	pid_t checked_in_by;        /* who a dynamic service was made for */
 	struct service *next;
 };
 
@@ -230,6 +231,7 @@ check_in(struct domain *d, const char *name, pid_t pid, xpc_object_t reply, stru
 	}
 	strlcpy(s->name, name, sizeof(s->name));
 	s->port = port;
+	s->checked_in_by = pid;
 	s->next = d->services;
 	d->services = s;
 	recv = xpc_mach_recv_create(port);
@@ -280,7 +282,7 @@ register_port(struct domain *d, const audit_token_t *token, xpc_object_t request
 		return BOOTSTRAP_NOT_PRIVILEGED;
 	}
 	if ((s = find_in(d, name)) != NULL) {
-		return s->registered_by == pid ? BOOTSTRAP_NAME_IN_USE : BOOTSTRAP_NOT_PRIVILEGED;
+		return s->registered_by == pid || s->checked_in_by == pid ? BOOTSTRAP_NAME_IN_USE : BOOTSTRAP_NOT_PRIVILEGED;
 	}
 	port = send != NULL && xpc_get_type(send) == XPC_TYPE_MACH_SEND ? xpc_mach_send_copy_right(send) : MACH_PORT_NULL;
 	if (!MACH_PORT_VALID(port)) {
