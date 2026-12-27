@@ -1,13 +1,5 @@
 # swift-foundation files Finch's Foundation leaves out (fixed-string matches
 # against the source paths), with the reason.
-# Predicate archiving needs Apple's private ReflectionInternal (PartialType,
-# generic argument reconstruction); PredicateCodableConfiguration.swift
-# compiles to nothing without it.
-Predicate/Archiving/PredicateExpressionConstruction.swift
-Predicate/Archiving/EncodingContainers+PredicateExpression.swift
-Predicate/Archiving/Predicate+Codable.swift
-# Predicate to NSPredicate conversion uses NSExpression SPI Finch lacks yet.
-Predicate/NSPredicateConversion.swift
 # Apple's NSProcessInfo is this Swift subclass; Finch's is Objective-C.
 ProcessInfo/ProcessInfo+ObjC.swift
 # String bridging with tagged-pointer and CF fast paths (private SPI); Finch

@@ -22,6 +22,7 @@
 #                           (swift-5.4-RELEASE, Apache 2.0): the parts that
 #                           swift-foundation doesn't carry, edited to fit.
 #   swift/Finch/            Finch's own Swift for the rest.
+#   swift/ReflectionInternal/ Finch's version of the private module of that name.
 #   swift/shims/            the private clang modules the sources import,
 #                           declaring what Finch's Foundation and CF provide.
 #
@@ -55,7 +56,7 @@ fetch https://github.com/apple/swift-collections.git 1.1.6 "${COLL}"
 # applied idempotently as tools/build-oss.sh applies its projects' patches:
 # the few places FOUNDATION_FRAMEWORK code needs Apple-internal pieces Finch
 # replaces (field reflection, case folding, Combine, the full
-# ComponentsFormatStyle, predicate archiving).
+# ComponentsFormatStyle).
 for p in "${FINCH_ROOT}/userland/patches/swift-foundation"/*.patch; do
     [[ -f "$p" ]] || continue
     if git -C "${SF}" apply --check "$p" 2>/dev/null; then
@@ -101,6 +102,17 @@ if [[ ! -f "${OBJ}/coll/libCollectionsInternal.a" || "${COLL}" -nt "${OBJ}/coll/
         > "${OBJ}/coll/build.log" 2>&1 || { grep -m20 -A3 'error:' "${OBJ}/coll/build.log"; exit 1; }
 fi
 
+# ReflectionInternal: Finch's version of the private module that predicate
+# archiving takes types apart and rebuilds them with.
+REFLECTION="${HERE}/ReflectionInternal/ReflectionInternal.swift"
+if [[ -z "$(find "${OBJ}/coll/libReflectionInternal.a" -newer "${REFLECTION}" -newer "${HERE}/shims/ReflectionShims.h" 2>/dev/null)" ]]; then
+    log "ReflectionInternal"
+    "${SWIFTC}" -emit-library -static -emit-module -module-name ReflectionInternal -parse-as-library -O \
+        -target "${TARGET}" -sdk "${SDKROOT}" -swift-version 5 -enable-experimental-feature AccessLevelOnImport \
+        -I "${HERE}/shims" -emit-module-path "${OBJ}/coll/ReflectionInternal.swiftmodule" \
+        -o "${OBJ}/coll/libReflectionInternal.a" "${REFLECTION}"
+fi
+
 # The sources: swift-foundation's two modules, minus what Finch leaves out
 # (swift/swift-foundation.exclude), plus Finch's Darwin/ and Finch/ files.
 {
@@ -139,7 +151,7 @@ for c in "${SF}/Sources/_FoundationCShims/"*.c; do
 done
 
 # The Swift objects are rebuilt when any input is newer.
-if [[ -f "${OBJ}/Foundation-swift.o" ]] && [[ -z "$(find "${HERE}" "${SF}/Sources" "${OBJ}/coll/libCollectionsInternal.a" \
+if [[ -f "${OBJ}/Foundation-swift.o" ]] && [[ -z "$(find "${HERE}" "${SF}/Sources" "${OBJ}/coll/libCollectionsInternal.a" "${OBJ}/coll/libReflectionInternal.a" \
         -newer "${OBJ}/Foundation-swift.o" -type f -print -quit)" ]]; then
     exit 0
 fi

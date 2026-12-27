@@ -33,6 +33,14 @@
 }
 @end
 
+/* Comparison options the header leaves out: [l], by locale, and [w], by word. */
+#define LOCALE_OPTION ((NSComparisonPredicateOptions)0x08)
+#define WORD_OPTION ((NSComparisonPredicateOptions)0x10)
+
+/* (Apple's own numbers for two kinds the public enum leaves out) */
+#define KEY_PATH_SPECIFIER_TYPE ((NSExpressionType)10)
+#define SYMBOLIC_TYPE ((NSExpressionType)11)
+
 #define EXPRESSION_CLASS(NAME) @interface NAME : NSExpression @end @implementation NAME @end
 EXPRESSION_CLASS(NSConstantValueExpression)
 EXPRESSION_CLASS(NSSelfExpression)
@@ -79,7 +87,7 @@ make(NSExpressionType type)
 static NSExpression *
 symbol(NSString *name)
 {
-    NSExpression *e = [[[NSSymbolicExpression alloc] initWithExpressionType:NSConstantValueExpressionType] autorelease];
+    NSExpression *e = [[[NSSymbolicExpression alloc] initWithExpressionType:SYMBOLIC_TYPE] autorelease];
     e->_value = [name copy];
     return e;
 }
@@ -157,16 +165,9 @@ static id evaluate_predicate(NSPredicate *p, id object, NSMutableDictionary *bin
 static NSExpression *
 key_path_specifier(NSString *path)
 {
-    NSExpression *e = [[[NSKeyPathSpecifierExpression alloc] initWithExpressionType:(NSExpressionType)10] autorelease];
+    NSExpression *e = [[[NSKeyPathSpecifierExpression alloc] initWithExpressionType:KEY_PATH_SPECIFIER_TYPE] autorelease];
     e->_value = [path copy];
     return e;
-}
-
-/* (a key path of something else than the evaluated object is a function here) */
-- (Class)classForCoder
-{
-    BOOL path = _expressionType == NSFunctionExpressionType && _operand && [_value isEqualToString:@"valueForKeyPath:"];
-    return path ? [NSKeyPathExpression class] : [self class];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -200,8 +201,8 @@ key_path_specifier(NSString *path)
     case NSFunctionExpressionType:
         [coder encodeObject:_operand ?: [NSExpression expressionForConstantValue:[_NSPredicateUtilities class]] forKey:@"NSOperand"];
         [coder encodeObject:_value forKey:@"NSSelectorName"];
-        if ([self classForCoder] == [NSKeyPathExpression class])
-            [coder encodeObject:[NSMutableArray arrayWithObject:key_path_specifier([[_arguments firstObject] constantValue])] forKey:@"NSArguments"];
+        if ([self isKindOfClass:[NSKeyPathExpression class]])
+            [coder encodeObject:[NSMutableArray arrayWithObject:key_path_specifier(((NSExpression *)[_arguments firstObject])->_value)] forKey:@"NSArguments"];
         else
             [coder encodeObject:_arguments forKey:@"NSArguments"];
         break;
@@ -246,7 +247,7 @@ key_path_specifier(NSString *path)
     Class text = [NSString class], expression = [NSExpression class];
     BOOL ok = YES;
     if ([self isKindOfClass:[NSSymbolicExpression class]]) {
-        _expressionType = NSConstantValueExpressionType;
+        _expressionType = SYMBOLIC_TYPE;
         ok = (_value = [[self _finchDecode:coder key:@"NSToken" class:text] copy]) != nil;
     } else if ([self isKindOfClass:[NSKeyPathSpecifierExpression class]]) {
         ok = (_value = [[self _finchDecode:coder key:@"NSKeyPath" class:text] copy]) != nil;
@@ -274,7 +275,7 @@ key_path_specifier(NSString *path)
             _expressionType = NSFunctionExpressionType;
             _value = @"valueForKeyPath:";
             _operand = [target retain];
-            _arguments = [@[ [NSExpression expressionForConstantValue:path->_value] ] retain];
+            _arguments = [@[ key_path_specifier(path->_value) ] retain];
         }
     } else if ([self isKindOfClass:[NSFunctionExpression class]]) {
         NSExpression *target = [self _finchDecode:coder key:@"NSOperand" class:expression];
@@ -313,6 +314,28 @@ key_path_specifier(NSString *path)
 }
 
 - (void)allowEvaluation { }
+
+/* SPI the conversion of Swift predicates calls (NSPredicateConversion.swift): the words of a
+   subscript, a key path on its own, and that path of another expression's value, which is a
+   key path expression of the function type, as Apple's. */
++ (NSExpression *)expressionForSymbolicString:(NSString *)string { return symbol(string); }
++ (NSExpression *)_newKeyPathExpressionForString:(NSString *)path NS_RETURNS_RETAINED { return [key_path_specifier(path) retain]; }
+
+static NSExpression *
+key_path_of(NSExpression *operand, NSExpression *path)
+{
+    NSExpression *e = [[[NSKeyPathExpression alloc] initWithExpressionType:NSFunctionExpressionType] autorelease];
+    e->_value = @"valueForKeyPath:";
+    e->_operand = [operand retain];
+    e->_arguments = [@[ path ] retain];
+    return e;
+}
+
+- (instancetype)initWithOperand:(NSExpression *)operand andKeyPath:(NSExpression *)path
+{
+    [self release];
+    return [key_path_of(operand, path) retain];
+}
 
 + (NSExpression *)expressionForConstantValue:(id)obj
 {
@@ -406,9 +429,15 @@ set_expression(NSExpressionType type, NSExpression *left, NSExpression *right)
 /* (an aggregate's is its collection, as Apple's) */
 - (id)constantValue
 {
-    return _expressionType == NSConstantValueExpressionType ? _value : _expressionType == NSAggregateExpressionType ? _arguments : nil;
+    return _expressionType == NSConstantValueExpressionType || _expressionType == SYMBOLIC_TYPE ? _value : _expressionType == NSAggregateExpressionType ? _arguments : nil;
 }
-- (NSString *)keyPath { return _expressionType == NSKeyPathExpressionType ? _value : nil; }
+- (NSString *)keyPath
+{
+    /* (the path of another expression's value isn't this method's, and Apple's says so) */
+    if (_expressionType == NSFunctionExpressionType && [self isKindOfClass:[NSKeyPathExpression class]])
+        [NSException raise:NSInvalidArgumentException format:@"*** -keyPath only defined for abstract class.  Define -[NSKeyPathExpression keyPath]!"];
+    return _expressionType == NSKeyPathExpressionType ? _value : nil;
+}
 - (NSString *)function { return _expressionType == NSFunctionExpressionType ? _value : nil; }
 - (NSString *)variable { return _expressionType == NSVariableExpressionType || _expressionType == NSSubqueryExpressionType ? _value : nil; }
 - (NSExpression *)operand { return _operand; }
@@ -454,14 +483,33 @@ joined(NSArray *expressions)
     return [parts componentsJoinedByString:@", "];
 }
 
+/* The words of the format language are written #word in a key path (but for the
+   functions' names and newer operators', which Apple leaves out). */
+static NSString *
+key_path_description(NSString *path)
+{
+    static NSSet *words;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        words = [[NSSet alloc] initWithObjects:@"self", @"first", @"last", @"size", @"and", @"or", @"not", @"true", @"false", @"yes", @"no",
+            @"nil", @"null", @"in", @"between", @"like", @"any", @"all", @"none", @"some", @"cast", @"function", @"subquery", @"beginswith",
+            @"endswith", @"contains", @"matches", @"anykey", @"truepredicate", @"falsepredicate", @"union", @"minus", nil];
+    });
+    NSMutableArray *parts = [[[path componentsSeparatedByString:@"."] mutableCopy] autorelease];
+    for (NSUInteger i = 0; i < [parts count]; i++)
+        if ([words containsObject:[parts[i] lowercaseString]]) parts[i] = [@"#" stringByAppendingString:parts[i]];
+    return [parts componentsJoinedByString:@"."];
+}
+
 - (NSString *)description
 {
-    if ([self isKindOfClass:[NSSymbolicExpression class]]) return _value;
+    if (_expressionType == SYMBOLIC_TYPE) return _value;
+    if (_expressionType == KEY_PATH_SPECIFIER_TYPE) return key_path_description(_value);
     switch (_expressionType) {
     case NSConstantValueExpressionType: return const_description(_value);
     case NSEvaluatedObjectExpressionType: return @"SELF";
     case NSVariableExpressionType: return [@"$" stringByAppendingString:_value];
-    case NSKeyPathExpressionType: return _value;
+    case NSKeyPathExpressionType: return key_path_description(_value);
     case NSAnyKeyExpressionType: return @"ANYKEY";
     case NSAggregateExpressionType: return [NSString stringWithFormat:@"{%@}", joined(_arguments)];
     case NSUnionSetExpressionType: return [NSString stringWithFormat:@"%@ UNION %@", _operand, _right];
@@ -474,7 +522,7 @@ joined(NSArray *expressions)
     }
     NSString *f = _value;
     if (_operand) {
-        if ([f isEqualToString:@"valueForKeyPath:"]) return [NSString stringWithFormat:@"%@.%@", _operand, [[_arguments firstObject] constantValue]];
+        if ([f isEqualToString:@"valueForKeyPath:"]) return [NSString stringWithFormat:@"%@.%@", _operand, [_arguments firstObject]];
         NSMutableString *s = [NSMutableString stringWithFormat:@"FUNCTION(%@, %@", _operand, quoted(f)];
         for (NSUInteger i = 0; i < [_arguments count]; i++) [s appendFormat:i ? @", %@" : @" , %@", _arguments[i]];
         [s appendString:@")"];
@@ -642,7 +690,7 @@ cast(id value, NSString *type)
 
 - (id)expressionValueWithObject:(id)object context:(NSMutableDictionary *)context
 {
-    if ([self isKindOfClass:[NSSymbolicExpression class]]) return _value;
+    if (_expressionType == SYMBOLIC_TYPE || _expressionType == KEY_PATH_SPECIFIER_TYPE) return _value;
     switch (_expressionType) {
     case NSConstantValueExpressionType: return _value;
     case NSEvaluatedObjectExpressionType: return object;
@@ -918,7 +966,7 @@ mdq_comparison(MDQuery *q)
             if (m == 'c')
                 options |= NSCaseInsensitivePredicateOption;
             else if (m == 'd')
-                options |= NSDiacriticInsensitivePredicateOption | 0x08; /* (and locale-sensitive, [l]) */
+                options |= NSDiacriticInsensitivePredicateOption | LOCALE_OPTION;
             else if (m == 'w')
                 options |= 0x10;
         }
@@ -1373,10 +1421,10 @@ operator_name(NSPredicateOperatorType type)
     NSString *opts = @"";
     /* (Apple's letters: also l, locale-sensitive (8), and w, word-based (16), which
        metadata queries set) */
-    if (_options & (NSCaseInsensitivePredicateOption | NSDiacriticInsensitivePredicateOption | NSNormalizedPredicateOption | 0x08 | 0x10)) {
+    if (_options & (NSCaseInsensitivePredicateOption | NSDiacriticInsensitivePredicateOption | NSNormalizedPredicateOption | LOCALE_OPTION | WORD_OPTION)) {
         opts = [NSString stringWithFormat:@"[%@%@%@%@%@]", (_options & NSCaseInsensitivePredicateOption) ? @"c" : @"",
-            (_options & NSDiacriticInsensitivePredicateOption) ? @"d" : @"", (_options & NSNormalizedPredicateOption) ? @"n" : @"",
-            (_options & 0x08) ? @"l" : @"", (_options & 0x10) ? @"w" : @""];
+            (_options & NSDiacriticInsensitivePredicateOption) ? @"d" : @"", (_options & LOCALE_OPTION) ? @"l" : @"",
+            (_options & NSNormalizedPredicateOption) ? @"n" : @"", (_options & WORD_OPTION) ? @"w" : @""];
     }
     [s appendFormat:@"%@ %@%@ %@", _left, op, opts, _rightExpr];
     return s;
@@ -1394,9 +1442,38 @@ static NSStringCompareOptions
 string_options(NSComparisonPredicateOptions o)
 {
     NSStringCompareOptions s = 0;
+    if (o & NSNormalizedPredicateOption) return NSLiteralSearch;   /* (Apple's drops the others) */
     if (o & NSCaseInsensitivePredicateOption) s |= NSCaseInsensitiveSearch;
     if (o & NSDiacriticInsensitivePredicateOption) s |= NSDiacriticInsensitiveSearch;
     return s;
+}
+
+/* [c] and [d] fold the width too. */
+static NSString *
+fold_width(NSString *s, NSComparisonPredicateOptions o)
+{
+    BOOL fold = (o & (NSCaseInsensitivePredicateOption | NSDiacriticInsensitivePredicateOption)) && !(o & NSNormalizedPredicateOption);
+    return fold ? [s stringByFoldingWithOptions:NSWidthInsensitiveSearch locale:nil] : s;
+}
+
+static BOOL
+has_string(NSString *s, NSString *part, NSComparisonPredicateOptions o, NSStringCompareOptions where)
+{
+    if (![s isKindOfClass:[NSString class]] || ![part isKindOfClass:[NSString class]]) return NO;
+    return [fold_width(s, o) rangeOfString:fold_width(part, o) options:string_options(o) | where].location != NSNotFound;
+}
+
+/* The order of two strings under a predicate's options: by the current locale with [l];
+   by code unit but for the case, accents and width that [c] and [d] fold ([n] and [w] fold
+   nothing); as compare: does without any. */
+static NSComparisonResult
+compare_strings(NSString *a, NSString *b, NSComparisonPredicateOptions o)
+{
+    if (o == 0) return [a compare:b];
+    a = fold_width(a, o);
+    b = fold_width(b, o);
+    return [a compare:b options:string_options(o) | NSLiteralSearch range:NSMakeRange(0, [a length])
+               locale:(o & LOCALE_OPTION) ? [NSLocale currentLocale] : nil];
 }
 
 static BOOL
@@ -1405,7 +1482,7 @@ equal_values(id a, id b, NSComparisonPredicateOptions options)
     if (a == b) return YES;
     if (!a || !b || a == [NSNull null] || b == [NSNull null]) return (!a || a == [NSNull null]) && (!b || b == [NSNull null]);
     if ([a isKindOfClass:[NSString class]] && [b isKindOfClass:[NSString class]])
-        return [a compare:b options:string_options(options)] == NSOrderedSame;
+        return options ? compare_strings(a, b, options) == NSOrderedSame : [a isEqualToString:b];
     if ([a isKindOfClass:[NSNumber class]] && [b isKindOfClass:[NSNumber class]]) return [a compare:b] == NSOrderedSame;
     return [a isEqual:b];
 }
@@ -1419,21 +1496,34 @@ like_pattern(NSString *wild)
         if (c == '*') [r appendString:@".*"];
         else if (c == '?') [r appendString:@"."];
         else if (c == '\\' && i + 1 < [wild length]) [r appendString:[NSRegularExpression escapedPatternForString:[NSString stringWithFormat:@"%C", [wild characterAtIndex:++i]]]];
+        else if (c == '\\') [NSException raise:NSInvalidArgumentException format:@"Can't do regex matching, reason: (Can't open pattern U_REGEX_BAD_ESCAPE_SEQUENCE (pattern %@))", wild];
         else [r appendString:[NSRegularExpression escapedPatternForString:[NSString stringWithFormat:@"%C", c]]];
     }
     [r appendString:@"$"];
     return r;
 }
 
+/* A regular expression over the whole string, both in their compatibility forms (so that
+   an accent composed or not, or a full width letter, matches) but with [n], and without
+   accents with [d]; a dot matches a newline too. */
 static BOOL
-regex_match(NSString *s, NSString *pattern, NSComparisonPredicateOptions options, BOOL anchored)
+regex_match(NSString *s, NSString *pattern, NSComparisonPredicateOptions options)
 {
     if (![s isKindOfClass:[NSString class]] || ![pattern isKindOfClass:[NSString class]]) return NO;
-    NSRegularExpressionOptions o = (options & NSCaseInsensitivePredicateOption) ? NSRegularExpressionCaseInsensitive : 0;
-    NSString *p = anchored ? pattern : pattern;
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:p options:o error:NULL];
-    if (!re) FinchRaise(NSInvalidArgumentException, "Can't do regex matching, reason: (Can't open pattern U_REGEX_RULE_SYNTAX (string %s, pattern %s, case 0, canon 0))",
-        [s UTF8String], [pattern UTF8String]);
+    if (!(options & NSNormalizedPredicateOption)) {
+        s = [s precomposedStringWithCompatibilityMapping];
+        pattern = [pattern precomposedStringWithCompatibilityMapping];
+        if (options & NSDiacriticInsensitivePredicateOption) {
+            s = [s stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
+            pattern = [pattern stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
+        }
+    }
+    if (![pattern length]) return NO;
+    NSRegularExpressionOptions o = NSRegularExpressionDotMatchesLineSeparators;
+    if ((options & NSCaseInsensitivePredicateOption) && !(options & NSNormalizedPredicateOption)) o |= NSRegularExpressionCaseInsensitive;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:o error:NULL];
+    if (!re) [NSException raise:NSInvalidArgumentException format:@"Can't do regex matching, reason: (Can't open pattern U_REGEX_RULE_SYNTAX (string %@, pattern %@, case %d, canon %d))",
+        s, pattern, (options & NSCaseInsensitivePredicateOption) != 0, (options & NSDiacriticInsensitivePredicateOption) != 0];
     NSRange m = [re rangeOfFirstMatchInString:s options:NSMatchingAnchored range:NSMakeRange(0, [s length])];
     return m.location == 0 && m.length == [s length];
 }
@@ -1449,26 +1539,24 @@ compare(id l, id r, NSPredicateOperatorType type, NSComparisonPredicateOptions o
     case NSLessThanPredicateOperatorType: case NSLessThanOrEqualToPredicateOperatorType:
     case NSGreaterThanPredicateOperatorType: case NSGreaterThanOrEqualToPredicateOperatorType: {
         if (!l || !r) return NO;
-        NSComparisonResult c = ([l isKindOfClass:[NSString class]] && [r isKindOfClass:[NSString class]]) ? [l compare:r options:string_options(options)] : [l compare:r];
+        NSComparisonResult c = ([l isKindOfClass:[NSString class]] && [r isKindOfClass:[NSString class]]) ? compare_strings(l, r, options) : [l compare:r];
         if (type == NSLessThanPredicateOperatorType) return c == NSOrderedAscending;
         if (type == NSLessThanOrEqualToPredicateOperatorType) return c != NSOrderedDescending;
         if (type == NSGreaterThanPredicateOperatorType) return c == NSOrderedDescending;
         return c != NSOrderedAscending;
     }
-    case NSMatchesPredicateOperatorType: return regex_match(l, r, options, YES);
-    case NSLikePredicateOperatorType: return [r isKindOfClass:[NSString class]] && regex_match(l, like_pattern(r), options, YES);
+    case NSMatchesPredicateOperatorType: return regex_match(l, r, options);
+    case NSLikePredicateOperatorType: return [r isKindOfClass:[NSString class]] && [r length] && regex_match(l, like_pattern(r), options);
     case NSBeginsWithPredicateOperatorType:
-        return [l isKindOfClass:[NSString class]] && [r isKindOfClass:[NSString class]] &&
-            [l rangeOfString:r options:string_options(options) | NSAnchoredSearch].location != NSNotFound;
+        return has_string(l, r, options, NSAnchoredSearch);
     case NSEndsWithPredicateOperatorType:
-        return [l isKindOfClass:[NSString class]] && [r isKindOfClass:[NSString class]] &&
-            [l rangeOfString:r options:string_options(options) | NSAnchoredSearch | NSBackwardsSearch].location != NSNotFound;
+        return has_string(l, r, options, NSAnchoredSearch | NSBackwardsSearch);
     case NSContainsPredicateOperatorType:
-        if ([l isKindOfClass:[NSString class]]) return [r isKindOfClass:[NSString class]] && ([r length] == 0 || [l rangeOfString:r options:string_options(options)].location != NSNotFound);
+        if ([l isKindOfClass:[NSString class]]) return has_string(l, r, options, 0);
         for (id v in as_array(l)) if (equal_values(v, r, options)) return YES;
         return NO;
     case NSInPredicateOperatorType:
-        if ([r isKindOfClass:[NSString class]]) return [l isKindOfClass:[NSString class]] && [r rangeOfString:l options:string_options(options)].location != NSNotFound;
+        if ([r isKindOfClass:[NSString class]]) return has_string(r, l, options, 0);
         if ([r isKindOfClass:[NSDictionary class]]) r = [r allValues];
         for (id v in as_array(r)) if (equal_values(l, v, options)) return YES;
         return NO;
@@ -1822,7 +1910,10 @@ keypath_or_function(Parser *p, NSExpression *base, NSString *component)
     if (base->_expressionType == NSKeyPathExpressionType)
         return [NSExpression expressionForKeyPath:[NSString stringWithFormat:@"%@.%@", base->_value, component]];
     if (base->_expressionType == NSEvaluatedObjectExpressionType) return [NSExpression expressionForKeyPath:component];
-    return [NSExpression expressionForFunction:base selectorName:@"valueForKeyPath:" arguments:@[ [NSExpression expressionForConstantValue:component] ]];
+    /* (a longer path is one key path, as Apple's) */
+    if (base->_expressionType == NSFunctionExpressionType && [base isKindOfClass:[NSKeyPathExpression class]])
+        return key_path_of(base->_operand, key_path_specifier([NSString stringWithFormat:@"%@.%@", ((NSExpression *)base->_arguments[0])->_value, component]));
+    return key_path_of(base, key_path_specifier(component));
 }
 
 static NSString *
@@ -2044,7 +2135,8 @@ parse_operator(Parser *p, NSPredicateOperatorType *type, NSComparisonPredicateOp
             if (c == 'c' || c == 'C') o |= NSCaseInsensitivePredicateOption;
             else if (c == 'd' || c == 'D') o |= NSDiacriticInsensitivePredicateOption;
             else if (c == 'n' || c == 'N') o |= NSNormalizedPredicateOption;
-            else if (c != 'l' && c != 'L') parse_error(p);
+            else if (c == 'l' || c == 'L') o |= LOCALE_OPTION;
+            /* (any other letter is ignored) */
         }
         expect_op(p, "]");
     }

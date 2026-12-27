@@ -10,6 +10,8 @@ module _SwiftCoreFoundationOverlayShims {
 // The private modules swift-foundation imports when built into
 // Foundation.framework: Finch declares what they provide.
 module _ForSwiftFoundation { header "_ForSwiftFoundation.h" export * }
+// Swift metadata, for ReflectionInternal (Finch's own).
+module _FinchReflectionShims { header "ReflectionShims.h" export * }
 module QuarantinePrivate { header "QuarantinePrivate.h" export * }
 module XPCPrivate { header "XPCPrivate.h" export * }
 module containermanager { header "containermanager.h" export * }

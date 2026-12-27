@@ -312,8 +312,10 @@ not applied); and the linked-on-or-after switches (all current behaviour).
 The current app sweep checks 101 apps. Twenty-six load with no missing Finch framework
 symbols; 11 still have 24 missing Foundation imports. Most other app blocks come from
 frameworks Finch does not ship. The Foundation API audit reports 12,048 of 13,636 public
-items present (88.4%). Predicate archiving and conversion to `NSPredicate` still need
-reflection and `NSExpression` SPI Finch does not have.
+items present (88.4%). Swift predicates and expressions archive, and convert to `NSPredicate` and
+`NSExpression`, through `ReflectionInternal`: Finch's own small module (`swift/ReflectionInternal`,
+linked in hidden) that takes a type apart into its nominal type and generic arguments and
+puts it together again with the runtime's exported metadata functions.
 
 The current compiler also needs pointer signing that the open Swift runtime
 does not yet apply in every place. `userland/swift/patches` handles metadata,
@@ -764,3 +766,10 @@ optional attribute providers; it does not load a missing UI framework.
   is a paragraph; the linguistic tagger and shared-observer snapshots behave and describe
   themselves as Apple's; http URLs get `NSHTTPURLHandle`. The generated comparison went
   from 3811 to 3829 verified items (91.6%); `finch-foundation-edges-test` is 494 lines.
+- 2026-12-26: Swift predicates' archiving and conversion (above). `NSPredicate` compares
+  strings as Apple's under every mix of options: `[c]` and `[d]` fold the width too,
+  `[n]` folds nothing, `[l]` orders by the locale, equality without options is by code
+  unit, and `MATCHES` and `LIKE` read both sides in compatibility form. Reserved words in key
+  paths are written `#word`. Apple's parser refuses some reserved words as plain keys
+  (`a.union == 1`) and reads `a.first` as a subscript word; Finch's takes them as keys.
+  `[c]` finding "①" in "1" is not matched. `finch-predicate-options-test`, `finch-swift-predicate-test`.

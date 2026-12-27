@@ -66,4 +66,14 @@ static inline BOOL __NSURLSupportDeprecatedParameterComponent(void) { return NO;
 - (BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSInteger)maxLength withPath:(NSString *)path;
 @end
 
+// NSExpression's own, for the conversion of Swift predicates (NSPredicate.m).
+@interface NSExpression (NSExpressionPrivateForSwift)
++ (nullable NSExpression *)expressionForSymbolicString:(NSString *)string;
++ (NSExpression *)_newKeyPathExpressionForString:(NSString *)path;
+@end
+@interface NSKeyPathExpression : NSExpression
+- (instancetype)initWithOperand:(NSExpression *)operand andKeyPath:(NSExpression *)path;
+@end
+enum { NSLocaleSensitivePredicateOption = 0x08 };   // [l]
+
 NS_ASSUME_NONNULL_END
