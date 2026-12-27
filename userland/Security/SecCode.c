@@ -204,7 +204,7 @@ static bool chooseSlice(StaticCode *s, CFMutableStringRef format)
 			s->sliceOffset = be32(a + 8);
 			s->sliceSize = be32(a + 12);
 		}
-		return s->sliceOffset + s->sliceSize <= n;
+		return s->sliceOffset <= n && s->sliceSize <= n - s->sliceOffset;
 	}
 	return false;
 }
@@ -251,7 +251,7 @@ static const uint8_t *blobAt(StaticCode *s, uint32_t slot, size_t *length)
 		if (be32(s->sig + 12 + 8 * i) != slot)
 			continue;
 		uint32_t off = be32(s->sig + 16 + 8 * i);
-		if (off + 8 > total)
+		if ((size_t)off + 8 > total)
 			return NULL;
 		size_t len = be32(s->sig + off + 4);
 		if (off + len > total)

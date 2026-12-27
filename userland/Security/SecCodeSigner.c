@@ -384,7 +384,7 @@ static OSStatus allocate(const Slice *in, size_t room, Slice *out)
 	if (!c.linkedit || (!c.signature && !room && in->n < c.linkedit->fileoff + c.linkedit->filesize))
 		return errSecCSInternalError;
 	size_t end = c.signature ? c.signature->dataoff : c.linkedit->fileoff + c.linkedit->filesize;
-	if (end < c.linkedit->fileoff)
+	if (end < c.linkedit->fileoff || end < sizeof(struct mach_header_64) + header(in)->sizeofcmds + sizeof(*c.signature))
 		return errSecCSBadMainExecutable;
 	size_t start = room ? roundUp(end, 16) : end;
 	if (start + room > UINT32_MAX)
@@ -1229,7 +1229,9 @@ static OSStatus signSlice(const Signer *s, Common *c, Slice *slice)
 			room += 8 + (size_t)CFDataGetLength(c->slots[embedded[i]]);
 	Slice made = {0};
 	err = allocate(slice, roundUp(room, 16), &made);
-	if (!err && !(err = readCommands(&made, &commands))) {
+	if (!err && !(err = readCommands(&made, &commands)) && !commands.signature)
+		err = errSecCSBadMainExecutable;   /* the commands' number and size don't agree */
+	if (!err) {
 		Blobs b = {.count = 1};   /* the first is the primary directory's */
 		for (size_t i = 0; i < sizeof(embedded); i++)
 			if (c->slots[embedded[i]]) {
@@ -1391,7 +1393,11 @@ static OSStatus chooseIdentifier(const Signer *s, const Layout *l, bool bundle, 
 	if (!strchr(identifier, '.') && !named) {
 		/* Otherwise every "a.out" would be the same program: add what tells this one apart. */
 		Commands c;
-		readCommands(slice, &c);
+		OSStatus err = readCommands(slice, &c);
+		if (err) {
+			free(identifier);
+			return err;
+		}
 		uint8_t unique[20] = "UUID";
 		if (c.uuid)
 			memcpy(unique + 4, c.uuid->uuid, 16);
