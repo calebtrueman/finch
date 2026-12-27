@@ -11,7 +11,8 @@ updates this page; `tools/render-stack.sh` checks that the diagrams render.
 and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, email addresses and phone numbers; ImageIO reads AVIF, over dav1d.
 CoreAudio, CoreMedia, CoreMIDI, Metal, Compression, CoreLocation, VideoToolbox, Intents and QuickLookUI have their Swift overlays, and CoreVideo and CloudKit their Swift halves.
 Daemons and tools can show alerts (CFUserNotification), and ImageIO and VideoToolbox read HEIC and HEVC when the optional module is built (`FINCH_HEVC=1`).
-QuartzCore plays layer animations.
+QuartzCore plays layer animations. JavaScriptCore is Apple's own, built from its published
+WebKit with every tier of its JIT; the rest of WebKit is planned ([design](design/WEBKIT.md)).
 
 ## Layers
 
