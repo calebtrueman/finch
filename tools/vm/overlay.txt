@@ -523,6 +523,7 @@ build/userland/finch-cloudkit-test /usr/local/bin/finch-cloudkit-test
 build/userland/finch-avcapture-test /usr/local/bin/finch-avcapture-test
 build/userland/finch-coreaudio-server-test /usr/local/bin/finch-coreaudio-server-test
 build/userland/finch-coreaudio-hal-test /usr/local/bin/finch-coreaudio-hal-test
+build/userland/finch-audio-playback-test /usr/local/bin/finch-audio-playback-test
 build/userland/finch-avcomposition-test /usr/local/bin/finch-avcomposition-test
 build/userland/finch-avcompose-test /usr/local/bin/finch-avcompose-test
 build/userland/finch-avexport-media-test /usr/local/bin/finch-avexport-media-test

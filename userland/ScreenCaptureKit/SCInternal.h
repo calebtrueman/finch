@@ -16,6 +16,16 @@ dispatch_queue_t SCFinchQueue(void);
 /* The window server's capture of the content over rect (global points; CGRectNull: all of
    it), in pixels at the display's scale. */
 - (CGImageRef)_finchCopyImageOfRect:(CGRect)rect cursor:(BOOL)cursor shadows:(BOOL)shadows;
+/* The process IDs of the programs whose sound is captured, or (allBut) of those left out. */
+- (NSArray<NSNumber *> *)_finchPrograms:(BOOL *)allBut;
+@end
+
+/* The sound of some programs, or of all but some, as interleaved float frames with the host
+   time of the first; nil where there is no audio device. The handler is called on the queue. */
+@interface SCFinchSound : NSObject
+- (instancetype)initWithPrograms:(NSArray<NSNumber *> *)programs allBut:(BOOL)allBut rate:(double)rate channels:(UInt32)channels
+                           queue:(dispatch_queue_t)queue handler:(void (^)(const float *frames, UInt32 count, uint64_t host))handler;
+- (void)invalidate; /* on the queue, before the last release */
 @end
 
 /* The image drawn into a new pixel buffer of the format, size and placement asked for

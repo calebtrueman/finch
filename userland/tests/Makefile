@@ -2069,6 +2069,12 @@ $(OUT)/finch-coreaudio-server-test: coreaudio-server-test.m audioserver.h ../cor
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -framework CoreAudio
 
+all: $(OUT)/finch-audio-playback-test
+# What the layers above the HAL play, as the audio server got it.
+$(OUT)/finch-audio-playback-test: audio-playback-test.m audioserver.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework AppKit -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework AVFAudio -framework CoreMedia -framework ScreenCaptureKit
+
 $(OUT)/finch-coreaudio-hal-test: coreaudio-hal-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework CoreAudio -framework Foundation

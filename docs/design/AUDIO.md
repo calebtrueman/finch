@@ -65,7 +65,8 @@ sinc, with positions found from host time, so there is no state to drift.
   server scales. `audio_device_add` and `audio_device_remove` can be called at any time.
 - **The null device** is the only driver now. It is called "No Sound Output (no audio hardware)",
   its transport is virtual, and it follows the host clock at 44.1, 48, 88.2 or 96 kHz.
-  It drops what it's given; `--record FILE` makes it write a WAVE file, for tests.
+  It drops what it's given; `--record FILE` makes it write a WAVE file, for tests, from a
+  thread of its own so that a busy disk doesn't hold the device up.
 - The default device is the user's choice while it is present, else the first hardware device,
   else the null device. Choices, volumes and rates are kept in
   `/Library/Preferences/Audio/org.finch.audiod.plist`.
@@ -83,8 +84,16 @@ Input devices ask TCC for the microphone. Taps of other programs ask for audio c
 screen capture. A refusal gives silence, as on macOS. Finch's TCC refuses the microphone today
 and has no way to ask about the rest; those stay allowed, as screen capture is, until it can ask.
 
+## Not there yet
+
+Input of any kind, so recording and the microphone; drivers for hardware; channels beyond the
+device's by a layout (more than two are not mixed down); a volume control on aggregates; the IO
+thread's workgroup; `AudioDeviceRead`.
+
 ## Tests
 
+`finch-audio-playback-test` plays through output units, queues, the engine, the players, NSSound,
+system sounds, AVPlayer, the sample buffer renderer and a screen capture, and measures the result.
 `finch-coreaudio-server-test` starts its own server (`finch-audiod --service NAME --record FILE`)
 under a private name, and checks what reached the file. Nothing is played and macOS's audio server
 isn't involved. For the same reason, what Finch's devices answer is written from the SDK's headers

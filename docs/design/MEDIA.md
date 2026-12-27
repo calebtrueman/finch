@@ -65,8 +65,8 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
 - Software `AudioUnit` components provide callback-driven PCM conversion and
   multichannel mixing, with volume, pan and input enable controls. Tests cover
   integer/float inputs, changing sample rates, timestamps across render calls,
-  resets and malformed callbacks. The host and QEMU runs pass. Default and
-  System Output components report no connection; Finch has no audio device.
+  resets and malformed callbacks. The host and QEMU runs pass. The Default,
+  System and HAL Output components play through the audio server ([AUDIO.md](AUDIO.md)).
   Generic Output and the remaining unit properties are not implemented yet.
 - Effect, time and instrument units under Apple's component descriptions:
   AUDelay, AUDistortion, AUNBandEQ, AUMatrixReverb, AUReverb2, the lowpass,
@@ -83,9 +83,11 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
 - `AudioQueue` owns PCM buffers and renders queued audio into memory through
   `AudioConverter`. Completed buffers can be queued again by the callback.
   Offline output requires interleaved PCM with the same rate and channel count;
-  sample encoding can change. Input queues manage buffers but do not record.
-  Starting either queue reports no device. Parameters, processing taps and
-  dispatch-queue callbacks remain open. The focused host check covers partial
+  sample encoding can change. Started, an output queue plays through the audio server:
+  PCM and compressed formats, parameters and ramps, rate and pitch, trims, start times,
+  metering and processing taps. An input queue records from an input device, of which there
+  are none yet. Channel assignments, mixing more than two channels down by their layout, and
+  processing taps on input queues remain open. The focused host check covers partial
   reads, callback requeueing, ownership, reset and timeline state; it also passes
   with address and undefined-behavior checks enabled.
 - AVFAudio now has format, channel-layout and PCM-buffer objects, including
@@ -148,7 +150,7 @@ audio stored in memory and files; hardware playback and recording remain open.
 ## The order from here
 
 1. **AudioToolbox**: continue the remaining audio-file component calls, codec plug-ins
-   and hardware-backed services. Keep reporting no device for hardware playback and recording.
+   and hardware-backed services. Recording waits for a driver with an input.
 2. **AVFAudio**: the sequencer, MIDI player and recorder now have stateful paths. Add
    `AUAudioUnit` and the environment node when their processing and device behavior
    can be matched.
@@ -249,8 +251,7 @@ The host comparisons pass for `audiotoolbox-test` (172 lines), `extaudiofile-tes
 The MusicPlayer exposes time, play-rate and start/stop state, but it does not schedule
 sequence events during playback. `AudioFileStream` has only been checked with fixed-size
 PCM WAV packets; variable packet formats and partial-header callback timing remain open.
-Finch has no audio device, so the new AudioHardwareService calls report the same empty
-device view as the underlying HAL. AudioToolbox still lacks 63 public C entries,
+The AudioHardwareService calls answer as the HAL does. AudioToolbox still lacks 63 public C entries,
 including codec plug-ins, many audio-file component calls, and hardware or daemon-backed
 services.
 
@@ -275,8 +276,7 @@ ramps applied to supported PCM in reader and export paths, mutable video-composi
 values and ramps, media selection, timed metadata, writer input groups, asset variants,
 sample cursors and sample-reference buffers, sample generation, display-layer state,
 render synchronization, caption conversion and rendering, and `AVTimeFormatter`.
-`AVSampleBufferAudioRenderer` reports the missing audio device instead of claiming to
-play sound. Movie reading is present,
+`AVSampleBufferAudioRenderer` plays linear and compressed buffers on its synchronizer's clock. Movie reading is present,
 but the separate mutable-movie editing API is not.
 
 The AVFoundation API audit now reports 2,440 of 2,681 entries and AVFAudio reports 638
@@ -389,9 +389,9 @@ Frames come in BGRA, 10-bit RGB, half floats, and YCbCr of 8 and 10 bits, in the
 colour space and matrix. SDR white is where Core Graphics puts it on macOS: 203 cd/m2 in PQ, 75% in
 HLG. The window server composites 8-bit sRGB, so an HDR capture holds nothing brighter than that.
 
-Finch has no audio device, so nothing plays, and a stream's sound is silence in macOS's format (960
-float frames a buffer, a buffer per channel). When there is an audio server, its mix goes in
-`-[SCStream _finchSound]`. Asking for the microphone fails with "failed to start microphone".
+A stream's sound comes in macOS's format (960 float frames a buffer, a buffer per channel). It is a
+tap of the programs that the filter takes in (`SCSound.m`), by application, with the stream's own
+program left out if asked. Without an audio device it is silence. Asking for the microphone fails with "failed to start microphone".
 
 `appkit-screenrecord-test` records a window of a headless server and reads the movie back. Its
 colours are checked against numbers from Core Graphics on macOS; the captures themselves can't be

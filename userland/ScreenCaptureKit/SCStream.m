@@ -4,7 +4,7 @@
  * into pixel buffers of its size, format and colour space (SCPixelBuffer.m), and handed to the outputs as sample buffers carrying Apple's
  * frame info attachments. A frame is delivered when the content changed (the first
  * always). Sound comes as macOS hands it out, 960 float frames a buffer, a buffer per channel: it's
- * what plays on the system, and with no audio device that's nothing. Configuration defaults and presets are Apple's.
+ * what the filter's programs play (SCSound.m), and with no audio device that's nothing. Configuration defaults and presets are Apple's.
  */
 #import "SCInternal.h"
 #import <AppKit/AppKit.h>
@@ -190,6 +190,8 @@
     dispatch_source_t _sound;
     CMTime _soundStart;
     int64_t _soundFrames;
+    SCFinchSound *_heard;
+    NSMutableData *_pending; /* heard, and not yet enough for a buffer */
     BOOL _running;
 }
 
@@ -216,6 +218,9 @@
         dispatch_source_cancel(_sound);
         dispatch_release(_sound);
     }
+    [_heard invalidate];
+    [_heard release];
+    [_pending release];
     dispatch_release(_queue);
     if (_shown)
         CFRelease(_shown);
@@ -265,6 +270,10 @@
         _filter = [contentFilter retain];
         [_last release];
         _last = nil;
+        if (_heard) { /* (other programs) */
+            [self _finchStopSound];
+            [self _finchStartSound];
+        }
         if (done)
             dispatch_async(SCFinchQueue(), ^{
                 done(nil);
@@ -397,36 +406,67 @@ rect_dict(CGRect r)
 
 enum { kSoundFrames = 960 };
 
-/* The buffers due by now, of what the system plays: nothing. */
-- (void)_finchSound
+/* Hands out a buffer of sound: interleaved frames, or NULL for silence. */
+- (BOOL)_finchSoundBuffer:(const float *)frames
 {
     int32_t rate = (int32_t)_config.sampleRate;
     UInt32 channels = (UInt32)_config.channelCount;
-    CMTime now = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), _soundStart);
     AudioStreamBasicDescription a = {rate, kAudioFormatLinearPCM,
                                      kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, channels, 32, 0};
-    while (CMTimeCompare(CMTimeMake(_soundFrames + kSoundFrames, rate), now) <= 0) {
-        CMAudioFormatDescriptionRef fd = NULL;
-        CMBlockBufferRef block = NULL;
-        CMSampleBufferRef sb = NULL;
-        size_t size = (size_t)channels * kSoundFrames * 4;
-        CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, 0, NULL, NULL, &fd);
-        CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, kCMBlockBufferAssureMemoryNowFlag, &block);
-        if (block)
-            CMBlockBufferFillDataBytes(0, block, 0, size);
-        if (block && fd)
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, fd, kSoundFrames,
-                                                                 CMTimeAdd(_soundStart, CMTimeMake(_soundFrames, rate)), NULL, &sb);
-        if (block)
-            CFRelease(block);
-        if (fd)
-            CFRelease(fd);
-        if (!sb)
+    CMAudioFormatDescriptionRef fd = NULL;
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef sb = NULL;
+    size_t size = (size_t)channels * kSoundFrames * 4;
+    float apart[2 * kSoundFrames] = {0};
+    for (UInt32 c = 0; frames && c < channels; c++)
+        for (UInt32 i = 0; i < kSoundFrames; i++)
+            apart[c * kSoundFrames + i] = frames[i * channels + c];
+    CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, 0, NULL, NULL, &fd);
+    CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, kCMBlockBufferAssureMemoryNowFlag, &block);
+    if (block)
+        CMBlockBufferReplaceDataBytes(apart, block, 0, size);
+    if (block && fd)
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, fd, kSoundFrames,
+                                                             CMTimeAdd(_soundStart, CMTimeMake(_soundFrames, rate)), NULL, &sb);
+    if (block)
+        CFRelease(block);
+    if (fd)
+        CFRelease(fd);
+    if (!sb)
+        return NO;
+    _soundFrames += kSoundFrames;
+    [self _finchHandOut:sb ofType:SCStreamOutputTypeAudio];
+    CFRelease(sb);
+    return YES;
+}
+
+/* The buffers due by now where there is no device: silence. */
+- (void)_finchSound
+{
+    int32_t rate = (int32_t)_config.sampleRate;
+    CMTime now = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), _soundStart);
+    while (CMTimeCompare(CMTimeMake(_soundFrames + kSoundFrames, rate), now) <= 0)
+        if (![self _finchSoundBuffer:NULL])
             return;
-        _soundFrames += kSoundFrames;
-        [self _finchHandOut:sb ofType:SCStreamOutputTypeAudio];
-        CFRelease(sb);
+}
+
+/* What has been heard, from a host time on. */
+- (void)_finchHeard:(const float *)frames count:(UInt32)count at:(uint64_t)host
+{
+    size_t each = _config.channelCount * 4;
+    CMTime at = CMClockMakeHostTimeFromSystemUnits(host);
+    double behind = CMTimeGetSeconds(CMTimeSubtract(at, CMTimeAdd(_soundStart,
+        CMTimeMake(_soundFrames + (int64_t)(_pending.length / each), (int32_t)_config.sampleRate))));
+    if (!CMTIME_IS_VALID(_soundStart) || fabs(behind) > 0.05) { /* (the first, or after another device took over) */
+        _soundStart = at;
+        _soundFrames = 0;
+        _pending.length = 0;
     }
+    [_pending appendBytes:frames length:count * each];
+    size_t whole = kSoundFrames * each, done = 0;
+    for (; done + whole <= _pending.length; done += whole)
+        [self _finchSoundBuffer:(const float *)((const char *)_pending.bytes + done)];
+    [_pending replaceBytesInRange:NSMakeRange(0, done) withBytes:NULL length:0];
 }
 
 - (NSError *)_finchStartSound
@@ -438,8 +478,28 @@ enum { kSoundFrames = 960 };
     NSInteger rate = _config.sampleRate;
     if ((rate != 8000 && rate != 16000 && rate != 24000 && rate != 48000) || _config.channelCount < 1 || _config.channelCount > 2)
         return SCFinchError(SCStreamErrorInvalidParameter, @"The sound's sample rate or channel count is not one that's captured");
-    _soundStart = CMClockGetTime(CMClockGetHostTimeClock());
+    BOOL allBut;
+    NSArray *programs = [_filter _finchPrograms:&allBut];
+    if (_config.excludesCurrentProcessAudio) {
+        NSMutableArray *others = [[programs mutableCopy] autorelease];
+        NSNumber *us = @(getpid());
+        [others removeObject:us];
+        if (allBut)
+            [others addObject:us];
+        programs = others;
+    }
+    _soundStart = kCMTimeInvalid;
     _soundFrames = 0;
+    [_pending release];
+    _pending = [[NSMutableData alloc] init];
+    __block SCStream *stream = self;
+    _heard = [[SCFinchSound alloc] initWithPrograms:programs allBut:allBut rate:rate channels:(UInt32)_config.channelCount
+                                              queue:_queue handler:^(const float *frames, UInt32 count, uint64_t host) {
+                                                  [stream _finchHeard:frames count:count at:host];
+                                              }];
+    if (_heard)
+        return nil;
+    _soundStart = CMClockGetTime(CMClockGetHostTimeClock());
     _sound = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
     dispatch_source_set_event_handler(_sound, ^{
         @autoreleasepool {
@@ -454,6 +514,9 @@ enum { kSoundFrames = 960 };
 
 - (void)_finchStopSound
 {
+    [_heard invalidate];
+    [_heard release];
+    _heard = nil;
     if (!_sound)
         return;
     [self _finchSound];

@@ -1,0 +1,44 @@
+ok: the default output unit has the device's format
+ok: it takes 22.05 kHz mono integers
+ok: it starts
+ok: it stops, and its render notifications came before and after each call
+ok:   440 Hz at 0.5 on both sides
+ok:   and again at half its volume
+ok: the HAL output unit has output on, and no input here
+ok: it plays on a device it is told, through a channel map
+ok:   the first channel, on the right
+ok: a queue has no time before it starts
+ok: it starts
+ok: it runs, and its time goes on
+ok: it stops when its last buffer has played, every buffer having come back
+ok:   600 Hz for ten buffers, unbroken
+ok: a paused queue's time stands still
+ok:   half volume, to the right, until it paused
+ok: it goes on, and its buffer comes back on the dispatch queue
+ok:   what was left of it, without the frames trimmed
+ok: it metered its level
+ok: a queue plays AAC packets
+ok:   700 Hz
+ok: the engine's output node has the device's rate
+ok: AVAudioEngine plays a file to its end
+ok:   300 Hz at half its volume
+ok: AVAudioPlayer plays, and its time goes on
+ok: it says when it has finished
+ok:   700 Hz at 0.6, on the left
+ok: NSSound plays
+ok: it says when it has finished
+ok:   300 Hz at half its volume
+ok: a system sound plays to its end before its completion
+ok:   300 Hz
+ok: AVPlayer plays a sound file to its end
+ok:   700 Hz at half its volume
+ok: muted, it can't be heard
+ok: the audio session's route is the default output
+ok:   with its rate, channels, buffer and volume
+ok: the sample buffer renderer plays linear buffers
+ok:   700 Hz at half its volume
+ok:   and AAC ones
+ok:   700 Hz at half its volume
+ok: ScreenCaptureKit records what programs play
+ok:   but not itself, if it asks
+0 failures

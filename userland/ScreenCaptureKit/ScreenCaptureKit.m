@@ -486,6 +486,20 @@ typedef enum {
     return _kind == FILTER_INCLUDING_WINDOWS ? _windows : @[];
 }
 
+- (NSArray<NSNumber *> *)_finchPrograms:(BOOL *)allBut
+{
+    NSMutableSet *programs = [NSMutableSet set];
+    *allBut = _kind == FILTER_EXCLUDING_WINDOWS || _kind == FILTER_EXCLUDING_APPS;
+    if (_kind == FILTER_INCLUDING_APPS || _kind == FILTER_EXCLUDING_APPS)
+        for (SCRunningApplication *app in _apps)
+            [programs addObject:@([app processID])];
+    else if (_kind != FILTER_EXCLUDING_WINDOWS) /* (leaving windows out leaves their sound in) */
+        for (SCWindow *w in [self includedWindows])
+            if ([w owningApplication])
+                [programs addObject:@([[w owningApplication] processID])];
+    return [programs allObjects];
+}
+
 /* The window server's capture of the filter's content over rect (global points), or the
    whole content; pixels at the display's scale. */
 - (CGImageRef)_finchCopyImageOfRect:(CGRect)rect cursor:(BOOL)cursor shadows:(BOOL)shadows
