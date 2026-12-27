@@ -9,6 +9,7 @@
  * transform [1 0 0 -1 0 height] between the default user space and pixels.
  */
 #include "CGContextInternal.h"
+#include "CGFontInternal.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathEffect.h"
@@ -1358,7 +1359,28 @@ CGContextDrawColorGlyphs(CGContextRef c, const SkFont &font, const SkGlyphID *gl
     paint.setAntiAlias(true);
     Op op(c, bounds);
     c->canvas->setMatrix(m);
-    c->canvas->drawGlyphs(SkSpan(glyphs, count), SkSpan(positions, count), SkPoint::Make(0, 0), font, paint);
+    double ink = g.fill && !CGColorGetPattern(g.fill) ? CGColorGetAlpha(g.fill) : 1;
+    if (g.alpha == 1 && ink == 1) {
+        c->canvas->drawGlyphs(SkSpan(glyphs, count), SkSpan(positions, count), SkPoint::Make(0, 0), font, paint);
+        return;
+    }
+    /* as macOS: each layer is translucent on its own, showing those below, and the foreground's have the fill's alpha */
+    for (size_t i = 0; i < count; i++) {
+        std::vector<CGFontColorLayer> layers = CGFontColorLayers(g.font, glyphs[i]);
+        if (layers.empty())
+            c->canvas->drawGlyphs(SkSpan(glyphs + i, 1), SkSpan(positions + i, 1), SkPoint::Make(0, 0), font, paint);
+        for (const CGFontColorLayer &layer : layers) {
+            SkPaint lp = paint;
+            SkColor4f lc = col;
+            if (layer.foreground)
+                lc.fA = (float)(g.alpha * ink);
+            else
+                lc = {layer.rgba[0], layer.rgba[1], layer.rgba[2], layer.rgba[3] * (float)g.alpha};
+            lp.setColor(lc, layer.foreground && c->skspace ? c->skspace->get() : nullptr);
+            SkGlyphID id = layer.glyph;
+            c->canvas->drawGlyphs(SkSpan(&id, 1), SkSpan(positions + i, 1), SkPoint::Make(0, 0), font, lp);
+        }
+    }
 }
 
 #pragma mark - Images

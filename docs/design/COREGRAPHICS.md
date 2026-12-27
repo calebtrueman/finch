@@ -400,11 +400,8 @@ The tests follow Foundation's:
   whitespace and line breaks don't; frames round each line's ascent,
   descent and leading and keep a line only when its descent fits.
   `finch-ct-test` (fonts, lines, runs, frames, alignment, indents,
-  breaking) is identical to Apple's on the host and in the VM. Gaps:
-  justification spreads space differently from Apple's (not yet
-  compared), start and middle truncation are done as end truncation,
-  font features (`CTFontCopyFeatures`) are empty, and the fonts Finch
-  ships are still to come.
+  breaking) is identical to Apple's on the host and in the VM. Gap:
+  font features (`CTFontCopyFeatures`) are empty.
 - 2026-10-08: The open fonts (`userland/fonts`, 59 MB) and Apple's font
   names aliased onto them in both CoreText and CoreGraphics (see "Fonts"):
   the default font, the UI fonts, bold and italic faces of a family, and a
@@ -564,3 +561,28 @@ The tests follow Foundation's:
   first), PNG keeps all authors, and changing the metadata of a PNG or TIFF
   really replaces the old EXIF. A non-ASCII `UserComment` is written as
   Unicode; macOS writes "?".
+- 2026-12-26: CoreText lays out, falls back and colours text as macOS does.
+  - **Justification** (`CTJustify.cpp`), by the rule measured on macOS: a gap
+    offers room on each side, more beside a space (half an em) than beside a
+    letter (37/256 em); spaces fill first, then letters, and what is left goes
+    to the spaces. Joined Arabic gets kashidas before anything else. Han and
+    Indic text only stretches, and a line that can't shrink enough gives NULL.
+  - **Frames**: justified, right-to-left, clipped and truncated paragraphs,
+    line height and spacing limits. Start, middle and end truncation keep what
+    macOS keeps.
+  - **Fallback**: a font's own cascade list comes first, then the system's;
+    U+FE0E and U+FE0F choose text or emoji; a base and its marks stay in one
+    font. Font copies keep their list and take size and name attributes.
+  - **Colour glyphs**: COLR version 0 and sbix match. At partial opacity each
+    COLR layer is translucent by itself, as on macOS. COLR version 1 glyphs
+    are drawn as outlines, as macOS does. OpenType-SVG glyphs aren't drawn in
+    colour (macOS does), because the Skia build has no SVG module.
+  - **Classes**: the five Objective-C classes the SDK lists without a header.
+    `NSTextEncapsulation` moved here from UIFoundation, which re-exports it.
+    `CTEmojiImageAsset` has no image data, since ImageIO can't write HEIC.
+  - `ct-layout-test` and `ct-fonts-test` compare 1,231 lines. Left: macOS also
+    ends a run where the script changes within one font and sets status bit 16
+    on some right-to-left runs; carets differ by up to 0.1 points beside
+    Hebrew kerning, and in lines squeezed until glyphs overlap; string ranges
+    of some truncated lines differ; middle truncation at a word's edge can
+    keep two letters fewer.

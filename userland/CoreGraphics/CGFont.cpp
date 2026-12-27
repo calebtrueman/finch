@@ -405,6 +405,35 @@ CGFontGlyphIsColor(CGFontRef f, CGGlyph glyph)
     return yes;
 }
 
+/* A COLR version 0 glyph's layers, bottom first, with their colours from the font's first palette. */
+std::vector<CGFontColorLayer>
+CGFontColorLayers(CGFontRef f, CGGlyph glyph)
+{
+    std::vector<CGFontColorLayer> layers;
+    if (!f || glyph >= f->glyph_count || !FT_HAS_COLOR((FT_Face)f->face))
+        return layers;
+    FT_Face face = (FT_Face)f->face;
+    pthread_mutex_lock(&ft_lock);
+    FT_Palette_Data data = {};
+    FT_Color *palette = NULL;
+    if (FT_Palette_Data_Get(face, &data) || FT_Palette_Select(face, 0, &palette))
+        palette = NULL;
+    FT_UInt layer, index;
+    FT_LayerIterator it = {};
+    while (FT_Get_Color_Glyph_Layer(face, glyph, &layer, &index, &it)) {
+        CGFontColorLayer l = {(CGGlyph)layer, index == 0xffff, {0, 0, 0, 1}};
+        if (!l.foreground) {
+            if (!palette || index >= data.num_palette_entries)
+                continue;
+            const FT_Color &c = palette[index];
+            l.rgba[0] = c.red / 255.0f, l.rgba[1] = c.green / 255.0f, l.rgba[2] = c.blue / 255.0f, l.rgba[3] = c.alpha / 255.0f;
+        }
+        layers.push_back(l);
+    }
+    pthread_mutex_unlock(&ft_lock);
+    return layers;
+}
+
 /*
  * A glyph's outline from FreeType, in font units (y up), or NULL. Skia
  * gives no outline for a glyph it draws in colour (COLR), but CG fills
@@ -463,7 +492,11 @@ CGFontGetGlyphBBoxes(CGFontRef f, const CGGlyph *glyphs, size_t count, CGRect *b
         bboxes[i] = CGRectZero;
         if (glyphs[i] >= f->glyph_count)
             continue;
-        if (!FT_IS_SCALABLE(face)) {
+        /* (sbix glyphs have an outline too, which gives their bounds) */
+        bool outlined = FT_IS_SCALABLE(face) ||
+                        (FT_HAS_SBIX(face) && !FT_Load_Glyph(face, glyphs[i], FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) &&
+                         face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && face->glyph->outline.n_points > 0);
+        if (!outlined) {
             bitmap_bbox(f, glyphs[i], &bboxes[i]);
             continue;
         }

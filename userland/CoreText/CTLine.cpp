@@ -13,6 +13,8 @@
 #include "CTParagraphInternal.h"
 #include <hb.h>
 #include <unicode/ubidi.h>
+#include <unicode/ubrk.h>
+#include <os/lock.h>
 #include <math.h>
 #include <algorithm>
 
@@ -249,6 +251,7 @@ line_finalize(CFTypeRef cf)
     if (l->string)
         CFRelease(l->string);
     delete l->carets;
+    delete l->secondary;
 }
 
 static CFStringRef
@@ -336,9 +339,20 @@ itemize(CFAttributedStringRef string, CFRange range, const UniChar *chars, const
                 UniChar c = chars[a - range.location];
                 UniChar next = a + len < k ? chars[a + len - range.location] : 0;
                 uint32_t cp = len == 2 ? CFStringGetLongCharacterForSurrogatePair(c, chars[a + 1 - range.location]) : c;
-                /* variation selectors, zero-width joiners, skin tones and tags stay with the character before */
-                bool joins = (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
-                             (cp >= 0xE0020 && cp <= 0xE007F);
+                /* marks, variation selectors, joiners, skin tones and tags go with the character before */
+                CFIndex cluster = len, from = a - range.location;
+                while (a + cluster < k) {
+                    CFIndex at = from + cluster, step = 1;
+                    uint32_t m = chars[at];
+                    if (U16_IS_LEAD(m) && a + cluster + 1 < k && U16_IS_TRAIL(chars[at + 1]))
+                        m = U16_GET_SUPPLEMENTARY(m, chars[at + 1]), step = 2;
+                    int8_t type = u_charType((UChar32)m);
+                    if (type != U_NON_SPACING_MARK && type != U_ENCLOSING_MARK && m != 0x200D &&
+                        !(m >= 0x1F3FB && m <= 0x1F3FF) && !(m >= 0xE0020 && m <= 0xE007F))
+                        break;
+                    cluster += step;
+                }
+                bool joins = cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0020 && cp <= 0xE007F);
                 if (joins && !out.empty() && out.back().attributes == attrs && out.back().level == lv &&
                     out.back().range.location + out.back().range.length == a) {
                     out.back().range.length += len;
@@ -346,13 +360,19 @@ itemize(CFAttributedStringRef string, CFRange range, const UniChar *chars, const
                     continue;
                 }
                 CTFontRef use = font;
-                CGGlyph g[2];
+                std::vector<CGGlyph> g((size_t)cluster);
                 /* where the font has no glyph, or the text asks for emoji presentation (U+FE0F) */
-                if (font && (next == 0xFE0F || !CTFontGetGlyphsForCharacters(font, chars + (a - range.location), g, len)) &&
-                    !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline), c))
-                    use = CTFontCreateForString(font, s, CFRangeMake(a, len));
-                else if (font)
+                if (font && (next == 0xFE0F || !CTFontGetGlyphsForCharacters(font, chars + from, g.data(), cluster)) &&
+                    !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline), c)) {
+                    bool whole;
+                    use = CTFontCreateForCluster(font, s, CFRangeMake(a, cluster), &whole);
+                    if (whole)
+                        len = cluster;
+                } else if (font) {
                     CFRetain(use);
+                    if (cluster > len && CTFontGetGlyphsForCharacters(font, chars + from, g.data(), cluster))
+                        len = cluster;
+                }
                 if (!out.empty() && out.back().attributes == attrs && out.back().level == lv && use &&
                     out.back().font && CFEqual(out.back().font, use) &&
                     out.back().range.location + out.back().range.length == a) {
@@ -468,63 +488,273 @@ shape(const Piece &p, CFIndex base, const UniChar *chars, CFIndex nchars)
         x += adv;
     }
     hb_buffer_destroy(buf);
+    /* advances lead from glyph to glyph, marks' offsets included */
+    for (size_t i = 0; i < run->glyphs->size(); i++) {
+        double next = i + 1 < run->glyphs->size() ? (*run->positions)[i + 1].x : x;
+        (*run->advances)[i].width = next - (*run->positions)[i].x;
+    }
     run->width = x;
     run->tracking = tracking + tracking_attr;
     return run;
 }
 
-/* Caret offset of every string index in the line (logical), from the runs' glyphs. */
-static void
-compute_carets(struct __CTLine *l, const UniChar *chars)
+namespace {
+/* One cluster of a run: glyphs [first, last], the pen before it, its own advance. */
+struct Cluster {
+    CTRunRef run;
+    size_t first, last;
+    CFIndex index;
+    double pen, nominal;
+    bool fixed;  /* its advance isn't an adjusted glyph's: a tab, a line end, a delegate, a kashida */
+};
+}  // namespace
+
+static Cluster
+cluster_at(CTRunRef r, size_t g, const int *nominal)
+{
+    size_t n = r->glyphs->size();
+    Cluster c = {r, g, g, (*r->indices)[g], 0, 0, false};
+    while (c.last + 1 < n && (*r->indices)[c.last + 1] == c.index)
+        c.last++;
+    /* the widest glyph is the base, which sits at the pen after those before it */
+    size_t base = g;
+    double before = 0;
+    for (size_t k = g; k <= c.last; k++) {
+        if (nominal[k] > nominal[base]) {
+            base = k;
+            before = c.nominal;
+        }
+        c.nominal += nominal[k];
+    }
+    double s = r->font ? r->font->size / r->font->upem : 0;
+    c.nominal *= s;
+    c.pen = (*r->positions)[base].x - before * s;
+    return c;
+}
+
+double
+CTRunClusterPen(CTRunRef r, size_t g)
+{
+    size_t n = r->glyphs->size();
+    if (g >= n)
+        return n ? (*r->positions)[n - 1].x + (*r->advances)[n - 1].width : 0;
+    std::vector<int> nominal(n);
+    CGFontGetGlyphAdvances(r->font->cg, r->glyphs->data(), n, nominal.data());
+    return cluster_at(r, g, nominal.data()).pen;
+}
+
+std::vector<UniChar>
+CTLineCopyCharacters(CTLineRef l)
+{
+    /* (a truncated line covers more than its string has) */
+    CFIndex n = std::min(l->range.length, CFAttributedStringGetLength(l->string) - l->range.location);
+    n = std::max(n, (CFIndex)0);
+    std::vector<UniChar> chars((size_t)n + 1);
+    CFStringGetCharacters(CFAttributedStringGetString(l->string), CFRangeMake(l->range.location, n), chars.data());
+    return chars;
+}
+
+/*
+ * The caret offsets of every string index in the line. Between two clusters
+ * the boundary is halfway into the adjustment (kerning, tracking,
+ * justification) after the one on the left. An index's offsets are the
+ * trailing edge of the character before it and the leading edge of its own:
+ * the lesser is the primary one, and they differ where the direction changes.
+ */
+void
+CTLineComputeCarets(struct __CTLine *l)
 {
     CFIndex n = l->range.length;
+    std::vector<UniChar> chars = CTLineCopyCharacters(l);
+    delete l->carets;
+    delete l->secondary;
     l->carets = new std::vector<CGFloat>((size_t)n + 1, 0);
-    std::vector<bool> set((size_t)n + 1, false);
+    l->secondary = NULL;
+    std::vector<Cluster> clusters;
     for (CFIndex ri = 0; ri < CFArrayGetCount(l->runs); ri++) {
         CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(l->runs, ri);
-        size_t g = r->glyphs->size();
-        std::vector<int> nominal(g);
-        CGFontGetGlyphAdvances(r->font->cg, r->glyphs->data(), g, nominal.data());
-        double s = r->font->size / r->font->upem;
-        for (size_t k = 0; k < g; k++) {
-            CFIndex start = (*r->indices)[k] - l->range.location;
-            /* the characters this glyph covers: up to the next cluster */
-            CFIndex next = r->range.location + r->range.length - l->range.location;
-            for (size_t m = 0; m < g; m++) {
-                CFIndex idx = (*r->indices)[m] - l->range.location;
-                if (idx > start && idx < next)
-                    next = idx;
-            }
-            double x = (*r->positions)[k].x;
-            double adv = (*r->advances)[k].width;
-            double adjust_prev = 0;
-            if (k > 0)
-                adjust_prev = (*r->advances)[k - 1].width - nominal[k - 1] * s;
-            else if (ri > 0) {
-                CTRunRef pr = (CTRunRef)CFArrayGetValueAtIndex(l->runs, ri - 1);
-                adjust_prev = pr->tracking;
-            }
-            double count = (double)(next - start);
-            double base_adv = adv - (adv - nominal[k] * s);  /* the glyph's own advance, for splitting ligatures */
-            for (CFIndex c = start; c < next && c < n; c++) {
-                double off = c == start ? x - adjust_prev / 2 : x + base_adv * (double)(c - start) / count;
-                if (!set[(size_t)c]) {
-                    (*l->carets)[(size_t)c] = off;
-                    set[(size_t)c] = true;
+        size_t count = r->glyphs->size();
+        if (!count || !r->font)
+            continue;
+        std::vector<int> nominal(count);
+        CGFontGetGlyphAdvances(r->font->cg, r->glyphs->data(), count, nominal.data());
+        UniChar tatweel = 0x640;
+        CGGlyph kashida = 0;
+        if (r->status & (1 << 3))
+            CTFontGetGlyphsForCharacters(r->font, &tatweel, &kashida, 1);
+        for (size_t g = 0; g < count;) {
+            Cluster c = cluster_at(r, g, nominal.data());
+            CFIndex i = c.index - l->range.location;
+            UniChar ch = i >= 0 && (size_t)i < chars.size() ? chars[(size_t)i] : 0;
+            c.fixed = r->delegated || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\v' || ch == '\f' ||
+                      ch == 0x85 || ch == 0x2028 || ch == 0x2029;
+            if (kashida && ch != 0x640) {
+                /* kashidas follow the cluster they stretch */
+                size_t k = c.first;
+                while (k <= c.last && (*r->glyphs)[k] != kashida)
+                    k++;
+                if (k > c.first && k <= c.last) {
+                    Cluster rest = c;
+                    c.last = k - 1;
+                    c.nominal = 0;
+                    for (size_t m = c.first; m < k; m++)
+                        c.nominal += nominal[m] * r->font->size / r->font->upem;
+                    rest.first = k, rest.fixed = true, rest.pen = (*r->positions)[k].x;
+                    clusters.push_back(c);
+                    c = rest;
                 }
             }
+            clusters.push_back(c);
+            g = c.last + 1;
         }
     }
-    /* the end of the line, less the last glyph's trailing adjustment */
-    double end = l->width;
-    if (CFArrayGetCount(l->runs)) {
-        CTRunRef last = (CTRunRef)CFArrayGetValueAtIndex(l->runs, CFArrayGetCount(l->runs) - 1);
-        end -= last->tracking;
+    if (!n || clusters.empty())
+        return;
+    size_t count = clusters.size();
+    std::vector<double> left(count), right(count);
+    for (size_t k = 0; k < count; k++) {
+        const Cluster &c = clusters[k];
+        double end = k + 1 < count ? clusters[k + 1].pen
+                                   : (*c.run->positions)[c.last].x + (*c.run->advances)[c.last].width;
+        double adjust = c.fixed ? 0 : end - c.pen - c.nominal;
+        left[k] = k ? right[k - 1] : c.pen;
+        bool turns = k + 1 < count &&
+                     ((c.run->status ^ clusters[k + 1].run->status) & kCTRunStatusRightToLeft);
+        right[k] = end - (k + 1 == count ? adjust : turns ? 0 : adjust / 2);
     }
-    (*l->carets)[(size_t)n] = end;
-    if (n == 0)
-        (*l->carets)[0] = 0;
-    (void)chars;
+    std::vector<double> leading((size_t)n, NAN), trailing((size_t)n, NAN);
+    static UBreakIterator *graphemes;
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    for (size_t k = 0; k < count; k++) {
+        const Cluster &c = clusters[k];
+        CFIndex start = c.index - l->range.location;
+        /* the characters it covers: up to the run's next cluster */
+        CFIndex next = std::min(c.run->range.location + c.run->range.length - l->range.location, n);
+        for (size_t m : {k ? k - 1 : k, k + 1 < count ? k + 1 : k}) {
+            CFIndex other = clusters[m].index - l->range.location;
+            if (clusters[m].run == c.run && other > start && other < next)
+                next = other;
+        }
+        if (start < 0 || start >= next)
+            continue;
+        bool rtl = c.run->status & kCTRunStatusRightToLeft;
+        /* a ligature's advance is split among its characters (as readers see them) */
+        std::vector<CFIndex> ends;
+        if (next - start > 1 && (size_t)next < chars.size()) {
+            os_unfair_lock_lock(&lock);
+            UErrorCode err = U_ZERO_ERROR;
+            if (!graphemes)
+                graphemes = ubrk_open(UBRK_CHARACTER, "en", NULL, 0, &err);
+            if (graphemes) {
+                ubrk_setText(graphemes, (const UChar *)chars.data() + start, (int32_t)(next - start), &err);
+                for (int32_t b = ubrk_next(graphemes); b != UBRK_DONE; b = ubrk_next(graphemes))
+                    ends.push_back(start + b);
+                ubrk_setText(graphemes, NULL, 0, &err);
+            }
+            os_unfair_lock_unlock(&lock);
+        }
+        if (ends.empty())
+            ends.push_back(next);
+        CFIndex from = start;
+        for (size_t e = 0; e < ends.size(); e++) {
+            double parts = (double)ends.size();
+            double a = rtl ? (e ? c.pen + c.nominal * (parts - (double)e) / parts : right[k])
+                           : (e ? c.pen + c.nominal * (double)e / parts : left[k]);
+            double b = rtl ? (e + 1 < ends.size() ? c.pen + c.nominal * (parts - (double)e - 1) / parts : left[k])
+                           : (e + 1 < ends.size() ? c.pen + c.nominal * (double)(e + 1) / parts : right[k]);
+            for (CFIndex i = from; i < ends[e]; i++) {
+                /* inside a character made of several, carets go to its end */
+                double lead = i == from ? a : b;
+                double &ld = leading[(size_t)i], &tr = trailing[(size_t)i];
+                if (std::isnan(ld))
+                    ld = lead, tr = b;
+                else if (rtl)
+                    ld = std::max(ld, lead), tr = std::min(tr, b);
+                else
+                    ld = std::min(ld, lead), tr = std::max(tr, b);
+            }
+            from = ends[e];
+        }
+    }
+    double line_start = l->right_to_left ? right[count - 1] : left[0];
+    double line_end = l->right_to_left ? left[0] : right[count - 1];
+    for (CFIndex i = 0; i <= n; i++) {
+        double before = i ? trailing[(size_t)i - 1] : line_start, after = i < n ? leading[(size_t)i] : line_end;
+        if (std::isnan(before))
+            before = std::isnan(after) ? 0 : after;
+        if (std::isnan(after))
+            after = before;
+        (*l->carets)[(size_t)i] = std::min(before, after);
+        if (fabs(before - after) > 1e-6) {
+            if (!l->secondary)
+                l->secondary = new std::vector<CGFloat>((size_t)n + 1, NAN);
+            (*l->secondary)[(size_t)i] = std::max(before, after);
+        }
+    }
+}
+
+/* A copy whose glyphs can be changed. */
+struct __CTLine *
+CTLineCreateCopy(CTLineRef l)
+{
+    struct __CTLine *c = (struct __CTLine *)CTTypeCreateInstance(CTLineGetTypeID(), sizeof(struct __CTLine));
+    CTRuntimeBase base = c->base;
+    *c = *l;
+    c->base = base;
+    CFRetain(c->string);
+    c->carets = l->carets ? new std::vector<CGFloat>(*l->carets) : NULL;
+    c->secondary = l->secondary ? new std::vector<CGFloat>(*l->secondary) : NULL;
+    CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0; i < CFArrayGetCount(l->runs); i++) {
+        CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(l->runs, i);
+        struct __CTRun *n = (struct __CTRun *)CTTypeCreateInstance(CTRunGetTypeID(), sizeof(struct __CTRun));
+        base = n->base;
+        *n = *r;
+        n->base = base;
+        if (n->attributes)
+            CFRetain(n->attributes);
+        if (n->font)
+            CFRetain(n->font);
+        n->glyphs = new std::vector<CGGlyph>(*r->glyphs);
+        n->positions = new std::vector<CGPoint>(*r->positions);
+        n->advances = new std::vector<CGSize>(*r->advances);
+        n->indices = new std::vector<CFIndex>(*r->indices);
+        CFArrayAppendValue(runs, n);
+        CFRelease(n);
+    }
+    c->runs = runs;
+    return c;
+}
+
+/* The direction of the paragraph around `index`: its style's, else its first strong character's. */
+bool
+CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index)
+{
+    CFTypeRef style = CFAttributedStringGetAttribute(string, index, kCTParagraphStyleAttributeName, NULL);
+    if (style && CFGetTypeID(style) == CTParagraphStyleGetTypeID()) {
+        CTWritingDirection d = ((CTParagraphStyleRef)style)->values.direction;
+        if (d != kCTWritingDirectionNatural)
+            return d == kCTWritingDirectionRightToLeft;
+    }
+    CFStringRef s = CFAttributedStringGetString(string);
+    CFIndex start, end;
+    CFStringGetParagraphBounds(s, CFRangeMake(index, 0), &start, NULL, &end);
+    CFStringInlineBuffer buffer;
+    CFStringInitInlineBuffer(s, &buffer, CFRangeMake(start, end - start));
+    for (CFIndex i = 0; i < end - start; i++) {
+        UChar32 c = CFStringGetCharacterFromInlineBuffer(&buffer, i);
+        if (U16_IS_LEAD(c) && i + 1 < end - start) {
+            UniChar low = CFStringGetCharacterFromInlineBuffer(&buffer, i + 1);
+            if (U16_IS_TRAIL(low))
+                c = U16_GET_SUPPLEMENTARY(c, low), i++;
+        }
+        UCharDirection d = u_charDirection(c);
+        if (d == U_LEFT_TO_RIGHT)
+            return false;
+        if (d == U_RIGHT_TO_LEFT || d == U_RIGHT_TO_LEFT_ARABIC)
+            return true;
+    }
+    return false;
 }
 
 CTLineRef
@@ -548,15 +778,37 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range)
         has_rtl = d == U_RIGHT_TO_LEFT || d == U_RIGHT_TO_LEFT_ARABIC || d == U_RIGHT_TO_LEFT_EMBEDDING ||
                   d == U_RIGHT_TO_LEFT_OVERRIDE || d == U_RIGHT_TO_LEFT_ISOLATE;
     }
+    bool rtl_paragraph = range.length && CTParagraphIsRightToLeft(string, range.location);
+    has_rtl = has_rtl || rtl_paragraph;
     if (has_rtl && U_SUCCESS(err)) {
-        ubidi_setPara(bidi, (const UChar *)chars.data(), (int32_t)range.length, UBIDI_DEFAULT_LTR, NULL, &err);
-        if (U_SUCCESS(err))
+        ubidi_setPara(bidi, (const UChar *)chars.data(), (int32_t)range.length, rtl_paragraph ? 1 : 0, NULL, &err);
+        if (U_SUCCESS(err)) {
             for (CFIndex i = 0; i < range.length; i++)
                 levels[(size_t)i] = ubidi_getLevelAt(bidi, (int32_t)i);
+            l->right_to_left = rtl_paragraph;
+        }
     }
     if (bidi)
         ubidi_close(bidi);
-    std::vector<Piece> pieces = itemize(string, range, chars.data(), levels);
+    CFCharacterSetRef ws = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
+    CFIndex t = range.length;
+    while (t > 0 && CFCharacterSetIsCharacterMember(ws, chars[(size_t)t - 1]))
+        t--;
+    std::vector<Piece> pieces = itemize(string, CFRangeMake(range.location, t), chars.data(), levels);
+    if (t < range.length) {
+        /* whitespace at the end is a run of its own in a right-to-left line, and hangs before it */
+        std::vector<UBiDiLevel> rest(levels.begin() + t, levels.end());
+        for (auto &p : itemize(string, CFRangeMake(range.location + t, range.length - t), chars.data() + t, rest)) {
+            if (!l->right_to_left && !pieces.empty() && pieces.back().attributes == p.attributes &&
+                pieces.back().level == p.level && pieces.back().font && p.font &&
+                CFEqual(pieces.back().font, p.font)) {
+                pieces.back().range.length += p.range.length;
+                CFRelease(p.font);
+            } else {
+                pieces.push_back(p);
+            }
+        }
+    }
     /* visual order of pieces: reverse runs of odd level (simple reordering by levels) */
     std::vector<size_t> order(pieces.size());
     for (size_t i = 0; i < order.size(); i++)
@@ -620,20 +872,13 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range)
                 stop = (floor(pen / interval) + 1) * interval;
             double adv = stop >= 0 ? stop - pen : (*r->advances)[k].width;
             shift += adv - (*r->advances)[k].width;
+            r->width += adv - (*r->advances)[k].width;
             (*r->advances)[k].width = adv;
         }
-        r->width = 0;
-        for (auto &a : *r->advances)
-            r->width += a.width;
     }
     x += shift;
     l->width = x;
     l->ascent = ascent, l->descent = descent, l->leading = leading;
-    /* trailing whitespace */
-    CFCharacterSetRef ws = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
-    CFIndex t = range.length;
-    while (t > 0 && CFCharacterSetIsCharacterMember(ws, chars[(size_t)t - 1]))
-        t--;
     double trailing = 0;
     for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++) {
         CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
@@ -642,7 +887,11 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range)
                 trailing += (*r->advances)[k].width;
     }
     l->trailing_whitespace = trailing;
-    compute_carets(l, chars.data());
+    if (l->right_to_left && trailing > 0)
+        for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++)
+            for (auto &p : *((CTRunRef)CFArrayGetValueAtIndex(runs, ri))->positions)
+                p.x -= trailing;
+    CTLineComputeCarets(l);
     return l;
 }
 
@@ -681,7 +930,9 @@ CTLineCreateSlice(CTLineRef whole, CFRange range)
             if (idx < range.location || idx >= range.location + range.length)
                 continue;
             if (start_x < 0)
-                start_x = (*r->positions)[k].x;
+                start_x = CTRunClusterPen(r, k);
+            if (n->glyphs->empty())
+                n->width = (*r->positions)[k].x - CTRunClusterPen(r, k);
             n->glyphs->push_back((*r->glyphs)[k]);
             CGPoint p = (*r->positions)[k];
             n->positions->push_back(CGPointMake(p.x - start_x, p.y));
@@ -713,7 +964,7 @@ CTLineCreateSlice(CTLineRef whole, CFRange range)
                 trailing += (*r->advances)[k].width;
     }
     l->trailing_whitespace = trailing;
-    compute_carets(l, chars.data());
+    CTLineComputeCarets(l);
     return l;
 }
 
@@ -810,7 +1061,7 @@ CTLineGetOffsetForStringIndex(CTLineRef l, CFIndex index, CGFloat *secondary)
         i = l->range.length;
     CGFloat off = (*l->carets)[(size_t)i];
     if (secondary)
-        *secondary = off;
+        *secondary = l->secondary && !isnan((*l->secondary)[(size_t)i]) ? (*l->secondary)[(size_t)i] : off;
     return off;
 }
 
@@ -856,77 +1107,145 @@ CTLineDraw(CTLineRef l, CGContextRef c)
         CTRunDraw((CTRunRef)CFArrayGetValueAtIndex(l->runs, i), c, CFRangeMake(0, 0));
 }
 
-#pragma mark - Truncation and justification
+#pragma mark - Truncation
 
+/* The advances of the glyphs outside the hole [a, b). */
+static double
+width_around(CTLineRef l, CFIndex a, CFIndex b)
+{
+    double w = 0;
+    for (CFIndex ri = 0; ri < CFArrayGetCount(l->runs); ri++) {
+        CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(l->runs, ri);
+        for (size_t k = 0; k < r->glyphs->size(); k++) {
+            CFIndex i = (*r->indices)[k] - l->range.location;
+            if (i < a || i >= b)
+                w += (*r->advances)[k].width;
+        }
+    }
+    return w;
+}
+
+/*
+ * A line with a hole filled by the token, as macOS cuts it: at the end, at
+ * the start, or in the middle with as much room on either side; the hole
+ * takes in whitespace next to it. The token's run stands for the
+ * characters left out. Whitespace at the line's end may stick out.
+ */
 CTLineRef
 CTLineCreateTruncatedLine(CTLineRef l, double width, CTLineTruncationType type, CTLineRef token)
 {
     if (!l)
         return NULL;
-    if (l->width <= width)
+    if (l->width - l->trailing_whitespace <= width)
         return (CTLineRef)CFRetain(l);
-    /* keep characters from the start (end truncation) while they fit with the token */
-    double tw = token ? token->width : 0;
-    CFIndex keep = 0;
-    for (CFIndex i = 0; i <= l->range.length; i++)
-        if ((*l->carets)[(size_t)i] + tw <= width)
-            keep = i;
-    /* (start and middle truncation are done as end truncation for now) */
-    CFMutableAttributedStringRef s = CFAttributedStringCreateMutableCopy(NULL, 0, l->string);
-    CFAttributedStringRef sub = CFAttributedStringCreateWithSubstring(NULL, s, CFRangeMake(l->range.location, keep));
-    CFMutableAttributedStringRef out = CFAttributedStringCreateMutableCopy(NULL, 0, sub);
-    if (token)
-        CFAttributedStringReplaceAttributedString(out, CFRangeMake(keep, 0), token->string);
-    struct __CTLine *t = (struct __CTLine *)CTLineCreateWithAttributedString(out);
-    CFRelease(out), CFRelease(sub), CFRelease(s);
-    /* as Apple's: the line still covers the whole string range; the last run takes the dropped characters */
-    CFIndex old_len = t->range.length;
-    t->range = l->range;
-    CFIndex runs = CFArrayGetCount(t->runs);
-    if (runs) {
-        struct __CTRun *last = (struct __CTRun *)CFArrayGetValueAtIndex(t->runs, runs - 1);
-        last->range.length = l->range.location + l->range.length - last->range.location;
-    }
-    double end = (*t->carets)[(size_t)old_len];
-    t->carets->resize((size_t)l->range.length + 1, 0);
-    for (CFIndex i = old_len; i < l->range.length; i++)
-        (*t->carets)[(size_t)i] = 0;
-    (*t->carets)[(size_t)l->range.length] = end;
-    return t;
-}
-
-CTLineRef
-CTLineCreateJustifiedLine(CTLineRef l, CGFloat factor, double width)
-{
-    if (!l)
+    double token_width = token ? token->width : 0;
+    if (token_width > width)
         return NULL;
-    struct __CTLine *j = (struct __CTLine *)CTLineCreateWithAttributedSubstring(l->string, l->range);
-    double used = j->width - j->trailing_whitespace;
-    double extra = (width - used) * fmin(1, fmax(0, factor));
-    if (extra <= 0 || j->glyph_count < 2)
-        return j;
-    /* spread the space over the gaps between glyphs, evenly */
-    CFIndex gaps = j->glyph_count - 1, k = 0;
-    double add = extra / gaps, shift = 0;
-    for (CFIndex ri = 0; ri < CFArrayGetCount(j->runs); ri++) {
-        struct __CTRun *r = (struct __CTRun *)CFArrayGetValueAtIndex(j->runs, ri);
-        double run_shift_start = shift;
-        (void)run_shift_start;
-        for (size_t g = 0; g < r->glyphs->size(); g++, k++) {
-            (*r->positions)[g].x += shift;
-            if (k < gaps) {
-                (*r->advances)[g].width += add;
-                shift += add;
+    std::vector<UniChar> chars = CTLineCopyCharacters(l);
+    CFIndex n = (CFIndex)chars.size() - 1;
+    double room = width + l->trailing_whitespace - token_width;
+    /* where the line can be cut: between characters as readers see them */
+    std::vector<bool> cut((size_t)n + 1, false);
+    UErrorCode err = U_ZERO_ERROR;
+    UBreakIterator *graphemes = ubrk_open(UBRK_CHARACTER, "en", (const UChar *)chars.data(), (int32_t)n, &err);
+    for (int32_t b = graphemes ? ubrk_first(graphemes) : UBRK_DONE; b != UBRK_DONE; b = ubrk_next(graphemes))
+        cut[(size_t)b] = true;
+    if (graphemes)
+        ubrk_close(graphemes);
+    cut[0] = cut[(size_t)n] = true;
+    CFCharacterSetRef ws = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
+    /* what is kept before the hole and after it: all the room for one of them, or half each */
+    CFIndex a = 0, b = n;
+    double part = type == kCTLineTruncationMiddle ? room / 2 : room;
+    double hanging = type == kCTLineTruncationMiddle ? l->trailing_whitespace : 0;
+    if (type != kCTLineTruncationStart)
+        for (CFIndex i = 1; i < n && width_around(l, i, n) <= part; i++)
+            if (cut[(size_t)i])
+                a = i;
+    if (type != kCTLineTruncationEnd)
+        for (CFIndex i = n - 1; i > a && width_around(l, 0, i) <= part + hanging; i--)
+            if (cut[(size_t)i])
+                b = i;
+    while (a > 0 && CFCharacterSetIsCharacterMember(ws, chars[(size_t)a - 1]))
+        a--;
+    while (b < n && CFCharacterSetIsCharacterMember(ws, chars[(size_t)b]))
+        b++;
+
+    struct __CTLine *t = (struct __CTLine *)CTTypeCreateInstance(CTLineGetTypeID(), sizeof(struct __CTLine));
+    t->string = (CFAttributedStringRef)CFRetain(l->string);
+    t->range = l->range;
+    t->right_to_left = l->right_to_left;
+    CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    t->runs = runs;
+    bool reshape = CTLineHasRightToLeft(l) || l->right_to_left;
+    CTLineRef parts[3] = {NULL, token, NULL};
+    CFRange before = CFRangeMake(l->range.location, a), after = CFRangeMake(l->range.location + b, n - b);
+    if (before.length)
+        parts[0] = reshape ? CTLineCreateWithAttributedSubstring(l->string, before) : CTLineCreateSlice(l, before);
+    if (after.length)
+        parts[2] = reshape ? CTLineCreateWithAttributedSubstring(l->string, after) : CTLineCreateSlice(l, after);
+    double x = 0;
+    for (int k = 0; k < 3; k++) {
+        int which = t->right_to_left ? 2 - k : k;
+        if (!parts[which])
+            continue;
+        struct __CTLine *part = CTLineCreateCopy(parts[which]);
+        CFIndex count = CFArrayGetCount(part->runs);
+        double start = part->right_to_left ? part->trailing_whitespace : 0;
+        for (CFIndex ri = 0; ri < count; ri++) {
+            struct __CTRun *r = (struct __CTRun *)CFArrayGetValueAtIndex(part->runs, ri);
+            for (auto &p : *r->positions)
+                p.x += x + start;
+            if (which == 1) {
+                /* the token's characters count from the hole's start; its last run takes the rest */
+                CFIndex shift = l->range.location + a - token->range.location;
+                for (auto &i : *r->indices)
+                    i = std::min(i + shift, l->range.location + n - 1);
+                r->range.location += shift;
+                if (r->range.location + r->range.length >= shift + token->range.location + token->range.length)
+                    r->range.length = l->range.location + b - r->range.location;
             }
+            /* without a token the run before the hole stands for it */
+            if (which == 0 && !token && r->range.location + r->range.length == l->range.location + a)
+                r->range.length += b - a;
+            CFArrayAppendValue(runs, r);
         }
-        r->width = 0;
-        for (auto &a : *r->advances)
-            r->width += a.width;
+        x += part->width;
+        t->glyph_count += part->glyph_count;
+        t->ascent = std::max(t->ascent, part->ascent);
+        t->descent = std::max(t->descent, part->descent);
+        t->leading = std::max(t->leading, part->leading);
+        if (which == 2)
+            t->trailing_whitespace = part->trailing_whitespace;
+        CFRelease(part);
     }
-    j->width = width;
-    delete j->carets;
-    std::vector<UniChar> chars((size_t)j->range.length + 1);
-    CFStringGetCharacters(CFAttributedStringGetString(j->string), j->range, chars.data());
-    compute_carets(j, chars.data());
-    return j;
+    if (parts[0])
+        CFRelease(parts[0]);
+    if (parts[2])
+        CFRelease(parts[2]);
+    t->width = x;
+    if (t->right_to_left && t->trailing_whitespace > 0)
+        for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++)
+            for (auto &p : *((CTRunRef)CFArrayGetValueAtIndex(runs, ri))->positions)
+                p.x -= t->trailing_whitespace;
+    CTLineComputeCarets(t);
+    if (t->right_to_left && a == 0)
+        (*t->carets)[0] = t->width - t->trailing_whitespace;
+    if (b == n && t->right_to_left) {
+        (*t->carets)[(size_t)a] = token_width;
+        for (CFIndex i = a + 1; i < n; i++)
+            (*t->carets)[(size_t)i] = 0;
+    } else if (b == n) {
+        /* cut off at the end: characters past the token's have no place, the end is the line's */
+        CFIndex shown = a + (token ? token->range.length : 0);
+        for (CFIndex i = std::max(shown, (CFIndex)0); i < n; i++)
+            (*t->carets)[(size_t)i] = 0;
+        (*t->carets)[(size_t)n] = t->width;
+    } else if (token && token->range.length && b > a) {
+        /* and those the token stands for are at its far side */
+        CFIndex shown = a + token->range.length;
+        for (CFIndex i = shown; i < b && b < n; i++)
+            (*t->carets)[(size_t)i] = (*t->carets)[(size_t)b];
+    }
+    return t;
 }

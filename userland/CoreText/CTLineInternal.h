@@ -31,12 +31,21 @@ struct __CTLine {
     double width, trailing_whitespace;
     CGFloat ascent, descent, leading;
     std::vector<CGFloat> *carets;      /* offset of each string index, and of the end */
+    std::vector<CGFloat> *secondary;   /* the other one, where the direction changes */
+    bool right_to_left;                /* the paragraph's direction */
 };
 
 CT_PRIVATE CTFontRef CTDefaultFont(void);
 CT_PRIVATE CTLineRef CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range);
 CT_PRIVATE CTLineRef CTLineCreateSlice(CTLineRef whole, CFRange range);
 CT_PRIVATE bool CTLineHasRightToLeft(CTLineRef l);
+CT_PRIVATE struct __CTLine *CTLineCreateCopy(CTLineRef l);
+CT_PRIVATE bool CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index);
+/* The line's characters, and a zero after them. */
+CT_PRIVATE std::vector<UniChar> CTLineCopyCharacters(CTLineRef l);
+CT_PRIVATE void CTLineComputeCarets(struct __CTLine *l);
+/* Where the pen was before the cluster at glyph `g` (its marks may be ahead of or behind it). */
+CT_PRIVATE double CTRunClusterPen(CTRunRef r, size_t g);
 /* A CTRunDelegate's ascent, descent and width (false if `d` isn't one). */
 CT_PRIVATE bool CTRunDelegateGetMetrics(CFTypeRef d, CGFloat *ascent, CGFloat *descent, CGFloat *width);
 /* A run's ascent and descent: its delegate's, else its font's. */

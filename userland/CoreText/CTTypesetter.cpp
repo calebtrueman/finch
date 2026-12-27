@@ -67,6 +67,14 @@ CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef string, C
     t->clusters = ubrk_open(UBRK_CHARACTER, "en", (const UChar *)t->chars->data(), (int32_t)n, &err);
     t->whole = CTLineCreateWithAttributedSubstring(t->string, CFRangeMake(0, n));
     t->reshape = CTLineHasRightToLeft(t->whole);
+    /* (left-to-right text in a paragraph set right to left, too) */
+    for (CFIndex i = 0; i < n && !t->reshape;) {
+        CFRange run;
+        CFTypeRef style = CFAttributedStringGetAttribute(t->string, i, kCTParagraphStyleAttributeName, &run);
+        t->reshape = style && CFGetTypeID(style) == CTParagraphStyleGetTypeID() &&
+                     ((CTParagraphStyleRef)style)->values.direction == kCTWritingDirectionRightToLeft;
+        i = run.location + run.length;
+    }
     return t;
 }
 
@@ -259,6 +267,16 @@ style_at(CFAttributedStringRef s, CFIndex i)
     return p && CFGetTypeID(p) == CTParagraphStyleGetTypeID() ? (CTParagraphStyleRef)p : NULL;
 }
 
+/* An ellipsis with the attributes of the text at `i`. */
+static CTLineRef
+ellipsis(CFAttributedStringRef s, CFIndex i)
+{
+    CFAttributedStringRef e = CFAttributedStringCreate(NULL, CFSTR("\u2026"), CFAttributedStringGetAttributes(s, i, NULL));
+    CTLineRef l = CTLineCreateWithAttributedString(e);
+    CFRelease(e);
+    return l;
+}
+
 /*
  * Lay out [range] in a box of `width` x `height` (height may be unbounded).
  * Lines past the bottom are not kept when `clip`.
@@ -276,13 +294,18 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         CTParagraphStyleRef ps = style_at(s, i);
         CTParagraphValues v = {};
         v.alignment = kCTTextAlignmentNatural;
+        v.max_line_spacing = 1e30;
         if (ps)
             v = ps->values;
         double head = para_start ? v.first_indent : v.head_indent;
         double right = v.tail_indent > 0 ? v.tail_indent : width + v.tail_indent;
         double avail = right - head;
+        bool truncate = v.line_break == kCTLineBreakByTruncatingHead || v.line_break == kCTLineBreakByTruncatingTail ||
+                        v.line_break == kCTLineBreakByTruncatingMiddle;
         CFIndex len;
-        if (v.line_break == kCTLineBreakByCharWrapping)
+        if (truncate || v.line_break == kCTLineBreakByClipping)
+            len = hard_end(ts, i) - i;
+        else if (v.line_break == kCTLineBreakByCharWrapping)
             len = CTTypesetterSuggestClusterBreak(ts, i, avail);
         else
             len = CTTypesetterSuggestLineBreak(ts, i, avail);
@@ -294,20 +317,57 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         bool para_end = is_line_end(last) && last != 0x2028 && last != '\v';
         bool text_end = i + len >= end;
         CTLineRef line = make_line(ts, CFRangeMake(i, len));
+        if (truncate && line->width - line->trailing_whitespace > avail) {
+            CTLineRef token = ellipsis(s, i);
+            CTLineRef t = CTLineCreateTruncatedLine(line, avail,
+                                                    v.line_break == kCTLineBreakByTruncatingHead   ? kCTLineTruncationStart
+                                                    : v.line_break == kCTLineBreakByTruncatingTail ? kCTLineTruncationEnd
+                                                                                                   : kCTLineTruncationMiddle,
+                                                    token);
+            CFRelease(token);
+            if (t) {
+                CFRelease(line);
+                line = t;
+            }
+        }
         if (v.alignment == kCTTextAlignmentJustified && !para_end && !text_end) {
             CTLineRef j = CTLineCreateJustifiedLine(line, 1.0, avail);
-            CFRelease(line);
-            line = j;
-            ((struct __CTLine *)line)->trailing_whitespace = 0;
+            if (j) {
+                CFRelease(line);
+                line = j;
+            }
         }
         double used = line->width - line->trailing_whitespace;
-        double x = head;
-        if (v.alignment == kCTTextAlignmentRight)
-            x = right - used;
-        else if (v.alignment == kCTTextAlignmentCenter)
-            x = head + (avail - used) / 2;
+        /* a right-to-left paragraph's head is on the right */
+        bool rtl = CTParagraphIsRightToLeft(s, i);
+        double flush = v.alignment == kCTTextAlignmentRight    ? 1
+                       : v.alignment == kCTTextAlignmentCenter ? 0.5
+                       : v.alignment == kCTTextAlignmentLeft   ? 0
+                       : rtl                                   ? 1
+                                                               : 0;
+        double x = (rtl ? v.tail_indent : head) + (avail - used) * flush;
         double ascent = round(line->ascent), descent = round(line->descent), leading = round(line->leading);
-        if (out.lines.empty() && v.paragraph_spacing_before > 0)
+        double below = line->descent;
+        if (v.line_height_multiple > 0)
+            ascent += (ascent + descent) * (v.line_height_multiple - 1);
+        double line_height = ascent + descent, wanted = line_height;
+        if (v.max_line_height > 0)
+            wanted = std::min(wanted, (double)v.max_line_height);
+        if (v.min_line_height > 0)
+            wanted = std::max(wanted, (double)v.min_line_height);
+        if (wanted != line_height) {
+            /* half above and half below */
+            double above = ceil((wanted - line_height) / 2 - 0.5);
+            ascent += above;
+            descent += wanted - line_height - above;
+            below += wanted - line_height - above;
+        }
+        /* (macOS ignores the minimum line spacing; the old line spacing is what acts as one) */
+        double spacing = leading + v.line_spacing_adjustment;
+        if (v.line_spacing > 0)
+            spacing = std::max(spacing, (double)v.line_spacing);
+        spacing = std::min(spacing, (double)v.max_line_spacing);
+        if (para_start && !out.lines.empty() && v.paragraph_spacing_before > 0)
             y -= v.paragraph_spacing_before;
         double origin = y - ascent;
         if (clip && origin - descent < -0.001) {
@@ -317,9 +377,9 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         out.lines.push_back(line);
         out.origins.push_back(CGPointMake(x, origin));
         out.width_needed = std::max(out.width_needed, head + used + (v.tail_indent <= 0 ? -v.tail_indent : 0));
-        out.height_needed = height - (origin - line->descent);
-        y = origin - descent - leading - v.line_spacing_adjustment;
-        if (para_end)
+        out.height_needed = height - (origin - below);
+        y = origin - descent - spacing;
+        if (para_end && v.paragraph_spacing > 0)
             y -= v.paragraph_spacing;
         out.end = i + len;
         i += len;

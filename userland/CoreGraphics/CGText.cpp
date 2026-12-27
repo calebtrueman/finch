@@ -86,8 +86,15 @@ paint_outlines(CGContextRef c, CGPathRef path, CGPathRef clip_path)
             for (int i = 0; i < 256; i++)
                 table[i] = (uint8_t)lround(255 * pow(i / 255.0, smoothing_gamma));
         });
+        /* (the glyphs' coverage is darkened, not the paint's own alpha: a glyph at half alpha is half opaque inside) */
+        CGGState &state = CGContextState(c);
+        double alpha = state.alpha * (state.fill && !CGColorGetPattern(state.fill) ? CGColorGetAlpha(state.fill) : 1);
+        uint8_t faint[256];
+        bool translucent = alpha > 0 && alpha < 1;
+        for (int i = 0; translucent && i < 256; i++)
+            faint[i] = (uint8_t)lround(255 * alpha * pow(std::min(1.0, i / 255.0 / alpha), smoothing_gamma));
         SkPaint lp;
-        lp.setColorFilter(SkColorFilters::TableARGB(table, nullptr, nullptr, nullptr));
+        lp.setColorFilter(SkColorFilters::TableARGB(translucent ? faint : table, nullptr, nullptr, nullptr));
         /* the layer covers the glyphs only, unless a shadow falls outside them (a page-sized one per string is slow) */
         CGRect box = CGRectApplyAffineTransform(CGPathGetBoundingBox(path), CGContextUserToDevice(c));
         SkRect bounds = SkRect::MakeXYWH((float)box.origin.x, (float)box.origin.y, (float)box.size.width,

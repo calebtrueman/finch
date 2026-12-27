@@ -62,6 +62,8 @@ struct __CTFont {
     CGAffineTransform matrix;
     CTFontDescriptorRef descriptor;
     std::vector<double> *coords;
+    CFArrayRef cascade;                /* the fallback list its attributes gave (descriptors), or NULL */
+    std::vector<CTFontRef> *fallbacks; /* fonts made for text it lacks: the list's, then the system's */
 };
 
 /* A table of the font's file (face 0), or NULL. */
@@ -74,6 +76,8 @@ CT_PRIVATE void CTFontRegistryAddGraphicsFont(CGFontRef font);
 /* The file a registered font came from, and the file of a font by PostScript name. */
 CT_PRIVATE void CTFontRegistrySetURL(CGFontRef font, CFURLRef url);
 CT_PRIVATE CFURLRef CTFontRegistryCopyURL(CFStringRef postscriptName);
+/* CTFontCreateForString for one character as readers see it; `whole` tells whether the font has all of it. */
+CT_PRIVATE CTFontRef CTFontCreateForCluster(CTFontRef current, CFStringRef string, CFRange range, bool *whole);
 /* Lock around FreeType calls on a face. */
 CT_PRIVATE void CTFontLockFace(CTFontRef f);
 CT_PRIVATE void CTFontUnlockFace(CTFontRef f);

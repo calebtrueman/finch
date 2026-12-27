@@ -13,6 +13,8 @@
 #include FT_MULTIPLE_MASTERS_H
 #include FT_TRUETYPE_TABLES_H
 #include <hb.h>
+#include <unicode/uchar.h>
+#include <unicode/utf16.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -50,6 +52,13 @@ font_finalize(CFTypeRef cf)
     if (f->descriptor)
         CFRelease(f->descriptor);
     delete f->coords;
+    if (f->cascade)
+        CFRelease(f->cascade);
+    if (f->fallbacks)
+        for (CTFontRef other : *f->fallbacks)
+            if (other)
+                CFRelease(other);
+    delete f->fallbacks;
 }
 
 static CFStringRef
@@ -73,7 +82,8 @@ font_equal(CFTypeRef a, CFTypeRef b)
     CTFontRef x = (CTFontRef)a, y = (CTFontRef)b;
     return x->size == y->size && CGAffineTransformEqualToTransform(x->matrix, y->matrix) &&
            (x->data == y->data || CFEqual(x->data, y->data)) &&
-           (x->coords == y->coords || (x->coords && y->coords && *x->coords == *y->coords));
+           (x->coords == y->coords || (x->coords && y->coords && *x->coords == *y->coords)) &&
+           (x->cascade == y->cascade || (x->cascade && y->cascade && CFEqual(x->cascade, y->cascade)));
 }
 
 static CFHashCode
@@ -212,6 +222,23 @@ font_from_graphics(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix)
     return f;
 }
 
+/* The fallback list of a font being made: its attributes', else that of the font it is a copy of. */
+static void
+take_cascade(CTFontRef f, CTFontDescriptorRef attributes, CTFontRef original)
+{
+    if (!f)
+        return;
+    struct __CTFont *font = (struct __CTFont *)f;
+    CFDictionaryRef a = attributes ? CTFontDescriptorCopyAttributes(attributes) : NULL;
+    CFTypeRef list = a ? CFDictionaryGetValue(a, kCTFontCascadeListAttribute) : NULL;
+    if (!list && original)
+        list = original->cascade;
+    if (list && CFGetTypeID(list) == CFArrayGetTypeID() && !font->cascade)
+        font->cascade = CFArrayCreateCopy(NULL, (CFArrayRef)list);
+    if (a)
+        CFRelease(a);
+}
+
 CTFontRef
 CTFontCreateWithGraphicsFont(CGFontRef graphicsFont, CGFloat size, const CGAffineTransform *matrix,
                              CTFontDescriptorRef attributes)
@@ -219,7 +246,9 @@ CTFontCreateWithGraphicsFont(CGFontRef graphicsFont, CGFloat size, const CGAffin
     if (!graphicsFont)
         return NULL;
     CTFontRegistryAddGraphicsFont(graphicsFont);
-    return font_from_graphics(graphicsFont, size, matrix);
+    CTFontRef f = font_from_graphics(graphicsFont, size, matrix);
+    take_cascade(f, attributes, NULL);
+    return f;
 }
 
 /* The font used when a name finds nothing: Helvetica, as Apple's (Liberation Sans on Finch). */
@@ -362,6 +391,7 @@ CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size, con
     }
     if (f) {
         ((struct __CTFont *)f)->descriptor = (CTFontDescriptorRef)CFRetain(descriptor);
+        take_cascade(f, descriptor, NULL);
     }
     return f;
 }
@@ -377,7 +407,29 @@ CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, const CGAffineTrans
 {
     if (!font)
         return NULL;
-    return font_from_graphics(font->cg, size > 0 ? size : font->size, matrix ? matrix : &font->matrix);
+    CFDictionaryRef a = attributes ? CTFontDescriptorCopyAttributes(attributes) : NULL;
+    CFTypeRef number = a ? CFDictionaryGetValue(a, kCTFontSizeAttribute) : NULL;
+    if (size <= 0 && number && CFGetTypeID(number) == CFNumberGetTypeID())
+        CFNumberGetValue((CFNumberRef)number, kCFNumberCGFloatType, &size);
+    if (size <= 0)
+        size = font->size;
+    const CGAffineTransform *m = matrix ? matrix : &font->matrix;
+    CFTypeRef name = a ? CFDictionaryGetValue(a, kCTFontNameAttribute) : NULL;
+    CGFontRef named = name && CFGetTypeID(name) == CFStringGetTypeID() ? CTFontRegistryCopyGraphicsFont((CFStringRef)name) : NULL;
+    CTFontRef f = font_from_graphics(named ? named : font->cg, size, m);
+    if (named)
+        CFRelease(named);
+    if (f && a && CFDictionaryContainsKey(a, kCTFontTraitsAttribute)) {
+        CTFontRef styled = copy_with_descriptor_traits(f, attributes, size, m);
+        if (styled) {
+            CFRelease(f);
+            f = styled;
+        }
+    }
+    if (a)
+        CFRelease(a);
+    take_cascade(f, attributes, font);
+    return f;
 }
 
 CTFontRef
@@ -640,6 +692,10 @@ CTFontGetSymbolicTraits(CTFontRef f)
         if (width > 5)
             t |= kCTFontTraitExpanded;
     }
+    size_t color;
+    if (CTFontTable(f, 'COLR', &color) || CTFontTable(f, 'sbix', &color) || CTFontTable(f, 'CBDT', &color) ||
+        CTFontTable(f, 'SVG ', &color))
+        t |= kCTFontTraitColorGlyphs;
     return t;
 }
 
@@ -719,6 +775,7 @@ CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, const CGAffineT
         return NULL;
     CTFontRef f = font_from_graphics(cg, size > 0 ? size : font->size, matrix ? matrix : &font->matrix);
     CFRelease(cg);
+    take_cascade(f, NULL, font);
     return f;
 }
 
@@ -794,7 +851,20 @@ CTFontGetBoundingRectsForGlyphs(CTFontRef f, CTFontOrientation orientation, cons
 CGRect
 CTFontGetOpticalBoundsForGlyphs(CTFontRef f, const CGGlyph glyphs[], CGRect rects[], CFIndex count, CFOptionFlags options)
 {
-    return CTFontGetBoundingRectsForGlyphs(f, kCTFontOrientationHorizontal, glyphs, rects, count);
+    if (!f || !glyphs || count <= 0)
+        return CGRectZero;
+    /* as macOS: each glyph's advance by the font's ascent and descent, whatever its ink */
+    std::vector<CGSize> adv((size_t)count);
+    CTFontGetAdvancesForGlyphs(f, kCTFontOrientationHorizontal, glyphs, adv.data(), count);
+    CGFloat ascent = CTFontGetAscent(f), descent = CTFontGetDescent(f);
+    CGRect all = CGRectNull;
+    for (CFIndex i = 0; i < count; i++) {
+        CGRect r = CGRectMake(0, -descent, adv[(size_t)i].width, ascent + descent);
+        if (rects)
+            rects[i] = r;
+        all = CGRectUnion(all, r);
+    }
+    return all;
 }
 
 void
@@ -838,7 +908,8 @@ CTFontCreatePathForGlyph(CTFontRef f, CGGlyph glyph, const CGAffineTransform *ma
     FT_Face face = (FT_Face)f->face;
     pthread_mutex_lock(&ft_lock);
     if (FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) ||
-        face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
+        face->glyph->format != FT_GLYPH_FORMAT_OUTLINE || face->glyph->outline.n_points == 0 || FT_HAS_SBIX(face)) {
+        /* (nothing drawn, or a picture: no path, as macOS's) */
         pthread_mutex_unlock(&ft_lock);
         return NULL;
     }
@@ -1051,12 +1122,26 @@ CTFontCopyFontDescriptor(CTFontRef f)
 {
     if (!f)
         return NULL;
-    if (f->descriptor)
-        return (CTFontDescriptorRef)CFRetain(f->descriptor);
     CFStringRef ps = CTFontCopyPostScriptName(f);
     CTFontDescriptorRef d = CTFontDescriptorCreateWithNameAndSize(ps ? ps : CFSTR(""), f->size);
     if (ps)
         CFRelease(ps);
+    if (f->descriptor) {
+        /* what it was asked for with, and the font that was found */
+        CFDictionaryRef a = CTFontDescriptorCopyAttributes(d);
+        CFRelease(d);
+        d = CTFontDescriptorCreateCopyWithAttributes(f->descriptor, a);
+        CFRelease(a);
+        return d;
+    }
+    if (f->cascade) {
+        CFDictionaryRef a = CFDictionaryCreate(NULL, (const void **)&kCTFontCascadeListAttribute, (const void **)&f->cascade,
+                                               1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CTFontDescriptorRef with = CTFontDescriptorCreateCopyWithAttributes(d, a);
+        CFRelease(a);
+        CFRelease(d);
+        d = with;
+    }
     if (!CGAffineTransformIsIdentity(f->matrix)) {
         CFDataRef m = CFDataCreate(NULL, (const UInt8 *)&f->matrix, sizeof f->matrix);
         CTFontDescriptorRef with = CTFontDescriptorCreateCopyWithAttributes(
@@ -1091,6 +1176,8 @@ CTFontCopyAttribute(CTFontRef f, CFStringRef attribute)
         return CTFontCopyCharacterSet(f);
     if (CFEqual(attribute, kCTFontVariationAttribute))
         return CTFontCopyVariation(f);
+    if (CFEqual(attribute, kCTFontCascadeListAttribute))
+        return f->cascade ? CFRetain(f->cascade) : NULL;
     if (CFEqual(attribute, kCTFontURLAttribute) || CFEqual(attribute, kCTFontPriorityAttribute)) {
         CFStringRef ps = CTFontCopyPostScriptName(f);
         CFURLRef url = ps ? CTFontRegistryCopyURL(ps) : NULL;
@@ -1118,14 +1205,23 @@ CTFontCopyAttribute(CTFontRef f, CFStringRef attribute)
     return NULL;
 }
 
-/* Does the font have glyphs for every character in the range? */
+/* Does the font have glyphs for every character in the range? (Those that show nothing don't count.) */
 static bool
 covers(CTFontRef f, CFStringRef s, CFRange r)
 {
     std::vector<UniChar> chars((size_t)r.length);
     std::vector<CGGlyph> glyphs((size_t)r.length);
     CFStringGetCharacters(s, r, chars.data());
-    return CTFontGetGlyphsForCharacters(f, chars.data(), glyphs.data(), r.length);
+    if (CTFontGetGlyphsForCharacters(f, chars.data(), glyphs.data(), r.length))
+        return true;
+    for (size_t i = 0; i < chars.size();) {
+        size_t at = i;
+        UChar32 c;
+        U16_NEXT(chars.data(), i, chars.size(), c);
+        if (!glyphs[at] && !u_hasBinaryProperty(c, UCHAR_DEFAULT_IGNORABLE_CODE_POINT))
+            return false;
+    }
+    return true;
 }
 
 /*
@@ -1172,20 +1268,121 @@ cascade_font(size_t i, bool bold)
     return f;
 }
 
-/* Text emoji-like enough to look for in the emoji font first: the emoji planes, or a variation selector 16. */
-static bool
-wants_emoji(CFStringRef s, CFRange r)
+/* The font for text `current` lacks: number `i` of its own list, then of the system's cascade. */
+static CTFontRef
+fallback_font(CTFontRef current, size_t i, bool bold)
 {
-    UniChar c[3] = {0, 0, 0};
-    CFIndex n = std::min<CFIndex>(3, CFStringGetLength(s) - r.location);
-    CFStringGetCharacters(s, CFRangeMake(r.location, n), c);
-    uint32_t cp = c[0];
-    CFIndex next = 1;
-    if (n > 1 && CFStringIsSurrogateHighCharacter(c[0]) && CFStringIsSurrogateLowCharacter(c[1])) {
-        cp = CFStringGetLongCharacterForSurrogatePair(c[0], c[1]);
-        next = 2;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    size_t own = current->cascade ? (size_t)CFArrayGetCount(current->cascade) : 0;
+    struct __CTFont *f = (struct __CTFont *)current;
+    pthread_mutex_lock(&lock);
+    if (!f->fallbacks)
+        f->fallbacks = new std::vector<CTFontRef>(own + cascade_count, NULL);
+    CTFontRef made = (*f->fallbacks)[i];
+    pthread_mutex_unlock(&lock);
+    if (made)
+        return made;
+    CTFontRef font = NULL;
+    if (i >= own) {
+        CTFontRef probe = cascade_font(i - own, bold);
+        font = probe ? font_from_graphics(probe->cg, current->size, &current->matrix) : NULL;
+    } else {
+        CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(current->cascade, (CFIndex)i);
+        CFTypeRef name = CFGetTypeID(d) == CTFontDescriptorGetTypeID() ? CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute)
+                                                                       : NULL;
+        /* (a name that finds nothing is passed over, not replaced by the default font) */
+        CGFontRef cg = name && CFGetTypeID(name) == CFStringGetTypeID() ? CTFontRegistryCopyGraphicsFont((CFStringRef)name) : NULL;
+        if (cg)
+            font = font_from_graphics(cg, current->size, &current->matrix);
+        else if (!name && CFGetTypeID(d) == CTFontDescriptorGetTypeID())
+            font = CTFontCreateWithFontDescriptor(d, current->size, &current->matrix);
+        if (cg)
+            CFRelease(cg);
+        if (name)
+            CFRelease(name);
     }
-    return (cp >= 0x1F000 && cp <= 0x1FAFF) || (next < n && c[next] == 0xFE0F);
+    if (!font)
+        return NULL;
+    pthread_mutex_lock(&lock);
+    made = (*f->fallbacks)[i];
+    if (!made)
+        made = (*f->fallbacks)[i] = (CTFontRef)CFRetain(font);
+    pthread_mutex_unlock(&lock);
+    CFRelease(font);
+    return made;
+}
+
+/* The first character of the range as readers see it: with the marks, joiners and variation selectors after it. */
+static CFRange
+first_cluster(CFStringRef string, CFRange range)
+{
+    CFStringInlineBuffer buffer;
+    CFStringInitInlineBuffer(string, &buffer, range);
+    CFIndex i = 0;
+    bool joined = true;
+    while (i < range.length) {
+        CFIndex at = i;
+        UChar32 c = CFStringGetCharacterFromInlineBuffer(&buffer, i++);
+        if (U16_IS_LEAD(c) && i < range.length && U16_IS_TRAIL(CFStringGetCharacterFromInlineBuffer(&buffer, i)))
+            c = U16_GET_SUPPLEMENTARY(c, CFStringGetCharacterFromInlineBuffer(&buffer, i++));
+        int8_t type = u_charType(c);
+        bool extends = type == U_NON_SPACING_MARK || type == U_ENCLOSING_MARK || c == 0x200d ||
+                       (c >= 0x1f3fb && c <= 0x1f3ff) || (c >= 0xe0020 && c <= 0xe007f);
+        if (!joined && !extends)
+            return CFRangeMake(range.location, at);
+        joined = false;
+    }
+    return range;
+}
+
+/*
+ * As Apple's: the font itself where it has the text, except that emoji
+ * presentation (U+FE0F) asks for the emoji font; then the font's own list, in
+ * order; then the system's, where characters shown as emoji unless told
+ * otherwise (U+FE0E) try the emoji font first. A font for the whole cluster
+ * is looked for before one for its first character alone.
+ */
+CTFontRef
+CTFontCreateForCluster(CTFontRef current, CFStringRef string, CFRange range, bool *whole)
+{
+    CFStringInlineBuffer buffer;
+    CFStringInitInlineBuffer(string, &buffer, range);
+    UChar32 c = CFStringGetCharacterFromInlineBuffer(&buffer, 0);
+    CFIndex len = 1;
+    if (U16_IS_LEAD(c) && range.length > 1 && U16_IS_TRAIL(CFStringGetCharacterFromInlineBuffer(&buffer, 1)))
+        c = U16_GET_SUPPLEMENTARY(c, CFStringGetCharacterFromInlineBuffer(&buffer, len++));
+    UniChar selector = len < CFStringGetLength(string) - range.location
+                           ? CFStringGetCharacterAtIndex(string, range.location + len) : 0;
+    bool emoji = selector == 0xfe0f && u_hasBinaryProperty(c, UCHAR_EMOJI);
+    bool emoji_first = emoji || (selector != 0xfe0e && u_hasBinaryProperty(c, UCHAR_EMOJI_PRESENTATION));
+    bool bold = CTFontGetSymbolicTraits(current) & kCTFontTraitBold;
+    size_t own = current->cascade ? (size_t)CFArrayGetCount(current->cascade) : 0, count = own + cascade_count;
+    for (int pass = 0; pass < 2; pass++) {
+        CFRange part = pass ? CFRangeMake(range.location, len) : range;
+        if (pass && len == range.length)
+            break;
+        *whole = !pass;
+        if (!emoji && covers(current, string, part))
+            return (CTFontRef)CFRetain(current);
+        CTFontRef emoji_font = emoji_first ? fallback_font(current, own + cascade_emoji, bold) : NULL;
+        bool has_emoji = emoji_font && covers(emoji_font, string, part);
+        if (emoji && has_emoji)
+            return (CTFontRef)CFRetain(emoji_font);
+        for (size_t i = 0; i < count; i++) {
+            if (i == own && has_emoji)
+                return (CTFontRef)CFRetain(emoji_font);
+            CTFontRef f = i < own ? fallback_font(current, i, bold) : cascade_font(i - own, bold);
+            if (f && covers(f, string, part)) {
+                f = fallback_font(current, i, bold);
+                if (f)
+                    return (CTFontRef)CFRetain(f);
+            }
+        }
+        if (emoji && covers(current, string, part))
+            return (CTFontRef)CFRetain(current);
+    }
+    *whole = false;
+    return (CTFontRef)CFRetain(current);
 }
 
 CTFontRef
@@ -1193,33 +1390,14 @@ CTFontCreateForString(CTFontRef current, CFStringRef string, CFRange range)
 {
     if (!current)
         return NULL;
-    if (!string || !range.length)
+    if (!string || range.length <= 0 || range.location < 0 || range.location >= CFStringGetLength(string))
         return (CTFontRef)CFRetain(current);
-    /* the first character (a surrogate pair is one) */
-    UniChar first[2];
-    CFIndex len = range.length > 1 ? 2 : 1;
-    CFStringGetCharacters(string, CFRangeMake(range.location, len), first);
-    if (len == 2 && !(CFStringIsSurrogateHighCharacter(first[0]) && CFStringIsSurrogateLowCharacter(first[1])))
-        len = 1;
-    CFRange one = CFRangeMake(range.location, len);
-    bool emoji = wants_emoji(string, one);
-    /* the font covers how the string starts: it is the font for that much */
-    if (!emoji && covers(current, string, one))
+    range.length = std::min(range.length, CFStringGetLength(string) - range.location);
+    UniChar c = CFStringGetCharacterAtIndex(string, range.location);
+    if (c == 0x2028 || c == 0x2029 || c < 0x20 || (c >= 0x7f && c < 0xa0))
         return (CTFontRef)CFRetain(current);
-    bool bold = CTFontGetSymbolicTraits(current) & kCTFontTraitBold;
-    /* the emoji font first when the text asks for it */
-    size_t order[cascade_count], n = 0;
-    if (emoji)
-        order[n++] = cascade_emoji;
-    for (size_t i = 0; i < cascade_count; i++)
-        if (!emoji || i != cascade_emoji)
-            order[n++] = i;
-    for (size_t i : order) {
-        CTFontRef probe = cascade_font(i, bold);
-        if (probe && covers(probe, string, one))
-            return font_from_graphics(probe->cg, current->size, &current->matrix);
-    }
-    return (CTFontRef)CFRetain(current);
+    bool whole;
+    return CTFontCreateForCluster(current, string, first_cluster(string, range), &whole);
 }
 
 CTFontRef
