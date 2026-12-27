@@ -4,7 +4,46 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 
+@implementation AVPlaybackSpeed {
+    float _rate;
+    NSString *_localizedName;
+}
++ (NSArray<AVPlaybackSpeed *> *)systemDefaultSpeeds
+{
+    static NSArray *speeds;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const struct { float rate; NSString *name; } all[] = {{2, @"Double"}, {1.5f, @"Faster"}, {1.25f, @"Fast"}, {1, @"Normal"}, {0.5f, @"Half"}};
+        NSMutableArray *made = [NSMutableArray array];
+        for (size_t i = 0; i < sizeof all / sizeof *all; i++)
+            [made addObject:[[[AVPlaybackSpeed alloc] initWithRate:all[i].rate localizedName:all[i].name] autorelease]];
+        speeds = [made copy];
+    });
+    return speeds;
+}
+- (instancetype)initWithRate:(float)rate localizedName:(NSString *)localizedName
+{
+    if ((self = [super init])) {
+        _rate = rate;
+        _localizedName = [localizedName copy];
+    }
+    return self;
+}
+- (void)dealloc { [_localizedName release]; [super dealloc]; }
+- (float)rate { return _rate; }
+- (NSString *)localizedName { return _localizedName; }
+- (NSString *)localizedNumericName
+{
+    NSNumberFormatter *f = [[[NSNumberFormatter alloc] init] autorelease];
+    f.numberStyle = NSNumberFormatterDecimalStyle;
+    f.maximumFractionDigits = 2;
+    return [[f stringFromNumber:@(MAX(_rate, 0.01f))] stringByAppendingString:@"\u00d7"];
+}
+@end
+
 @interface AVPlayerView (FinchPrivate)
+- (void)_updateSpeeds;
+- (void)_chooseSpeed:(id)sender;
 - (void)_updatePlayerLayer;
 - (void)_updateControls;
 - (void)_togglePlayback:(id)sender;
@@ -23,7 +62,8 @@
     AVLayerVideoGravity _fvideoGravity;
     id<AVPlayerViewDelegate> _fdelegate;
     NSArray *_fspeeds;
-    AVPlaybackSpeed *_fselectedSpeed;
+    float _frate; /* the speed chosen while there is no player */
+    NSPopUpButton *_fspeedButton;
     NSMenu *_factionMenu;
     AVDisplayDynamicRange _fdynamicRange;
     AVVideoFrameAnalysisType _fanalysisTypes;
@@ -56,7 +96,13 @@
         _ffullScreenButton.title = @"Full Screen";
         _ffullScreenButton.target = self; _ffullScreenButton.action = @selector(_toggleFullScreen:);
         [_fcontrols addSubview:_ffullScreenButton];
+        _fspeedButton = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(76, 7, 74, 24) pullsDown:NO];
+        _fspeedButton.target = self; _fspeedButton.action = @selector(_chooseSpeed:);
+        [_fcontrols addSubview:_fspeedButton];
         [self addSubview:_fcontrols];
+        _frate = 1;
+        _fspeeds = [[AVPlaybackSpeed systemDefaultSpeeds] copy];
+        [self _updateSpeeds];
         [self _updateControls];
     }
     return self;
@@ -64,7 +110,7 @@
 - (void)dealloc
 {
     [_fplayer release]; [_fplayerLayer release]; [_foverlay release]; [_fcontrols release];
-    [_fplayButton release]; [_ffullScreenButton release]; [_fspeeds release]; [_fselectedSpeed release]; [_factionMenu release];
+    [_fplayButton release]; [_ffullScreenButton release]; [_fspeeds release]; [_fspeedButton release]; [_factionMenu release];
     [_fvideoGravity release];
     [super dealloc];
 }
@@ -73,7 +119,7 @@
 {
     if (_fplayer == player) return;
     [_fplayer release]; _fplayer = [player retain];
-    [self _updatePlayerLayer]; [self _updateControls];
+    [self _updatePlayerLayer]; [self _updateControls]; [self _updateSpeeds];
 }
 - (void)_updatePlayerLayer
 {
@@ -140,13 +186,43 @@
 - (id<AVPlayerViewDelegate>)delegate { return _fdelegate; }
 - (void)setDelegate:(id<AVPlayerViewDelegate>)delegate { _fdelegate = delegate; }
 - (NSArray<AVPlaybackSpeed *> *)speeds { return _fspeeds; }
-- (void)setSpeeds:(NSArray<AVPlaybackSpeed *> *)speeds { if (_fspeeds != speeds) { [_fspeeds release]; _fspeeds = [speeds copy]; } }
-- (AVPlaybackSpeed *)selectedSpeed { return _fselectedSpeed; }
+- (void)setSpeeds:(NSArray<AVPlaybackSpeed *> *)speeds
+{
+    if (_fspeeds != speeds) { [_fspeeds release]; _fspeeds = [speeds copy]; }
+    if (!self.selectedSpeed) _frate = 1;
+    [self _updateSpeeds];
+}
+- (AVPlaybackSpeed *)selectedSpeed
+{
+    float rate = _fplayer ? _fplayer.defaultRate : _frate;
+    for (AVPlaybackSpeed *speed in _fspeeds)
+        if (speed.rate == rate) return speed;
+    return nil;
+}
 - (void)selectSpeed:(AVPlaybackSpeed *)speed
 {
     if (![_fspeeds containsObject:speed]) return;
-    if (_fselectedSpeed != speed) { [_fselectedSpeed release]; _fselectedSpeed = [speed retain]; }
-    if (_fplayer) _fplayer.defaultRate = speed.rate;
+    _frate = speed.rate;
+    if (_fplayer) {
+        _fplayer.defaultRate = speed.rate;
+        if (_fplayer.rate != 0) _fplayer.rate = speed.rate;
+    }
+    [self _updateSpeeds];
+}
+- (void)_updateSpeeds
+{
+    [_fspeedButton removeAllItems];
+    for (AVPlaybackSpeed *speed in _fspeeds)
+        [_fspeedButton addItemWithTitle:speed.localizedNumericName];
+    AVPlaybackSpeed *selected = self.selectedSpeed;
+    [_fspeedButton selectItemAtIndex:selected ? (NSInteger)[_fspeeds indexOfObjectIdenticalTo:selected] : -1];
+    _fspeedButton.hidden = !_fspeeds.count;
+}
+- (void)_chooseSpeed:(id)sender
+{
+    NSInteger i = _fspeedButton.indexOfSelectedItem;
+    if (i >= 0 && i < (NSInteger)_fspeeds.count) [self selectSpeed:_fspeeds[(NSUInteger)i]];
+    (void)sender;
 }
 - (BOOL)allowsVideoFrameAnalysis { return _fanalysis; }
 - (void)setAllowsVideoFrameAnalysis:(BOOL)value { _fanalysis = value; }
