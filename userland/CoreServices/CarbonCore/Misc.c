@@ -1499,3 +1499,7 @@ GetMacOSStatusCommentString(OSStatus err)
             return known[i].text;
     return "";
 }
+
+/* Turns off CarbonCore's check for system fixes; Finch's has none. */
+FINCH_EXPORT void _CSCheckFixDisable(void);
+void _CSCheckFixDisable(void) {}

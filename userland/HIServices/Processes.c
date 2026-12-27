@@ -317,6 +317,19 @@ TransformProcessType(const ProcessSerialNumber *psn, ProcessApplicationTransform
     return psn_pid(psn) < 0 ? procNotFound : noErr;
 }
 
+/* A process that says it's a daemon can't connect to the window server from then on. */
+__attribute__((visibility("default"))) OSStatus SetApplicationIsDaemon(Boolean isDaemon);
+extern CGError CGSSetDenyWindowServerConnections(bool deny);
+extern OSStatus _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, void *allow);
+
+OSStatus
+SetApplicationIsDaemon(Boolean isDaemon)
+{
+    if (isDaemon && CGSSetDenyWindowServerConnections(true) != kCGErrorSuccess)
+        return paramErr;
+    return _LSSetApplicationLaunchServicesServerConnectionStatus(isDaemon ? 2 : 0, NULL);
+}
+
 void
 ExitToShell(void)
 {

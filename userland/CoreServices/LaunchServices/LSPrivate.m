@@ -206,6 +206,16 @@ _LSSetApplicationInformationItem(int sessionID, CFTypeRef asn, CFStringRef key, 
     return noErr;
 }
 
+/* Whether this process may use the server that knows the running applications (2: never). Finch's Launch
+ * Services asks the system itself and has no such server, so there is nothing to keep a process from. */
+FINCH_EXPORT OSStatus _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, bool (^allow)(CFDictionaryRef));
+
+OSStatus
+_LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, bool (^allow)(CFDictionaryRef))
+{
+    return noErr;
+}
+
 #pragma mark - Version numbers
 
 FINCH_EXPORT FinchLSVersionNumber _LSMakeVersionNumber(uint64_t major, uint64_t minor, uint64_t bugfix);

@@ -22,6 +22,7 @@
 
 extern "C" {
 void FWSPostEvent(const FWSEvent *e);
+bool FWSNextEvent(FWSEvent *out, bool wait);
 bool FWSGetInputState(FWSInputState *out);
 bool FWSGetDisplayInfo(FWSDisplayInfo *out);
 CGImageRef FWSCopyScreenImage(void);
@@ -572,6 +573,40 @@ extern "C" void CGEventPost(CGEventTapLocation tap, CGEventRef event) { post(eve
 extern "C" void CGEventPostToPSN(void *processSerialNumber, CGEventRef event) { post(event); }
 extern "C" void CGEventPostToPid(pid_t pid, CGEventRef event) { post(event); }
 extern "C" void CGEventTapPostEvent(CGEventTapProxy proxy, CGEventRef event) { post(event); }
+
+/* The next input event the window server has sent this process, or NULL: for a process that takes its
+ * own events, without AppKit's event handler. */
+extern "C" CGEventRef CGEventCreateNextEvent(int connection);
+CGEventRef
+CGEventCreateNextEvent(int connection)
+{
+    FWSEvent f;
+    do {
+        if (!FWSNextEvent(&f, false))
+            return NULL;
+    } while (f.type >= 32); /* the server's other messages */
+    CGEventObj *e = new_event(NULL, (CGEventType)f.type);
+    e->location = CGPointMake(f.screen_x, f.screen_y);
+    e->flags = f.modifiers;
+    e->timestamp = (CGEventTimestamp)(f.timestamp * 1e9);
+    if (f.type == FWS_EVENT_KEY_DOWN || f.type == FWS_EVENT_KEY_UP || f.type == FWS_EVENT_FLAGS_CHANGED) {
+        e->fields[kCGKeyboardEventKeycode] = f.key_code;
+        e->fields[kCGKeyboardEventAutorepeat] = f.is_repeat;
+        e->textLength = f.length < 8 ? f.length : 8;
+        memcpy(e->text, f.characters, e->textLength * sizeof(UniChar));
+    } else if (f.type == FWS_EVENT_SCROLL) {
+        e->fields[kCGScrollWheelEventIsContinuous] = 1;
+        e->fields[kCGScrollWheelEventPointDeltaAxis1] = f.delta_y;
+        e->fields[kCGScrollWheelEventPointDeltaAxis2] = f.delta_x;
+    } else {
+        e->fields[kCGMouseEventButtonNumber] = f.button;
+        e->fields[kCGMouseEventClickState] = f.click_count;
+        e->fields[kCGMouseEventDeltaX] = f.delta_x;
+        e->fields[kCGMouseEventDeltaY] = f.delta_y;
+        e->fields[kCGMouseEventWindowUnderMousePointer] = f.window;
+    }
+    return (CGEventRef)e;
+}
 
 /* The older calls: posting a keyboard or mouse event directly. */
 extern "C" CGError

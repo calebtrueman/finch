@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <dispatch/dispatch.h>
+#include <mach/mach.h>
+#include <sys/event.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <atomic>
@@ -234,9 +237,15 @@ extern "C" CGError CGSSetDenyWindowServerConnections(bool deny);
 CGError
 CGSSetDenyWindowServerConnections(bool deny)
 {
-    connections_denied = deny;
-    return kCGErrorSuccess;
+    pthread_mutex_lock(&lock);
+    bool late = deny && ws_fd >= 0; /* (there's a connection already) */
+    if (!late)
+        connections_denied = deny;
+    pthread_mutex_unlock(&lock);
+    return late ? kCGErrorFailure : kCGErrorSuccess;
 }
+
+FWS_EXPORT bool FWSConnectionsDenied(void) { return connections_denied; }
 
 static bool
 connect_locked(void)
@@ -618,14 +627,64 @@ FWSNextEvent(FWSEvent *out, bool wait)
                 got = true;
                 break;
             }
-            if (!wait)
-                break;
-            if (!receive(NULL))
+            if (!receive(NULL, wait)) /* nothing has arrived, or the server has gone */
                 break;
         }
     }
     pthread_mutex_unlock(&lock);
     return got;
+}
+
+/* A Mach port that gets an empty message when the window server has sent something, for callers that wait
+ * on ports: they take the message, then the events (CGEventCreateNextEvent) until there are none. */
+static void *
+signal_port(void *info)
+{
+    mach_port_t port = (mach_port_t)(uintptr_t)info;
+    int queue = kqueue();
+    struct kevent change;
+    pthread_setname_np("com.finch.windowserver.eventport");
+    EV_SET(&change, ws_fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    if (queue < 0 || kevent(queue, &change, 1, NULL, 0, NULL) < 0)
+        return NULL;
+    for (;;) {
+        /* one message waiting is enough: the port's queue holds one */
+        mach_msg_header_t m = {MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND_ONCE, 0), sizeof m, port, MACH_PORT_NULL, MACH_PORT_NULL, 0};
+        if (mach_msg(&m, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL) != KERN_SUCCESS)
+            mach_msg_destroy(&m);
+        struct kevent event;
+        int n;
+        while ((n = kevent(queue, NULL, 0, &event, 1, NULL)) < 0 && errno == EINTR)
+            ;
+        if (n < 1)
+            break;
+        if (event.flags & EV_EOF)
+            break; /* the server has gone */
+    }
+    close(queue);
+    return NULL;
+}
+
+extern "C" CGError CGSGetEventPort(int connection, mach_port_t *port);
+CGError
+CGSGetEventPort(int connection, mach_port_t *port)
+{
+    static mach_port_t events;
+    static dispatch_once_t once;
+    if (!port)
+        return kCGErrorIllegalArgument;
+    if (!FWSConnect())
+        return kCGErrorFailure;
+    dispatch_once(&once, ^{
+        mach_port_options_t options = {.flags = MPO_QLIMIT, .mpl = {.mpl_qlimit = 1}};
+        pthread_t thread;
+        if (mach_port_construct(mach_task_self(), &options, 0, &events) != KERN_SUCCESS)
+            return;
+        if (pthread_create(&thread, NULL, signal_port, (void *)(uintptr_t)events) == 0)
+            pthread_detach(thread);
+    });
+    *port = events;
+    return events ? kCGErrorSuccess : kCGErrorFailure;
 }
 
 /* Deliver events on the main run loop as they arrive. */

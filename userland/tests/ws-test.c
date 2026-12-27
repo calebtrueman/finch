@@ -10,6 +10,7 @@
  *
  *   finch-ws-test [path to finch-windowserver]
  */
+#include <mach/mach.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
@@ -233,6 +234,46 @@ screen_refresh(uint32_t window)
     unregister_refresh(refresh, NULL);
 }
 
+/* Waiting on the event port, and taking Quartz events without a handler. */
+CGError CGSGetEventPort(int connection, mach_port_t *port);
+CGEventRef CGEventCreateNextEvent(int connection);
+
+static void
+event_port(uint32_t window)
+{
+    mach_port_t port = MACH_PORT_NULL;
+    CGEventRef e;
+    FWSEvent old;
+    FWSOrderWindow(window, FWS_ORDER_ABOVE, 0);
+    snapshot();
+    while (FWSNextEvent(&old, false))
+        ;
+    printf("event port: %d", CGSGetEventPort(0, &port));
+    printf(" %s\n", port ? "yes" : "none");
+    for (int round = 0; round < 3; round++) {
+        struct { mach_msg_header_t header; char room[64]; } m;
+        kern_return_t k;
+        int count = 0;
+        if (round) {
+            event(FWS_EVENT_LEFT_DOWN, 40 + round, 50, 0);
+            event(FWS_EVENT_LEFT_UP, 40 + round, 50, 0);
+        }
+        while (count < 2) {
+            memset(&m, 0, sizeof m);
+            k = mach_msg(&m.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, port, round ? 3000 : 300, MACH_PORT_NULL);
+            while ((e = CGEventCreateNextEvent(0))) {
+                CGPoint at = CGEventGetLocation(e);
+                printf("  type %d at %g, %g\n", (int)CGEventGetType(e), at.x, at.y);
+                CFRelease(e);
+                count++;
+            }
+            if (k != KERN_SUCCESS || !round)
+                break;
+        }
+        printf("  %d events\n", count);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -324,6 +365,7 @@ main(int argc, char **argv)
     fill(c, 1, 1, 0, 1);
     stream(c);
     screen_refresh(c);
+    event_port(c);
 
     kill(pid, SIGTERM);
     waitpid(pid, NULL, 0);

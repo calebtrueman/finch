@@ -45,3 +45,11 @@ stream stopped: surface 0
 stopped: told
 register for refreshes: 0
 refreshed: 32,32 64x64
+event port: 0 yes
+  0 events
+  type 1 at 41, 50
+  type 2 at 41, 50
+  2 events
+  type 1 at 42, 50
+  type 2 at 42, 50
+  2 events

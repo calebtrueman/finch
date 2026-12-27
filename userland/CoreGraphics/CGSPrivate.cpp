@@ -28,13 +28,16 @@ int32_t CPSGetCurrentProcess(CPSProcessSerNum *psn);
 int32_t CPSStealKeyFocus(CPSProcessSerNum *psn);
 int32_t CPSReleaseKeyFocus(CPSProcessSerNum *psn);
 bool FWSSecureEventInputEnabled(void);
+bool FWSConnect(void);
+bool FWSConnectionsDenied(void);
 }
 
-/* One connection per process: its ID is the process's. */
+/* One connection per process: its ID is the process's (none for one that keeps from the window server). */
 CGSConnectionID
 CGSMainConnectionID(void)
 {
-    return (CGSConnectionID)getpid();
+    FWSConnect();
+    return FWSConnectionsDenied() ? 0 : (CGSConnectionID)getpid();
 }
 
 CGSConnectionID

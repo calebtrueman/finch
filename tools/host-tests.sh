@@ -62,7 +62,7 @@ COMPARE=(
     "javascriptcore-test|" "javascriptcore-swift-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
-    "carbon-events-test|" "hid-test|devices" "hid-test|"
+    "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|"
     "iokit-test|" "pdfkit-test|" "avkit-test|" "intents-test|" "gamecontroller-test|" "vision-test|" "cloudkit-test|"
     "avcapture-test|" "coreaudio-hal-test|" "coreaudio-overlay-test|" "corevideo-overlay-test|" "coremedia-overlay-test|" "coremidi-overlay-test|" "metal-overlay-test|" "compression-overlay-test|" "corelocation-overlay-test|" "videotoolbox-overlay-test|" "intents-overlay-test|" "quicklookui-overlay-test|" "cloudkit-overlay-test|" "avcomposition-test|" "avaudiomix-test|" "avmetadata-group-test|" "avaudiomix-output-test|" "avvideocomposition-test|" "avmedia-selection-test|" "avwriter-media-test|" "avmovie-test|" "avrender-sync-test|" "avasset-compat-test|" "avvariant-test|" "avmusic-event-test|" "avaudio-recorder-test|" "avaudio-sequencer-test|" "avaudio-midi-player-test|" "avcaption-test|" "avcaption-group-test|" "avcaption-conformer-test|" "avcaption-validator-test|" "avcaption-renderer-test|" "avsample-cursor-test|" "avsample-buffer-generator-test|" "avsample-buffer-layer-test|" "avsample-reference-test|" "avvideo-composition-reader-test|" "avtext-style-test|" "avdownload-values-test|" "avtimeformatter-test|" "avmedia-data-collector-test|" "avcontent-auth-test|" "avaudio-renderer-test|"
     "media-player-test|" "media-accessibility-test|" "corebluetooth-test|" "libsandbox-test|" "cryptotokenkit-test|" "widgetkit-test|"
