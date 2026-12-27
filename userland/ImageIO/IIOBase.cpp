@@ -110,9 +110,22 @@ IIOCodec::reset()
 
 /* ---- pixels ---------------------------------------------------------------- */
 
+static const void *
+no_bytes(void *info)
+{
+    return NULL;
+}
+
 CGImageRef
 IIOPixels::image()
 {
+    if (missing) {
+        static const CGDataProviderDirectCallbacks none = {0, no_bytes, NULL, NULL, NULL};
+        CGDataProviderRef p = CGDataProviderCreateDirect(NULL, (off_t)(bpr * h), &none);
+        CGImageRef im = CGImageCreate(w, h, bpc, bpp, bpr, space, info, p, NULL, true, intent);
+        CGDataProviderRelease(p);
+        return im;
+    }
     CFDataRef d = CFDataCreate(NULL, data.data(), (CFIndex)data.size());
     std::vector<uint8_t>().swap(data);
     CGDataProviderRef p = CGDataProviderCreateWithCFData(d);
@@ -157,9 +170,10 @@ IIOReadImage(CGImageRef im, IIOFloatImage &out)
     bool slot = ai != kCGImageAlphaNone && ai != kCGImageAlphaOnly;
     bool first = ai == kCGImageAlphaPremultipliedFirst || ai == kCGImageAlphaFirst || ai == kCGImageAlphaNoneSkipFirst;
     size_t nslots = nc + (slot ? 1 : 0);
-    if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16 && bpc != 32)
+    bool packed = bpc == 10;  /* three components in 32 bits, and two bits before or after them */
+    if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16 && bpc != 32 && !packed)
         return false;
-    if (bpp < nslots * bpc)
+    if (packed ? bpp != 32 || nc != 3 : bpp < nslots * bpc)
         return false;
 
     CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(im));
@@ -184,7 +198,14 @@ IIOReadImage(CGImageRef im, IIOFloatImage &out)
         const uint8_t *row = bytes + y * bpr;
         for (size_t x = 0; x < w; x++) {
             uint8_t px[16];
-            if (bpc < 8) {
+            if (packed) {
+                memcpy(px, row + 4 * x, 4);
+                uint32_t u = little ? (uint32_t)(px[0] | px[1] << 8 | px[2] << 16 | (uint32_t)px[3] << 24)
+                                    : ((uint32_t)px[0] << 24 | px[1] << 16 | px[2] << 8 | px[3]);
+                for (size_t k = 0; k < 3; k++)
+                    v[k + (first ? 1 : 0)] = (u >> ((first ? 20 : 22) - 10 * k) & 1023) / 1023.0;
+                v[first ? 0 : 3] = (first ? u >> 30 : u & 3) / 3.0;
+            } else if (bpc < 8) {
                 for (size_t s = 0; s < nslots; s++) {
                     size_t bit = x * bpp + s * bpc;
                     unsigned u = 0;

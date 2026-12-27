@@ -69,6 +69,13 @@ CGImageSourceGetTypeID(void)
 
 /* ---- formats -------------------------------------------------------------- */
 
+template <IIOHEIFType T>
+static IIOCodec *
+create_heif()
+{
+    return IIOCodecCreateHEIF(T);
+}
+
 static const struct Format {
     const char *uti;
     IIOCodec *(*create)();
@@ -77,6 +84,10 @@ static const struct Format {
     {"com.compuserve.gif", IIOCodecCreateGIF}, {"com.microsoft.ico", IIOCodecCreateICO},
     {"com.microsoft.bmp", IIOCodecCreateBMP}, {"org.webmproject.webp", IIOCodecCreateWebP},
     {"com.apple.icns", IIOCodecCreateICNS},      {"public.tiff", IIOCodecCreateTIFF},
+    /* in IIOHEIFType's order */
+    {"public.avci", create_heif<kIIOAVCI>},  {"public.avif", create_heif<kIIOAVIF>},
+    {"public.avis", create_heif<kIIOAVIS>},  {"public.heic", create_heif<kIIOHEIC>},
+    {"public.heics", create_heif<kIIOHEICS>}, {"public.heif", create_heif<kIIOHEIF>},
 };
 enum { kFormats = sizeof formats / sizeof formats[0] };
 
@@ -115,6 +126,8 @@ sniff(const uint8_t *p, size_t n)
         return 6;
     if (n >= 8 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) || (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42)))
         return 7;
+    if (IIOHEIFType type = IIOHEIFSniff(p, n))
+        return 8 + type - kIIOAVCI;
     return -1;
 }
 
@@ -266,7 +279,12 @@ CGImageSourceGetCount(CGImageSourceRef s)
 size_t
 CGImageSourceGetPrimaryImageIndex(CGImageSourceRef s)
 {
-    return 0;
+    if (!s)
+        return 0;
+    pthread_mutex_lock(&s->lock);
+    size_t i = s->codec ? s->codec->primary : 0;
+    pthread_mutex_unlock(&s->lock);
+    return i;
 }
 
 static size_t
@@ -296,7 +314,9 @@ CGImageSourceGetStatusAtIndex(CGImageSourceRef s, size_t i)
     pthread_mutex_lock(&s->lock);
     CGImageSourceStatus st;
     if (!s->type)
-        st = data_length(s) < 8 ? kCGImageStatusReadingHeader : kCGImageStatusUnknownType;
+        st = data_length(s) >= 5 ? kCGImageStatusUnknownType : s->final ? kCGImageStatusUnexpectedEOF : kCGImageStatusReadingHeader;
+    else if (s->codec->quiet_until_final && (i < s->codec->count || !s->codec->count))
+        st = s->final ? kCGImageStatusComplete : kCGImageStatusIncomplete;
     else if (i < s->codec->count)
         st = s->final || s->codec->ready[i] ? kCGImageStatusComplete : kCGImageStatusIncomplete;
     else
@@ -312,7 +332,7 @@ CGImageSourceCopyProperties(CGImageSourceRef s, CFDictionaryRef options)
         return NULL;
     pthread_mutex_lock(&s->lock);
     CFDictionaryRef r = NULL;
-    if (s->type) {
+    if (s->type && (s->final || !s->codec->quiet_until_final)) {
         IIODict d;
         d.i64(kCGImagePropertyFileSize, (int64_t)data_length(s));
         if (s->codec->container) {
@@ -466,14 +486,30 @@ resample(const std::vector<double> &src, size_t w, size_t h, size_t nc, size_t t
     return out;
 }
 
-CGImageRef
-IIOCreateScaledImage(CGImageRef full, int orientation, size_t max)
+/*
+ * The other side of a HEIF thumbnail: to the nearest even number, unless the
+ * side asked for is odd; `down`, for sequences in HEICS files, gray images with
+ * alpha and images that can't be decoded, to the even number below.
+ */
+static size_t
+heif_side(size_t max, size_t from, size_t longer, bool down)
 {
+    double v = (double)from * max / longer;
+    if (down)
+        return 2 * (from * max / longer / 2);
+    return max & 1 ? (size_t)lround(v) : 2 * (size_t)lround(v / 2);
+}
+
+CGImageRef
+IIOCreateScaledImage(CGImageRef full, int orientation, size_t max, IIOThumbnailStyle style)
+{
+    bool heif = style != kIIOPlainThumbnail, down = style == kIIOARGBThumbnail;
     IIOFloatImage f;
     bool ok = IIOReadImage(full, f);
     size_t src_bpc = CGImageGetBitsPerComponent(full);
     if (!ok || (f.n != 1 && f.n != 3))
         return NULL;
+    down = down || (heif && f.n == 1 && f.alpha);
 
     size_t W = f.w, H = f.h;
     size_t ow = orientation >= 5 ? H : W, oh = orientation >= 5 ? W : H;
@@ -481,9 +517,11 @@ IIOCreateScaledImage(CGImageRef full, int orientation, size_t max)
     size_t L = ow > oh ? ow : oh;
     if (max && max < L) {
         if (ow >= oh)
-            tw = max, th = (size_t)lround((double)oh * max / ow);
+            tw = max, th = heif ? heif_side(max, oh, ow, down) : (size_t)lround((double)oh * max / ow);
         else
-            th = max, tw = (size_t)lround((double)ow * max / oh);
+            th = max, tw = heif ? heif_side(max, ow, oh, down) : (size_t)lround((double)ow * max / oh);
+        if (heif && (!tw || !th || max == 1))
+            return NULL;
         if (!tw)
             tw = 1;
         if (!th)
@@ -515,6 +553,33 @@ IIOCreateScaledImage(CGImageRef full, int orientation, size_t max)
     IIOPixels out;
     out.intent = kCGRenderingIntentDefault;
     bool gray = f.n == 1;
+    if (style == kIIORGBAThumbnail) {
+        size_t n = (gray ? 1 : 4) + (gray && f.alpha ? 1 : 0);
+        uint32_t last = f.alpha ? kCGImageAlphaLast : gray ? kCGImageAlphaNone : kCGImageAlphaPremultipliedLast;
+        size_t bits = src_bpc == 10 ? 10 : src_bpc > 8 ? 16 : 8;
+        out.alloc(tw, th, bits, bits == 10 ? 32 : bits * n);
+        out.info = bits == 10 ? CGImageGetBitmapInfo(full) : (bits == 16 ? (uint32_t)kCGBitmapByteOrder16Little : 0) | last;
+        double top = (1 << bits) - 1;
+        for (size_t y = 0; y < th; y++)
+            for (size_t x = 0; x < tw; x++) {
+                double *a = &acc[(y * tw + x) * nc], al = a[f.n];
+                uint8_t *px = &out.data[y * out.bpr + x * out.bpp / 8];
+                uint32_t v[4] = {0, 0, 0, (uint32_t)top};
+                for (size_t k = 0; k < f.n; k++)
+                    v[k] = (uint32_t)lround(fmin(1, fmax(0, al > 0 ? a[k] / al : 0)) * top);
+                if (f.alpha)
+                    v[f.n] = (uint32_t)lround(fmin(1, fmax(0, al)) * top);
+                if (bits == 10) {
+                    uint32_t q = 3u << 30 | v[0] << 20 | v[1] << 10 | v[2];
+                    memcpy(px, &q, 4);
+                } else {
+                    for (size_t k = 0; k < n; k++)
+                        memcpy(px + k * bits / 8, &v[k], bits / 8);  /* little-endian */
+                }
+            }
+        out.set_space(CGColorSpaceRetain(f.space));
+        return out.image();
+    }
     bool sixteen = src_bpc == 16 && !f.alpha && !gray;
     if (gray && !f.alpha) {
         out.alloc(tw, th, 8, 8, 16);
@@ -562,6 +627,59 @@ IIOCreateScaledImage(CGImageRef full, int orientation, size_t max)
     return out.image();
 }
 
+/* An image like this one, of the size its thumbnail would have, and as little to show. */
+static CGImageRef
+create_missing_thumbnail(CGImageRef full, size_t max)
+{
+    size_t w = CGImageGetWidth(full), h = CGImageGetHeight(full);
+    IIOPixels px;
+    px.missing = true;
+    px.w = w, px.h = h;
+    if (max && w >= h && max < w)
+        px.w = max, px.h = heif_side(max, h, w, true);
+    else if (max && h > w && max < h)
+        px.h = max, px.w = heif_side(max, w, h, true);
+    px.bpc = CGImageGetBitsPerComponent(full), px.bpp = CGImageGetBitsPerPixel(full);
+    px.bpr = px.w * px.bpp / 8;
+    px.info = CGImageGetBitmapInfo(full);
+    px.set_space(CGColorSpaceRetain(CGImageGetColorSpace(full)));
+    return px.w && px.h ? px.image() : NULL;
+}
+
+/*
+ * A HEIF image's thumbnail: the one in the file when that is no bigger than
+ * asked for, else the image scaled down.
+ */
+static CGImageRef
+create_heif_thumbnail(CGImageSourceRef s, size_t i, bool always, bool if_absent, int orientation, size_t max)
+{
+    pthread_mutex_lock(&s->lock);
+    size_t w = 0, h = 0;
+    bool has = i < s->codec->count && s->codec->ready[i] && s->codec->thumbnail_size(i, &w, &h);
+    bool whole = s->codec->shows_whole_image_as_thumbnail();
+    IIOThumbnailStyle style = s->codec->thumbnail_style();
+    CGImageRef im = NULL;
+    IIOPixels px;
+    if (has && !always && (max ? max >= (w > h ? w : h) : !whole && !if_absent) && s->codec->decode_thumbnail(i, px) && px.space)
+        im = px.image();
+    pthread_mutex_unlock(&s->lock);
+    bool embedded = im;
+    if (!im && !max && !whole && !always)
+        return NULL;
+    if (!im)
+        im = CGImageSourceCreateImageAtIndex(s, i, NULL);
+    if (!im)
+        return NULL;
+    CGImageRef r = IIOCreateScaledImage(im, orientation, embedded ? 0 : max, style);
+    CFDataRef data = r ? NULL : CGDataProviderCopyData(CGImageGetDataProvider(im));
+    if (data)
+        CFRelease(data);
+    else if (!r)
+        r = create_missing_thumbnail(im, embedded ? 0 : max);
+    CGImageRelease(im);
+    return r;
+}
+
 CGImageRef
 CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef options)
 {
@@ -581,6 +699,9 @@ CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRe
     pthread_mutex_unlock(&s->lock);
     if (!transform)
         orientation = 1;
+    if (s->codec && s->codec->thumbnail_style() != kIIOPlainThumbnail)
+        return create_heif_thumbnail(s, i, always, IIOGetBool(options, kCGImageSourceCreateThumbnailFromImageIfAbsent),
+                                     orientation, max);
 
     CGImageRef full = CGImageSourceCreateImageAtIndex(s, i, NULL);
     if (!full)

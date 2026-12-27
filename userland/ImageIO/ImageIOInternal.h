@@ -100,6 +100,7 @@ struct IIOPixels {
     CGColorSpaceRef space = NULL;  /* owned */
     CGColorRenderingIntent intent = kCGRenderingIntentPerceptual;
     std::vector<uint8_t> data;
+    bool missing = false;  /* it can't be decoded: an image without data, as macOS gives for HEIF */
 
     IIOPixels() = default;
     IIOPixels(const IIOPixels &) = delete;
@@ -138,6 +139,12 @@ IIO_PRIVATE CGColorSpaceRef IIOSpaceFromICC(const uint8_t *p, size_t n, CGColorS
 
 /* ---- codecs ------------------------------------------------------------ */
 
+/*
+ * How macOS makes thumbnails: ARGB, sides to the nearest pixel; and for HEIF,
+ * sides to the nearest even one, and (but for HEIC sequences) RGBA.
+ */
+enum IIOThumbnailStyle { kIIOPlainThumbnail, kIIOARGBThumbnail, kIIORGBAThumbnail };
+
 struct IIOCodec {
     size_t count = 0;
     std::vector<bool> ready;            /* the frame's header is complete */
@@ -146,12 +153,22 @@ struct IIOCodec {
     std::vector<int> orientation;
     std::vector<CGMutableImageMetadataRef> metadata; /* owned; NULL or short where a frame has none */
 
+    size_t primary = 0;
+    bool quiet_until_final = false;     /* say nothing of a file until all of it is there */
+
     virtual ~IIOCodec();
     void reset();
     /* (Re)read headers from the bytes so far. */
     virtual void parse(const uint8_t *p, size_t n, bool final) = 0;
     /* Decode frame i from the bytes so far (partial images are allowed). */
     virtual bool decode(size_t i, const uint8_t *p, size_t n, IIOPixels &out) = 0;
+
+    /* The smaller image the file has of image i, when it has one. */
+    virtual bool thumbnail_size(size_t i, size_t *w, size_t *h) { return false; }
+    virtual bool decode_thumbnail(size_t i, IIOPixels &out) { return false; }
+    /* With no size asked for, the thumbnail is the whole image. */
+    virtual bool shows_whole_image_as_thumbnail() { return true; }
+    virtual IIOThumbnailStyle thumbnail_style() { return kIIOPlainThumbnail; }
 };
 
 IIO_PRIVATE IIOCodec *IIOCodecCreatePNG();
@@ -162,6 +179,11 @@ IIO_PRIVATE IIOCodec *IIOCodecCreateBMP();
 IIO_PRIVATE IIOCodec *IIOCodecCreateICO();
 IIO_PRIVATE IIOCodec *IIOCodecCreateICNS();
 IIO_PRIVATE IIOCodec *IIOCodecCreateTIFF();
+
+/* The kinds of HEIF file ImageIO tells apart, each a type of its own. */
+enum IIOHEIFType { kIIONotHEIF, kIIOAVCI, kIIOAVIF, kIIOAVIS, kIIOHEIC, kIIOHEICS, kIIOHEIF };
+IIO_PRIVATE IIOHEIFType IIOHEIFSniff(const uint8_t *p, size_t n);
+IIO_PRIVATE IIOCodec *IIOCodecCreateHEIF(IIOHEIFType type);
 
 /* PNG and BMP helpers shared with ICO. */
 IIO_PRIVATE CFDictionaryRef IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation,
@@ -200,7 +222,8 @@ IIO_PRIVATE bool IIOEncodeGIF(const std::vector<CGImageRef> &images, const std::
  * The image turned upright from an EXIF orientation (0 or 1: as it is) and
  * scaled down to at most `max` pixels on its longer side (0: any size).
  */
-IIO_PRIVATE CGImageRef IIOCreateScaledImage(CGImageRef im, int orientation, size_t max);
+IIO_PRIVATE CGImageRef IIOCreateScaledImage(CGImageRef im, int orientation, size_t max,
+                                             IIOThumbnailStyle style = kIIOPlainThumbnail);
 
 /* Delay times, as GIF and WebP report them. */
 IIO_PRIVATE void IIOAddDelay(IIODict &d, double unclamped);

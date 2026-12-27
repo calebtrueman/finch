@@ -853,9 +853,8 @@ fill(IIODict &d, const Table &table, CGImageMetadataRef m, bool (*wanted)(const 
 
 /* The dictionaries of a set of tags; what EXIF gave itself is in them already. */
 void
-fill_all(Dicts &d, CGImageMetadataRef m)
+fill_all(Dicts &d, CGImageMetadataRef m, bool tiff = false)
 {
-    bool tiff = false;
     for (CFIndex i = 0; i < CFArrayGetCount(m->tags) && !tiff; i++)
         tiff = CFEqual(((CGImageMetadataTagRef)CFArrayGetValueAtIndex(m->tags, i))->prefix, CFSTR("tiff"));
     if (tiff) {
@@ -983,7 +982,7 @@ IIOAddMetadataProperties(IIODict &props, const IIOBlocks &blocks, bool dpi, int 
 {
     Dicts d;
     CGMutableImageMetadataRef m = merge(blocks, d);
-    fill_all(d, m);
+    fill_all(d, m, blocks.tiff);
     double turn = 0, x = 0, y = 0, unit = 2;
     IIOGetDouble(d.tiff.d, kCGImagePropertyTIFFOrientation, &turn);
     IIOGetDouble(d.tiff.d, kCGImagePropertyTIFFXResolution, &x);

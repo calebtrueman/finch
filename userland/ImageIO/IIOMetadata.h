@@ -68,6 +68,7 @@ struct IIOBlocks {
     std::string xmp;
     std::vector<uint8_t> iptc;   /* IIM data sets */
     bool has_iptc = false;
+    bool tiff = false;           /* the container has {TIFF} properties of its own to add */
     bool iptc_changed = false;   /* the digest says IPTC was edited after the XMP */
     std::vector<std::pair<std::string, CFStringRef>> text;  /* PNG text by keyword (owned) */
 

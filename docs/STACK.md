@@ -8,7 +8,7 @@ updates this page; `tools/render-stack.sh` checks that the diagrams render.
 
 **As of 2026-12-26:** Accelerate is laid out as Apple's and has all of vDSP, vMisc
 (vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API; CoreData reads
-and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, email addresses and phone numbers.
+and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, email addresses and phone numbers; ImageIO reads AVIF, over dav1d.
 
 ## Layers
 
@@ -115,6 +115,7 @@ flowchart TB
     skia["Skia, FreeType,<br/>HarfBuzz"]:::upstream
     sqlite["SQLite"]:::upstream
     openssl["OpenSSL<br/>(static)"]:::upstream
+    dav1d["dav1d<br/>(static)"]:::upstream
     nghttp2["nghttp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     objc["libobjc"]:::apple
@@ -135,6 +136,7 @@ flowchart TB
     accelerate --> colorsync --> cf
     ct --> cg --> skia
     imageio --> cg
+    imageio --> dav1d
     ct --> cf
     foundation --> cf --> icu
     foundation --> security --> openssl
@@ -158,7 +160,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Desktop | Fieldwork shell: the Rail | Finch | Pinned and running apps, workbench switcher, app launcher ([design](design/FIELDWORK.md)) |
 | App frameworks | AppKit, UIFoundation, Cocoa, ApplicationServices | Finch | Windows, views, controls, text (TextKit 1 and 2), nibs and storyboards, Auto Layout, bindings, panels, drag and drop, Fieldwork and Classic themes ([design](design/APPKIT.md)) |
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |
-| App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
+| App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
 | App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers, filters on the CPU, asset catalogs |
 | App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL; Metal has no device yet |
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |

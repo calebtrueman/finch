@@ -356,7 +356,7 @@ The tests follow Foundation's:
   within 4 levels of Apple's (a different IDCT and upsampler), and on about
   700 PNGs and JPEGs from macOS itself the PNG pixels are identical.
 - Known gaps (ImageIO): Apple's CgBI ("crushed" iOS) PNGs are not read. No
-  HEIF writing.
+  HEIF writing, and HEIC images have no pixels (HEIF, 2026-12-26 below).
 - 2026-10-10: TIFF, Finch's own (`IIOTIFF.cpp`; Skia has no TIFF codec).
   Reading: every IFD a frame; strips or tiles, contiguous or planar;
   uncompressed, LZW (with the horizontal predictor), PackBits and Deflate;
@@ -561,6 +561,29 @@ The tests follow Foundation's:
   first), PNG keeps all authors, and changing the metadata of a PNG or TIFF
   really replaces the old EXIF. A non-ASCII `UserComment` is written as
   Unicode; macOS writes "?".
+- 2026-12-26: ImageIO reads HEIF (`IIOHEIF.cpp`): AVIF, HEIC, their sequences
+  and `mif1` files.
+  - **Container**, Finch's own reader, every length checked: items, grids,
+    `iden` items, crop, rotation and mirroring (as an orientation), alpha,
+    embedded thumbnails, Exif and XMP, ICC profiles and `nclx` codes with
+    macOS's names, sequences with delays and loops.
+  - **AVIF pixels** through dav1d, which VideoToolbox already uses: 8, 10 and
+    12 bits. Chroma is scaled as macOS scales it; 8-bit pixels are within one
+    level. CoreGraphics gained 10-bit packed images for this.
+  - **HEIC has no pixels.** Finch has no HEVC decoder, so such an image has its
+    size, properties and metadata but no data, which is what macOS gives for a
+    file it can't decode. A decoder would take the parameter sets in `hvcC` and
+    length-prefixed NAL units and give 8- or 10-bit planes: Main Still Picture,
+    Main and Main 10 intra pictures for stills, inter pictures for sequences,
+    and the range extensions for 4:2:2, 4:4:4 and monochrome. It needs a
+    permissive licence, and HEVC is covered by patent pools.
+  - `imageio-heif-test` builds its files box by box and compares everything
+    above, broken and cut-short files among them.
+  - Left: `CGImageSourceCopyAuxiliaryDataInfoAtIndex` returns NULL for depth
+    and gain maps; `iovl` items aren't read; thumbnails are scaled with
+    Finch's filter; an AVIF animation with an alpha track decodes, where macOS
+    finds no images; so does a file with an essential `pasp` property, where
+    macOS gives no data.
 - 2026-12-26: CoreText lays out, falls back and colours text as macOS does.
   - **Justification** (`CTJustify.cpp`), by the rule measured on macOS: a gap
     offers room on each side, more beside a space (half an em) than beside a
