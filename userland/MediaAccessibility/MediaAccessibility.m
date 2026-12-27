@@ -12,8 +12,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-const CFStringRef kMACaptionAppearanceSettingsChangedNotification = CFSTR("kMACaptionAppearanceSettingsChangedNotification");
-const CFStringRef kMAAudibleMediaSettingsChangedNotification = CFSTR("kMAAudibleMediaSettingsChangedNotification");
+const CFStringRef kMACaptionAppearanceSettingsChangedNotification = CFSTR("com.apple.mediaaccessibility.captionAppearanceSettingsChanged");
+/* (the name WebKit uses) */
+extern const CFStringRef kMAXCaptionAppearanceSettingsChangedNotification;
+const CFStringRef kMAXCaptionAppearanceSettingsChangedNotification = CFSTR("com.apple.mediaaccessibility.captionAppearanceSettingsChanged");
+const CFStringRef kMAAudibleMediaSettingsChangedNotification = CFSTR("com.apple.mediaaccessibility.audibleMediaSettingsChanged");
 CFStringRef const MAMediaCharacteristicDescribesMusicAndSoundForAccessibility = CFSTR("describes-music-and-sound-for-accessibility");
 CFStringRef const MAMediaCharacteristicTranscribesSpokenDialogForAccessibility = CFSTR("transcribes-spoken-dialog-for-accessibility");
 CFStringRef const MAMediaCharacteristicDescribesVideoForAccessibility = CFSTR("describes-video-for-accessibility");
@@ -132,6 +135,9 @@ static void MAWritePreference(const char *keyName, CFTypeRef value)
     CFPreferencesAppSynchronize(kPreferencesDomain);
     CFRelease(key);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(),
+        kMACaptionAppearanceSettingsChangedNotification, NULL, NULL, true);
+    /* (and in this process, where WebKit listens) */
+    CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
         kMACaptionAppearanceSettingsChangedNotification, NULL, NULL, true);
 }
 
@@ -362,6 +368,17 @@ CFArrayRef MAAudibleMediaCopyPreferredCharacteristics(void)
     if (value && CFGetTypeID(value) == CFArrayGetTypeID()) return value;
     if (value) CFRelease(value);
     return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+}
+
+/* Whether the user prefers video whose sound also describes the picture: NULL when they haven't said. */
+extern CFBooleanRef MAAudibleMediaPrefCopyPreferDescriptiveVideo(void);
+CFBooleanRef MAAudibleMediaPrefCopyPreferDescriptiveVideo(void)
+{
+    CFArrayRef preferred = MAAudibleMediaCopyPreferredCharacteristics();
+    Boolean described = CFArrayContainsValue(preferred, CFRangeMake(0, CFArrayGetCount(preferred)),
+        MAMediaCharacteristicDescribesVideoForAccessibility);
+    CFRelease(preferred);
+    return described ? CFRetain(kCFBooleanTrue) : NULL;
 }
 
 void MACaptionAppearanceDidDisplayCaptions(CFArrayRef strings)

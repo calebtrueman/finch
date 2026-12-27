@@ -2,8 +2,8 @@
 /*
  * Small private frameworks: SoftLinking's _sl_dlopen (the first of a list of paths that
  * opens; an error message when none does), AppSupport's bitmap files (images written and
- * read back), ChronoServices' timeline controller and UserManagement's manager. Compared
- * with Apple's.
+ * read back), ChronoServices' timeline controller, UserManagement's manager and the names
+ * TCC has for what a user allows. Compared with Apple's.
  */
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -57,6 +57,14 @@ main(void)
         Class U = objc_getClass("UMUserManager");
         id u = ((id(*)(id, SEL))objc_msgSend)(U, sel_registerName("sharedManager"));
         printf("user manager: %d, multi-user %d\n", u != nil, ((BOOL(*)(id, SEL))objc_msgSend)(u, sel_registerName("isMultiUser")));
+
+        /* (names only: what is allowed is the user's own) */
+        void *tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_NOW);
+        for (NSString *name in @[ @"kTCCServiceCamera", @"kTCCServiceMicrophone", @"kTCCServiceAccessibility",
+                                  @"kTCCServiceWebKitIntelligentTrackingPrevention" ]) {
+            CFStringRef *service = tcc ? dlsym(tcc, name.UTF8String) : NULL;
+            printf("%s: %s\n", name.UTF8String, service ? [(__bridge NSString *)*service UTF8String] : "missing");
+        }
     }
     return 0;
 }
