@@ -336,6 +336,7 @@ kills(void)
 	xpc_dictionary_set_fd(m, "fd", fds[1]);
 	r = xpc_connection_send_message_with_reply_sync(k->c, m);
 	p = (pid_t)xpc_dictionary_get_int64(r, "pid");
+	say_bool("a service ignores SIGTERM, and is told in another way", xpc_dictionary_get_bool(r, "term-ignored"));
 	xpc_connection_kill(k->c, SIGTERM);
 	struct pollfd pf = { .fd = fds[0], .events = POLLIN };
 	if (poll(&pf, 1, 5000) == 1) read(fds[0], text, sizeof(text) - 1);

@@ -25,6 +25,9 @@ describe(xpc_object_t request)
 
 	xpc_dictionary_set_int64(r, "pid", getpid());
 	xpc_dictionary_set_int64(r, "uid", getuid());
+	struct sigaction term = { 0 };
+	sigaction(SIGTERM, NULL, &term);
+	xpc_dictionary_set_bool(r, "term-ignored", term.sa_handler == SIG_IGN);
 	if (xpc_get_instance(uuid)) {
 		xpc_dictionary_set_uuid(r, "instance", uuid);
 	}

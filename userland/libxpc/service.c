@@ -552,14 +552,6 @@ _run_main_loop(void)
 	_misconfigured("unknown RunLoopType");
 }
 
-/* The dispatch source does the work; this only replaces the default action (and, unlike
- * SIG_IGN, isn't inherited by programs the service runs). */
-static void
-_on_sigterm(int sig)
-{
-	(void)sig;
-}
-
 /* Become the XPC service finch-init started this process as, and serve it forever. */
 void
 xpc_main(xpc_connection_handler_t handler)
@@ -580,8 +572,11 @@ xpc_main(xpc_connection_handler_t handler)
 	if (self != NULL) {
 		xpc_release(self);
 	}
-	/* On SIGTERM, tell the clients' connections and leave once nothing's left to finish. */
-	sigaction(SIGTERM, &(struct sigaction){ .sa_handler = _on_sigterm, .sa_flags = SA_RESTART }, NULL);
+	/* On SIGTERM, tell the clients' connections and leave once nothing's left to finish. The
+	 * dispatch source hears of an ignored signal. It has no handler, as on macOS: the return from
+	 * one is a system call (sigreturn) that a service's sandbox may refuse, as WebKit's do, and
+	 * then the process dies. */
+	signal(SIGTERM, SIG_IGN);
 	term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
 	    dispatch_queue_create("com.apple.xpc.transaction.sigterm", DISPATCH_QUEUE_SERIAL));
 	dispatch_source_set_event_handler(term, ^{
