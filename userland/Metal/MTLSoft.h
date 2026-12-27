@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* The software Metal device's objects (docs/design/METAL.md), shared between MTLSoft*.m. */
+#import <IOSurface/IOSurface.h>
+#import <Metal/Metal.h>
+#import <os/lock.h>
+#import "Soft/soft.h"
+
+/* What one of the calls this device can't carry out answers. */
+NSError *FinchMTLUnsupported(NSString *what);
+
+@interface FinchMTLDevice : NSObject <MTLDevice>
++ (FinchMTLDevice *)shared;
+@end
+
+/* Memory of the device's: what buffers, textures and heaps lie in. */
+@interface FinchMTLMemory : NSObject {
+@public
+    uint8_t *_bytes;
+    size_t _length;
+    void (^_deallocator)(void *, NSUInteger);
+    BOOL _mapped, _counted;
+}
+- (instancetype)initWithLength:(size_t)length;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(size_t)length deallocator:(void (^)(void *, NSUInteger))deallocator;
++ (NSUInteger)currentSize;
+@end
+
+@class FinchMTLHeap;
+
+@interface FinchMTLResource : NSObject <MTLResource> {
+@public
+    FinchMTLMemory *_memory;
+    uint8_t *_base;              /* in the memory */
+    NSUInteger _size;
+    MTLResourceOptions _options;
+    FinchMTLHeap *_heap;
+    NSUInteger _heapOffset;
+    BOOL _aliasable;
+}
+@end
+
+@interface FinchMTLBuffer : FinchMTLResource <MTLBuffer>
+@end
+
+@interface FinchMTLTexture : FinchMTLResource <MTLTexture> {
+@public
+    SoftTexture _t;              /* as shaders and copies see it */
+    uint64_t _handle;
+}
+@end
+
+@interface FinchMTLTexture ()
+- (void)finishWithDescriptor:(MTLTextureDescriptor *)d;
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bytesPerRow;
+@end
+
+/* Buffers and textures in memory of their own (a texture: or at a place in some); nil for
+   what the device can't have. FinchMTLTextureLayout answers the bytes one takes, or 0. */
+FinchMTLBuffer *FinchMTLBufferNew(FinchMTLMemory *memory, NSUInteger length, MTLResourceOptions options);
+FinchMTLTexture *FinchMTLTextureNew(MTLTextureDescriptor *d, FinchMTLMemory *memory, uint8_t *base);
+FinchMTLTexture *FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteger plane);
+uint64_t FinchMTLTextureLayout(MTLTextureDescriptor *d, SoftTexture *t);
+/* (MTLRuntime.m) */
+const char *MTLPixelFormatGetName(MTLPixelFormat format);
+
+@interface FinchMTLHeap : NSObject <MTLHeap>
+- (instancetype)initWithDescriptor:(MTLHeapDescriptor *)d;
+- (void)releaseRange:(NSUInteger)offset;
+@end
+
+@interface FinchMTLSamplerState : NSObject <MTLSamplerState> {
+@public
+    SoftSampler _s;
+    uint64_t _handle;
+}
+- (instancetype)initWithDescriptor:(MTLSamplerDescriptor *)d;
+- (FinchMTLSamplerState *)withMinClamp:(float)low maxClamp:(float)high;
+@end
+
+@interface FinchMTLDepthStencilState : NSObject <MTLDepthStencilState>
+- (instancetype)initWithDescriptor:(MTLDepthStencilDescriptor *)d;
+@property (readonly) MTLDepthStencilDescriptor *descriptor;
+@end
+
+@interface FinchMTLEvent : NSObject <MTLSharedEvent>
+- (void)waitFor:(uint64_t)value;
+@end
+
+@interface FinchMTLCommandQueue : NSObject <MTLCommandQueue>
+- (instancetype)initWithLimit:(NSUInteger)limit;
+@end
+
+@interface FinchMTLCommandBuffer : NSObject <MTLCommandBuffer>
+/* Work for when the buffer runs, in the order it was encoded. */
+- (void)encode:(void (^)(void))work;
+/* A copy of bytes that lives as long as the buffer, which shaders may read. */
+- (void *)copyBytes:(const void *)bytes length:(NSUInteger)length;
+- (void)failWith:(NSError *)error;
+@end
+
+@interface FinchMTLEncoder : NSObject <MTLCommandEncoder> {
+@public
+    FinchMTLCommandBuffer *_buffer;
+    BOOL _ended;
+}
+- (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer;
+@end
+
+@interface FinchMTLBlitEncoder : FinchMTLEncoder <MTLBlitCommandEncoder>
+@end

@@ -1609,6 +1609,12 @@ $(OUT)/finch-metal-test: metal-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
+# Metal's software device without shaders: memory, queues, blits (diff host and VM runs).
+all: $(OUT)/finch-metal-device-test
+$(OUT)/finch-metal-device-test: metal-device-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework IOSurface -framework Foundation
+
 # MetalKit: view state and resource errors when no Metal device is available.
 all: $(OUT)/finch-metalkit-test
 $(OUT)/finch-metalkit-test: metalkit-test.m

@@ -1,26 +1,42 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Metal, Finch's. Finch drives no GPU yet, so there are no Metal devices: the system
- * default device is nil and the device list is empty, as on a Mac without a
- * Metal-capable GPU, and apps take the paths they have for that. Descriptors work as the
+ * Metal, Finch's. Finch drives no GPU yet: unless a program asks for the software
+ * device, the system default device is nil and the device list is empty, as on a Mac
+ * without a Metal-capable GPU, and apps take the paths they have for that. Descriptors work as the
  * values they are (MTLDescriptors.m, with Apple's defaults): made, set, copied and
- * compared. Methods that need a device can't be reached without one.
+ * compared.
  */
 #import "Metal_Finch.h"
+#import "MTLSoft.h"
 #import <objc/runtime.h>
 
-/* --- devices: none --- */
+/* --- devices --- */
+
+/* The software device (MTLSoftDevice.m), for programs started with FINCH_METAL_SOFTWARE=1:
+   until it does all apps expect of the system's device, others get none. */
+static id<MTLDevice>
+device(void)
+{
+    static BOOL wanted;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      const char *v = getenv("FINCH_METAL_SOFTWARE");
+      wanted = v && !strcmp(v, "1");
+    });
+    return wanted ? FinchMTLDevice.shared : nil;
+}
 
 id<MTLDevice>
 MTLCreateSystemDefaultDevice(void)
 {
-    return nil;
+    return device();
 }
 
 NSArray<id<MTLDevice>> *
 MTLCopyAllDevices(void)
 {
-    return [[NSArray alloc] init];
+    id d = device();
+    return d ? [[NSArray alloc] initWithObjects:d, nil] : [[NSArray alloc] init];
 }
 
 /* The observer: something to hand back to MTLRemoveDeviceObserver. No device comes or
@@ -35,7 +51,7 @@ MTLCopyAllDevicesWithObserver(id<NSObject> __strong *observer, MTLDeviceNotifica
 {
     if (observer)
         *observer = [[FinchMTLDeviceObserver alloc] init];
-    return [[NSArray alloc] init];
+    return MTLCopyAllDevices();
 }
 
 void
@@ -46,7 +62,8 @@ MTLRemoveDeviceObserver(id<NSObject> observer)
 id<MTLDevice>
 MTLCopyDeviceForRegistryID(uint64_t registryID)
 {
-    return nil;
+    id<MTLDevice> d = device();
+    return d.registryID == registryID ? d : nil;
 }
 
 /* --- descriptors as values --- */

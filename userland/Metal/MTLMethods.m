@@ -57,6 +57,24 @@ RESETS(MTL4MachineLearningPipelineDescriptor)
 RESETS(MTL4RenderPipelineColorAttachmentDescriptorArray)
 RESETS(MTLLogicalToPhysicalColorAttachmentMap)
 
+/* The resource options are the three modes together, set either way. */
+#define RESOURCE_OPTIONS(cls) \
+    @implementation cls (FinchResourceOptions) \
+    -(MTLResourceOptions)resourceOptions \
+    { \
+        return self.cpuCacheMode << MTLResourceCPUCacheModeShift | self.storageMode << MTLResourceStorageModeShift | \
+               self.hazardTrackingMode << MTLResourceHazardTrackingModeShift; \
+    } \
+    -(void)setResourceOptions : (MTLResourceOptions)options \
+    { \
+        self.cpuCacheMode = (options & MTLResourceCPUCacheModeMask) >> MTLResourceCPUCacheModeShift; \
+        self.storageMode = (options & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift; \
+        self.hazardTrackingMode = (options & MTLResourceHazardTrackingModeMask) >> MTLResourceHazardTrackingModeShift; \
+    } \
+    @end
+RESOURCE_OPTIONS(MTLTextureDescriptor)
+RESOURCE_OPTIONS(MTLHeapDescriptor)
+
 @implementation MTLTextureDescriptor (FinchFactories)
 
 static NSUInteger
@@ -414,11 +432,19 @@ FACTORY(MTLVisibleFunctionTableDescriptor, visibleFunctionTableDescriptor)
 @end
 
 @implementation MTLSharedEventListener (FinchInit)
+- (instancetype)init { return [self initWithDispatchQueue:dispatch_queue_create("com.apple.Metal.SharedEventListener", DISPATCH_QUEUE_SERIAL)]; }
 - (instancetype)initWithDispatchQueue:(dispatch_queue_t)dispatchQueue
 {
-    if ((self = [self init]))
+    if ((self = [super init]))
         [self setValue:dispatchQueue forKey:@"dispatchQueue"];
     return self;
+}
++ (MTLSharedEventListener *)sharedListener
+{
+    static MTLSharedEventListener *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[MTLSharedEventListener alloc] init]; });
+    return shared;
 }
 @end
 
