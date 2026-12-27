@@ -137,6 +137,17 @@ static BOOL is_writable(id item)
     return services;
 }
 
+/* Of some kinds only: 1 shares, 2 views, 4 edits. Finch's services all share. */
++ (NSArray *)sharingServicesForItems:(NSArray *)items mask:(NSUInteger)kinds
+{
+    return kinds & 1 ? [self sharingServicesForItems:items] : @[];
+}
+
++ (void)getSharingServicesForItems:(NSArray *)items mask:(NSUInteger)kinds completion:(void (^)(NSArray *services))completion
+{
+    dispatch_async(dispatch_get_main_queue(), ^{ completion([self sharingServicesForItems:items mask:kinds]); });
+}
+
 - (id<NSSharingServiceDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSSharingServiceDelegate>)delegate { _delegate = delegate; }
 - (NSString *)title { return _title; }
@@ -306,6 +317,11 @@ static BOOL is_writable(id item)
 /* Nothing stays open: -showRelativeToRect:... returns when its menu closes. */
 - (void)close
 {
+}
+
+- (NSMenuItem *)standardShareMenuItemRelativeToRect:(NSRect)rect ofView:(NSView *)view preferredEdge:(NSRectEdge)edge
+{
+    return [self standardShareMenuItem];
 }
 
 - (NSMenuItem *)standardShareMenuItem

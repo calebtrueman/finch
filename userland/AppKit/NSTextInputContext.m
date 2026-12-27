@@ -90,6 +90,22 @@ static NSTextInputContext *active_context;
     return NO;
 }
 
+/*
+ * The same in WebKit's steps, which let an input method answer later: the event itself, what an input method makes of
+ * it (nothing: there is none), and then what the keyboard layout does.
+ */
+- (void)handleEvent:(NSEvent *)event completionHandler:(void (^)(BOOL handled))completionHandler
+{
+    completionHandler([self handleEvent:event]);
+}
+
+- (void)handleEventByInputMethod:(NSEvent *)event completionHandler:(void (^)(BOOL handled))completionHandler
+{
+    completionHandler(NO);
+}
+
+- (BOOL)handleEventByKeyboardLayout:(NSEvent *)event { return [self handleEvent:event]; }
+
 - (void)discardMarkedText
 {
     if ([(id)_client respondsToSelector:@selector(hasMarkedText)] && [_client hasMarkedText] &&

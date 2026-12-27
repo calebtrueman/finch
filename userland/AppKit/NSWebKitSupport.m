@@ -515,6 +515,11 @@ static const char centered_look;
 - (void *)_eventRef { return NULL; }
 @end
 
+@implementation NSView (FinchWebKitContext)
+/* What a view is part of, such as a form (8), as far as it changes how controls look. Finch's look the same in all. */
+- (NSInteger)_semanticContext { return 0; }
+@end
+
 @implementation NSAppearance (FinchWebKit)
 /* Whether controls have the sizes that came with macOS 26: Finch's are the older ones. */
 - (BOOL)_usesMetricsAppearance { return NO; }
@@ -523,8 +528,21 @@ static const char centered_look;
 @implementation NSSpellChecker (FinchWebKit)
 + (BOOL)grammarCheckingEnabled { return NO; }
 + (NSColor *)correctionIndicatorUnderlineColor { return [NSColor systemBlueColor]; }
+/* (nor words suggested as one types) */
++ (BOOL)isAutomaticInlineCompletionEnabled { return NO; }
+- (NSTextCheckingResult *)completionCandidateFromCandidates:(NSArray<NSTextCheckingResult *> *)candidates { return nil; }
 /* (there's no spell server to start) */
 - (void)_preflightChosenSpellServer {}
+/* Grammar isn't checked: no results, right away. */
+- (NSInteger)requestGrammarCheckingOfString:(NSString *)string range:(NSRange)range language:(NSString *)language
+                                    options:(NSDictionary *)options
+                          completionHandler:(void (^)(NSInteger sequence, NSArray<NSTextCheckingResult *> *results))completionHandler
+{
+    NSInteger sequence = [NSSpellChecker uniqueSpellDocumentTag];
+    if (completionHandler)
+        completionHandler(sequence, @[]);
+    return sequence;
+}
 - (BOOL)deletesAutospaceBeforeString:(NSString *)string language:(NSString *)language { return NO; }
 @end
 
@@ -533,6 +551,18 @@ static const char centered_look;
 @end
 
 @implementation NSImage (FinchWebKit)
++ (NSImage *)imageWithImageRep:(NSImageRep *)rep
+{
+    NSImage *image = [[[self alloc] initWithSize:rep.size] autorelease];
+    [image addRepresentation:rep];
+    return image;
+}
+
++ (NSImage *)imageWithPrivateSystemSymbolName:(NSString *)name accessibilityDescription:(NSString *)description
+{
+    return [self imageWithSystemSymbolName:name accessibilityDescription:description];
+}
+
 /* Drawing into the image at the size of a rectangle, through the hint's transform. */
 - (void)lockFocusWithRect:(NSRect)rect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints flipped:(BOOL)flipped
 {

@@ -1083,6 +1083,8 @@ STANDARD(orangeColor, rgb_in([NSColorSpace sRGBColorSpace], 1, 0.5, 0, 1))
 STANDARD(purpleColor, rgb_in([NSColorSpace sRGBColorSpace], 0.5, 0, 0.5, 1))
 STANDARD(brownColor, rgb_in([NSColorSpace sRGBColorSpace], 0.6, 0.4, 0.2, 1))
 
+static NSColor *app_accent;
+void FinchSetAccentColor(NSColor *color);
 #define SYSTEM(sel) \
     +(NSColor *)sel { return system_color(@#sel); }
 SYSTEM(labelColor)
@@ -1135,7 +1137,15 @@ SYSTEM(secondarySystemFillColor)
 SYSTEM(tertiarySystemFillColor)
 SYSTEM(quaternarySystemFillColor)
 SYSTEM(quinarySystemFillColor)
-SYSTEM(controlAccentColor)
+/* (the app's own instead, in a process that shows another's content) */
++ (NSColor *)controlAccentColor
+{
+    @synchronized([NSColor class]) {
+        if (app_accent)
+            return [[app_accent retain] autorelease];
+    }
+    return system_color(@"controlAccentColor");
+}
 SYSTEM(highlightColor)
 SYSTEM(shadowColor)
 SYSTEM(controlHighlightColor)
@@ -1517,3 +1527,12 @@ FinchGradientColor(NSColorSpace *space, const CGFloat *c, NSInteger n)
 }
 
 @end
+
+void
+FinchSetAccentColor(NSColor *color)
+{
+    @synchronized([NSColor class]) {
+        [app_accent autorelease];
+        app_accent = [color copy];
+    }
+}

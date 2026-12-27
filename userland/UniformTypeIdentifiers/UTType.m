@@ -486,6 +486,31 @@ for_tag(NSString *tag, NSString *tagClass, UTType *supertype, BOOL all, NSMutabl
     return set;
 }
 
+/* (the two below are for WebKit) The types it conforms to directly. */
+- (NSOrderedSet<UTType *> *)_parentTypes
+{
+    NSMutableOrderedSet *parents = [NSMutableOrderedSet orderedSet];
+    for (NSString *identifier in [self _finchParents]) {
+        UTType *t = type_for(identifier);
+        if (t)
+            [parents addObject:t];
+    }
+    return parents;
+}
+
++ (void)_enumerateAllDeclaredTypesUsingBlock:(void (^)(UTType *type, BOOL *stop))block
+{
+    setup();
+    BOOL stop = NO;
+    for (NSString *key in [[decls allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        UTType *t = type_for(decls[key].identifier);
+        if (t)
+            block(t, &stop);
+        if (stop)
+            return;
+    }
+}
+
 - (BOOL)conformsToType:(UTType *)type
 {
     return [self isEqual:type] || [[self supertypes] containsObject:type];

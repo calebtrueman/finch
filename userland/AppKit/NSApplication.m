@@ -336,7 +336,22 @@ FinchApplicationWindowOrderedOut(NSWindow *window)
 
 #pragma mark - Events
 
+static void set_current(NSApplication *app, NSEvent *e);
+extern void FinchSetAccentColor(NSColor *color); /* NSColor.m */
+
 - (NSEvent *)currentEvent { return _currentEvent; }
+/* (WebKit sends a key event again, once a page has not used it) */
+- (void)_setCurrentEvent:(NSEvent *)event { set_current(self, event); }
+
+/*
+ * For WebKit's processes, which have an application object but no windows: it is there for accessibility, wants
+ * nothing from the Dock (Finch's applications ask it for nothing until they have a tile), and has the accent colour
+ * of the app that shows the page.
+ */
++ (void)_accessibilityInitialize { [self sharedApplication]; }
++ (void)_preventDockConnections {}
+- (NSColor *)_effectiveAccentColor { return [NSColor controlAccentColor]; }
+- (void)_setAccentColor:(NSColor *)color { FinchSetAccentColor(color); }
 
 static void
 set_current(NSApplication *app, NSEvent *e)

@@ -673,8 +673,23 @@ __attribute__((visibility("default")))
 + (BOOL)isRemoteUIApp;
 @end
 
+/*
+ * An element of another process, such as the page in a web view, named by a token that process made. Finch's
+ * accessibility doesn't go from one process into another yet: elements have no tokens, so there is nothing to make
+ * a remote one from, and assistive programs find a web view empty.
+ */
+static BOOL remote_ui_app;
 @implementation NSAccessibilityRemoteUIElement
-+ (BOOL)isRemoteUIApp { return NO; }
++ (BOOL)isRemoteUIApp { return remote_ui_app; }
++ (void)setRemoteUIApp:(BOOL)flag { remote_ui_app = flag; }
++ (NSData *)remoteTokenForLocalUIElement:(id)element { return nil; }
++ (void)registerRemoteUIProcessIdentifier:(pid_t)pid {}
++ (void)unregisterRemoteUIProcessIdentifier:(pid_t)pid {}
+- (instancetype)initWithRemoteToken:(NSData *)token
+{
+    [self release];
+    return nil;
+}
 @end
 
 #pragma mark - Accent colour
