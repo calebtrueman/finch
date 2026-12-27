@@ -124,19 +124,6 @@ index 1e701602..127a4daa 100644
          auto initialMomentumDelta = velocity / momentumFrameRate;
          return toRawPlatformDelta(initialMomentumDelta);
      }());
-diff --git a/Source/WebKit/WebKit.xcodeproj/project.pbxproj b/Source/WebKit/WebKit.xcodeproj/project.pbxproj
-index 99dfe4d8..c23bb62f 100644
---- a/Source/WebKit/WebKit.xcodeproj/project.pbxproj
-+++ b/Source/WebKit/WebKit.xcodeproj/project.pbxproj
-@@ -1317,7 +1317,7 @@
- 		5289527F2C7077B000D0357E /* WKRKEntity.h in Headers */ = {isa = PBXBuildFile; fileRef = 5289527E2C7077B000D0357E /* WKRKEntity.h */; };
- 		528952812C70797900D0357E /* WKRKEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528952802C70797900D0357E /* WKRKEntity.swift */; };
- 		528C37C1195CBB1A00D8B9CC /* WKBackForwardListPrivate.h in Headers */ = {isa = PBXBuildFile; fileRef = 1A9F28101958F478008CAC72 /* WKBackForwardListPrivate.h */; settings = {ATTRIBUTES = (Private, ); }; };
--		52A69BEA286CFFAC00893E8F /* CryptoTokenKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 52A69BE9286CFFAC00893E8F /* CryptoTokenKit.framework */; };
-+		52A69BEA286CFFAC00893E8F /* CryptoTokenKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 52A69BE9286CFFAC00893E8F /* CryptoTokenKit.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
- 		52B060F92B745E4D009B1666 /* CoreIPCCVPixelBufferRef.mm in Sources */ = {isa = PBXBuildFile; fileRef = 52B060F82B745E00009B1666 /* CoreIPCCVPixelBufferRef.mm */; };
- 		52C3C26528651F860005BE6E /* WKBrowsingContextHandlePrivate.h in Headers */ = {isa = PBXBuildFile; fileRef = 52C3C26428651F860005BE6E /* WKBrowsingContextHandlePrivate.h */; settings = {ATTRIBUTES = (Private, ); }; };
- 		52CDC5C42731DA0D00A3E3EB /* VirtualAuthenticatorConfiguration.h in Headers */ = {isa = PBXBuildFile; fileRef = 52CDC5BD2731DA0C00A3E3EB /* VirtualAuthenticatorConfiguration.h */; };
 diff --git a/Source/WebKit/config.h b/Source/WebKit/config.h
 index 0e3a617d..fab9e99a 100644
 --- a/Source/WebKit/config.h
@@ -163,6 +150,28 @@ index 0e3a617d..fab9e99a 100644
  // ENABLE_WEBDRIVER_ACTIONS_API represents whether mouse, keyboard, touch or wheel interactions are defined
  #if ENABLE(WEBDRIVER_MOUSE_INTERACTIONS) || ENABLE(WEBDRIVER_KEYBOARD_INTERACTIONS) || ENABLE(WEBDRIVER_TOUCH_INTERACTIONS) || ENABLE(WEBDRIVER_WHEEL_INTERACTIONS)
  #define ENABLE_WEBDRIVER_ACTIONS_API 1
+diff --git a/Source/WebKit/webpushd/PushService.mm b/Source/WebKit/webpushd/PushService.mm
+index 281dbc3f..98f7d47a 100644
+--- a/Source/WebKit/webpushd/PushService.mm
++++ b/Source/WebKit/webpushd/PushService.mm
+@@ -62,6 +62,8 @@
+ // for ourselves, so let's limit ourselves to a reasonable amount of topics.
+ static constexpr size_t maxTopicCount = 64;
+ 
++WTF_MAKE_TZONE_ALLOCATED_IMPL(PushService);
++
+ #if HAVE(APPLE_PUSH_SERVICE_URL_TOKEN_SUPPORT)
+ 
+ #if !HAVE(MOBILE_KEY_BAG)
+@@ -125,8 +127,6 @@ static void performAfterFirstUnlock(Function<void()>&& function)
+ 
+ #endif
+ 
+-WTF_MAKE_TZONE_ALLOCATED_IMPL(PushService);
+-
+ void PushService::create(const String& incomingPushServiceName, const String& databasePath, IncomingPushMessageHandler&& messageHandler, CompletionHandler<void(RefPtr<PushService>&&)>&& creationHandler)
+ {
+     auto transaction = adoptOSObject(os_transaction_create("com.apple.webkit.webpushd.push-service-init"));
 diff --git a/Source/WebKit/webpushd/WebPushDaemon.mm b/Source/WebKit/webpushd/WebPushDaemon.mm
 index fb8d57ad..6c383894 100644
 --- a/Source/WebKit/webpushd/WebPushDaemon.mm
