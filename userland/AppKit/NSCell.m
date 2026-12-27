@@ -1403,6 +1403,9 @@ up:
     return nil;
 }
 
+/* Where a cell's text goes, drawn or edited: its drawing rectangle, but for cells that keep room for more. */
+- (NSRect)_finchTextRectForBounds:(NSRect)rect { return [self drawingRectForBounds:rect]; }
+
 /* Put the field editor over the cell's text and give it the cell's string. */
 - (void)_finchSetUpEditor:(NSText *)editor rect:(NSRect)rect inView:(NSView *)view delegate:(id)delegate
 {
@@ -1410,7 +1413,7 @@ up:
     [self setUpFieldEditorAttributes:editor];
     /* the editor sits on the text's rectangle; its 2-point line padding lines its text up
        with the cell's */
-    NSRect r = [self drawingRectForBounds:rect];
+    NSRect r = [self _finchTextRectForBounds:rect];
     NSFont *f = _font ?: [NSFont systemFontOfSize:0];
     if (![self wraps]) {
         /* one line, centred as the cell draws it */

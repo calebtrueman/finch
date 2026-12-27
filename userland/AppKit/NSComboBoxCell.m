@@ -196,6 +196,8 @@
 {
     NSRect rect = [self drawingRectForBounds:r]; rect.origin.x += 4; rect.size.width = MAX(0, rect.size.width - 38); return rect;
 }
+/* The text is as far in as a text field's, and stops short of the button. */
+- (NSRect)_finchTextRectForBounds:(NSRect)r { return [self titleRectForBounds:r]; }
 - (NSSize)cellSizeForBounds:(NSRect)r
 {
     NSSize s = [super cellSizeForBounds:r]; s.width += 30;

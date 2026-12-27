@@ -540,6 +540,8 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
             FinchFillPart(body, radius, in, [NSColor quaternarySystemFillColor]);
         BOOL flipped = [view isFlipped];
         CGFloat thick = NSHeight(body) > 15 ? 2 : 1;
+        if (thick == 1)
+            in = NSIntersectionRect(r, body); /* (mini: on the outline, clear of the letters' tails) */
         NSRect rule = NSMakeRect(NSMinX(in), flipped ? NSMaxY(in) - thick : NSMinY(in), NSWidth(in), thick);
         if (look & FinchLookOn)
             FinchFillPart(body, radius, rule, FinchDisabled(FinchAccentColor(), !(look & FinchLookDisabled)));

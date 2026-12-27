@@ -240,12 +240,17 @@
 
 - (void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)controlView
 {
-    if ([self _finchIsEditing])
-        return;
     NSAttributedString *s = [self attributedStringValue];
+    if ([self _finchIsEditing]) {
+        /* the editor shows the text; the placeholder shows behind it while there is none */
+        NSText *ed = [controlView respondsToSelector:@selector(currentEditor)] ? [(NSControl *)controlView currentEditor] : nil;
+        if (!ed || [[ed string] length] || ![_placeholder length])
+            return;
+        s = nil;
+    }
     if (![s length] && [_placeholder length])
         s = [self _finchPlaceholder];
-    FinchDrawCellText(s, NSInsetRect([self drawingRectForBounds:frame], 2, 0), [controlView isFlipped]);
+    FinchDrawCellText(s, NSInsetRect([self _finchTextRectForBounds:frame], 2, 0), [controlView isFlipped]);
 }
 
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)controlView

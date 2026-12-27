@@ -308,7 +308,11 @@ tcell(NSTextField *t)
 - (BOOL)textShouldEndEditing:(NSText *)text { return [super textShouldEndEditing:text]; }
 - (void)textDidBeginEditing:(NSNotification *)note { [super textDidBeginEditing:note]; }
 - (void)textDidEndEditing:(NSNotification *)note { [super textDidEndEditing:note]; }
-- (void)textDidChange:(NSNotification *)note { [super textDidChange:note]; }
+- (void)textDidChange:(NSNotification *)note
+{
+    [self setNeedsDisplay:YES]; /* (the placeholder comes and goes) */
+    [super textDidChange:note];
+}
 
 - (void)resetCursorRects
 {

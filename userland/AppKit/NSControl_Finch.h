@@ -58,6 +58,7 @@ FINCH_PRIVATE NSTextAlignment FinchAlignmentFromArchive(unsigned v);
 FINCH_PRIVATE unsigned FinchAlignmentToArchive(NSTextAlignment a);
 
 @interface NSCell (FinchControls)
+- (NSRect)_finchTextRectForBounds:(NSRect)rect; /* where its text is drawn and edited */
 /* The cell's mask from -sendActionOn: (without changing it). */
 - (NSEventMask)_finchActionMask;
 /* The field editor is editing the cell: its text isn't drawn. */
