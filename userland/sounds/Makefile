@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Finch's alert sound (mksound.py, made here), where macOS keeps its system sounds.
+# Finch's sounds (mksound.py, made here), where macOS keeps its system sounds: its alert
+# sound, and one for each name apps know from macOS.
 FINCH := $(abspath ../..)
 ROOT  ?= $(FINCH)/build/root
+SOUNDS := $(ROOT)/System/Library/Sounds
 
-all: $(ROOT)/System/Library/Sounds/Finch.aiff
+all: $(SOUNDS)/Tink.aiff
 
-$(ROOT)/System/Library/Sounds/Finch.aiff: mksound.py
-	@mkdir -p $(dir $@)
-	python3 mksound.py $@
+# (one run makes them all)
+$(SOUNDS)/Tink.aiff: mksound.py
+	python3 mksound.py $(SOUNDS)
 
 .PHONY: all

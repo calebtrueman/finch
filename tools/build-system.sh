@@ -324,7 +324,7 @@ steps=(
     "pboard|make -s -C userland/pboard"
     # pbcopy and pbpaste (the pasteboard from the command line)
     "pbcopy|make -s -C userland/pbcopy"
-    # Finch's alert sound (made by userland/sounds/mksound.py)
+    # Finch's sounds (made by userland/sounds/mksound.py)
     "sounds|make -s -C userland/sounds"
     # finch-update (signed updates, checked with Finch's Security)
     "update|make -s -C userland/update"
