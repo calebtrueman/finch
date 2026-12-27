@@ -637,7 +637,7 @@ test_showing(void)
     in.position = CGPointZero;
     in.preservesFlip = YES;
     [window.contentView.layer setNeedsDisplay];
-    pump(0.3);
+    until(^{ return (BOOL)(look(15, 135) == 0xff0000); });
     NSData *kept = picture();
     printf("keeping the flip, the other way up but its pictures not: %d %06x %06x\n", different(kept, direct) > 1000, at(kept, 15, 135), at(kept, 15, 165));
     save(kept, "kept");
@@ -702,8 +702,8 @@ test_buffers(void)
     CALayerHost *h = show(contextId, CGPointZero);
     int torn = 0, changes = 0;
     uint32_t last = 0xffffff;
-    double end = CACurrentMediaTime() + 2;
-    while (CACurrentMediaTime() < end) {
+    /* (two seconds, or as long as a slow machine needs) */
+    for (double began = CACurrentMediaTime(); CACurrentMediaTime() < began + (changes > 10 ? 2 : 60);) {
         pump(0.004);
         NSData *p = picture();
         uint32_t top = at(p, 50, 110), bottom = at(p, 50, 190);
@@ -799,11 +799,15 @@ test_animation(void)
     Other o = start();
     show(number(ask(o, @"pair")), CGPointMake(20, 20));
     until(^{ return (BOOL)(look(30, 160) == 0xff0000); });
-    ask(o, @"move 1.5");
+    /* (as long as a slow machine needs to draw it a good many times) */
+    double began = CACurrentMediaTime();
+    for (int i = 0; i < 5; i++) pump(0.01), picture();
+    double seconds = MAX(1.5, (CACurrentMediaTime() - began) / 5 * 40);
+    ask(o, [NSString stringWithFormat:@"move %g", seconds]);
     int back = 0;
     NSMutableSet *seen = [NSMutableSet set];
     int last = 0;
-    for (double end = CACurrentMediaTime() + 1.3; CACurrentMediaTime() < end;) {
+    for (double end = CACurrentMediaTime() + seconds - .2; CACurrentMediaTime() < end;) {
         pump(0.01);
         NSData *p = picture();
         int x = 299;
