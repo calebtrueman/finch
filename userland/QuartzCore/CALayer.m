@@ -79,6 +79,7 @@ set_color(CGColorRef *slot, CGColorRef c)
     NSMutableArray<CALayer *> *_sublayers;
     CALayer *_mask;
     id _contents;
+    IOSurfaceRef _inUse; /* the surface it shows as of the last commit */
     CGRect _contentsRect, _contentsCenter;
     CALayerContentsGravity _contentsGravity;
     CALayerContentsFilter _minFilter, _magFilter;
@@ -292,6 +293,10 @@ copy_ivars(Class cls, id from, id to)
     [_sublayers release];
     [_mask release];
     [_contents release];
+    if (_inUse) {
+        IOSurfaceDecrementUseCount(_inUse);
+        CFRelease(_inUse);
+    }
     [_contentsGravity release];
     [_minFilter release];
     [_magFilter release];
@@ -970,6 +975,20 @@ between(CALayer *from, CALayer *to)
 {
     [_shown removeAllObjects];
     _committedTiming = _timing;
+    /* As on macOS, a surface is in use while a layer shows it: who draws into several by turns
+       (Chromium does) asks which of them may be drawn into. */
+    IOSurfaceRef now = _f.committed && _contents ? FinchContentsSurface(_contents) : NULL;
+    if (now == _inUse)
+        return;
+    if (now) {
+        CFRetain(now);
+        IOSurfaceIncrementUseCount(now);
+    }
+    if (_inUse) {
+        IOSurfaceDecrementUseCount(_inUse);
+        CFRelease(_inUse);
+    }
+    _inUse = now;
 }
 
 /* A property is about to change: until the next commit the old value shows, and the key's

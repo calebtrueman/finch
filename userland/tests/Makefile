@@ -978,6 +978,11 @@ $(OUT)/finch-appkit-busy-loop-test: appkit-busy-loop-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -o $@ $< -framework AppKit
 
+all: $(OUT)/finch-appkit-layer-surface-test
+$(OUT)/finch-appkit-layer-surface-test: appkit-layer-surface-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -o $@ $< -framework AppKit
+
 # Alerts, sheets, open and save panels and launching on the window server (Finch-only: compare with
 # appkit-panels-window-test.expected).
 $(OUT)/finch-appkit-panels-window-test: appkit-panels-window-test.m
@@ -2093,9 +2098,10 @@ $(OUT)/finch-appkit-avplayer-test: appkit-avplayer-test.m avmovie.h avframes.h
 $(OUT)/finch-opengl-test: opengl-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework OpenGL
-$(OUT)/finch-opengl-core-test: opengl-core-test.c
+$(OUT)/finch-opengl-core-test: opengl-core-test.c jit.entitlements
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework OpenGL
+	codesign -f -s - --entitlements jit.entitlements $@
 $(OUT)/finch-appkit-opengl-test: appkit-opengl-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework OpenGL -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
