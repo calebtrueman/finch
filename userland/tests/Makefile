@@ -28,7 +28,7 @@ all: $(OUT)/finch-coreservices-mp-timers-test
 all: $(OUT)/finch-coreservices-identity-test
 all: $(OUT)/finch-media-player-test $(OUT)/finch-media-accessibility-test
 all: $(OUT)/finch-corebluetooth-test $(OUT)/finch-corebluetooth-unsupported-test
-all: $(OUT)/finch-libsandbox-test
+all: $(OUT)/finch-libsandbox-test $(OUT)/finch-quarantine-process-test
 all: $(OUT)/finch-sandbox-enforcement-proof-test $(OUT)/finch-sandbox-profile-test
 all: $(OUT)/finch-notify-access-test $(OUT)/finch-sandbox-request-test
 all: $(OUT)/finch-notify-path-access-test
@@ -67,6 +67,9 @@ $(OUT)/finch-corebluetooth-unsupported-test: corebluetooth-unsupported-test.m
 $(OUT)/finch-libsandbox-test: libsandbox-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -lsandbox
+$(OUT)/finch-quarantine-process-test: quarantine-process-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
 $(OUT)/finch-cryptotokenkit-test: cryptotokenkit-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-availability -Wno-deprecated-declarations -o $@ $< -framework CryptoTokenKit

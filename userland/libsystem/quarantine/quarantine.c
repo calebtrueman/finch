@@ -15,17 +15,19 @@
  * checks them against it.
  *
  * Applying a record writes the attribute as given. Apple's library applies it
- * through the closed Quarantine kernel policy, which also stamps the current
- * time, sets the agent from the calling app and adds policy flags (0x80,
- * 0x200). Finch has no quarantine policy yet (FINCH-NOT-YET).
+ * through the Quarantine kernel policy, which also stamps the current time,
+ * sets the agent from the calling app and adds policy flags (0x80, 0x200).
+ * Finch's doesn't do that yet (FINCH-NOT-YET).
  *
- * Processes. Process quarantine (files a process creates are quarantined
- * automatically) lives in Apple's closed Quarantine kernel policy. Finch can't
- * apply it yet: process objects work in memory, but no process is quarantined
- * and applying one fails with ENOTSUP (FINCH-NOT-YET).
+ * Processes. The kernel policy named "Quarantine" keeps a process's record and
+ * marks the files the process makes. These calls pass records to it as Apple's
+ * library does (read from macOS 26.4's); the policy itself is still Apple's
+ * kernel extension, from the KDK. Without one the calls
+ * fail, and so do these: nothing pretends to be quarantined. Path
+ * exclusion patterns and tracking data aren't implemented.
  *
  * Responsibility (which app a helper process works for) is tracked by the
- * same kernel policy. On Finch every process is responsible for itself.
+ * same kernel policy.
  */
 
 #include <errno.h>
@@ -428,12 +430,75 @@ qtn_proc_t _qtn_proc_alloc(void) { return record_alloc(); }
 void _qtn_proc_free(qtn_proc_t qp) { free(qp); }
 qtn_proc_t _qtn_proc_clone(qtn_proc_t qp) { return _qtn_file_clone(qp); }
 int _qtn_proc_init(qtn_proc_t qp) { return _qtn_file_init(qp); }
-int _qtn_proc_init_with_self(qtn_proc_t qp) { (void)qp; return QTN_NOT_QUARANTINED; }
-int qtn_proc_init_with_pid(qtn_proc_t qp, pid_t pid) { (void)qp; (void)pid; return QTN_NOT_QUARANTINED; }
+
+/* The kernel policy's calls, and their argument blocks of 64-bit slots. */
+extern int __sandbox_ms(const char *policy, int call, void *arg);
+#define QTN_POLICY "Quarantine"
+#define QTN_PROC_GET_SELF 84
+#define QTN_PROC_GET_PID 85
+#define QTN_PROC_SET 87
+#define QTN_TRACKING_MAX 64
+
+/* What the policy's errors mean to a caller, as Apple's library maps them. */
+static int
+proc_error(int error)
+{
+	switch (error) {
+	case ENOATTR: case ENODATA: return QTN_NOT_QUARANTINED;
+	case ENOPOLICY: return -2;
+	default: return error;
+	}
+}
+
+/* Process 0 is the caller. The names come back escaped, as in a label. */
+int
+qtn_proc_init_with_pid(qtn_proc_t qp, pid_t pid)
+{
+	char identifier[QTN_ID_MAX + 1] = "", metadata[QTN_METADATA_MAX + 1] = "";
+	uint8_t tracking[QTN_TRACKING_MAX] = { 0 };
+	uint64_t arg[8] = {
+		sizeof(identifier), (uint64_t)(uintptr_t)identifier,
+		sizeof(metadata), (uint64_t)(uintptr_t)metadata,
+		sizeof(tracking), (uint64_t)(uintptr_t)tracking,
+		0 /* the flags come back here */, (uint32_t)pid,
+	};
+	struct qtn_record r = { 0 };
+	ssize_t n;
+
+	if (__sandbox_ms(QTN_POLICY, pid == 0 ? QTN_PROC_GET_SELF : QTN_PROC_GET_PID, arg) != 0) {
+		return proc_error(errno);
+	}
+	if (arg[0] > sizeof(identifier) || arg[2] > sizeof(metadata)) return ERANGE;
+	n = unescape(identifier, identifier + strnlen(identifier, arg[0]),
+	    (uint8_t *)r.identifier, QTN_ID_MAX - 1);
+	if (n < 0) return ERANGE;
+	n = unescape(metadata, metadata + strnlen(metadata, arg[2]), r.metadata, QTN_METADATA_MAX);
+	if (n < 0) return ERANGE;
+	r.metadata_size = (size_t)n;
+	r.flags = (uint32_t)arg[6];
+	*qp = r;
+	return 0;
+}
+
+int _qtn_proc_init_with_self(qtn_proc_t qp) { return qtn_proc_init_with_pid(qp, 0); }
+
+int
+_qtn_proc_apply_to_pid(qtn_proc_t qp, pid_t pid)
+{
+	uint64_t arg[9] = {
+		(uint64_t)(int64_t)pid, (uint64_t)(uintptr_t)qp->identifier,
+		qp->metadata_size, (uint64_t)(uintptr_t)qp->metadata,
+		0, 0,          /* tracking data */
+		0, 0,          /* path exclusion pattern */
+		qp->flags,
+	};
+	return __sandbox_ms(QTN_POLICY, QTN_PROC_SET, arg) == 0 ? 0 : proc_error(errno);
+}
+
+int _qtn_proc_apply_to_self(qtn_proc_t qp) { return _qtn_proc_apply_to_pid(qp, 0); }
+
 int _qtn_proc_init_with_data(qtn_proc_t qp, const void *d, size_t len) { return _qtn_file_init_with_data(qp, d, len); }
 int _qtn_proc_to_data(qtn_proc_t qp, char *buf, size_t *len) { return _qtn_file_to_data(qp, buf, len); }
-int _qtn_proc_apply_to_self(qtn_proc_t qp) { (void)qp; return ENOTSUP; }
-int _qtn_proc_apply_to_pid(qtn_proc_t qp, pid_t pid) { (void)qp; (void)pid; return ENOTSUP; }
 uint32_t _qtn_proc_get_flags(qtn_proc_t qp) { return qp->flags; }
 int _qtn_proc_set_flags(qtn_proc_t qp, uint32_t f) { return _qtn_file_set_flags(qp, f); }
 const char *_qtn_proc_get_identifier(qtn_proc_t qp) { return qp->identifier; }
@@ -461,9 +526,6 @@ int qtn_spawnattrs_set_tracking_data(void *a, const void *d, size_t len) { (void
  * library makes, through the MAC policy syscall, with the same argument blocks
  * (read from macOS 26.4's libquarantine). Kernel blocks hold 64-bit slots.
  */
-extern int __sandbox_ms(const char *policy, int call, void *arg);
-
-#define QTN_POLICY "Quarantine"
 #define QTN_RESPONSIBILITY_GET 180
 #define QTN_RESPONSIBILITY_SET 181
 #define QTN_RESPONSIBILITY_GET_AUDIT 182

@@ -470,6 +470,7 @@ build/root/System/Library/Frameworks/AuthenticationServices.framework/Versions/A
 build/userland/finch-auth-frameworks-test /usr/local/bin/finch-auth-frameworks-test
 build/userland/finch-cf-preferences-container-test /usr/local/bin/finch-cf-preferences-container-test
 build/userland/finch-libsandbox-test /usr/local/bin/finch-libsandbox-test
+build/userland/finch-quarantine-process-test /usr/local/bin/finch-quarantine-process-test
 build/userland/finch-sandbox-enforcement-proof-test /usr/local/bin/finch-sandbox-enforcement-proof-test
 build/userland/finch-sandbox-profile-test /usr/local/bin/finch-sandbox-profile-test
 build/userland/finch-sandbox-request-test /usr/local/bin/finch-sandbox-request-test
