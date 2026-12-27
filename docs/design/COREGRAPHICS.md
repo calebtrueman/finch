@@ -199,12 +199,22 @@ CoreText and CoreGraphics load the same font data and agree on widths.
 Text laid out in substituted fonts may break lines in different places
 from macOS. The new fonts were compared on this Mac at seven sizes;
 Fragment Mono, XCharter and Pagella matched all tested paragraph breaks.
-For the system font Finch keeps Inter, whose line heights match San
-Francisco's at the UI sizes AppKit uses (13 pt text lines 16 points tall), so
-control and window layouts come out as on macOS; San Grotesque, also tried,
-looked closer but set lines a point shorter. Apple's changing letter spacing and
-optical sizes are not reproduced by these static fonts. Liberation keeps
-Arial, Times New Roman and Courier New's metrics.
+For the system font Finch keeps Inter; San Grotesque was also tried. Apple's
+changing letter spacing and optical sizes are not reproduced by these static
+fonts, so text at 20 points and more is up to a tenth wider than San Francisco's.
+Liberation keeps Arial, Times New Roman and Courier New's metrics.
+
+**Line heights.** Apps lay out by the system font's ascent, descent and leading, so
+a font asked for by one of Apple's system names reports Apple's: SF, SF Mono and SF
+Rounded 1980 and 432 of 2048, New York 1950 and 494, no leading
+(`finch_font_heights` in `FinchFonts.h`; the files stay as they are). They belong to the
+name, not the file: `Inter-Regular`, or Fragment Mono by its own name, keeps its own,
+and `CTFontCopyTable`, the cap and x-heights, the underline and the bounding box are
+always the real font's. A text style's font has a leading that makes its line a fixed
+height (body 13 pt: 16; large title 26 pt: 32), two points less or more with the tight
+and loose traits, scaled with the size and kept in every design; the table of styles is
+in `FinchFonts.h` too. `finch-text-metrics-test` compares all of this with Apple's from
+6 to 99 points, and looks for glyphs cut off at a label's edges.
 Apps that need exact metrics bundle their own fonts, and those load through
 `CTFontManager` as on macOS.
 

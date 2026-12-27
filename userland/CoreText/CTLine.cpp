@@ -899,7 +899,7 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range,
             order[i] = (size_t)visual[i];
     }
     double x = 0;
-    CGFloat ascent = 0, descent = 0, leading = 0;
+    CGFloat ascent = 0, descent = 0, leading = -CGFLOAT_MAX;
     for (size_t oi : order) {
         struct __CTRun *run = shape(pieces[oi], range.location, chars.data(), range.length);
         for (auto &p : *run->positions)
@@ -919,7 +919,7 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range,
             CFRelease(p.font);
     x += set_tabs(string, range, chars, runs, tab_offset);
     l->width = x;
-    l->ascent = ascent, l->descent = descent, l->leading = leading;
+    l->ascent = ascent, l->descent = descent, l->leading = leading > -CGFLOAT_MAX ? leading : 0;
     double trailing = 0;
     for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++) {
         CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
@@ -952,7 +952,7 @@ CTLineCreateSlice(CTLineRef whole, CFRange range, double tab_offset)
     CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     l->runs = runs;
     double start_x = -1, x = 0;
-    CGFloat ascent = 0, descent = 0, leading = 0;
+    CGFloat ascent = 0, descent = 0, leading = -CGFLOAT_MAX;
     for (CFIndex ri = 0; ri < CFArrayGetCount(whole->runs); ri++) {
         CTRunRef r = (CTRunRef)CFArrayGetValueAtIndex(whole->runs, ri);
         if (r->range.location >= range.location + range.length || r->range.location + r->range.length <= range.location)
@@ -992,7 +992,7 @@ CTLineCreateSlice(CTLineRef whole, CFRange range, double tab_offset)
         CFArrayAppendValue(runs, n);
         CFRelease(n);
     }
-    l->ascent = ascent, l->descent = descent, l->leading = leading;
+    l->ascent = ascent, l->descent = descent, l->leading = leading > -CGFLOAT_MAX ? leading : 0;
     std::vector<UniChar> chars((size_t)range.length + 1);
     CFStringGetCharacters(CFAttributedStringGetString(l->string), range, chars.data());
     if (tab_offset >= 0)
@@ -1084,7 +1084,10 @@ CTLineGetBoundsWithOptions(CTLineRef l, CTLineBoundsOptions options)
     if (options & kCTLineBoundsUseHangingPunctuation)
         (void)0;
     if (!(options & kCTLineBoundsExcludeTypographicLeading))
-        return CGRectMake(0, -l->descent - l->leading, w, l->ascent + l->descent + l->leading);
+    {
+        CGFloat leading = std::max(l->leading, (CGFloat)0);
+        return CGRectMake(0, -l->descent - leading, w, l->ascent + l->descent + leading);
+    }
     return CGRectMake(0, -l->descent, w, l->ascent + l->descent);
 }
 

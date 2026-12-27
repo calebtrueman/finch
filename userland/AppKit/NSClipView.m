@@ -24,6 +24,7 @@ clip_init(NSClipView *self)
     self->_drawsBackground = YES;
     self->_copiesOnScroll = YES;
     self->_adjustsInsets = YES;
+    [self setClipsToBounds:YES];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame

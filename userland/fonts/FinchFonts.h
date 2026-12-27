@@ -55,6 +55,87 @@ finch_font_dirs(void)
     return dirs;
 }
 
+/*
+ * The text styles: "UICTFontTextStyle" and a name, macOS's sizes and weights,
+ * and how tall their lines are, which their fonts' leading makes up.
+ */
+struct FinchTextStyle {
+    const char *name;
+    double size, weight, line;
+    bool italic;
+};
+
+static inline const struct FinchTextStyle *
+finch_text_style(const char *name)
+{
+    static const struct FinchTextStyle styles[] = {
+        {"UICTFontTextStyleTitle0", 26, 0, 32, false},
+        {"UICTFontTextStyleTitle1", 22, 0, 26, false},
+        {"UICTFontTextStyleTitle2", 17, 0, 22, false},
+        {"UICTFontTextStyleTitle3", 15, 0, 20, false},
+        {"UICTFontTextStyleHeadline", 13, 0.4, 16, false},
+        {"UICTFontTextStyleSubhead", 11, 0, 14, false},
+        {"UICTFontTextStyleBody", 13, 0, 16, false},
+        {"UICTFontTextStyleCallout", 12, 0, 15, false},
+        {"UICTFontTextStyleFootnote", 10, 0, 13, false},
+        {"UICTFontTextStyleFootnote2", 10, -0.4, 13, false},
+        {"UICTFontTextStyleCaption1", 10, 0, 13, false},
+        {"UICTFontTextStyleCaption2", 10, 0.23, 13, false},
+        {"UICTFontTextStyleCaption3", 10.5, 0.23, 14, false},
+        {"UICTFontTextStyleExtraLargeTitle", 36, 0.4, 42, false},
+        {"UICTFontTextStyleExtraLargeTitle2", 28, 0.4, 34, false},
+        {"UICTFontTextStyleTitle4", 38, 0, 48, false},
+    };
+    for (const struct FinchTextStyle &s : styles)
+        if (!strcmp(s.name, name))
+            return &s;
+    return NULL;
+}
+
+/* The style a usage asks for, which may have Short or Tall (lines two points less or more), Emphasized
+ * and Italic, in that order, before the style's name. */
+static inline bool
+finch_text_style_for_usage(const char *usage, struct FinchTextStyle *style)
+{
+    static const char prefix[] = "UICTFontTextStyle";
+    if (strncmp(usage, prefix, sizeof prefix - 1))
+        return false;
+    const char *rest = usage + sizeof prefix - 1;
+    auto modifier = [&](const char *word) {
+        size_t n = strlen(word);
+        if (strncmp(rest, word, n))
+            return false;
+        rest += n;
+        return true;
+    };
+    double more = modifier("Short") ? -2 : modifier("Tall") ? 2 : 0;
+    bool emphasized = modifier("Emphasized"), italic = modifier("Italic");
+    const struct FinchTextStyle *s = finch_text_style((std::string(prefix) + rest).c_str());
+    if (!s)
+        return false;
+    *style = *s;
+    style->line += more;
+    style->italic = italic;
+    if (emphasized)
+        style->weight = !strncmp(rest, "Title", 5) ? 0.4 : !strcmp(rest, "Headline") ? 0.56 : 0.3;
+    return true;
+}
+
+/* A name in the table below for the system's font in a design ("", "Rounded", "Mono", "Serif"), a weight and a slant. */
+static inline std::string
+finch_system_font_name(const std::string &design, double weight, bool italic)
+{
+    if (design == "Rounded")
+        italic = false; /* (it has no italics) */
+    if (design == "Mono" || design == "Serif") {
+        std::string family = design == "Mono" ? "SFMono-" : ".NewYork-";
+        return family + (weight >= 0.3 ? (italic ? "BoldItalic" : "Bold") : (italic ? "RegularItalic" : "Regular"));
+    }
+    const char *face = weight >= 0.6 ? "Black" : weight >= 0.5 ? "Heavy" : weight >= 0.4 ? "Bold" : weight >= 0.3 ? "Semibold" : weight >= 0.2 ? "Medium"
+                     : weight > -0.2 || design == "Rounded" || italic ? "Regular" : weight > -0.5 ? "Light" : weight > -0.7 ? "Thin" : "Ultralight";
+    return (design == "Rounded" ? ".SFNSRounded-" : ".SFNS-") + std::string(face) + (italic ? "Italic" : "");
+}
+
 struct FinchFontAlias {
     const char *apple, *finch;
 };
@@ -204,7 +285,11 @@ static const struct FinchFontAlias finch_font_aliases[] = {
     {".SFNS-Heavy", "Inter-ExtraBold"},
     {".SFNS-Black", "Inter-Black"},
     {".SFNS-RegularItalic", "Inter-Italic"},
+    {".SFNS-MediumItalic", "Inter-MediumItalic"},
+    {".SFNS-SemiboldItalic", "Inter-SemiBoldItalic"},
     {".SFNS-BoldItalic", "Inter-BoldItalic"},
+    {".SFNS-HeavyItalic", "Inter-ExtraBoldItalic"},
+    {".SFNS-BlackItalic", "Inter-BlackItalic"},
     {"SF Pro", "Inter-Regular"},
     {"SF Pro Text", "Inter-Regular"},
     {"SF Pro Display", "Inter-Regular"},
@@ -274,6 +359,13 @@ static const struct FinchFontAlias finch_font_aliases[] = {
     {"SF Pro Rounded Medium", "OpenRunde-Medium"},
     {"SF Pro Rounded Semibold", "OpenRunde-Semibold"},
     {"SF Pro Rounded Bold", "OpenRunde-Bold"},
+
+    /* New York (the system font's serif design): Liberation Serif */
+    {".NewYork-Regular", "LiberationSerif"},
+    {".NewYork-Semibold", "LiberationSerif-Bold"},
+    {".NewYork-Bold", "LiberationSerif-Bold"},
+    {".NewYork-RegularItalic", "LiberationSerif-Italic"},
+    {".NewYork-BoldItalic", "LiberationSerif-BoldItalic"},
 
     /* Charter and Palatino: open fonts from the same design families. */
     {"Charter", "XCharter-Roman"},
@@ -358,6 +450,55 @@ finch_font_alias(const char *name)
         if (!strcasecmp(finch_font_aliases[i].apple, name))
             return finch_font_aliases[i].finch;
     return 0;
+}
+
+/*
+ * A font's ascent, descent and leading, in ems. Programs lay out by those of
+ * the system's fonts, so the fonts in their place report theirs instead of
+ * their own: every face, as Apple's do.
+ */
+struct FinchFontHeights {
+    double ascent, descent, leading;
+};
+
+/* The heights an installed font reports, by its PostScript name and the name it was asked for by
+ * (NULL: its own), or NULL for its own. Only DejaVu Sans Mono and Liberation Serif depend on the
+ * latter: they stand for SF Mono's bold faces and New York, but for other fonts too. */
+static inline const struct FinchFontHeights *
+finch_font_heights(const char *finch, const char *asked)
+{
+    static const struct FinchFontHeights sf = {1980 / 2048.0, 432 / 2048.0, 0}, new_york = {1950 / 2048.0, 494 / 2048.0, 0};
+    for (const char *family : {"Inter-", "FragmentMono-", "OpenRunde-"})
+        if (!strncmp(finch, family, strlen(family)))
+            return &sf;
+    if (!asked)
+        return NULL;
+    for (const char *mono : {"SFMono-", "SF Mono", ".AppleSystemUIFontMonospaced", ".SFNSMono-"})
+        if (!strncasecmp(asked, mono, strlen(mono)))
+            return &sf;
+    return !strncasecmp(asked, ".NewYork-", 9) ? &new_york : NULL;
+}
+
+/* The name that finds a font with these heights again, where its own name finds it as another
+ * font's stand-in; else its own. */
+static inline const char *
+finch_font_name_with_heights(const char *finch, const struct FinchFontHeights *heights)
+{
+    static const char *const names[][2] = {
+        {"DejaVuSansMono-Bold", "SFMono-Bold"},          {"DejaVuSansMono-BoldOblique", "SFMono-BoldItalic"},
+        {"LiberationSerif", ".NewYork-Regular"},         {"LiberationSerif-Bold", ".NewYork-Bold"},
+        {"LiberationSerif-Italic", ".NewYork-RegularItalic"}, {"LiberationSerif-BoldItalic", ".NewYork-BoldItalic"},
+    };
+    for (size_t i = 0; heights && i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(names[i][0], finch))
+            return names[i][1];
+    return finch;
+}
+
+static inline bool
+finch_font_same_heights(const struct FinchFontHeights *a, const struct FinchFontHeights *b)
+{
+    return a == b || (a && b && a->ascent == b->ascent && a->descent == b->descent && a->leading == b->leading);
 }
 
 /* The other way: the Apple PostScript name a Finch font stands in for, for

@@ -6,6 +6,7 @@
  */
 #include "CTInternal.h"
 #include "CTRegistry.h"
+#include "../fonts/FinchFonts.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -80,7 +81,7 @@ static Boolean
 font_equal(CFTypeRef a, CFTypeRef b)
 {
     CTFontRef x = (CTFontRef)a, y = (CTFontRef)b;
-    return x->size == y->size && CGAffineTransformEqualToTransform(x->matrix, y->matrix) &&
+    return x->size == y->size && x->line == y->line && finch_font_same_heights(x->heights, y->heights) && CGAffineTransformEqualToTransform(x->matrix, y->matrix) &&
            (x->data == y->data || CFEqual(x->data, y->data)) &&
            (x->coords == y->coords || (x->coords && y->coords && *x->coords == *y->coords)) &&
            (x->cascade == y->cascade || (x->cascade && y->cascade && CFEqual(x->cascade, y->cascade))) &&
@@ -203,6 +204,7 @@ font_from_graphics(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix)
     TT_Header *head = (TT_Header *)FT_Get_Sfnt_Table(face, FT_SFNT_HEAD);
     f->upem = face->units_per_EM ? face->units_per_EM : head && head->Units_Per_EM ? head->Units_Per_EM : 1000;
     f->size = size > 0 ? size : 12;
+    f->heights = CGFontFinchGetHeights(cg);
     f->matrix = matrix ? *matrix : CGAffineTransformIdentity;
     CFRetain(data);
     hb_blob_t *blob = hb_blob_create((const char *)f->bytes, (unsigned)f->length, HB_MEMORY_MODE_READONLY, (void *)data,
@@ -384,10 +386,14 @@ copy_with_descriptor_traits(CTFontRef font, CFDictionaryRef traits, CGFloat size
     }
     if (!best)
         return NULL;
+    if (system && (mono || serif))
+        best = CTFontRegistryFaceAs(best, mono ? "SFMono-" : ".NewYork-");
     CTFontRef out = font_from_graphics(best, size > 0 ? size : CTFontGetSize(font), m);
     CFRelease(best);
     return out;
 }
+
+#define kUsage CFSTR("NSCTFontUIUsageAttribute")
 
 CTFontRef
 CTFontCreateFromDescriptor(CTFontDescriptorRef descriptor, CGFloat size, const CGAffineTransform *matrix)
@@ -408,6 +414,10 @@ CTFontCreateFromDescriptor(CTFontDescriptorRef descriptor, CGFloat size, const C
     if (!name && traits && CFGetTypeID(traits) == CFDictionaryGetTypeID() &&
         CFDictionaryContainsKey((CFDictionaryRef)traits, kCTFontUIFontDesignTrait))
         name = CFSTR(".AppleSystemUIFont");
+    /* so has a text style, which its face's private name may repeat */
+    if (!name || (CFGetTypeID(name) == CFStringGetTypeID() && CFStringHasPrefix((CFStringRef)name, CFSTR(".AppleSystemUIFace"))))
+        if (CFStringRef own = CTTextStyleCopyFontName((CFStringRef)CFDictionaryGetValue(a, kUsage)))
+            name = CFAutorelease(own);
     CGFontRef cg = CTFontDescriptorGetGraphicsFont(descriptor);
     CTFontRef f = cg ? font_from_graphics(cg, size, &m)
                      : CTFontCreateWithName(name && CFGetTypeID(name) == CFStringGetTypeID() ? (CFStringRef)name : NULL, size, &m);
@@ -425,6 +435,7 @@ CTFontCreateFromDescriptor(CTFontDescriptorRef descriptor, CGFloat size, const C
         }
         CFRelease(varied);
     }
+    CTFontSetLine(f, CTTextStyleLine((CFStringRef)CFDictionaryGetValue(a, kUsage)));
     CFRelease(a);
     take_cascade(f, descriptor, NULL);
     return f;
@@ -499,6 +510,8 @@ CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, const CGAffineTrans
                 all, CTFontDescriptorGetStoredOptions(attributes) | CTFontDescriptorGetStoredOptions(font->descriptor));
         CFRelease(all);
     }
+    CFTypeRef usage = a ? CFDictionaryGetValue(a, kUsage) : NULL;
+    CTFontSetLine(f, usage ? CTTextStyleLine((CFStringRef)usage) : font->line);
     if (a)
         CFRelease(a);
     return f;
@@ -562,9 +575,23 @@ hhea_height(CTFontRef f, size_t at)
     return h && len >= 10 ? s16(h + at) * scale(f) : 0;
 }
 
-CGFloat CTFontGetAscent(CTFontRef f) { return hhea_height(f, 4); }
-CGFloat CTFontGetDescent(CTFontRef f) { return 0 - hhea_height(f, 6); }
-CGFloat CTFontGetLeading(CTFontRef f) { return hhea_height(f, 8); }
+/* (the system's fonts' stand-ins report the heights of the ones they stand for: FinchFonts.h) */
+CGFloat CTFontGetAscent(CTFontRef f) { return f && f->heights ? f->heights->ascent * f->size : hhea_height(f, 4); }
+CGFloat CTFontGetDescent(CTFontRef f) { return f && f->heights ? f->heights->descent * f->size : 0 - hhea_height(f, 6); }
+CGFloat
+CTFontGetLeading(CTFontRef f)
+{
+    if (f && f->line && f->heights)
+        return (f->line - f->heights->ascent - f->heights->descent) * f->size;
+    return f && f->heights ? f->heights->leading * f->size : hhea_height(f, 8);
+}
+
+void
+CTFontSetLine(CTFontRef f, double line)
+{
+    if (f)
+        ((struct __CTFont *)f)->line = line;
+}
 
 CGFloat
 CTFontGetCapHeight(CTFontRef f)
@@ -805,6 +832,8 @@ CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, const CGAffineT
             substitute = CFSTR("DejaVu Sans Mono");
         if (substitute)
             cg = CTFontRegistryCopyFamilyFace(substitute, want & kCTFontTraitBold, want & kCTFontTraitItalic);
+        if (cg && CFEqual(family, CFSTR("Fragment Mono")))
+            cg = CTFontRegistryFaceAs(cg, "SFMono-");
     }
     if (family)
         CFRelease(family);
@@ -813,6 +842,7 @@ CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, const CGAffineT
     CTFontRef f = font_from_graphics(cg, size > 0 ? size : font->size, matrix ? matrix : &font->matrix);
     CFRelease(cg);
     take_cascade(f, NULL, font);
+    CTFontSetLine(f, font->line);
     return f;
 }
 
@@ -1160,6 +1190,11 @@ CTFontCopyFontDescriptor(CTFontRef f)
     if (asked)
         CFRelease(asked);
     CFStringRef ps = CTFontCopyPostScriptName(f);
+    char own[256];
+    if (f->heights && ps && CFStringGetCString(ps, own, sizeof own, kCFStringEncodingUTF8)) {
+        CFRelease(ps);
+        ps = CFStringCreateWithCString(NULL, finch_font_name_with_heights(own, f->heights), kCFStringEncodingUTF8);
+    }
     CFNumberRef size = CFNumberCreate(NULL, kCFNumberCGFloatType, &f->size);
     CFDictionarySetValue(a, kCTFontNameAttribute, ps ? ps : CFSTR(""));
     CFDictionarySetValue(a, kCTFontSizeAttribute, size);
@@ -1564,6 +1599,8 @@ CTFontCreateUIFontForLanguage(CTFontUIFontType uiType, CGFloat size, CFStringRef
         CFStringRef name = CFStringCreateWithCString(NULL, u.name, kCFStringEncodingUTF8);
         CTFontRef f = CTFontCreateWithName(name, size > 0 ? size : u.size, NULL);
         CFRelease(name);
+        if (uiType == kCTFontUIFontWindowTitle)
+            CTFontSetLine(f, CTTextStyleLine(CFSTR("UICTFontTextStyleHeadline")));
         return f;
     }
     return NULL;

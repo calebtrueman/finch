@@ -967,18 +967,16 @@ fractionOfDistanceBetweenInsertionPoints:(CGFloat *)partialFraction
 {
     if (!font)
         return 0;
-    CGFloat ascent, descent, leading;
-    UIFFontHeights((CTFontRef)font, &ascent, &descent, &leading);
-    return ascent + descent + (_usesFontLeading ? round(leading) : 0);
+    return UIFFontLineHeight((CTFontRef)font, _usesFontLeading, NULL);
 }
 
 - (CGFloat)defaultBaselineOffsetForFont:(NSFont *)font
 {
     if (!font)
         return 0;
-    CGFloat ascent, descent, leading;
-    UIFFontHeights((CTFontRef)font, &ascent, &descent, &leading);
-    return ascent;
+    CGFloat baseline;
+    (void)UIFFontLineHeight((CTFontRef)font, NO, &baseline);
+    return baseline;
 }
 
 #pragma mark Drawing

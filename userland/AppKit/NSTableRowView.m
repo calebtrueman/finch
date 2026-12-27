@@ -35,15 +35,19 @@
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
-    if ((self = [super initWithFrame:frame]))
+    if ((self = [super initWithFrame:frame])) {
         _row = -1;
+        [self setClipsToBounds:YES];
+    }
     return self;
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder
 {
-    if ((self = [super initWithCoder:coder]))
+    if ((self = [super initWithCoder:coder])) {
         _row = -1;
+        [self setClipsToBounds:YES];
+    }
     return self;
 }
 

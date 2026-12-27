@@ -78,39 +78,17 @@ add_matrix(NSMutableDictionary *a, NSAffineTransform *matrix)
     return descriptor_with(a);
 }
 
-static CGFloat
-text_style_size(NSString *style, BOOL *bold)
-{
-    static const struct {
-        NSString *style;
-        CGFloat size;
-        BOOL bold;
-    } sizes[] = {
-        {@"UICTFontTextStyleTitle0", 26, NO}, {@"UICTFontTextStyleTitle1", 22, NO},
-        {@"UICTFontTextStyleTitle2", 17, NO}, {@"UICTFontTextStyleTitle3", 15, NO},
-        {@"UICTFontTextStyleHeadline", 13, YES}, {@"UICTFontTextStyleSubhead", 11, NO},
-        {@"UICTFontTextStyleBody", 13, NO}, {@"UICTFontTextStyleCallout", 12, NO},
-        {@"UICTFontTextStyleFootnote", 10, NO}, {@"UICTFontTextStyleCaption1", 10, NO},
-        {@"UICTFontTextStyleCaption2", 10, NO},
-    };
-    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++)
-        if ([style isEqual:sizes[i].style]) {
-            *bold = sizes[i].bold;
-            return sizes[i].size;
-        }
-    *bold = NO;
-    return 13;
-}
-
 + (NSFontDescriptor *)preferredFontDescriptorForTextStyle:(NSFontTextStyle)style options:(NSDictionary *)options
 {
-    BOOL bold;
-    CGFloat size = text_style_size(style, &bold);
+    CGFloat size = 13, weight = 0;
+    BOOL italic;
+    if (!UIFTextStyleForUsage(style, &size, &weight, &italic))
+        style = NSFontTextStyleBody;
     NSMutableDictionary *a = [NSMutableDictionary dictionary];
     a[@"NSCTFontSizeCategoryAttribute"] = @3;
-    a[UIFUIUsageAttribute] = style ? style : @"UICTFontTextStyleBody";
+    a[UIFUIUsageAttribute] = style;
     a[NSFontSizeAttribute] = @(size);
-    if (bold)
+    if ([style isEqual:NSFontTextStyleHeadline])
         a[NSFontNameAttribute] = @".AppleSystemUIFaceHeadline";
     return descriptor_with(a);
 }
@@ -165,9 +143,14 @@ text_style_size(NSString *style, BOOL *bold)
     NSString *usage = [self objectForKey:UIFUIUsageAttribute];
     if ([usage isEqualToString:@"CTFontDemiUsage"] || [usage isEqualToString:@"CTFontBoldUsage"] ||
         [usage isEqualToString:@"CTFontHeavyUsage"] || [usage isEqualToString:@"CTFontBlackUsage"] ||
-        [usage isEqualToString:@"CTFontEmphasizedUsage"] || [usage isEqualToString:@"UICTFontTextStyleHeadline"])
+        [usage isEqualToString:@"CTFontEmphasizedUsage"])
         return NSFontDescriptorTraitBold;
-    return 0;
+    CGFloat size, weight;
+    BOOL italic;
+    if (!UIFTextStyleForUsage(usage, &size, &weight, &italic))
+        return 0;
+    return (weight >= 0.3 ? NSFontDescriptorTraitBold : 0) | (italic ? NSFontDescriptorTraitItalic : 0) |
+           ([usage hasPrefix:@"UICTFontTextStyleShort"] ? NSFontDescriptorTraitTightLeading : 0);
 }
 
 - (BOOL)requiresFontAssetRequest { return NO; }
@@ -207,11 +190,44 @@ text_style_size(NSString *style, BOOL *bold)
     return descriptor_with(a);
 }
 
+/* A text style's descriptor with other traits: they are in the usage's name, but for an italic the style has none of
+ * by that name. */
+static NSFontDescriptor *
+text_style_with_traits(NSDictionary *attributes, NSFontDescriptorSymbolicTraits traits)
+{
+    static NSString *const prefix = @"UICTFontTextStyle";
+    NSString *style = [attributes[UIFUIUsageAttribute] substringFromIndex:prefix.length];
+    for (NSString *modifier in @[@"Short", @"Tall", @"Emphasized", @"Italic"])
+        if ([style hasPrefix:modifier])
+            style = [style substringFromIndex:modifier.length];
+    BOOL bold = (traits & NSFontDescriptorTraitBold) != 0, italic = (traits & NSFontDescriptorTraitItalic) != 0;
+    BOOL small = [style isEqual:@"Subhead"] || [style isEqual:@"Footnote"];
+    NSString *lines = traits & NSFontDescriptorTraitTightLeading ? @"Short" : traits & NSFontDescriptorTraitLooseLeading && !small ? @"Tall" : @"";
+    BOOL named = italic && ![style isEqual:@"Title0"] && !(small && bold) && !([style isEqual:@"Headline"] && [lines isEqual:@"Tall"]);
+    NSString *face = [NSString stringWithFormat:@"%@%@%@%@", lines, bold ? @"Emphasized" : @"", named ? @"Italic" : @"", style];
+    NSMutableDictionary *a = [[attributes mutableCopy] autorelease];
+    NSDictionary *old = attributes[NSFontTraitsAttribute];
+    NSString *design = [old isKindOfClass:[NSDictionary class]] ? old[kDesignTraitKey] : nil;
+    NSMutableDictionary *t = [NSMutableDictionary dictionary];
+    if (design && ![design isEqual:NSFontDescriptorSystemDesignDefault])
+        t[kDesignTraitKey] = design;
+    if (italic && !named)
+        t[NSFontSymbolicTrait] = @(NSFontDescriptorTraitItalic);
+    a[NSFontTraitsAttribute] = t.count ? t : nil;
+    a[UIFUIUsageAttribute] = [prefix stringByAppendingString:face];
+    a[NSFontNameAttribute] = [@".AppleSystemUIFace" stringByAppendingString:face];
+    return descriptor_with(a);
+}
+
 - (NSFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSFontDescriptorSymbolicTraits)symbolicTraits
 {
     NSDictionary *attrs = self.fontAttributes;
     NSString *usage = attrs[UIFUIUsageAttribute];
     id size = attrs[NSFontSizeAttribute];
+    CGFloat styleSize, styleWeight;
+    BOOL styleItalic;
+    if (UIFTextStyleForUsage(usage, &styleSize, &styleWeight, &styleItalic))
+        return text_style_with_traits(attrs, symbolicTraits);
     if (usage) {
         /* Keep the system font's real bold and italic faces. */
         NSMutableDictionary *a = [NSMutableDictionary dictionary];
@@ -280,6 +296,15 @@ text_style_size(NSString *style, BOOL *bold)
     BOOL hasDesign = [oldTraits isKindOfClass:[NSDictionary class]] && oldTraits[kDesignTraitKey];
     if ((!usage && !hasDesign) || !design)
         return nil;
+    CGFloat styleSize, styleWeight;
+    BOOL styleItalic;
+    if (UIFTextStyleForUsage(usage, &styleSize, &styleWeight, &styleItalic)) {
+        /* a text style stays one in another design */
+        NSMutableDictionary *a = [[attrs mutableCopy] autorelease];
+        [a removeObjectForKey:NSFontNameAttribute];
+        a[NSFontTraitsAttribute] = @{kDesignTraitKey : design};
+        return descriptor_with(a);
+    }
     NSFont *f = [NSFont fontWithDescriptor:self size:self.pointSize];
     if (!f || ([design isEqual:NSFontDescriptorSystemDesignRounded] &&
                (CTFontGetSymbolicTraits((CTFontRef)f) & kCTFontTraitItalic)))

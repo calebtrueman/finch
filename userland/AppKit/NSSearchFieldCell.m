@@ -181,7 +181,7 @@ search_layout(NSSearchFieldCell *self, NSRect r, BOOL hasSearch, BOOL hasCancel)
         NSFont *f = [self font];
         if (f && s != NSControlSizeMini) {
             /* a larger font takes a taller line, up to 20 */
-            CGFloat lh = round([f ascender] - [f descender] + [f leading]);
+            CGFloat lh = FinchCellLineHeight(f);
             th = MAX(th, MIN(lh, 20));
         }
         if (!hasSearch)

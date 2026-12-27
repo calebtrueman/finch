@@ -2,7 +2,7 @@
 /*
  * How tall lines of text are, in both of TextKit's layout managers and in string drawing: the room Helvetica,
  * Times and Courier get, leading, line and paragraph spacing, least and greatest heights, the empty last line,
- * and the bounds of a line's ink. Runs on Apple's frameworks and on Finch's; the output is compared.
+ * the heights of the system's fonts, and the bounds of a line's ink. Runs on Apple's frameworks and on Finch's; the output is compared.
  */
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
@@ -22,6 +22,32 @@ static NSFont *Shipped(CGFloat size)
     }
     return nil;
 }
+
+/* The system's fonts: each design, light to black, by the ways programs ask for them. */
+static NSFont *SystemFont(int kind, CGFloat size)
+{
+    NSFontDescriptor *plain = [NSFont systemFontOfSize:size].fontDescriptor;
+    switch (kind) {
+    case 0: return [NSFont systemFontOfSize:size];
+    case 1: return [NSFont boldSystemFontOfSize:size];
+    case 2: return [NSFont systemFontOfSize:size weight:NSFontWeightBlack];
+    case 3: return [NSFont systemFontOfSize:size weight:NSFontWeightUltraLight];
+    case 4: return [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium];
+    case 5: return [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+    case 6: return [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightBold];
+    case 7: return [NSFont fontWithDescriptor:[plain fontDescriptorWithDesign:NSFontDescriptorSystemDesignRounded] size:size];
+    case 8: return [NSFont fontWithDescriptor:[plain fontDescriptorWithDesign:NSFontDescriptorSystemDesignSerif] size:size];
+    case 9: return [NSFont fontWithDescriptor:[plain fontDescriptorWithDesign:NSFontDescriptorSystemDesignMonospaced] size:size];
+    case 10: return [NSFont fontWithDescriptor:[plain fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitItalic] size:size];
+    case 11: return CFBridgingRelease(CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL));
+    case 12: return CFBridgingRelease(CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size, NULL));
+    case 13: return [NSFontManager.sharedFontManager convertFont:[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular] toHaveTrait:NSBoldFontMask];
+    case 14: return [NSFont preferredFontForTextStyle:NSFontTextStyleHeadline options:@{}];
+    default: return nil;
+    }
+}
+
+static void frame(NSString *what, NSAttributedString *text);
 
 static void Layout(NSString *what, NSDictionary *attributes, BOOL leading)
 {
@@ -148,6 +174,121 @@ tabs(void)
         }
 }
 
+/* The text styles' fonts, their lines' heights in every design and with other traits, and the descriptors that ask for them. */
+static void
+text_styles(void)
+{
+    NSArray *styles = @[NSFontTextStyleLargeTitle, NSFontTextStyleTitle1, NSFontTextStyleTitle2, NSFontTextStyleTitle3, NSFontTextStyleHeadline, NSFontTextStyleSubheadline,
+                        NSFontTextStyleBody, NSFontTextStyleCallout, NSFontTextStyleFootnote, NSFontTextStyleCaption1, NSFontTextStyleCaption2];
+    NSArray *designs = @[NSFontDescriptorSystemDesignDefault, NSFontDescriptorSystemDesignRounded, NSFontDescriptorSystemDesignSerif, NSFontDescriptorSystemDesignMonospaced];
+    static const NSFontDescriptorSymbolicTraits traits[] = {0, NSFontDescriptorTraitBold, NSFontDescriptorTraitItalic, NSFontDescriptorTraitBold | NSFontDescriptorTraitItalic,
+        NSFontDescriptorTraitTightLeading, NSFontDescriptorTraitLooseLeading, NSFontDescriptorTraitTightLeading | NSFontDescriptorTraitBold, NSFontDescriptorTraitLooseLeading | NSFontDescriptorTraitItalic};
+    for (NSString *style in styles) {
+        NSFontDescriptor *plain = [NSFont preferredFontForTextStyle:style options:@{}].fontDescriptor;
+        for (size_t i = 0; i < sizeof traits / sizeof *traits; i++) {
+            NSFontDescriptor *with = [plain fontDescriptorWithSymbolicTraits:traits[i]];
+            NSFont *font = [NSFont fontWithDescriptor:with size:0], *larger = [NSFont fontWithDescriptor:with size:20], *resized = [font fontWithSize:30];
+            CTFontRef copy = CTFontCreateCopyWithAttributes((__bridge CTFontRef)font, 40, NULL, NULL);
+            P(@"%@ %x: %@ %@ %@, %.4f %.4f %.4f %.4f", style, traits[i], with.fontAttributes[NSFontNameAttribute], with.fontAttributes[@"NSCTFontUIUsageAttribute"], with.pointSize == font.pointSize ? @"same size" : @"other size",
+              font.leading, larger.leading, resized.leading, CTFontGetLeading(copy));
+            CFRelease(copy);
+        }
+        for (NSString *design in designs) {
+            NSFontDescriptor *in = [plain fontDescriptorWithDesign:design];
+            NSFont *font = [NSFont fontWithDescriptor:in size:0], *bold = [NSFont fontWithDescriptor:[in fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitBold] size:0];
+            P(@"%@ %@: %.4f %.4f %.4f, bold %.4f %d", style, design, font.ascender, font.descender, font.leading, bold.leading, (bold.fontDescriptor.symbolicTraits & NSFontDescriptorTraitBold) != 0);
+        }
+    }
+}
+
+/* The rows with ink in what's drawn within a rectangle of a view that holds `label`, twenty points in. */
+static int
+ink_rows(NSView *holder)
+{
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)holder.bounds.size.width * 2
+        pixelsHigh:(NSInteger)holder.bounds.size.height * 2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    rep.size = holder.bounds.size;
+    [holder cacheDisplayInRect:holder.bounds toBitmapImageRep:rep];
+    int first = -1, last = -2;
+    for (int y = 0; y < rep.pixelsHigh; y++)
+        for (int x = 0; x < rep.pixelsWide; x++)
+            if (rep.bitmapData[y * rep.bytesPerRow + x * 4 + 3]) {
+                if (first < 0) first = y;
+                last = y;
+                break;
+            }
+    return last - first + 1;
+}
+
+/* Labels and fields in the system's fonts: as tall as on macOS, and no glyph cut off at their edges. */
+static void
+labels(void)
+{
+    for (int kind = 0; SystemFont(kind, 12); kind++)
+        for (CGFloat size = 8; size < 40; size += 0.5) {
+            NSFont *font = SystemFont(kind, size);
+            NSTextField *label = [NSTextField labelWithString:@"gyQ"], *field = [NSTextField textFieldWithString:@"a"];
+            label.font = field.font = font;
+            NSTextFieldCell *lines = [[NSTextFieldCell alloc] initTextCell:@"a\nb\nc"];
+            lines.font = font;
+            NSTextFieldCell *bordered = [[NSTextFieldCell alloc] initTextCell:@"a"];
+            bordered.font = font;
+            bordered.bordered = YES;
+            P(@"label %d, %g: %g, field %g, three lines %g, bordered %g", kind, size, label.intrinsicContentSize.height,
+              field.cell.cellSize.height, [lines cellSizeForBounds:NSMakeRect(0, 0, 300, 1000)].height, bordered.cellSize.height);
+        }
+    for (int kind = 0; kind < 8; kind++)
+        for (NSString *text in @[@"gyQjp", @"|_(\u00e7", @"\u00c5\u00c9\u00d4", @"\u1ebe\u1ec4\u01fa"])
+            for (int size = 9; size < 40; size += 3) {
+                NSTextField *label = [NSTextField labelWithString:text];
+                label.font = SystemFont(kind, size);
+                label.textColor = NSColor.blackColor;
+                [label sizeToFit];
+                int rows[2];
+                for (int taller = 0; taller < 2; taller++) {
+                    NSRect frame = NSMakeRect(20, 20, label.frame.size.width + 10, label.frame.size.height + (taller ? 40 : 0));
+                    NSView *holder = [[NSView alloc] initWithFrame:NSInsetRect((NSRect){NSZeroPoint, frame.size}, -20, -20)];
+                    [holder setFrameOrigin:NSZeroPoint];
+                    label.frame = frame;
+                    [holder addSubview:label];
+                    rows[taller] = ink_rows(holder);
+                    [label removeFromSuperview];
+                    [label sizeToFit];
+                }
+                if (rows[0] < rows[1] || rows[0] < size / 2)
+                    P(@"%@ cut off at %d in font %d: %d rows of %d", text, size, kind, rows[0], rows[1]);
+            }
+    for (Class class in @[NSView.class, NSControl.class, NSTextField.class, NSTextView.class, NSScrollView.class, NSClipView.class, NSTableView.class, NSTableRowView.class, NSBox.class, NSStackView.class])
+        P(@"%@ clips: %d", class, ((NSView *)[[class alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]).clipsToBounds);
+}
+
+/* A label's or field's own size, the one Auto Layout gives it and the one it fits itself to. (Menlo's widths are the same everywhere.) */
+static void
+fields(void)
+{
+    static const char *const kinds[] = {"label", "bezelled", "bordered", "with a background", "editable", "wrapping", "wrapping at 100", "empty", "selectable"};
+    for (int size = 9; size < 30; size += 7)
+        for (int kind = 0; kind < 9; kind++) {
+            NSTextField *f = kind == 5 ? [NSTextField wrappingLabelWithString:@"Hello World this is long"] : [NSTextField labelWithString:kind == 7 ? @"" : @"Hello World"];
+            f.font = [NSFont fontWithName:@"Menlo" size:size];
+            f.bezeled = kind == 1;
+            if (kind == 2) f.bordered = YES;
+            f.drawsBackground = kind == 3;
+            f.editable = kind == 4;
+            f.selectable = kind == 8;
+            if (kind == 6) {
+                f.cell.wraps = YES;
+                f.stringValue = @"Hello World this is long enough";
+                f.preferredMaxLayoutWidth = 100;
+            }
+            NSSize cell = f.cell.cellSize, held = [f.cell cellSizeForBounds:NSMakeRect(0, 0, 100, 1000)], own = f.intrinsicContentSize, fits = f.fittingSize;
+            [f sizeToFit];
+            P(@"%s %d: %.3f %.3f, within 100 %.3f %.3f, layout %.3f %.3f, fitting %.3f %.3f, sized %.3f %.3f, inset %g", kinds[kind], size, cell.width, cell.height,
+              held.width, held.height, own.width, own.height, fits.width, fits.height, f.frame.size.width, f.frame.size.height, f.alignmentRectInsets.left);
+        }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -183,6 +324,25 @@ int main(void)
             }
         }
 
+        manager.usesFontLeading = YES;
+        for (int kind = 0; SystemFont(kind, 12); kind++) {
+            for (CGFloat size = 6; size < 100; size += size < 40 ? 0.5 : 9) {
+                NSFont *font = SystemFont(kind, size);
+                P(@"system %d, %g: %.4f %.4f %.4f, %g %g, %.4f", kind, size, font.ascender, font.descender, font.leading,
+                  [manager defaultLineHeightForFont:font], [manager defaultBaselineOffsetForFont:font], CTFontGetAscent((__bridge CTFontRef)font));
+            }
+            for (int size = 9; size < 36; size += 1 + size / 14) {
+                NSDictionary *attributes = @{ NSFontAttributeName: SystemFont(kind, size) };
+                Layout([NSString stringWithFormat:@"system %d, %d", kind, size], attributes, YES);
+                frame([NSString stringWithFormat:@"system %d, %d", kind, size], [[NSAttributedString alloc] initWithString:@"\n\n\n" attributes:attributes]);
+                CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"Hg" attributes:attributes]);
+                CGFloat a, d, l;
+                CTLineGetTypographicBounds(line, &a, &d, &l);
+                P(@"  line %.4f %.4f %.4f", a, d, l);
+                CFRelease(line);
+            }
+        }
+
         NSFont *shipped = Shipped(15);
         for (NSString *text in @[@"Hg", @"  jj ", @"Hg\npq x", @"a\n", @"", @"   ", @"some words to wrap around"])
             for (int i = 0; shipped && i < 4; i++) {
@@ -199,5 +359,9 @@ int main(void)
     }
     frames();
     tabs();
+    [NSApplication sharedApplication];
+    text_styles();
+    labels();
+    fields();
     return 0;
 }

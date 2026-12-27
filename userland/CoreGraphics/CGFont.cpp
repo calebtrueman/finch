@@ -6,6 +6,7 @@
  * typeface made from the same data (CGContextShowGlyphs*, CGFontInternal.h).
  */
 #include "CGFontInternal.h"
+#include "../fonts/FinchFonts.h"
 #include "include/core/SkData.h"
 #include "include/core/SkFontArguments.h"
 #include "include/core/SkFontMgr.h"
@@ -197,6 +198,13 @@ CGFontCreateWithFontName(CFStringRef name)
         return NULL;
     struct CGFont *f = font_from_data(data, NULL);
     CFRelease(data);
+    CFStringRef own = f ? CGFontCopyPostScriptName(f) : NULL;
+    char finch[256], asked[256];
+    if (own && CFStringGetCString(own, finch, sizeof finch, kCFStringEncodingUTF8) &&
+        CFStringGetCString(name, asked, sizeof asked, kCFStringEncodingUTF8))
+        f->heights = finch_font_heights(finch, asked);
+    if (own)
+        CFRelease(own);
     return f;
 }
 
@@ -205,6 +213,12 @@ CGFontCreateWithPlatformFont(void *ref)
 {
     return NULL;
 }
+
+/* The heights a font reports in place of its own: CoreText's registry sets them on the fonts it loads. */
+extern "C" void CGFontFinchSetHeights(CGFontRef f, const struct FinchFontHeights *heights);
+extern "C" const struct FinchFontHeights *CGFontFinchGetHeights(CGFontRef f);
+void CGFontFinchSetHeights(CGFontRef f, const struct FinchFontHeights *heights) { f->heights = heights; }
+const struct FinchFontHeights *CGFontFinchGetHeights(CGFontRef f) { return f->heights; }
 
 /*
  * Finch's own (not Apple's API): the font's file data and variation
@@ -238,6 +252,8 @@ CFStringRef CGFontCopyFullName(CGFontRef f) { return f ? name_string(f, 4) : NUL
 int
 CGFontGetAscent(CGFontRef f)
 {
+    if (f && f->heights)
+        return (int)lround(f->heights->ascent * f->units_per_em);
     size_t len;
     const uint8_t *t = f ? find_table(f, 'hhea', &len) : NULL;
     return t && len >= 10 ? sbe16(t + 4) : 0;
@@ -246,6 +262,8 @@ CGFontGetAscent(CGFontRef f)
 int
 CGFontGetDescent(CGFontRef f)
 {
+    if (f && f->heights)
+        return (int)lround(-f->heights->descent * f->units_per_em);
     size_t len;
     const uint8_t *t = f ? find_table(f, 'hhea', &len) : NULL;
     return t && len >= 10 ? sbe16(t + 6) : 0;
@@ -254,6 +272,8 @@ CGFontGetDescent(CGFontRef f)
 int
 CGFontGetLeading(CGFontRef f)
 {
+    if (f && f->heights)
+        return (int)lround(f->heights->leading * f->units_per_em);
     size_t len;
     const uint8_t *t = f ? find_table(f, 'hhea', &len) : NULL;
     return t && len >= 10 ? sbe16(t + 8) : 0;

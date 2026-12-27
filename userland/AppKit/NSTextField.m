@@ -229,16 +229,19 @@ tcell(NSTextField *t)
         return [super intrinsicContentSize];
     /* as Apple's: an editable field has no width of its own; a scrolling label still does */
     if ([c isEditable])
-        return NSMakeSize(NSViewNoIntrinsicMetric, [c cellSize].height);
-    if ([c wraps] && _preferredMaxLayoutWidth > 0)
-        return [c cellSizeForBounds:NSMakeRect(0, 0, _preferredMaxLayoutWidth, 1e7)];
-    return [c cellSize];
+        return NSMakeSize(NSViewNoIntrinsicMetric, FinchSizeInPixels(self, [c cellSize]).height);
+    /* the size of its alignment rectangle, which is its text's; so is the preferred width */
+    NSEdgeInsets in = [self alignmentRectInsets];
+    NSSize size = [c wraps] && _preferredMaxLayoutWidth > 0
+                      ? [c cellSizeForBounds:NSMakeRect(0, 0, _preferredMaxLayoutWidth + in.left + in.right, 1e7)] : [c cellSize];
+    size.width = MAX(0, size.width - in.left - in.right);
+    return FinchSizeInPixels(self, size);
 }
 
-/* As Apple's: a label (no bezel or border) is aligned by its text, two points in from each side. */
+/* As Apple's: a label (no bezel, border or background) is aligned by its text, two points in from each side. */
 - (NSEdgeInsets)alignmentRectInsets
 {
-    if (![self isBezeled] && ![self isBordered])
+    if (![self isBezeled] && ![self isBordered] && ![self drawsBackground])
         return NSEdgeInsetsMake(0, 2, 0, 2);
     return [super alignmentRectInsets];
 }

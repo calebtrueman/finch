@@ -349,6 +349,7 @@ font_at(const CTInstalledFont &face)
     if (!f)
         return NULL;
     objc_setAssociatedObject((id)f, &installed_key, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+    CGFontFinchSetHeights(f, finch_font_heights(face.postscript.c_str(), NULL));
     CGFontRef old = NULL;
     pthread_mutex_lock(&kept_lock);
     if (kept->size() >= 16) {
@@ -360,6 +361,43 @@ font_at(const CTInstalledFont &face)
     if (old)
         CFRelease(old);
     return f;
+}
+
+CGFontRef
+CTFontRegistryFaceAs(CGFontRef font, const char *asked)
+{
+    CFStringRef name = CTFontRegistryIsInstalledFont(font) ? CGFontCopyPostScriptName(font) : NULL;
+    std::string postscript = utf8(name);
+    if (name)
+        CFRelease(name);
+    const struct FinchFontHeights *heights = postscript.empty() ? NULL : finch_font_heights(postscript.c_str(), asked);
+    if (!heights || finch_font_same_heights(heights, CGFontFinchGetHeights(font)))
+        return font;
+    /* a font of its own, made once: only a handful of faces stand for several fonts */
+    static pthread_mutex_t made_lock = PTHREAD_MUTEX_INITIALIZER;
+    static std::map<std::pair<std::string, const struct FinchFontHeights *>, CGFontRef> *made =
+        new std::map<std::pair<std::string, const struct FinchFontHeights *>, CGFontRef>;
+    pthread_mutex_lock(&made_lock);
+    CGFontRef &as = (*made)[{postscript, heights}];
+    if (!as) {
+        CFDataRef data = CGFontFinchCopyData(font, NULL, NULL, 0);
+        CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
+        as = provider ? CGFontCreateWithDataProvider(provider) : NULL;
+        if (provider)
+            CFRelease(provider);
+        if (data)
+            CFRelease(data);
+        if (as) {
+            objc_setAssociatedObject((id)as, &installed_key, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+            CGFontFinchSetHeights(as, heights);
+        }
+    }
+    CGFontRef out = as ? (CGFontRef)CFRetain(as) : NULL;
+    pthread_mutex_unlock(&made_lock);
+    if (!out)
+        return font;
+    CFRelease(font);
+    return out;
 }
 
 /* (CoreText compares font names ignoring case) */
@@ -425,6 +463,8 @@ CTFontRegistryCopyGraphicsFont(CFStringRef name)
     if (!f) {
         if (const char *alias = finch_font_alias(n.c_str()))
             f = copy_named(alias);
+        if (f)
+            f = CTFontRegistryFaceAs(f, n.c_str());
     }
     return f;
 }

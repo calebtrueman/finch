@@ -328,7 +328,7 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
 - (void)sizeToFit
 {
     if (_cell)
-        [self setFrameSize:[_cell cellSize]];
+        [self setFrameSize:FinchSizeInPixels(self, [_cell cellSize])];
 }
 
 - (NSSize)intrinsicContentSize
@@ -645,11 +645,9 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
 static void
 text_metrics(NSFont *font, CGFloat *ascent, CGFloat *below, CGFloat *lineHeight)
 {
-    CGFloat asc = round(font.ascender);
-    CGFloat line = font.ascender - font.descender + font.leading;
-    *ascent = asc;
-    *below = round(line - font.ascender);
-    *lineHeight = asc + *below;
+    *ascent = round(font.ascender);
+    *lineHeight = FinchCellLineHeight(font);
+    *below = *lineHeight - *ascent;
 }
 
 - (BOOL)_finchIsLabel

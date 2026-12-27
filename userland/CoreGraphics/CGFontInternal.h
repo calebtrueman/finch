@@ -18,6 +18,7 @@ struct CGFont {
     size_t glyph_count;
     std::vector<double> *coords;   /* variation design coordinates, by fvar axis */
     CFDictionaryRef variations;
+    const struct FinchFontHeights *heights; /* what it reports in place of hhea's (FinchFonts.h), or NULL */
     std::vector<uint8_t> *color;   /* per glyph: 0 not yet known, 1 outline only, 2 has a colour form */
 };
 

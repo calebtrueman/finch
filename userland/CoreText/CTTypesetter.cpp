@@ -364,7 +364,7 @@ frame_line_heights(CTLineRef line, double *ascent, double *descent, double *lead
         {CFSTR("Times"), CFSTR("Liberation Serif"), 0.25},
         {CFSTR("Courier"), CFSTR("Liberation Mono"), 0.246094},
     };
-    double a = 0, d = 0, l = 0;
+    double a = 0, d = 0, l = -INFINITY;
     CFIndex count = line->runs ? CFArrayGetCount(line->runs) : 0;
     bool any = false;
     for (CFIndex i = 0; i < count; i++) {
@@ -374,7 +374,8 @@ frame_line_heights(CTLineRef line, double *ascent, double *descent, double *lead
             rl = CTFontGetLeading(run->font);
             CFStringRef family = CTFontCopyFamilyName(run->font);
             for (size_t k = 0; family && k < sizeof printers / sizeof *printers; k++) {
-                bool stand_in = CFEqual(family, printers[k].stand_in) && CTFontRegistryIsInstalledFont(run->font->cg);
+                bool stand_in = CFEqual(family, printers[k].stand_in) && !run->font->heights &&
+                                CTFontRegistryIsInstalledFont(run->font->cg);
                 if (!stand_in && !CFEqual(family, printers[k].family))
                     continue;
                 if (stand_in) {
@@ -393,7 +394,7 @@ frame_line_heights(CTLineRef line, double *ascent, double *descent, double *lead
     }
     *ascent = any ? a : line->ascent;
     *descent = any ? d : line->descent;
-    *leading = any ? l : line->leading;
+    *leading = any && l > -INFINITY ? l : line->leading;
 }
 
 /*
@@ -470,7 +471,9 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         double ascent, descent, leading;
         frame_line_heights(line, &ascent, &descent, &leading);
         double below = descent;
-        ascent = round(ascent), descent = round(descent), leading = round(leading);
+        ascent = round(ascent), descent = round(descent);
+        if (leading > 0) /* (one below zero counts as it is) */
+            leading = round(leading);
         if (v.line_height_multiple > 0)
             ascent += (ascent + descent) * (v.line_height_multiple - 1);
         double line_height = ascent + descent, wanted = line_height;

@@ -172,26 +172,36 @@ FinchDrawRadio(NSRect box, NSControlStateValue state, BOOL pressed, BOOL enabled
 }
 
 NSSize
+FinchCellTextExactSize(NSAttributedString *text, CGFloat width)
+{
+    if (![text length])
+        return NSMakeSize(0, FinchCellLineHeight(nil));
+    return [text boundingRectWithSize:width > 0 ? NSMakeSize(width, 1e7) : NSZeroSize
+                                  options:NSStringDrawingUsesLineFragmentOrigin | FinchStringDrawingCellLines].size;
+}
+
+NSSize
 FinchCellTextSize(NSAttributedString *text, CGFloat width)
 {
-    if (![text length]) {
-        NSFont *f = nil;
-        NSDictionary *a = nil;
-        (void)a;
-        f = [NSFont systemFontOfSize:0];
-        NSAttributedString *probe = [[NSAttributedString alloc] initWithString:@" "
-                                                                    attributes:@{NSFontAttributeName : f}];
-        NSSize s = [probe size];
-        [probe release];
-        return NSMakeSize(0, ceil(s.height));
-    }
-    NSRect r = [text boundingRectWithSize:NSMakeSize(width > 0 ? width : 1e7, 1e7)
-                                  options:width > 0 ? NSStringDrawingUsesLineFragmentOrigin : 0];
-    if (width <= 0) {
-        NSSize s = [text size];
-        return NSMakeSize(ceil(s.width), ceil(s.height));
-    }
-    return NSMakeSize(ceil(r.size.width), ceil(r.size.height));
+    NSSize s = FinchCellTextExactSize(text, width);
+    return NSMakeSize(ceil(s.width), ceil(s.height));
+}
+
+NSSize
+FinchSizeInPixels(NSView *view, NSSize size)
+{
+    NSWindow *w = [view window];
+    CGFloat scale = MAX(1, w ? [w backingScaleFactor] : FinchDefaultBackingScale());
+    return NSMakeSize(ceil(size.width * scale - 1e-6) / scale + 0.0, ceil(size.height * scale - 1e-6) / scale + 0.0);
+}
+
+CGFloat
+FinchCellLineHeight(NSFont *font)
+{
+    NSDictionary *a = @{NSFontAttributeName : font ?: [NSFont systemFontOfSize:0]};
+    return [@" " boundingRectWithSize:NSZeroSize
+                                   options:NSStringDrawingUsesLineFragmentOrigin | FinchStringDrawingCellLines
+                                attributes:a].size.height;
 }
 
 void
@@ -200,12 +210,13 @@ FinchDrawCellText(NSAttributedString *text, NSRect rect, BOOL flipped)
     if (![text length])
         return;
     NSSize s = [text boundingRectWithSize:NSMakeSize(rect.size.width, 1e7)
-                                  options:NSStringDrawingUsesLineFragmentOrigin].size;
-    CGFloat h = MIN(ceil(s.height), rect.size.height + 1);
+                                  options:NSStringDrawingUsesLineFragmentOrigin | FinchStringDrawingCellLines].size;
+    CGFloat h = MIN(s.height, rect.size.height + 1);
     NSRect r = rect;
     r.origin.y += floor((rect.size.height - h) / 2);
     r.size.height = h;
-    [text drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine];
+    [text drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine |
+                                FinchStringDrawingCellLines];
 }
 
 NSRect
@@ -1210,7 +1221,7 @@ value_integer(id v)
     }
     if (_type == NSTextCellType) {
         CGFloat width = [self wraps] && rect.size.width > 0 && rect.size.width < 1e6 ? rect.size.width - 4 - i : 0;
-        NSSize s = FinchCellTextSize([self attributedStringValue], width);
+        NSSize s = FinchCellTextExactSize([self attributedStringValue], width);
         /* (as Apple's: no larger than the bounds given) */
         return NSMakeSize(MIN(s.width + 4 + i, rect.size.width), MIN(s.height + i, rect.size.height));
     }
@@ -1414,10 +1425,9 @@ up:
     /* the editor sits on the text's rectangle; its 2-point line padding lines its text up
        with the cell's */
     NSRect r = [self _finchTextRectForBounds:rect];
-    NSFont *f = _font ?: [NSFont systemFontOfSize:0];
     if (![self wraps]) {
         /* one line, centred as the cell draws it */
-        CGFloat h = ceil([f ascender] - [f descender] + [f leading]);
+        CGFloat h = FinchCellLineHeight(_font);
         if (h < r.size.height) {
             r.origin.y += floor((r.size.height - h) / 2);
             r.size.height = h;

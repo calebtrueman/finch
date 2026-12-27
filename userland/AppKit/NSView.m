@@ -14,6 +14,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import "NSView_Finch.h"
 #import <objc/runtime.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 
 NSNotificationName NSViewFrameDidChangeNotification = @"NSViewFrameDidChangeNotification";
 NSNotificationName NSViewFocusDidChangeNotification = @"NSViewFocusDidChangeNotification";
@@ -91,6 +93,33 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
     return [self initWithFrame:NSZeroRect];
 }
 
+/* How far beyond its bounds a view that doesn't clip is taken to draw, when what to draw again is worked out: glyphs
+ * taller than their line, focus rings, small shadows. */
+#define DRAWS_BEYOND 8
+
+/* Views in programs built with the macOS 14 SDK or later draw beyond their bounds unless told not to. */
+static BOOL
+views_clip(void)
+{
+    static BOOL clip;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const struct mach_header_64 *program = NULL;
+        for (uint32_t i = 0; i < _dyld_image_count() && !program; i++)
+            if (_dyld_get_image_header(i)->filetype == MH_EXECUTE)
+                program = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        const struct load_command *command = (const struct load_command *)(program + 1);
+        for (uint32_t i = 0; program && i < program->ncmds; i++) {
+            if (command->cmd == LC_BUILD_VERSION)
+                clip = ((const struct build_version_command *)command)->sdk < 14 << 16;
+            else if (command->cmd == LC_VERSION_MIN_MACOSX)
+                clip = YES;
+            command = (const struct load_command *)((const char *)command + command->cmdsize);
+        }
+    });
+    return clip;
+}
+
 - (instancetype)initWithFrame:(NSRect)frame
 {
     self = [super init];
@@ -104,6 +133,7 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
         _f.translatesMask = YES;
         _f.needsLayout = YES;
         _f.needsUpdateConstraints = YES;
+        _f.noClipping = !views_clip();
     }
     return self;
 }
@@ -1158,7 +1188,7 @@ to_backing(NSView *self)
         return;
     _dirty = NSIsEmptyRect(_dirty) ? rect : NSUnionRect(_dirty, rect);
     if (_window && !_f.hidden)
-        [_window _finchInvalidateRect:[self convertRect:rect toView:nil]];
+        [_window _finchInvalidateRect:[self convertRect:_f.noClipping ? NSInsetRect(rect, -DRAWS_BEYOND, -DRAWS_BEYOND) : rect toView:nil]];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {}
@@ -1420,6 +1450,7 @@ enum {
     _f.translatesMask = YES;
     _f.needsLayout = YES;
     _f.needsUpdateConstraints = YES;
+    _f.noClipping = !views_clip() && ![coder decodeBoolForKey:@"NSViewClipsToBoundsKeyName"];
     if ([coder containsValueForKey:@"NSFrame"])
         _frame = [coder decodeRectForKey:@"NSFrame"];
     else if ([coder containsValueForKey:@"NSFrameSize"])
@@ -1479,6 +1510,8 @@ enum {
     [coder encodeInt:(int)flags forKey:@"NSvFlags"];
     if (_tag != -1)
         [coder encodeInteger:_tag forKey:@"NSTag"];
+    if (!_f.noClipping)
+        [coder encodeBool:YES forKey:@"NSViewClipsToBoundsKeyName"];
     if (_superview)
         [coder encodeConditionalObject:_superview forKey:@"NSSuperview"];
     if ([_subviews count])
@@ -1772,6 +1805,59 @@ draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base
     }
 }
 
+/* A view's own drawing, without its subviews: `asked` of it, showing in `shown`. */
+static void
+draw_view_itself(NSView *view, CGContextRef cg, NSRect asked, NSRect shown, BOOL clips, CGAffineTransform own)
+{
+    [view viewWillDraw];
+    CGContextSaveGState(cg);
+    CGContextConcatCTM(cg, own);
+    if (clips)
+        CGContextClipToRect(cg, NSRectToCGRect([view bounds]));
+    CGContextClipToRect(cg, NSRectToCGRect(shown));
+    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:[view isFlipped]];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:gc];
+    if (!being_drawn)
+        being_drawn = [[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaqueMemory |
+                                                          NSPointerFunctionsOpaquePersonality
+                                             valueOptions:NSPointerFunctionsStrongMemory] retain];
+    [being_drawn setObject:[NSValue valueWithRect:asked] forKey:view];
+    /* as Apple's, a view draws in its effective appearance (system colours resolve in it) */
+    Class appearanceClass = FINCH_CLASS(NSAppearance);
+    NSAppearance *savedAppearance = [[appearanceClass currentDrawingAppearance] retain];
+    [appearanceClass setCurrentAppearance:[view effectiveAppearance]];
+    @try {
+        /* (an OpenGL view makes its context current first: NSOpenGL.m) */
+        if ([view respondsToSelector:@selector(_finchPrepareToDraw)])
+            [(id)view _finchPrepareToDraw];
+        /* (a layer-backed view that updates its layer does that instead of drawing, as Apple's) */
+        if ([view layer] && [view wantsUpdateLayer])
+            [view updateLayer];
+        else
+            [view drawRect:asked];
+        /* what an OpenGL context last flushed for the view: over the whole window's drawing
+           (after the tree), or over just its own when ordered below */
+        if (FinchViewOpenGLImage(view)) {
+            if (objc_getAssociatedObject(view, &gl_below_key) || !gl_pending) {
+                draw_gl_image(view, cg, own, shown, YES);
+            } else {
+                GLSurface g = {view, own, shown};
+                [view retain];
+                [gl_pending appendBytes:&g length:sizeof g];
+            }
+        }
+    } @finally {
+        [appearanceClass setCurrentAppearance:savedAppearance];
+        [savedAppearance release];
+        [being_drawn removeObjectForKey:view];
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRestoreGState(cg);
+    }
+    [view setNeedsDisplay:NO];
+    render_layer(view, cg, shown, own);
+}
+
 static void
 draw_view_plainly(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
@@ -1796,10 +1882,20 @@ draw_view_plainly(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform 
         own = CGAffineTransformScale(own, sx, sy);
         own = CGAffineTransformTranslate(own, -bounds.origin.x, -bounds.origin.y);
     }
+    if (size)
+        clips = YES;
     NSRect inner = clips ? NSIntersectionRect(rect, extent) : rect;
     if (NSIsEmptyRect(inner) && clips)
         return;
     NSRect r = size ? bounds : inner;
+    /* what the view is asked to draw: some of its bounds, though what it draws beyond them shows. (macOS passes the
+       whole area, so that a view that fills it paints over its neighbours.) */
+    NSRect asked = clips ? r : NSIntersectionRect(r, bounds);
+    BOOL draws = clips || !NSIsEmptyRect(asked);
+    if (!draws && !NSIsEmptyRect(bounds) && ([view layer] || NSIntersectsRect(r, NSInsetRect(bounds, -DRAWS_BEYOND, -DRAWS_BEYOND)))) {
+        asked = bounds;
+        draws = YES;
+    }
     /* a view with a mask (its maskView) is drawn apart, then the mask's alpha is applied */
     NSView *mask = [view maskView];
     BOOL layered = alpha < 1 || mask;
@@ -1808,53 +1904,8 @@ draw_view_plainly(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform 
         CGContextSetAlpha(cg, alpha);
         CGContextBeginTransparencyLayer(cg, NULL);
     }
-    [view viewWillDraw];
-    CGContextSaveGState(cg);
-    CGContextConcatCTM(cg, own);
-    if (clips)
-        CGContextClipToRect(cg, NSRectToCGRect(bounds));
-    CGContextClipToRect(cg, NSRectToCGRect(r));
-    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:[view isFlipped]];
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:gc];
-    if (!being_drawn)
-        being_drawn = [[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaqueMemory |
-                                                          NSPointerFunctionsOpaquePersonality
-                                             valueOptions:NSPointerFunctionsStrongMemory] retain];
-    [being_drawn setObject:[NSValue valueWithRect:r] forKey:view];
-    /* as Apple's, a view draws in its effective appearance (system colours resolve in it) */
-    Class appearanceClass = FINCH_CLASS(NSAppearance);
-    NSAppearance *savedAppearance = [[appearanceClass currentDrawingAppearance] retain];
-    [appearanceClass setCurrentAppearance:[view effectiveAppearance]];
-    @try {
-        /* (an OpenGL view makes its context current first: NSOpenGL.m) */
-        if ([view respondsToSelector:@selector(_finchPrepareToDraw)])
-            [(id)view _finchPrepareToDraw];
-        /* (a layer-backed view that updates its layer does that instead of drawing, as Apple's) */
-        if ([view layer] && [view wantsUpdateLayer])
-            [view updateLayer];
-        else
-            [view drawRect:r];
-        /* what an OpenGL context last flushed for the view: over the whole window's drawing
-           (after the tree), or over just its own when ordered below */
-        if (FinchViewOpenGLImage(view)) {
-            if (objc_getAssociatedObject(view, &gl_below_key) || !gl_pending) {
-                draw_gl_image(view, cg, own, r, YES);
-            } else {
-                GLSurface g = {view, own, r};
-                [view retain];
-                [gl_pending appendBytes:&g length:sizeof g];
-            }
-        }
-    } @finally {
-        [appearanceClass setCurrentAppearance:savedAppearance];
-        [savedAppearance release];
-        [being_drawn removeObjectForKey:view];
-        [NSGraphicsContext restoreGraphicsState];
-        CGContextRestoreGState(cg);
-    }
-    [view setNeedsDisplay:NO];
-    render_layer(view, cg, r, own);
+    if (draws)
+        draw_view_itself(view, cg, asked, r, clips, own);
     for (NSView *sub in [view subviews]) {
         NSRect inSub = [sub convertRect:inner fromView:view];
         CGAffineTransform t = CGAffineTransformConcat(FinchViewToBase(sub), CGAffineTransformInvert(FinchViewToBase(view)));

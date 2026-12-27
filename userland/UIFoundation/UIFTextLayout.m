@@ -446,12 +446,54 @@ UIFFontHeights(CTFontRef f, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
         *ascent += round(0.2 * (*ascent + *descent));
 }
 
+/* Whether a font is one of the system's: SF in any of its designs, or New York. Their heights tell. */
+static BOOL
+is_system_font(CTFontRef f)
+{
+    CGFloat size = CTFontGetSize(f), a = CTFontGetAscent(f) / size * 2048, d = CTFontGetDescent(f) / size * 2048;
+    return (fabs(a - 1980) < 0.01 && fabs(d - 432) < 0.01) || (fabs(a - 1950) < 0.01 && fabs(d - 494) < 0.01);
+}
+
+/* A text style's font: the system's with a leading, which makes up the style's line height. Its lines aren't
+ * rounded to whole points, but for their baselines. */
+static BOOL
+is_style_font(CTFontRef f)
+{
+    return CTFontGetLeading(f) != 0 && is_system_font(f);
+}
+
+CGFloat
+UIFFontLineHeight(CTFontRef f, BOOL withLeading, CGFloat *baseline)
+{
+    CGFloat ascent, descent, leading;
+    UIFFontHeights(f, &ascent, &descent, &leading);
+    if (baseline)
+        *baseline = ascent;
+    if (is_style_font(f))
+        return CTFontGetAscent(f) + CTFontGetDescent(f) + (withLeading ? leading : 0);
+    return ascent + descent + (withLeading ? round(leading) : 0);
+}
+
+static void
+line_font_heights(CTFontRef f, NSStringDrawingOptions options, CGFloat *ascent, CGFloat *descent, CGFloat *leading, CGFloat *below)
+{
+    UIFFontHeights(f, ascent, descent, leading);
+    if (is_style_font(f)) {
+        /* what is left below the rounded baseline; a small first line gives the descenders whole
+         * points if that was up */
+        *descent = CTFontGetAscent(f) + CTFontGetDescent(f) - *ascent;
+        *below = MAX(*below, CTFontGetSize(f) <= 21 && *ascent > CTFontGetAscent(f) ? ceil(CTFontGetDescent(f)) : *descent);
+    } else if ((options & UIFStringDrawingCellLines) && CTFontGetSize(f) <= 21 && is_system_font(f))
+        *descent = ceil(CTFontGetDescent(f));
+}
+
 /* The rounded ascent and descent of a line's fonts, and the leading that follows it. */
 static void
-line_metrics(CTLineRef line, NSAttributedString *source, NSDictionary *typing, CFRange range, BOOL fontLeading,
-             CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+line_metrics(CTLineRef line, NSAttributedString *source, NSDictionary *typing, CFRange range, NSStringDrawingOptions options,
+             CGFloat *ascent, CGFloat *descent, CGFloat *leading, CGFloat *below)
 {
-    CGFloat asc = 0, desc = 0, lead = 0;
+    *below = 0;
+    CGFloat asc = 0, desc = 0, lead = -CGFLOAT_MAX;
     CFArrayRef runs = line ? CTLineGetGlyphRuns(line) : NULL;
     CFIndex n = runs ? CFArrayGetCount(runs) : 0;
     for (CFIndex i = 0; i < n; i++) {
@@ -467,7 +509,7 @@ line_metrics(CTLineRef line, NSAttributedString *source, NSDictionary *typing, C
         if (!f)
             continue;
         CGFloat a, d, l;
-        UIFFontHeights(f, &a, &d, &l);
+        line_font_heights(f, options, &a, &d, &l, below);
         asc = MAX(asc, a);
         desc = MAX(desc, d);
         lead = MAX(lead, l);
@@ -478,11 +520,33 @@ line_metrics(CTLineRef line, NSAttributedString *source, NSDictionary *typing, C
                         : source.length                         ? source.length - 1
                                                                 : 0;
         NSFont *f = UIFFontIn(source.length ? [source attributesAtIndex:at effectiveRange:NULL] : typing);
-        UIFFontHeights((CTFontRef)f, &asc, &desc, &lead);
+        line_font_heights((CTFontRef)f, options, &asc, &desc, &lead, below);
     }
+    if (lead == -CGFLOAT_MAX)
+        lead = 0;
     *ascent = asc;
     *descent = desc;
-    *leading = fontLeading ? lead : 0;
+    *leading = *below > 0 || (options & NSStringDrawingUsesFontLeading) ? lead : 0;
+}
+
+/*
+ * A text style's line, as the text systems place it. Its leading counts even when it isn't asked for, but then goes
+ * between the lines. One below zero moves every line but the first up. What the line's own height still gets of the
+ * leading is left in *lead.
+ */
+static void
+place_style_line(UIFLayoutParams p, BOOL first, BOOL extra, CGFloat below, CGFloat *descent, CGFloat *lead, CGFloat *raise, CGFloat *between)
+{
+    BOOL asked = (p.options & NSStringDrawingUsesFontLeading) != 0;
+    CGFloat l = *lead;
+    if (!asked && !p.textKit && first)
+        *descent = below;
+    if (l < 0 && !first && !(p.textKit && (asked || extra)))
+        *raise = -l;
+    if (l > 0 && !asked)
+        *between = l;
+    if (l < 0 || !asked)
+        *lead = 0;
 }
 
 /* A line's height without its leading, held to the paragraph style. */
@@ -535,7 +599,6 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
     NSString *str = s.string;
     NSUInteger len = str.length;
     BOOL multi = (p.options & NSStringDrawingUsesLineFragmentOrigin) != 0;
-    BOOL fontLeading = (p.options & NSStringDrawingUsesFontLeading) != 0;
     CGFloat containerWidth = multi && p.width > 0 ? p.width : CGFLOAT_MAX;
     CGFloat y = 0, spacing = 0;
     /* Starting inside a paragraph (a container after the one it began in):
@@ -612,11 +675,17 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
             }
             CTLineRef line = ts ? CTTypesetterCreateLine(ts, CFRangeMake(pos, count)) : NULL;
             BOOL lastInParagraph = pos + count >= plen;
-            CGFloat asc, desc, lead;
-            line_metrics(line, s, typing, CFRangeMake((CFIndex)start + pos, count), fontLeading, &asc, &desc, &lead);
-            CGFloat h = styled_height(asc + desc, ps), baseline = h - desc;
+            CGFloat asc, desc, lead, below, raise = 0, between = 0;
+            line_metrics(line, s, typing, CFRangeMake((CFIndex)start + pos, count), p.options, &asc, &desc, &lead, &below);
+            if (below > 0)
+                place_style_line(p, L.count == 0, NO, below, &desc, &lead, &raise, &between);
+            CGFloat h = styled_height(asc + desc, ps) - raise, baseline = h - desc;
+            if (between > 0 && L.count > 0 && !p.textKit) {
+                L.lines[L.count - 1].spacingAfter += between;
+                y += between;
+            }
             /* TextKit's leading is what the line spacing has at least; string drawing adds the two */
-            spacing = p.textKit ? MAX(0, ps.lineSpacing - lead) : ps.lineSpacing;
+            spacing = p.textKit ? MAX(between, ps.lineSpacing - lead) : ps.lineSpacing;
             h += lead;
             BOOL lastText = lastInParagraph && next >= len && !(next > end && end < len);
             /* Would the line fit the height? */
@@ -718,10 +787,16 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
                     L.lines[L.count - 1].spacingAfter = spacing;
                     y += spacing;
                 }
-                CGFloat asc, desc, lead;
-                line_metrics(NULL, s, typing, CFRangeMake((CFIndex)len, 0), fontLeading, &asc, &desc, &lead);
-                CGFloat h = styled_height(asc + desc, ps), baseline = h - desc;
-                h += p.textKit ? round(lead) : lead;
+                CGFloat asc, desc, lead, below, raise = 0, between = 0;
+                line_metrics(NULL, s, typing, CFRangeMake((CFIndex)len, 0), p.options, &asc, &desc, &lead, &below);
+                if (below > 0)
+                    place_style_line(p, L.count == 0, YES, below, &desc, &lead, &raise, &between);
+                CGFloat h = styled_height(asc + desc, ps) - raise, baseline = h - desc;
+                if (between > 0 && L.count > 0 && !p.textKit) {
+                    L.lines[L.count - 1].spacingAfter += between;
+                    y += between;
+                }
+                h += p.textKit && below <= 0 ? round(lead) : lead;
                 if (p.height > 0 && y + h > p.height + 0.001)
                     break;
                 UIFLine ln = {NULL, NSMakeRange(len, 0), ps.firstLineHeadIndent, y, h, baseline, 0, 0, YES, 0, 0};

@@ -347,6 +347,21 @@ font_for_member(_FinchFontMember *m, CGFloat size)
     return m ? [NSFont fontWithName:m->_name size:size] : nil;
 }
 
+/* The member at another font's size. Fragment Mono's bold faces are DejaVu Sans Mono's, asked for as SF Mono's: they
+ * have its line heights then. */
+static NSFont *
+font_like(_FinchFontMember *m, NSFont *font)
+{
+    if (m && [m->_family isEqualToString:@"DejaVu Sans Mono"] && [[[font fontDescriptor] objectForKey:NSFontNameAttribute] hasPrefix:@"SFMono-"]) {
+        BOOL bold = (m->_traits & NSBoldFontMask) != 0, italic = (m->_traits & NSItalicFontMask) != 0;
+        return [NSFont fontWithName:bold ? (italic ? @"SFMono-BoldItalic" : @"SFMono-Bold") : (italic ? @"SFMono-RegularItalic" : @"SFMono-Regular")
+                               size:[font pointSize]];
+    }
+    if (m && [m->_family isEqualToString:@"DejaVu Sans Mono"] && [[font familyName] isEqualToString:@"Fragment Mono"])
+        return [NSFont fontWithName:(m->_traits & NSItalicFontMask) ? @"SFMono-BoldItalic" : @"SFMono-Bold" size:[font pointSize]];
+    return font_for_member(m, [font pointSize]);
+}
+
 #pragma mark - NSFontManager
 
 static Class managerFactory, panelFactory;
@@ -627,7 +642,7 @@ static NSFontManager *sharedManager;
     _FinchFontMember *m = member_of(font);
     for (_FinchFontMember *o in m ? family_members(m->_family) : nil)
         if ([o->_face isEqualToString:typeface])
-            return font_for_member(o, [font pointSize]);
+            return font_like(o, font);
     return font;
 }
 
@@ -659,7 +674,7 @@ static NSFontManager *sharedManager;
         return font;
     BOOL addsBold = (trait & NSBoldFontMask) && !(m->_traits & NSBoldFontMask);
     t |= trait;
-    return font_for_member(pick_member(m->_family, t, weight, addsBold), [font pointSize]) ?: font;
+    return font_like(pick_member(m->_family, t, weight, addsBold), font) ?: font;
 }
 
 - (NSFont *)convertFont:(NSFont *)font toNotHaveTrait:(NSFontTraitMask)trait
@@ -669,7 +684,7 @@ static NSFontManager *sharedManager;
         return font;
     NSFontTraitMask t = m->_traits & ~0x10000u & ~trait;
     NSInteger weight = (trait & NSBoldFontMask) ? 5 : m->_weight;
-    return font_for_member(pick_member(m->_family, t, weight, NO), [font pointSize]) ?: font;
+    return font_like(pick_member(m->_family, t, weight, NO), font) ?: font;
 }
 
 /* The next heavier or lighter member, upright or italic as the font is. */
@@ -695,7 +710,7 @@ static NSFontManager *sharedManager;
     }
     if (best && any && best->_weight != any->_weight)
         best = nil; /* the nearest weight has no face of this kind */
-    return font_for_member(best ?: any, [font pointSize]) ?: font;
+    return font_like(best ?: any, font) ?: font;
 }
 
 #pragma mark Panel and menu

@@ -213,6 +213,16 @@ font_answers_to(CTFontRef font, NSString *name)
     return alias && [alias caseInsensitiveCompare:names[0]] == NSOrderedSame;
 }
 
+/* The name that finds a font again: its descriptor's, as a few of Finch's fonts stand for several of Apple's. */
+static NSString *
+finding_name(CTFontRef font)
+{
+    CTFontDescriptorRef d = CTFontCopyFontDescriptor(font);
+    NSString *name = [(NSString *)CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) autorelease];
+    CFRelease(d);
+    return name;
+}
+
 static NSFont *
 font_named(NSString *name, CGFloat size, const CGAffineTransform *matrix)
 {
@@ -272,6 +282,9 @@ system_font(NSString *fontName, CGFloat size, NSDictionary *attributes, NSString
     CTFontRef ct = CTFontCreateWithName((CFStringRef)fontName, size, NULL);
     if (!ct)
         return nil;
+    extern void CTFontFinchSetTextStyle(CTFontRef font, CFStringRef usage) __attribute__((weak_import));
+    if (CTFontFinchSetTextStyle)
+        CTFontFinchSetTextStyle(ct, (CFStringRef)attributes[UIFUIUsageAttribute]);
     UIFSystemFontInfo *info = [[UIFSystemFontInfo new] autorelease];
     NSMutableDictionary *a = [[attributes mutableCopy] autorelease];
     a[NSFontSizeAttribute] = @(size);
@@ -296,6 +309,32 @@ system_font_with_weight(CGFloat size, CGFloat weight, NSDictionary *extra)
     return system_font(system_weights[i].name, size, a, system_weights[i].name, flags);
 }
 
+/* The font of a descriptor with a text style (UICTFontTextStyle…), in its design if it asks for one; nil for others. */
+static NSFont *
+text_style_font(NSDictionary *attributes, CGFloat size)
+{
+    NSString *usage = attributes[UIFUIUsageAttribute];
+    CGFloat styleSize, weight;
+    BOOL italic;
+    if (!UIFTextStyleForUsage(usage, &styleSize, &weight, &italic))
+        return nil;
+    NSDictionary *traits = attributes[NSFontTraitsAttribute];
+    if (![traits isKindOfClass:[NSDictionary class]])
+        traits = nil;
+    if ([traits[NSFontSymbolicTrait] unsignedIntValue] & kCTFontTraitItalic)
+        italic = YES;
+    if (traits[NSFontWeightTrait])
+        weight = [traits[NSFontWeightTrait] doubleValue];
+    NSMutableDictionary *a = [[attributes mutableCopy] autorelease];
+    [a removeObjectForKey:NSFontNameAttribute];
+    a[UIFSizeCategoryAttribute] = @3;
+    NSString *archive = [@".AppleSystemUIFace" stringByAppendingString:[usage substringFromIndex:strlen("UICTFontTextStyle")]];
+    if (weight == 0 && !italic && !traits)
+        archive = @".AppleSystemUIFont";
+    NSString *name = UIFSystemFontName(traits[@"NSCTFontUIFontDesignTrait"], weight, italic);
+    return system_font(name, size, a, traits[@"NSCTFontUIFontDesignTrait"] ? name : archive, kFontFlagBase);
+}
+
 NSFont *
 UIFSystemFontForUsage(NSString *usage, CGFloat size)
 {
@@ -310,14 +349,7 @@ UIFSystemFontForUsage(NSString *usage, CGFloat size)
         return system_font(@".AppleSystemUIFontEmphasized", size,
                            @{UIFUIUsageAttribute : usage},
                            @".AppleSystemUIFontEmphasized", kFontFlagBase);
-    if ([usage isEqualToString:@"UICTFontTextStyleHeadline"])
-        return system_font(@".AppleSystemUIFontBold", size,
-                           @{UIFSizeCategoryAttribute : @3, UIFUIUsageAttribute : usage}, @".AppleSystemUIFaceHeadline",
-                           kFontFlagBase);
-    if ([usage hasPrefix:@"UICTFontTextStyle"])
-        return system_font(@".AppleSystemUIFont", size, @{UIFSizeCategoryAttribute : @3, UIFUIUsageAttribute : usage},
-                           @".AppleSystemUIFont", kFontFlagBase);
-    return nil;
+    return text_style_font(@{UIFUIUsageAttribute : usage}, size);
 }
 
 NSFont *
@@ -398,6 +430,9 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
     CTFontSymbolicTraits symbolic = [traits isKindOfClass:[NSDictionary class]]
         ? (CTFontSymbolicTraits)[traits[NSFontSymbolicTrait] unsignedIntValue] : 0;
     if (usage) {
+        NSFont *style = text_style_font(attrs, fontSize);
+        if (style)
+            return style;
         if (symbolic & kCTFontTraitItalic) {
             NSString *italic = (symbolic & kCTFontTraitBold)
                 ? @".AppleSystemUIFontEmphasizedItalic" : @".AppleSystemUIFontItalic";
@@ -422,7 +457,7 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
             return system_font(rounded, fontSize, attrs, rounded, kFontFlagBase);
         }
         if ([design isEqual:NSFontDescriptorSystemDesignSerif])
-            return font_named(weight >= 0.3 ? @"Times-Bold" : @"Times-Roman", fontSize, NULL);
+            return font_named(weight >= 0.3 ? @".NewYork-Bold" : @".NewYork-Regular", fontSize, NULL);
         if ([design isEqual:NSFontDescriptorSystemDesignMonospaced])
             return [self monospacedSystemFontOfSize:fontSize weight:weight];
         return [self systemFontOfSize:fontSize weight:weight];
@@ -436,7 +471,7 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
     CTFontRef ct = CTFontCreateWithFontDescriptor((CTFontDescriptorRef)d, fontSize, NULL);
     if (!ct)
         return nil;
-    NSString *ps = [(NSString *)CTFontCopyPostScriptName(ct) autorelease];
+    NSString *ps = finding_name(ct);
     CFRelease(ct);
     NSFont *f = font_named(ps, fontSize, NULL);
     NSNumber *sym = [traits isKindOfClass:[NSDictionary class]] ? traits[NSFontSymbolicTrait] : nil;
@@ -445,7 +480,7 @@ user_font(NSString *nameKey, NSString *sizeKey, NSString *defaultName, CGFloat d
         if (want && (CTFontGetSymbolicTraits((CTFontRef)f) & want) != want) {
             CTFontRef t = CTFontCreateCopyWithSymbolicTraits((CTFontRef)f, fontSize, NULL, want, want);
             if (t) {
-                NSString *tn = [(NSString *)CTFontCopyPostScriptName(t) autorelease];
+                NSString *tn = finding_name(t);
                 CFRelease(t);
                 NSFont *tf = font_named(tn, fontSize, NULL);
                 if (tf)
@@ -730,6 +765,9 @@ set_in_cgcontext(NSFont *font, CGContextRef cg)
             (traits[@"NSCTFontUIFontDesignTrait"] ||
              ([traits[NSFontSymbolicTrait] unsignedIntValue] & kCTFontTraitItalic)))
             return [NSFont fontWithDescriptor:info->descriptor size:fontSize];
+        NSFont *style = text_style_font(info->descriptor.fontAttributes, fontSize);
+        if (style)
+            return style;
         NSMutableDictionary *a = [[info->descriptor.fontAttributes mutableCopy] autorelease];
         [a removeObjectForKey:NSFontSizeAttribute];
         NSString *usage = a[UIFUIUsageAttribute];
@@ -742,7 +780,7 @@ set_in_cgcontext(NSFont *font, CGContextRef cg)
             return f;
     }
     CGAffineTransform t = CTFontGetMatrix(self._ctFont);
-    NSFont *f = font_named(self.fontName, fontSize, &t);
+    NSFont *f = font_named(system_font_info(self) ? self.fontName : finding_name(self._ctFont), fontSize, &t);
     return f ? f : self;
 }
 
@@ -765,7 +803,7 @@ set_in_cgcontext(NSFont *font, CGContextRef cg)
 - (void)encodeWithCoder:(NSCoder *)coder
 {
     UIFSystemFontInfo *info = system_font_info(self);
-    NSString *name = info ? info->archiveName : self.fontName;
+    NSString *name = info ? info->archiveName : finding_name(self._ctFont);
     const CGFloat *m = self.matrix;
     CGFloat s = self.pointSize;
     BOOL plain = m[0] == s && m[1] == 0 && m[2] == 0 && m[3] == s && m[4] == 0 && m[5] == 0;
@@ -835,8 +873,12 @@ decoded_font(NSString *name, CGFloat size, NSInteger flags, NSData *matrix)
         return [NSFont systemFontOfSize:size];
     if (flags & kFontFlagBoldSystem)
         return [NSFont boldSystemFontOfSize:size];
-    if ([name isEqual:@".AppleSystemUIFaceHeadline"])
-        return [NSFont titleBarFontOfSize:size];
+    if ([name hasPrefix:@".AppleSystemUIFace"]) {
+        NSString *style = [name substringFromIndex:strlen(".AppleSystemUIFace")];
+        NSFont *f = text_style_font(@{UIFUIUsageAttribute : [@"UICTFontTextStyle" stringByAppendingString:style]}, size);
+        if (f)
+            return f;
+    }
     NSFont *f = nil;
     if ([matrix isKindOfClass:[NSData class]] && matrix.length == 24) {
         uint32_t be[6];

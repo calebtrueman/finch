@@ -941,6 +941,19 @@ draws (`userland/tests/app-test.c`).
   symbols without drawing data); magic replace always uses its fallback. Tests:
   `finch-appkit-symbol-effects-test`, `finch-appkit-symbol-effects-swift-test` (both against
   Apple's) and `finch-appkit-symbol-motion-test` (Finch's window server).
+- 2026-12-27: lines are as tall as on macOS in the system's fonts. Cells round a system font's
+  descent up to 21 points (an 11 pt label is 14 tall, not 13), which other string drawing
+  doesn't; text styles' lines aren't rounded, their leading goes between lines when it isn't
+  asked for, and a tight style's draws the lines after the first up. A label's cell size keeps
+  its fractions, its frame is rounded up to pixels, and its intrinsic size is its text's,
+  without the two points on each side (it was four points too wide in Auto Layout). Views
+  don't clip what they draw to their bounds in programs linked with the macOS 14 SDK or later,
+  but for clip views and table rows. Test: `finch-text-metrics-test`, against Apple's.
+  Differences: `drawRect:` is asked only for the part inside the bounds, where Apple's passes
+  the larger rectangle; an empty bezelled field is a point off at 9, 16.5 and 19 to 21 points;
+  a button's height still grows with its font, where Apple's is its control size's.
+- Left out for now, without stubs: Quartz Composer (deprecated since macOS 10.15; of the
+  system's apps only Photo Booth imports it) and QuickLookUI's old generator calls.
 - 2026-12-26: detected pasteboard values, over DataDetection: `detectedPatterns`,
   `detectedValues` and `detectedMetadata` in Swift on `NSPasteboard` and `NSPasteboardItem`,
   and the Objective-C methods now give `DDMatch` objects as Apple's do. Only the first item

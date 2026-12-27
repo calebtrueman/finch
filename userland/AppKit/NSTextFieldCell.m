@@ -182,7 +182,7 @@
 
 - (CGFloat)_finchFrameInset
 {
-    return [self isBezeled] ? 4 : [self isBordered] ? 3 : 0;
+    return [self isBezeled] ? 4 : [self isBordered] ? 2 : 0;
 }
 
 /* As Apple's: a bezel insets 4 points across and centres one line of text, keeping 2 to 4
@@ -190,8 +190,7 @@
 - (NSRect)drawingRectForBounds:(NSRect)rect
 {
     if ([self isBezeled]) {
-        NSFont *f = [self font] ?: [NSFont systemFontOfSize:0];
-        CGFloat line = ceil([f ascender] - [f descender] + [f leading]);
+        CGFloat line = FinchCellLineHeight([self font]);
         CGFloat extra = rect.size.height - line;
         CGFloat top = MIN(4, MAX(2, ceil(extra / 2))), bottom = MIN(4, MAX(2, floor(extra / 2)));
         return NSMakeRect(rect.origin.x + 4, rect.origin.y + top, MAX(0, rect.size.width - 8), MAX(0, rect.size.height - top - bottom));
@@ -223,10 +222,21 @@
     CGFloat i = 2 * [self _finchFrameInset];
     CGFloat width = [self wraps] && rect.size.width > 0 && rect.size.width < 1e6 ? rect.size.width - 4 - i : 0;
     NSAttributedString *s = [self attributedStringValue];
-    NSSize ts = FinchCellTextSize(s, width);
+    NSSize ts = FinchCellTextExactSize(s, width);
+    if (![s length])
+        ts.height = FinchCellLineHeight([self font]);
     if (![s length] && [_placeholder length] && [self isEditable])
-        ts.width = FinchCellTextSize([self _finchPlaceholder], 0).width;
-    return NSMakeSize(ts.width + 4 + i + 2 * [self _finchBezelHeightInset], ts.height + i);
+        ts.width = FinchCellTextExactSize([self _finchPlaceholder], 0).width;
+    /* (a border: 2 above and below, though the text is drawn 3 from the top) */
+    if ([self isBezeled])
+        ts = NSMakeSize(ceil(ts.width), ceil(ts.height));
+    NSSize size = NSMakeSize(ts.width + 4 + i + 2 * [self _finchBezelHeightInset], ts.height + ([self isBezeled] ? 8 : i ? 4 : 0));
+    /* (as Apple's: no larger than the bounds given) */
+    if (rect.size.width > 0)
+        size.width = MIN(size.width, rect.size.width);
+    if (rect.size.height > 0)
+        size.height = MIN(size.height, rect.size.height);
+    return size;
 }
 
 - (NSAttributedString *)_finchPlaceholder

@@ -7,6 +7,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#include "CTInternal.h"
+#include "../fonts/FinchFonts.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,33 +16,12 @@
 
 namespace {
 
-struct TextStyle {
-    const char *name;
-    CGFloat size, weight;
-};
-
-const TextStyle styles[] = {
-    {"UICTFontTextStyleTitle0", 26, 0},          {"UICTFontTextStyleTitle1", 22, 0},
-    {"UICTFontTextStyleTitle2", 17, 0},          {"UICTFontTextStyleTitle3", 15, 0},
-    {"UICTFontTextStyleHeadline", 13, 0.4},      {"UICTFontTextStyleSubhead", 11, 0},
-    {"UICTFontTextStyleBody", 13, 0},            {"UICTFontTextStyleCallout", 12, 0},
-    {"UICTFontTextStyleFootnote", 10, 0},        {"UICTFontTextStyleFootnote2", 10, -0.4},
-    {"UICTFontTextStyleCaption1", 10, 0},        {"UICTFontTextStyleCaption2", 10, 0.23},
-    {"UICTFontTextStyleCaption3", 10.5, 0.23},   {"UICTFontTextStyleExtraLargeTitle", 36, 0.4},
-    {"UICTFontTextStyleExtraLargeTitle2", 28, 0.4},
-    {"UICTFontTextStyleTitle4", 38, 0},
-};
-
-const TextStyle *
+const FinchTextStyle *
 style_named(CFStringRef name)
 {
     char buf[64];
-    if (!name || !CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingASCII))
-        return &styles[6];
-    for (const TextStyle &s : styles)
-        if (!strcmp(s.name, buf))
-            return &s;
-    return &styles[6];
+    const FinchTextStyle *s = name && CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingASCII) ? finch_text_style(buf) : NULL;
+    return s ? s : finch_text_style("UICTFontTextStyleBody");
 }
 
 CFDictionaryRef
@@ -110,6 +91,38 @@ system_descriptor(CGFloat size, CGFloat weight, CFDictionaryRef extra)
 
 } // namespace
 
+/* A text style's usage as a string, or empty. */
+static std::string
+usage_string(CFStringRef usage)
+{
+    char buf[96];
+    return usage && CFGetTypeID(usage) == CFStringGetTypeID() && CFStringGetCString(usage, buf, sizeof buf, kCFStringEncodingASCII)
+               ? buf : "";
+}
+
+double
+CTTextStyleLine(CFStringRef usage)
+{
+    FinchTextStyle s;
+    return finch_text_style_for_usage(usage_string(usage).c_str(), &s) ? s.line / s.size : 0;
+}
+
+CFStringRef
+CTTextStyleCopyFontName(CFStringRef usage)
+{
+    FinchTextStyle s;
+    if (!finch_text_style_for_usage(usage_string(usage).c_str(), &s))
+        return NULL;
+    return CFStringCreateWithCString(NULL, finch_system_font_name("", s.weight, s.italic).c_str(), kCFStringEncodingASCII);
+}
+
+/* For UIFoundation: makes a font it has just made one of a text style. */
+CT_SPI void
+CTFontFinchSetTextStyle(CTFontRef font, CFStringRef usage)
+{
+    CTFontSetLine(font, CTTextStyleLine(usage));
+}
+
 CT_SPI CFCharacterSetRef
 CTFontCopySystemUIFontExcessiveLineHeightCharacterSet(void)
 {
@@ -137,27 +150,31 @@ CT_SPI CGFloat
 CTFontDescriptorGetTextStyleSize(CFStringRef textStyle, CFStringRef sizeCategory, int32_t platform, CGFloat *weight,
                                  CGFloat *lineHeight)
 {
-    const TextStyle *s = style_named(textStyle);
+    const FinchTextStyle *s = style_named(textStyle);
     if (weight)
         *weight = s->weight;
-    if (lineHeight) {
-        /* (the styles' own line heights, as the Mac's; SwiftUI scales custom fonts by them) */
-        static const struct { CGFloat size, height; } heights[] = {
-            {10, 13}, {11, 14}, {12, 15}, {13, 16}, {15, 20}, {17, 22}, {22, 26}, {26, 32},
-        };
-        *lineHeight = ceil(s->size * 1.2);
-        for (auto &h : heights)
-            if (h.size == s->size)
-                *lineHeight = h.height;
-    }
+    if (lineHeight)
+        *lineHeight = s->line;
     return s->size;
 }
 
 CT_SPI CTFontDescriptorRef
 CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef textStyle, CFStringRef sizeCategory, CFDictionaryRef attributes)
 {
-    const TextStyle *s = style_named(textStyle);
-    return system_descriptor(s->size, s->weight, attributes);
+    const FinchTextStyle *s = style_named(textStyle);
+    CFMutableDictionaryRef all = attributes ? CFDictionaryCreateMutableCopy(NULL, 0, attributes)
+                                            : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                                        &kCFTypeDictionaryValueCallBacks);
+    CFStringRef usage = CFStringCreateWithCString(NULL, s->name, kCFStringEncodingASCII);
+    int category = 3;
+    CFNumberRef large = CFNumberCreate(NULL, kCFNumberIntType, &category);
+    CFDictionarySetValue(all, CFSTR("NSCTFontUIUsageAttribute"), usage);
+    CFDictionarySetValue(all, CFSTR("NSCTFontSizeCategoryAttribute"), large);
+    CTFontDescriptorRef d = system_descriptor(s->size, s->weight, all);
+    CFRelease(large);
+    CFRelease(usage);
+    CFRelease(all);
+    return d;
 }
 
 CT_SPI CTFontDescriptorRef

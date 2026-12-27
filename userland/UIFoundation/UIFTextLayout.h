@@ -73,7 +73,13 @@ UIF_HIDDEN void UIFLineDrawRun(CGContextRef cg, UIFLine *line, CTRunRef run, CFR
 /* The attributes a laid-out run's text had. */
 UIF_HIDDEN NSDictionary *UIFRunAttributes(CTRunRef run);
 
+/* AppKit's cells pass this option (NSControl_Finch.h has it too): a line of the system's fonts at 21 points or less
+ * has its descent rounded up in them, so an 11-point label is 14 points tall, not 13. */
+#define UIFStringDrawingCellLines ((NSStringDrawingOptions)1 << 40)
+
 UIF_HIDDEN void UIFFontHeights(CTFontRef font, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
+/* A line's height in it, and its baseline from the top (may be NULL). */
+UIF_HIDDEN CGFloat UIFFontLineHeight(CTFontRef font, BOOL withLeading, CGFloat *baseline);
 UIF_HIDDEN NSFont *UIFFontIn(NSDictionary *attrs);
 UIF_HIDDEN NSParagraphStyle *UIFStyleIn(NSDictionary *attrs);
 

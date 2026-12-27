@@ -32,6 +32,11 @@ UIF_HIDDEN NSString *UIFFontAlias(NSString *name);
 /* The other way: the Apple font name a shipped font stands in for, or nil. */
 UIF_HIDDEN NSString *UIFAppleFontName(NSString *finchName);
 
+/* The text style a UI usage names (with Short, Tall, Emphasized and Italic before its name), if it does. */
+UIF_HIDDEN BOOL UIFTextStyleForUsage(NSString *usage, CGFloat *size, CGFloat *weight, BOOL *italic);
+/* The name to make a system font by, in a design (nil: the plain one). */
+UIF_HIDDEN NSString *UIFSystemFontName(NSString *design, CGFloat weight, BOOL italic);
+
 /* AppKit's classes, found at run time: UIFoundation doesn't link AppKit
  * (AppKit links it). */
 UIF_HIDDEN Class UIFClass(const char *name);

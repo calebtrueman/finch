@@ -93,103 +93,103 @@ Monaco: DejaVuSansMono (DejaVu Sans Mono) size 12 weight 0 traits 0x400
   upem 2048 ascent 11.1387 descent 2.83008 leading 0 cap 8.74805 x 6.5625 width 144.492
   CGFont: DejaVuSansMono
 SF Mono: FragmentMono-Regular (Fragment Mono) size 12 weight 0 traits 0x400
-  upem 1000 ascent 11.4 descent 3 leading 0 cap 8.388 x 6.288 width 148.32
+  upem 1000 ascent 11.6016 descent 2.53125 leading 0 cap 8.388 x 6.288 width 148.32
   CGFont: FragmentMono-Regular
 SFMono-Regular: FragmentMono-Regular (Fragment Mono) size 12 weight 0 traits 0x400
-  upem 1000 ascent 11.4 descent 3 leading 0 cap 8.388 x 6.288 width 148.32
+  upem 1000 ascent 11.6016 descent 2.53125 leading 0 cap 8.388 x 6.288 width 148.32
   CGFont: FragmentMono-Regular
 SFMono-Bold: DejaVuSansMono-Bold (DejaVu Sans Mono) size 12 weight 0.4 traits 0x402
-  upem 2048 ascent 11.1387 descent 2.83008 leading 0 cap 8.74805 x 6.5625 width 144.492
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.74805 x 6.5625 width 144.492
   CGFont: DejaVuSansMono-Bold
 SFMono-RegularItalic: FragmentMono-Italic (Fragment Mono) size 12 weight 0 traits 0x401
-  upem 1000 ascent 11.4 descent 3 leading 0 cap 8.388 x 6.288 width 148.32
+  upem 1000 ascent 11.6016 descent 2.53125 leading 0 cap 8.388 x 6.288 width 148.32
   CGFont: FragmentMono-Italic
 SFMono-BoldItalic: DejaVuSansMono-BoldOblique (DejaVu Sans Mono) size 12 weight 0.4 traits 0x403
-  upem 2048 ascent 11.1387 descent 2.83008 leading 0 cap 8.74805 x 6.5625 width 144.492
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.74805 x 6.5625 width 144.492
   CGFont: DejaVuSansMono-BoldOblique
 .AppleSystemUIFontMonospaced: FragmentMono-Regular (Fragment Mono) size 12 weight 0 traits 0x400
-  upem 1000 ascent 11.4 descent 3 leading 0 cap 8.388 x 6.288 width 148.32
+  upem 1000 ascent 11.6016 descent 2.53125 leading 0 cap 8.388 x 6.288 width 148.32
   CGFont: FragmentMono-Regular
 .AppleSystemUIFont: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 .AppleSystemUIFontBold: Inter-Bold (Inter) size 12 weight 0.4 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 133.564
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 133.564
   CGFont: Inter-Bold
 .SFNS-Regular: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 .SFNS-Semibold: Inter-SemiBold (Inter) size 12 weight 0.3 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 131.742
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 131.742
   CGFont: Inter-SemiBold
 .SFNS-Bold: Inter-Bold (Inter) size 12 weight 0.4 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 133.564
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 133.564
   CGFont: Inter-Bold
 System Font: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 SF Pro: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 SFProText-Regular: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 SFProText-Medium: Inter-Medium (Inter) size 12 weight 0.23 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 129.949
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 129.949
   CGFont: Inter-Medium
 SFProDisplay-Bold: Inter-Bold (Inter) size 12 weight 0.4 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 133.564
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 133.564
   CGFont: Inter-Bold
 LucidaGrande: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 Lucida Grande: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
 .SFNS-Ultralight: Inter-Thin (Inter) size 12 weight -0.8 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 121.57
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 121.57
   CGFont: Inter-Thin
 .SFNS-Thin: Inter-ExtraLight (Inter) size 12 weight -0.6 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 123.75
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 123.75
   CGFont: Inter-ExtraLight
 .SFNS-Heavy: Inter-ExtraBold (Inter) size 12 weight 0.56 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 135.779
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 135.779
   CGFont: Inter-ExtraBold
 .SFNS-Black: Inter-Black (Inter) size 12 weight 0.62 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 138.188
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 138.188
   CGFont: Inter-Black
 .AppleSystemUIFontItalic: Inter-Italic (Inter) size 12 weight 0 traits 0x1
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.736
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.736
   CGFont: Inter-Italic
 SF Pro Rounded: OpenRunde-Regular (Open Runde) size 12 weight 0 traits 0x0
-  upem 2816 ascent 11.625 descent 2.89773 leading 0 cap 8.72727 x 6.54545 width 128.812
+  upem 2816 ascent 11.6016 descent 2.53125 leading 0 cap 8.72727 x 6.54545 width 128.812
   CGFont: OpenRunde-Regular
 SFProRounded-Regular: OpenRunde-Regular (Open Runde) size 12 weight 0 traits 0x0
-  upem 2816 ascent 11.625 descent 2.89773 leading 0 cap 8.72727 x 6.54545 width 128.812
+  upem 2816 ascent 11.6016 descent 2.53125 leading 0 cap 8.72727 x 6.54545 width 128.812
   CGFont: OpenRunde-Regular
 SFProRounded-Medium: OpenRunde-Medium (Open Runde) size 12 weight 0.23 traits 0x0
-  upem 2816 ascent 11.625 descent 2.89773 leading 0 cap 8.72727 x 6.54545 width 130.739
+  upem 2816 ascent 11.6016 descent 2.53125 leading 0 cap 8.72727 x 6.54545 width 130.739
   CGFont: OpenRunde-Medium
 SFProRounded-Semibold: OpenRunde-Semibold (Open Runde) size 12 weight 0.3 traits 0x0
-  upem 2816 ascent 11.625 descent 2.89773 leading 0 cap 8.72727 x 6.54545 width 132.669
+  upem 2816 ascent 11.6016 descent 2.53125 leading 0 cap 8.72727 x 6.54545 width 132.669
   CGFont: OpenRunde-Semibold
 SFProRounded-Bold: OpenRunde-Bold (Open Runde) size 12 weight 0.4 traits 0x2
-  upem 2816 ascent 11.625 descent 2.89773 leading 0 cap 8.72727 x 6.54545 width 134.621
+  upem 2816 ascent 11.6016 descent 2.53125 leading 0 cap 8.72727 x 6.54545 width 134.621
   CGFont: OpenRunde-Bold
 Charter: XCharter-Roman (XCharter) size 12 weight 0 traits 0x0
-  upem 1000 ascent 9.6 descent 2.4 leading 1.08 cap 8.052 x 5.772 width 119.652
+  upem 1000 ascent 11.556 descent 2.832 leading 1.08 cap 8.052 x 5.772 width 119.652
   CGFont: XCharter-Roman
 Charter-Roman: XCharter-Roman (XCharter) size 12 weight 0 traits 0x0
-  upem 1000 ascent 9.6 descent 2.4 leading 1.08 cap 8.052 x 5.772 width 119.652
+  upem 1000 ascent 11.556 descent 2.832 leading 1.08 cap 8.052 x 5.772 width 119.652
   CGFont: XCharter-Roman
 Charter-Bold: XCharter-Bold (XCharter) size 12 weight 0.4 traits 0x2
-  upem 1000 ascent 9.6 descent 2.4 leading 1.08 cap 8.052 x 5.832 width 126.852
+  upem 1000 ascent 11.556 descent 2.832 leading 1.08 cap 8.052 x 5.832 width 126.852
   CGFont: XCharter-Bold
 Charter-Italic: XCharter-Italic (XCharter) size 12 weight 0 traits 0x1
-  upem 1000 ascent 9.6 descent 2.4 leading 1.08 cap 8.052 x 5.784 width 115.824
+  upem 1000 ascent 11.76 descent 2.832 leading 1.08 cap 8.052 x 5.784 width 115.824
   CGFont: XCharter-Italic
 Charter-BoldItalic: XCharter-BoldItalic (XCharter) size 12 weight 0.4 traits 0x3
-  upem 1000 ascent 9.6 descent 2.4 leading 1.08 cap 8.052 x 5.868 width 124.86
+  upem 1000 ascent 11.652 descent 2.832 leading 1.08 cap 8.052 x 5.868 width 124.86
   CGFont: XCharter-BoldItalic
 Palatino: TeXGyrePagella-Regular (TeX Gyre Pagella) size 12 weight 0 traits 0x0
   upem 1000 ascent 8.712 descent 3.372 leading 0 cap 8.304 x 5.628 width 120.648
@@ -207,7 +207,7 @@ Palatino-BoldItalic: TeXGyrePagella-BoldItalic (TeX Gyre Pagella) size 12 weight
   upem 1000 ascent 8.712 descent 3.252 leading 0 cap 8.172 x 6.12 width 120.24
   CGFont: TeXGyrePagella-BoldItalic
 LucidaGrande-Bold: Inter-Bold (Inter) size 12 weight 0.4 traits 0x2
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 133.564
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 133.564
   CGFont: Inter-Bold
 Apple Color Emoji: NotoColorEmoji (Noto Color Emoji) size 12 weight 0 traits 0x2400
   upem 2048 ascent 11.1328 descent 2.92969 leading 0 cap 11.1328 x 0 width 173.407
@@ -255,10 +255,10 @@ Arial Hebrew: NotoSansHebrew-Regular (Noto Sans Hebrew) size 12 weight 0 traits 
   upem 1000 ascent 12.816 descent 3.504 leading 0 cap 8.568 x 6.432 width 129.396
   CGFont: NotoSansHebrew-Regular
 Inter: Inter-Regular (Inter) size 12 weight 0 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: NULL
 Inter-Medium: Inter-Medium (Inter) size 12 weight 0.23 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 129.949
+  upem 2048 ascent 11.6016 descent 2.53125 leading 0 cap 8.73047 x 6.55078 width 129.949
   CGFont: Inter-Medium
 Liberation Sans: LiberationSans (Liberation Sans) size 12 weight 0 traits 0x80000000
   upem 2048 ascent 10.8633 descent 2.54297 leading 0.392578 cap 8.25586 x 6.33984 width 120.738

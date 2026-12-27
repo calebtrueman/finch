@@ -39,6 +39,9 @@ CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID typeID, CF
 
 /* Finch CoreGraphics' accessor for a CGFont's file data and variation coordinates. */
 CFDataRef CGFontFinchCopyData(CGFontRef f, CFIndex *axisCount, double *coords, CFIndex maxCoords);
+/* The heights a font reports in place of its own (FinchFonts.h), or NULL. */
+void CGFontFinchSetHeights(CGFontRef f, const struct FinchFontHeights *heights);
+const struct FinchFontHeights *CGFontFinchGetHeights(CGFontRef f);
 /* And its CGContextShowGlyphsAtPositions that also draws colour glyphs (emoji), as Apple's CoreText does. */
 void CGContextFinchShowGlyphsWithColor(CGContextRef c, const CGGlyph *glyphs, const CGPoint *positions, size_t count);
 }
@@ -59,6 +62,8 @@ struct __CTFont {
     void *hb;          /* hb_font_t at units-per-em scale */
     int upem;
     CGFloat size;
+    const struct FinchFontHeights *heights; /* in place of its own, or NULL */
+    double line; /* a text style's font: how tall a line is, in ems, which its leading makes up; else 0 */
     CGAffineTransform matrix;
     CTFontDescriptorRef descriptor;
     std::vector<double> *coords;
@@ -80,6 +85,11 @@ CT_PRIVATE uint32_t CTFontDescriptorGetStoredOptions(CTFontDescriptorRef d);
 CT_PRIVATE CTFontRef CTFontCreateFromDescriptor(CTFontDescriptorRef d, CGFloat size, const CGAffineTransform *matrix);
 CT_PRIVATE CTFontRef CTFontCreateFromGraphicsFont(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix);
 
+/* For a text style's usage attribute (CTPrivate.cpp), else 0 and NULL: how tall its lines are, in ems, and its font. */
+CT_PRIVATE double CTTextStyleLine(CFStringRef usage);
+CT_PRIVATE CFStringRef CTTextStyleCopyFontName(CFStringRef usage);
+CT_PRIVATE void CTFontSetLine(CTFontRef f, double line);
+
 /* Feature settings (kCTFontFeatureSettingsAttribute) for HarfBuzz (CTFontFeatures.cpp). */
 CT_PRIVATE void *CTFontFeaturesCreate(CFTypeRef settings);
 CT_PRIVATE void CTFontFeaturesDestroy(void *features);
@@ -92,6 +102,9 @@ CT_PRIVATE CFStringRef CTFontNameString(CTFontRef f, uint16_t nameID);
 /* The font with this PostScript, full or family name, if installed or registered in this process. */
 CT_PRIVATE CGFontRef CTFontRegistryCopyGraphicsFont(CFStringRef name);
 CT_PRIVATE void CTFontRegistryAddGraphicsFont(CGFontRef font);
+/* The same face where it stands for another font than its name's: with the heights (FinchFonts.h) of the
+   Apple font `asked`. Releases `font`. */
+CT_PRIVATE CGFontRef CTFontRegistryFaceAs(CGFontRef font, const char *asked);
 /* Whether a font is an installed one the registry loaded, not one the program made or registered itself. */
 CT_PRIVATE bool CTFontRegistryIsInstalledFont(CGFontRef font);
 /* The file a registered font came from, and the file of a font by PostScript name. */
