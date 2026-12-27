@@ -58,13 +58,14 @@ static const CGFloat kWidth = 15, kInset = 3, kMinKnob = 18;
     if ((self = [super initWithFrame:frame])) {
         _horizontal = frame.size.width > frame.size.height;
         _style = [NSScroller preferredScrollerStyle];
+        [self setRefusesFirstResponder:YES];
     }
     return self;
 }
 
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }
-- (BOOL)acceptsFirstResponder { return NO; }
+- (BOOL)acceptsFirstResponder { return [self isEnabled] && ![self refusesFirstResponder]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
 - (double)doubleValue { return _value; }
@@ -303,6 +304,7 @@ along(NSScroller *self, NSPoint p)
     self = [super initWithCoder:coder];
     if (!self)
         return nil;
+    [self setRefusesFirstResponder:YES];
     NSRect f = [self frame];
     _horizontal = ([coder decodeIntForKey:@"NSsFlags"] & 1) || f.size.width > f.size.height;
     _style = [NSScroller preferredScrollerStyle];

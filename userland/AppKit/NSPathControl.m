@@ -83,7 +83,7 @@
 - (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)local { return local ? _localMask : _remoteMask; }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context { return context == NSDraggingContextWithinApplication ? _localMask : _remoteMask; }
 - (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstResponder { return [self isEnabled]; }
+- (BOOL)acceptsFirstResponder { return [self isEnabled] && ![self refusesFirstResponder]; }
 - (void)_finchClickComponent:(NSPathComponentCell *)cell doubleClick:(BOOL)twice
 {
     [[self cell] _finchSetClickedCell:cell];

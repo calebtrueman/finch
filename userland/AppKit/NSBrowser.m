@@ -279,7 +279,7 @@ select_in_matrix(NSMatrix *matrix, NSIndexSet *rows)
 }
 - (BOOL)acceptsFirstResponder
 {
-    return YES;
+    return ![self refusesFirstResponder];
 }
 - (void)setFrameSize:(NSSize)size
 {

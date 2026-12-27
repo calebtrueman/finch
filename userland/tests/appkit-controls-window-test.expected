@@ -1,4 +1,4 @@
-default button is OK 1, first responder window
+default button is OK 1, first responder NSTextView
 default button: accent
 other button: light
 other button title: ink
@@ -14,7 +14,7 @@ progress filled: accent
 progress empty: other
 check state 1
 radios 0 1
-clicks: check: Check state 1; radio: Radio B state 1; push: Other state 1
+clicks: didEndEditing 'Hello'; field: NSTextField 'Hello'; check: Check state 1; radio: Radio B state 1; push: Other state 1
 press and drag off: 
 checkbox on: accent
 radio A off: light
@@ -30,5 +30,5 @@ editing 1 first responder is the editor 1
 field value while editing 'hi'
 typed and return: didBeginEditing; didChange 'h'; didChange 'hi'; didEndEditing 'hi'; field: NSTextField 'hi'
 field 'hi'
-tab: field: NSTextField 'hi'
-editing after tab 0
+tab: didEndEditing 'hi'; field: NSTextField 'hi'
+editing after tab 1

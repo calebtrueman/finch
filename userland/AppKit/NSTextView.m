@@ -263,7 +263,7 @@ enum { SIDE_UNKNOWN, SIDE_START, SIDE_END };
     NSUInteger _generation; /* bumped by every change of text or selection */
     NSUInteger _mark;
     struct {
-        unsigned editable : 1, selectable : 1, rich : 1, imports : 1, fieldEditor : 1, drawsBackground : 1;
+        unsigned editable : 1, selectable : 1, rich : 1, imports : 1, fieldEditor : 1, ending : 1, drawsBackground : 1;
         unsigned allowsUndo : 1, usesFontPanel : 1, usesRuler : 1, rulerVisible : 1, hResizable : 1, vResizable : 1;
         unsigned smartInsert : 1, continuousSpelling : 1, grammar : 1, quotes : 1, dashes : 1, links : 1, data : 1;
         unsigned replacement : 1, spellingCorrection : 1, completion : 1, findBar : 1, incremental : 1;
@@ -1896,12 +1896,6 @@ end_editing(NSTextView *self, NSInteger movement, BOOL always)
         end_editing(self, NSTextMovementOther, NO);
 }
 
-/* Search fields keep their session open after a Return key search. */
-- (void)_finchContinueSearchEditing
-{
-    _t.editing = YES;
-}
-
 - (NSUndoManager *)undoManager
 {
     if ([_delegate respondsToSelector:@selector(undoManagerForTextView:)])
@@ -2080,8 +2074,10 @@ field_editor_end(NSTextView *self, NSInteger movement)
         return;
     self->_t.editing = NO;
     NSWindow *w = [self window];
+    self->_t.ending = YES;
     if ([w firstResponder] == self)
         [w makeFirstResponder:w];
+    self->_t.ending = NO;
     end_editing(self, movement, YES);
 }
 
@@ -2848,7 +2844,8 @@ start_blinking(NSTextView *self)
 
 - (BOOL)resignFirstResponder
 {
-    if (!end_editing(self, NSTextMovementOther, NO))
+    /* (a control is told that its field editor is done even when nothing was typed) */
+    if (!end_editing(self, NSTextMovementOther, _t.fieldEditor && !_t.ending))
         return NO;
     stop_blinking(self);
     [self setNeedsDisplay:YES];

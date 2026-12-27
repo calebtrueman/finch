@@ -15,6 +15,7 @@
 - (void)textDidBeginEditing:(NSNotification *)note;
 - (void)textDidEndEditing:(NSNotification *)note;
 - (void)textDidChange:(NSNotification *)note;
+- (BOOL)textView:(NSTextView *)textView doCommandBySelector:(SEL)selector;
 @end
 
 @implementation NSTextField {
@@ -280,6 +281,7 @@ tcell(NSTextField *t)
         return;
     [self validateEditing];
     [self selectWithFrame:[self bounds] editor:ed delegate:self start:0 length:(NSInteger)[[[self cell] stringValue] length]];
+    FinchSuggestionsEditingBegan(self);
 }
 
 - (void)mouseDown:(NSEvent *)event
@@ -299,6 +301,7 @@ tcell(NSTextField *t)
     if (!ed)
         return;
     [self editWithFrame:[self bounds] editor:ed delegate:self event:event];
+    FinchSuggestionsEditingBegan(self);
 }
 
 - (BOOL)textShouldBeginEditing:(NSText *)text
@@ -310,11 +313,21 @@ tcell(NSTextField *t)
 
 - (BOOL)textShouldEndEditing:(NSText *)text { return [super textShouldEndEditing:text]; }
 - (void)textDidBeginEditing:(NSNotification *)note { [super textDidBeginEditing:note]; }
-- (void)textDidEndEditing:(NSNotification *)note { [super textDidEndEditing:note]; }
+- (void)textDidEndEditing:(NSNotification *)note
+{
+    FinchSuggestionsEditingEnded(self, NO);
+    [super textDidEndEditing:note];
+    FinchSuggestionsEditingEnded(self, YES);
+}
 - (void)textDidChange:(NSNotification *)note
 {
     [self setNeedsDisplay:YES]; /* (the placeholder comes and goes) */
+    FinchSuggestionsTextChanged(self);
     [super textDidChange:note];
+}
+- (BOOL)textView:(NSTextView *)textView doCommandBySelector:(SEL)selector
+{
+    return [super textView:textView doCommandBySelector:selector] || FinchSuggestionsDoCommand(self, textView, selector);
 }
 
 - (void)resetCursorRects

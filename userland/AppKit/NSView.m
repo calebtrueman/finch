@@ -54,7 +54,7 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
     CGFloat _frameRotation, _boundsRotation;
     CGAffineTransform *_frameTransform;  /* setFrameTransform:'s, about the frame's origin; NULL: none */
     NSString *_toolTip;
-    NSView *_nextKeyView, *_previousKeyView;  /* not retained */
+    __weak NSView *_nextKeyView, *_previousKeyView;
     NSMutableArray *_trackingAreas;
     NSString *_identifier;
     NSRect _arExact, _arAligned;  /* the last autoresized frame before and after pixel alignment */
@@ -1145,9 +1145,28 @@ to_backing(NSView *self)
         next->_previousKeyView = self;
 }
 
+/* For a window's key view loop: this view and those in it, each container's from the top down
+   and in a row from the left. */
+- (void)_finchAddKeyViewsTo:(NSMutableArray<NSView *> *)views
+{
+    [views addObject:self];
+    NSArray<NSView *> *inside = [self subviews];
+    if ([inside count] > 1) {
+        BOOL flipped = [self isFlipped];
+        inside = [inside sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+            NSRect r = [a frame], s = [b frame];
+            CGFloat ra = flipped ? NSMinY(r) : -NSMaxY(r), rb = flipped ? NSMinY(s) : -NSMaxY(s);
+            if (ra == rb) ra = NSMinX(r), rb = NSMinX(s);
+            return ra < rb ? NSOrderedAscending : ra > rb ? NSOrderedDescending : NSOrderedSame;
+        }];
+    }
+    for (NSView *v in inside)
+        [v _finchAddKeyViewsTo:views];
+}
+
 - (BOOL)canBecomeKeyView
 {
-    return [self acceptsFirstResponder] && ![self isHiddenOrHasHiddenAncestor];
+    return [self window] && [self acceptsFirstResponder] && ![self isHiddenOrHasHiddenAncestor];
 }
 
 - (NSView *)nextValidKeyView

@@ -166,8 +166,10 @@ steps=(
     "ApplicationServices|userland/ApplicationServices/build.sh"
     "UIFoundation|userland/UIFoundation/build.sh"
     "CoreUI|userland/CoreUI/build.sh"
-    # (the Swift overlay in AppKit makes its images transferable, and takes assets' names)
+    # (the Swift overlay in AppKit makes its images transferable, takes assets' names, and its text
+    # attributes take in Accessibility's)
     "CoreTransferable|userland/CoreTransferable/build.sh"
+    "Accessibility|userland/Accessibility/build.sh"
     "DeveloperToolsSupport|userland/DeveloperToolsSupport/build.sh"
     # Symbols: symbol effects and their options, as values; AppKit's image views animate them
     "Symbols|userland/Symbols/build.sh"

@@ -10,7 +10,7 @@
 @implementation NSSearchField {
     NSTimer *_searchTimer;
     NSButton *_searchHost, *_cancelHost;
-    BOOL _searching, _ending, _continuedAfterReturn, _changedSinceReturn;
+    BOOL _searching, _ending;
 }
 
 + (Class)cellClass
@@ -100,7 +100,6 @@
 }
 - (void)textDidChange:(NSNotification *)note
 {
-    _changedSinceReturn = YES;
     [_searchTimer invalidate]; [_searchTimer release]; _searchTimer = nil;
     if (![[[note object] string] length]) [self _finchSearch:NO];
     else if (![self sendsWholeSearchString])
@@ -111,16 +110,7 @@
 - (void)textDidEndEditing:(NSNotification *)note
 {
     [_searchTimer invalidate]; [_searchTimer release]; _searchTimer = nil;
-    BOOL returned = [[[note userInfo] objectForKey:@"NSTextMovement"] integerValue] == NSTextMovementReturn;
-    if (_continuedAfterReturn && !_changedSinceReturn && !returned && [self currentEditor]) {
-        NSNotification *ended = [NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:self
-                                                            userInfo:@{@"NSFieldEditor": [self currentEditor]}];
-        if ([[self delegate] respondsToSelector:@selector(controlTextDidEndEditing:)]) [[self delegate] controlTextDidEndEditing:ended];
-        [[NSNotificationCenter defaultCenter] postNotification:ended];
-    }
     _ending = YES; [super textDidEndEditing:note]; _ending = NO;
-    _continuedAfterReturn = returned; _changedSinceReturn = NO;
-    if (returned) [(id)[self currentEditor] _finchContinueSearchEditing];
 }
 - (void)_finchChooseRecent:(NSMenuItem *)item { [self setStringValue:[item title]]; [self _finchSearch:YES]; }
 - (void)_finchClearRecents:(id)sender { [self setRecentSearches:@[]]; }

@@ -195,7 +195,7 @@ table_init(NSTableView *self)
 
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }
-- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstResponder { return [self isEnabled] && ![self refusesFirstResponder] && [self numberOfColumns] > 0; }
 - (BOOL)needsPanelToBecomeKey { return YES; }
 
 #pragma mark - Data source and delegate

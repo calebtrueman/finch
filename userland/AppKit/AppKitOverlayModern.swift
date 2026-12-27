@@ -5,6 +5,7 @@
 // headers' older spelling, pull-down pop-up buttons, the glass bezel styles. AppKitOverlay.swift has the
 // historical half.
 
+import Accessibility
 import Foundation
 @_exported import AppKit
 
@@ -750,7 +751,169 @@ extension NSTextSuggestionsDelegate {
   public func textField(_ textField: NSTextField, didSelect item: Self.Item) {}
 }
 
-/// (each text field's suggestions delegate, held weakly beside it)
+@available(macOS 15.0, *)
+extension NSTextSuggestionsDelegate where Self.SuggestionItemType : Hashable {
+  /// Both delegates' suggestions, this one's first. Each item goes back to the delegate it came from.
+  @available(macOS 15.0, *)
+  public func appending(_ other: some NSTextSuggestionsDelegate<SuggestionItemType>) -> some NSTextSuggestionsDelegate<Self.SuggestionItemType> {
+    NSAggregateTextSuggestionsDelegate<SuggestionItemType>([.init(self) { $0 } back: { $0 }, .init(other) { $0 } back: { $0 }])
+  }
+
+  @available(macOS 15.0, *)
+  @_disfavoredOverload public func appending<T>(_ other: some NSTextSuggestionsDelegate<T>) -> some NSTextSuggestionsDelegate<AnyHashable> where T : Hashable {
+    NSAggregateTextSuggestionsDelegate<AnyHashable>([
+      .init(self) { AnyHashable($0) } back: { $0.base as? SuggestionItemType },
+      .init(other) { AnyHashable($0) } back: { $0.base as? T },
+    ])
+  }
+}
+
+@available(macOS 15.0, *)
+extension NSSuggestionItem {
+  fileprivate func _with<T>(_ value: T) -> NSSuggestionItem<T> {
+    var item = NSSuggestionItem<T>(representedValue: value, attributedTitle: attributedTitle)
+    item.attributedSecondaryTitle = attributedSecondaryTitle
+    item.toolTip = toolTip
+    item.image = image
+    return item
+  }
+}
+
+@available(macOS 15.0, *)
+@MainActor final class NSAggregateTextSuggestionsDelegate<Value : Hashable> : NSTextSuggestionsDelegate {
+  typealias SuggestionItemType = Value
+
+  /// One of the delegates, its items' values turned into this one's and back.
+  @MainActor struct Part {
+    let ask: (NSTextField, @escaping (NSSuggestionItemResponse<Value>) -> Void) -> Void
+    let complete: (NSTextField, NSSuggestionItem<Value>) -> String?
+    let select: (NSTextField, NSSuggestionItem<Value>) -> Void
+
+    init<D : NSTextSuggestionsDelegate>(_ delegate: D, _ forth: @escaping (D.SuggestionItemType) -> Value, back: @escaping (Value) -> D.SuggestionItemType?) {
+      ask = { field, answer in
+        delegate.textField(field, provideUpdatedSuggestions: { response in
+          var r = NSSuggestionItemResponse<Value>(itemSections: response.itemSections.map { section in
+            NSSuggestionItemSection(title: section.title, items: section.items.map { $0._with(forth($0.representedValue)) })
+          })
+          r.phase = response.phase == .final ? .final : .intermediate
+          r.preferredHighlight = response.preferredHighlight == .automatic ? .automatic : .firstSelectableItem
+          answer(r)
+        })
+      }
+      complete = { field, item in back(item.representedValue).flatMap { delegate.textField(field, textCompletionFor: item._with($0)) } }
+      select = { field, item in
+        if let value = back(item.representedValue) { delegate.textField(field, didSelect: item._with(value)) }
+      }
+    }
+  }
+
+  private let parts: [Part]
+  private var responses: [NSSuggestionItemResponse<Value>?] = []
+  private var round = 0
+
+  init(_ parts: [Part]) { self.parts = parts }
+
+  func textField(_ textField: NSTextField, provideUpdatedSuggestions responseHandler: @escaping (ItemResponse) -> Void) {
+    round += 1
+    let asked = round
+    responses = Array(repeating: nil, count: parts.count)
+    /* the answers given while asking go out together, later ones as they come */
+    var asking = true
+    let send = {
+      let answered = self.responses.compactMap { $0 }
+      if asking || answered.isEmpty { return }
+      var all = ItemResponse(itemSections: answered.flatMap(\.itemSections))
+      all.phase = answered.count == self.parts.count && answered.allSatisfy { $0.phase == .final } ? .final : .intermediate
+      all.preferredHighlight = answered.contains { $0.preferredHighlight == .firstSelectableItem } ? .firstSelectableItem : .automatic
+      responseHandler(all)
+    }
+    for (i, part) in parts.enumerated() {
+      part.ask(textField) { response in
+        if asked == self.round {
+          self.responses[i] = response
+          send()
+        }
+      }
+    }
+    asking = false
+    send()
+  }
+
+  private func part(of item: Item) -> Part? {
+    for (i, response) in responses.enumerated() where response?.itemSections.contains(where: { $0.items.contains(item) }) == true { return parts[i] }
+    return nil
+  }
+
+  func textField(_ textField: NSTextField, textCompletionFor item: Item) -> String? { part(of: item)?.complete(textField, item) }
+  func textField(_ textField: NSTextField, didSelect item: Item) { part(of: item)?.select(textField, item) }
+}
+
+// The list under the field and its keys are NSTextSuggestions.m's, which knows the items by number.
+@_silgen_name("FinchAppKitSwiftAttachSuggestions")
+@MainActor private func _attachSuggestions(_ field: NSTextField, _ ask: @escaping @convention(block) () -> Void, _ complete: @escaping @convention(block) (Int) -> NSString?, _ select: @escaping @convention(block) (Int) -> Void)
+@_silgen_name("FinchAppKitSwiftDetachSuggestions")
+@MainActor private func _detachSuggestions(_ field: NSTextField)
+@_silgen_name("FinchAppKitSwiftShowSuggestions")
+@MainActor private func _showSuggestions(_ field: NSTextField, _ rows: NSArray, _ highlight: Bool)
+
+/// A text field's suggestions delegate, held weakly beside it, and the items it last gave.
+@available(macOS 15.0, *)
+@MainActor private final class _FinchSuggestionsLink<D : NSTextSuggestionsDelegate> {
+  weak var delegate: D?
+  weak var field: NSTextField?
+  var items: [D.Item] = []
+  var round = 0
+
+  init(_ delegate: D, _ field: NSTextField) {
+    self.delegate = delegate
+    self.field = field
+  }
+
+  func attach() {
+    guard let field else { return }
+    _attachSuggestions(field, { self.ask() }, { i in
+      guard let field = self.field, i < self.items.count else { return nil }
+      return self.delegate?.textField(field, textCompletionFor: self.items[i]) as NSString?
+    }, { i in
+      if let field = self.field, i < self.items.count { self.delegate?.textField(field, didSelect: self.items[i]) }
+    })
+  }
+
+  func ask() {
+    guard let field, let delegate else { return }
+    round += 1
+    let asked = round
+    delegate.textField(field, provideUpdatedSuggestions: { response in
+      if asked == self.round { self.show(response) }
+    })
+  }
+
+  func show(_ response: D.ItemResponse) {
+    guard let field else { return }
+    items = response.itemSections.flatMap(\.items)
+    var rows: [[String: Any]] = []
+    for section in response.itemSections {
+      if let title = section.title { rows.append(["header": title]) } else if !rows.isEmpty { rows.append(["separator": true]) }
+      for item in section.items {
+        var row: [String: Any] = ["title": _text(item.attributedTitle)]
+        if let second = item.attributedSecondaryTitle { row["secondary"] = _text(second) }
+        if let image = item.image { row["image"] = image }
+        if let tip = item.toolTip { row["toolTip"] = tip }
+        rows.append(row)
+      }
+    }
+    _showSuggestions(field, rows as NSArray, response.preferredHighlight == .firstSelectableItem)
+  }
+
+  /// (plain, unless it has attributes of its own)
+  private func _text(_ s: AttributedString) -> Any {
+    let styled = NSAttributedString(s)
+    var plain = true
+    styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, _, _ in if !attributes.isEmpty { plain = false } }
+    return plain ? styled.string : styled
+  }
+}
+
 private final class _FinchWeakSuggestionsDelegate {
   weak var delegate: (any NSTextSuggestionsDelegate)?
   init(_ d: (any NSTextSuggestionsDelegate)?) { delegate = d }
@@ -762,8 +925,14 @@ extension NSTextField {
   @available(macOS 15.0, *)
   @MainActor @preconcurrency weak public var suggestionsDelegate: (any NSTextSuggestionsDelegate)? {
     get { (objc_getAssociatedObject(self, &_suggestionsDelegateKey) as? _FinchWeakSuggestionsDelegate)?.delegate }
-    set { objc_setAssociatedObject(self, &_suggestionsDelegateKey, _FinchWeakSuggestionsDelegate(newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    set {
+      objc_setAssociatedObject(self, &_suggestionsDelegateKey, _FinchWeakSuggestionsDelegate(newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      if let newValue { _link(newValue) } else { _detachSuggestions(self) }
+    }
   }
+
+  @available(macOS 15.0, *)
+  private func _link<D : NSTextSuggestionsDelegate>(_ delegate: D) { _FinchSuggestionsLink(delegate, self).attach() }
 }
 
 // MARK: - @NSView.Invalidating
@@ -1022,7 +1191,6 @@ extension NSStoryboard {
 extension AttributeScopes {
   public var appKit: AttributeScopes.AppKitAttributes.Type { AppKitAttributes.self }
 
-  /// (the keys with plain values; those that need AppKit's own coding are still to come)
   public struct AppKitAttributes : AttributeScope {
     public let font: FontAttribute
     public let paragraphStyle: ParagraphStyleAttribute
@@ -1049,6 +1217,9 @@ extension AttributeScopes {
     public let textAlternatives: TextAlternativesAttribute
     public let glyphInfo: GlyphInfoAttribute
     public let cursor: CursorAttribute
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    public let adaptiveImageGlyph: AdaptiveImageGlyphAttribute
+    public let accessibility: AttributeScopes.AccessibilityAttributes
     public let foundation: AttributeScopes.FoundationAttributes
   }
 }
@@ -1062,31 +1233,57 @@ extension AttributeDynamicLookup {
 
 @available(macOS 12, *)
 extension AttributeScopes.AppKitAttributes {
-  @frozen public enum FontAttribute : AttributedStringKey {
+  @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+  @frozen public enum AdaptiveImageGlyphAttribute : CodableAttributedStringKey, ObjectiveCConvertibleAttributedStringKey, Sendable {
+    public typealias Value = AttributedString.AdaptiveImageGlyph
+    public typealias ObjectiveCValue = NSAdaptiveImageGlyph
+    public static let name = "CTAdaptiveImageProvider"
+    nonisolated(unsafe) public static var inheritedByAddedText = false
+    public static var runBoundaries: AttributedString.AttributeRunBoundaries? { .character("\u{FFFC}") }
+    public static func objectiveCValue(for value: AttributedString.AdaptiveImageGlyph) throws -> NSAdaptiveImageGlyph { NSAdaptiveImageGlyph(value) }
+    public static func value(for object: NSAdaptiveImageGlyph) throws -> AttributedString.AdaptiveImageGlyph { AttributedString.AdaptiveImageGlyph(object) }
+    public static func encode(_ value: AttributedString.AdaptiveImageGlyph, to encoder: any Encoder) throws { try value.encode(to: encoder) }
+    public static func decode(from decoder: any Decoder) throws -> AttributedString.AdaptiveImageGlyph { try .init(from: decoder) }
+  }
+}
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+extension AttributedString.AdaptiveImageGlyph {
+  public init(_ nsAdaptiveImageGlyph: NSAdaptiveImageGlyph) { self.init(imageContent: nsAdaptiveImageGlyph.imageContent) }
+}
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+extension NSAdaptiveImageGlyph {
+  public convenience init(_ adaptiveImageGlypth: AttributedString.AdaptiveImageGlyph) { self.init(imageContent: adaptiveImageGlypth.imageContent) }
+}
+
+@available(macOS 12, *)
+extension AttributeScopes.AppKitAttributes {
+  @frozen public enum FontAttribute : CodableAttributedStringKey {
     public typealias Value = NSFont
     public static let name = "NSFont"
   }
-  @frozen public enum ParagraphStyleAttribute : AttributedStringKey {
+  @frozen public enum ParagraphStyleAttribute : CodableAttributedStringKey {
     public typealias Value = NSParagraphStyle
     public static let name = "NSParagraphStyle"
   }
-  @frozen public enum ForegroundColorAttribute : AttributedStringKey {
+  @frozen public enum ForegroundColorAttribute : CodableAttributedStringKey {
     public typealias Value = NSColor
     public static let name = "NSColor"
   }
-  @frozen public enum BackgroundColorAttribute : AttributedStringKey {
+  @frozen public enum BackgroundColorAttribute : CodableAttributedStringKey {
     public typealias Value = NSColor
     public static let name = "NSBackgroundColor"
   }
-  @frozen public enum LigatureAttribute : AttributedStringKey {
+  @frozen public enum LigatureAttribute : CodableAttributedStringKey {
     public typealias Value = Int
     public static let name = "NSLigature"
   }
-  @frozen public enum KernAttribute : AttributedStringKey {
+  @frozen public enum KernAttribute : CodableAttributedStringKey {
     public typealias Value = CGFloat
     public static let name = "NSKern"
   }
-  @frozen public enum TrackingAttribute : AttributedStringKey {
+  @frozen public enum TrackingAttribute : CodableAttributedStringKey {
     public typealias Value = CGFloat
     public static let name = "NSTracking"
   }
@@ -1128,15 +1325,15 @@ extension AttributeScopes.AppKitAttributes {
       NSUnderlineStyle(rawValue: object.intValue)
     }
   }
-  @frozen public enum StrokeColorAttribute : AttributedStringKey {
+  @frozen public enum StrokeColorAttribute : CodableAttributedStringKey {
     public typealias Value = NSColor
     public static let name = "NSStrokeColor"
   }
-  @frozen public enum StrokeWidthAttribute : AttributedStringKey {
+  @frozen public enum StrokeWidthAttribute : CodableAttributedStringKey {
     public typealias Value = CGFloat
     public static let name = "NSStrokeWidth"
   }
-  @frozen public enum ShadowAttribute : AttributedStringKey {
+  @frozen public enum ShadowAttribute : CodableAttributedStringKey {
     public typealias Value = NSShadow
     public static let name = "NSShadow"
   }
@@ -1152,19 +1349,19 @@ extension AttributeScopes.AppKitAttributes {
       return NSAttributedString.TextEffectStyle(rawValue: try container.decode(String.self))
     }
   }
-  @frozen public enum AttachmentAttribute : AttributedStringKey {
+  @frozen public enum AttachmentAttribute : CodableAttributedStringKey {
     public typealias Value = NSTextAttachment
     public static let name = "NSAttachment"
   }
-  @frozen public enum BaselineOffsetAttribute : AttributedStringKey {
+  @frozen public enum BaselineOffsetAttribute : CodableAttributedStringKey {
     public typealias Value = CGFloat
     public static let name = "NSBaselineOffset"
   }
-  @frozen public enum UnderlineColorAttribute : AttributedStringKey {
+  @frozen public enum UnderlineColorAttribute : CodableAttributedStringKey {
     public typealias Value = NSColor
     public static let name = "NSUnderlineColor"
   }
-  @frozen public enum StrikethroughColorAttribute : AttributedStringKey {
+  @frozen public enum StrikethroughColorAttribute : CodableAttributedStringKey {
     public typealias Value = NSColor
     public static let name = "NSStrikethroughColor"
   }
@@ -1176,11 +1373,11 @@ extension AttributeScopes.AppKitAttributes {
     public typealias Value = CGFloat
     public static let name = "NSExpansion"
   }
-  @frozen public enum ToolTipAttribute : AttributedStringKey {
+  @frozen public enum ToolTipAttribute : CodableAttributedStringKey {
     public typealias Value = String
     public static let name = "NSToolTip"
   }
-  @frozen public enum SuperscriptAttribute : AttributedStringKey {
+  @frozen public enum SuperscriptAttribute : CodableAttributedStringKey {
     public typealias Value = Int
     public static let name = "NSSuperScript"
   }

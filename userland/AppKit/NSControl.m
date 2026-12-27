@@ -201,6 +201,18 @@ static NSMapTable *cell_classes;
     return _cell ? [_cell acceptsFirstResponder] : (!_ctl.disabled && !_ctl.refusesFirstResponder);
 }
 
+/* Tab goes to what is typed in and to lists; to the other controls only with full keyboard access. */
+- (BOOL)canBecomeKeyView
+{
+    static const char *const typed[] = { "NSTextField", "NSTableView", "NSDatePicker" };
+    if (![super canBecomeKeyView])
+        return NO;
+    for (size_t i = 0; i < sizeof typed / sizeof *typed; i++)
+        if ([self isKindOfClass:objc_getClass(typed[i])])
+            return YES;
+    return [NSApp isFullKeyboardAccessEnabled];
+}
+
 - (BOOL)needsPanelToBecomeKey { return [self acceptsFirstResponder]; }
 - (BOOL)isHighlighted { return [_cell isHighlighted]; }
 - (void)setHighlighted:(BOOL)flag { [_cell setHighlighted:flag]; }
@@ -242,13 +254,34 @@ static NSMapTable *cell_classes;
 
 #pragma mark Values
 
-/* Setting a value ends any editing first, as Apple's does. */
+/* A value set while the field is edited goes to its editor too, which goes on: all selected if all was, the
+   insertion point at the end if it was, else where it was. */
+- (void)_finchShowValueInEditor
+{
+    NSText *ed = [self currentEditor];
+    if (!ed || !_cell)
+        return;
+    NSRange r = [ed selectedRange];
+    NSUInteger was = [[ed string] length];
+    if ([_cell allowsEditingTextAttributes] && [ed respondsToSelector:@selector(textStorage)])
+        [[(NSTextView *)ed textStorage] setAttributedString:[_cell attributedStringValue]];
+    else
+        [ed setString:[_cell stringValue] ?: @""];
+    NSUInteger now = [[ed string] length];
+    if (NSMaxRange(r) >= was && (r.location == 0 || !r.length))
+        r = r.length ? NSMakeRange(0, now) : NSMakeRange(now, 0);
+    else
+        r = NSIntersectionRange(NSMakeRange(MIN(r.location, now), r.length), NSMakeRange(0, now)).length
+                ? NSIntersectionRange(r, NSMakeRange(0, now))
+                : NSMakeRange(MIN(r.location, now), 0);
+    [ed setSelectedRange:r];
+}
+
 #define VALUE_SETTER(sel, type, cellsel, box)                                                                          \
     -(void)sel(type)v                                                                                                  \
     {                                                                                                                  \
-        [self abortEditing];                                                                                           \
         if (_cell)                                                                                                     \
-            [_cell cellsel v];                                                                                         \
+            [_cell cellsel v], [self _finchShowValueInEditor];                                                         \
         else {                                                                                                         \
             id nv = box;                                                                                               \
             [_value release];                                                                                          \
@@ -266,9 +299,8 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
 
 - (void)setStringValue:(NSString *)string
 {
-    [self abortEditing];
     if (_cell)
-        [_cell setStringValue:string];
+        [_cell setStringValue:string], [self _finchShowValueInEditor];
     else {
         [_value release];
         _value = [string copy];
@@ -527,8 +559,17 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
 
 - (void)_finchPost:(NSNotificationName)name selector:(SEL)sel editor:(NSText *)text
 {
-    NSNotification *n = [NSNotification notificationWithName:name object:self
-                                                    userInfo:text ? @{@"NSFieldEditor" : text} : nil];
+    [self _finchPost:name selector:sel editor:text movement:nil];
+}
+
+- (void)_finchPost:(NSNotificationName)name selector:(SEL)sel editor:(NSText *)text movement:(NSNumber *)movement
+{
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithCapacity:2];
+    if (text)
+        info[@"NSFieldEditor"] = text;
+    if (movement)
+        info[NSTextMovementUserInfoKey] = movement;
+    NSNotification *n = [NSNotification notificationWithName:name object:self userInfo:info];
     id d = [self _finchEditingDelegate];
     if ([d respondsToSelector:sel])
         ((void (*)(id, SEL, id))objc_msgSend)(d, sel, n);
@@ -585,12 +626,11 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
         return;
     [self validateEditing];
     FinchBindingsControlEdited(self, FinchEditEnded);
-    BOOL notified = _ctl.editingNotified;
     [self _finchStopEditor];
     NSInteger movement = [[[note userInfo] objectForKey:@"NSTextMovement"] integerValue];
-    if (notified || movement == NSTextMovementReturn)
-        [self _finchPost:NSControlTextDidEndEditingNotification selector:@selector(controlTextDidEndEditing:)
-                  editor:ed];
+    /* (whether anything was typed or not) */
+    [self _finchPost:NSControlTextDidEndEditingNotification selector:@selector(controlTextDidEndEditing:)
+              editor:ed movement:@(movement)];
     if (movement == NSTextMovementReturn || [_cell sendsActionOnEndEditing])
         [self sendAction:[self action] to:[self target]];
     NSWindow *w = [self window];
@@ -598,7 +638,9 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
         [w selectKeyViewFollowingView:self];
     else if (movement == NSTextMovementBacktab)
         [w selectKeyViewPrecedingView:self];
-    else if (movement == NSTextMovementReturn && [w firstResponder] == w && [self respondsToSelector:@selector(selectText:)])
+    /* a key that nothing else took the focus for leaves the field's text selected */
+    if ((movement == NSTextMovementReturn || movement == NSTextMovementTab || movement == NSTextMovementBacktab) && [w firstResponder] == w &&
+        [self respondsToSelector:@selector(selectText:)])
         [(id)self selectText:self];
 }
 

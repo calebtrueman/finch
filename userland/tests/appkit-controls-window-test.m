@@ -277,6 +277,7 @@ main(int argc, char **argv)
         pump(0.3);
         printf("default button is OK %d, first responder %s\n", w.defaultButtonCell == ok.cell,
                w.firstResponder == w ? "window" : w.firstResponder.className.UTF8String);
+        [w makeFirstResponder:nil]; /* (a window that opens has its first field focused, which takes Return itself) */
         BOOL editor = [w respondsToSelector:@selector(fieldEditor:forObject:)] &&
                       [w fieldEditor:YES forObject:field] != nil;
 

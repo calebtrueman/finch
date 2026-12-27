@@ -223,7 +223,6 @@ static NSInteger next_tag = 1;
     return nil;
 }
 - (BOOL)hasLearnedWord:(NSString *)word language:(NSString *)language { return [self hasLearnedWord:word]; }
-- (void)dismissCorrectionIndicatorForView:(NSView *)view {}
 - (NSString *)languageForWordRange:(NSRange)range inString:(NSString *)string orthography:(NSOrthography *)o
 {
     return _language;

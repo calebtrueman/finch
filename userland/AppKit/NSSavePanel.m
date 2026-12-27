@@ -604,6 +604,7 @@ small_icon(FinchIconKind kind)
     _nameField = [[NSTextField textFieldWithString:@""] retain];
     [_nameField setTarget:self];
     [_nameField setAction:@selector(ok:)];
+    [[_nameField cell] setSendsActionOnEndEditing:NO]; /* (Return saves, not leaving the field) */
     [_nameField setDelegate:(id)self];
     _backButton = [[NSButton buttonWithTitle:@"‹" target:self action:@selector(_finchBack:)] retain];
     _pathPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 240, 24) pullsDown:NO];

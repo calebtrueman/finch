@@ -101,3 +101,25 @@ extension NSSound : Transferable {
     }
   }
 }
+
+// MARK: - Previews
+
+/// What a preview shows: made when something asks for it (DeveloperToolsSupport.swift keeps it).
+private struct _PreviewContent : @unchecked Sendable {
+  let make: @MainActor () -> NSObject
+}
+
+// Preview's own initializer for the frameworks that make previews.
+@_silgen_name("$s21DeveloperToolsSupport7PreviewV4name7contentACSSSg_s8Sendable_pSgtcfC")
+private func _makePreview(_ name: __owned String?, _ content: __owned (any Sendable)?) -> Preview
+
+@available(macOS 14.0, *)
+extension Preview {
+  @MainActor public init(_ name: String? = nil, traits: PreviewTrait<Preview.ViewTraits>..., body: @escaping @MainActor () -> NSView) {
+    self = _makePreview(name, _PreviewContent(make: { body() }))
+  }
+
+  @MainActor public init(_ name: String? = nil, traits: PreviewTrait<Preview.ViewTraits>..., body: @escaping @MainActor () -> NSViewController) {
+    self = _makePreview(name, _PreviewContent(make: { body() }))
+  }
+}

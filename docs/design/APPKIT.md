@@ -926,8 +926,7 @@ draws (`userland/tests/app-test.c`).
   first). The old C functions (window lists, `NSDrawBitmap`, OpenGL's options, alerts over
   a window) are there, and pasteboard items detect what their text looks like. Tests:
   `finch-appkit-swift3-test`, `finch-appkit-small4-test`. Not yet, of what is public: symbol
-  effects and the detected links, addresses and events (both below), CloudKit shares in item providers, `#Preview`, correction
-  indicators and inline predictions in the spell checker, `decodeNXColor`.
+  effects, detected values and the rest (all below).
 - 2026-12-26: symbol effects on image views (`NSImageViewSymbolEffects.m`, over Symbols).
   Bounce, pulse, breathe, scale, appear, disappear, wiggle, rotate and the replace
   transitions animate, with speed (half to double), repeat counts, delays and continuous
@@ -954,6 +953,20 @@ draws (`userland/tests/app-test.c`).
   Differences: `drawRect:` is asked only for the part inside the bounds, where Apple's passes
   the larger rectangle; an empty bezelled field is a point off at 9, 16.5 and 19 to 21 points;
   a button's height still grows with its font, where Apple's is its control size's.
+- 2026-12-27: text fields' suggestions (`NSTextSuggestions.m`: the list under the field, its
+  keys and clicks, the completion after what was typed), the spell checker's correction
+  indicator, `decodeNXColor`, a layout manager's older `showCGGlyphs:`, CloudKit shares in item
+  providers (in Finch's own format), `#Preview` (kept, not shown; traits have no effect), and
+  the AppKit attribute scope's last keys. Tests: `finch-appkit-suggestions-test`,
+  `finch-appkit-small5-test`, against Apple's. Open: inline predictions and Writing Tools; a
+  layout manager's own drawing doesn't go through an overridden `showCGGlyphs:`.
+- 2026-12-27: the keyboard's way through a window. A window that shows for the first time finds
+  its key view loop (top down, then from the left) and focuses the first text field, text view,
+  date picker or table with columns, unless it was given an initial first responder; other
+  controls are key views only with full keyboard access. A field says that its editing ended
+  whether anything was typed or not, with the text movement, and keeps its text selected after
+  Return, and after Tab with nowhere to go; a value set meanwhile shows in the editor, which stays.
+  Difference: `setEditable:NO` ends the editing. Test: `finch-appkit-focus-test`, against Apple's.
 - Left out for now, without stubs: Quartz Composer (deprecated since macOS 10.15; of the
   system's apps only Photo Booth imports it) and QuickLookUI's old generator calls.
 - 2026-12-26: detected pasteboard values, over DataDetection: `detectedPatterns`,
@@ -961,6 +974,4 @@ draws (`userland/tests/app-test.c`).
   and the Objective-C methods now give `DDMatch` objects as Apple's do. Only the first item
   is looked at, and only its plain text (its file, for the content type); anything else gives
   Apple's error, an empty pasteboard gives nothing, and a number is whatever the text starts
-  with. Links, email addresses, phone numbers, web URLs and searches, and numbers are
-  detected; postal addresses, calendar events, parcels, flights and amounts of money are not
-  yet (never reported). Test: `finch-pasteboard-detection-test`, against Apple's.
+  with. Every pattern is detected (since 2026-12-27; how is in SMALL-FRAMEWORKS.md). Test: `finch-pasteboard-detection-test`, against Apple's.

@@ -1102,6 +1102,15 @@ block_frame(NSLayoutManager *self, NSTextBlock *block, NSRange range, ContainerL
     CGContextRestoreGState(CGContext);
 }
 
+- (void)showCGGlyphs:(const CGGlyph *)glyphs positions:(const NSPoint *)positions count:(NSUInteger)glyphCount font:(NSFont *)font
+              matrix:(NSAffineTransform *)textMatrix attributes:(NSDictionary *)attributes inContext:(NSGraphicsContext *)graphicsContext
+{
+    NSAffineTransformStruct m = textMatrix ? [textMatrix transformStruct] : (NSAffineTransformStruct){1, 0, 0, 1, 0, 0};
+    [self showCGGlyphs:glyphs positions:positions count:(NSInteger)glyphCount font:font
+            textMatrix:CGAffineTransformMake(m.m11, m.m12, m.m21, m.m22, m.tX, m.tY) attributes:attributes
+             inContext:[graphicsContext CGContext]];
+}
+
 #pragma mark Temporary attributes
 
 static NSMutableAttributedString *

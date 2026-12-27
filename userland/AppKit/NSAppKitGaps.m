@@ -74,6 +74,73 @@ static char file_wrapper_icon_key;
 
 @end
 
+/* CloudKit shares: one that exists already, or one made when its type is first loaded. */
+@implementation NSItemProvider (NSCloudKitSharing)
+
+static NSData *
+share_data(id share, id container)
+{
+    if (!share)
+        return nil;
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObject:share forKey:@"share"];
+    NSString *name = [container valueForKey:@"containerIdentifier"];
+    if (name)
+        d[@"container"] = name;
+    return [NSKeyedArchiver archivedDataWithRootObject:d requiringSecureCoding:YES error:NULL];
+}
+
+- (void)registerCloudKitShareWithPreparationHandler:(void (^)(void (^completion)(CKShare *, CKContainer *, NSError *)))handler
+{
+    void (^prepare)(void (^)(CKShare *, CKContainer *, NSError *)) = [[handler copy] autorelease];
+    [self registerDataRepresentationForTypeIdentifier:@"com.apple.cloudkitshare.pre" visibility:NSItemProviderRepresentationVisibilityAll
+                                          loadHandler:^NSProgress *(void (^done)(NSData *, NSError *)) {
+        prepare(^(CKShare *share, CKContainer *container, NSError *error) {
+            done(error ? nil : share_data(share, container), error);
+        });
+        return nil;
+    }];
+}
+
+- (void)registerCloudKitShare:(CKShare *)share container:(CKContainer *)container
+{
+    [self registerDataRepresentationForTypeIdentifier:@"com.apple.cloudkitshare.post" visibility:NSItemProviderRepresentationVisibilityAll
+                                          loadHandler:^NSProgress *(void (^done)(NSData *, NSError *)) {
+        done(share_data(share, container), nil);
+        return nil;
+    }];
+}
+
+@end
+
+/* NeXTSTEP's colours in typed streams: a kind, then its components as shorts, kept as CMYK. */
+@implementation NSCoder (NXColor)
+
+- (NSColor *)decodeNXColor
+{
+    signed char kind = 0;
+    unsigned short c[3] = {0}, black = 0, alpha = 0;
+    [self decodeValueOfObjCType:"c" at:&kind size:sizeof kind];
+    if (kind < 0 || kind == 2)
+        return nil;
+    if (kind == 1) {
+        [self decodeValueOfObjCType:"s" at:&c[0] size:sizeof c[0]];
+        c[1] = c[2] = c[0];
+    } else {
+        [self decodeValuesOfObjCTypes:"sss", &c[0], &c[1], &c[2]];
+    }
+    [self decodeValueOfObjCType:"s" at:&black size:sizeof black];
+    [self decodeValueOfObjCType:"s" at:&alpha size:sizeof alpha];
+    if (kind >= 4 && kind < 8) {
+        /* (its name in a colour list) */
+        char *name = NULL;
+        [self decodeValueOfObjCType:"%" at:&name size:sizeof name];
+    }
+    return [NSColor colorWithDeviceCyan:1 - c[0] / 65534.0 magenta:1 - c[1] / 65534.0 yellow:1 - c[2] / 65534.0
+                                  black:black / 65534.0 alpha:alpha / 65534.0];
+}
+
+@end
+
 @interface NSGlyphInfo ()
 - (instancetype)_initWithGlyph:(CGGlyph)glyph
                   baseString:(NSString *)string

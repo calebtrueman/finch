@@ -130,7 +130,8 @@
     [line lineToPoint:NSMakePoint(NSMaxX(icon), icon.origin.y + 3)]; [line stroke];
 }
 - (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstResponder { return [self isEnabled] && ![self refusesFirstResponder]; }
+/* (whether it refuses or not, as on macOS) */
+- (BOOL)acceptsFirstResponder { return [self isEnabled]; }
 - (NSArray *)_finchDateParts
 {
     NSMutableArray *a = [NSMutableArray array]; NSDatePickerElementFlags e = [self datePickerElements];

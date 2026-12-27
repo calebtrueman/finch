@@ -102,6 +102,11 @@ FINCH_PRIVATE void FinchDrawCellText(NSAttributedString *text, NSRect rect, BOOL
 FINCH_PRIVATE NSSize FinchCellTextSize(NSAttributedString *text, CGFloat width);
 /* The same not rounded up to whole points: a text style's line may have a fraction, and labels keep it. */
 FINCH_PRIVATE NSSize FinchCellTextExactSize(NSAttributedString *text, CGFloat width);
+/* A text field's suggestions (NSTextSuggestions.m), told of its editing. */
+FINCH_PRIVATE void FinchSuggestionsEditingBegan(NSTextField *field);
+FINCH_PRIVATE void FinchSuggestionsTextChanged(NSTextField *field);
+FINCH_PRIVATE void FinchSuggestionsEditingEnded(NSTextField *field, BOOL done);
+FINCH_PRIVATE BOOL FinchSuggestionsDoCommand(NSTextField *field, NSTextView *editor, SEL selector);
 /* A size rounded up to the pixels of the display a view is on. */
 FINCH_PRIVATE NSSize FinchSizeInPixels(NSView *view, NSSize size);
 /* A line of a cell's text in a font (nil: the system's). */

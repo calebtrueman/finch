@@ -77,7 +77,7 @@
     return NSMakeSize(MAX(42, content + 38), h);
 }
 - (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstResponder { return [self isEnabled]; }
+- (BOOL)acceptsFirstResponder { return [self isEnabled] && ![self refusesFirstResponder]; }
 - (void)_finchShowMenu
 {
     if ([_menu numberOfItems]) [_menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMaxY([self bounds])) inView:self];

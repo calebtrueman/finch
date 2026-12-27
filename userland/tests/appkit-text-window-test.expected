@@ -1,4 +1,4 @@
-first responder is the text view 0
+first responder is the text view 1
 after click: first responder is the text view 1, selection {0, 0}
 typed 'Hello world' selection {11, 0}
 left 3, typed: 'Hello woXrld' selection {9, 0}

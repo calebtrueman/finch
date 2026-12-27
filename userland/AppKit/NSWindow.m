@@ -100,6 +100,10 @@ static CFMutableArrayRef all_windows;  /* not retaining; in creation order */
 
 #pragma mark - The frame view
 
+@interface NSView (FinchKeyViews)
+- (void)_finchAddKeyViewsTo:(NSMutableArray<NSView *> *)views; /* NSView.m */
+@end
+
 @interface NSThemeFrame : NSView
 @end
 
@@ -478,7 +482,7 @@ chrome_changed(NSWindow *w)
     NSToolbar *_toolbar;
     NSWindowToolbarStyle _toolbarStyle;
     struct {
-        unsigned visible : 1;
+        unsigned visible : 1, keyViewsFound : 1;
         unsigned occlusionVisible : 1; /* the occlusion state last posted */
         unsigned key : 1;
         unsigned main : 1;
@@ -979,7 +983,7 @@ check_chrome(NSWindow *w, NSRect *last)
 - (NSView *)_finchFrameView { return _frameView; }
 
 - (NSResponder *)firstResponder { return _firstResponder; }
-- (NSView *)initialFirstResponder { return _initialFirstResponder; }
+- (NSView *)initialFirstResponder { return _initialFirstResponder ?: (_w.keyViewsFound ? _contentView : nil); }
 - (void)setInitialFirstResponder:(NSView *)view { _initialFirstResponder = view; }
 
 /*
@@ -1092,7 +1096,38 @@ check_chrome(NSWindow *w, NSRect *last)
 - (NSSelectionDirection)keyViewSelectionDirection { return NSDirectSelection; }
 - (BOOL)autorecalculatesKeyViewLoop { return NO; }
 - (void)setAutorecalculatesKeyViewLoop:(BOOL)flag {}
-- (void)recalculateKeyViewLoop {}
+- (void)recalculateKeyViewLoop
+{
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    [_contentView _finchAddKeyViewsTo:views];
+    NSView *last = [views lastObject];
+    for (NSView *v in views) {
+        [last setNextKeyView:v];
+        last = v;
+    }
+}
+
+/* A window that shows for the first time finds its own key view loop, unless it was given where to begin. */
+- (void)_finchFindKeyViews
+{
+    if (_w.keyViewsFound || ![self canBecomeKeyWindow])
+        return;
+    _w.keyViewsFound = YES;
+    if (!_initialFirstResponder)
+        [self recalculateKeyViewLoop];
+    [self _finchFocusInitially];
+}
+
+- (void)_finchFocusInitially
+{
+    NSView *first = [self initialFirstResponder];
+    if (_firstResponder != self || !first)
+        return;
+    if (![first canBecomeKeyView])
+        first = [first nextValidKeyView];
+    if (first)
+        [self makeFirstResponder:first];
+}
 
 #pragma mark - Properties
 
@@ -1710,6 +1745,7 @@ check_chrome(NSWindow *w, NSRect *last)
     }
     if (![self _finchServerWindow]) {
         _w.visible = YES;  /* no window server: keep the state, for tests */
+        [self _finchFindKeyViews];
         [self _finchOcclusionMayHaveChanged];
         return;
     }
@@ -1725,6 +1761,7 @@ check_chrome(NSWindow *w, NSRect *last)
     /* a window is laid out as it appears, which can resize it to fit its content */
     if (appearing)
         [_frameView layoutSubtreeIfNeeded];
+    [self _finchFindKeyViews];
     if (appearing)
         [self _finchInvalidateRect:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)];
     [self displayIfNeeded];
@@ -1828,8 +1865,7 @@ pass_key_on(NSWindow *leaving)
 
 - (void)becomeKeyWindow
 {
-    if (_firstResponder == self && _initialFirstResponder)
-        [self makeFirstResponder:_initialFirstResponder];
+    [self _finchFocusInitially];
     [_frameView setNeedsDisplay:YES];
     [_frameView _windowChangedKeyState];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidBecomeKeyNotification object:self];
