@@ -664,7 +664,13 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
 }
 
 - (BOOL)isHidden { return _current ? [NSApp isHidden] : NO; }
-- (BOOL)isActive { return _current ? [NSApp isActive] : NO; }
+- (BOOL)isActive
+{
+    if (_current)
+        return [NSApp isActive];
+    FWSInputState st;
+    return FWSGetInputState(&st) && st.active_pid == _pid;
+}
 - (BOOL)ownsMenuBar { return _current && [NSApp isActive] && [NSApp mainMenu] != nil; }
 - (NSApplicationActivationPolicy)activationPolicy { return _current && NSApp ? [NSApp activationPolicy] : _policy; }
 - (NSString *)localizedName { return _localizedName; }
@@ -703,8 +709,13 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
 
 - (BOOL)activateWithOptions:(NSApplicationActivationOptions)options
 {
-    if (!_current)
-        return NO;
+    if (!_current) {
+        /* its windows come forward, and its key window is key again (the window server's part) */
+        if ([self isTerminated] || !FWSConnect())
+            return NO;
+        FWSActivateApplication(_pid);
+        return YES;
+    }
     [NSApp activateIgnoringOtherApps:YES];
     return YES;
 }

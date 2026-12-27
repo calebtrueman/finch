@@ -38,6 +38,9 @@ enum {
     FWS_UNREGISTER_HOTKEY, /* FWSHotKey (its id) */
     FWS_DRAG,              /* an FWSEvent: a drag message to a window's owner, or a reply (below) */
     FWS_CAPTURE,           /* an FWSCapture and its windows: replies an FWSBuffer and its fd */
+    FWS_ACTIVATE_APP,      /* FWSInt, a pid: its ordinary windows come to the front, and it becomes active */
+    FWS_WATCH_WINDOWS,     /* FWSInt: whether this client hears FWS_EVENT_WINDOWS_CHANGED */
+    FWS_SET_GUIDES,        /* FWSGuides follow: lines and zones over the windows while one is dragged (none: gone) */
     /* server -> client */
     FWS_REPLY = 100,
     FWS_EVENT,
@@ -80,6 +83,7 @@ enum {
     FWS_WINDOW_SHARED = 1 << 3,    /* listed for other apps */
     FWS_WINDOW_TITLED = 1 << 4,    /* a document window: Fieldwork's window silhouette */
     FWS_WINDOW_DESKTOP = 1 << 5,   /* the server's desktop, listed as a window (FWS_DESKTOP_WINDOW) */
+    FWS_WINDOW_NONACTIVATING = 1 << 6, /* a click in it leaves the active app active */
 };
 
 /* FWS_CREATE_WINDOW, FWS_SET_FRAME */
@@ -189,6 +193,12 @@ enum {
        the owner's reply to message click_count (modifiers the operation it takes),
        delivered to the client that sent the message */
     FWS_EVENT_DRAG = 1005, FWS_EVENT_DRAG_REPLY = 1006,
+    /* the pointer went from the window to another client's, or to none */
+    FWS_EVENT_POINTER_LEFT = 1007,
+    /* windows came, went, moved or changed places, or another app became active (to clients that watch) */
+    FWS_EVENT_WINDOWS_CHANGED = 1008,
+    /* a button went down in another client's window while this one shows a menu */
+    FWS_EVENT_DOWN_OUTSIDE = 1009,
 };
 
 /* A drag message's phase (FWS_EVENT_DRAG's key_code). */
@@ -217,7 +227,16 @@ typedef struct {
     FWSRect frame;
 } FWSMoved;
 
-/* FWS_ACTIVATED: the app became (1) or stopped being (0) the active one */
+/* FWS_SET_GUIDES: Fieldwork's marks while a window is dragged (points, global display coordinates) */
+enum { FWS_GUIDE_LINE = 1, FWS_GUIDE_ZONE = 2, FWS_GUIDE_ZONE_LIT = 3 };
+typedef struct {
+    FWSRect rect;
+    uint32_t kind;
+    uint32_t reserved;
+} FWSGuide;
+
+/* FWS_ACTIVATED: the app became (1) or stopped being (0) the active one; 2: it became active
+   by FWS_ACTIVATE_APP, not by a click, so its last key window is key again */
 typedef struct {
     int32_t active;
 } FWSActivated;
@@ -238,6 +257,7 @@ typedef struct {
     uint8_t keys[16];         /* bit k: virtual key k is down */
     double last_event;        /* seconds since boot of the last input event */
     uint32_t counts[32];      /* input events seen, by type (FWS_EVENT_*, below 32) */
+    int32_t active_pid;       /* the active app, or 0 */
 } FWSInputState;
 
 /* The viewer backend's stream (TCP): frames out, input in. */

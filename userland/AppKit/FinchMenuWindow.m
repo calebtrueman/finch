@@ -98,7 +98,8 @@ rule_color(void)
 
 - (instancetype)initWithFrame:(NSRect)frame level:(NSWindowLevel)level opaque:(BOOL)opaque
 {
-    self = [super initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered
+    /* (a menu never makes its app the active one: the Rail's and status items' leave the user's in front) */
+    self = [super initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered
                                 defer:YES];
     if (!self)
         return nil;

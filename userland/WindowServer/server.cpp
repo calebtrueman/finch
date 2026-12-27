@@ -142,6 +142,7 @@ struct Client {
     std::string name;
     uint32_t id;
     std::vector<uint8_t> in;
+    bool watches = false;  /* FWS_WATCH_WINDOWS */
 };
 }  // namespace
 
@@ -158,7 +159,10 @@ static SkIRect damage = SkIRect::MakeEmpty();
 static double cursor_x = 100, cursor_y = 100;
 static bool cursor_visible = true;
 static int32_t cursor_shape = FWS_CURSOR_ARROW;
-static uint32_t capture_window, key_window;
+static uint32_t capture_window, key_window, pointer_window;
+static bool windows_changed;       /* for the clients that watch */
+static std::vector<FWSGuide> guides;  /* over the windows, while one is dragged */
+static Client *guides_owner;
 static int32_t active_pid;
 static uint64_t buttons_down;
 static double last_click_time, last_click_x, last_click_y;
@@ -386,6 +390,41 @@ draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
     }
 }
 
+/* Alignment guides (a hairline in the accent) and layout zones (outlined; the one a window
+   would take is filled). */
+static void
+draw_guides(SkCanvas *c)
+{
+    SkColor accent = night() ? SkColorSetRGB(0x8d, 0xd5, 0xa0) : SkColorSetRGB(0x3d, 0x70, 0x58);
+    float s = (float)scale;
+    for (const FWSGuide &g : guides) {
+        SkRect r = SkRect::MakeXYWH((float)g.rect.x * s, (float)g.rect.y * s, (float)g.rect.width * s, (float)g.rect.height * s);
+        SkPaint p;
+        p.setAntiAlias(true);
+        if (g.kind == FWS_GUIDE_LINE) {
+            p.setColor(accent);
+            c->drawRect(r, p);
+            continue;
+        }
+        bool lit = g.kind == FWS_GUIDE_ZONE_LIT;
+        SkRRect rr = SkRRect::MakeRectXY(r, 3 * s, 3 * s);
+        p.setColor(SkColorSetA(accent, lit ? 0x40 : 0x10));
+        c->drawRRect(rr, p);
+        p.setStyle(SkPaint::kStroke_Style);
+        p.setStrokeWidth((lit ? 2 : 1) * s);
+        p.setColor(SkColorSetA(accent, lit ? 0xff : 0x90));
+        rr.inset(p.getStrokeWidth() / 2, p.getStrokeWidth() / 2);
+        c->drawRRect(rr, p);
+    }
+}
+
+static void
+damage_guides(void)
+{
+    for (const FWSGuide &g : guides)
+        damage_points(g.rect);
+}
+
 static void
 composite(void)
 {
@@ -397,6 +436,7 @@ composite(void)
     draw_desktop(c);
     for (Window *w : stacking())
         draw_window(c, w, damage);
+    draw_guides(c);
     draw_cursor(c);
     c->restore();
     /* to the viewer */
@@ -518,6 +558,9 @@ destroy_window(Window *w)
         capture_window = 0;
     if (key_window == w->id)
         key_window = 0;
+    if (pointer_window == w->id)
+        pointer_window = 0;
+    windows_changed |= w->ordered;
     shm_free(w->buffer);
     windows.erase(w->id);
     delete w;
@@ -530,14 +573,16 @@ find_window(Client *c, uint32_t id)
     return it != windows.end() && it->second->owner == c ? it->second : nullptr;
 }
 
+/* (asked: by FWS_ACTIVATE_APP, not by a click or a key window) */
 static void
-set_active(int32_t pid)
+set_active(int32_t pid, bool asked = false)
 {
-    if (pid == active_pid)
+    if (pid == active_pid && !asked)
         return;
+    windows_changed = true;
     for (Client *c : clients) {
         if (c->pid == active_pid || c->pid == pid) {
-            FWSActivated a = {c->pid == pid};
+            FWSActivated a = {c->pid != pid ? 0 : asked ? 2 : 1};
             send_message(c, FWS_ACTIVATED, 0, 0, &a, sizeof a);
         }
     }
@@ -599,6 +644,56 @@ relay_drag(Client *from, FWSEvent e)
         if (std::find(clients.begin(), clients.end(), to) != clients.end())
             send_message(to, FWS_EVENT, 0, 0, &e, sizeof e);
     }
+}
+
+/* An app's ordinary windows to the front, in their order, and the app active. */
+static void
+activate_app(int32_t pid)
+{
+    bool known = false;
+    for (Client *c : clients)
+        known |= c->pid == pid;
+    if (!known)
+        return;
+    for (Window *w : stacking())
+        if (w->owner->pid == pid && w->level == 0) {
+            w->order = (order_counter += 2);
+            damage_points(w->frame);
+        }
+    set_active(pid, true);
+}
+
+/* The window the pointer was over hears that it has gone. */
+static void
+pointer_over(Window *w, const FWSEvent &e)
+{
+    uint32_t id = w ? w->id : 0;
+    if (id == pointer_window)
+        return;
+    auto it = windows.find(pointer_window);
+    pointer_window = id;
+    if (it == windows.end())
+        return;
+    FWSEvent left = e;
+    left.type = FWS_EVENT_POINTER_LEFT;
+    left.button = left.click_count = 0;
+    deliver(it->second, left);
+}
+
+/* Tell clients showing a menu that a button went down elsewhere. */
+static void
+down_outside(Window *hit, const FWSEvent &e)
+{
+    std::vector<Client *> told;
+    for (Window *w : stacking())
+        if (w->level == 101 /* kCGPopUpMenuWindowLevel */ && !(hit && hit->owner == w->owner) &&
+            std::find(told.begin(), told.end(), w->owner) == told.end())
+            told.push_back(w->owner);
+    FWSEvent out = e;
+    out.type = FWS_EVENT_DOWN_OUTSIDE;
+    out.window = 0;
+    for (Client *c : told)
+        send_message(c, FWS_EVENT, 0, 0, &out, sizeof out);
 }
 
 /* Hot keys, by client: a key with its modifiers goes to the client that registered it. */
@@ -673,7 +768,8 @@ handle_input(FWSEvent e)
         Window *w = window_at(e.screen_x, e.screen_y);
         capture_window = w ? w->id : 0;
         buttons_down |= 1ull << e.button;
-        if (w)
+        down_outside(w, e);
+        if (w && !(w->flags & FWS_WINDOW_NONACTIVATING))
             set_active(w->owner->pid);
         deliver(w, e);
         return;
@@ -685,10 +781,14 @@ handle_input(FWSEvent e)
         if (!buttons_down)
             capture_window = 0;
         deliver(w, e);
+        if (!buttons_down)
+            pointer_over(window_at(e.screen_x, e.screen_y), e);
         return;
     }
     if (mouse) {
         Window *w = capture_window && windows.count(capture_window) ? windows[capture_window] : window_at(e.screen_x, e.screen_y);
+        if (!capture_window)
+            pointer_over(w, e);
         deliver(w, e);
         return;
     }
@@ -750,6 +850,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         if (w->ordered)
             damage_points(w->frame);
         bool resized = m->frame.width != w->frame.width || m->frame.height != w->frame.height;
+        windows_changed |= w->ordered && (resized || m->frame.x != w->frame.x || m->frame.y != w->frame.y);
         w->frame = m->frame;
         if (w->ordered)
             damage_points(w->frame);
@@ -767,6 +868,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         if (!w || !want(sizeof(FWSOrder)))
             return;
         const FWSOrder *m = (const FWSOrder *)body;
+        windows_changed |= w->ordered || m->mode != FWS_ORDER_OUT;
         if (m->mode == FWS_ORDER_OUT) {
             w->ordered = false;
         } else {
@@ -847,6 +949,23 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             set_active(c->pid);
         }
         break;
+    case FWS_ACTIVATE_APP:
+        if (want(sizeof(FWSInt)))
+            activate_app(((const FWSInt *)body)->value);
+        break;
+    case FWS_WATCH_WINDOWS:
+        if (want(sizeof(FWSInt)))
+            c->watches = ((const FWSInt *)body)->value != 0;
+        break;
+    case FWS_SET_GUIDES: {
+        damage_guides();
+        guides.resize(std::min<size_t>(h.size / sizeof(FWSGuide), 64));
+        if (!guides.empty())
+            memcpy(guides.data(), body, guides.size() * sizeof(FWSGuide));
+        guides_owner = c;
+        damage_guides();
+        break;
+    }
     case FWS_WINDOW_LIST: {
         std::vector<Window *> s = stacking();
         std::vector<FWSWindowInfo> list;
@@ -920,6 +1039,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         memcpy(st.keys, keys_down, sizeof st.keys);
         st.last_event = last_input;
         memcpy(st.counts, input_counts, sizeof st.counts);
+        st.active_pid = active_pid;
         send_message(c, FWS_REPLY, h.serial, 0, &st, sizeof st, -1);
         break;
     }
@@ -994,13 +1114,20 @@ drop_client(Client *c)
             mine.push_back(kv.second);
     for (Window *w : mine)
         destroy_window(w);
+    if (guides_owner == c) {
+        damage_guides();
+        guides.clear();
+        guides_owner = nullptr;
+    }
     close(c->fd);
     hotkeys.erase(std::remove_if(hotkeys.begin(), hotkeys.end(), [&](const HotKey &h) { return h.client == c; }), hotkeys.end());
     for (auto it = drag_senders.begin(); it != drag_senders.end();)
         it = it->first.first == c || it->second == c ? drag_senders.erase(it) : std::next(it);
     clients.erase(std::find(clients.begin(), clients.end(), c));
-    if (active_pid == c->pid)
+    if (active_pid == c->pid) {
         active_pid = 0;
+        windows_changed = true;
+    }
     delete c;
 }
 
@@ -1230,6 +1357,15 @@ main(int argc, char **argv)
                 if (c && !read_client(c))
                     drop_client(c);
             }
+        }
+        if (windows_changed) {
+            /* (once for all that this turn brought) */
+            windows_changed = false;
+            FWSEvent e = {};
+            e.type = FWS_EVENT_WINDOWS_CHANGED;
+            for (Client *c : clients)
+                if (c->watches)
+                    send_message(c, FWS_EVENT, 0, 0, &e, sizeof e);
         }
         if (!damage.isEmpty() && now() - last >= frame_interval) {
             composite();

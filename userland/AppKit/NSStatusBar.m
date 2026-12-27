@@ -202,7 +202,8 @@ right_edge(void)
     _length = length;
     _visible = YES;
     CGFloat h = FinchMenuBarHeight();
-    _window = [[FinchStatusWindow alloc] initWithContentRect:NSMakeRect(0, 0, 24, h) styleMask:NSWindowStyleMaskBorderless
+    _window = [[FinchStatusWindow alloc] initWithContentRect:NSMakeRect(0, 0, 24, h)
+                                                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                      backing:NSBackingStoreBuffered defer:YES];
     [_window setLevel:NSStatusWindowLevel];
     [_window setOpaque:NO];

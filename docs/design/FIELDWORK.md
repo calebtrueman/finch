@@ -82,6 +82,27 @@ highlight carry the structure, not a tonal jump.
 
 Originality in design, familiarity in operation.
 
+### Placing windows
+
+`FinchWindowPlacement.m` decides where a dragged window goes; the window server draws
+the marks over every window (`FWS_SET_GUIDES`), and drops them if the app goes away.
+
+- **Guides.** Within 8 pt, a window's edges are held at another's edges, its centre at
+  another's centre, and its edges at the workbench's from inside. A 1 px accent line
+  runs along both windows. Windows more than 160 pt away to the side don't count.
+- **Zones.** With Option down, the workbench shows its zones and the window takes the one
+  under the pointer when it is dropped: the left and right thirds give halves, their top
+  and bottom quarters give quarters, the middle gives the whole workbench. Zones have an
+  8 pt gutter. The zone to be taken is outlined twice as thick as well as filled.
+- **Reversible.** Escape during a drag puts the window back. A window dragged out of a
+  zone, or zoomed again, has its own size again.
+- **Double-clicking the title bar** fills the workbench, and again restores the window.
+  The user's `AppleActionOnDoubleClick` (None, Minimize) is kept to.
+- **Full screen** is everything below the Instrument Bar, which stays, as it holds the
+  app's menus.
+
+Classic drags windows plainly, as before.
+
 ## Controls
 
 A control's body is a plate of slate: a thin ink outline, a highlight along its top
@@ -280,3 +301,9 @@ without touching the compatibility stack.
   would, and checks that it shows and that colours meet their contrast. Open: a
   segmented control takes no keys yet; date pickers, colour wells and level indicators
   have the colours but no hover of their own.
+- 2026-12-27: placing windows: guides, zones, filling the workbench, and a full screen
+  that can be left again (`appkit-fieldwork-windows-test`). A window hears when the pointer
+  leaves it for another app's, menus close on a click in another app, an app that isn't
+  active has no key window, and one app can bring another forward. Open: full screen has
+  no animation, no space of its own and ignores the delegate's custom sizes; zones are
+  for the main screen's workbench only; no keyboard way to place a window yet.

@@ -366,10 +366,26 @@ set_current(NSApplication *app, NSEvent *e)
 {
     if (e->type == FWS_EVENT_APP_ACTIVATED || e->type == FWS_EVENT_APP_DEACTIVATED) {
         [self _finchSetActive:e->type == FWS_EVENT_APP_ACTIVATED];
+        /* brought forward by the Rail or another app: as on macOS, its key window is key again */
+        if (e->type == FWS_EVENT_APP_ACTIVATED && e->button)
+            [self _finchRestoreKeyWindow];
         return;
     }
     if (e->type == FWS_EVENT_WINDOW_MOVED) {
         FinchWindowServerEvent(e);
+        return;
+    }
+    if (e->type == FWS_EVENT_POINTER_LEFT) {
+        [FinchWindowForNumber(e->window) _finchPointerLeft];
+        return;
+    }
+    if (e->type == FWS_EVENT_DOWN_OUTSIDE) {
+        FinchMenuCancelTracking(NO);
+        return;
+    }
+    if (e->type == FWS_EVENT_WINDOWS_CHANGED) {
+        /* (to the desktop's own processes, which asked with FWSWatchWindows) */
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"FinchWindowsChangedNotification" object:self];
         return;
     }
     if (e->type == FWS_EVENT_DRAG || e->type == FWS_EVENT_DRAG_REPLY) {
@@ -413,6 +429,25 @@ set_current(NSApplication *app, NSEvent *e)
     [queue addObject:event];
 }
 
+static __weak NSWindow *last_key; /* the key window when the app was last active */
+
+- (void)_finchRestoreKeyWindow
+{
+    if ([key_window isVisible])
+        return;
+    NSWindow *front = [last_key isVisible] ? last_key : nil;
+    if (front) {
+        [front makeKeyWindow];
+        return;
+    }
+    for (NSWindow *w in [self orderedWindows])
+        if ([w isVisible] && [w canBecomeKeyWindow] && [w level] == NSNormalWindowLevel) {
+            front = w;
+            break;
+        }
+    [front makeKeyWindow];
+}
+
 - (void)_finchSetActive:(BOOL)active
 {
     if (_a.active == (unsigned)active)
@@ -421,6 +456,11 @@ set_current(NSApplication *app, NSEvent *e)
     [nc postNotificationName:active ? NSApplicationWillBecomeActiveNotification : NSApplicationWillResignActiveNotification
                       object:self];
     _a.active = active;
+    if (!active && key_window) {
+        /* (no window of an app that isn't active is key) */
+        last_key = key_window;
+        [key_window resignKeyWindow];
+    }
     if (!active)
         for (NSWindow *w in FinchAllWindows())
             if ([w hidesOnDeactivate] && [w isVisible])

@@ -380,7 +380,9 @@ edited_in_title(NSWindow *w)
         }
         return;
     }
-    if ([self _inTitlebar:p] || [w isMovableByWindowBackground])
+    if ([self _inTitlebar:p] && [event clickCount] == 2)
+        [w _finchTitlebarDoubleClicked];
+    else if ([self _inTitlebar:p] || [w isMovableByWindowBackground])
         [w performWindowDragWithEvent:event];
 }
 
@@ -691,7 +693,8 @@ server_flags(NSWindow *w)
 {
     return (w->_w.opaque && w->_alpha >= 1 ? FWS_WINDOW_OPAQUE : 0) | (w->_w.shadow ? FWS_WINDOW_SHADOW : 0) |
            (w->_w.ignoresMouse ? FWS_WINDOW_IGNORES_MOUSE : 0) | FWS_WINDOW_SHARED |
-           ((w->_style & NSWindowStyleMaskTitled) ? FWS_WINDOW_TITLED : 0);
+           ((w->_style & NSWindowStyleMaskTitled) ? FWS_WINDOW_TITLED : 0) |
+           ((w->_style & NSWindowStyleMaskNonactivatingPanel) ? FWS_WINDOW_NONACTIVATING : 0);
 }
 
 - (uint32_t)_finchServerWindow
@@ -1167,6 +1170,10 @@ check_chrome(NSWindow *w, NSRect *last)
         {"windowDidResignKey:", &NSWindowDidResignKeyNotification},
         {"windowDidResignMain:", &NSWindowDidResignMainNotification},
         {"windowDidMove:", &NSWindowDidMoveNotification},
+        {"windowWillEnterFullScreen:", &NSWindowWillEnterFullScreenNotification},
+        {"windowDidEnterFullScreen:", &NSWindowDidEnterFullScreenNotification},
+        {"windowWillExitFullScreen:", &NSWindowWillExitFullScreenNotification},
+        {"windowDidExitFullScreen:", &NSWindowDidExitFullScreenNotification},
         {"windowWillMove:", &NSWindowWillMoveNotification},
         {"windowDidResize:", &NSWindowDidResizeNotification},
         {"windowWillClose:", &NSWindowWillCloseNotification},
@@ -1288,7 +1295,6 @@ check_chrome(NSWindow *w, NSRect *last)
 - (BOOL)isResizable { return (_style & NSWindowStyleMaskResizable) != 0; }
 - (BOOL)isZoomable { return (_style & NSWindowStyleMaskResizable) != 0; }
 - (BOOL)isMiniaturized { return _w.miniaturized; }
-- (BOOL)isZoomed { return NO; }
 - (BOOL)showsResizeIndicator { return NO; }
 - (void)setShowsResizeIndicator:(BOOL)flag {}
 - (BOOL)showsToolbarButton { return NO; }
@@ -1951,35 +1957,7 @@ pass_key_on(NSWindow *leaving)
     [self zoom:sender];
 }
 
-- (void)zoom:(id)sender
-{
-    NSRect visible = [[self screen] visibleFrame];
-    if (NSIsEmptyRect(visible))
-        return;
-    [self setFrame:visible display:YES];
-}
-
-- (void)toggleFullScreen:(id)sender
-{
-    [self zoom:sender];
-}
-
-- (void)performWindowDragWithEvent:(NSEvent *)event
-{
-    if (!_w.movable)
-        return;
-    /* on the screen: window coordinates shift under the pointer as the window moves */
-    NSPoint start = FinchEventScreenLocation(event);
-    NSPoint origin = _frame.origin;
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillMoveNotification object:self];
-    NSEvent *e;
-    while ((e = [self nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged])) {
-        NSPoint p = FinchEventScreenLocation(e);
-        [self setFrameOrigin:NSMakePoint(origin.x + p.x - start.x, origin.y + p.y - start.y)];
-        if ([e type] == NSEventTypeLeftMouseUp)
-            break;
-    }
-}
+/* (zoom:, toggleFullScreen: and performWindowDragWithEvent: are in FinchWindowPlacement.m) */
 
 #pragma mark - Events
 
@@ -2073,6 +2051,16 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
     BOOL inside = NSPointInRect(p, NSMakeRect(0, 0, _frame.size.width, _frame.size.height));
     FinchHoverMoved(self, inside ? view : nil, p);
     track(_frameView, p, event, _number, inside);
+}
+
+/* Over another app's window now, or nothing: what was entered is exited. */
+- (void)_finchPointerLeft
+{
+    NSEvent *e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:[self mouseLocationOutsideOfEventStream]
+                               modifierFlags:[NSEvent modifierFlags] timestamp:[NSProcessInfo processInfo].systemUptime
+                                windowNumber:_number context:nil eventNumber:0 clickCount:0 pressure:0];
+    FinchHoverLeft(self);
+    track(_frameView, [e locationInWindow], e, _number, NO);
 }
 
 - (void)sendEvent:(NSEvent *)event

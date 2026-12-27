@@ -1,0 +1,36 @@
+workbench: 48,0 752x576
+-- the pointer leaves for another window
+pointer in
+pointer out
+pointer in
+pointer out
+-- held at another window's edges
+near: 260,240 220x160
+guides: across 1 up 1
+let go of: 230,220 220x160
+dropped: 260,240 220x160
+guides: across 0 up 0
+-- Escape puts it back
+dragged: 160,150 220x160
+escaped: 260,240 220x160
+-- Option shows the zones
+left half: 56,8 364x560
+dragged away, its own size: 235,258 220x160
+top left: 56,292 364x276
+bottom right: 428,8 364x276
+right half: 428,8 364x560
+the workbench: 48,0 752x576
+-- a double-click in the title bar
+once: 48,0 752x576
+again: 150,150 300x200
+zoomed 0
+zoomed 1
+zoomed and back: 150,150 300x200
+-- full screen
+will enter full screen
+did enter full screen
+full screen: 0,0 800x576
+full screen style 1
+will exit full screen
+did exit full screen
+windowed: 150,150 300x200

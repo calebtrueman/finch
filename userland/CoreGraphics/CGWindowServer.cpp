@@ -171,6 +171,7 @@ note_event(const FWSHeader &h, const uint8_t *body)
         active = ((const FWSActivated *)body)->active != 0;
         FWSEvent e = {};
         e.type = active ? FWS_EVENT_APP_ACTIVATED : FWS_EVENT_APP_DEACTIVATED;
+        e.button = ((const FWSActivated *)body)->active == 2; /* asked for, not by a click */
         pending->push_back(e);
     } else if (h.type == FWS_WINDOW_MOVED && h.size >= sizeof(FWSMoved)) {
         FWSRect f = ((const FWSMoved *)body)->frame;
@@ -475,6 +476,13 @@ FWS_EXPORT void FWSPostEvent(const FWSEvent *e) { simple(FWS_POST_EVENT, 0, e, s
 /* A drag message to another app's window, or a reply to one (FWS_EVENT_DRAG, _REPLY). */
 FWS_EXPORT void FWSSendDrag(const FWSEvent *e) { simple(FWS_DRAG, 0, e, sizeof *e); }
 FWS_EXPORT bool FWSIsActive(void) { return active; }
+
+/* Another app's windows to the front, and the app active. */
+FWS_EXPORT void FWSActivateApplication(int32_t pid) { FWSInt v = {pid}; simple(FWS_ACTIVATE_APP, 0, &v, sizeof v); }
+/* Whether to hear FWS_EVENT_WINDOWS_CHANGED. */
+FWS_EXPORT void FWSWatchWindows(bool on) { FWSInt v = {on}; simple(FWS_WATCH_WINDOWS, 0, &v, sizeof v); }
+/* Alignment guides and layout zones, over every window; none takes them away. */
+FWS_EXPORT void FWSSetGuides(const FWSGuide *g, uint32_t count) { simple(FWS_SET_GUIDES, 0, g, count * sizeof *g); }
 
 FWS_EXPORT void
 FWSSetCursorShape(int32_t shape)
