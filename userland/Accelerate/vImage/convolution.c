@@ -134,7 +134,7 @@ static void copy_through(const Job *j, vImagePixelCount x, vImagePixelCount y, i
 static vImage_Error convolve_int(Job *j, const int16_t *const *kernels, uint32_t kh, uint32_t kw,
                                  const int32_t *divisors, const int32_t *biases, int box)
 {
-    TEMP_QUERY(j->flags);
+    TEMP_QUERY_SOME(j->flags);
     CHECK(check_job(j, kh, kw));
     double *K = malloc((size_t)kh * kw * sizeof(double) * (size_t)j->channels);
     if (!K)
@@ -339,7 +339,7 @@ vImage_Error vImageConvolveMultiKernel_ARGBFFFF(const vImage_Buffer *src, const 
 
 static vImage_Error box_or_tent(Job *j, uint32_t kh, uint32_t kw, int tent)
 {
-    TEMP_QUERY(j->flags);
+    TEMP_QUERY_SOME(j->flags);
     CHECK(check_job(j, kh, kw));
     int16_t *k = malloc((size_t)kh * kw * sizeof(int16_t));
     if (!k)

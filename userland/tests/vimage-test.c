@@ -1340,6 +1340,12 @@ static void utilities(void)
         vImageConverterRef c = vImageConverter_CreateWithCGImageFormat(&ok, &ok, NULL, 0, &e);
         vImage_Buffer small = s8;
         small.width = 3;
+        printf("filters that want a temp buffer: box %d %d, tent %d, convolve %d\n",
+               vImageBoxConvolve_ARGB8888(&s8, &s8b, NULL, 0, 0, 3, 3, NULL, kvImageEdgeExtend | kvImageGetTempBufferSize) > 0,
+               vImageBoxConvolve_ARGB8888(&s8, &s8b, NULL, 0, 0, 1, 1, NULL, kvImageEdgeExtend | kvImageGetTempBufferSize) > 0,
+               vImageTentConvolve_ARGB8888(&s8, &s8b, NULL, 0, 0, 3, 3, NULL, kvImageEdgeExtend | kvImageGetTempBufferSize) > 0,
+               vImageConvolve_ARGB8888(&s8, &s8b, NULL, 0, 0, (const int16_t[9]){1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3, 9, NULL,
+                                       kvImageEdgeExtend | kvImageGetTempBufferSize) > 0);
         printf("AnyToAny size mismatch: %ld\n", (long)vImageConvert_AnyToAny(c, &small, &s8b, NULL, 0));
         printf("AnyToAny wants a temp buffer: %d\n", vImageConvert_AnyToAny(c, &s8, &s8b, NULL, kvImageGetTempBufferSize) > 0);
         printf("MustOperateOutOfPlace half null: %ld\n", (long)vImageConverter_MustOperateOutOfPlace(c, &s8, NULL, 0));

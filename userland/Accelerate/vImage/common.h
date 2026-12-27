@@ -26,6 +26,14 @@
             return 0;                                                                                    \
     } while (0)
 
+/* The same for the filters whose answer Apple's always makes positive. Finch's need no buffer, but
+   callers (WebKit's blur) take 0 for a failure and give up, so it is the smallest one Apple's gives. */
+#define TEMP_QUERY_SOME(flags)                                                                           \
+    do {                                                                                                 \
+        if ((flags) & kvImageGetTempBufferSize)                                                          \
+            return 64;                                                                                   \
+    } while (0)
+
 /* dest must fit in each source */
 static inline vImage_Error fits(const vImage_Buffer *dest, const vImage_Buffer *src)
 {
