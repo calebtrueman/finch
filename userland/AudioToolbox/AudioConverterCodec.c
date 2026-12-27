@@ -51,6 +51,8 @@ OSStatus
 CodedConverterNew(AudioConverterRef owner, const AudioStreamBasicDescription *input, const AudioStreamBasicDescription *output,
                   CodedConverter **result)
 {
+    if (!(is_pcm(input) ? input : output)->mChannelsPerFrame)
+        return kAudio_ParamError;
     CodedConverter *c = calloc(1, sizeof *c);
     if (!c)
         return kAudio_MemFullError;

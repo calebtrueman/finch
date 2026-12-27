@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * The compressed formats AudioToolbox converts to and from PCM, each behind the same small
- * interface: AAC Low Complexity (decoded by AACDecoder.c, encoded by vo-aacenc), Apple
+ * interface: AAC Low Complexity (decoded by AACDecoder.c, encoded by vo-aacenc), High-Efficiency AAC
+ * (decoded only, AACReplication.c), Apple
  * Lossless (Apple's open release), FLAC and Opus (Xiph's libraries), and MPEG-1/2 audio
  * layers I to III, decoding only (minimp3). What the packets hold, the priming frames, the
  * default rates and the magic cookies are Apple's converters' (macOS 26.4,
- * audiocodec-test.c). HE-AAC, AAC-LD/ELD, AC-3, iLBC and IMA4 have no codec here.
+ * audiocodec-test.c). AAC-LD/ELD, xHE-AAC, AC-3 and iLBC have no codec here.
  */
 #include "AudioCodecs.h"
 extern "C" {
@@ -202,12 +203,39 @@ FinchAACFindConfig(const void *cookie, UInt32 size, UInt32 *configSize)
     return NULL;
 }
 
-struct AACDecode : FinchCodec {
-    AACDecoder *decoder = NULL;
+UInt32
+FinchAACListFormats(const void *cookie, UInt32 size, AudioFormatListItem list[3])
+{
+    UInt32 n = 0, count = 0;
+    const UInt8 *bytes = FinchAACFindConfig(cookie, size, &n);
+    AACConfig config;
+    if (!bytes || !AACParseConfig(bytes, n, &config) || config.objectType != 2 || !config.channels)
+        return 0;
+    auto add = [&](UInt32 format, double rate, UInt32 channels) {
+        list[count].mASBD = {rate, format, 0, 0, format == kAudioFormatMPEG4AAC ? 1024u : 2048u, 0, channels, 0, 0};
+        list[count++].mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : channels == 2 ? kAudioChannelLayoutTag_Stereo
+                                                                                      : (kAudioChannelLayoutTag_Unknown | channels);
+    };
+    if (config.replicates && config.parametric && config.channels == 1)
+        add(kAudioFormatMPEG4AAC_HE_V2, config.fullRate, 2);
+    if (config.replicates)
+        add(kAudioFormatMPEG4AAC_HE, config.fullRate, config.channels);
+    add(kAudioFormatMPEG4AAC, config.sampleRate, config.channels);
+    return count;
+}
 
-    bool open(const AACConfig &config)
+/* Low Complexity, or High Efficiency: the format's rate is then twice the core's, and in version 2
+   two channels come from the core's one. Replication makes the sound 962 frames late, which are left
+   out at the start, as Apple's decoder does; as many silent ones make up for them at the end. */
+struct AACDecode : FinchCodec {
+    enum { Late = 962 };
+    AACDecoder *decoder = NULL;
+    AACConfig config = {};
+    UInt32 late = 0;
+
+    bool open(const AACConfig &wanted)
     {
-        AACDecoder *made = AACDecoderCreate(&config);
+        AACDecoder *made = AACDecoderCreate(&wanted);
         if (!made)
             return false;
         AACDecoderFree(decoder);
@@ -217,35 +245,57 @@ struct AACDecode : FinchCodec {
     bool start()
     {
         UInt32 n = format.mChannelsPerFrame;
-        int index = AACRateIndex(format.mSampleRate);
-        if (index < 0 || n < 1 || n > 8)
+        bool high = format.mFormatID != kAudioFormatMPEG4AAC;
+        double rate = high ? format.mSampleRate / 2 : format.mSampleRate;
+        int index = AACRateIndex(rate);
+        if (index < 0 || n < 1 || n > 8 || (high && index < 3))
             return false;
         setPCM(32, true);
-        AACConfig config = {2, (unsigned)index, format.mSampleRate, n, n};
+        config.objectType = 2, config.rateIndex = (unsigned)index, config.sampleRate = rate;
+        config.replicates = high, config.fullRate = high ? format.mSampleRate : 0;
+        config.parametric = format.mFormatID == kAudioFormatMPEG4AAC_HE_V2 && n == 2;
+        config.channels = config.channelConfig = config.parametric ? 1 : n;
+        late = high ? Late : 0;
         return open(config);
     }
     ~AACDecode() override { AACDecoderFree(decoder); }
     OSStatus reset() override
     {
         AACDecoderReset(decoder);
+        late = config.replicates ? Late : 0;
         return noErr;
     }
     OSStatus setCookie(const UInt8 *cookie, UInt32 size) override
     {
         UInt32 n = 0;
         const UInt8 *bytes = FinchAACFindConfig(cookie, size, &n);
-        AACConfig config;
-        if (!bytes || !AACParseConfig(bytes, n, &config))
+        AACConfig told;
+        if (!bytes || !AACParseConfig(bytes, n, &told))
             return BadProperty;
-        if (config.channels != format.mChannelsPerFrame)
+        if (told.channels != config.channels || (config.replicates && told.sampleRate != config.sampleRate))
             return BadProperty;
-        return open(config) ? noErr : Unsupported;
+        /* (the format says how much of the stream to decode, not the cookie) */
+        told.replicates = config.replicates, told.parametric = config.parametric, told.fullRate = config.fullRate;
+        return open(told) ? noErr : Unsupported;
     }
     OSStatus decode(const UInt8 *packet, UInt32 size, UInt32 *frames) override
     {
-        *frames = AAC_FRAME;
-        float *into = (float *)room(AAC_FRAME);
-        return AACDecoderDecode(decoder, packet, size, into) ? noErr : BadData;
+        UInt32 all = AACDecoderFrames(decoder), channels = format.mChannelsPerFrame;
+        float *into = (float *)room(all);
+        *frames = all - late;
+        if (!AACDecoderDecode(decoder, packet, size, into))
+            return BadData;
+        memmove(into, into + (size_t)late * channels, (size_t)*frames * channels * sizeof *into);
+        late = 0;
+        return noErr;
+    }
+    OSStatus drain(UInt32 *frames) override
+    {
+        if (config.replicates && !late) {
+            memset(room(Late), 0, (size_t)Late * format.mChannelsPerFrame * sizeof(float));
+            *frames = Late;
+        }
+        return noErr;
     }
     UInt32 maximumPacket() override { return 1024 * format.mChannelsPerFrame; }
 };
@@ -1022,6 +1072,8 @@ FinchCodecSupports(UInt32 id, bool encoding)
     case kAudioFormatAppleLossless:
     case kAudioFormatFLAC:
     case kAudioFormatOpus: return true;
+    case kAudioFormatMPEG4AAC_HE:
+    case kAudioFormatMPEG4AAC_HE_V2:
     case kAudioFormatMPEGLayer1:
     case kAudioFormatMPEGLayer2:
     case kAudioFormatMPEGLayer3: return !encoding;
@@ -1041,6 +1093,12 @@ FinchCodecComplete(AudioStreamBasicDescription *a, bool encoding)
             return false;
         usual = 1024;
         if (a->mFramesPerPacket && a->mFramesPerPacket != usual)
+            return false;
+        break;
+    case kAudioFormatMPEG4AAC_HE:
+    case kAudioFormatMPEG4AAC_HE_V2:
+        usual = 2048;
+        if ((a->mFramesPerPacket && a->mFramesPerPacket != usual) || (a->mFormatID == kAudioFormatMPEG4AAC_HE_V2 && a->mChannelsPerFrame > 2))
             return false;
         break;
     case kAudioFormatAppleLossless: usual = 4096; break;
@@ -1078,6 +1136,8 @@ FinchCodecCreate(const AudioStreamBasicDescription *given, bool encoding, FinchC
         return Unsupported;
     switch (format.mFormatID) {
     case kAudioFormatMPEG4AAC: codec = encoding ? begin<AACEncode>(&format) : begin<AACDecode>(&format); break;
+    case kAudioFormatMPEG4AAC_HE:
+    case kAudioFormatMPEG4AAC_HE_V2: codec = begin<AACDecode>(&format); break;
     case kAudioFormatAppleLossless: codec = encoding ? begin<ALACEncode>(&format) : begin<ALACDecode>(&format); break;
     case kAudioFormatFLAC: codec = encoding ? begin<FLACEncode>(&format) : begin<FLACDecode>(&format); break;
     case kAudioFormatOpus: codec = encoding ? begin<OpusEncode>(&format) : begin<OpusDecode>(&format); break;

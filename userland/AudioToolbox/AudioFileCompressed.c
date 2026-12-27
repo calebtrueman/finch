@@ -8,6 +8,7 @@
  * written as they come, and the tables when the file is closed: before the audio if they
  * fit in the room left there, else after it. Fragmented MPEG-4 files aren't read.
  */
+#include "AACDecoder.h"
 #include "AudioCodecs.h"
 #include "AudioFileInternal.h"
 
@@ -586,44 +587,18 @@ length(Span s)
     return (size_t)(s.end - s.p);
 }
 
-/* The format in an AudioSpecificConfig. */
+/* AAC's format is its Low Complexity core's, even if a High-Efficiency decoder makes more of it: the format list says so. */
 static bool
-aac_format(const UInt8 *config, UInt32 size, AudioStreamBasicDescription *a)
+aac_format(const UInt8 *bytes, UInt32 size, AudioStreamBasicDescription *a)
 {
-    static const double rates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-    UInt64 bits = 0;
-    if (size < 2)
+    AACConfig config;
+    if (!AACParseConfig(bytes, size, &config) || config.objectType != 2)
         return false;
-    for (UInt32 i = 0; i < 8; i++)
-        bits = bits << 8 | (i < size ? config[i] : 0);
-    int used = 0;
-#define TAKE(n) ((UInt32)(bits << used >> (64 - (n)))); used += (n)
-    UInt32 object = TAKE(5);
-    if (object == 31)
-        return false;
-    UInt32 index = TAKE(4);
-    double rate = index < 13 ? rates[index] : 0;
-    if (index == 15) {
-        rate = TAKE(24);
-    }
-    UInt32 channels = TAKE(4);
     a->mFormatID = kAudioFormatMPEG4AAC;
     a->mFramesPerPacket = 1024;
-    if (object == 5 || object == 29) {
-        UInt32 extended = TAKE(4);
-        if (extended < 13)
-            rate = rates[extended];
-        a->mFormatID = object == 5 ? kAudioFormatMPEG4AAC_HE : kAudioFormatMPEG4AAC_HE_V2;
-        a->mFramesPerPacket = 2048;
-    } else if (object != 2) {
-        return false;
-    }
-#undef TAKE
-    if (!rate)
-        return false;
-    a->mSampleRate = rate;
-    if (channels)
-        a->mChannelsPerFrame = channels == 7 ? 8 : channels;
+    a->mSampleRate = config.sampleRate;
+    if (config.channels)
+        a->mChannelsPerFrame = config.channels;
     return true;
 }
 
@@ -1105,9 +1080,22 @@ adts_parse(AudioFileID f)
     if (good) {
         UInt32 profile = p[2] >> 6, rate = p[2] >> 2 & 15, channels = (p[2] & 1u) << 2 | p[3] >> 6;
         UInt8 config[2] = {(UInt8)((profile + 1) << 3 | rate >> 1), (UInt8)(rate << 7 | channels << 3)}, cookie[256];
+        UInt8 more[7] = {config[0], config[1]};
+        UInt32 told = 2;
         f->format = (AudioStreamBasicDescription){adts_rates[rate], kAudioFormatMPEG4AAC, 0, 0, 1024, 0, channels == 7 ? 8 : channels, 0, 0};
         good = profile == 1 && channels;
-        f->cookie = CFDataCreate(NULL, cookie, (CFIndex)FinchAACMakeCookie(config, 2, 1536, 0, 0, cookie));
+        /* The header doesn't tell of High Efficiency: the first packet does. One channel may turn out to be two. */
+        AACConfig core;
+        bool replicates = false, parametric = false;
+        if (good && rate >= 3 && AACParseConfig(config, 2, &core) && look(w, at, size, &p) >= size && size > head)
+            AACFindReplication(&core, p + head, size - head, &replicates, &parametric);
+        if (replicates) {
+            UInt32 full = (UInt32)AACRateIndex(core.sampleRate * 2);
+            more[2] = 0x56, more[3] = 0xe5, more[4] = (UInt8)(0x80 | full << 3), told = 5;
+            if (channels == 1)
+                more[4] |= 0x548 >> 8, more[5] = 0x548 & 0xff, more[6] = 0x80, told = 7;
+        }
+        f->cookie = CFDataCreate(NULL, cookie, (CFIndex)FinchAACMakeCookie(more, told, 1536, 0, 0, cookie));
         f->layoutSize = sizeof(AudioChannelLayout);
         f->layout = calloc(1, f->layoutSize);
         f->layout->mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : channels == 2 ? kAudioChannelLayoutTag_Stereo

@@ -6,7 +6,7 @@
  * the codecs Finch has. The tables (AudioFormatTables.c) hold Apple's values; the
  * answers are made here. Linear PCM's names and fields are worked out, as Apple's are.
  */
-#include <AudioToolbox/AudioToolbox.h>
+#include "AudioCodecs.h"
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -314,6 +314,9 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
             fill_pcm(a);
             return noErr;
         }
+        UInt32 id = a->mFormatID;
+        if (!a->mChannelsPerFrame && (id == kAudioFormatMPEG4AAC || id == kAudioFormatMPEG4AAC_HE || id == kAudioFormatMPEG4AAC_HE_V2))
+            a->mChannelsPerFrame = 1;
         return fill_codec(a);
     }
     case kAudioFormatProperty_FormatName: {
@@ -535,6 +538,20 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
         if (!specifier || specifierSize < sizeof(AudioFormatInfo))
             return kAudioFormatBadSpecifierSizeError;
         const AudioFormatInfo *info = specifier;
+        UInt32 id = info->mASBD.mFormatID;
+        if (id == kAudioFormatMPEG4AAC || id == kAudioFormatMPEG4AAC_HE || id == kAudioFormatMPEG4AAC_HE_V2) { /* (only its cookie tells) */
+            if (!out) {
+                *size = 6 * sizeof(AudioFormatListItem);
+                return noErr;
+            }
+            AudioFormatListItem all[3];
+            UInt32 bytes = info->mMagicCookie ? FinchAACListFormats(info->mMagicCookie, info->mMagicCookieSize, all) * (UInt32)sizeof *all : 0;
+            if (*size < bytes)
+                return kAudioFormatBadPropertySizeError;
+            memcpy(out, all, bytes);
+            *size = bytes;
+            return noErr;
+        }
         AudioFormatListItem item = {info->mASBD,
                                     info->mASBD.mChannelsPerFrame == 1   ? kAudioChannelLayoutTag_Mono
                                     : info->mASBD.mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo
@@ -544,7 +561,12 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
     case kAudioFormatProperty_FirstPlayableFormatFromList: {
         if (!specifier || specifierSize < sizeof(AudioFormatListItem))
             return kAudioFormatBadSpecifierSizeError;
-        GIVE((UInt32)0);
+        const AudioFormatListItem *list = specifier;
+        for (UInt32 i = 0; i < specifierSize / sizeof *list; i++)
+            if (list[i].mASBD.mFormatID == kAudioFormatLinearPCM || list[i].mASBD.mFormatID == kAudioFormatULaw ||
+                list[i].mASBD.mFormatID == kAudioFormatALaw || FinchCodecSupports(list[i].mASBD.mFormatID, false))
+                GIVE(i);
+        return kAudioFormatUnsupportedDataFormatError;
     }
     }
     return kAudioFormatUnsupportedPropertyError;

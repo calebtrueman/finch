@@ -26,7 +26,7 @@ struct OpaqueExtAudioFile {
     UInt64 writeInputFrames, writeOutputFrames;
     OSStatus writeError;
     /* a compressed file's (its packets hold many frames, the first of them priming) */
-    bool coded;
+    bool coded, fullest; /* fullest: it's read as High-Efficiency AAC, not as its core */
     SInt64 priming, validFrames, filePacket; /* the next packet to read or write */
     void *packetBuffer;
     UInt32 packetBufferSize;
@@ -145,6 +145,13 @@ new_extended_file(AudioFileID file, bool writing, bool owns, ExtAudioFileRef *re
         free(f);
         return e;
     }
+    if (!writing && f->fileFormat.mFormatID == kAudioFormatMPEG4AAC) {
+        AudioFormatListItem list[6];
+        UInt32 size = sizeof list;
+        if (!AudioFileGetProperty(file, kAudioFilePropertyFormatList, &size, list) && size)
+            f->fileFormat = list[0].mASBD;
+        f->fullest = f->fileFormat.mFormatID != kAudioFormatMPEG4AAC;
+    }
     f->coded = usable_coded_format(&f->fileFormat);
     if (!f->coded && !usable_file_format(&f->fileFormat)) {
         free(f);
@@ -155,8 +162,10 @@ new_extended_file(AudioFileID file, bool writing, bool owns, ExtAudioFileRef *re
         UInt32 size = sizeof info;
         UInt64 packets = 0;
         if (!AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &size, &info)) {
-            f->priming = info.mPrimingFrames;
-            f->validFrames = info.mNumberValidFrames;
+            /* (counted in the core's frames, of which High-Efficiency AAC gives two for one) */
+            SInt64 times = f->fullest ? 2 : 1;
+            f->priming = info.mPrimingFrames * times;
+            f->validFrames = info.mNumberValidFrames * times;
         } else {
             size = sizeof packets;
             AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &size, &packets);
@@ -609,6 +618,8 @@ coded_seek(ExtAudioFileRef f, SInt64 frame)
     SInt64 held = f->fileFormat.mFormatID == kAudioFormatOpus ? (SInt64)(f->fileFormat.mSampleRate / 400) : 0; /* (AudioCodecs.cpp) */
     switch (f->fileFormat.mFormatID) {
     case kAudioFormatMPEG4AAC: early = 1; break;
+    case kAudioFormatMPEG4AAC_HE:
+    case kAudioFormatMPEG4AAC_HE_V2: early = 2; break;
     case kAudioFormatOpus: early = (SInt64)(f->fileFormat.mSampleRate * 0.08) / per + 1; break;
     case kAudioFormatMPEGLayer1:
     case kAudioFormatMPEGLayer2: early = 1; break;
@@ -983,8 +994,20 @@ layout_property(ExtAudioFileRef f, ExtAudioFilePropertyID property, UInt32 *size
 {
     AudioChannelLayout *layout = property == kExtAudioFileProperty_FileChannelLayout ? f->fileLayout : f->clientLayout;
     UInt32 layoutSize = property == kExtAudioFileProperty_FileChannelLayout ? f->fileLayoutSize : f->clientLayoutSize;
-    if (!layout && property == kExtAudioFileProperty_FileChannelLayout)
-        return AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, size, data);
+    if (!layout && property == kExtAudioFileProperty_FileChannelLayout) {
+        AudioChannelLayout plain = {0};
+        UInt32 have = 0, id = f->fileFormat.mFormatID;
+        if (!f->fullest && !AudioFileGetPropertyInfo(f->file, kAudioFilePropertyChannelLayout, &have, NULL) && have > offsetof(AudioChannelLayout, mChannelDescriptions))
+            return AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, size, data);
+        have = offsetof(AudioChannelLayout, mChannelDescriptions);
+        UInt32 room = have;
+        /* (a file that says nothing has an empty one, but AAC and Apple Lossless have an order of their own) */
+        if (AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, &room, &plain) || f->fullest)
+            plain.mChannelLayoutTag = id != kAudioFormatMPEG4AAC && id != kAudioFormatAppleLossless && !f->fullest ? 0
+                                      : f->fileFormat.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
+                                      : f->fileFormat.mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo : 0;
+        return copy_property(data, size, &plain, have);
+    }
     if (!layout)
         return kExtAudioFileError_InvalidOperationOrder;
     return copy_property(data, size, layout, layoutSize);

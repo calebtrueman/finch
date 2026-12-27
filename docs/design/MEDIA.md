@@ -176,8 +176,10 @@ Each is pinned to an exact release, or a commit where the project has none.
 
 AAC was to come from an LGPL decoder, linked dynamically. A Low Complexity decoder turned out
 small enough to write (`userland/AudioToolbox/AACDecoder.c`, within 135 dB of Apple's), so there
-is no LGPL library to ship. libxaac (Apache 2.0) also has HE-AAC, but its build ties it to USAC,
-which is still patented, so HE-AAC is left out for now.
+is no LGPL library to ship. High-Efficiency AAC (spectral band replication and parametric stereo) is
+decoded by Finch's own code too (`AACReplication.c`, 95 to 131 dB from Apple's). libxaac (Apache 2.0) has
+a decoder, but its build ties it to USAC, which is still patented; only three of its files of tables
+(Huffman codes, the noise table, the filter prototype) are built.
 
 **Patent question for the project owner:** Cisco's H.264 patent license covers Cisco-built
 openh264 binaries, not Finch's builds from source. The owner must decide whether Finch
@@ -186,7 +188,9 @@ does not make it.
 
 **And for AAC:** vo-aacenc's notice says it grants no patent rights. The Low Complexity
 patents date from the 1990s (distributions such as Fedora ship LC and leave HE-AAC out), but
-whether Finch distributes it is the owner's decision too. The last MP3
+whether Finch distributes it is the owner's decision too. High-Efficiency AAC is newer (1997 to 2004), and
+its patents haven't been looked into here: that is part of the same decision. It is all in
+`AACReplication.c`; without it such streams play their core, at half the rate. The last MP3
 patents ran out in 2017, and Opus and Apple Lossless come with patent grants. Without vo-aacenc in `codecs.sh`, only AAC goes.
 
 ## 2026-10-15: CoreVideo and CoreMedia C APIs
@@ -309,6 +313,7 @@ device-independent values and bogus-device error paths.
 | Format | Decode | Encode | Files |
 |---|---|---|---|
 | AAC Low Complexity | yes | 1 or 2 channels, to 48 kHz and 160 kbit/s a channel | M4A, M4B, MP4, 3GP, 3G2, ADTS, CAF |
+| High-Efficiency AAC, versions 1 and 2 | yes | no (macOS does) | the same |
 | Apple Lossless | yes | yes | M4A, M4B, MP4, CAF |
 | FLAC | yes | 1 or 2 channels | FLAC, MP4, CAF |
 | Opus | yes | yes | CAF |
@@ -325,7 +330,12 @@ Known differences: an Opus file read after a seek starts from a shorter pre-roll
 length that was written, where Apple's rounds it up oddly; `AVAudioConverter` decodes Apple
 Lossless packets it made, where Apple's gives an error for the test's.
 
-Open: HE-AAC, xHE-AAC and more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
+A High-Efficiency file says it is its Low Complexity core, at half the rate, and lists the fuller formats
+(`kAudioFilePropertyFormatList`); `ExtAudioFile` and `AVAudioFile` read the fullest. ADTS headers don't tell,
+so the first packet is looked into; one channel is then taken to be parametric stereo, as on macOS
+(`audiocodec-he-test`). After a seek the replicated half may differ from Apple's, as noise does.
+
+Open: encoding HE-AAC; xHE-AAC; more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
 encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3, iLBC
 and IMA 4:1; tags in the info dictionary; `ExtAudioFileWriteAsync`.
 

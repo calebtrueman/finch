@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # The open codecs AudioToolbox converts compressed audio with, as one static library with
 # hidden symbols: FLAC and Opus (Xiph, BSD-3-Clause), Apple Lossless (Apple's own release,
-# Apache-2.0) and vo-aacenc's AAC Low Complexity encoder (Apache-2.0). AAC is decoded by
-# Finch's AACDecoder.c and MP3 by minimp3.h, which AudioCodecs.cpp includes. The sources are
+# Apache-2.0) and vo-aacenc's AAC Low Complexity encoder (Apache-2.0). Of libxaac (Apache-2.0)
+# only three files of tables are built, for AACReplication.c: none of its code. AAC is decoded by
+# Finch's AACDecoder.c and AACReplication.c, and MP3 by minimp3.h, which AudioCodecs.cpp includes. The sources are
 # pinned in userland/third-party-projects.txt and built unchanged.
 #   userland/AudioToolbox/codecs.sh -> build/obj/AudioToolboxCodecs/libcodecs.a
 set -euo pipefail
@@ -12,7 +13,7 @@ SRC="${FINCH_ROOT}/build/src"
 OBJ="${FINCH_ROOT}/build/obj/AudioToolboxCodecs"
 LIB="${OBJ}/libcodecs.a"
 JOBS="${FINCH_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
-PROJECTS="flac opus vo-aacenc alac minimp3"
+PROJECTS="flac opus vo-aacenc alac minimp3 libxaac"
 
 # shellcheck disable=SC2086
 "${FINCH_ROOT}/tools/fetch-src.sh" ${PROJECTS}
@@ -56,6 +57,8 @@ compile vo-aacenc "-I'${SRC}/vo-aacenc/common/include' -I'${SRC}/vo-aacenc/aacen
     $(cd "${SRC}/vo-aacenc" && ls aacenc/src/*.c aacenc/basic_op/*.c) common/cmnMemory.c
 compile alac "-I'${SRC}/alac/codec'" codec/{ag_dec,ag_enc,dp_dec,dp_enc,matrix_dec,matrix_enc,ALACBitUtilities,EndianPortable}.c \
     codec/{ALACDecoder,ALACEncoder}.cpp
+compile libxaac "-I'${SRC}/libxaac/encoder' -I'${SRC}/libxaac/common'" encoder/ixheaace_sbr_rom.c common/ixheaac_esbr_rom.c
+compile libxaac "-I'${SRC}/libxaac/decoder' -I'${SRC}/libxaac/common'" decoder/ixheaacd_sbr_rom.c
 
 echo "==> building FLAC, Opus, vo-aacenc and ALAC as a static library"
 tr '\n' '\0' <"${commands}" | xargs -0 -n 1 -P "${JOBS}" bash -c

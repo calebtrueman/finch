@@ -6,10 +6,11 @@
  * Apache-2.0), turned into decoding tables here once. Everything in the Low Complexity
  * profile is here: long, short, start and stop windows of both shapes, mid/side and
  * intensity stereo, noise substitution, pulses, temporal noise shaping, any number of
- * channels up to eight. Spectral band replication (HE-AAC), the Main and SSR profiles
- * and coupling channels are not: SBR data is skipped, so such a stream plays its core.
+ * channels up to eight. High-Efficiency streams have more in their fill elements, which
+ * AACReplication.c makes the rest of the sound from; without it such a stream plays its
+ * core. The Main and SSR profiles and coupling channels are not here.
  */
-#include "AACDecoder.h"
+#include "AACReplication.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
@@ -275,6 +276,10 @@ struct AACDecoder {
     int shape[AAC_MAX_CHANNELS];
     uint32_t random;
     Channel channel[2];
+    /* High Efficiency: the packet's elements, each with a replicator of its own */
+    Replication *replication[AAC_MAX_CHANNELS];
+    unsigned width[AAC_MAX_CHANNELS]; /* the channels each was made for */
+    float (*core)[AAC_FRAME]; /* the channels at the lower rate */
 };
 
 int
@@ -329,6 +334,13 @@ program_config(Bits *b)
     return channels;
 }
 
+static double
+read_rate(Bits *b)
+{
+    unsigned index = get(b, 4);
+    return index == 15 ? get(b, 24) : index < 13 ? rates[index] : 0;
+}
+
 bool
 AACParseConfig(const uint8_t *bytes, size_t size, AACConfig *config)
 {
@@ -346,6 +358,12 @@ AACParseConfig(const uint8_t *bytes, size_t size, AACConfig *config)
         config->sampleRate = rates[config->rateIndex];
     }
     config->channelConfig = get(&b, 4);
+    if (config->objectType == 5 || config->objectType == 29) { /* High Efficiency, said first */
+        config->replicates = true;
+        config->parametric = config->objectType == 29;
+        config->fullRate = read_rate(&b);
+        config->objectType = get(&b, 5);
+    }
     config->channels = config->channelConfig == 7 ? 8 : config->channelConfig;
     bool shortFrames = get(&b, 1);
     if (get(&b, 1))
@@ -355,7 +373,16 @@ AACParseConfig(const uint8_t *bytes, size_t size, AACConfig *config)
         config->channels = program_config(&b);
     if (shortFrames)
         config->objectType = 0;
-    return !b.over && config->sampleRate > 0;
+    if (b.over || !(config->sampleRate > 0))
+        return false;
+    /* High Efficiency said after the core's description, for decoders that don't know it */
+    if (!config->replicates && b.bits - b.at >= 16 && get(&b, 11) == 0x2b7 && get(&b, 5) == 5 && get(&b, 1)) {
+        config->replicates = true;
+        config->fullRate = read_rate(&b);
+        if (b.bits - b.at >= 12 && get(&b, 11) == 0x548)
+            config->parametric = get(&b, 1);
+    }
+    return true;
 }
 
 AACDecoder *
@@ -370,7 +397,10 @@ AACDecoderCreate(const AACConfig *config)
     d->config = *config;
     d->table = config->rateIndex > 11 ? 11 : (int)config->rateIndex;
     d->random = 1;
-    if (!transform_init(&d->lng, 1024) || !transform_init(&d->shrt, 128)) {
+    if (config->parametric && config->channels != 1)
+        d->config.parametric = false;
+    if (!transform_init(&d->lng, 1024) || !transform_init(&d->shrt, 128) ||
+        (config->replicates && !(d->core = calloc(config->channels, sizeof *d->core)))) {
         AACDecoderFree(d);
         return NULL;
     }
@@ -383,6 +413,21 @@ AACDecoderReset(AACDecoder *d)
     memset(d->overlap, 0, sizeof d->overlap);
     memset(d->shape, 0, sizeof d->shape);
     d->random = 1;
+    for (int i = 0; i < AAC_MAX_CHANNELS; i++)
+        if (d->replication[i])
+            ReplicationReset(d->replication[i]);
+}
+
+unsigned
+AACDecoderFrames(const AACDecoder *d)
+{
+    return d->config.replicates ? 2 * AAC_FRAME : AAC_FRAME;
+}
+
+unsigned
+AACDecoderChannels(const AACDecoder *d)
+{
+    return d->config.replicates && d->config.parametric ? 2 : d->config.channels;
 }
 
 void
@@ -392,6 +437,9 @@ AACDecoderFree(AACDecoder *d)
         return;
     transform_free(&d->lng);
     transform_free(&d->shrt);
+    for (int i = 0; i < AAC_MAX_CHANNELS; i++)
+        ReplicationFree(d->replication[i]);
+    free(d->core);
     free(d);
 }
 
@@ -737,19 +785,47 @@ synthesize(AACDecoder *d, Channel *c, unsigned channel, float *out)
                 block[1024 + i] *= longNow[1023 - i];
         }
     }
-    unsigned stride = d->config.channels;
+    unsigned stride = d->core ? 1 : d->config.channels;
+    out = d->core ? d->core[channel] : out + channel;
     for (int i = 0; i < 1024; i++)
-        out[(unsigned)i * stride + channel] = block[i] + overlap[i];
+        out[(unsigned)i * stride] = block[i] + overlap[i];
     memcpy(overlap, block + 1024, 1024 * sizeof *overlap);
     d->shape[channel] = c->info.shape;
+}
+
+/* The replicator for the element whose first channel is `at`, made when it's first needed. */
+static Replication *
+replication_at(AACDecoder *d, unsigned at, unsigned channels)
+{
+    if (d->width[at] != channels) {
+        ReplicationFree(d->replication[at]);
+        d->replication[at] = ReplicationCreate(d->config.sampleRate, channels, d->config.parametric);
+        d->width[at] = channels;
+    }
+    return d->replication[at];
+}
+
+/* The core's channels brought to the full rate, into their places. */
+static void
+replicate(AACDecoder *d, const uint8_t widths[AAC_MAX_CHANNELS], unsigned channels, float *out)
+{
+    unsigned stride = AACDecoderChannels(d);
+    for (unsigned at = 0; at < channels; at += widths[at]) {
+        Replication *r = replication_at(d, at, widths[at]);
+        float *to[2] = {out + at, out + at + 1};
+        if (r)
+            ReplicationRun(r, (float *const[2]){d->core[at], widths[at] == 2 ? d->core[at + 1] : NULL}, to, stride);
+    }
 }
 
 bool
 AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
 {
     Bits b = {packet, size * 8, 0, false};
-    unsigned at = 0, channels = d->config.channels;
-    memset(out, 0, AAC_FRAME * channels * sizeof *out);
+    unsigned at = 0, channels = d->config.channels, last = 0;
+    size_t all = (size_t)AACDecoderFrames(d) * AACDecoderChannels(d);
+    uint8_t widths[AAC_MAX_CHANNELS] = {0};
+    memset(out, 0, all * sizeof *out);
     while (!b.over) {
         unsigned element = get(&b, 3);
         if (b.over || element == 7)
@@ -762,6 +838,7 @@ AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
                 goto damaged;
             fill_noise(d, &d->channel[0], NULL, NULL);
             shape_noise(d, &d->channel[0]);
+            last = at, widths[at] = 1;
             synthesize(d, &d->channel[0], at++, out);
             break;
         case 1: { /* a pair */
@@ -786,6 +863,7 @@ AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
             if (common)
                 join_stereo(l, r, used, mask);
             shape_noise(d, l), shape_noise(d, r);
+            last = at, widths[at] = 2;
             synthesize(d, l, at++, out), synthesize(d, r, at++, out);
             break;
         }
@@ -807,7 +885,14 @@ AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
             unsigned count = get(&b, 4);
             if (count == 15)
                 count += get(&b, 8) - 1;
-            b.at += count * 8;
+            size_t after = b.at + count * 8;
+            if (count && at && d->core && after <= b.bits) {
+                unsigned kind = get(&b, 4);
+                Replication *r = kind == 13 || kind == 14 ? replication_at(d, last, widths[last]) : NULL;
+                if (r)
+                    ReplicationRead(r, packet, b.at, count * 8 - 4, kind == 14);
+            }
+            b.at = after;
             break;
         }
         default: /* coupling */
@@ -816,9 +901,27 @@ AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
         if (b.at > b.bits)
             goto damaged;
     }
-    if (at)
+    if (at) {
+        if (d->core)
+            replicate(d, widths, at, out);
         return true;
+    }
 damaged:
-    memset(out, 0, AAC_FRAME * channels * sizeof *out);
+    memset(out, 0, all * sizeof *out);
     return false;
+}
+
+void
+AACFindReplication(const AACConfig *config, const uint8_t *packet, size_t size, bool *replicates, bool *parametric)
+{
+    AACConfig full = *config;
+    *replicates = *parametric = false;
+    full.replicates = true;
+    full.parametric = config->channels == 1;
+    AACDecoder *d = AACDecoderCreate(&full);
+    float *out = d ? calloc((size_t)AACDecoderFrames(d) * AACDecoderChannels(d), sizeof *out) : NULL;
+    if (out && AACDecoderDecode(d, packet, size, out) && d->replication[0])
+        ReplicationFound(d->replication[0], replicates, parametric);
+    free(out);
+    AACDecoderFree(d);
 }

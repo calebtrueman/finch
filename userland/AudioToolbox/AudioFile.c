@@ -6,6 +6,7 @@
  * so the audio data starts at 4096, then the data, its sizes put in the header as it
  * grows and when the file is closed.
  */
+#include "AudioCodecs.h"
 #include "AudioFileInternal.h"
 
 /* --- the formats each file type takes --- */
@@ -1685,6 +1686,17 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyFormatList: {
+        AudioFormatListItem all[3];
+        UInt32 count = f->format.mFormatID == kAudioFormatMPEG4AAC && f->cookie
+                           ? FinchAACListFormats(CFDataGetBytePtr(f->cookie), (UInt32)CFDataGetLength(f->cookie), all) : 0;
+        if (count) {
+            /* (room for more than there are is asked for, as by Apple's) */
+            if (!out) {
+                *size = 6 * sizeof *all;
+                return noErr;
+            }
+            return give(out, size, all, count * (UInt32)sizeof *all);
+        }
         AudioFormatListItem item = {f->format, f->layout ? f->layout->mChannelLayoutTag
                                                : f->format.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
                                                : f->format.mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo
