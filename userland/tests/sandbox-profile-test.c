@@ -189,7 +189,8 @@ static void
 deny_default(void)
 {
 	if (apply("(version 1)(deny default)"
-	          "(allow file-read* (literal (string-append (param \"DIR\") \"/public2\")))") != 0) {
+	          "(allow file-read* (literal (string-append (param \"DIR\") \"/public2\")))"
+	          "(allow sysctl-read (sysctl-name \"kern.osproductversion\"))") != 0) {
 		failures++;
 		return;
 	}
@@ -198,6 +199,8 @@ deny_default(void)
 	char buf[64];
 	size_t len = sizeof(buf);
 	CHECK(sysctlbyname("kern.ostype", buf, &len, NULL, 0) != 0, "sysctls are denied by default");
+	len = sizeof(buf);
+	CHECK(sysctlbyname("kern.osproductversion", buf, &len, NULL, 0) == 0, "the one allowed sysctl reads by name");
 	CHECK(fork() < 0 && errno == EPERM, "fork is denied by default");
 }
 

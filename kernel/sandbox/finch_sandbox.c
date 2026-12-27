@@ -1874,11 +1874,19 @@ finch_sandbox_proc_check_map_anon(struct proc *proc __unused, kauth_cred_t cred,
 
 static int
 finch_sandbox_system_check_sysctlbyname(kauth_cred_t cred, const char *namestring,
-    int *name __unused, size_t namelen __unused, user_addr_t old __unused,
+    int *name, size_t namelen, user_addr_t old,
     size_t oldlen __unused, user_addr_t newvalue, size_t newlen __unused)
 {
 	int error = 0;
 
+	/*
+	 * sysctl.name2oid ({0, 3}) gives a name's numbers, and no value. sysctlbyname(3)
+	 * writes every name to it first, so as on macOS no profile refuses it: the sysctl
+	 * asked for is checked when it's read.
+	 */
+	if (namelen >= 2 && name != NULL && name[0] == 0 && name[1] == 3) {
+		return 0;
+	}
 	if (finch_sb_profile_of(finch_sb_label(cred)) == NULL) {
 		return 0;
 	}
