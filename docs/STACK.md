@@ -7,7 +7,7 @@ component's details and limits. Every commit that adds, replaces or removes a co
 updates this page; `tools/render-stack.sh` checks that the diagrams render.
 
 **As of 2026-12-26:** Accelerate is laid out as Apple's and has all of vDSP, vMisc
-(vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API; CoreData reads
+(vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API, WebSocket, framers and the structured concurrency API; CoreData reads
 and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, email addresses and phone numbers; ImageIO reads AVIF, over dav1d.
 
 ## Layers
@@ -170,7 +170,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1 and HTTP/2 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL, swift-crypto) | Keys, certificates, trust, keychains, code signatures ([design](design/SECURITY.md)) |
-| Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/Bonjour (Swift and C API), accounts |
+| Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |
 | Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1 | |
 | Libraries | libcompression, libsandbox, pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |
