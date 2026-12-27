@@ -1002,7 +1002,6 @@ xpc_main(xpc_connection_handler_t handler)
 
 kern_return_t bootstrap_look_up3(mach_port_t bp, const name_t name, mach_port_t *sp, pid_t pid,
     const uuid_t instance, uint64_t flags);
-kern_return_t bootstrap_register2(mach_port_t bp, const name_t name, mach_port_t sp, uint64_t flags);
 
 kern_return_t
 bootstrap_look_up3(mach_port_t bp, const name_t name, mach_port_t *sp, pid_t pid,
@@ -1010,14 +1009,6 @@ bootstrap_look_up3(mach_port_t bp, const name_t name, mach_port_t *sp, pid_t pid
 {
 	(void)pid; (void)instance; (void)flags;
 	return bootstrap_look_up(bp, name, sp);
-}
-
-/* FINCH-NOT-YET: dynamic registration (finch-init's bootstrap server, X4). */
-kern_return_t
-bootstrap_register2(mach_port_t bp, const name_t name, mach_port_t sp, uint64_t flags)
-{
-	(void)bp; (void)name; (void)sp; (void)flags;
-	return 1100 /* BOOTSTRAP_NOT_PRIVILEGED */;
 }
 
 /* FINCH-NOT-YET: launchd job/domain/service routines and socket activation. */

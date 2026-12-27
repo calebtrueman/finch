@@ -170,6 +170,41 @@ bootstrap_parent(mach_port_t bp, mach_port_t *parent_port)
 	return kr;
 }
 
+kern_return_t bootstrap_register2(mach_port_t bp, name_t service_name, mach_port_t sp, uint64_t flags);
+
+/* Name a port of the caller's own in the domain. The name goes when the port's receive right
+ * does. (macOS's flags are about per-process look-ups, which finch-init doesn't have.) */
+kern_return_t
+bootstrap_register2(mach_port_t bp, name_t service_name, mach_port_t sp, uint64_t flags)
+{
+	xpc_object_t req, reply, port;
+	kern_return_t kr;
+
+	(void)flags;
+	if (service_name == NULL || strnlen(service_name, sizeof(name_t)) >= sizeof(name_t)) {
+		return BOOTSTRAP_BAD_COUNT;
+	}
+	req = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_dictionary_set_string(req, "op", "register");
+	xpc_dictionary_set_string(req, "name", service_name);
+	if (MACH_PORT_VALID(sp) && (port = xpc_mach_send_create(sp)) != NULL) {
+		xpc_dictionary_set_value(req, "port", port);
+		xpc_release(port);
+	}
+	reply = _bootstrap_control(bp, req, &kr);
+	xpc_release(req);
+	if (reply != NULL) {
+		xpc_release(reply);
+	}
+	return kr;
+}
+
+kern_return_t
+bootstrap_register(mach_port_t bp, name_t service_name, mach_port_t sp)
+{
+	return bootstrap_register2(bp, service_name, sp, 0);
+}
+
 kern_return_t bootstrap_get_root(mach_port_t bp, mach_port_t *root_bp);
 
 /* The system domain's port, climbing from `bp`. */

@@ -159,6 +159,9 @@ this change does not add a startup deadline.
 
 Processes may also check in names nobody declared (dynamic services). Such a name lives
 until its owner's receive right dies.
+With `bootstrap_register` a process names a port of its own the same way, as CFMessagePort
+and NSConnection do for their names. A live name isn't taken over: the process that has it
+gets "name in use", others "not privileged", as from launchd (`finch-bootstrap-register-test`).
 
 ## Concurrency, and why PID 1 has no bootstrap port
 

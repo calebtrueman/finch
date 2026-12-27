@@ -23,7 +23,9 @@
  *   that never started.
  *
  *   Dynamic (checked in by any process, no declaration). check_in creates
- *   it; it disappears when its owner's receive right is destroyed.
+ *   it; it disappears when its owner's receive right is destroyed. A process
+ *   may also register a port of its own under a free name (bootstrap_register:
+ *   CFMessagePort's and NSConnection's names), which lasts as long.
  *
  * Services live in domains: the system domain, and per-user domains under it.
  * Each domain has its own port, which its processes inherit as their
@@ -61,6 +63,9 @@ extern void bootstrapd_test_before_check_in_reply(xpc_object_t reply);
 int xpc_pipe_receive(mach_port_t port, xpc_object_t *message);
 int xpc_pipe_routine_reply(xpc_object_t reply);
 xpc_object_t xpc_mach_send_create(mach_port_t port);
+mach_port_t xpc_mach_send_copy_right(xpc_object_t xsend);
+XPC_EXPORT XPC_TYPE(_xpc_type_mach_send);
+#define XPC_TYPE_MACH_SEND (&_xpc_type_mach_send)
 xpc_object_t xpc_mach_recv_create(mach_port_t port);
 void xpc_dictionary_get_audit_token(xpc_object_t xdict, audit_token_t *token);
 /* Finch libxpc SPI. */
@@ -73,6 +78,7 @@ struct service {
 	bool held;                  /* finch-init holds the receive right */
 	bool checked_in_once;       /* keep queued messages after a working job restarts */
 	bool destroyed_notification_armed;
+	pid_t registered_by;        /* the port is this process's own (0: finch-init made it) */
 	struct service *next;
 };
 
@@ -139,7 +145,7 @@ find_port(mach_port_t port)
 {
 	for (struct domain *d = domains; d != NULL; d = d->next) {
 		for (struct service *s = d->services; s != NULL; s = s->next) {
-			if (s->port == port) {
+			if (s->port == port && s->registered_by == 0) {
 				return s;
 			}
 		}
@@ -257,6 +263,41 @@ look_up(struct domain *d, const char *name, const audit_token_t *token, xpc_obje
 	return BOOTSTRAP_SUCCESS;
 }
 
+/* bootstrap_register(): name a port of the caller's in its domain. */
+static kern_return_t
+register_port(struct domain *d, const audit_token_t *token, xpc_object_t request)
+{
+	const char *name = xpc_dictionary_get_string(request, "name");
+	xpc_object_t send = xpc_dictionary_get_value(request, "port");
+	pid_t pid = (pid_t)token->val[5];
+	struct service *s;
+	mach_port_t port;
+
+	if (name == NULL || strnlen(name, sizeof(name_t)) >= sizeof(name_t)) {
+		return BOOTSTRAP_BAD_COUNT;
+	}
+	if (sandbox_check_by_audit_token(*token, "mach-register", SANDBOX_FILTER_GLOBAL_NAME, name) > 0) {
+		return BOOTSTRAP_NOT_PRIVILEGED;
+	}
+	if ((s = find_in(d, name)) != NULL) {
+		return s->registered_by == pid ? BOOTSTRAP_NAME_IN_USE : BOOTSTRAP_NOT_PRIVILEGED;
+	}
+	port = send != NULL && xpc_get_type(send) == XPC_TYPE_MACH_SEND ? xpc_mach_send_copy_right(send) : MACH_PORT_NULL;
+	if (!MACH_PORT_VALID(port)) {
+		return BOOTSTRAP_UNKNOWN_SERVICE;
+	}
+	if ((s = calloc(1, sizeof(*s))) == NULL) {
+		mach_port_deallocate(mach_task_self(), port);
+		return BOOTSTRAP_NO_MEMORY;
+	}
+	strlcpy(s->name, name, sizeof(s->name));
+	s->port = port;
+	s->registered_by = pid;
+	s->next = d->services;
+	d->services = s;
+	return BOOTSTRAP_SUCCESS;
+}
+
 /* bootstrap_parent(): the parent domain's port (the system domain is its own
  * parent). Only root may climb out of its domain, as with launchd. */
 static int
@@ -296,6 +337,8 @@ handle(struct domain *d, xpc_object_t request)
 		/* finch-init control request (launchctl, libxpc); answered by the job manager. */
 		if (strcmp(xpc_dictionary_get_string(request, "op"), "parent") == 0) {
 			kr = parent(d, &token, reply);
+		} else if (strcmp(xpc_dictionary_get_string(request, "op"), "register") == 0) {
+			kr = register_port(d, &token, request);
 		} else {
 			kr = hooks.control != NULL ? hooks.control(d->context, request, reply, &token) :
 			    BOOTSTRAP_NOT_PRIVILEGED;

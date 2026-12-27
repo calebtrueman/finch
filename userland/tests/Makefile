@@ -73,7 +73,7 @@ all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
-all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test
+all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
 all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
 all: $(OUT)/finch-bnns-test
@@ -852,6 +852,21 @@ $(OUT)/finch-urlsession-keepalive-test: urlsession-keepalive-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 
+# Files' content types (diff against Apple's Foundation and UniformTypeIdentifiers)
+$(OUT)/finch-content-types-test: content-types-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework UniformTypeIdentifiers
+
+# NSDataDetector's phone numbers and links (diff against Apple's Foundation)
+$(OUT)/finch-data-detector-test: data-detector-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
+
+# Ports registered with the bootstrap server: launchd's on the host, finch-init's in the VM.
+$(OUT)/finch-bootstrap-register-test: bootstrap-register-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
 # Defaults from the command line (diff Apple's and Finch's).
 $(OUT)/finch-defaults-arguments-test: defaults-arguments-test.m
 	@mkdir -p $(OUT)
@@ -916,7 +931,7 @@ $(OUT)/finch-imagekit-test: imagekit-test.m
 # NSSplitView and NSTabView (diff Apple's run and Finch's).
 $(OUT)/finch-appkit-containers-test: appkit-containers-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
 # NSXPCConnection: finch-nsxpc-test inside FinchXPCTest.app with its XPC service
 # (Contents/XPCServices/org.finch.test.nsxpc.xpc). Run the app's executable: on
@@ -1669,7 +1684,7 @@ $(OUT)/finch-urlcache-test: urlcache-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
 $(OUT)/finch-formatters2-test: formatters2-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 $(OUT)/finch-itemprovider-test: itemprovider-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -fblocks -o $@ $< -framework Foundation -framework UniformTypeIdentifiers
