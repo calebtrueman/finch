@@ -134,7 +134,14 @@ dispatch(EventTargetRef target, EventHandlerRef from, EventRef e)
         if (r != eventNotHandledErr)
             return r;
     }
-    return target == &dispatcher_target ? dispatch(&application_target, application_target.handlers, e) : eventNotHandledErr;
+    if (target == &dispatcher_target)
+        return dispatch(&application_target, application_target.handlers, e);
+    /* the application's standard handling of an Apple event */
+    if (target == &application_target && GetEventClass(e) == kEventClassAppleEvent && GetEventKind(e) == kEventAppleEvent) {
+        OSStatus r = AEProcessEvent(e);
+        return r == errAEEventNotHandled ? eventNotHandledErr : r;
+    }
+    return eventNotHandledErr;
 }
 
 OSStatus

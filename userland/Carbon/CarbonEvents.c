@@ -8,6 +8,7 @@
  */
 #include "CarbonEvents_Finch.h"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -30,6 +31,7 @@ struct OpaqueEventRef {
     size_t count, capacity;
     CGEventRef cg;
     _Atomic(EventQueueRef) queue;
+    _Atomic(void *) apple_event;
 };
 
 void
@@ -45,6 +47,9 @@ FinchEventSetCGEvent(EventRef event, CGEventRef cg)
 CGEventRef FinchEventGetCGEvent(EventRef event) { return event->cg; }
 EventQueueRef FinchEventGetQueue(EventRef event) { return event->queue; }
 void FinchEventSetQueue(EventRef event, EventQueueRef queue) { event->queue = queue; }
+
+void FinchEventSetAppleEvent(EventRef event, void *apple_event) { event->apple_event = apple_event; }
+void *FinchEventTakeAppleEvent(EventRef event) { return atomic_exchange(&event->apple_event, NULL); }
 
 EventTime
 GetCurrentEventTime(void)
@@ -253,6 +258,8 @@ ReleaseEvent(EventRef inEvent)
     free(inEvent->params);
     if (inEvent->cg)
         CFRelease(inEvent->cg);
+    if (inEvent->apple_event)
+        FinchAppleEventDispose(inEvent->apple_event);
     pthread_mutex_destroy(&inEvent->lock);
     free(inEvent);
 }

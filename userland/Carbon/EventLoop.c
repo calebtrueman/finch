@@ -209,12 +209,9 @@ first_match(EventQueueRef q, ItemCount count, const EventTypeSpec *list, Boolean
     return e;
 }
 
-OSStatus
-ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList, EventTimeout inTimeout, Boolean inPullEvent, EventRef *outEvent)
+static OSStatus
+receive(EventLoopRef l, ItemCount inNumTypes, const EventTypeSpec *inList, EventTimeout inTimeout, Boolean inPullEvent, EventRef *outEvent)
 {
-    if (!outEvent)
-        return paramErr;
-    EventLoopRef l = GetCurrentEventLoop();
     CFAbsoluteTime end = deadline(inTimeout);
     *outEvent = NULL;
     for (;;) {
@@ -233,6 +230,25 @@ ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList, EventTimeout
             return *outEvent ? noErr : atomic_exchange(&l->quit, false) ? eventLoopQuitErr : eventLoopTimedOutErr;
         }
     }
+}
+
+OSStatus
+ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList, EventTimeout inTimeout, Boolean inPullEvent, EventRef *outEvent)
+{
+    if (!outEvent)
+        return paramErr;
+    EventLoopRef l = GetCurrentEventLoop();
+    /* Apple events come to the queue while the main thread waits for them here. */
+    Boolean any = !inNumTypes || !inList, asked = false;
+    for (ItemCount i = 0; !any && i < inNumTypes; i++)
+        asked |= inList[i].eventClass == kEventClassAppleEvent && inList[i].eventKind == kEventAppleEvent;
+    Boolean apple = l == main_loop && pthread_main_np() && (any || asked);
+    if (apple)
+        FinchAppleEventsBeginWait(asked);
+    OSStatus status = receive(l, inNumTypes, inList, inTimeout, inPullEvent, outEvent);
+    if (apple)
+        FinchAppleEventsEndWait();
+    return status;
 }
 
 EventRef
