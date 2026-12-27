@@ -487,6 +487,25 @@ fsb_match(const struct fsb_view *v, const struct fsb_request *r, uint32_t node,
 	}
 }
 
+/*
+ * Operations newer than (version 1), whose profiles know nothing of them: their (deny default),
+ * or a rule for a wider group such as file*, doesn't reach these. Only a rule that names them
+ * does. Each was measured on macOS by doing it, not only by asking sandbox_check.
+ */
+static int
+fsb_op_after_version_1(uint32_t op)
+{
+	switch (op) {
+	case FSB_OP_DYNAMIC_CODE_GENERATION:
+	case FSB_OP_FILE_MAP_EXECUTABLE:
+	case FSB_OP_IOKIT_OPEN_SERVICE:
+	case FSB_OP_PROCESS_INFO_ALL:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
 int
 fsb_evaluate(const void *profile, const struct fsb_request *r,
     void *scratch_memory, uint32_t *rule_flags)
@@ -520,6 +539,10 @@ fsb_evaluate(const void *profile, const struct fsb_request *r,
 				}
 				return (rule->flags & FSB_RULE_DENY) ? FSB_DENY : FSB_ALLOW;
 			}
+		}
+		/* only (version 2) and later filter system calls */
+		if ((v.h->flags & FSB_PROFILE_FILTER_SYSCALLS) == 0 && fsb_op_after_version_1(op)) {
+			return FSB_ALLOW;
 		}
 	}
 	return FSB_DENY;

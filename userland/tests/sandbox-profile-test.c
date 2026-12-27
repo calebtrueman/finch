@@ -204,6 +204,36 @@ deny_default(void)
 	CHECK(fork() < 0 && errno == EPERM, "fork is denied by default");
 }
 
+/* What (version 1)'s (deny default) doesn't reach, and rules that name it do. */
+static void
+newer_operations(void)
+{
+	if (apply("(version 1)(deny default)") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0) != MAP_FAILED,
+	    "JIT memory is allowed");
+	CHECK(sandbox_check(getpid(), "file-map-executable", 0) == 0, "libraries can be mapped");
+	CHECK(sandbox_check(getpid(), "iokit-open-service", 0) == 0, "IOKit services can be opened");
+	CHECK(sandbox_check(getpid(), "iokit-open-user-client", 0) == 1, "but not their user clients");
+	CHECK(sandbox_check(getpid(), "process-info-pidinfo", 0) == 0, "process information is allowed");
+	CHECK(sandbox_check(getpid(), "file-read-data", 0) == 1, "reading files is not");
+}
+
+static void
+newer_operations_named(void)
+{
+	if (apply("(version 1)(allow default)(deny dynamic-code-generation)(deny process-info-pidinfo)(deny file*)") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0) == MAP_FAILED &&
+	    errno == EINVAL, "a rule for JIT memory refuses it");
+	CHECK(sandbox_check(getpid(), "process-info-pidinfo", 0) == 1, "and one for process information that");
+	CHECK(sandbox_check(getpid(), "file-map-executable", 0) == 0, "a rule for file* doesn't reach libraries");
+}
+
 static void
 syscall_filter(void)
 {
@@ -244,6 +274,8 @@ main(void)
 	in_child("files", file_rules);
 	in_child("sysctl, signals, shared memory, lookups", other_rules);
 	in_child("deny default", deny_default);
+	in_child("newer operations", newer_operations);
+	in_child("newer operations by name", newer_operations_named);
 	in_child("system call filter", syscall_filter);
 	in_child("version 1", version1_unfiltered);
 
