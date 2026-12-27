@@ -137,6 +137,62 @@ typedef struct {
 /* Runs a kernel over a grid, on all CPUs; returns when it's done. */
 void soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
 
+/* --- drawing (draw.cpp) --- */
+
+typedef struct { uint8_t format; uint8_t buffer; uint32_t offset; } SoftAttribute;       /* MTLVertexFormat; 0: not there */
+typedef struct { uint32_t stride, step, rate; } SoftLayout;                              /* MTLVertexStepFunction */
+typedef struct {
+    uint16_t format;             /* MTLPixelFormat, 0: no attachment */
+    bool blends;
+    uint8_t mask, op, alpha_op, from, to, alpha_from, alpha_to;   /* MTLColorWriteMask, MTLBlendOperation, MTLBlendFactor */
+} SoftColor;
+typedef struct {
+    const SoftProgram *vertex, *fragment;                /* no fragment function: only depth and stencil */
+    SoftAttribute attributes[31];
+    SoftLayout layouts[31];
+    SoftColor colors[8];
+    uint8_t samples;
+    bool alpha_to_coverage, alpha_to_one, rasterizes;
+} SoftPipelineInfo;
+typedef struct SoftPipeline SoftPipeline;
+/* The programs must live as long as it does. */
+SoftPipeline *soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t error_size);
+void soft_pipeline_free(SoftPipeline *pipeline);
+
+typedef struct { const SoftTexture *texture; uint32_t level, slice, plane; } SoftTarget;
+typedef struct {
+    SoftTarget colors[8], depth, stencil;
+    uint32_t width, height, layers, samples;
+} SoftTargets;
+
+typedef struct { uint8_t compare, fail, depth_fail, pass; uint32_t read, write; } SoftStencil;   /* MTLCompareFunction, MTLStencilOperation */
+typedef struct { uint8_t compare; bool write, stencils; SoftStencil front, back; } SoftDepthStencil;
+
+/* What an encoder's state is when it draws. */
+typedef struct {
+    double viewports[16][6];     /* x, y, width, height, near, far */
+    uint32_t scissors[16][4];
+    uint32_t viewport_count, scissor_count;
+    uint8_t cull, winding, fill, depth_clip;             /* MTLCullMode, MTLWinding, MTLTriangleFillMode, MTLDepthClipMode */
+    float bias, slope, bias_clamp, blend[4], depth_bounds[2];
+    uint32_t references[2];      /* front, back */
+    SoftDepthStencil depth_stencil;
+    uint64_t *visible;           /* counts samples that pass; NULL doesn't */
+} SoftDrawState;
+typedef struct {
+    uint8_t primitive;           /* MTLPrimitiveType */
+    uint8_t index_bytes;         /* 0: no indices */
+    const uint8_t *indices;
+    uint32_t count, instances, start, base_instance;
+    int32_t base_vertex;
+} SoftDrawCall;
+void soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex,
+               const SoftArguments *fragment, const SoftDrawCall *call);
+/* (Unlike a depth that's drawn, one that's cleared to is rounded down in 16 bits.) */
+void soft_clear(const SoftTarget *target, uint32_t width, uint32_t height, uint32_t layers, const SoftTexel *value);
+/* One sample from several: the mean for colours; for depth and stencil, sample 0, the least or the most (MTLMultisampleDepthResolveFilter). */
+void soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter);
+
 #ifdef __cplusplus
 }
 #endif

@@ -79,7 +79,7 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
         for (const Argument &a : p->program->arguments) {
             if (!a.node) continue;
             bool known = std::any_of(std::begin(resources), std::end(resources), [&](const char *r) { return !strcmp(a.kind, r); });
-            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind))
+            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind) && !drawingInput(a.kind))
                 throw Error(std::string("parameters of the kind ") + a.kind + " aren't supported");
         }
         return p.release();

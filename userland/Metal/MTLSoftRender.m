@@ -1,0 +1,651 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* The software Metal device's render pipelines and their encoders. */
+#import "MTLSoft.h"
+
+/* --- pipelines --- */
+
+@interface FinchMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
+@public
+    SoftPipeline *_pipeline;
+    NSUInteger _samples;
+}
+@end
+
+@implementation FinchMTLRenderPipelineState {
+    NSString *_label;
+    FinchMTLProgram *_vertex, *_fragment;
+    BOOL _indirect;
+    MTLRenderPipelineReflection *_reflection;
+}
+static FinchMTLProgram *
+program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError **error)
+{
+    FinchMTLFunction *f = (FinchMTLFunction *)function;
+    if (f->_type != type) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"the function %@ isn't a %@ function", f->_name, name]);
+        return nil;
+    }
+    SoftProgram *p = [f newProgram:error];
+    if (!p)
+        return nil;
+    FinchMTLProgram *made = [[FinchMTLProgram alloc] init];
+    made->_program = p;
+    return made;
+}
+- (instancetype)initWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)error
+{
+    if (!(self = [super init]))
+        return nil;
+    NSString *wrong = nil;
+    if (!d.vertexFunction)
+        wrong = @"no vertex function was given";
+    else if (d.tessellationPartitionMode == MTLTessellationPartitionModePow2 && ((FinchMTLFunction *)d.vertexFunction).patchType != MTLPatchTypeNone)
+        wrong = @"tessellation isn't supported";
+    else if (d.maxVertexAmplificationCount > 1)
+        wrong = @"vertex amplification isn't supported";
+    if (wrong) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, wrong);
+        return nil;
+    }
+    if (!(_vertex = program(d.vertexFunction, MTLFunctionTypeVertex, @"vertex", error)))
+        return nil;
+    if (d.fragmentFunction && !(_fragment = program(d.fragmentFunction, MTLFunctionTypeFragment, @"fragment", error)))
+        return nil;
+    SoftPipelineInfo info = {.vertex = _vertex->_program, .fragment = _fragment ? _fragment->_program : NULL};
+    _samples = MAX(d.rasterSampleCount, 1u);
+    info.samples = (uint8_t)_samples;
+    info.alpha_to_coverage = d.alphaToCoverageEnabled, info.alpha_to_one = d.alphaToOneEnabled, info.rasterizes = d.rasterizationEnabled;
+    for (unsigned i = 0; i < 31; i++) {
+        MTLVertexAttributeDescriptor *a = d.vertexDescriptor.attributes[i];
+        MTLVertexBufferLayoutDescriptor *l = d.vertexDescriptor.layouts[i];
+        if (d.vertexDescriptor && a.bufferIndex < 31)
+            info.attributes[i] = (SoftAttribute){(uint8_t)a.format, (uint8_t)a.bufferIndex, (uint32_t)a.offset};
+        info.layouts[i] = (SoftLayout){(uint32_t)l.stride, (uint32_t)l.stepFunction, (uint32_t)l.stepRate};
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[i];
+        info.colors[i] = (SoftColor){(uint16_t)c.pixelFormat, c.blendingEnabled, (uint8_t)c.writeMask, (uint8_t)c.rgbBlendOperation, (uint8_t)c.alphaBlendOperation,
+                                     (uint8_t)c.sourceRGBBlendFactor, (uint8_t)c.destinationRGBBlendFactor, (uint8_t)c.sourceAlphaBlendFactor,
+                                     (uint8_t)c.destinationAlphaBlendFactor};
+    }
+    char what[512] = "";
+    if (!(_pipeline = soft_pipeline_new(&info, what, sizeof what))) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @(what));
+        return nil;
+    }
+    _label = [d.label copy];
+    _indirect = d.supportIndirectCommandBuffers;
+    _reflection = [[MTLRenderPipelineReflection alloc] init];
+    NSArray *vertex = FinchMTLBindings((FinchMTLFunction *)d.vertexFunction, _vertex->_program);
+    NSArray *fragment = _fragment ? FinchMTLBindings((FinchMTLFunction *)d.fragmentFunction, _fragment->_program) : @[];
+    [_reflection setValue:vertex forKey:@"vertexBindings"], [_reflection setValue:vertex forKey:@"vertexArguments"];
+    [_reflection setValue:fragment forKey:@"fragmentBindings"], [_reflection setValue:fragment forKey:@"fragmentArguments"];
+    return self;
+}
+- (void)dealloc { soft_pipeline_free(_pipeline); }
+- (id<MTLDevice>)device { return FinchMTLDevice.shared; }
+- (NSString *)label { return _label; }
+- (NSUInteger)allocatedSize { return 0; }
+- (MTLRenderPipelineReflection *)reflection { return _reflection; }
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 0; }
+- (BOOL)threadgroupSizeMatchesTileSize { return NO; }
+- (NSUInteger)imageblockSampleLength { return 0; }
+- (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)size { return 0; }
+- (NSUInteger)maxTotalThreadsPerObjectThreadgroup { return 0; }
+- (NSUInteger)maxTotalThreadsPerMeshThreadgroup { return 0; }
+- (NSUInteger)objectThreadExecutionWidth { return 0; }
+- (NSUInteger)meshThreadExecutionWidth { return 0; }
+- (NSUInteger)maxTotalThreadgroupsPerMeshGrid { return 0; }
+- (MTLSize)requiredThreadsPerTileThreadgroup { return MTLSizeMake(0, 0, 0); }
+- (MTLSize)requiredThreadsPerObjectThreadgroup { return MTLSizeMake(0, 0, 0); }
+- (MTLSize)requiredThreadsPerMeshThreadgroup { return MTLSizeMake(0, 0, 0); }
+- (BOOL)supportIndirectCommandBuffers { return _indirect; }
+- (MTLResourceID)gpuResourceID { return (MTLResourceID){0}; }
+- (MTLShaderValidation)shaderValidation { return MTLShaderValidationDefault; }
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function stage:(MTLRenderStages)stage { return nil; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return nil; }
+- (id<MTLIntersectionFunctionTable>)newIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return nil; }
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithAdditionalBinaryFunctions:(MTLRenderPipelineFunctionsDescriptor *)functions error:(NSError **)error
+{
+    if (error)
+        *error = FinchMTLUnsupported(@"function pointers");
+    return nil;
+}
+@end
+
+@implementation FinchMTLDevice (Render)
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
+                                                        reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error
+{
+    FinchMTLRenderPipelineState *p = [[FinchMTLRenderPipelineState alloc] initWithDescriptor:d error:error];
+    if (p && reflection)
+        *reflection = p.reflection;
+    return p;
+}
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)error
+{
+    return [self newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:NULL error:error];
+}
+- (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
+                           completionHandler:(MTLNewRenderPipelineStateWithReflectionCompletionHandler)handler
+{
+    d = [d copy];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+      NSError *error = nil;
+      id<MTLRenderPipelineState> p = [self newRenderPipelineStateWithDescriptor:d options:options reflection:NULL error:&error];
+      handler(p, options ? p.reflection : nil, error);
+    });
+}
+- (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d completionHandler:(MTLNewRenderPipelineStateCompletionHandler)handler
+{
+    [self newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionNone
+                             completionHandler:^(id<MTLRenderPipelineState> p, MTLRenderPipelineReflection *r, NSError *error) { handler(p, error); }];
+}
+@end
+
+/* --- a pass: what's drawn on, and what's done to it before and after --- */
+
+typedef struct {
+    SoftTarget target, resolve;
+    SoftTexel clear;
+    MTLLoadAction load;
+    MTLStoreAction store;
+    int filter;
+} Attachment;
+
+typedef struct { NSUInteger offset; uint64_t *count; BOOL counts; } Counter;
+
+@interface FinchMTLRenderPass : NSObject {
+@public
+    Attachment _colors[8], _depth, _stencil;
+    SoftTargets *_targets;
+    FinchMTLBuffer *_visible;
+    BOOL _accumulates;
+    NSMutableData *_counters;
+}
+@end
+
+@implementation FinchMTLRenderPass
+/* Stencil as if it were a texture of its own. */
+static const SoftTexture *
+stencil_of(FinchMTLCommandBuffer *b, const SoftTexture *t)
+{
+    if (t->format->format != 260)
+        return t;
+    SoftTexture *copy = [b copyBytes:t length:sizeof *t];
+    copy->format = soft_format(261);
+    return copy;
+}
+static Attachment
+attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL stencil)
+{
+    Attachment to = {.load = a.loadAction, .store = a.storeAction};
+    FinchMTLTexture *t = (FinchMTLTexture *)a.texture, *r = (FinchMTLTexture *)a.resolveTexture;
+    if (t) {
+        to.target = (SoftTarget){stencil ? stencil_of(b, &t->_t) : &t->_t, (uint32_t)a.level, (uint32_t)a.slice, (uint32_t)a.depthPlane};
+        [b keep:t];
+    }
+    if (r) {
+        to.resolve = (SoftTarget){stencil ? stencil_of(b, &r->_t) : &r->_t, (uint32_t)a.resolveLevel, (uint32_t)a.resolveSlice, (uint32_t)a.resolveDepthPlane};
+        [b keep:r];
+    }
+    return to;
+}
+- (instancetype)initWithDescriptor:(MTLRenderPassDescriptor *)d buffer:(FinchMTLCommandBuffer *)b
+{
+    if (!(self = [super init]))
+        return nil;
+    SoftTargets t = {.width = ~0u, .height = ~0u, .layers = (uint32_t)MAX(d.renderTargetArrayLength, 1u), .samples = (uint32_t)MAX(d.defaultRasterSampleCount, 1u)};
+    for (unsigned i = 0; i < 8; i++) {
+        MTLRenderPassColorAttachmentDescriptor *c = d.colorAttachments[i];
+        _colors[i] = attachment(b, c, NO);
+        if (!_colors[i].target.texture)
+            continue;
+        MTLClearColor v = c.clearColor;
+        const double from[4] = {v.red, v.green, v.blue, v.alpha};
+        for (int k = 0; k < 4; k++)
+            switch (_colors[i].target.texture->format->kind) {
+            case SOFT_KIND_UINT: _colors[i].clear.u[k] = (uint32_t)MAX(from[k], 0); break;
+            case SOFT_KIND_SINT: _colors[i].clear.i[k] = (int32_t)from[k]; break;
+            default: _colors[i].clear.f[k] = (float)from[k];
+            }
+        t.colors[i] = _colors[i].target;
+    }
+    _depth = attachment(b, d.depthAttachment, NO), _stencil = attachment(b, d.stencilAttachment, YES);
+    _depth.clear.f[0] = (float)d.depthAttachment.clearDepth, _depth.filter = (int)d.depthAttachment.depthResolveFilter;
+    _stencil.clear.u[0] = d.stencilAttachment.clearStencil & 255;
+    t.depth = _depth.target, t.stencil = _stencil.target;
+    for (unsigned i = 0; i < 10; i++) {
+        const SoftTarget *a = i < 8 ? &t.colors[i] : i == 8 ? &t.depth : &t.stencil;
+        if (!a->texture || a->level >= a->texture->levels)
+            continue;
+        t.width = MIN(t.width, a->texture->level[a->level].width), t.height = MIN(t.height, a->texture->level[a->level].height);
+        t.samples = a->texture->samples;
+        t.layers = MIN(t.layers, MAX(a->texture->type == MTLTextureType3D ? 1 : a->texture->slices - a->slice, 1u));
+    }
+    if (d.renderTargetWidth && d.renderTargetHeight)
+        t.width = MIN(t.width, (uint32_t)d.renderTargetWidth), t.height = MIN(t.height, (uint32_t)d.renderTargetHeight);
+    if (t.width == ~0u)
+        t.width = t.height = 0;
+    _targets = [b copyBytes:&t length:sizeof t];
+    _visible = (FinchMTLBuffer *)d.visibilityResultBuffer;
+    _accumulates = d.visibilityResultType == MTLVisibilityResultTypeAccumulate;
+    _counters = [NSMutableData data];
+    if (_visible)
+        [b keep:_visible];
+    return self;
+}
+- (Attachment *)at:(unsigned)i { return i < 8 ? &_colors[i] : i == 8 ? &_depth : &_stencil; }
+- (void)start
+{
+    for (unsigned i = 0; i < 10; i++) {
+        Attachment *a = [self at:i];
+        if (a->target.texture && a->load == MTLLoadActionClear)
+            soft_clear(&a->target, _targets->width, _targets->height, _targets->layers, &a->clear);
+    }
+}
+- (void)finish
+{
+    for (unsigned i = 0; i < 10; i++) {
+        Attachment *a = [self at:i];
+        if (a->target.texture && a->resolve.texture && (a->store == MTLStoreActionMultisampleResolve || a->store == MTLStoreActionStoreAndMultisampleResolve))
+            soft_resolve(&a->target, &a->resolve, _targets->width, _targets->height, _targets->layers, a->filter);
+    }
+    const Counter *c = _counters.bytes;
+    for (NSUInteger i = 0; i < _counters.length / sizeof *c; i++)
+        if (c[i].offset + 8 <= _visible->_size) {
+            uint64_t v = *c[i].count, was;
+            memcpy(&was, _visible->_base + c[i].offset, 8);
+            if (!c[i].counts)
+                v = v != 0;
+            if (_accumulates)
+                v = c[i].counts ? v + was : v | was;
+            memcpy(_visible->_base + c[i].offset, &v, 8);
+        }
+}
+/* Where the samples for a place in the result buffer are counted while the pass runs. */
+- (uint64_t *)counterAt:(NSUInteger)offset counting:(BOOL)counts buffer:(FinchMTLCommandBuffer *)b
+{
+    @synchronized(self) {
+        const Counter *c = _counters.bytes;
+        for (NSUInteger i = 0; i < _counters.length / sizeof *c; i++)
+            if (c[i].offset == offset)
+                return c[i].count;
+        uint64_t zero = 0;
+        Counter made = {offset, [b copyBytes:&zero length:8], counts};
+        [_counters appendBytes:&made length:sizeof made];
+        return made.count;
+    }
+}
+@end
+
+/* --- the encoder --- */
+
+@interface FinchMTLParallelEncoder : FinchMTLEncoder <MTLParallelRenderCommandEncoder>
+@end
+
+@interface FinchMTLRenderEncoder : FinchMTLEncoder <MTLRenderCommandEncoder> {
+@public
+    NSMutableArray<void (^)(void)> *_work;
+    FinchMTLRenderPass *_pass;
+    FinchMTLParallelEncoder *_parent;
+}
+- (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer pass:(FinchMTLRenderPass *)pass;
+@end
+
+@implementation FinchMTLRenderEncoder {
+    SoftArguments _vertexSet, _fragmentSet;
+    SoftDrawState _state;
+    /* Copies the last draw made, which the next can use while nothing has changed. */
+    const SoftArguments *_vertexCopy, *_fragmentCopy;
+    const SoftDrawState *_stateCopy;
+    FinchMTLRenderPipelineState *_pipeline;
+}
+- (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer pass:(FinchMTLRenderPass *)pass
+{
+    if (!(self = [super initWithBuffer:buffer]))
+        return nil;
+    _pass = pass;
+    _work = [NSMutableArray array];
+    const SoftTargets *t = pass->_targets;
+    double view[6] = {0, 0, t->width, t->height, 0, 1};
+    uint32_t cut[4] = {0, 0, t->width, t->height};
+    memcpy(_state.viewports[0], view, sizeof view), memcpy(_state.scissors[0], cut, sizeof cut);
+    _state.viewport_count = _state.scissor_count = 1;
+    _state.depth_stencil.compare = MTLCompareFunctionAlways;
+    return self;
+}
+- (void)endEncoding
+{
+    if (_ended)
+        return;
+    if (!_parent) {
+        FinchMTLRenderPass *pass = _pass;
+        [_buffer encode:^{ [pass start]; }];
+        for (void (^work)(void) in _work)
+            [_buffer encode:work];
+        [_buffer encode:^{ [pass finish]; }];
+    }
+    [super endEncoding];
+}
+/* (Tile functions aren't there, nor what they'd work on.) */
+- (NSUInteger)tileWidth { return 0; }
+- (NSUInteger)tileHeight { return 0; }
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)state
+{
+    _pipeline = (FinchMTLRenderPipelineState *)state;
+    [_buffer keep:state];
+}
+
+/* What's set for each of the two stages. */
+#define STAGE(Name, SET, COPY)                                                                                                                         \
+    -(void)set##Name##Bytes : (const void *)bytes length : (NSUInteger)length atIndex : (NSUInteger)index                                              \
+    {                                                                                                                                                  \
+        FinchMTLSetBytes(&SET, _buffer, bytes, length, MTLAttributeStrideStatic, index), COPY = NULL;                                                   \
+    }                                                                                                                                                  \
+    -(void)set##Name##Buffer : (id<MTLBuffer>)buffer offset : (NSUInteger)offset atIndex : (NSUInteger)index                                           \
+    {                                                                                                                                                  \
+        FinchMTLSetBuffer(&SET, _buffer, buffer, offset, MTLAttributeStrideStatic, index), COPY = NULL;                                                 \
+    }                                                                                                                                                  \
+    -(void)set##Name##BufferOffset : (NSUInteger)offset atIndex : (NSUInteger)index                                                                    \
+    {                                                                                                                                                  \
+        if (index < 31 && SET.starts[index])                                                                                                           \
+            SET.buffers[index] = SET.starts[index] + offset, COPY = NULL;                                                                              \
+    }                                                                                                                                                  \
+    -(void)set##Name##Buffers : (const id<MTLBuffer>[])buffers offsets : (const NSUInteger[])offsets withRange : (NSRange)range                        \
+    {                                                                                                                                                  \
+        for (NSUInteger i = 0; i < range.length; i++)                                                                                                  \
+            [self set##Name##Buffer:buffers[i] offset:offsets[i] atIndex:range.location + i];                                                          \
+    }                                                                                                                                                  \
+    -(void)set##Name##Texture : (id<MTLTexture>)texture atIndex : (NSUInteger)index { FinchMTLSetTexture(&SET, _buffer, texture, index), COPY = NULL; } \
+    -(void)set##Name##Textures : (const id<MTLTexture>[])textures withRange : (NSRange)range                                                           \
+    {                                                                                                                                                  \
+        for (NSUInteger i = 0; i < range.length; i++)                                                                                                  \
+            [self set##Name##Texture:textures[i] atIndex:range.location + i];                                                                          \
+    }                                                                                                                                                  \
+    -(void)set##Name##SamplerState : (id<MTLSamplerState>)sampler atIndex : (NSUInteger)index                                                          \
+    {                                                                                                                                                  \
+        FinchMTLSetSampler(&SET, _buffer, sampler, index), COPY = NULL;                                                                                \
+    }                                                                                                                                                  \
+    -(void)set##Name##SamplerStates : (const id<MTLSamplerState>[])samplers withRange : (NSRange)range                                                 \
+    {                                                                                                                                                  \
+        for (NSUInteger i = 0; i < range.length; i++)                                                                                                  \
+            [self set##Name##SamplerState:samplers[i] atIndex:range.location + i];                                                                     \
+    }                                                                                                                                                  \
+    -(void)set##Name##SamplerState : (id<MTLSamplerState>)sampler lodMinClamp : (float)low lodMaxClamp : (float)high atIndex : (NSUInteger)index       \
+    {                                                                                                                                                  \
+        [self set##Name##SamplerState:[(FinchMTLSamplerState *)sampler withMinClamp:low maxClamp:high] atIndex:index];                                 \
+    }                                                                                                                                                  \
+    -(void)set##Name##SamplerStates : (const id<MTLSamplerState>[])samplers lodMinClamps : (const float[])lows lodMaxClamps : (const float[])highs     \
+        withRange : (NSRange)range                                                                                                                     \
+    {                                                                                                                                                  \
+        for (NSUInteger i = 0; i < range.length; i++)                                                                                                  \
+            [self set##Name##SamplerState:samplers[i] lodMinClamp:lows[i] lodMaxClamp:highs[i] atIndex:range.location + i];                            \
+    }
+STAGE(Vertex, _vertexSet, _vertexCopy)
+STAGE(Fragment, _fragmentSet, _fragmentCopy)
+
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index
+{
+    FinchMTLSetBuffer(&_vertexSet, _buffer, buffer, offset, stride, index), _vertexCopy = NULL;
+}
+- (void)setVertexBuffers:(const id<MTLBuffer>[])buffers offsets:(const NSUInteger[])offsets attributeStrides:(const NSUInteger[])strides withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setVertexBuffer:buffers[i] offset:offsets[i] attributeStride:strides[i] atIndex:range.location + i];
+}
+- (void)setVertexBufferOffset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index
+{
+    [self setVertexBufferOffset:offset atIndex:index];
+    if (index < 31)
+        _vertexSet.strides[index] = (uint32_t)stride, _vertexCopy = NULL;
+}
+- (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index
+{
+    FinchMTLSetBytes(&_vertexSet, _buffer, bytes, length, stride, index), _vertexCopy = NULL;
+}
+
+- (void)setViewport:(MTLViewport)v { [self setViewports:&v count:1]; }
+- (void)setViewports:(const MTLViewport[])v count:(NSUInteger)count
+{
+    _state.viewport_count = (uint32_t)MIN(count, 16u), _stateCopy = NULL;
+    for (uint32_t i = 0; i < _state.viewport_count; i++) {
+        double to[6] = {v[i].originX, v[i].originY, v[i].width, v[i].height, v[i].znear, v[i].zfar};
+        memcpy(_state.viewports[i], to, sizeof to);
+    }
+}
+- (void)setScissorRect:(MTLScissorRect)r { [self setScissorRects:&r count:1]; }
+- (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)count
+{
+    _state.scissor_count = (uint32_t)MIN(count, 16u), _stateCopy = NULL;
+    for (uint32_t i = 0; i < _state.scissor_count; i++) {
+        uint32_t to[4] = {(uint32_t)MIN(r[i].x, 1u << 20), (uint32_t)MIN(r[i].y, 1u << 20), (uint32_t)MIN(r[i].width, 1u << 20), (uint32_t)MIN(r[i].height, 1u << 20)};
+        memcpy(_state.scissors[i], to, sizeof to);
+    }
+}
+- (void)setFrontFacingWinding:(MTLWinding)w { _state.winding = (uint8_t)w, _stateCopy = NULL; }
+- (void)setCullMode:(MTLCullMode)m { _state.cull = (uint8_t)m, _stateCopy = NULL; }
+- (void)setDepthClipMode:(MTLDepthClipMode)m { _state.depth_clip = (uint8_t)m, _stateCopy = NULL; }
+- (void)setTriangleFillMode:(MTLTriangleFillMode)m { _state.fill = (uint8_t)m, _stateCopy = NULL; }
+- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp
+{
+    _state.bias = bias, _state.slope = slope, _state.bias_clamp = clamp, _stateCopy = NULL;
+}
+- (void)setDepthTestMinBound:(float)low maxBound:(float)high { _state.depth_bounds[0] = low, _state.depth_bounds[1] = high, _stateCopy = NULL; }
+- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
+{
+    _state.blend[0] = r, _state.blend[1] = g, _state.blend[2] = b, _state.blend[3] = a, _stateCopy = NULL;
+}
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)state
+{
+    MTLDepthStencilDescriptor *d = ((FinchMTLDepthStencilState *)state).descriptor;
+    _state.depth_stencil = (SoftDepthStencil){.compare = d ? (uint8_t)d.depthCompareFunction : MTLCompareFunctionAlways, .write = d.depthWriteEnabled};
+    MTLStencilDescriptor *sides[2] = {d.frontFaceStencil, d.backFaceStencil};
+    SoftStencil *to[2] = {&_state.depth_stencil.front, &_state.depth_stencil.back};
+    _state.depth_stencil.stencils = sides[0] || sides[1];
+    for (int i = 0; i < 2; i++)
+        *to[i] = sides[i] ? (SoftStencil){(uint8_t)sides[i].stencilCompareFunction, (uint8_t)sides[i].stencilFailureOperation, (uint8_t)sides[i].depthFailureOperation,
+                                          (uint8_t)sides[i].depthStencilPassOperation, sides[i].readMask, sides[i].writeMask}
+                          : (SoftStencil){.compare = MTLCompareFunctionAlways};
+    _stateCopy = NULL;
+}
+- (void)setStencilReferenceValue:(uint32_t)v { [self setStencilFrontReferenceValue:v backReferenceValue:v]; }
+- (void)setStencilFrontReferenceValue:(uint32_t)front backReferenceValue:(uint32_t)back
+{
+    _state.references[0] = front, _state.references[1] = back, _stateCopy = NULL;
+}
+- (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset
+{
+    _state.visible = mode == MTLVisibilityResultModeDisabled || !_pass->_visible ? NULL
+                                                                                 : [_pass counterAt:offset counting:mode == MTLVisibilityResultModeCounting buffer:_buffer];
+    _stateCopy = NULL;
+}
+- (void)setVertexAmplificationCount:(NSUInteger)count viewMappings:(const MTLVertexAmplificationViewMapping *)mappings {}
+- (void)setColorStoreAction:(MTLStoreAction)action atIndex:(NSUInteger)index
+{
+    if (index < 8)
+        _pass->_colors[index].store = action;
+}
+- (void)setDepthStoreAction:(MTLStoreAction)action { _pass->_depth.store = action; }
+- (void)setStencilStoreAction:(MTLStoreAction)action { _pass->_stencil.store = action; }
+/* (There are no custom sample positions to keep.) */
+- (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index {}
+- (void)setDepthStoreActionOptions:(MTLStoreActionOptions)options {}
+- (void)setStencilStoreActionOptions:(MTLStoreActionOptions)options {}
+
+/* What's drawn is worked out when the buffer runs: it may be in a buffer that's written until then. */
+- (void)draw:(MTLPrimitiveType)type indexed:(id<MTLBuffer>)indices offset:(NSUInteger)offset type:(MTLIndexType)indexType call:(void (^)(SoftDrawCall *call))fill
+{
+    if (!_pipeline)
+        return;
+    _vertexCopy = _vertexCopy ?: [_buffer copyBytes:&_vertexSet length:sizeof _vertexSet];
+    _fragmentCopy = _fragmentCopy ?: [_buffer copyBytes:&_fragmentSet length:sizeof _fragmentSet];
+    _stateCopy = _stateCopy ?: [_buffer copyBytes:&_state length:sizeof _state];
+    const SoftArguments *vertex = _vertexCopy, *fragment = _fragmentCopy;
+    const SoftDrawState *state = _stateCopy;
+    FinchMTLRenderPipelineState *pipeline = _pipeline;
+    FinchMTLBuffer *from = (FinchMTLBuffer *)indices;
+    const SoftTargets *targets = _pass->_targets;
+    [_buffer keep:from];
+    [_work addObject:^{
+      SoftDrawCall c = {.primitive = (uint8_t)type, .instances = 1};
+      fill(&c);
+      if (from) {
+          c.index_bytes = indexType == MTLIndexTypeUInt16 ? 2 : 4;
+          NSUInteger at = offset + (NSUInteger)c.start * c.index_bytes, there = at < from->_size ? (from->_size - at) / c.index_bytes : 0;
+          c.indices = from->_base + at, c.start = 0;
+          c.count = (uint32_t)MIN(c.count, there);
+      }
+      soft_draw(pipeline->_pipeline, targets, state, vertex, fragment, &c);
+    }];
+}
+- (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base
+{
+    [self draw:type indexed:nil offset:0 type:0
+          call:^(SoftDrawCall *c) { c->start = (uint32_t)start, c->count = (uint32_t)count, c->instances = (uint32_t)instances, c->base_instance = (uint32_t)base; }];
+}
+- (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
+{
+    [self drawPrimitives:type vertexStart:start vertexCount:count instanceCount:instances baseInstance:0];
+}
+- (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
+{
+    [self drawPrimitives:type vertexStart:start vertexCount:count instanceCount:1 baseInstance:0];
+}
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indices
+            indexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances baseVertex:(NSInteger)baseVertex baseInstance:(NSUInteger)base
+{
+    if (!indices)
+        return;
+    [self draw:type indexed:indices offset:offset type:indexType
+          call:^(SoftDrawCall *c) {
+            c->count = (uint32_t)count, c->instances = (uint32_t)instances, c->base_vertex = (int32_t)baseVertex, c->base_instance = (uint32_t)base;
+          }];
+}
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indices
+            indexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances
+{
+    [self drawIndexedPrimitives:type indexCount:count indexType:indexType indexBuffer:indices indexBufferOffset:offset instanceCount:instances baseVertex:0 baseInstance:0];
+}
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indices
+            indexBufferOffset:(NSUInteger)offset
+{
+    [self drawIndexedPrimitives:type indexCount:count indexType:indexType indexBuffer:indices indexBufferOffset:offset instanceCount:1 baseVertex:0 baseInstance:0];
+}
+- (void)drawPrimitives:(MTLPrimitiveType)type indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+    FinchMTLBuffer *b = (FinchMTLBuffer *)buffer;
+    if (!b || offset + sizeof(MTLDrawPrimitivesIndirectArguments) > b->_size)
+        return;
+    [_buffer keep:b];
+    [self draw:type indexed:nil offset:0 type:0
+          call:^(SoftDrawCall *c) {
+            MTLDrawPrimitivesIndirectArguments a;
+            memcpy(&a, b->_base + offset, sizeof a);
+            c->start = a.vertexStart, c->count = a.vertexCount, c->instances = a.instanceCount, c->base_instance = a.baseInstance;
+          }];
+}
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indices indexBufferOffset:(NSUInteger)indexOffset
+               indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+    FinchMTLBuffer *b = (FinchMTLBuffer *)buffer;
+    if (!indices || !b || offset + sizeof(MTLDrawIndexedPrimitivesIndirectArguments) > b->_size)
+        return;
+    [_buffer keep:b];
+    [self draw:type indexed:indices offset:indexOffset type:indexType
+          call:^(SoftDrawCall *c) {
+            MTLDrawIndexedPrimitivesIndirectArguments a;
+            memcpy(&a, b->_base + offset, sizeof a);
+            c->start = a.indexStart, c->count = a.indexCount, c->instances = a.instanceCount, c->base_vertex = a.baseVertex, c->base_instance = a.baseInstance;
+          }];
+}
+
+/* (Draws run one after another, with all of memory there.) */
+- (void)textureBarrier {}
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {}
+- (void)memoryBarrierWithResources:(const id<MTLResource>[])resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {}
+- (void)updateFence:(id<MTLFence>)fence afterStages:(MTLRenderStages)stages {}
+- (void)waitForFence:(id<MTLFence>)fence beforeStages:(MTLRenderStages)stages {}
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage { [_buffer keep:resource]; }
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages { [_buffer keep:resource]; }
+- (void)useResources:(const id<MTLResource>[])resources count:(NSUInteger)count usage:(MTLResourceUsage)usage
+{
+    for (NSUInteger i = 0; i < count; i++)
+        [_buffer keep:resources[i]];
+}
+- (void)useResources:(const id<MTLResource>[])resources count:(NSUInteger)count usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages
+{
+    [self useResources:resources count:count usage:usage];
+}
+- (void)useHeap:(id<MTLHeap>)heap { [_buffer keep:heap]; }
+- (void)useHeap:(id<MTLHeap>)heap stages:(MTLRenderStages)stages { [_buffer keep:heap]; }
+- (void)useHeaps:(const id<MTLHeap>[])heaps count:(NSUInteger)count
+{
+    for (NSUInteger i = 0; i < count; i++)
+        [_buffer keep:heaps[i]];
+}
+- (void)useHeaps:(const id<MTLHeap>[])heaps count:(NSUInteger)count stages:(MTLRenderStages)stages { [self useHeaps:heaps count:count]; }
+@end
+
+/* Encoders that several threads fill, which run in the order they were made. */
+@implementation FinchMTLParallelEncoder {
+@public
+    FinchMTLRenderPass *_pass;
+    NSMutableArray<FinchMTLRenderEncoder *> *_parts;
+}
+- (id<MTLRenderCommandEncoder>)renderCommandEncoder
+{
+    FinchMTLRenderEncoder *e = [[FinchMTLRenderEncoder alloc] initWithBuffer:_buffer pass:_pass];
+    e->_parent = self;
+    @synchronized(self) {
+        _parts = _parts ?: [NSMutableArray array];
+        [_parts addObject:e];
+    }
+    return e;
+}
+- (void)endEncoding
+{
+    if (_ended)
+        return;
+    FinchMTLRenderPass *pass = _pass;
+    [_buffer encode:^{ [pass start]; }];
+    for (FinchMTLRenderEncoder *e in _parts) {
+        for (void (^work)(void) in e->_work)
+            [_buffer encode:work];
+        e->_parent = nil;
+        e->_ended = YES;
+    }
+    [_buffer encode:^{ [pass finish]; }];
+    [super endEncoding];
+}
+- (void)setColorStoreAction:(MTLStoreAction)action atIndex:(NSUInteger)index
+{
+    if (index < 8)
+        _pass->_colors[index].store = action;
+}
+- (void)setDepthStoreAction:(MTLStoreAction)action { _pass->_depth.store = action; }
+- (void)setStencilStoreAction:(MTLStoreAction)action { _pass->_stencil.store = action; }
+- (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index {}
+- (void)setDepthStoreActionOptions:(MTLStoreActionOptions)options {}
+- (void)setStencilStoreActionOptions:(MTLStoreActionOptions)options {}
+@end
+
+@implementation FinchMTLCommandBuffer (Render)
+- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
+{
+    if (!d)
+        return nil;
+    return [self begin:[[FinchMTLRenderEncoder alloc] initWithBuffer:self pass:[[FinchMTLRenderPass alloc] initWithDescriptor:d buffer:self]]];
+}
+- (id<MTLParallelRenderCommandEncoder>)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
+{
+    if (!d)
+        return nil;
+    FinchMTLParallelEncoder *e = [[FinchMTLParallelEncoder alloc] initWithBuffer:self];
+    e->_pass = [[FinchMTLRenderPass alloc] initWithDescriptor:d buffer:self];
+    return [self begin:e];
+}
+@end

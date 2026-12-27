@@ -358,23 +358,28 @@ now(void)
 /* --- encoding --- */
 
 - (void)encode:(void (^)(void))work { [_work addObject:[work copy]]; }
+/* (Encoders of a parallel pass are filled by several threads at once.) */
 - (void *)copyBytes:(const void *)bytes length:(NSUInteger)length
 {
-    NSUInteger at = (_bytesUsed + 255) & ~255ul;
-    if (!_bytes || at + length > _bytes->_length) {
-        _bytes = [[FinchMTLMemory alloc] initWithLength:MAX(length, 65536u)];
-        if (!_bytes)
-            return NULL;
-        [_kept addObject:_bytes];
-        at = 0;
+    @synchronized(_kept) {
+        NSUInteger at = (_bytesUsed + 255) & ~255ul;
+        if (!_bytes || at + length > _bytes->_length) {
+            _bytes = [[FinchMTLMemory alloc] initWithLength:MAX(length, 65536u)];
+            if (!_bytes)
+                return NULL;
+            [_kept addObject:_bytes];
+            at = 0;
+        }
+        _bytesUsed = at + length;
+        return memcpy(_bytes->_bytes + at, bytes, length);
     }
-    _bytesUsed = at + length;
-    return memcpy(_bytes->_bytes + at, bytes, length);
 }
 - (void)keep:(id)object
 {
     if (object && _retained)
-        [_kept addObject:object];
+        @synchronized(_kept) {
+            [_kept addObject:object];
+        }
 }
 - (id)begin:(FinchMTLEncoder *)encoder
 {

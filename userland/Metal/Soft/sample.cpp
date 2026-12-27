@@ -209,16 +209,27 @@ level(float x)
     return (float)(e - 1) + knots[k] + (knots[k + 1] - knots[k]) * (m - (float)k);
 }
 
+// The length the GPU takes across two axes: two straight lines, up to 2% off.
+float
+across(float a, float b)
+{
+    a = fabsf(a), b = fabsf(b);
+    float most = fmaxf(a, b), least = fminf(a, b);
+    return least * 2 <= most ? most + least * (3 / 16.f) : most * (49 / 64.f) + least * (21 / 32.f);
+}
+
+// (implicit: these are a quad's own differences, whose diagonals count too)
 Detail
-detail(const SoftTexture &t, const SoftSampler &s, const float dx[3], const float dy[3], int dimensions)
+detail(const SoftTexture &t, const SoftSampler &s, const float dx[3], const float dy[3], int dimensions, bool implicit)
 {
     const SoftLevel &l = t.level[0];
-    float size[3] = {(float)l.width, (float)l.height, (float)l.depth}, x = 0, y = 0;
+    float size[3] = {(float)l.width, (float)l.height, (float)l.depth}, n[3], x = 0, y = 0;
     for (int i = 0; i < dimensions; i++) {
-        float n = s.normalized ? size[i] : 1;
-        x += dx[i] * dx[i] * n * n, y += dy[i] * dy[i] * n * n;
+        n[i] = s.normalized ? size[i] : 1;
+        x += dx[i] * dx[i] * n[i] * n[i], y += dy[i] * dy[i] * n[i] * n[i];
     }
     x = sqrtf(x), y = sqrtf(y);
+    if (dimensions == 2) x = across(dx[0] * n[0], dx[1] * n[1]), y = across(dy[0] * n[0], dy[1] * n[1]);
     float major = fmaxf(x, y), minor = fminf(x, y);
     Detail d;
     if (s.anisotropy > 1 && major > 0) {
@@ -228,6 +239,8 @@ detail(const SoftTexture &t, const SoftSampler &s, const float dx[3], const floa
         major /= ratio;
         if (major < 1) d.taps = std::max(1u, std::min(d.taps, (uint32_t)ceilf(fmaxf(x, y))));
     }
+    else if (implicit && dimensions == 2)
+        major = fmaxf(major, fmaxf(across((dx[0] + dy[0]) * n[0], (dx[1] + dy[1]) * n[1]), across((dx[0] - dy[0]) * n[0], (dx[1] - dy[1]) * n[1])) * (11 / 16.f));
     d.lod = level(major);
     return d;
 }
@@ -279,7 +292,8 @@ doSample(Wave &w, const Instr &i)
             Detail detailed;
             bool given = op.explicitLevel != TextureOp::None && at(op.explicitLevel)[l];
             if (given) lod = floorf(real(op.level, l) * 64) / 64;     // (as the GPU cuts it)
-            else if (!gather) {
+            // (a sampler that takes the first level with the same filter either way needn't know)
+            else if (!gather && (op.kind == TextureOp::LOD || s->mip || s->anisotropy > 1 || s->min != s->mag)) {
                 float dx[3] = {0, 0, 0}, dy[3] = {0, 0, 0};
                 bool known = true;
                 if (op.gradient)
@@ -308,14 +322,15 @@ doSample(Wave &w, const Instr &i)
                         mapped[way][1] = (e[x.t] * x.tsign * major - c[x.t] * x.tsign * dm) / (major * major) / 2;
                     }
                     dx[0] = mapped[0][0], dx[1] = mapped[0][1], dy[0] = mapped[1][0], dy[1] = mapped[1][1];
-                    detailed = detail(*t, *s, dx, dy, 2);
+                    detailed = detail(*t, *s, dx, dy, 2, !op.gradient);
                 } else if (known)
-                    detailed = detail(*t, *s, dx, dy, n);
+                    detailed = detail(*t, *s, dx, dy, n, !op.gradient);
                 lod = known ? detailed.lod : 0;
                 if (op.level != TextureOp::None && op.kind != TextureOp::LOD) lod += real(op.level, l);
                 lod += s->lod_bias;
             }
             if (op.kind == TextureOp::LOD) {
+                lod = s->mip == 1 && op.clamped ? ceilf(lod - .5f) : floorf(lod * 256 + .5f) / 256;
                 if (op.clamped) lod = std::clamp(lod, fmaxf(s->lod_min, 0), fminf(s->lod_max, (float)(t->levels - 1)));
                 d[l] = (T)lod;
                 continue;

@@ -8,6 +8,7 @@ struct SoftProgram { std::unique_ptr<air::Program> program; };
 namespace air {
 
 bool knownInput(const char *kind);
+bool drawingInput(const char *kind);                         // (draw.cpp)
 // The same number for all threads, in one component of a parameter.
 void splat(Wave &w, const Argument &a, uint32_t component, uint64_t v);
 void bind(Wave &w, const SoftArguments &from, const uint64_t *threadgroupOffsets);

@@ -3,14 +3,23 @@
 // and the ranges of memory their pointers may go to.
 #include "memory.h"
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 
 namespace {
-struct Handle { const void *object; uint32_t kind, generation; };
+// Shaders look handles up at every sample: that takes no lock. (Blocks never move or go away.)
+struct Handle { std::atomic<const void *> object; std::atomic<uint32_t> kind, generation; };
+constexpr uint32_t BlockSize = 4096, MostBlocks = 1 << 14;
 struct Handles {
-    std::shared_mutex lock;
-    std::vector<Handle> all{1};          // (index 0 is never given out)
+    std::mutex lock;
+    std::atomic<Handle *> blocks[MostBlocks];
+    uint32_t count = 1;                  // (index 0 is never given out)
     std::vector<uint32_t> unused;
+    Handle *at(uint32_t i)
+    {
+        Handle *b = i / BlockSize < MostBlocks ? blocks[i / BlockSize].load(std::memory_order_acquire) : nullptr;
+        return b ? b + i % BlockSize : nullptr;
+    }
 };
 struct Memory {
     std::shared_mutex lock;
@@ -25,44 +34,45 @@ Memory &memory() { static Memory *m = new Memory; return *m; }
 uint64_t
 soft_handle_new(int kind, const void *object)
 {
-    auto &[handles_lock, handles, free_handles] = table();
-    std::unique_lock lock(handles_lock);
+    Handles &t = table();
+    std::lock_guard lock(t.lock);
     uint32_t i;
-    if (free_handles.empty()) {
-        i = (uint32_t)handles.size();
-        handles.push_back({});
+    if (t.unused.empty()) {
+        i = t.count;
+        if (i / BlockSize >= MostBlocks) return 0;
+        if (!t.blocks[i / BlockSize]) t.blocks[i / BlockSize].store(new Handle[BlockSize](), std::memory_order_release);
+        t.count++;
     } else {
-        i = free_handles.back();
-        free_handles.pop_back();
+        i = t.unused.back();
+        t.unused.pop_back();
     }
-    handles[i].object = object, handles[i].kind = (uint32_t)kind;
-    return (uint64_t)handles[i].generation << 32 | i;
+    Handle &h = *t.at(i);
+    h.kind = (uint32_t)kind;
+    h.object.store(object, std::memory_order_release);
+    return (uint64_t)h.generation << 32 | i;
 }
 
 void
 soft_handle_free(uint64_t handle)
 {
-    auto &[handles_lock, handles, free_handles] = table();
-    std::unique_lock lock(handles_lock);
+    Handles &t = table();
+    std::lock_guard lock(t.lock);
     uint32_t i = (uint32_t)handle;
-    if (!i || i >= handles.size() || handles[i].generation != handle >> 32 || !handles[i].object)
-        return;
-    handles[i].object = nullptr;
-    handles[i].generation++;
-    free_handles.push_back(i);
+    Handle *h = i ? t.at(i) : nullptr;
+    if (!h || h->generation != handle >> 32 || !h->object) return;
+    h->object = nullptr;
+    h->generation++;
+    t.unused.push_back(i);
 }
 
 const void *
 soft_handle_get(uint64_t handle, int kind)
 {
     uint32_t i = (uint32_t)handle;
-    if (!i)
-        return nullptr;
-    auto &[handles_lock, handles, free_handles] = table();
-    std::shared_lock lock(handles_lock);
-    if (i >= handles.size() || handles[i].generation != handle >> 32 || handles[i].kind != (uint32_t)kind)
-        return nullptr;
-    return handles[i].object;
+    Handle *h = i ? table().at(i) : nullptr;
+    if (!h) return nullptr;
+    const void *object = h->object.load(std::memory_order_acquire);
+    return h->generation.load(std::memory_order_acquire) == handle >> 32 && h->kind.load(std::memory_order_relaxed) == (uint32_t)kind ? object : nullptr;
 }
 
 void

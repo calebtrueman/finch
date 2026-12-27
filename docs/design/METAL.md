@@ -30,7 +30,7 @@ Apps bring shaders in two forms:
 | Mesa 25.0.7, as built here for OpenGL | MIT | softpipe, NIR, GLSL. `libGL.dylib` is 14 MB; the build folder is 122 MB. | Nothing in it reads AIR. Its CPU interpreter (TGSI) has no 64-bit pointers, which AIR is full of. NIR stays the way to the M4's GPU later. |
 | Mesa's llvmpipe and lavapipe, SPIR-V and OpenCL paths | MIT | Fast CPU rendering, Vulkan | Need LLVM, and AIR would still have to become SPIR-V |
 | Mesa's texture decoders (S3TC, RGTC, BPTC, ETC, ASTC) | MIT | Compressed textures | Use them; they stand alone |
-| LLVM 22.1.8 (Finch's libc++ is from that tag) | Apache-2.0 with LLVM exception | A bitcode reader, an optimizer, a JIT | A dylib of 148 MB with every target, perhaps 40 MB with one. Not built here; see below. |
+| LLVM 20.1.8, which `userland/OpenGL/llvm.sh` builds for llvmpipe | Apache-2.0 with LLVM exception | A bitcode reader, an optimizer, a JIT | Not needed to run AIR. If the interpreter ever has to be faster, this is the one to use. |
 | Clang, same tag | same | The C++ front end MSL needs; upstream has no MSL | The way to MSL source. Needs Finch's own `metal_stdlib` and attribute support. |
 | Iridium and Indium (Darling), metal2vulkan | Darling's need a per-file check; LGPL-3.0 | AIR to SPIR-V | Not used |
 | libfloor's Clang | GPL-2.0 project around it | Clang that writes AIR | Not used |
@@ -44,9 +44,8 @@ Apps bring shaders in two forms:
    vector code. It costs under 2 MB in Metal.framework, no disk or build time to speak of, needs no
    memory that is both written and run (hardened apps don't allow that), and is an exact reference
    for the GPU driver that comes later. It's slower than compiled code.
-2. **MSL source: Clang**, later, and only after the main session agrees to the build. The estimate, not a
-   measurement: a sparse checkout of `llvm` and `clang` (about 1 GB), a release build with one target
-   (3 to 4 GB, one to two hours with three jobs), and 60 to 80 MB in the image. It would run as a
+2. **MSL source: Clang**, later, from the same tag and checkout as the LLVM that OpenGL's llvmpipe uses
+   (20.1.8), so that there's one LLVM. It would run as a
    service that turns source into AIR, so nothing else depends on it. Until then
    `newLibraryWithSource:` fails with an error that says why.
 3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Not planned until something needs it.
@@ -57,7 +56,8 @@ Apps bring shaders in two forms:
    buffers, blits, mipmaps, events and fences. **Done.**
 2. Libraries and compute: metallibs, the AIR reader and interpreter, compute pipelines and
    encoders, argument buffers, function constants, reflection. **Done**, but for what's listed below.
-3. Render pipelines: vertex and fragment stages, rasterization, depth, stencil, blending, multisampling.
+3. Render pipelines: vertex and fragment stages, rasterization, depth, stencil, blending, multisampling,
+   layers, several viewports, framebuffer fetch, visibility results. **Done**, but for what's listed below.
 4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader, and Core Image.
 5. Compressed textures; indirect command buffers; MSL source; then the device becomes the default.
 
@@ -71,6 +71,8 @@ Apps bring shaders in two forms:
 | `Soft/formats.cpp` | Pixel formats (57 of them), texture layout, mipmaps |
 | `MTLSoftLibrary.m` | Metallibs, functions and their constants, reflection, argument encoders |
 | `MTLSoftCompute.m` | Compute pipelines and the compute encoder |
+| `MTLSoftRender.m` | Render pipelines, passes, the render encoder and the parallel one |
+| `Soft/draw.cpp` | Drawing: vertices, clipping, which pixels, tests, blending, resolves |
 | `Soft/bitcode.cpp` | The AIR reader: LLVM bitcode into types, values, blocks and metadata |
 | `Soft/program.cpp` | A function into the interpreter's program: control flow, registers, `air.*` functions |
 | `Soft/exec.cpp`, `Soft/sample.cpp` | The interpreter: numbers, memory, atomics, SIMD groups; sampling and texels |
@@ -81,9 +83,15 @@ Apps bring shaders in two forms:
   were enqueued, on its own thread; fences and residency sets therefore have nothing to wait for.
 - A wave is 32 threads. Those that go different ways take turns, block by block, and meet again as
   soon as they can. At a threadgroup barrier a wave stops until the others in its group are there.
+- A draw runs its vertices 32 at a time, each index once a batch, then cuts, places and sorts primitives into tiles of
+  64×64 pixels. Each CPU takes a tile and draws its primitives in order: quads of pixels, 8 to a wave,
+  go through the fragment function, and what comes out is tested, blended and stored. Tests come before the function
+  unless it discards, writes memory, or answers a depth, a stencil or a mask.
 - Every access to memory is checked against the buffers there are: outside them reads are 0 and writes do nothing.
 - Metal leaves some results open; there the interpreter does what the M4 does, found by measuring it: weights of
-  1/256 for filters, explicit levels in steps of 1/64, the logarithm for levels from gradients, which
+  1/256 for filters, explicit levels in steps of 1/64, the lengths and the logarithm for levels from gradients (and
+  that a quad's diagonals count when the gradients are its own), vertices at the nearest 1/256 of a pixel, lines by the diamond
+  rule or, with samples, a pixel wide across their longer way, which
   texel counts twice at a cube's corner, and float texels of fewer bits cut, not rounded.
 - Textures lie in memory row by row. All storage modes are the same memory, as on Apple silicon.
 - A buffer's GPU address is its address. A texture's or sampler's resource ID is an index
@@ -97,17 +105,18 @@ Apps bring shaders in two forms:
 - No BC, ETC or ASTC textures yet: making one answers nil.
 - Purgeable memory is never taken away.
 - A copy that reaches outside a texture or buffer is cut to what's inside; Apple's result is undefined.
-
-- Two derivatives' lengths are exact. The M4's are up to 2% off when they go across both axes, so a level can
-  differ by about 1/50 there.
+- The depth of a triangle that's cut at the near or far end can differ in the fourth decimal, and with it which of two
+  triangles that meet there is in front.
+- In a quad of pixels that two triangles share, the level taken from the quad's own gradients can differ.
 - The M4's compiler joins equal SIMD-group sums on both sides of a branch. Finch counts only the threads that are there.
 
 ## What shaders can't use yet
 
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
-frameworks that need no function constants, 5,012 compile (2026-12-27, macOS 26.4).
+frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
+- Tessellation, vertex amplification, custom sample positions, and commands encoded ahead (indirect command buffers)
 - `bfloat`; bicubic filtering; 64-bit and compare-and-exchange texture atomics
 - Stage-in for kernels; commands encoded by shaders; logging
 - Compute passes with counters, and what `MTL4` adds
@@ -117,6 +126,8 @@ frameworks that need no function constants, 5,012 compile (2026-12-27, macOS 26.
 - `metal-compute-test`: kernels compiled by Apple's compiler, for macOS 26 and for macOS 14 (which call some functions
   otherwise), run on both and compared: numbers, control flow, threadgroups, atomics, SIMD groups, function constants, argument
   buffers, textures, samplers, reflection, errors.
+- `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
+  points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
 - `metal-device-test`: all of stage 1, run on this Mac's GPU and on the software device, and compared.
 - `metal-devices-test`: no device unless asked for (Finch only).
 - `metal-test`: descriptors.
