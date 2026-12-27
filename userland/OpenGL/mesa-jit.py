@@ -119,22 +119,54 @@ class LPObjectCache : public llvm::ObjectCache {'''),
    mm = new llvm::SectionMemoryManager();
 #endif'''))
 
-change('src/gallium/drivers/llvmpipe/lp_screen.c',
-       ('/**\n * Create a new pipe_screen object', '''#if defined(__APPLE__)
+MAY_MAKE_CODE = '''#if defined(__APPLE__)
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+
+static bool finch_code_allowed;
+static void
+finch_try_code(void)
+{
+   void *code = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+   finch_code_allowed = code != MAP_FAILED;
+   if (finch_code_allowed)
+      munmap(code, getpagesize());
+}
+static bool
+finch_may_make_code(void)
+{
+   static pthread_once_t once = PTHREAD_ONCE_INIT;
+   pthread_once(&once, finch_try_code);
+   return finch_code_allowed;
+}
 #endif
-/**
+'''
+
+# (vertices are Mesa's draw module's, for selection and feedback, whichever driver there is)
+change('src/gallium/auxiliary/draw/draw_context.c',
+       ('bool\ndraw_get_option_use_llvm(void)\n{\n#if DRAW_LLVM_AVAILABLE\n',
+        MAY_MAKE_CODE + '''/* Finch: a program that may not make code goes without. */
+bool
+draw_get_option_use_llvm(void)
+{
+#if DRAW_LLVM_AVAILABLE
+#if defined(__APPLE__)
+   if (!finch_may_make_code())
+      return false;
+#endif
+'''))
+
+change('src/gallium/drivers/llvmpipe/lp_screen.c',
+       ('/**\n * Create a new pipe_screen object', '''''' + MAY_MAKE_CODE + '''/**
  * Create a new pipe_screen object'''),
        ('   struct llvmpipe_screen *screen;\n\n   glsl_type_singleton_init_or_ref();\n', '''   struct llvmpipe_screen *screen;
 
 #if defined(__APPLE__)
    /* Finch: a program that may not make code gets softpipe. */
-   void *code = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE | PROT_EXEC,
-                     MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
-   if (code == MAP_FAILED)
+   if (!finch_may_make_code())
       return NULL;
-   munmap(code, getpagesize());
 #endif
 
    glsl_type_singleton_init_or_ref();

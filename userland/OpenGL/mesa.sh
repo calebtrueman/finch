@@ -43,6 +43,8 @@ fi
 "${PYTHON}" -c 'import mako' || { echo "mesa: ${PYTHON} has no mako (MacPorts: py314-mako)" >&2; exit 1; }
 
 "${FINCH_ROOT}/userland/OpenGL/llvm.sh"
+# (the changes go onto the source as it was fetched)
+git -C "${SRC}" checkout -q -- src
 python3 "${FINCH_ROOT}/userland/OpenGL/mesa-jit.py" "${SRC}"
 
 if [[ ! -f "${OBJ}/build.ninja" ]]; then
@@ -65,7 +67,7 @@ INI
         -Dbuildtype=release -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgallium-drivers=softpipe,llvmpipe \
         -Dvulkan-drivers= -Dosmesa=true -Dllvm=enabled -Dshared-llvm=disabled -Ddraw-use-llvm=true -Dshared-glapi=enabled -Dgles1=disabled -Dgles2=disabled \
         -Dopengl=true -Dvideo-codecs= -Dzstd=disabled -Dexpat=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
-        -Dlmsensors=disabled -Dbuild-tests=false > "${OBJ}.configure.log"
+        -Dlmsensors=disabled -Dbuild-tests=false -Dshader-cache=disabled > "${OBJ}.configure.log"
 fi
 log "building mesa"
 PYTHONPATH="${TOOLS}/pyyaml/lib" ninja -C "${OBJ}" > "${OBJ}.build.log"
