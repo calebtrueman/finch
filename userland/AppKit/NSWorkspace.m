@@ -6,8 +6,8 @@
  * and their Utilities folders, /System/Library/CoreServices) and reading each
  * bundle's Info.plist: the bundle identifier, CFBundleDocumentTypes for the
  * files an app opens, CFBundleURLTypes for its URL schemes. An app is
- * launched by spawning its bundle's executable; the files it is asked to
- * open go on its command line (Finch has no Apple events yet). Other
+ * launched by spawning its bundle's executable, and it's told what to open
+ * by Apple events, new or already running (Launch Services' LSOpen.m). Other
  * processes are known by what the kernel says of them (proc_pidpath) and
  * their bundle's Info.plist: those inside an app bundle are "running
  * applications".
@@ -15,6 +15,7 @@
  * The icons are Finch's own, drawn in code (FinchIconImage): a generic app,
  * folder, document and volume.
  */
+#import "FinchAppleEvents.h"
 #import "FinchPanels.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <dlfcn.h>
@@ -23,7 +24,27 @@
 #include <spawn.h>
 #include <sys/sysctl.h>
 
-extern char **environ;
+/* Launch Services' own (CoreServices/LaunchServices/LSOpen.m), not in the SDK's stub */
+static int
+ls_spawn(const char *path, NSArray *arguments, NSDictionary *environment, NSArray *urls, uint32_t flags, pid_t *pid)
+{
+    static int (*spawn)(const char *, CFArrayRef, CFDictionaryRef, CFArrayRef, uint32_t, pid_t *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ spawn = dlsym(RTLD_DEFAULT, "_FinchLSSpawn"); });
+    return spawn ? spawn(path, (CFArrayRef)arguments, (CFDictionaryRef)environment, (CFArrayRef)urls, flags, pid) : ENOSYS;
+}
+
+static OSStatus
+ls_send_open(pid_t pid, NSArray *urls, uint32_t flags)
+{
+    static OSStatus (*send)(pid_t, CFArrayRef, uint32_t);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ send = dlsym(RTLD_DEFAULT, "_FinchLSSendOpen"); });
+    return send ? send(pid, (CFArrayRef)urls, flags) : noErr;
+}
+
+/* The flags of both (AE_Finch.h) */
+enum { OPEN_ACTIVATES = 2, OPEN_PRINTS = 4 };
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 NSNotificationName NSWorkspaceWillLaunchApplicationNotification = @"NSWorkspaceWillLaunchApplicationNotification";
@@ -699,7 +720,16 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
         [NSApp terminate:nil];
         return YES;
     }
-    return ![self isTerminated] && kill(_pid, SIGTERM) == 0;
+    if ([self isTerminated])
+        return NO;
+    /* as macOS: it's asked to quit, and may say no; a signal is for one that handles no events */
+    NSAppleEventDescriptor *quit =
+        [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication
+                                        targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:_pid]
+                                                returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    if ([quit sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:NULL])
+        return YES;
+    return kill(_pid, SIGTERM) == 0;
 }
 
 - (BOOL)forceTerminate
@@ -831,7 +861,7 @@ launch_user_info(NSRunningApplication *app)
     if ([[app executableURL] path])
         d[@"NSApplicationPath"] = [[app bundleURL] path] ?: [[app executableURL] path];
     d[@"NSApplicationProcessIdentifier"] = @([app processIdentifier]);
-    d[@"NSApplicationProcessSerialNumberHigh"] = @0;
+    d[@"NSApplicationProcessSerialNumberHigh"] = @1;
     d[@"NSApplicationProcessSerialNumberLow"] = @([app processIdentifier]);
     if ([app bundleIdentifier])
         d[@"NSApplicationBundleIdentifier"] = [app bundleIdentifier];
@@ -862,13 +892,25 @@ post_on_main(NSNotificationCenter *center, NSString *name, NSRunningApplication 
                                                          [[app lastPathComponent] stringByDeletingPathExtension]]);
         return nil;
     }
+    uint32_t open = ([config activates] ? OPEN_ACTIVATES : 0) | ([config isForPrinting] ? OPEN_PRINTS : 0);
     NSString *bid = info[@"CFBundleIdentifier"];
     if (![config createsNewApplicationInstance] && [bid isKindOfClass:[NSString class]]) {
         for (NSRunningApplication *r in [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
             if ([[[r bundleURL] URLByStandardizingPath] isEqual:[app URLByStandardizingPath]] ||
                 [[[r bundleURL] path] isEqualToString:[app path]]) {
-                if ([config activates])
-                    [r activateWithOptions:0];
+                if ([r processIdentifier] == getpid()) {
+                    if ([config activates])
+                        [r activateWithOptions:0];
+                    if ([files count])
+                        dispatch_async(dispatch_get_main_queue(), ^{ [NSApp _finchOpenURLs:files]; });
+                    return r;
+                }
+                OSStatus e = ls_send_open([r processIdentifier], files, open);
+                if (e) {
+                    if (error)
+                        *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:e userInfo:@{NSURLErrorKey : app}];
+                    return nil;
+                }
                 return r;
             }
     }
@@ -883,30 +925,10 @@ post_on_main(NSNotificationCenter *center, NSString *name, NSRunningApplication 
     }
     NSMutableArray *argv = [NSMutableArray arrayWithObject:[exe path]];
     [argv addObjectsFromArray:[config arguments] ?: @[]];
-    for (NSURL *f in files)
-        [argv addObject:[f isFileURL] ? [f path] : [f absoluteString]];
     NSMutableDictionary *env = [[[[NSProcessInfo processInfo] environment] mutableCopy] autorelease];
     [env addEntriesFromDictionary:[config environment] ?: @{}];
-    size_t n = [argv count];
-    char **cargv = calloc(n + 1, sizeof *cargv);
-    for (size_t i = 0; i < n; i++)
-        cargv[i] = strdup([argv[i] UTF8String]);
-    NSArray *keys = [env allKeys];
-    char **cenv = calloc([keys count] + 1, sizeof *cenv);
-    for (size_t i = 0; i < [keys count]; i++)
-        cenv[i] = strdup([[NSString stringWithFormat:@"%@=%@", keys[i], env[keys[i]]] UTF8String]);
-    posix_spawnattr_t attr;
-    posix_spawnattr_init(&attr);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     pid_t pid = 0;
-    int err = posix_spawn(&pid, path, NULL, &attr, cargv, cenv);
-    posix_spawnattr_destroy(&attr);
-    for (size_t i = 0; i < n; i++)
-        free(cargv[i]);
-    free(cargv);
-    for (size_t i = 0; cenv[i]; i++)
-        free(cenv[i]);
-    free(cenv);
+    int err = ls_spawn(path, argv, env, files, open, &pid);
     if (err) {
         if (error)
             *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:@{NSURLErrorKey : app}];

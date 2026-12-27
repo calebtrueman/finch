@@ -11,6 +11,7 @@
  */
 #include <execinfo.h>
 #include <pthread.h>
+#import "FinchAppleEvents.h"
 #import "NSMenu_Finch.h"
 #import "NSStoryboard_Finch.h"
 #include <dlfcn.h>
@@ -88,6 +89,7 @@ static NSWindow *key_window, *main_window;  /* not retained */
         unsigned launched : 1;
         unsigned stopModal : 1;
         unsigned terminating : 1;
+        unsigned opened : 1;     /* it was launched to open something, and has */
         unsigned restored : 1;   /* windows came back from the last launch */
     } _a;
 }
@@ -773,6 +775,7 @@ schedule_view_dump(void)
         return;
     _a.launched = YES;
     schedule_view_dump();
+    [self _finchInstallAppleEventHandlers];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
     if (_policy == NSApplicationActivationPolicyRegular)
@@ -781,31 +784,34 @@ schedule_view_dump(void)
     /* the windows kept when the app last quit (NSWindowRestoration.m) */
     _a.restored = [self _finchRestoreWindows] > 0;
     [nc postNotificationName:NSApplicationDidFinishRestoringWindowsNotification object:self];
+    /* What Launch Services launched it to open (FinchAppleEvents.m), before it has finished */
+    _a.opened = [self _finchHandleLaunchEvents];
     [nc postNotificationName:NSApplicationDidFinishLaunchingNotification
                       object:self
-                    userInfo:@{NSApplicationLaunchIsDefaultLaunchKey : @YES}];
-    /* Then, as the "open application" or "open documents" Apple event would on macOS. */
+                    userInfo:@{NSApplicationLaunchIsDefaultLaunchKey : @(!_a.opened)}];
+    /* Then what its command line names, or an untitled document. */
     [self performSelector:@selector(_finchOpenLaunchDocuments) withObject:nil afterDelay:0];
 }
 
-/*
- * The files named on the command line (how Finch's NSWorkspace hands them to
- * an app it launches), else an untitled document: the delegate decides
- * (application:openURLs:, application:openFiles:, application:openFile:;
- * applicationShouldOpenUntitledFile:, applicationOpenUntitledFile:), then
- * the shared document controller, for apps that declare document types.
- */
-- (void)_finchOpenLaunchDocuments
+/* As Apple's: a document app is one whose document types name a document class it has
+   (an app can declare types it only views or exports, with no NSDocument behind them). */
+static BOOL
+is_document_app(void)
 {
-    id d = _delegate;
-    /* As Apple's: a document app is one whose document types name a document class it has
-       (an app can declare types it only views or exports, with no NSDocument behind them). */
-    BOOL documentApp = NO;
     for (NSDictionary *t in [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleDocumentTypes"]) {
         NSString *cls = [t isKindOfClass:[NSDictionary class]] ? t[@"NSDocumentClass"] : nil;
         if ([cls isKindOfClass:[NSString class]] && NSClassFromString(cls))
-            documentApp = YES;
+            return YES;
     }
+    return NO;
+}
+
+/*
+ * The files named on the command line (a program started by hand, or by
+ * Launch Services without an Apple event server), else an untitled document.
+ */
+- (void)_finchOpenLaunchDocuments
+{
     NSMutableArray<NSURL *> *urls = [NSMutableArray array];
     NSArray *args = [[NSProcessInfo processInfo] arguments];
     for (NSUInteger i = 1; i < [args count]; i++) {
@@ -817,38 +823,63 @@ schedule_view_dump(void)
         if ([[NSFileManager defaultManager] fileExistsAtPath:a])
             [urls addObject:[NSURL fileURLWithPath:a]];
     }
-    if ([urls count]) {
-        if ([d respondsToSelector:@selector(application:openURLs:)]) {
-            [d application:self openURLs:urls];
-        } else if ([d respondsToSelector:@selector(application:openFiles:)]) {
-            [d application:self openFiles:[urls valueForKey:@"path"]];
-        } else if ([d respondsToSelector:@selector(application:openFile:)]) {
-            for (NSURL *u in urls)
-                [d application:self openFile:[u path]];
-        } else if (documentApp) {
-            for (NSURL *u in urls)
-                [[NSDocumentController sharedDocumentController]
-                    openDocumentWithContentsOfURL:u
-                                          display:YES
-                                completionHandler:^(NSDocument *doc, BOOL already, NSError *error) {
-                                    if (error) {
-                                        NSLog(@"Couldn't open %@: %@", [u path], error);
-                                        [self presentError:error];
-                                    }
-                                }];
-        } else {
-            NSLog(@"Nothing opens %@: the app has no document class and its delegate opens no files", urls);
-        }
-        return;
+    if ([urls count])
+        [self _finchOpenURLs:urls];
+    else if (!_a.opened && !_a.restored) /* as Apple's: none when windows were restored */
+        [self _finchOpenUntitled];
+}
+
+/*
+ * Opens URLs the app was sent: the delegate does (application:openURLs:,
+ * application:openFiles:, application:openFile:), else the shared document
+ * controller, for apps that declare document types.
+ */
+- (FinchOpenResult)_finchOpenURLs:(NSArray<NSURL *> *)urls
+{
+    id d = _delegate;
+    if ([d respondsToSelector:@selector(application:openURLs:)]) {
+        [d application:self openURLs:urls];
+        return FinchOpenDone;
     }
-    /* as Apple's: no untitled document when windows were restored */
-    if (_a.restored)
-        return;
+    for (NSURL *u in urls)
+        if (![u isFileURL])
+            return FinchOpenUnhandled;
+    if ([d respondsToSelector:@selector(application:openFiles:)]) {
+        [d application:self openFiles:[urls valueForKey:@"path"]];
+        return FinchOpenReplies;
+    }
+    if ([d respondsToSelector:@selector(application:openFile:)]) {
+        BOOL all = YES;
+        for (NSURL *u in urls)
+            all &= [d application:self openFile:[u path]];
+        return all ? FinchOpenDone : FinchOpenFailed;
+    }
+    if (is_document_app()) {
+        for (NSURL *u in urls)
+            [[NSDocumentController sharedDocumentController]
+                openDocumentWithContentsOfURL:u
+                                      display:YES
+                            completionHandler:^(NSDocument *doc, BOOL already, NSError *error) {
+                                if (error) {
+                                    NSLog(@"Couldn't open %@: %@", [u path], error);
+                                    [self presentError:error];
+                                }
+                            }];
+        return FinchOpenDone;
+    }
+    NSLog(@"Nothing opens %@: the app has no document class and its delegate opens no files", urls);
+    return FinchOpenUnhandled;
+}
+
+/* applicationShouldOpenUntitledFile:, then applicationOpenUntitledFile: or the document controller */
+- (void)_finchOpenUntitled
+{
+    id d = _delegate;
     if ([d respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] && ![d applicationShouldOpenUntitledFile:self])
         return;
     if ([d respondsToSelector:@selector(applicationOpenUntitledFile:)]) {
         [d applicationOpenUntitledFile:self];
-    } else if (documentApp) {
+    } else if (is_document_app()) {
         NSError *error = nil;
         if (![[NSDocumentController sharedDocumentController] openUntitledDocumentAndDisplay:YES error:&error] && error)
             [self presentError:error];
@@ -917,9 +948,11 @@ wake_event(void)
 {
     if (all)
         [self _finchAskDelegateToTerminate];
-    else
+    else {
         for (NSDocument *doc in [dc documents])
             [doc _finchSetKeptAtQuit:NO];
+        [self _finchAnswerQuit:NO];
+    }
 }
 
 - (void)_finchAskDelegateToTerminate
@@ -929,12 +962,16 @@ wake_event(void)
         reply = [_delegate applicationShouldTerminate:self];
     if (reply == NSTerminateNow)
         [self _finchTerminateNow];
+    else if (reply == NSTerminateCancel)
+        [self _finchAnswerQuit:NO];
 }
 
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate
 {
     if (shouldTerminate)
         [self _finchTerminateNow];
+    else
+        [self _finchAnswerQuit:NO];
 }
 
 - (void)_finchTerminateNow
@@ -946,10 +983,9 @@ wake_event(void)
         [self _finchForgetWindows];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillTerminateNotification object:self];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    [self _finchAnswerQuit:YES];
     exit(0);
 }
-
-- (void)replyToOpenOrPrint:(NSApplicationDelegateReply)reply {}
 
 - (void)activateIgnoringOtherApps:(BOOL)flag
 {

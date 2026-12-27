@@ -293,7 +293,7 @@ draws (`userland/tests/app-test.c`).
   nil). `NSWorkspace`, `NSWorkspaceOpenConfiguration` and `NSRunningApplication` (`NSWorkspace.m`)
   work without LaunchServices: apps are found in the application folders by their Info.plist
   (bundle identifiers, document types ranked as LaunchServices ranks them, URL schemes), launched
-  by spawning the bundle's executable (arguments, environment, files on the command line, the
+  by spawning the bundle's executable (arguments, environment, what to open in Apple events (CORESERVICES.md), the
   launch and terminate notifications on the workspace's own centre), `recycleURLs:` moves to
   `~/.Trash`, `duplicateURLs:` names copies as Finder does, types and icons (Finch's generic app,
   folder, document and volume icons drawn in code), Apple's constants; running applications are
