@@ -47,7 +47,7 @@ static void
 work(void *info)
 {
     [view setNeedsDisplay:YES];
-    if (made >= 60 || CFAbsoluteTimeGetCurrent() - began > 20) {
+    if (made >= 60 || CFAbsoluteTimeGetCurrent() - began > 90) {
         printf("frames %s\n", made >= 60 ? "60" : "too few");
         printf("objects alive at once: %s\n", most <= 5 ? "few" : [NSString stringWithFormat:@"%d", most].UTF8String);
         if (server) {

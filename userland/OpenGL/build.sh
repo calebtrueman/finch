@@ -15,6 +15,8 @@ FW="${FINCH_ROOT}/build/root/System/Library/Frameworks/OpenGL.framework/Versions
     "${HERE}/GLU.c" -- "${FW}/Libraries/libGL.dylib"
 # (a library inside the framework has no link at the top)
 rm -f "${FW}/../../libGLU.dylib" "${FW}/libGLU.dylib"
+# (but their folder has: programs, ANGLE among them, open OpenGL.framework/Libraries/libGL.dylib)
+ln -sfn Versions/Current/Libraries "${FW}/../../Libraries"
 exec "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL 1 1 com.apple.opengl 1.0 \
     "${HERE}/CGL.c" -- -Wl,-reexport_library,"${FW}/Libraries/libGL.dylib" -Wl,-reexport_library,"${FW}/Libraries/libGLU.dylib" \
