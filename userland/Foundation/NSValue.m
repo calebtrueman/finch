@@ -57,7 +57,8 @@ scalar(const char *type, const void *p)
     }
     if (v.isFloat) {
         v.s = isnan(v.d) ? 0 : v.d >= 0x1p63 ? LLONG_MAX : v.d <= -0x1p63 ? LLONG_MIN : (long long)v.d;
-        v.u = v.d < 0 ? (unsigned long long)v.s : v.d >= 0x1p64 ? ULLONG_MAX : (unsigned long long)v.d;
+        /* (what fits 64 bits of the whole part, as Apple's: an 128-bit integer first) */
+        v.u = isnan(v.d) || v.d <= -0x1p127 ? 0 : v.d >= 0x1p127 ? ULLONG_MAX : (unsigned long long)(__int128)v.d;
     } else if (v.isUnsigned) {
         v.s = (long long)v.u;
         v.d = (double)v.u;
@@ -337,11 +338,11 @@ _FinchStripTypeNames(const char *type)
 }
 
 - (char)charValue { return (char)[self _finchScalar].s; }
-- (unsigned char)unsignedCharValue { return (unsigned char)[self _finchScalar].u; }
+- (unsigned char)unsignedCharValue { return (unsigned char)[self _finchScalar].s; }
 - (short)shortValue { return (short)[self _finchScalar].s; }
-- (unsigned short)unsignedShortValue { return (unsigned short)[self _finchScalar].u; }
+- (unsigned short)unsignedShortValue { return (unsigned short)[self _finchScalar].s; }
 - (int)intValue { return (int)[self _finchScalar].s; }
-- (unsigned int)unsignedIntValue { return (unsigned int)[self _finchScalar].u; }
+- (unsigned int)unsignedIntValue { return (unsigned int)[self _finchScalar].s; }
 - (long)longValue { return (long)[self _finchScalar].s; }
 - (unsigned long)unsignedLongValue { return (unsigned long)[self _finchScalar].u; }
 - (long long)longLongValue { return [self _finchScalar].s; }

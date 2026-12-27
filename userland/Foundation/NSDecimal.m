@@ -773,8 +773,45 @@ CONSTANT(minimumDecimalNumber,
 {
     NSDecimal d = [self decimalValue];
     if (NSDecimalIsNotANumber(&d)) return NAN;
-    return strtod([NSDecimalString(&d, nil) UTF8String], NULL);
+    /* (a power of ten at a time, as Apple's, whose last digits this gives) */
+    double v = 0;
+    for (int i = (int)d._length - 1; i >= 0; i--) v = v * 65536 + d._mantissa[i];
+    for (int e = d._exponent; e < 0; e++) v /= 10;
+    for (int e = d._exponent; e > 0; e--) v *= 10;
+    return d._isNegative ? -v : v;
 }
+
+/* The whole part exactly, what of it fits 64 bits; and smaller types of it as a double, held to an int's
+ * range or an unsigned int's (all as Apple's). */
+- (unsigned long long)unsignedLongLongValue
+{
+    NSDecimal d = [self decimalValue];
+    if (NSDecimalIsNotANumber(&d)) return 0;
+    unsigned __int128 m = 0;
+    for (int i = (int)d._length - 1; i >= 0; i--) m = (m << 16) | d._mantissa[i];
+    for (int e = d._exponent; e < 0 && m; e++) m /= 10;
+    for (int e = d._exponent; e > 0; e--) m *= 10;
+    return d._isNegative ? -(unsigned long long)m : (unsigned long long)m;
+}
+- (long long)longLongValue { return (long long)[self unsignedLongLongValue]; }
+- (long)longValue { return (long)[self longLongValue]; }
+- (unsigned long)unsignedLongValue { return (unsigned long)[self unsignedLongLongValue]; }
+- (NSInteger)integerValue { return (NSInteger)[self longLongValue]; }
+- (NSUInteger)unsignedIntegerValue { return (NSUInteger)[self unsignedLongLongValue]; }
+- (int)intValue
+{
+    double v = [self doubleValue];
+    return isnan(v) ? 0 : v >= INT_MAX ? INT_MAX : v <= INT_MIN ? INT_MIN : (int)v;
+}
+- (unsigned int)unsignedIntValue
+{
+    double v = [self doubleValue];
+    return !(v > 0) ? 0 : v >= UINT_MAX ? UINT_MAX : (unsigned int)v;
+}
+- (char)charValue { return (char)[self intValue]; }
+- (unsigned char)unsignedCharValue { return (unsigned char)[self intValue]; }
+- (short)shortValue { return (short)[self intValue]; }
+- (unsigned short)unsignedShortValue { return (unsigned short)[self intValue]; }
 
 - (void)getValue:(void *)value
 {

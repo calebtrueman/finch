@@ -89,12 +89,41 @@ print_date(NSString *label, NSCalendar *calendar, NSDate *date)
            (long)parts.hour, (long)parts.minute, (long)parts.second);
 }
 
+/* Numbers read as other types than they were made with, and past those types' ends. */
+static void
+conversions(void)
+{
+    static const double v[] = {300, -300, 70000, -1.5, 255.9, 2147483648.0, 3e9, -1e10, 0x1p54, 0x1p55, -0x1p55, 1e19, -1e19, 1e30, -1e30, NAN, INFINITY, -INFINITY};
+    for (size_t k = 0; k < sizeof v / sizeof *v; k++) {
+        NSNumber *n = @(v[k]);
+        printf("number %.17g: %d %u %d %u %d %u %lld %llu", v[k], n.charValue, n.unsignedCharValue, n.shortValue, n.unsignedShortValue, n.intValue,
+               n.unsignedIntValue, n.longLongValue, n.unsignedLongLongValue);
+        for (CFNumberType t = kCFNumberSInt8Type; t <= kCFNumberSInt64Type; t++) {
+            int64_t x = 0;
+            Boolean ok = CFNumberGetValue((__bridge CFNumberRef)n, t, &x);
+            printf(" %d/%llx", ok, x);
+        }
+        printf("\n");
+    }
+    for (NSString *s in @[ @"9007199254740993", @"5000000000", @"-5000000000", @"-300", @"-1.5", @"2.99", @"1e19", @"1e30", @"-1e30", @"1e-20", @"18446744073709551616", @"0" ]) {
+        NSDecimalNumber *n = [NSDecimalNumber decimalNumberWithString:s];
+        /* (Apple's returns an int's bits for the small types; only theirs count) */
+        volatile char c = n.charValue;
+        volatile unsigned char uc = n.unsignedCharValue;
+        volatile short h = n.shortValue;
+        volatile unsigned short uh = n.unsignedShortValue;
+        printf("decimal %s: %d %u %d %u %d %u %lld %llu %.17g\n", s.UTF8String, c, uc, h, uh, n.intValue,
+               n.unsignedIntValue, n.longLongValue, n.unsignedLongLongValue, n.doubleValue);
+    }
+}
+
 int
 main(void)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
         printf("Foundation gaps\n");
+        conversions();
 
         NSByteCountFormatter *bytes = [NSByteCountFormatter new];
         bytes.countStyle = NSByteCountFormatterCountStyleFile;

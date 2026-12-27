@@ -1,0 +1,20 @@
+--- a/Sources/CoreFoundation/CFNumber.c
++++ b/Sources/CoreFoundation/CFNumber.c
+@@ -1216,6 +1216,17 @@
+     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFNumber, Boolean, (CFSwiftRef)number, NSNumber._getValue, valuePtr, (CFNumberType)__CFNumberTypeTable[type].canonicalType);
+     __CFAssertIsNumber(number);
+     __CFAssertIsValidNumberType(type);
++    /* Finch: whole numbers short of 55 bits, whatever type they were made with, are cut to a smaller
++       integer type, which counts as no loss (as macOS, which keeps them in the reference itself). */
++    int64_t whole;
++    CFNumberType canonical = __CFNumberTypeTable[type].canonicalType;
++    if (valuePtr && (canonical == kCFNumberSInt8Type || canonical == kCFNumberSInt16Type || canonical == kCFNumberSInt32Type) &&
++        __CFNumberGetValue(number, kCFNumberSInt64Type, &whole) && whole > -(1LL << 55) && whole < (1LL << 55)) {
++	if (canonical == kCFNumberSInt8Type) *(int8_t *)valuePtr = (int8_t)whole;
++	else if (canonical == kCFNumberSInt16Type) *(int16_t *)valuePtr = (int16_t)whole;
++	else *(int32_t *)valuePtr = (int32_t)whole;
++	return true;
++    }
+     uint8_t localMemory[128];
+     Boolean r = __CFNumberGetValueCompat(number, type, valuePtr ? valuePtr : localMemory);
+     return r;
