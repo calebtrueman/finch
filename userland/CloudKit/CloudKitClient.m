@@ -32,6 +32,37 @@ static NSOperationQueue *CKQueueForObject(id object, const void *key)
     return queue;
 }
 
+static char CKDefaultConfigurationKey;
+static char CKDefaultGroupKey;
+
+static void CKSetDefaults(id object, CKOperationConfiguration *configuration, CKOperationGroup *group)
+{
+    CKOperationConfiguration *copy = [configuration copy];
+    objc_setAssociatedObject(object, &CKDefaultConfigurationKey, copy, OBJC_ASSOCIATION_RETAIN);
+    objc_setAssociatedObject(object, &CKDefaultGroupKey, group, OBJC_ASSOCIATION_RETAIN);
+    [copy release];
+}
+
+/* An operation takes the configured container's or database's settings where its own are as made. */
+static void CKApplyDefaults(id object, CKOperation *operation)
+{
+    CKOperationConfiguration *defaults = objc_getAssociatedObject(object, &CKDefaultConfigurationKey);
+    CKOperationGroup *group = objc_getAssociatedObject(object, &CKDefaultGroupKey);
+    if (group && !operation.group)
+        operation.group = group;
+    if (!defaults)
+        return;
+    CKOperationConfiguration *own = operation.configuration;
+    CKOperationConfiguration *made = [[[CKOperationConfiguration alloc] init] autorelease];
+    if (own.qualityOfService == made.qualityOfService) own.qualityOfService = defaults.qualityOfService;
+    if (own.allowsCellularAccess == made.allowsCellularAccess) own.allowsCellularAccess = defaults.allowsCellularAccess;
+    if (own.longLived == made.longLived) own.longLived = defaults.longLived;
+    if (own.timeoutIntervalForRequest == made.timeoutIntervalForRequest)
+        own.timeoutIntervalForRequest = defaults.timeoutIntervalForRequest;
+    if (own.timeoutIntervalForResource == made.timeoutIntervalForResource)
+        own.timeoutIntervalForResource = defaults.timeoutIntervalForResource;
+}
+
 @implementation CKContainer (Finch)
 
 + (instancetype)defaultContainer
@@ -68,6 +99,15 @@ static NSOperationQueue *CKQueueForObject(id object, const void *key)
     return self;
 }
 
+/* Swift's configuredWith(configuration:group:body:) */
+- (CKContainer *)_finchConfiguredWithConfiguration:(CKOperationConfiguration *)configuration group:(CKOperationGroup *)group
+{
+    CKContainer *container = [[[CKContainer alloc] _initWithIdentifier:self.containerIdentifier] autorelease];
+    CKSetDefaults(container, configuration ?: objc_getAssociatedObject(self, &CKDefaultConfigurationKey),
+        group ?: objc_getAssociatedObject(self, &CKDefaultGroupKey));
+    return container;
+}
+
 - (CKDatabase *)_databaseWithScope:(CKDatabaseScope)scope
 {
     const void *key = scope == CKDatabaseScopePublic ? &CKContainerPublicDatabaseKey :
@@ -75,6 +115,8 @@ static NSOperationQueue *CKQueueForObject(id object, const void *key)
     CKDatabase *database = objc_getAssociatedObject(self, key);
     if (!database) {
         database = [[CKDatabase alloc] _initWithContainer:self scope:scope];
+        CKSetDefaults(database, objc_getAssociatedObject(self, &CKDefaultConfigurationKey),
+            objc_getAssociatedObject(self, &CKDefaultGroupKey));
         objc_setAssociatedObject(self, key, database, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [database release];
         database = objc_getAssociatedObject(self, key);
@@ -97,6 +139,7 @@ static NSOperationQueue *CKQueueForObject(id object, const void *key)
 {
     if (![operation isKindOfClass:[CKOperation class]])
         [NSException raise:NSInvalidArgumentException format:@"A CloudKit operation is required"];
+    CKApplyDefaults(self, operation);
     operation.configuration.container = self;
     [CKQueueForObject(self, &CKContainerQueueKey) addOperation:operation];
 }
@@ -204,10 +247,20 @@ static NSOperationQueue *CKQueueForObject(id object, const void *key)
     return self;
 }
 
+- (CKDatabase *)_finchConfiguredWithConfiguration:(CKOperationConfiguration *)configuration group:(CKOperationGroup *)group
+{
+    CKDatabase *database = [[[CKDatabase alloc] _initWithContainer:objc_getAssociatedObject(self, &CKDatabaseContainerKey)
+        scope:self.databaseScope] autorelease];
+    CKSetDefaults(database, configuration ?: objc_getAssociatedObject(self, &CKDefaultConfigurationKey),
+        group ?: objc_getAssociatedObject(self, &CKDefaultGroupKey));
+    return database;
+}
+
 - (void)addOperation:(CKDatabaseOperation *)operation
 {
     if (![operation isKindOfClass:[CKDatabaseOperation class]])
         [NSException raise:NSInvalidArgumentException format:@"A database operation is required"];
+    CKApplyDefaults(self, operation);
     operation.database = self;
     [CKQueueForObject(self, &CKDatabaseQueueKey) addOperation:operation];
 }

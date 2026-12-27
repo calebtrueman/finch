@@ -80,6 +80,11 @@ static void CKFinishOperation(CKOperation *operation)
         for (CKUserIdentityLookupInfo *lookup in fetch.userIdentityLookupInfos)
             if (fetch.perShareParticipantCompletionBlock) fetch.perShareParticipantCompletionBlock(lookup, nil, error);
         if (fetch.fetchShareParticipantsCompletionBlock) fetch.fetchShareParticipantsCompletionBlock(error);
+    } else if ([operation isKindOfClass:[CKShareRequestAccessOperation class]]) {
+        CKShareRequestAccessOperation *request = (id)operation;
+        for (NSURL *url in request.shareURLs)
+            if (request.perShareAccessRequestCompletionBlock) request.perShareAccessRequestCompletionBlock(url, error);
+        if (request.shareRequestAccessCompletionBlock) request.shareRequestAccessCompletionBlock(error);
     } else if ([operation isKindOfClass:[CKFetchWebAuthTokenOperation class]]) {
         CKFetchWebAuthTokenOperation *fetch = (id)operation;
         if (fetch.fetchWebAuthTokenCompletionBlock) fetch.fetchWebAuthTokenCompletionBlock(nil, error);

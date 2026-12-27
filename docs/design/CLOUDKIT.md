@@ -17,14 +17,21 @@ generate property storage, but does not copy any Apple header or library into Fi
 - Operations keep their configuration and group settings. Queued database operations
   finish with an unavailable-service error instead of claiming that work succeeded.
 - Sync state saves pending record and zone changes, the untracked-change flag and the
-  listed zones that still need fetching. The Swift overlay restores the SDK's refined
-  sync-engine names and adds secure state archive helpers.
+  listed zones that still need fetching.
+- The Swift half has the public Swift API but for sharing through item providers and
+  `Transferable`: record fields as Swift values (Swift 5.2.5's open overlay), the
+  operations' callbacks with `Result`, the databases' and containers' async calls, and
+  `CKSyncEngine` with its options, batches, events and `Codable` state. An engine keeps
+  the changes that wait and tells its delegate about them. `libswiftCloudKit` re-exports
+  the framework, where macOS has the overlay too.
 
 The focused host comparison covers 27 output lines for records and archives, query
 validation, subscriptions, sharing defaults, operation defaults and query notifications.
 It matches Apple's output and checks 62 API items, including the sync configuration's
 weak delegate and the operation group's default configuration. The same comparison also
-checks the operation's default configuration and its reset behavior. A separate Finch-only
+checks the operation's default configuration and its reset behavior. `cloudkit-overlay-test`
+compares 71 lines of the Swift half; with `live`, on Finch only, it runs databases and a
+sync engine without an account. A separate Finch-only
 test checks that account status reports no account and a private record fetch returns
 `CKErrorDomain` code 9. It also saves a pending record change, archives the sync state,
 and restores that change.
@@ -41,6 +48,8 @@ The sync engine stores and restores the pending changes listed above. It does no
 a server, schedule automatic sync, or persist server change tokens. Query cursors and
 server change tokens are opaque SDK objects and are left without invented values.
 
-The API coverage tool finds 509 of 1,208 public CloudKit items present; 699 remain
-missing. The app scan no longer finds apps blocked by a missing CloudKit framework image,
+The API coverage tool finds 864 of 1,208 public CloudKit items present; nearly all of the
+344 missing are classes no header declares. `CKShareTransferRepresentation` and
+`NSItemProvider`'s `registerCKShare` are the public ones. The app scan (before the Swift
+half was added) no longer finds apps blocked by a missing CloudKit framework image,
 but six app binaries still use CloudKit symbols Finch has not added.
