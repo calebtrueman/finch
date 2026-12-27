@@ -1,0 +1,150 @@
+WebKit without the system services Finch doesn't have: a key proxy, app single sign-on, the Launch Services database
+context, proxy configurations, HID events and curves behind wheel events. A wheel event's own deltas are used.
+
+diff --git a/Source/WebKit/Shared/mac/WebEventFactory.mm b/Source/WebKit/Shared/mac/WebEventFactory.mm
+index 91c10606..257bf4b6 100644
+--- a/Source/WebKit/Shared/mac/WebEventFactory.mm
++++ b/Source/WebKit/Shared/mac/WebEventFactory.mm
+@@ -179,6 +179,7 @@ static int typeForEvent(NSEvent *event)
+     std::optional<WebCore::FloatSize> rawPlatformDelta;
+     auto momentumEndType = WebWheelEvent::MomentumEndType::Unknown;
+     
++#if HAVE(IOHID_EVENTS) // (Finch's wheel events come without the device's own)
+     ([&] {
+         RetainPtr<CGEventRef> cgEvent = event.CGEvent;
+         if (!cgEvent)
+@@ -201,6 +202,7 @@ static int typeForEvent(NSEvent *event)
+         bool momentumWasInterrupted = IOHIDEventGetScrollMomentum(ioHIDEvent.get()) & kIOHIDEventScrollMomentumInterrupted;
+         momentumEndType = momentumWasInterrupted ? WebWheelEvent::MomentumEndType::Interrupted : WebWheelEvent::MomentumEndType::Natural;
+     })();
++#endif
+ 
+     if (phase == WebWheelEvent::Phase::Cancelled) {
+         deltaX = 0;
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebsiteDataStore.mm b/Source/WebKit/UIProcess/API/Cocoa/WKWebsiteDataStore.mm
+index 0b4f6692..c5776dce 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebsiteDataStore.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebsiteDataStore.mm
+@@ -408,6 +408,10 @@ @implementation WKWebsiteDataStore {
+     RetainPtr<NSArray> _proxyConfigurations;
+ }
+ 
++#if !HAVE(NW_PROXY_CONFIG)
++@dynamic proxyConfigurations;
++#endif
++
+ WK_OBJECT_DISABLE_DISABLE_KVC_IVAR_ACCESS;
+ 
+ + (WKWebsiteDataStore *)defaultDataStore
+diff --git a/Source/WebKit/UIProcess/API/mac/WKWebViewMac.mm b/Source/WebKit/UIProcess/API/mac/WKWebViewMac.mm
+index 790006bb..05fa4b2f 100644
+--- a/Source/WebKit/UIProcess/API/mac/WKWebViewMac.mm
++++ b/Source/WebKit/UIProcess/API/mac/WKWebViewMac.mm
+@@ -1534,6 +1534,10 @@ - (BOOL)providesWritingToolsContextMenu
+ 
+ @implementation WKWebView (WKPrivateMac)
+ 
++#if !ENABLE(CONTENT_INSET_BACKGROUND_FILL)
++@dynamic _topScrollPocket, _prefersSolidColorHardScrollPocket;
++#endif
++
+ - (WKPageRef)_pageRefForTransitionToWKWebView
+ {
+     return toAPI(_page.get());
+diff --git a/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.h b/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.h
+index 25283690..126163ca 100644
+--- a/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.h
++++ b/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.h
+@@ -78,9 +78,14 @@ class RemoteLayerTreeEventDispatcherDisplayLinkClient;
+ // be main-thread only. It's the UI-process analogue of WebPage/EventDispatcher.
+ class RemoteLayerTreeEventDispatcher
+     : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<RemoteLayerTreeEventDispatcher>
+-    , public MomentumEventDispatcher::Client {
++#if ENABLE(MOMENTUM_EVENT_DISPATCHER)
++    , public MomentumEventDispatcher::Client
++#endif
++{
+     WTF_MAKE_TZONE_ALLOCATED(RemoteLayerTreeEventDispatcher);
++#if ENABLE(MOMENTUM_EVENT_DISPATCHER)
+     WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(RemoteLayerTreeEventDispatcher);
++#endif
+     friend class RemoteLayerTreeEventDispatcherDisplayLinkClient;
+ public:
+     static Ref<RemoteLayerTreeEventDispatcher> create(RemoteScrollingCoordinatorProxyMac&, WebCore::PageIdentifier);
+diff --git a/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.mm b/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.mm
+index 54938282..09006150 100644
+--- a/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.mm
++++ b/Source/WebKit/UIProcess/RemoteLayerTree/mac/RemoteLayerTreeEventDispatcher.mm
+@@ -788,6 +788,12 @@ void displayLinkFired(PlatformDisplayID displayID, DisplayUpdate, bool wantsFull
+     }
+ }
+ 
++void RemoteLayerTreeEventDispatcher::didStartRubberbanding()
++{
++    endFingerDownSignpostInterval();
++    endMomentumSignpostInterval();
++}
++
+ #if ENABLE(MOMENTUM_EVENT_DISPATCHER)
+ void RemoteLayerTreeEventDispatcher::handleSyntheticWheelEvent(PageIdentifier pageID, const WebWheelEvent& event, RectEdges<WebCore::RubberBandingBehavior> rubberBandableEdges)
+ {
+@@ -810,12 +816,6 @@ void displayLinkFired(PlatformDisplayID displayID, DisplayUpdate, bool wantsFull
+     internalHandleWheelEvent(platformWheelEvent, processingSteps);
+ }
+ 
+-void RemoteLayerTreeEventDispatcher::didStartRubberbanding()
+-{
+-    endFingerDownSignpostInterval();
+-    endMomentumSignpostInterval();
+-}
+-
+ void RemoteLayerTreeEventDispatcher::startDisplayDidRefreshCallbacks(PlatformDisplayID)
+ {
+     ASSERT(!m_momentumEventDispatcherNeedsDisplayLink);
+diff --git a/Source/WebKit/UIProcess/mac/WKPanGestureController.mm b/Source/WebKit/UIProcess/mac/WKPanGestureController.mm
+index 1e701602..127a4daa 100644
+--- a/Source/WebKit/UIProcess/mac/WKPanGestureController.mm
++++ b/Source/WebKit/UIProcess/mac/WKPanGestureController.mm
+@@ -279,13 +279,18 @@ - (void)startMomentumIfNeededForGesture:(NSPanGestureRecognizer *)gesture
+     WebKit::NativeWebWheelEvent nativeMomentumEvent { momentumEvent };
+ 
+     nativeMomentumEvent.setRawPlatformDelta([&nativeMomentumEvent, velocity] {
++        UNUSED_VARIABLE(nativeMomentumEvent);
+         static constexpr WebCore::FramesPerSecond fallbackMomentumFrameRate { 60 };
++#if ENABLE(MOMENTUM_EVENT_DISPATCHER)
+         auto momentumFrameRate = WebKit::ScrollingAccelerationCurve::fromNativeWheelEvent(nativeMomentumEvent)
+             .or_else([] {
+                 return WebKit::ScrollingAccelerationCurve::fallbackCurve();
+             }).transform([](const auto& curve) {
+                 return curve.frameRate();
+             }).value_or(fallbackMomentumFrameRate);
++#else
++        auto momentumFrameRate = fallbackMomentumFrameRate;
++#endif
+         auto initialMomentumDelta = velocity / momentumFrameRate;
+         return toRawPlatformDelta(initialMomentumDelta);
+     }());
+diff --git a/Source/WebKit/config.h b/Source/WebKit/config.h
+index 0e3a617d..c8018382 100644
+--- a/Source/WebKit/config.h
++++ b/Source/WebKit/config.h
+@@ -43,6 +43,19 @@
+ 
+ #endif
+ 
++// Finch: system services and extras it doesn't have. wtf/PlatformHave.h defines these for every macOS build without
++// a way to say no. Nothing in WebCore depends on them but declarations of system calls.
++#undef HAVE_SEC_KEY_PROXY
++#undef HAVE_LSDATABASECONTEXT
++#undef HAVE_SYSTEM_CONTENT_LS_DATABASE
++#undef HAVE_CSCHECKFIXDISABLE
++#undef HAVE_STATIC_FONT_REGISTRY
++#undef HAVE_NW_PROXY_CONFIG
++#undef HAVE_INCREMENTAL_PDF_APIS
++#undef HAVE_CFNETWORK_HOSTOVERRIDE
++#undef HAVE_APP_SSO
++#undef ENABLE_MOMENTUM_EVENT_DISPATCHER // (it copies the device's scrolling curves)
++
+ // ENABLE_WEBDRIVER_ACTIONS_API represents whether mouse, keyboard, touch or wheel interactions are defined
+ #if ENABLE(WEBDRIVER_MOUSE_INTERACTIONS) || ENABLE(WEBDRIVER_KEYBOARD_INTERACTIONS) || ENABLE(WEBDRIVER_TOUCH_INTERACTIONS) || ENABLE(WEBDRIVER_WHEEL_INTERACTIONS)
+ #define ENABLE_WEBDRIVER_ACTIONS_API 1

@@ -2195,3 +2195,10 @@ $(OUT)/finch-webkit-calls-test: webkit-calls-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Carbon -framework AudioToolbox -framework ImageIO -framework Network -framework QuartzCore -I$(SDKROOT)/usr/include/libxml2 -lxslt -lxml2
 	codesign -f -s - $@ 2>/dev/null
+
+# WKWebView, whose pages are in processes of their own
+all: $(OUT)/finch-wkwebview-test
+$(OUT)/finch-wkwebview-test: wkwebview-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework WebKit
+	codesign -f -s - $@ 2>/dev/null

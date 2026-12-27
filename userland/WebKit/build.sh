@@ -69,10 +69,11 @@ touch "${INCLUDE}"/WebKitAdditions/{WebCore,WebKit}/DerivedSources-{in,out}put.x
     "${INCLUDE}"/WebKitAdditions/WebKit/AdditionalResources-{in,out}put.xcfilelist \
     "${PRODUCTS}/DerivedSources/WebKit/UIWindowScene+Extras.swift"
 
+DEFINITIONS="WEBRTC_WEBKIT_BUILD=1 ENABLE_WEB_RTC=0 ENABLE_WEBGL=0 ENABLE_WEBGPU=0 HAVE_MATERIAL_HOSTING=0"
 SETTINGS=(
     SDKROOT=macosx ARCHS=arm64e ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.4
     USE_INTERNAL_SDK=NO ADDITIONAL_SDKS="${ADDITIONS}"
-    WK_GCC_PREPROCESSOR_DEFINITIONS_NO="WEBRTC_WEBKIT_BUILD=1 ENABLE_WEB_RTC=0 ENABLE_WEBGL=0 ENABLE_WEBGPU=0 HAVE_MATERIAL_HOSTING=0"
+    WK_GCC_PREPROCESSOR_DEFINITIONS_NO="${DEFINITIONS}"
     OVERRIDE_ENABLE_MODULE_VERIFIER=NO ENABLE_WK_LIBRARY_MODULE_VERIFIER= OVERRIDE_SUPPORTS_TEXT_BASED_API=NO
     # Unset, the projects search the build Mac's own private frameworks.
     WK_PRIVATE_SDK_DIR="${SDK}"
@@ -87,12 +88,23 @@ SETTINGS=(
     WK_HAVE_URL_FORMATTING=NO
     WK_LTO_MODE=none GCC_GENERATE_DEBUGGING_SYMBOLS=NO DEBUG_INFORMATION_FORMAT=dwarf
 )
+# WebKit's own, on top: what needs a system service, a look or a file format's extras that Finch doesn't have. (Those
+# WebCore's headers read must be the same for both, so they are above.)
+WEBKIT_OFF="HAVE_WEB_TRANSPORT=0 HAVE_NETWORK_RESOLUTION_FAILURE_REPORT=0 HAVE_NWSETTINGS_UNIFIED_HTTP=0 \
+HAVE_LOCKDOWN_MODE_PDF_ADDITIONS=0 HAVE_COREGRAPHICS_WITH_PDF_AREA_OF_INTEREST_SUPPORT=0 \
+HAVE_LOSSLESS_COMPRESSED_IOSURFACE_CG_SUPPORT=0 HAVE_NSVIEW_CORNER_CONFIGURATION=0 HAVE_LIQUID_GLASS=0 \
+ENABLE_CONTENT_INSET_BACKGROUND_FILL=0 HAVE_FULL_FEATURED_USER_NOTIFICATIONS=0"
 INSTALL=0
 [[ $# -gt 0 ]] || { INSTALL=1; set -- WebCore WebKitLegacy; }
 for project in "$@"; do
     echo "==> building ${project}"
-    xcodebuild -project "${SRC}/Source/${project}/${project}.xcodeproj" -target "${project}" -configuration Production \
-        -jobs "${FINCH_BUILD_JOBS:-4}" SYMROOT="${OBJ}/sym" OBJROOT="${OBJ}/obj" "${SETTINGS[@]}" \
+    MORE=()
+    [[ "${project}" != WebKit ]] || MORE=("WK_GCC_PREPROCESSOR_DEFINITIONS_NO=${DEFINITIONS} ${WEBKIT_OFF}" VALID_ARCHS=arm64e)
+    TARGETS=(-target "${project}")
+    # WebKit's processes: one for pages, one for the network, one that draws and plays.
+    [[ "${project}" != WebKit ]] || TARGETS+=(-target WebContent -target Networking -target GPU -target "Sandbox Profiles")
+    xcodebuild -project "${SRC}/Source/${project}/${project}.xcodeproj" "${TARGETS[@]}" -configuration Production \
+        -jobs "${FINCH_BUILD_JOBS:-4}" SYMROOT="${OBJ}/sym" OBJROOT="${OBJ}/obj" "${SETTINGS[@]}" ${MORE[@]+"${MORE[@]}"} \
         -IDEBuildingContinueBuildingAfterErrors=YES > "${LOGS}/WebKit-${project}.log" 2>&1 || {
         { grep -E '(^|[^_A-Z])error: |^ld: ' "${LOGS}/WebKit-${project}.log" || true; } | sort -u | head -40 >&2
         sed -n '/^The following build commands failed/,$p' "${LOGS}/WebKit-${project}.log" | head -20 >&2
