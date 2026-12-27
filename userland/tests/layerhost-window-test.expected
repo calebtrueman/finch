@@ -36,6 +36,7 @@ draws frames: 1
 a global surface by its ID: 1, its pixels 12345678; one that isn't: 0
 not after its process: 1
 nonsense is survived
+spare surfaces collected; a server by a name nobody has: 0
 surface of 16384 bytes: drawn
 surface of 16384 bytes: not drawn
 surface of 16384 bytes: not drawn

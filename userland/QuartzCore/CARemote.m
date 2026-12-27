@@ -247,6 +247,30 @@ the_broker(void)
     return b;
 }
 
+/* The port of a render server by its name (NULL: the default, here the window server's service for layers),
+   the caller's to release. */
+CA_EXPORT mach_port_t CARenderServerGetServerPort(const char *name);
+
+mach_port_t
+CARenderServerGetServerPort(const char *name)
+{
+    if (!name || !strcmp(name, FRS_SERVICE))
+        return FRSLookUp();
+    mach_port_t port = MACH_PORT_NULL;
+    return bootstrap_look_up(bootstrap_port, name, &port) == KERN_SUCCESS ? port : MACH_PORT_NULL;
+}
+
+/* Frees what is only kept to be used again: here, other processes' surfaces that nothing shows. (A layer's
+   own drawing goes with the layer.) They are gone when it returns. */
+CA_EXPORT void CABackingStoreCollectBlocking(void);
+
+void
+CABackingStoreCollectBlocking(void)
+{
+    if (queue) /* (a process that has shown another's) */
+        dispatch_sync(queue, ^{ @autoreleasepool { [kept removeAllObjects]; } });
+}
+
 static void
 tell_broker(uint32_t type, uint32_t contextId)
 {

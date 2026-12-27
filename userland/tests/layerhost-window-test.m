@@ -921,6 +921,10 @@ test_nonsense(void)
     }
     pump(0.3);
     printf("nonsense is survived\n");
+    extern void CABackingStoreCollectBlocking(void) __attribute__((weak_import));
+    extern mach_port_t CARenderServerGetServerPort(const char *name) __attribute__((weak_import));
+    CABackingStoreCollectBlocking();
+    printf("spare surfaces collected; a server by a name nobody has: %d\n", CARenderServerGetServerPort("org.finch.nosuch") != MACH_PORT_NULL);
     /* surfaces with less memory than their heights suggest: not drawn, nor read past */
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     NSDictionary *plane = @{(id)kIOSurfacePlaneWidth : @16, (id)kIOSurfacePlaneHeight : @16, (id)kIOSurfacePlaneBytesPerElement : @1};
