@@ -1,0 +1,32 @@
+-- without a window server
+the bar ends with 0, the Rail with 0
+-- the bar
+no bar yet: its menus have the whole bar: 1
+the bar came: its menus have what's between the ends: 1
+it is at 0,0 800x24, under the menus: 1
+a second bar ends with 0
+the bar was killed: its menus have the whole bar: 1
+it came back: its menus have what's between the ends: 1
+One is active
+-- what it says
+it has room for just what the system has: 1
+the last one's menu: 1, One is active
+a click elsewhere: gone 1
+-- the launcher
+the app was typed "a"
+shown 1, One is active
+Escape: gone 1
+the app was typed "ab"
+a click elsewhere: gone 1
+the app was typed "abc"
+from the Rail's mark: 1
+"tw" and Return: gone 1
+Two opened: 1
+Two's: Two is active
+-- Reduce Motion
+reduce motion 0, increase contrast 0, reduce transparency 0, without colour 0, invert 0
+the Rail slid: 1
+reduce motion 1, increase contrast 0, reduce transparency 0, without colour 0, invert 0
+the Rail slid: 0
+-- the window server ends
+the bar ends with 0, the Rail with 0

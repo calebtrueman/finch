@@ -2,7 +2,7 @@
 /*
  * The Rail: Fieldwork's strip down the left edge of the screen, in place of a
  * Dock (docs/design/FIELDWORK.md). From the top: the Finch mark (branding/), which
- * opens the launcher, the pinned apps, the other running apps, and the workbench
+ * opens the Instrument Bar's launcher, the pinned apps, the other running apps, and the workbench
  * switcher at the bottom. It is part of the desktop's frame, so it never floats or
  * magnifies: a running app has a slim accent mark beside its icon, segmented by its
  * windows, and the name of what the pointer is on shows beside the Rail at once.
@@ -16,10 +16,7 @@
  * windows change (FWSWatchWindows): nothing is polled.
  */
 #import <Cocoa/Cocoa.h>
-#include <notify.h>
-
-/* Finch's window server (userland/CoreGraphics) */
-void FWSWatchWindows(bool on);
+#include "../desktop.h"
 
 enum { kWidth = 48, kMark = 44, kSlot = 44, kIcon = 32, kBench = 30, kRule = 9, kTop = kMark + 6 };
 enum { kNothing = -1, kLauncher = -2 }; /* what the pointer is on, if not an item */
@@ -582,12 +579,6 @@ window_counts(BOOL *covered)
     [_panel setContentView:_view];
     [self refresh];
     [_panel orderFrontRegardless];
-    /* (the Dock's requests, as CoreDockSendNotification posts them: Apple's Apps app asks
-       for Launchpad, which the Rail answers with its launcher) */
-    int token;
-    notify_register_dispatch("org.finch.dock.com.apple.launchpad.toggle", &token, dispatch_get_main_queue(), ^(int t) {
-      [self showLauncher];
-    });
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(windowsChanged:)
                                                  name:@"FinchWindowsChangedNotification" object:nil];
     FWSWatchWindows(true);
@@ -810,38 +801,11 @@ floating_panel(NSView *content)
         [self pin:it.path at:[_view firstUnpinned]];
 }
 
-/* The launcher: every app in the usual places, by name, in a menu at the top of the Rail. */
+/* The launcher is the Instrument Bar's (userland/shell/InstrumentBar). */
 - (void)showLauncher
 {
     [self say:nil detail:nil at:0];
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Apps"];
-    NSMutableDictionary<NSString *, NSString *> *apps = [NSMutableDictionary dictionary];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *dir in @[ @"/Applications", @"/System/Applications", @"/System/Applications/Utilities" ])
-        for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:NULL])
-            if ([entry.pathExtension isEqualToString:@"app"]) {
-                NSString *path = [dir stringByAppendingPathComponent:entry];
-                NSString *name = [fm displayNameAtPath:path];
-                if (!apps[name])
-                    apps[name] = path;
-            }
-    for (NSString *name in [apps.allKeys sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)]) {
-        NSMenuItem *item = [menu addItemWithTitle:name action:@selector(launch:) keyEquivalent:@""];
-        item.target = self;
-        item.representedObject = apps[name];
-        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:apps[name]];
-        icon.size = NSMakeSize(16, 16);
-        item.image = icon;
-    }
-    /* (at the top: the Rail's view is flipped) */
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(kWidth, 8) inView:_view];
-}
-
-- (void)launch:(NSMenuItem *)item
-{
-    [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:item.representedObject]
-                                          configuration:[NSWorkspaceOpenConfiguration configuration]
-                                      completionHandler:nil];
+    notify_post(FINCH_LAUNCHER_NOTIFICATION);
 }
 
 @end
@@ -850,6 +814,8 @@ int
 main(int argc, const char **argv)
 {
     @autoreleasepool {
+        if (!desktop_join(FWS_ROLE_RAIL))
+            return 0;
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         RailController *c = [RailController new];

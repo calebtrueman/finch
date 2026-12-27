@@ -481,6 +481,28 @@ FWS_EXPORT bool FWSIsActive(void) { return active; }
 FWS_EXPORT void FWSActivateApplication(int32_t pid) { FWSInt v = {pid}; simple(FWS_ACTIVATE_APP, 0, &v, sizeof v); }
 /* Whether to hear FWS_EVENT_WINDOWS_CHANGED. */
 FWS_EXPORT void FWSWatchWindows(bool on) { FWSInt v = {on}; simple(FWS_WATCH_WINDOWS, 0, &v, sizeof v); }
+/* Be a part of the desktop (FWS_ROLE_*): false if another process is. */
+FWS_EXPORT bool
+FWSClaimRole(int32_t role)
+{
+    bool got = false;
+    pthread_mutex_lock(&lock);
+    if (connect_locked()) {
+        std::vector<uint8_t> reply;
+        FWSInt v = {role};
+        uint32_t s = send_request(FWS_CLAIM_ROLE, 0, &v, sizeof v, true);
+        got = wait_reply(s, &reply, NULL) && reply.size() >= sizeof v && ((const FWSInt *)reply.data())->value;
+    }
+    pthread_mutex_unlock(&lock);
+    return got;
+}
+/* From the Instrument Bar: the ends of the menu bar it draws, which apps leave to it. */
+FWS_EXPORT void FWSSetInstruments(double left, double right) { FWSInstruments i = {left, right}; simple(FWS_SET_INSTRUMENTS, 0, &i, sizeof i); }
+
+/* What to do when the window server has gone (the desktop's own processes end with it). */
+static void (*gone_callback)(void);
+FWS_EXPORT void FWSSetServerGoneHandler(void (*callback)(void)) { gone_callback = callback; }
+
 /* Alignment guides and layout zones, over every window; none takes them away. */
 FWS_EXPORT void FWSSetGuides(const FWSGuide *g, uint32_t count) { simple(FWS_SET_GUIDES, 0, g, count * sizeof *g); }
 
@@ -722,6 +744,8 @@ readable(CFFileDescriptorRef fdref, CFOptionFlags flags, void *info)
     deliver_pending(NULL);
     if (open)
         CFFileDescriptorEnableCallBacks(fdref, kCFFileDescriptorReadCallBack);
+    else if (gone_callback)
+        gone_callback();
 }
 
 FWS_EXPORT bool

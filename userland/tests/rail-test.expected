@@ -13,8 +13,6 @@ Two's: Two is active
 -- menus
 One's menu: 1, Two is active
 a click in Two: menu gone 1, Two is active
-the launcher: 1, Two is active
-a click in Two: menu gone 1
 -- dragging
 Two between them: pinned One Two Three Gone
 One to the end: pinned Two Three One Gone

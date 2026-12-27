@@ -184,6 +184,9 @@ steps=(
     "SwiftUI|userland/SwiftUI/build.sh"
     "RecapPerformanceTesting|userland/RecapPerformanceTesting/build.sh"
     "Cocoa|userland/Cocoa/build.sh"
+    # The desktop's own processes (docs/design/FIELDWORK.md)
+    "Rail|userland/shell/Rail/build.sh"
+    "InstrumentBar|userland/shell/InstrumentBar/build.sh"
     # OSAnalytics (private): diagnostic reports; ConsoleKit (private): what Console is built on
     "OSAnalytics|userland/OSAnalytics/build.sh"
     "ConsoleKit|userland/ConsoleKit/build.sh"

@@ -509,10 +509,23 @@ wordmark(void)
     return *slot;
 }
 
+/*
+ * The ends of the bar that the Instrument Bar's own process draws (userland/shell/InstrumentBar):
+ * the app's window is what's between them. Without that process both are 0, and the app draws
+ * the mark and the clock itself.
+ */
+static FWSInstruments instruments;
+
+static BOOL
+has_instruments(void)
+{
+    return instruments.left > 0 || instruments.right > 0;
+}
+
 static CGFloat
 mark_width(void)
 {
-    if (!fieldwork())
+    if (!fieldwork() || has_instruments())
         return 0;
     NSImage *w = wordmark();
     return (w ? ceil([w size].width) : ceil([@"finch" sizeWithAttributes:mark_attributes()].width)) + 2 * BAR_PAD + 1;
@@ -522,7 +535,7 @@ mark_width(void)
 {
     [_items removeAllObjects];
     [_rects removeAllObjects];
-    CGFloat x = BAR_START + mark_width();
+    CGFloat x = has_instruments() ? 0 : BAR_START + mark_width();
     NSArray *all = [[NSApp mainMenu] itemArray];
     for (NSUInteger n = 0; n < [all count]; n++) {
         NSMenuItem *i = all[n];
@@ -579,6 +592,8 @@ mark_width(void)
 CGFloat
 FinchMenuBarInstrumentsWidth(void)
 {
+    if (has_instruments())
+        return instruments.right;
     if (!fieldwork())
         return 0;
     NSDictionary *quiet = @{NSFontAttributeName : technical_font(11, NSFontWeightRegular)};
@@ -605,7 +620,7 @@ CGFloat FinchMenuBarHeight(void) { return BAR_HEIGHT; }
         [@"finch" drawAtPoint:NSMakePoint(BAR_START + BAR_PAD, floor((BAR_HEIGHT - ms.height) / 2)) withAttributes:m];
     }
     [[NSColor separatorColor] setFill];
-    NSRectFill(NSMakeRect(BAR_START + mark_width() - 1, 6, 1, BAR_HEIGHT - 12));
+    NSRectFillUsingOperation(NSMakeRect(BAR_START + mark_width() - 1, 6, 1, BAR_HEIGHT - 12), NSCompositingOperationSourceOver);
     NSDictionary *quiet = @{
         NSFontAttributeName : technical_font(11, NSFontWeightRegular),
         NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
@@ -631,11 +646,12 @@ CGFloat FinchMenuBarHeight(void) { return BAR_HEIGHT; }
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
-    [surface() setFill];
+    /* (in Fieldwork the ground of the frame, as the Rail and the Instrument Bar's ends have it) */
+    [(fieldwork() ? [NSColor controlBackgroundColor] : surface()) setFill];
     NSRectFill(b);
     [(fieldwork() ? [NSColor separatorColor] : gray(0.80)) setFill];
-    NSRectFill(NSMakeRect(0, NSMaxY(b) - 1, b.size.width, 1));
-    if (fieldwork())
+    NSRectFillUsingOperation(NSMakeRect(0, NSMaxY(b) - 1, b.size.width, 1), NSCompositingOperationSourceOver);
+    if (fieldwork() && !has_instruments())
         [self _finchDrawInstruments];
     NSFont *font = bar_font(NO);
     CGFloat lineHeight = ceil([font ascender] - [font descender]);
@@ -733,7 +749,11 @@ FinchMenuBarUpdate(void)
         return;
     }
     NSRect screen = [[NSScreen mainScreen] frame];
-    NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - BAR_HEIGHT, screen.size.width, BAR_HEIGHT);
+    FWSInputState st;
+    if (FWSGetInputState(&st))
+        instruments = st.instruments;
+    NSRect frame = NSMakeRect(NSMinX(screen) + instruments.left, NSMaxY(screen) - BAR_HEIGHT,
+                              MAX(1, screen.size.width - instruments.left - instruments.right), BAR_HEIGHT);
     if (!bar_window) {
         bar_window = [[FinchMenuWindow alloc] initWithFrame:frame level:NSMainMenuWindowLevel opaque:YES];
         bar_view = [[FinchMenuBarView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
@@ -741,9 +761,21 @@ FinchMenuBarUpdate(void)
         [bar_view release];
     } else if (!NSEqualRects([bar_window frame], frame)) {
         [bar_window setFrame:frame display:NO];
+        [bar_view setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     }
     bar_menu_changed();
     [bar_window orderFront:nil];
+}
+
+/* The Instrument Bar's process came, went, or has more or less to show. */
+void
+FinchMenuBarInstrumentsChanged(void)
+{
+    FWSInputState st;
+    if (FWSGetInputState(&st))
+        instruments = st.instruments;
+    FinchMenuBarUpdate();
+    [[NSStatusBar systemStatusBar] _finchLayout];
 }
 
 void

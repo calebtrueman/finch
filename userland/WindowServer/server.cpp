@@ -143,6 +143,7 @@ struct Client {
     uint32_t id;
     std::vector<uint8_t> in;
     bool watches = false;  /* FWS_WATCH_WINDOWS */
+    uint32_t roles = 0;    /* bits: 1 << FWS_ROLE_* */
 };
 }  // namespace
 
@@ -160,9 +161,11 @@ static double cursor_x = 100, cursor_y = 100;
 static bool cursor_visible = true;
 static int32_t cursor_shape = FWS_CURSOR_ARROW;
 static uint32_t capture_window, key_window, pointer_window;
+static uint32_t key_before;       /* what was key when a nonactivating panel took the keyboard */
 static bool windows_changed;       /* for the clients that watch */
 static std::vector<FWSGuide> guides;  /* over the windows, while one is dragged */
 static Client *guides_owner;
+static FWSInstruments instruments;    /* the Instrument Bar's ends of the menu bar */
 static int32_t active_pid;
 static uint64_t buttons_down;
 static double last_click_time, last_click_x, last_click_y;
@@ -549,6 +552,15 @@ allocate_buffer(Window *w)
     return true;
 }
 
+/* The key window goes: after a nonactivating panel, the keyboard is the active app's window's again. */
+static void
+give_key_back(Window *w)
+{
+    if (key_window != w->id)
+        return;
+    key_window = (w->flags & FWS_WINDOW_NONACTIVATING) && key_before != w->id && windows.count(key_before) ? key_before : 0;
+}
+
 static void
 destroy_window(Window *w)
 {
@@ -556,8 +568,7 @@ destroy_window(Window *w)
         damage_points(w->frame);
     if (capture_window == w->id)
         capture_window = 0;
-    if (key_window == w->id)
-        key_window = 0;
+    give_key_back(w);
     if (pointer_window == w->id)
         pointer_window = 0;
     windows_changed |= w->ordered;
@@ -644,6 +655,19 @@ relay_drag(Client *from, FWSEvent e)
         if (std::find(clients.begin(), clients.end(), to) != clients.end())
             send_message(to, FWS_EVENT, 0, 0, &e, sizeof e);
     }
+}
+
+/* Every app lays its menu bar out again. */
+static void
+set_instruments(FWSInstruments i)
+{
+    if (i.left == instruments.left && i.right == instruments.right)
+        return;
+    instruments = i;
+    FWSEvent e = {};
+    e.type = FWS_EVENT_INSTRUMENTS_CHANGED;
+    for (Client *c : clients)
+        send_message(c, FWS_EVENT, 0, 0, &e, sizeof e);
 }
 
 /* An app's ordinary windows to the front, in their order, and the app active. */
@@ -876,6 +900,8 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         windows_changed |= w->ordered || m->mode != FWS_ORDER_OUT;
         if (m->mode == FWS_ORDER_OUT) {
             w->ordered = false;
+            if (w->flags & FWS_WINDOW_NONACTIVATING)
+                give_key_back(w);
         } else {
             w->ordered = true;
             auto rel = windows.find(m->relative_to);
@@ -950,13 +976,32 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         break;
     case FWS_MAKE_KEY:
         if (Window *w = find_window(c, h.window)) {
+            if ((w->flags & FWS_WINDOW_NONACTIVATING) && key_window != w->id)
+                key_before = key_window;
             key_window = w->id;
-            set_active(c->pid);
+            /* (as on macOS, a nonactivating panel takes the keyboard and leaves the app active) */
+            if (!(w->flags & FWS_WINDOW_NONACTIVATING))
+                set_active(c->pid);
         }
         break;
     case FWS_ACTIVATE_APP:
         if (want(sizeof(FWSInt)))
             activate_app(((const FWSInt *)body)->value);
+        break;
+    case FWS_CLAIM_ROLE: {
+        uint32_t role = want(sizeof(FWSInt)) ? (uint32_t)((const FWSInt *)body)->value : 0;
+        FWSInt got = {role == FWS_ROLE_INSTRUMENT_BAR || role == FWS_ROLE_RAIL};
+        for (Client *o : clients)
+            if (o != c && got.value && (o->roles & 1u << role))
+                got.value = 0;
+        if (got.value)
+            c->roles |= 1u << role;
+        send_message(c, FWS_REPLY, h.serial, 0, &got, sizeof got);
+        break;
+    }
+    case FWS_SET_INSTRUMENTS:
+        if (want(sizeof(FWSInstruments)) && (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR))
+            set_instruments(*(const FWSInstruments *)body);
         break;
     case FWS_WATCH_WINDOWS:
         if (want(sizeof(FWSInt)))
@@ -1045,6 +1090,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         st.last_event = last_input;
         memcpy(st.counts, input_counts, sizeof st.counts);
         st.active_pid = active_pid;
+        st.instruments = instruments;
         send_message(c, FWS_REPLY, h.serial, 0, &st, sizeof st, -1);
         break;
     }
@@ -1132,6 +1178,8 @@ drop_client(Client *c)
     if (active_pid == c->pid)
         active_pid = 0;
     windows_changed = true;
+    if (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR)
+        set_instruments({0, 0});
     delete c;
 }
 

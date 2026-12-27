@@ -67,7 +67,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 
 ### Fieldwork desktop ([design](design/FIELDWORK.md))
 - [x] The remaining controls: buttons, pop-ups, segmented controls, check boxes, sliders.
-- [ ] A system process owning the Instrument Bar (network, battery, the launcher).
+- [x] A system process owning the Instrument Bar (network, battery, the launcher).
 - [x] The Rail: hover names, drag to pin, retracting for full-screen apps.
 - [ ] Workbenches: named, persistent, defined in text files.
 - [x] Window behaviour: alignment guides, layout zones, fill the workbench.

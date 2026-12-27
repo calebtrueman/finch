@@ -41,6 +41,8 @@ enum {
     FWS_ACTIVATE_APP,      /* FWSInt, a pid: its ordinary windows come to the front, and it becomes active */
     FWS_WATCH_WINDOWS,     /* FWSInt: whether this client hears FWS_EVENT_WINDOWS_CHANGED */
     FWS_SET_GUIDES,        /* FWSGuides follow: lines and zones over the windows while one is dragged (none: gone) */
+    FWS_CLAIM_ROLE,        /* FWSInt, a part of the desktop (FWS_ROLE_*): replies an FWSInt, 1 if it's this client's now */
+    FWS_SET_INSTRUMENTS,   /* FWSInstruments, from the Instrument Bar: the ends of the menu bar it draws */
     /* server -> client */
     FWS_REPLY = 100,
     FWS_EVENT,
@@ -199,6 +201,8 @@ enum {
     FWS_EVENT_WINDOWS_CHANGED = 1008,
     /* a button went down in another client's window while this one shows a menu */
     FWS_EVENT_DOWN_OUTSIDE = 1009,
+    /* the Instrument Bar came, went or changed its width (FWSInputState has the ends) */
+    FWS_EVENT_INSTRUMENTS_CHANGED = 1010,
 };
 
 /* A drag message's phase (FWS_EVENT_DRAG's key_code). */
@@ -235,6 +239,14 @@ typedef struct {
     uint32_t reserved;
 } FWSGuide;
 
+/* The desktop's own processes: one client has each, until it goes. */
+enum { FWS_ROLE_INSTRUMENT_BAR = 1, FWS_ROLE_RAIL = 2 };
+
+/* FWS_SET_INSTRUMENTS: what the active app leaves of the menu bar at its left and right, points */
+typedef struct {
+    double left, right;
+} FWSInstruments;
+
 /* FWS_ACTIVATED: the app became (1) or stopped being (0) the active one; 2: it became active
    by FWS_ACTIVATE_APP, not by a click, so its last key window is key again */
 typedef struct {
@@ -258,6 +270,8 @@ typedef struct {
     double last_event;        /* seconds since boot of the last input event */
     uint32_t counts[32];      /* input events seen, by type (FWS_EVENT_*, below 32) */
     int32_t active_pid;       /* the active app, or 0 */
+    uint32_t reserved;
+    FWSInstruments instruments; /* the Instrument Bar's ends of the menu bar; 0 without one */
 } FWSInputState;
 
 /* The viewer backend's stream (TCP): frames out, input in. */

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Part of the desktop (userland/shell/desktop.h): it starts with the user's session, or when the
+     window server does, and exits quietly where there's none. After a crash it starts again. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.finch.instrumentbar</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/System/Library/CoreServices/InstrumentBar.app/Contents/MacOS/InstrumentBar</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>WatchPaths</key>
+	<array>
+		<string>/private/tmp/finch-windowserver</string>
+	</array>
+</dict>
+</plist>

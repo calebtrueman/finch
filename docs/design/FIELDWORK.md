@@ -122,7 +122,8 @@ Fieldwork's.
 
 - **Pop-ups** end in a ruled compartment: two solid pointers for a choice, one for a
   pull-down's menu. Steppers, combo boxes and combo buttons use the same pointers.
-- **Segmented controls** are one plate ruled into segments.
+- **Segmented controls** are one plate ruled into segments. In mini ones the accent rule
+  lies on the plate's outline, clear of the letters' tails.
 - **Check boxes** fill with the accent and carry a square-cut tick, or a dash when mixed.
   **Radio buttons** are a ring around a dot.
 - **Sliders** are faders: a narrow plate with an index line, over an ink groove whose
@@ -143,6 +144,21 @@ paper text, whichever reads better.
   `FINCH`, the workbench (`01 / Development`), the clock, network and battery. Clicking
   the Finch mark opens the launcher and the system commands. Clicking the workbench
   shows a compact overview.
+
+  - **Two owners.** A process of its own (`userland/shell/InstrumentBar`) draws the ends:
+    the mark on the left; clock, network and battery on the right. The active app draws
+    its menus in a window that is just the space between. When that process isn't there,
+    apps take the whole bar and draw the mark and the clock themselves.
+  - **Only what the system says.** The network is the primary interface's kind (`WI-FI`,
+    `ETHERNET`, or its own name when it has no kind) with a lit lamp; with none it reads
+    `OFFLINE` beside an empty ring. The battery is a cell and a percentage. A Mac without
+    a battery shows none, and the time left is given only when the system has worked it
+    out. Each opens a small menu with the rest: address and router, the charging state,
+    the full date.
+  - **The launcher** hangs at the corner of the frame, under both marks: a field, the
+    apps by name, and the keys that work (arrows, Return, Escape). It takes the keyboard
+    without taking the active app's place, and gives it back when it goes. Names that
+    begin with what was typed come first, then those with a word that does.
 - **The Rail** runs down the left edge, 48 px wide, and replaces the Dock. From the
   top, it holds:
   - the Finch mark;
@@ -322,6 +338,15 @@ without touching the compatibility stack.
   for the main screen's workbench only; no keyboard way to place a window yet.
 - 2026-12-27: the Rail shows names, pins by dragging and retracts (`rail-test`). It hears
   of changes from the window server instead of looking every second. Open: badges
-  (`NSDockTile`), documents dropped on an app, no keyboard way in, and nothing starts the
-  Rail at login yet. The workbench numbers only remember the choice until workbenches
-  exist. The Instrument Bar is still drawn by each app.
+  (`NSDockTile`), documents dropped on an app, no keyboard way in. The workbench numbers only remember the choice until workbenches
+  exist.
+- 2026-12-27: the Instrument Bar's process, with the launcher, which has moved there from
+  the Rail (`instrumentbar-test`). Both processes are launchd agents of the user's session
+  (`userland/shell/desktop.h`): they start with it or when the window server's socket
+  appears, exit without complaint where there is no window server, end with it, and there
+  is only one of each per window server. Reduce Motion and the other display settings are
+  the user's (`NSWorkspace`), so the Rail doesn't slide with Reduce Motion on. Open: the
+  workbench isn't in the bar until workbenches exist; the mark has no system commands
+  (restarting needs a way for a user to ask finch-init); Finch has no graphical login of
+  its own yet, so nothing starts the window server; the bar and the Rail keep the size
+  the screen had when they started.

@@ -128,6 +128,8 @@ build/userland/finch-appkit-fieldwork-windows-test /usr/local/bin/finch-appkit-f
 userland/tests/appkit-fieldwork-windows-test.expected /usr/local/share/finch/appkit-fieldwork-windows-test.expected
 build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
+build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
+userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected
 build/userland/finch-rail-test /usr/local/bin/finch-rail-test
 userland/tests/rail-test.expected /usr/local/share/finch/rail-test.expected
 build/userland/nib-test.nib /usr/local/share/finch/nib-test.nib
@@ -352,6 +354,8 @@ build/userland/apps/OpenPanelTest.app/Contents/_CodeSignature/CodeResources /usr
 userland/openandsavepanel/org.finch.openandsavepanel.plist /System/Library/Finch/LaunchAgents/org.finch.openandsavepanel.plist
 userland/openandsavepanel/org.finch.openandsavepanel.root.plist /System/Library/Finch/LaunchDaemons/org.finch.openandsavepanel.root.plist
 userland/distnoted/org.finch.distnoted.plist /System/Library/Finch/LaunchAgents/org.finch.distnoted.plist
+userland/shell/Rail/org.finch.rail.plist /System/Library/Finch/LaunchAgents/org.finch.rail.plist
+userland/shell/InstrumentBar/org.finch.instrumentbar.plist /System/Library/Finch/LaunchAgents/org.finch.instrumentbar.plist
 userland/distnoted/org.finch.distnoted.root.plist /System/Library/Finch/LaunchDaemons/org.finch.distnoted.root.plist
 userland/tests/trust-settings-fixture/root.pem /usr/local/share/finch/trust-settings/root.pem
 userland/tests/trust-settings-fixture/server.pem /usr/local/share/finch/trust-settings/server.pem

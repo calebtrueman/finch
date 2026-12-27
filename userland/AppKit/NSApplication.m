@@ -381,6 +381,11 @@ set_current(NSApplication *app, NSEvent *e)
     }
     if (e->type == FWS_EVENT_DOWN_OUTSIDE) {
         FinchMenuCancelTracking(NO);
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"FinchMouseDownOutsideNotification" object:self];
+        return;
+    }
+    if (e->type == FWS_EVENT_INSTRUMENTS_CHANGED) {
+        FinchMenuBarInstrumentsChanged();
         return;
     }
     if (e->type == FWS_EVENT_WINDOWS_CHANGED) {
