@@ -167,10 +167,10 @@ CGGStateCopyStyle(CGGState &g)
 
 /* The ring around what `drawing` covers: an image over `bounds` (which has room for it), in device pixels. */
 sk_sp<SkImage>
-CGStyleMakeFocusRing(CGStyleRef style, const SkPicture *drawing, const SkIRect &bounds, SkColor4f color, sk_sp<SkColorSpace> space)
+CGStyleMakeFocusRing(CGStyleRef style, const SkPicture *drawing, const SkIRect &bounds, float scale, SkColor4f color, sk_sp<SkColorSpace> space)
 {
     const CGFocusRingStyle &ring = style->ring;
-    int w = bounds.width(), h = bounds.height(), r = (int)ceil(ring.radius);
+    int w = bounds.width(), h = bounds.height(), r = (int)lrint(ceil(ring.radius) * scale);
     if (w <= 0 || h <= 0 || r <= 0 || ring.threshold <= 0 || ring.accumulate > 0)
         return nullptr;
     SkBitmap shape;

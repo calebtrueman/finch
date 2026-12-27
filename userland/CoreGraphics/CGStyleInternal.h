@@ -52,7 +52,7 @@ struct CGStyle {
 };
 
 CG_PRIVATE CGStyleRef CGGStateCopyStyle(CGGState &g);
-CG_PRIVATE sk_sp<SkImage> CGStyleMakeFocusRing(CGStyleRef style, const SkPicture *drawing, const SkIRect &bounds, SkColor4f color,
+CG_PRIVATE sk_sp<SkImage> CGStyleMakeFocusRing(CGStyleRef style, const SkPicture *drawing, const SkIRect &bounds, float scale, SkColor4f color,
                                                sk_sp<SkColorSpace> space);
 
 #endif

@@ -876,9 +876,23 @@ base_paint(CGContextRef c, SkPaint &paint, CGColorRef color,
 /*
  * Bracket a drawing operation: pick the device bounds it can touch (for
  * contexts drawing into a work buffer), and apply the state's shadow as a
- * layer. The shadow's offset and blur are in the default user space, not
- * affected by the CTM.
+ * layer. The shadow's offset and blur are in the base space, not affected
+ * by the CTM.
  */
+SkVector
+CGContextShadowOffset(CGContextRef c)
+{
+    CGSize o = CGSizeApplyAffineTransform(CGContextState(c).shadow_offset, c->private_base_ctm);
+    return {(float)o.width, (float)-o.height};
+}
+
+float
+CGContextBaseScale(CGContextRef c)
+{
+    const CGAffineTransform &m = c->private_base_ctm;
+    return (float)sqrt(fabs(m.a * m.d - m.b * m.c));
+}
+
 /* The blur style's: a Gaussian cut off at the radius (two deviations), one direction after the other.
    (Skia's own is made of boxes, and wider at the edges.) */
 static sk_sp<SkImageFilter>
@@ -899,10 +913,10 @@ gaussian(double radius)
 
 /* A blur or a colour matrix, as the paint of the layer it is applied to. */
 static bool
-style_paint(CGStyleRef style, SkPaint &paint)
+style_paint(CGStyleRef style, SkPaint &paint, float scale)
 {
     if (style->type == CG_STYLE_BLUR && style->blur.radius > 0) {
-        paint.setImageFilter(gaussian(style->blur.radius));
+        paint.setImageFilter(gaussian(style->blur.radius * scale));
         return true;
     }
     if (style->type == CG_STYLE_MATRIX) {
@@ -926,16 +940,18 @@ struct Op {
     Op(CGContextRef ctx, SkRect device) : c(ctx)
     {
         CGGState &g = CGContextState(c);
+        const SkVector offset = CGContextShadowOffset(c);
+        const float scale = CGContextBaseScale(c);
         SkRect r = device;
         if (g.shadow_color && CGColorGetAlpha(g.shadow_color) > 0) {
-            SkRect s = device.makeOffset((float)g.shadow_offset.width, (float)-g.shadow_offset.height);
-            float out = (float)(3 * g.shadow_blur / 2 + 1);
+            SkRect s = device.makeOffset(offset.fX, offset.fY);
+            float out = (float)(3 * g.shadow_blur * scale / 2 + 1);
             s.outset(out, out);
             r.join(s);
         }
         if (g.style && (g.style->type == CG_STYLE_BLUR || g.style->type == CG_STYLE_FOCUS_RING)) {
             double radius = g.style->type == CG_STYLE_BLUR ? g.style->blur.radius : g.style->ring.radius;
-            float out = (float)(3 * radius / 2 + 2);
+            float out = (float)(3 * radius * scale / 2 + 2);
             r.outset(out, out);
         }
         r.outset(2, 2);
@@ -958,8 +974,8 @@ struct Op {
             SkPaint lp;
             SkColor4f sc = CGContextColor(c, g.shadow_color);
             sc.fA *= (float)g.alpha;
-            float sigma = (float)(g.shadow_blur / 2);
-            lp.setImageFilter(SkImageFilters::DropShadow((float)g.shadow_offset.width, (float)-g.shadow_offset.height,
+            float sigma = (float)(g.shadow_blur * scale / 2);
+            lp.setImageFilter(SkImageFilters::DropShadow(offset.fX, offset.fY,
                                                          sigma, sigma, sc, c->skspace ? *c->skspace : nullptr,
                                                          nullptr));
             c->canvas->save();
@@ -971,7 +987,7 @@ struct Op {
         if (g.style && g.style->type == CG_STYLE_FOCUS_RING && !c->pdf) {
             drawn_on = c->canvas;
             c->canvas = recorder.beginRecording(SkRect::Make(bounds));
-        } else if (g.style && !bounds.isEmpty() && style_paint(g.style, sp)) {
+        } else if (g.style && !bounds.isEmpty() && style_paint(g.style, sp, scale)) {
             c->canvas->save();
             c->canvas->resetMatrix();
             c->canvas->saveLayer(nullptr, &sp);
@@ -986,7 +1002,7 @@ struct Op {
             CGGState &g = CGContextState(c);
             CGStyleRef style = g.style;
             SkColor4f color = style->color ? CGContextColor(c, style->color) : SkColor4f{0, 0, 0, 1};
-            sk_sp<SkImage> ring = CGStyleMakeFocusRing(style, drawing.get(), bounds, color, c->skspace ? *c->skspace : nullptr);
+            sk_sp<SkImage> ring = CGStyleMakeFocusRing(style, drawing.get(), bounds, CGContextBaseScale(c), color, c->skspace ? *c->skspace : nullptr);
             c->canvas->save();
             c->canvas->resetMatrix();
             if (style->ring.ordering == CG_RING_ABOVE)
@@ -1617,17 +1633,19 @@ CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect rect, CFDictionar
     if (c->delegate)
         CGContextDelegateBeginLayer(c, rect, auxInfo);
     CGGState &g = CGContextState(c);
+    const SkVector offset = CGContextShadowOffset(c);
+    const float scale = CGContextBaseScale(c);
     SkPaint lp;
     lp.setAlphaf((float)g.alpha);
     lp.setBlendMode(sk_blend(g.blend));
     if (g.shadow_color && CGColorGetAlpha(g.shadow_color) > 0) {
         SkColor4f sc = CGContextColor(c, g.shadow_color);
-        float sigma = (float)(g.shadow_blur / 2);
-        lp.setImageFilter(SkImageFilters::DropShadow((float)g.shadow_offset.width, (float)-g.shadow_offset.height,
+        float sigma = (float)(g.shadow_blur * scale / 2);
+        lp.setImageFilter(SkImageFilters::DropShadow(offset.fX, offset.fY,
                                                      sigma, sigma, sc, c->skspace ? *c->skspace : nullptr, nullptr));
     }
     if (g.style)
-        style_paint(g.style, lp);
+        style_paint(g.style, lp, scale);
     if (c->work)
         CGContextSyncFromClient(c, SkIRect::MakeWH((int)c->width, (int)c->height));
     CGGState copy = g;

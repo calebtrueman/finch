@@ -94,6 +94,8 @@ extern CGColorTransformRef CGColorTransformCreate(CGColorSpaceRef s, CFDictionar
 extern bool CGColorTransformConvertColorComponents(CGColorTransformRef t, CGColorSpaceRef from, CGColorRenderingIntent i,
                                                    const CGFloat *in, CGFloat *out);
 
+void CGContextSetBaseCTM(CGContextRef c, CGAffineTransform base);
+
 static CGColorSpaceRef srgb;
 
 #pragma mark - Pixels
@@ -518,6 +520,63 @@ surfaces(void)
     CFRelease(s);
 }
 
+static void
+corner(void *info __unused, CGContextRef c)
+{
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 3, 3));
+}
+
+/* What a context's base matrix does: shadows' offsets, blurs, rings and patterns are measured in it, where they are drawn. */
+static void
+bases(void)
+{
+    CGAffineTransform all[] = {{1, 0, 0, 1, 0, 0}, {2, 0, 0, 2, 0, 0}, {2, 0, 0, -2, 0, 64}, {1, 0, 0, -1, 0, 64}, {3, 0, 0, 1, 0, 0}, {0, 1, -1, 0, 64, 0}};
+    static const char *const kinds[] = {"shadow", "style", "blur", "ring", "layer", "pattern"};
+    static const CGPatternCallbacks cell = {0, corner, NULL};
+    CGColorRef red = CGColorCreateSRGB(1, 0, 0, 1);
+    for (int m = 0; m < 6; m++)
+        for (int kind = 0; kind < 6; kind++) {
+            CGContextRef c = bitmap();
+            CGContextSetBaseCTM(c, all[m]);
+            CGContextSetRGBFillColor(c, kind == 2, 0, 0, 1);
+            CGStyleRef style = NULL;
+            if (kind == 0 || kind == 4)
+                CGContextSetShadowWithColor(c, CGSizeMake(6, 3), 0, red);
+            if (kind == 1)
+                style = CGStyleCreateShadow2(CGSizeMake(6, 3), 0, red);
+            if (kind == 2)
+                style = CGStyleCreateGaussianBlur(&(BlurStyle){0, 4});
+            if (kind == 3)
+                style = CGStyleCreateFocusRingWithColor(&(FocusRingStyle){0, 0, 1, 1, 4, .5, CGRectNull, 0}, red);
+            if (style)
+                CGContextSetStyle(c, style);
+            if (kind == 4)
+                CGContextBeginTransparencyLayer(c, NULL);
+            if (kind == 5) {
+                CGPatternRef p = CGPatternCreate(NULL, CGRectMake(0, 0, 3, 3), CGAffineTransformIdentity, 40, 40, kCGPatternTilingConstantSpacing, true, &cell);
+                CGColorSpaceRef space = CGColorSpaceCreatePattern(NULL);
+                CGContextSetFillColorSpace(c, space);
+                CGContextSetFillPattern(c, p, &(CGFloat){1});
+                CGColorSpaceRelease(space);
+                CGPatternRelease(p);
+            }
+            CGContextFillRect(c, kind == 5 ? CGRectMake(0, 0, 40, 40) : CGRectMake(24, 24, 12, 8));
+            if (kind == 4)
+                CGContextEndTransparencyLayer(c);
+            int x0 = 64, x1 = -1, y0 = 64, y1 = -1;
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    if (pixels[y][x][0] > 100)
+                        x0 = MIN(x0, x), x1 = MAX(x1, x), y0 = MIN(y0, y), y1 = MAX(y1, y);
+            printf("base %d, %s: %d..%d %d..%d\n", m, kinds[kind], x0, x1, y0, y1);
+            if (style)
+                CFRelease(style);
+            CGContextRelease(c);
+        }
+    CGColorRelease(red);
+}
+
 int
 main(void)
 {
@@ -531,6 +590,7 @@ main(void)
         paths();
         others();
         surfaces();
+        bases();
     }
     return 0;
 }

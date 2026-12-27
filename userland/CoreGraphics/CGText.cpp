@@ -108,7 +108,8 @@ paint_outlines(CGContextRef c, CGPathRef path, CGPathRef clip_path)
             CGGState &g = CGContextState(c);
             CGAffineTransform d = CGContextUserToDevice(c);
             double scale = std::max(2.0, std::max(hypot(d.a, d.b), hypot(d.c, d.d)));
-            float reach = (float)((fabs(g.shadow_offset.width) + fabs(g.shadow_offset.height) + 3 * g.shadow_blur + 2) * scale);
+            SkVector offset = CGContextShadowOffset(c);
+            float reach = (float)((fabs(offset.fX) + fabs(offset.fY) + 3 * g.shadow_blur * CGContextBaseScale(c) + 2) * scale);
             bounds = bounds.makeOutset(reach, reach);
         }
         c->canvas->saveLayer(CGRectIsNull(box) ? nullptr : &bounds, &lp);

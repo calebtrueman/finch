@@ -135,8 +135,9 @@ cell_picture(CGContextRef target, CGPatternRef p)
 }
 
 sk_sp<SkShader>
-CGPatternShader(CGContextRef c, CGColorRef color, const CGAffineTransform &default_to_canvas)
+CGPatternShader(CGContextRef c, CGColorRef color, const CGAffineTransform &user_to_canvas)
 {
+    const CGAffineTransform default_to_canvas = CGAffineTransformConcat(c->private_base_ctm, user_to_canvas);
     CGPatternRef p = CGColorGetPattern(color);
     CGSize phase = CGContextState(c).pattern_phase;
     if (p->image) {
@@ -183,8 +184,9 @@ CGPatternShader(CGContextRef c, CGColorRef color, const CGAffineTransform &defau
  */
 CG_PRIVATE void
 CGPatternDrawCells(CGContextRef c, CGColorRef color, const SkPath &path, const SkPaint &paint,
-                   const CGAffineTransform &default_to_canvas)
+                   const CGAffineTransform &user_to_canvas)
 {
+    const CGAffineTransform default_to_canvas = CGAffineTransformConcat(c->private_base_ctm, user_to_canvas);
     CGPatternRef p = CGColorGetPattern(color);
     SkCanvas *canvas = c->canvas;
     if (p->image) {
