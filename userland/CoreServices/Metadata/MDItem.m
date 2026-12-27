@@ -4,8 +4,9 @@
  * an item's attributes are what the file system and LaunchServices know,
  * computed when asked: name and path, sizes, owners, dates, Finder flags,
  * content type (and its supertypes, depth first as macOS lists them), kind,
- * bundle identifier. Attributes only an importer would provide (titles,
- * authors, ...) are absent. MDItemRef is a CF type.
+ * bundle identifier, and those stored with the file (com.apple.metadata:NAME
+ * extended attributes, as a download's origin is). Attributes only an importer
+ * would provide (titles, authors, ...) are absent. MDItemRef is a CF type.
  */
 #import <Foundation/Foundation.h>
 #include "../CarbonCore/CarbonCore_Finch.h"
@@ -183,6 +184,26 @@ date(struct timespec ts)
     return [NSDate dateWithTimeIntervalSince1970:ts.tv_sec + ts.tv_nsec / 1e9];
 }
 
+static NSString *
+stored_name(NSString *name)
+{
+    return [@"com.apple.metadata:" stringByAppendingString:name];
+}
+
+/* An attribute kept with the file, as a binary property list in an extended attribute. */
+static id
+stored_attribute(NSString *path, NSString *name)
+{
+    const char *file = path.fileSystemRepresentation, *key = stored_name(name).UTF8String;
+    ssize_t size = getxattr(file, key, NULL, 0, 0, 0);
+    if (size <= 0)
+        return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)size];
+    if (getxattr(file, key, data.mutableBytes, data.length, 0, 0) != size)
+        return nil;
+    return [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+}
+
 static id
 attribute(NSString *path, NSString *name)
 {
@@ -249,7 +270,7 @@ attribute(NSString *path, NSString *name)
         id v = info[[name isEqualToString:(id)kMDItemCFBundleIdentifier] ? @"CFBundleIdentifier" : @"CFBundleShortVersionString"];
         return [v isKindOfClass:[NSString class]] ? v : nil;
     }
-    return nil;
+    return stored_attribute(path, name);
 }
 
 static NSArray *
@@ -272,6 +293,20 @@ MDItemCopyAttribute(MDItemRef item, CFStringRef name)
         return NULL;
     @autoreleasepool {
         return (CFTypeRef)[attribute((NSString *)((struct __MDItem *)item)->path, (NSString *)name) retain];
+    }
+}
+
+/* Private: WebKit marks downloads with it (kMDItemWhereFroms, kMDItemDownloadedDate). */
+Boolean MDItemSetAttribute(MDItemRef item, CFStringRef name, CFTypeRef value);
+Boolean
+MDItemSetAttribute(MDItemRef item, CFStringRef name, CFTypeRef value)
+{
+    if (!item || !name || !value)
+        return false;
+    @autoreleasepool {
+        NSString *path = (NSString *)((struct __MDItem *)item)->path;
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:(id)value format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        return data && !setxattr(path.fileSystemRepresentation, stored_name((NSString *)name).UTF8String, data.bytes, data.length, 0, 0);
     }
 }
 
