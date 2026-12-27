@@ -7,6 +7,7 @@
 #include <cups/ppd.h>
 #include <cups/pwg.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +75,18 @@ static void requests(void)
 	ippAddOctetString(ipp, IPP_TAG_JOB, "octets", "\1\2\3", 3);
 	ippAddString(ipp, IPP_TAG_JOB, IPP_TAG_KEYWORD, "Bad Keyword", NULL, "no spaces allowed");
 	show(ipp);
-	printf("  all valid %d: %s\n", ippValidateAttributes(ipp), cupsLastErrorString());
+	/* (Apple's English has curly quotes where CUPS's own has straight ones) */
+	int valid = ippValidateAttributes(ipp);
+	char message[1024];
+	const char *from = cupsLastErrorString();
+	size_t n = 0;
+	while (*from && n < sizeof message - 1) {
+		bool curly = strncmp(from, "\u201c", 3) == 0 || strncmp(from, "\u201d", 3) == 0;
+		message[n++] = curly ? '"' : *from;
+		from += curly ? 3 : 1;
+	}
+	message[n] = 0;
+	printf("  all valid %d: %s\n", valid, message);
 
 	static struct buffer b;
 	ippSetState(ipp, IPP_STATE_IDLE);

@@ -12,3 +12,10 @@ AS=/System/Library/Frameworks/ApplicationServices.framework
     "${HERE}/PrintCore.c" \
     -- -Wl,-umbrella,ApplicationServices -framework CoreFoundation -framework CoreGraphics
 ln -sfn Versions/Current/Frameworks "${FINCH_ROOT}/build/root${AS}/Frameworks"
+
+# libcups takes its messages from here: CUPS's own translations (Apache 2.0).
+CUPS="${FINCH_ROOT}/build/src/cups/cups"
+[[ -d "${CUPS}/locale" ]] || { echo "missing cups (tools/fetch-src.sh cups)" >&2; exit 1; }
+PC="${FINCH_ROOT}/build/root${AS}/Versions/A/Frameworks/PrintCore.framework"
+"${HERE}/cups-strings.py" "${CUPS}/locale" "${PC}/Versions/A/Resources"
+codesign -f -s - "${PC}" 2>/dev/null
