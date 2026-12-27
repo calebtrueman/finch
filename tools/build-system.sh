@@ -98,6 +98,8 @@ steps=(
     "Combine|userland/Combine/build.sh"
     # Finch's Foundation (CF links it upward; docs/design/FOUNDATION.md)
     "Foundation|userland/Foundation/build.sh"
+    # CUPS's client library, from Apple's source (no print scheduler).
+    "cups|userland/cups/build.sh"
     # Bluetooth values and managers, which report unsupported until Finch has a radio stack.
     "CoreBluetooth|userland/CoreBluetooth/build.sh"
     # Finch's CoreData implementation (models, contexts, SQLite and memory stores).

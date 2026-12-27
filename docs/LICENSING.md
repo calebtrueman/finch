@@ -49,6 +49,7 @@ Contributions are accepted under the same dual license (inbound = outbound).
 | configd-1405.100.8 | APSL 2.0 | SystemConfiguration's key helpers and generated schema constants. The build collects the source notices. |
 | DiskArbitration-535.100.31 | APSL 2.0 | Client framework and disk daemon from published source. Finch keeps its daemon changes as patches and installs the source licence. |
 | LZFSE 1.0, LZ4 1.10.0 (lib), Brotli 1.1.0 | BSD-3 / BSD-2 / MIT | Built and linked statically into Finch's libcompression |
+| cups-522.3 (only `libcups`) | Apache 2.0 with CUPS's exceptions; one MD5 file under zlib's terms, Kerberos parts as-is with attribution | Built directly. `LICENSE` and `NOTICE` ship at `/usr/share/finch/licenses/cups/`. |
 | XZ Utils 5.4.3 (liblzma), libxo, libsbuf | 0BSD / BSD | Build directly |
 | libxml2 (Apple's libxml2-39.10) | MIT | Build directly (Foundation's NSXMLParser links it) |
 | SQLite 3.54.0 amalgamation | Public domain | Built as `/usr/lib/libsqlite3.dylib` for CoreData. The exact download and SHA3-256 pin are in `userland/libsqlite3/build.sh`; the build installs a source and public-domain notice. |

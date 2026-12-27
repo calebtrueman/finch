@@ -43,7 +43,7 @@ block-beta
     swift["Swift<br/>runtimes"]
     space
     t4["Libraries"]
-    finchlibs["libcompression,<br/>libsandbox, PAM"]
+    finchlibs["libcups (Apple's),<br/>libcompression,<br/>libsandbox, PAM"]
     applelibs["zlib, libxml2,<br/>OpenPAM, ncurses"]
     thirdparty["Skia, SQLite,<br/>Mesa, OpenSSL,<br/>open fonts"]
     space:3
@@ -193,6 +193,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |
 | Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1; Finch for the frameworks' overlays | The Swift halves of CoreAudio, CoreMedia and others in `userland/swift/overlays` |
+| Libraries | libcups (CUPS's client library) | Apple open source, cups-522.3 (Apache 2.0) | IPP, destinations and PPD files; there is no print scheduler, so no printers |
 | Libraries | libcompression, libsandbox, pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |
 | Libraries | zlib, bzip2, libxml2, libedit, libresolv, libiconv, ncurses, OpenBSM, OpenPAM | Apple open source | |
 | Libraries | Skia m155, FreeType, HarfBuzz, libpng, libjpeg-turbo, libwebp, SQLite 3.54.0, Mesa 25.0.7, cmark-gfm, lzfse, lz4, brotli, liblzma, tzdata, open fonts | Third-party open source | Fonts in place of Apple's, which can't ship |

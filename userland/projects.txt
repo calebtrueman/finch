@@ -83,3 +83,6 @@ Security        Security-61901.101.4
 # WebKit: JavaScriptCore with WTF, bmalloc and libpas (userland/JavaScriptCore). Only the
 # folders in userland/oss/WebKit.sparse are fetched.
 WebKit          WebKit-7624.1.16.11.4
+
+# CUPS's client library (userland/cups/build.sh)
+cups            cups-522.3

@@ -1117,6 +1117,11 @@ $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test: nsxpc-test.m nsxpc-service.m nsxpc
 	cp apps/FinchXPCTest/Info.plist $(NSXPC_APP)/Contents/Info.plist
 	codesign -f -s - -i org.finch.test.nsxpc-client $(NSXPC_APP)
 
+all: $(OUT)/finch-cups-test
+$(OUT)/finch-cups-test: cups-test.c
+	$(CC) $(CFLAGS) $< -lcups -o $@
+	codesign -f -s - -i org.finch.test.cups-test $@
+
 all: $(OUT)/finch-nsxpc-test $(OUT)/finch-xpc-multi-test
 $(OUT)/finch-nsxpc-test: app-exec.c $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test
 	$(CC) $(CFLAGS) -DAPP='"FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test"' -o $@ $<

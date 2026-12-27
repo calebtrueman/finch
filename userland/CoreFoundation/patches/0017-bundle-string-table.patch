@@ -1,0 +1,26 @@
+CFBundle_Strings.c: CFBundleCopyLocalizedStringTableForLocalization, a whole strings table (CUPS uses it).
+
+--- a/Sources/CoreFoundation/CFBundle_Strings.c
++++ b/Sources/CoreFoundation/CFBundle_Strings.c
+@@ -261,3 +261,21 @@
+ CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName, CFStringRef localizationName) {
+     return _CFBundleCopyLocalizedStringForLocalizationTableURLAndMarkdownOption(bundle, key, value, tableName, localizationName, false, NULL);
+ }
++
++// Finch: a whole table, as macOS's CFBundle gives it (CUPS localizes with it). An empty
++// one when the localization doesn't have it.
++CF_EXPORT CFDictionaryRef CFBundleCopyLocalizedStringTableForLocalization(CFBundleRef bundle, CFStringRef tableName, CFStringRef localizationName) {
++    if (!tableName || CFEqual(tableName, CFSTR(""))) tableName = _CFBundleDefaultStringTableName;
++    // Looking anything up leaves the table in the bundle's cache.
++    CFStringRef value = _copyStringFromTable(bundle, tableName, CFSTR(""), localizationName, false, NULL);
++    if (value) CFRelease(value);
++    CFStringRef cacheKey = localizationName
++        ? CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("%@\x1f%@"), tableName, localizationName)
++        : (CFStringRef)CFRetain(tableName);
++    __CFLock(&bundle->_lock);
++    CFDictionaryRef table = bundle->_stringTable ? (CFDictionaryRef)CFDictionaryGetValue(bundle->_stringTable, cacheKey) : NULL;
++    if (table) CFRetain(table);
++    __CFUnlock(&bundle->_lock);
++    CFRelease(cacheKey);
++    return table;
++}
