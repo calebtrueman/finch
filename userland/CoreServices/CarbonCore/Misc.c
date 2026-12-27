@@ -1453,3 +1453,49 @@ CoreEndianFlipData(OSType dataDomain, OSType dataType, SInt16 id, void *data, By
 {
     return noErr;
 }
+
+#pragma mark - What errors mean
+
+/* A sentence about an error, for logs; "" for one it doesn't know. (The words are Finch's.) */
+const char *
+GetMacOSStatusCommentString(OSStatus err)
+{
+    static const struct {
+        OSStatus code;
+        const char *text;
+    } known[] = {
+        {noErr, "No error"},
+        {paramErr, "A parameter was wrong"},
+        {memFullErr, "Out of memory"},
+        {userCanceledErr, "The user cancelled"},
+        {unimpErr, "Not implemented"},
+        {fnfErr, "File not found"},
+        {dupFNErr, "The file exists already"},
+        {fBsyErr, "The file is in use"},
+        {eofErr, "End of file"},
+        {ioErr, "Input or output failed"},
+        {dskFulErr, "The disk is full"},
+        {permErr, "Permission denied"},
+        {afpAccessDenied, "Access denied"},
+        {-9800, "SSL protocol error"},
+        {-9801, "SSL cipher suites have nothing in common"},
+        {-9802, "The other side sent a fatal SSL alert"},
+        {-9803, "The SSL session would wait"},
+        {-9804, "The SSL session was not found"},
+        {-9805, "The SSL connection closed"},
+        {-9806, "The SSL connection was cut off"},
+        {-9807, "The certificate chain is not valid"},
+        {-9808, "The certificate can't be read"},
+        {-9809, "SSL cryptography failed"},
+        {-9810, "Internal SSL error"},
+        {-9812, "The certificate chain has an unknown root"},
+        {-9813, "The certificate chain has no root"},
+        {-9814, "A certificate has expired"},
+        {-9815, "A certificate is not valid yet"},
+        {-9843, "The certificate is for another host"},
+    };
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++)
+        if (known[i].code == err)
+            return known[i].text;
+    return "";
+}

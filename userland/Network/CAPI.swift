@@ -364,6 +364,7 @@ public func finch_nw_interface_get_index(_ interface: nw_interface_t) -> UInt32 
 @objc(NWConcrete_nw_path)
 final class NWConcretePath: NSObject, OS_nw_path {
     let path: NWPath
+    var destination: NWEndpoint? /* what an evaluator found the path for */
     init(_ path: NWPath) {
         self.path = path
         super.init()
@@ -884,6 +885,7 @@ public func finch_nw_ip_metadata_get_receive_time(_ m: nw_protocol_metadata_t) -
 
 @objc(NWConcrete_nw_parameters)
 final class NWConcreteParameters: NSObject, OS_nw_parameters {
+    var sourceApplication: audit_token_t?, sourceBundleIdentifier: String?
     let parameters: NWParameters
     var privacyContext: NWConcretePrivacyContext? { didSet { if let privacyContext { parameters.setPrivacyContext(privacyContext.context) } } }
     init(_ parameters: NWParameters) {

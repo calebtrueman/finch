@@ -14,4 +14,5 @@ B="${FINCH_ROOT}/tools/build-small-framework.sh"
     -Wl,-umbrella,ApplicationServices -framework CoreFoundation
 "${B}" /System/Library/PrivateFrameworks/FontServices.framework/Versions/A/FontServices 1 1 com.apple.FontServices 1.0 \
     "${HERE}/FontServices.c"
-"${B}" /System/Library/PrivateFrameworks/FontServices.framework/libFontParser.dylib 1 1 - - "${HERE}/FontParser.c"
+"${B}" /System/Library/PrivateFrameworks/FontServices.framework/libFontParser.dylib 1 1 - - "${HERE}/FontParser.c" -- \
+    -framework CoreFoundation -lz

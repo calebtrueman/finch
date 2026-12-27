@@ -1700,6 +1700,13 @@ OSStatus SecTrustSetAnchorCertificatesOnly(SecTrustRef ref, Boolean only)
 }
 /* Whether revocation checks may ask the network (OCSP responders, CRLs). Finch
    still never fetches missing intermediate certificates. */
+/* The program a trust is evaluated for, by its audit token. Finch evaluates every program's alike. */
+OSStatus SecTrustSetClientAuditToken(SecTrustRef ref, CFDataRef token);
+OSStatus SecTrustSetClientAuditToken(SecTrustRef ref, CFDataRef token)
+{
+	return valid(ref, SecTrustGetTypeID()) && token && CFGetTypeID(token) == CFDataGetTypeID() &&
+	    CFDataGetLength(token) == sizeof(audit_token_t) ? errSecSuccess : errSecParam;
+}
 OSStatus SecTrustSetNetworkFetchAllowed(SecTrustRef ref, Boolean allowed)
 {
 	if (!valid(ref, SecTrustGetTypeID()))
@@ -2608,4 +2615,25 @@ SEC_API OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options,
 	*items = CFArrayCreate(NULL, (const void **)&item, 1, &kCFTypeArrayCallBacks);
 	CFRelease(item);
 	return errSecSuccess;
+}
+
+/* The hash a certificate is signed with, in Security's numbers (kSecSignatureHashAlgorithm...). */
+int SecCertificateGetSignatureHashAlgorithm(SecCertificateRef ref);
+int SecCertificateGetSignatureHashAlgorithm(SecCertificateRef ref)
+{
+	int hash = NID_undef;
+	if (!valid(ref, SecCertificateGetTypeID()) ||
+	    !X509_get_signature_info(((Certificate *)ref)->cert, &hash, NULL, NULL, NULL))
+		return 0;
+	switch (hash) {
+	case NID_md2: return 1;
+	case NID_md4: return 2;
+	case NID_md5: return 3;
+	case NID_sha1: return 4;
+	case NID_sha224: return 5;
+	case NID_sha256: return 6;
+	case NID_sha384: return 7;
+	case NID_sha512: return 8;
+	default: return 0;
+	}
 }

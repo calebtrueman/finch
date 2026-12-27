@@ -512,3 +512,43 @@ DDScannerCopyResultsWithOptions(DDScannerRef scanner, long options)
         return NULL;
     return CFArrayCreateCopy(NULL, scanner->results);
 }
+
+/* A query: the text to scan and the part of it. */
+struct __DDScanQuery {
+    CFRuntimeBase base;
+    CFStringRef string;
+    CFRange range;
+};
+typedef struct __DDScanQuery *DDScanQueryRef;
+
+CFTypeID DDResultGetCFTypeID(void);
+DDScanQueryRef DDScanQueryCreateFromString(CFAllocatorRef allocator, CFStringRef string, CFRange range);
+Boolean DDScannerScanQuery(DDScannerRef scanner, DDScanQueryRef query);
+
+CFTypeID DDResultGetCFTypeID(void) { return DDResultGetTypeID(); }
+
+static void query_finalize(CFTypeRef cf) { CFRelease(((struct __DDScanQuery *)cf)->string); }
+
+static const CFRuntimeClass query_class = {0, "DDScanQuery", NULL, NULL, query_finalize, NULL, NULL, NULL, NULL,
+                                           NULL, NULL, 0};
+
+DDScanQueryRef
+DDScanQueryCreateFromString(CFAllocatorRef allocator, CFStringRef string, CFRange range)
+{
+    static CFTypeID type;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ type = _CFRuntimeRegisterClass(&query_class); });
+    if (!string)
+        return NULL;
+    struct __DDScanQuery *q = (struct __DDScanQuery *)_CFRuntimeCreateInstance(
+        allocator, type, sizeof(struct __DDScanQuery) - sizeof(CFRuntimeBase), NULL);
+    q->string = CFStringCreateCopy(allocator, string);
+    q->range = range;
+    return q;
+}
+
+Boolean
+DDScannerScanQuery(DDScannerRef scanner, DDScanQueryRef query)
+{
+    return query && DDScannerScanStringWithRange(scanner, query->string, query->range);
+}

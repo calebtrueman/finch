@@ -51,6 +51,13 @@ CGSSetWindowWarp(CGSConnectionID cid, CGSWindowID wid, int width, int height, co
     return !width && !height ? kCGErrorSuccess : kCGErrorNotImplemented;
 }
 
+/* Finch's window server has no windows of other shapes than their own drawing gives. */
+extern "C" CGError
+CGSSetWindowClipShape(CGSConnectionID cid, CGSWindowID wid, CFTypeRef region)
+{
+    return region ? kCGErrorNotImplemented : kCGErrorSuccess;
+}
+
 static atomic_int secure_input;
 
 /* Secure keyboard entry (Terminal's, password fields'): counted, as Apple's is. The

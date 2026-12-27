@@ -33,6 +33,21 @@ _CFBundleGetPreferredExecutableArchitecture(CFBundleRef bundle)
     return (cpu_type_t)_CFBundleCurrentArchitecture();
 }
 
+/* Whether the program is this app in an older version (and, unless the system is -1, linked before
+   that system). WebKit keeps old behaviour for a few apps by it. */
+FINCH_EXPORT Boolean
+_CFAppVersionCheckLessThan(CFStringRef bundleID, int linkedBefore, double version)
+{
+    CFBundleRef app = CFBundleGetMainBundle();
+    CFStringRef name = app ? CFBundleGetIdentifier(app) : NULL;
+    if (!name || !bundleID || !CFEqual(name, bundleID))
+        return false;
+    if (linkedBefore != -1 && _CFExecutableLinkedOnOrAfter((CFSystemVersion)linkedBefore))
+        return false;
+    CFTypeRef own = CFBundleGetValueForInfoDictionaryKey(app, kCFBundleVersionKey);
+    return own && CFGetTypeID(own) == CFStringGetTypeID() && CFStringGetDoubleValue(own) < version;
+}
+
 /* --- preferences --- */
 
 static CFPreferencesDomainRef container_preferences_domain(CFStringRef applicationID, CFStringRef user, CFStringRef host,

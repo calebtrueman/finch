@@ -300,6 +300,11 @@ private func lookupAddresses(host: String?, port: String, socketType: Int32, pas
     return addresses
 }
 
+/* A host's addresses, asking DNS if it's a name. */
+func networkAddresses(of host: String, port: UInt16) -> [NWEndpoint] {
+    lookupAddresses(host: host, port: String(port), socketType: SOCK_STREAM, passive: false).compactMap { networkEndpoint(for: $0.storage) }
+}
+
 func networkEndpoint(for address: sockaddr_storage) -> NWEndpoint? {
     switch Int32(address.ss_family) {
     case AF_INET:

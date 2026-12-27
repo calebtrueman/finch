@@ -10,6 +10,9 @@
  * grave, acute, circumflex, diaeresis and tilde dead keys.
  */
 #include <Carbon/Carbon.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 
 OSStatus TSMProcessRawKeyCode(EventRef inEvent);
 UInt32 TSMGetDeadKeyState(void);
@@ -29,6 +32,83 @@ TSMSetDeadKeyState(UInt32 inState)
     UInt32 old = dead_state;
     dead_state = inState;
     return old;
+}
+
+/* Secure keyboard entry: CoreGraphics keeps the count. */
+extern CGError CGSSetSecureEventInput(int cid, bool enabled);
+extern bool FWSSecureEventInputEnabled(void);
+
+OSStatus EnableSecureEventInput(void) { return CGSSetSecureEventInput(0, true); }
+OSStatus DisableSecureEventInput(void) { return CGSSetSecureEventInput(0, false); }
+Boolean IsSecureEventInputEnabled(void) { return FWSSecureEventInputEnabled(); }
+
+/* What text documents say about themselves (the input sources a field takes, ...), by the document and
+ * a tag; document 0 is the one in use. */
+static struct Property {
+    struct Property *next;
+    TSMDocumentID document;
+    OSType tag;
+    UInt32 size;
+    UInt8 bytes[];
+} *properties;
+static pthread_mutex_t properties_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct Property **
+find_property(TSMDocumentID document, OSType tag)
+{
+    struct Property **p = &properties;
+    while (*p && ((*p)->document != document || (*p)->tag != tag))
+        p = &(*p)->next;
+    return p;
+}
+
+OSStatus
+TSMSetDocumentProperty(TSMDocumentID document, TSMDocumentPropertyTag tag, UInt32 size, void *data)
+{
+    if (size && !data)
+        return paramErr;
+    struct Property *new = malloc(sizeof *new + size);
+    if (!new)
+        return memFullErr;
+    *new = (struct Property){NULL, document, tag, size};
+    memcpy(new->bytes, data, size);
+    pthread_mutex_lock(&properties_lock);
+    struct Property **p = find_property(document, tag), *old = *p;
+    new->next = old ? old->next : NULL;
+    *p = new;
+    pthread_mutex_unlock(&properties_lock);
+    free(old);
+    return noErr;
+}
+
+OSStatus
+TSMGetDocumentProperty(TSMDocumentID document, TSMDocumentPropertyTag tag, UInt32 size, UInt32 *actual, void *data)
+{
+    pthread_mutex_lock(&properties_lock);
+    struct Property *p = *find_property(document, tag);
+    OSStatus status = p ? noErr : tsmDocPropertyNotFoundErr;
+    if (p) {
+        if (actual)
+            *actual = p->size;
+        if (data && size >= p->size)
+            memcpy(data, p->bytes, p->size);
+        else if (data)
+            status = tsmDocPropertyBufferTooSmallErr;
+    }
+    pthread_mutex_unlock(&properties_lock);
+    return status;
+}
+
+OSStatus
+TSMRemoveDocumentProperty(TSMDocumentID document, TSMDocumentPropertyTag tag)
+{
+    pthread_mutex_lock(&properties_lock);
+    struct Property **p = find_property(document, tag), *old = *p;
+    if (old)
+        *p = old->next;
+    pthread_mutex_unlock(&properties_lock);
+    free(old);
+    return old ? noErr : tsmDocPropertyNotFoundErr;
 }
 
 /* The US layout: plain, Shift, Option and Shift-Option, by virtual key code. */

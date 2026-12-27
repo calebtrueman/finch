@@ -393,6 +393,53 @@ app_for_identifier(NSString *identifier, NSError **error)
 
 @end
 
+/* An app that opens a web site's links itself (universal links). It takes a check of the site's
+   association file, which nothing on Finch makes, so no app has any and links open in the browser. */
+@interface LSAppLink : NSObject <NSSecureCoding>
+@property (nonatomic, getter=isEnabled) BOOL enabled;
+@property (readonly, strong) LSApplicationProxy *targetApplicationProxy;
+@end
+
+@implementation LSAppLink
+
++ (BOOL)supportsSecureCoding { return YES; }
+- (instancetype)initWithCoder:(NSCoder *)coder { [self release]; return nil; }
+- (void)encodeWithCoder:(NSCoder *)coder {}
+
+- (void)dealloc
+{
+    [_targetApplicationProxy release];
+    [super dealloc];
+}
+
++ (NSArray<LSAppLink *> *)appLinksWithURL:(NSURL *)url limit:(NSUInteger)limit error:(NSError **)error
+{
+    if (error)
+        *error = _LSError(kLSApplicationNotFoundErr);
+    return nil;
+}
+
++ (void)openWithURL:(NSURL *)url configuration:(_LSOpenConfiguration *)configuration
+    completionHandler:(void (^)(BOOL success, NSError *error))handler
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        if (handler)
+            handler(NO, _LSError(kLSApplicationNotFoundErr));
+    });
+}
+
++ (void)openWithURL:(NSURL *)url completionHandler:(void (^)(BOOL success, NSError *error))handler
+{
+    [self openWithURL:url configuration:nil completionHandler:handler];
+}
+
+- (void)openWithCompletionHandler:(void (^)(BOOL success, NSError *error))handler
+{
+    [LSAppLink openWithURL:nil configuration:nil completionHandler:handler];
+}
+
+@end
+
 @interface LSApplicationWorkspace : NSObject
 @end
 

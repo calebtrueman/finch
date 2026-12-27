@@ -814,3 +814,132 @@ public func finch_nw_ethernet_channel_send(_ c: nw_ethernet_channel_t, _ content
 }
 @_cdecl("nw_ethernet_channel_get_maximum_payload_size")
 public func finch_nw_ethernet_channel_get_maximum_payload_size(_ c: nw_ethernet_channel_t) -> UInt32 { UInt32(nwEthernet(c)?.channel.maximumPayloadSize ?? 1500) }
+
+// MARK: - Resolvers
+
+/* nw_context is the privacy context's older name. */
+@_cdecl("nw_context_create")
+public func finch_nw_context_create(_ description: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? { finch_nw_privacy_context_create(description) }
+
+/* How much the system's logs may say: 2 (sensitive) and 3 (silent) nothing. */
+@_cdecl("nw_context_set_privacy_level")
+public func finch_nw_context_set_privacy_level(_ c: AnyObject, _ level: Int32) {
+    if level >= 2 { (c as? NWConcretePrivacyContext)?.context.disableLogging() }
+}
+
+@_cdecl("nw_parameters_set_context")
+public func finch_nw_parameters_set_context(_ p: AnyObject, _ c: AnyObject) {
+    (p as? NWConcreteParameters)?.privacyContext = c as? NWConcretePrivacyContext
+}
+
+/* The app a connection is made for, when that isn't this process. */
+@_cdecl("nw_parameters_set_source_application")
+public func finch_nw_parameters_set_source_application(_ p: AnyObject, _ token: audit_token_t) {
+    (p as? NWConcreteParameters)?.sourceApplication = token
+}
+
+@_cdecl("nw_parameters_set_source_application_by_bundle_id")
+public func finch_nw_parameters_set_source_application_by_bundle_id(_ p: AnyObject, _ identifier: UnsafePointer<CChar>) {
+    (p as? NWConcreteParameters)?.sourceBundleIdentifier = String(cString: identifier)
+}
+
+/* The company a host is known to track people for: Finch has no list of them. */
+@_cdecl("nw_endpoint_get_known_tracker_name")
+public func finch_nw_endpoint_get_known_tracker_name(_ e: AnyObject) -> UnsafePointer<CChar>? { nil }
+
+@objc(NWConcrete_nw_array)
+final class NWConcreteArray: NSObject {
+    let objects: [AnyObject]
+    init(_ objects: [AnyObject]) {
+        self.objects = objects
+        super.init()
+    }
+}
+
+@_cdecl("nw_array_get_count")
+public func finch_nw_array_get_count(_ a: AnyObject?) -> Int { (a as? NWConcreteArray)?.objects.count ?? 0 }
+
+@_cdecl("nw_array_get_object_at_index")
+public func finch_nw_array_get_object_at_index(_ a: AnyObject?, _ index: Int) -> UnsafeMutableRawPointer? {
+    guard let objects = (a as? NWConcreteArray)?.objects, objects.indices.contains(index) else { return nil }
+    return Unmanaged.passUnretained(objects[index]).toOpaque()
+}
+
+/* The way to an endpoint: what the evaluator's path and the resolver it's for start from. */
+@objc(NWConcrete_nw_path_evaluator)
+final class NWConcretePathEvaluator: NSObject {
+    let endpoint: NWEndpoint?
+    init(_ endpoint: NWEndpoint?) {
+        self.endpoint = endpoint
+        super.init()
+    }
+}
+
+@_cdecl("nw_path_create_evaluator_for_endpoint")
+public func finch_nw_path_create_evaluator_for_endpoint(_ e: nw_endpoint_t?, _ p: nw_parameters_t?) -> UnsafeMutableRawPointer? {
+    nwRetained(NWConcretePathEvaluator(nwEndpoint(e)))
+}
+
+@_cdecl("nw_path_evaluator_copy_path")
+public func finch_nw_path_evaluator_copy_path(_ e: AnyObject) -> UnsafeMutableRawPointer? {
+    guard let evaluator = e as? NWConcretePathEvaluator else { return nil }
+    let path = NWConcretePath(NWPathMonitor().currentPath)
+    path.destination = evaluator.endpoint
+    return nwRetained(path)
+}
+
+/* Looks a path's host up, once. The handler gets status 2 (complete) and the addresses, or none. The
+   resolver keeps itself until it's cancelled, as Apple's does. */
+@objc(NWConcrete_nw_resolver)
+final class NWConcreteResolver: NSObject, @unchecked Sendable {
+    let endpoint: NWEndpoint?
+    private let lock = NSLock()
+    private var handler: ((Int32, AnyObject?) -> Void)?
+    private var itself: NWConcreteResolver?
+
+    init(_ endpoint: NWEndpoint?) {
+        self.endpoint = endpoint
+        super.init()
+    }
+
+    func start(on queue: DispatchQueue, _ update: @escaping (Int32, AnyObject?) -> Void) {
+        lock.withLock {
+            handler = update
+            itself = self
+        }
+        DispatchQueue.global().async { [self] in
+            var found: [AnyObject] = []
+            if case let .hostPort(host, port)? = endpoint {
+                found = networkAddresses(of: networkHostName(host), port: port.rawValue).map { NWConcreteEndpoint($0) }
+            }
+            let result: AnyObject? = found.isEmpty ? nil : NWConcreteArray(found)
+            queue.async { [self] in lock.withLock { handler }?(2, result) }
+        }
+    }
+
+    func cancel() {
+        /* (let go outside the lock: it may hold the last reference to this) */
+        let (update, me) = lock.withLock { () -> (((Int32, AnyObject?) -> Void)?, NWConcreteResolver?) in
+            defer { handler = nil; itself = nil }
+            return (handler, itself)
+        }
+        withExtendedLifetime((update, me)) {}
+    }
+}
+
+@_cdecl("nw_resolver_create_with_path")
+public func finch_nw_resolver_create_with_path(_ p: AnyObject?) -> UnsafeMutableRawPointer? {
+    nwRetained(NWConcreteResolver((p as? NWConcretePath)?.destination))
+}
+
+@_cdecl("nw_resolver_set_update_handler")
+public func finch_nw_resolver_set_update_handler(_ r: AnyObject, _ queue: DispatchQueue, _ handler: @escaping @convention(block) (Int32, AnyObject?) -> Void) -> Bool {
+    (r as? NWConcreteResolver)?.start(on: queue) { handler($0, $1) }
+    return true
+}
+
+@_cdecl("nw_resolver_cancel")
+public func finch_nw_resolver_cancel(_ r: AnyObject) -> Bool {
+    (r as? NWConcreteResolver)?.cancel()
+    return true
+}

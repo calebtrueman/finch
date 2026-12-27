@@ -259,6 +259,16 @@ CGImageSourceUpdateDataProvider(CGImageSourceRef s, CGDataProviderRef provider, 
     }
 }
 
+/* The type of a file's bytes, without making a source of them. (Finch's sources need no hint.) */
+extern "C" CFStringRef
+CGImageSourceGetTypeWithData(CFDataRef data, CFStringRef hint, bool *supported)
+{
+    int f = data ? sniff(CFDataGetBytePtr(data), (size_t)CFDataGetLength(data)) : -1;
+    if (supported)
+        *supported = f >= 0;
+    return f >= 0 ? uti_string(f) : NULL;
+}
+
 CFStringRef
 CGImageSourceGetType(CGImageSourceRef s)
 {

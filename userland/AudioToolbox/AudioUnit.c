@@ -162,6 +162,77 @@ component_record(AudioComponent handle)
     return NULL;
 }
 
+/*
+ * Components the program registers (AudioComponentRegister): each has a factory that makes an instance
+ * with a table of functions, looked up by the selectors of the calls. The calls below go to them first.
+ */
+struct Registered {
+    struct Registered *next;
+    AudioComponentDescription description;
+    CFStringRef name;
+    UInt32 version;
+    AudioComponentFactoryFunction factory;
+};
+struct PlugInInstance {
+    struct PlugInInstance *next;
+    struct Registered *component;
+    AudioComponentPlugInInterface *interface;
+};
+static struct Registered *registered;       /* newest last, never freed */
+static struct PlugInInstance *plugin_instances;
+static pthread_mutex_t registered_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct Registered *
+registered_component(AudioComponent handle)
+{
+    pthread_mutex_lock(&registered_lock);
+    struct Registered *r = registered;
+    while (r && (AudioComponent)(void *)r != handle)
+        r = r->next;
+    pthread_mutex_unlock(&registered_lock);
+    return r;
+}
+
+static struct PlugInInstance *
+plugin_instance(void *handle)
+{
+    pthread_mutex_lock(&registered_lock);
+    struct PlugInInstance *p = plugin_instances;
+    while (p && (void *)p != handle)
+        p = p->next;
+    pthread_mutex_unlock(&registered_lock);
+    return p;
+}
+
+AudioComponent
+AudioComponentRegister(const AudioComponentDescription *inDesc, CFStringRef inName, UInt32 inVersion,
+    AudioComponentFactoryFunction inFactory)
+{
+    AudioComponent none = NULL; /* (declared never to be) */
+    if (!inDesc || !inFactory)
+        return none;
+    struct Registered *r = calloc(1, sizeof *r), **last;
+    if (!r)
+        return none;
+    *r = (struct Registered){NULL, *inDesc, inName ? CFStringCreateCopy(NULL, inName) : CFSTR(""), inVersion, inFactory};
+    pthread_mutex_lock(&registered_lock);
+    for (last = &registered; *last; last = &(*last)->next)
+        ;
+    *last = r;
+    pthread_mutex_unlock(&registered_lock);
+    return (AudioComponent)(void *)r;
+}
+
+/* In a call on a unit: if it's a registered component's, answers with its function for the selector. */
+#define PLUGIN_CALL(handle, selector, type, ...)                                                              \
+    do {                                                                                                      \
+        struct PlugInInstance *plugin = plugin_instance(handle);                                              \
+        if (plugin) {                                                                                         \
+            OSStatus (*method) type = (OSStatus (*) type)plugin->interface->Lookup(selector);                 \
+            return method ? method(plugin->interface, ##__VA_ARGS__) : kAudio_UnimplementedError;             \
+        }                                                                                                     \
+    } while (0)
+
 static struct UnitInstance *
 unit_instance(AudioUnit handle)
 {
@@ -264,19 +335,37 @@ valid_pcm_format(const AudioStreamBasicDescription *format)
 }
 
 static Boolean
-matches_description(const struct ComponentRecord *record, const AudioComponentDescription *query)
+description_matches(const AudioComponentDescription *description, const AudioComponentDescription *query)
 {
     if (!query)
         return true;
-    if (query->componentType && query->componentType != record->description.componentType)
+    if (query->componentType && query->componentType != description->componentType)
         return false;
-    if (query->componentSubType && query->componentSubType != record->description.componentSubType)
+    if (query->componentSubType && query->componentSubType != description->componentSubType)
         return false;
-    if (query->componentManufacturer && query->componentManufacturer != record->description.componentManufacturer)
+    if (query->componentManufacturer && query->componentManufacturer != description->componentManufacturer)
         return false;
-    if (((query->componentFlags ^ record->description.componentFlags) & query->componentFlagsMask) != 0)
+    if (((query->componentFlags ^ description->componentFlags) & query->componentFlagsMask) != 0)
         return false;
     return true;
+}
+
+static Boolean
+matches_description(const struct ComponentRecord *record, const AudioComponentDescription *query)
+{
+    return description_matches(&record->description, query);
+}
+
+/* The next registered component after one (NULL: the first). */
+static AudioComponent
+next_registered(struct Registered *after, const AudioComponentDescription *query)
+{
+    pthread_mutex_lock(&registered_lock);
+    struct Registered *r = after ? after->next : registered;
+    while (r && !description_matches(&r->description, query))
+        r = r->next;
+    pthread_mutex_unlock(&registered_lock);
+    return (AudioComponent)(void *)r;
 }
 
 AudioComponent
@@ -284,6 +373,9 @@ AudioComponentFindNext(AudioComponent inComponent, const AudioComponentDescripti
 {
     size_t start = 0, count = all_components();
     if (inComponent) {
+        struct Registered *own = registered_component(inComponent);
+        if (own)
+            return next_registered(own, inDesc);
         const struct ComponentRecord *current = component_record(inComponent);
         if (!current)
             return NULL;
@@ -293,7 +385,7 @@ AudioComponentFindNext(AudioComponent inComponent, const AudioComponentDescripti
         if (matches_description(&components[i], inDesc))
             return component_handle(&components[i]);
     }
-    return NULL;
+    return next_registered(NULL, inDesc);
 }
 
 UInt32
@@ -304,12 +396,19 @@ AudioComponentCount(const AudioComponentDescription *inDesc)
     for (size_t i = 0; i < all; i++)
         if (matches_description(&components[i], inDesc))
             count++;
+    for (AudioComponent c = next_registered(NULL, inDesc); c; c = next_registered((struct Registered *)(void *)c, inDesc))
+        count++;
     return count;
 }
 
 OSStatus
 AudioComponentCopyName(AudioComponent inComponent, CFStringRef *outName)
 {
+    struct Registered *own = registered_component(inComponent);
+    if (own && outName) {
+        *outName = CFRetain(own->name);
+        return noErr;
+    }
     const struct ComponentRecord *record = component_record(inComponent);
     if (!record || !outName)
         return kAudio_ParamError;
@@ -320,6 +419,11 @@ AudioComponentCopyName(AudioComponent inComponent, CFStringRef *outName)
 OSStatus
 AudioComponentGetDescription(AudioComponent inComponent, AudioComponentDescription *outDesc)
 {
+    struct Registered *own = registered_component(inComponent);
+    if (own && outDesc) {
+        *outDesc = own->description;
+        return noErr;
+    }
     const struct ComponentRecord *record = component_record(inComponent);
     if (!record || !outDesc)
         return kAudio_ParamError;
@@ -330,6 +434,11 @@ AudioComponentGetDescription(AudioComponent inComponent, AudioComponentDescripti
 OSStatus
 AudioComponentGetVersion(AudioComponent inComponent, UInt32 *outVersion)
 {
+    struct Registered *own = registered_component(inComponent);
+    if (own && outVersion) {
+        *outVersion = own->version;
+        return noErr;
+    }
     const struct ComponentRecord *record = component_record(inComponent);
     if (!record || !outVersion)
         return kAudio_ParamError;
@@ -373,9 +482,54 @@ unit_uninitialize(struct UnitInstance *unit)
     return noErr;
 }
 
+static OSStatus
+plugin_new(struct Registered *component, AudioComponentInstance *out)
+{
+    struct PlugInInstance *p = calloc(1, sizeof *p);
+    if (!p)
+        return kAudio_MemFullError;
+    p->component = component;
+    p->interface = component->factory(&component->description);
+    if (!p->interface) {
+        free(p);
+        return kAudioUnitErr_FailedInitialization;
+    }
+    /* (known before it opens: it may call itself by its handle) */
+    pthread_mutex_lock(&registered_lock);
+    p->next = plugin_instances;
+    plugin_instances = p;
+    pthread_mutex_unlock(&registered_lock);
+    OSStatus status = p->interface->Open(p->interface, (AudioComponentInstance)(void *)p);
+    if (status)
+        AudioComponentInstanceDispose((AudioComponentInstance)(void *)p);
+    else
+        *out = (AudioComponentInstance)(void *)p;
+    return status;
+}
+
+static OSStatus
+plugin_dispose(struct PlugInInstance *p)
+{
+    OSStatus status = p->interface->Close(p->interface);
+    pthread_mutex_lock(&registered_lock);
+    for (struct PlugInInstance **q = &plugin_instances; *q; q = &(*q)->next)
+        if (*q == p) {
+            *q = p->next;
+            break;
+        }
+    pthread_mutex_unlock(&registered_lock);
+    free(p);
+    return status;
+}
+
 OSStatus
 AudioComponentInstanceNew(AudioComponent inComponent, AudioComponentInstance *outInstance)
 {
+    struct Registered *own = registered_component(inComponent);
+    if (own && outInstance) {
+        *outInstance = NULL;
+        return plugin_new(own, outInstance);
+    }
     const struct ComponentRecord *record = component_record(inComponent);
     if (!record || !outInstance)
         return kAudio_ParamError;
@@ -434,6 +588,9 @@ AudioComponentInstanceNew(AudioComponent inComponent, AudioComponentInstance *ou
 OSStatus
 AudioComponentInstanceDispose(AudioComponentInstance inInstance)
 {
+    struct PlugInInstance *plugin = plugin_instance(inInstance);
+    if (plugin)
+        return plugin_dispose(plugin);
     struct UnitInstance *unit = unit_instance((AudioUnit)inInstance);
     if (!unit)
         return kAudio_ParamError;
@@ -488,6 +645,9 @@ AudioComponentInstantiate(AudioComponent inComponent, AudioComponentInstantiatio
 AudioComponent
 AudioComponentInstanceGetComponent(AudioComponentInstance inInstance)
 {
+    struct PlugInInstance *plugin = plugin_instance(inInstance);
+    if (plugin)
+        return (AudioComponent)(void *)plugin->component;
     struct UnitInstance *unit = unit_instance((AudioUnit)inInstance);
     return unit ? component_handle(unit->component) : NULL;
 }
@@ -495,6 +655,9 @@ AudioComponentInstanceGetComponent(AudioComponentInstance inInstance)
 Boolean
 AudioComponentInstanceCanDo(AudioComponentInstance inInstance, SInt16 inSelectorID)
 {
+    struct PlugInInstance *plugin = plugin_instance(inInstance);
+    if (plugin)
+        return plugin->interface->Lookup(inSelectorID) != NULL;
     struct UnitInstance *unit = unit_instance((AudioUnit)inInstance);
     if (!unit)
         return false;
@@ -634,6 +797,7 @@ OSStatus
 AudioUnitGetPropertyInfo(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope inScope,
     AudioUnitElement inElement, UInt32 *outDataSize, Boolean *outWritable)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitGetPropertyInfoSelect, (void *, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, UInt32 *, Boolean *), inID, inScope, inElement, outDataSize, outWritable);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
@@ -656,6 +820,7 @@ OSStatus
 AudioUnitGetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope inScope,
     AudioUnitElement inElement, void *outData, UInt32 *ioDataSize)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitGetPropertySelect, (void *, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, void *, UInt32 *), inID, inScope, inElement, outData, ioDataSize);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
@@ -726,6 +891,7 @@ OSStatus
 AudioUnitAddPropertyListener(AudioUnit inUnit, AudioUnitPropertyID inID,
     AudioUnitPropertyListenerProc inProc, void *inProcUserData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitAddPropertyListenerSelect, (void *, AudioUnitPropertyID, AudioUnitPropertyListenerProc, void *), inID, inProc, inProcUserData);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !inProc)
         return kAudio_ParamError;
@@ -746,6 +912,7 @@ OSStatus
 AudioUnitRemovePropertyListenerWithUserData(AudioUnit inUnit, AudioUnitPropertyID inID,
     AudioUnitPropertyListenerProc inProc, void *inProcUserData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitRemovePropertyListenerWithUserDataSelect, (void *, AudioUnitPropertyID, AudioUnitPropertyListenerProc, void *), inID, inProc, inProcUserData);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !inProc)
         return kAudio_ParamError;
@@ -767,6 +934,7 @@ AudioUnitRemovePropertyListenerWithUserData(AudioUnit inUnit, AudioUnitPropertyI
 OSStatus
 AudioUnitAddRenderNotify(AudioUnit inUnit, AURenderCallback inProc, void *inProcUserData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitAddRenderNotifySelect, (void *, AURenderCallback, void *), inProc, inProcUserData);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !inProc)
         return kAudio_ParamError;
@@ -798,6 +966,7 @@ AudioUnitAddRenderNotify(AudioUnit inUnit, AURenderCallback inProc, void *inProc
 OSStatus
 AudioUnitRemoveRenderNotify(AudioUnit inUnit, AURenderCallback inProc, void *inProcUserData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitRemoveRenderNotifySelect, (void *, AURenderCallback, void *), inProc, inProcUserData);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !inProc)
         return kAudio_ParamError;
@@ -870,6 +1039,7 @@ OSStatus
 AudioUnitSetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope inScope,
     AudioUnitElement inElement, const void *inData, UInt32 inDataSize)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitSetPropertySelect, (void *, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, const void *, UInt32), inID, inScope, inElement, inData, inDataSize);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
@@ -1196,6 +1366,7 @@ allocate_render_memory(struct UnitInstance *unit)
 OSStatus
 AudioUnitInitialize(AudioUnit inUnit)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitInitializeSelect, (void *));
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
@@ -1220,6 +1391,7 @@ AudioUnitInitialize(AudioUnit inUnit)
 OSStatus
 AudioUnitUninitialize(AudioUnit inUnit)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitUninitializeSelect, (void *));
     struct UnitInstance *unit = unit_instance(inUnit);
     return unit ? unit_uninitialize(unit) : kAudio_ParamError;
 }
@@ -1473,6 +1645,7 @@ AudioUnitRender(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionFlags,
     const AudioTimeStamp *inTimeStamp, UInt32 inOutputBusNumber, UInt32 inNumberFrames,
     AudioBufferList *ioData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitRenderSelect, (void *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *), ioActionFlags, inTimeStamp, inOutputBusNumber, inNumberFrames, ioData);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !ioData || !inTimeStamp)
         return kAudio_ParamError;
@@ -1590,6 +1763,7 @@ OSStatus
 AudioUnitProcess(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionFlags,
     const AudioTimeStamp *inTimeStamp, UInt32 inNumberFrames, AudioBufferList *ioData)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitProcessSelect, (void *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, AudioBufferList *), ioActionFlags, inTimeStamp, inNumberFrames, ioData);
 	struct UnitInstance *unit = unit_instance(inUnit);
 	if (!unit)
 		return kAudio_ParamError;
@@ -1612,6 +1786,7 @@ AudioUnitProcessMultiple(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionF
     UInt32 inNumberInputBufferLists, const AudioBufferList *inInputBufferLists[],
     UInt32 inNumberOutputBufferLists, AudioBufferList *ioOutputBufferLists[])
 {
+    PLUGIN_CALL(inUnit, kAudioUnitProcessMultipleSelect, (void *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, const AudioBufferList **, UInt32, AudioBufferList **), ioActionFlags, inTimeStamp, inNumberFrames, inNumberInputBufferLists, inInputBufferLists, inNumberOutputBufferLists, ioOutputBufferLists);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !inTimeStamp || !ioOutputBufferLists ||
         (inNumberInputBufferLists && !inInputBufferLists)) {
@@ -1628,6 +1803,7 @@ AudioUnitProcessMultiple(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionF
 OSStatus
 AudioUnitReset(AudioUnit inUnit, AudioUnitScope inScope, AudioUnitElement inElement)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitResetSelect, (void *, AudioUnitScope, AudioUnitElement), inScope, inElement);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
@@ -1659,6 +1835,7 @@ AudioUnitReset(AudioUnit inUnit, AudioUnitScope inScope, AudioUnitElement inElem
 OSStatus
 AudioOutputUnitStart(AudioUnit inUnit)
 {
+    PLUGIN_CALL(inUnit, kAudioOutputUnitStartSelect, (void *));
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || unit->component->kind != UnitOutput)
         return kAudio_ParamError;
@@ -1671,6 +1848,7 @@ AudioOutputUnitStart(AudioUnit inUnit)
 OSStatus
 AudioOutputUnitStop(AudioUnit inUnit)
 {
+    PLUGIN_CALL(inUnit, kAudioOutputUnitStopSelect, (void *));
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || unit->component->kind != UnitOutput)
         return kAudio_ParamError;
@@ -1707,6 +1885,7 @@ OSStatus
 AudioUnitGetParameter(AudioUnit inUnit, AudioUnitParameterID inID, AudioUnitScope inScope,
     AudioUnitElement inElement, AudioUnitParameterValue *outValue)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitGetParameterSelect, (void *, AudioUnitParameterID, AudioUnitScope, AudioUnitElement, AudioUnitParameterValue *), inID, inScope, inElement, outValue);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || !outValue)
         return kAudio_ParamError;
@@ -1719,6 +1898,7 @@ OSStatus
 AudioUnitSetParameter(AudioUnit inUnit, AudioUnitParameterID inID, AudioUnitScope inScope,
     AudioUnitElement inElement, AudioUnitParameterValue inValue, UInt32 inBufferOffsetInFrames)
 {
+    PLUGIN_CALL(inUnit, kAudioUnitSetParameterSelect, (void *, AudioUnitParameterID, AudioUnitScope, AudioUnitElement, AudioUnitParameterValue, UInt32), inID, inScope, inElement, inValue, inBufferOffsetInFrames);
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit)
         return kAudio_ParamError;
