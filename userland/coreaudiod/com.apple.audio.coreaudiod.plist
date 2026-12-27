@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- finch-audiod (userland/coreaudiod): the audio server. Started on demand when a program
+     first asks CoreAudio something. CoreAudio also takes this file, in
+     /System/Library/Finch/LaunchDaemons, as the sign that the service is Finch's. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.apple.audio.coreaudiod</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/finch-audiod</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.audio.audiohald</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

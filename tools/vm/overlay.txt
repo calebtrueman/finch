@@ -18,6 +18,7 @@ userland/tests/launchd/org.finch.test.keepalive.plist /System/Library/Finch/Laun
 userland/LaunchDaemons/com.apple.notifyd.plist /System/Library/Finch/LaunchDaemons/com.apple.notifyd.plist
 userland/LaunchDaemons/com.apple.syslogd.plist /System/Library/Finch/LaunchDaemons/com.apple.syslogd.plist
 userland/LaunchDaemons/com.apple.logd.plist /System/Library/Finch/LaunchDaemons/com.apple.logd.plist
+userland/coreaudiod/com.apple.audio.coreaudiod.plist /System/Library/Finch/LaunchDaemons/com.apple.audio.coreaudiod.plist
 userland/pboard/com.apple.pboard.plist /System/Library/Finch/LaunchDaemons/com.apple.pboard.plist
 userland/appleeventsd/org.finch.appleeventsd.plist /System/Library/Finch/LaunchDaemons/org.finch.appleeventsd.plist
 userland/screencapture/com.apple.screencapture.plist /System/Library/Finch/LaunchDaemons/com.apple.screencapture.plist
@@ -520,6 +521,7 @@ build/userland/coreml-models/conv_same.mlpackage/Data/com.apple.CoreML/weights/w
 build/userland/coreml-models/conv_same.mlpackage/Manifest.json /usr/local/share/finch/coreml-models/conv_same.mlpackage/Manifest.json
 build/userland/finch-cloudkit-test /usr/local/bin/finch-cloudkit-test
 build/userland/finch-avcapture-test /usr/local/bin/finch-avcapture-test
+build/userland/finch-coreaudio-server-test /usr/local/bin/finch-coreaudio-server-test
 build/userland/finch-coreaudio-hal-test /usr/local/bin/finch-coreaudio-hal-test
 build/userland/finch-avcomposition-test /usr/local/bin/finch-avcomposition-test
 build/userland/finch-avcompose-test /usr/local/bin/finch-avcompose-test

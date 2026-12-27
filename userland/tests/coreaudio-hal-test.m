@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Compare stable HAL error paths and host-clock conversions, never live device lists. */
+/* The HAL's error paths and host-clock conversions where there's no audio server. Run on Finch's
+   CoreAudio only (coreaudio-server-test has the rest): macOS's would ask the Mac's own server. */
 #import <CoreAudio/AudioHardware.h>
 #import <CoreAudio/AudioHardwareDeprecated.h>
 #import <CoreAudio/AudioHardwareTapping.h>

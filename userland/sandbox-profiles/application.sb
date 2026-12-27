@@ -82,6 +82,7 @@
     (allow network-outbound (literal (param "WINDOW_SERVER_SOCKET"))))
 (allow mach-lookup
        (global-name "org.finch.pboard")
+       (global-name "com.apple.audio.audiohald")
        (global-name "org.finch.appleeventsd")
        (global-name "org.finch.openandsavepanel")
        (global-name "org.finch.distnoted")

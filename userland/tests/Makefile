@@ -2063,6 +2063,12 @@ $(OUT)/finch-avasset-test: avasset-test.m avmovie.h
 $(OUT)/finch-avcapture-test: avcapture-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo
+all: $(OUT)/finch-coreaudio-server-test
+# Finch's audio server and the HAL over it, with a server of the test's own.
+$(OUT)/finch-coreaudio-server-test: coreaudio-server-test.m audioserver.h ../coreaudiod/FinchAudioProtocol.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -framework CoreAudio
+
 $(OUT)/finch-coreaudio-hal-test: coreaudio-hal-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework CoreAudio -framework Foundation

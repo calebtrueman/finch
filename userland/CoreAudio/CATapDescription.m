@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* CATapDescription keeps the process and device selection used by a Core Audio tap. */
 #import <CoreAudio/CATapDescription.h>
+#import <Foundation/Foundation.h>
+#import "HALInternal.h"
 
 @implementation CATapDescription {
     NSString *_name;
@@ -92,3 +94,43 @@
     [super dealloc];
 }
 @end
+
+/* --- as the audio server keeps it (describe_tap in userland/coreaudiod/server.c) --- */
+
+CFDictionaryRef
+HALCopyTapPlist(void *description)
+{
+    CATapDescription *d = description;
+    NSMutableDictionary *p = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"uuid" : d.UUID.UUIDString ?: @"", @"name" : d.name ?: @"", @"private" : @(d.privateTap), @"exclusive" : @(d.exclusive),
+        @"mono" : @(d.mono), @"mixdown" : @(d.mixdown), @"mute" : @(d.muteBehavior), @"processes" : d.processes ?: @[],
+        @"bundles" : d.bundleIDs ?: @[], @"restore" : @(d.processRestoreEnabled),
+    }];
+    if (d.deviceUID)
+        p[@"device"] = d.deviceUID;
+    if (d.stream)
+        p[@"stream"] = d.stream;
+    return (CFDictionaryRef)[p copy];
+}
+
+void *
+HALCreateTapDescription(CFDictionaryRef plist)
+{
+    NSDictionary *p = (NSDictionary *)plist;
+    CATapDescription *d = [[CATapDescription alloc] init];
+    NSUUID *uuid = [[[NSUUID alloc] initWithUUIDString:p[@"uuid"]] autorelease];
+    if (uuid)
+        d.UUID = uuid;
+    d.name = p[@"name"];
+    d.privateTap = [p[@"private"] boolValue];
+    d.exclusive = [p[@"exclusive"] boolValue];
+    d.mono = [p[@"mono"] boolValue];
+    d.mixdown = [p[@"mixdown"] boolValue];
+    d.muteBehavior = [p[@"mute"] integerValue];
+    d.processes = p[@"processes"];
+    d.bundleIDs = p[@"bundles"];
+    d.processRestoreEnabled = [p[@"restore"] boolValue];
+    d.deviceUID = p[@"device"];
+    d.stream = p[@"stream"];
+    return d;
+}

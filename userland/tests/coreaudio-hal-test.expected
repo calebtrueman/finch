@@ -1,0 +1,9 @@
+device start/stop 560227702 560227702
+io proc 560227702 0x0 560227702
+legacy property 560227702 560227702 0 0
+duck 560227702
+aggregate has an ID only if made 1 destroy 0
+tap description Finch test tap 1 1 1
+tap create/destroy 560947818 0 0
+hardware set 2003332927
+host clock 1 24000000 51440291 29629 1
