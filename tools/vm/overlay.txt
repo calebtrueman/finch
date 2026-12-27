@@ -507,3 +507,5 @@ build/userland/finch-coreaudio-overlay-test /usr/local/bin/finch-coreaudio-overl
 build/userland/finch-corevideo-overlay-test /usr/local/bin/finch-corevideo-overlay-test
 build/userland/finch-coremedia-overlay-test /usr/local/bin/finch-coremedia-overlay-test
 build/userland/finch-coremidi-overlay-test /usr/local/bin/finch-coremidi-overlay-test
+build/userland/finch-metal-overlay-test /usr/local/bin/finch-metal-overlay-test
+build/userland/finch-compression-overlay-test /usr/local/bin/finch-compression-overlay-test

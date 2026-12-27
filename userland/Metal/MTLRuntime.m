@@ -105,6 +105,18 @@ FinchMTLArrayStore(id array, NSUInteger index, id element)
         [d removeObjectForKey:@(index)];
 }
 
+id
+FinchMTLArrayPeek(id array, NSUInteger index)
+{
+    return ((NSDictionary *)objc_getAssociatedObject(array, kElements))[@(index)];
+}
+
+void
+FinchMTLArrayClear(id array)
+{
+    objc_setAssociatedObject(array, kElements, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 NSUInteger
 FinchMTLArrayCount(id array)
 {

@@ -1474,25 +1474,6 @@
 - (NSUInteger)hash { return FinchMTLHash(self); }
 @end
 
-@implementation MTLRasterizationRateLayerArray
-- (instancetype)init
-{
-    if (!(self = [super init]))
-        return nil;
-    return self;
-}
-- (id)objectAtIndexedSubscript:(NSUInteger)i { return FinchMTLArrayGet(self, i, @"MTLRasterizationRateLayerDescriptor"); }
-- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)i { FinchMTLArrayStore(self, i, obj); }
-- (BOOL)isEqual:(id)other { return FinchMTLEqual(self, other); }
-- (NSUInteger)hash { return FinchMTLHash(self); }
-@end
-
-@implementation MTLRasterizationRateLayerDescriptor
-- (id)copyWithZone:(NSZone *)zone { return FinchMTLCopy(self); }
-- (BOOL)isEqual:(id)other { return FinchMTLEqual(self, other); }
-- (NSUInteger)hash { return FinchMTLHash(self); }
-@end
-
 @implementation MTLRasterizationRateMapDescriptor
 - (instancetype)init
 {
@@ -1502,19 +1483,6 @@
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone { return FinchMTLCopy(self); }
-- (BOOL)isEqual:(id)other { return FinchMTLEqual(self, other); }
-- (NSUInteger)hash { return FinchMTLHash(self); }
-@end
-
-@implementation MTLRasterizationRateSampleArray
-- (instancetype)init
-{
-    if (!(self = [super init]))
-        return nil;
-    return self;
-}
-- (id)objectAtIndexedSubscript:(NSUInteger)i { return FinchMTLArrayGet(self, i, @"NSNumber"); }
-- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)i { FinchMTLArrayStore(self, i, obj); }
 - (BOOL)isEqual:(id)other { return FinchMTLEqual(self, other); }
 - (NSUInteger)hash { return FinchMTLHash(self); }
 @end

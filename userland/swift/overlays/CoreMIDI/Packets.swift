@@ -234,8 +234,10 @@ public struct UnsafeMutableMIDIPacketListPointer: Sequence {
 
 /// (MIDIPacketListAdd is imported as never returning NULL.)
 @_silgen_name("MIDIPacketListAdd")
-private func packetListAdd(_ list: UnsafeMutablePointer<MIDIPacketList>, _ listSize: Int, _ last: UnsafeMutablePointer<MIDIPacket>, _ time: MIDITimeStamp,
-                           _ count: Int, _ data: UnsafePointer<UInt8>) -> UnsafeMutablePointer<MIDIPacket>?
+private func packetListAdd(
+    _ list: UnsafeMutablePointer<MIDIPacketList>, _ listSize: Int, _ last: UnsafeMutablePointer<MIDIPacket>, _ time: MIDITimeStamp,
+    _ count: Int, _ data: UnsafePointer<UInt8>
+) -> UnsafeMutablePointer<MIDIPacket>?
 
 extension MIDIPacketList {
     /// A list with its own memory.
@@ -259,6 +261,8 @@ extension MIDIPacketList {
         public func clear() { list.clear() }
         public var count: Int { list.count }
         public func withUnsafePointer<Result>(_ body: (UnsafePointer<MIDIPacketList>) -> Result) -> Result { body(list.pointer) }
-        public func withUnsafeMutableMIDIPacketListPointer<Result>(_ body: (inout UnsafeMutableMIDIPacketListPointer) -> Result) -> Result { body(&list) }
+        public func withUnsafeMutableMIDIPacketListPointer<Result>(_ body: (inout UnsafeMutableMIDIPacketListPointer) -> Result) -> Result {
+            body(&list)
+        }
     }
 }

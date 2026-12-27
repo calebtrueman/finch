@@ -12,7 +12,9 @@
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 #pragma clang diagnostic ignored "-Wnonnull"
 
-/* Every property back to what a new descriptor has. */
+static const void *kConstants = &kConstants; // MTLFunctionConstantValues' values
+
+/* Every property back to what a new descriptor has, and nothing at any index. */
 static void
 reset(id object)
 {
@@ -30,6 +32,8 @@ reset(id object)
         }
         free(props);
     }
+    FinchMTLArrayClear(object);
+    objc_setAssociatedObject(object, kConstants, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #define RESETS(cls) \
@@ -49,6 +53,9 @@ RESETS(MTL4RenderPipelineColorAttachmentDescriptor)
 RESETS(MTL4RenderPipelineBinaryFunctionsDescriptor)
 RESETS(MTL4RenderPipelineDescriptor)
 RESETS(MTL4TileRenderPipelineDescriptor)
+RESETS(MTL4MachineLearningPipelineDescriptor)
+RESETS(MTL4RenderPipelineColorAttachmentDescriptorArray)
+RESETS(MTLLogicalToPhysicalColorAttachmentMap)
 
 @implementation MTLTextureDescriptor (FinchFactories)
 
@@ -157,8 +164,6 @@ data_type_size(MTLDataType t)
     }
 }
 
-static const void *kConstants = &kConstants;
-
 static NSMutableDictionary *
 constants(id object)
 {
@@ -189,7 +194,35 @@ constants(id object)
 
 /* --- rasterization rates --- */
 
-@implementation MTLRasterizationRateLayerDescriptor (FinchInit)
+/* A layer's samples along one axis, in memory the layer gives out pointers to. */
+@implementation MTLRasterizationRateSampleArray {
+@public
+    float *_samples;
+    NSUInteger _capacity;
+}
+static MTLRasterizationRateSampleArray *
+sample_array(NSUInteger capacity, const float *values)
+{
+    MTLRasterizationRateSampleArray *a = [[MTLRasterizationRateSampleArray alloc] init];
+    a->_samples = calloc(capacity ? capacity : 1, sizeof(float));
+    a->_capacity = a->_samples ? capacity : 0;
+    if (values && a->_capacity)
+        memcpy(a->_samples, values, capacity * sizeof(float));
+    return a;
+}
+- (void)dealloc { free(_samples); }
+- (NSNumber *)objectAtIndexedSubscript:(NSUInteger)i { return @(i < _capacity ? _samples[i] : 0.0f); }
+- (void)setObject:(NSNumber *)value atIndexedSubscript:(NSUInteger)i
+{
+    if (i < _capacity)
+        _samples[i] = value.floatValue;
+}
+@end
+
+@implementation MTLRasterizationRateLayerDescriptor {
+    MTLSize _sampleCount, _maxSampleCount;
+    MTLRasterizationRateSampleArray *_horizontal, *_vertical;
+}
 - (instancetype)initWithSampleCount:(MTLSize)sampleCount
 {
     return [self initWithSampleCount:sampleCount horizontal:NULL vertical:NULL];
@@ -198,13 +231,48 @@ constants(id object)
 {
     if (!(self = [super init]))
         return nil;
-    [self setValue:[NSValue valueWithBytes:&sampleCount objCType:@encode(MTLSize)] forKey:@"sampleCount"];
-    for (NSUInteger i = 0; i < sampleCount.width; i++)
-        self.horizontal[i] = @(horizontal ? horizontal[i] : 1.0f);
-    for (NSUInteger i = 0; i < sampleCount.height; i++)
-        self.vertical[i] = @(vertical ? vertical[i] : 1.0f);
+    sampleCount.depth = 0;
+    _sampleCount = _maxSampleCount = sampleCount;
+    _horizontal = sample_array(sampleCount.width, horizontal);
+    _vertical = sample_array(sampleCount.height, vertical);
     return self;
 }
+- (MTLSize)sampleCount { return _sampleCount; }
+- (void)setSampleCount:(MTLSize)count
+{
+    _sampleCount = MTLSizeMake(MIN(count.width, _maxSampleCount.width), MIN(count.height, _maxSampleCount.height), 0);
+}
+- (MTLSize)maxSampleCount { return _maxSampleCount; }
+- (float *)horizontalSampleStorage { return _horizontal->_samples; }
+- (float *)verticalSampleStorage { return _vertical->_samples; }
+- (MTLRasterizationRateSampleArray *)horizontal { return _horizontal; }
+- (MTLRasterizationRateSampleArray *)vertical { return _vertical; }
+- (id)copyWithZone:(NSZone *)zone
+{
+    MTLRasterizationRateLayerDescriptor *copy =
+        [[[self class] alloc] initWithSampleCount:_maxSampleCount horizontal:_horizontal->_samples vertical:_vertical->_samples];
+    copy.sampleCount = _sampleCount;
+    return copy;
+}
+- (BOOL)isEqual:(id)other
+{
+    if (self == other)
+        return YES;
+    if (![other isKindOfClass:[MTLRasterizationRateLayerDescriptor class]])
+        return NO;
+    MTLRasterizationRateLayerDescriptor *o = other;
+    return _sampleCount.width == o->_sampleCount.width && _sampleCount.height == o->_sampleCount.height &&
+           !memcmp(_horizontal->_samples, o->_horizontal->_samples, _sampleCount.width * sizeof(float)) &&
+           !memcmp(_vertical->_samples, o->_vertical->_samples, _sampleCount.height * sizeof(float));
+}
+- (NSUInteger)hash { return _sampleCount.width * 31 + _sampleCount.height; }
+@end
+
+@implementation MTLRasterizationRateLayerArray
+- (MTLRasterizationRateLayerDescriptor *)objectAtIndexedSubscript:(NSUInteger)i { return FinchMTLArrayPeek(self, i); }
+- (void)setObject:(MTLRasterizationRateLayerDescriptor *)layer atIndexedSubscript:(NSUInteger)i { FinchMTLArrayStore(self, i, layer); }
+- (BOOL)isEqual:(id)other { return FinchMTLEqual(self, other); }
+- (NSUInteger)hash { return FinchMTLHash(self); }
 @end
 
 @implementation MTLRasterizationRateMapDescriptor (FinchFactories)
@@ -229,13 +297,84 @@ constants(id object)
         [d setLayer:layers[i] atIndex:i];
     return d;
 }
-- (NSUInteger)layerCount { return FinchMTLArrayCount(self.layers); }
+/* Up to the first index without a layer. */
+- (NSUInteger)layerCount
+{
+    NSUInteger count = 0;
+    while (self.layers[count])
+        count++;
+    return count;
+}
 - (MTLRasterizationRateLayerDescriptor *)layerAtIndex:(NSUInteger)layerIndex
 {
-    return layerIndex < self.layerCount ? self.layers[layerIndex] : nil;
+    return self.layers[layerIndex];
 }
 - (void)setLayer:(MTLRasterizationRateLayerDescriptor *)layer atIndex:(NSUInteger)layerIndex { self.layers[layerIndex] = layer; }
 @end
+
+/* --- tensors, attachment maps and Metal 4's inputs --- */
+
+@implementation MTLTensorExtents (FinchValues)
+- (instancetype)initWithRank:(NSUInteger)rank values:(const NSInteger *)values
+{
+    if (rank > MTL_TENSOR_MAX_RANK || (rank && !values) || !(self = [super init]))
+        return nil;
+    [self setValue:@(rank) forKey:@"rank"];
+    for (NSUInteger i = 0; i < rank; i++)
+        FinchMTLArrayStore(self, i, @(values[i]));
+    return self;
+}
+- (NSInteger)extentAtDimensionIndex:(NSUInteger)index
+{
+    NSNumber *extent = FinchMTLArrayPeek(self, index);
+    return extent ? extent.integerValue : -1;
+}
+/* (Values that don't change: properties that copy them keep them.) */
+- (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+
+/* An index maps to itself unless told otherwise. */
+@implementation MTLLogicalToPhysicalColorAttachmentMap (FinchValues)
+- (void)setPhysicalIndex:(NSUInteger)physical forLogicalIndex:(NSUInteger)logical
+{
+    FinchMTLArrayStore(self, logical, physical == logical ? nil : @(physical));
+}
+- (NSUInteger)getPhysicalIndexForLogicalIndex:(NSUInteger)logical
+{
+    NSNumber *physical = FinchMTLArrayPeek(self, logical);
+    return physical ? physical.unsignedIntegerValue : logical;
+}
+@end
+
+@implementation MTL4MachineLearningPipelineDescriptor (FinchInputs)
+- (void)setInputDimensions:(MTLTensorExtents *)dimensions atBufferIndex:(NSInteger)index
+{
+    FinchMTLArrayStore(self, (NSUInteger)index, (id)dimensions == NSNull.null ? nil : dimensions);
+}
+- (void)setInputDimensions:(NSArray<MTLTensorExtents *> *)dimensions withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setInputDimensions:dimensions[i] atBufferIndex:(NSInteger)(range.location + i)];
+}
+- (MTLTensorExtents *)inputDimensionsAtBufferIndex:(NSInteger)index { return FinchMTLArrayPeek(self, (NSUInteger)index); }
+@end
+
+/* (No queue calls them: there's no device.) */
+@implementation MTL4CommitOptions (FinchFeedback)
+- (void)addFeedbackHandler:(MTL4CommitFeedbackHandler)handler
+{
+    FinchMTLArrayStore(self, FinchMTLArrayCount(self), [handler copy]);
+}
+@end
+
+#define FACTORY(cls, name) \
+    @implementation cls (FinchFactory) \
+    +(cls *)name { return [[self alloc] init]; } \
+    @end
+FACTORY(MTLFunctionDescriptor, functionDescriptor)
+FACTORY(MTLIntersectionFunctionTableDescriptor, intersectionFunctionTableDescriptor)
+FACTORY(MTLLinkedFunctions, linkedFunctions)
+FACTORY(MTLVisibleFunctionTableDescriptor, visibleFunctionTableDescriptor)
 
 /* --- function stitching graphs (values) --- */
 

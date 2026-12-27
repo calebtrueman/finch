@@ -9,6 +9,9 @@ id FinchMTLArrayGet(id array, NSUInteger index, NSString *elementClass);
 void FinchMTLArraySet(id array, NSUInteger index, id element);
 /* (setting one that keeps the object itself, as the rasterization rate arrays do) */
 void FinchMTLArrayStore(id array, NSUInteger index, id element);
+/* What was set at an index, or nil; and forgetting them all. */
+id FinchMTLArrayPeek(id array, NSUInteger index);
+void FinchMTLArrayClear(id array);
 /* One more than the highest index set. */
 NSUInteger FinchMTLArrayCount(id array);
 /* Descriptors as values: a copy with every property copied, equality and hash by them. */

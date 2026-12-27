@@ -236,8 +236,10 @@ public struct UnsafeMutableMIDIEventListPointer: Sequence {
 
 /// (MIDIEventListAdd is imported as never returning NULL.)
 @_silgen_name("MIDIEventListAdd")
-private func eventListAdd(_ list: UnsafeMutablePointer<MIDIEventList>, _ listSize: Int, _ last: UnsafeMutablePointer<MIDIEventPacket>, _ time: MIDITimeStamp,
-                           _ count: Int, _ words: UnsafePointer<UInt32>) -> UnsafeMutablePointer<MIDIEventPacket>?
+private func eventListAdd(
+    _ list: UnsafeMutablePointer<MIDIEventList>, _ listSize: Int, _ last: UnsafeMutablePointer<MIDIEventPacket>, _ time: MIDITimeStamp,
+    _ count: Int, _ words: UnsafePointer<UInt32>
+) -> UnsafeMutablePointer<MIDIEventPacket>?
 
 extension MIDIEventList {
     /// A list with its own memory.
@@ -257,11 +259,15 @@ extension MIDIEventList {
 
         /// Nil if there is no room for it.
         @discardableResult
-        public func append(timestamp: MIDITimeStamp, words: [UInt32]) -> UnsafePointer<MIDIEventPacket>? { list.append(timestamp: timestamp, words: words) }
+        public func append(timestamp: MIDITimeStamp, words: [UInt32]) -> UnsafePointer<MIDIEventPacket>? {
+            list.append(timestamp: timestamp, words: words)
+        }
 
         public func clear() { list.clear() }
         public var count: Int { list.count }
         public func withUnsafePointer<Result>(_ body: (UnsafePointer<MIDIEventList>) -> Result) -> Result { body(list.pointer) }
-        public func withUnsafeMutableMIDIEventListPointer<Result>(_ body: (inout UnsafeMutableMIDIEventListPointer) -> Result) -> Result { body(&list) }
+        public func withUnsafeMutableMIDIEventListPointer<Result>(_ body: (inout UnsafeMutableMIDIEventListPointer) -> Result) -> Result {
+            body(&list)
+        }
     }
 }
