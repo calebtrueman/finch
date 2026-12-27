@@ -158,11 +158,13 @@ func refusals() {
         let listener = listen(serverOptions, connection: server.accept)
         let connection = connect(listener.port!, clientOptions)
         connection.send(content: Data("a secret".utf8), completion: .idempotent)
-        watch(connection, client)
+        /* (a server's refusal may come before the ready connection is asked about itself) */
+        watch(connection, client, shows: clientEnds != "state failed")
         client.wait(clientEnds)
         server.whole.wait(serverEnds)
         pause(0.1)
         show(title, client, server.whole, server.streams[0])
+        if clientEnds == "state failed" { print("  the client's, once it's over: \(describe(quic(connection)))") }
         connection.cancel()
         listener.cancel()
     }
@@ -306,6 +308,8 @@ func groups(_ title: String, port: NWEndpoint.Port?) {
         quic(stream)?.streamApplicationErrorCode = 9
         stream.cancel()
         inbound.wait("state failed")
+        log.wait("state cancelled")
+        log.wait("received ")
         log.dump()
     }
     quic(group.metadata(definition: NWProtocolQUIC.definition))?.applicationError = .init(code: 42, reason: "enough")
