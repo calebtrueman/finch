@@ -61,6 +61,13 @@ typedef NS_ENUM(NSUInteger, OverlayState) { OverlayHidden, OverlayThumbShown, Ov
     BOOL _overlay, _small, _inside;
 }
 
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)style
+{
+    if (controlSize == NSControlSizeSmall || controlSize == NSControlSizeMini)
+        return style == NSScrollerStyleOverlay ? 15 : 13;
+    return 17;
+}
+
 + (NSScrollerImp *)scrollerImpWithStyle:(NSScrollerStyle)style controlSize:(NSControlSize)controlSize horizontal:(BOOL)horizontal
                    replacingScrollerImp:(NSScrollerImp *)previous
 {

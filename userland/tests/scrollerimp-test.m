@@ -8,6 +8,7 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
 @interface NSScrollerImp : NSObject
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)c scrollerStyle:(NSScrollerStyle)s;
 + (id)scrollerImpWithStyle:(NSScrollerStyle)s controlSize:(NSControlSize)c horizontal:(BOOL)h replacingScrollerImp:(id)p;
 @property NSSize boundsSize;
 @property CGFloat knobProportion, trackAlpha, knobAlpha, uiStateTransitionProgress, expansionTransitionProgress;
@@ -53,10 +54,57 @@ extern void _NSInitializeKillRing(void), _NSAppendToKillRing(NSString *), _NSPre
 extern NSString *_NSYankFromKillRing(void);
 extern NSString *_NSPathForSystemFramework(NSString *);
 
+/* Where a view inside another draws when it's asked to draw in a context of one's own (WebKit's frames within a page). */
+@interface Painted : NSView
+@property BOOL upsideDown;
+@end
+@implementation Painted
+- (BOOL)isFlipped { return self.upsideDown; }
+- (void)drawRect:(NSRect)rect
+{
+    [[NSColor colorWithDeviceRed:0 green:0 blue:1 alpha:1] set];
+    NSRectFill(rect);
+    [[NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:1] set];
+    NSRectFill(NSMakeRect(self.bounds.origin.x, self.bounds.origin.y, 5, 5));
+}
+@end
+
+static void
+elsewhere(void)
+{
+    const NSRect rects[] = {{{0, 0}, {30, 20}}, {{4, 3}, {10, 6}}, {{8, 11}, {10, 6}}};
+    for (int k = 0; k < 12; k++) {
+        Painted *outer = [[Painted alloc] initWithFrame:NSMakeRect(3, 4, 60, 60)], *inner = [[Painted alloc] initWithFrame:NSMakeRect(20, 25, 30, 20)];
+        inner.upsideDown = k & 1, outer.upsideDown = (k & 2) != 0;
+        [outer addSubview:inner];
+        if (k >= 8)
+            [inner setBoundsOrigin:NSMakePoint(7, 9)];
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:70 pixelsHigh:70 bitsPerSample:8 samplesPerPixel:4
+                                                                          hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+        memset(rep.bitmapData, 0, (size_t)rep.bytesPerRow * 70);
+        [inner displayRectIgnoringOpacity:rects[k / 4] inContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+        printf("in a context, flipped %d in %d, %s:", k & 1, (k >> 1) & 1, NSStringFromRect(rects[k / 4]).UTF8String);
+        for (int c = 0; c < 3; c += 2) {
+            int left = 70, top = 70, right = -1, bottom = -1;
+            for (int y = 0; y < 70; y++)
+                for (int x = 0; x < 70; x++) {
+                    const unsigned char *p = rep.bitmapData + y * rep.bytesPerRow + x * 4;
+                    if (p[3] > 200 && p[c] > 200)
+                        left = MIN(left, x), top = MIN(top, y), right = MAX(right, x), bottom = MAX(bottom, y);
+                }
+            printf(" %s %d,%d to %d,%d", c ? "blue" : "red", left, top, right, bottom);
+        }
+        printf("\n");
+    }
+}
+
 static void
 scrollers(void)
 {
     Class imp = NSClassFromString(@"NSScrollerImp");
+    for (int style = 0; style < 2; style++)
+        for (int size = 0; size < 5; size++)
+            printf("width, style %d size %d: %g\n", style, size, [imp scrollerWidthForControlSize:size scrollerStyle:style]);
     for (int style = 0; style < 2; style++)
         for (int size = 0; size < 2; size++) {
             NSScrollerImp *i = [imp scrollerImpWithStyle:style controlSize:size horizontal:NO replacingScrollerImp:nil];
@@ -156,6 +204,7 @@ main(void)
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         scrollers();
+        elsewhere();
 
         for (double d = -100; d <= 1000; d += d < 20 ? 20 : 240)
             printf("elastic %g: %.4f back %.4f\n", d, _NSElasticDeltaForReboundDelta(d), _NSReboundDeltaForElasticDelta(d));

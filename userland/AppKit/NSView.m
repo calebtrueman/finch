@@ -1187,7 +1187,13 @@ to_backing(NSView *self)
 
 - (void)displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context
 {
-    FinchViewDrawTree(self, [context CGContext], rect, NO);
+    /* As Apple's: in the view's own space, wherever it is in its window, and for a flipped view upside down within `rect`. */
+    CGContextRef cg = [context CGContext];
+    CGContextSaveGState(cg);
+    if ([self isFlipped])
+        CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, 0, -1, 0, NSMinY(rect) + NSMaxY(rect)));
+    FinchViewDrawTree(self, cg, rect, YES);
+    CGContextRestoreGState(cg);
 }
 
 - (void)viewWillDraw
