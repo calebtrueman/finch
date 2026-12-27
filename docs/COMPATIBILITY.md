@@ -6,7 +6,7 @@ This report compares public C declarations and SDK export lists, Objective-C cla
 
 Behavior-verified counts come from item IDs in build/compat-results/*.json. Generated comparison records count only when the item's run matches the saved SDK, test code, and Finch image for this report, the Finch image was loaded during the run, and both sides produced output. Standalone verified IDs without item records are kept as history but are not counted. These checks cover the recorded safe inputs, not every input an API can accept. Constant checks also merge into the framework files. The full name-by-name report is kept in build/api-coverage.json.
 
-Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or dylibs).
+Overall: **62.6%** (335,670 of 535,962 API items across 842 parsed frameworks or dylibs).
 
 7 frameworks or dylibs had a parse or load issue and are left out of the overall percentage. 141 parsed successfully but had no public macOS API items.
 
@@ -30,7 +30,7 @@ Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or
 | AdServices | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | AdSupport | 3 | 0 | 3 | 0.0% | 0/3 | complete |
 | AppIntents | 4,043 | 857 | 3,186 | 21.2% | 0/4043 | complete |
-| AppKit | 18,588 | 16,943 | 1,645 | 91.2% | 2257/18588 | complete |
+| AppKit | 18,588 | 16,975 | 1,613 | 91.3% | 2257/18588 | complete |
 | AppleConvergedTransport | 14 | 0 | 14 | 0.0% | 0/14 | complete |
 | AppleScriptKit | 96 | 0 | 96 | 0.0% | 0/96 | complete |
 | AppleScriptObjC | 1 | 0 | 1 | 0.0% | 0/1 | complete |
@@ -85,7 +85,7 @@ Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or
 | ClassKit | 176 | 0 | 176 | 0.0% | 0/176 | complete |
 | ClassKitUI | 20 | 0 | 20 | 0.0% | 0/20 | complete |
 | CloudKit | 1,208 | 483 | 725 | 40.0% | 0/1208 | complete |
-| Cocoa | 19,546 | 17,493 | 2,053 | 89.5% | 0/19546 | complete |
+| Cocoa | 19,546 | 17,521 | 2,025 | 89.6% | 0/19546 | complete |
 | Collaboration | 48 | 0 | 48 | 0.0% | 0/48 | complete |
 | ColorSync | 205 | 205 | 0 | 100.0% | 150/205 | complete |
 | Combine | 1,299 | 1,292 | 7 | 99.5% | 0/1299 | complete |
@@ -130,7 +130,7 @@ Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or
 | CreateMLComponents | 2,258 | 0 | 2,258 | 0.0% | 0/2258 | complete |
 | CryptoKit | 727 | 673 | 54 | 92.6% | 0/727 | complete |
 | CryptoTokenKit | 221 | 154 | 67 | 69.7% | 0/221 | complete |
-| DataDetection | 123 | 0 | 123 | 0.0% | 0/123 | complete |
+| DataDetection | 123 | 123 | 0 | 100.0% | 0/123 | complete |
 | DeclaredAgeRange | 50 | 0 | 50 | 0.0% | 0/50 | complete |
 | DeveloperToolsSupport | 56 | 56 | 0 | 100.0% | 0/56 | complete |
 | DeviceActivity | 10 | 0 | 10 | 0.0% | 0/10 | complete |
@@ -732,7 +732,7 @@ Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or
 | swift/libswift_time | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswift_Volatile | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswiftAccelerate | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| swift/libswiftAppKit | 18,588 | 15,250 | 3,338 | 82.0% | 0/18588 | complete |
+| swift/libswiftAppKit | 18,588 | 15,280 | 3,308 | 82.2% | 0/18588 | complete |
 | swift/libswiftAppleArchive | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswiftARKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswiftAVFoundation | 671 | 493 | 178 | 73.5% | 0/671 | complete |
@@ -815,7 +815,7 @@ Overall: **62.5%** (335,185 of 535,962 API items across 842 parsed frameworks or
 | SwiftData | 630 | 227 | 403 | 36.0% | 0/630 | complete |
 | SwiftUI | 8,816 | 5,310 | 3,506 | 60.2% | 0/8816 | complete |
 | SwiftUICore | 3,803 | 2,420 | 1,383 | incomplete | 0/3803 | incomplete |
-| Symbols | 276 | 0 | 276 | 0.0% | 0/276 | complete |
+| Symbols | 276 | 272 | 4 | 98.6% | 0/276 | complete |
 | SyncServices | 280 | 0 | 280 | 0.0% | 0/280 | complete |
 | System | 7,267 | 2 | 7,265 | incomplete | 0/7267 | incomplete |
 | SystemConfiguration | 467 | 467 | 0 | 100.0% | 300/467 | complete |
@@ -975,7 +975,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | Cinematic | 284 |
 | libmecabra | 281 |
 | SyncServices | 280 |
-| Symbols | 276 |
 | WebKit/WebKitLegacy | 271 |
 | PhotosUI | 268 |
 | swift/libswiftPhotosUI | 268 |
@@ -1043,7 +1042,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | GLUT | 127 |
 | libIOAccessoryManager | 127 |
 | libheimdal-asn1 | 124 |
-| DataDetection | 123 |
 | libnfshared | 121 |
 | ApplicationServices/ColorSyncLegacy | 120 |
 | ApplicationServices/SpeechSynthesis | 119 |
@@ -1347,7 +1345,7 @@ Priority score is missing API items multiplied by the number of apps app-sweep.p
 | WebKit | 2,908 | 38 | 110,504 |
 | SwiftUI | 3,506 | 26 | 91,156 |
 | AppIntents | 3,186 | 16 | 50,976 |
-| AppKit | 1,645 | 21 | 34,545 |
+| AppKit | 1,613 | 21 | 33,873 |
 | MetalPerformanceShaders | 2,675 | 8 | 21,400 |
 | Carbon | 1,305 | 12 | 15,660 |
 | ApplicationServices | 1,005 | 15 | 15,075 |

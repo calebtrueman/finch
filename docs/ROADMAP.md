@@ -17,7 +17,7 @@ checked when its stated scope is done and tested; follow-on work gets its own it
 |---|---|
 | Kernel | XNU (`xnu-12377.101.15`) built from source boots Finch in QEMU (Tier 1) and in a VZ guest (Tier 2). Platform drivers are Apple's, loaded from macOS. Bare metal is paused. |
 | Userland | Done for the VMs: Finch's init, libSystem, daemons, login, accounts, sandbox (Finch's SBPL compiler and kernel policy), keychains, authorization, cron, configd, Disk Arbitration, Bonjour. |
-| Frameworks | 62.5% of the macOS 26.4 SDK's 535,962 public API items are present ([COMPATIBILITY.md](COMPATIBILITY.md)), with generated Apple-vs-Finch comparison tests for behaviour. Biggest gaps: Matter, System.framework, NetworkExtension, GameKit, RealityKit, Network's Swift API. |
+| Frameworks | 62.6% of the macOS 26.4 SDK's 535,962 public API items are present ([COMPATIBILITY.md](COMPATIBILITY.md)), with generated Apple-vs-Finch comparison tests for behaviour. Biggest gaps: Matter, System.framework, NetworkExtension, GameKit, RealityKit, Network's Swift API. |
 | Apps | Apple's apps run sandboxed in the VM; the 19 "Ready" apps launch, and 10 have scripted task tests (Calculator, TextEdit, Stickies, Script Editor, Terminal, Grapher, Digital Color Meter, Console, Magnifier, ColorSync Utility). See [APPS.md](APPS.md). |
 | Desktop | Finch's window server and Fieldwork design: themed windows, controls, menus, Night mode, the Instrument Bar and the Rail. Workbenches and window behaviour are open. |
 | Release | Not releasable yet: no installed system on real hardware, no switching of booted system versions, daily-use checks open. |
