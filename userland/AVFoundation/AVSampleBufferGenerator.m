@@ -150,7 +150,8 @@
     }
     AVFMovie *movie = [(AVURLAsset *)_finchAsset _finchMovie];
     AVFSample source = track->samples[index];
-    if (!movie || source.offset > movie->data.length || source.size > movie->data.length - source.offset ||
+    NSData *file = movie ? AVFDataOfSample(track, &source, source.size, movie->data) : nil;
+    if (!file ||
         source.description >= track->formatDescriptions.count || !track->timescale) {
         if (outError)
             *outError = AVFError(AVErrorOperationNotSupportedForAsset, nil);
@@ -161,7 +162,7 @@
     OSStatus status = CMBlockBufferCreateWithMemoryBlock(NULL, NULL, source.size, NULL, NULL, 0, source.size,
                                                          kCMBlockBufferAssureMemoryNowFlag, &block);
     if (!status)
-        status = CMBlockBufferReplaceDataBytes((const uint8_t *)movie->data.bytes + source.offset, block, 0, source.size);
+        status = CMBlockBufferReplaceDataBytes((const uint8_t *)file.bytes + source.offset, block, 0, source.size);
     if (status || !block) {
         if (block) CFRelease(block);
         if (outError)

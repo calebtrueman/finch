@@ -16,6 +16,43 @@
 @implementation AVFMetadataEntry
 @end
 
+@implementation AVFMediaFile {
+    NSMutableArray<NSData *> *_mapped; /* (the last is the longest; the others may still be read from) */
+}
++ (instancetype)fileWithURL:(NSURL *)url
+{
+    AVFMediaFile *f = [AVFMediaFile new];
+    f->url = url;
+    return f;
+}
+- (NSData *)dataReaching:(uint64_t)end
+{
+    @synchronized(self) {
+        NSData *last = _mapped.lastObject;
+        if (last.length >= end)
+            return last;
+        NSData *now = url.isFileURL ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL] : nil;
+        if (now.length < end)
+            return nil;
+        if (!_mapped)
+            _mapped = [NSMutableArray array];
+        [_mapped addObject:now];
+        return now;
+    }
+}
+@end
+
+NSData *
+AVFDataOfSample(const AVFTrack *track, const AVFSample *sample, uint64_t bytes, NSData *own)
+{
+    uint64_t end = sample->offset + bytes;
+    if (end < bytes)
+        return nil;
+    if (!sample->file)
+        return end <= own.length ? own : nil;
+    return sample->file <= track->files.count ? [track->files[sample->file - 1u] dataReaching:end] : nil;
+}
+
 @implementation AVFTrack
 - (void)dealloc
 {
@@ -108,6 +145,8 @@ read_matrix(const uint8_t *m)
 }
 
 /* Macintosh language codes, as QuickTime's user data and old 'mdhd's give them. */
+static NSString *packed_language(uint32_t v);
+
 static NSString *
 mac_language(uint32_t code)
 {
@@ -116,6 +155,16 @@ mac_language(uint32_t code)
                                       @"th", @"ko", @"lt", @"pl", @"hu", @"et", @"lv", @"se", @"fo", @"fa", @"ru",
                                       @"zh-Hans", @"nl-BE", @"ga", @"sq", @"ro", @"cs", @"sk", @"sl"};
     return code < sizeof names / sizeof names[0] ? names[code] : nil;
+}
+
+/* A user-data text's language: a Macintosh code, or packed letters. */
+static NSString *
+text_language(uint32_t code)
+{
+    if (code < 0x400 || code == 0x7FFF)
+        return code == 0x7FFF ? @"und" : mac_language(code);
+    NSString *iso = packed_language(code);
+    return [iso isEqualToString:@"und"] ? iso : [NSLocale canonicalLanguageIdentifierFromString:iso];
 }
 
 /* An 'mdhd' language: packed ISO 639-2/T letters, or a Macintosh code below 0x400. */
@@ -166,7 +215,8 @@ read_udta(Span s, NSMutableArray<AVFMetadataEntry *> *out)
                 e->key = @((int32_t)type);
                 e->value = [[NSString alloc] initWithBytes:t.p + 4 length:len encoding:NSUTF8StringEncoding]
                                ?: [[NSString alloc] initWithBytes:t.p + 4 length:len encoding:NSMacOSRomanStringEncoding];
-                e->language = mac_language(lang);
+                e->language = text_language(lang);
+                e->dataType = lang < 0x400 || lang == 0x7FFF ? nil : (__bridge NSString *)kCMMetadataBaseDataType_UTF8;
                 [out addObject:e];
                 t.p += 4 + len;
                 t.n -= 4 + len;
@@ -176,6 +226,15 @@ read_udta(Span s, NSMutableArray<AVFMetadataEntry *> *out)
             e->keySpace = @"udta";
             e->key = @((int32_t)type);
             e->value = [NSData dataWithBytes:body.p length:body.n];
+            if (type == 'tnam' && body.n >= 6) { /* a full box: the language, then the text and a zero */
+                const char *text = (const char *)body.p + 6;
+                e->value = [[NSString alloc] initWithBytes:text length:strnlen(text, body.n - 6) encoding:NSUTF8StringEncoding] ?: e->value;
+                e->language = text_language(be16(body.p + 4));
+                e->dataType = (__bridge NSString *)kCMMetadataBaseDataType_UTF8;
+            } else if (type == 'tagc' || type == 'name') {
+                e->value = [[NSString alloc] initWithData:e->value encoding:NSUTF8StringEncoding] ?: e->value;
+                e->dataType = (__bridge NSString *)kCMMetadataBaseDataType_RawData;
+            }
             [out addObject:e];
         }
     }
@@ -312,8 +371,9 @@ not_a_movie(void)
 
 /* The samples, from the sample table's boxes. */
 static void
-read_sample_table(AVFTrack *t, Span stbl, bool quickTime)
+read_sample_table(AVFTrack *t, Span stbl, bool quickTime, const uint16_t *files, uint32_t fileCount)
 {
+    NSMutableArray<NSNumber *> *fileOf = [NSMutableArray array]; /* by sample description */
     Span stsd, stts, ctts, stss, stsc, stsz, stco;
     bool haveCo64 = false;
     if (find_box(stbl, 'stsd', &stsd) && stsd.n >= 8) {
@@ -345,6 +405,9 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime)
             }
             if (fd) {
                 [t->formatDescriptions addObject:(__bridge id)fd];
+                [t->storedDescriptions addObject:[NSData dataWithBytes:s.p length:size]];
+                uint32_t reference = size >= 16 ? be16(s.p + 14) : 1;
+                [fileOf addObject:@(reference >= 1 && reference <= fileCount ? files[reference - 1] : 0)];
                 CFRelease(fd);
             }
             s.p += size;
@@ -417,6 +480,7 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime)
             for (uint32_t k = 0; k < perChunk && sample < count; k++, sample++, inChunk++) {
                 t->samples[sample].offset = offset;
                 t->samples[sample].description = desc ? desc - 1 : 0;
+                t->samples[sample].file = desc >= 1 && desc <= fileOf.count ? fileOf[desc - 1].unsignedShortValue : 0;
                 t->samples[sample].chunkIndex = c;
                 t->samples[sample].chunkSampleIndex = k;
                 t->samples[sample].chunkHasUniformSampleSizes = uniform != 0;
@@ -470,11 +534,15 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime)
 }
 
 static AVFTrack *
-read_track(Span trak, bool quickTime)
+read_track(Span trak, bool quickTime, NSURL *url)
 {
     AVFTrack *t = [AVFTrack new];
     t->formatDescriptions = [NSMutableArray array];
+    t->storedDescriptions = [NSMutableArray array];
+    t->files = [NSMutableArray array];
+    t->url = url;
     t->userData = [NSMutableArray array];
+    t->metadata = [NSMutableArray array];
     t->matrix = CGAffineTransformIdentity;
     t->language = @"und";
     t->selfContained = YES;
@@ -539,6 +607,8 @@ read_track(Span trak, bool quickTime)
                         t->edits[i].mediaTime = (int32_t)be32(e + 4);
                         t->edits[i].rate = fixed1616(be32(e + 8));
                     }
+                    if (t->edits[i].mediaTime < 0)
+                        t->edits[i].rate = 1; /* (0 is what AVMutableMovie marks gaps with) */
                 }
             }
         }
@@ -564,15 +634,52 @@ read_track(Span trak, bool quickTime)
                                                          encoding:NSUTF8StringEncoding];
         if (find_box(mdia, 'minf', &minf)) {
             Span dinf, stbl;
+            NSMutableData *files = [NSMutableData data];
+            uint32_t fileCount = 0;
             if (find_box(minf, 'dinf', &dinf)) {
                 Span dref;
-                if (find_box(dinf, 'dref', &dref) && dref.n >= 16)
-                    t->selfContained = (be32(dref.p + 8 + 8) & 1) != 0;
+                if (find_box(dinf, 'dref', &dref) && dref.n >= 8) {
+                    Span list = {dref.p + 8, dref.n - 8}, entry;
+                    uint32_t kind, count = be32(dref.p + 4);
+                    while (fileCount < count && fileCount < UINT16_MAX && next_box(&list, &kind, &entry) && entry.n >= 4) {
+                        uint16_t file = 0;
+                        if (!(be32(entry.p) & 1)) {
+                            AVFMediaFile *f = [AVFMediaFile new];
+                            if (kind == 'url ') {
+                                const char *text = (const char *)entry.p + 4;
+                                NSString *location = [[NSString alloc] initWithBytes:text length:strnlen(text, entry.n - 4) encoding:NSUTF8StringEncoding];
+                                f->url = location.length ? [NSURL URLWithString:location relativeToURL:url].absoluteURL : nil;
+                            }
+                            [t->files addObject:f];
+                            file = (uint16_t)t->files.count;
+                            t->selfContained = NO;
+                        }
+                        [files appendBytes:&file length:sizeof file];
+                        fileCount++;
+                    }
+                }
+            }
+            if (t->handler != 'vide' && t->handler != 'soun') {
+                Span rest = minf, body;
+                uint32_t kind;
+                while (!t->mediaHeader && next_box(&rest, &kind, &body))
+                    if (kind == 'gmhd' || kind == 'nmhd' || kind == 'sthd' || kind == 'hmhd')
+                        t->mediaHeader = [NSData dataWithBytes:body.p - 8 length:body.n + 8];
             }
             if (find_box(minf, 'stbl', &stbl))
-                read_sample_table(t, stbl, quickTime);
+                read_sample_table(t, stbl, quickTime, files.bytes, fileCount);
         }
     }
+    Span tapt, aperture, tmeta;
+    if (find_box(trak, 'tapt', &tapt)) {
+        CGSize *sizes[] = {&t->cleanAperture, &t->productionAperture, &t->encodedPixels};
+        const uint32_t kinds[] = {'clef', 'prof', 'enof'};
+        for (int i = 0; i < 3; i++)
+            if (find_box(tapt, kinds[i], &aperture) && aperture.n >= 12)
+                *sizes[i] = CGSizeMake(fixed1616(be32(aperture.p + 4)), fixed1616(be32(aperture.p + 8)));
+    }
+    if (find_box(trak, 'meta', &tmeta))
+        read_meta(tmeta, t->metadata);
     if (find_box(trak, 'udta', &udta))
         read_udta(udta, t->userData);
     return t;
@@ -580,7 +687,9 @@ read_track(Span trak, bool quickTime)
 
 @implementation AVFMovie
 
-+ (instancetype)movieWithData:(NSData *)data error:(NSError **)error
++ (instancetype)movieWithData:(NSData *)data error:(NSError **)error { return [self movieWithData:data URL:nil error:error]; }
+
++ (instancetype)movieWithData:(NSData *)data URL:(NSURL *)url error:(NSError **)error
 {
     Span file = {data.bytes, data.length};
     AVFMovie *m = [AVFMovie new];
@@ -635,7 +744,7 @@ read_track(Span trak, bool quickTime)
     Span s = moov;
     while (next_box(&s, &type, &body))
         if (type == 'trak') {
-            AVFTrack *t = read_track(body, m->quickTime);
+            AVFTrack *t = read_track(body, m->quickTime, url);
             if (t)
                 [m->tracks addObject:t];
         }

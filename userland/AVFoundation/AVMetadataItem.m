@@ -117,6 +117,7 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
     m->_identifier = [AVMetadataItem identifierForKey:entry->key keySpace:entry->keySpace];
     if (entry->language)
         m->_locale = [NSLocale localeWithLocaleIdentifier:entry->language];
+    m->_extendedLanguageTag = entry->language;
     return m;
 }
 

@@ -24,7 +24,19 @@ typedef struct {
     bool chunkHasUniformSampleSizes;
     bool sync;
     uint8_t dependency;    /* the sample dependency table's byte (dependsOn, isDependedOn, hasRedundancy), or 0 */
+    uint16_t file;         /* 0: the movie's own data; else 1 + the index in the track's files */
 } AVFSample;
+
+/* Another file that a track's samples are in. */
+@interface AVFMediaFile : NSObject {
+@public
+    NSURL *url;            /* nil: one that can't be found (an alias, or not a file) */
+    NSString *location;    /* what a header is to say, when that isn't the URL */
+}
++ (instancetype)fileWithURL:(NSURL *)url;
+/* The file's bytes, if there are as many (it may be one that is being written). */
+- (NSData *)dataReaching:(uint64_t)end;
+@end
 
 typedef struct {
     int64_t duration;      /* movie timescale */
@@ -58,13 +70,21 @@ typedef struct {
     CGSize dimensions;
     NSString *language, *extendedLanguage;
     NSMutableArray *formatDescriptions; /* CMFormatDescriptionRef */
+    NSMutableArray *storedDescriptions; /* the sample entries they were read from (NSData), or NSNull */
+    NSData *mediaHeader;   /* 'gmhd', 'nmhd' or another, for media that is neither pictures nor sound */
+    NSURL *url;            /* where the movie's own data is, or nil */
+    NSMutableArray<AVFMediaFile *> *files;
+    CGSize cleanAperture, productionAperture, encodedPixels; /* 'tapt', or zero */
     AVFSample *samples;
     size_t sampleCount;
+    size_t sampleRoom;     /* (a movie that is edited: how many fit) */
+    uint32_t lastChunk;
+    NSMutableArray<NSData *> *oldSamples; /* outgrown, and maybe still being read */
     uint64_t totalBytes;
     BOOL hasDependencies;  /* the samples' dependencies are in the file */
     AVFEdit *edits;
     size_t editCount;
-    NSMutableArray<AVFMetadataEntry *> *userData;
+    NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
     NSMutableArray<NSString *> *trackAssociationTypes;
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *trackReferences;
     BOOL selfContained;
@@ -88,7 +108,21 @@ typedef struct {
 }
 /* Read from the file's bytes; nil, with *error, if they aren't a movie. */
 + (instancetype)movieWithData:(NSData *)data error:(NSError **)error;
+/* From a file, whose references to others may be relative to it. */
++ (instancetype)movieWithData:(NSData *)data URL:(NSURL *)url error:(NSError **)error;
 @end
+
+/* A 'ftyp' and 'moov' for a movie (AVFMovieHeader.m), for a file at a URL (nil: for none, so that
+   everything is a reference). ISO movies can't refer to other files. nil: it can't be written. */
+NSData *AVFMovieHeader(AVFMovie *movie, NSURL *destination, BOOL quickTime, NSArray<NSData *> *metadata,
+                       NSArray<NSData *> *(^trackMetadata)(AVFTrack *));
+/* Whether MPEG-4 files can hold a movie's formats. */
+BOOL AVFMovieFitsMPEG4(AVFMovie *movie);
+BOOL AVFSameFile(NSURL *a, NSURL *b);
+
+/* The data that holds some bytes from a sample on: the movie's own or another file's; nil if there
+   aren't that many. */
+NSData *AVFDataOfSample(const AVFTrack *track, const AVFSample *sample, uint64_t bytes, NSData *own);
 
 /* A four-character code as AVFoundation's identifiers write it ("%A9nam"). */
 NSString *AVFKeyString(FourCharCode key);

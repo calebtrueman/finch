@@ -534,6 +534,7 @@ build/userland/finch-avvideocomposition-test /usr/local/bin/finch-avvideocomposi
 build/userland/finch-avmedia-selection-test /usr/local/bin/finch-avmedia-selection-test
 build/userland/finch-avwriter-media-test /usr/local/bin/finch-avwriter-media-test
 build/userland/finch-avmovie-test /usr/local/bin/finch-avmovie-test
+build/userland/finch-avmutable-movie-test /usr/local/bin/finch-avmutable-movie-test
 build/userland/finch-avrender-sync-test /usr/local/bin/finch-avrender-sync-test
 build/userland/finch-avasset-compat-test /usr/local/bin/finch-avasset-compat-test
 build/userland/finch-avvariant-test /usr/local/bin/finch-avvariant-test

@@ -283,7 +283,7 @@ displayed(AVFSegment *s, const AVFSample *sample)
     BOOL disposable = (s.dependency & 0x0C) == 0x08;
     if (!shown && disposable)
         return;
-    CMBlockBufferRef block = block_of(segment->data, s.offset, s.size);
+    CMBlockBufferRef block = block_of(AVFDataOfSample(t, &s, s.size, segment->data), s.offset, s.size);
     CMTime pts = media_time(t, s.decodeTime + s.compositionOffset);
     CMSampleTimingInfo timing = {media_time(t, s.duration), pts, _reorders || t->hasDependencies ? media_time(t, s.decodeTime) : kCMTimeInvalid};
     size_t size = s.size;
@@ -365,8 +365,9 @@ displayed(AVFSegment *s, const AVFSample *sample)
         NSMutableData *sizes = [NSMutableData dataWithLength:n * sizeof(size_t)];
         for (size_t i = 0; i < n; i++) {
             const AVFSample *s = &t->samples[at + i];
-            if (s->offset <= segment->data.length && s->size <= segment->data.length - s->offset)
-                CMBlockBufferReplaceDataBytes((const uint8_t *)segment->data.bytes + s->offset, block, offset, s->size);
+            NSData *file = AVFDataOfSample(t, s, s->size, segment->data);
+            if (file)
+                CMBlockBufferReplaceDataBytes((const uint8_t *)file.bytes + s->offset, block, offset, s->size);
             ((size_t *)sizes.mutableBytes)[i] = s->size;
             offset += s->size;
         }
@@ -417,12 +418,12 @@ displayed(AVFSegment *s, const AVFSample *sample)
     uint64_t bytes = 0;
     while (_next + n < _last) {
         const AVFSample *s = &t->samples[_next + n];
-        if (s->offset != s0.offset + bytes || s->description != s0.description)
+        if (s->offset != s0.offset + bytes || s->description != s0.description || s->file != s0.file)
             break;
         bytes += s->size;
         n++;
     }
-    CMBlockBufferRef block = block_of(segment->data, s0.offset, (size_t)bytes);
+    CMBlockBufferRef block = block_of(AVFDataOfSample(t, &s0, bytes, segment->data), s0.offset, (size_t)bytes);
     CMSampleTimingInfo timing = {media_time(t, s0.duration), media_time(t, s0.decodeTime), kCMTimeInvalid};
     size_t size = s0.size;
     CMSampleBufferRef buffer = NULL;
@@ -681,14 +682,15 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
         return NO;
     /* (PCM stored a frame a sample: 8192 frames at a time, from their places in the file) */
     AVFTrack *t = _segments[0]->track;
-    NSData *file = _segments[0]->data;
+    NSData *own = _segments[0]->data;
     const AudioStreamBasicDescription *in =
         CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)t->formatDescriptions[0]);
     UInt32 frames = (UInt32)MIN((int64_t)8192, _audioEnd - _audioFrame);
     NSMutableData *src = [NSMutableData dataWithCapacity:frames * in->mBytesPerFrame];
     for (UInt32 i = 0; i < frames; i++) {
         AVFSample s = t->samples[_audioFrame + i];
-        if (s.offset + s.size > file.length)
+        NSData *file = AVFDataOfSample(t, &s, s.size, own);
+        if (!file)
             break;
         [src appendBytes:(const uint8_t *)file.bytes + s.offset length:s.size];
     }
@@ -816,6 +818,9 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
         [_reader performSelector:@selector(_finchFailWithError:) withObject:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
         return NO;
     }
+    uint16_t other = _t->samples[first].file;
+    if (other && other <= _t->files.count && _t->files[other - 1u]->url)
+        url = _t->files[other - 1u]->url;
     CMSetAttachment(sampleReference, kCMSampleBufferAttachmentKey_SampleReferenceURL, (__bridge CFURLRef)url,
                     kCMAttachmentMode_ShouldPropagate);
     NSNumber *offset = @(_t->samples[first].offset);

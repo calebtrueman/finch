@@ -240,6 +240,9 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (NSURL *)currentChunkStorageURL
 {
+    uint16_t file = _finchTrack->samples[_finchIndex].file;
+    if (file)
+        return file <= _finchTrack->files.count ? _finchTrack->files[file - 1u]->url : nil;
     AVAsset *asset = _finchOwner.asset;
     return [asset isKindOfClass:[AVURLAsset class]] ? ((AVURLAsset *)asset).URL : nil;
 }

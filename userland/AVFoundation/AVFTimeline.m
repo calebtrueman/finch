@@ -322,9 +322,10 @@ presentation(const AVFSample *s)
 - (NSData *)bytesOfSample:(size_t)sample
 {
     AVFSample s = _track->samples[sample];
-    if (s.offset > _data.length || s.size > _data.length - s.offset)
+    NSData *file = AVFDataOfSample(_track, &s, s.size, _data);
+    if (!file)
         return nil;
-    return [NSData dataWithBytesNoCopy:(void *)((const uint8_t *)_data.bytes + s.offset) length:s.size freeWhenDone:NO];
+    return [NSData dataWithBytesNoCopy:(void *)((const uint8_t *)file.bytes + s.offset) length:s.size freeWhenDone:NO];
 }
 
 - (CMFormatDescriptionRef)descriptionOfSample:(size_t)sample
@@ -596,17 +597,24 @@ supply_packets(AudioConverterRef converter, UInt32 *count, AudioBufferList *io, 
     if (pcm)
         most = *count;
     uint64_t start = first < t->sampleCount ? t->samples[first].offset : 0, bytes = 0;
+    NSData *file = nil;
     while (n < most && first + n < t->sampleCount) {
         const AVFSample *s = &t->samples[first + n];
-        if (s->offset != start + bytes || s->description != self->_description || s->offset + s->size > self->_data.length)
+        if (s->offset != start + bytes || s->description != self->_description || s->file != t->samples[first].file)
             break;
+        if (!file || s->offset + s->size > file.length) {
+            NSData *reaching = AVFDataOfSample(t, s, s->size, self->_data);
+            if (!reaching)
+                break;
+            file = reaching;
+        }
         if (!pcm)
             self->_packets[n] = (AudioStreamPacketDescription){(SInt64)bytes, 0, s->size};
         bytes += s->size;
         n++;
     }
     *count = (UInt32)n;
-    io->mBuffers[0].mData = n ? (void *)((const uint8_t *)self->_data.bytes + start) : NULL;
+    io->mBuffers[0].mData = n ? (void *)((const uint8_t *)file.bytes + start) : NULL;
     io->mBuffers[0].mDataByteSize = (UInt32)bytes;
     io->mBuffers[0].mNumberChannels = self->_format.mChannelsPerFrame;
     if (descriptions)

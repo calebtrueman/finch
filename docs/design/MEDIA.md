@@ -159,8 +159,8 @@ audio stored in memory and files; hardware playback and recording remain open.
    Finch should distribute its
    source-built H.264 implementation.
 4. **AVFoundation**: composition, media selection and no-device capture behavior are
-   in place. The main open services are downloads, asset collections, FairPlay keys,
-   mutable movie files and network access logs.
+   in place. The main open services are downloads, asset collections, FairPlay keys
+   and network access logs.
 5. **AVKit**: the first playback views are in place. Add more controls only when their
    player state or system service can be matched honestly.
 
@@ -276,8 +276,8 @@ ramps applied to supported PCM in reader and export paths, mutable video-composi
 values and ramps, media selection, timed metadata, writer input groups, asset variants,
 sample cursors and sample-reference buffers, sample generation, display-layer state,
 render synchronization, caption conversion and rendering, and `AVTimeFormatter`.
-`AVSampleBufferAudioRenderer` plays linear and compressed buffers on its synchronizer's clock. Movie reading is present,
-but the separate mutable-movie editing API is not.
+`AVSampleBufferAudioRenderer` plays linear and compressed buffers on its synchronizer's clock. Movies are read,
+edited and rewritten (below, "Movies that are edited").
 
 The AVFoundation API audit now reports 2,440 of 2,681 entries and AVFAudio reports 638
 of 670. That is 300 more entries than the starting audit, which had 573 missing between
@@ -291,7 +291,6 @@ all 5 imported symbols. The remaining Objective-C symbols are `AVAssetDownloadUR
 `AVAssetDownloadTask` and `AVAggregateAssetDownloadTask` (no session-backed download task
 or HLS offline writer); `AVAssetCollection` (no collection catalog model);
 `AVContentKeySession` and `AVContentKeyResponse` (FairPlay key delivery is unavailable);
-`AVMutableMovie` and `AVMutableMovieTrack` (no in-place movie editing and rewrite model);
 and `AVPlayerItemAccessLogEvent` (the local player has no network playback statistics).
 Plain HTTP(S) asset-download tasks are not implemented yet. The download value and
 configuration objects are present, but do not write downloaded assets.
@@ -376,7 +375,28 @@ an M4A exported again stay.
 
 Open: the HEVC and ProRes presets (they aren't listed as compatible; asked for, they fail with
 "encoder not found"), the animation tool in exports, Opus in the writer, WAVE, AIFF, CAF and AMR files
-from the writer, fragmented movies, `AVMutableMovie`.
+from the writer, fragmented movies.
+
+## 2026-12-27: Movies that are edited
+
+`AVMutableMovie` and `AVMutableMovieTrack` (`AVMutableMovie.m`) edit a movie of their own: ranges
+are inserted, removed and scaled, tracks added and set, sample buffers appended and media put in the
+track's time. `AVFMovieHeader.m` writes the headers, for `AVMovie` too: into a file after its media, in
+place of the header it had, or alone, as a reference movie. Samples stay where they are, in whatever
+file that is, or are copied to the movie's or the track's storage in interleaved chunks. The reader
+follows a movie's references to other files (`url ` ones; an alias record isn't resolved, and its
+samples fail to read), and everything that reads samples goes through `AVFDataOfSample`.
+
+`avmutable-movie-test` compares it with macOS: edits, segments, media, settings, what is modified by
+what, errors, the boxes of the headers, and what comes out of files written and read again.
+
+Differences from macOS: what is inserted in a track without a time scale or in an alternate group
+goes into it, where macOS uses a track that isn't shown; a movie made from data that is in no file
+can't be referred to (macOS says yes and then reads nothing); copying without storage gives an error
+with its NO; sound is copied to the sample, not by the quarter of a second.
+
+Open: samples and codecs that MPEG-4 can't hold aren't converted; fragmented movies
+(`AVFragmentedMovie`) aren't minded.
 
 ## 2026-12-27: ScreenCaptureKit records
 

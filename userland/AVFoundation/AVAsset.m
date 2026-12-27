@@ -128,6 +128,8 @@ asset_keys(void)
         NSMutableArray *items = [NSMutableArray array];
         for (AVFMetadataEntry *e in track->userData)
             [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
+        for (AVFMetadataEntry *e in track->metadata)
+            [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
         _fmetadata = items;
     }
     return self;
@@ -244,7 +246,10 @@ asset_keys(void)
             s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, target.duration), target}
                                                             empty:YES];
         } else {
-            CMTime d = e.rate > 0 && e.rate != 1 ? CMTimeMultiplyByFloat64(target.duration, e.rate) : target.duration;
+            double played = e.duration * e.rate;
+            CMTime d = e.rate <= 0 || e.rate == 1 ? target.duration
+                : fabs(played - round(played)) < 1e-6 * MAX(1, played) ? CMTimeMake(llround(played), (int32_t)ts)
+                : CMTimeMultiplyByFloat64(target.duration, e.rate);
             s = [[AVAssetTrackSegment alloc]
                 initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(CMTimeMake(e.mediaTime, (int32_t)_ftrack->timescale), d), target}
                                empty:NO];
@@ -328,14 +333,25 @@ asset_keys(void)
 }
 
 - (NSArray<AVMetadataItem *> *)metadata { return _fmetadata; }
-- (NSArray<AVMetadataItem *> *)commonMetadata { return AVFCommonMetadata(_fmetadata); }
+- (NSArray<AVMetadataItem *> *)commonMetadata { return AVFCommonMetadata([self metadata]); }
 - (NSArray<AVMetadataFormat> *)availableMetadataFormats
 {
-    return [_fmetadata count] ? @[ AVMetadataFormatQuickTimeUserData ] : @[];
+    NSMutableArray *formats = [NSMutableArray array];
+    if (_ftrack->userData.count)
+        [formats addObject:AVMetadataFormatQuickTimeUserData];
+    if (_ftrack->metadata.count)
+        [formats addObject:AVMetadataFormatQuickTimeMetadata];
+    return formats;
 }
 - (NSArray<AVMetadataItem *> *)metadataForFormat:(AVMetadataFormat)format
 {
-    return [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? _fmetadata : @[];
+    NSString *space = [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? AVMetadataKeySpaceQuickTimeUserData
+        : [format isEqualToString:AVMetadataFormatQuickTimeMetadata] ? AVMetadataKeySpaceQuickTimeMetadata : nil;
+    NSMutableArray *items = [NSMutableArray array];
+    for (AVMetadataItem *item in [self metadata])
+        if ([item.keySpace isEqualToString:space])
+            [items addObject:item];
+    return items;
 }
 - (NSArray<AVTrackAssociationType> *)availableTrackAssociationTypes { return [_ftrack->trackAssociationTypes copy]; }
 - (NSArray<AVAssetTrack *> *)associatedTracksOfType:(AVTrackAssociationType)trackAssociationType
@@ -668,7 +684,7 @@ asset_keys(void)
             return;
         }
         NSError *parseError = nil;
-        _movie = [AVFMovie movieWithData:data error:&parseError];
+        _movie = [AVFMovie movieWithData:data URL:_URL error:&parseError];
         if (!_movie) {
             _error = AVFError(-11829, parseError);
             _tracks = @[];

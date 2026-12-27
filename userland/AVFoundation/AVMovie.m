@@ -1,21 +1,10 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Read-only AVMovie views over Finch's QuickTime movie reader. The source movie and
- * track times come from AVFMovie; writing movie headers and mutable movie edits are
- * not exposed here because Finch does not yet have a movie-header writer.
+ * AVMovie over Finch's QuickTime movie reader (AVFMovie.m), and its headers written anew
+ * (AVFMovieHeader.m). The movies that can be edited are in AVMutableMovie.m.
  */
-#import "AVFInternal.h"
+#import "AVFMovieInternal.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-
-@interface AVAssetTrack (AVMovieFinch)
-- (AVFTrack *)_finchTrack;
-- (instancetype)initWithFinchTrack:(AVFTrack *)track movie:(AVFMovie *)movie asset:(AVAsset *)asset;
-@end
-
-@interface AVMovie ()
-- (AVFMovie *)_finchMovie;
-- (void)_finchSetData:(NSData *)data;
-@end
 
 @implementation AVMediaDataStorage {
     NSURL *_finchURL;
@@ -37,7 +26,7 @@
     NSURL *_fURL;
     NSData *_fdata;
     AVFMovie *_fparsedMovie;
-    NSArray<AVMovieTrack *> *_fmovieTracks;
+    NSMutableArray<AVMovieTrack *> *_fmovieTracks;
     NSError *_fmovieError;
 }
 
@@ -82,7 +71,7 @@
     _fURL = [URL copy];
     if (!data) {
         _fmovieError = AVFError(AVErrorUnknown, readError);
-        _fmovieTracks = @[];
+        _fmovieTracks = [NSMutableArray array];
         return self;
     }
     [self _finchSetData:data];
@@ -105,25 +94,44 @@
 {
     _fdata = [data copy];
     NSError *parseError = nil;
-    _fparsedMovie = [AVFMovie movieWithData:_fdata error:&parseError];
-    if (!_fparsedMovie) {
+    AVFMovie *movie = [AVFMovie movieWithData:_fdata URL:_fURL error:&parseError];
+    if (!movie) {
         _fmovieError = AVFError(-11829, parseError);
-        _fmovieTracks = @[];
+        _fmovieTracks = [NSMutableArray array];
         return;
     }
-    NSMutableArray *tracks = [NSMutableArray arrayWithCapacity:_fparsedMovie->tracks.count];
-    for (AVFTrack *track in _fparsedMovie->tracks) {
-        AVMovieTrack *movieTrack = [[AVMovieTrack alloc] initWithFinchTrack:track movie:_fparsedMovie asset:self];
-        [tracks addObject:movieTrack];
-    }
-    _fmovieTracks = [tracks copy];
+    [self _finchTakeMovie:movie];
 }
+
+- (void)_finchTakeMovie:(AVFMovie *)movie
+{
+    _fparsedMovie = movie;
+    _fmovieTracks = [NSMutableArray arrayWithCapacity:movie->tracks.count];
+    for (AVFTrack *track in movie->tracks)
+        [_fmovieTracks addObject:[[[self.class _finchTrackClass] alloc] initWithFinchTrack:track movie:movie asset:self]];
+}
+
++ (Class)_finchTrackClass { return AVMovieTrack.class; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+- (instancetype)initWithFinchMovie:(AVFMovie *)movie URL:(NSURL *)url data:(NSData *)data
+{
+    if ((self = [super init])) {
+        _fURL = [url copy];
+        _fdata = data;
+        [self _finchTakeMovie:movie];
+    }
+    return self;
+}
+#pragma clang diagnostic pop
+- (NSError *)_finchError { return _fmovieError; }
+- (NSMutableArray *)_finchTracks { return _fmovieTracks; }
 
 - (instancetype)init { return [self initWithData:[NSData data] options:nil]; }
 - (NSURL *)URL { return _fURL; }
 - (NSData *)data { return _fdata; }
 - (AVFMovie *)_finchMovie { return _fparsedMovie; }
-- (NSArray<AVMovieTrack *> *)tracks { return _fmovieTracks ?: @[]; }
+- (NSArray<AVMovieTrack *> *)tracks { return [_fmovieTracks copy] ?: @[]; }
 - (AVMovieTrack *)trackWithTrackID:(CMPersistentTrackID)trackID
 {
     for (AVMovieTrack *track in self.tracks)
@@ -210,7 +218,49 @@
 - (NSArray<AVMetadataItem *> *)commonMetadata { return AVFCommonMetadata(self.metadata); }
 - (AVMetadataItem *)creationDate { return nil; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (id)mutableCopyWithZone:(NSZone *)zone { return nil; }
+- (id)mutableCopyWithZone:(NSZone *)zone
+{
+    /* (as macOS's, without the metadata) */
+    return _fparsedMovie ? [[AVMutableMovie allocWithZone:zone] initWithFinchMovie:AVFCopyMovie(_fparsedMovie, NO) URL:_fURL data:_fdata] : nil;
+}
+
+#pragma mark Headers
+
+- (NSData *)_finchHeaderForURL:(NSURL *)url quickTime:(BOOL)quickTime
+{
+    return AVFMovieHeader(_fparsedMovie, url, quickTime, AVFMetadataBoxes(self.metadata), ^NSArray<NSData *> *(AVFTrack *t) {
+        for (AVMovieTrack *track in self->_fmovieTracks)
+            if ([track _finchTrack] == t)
+                return AVFMetadataBoxes(track.metadata);
+        return @[];
+    });
+}
+
+- (NSData *)movieHeaderWithFileType:(AVFileType)fileType error:(NSError **)outError
+{
+    NSData *header = [fileType isEqualToString:AVFileTypeQuickTimeMovie] && _fparsedMovie ? [self _finchHeaderForURL:nil quickTime:YES] : nil;
+    if (!header && outError)
+        *outError = _fmovieError ?: AVFError(AVErrorUnknown, nil);
+    return header;
+}
+
+- (BOOL)writeMovieHeaderToURL:(NSURL *)URL fileType:(AVFileType)fileType options:(AVMovieWritingOptions)options error:(NSError **)outError
+{
+    BOOL quickTime = [fileType isEqualToString:AVFileTypeQuickTimeMovie];
+    NSError *error = nil;
+    NSData *header = nil;
+    if (!_fparsedMovie)
+        error = _fmovieError ?: AVFError(AVErrorUnknown, nil);
+    else if (!quickTime && !([fileType isEqualToString:AVFileTypeMPEG4] && AVFMovieFitsMPEG4(_fparsedMovie)))
+        error = AVFError(AVErrorOperationNotSupportedForAsset, nil);
+    else if (!URL.isFileURL || !(header = [self _finchHeaderForURL:URL quickTime:quickTime]))
+        error = AVFError(AVErrorUnknown, nil);
+    else
+        AVFWriteMovieHeader(header, URL, (options & AVMovieWritingTruncateDestinationToMovieHeaderOnly) != 0, &error);
+    if (error && outError)
+        *outError = error;
+    return !error;
+}
 
 @end
 
