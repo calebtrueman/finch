@@ -1,0 +1,28 @@
+# Internet protocol numbers (IANA's registry), by the names programs look them up with
+# (getprotobyname). SPDX-License-Identifier: MIT OR Apache-2.0
+ip	0	IP
+icmp	1	ICMP
+igmp	2	IGMP
+ipencap	4	IP-ENCAP
+tcp	6	TCP
+egp	8	EGP
+igp	9	IGP
+udp	17	UDP
+rdp	27	RDP
+dccp	33	DCCP
+ipv6	41	IPV6
+ipv6-route	43	IPV6-ROUTE
+ipv6-frag	44	IPV6-FRAG
+rsvp	46	RSVP
+gre	47	GRE
+esp	50	ESP
+ah	51	AH
+ipv6-icmp	58	IPV6-ICMP
+ipv6-nonxt	59	IPV6-NONXT
+ipv6-opts	60	IPV6-OPTS
+ospfigp	89	OSPFIGP
+etherip	97	ETHERIP
+encap	98	ENCAP
+pim	103	PIM
+vrrp	112	VRRP
+sctp	132	SCTP

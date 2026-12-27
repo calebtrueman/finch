@@ -31,6 +31,9 @@
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <fcntl.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <netinet6/in6_var.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -38,6 +41,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/sockio.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -479,6 +484,50 @@ set_clock_from_boot_args(void)
 	}
 }
 
+/* XNU's private ioctl that attaches IPv6 to an interface (bsd/netinet6/in6_var.h). */
+#ifndef SIOCPROTOATTACH_IN6
+#define SIOCPROTOATTACH_IN6 _IOWR('i', 110, struct in6_aliasreq)
+#endif
+
+/* As Apple's launchd: the loopback interface is up with 127.0.0.1 and ::1 before any job
+ * runs, whatever other network there is. */
+static void
+start_loopback(void)
+{
+	struct ifreq ifr = {.ifr_name = "lo0"};
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0 || ioctl(fd, SIOCGIFFLAGS, &ifr) != 0) {
+		logmsg("lo0: %s", strerror(errno));
+	} else {
+		ifr.ifr_flags |= IFF_UP;
+		if (ioctl(fd, SIOCSIFFLAGS, &ifr) != 0) logmsg("lo0 up: %s", strerror(errno));
+		struct sockaddr_in address = {.sin_len = sizeof(address), .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+		struct sockaddr_in mask = {.sin_len = sizeof(mask), .sin_family = AF_INET, .sin_addr.s_addr = htonl(IN_CLASSA_NET)};
+		struct ifaliasreq v4 = {.ifra_name = "lo0"};
+		memcpy(&v4.ifra_addr, &address, sizeof(address));
+		memcpy(&v4.ifra_mask, &mask, sizeof(mask));
+		if (ioctl(fd, SIOCAIFADDR, &v4) != 0 && errno != EEXIST) logmsg("lo0 127.0.0.1: %s", strerror(errno));
+	}
+	if (fd >= 0) close(fd);
+
+	if ((fd = socket(AF_INET6, SOCK_DGRAM, 0)) < 0) {
+		logmsg("lo0 IPv6: %s", strerror(errno));
+		return;
+	}
+	struct in6_aliasreq v6 = {.ifra_name = "lo0"};
+	if (ioctl(fd, SIOCPROTOATTACH_IN6, &v6) != 0 && errno != EEXIST) logmsg("lo0 IPv6: %s", strerror(errno));
+	v6 = (struct in6_aliasreq){
+		.ifra_name = "lo0",
+		.ifra_addr = {.sin6_len = sizeof(struct sockaddr_in6), .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT},
+		.ifra_prefixmask = {.sin6_len = sizeof(struct sockaddr_in6), .sin6_family = AF_INET6},
+		.ifra_flags = IN6_IFF_NODAD,
+		.ifra_lifetime = {.ia6t_vltime = 0xffffffff, .ia6t_pltime = 0xffffffff},
+	};
+	memset(&v6.ifra_prefixmask.sin6_addr, 0xff, sizeof(struct in6_addr));
+	if (ioctl(fd, SIOCAIFADDR_IN6, &v6) != 0 && errno != EEXIST) logmsg("lo0 ::1: %s", strerror(errno));
+	close(fd);
+}
+
 int
 main(void)
 {
@@ -513,6 +562,7 @@ main(void)
 		logmsg("warning: not running as PID 1");
 	}
 
+	start_loopback();
 	start_bootstrap_server();
 	rc_status = run_rc_script();   /* synchronous: services start after it */
 	startup_path = finch_startup_path_for_rc(rc_status == 0,
