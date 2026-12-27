@@ -109,3 +109,11 @@ NSArray<NSString *> *ci_filter_names(void);
 @interface CIFilter ()
 - (const CIFilterDescription *)_finchDescription;
 @end
+
+/* CoreVideo's buffers (CIPixelBuffer.m): a colour space given in place of the buffer's own, or none (NULL) */
+BOOL ci_buffer_is_known(CVPixelBufferRef buffer);
+BOOL ci_buffer_is_opaque(CVPixelBufferRef buffer);
+CGColorSpaceRef ci_buffer_copy_space(CVPixelBufferRef buffer) CF_RETURNS_RETAINED;
+CIBuf ci_buffer_render(CVPixelBufferRef buffer, CGRect r, CGColorSpaceRef space, BOOL given);
+BOOL ci_buffer_write(CIImage *image, CVPixelBufferRef buffer, CGRect bounds, CGColorSpaceRef space, BOOL given);
+

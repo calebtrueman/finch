@@ -7,6 +7,7 @@
  * accumulators and bitmap render destinations work.
  */
 #import "CoreImage_Finch.h"
+#import <CoreVideo/CoreVideo.h>
 
 /* --- kernels --- */
 
@@ -284,6 +285,8 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
     size_t _width, _height, _rowBytes;
     CIFormat _format;
     CGColorSpaceRef _space;
+    CVPixelBufferRef _buffer;
+    BOOL _spaceGiven;
     BOOL _flipped, _dithered, _clamped, _blendsInDestinationColorSpace;
     CIRenderDestinationAlphaMode _alphaMode;
     CIBlendKernel *_blendKernel;
@@ -305,8 +308,33 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
     return self;
 }
 
-- (instancetype)initWithPixelBuffer:(CVPixelBufferRef)pixelBuffer { [self release]; return nil; }
-- (instancetype)initWithIOSurface:(IOSurface *)surface { [self release]; return nil; }
+- (instancetype)initWithPixelBuffer:(CVPixelBufferRef)pixelBuffer
+{
+    if (!ci_buffer_is_known(pixelBuffer)) {
+        [self release];
+        return nil;
+    }
+    if ((self = [super init])) {
+        _buffer = CVPixelBufferRetain(pixelBuffer);
+        _width = CVPixelBufferGetWidth(pixelBuffer);
+        _height = CVPixelBufferGetHeight(pixelBuffer);
+        _alphaMode = CIRenderDestinationAlphaPremultiplied;
+        _clamped = YES;
+        _space = ci_buffer_copy_space(pixelBuffer);
+    }
+    return self;
+}
+
+- (instancetype)initWithIOSurface:(IOSurface *)surface
+{
+    CVPixelBufferRef buffer = NULL;
+    if (surface)
+        CVPixelBufferCreateWithIOSurface(NULL, (IOSurfaceRef)surface, NULL, &buffer);
+    self = [self initWithPixelBuffer:buffer];
+    CVPixelBufferRelease(buffer);
+    return self;
+}
+
 - (instancetype)initWithMTLTexture:(id)texture commandBuffer:(id)commandBuffer { [self release]; return nil; }
 - (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height pixelFormat:(MTLPixelFormat)pixelFormat
                 commandBuffer:(id)commandBuffer mtlTextureProvider:(id<MTLTexture> (^)(void))block
@@ -323,6 +351,7 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
 - (void)dealloc
 {
     CGColorSpaceRelease(_space);
+    CVPixelBufferRelease(_buffer);
     [_blendKernel release];
     [super dealloc];
 }
@@ -343,6 +372,7 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
     CGColorSpaceRetain(space);
     CGColorSpaceRelease(_space);
     _space = space;
+    _spaceGiven = YES;
 }
 - (CIBlendKernel *)blendKernel { return _blendKernel; }
 - (void)setBlendKernel:(CIBlendKernel *)k
@@ -355,6 +385,15 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
 
 - (void)_finchRender:(CIImage *)image from:(CGRect)fromRect at:(CGPoint)atPoint
 {
+    if (_buffer) {
+        CIImage *placed = [image imageByCroppingToRect:fromRect];
+        placed = [placed imageByApplyingTransform:CGAffineTransformMakeTranslation(atPoint.x - fromRect.origin.x, atPoint.y - fromRect.origin.y)];
+        if (_flipped)
+            placed = [placed imageByApplyingTransform:CGAffineTransformMake(1, 0, 0, -1, 0, _height)];
+        ci_buffer_write(placed, _buffer, CGRectMake(atPoint.x, _flipped ? _height - atPoint.y - fromRect.size.height : atPoint.y, fromRect.size.width, fromRect.size.height),
+                        _space, _spaceGiven);
+        return;
+    }
     if (!_data)
         return;
     CGRect r = CGRectMake(fromRect.origin.x, fromRect.origin.y, _width, _height);

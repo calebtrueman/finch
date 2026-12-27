@@ -7,6 +7,7 @@
  * until a CIContext asks for pixels.
  */
 #import "CoreImage_Finch.h"
+#import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 
 CIBuf
@@ -50,6 +51,7 @@ ci_space_is_linear(CGColorSpaceRef space)
     NSDictionary *_properties;
     NSURL *_url;
     CGImageRef _cgImage; /* the source, for -CGImage */
+    CVPixelBufferRef _pixelBuffer; /* or for -pixelBuffer */
     CGColorSpaceRef _space;
     BOOL _opaque;
     BOOL _encodedSource; /* sampled in its own (sRGB) encoding, before matching, as Apple's */
@@ -72,6 +74,7 @@ ci_space_is_linear(CGColorSpaceRef space)
     [_properties release];
     [_url release];
     CGImageRelease(_cgImage);
+    CVPixelBufferRelease(_pixelBuffer);
     CGColorSpaceRelease(_space);
     [super dealloc];
 }
@@ -353,13 +356,69 @@ CONSTANT_IMAGE(magentaImage, magentaColor)
 CONSTANT_IMAGE(yellowImage, yellowColor)
 CONSTANT_IMAGE(clearImage, clearColor)
 
-/* No Metal, OpenGL or IOSurface on Finch yet. */
-+ (CIImage *)imageWithIOSurface:(IOSurfaceRef)surface { return nil; }
-+ (CIImage *)imageWithIOSurface:(IOSurfaceRef)surface options:(NSDictionary *)options { return nil; }
-+ (CIImage *)imageWithCVImageBuffer:(CVImageBufferRef)imageBuffer { return nil; }
-+ (CIImage *)imageWithCVImageBuffer:(CVImageBufferRef)imageBuffer options:(NSDictionary *)options { return nil; }
-+ (CIImage *)imageWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer { return nil; }
-+ (CIImage *)imageWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer options:(NSDictionary *)options { return nil; }
+/* A pixel buffer: its pixels as they are when it's rendered. */
+- (instancetype)initWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer options:(NSDictionary *)options
+{
+    if (!ci_buffer_is_known(pixelBuffer)) {
+        [self release];
+        return nil;
+    }
+    id space = options[kCIImageColorSpace];
+    BOOL given = space != nil;
+    if (space == NSNull.null)
+        space = nil;
+    id owner = (id)pixelBuffer;     /* (the block keeps it) */
+    self = [self _finchInitWithExtent:CGRectMake(0, 0, CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
+                               render:^CIBuf(CGRect r) { return ci_buffer_render((CVPixelBufferRef)owner, r, (CGColorSpaceRef)space, given); }];
+    _pixelBuffer = CVPixelBufferRetain(pixelBuffer);
+    _encodedSource = YES;
+    _space = given ? CGColorSpaceRetain((CGColorSpaceRef)space) : ci_buffer_copy_space(pixelBuffer);
+    _opaque = ci_buffer_is_opaque(pixelBuffer);
+    id props = options[kCIImageProperties];
+    _properties = [props isKindOfClass:[NSDictionary class]] ? [props copy] : [@{} retain];
+    return self;
+}
+
+- (instancetype)initWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer { return [self initWithCVPixelBuffer:pixelBuffer options:nil]; }
+
+- (instancetype)initWithCVImageBuffer:(CVImageBufferRef)imageBuffer options:(NSDictionary *)options
+{
+    if (!imageBuffer || CFGetTypeID(imageBuffer) != CVPixelBufferGetTypeID()) {
+        [self release];
+        return nil;
+    }
+    return [self initWithCVPixelBuffer:imageBuffer options:options];
+}
+
+- (instancetype)initWithCVImageBuffer:(CVImageBufferRef)imageBuffer { return [self initWithCVImageBuffer:imageBuffer options:nil]; }
+
+- (instancetype)initWithIOSurface:(IOSurfaceRef)surface options:(NSDictionary *)options
+{
+    CVPixelBufferRef buffer = NULL;
+    if (surface)
+        CVPixelBufferCreateWithIOSurface(NULL, surface, NULL, &buffer);
+    self = [self initWithCVPixelBuffer:buffer options:options];
+    CVPixelBufferRelease(buffer);
+    return self;
+}
+
+- (instancetype)initWithIOSurface:(IOSurfaceRef)surface { return [self initWithIOSurface:surface options:nil]; }
+
++ (CIImage *)imageWithIOSurface:(IOSurfaceRef)surface { return [[[self alloc] initWithIOSurface:surface] autorelease]; }
++ (CIImage *)imageWithIOSurface:(IOSurfaceRef)surface options:(NSDictionary *)options
+{
+    return [[[self alloc] initWithIOSurface:surface options:options] autorelease];
+}
++ (CIImage *)imageWithCVImageBuffer:(CVImageBufferRef)imageBuffer { return [[[self alloc] initWithCVImageBuffer:imageBuffer] autorelease]; }
++ (CIImage *)imageWithCVImageBuffer:(CVImageBufferRef)imageBuffer options:(NSDictionary *)options
+{
+    return [[[self alloc] initWithCVImageBuffer:imageBuffer options:options] autorelease];
+}
++ (CIImage *)imageWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer { return [[[self alloc] initWithCVPixelBuffer:pixelBuffer] autorelease]; }
++ (CIImage *)imageWithCVPixelBuffer:(CVPixelBufferRef)pixelBuffer options:(NSDictionary *)options
+{
+    return [[[self alloc] initWithCVPixelBuffer:pixelBuffer options:options] autorelease];
+}
 
 /* --- what an image is --- */
 
@@ -369,7 +428,7 @@ CONSTANT_IMAGE(clearImage, clearColor)
 - (NSURL *)url { return _url; }
 - (CGColorSpaceRef)colorSpace { return _space; }
 - (CGImageRef)CGImage { return _cgImage; }
-- (CVPixelBufferRef)pixelBuffer { return NULL; }
+- (CVPixelBufferRef)pixelBuffer { return _pixelBuffer; }
 - (BOOL)isOpaque { return _opaque; }
 - (CIFilterShape *)definition { return nil; }
 
@@ -662,6 +721,7 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     CIImage *copy = ci_image(_extent, _render);
     copy->_properties = [properties copy];
     copy->_cgImage = CGImageRetain(_cgImage);
+    copy->_pixelBuffer = CVPixelBufferRetain(_pixelBuffer);
     copy->_space = CGColorSpaceRetain(_space);
     copy->_url = [_url copy];
     copy->_opaque = _opaque;

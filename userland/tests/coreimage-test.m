@@ -8,6 +8,7 @@
  */
 #import <CoreImage/CoreImage.h>
 #import <CoreImage/CIFilterBuiltins.h>
+#import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <objc/message.h>
@@ -204,6 +205,98 @@ describe_filter(NSString *name)
     }
 }
 
+/* --- pixel buffers and surfaces --- */
+
+static CVPixelBufferRef
+flat_buffer(OSType format, BOOL tagged, const uint8_t bytes[4])
+{
+    CVPixelBufferRef buffer = NULL;
+    CVPixelBufferCreate(NULL, 8, 4, format, (__bridge CFDictionaryRef)@{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}}, &buffer);
+    if (tagged) {
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+    }
+    CVPixelBufferLockBaseAddress(buffer, 0);
+    size_t planes = CVPixelBufferGetPlaneCount(buffer);
+    for (size_t p = 0; p < MAX(planes, (size_t)1); p++) {
+        uint8_t *base = planes ? CVPixelBufferGetBaseAddressOfPlane(buffer, p) : CVPixelBufferGetBaseAddress(buffer);
+        size_t row = planes ? CVPixelBufferGetBytesPerRowOfPlane(buffer, p) : CVPixelBufferGetBytesPerRow(buffer);
+        size_t rows = planes ? CVPixelBufferGetHeightOfPlane(buffer, p) : 4, width = planes ? 8 : format == kCVPixelFormatType_422YpCbCr8 ? 16 : 32;
+        for (size_t y = 0; y < rows; y++)
+            for (size_t x = 0; x < width; x++)
+                base[y * row + x] = planes ? (p ? bytes[1 + (x & 1)] : bytes[0]) : bytes[x & 3];
+    }
+    CVPixelBufferUnlockBaseAddress(buffer, 0);
+    return buffer;
+}
+
+static void
+show_buffer(const char *what, CVPixelBufferRef buffer)
+{
+    CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    printf("%s:", what);
+    size_t planes = CVPixelBufferGetPlaneCount(buffer);
+    for (size_t p = 0; p < MAX(planes, (size_t)1); p++) {
+        const uint8_t *base = planes ? CVPixelBufferGetBaseAddressOfPlane(buffer, p) : CVPixelBufferGetBaseAddress(buffer);
+        size_t row = planes ? CVPixelBufferGetBytesPerRowOfPlane(buffer, p) : CVPixelBufferGetBytesPerRow(buffer);
+        size_t last = planes ? CVPixelBufferGetHeightOfPlane(buffer, p) - 1 : 3, step = planes ? 1 : 4;
+        size_t at[2] = {0, last * row + (planes ? 6 : 7) * step};
+        for (int i = 0; i < 2; i++)
+            printf(" %d,%d,%d,%d", base[at[i]], base[at[i] + 1], planes ? 0 : base[at[i] + 2], planes ? 0 : base[at[i] + 3]);
+    }
+    printf("\n");
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+}
+
+static void
+buffers(void)
+{
+    CIContext *context = [CIContext contextWithOptions:nil];
+    const uint8_t color[4] = {60, 170, 90, 255}, luma[4] = {120, 110, 140, 0}, packed[4] = {110, 120, 140, 120}, none[4] = {0};
+    const struct {
+        const char *name;
+        OSType format;
+        const uint8_t *bytes;
+    } kinds[] = {{"BGRA", kCVPixelFormatType_32BGRA, color}, {"420v", kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, luma},
+                 {"420f", kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, luma}, {"2vuy", kCVPixelFormatType_422YpCbCr8, packed}};
+    for (size_t i = 0; i < 4; i++)
+        for (int tagged = 0; tagged < 2; tagged++) {
+            CVPixelBufferRef buffer = flat_buffer(kinds[i].format, tagged, kinds[i].bytes), out = flat_buffer(kCVPixelFormatType_32BGRA, NO, none);
+            CIImage *image = [CIImage imageWithCVPixelBuffer:buffer];
+            CFStringRef space = image.colorSpace ? CGColorSpaceCopyName(image.colorSpace) : NULL;
+            printf("%s%s %gx%g its buffer %d opaque %d %s\n", kinds[i].name, tagged ? " 709" : "", image.extent.size.width,
+                   image.extent.size.height, image.pixelBuffer == buffer, image.opaque, ((__bridge NSString *)space).UTF8String);
+            if (space)
+                CFRelease(space);
+            [context render:image toCVPixelBuffer:out];
+            show_buffer(" as BGRA", out);
+            CVPixelBufferRef back = flat_buffer(kinds[i].format, tagged, none);
+            [context render:image toCVPixelBuffer:back];
+            if (i < 3)
+                show_buffer(" and back", back);
+            CVPixelBufferRelease(back);
+            CVPixelBufferRelease(out);
+            CVPixelBufferRelease(buffer);
+        }
+    CVPixelBufferRef buffer = flat_buffer(kCVPixelFormatType_32BGRA, NO, color), out = flat_buffer(kCVPixelFormatType_32BGRA, NO, luma);
+    CIImage *image = [CIImage imageWithIOSurface:CVPixelBufferGetIOSurface(buffer)];
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    [context render:image toCVPixelBuffer:out bounds:CGRectMake(4, 0, 4, 2) colorSpace:srgb];
+    show_buffer("a corner", out);
+    [context render:[image imageByCroppingToRect:CGRectMake(0, 0, 4, 4)] toIOSurface:CVPixelBufferGetIOSurface(out) bounds:CGRectMake(0, 0, 8, 4) colorSpace:srgb];
+    show_buffer("half, into a surface", out);
+    NSError *error = nil;
+    CIRenderDestination *destination = [[CIRenderDestination alloc] initWithPixelBuffer:out];
+    CIRenderTask *task = [context startTaskToRender:[CIImage imageWithColor:[CIColor colorWithRed:0 green:1 blue:0]] toDestination:destination error:&error];
+    printf("a task %d done %d size %lux%lu\n", task != nil, [task waitUntilCompletedAndReturnError:&error] != nil, (unsigned long)destination.width,
+           (unsigned long)destination.height);
+    show_buffer("a destination", out);
+    CGColorSpaceRelease(srgb);
+    CVPixelBufferRelease(buffer);
+    CVPixelBufferRelease(out);
+}
+
 int
 main(void)
 {
@@ -386,6 +479,9 @@ main(void)
         filter(@"CIMorphologyRectangleMaximum", @{@"inputWidth" : @3, @"inputHeight" : @1}, YES, CGRectMake(-1, -1, 6, 4));
         filter(@"CIColorCube", nil, YES, r);
         filter(@"CIConvolution3X3", nil, YES, r);
+
+        printf("== pixel buffers\n");
+        buffers();
     }
     return 0;
 }

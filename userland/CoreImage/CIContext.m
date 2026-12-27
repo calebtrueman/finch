@@ -120,9 +120,23 @@ space_option(id value, CFStringRef fallback)
     ci_write(image, data, (size_t)rowBytes, bounds, format, colorSpace);
 }
 
-- (void)render:(CIImage *)image toCVPixelBuffer:(CVPixelBufferRef)buffer {}
-- (void)render:(CIImage *)image toCVPixelBuffer:(CVPixelBufferRef)buffer bounds:(CGRect)bounds colorSpace:(CGColorSpaceRef)colorSpace {}
-- (void)render:(CIImage *)image toIOSurface:(IOSurfaceRef)surface bounds:(CGRect)bounds colorSpace:(CGColorSpaceRef)colorSpace {}
+- (void)render:(CIImage *)image toCVPixelBuffer:(CVPixelBufferRef)buffer
+{
+    ci_buffer_write(image, buffer, CGRectInfinite, NULL, NO);
+}
+
+- (void)render:(CIImage *)image toCVPixelBuffer:(CVPixelBufferRef)buffer bounds:(CGRect)bounds colorSpace:(CGColorSpaceRef)colorSpace
+{
+    ci_buffer_write(image, buffer, bounds, colorSpace, YES);
+}
+
+- (void)render:(CIImage *)image toIOSurface:(IOSurfaceRef)surface bounds:(CGRect)bounds colorSpace:(CGColorSpaceRef)colorSpace
+{
+    CVPixelBufferRef buffer = NULL;
+    if (surface && CVPixelBufferCreateWithIOSurface(NULL, surface, NULL, &buffer) == kCVReturnSuccess)
+        ci_buffer_write(image, buffer, bounds, colorSpace, YES);
+    CVPixelBufferRelease(buffer);
+}
 
 /* Into the context's CGContext (one made with contextWithCGContext:). */
 - (void)drawImage:(CIImage *)image inRect:(CGRect)inRect fromRect:(CGRect)fromRect
