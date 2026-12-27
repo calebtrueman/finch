@@ -52,7 +52,10 @@ done
 # The Swift overlay (module CoreText), compiled into CoreText as Apple's is (swift/).
 "$(xcrun -f swiftc)" -c -wmo -module-name CoreText -import-underlying-module -parse-as-library \
     -enable-library-evolution -module-link-name swiftCoreText -target arm64e-apple-macos26.0 -sdk "${SDKROOT}" \
-    -swift-version 5 -O -I "${HERE}/swift/private" "${HERE}"/swift/*.swift -o "${OBJ}/CoreText-swift.o"
+    -swift-version 5 -O -emit-module-interface-path "${OBJ}/CoreText.swiftinterface" \
+    -emit-module-path "${OBJ}/CoreText.swiftmodule" -I "${HERE}/swift/private" "${HERE}"/swift/*.swift -o "${OBJ}/CoreText-swift.o"
+# (the interface names the private module: tools/api-coverage.py looks for it beside the interface)
+cp -R "${HERE}/swift/private" "${OBJ}/private"
 
 log "linking"
 mkdir -p "${FW}/Versions/A"
