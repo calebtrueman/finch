@@ -2318,7 +2318,11 @@ $(OUT)/finch-webkit-calls-test: webkit-calls-test.m
 	codesign -f -s - $@ 2>/dev/null
 
 # WKWebView, whose pages are in processes of their own
-all: $(OUT)/finch-wkwebview-test
+all: $(OUT)/finch-wkwebview-test $(OUT)/finch-appkit-flipped-layer-test
+$(OUT)/finch-appkit-flipped-layer-test: appkit-flipped-layer-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework QuartzCore
+
 $(OUT)/finch-wkwebview-test: wkwebview-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework WebKit

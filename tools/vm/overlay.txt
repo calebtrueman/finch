@@ -109,6 +109,7 @@ build/userland/finch-webkit-calls-test /usr/local/bin/finch-webkit-calls-test
 build/userland/finch-scrollerimp-test /usr/local/bin/finch-scrollerimp-test
 build/userland/finch-webview-test /usr/local/bin/finch-webview-test
 build/userland/finch-wkwebview-test /usr/local/bin/finch-wkwebview-test
+build/userland/finch-appkit-flipped-layer-test /usr/local/bin/finch-appkit-flipped-layer-test
 build/userland/finch-urlconnection-test /usr/local/bin/finch-urlconnection-test
 build/userland/finch-cgstyle-test /usr/local/bin/finch-cgstyle-test
 build/userland/finch-ctfonts-test /usr/local/bin/finch-ctfonts-test

@@ -125,6 +125,7 @@ set_color(CGColorRef *slot, CGColorRef c)
         unsigned committed : 1;   /* in a tree that shows, as of the last commit */
         unsigned modified : 1;    /* has presentation modifiers (CAWebKit.m) */
         unsigned ownTiming : 1;   /* plays by the absolute time, not its superlayer's */
+        unsigned viewFlipped : 1; /* the layer of a flipped view, which draws it with y down already (AppKit) */
     } _f;
 }
 
@@ -1047,7 +1048,24 @@ between(CALayer *from, CALayer *to)
 SHOWN_FLAG(isHidden, setHidden, hidden)
 SHOWN_FLAG(masksToBounds, setMasksToBounds, masksToBounds)
 FLAG(isDoubleSided, setDoubleSided, doubleSided)
-SHOWN_FLAG(isGeometryFlipped, setGeometryFlipped, geometryFlipped)
+/* A flipped view's layer says its geometry is flipped, as on macOS. AppKit draws the tree in the view's own space, where
+   y is down already, so that only tells which way up pictures go. */
+- (BOOL)isGeometryFlipped { return _f.geometryFlipped != _f.viewFlipped; }
+- (void)setGeometryFlipped:(BOOL)v
+{
+    v = (v != NO) != _f.viewFlipped;
+    if (v != _f.geometryFlipped)
+        [self _finchWillChange:@"geometryFlipped"];
+    _f.geometryFlipped = v;
+    changed(self);
+}
+- (void)_finchSetViewFlipped:(BOOL)flag
+{
+    if (_f.viewFlipped == (flag != NO))
+        return;
+    _f.viewFlipped = flag != NO;
+    changed(self);
+}
 FLAG(isOpaque, setOpaque, opaque)
 FLAG(needsDisplayOnBoundsChange, setNeedsDisplayOnBoundsChange, needsDisplayOnBoundsChange)
 FLAG(drawsAsynchronously, setDrawsAsynchronously, drawsAsynchronously)
@@ -1064,7 +1082,7 @@ _Thread_local BOOL FinchHostFlipped;
 {
     BOOL flipped = FinchHostFlipped;
     for (CALayer *l = self; l; l = l->_superlayer)
-        if (l->_f.geometryFlipped)
+        if (l->_f.geometryFlipped != l->_f.viewFlipped)
             flipped = !flipped;
     return flipped;
 }
@@ -1363,7 +1381,7 @@ as_drawn(CALayer *l)
     return [l _finchPresentationAt:drawn_for];
 }
 
-/* Whether a tree is drawn into a space with y down, by who draws it (a flipped view). */
+/* Whether a tree is drawn into a space with y down that its layers don't know of. */
 _Thread_local BOOL FinchDrawnMirrored;
 
 /* A tree as it shows at a time: what a window or a CARenderer draws. */
@@ -1374,7 +1392,7 @@ FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
     CFTimeInterval outer = drawn_for;
     BOOL outer_mirrored = FinchDrawnMirrored;
     CGAffineTransform m = CGContextGetCTM(cg);
-    FinchDrawnMirrored = m.a * m.d - m.b * m.c < 0;
+    FinchDrawnMirrored = (m.a * m.d - m.b * m.c < 0) != layer->_f.viewFlipped;
     drawn_for = time;
     [as_drawn(layer) _finchRenderInContext:cg];
     drawn_for = outer;

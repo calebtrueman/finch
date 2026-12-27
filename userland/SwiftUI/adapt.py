@@ -135,12 +135,6 @@ FIXES = [
 ''', '''    package var updateTimer: Timer?
     private var _finchLaysOutOffscreen = false
 '''),
-    # Finch's AppKit draws layers with y up in the view's space, where contents are upright only in
-    # a layer whose geometry is flipped
-    ('SwiftUICore/View/Image/ImageLayer.swift', '''        contents = layerContents
-''', '''        contents = layerContents
-        isGeometryFlipped = true
-'''),
     ('SwiftUICore/View/Text/Font/Font.swift', 'fontDefinition: \\#(fontDefinition)', 'fontDefinition: FontDefinitionType(\\#(fontDefinition.base))'),
     # a modified font's properties are the font's with the modifier's
     ('SwiftUICore/View/Text/Font/ModifiedFont.swift',
@@ -849,9 +843,9 @@ func _finchRasterize(_ paint: _FinchCGPaint, shapeType: ShapeType, path: Path, o
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     else { return nil }
-    // in points, then the shape's space (the layer shows its contents flipped, as the shape's
-    // space is: y down)
-    context.scaleBy(x: scale, y: scale)
+    // in points, then the shape's space, which has y down
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: scale, y: -scale)
     context.translateBy(x: -origin.x, y: -origin.y)
     context.addPath(clip)
     context.clip(using: eoFill ? .evenOdd : .winding)

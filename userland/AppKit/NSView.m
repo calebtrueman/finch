@@ -36,6 +36,11 @@ count_turn(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info)
     turns++;
 }
 
+@interface NSObject (FinchViewFlipped)
+- (void)_finchSetViewFlipped:(BOOL)flag;
+@end
+void FinchViewFlipLayer(NSView *view, CALayer *layer);
+
 @implementation NSView {
     NSRect _frame, _bounds;
     NSView *_superview;  /* not retained */
@@ -452,8 +457,11 @@ FinchViewIsSetUp(NSView *view)
     FinchViewInstallLayerHook();
     if ([_layer delegate] == (id)self)
         [_layer setDelegate:nil];
-    if (_layer && objc_getAssociatedObject(_layer, &layer_owner_key) == self)
+    if (_layer && objc_getAssociatedObject(_layer, &layer_owner_key) == self) {
         objc_setAssociatedObject(_layer, &layer_owner_key, nil, OBJC_ASSOCIATION_ASSIGN);
+        if ([_layer respondsToSelector:@selector(_finchSetViewFlipped:)])
+            [(id)_layer _finchSetViewFlipped:NO];
+    }
     [_layer release];
     _layer = [layer retain];
     /* a layer given to a view that already wants one backs it (it redraws with the view);
@@ -462,9 +470,18 @@ FinchViewIsSetUp(NSView *view)
     if (layer) {
         _f.wantsLayer = YES;
         objc_setAssociatedObject(layer, &layer_owner_key, self, OBJC_ASSOCIATION_ASSIGN);
+        FinchViewFlipLayer(self, layer);
     }
     [self setNeedsDisplay:YES];
 }
+/* The layer's geometry is flipped when the view is, as on macOS: pictures in it are the right way up. */
+void
+FinchViewFlipLayer(NSView *view, CALayer *layer)
+{
+    if ([layer respondsToSelector:@selector(_finchSetViewFlipped:)])
+        [(id)layer _finchSetViewFlipped:[view isFlipped]];
+}
+
 /* As Apple's: a view updates its layer unless its class draws (overrides -drawRect:).
    (Apple's own controls update their layers; Finch's draw, so they answer NO.) */
 - (BOOL)wantsUpdateLayer
@@ -1528,13 +1545,11 @@ render_layer(NSView *view, CGContextRef cg, NSRect r, CGAffineTransform base)
     CGFloat scale = [[view window] backingScaleFactor];
     if (scale > 0 && [layer contentsScale] != scale)
         [layer setContentsScale:scale];
+    FinchViewFlipLayer(view, layer);
     CGContextSaveGState(cg);
     CGContextConcatCTM(cg, base);
     CGContextClipToRect(cg, NSRectToCGRect(r));
-    /* in the view's own space, as a window shows it: in a flipped view, the layer's drawing
-       origin is the view's top left, as on macOS. (Apple's AppKit instead flips the backing
-       layer's geometry, so its contentsAreFlipped is YES; Finch's SwiftUI and layer drawing
-       still expect this arrangement.) */
+    /* in the view's own space, as a window shows it: the layer of a flipped view knows that y is down */
     [layer layoutIfNeeded];
     extern void FinchCALayerDraw(CALayer *, CGContextRef, CFTimeInterval) __attribute__((weak_import));
     if (FinchCALayerDraw)
