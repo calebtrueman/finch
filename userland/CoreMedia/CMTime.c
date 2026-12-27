@@ -254,6 +254,18 @@ add_sub(CMTime a, CMTime b, bool subtract)
     if (!combined_epoch(a, b, &epoch))
         return kCMTimeInvalid;
     bool rounded = (a.flags | b.flags) & kCMTimeFlags_HasBeenRounded;
+    /* (adding nothing leaves a time in its own timescale) */
+    if (!b.value || !a.value) {
+        CMTime t = subtract ? (b.value ? b : a) : (a.value ? a : b);
+        if (subtract && b.value) {
+            if (t.value == INT64_MIN)
+                return kCMTimePositiveInfinity;
+            t.value = -t.value;
+        }
+        t.epoch = epoch;
+        t.flags = kCMTimeFlags_Valid | (rounded ? kCMTimeFlags_HasBeenRounded : 0);
+        return t;
+    }
     for (;;) {
         CMTime x = a, y = b;
         int32_t ts;
@@ -428,7 +440,7 @@ CMTimeMinimum(CMTime time1, CMTime time2)
         return time2;
     if (!VALID(time2))
         return time1;
-    return CMTimeCompare(time1, time2) <= 0 ? time1 : time2;
+    return CMTimeCompare(time1, time2) < 0 ? time1 : time2;
 }
 
 CMTime
@@ -608,6 +620,30 @@ CMTimeClampToRange(CMTime time, CMTimeRange range)
     return time;
 }
 
+/* A duration in one range as it is in the other: exact when the other is as long, or a whole number of times
+   longer, and otherwise in billionths. */
+static CMTime
+map_duration(CMTime d, CMTime from, CMTime to)
+{
+    __int128 up = (__int128)to.value * from.timescale, down = (__int128)from.value * to.timescale;
+    if (!down)
+        return (CMTime){0, d.timescale, kCMTimeFlags_Valid, 0};
+    if (up % down == 0) {
+        __int128 value = (__int128)d.value * (up / down);
+        if (value <= INT64_MAX && value >= INT64_MIN) {
+            d.value = (int64_t)value;
+            return d;
+        }
+    }
+    CMTime fine = CMTimeConvertScale(d, MAX_TIMESCALE, kCMTimeRoundingMethod_Default);
+    double value = NUMERIC(fine) ? round((double)fine.value * ((double)up / (double)down)) : INFINITY;
+    if (fine.timescale == MAX_TIMESCALE && fabs(value) < (double)INT64_MAX) {
+        fine.value = (int64_t)value;
+        return fine;
+    }
+    return make_rounded_time(CMTimeGetSeconds(d) * ((double)up / (double)down), MAX_TIMESCALE);
+}
+
 /* Where a time in one range falls in the other, proportionally. */
 CMTime
 CMTimeMapTimeFromRangeToRange(CMTime t, CMTimeRange fromRange, CMTimeRange toRange)
@@ -615,10 +651,11 @@ CMTimeMapTimeFromRangeToRange(CMTime t, CMTimeRange fromRange, CMTimeRange toRan
     if (!NUMERIC(t) || !NUMERIC(fromRange.start) || !NUMERIC(fromRange.duration) ||
         !NUMERIC(toRange.start) || !NUMERIC(toRange.duration) || t.epoch != fromRange.start.epoch)
         return kCMTimeInvalid;
+    if (CMTimeRangeEqual(fromRange, toRange))
+        return t;
     CMTime offset = CMTimeSubtract(t, fromRange.start);
-    double f = CMTimeGetSeconds(fromRange.duration);
-    double scaled = f != 0 ? CMTimeGetSeconds(offset) * CMTimeGetSeconds(toRange.duration) / f : 0;
-    CMTime result = CMTimeAdd(toRange.start, make_rounded_time(scaled, MAX_TIMESCALE));
+    offset.epoch = 0;
+    CMTime result = CMTimeAdd(map_duration(offset, fromRange.duration, toRange.duration), toRange.start);
     result.epoch = 0;
     return result;
 }
@@ -628,9 +665,7 @@ CMTimeMapDurationFromRangeToRange(CMTime dur, CMTimeRange fromRange, CMTimeRange
 {
     if (!NUMERIC(dur) || !NUMERIC(fromRange.duration) || !NUMERIC(toRange.duration) || dur.epoch != 0)
         return kCMTimeInvalid;
-    double f = CMTimeGetSeconds(fromRange.duration);
-    double scaled = f != 0 ? CMTimeGetSeconds(dur) * CMTimeGetSeconds(toRange.duration) / f : 0;
-    return make_rounded_time(scaled, MAX_TIMESCALE);
+    return map_duration(dur, fromRange.duration, toRange.duration);
 }
 
 /* A time folded into a range, as if the range repeated. */

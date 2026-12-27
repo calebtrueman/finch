@@ -128,6 +128,27 @@ times(void)
     CMTimeRange from = CMTimeRangeMake(CMTimeMake(0, 1), CMTimeMake(10, 1)), to = CMTimeRangeMake(CMTimeMake(100, 1), CMTimeMake(5, 1));
     printf("map %s duration %s\n", t(CMTimeMapTimeFromRangeToRange(CMTimeMake(4, 1), from, to)),
            t(CMTimeMapDurationFromRangeToRange(CMTimeMake(4, 1), from, to)));
+    static const struct {
+        int64_t v[8];
+    } maps[] = {{{1, 5, 1, 2, 0, 1, 1, 2}}, {{1, 5, 1, 2, 0, 1, 1, 1}}, {{2112, 44100, 66150, 44100, 0, 44100, 66150, 44100}},
+                {{40, 600, 900, 600, 0, 44100, 900, 600}}, {{0, 1, 1, 1, 5, 30, 1, 3}}, {{0, 1, 100, 1, 0, 1, 1, 7}}, {{10, 600, 301, 600, 7, 30, 1, 1}}};
+    static const int64_t times[][2] = {{0, 600}, {80, 600}, {1, 5}, {7, 30}, {1000, 44100}, {1, 3}, {5, 1}};
+    for (size_t i = 0; i < sizeof maps / sizeof maps[0]; i++) {
+        const int64_t *v = maps[i].v;
+        CMTimeRange s = CMTimeRangeMake(CMTimeMake(v[0], (int32_t)v[1]), CMTimeMake(v[2], (int32_t)v[3]));
+        CMTimeRange d2 = CMTimeRangeMake(CMTimeMake(v[4], (int32_t)v[5]), CMTimeMake(v[6], (int32_t)v[7]));
+        for (size_t j = 0; j < sizeof times / sizeof times[0]; j++) {
+            CMTime x = CMTimeMake(times[j][0], (int32_t)times[j][1]);
+            printf("map %zu %zu %s %s %s\n", i, j, t(CMTimeMapTimeFromRangeToRange(x, s, d2)), t(CMTimeMapTimeFromRangeToRange(x, d2, s)),
+                   t(CMTimeMapDurationFromRangeToRange(x, s, d2)));
+        }
+    }
+    static const int64_t zeros[][2] = {{0, 1}, {0, 600}, {0, 44100}, {1, 5}, {80, 600}, {-3, 44100}};
+    for (size_t i = 0; i < 6; i++)
+        for (size_t j = 0; j < 6; j++) {
+            CMTime x = CMTimeMake(zeros[i][0], (int32_t)zeros[i][1]), y = CMTimeMake(zeros[j][0], (int32_t)zeros[j][1]);
+            printf("with zeros %s %s %s %s\n", t(CMTimeAdd(x, y)), t(CMTimeSubtract(x, y)), t(CMTimeMinimum(x, y)), t(CMTimeMaximum(x, y)));
+        }
     printf("fold %s %s\n", t(CMTimeFoldIntoRange(CMTimeMake(23, 1), from)), t(CMTimeFoldIntoRange(CMTimeMake(-3, 1), from)));
     d = CMTimeRangeCopyAsDictionary(a, NULL);
     printf("range dictionary %s back %s\n", desc(d), r(CMTimeRangeMakeFromDictionary(d)));
