@@ -36,6 +36,11 @@ never shows a half-drawn frame. The same transport works on
 the host, in the Tier 1 and Tier 2 VMs, and on bare metal, and needs no
 launchd registration while Finch is developed on macOS.
 
+One thing goes another way: layer trees shown by other processes, and IOSurfaces looked up by
+ID (`contexts.cpp`). They need Mach ports, so the server also has a Mach service,
+`com.apple.CARenderServer`, on a thread of its own ([QUARTZCORE.md](QUARTZCORE.md), "Showing
+another process's layers"). A server on another socket has another name for it.
+
 The messages are in `userland/WindowServer/FinchWSProtocol.h`:
 
 - connection: hello (the client's pid and name) and the display's size,

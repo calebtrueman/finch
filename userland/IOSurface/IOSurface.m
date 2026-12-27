@@ -2,21 +2,30 @@
 /*
  * IOSurface.framework, Finch's: shared pixel buffers. A surface is a Mach memory object
  * laid out as Apple's are (rows aligned to 128 bytes, the allocation and each plane to
- * 16K pages), preceded by a page that describes it: width, height, formats, planes, and
- * the shared modification seed and use count. IOSurfaceCreateMachPort hands out the
- * memory object; IOSurfaceLookupFromMachPort maps it and reads that page, so a surface
- * passes between processes over Mach messages or XPC as Apple's does. IDs are looked up
- * within the process (there's no system-wide surface registry yet). IOSurfaceRef and the
- * IOSurface class are the same object, as with Apple's.
+ * 16K pages), preceded by a page that describes it (width, height, formats, planes, the
+ * modification seed, which processes use it) and by its attachments. IOSurfaceCreateMachPort
+ * hands out the memory object; IOSurfaceLookupFromMachPort maps it, so a surface passes
+ * between processes over Mach messages or XPC as Apple's does, and all of it but the lock
+ * counts is shared. (Apple's locks don't keep other processes out either.) What a surface is
+ * is read and checked once, when it is mapped: whoever else has it can't change it under us.
+ *
+ * IDs are looked up within the process, and, as Apple's, across processes for surfaces made
+ * with kIOSurfaceIsGlobal, which the window server's Mach service keeps by ID while the
+ * process that made them has them. IOSurfaceRef and the IOSurface class are the same object,
+ * as with Apple's.
  */
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #import <IOSurface/IOSurfaceObjC.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <errno.h>
+#include <signal.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <xpc/xpc.h>
+#include "../WindowServer/FinchRSProtocol.h"
 
 /* (libxpc's: a send right's type) */
 extern const struct _xpc_type_s _xpc_type_mach_send;
@@ -29,14 +38,17 @@ enum {
     kRowAlignment = 128,
     kMaxPlanes = 5,
     kMaxDimension = 16384,
-    kMagic = 0x46494F53, /* 'FIOS' */
+    kMagic = 0x46494F32, /* 'FIO2' */
+    kAttachments = 16 * kPage, /* room for them, as a property list (memory only once it's used) */
+    kPixels = kPage + kAttachments,
+    kUsers = 64,
 };
 
 typedef struct {
     uint64_t width, height, bytesPerElement, bytesPerRow, elementWidth, elementHeight, offset, size;
 } Plane;
 
-/* The page before the pixels: what a surface is, shared by every process that maps it. */
+/* The first page: what a surface is, and what its processes share. */
 typedef struct {
     uint32_t magic;
     uint32_t pixelFormat;
@@ -44,11 +56,16 @@ typedef struct {
     uint32_t planeCount;
     uint32_t pixelSizeCastingAllowed;
     Plane planes[kMaxPlanes];
-    _Atomic uint32_t seed;
-    _Atomic int32_t useCount;
-    _Atomic uint32_t purgeable;
     uint32_t cacheMode;
     uint32_t surfaceID;
+    uint64_t unique; /* (IDs are 32 bits; this tells surfaces apart) */
+    /* what changes */
+    _Atomic uint32_t seed;
+    _Atomic uint32_t purgeable;
+    _Atomic int32_t users[kUsers];       /* the processes that hold a use count */
+    _Atomic uint32_t attachmentsVersion; /* odd while they're written */
+    _Atomic int32_t attachmentsWriter;   /* the process that writes them */
+    _Atomic uint32_t attachmentsLength;
 } Header;
 
 static CFTypeID surface_type;
@@ -90,10 +107,9 @@ typedef struct {
 } Local;
 static NSMutableDictionary<NSNumber *, NSValue *> *locals;
 static pthread_mutex_t id_lock = PTHREAD_MUTEX_INITIALIZER;
-static _Atomic uint32_t next_id = 1;
 
 static Local *
-local(uint32_t surfaceID, BOOL make)
+local(uint64_t surfaceID, BOOL make)
 {
     if (!locals)
         locals = [NSMutableDictionary dictionary];
@@ -109,13 +125,15 @@ local(uint32_t surfaceID, BOOL make)
 
 @interface IOSurface () {
   @public
-    Header *_header;     /* the mapping's first page */
+    Header _what;        /* what the surface is, checked */
+    Header *_shared;     /* the mapping's first page: only for what changes */
     uint8_t *_base;      /* the pixels */
     mach_vm_size_t _mapSize;
     mach_port_t _entry;  /* the memory object */
     IOSurfaceID _id;
     int _locks;
-    NSMutableDictionary *_values;
+    BOOL _global;        /* registered with the server by this process */
+    NSMutableDictionary *_values; /* attachments that can't be shared: not property lists, or too big */
     pthread_mutex_t _lock;
 }
 - (instancetype)_finchInitWithEntry:(mach_port_t)entry size:(mach_vm_size_t)size FINCH_INIT;
@@ -135,6 +153,55 @@ number(CFDictionaryRef d, CFStringRef key, size_t fallback)
     if (v && CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, kCFNumberLongLongType, &n) && n >= 0)
         return (size_t)n;
     return fallback;
+}
+
+/* --- surfaces looked up by ID in other processes: the window server's service has them --- */
+
+static mach_port_t
+server(BOOL connect)
+{
+    static mach_port_t connection;
+    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&m);
+    if (!connection && connect) {
+        /* (nothing is sent to it: a port that is never read) */
+        mach_port_t notify = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &notify) == KERN_SUCCESS && !(connection = FRSConnect(notify)))
+            mach_port_mod_refs(mach_task_self(), notify, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    mach_port_t c = connection;
+    pthread_mutex_unlock(&m);
+    return c;
+}
+
+static void
+share_by_id(IOSurface *s)
+{
+    mach_port_t to = server(YES);
+    if (!to)
+        return;
+    FRSMessage m;
+    FRSReceived r;
+    FRSPrepare(&m, FRS_REGISTER_SURFACE);
+    m.context = s->_id;
+    m.port.name = s->_entry;
+    if (FRSCall(&m, to, &r)) { /* (answered, so that whoever is told the ID next finds it) */
+        s->_global = r.m.flags != 0;
+        mach_msg_destroy(&r.m.head);
+    }
+}
+
+static mach_port_t
+global_surface(IOSurfaceID surfaceID)
+{
+    mach_port_t to = server(YES);
+    FRSMessage m;
+    FRSReceived r;
+    if (!to)
+        return MACH_PORT_NULL;
+    FRSPrepare(&m, FRS_LOOKUP_SURFACE);
+    m.context = surfaceID;
+    return FRSCall(&m, to, &r) ? r.m.port.name : MACH_PORT_NULL;
 }
 
 /* A new surface for these properties (Apple's rules for what's left out). */
@@ -189,28 +256,50 @@ IOSurfaceCreate(CFDictionaryRef properties)
     if (h.allocSize < end)
         return NULL;
 
-    mach_vm_size_t size = kPage + round_up(h.allocSize, kPage);
-    mach_vm_address_t addr = 0;
-    if (mach_vm_allocate(mach_task_self(), &addr, size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS)
-        return NULL;
+    mach_vm_size_t size = kPixels + round_up(h.allocSize, kPage);
     memory_object_size_t entrySize = size;
     mach_port_t entry = MACH_PORT_NULL;
-    if (mach_make_memory_entry_64(mach_task_self(), &entrySize, addr, VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL) !=
-        KERN_SUCCESS) {
-        mach_vm_deallocate(mach_task_self(), addr, size);
+    if (mach_make_memory_entry_64(mach_task_self(), &entrySize, 0, MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE, &entry,
+                                  MACH_PORT_NULL) != KERN_SUCCESS)
+        return NULL;
+    mach_vm_address_t addr = 0;
+    if (entrySize < size || mach_vm_map(mach_task_self(), &addr, kPage, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
+                                        VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), entry);
         return NULL;
     }
-    h.surfaceID = atomic_fetch_add(&next_id, 1) | ((arc4random() & 0x7fff) << 16);
+    h.surfaceID = arc4random_uniform(0x7ffffffe) + 1;
+    arc4random_buf(&h.unique, sizeof h.unique);
     memcpy((void *)addr, &h, sizeof h);
+    mach_vm_deallocate(mach_task_self(), addr, kPage);
     IOSurface *s = [[IOSurface alloc] _finchInitWithEntry:entry size:size];
-    /* (the memory object keeps the memory: the surface has its own mapping of it) */
-    mach_vm_deallocate(mach_task_self(), addr, size);
     if (!s)
         return NULL;
     CFStringRef name = properties ? CFDictionaryGetValue(properties, kIOSurfaceName) : NULL;
     if (name)
-        s->_values[(__bridge NSString *)kIOSurfaceName] = (__bridge NSString *)name;
+        IOSurfaceSetValue((__bridge IOSurfaceRef)s, kIOSurfaceName, name);
+    CFTypeRef global = properties ? CFDictionaryGetValue(properties, CFSTR("IOSurfaceIsGlobal")) : NULL;
+    if (global && CFGetTypeID(global) == CFBooleanGetTypeID() && CFBooleanGetValue(global))
+        share_by_id(s);
     return (__bridge_retained IOSurfaceRef)s;
+}
+
+/* Whether a surface's description holds together in a mapping of that size. */
+static BOOL
+sound(const Header *h, mach_vm_size_t size)
+{
+    if (h->magic != kMagic || !h->width || !h->height || h->width > (1u << 24) || h->height > (1u << 24) || h->planeCount > kMaxPlanes ||
+        !h->elementWidth || !h->elementHeight || size < kPixels || h->allocSize > size - kPixels)
+        return NO;
+    if (!h->planeCount)
+        return h->bytesPerRow <= h->allocSize && h->bytesPerRow * ((h->height + h->elementHeight - 1) / h->elementHeight) <= h->allocSize;
+    for (uint32_t i = 0; i < h->planeCount; i++) {
+        const Plane *p = &h->planes[i];
+        if (!p->elementWidth || !p->elementHeight || p->offset > h->allocSize || p->height > (1u << 24) || p->bytesPerRow > h->allocSize ||
+            p->bytesPerRow * ((p->height + p->elementHeight - 1) / p->elementHeight) > h->allocSize - p->offset)
+            return NO;
+    }
+    return YES;
 }
 
 IOSurfaceRef
@@ -225,10 +314,10 @@ IOSurfaceLookupFromMachPort(mach_port_t port)
         return NULL;
     Header h = *(Header *)addr;
     mach_vm_deallocate(mach_task_self(), addr, kPage);
-    if (h.magic != kMagic)
+    if (h.magic != kMagic || h.allocSize > (1ull << 40))
         return NULL;
     mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1);
-    IOSurface *s = [[IOSurface alloc] _finchInitWithEntry:port size:kPage + round_up(h.allocSize, kPage)];
+    IOSurface *s = [[IOSurface alloc] _finchInitWithEntry:port size:kPixels + round_up(h.allocSize, kPage)];
     return s ? (__bridge_retained IOSurfaceRef)s : NULL;
 }
 
@@ -262,15 +351,21 @@ IOSurfaceLookupFromXPCObject(xpc_object_t xobj)
 IOSurfaceRef
 IOSurfaceLookup(IOSurfaceID csid)
 {
-    pthread_mutex_lock(&id_lock);
-    Local *l = local(csid, NO);
-    IOSurface *s = l ? [(__bridge NSHashTable *)l->all anyObject] : nil;
     mach_port_t entry = MACH_PORT_NULL;
-    if (s) {
-        entry = s->_entry;
-        mach_port_mod_refs(mach_task_self(), entry, MACH_PORT_RIGHT_SEND, 1);
+    pthread_mutex_lock(&id_lock);
+    @autoreleasepool { /* (which looking at a surface puts it in) */
+        for (NSValue *v in locals.objectEnumerator) {
+            IOSurface *s = [(__bridge NSHashTable *)((Local *)v.pointerValue)->all anyObject];
+            if (s && s->_id == csid) {
+                entry = s->_entry;
+                mach_port_mod_refs(mach_task_self(), entry, MACH_PORT_RIGHT_SEND, 1);
+                break;
+            }
+        }
     }
     pthread_mutex_unlock(&id_lock);
+    if (!MACH_PORT_VALID(entry) && csid)
+        entry = global_surface(csid);
     if (!MACH_PORT_VALID(entry))
         return NULL;
     IOSurfaceRef r = IOSurfaceLookupFromMachPort(entry);
@@ -279,7 +374,8 @@ IOSurfaceLookup(IOSurfaceID csid)
 }
 
 #define S ((__bridge IOSurface *)buffer)
-#define H (S->_header)
+#define H (&S->_what)
+#define SHARED (S->_shared)
 
 IOSurfaceID IOSurfaceGetID(IOSurfaceRef buffer) { return S->_id; }
 size_t IOSurfaceGetAllocSize(IOSurfaceRef buffer) { return (size_t)H->allocSize; }
@@ -291,7 +387,7 @@ void *IOSurfaceGetBaseAddress(IOSurfaceRef buffer) { return S->_base; }
 size_t IOSurfaceGetElementWidth(IOSurfaceRef buffer) { return (size_t)H->elementWidth; }
 size_t IOSurfaceGetElementHeight(IOSurfaceRef buffer) { return (size_t)H->elementHeight; }
 OSType IOSurfaceGetPixelFormat(IOSurfaceRef buffer) { return H->pixelFormat; }
-uint32_t IOSurfaceGetSeed(IOSurfaceRef buffer) { return atomic_load(&H->seed); }
+uint32_t IOSurfaceGetSeed(IOSurfaceRef buffer) { return atomic_load(&SHARED->seed); }
 size_t IOSurfaceGetPlaneCount(IOSurfaceRef buffer) { return H->planeCount; }
 Boolean IOSurfaceAllowsPixelSizeCasting(IOSurfaceRef buffer) { return H->pixelSizeCastingAllowed != 0; }
 IOSurfaceSubsampling IOSurfaceGetSubsampling(IOSurfaceRef buffer) { return kIOSurfaceSubsamplingUnknown; }
@@ -341,9 +437,9 @@ IOSurfaceLock(IOSurfaceRef buffer, IOSurfaceLockOptions options, uint32_t *seed)
     S->_locks++;
     pthread_mutex_unlock(&S->_lock);
     if (!(options & kIOSurfaceLockReadOnly))
-        atomic_fetch_add(&H->seed, 1);
+        atomic_fetch_add(&SHARED->seed, 1);
     if (seed)
-        *seed = atomic_load(&H->seed);
+        *seed = atomic_load(&SHARED->seed);
     return KERN_SUCCESS;
 }
 
@@ -358,72 +454,190 @@ IOSurfaceUnlock(IOSurfaceRef buffer, IOSurfaceLockOptions options, uint32_t *see
     if (!locked)
         return (kern_return_t)0xe00002c2; /* kIOReturnBadArgument */
     if (seed)
-        *seed = atomic_load(&H->seed);
+        *seed = atomic_load(&SHARED->seed);
     return KERN_SUCCESS;
 }
 
-/* --- attachments --- */
+/* --- attachments: a property list after the first page, for every process that has the surface --- */
+
+/* The shared ones. A writer in the middle is waited for, though not for ever: it may have died. */
+static NSDictionary *
+shared_values(IOSurface *s)
+{
+    Header *h = s->_shared;
+    for (int i = 0; i < 1000; i++) {
+        uint32_t version = atomic_load(&h->attachmentsVersion), length = atomic_load(&h->attachmentsLength);
+        if (!(version & 1)) {
+            if (!length || length > kAttachments)
+                return @{};
+            NSData *d = [NSData dataWithBytes:(uint8_t *)h + kPage length:length];
+            if (atomic_load(&h->attachmentsVersion) == version) {
+                id all = [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL];
+                return [all isKindOfClass:[NSDictionary class]] ? all : @{};
+            }
+        }
+        usleep(100);
+    }
+    return @{};
+}
+
+/* Whether a process is there (one we may not signal is). */
+static BOOL
+alive(pid_t pid)
+{
+    return pid == getpid() || kill(pid, 0) == 0 || errno != ESRCH;
+}
+
+/* Changes them: the block has a copy to change, and says whether it did. */
+static void
+change_values(IOSurface *s, BOOL (^change)(NSMutableDictionary *all))
+{
+    Header *h = s->_shared;
+    int32_t me = getpid();
+    pthread_mutex_lock(&s->_lock);
+    for (int i = 0;; i++) {
+        int32_t writer = 0;
+        if (atomic_compare_exchange_strong(&h->attachmentsWriter, &writer, me))
+            break;
+        /* (this process's threads may have other objects for the surface, so its own pid is a writer too) */
+        if (i > 10000 || !alive(writer)) {
+            if (atomic_compare_exchange_strong(&h->attachmentsWriter, &writer, me)) {
+                if (atomic_load(&h->attachmentsVersion) & 1) { /* it was stopped halfway */
+                    atomic_store(&h->attachmentsLength, 0);
+                    atomic_fetch_add(&h->attachmentsVersion, 1);
+                }
+                break;
+            }
+        }
+        usleep(100);
+    }
+    NSMutableDictionary *all = [shared_values(s) mutableCopy];
+    if (change(all)) {
+        NSData *d = all.count ? [NSPropertyListSerialization dataWithPropertyList:all format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL]
+                              : [NSData data];
+        if (d && d.length <= kAttachments) {
+            atomic_fetch_add(&h->attachmentsVersion, 1);
+            memcpy((uint8_t *)h + kPage, d.bytes, d.length);
+            atomic_store(&h->attachmentsLength, (uint32_t)d.length);
+            atomic_fetch_add(&h->attachmentsVersion, 1);
+        }
+    }
+    atomic_store(&h->attachmentsWriter, 0);
+    pthread_mutex_unlock(&s->_lock);
+}
+
+/* Whether a value can go to other processes. (Apple's makes others a string that says they can't;
+   here they stay with this object.) */
+static BOOL
+shareable(id value)
+{
+    if (![NSPropertyListSerialization propertyList:value isValidForFormat:NSPropertyListBinaryFormat_v1_0])
+        return NO;
+    return ![value isKindOfClass:[NSData class]] || [value length] < kAttachments / 2;
+}
+
+static BOOL
+put_value(IOSurface *s, NSMutableDictionary *all, NSString *key, id value)
+{
+    if (shareable(value)) {
+        [s->_values removeObjectForKey:key];
+        all[key] = value;
+        return YES;
+    }
+    s->_values[key] = value;
+    BOOL had = all[key] != nil;
+    [all removeObjectForKey:key];
+    return had;
+}
 
 void
 IOSurfaceSetValue(IOSurfaceRef buffer, CFStringRef key, CFTypeRef value)
 {
-    pthread_mutex_lock(&S->_lock);
     if (key && value)
-        S->_values[(__bridge NSString *)key] = (__bridge id)value;
+        change_values(S, ^BOOL(NSMutableDictionary *all) {
+          return put_value(S, all, (__bridge NSString *)key, (__bridge id)value);
+        });
+}
+
+CFDictionaryRef
+IOSurfaceCopyAllValues(IOSurfaceRef buffer)
+{
+    NSMutableDictionary *d = [shared_values(S) mutableCopy];
+    pthread_mutex_lock(&S->_lock);
+    [d addEntriesFromDictionary:S->_values];
     pthread_mutex_unlock(&S->_lock);
+    return CFBridgingRetain(d);
 }
 
 CFTypeRef
 IOSurfaceCopyValue(IOSurfaceRef buffer, CFStringRef key)
 {
+    if (!key)
+        return NULL;
     pthread_mutex_lock(&S->_lock);
-    id v = key ? S->_values[(__bridge NSString *)key] : nil;
+    id v = S->_values[(__bridge NSString *)key];
     pthread_mutex_unlock(&S->_lock);
+    if (!v && atomic_load(&SHARED->attachmentsLength))
+        v = shared_values(S)[(__bridge NSString *)key];
     return v ? CFBridgingRetain(v) : NULL;
 }
 
 void
 IOSurfaceRemoveValue(IOSurfaceRef buffer, CFStringRef key)
 {
-    pthread_mutex_lock(&S->_lock);
     if (key)
-        [S->_values removeObjectForKey:(__bridge NSString *)key];
-    pthread_mutex_unlock(&S->_lock);
+        change_values(S, ^BOOL(NSMutableDictionary *all) {
+          [S->_values removeObjectForKey:(__bridge NSString *)key];
+          BOOL had = all[(__bridge NSString *)key] != nil;
+          [all removeObjectForKey:(__bridge NSString *)key];
+          return had;
+        });
 }
 
 void
 IOSurfaceSetValues(IOSurfaceRef buffer, CFDictionaryRef keysAndValues)
 {
-    pthread_mutex_lock(&S->_lock);
-    [S->_values addEntriesFromDictionary:(__bridge NSDictionary *)keysAndValues];
-    pthread_mutex_unlock(&S->_lock);
-}
-
-CFDictionaryRef
-IOSurfaceCopyAllValues(IOSurfaceRef buffer)
-{
-    pthread_mutex_lock(&S->_lock);
-    NSDictionary *d = [S->_values copy];
-    pthread_mutex_unlock(&S->_lock);
-    return CFBridgingRetain(d);
+    change_values(S, ^BOOL(NSMutableDictionary *all) {
+      __block BOOL changed = NO;
+      [(__bridge NSDictionary *)keysAndValues enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+        changed |= put_value(S, all, key, value);
+      }];
+      return changed;
+    });
 }
 
 void
 IOSurfaceRemoveAllValues(IOSurfaceRef buffer)
 {
-    pthread_mutex_lock(&S->_lock);
-    [S->_values removeAllObjects];
-    pthread_mutex_unlock(&S->_lock);
+    change_values(S, ^BOOL(NSMutableDictionary *all) {
+      [S->_values removeAllObjects];
+      [all removeAllObjects];
+      return YES;
+    });
 }
 
 /* --- use counts: this process's, and every process's (in the shared page) --- */
+
+static void
+mark_used(IOSurface *s, BOOL used)
+{
+    int32_t me = getpid(), other;
+    for (int i = 0; i < kUsers; i++) {
+        _Atomic int32_t *slot = &s->_shared->users[i];
+        other = used ? 0 : me;
+        if (atomic_compare_exchange_strong(slot, &other, used ? me : 0))
+            return;
+        if (used && !alive(other) && atomic_compare_exchange_strong(slot, &other, me)) /* (a dead process's) */
+            return;
+    }
+}
 
 void
 IOSurfaceIncrementUseCount(IOSurfaceRef buffer)
 {
     pthread_mutex_lock(&id_lock);
-    if (local(S->_id, YES)->useCount++ == 0)
-        atomic_fetch_add(&H->useCount, 1);
+    if (local(H->unique, YES)->useCount++ == 0)
+        mark_used(S, YES);
     pthread_mutex_unlock(&id_lock);
 }
 
@@ -431,9 +645,9 @@ void
 IOSurfaceDecrementUseCount(IOSurfaceRef buffer)
 {
     pthread_mutex_lock(&id_lock);
-    Local *l = local(S->_id, YES);
+    Local *l = local(H->unique, YES);
     if (l->useCount > 0 && --l->useCount == 0)
-        atomic_fetch_sub(&H->useCount, 1);
+        mark_used(S, NO);
     pthread_mutex_unlock(&id_lock);
 }
 
@@ -441,22 +655,28 @@ int32_t
 IOSurfaceGetUseCount(IOSurfaceRef buffer)
 {
     pthread_mutex_lock(&id_lock);
-    int32_t n = local(S->_id, YES)->useCount;
+    int32_t n = local(H->unique, YES)->useCount;
     pthread_mutex_unlock(&id_lock);
     return n;
 }
 
-/* In use: some process holds a use count, or a port made for the surface is still out
-   (here: send rights beyond those this process's objects hold). */
+/* In use: some process that is still there holds a use count, or a port made for the surface is
+   still out (here: send rights beyond those this process's objects hold). */
 Boolean
 IOSurfaceIsInUse(IOSurfaceRef buffer)
 {
-    if (atomic_load(&H->useCount) > 0)
-        return true;
+    for (int i = 0; i < kUsers; i++) {
+        int32_t pid = atomic_load(&SHARED->users[i]);
+        if (!pid)
+            continue;
+        if (alive(pid))
+            return true;
+        atomic_compare_exchange_strong(&SHARED->users[i], &pid, 0);
+    }
     mach_port_urefs_t refs = 0;
     mach_port_get_refs(mach_task_self(), S->_entry, MACH_PORT_RIGHT_SEND, &refs);
     pthread_mutex_lock(&id_lock);
-    int32_t objects = local(S->_id, YES)->objects;
+    int32_t objects = local(H->unique, YES)->objects;
     pthread_mutex_unlock(&id_lock);
     return (int32_t)refs > objects;
 }
@@ -498,9 +718,9 @@ IOSurfaceAlignProperty(CFStringRef property, size_t value)
 kern_return_t
 IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint32_t *oldState)
 {
-    uint32_t old = atomic_load(&H->purgeable);
+    uint32_t old = atomic_load(&SHARED->purgeable);
     if (newState != kIOSurfacePurgeableKeepCurrent)
-        atomic_store(&H->purgeable, newState);
+        atomic_store(&SHARED->purgeable, newState);
     if (oldState)
         *oldState = old;
     return KERN_SUCCESS;
@@ -522,16 +742,24 @@ kern_return_t IOSurfaceSetOwnershipIdentity(IOSurfaceRef buffer, task_id_token_t
     mach_vm_address_t addr = 0;
     if (mach_vm_map(mach_task_self(), &addr, size, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
                     VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) != KERN_SUCCESS)
+        addr = 0;
+    if (addr)
+        memcpy(&_what, (void *)addr, sizeof _what);
+    if (!addr || !sound(&_what, size)) { /* (or whoever shares it changed it since its size was read) */
+        if (addr)
+            mach_vm_deallocate(mach_task_self(), addr, size);
+        mach_port_deallocate(mach_task_self(), entry);
         return nil;
-    _header = (Header *)addr;
-    _base = (uint8_t *)addr + kPage;
+    }
+    _shared = (Header *)addr;
+    _base = (uint8_t *)addr + kPixels;
     _mapSize = size;
     _entry = entry;
     _values = [NSMutableDictionary dictionary];
     pthread_mutex_init(&_lock, NULL);
-    _id = _header->surfaceID;
+    _id = _what.surfaceID;
     pthread_mutex_lock(&id_lock);
-    Local *l = local(_id, YES);
+    Local *l = local(_what.unique, YES);
     l->objects++;
     [(__bridge NSHashTable *)l->all addObject:self];
     pthread_mutex_unlock(&id_lock);
@@ -545,20 +773,28 @@ kern_return_t IOSurfaceSetOwnershipIdentity(IOSurfaceRef buffer, task_id_token_t
 
 - (void)dealloc
 {
+    if (!_shared) /* (one that couldn't be mapped) */
+        return;
+    if (_global) {
+        FRSMessage m;
+        FRSPrepare(&m, FRS_UNREGISTER_SURFACE);
+        m.context = _id;
+        FRSSend(&m, server(NO), MACH_PORT_NULL, 100);
+    }
     pthread_mutex_lock(&id_lock);
-    Local *l = local(_id, NO);
+    Local *l = local(_what.unique, NO);
     if (l && --l->objects == 0) {
         /* (the process's last object: its use count goes with it) */
         if (l->useCount > 0)
-            atomic_fetch_sub(&_header->useCount, 1);
-        [locals removeObjectForKey:@(_id)];
+            mark_used(self, NO);
+        [locals removeObjectForKey:@(_what.unique)];
         CFRelease(l->all);
         free(l);
     } else if (l) {
         [(__bridge NSHashTable *)l->all removeObject:self];
     }
     pthread_mutex_unlock(&id_lock);
-    mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)_header, _mapSize);
+    mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)_shared, _mapSize);
     mach_port_deallocate(mach_task_self(), _entry);
     pthread_mutex_destroy(&_lock);
 }
@@ -621,8 +857,8 @@ kern_return_t IOSurfaceSetOwnershipIdentity(IOSurfaceRef buffer, task_id_token_t
 - (NSString *)description
 {
     return [NSString stringWithFormat:@"<IOSurface: %p>\n    id =  0x%08x \n    width =  %zu \n    height =  %zu \n    pixelFormat =     %x \n    name =  %@",
-                                      self, _id, (size_t)_header->width, (size_t)_header->height, _header->pixelFormat,
-                                      _values[(__bridge NSString *)kIOSurfaceName] ?: [NSProcessInfo processInfo].processName];
+                                      self, _id, (size_t)_what.width, (size_t)_what.height, _what.pixelFormat,
+                                      (__bridge_transfer NSString *)IOSurfaceCopyValue(REF, kIOSurfaceName) ?: [NSProcessInfo processInfo].processName];
 }
 
 @end

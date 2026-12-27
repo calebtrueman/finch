@@ -58,6 +58,9 @@ logf(const char *fmt, ...)
     va_end(ap);
 }
 
+/* Layer contexts shown by other processes: a thread of its own (contexts.cpp). */
+void contexts_start(const char *socket_path);
+
 static double
 now(void)
 {
@@ -1175,6 +1178,8 @@ main(int argc, char **argv)
     }
     logf("%gx%g points at %gx on %s%s", screen_w, screen_h, scale, socket_path,
          viewer_tty_path ? ", viewer on the line" : viewer_port ? ", viewer port open" : " (headless)");
+
+    contexts_start(socket_path);
 
     double frame_interval = 1.0 / refresh, last = 0;
     for (;;) {
