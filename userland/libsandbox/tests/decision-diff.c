@@ -323,6 +323,10 @@ main(int argc, char **argv)
 		default:
 			kernel_path(p->target, resolved);
 			fsb_request_string(&req, FSB_F_PATH, resolved, strlen(resolved));
+			struct stat st;
+			if (stat(p->target, &st) == 0) {
+				fsb_request_number(&req, FSB_F_FILE_MODE, st.st_mode & 07777);
+			}
 			break;
 		}
 		int finch = fsb_evaluate(profile, &req, scratchmem, NULL) == FSB_ALLOW;
@@ -330,7 +334,8 @@ main(int argc, char **argv)
 		if (finch && (((const struct fsb_header *)profile)->flags & FSB_PROFILE_FILTER_SYSCALLS)) {
 			static const int syscall_of[] = {
 				[P_READ] = SYS_open, [P_STAT] = SYS_lstat64, [P_WRITE] = SYS_open,
-				[P_CREATE] = SYS_open, [P_SYSCTL] = SYS_sysctlbyname, [P_LOOKUP] = -1,
+				/* (Libc's sysctlbyname makes two of these) */
+				[P_CREATE] = SYS_open, [P_SYSCTL] = SYS_sysctl, [P_LOOKUP] = -1,
 				[P_SHM] = SYS_shm_open,
 			};
 			if (syscall_of[p->kind] >= 0) {

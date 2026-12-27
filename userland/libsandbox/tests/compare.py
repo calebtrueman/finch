@@ -6,7 +6,7 @@
     tests/compare.py --compile-only  compile acceptance only
 
 Acceptance: each profile in /System/Library/Sandbox/Profiles and
-/usr/share/sandbox is compiled by both (macOS's through sandbox-exec, Finch's
+/usr/share/sandbox, and in tests/profiles, is compiled by both (macOS's through sandbox-exec, Finch's
 through sbplc) with the same parameters; the two must agree on whether it
 compiles, except where macOS's own behavior is inconsistent (KNOWN_ACCEPTANCE).
 
@@ -29,6 +29,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 OBJ = ROOT / 'build/obj/libsandbox'
 FOLDERS = ['/System/Library/Sandbox/Profiles', '/usr/share/sandbox']
+# Finch's own, and any more in the folders SBPL_PROFILES names (WebKit's, preprocessed)
+FOLDERS += [str(Path(__file__).resolve().parent / 'profiles'), *filter(None, os.environ.get('SBPL_PROFILES', '').split(':'))]
 
 # Profiles macOS refuses where it accepts the same construct elsewhere
 # ((allow ipc-posix-shm) and (with no-log)); Finch accepts both.

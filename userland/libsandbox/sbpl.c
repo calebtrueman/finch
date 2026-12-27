@@ -740,6 +740,8 @@ apply(struct ctx *c, obj *f, obj *args, env *caller)
 	return eval_body(c, f->u.clo.body, e);
 }
 
+static int resolve_op(const char *name, size_t n, uint32_t out[3]);
+
 static obj *
 eval(struct ctx *c, obj *x, env *e)
 {
@@ -749,6 +751,10 @@ eval(struct ctx *c, obj *x, env *e)
 			/* macOS's (syscall-group-NAME) filters: groups of system calls */
 			if (x->u.str.n > 14 && memcmp(x->u.str.s, "syscall-group-", 14) == 0) {
 				return lookup(c->global, sym(c, "%unknown-filter"))->value;
+			}
+			uint32_t found[3];
+			if (resolve_op(x->u.str.s, x->u.str.n, found) >= 0) {
+				return x;	/* an operation stands for itself: WebKit's profiles hand them to functions */
 			}
 			fail(c, "unbound variable: %s", x->u.str.s);
 		}
@@ -1607,14 +1613,6 @@ p_array_entitlement(struct ctx *c, obj *a, env *e)
 	return c->unspec;
 }
 
-static obj *
-p_false(struct ctx *c, obj *a, env *e)
-{
-	(void)a;
-	(void)e;
-	return c->f;
-}
-
 static int compile_source(struct ctx *c, const char *source, size_t n, const char *name);
 
 static char *
@@ -2058,6 +2056,7 @@ NUMF(p_socket_option_name, FSB_F_SOCKET_OPTION_NAME, "socket-option-name")
 static obj *
 p_file_mode(struct ctx *c, obj *a, env *e)
 {
+	c->profile_flags |= FSB_PROFILE_WANTS_FILE_MODE;
 	return num_filters_special(c, a, e, FSB_F_FILE_MODE, F_NUM_BITS, "file-mode");
 }
 
@@ -2192,6 +2191,15 @@ p_unknown_special(struct ctx *c, obj *a, env *e)
 	return filt_obj(c, filt_unknown(c, c->calling ? c->calling : "filter"));
 }
 
+/* (system-attribute apple-internal): a filter that never matches */
+static obj *
+p_never(struct ctx *c, obj *a, env *e)
+{
+	(void)a;
+	(void)e;
+	return filt_obj(c, filt_new(c, F_FALSE));
+}
+
 /* ==== rules ==== */
 
 static obj *
@@ -2289,18 +2297,21 @@ resolve_op(const char *name, size_t n, uint32_t out[3])
 static obj *
 rule_form(struct ctx *c, obj *a, env *e, bool deny)
 {
-	const char *who = deny ? "deny" : "allow";
 	uint32_t ops[FSB_OP_COUNT];
 	size_t nops = 0;
-	struct filt *filters[256];
-	size_t nfilters = 0;
+	size_t nfilters = 0, most = 0;
+	for (obj *x = a; IS(x, T_PAIR); x = CDR(x)) {
+		most++;
+	}
+	struct filt **filters = alloc(c, (most + 1) * sizeof(*filters));
 	uint32_t flags = (deny ? FSB_RULE_DENY : 0) | c->with_flags;
 
 	for (; IS(a, T_PAIR); a = CDR(a)) {
 		obj *x = CAR(a);
+		uint32_t found[3];
+		int k;
 		if (IS(x, T_SYM)) {
-			uint32_t found[3];
-			int k = resolve_op(x->u.str.s, x->u.str.n, found);
+			k = resolve_op(x->u.str.s, x->u.str.n, found);
 			if (k >= 0) {
 				for (int j = 0; j < k && nops < FSB_OP_COUNT; j++) {
 					ops[nops++] = found[j];
@@ -2312,12 +2323,14 @@ rule_form(struct ctx *c, obj *a, env *e, bool deny)
 		}
 		obj *v = eval(c, x, e);
 		if (IS(v, T_FILTER)) {
-			if (nfilters == sizeof(filters) / sizeof(filters[0])) {
-				fail(c, "%s: too many filters", who);
-			}
 			filters[nfilters++] = v->u.f;
 		} else if (IS(v, T_MODIFIER)) {
 			flags |= v->u.mod.set;
+		} else if (IS(v, T_SYM) && (k = resolve_op(v->u.str.s, v->u.str.n, found)) >= 0) {
+			/* a variable that holds an operation */
+			for (int j = 0; j < k && nops < FSB_OP_COUNT; j++) {
+				ops[nops++] = found[j];
+			}
 		} else {
 			/* Anything else (a list, a boolean, nothing) is refused, as macOS's
 			   compiler refuses it: dropping it could widen the rule. */
@@ -2558,6 +2571,8 @@ setup(struct ctx *c)
 		{ "apply-message-filter", sf_apply_message_filter, true }, { "trace", sf_ignore, true },
 		{ "macro", sf_macro, true }, { "disable-callouts", sf_ignore, true },
 		{ "disable-full-symbolication", sf_ignore, true }, { "disable-syscall-filtering", sf_ignore, true },
+		/* (Finch infers no system calls from other rules) */
+		{ "disable-syscall-inference", sf_ignore, true },
 		{ "%unknown-filter", p_unknown_filter, false }, { "_IO", p_io, false },
 		{ "sbpl-version-compatible?", p_version_compatible, false },
 		{ "split-string", p_split_string, false }, { "char=?", p_char_eq, false },
@@ -2566,6 +2581,8 @@ setup(struct ctx *c)
 		{ "container", p_unknown_filter, false }, { "application-group", p_unknown_filter, false },
 		{ "device-conforms-to", p_unknown_special, true }, { "filesystem-name", p_unknown_special, true },
 		{ "process-is-plugin", p_unknown_filter, false }, { "semaphore-owner", p_unknown_special, true },
+		/* (csr CSR_ALLOW_...): whether SIP lets something through. The kernel policy can't ask. */
+		{ "csr", p_unknown_special, true },
 		{ "necp-client-action", p_unknown_special, true }, { "variable-quote", p_variable_quote, false },
 		{ "iokit-connection", p_unknown_special, true }, { "info-type", p_unknown_special, true },
 		{ "file-attribute", p_file_attribute, true }, { "appleevent-destination", p_unknown_special, true },
@@ -2584,7 +2601,7 @@ setup(struct ctx *c)
 		{ "socket-option-level", p_socket_option_level, true }, { "socket-option-name", p_socket_option_name, true },
 		{ "file-mode", p_file_mode, true }, { "target", p_target, true }, { "vnode-type", p_vnode_type, true },
 		{ "remote", p_unknown_special, true }, { "local", p_unknown_special, true },
-		{ "process-attribute", p_process_attribute, true }, { "system-attribute", p_false, true },
+		{ "process-attribute", p_process_attribute, true }, { "system-attribute", p_never, true },
 		{ "state-flag", p_unknown_filter, false }, { "extension", p_extension, false },
 		{ "extension-class", p_unknown_filter, false }, { "require-entitlement", p_unknown_filter, false },
 		{ "entitlement-is-present", p_unknown_filter, false }, { "entitlement-is-bool-true", p_unknown_filter, false },
