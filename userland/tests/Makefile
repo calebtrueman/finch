@@ -410,10 +410,10 @@ $(OUT)/finch-appkit-color-browser-render-test: appkit-color-browser-render-test.
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
-$(OUT)/finch-libsystem-test: libsystem-test.c
+$(OUT)/finch-libsystem-test: libsystem-test.c jit.entitlements
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<
-	codesign -f -s - -i org.finch.test.libsystem $@
+	codesign -f -s - -i org.finch.test.libsystem --entitlements jit.entitlements $@
 
 # On the host, pass Finch's libcompression to check it against Apple's:
 #   finch-compression-test build/root/usr/lib/libcompression.dylib

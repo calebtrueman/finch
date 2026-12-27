@@ -1,0 +1,64 @@
+diff --git a/osfmk/arm/commpage/commpage.c b/osfmk/arm/commpage/commpage.c
+--- a/osfmk/arm/commpage/commpage.c
++++ b/osfmk/arm/commpage/commpage.c
+@@ -94,6 +94,34 @@
+ #undef ARM_FEATURE_FLAG
+ 
+ extern int      gUCNormalMem;
++
++/*
++ * Finch: what userland needs to make JIT memory writable or executable for one thread
++ * (pthread_jit_write_protect_np), and dyld's own data writable: the kind of permission register
++ * the CPU has, and its values. XNU as published leaves these fields out; the kernel restores each
++ * thread's value when it switches to it. The register's sixteen nibbles are the permissions of as
++ * many kinds of page: nibble 5 is JIT memory (1: read and execute, 3: read and write), nibble 9
++ * memory that is read-only till it's asked for (0: read, 1: read and write).
++ */
++#define FINCH_COMM_PAGE_TPRO_RW         (_COMM_PAGE_START_ADDRESS+0x0D0)        // uint64_t
++#define FINCH_COMM_PAGE_TPRO_RO         (_COMM_PAGE_START_ADDRESS+0x0D8)        // uint64_t
++#define FINCH_COMM_PAGE_JIT_MODE        (_COMM_PAGE_START_ADDRESS+0x10C)        // uint8_t: 0 no such register, 3 SPRR
++#define FINCH_COMM_PAGE_JIT_RW          (_COMM_PAGE_START_ADDRESS+0x110)        // uint64_t
++#define FINCH_COMM_PAGE_JIT_RX          (_COMM_PAGE_START_ADDRESS+0x118)        // uint64_t
++
++static void
++commpage_populate_user_permissions(void)
++{
++#if defined(ARM64_BOARD_CONFIG_T8132)
++	const uint64_t usual = 0x2010002030100000ULL; /* a new thread's */
++
++	*((uint64_t *)(FINCH_COMM_PAGE_TPRO_RW + _COMM_PAGE_RW_OFFSET)) = usual | 1ULL << 36;
++	*((uint64_t *)(FINCH_COMM_PAGE_TPRO_RO + _COMM_PAGE_RW_OFFSET)) = usual;
++	*((uint64_t *)(FINCH_COMM_PAGE_JIT_RW + _COMM_PAGE_RW_OFFSET)) = usual | 2ULL << 20;
++	*((uint64_t *)(FINCH_COMM_PAGE_JIT_RX + _COMM_PAGE_RW_OFFSET)) = usual;
++	*((uint8_t *)(FINCH_COMM_PAGE_JIT_MODE + _COMM_PAGE_RW_OFFSET)) = 3;
++#endif
++}
+ 
+ void
+ commpage_populate(void)
+@@ -176,6 +204,8 @@
+ #else
+ 	*((uint8_t *)(_COMM_PAGE_APPROX_TIME_SUPPORTED + _COMM_PAGE_RW_OFFSET)) = 0;
+ #endif
++
++	commpage_populate_user_permissions();
+ 
+ 	commpage_update_kdebug_state();
+ 
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -4257,6 +4257,13 @@
+ #pragma unused(needs_extra_jumbo_va)
+ #endif /* CONFIG_MAP_RANGES */
+ 
++	/*
++	 * Finch: any thread can write its permission register, so every process's has to be
++	 * switched with its threads (without this only those that may have JIT memory have
++	 * theirs, and another's write stops the kernel).
++	 */
++	vm_map_set_tpro(get_task_map(task));
++
+ #if CONFIG_MACF
+ 	if (jit_entitled) {
+ 		vm_map_set_jit_entitled(get_task_map(task));
