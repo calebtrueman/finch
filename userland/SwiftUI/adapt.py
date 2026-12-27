@@ -31,6 +31,8 @@ MOVED = [
     # _PositionLayout conforms to SwiftUICore.ViewModifier; keep that conformance in the
     # module that defines the protocol so its witness table is exported to app binaries.
     ('SwiftUI/Layout/Modifier/PositionLayout.swift', 'SwiftUICore/Layout/Modifier/PositionLayout.swift'),
+    ('SwiftUI/Modifier/ViewModifier/GeometryActionModifier.swift', 'SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift'),
+    ('SwiftUI/Animation/Animation/AnimationCompletion.swift', 'SwiftUICore/Animation/Animation/AnimationCompletion.swift'),
 ]
 
 # (file, upstream declaration, Apple's): the kind and frozenness of Apple's declarations, which
@@ -44,6 +46,270 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # Finch's AppKit draws layers with y up in the view's space, where contents are upright only in
+    # a layer whose geometry is flipped
+    ('SwiftUICore/View/Image/ImageLayer.swift', '''        contents = layerContents
+''', '''        contents = layerContents
+        isGeometryFlipped = true
+'''),
+    ('SwiftUICore/View/Text/Font/Font.swift', 'fontDefinition: \\#(fontDefinition)', 'fontDefinition: FontDefinitionType(\\#(fontDefinition.base))'),
+    # a modified font's properties are the font's with the modifier's
+    ('SwiftUICore/View/Text/Font/ModifiedFont.swift',
+     '''            modifier.modify(descriptor: &descriptor, in: context)
+            return descriptor
+        }
+''',
+     '''            modifier.modify(descriptor: &descriptor, in: context)
+            return descriptor
+        }
+
+        func resolveTraits(in context: Font.Context) -> Font.ResolvedTraits {
+            var traits = base.resolveTraits(in: context)
+            modifier.modify(traits: &traits)
+            return traits
+        }
+'''),
+    ('SwiftUICore/View/Text/Font/ModifiedFont.swift',
+     '''            M.modify(descriptor: &descriptor, in: context)
+            return descriptor
+        }
+''',
+     '''            M.modify(descriptor: &descriptor, in: context)
+            return descriptor
+        }
+
+        func resolveTraits(in context: Font.Context) -> Font.ResolvedTraits {
+            var traits = base.resolveTraits(in: context)
+            M.modify(traits: &traits)
+            if M.self == Font.BoldModifier.self { traits.weight = base._finchBoldWeight }
+            return traits
+        }
+'''),
+    # continuous corners are Apple's own curves (Finch/SwiftUICore/PathShapes.swift)
+    ('SwiftUICore/Shape/RoundedCornerStyle.swift',
+     '''        let clamped = clampedCornerSize
+        return _CGPath''',
+     '''        let clamped = clampedCornerSize
+        if needsContinuousCorners, !rect.isNull {
+            return Path._finchRoundedRect(rect.standardized, tl: clamped, tr: clamped, bl: clamped, br: clamped, .continuous).cgPath
+        }
+        return _CGPath'''),
+    # a subviews collection put in a view leaves its container values behind
+    ('SwiftUICore/View/ViewTrait.swift',
+     '''    private mutating func setErasedValue<ViewTrait>''',
+     '''    package mutating func _finchRemoveContainerValues() {
+        storage.removeAll { $0.isContainerValue }
+    }
+
+    private mutating func setErasedValue<ViewTrait>'''),
+    ('SwiftUICore/View/ViewTrait.swift',
+     '        var id: ObjectIdentifier { ObjectIdentifier(Trait.self) }\n',
+     '''        var id: ObjectIdentifier { ObjectIdentifier(Trait.self) }
+
+        var isContainerValue: Bool { Trait.self is any _FinchContainerValueTrait.Type }
+'''),
+    ('SwiftUICore/View/ViewTrait.swift', '    var id: ObjectIdentifier { get }\n    subscript<V>() -> V { get set }\n',
+     '    var id: ObjectIdentifier { get }\n    var isContainerValue: Bool { get }\n    subscript<V>() -> V { get set }\n'),
+    ('SwiftUICore/View/Container/ContainerValueKey.swift',
+     'package struct ContainerValueViewTraitKey<Key>: _ViewTraitKey where',
+     'package protocol _FinchContainerValueTrait {}\n\npackage struct ContainerValueViewTraitKey<Key>: _ViewTraitKey, _FinchContainerValueTrait where'),
+    # upstream has the two ways of animating colours the wrong way round (Finch/SwiftUICore/Gradients.swift)
+    ('SwiftUICore/Graphic/Color/ConstantColor.swift',
+     '''            if Self.legacyInterpolation {
+                // ResolvedGradient.Color.Space.convertIn(self)
+                _openSwiftUIUnimplementedFailure()''',
+     '''            if !Self.legacyInterpolation {
+                return _finchAnimatable'''),
+    ('SwiftUICore/Graphic/Color/ConstantColor.swift',
+     '''            if Self.legacyInterpolation {
+                // ResolvedGradient.Color.Space.convertOut(self)
+                _openSwiftUIUnimplementedFailure()''',
+     '''            if !Self.legacyInterpolation {
+                _finchAnimatable = newValue'''),
+    # the names an old program's value uses, with the module's own name
+    ('SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift', '23_GeometryActionModifierV5valueyxAA0D5ProxyVYbcvi', '23_GeometryActionModifierV5valueyxAA0C5ProxyVYbcvi'),
+    ('SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift', '24_GeometryActionModifier2V5valueyxAA0D5ProxyVcvg', '24_GeometryActionModifier2V5valueyxAA0C5ProxyVcvg'),
+    ('SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift', '24_GeometryActionModifier2V5valueyxAA0D5ProxyVcvs', '24_GeometryActionModifier2V5valueyxAA0C5ProxyVcvs'),
+    ('SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift', '24_GeometryActionModifier2V5valueyxAA0D5ProxyVcvM', '24_GeometryActionModifier2V5valueyxAA0C5ProxyVcvM'),
+    # path operations upstream leaves out (Finch/SwiftUICore/PathShapes.swift)
+    ('SwiftUICore/Shape/Path.swift',
+     '''        // TODO: addRoundedRect
+        _openSwiftUIUnimplementedFailure()
+''',
+     '''        self = rect.isInfinite ? Path(rect) : Path._finchUnevenRoundedRect(rect, cornerRadii, style)
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''        // let retainedPath = retainRBPath()
+        _openSwiftUIUnimplementedWarning()
+        return self
+''',
+     '''        return _finchTrimmed(from: from, to: to)
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''        cornerRadii: RectangleCornerRadii,
+        style: RoundedCornerStyle = .continuous,
+        transform: CGAffineTransform = .identity
+    ) {
+        _openSwiftUIUnimplementedFailure()
+''',
+     '''        cornerRadii: RectangleCornerRadii,
+        style: RoundedCornerStyle = .continuous,
+        transform: CGAffineTransform = .identity
+    ) {
+        addPath(Path(roundedRect: rect, cornerRadii: cornerRadii, style: style), transform: transform)
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''        get { _openSwiftUIUnimplementedFailure() }
+''',
+     '''        isEmpty ? nil : cgPath.currentPoint
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''    public func lineIntersection(
+        _ other: Path,
+        eoFill: Bool = false
+    ) -> Path {
+        _openSwiftUIUnimplementedFailure()
+''',
+     '''    public func lineIntersection(
+        _ other: Path,
+        eoFill: Bool = false
+    ) -> Path {
+        Path(finchPathCreateCopyOfLineByIntersectingPath(cgPath, other.cgPath, eoFill)!)
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''    public func lineSubtraction(
+        _ other: Path,
+        eoFill: Bool = false
+    ) -> Path {
+        _openSwiftUIUnimplementedFailure()
+''',
+     '''    public func lineSubtraction(
+        _ other: Path,
+        eoFill: Bool = false
+    ) -> Path {
+        Path(finchPathCreateCopyOfLineBySubtractingPath(cgPath, other.cgPath, eoFill)!)
+'''),
+    ('SwiftUICore/Shape/Path.swift',
+     '''        dx: CGFloat,
+        dy: CGFloat
+    ) -> Path {
+        _openSwiftUIUnimplementedFailure()
+''',
+     '''        dx: CGFloat,
+        dy: CGFloat
+    ) -> Path {
+        applying(CGAffineTransform(translationX: dx, y: dy))
+'''),
+    # members Apple's names have an extension's mangling for
+    ('SwiftUICore/Accessibility/AccessibilityCustomContent.swift',
+     'extension AccessibilityCustomContentKey: Equatable {}',
+     '@available(macOS 10.15, *)\n@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)\nextension AccessibilityCustomContentKey: Equatable {\n    public static func == (a: AccessibilityCustomContentKey, b: AccessibilityCustomContentKey) -> Bool {\n        a.identifier == b.identifier && a.label == b.label\n    }\n}'),
+    ('SwiftUICore/View/Text/Text/Text+Date.swift',
+     'extension Text.DateStyle: Equatable {',
+     '@available(macOS 10.15, *)\n@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)\nextension Text.DateStyle: Equatable {'),
+    ('SwiftUICore/View/Text/Font/Font.swift',
+     '@_spi(Private)\nextension Font.Context: CustomDebugStringConvertible {',
+     '@available(macOS 10.15, *)\n@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)\nextension Font.Context: CustomDebugStringConvertible {'),
+    # a ForEach over a view's subviews or sections (Finch/SwiftUICore/Subviews.swift)
+    ('SwiftUICore/View/DynamicViewContent/ForEach.swift',
+     '''        if let outputs = makeForEachViewList(view: view, inputs: inputs) {''',
+     '''        if let source = Data.self as? any _FinchForEachViews.Type {
+            return source.finchViewList(view.value, data: \\.data, inputs: inputs)
+        }
+        if let outputs = makeForEachViewList(view: view, inputs: inputs) {'''),
+    # the name Font.Resolved is a public type's (Finch/SwiftUICore/TextFormats.swift)
+    ('SwiftUICore/View/Text/Font/Font.swift', 'private struct Resolved: Hashable {', 'private struct ResolvedKey: Hashable {'),
+    ('SwiftUICore/View/Text/Font/Font.swift', 'ObjectCache<Resolved, CTFont>', 'ObjectCache<ResolvedKey, CTFont>'),
+    ('SwiftUICore/View/Text/Font/Font.swift', 'Self.fontCache[Resolved(', 'Self.fontCache[ResolvedKey('),
+    ('SwiftUICore/View/Text/Font/Font.swift',
+     '    @_spi(Private)\n    @available(OpenSwiftUI_v3_0, *)\n    public struct Context: Hashable {',
+     '    @available(OpenSwiftUI_v3_0, *)\n    public struct Context: Hashable {'),
+    ('SwiftUICore/View/Text/Font/Font.swift', '        public var fontDefinition: FontDefinitionType',
+     '        @_spi(Private) public var fontDefinition: FontDefinitionType'),
+    ('SwiftUICore/View/Text/Font/Font.swift', '        public var watchDisplayVariant: WatchDisplayVariant',
+     '        @_spi(Private) public var watchDisplayVariant: WatchDisplayVariant'),
+    # line heights and writing direction strategies
+    ('SwiftUICore/View/Text/AttributedString/Text+NSAttributedString.swift',
+     'properties.paragraph.style(environment: environment)',
+     '''properties.paragraph.style(
+                environment: environment,
+                pointSize: attributes[.kitFont].map { CTFontGetSize($0 as! CTFont) }
+            )'''),
+    ('SwiftUICore/View/Text/Resolve/ResolvedText.swift',
+     'package mutating func style(environment: EnvironmentValues) -> NSParagraphStyle {',
+     'package mutating func style(environment: EnvironmentValues, pointSize: CGFloat? = nil) -> NSParagraphStyle {'),
+    ('SwiftUICore/View/Text/Resolve/ResolvedText.swift',
+     '        style.compositionLanguage = compositionLanguage\n',
+     '''        style.compositionLanguage = compositionLanguage
+        _finchAdjust(style, environment: environment, pointSize: pointSize)
+'''),
+    # the radii concentric with a container's corners (Finch/SwiftUICore/CornerStyles.swift)
+    ('SwiftUICore/Shape/ContainerShape.swift',
+     '''    ) -> Path
+
+    #if OPENSWIFTUI_SUPPORT_2026_API''',
+     '''    ) -> Path
+
+    static func finchCorners(
+        in rect: CGRect,
+        proxy: GeometryProxy,
+        shape: AnyWeakAttribute,
+        context: ContainerShapeContext
+    ) -> _FinchContainerCorners?
+
+    #if OPENSWIFTUI_SUPPORT_2026_API'''),
+    ('SwiftUICore/Shape/ContainerShape.swift',
+     '''private struct DefaultContainerShapeType: AnyContainerShapeType {''',
+     '''extension ContainerShapeType {
+    static func finchCorners(
+        in rect: CGRect,
+        proxy: GeometryProxy,
+        shape: AnyWeakAttribute,
+        context: ContainerShapeContext
+    ) -> _FinchContainerCorners? {
+        var result: _FinchContainerCorners?
+        proxy.context.update {
+            guard let size = context.size?.value,
+                  let value = shape.unsafeCast(to: Shape.self).value,
+                  let corners = (value as? any RoundedRectangularShape)?.corners(in: size)
+            else { return }
+            result = .radii(_finchConcentricRadii(corners, size: size, rect: context.convert(rect, to: proxy)))
+        }
+        return result ?? .path(path(in: rect, proxy: proxy, shape: shape, context: context))
+    }
+}
+
+extension GeometryProxy {
+    func _finchContainerCorners(in rect: CGRect) -> _FinchContainerCorners? {
+        let data = environment.containerShape
+        return data.type.finchCorners(in: rect, proxy: self, shape: data.shape, context: data.context)
+    }
+}
+
+private struct DefaultContainerShapeType: AnyContainerShapeType {
+    static func finchCorners(
+        in rect: CGRect,
+        proxy: GeometryProxy,
+        shape: AnyWeakAttribute,
+        context: ContainerShapeContext
+    ) -> _FinchContainerCorners? {
+        nil
+    }
+'''),
+    # shaders as values: a function, its arguments, and whether colours are dithered
+    # (Finch/SwiftUICore/Shaders.swift)
+    ('SwiftUICore/Graphic/Shader/Shader.swift', 'public struct Shader {\n',
+     '''@available(OpenSwiftUI_v5_0, *)
+public struct Shader: Equatable, Sendable {
+    public var function: ShaderFunction
+    public var arguments: [Shader.Argument]
+    public var dithersColor = false
+
+    public init(function: ShaderFunction, arguments: [Shader.Argument]) {
+        self.function = function
+        self.arguments = arguments
+    }
+'''),
     # the Mac's system colours, not a phone's (Finch/SwiftUICore/MacSystemColors.swift)
     ('SwiftUICore/Graphic/Color/SystemColors.swift',
      'SystemColorDefinitionType(base: DefaultSystemColorDefinition_PhoneTV.self)',

@@ -167,9 +167,18 @@ CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorRef original, CTFon
 {
     if (!original)
         return NULL;
-    CFMutableDictionaryRef traits = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                              &kCFTypeDictionaryValueCallBacks);
-    uint32_t v = value & mask;
+    /* What the traits already say stays: another weight unless bold is asked about, the design, and
+     * the other symbolic traits (Apple's names the face all of these choose instead). */
+    CFDictionaryRef had = (CFDictionaryRef)CFDictionaryGetValue(original->attributes, kCTFontTraitsAttribute);
+    CFMutableDictionaryRef traits = had ? CFDictionaryCreateMutableCopy(NULL, 0, had)
+                                        : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                                    &kCFTypeDictionaryValueCallBacks);
+    uint32_t v = 0;
+    if (CFNumberRef old = (CFNumberRef)CFDictionaryGetValue(traits, kCTFontSymbolicTrait))
+        CFNumberGetValue(old, kCFNumberSInt32Type, &v);
+    v = (v & ~mask) | (value & mask);
+    if (mask & kCTFontBoldTrait)
+        CFDictionaryRemoveValue(traits, kCTFontWeightTrait);
     CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt32Type, &v);
     CFDictionarySetValue(traits, kCTFontSymbolicTrait, n);
     CFRelease(n);

@@ -17,7 +17,7 @@
 
 @interface _FinchGeometryObserver : NSObject {
   @public
-    __unsafe_unretained NSView *_view;
+    id _view; /* (weak: who asked may keep the observer longer than the view) */
     void (^_block)(NSView *);
 }
 @end
@@ -28,6 +28,7 @@ static NSHashTable *geometry_observers;
 - (void)dealloc
 {
     [geometry_observers removeObject:self];
+    objc_storeWeak(&_view, nil);
     [_block release];
     [super dealloc];
 }
@@ -38,9 +39,11 @@ FinchViewGeometryInWindowDidChange(NSView *view)
 {
     if (![geometry_observers count])
         return;
-    for (_FinchGeometryObserver *o in [geometry_observers allObjects])
-        if (o->_view && [o->_view isDescendantOf:view])
-            o->_block(o->_view);
+    for (_FinchGeometryObserver *o in [geometry_observers allObjects]) {
+        NSView *observed = objc_loadWeak(&o->_view);
+        if ([observed isDescendantOf:view])
+            o->_block(observed);
+    }
 }
 
 @implementation NSView (FinchPrivateSPI)
@@ -50,7 +53,7 @@ FinchViewGeometryInWindowDidChange(NSView *view)
     if (!geometry_observers)
         geometry_observers = [[NSHashTable weakObjectsHashTable] retain];
     _FinchGeometryObserver *o = [[[_FinchGeometryObserver alloc] init] autorelease];
-    o->_view = self;
+    objc_storeWeak(&o->_view, self);
     o->_block = [block copy];
     [geometry_observers addObject:o];
     return o;

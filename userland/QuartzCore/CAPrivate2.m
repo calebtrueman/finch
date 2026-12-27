@@ -356,7 +356,7 @@ typedef struct CAColorMatrix {
 
 /* Contents' private properties (SwiftUI's images set them): a swizzle (AAAA draws the alpha
    alone, as a mask), a colour to multiply the contents by (a template's tint), scaling
-   (stretch or repeat; Finch stretches) and EDR headroom (Finch draws standard range). */
+   (stretch or repeat) and EDR headroom (Finch draws standard range). */
 static const char k_swizzle, k_multiply, k_scaling, k_edr, k_wants_edr;
 
 @implementation CALayer (FinchContentsProperties)
@@ -379,6 +379,79 @@ static const char k_swizzle, k_multiply, k_scaling, k_edr, k_wants_edr;
 - (BOOL)wantsExtendedDynamicRangeContent { return [objc_getAssociatedObject(self, &k_wants_edr) boolValue]; }
 - (void)setWantsExtendedDynamicRangeContent:(BOOL)f { objc_setAssociatedObject(self, &k_wants_edr, @(f), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 @end
+
+/* An image's part, in pixels from the image's top left, drawn in a rectangle (y up); repeated at
+   its own size from the top left when the contents' scaling says so. */
+static void
+draw_part(CALayer *layer, CGContextRef cg, CGImageRef image, CGRect part, CGRect to)
+{
+    if (part.size.width < 1e-6 || part.size.height < 1e-6 || to.size.width <= 0 || to.size.height <= 0)
+        return;
+    CGFloat scale = [layer contentsScale] > 0 ? [layer contentsScale] : 1;
+    BOOL repeats = [[layer contentsScaling] isEqualToString:@"repeat"];
+    CGFloat w = repeats ? part.size.width / scale : to.size.width, h = repeats ? part.size.height / scale : to.size.height;
+    /* (a part of pixels: the whole image drawn around it, clipped, keeps fractions of them) */
+    CGFloat sx = w / part.size.width, sy = h / part.size.height;
+    CGSize all = CGSizeMake(CGImageGetWidth(image) * sx, CGImageGetHeight(image) * sy);
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, to);
+    /* a part inside one pixel is that pixel's colour, all over */
+    BOOL thin = !repeats && (part.size.width < 1 || part.size.height < 1);
+    if (thin) {
+        CGRect whole = part;
+        if (part.size.width < 1)
+            whole.origin.x = floor(CGRectGetMidX(part)), whole.size.width = 1;
+        if (part.size.height < 1)
+            whole.origin.y = floor(CGRectGetMidY(part)), whole.size.height = 1;
+        CGImageRef piece = CGImageCreateWithImageInRect(image, whole);
+        CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
+        CGContextDrawImage(cg, to, piece);
+        CGImageRelease(piece);
+    } else {
+        for (CGFloat y = CGRectGetMaxY(to); y > CGRectGetMinY(to) + 1e-6; y -= h)
+            for (CGFloat x = CGRectGetMinX(to); x < CGRectGetMaxX(to) - 1e-6; x += w) {
+                CGContextSaveGState(cg);
+                CGContextClipToRect(cg, CGRectMake(x, y - h, w, h));
+                CGContextDrawImage(cg, CGRectMake(x - part.origin.x * sx, y + part.origin.y * sy - all.height, all.width, all.height), image);
+                CGContextRestoreGState(cg);
+            }
+    }
+    CGContextRestoreGState(cg);
+}
+
+/* The contents in a rectangle: the edges around contentsCenter at their own size, and what is
+   between them stretched or repeated. */
+static void
+draw_contents(CALayer *layer, CGContextRef cg, CGRect r, CGImageRef image)
+{
+    CGRect center = [layer contentsCenter];
+    BOOL whole = CGRectEqualToRect(center, CGRectMake(0, 0, 1, 1));
+    if (whole && ![[layer contentsScaling] isEqualToString:@"repeat"]) {
+        CGContextDrawImage(cg, r, image);
+        return;
+    }
+    CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image), scale = [layer contentsScale] > 0 ? [layer contentsScale] : 1;
+    /* (measured from the top in flipped contents, else from the bottom) */
+    CGFloat top = [layer contentsAreFlipped] ? center.origin.y : 1 - CGRectGetMaxY(center);
+    CGFloat xs[4] = {0, center.origin.x * w, CGRectGetMaxX(center) * w, w};
+    CGFloat ys[4] = {0, top * h, (top + center.size.height) * h, h};
+    /* edges with no room for them are squeezed */
+    CGFloat ex = (xs[1] + w - xs[2]) / scale, ey = (ys[1] + h - ys[2]) / scale;
+    CGFloat kx = ex > r.size.width ? r.size.width / ex : 1, ky = ey > r.size.height ? r.size.height / ey : 1;
+    CGFloat tx[4] = {0, xs[1] / scale * kx, r.size.width - (w - xs[2]) / scale * kx, r.size.width};
+    CGFloat ty[4] = {0, ys[1] / scale * ky, r.size.height - (h - ys[2]) / scale * ky, r.size.height};
+    /* the parts meet on whole pixels, so that nothing shows between them */
+    for (int i = 1; i < 3; i++) {
+        CGPoint at = CGContextConvertPointToDeviceSpace(cg, CGPointMake(CGRectGetMinX(r) + tx[i], CGRectGetMaxY(r) - ty[i]));
+        at = CGContextConvertPointToUserSpace(cg, CGPointMake(round(at.x), round(at.y)));
+        tx[i] = at.x - CGRectGetMinX(r);
+        ty[i] = CGRectGetMaxY(r) - at.y;
+    }
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++)
+            draw_part(layer, cg, image, CGRectMake(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]),
+                      CGRectMake(CGRectGetMinX(r) + tx[i], CGRectGetMaxY(r) - ty[j + 1], tx[i + 1] - tx[i], ty[j + 1] - ty[j]));
+}
 
 /* Draws a layer's image contents as its contents properties say (CALayer.m). */
 void
@@ -409,11 +482,11 @@ FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGImageRe
             CGImageRef tinted = CGBitmapContextCreateImage(off);
             CGContextRelease(off);
             if (tinted) {
-                CGContextDrawImage(cg, r, tinted);
+                draw_contents(layer, cg, r, tinted);
                 CGImageRelease(tinted);
                 return;
             }
         }
     }
-    CGContextDrawImage(cg, r, image);
+    draw_contents(layer, cg, r, image);
 }

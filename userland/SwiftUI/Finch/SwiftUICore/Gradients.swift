@@ -94,24 +94,44 @@ extension Gradient: ShapeStyle {
 
 extension Color.Resolved {
     /// The colour in Oklab (L, a, b, opacity).
-    var _oklab: SIMD4<Float> {
+    /// The cube roots of the three cones' responses, which Oklab mixes.
+    private var _cones: (Float, Float, Float) {
         let r = linearRed, g = linearGreen, b = linearBlue
-        let l = cbrtf(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        let m = cbrtf(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        let s = cbrtf(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        return (cbrtf(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
+                cbrtf(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+                cbrtf(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+    }
+
+    private init(_cones c: (Float, Float, Float), opacity: Float) {
+        let l = c.0 * c.0 * c.0, m = c.1 * c.1 * c.1, s = c.2 * c.2 * c.2
+        self.init(linearRed: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                  linearGreen: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                  linearBlue: -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s, opacity: opacity)
+    }
+
+    /// What colours animate by in programs of macOS 15 and later: premultiplied cone responses.
+    package var _finchAnimatable: AnimatablePair<Float, AnimatablePair<Float, AnimatablePair<Float, Float>>> {
+        get {
+            let (l, m, s) = _cones, scale = opacity * 128
+            return .init(l * scale, .init(m * scale, .init(s * scale, scale)))
+        }
+        set {
+            let scale = newValue.second.second.second, by = 1 / (scale == 0 ? 128 : scale)
+            self = Color.Resolved(_cones: (newValue.first * by, newValue.second.first * by, newValue.second.second.first * by),
+                                  opacity: scale / 128)
+        }
+    }
+
+    var _oklab: SIMD4<Float> {
+        let (l, m, s) = _cones
         return SIMD4(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
                      1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
                      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s, opacity)
     }
 
     init(_oklab c: SIMD4<Float>) {
-        func cube(_ v: Float) -> Float { v * v * v }
-        let l = cube(c.x + 0.3963377774 * c.y + 0.2158037573 * c.z)
-        let m = cube(c.x - 0.1055613458 * c.y - 0.0638541728 * c.z)
-        let s = cube(c.x - 0.0894841775 * c.y - 1.2914855480 * c.z)
-        self.init(linearRed: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-                  linearGreen: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-                  linearBlue: -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s, opacity: c.w)
+        self.init(_cones: (c.x + 0.3963377774 * c.y + 0.2158037573 * c.z, c.x - 0.1055613458 * c.y - 0.0638541728 * c.z,
+                           c.x - 0.0894841775 * c.y - 1.2914855480 * c.z), opacity: c.w)
     }
 }
 
