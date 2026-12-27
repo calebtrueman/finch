@@ -2191,6 +2191,103 @@ p_unknown_special(struct ctx *c, obj *a, env *e)
 	return filt_obj(c, filt_unknown(c, c->calling ? c->calling : "filter"));
 }
 
+/*
+ * (remote tcp "*:80" "localhost:*"), (local ip): the socket's family and type,
+ * then its address, which the kernel gives as "host:port" with "localhost" for
+ * a loopback one. "*" and "localhost" are the only hosts, as on macOS.
+ */
+static struct filt *
+net_number(struct ctx *c, int field, uint64_t n)
+{
+	struct filt *f = filt_new(c, F_NUM_EQ);
+	f->field = field;
+	f->num = n;
+	return f;
+}
+
+static obj *
+net_filter(struct ctx *c, obj *a, env *e, int field, const char *who)
+{
+	static const struct { const char *name; int domains, type; } protocols[] = {
+		{ "ip", 3, 0 }, { "ip4", 1, 0 }, { "ip6", 2, 0 },
+		{ "tcp", 3, 1 }, { "tcp4", 1, 1 }, { "tcp6", 2, 1 },
+		{ "udp", 3, 2 }, { "udp4", 1, 2 }, { "udp6", 2, 2 },
+	};
+	obj *what = arg(c, &a, who);
+	size_t p = 0, n = list_length(c, a);
+	const size_t count = sizeof(protocols) / sizeof(protocols[0]);
+	while (p < count && !(IS(what, T_SYM) && !strcmp(what->u.str.s, protocols[p].name))) {
+		p++;
+	}
+	if (p == count) {	/* unix-socket: not told apart (yet) */
+		return filt_obj(c, filt_unknown(c, who));
+	}
+	struct filt *all[3], *domains[2];
+	size_t nall = 0, nd = 0;
+	if (protocols[p].domains & 1) {
+		domains[nd++] = net_number(c, FSB_F_SOCKET_DOMAIN, 2);	/* AF_INET */
+	}
+	if (protocols[p].domains & 2) {
+		domains[nd++] = net_number(c, FSB_F_SOCKET_DOMAIN, 30);	/* AF_INET6 */
+	}
+	all[nall++] = filt_combine(c, F_ANY, domains, nd);
+	if (protocols[p].type) {	/* SOCK_STREAM, SOCK_DGRAM */
+		all[nall++] = net_number(c, FSB_F_SOCKET_TYPE, (uint64_t)protocols[p].type);
+	}
+	/* Without an address, any: but only where there is one (a bind has no remote). */
+	struct filt **addresses = alloc(c, (n ? n : 1) * sizeof(*addresses));
+	if (n == 0) {
+		addresses[0] = filt_new(c, F_REGEX);
+		addresses[0]->field = field;
+		addresses[0]->s = ":";
+		addresses[0]->n = 1;
+	}
+	for (size_t i = 0; i < n; i++) {
+		obj *v = eval(c, arg(c, &a, who), e);
+		if (!IS(v, T_STR)) {
+			fail(c, "%s: expected a string", who);
+		}
+		const char *s = v->u.str.s, *port = strrchr(s, ':');
+		if (!port) {
+			fail(c, "port missing in network address: %s", s);
+		}
+		bool any = port == s + 1 && *s == '*', all_ports = !strcmp(port, ":*");
+		if (!any && !(port == s + 9 && !memcmp(s, "localhost", 9))) {
+			fail(c, "host must be * or localhost in network address");
+		}
+		if (!all_ports) {
+			char *end;
+			long value = strtol(port + 1, &end, 10);
+			if (*end || end == port + 1 || value < 1 || value > 65535) {
+				fail(c, "invalid port in network address");
+			}
+		}
+		struct filt *f = addresses[i] = filt_new(c, any ? F_REGEX : all_ports ? F_STR_PREFIX : F_STR_EQ);
+		char *text = alloc(c, v->u.str.n + 2);
+		if (any) {	/* :80$ */
+			f->n = (size_t)snprintf(text, v->u.str.n + 2, all_ports ? ":" : "%s$", port);
+		} else {	/* localhost: or localhost:80 */
+			f->n = (size_t)snprintf(text, v->u.str.n + 2, "%.*s", (int)(all_ports ? v->u.str.n - 1 : v->u.str.n), s);
+		}
+		f->s = text;
+		f->field = field;
+	}
+	all[nall++] = filt_combine(c, F_ANY, addresses, n ? n : 1);
+	return filt_obj(c, filt_combine(c, F_ALL, all, nall));
+}
+
+static obj *
+p_remote(struct ctx *c, obj *a, env *e)
+{
+	return net_filter(c, a, e, FSB_F_REMOTE, "remote");
+}
+
+static obj *
+p_local(struct ctx *c, obj *a, env *e)
+{
+	return net_filter(c, a, e, FSB_F_LOCAL, "local");
+}
+
 /* (system-attribute apple-internal): a filter that never matches */
 static obj *
 p_never(struct ctx *c, obj *a, env *e)
@@ -2600,7 +2697,7 @@ setup(struct ctx *c)
 		{ "socket-type", p_socket_type, true }, { "socket-protocol", p_socket_protocol, true },
 		{ "socket-option-level", p_socket_option_level, true }, { "socket-option-name", p_socket_option_name, true },
 		{ "file-mode", p_file_mode, true }, { "target", p_target, true }, { "vnode-type", p_vnode_type, true },
-		{ "remote", p_unknown_special, true }, { "local", p_unknown_special, true },
+		{ "remote", p_remote, true }, { "local", p_local, true },
 		{ "process-attribute", p_process_attribute, true }, { "system-attribute", p_never, true },
 		{ "state-flag", p_unknown_filter, false }, { "extension", p_extension, false },
 		{ "extension-class", p_unknown_filter, false }, { "require-entitlement", p_unknown_filter, false },

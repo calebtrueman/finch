@@ -4,7 +4,7 @@
 # itself is built by build.sh (tools/build-system.sh's libsandbox step).
 #
 #   make test            regexes against POSIX, compile every host profile
-#   make compare         compile acceptance and decisions against macOS's sandbox
+#   make compare         compile acceptance and decisions against macOS's sandbox, network rules too
 FINCH_ROOT := $(abspath ../..)
 OBJ := $(FINCH_ROOT)/build/obj/libsandbox
 CC := xcrun -sdk macosx clang
@@ -27,7 +27,8 @@ test: $(OBJ)/regex-test $(OBJ)/sbplc
 	$(OBJ)/regex-test
 	tests/compare.py --compile-only
 
-compare: $(OBJ)/sbplc $(OBJ)/decision-diff
+compare: $(OBJ)/sbplc $(OBJ)/decision-diff $(OBJ)/network-diff
+	$(OBJ)/network-diff
 	tests/compare.py
 
 .PHONY: sbplc test compare

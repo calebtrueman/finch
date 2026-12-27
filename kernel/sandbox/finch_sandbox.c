@@ -33,11 +33,13 @@
 #include <sys/namei.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/kpi_socket.h>
 #include <sys/posix_shm.h>
 #include <sys/file_internal.h>
 #include <sys/reboot.h>
 #include <sys/codesign.h>
 #include <sys/un.h>
+#include <sys/syscall.h>
 #include <netinet/in.h>
 
 #include <kern/locks.h>
@@ -579,8 +581,42 @@ finch_sandbox_profile_request(proc_t p, user_addr_t arg)
 }
 
 /*
+ * System calls that syscall-unix rules never refuse, as on macOS (measured with
+ * a profile that denies them all). They have an operation of their own, which
+ * decides (connect is network-outbound, open is file-read-data and so on), work
+ * on what the process already holds, or only tell it about itself. WebKit's
+ * profiles deny every system call they don't list, and count on this.
+ *
+ * macOS leaves some more alone: System V IPC, clonefileat, revoke, searchfs,
+ * fsctl, ioctl, mount, unmount, quotactl, swapon, setpriority, sem_open,
+ * pid_suspend, pid_resume and terminate_with_payload. They aren't here, as this
+ * policy has no check of its own that covers them.
+ */
+static const uint16_t finch_sb_unfiltered_calls[] = {
+	/* network-outbound, network-bind, system-socket */
+	SYS_socket, SYS_connect, SYS_connect_nocancel, SYS_connectx, SYS_bind,
+	/* file operations */
+	SYS_open, SYS_open_nocancel, SYS_openat, SYS_openat_nocancel,
+	SYS_link, SYS_linkat, SYS_unlink, SYS_unlinkat,
+	SYS_chmod, SYS_fchmod, SYS_fchmodat, SYS_chmod_extended, SYS_fchmod_extended,
+	SYS_chown, SYS_fchown, SYS_lchown, SYS_fchownat,
+	SYS_chflags, SYS_fchflags, SYS_utimes, SYS_futimes,
+	SYS_setxattr, SYS_fsetxattr, SYS_removexattr, SYS_fremovexattr,
+	/* process-fork, signal, process-info, sysctl, ipc-posix */
+	SYS_fork, SYS_kill, SYS_proc_info, SYS_sysctl, SYS_sysctlbyname,
+	SYS_shm_open, SYS_shm_unlink, SYS_sem_unlink,
+	/* what the process already holds */
+	SYS_close, SYS_close_nocancel, SYS_write_nocancel, SYS_writev, SYS_writev_nocancel,
+	SYS_pwrite, SYS_pwrite_nocancel, SYS_pwritev, SYS_pwritev_nocancel,
+	SYS_sem_close, SYS_sem_wait, SYS_sem_wait_nocancel, SYS_sem_trywait, SYS_sem_post,
+	/* the process itself */
+	SYS_getpid, SYS_getuid, SYS_getgid, SYS_issetugid, SYS_umask, SYS_getpriority,
+	SYS___pthread_kill, SYS_abort_with_payload,
+};
+
+/*
  * The Unix system calls a (version 2) profile allows without asking: those its
- * syscall-unix rules allow by number alone. The rest are decided per call.
+ * syscall-unix rules allow by number alone, and those above. The rest are decided per call.
  */
 static int
 finch_sb_build_unix_mask(struct finch_sb_profile *profile)
@@ -602,6 +638,12 @@ finch_sb_build_unix_mask(struct finch_sb_profile *profile)
 		fsb_request_init(&r, FSB_OP_SYSCALL_UNIX);
 		fsb_request_number(&r, FSB_F_SYSCALL_NUMBER, n);
 		if (fsb_evaluate(finch_sb_profile_data(profile), &r, scratch, NULL) == FSB_ALLOW) {
+			profile->unix_mask[n >> 3] |= (uint8_t)(1u << (n & 7));
+		}
+	}
+	for (size_t i = 0; i < sizeof(finch_sb_unfiltered_calls) / sizeof(finch_sb_unfiltered_calls[0]); i++) {
+		unsigned int n = finch_sb_unfiltered_calls[i];
+		if (n < nsysent) {
 			profile->unix_mask[n >> 3] |= (uint8_t)(1u << (n & 7));
 		}
 	}
@@ -1986,6 +2028,11 @@ finch_sandbox_socket_check_create(kauth_cred_t cred, int domain, int type, int p
 	if (finch_sb_profile_of(label) == NULL) {
 		return 0;
 	}
+	/* As on macOS, system-socket isn't asked for these, whatever its rules say:
+	   what counts is where they connect or bind to. */
+	if (domain == PF_INET || domain == PF_INET6 || domain == PF_UNIX) {
+		return 0;
+	}
 	fsb_request_init(&r, FSB_OP_SYSTEM_SOCKET);
 	fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)domain);
 	fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);
@@ -1998,11 +2045,12 @@ finch_sandbox_socket_check_create(kauth_cred_t cred, int domain, int type, int p
  * "host:port" for an IP one ("localhost" for a loopback address).
  */
 static int
-finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int remote_field,
-    struct sockaddr *addr)
+finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int address_field,
+    socket_t so, struct sockaddr *addr)
 {
 	intptr_t label = finch_sb_label(cred);
 	struct fsb_request r;
+	int domain = 0, type = 0;
 	char buf[MAX(sizeof(((struct sockaddr_un *)0)->sun_path) + 1, 64)];
 
 	if (finch_sb_profile_of(label) == NULL) {
@@ -2025,39 +2073,53 @@ finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int remote_field,
 			n = scnprintf(buf, sizeof(buf), "%u.%u.%u.%u:%u", a >> 24, (a >> 16) & 0xff,
 			    (a >> 8) & 0xff, a & 0xff, ntohs(in->sin_port));
 		}
-		fsb_request_string(&r, remote_field, buf, (size_t)n);
+		fsb_request_string(&r, address_field, buf, (size_t)n);
 	} else if (addr != NULL && addr->sa_family == AF_INET6) {
 		struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)addr;
 		int n = IN6_IS_ADDR_LOOPBACK(&in6->sin6_addr) ?
 		    scnprintf(buf, sizeof(buf), "localhost:%u", ntohs(in6->sin6_port)) :
 		    scnprintf(buf, sizeof(buf), "*:%u", ntohs(in6->sin6_port));
-		fsb_request_string(&r, remote_field, buf, (size_t)n);
+		fsb_request_string(&r, address_field, buf, (size_t)n);
 	}
 	if (addr != NULL) {
 		fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)addr->sa_family);
+		if (address_field == FSB_F_REMOTE &&
+		    (addr->sa_family == AF_INET || addr->sa_family == AF_INET6)) {
+			/* (local udp) matches a connect too. The local port isn't
+			   looked up: a rule on one allows less than macOS's. */
+			fsb_request_string(&r, FSB_F_LOCAL, "*:0", 3);
+		}
+	}
+	/* (takes the socket's lock, which connect, bind and listen don't hold here) */
+	if (sock_gettype(so, &domain, &type, NULL) == 0) {
+		if (addr == NULL && (domain == PF_INET || domain == PF_INET6)) {
+			fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)domain);
+			fsb_request_string(&r, FSB_F_LOCAL, "*:0", 3);	/* listen: as above */
+		}
+		fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);
 	}
 	return finch_sb_decide(label, &r, true);
 }
 
 static int
-finch_sandbox_socket_check_connect(kauth_cred_t cred, socket_t so __unused,
+finch_sandbox_socket_check_connect(kauth_cred_t cred, socket_t so,
     struct label *socklabel __unused, struct sockaddr *addr)
 {
-	return finch_sb_check_socket(cred, FSB_OP_NETWORK_OUTBOUND, FSB_F_REMOTE, addr);
+	return finch_sb_check_socket(cred, FSB_OP_NETWORK_OUTBOUND, FSB_F_REMOTE, so, addr);
 }
 
 static int
-finch_sandbox_socket_check_bind(kauth_cred_t cred, socket_t so __unused,
+finch_sandbox_socket_check_bind(kauth_cred_t cred, socket_t so,
     struct label *socklabel __unused, struct sockaddr *addr)
 {
-	return finch_sb_check_socket(cred, FSB_OP_NETWORK_BIND, FSB_F_LOCAL, addr);
+	return finch_sb_check_socket(cred, FSB_OP_NETWORK_BIND, FSB_F_LOCAL, so, addr);
 }
 
 static int
-finch_sandbox_socket_check_listen(kauth_cred_t cred, socket_t so __unused,
+finch_sandbox_socket_check_listen(kauth_cred_t cred, socket_t so,
     struct label *socklabel __unused)
 {
-	return finch_sb_check_socket(cred, FSB_OP_NETWORK_INBOUND, FSB_F_LOCAL, NULL);
+	return finch_sb_check_socket(cred, FSB_OP_NETWORK_INBOUND, FSB_F_LOCAL, so, NULL);
 }
 
 /* ---- IOKit ---- */

@@ -10,11 +10,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <servers/bootstrap.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/in.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
@@ -249,6 +252,33 @@ syscall_filter(void)
 }
 
 static void
+network_calls(void)
+{
+	struct sockaddr_in in = { .sin_family = AF_INET, .sin_len = sizeof(in), .sin_port = htons(9),
+	    .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+
+	/* Rules on numbers don't refuse the calls that have an operation of their
+	   own, and system-socket isn't asked for IP and UNIX sockets. */
+	if (apply("(version 2)(allow default)(deny network*)(allow network-outbound (remote tcp))(deny system-socket)"
+	          "(deny syscall-unix (syscall-number SYS_socket SYS_connect SYS_connectx SYS_bind SYS_getpid SYS_poll))") != 0) {
+		failures++;
+		return;
+	}
+	int s = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(s >= 0, "a TCP socket is made whatever the rules say");
+	CHECK(connect(s, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == ECONNREFUSED, "connect is network-outbound's to decide");
+	close(s);
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	CHECK(connect(s, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == EPERM, "which allows TCP alone here");
+	in.sin_port = 0;
+	CHECK(bind(s, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == EPERM, "bind is network-bind's to decide");
+	close(s);
+	CHECK(socket(AF_ROUTE, SOCK_RAW, 0) < 0 && errno == EPERM, "other sockets are system-socket's");
+	CHECK(poll(NULL, 0, 0) != 0 && errno == EPERM, "poll has no operation, so its number counts");
+	CHECK(syscall(SYS_getpid) == getpid(), "a process may ask for its own number");
+}
+
+static void
 version1_unfiltered(void)
 {
 	/* In a (version 1) profile, syscall rules don't filter system calls. */
@@ -277,6 +307,7 @@ main(void)
 	in_child("newer operations", newer_operations);
 	in_child("newer operations by name", newer_operations_named);
 	in_child("system call filter", syscall_filter);
+	in_child("network calls", network_calls);
 	in_child("version 1", version1_unfiltered);
 
 	unlink(DIR "/secret");

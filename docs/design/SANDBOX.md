@@ -35,6 +35,29 @@ with call 262. The walk stays on one filesystem and does not follow links.
 `_amkrtemp` reads and caches the kernel's sandbox sentinel, then returns a
 candidate name. It does not create the file; callers retain that job.
 
+## System call and network rules
+
+Measured on macOS 26.4 with rules that deny everything of a kind, and followed by the kernel policy
+(`kernel/sandbox/finch_sandbox.c`):
+
+- `syscall-unix` rules don't refuse the calls that have an operation of their own (`open`, `connect`,
+  `bind`, `kill`, `sysctl` and so on), that work on what the process already holds (`close`, `pwrite`),
+  or that only tell it about itself (`getpid`). The operation decides. WebKit's profiles deny every
+  call they don't list, and don't list these. `poll`, `select` and `getsockopt` are refused by number.
+- `system-socket` isn't asked for IPv4, IPv6 and UNIX sockets. What they connect or bind to is.
+- `(remote tcp "*:443")`, `(local udp)` and the like match a socket's family, type and address; the host
+  is `*` or `localhost`. When a socket connects, Finch doesn't look up its local address, so a rule
+  with a `local` host or port allows less than macOS's. `unix-socket` never matches yet.
+
+macOS leaves some more calls alone, which Finch still refuses where a profile denies them, since its policy has
+no check of its own for them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`, `ioctl`,
+`mount`, `setpriority`, `sem_open` and a few others the source lists.
+
+On macOS this filter works in `(version 1)` profiles too; in Finch only in `(version 2)` ones.
+
+`make -C userland/libsandbox compare` compares the network rules, on the loopback interface, and the
+profiles of the build Mac. `sandbox-profile-test` checks the kernel's part in the VM.
+
 ## Deliberately unsupported
 
 These nine exports have no caller in the stock boot image and return an
