@@ -359,3 +359,15 @@ CGDataConsumerPutBytesInternal(CGDataConsumerRef c, const void *bytes, size_t co
     }
     return 0;
 }
+
+__attribute__((visibility("default"))) CGDataProviderRef CGDataProviderCreateWithCopyOfData(const void *data, size_t size);
+
+CGDataProviderRef
+CGDataProviderCreateWithCopyOfData(const void *data, size_t size)
+{
+    CFDataRef copy = CFDataCreate(NULL, data, (CFIndex)size);
+    CGDataProviderRef p = copy ? CGDataProviderCreateWithCFData(copy) : NULL;
+    if (copy)
+        CFRelease(copy);
+    return p;
+}

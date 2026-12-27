@@ -13,6 +13,9 @@
 #include "include/core/SkSurface.h"
 #include <vector>
 
+typedef struct CGStyle *CGStyleRef;
+typedef struct CGContextDelegate *CGContextDelegateRef;
+
 struct CGGState {
     CGAffineTransform ctm;        /* user space to the context's default user space */
     CGColorRef fill, stroke;      /* retained */
@@ -27,8 +30,9 @@ struct CGGState {
     CGSize shadow_offset;
     CGFloat shadow_blur;
     CGColorRef shadow_color;      /* NULL: no shadow */
+    CGStyleRef style;             /* another style than a shadow, or NULL (retained; CGStyle.cpp) */
     CGInterpolationQuality interpolation;
-    bool antialias, allows_antialias;
+    bool antialias, allows_antialias, antialias_fonts;
     bool smooth_fonts, allows_smoothing, subpixel_position, allows_subpixel_position;
     int font_smoothing_style; /* Apple's private style; 48 by default, as Apple's */
     bool subpixel_quantize, allows_subpixel_quantize;
@@ -43,7 +47,7 @@ struct CGGState {
     bool layer;                   /* this level began a transparency layer */
 };
 
-enum { CG_CONTEXT_BITMAP, CG_CONTEXT_PDF, CG_CONTEXT_LAYER, CG_CONTEXT_ADAPTIVE };
+enum { CG_CONTEXT_BITMAP, CG_CONTEXT_PDF, CG_CONTEXT_LAYER, CG_CONTEXT_ADAPTIVE, CG_CONTEXT_DELEGATE };
 
 struct CGAdaptiveState;
 
@@ -75,11 +79,23 @@ struct CGContext {
     int interpolation_min, interpolation_max; /* CGContextSetInterpolationQualityRange's (kept) */
     bool for_layer;               /* a CGLayer's (a bitmap context underneath) */
     CGAdaptiveState *adaptive;    /* an adaptive bitmap context's */
+    CGContextDelegateRef delegate; /* what's drawn goes to its callbacks (retained; CGContextDelegate.cpp) */
+    int delegate_type;            /* the type such a context was made as */
+    void *io_surface;             /* the IOSurface a bitmap context draws in (CGIOSurfaceContext.cpp), or NULL */
+    uint32_t display_mask;
 };
 
 CG_PRIVATE struct CGContext *CGContextCreateBase(int type, size_t width, size_t height);
 /* `image` (NULL: none) says how `sk`, its pixels, is drawn. */
 CG_PRIVATE void CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImage> sk, bool tiled);
+/* A delegate's context (CGContextDelegate.cpp). */
+CG_PRIVATE void CGContextDelegateDrawPath(CGContextRef c, CGPathDrawingMode mode, CGPathRef path);
+CG_PRIVATE void CGContextDelegateDrawImage(CGContextRef c, CGRect rect, CGImageRef image);
+CG_PRIVATE void CGContextDelegateDrawGlyphs(CGContextRef c, const CGGlyph *glyphs, const CGPoint *positions, size_t count);
+CG_PRIVATE void CGContextDelegateBeginLayer(CGContextRef c, CGRect rect, CFDictionaryRef aux);
+CG_PRIVATE void CGContextDelegateEndLayer(CGContextRef c);
+CG_PRIVATE void CGIOSurfaceContextFlush(CGContextRef c);
+CG_PRIVATE CGImageRef CGBitmapContextCopyImage(CGContextRef c);
 /* Adaptive bitmap contexts (CGAdaptiveContext.cpp). */
 CG_PRIVATE void CGAdaptiveContextFinalize(CGContextRef c);
 CG_PRIVATE void CGAdaptiveContextNoteColor(CGContextRef c, CGColorSpaceRef space, CGFloat alpha, float headroom);
@@ -93,6 +109,8 @@ CG_PRIVATE void CGContextPaintShader(CGContextRef c, sk_sp<SkShader> shader);
 /* A colour's components converted to the context's drawing space, as Skia takes them. */
 CG_PRIVATE SkColor4f CGContextConvertComponents(CGContextRef c, CGColorSpaceRef space, const CGFloat *components);
 CG_PRIVATE CGAffineTransform CGContextUserToDevice(CGContextRef c);
+/* How images are sampled at the state's interpolation quality. */
+CG_PRIVATE SkSamplingOptions CGContextSampling(CGContextRef c);
 /* Paint, or clip to, a path given in user space, leaving the current path alone. */
 CG_PRIVATE void CGContextDrawUserPath(CGContextRef c, CGPathRef path, CGPathDrawingMode mode);
 CG_PRIVATE void CGContextClipToUserPath(CGContextRef c, CGPathRef path, bool evenOdd);

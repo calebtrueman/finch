@@ -38,6 +38,8 @@ image_finalize(CFTypeRef cf)
         CFRelease(im->data);
     free(im->decode);
     free(im->masking);
+    if (im->properties)
+        CFRelease(im->properties);
     if (im->skimage)
         ((SkImage *)im->skimage)->unref();
 }
@@ -688,4 +690,37 @@ CGImageGetHeadroom(CGImageRef image, float *headroom)
     if (headroom)
         *headroom = 1;
     return false;
+}
+
+extern "C" __attribute__((visibility("default"))) uint32_t
+CGImageGetCachingFlags(CGImageRef im)
+{
+    return im ? im->caching : 0;
+}
+
+extern "C" __attribute__((visibility("default"))) void
+CGImageSetCachingFlags(CGImageRef im, uint32_t flags)
+{
+    if (im)
+        ((struct CGImage *)im)->caching = flags;
+}
+
+extern "C" __attribute__((visibility("default"))) void
+CGImageSetProperty(CGImageRef im, CFStringRef key, CFTypeRef value)
+{
+    if (!im || !key)
+        return;
+    struct CGImage *i = (struct CGImage *)im;
+    if (!i->properties)
+        i->properties = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (value)
+        CFDictionarySetValue(i->properties, key, value);
+    else
+        CFDictionaryRemoveValue(i->properties, key);
+}
+
+extern "C" __attribute__((visibility("default"))) unsigned
+CGImageGetContentAverageLightLevelNits(CGImageRef im)
+{
+    return im ? (unsigned)lroundf(im->average_light) : 0;
 }

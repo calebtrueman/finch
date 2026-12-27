@@ -326,7 +326,7 @@ CGContextSyncToClient(CGContextRef c, const SkIRect &r)
 static bool
 is_bitmap(CGContextRef c)
 {
-    return c && c->type == CG_CONTEXT_BITMAP;
+    return c && c->type == CG_CONTEXT_BITMAP && !c->io_surface;
 }
 
 void *CGBitmapContextGetData(CGContextRef c) { return is_bitmap(c) ? c->data : NULL; }
@@ -349,8 +349,12 @@ CGBitmapContextCreateImage(CGContextRef c)
 {
     if (c && c->adaptive)
         return CGAdaptiveContextCreateImage(c);
-    if (!is_bitmap(c))
-        return NULL;
+    return is_bitmap(c) ? CGBitmapContextCopyImage(c) : NULL;
+}
+
+CGImageRef
+CGBitmapContextCopyImage(CGContextRef c)
+{
     CFDataRef bytes = CFDataCreate(NULL, (const UInt8 *)c->data, (CFIndex)(c->bpr * c->height));
     CGImageRef im;
     if ((c->info & kCGBitmapAlphaInfoMask) == kCGImageAlphaOnly) {

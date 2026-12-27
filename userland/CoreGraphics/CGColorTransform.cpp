@@ -25,17 +25,33 @@ CG_EXTERN_C const CFStringRef kCGPDFXVersion = CFSTR("GTS_PDFXVersion");
 /* MARK: - Colour transforms */
 
 struct CGColorTransform {
+    CGRuntimeBase base;
     CGColorSpaceRef space;
     CFDictionaryRef options;
 };
 typedef struct CGColorTransform *CGColorTransformRef;
+
+static void
+transform_finalize(CFTypeRef cf)
+{
+    CGColorTransformRef t = (CGColorTransformRef)cf;
+    CGColorSpaceRelease(t->space);
+    if (t->options)
+        CFRelease(t->options);
+}
+
+static const CGRuntimeClass transform_class = {
+    0, "CGColorTransform", NULL, NULL, transform_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+};
+static CFTypeID transform_type;
 
 CG_EXTERN_C CGColorTransformRef
 CGColorTransformCreate(CGColorSpaceRef space, CFDictionaryRef options)
 {
     if (!space)
         return NULL;
-    CGColorTransformRef t = (CGColorTransformRef)calloc(1, sizeof *t);
+    CGColorTransformRef t = 
+        (CGColorTransformRef)CGTypeCreateInstance(CGTypeRegister(&transform_class, &transform_type), sizeof(struct CGColorTransform));
     t->space = CGColorSpaceRetain(space);
     t->options = options ? (CFDictionaryRef)CFRetain(options) : NULL;
     return t;
@@ -50,12 +66,19 @@ CGColorTransformGetColorSpace(CGColorTransformRef t)
 CG_EXTERN_C void
 CGColorTransformRelease(CGColorTransformRef t)
 {
-    if (!t)
-        return;
-    CGColorSpaceRelease(t->space);
-    if (t->options)
-        CFRelease(t->options);
-    free(t);
+    if (t)
+        CFRelease(t);
+}
+
+/* A colour's components (without its alpha) from a space to the transform's. */
+CG_EXTERN_C bool
+CGColorTransformConvertColorComponents(CGColorTransformRef t, CGColorSpaceRef from, CGColorRenderingIntent intent,
+                                       const CGFloat *in, CGFloat *out)
+{
+    if (!t || !from || !in || !out || from->kind == CG_SPACE_PATTERN || t->space->kind == CG_SPACE_PATTERN)
+        return false;
+    CGColorSpaceConvertComponents(from, in, t->space, out);
+    return true;
 }
 
 /* The image redrawn in the transform's space, 8 bits a component and without alpha, as
@@ -176,7 +199,8 @@ CGContextGetType(CGContextRef c)
     if (c->for_layer)
         return 14;
     switch (c->type) {
-    case CG_CONTEXT_BITMAP: return 4;
+    case CG_CONTEXT_BITMAP: return c->io_surface ? 8 : 4;
+    case CG_CONTEXT_DELEGATE: return c->delegate_type;
     case CG_CONTEXT_PDF: return 1;
     case CG_CONTEXT_LAYER: return 14;
     }

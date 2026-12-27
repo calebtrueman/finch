@@ -8,7 +8,8 @@
  * Coordinates: user space is y up; the device is y down, with the base
  * transform [1 0 0 -1 0 height] between the default user space and pixels.
  */
-#include "CGContextInternal.h"
+#include "CGStyleInternal.h"
+#include "include/core/SkPictureRecorder.h"
 #include "CGFontInternal.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkPaint.h"
@@ -40,6 +41,8 @@ gstate_release(CGGState &g)
         CFRelease(g.shadow_color);
     if (g.font)
         CFRelease(g.font);
+    if (g.style)
+        CFRelease(g.style);
     if (g.fill_pattern_space)
         CFRelease(g.fill_pattern_space);
     if (g.stroke_pattern_space)
@@ -59,6 +62,8 @@ gstate_retain(CGGState &g)
         CFRetain(g.shadow_color);
     if (g.font)
         CFRetain(g.font);
+    if (g.style)
+        CFRetain(g.style);
     if (g.fill_pattern_space)
         CFRetain(g.fill_pattern_space);
     if (g.stroke_pattern_space)
@@ -84,6 +89,8 @@ context_finalize(CFTypeRef cf)
         CGPDFContextFinalize(c);
     if (c->type == CG_CONTEXT_ADAPTIVE)
         CGAdaptiveContextFinalize(c);
+    if (c->delegate)
+        CFRelease(c->delegate);
     delete c->surface;
     delete c->filter;
     delete c->work;
@@ -101,8 +108,9 @@ context_desc(CFTypeRef cf)
     const char *type = c->type == CG_CONTEXT_BITMAP ? "kCGContextTypeBitmap"
                        : c->type == CG_CONTEXT_PDF  ? "kCGContextTypePDF"
                        : c->type == CG_CONTEXT_ADAPTIVE ? "kCGContextTypeAdaptiveBitmap"
+                       : c->type == CG_CONTEXT_DELEGATE ? "kCGContextTypeUnknown"
                                                     : "kCGContextTypeLayer";
-    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGContext %p> (%s)"), c, type);
+    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGContext %p> (%s)"), c, c->io_surface ? "kCGContextTypeIOSurface" : type);
 }
 
 static const CGRuntimeClass context_class = {
@@ -138,7 +146,7 @@ CGContextCreateBase(int type, size_t width, size_t height)
     g.alpha = 1;
     g.blend = kCGBlendModeNormal;
     g.interpolation = kCGInterpolationDefault;
-    g.antialias = g.allows_antialias = true;
+    g.antialias = g.allows_antialias = g.antialias_fonts = true;
     g.smooth_fonts = g.allows_smoothing = g.subpixel_position = g.allows_subpixel_position = true;
     g.font_smoothing_style = 48;
     g.subpixel_quantize = g.allows_subpixel_quantize = true;
@@ -172,9 +180,11 @@ CGContextFlush(CGContextRef c)
 {
     if (c && c->adaptive)
         CGAdaptiveContextFlush(c);
+    if (c && c->io_surface)
+        CGIOSurfaceContextFlush(c);
 }
 
-void CGContextSynchronize(CGContextRef c) {}
+void CGContextSynchronize(CGContextRef c) { CGContextFlush(c); }
 void CGContextSynchronizeAttributes(CGContextRef c) {}
 
 #pragma mark - Graphics state
@@ -380,6 +390,9 @@ CGContextSetShadowWithColor(CGContextRef c, CGSize offset, CGFloat blur, CGColor
     if (g.shadow_color)
         CFRelease(g.shadow_color);
     g.shadow_color = color ? (CGColorRef)CFRetain(color) : NULL;
+    if (g.style) /* a shadow takes another style's place */
+        CFRelease(g.style);
+    g.style = NULL;
 }
 
 void
@@ -866,11 +879,49 @@ base_paint(CGContextRef c, SkPaint &paint, CGColorRef color,
  * layer. The shadow's offset and blur are in the default user space, not
  * affected by the CTM.
  */
+/* The blur style's: a Gaussian cut off at the radius (two deviations), one direction after the other.
+   (Skia's own is made of boxes, and wider at the edges.) */
+static sk_sp<SkImageFilter>
+gaussian(double radius)
+{
+    float sigma = (float)(radius / 2);
+    int reach = (int)ceil(radius), n = 2 * reach + 1;
+    if (n > 250) /* past what a convolution takes */
+        return SkImageFilters::Blur(sigma, sigma, nullptr);
+    std::vector<float> kernel;
+    float sum = 0;
+    for (int i = -reach; i <= reach; i++)
+        kernel.push_back(expf(-(float)(i * i) / (2 * sigma * sigma))), sum += kernel.back();
+    sk_sp<SkImageFilter> across = SkImageFilters::MatrixConvolution({n, 1}, kernel.data(), 1 / sum, 0, {reach, 0},
+                                                                    SkTileMode::kDecal, true, nullptr);
+    return SkImageFilters::MatrixConvolution({1, n}, kernel.data(), 1 / sum, 0, {0, reach}, SkTileMode::kDecal, true, across);
+}
+
+/* A blur or a colour matrix, as the paint of the layer it is applied to. */
+static bool
+style_paint(CGStyleRef style, SkPaint &paint)
+{
+    if (style->type == CG_STYLE_BLUR && style->blur.radius > 0) {
+        paint.setImageFilter(gaussian(style->blur.radius));
+        return true;
+    }
+    if (style->type == CG_STYLE_MATRIX) {
+        float m[20];
+        std::copy(style->matrix.matrix, style->matrix.matrix + 20, m);
+        paint.setColorFilter(SkColorFilters::Matrix(m));
+        return true;
+    }
+    return false;
+}
+
 namespace {
 struct Op {
     CGContextRef c;
     SkIRect bounds;
     bool layer = false, filtered = false;
+    /* a focus ring's drawing, recorded to find its shape */
+    SkPictureRecorder recorder;
+    SkCanvas *drawn_on = nullptr;
 
     Op(CGContextRef ctx, SkRect device) : c(ctx)
     {
@@ -881,6 +932,11 @@ struct Op {
             float out = (float)(3 * g.shadow_blur / 2 + 1);
             s.outset(out, out);
             r.join(s);
+        }
+        if (g.style && (g.style->type == CG_STYLE_BLUR || g.style->type == CG_STYLE_FOCUS_RING)) {
+            double radius = g.style->type == CG_STYLE_BLUR ? g.style->blur.radius : g.style->ring.radius;
+            float out = (float)(3 * radius / 2 + 2);
+            r.outset(out, out);
         }
         r.outset(2, 2);
         bounds = r.roundOut();
@@ -911,9 +967,39 @@ struct Op {
             c->canvas->saveLayer(nullptr, &lp);
             layer = true;
         }
+        SkPaint sp;
+        if (g.style && g.style->type == CG_STYLE_FOCUS_RING && !c->pdf) {
+            drawn_on = c->canvas;
+            c->canvas = recorder.beginRecording(SkRect::Make(bounds));
+        } else if (g.style && !bounds.isEmpty() && style_paint(g.style, sp)) {
+            c->canvas->save();
+            c->canvas->resetMatrix();
+            c->canvas->saveLayer(nullptr, &sp);
+            layer = true;
+        }
     }
     ~Op()
     {
+        if (drawn_on) {
+            c->canvas = drawn_on;
+            sk_sp<SkPicture> drawing = recorder.finishRecordingAsPicture();
+            CGGState &g = CGContextState(c);
+            CGStyleRef style = g.style;
+            SkColor4f color = style->color ? CGContextColor(c, style->color) : SkColor4f{0, 0, 0, 1};
+            sk_sp<SkImage> ring = CGStyleMakeFocusRing(style, drawing.get(), bounds, color, c->skspace ? *c->skspace : nullptr);
+            c->canvas->save();
+            c->canvas->resetMatrix();
+            if (style->ring.ordering == CG_RING_ABOVE)
+                c->canvas->drawPicture(drawing);
+            if (ring) {
+                SkPaint rp;
+                rp.setAlphaf((float)g.alpha);
+                c->canvas->drawImage(ring, (float)bounds.left(), (float)bounds.top(), SkSamplingOptions(), &rp);
+            }
+            if (style->ring.ordering == CG_RING_BELOW)
+                c->canvas->drawPicture(drawing);
+            c->canvas->restore();
+        }
         if (layer) {
             c->canvas->restore();
             c->canvas->restore();
@@ -990,6 +1076,11 @@ draw_covering(CGContextRef c, const SkPath &path, SkPaint paint, const SkRect &d
 static void
 draw_path(CGContextRef c, CGPathDrawingMode mode)
 {
+    if (c->delegate) {
+        if (!CGPathIsEmpty(c->path))
+            CGContextDelegateDrawPath(c, mode, c->path);
+        return;
+    }
     if (!c->canvas || CGPathIsEmpty(c->path))
         return;
     CGGState &g = CGContextState(c);
@@ -1287,8 +1378,16 @@ image_matrix(CGContextRef c, CGRect rect, CGFloat w, CGFloat h)
     return CGSkMatrix(CGAffineTransformConcat(t, user_to_device(c)));
 }
 
+static SkSamplingOptions sampling(CGContextRef c);
+
+SkSamplingOptions
+CGContextSampling(CGContextRef c)
+{
+    return sampling(c);
+}
+
 static SkSamplingOptions
-sampling(CGContextRef c, CGImageRef image)
+sampling(CGContextRef c)
 {
     CGInterpolationQuality q = CGContextState(c).interpolation;
     if (q == kCGInterpolationNone)  /* Apple's smooths at the default quality even when the image says not to */
@@ -1318,12 +1417,12 @@ CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask)
         return;
     sk_sp<SkShader> shader;
     if (mask->is_mask) {
-        shader = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, sampling(c, mask), &m);
+        shader = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, sampling(c), &m);
     } else {
         /* the gray value becomes the alpha */
         float matrix[20] = {0};
         matrix[15] = 1;
-        shader = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, sampling(c, mask), &m)
+        shader = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, sampling(c), &m)
                      ->makeWithColorFilter(SkColorFilters::Matrix(matrix));
     }
     c->canvas->resetMatrix();
@@ -1388,6 +1487,10 @@ CGContextDrawColorGlyphs(CGContextRef c, const SkFont &font, const SkGlyphID *gl
 CG_PRIVATE void
 CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImage> sk, bool tiled)
 {
+    if (c->delegate && image) {
+        CGContextDelegateDrawImage(c, rect, image);
+        return;
+    }
     if (!c->canvas || !sk)
         return;
     if (c->adaptive && image)
@@ -1404,12 +1507,12 @@ CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImag
                        : m.mapRect(SkRect::MakeIWH(sk->width(), sk->height()));
     Op op(c, dev);
     if (tiled) {
-        paint.setShader(sk->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, sampling(c, image), &m));
+        paint.setShader(sk->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, sampling(c), &m));
         c->canvas->resetMatrix();
         c->canvas->drawPaint(paint);
     } else {
         c->canvas->setMatrix(m);
-        c->canvas->drawImage(sk, 0, 0, sampling(c, image), &paint);
+        c->canvas->drawImage(sk, 0, 0, sampling(c), &paint);
     }
 }
 
@@ -1511,6 +1614,8 @@ CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect rect, CFDictionar
 {
     if (!c)
         return;
+    if (c->delegate)
+        CGContextDelegateBeginLayer(c, rect, auxInfo);
     CGGState &g = CGContextState(c);
     SkPaint lp;
     lp.setAlphaf((float)g.alpha);
@@ -1521,6 +1626,8 @@ CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect rect, CFDictionar
         lp.setImageFilter(SkImageFilters::DropShadow((float)g.shadow_offset.width, (float)-g.shadow_offset.height,
                                                      sigma, sigma, sc, c->skspace ? *c->skspace : nullptr, nullptr));
     }
+    if (g.style)
+        style_paint(g.style, lp);
     if (c->work)
         CGContextSyncFromClient(c, SkIRect::MakeWH((int)c->width, (int)c->height));
     CGGState copy = g;
@@ -1531,6 +1638,9 @@ CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect rect, CFDictionar
     if (copy.shadow_color)
         CFRelease(copy.shadow_color);
     copy.shadow_color = NULL;
+    if (copy.style)
+        CFRelease(copy.style);
+    copy.style = NULL;
     c->stack->push_back(copy);
     if (c->canvas) {
         c->canvas->save();
@@ -1563,6 +1673,8 @@ CGContextEndTransparencyLayer(CGContextRef c)
         return;
     gstate_release(CGContextState(c));
     c->stack->pop_back();
+    if (c->delegate)
+        CGContextDelegateEndLayer(c);
     if (c->canvas) {
         c->canvas->restore();  /* the layer */
         c->canvas->restore();

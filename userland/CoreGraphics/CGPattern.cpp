@@ -27,6 +27,7 @@ struct CGPattern {
     bool colored;
     CGPatternCallbacks callbacks;
     SkPicture *picture;  /* the recorded cell */
+    CGImageRef image;    /* the cell is this image (retained), or NULL */
 };
 
 static pthread_mutex_t picture_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -39,6 +40,8 @@ pattern_finalize(CFTypeRef cf)
         p->callbacks.releaseInfo(p->info);
     if (p->picture)
         p->picture->unref();
+    if (p->image)
+        CFRelease(p->image);
 }
 
 static const CGRuntimeClass pattern_class = {
@@ -67,6 +70,27 @@ CGPatternCreate(void *info, CGRect bounds, CGAffineTransform matrix, CGFloat xSt
     p->tiling = tiling;
     p->colored = isColored;
     p->callbacks = *callbacks;
+    return p;
+}
+
+/* A pattern of an image, a point a pixel, its first row at the top. */
+extern "C" __attribute__((visibility("default"))) CGPatternRef
+CGPatternCreateWithImage2(CGImageRef image, CGAffineTransform matrix, CGPatternTiling tiling)
+{
+    if (!image)
+        return NULL;
+    static const CGPatternCallbacks callbacks = {
+        0,
+        [](void *info, CGContextRef c) {
+            CGImageRef im = (CGImageRef)info;
+            CGContextDrawImage(c, CGRectMake(0, 0, CGImageGetWidth(im), CGImageGetHeight(im)), im);
+        },
+        NULL,
+    };
+    CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    struct CGPattern *p = (struct CGPattern *)CGPatternCreate(image, CGRectMake(0, 0, w, h), matrix, w, h, tiling, true, &callbacks);
+    if (p)
+        p->image = (CGImageRef)CFRetain(image);
     return p;
 }
 
@@ -114,8 +138,18 @@ sk_sp<SkShader>
 CGPatternShader(CGContextRef c, CGColorRef color, const CGAffineTransform &default_to_canvas)
 {
     CGPatternRef p = CGColorGetPattern(color);
-    sk_sp<SkPicture> picture = cell_picture(c, p);
     CGSize phase = CGContextState(c).pattern_phase;
+    if (p->image) {
+        /* sampled as the state asks, and joined without seams */
+        sk_sp<SkImage> sk = CGImageGetSkImage(p->image);
+        if (!sk)
+            return nullptr;
+        CGAffineTransform t = CGAffineTransformConcat(CGAffineTransformMake(1, 0, 0, -1, 0, p->bounds.size.height), p->matrix);
+        t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(phase.width, phase.height));
+        SkMatrix m = CGSkMatrix(CGAffineTransformConcat(t, default_to_canvas));
+        return sk->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, CGContextSampling(c), &m);
+    }
+    sk_sp<SkPicture> picture = cell_picture(c, p);
     CGAffineTransform local = CGAffineTransformConcat(p->matrix, CGAffineTransformMakeTranslation(phase.width, phase.height));
     local = CGAffineTransformConcat(local, default_to_canvas);
     SkMatrix m = CGSkMatrix(local);
@@ -152,8 +186,12 @@ CGPatternDrawCells(CGContextRef c, CGColorRef color, const SkPath &path, const S
                    const CGAffineTransform &default_to_canvas)
 {
     CGPatternRef p = CGColorGetPattern(color);
-    sk_sp<SkPicture> picture = cell_picture(c, p);
     SkCanvas *canvas = c->canvas;
+    if (p->image) {
+        canvas->drawPath(path, paint); /* its shader is the image */
+        return;
+    }
+    sk_sp<SkPicture> picture = cell_picture(c, p);
     CGSize phase = CGContextState(c).pattern_phase;
     CGAffineTransform t = CGAffineTransformConcat(p->matrix, CGAffineTransformMakeTranslation(phase.width, phase.height));
     t = CGAffineTransformConcat(t, default_to_canvas);

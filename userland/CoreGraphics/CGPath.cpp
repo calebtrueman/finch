@@ -431,6 +431,102 @@ CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform *m)
     return p;
 }
 
+/* A rounded rectangle whose corners have their own radii: corners[] from the lower left (where y goes down)
+   to the lower right, the upper right and the upper left. */
+extern "C" __attribute__((visibility("default"))) void
+CGPathAddUnevenCornersRoundedRect(CGMutablePathRef path, const CGAffineTransform *m, CGRect rect, const CGSize corners[4])
+{
+    if (!path || !corners || CGRectIsNull(rect))
+        return;
+    const CGFloat k = 1 - 0.5522847498; /* a circle's quarter as a curve */
+    CGFloat x0 = CGRectGetMinX(rect), y0 = CGRectGetMinY(rect), x1 = CGRectGetMaxX(rect), y1 = CGRectGetMaxY(rect);
+    CGSize low_left = corners[0], low_right = corners[1], high_right = corners[2], high_left = corners[3];
+    CGPathMoveToPoint(path, m, x1, (y0 + high_right.height + y1 - low_right.height) / 2);
+    CGPathAddLineToPoint(path, m, x1, y1 - low_right.height);
+    CGPathAddCurveToPoint(path, m, x1, y1 - low_right.height * k, x1 - low_right.width * k, y1, x1 - low_right.width, y1);
+    CGPathAddLineToPoint(path, m, x0 + low_left.width, y1);
+    CGPathAddCurveToPoint(path, m, x0 + low_left.width * k, y1, x0, y1 - low_left.height * k, x0, y1 - low_left.height);
+    CGPathAddLineToPoint(path, m, x0, y0 + high_left.height);
+    CGPathAddCurveToPoint(path, m, x0, y0 + high_left.height * k, x0 + high_left.width * k, y0, x0 + high_left.width, y0);
+    CGPathAddLineToPoint(path, m, x1 - high_right.width, y0);
+    CGPathAddCurveToPoint(path, m, x1 - high_right.width * k, y0, x1, y0 + high_right.height * k, x1, y0 + high_right.height);
+    CGPathCloseSubpath(path);
+}
+
+/*
+ * A rectangle with continuous corners: each is three curves reaching 1.528665 radii along both sides, whose
+ * points are these multiples of the radius. Where a side is too short for two corners, the points move in
+ * proportion towards those for a side of two radii.
+ */
+extern "C" __attribute__((visibility("default"))) void
+CGPathAddContinuousRoundedRect(CGMutablePathRef path, const CGAffineTransform *m, CGRect rect, CGFloat cw, CGFloat ch)
+{
+    if (!path || CGRectIsNull(rect))
+        return;
+    rect = CGRectStandardize(rect);
+    CGFloat w = rect.size.width, h = rect.size.height;
+    CGFloat rx = fmin(fabs(cw), w / 2), ry = fmin(fabs(ch), h / 2);
+    if (rx <= 0 || ry <= 0) {
+        CGPathAddRect(path, m, rect);
+        return;
+    }
+    if (rx >= w / 2 && ry >= h / 2) {
+        CGPathAddEllipseInRect(path, m, rect);
+        return;
+    }
+    enum { START, C1, C2, END1, D1, D2, END2, NEAR };
+    static const CGFloat full[] = {1.528665, 1.08849, 0.868407, 0.631494, 0.372824, 0.16906, 0.0749114, 0};
+    static const CGFloat tight[] = {1, 0.8732602321, 0.7476756885, 0.6299337684, 0.3747656923, 0.1726399213, 0.0709946266, 0.0240925189};
+    auto at = [](int i, CGFloat side, CGFloat r) {
+        CGFloat s = fmin(side / 2 / r, full[START]);
+        return r * (tight[i] + (full[i] - tight[i]) * (s - 1) / (full[START] - 1));
+    };
+    /* corners in turn, each from the side it leaves to the side it comes to; the points near a side follow
+       the measure of the side the corner starts from, but for the last, which follows its own */
+    bool started = false;
+    for (int corner = 0; corner < 4; corner++) {
+        bool from_vertical = corner % 2 == 0;
+        CGFloat x = corner == 1 || corner == 2 ? CGRectGetMaxX(rect) : CGRectGetMinX(rect);
+        CGFloat y = corner >= 2 ? CGRectGetMaxY(rect) : CGRectGetMinY(rect);
+        CGFloat sx = x == CGRectGetMinX(rect) ? 1 : -1, sy = y == CGRectGetMinY(rect) ? 1 : -1;
+        CGFloat from = from_vertical ? h : w, rfrom = from_vertical ? ry : rx, to = from_vertical ? w : h, rto = from_vertical ? rx : ry;
+        /* a point `along` the side and `off` it, on the side it starts from or comes to */
+        auto point = [&](CGFloat along, CGFloat off, bool leaving) {
+            bool vertical = leaving == from_vertical;
+            return vertical ? CGPointMake(x + sx * off, y + sy * along) : CGPointMake(x + sx * along, y + sy * off);
+        };
+        auto off = [&](int i, bool leaving) { return at(i, from, rfrom) / rfrom * (leaving ? rto : rfrom); };
+        CGPoint p[10] = {
+            point(at(START, from, rfrom), 0, true),
+            point(at(C1, from, rfrom), 0, true),
+            point(at(C2, from, rfrom), off(NEAR, true), true),
+            point(at(END1, from, rfrom), off(END2, true), true),
+            point(at(D1, from, rfrom), off(D2, true), true),
+            point(at(D1, to, rto), off(D2, false), false),
+            point(at(END1, to, rto), at(END2, to, rto) / rto * rfrom, false),
+            point(at(C2, to, rto), at(NEAR, to, rto) / rto * rfrom, false),
+            point(at(C1, to, rto), 0, false),
+            point(at(START, to, rto), 0, false),
+        };
+        if (started)
+            CGPathAddLineToPoint(path, m, p[0].x, p[0].y);
+        else
+            CGPathMoveToPoint(path, m, p[0].x, p[0].y);
+        started = true;
+        for (int i = 1; i < 10; i += 3)
+            CGPathAddCurveToPoint(path, m, p[i].x, p[i].y, p[i + 1].x, p[i + 1].y, p[i + 2].x, p[i + 2].y);
+    }
+    CGPathCloseSubpath(path);
+}
+
+extern "C" __attribute__((visibility("default"))) CGPathRef
+CGPathCreateWithContinuousRoundedRect(CGRect rect, CGFloat cw, CGFloat ch, const CGAffineTransform *m)
+{
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathAddContinuousRoundedRect(p, m, rect, cw, ch);
+    return p;
+}
+
 CGPathRef
 CGPathCreateWithRoundedRect(CGRect rect, CGFloat cw, CGFloat ch, const CGAffineTransform *m)
 {

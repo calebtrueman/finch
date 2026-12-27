@@ -782,6 +782,13 @@ $(OUT)/finch-ct-layout-test: ct-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework CoreFoundation
 
+# What WebKit asks of CoreGraphics (styles, delegate contexts, conic shadings, continuous corners).
+all: $(OUT)/finch-cgstyle-test
+$(OUT)/finch-cgstyle-test: cgstyle-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework CoreGraphics -framework IOSurface
+	codesign -f -s - $@ 2>/dev/null
+
 # What WebKit asks of CoreText (CSS families and weights, web fonts, shaping in place).
 all: $(OUT)/finch-ct-css-test
 $(OUT)/finch-ct-css-test: ct-css-test.m

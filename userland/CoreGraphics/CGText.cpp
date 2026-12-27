@@ -161,6 +161,10 @@ show(CGContextRef c, const CGGlyph *glyphs, const CGPoint *positions, size_t cou
     if (!c || !glyphs || !positions || !count)
         return;
     CGGState &g = CGContextState(c);
+    if (c->delegate) {
+        CGContextDelegateDrawGlyphs(c, glyphs, positions, count);
+        return;
+    }
     /* split off the colour glyphs: CoreText draws them whatever the text mode, but not with a clear fill */
     std::vector<CGGlyph> ink_glyphs;
     std::vector<CGPoint> ink_positions;
@@ -202,7 +206,10 @@ show(CGContextRef c, const CGGlyph *glyphs, const CGPoint *positions, size_t cou
         return;  /* PDF text (Skia's PDF text would draw colour glyphs in colour) */
     CGMutablePathRef path = glyph_path(c, ig, ip, in);
     CGMutablePathRef all = split && clips(g.text_mode) ? glyph_path(c, glyphs, positions, count) : NULL;
+    bool antialias = g.antialias;
+    g.antialias = antialias && g.antialias_fonts;
     paint_outlines(c, path, all ? all : path);
+    CGContextState(c).antialias = antialias;
     if (all)
         CFRelease(all);
     CFRelease(path);

@@ -17,6 +17,8 @@
 #include <unistd.h>
 #include <vector>
 
+#define CG_EXTERN_C extern "C" __attribute__((visibility("default")))
+
 typedef int CGSConnectionID;
 typedef uint32_t CGSWindowID;
 
@@ -25,22 +27,6 @@ struct CGSRegion {
     std::vector<CGRect> rects;
 };
 typedef CGSRegion *CGSRegionRef;
-
-/* A shadow style, as Apple's CGStyleCreateShadow takes it. */
-typedef struct {
-    unsigned int version;
-    CGFloat azimuth;    /* degrees, the direction the light comes from */
-    CGFloat ambient;
-    CGFloat height;     /* how far the shadow falls */
-    CGFloat radius;     /* blur */
-    CGFloat saturation;
-} CGShadowStyle;
-
-struct CGStyle {
-    int refs;
-    CGShadowStyle shadow;
-};
-typedef struct CGStyle *CGStyleRef;
 
 typedef void (*CGSConnectionNotifyProc)(int type, void *data, uint32_t length, void *userInfo);
 
@@ -80,18 +66,12 @@ uint32_t CGSInputModifierKeyState(int which);
 int CGSServerOperationState(void);
 CGError CGSDisableUpdateToken(CGSConnectionID cid, int *token);
 CGError CGSReenableUpdateToken(CGSConnectionID cid, int *token);
-CGStyleRef CGStyleCreateShadow(const CGShadowStyle *style);
-CGStyleRef CGStyleRetain(CGStyleRef style);
-void CGStyleRelease(CGStyleRef style);
-bool CGStyleEqualToStyle(CGStyleRef a, CGStyleRef b);
-void CGContextSetStyle(CGContextRef c, CGStyleRef style);
 bool CGFloatIsValid(CGFloat v);
 CGColorSpaceRef CGColorSpaceCreateWithID(int ident);
 int CGColorSpaceGetType(CGColorSpaceRef space);
 CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space);
 void *CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display);
 size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
-CGPathRef CGPathCreateWithContinuousRoundedRect(CGRect rect, CGFloat radius, const CGAffineTransform *transform);
 size_t CGContextGetLineDashCount(CGContextRef c);
 void CGContextGetLineDashPattern(CGContextRef c, CGFloat *phase, CGFloat *lengths, size_t count);
 void CGContextSetCTM(CGContextRef c, CGAffineTransform t);
@@ -166,6 +146,64 @@ CGError
 CGSRegionRelease(CGSRegionRef r)
 {
     return CGSReleaseRegion(r);
+}
+
+/* A region's rectangles, one by one: top to bottom in bands, none over another, those of a band that
+   meet joined and bands alike joined. */
+struct CGSRegionEnumeratorObject {
+    std::vector<CGRect> rects;
+    size_t next;
+};
+
+CG_EXTERN_C CGSRegionEnumeratorObject *
+CGSRegionEnumerator(CGSRegionRef r)
+{
+    CGSRegionEnumeratorObject *e = new CGSRegionEnumeratorObject{{}, 0};
+    std::vector<CGFloat> edges;
+    if (r)
+        for (const CGRect &rect : r->rects)
+            edges.push_back(CGRectGetMinY(rect)), edges.push_back(CGRectGetMaxY(rect));
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    std::vector<std::pair<CGFloat, CGFloat>> above;
+    size_t above_start = 0;
+    for (size_t i = 0; i + 1 < edges.size(); i++) {
+        std::vector<std::pair<CGFloat, CGFloat>> spans, joined;
+        for (const CGRect &rect : r->rects)
+            if (CGRectGetMinY(rect) <= edges[i] && CGRectGetMaxY(rect) >= edges[i + 1])
+                spans.push_back({CGRectGetMinX(rect), CGRectGetMaxX(rect)});
+        std::sort(spans.begin(), spans.end());
+        for (auto &span : spans) {
+            if (!joined.empty() && span.first <= joined.back().second)
+                joined.back().second = std::max(joined.back().second, span.second);
+            else
+                joined.push_back(span);
+        }
+        CGFloat height = edges[i + 1] - edges[i];
+        if (!joined.empty() && joined == above) {
+            for (size_t k = above_start; k < e->rects.size(); k++)
+                e->rects[k].size.height += height;
+            continue;
+        }
+        above_start = e->rects.size();
+        for (auto &span : joined)
+            e->rects.push_back(CGRectMake(span.first, edges[i], span.second - span.first, height));
+        above = joined;
+    }
+    return e;
+}
+
+CG_EXTERN_C CGRect *
+CGSNextRect(CGSRegionEnumeratorObject *e)
+{
+    return e && e->next < e->rects.size() ? &e->rects[e->next++] : NULL;
+}
+
+CG_EXTERN_C CGError
+CGSReleaseRegionEnumerator(CGSRegionEnumeratorObject *e)
+{
+    delete e;
+    return kCGErrorSuccess;
 }
 
 /* --- connections (one per process, as CGSMainConnectionID says) --- */
@@ -497,67 +535,6 @@ CGSDisableUpdateToken(CGSConnectionID cid, int *token)
 
 CGError CGSReenableUpdateToken(CGSConnectionID cid, int *token) { return kCGErrorSuccess; }
 
-/* --- shadow styles --- */
-
-CGStyleRef
-CGStyleCreateShadow(const CGShadowStyle *style)
-{
-    if (!style)
-        return NULL;
-    CGStyleRef s = new CGStyle;
-    s->refs = 1;
-    s->shadow = *style;
-    return s;
-}
-
-CGStyleRef
-CGStyleRetain(CGStyleRef style)
-{
-    if (style)
-        __atomic_add_fetch(&style->refs, 1, __ATOMIC_RELAXED);
-    return style;
-}
-
-void
-CGStyleRelease(CGStyleRef style)
-{
-    if (style && __atomic_sub_fetch(&style->refs, 1, __ATOMIC_ACQ_REL) == 0)
-        delete style;
-}
-
-bool
-CGStyleEqualToStyle(CGStyleRef a, CGStyleRef b)
-{
-    if (a == b)
-        return true;
-    if (!a || !b)
-        return false;
-    const CGShadowStyle &x = a->shadow, &y = b->shadow;
-    return x.azimuth == y.azimuth && x.ambient == y.ambient && x.height == y.height && x.radius == y.radius &&
-           x.saturation == y.saturation;
-}
-
-/* (the style's shadow, cast away from the light by its height, in a third-black) */
-void
-CGContextSetStyle(CGContextRef c, CGStyleRef style)
-{
-    if (!c)
-        return;
-    if (!style) {
-        CGContextSetShadowWithColor(c, CGSizeZero, 0, NULL);
-        return;
-    }
-    const CGShadowStyle &s = style->shadow;
-    double a = (s.azimuth + 180.0) * M_PI / 180.0;
-    CGSize offset = CGSizeMake(s.height * cos(a), s.height * sin(a));
-    CGFloat comps[4] = {0, 0, 0, s.ambient > 0 && s.ambient <= 1 ? s.ambient : 0.33};
-    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGColorRef color = CGColorCreate(rgb, comps);
-    CGContextSetShadowWithColor(c, offset, s.radius, color);
-    CGColorRelease(color);
-    CGColorSpaceRelease(rgb);
-}
-
 /* --- colour spaces --- */
 
 bool
@@ -627,31 +604,6 @@ size_t
 CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow)
 {
     return (bytesPerRow + 31) & ~(size_t)31;
-}
-
-/* A rounded rect with continuous (squircle-like) corners: each corner drawn as two
-   curves over 1.528 times the radius, as Apple's continuous corners reach. */
-CGPathRef
-CGPathCreateWithContinuousRoundedRect(CGRect rect, CGFloat radius, const CGAffineTransform *transform)
-{
-    rect = CGRectStandardize(rect);
-    CGFloat r = std::min(radius, std::min(rect.size.width, rect.size.height) / 2);
-    if (r <= 0)
-        return CGPathCreateWithRect(rect, transform);
-    CGFloat e = std::min(r * 1.528665, std::min(rect.size.width, rect.size.height) / 2);
-    CGFloat minX = CGRectGetMinX(rect), maxX = CGRectGetMaxX(rect), minY = CGRectGetMinY(rect), maxY = CGRectGetMaxY(rect);
-    CGMutablePathRef p = CGPathCreateMutable();
-    CGPathMoveToPoint(p, transform, minX + e, minY);
-    CGPathAddLineToPoint(p, transform, maxX - e, minY);
-    CGPathAddCurveToPoint(p, transform, maxX - e * 0.37, minY, maxX, minY + e * 0.37, maxX, minY + e);
-    CGPathAddLineToPoint(p, transform, maxX, maxY - e);
-    CGPathAddCurveToPoint(p, transform, maxX, maxY - e * 0.37, maxX - e * 0.37, maxY, maxX - e, maxY);
-    CGPathAddLineToPoint(p, transform, minX + e, maxY);
-    CGPathAddCurveToPoint(p, transform, minX + e * 0.37, maxY, minX, maxY - e * 0.37, minX, maxY - e);
-    CGPathAddLineToPoint(p, transform, minX, minY + e);
-    CGPathAddCurveToPoint(p, transform, minX, minY + e * 0.37, minX + e * 0.37, minY, minX + e, minY);
-    CGPathCloseSubpath(p);
-    return p;
 }
 
 /* --- context state --- */

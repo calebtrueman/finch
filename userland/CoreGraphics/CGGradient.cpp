@@ -23,6 +23,7 @@ struct CGGradient {
     CGFloat *locations;
     CGFloat *components;  /* count * (n + 1) */
     float headroom;
+    bool premultiplied;   /* colours are mixed multiplied by their alphas */
 };
 
 static void
@@ -119,6 +120,31 @@ CGGradientCreateWithColors(CGColorSpaceRef space, CFArrayRef colors, const CGFlo
     return g;
 }
 
+extern "C" __attribute__((visibility("default"))) const CFStringRef kCGGradientInterpolatesPremultiplied =
+    CFSTR("kCGGradientInterpolatesPremultiplied");
+
+static CGGradientRef
+with_options(CGGradientRef g, CFDictionaryRef options)
+{
+    CFTypeRef v = options ? CFDictionaryGetValue(options, kCGGradientInterpolatesPremultiplied) : NULL;
+    if (g && v && CFGetTypeID(v) == CFBooleanGetTypeID())
+        ((struct CGGradient *)g)->premultiplied = CFBooleanGetValue((CFBooleanRef)v);
+    return g;
+}
+
+extern "C" __attribute__((visibility("default"))) CGGradientRef
+CGGradientCreateWithColorComponentsAndOptions(CGColorSpaceRef space, const CGFloat *components, const CGFloat *locations,
+                                              size_t count, CFDictionaryRef options)
+{
+    return with_options(CGGradientCreateWithColorComponents(space, components, locations, count), options);
+}
+
+extern "C" __attribute__((visibility("default"))) CGGradientRef
+CGGradientCreateWithColorsAndOptions(CGColorSpaceRef space, CFArrayRef colors, const CGFloat *locations, CFDictionaryRef options)
+{
+    return with_options(CGGradientCreateWithColors(space, colors, locations), options);
+}
+
 CGGradientRef CGGradientRetain(CGGradientRef g) { return g ? (CGGradientRef)CFRetain(g) : NULL; }
 void CGGradientRelease(CGGradientRef g) { if (g) CFRelease(g); }
 float CGGradientGetContentHeadroom(CGGradientRef g) { return g ? g->headroom : 0; }
@@ -183,7 +209,7 @@ void CGFunctionRelease(CGFunctionRef f) { if (f) CFRelease(f); }
 
 struct CGShading {
     CGRuntimeBase base;
-    bool radial;
+    enum Kind { AXIAL, RADIAL, CONIC } kind;
     CGColorSpaceRef space;
     CGPoint start, end;
     CGFloat start_radius, end_radius;
@@ -214,13 +240,13 @@ CGShadingGetTypeID(void)
 }
 
 static CGShadingRef
-shading_new(bool radial, CGColorSpaceRef space, CGPoint start, CGFloat r0, CGPoint end, CGFloat r1, CGFunctionRef f,
+shading_new(CGShading::Kind kind, CGColorSpaceRef space, CGPoint start, CGFloat r0, CGPoint end, CGFloat r1, CGFunctionRef f,
             bool es, bool ee)
 {
     if (!space || !f || space->kind == CG_SPACE_PATTERN || space->kind == CG_SPACE_INDEXED)
         return NULL;
     struct CGShading *s = (struct CGShading *)CGTypeCreateInstance(CGShadingGetTypeID(), sizeof(struct CGShading));
-    s->radial = radial;
+    s->kind = kind;
     s->space = (CGColorSpaceRef)CFRetain(space);
     s->start = start, s->end = end;
     s->start_radius = r0, s->end_radius = r1;
@@ -233,14 +259,21 @@ shading_new(bool radial, CGColorSpaceRef space, CGPoint start, CGFloat r0, CGPoi
 CGShadingRef
 CGShadingCreateAxial(CGColorSpaceRef space, CGPoint start, CGPoint end, CGFunctionRef f, bool es, bool ee)
 {
-    return shading_new(false, space, start, 0, end, 0, f, es, ee);
+    return shading_new(CGShading::AXIAL, space, start, 0, end, 0, f, es, ee);
 }
 
 CGShadingRef
 CGShadingCreateRadial(CGColorSpaceRef space, CGPoint start, CGFloat r0, CGPoint end, CGFloat r1, CGFunctionRef f, bool es,
                       bool ee)
 {
-    return shading_new(true, space, start, r0, end, r1, f, es, ee);
+    return shading_new(CGShading::RADIAL, space, start, r0, end, r1, f, es, ee);
+}
+
+/* All the way round `center`, from `angle` (kept as the start radius). */
+extern "C" __attribute__((visibility("default"))) CGShadingRef
+CGShadingCreateConic(CGColorSpaceRef space, CGPoint center, CGFloat angle, CGFunctionRef f)
+{
+    return shading_new(CGShading::CONIC, space, center, angle, center, 0, f, true, true);
 }
 
 CGShadingRef
@@ -274,6 +307,7 @@ namespace {
 struct Stops {
     std::vector<SkColor4f> colors;
     std::vector<float> pos;
+    bool premultiplied = false;
 };
 }  // namespace
 
@@ -308,11 +342,15 @@ gradient_stops(CGContextRef c, CGGradientRef g)
             CGFloat v[CG_COLOR_MAX_COMPONENTS + 1];
             for (size_t j = 0; j <= n; j++)
                 v[j] = a[j] + f * (b[j] - a[j]);
+            if (g->premultiplied && v[n] > 0)
+                for (size_t j = 0; j < n; j++)
+                    v[j] = (a[j] * a[n] + f * (b[j] * b[n] - a[j] * a[n])) / v[n];
             s.colors.push_back(CGContextConvertComponents(c, g->space, v));
             s.pos.push_back((float)t);
         }
         return s;
     }
+    s.premultiplied = g->premultiplied;
     std::vector<size_t> order(g->count);
     for (size_t i = 0; i < g->count; i++)
         order[i] = i;
@@ -381,6 +419,14 @@ reach(CGContextRef c, CGPoint a, CGPoint b)
     return len > 0 ? diag / len + 2 : 1e4;
 }
 
+static SkGradient::Interpolation
+mixing(const Stops &s)
+{
+    SkGradient::Interpolation how;
+    how.fInPremul = s.premultiplied ? SkGradient::Interpolation::InPremul::kYes : SkGradient::Interpolation::InPremul::kNo;
+    return how;
+}
+
 static sk_sp<SkShader>
 linear_shader(CGContextRef c, Stops s, CGPoint p0, CGPoint p1, bool before, bool after)
 {
@@ -389,7 +435,7 @@ linear_shader(CGContextRef c, Stops s, CGPoint p0, CGPoint p1, bool before, bool
     stretch(s, tmin, tmax);
     SkPoint pts[2] = {SkPoint::Make((float)(p0.x + tmin * (p1.x - p0.x)), (float)(p0.y + tmin * (p1.y - p0.y))),
                       SkPoint::Make((float)(p0.x + tmax * (p1.x - p0.x)), (float)(p0.y + tmax * (p1.y - p0.y)))};
-    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kDecal, c->skspace ? *c->skspace : nullptr), {});
+    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kDecal, c->skspace ? *c->skspace : nullptr), mixing(s));
     return SkShaders::LinearGradient(pts, grad);
 }
 
@@ -408,7 +454,7 @@ radial_shader(CGContextRef c, Stops s, CGPoint c0, CGFloat r0, CGPoint c1, CGFlo
         return SkPoint::Make((float)(c0.x + t * (c1.x - c0.x)), (float)(c0.y + t * (c1.y - c0.y)));
     };
     float ra = (float)fmax(0, r0 + tmin * dr), rb = (float)fmax(0, r0 + tmax * dr);
-    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kDecal, c->skspace ? *c->skspace : nullptr), {});
+    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kDecal, c->skspace ? *c->skspace : nullptr), mixing(s));
     return SkShaders::TwoPointConicalGradient(at(tmin), ra, at(tmax), rb, grad);
 }
 
@@ -433,16 +479,20 @@ CGContextDrawRadialGradient(CGContextRef c, CGGradientRef g, CGPoint startCenter
                                           options & kCGGradientDrawsAfterEndLocation));
 }
 
+static sk_sp<SkShader>
+conic_shader(CGContextRef c, Stops s, CGPoint center, CGFloat angle)
+{
+    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kClamp, c->skspace ? *c->skspace : nullptr), mixing(s));
+    /* a full turn from `angle`: rotate the sweep (Skia's doesn't wrap below its start angle) */
+    SkMatrix rot = SkMatrix::RotateDeg((float)(angle * 180 / M_PI), SkPoint::Make((float)center.x, (float)center.y));
+    return SkShaders::SweepGradient(SkPoint::Make((float)center.x, (float)center.y), grad, &rot);
+}
+
 void
 CGContextDrawConicGradient(CGContextRef c, CGGradientRef g, CGPoint center, CGFloat angle)
 {
-    if (!c || !g)
-        return;
-    Stops s = gradient_stops(c, g);
-    SkGradient grad(SkGradient::Colors(s.colors, s.pos, SkTileMode::kClamp, c->skspace ? *c->skspace : nullptr), {});
-    /* a full turn from `angle`: rotate the sweep (Skia's doesn't wrap below its start angle) */
-    SkMatrix rot = SkMatrix::RotateDeg((float)(angle * 180 / M_PI), SkPoint::Make((float)center.x, (float)center.y));
-    CGContextPaintShader(c, SkShaders::SweepGradient(SkPoint::Make((float)center.x, (float)center.y), grad, &rot));
+    if (c && g)
+        CGContextPaintShader(c, conic_shader(c, gradient_stops(c, g), center, angle));
 }
 
 void
@@ -451,7 +501,9 @@ CGContextDrawShading(CGContextRef c, CGShadingRef sh)
     if (!c || !sh)
         return;
     Stops s = shading_stops(c, sh);
-    if (sh->radial)
+    if (sh->kind == CGShading::CONIC)
+        CGContextPaintShader(c, conic_shader(c, s, sh->start, sh->start_radius));
+    else if (sh->kind == CGShading::RADIAL)
         CGContextPaintShader(c, radial_shader(c, s, sh->start, sh->start_radius, sh->end, sh->end_radius,
                                               sh->extend_start, sh->extend_end));
     else

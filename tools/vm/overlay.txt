@@ -101,6 +101,7 @@ build/userland/finch-ct-test /usr/local/bin/finch-ct-test
 build/userland/finch-ct-layout-test /usr/local/bin/finch-ct-layout-test
 build/userland/finch-ct-fonts-test /usr/local/bin/finch-ct-fonts-test
 build/userland/finch-ct-css-test /usr/local/bin/finch-ct-css-test
+build/userland/finch-cgstyle-test /usr/local/bin/finch-cgstyle-test
 build/userland/finch-ctfonts-test /usr/local/bin/finch-ctfonts-test
 build/userland/finch-font-replacements-test /usr/local/bin/finch-font-replacements-test
 userland/tests/ctfonts-expected.txt /usr/local/share/finch/ctfonts-expected.txt

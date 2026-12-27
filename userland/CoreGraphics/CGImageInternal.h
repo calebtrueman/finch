@@ -24,6 +24,8 @@ struct CGImage {
     float average_light;    /* 0: not given */
     CFDataRef data;         /* the provider's bytes, read once */
     void *skimage;          /* cached SkImage */
+    uint32_t caching;       /* CGImageSetCachingFlags's: kept for who asks */
+    CFMutableDictionaryRef properties; /* CGImageSetProperty's */
 };
 
 #ifdef __cplusplus
