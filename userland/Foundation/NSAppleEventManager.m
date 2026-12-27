@@ -3,11 +3,10 @@
  * NSAppleEventManager: where apps register handlers for Apple events
  * (open documents, quit, get URL, ...). A handler is installed with
  * CoreServices' AE (AEInstallEventHandler), as Apple's is, so an event AE
- * dispatches in this process (one sent to the process itself, the only
- * kind Finch delivers until it has an Apple event server; see
- * docs/design/CORESERVICES.md) reaches it, with currentAppleEvent and
- * currentReplyAppleEvent set while it runs. AppKit opens documents and
- * quits through its own paths meanwhile.
+ * dispatches in this process, its own or another's (docs/design/CORESERVICES.md),
+ * reaches it, with currentAppleEvent and currentReplyAppleEvent set while it
+ * runs. A suspended event is kept by AE; its suspension ID here holds
+ * descriptors that borrow it and its reply until it's resumed.
  */
 #import <Foundation/Foundation.h>
 #include <objc/message.h>
@@ -25,9 +24,19 @@ void *_NSFinchCoreServicesSymbol(const char *name);
 - (void)_finchRelinquishDesc;
 @end
 
+/* AE's own (CoreServices/AE/AEEvents.c), what HIToolbox's AESuspendTheCurrentEvent and the like are */
+OSErr _FinchAESuspend(const AppleEvent *event);
+OSErr _FinchAEResume(const AppleEvent *event, const AppleEvent *reply, AEEventHandlerUPP dispatcher, SRefCon refcon);
+
+/* What a suspension ID points to. */
+struct __NSAppleEventManagerSuspension {
+    NSAppleEventDescriptor *event, *reply;
+};
+
 @implementation NSAppleEventManager {
     NSMutableDictionary<NSString *, NSArray *> *_handlers;  /* "class/id" -> [handler, selector name] */
     NSAppleEventDescriptor *_current, *_currentReply;
+    BOOL _currentSuspended;
     BOOL _sawFirst;
 }
 
@@ -115,14 +124,17 @@ generic_handler(const AppleEvent *event, AppleEvent *reply, SRefCon refcon)
     NSAppleEventDescriptor *reply = theReply ? [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:theReply]
                                              : [[NSAppleEventDescriptor nullDescriptor] retain];
     NSAppleEventDescriptor *savedEvent = _current, *savedReply = _currentReply;
+    BOOL savedSuspended = _currentSuspended;
     _current = event;
     _currentReply = reply;
+    _currentSuspended = NO;
     SEL sel = NSSelectorFromString(h[1]);
     @try {
         ((void (*)(id, SEL, id, id))objc_msgSend)(h[0], sel, event, reply);
     } @finally {
         _current = savedEvent;
         _currentReply = savedReply;
+        _currentSuspended = savedSuspended;
         if (theReply)
             *theReply = *reply.aeDesc;
         /* hand the descriptors back without disposing of what they borrowed */
@@ -135,12 +147,52 @@ generic_handler(const AppleEvent *event, AppleEvent *reply, SRefCon refcon)
     return noErr;
 }
 
-- (NSAppleEventDescriptor *)currentAppleEvent { return [[_current retain] autorelease]; }
-- (NSAppleEventDescriptor *)currentReplyAppleEvent { return [[_currentReply retain] autorelease]; }
-- (NSAppleEventManagerSuspensionID)suspendCurrentAppleEvent { return NULL; }
-- (NSAppleEventDescriptor *)appleEventForSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID { return nil; }
-- (NSAppleEventDescriptor *)replyAppleEventForSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID { return nil; }
-- (void)setCurrentAppleEventAndReplyEventWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID {}
-- (void)resumeWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID {}
+- (NSAppleEventDescriptor *)currentAppleEvent { return _currentSuspended ? nil : [[_current retain] autorelease]; }
+- (NSAppleEventDescriptor *)currentReplyAppleEvent { return _currentSuspended ? nil : [[_currentReply retain] autorelease]; }
+
+- (NSAppleEventManagerSuspensionID)suspendCurrentAppleEvent
+{
+    if (!_current || _currentSuspended || CS(_FinchAESuspend)(_current.aeDesc))
+        return NULL;
+    struct __NSAppleEventManagerSuspension *s = calloc(1, sizeof *s);
+    /* (the handler's own descriptors stop being the event's when it returns) */
+    s->event = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:_current.aeDesc];
+    s->reply = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:_currentReply.aeDesc];
+    _currentSuspended = YES;
+    return s;
+}
+
+- (NSAppleEventDescriptor *)appleEventForSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID
+{
+    return suspensionID ? [[suspensionID->event retain] autorelease] : nil;
+}
+
+- (NSAppleEventDescriptor *)replyAppleEventForSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID
+{
+    return suspensionID ? [[suspensionID->reply retain] autorelease] : nil;
+}
+
+- (void)setCurrentAppleEventAndReplyEventWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID
+{
+    /* (borrowed: until it's resumed, or the handler that's running returns) */
+    _current = suspensionID ? suspensionID->event : nil;
+    _currentReply = suspensionID ? suspensionID->reply : nil;
+    _currentSuspended = NO;
+}
+
+- (void)resumeWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID
+{
+    if (!suspensionID)
+        return;
+    NSAppleEventDescriptor *event = suspensionID->event, *reply = suspensionID->reply;
+    if (_current == event)
+        _current = _currentReply = nil;
+    CS(_FinchAEResume)(event.aeDesc, reply.aeDesc, NULL, NULL);
+    [event _finchRelinquishDesc];
+    [reply _finchRelinquishDesc];
+    [event release];
+    [reply release];
+    free((void *)suspensionID);
+}
 
 @end
