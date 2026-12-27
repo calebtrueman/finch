@@ -55,6 +55,7 @@ mkdir -p "${FW}/Versions/C"
     "${OBJ}"/*.o -o "${FW}/Versions/C/AppKit" -L"${SDKROOT}/usr/lib/swift" \
     -F"${ROOT}/System/Library/Frameworks" -F"${ROOT}/System/Library/PrivateFrameworks" \
     -Wl,-reexport_framework,Foundation -Wl,-reexport_framework,ApplicationServices \
+    "${ROOT}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices" \
     -Wl,-reexport_framework,UIFoundation -framework CoreAutoLayout -framework CoreUI -framework QuartzCore -framework Symbols -framework DataDetection -framework CoreFoundation -lobjc
 ln -sfn C "${FW}/Versions/Current"
 ln -sfn Versions/Current/AppKit "${FW}/AppKit"

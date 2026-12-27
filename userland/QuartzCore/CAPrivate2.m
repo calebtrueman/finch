@@ -292,6 +292,25 @@ CACornerRadiiEqualToRadii(FinchCornerRadii a, FinchCornerRadii b)
 
 @end
 
+/* A layer that shows a context's layer tree. Finch's contexts are only this process's own, so another
+   process's identifier shows nothing. */
+@interface CALayerHost : CALayer
+@property (nonatomic) uint32_t contextId;
+@property BOOL inheritsSecurity;
+@property BOOL preservesFlip;
+- (void)_finchShow:(CALayer *)layer inPlaceOf:(CALayer *)old;
+@end
+
+static NSHashTable *all_hosts(void)
+{
+    static NSHashTable *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      table = [NSHashTable weakObjectsHashTable];
+    });
+    return table;
+}
+
 /* A layer tree's handle for the render server. */
 @interface CAContext : NSObject
 + (instancetype)localContext;
@@ -310,6 +329,7 @@ CACornerRadiiEqualToRadii(FinchCornerRadii a, FinchCornerRadii b)
 
 @implementation CAContext {
     uint32_t _id;
+    CALayer *_layer;
 }
 
 static NSHashTable *all_contexts(void)
@@ -349,6 +369,25 @@ static NSHashTable *all_contexts(void)
 
 - (uint32_t)contextId { return _id; }
 
++ (CAContext *)_finchContextWithId:(uint32_t)contextId
+{
+    for (CAContext *c in [self allContexts])
+        if (c.contextId == contextId)
+            return c;
+    return nil;
+}
+
+- (void)setLayer:(CALayer *)layer
+{
+    CALayer *old = _layer;
+    _layer = layer;
+    for (CALayerHost *host in all_hosts().allObjects)
+        if (host.contextId == _id)
+            [host _finchShow:layer inPlaceOf:old];
+}
+
+- (CALayer *)layer { return _layer; }
+
 - (void)invalidate
 {
     self.layer = nil;
@@ -359,12 +398,52 @@ static NSHashTable *all_contexts(void)
 
 @end
 
+@implementation CALayerHost
+
+- (void)_finchShow:(CALayer *)layer inPlaceOf:(CALayer *)old
+{
+    if (old.superlayer == self)
+        [old removeFromSuperlayer];
+    if (layer)
+        [self addSublayer:layer];
+}
+
+- (void)setContextId:(uint32_t)contextId
+{
+    CALayer *old = [CAContext _finchContextWithId:_contextId].layer;
+    _contextId = contextId;
+    [all_hosts() addObject:self];
+    [self _finchShow:[CAContext _finchContextWithId:contextId].layer inPlaceOf:old];
+}
+
+@end
+
 /* Layer properties SwiftUI sets (through its private-API shims): kept with the layer.
    Hit testing honours allowsHitTesting; the rest don't change Finch's drawing yet. */
 static const char k_compositing, k_group_blending, k_layout_on_geometry, k_update_mask, k_shadow_bounds, k_no_hit_testing;
 
 static NSNumber *layer_value(CALayer *l, const void *key) { return objc_getAssociatedObject(l, key); }
 static void set_layer_value(CALayer *l, const void *key, NSNumber *v) { objc_setAssociatedObject(l, key, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+
+/* What WebKit sets on its layers. Finch's layers always draw in the order of their sublayers when their
+   depths are the same, and don't use opacity to leave anything out. */
+static const char k_sorts_sublayers, k_contents_opaque;
+
+@implementation CALayer (FinchWebKitProperties)
+- (BOOL)sortsSublayers { NSNumber *v = layer_value(self, &k_sorts_sublayers); return v ? v.boolValue : YES; }
+- (void)setSortsSublayers:(BOOL)f { set_layer_value(self, &k_sorts_sublayers, @(f)); }
+- (BOOL)contentsOpaque { return layer_value(self, &k_contents_opaque).boolValue; }
+- (void)setContentsOpaque:(BOOL)f { set_layer_value(self, &k_contents_opaque, @(f)); }
+/* contents whose pixels changed, though the object didn't */
+- (void)reloadValueForKeyPath:(NSString *)path
+{
+    if ([path isEqualToString:@"contents"]) {
+        id contents = self.contents;
+        self.contents = nil;
+        self.contents = contents;
+    }
+}
+@end
 
 @implementation CALayer (FinchSwiftUIProperties)
 - (BOOL)allowsDisplayCompositing { NSNumber *v = layer_value(self, &k_compositing); return v ? v.boolValue : YES; }

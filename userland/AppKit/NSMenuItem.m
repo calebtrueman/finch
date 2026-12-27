@@ -723,11 +723,12 @@ static char item_accessibility_title_key;
 @implementation NSMenuItem (FinchMoreCalls)
 
 /* The standard item for previewing the selection: it sends quickLookPreviewItems: up the
-   chain, which QuickLookUI answers by showing its panel. */
+   chain, which QuickLookUI answers by showing its panel. (Where QuickLookUI is loaded, its own
+   class, whose delegate may give it something else to preview.) */
 + (NSMenuItem *)standardQuickLookMenuItem
 {
-    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:@"Preview" action:@selector(quickLookPreviewItems:)
-                                            keyEquivalent:@""] autorelease];
+    NSMenuItem *item = [[[NSClassFromString(@"QLPreviewMenuItem") ?: [NSMenuItem class] alloc]
+        initWithTitle:@"Preview" action:@selector(quickLookPreviewItems:) keyEquivalent:@""] autorelease];
     [item setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
     return item;
 }

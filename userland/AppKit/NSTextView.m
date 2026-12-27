@@ -214,8 +214,12 @@ composed_range(NSString *s, NSUInteger i)
     return NSMakeRange(a, b - a);
 }
 
-/* The kill buffer, shared by all text views as on macOS. */
-static NSMutableString *kill_buffer;
+/* The kill ring (NSKillRing.m), and which view last added to it. */
+extern void _NSNewKillRingSequence(void);
+extern void _NSAppendToKillRing(NSString *text);
+extern void _NSPrependToKillRing(NSString *text);
+extern void _NSResetKillRingOperationFlag(void);
+extern NSString *_NSYankFromKillRing(void);
 static id kill_view;
 static NSUInteger kill_generation;
 
@@ -2121,14 +2125,13 @@ kill_text(NSTextView *self, NSRange range, BOOL backward)
     BOOL append = kill_view == self && kill_generation == self->_generation;
     if (!delete_range(self, range, @"Typing"))
         return;
-    if (!kill_buffer)
-        kill_buffer = [[NSMutableString alloc] init];
     if (!append)
-        [kill_buffer setString:s];
-    else if (backward)
-        [kill_buffer insertString:s atIndex:0];
+        _NSNewKillRingSequence();
+    _NSResetKillRingOperationFlag(); /* (one sequence, whichever way each goes) */
+    if (backward)
+        _NSPrependToKillRing(s);
     else
-        [kill_buffer appendString:s];
+        _NSAppendToKillRing(s);
     kill_view = self;
     kill_generation = self->_generation;
 }
@@ -2269,9 +2272,10 @@ paragraph_end(NSTextView *self, NSUInteger i)
 
 - (void)yank:(id)sender
 {
-    if (!_t.editable || ![kill_buffer length])
+    NSString *killed = _NSYankFromKillRing();
+    if (!_t.editable || ![killed length])
         return;
-    insert(self, [[kill_buffer copy] autorelease], _sel, @"Typing");
+    insert(self, killed, _sel, @"Typing");
 }
 
 - (void)delete:(id)sender

@@ -350,6 +350,13 @@ shaping(void)
     f = fontWith(noto, 20, @{(id)kCTFontFeatureSettingsAttribute : @[feature(@"liga", 0)]});
     shape("noto no liga", f, @"office", kKerning | kClusters, nil);
     CFRelease(f);
+    f = fontWith(sans, 16, @{});
+    shape("hebrew sans", f, @"דה ים", kKerning | kClusters | kRightToLeft, nil);
+    shape("hebrew sans", f, @"דה", kKerning | kClusters | kRightToLeft, @"he");
+    shape("hebrew sans", f, @"דה", kKerning | kClusters, nil);
+    shape("hebrew sans", f, @"דה ים", kKerning | kClusters, nil);
+    shape("latin, right to left", f, @"AV To", kKerning | kClusters | kRightToLeft, nil);
+    CFRelease(f);
     f = fontWith(hebrew, 20, @{});
     shape("hebrew", f, @"שלום עולם", kKerning | kClusters | kRightToLeft, @"he");
     shape("hebrew", f, @"שָׁלוֹם", kKerning | kClusters | kRightToLeft, @"he");

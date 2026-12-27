@@ -455,3 +455,54 @@ PlotIconRefInContext(CGContextRef inContext, const CGRect *inRect, IconAlignment
 {
     return inContext && inRect && inIconRef ? noErr : paramErr;
 }
+
+/* --- the drag in progress --- */
+
+/* AppKit runs drags. It says here which one the pointer is on and how to change its image. */
+typedef struct OpaqueCoreDrag *CoreDragRef;
+struct CoreDragImageSpec {
+    UInt32 version;
+    SInt32 pixelsWide, pixelsHigh, bitsPerSample, samplesPerPixel, bitsPerPixel, bytesPerRow;
+    Boolean isPlanar, hasAlpha;
+    const UInt8 *data[5];
+};
+typedef void (*FinchDragImageSetter)(CoreDragRef drag, CGImageRef image, CGPoint offset);
+
+void _FinchCoreDragSetCurrent(CoreDragRef drag, FinchDragImageSetter setter);
+CoreDragRef CoreDragGetCurrentDrag(void);
+OSStatus CoreDragSetImage(CoreDragRef drag, CGPoint offset, struct CoreDragImageSpec *spec, CFTypeRef shape, float alpha);
+
+static CoreDragRef current_drag;
+static FinchDragImageSetter set_drag_image;
+
+void
+_FinchCoreDragSetCurrent(CoreDragRef drag, FinchDragImageSetter setter)
+{
+    current_drag = drag;
+    set_drag_image = setter;
+}
+
+CoreDragRef CoreDragGetCurrentDrag(void) { return current_drag; }
+
+/* The image is one bitmap of 8-bit samples, premultiplied; the offset is from the pointer to its corner. */
+OSStatus
+CoreDragSetImage(CoreDragRef drag, CGPoint offset, struct CoreDragImageSpec *spec, CFTypeRef shape, float alpha)
+{
+    if (!drag || drag != current_drag || !spec || spec->version != 1 || !spec->data[0] || spec->isPlanar ||
+        spec->bitsPerSample != 8 || spec->pixelsWide <= 0 || spec->pixelsHigh <= 0 || spec->bytesPerRow <= 0)
+        return paramErr;
+    CFDataRef bytes = CFDataCreate(NULL, spec->data[0], (CFIndex)spec->bytesPerRow * spec->pixelsHigh);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(bytes);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate((size_t)spec->pixelsWide, (size_t)spec->pixelsHigh, 8, (size_t)spec->bitsPerPixel,
+                                     (size_t)spec->bytesPerRow, space,
+                                     (CGBitmapInfo)(spec->hasAlpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast),
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    if (image)
+        set_drag_image(drag, image, offset);
+    CGImageRelease(image);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    CFRelease(bytes);
+    return image ? noErr : paramErr;
+}

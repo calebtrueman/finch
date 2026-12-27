@@ -75,4 +75,14 @@ id FinchViewShown(NSView *view, NSString *key);
 void FinchViewSetShown(NSView *view, NSString *key, id value);
 /* In its window since an earlier turn of the run loop. */
 BOOL FinchViewIsSetUp(NSView *view);
+@interface NSView (FinchDrawingPass)
+- (void)_recursiveDisplayRectIfNeededIgnoringOpacity:(NSRect)rect isVisibleRect:(BOOL)isVisibleRect
+                            rectIsVisibleRectForView:(NSView *)visibleView topView:(BOOL)topView;
+@end
+
+/* (NSWebKitSupport.m) told to every view of a window that gains or loses the keys */
+@interface NSView (FinchWebKit)
+- (void)_windowChangedKeyState;
+@end
+
 #endif

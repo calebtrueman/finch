@@ -280,8 +280,47 @@ FinchAnimationRemoved(CALayer *layer, CAAnimation *animation)
     FinchLayerUnlock();
 }
 
+/* Blocks to run around the next commit: before layout, before the layers' changes are taken, after. */
+static NSMutableArray *commit_handlers[3];
+
+void
+FinchAddCommitHandler(void (^block)(void), int phase)
+{
+    if (phase < 0 || phase > 2 || !block)
+        return;
+    FinchLayerLock();
+    if (!commit_handlers[phase]) commit_handlers[phase] = [[NSMutableArray alloc] init];
+    [commit_handlers[phase] addObject:[[block copy] autorelease]];
+    FinchLayerUnlock();
+    FinchCommitWhenIdle();
+    if (pthread_main_np()) FinchEnsureTransaction();
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void
+run_commit_handlers(int phase)
+{
+    FinchLayerLock();
+    NSArray *blocks = commit_handlers[phase];
+    commit_handlers[phase] = nil; /* (one added by a handler is for the next commit) */
+    FinchLayerUnlock();
+    for (void (^block)(void) in blocks) block();
+    [blocks release];
+}
+
+static void commit_layers(void);
+
 void
 FinchCommit(void)
+{
+    run_commit_handlers(0);
+    run_commit_handlers(1);
+    commit_layers();
+    run_commit_handlers(2);
+}
+
+static void
+commit_layers(void)
 {
     FinchLayerLock();
     if (!dirty) {

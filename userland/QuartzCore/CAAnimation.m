@@ -582,6 +582,13 @@ FinchCloseImplicitTransaction(void)
     return nil;
 }
 
+/* (for the phases before layout, before the commit and after it) */
++ (void)addCommitHandler:(void (^)(void))block forPhase:(int)phase
+{
+    extern void FinchAddCommitHandler(void (^block)(void), int phase);
+    FinchAddCommitHandler(block, phase);
+}
+
 + (void)setCompletionBlock:(void (^)(void))block
 {
     FinchEnsureTransaction();

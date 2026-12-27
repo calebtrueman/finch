@@ -446,3 +446,101 @@ QL_EXPORT
 @end
 @implementation QLWarpingWindowEffect
 @end
+
+#pragma mark - A preview from a menu
+
+typedef NS_ENUM(NSInteger, QLPreviewStyle) { QLPreviewStyleStandaloneWindow, QLPreviewStylePopover };
+
+@protocol QLPreviewMenuItemDelegate <NSObject>
+@optional
+- (NSView *)menuItem:(NSMenuItem *)item viewAtScreenPoint:(NSPoint)point;
+- (id<QLPreviewItem>)menuItem:(NSMenuItem *)item previewItemAtPoint:(NSPoint)point;
+- (NSRectEdge)menuItem:(NSMenuItem *)item preferredEdgeForPoint:(NSPoint)point;
+- (NSRect)menuItem:(NSMenuItem *)item itemFrameForPoint:(NSPoint)point;
+- (NSSize)menuItem:(NSMenuItem *)item maxSizeForPoint:(NSPoint)point;
+- (void)menuItemDidClose:(NSMenuItem *)item;
+@end
+
+@class NSImmediateActionGestureRecognizer;
+@protocol NSImmediateActionAnimationController <NSObject>
+@optional
+- (void)recognizerWillBeginAnimation:(NSImmediateActionGestureRecognizer *)recognizer;
+- (void)recognizerDidUpdateAnimation:(NSImmediateActionGestureRecognizer *)recognizer;
+- (void)recognizerDidCancelAnimation:(NSImmediateActionGestureRecognizer *)recognizer;
+- (void)recognizerDidCompleteAnimation:(NSImmediateActionGestureRecognizer *)recognizer;
+@end
+
+/* The Quick Look menu item: chosen, or force-clicked for, it previews what its delegate has under the pointer,
+   in a popover beside it. Without a delegate it is the ordinary item, for the panel. */
+QL_EXPORT
+@interface QLPreviewMenuItem : NSMenuItem <NSImmediateActionAnimationController, NSPopoverDelegate>
+@property (nonatomic, weak) id<QLPreviewMenuItemDelegate> delegate;
+@property QLPreviewStyle previewStyle;
+- (void)close;
+@end
+
+@implementation QLPreviewMenuItem {
+    NSPopover *_popover;
+}
+
+- (void)setDelegate:(id<QLPreviewMenuItemDelegate>)delegate
+{
+    _delegate = delegate;
+    if (delegate) {
+        self.target = self;
+        self.action = @selector(finchShowPreview:);
+    }
+}
+
+- (void)finchShowPreview:(id)sender
+{
+    id<QLPreviewMenuItemDelegate> d = self.delegate;
+    NSPoint at = [NSEvent mouseLocation];
+    NSView *view = [d respondsToSelector:@selector(menuItem:viewAtScreenPoint:)] ? [d menuItem:self viewAtScreenPoint:at] : nil;
+    id<QLPreviewItem> item = [d respondsToSelector:@selector(menuItem:previewItemAtPoint:)] ? [d menuItem:self previewItemAtPoint:at] : nil;
+    if (!view.window || !item || _popover)
+        return;
+    NSPoint inWindow = [view.window convertPointFromScreen:at];
+    NSRect from = NSMakeRect(inWindow.x, inWindow.y, 1, 1);
+    if ([d respondsToSelector:@selector(menuItem:itemFrameForPoint:)]) {
+        NSRect r = [d menuItem:self itemFrameForPoint:at];
+        if (!NSIsEmptyRect(r))
+            from = r;
+    }
+    NSSize size = NSMakeSize(480, 360);
+    if ([d respondsToSelector:@selector(menuItem:maxSizeForPoint:)]) {
+        NSSize most = [d menuItem:self maxSizeForPoint:at];
+        if (most.width > 0 && most.height > 0)
+            size = NSMakeSize(MIN(size.width, most.width), MIN(size.height, most.height));
+    }
+    QLPreviewView *preview = [[QLPreviewView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)
+                                                            style:QLPreviewViewStyleCompact];
+    preview.previewItem = item;
+    NSViewController *controller = [[NSViewController alloc] init];
+    controller.view = preview;
+    _popover = [[NSPopover alloc] init];
+    _popover.contentViewController = controller;
+    _popover.contentSize = size;
+    _popover.behavior = NSPopoverBehaviorTransient;
+    _popover.delegate = self;
+    [_popover showRelativeToRect:[view convertRect:from fromView:nil] ofView:view
+                   preferredEdge:[d respondsToSelector:@selector(menuItem:preferredEdgeForPoint:)]
+                                     ? [d menuItem:self preferredEdgeForPoint:at] : NSRectEdgeMaxY];
+}
+
+- (void)close { [_popover close]; }
+
+- (void)popoverDidClose:(NSNotification *)notification
+{
+    _popover = nil;
+    id<QLPreviewMenuItemDelegate> d = self.delegate;
+    if ([d respondsToSelector:@selector(menuItemDidClose:)])
+        [d menuItemDidClose:self];
+}
+
+- (void)recognizerWillBeginAnimation:(NSImmediateActionGestureRecognizer *)recognizer { }
+- (void)recognizerDidUpdateAnimation:(NSImmediateActionGestureRecognizer *)recognizer { }
+- (void)recognizerDidCancelAnimation:(NSImmediateActionGestureRecognizer *)recognizer { [self close]; }
+- (void)recognizerDidCompleteAnimation:(NSImmediateActionGestureRecognizer *)recognizer { [self finchShowPreview:nil]; }
+
+@end

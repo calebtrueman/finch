@@ -72,8 +72,9 @@ scroll_init(NSScrollView *self)
     if ((self = [super initWithFrame:frame])) {
         scroll_init(self);
         NSClipView *clip = [[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
-        [self setContentView:clip];
-        [clip release];
+        /* (neither setContentView: nor tile is sent here: a subclass's may need what its own init makes) */
+        _contentView = clip;
+        [self addSubview:clip];
     }
     return self;
 }

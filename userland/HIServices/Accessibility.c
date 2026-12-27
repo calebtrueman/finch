@@ -297,6 +297,7 @@ AXTextMarkerRangeCopyEndMarker(AXTextMarkerRangeRef textMarkerRange)
 struct __AXUIElement {
     CFRuntimeBase base;
     pid_t pid; /* 0 for the system-wide element */
+    CFDataRef token; /* names an element inside the process; NULL for the application itself */
 };
 
 static CFTypeID element_type;
@@ -304,13 +305,22 @@ static CFTypeID element_type;
 static Boolean
 element_equal(CFTypeRef a, CFTypeRef b)
 {
-    return ((struct __AXUIElement *)a)->pid == ((struct __AXUIElement *)b)->pid;
+    const struct __AXUIElement *x = a, *y = b;
+    return x->pid == y->pid && (x->token == y->token || (x->token && y->token && CFEqual(x->token, y->token)));
+}
+
+static void
+element_finalize(CFTypeRef cf)
+{
+    if (((struct __AXUIElement *)cf)->token)
+        CFRelease(((struct __AXUIElement *)cf)->token);
 }
 
 static CFHashCode
 element_hash(CFTypeRef cf)
 {
-    return (CFHashCode)((struct __AXUIElement *)cf)->pid;
+    const struct __AXUIElement *e = cf;
+    return (CFHashCode)e->pid ^ (e->token ? CFHash(e->token) : 0);
 }
 
 static CFStringRef
@@ -321,7 +331,7 @@ element_description(CFTypeRef cf)
                   : CFStringCreateWithFormat(NULL, NULL, CFSTR("<AXUIElement System Wide %p>"), cf);
 }
 
-static const CFRuntimeClass element_class = {0, "AXUIElement", NULL, NULL, NULL, element_equal, element_hash, NULL,
+static const CFRuntimeClass element_class = {0, "AXUIElement", NULL, NULL, element_finalize, element_equal, element_hash, NULL,
                                              element_description, NULL, NULL, 0};
 
 CFTypeID
@@ -349,6 +359,29 @@ AXUIElementCreateSystemWide(void)
 {
     return element_create(0);
 }
+
+/* An element by its token, which starts with its process. */
+AXUIElementRef _AXUIElementCreateWithRemoteToken(CFDataRef token);
+
+AXUIElementRef
+_AXUIElementCreateWithRemoteToken(CFDataRef token)
+{
+    pid_t pid;
+    if (!token || CFDataGetLength(token) < (CFIndex)sizeof pid)
+        return NULL;
+    CFDataGetBytes(token, CFRangeMake(0, sizeof pid), (UInt8 *)&pid);
+    struct __AXUIElement *e = (struct __AXUIElement *)element_create(pid);
+    e->token = CFDataCreateCopy(NULL, token);
+    return e;
+}
+
+/* (Whether requests about accessibility are answered on a thread of their own. Finch doesn't answer them yet, on any.) */
+AXError _AXUIElementUseSecondaryAXThread(bool enabled);
+AXError _AXUIElementUseSecondaryAXThread(bool enabled) { return kAXErrorNotImplemented; }
+
+/* The kind of client whose request is being answered: none, there being none. */
+int _AXGetClientForCurrentRequestUntrusted(void);
+int _AXGetClientForCurrentRequestUntrusted(void) { return 0; }
 
 AXError
 AXUIElementGetPid(AXUIElementRef element, pid_t *pid)

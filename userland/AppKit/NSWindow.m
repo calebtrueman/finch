@@ -453,6 +453,8 @@ chrome_changed(NSWindow *w)
     CGContextRef _context;
     NSWindowLevel _level;
     NSResponder *_firstResponder;  /* not retained */
+    NSResponder *_comingResponder, *_goingResponder; /* while the first responder changes */
+    int _changing; /* 1 while the old one resigns, 2 while the new one becomes */
     NSView *_initialFirstResponder;  /* not retained */
     NSView *_mouseDownView;  /* where a mouse-down went: drags and the up follow it */
     NSColor *_backgroundColor;
@@ -985,9 +987,39 @@ check_chrome(NSWindow *w, NSRect *last)
 {
     if (responder == _firstResponder)
         return YES;
+    /* who is coming and going, for WebKit's views to ask while they resign and become */
+    NSResponder *coming = _comingResponder, *going = _goingResponder;
+    int changing = _changing;
+    _comingResponder = responder;
+    _goingResponder = _firstResponder;
+    BOOL made = [self _finchChangeFirstResponder:responder];
+    _comingResponder = coming;
+    _goingResponder = going;
+    _changing = changing;
+    return made;
+}
+
+/* (as Apple's, answered only to a responder that is resigning, or becoming) */
+- (id)_newFirstResponderAfterResigning
+{
+    if (_changing != 1)
+        [NSException raise:NSInternalInconsistencyException format:@"%s outside of resignFirstResponder", sel_getName(_cmd)];
+    return _comingResponder;
+}
+- (id)_oldFirstResponderBeforeBecoming
+{
+    if (_changing != 2)
+        [NSException raise:NSInternalInconsistencyException format:@"%s outside of becomeFirstResponder", sel_getName(_cmd)];
+    return _goingResponder;
+}
+
+- (BOOL)_finchChangeFirstResponder:(NSResponder *)responder
+{
     NSResponder *old = _firstResponder;
+    _changing = 1;
     if (old && old != self && ![old resignFirstResponder])
         return NO;
+    _changing = 2;
     [self willChangeValueForKey:@"firstResponder"];
     @try {
         _firstResponder = self;
@@ -1786,6 +1818,7 @@ pass_key_on(NSWindow *leaving)
     if (_firstResponder == self && _initialFirstResponder)
         [self makeFirstResponder:_initialFirstResponder];
     [_frameView setNeedsDisplay:YES];
+    [_frameView _windowChangedKeyState];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidBecomeKeyNotification object:self];
 }
 
@@ -1796,6 +1829,7 @@ pass_key_on(NSWindow *leaving)
     _w.key = NO;
     FinchApplicationSetKeyWindow(nil);
     [_frameView setNeedsDisplay:YES];
+    [_frameView _windowChangedKeyState];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidResignKeyNotification object:self];
 }
 
@@ -1981,6 +2015,8 @@ pass_key_on(NSWindow *leaving)
     }
 }
 
+- (NSView *)_borderView { return _frameView; }
+
 /* The view a mouse event at a point in window coordinates goes to. */
 - (NSView *)_finchViewAt:(NSPoint)p
 {
@@ -2155,8 +2191,6 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
             if ([self performKeyEquivalent:event])
                 break;
         }
-        if ([self _finchKeyViewNavigation:event])
-            break;
         [_firstResponder keyDown:event];
         break;
     case NSEventTypeKeyUp:
@@ -2173,7 +2207,7 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
     }
 }
 
-/* Tab and Shift-Tab move through the key view loop when the first responder doesn't take them. */
+/* Tab and Shift-Tab move through the key view loop when nothing up to the window took them. */
 - (BOOL)_finchKeyViewNavigation:(NSEvent *)event
 {
     NSString *chars = [event charactersIgnoringModifiers];

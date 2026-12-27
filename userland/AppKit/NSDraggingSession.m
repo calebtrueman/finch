@@ -23,6 +23,8 @@
 #include "../WindowServer/FinchWSProtocol.h"
 
 void FWSSendDrag(const FWSEvent *e);
+/* HIServices' name for the drag in progress, and what CoreDragSetImage does. */
+extern void _FinchCoreDragSetCurrent(void *drag, void (*setter)(void *drag, CGImageRef image, CGPoint offset));
 
 @class NSDraggingSession;
 
@@ -62,6 +64,8 @@ void FWSSendDrag(const FWSEvent *e);
     BOOL _legacy;
     NSImage *_legacyImage;
     NSPoint _legacyImageOrigin; /* screen */
+    NSImage *_newImage;         /* given during the drag, to show from its next move */
+    NSPoint _newGrab;           /* and where in it the pointer is */
 }
 
 - (instancetype)_finchInitWithItems:(NSArray<NSDraggingItem *> *)items location:(NSPoint)location
@@ -84,6 +88,7 @@ void FWSSendDrag(const FWSEvent *e);
     [_source release];
     [_sourceView release];
     [_legacyImage release];
+    [_newImage release];
     [super dealloc];
 }
 
@@ -288,6 +293,31 @@ send_drag(uint32_t window, int phase, NSPoint screen, NSDragOperation mask, NSIn
 
 - (NSDragOperation)_finchSourceMask { return [self _finchSourceMaskLocal:YES]; }
 
+static NSWindow *
+drag_image_window(NSImage *image, NSPoint origin)
+{
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(origin.x, origin.y, [image size].width, [image size].height)
+                                              styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [w setReleasedWhenClosed:NO];
+    [w setOpaque:NO];
+    [w setBackgroundColor:[NSColor clearColor]];
+    [w setIgnoresMouseEvents:YES];
+    [w setLevel:NSPopUpMenuWindowLevel];
+    [w setContentView:[NSImageView imageViewWithImage:image]];
+    [w orderFront:nil];
+    return w;
+}
+
+/* CoreDragSetImage's: the offset is from the pointer to the image's top left, down the screen. */
+static void
+set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
+{
+    NSDraggingSession *session = (NSDraggingSession *)drag;
+    [session->_newImage release];
+    session->_newImage = [[NSImage alloc] initWithCGImage:cg size:NSZeroSize];
+    session->_newGrab = NSMakePoint(-offset.x, offset.y + CGImageGetHeight(cg));
+}
+
 /* The drag, from where it began until the mouse goes up (or Escape). */
 - (NSDragOperation)_finchRun
 {
@@ -295,18 +325,9 @@ send_drag(uint32_t window, int phase, NSPoint screen, NSDragOperation mask, NSIn
     NSImage *image = [self _finchImageWithOrigin:&origin];
     NSPoint grab = NSMakePoint(_startScreen.x - origin.x, _startScreen.y - origin.y);
     NSWindow *shown = nil;
-    if (image) {
-        shown = [[NSWindow alloc] initWithContentRect:NSMakeRect(origin.x, origin.y, [image size].width, [image size].height)
-                                            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-        [shown setReleasedWhenClosed:NO];
-        [shown setOpaque:NO];
-        [shown setBackgroundColor:[NSColor clearColor]];
-        [shown setIgnoresMouseEvents:YES];
-        [shown setLevel:NSPopUpMenuWindowLevel];
-        NSImageView *iv = [NSImageView imageViewWithImage:image];
-        [shown setContentView:iv];
-        [shown orderFront:nil];
-    }
+    if (image)
+        shown = drag_image_window(image, origin);
+    _FinchCoreDragSetCurrent(self, set_core_drag_image);
     NSDragOperation mask = [self _finchSourceMask];
     if (_legacy) {
         if ([_source respondsToSelector:@selector(draggedImage:beganAt:)])
@@ -352,6 +373,15 @@ send_drag(uint32_t window, int phase, NSPoint screen, NSDragOperation mask, NSIn
         screen = [e window] ? [[e window] convertPointToScreen:[e locationInWindow]] : [NSEvent mouseLocation];
         _location = screen;
         info->_screenLocation = screen;
+        if (_newImage) {
+            [shown orderOut:nil];
+            [shown release];
+            image = [_newImage autorelease];
+            _newImage = nil;
+            grab = _newGrab;
+            info->_image = image;
+            shown = drag_image_window(image, NSMakePoint(screen.x - grab.x, screen.y - grab.y));
+        }
         info->_imageScreenOrigin = NSMakePoint(screen.x - grab.x, screen.y - grab.y);
         [shown setFrameOrigin:info->_imageScreenOrigin];
         if (_legacy) {
@@ -421,6 +451,7 @@ send_drag(uint32_t window, int phase, NSPoint screen, NSDragOperation mask, NSIn
         op = NSDragOperationNone;
     if ([current respondsToSelector:@selector(draggingEnded:)])
         [current draggingEnded:info];
+    _FinchCoreDragSetCurrent(NULL, NULL);
     [[NSCursor arrowCursor] set];
     [shown orderOut:nil];
     [shown release];

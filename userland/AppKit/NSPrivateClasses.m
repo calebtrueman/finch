@@ -4,7 +4,6 @@
  * with Apple's interfaces, read from its binary:
  *   - NSFindIndicator: the yellow highlight that bounces over found text, drawn as
  *     borderless windows over the view's rects, then faded;
- *   - NSScrollerImpPair: a scroll view's scroller pair, its style and delegate;
  *   - NSImmediateActionGestureRecognizer: force-click actions (Finch has no
  *     force-click input, so it never begins);
  *   - NSFunctionRow: the Touch Bar's, which Finch's Macs don't have;
@@ -193,97 +192,6 @@ static int find_indicator_drawing;
 - (void)_fade:(double)duration { [self performSelector:@selector(_finish) withObject:nil afterDelay:duration]; }
 - (void)_pulse:(double)duration { [self setVisible:YES]; }
 - (void)focusUAZoom {}
-
-@end
-
-#pragma mark - NSScrollerImpPair
-
-@interface NSScrollerImpPair : NSObject
-@property (assign) id delegate;
-@property (assign) NSScrollView *scrollView;
-@property (retain) id verticalScrollerImp, horizontalScrollerImp;
-@property (getter=isFlipped) BOOL flipped;
-@property NSScrollerStyle scrollerStyle;
-@property NSScrollerKnobStyle scrollerKnobStyle;
-@property (copy) NSColor *scrollerKnobColor, *scrollerTrackColor;
-@property (readonly) BOOL overlayScrollersShown;
-@property (readonly, getter=isInScrollGesture) BOOL inScrollGesture;
-@end
-
-@implementation NSScrollerImpPair
-
-static NSHashTable *all_pairs;
-
-+ (NSInteger)scrollerLayoutDirection { return 0; }
-+ (void)setSuppressScrollerFlash:(BOOL)suppress forDescendantsOfView:(NSView *)view {}
-+ (void)setSuppressScrollerFlash:(BOOL)suppress forDecendantsOfView:(NSView *)view {}
-
-/* A change of the recommended style (a mouse plugged in, the preference changed) goes
-   to every pair's delegate. */
-+ (void)_updateAllScrollerImpPairsForNewRecommendedScrollerStyle:(NSScrollerStyle)style
-{
-    for (NSScrollerImpPair *p in [all_pairs allObjects]) {
-        id d = [p delegate];
-        if ([d respondsToSelector:@selector(scrollerImpPair:updateScrollerStyleForNewRecommendedScrollerStyle:)])
-            ((void (*)(id, SEL, id, NSScrollerStyle))objc_msgSend)(
-                d, @selector(scrollerImpPair:updateScrollerStyleForNewRecommendedScrollerStyle:), p, style);
-        else
-            [p setScrollerStyle:style];
-    }
-}
-
-- (instancetype)init
-{
-    if ((self = [super init])) {
-        @synchronized([NSScrollerImpPair class]) {
-            if (!all_pairs)
-                all_pairs = [[NSHashTable weakObjectsHashTable] retain];
-            [all_pairs addObject:self];
-        }
-        _scrollerStyle = [NSScroller preferredScrollerStyle];
-    }
-    return self;
-}
-
-- (void)dealloc
-{
-    @synchronized([NSScrollerImpPair class]) {
-        [all_pairs removeObject:self];
-    }
-    [_verticalScrollerImp release];
-    [_horizontalScrollerImp release];
-    [_scrollerKnobColor release];
-    [_scrollerTrackColor release];
-    [super dealloc];
-}
-
-- (BOOL)overlayScrollersShown { return _scrollerStyle == NSScrollerStyleOverlay; }
-- (BOOL)isInScrollGesture { return NO; }
-- (void)flashScrollers {}
-- (void)hideOverlayScrollers {}
-- (void)lockOverlayScrollerState:(NSUInteger)state {}
-- (void)unlockOverlayScrollerState {}
-- (BOOL)overlayScrollerStateIsLocked { return NO; }
-- (void)beginScrollGesture {}
-- (void)endScrollGesture {}
-- (void)cancelScrollGesture {}
-- (void)contentAreaScrolled {}
-- (void)contentAreaScrolledInDirection:(NSPoint)direction {}
-- (void)contentAreaWillDraw {}
-- (void)contentAreaDidResize {}
-- (void)contentAreaDidHide {}
-- (void)contentAreaDidUnhide {}
-- (void)mouseEnteredContentArea {}
-- (void)mouseExitedContentArea {}
-- (void)mouseMovedInContentArea {}
-- (void)startLiveResize {}
-- (void)endLiveResize {}
-- (void)windowOrderedIn {}
-- (void)windowOrderedOut {}
-- (void)movedToNewWindow {}
-- (void)removedFromSuperview {}
-- (void)updateTrackingAreas {}
-- (void)endTrackingInScrollerImp:(id)imp {}
 
 @end
 

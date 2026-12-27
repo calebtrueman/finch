@@ -618,6 +618,11 @@ CTFontShapeGlyphs(CTFontRef f, CGGlyph glyphs[], CGSize advances[], CGPoint orig
     if (language && CFStringGetCString(language, lang, sizeof lang, kCFStringEncodingASCII))
         hb_buffer_set_language(buffer, hb_language_from_string(lang, -1));
     hb_buffer_guess_segment_properties(buffer);
+    /* Against its script's direction, the text is still shaped in it (so kerned by its pairs), then turned round. */
+    hb_direction_t natural = hb_script_get_horizontal_direction(hb_buffer_get_script(buffer));
+    bool against = natural != HB_DIRECTION_INVALID && natural != hb_buffer_get_direction(buffer);
+    if (against)
+        hb_buffer_set_direction(buffer, natural);
     hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
     hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
     Features features = f->features ? *(Features *)f->features : Features();
@@ -626,6 +631,8 @@ CTFontShapeGlyphs(CTFontRef f, CGGlyph glyphs[], CGSize advances[], CGPoint orig
     hb_font_t *font = hb_font_create_sub_font(chosen.font);
     hb_font_set_funcs(font, chosen_funcs(), &chosen, NULL);
     hb_shape(font, buffer, features.data(), (unsigned)features.size());
+    if (against)
+        hb_buffer_reverse_clusters(buffer);
 
     unsigned n;
     hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &n);

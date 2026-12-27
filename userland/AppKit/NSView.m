@@ -118,7 +118,8 @@ count_turn(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info)
     [_identifier release];
     [_appearance release];
     [_mask release];
-    [self setLayer:nil];
+    if (_layer)
+        [self _finchTakeLayer:nil]; /* (not setLayer:, whose override may need what's gone already) */
     [super dealloc];
 }
 
@@ -131,6 +132,10 @@ count_turn(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info)
 
 - (NSView *)superview { return _superview; }
 - (NSWindow *)window { return _window; }
+/* (the list itself, for WebKit, which puts it aside while its page view draws) */
+- (NSMutableArray *)_subviewsIvar { return _subviews; }
+- (void)_setSubviewsIvar:(NSMutableArray *)list { _subviews = list; }
+
 - (NSArray<NSView *> *)subviews { return _subviews ? [[_subviews copy] autorelease] : @[]; }
 
 - (void)_finchSetSuperview:(NSView *)superview
@@ -438,8 +443,12 @@ FinchViewIsSetUp(NSView *view)
 - (CALayer *)layer { return _layer; }
 - (void)setLayer:(CALayer *)layer
 {
-    if (layer == _layer)
-        return;
+    if (layer != _layer)
+        [self _finchTakeLayer:layer];
+}
+
+- (void)_finchTakeLayer:(CALayer *)layer
+{
     FinchViewInstallLayerHook();
     if ([_layer delegate] == (id)self)
         [_layer setDelegate:nil];
@@ -1630,8 +1639,58 @@ draw_gl_image(NSView *view, CGContextRef cg, CGAffineTransform base, NSRect visi
     CGContextRestoreGState(cg);
 }
 
+static void draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base);
+
+/* A class that overrides AppKit's own drawing pass (WebKit's page view, which draws its subviews itself) is
+   asked by it, and comes back to draw here. */
+static struct {
+    NSView *view;
+    CGContextRef cg;
+    CGAffineTransform base;
+} drawing_pass;
+
 static void
 draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
+{
+    static IMP own;
+    SEL pass = @selector(_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:);
+    if (!own)
+        own = class_getMethodImplementation([NSView class], pass);
+    if (class_getMethodImplementation(object_getClass(view), pass) == own) {
+        draw_view_now(view, cg, rect, base);
+        return;
+    }
+    [view viewWillDraw];
+    drawing_pass.view = view, drawing_pass.cg = cg, drawing_pass.base = base;
+    [view _recursiveDisplayRectIfNeededIgnoringOpacity:rect isVisibleRect:YES rectIsVisibleRectForView:view topView:NO];
+    drawing_pass.view = nil;
+}
+
+@implementation NSView (FinchDrawingPass)
+
+- (void)_recursiveDisplayRectIfNeededIgnoringOpacity:(NSRect)rect isVisibleRect:(BOOL)isVisibleRect
+                            rectIsVisibleRectForView:(NSView *)visibleView topView:(BOOL)topView
+{
+    if (drawing_pass.view != self) {
+        [self displayRectIgnoringOpacity:rect];
+        return;
+    }
+    drawing_pass.view = nil;
+    draw_view_now(self, drawing_pass.cg, rect, drawing_pass.base);
+}
+
+- (void)_recursiveDisplayAllDirtyWithLockFocus:(BOOL)needsLockFocus visRect:(NSRect)rect { [self displayRectIgnoringOpacity:rect]; }
+
+- (void)_recursive:(BOOL)recursive displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context
+    stopAtLayerBackedViews:(BOOL)stop
+{
+    [self displayRectIgnoringOpacity:rect inContext:context];
+}
+
+@end
+
+static void
+draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
     NSNumber *shownAlpha = FinchViewShown(view, @"alphaValue"), *fade = FinchViewShown(view, @"hidden");
     if ([view isHidden] && !fade)

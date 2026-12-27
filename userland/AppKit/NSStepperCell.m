@@ -207,6 +207,9 @@ chevron(NSRect half, BOOL up, BOOL flipped, NSColor *color)
     chevron(lower, NO, flipped, ink);
 }
 
+/* (for drawing a stepper that isn't being tracked) */
+- (void)_finchSetPressed:(int)half { _pressed = half; }
+
 - (void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)view
 {
     [self drawWithFrame:frame inView:view];
