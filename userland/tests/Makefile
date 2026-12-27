@@ -71,7 +71,7 @@ all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
-all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test
+all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
 all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
@@ -440,11 +440,27 @@ $(OUT)/finch-network-test: network-test.swift network-test-tls-server.c ../../bu
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ network-test.swift $(OUT)/network-test-tls-server.o ../../build/obj/corecrypto-openssl/libssl.a ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
 	codesign -f -s - -i org.finch.test.network $@
 
-# Network.framework to this machine itself, with or without a network: same output against Apple's and Finch's.
-$(OUT)/finch-network-loopback-test: network-loopback-test.swift
+# Network.framework to this machine itself, with or without a network, and many connections at once: same output against Apple's and Finch's.
+$(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test: $(OUT)/finch-%: %.swift
 	@mkdir -p $(OUT)
-	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -swift-version 5 -O -o $@ network-loopback-test.swift -framework Network
-	codesign -f -s - -i org.finch.test.network-loopback $@
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -swift-version 5 -O -o $@ $< -framework Network
+	codesign -f -s - -i org.finch.test.$* $@
+
+# WebSocket, framers and the structured connections, with the logs and plain-socket peer they share:
+# same output against Apple's and Finch's.
+$(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test: $(OUT)/finch-%: %.swift network-test-support.swift
+	@mkdir -p $(OUT)/network-main/$*
+	cp $*.swift $(OUT)/network-main/$*/main.swift
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift network-test-support.swift -framework Network
+	codesign -f -s - -i org.finch.test.$* $@
+
+# A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
+$(OUT)/finch-network-tls-listener-test: network-tls-listener-test.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
+	@mkdir -p $(OUT)/network-main/network-tls-listener-test
+	cp network-tls-listener-test.swift $(OUT)/network-main/network-tls-listener-test/main.swift
+	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/network-test-identity.o
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/network-tls-listener-test/main.swift network-test-support.swift $(OUT)/network-main/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
+	codesign -f -s - -i org.finch.test.network-tls-listener $@
 
 # Combine (Finch's from OpenCombine, docs/design/COMBINE.md): same output against Apple's and Finch's.
 $(OUT)/finch-combine-test: combine-test.swift
@@ -1044,7 +1060,7 @@ clean:
 	rm -f $(OUT)/finch-swift-runtime-test
 	rm -f $(OUT)/finch-coreservices-test $(OUT)/finch-security-core-test $(OUT)/finch-sysconfig-core-test $(OUT)/finch-appkit-gestures-test $(OUT)/finch-appkit-controls2-test
 	rm -rf $(OUT)/apps/Hello.app $(OUT)/apps/FinchXPCTest.app $(OUT)/apps/AssetsTest.app $(OUT)/assets-actool
-	rm -rf $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-filewrapper-rtfd-test $(OUT)/finch-coredata-binary-test $(OUT)/finch-appkit-classes-test $(OUT)/finch-coredata-xml-test $(OUT)/finch-do-test $(OUT)/finch-coredata-hash-test $(OUT)/finch-coredata-classes-test $(OUT)/finch-coredata-migration-test $(OUT)/finch-coredata-stores-test $(OUT)/finch-appkit-edges-test $(OUT)/finch-foundation-edges-test $(OUT)/finch-websocket-test $(OUT)/finch-new-classes-test $(OUT)/finch-file-replace-test $(OUT)/finch-distnotify-test $(OUT)/finch-coresymbolication-test $(OUT)/finch-cf-classes-test $(OUT)/finch-imagekit-test $(OUT)/finch-appkit-containers-test $(OUT)/finch-quartzcore-test $(OUT)/finch-calayer-test $(OUT)/finch-cfnotify-test $(OUT)/finch-l10n-test $(OUT)/finch-app-test $(OUT)/finch-uti-test $(OUT)/finch-appkit-controls-test $(OUT)/controls-test.nib $(OUT)/finch-appkit-controls-window-test $(OUT)/finch-appkit-menu-test $(OUT)/menu-test.nib $(OUT)/finch-appkit-menu-window-test $(OUT)/finch-appkit-document-test $(OUT)/doc-test.nib $(OUT)/vc-test.nib $(OUT)/finch-nib-test $(OUT)/nib-test.nib $(OUT)/finch-appkit-draw-test $(OUT)/finch-appkit-window-test $(OUT)/finch-appkit-core-test $(OUT)/finch-uifoundation-test $(OUT)/finch-cgpdf-test $(OUT)/finch-ws-test $(OUT)/finch-ct-test $(OUT)/finch-ct-layout-test $(OUT)/finch-ct-fonts-test $(OUT)/finch-imageio-test $(OUT)/finch-xmlparser-test $(OUT)/finch-measurement-test $(OUT)/finch-cg-draw-test $(OUT)/finch-cg-test $(OUT)/finch-documents-test $(OUT)/finch-predicate-test $(OUT)/finch-streams-test $(OUT)/finch-misc-test $(OUT)/finch-collections-test $(OUT)/finch-archive-test $(OUT)/finch-data-test $(OUT)/finch-kvc-test $(OUT)/finch-intl-test $(OUT)/finch-files-test $(OUT)/finch-runtime-test $(OUT)/finch-foundation-test $(OUT)/finch-forward-test $(OUT)/finch-bridge-test $(OUT)/finch-compression-test $(OUT)/finch-pam-test $(OUT)/finch-dlopen $(OUT)/finch-swift-hello $(OUT)/finch-cf-test $(OUT)/finch-socket-test $(OUT)/finch-introspect-test $(OUT)/finch-debuggee $(OUT)/finch-libsystem-test $(OUT)/finch-xpc-service-test $(OUT)/finch-launch-bench $(OUT)/finch-cxx-test $(OUT)/finch-objc-test $(OUT)/finch-crypto-test $(OUT)/finch-log-test $(OUT)/finch-hardened-test $(OUT)/finch-appkit-text-test $(OUT)/appkit-text-test.nib $(OUT)/finch-appkit-text-window-test $(OUT)/finch-textkit2-test $(OUT)/finch-appkit-bindings-test $(OUT)/appkit-bindings-test.nib $(OUT)/finch-appkit-layout-test $(OUT)/layout-test.nib $(OUT)/layout-test.storyboardc $(OUT)/finch-appkit-panels-test $(OUT)/finch-appkit-panels-window-test $(OUT)/finch-swift-overlay-test $(OUT)/finch-network-loopback-test
+	rm -rf $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-filewrapper-rtfd-test $(OUT)/finch-coredata-binary-test $(OUT)/finch-appkit-classes-test $(OUT)/finch-coredata-xml-test $(OUT)/finch-do-test $(OUT)/finch-coredata-hash-test $(OUT)/finch-coredata-classes-test $(OUT)/finch-coredata-migration-test $(OUT)/finch-coredata-stores-test $(OUT)/finch-appkit-edges-test $(OUT)/finch-foundation-edges-test $(OUT)/finch-websocket-test $(OUT)/finch-new-classes-test $(OUT)/finch-file-replace-test $(OUT)/finch-distnotify-test $(OUT)/finch-coresymbolication-test $(OUT)/finch-cf-classes-test $(OUT)/finch-imagekit-test $(OUT)/finch-appkit-containers-test $(OUT)/finch-quartzcore-test $(OUT)/finch-calayer-test $(OUT)/finch-cfnotify-test $(OUT)/finch-l10n-test $(OUT)/finch-app-test $(OUT)/finch-uti-test $(OUT)/finch-appkit-controls-test $(OUT)/controls-test.nib $(OUT)/finch-appkit-controls-window-test $(OUT)/finch-appkit-menu-test $(OUT)/menu-test.nib $(OUT)/finch-appkit-menu-window-test $(OUT)/finch-appkit-document-test $(OUT)/doc-test.nib $(OUT)/vc-test.nib $(OUT)/finch-nib-test $(OUT)/nib-test.nib $(OUT)/finch-appkit-draw-test $(OUT)/finch-appkit-window-test $(OUT)/finch-appkit-core-test $(OUT)/finch-uifoundation-test $(OUT)/finch-cgpdf-test $(OUT)/finch-ws-test $(OUT)/finch-ct-test $(OUT)/finch-ct-layout-test $(OUT)/finch-ct-fonts-test $(OUT)/finch-imageio-test $(OUT)/finch-xmlparser-test $(OUT)/finch-measurement-test $(OUT)/finch-cg-draw-test $(OUT)/finch-cg-test $(OUT)/finch-documents-test $(OUT)/finch-predicate-test $(OUT)/finch-streams-test $(OUT)/finch-misc-test $(OUT)/finch-collections-test $(OUT)/finch-archive-test $(OUT)/finch-data-test $(OUT)/finch-kvc-test $(OUT)/finch-intl-test $(OUT)/finch-files-test $(OUT)/finch-runtime-test $(OUT)/finch-foundation-test $(OUT)/finch-forward-test $(OUT)/finch-bridge-test $(OUT)/finch-compression-test $(OUT)/finch-pam-test $(OUT)/finch-dlopen $(OUT)/finch-swift-hello $(OUT)/finch-cf-test $(OUT)/finch-socket-test $(OUT)/finch-introspect-test $(OUT)/finch-debuggee $(OUT)/finch-libsystem-test $(OUT)/finch-xpc-service-test $(OUT)/finch-launch-bench $(OUT)/finch-cxx-test $(OUT)/finch-objc-test $(OUT)/finch-crypto-test $(OUT)/finch-log-test $(OUT)/finch-hardened-test $(OUT)/finch-appkit-text-test $(OUT)/appkit-text-test.nib $(OUT)/finch-appkit-text-window-test $(OUT)/finch-textkit2-test $(OUT)/finch-appkit-bindings-test $(OUT)/appkit-bindings-test.nib $(OUT)/finch-appkit-layout-test $(OUT)/layout-test.nib $(OUT)/layout-test.storyboardc $(OUT)/finch-appkit-panels-test $(OUT)/finch-appkit-panels-window-test $(OUT)/finch-swift-overlay-test $(OUT)/finch-network-loopback-test $(OUT)/network-main $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test
 
 	rm -f $(OUT)/finch-quartzcore-renderer-test
 
@@ -1086,6 +1102,10 @@ $(OUT)/finch-coredata-xml-test: coredata-xml-test.m
 
 # Network's C API, with ARC (diff Apple's and Finch's).
 $(OUT)/finch-network-c-test: network-c-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Network -framework Foundation
+
+$(OUT)/finch-network-c-protocols-test: network-c-protocols-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Network -framework Foundation
 
