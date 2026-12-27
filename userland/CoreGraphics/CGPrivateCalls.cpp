@@ -40,6 +40,9 @@ CGError CGSRegionRelease(CGSRegionRef r);
 CGError CGSNewConnection(void *attributes, CGSConnectionID *out);
 CGError CGSReleaseConnection(CGSConnectionID cid);
 CGError CGSSetConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef value);
+CGError CGSCopyConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef *value);
+CGError CGSPackagesEnableConnectionOcclusionNotifications(CGSConnectionID cid, bool enable, bool *visible);
+CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnectionID cid, bool enable, bool *idle);
 CGError CGSRegisterConnectionNotifyProc(CGSConnectionID cid, CGSConnectionNotifyProc proc, int type, void *userInfo);
 CGError CGSGetOnlineDisplayList(uint32_t max, CGDirectDisplayID *displays, uint32_t *count);
 CGDirectDisplayID CGSMainDisplayID(void);
@@ -218,7 +221,55 @@ CGSNewConnection(void *attributes, CGSConnectionID *out)
 }
 
 CGError CGSReleaseConnection(CGSConnectionID cid) { return kCGErrorSuccess; }
-CGError CGSSetConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef value) { return kCGErrorSuccess; }
+
+/* A connection's properties. They are kept in the process that sets them: the window server acts on none yet. */
+static dispatch_queue_t
+properties_queue(void)
+{
+    static dispatch_queue_t q = dispatch_queue_create("finch.cgs-connection-properties", DISPATCH_QUEUE_SERIAL);
+    return q;
+}
+
+static CFMutableDictionaryRef
+connection_properties(void)
+{
+    static CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return d;
+}
+
+CGError
+CGSSetConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef value)
+{
+    if (key && cid == target)
+        dispatch_sync(properties_queue(), ^{
+            if (value)
+                CFDictionarySetValue(connection_properties(), key, value);
+            else
+                CFDictionaryRemoveValue(connection_properties(), key);
+        });
+    return kCGErrorSuccess;
+}
+
+/* (a property that isn't set is no error: its value is NULL) */
+CGError
+CGSCopyConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef *value)
+{
+    if (!value || !key)
+        return kCGErrorIllegalArgument;
+    __block CFTypeRef found = NULL;
+    if (cid == target)
+        dispatch_sync(properties_queue(), ^{
+            found = CFDictionaryGetValue(connection_properties(), key);
+            if (found)
+                CFRetain(found);
+        });
+    *value = found;
+    return kCGErrorSuccess;
+}
+
+/* The window server doesn't tell connections when their windows are covered, or stop changing. */
+CGError CGSPackagesEnableConnectionOcclusionNotifications(CGSConnectionID cid, bool enable, bool *visible) { return kCGErrorNotImplemented; }
+CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnectionID cid, bool enable, bool *idle) { return kCGErrorNotImplemented; }
 
 /* (the window server doesn't send connection notifications yet; the procedure is kept nowhere) */
 CGError
@@ -712,6 +763,57 @@ CGSCaptureWindowsContentsToRectWithOptions(CGSConnectionID cid, const CGSWindowI
     *out = finch_windows_image(rect, ids, kCGWindowImageDefault);
     CFRelease(ids);
     return *out ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+/* Each window by itself, without its shadow: an array of images, or NULL if there are none. The options ask for
+   the nominal resolution (0x200) or no rounding of corners (0x800); captures are at the screen's own scale. */
+extern "C" CFArrayRef
+CGSHWCaptureWindowList(CGSConnectionID cid, const CGSWindowID *windows, int count, uint32_t options)
+{
+    CFMutableArrayRef images = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    for (int i = 0; windows && i < count; i++) {
+        const void *window = (const void *)(uintptr_t)windows[i];
+        CFArrayRef one = CFArrayCreate(kCFAllocatorDefault, &window, 1, NULL);
+        CGImageRef image = finch_windows_image(CGRectNull, one, kCGWindowImageBoundsIgnoreFraming);
+        CFRelease(one);
+        if (image) {
+            CFArrayAppendValue(images, image);
+            CGImageRelease(image);
+        }
+    }
+    if (CFArrayGetCount(images))
+        return images;
+    CFRelease(images);
+    return NULL;
+}
+
+/* A window's frame on the screen, from its top left corner. */
+extern "C" CGError
+CGSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID window, CGRect *rect)
+{
+    if (!rect)
+        return kCGErrorIllegalArgument;
+    const void *value = (const void *)(uintptr_t)window;
+    CFArrayRef one = CFArrayCreate(kCFAllocatorDefault, &value, 1, NULL), info = CGWindowListCreateDescriptionFromArray(one);
+    CFRelease(one);
+    CFDictionaryRef first = info && CFArrayGetCount(info) ? (CFDictionaryRef)CFArrayGetValueAtIndex(info, 0) : NULL;
+    CFDictionaryRef bounds = first ? (CFDictionaryRef)CFDictionaryGetValue(first, kCGWindowBounds) : NULL;
+    CGRect frame = CGRectNull;
+    CGError error = bounds && CGRectMakeWithDictionaryRepresentation(bounds, &frame) ? kCGErrorSuccess : kCGErrorFailure;
+    *rect = frame;
+    if (info)
+        CFRelease(info);
+    return error;
+}
+
+/* Whether the document says that it is tagged, and has a structure tree. */
+extern "C" bool
+CGPDFDocumentIsTaggedPDF(CGPDFDocumentRef document)
+{
+    CGPDFDictionaryRef catalog = document ? CGPDFDocumentGetCatalog(document) : NULL, info = NULL, tree = NULL;
+    CGPDFBoolean marked = false;
+    return catalog && CGPDFDictionaryGetDictionary(catalog, "MarkInfo", &info) && CGPDFDictionaryGetBoolean(info, "Marked", &marked)
+        && marked && CGPDFDictionaryGetDictionary(catalog, "StructTreeRoot", &tree);
 }
 
 /* (Finch's window server sets its cursors by shape: custom cursor data and the system's

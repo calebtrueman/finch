@@ -174,6 +174,19 @@ _CFNetworkCopyATSContext(void)
     }
 }
 
+/* The keychain calls URL loading makes, for a process that may not make them itself (WebKit's network process hands them
+   to the app). Finch's URL loading makes none: it asks its delegate for credentials and keeps those it is given in
+   memory. So there is nothing to replace, and the functions are not kept. */
+struct _CFNFrameworksStubs {
+    CFIndex version;
+    OSStatus (*SecItem_stub_CopyMatching)(CFDictionaryRef query, CFTypeRef *result);
+    OSStatus (*SecItem_stub_Add)(CFDictionaryRef attributes, CFTypeRef *result);
+    OSStatus (*SecItem_stub_Update)(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
+    OSStatus (*SecItem_stub_Delete)(CFDictionaryRef query);
+};
+CF_EXPORT void _CFURLConnectionSetFrameworkStubs(const struct _CFNFrameworksStubs *stubs);
+void _CFURLConnectionSetFrameworkStubs(const struct _CFNFrameworksStubs *stubs) { }
+
 Boolean
 _CFNetworkSetATSContext(CFDataRef context)
 {

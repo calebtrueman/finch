@@ -423,6 +423,76 @@ text_insertion_indicator_values(void)
         (long)indicator.automaticModeOptions, indicator.color.redComponent, inserted);
 }
 
+/* Private classes WebKit uses, by name. */
+@interface NSObject (KeyboardShortcut)
++ (id)shortcutWithKeyEquivalent:(NSString *)key modifierMask:(NSUInteger)mask;
++ (id)shortcutWithPreferencesEncoding:(NSString *)encoding;
+- (NSString *)localizedDisplayName;
+- (NSString *)preferencesEncoding;
+- (NSString *)keyEquivalent;
+- (NSUInteger)modifierMask;
+- (BOOL)isEmpty;
+- (BOOL)isFunctionKey;
+- (id)initWithIdentifier:(NSString *)identifier text:(NSAttributedString *)text doCommit:(BOOL)commit;
+- (NSAttributedString *)attributedStringValue;
+- (BOOL)committed;
+- (void)commit;
+- (void)setNumberOfColumns:(NSUInteger)columns;
+- (NSUInteger)numberOfRows;
+- (void)setSwatchSize:(NSSize)size;
+- (void)setColorList:(NSColorList *)list;
+- (NSColor *)colorAtIndex:(NSUInteger)index;
+@end
+
+static void
+webkit_classes(void)
+{
+    out(@"keyboard shortcuts:");
+    Class shortcut = NSClassFromString(@"NSKeyboardShortcut");
+    NSString *keys[] = {@"a", @"A", @"\u00e9", @"\u00df", @",", @" ", @"\r", @"\t", @"\b", @"\x7f", @"\x1b", @"\x03", @"\x19", @"ab", @"",
+        @"\uF700", @"\uF701", @"\uF702", @"\uF703", @"\uF704", @"\uF70F", @"\uF72C", @"\uF72D", @"\uF729", @"\uF72B", @"\uF728",
+        @"\uF727", @"\uF746"};
+    NSUInteger all = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl;
+    NSUInteger masks[] = {0, NSEventModifierFlagCommand, NSEventModifierFlagShift, all, all | NSEventModifierFlagFunction};
+    for (size_t i = 0; i < sizeof keys / sizeof *keys; i++)
+        for (size_t j = 0; j < sizeof masks / sizeof *masks; j++) {
+            id s = [shortcut shortcutWithKeyEquivalent:keys[i] modifierMask:masks[j]];
+            out(@"  %zu %zu %@ %@ empty %d function %d", i, j, [s localizedDisplayName], [s preferencesEncoding], [s isEmpty], [s isFunctionKey]);
+        }
+    for (NSString *text in @[@"@a", @"$@b", @"^~$@F", @"x", @"", @"@"]) {
+        id s = [shortcut shortcutWithPreferencesEncoding:text];
+        out(@"  from '%@': '%@' %lx", text, [s keyEquivalent], (unsigned long)[s modifierMask]);
+    }
+    out(@"  equal %d %d", [[shortcut shortcutWithKeyEquivalent:@"a" modifierMask:all] isEqual:[shortcut shortcutWithKeyEquivalent:@"a" modifierMask:all]],
+        [[shortcut shortcutWithKeyEquivalent:@"a" modifierMask:all] isEqual:[shortcut shortcutWithKeyEquivalent:@"a" modifierMask:0]]);
+
+    out(@"text placeholder:");
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:@"NSTextPlaceholderWasCommittedNotification" object:nil queue:nil
+        usingBlock:^(NSNotification *note) { out(@"  committed %@", note.userInfo[@"IMKTextPlaceholderIdentifier"]); }];
+    id placeholder = [[NSClassFromString(@"NSTextPlaceholder") alloc] initWithIdentifier:@"one"
+        text:[[NSAttributedString alloc] initWithString:@"text"] doCommit:NO];
+    out(@"  %@ %d", [[placeholder attributedStringValue] string], [placeholder committed]);
+    [placeholder commit];
+    out(@"  committed %d", [placeholder committed]);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+
+    out(@"colour matrix:");
+    NSColorList *list = [[NSColorList alloc] init];
+    for (NSUInteger i = 0; i < 14; i++)
+        [list insertColor:[NSColor colorWithWhite:i / 14.0 alpha:1] key:[NSString stringWithFormat:@"%lu", (unsigned long)i] atIndex:i];
+    NSView *matrix = [[NSClassFromString(@"NSColorPickerMatrixView") alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    [(id)matrix setColorList:list];
+    for (NSUInteger columns = 5; columns <= 14; columns += 9) {
+        [(id)matrix setNumberOfColumns:columns];
+        [(id)matrix setSwatchSize:NSMakeSize(columns, 13)];
+        out(@"  %lu columns, %lu rows", (unsigned long)columns, (unsigned long)[(id)matrix numberOfRows]);
+        show_size(@"size", matrix.intrinsicContentSize);
+    }
+    out(@"  colour 7 %.2f", [[(id)matrix colorAtIndex:7] whiteComponent]);
+    NSColorWell *well = [[NSClassFromString(@"NSPopoverColorWell") alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+    out(@"  popover well %d", [well isKindOfClass:[NSColorWell class]]);
+}
+
 int
 main(void)
 {
@@ -436,6 +506,7 @@ main(void)
         appkit_additions();
         table_values();
         pasteboard_values();
+        webkit_classes();
     }
     return 0;
 }

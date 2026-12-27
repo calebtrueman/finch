@@ -149,6 +149,12 @@ well_defaults(NSColorWell *self)
 
 - (BOOL)isActive { return _cw.active; }
 
+/* Whether activating the well shows the colour panel. */
+- (BOOL)_shouldOrderFront { return YES; }
+
+/* The well the colour panel belongs to: the only active one. */
++ (id)_exclusiveColorPanelOwner { return active_wells.count == 1 ? active_wells[0] : nil; }
+
 - (void)activate:(BOOL)exclusive
 {
     if (exclusive) {
@@ -170,7 +176,7 @@ well_defaults(NSColorWell *self)
                 [panel _finchSendPanelAction];
         } else if ([panel respondsToSelector:@selector(setColor:)])
             [panel setColor:_color];
-        if ([panel respondsToSelector:@selector(orderFront:)])
+        if ([self _shouldOrderFront] && [panel respondsToSelector:@selector(orderFront:)])
             [panel orderFront:self];
     }
     [active_wells addObject:self];

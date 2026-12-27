@@ -379,6 +379,10 @@ _AXUIElementCreateWithRemoteToken(CFDataRef token)
 AXError _AXUIElementUseSecondaryAXThread(bool enabled);
 AXError _AXUIElementUseSecondaryAXThread(bool enabled) { return kAXErrorNotImplemented; }
 
+/* (That this process is about to be suspended, or runs again, for the clients waiting on it: there are none.) */
+AXError _AXUIElementNotifyProcessSuspendStatus(int status);
+AXError _AXUIElementNotifyProcessSuspendStatus(int status) { return kAXErrorNotImplemented; }
+
 /* The kind of client whose request is being answered: none, there being none. */
 int _AXGetClientForCurrentRequestUntrusted(void);
 int _AXGetClientForCurrentRequestUntrusted(void) { return 0; }
