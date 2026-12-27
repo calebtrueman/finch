@@ -103,7 +103,7 @@ for selected in "$@"; do
     for name in "${EXPECT[@]}"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
-    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -418,6 +418,21 @@ if want swiftui-controls-app-test; then
     else
         report swiftui-controls-app-test "DIFFERS from expected"
         diff "${TMP}/finch" userland/tests/swiftui-controls-app-test.expected | head -40
+        count_fail
+    fi
+fi
+
+if want swiftui-gestures-test; then
+    # (the expected output is Apple's; its windows need no server to be key)
+    FINCH_APP_ARGS=--key DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" \
+        "${B}/finch-app-test" "${SERVER}" "${B}/finch-swiftui-gestures-test" wait:12000 output > "${TMP}/finch" 2> "${TMP}/finch.err"
+    finch_status=$?
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-gestures-test.expected > /dev/null; then
+        report swiftui-gestures-test "ok (expected)"
+        count_pass
+    else
+        report swiftui-gestures-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/swiftui-gestures-test.expected | head -40
         count_fail
     fi
 fi

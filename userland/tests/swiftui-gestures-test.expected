@@ -1,0 +1,38 @@
+hold and drag:
+changed first true
+state first true
+changed second true nil
+state second true nil
+changed second true 53.0,20.0 by 7.0,2.0
+state second true 53.0,20.0 by 7.0,2.0
+changed second true 53.0,20.0 by 27.0,10.0
+state second true 53.0,20.0 by 27.0,10.0
+ended second true 53.0,20.0 by 27.0,10.0
+state none
+press briefly:
+changed first true
+state first true
+state none
+hold:
+changed first true
+state first true
+changed second true nil
+state second true nil
+state none
+move too soon:
+changed first true
+state first true
+state none
+long press:
+changed true
+ended true
+short press:
+changed true
+tap, drag:
+tap, tap:
+ended second tap tap
+ended second tap tap
+drag, drag:
+changed first 50.0,20.0 by 30.0,0.0
+changed first 60.0,20.0 by 20.0,0.0
+done

@@ -2133,7 +2133,7 @@ $(OUT)/finch-appintents-swiftui-test: appintents-swiftui-test.swift
 
 # SwiftUI against Apple's SDK: what views, styles and keyframes come to, drawn offscreen and
 # compared with Apple's measured values (NAME-test --measure prints them) in the .pixels files.
-SWIFTUI_TESTS = effects canvas styles keyframes values containers scrolling modifiers controls accessibility tables
+SWIFTUI_TESTS = effects canvas styles keyframes values containers scrolling modifiers controls accessibility tables gestures
 all: $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test)
 $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test): $(OUT)/finch-swiftui-%-test: swiftui-%-test.swift swiftui-test-support.swift
 	@mkdir -p $(OUT)/swiftui-$*

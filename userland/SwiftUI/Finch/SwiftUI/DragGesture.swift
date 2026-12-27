@@ -132,36 +132,21 @@ public struct LongPressGesture: Gesture, PrimitiveGesture {
         self._maximumDistance = maximumDistance
     }
 
-    /// When the press began (the event's time: the graph's time doesn't move between events
-    /// that nothing was drawn between).
-    private struct PressState: GestureStateProtocol {
-        var start: Double?
-        init() {}
-    }
-
     private struct Child: Rule {
         @Attribute var gesture: LongPressGesture
 
+        /// Active (true) while pressed, and ended by the time passing, which needs no event.
         var value: some Gesture<Bool> {
-            let minimum = gesture.minimumDuration
-            let pressed = EventListener<SpatialEvent>()
+            EventListener<SpatialEvent>()
                 .gated(by: DistanceGesture(maximumDistance: gesture.maximumDistance).coordinateSpace(.global))
-            return PressState.gesture(content: pressed) { state, phase in
-                func held(_ event: SpatialEvent) -> Bool {
-                    let now = event.timestamp.seconds
-                    let start = state.start ?? now
-                    state.start = start
-                    return now - start >= minimum
+                .duration(minimum: gesture.minimumDuration)
+                .mapPhase { phase in
+                    switch phase {
+                    case let .possible(held): held == nil ? .possible(nil) : .active(true)
+                    case .active, .ended: .ended(true)
+                    case .failed: .failed
+                    }
                 }
-                return switch phase {
-                case let .possible(event):
-                    event.map { _ = held($0); return .possible(false) } ?? .possible(nil)
-                // held long enough: it ends there; or, if the time passed with no event, as it's let go
-                case let .active(event): held(event) ? .ended(true) : .possible(false)
-                case let .ended(event): held(event) ? .ended(true) : .failed
-                case .failed: .failed
-                }
-            }
         }
     }
 
