@@ -36,6 +36,22 @@ writeBytes(SSLConnectionRef connection, const void *data, size_t *length)
 	return noErr;
 }
 
+/* What isn't a key or a certificate, and what is wrong with that, is no connection's business. */
+static void
+fail_at_something_else(void)
+{
+	unsigned char bytes[64];
+	memset(bytes, 0x30, sizeof bytes);
+	CFDataRef d = CFDataCreate(NULL, bytes, sizeof bytes);
+	SecCertificateRef certificate = SecCertificateCreateWithData(NULL, d);
+	const void *names[] = {kSecAttrKeyType, kSecAttrKeyClass}, *values[] = {kSecAttrKeyTypeRSA, kSecAttrKeyClassPrivate};
+	CFDictionaryRef attributes = CFDictionaryCreate(NULL, names, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	SecKeyRef key = SecKeyCreateWithData(d, attributes, NULL);
+	broken |= certificate || key;
+	CFRelease(attributes);
+	CFRelease(d);
+}
+
 static int anyone(X509_STORE_CTX *store, void *info) { (void)store, (void)info; return 1; }
 
 static void
@@ -122,6 +138,11 @@ run(const char *name, int version, SecIdentityRef identity, SecCertificateRef ce
 		char back[4] = {0};
 		OSStatus read = SSLRead(c, back, 2, &n);
 		broken |= got != 5 || read != noErr;
+		char more[4];
+		fail_at_something_else();
+		OSStatus nothing = SSLRead(c, more, 2, &n);
+		broken |= nothing != errSSLWouldBlock;
+		if (show) printf("  after a failure elsewhere, a read with nothing to read: %d\n", (int)nothing);
 		if (show) printf("  wrote %d, server read %d '%s', client read %d '%s'\n", (int)wrote, got, in, (int)read, back);
 	}
 	CFRelease(certificates);

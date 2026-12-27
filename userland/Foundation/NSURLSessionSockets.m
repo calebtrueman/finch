@@ -20,6 +20,7 @@
  */
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
+#include <openssl/err.h>
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
@@ -52,6 +53,7 @@ io_read(Connection *c, pthread_mutex_t *lock, void *buf, size_t n)
                 return -1;
         }
         pthread_mutex_lock(lock);
+        ERR_clear_error(); /* (another connection's, on this thread, isn't this one's) */
         int r = SSL_read(c->ssl, buf, (int)n);
         int e = r > 0 ? SSL_ERROR_NONE : SSL_get_error(c->ssl, r);
         pthread_mutex_unlock(lock);

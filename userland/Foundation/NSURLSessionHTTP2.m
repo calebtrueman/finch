@@ -10,6 +10,7 @@
  * thread reads. Lock order: the pool's, then a connection's.
  */
 #import <Foundation/Foundation.h>
+#include <openssl/err.h>
 #include <nghttp2/nghttp2.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -254,6 +255,7 @@ connection_exchange(HTTP2Connection *c, BOOL *blocked)
                     break;
                 c->outLength = (size_t)n;
             }
+            ERR_clear_error(); /* (another connection's, on this thread, isn't this one's) */
             int n = SSL_write(c->socket.ssl, c->out, (int)MIN(c->outLength, (size_t)INT_MAX));
             if (n > 0) {
                 c->out += n;
@@ -267,6 +269,7 @@ connection_exchange(HTTP2Connection *c, BOOL *blocked)
             }
         }
         for (int i = 0; i < 16; i++) {
+            ERR_clear_error();
             int n = SSL_read(c->socket.ssl, buf, sizeof buf);
             if (n <= 0) {
                 int error = SSL_get_error(c->socket.ssl, n);

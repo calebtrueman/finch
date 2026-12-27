@@ -19,6 +19,7 @@
  * and with the QUIC transport in place of the I/O functions.
  */
 #include "SecInternal.h"
+#include <arpa/inet.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
@@ -966,6 +967,19 @@ SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSuite)
 }
 
 /* The OpenSSL cipher lists for enabled IANA suites (TLS 1.2 names, TLS 1.3 suites). */
+static bool
+is_address(const char *name)
+{
+	char text[INET6_ADDRSTRLEN + 1];
+	unsigned char bytes[16];
+	size_t length = strcspn(name, "%");
+	if (length >= sizeof(text))
+		return false;
+	memcpy(text, name, length);
+	text[length] = 0;
+	return inet_pton(AF_INET, text, bytes) == 1 || inet_pton(AF_INET6, text, bytes) == 1;
+}
+
 static void
 apply_ciphers(struct SSLContext *c)
 {
@@ -1301,7 +1315,8 @@ setup(struct SSLContext *c)
 	} else {
 		apply_ciphers(c);
 	}
-	if (c->peerName && c->side == kSSLClientSide)
+	/* (an address isn't a server's name: RFC 6066, 3) */
+	if (c->peerName && c->side == kSSLClientSide && !is_address(c->peerName))
 		SSL_set_tlsext_host_name(c->ssl, c->peerName);
 	if (c->side == kSSLClientSide && c->alpn && CFArrayGetCount(c->alpn)) {
 		unsigned char wire[1024];
@@ -1445,10 +1460,14 @@ SSLHandshake(SSLContextRef context)
 		return st;
 	c->state = kSSLHandshake;
 	if (!SSL_is_init_finished(c->ssl)) {
+		/* OpenSSL's errors wait in a queue of the thread's, and one that is left there, of another
+		   connection's or a certificate's, would be taken for this call's: here, and below. */
+		ERR_clear_error();
 		if (c->type == kSSLDatagramType && DTLSv1_handle_timeout(c->ssl) < 0 && (st = status_of(c, -1)) != errSSLWouldBlock) {
 			c->state = kSSLAborted;
 			return st;
 		}
+		ERR_clear_error();
 		int r = SSL_do_handshake(c->ssl);
 		if (r != 1) {
 			if (SSL_get_error(c->ssl, r) == SSL_ERROR_WANT_RETRY_VERIFY) {
@@ -1503,6 +1522,7 @@ SSLWrite(SSLContextRef context, const void *data, size_t dataLength, size_t *pro
 		return errSSLBufferOverflow;
 	while (done < dataLength) {
 		size_t n = 0;
+		ERR_clear_error();
 		int r = SSL_write_ex(c->ssl, (const char *)data + done, dataLength - done, &n);
 		if (r != 1) {
 			if (processed)
@@ -1536,6 +1556,7 @@ SSLRead(SSLContextRef context, void *data, size_t dataLength, size_t *processed)
 	size_t done = 0;
 	while (done < dataLength) {
 		size_t n = 0;
+		ERR_clear_error();
 		int r = SSL_read_ex(c->ssl, (char *)data + done, dataLength - done, &n);
 		if (r != 1) {
 			if (processed)

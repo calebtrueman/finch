@@ -889,6 +889,7 @@ _FinchQUICReceive(FinchQUICRef q, const uint8_t *packet, size_t length, const st
 	}
 	ngtcp2_path_storage path;
 	set_path(&path, local ? local : q->path.path.local.addr, remote ? remote : q->path.path.remote.addr);
+	ERR_clear_error();
 	int r = ngtcp2_conn_read_pkt(q->conn, &path.path, NULL, packet, length, now());
 	if (r)
 		fail(q, r);
@@ -905,6 +906,7 @@ _FinchQUICResume(FinchQUICRef q)
 {
 	if (q->closed)
 		return;
+	ERR_clear_error();
 	int r = ngtcp2_conn_continue_handshake(q->conn, now());
 	if (r)
 		fail(q, r);
@@ -980,6 +982,7 @@ write_stream(FinchQUICRef q, Stream *s, ngtcp2_path *path, ngtcp2_pkt_info *info
 SEC_API size_t
 _FinchQUICSend(FinchQUICRef q, uint8_t *packet, size_t capacity, struct sockaddr_storage *local, struct sockaddr_storage *remote)
 {
+	ERR_clear_error();	/* (a client's handshake begins here) */
 	ngtcp2_path_storage path;
 	ngtcp2_path_storage_zero(&path);
 	ngtcp2_pkt_info info;
