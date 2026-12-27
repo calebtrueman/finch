@@ -63,6 +63,7 @@ FWSWindowInfo *FWSCopyWindowList(uint32_t *count);
 
 static int app_out = -1;
 static FWSRect current;
+static uint32_t current_id;
 static double scale = 2;
 
 static void
@@ -131,6 +132,7 @@ find_window(const char *title, int ms)
             bool prefix = len && title[len - 1] == '*'; /* "Terminal*": a title starting so */
             if (list[i].on_screen && (prefix ? !strncmp(list[i].title, title, len - 1) : !strcmp(list[i].title, title))) {
                 current = list[i].frame;
+                current_id = list[i].window;
                 free(list);
                 return true;
             }
@@ -139,6 +141,19 @@ find_window(const char *title, int ms)
         usleep(50000);
     }
     return false;
+}
+
+/* Where the current window is now: an app may move it after it first shows (SwiftUI's
+   defaultPosition does), and a click at its first place would go to the desktop. */
+static void
+locate_window(void)
+{
+    uint32_t n = 0;
+    FWSWindowInfo *list = FWSCopyWindowList(&n);
+    for (uint32_t i = 0; i < n; i++)
+        if (list[i].window == current_id && list[i].on_screen)
+            current = list[i].frame;
+    free(list);
 }
 
 static void
@@ -240,6 +255,7 @@ main(int argc, char **argv)
         double x, y, dx, dy;
         int n, c;
         char label[64];
+        locate_window();
         if (sscanf(s, "wait:%d", &n) == 1) {
             usleep((useconds_t)n * 1000);
         } else if (!strncmp(s, "window:", 7)) {

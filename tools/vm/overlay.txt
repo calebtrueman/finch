@@ -126,6 +126,8 @@ build/userland/finch-appkit-fieldwork-controls-test /usr/local/bin/finch-appkit-
 userland/tests/appkit-fieldwork-controls-test.expected /usr/local/share/finch/appkit-fieldwork-controls-test.expected
 build/userland/finch-appkit-fieldwork-windows-test /usr/local/bin/finch-appkit-fieldwork-windows-test
 userland/tests/appkit-fieldwork-windows-test.expected /usr/local/share/finch/appkit-fieldwork-windows-test.expected
+build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
+userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-rail-test /usr/local/bin/finch-rail-test
 userland/tests/rail-test.expected /usr/local/share/finch/rail-test.expected
 build/userland/nib-test.nib /usr/local/share/finch/nib-test.nib
