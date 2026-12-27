@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // DataDetection's Swift API: text.dataDetectorMatches(...) and the matches it gives. The
-// matches come from NSDataDetector through DDMatch (DDMatch.m), so they are links, email
-// addresses and phone numbers; the other kinds have their types here but are never found.
-// The kinds Apple keeps private (invitations, sign-in codes, people's identity numbers)
+// matches come from DDMatch.m, which has NSDataDetector's and finds the rest itself. Payment
+// identifiers have their type here but aren't found, and the document's language and region
+// make no difference (nor do they on macOS in English). The kinds Apple keeps private (invitations, sign-in codes, people's identity numbers)
 // aren't here.
 //
 // Built by userland/DataDetection/build.sh.
 @_exported import DataDetection
 import Foundation
+
+@_silgen_name("FinchDataDetectionMatches")
+private func _finchMatches(_ text: NSString, _ date: NSDate?, _ zone: NSTimeZone?) -> NSArray
 
 @available(iOS 26.0, macOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *)
 public enum DataDetector {
@@ -137,6 +140,7 @@ public enum DataDetector {
         /// Nil when the types don't include the match's. Links without email addresses take
         /// those as "mailto:" links.
         fileprivate init?(_ match: DDMatch, in text: String, types: MatchType) {
+            var highlight = HighlightStyle.url
             switch match {
             case let m as DDMatchLink:
                 details = .link(.init(url: m.url))
@@ -148,13 +152,57 @@ public enum DataDetector {
                 }
             case let m as DDMatchPhoneNumber:
                 details = .phoneNumber(.init(phoneNumber: m.phoneNumber, label: m.label))
+            case let m as DDMatchPostalAddress:
+                details = .postalAddress(.init(
+                    fullAddress: m.matchedString, street: m.street, city: m.city, state: m.state, postalCode: m.postalCode, region: m.country,
+                    regionCode: (m.value(forKey: "regionCode") as? String).map { Locale.Region($0) }, label: nil))
+                highlight = m.street == nil ? .hidden : .regular
+            case let m as DDMatchCalendarEvent:
+                details = .calendarEvent(.init(
+                    allDay: m.isAllDay, startDate: m.startDate, startTimeZone: m.startTimeZone, endDate: m.endDate, endTimeZone: m.endTimeZone))
+                highlight = m.value(forKey: "passing") as? Bool == true ? .hidden : .regular
+            case let m as DDMatchMoneyAmount:
+                details = .moneyAmount(.init(currency: Locale.Currency(m.currency), amount: Decimal(m.amount)))
+                highlight = .regular
+            case let m as DDMatchFlightNumber:
+                guard let number = Int(m.flightNumber) else { return nil }
+                details = .flightNumber(.init(airlineCode: m.airline, flightNumber: number))
+                highlight = .regular
+            case let m as DDMatchShipmentTrackingNumber:
+                details = .shipmentTrackingNumber(.init(
+                    carrier: m.carrier, trackingNumber: m.trackingNumber, trackingURL: m.value(forKey: "trackingURL") as? URL))
+                highlight = .regular
             default:
-                return nil
+                guard let unit = match.value(forKey: "unit") as? String, let value = match.value(forKey: "value") as? Double else { return nil }
+                details = .measurement(.init(value: value, possibleDimensions: Self.dimensions(unit)))
+                highlight = .regular
             }
             originalRange = (match.value(forKey: "matchedRange") as? NSValue)?.rangeValue ?? NSRange(location: NSNotFound, length: 0)
             range = Range(originalRange, in: text)
-            preferredHighlightStyle = .url
+            preferredHighlightStyle = highlight
             guard types.contains(type) else { return nil }
+        }
+
+        /// What a unit found in text may be: "oz" is a weight or a volume.
+        private static func dimensions(_ unit: String) -> [Dimension] {
+            switch unit {
+            case "m min": return [UnitLength.meters, UnitDuration.minutes]
+            case "oz fl oz": return [UnitMass.ounces, UnitVolume.fluidOunces]
+            case "°C °F °": return [UnitTemperature.celsius, UnitTemperature.fahrenheit, UnitAngle.degrees]
+            default: break
+            }
+            let known: [Dimension] = [
+                UnitSpeed.kilometersPerHour, UnitSpeed.milesPerHour, UnitSpeed.metersPerSecond, UnitFuelEfficiency.milesPerGallon,
+                UnitFuelEfficiency.litersPer100Kilometers, UnitArea.squareMeters, UnitArea.squareKilometers, UnitArea.squareFeet, UnitArea.acres,
+                UnitArea.hectares, UnitVolume.cubicMeters, UnitVolume.cubicFeet, UnitEnergy.kilowattHours, UnitPower.kilowatts, UnitPower.watts,
+                UnitEnergy.kilojoules, UnitEnergy.joules, UnitEnergy.kilocalories, UnitEnergy.calories, UnitPressure.kilopascals,
+                UnitPressure.poundsForcePerSquareInch, UnitPressure.bars, UnitLength.millimeters, UnitLength.centimeters, UnitLength.kilometers,
+                UnitLength.meters, UnitLength.inches, UnitLength.feet, UnitLength.yards, UnitLength.miles, UnitMass.kilograms, UnitMass.grams,
+                UnitMass.pounds, UnitMass.metricTons, UnitVolume.milliliters, UnitVolume.centiliters, UnitVolume.liters, UnitVolume.gallons,
+                UnitVolume.quarts, UnitVolume.pints, UnitVolume.cups, UnitVolume.tablespoons, UnitVolume.teaspoons, UnitVolume.fluidOunces,
+                UnitTemperature.celsius, UnitTemperature.fahrenheit, UnitTemperature.kelvin,
+            ]
+            return known.filter { $0.symbol == unit }
         }
 
         fileprivate var type: MatchType {
@@ -182,8 +230,7 @@ extension StringProtocol {
         let text = String(self)
         return AsyncStream<DataDetector.Match> { continuation in
             let search = Task.detached {
-                let found = DDMatch.perform(NSSelectorFromString("_finchMatchesInString:"), with: text)?
-                    .takeUnretainedValue() as? [DDMatch] ?? []
+                let found = _finchMatches(text as NSString, options.documentDate as NSDate?, options.documentTimeZone as NSTimeZone?) as? [DDMatch] ?? []
                 for match in found.compactMap({ DataDetector.Match($0, in: text, types: types) }) {
                     continuation.yield(match)
                 }

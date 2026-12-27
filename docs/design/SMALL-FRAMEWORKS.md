@@ -13,7 +13,7 @@ The API coverage tool finds 1,107 of 1,832 items across the eight images. That c
 | CryptoTokenKit | 154 / 221 | BER, Simple, and Compact TLV records, token values, and PIN formatting |
 | WidgetKit | 99 / 272 | Timeline values, rendering modes, no-host results, and push info |
 | Symbols | 272 / 276 | Every effect, transition and option: contents, equality, archives, and both languages' forms |
-| DataDetection | 123 / 123 | Links, email addresses and phone numbers: places, contents, labels |
+| DataDetection | 123 / 123 | Everything but payment identifiers: places, contents, labels |
 
 ## MediaPlayer
 
@@ -59,7 +59,9 @@ The Swift types turn into the Objective-C objects through the same entry points 
 
 ## DataDetection
 
-`text.dataDetectorMatches()` and the `DDMatch` classes AppKit's pasteboards give, over Foundation's `NSDataDetector`. It finds links, email addresses (with "work:" and the like as labels) and phone numbers. Postal addresses, dates, amounts of money, measurements, flights, parcels and payment identifiers have their types but are never found, so asking for them gives no matches, and `DataDetector.Options` changes nothing.
+`text.dataDetectorMatches()` and the `DDMatch` classes AppKit's pasteboards give, over Foundation's `NSDataDetector`. That finds links, email addresses (with "work:" and the like as labels) and phone numbers, and by its finder (`NSDataDetectorFinder.m`) dates, postal addresses and flights. `DDMatch.m` finds amounts of money, parcels (UPS, USPS, FedEx, DHL, TNT, OnTrac, Canada Post) and measurements. The rules were written from what Apple's finds in about 3,000 texts, in English. Where matches would overlap, links come first, then parcels, addresses, flights, dates, money, measurements and phone numbers.
+
+Open: payment identifiers are never found; days and months are read in English only; Hong Kong addresses aren't found. On purpose, a parcel's page is the carrier's own (Apple's goes through a server of Apple's), and numbers in words are read whole ("ninety-nine dollars" is 99, where Apple's takes 9). Finch finds some street addresses that Apple's misses.
 
 It differs from Apple's where `NSDataDetector` does. Of phone numbers it misses seven-digit ones, many international ones ("+44 20 7946 0958") and runs of more than ten digits, and drops the "1-" before a number and an extension after it. The other way round, Apple's finds no phone numbers when only phone numbers, email addresses and links are asked for; Finch's does. A link ending in brackets loses its closing one. The kinds Apple keeps private (invitations, sign-in codes, identity numbers) are left out.
 

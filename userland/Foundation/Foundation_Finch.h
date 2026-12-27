@@ -73,4 +73,14 @@ NSDimension *FinchUnitForSpecifier(NSInteger specifier);
     _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wobjc-missing-super-calls\"") \
     _Pragma("clang diagnostic pop")
 
+/* NSDataDetectorFinder.m: the dates, addresses and flights in text (see there); DataDetection.framework calls it too. */
+@interface NSDataDetector (FinchFinder)
++ (NSArray<NSDictionary *> *)_finchFind:(NSString *)string
+                                  range:(NSRange)range
+                                  types:(NSTextCheckingTypes)types
+                                  taken:(NSIndexSet *)taken
+                                    now:(NSDate *)date
+                               timeZone:(NSTimeZone *)zone;
+@end
+
 #endif

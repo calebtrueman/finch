@@ -531,8 +531,8 @@ optional attribute providers; it does not load a missing UI framework.
   `NSRegularExpression`, `NSTextCheckingResult` (Apple's result class names)
   and NSString's regular-expression search, over CF's ICU regexes;
   `NSDataDetector` for links and phone numbers with Finch's own patterns
-  (Apple's is the closed DataDetectorsCore; dates and addresses aren't
-  detected yet); `NSHashTable`, `NSMapTable`, `NSPointerArray`,
+  (Apple's is the closed DataDetectorsCore; dates, addresses and
+  flights since 2026-12-27, `NSDataDetectorFinder.m`); `NSHashTable`, `NSMapTable`, `NSPointerArray`,
   `NSPointerFunctions` and the C map/hash table API, with zeroing weak
   entries; `NSCountedSet`; Apple's Cocoa error descriptions. `NSOrderedSet`
   and `NSCache` live in CoreFoundation, as Apple's do: binaries linked

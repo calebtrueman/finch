@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What pasteboards detect, from Swift: patterns, values and metadata of a pasteboard and of
 // its items, for text of all sorts, files, other data, several items and none, and the
-// errors; compared with Apple's. The text has only what Finch can find: links, email
-// addresses, phone numbers and numbers.
+// errors; compared with Apple's.
 import AppKit
 import DataDetection
 import UniformTypeIdentifiers
@@ -25,7 +24,12 @@ func show(_ v: Values) -> String {
   for l in v.links { s += " link \(l.matchedString) \(l.url)" }
   for p in v.phoneNumbers { s += " phone \(p.matchedString) \(p.phoneNumber) \(p.label ?? "-")" }
   for e in v.emailAddresses { s += " email \(e.matchedString) \(e.emailAddress) \(e.label ?? "-")" }
-  return s + " \(v.postalAddresses.count + v.calendarEvents.count + v.shipmentTrackingNumbers.count + v.flightNumbers.count + v.moneyAmounts.count) others"
+  for a in v.postalAddresses { s += " address \(a.matchedString) \([a.street, a.city, a.state, a.postalCode, a.country].map { $0 ?? "-" })" }
+  for e in v.calendarEvents { s += " event \(e.matchedString) \(e.isAllDay) \(e.startDate?.description ?? "-") \(e.endDate?.description ?? "-")" }
+  for p in v.shipmentTrackingNumbers { s += " parcel \(p.matchedString) \(p.carrier) \(p.trackingNumber)" }
+  for f in v.flightNumbers { s += " flight \(f.matchedString) \(f.airline) \(f.flightNumber)" }
+  for m in v.moneyAmounts { s += " money \(m.matchedString) \(m.currency) \(m.amount)" }
+  return s
 }
 
 func attempt(_ what: String, _ body: () async throws -> Any) async {
@@ -52,6 +56,7 @@ func attempt(_ what: String, _ body: () async throws -> Any) async {
     for text in [
       "see https://example.com/a and www.apple.com, thanks", "apple.com", "  https://apple.com  ", "john@example.com", "mailto:x@y.com",
       "work: jane@work.org mobile: 408-555-1212", "call 415-555-0100", "415-555-0100", "hello world", "two\nlines", "", "  ", "5 apple.com",
+      "1 Infinite Loop, Cupertino, CA 95014", "March 5, 2031 at 3pm", "2031-03-05", "UA 0400", "$1,234.56 and 20 euros", "9400 1118 9922 3333 4444 55",
     ] {
       print("== \(text.debugDescription)")
       board.clearContents()

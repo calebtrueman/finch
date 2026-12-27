@@ -8,11 +8,12 @@
  * NSRegularExpressionSearch option comes through here too.
  *
  * NSDataDetector finds links (URLs and email addresses) and phone numbers
- * with Finch's own patterns. Apple's detector is the closed DataDetectorsCore;
- * dates, addresses and transit information are not detected yet.
+ * with Finch's own patterns here. Apple's detector is the closed DataDetectorsCore;
+ * dates, addresses and flights are NSDataDetectorFinder.m's.
  */
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import "Foundation_Finch.h"
 
 #include "Foundation_Finch.h"
 
@@ -548,16 +549,35 @@ check_string_range(id self, SEL _cmd, NSString *string, NSRange range)
 
 /* MARK: - NSDataDetector */
 
+/* Whether twelve digits have the check digit of FedEx's numbers. */
+static BOOL
+is_fedex_number(NSString *digits)
+{
+    static const int weights[] = { 3, 1, 7 };
+    int sum = 0;
+    if ([digits length] != 12)
+        return NO;
+    for (NSUInteger i = 0; i < 12; i++) {
+        unichar c = [digits characterAtIndex:i];
+        if (c < '0' || c > '9')
+            return NO;
+        if (i < 11)
+            sum += (c - '0') * weights[i % 3];
+    }
+    return sum % 11 % 10 == [digits characterAtIndex:11] - '0';
+}
+
 @implementation NSDataDetector
 
 /* Telephone numbers as they're written, on their own: not digits out of a longer number or a
- * code. In order: international (8 to 14 digits after the +), North American with its area
+ * code. In order: international (8 to 14 digits after the +, or 12 to 14 without it), North American with its area
  * code, vanity numbers, national ones starting with 0, and local ones (seven digits together
  * only where the text says they're a number). */
 #define SEP "(?: ?[-./ ]? ?)"
 static NSString *const FinchPhonePattern =
     @"(?<phone>(?<![\\p{L}\\p{N}$+]|\\d[-./]|\\d--)(?:"
      "\\+(?=(?:[ ().-]{0,3}\\d){8,14}(?![ .-]?\\d))\\d{1,4}[ .-]?(?:\\(\\d{1,4}\\)[ .-]?)?\\d{1,14}(?:[ .-]\\d{1,8}){0,6}"
+     "|(?<!(?i:order) )[1-9]\\d{11,13}(?!\\d)"
      "|(?:1" SEP ")?(?:\\(\\d{3}\\)|\\d{3})" SEP "\\d{3}" SEP "\\d{4}\\d?"
      "|1-8(?:00|33|44|55|66|77|88)-(?=(?:-?[A-Z0-9]){7,}(?![A-Za-z0-9]))[A-Z0-9]+(?:-[A-Z0-9]+)*"
      "|0\\d{1,4}(?: \\d{2,4}){2,4}"
@@ -610,6 +630,10 @@ detector_pattern(NSTextCheckingTypes types)
     NSUInteger email = [self _finchGroupNumberWithName:@"email"], url = [self _finchGroupNumberWithName:@"url"];
     NSUInteger site = [self _finchGroupNumberWithName:@"site"];
     NSUInteger phone = [self _finchGroupNumberWithName:@"phone"], extension = [self _finchGroupNumberWithName:@"extension"];
+    if (_types & (NSTextCheckingTypeDate | NSTextCheckingTypeAddress | NSTextCheckingTypeTransitInformation)) {
+        [self _finchEnumerateAllInString:string options:options range:range usingBlock:block];
+        return;
+    }
     [super enumerateMatchesInString:string options:options range:range usingBlock:^(NSTextCheckingResult *r, NSMatchingFlags flags, BOOL *stop) {
         NSTextCheckingResult *out = nil;
         if (r) {
@@ -632,6 +656,13 @@ detector_pattern(NSTextCheckingTypes types)
             } else if (site != NSNotFound && site < groups && [r rangeAtIndex:site].location != NSNotFound) {
                 out = [NSTextCheckingResult linkCheckingResultWithRange:[r range] URL:[NSURL URLWithString:[@"http://" stringByAppendingString:text]]];
             } else if (phone != NSNotFound && phone < groups && [r rangeAtIndex:phone].location != NSNotFound) {
+                /* (twelve digits may be a parcel's instead, unless the text says) */
+                if (is_fedex_number(text)) {
+                    NSRange before = NSMakeRange([r range].location - MIN([r range].location, 9), MIN([r range].location, 9));
+                    if ([string rangeOfString:@"(?:tel|phone|fax|cell|mobile)[: ]{1,2}$" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch
+                                        range:before].location == NSNotFound)
+                        return;
+                }
                 /* (the number to dial: a trunk "(0)" isn't, and an extension follows a semicolon) */
                 NSRange ext = [r rangeAtIndex:extension];
                 NSString *number = text;
@@ -645,6 +676,51 @@ detector_pattern(NSTextCheckingTypes types)
         }
         if (out || !r) block(out, flags, stop);
     }];
+}
+
+/* Links and phone numbers come from the pattern, dates, addresses and flights from
+   NSDataDetectorFinder.m. A link takes precedence over them, and they over a phone number. */
+- (void)_finchEnumerateAllInString:(NSString *)string options:(NSMatchingOptions)options range:(NSRange)range
+                        usingBlock:(void (NS_NOESCAPE ^)(NSTextCheckingResult *, NSMatchingFlags, BOOL *))block
+{
+    NSMutableArray<NSTextCheckingResult *> *results = [NSMutableArray array];
+    NSMutableIndexSet *links = [NSMutableIndexSet indexSet], *others = [NSMutableIndexSet indexSet];
+    NSTextCheckingTypes patterned = _types & (NSTextCheckingTypeLink | NSTextCheckingTypePhoneNumber);
+    NSArray<NSTextCheckingResult *> *plain =
+        patterned ? [[NSDataDetector dataDetectorWithTypes:patterned error:NULL] matchesInString:string options:options & ~(NSMatchingOptions)NSMatchingAnchored range:range]
+                  : @[];
+    for (NSTextCheckingResult *r in plain)
+        if ([r resultType] == NSTextCheckingTypeLink) [links addIndexesInRange:[r range]];
+    for (NSDictionary *found in [NSDataDetector _finchFind:string range:range types:_types taken:links now:nil timeZone:nil]) {
+        NSRange where = [found[@"range"] rangeValue];
+        NSTextCheckingType type = [found[@"type"] unsignedLongLongValue];
+        NSTextCheckingResult *r;
+        if (type == NSTextCheckingTypeAddress) {
+            r = [NSTextCheckingResult addressCheckingResultWithRange:where components:found[@"components"]];
+        } else if (type == NSTextCheckingTypeTransitInformation) {
+            NSDictionary *parts = @{ NSTextCheckingFlightKey : [string substringWithRange:[found[@"flight"] rangeValue]] };
+            r = [NSTextCheckingResult transitInformationCheckingResultWithRange:where components:parts];
+        } else {
+            NSDate *start = found[@"start"], *end = found[@"end"];
+            if (!start) continue; /* ("until March 5", when that is past) */
+            r = [NSTextCheckingResult dateCheckingResultWithRange:where date:start timeZone:found[@"startZone"]
+                                                         duration:end ? [end timeIntervalSinceDate:start] : 0];
+        }
+        [results addObject:r];
+        [others addIndexesInRange:where];
+    }
+    for (NSTextCheckingResult *r in plain)
+        if ([r resultType] == NSTextCheckingTypeLink || ![others intersectsIndexesInRange:[r range]]) [results addObject:r];
+    [results sortUsingComparator:^NSComparisonResult(NSTextCheckingResult *a, NSTextCheckingResult *b) {
+        return [a range].location < [b range].location ? NSOrderedAscending : [a range].location > [b range].location ? NSOrderedDescending : NSOrderedSame;
+    }];
+    BOOL stop = NO;
+    for (NSTextCheckingResult *r in results) {
+        if ((options & NSMatchingAnchored) && [r range].location != range.location) break;
+        block(r, 0, &stop);
+        if (stop) return;
+    }
+    if (options & NSMatchingReportCompletion) block(nil, NSMatchingCompleted, &stop);
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeInt64:(int64_t)_types forKey:@"NSTypes"]; }

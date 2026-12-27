@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* NSDataDetector: which phone numbers and links it takes out of text, and how much of them,
-   each alone and in a sentence. */
+   each alone and in a sentence; and the dates, addresses and flights. */
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 
@@ -32,6 +32,32 @@ finder(void)
     CFRelease(s);
 }
 
+/* Dates are given with years, as the rest depend on today. */
+static void
+others(void)
+{
+    NSDataDetector *d = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeDate | NSTextCheckingTypeAddress | NSTextCheckingTypeTransitInformation
+                                                        error:NULL];
+    NSISO8601DateFormatter *f = [[NSISO8601DateFormatter alloc] init];
+    for (NSString *s in @[ @"March 5, 2031 at 3pm", @"5 March 2031", @"2031-03-05", @"2031-03-05 14:30", @"3/5/2031", @"March 5-7, 2031",
+                           @"until March 5, 2020", @"Mon Jan 6 2020 10:00 AM", @"March 5, 2031 from 3 to 5 pm", @"no date here", @"version 1.2.3",
+                           @"1 Infinite Loop, Cupertino, CA 95014", @"at 350 5th Ave, New York, NY 10118 today", @"Cupertino, CA 95014",
+                           @"AA 100", @"flight UA 0400 is late" ]) {
+        printf("%s |", s.UTF8String);
+        for (NSTextCheckingResult *r in [d matchesInString:s options:0 range:NSMakeRange(0, s.length)]) {
+            printf(" <%s>", [s substringWithRange:r.range].UTF8String);
+            if (r.resultType == NSTextCheckingTypeDate) {
+                if (![[s substringWithRange:r.range] isEqualToString:@"today"])
+                    printf(" %s %g %s", [f stringFromDate:r.date].UTF8String, r.duration, r.timeZone.name.UTF8String);
+                continue;
+            }
+            for (NSString *k in [r.components.allKeys sortedArrayUsingSelector:@selector(compare:)])
+                printf(" %s=%s", k.UTF8String, [r.components[k] UTF8String]);
+        }
+        printf("\n");
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -52,6 +78,7 @@ int main(void)
         @"555-12123", @"1-555-1212", @"fax 555-1212", @"phone 5551212", @"phone: 5551212", @"fax: 5551212",
         @"call 5551212", @"cell 5551212", @"mobile: 5551212", @"home: 5551212", @"555-1212 x12",
         @"+44 20 7946 0958 ext 12", @"415-555-1212 X12", @"415-555-1212, ext. 12", @"415-555-1212 (ext 12)",
+        @"123456789012", @"phone: 123456789012", @"441234567890", @"1234567890123", @"12345678901234", @"123456789012345",
         @"http://a.com/b_(c)", @"(http://a.com/b)", @"(see http://a.com/b_(c))", @"http://a.com/b).",
         @"http://a.com/[x]", @"[http://a.com/x]", @"<http://a.com/x>", @"http://a.com/x>y", @"\"http://a.com/x\"",
         @"http://a.com/x'y", @"http://a.com/x, and", @"http://a.com/x!", @"http://a.com/x?", @"http://a.com/x?y=1;",
@@ -68,6 +95,7 @@ int main(void)
                 printf("\n");
             }
         finder();
+        others();
     }
     return 0;
 }

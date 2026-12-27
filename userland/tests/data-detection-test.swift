@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// DataDetection: the match types and options, and the links, email addresses and phone
-// numbers found in text: where, how they are shown, what they hold, in strings, substrings
-// and text beyond ASCII; compared with Apple's. The text has only those three kinds, as
-// Finch finds no others. Apple's finds phone numbers only when some kind besides links and
+// DataDetection: the match types and options, and what is found in text, of every kind but
+// payment identifiers: where, how it is shown, what it holds, in strings, substrings and
+// text beyond ASCII; compared with Apple's. A parcel's page is only said to be there: Apple's
+// is on a server of Apple's, Finch's is the carrier's own. Apple's finds phone numbers only when some kind besides links and
 // email addresses is asked for too, so payments are; Finch's doesn't need it.
 import DataDetection
 import Foundation
@@ -74,6 +74,32 @@ func report(_ text: some StringProtocol, _ types: DataDetector.MatchType = [.lin
     for label in ["home", "work", "office", "other", "email", "e-mail", "mobile", "school", "personal"] {
       for await match in "zz \(label): a@b.com".dataDetectorMatches(.emailAddress) {
         if case .emailAddress(let e) = match.details { print("\(label): \(e.label ?? "no label")") }
+      }
+    }
+
+    print("== other kinds")
+    var dated = DataDetector.Options()
+    dated.documentDate = Date(timeIntervalSince1970: 1_800_000_000)
+    dated.documentTimeZone = TimeZone(identifier: "America/New_York")
+    for text in [
+      "Lunch March 5, 2031 at 3pm", "2031-03-05", "March 5-7, 2031", "tomorrow", "Friday at noon", "Mon Jan 6 2020 10:00 AM", "from 3 to 5 pm",
+      "1 Infinite Loop, Cupertino, CA 95014", "Send it to 350 5th Ave, New York, NY 10118 please", "Cupertino, CA 95014",
+      "AA 100 lands late", "flight UA 1234", "DL0400",
+      "$5", "costs $1,234.56 now", "5 USD", "€20", "£3.50", "20 euros", "$5k", "$2 million", "$5 USD", "-5$", "$5m", "0 dollars", "$5 - $10",
+      "1Z999AA10123456784", "9400 1118 9922 3333 4444 55", "fedex 123456789012", "UPS T1234567890", "123456789012", "441234567890", "phone: 123456789012",
+      "5 km", "10in", "72 degrees", "5 oz", "3 m", "60 mph", "two cups", "one mile", "two degrees", "eleven miles", "100 sq ft", "1/2 cup", "0 km",
+      "Pay $20 for 1Z999AA10123456784 by March 5, 2031 or call 415-555-0100, www.a.com",
+    ] {
+      print("== \(text)")
+      for await match in text.dataDetectorMatches(.all, options: dated) {
+        let place = match.range.map { "\(text[$0])" } ?? "nowhere"
+        if case .shipmentTrackingNumber(let n) = match.details {
+          print("  \(place), \(match.preferredHighlightStyle), \(n.carrier) \(n.trackingNumber) \(n.trackingURL != nil)")
+        } else if case .measurement(let m) = match.details {
+          print("  \(place), \(match.preferredHighlightStyle), \(m.value) \(m.possibleDimensions.map { "\(type(of: $0)) \($0.symbol)" })")
+        } else {
+          print("  \(place), \(match.preferredHighlightStyle)\n    \(match.details)")
+        }
       }
     }
   }

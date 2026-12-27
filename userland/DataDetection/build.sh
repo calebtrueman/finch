@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# DataDetection.framework: matches for links, email addresses and phone numbers, over
+# DataDetection.framework: links, addresses, dates, money, flights, parcels and more in text, over
 # Foundation's NSDataDetector (DDMatch.m, DataDetection.swift). AppKit's pasteboard
 # detection uses it.
 #

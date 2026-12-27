@@ -844,17 +844,27 @@ leading_number(NSString *s)
 }
 
 /* What the text looks like, by the patterns asked about. A web URL is any link; text with
-   none is a search. Postal addresses, dates, parcels, flights and amounts of money are not
-   found (DataDetection). */
+   none is a search. */
 static NSDictionary *
 detect_values(NSString *s, NSSet *patterns)
 {
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     if (![[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length])
         return found;
-    NSMutableArray *links = [NSMutableArray array], *emails = [NSMutableArray array], *phones = [NSMutableArray array];
+    NSArray *kinds = @[
+        @[ [DDMatchLink class], NSPasteboardDetectionPatternLink ], @[ [DDMatchEmailAddress class], NSPasteboardDetectionPatternEmailAddress ],
+        @[ [DDMatchPhoneNumber class], NSPasteboardDetectionPatternPhoneNumber ],
+        @[ [DDMatchPostalAddress class], NSPasteboardDetectionPatternPostalAddress ],
+        @[ [DDMatchCalendarEvent class], NSPasteboardDetectionPatternCalendarEvent ],
+        @[ [DDMatchShipmentTrackingNumber class], NSPasteboardDetectionPatternShipmentTrackingNumber ],
+        @[ [DDMatchFlightNumber class], NSPasteboardDetectionPatternFlightNumber ],
+        @[ [DDMatchMoneyAmount class], NSPasteboardDetectionPatternMoneyAmount ],
+    ];
     for (DDMatch *m in [DDMatch _finchMatchesInString:s])
-        [[m isKindOfClass:[DDMatchLink class]] ? links : [m isKindOfClass:[DDMatchEmailAddress class]] ? emails : phones addObject:m];
+        for (NSArray *kind in kinds)
+            if ([m isKindOfClass:kind[0]])
+                found[kind[1]] = [found[kind[1]] ?: @[] arrayByAddingObject:m];
+    NSArray *links = found[NSPasteboardDetectionPatternLink];
     if ([links count])
         found[NSPasteboardDetectionPatternProbableWebURL] = [[links firstObject] matchedString];
     else
@@ -862,12 +872,6 @@ detect_values(NSString *s, NSSet *patterns)
     NSNumber *number = leading_number(s);
     if (number)
         found[NSPasteboardDetectionPatternNumber] = number;
-    if ([links count])
-        found[NSPasteboardDetectionPatternLink] = links;
-    if ([emails count])
-        found[NSPasteboardDetectionPatternEmailAddress] = emails;
-    if ([phones count])
-        found[NSPasteboardDetectionPatternPhoneNumber] = phones;
     for (NSString *p in [found allKeys])
         if (![patterns containsObject:p])
             [found removeObjectForKey:p];

@@ -8,7 +8,7 @@ updates this page; `tools/render-stack.sh` checks that the diagrams render.
 
 **As of 2026-12-27:** Accelerate is laid out as Apple's and has all of vDSP, vMisc
 (vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API, WebSocket, framers and the structured concurrency API; CoreData reads
-and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, email addresses and phone numbers; ImageIO reads AVIF, over dav1d.
+and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them; DataDetection finds links, addresses, dates, phone numbers, money, flights, parcels and measurements; ImageIO reads AVIF, over dav1d.
 CoreAudio, CoreMedia, CoreMIDI, Metal, Compression, CoreLocation, VideoToolbox, Intents and QuickLookUI have their Swift overlays, and CoreVideo and CloudKit their Swift halves.
 Daemons and tools can show alerts (CFUserNotification), and ImageIO and VideoToolbox read HEIC and HEVC when the optional module is built (`FINCH_HEVC=1`).
 QuartzCore plays layer animations. Network speaks QUIC and
