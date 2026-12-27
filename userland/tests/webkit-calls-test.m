@@ -124,6 +124,32 @@ extern OSStatus CGImageSourceSetAllowableTypes(CFArrayRef types), CGImageSourceD
     CGImageSourceEnableRestrictedDecoding(void);
 extern void _CFPrefsSetReadOnly(Boolean readOnly), _CFPrefsSetDirectModeEnabled(Boolean enabled);
 
+extern id __NSMakeSpecialForwardingCaptureBlock(const char *signature, void (^handler)(NSInvocation *invocation)) __attribute__((ns_returns_retained));
+
+/* A block made from a signature alone, whose calls arrive as invocations: WebKit's remote objects reply through them. */
+static void
+captures(void)
+{
+    __block int calls = 0;
+    @autoreleasepool {
+        id made = __NSMakeSpecialForwardingCaptureBlock("v32@?0@\"NSString\"8q16d24", ^(NSInvocation *invocation) {
+            __unsafe_unretained NSString *text;
+            long number;
+            double fraction;
+            [invocation getArgument:&text atIndex:1];
+            [invocation getArgument:&number atIndex:2];
+            [invocation getArgument:&fraction atIndex:3];
+            calls++;
+            printf("captured %s %ld %g, %lu arguments, target %s\n", text.UTF8String, number, fraction,
+                   (unsigned long)invocation.methodSignature.numberOfArguments, invocation.target ? "set" : "none");
+        });
+        void (^block)(NSString *, long, double) = made, (^copy)(NSString *, long, double) = [made copy];
+        block(@"hello", 42, 1.5);
+        copy(@"again", 7, -2);
+    }
+    printf("captured calls: %d\n", calls);
+}
+
 /* What WebKit's processes give up before they touch a page. For good, so it comes last. */
 static void
 restrictions(void)
@@ -231,6 +257,7 @@ main(void)
         commits();
         names();
         xslt();
+        captures();
         restrictions();
     }
     return 0;

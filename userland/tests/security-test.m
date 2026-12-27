@@ -34,6 +34,9 @@ SecTrustRef SecTrustDeserialize(CFDataRef serializedTrust, CFErrorRef *error);
 /* SecTrustedApplicationPriv.h */
 OSStatus SecTrustedApplicationCreateApplicationGroup(const char *groupName, SecCertificateRef anchor, SecTrustedApplicationRef *app);
 
+extern CFDataRef SecAccessControlCopyData(SecAccessControlRef control);
+extern SecAccessControlRef SecAccessControlCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFErrorRef *error);
+
 static NSString *
 hex(NSData *d)
 {
@@ -1160,6 +1163,13 @@ access_objects(void)
     CFErrorRef err = NULL;
     SecAccessControlRef ac = SecAccessControlCreateWithFlags(NULL, kSecAttrAccessibleWhenUnlocked, kSecAccessControlUserPresence, &err);
     printf("access control %d type %d\n", ac != NULL, ac && CFGetTypeID(ac) == SecAccessControlGetTypeID());
+    CFDataRef acData = SecAccessControlCopyData(ac);
+    SecAccessControlRef acAgain = acData ? SecAccessControlCreateFromData(NULL, acData, NULL) : NULL;
+    printf("access control as data %d, back the same %d\n", acData != NULL, acAgain && CFEqual(ac, acAgain));
+    if (acAgain)
+        CFRelease(acAgain);
+    if (acData)
+        CFRelease(acData);
     if (ac) CFRelease(ac);
     SecAccessControlRef bad = SecAccessControlCreateWithFlags(NULL, CFSTR("nonsense"), 0, &err);
     printf("access control bad %d err %ld\n", bad != NULL, errcode(err));

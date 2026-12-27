@@ -922,6 +922,12 @@ static __thread NSURLSessionTaskTransactionMetrics *current_transaction_metrics;
 
 static NSDate *metric_now(void) { return [NSDate date]; }
 
+/* The class of the errors URL loading makes: WebKit sends them between processes by it. */
+@interface NSURLError : NSError
+@end
+@implementation NSURLError
+@end
+
 NSError *
 url_error(NSInteger code, NSURL *url, NSString *description)
 {
@@ -932,7 +938,7 @@ url_error(NSInteger code, NSURL *url, NSString *description)
     }
     if (description)
         info[NSLocalizedDescriptionKey] = description;
-    return [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:info];
+    return [NSURLError errorWithDomain:NSURLErrorDomain code:code userInfo:info];
 }
 
 /* data:[<mediatype>][;base64],<data> */

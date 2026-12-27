@@ -21,7 +21,10 @@
  * frame, copies the stack arguments, calls fn, and stores x0, x1 and v0-v3
  * back into the frame.
  *
- * Both carry unwind information, so exceptions raised while forwarding (an
+ * ___CFFinchCaptureEntry is the function of __NSMakeSpecialForwardingCaptureBlock's
+ * blocks: it saves the registers in the same way for __CFFinchCapture(frame, stack args).
+ *
+ * All carry unwind information, so exceptions raised while forwarding (an
  * unrecognized selector) or by an invoked method unwind through them.
  */
     .text
@@ -70,6 +73,37 @@ ___CFFinchForwardingEntry:
     ldp     x29, x30, [sp], #16
     autibsp
     b       _objc_msgSend
+    .cfi_endproc
+
+    .globl ___CFFinchCaptureEntry
+    .private_extern ___CFFinchCaptureEntry
+___CFFinchCaptureEntry:
+    .cfi_startproc
+    pacibsp
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    sub     sp, sp, #224
+    stp     x0, x1, [sp, #0]
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    str     x8, [sp, #64]
+    stp     q0, q1, [sp, #80]
+    stp     q2, q3, [sp, #112]
+    stp     q4, q5, [sp, #144]
+    stp     q6, q7, [sp, #176]
+    mov     x0, sp                  // frame
+    add     x1, x29, #16            // the caller's stack arguments
+    bl      ___CFFinchCapture
+    ldp     x0, x1, [sp, #0]        // result registers
+    ldp     q0, q1, [sp, #80]
+    ldp     q2, q3, [sp, #112]
+    mov     sp, x29
+    ldp     x29, x30, [sp], #16
+    retab
     .cfi_endproc
 
     .globl ___CFFinchInvoke

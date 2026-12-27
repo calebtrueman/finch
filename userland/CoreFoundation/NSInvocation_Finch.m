@@ -720,6 +720,71 @@ check_index(NSInvocation *self, SEL _cmd, NSInteger idx, NSMethodSignature *sig)
 
 @end
 
+/* A block of any signature that hands each call to handler as an invocation (WebKit's remote objects make their reply
+ * blocks so). The descriptor is the block's own, since the signature is. As Apple's, the invocation has no target. */
+struct CaptureBlock {
+    void *__ptrauth_objc_isa_pointer isa;
+    volatile int32_t flags;
+    int32_t reserved;
+    void (*__ptrauth_block_invocation_pointer invoke)(void);
+    struct CaptureDescriptor *descriptor;
+    void (^handler)(NSInvocation *);
+    NSMethodSignature *methodSignature;
+    struct CaptureDescriptor {
+        uintptr_t reserved, size;
+        void (*__ptrauth_block_copy_helper copy)(void *, const void *);
+        void (*__ptrauth_block_destroy_helper dispose)(const void *);
+        const char *signature, *layout;
+    } own;
+};
+
+extern void __CFFinchCaptureEntry(void);
+extern void *_NSConcreteMallocBlock[32];
+
+/* (a block in the heap is never copied, only retained) */
+static void capture_copy(void *to, const void *from) { }
+
+static void
+capture_dispose(const void *p)
+{
+    struct CaptureBlock *b = (struct CaptureBlock *)p;
+    [b->handler release];
+    [b->methodSignature release];
+    free((void *)b->own.signature);
+}
+
+CF_PRIVATE void
+__CFFinchCapture(unsigned char *frame, const void *stack)
+{
+    struct CaptureBlock *b = *(struct CaptureBlock **)(frame + FRAME_GPR(0));
+    NSInvocation *inv = [NSBlockInvocation _finchInvocationWithSignature:b->methodSignature frame:frame stack:stack];
+    [inv setTarget:nil];
+    b->handler(inv);
+    [inv _finchStoreReturnInFrame:frame];
+}
+
+CF_EXPORT id __NSMakeSpecialForwardingCaptureBlock(const char *signature, void (^handler)(NSInvocation *invocation));
+id
+__NSMakeSpecialForwardingCaptureBlock(const char *signature, void (^handler)(NSInvocation *invocation))
+{
+    enum { needs_free = 1 << 24, has_copy_dispose = 1 << 25, has_signature = 1 << 30, one_reference = 2 };
+    NSMethodSignature *methodSignature = signature ? [NSMethodSignature signatureWithObjCTypes:signature] : nil;
+    if (!methodSignature || !handler)
+        return nil;
+    struct CaptureBlock *b = calloc(1, sizeof *b);
+    b->isa = _NSConcreteMallocBlock;
+    b->flags = needs_free | has_copy_dispose | has_signature | one_reference;
+    b->invoke = __CFFinchCaptureEntry;
+    b->descriptor = &b->own;
+    b->handler = [handler copy];
+    b->methodSignature = [methodSignature retain];
+    b->own.size = sizeof *b;
+    b->own.copy = capture_copy;
+    b->own.dispose = capture_dispose;
+    b->own.signature = strdup(signature);
+    return (id)b;
+}
+
 /* MARK: - Forwarding */
 
 static void

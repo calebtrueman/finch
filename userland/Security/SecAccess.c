@@ -488,3 +488,38 @@ SecAccessControlRef SecAccessControlCreateWithFlags(CFAllocatorRef allocator, CF
 	a->flags = flags;
 	return (SecAccessControlRef)a;
 }
+
+/* As bytes for another process, by Finch's own keys (Apple's are a DER dictionary of its access control lists). */
+CFDataRef SecAccessControlCopyData(SecAccessControlRef control)
+{
+	if (!isType(control, SecAccessControlGetTypeID()))
+		return NULL;
+	AccessControl *a = (AccessControl *)control;
+	int64_t flags = (int64_t)a->flags;
+	CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &flags);
+	const void *keys[] = {CFSTR("protection"), CFSTR("flags")}, *values[] = {a->protection, number};
+	CFDictionaryRef d = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	CFDataRef data = CFPropertyListCreateData(NULL, d, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+	CFRelease(d);
+	CFRelease(number);
+	return data;
+}
+
+SecAccessControlRef SecAccessControlCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFErrorRef *error)
+{
+	CFPropertyListRef d = data ? CFPropertyListCreateWithData(NULL, data, 0, NULL, NULL) : NULL;
+	SecAccessControlRef result = NULL;
+	int64_t flags = 0;
+	if (d && CFGetTypeID(d) == CFDictionaryGetTypeID()) {
+		CFTypeRef protection = CFDictionaryGetValue(d, CFSTR("protection")), number = CFDictionaryGetValue(d, CFSTR("flags"));
+		if (protection && number && CFGetTypeID(number) == CFNumberGetTypeID() && CFNumberGetValue(number, kCFNumberSInt64Type, &flags))
+			result = SecAccessControlCreateWithFlags(allocator, protection, (SecAccessControlCreateFlags)flags, error);
+		else
+			_SecSetError(error, errSecParam, NULL);
+	} else {
+		_SecSetError(error, errSecParam, NULL);
+	}
+	if (d)
+		CFRelease(d);
+	return result;
+}
