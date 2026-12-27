@@ -938,39 +938,3 @@ NSArray *ASAuthorizationAllSupportedPublicKeyCredentialDescriptorTransports(void
 
 @implementation ASAuthorizationWebBrowserPlatformPublicKeyCredential
 @end
-
-/*
- * SFIconCache is a private class in Apple's binary, imported by a few apps.
- * This implementation is an in-process object cache; no icon lookup is faked.
- */
-@interface SFIconCache : NSObject
-+ (instancetype)sharedCache;
-- (id)objectForKey:(id)key;
-- (void)setObject:(id)object forKey:(id)key;
-- (void)removeObjectForKey:(id)key;
-- (void)removeAllObjects;
-@end
-@implementation SFIconCache {
-    NSCache *_cache;
-}
-+ (instancetype)sharedCache
-{
-    static SFIconCache *cache;
-    @synchronized (self) {
-        if (!cache)
-            cache = [[self alloc] init];
-    }
-    return cache;
-}
-- (instancetype)init
-{
-    if ((self = [super init]))
-        _cache = [[NSCache alloc] init];
-    return self;
-}
-- (void)dealloc { [_cache release]; [super dealloc]; }
-- (id)objectForKey:(id)key { return [_cache objectForKey:key]; }
-- (void)setObject:(id)object forKey:(id)key { if (object && key) [_cache setObject:object forKey:key]; }
-- (void)removeObjectForKey:(id)key { if (key) [_cache removeObjectForKey:key]; }
-- (void)removeAllObjects { [_cache removeAllObjects]; }
-@end
