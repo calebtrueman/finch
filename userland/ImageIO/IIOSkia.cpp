@@ -42,6 +42,8 @@ skia_decode(std::unique_ptr<SkCodec> codec, size_t i, bool opaque, IIOPixels &ou
 
 struct GIFFrame {
     int delay = 0;  /* hundredths */
+    bool control = false;      /* it has a graphic control extension */
+    bool transparent = false;  /* the flag, on this frame or one before it */
     bool complete = false;
 };
 
@@ -74,6 +76,7 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
     g.gct = p[10] & 0x80;
     size_t o = 13 + (g.gct ? 3u << ((p[10] & 7) + 1) : 0);
     int delay = 0;
+    bool control = false, transparent = false;
     while (o < n) {
         uint8_t b = p[o];
         if (b == 0x3b)
@@ -84,10 +87,15 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
             uint8_t label = p[o + 1];
             if (label == 0xf9 && o + 8 <= n && p[o + 2] >= 4) {
                 delay = p[o + 4] | p[o + 5] << 8;
+                control = true;
+                transparent |= p[o + 3] & 1;
             } else if (label == 0xff && o + 14 <= n && p[o + 2] == 11 && !memcmp(p + o + 3, "NETSCAPE2.0", 11)) {
                 if (o + 19 <= n && p[o + 14] >= 3 && p[o + 15] == 1) {
                     g.netscape = true;
+                    /* repeats after the first showing; 0 is for ever */
                     g.loops = p[o + 16] | p[o + 17] << 8;
+                    if (g.loops)
+                        g.loops++;
                 }
             }
             size_t e = skip_blocks(p, n, o + 2);
@@ -101,7 +109,9 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
             size_t d = o + 10 + ((flags & 0x80) ? 3u << ((flags & 7) + 1) : 0);
             GIFFrame f;
             f.delay = delay;
+            f.control = control, f.transparent = transparent;
             delay = 0;
+            control = false;
             g.frames.push_back(f);
             if (d + 1 > n)
                 return;
@@ -117,9 +127,11 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
 }
 
 struct GIFCodec : IIOCodec {
+    std::vector<bool> alpha;
     void parse(const uint8_t *p, size_t n, bool final) override
     {
         reset();
+        alpha.clear();
         GIFInfo g;
         gif_read(p, n, g);
         if (!g.header)
@@ -132,13 +144,16 @@ struct GIFCodec : IIOCodec {
             IIODict d, fd;
             d.str(kCGImagePropertyColorModel, "RGB", 3);
             d.i64(kCGImagePropertyDepth, 8);
-            d.b(kCGImagePropertyHasAlpha, true);
+            if (f.transparent)
+                d.b(kCGImagePropertyHasAlpha, true);
             d.i64(kCGImagePropertyPixelWidth, g.w);
             d.i64(kCGImagePropertyPixelHeight, g.h);
             d.str(kCGImagePropertyProfileName, "sRGB IEC61966-2.1", 17);
             IIOAddDelay(fd, f.delay / 100.0);
             CFArrayAppendValue(info, fd.d);
-            d.sub(kCGImagePropertyGIFDictionary, fd);
+            if (f.control)
+                d.sub(kCGImagePropertyGIFDictionary, fd);
+            alpha.push_back(f.transparent);
             props.push_back(d.copy());
             ready.push_back(true);
             orientation.push_back(0);
@@ -155,7 +170,11 @@ struct GIFCodec : IIOCodec {
     bool decode(size_t i, const uint8_t *p, size_t n, IIOPixels &out) override
     {
         SkCodec::Result r;
-        return skia_decode(SkGifDecoder::Decode(SkData::MakeWithCopy(p, n), &r), i, false, out);
+        if (!skia_decode(SkGifDecoder::Decode(SkData::MakeWithCopy(p, n), &r), i, false, out))
+            return false;
+        if (i < alpha.size() && !alpha[i])
+            out.info = kCGImageAlphaNoneSkipLast;
+        return true;
     }
 };
 

@@ -453,32 +453,11 @@ resample(const std::vector<double> &src, size_t w, size_t h, size_t nc, size_t t
 }
 
 CGImageRef
-CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef options)
+IIOCreateScaledImage(CGImageRef full, int orientation, size_t max)
 {
-    if (!s)
-        return NULL;
-    bool always = IIOGetBool(options, kCGImageSourceCreateThumbnailFromImageAlways);
-    bool transform = IIOGetBool(options, kCGImageSourceCreateThumbnailWithTransform);
-    double maxd = 0;
-    IIOGetDouble(options, kCGImageSourceThumbnailMaxPixelSize, &maxd);
-    size_t max = maxd > 0 ? (size_t)maxd : 0;
-    if (always && !max && !transform)
-        return CGImageSourceCreateImageAtIndex(s, i, NULL);
-    int orientation = 1;
-    pthread_mutex_lock(&s->lock);
-    if (s->codec && i < s->codec->orientation.size() && s->codec->orientation[i])
-        orientation = s->codec->orientation[i];
-    pthread_mutex_unlock(&s->lock);
-    if (!transform)
-        orientation = 1;
-
-    CGImageRef full = CGImageSourceCreateImageAtIndex(s, i, NULL);
-    if (!full)
-        return NULL;
     IIOFloatImage f;
     bool ok = IIOReadImage(full, f);
     size_t src_bpc = CGImageGetBitsPerComponent(full);
-    CGImageRelease(full);
     if (!ok || (f.n != 1 && f.n != 3))
         return NULL;
 
@@ -567,4 +546,32 @@ CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRe
     }
     out.set_space(CGColorSpaceRetain(f.space));
     return out.image();
+}
+
+CGImageRef
+CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef options)
+{
+    if (!s)
+        return NULL;
+    bool always = IIOGetBool(options, kCGImageSourceCreateThumbnailFromImageAlways);
+    bool transform = IIOGetBool(options, kCGImageSourceCreateThumbnailWithTransform);
+    double maxd = 0;
+    IIOGetDouble(options, kCGImageSourceThumbnailMaxPixelSize, &maxd);
+    size_t max = maxd > 0 ? (size_t)maxd : 0;
+    if (always && !max && !transform)
+        return CGImageSourceCreateImageAtIndex(s, i, NULL);
+    int orientation = 1;
+    pthread_mutex_lock(&s->lock);
+    if (s->codec && i < s->codec->orientation.size() && s->codec->orientation[i])
+        orientation = s->codec->orientation[i];
+    pthread_mutex_unlock(&s->lock);
+    if (!transform)
+        orientation = 1;
+
+    CGImageRef full = CGImageSourceCreateImageAtIndex(s, i, NULL);
+    if (!full)
+        return NULL;
+    CGImageRef r = IIOCreateScaledImage(full, orientation, max);
+    CGImageRelease(full);
+    return r;
 }

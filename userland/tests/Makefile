@@ -619,6 +619,13 @@ $(OUT)/finch-appkit-draw-test: appkit-draw-test.m
 
 # ImageIO: sources, thumbnails, incremental loading, destinations, property keys
 # (diff host and VM runs; on the host, Finch's with DYLD_FRAMEWORK_PATH).
+# imageio-*-test: GIFs and metadata, each also read and written by macOS's framework.
+all: $(OUT)/finch-imageio-gif-test
+
+$(OUT)/finch-imageio-gif-test: imageio-gif-test.c imageio-dump.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework ImageIO -framework CoreGraphics -framework CoreFoundation
+
 $(OUT)/finch-imageio-test: imageio-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework ImageIO -framework CoreGraphics -framework CoreFoundation   # deprecated keys are still API

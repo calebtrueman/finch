@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * CGImageDestination: images and their properties collected until
- * CGImageDestinationFinalize writes the file (PNG, JPEG or TIFF) to a CFData, a
+ * CGImageDestinationFinalize writes the file (PNG, JPEG, TIFF or GIF) to a CFData, a
  * URL or a data consumer. As Apple's: finalizing with no image, or with more
- * images than the count given at creation, fails and writes nothing.
+ * images than the count given at creation (0: any number), fails and writes
+ * nothing.
  */
 #include "ImageIOInternal.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <algorithm>
 
 struct DestImage {
     CGImageRef image;
@@ -18,7 +20,7 @@ struct DestImage {
 
 struct CGImageDestination {
     IIORuntimeBase base;
-    int format;  /* 0 PNG, 1 JPEG, 2 TIFF */
+    int format;  /* 0 PNG, 1 JPEG, 2 TIFF, 3 GIF */
     size_t count;
     CFMutableDataRef data;
     CFURLRef url;
@@ -81,8 +83,9 @@ CGImageDestinationGetTypeID(void)
 CFArrayRef
 CGImageDestinationCopyTypeIdentifiers(void)
 {
-    const void *v[] = {CFSTR("public.jpeg"), CFSTR("public.png"), CFSTR("public.tiff")};
-    return CFArrayCreate(NULL, v, 3, &kCFTypeArrayCallBacks);
+    const void *v[] = {CFSTR("public.jpeg"), CFSTR("public.png"), CFSTR("com.compuserve.gif"),
+                       CFSTR("public.tiff")};
+    return CFArrayCreate(NULL, v, 4, &kCFTypeArrayCallBacks);
 }
 
 static CGImageDestinationRef
@@ -97,7 +100,11 @@ dest_create(CFStringRef type, size_t count)
         format = 1;
     else if (CFEqual(type, CFSTR("public.tiff")))
         format = 2;
+    else if (CFEqual(type, CFSTR("com.compuserve.gif")))
+        format = 3;
     else
+        return NULL;
+    if (format == 1 && count > 1)  /* the one format Apple's refuses here */
         return NULL;
     CGImageDestinationRef d =
         (CGImageDestinationRef)IIOTypeCreateInstance(CGImageDestinationGetTypeID(), sizeof(struct CGImageDestination));
@@ -146,7 +153,7 @@ CGImageDestinationCreateWithDataConsumer(CGDataConsumerRef consumer, CFStringRef
 void
 CGImageDestinationSetProperties(CGImageDestinationRef d, CFDictionaryRef properties)
 {
-    if (!d)
+    if (!d || !d->images->empty())  /* too late once there is an image, as Apple's */
         return;
     if (d->props)
         CFRelease(d->props);
@@ -209,10 +216,43 @@ CGImageDestinationAddAuxiliaryDataInfo(CGImageDestinationRef d, CFStringRef type
 {
 }
 
+/* A format's sub-dictionary of a property dictionary, or NULL. */
+static CFDictionaryRef
+sub_dictionary(CFDictionaryRef d, CFStringRef key)
+{
+    CFTypeRef v = d ? CFDictionaryGetValue(d, key) : NULL;
+    return v && CFGetTypeID(v) == CFDictionaryGetTypeID() ? (CFDictionaryRef)v : NULL;
+}
+
+static bool
+encode_gif(CGImageDestinationRef d, const std::vector<CGImageRef> &images, std::vector<uint8_t> &out)
+{
+    CFDictionaryRef global = sub_dictionary(d->props, kCGImagePropertyGIFDictionary);
+    std::vector<IIOGIFFrame> frames;
+    for (DestImage &im : *d->images) {
+        IIOGIFFrame f;
+        CFDictionaryRef gif = sub_dictionary(im.props, kCGImagePropertyGIFDictionary);
+        if (!IIOGetDouble(gif, kCGImagePropertyGIFUnclampedDelayTime, &f.delay))
+            IIOGetDouble(gif, kCGImagePropertyGIFDelayTime, &f.delay);
+        CFTypeRef map = gif ? CFDictionaryGetValue(gif, kCGImagePropertyGIFImageColorMap) : NULL;
+        if (map && CFGetTypeID(map) == CFDataGetTypeID())
+            f.colors = (CFDataRef)map;
+        frames.push_back(f);
+    }
+    double loops = 1;
+    IIOGetDouble(global, kCGImagePropertyGIFLoopCount, &loops);
+    loops = loops >= 0 && loops <= 0x10000 ? loops : 1;
+    bool shared = !global || !CFDictionaryContainsKey(global, kCGImagePropertyGIFHasGlobalColorMap) ||
+                  IIOGetBool(global, kCGImagePropertyGIFHasGlobalColorMap);
+    return IIOEncodeGIF(images, frames, (int)loops, shared, "", out);
+}
+
 bool
 CGImageDestinationFinalize(CGImageDestinationRef d)
 {
-    if (!d || d->finalized || d->images->empty() || d->images->size() > d->count)
+    if (!d || d->finalized || d->images->empty() || (d->count && d->images->size() > d->count))
+        return false;
+    if (d->format == 1 && d->images->size() > 1)
         return false;
     d->finalized = true;
     std::vector<IIOEncodeOptions> opts;
@@ -220,8 +260,8 @@ CGImageDestinationFinalize(CGImageDestinationRef d)
     int compression = 1;
     for (DestImage &im : *d->images) {
         IIOEncodeOptions o;
-        if (!IIOGetDouble(im.props, kCGImageDestinationLossyCompressionQuality, &o.quality))
-            IIOGetDouble(d->props, kCGImageDestinationLossyCompressionQuality, &o.quality);
+        /* only the image's own: Apple's ignores these on the destination */
+        IIOGetDouble(im.props, kCGImageDestinationLossyCompressionQuality, &o.quality);
         IIOGetDouble(im.props, kCGImagePropertyDPIWidth, &o.dpi_x);
         IIOGetDouble(im.props, kCGImagePropertyDPIHeight, &o.dpi_y);
         double v;
@@ -231,20 +271,27 @@ CGImageDestinationFinalize(CGImageDestinationRef d)
         if (png && CFGetTypeID(png) == CFDictionaryGetTypeID() &&
             IIOGetDouble((CFDictionaryRef)png, kCGImagePropertyPNGInterlaceType, &v))
             o.interlace = v != 0;
-        /* TIFF's compression: {TIFF} Compression, on the image or the destination */
-        for (CFDictionaryRef p : {im.props, d->props}) {
-            CFTypeRef tiff = p ? CFDictionaryGetValue(p, kCGImagePropertyTIFFDictionary) : NULL;
-            if (tiff && CFGetTypeID(tiff) == CFDictionaryGetTypeID() &&
-                IIOGetDouble((CFDictionaryRef)tiff, kCGImagePropertyTIFFCompression, &v)) {
-                compression = (int)v;
-                break;
+        if (IIOGetDouble(sub_dictionary(im.props, kCGImagePropertyTIFFDictionary), kCGImagePropertyTIFFCompression, &v))
+            compression = (int)v;
+        opts.push_back(o);
+        /* a smaller image when asked; GIF has nowhere to say which way is up */
+        double max = 0;
+        if (!IIOGetDouble(im.props, kCGImageDestinationImageMaxPixelSize, &max))
+            IIOGetDouble(d->props, kCGImageDestinationImageMaxPixelSize, &max);
+        int turn = d->format == 3 ? o.orientation : 0;
+        size_t longer = std::max(CGImageGetWidth(im.image), CGImageGetHeight(im.image));
+        if (turn > 1 || (max >= 1 && max < (double)longer)) {
+            CGImageRef made = IIOCreateScaledImage(im.image, turn, max >= 1 ? (size_t)max : 0);
+            if (made) {
+                CGImageRelease(im.image);
+                im.image = made;
             }
         }
-        opts.push_back(o);
         images.push_back(im.image);
     }
     std::vector<uint8_t> out;
-    bool ok = d->format == 2   ? IIOEncodeTIFF(images, opts, compression, out)
+    bool ok = d->format == 3   ? encode_gif(d, images, out)
+              : d->format == 2   ? IIOEncodeTIFF(images, opts, compression, out)
               : d->format == 0 ? IIOEncodePNG(images[0], opts[0], out)
                                : IIOEncodeJPEG(images[0], opts[0], out);
     if (!ok)

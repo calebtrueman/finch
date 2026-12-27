@@ -204,6 +204,24 @@ IIO_PRIVATE bool IIOEncodeJPEG(CGImageRef im, const IIOEncodeOptions &o, std::ve
 IIO_PRIVATE bool IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncodeOptions> &o, int compression,
                                std::vector<uint8_t> &out);
 
+/*
+ * GIF: every image a frame. `loops` as {GIF} LoopCount says it (0 for ever, 1
+ * for no loop extension); one palette for all when `shared`; `xmp` is an XMP
+ * packet's x:xmpmeta element, or empty.
+ */
+struct IIOGIFFrame {
+    double delay = 0;           /* seconds */
+    CFDataRef colors = NULL;    /* {GIF} ImageColorMap: RGB triples (borrowed) */
+};
+IIO_PRIVATE bool IIOEncodeGIF(const std::vector<CGImageRef> &images, const std::vector<IIOGIFFrame> &frames, int loops,
+                              bool shared, const std::string &xmp, std::vector<uint8_t> &out);
+
+/*
+ * The image turned upright from an EXIF orientation (0 or 1: as it is) and
+ * scaled down to at most `max` pixels on its longer side (0: any size).
+ */
+IIO_PRIVATE CGImageRef IIOCreateScaledImage(CGImageRef im, int orientation, size_t max);
+
 /* Delay times, as GIF and WebP report them. */
 IIO_PRIVATE void IIOAddDelay(IIODict &d, double unclamped);
 
