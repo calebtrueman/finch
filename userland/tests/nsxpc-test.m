@@ -373,7 +373,7 @@ test_interruption(NSXPCConnection *c, int *interruptions)
     servicePid = [info[@"pid"] intValue];
     [p delayedReply:10 reply:^(NSString *a) { replied = YES; dispatch_semaphore_signal(s); }];
     usleep(200000);
-    kill(servicePid, SIGKILL);
+    if (servicePid > 0) kill(servicePid, SIGKILL);   /* (0 would be this process group) */
     check(wait_for(s) && !replied, @"a pending reply fails");
     printf("  its error: %s %ld\n", err.domain.UTF8String, (long)err.code);   /* Apple names the pid or not, by timing */
     usleep(300000);
@@ -433,6 +433,57 @@ test_invalidation(NSXPCConnection *c, int *invalidations, int *interruptions)
     [c invalidate];
     usleep(100000);
     check(*invalidations == 1, @"invalidating again does nothing");
+}
+
+/* NSXPCConnection's private methods for instances of a service, as WebKit-like clients use them. */
+@interface NSXPCConnection (FinchTestPrivate)
+- (void)_setUUID:(NSUUID *)uuid;
+- (void)_setLanguages:(NSArray<NSString *> *)languages;
+- (void)_killConnection:(int)signal;
+@end
+
+static NSXPCConnection *
+instance_connection(NSUUID *uuid, NSArray<NSString *> *languages, dispatch_semaphore_t interrupted)
+{
+    NSXPCConnection *c = [[NSXPCConnection alloc] initWithServiceName:FINCH_NSXPC_SERVICE];
+    c.remoteObjectInterface = FinchXPCTestInterface();
+    c.interruptionHandler = ^{ dispatch_semaphore_signal(interrupted); };
+    [c _setUUID:uuid];
+    [c _setLanguages:languages];
+    [c resume];
+    return c;
+}
+
+static NSDictionary *
+info_of(NSXPCConnection *c)
+{
+    __block NSDictionary *info = nil;
+    [[c synchronousRemoteObjectProxyWithErrorHandler:^(NSError *e) { print_error(@"unexpected error", e); }]
+        serverInfo:^(NSDictionary *d) { info = d; }];
+    return info;
+}
+
+static void
+test_instances(void)
+{
+    printf("-- instances of the service\n");
+    dispatch_semaphore_t interrupted = dispatch_semaphore_create(0), other = dispatch_semaphore_create(0);
+    NSUUID *one = [NSUUID UUID], *two = [NSUUID UUID];
+    NSXPCConnection *a = instance_connection(one, @[@"fr", @"de"], interrupted);
+    NSDictionary *ia = info_of(a);
+    NSXPCConnection *b = instance_connection(one, @[@"fr", @"de"], other), *c = instance_connection(two, @[@"ja"], other);
+    NSDictionary *ib = info_of(b), *ic = info_of(c);
+    int pa = [ia[@"pid"] intValue], pb = [ib[@"pid"] intValue], pc = [ic[@"pid"] intValue];
+    check(pa > 0 && pa == pb, @"connections with one UUID share a process");
+    check(pc > 0 && pc != pa, @"another UUID has its own");
+    printf("localizations: %s; %s\n", [ia[@"localizations"] componentsJoinedByString:@","].UTF8String,
+        [ic[@"localizations"] componentsJoinedByString:@","].UTF8String);
+    [b invalidate];
+    [a _killConnection:SIGKILL];
+    check(wait_for(interrupted), @"killing one interrupts its connection");
+    check([info_of(c)[@"pid"] intValue] == pc, @"and leaves the other");
+    [a invalidate];
+    [c invalidate];
 }
 
 static void
@@ -587,6 +638,7 @@ main(void)
         test_secure_coding(c, &interruptions);
         test_interruption(c, &interruptions);
         test_invalidation(c, &invalidations, &interruptions);
+        test_instances();
         test_missing_service();
     }
     printf("%s\n", failures ? "FAILED" : "PASSED: NSXPCConnection");

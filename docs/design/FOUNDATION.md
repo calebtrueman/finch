@@ -647,7 +647,9 @@ optional attribute providers; it does not load a missing UI framework.
   `Contents/XPCServices` and asks finch-init (op `xpc-service`) to load it as
   an on-demand job serving that Mach service, as the caller's user, in the
   caller's domain (finch-init checks the bundle is inside the caller's app).
-  Stickies' StickiesMigration service runs this way. Not yet: `NSProgress`
+  Stickies' StickiesMigration service runs this way. Since 2026-12-27 services
+  in frameworks and several instances of one work too (`XPC.md`, "XPC
+  services"). Not yet: `NSProgress`
   returns, timeouts and code-signing requirements.
 - 2026-10-15: Foundation API gaps. Added localized bundle lookup and resource
   paths; byte-count formatting from measurements; length, mass and energy

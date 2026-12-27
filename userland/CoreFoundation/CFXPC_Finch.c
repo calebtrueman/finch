@@ -190,3 +190,76 @@ _CFXPCCreateCFObjectFromXPCMessage(xpc_object_t message)
     if (!message || xpc_get_type(message) != XPC_TYPE_DICTIONARY) return NULL;
     return _CFXPCCreateCFObjectFromXPCObject(xpc_dictionary_get_value(message, MESSAGE_KEY));
 }
+
+/*
+ * The languages an app runs in, for its XPC services: the client puts its main
+ * bundle's into the dictionary it gives xpc_connection_set_bootstrap(), and a service
+ * whose Info.plist has CFBundleFollowParentLocalization uses them in place of its own
+ * (CFBundle_Locale.c). The keys are Apple's.
+ */
+#define BUNDLE_ENTRY    "_NSBundleEntry"
+#define BUNDLE_LANGUAGES "MainBundleLanguages"
+
+CF_PRIVATE CFArrayRef _CFBundleCopyLanguageSearchListInBundle(CFBundleRef bundle);
+CF_PRIVATE CFArrayRef _CFBundleCopyXPCBootstrapMainBundleLanguages(void);
+CF_EXPORT void _CFBundleSetupXPCBootstrap(xpc_object_t bootstrap);
+CF_EXPORT void _CFBundleSetupXPCBootstrapWithLanguages(xpc_object_t bootstrap, CFArrayRef languages);
+xpc_object_t xpc_copy_bootstrap(void);
+
+void
+_CFBundleSetupXPCBootstrapWithLanguages(xpc_object_t bootstrap, CFArrayRef languages)
+{
+    xpc_object_t list = xpc_array_create(NULL, 0);
+    char name[128];
+    for (CFIndex i = 0; i < CFArrayGetCount(languages); i++) {
+        if (CFStringGetCString((CFStringRef)CFArrayGetValueAtIndex(languages, i), name, sizeof(name), kCFStringEncodingUTF8))
+            xpc_array_set_string(list, XPC_ARRAY_APPEND, name);
+    }
+    if (xpc_array_get_count(list) > 0) {
+        xpc_object_t entry = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_value(entry, BUNDLE_LANGUAGES, list);
+        xpc_dictionary_set_value(bootstrap, BUNDLE_ENTRY, entry);
+        xpc_release(entry);
+    }
+    xpc_release(list);
+}
+
+void
+_CFBundleSetupXPCBootstrap(xpc_object_t bootstrap)
+{
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    CFArrayRef languages = bundle ? _CFBundleCopyLanguageSearchListInBundle(bundle) : NULL;
+    if (languages) {
+        _CFBundleSetupXPCBootstrapWithLanguages(bootstrap, languages);
+        CFRelease(languages);
+    }
+}
+
+/* The client's languages, or NULL if this isn't an XPC service that was given any. */
+CFArrayRef
+_CFBundleCopyXPCBootstrapMainBundleLanguages(void)
+{
+    static CFArrayRef languages;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        xpc_object_t bootstrap = xpc_copy_bootstrap();
+        if (!bootstrap) return;
+        xpc_object_t entry = xpc_dictionary_get_dictionary(bootstrap, BUNDLE_ENTRY);
+        xpc_object_t list = entry ? xpc_dictionary_get_array(entry, BUNDLE_LANGUAGES) : NULL;
+        if (list) {
+            CFMutableArrayRef found = CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeArrayCallBacks);
+            xpc_array_apply(list, ^bool(size_t i, xpc_object_t value) {
+                const char *s = xpc_string_get_string_ptr(value);
+                CFStringRef name = s ? CFStringCreateWithCString(kCFAllocatorSystemDefault, s, kCFStringEncodingUTF8) : NULL;
+                if (name) {
+                    CFArrayAppendValue(found, name);
+                    CFRelease(name);
+                }
+                return true;
+            });
+            languages = found;
+        }
+        xpc_release(bootstrap);
+    });
+    return languages ? (CFArrayRef)CFRetain(languages) : NULL;
+}

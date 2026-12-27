@@ -1,0 +1,42 @@
+CFBundle_Locale.c: a bundle that follows its parent's localization (an XPC service with
+CFBundleFollowParentLocalization) takes the languages its client passed in the XPC
+bootstrap dictionary, as Apple's CoreFoundation does; swift-corelibs leaves that empty.
+
+diff --git a/Sources/CoreFoundation/CFBundle_Locale.c b/Sources/CoreFoundation/CFBundle_Locale.c
+--- a/Sources/CoreFoundation/CFBundle_Locale.c
++++ b/Sources/CoreFoundation/CFBundle_Locale.c
+@@ -61,6 +61,10 @@
+     return allowMixed;
+ }
+ 
++#if TARGET_OS_MAC
++CF_PRIVATE CFArrayRef _CFBundleCopyXPCBootstrapMainBundleLanguages(void);
++#endif
++
+ static Boolean CFBundleFollowParentLocalization(void) {
+     static Boolean followParent = false;
+     static dispatch_once_t once = 0;
+@@ -511,6 +515,12 @@
+     }
+     __CFUnlock(&bundle->_lock);
+     
++#if TARGET_OS_MAC
++    // Finch: an XPC service that follows its app has the app's (CFXPC_Finch.c).
++    if (bundle == CFBundleGetMainBundle() && CFBundleFollowParentLocalization()) {
++        result = _CFBundleCopyXPCBootstrapMainBundleLanguages();
++    }
++#endif
+ 
+     if (!result) {
+         result = _copyBundleLocalizationsFromResources(bundle);
+@@ -831,6 +841,10 @@
+     // If CFBundleAllowMixedLocalizations is set, then we do not check the main bundle. If considerMain is not set (we've entered through the API that specifically ignores the main bundle), then do not check the main bundle.
+     if (considerMain && !CFBundleAllowMixedLocalizations()) {
+         if (CFBundleFollowParentLocalization()) {
++#if TARGET_OS_MAC
++            // Finch: the languages of the app this XPC service works for (CFXPC_Finch.c).
++            mainBundleLangs = _CFBundleCopyXPCBootstrapMainBundleLanguages();
++#endif
+         } else {
+             CFBundleRef mainBundle = CFBundleGetMainBundle();
+             if (mainBundle) {

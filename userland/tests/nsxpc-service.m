@@ -91,6 +91,7 @@ static NSMutableArray *anonymousListeners;
         @"peerUid": @(c.effectiveUserIdentifier),
         @"peerGid": @(c.effectiveGroupIdentifier),
         @"serviceName": c.serviceName ?: @"(null)",
+        @"localizations": [NSBundle mainBundle].localizations,
     });
 }
 

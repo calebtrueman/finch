@@ -33,6 +33,14 @@
 
 #include "Foundation_Finch.h"
 
+/* libxpc and CoreFoundation, not in the SDK's headers */
+extern void xpc_connection_set_instance(xpc_connection_t connection, uuid_t instance);
+extern void xpc_connection_set_bootstrap(xpc_connection_t connection, xpc_object_t bootstrap);
+extern void xpc_connection_kill(xpc_connection_t connection, int signal);
+extern char *xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
+extern void _CFBundleSetupXPCBootstrap(xpc_object_t bootstrap);
+extern void _CFBundleSetupXPCBootstrapWithLanguages(xpc_object_t bootstrap, CFArrayRef languages);
+
 /* libobjc: a protocol method's extended type encoding. */
 const char *_protocol_getMethodTypeEncoding(Protocol *proto, SEL sel, BOOL isRequiredMethod, BOOL isInstanceMethod);
 /* libxpc SPI. */
@@ -1327,7 +1335,8 @@ static __thread NSXPCConnection *current_connection;
     NSString *_serviceName;
     NSString *_listenerName;           /* peers: the Mach service they came in on */
     NSXPCListenerEndpoint *_endpoint;
-    uint64_t _flags;
+    BOOL _mach;                      /* a Mach service, not an XPC service */
+    xpc_object_t _bootstrap;
     os_unfair_lock _lock;
     NSXPCInterface *_exportedInterface, *_remoteObjectInterface;
     id _exportedObject;
@@ -1379,7 +1388,7 @@ static __thread NSXPCConnection *current_connection;
     if (!(self = [super init])) return nil;
     _kind = FinchXPCNamed;
     _serviceName = [name copy];
-    _flags = flags;
+    _mach = mach;
     [self _setUp:[@"com.apple.NSXPCConnection.user." stringByAppendingString:name ?: @""]];
     if (mach) _xconn = xpc_connection_create_mach_service(name.UTF8String, _queue, flags);
     else _xconn = xpc_connection_create(name.UTF8String, _queue);
@@ -1439,6 +1448,7 @@ static __thread NSXPCConnection *current_connection;
 - (void)dealloc
 {
     if (_xconn) xpc_release(_xconn);
+    if (_bootstrap) xpc_release(_bootstrap);
     if (_queue) dispatch_release(_queue);
     [_serviceName release];
     [_listenerName release];
@@ -1542,12 +1552,22 @@ LOCKED_SETTER(FinchXPCHandler, setInvalidationHandler:, invalidationHandler, cop
     return [NSString stringWithFormat:@"<%s: %p> %@", object_getClassName(self), self, [self _connectionDescription]];
 }
 
+/* Why the service couldn't be looked up, or nil. */
+- (NSString *)_lookupFailure
+{
+    if (_lookupFailed) return @"Connection init failed at lookup with error 3 - No such process";
+    char *reason = _kind == FinchXPCNamed && _xconn ? xpc_connection_copy_invalidation_reason(_xconn) : NULL;
+    NSString *s = reason && strncmp(reason, "Connection init failed at lookup", 32) == 0 ? [NSString stringWithUTF8String:reason] : nil;
+    free(reason);
+    return s;
+}
+
 - (NSError *)_errorWithCode:(NSInteger)code
 {
     NSString *d;
     if (code == NSXPCConnectionInterrupted) d = [self _connectionDescription];
     else if (code == NSXPCConnectionReplyInvalid) d = [NSString stringWithFormat:@"The reply from the %@ was invalid.", [self _connectionDescription]];
-    else if (_lookupFailed) d = [NSString stringWithFormat:@"The %@ was invalidated: Connection init failed at lookup with error 3 - No such process.", [self _connectionDescription]];
+    else if ([self _lookupFailure]) d = [NSString stringWithFormat:@"The %@ was invalidated: %@.", [self _connectionDescription], [self _lookupFailure]];
     else if (_invalidatedHere) d = [NSString stringWithFormat:@"The %@ was invalidated from this process.", [self _connectionDescription]];
     else d = [NSString stringWithFormat:@"The %@ was invalidated.", [self _connectionDescription]];
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{NSDebugDescriptionErrorKey: d}];
@@ -2053,8 +2073,9 @@ unsupported(const char *type, SEL sel)
     _activated = YES;
     os_unfair_lock_unlock(&_lock);
     if (!_xconn) return;
-    if (first && _kind == FinchXPCNamed && !(_flags & XPC_CONNECTION_MACH_SERVICE_LISTENER)) {
-        /* As Apple's, a service that can't be looked up invalidates the connection. */
+    if (first && _kind == FinchXPCNamed && _mach) {
+        /* As Apple's, a Mach service that can't be looked up invalidates the connection.
+         * (For an XPC service, libxpc does that.) */
         mach_port_t port = MACH_PORT_NULL;
         if (bootstrap_look_up(bootstrap_port, _serviceName.UTF8String, &port) != KERN_SUCCESS) {
             os_unfair_lock_lock(&_lock);
@@ -2096,6 +2117,45 @@ unsupported(const char *type, SEL sel)
         [self release];
     });
 }
+
+/* MARK: XPC service instances (private) */
+
+/* Before resuming: connect to the instance of the service with this UUID. */
+- (void)_setUUID:(NSUUID *)uuid
+{
+    uuid_t bytes;
+    [uuid getUUIDBytes:bytes];
+    if (_xconn) xpc_connection_set_instance(_xconn, bytes);
+}
+
+/* What the service's process gets from xpc_copy_bootstrap(). */
+- (void)_setBootstrapObject:(xpc_object_t)object forKey:(NSString *)key
+{
+    os_unfair_lock_lock(&_lock);
+    if (!_bootstrap) _bootstrap = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_value(_bootstrap, key.UTF8String, object);
+    if (_xconn) xpc_connection_set_bootstrap(_xconn, _bootstrap);
+    os_unfair_lock_unlock(&_lock);
+}
+
+/* The languages for a service that follows its client's; nil for this app's. */
+- (void)_setLanguages:(NSArray<NSString *> *)languages
+{
+    os_unfair_lock_lock(&_lock);
+    if (!_bootstrap) _bootstrap = xpc_dictionary_create(NULL, NULL, 0);
+    if (languages) _CFBundleSetupXPCBootstrapWithLanguages(_bootstrap, (CFArrayRef)languages);
+    else _CFBundleSetupXPCBootstrap(_bootstrap);
+    if (_xconn) xpc_connection_set_bootstrap(_xconn, _bootstrap);
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)_killConnection:(int)signal
+{
+    if (_xconn) xpc_connection_kill(_xconn, signal);
+}
+
++ (void)beginTransaction { xpc_transaction_begin(); }
++ (void)endTransaction { xpc_transaction_end(); }
 
 - (void)scheduleSendBarrierBlock:(void (^)(void))block
 {
@@ -2219,24 +2279,10 @@ service_peer(xpc_connection_t peer)
     [service_listener _acceptPeer:peer];
 }
 
-/* An XPC service's main loop, as Apple's: check in the service launchd (or
- * finch-init) started this process for and serve it forever, on the main
- * run loop when the bundle's XPCService RunLoopType asks for NSRunLoop. */
+/* Serve what launchd (or finch-init) started this process for, forever, on the run
+ * loop the bundle's XPCService RunLoopType asks for. */
 - (void)_runService __attribute__((noreturn))
 {
-    NSDictionary *info = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"XPCService"];
-    BOOL runLoop = [info isKindOfClass:[NSDictionary class]] && [[info objectForKey:@"RunLoopType"] isEqual:@"NSRunLoop"];
-    if (runLoop) {
-        const char *name = getenv("XPC_SERVICE_NAME");
-        xpc_connection_t l = name ? xpc_connection_create_mach_service(name, dispatch_get_main_queue(), XPC_CONNECTION_MACH_SERVICE_LISTENER) : NULL;
-        if (l) {
-            xpc_connection_set_event_handler(l, ^(xpc_object_t event) {
-                if (xpc_get_type(event) == XPC_TYPE_CONNECTION) service_peer(event);
-            });
-            xpc_connection_resume(l);
-            for (;;) [[NSRunLoop currentRunLoop] run];
-        }
-    }
     xpc_main(service_peer);
 }
 
