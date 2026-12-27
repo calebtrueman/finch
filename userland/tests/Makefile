@@ -782,6 +782,13 @@ $(OUT)/finch-ct-layout-test: ct-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework CoreFoundation
 
+# CFNetwork's C interface to URL loading, as WebKit uses it.
+all: $(OUT)/finch-cfurl-loading-test
+$(OUT)/finch-cfurl-loading-test: cfurl-loading-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CFNetwork
+	codesign -f -s - $@ 2>/dev/null
+
 # What WebKit asks of CoreGraphics (styles, delegate contexts, conic shadings, continuous corners).
 all: $(OUT)/finch-cgstyle-test
 $(OUT)/finch-cgstyle-test: cgstyle-test.m
@@ -2036,3 +2043,10 @@ $(OVERLAY_TESTS): $(OUT)/finch-%: %.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -o $@ $<
 	codesign -f -s - -i org.finch.test.$(patsubst %-test,%,$*) $@
+
+# NSURLConnection's delegate, from a server on this machine, and what WebKit asks of the loading classes.
+all: $(OUT)/finch-urlconnection-test
+$(OUT)/finch-urlconnection-test: urlconnection-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CFNetwork
+	codesign -f -s - $@ 2>/dev/null

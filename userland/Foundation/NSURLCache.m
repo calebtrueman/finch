@@ -153,6 +153,7 @@ static NSURLCache *shared_cache;
     [super dealloc];
 }
 
+- (NSURL *)_finchDirectory { return _directory; }
 - (NSUInteger)memoryCapacity { return _memoryCapacity; }
 - (void)setMemoryCapacity:(NSUInteger)c { @synchronized(self) { _memoryCapacity = c; [self _trim]; } }
 - (NSUInteger)diskCapacity { return _diskCapacity; }
@@ -578,7 +579,7 @@ _FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, 
     for (Class c in [NSURLProtocol _finchRegisteredClasses])
         if (![classes containsObject:c])
             [classes addObject:c];
-    NSURLCache *cache = configuration.URLCache;
+    NSURLCache *cache = [request _finchPropertyForKey:@"_FinchURLCache"] ?: configuration.URLCache;
     NSURLRequestCachePolicy cachePolicy = request.cachePolicy;
     if (cachePolicy == NSURLRequestUseProtocolCachePolicy && configuration.requestCachePolicy != NSURLRequestUseProtocolCachePolicy)
         cachePolicy = configuration.requestCachePolicy;

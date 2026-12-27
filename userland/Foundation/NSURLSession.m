@@ -142,6 +142,19 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
     r->_properties = [_properties mutableCopy];
 }
 
+/* Becomes what `r` is (for an init that wraps it). */
+- (void)_finchAdopt:(NSURLRequest *)r
+{
+    [_URL release];
+    [_mainDocumentURL release];
+    [_method release];
+    [_headers release];
+    [_body release];
+    [_bodyStream release];
+    [_properties release];
+    [r _finchCopyTo:self];
+}
+
 - (id)copyWithZone:(NSZone *)zone
 {
     if ([self class] == [NSURLRequest class])
@@ -315,13 +328,18 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 }
 - (void)setHTTPBody:(NSData *)body
 {
+    /* (a request has a body or a stream, not both) */
     [_body autorelease];
     _body = [body copy];
+    [_bodyStream autorelease];
+    _bodyStream = nil;
 }
 - (void)setHTTPBodyStream:(NSInputStream *)s
 {
     [_bodyStream autorelease];
     _bodyStream = [s retain];
+    [_body autorelease];
+    _body = nil;
 }
 - (void)setHTTPShouldHandleCookies:(BOOL)f { _handlesCookies = f; }
 - (void)setHTTPShouldUsePipelining:(BOOL)f { _pipelining = f; }
@@ -2358,11 +2376,15 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         current_transaction_metrics = nil;
         return d;
     }
-    if ([scheme isEqualToString:@"data"]) {
+    BOOL about = [scheme isEqualToString:@"about"]; /* (always an empty page) */
+    if (about || [scheme isEqualToString:@"data"]) {
         NSURLSessionTaskTransactionMetrics *metrics = [current_metrics_collector beginTransactionForRequest:request];
         current_transaction_metrics = metrics;
         [metrics _finchSetDate:metric_now() field:FinchMetricRequestStart];
-        NSData *d = load_data_url(url, outResponse);
+        NSData *d = about ? [NSData data] : load_data_url(url, outResponse);
+        if (about)
+            *outResponse = [[[NSURLResponse alloc] initWithURL:url MIMEType:@"text/html" expectedContentLength:0
+                                              textEncodingName:nil] autorelease];
         if (!d)
             *outError = url_error(NSURLErrorBadURL, url, @"bad URL");
         [metrics _finchSetDate:metric_now() field:FinchMetricRequestEnd];
@@ -2392,7 +2414,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         current_transaction_metrics = metrics;
         NSHTTPURLResponse *resp = nil;
         NSInteger code = 0;
-        NSHTTPCookieStorage *jar = [r HTTPShouldHandleCookies] ? cookie_store() : nil;
+        /* (a storage session's, when the request was given one: CFNetwork's _CFURLRequestSetStorageSession) */
+        NSHTTPCookieStorage *jar = [r HTTPShouldHandleCookies] ? [r _finchPropertyForKey:@"_FinchCookieStorage"] ?: cookie_store() : nil;
         if (jar && ![r valueForHTTPHeaderField:@"Cookie"]) {
             NSString *cookie = [NSHTTPCookie requestHeaderFieldsWithCookies:[jar cookiesForURL:[r URL]]][@"Cookie"];
             if (cookie)
@@ -2750,6 +2773,7 @@ _FinchURLLoadAsync(void (^block)(void))
     void (^_completion)(id, NSURLResponse *, NSError *);
     NSString *_description;
     float _priority;
+    int64_t _sent; /* of the request's body */
     Download *_loading;              /* a download's, while it loads */
     Transfer *_transfer;             /* any load's */
     NSDictionary *_resumeInfo;       /* a resumed download's resume data */
@@ -2811,7 +2835,7 @@ _FinchURLLoadAsync(void (^block)(void))
 }
 - (BOOL)_finchEverResumed { return _everResumed; }
 - (int64_t)countOfBytesReceived { return _received; }
-- (int64_t)countOfBytesSent { return 0; }
+- (int64_t)countOfBytesSent { return _sent; }
 - (int64_t)countOfBytesExpectedToSend { return 0; }
 - (int64_t)countOfBytesExpectedToReceive { return _expected; }
 - (NSString *)taskDescription { return _description; }
@@ -2955,6 +2979,16 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           [_response autorelease];
           _response = [response retain];
           _expected = [response expectedContentLength];
+      }
+      /* (the body went before the answer came: told of once, whole) */
+      int64_t body = (int64_t)[[self originalRequest] HTTPBody].length;
+      if (body && !_sent) {
+          _sent = body;
+          if ([d respondsToSelector:@selector(URLSession:task:didSendBodyData:totalBytesSent:totalBytesExpectedToSend:)])
+              [session.delegateQueue addOperationWithBlock:^{
+                [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didSendBodyData:body totalBytesSent:body
+                                   totalBytesExpectedToSend:body];
+              }];
       }
       if (!asks)
           return YES;

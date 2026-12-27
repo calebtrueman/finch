@@ -4,7 +4,7 @@
 # HTTP read stream (CFHTTPStream.c), socket streams (which CoreFoundation's
 # CFStreamCreatePairWithSocketToHost comes to, as on macOS), CFHost, Bonjour
 # (CFNetServices.c, over dns_sd), proxies (SystemConfiguration's settings), FTP and
-# CFNetDiagnostics. TLS is OpenSSL (corecrypto's build), linked in with its symbols
+# CFNetDiagnostics; CFURLLoading.m is the C face of Foundation's URL loading. TLS is OpenSSL (corecrypto's build), linked in with its symbols
 # hidden, as Foundation's. CFNetworkConstants.c has Apple's constant values.
 #   userland/CFNetwork/build.sh -> build/root/System/Library/Frameworks/CFNetwork.framework
 set -euo pipefail
@@ -21,6 +21,7 @@ CFLAGS="-I${OPENSSL}/include -I${FINCH_ROOT}/build/src/openssl/include" \
     "${HERE}"/CFNetworkConstants.c "${HERE}"/CFHTTPMessage.c "${HERE}"/CFHTTPAuthentication.c \
     "${HERE}"/CFHTTPStream.c "${HERE}"/CFSocketStream.c "${HERE}"/CFHost.c "${HERE}"/CFNetServices.c \
     "${HERE}"/CFProxySupport.c "${HERE}"/CFFTPStream.c "${HERE}"/CFNetDiagnostics.c \
+    "${HERE}"/CFURLLoading.m \
     -- -framework CoreFoundation -framework Foundation -framework SystemConfiguration -Wl,-reexport_framework,Foundation \
     -L"${OPENSSL}" -Wl,-hidden-lssl -Wl,-hidden-lcrypto -Wl,-no_warn_inits
 # Apple's bundle version (its User-Agent's "CFNetwork/..."), apart from the dylib's.

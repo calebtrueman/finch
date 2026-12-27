@@ -47,6 +47,7 @@ CFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -g
     -Wno-objc-missing-super-calls -Wno-sign-compare -Wno-objc-method-access
     -I"${SDKROOT}/usr/include/libxml2" -I"${OPENSSL}/include" -I"${FINCH_ROOT}/build/src/openssl/include"
     -I"${CMARK_SRC}/src" -I"${CMARK_BUILD}/src" -I"${CMARK_SRC}/extensions" -I"${CMARK_BUILD}/extensions"
+    -I"${OBJ}"
     -DNGHTTP2_STATICLIB -I"${NGHTTP2}/include" -DNGHTTP3_STATICLIB -I"${NGHTTP3}/include")
 
 # CommonMark parsing for NSAttributedString's Markdown constructors. cmark-gfm
@@ -62,6 +63,7 @@ cmake --build "${CMARK_BUILD}" --target libcmark-gfm_static libcmark-gfm-extensi
 
 log "compiling"
 rm -rf "${OBJ}" && mkdir -p "${OBJ}"
+"${HERE}/publicsuffix.sh" "${OBJ}/public-suffixes.inc"
 for f in "${HERE}"/*.m; do
     "${CC}" "${CFLAGS[@]}" -c "$f" -o "${OBJ}/$(basename "${f%.m}").o"
 done

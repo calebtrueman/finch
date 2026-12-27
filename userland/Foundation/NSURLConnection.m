@@ -3,25 +3,200 @@
  * NSURLConnection, the URL loading system's older interface, over NSURLSession (as
  * Apple's is now). A connection loads its request and tells its delegate, on the run
  * loop it was scheduled on (the creating thread's, in the default mode, unless
- * scheduled elsewhere) or on its delegate queue: the response, the data, then the
- * end or the failure. The synchronous and block forms wait on, or call back with,
- * the same load.
+ * scheduled elsewhere) or on its delegate queue: redirections, authentication, the
+ * response, the data as it comes, then the end or the failure. The synchronous and
+ * block forms wait on, or call back with, the same load.
+ *
+ * Every connection's task is in one session (Loader), whose delegate passes each call
+ * on to the connection it's for.
  */
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
+
+@interface NSURLProtocol (FinchPrivate)
++ (NSArray<Class> *)_finchRegisteredClasses;
+@end
+
+@interface NSURLConnection (FinchLoading)
+- (void)_finchDeliver:(void (^)(void))block;
+- (void)_finchTell:(void (^)(id delegate))block;
+- (void)_finchChallenge:(NSURLAuthenticationChallenge *)challenge
+             completion:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completion;
+- (void)_finchRedirect:(NSHTTPURLResponse *)response to:(NSURLRequest *)request completion:(void (^)(NSURLRequest *))completion;
+- (void)_finchEnd:(NSError *)error;
+@end
+
+/* A challenge's answers, to the session's completion handler (once). */
+@interface _FinchChallengeSender : NSObject <NSURLAuthenticationChallengeSender> {
+@public
+    void (^_completion)(NSURLSessionAuthChallengeDisposition, NSURLCredential *);
+}
+@end
+
+@implementation _FinchChallengeSender
+- (void)dealloc
+{
+    [self _answer:NSURLSessionAuthChallengeCancelAuthenticationChallenge credential:nil];
+    [super dealloc];
+}
+- (void)_answer:(NSURLSessionAuthChallengeDisposition)disposition credential:(NSURLCredential *)credential
+{
+    void (^completion)(NSURLSessionAuthChallengeDisposition, NSURLCredential *) = nil;
+    @synchronized(self) {
+        completion = _completion;
+        _completion = nil;
+    }
+    if (completion)
+        completion(disposition, credential);
+    [completion release];
+}
+- (void)useCredential:(NSURLCredential *)c forAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+{
+    [self _answer:NSURLSessionAuthChallengeUseCredential credential:c];
+}
+- (void)continueWithoutCredentialForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+{
+    [self _answer:NSURLSessionAuthChallengeUseCredential credential:nil];
+}
+- (void)cancelAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+{
+    [self _answer:NSURLSessionAuthChallengeCancelAuthenticationChallenge credential:nil];
+}
+- (void)performDefaultHandlingForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+{
+    [self _answer:NSURLSessionAuthChallengePerformDefaultHandling credential:nil];
+}
+- (void)rejectProtectionSpaceAndContinueWithChallenge:(NSURLAuthenticationChallenge *)challenge
+{
+    [self _answer:NSURLSessionAuthChallengeRejectProtectionSpace credential:nil];
+}
+@end
+
+@interface _FinchConnectionLoader : NSObject <NSURLSessionDataDelegate> {
+    NSURLSession *_session;
+    NSMapTable<NSURLSessionTask *, NSURLConnection *> *_connections;
+}
+@end
+
+@implementation _FinchConnectionLoader
+
++ (_FinchConnectionLoader *)shared
+{
+    static _FinchConnectionLoader *loader;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ loader = [self new]; });
+    return loader;
+}
+
+- (instancetype)init
+{
+    if ((self = [super init])) {
+        _connections = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _session = [[NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]
+                                                  delegate:self delegateQueue:nil] retain];
+    }
+    return self;
+}
+
+- (NSURLSessionTask *)taskForConnection:(NSURLConnection *)connection request:(NSURLRequest *)request
+{
+    NSURLSessionTask *task = [_session dataTaskWithRequest:request];
+    @synchronized(self) {
+        [_connections setObject:connection forKey:task];
+    }
+    return task;
+}
+
+- (NSURLConnection *)_connectionFor:(NSURLSessionTask *)task
+{
+    @synchronized(self) {
+        return [[[_connections objectForKey:task] retain] autorelease];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    if (c)
+        [c _finchRedirect:response to:request completion:completion];
+    else
+        completion(request);
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completion
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    if (c)
+        [c _finchChallenge:challenge completion:completion];
+    else
+        completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response
+    completionHandler:(void (^)(NSURLSessionResponseDisposition))completion
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    [c _finchTell:^(id d) {
+        if ([d respondsToSelector:@selector(connection:didReceiveResponse:)])
+            [d connection:c didReceiveResponse:response];
+    }];
+    completion(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    [c _finchTell:^(id d) {
+        SEL whole = @selector(connection:didReceiveData:lengthReceived:); /* (WebKit's: with the bytes that came for it) */
+        if ([d respondsToSelector:whole])
+            ((void (*)(id, SEL, id, id, long long))objc_msgSend)(d, whole, c, data, (long long)data.length);
+        else if ([d respondsToSelector:@selector(connection:didReceiveData:)])
+            [d connection:c didReceiveData:data];
+    }];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didSendBodyData:(int64_t)sent
+    totalBytesSent:(int64_t)total totalBytesExpectedToSend:(int64_t)expected
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    [c _finchTell:^(id d) {
+        if ([d respondsToSelector:@selector(connection:didSendBodyData:totalBytesWritten:totalBytesExpectedToWrite:)])
+            [d connection:c didSendBodyData:(NSInteger)sent totalBytesWritten:(NSInteger)total totalBytesExpectedToWrite:(NSInteger)expected];
+    }];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error
+{
+    NSURLConnection *c = [self _connectionFor:task];
+    @synchronized(self) {
+        [_connections removeObjectForKey:task];
+    }
+    [c _finchEnd:error];
+}
+
+@end
 
 @implementation NSURLConnection {
     NSURLRequest *_original, *_current;
     id _delegate;
-    NSURLSessionDataTask *_task;
+    NSURLSessionTask *_task;
     NSMutableArray *_schedules; /* (run loop, mode) pairs */
     NSOperationQueue *_queue;
-    BOOL _started, _cancelled;
+    BOOL _started, _cancelled, _defers;
+    NSMutableArray *_held; /* what the delegate is to hear when it no longer defers */
 }
 
 + (BOOL)canHandleRequest:(NSURLRequest *)request
 {
     NSString *scheme = request.URL.scheme.lowercaseString;
-    return [@[ @"http", @"https", @"file", @"data" ] containsObject:scheme ?: @""];
+    if ([@[ @"http", @"https", @"file", @"data", @"about" ] containsObject:scheme ?: @""])
+        return YES;
+    for (Class c in [NSURLProtocol _finchRegisteredClasses])
+        if ([c canInitWithRequest:request])
+            return YES;
+    return NO;
 }
 
 + (NSURLConnection *)connectionWithRequest:(NSURLRequest *)request delegate:(id)delegate
@@ -57,6 +232,7 @@
     [_task release];
     [_schedules release];
     [_queue release];
+    [_held release];
     [super dealloc];
 }
 
@@ -114,30 +290,138 @@
         [_current autorelease];
         _current = [r copy];
     }
-    _task = [[[NSURLSession sharedSession]
-        dataTaskWithRequest:_current
-          completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            [self _finchDeliver:^{
-              if (!_cancelled) {
-                  if (error) {
-                      if ([delegate respondsToSelector:@selector(connection:didFailWithError:)])
-                          [delegate connection:self didFailWithError:error];
-                  } else {
-                      if (response && [delegate respondsToSelector:@selector(connection:didReceiveResponse:)])
-                          [delegate connection:self didReceiveResponse:response];
-                      if (!_cancelled && data.length && [delegate respondsToSelector:@selector(connection:didReceiveData:)])
-                          [delegate connection:self didReceiveData:data];
-                      if (!_cancelled && [delegate respondsToSelector:@selector(connectionDidFinishLoading:)])
-                          [delegate connectionDidFinishLoading:self];
-                  }
-              }
-              [_delegate release];
-              _delegate = nil;
-              [self release];
-            }];
-          }] retain];
+    _task = [[[_FinchConnectionLoader shared] taskForConnection:self request:_current] retain];
     [_task resume];
 }
+
+/* While callbacks are deferred, what would be said waits, in order. */
+- (void)setDefersCallbacks:(BOOL)defers
+{
+    NSArray *held = nil;
+    @synchronized(self) {
+        _defers = defers;
+        if (!defers) {
+            held = [_held autorelease];
+            _held = nil;
+        }
+    }
+    for (void (^block)(void) in held)
+        [self _finchDeliver:block];
+}
+
+- (BOOL)defersCallbacks { return _defers; }
+
+- (void)_finchTell:(void (^)(id delegate))block
+{
+    void (^say)(void) = [[^{
+        id delegate = [[_delegate retain] autorelease];
+        if (!_cancelled && delegate)
+            block(delegate);
+    } copy] autorelease];
+    @synchronized(self) {
+        if (_defers) {
+            if (!_held)
+                _held = [NSMutableArray new];
+            [_held addObject:say];
+            return;
+        }
+    }
+    [self _finchDeliver:say];
+}
+
+- (void)_finchRedirect:(NSHTTPURLResponse *)response to:(NSURLRequest *)request completion:(void (^)(NSURLRequest *))completion
+{
+    id delegate = _delegate;
+    if (![delegate respondsToSelector:@selector(connection:willSendRequest:redirectResponse:)]) {
+        [_current autorelease];
+        _current = [request copy];
+        completion(request);
+        return;
+    }
+    [self _finchDeliver:^{
+        NSURLRequest *next = _cancelled ? nil : [_delegate connection:self willSendRequest:request redirectResponse:response];
+        if (next) {
+            [_current autorelease];
+            _current = [next copy];
+        }
+        completion(next);
+    }];
+}
+
+- (void)_finchChallenge:(NSURLAuthenticationChallenge *)challenge
+             completion:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completion
+{
+    id delegate = _delegate;
+    BOOL any = [delegate respondsToSelector:@selector(connection:willSendRequestForAuthenticationChallenge:)];
+    BOOL asks = [delegate respondsToSelector:@selector(connection:canAuthenticateAgainstProtectionSpace:)];
+    BOOL takes = [delegate respondsToSelector:@selector(connection:didReceiveAuthenticationChallenge:)];
+    if (!any && !takes) {
+        completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+        return;
+    }
+    _FinchChallengeSender *sender = [[_FinchChallengeSender new] autorelease];
+    sender->_completion = [completion copy];
+    NSURLAuthenticationChallenge *own = [[[NSURLAuthenticationChallenge alloc] initWithAuthenticationChallenge:challenge
+                                                                                                        sender:sender] autorelease];
+    [self _finchDeliver:^{
+        id d = _delegate;
+        if (_cancelled || !d) {
+            [sender cancelAuthenticationChallenge:own];
+        } else if (any) {
+            [d connection:self willSendRequestForAuthenticationChallenge:own];
+        } else {
+            /* (without being asked, a delegate takes passwords only: not the server's trust or client certificates) */
+            NSString *method = own.protectionSpace.authenticationMethod;
+            BOOL can = asks ? [d connection:self canAuthenticateAgainstProtectionSpace:own.protectionSpace]
+                            : ![method isEqualToString:NSURLAuthenticationMethodServerTrust] &&
+                                  ![method isEqualToString:NSURLAuthenticationMethodClientCertificate];
+            if (can)
+                [d connection:self didReceiveAuthenticationChallenge:own];
+            else
+                [sender performDefaultHandlingForAuthenticationChallenge:own];
+        }
+    }];
+}
+
+- (void)_finchEnd:(NSError *)error
+{
+    [self _finchTell:^(id d) {
+        if (error) {
+            if ([d respondsToSelector:@selector(connection:didFailWithError:)])
+                [d connection:self didFailWithError:error];
+        } else if ([d respondsToSelector:@selector(connectionDidFinishLoading:)]) {
+            [d connectionDidFinishLoading:self];
+        }
+    }];
+    void (^last)(void) = [[^{
+        [_delegate release];
+        _delegate = nil;
+        [self release];
+    } copy] autorelease];
+    @synchronized(self) {
+        if (_defers && !_cancelled) {
+            [_held addObject:last];
+            return;
+        }
+    }
+    [self _finchDeliver:last];
+}
+
+/* As WebKit makes one: the properties (its session's name, where it's loading for) change nothing here. */
+- (instancetype)_initWithRequest:(NSURLRequest *)request delegate:(id)delegate usesCache:(BOOL)usesCache
+                maxContentLength:(long long)maxContentLength startImmediately:(BOOL)startImmediately
+            connectionProperties:(NSDictionary *)connectionProperties
+{
+    if (!usesCache && request.cachePolicy == NSURLRequestUseProtocolCachePolicy) {
+        NSMutableURLRequest *r = [[request mutableCopy] autorelease];
+        r.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        request = r;
+    }
+    return [self initWithRequest:request delegate:delegate startImmediately:startImmediately];
+}
+
+/* (no times are kept of a load's parts) */
+- (NSDictionary *)_timingData { return nil; }
 
 - (void)cancel
 {
@@ -217,6 +501,31 @@
         [self _finchDeliver:^{ [self _finchStart]; }];
     }
     return self;
+}
+
+/* As WebKit makes them. (A folder isn't used: the delegate says where to.) */
+- (id)_initWithRequest:(NSURLRequest *)request delegate:(id)delegate directory:(NSString *)directory
+{
+    return [self initWithRequest:request delegate:delegate];
+}
+
+/* From a connection that turned out to be a download. (Its request is made again.) */
+- (id)_initWithLoadingConnection:(NSURLConnection *)connection request:(NSURLRequest *)request response:(NSURLResponse *)response
+                        delegate:(id)delegate proxy:(id)proxy
+{
+    [connection cancel];
+    return [self initWithRequest:request delegate:delegate];
+}
+
++ (id)_downloadWithRequest:(NSURLRequest *)request delegate:(id)delegate directory:(NSString *)directory
+{
+    return [[[self alloc] _initWithRequest:request delegate:delegate directory:directory] autorelease];
+}
+
++ (id)_downloadWithLoadingConnection:(NSURLConnection *)connection request:(NSURLRequest *)request response:(NSURLResponse *)response
+                            delegate:(id)delegate proxy:(id)proxy
+{
+    return [[[self alloc] _initWithLoadingConnection:connection request:request response:response delegate:delegate proxy:proxy] autorelease];
 }
 
 /* (Finch's downloads keep no resume data of NSURLDownload's kind: this starts again) */

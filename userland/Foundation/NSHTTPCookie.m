@@ -236,6 +236,12 @@ default_path(NSURL *url)
     return last.location == 0 ? @"/" : [p substringToIndex:last.location];
 }
 
+/* One cookie, as a Set-Cookie header (or document.cookie) writes it. */
++ (NSHTTPCookie *)_cookieForSetCookieString:(NSString *)string forURL:(NSURL *)url partition:(NSString *)partition
+{
+    return string && url ? [[self cookiesWithResponseHeaderFields:@{@"Set-Cookie" : string} forURL:url] firstObject] : nil;
+}
+
 + (NSArray<NSHTTPCookie *> *)cookiesWithResponseHeaderFields:(NSDictionary<NSString *, NSString *> *)headerFields forURL:(NSURL *)URL
 {
     NSMutableArray *cookies = [NSMutableArray array];
@@ -309,7 +315,14 @@ default_path(NSURL *url)
     NSMutableArray<NSHTTPCookie *> *_cookies;
     NSHTTPCookieAcceptPolicy _policy;
     NSString *_file;
+    /* who hears about the watched domains' cookies, for WebKit */
+    void (^_added)(NSArray *, NSString *);
+    void (^_removed)(NSArray *, NSString *, BOOL);
+    dispatch_queue_t _watchQueue;
+    NSSet<NSString *> *_watched;
 }
+
+static BOOL domain_matches(NSString *host, NSString *domain);
 
 + (NSHTTPCookieStorage *)sharedHTTPCookieStorage
 {
@@ -363,6 +376,11 @@ default_path(NSURL *url)
 {
     [_cookies release];
     [_file release];
+    [_added release];
+    [_removed release];
+    [_watched release];
+    if (_watchQueue)
+        dispatch_release(_watchQueue);
     [super dealloc];
 }
 
@@ -422,7 +440,11 @@ default_path(NSURL *url)
         /* an already-expired cookie deletes the one it names */
         if (!cookie.expiresDate || [cookie.expiresDate timeIntervalSinceNow] > 0)
             [_cookies addObject:cookie];
+        else
+            cookie = nil;
     }
+    if (cookie)
+        [self _finchTell:_added cookie:cookie];
     [self _changed];
 }
 
@@ -431,7 +453,67 @@ default_path(NSURL *url)
     @synchronized(self) {
         [_cookies removeObject:cookie];
     }
+    if (cookie && _removed) {
+        void (^handler)(NSArray *, NSString *, BOOL) = _removed;
+        [self _finchTell:^(NSArray *cookies, NSString *domain) { handler(cookies, domain, NO); } cookie:cookie];
+    }
     [self _changed];
+}
+
+/* Tells a watcher about a cookie, if it's of a domain it asked about. */
+- (void)_finchTell:(void (^)(NSArray *, NSString *))handler cookie:(NSHTTPCookie *)cookie
+{
+    NSString *domain = cookie.domain;
+    if ([domain hasPrefix:@"."])
+        domain = [domain substringFromIndex:1];
+    if (!handler || !_watchQueue)
+        return;
+    for (NSString *d in _watched)
+        if ([domain isEqualToString:d] || [domain hasSuffix:[@"." stringByAppendingString:d]] ||
+            [d hasSuffix:[@"." stringByAppendingString:domain]]) {
+            dispatch_async(_watchQueue, ^{ handler(@[ cookie ], d); });
+            return;
+        }
+}
+
+- (void)_setCookiesChangedHandler:(void (^)(NSArray<NSHTTPCookie *> *added, NSString *domain))handler onQueue:(dispatch_queue_t)queue
+{
+    [_added release];
+    _added = [handler copy];
+    if (queue)
+        [self _finchWatchOn:queue];
+}
+
+- (void)_setCookiesRemovedHandler:(void (^)(NSArray<NSHTTPCookie *> *removed, NSString *domain, BOOL all))handler onQueue:(dispatch_queue_t)queue
+{
+    [_removed release];
+    _removed = [handler copy];
+    if (queue)
+        [self _finchWatchOn:queue];
+}
+
+- (void)_finchWatchOn:(dispatch_queue_t)queue
+{
+    dispatch_retain(queue);
+    if (_watchQueue)
+        dispatch_release(_watchQueue);
+    _watchQueue = queue;
+}
+
+- (void)_setSubscribedDomainsForCookieChanges:(NSSet<NSString *> *)domains
+{
+    [_watched autorelease];
+    _watched = [domains copy];
+}
+
+/* The cookies a host gets, whatever the path or scheme. */
+- (NSArray<NSHTTPCookie *> *)_getCookiesForDomain:(NSString *)domain
+{
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSHTTPCookie *c in [self cookies])
+        if (domain_matches(domain, c.domain))
+            [out addObject:c];
+    return out;
 }
 
 - (void)removeCookiesSinceDate:(NSDate *)date
@@ -439,6 +521,10 @@ default_path(NSURL *url)
     /* (Finch doesn't keep creation dates: all of them go, as all are newer than any date before the store) */
     @synchronized(self) {
         [_cookies removeAllObjects];
+    }
+    if (_removed && _watchQueue) {
+        void (^handler)(NSArray *, NSString *, BOOL) = _removed;
+        dispatch_async(_watchQueue, ^{ handler(nil, nil, YES); });
     }
     [self _changed];
 }

@@ -20,7 +20,7 @@ struct __CFHTTPMessage {
     CFMutableDataRef body;
     CFMutableDataRef pending; /* bytes of the head not yet parsed */
     Boolean headerComplete;
-    CFURLRef responseURL;
+    CFURLRef responseURL, proxyURL;
     Boolean bodyless; /* a stream's response header: the body went to the stream */
 };
 
@@ -31,7 +31,7 @@ message_finalize(CFTypeRef cf)
 {
     struct __CFHTTPMessage *m = (struct __CFHTTPMessage *)cf;
     CFTypeRef owned[] = {m->method, m->version, m->statusLine, m->url, m->names, m->values, m->body, m->pending,
-                         m->responseURL};
+                         m->responseURL, m->proxyURL};
     for (size_t i = 0; i < sizeof owned / sizeof *owned; i++)
         if (owned[i])
             CFRelease(owned[i]);
@@ -160,6 +160,7 @@ CFHTTPMessageCreateCopy(CFAllocatorRef alloc, CFHTTPMessageRef message)
     m->pending = message->pending ? CFDataCreateMutableCopy(NULL, 0, message->pending) : NULL;
     m->headerComplete = message->headerComplete;
     m->responseURL = message->responseURL ? CFRetain(message->responseURL) : NULL;
+    m->proxyURL = message->proxyURL ? CFRetain(message->proxyURL) : NULL;
     return m;
 }
 
@@ -480,6 +481,17 @@ _CFHTTPMessageSetResponseURL(CFHTTPMessageRef response, CFURLRef url)
     if (response->responseURL)
         CFRelease(response->responseURL);
     response->responseURL = url ? CFRetain(url) : NULL;
+}
+
+/* The proxy a response came through, kept with it. */
+void _CFHTTPMessageSetResponseProxyURL(CFHTTPMessageRef response, CFURLRef url);
+
+void
+_CFHTTPMessageSetResponseProxyURL(CFHTTPMessageRef response, CFURLRef url)
+{
+    if (response->proxyURL)
+        CFRelease(response->proxyURL);
+    response->proxyURL = url ? CFRetain(url) : NULL;
 }
 
 /* --- Basic authentication, the old way (CFHTTPMessageAddAuthentication) --- */
