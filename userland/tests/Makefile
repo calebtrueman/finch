@@ -1158,6 +1158,10 @@ all: $(OUT)/finch-coremediaio-test
 $(OUT)/finch-coremediaio-test: coremediaio-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-deprecated-declarations $< -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -framework CoreFoundation -framework Foundation -o $@
 
+all: $(OUT)/finch-pmenergy-test
+$(OUT)/finch-pmenergy-test: pmenergy-test.c ../libpmenergy/pmenergy.h
+	$(CC) $(CFLAGS) $< -lpmenergy -lpmsample -o $@
+
 all: $(OUT)/finch-codesigner-test
 $(OUT)/finch-codesigner-test: codesigner-test.c
 	$(CC) $(CFLAGS) $< -framework Security -framework CoreFoundation -o $@

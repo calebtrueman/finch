@@ -222,6 +222,8 @@ steps=(
     "CoreAnalytics|userland/CoreAnalytics/build.sh"
     "libScreenReader|userland/libScreenReader/build.sh"
     "libAccessibility|userland/libAccessibility/build.sh"
+    # libpmenergy and libpmsample, which Chromium's helpers link
+    "libpmenergy|userland/libpmenergy/build.sh"
     "DataDetectorsCore|userland/DataDetectorsCore/build.sh"
     # Frameworks apps link for services Finch answers as a Mac without them would
     # (no location, biometrics, Wi-Fi, Bluetooth or App Store yet); notifications and
