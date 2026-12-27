@@ -719,10 +719,15 @@ floating_panel(NSView *content)
         [self place:to];
         return;
     }
-    NSTimeInterval began = [NSProcessInfo processInfo].systemUptime;
+    /* 0.12 seconds, by the clock while frames come in time. A frame that's late is a step of a thirtieth of a
+       second at most, so on a busy system it takes longer and is still seen to move. */
+    __block NSTimeInterval last = [NSProcessInfo processInfo].systemUptime, along = 0;
     __weak RailController *me = self;
     _slide = [NSTimer timerWithTimeInterval:1 / 120. repeats:YES block:^(NSTimer *t) {
-      double x = MIN(1, ([NSProcessInfo processInfo].systemUptime - began) / 0.12);
+      NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+      along += MIN(now - last, 1 / 30.);
+      last = now;
+      double x = MIN(1, along / 0.12);
       [me place:x >= 1 ? to : round(from + (to - from) * (1 - (1 - x) * (1 - x)))];
       if (x >= 1)
           [t invalidate];

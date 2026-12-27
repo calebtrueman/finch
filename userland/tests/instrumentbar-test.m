@@ -336,7 +336,8 @@ main(int argc, char **argv)
             waitpid(child, NULL, 0);
             kill(p2, SIGUSR1);
             int between = 0;
-            for (int i = 0; i < 20000; i++) {
+            /* (until it's out, however long this system takes to get to it) */
+            for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:30]; end.timeIntervalSinceNow > 0; usleep(1000)) {
                 FWSWindowInfo r;
                 if (!window_at_level(kCGDockWindowLevel, rail, &r) || (r.frame.x < 0 && r.alpha == 0))
                     break;
