@@ -207,6 +207,9 @@ build/userland/finch-cookies-test /usr/local/bin/finch-cookies-test
 build/userland/finch-coredata-test /usr/local/bin/finch-coredata-test
 build/userland/CoreDataTest.momd/CoreDataTest.mom /usr/local/share/finch/CoreDataTest.momd/CoreDataTest.mom
 build/userland/CoreDataTest.momd/VersionInfo.plist /usr/local/share/finch/CoreDataTest.momd/VersionInfo.plist
+# (beside the programs too: as in build/userland, their main bundle's models include it)
+build/userland/CoreDataTest.momd/CoreDataTest.mom /usr/local/bin/CoreDataTest.momd/CoreDataTest.mom
+build/userland/CoreDataTest.momd/VersionInfo.plist /usr/local/bin/CoreDataTest.momd/VersionInfo.plist
 build/userland/finch-foundation-more-test /usr/local/bin/finch-foundation-more-test
 build/userland/finch-appkit-values-test /usr/local/bin/finch-appkit-values-test
 build/userland/finch-hiservices-test /usr/local/bin/finch-hiservices-test

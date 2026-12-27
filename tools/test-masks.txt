@@ -32,3 +32,5 @@ sysconfig-test s#^notification keys [01]$#notification keys X#
 
 # executable folder differs between the build host and installed guest; keep its name
 runtime-test s#^(arguments: [0-9]+ last) .*/#\1 #
+# (the maths library's last digit: Finch's rounds correctly where Apple's is one out)
+cg-overlay-test s#(\.[0-9]{13})[0-9]+#\1#g

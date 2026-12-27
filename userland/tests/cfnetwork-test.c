@@ -215,7 +215,10 @@ get(const char *label, const char *path, const char *method, const char *body, b
     if (redirect)
         CFReadStreamSetProperty(s, kCFStreamPropertyHTTPShouldAutoredirect, kCFBooleanTrue);
     int before = served;
-    printf("open %d status %ld\n", CFReadStreamOpen(s), (long)CFReadStreamGetStatus(s));
+    Boolean opened = CFReadStreamOpen(s);
+    CFStreamStatus now = CFReadStreamGetStatus(s);
+    /* (already at its end if a response without a body has come: on a slow machine it can have) */
+    printf("open %d, open or at end %d\n", opened, now == kCFStreamStatusOpen || now == kCFStreamStatusAtEnd);
     char got[256] = {0};
     size_t have = 0;
     UInt8 buf[4];
