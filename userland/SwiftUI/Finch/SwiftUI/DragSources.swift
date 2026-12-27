@@ -273,6 +273,7 @@ extension EnvironmentValues {
 
 /// The dragging session's source: which operations, and what becomes of it.
 private final class _FinchDragSource: NSObject, NSDraggingSource {
+    var allowsMove = false
     static var current: _FinchDragSource?
 
     var options: _FinchDragOptions
@@ -288,7 +289,9 @@ private final class _FinchDragSource: NSObject, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? options.configuration.operationsWithinApp.mask : options.configuration.operationsOutsideApp.mask
+        guard context == .withinApplication else { return options.configuration.operationsOutsideApp.mask }
+        let mask = options.configuration.operationsWithinApp.mask
+        return allowsMove ? mask.union(.move) : mask
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt point: NSPoint) { tell(session, .initial, point) }
@@ -309,6 +312,8 @@ private struct _FinchDraggable: ViewModifier {
     var id: () -> AnyHashable? = { nil }
     var namespace: Namespace.ID?
     var preview: AnyView?
+    /// Within the app, a drop may move what onDrag gives, whatever the drag's configuration.
+    var allowsMove = false
     @State private var anchor = Anchor()
     @Environment(\._finchDrag) private var options
     @Environment(\.self) private var environment
@@ -357,6 +362,7 @@ private struct _FinchDraggable: ViewModifier {
             image?.addRepresentation(bitmap)
         }
         let source = _FinchDragSource(options: options, itemIDs: ids)
+        source.allowsMove = allowsMove
         _FinchDragSource.current = source
         let session = content.beginDraggingSession(with: items.enumerated().map { index, provider in
             let item = NSDraggingItem(pasteboardWriter: _finchPasteboardItem(provider))
@@ -370,11 +376,11 @@ private struct _FinchDraggable: ViewModifier {
 @available(OpenSwiftUI_v1_0, *)
 extension View {
     nonisolated public func onDrag(_ data: @escaping () -> NSItemProvider) -> some View {
-        modifier(_FinchDraggable(item: data))
+        modifier(_FinchDraggable(item: data, allowsMove: true))
     }
 
     nonisolated public func onDrag<V>(_ data: @escaping () -> NSItemProvider, @ViewBuilder preview: () -> V) -> some View where V: View {
-        modifier(_FinchDraggable(item: data, preview: AnyView(preview())))
+        modifier(_FinchDraggable(item: data, preview: AnyView(preview()), allowsMove: true))
     }
 
     @available(macOS 13.0, *)

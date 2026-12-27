@@ -46,6 +46,51 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # native views have a place among the responders, for focus states to find
+    ('SwiftUI/Integration/Representable/Platform/PlatformViewRepresentable.swift', '''                    graphHost: .currentHost
+                )
+            )
+        }
+        return outputs
+''', '''                    graphHost: .currentHost
+                )
+            )
+        }
+        if inputs.preferences.requiresViewResponders {
+            outputs.preferences.viewResponders = Attribute(
+                _FinchNativeResponders(view: view.value, responder: _FinchNativeViewResponder())
+            )
+        }
+        return outputs
+'''),
+    # the app's state changes its scenes: the graph is its own delegate, and what follows an
+    # update is done once, after it
+    ('SwiftUI/App/App/AppGraph.swift', '''        data.updateSeed.unsafeIncrement()
+        runTransaction()
+        let phaseChanged = $rootScenePhase.changedValue().changed
+        let commandsChanged = $rootCommandsList?.changedValue().changed ?? false
+        // TODO: notifyObservers
+        _openSwiftUIUnimplementedWarning()
+''', '''        data.updateSeed.unsafeIncrement()
+        guard !finchUpdateIsPending else { return }
+        finchUpdateIsPending = true
+        Update.enqueueAction { [self] in
+            finchUpdateIsPending = false
+            runTransaction()
+            // the bodies of scenes without windows (menu bar extras, alerts) do their work
+            _ = rootSceneList
+            MainActor.assumeIsolated { _FinchWindows.scenesDidChange() }
+        }
+'''),
+    ('SwiftUI/App/App/AppGraph.swift', '''    // MARK: - Override Methods
+
+    override package func instantiateOutputs() {''', '''    // MARK: - Override Methods
+
+    private var finchUpdateIsPending = false
+
+    override public var graphDelegate: (any GraphDelegate)? { self }
+
+    override package func instantiateOutputs() {'''),
     ('SwiftUI/View/Control/SensoryFeedback/SensoryFeedback.swift',
      'public static let impact: SensoryFeedback = .init(type: .impactWeight(.light), payload: .intensity(1.0))',
      'public static let impact: SensoryFeedback = .init(type: .impactWeight(.medium), payload: .intensity(1.0))'),

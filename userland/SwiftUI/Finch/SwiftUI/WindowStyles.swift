@@ -2,8 +2,8 @@
 //
 // Window styles and options, to Apple's interface: a hidden title bar (the content runs under
 // the title bar, the window buttons over it), the toolbar styles, the window level (floating
-// above other apps' windows) and dragging a window by its background. A scene's options apply
-// to the windows it opens, as they are when the scene is made.
+// above other apps' windows) and dragging a window by its background. A scene's options are
+// in its environment, and apply to the windows it opens.
 //
 // withCurrentWindow (an environment action) gives its closure the window the view is in.
 
@@ -12,46 +12,84 @@ import OpenAttributeGraphShims
 @_spi(ForOpenSwiftUIOnly)
 import SwiftUICore
 
-/// What the scenes' window modifiers ask of the windows they open.
-@MainActor
+/// What a scene's modifiers ask of the windows it opens, in the scene's environment.
 struct _FinchWindowOptions {
     var hiddenTitleBar = false
+    var isPlain = false
     var unifiedToolbar: Bool?
     var toolbarShowsTitle = true
     var toolbarLabelStyle: ToolbarLabelStyle?
     var level: NSWindow.Level?
     var movableByBackground: Bool?
+    var isUtility = false
+    var resizability = WindowResizability.automatic
+    var defaultSize: CGSize?
+    var defaultPosition: UnitPoint?
+    var placement: ((WindowLayoutRoot, WindowPlacementContext) -> WindowPlacement)?
+    var idealPlacement: ((WindowLayoutRoot, WindowPlacementContext) -> WindowPlacement)?
+    var idealSize = WindowIdealSize.automatic
+    var launch = SceneLaunchBehavior.automatic
+    var restoration = SceneRestorationBehavior.automatic
+    var role = WindowManagerRole.automatic
+    var identifier: String?
 
-    static var current = _FinchWindowOptions()
+    @MainActor private static var ofWindows = NSMapTable<NSWindow, Box>.weakToStrongObjects()
 
-    func apply(to window: NSWindow) {
+    private final class Box {
+        let options: _FinchWindowOptions
+        init(_ options: _FinchWindowOptions) { self.options = options }
+    }
+
+    /// The options of the scene that opened the window.
+    @MainActor static func of(_ window: NSWindow?) -> _FinchWindowOptions {
+        window.flatMap { ofWindows.object(forKey: $0)?.options } ?? _FinchWindowOptions()
+    }
+
+    @MainActor func apply(to window: NSWindow) {
+        Self.ofWindows.setObject(Box(self), forKey: window)
         if hiddenTitleBar {
             window.styleMask.insert(.fullSizeContentView)
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
+        }
+        if isPlain {
+            window.styleMask = [.borderless, .closable, .miniaturizable]
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = false
         }
         if let unifiedToolbar {
             window.toolbarStyle = unifiedToolbar ? .unified : .expanded
             if !toolbarShowsTitle { window.titleVisibility = .hidden }
         }
         if let toolbarLabelStyle { window.toolbar?.displayMode = toolbarLabelStyle._finchDisplayMode }
+        if isUtility { window.level = .floating }
         if let level { window.level = level }
         if let movableByBackground { window.isMovableByWindowBackground = movableByBackground }
+        if restoration.isDisabled { window.isRestorable = false }
+        switch role.kind {
+        case .automatic: break
+        case .principal: window.collectionBehavior.insert(.fullScreenPrimary)
+        case .associated: window.collectionBehavior.insert(.fullScreenAuxiliary)
+        }
+        if let identifier { window.setAccessibilityIdentifier(identifier) }
     }
 }
 
-/// A scene modifier that sets window options from its value as the scene is made.
-struct _FinchWindowOptionsModifier<Value>: PrimitiveSceneModifier {
-    var value: Value
-    var update: @MainActor (inout _FinchWindowOptions, Value) -> Void
+private struct _FinchWindowOptionsKey: EnvironmentKey {
+    static var defaultValue: _FinchWindowOptions { .init() }
+}
 
-    nonisolated static func _makeScene(modifier: _GraphValue<Self>, inputs: _SceneInputs,
-                                       body: @escaping (_Graph, _SceneInputs) -> _SceneOutputs) -> _SceneOutputs {
-        let m = modifier.value.value
-        MainActor.assumeIsolated {
-            m.update(&_FinchWindowOptions.current, m.value)
-        }
-        return body(_Graph(), inputs)
+extension EnvironmentValues {
+    var _finchWindowOptions: _FinchWindowOptions {
+        get { self[_FinchWindowOptionsKey.self] }
+        set { self[_FinchWindowOptionsKey.self] = newValue }
+    }
+}
+
+extension Scene {
+    nonisolated func _finchWindowOptions(_ change: @escaping (inout _FinchWindowOptions) -> Void) -> some Scene {
+        transformEnvironment(\._finchWindowOptions, transform: change)
     }
 }
 
@@ -95,6 +133,20 @@ extension WindowStyle where Self == TitleBarWindowStyle {
     public static var titleBar: TitleBarWindowStyle { TitleBarWindowStyle() }
 }
 
+/// A window without a title bar or background.
+@available(macOS 15.0, *)
+public struct PlainWindowStyle: WindowStyle {
+    public typealias _Body = Never
+    public init() {}
+}
+
+@available(*, unavailable) extension PlainWindowStyle: Sendable {}
+
+@available(macOS 15.0, *)
+extension WindowStyle where Self == PlainWindowStyle {
+    public static var plain: PlainWindowStyle { PlainWindowStyle() }
+}
+
 @available(OpenSwiftUI_v2_0, *)
 public protocol WindowToolbarStyle {
     associatedtype _Body: View
@@ -131,9 +183,10 @@ public struct ExpandedWindowToolbarStyle: WindowToolbarStyle {
 @available(OpenSwiftUI_v2_0, *)
 extension Scene {
     nonisolated public func windowStyle<S>(_ style: S) -> some Scene where S: WindowStyle {
-        modifier(_FinchWindowOptionsModifier(value: style is HiddenTitleBarWindowStyle) { options, hidden in
-            options.hiddenTitleBar = hidden
-        })
+        _finchWindowOptions {
+            $0.hiddenTitleBar = style is HiddenTitleBarWindowStyle
+            $0.isPlain = style is PlainWindowStyle
+        }
     }
 
     nonisolated public func windowToolbarStyle<S>(_ style: S) -> some Scene where S: WindowToolbarStyle {
@@ -151,10 +204,10 @@ extension Scene {
         default:
             unified = nil
         }
-        return modifier(_FinchWindowOptionsModifier(value: (unified, showsTitle)) { options, value in
-            options.unifiedToolbar = value.0
-            options.toolbarShowsTitle = value.1
-        })
+        return _finchWindowOptions { [showsTitle] in
+            $0.unifiedToolbar = unified
+            $0.toolbarShowsTitle = showsTitle
+        }
     }
 }
 
@@ -192,15 +245,11 @@ public struct WindowInteractionBehavior: Sendable {
 @available(OpenSwiftUI_v6_0, *)
 extension Scene {
     nonisolated public func windowLevel(_ level: WindowLevel) -> some Scene {
-        modifier(_FinchWindowOptionsModifier(value: level) { options, level in
-            options.level = level.nsLevel
-        })
+        _finchWindowOptions { $0.level = level.nsLevel }
     }
 
     nonisolated public func windowBackgroundDragBehavior(_ behavior: WindowInteractionBehavior) -> some Scene {
-        modifier(_FinchWindowOptionsModifier(value: behavior) { options, behavior in
-            options.movableByBackground = behavior.enabled
-        })
+        _finchWindowOptions { $0.movableByBackground = behavior.enabled }
     }
 }
 

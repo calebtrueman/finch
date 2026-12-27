@@ -101,7 +101,7 @@ for selected in "$@"; do
     for name in "${EXPECT[@]}"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
-    case "${selected}" in contacts-store-test|metal-devices-test|hello-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -375,6 +375,27 @@ if want metal-devices-test; then
         count_pass
     else
         report metal-devices-test "DIFFERS from expected"
+        count_fail
+    fi
+fi
+
+if want swiftui-desktop-test; then
+    # (Finch-only: windows, menus and input. Of the panes' sizes as a divider is dragged, the last)
+    DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
+        "${B}/apps/Desktop.app/Contents/MacOS/Desktop" window:Search window:Main wait:2000 frames output click:200,15 wait:500 type:hi wait:300 \
+        output key:48,9 wait:200 output drag:200,52,220,52 wait:300 output drag:40,155,40,208 wait:500 output \
+        click:40,180 wait:200 key:51,127 wait:300 key:126,63232 wait:200 output cmd:1 wait:300 output \
+        click:378,92 wait:600 windows key:36,13 wait:300 output window:Search click:150,15 wait:200 \
+        click:180,50 wait:200 type:ab key:36,13 wait:300 output > "${TMP}/raw" 2> "${TMP}/finch.err"
+    finch_status=$?
+    awk '/ pane: /{ pane[$1] = $0; next } { for (side in pane) if (side == "left") print pane[side]; delete pane } !/^Received geometry/' \
+        "${TMP}/raw" > "${TMP}/finch"
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-desktop-test.expected > /dev/null; then
+        report swiftui-desktop-test "ok (expected)"
+        count_pass
+    else
+        report swiftui-desktop-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/swiftui-desktop-test.expected | head -40
         count_fail
     fi
 fi

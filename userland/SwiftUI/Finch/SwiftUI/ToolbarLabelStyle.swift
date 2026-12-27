@@ -55,21 +55,10 @@ extension EnvironmentValues {
 @available(macOS 15.0, *)
 extension Scene {
     nonisolated public func windowToolbarLabelStyle(fixed style: ToolbarLabelStyle) -> some Scene {
-        modifier(_FinchWindowOptionsModifier(value: style) { options, style in
-            options.toolbarLabelStyle = style
-            if let app = NSApp {
-                for window in app.windows { window.toolbar?.displayMode = style._finchDisplayMode }
-            }
-        })
+        _finchWindowOptions { $0.toolbarLabelStyle = style }
     }
 
     nonisolated public func windowToolbarLabelStyle(_ style: Binding<ToolbarLabelStyle>) -> some Scene {
-        modifier(_FinchWindowOptionsModifier(value: style) { options, binding in
-            let style = binding.wrappedValue
-            options.toolbarLabelStyle = style
-            if let app = NSApp {
-                for window in app.windows { window.toolbar?.displayMode = style._finchDisplayMode }
-            }
-        })
+        _finchWindowOptions { $0.toolbarLabelStyle = style.wrappedValue }
     }
 }

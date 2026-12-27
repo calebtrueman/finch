@@ -229,6 +229,11 @@ enum _FinchMainMenu {
         scheduleInstall()
     }
 
+    static func remove(_ types: Set<ObjectIdentifier>) {
+        commands.removeAll { types.contains($0.0) }
+        scheduleInstall()
+    }
+
     static func scheduleInstall() {
         guard !scheduled else { return }
         scheduled = true
@@ -361,6 +366,9 @@ enum _FinchMainMenu {
 
 /// A scene modifier that leaves the scene as it is (its commands go to the main menu).
 struct _FinchCommandsSceneModifier: PrimitiveSceneModifier {
+    /// The type of the commands the modifier adds.
+    var content: ObjectIdentifier
+
     nonisolated static func _makeScene(modifier: _GraphValue<Self>, inputs: _SceneInputs,
                                        body: @escaping (_Graph, _SceneInputs) -> _SceneOutputs) -> _SceneOutputs {
         body(_Graph(), inputs)
@@ -372,6 +380,37 @@ extension Scene {
     nonisolated public func commands<Content>(@CommandsBuilder content: () -> Content) -> some Scene where Content: Commands {
         let content = content()
         MainActor.assumeIsolated { _FinchMainMenu.add(content) }
-        return modifier(_FinchCommandsSceneModifier())
+        return modifier(_FinchCommandsSceneModifier(content: ObjectIdentifier(Content.self)))
     }
+
+    /// The scene without the commands it adds; the menus every app has stay.
+    @available(macOS 13.0, *)
+    nonisolated public func commandsRemoved() -> some Scene {
+        MainActor.assumeIsolated { _FinchMainMenu.remove(_finchSceneCommands(self)) }
+        return self
+    }
+
+    @available(macOS 13.0, *)
+    nonisolated public func commandsReplaced<Content>(@CommandsBuilder content: () -> Content) -> some Scene where Content: Commands {
+        MainActor.assumeIsolated { _FinchMainMenu.remove(_finchSceneCommands(self)) }
+        return commands(content: content)
+    }
+}
+
+/// The types of the commands added to a scene, through its other modifiers.
+private func _finchSceneCommands(_ scene: Any) -> Set<ObjectIdentifier> {
+    guard let modified = scene as? any _FinchModifiedScene else { return [] }
+    var result = _finchSceneCommands(modified._finchScene)
+    if let commands = modified._finchSceneModifier as? _FinchCommandsSceneModifier { result.insert(commands.content) }
+    return result
+}
+
+private protocol _FinchModifiedScene {
+    var _finchScene: Any { get }
+    var _finchSceneModifier: Any { get }
+}
+
+extension ModifiedContent: _FinchModifiedScene {
+    fileprivate var _finchScene: Any { content }
+    fileprivate var _finchSceneModifier: Any { modifier }
 }

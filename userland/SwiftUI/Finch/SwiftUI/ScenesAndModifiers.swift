@@ -74,10 +74,22 @@ struct _FinchSettingsCommand: Scene {
     }
 }
 
-/// A scene with no windows, for scene modifiers to hang on.
+/// A scene with no windows, for scene modifiers to hang on. Its (empty) list of windows is made
+/// from it, so that the scene around it, whose body does what there is to do, is kept up to date.
 struct _FinchEmptyScene: PrimitiveScene {
     nonisolated static func _makeScene(scene: _GraphValue<Self>, inputs: _SceneInputs) -> _SceneOutputs {
-        _SceneOutputs()
+        var outputs = _SceneOutputs()
+        outputs.preferences.makePreferenceWriter(inputs: inputs.preferences, key: SceneList.Key.self,
+                                                 value: Attribute(MakeList(scene: scene.value)))
+        return outputs
+    }
+
+    private struct MakeList: Rule {
+        @Attribute var scene: _FinchEmptyScene
+        var value: SceneList {
+            _ = scene
+            return SceneList(items: [])
+        }
     }
 }
 
@@ -103,12 +115,6 @@ public struct SidebarCommands: Commands {
 
 @available(OpenSwiftUI_v2_0, *)
 extension Scene {
-    /// The app's commands, without the standard ones: Finch's menus keep them for now.
-    nonisolated public func commandsRemoved() -> some Scene { self }
-
-    /// Where a scene's windows first appear: Finch centers them.
-    nonisolated public func defaultPosition(_ position: UnitPoint) -> some Scene { self }
-
     /// Asked before a window of the scene closes.
     nonisolated public func windowShouldClose(_ shouldClose: @escaping () -> Bool) -> some Scene { self }
 }

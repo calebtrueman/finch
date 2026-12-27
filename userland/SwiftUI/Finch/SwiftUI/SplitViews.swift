@@ -66,9 +66,12 @@ struct _FinchSplitPanes<Content: View>: View {
         Group(subviews: content) { panes in
             _FinchSplitLayout(axis: axis, lengths: lengths, measured: measured) {
                 ForEach(panes.indices, id: \.self) { index in
-                    panes[index]
+                    // as shown: the layout is also asked about sizes the window doesn't have
+                    panes[index].onGeometryChange(for: CGFloat.self, of: { axis == .horizontal ? $0.size.width : $0.size.height }) {
+                        measured.now[index] = $0
+                    }
                     if index < panes.count - 1 {
-                        _FinchDivider(axis: axis) { drag(divider: index, by: $0) } began: { measured.start = measured.now }
+                        _FinchDivider(axis: axis) { drag(divider: index, by: $0) } began: { measured.start = panes.indices.map { measured.now[$0] ?? 0 } }
                     }
                 }
             }
@@ -91,7 +94,7 @@ struct _FinchSplitPanes<Content: View>: View {
 }
 
 private final class _FinchPaneLengths {
-    var now: [CGFloat] = []
+    var now: [Int: CGFloat] = [:]
     var start: [CGFloat] = []
     var limits: [ClosedRange<CGFloat>] = []
 }
@@ -165,7 +168,6 @@ private struct _FinchSplitLayout: Layout {
         } else {
             result = share(space, limits)
         }
-        measured.now = result
         measured.limits = limits
         var place = axis == .horizontal ? bounds.minX : bounds.minY
         for index in subviews.indices {

@@ -148,6 +148,21 @@ extern void _FinchCoreDragSetCurrent(void *drag, void (*setter)(void *drag, CGIm
 
 #pragma mark Destinations
 
+/* The deepest view under the point (in the window) registered for one of the types, by where
+   the views are: -hitTest: says who gets clicks, which a drop target may leave to others. */
+static NSView *
+registered_view(NSView *view, NSPoint inWindow, NSArray *types)
+{
+    if ([view isHidden] || !NSPointInRect([view convertPoint:inWindow fromView:nil], [view visibleRect]))
+        return nil;
+    for (NSView *sub in [[view subviews] reverseObjectEnumerator]) {
+        NSView *found = registered_view(sub, inWindow, types);
+        if (found)
+            return found;
+    }
+    return [[view registeredDraggedTypes] firstObjectCommonWithArray:types] ? view : nil;
+}
+
 /* The frontmost window of the app under the point (not the drag image's), and in it the
    deepest view registered for one of the pasteboard's types, else the window if it is. */
 static id
@@ -159,11 +174,9 @@ destination_at(NSPoint screen, NSWindow *except, NSArray *types, NSWindow **wind
             continue;
         *windowOut = w;
         NSPoint inWindow = [w convertPointFromScreen:screen];
-        NSView *top = [[w contentView] superview] ?: [w contentView];
-        NSView *v = [top hitTest:[top superview] ? [[top superview] convertPoint:inWindow fromView:nil] : inWindow];
-        for (; v; v = [v superview])
-            if ([[v registeredDraggedTypes] firstObjectCommonWithArray:types])
-                return v;
+        NSView *v = registered_view([[w contentView] superview] ?: [w contentView], inWindow, types);
+        if (v)
+            return v;
         if ([[w _finchRegisteredDraggedTypes] firstObjectCommonWithArray:types])
             return w;
         return nil;
@@ -178,11 +191,9 @@ destination_in(NSWindow *w, NSPoint screen, NSArray *types, NSWindow **windowOut
 {
     *windowOut = w;
     NSPoint inWindow = [w convertPointFromScreen:screen];
-    NSView *top = [[w contentView] superview] ?: [w contentView];
-    NSView *v = [top hitTest:[top superview] ? [[top superview] convertPoint:inWindow fromView:nil] : inWindow];
-    for (; v; v = [v superview])
-        if ([[v registeredDraggedTypes] firstObjectCommonWithArray:types])
-            return v;
+    NSView *v = registered_view([[w contentView] superview] ?: [w contentView], inWindow, types);
+    if (v)
+        return v;
     if ([[w _finchRegisteredDraggedTypes] firstObjectCommonWithArray:types])
         return w;
     return nil;

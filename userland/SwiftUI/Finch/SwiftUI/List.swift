@@ -139,6 +139,7 @@ struct _FinchListRoot<Value: Hashable>: _VariadicView_UnaryViewRoot {
 struct _FinchListRows<Value: Hashable>: View {
     var children: _VariadicView.Children
     var selection: _FinchListSelection<Value>
+    @State private var keys = _FinchListKeys.Anchor()
     @Environment(\._finchListStyle) private var style
     @Environment(\.defaultMinListRowHeight) private var minRowHeight
     @Environment(\.sidebarRowSize) private var sidebarRowSize
@@ -168,6 +169,16 @@ struct _FinchListRows<Value: Hashable>: View {
         .overlay(style.kind == .bordered ? Rectangle().stroke(Color(nsColor: .separatorColor)) : nil)
         .clipped()
         .onDeleteCommand(perform: deletion)
+        .background(_FinchListKeys(keys: keys, move: moveSelection))
+    }
+
+    /// Selects the row above or below the selected ones.
+    private func moveSelection(_ step: Int) {
+        let values = children.compactMap { _FinchSectionPart($0) == .row ? _finchTag(of: $0, as: Value.self) : nil }
+        let selected = values.indices.filter { selection.isSelected(values[$0]) }
+        guard !values.isEmpty else { return }
+        let next = step < 0 ? (selected.first ?? values.count) - 1 : (selected.last ?? -1) + 1
+        if values.indices.contains(next) { selection.selectForContextMenu(values[next]) }
     }
 
     /// Deletes the selected rows of the collections that can delete theirs.
@@ -220,6 +231,7 @@ struct _FinchListRows<Value: Hashable>: View {
                     .environment(\._finchListSelectionSnapshot, selectionSnapshot)
                     .onTapGesture {
                         if let value { selection.select(value) }
+                        keys.focus()
                     }
                     // for a ScrollViewReader: where the row is, by its id
                     .modifier(_FinchScrollTargetModifier(id: child._finchExplicitID ?? AnyHashable(child.id)))

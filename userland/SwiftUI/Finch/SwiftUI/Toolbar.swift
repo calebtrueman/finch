@@ -527,7 +527,7 @@ final class _FinchWindowToolbar: NSObject, NSToolbarDelegate {
     private func update() {
         guard let window else { return }
         let all = sections.flatMap(\.items)
-        let labelStyle = _FinchWindowOptions.current.toolbarLabelStyle
+        let labelStyle = _FinchWindowOptions.of(window).toolbarLabelStyle
         var regions: [[(NSToolbarItem.Identifier, _FinchToolbarItem)]] = [[], [], []]
         for (index, item) in all.enumerated() {
             let identifier = item.toolbarSpace?.identifier

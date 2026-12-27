@@ -16,7 +16,24 @@ extension View {
     nonisolated public func defaultFocus<V>(_ binding: FocusState<V>.Binding, _ value: V,
                                             priority: DefaultFocusEvaluationPriority = .automatic) -> some View where V: Hashable {
         modifier(DefaultFocusStateModifier(binding: binding, value: value, priority: priority))
+            .background(_FinchDefaultFocus { binding.wrappedValue = value })
     }
+}
+
+/// Marks where a default focus is, and gives it: native controls have the focus through their
+/// focus state.
+private struct _FinchDefaultFocus: NSViewRepresentable {
+    var action: () -> Void
+
+    init(_ action: @escaping () -> Void) { self.action = action }
+
+    final class Marker: NSView {
+        var action: () -> Void = {}
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.action = action }
 }
 
 /// The namespaces of focus scopes, and which want the view first.
@@ -26,7 +43,7 @@ private struct _FinchPreferredFocus: ViewModifier {
 
     func body(content: Content) -> some View {
         if prefers {
-            content.focused($isFocused).modifier(DefaultFocusStateModifier(binding: $isFocused, value: true, priority: .automatic))
+            content.focused($isFocused).background(_FinchDefaultFocus { isFocused = true })
         } else {
             content
         }
@@ -65,8 +82,7 @@ extension EnvironmentValues {
     public var resetFocus: ResetFocusAction {
         ResetFocusAction {
             MainActor.assumeIsolated {
-                guard let window = NSApp.keyWindow, let host = window.contentView?._finchFocusHost else { return }
-                host.focusBridge.focusDefault()
+                NSApp.keyWindow?._finchFocusDefault()
             }
         }
     }
@@ -82,11 +98,40 @@ extension NSView {
     }
 }
 
+extension NSWindow {
+    /// Gives the keyboard to the content's default, as the window opens with nothing having it.
+    func _finchFocusDefaultIfNone() {
+        if firstResponder == nil || firstResponder === self { _finchFocusDefault() }
+    }
+
+    /// To the first default focus, else the first text field, else the first focusable view.
+    func _finchFocusDefault() {
+        guard let content = contentView else { return }
+        if let marker = content._finchFirst(where: { $0 is _FinchDefaultFocus.Marker }) as? _FinchDefaultFocus.Marker { return marker.action() }
+        if let field = content._finchFirst(where: { ($0 as? NSTextField)?.isEditable == true && $0.acceptsFirstResponder }) {
+            makeFirstResponder(field)
+        } else {
+            content._finchFocusHost?.focusBridge.focusDefault()
+        }
+    }
+}
+
+extension NSView {
+    fileprivate func _finchFirst(where matches: (NSView) -> Bool) -> NSView? {
+        if isHidden { return nil }
+        if matches(self) { return self }
+        for view in subviews {
+            if let found = view._finchFirst(where: matches) { return found }
+        }
+        return nil
+    }
+}
+
 extension FocusBridge {
     /// Moves the focus to where it goes by default.
     @MainActor
     fileprivate func focusDefault() {
-        guard let responder = finchHost?.responderNode as? any BaseFocusResponder, let item = navigator.defaultFocusItem(for: responder) else { return }
+        guard let responder = finchHost?.responderNode, let item = FinchFocusBridgeSupport.defaultFocusItem(for: responder) else { return }
         FinchFocusBridgeSupport.moveFocus(self, to: item, designatedPlatformResponder: nil)
     }
 }

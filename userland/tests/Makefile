@@ -1021,6 +1021,12 @@ $(OUT)/finch-app-test: app-test.c crashwatch.c crashwatch.h debugger.entitlement
 $(OUT)/apps/Hello.app/Contents/MacOS/Hello: apps/Hello/main.m apps/Hello/AppDelegate.m apps/Hello/MainMenu.xib apps/Hello/Info.plist
 	apps/Hello/build.sh
 
+# A SwiftUI app driven on the headless window server: scenes, focus, drags and search.
+all: $(OUT)/apps/Desktop.app/Contents/MacOS/Desktop
+$(OUT)/apps/Desktop.app/Contents/MacOS/Desktop: swiftui-desktop-app.swift
+	@mkdir -p $(@D)
+	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
+
 # QuartzCore's transforms and constants (diff Apple's run and Finch's).
 $(OUT)/finch-quartzcore-test: quartzcore-test.m
 	@mkdir -p $(OUT)

@@ -4,8 +4,8 @@
 // Apple's interface. An app's windows are its scenes' windows: the first window scene's opens
 // as the app launches; openWindow(id:) opens another for the scene with that id (a Window
 // scene, which is one window, is brought to the front if it's open); dismissWindow closes them.
-// Windows size themselves to their content, so resizability and default sizes change nothing
-// yet.
+// A window has its content's size unless its scene says another, and shows what its scene has
+// as the app's state changes.
 
 import AppKit
 import OpenAttributeGraphShims
@@ -17,7 +17,15 @@ import SwiftUICore
 @MainActor
 enum _FinchWindows {
     /// The open windows' controllers, and the scene each shows.
-    private static var open: [(id: SceneID, controller: NSWindowController)] = []
+    private static var open: [OpenWindow] = []
+
+    private struct OpenWindow {
+        var id: SceneID
+        var controller: NSWindowController
+        /// The scene as shown, and what shows it anew.
+        var version: DisplayList.Version
+        var update: (SceneList.Item) -> Void
+    }
     /// The ids of Window scenes (each one window).
     static var singleWindowIDs: Set<String> = []
     /// Posted (object: the window) when a scene's window style is applied to its window.
@@ -39,12 +47,16 @@ enum _FinchWindows {
         Update.begin()
         defer { Update.end() }
         // The scene stores app values, including environment objects, separately from its view.
-        let rootView = item.value.view
-            ._finchContainer(.window)
-            ._finchInheriting(item.environment, colorScheme: false)
-            .rootEnvironment()
+        func content(_ item: SceneList.Item) -> some View {
+            item.value.view
+                ._finchContainer(.window)
+                ._finchInheriting(item.environment, colorScheme: false)
+                .rootEnvironment()
+        }
+        let rootView = content(item)
         let hostingVC = NSHostingController(rootView: rootView)
-        let initialSize = initialContentSize(for: hostingVC)
+        let options = item.environment._finchWindowOptions
+        let initialSize = initialContentSize(for: hostingVC, options: options)
         hostingVC.preferredContentSize = initialSize
         hostingVC.view.setFrameSize(initialSize)
         dumpViewSize("initial preferred", initialSize)
@@ -57,7 +69,7 @@ enum _FinchWindows {
         }
         windowVC.window?.title = title
         if let window = windowVC.window {
-            _FinchWindowOptions.current.apply(to: window)
+            options.apply(to: window)
             // the style can run the content under the title bar: its safe area changed
             hostingVC.view.willChangeValue(forKey: "safeAreaInsets")
             hostingVC.view.didChangeValue(forKey: "safeAreaInsets")
@@ -73,15 +85,16 @@ enum _FinchWindows {
         if let window = windowVC.window {
             // measured again now that it's in the window: with content under the title bar,
             // the measure includes the title bar's height
-            let size = initialContentSize(for: hostingVC)
+            let size = initialContentSize(for: hostingVC, options: options)
             dumpWindowSizing("post-show", hostingVC: hostingVC, window: window, preferred: initialSize, fitting: size)
             if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
                window.contentRect(forFrameRect: window.frame).size != size {
                 window.setContentSize(size)
-                window.center()
             }
+            place(window, options, hostingVC)
             // a Window scene's frame is kept under its id, as Apple's ("NSWindow Frame main")
             var restored = false
+            DispatchQueue.main.async { window._finchFocusDefaultIfNone() }
             if case let .string(name) = item.id, singleWindowIDs.contains(name) {
                 restored = window.setFrameUsingName(name)
                 window.setFrameAutosaveName(name)
@@ -93,11 +106,12 @@ enum _FinchWindows {
                 func settle(_ turns: Int) {
                     DispatchQueue.main.async {
                         dumpViewSize("settling", window.frame.size)
-                        let settled = initialContentSize(for: hostingVC)
+                        let settled = initialContentSize(for: hostingVC, options: options)
                         if window.contentRect(forFrameRect: window.frame).size != settled {
                             window.setContentSize(settled)
-                            window.center()
+                            place(window, options, hostingVC)
                         }
+                        limit(window, options, hostingVC)
                         if turns > 1 { settle(turns - 1) }
                     }
                 }
@@ -120,14 +134,15 @@ enum _FinchWindows {
         // and again: showing the window titles it after its controller
         windowVC.window?.title = title
         open.removeAll { $0.controller.window?.isVisible != true }
-        open.append((item.id, windowVC))
+        open.append(OpenWindow(id: item.id, controller: windowVC, version: item.version) { hostingVC.rootView = content($0) })
         return windowVC
     }
 
     /// The size a window opens at, as Apple's: the content's ideal size, a dimension without
     /// one 900 wide or 450 tall, kept within the content's least and greatest sizes (and the
     /// screen). The title bar's safe area, when the content runs under it, comes on top.
-    private static func initialContentSize<Content: View>(for hostingVC: NSHostingController<Content>) -> NSSize {
+    private static func initialContentSize<Content: View>(for hostingVC: NSHostingController<Content>,
+                                                          options: _FinchWindowOptions) -> NSSize {
         let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         let host = hostingVC.host
         let least = host.sizeThatFits(_ProposedSize(width: 0, height: 0))
@@ -139,7 +154,17 @@ enum _FinchWindows {
             if screen.isFinite, screen > 0 { v = min(v, screen) }
             return max(v, 1)
         }
-        let ideal = host.sizeThatFits(_ProposedSize(width: nil, height: nil))
+        var ideal = host.sizeThatFits(_ProposedSize(width: nil, height: nil))
+        if let placement = placement(options, hostingVC) {
+            ideal = CGSize(width: placement.width ?? options.defaultSize?.width ?? ideal.width,
+                           height: placement.height ?? options.defaultSize?.height ?? ideal.height)
+            return NSSize(width: clamp(ideal.width, least.width, most.width, visibleFrame.width),
+                          height: clamp(ideal.height, least.height, most.height, visibleFrame.height))
+        }
+        if let size = options.defaultSize {
+            return NSSize(width: clamp(size.width, least.width, most.width, visibleFrame.width),
+                          height: clamp(size.height, least.height, most.height, visibleFrame.height))
+        }
         let width = clamp(ideal.width.isFinite ? ideal.width : 900, least.width, most.width, visibleFrame.width)
         let fitted = host.sizeThatFits(_ProposedSize(width: width, height: nil))
         let height = clamp(fitted.height.isFinite ? fitted.height : 450, least.height, most.height, visibleFrame.height)
@@ -150,6 +175,39 @@ enum _FinchWindows {
             dumpViewSize("opening", NSSize(width: width, height: height))
         }
         return NSSize(width: width, height: height)
+    }
+
+    /// The size and place the scene's placement closure gives, if it has one.
+    private static func placement<Content: View>(_ options: _FinchWindowOptions, _ hostingVC: NSHostingController<Content>) -> WindowPlacement? {
+        guard let makePlacement = options.placement else { return nil }
+        let host = hostingVC.host
+        let root = WindowLayoutRoot { host.sizeThatFits(_ProposedSize($0)) }
+        return makePlacement(root, WindowPlacementContext(defaultDisplay: DisplayProxy(NSScreen.main ?? NSScreen.screens.first)))
+    }
+
+    /// Puts a new window where its scene asks, or in the middle.
+    private static func place<Content: View>(_ window: NSWindow, _ options: _FinchWindowOptions, _ hostingVC: NSHostingController<Content>) {
+        guard let screen = window.screen ?? NSScreen.main else { return window.center() }
+        let placement = placement(options, hostingVC), size = window.frame.size, visible = screen.visibleFrame
+        if let point = placement?.point {
+            // from the display's top left corner
+            return window.setFrameTopLeftPoint(NSPoint(x: screen.frame.minX + point.x, y: screen.frame.maxY - point.y))
+        }
+        guard let anchor = placement?.anchor ?? options.defaultPosition else { return window.center() }
+        window.setFrameOrigin(NSPoint(x: visible.minX + (visible.width - size.width) * anchor.x,
+                                      y: visible.minY + (visible.height - size.height) * (1 - anchor.y)))
+    }
+
+    /// Keeps the window within the sizes of its content, as the scene's resizability says.
+    private static func limit<Content: View>(_ window: NSWindow, _ options: _FinchWindowOptions, _ hostingVC: NSHostingController<Content>) {
+        let host = hostingVC.host
+        let least = host.sizeThatFits(_ProposedSize(width: 0, height: 0))
+        if least.width.isFinite, least.height.isFinite { window.contentMinSize = least }
+        guard options.resizability.kind == .contentSize else { return }
+        let most = host.sizeThatFits(_ProposedSize(width: .infinity, height: .infinity))
+        window.contentMaxSize = NSSize(width: most.width.isFinite ? max(most.width, least.width) : .greatestFiniteMagnitude,
+                                       height: most.height.isFinite ? max(most.height, least.height) : .greatestFiniteMagnitude)
+        if window.contentMaxSize == window.contentMinSize { window.styleMask.remove(.resizable) }
     }
 
     private static var shouldDumpViewSizing: Bool {
@@ -183,7 +241,11 @@ enum _FinchWindows {
 
     /// The window the app opens as it launches: its first window scene's.
     static func openFirst() -> NSWindowController? {
-        guard let item = items.first(where: { if case .settings = $0.value { false } else { true } }) else { return nil }
+        let windows = items.filter { if case .settings = $0.value { false } else { true } }
+        // those a scene asks for, and otherwise the first
+        let presented = windows.filter { $0.environment._finchWindowOptions.launch.kind == .presented }
+        guard presented.isEmpty else { return presented.map { open($0) }.first }
+        guard let item = windows.first, item.environment._finchWindowOptions.launch.kind != .suppressed else { return nil }
         return open(item)
     }
 
@@ -212,6 +274,20 @@ enum _FinchWindows {
         if let item = items.first(where: { if case .windowGroup = $0.value { true } else { false } }) {
             open(item)
         }
+    }
+
+    /// Shows the scenes as they are now in the windows open, after the app's state changed.
+    static func scenesDidChange() {
+        let items = items
+        for index in open.indices {
+            guard let item = items.first(where: { $0.id == open[index].id }), item.version != open[index].version else { continue }
+            open[index].version = item.version
+            open[index].update(item)
+        }
+    }
+
+    static func isOpen(id: String) -> Bool {
+        open.contains { $0.id == .string(id) && $0.controller.window?.isVisible == true }
     }
 
     static func close(id: String?) {
@@ -359,25 +435,16 @@ public struct WindowResizability: Sendable {
     }
 }
 
-/// A scene modifier that leaves the scene as it is.
-struct _FinchPassThroughSceneModifier: PrimitiveSceneModifier {
-    nonisolated static func _makeScene(modifier: _GraphValue<Self>, inputs: _SceneInputs,
-                                       body: @escaping (_Graph, _SceneInputs) -> _SceneOutputs) -> _SceneOutputs {
-        body(_Graph(), inputs)
-    }
-}
-
 @available(OpenSwiftUI_v4_0, *)
 extension Scene {
     nonisolated public func windowResizability(_ resizability: WindowResizability) -> some Scene {
-        modifier(_FinchPassThroughSceneModifier())
+        _finchWindowOptions { $0.resizability = resizability }
     }
 
-    nonisolated public func defaultSize(_ size: CGSize) -> some Scene {
-        modifier(_FinchPassThroughSceneModifier())
-    }
+    nonisolated public func defaultSize(_ size: CGSize) -> some Scene { _finchWindowOptions { $0.defaultSize = size } }
 
-    nonisolated public func defaultSize(width: CGFloat, height: CGFloat) -> some Scene {
-        modifier(_FinchPassThroughSceneModifier())
-    }
+    nonisolated public func defaultSize(width: CGFloat, height: CGFloat) -> some Scene { defaultSize(CGSize(width: width, height: height)) }
+
+    /// Where a scene's windows first appear, in the screen's space for them.
+    nonisolated public func defaultPosition(_ position: UnitPoint) -> some Scene { _finchWindowOptions { $0.defaultPosition = position } }
 }

@@ -167,13 +167,8 @@ final class _FinchDropView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Only drags find it; clicks and the rest go to the content beneath.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard NSApp.currentEvent?.type == .leftMouseDragged || NSApp.currentEvent?.type == .periodic,
-              bounds.contains(convert(point, from: superview))
-        else { return nil }
-        return self
-    }
+    /// Drags find it by its registered types; clicks and the rest go to the content beneath.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func info(_ sender: any NSDraggingInfo) -> DropInfo {
         DropInfo(location: convert(sender.draggingLocation, from: nil), pasteboard: sender.draggingPasteboard)

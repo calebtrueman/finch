@@ -190,6 +190,8 @@ struct _FinchSearchField: NSViewRepresentable {
     var tokens: _FinchSearchTokens
     /// The list under the field, nil for none.
     var suggestions: AnyView?
+    /// The search's submit actions, for Return.
+    var submit: () -> Void
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField(frame: NSRect(x: 0, y: 0, width: 180, height: 22))
@@ -243,6 +245,11 @@ struct _FinchSearchField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             if selector == #selector(NSResponder.deleteBackward(_:)), textView.string.isEmpty, !parent.tokens.views().isEmpty {
                 parent.tokens.removeLast()
+                return true
+            }
+            if selector == #selector(NSResponder.insertNewline(_:)) {
+                closeSuggestions()
+                parent.submit()
                 return true
             }
             if selector == #selector(NSResponder.cancelOperation(_:)) {
@@ -385,7 +392,8 @@ struct _FinchSearchable<Content: View>: View {
                             .background(Color.accentColor.opacity(0.25), in: Capsule())
                     }
                     _FinchSearchField(text: text, prompt: prompt?._resolveText(in: environment) ?? "", isSearching: isSearching,
-                                      options: options, tokens: tokens, suggestions: list)
+                                      options: options, tokens: tokens, suggestions: list,
+                                      submit: { environment._finchSubmit(.search) })
                         .frame(width: options.minimizes && !isSearching.wrappedValue ? 100 : 180)
                 }
             }

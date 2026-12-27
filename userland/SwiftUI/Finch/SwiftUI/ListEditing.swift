@@ -109,3 +109,43 @@ private struct _FinchRowDrop: DropDelegate {
         return true
     }
 }
+
+/// The view that has the keyboard for a list whose row was clicked: arrows move the selection,
+/// and Delete is the Delete command.
+struct _FinchListKeys: NSViewRepresentable {
+    var keys: Anchor
+    var move: (Int) -> Void
+
+    final class Anchor {
+        weak var view: NSView?
+
+        @MainActor func focus() { view?.window?.makeFirstResponder(view) }
+    }
+
+    final class KeyView: NSView {
+        var move: (Int) -> Void = { _ in }
+
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
+        override func moveUp(_ sender: Any?) { move(-1) }
+        override func moveDown(_ sender: Any?) { move(1) }
+        override func deleteBackward(_ sender: Any?) { delete() }
+        override func deleteForward(_ sender: Any?) { delete() }
+
+        private func delete() {
+            if !NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: self) { NSSound.beep() }
+        }
+
+        override func doCommand(by selector: Selector) {
+            if responds(to: selector) { perform(selector, with: self) } else { super.doCommand(by: selector) }
+        }
+    }
+
+    func makeNSView(context: Context) -> KeyView { KeyView() }
+
+    func updateNSView(_ view: KeyView, context: Context) {
+        keys.view = view
+        view.move = move
+    }
+}
