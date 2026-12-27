@@ -506,3 +506,4 @@ build/userland/finch-appkit-symbol-motion-test /usr/local/bin/finch-appkit-symbo
 build/userland/finch-coreaudio-overlay-test /usr/local/bin/finch-coreaudio-overlay-test
 build/userland/finch-corevideo-overlay-test /usr/local/bin/finch-corevideo-overlay-test
 build/userland/finch-coremedia-overlay-test /usr/local/bin/finch-coremedia-overlay-test
+build/userland/finch-coremidi-overlay-test /usr/local/bin/finch-coremidi-overlay-test

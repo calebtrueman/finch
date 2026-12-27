@@ -767,29 +767,48 @@ MIDISendEventList(MIDIPortRef port, MIDIEndpointRef destination, const MIDIEvent
 MIDIEventPacket *
 MIDIEventListInit(MIDIEventList *eventList, MIDIProtocolID protocol)
 {
-    if (!eventList || (protocol != kMIDIProtocol_1_0 && protocol != kMIDIProtocol_2_0))
+    if (!eventList)
         return NULL;
     eventList->protocol = protocol;
     eventList->numPackets = 0;
     return &eventList->packet[0];
 }
 
+// Words for the same time join the packet before them, except that system exclusive data (type
+// 3 messages) keeps to packets of its own: there only its continuation joins its beginning.
+static bool
+event_joins(UInt32 before, UInt32 word)
+{
+    if (before >> 28 != 3 && word >> 28 != 3)
+        return true;
+    UInt32 part = before >> 20 & 0xf, next = word >> 20 & 0xf; // 1: start, 2: continue, 3: end
+    return before >> 28 == 3 && word >> 28 == 3 && (part == 1 || part == 2) && (next == 2 || next == 3);
+}
+
 MIDIEventPacket *
 MIDIEventListAdd(MIDIEventList *eventList, ByteCount listSize, MIDIEventPacket *current,
                  MIDITimeStamp timestamp, ByteCount wordCount, const UInt32 *words)
 {
-    if (!eventList || !current || !words || wordCount == 0 || wordCount > 4 || listSize > 65536)
+    if (!eventList || !current)
         return NULL;
-    size_t offset = eventList->numPackets ?
-        (size_t)((uint8_t *)MIDIEventPacketNext(current) - (uint8_t *)eventList) : offsetof(MIDIEventList, packet);
-    size_t packetSize = offsetof(MIDIEventPacket, words) + wordCount * sizeof(UInt32);
-    if (offset > listSize || packetSize > listSize - offset)
+    if (!wordCount)
+        return current;
+    if (!words || wordCount > listSize / sizeof *words)
         return NULL;
-    MIDIEventPacket *packet = (MIDIEventPacket *)((uint8_t *)eventList + offset);
+    MIDIEventPacket *packet = eventList->numPackets ? MIDIEventPacketNext(current) : &eventList->packet[0];
+    bool joins = eventList->numPackets && current->timeStamp == timestamp &&
+        (!current->wordCount || event_joins(current->words[0], words[0]));
+    if (joins)
+        packet = current;
+    UInt32 start = joins ? current->wordCount : 0;
+    size_t end = (size_t)((uint8_t *)(packet->words + start + wordCount) - (uint8_t *)eventList);
+    if (end > listSize)
+        return NULL;
+    memcpy(packet->words + start, words, wordCount * sizeof *words);
     packet->timeStamp = timestamp;
-    packet->wordCount = (UInt32)wordCount;
-    memcpy(packet->words, words, wordCount * sizeof(UInt32));
-    eventList->numPackets++;
+    packet->wordCount = start + (UInt32)wordCount;
+    if (!joins)
+        eventList->numPackets++;
     return packet;
 }
 
@@ -806,18 +825,26 @@ MIDIPacket *
 MIDIPacketListAdd(MIDIPacketList *packetList, ByteCount listSize, MIDIPacket *current,
                   MIDITimeStamp timestamp, ByteCount dataLength, const Byte *data)
 {
-    if (!packetList || !current || !data || dataLength == 0 || dataLength > UINT16_MAX || listSize > 65536)
+    if (!packetList || !current || (dataLength && !data) || dataLength > UINT16_MAX)
         return NULL;
-    size_t offset = packetList->numPackets ?
-        (size_t)((uint8_t *)MIDIPacketNext(current) - (uint8_t *)packetList) : offsetof(MIDIPacketList, packet);
-    size_t packetSize = (offsetof(MIDIPacket, data) + dataLength + 3) & ~(size_t)3;
-    if (offset > listSize || packetSize > listSize - offset)
+    MIDIPacket *packet = packetList->numPackets ? MIDIPacketNext(current) : &packetList->packet[0];
+    // Data for the same time joins the packet before it, unless a system exclusive message
+    // ends that or begins this. (A packet's length has 16 bits.)
+    bool joins = packetList->numPackets && current->timeStamp == timestamp &&
+        current->length + dataLength <= UINT16_MAX &&
+        !(current->length && current->data[current->length - 1] == 0xf7) && !(dataLength && data[0] == 0xf0);
+    if (joins)
+        packet = current;
+    size_t start = joins ? current->length : 0;
+    size_t end = (size_t)((uint8_t *)packet->data + start + dataLength - (uint8_t *)packetList);
+    if (end > listSize)
         return NULL;
-    MIDIPacket *packet = (MIDIPacket *)((uint8_t *)packetList + offset);
+    if (dataLength)
+        memcpy((uint8_t *)packet->data + start, data, dataLength);
     packet->timeStamp = timestamp;
-    packet->length = (UInt16)dataLength;
-    memcpy(packet->data, data, dataLength);
-    packetList->numPackets++;
+    packet->length = (UInt16)(start + dataLength);
+    if (!joins)
+        packetList->numPackets++;
     return packet;
 }
 

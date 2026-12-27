@@ -26,7 +26,7 @@
 #                System, Darwin availability), and overlays/System's two
 #                entry points older apps import.
 #   XPC, UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreAudio
-#                (with swift-5.2.5's buffer lists), CoreMedia (with its times)
+#                (with swift-5.2.5's buffer lists), CoreMedia (with its times), CoreMIDI
 #                Finch's own code (overlays/<Module>), over Finch's libxpc and
 #                frameworks.
 # Apple's SDK .swiftinterface files are the specification: the declarations,
@@ -240,6 +240,8 @@ overlay CoreAudio 411.255 1 "${OLD52}/stdlib/public/Darwin/CoreAudio/CoreAudio.s
 overlay CoreMedia 3305.24.5 1 "${OLD52}/stdlib/public/Darwin/CoreMedia/CMTime.swift" \
     "${OLD52}/stdlib/public/Darwin/CoreMedia/CMTimeRange.swift" "${HERE}"/CoreMedia/*.swift \
     "${FINCH_LINK[@]}" -framework CoreMedia -framework CoreVideo -framework Foundation
+
+overlay CoreMIDI 6 1 "${HERE}"/CoreMIDI/*.swift "${FINCH_LINK[@]}" -framework CoreMIDI
 
 # AVFoundation's public Swift async properties and convenience methods. The
 # source in overlays/AVFoundation is Finch-written and calls Finch's ObjC APIs.
