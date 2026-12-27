@@ -43,7 +43,7 @@ struct AppIntentsSwiftUITest {
         let identified = Text("Entity").appEntityIdentifier(EntityIdentifier(for: entity))
         let annotated = Text("Selected").appEntity(entity, state: .selected)
         let accessibilityAction = Text("Play").accessibilityAction(named: "Play", intent: ViewActionIntent())
-        let toggle = Toggle(isOn: true, intent: ViewActionIntent()) { Text("Play") }
+        let toggle = Toggle(isOn: true, intent: ViewActionIntent()) { return Text("Play") }
         let playback = PlaybackButton(state: .playing, intent: ViewActionIntent())
         withExtendedLifetime((identified, annotated, accessibilityAction, toggle, playback)) {}
         print("views", "created")
