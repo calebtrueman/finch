@@ -148,7 +148,7 @@ static float *
 heard(AudioObjectID device, size_t *from, size_t *frames, double *rate)
 {
     within(3, ^{ return (BOOL)(u32(device, kAudioDevicePropertyDeviceIsRunningSomewhere, 'glob') == 0); });
-    usleep(100000);
+    audio_settle();
     size_t all;
     float *p = audio_played(&all, rate), *part = NULL;
     *frames = all > *from ? all - *from : 0;

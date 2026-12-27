@@ -74,6 +74,22 @@ audio_server_start(void)
     mach_port_deallocate(mach_task_self(), port);
 }
 
+/* Waits until the file of a device that has stopped is written: it's behind the device. */
+static inline void
+audio_settle(void)
+{
+    long last = -1;
+    for (int n = 0, same = 0; n < 100 && same < 5; n++) {
+        FILE *f = fopen(audio_file, "rb");
+        long size = f && !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
+        if (f)
+            fclose(f);
+        same = size == last ? same + 1 : 0;
+        last = size;
+        usleep(50000);
+    }
+}
+
 /* What has been played: interleaved stereo floats, the caller's to free. */
 static inline float *
 audio_played(size_t *frames, double *rate)

@@ -23,6 +23,7 @@ io_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *
 int
 main(void)
 {
+    setenv("FINCH_AUDIO_SERVICE", "org.finch.test.none", 1); /* (as without a device, wherever it runs) */
     @autoreleasepool {
         AudioDeviceID bogus = 0x7ffffffe;
         AudioDeviceIOProcID procID = NULL;
