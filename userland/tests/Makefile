@@ -1874,7 +1874,7 @@ $(OUT)/finch-auth-frameworks-test: auth-frameworks-test.swift
 	codesign -f -s - -i org.finch.test.auth-frameworks $@
 
 # The Swift overlays (/usr/lib/swift/libswiftX.dylib), compared with Apple's.
-OVERLAY_TESTS = $(OUT)/finch-coreaudio-overlay-test $(OUT)/finch-corevideo-overlay-test
+OVERLAY_TESTS = $(OUT)/finch-coreaudio-overlay-test $(OUT)/finch-corevideo-overlay-test $(OUT)/finch-coremedia-overlay-test
 all: $(OVERLAY_TESTS)
 $(OVERLAY_TESTS): $(OUT)/finch-%: %.swift
 	@mkdir -p $(OUT)

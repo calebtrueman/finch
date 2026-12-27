@@ -106,6 +106,8 @@ _FinchCMFormatDescriptionCachedArray(CMFormatDescriptionRef desc, CFArrayRef (*m
     return made;
 }
 
+static bool equal_layouts(CMFormatDescriptionRef a, CMFormatDescriptionRef b);
+
 static bool
 equal_specific(CMFormatDescriptionRef a, CMFormatDescriptionRef b)
 {
@@ -117,7 +119,7 @@ equal_specific(CMFormatDescriptionRef a, CMFormatDescriptionRef b)
     case KIND_AUDIO:
         return !memcmp(&a->audio.asbd, &b->audio.asbd, sizeof a->audio.asbd) &&
                (a->audio.cookie == b->audio.cookie || (a->audio.cookie && b->audio.cookie && CFEqual(a->audio.cookie, b->audio.cookie))) &&
-               a->audio.layoutSize == b->audio.layoutSize && (!a->audio.layoutSize || !memcmp(a->audio.layout, b->audio.layout, a->audio.layoutSize));
+               equal_layouts(a, b);
     case KIND_MUXED:
         return a->mux == b->mux;
     case KIND_TIMECODE:
@@ -209,6 +211,28 @@ layout_tag(const AudioChannelLayout *l)
         return l->mChannelLayoutTag;
     }
     return l->mChannelLayoutTag;
+}
+
+/* (one or two channels without a layout are mono or stereo) */
+static AudioChannelLayoutTag
+effective_layout_tag(CMFormatDescriptionRef d)
+{
+    if (d->audio.layout)
+        return layout_tag(d->audio.layout);
+    switch (d->audio.asbd.mChannelsPerFrame) {
+    case 1: return kAudioChannelLayoutTag_Mono;
+    case 2: return kAudioChannelLayoutTag_Stereo;
+    default: return kAudioChannelLayoutTag_Unknown;
+    }
+}
+
+static bool
+equal_layouts(CMFormatDescriptionRef a, CMFormatDescriptionRef b)
+{
+    AudioChannelLayoutTag tag = effective_layout_tag(a);
+    return tag == effective_layout_tag(b) &&
+           (tag != kAudioChannelLayoutTag_UseChannelDescriptions ||
+            (a->audio.layoutSize == b->audio.layoutSize && !memcmp(a->audio.layout, b->audio.layout, a->audio.layoutSize)));
 }
 
 static const char *
@@ -489,7 +513,7 @@ CMVideoFormatDescriptionGetPresentationDimensions(CMVideoFormatDescriptionRef vi
     if (usePixelAspectRatio && par && CFGetTypeID(par) == CFDictionaryGetTypeID() &&
         number(par, kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing, &hs) &&
         number(par, kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing, &vs) && hs > 0 && vs > 0)
-        s.width = s.width * hs / vs;
+        s.width = s.width * (hs / vs);
     return s;
 }
 
@@ -885,11 +909,7 @@ CMAudioFormatDescriptionEqual(CMAudioFormatDescriptionRef formatDescription, CMA
         CFDataRef c1 = formatDescription->audio.cookie, c2 = otherFormatDescription->audio.cookie;
         if (c1 == c2 || (c1 && c2 && CFEqual(c1, c2)))
             same |= kCMAudioFormatDescriptionMask_MagicCookie;
-        const AudioChannelLayout *l1 = formatDescription->audio.layout, *l2 = otherFormatDescription->audio.layout;
-        if ((!l1 && !l2) || (l1 && l2 && layout_tag(l1) == layout_tag(l2) &&
-                             (layout_tag(l1) != kAudioChannelLayoutTag_UseChannelDescriptions ||
-                              (formatDescription->audio.layoutSize == otherFormatDescription->audio.layoutSize &&
-                               !memcmp(l1, l2, formatDescription->audio.layoutSize)))))
+        if (equal_layouts(formatDescription, otherFormatDescription))
             same |= kCMAudioFormatDescriptionMask_ChannelLayout;
         CFDictionaryRef e1 = formatDescription->extensions, e2 = otherFormatDescription->extensions;
         if (e1 == e2 || (e1 && e2 && CFEqual(e1, e2)))

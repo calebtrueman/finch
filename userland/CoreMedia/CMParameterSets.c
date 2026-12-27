@@ -198,10 +198,8 @@ parse_h264_sps(const uint8_t *nal, size_t size, SPS *s)
 }
 
 static void
-parse_ptl(Bits *b, SPS *s, uint32_t maxSubLayersMinus1)
+skip_sub_layer_ptl(Bits *b, uint32_t maxSubLayersMinus1)
 {
-    for (int i = 0; i < 12; i++)
-        s->ptl[i] = (uint8_t)u(b, 8);
     bool subProfile[8], subLevel[8];
     for (uint32_t i = 0; i < maxSubLayersMinus1; i++) {
         subProfile[i] = u(b, 1);
@@ -216,6 +214,14 @@ parse_ptl(Bits *b, SPS *s, uint32_t maxSubLayersMinus1)
         if (subLevel[i])
             u(b, 8);
     }
+}
+
+static void
+parse_ptl(Bits *b, SPS *s, uint32_t maxSubLayersMinus1)
+{
+    for (int i = 0; i < 12; i++)
+        s->ptl[i] = (uint8_t)u(b, 8);
+    skip_sub_layer_ptl(b, maxSubLayersMinus1);
 }
 
 static bool
@@ -595,5 +601,182 @@ CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(CMFormatDescriptionRef videoD
         *parameterSetPointerOut = at;
     if (parameterSetSizeOut)
         *parameterSetSizeOut = found;
+    return noErr;
+}
+
+/* --- the two eyes of MV-HEVC --- */
+
+/* The first NAL unit of a type in an 'hvcC' record (H.265 7.3.1.2: the type is in the
+   first byte), or for supplemental information the first with a message of that kind. */
+static const uint8_t *
+hevc_nal(CFDataRef hvcC, uint8_t type, int message, size_t *sizeOut)
+{
+    const uint8_t *r = CFDataGetBytePtr(hvcC), *end = r + CFDataGetLength(hvcC), *p = r + 23;
+    if (end < p)
+        return NULL;
+    for (size_t a = 0, arrays = r[22]; a < arrays && p + 3 <= end; a++) {
+        size_t n = (size_t)(p[1] << 8 | p[2]);
+        p += 3;
+        for (size_t i = 0; i < n && p + 2 <= end; i++) {
+            size_t size = (size_t)(p[0] << 8 | p[1]);
+            p += 2;
+            if (size > (size_t)(end - p))
+                return NULL;
+            if (size > 3 && ((p[0] >> 1) & 0x3f) == type && (message < 0 || p[2] == message)) {
+                *sizeOut = size;
+                return p;
+            }
+            p += size;
+        }
+    }
+    return NULL;
+}
+
+/* The 3D reference displays information message (H.265 G.14.2.3): which view is whose. */
+static bool
+parse_reference_displays(const uint8_t *nal, size_t size, uint32_t *leftView, uint32_t *rightView)
+{
+    Bits b;
+    bits_init(&b, nal + 2, size - 2);
+    u(&b, 16); /* (payload type and size) */
+    ue(&b);    /* prec_ref_display_width */
+    if (u(&b, 1))
+        ue(&b); /* prec_ref_viewing_dist */
+    ue(&b);     /* num_ref_displays_minus1; the first display will do */
+    *leftView = ue(&b);
+    *rightView = ue(&b);
+    bool ok = !b.overrun;
+    free(b.data);
+    return ok;
+}
+
+typedef struct {
+    uint32_t count;
+    uint32_t layer[64], view[64]; /* nuh_layer_id and view_id of each */
+} Layers;
+
+/* The layers and their views, from the video parameter set and its extension (H.265 7.3.2.1
+   and F.7.3.2.1.1). Only layers of the main picture count, not depth or alpha. */
+static bool
+parse_hevc_vps(const uint8_t *nal, size_t size, Layers *l)
+{
+    Bits b;
+    bool ok = false;
+    memset(l, 0, sizeof *l);
+    bits_init(&b, nal + 2, size - 2);
+    u(&b, 4);
+    bool baseInternal = u(&b, 1);
+    u(&b, 1);
+    uint32_t layers = u(&b, 6) + 1, subLayersMinus1 = u(&b, 3);
+    u(&b, 1 + 16);
+    u(&b, 32), u(&b, 32), u(&b, 32);
+    skip_sub_layer_ptl(&b, subLayersMinus1);
+    for (uint32_t i = u(&b, 1) ? 0 : subLayersMinus1; i <= subLayersMinus1; i++)
+        ue(&b), ue(&b), ue(&b);
+    uint32_t maxLayerId = u(&b, 6), sets = ue(&b);
+    for (uint32_t i = 0; i < sets && !b.overrun; i++)
+        for (uint32_t j = 0; j <= maxLayerId; j++)
+            u(&b, 1);
+    if (u(&b, 1)) { /* timing */
+        u(&b, 32), u(&b, 32);
+        if (u(&b, 1))
+            ue(&b);
+        if (ue(&b)) /* (reference decoder parameters: not read) */
+            goto done;
+    }
+    if (!u(&b, 1) || b.overrun || layers > 63)
+        goto done;
+    b.bit = (b.bit + 7) & ~(size_t)7;
+
+    if (layers > 1 && baseInternal) {
+        u(&b, 8);
+        skip_sub_layer_ptl(&b, subLayersMinus1);
+    }
+    bool split = u(&b, 1);
+    int kinds[16], dimensions = 0;
+    for (int i = 0; i < 16; i++)
+        if (u(&b, 1))
+            kinds[dimensions++] = i;
+    int lengths[16], shift[17] = {0};
+    for (int i = 0; i < dimensions; i++) {
+        lengths[i] = split && i == dimensions - 1 ? 6 - shift[i] : (int)u(&b, 3) + 1;
+        shift[i + 1] = shift[i] + lengths[i];
+        if (split && shift[i + 1] > 6)
+            goto done;
+    }
+    bool hasIds = u(&b, 1);
+    uint32_t order[64] = {0}, views = 0;
+    bool auxiliary[64] = {false};
+    for (uint32_t i = 0; i < layers; i++) {
+        l->layer[i] = i && hasIds ? u(&b, 6) : i;
+        for (int d = 0; d < dimensions; d++) {
+            uint32_t v = split ? (l->layer[i] >> shift[d]) & ((1u << lengths[d]) - 1) : i ? u(&b, lengths[d]) : 0;
+            if (kinds[d] == 1)
+                order[i] = v;
+            else if (kinds[d] == 3)
+                auxiliary[i] = v != 0;
+        }
+        bool seen = false;
+        for (uint32_t j = 0; j < i; j++)
+            seen |= order[j] == order[i];
+        views += !seen;
+    }
+    int idLength = (int)u(&b, 4);
+    uint32_t ids[64] = {0};
+    for (uint32_t i = 0; idLength && i < views; i++)
+        ids[i] = u(&b, idLength);
+    if (b.overrun)
+        goto done;
+    for (uint32_t i = 0; i < layers; i++) {
+        if (auxiliary[i] || order[i] >= views)
+            continue;
+        l->layer[l->count] = l->layer[i];
+        l->view[l->count++] = ids[order[i]];
+    }
+    ok = true;
+done:
+    free(b.data);
+    return ok;
+}
+
+OSStatus
+CMVideoFormatDescriptionCopyTagCollectionArray(CMVideoFormatDescriptionRef desc, CFArrayRef *tagCollectionsOut)
+{
+    if (tagCollectionsOut)
+        *tagCollectionsOut = NULL;
+    if (!desc || !tagCollectionsOut)
+        return kCMFormatDescriptionError_InvalidParameter;
+    CFDataRef hvcC = atom_of(desc, CFSTR("hvcC"));
+    size_t size;
+    const uint8_t *nal;
+    uint32_t views[2];
+    if (CMFormatDescriptionGetMediaSubType(desc) == kCMVideoCodecType_H264 || !hvcC || !(nal = hevc_nal(hvcC, 39, 176, &size)) ||
+        !parse_reference_displays(nal, size, &views[0], &views[1]))
+        return kCMFormatDescriptionError_InvalidParameter;
+    if (!(nal = hevc_nal(hvcC, 32, -1, &size)))
+        return kParameterSetError;
+    Layers l;
+    if (views[0] == views[1] || !parse_hevc_vps(nal, size, &l))
+        return kCMFormatDescriptionError_InvalidParameter;
+
+    CFMutableArrayRef eyes = CFArrayCreateMutable(NULL, 2, &kCFTypeArrayCallBacks);
+    for (int eye = 0; eye < 2; eye++)
+        for (uint32_t i = 0; i < l.count; i++) {
+            if (l.view[i] != views[eye])
+                continue;
+            CMTag tags[] = {eye ? kCMTagStereoRightEye : kCMTagStereoLeftEye, CMTagMakeWithSInt64Value(kCMTagCategory_VideoLayerID, l.layer[i])};
+            CMTagCollectionRef c = NULL;
+            CMTagCollectionCreate(NULL, tags, 2, &c);
+            if (c) {
+                CFArrayAppendValue(eyes, c);
+                CFRelease(c);
+            }
+            break;
+        }
+    if (CFArrayGetCount(eyes) != 2) {
+        CFRelease(eyes);
+        return kCMFormatDescriptionError_InvalidParameter;
+    }
+    *tagCollectionsOut = eyes;
     return noErr;
 }

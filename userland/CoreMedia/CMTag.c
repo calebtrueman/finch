@@ -149,10 +149,7 @@ static void
 append_code(CFMutableStringRef s, uint32_t c)
 {
     char b[5] = {(char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0};
-    int start = 0;
-    while (start < 4 && !b[start])
-        start++;
-    CFStringAppendFormat(s, NULL, CFSTR("'%s'"), b + start);
+    CFStringAppendFormat(s, NULL, CFSTR("'%s'"), b);
 }
 
 static void

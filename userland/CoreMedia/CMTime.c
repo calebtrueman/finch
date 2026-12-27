@@ -295,6 +295,15 @@ CMTimeMultiply(CMTime time, int32_t multiplier)
     return time;
 }
 
+/* A time's value in another timescale, rounded (half away from zero). */
+static __int128
+scaled(CMTime t, int32_t scale, bool *exact)
+{
+    __int128 n = (__int128)t.value * scale, half = t.timescale / 2, v = (n + (n < 0 ? -half : half)) / t.timescale;
+    *exact = v * t.timescale == n;
+    return v;
+}
+
 CMTime
 CMTimeMultiplyByFloat64(CMTime time, Float64 multiplier)
 {
@@ -302,35 +311,32 @@ CMTimeMultiplyByFloat64(CMTime time, Float64 multiplier)
         return time;
     if (POSINF(time) || NEGINF(time))
         return multiplier == 0 ? kCMTimeInvalid : infinity_like(NEGINF(time) != (multiplier < 0));
-    /* A whole product stays in the timescale; at 10^9 and above a fraction rounds there
-       (half away from zero); below, the product moves to 10^9, rounded away from zero. */
-    double product = (double)time.value * multiplier;
-    if (product == trunc(product) || time.timescale >= MAX_TIMESCALE) {
-        double v = round_half_away(product);
-        if (fabs(v) >= 9.2233720368547758e18)
-            return infinity_like(v < 0);
-        time.value = (int64_t)v;
-        if (fabs(product) >= 9007199254740992.0)
-            time.flags |= kCMTimeFlags_HasBeenRounded;
+    if (isnan(multiplier) || (isinf(multiplier) && time.value == 0))
+        return kCMTimeInvalid;
+    if (isinf(multiplier))
+        return infinity_like((time.value < 0) != (multiplier < 0));
+    if (multiplier == 0) {
+        time.value = 0;
         return time;
     }
-    /* (exact unless a step loses something, which fma's remainders show) */
-    double lost = fma((double)time.value, multiplier, -product);
-    double n = product * MAX_TIMESCALE;
-    lost = lost * MAX_TIMESCALE + fma(product, MAX_TIMESCALE, -n);
-    double scaled = n / time.timescale;
-    double rest = fma(scaled, time.timescale, -n);
-    double v = scaled < 0 ? floor(scaled) : ceil(scaled);
-    bool exact = v == scaled && rest == 0 && lost == 0;
-    if (v == scaled && (scaled < 0 ? lost - rest < 0 : lost - rest > 0))
-        v += scaled < 0 ? -1 : 1;
-    if (fabs(v) >= 9.2233720368547758e18)
-        return infinity_like(v < 0);
-    time.value = (int64_t)v;
-    time.timescale = MAX_TIMESCALE;
-    if (!exact)
-        time.flags |= kCMTimeFlags_HasBeenRounded;
-    return time;
+    /* A whole multiplier keeps the timescale. For any other the time is first converted to
+       10^9, unless it is as fine already. When the product is too large the timescale is
+       halved until it fits. */
+    bool whole = multiplier == trunc(multiplier) && fabs(multiplier) < 9.2233720368547758e18;
+    for (int32_t scale = whole || time.timescale >= MAX_TIMESCALE ? time.timescale : MAX_TIMESCALE; scale > 0; scale /= 2) {
+        bool exact;
+        __int128 v = scaled(time, scale, &exact);
+        if (v > INT64_MAX || v < INT64_MIN)
+            continue;
+        double product = round_half_away((double)(int64_t)v * multiplier);
+        if (product >= 9.2233720368547758e18 || product < -9.2233720368547758e18)
+            continue;
+        CMTime out = {(int64_t)product, scale, time.flags, time.epoch};
+        if (!exact || (__int128)(double)(int64_t)v != v || fabs(product) >= 4503599627370496.0)
+            out.flags |= kCMTimeFlags_HasBeenRounded;
+        return out;
+    }
+    return infinity_like((time.value < 0) != (multiplier < 0));
 }
 
 CMTime
@@ -347,33 +353,42 @@ CMTimeMultiplyByRatio(CMTime time, int32_t multiplier, int32_t divisor)
     int64_t numeratorFactor = multiplier, denominatorFactor = divisor;
     if (denominatorFactor < 0)
         numeratorFactor = -numeratorFactor, denominatorFactor = -denominatorFactor;
-    /* the exact time: value*multiplier / (timescale*divisor), in lowest terms */
-    __int128 num = (__int128)time.value * numeratorFactor, den = (__int128)time.timescale * denominatorFactor;
     int64_t g = gcd(numeratorFactor < 0 ? -numeratorFactor : numeratorFactor, denominatorFactor);
-    if (g > 1) {
-        num /= g;
-        den /= g;
+    if (g > 1)
+        numeratorFactor /= g, denominatorFactor /= g;
+    /* The exact time, value*multiplier / (timescale*divisor), if it fits; if not, with one
+       common factor after the other taken out. */
+    int64_t value = time.value, timescale = time.timescale, by = numeratorFactor, over = denominatorFactor;
+    int64_t *common[3][2] = {{&value, &over}, {&by, &timescale}, {&value, &timescale}};
+    for (int step = 0;; step++) {
+        __int128 num = (__int128)value * by, den = (__int128)timescale * over;
+        if (den <= INT32_MAX && num <= INT64_MAX && num >= INT64_MIN)
+            return (CMTime){(int64_t)num, (int32_t)den, time.flags, time.epoch};
+        if (step == 3)
+            break;
+        int64_t *a = common[step][0], *b = common[step][1];
+        /* (by the remainder, which has the same common factors, for the most negative value) */
+        int64_t r = *a % *b;
+        g = gcd(r < 0 ? -r : r, *b);
+        if (g > 1)
+            *a /= g, *b /= g;
     }
-    if (den <= INT32_MAX && num <= INT64_MAX && num >= INT64_MIN && den <= MAX_TIMESCALE) {
-        CMTime t = {(int64_t)num, (int32_t)den, time.flags, time.epoch};
+    /* (in kCMTimeMaxTimescale, or what part of it the value fits, rounded) */
+    for (int32_t scale = MAX_TIMESCALE; scale > 0; scale /= 2) {
+        bool exact;
+        __int128 v = scaled(time, scale, &exact);
+        if (v > INT64_MAX || v < INT64_MIN)
+            continue;
+        __int128 product = v * numeratorFactor, half = denominatorFactor / 2;
+        __int128 q = (product + (product < 0 ? -half : half)) / denominatorFactor;
+        if (q > INT64_MAX || q < INT64_MIN)
+            continue;
+        CMTime t = {(int64_t)q, scale, time.flags, time.epoch};
+        if (!exact || q * denominatorFactor != product)
+            t.flags |= kCMTimeFlags_HasBeenRounded;
         return t;
     }
-    if (den <= INT32_MAX && num <= INT64_MAX && num >= INT64_MIN && time.timescale * denominatorFactor == den && den > MAX_TIMESCALE &&
-        time.timescale > MAX_TIMESCALE) {
-        CMTime t = {(int64_t)num, (int32_t)den, time.flags, time.epoch};
-        return t;
-    }
-    /* (in kCMTimeMaxTimescale, rounded) */
-    __int128 scaled = num * MAX_TIMESCALE;
-    __int128 q = scaled / den, r = scaled % den;
-    if (r && (r < 0 ? -2 * r : 2 * r) >= den)
-        q += scaled < 0 ? -1 : 1;
-    if (q > INT64_MAX || q < INT64_MIN)
-        return infinity_like(q < 0);
-    CMTime t = {(int64_t)q, MAX_TIMESCALE, time.flags, time.epoch};
-    if (r)
-        t.flags |= kCMTimeFlags_HasBeenRounded;
-    return t;
+    return infinity_like((time.value < 0) != (numeratorFactor < 0));
 }
 
 /* -infinity < finite < indefinite < +infinity < invalid; epochs first, then values. */

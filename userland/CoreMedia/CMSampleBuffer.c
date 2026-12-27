@@ -740,8 +740,9 @@ CMSampleBufferGetDuration(CMSampleBufferRef sbuf)
         return kCMTimeInvalid;
     if (!sbuf->timingCount)
         return sbuf->numSamples ? kCMTimeInvalid : kCMTimeZero;
-    if (sbuf->timingCount == 1)
-        return CMTIME_IS_NUMERIC(sbuf->timing[0].duration) ? CMTimeMultiply(sbuf->timing[0].duration, (int32_t)sbuf->numSamples) : kCMTimeInvalid;
+    if (sbuf->timingCount == 1) /* (a marker, with no samples, has the duration given) */
+        return !CMTIME_IS_NUMERIC(sbuf->timing[0].duration) ? kCMTimeInvalid
+            : CMTimeMultiply(sbuf->timing[0].duration, sbuf->numSamples ? (int32_t)sbuf->numSamples : 1);
     CMTime total = kCMTimeZero;
     for (CMItemCount i = 0; i < sbuf->timingCount; i++) {
         if (!CMTIME_IS_NUMERIC(sbuf->timing[i].duration))
@@ -880,20 +881,10 @@ CMSampleBufferGetOutputSampleTimingInfoArray(CMSampleBufferRef sbuf, CMItemCount
         return kCMSampleBufferError_Invalidated;
     if (!sbuf->timingCount)
         return kCMSampleBufferError_BufferHasNoSampleTimingInfo;
-    if (sbuf->timingCount == 1 && CMTIME_IS_NUMERIC(sbuf->timing[0].duration) &&
-        !CMTIME_IS_NUMERIC(trim(sbuf, kCMSampleBufferAttachmentKey_TrimDurationAtStart)) &&
-        !CMTIME_IS_NUMERIC(trim(sbuf, kCMSampleBufferAttachmentKey_TrimDurationAtEnd)) &&
-        speed(sbuf) == 1 && !CMTIME_IS_VALID(sbuf->outputPTS)) {
-        if (timingArrayEntriesNeededOut)
-            *timingArrayEntriesNeededOut = 1;
-        if (!timingArrayOut)
-            return noErr;
-        if (timingArrayEntries < 1)
-            return kCMSampleBufferError_ArrayTooSmall;
-        timingArrayOut[0] = sbuf->timing[0];
-        return noErr;
-    }
-    CMItemCount n = sbuf->numSamples;
+    /* (one entry still does for all, unless the first or last is trimmed) */
+    bool trimmed = CMTIME_IS_NUMERIC(trim(sbuf, kCMSampleBufferAttachmentKey_TrimDurationAtStart)) ||
+        CMTIME_IS_NUMERIC(trim(sbuf, kCMSampleBufferAttachmentKey_TrimDurationAtEnd));
+    CMItemCount n = sbuf->timingCount == 1 && !trimmed ? 1 : sbuf->numSamples;
     if (timingArrayEntriesNeededOut)
         *timingArrayEntriesNeededOut = n;
     if (!timingArrayOut)
@@ -990,6 +981,20 @@ copy_attachments(Mutable to, CMSampleBufferRef from)
     CMPropagateAttachments(from, to);
 }
 
+/* (each sample's own, for a copy to change) */
+static void
+copy_sample_attachments(Mutable to, CMSampleBufferRef from, CFRange range)
+{
+    if (!from->sampleAttachments)
+        return;
+    to->sampleAttachments = CFArrayCreateMutable(NULL, range.length, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0; i < range.length; i++) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(NULL, 0, CFArrayGetValueAtIndex(from->sampleAttachments, range.location + i));
+        CFArrayAppendValue(to->sampleAttachments, d);
+        CFRelease(d);
+    }
+}
+
 OSStatus
 CMSampleBufferCreateCopy(CFAllocatorRef allocator, CMSampleBufferRef sbuf, CMSampleBufferRef *sampleBufferOut)
 {
@@ -1013,6 +1018,7 @@ CMSampleBufferCreateCopy(CFAllocatorRef allocator, CMSampleBufferRef sbuf, CMSam
     sb->failed = sbuf->failed;
     sb->outputPTS = sbuf->outputPTS;
     copy_attachments(sb, sbuf);
+    copy_sample_attachments(sb, sbuf, CFRangeMake(0, sbuf->numSamples));
     *sampleBufferOut = sb;
     return noErr;
 }
@@ -1103,15 +1109,7 @@ CMSampleBufferCopySampleBufferForRange(CFAllocatorRef allocator, CMSampleBufferR
             sb->packets[i].mStartOffset -= base;
         }
     }
-    if (sbuf->sampleAttachments) {
-        sb->sampleAttachments = CFArrayCreateMutable(allocator, n, &kCFTypeArrayCallBacks);
-        for (CFIndex i = 0; i < n; i++) {
-            CFDictionaryRef d = CFArrayGetValueAtIndex(sbuf->sampleAttachments, from + i);
-            CFMutableDictionaryRef m = CFDictionaryCreateMutableCopy(allocator, 0, d);
-            CFArrayAppendValue(sb->sampleAttachments, m);
-            CFRelease(m);
-        }
-    }
+    copy_sample_attachments(sb, sbuf, sampleRange);
     copy_attachments(sb, sbuf);
     *sampleBufferOut = sb;
     return noErr;
@@ -1123,6 +1121,9 @@ CMSampleBufferCallForEachSample(CMSampleBufferRef sbuf, OSStatus (*callback)(CMS
 {
     if (!sbuf || !callback)
         return kCMSampleBufferError_RequiredParameterMissing;
+    if (sbuf->format && CMFormatDescriptionGetMediaType(sbuf->format) == kCMMediaType_Audio &&
+        CMFormatDescriptionGetMediaSubType(sbuf->format) == kAudioFormatLinearPCM) /* (PCM stays whole) */
+        return callback(sbuf, 0, refcon);
     for (CMItemCount i = 0; i < CMSampleBufferGetNumSamples(sbuf); i++) {
         CMSampleBufferRef one = NULL;
         OSStatus e = CMSampleBufferCopySampleBufferForRange(NULL, sbuf, CFRangeMake(i, 1), &one);
@@ -1141,6 +1142,9 @@ CMSampleBufferCallBlockForEachSample(CMSampleBufferRef sbuf, OSStatus (^handler)
 {
     if (!sbuf || !handler)
         return kCMSampleBufferError_RequiredParameterMissing;
+    if (sbuf->format && CMFormatDescriptionGetMediaType(sbuf->format) == kCMMediaType_Audio &&
+        CMFormatDescriptionGetMediaSubType(sbuf->format) == kAudioFormatLinearPCM) /* (PCM stays whole) */
+        return handler(sbuf, 0);
     for (CMItemCount i = 0; i < CMSampleBufferGetNumSamples(sbuf); i++) {
         CMSampleBufferRef one = NULL;
         OSStatus e = CMSampleBufferCopySampleBufferForRange(NULL, sbuf, CFRangeMake(i, 1), &one);
