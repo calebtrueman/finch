@@ -201,10 +201,12 @@ steps=(
     # Calculate (private): Calculator's engine (keys, evaluation, units)
     "Calculate|userland/Calculate/build.sh"
     # what Calculator links besides: CalculateUI (private: its expression views), SwiftData,
-    # TipKit, AppIntents, AXCoreUtilities (private)
+    # TipKit, AppIntents (which gives out RelevanceKit, and has extensions), AXCoreUtilities (private)
     "CalculateUI|userland/CalculateUI/build.sh"
     "SwiftData|userland/SwiftData/build.sh"
     "TipKit|userland/TipKit/build.sh"
+    "RelevanceKit|userland/RelevanceKit/build.sh"
+    "ExtensionFoundation|userland/ExtensionFoundation/build.sh"
     "AppIntents|userland/AppIntents/build.sh"
     "_AppIntents_AppKit|userland/_AppIntents_AppKit/build.sh"
     "_AppIntents_SwiftUI|userland/_AppIntents_SwiftUI/build.sh"

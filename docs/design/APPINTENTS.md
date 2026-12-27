@@ -47,12 +47,18 @@ What needs a service Finch doesn't have:
   suggests them.
 - Shortcut registration, snippets outside the app, Focus filters, workouts and opening
   universal links record the request as unavailable (`AppIntentsSystemServices`).
+- Relevant intents: RelevanceKit's contexts are kept, archived and compared as on macOS, and
+  nothing suggests a widget by them. AppIntents gives out RelevanceKit's symbols, for apps built
+  before macOS 26.
+- An app intents extension takes the connections made to it, and answers nothing on them.
 - `IntentParameterDependency` has no value: nothing edits a widget's configuration.
 
 ## Open
 
-- `RelevantIntentManager` and `RelevantIntent`, which need RelevanceKit (a public framework
-  Finch doesn't have), and `AppIntentsExtension`, which needs ExtensionFoundation.
+- Extensions are never started: Finch has no register of them. ExtensionFoundation has the
+  extension's side (`AppExtension` and its `main()`, configurations, extension points), and not the
+  host's (`AppExtensionPoint.Monitor`, `AppExtensionIdentity`, `AppExtensionProcess`). `main()` is
+  written to the interface and has only been built.
 - `EntityIdentifier(activityIdentifier:)`: it needs the app's entity types by name.
 - Dates within a sentence: the date resolvers read text that is a date and nothing else, until
   Finch's data detector knows dates.

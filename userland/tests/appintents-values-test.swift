@@ -7,7 +7,9 @@ import AppIntents
 import CoreLocation
 import CoreSpotlight
 import Darwin
+import ExtensionFoundation
 import Foundation
+import RelevanceKit
 import UniformTypeIdentifiers
 
 func show(_ name: String, _ value: Any?) {
@@ -447,6 +449,58 @@ func calls() async throws {
     show("container", IntentResultContainer<String, Never, Never, IntentDialog>.result(value: "v", opensIntent: Quiet(), dialog: "d").value)
 }
 
+struct Widget: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Widget"
+}
+
+func relevance() async throws {
+    let from = Date(timeIntervalSince1970: 0), to = Date(timeIntervalSince1970: 3600)
+    let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: 1, longitude: 2), radius: 3, identifier: "id")
+    let contexts: [RelevantContext] = [
+        .date(from), .date(range: from...to, kind: .scheduled), .date(interval: DateInterval(start: from, end: to), kind: .default),
+        .date(from, kind: .informational), .location(region), .location(inferred: .home), .location(inferred: .work),
+        .location(inferred: .school), .location(inferred: .commute), .sleep(.wakeup), .sleep(.bedtime), .fitness(.workoutActive),
+        .fitness(.activityRingsIncomplete), .hardware(headphones: .connected)]
+    for context in contexts {
+        print(context)
+        // (archived and back, what a context holds is the same)
+        let object = Mirror(reflecting: context).children.first!.value as! NSObject
+        let data = try NSKeyedArchiver.archivedData(withRootObject: object, requiringSecureCoding: true)
+        let copy = try NSKeyedUnarchiver.unarchivedObject(ofClasses: [type(of: object)], from: data) as? NSObject
+        print(" ", type(of: object), object.superclass!, copy == object, copy?.hash == object.hash, object is NSCopying)
+    }
+    print(RelevantIntent(Widget(), widgetKind: "the kind", relevance: .date(from)))
+    try await RelevantIntentManager.shared.updateRelevantIntents([])
+}
+
+struct Extension: AppIntentsExtension {}
+
+struct Serving: AppExtension {
+    var accepts: Bool
+    init(accepts: Bool) { self.accepts = accepts }
+    init() { self.init(accepts: true) }
+    var configuration: ConnectionHandler { ConnectionHandler { [accepts] _ in accepts } }
+}
+
+@AppExtensionPoint.Definition func defined() -> AppExtensionPoint {
+    AppExtensionPoint.Name("name")
+    AppExtensionPoint.Scope(restriction: .none)
+    AppExtensionPoint.UserInterface()
+}
+
+@AppExtensionPoint.Bind func bound() -> AppExtensionPoint { AppExtensionPoint.Identifier(host: "org.finch", name: "point") }
+
+@MainActor func extensions() {
+    let connection = NSXPCConnection(serviceName: "org.finch.nothing")
+    show("accepts", Extension().configuration.accept(connection: connection))
+    show("serves", [true, false].map { Serving(accepts: $0).configuration.accept(connection: connection) })
+    // (this program is neither an app nor an extension)
+    show("defined", defined().id)
+    show("bound", bound().id)
+    show("equal", bound() == bound() && bound() != defined() && bound().hashValue == bound().hashValue)
+    show("shows an interface", (AppExtensionPoint.UserInterface().value, AppExtensionPoint.UserInterface(false).value))
+}
+
 @main
 struct Main {
     static func main() async throws {
@@ -469,5 +523,7 @@ struct Main {
         await section("urls") { try await urls() }
         await section("attached") { try await attached() }
         await section("calls") { try await calls() }
+        await section("relevance") { try await relevance() }
+        await section("extensions") { await extensions() }
     }
 }
