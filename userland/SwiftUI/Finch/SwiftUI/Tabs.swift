@@ -1171,6 +1171,8 @@ struct _FinchTabViewParts {
     var footer: AnyView?
     var bottomBar: AnyView?
     var customization: Binding<TabViewCustomization>?
+    /// What puts items in the window's toolbar while the sidebar is there.
+    var toolbar: AnyView?
 }
 
 private struct _FinchTabViewPartsKey: EnvironmentKey {
@@ -1227,6 +1229,26 @@ extension View {
         return transformEnvironment(\._finchTabViewParts) { $0.bottomBar = AnyView(view) }
     }
 
+    /// Items for the toolbar of the window whose tab view has a sidebar.
+    @available(macOS 26.0, *)
+    nonisolated public func contentToolbar<Content>(for placement: ContentToolbarPlacement, @ViewBuilder content: () -> Content) -> some View
+        where Content: View {
+        _finchSidebarToolbar(EmptyView().frame(width: 0, height: 0).toolbar(content: content))
+    }
+
+    @available(macOS 26.0, *)
+    nonisolated public func contentToolbar<Content>(for placement: ContentToolbarPlacement, @ToolbarContentBuilder content: () -> Content)
+        -> some View where Content: ToolbarContent {
+        _finchSidebarToolbar(EmptyView().frame(width: 0, height: 0).toolbar(content: content))
+    }
+
+    nonisolated private func _finchSidebarToolbar(_ toolbar: some View) -> some View {
+        transformEnvironment(\._finchTabViewParts) { parts in
+            let others = parts.toolbar
+            parts.toolbar = AnyView(ZStack { others; toolbar })
+        }
+    }
+
     @available(macOS 15.0, *)
     nonisolated public func tabViewCustomization(_ customization: Binding<TabViewCustomization>?) -> some View {
         transformEnvironment(\._finchTabViewParts) { $0.customization = customization }
@@ -1239,6 +1261,15 @@ extension View {
     /// A Mac's search field is in the toolbar, and needs no tab to be shown.
     @available(macOS 26.0, *)
     nonisolated public func tabViewSearchActivation(_ activation: TabSearchActivation) -> some View { self }
+}
+
+/// The part of the content a toolbar's items are for.
+@available(macOS 26.0, *)
+public struct ContentToolbarPlacement: Hashable, Sendable {
+    private enum Part { case tabViewSidebar }
+    private var part: Part
+
+    public static let tabViewSidebar = ContentToolbarPlacement(part: .tabViewSidebar)
 }
 
 // MARK: - Customizations

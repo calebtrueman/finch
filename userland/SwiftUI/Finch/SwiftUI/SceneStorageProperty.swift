@@ -45,13 +45,13 @@ public struct SceneStorage<Value>: DynamicProperty {
     @usableFromInline
     var _transformBox: SceneStorageTransformBox
 
-    init(key: String, defaultValue: Value, read: @escaping (UserDefaults, String) -> Value?,
+    init(key: String, store: UserDefaults? = nil, defaultValue: Value, read: @escaping (UserDefaults, String) -> Value?,
          write: @escaping (UserDefaults, String, Value) -> Void) {
         _key = key
         _domain = nil
         _value = defaultValue
         _location = nil
-        _transformBox = _FinchSceneStorageBox(location: UserDefaultLocation(key: key, store: _FinchSceneStorageBox<Value>.store,
+        _transformBox = _FinchSceneStorageBox(location: UserDefaultLocation(key: key, store: store ?? _FinchSceneStorageBox<Value>.store,
                                                                             defaultValue: defaultValue, read: read, write: write))
     }
 
@@ -131,6 +131,16 @@ private func setObject<T>(_ store: UserDefaults, _ key: String, _ value: T?) {
         store.set(value, forKey: key)
     } else {
         store.removeObject(forKey: key)
+    }
+}
+
+/// A customization is kept as its JSON.
+@available(macOS 15.0, *)
+extension SceneStorage {
+    public init(wrappedValue: Value = TabViewCustomization(), _ key: String, store: UserDefaults? = nil) where Value == TabViewCustomization {
+        self.init(key: key, store: store, defaultValue: wrappedValue,
+                  read: { store, key in store.data(forKey: key).flatMap { try? JSONDecoder().decode(TabViewCustomization.self, from: $0) } },
+                  write: { store, key, value in store.set(try? JSONEncoder().encode(value), forKey: key) })
     }
 }
 

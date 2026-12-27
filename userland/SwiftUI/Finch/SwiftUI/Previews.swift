@@ -201,3 +201,60 @@ extension _PreviewProvider {
         }
     }
 }
+
+// MARK: - The Preview macro's
+
+@available(macOS 14.0, *)
+@_silgen_name("_FinchMakePreview")
+private func makePreview(name: String?, content: (any Sendable)?) -> DeveloperToolsSupport.Preview
+
+@available(macOS 14.0, *)
+@_silgen_name("_FinchMakePreviewTrait")
+private func makePreviewTrait(name: String) -> PreviewTrait<DeveloperToolsSupport.Preview.ViewTraits>
+
+private struct _FinchPreviewBody: @unchecked Sendable {
+    var body: @MainActor () -> any View
+    var traits: [PreviewTrait<DeveloperToolsSupport.Preview.ViewTraits>]
+}
+
+@available(macOS 14.0, *)
+extension DeveloperToolsSupport.Preview {
+    @MainActor
+    public init(_ name: String? = nil, traits: PreviewTrait<DeveloperToolsSupport.Preview.ViewTraits>...,
+                body: @escaping @MainActor () -> any View) {
+        self = makePreview(name: name, content: _FinchPreviewBody(body: body, traits: traits))
+    }
+}
+
+/// What previews share: a context made once for all of them, and a modifier with it.
+@available(macOS 15.0, *)
+@MainActor
+public protocol PreviewModifier {
+    associatedtype Context = Void
+    associatedtype Body: View
+    typealias Content = PreviewModifierContent
+    @MainActor static func makeSharedContext() async throws -> Self.Context
+    @ViewBuilder @MainActor func body(content: Self.Content, context: Self.Context) -> Self.Body
+}
+
+@available(macOS 15.0, *)
+extension PreviewModifier where Self.Context == () {
+    @MainActor public static func makeSharedContext() async throws -> Self.Context { () }
+}
+
+/// The preview a modifier is given.
+@available(macOS 15.0, *)
+public struct PreviewModifierContent: ViewAlias {
+    public typealias Body = Never
+    init() {}
+}
+
+@available(*, unavailable) extension PreviewModifierContent: Sendable {}
+
+@available(macOS 15.0, *)
+extension PreviewTrait where T == DeveloperToolsSupport.Preview.ViewTraits {
+    @MainActor
+    public static func modifier(_ modifier: some PreviewModifier) -> PreviewTrait<T> {
+        makePreviewTrait(name: "modifier(\(modifier))")
+    }
+}

@@ -336,10 +336,6 @@ extension View {
     nonisolated public func textInputFormattingControlVisibility(_ visibility: Visibility,
                                                                  for placement: TextInputFormattingControlPlacement.Set) -> some View { self }
 
-    /// Finch's spoken announcements are queued already.
-    @available(macOS 13.0, *)
-    nonisolated public func speechAnnouncementsQueued(_ value: Bool = true) -> some View { self }
-
     nonisolated public func disableAutocorrection(_ disable: Bool?) -> some View { environment(\.disableAutocorrection, disable) }
 
     @available(macOS 13.0, *)

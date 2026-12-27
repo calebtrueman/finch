@@ -159,3 +159,8 @@ public struct SpatialEventGesture: PrimitiveGesture, Gesture {
 
 @available(*, unavailable) extension SpatialEventGesture: Sendable {}
 @available(macOS 15.0, *) extension SpatialEventGesture: PrimitiveDebuggableGesture {}
+
+@available(macOS 15.0, *)
+extension SpatialEventCollection: Equatable {
+    public static func == (lhs: SpatialEventCollection, rhs: SpatialEventCollection) -> Bool { lhs.elementsEqual(rhs) }
+}

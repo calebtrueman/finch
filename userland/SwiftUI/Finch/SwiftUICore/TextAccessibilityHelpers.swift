@@ -54,4 +54,8 @@ public extension Text {
     func _finchSpeechAdjustedPitch(_ value: Double) -> Text {
         modified(with: .anyTextModifier(_FinchSpeechTextModifier(.init(adjustedPitch: value))))
     }
+
+    package func _finchSpeechAnnouncementsPriority(_ value: AccessibilityAnnouncementPriority) -> Text {
+        modified(with: .anyTextModifier(_FinchSpeechTextModifier(.init(announcementsPriority: value))))
+    }
 }

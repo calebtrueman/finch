@@ -109,6 +109,7 @@ extension Never: TableColumnContent {
     public typealias TableColumnSortComparator = Never
     public typealias TableColumnBody = Never
 
+    nonisolated public var tableColumnBody: Never { fatalError("Never has no columns") }
     nonisolated public static func _tableColumnCount(inputs: _TableColumnInputs) -> Int? { 0 }
 }
 

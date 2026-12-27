@@ -289,7 +289,7 @@ private struct _FinchTabsLayout<Value: Hashable>: View {
                 .overlay(alignment: .top) { bar(entries, selected).background(.background, in: RoundedRectangle(cornerRadius: 6)) }
         case .sidebar:
             HStack(spacing: 0) {
-                sidebar(entries, selected).frame(width: 200)
+                sidebar(entries, selected).frame(width: 200).background(parts.toolbar)
                 Divider()
                 page(selected)
             }

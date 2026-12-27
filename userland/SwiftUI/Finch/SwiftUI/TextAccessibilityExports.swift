@@ -44,6 +44,11 @@ extension Text {
     nonisolated public func speechAdjustedPitch(_ value: Double) -> Text {
         _finchSpeechAdjustedPitch(value)
     }
+
+    /// Announcements that wait for what is being spoken are those of a low priority.
+    nonisolated public func speechAnnouncementsQueued(_ value: Bool = true) -> Text {
+        _finchSpeechAnnouncementsPriority(value ? .low : .default)
+    }
 }
 
 @available(macOS 12.0, *)
@@ -58,5 +63,9 @@ extension View {
 
     nonisolated public func speechAdjustedPitch(_ value: Double) -> some View {
         environment(\.speechAdjustedPitch, Optional(value))
+    }
+
+    nonisolated public func speechAnnouncementsQueued(_ value: Bool = true) -> some View {
+        environment(\.speechAnnouncementsPriority, value ? .low : .default)
     }
 }

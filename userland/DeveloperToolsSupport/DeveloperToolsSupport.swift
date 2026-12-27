@@ -205,6 +205,15 @@ public enum PreviewLayout: Sendable {
     case fixed(width: CGFloat, height: CGFloat)
 }
 
+/// SwiftUI's previews and trait modifiers, which it makes here.
+@available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
+@_silgen_name("_FinchMakePreview")
+@_spi(Finch) public func _finchMakePreview(name: String?, content: (any Sendable)?) -> Preview { Preview(name: name, content: content) }
+
+@available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
+@_silgen_name("_FinchMakePreviewTrait")
+@_spi(Finch) public func _finchMakePreviewTrait(name: String) -> PreviewTrait<Preview.ViewTraits> { PreviewTrait(names: [name]) }
+
 // MARK: - Asset catalogue resources
 
 /// An asset by name in a bundle (SPI that the UI frameworks read resources through).
