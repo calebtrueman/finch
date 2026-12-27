@@ -144,6 +144,12 @@ fi
 
 # 2. Finch files from the overlay manifest.
 grep -v '^\s*#' "${OVERLAY}" | sed '/^\s*$/d' | while read -r src dst; do
+    if [[ -L "${FINCH_ROOT}/${src}" && -d "${FINCH_ROOT}/${src}" ]]; then   # a bundle's link to a folder
+        mkdir -p "${mnt}$(dirname "${dst}")"
+        cp -P "${FINCH_ROOT}/${src}" "${mnt}${dst}"
+        echo "  ${dst}"
+        continue
+    fi
     [[ -f "${FINCH_ROOT}/${src}" ]] || die "missing ${src} (build it first)"
     mkdir -p "${mnt}$(dirname "${dst}")"
     cp "${FINCH_ROOT}/${src}" "${mnt}${dst}"

@@ -184,7 +184,9 @@ instances(void)
 	say_bool("runs as this user", xpc_dictionary_get_int64(r, "uid") == getuid());
 	say("label", xpc_dictionary_get_string(r, "label"));
 	say("working directory", xpc_dictionary_get_string(r, "cwd"));
-	say_bool("RunLoopType NSRunLoop: main run loop runs", xpc_dictionary_get_bool(r, "runloop"));
+	xpc_object_t loop = ask(shared, "runloop");
+	say_bool("RunLoopType NSRunLoop: main run loop runs", xpc_dictionary_get_bool(loop, "runloop"));
+	xpc_release(loop);
 	say_bool("messages handled on the main thread", xpc_dictionary_get_bool(r, "main"));
 	say("__XPC_ variable", xpc_dictionary_get_string(r, "FINCH_MULTI_TEST") ?: "(not set)");
 	say("other variable", xpc_dictionary_get_string(r, "FINCH_MULTI_PLAIN") ?: "(not set)");
@@ -390,6 +392,65 @@ leftovers(char *self)
 	say_bool("this client's stays", kill(mine, 0) == 0);
 }
 
+/* A connection from an endpoint: it hears it was interrupted when the other end goes,
+ * and works again for as long as the listener is there. */
+static void
+endpoints(void)
+{
+	static _Atomic int peers, closed;
+	static _Atomic bool refuse;
+	xpc_connection_t l = xpc_connection_create(NULL, NULL);
+	struct client *k = calloc(1, sizeof(*k)), *late = calloc(1, sizeof(*late));
+
+	xpc_connection_set_event_handler(l, ^(xpc_object_t p) {
+		if (xpc_get_type(p) != XPC_TYPE_CONNECTION) return;
+		xpc_connection_t peer = (xpc_connection_t)xpc_retain(p);
+		peers++;
+		xpc_connection_set_event_handler(peer, ^(xpc_object_t e) {
+			if (e == XPC_ERROR_CONNECTION_INVALID) closed++;
+			if (xpc_get_type(e) != XPC_TYPE_DICTIONARY) return;
+			if (strcmp(xpc_dictionary_get_string(e, "op"), "cancel") == 0) {
+				xpc_connection_cancel(peer);
+				return;
+			}
+			xpc_object_t r = xpc_dictionary_create_reply(e);
+			xpc_connection_send_message(peer, r);
+			xpc_release(r);
+		});
+		xpc_connection_resume(peer);
+		if (refuse) xpc_connection_cancel(peer);
+	});
+	xpc_connection_resume(l);
+	xpc_endpoint_t endpoint = xpc_endpoint_create(l);
+	k->c = xpc_connection_create_from_endpoint(endpoint);
+	late->c = xpc_connection_create_from_endpoint(endpoint);
+	for (struct client *each = k; each != NULL; each = each == k ? late : NULL) {
+		xpc_connection_set_event_handler(each->c, ^(xpc_object_t e) {
+			if (e == XPC_ERROR_CONNECTION_INTERRUPTED) each->interrupted++;
+			if (e == XPC_ERROR_CONNECTION_INVALID) each->invalid++;
+		});
+	}
+	xpc_connection_resume(k->c);
+	usleep(200000);
+	printf("endpoint: %d peers before the first message\n", peers);
+	say("a message", kind(ask(k, "hello")));
+	say_death("peer cancels", k, "cancel", 1);
+	say_death("then", k, "hello", 1);
+	refuse = true;
+	say_death("cancels again", k, "cancel", 2);
+	say_death("listener refuses", k, "hello", 3);
+	refuse = false;
+	say_death("and accepts", k, "hello", 3);
+	printf("%d peers, %d closed\n", peers, settled(&closed, 3));
+	xpc_connection_cancel(l);
+	printf("listener canceled: %d closed, ", settled(&closed, 4));
+	printf("%d interrupted, %d invalid events\n", settled(&k->interrupted, 4), k->invalid);
+	say("a message", kind(ask(k, "hello")));
+	printf("%d interrupted, %d invalid events\n", k->interrupted, settled(&k->invalid, 1));
+	xpc_connection_resume(late->c);
+	printf("resumed too late: %d interrupted, %d invalid events\n", late->interrupted, settled(&late->invalid, 1));
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -417,5 +478,6 @@ main(int argc, char *argv[])
 	deaths();
 	kills();
 	leftovers(real);
+	endpoints();
 	return 0;
 }

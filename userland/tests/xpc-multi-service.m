@@ -28,7 +28,12 @@ describe(xpc_object_t request)
 	if (xpc_get_instance(uuid)) {
 		xpc_dictionary_set_uuid(r, "instance", uuid);
 	}
-	CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+	CFStringRef mode = NULL;
+	/* (the first messages can come before the main thread gets there) */
+	for (int i = 0; i < (strcmp(xpc_dictionary_get_string(request, "op") ?: "", "runloop") == 0 ? 500 : 1); i++) {
+		if ((mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain())) != NULL) break;
+		usleep(10000);
+	}
 	xpc_dictionary_set_bool(r, "runloop", mode != NULL);
 	if (mode != NULL) CFRelease(mode);
 	xpc_dictionary_set_bool(r, "main", pthread_main_np() != 0);
@@ -66,7 +71,10 @@ handle(xpc_connection_t peer, xpc_object_t m)
 {
 	const char *op = xpc_dictionary_get_string(m, "op") ?: "";
 
-	if (strcmp(op, "die") == 0) kill(getpid(), SIGKILL);
+	if (strcmp(op, "die") == 0) {
+		kill(getpid(), SIGKILL);
+		for (;;) pause();   /* another thread may be the one to take it */
+	}
 	if (strcmp(op, "exit") == 0) _exit(3);
 	if (strcmp(op, "drop") == 0) return;
 	if (strcmp(op, "hold") == 0 && held == NULL) held = os_transaction_create("org.finch.test.multi");
