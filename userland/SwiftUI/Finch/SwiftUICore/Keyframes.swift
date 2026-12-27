@@ -680,13 +680,15 @@ public struct PhaseAnimator<Phase, Content>: View where Phase: Equatable, Conten
         let next = (run.index + 1) % phases.count
         var transaction = Transaction()
         transaction.animation = animation(phases[next])
-        let animates = transaction.animation != nil
+        let start = DispatchTime.now()
         let ends = trigger != nil && next == 0
         transaction.addAnimationLogicalListener {
-            guard !ends else { return }
-            // (a phase that doesn't animate still shows for a frame)
-            let next = { () -> Void in Update.enqueueAction(reason: nil) { advance(generation) } }
-            if animates { next() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { next() } }
+            // (the state of a view that is gone doesn't change any more)
+            guard !ends, run.index == next else { return }
+            let goOn = { () -> Void in Update.enqueueAction(reason: nil) { advance(generation) } }
+            // (a phase shows for a frame at least, though nothing in it animates)
+            let frame = start + 1.0 / 60
+            if DispatchTime.now() >= frame { goOn() } else { DispatchQueue.main.asyncAfter(deadline: frame, execute: goOn) }
         }
         withTransaction(transaction) { run.index = next }
     }

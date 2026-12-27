@@ -226,10 +226,29 @@ index 5710b86..3a1dd3c 100644
  
  void print(std::string &output, ValueLayout layout) {
 diff --git a/Sources/ComputeCxx/Data/Table.cpp b/Sources/ComputeCxx/Data/Table.cpp
-index 3b3cfae..8664768 100644
+index 3b3cfae..476ddb0 100644
 --- a/Sources/ComputeCxx/Data/Table.cpp
 +++ b/Sources/ComputeCxx/Data/Table.cpp
-@@ -44,7 +44,10 @@ std::unique_ptr<void, table::malloc_zone_deleter> table::alloc_persistent(size_t
+@@ -23,13 +23,12 @@ static void *IAGGraphVMRegionBaseAddress;
+ namespace IAG {
+ namespace data {
+ 
+-table _shared_table_bytes;
++// Finch: never destroyed. exit() runs destructors while other threads still draw, and the pages
++// of every graph went away under the display link's thread.
++[[clang::no_destroy]] table _shared_table_bytes;
+ 
+-table &table::ensure_shared() {
+-    static platform_once_t onceToken;
+-    platform_once(&onceToken, []() { new (&_shared_table_bytes) table(); });
+-    return _shared_table_bytes;
+-}
++// (its constructor has run: a second one reserved the data space again)
++table &table::ensure_shared() { return _shared_table_bytes; }
+ 
+ table &table::shared() { return _shared_table_bytes; }
+ 
+@@ -44,7 +43,10 @@ std::unique_ptr<void, table::malloc_zone_deleter> table::alloc_persistent(size_t
  }
  
  table::table() {

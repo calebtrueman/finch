@@ -492,3 +492,8 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - SwiftUI has 8,540 of 8,816 public items and SwiftUICore 3,715 of 3,803. Much of the rest is in
     other frameworks (CoreTransferable's and DeveloperToolsSupport's types, which Apple's SwiftUI
     re-exports), needs a headset, or is a widget's.
+- 2026-12-27, crashes while exiting: `exit()` ran the destructor of Compute's page table, with
+  every graph's memory, while the display link's thread still drew (seen as an abort in
+  `renderAsync` that came and went). The table is never destroyed now. `swiftui-stress-test` has
+  views animate, come and go in several processes, which end in the middle of it. It also found
+  a `PhaseAnimator` that went round for ever once its view was gone.
