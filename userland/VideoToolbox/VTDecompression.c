@@ -72,7 +72,7 @@ VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDescriptionR
     if (!sessionOut)
         return kVTParameterErr;
     *sessionOut = NULL;
-    if (!formatDescription || !outputCallback || !outputCallback->decompressionOutputCallback)
+    if (!formatDescription)
         return kVTParameterErr;
     if (requires_hardware(decoderSpecification))
         return kVTVideoDecoderNotAvailableNowErr;
@@ -88,7 +88,8 @@ VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDescriptionR
     session->width = dimensions.width;
     session->height = dimensions.height;
     session->formatDescription = CFRetain(formatDescription);
-    session->callback = *outputCallback;
+    if (outputCallback)
+        session->callback = *outputCallback;
     if (destinationImageBufferAttributes)
         session->outputAttributes = CFRetain(destinationImageBufferAttributes);
     CFDictionaryRef attributes = pixel_buffer_attributes(destinationImageBufferAttributes, session->width, session->height);
@@ -311,17 +312,36 @@ _VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CFDictionaryRef inpu
     return noErr;
 }
 
-OSStatus
-VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef sessionRef, CMSampleBufferRef sampleBuffer,
-                                  VTDecodeFrameFlags decodeFlags, void *sourceFrameRefCon, VTDecodeInfoFlags *infoFlagsOut)
+/* A decoded frame, or why there is none, to the frame's handler or the session's callback. */
+static void
+deliver(struct OpaqueVTDecompressionSession *session, void *sourceFrameRefCon, VTDecompressionMultiImageCapableOutputHandler handler,
+        OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMSampleBufferRef sample)
+{
+    CMTime time = CMSampleBufferGetPresentationTimeStamp(sample), duration = CMSampleBufferGetDuration(sample);
+    if (handler)
+        handler(status, flags, image, NULL, time, duration);
+    else if (status != noErr && session->multiImageCallback)
+        session->multiImageCallback(session->multiImageRefCon, sourceFrameRefCon, status, flags, NULL, time, duration);
+    else if (session->callback.decompressionOutputCallback)
+        session->callback.decompressionOutputCallback(session->callback.decompressionOutputRefCon, sourceFrameRefCon, status, flags, image,
+                                                      time, duration);
+}
+
+/* A session has a callback for its frames, or each frame a handler of its own. */
+static OSStatus
+decode_frame(VTDecompressionSessionRef sessionRef, CMSampleBufferRef sampleBuffer, VTDecodeFrameFlags decodeFlags, void *sourceFrameRefCon,
+             VTDecodeInfoFlags *infoFlagsOut, VTDecompressionMultiImageCapableOutputHandler handler)
 {
     VTSessionBase *base = _VTGetSession(sessionRef);
     if (!base || base->kind != VTKindDecompression || !sampleBuffer)
         return kVTParameterErr;
+    struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
+    if (handler ? session->callback.decompressionOutputCallback != NULL :
+                  !session->callback.decompressionOutputCallback && !session->multiImageCallback)
+        return kVTParameterErr;
     if (CMSampleBufferGetNumSamples(sampleBuffer) != 1)
         return kVTVideoDecoderBadDataErr;
     if (infoFlagsOut) *infoFlagsOut = 0;
-    struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
     pthread_mutex_lock(&base->lock);
     if (base->invalidated || !session->codec) {
         pthread_mutex_unlock(&base->lock);
@@ -375,9 +395,7 @@ VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef sessionRef, CMSample
         return kVTVideoDecoderUnsupportedDataFormatErr;
     }
     if ((decodeFlags & kVTDecodeFrame_DoNotOutputFrame) || !frame.data) {
-        session->callback.decompressionOutputCallback(session->callback.decompressionOutputRefCon, sourceFrameRefCon, noErr,
-                                                       0, NULL, CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
-                                                       CMSampleBufferGetDuration(sampleBuffer));
+        deliver(session, sourceFrameRefCon, handler, noErr, 0, NULL, sampleBuffer);
         _VTDecodedFrameFree(&frame);
         return noErr;
     }
@@ -385,17 +403,100 @@ VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef sessionRef, CMSample
     status = _VTCreatePixelBufferFromDecodedFrame(&frame, session->outputAttributes, &output);
     _VTDecodedFrameFree(&frame);
     if (status != noErr) {
-        session->callback.decompressionOutputCallback(session->callback.decompressionOutputRefCon, sourceFrameRefCon, status,
-                                                       0, NULL, CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
-                                                       CMSampleBufferGetDuration(sampleBuffer));
+        deliver(session, sourceFrameRefCon, handler, status, 0, NULL, sampleBuffer);
         return noErr;
     }
     if (infoFlagsOut) *infoFlagsOut = kVTDecodeInfo_ImageBufferModifiable;
-    session->callback.decompressionOutputCallback(session->callback.decompressionOutputRefCon, sourceFrameRefCon, noErr,
-                                                   kVTDecodeInfo_ImageBufferModifiable, output,
-                                                   CMSampleBufferGetPresentationTimeStamp(sampleBuffer), CMSampleBufferGetDuration(sampleBuffer));
+    deliver(session, sourceFrameRefCon, handler, noErr, kVTDecodeInfo_ImageBufferModifiable, output, sampleBuffer);
     CFRelease(output);
     return noErr;
+}
+
+OSStatus
+VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer, VTDecodeFrameFlags decodeFlags,
+                                  void *sourceFrameRefCon, VTDecodeInfoFlags *infoFlagsOut)
+{
+    return decode_frame(session, sampleBuffer, decodeFlags, sourceFrameRefCon, infoFlagsOut, NULL);
+}
+
+/* (The options are for RAW and layered decoders.) */
+OSStatus
+VTDecompressionSessionDecodeFrameWithOptions(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer, VTDecodeFrameFlags decodeFlags,
+                                             CFDictionaryRef frameOptions, void *sourceFrameRefCon, VTDecodeInfoFlags *infoFlagsOut)
+{
+    (void)frameOptions;
+    return decode_frame(session, sampleBuffer, decodeFlags, sourceFrameRefCon, infoFlagsOut, NULL);
+}
+
+OSStatus
+VTDecompressionSessionDecodeFrameWithMultiImageCapableOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                                                    VTDecodeFrameFlags decodeFlags, VTDecodeInfoFlags *infoFlagsOut,
+                                                                    VTDecompressionMultiImageCapableOutputHandler handler)
+{
+    return handler ? decode_frame(session, sampleBuffer, decodeFlags, NULL, infoFlagsOut, handler) : kVTParameterErr;
+}
+
+OSStatus
+VTDecompressionSessionDecodeFrameWithOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                                   VTDecodeFrameFlags decodeFlags, VTDecodeInfoFlags *infoFlagsOut,
+                                                   VTDecompressionOutputHandler handler)
+{
+    if (!handler)
+        return kVTParameterErr;
+    return decode_frame(session, sampleBuffer, decodeFlags, NULL, infoFlagsOut,
+                        ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTaggedBufferGroupRef group, CMTime time,
+                          CMTime duration) {
+                          (void)group;
+                          handler(status, flags, image, time, duration);
+                        });
+}
+
+OSStatus
+VTDecompressionSessionDecodeFrameWithOptionsAndOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                                             VTDecodeFrameFlags decodeFlags, CFDictionaryRef frameOptions,
+                                                             VTDecodeInfoFlags *infoFlagsOut, VTDecompressionOutputHandler handler)
+{
+    (void)frameOptions;
+    return VTDecompressionSessionDecodeFrameWithOutputHandler(session, sampleBuffer, decodeFlags, infoFlagsOut, handler);
+}
+
+OSStatus
+VTDecompressionSessionSetMultiImageCallback(VTDecompressionSessionRef sessionRef, VTDecompressionOutputMultiImageCallback callback, void *refCon)
+{
+    VTSessionBase *base = _VTGetSession(sessionRef);
+    if (!base || base->kind != VTKindDecompression)
+        return kVTParameterErr;
+    struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
+    session->multiImageCallback = callback;
+    session->multiImageRefCon = refCon;
+    return noErr;
+}
+
+/* A black frame such as the session's decoded ones. */
+OSStatus
+VTDecompressionSessionCopyBlackPixelBuffer(VTDecompressionSessionRef sessionRef, CVPixelBufferRef *pixelBufferOut)
+{
+    VTSessionBase *base = _VTGetSession(sessionRef);
+    if (!base || base->kind != VTKindDecompression || !pixelBufferOut)
+        return kVTParameterErr;
+    *pixelBufferOut = NULL;
+    struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
+    if (base->invalidated)
+        return kVTInvalidSessionErr;
+    size_t chroma = ((size_t)session->width + 1) / 2 * (((size_t)session->height + 1) / 2);
+    size_t luma = (size_t)session->width * (size_t)session->height;
+    VTDecodedFrame black = {.width = session->width, .height = session->height, .size = luma + 2 * chroma};
+    black.yStride = (size_t)session->width;
+    black.uStride = black.vStride = ((size_t)session->width + 1) / 2;
+    black.bitsPerComponent = 8;
+    black.data = malloc(black.size);
+    if (!black.data)
+        return kVTAllocationFailedErr;
+    memset(black.data, 16, luma);
+    memset(black.data + luma, 128, 2 * chroma);
+    OSStatus status = _VTCreatePixelBufferFromDecodedFrame(&black, session->outputAttributes, pixelBufferOut);
+    _VTDecodedFrameFree(&black);
+    return status;
 }
 
 OSStatus
@@ -438,6 +539,12 @@ VTCopyVideoDecoderExtensionProperties(CMFormatDescriptionRef formatDescription, 
         return kVTParameterErr;
     *propertiesOut = NULL;
     return kVTCouldNotFindExtensionErr;
+}
+
+OSStatus
+VTCopyRAWProcessorExtensionProperties(CMFormatDescriptionRef formatDescription, CFDictionaryRef *propertiesOut)
+{
+    return VTCopyVideoDecoderExtensionProperties(formatDescription, propertiesOut);
 }
 
 void

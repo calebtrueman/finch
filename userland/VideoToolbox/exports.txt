@@ -203,3 +203,5 @@ _kVTVideoEncoderSpecification_PreferredEncoderGPURegistryID
 _kVTVideoEncoderSpecification_RequiredEncoderGPURegistryID
 _kVTViewPackingKind_OverUnder
 _kVTViewPackingKind_SideBySide
+_OBJC_CLASS_$_VT*
+_OBJC_METACLASS_$_VT*

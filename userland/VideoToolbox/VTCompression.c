@@ -219,8 +219,6 @@ VTCompressionSessionCreate(CFAllocatorRef allocator, int32_t width, int32_t heig
         return kVTParameterErr;
     if (codecType != kCMVideoCodecType_H264)
         return kVTCouldNotFindVideoEncoderErr;
-    if (!outputCallback)
-        return kVTParameterErr;
     if (specification_requires_hardware(encoderSpecification))
         return kVTVideoEncoderNotAvailableNowErr;
     CFTypeRef requestedID = encoderSpecification ? CFDictionaryGetValue(encoderSpecification,
@@ -299,13 +297,19 @@ VTCompressionSessionPrepareToEncodeFrames(VTCompressionSessionRef sessionRef)
     return live ? noErr : kVTInvalidSessionErr;
 }
 
-OSStatus
-VTCompressionSessionEncodeFrame(VTCompressionSessionRef sessionRef, CVImageBufferRef imageBuffer,
-                                CMTime presentationTimeStamp, CMTime duration, CFDictionaryRef frameProperties,
-                                void *sourceFrameRefCon, VTEncodeInfoFlags *infoFlagsOut)
+/* A session has a callback for its samples, or each frame a handler of its own. */
+static Boolean
+takes_frames(VTSessionBase *base, VTCompressionOutputHandler handler)
+{
+    return base && base->kind == VTKindCompression && !((struct OpaqueVTCompressionSession *)base)->callback == (handler != NULL);
+}
+
+static OSStatus
+encode_frame(VTCompressionSessionRef sessionRef, CVImageBufferRef imageBuffer, CMTime presentationTimeStamp, CMTime duration,
+             CFDictionaryRef frameProperties, void *sourceFrameRefCon, VTEncodeInfoFlags *infoFlagsOut, VTCompressionOutputHandler handler)
 {
     VTSessionBase *base = _VTGetSession(sessionRef);
-    if (!base || base->kind != VTKindCompression || !imageBuffer)
+    if (!takes_frames(base, handler) || !imageBuffer)
         return kVTParameterErr;
     if (infoFlagsOut) *infoFlagsOut = 0;
     CVPixelBufferRef sourceBuffer = (CVPixelBufferRef)imageBuffer;
@@ -380,10 +384,130 @@ VTCompressionSessionEncodeFrame(VTCompressionSessionRef sessionRef, CVImageBuffe
     VTCompressionOutputCallback callback = session->callback;
     void *callbackRefCon = session->callbackRefCon;
     pthread_mutex_unlock(&base->lock);
-    if (status == noErr && sample && callback)
+    if (status == noErr && sample && handler)
+        handler(noErr, 0, sample);
+    else if (status == noErr && sample && callback)
         callback(callbackRefCon, sourceFrameRefCon, noErr, 0, sample);
     if (sample) CFRelease(sample);
     return status;
+}
+
+OSStatus
+VTCompressionSessionEncodeFrame(VTCompressionSessionRef session, CVImageBufferRef imageBuffer, CMTime presentationTimeStamp, CMTime duration,
+                                CFDictionaryRef frameProperties, void *sourceFrameRefCon, VTEncodeInfoFlags *infoFlagsOut)
+{
+    return encode_frame(session, imageBuffer, presentationTimeStamp, duration, frameProperties, sourceFrameRefCon, infoFlagsOut, NULL);
+}
+
+OSStatus
+VTCompressionSessionEncodeFrameWithOutputHandler(VTCompressionSessionRef session, CVImageBufferRef imageBuffer, CMTime presentationTimeStamp,
+                                                 CMTime duration, CFDictionaryRef frameProperties, VTEncodeInfoFlags *infoFlagsOut,
+                                                 VTCompressionOutputHandler handler)
+{
+    return handler ? encode_frame(session, imageBuffer, presentationTimeStamp, duration, frameProperties, NULL, infoFlagsOut, handler) :
+                     kVTParameterErr;
+}
+
+/* Several images in a frame are for MV-HEVC, which Finch has no encoder of: such frames fail. */
+static OSStatus
+encode_images(VTCompressionSessionRef sessionRef, CMTaggedBufferGroupRef group, void *sourceFrameRefCon, VTEncodeInfoFlags *infoFlagsOut,
+              VTCompressionOutputHandler handler)
+{
+    VTSessionBase *base = _VTGetSession(sessionRef);
+    if (!takes_frames(base, handler) || !group)
+        return kVTParameterErr;
+    if (base->invalidated)
+        return kVTInvalidSessionErr;
+    if (infoFlagsOut) *infoFlagsOut = 0;
+    struct OpaqueVTCompressionSession *session = (struct OpaqueVTCompressionSession *)base;
+    if (handler)
+        handler(kVTMultiImageNotSupportedErr, 0, NULL);
+    else
+        session->callback(session->callbackRefCon, sourceFrameRefCon, kVTMultiImageNotSupportedErr, 0, NULL);
+    return noErr;
+}
+
+OSStatus
+VTCompressionSessionEncodeMultiImageFrame(VTCompressionSessionRef session, CMTaggedBufferGroupRef taggedBufferGroup,
+                                          CMTime presentationTimeStamp, CMTime duration, CFDictionaryRef frameProperties,
+                                          void *sourceFrameRefCon, VTEncodeInfoFlags *infoFlagsOut)
+{
+    (void)presentationTimeStamp; (void)duration; (void)frameProperties;
+    return encode_images(session, taggedBufferGroup, sourceFrameRefCon, infoFlagsOut, NULL);
+}
+
+OSStatus
+VTCompressionSessionEncodeMultiImageFrameWithOutputHandler(VTCompressionSessionRef session, CMTaggedBufferGroupRef taggedBufferGroup,
+                                                           CMTime presentationTimeStamp, CMTime duration, CFDictionaryRef frameProperties,
+                                                           VTEncodeInfoFlags *infoFlagsOut, VTCompressionOutputHandler handler)
+{
+    (void)presentationTimeStamp; (void)duration; (void)frameProperties;
+    return handler ? encode_images(session, taggedBufferGroup, NULL, infoFlagsOut, handler) : kVTParameterErr;
+}
+
+/* --- passes: the encoder is content with one, whatever storage it is given for more --- */
+
+static OSStatus
+passing_session(VTCompressionSessionRef sessionRef, struct OpaqueVTCompressionSession **sessionOut)
+{
+    VTSessionBase *base = _VTGetSession(sessionRef);
+    if (!base || base->kind != VTKindCompression)
+        return kVTParameterErr;
+    CFTypeRef storage = _VTCopySessionProperty(base, kVTCompressionPropertyKey_MultiPassStorage);
+    if (storage) CFRelease(storage);
+    if (!storage || base->invalidated)
+        return kVTInvalidSessionErr;
+    *sessionOut = (struct OpaqueVTCompressionSession *)base;
+    return noErr;
+}
+
+OSStatus
+VTCompressionSessionBeginPass(VTCompressionSessionRef sessionRef, VTCompressionSessionOptionFlags flags, uint32_t *reserved)
+{
+    (void)flags; (void)reserved;
+    struct OpaqueVTCompressionSession *session;
+    OSStatus status = passing_session(sessionRef, &session);
+    if (status != noErr)
+        return status;
+    pthread_mutex_lock(&session->session.lock);
+    if (session->inPass)
+        status = kVTParameterErr;
+    /* A pass may go over the times of the one before. */
+    session->inPass = true;
+    session->hasPresentationTime = false;
+    pthread_mutex_unlock(&session->session.lock);
+    return status;
+}
+
+OSStatus
+VTCompressionSessionEndPass(VTCompressionSessionRef sessionRef, Boolean *furtherPassesRequestedOut, uint32_t *reserved)
+{
+    (void)reserved;
+    struct OpaqueVTCompressionSession *session;
+    OSStatus status = passing_session(sessionRef, &session);
+    if (status != noErr)
+        return status;
+    pthread_mutex_lock(&session->session.lock);
+    if (!session->inPass)
+        status = kVTParameterErr;
+    session->inPass = false;
+    pthread_mutex_unlock(&session->session.lock);
+    if (status == noErr && furtherPassesRequestedOut)
+        *furtherPassesRequestedOut = false;
+    return status;
+}
+
+/* (An error unless another pass was asked for, and none is.) */
+OSStatus
+VTCompressionSessionGetTimeRangesForNextPass(VTCompressionSessionRef sessionRef, CMItemCount *timeRangeCountOut,
+                                             const CMTimeRange **timeRangeArrayOut)
+{
+    struct OpaqueVTCompressionSession *session;
+    OSStatus status = passing_session(sessionRef, &session);
+    if (status != noErr)
+        return status;
+    (void)timeRangeCountOut; (void)timeRangeArrayOut;
+    return kVTParameterErr;
 }
 
 OSStatus

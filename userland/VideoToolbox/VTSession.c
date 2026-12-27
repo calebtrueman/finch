@@ -139,8 +139,10 @@ property_info(CFStringRef type, CFStringRef access, Boolean serializable, CFArra
 {
     const void *keys[4], *items[4];
     CFIndex count = 0;
-    keys[count] = kVTPropertyTypeKey;
-    items[count++] = type;
+    if (type) {
+        keys[count] = kVTPropertyTypeKey;
+        items[count++] = type;
+    }
     keys[count] = kVTPropertyReadWriteStatusKey;
     items[count++] = access;
     keys[count] = kVTPropertyShouldBeSerializedKey;
@@ -202,6 +204,7 @@ _VTCreateSupportedProperties(VTKind kind, CMVideoCodecType codecType)
         add_property(properties, kVTCompressionPropertyKey_AllowFrameReordering, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadWrite, true, NULL);
         add_property(properties, kVTCompressionPropertyKey_ProfileLevel, kVTPropertyType_Enumeration, kVTPropertyReadWriteStatus_ReadWrite, true, profileValues);
         add_property(properties, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTCompressionPropertyKey_MultiPassStorage, NULL, kVTPropertyReadWriteStatus_ReadWrite, false, NULL);
     }
     if (scalingValues) CFRelease(scalingValues);
     if (rotationValues) CFRelease(rotationValues);
@@ -223,6 +226,8 @@ validate_property(VTSessionBase *session, CFStringRef key, CFTypeRef value)
     if (!value)
         return noErr;
     CFStringRef type = CFDictionaryGetValue(info, kVTPropertyTypeKey);
+    if (!type) /* only the storage */
+        return CFGetTypeID(value) == VTMultiPassStorageGetTypeID() ? noErr : kVTPropertyNotSupportedErr;
     if (CFEqual(type, kVTPropertyType_Boolean))
         return _VTIsCFBoolean(value) ? noErr : kVTPropertyNotSupportedErr;
     if (CFEqual(type, kVTPropertyType_Number))

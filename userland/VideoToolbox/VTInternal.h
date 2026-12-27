@@ -73,6 +73,8 @@ struct OpaqueVTDecompressionSession {
     CFDictionaryRef outputAttributes;
     CVPixelBufferPoolRef pixelBufferPool;
     VTDecompressionOutputCallbackRecord callback;
+    VTDecompressionOutputMultiImageCallback multiImageCallback;
+    void *multiImageRefCon;
     void *codec;
     Boolean h264HeadersSent;
 };
@@ -93,7 +95,11 @@ struct OpaqueVTCompressionSession {
     int32_t keyFrameInterval;
     CFStringRef profile;
     int64_t nextTimestamp;
+    Boolean inPass;
 };
+
+/* A multi-image encode by an encoder of single images. */
+enum { kVTMultiImageNotSupportedErr = -12782 };
 
 CFTypeID _VTTypeID(VTKind kind);
 CFTypeRef _VTCreateSession(CFAllocatorRef allocator, VTKind kind, size_t size);

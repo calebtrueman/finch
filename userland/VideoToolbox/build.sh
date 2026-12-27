@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # VideoToolbox.framework: pixel transfer and rotation over Finch's CoreVideo buffers,
-# H.264/VP8/VP9/AV1 decoding, and H.264 encoding. The codec sources are pinned in
+# H.264/VP8/VP9/AV1 decoding, H.264 encoding, and frame processors' parameters. The codec sources are pinned in
 # userland/third-party-projects.txt; they are built as hidden-symbol static libraries.
 set -euo pipefail
 FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -79,14 +79,15 @@ DAV1D_LIB="$(find "${DAV1D_OBJ}" -name libdav1d.a -type f -print -quit)"
 }
 
 log "building VideoToolbox.framework"
-CFLAGS="-fvisibility=hidden -I${OPENH264}/codec/api/wels -I${VPX} -I${VPX_OBJ} -I${DAV1D}/include" \
+OBJC_ARC=1 CFLAGS="-fvisibility=hidden -I${OPENH264}/codec/api/wels -I${VPX} -I${VPX_OBJ} -I${DAV1D}/include" \
     "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox \
     1.0.0 1.0.0 com.apple.VideoToolbox 1.0.0 \
     "${HERE}/VTConstants.c" "${HERE}/VTSession.c" "${HERE}/VTPixelSessions.c" \
     "${HERE}/VTCodecs.c" "${HERE}/VTDecompression.c" "${HERE}/VTCompression.c" "${HERE}/VTH264.cpp" \
+    "${HERE}/VTStorage.c" "${HERE}/VTUnavailable.c" "${HERE}/VTFrameProcessor.m" \
     -- "${OPENH264_LIB}" "${VPX_LIB}" "${DAV1D_LIB}" -lc++ -lm \
-    -framework CoreFoundation -framework CoreVideo -framework CoreMedia \
+    -framework CoreFoundation -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation \
     -Wl,-exported_symbols_list,"${HERE}/exports.txt"
 
 for spec in "openh264:LICENSE" "openh264:PATENTS" "libvpx:LICENSE" "libvpx:PATENTS" "dav1d:COPYING"; do
