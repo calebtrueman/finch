@@ -19,11 +19,20 @@ static int server_port;
 static pid_t server_pid = -1;
 static char server_dir[PATH_MAX];
 
+@interface _NSHSTSStorage : NSObject
+- (instancetype)initInMemoryStore;
+- (void)handleSTSHeader:(NSString *)header forURL:(NSURL *)url;
+@end
+@interface NSURLSessionConfiguration (Private)
+@property (retain) _NSHSTSStorage *_hstsStorage;
+@end
+
 typedef NS_ENUM(NSInteger, TrustAnswer) {
     TrustAnswerDefault,
     TrustAnswerAccept,
     TrustAnswerCancel,
-    TrustAnswerReject
+    TrustAnswerReject,
+    TrustAnswerAcceptQuietly /* (macOS asks more than once) */
 };
 
 static void
@@ -208,6 +217,10 @@ stop_server(void)
       completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler
                   route:(const char *)route
 {
+    if (answer == TrustAnswerAcceptQuietly) {
+        completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:challenge.protectionSpace.serverTrust]);
+        return;
+    }
     NSURLProtectionSpace *space = challenge.protectionSpace;
     SecTrustRef trust = space.serverTrust;
     CFArrayRef chain = trust ? SecTrustCopyCertificateChain(trust) : NULL;
@@ -301,6 +314,30 @@ run_case(const char *name, TrustDelegateBase *delegate)
     [session finishTasksAndInvalidate];
 }
 
+/* A host known to want HTTPS alone: http becomes https without a redirect, and nobody accepts another certificate for it. */
+static void
+run_strict(void)
+{
+    printf("strict transport security:\n");
+    NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    _NSHSTSStorage *storage = [[NSClassFromString(@"_NSHSTSStorage") alloc] initInMemoryStore];
+    [storage handleSTSHeader:@"max-age=1000" forURL:[NSURL URLWithString:@"https://localhost/"]];
+    configuration._hstsStorage = storage;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
+                                                          delegate:(id)[[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerAcceptQuietly]
+                                                     delegateQueue:nil];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://localhost:%d/body.txt", server_port]];
+    NSURLSessionTask *task = [session dataTaskWithURL:url completionHandler:^(NSData *result, NSURLResponse *response, NSError *error) {
+      printf("  error %ld\n", (long)error.code);
+      dispatch_semaphore_signal(done);
+    }];
+    [task resume];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    printf("  asked for %s, loaded %s\n", task.originalRequest.URL.scheme.UTF8String, task.currentRequest.URL.scheme.UTF8String);
+    [session finishTasksAndInvalidate];
+}
+
 int
 main(void)
 {
@@ -315,6 +352,7 @@ main(void)
         run_case("cancel task", [[TaskTrustDelegate alloc] initWithAnswer:TrustAnswerCancel]);
         run_case("default session", [[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerDefault]);
         run_case("reject session", [[SessionTrustDelegate alloc] initWithAnswer:TrustAnswerReject]);
+        run_strict();
         stop_server();
     }
     return 0;

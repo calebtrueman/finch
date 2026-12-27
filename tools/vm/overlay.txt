@@ -588,6 +588,7 @@ build/userland/finch-security-test /usr/local/bin/finch-security-test
 build/userland/finch-sysconfig-test /usr/local/bin/finch-sysconfig-test
 build/userland/finch-cryptokit-test /usr/local/bin/finch-cryptokit-test
 build/userland/finch-urlsession-trust-test /usr/local/bin/finch-urlsession-trust-test
+build/userland/finch-urlsession-private-test /usr/local/bin/finch-urlsession-private-test
 build/userland/finch-lapack-qz-test /usr/local/bin/finch-lapack-qz-test
 build/userland/finch-cloudkit-unavailable-test /usr/local/bin/finch-cloudkit-unavailable-test
 build/userland/finch-contacts-search-links-fetch-test /usr/local/bin/finch-contacts-search-links-fetch-test

@@ -86,6 +86,7 @@ all: $(OUT)/finch-cfxml-test
 all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
+all: $(OUT)/finch-urlsession-private-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
@@ -1124,6 +1125,10 @@ $(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -lcompression -lz
 
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
+$(OUT)/finch-urlsession-private-test: urlsession-private-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Security
+
 $(OUT)/finch-urlsession-trust-test: urlsession-trust-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Security

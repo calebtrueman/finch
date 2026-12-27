@@ -22,10 +22,17 @@ extern BOOL _FinchHostIsPublicSuffix(NSString *host);
 
 @interface NSHTTPCookieStorage (FinchPrivate)
 - (id)_initWithIdentifier:(NSString *)identifier private:(bool)isPrivate;
++ (NSHTTPCookieStorage *)_finchStorageWithFile:(NSString *)file;
+- (NSString *)_finchFile;
 @end
 
 @interface NSURLCache (FinchPrivate)
 - (NSURL *)_finchDirectory;
+@end
+
+@interface _NSHSTSStorage : NSObject
++ (_NSHSTSStorage *)sharedPersistentStore;
+- (BOOL)shouldPromoteHostToHTTPS:(NSString *)host;
 @end
 
 /* MARK: - Requests */
@@ -147,6 +154,72 @@ void _CFCachedURLResponseSetBecameFileBackedCallBackBlock(CFTypeRef response, vo
 CFTypeRef _CFHTTPCookieStorageGetDefault(CFAllocatorRef allocator) { return (CFTypeRef)[NSHTTPCookieStorage sharedHTTPCookieStorage]; }
 CFArrayRef CFHTTPCookieStorageCopyCookies(CFTypeRef storage) { return (CFArrayRef)[STORAGE(storage).cookies copy]; }
 void CFHTTPCookieStorageDeleteCookie(CFTypeRef storage, CFTypeRef cookie) { [STORAGE(storage) deleteCookie:(NSHTTPCookie *)cookie]; }
+
+/*
+ * The app's transport security settings (its Info.plist's NSAppTransportSecurity), which WebKit hands to its
+ * network process. Finch's URL loading doesn't enforce them yet, in the app or anywhere else: they are only kept.
+ */
+static CFDataRef ats_context;
+
+CFDataRef
+_CFNetworkCopyATSContext(void)
+{
+    @synchronized([NSHTTPCookieStorage class]) {
+        if (!ats_context) {
+            NSDictionary *settings = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSAppTransportSecurity"];
+            ats_context = (CFDataRef)[[NSPropertyListSerialization dataWithPropertyList:[settings isKindOfClass:[NSDictionary class]] ? settings : @{}
+                                                                                 format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL] retain];
+        }
+        return ats_context ? (CFDataRef)CFRetain(ats_context) : NULL;
+    }
+}
+
+Boolean
+_CFNetworkSetATSContext(CFDataRef context)
+{
+    if (!context || CFGetTypeID(context) != CFDataGetTypeID())
+        return false;
+    @synchronized([NSHTTPCookieStorage class]) {
+        CFDataRef old = ats_context;
+        ats_context = CFDataCreateCopy(NULL, context);
+        if (old)
+            CFRelease(old);
+    }
+    return true;
+}
+
+/* A storage kept in a file. The third argument, headers for the store's own requests, has no use without a server. */
+CFTypeRef
+CFHTTPCookieStorageCreateFromFile(CFAllocatorRef allocator, CFURLRef file, CFTypeRef headers)
+{
+    NSURL *url = (NSURL *)file;
+    return url.isFileURL ? (CFTypeRef)[[NSHTTPCookieStorage _finchStorageWithFile:url.path] retain] : NULL;
+}
+
+/* What names a storage to another process, which opens the same file. One that is only in memory has no name. */
+static NSString *const FinchCookieFile = @"org.finch.cookie-storage.file";
+
+CFDataRef
+CFHTTPCookieStorageCreateIdentifyingData(CFAllocatorRef allocator, CFTypeRef storage)
+{
+    NSString *file = storage ? [STORAGE(storage) _finchFile] : nil;
+    if (!file)
+        return NULL;
+    return (CFDataRef)[[NSPropertyListSerialization dataWithPropertyList:@{FinchCookieFile : file} format:NSPropertyListBinaryFormat_v1_0
+                                                                 options:0 error:NULL] retain];
+}
+
+CFTypeRef
+CFHTTPCookieStorageCreateFromIdentifyingData(CFAllocatorRef allocator, CFDataRef data)
+{
+    id plist = data ? [NSPropertyListSerialization propertyListWithData:(NSData *)data options:0 format:NULL error:NULL] : nil;
+    NSString *file = [plist isKindOfClass:[NSDictionary class]] ? plist[FinchCookieFile] : nil;
+    return [file isKindOfClass:[NSString class]] ? (CFTypeRef)[[NSHTTPCookieStorage _finchStorageWithFile:file] retain] : NULL;
+}
+
+/* (watchers are told on their own queue: no run loop has to turn for a storage) */
+void CFHTTPCookieStorageScheduleWithRunLoop(CFTypeRef storage, CFRunLoopRef loop, CFStringRef mode) { }
+
 int CFHTTPCookieStorageGetCookieAcceptPolicy(CFTypeRef storage) { return (int)STORAGE(storage).cookieAcceptPolicy; }
 
 void
@@ -264,8 +337,12 @@ _CFURLRequestSetStorageSession(CFTypeRef request, CFTypeRef session)
         CFRelease(cache);
 }
 
-/* Whether a host is known to want HTTPS alone. Finch keeps no HSTS store and ships no list, so it knows of none. */
-Boolean _CFNetworkIsKnownHSTSHostWithSession(CFURLRef url, CFTypeRef session) { return false; }
+/* Whether a host is known to want HTTPS alone. A storage session has no HSTS store of its own: the app's is asked. */
+Boolean
+_CFNetworkIsKnownHSTSHostWithSession(CFURLRef url, CFTypeRef session)
+{
+    return [[_NSHSTSStorage sharedPersistentStore] shouldPromoteHostToHTTPS:((NSURL *)url).host];
+}
 
 /* MARK: - Connections */
 

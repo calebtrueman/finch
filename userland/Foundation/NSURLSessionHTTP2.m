@@ -731,8 +731,8 @@ http2_pool_adopt(HTTP2Pool *pool, NSString *name, HTTP2Connection *c)
 
 /* RFC 7838, 3: clear, or alternatives, the best first, each protocol="host:port" with parameters. As
    macOS does, take only the first, and only on the same host. */
-void
-http2_pool_alternative(HTTP2Pool *pool, NSString *name, NSString *host, NSString *header)
+int
+http2_pool_alternative(HTTP2Pool *pool, NSString *name, NSString *host, NSString *header, double *seconds)
 {
     NSCharacterSet *space = [NSCharacterSet whitespaceCharacterSet];
     NSScanner *scan = [NSScanner scannerWithString:header];
@@ -761,6 +761,8 @@ http2_pool_alternative(HTTP2Pool *pool, NSString *name, NSString *host, NSString
     o->http3Port = port;
     o->until = CFAbsoluteTimeGetCurrent() + age;
     pthread_mutex_unlock(&pool->lock);
+    *seconds = age;
+    return port;
 }
 
 int

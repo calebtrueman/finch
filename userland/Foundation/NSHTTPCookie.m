@@ -320,12 +320,27 @@ default_path(NSURL *url)
     void (^_removed)(NSArray *, NSString *, BOOL);
     dispatch_queue_t _watchQueue;
     NSSet<NSString *> *_watched;
+    BOOL _overridesSession;
 }
 
 static BOOL domain_matches(NSString *host, NSString *domain);
 
+/* WebKit's network process works on the cookies of the app it serves. */
+static NSHTTPCookieStorage *replaced_storage;
++ (void)_setSharedHTTPCookieStorage:(NSHTTPCookieStorage *)storage
+{
+    @synchronized(self) {
+        [replaced_storage autorelease];
+        replaced_storage = [storage retain];
+    }
+}
+
 + (NSHTTPCookieStorage *)sharedHTTPCookieStorage
 {
+    @synchronized(self) {
+        if (replaced_storage)
+            return [[replaced_storage retain] autorelease];
+    }
     static NSHTTPCookieStorage *s;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -351,6 +366,29 @@ static BOOL domain_matches(NSString *host, NSString *domain);
         return s;
     }
 }
+
+/* One storage for a file in a process, however many ask for it: each writes the whole file. */
++ (NSHTTPCookieStorage *)_finchStorageWithFile:(NSString *)file
+{
+    static NSMapTable *byFile;
+    file = file.stringByStandardizingPath;
+    if (!file.length)
+        return nil;
+    if ([file isEqualToString:[self sharedHTTPCookieStorage]->_file.stringByStandardizingPath])
+        return [self sharedHTTPCookieStorage];
+    @synchronized(self) {
+        if (!byFile)
+            byFile = [[NSMapTable strongToWeakObjectsMapTable] retain];
+        NSHTTPCookieStorage *s = [byFile objectForKey:file];
+        if (!s) {
+            s = [[[self alloc] _initWithFile:file] autorelease];
+            [byFile setObject:s forKey:file];
+        }
+        return s;
+    }
+}
+
+- (NSString *)_finchFile { return _file; }
 
 - (instancetype)init
 {
@@ -427,6 +465,10 @@ static BOOL domain_matches(NSString *host, NSString *domain);
         return [[_cookies copy] autorelease];
     }
 }
+
+/* Whether this storage's policy counts and not a session's (WebKit). */
+- (BOOL)_overrideSessionCookieAcceptPolicy { return _overridesSession; }
+- (void)set_overrideSessionCookieAcceptPolicy:(BOOL)flag { _overridesSession = flag; }
 
 - (NSHTTPCookieAcceptPolicy)cookieAcceptPolicy { return _policy; }
 - (void)setCookieAcceptPolicy:(NSHTTPCookieAcceptPolicy)p { _policy = p; }

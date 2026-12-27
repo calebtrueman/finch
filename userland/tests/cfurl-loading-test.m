@@ -38,6 +38,22 @@ extern const CFStringRef _kCFURLStorageSessionIsPrivate, _kCFURLCachePartitionKe
     _kCFStreamSocketSetNoDelay;
 extern NSString *const NSURLAuthenticationMethodOAuth;
 
+extern CFTypeRef CFHTTPCookieStorageCreateFromFile(CFAllocatorRef a, CFURLRef file, CFTypeRef headers);
+extern CFDataRef CFHTTPCookieStorageCreateIdentifyingData(CFAllocatorRef a, CFTypeRef storage);
+extern CFTypeRef CFHTTPCookieStorageCreateFromIdentifyingData(CFAllocatorRef a, CFDataRef data);
+extern CFDataRef _CFNetworkCopyATSContext(void);
+
+@interface _NSHSTSStorage : NSObject
+- (instancetype)initPersistentStoreWithURL:(NSURL *)directory;
+- (instancetype)initInMemoryStore;
+- (NSURL *)path;
+- (void)handleSTSHeader:(NSString *)header forURL:(NSURL *)url;
+- (BOOL)shouldPromoteHostToHTTPS:(NSString *)host;
+- (NSArray<NSString *> *)nonPreloadedHosts;
+- (void)resetHSTSForHost:(NSString *)host;
+- (void)resetHSTSHostsSinceDate:(NSDate *)date;
+@end
+
 @interface NSObject (Private)
 - (CFTypeRef)_CFURLRequest;
 - (CFTypeRef)_CFURLResponse;
@@ -184,6 +200,87 @@ caches(CFTypeRef session)
     [[NSFileManager defaultManager] removeItemAtURL:dir error:NULL];
 }
 
+/* A storage in a file, named to another process as WebKit does; and the app's transport settings. */
+static void
+identity(NSURL *folder)
+{
+    CFTypeRef storage = CFHTTPCookieStorageCreateFromFile(NULL, (__bridge CFURLRef)[folder URLByAppendingPathComponent:@"Cookies.binarycookies"], NULL);
+    CFDataRef name = CFHTTPCookieStorageCreateIdentifyingData(NULL, storage);
+    CFTypeRef other = CFHTTPCookieStorageCreateFromIdentifyingData(NULL, name);
+    NSHTTPCookieStorage *a = [[NSHTTPCookieStorage alloc] _initWithCFHTTPCookieStorage:storage],
+                        *b = [[NSHTTPCookieStorage alloc] _initWithCFHTTPCookieStorage:other];
+    [a setCookie:cookie(@"shared", @"finch.test", nil)];
+    printf("named storage: %d %d %d, the other has %s\n", storage != NULL, name != NULL, other != NULL, names(b.cookies).UTF8String);
+    CFDataRef context = _CFNetworkCopyATSContext();
+    printf("ATS context: %d\n", context != NULL);
+    CFRelease(context), CFRelease(name), CFRelease(storage), CFRelease(other);
+}
+
+static void
+strict(NSURL *folder)
+{
+    NSURL *url = [NSURL URLWithString:@"https://finch.test/"];
+    void (^show)(NSString *, _NSHSTSStorage *) = ^(NSString *label, _NSHSTSStorage *h) {
+        printf("HSTS %s: [%s]", label.UTF8String, [[h.nonPreloadedHosts sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String);
+        for (NSString *host in @[ @"finch.test", @"FINCH.test", @"finch.test.", @"a.finch.test", @"b.a.finch.test", @"xfinch.test" ])
+            printf(" %d", [h shouldPromoteHostToHTTPS:host]);
+        printf("\n");
+    };
+    for (NSString *header in @[ @"max-age=100", @"max-age=\"100\"", @"max-age=100; includeSubDomains", @"MAX-AGE = 100 ; INCLUDESUBDOMAINS", @"max-age=0",
+                                @"max-age=-1", @"max-age", @"max-age=abc", @"max-age=100x", @"includeSubDomains", @"", @"max-age=100; preload",
+                                @"max-age=100; max-age=0", @"max-age=100; includeSubDomains=1", @";max-age=100;", @"max-age=100, max-age=200",
+                                @"max-age=99999999999999999999" ]) {
+        _NSHSTSStorage *h = [[_NSHSTSStorage alloc] initInMemoryStore];
+        [h handleSTSHeader:header forURL:url];
+        show(header, h);
+    }
+    _NSHSTSStorage *h = [[_NSHSTSStorage alloc] initInMemoryStore];
+    for (NSString *s in @[ @"https://127.0.0.1/", @"https://[::1]/", @"https://port.test:8443/" ])
+        [h handleSTSHeader:@"max-age=100" forURL:[NSURL URLWithString:s]];
+    [h handleSTSHeader:@"max-age=100;includeSubDomains" forURL:url];
+    show(@"set", h);
+    [h resetHSTSForHost:@"a.finch.test"];
+    show(@"reset a subdomain", h);
+    [h resetHSTSForHost:@"finch.test"];
+    show(@"reset", h);
+    [h handleSTSHeader:@"max-age=1" forURL:url];
+    usleep(1500000);
+    printf("HSTS expired: %d\n", [h shouldPromoteHostToHTTPS:@"finch.test"]);
+    [h resetHSTSHostsSinceDate:[NSDate dateWithTimeIntervalSinceNow:60]];
+    printf("HSTS since later: %lu\n", h.nonPreloadedHosts.count);
+    [h resetHSTSHostsSinceDate:[NSDate dateWithTimeIntervalSinceNow:-60]];
+    printf("HSTS since a minute ago: %lu\n", h.nonPreloadedHosts.count);
+    h = [[_NSHSTSStorage alloc] initPersistentStoreWithURL:folder];
+    [h handleSTSHeader:@"max-age=100" forURL:url];
+    for (int i = 0; i < 200 && ![h.path checkResourceIsReachableAndReturnError:NULL]; i++)
+        usleep(50000);
+    show([NSString stringWithFormat:@"in %@, opened again", h.path.lastPathComponent], [[_NSHSTSStorage alloc] initPersistentStoreWithURL:folder]);
+}
+
+/* A copy, as every session takes one, has all that was set. */
+static void
+settings(void)
+{
+    NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    NSArray *flags = @[ @"allowsExpensiveNetworkAccess", @"allowsConstrainedNetworkAccess", @"requiresDNSSECValidation", @"waitsForConnectivity",
+                        @"sessionSendsLaunchEvents", @"HTTPShouldUsePipelining", @"_shouldSkipPreferredClientCertificateLookup",
+                        @"_preventsSystemHTTPProxyAuthentication", @"_requiresSecureHTTPSProxyConnection", @"_preventsAppSSO", @"_allowsHTTP3",
+                        @"_usesNWLoader", @"_allowsHSTSWithUntrustedRootCertificate" ],
+            *numbers = @[ @"networkServiceType", @"_timingDataOptions", @"_loggingPrivacyLevel", @"_connectionCacheNumPriorityLevels",
+                          @"_connectionCacheNumFastLanes", @"_connectionCacheMinimumFastLanePriority" ],
+            *texts = @[ @"sharedContainerIdentifier", @"_sourceApplicationBundleIdentifier", @"_sourceApplicationSecondaryIdentifier", @"_attributedBundleIdentifier" ];
+    for (NSString *key in [[flags arrayByAddingObjectsFromArray:numbers] arrayByAddingObjectsFromArray:texts]) {
+        id before = [c valueForKey:key];
+        [c setValue:[flags containsObject:key] ? @(![before boolValue]) : [numbers containsObject:key] ? @2 : @"text" forKey:key];
+        printf("%s: %s, copied %s\n", key.UTF8String, [before description].UTF8String ?: "none",
+               [[[NSURLSession sessionWithConfiguration:c].configuration valueForKey:key] description].UTF8String);
+    }
+    c.connectionProxyDictionary = @{@"HTTPEnable" : @NO};
+    c.TLSMinimumSupportedProtocolVersion = tls_protocol_version_TLSv13;
+    NSURLSessionConfiguration *copy = [c copy];
+    printf("proxies %lu, TLS %x to %x\n", copy.connectionProxyDictionary.count, copy.TLSMinimumSupportedProtocolVersion, copy.TLSMaximumSupportedProtocolVersion);
+}
+
 int
 main(void)
 {
@@ -208,6 +305,12 @@ main(void)
                ((__bridge NSString *)_kCFURLCachePartitionKey).UTF8String, ((__bridge NSString *)_kCFURLConnectionPropertyShouldSniff).UTF8String,
                ((__bridge NSString *)_kCFStreamSocketSetNoDelay).UTF8String, NSURLAuthenticationMethodOAuth.UTF8String);
         CFRelease(session);
+        char folder[] = "/tmp/finch-cfurl.XXXXXX";
+        NSURL *url = [NSURL fileURLWithPath:@(mkdtemp(folder)) isDirectory:YES];
+        identity(url);
+        strict(url);
+        settings();
+        [[NSFileManager defaultManager] removeItemAtURL:url error:NULL];
     }
     return 0;
 }

@@ -30,8 +30,9 @@ HTTP2Connection *http2_pool_connected(HTTP2Pool *pool, NSString *origin, Connect
 /* The same for a new HTTP/3 connection (NSURLSessionHTTP3_Finch.h), which the pool retains. */
 void http2_pool_adopt(HTTP2Pool *pool, NSString *origin, HTTP2Connection *connection);
 /* The origin's Alt-Svc header; the port where that says it has HTTP/3, else assumed; and that it
-   doesn't work there, so the port is 0 for five minutes. */
-void http2_pool_alternative(HTTP2Pool *pool, NSString *origin, NSString *host, NSString *header);
+   doesn't work there, so the port is 0 for five minutes. (The first returns the port and for how
+   many seconds it stands.) */
+int http2_pool_alternative(HTTP2Pool *pool, NSString *origin, NSString *host, NSString *header, double *seconds);
 int http2_pool_http3_port(HTTP2Pool *pool, NSString *origin, int assumed);
 void http2_pool_avoid_http3(HTTP2Pool *pool, NSString *origin);
 

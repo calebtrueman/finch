@@ -186,6 +186,7 @@ same(id a, id b)
 }
 
 /* (a server's trust, for an https connection's server-trust challenge) */
+- (void)_setServerTrust:(SecTrustRef)trust { [self _finchSetServerTrust:trust]; }
 - (void)_finchSetServerTrust:(SecTrustRef)trust
 {
     if (_trust)
@@ -363,6 +364,9 @@ same(id a, id b)
     [_defaults release];
     [super dealloc];
 }
+
+/* An app's named storage or a private one: like the shared one, in memory. */
+- (instancetype)_initWithIdentifier:(NSString *)identifier private:(BOOL)isPrivate { return [self init]; }
 
 - (NSDictionary<NSString *, NSURLCredential *> *)credentialsForProtectionSpace:(NSURLProtectionSpace *)space
 {

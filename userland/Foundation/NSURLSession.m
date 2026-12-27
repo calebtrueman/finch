@@ -38,6 +38,9 @@
 #include "NSURLSession_Finch.h"
 #import "NSURLSessionCoding_Finch.h"
 #import "NSURLSessionHTTP1_Finch.h"
+#import "NSHSTSStorage_Finch.h"
+#import "NSHTTPAlternativeServices_Finch.h"
+#import <objc/runtime.h>
 #include "NSURLSessionHTTP2_Finch.h"
 #include "NSURLSessionHTTP3_Finch.h"
 
@@ -67,6 +70,9 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
+static _Atomic(double) default_timeout = 60;
++ (void)setDefaultTimeoutInterval:(NSTimeInterval)seconds { default_timeout = seconds; }
++ (NSTimeInterval)defaultTimeoutInterval { return default_timeout; }
 + (instancetype)requestWithURL:(NSURL *)URL { return [[[self alloc] initWithURL:URL] autorelease]; }
 + (instancetype)requestWithURL:(NSURL *)URL cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeoutInterval:(NSTimeInterval)timeout
 {
@@ -74,7 +80,7 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 }
 
 - (instancetype)init { return [self initWithURL:(NSURL *_Nonnull)nil]; }
-- (instancetype)initWithURL:(NSURL *)URL { return [self initWithURL:URL cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:60]; }
+- (instancetype)initWithURL:(NSURL *)URL { return [self initWithURL:URL cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:default_timeout]; }
 
 - (instancetype)initWithURL:(NSURL *)URL cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeoutInterval:(NSTimeInterval)timeout
 {
@@ -681,6 +687,42 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 - (int64_t)countOfResponseHeaderBytesReceived { return _responseHeaderBytes; }
 - (int64_t)countOfResponseBodyBytesReceived { return _responseBodyBytes; }
 - (int64_t)countOfResponseBodyBytesAfterDecoding { return _decodedBodyBytes; }
+- (NSInteger)_requestHeaderBytesSent { return (NSInteger)_requestHeaderBytes; }
+- (NSInteger)_responseHeaderBytesReceived { return (NSInteger)_responseHeaderBytes; }
+- (int64_t)_responseBodyBytesReceived { return _responseBodyBytes; }
+- (int64_t)_responseBodyBytesDecoded { return _decodedBodyBytes; }
+- (NSString *)_remoteAddressAndPort { return _remoteAddress ? [NSString stringWithFormat:@"%@:%@", _remoteAddress, _remotePort] : nil; }
+- (int)_privacyStance { return _remoteAddress ? 1 : 0; } /* (nw_connection_privacy_stance_direct: Finch has no relays) */
+- (id)_establishmentReport { return nil; } /* (these connections aren't Network.framework's, which would have one) */
+- (SSLProtocol)_negotiatedTLSProtocol
+{
+    switch ([_negotiatedTLSProtocolVersion intValue]) {
+    case tls_protocol_version_TLSv13: return kTLSProtocol13;
+    case tls_protocol_version_TLSv12: return kTLSProtocol12;
+    default: return _remoteAddress ? kSSLProtocolUnknown + 1 : kSSLProtocolUnknown;
+    }
+}
+- (SSLCipherSuite)_negotiatedTLSCipher { return (SSLCipherSuite)[_negotiatedTLSCipherSuite unsignedIntValue]; }
+
+/* One for each connection: by its two ends, which no other has at the time. */
+- (NSUUID *)_connectionIdentifier
+{
+    static NSCache *identifiers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ identifiers = [NSCache new]; });
+    if (!_remoteAddress || !_localPort)
+        return nil;
+    NSString *ends = [NSString stringWithFormat:@"%@ %@ %@ %@", _localAddress, _localPort, _remoteAddress, _remotePort];
+    @synchronized(identifiers) {
+        NSUUID *known = [identifiers objectForKey:ends];
+        if (!known || (!_reusedConnection && _connectEndDate && ![objc_getAssociatedObject(known, identifiers) isEqual:_connectEndDate])) {
+            known = [NSUUID UUID];
+            objc_setAssociatedObject(known, identifiers, _connectEndDate, OBJC_ASSOCIATION_RETAIN);
+            [identifiers setObject:known forKey:ends];
+        }
+        return known;
+    }
+}
 - (NSString *)localAddress { return _localAddress; }
 - (NSNumber *)localPort { return _localPort; }
 - (NSString *)remoteAddress { return _remoteAddress; }
@@ -1134,6 +1176,8 @@ typedef struct {
     HTTP1Pool *http1;
     float priority;
     BOOL whole; /* nobody hears of the body before it's all there */
+    BOOL connectOnly; /* _preconnect: a connection for others to use, and no request */
+    int64_t perSecond; /* bytes of the body, at most (0: no limit) */
     BOOL unanswered; /* the last request's connection ended with nothing of a response read */
 } Transfer;
 static __thread Transfer *current_transfer;
@@ -1204,6 +1248,10 @@ static __thread Download *current_download;
    response and its body as it arrives (delivered set once the response has gone). */
 typedef struct {
     NSURLRequest *(^redirect)(NSHTTPURLResponse *response, NSURLRequest *proposed); /* nil: stop at the redirect */
+    NSURLRequest *(^upgraded)(NSURLRequest *proposed); /* http made https by HSTS */
+    void (^current)(NSURLRequest *request); /* what the task loads now */
+    NSDictionary *(^site)(void); /* for which site's sake, by the cookies' SameSite rules; nil: not said */
+    NSString *(^partition)(void);
     NSURLSessionAuthChallengeDisposition (^challenge)(NSURLAuthenticationChallenge *challenge, NSURLCredential **credential);
     BOOL (^response)(NSURLResponse *response); /* NO: cancel the task */
     void (^data)(NSData *data);
@@ -1212,6 +1260,20 @@ typedef struct {
 static __thread Hooks *current_hooks;
 static __thread NSURLCredentialStorage *current_credentials;
 static __thread BOOL current_credentials_set;
+static __thread _NSHSTSStorage *current_hsts;
+static __thread BOOL current_hsts_untrusted; /* _allowsHSTSWithUntrustedRootCertificate */
+static __thread BOOL current_cookies_refused; /* policy: never. Those the storage has still go out. */
+static __thread _NSHTTPAlternativeServicesStorage *current_alternatives;
+static __thread BOOL current_no_http3; /* not _allowsHTTP3 */
+static __thread NSSet *current_suppressed; /* _suppressedAutoAddedHTTPHeaders */
+
+/* Where an earlier session learned that the origin has HTTP/3, or 0. */
+static int
+stored_http3_port(NSURL *url)
+{
+    return [current_alternatives _finchHTTP3PortForHost:[url host] port:[url port] ? [[url port] integerValue] : 443];
+}
+
 
 /* A response load() answers itself: a redirect it follows, or a password challenge. */
 static NSDictionary *http_authentication_parameters(NSHTTPURLResponse *r, NSString *scheme);
@@ -1246,6 +1308,8 @@ body_put(Body *b, const char *p, size_t n)
 {
     if (!n || b->failed)
         return;
+    if (current_transfer && current_transfer->perSecond > 0) /* (reading waits, and so the sender) */
+        usleep((useconds_t)MIN(1e6, n * 1e6 / current_transfer->perSecond));
     if (b->held) {
         [b->held appendBytes:p length:n];
         return;
@@ -1388,6 +1452,13 @@ outgoing_request(NSURLRequest *request, NSURL *url)
     BOOL hasUA = NO, hasAccept = NO, hasType = NO, hasEncoding = NO, hasLanguage = NO;
     for (NSString *k in fields) {
         [o.fields addObject:@[ k, fields[k] ]];
+        hasUA |= [k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame;
+        hasAccept |= [k caseInsensitiveCompare:@"Accept"] == NSOrderedSame;
+        hasType |= [k caseInsensitiveCompare:@"Content-Type"] == NSOrderedSame;
+        hasEncoding |= [k caseInsensitiveCompare:@"Accept-Encoding"] == NSOrderedSame;
+        hasLanguage |= [k caseInsensitiveCompare:@"Accept-Language"] == NSOrderedSame;
+    }
+    for (NSString *k in current_suppressed) {
         hasUA |= [k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame;
         hasAccept |= [k caseInsensitiveCompare:@"Accept"] == NSOrderedSame;
         hasType |= [k caseInsensitiveCompare:@"Content-Type"] == NSOrderedSame;
@@ -1718,7 +1789,7 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
               [metrics _finchSetTLSVersion:version cipherSuite:cipher];
             });
         }
-        int port = pool && !shared ? http2_pool_http3_port(pool, origin, ![request assumesHTTP3Capable] ? 0 : [url port] ? [[url port] intValue] : 443) : 0;
+        int port = pool && !shared && !current_no_http3 ? http2_pool_http3_port(pool, origin, ![request assumesHTTP3Capable] ? stored_http3_port(url) : [url port] ? [[url port] intValue] : 443) : 0;
         HTTP2Connection *http3 = port ? begin_http3(url, port) : NULL;
         NSDate *began = metric_now();
         NSInteger refused = 0;
@@ -1778,6 +1849,14 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
                     http1_pool_end(http1, host, NULL, 0);
                 return error;
             }
+            if (!http2 && transfer && transfer->connectOnly) {
+                if (http1)
+                    http1_pool_end(http1, host, c, 60);
+                else
+                    conn_close(c);
+                *c = (Connection){.fd = -1};
+                return 0;
+            }
             if (!http2) {
                 transfer_use(transfer, c->fd, NULL);
                 error = http1_exchange(c, request, url, in, setCookies, http1 != NULL || handshake);
@@ -1804,6 +1883,10 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
               [metrics _finchSetAddressesWithSocket:sock];
               [metrics _finchSetTLSVersion:version cipherSuite:cipher];
             });
+        }
+        if (transfer->connectOnly) {
+            http2_connection_release(shared);
+            return 0;
         }
         BOOL retry = NO;
         NSInteger error = http2_exchange(shared, request, url, in, setCookies, stream, &retry);
@@ -1862,6 +1945,26 @@ sniffed_type(const uint8_t *p, size_t n)
     return @"text/plain";
 }
 
+/* The origin's Alt-Svc header, for the session and for later ones. */
+static void
+remember_alternative(HTTP2Pool *pool, NSURL *url, NSString *header)
+{
+    double seconds = 0;
+    NSInteger port = [url port] ? [[url port] integerValue] : 443;
+    int http3 = http2_pool_alternative(pool, https_origin(url), [url host], header, &seconds);
+    if (!http3 || seconds <= 0) {
+        [current_alternatives removeHTTPAlternativeServiceEntriesWithHost:[url host] port:port];
+        return;
+    }
+    _NSHTTPAlternativeServiceEntry *entry = [[_NSHTTPAlternativeServiceEntry new] autorelease];
+    entry.host = entry.alternateHost = [url host];
+    entry.port = port;
+    entry.alternatePort = http3;
+    entry.serviceType = 1;
+    entry.expirationDate = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    [current_alternatives storeHTTPServiceEntry:entry];
+}
+
 /* One request and its response, over HTTP/1.1 (the connection closes after it) or HTTP/2. Each
    Set-Cookie line comes back on its own in setCookies (folded together they'd be ambiguous).
    A body cut short is an error (NSURLErrorNetworkConnectionLost). With a download on this
@@ -1878,7 +1981,7 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     Incoming in = {0};
     NSString *turn = nil; /* the origin whose turn this load has, by HTTP/1.1 */
     NSInteger err = http_exchange(request, url, &c, &stream, &in, setCookies, &turn);
-    if (err) {
+    if (err || (transfer && transfer->connectOnly)) {
         *outError = err;
         return nil;
     }
@@ -1886,7 +1989,7 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     NSString *alternative = transfer && transfer->pool && [[[url scheme] lowercaseString] isEqualToString:@"https"]
                                 ? [*outResponse valueForHTTPHeaderField:@"Alt-Svc"] : nil;
     if (alternative)
-        http2_pool_alternative(transfer->pool, https_origin(url), [url host], alternative);
+        remember_alternative(transfer->pool, url, alternative);
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetNetworkProtocolName:in.protocol];
         [current_transaction_metrics _finchSetResponse:*outResponse];
@@ -2332,7 +2435,22 @@ judge_trust(SecTrustRef trust, NSURL *url)
     } else if (!trusted)
         error = NSURLErrorServerCertificateUntrusted;
     CFRelease(trust);
+    /* (a host known to want HTTPS alone has no way around its certificate: RFC 6797, 8.4) */
+    if (!error && !trusted && [current_hsts shouldPromoteHostToHTTPS:[url host]])
+        error = NSURLErrorSecureConnectionFailed;
+    [current_hsts _finchSetHost:[url host] trusted:trusted || current_hsts_untrusted];
     return error;
+}
+
+/* http made https, on the same port unless that is http's own. */
+static NSURL *
+upgraded_url(NSURL *url)
+{
+    NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES];
+    parts.scheme = @"https";
+    if ([parts.port integerValue] == 80)
+        parts.port = @443;
+    return parts.URL;
 }
 
 /* A handshake that ends before its second request closes its connection. */
@@ -2410,6 +2528,20 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     BOOL declined = NO;
     __attribute__((cleanup(handshake_end))) Handshake handshake = {.connection = {.fd = -1}};
     for (int hops = 0; hops < 16 + 8; hops++) {
+        if (current_hsts && [[[r URL] scheme] caseInsensitiveCompare:@"http"] == NSOrderedSame &&
+            ![[r _finchPropertyForKey:@"_Finch_ignoreHSTS"] boolValue] && [current_hsts shouldPromoteHostToHTTPS:[[r URL] host]]) {
+            NSMutableURLRequest *next = [[r mutableCopy] autorelease];
+            [next setURL:upgraded_url([r URL])];
+            [next _finchSetProperty:@YES forKey:@"_FinchUpgradedByHSTS"];
+            NSURLRequest *chosen = hooks && hooks->upgraded ? hooks->upgraded(next) : next;
+            if (!chosen) {
+                *outError = url_error(NSURLErrorCancelled, [r URL], @"cancelled");
+                return nil;
+            }
+            r = [[chosen mutableCopy] autorelease];
+            if (hooks && hooks->current)
+                hooks->current(chosen);
+        }
         NSURLSessionTaskTransactionMetrics *metrics = [current_metrics_collector beginTransactionForRequest:r];
         current_transaction_metrics = metrics;
         NSHTTPURLResponse *resp = nil;
@@ -2417,7 +2549,14 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         /* (a storage session's, when the request was given one: CFNetwork's _CFURLRequestSetStorageSession) */
         NSHTTPCookieStorage *jar = [r HTTPShouldHandleCookies] ? [r _finchPropertyForKey:@"_FinchCookieStorage"] ?: cookie_store() : nil;
         if (jar && ![r valueForHTTPHeaderField:@"Cookie"]) {
-            NSString *cookie = [NSHTTPCookie requestHeaderFieldsWithCookies:[jar cookiesForURL:[r URL]]][@"Cookie"];
+            NSDictionary *site = hooks && hooks->site ? hooks->site() : nil;
+            __block NSArray *cookies = nil;
+            if (site)
+                [jar _getCookiesForURL:[r URL] mainDocumentURL:[r mainDocumentURL] partition:hooks->partition() policyProperties:site
+                     completionHandler:^(NSArray *found) { cookies = [found retain]; }];
+            else
+                cookies = [[jar cookiesForURL:[r URL]] retain];
+            NSString *cookie = [NSHTTPCookie requestHeaderFieldsWithCookies:[cookies autorelease] ?: @[]][@"Cookie"];
             if (cookie)
                 [r setValue:cookie forHTTPHeaderField:@"Cookie"];
         }
@@ -2435,14 +2574,24 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         }
         current_handshake = signingIn ? &handshake : NULL;
         NSData *d = load_http_once(sent, [r URL], &resp, &code, setCookies);
+        if (current_transfer && current_transfer->connectOnly) {
+            current_handshake = NULL;
+            current_transaction_metrics = nil;
+            if (code)
+                *outError = url_error(code, [r URL], nil);
+            return code ? nil : [NSData data];
+        }
         current_handshake = NULL;
         [metrics _finchSetResponse:resp];
         current_transaction_metrics = nil;
-        if (jar && !code)
+        if (jar && !code && !current_cookies_refused)
             for (NSString *line in setCookies)
                 [jar setCookies:[NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]]
                          forURL:[r URL]
                 mainDocumentURL:[r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL]];
+        NSString *strict = code || [[[r URL] scheme] caseInsensitiveCompare:@"https"] ? nil : [resp valueForHTTPHeaderField:@"Strict-Transport-Security"];
+        if (strict && ![[r _finchPropertyForKey:@"_Finch_preventHSTSStorage"] boolValue])
+            [current_hsts _finchTakeHeader:strict forURL:[r URL]];
         /* (a redirect's next request gets its own cookies) */
         [r setValue:nil forHTTPHeaderField:@"Cookie"];
         /* The server's half of the sign-in: the answer goes back on the same connection. Closed
@@ -2586,6 +2735,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 chosen = hooks->redirect(resp, next);
             if (chosen) {
                 r = [[chosen mutableCopy] autorelease];
+                if (hooks && hooks->current)
+                    hooks->current(chosen);
                 [current_metrics_collector recordRedirect];
                 continue;
             }
@@ -2610,8 +2761,71 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
 
 #pragma mark - NSURLSessionConfiguration
 
+/* What WebKit and others set besides the public settings. _hstsStorage, _alternativeServicesStorage, _allowsHSTSWithUntrustedRootCertificate _allowsHTTP3 and
+   _suppressedAutoAddedHTTPHeaders are acted on. The rest is kept and given back: Finch has one kind of loader, no
+   proxies that sign in, no app single sign-on, and no priorities among an origin's connections to weigh. */
+@interface NSURLSessionConfiguration ()
+@property (retain) _NSHSTSStorage *_hstsStorage;
+@property (retain) _NSHTTPAlternativeServicesStorage *_alternativeServicesStorage;
+@property BOOL _allowsHSTSWithUntrustedRootCertificate;
+@property (copy) NSSet *_suppressedAutoAddedHTTPHeaders;
+@property BOOL _allowsHTTP3;
+@property NSInteger _timingDataOptions;
+@property (copy) NSData *_sourceApplicationAuditTokenData;
+@property (copy) NSString *_sourceApplicationBundleIdentifier;
+@property (copy) NSString *_sourceApplicationSecondaryIdentifier;
+@property (copy) NSString *_attributedBundleIdentifier;
+@property BOOL _shouldSkipPreferredClientCertificateLookup;
+@property BOOL _preventsSystemHTTPProxyAuthentication;
+@property BOOL _requiresSecureHTTPSProxyConnection;
+@property BOOL _preventsAppSSO;
+@property int _loggingPrivacyLevel;
+@property BOOL _usesNWLoader;
+@property BOOL _skipsStackTraceCapture;
+@property NSInteger _connectionCacheNumPriorityLevels;
+@property NSInteger _connectionCacheNumFastLanes;
+@property NSInteger _connectionCacheMinimumFastLanePriority;
+@property (copy) NSDictionary *_socketStreamProperties;
+@end
+
 @implementation NSURLSessionConfiguration {
     NSString *_identifier;
+    BOOL _ephemeral;
+    _NSHSTSStorage *_hsts;
+    _NSHTTPAlternativeServicesStorage *_alternatives;
+}
+
+- (_NSHTTPAlternativeServicesStorage *)_alternativeServicesStorage
+{
+    @synchronized(self) {
+        return [[_alternatives retain] autorelease] ?: [_NSHTTPAlternativeServicesStorage sharedPersistentStore];
+    }
+}
+
+- (void)set_alternativeServicesStorage:(_NSHTTPAlternativeServicesStorage *)storage
+{
+    @synchronized(self) {
+        [_alternatives autorelease];
+        _alternatives = [storage retain];
+    }
+}
+
+/* (the shared store is opened when a session first needs it) */
+- (_NSHSTSStorage *)_hstsStorage
+{
+    @synchronized(self) {
+        return [[_hsts retain] autorelease] ?: [_NSHSTSStorage sharedPersistentStore];
+    }
+}
+
+- (void)set_hstsStorage:(_NSHSTSStorage *)storage
+{
+    if (_ephemeral && [storage path])
+        [NSException raise:NSInvalidArgumentException format:@"Ephemeral sessions must use ephemeral HSTS storage."];
+    @synchronized(self) {
+        [_hsts autorelease];
+        _hsts = [storage retain];
+    }
 }
 
 + (NSURLSessionConfiguration *)defaultSessionConfiguration
@@ -2629,6 +2843,9 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     NSURLSessionConfiguration *c = [[[self alloc] init] autorelease];
     c.URLCache = [[[NSURLCache alloc] initWithMemoryCapacity:4 << 20 diskCapacity:0 directoryURL:nil] autorelease];
     c.HTTPCookieStorage = [[[NSHTTPCookieStorage alloc] init] autorelease]; /* (in memory, the session's own) */
+    c->_ephemeral = YES;
+    c._hstsStorage = [[[_NSHSTSStorage alloc] initInMemoryStore] autorelease];
+    c._alternativeServicesStorage = [[[_NSHTTPAlternativeServicesStorage alloc] initInMemoryStore] autorelease];
     c.URLCredentialStorage = [[[NSURLCredentialStorage alloc] init] autorelease];
     return c;
 }
@@ -2645,6 +2862,14 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         self.timeoutIntervalForRequest = 60;
         self.timeoutIntervalForResource = 7 * 24 * 3600;
         self.allowsCellularAccess = YES;
+        self.allowsExpensiveNetworkAccess = YES;
+        self.allowsConstrainedNetworkAccess = YES;
+        self.TLSMinimumSupportedProtocolVersion = tls_protocol_version_TLSv12;
+        self.TLSMaximumSupportedProtocolVersion = tls_protocol_version_TLSv13;
+        self._allowsHTTP3 = YES;
+        self._loggingPrivacyLevel = 3;
+        self._connectionCacheNumPriorityLevels = 4;
+        self._connectionCacheMinimumFastLanePriority = 1;
         self.HTTPMaximumConnectionsPerHost = 6;
         self.HTTPShouldSetCookies = YES;
         self.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain;
@@ -2656,6 +2881,14 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
 - (void)dealloc
 {
     [_identifier release];
+    [_hsts release];
+    [_alternatives release];
+    [__suppressedAutoAddedHTTPHeaders release];
+    [__sourceApplicationAuditTokenData release];
+    [__sourceApplicationBundleIdentifier release];
+    [__sourceApplicationSecondaryIdentifier release];
+    [__attributedBundleIdentifier release];
+    [__socketStreamProperties release];
     [super dealloc];
 }
 
@@ -2677,6 +2910,42 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     c.HTTPCookieAcceptPolicy = self.HTTPCookieAcceptPolicy;
     c.URLCredentialStorage = self.URLCredentialStorage;
     c.HTTPMaximumConnectionsPerHost = self.HTTPMaximumConnectionsPerHost;
+    c.networkServiceType = self.networkServiceType;
+    c.allowsExpensiveNetworkAccess = self.allowsExpensiveNetworkAccess;
+    c.allowsConstrainedNetworkAccess = self.allowsConstrainedNetworkAccess;
+    c.requiresDNSSECValidation = self.requiresDNSSECValidation;
+    c.waitsForConnectivity = self.waitsForConnectivity;
+    c.discretionary = self.discretionary;
+    c.sharedContainerIdentifier = self.sharedContainerIdentifier;
+    c.sessionSendsLaunchEvents = self.sessionSendsLaunchEvents;
+    c.connectionProxyDictionary = self.connectionProxyDictionary;
+    c.TLSMinimumSupportedProtocol = self.TLSMinimumSupportedProtocol;
+    c.TLSMaximumSupportedProtocol = self.TLSMaximumSupportedProtocol;
+    c.TLSMinimumSupportedProtocolVersion = self.TLSMinimumSupportedProtocolVersion;
+    c.TLSMaximumSupportedProtocolVersion = self.TLSMaximumSupportedProtocolVersion;
+    c.HTTPShouldUsePipelining = self.HTTPShouldUsePipelining;
+    c.shouldUseExtendedBackgroundIdleMode = self.shouldUseExtendedBackgroundIdleMode;
+    c._allowsHSTSWithUntrustedRootCertificate = self._allowsHSTSWithUntrustedRootCertificate;
+    c._suppressedAutoAddedHTTPHeaders = self._suppressedAutoAddedHTTPHeaders;
+    c._allowsHTTP3 = self._allowsHTTP3;
+    c._timingDataOptions = self._timingDataOptions;
+    c._sourceApplicationAuditTokenData = self._sourceApplicationAuditTokenData;
+    c._sourceApplicationBundleIdentifier = self._sourceApplicationBundleIdentifier;
+    c._sourceApplicationSecondaryIdentifier = self._sourceApplicationSecondaryIdentifier;
+    c._attributedBundleIdentifier = self._attributedBundleIdentifier;
+    c._shouldSkipPreferredClientCertificateLookup = self._shouldSkipPreferredClientCertificateLookup;
+    c._preventsSystemHTTPProxyAuthentication = self._preventsSystemHTTPProxyAuthentication;
+    c._requiresSecureHTTPSProxyConnection = self._requiresSecureHTTPSProxyConnection;
+    c._preventsAppSSO = self._preventsAppSSO;
+    c._loggingPrivacyLevel = self._loggingPrivacyLevel;
+    c._usesNWLoader = self._usesNWLoader;
+    c._connectionCacheNumPriorityLevels = self._connectionCacheNumPriorityLevels;
+    c._connectionCacheNumFastLanes = self._connectionCacheNumFastLanes;
+    c._connectionCacheMinimumFastLanePriority = self._connectionCacheMinimumFastLanePriority;
+    c._socketStreamProperties = self._socketStreamProperties;
+    c->_ephemeral = _ephemeral;
+    c->_hsts = [_hsts retain];
+    c->_alternatives = [_alternatives retain];
     return c;
 }
 
@@ -2761,9 +3030,15 @@ _FinchURLLoadAsync(void (^block)(void))
 - (void)_finchHooks:(Hooks *)h dataDelegate:(BOOL)dataDelegate;
 @end
 
+/* WebKit's network process hears of an upgrade by HSTS, and may take it back. */
+@protocol FinchSchemeUpgradeDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task _schemeUpgraded:(NSURLRequest *)request
+    completionHandler:(void (^)(NSURLRequest *))completionHandler;
+@end
+
 @implementation NSURLSessionTask {
     NSURLSession *_session; /* retained while running, as Apple's */
-    NSURLRequest *_original;
+    NSURLRequest *_original, *_current;
     NSURLResponse *_response;
     NSError *_error;
     NSUInteger _identifier;
@@ -2781,6 +3056,12 @@ _FinchURLLoadAsync(void (^block)(void))
     BOOL _loadsToFile;               /* (an http(s) download, which counts its bytes as it writes) */
     FinchURLTaskMetricsCollector *_metricsCollector;
     NSURLSessionTaskMetrics *_taskMetrics;
+    NSURLSessionConfiguration *_adopted;
+    NSHTTPCookieStorage *_explicitCookies;
+    NSURL *_siteForCookies;
+    NSString *_partition, *_downloadPath;
+    BOOL _topLevel, _preconnect;
+    int64_t _bytesPerSecond;
     BOOL _everResumed, _paused; /* (suspended after starting: the load goes on, the state says suspended) */
 }
 
@@ -2805,6 +3086,12 @@ _FinchURLLoadAsync(void (^block)(void))
 {
     [_session release];
     [_original release];
+    [_current release];
+    [_adopted release];
+    [_explicitCookies release];
+    [_siteForCookies release];
+    [_partition release];
+    [_downloadPath release];
     [_response release];
     [_error release];
     [_completion release];
@@ -2822,9 +3109,81 @@ _FinchURLLoadAsync(void (^block)(void))
     _resumeInfo = [info copy];
 }
 
+/* What WebKit's network process says of a task. */
+- (void)_adoptEffectiveConfiguration:(NSURLSessionConfiguration *)configuration
+{
+    [_adopted autorelease];
+    _adopted = [configuration copy];
+}
+- (void)_setExplicitCookieStorage:(CFTypeRef)storage
+{
+    [_explicitCookies autorelease];
+    _explicitCookies = [(NSHTTPCookieStorage *)storage retain];
+}
+- (NSURL *)_siteForCookies
+{
+    @synchronized(self) {
+        return [[_siteForCookies retain] autorelease];
+    }
+}
+- (void)set_siteForCookies:(NSURL *)url
+{
+    @synchronized(self) {
+        [_siteForCookies autorelease];
+        _siteForCookies = [url copy];
+    }
+}
+- (NSString *)_storagePartitionIdentifier
+{
+    @synchronized(self) {
+        return [[_partition retain] autorelease];
+    }
+}
+- (void)set_storagePartitionIdentifier:(NSString *)identifier
+{
+    @synchronized(self) {
+        [_partition autorelease];
+        _partition = [identifier copy];
+    }
+}
+- (BOOL)_isTopLevelNavigation { return _topLevel; }
+- (void)set_isTopLevelNavigation:(BOOL)flag { _topLevel = flag; }
+- (NSString *)_pathToDownloadTaskFile { return _downloadPath; }
+- (void)set_pathToDownloadTaskFile:(NSString *)path
+{
+    [_downloadPath autorelease];
+    _downloadPath = [path copy];
+}
+- (BOOL)_preconnect { return _preconnect; }
+- (void)set_preconnect:(BOOL)flag { _preconnect = flag; }
+- (int64_t)_bytesPerSecondLimit { return _bytesPerSecond; }
+- (void)set_bytesPerSecondLimit:(int64_t)limit
+{
+    @synchronized(self) {
+        _bytesPerSecond = limit;
+        if (_transfer)
+            _transfer->perSecond = limit;
+    }
+}
+- (int64_t)_countOfBytesReceivedEncoded { return _received; }
+- (NSArray *)_resolvedCNAMEChain { return nil; } /* (getaddrinfo doesn't tell it) */
+- (NSURLSessionTaskMetrics *)_incompleteTaskMetrics
+{
+    @synchronized(self) {
+        if (_taskMetrics)
+            return [[_taskMetrics retain] autorelease];
+    }
+    return [_metricsCollector metricsForEndDate:[NSDate date] request:nil response:nil];
+}
+
 - (NSUInteger)taskIdentifier { return _identifier; }
 - (NSURLRequest *)originalRequest { return _original; }
-- (NSURLRequest *)currentRequest { return _original; }
+- (NSURLRequest *)currentRequest
+{
+    @synchronized(self) {
+        return [[_current retain] autorelease] ?: _original;
+    }
+}
 - (NSURLResponse *)response { return _response; }
 - (NSError *)error { return _error; }
 - (NSURLSessionTaskState)state
@@ -2862,8 +3221,15 @@ _FinchURLLoadAsync(void (^block)(void))
     }
     [self retain];
     NSURLRequest *request = _original;
+    if (_adopted.HTTPAdditionalHeaders) {
+        NSMutableURLRequest *r = [[request mutableCopy] autorelease];
+        for (NSString *k in _adopted.HTTPAdditionalHeaders)
+            if (![r valueForHTTPHeaderField:k])
+                [r setValue:[_adopted.HTTPAdditionalHeaders[k] description] forHTTPHeaderField:k];
+        request = r;
+    }
     BOOL download = _download;
-    NSURLSessionConfiguration *configuration = [[_session.configuration retain] autorelease];
+    NSURLSessionConfiguration *configuration = [[_adopted ?: _session.configuration retain] autorelease];
     NSString *scheme = [[[request URL] scheme] lowercaseString];
     if (download && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
         _loadsToFile = YES;
@@ -2882,7 +3248,7 @@ _FinchURLLoadAsync(void (^block)(void))
       [self _finchEnterLoad:configuration hooks:&hooks];
       current_metrics_collector = _metricsCollector;
       Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
-                           .priority = _priority, .whole = _completion != nil};
+                           .priority = _priority, .whole = _completion != nil, .connectOnly = _preconnect, .perSecond = _bytesPerSecond};
       @synchronized(self) {
           _transfer = &transfer;
           transfer.cancelled = _state == NSURLSessionTaskStateCompleted; /* (cancelled before it began) */
@@ -2933,8 +3299,36 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 {
     id d = [_session delegate];
     NSURLSession *session = [[_session retain] autorelease];
+    h->current = [[^(NSURLRequest *request) {
+      @synchronized(self) {
+          [_current autorelease];
+          _current = [request copy];
+      }
+    } copy] autorelease];
+    if (_siteForCookies || _topLevel) {
+        h->site = [[^NSDictionary *{
+          NSURL *site = [self _siteForCookies];
+          NSMutableDictionary *said = [NSMutableDictionary dictionaryWithObject:@([self _isTopLevelNavigation])
+                                                                         forKey:@"_kCFHTTPCookiePolicyPropertyIsTopLevelNavigation"];
+          if (site)
+              said[@"_kCFHTTPCookiePolicyPropertySiteForCookies"] = site;
+          return said;
+        } copy] autorelease];
+        h->partition = [[^NSString *{ return [self _storagePartitionIdentifier]; } copy] autorelease];
+    }
     if (!d)
         return;
+    if ([d respondsToSelector:@selector(URLSession:task:_schemeUpgraded:completionHandler:)])
+        h->upgraded = [[^NSURLRequest *(NSURLRequest *proposed) {
+          __block NSURLRequest *chosen = nil;
+          on_delegate_queue(session, ^(dispatch_semaphore_t done) {
+            [(id<FinchSchemeUpgradeDelegate>)d URLSession:session task:self _schemeUpgraded:proposed completionHandler:^(NSURLRequest *r) {
+              chosen = [r copy];
+              dispatch_semaphore_signal(done);
+            }];
+          });
+          return [chosen autorelease];
+        } copy] autorelease];
     if ([d respondsToSelector:@selector(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)])
         h->redirect = [[^NSURLRequest *(NSHTTPURLResponse *response, NSURLRequest *proposed) {
           __block NSURLRequest *chosen = nil;
@@ -3017,21 +3411,36 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 /* This thread's session state for a load: the cookies, credentials and delegate hooks. */
 - (void)_finchEnterLoad:(NSURLSessionConfiguration *)configuration hooks:(Hooks *)hooks
 {
-    current_cookies = configuration.HTTPShouldSetCookies && configuration.HTTPCookieAcceptPolicy != NSHTTPCookieAcceptPolicyNever
-                          ? configuration.HTTPCookieStorage
-                          : nil;
+    current_cookies = _explicitCookies ?: configuration.HTTPShouldSetCookies ? configuration.HTTPCookieStorage : nil;
+    [current_cookies retain];
+    current_cookies_refused = ![current_cookies _overrideSessionCookieAcceptPolicy] &&
+                              configuration.HTTPCookieAcceptPolicy == NSHTTPCookieAcceptPolicyNever;
     current_cookies_set = YES;
     current_credentials = configuration.URLCredentialStorage;
     current_credentials_set = YES;
+    current_hsts = [configuration._hstsStorage retain];
+    current_alternatives = [configuration._alternativeServicesStorage retain];
+    current_hsts_untrusted = configuration._allowsHSTSWithUntrustedRootCertificate;
+    current_no_http3 = !configuration._allowsHTTP3;
+    current_suppressed = [configuration._suppressedAutoAddedHTTPHeaders retain];
     current_hooks = hooks;
 }
 
 - (void)_finchLeaveLoad
 {
+    [current_cookies release];
     current_cookies = nil;
     current_cookies_set = NO;
+    current_cookies_refused = NO;
     current_credentials = nil;
     current_credentials_set = NO;
+    [current_hsts release];
+    current_hsts = nil;
+    [current_alternatives release];
+    current_alternatives = nil;
+    [current_suppressed release];
+    current_suppressed = nil;
+    current_no_http3 = NO;
     current_hooks = NULL;
 }
 
@@ -3044,17 +3453,20 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 {
     NSDictionary *resume = _resumeInfo;
     NSString *path = resume[@"NSURLSessionResumeInfoLocalPath"];
+    BOOL named = !path && _downloadPath;
     int64_t offset = [resume[@"NSURLSessionResumeBytesReceived"] longLongValue];
     NSString *validator = resume[@"NSURLSessionResumeEntityTag"] ?: resume[@"NSURLSessionResumeServerDownloadDate"];
     struct stat st;
     if (resume && !(path && stat([path fileSystemRepresentation], &st) == 0 && st.st_size >= offset))
         path = nil, offset = 0; /* (the partial file is gone: start again) */
+    if (named)
+        path = _downloadPath;
     if (!path)
         path = [NSTemporaryDirectory() stringByAppendingPathComponent:
                                            [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [[NSUUID UUID] UUIDString]]];
-    Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT, 0600), .offset = offset, .expected = -1};
+    Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT | (named ? O_TRUNC : 0), 0600), .offset = offset, .expected = -1};
     Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
-                           .priority = _priority, .whole = _completion != nil};
+                           .priority = _priority, .whole = _completion != nil, .connectOnly = _preconnect, .perSecond = _bytesPerSecond};
     if (dl.fd < 0) {
         [self _finchFinishWithResult:nil response:nil
                                error:url_error(NSURLErrorCannotCreateFile, [request URL], @"cannot create file")];
@@ -3358,6 +3770,33 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
 @end
 
 #pragma mark - NSURLSession
+
+@implementation NSURLSession (WebKitPrivate)
+
+/* By the certificate alone, with no exception the user made. */
++ (void)_strictTrustEvaluate:(NSURLAuthenticationChallenge *)challenge queue:(dispatch_queue_t)queue
+           completionHandler:(void (^)(NSURLAuthenticationChallenge *, OSStatus))handler
+{
+    SecTrustRef trust = challenge.protectionSpace.serverTrust;
+    if (trust)
+        CFRetain(trust);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFErrorRef error = NULL;
+        OSStatus status = !trust ? errSecParam : SecTrustEvaluateWithError(trust, &error) ? errSecSuccess : error ? (OSStatus)CFErrorGetCode(error) : errSecNotTrusted;
+        if (error)
+            CFRelease(error);
+        dispatch_async(queue, ^{
+            handler(challenge, status);
+            if (trust)
+                CFRelease(trust);
+        });
+    });
+}
+
+/* (Finch has no app single sign-on to turn off) */
++ (void)_disableAppSSO { }
+
+@end
 
 @implementation NSURLSession {
     NSURLSessionConfiguration *_configuration;

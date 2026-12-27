@@ -55,12 +55,11 @@ NSString *_FinchRegistrableDomain(NSString *host);
 
 - (NSArray *)contentDispositionEncodingFallbackArray { return [self _finchPropertyForKey:@"_FinchContentDispositionEncodings"]; }
 
-/* (Finch upgrades nothing by HSTS, having no store of it) */
-- (BOOL)_schemeWasUpgradedDueToDynamicHSTS { return NO; }
+- (BOOL)_schemeWasUpgradedDueToDynamicHSTS { return [[self _finchPropertyForKey:@"_FinchUpgradedByHSTS"] boolValue]; }
 /* (asked for, kept with the request; Finch's connections have no address hiding to turn on) */
 - (BOOL)_useEnhancedPrivacyMode { return [[self _finchPropertyForKey:@"_FinchEnhancedPrivacyMode"] boolValue]; }
 
-/* Wishes about HSTS and privacy proxies, kept for who asks: Finch has neither. */
+/* Wishes about HSTS (NSURLSession.m follows them) and privacy proxies (Finch has none), kept for who asks. */
 #define KEPT_FLAG(getter, setter)                                                                                   \
     -(BOOL)getter { return [[self _finchPropertyForKey:@"_Finch" #getter] boolValue]; }                             \
     -(void)setter:(BOOL)flag { [self _finchSetProperty:@(flag) forKey:@"_Finch" #getter]; }
@@ -71,6 +70,13 @@ KEPT_FLAG(_prohibitPrivacyProxy, _setProhibitPrivacyProxy)
 KEPT_FLAG(_privacyProxyFailClosed, _setPrivacyProxyFailClosed)
 KEPT_FLAG(_privacyProxyFailClosedForUnreachableHosts, _setPrivacyProxyFailClosedForUnreachableHosts)
 KEPT_FLAG(_privacyProxyFailClosedForUnreachableNonMainHosts, _setPrivacyProxyFailClosedForUnreachableNonMainHosts)
+KEPT_FLAG(_privacyProxyStrictFailClosed, _setPrivacyProxyStrictFailClosed)
+/* Nor has it a list of trackers, access tokens or cookies that belong to a partition. */
+KEPT_FLAG(_blockTrackers, _setBlockTrackers)
+KEPT_FLAG(_needsNetworkTrackingPrevention, _setNeedsNetworkTrackingPrevention)
+KEPT_FLAG(_allowPrivateAccessTokensForThirdParty, _setAllowPrivateAccessTokensForThirdParty)
+KEPT_FLAG(_allowOnlyPartitionedCookies, _setAllowOnlyPartitionedCookies)
+KEPT_FLAG(_isWebSearchContent, _setWebSearchContent)
 
 @end
 
