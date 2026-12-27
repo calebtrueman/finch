@@ -68,6 +68,21 @@ struct CGPixelLayout {
             p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v;
     }
 
+    /*
+     * bpc 10: a 32-bit pixel, 10 bits per colour with 2 of alpha or padding
+     * before or after them (kCGImagePixelFormatRGB101010)
+     */
+    unsigned shift10(size_t k) const
+    {
+        return k == ncomp ? (alpha_first() ? 30 : 0) : (alpha_first() ? 20 : 22) - 10 * (unsigned)k;
+    }
+    unsigned max10(size_t k) const { return k == ncomp ? 3 : 1023; }
+    uint32_t get32(const uint8_t *p) const
+    {
+        return little() ? (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24)
+                        : ((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]);
+    }
+
     /* Byte offset of a physical slot of 8-bit components, after byte-order swapping of the pixel. */
     size_t byte_index(size_t s) const
     {
@@ -95,6 +110,8 @@ struct CGPixelLayout {
             int shift = (alpha_first() ? 10 : 11) - 5 * (int)k;
             return ((v >> shift) & 31) / 31.0;
         }
+        if (bpc == 10)
+            return (get32(row + 4 * x) >> shift10(k) & max10(k)) / (double)max10(k);
         size_t bytes = bpc / 8;
         const uint8_t *c = row + x * (bpp / 8) + (bytes == 1 ? byte_index(s) : s * bytes);
         switch (bytes) {
@@ -143,6 +160,14 @@ struct CGPixelLayout {
             unsigned q = (unsigned)lround(fmin(1, fmax(0, v)) * 31);
             w = (w & ~(31u << shift)) | q << shift;
             put16(p, w);
+            return;
+        }
+        if (bpc == 10) {
+            uint8_t *p = row + 4 * x;
+            uint32_t w = get32(p), q = (uint32_t)lround(fmin(1, fmax(0, v)) * max10(k));
+            w = (w & ~((uint32_t)max10(k) << shift10(k))) | q << shift10(k);
+            for (int i = 0; i < 4; i++)
+                p[i] = (uint8_t)(w >> (little() ? 8 * i : 24 - 8 * i));
             return;
         }
         size_t bytes = bpc / 8;

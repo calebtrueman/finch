@@ -78,7 +78,7 @@ valid_bpc(size_t bpc, bool fl)
 {
     if (fl)
         return bpc == 16 || bpc == 32;
-    return bpc == 1 || bpc == 2 || bpc == 4 || bpc == 5 || bpc == 8 || bpc == 16 || bpc == 32;
+    return bpc == 1 || bpc == 2 || bpc == 4 || bpc == 5 || bpc == 8 || bpc == 10 || bpc == 16 || bpc == 32;
 }
 
 static struct CGImage *
@@ -96,7 +96,10 @@ image_create(size_t w, size_t h, size_t bpc, size_t bpp, size_t bpr, CGColorSpac
         return NULL;
     CGImageAlphaInfo a = (CGImageAlphaInfo)(info & kCGBitmapAlphaInfoMask);
     size_t comps = n + (mask ? 0 : alpha_slots(a));
-    if (bpp < bpc * comps && bpc != 5)
+    bool packed = !mask && (info & kCGImagePixelFormatMask) == kCGImagePixelFormatRGB101010;
+    if (packed != (bpc == 10) || (packed && (bpp != 32 || n != 3 || !alpha_slots(a))))
+        return NULL;
+    if (bpp < bpc * comps && bpc != 5 && !packed)
         return NULL;
     if (bpr < (w * bpp + 7) / 8)
         return NULL;
@@ -539,6 +542,10 @@ unpack(CGImageRef im, CFDataRef bytes)
     CFDataRef mask_bytes = NULL;
     if (im->mask) {
         mask_bytes = CGImageCopyBytes(im->mask);
+        if (!mask_bytes) {
+            CFRelease(srgb);
+            return nullptr;
+        }
         mr = reader_for(im->mask, mask_bytes);
     }
     size_t n = CGColorSpaceGetNumberOfComponents(cs);
