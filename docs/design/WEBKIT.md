@@ -160,14 +160,17 @@ WebKit can't draw a page in the app's own process: `WKWebView` always starts the
    has loaded, so `WebKit.framework`'s are found ([XPC.md](XPC.md), "XPC services").
 2. **Several instances of one service.** Done: `xpc_connection_set_oneshot_instance`,
    `xpc_connection_set_instance` and `xpc_connection_set_bootstrap` work, with `RunLoopType`
-   `NSRunLoop` and `_MultipleInstances` as WebKit's services have them. Tested with small
-   services, not with WebKit's own, which have only run under macOS's launchd and libxpc.
+   `NSRunLoop` and `_MultipleInstances` as WebKit's services have them. WebKit's own run
+   on them in the VM.
 3. **Showing another process's layers.** WebKit sends layer properties and IOSurfaces (its remote
    layer tree), and Finch's IOSurfaces cross processes. Contexts and fences between processes work
    too ([QUARTZCORE.md](QUARTZCORE.md), "Showing another process's layers"); WebKit wants them for
    video, which hasn't been tried.
 4. **The sandbox.** WebKit applies its profiles itself, and keeps them compiled in a file named by
-   `SANDBOX_BUILD_ID`. Finch's libsandbox compiles them; Finch's kernel hasn't run them.
+   `SANDBOX_BUILD_ID`. Finch's libsandbox compiles them and Finch's kernel enforces them, unchanged
+   ([SANDBOX.md](SANDBOX.md)). Each process also quarantines itself, which Apple's kernel
+   extension still handles: Finch needs a policy of its own before that can go. Extensions
+   for IOKit classes aren't supported yet, so the ones WebKit asks for fail; they are for GPU drivers.
 5. **Entitlements.** The JIT in WebContent needs `allow-jit`. The processes hand each other XPC
    endpoints, which they take only from one with `com.apple.private.webkit.use-xpc-endpoint`.
 
@@ -227,9 +230,14 @@ An HTTPS page from a local server with a certificate of its own was tried by han
 Apple's: refused, and then loaded once the navigation delegate accepts it, with `serverTrust` set.
 
 It is the same with and without the GPU process. In that run launchd, libxpc, libsandbox and the
-kernel are macOS's, the window is never shown and events are given to the view directly, so none of
-this has been tried on Finch: services started by finch-init, the sandbox, what the window server
-shows, and events from it.
+kernel are macOS's.
+
+**In the VM** (2026-12-27) the whole test gives the same 187 lines too, with and without the GPU
+process: there finch-init starts the processes, and Finch's libxpc, sandbox and kernel run them, with
+the JIT on. It needs the kernel's sandbox and JIT memory changes of that day.
+
+In both the window is never shown and events are given to the view directly, so what the window server
+shows, and events from it, haven't been tried. Nor have sites on the internet, in either.
 
 A page of gradients, shadows, transforms, filters, a canvas, SVG, a frame and a scrolled box was
 also compared by eye and by pixel: 1.6% of the pixels are off by more than 24 of 255, mostly at the
@@ -278,10 +286,10 @@ follow the theme.
 1. **Fill WebCore's gaps.** Done.
 2. **WebKitLegacy's `WebView` with a local page.** Done, above, and in the VM.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
-   and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit in the VM.
-4. **WebKit's own gaps**, then `WKWebView` with a local page. Done on the build Mac; next in the VM.
-5. **The network process** over Finch's CFNetwork, for pages from the web. Done on the build Mac, with a local server; next in the VM, and then real sites.
-6. **The sandbox profiles** in Finch's kernel, media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
+   and one-shot instances, in finch-init and libxpc. Done, also with WebKit in the VM.
+4. **WebKit's own gaps**, then `WKWebView` with a local page. Done, also in the VM; next in a window.
+5. **The network process** over Finch's CFNetwork, for pages from the web. Done with a local server, also in the VM; next real sites.
+6. **The sandbox profiles** in Finch's kernel: done, but for IOKit extensions. Then media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
 
 `WebKit.framework` gets its own library in the system's build when a page loads in the VM, not before: apps check for its classes, and

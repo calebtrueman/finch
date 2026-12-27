@@ -13,7 +13,7 @@ CoreAudio, CoreMedia, CoreMIDI, Metal, Compression, CoreLocation, VideoToolbox, 
 Daemons and tools can show alerts (CFUserNotification), and ImageIO and VideoToolbox read HEIC and HEVC when the optional module is built (`FINCH_HEVC=1`).
 QuartzCore plays layer animations. Network speaks QUIC and
 DTLS and goes through proxies, and URL loading has HTTP/3. JavaScriptCore is Apple's own, built from its published
-WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `WebView` draws pages in the app; `WKWebView` builds and runs on the build Mac, and isn't in the image yet ([design](design/WEBKIT.md)).
+WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `WebView` draws pages in the app; `WKWebView` loads local and HTTP pages on the build Mac and in the VM, and isn't in the system's build yet ([design](design/WEBKIT.md)).
 IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
 ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, SpriteKit has nodes, actions, scenes and a view that draws on the CPU (no physics yet), and Security signs code ad hoc.
 Apple events go between processes, whose ports finch-appleeventsd hands out.

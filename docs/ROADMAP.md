@@ -58,7 +58,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
 - [ ] Networking: QUIC migration and 0-RTT; NetworkExtension beyond VPN settings (what keeps a configuration and carries a tunnel, providers, content filters, DNS settings). Done: Network's Swift and C API with QUIC, DTLS, proxies, MASQUE relays, Oblivious HTTP, WebSocket, framers and structured connections; HTTP/3.
 - [ ] Media: AVFoundation export sessions, compositions, audio mixes, AVMovie; compressed audio conversion; ScreenCaptureKit audio and HDR; screen recording.
-- [ ] Missing frameworks apps import, in [APPS.md](APPS.md)'s blocking order. WebKit is in progress: WebKitLegacy's `WebView` draws local pages; `WKWebView` loads local and HTTP pages on the build Mac, and has yet to run in the VM ([design](design/WEBKIT.md)).
+- [ ] Missing frameworks apps import, in [APPS.md](APPS.md)'s blocking order. WebKit is in progress: WebKitLegacy's `WebView` draws local pages; `WKWebView` loads local pages, and pages of a local HTTP server, on the build Mac and in the VM, and has yet to be in the system's build, in a window on screen, and on real sites ([design](design/WEBKIT.md)).
 - [ ] Cameras and scanners (device modules, with Phase 3 USB).
 
 ### Apps
