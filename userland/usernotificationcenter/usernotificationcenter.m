@@ -311,6 +311,13 @@ receive(mach_port_t service)
     id info = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
     mach_port_t reply = m->header.msgh_remote_port;
     id token = [info isKindOfClass:[NSDictionary class]] ? info[@"Token"] : nil;
+    /* This opens the files a request names, so one from another user (to root's instance) has none. */
+    uid_t uid = audit_token_to_euid(trailer->msgh_audit);
+    if (token && uid != 0 && uid != geteuid()) {
+        NSMutableDictionary *plain = [info mutableCopy];
+        [plain removeObjectsForKeys:@[ @"IconPath", @"SoundPath", @"LocalizationPath" ]];
+        info = plain;
+    }
     /* A program can change only its own alerts. */
     if ([token isKindOfClass:[NSNumber class]] && ([token unsignedIntValue] >> 16) == ((uint32_t)pid & 0xffff))
         request((CFOptionFlags)(uint32_t)m->header.msgh_id, info, reply);
