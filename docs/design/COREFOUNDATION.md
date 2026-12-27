@@ -243,6 +243,43 @@ still link. That's the work list for "nothing closed". On 2026-10-08 it found 14
   lines. The manager has no devices to return on this host. Device, queue,
   transaction, event-system, display, graphics, and kernel-extension APIs remain
   open; `IOHIDManagerSaveToPropertyDomain` is also still missing.
+- 2026-12-26: `CFUserNotification` and the bundle resource-map calls (below), the last of
+  CoreFoundation's public C API.
+
+## CFUserNotification
+
+A daemon, tool or plug-in without a user interface asks for an alert, and another process
+shows it: on macOS `UserNotificationCenter`, on Finch `finch-usernotificationcenter`
+(`userland/usernotificationcenter`), a small AppKit agent. finch-init starts it when the
+first message comes, as it does the password dialog's agent: once in each user's domain, and
+as root in the system's domain for daemons.
+
+The two sides talk as macOS's do, so a program with Finch's CoreFoundation works on macOS and
+one with Apple's on Finch. The service is `com.apple.UNCUserNotification`; a message is a Mach
+header whose id is the caller's flags (0x10 added to update, 0x8 alone to cancel), a zero word
+and an XML property list with the caller's dictionary, a token (process id and count), the
+timeout, the process's name, and paths for the URLs. The answer comes to a send-once right:
+its id is the response flags, its property list the response dictionary. If the agent dies the
+kernel's send-once notification arrives instead, and its id (0x47) reads as a cancel, as on
+macOS. If there is no agent, the calls return the lookup's error and log the text.
+
+The agent shows any number of alerts at once: `NSAlert`'s window, not run modally, with the
+text fields, pop-up, checkboxes or radio buttons and progress bar as its accessory view.
+Strings are looked up in the localization URL's bundle. A program can update or cancel only
+its own alerts (the message's audit token is checked against the token), and its alerts go
+when it does. The help button (`HelpAnchor`, `HelpBook`) and `SessionID`'s separate services
+are not there: the calls send them, but the agent shows no button and serves no session but
+its own.
+
+`cf-usernotification-test` compares the messages and answers with Apple's; a library
+interposed on the lookup stands in for the agent, so no alert is shown.
+`appkit-notices-window-test` runs the agent's code on a headless window server and answers
+its alerts with clicks and keys.
+
+The resource-map calls (`CFBundleResourceMap_Finch.c`) open `<executable>.rsrc`, or the
+executable's resource fork, and `Localized.rsrc` with CarbonCore's Resource Manager, loaded
+when first asked for. A map of both is one file to the Resource Manager, the localized
+resources first.
 
 ## Run-time loads of closed frameworks
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- CFUserNotification's alerts, shown by an agent started when a program asks for one. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.finch.usernotificationcenter</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/finch-usernotificationcenter</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.UNCUserNotification</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

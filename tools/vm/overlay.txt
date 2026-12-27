@@ -122,6 +122,9 @@ build/userland/finch-textkit2-test /usr/local/bin/finch-textkit2-test
 build/userland/finch-appkit-panels-test /usr/local/bin/finch-appkit-panels-test
 build/userland/finch-appkit-panels-window-test /usr/local/bin/finch-appkit-panels-window-test
 userland/tests/appkit-panels-window-test.expected /usr/local/share/finch/appkit-panels-window-test.expected
+build/userland/finch-appkit-notices-window-test /usr/local/bin/finch-appkit-notices-window-test
+userland/tests/appkit-notices-window-test.expected /usr/local/share/finch/appkit-notices-window-test.expected
+build/userland/libfinch-usernotification-stand-in.dylib /usr/local/bin/libfinch-usernotification-stand-in.dylib
 build/userland/finch-appkit-bindings-test /usr/local/bin/finch-appkit-bindings-test
 build/userland/appkit-bindings-test.nib /usr/local/share/finch/appkit-bindings-test.nib
 build/userland/finch-appkit-tables-test /usr/local/bin/finch-appkit-tables-test
@@ -280,6 +283,8 @@ build/userland/finch-websocket-test /usr/local/bin/finch-websocket-test
 build/userland/finch-foundation-edges-test /usr/local/bin/finch-foundation-edges-test
 build/userland/finch-appkit-edges-test /usr/local/bin/finch-appkit-edges-test
 userland/securityagent/org.finch.securityagent.plist /System/Library/Finch/LaunchAgents/org.finch.securityagent.plist
+userland/usernotificationcenter/org.finch.usernotificationcenter.plist /System/Library/Finch/LaunchAgents/org.finch.usernotificationcenter.plist
+userland/usernotificationcenter/org.finch.usernotificationcenter.root.plist /System/Library/Finch/LaunchDaemons/org.finch.usernotificationcenter.root.plist
 build/userland/apps/OpenPanelTest.app/Contents/MacOS/OpenPanelTest /usr/local/share/finch/apps/OpenPanelTest.app/Contents/MacOS/OpenPanelTest
 build/userland/apps/OpenPanelTest.app/Contents/Info.plist /usr/local/share/finch/apps/OpenPanelTest.app/Contents/Info.plist
 build/userland/apps/OpenPanelTest.app/Contents/_CodeSignature/CodeResources /usr/local/share/finch/apps/OpenPanelTest.app/Contents/_CodeSignature/CodeResources
@@ -461,6 +466,7 @@ build/userland/finch-cg-api-test /usr/local/bin/finch-cg-api-test
 build/userland/finch-cg-private-test /usr/local/bin/finch-cg-private-test
 build/userland/finch-cg-region-test /usr/local/bin/finch-cg-region-test
 build/userland/finch-foundation-overlay-test /usr/local/bin/finch-foundation-overlay-test
+build/userland/finch-cf-usernotification-test /usr/local/bin/finch-cf-usernotification-test
 build/userland/finch-foundation-old-test /usr/local/bin/finch-foundation-old-test
 build/userland/finch-swift-text-test /usr/local/bin/finch-swift-text-test
 build/userland/finch-swift-values-test /usr/local/bin/finch-swift-values-test

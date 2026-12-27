@@ -44,10 +44,11 @@ struct rfile {
     ResType *types;  /* in file order */
     long ntypes;
     struct rfile *next;  /* opened before this one */
+    bool joined;         /* one map with next, whose number it goes by; its resources win */
 };
 
 static struct rfile *top;
-static ResFileRefNum current;
+static ResFileRefNum current = -1;
 static ResFileRefNum next_ref = 4000;
 static __thread OSErr res_err;
 static Boolean res_load = 0xff;
@@ -441,14 +442,32 @@ close_file(struct rfile *f)
     }
     free(f->v);
     free(f->types);
-    struct rfile **pp = &top;
-    while (*pp && *pp != f)
-        pp = &(*pp)->next;
+    struct rfile **pp = &top, *upper = NULL;
+    for (; *pp && *pp != f; pp = &(*pp)->next)
+        upper = *pp;
     if (*pp)
         *pp = f->next;
+    if (upper && !upper->joined)
+        upper = NULL;
     if (current == f->ref)
-        current = f->next ? f->next->ref : (top ? top->ref : 0);
+        current = f->next ? f->next->ref : (top ? top->ref : -1);
     free(f);
+    if (upper)
+        close_file(upper);
+}
+
+/* Make one map of two files just opened, for CFBundleOpenBundleResourceMap: `ref` stands for
+ * both, and the resources of `over` hide its own. */
+FINCH_EXPORT void
+_FinchJoinResFiles(ResFileRefNum ref, ResFileRefNum over)
+{
+    pthread_mutex_lock(&lock);
+    struct rfile *f = file_of(over);
+    if (f && f->next && f->next->ref == ref) {
+        f->joined = true;
+        current = ref;
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 void
@@ -517,7 +536,28 @@ load(struct res *r)
 static struct rfile *
 search_start(void)
 {
-    return file_of(current);
+    for (struct rfile *f = top; f; f = f->next)
+        if (f->ref == current || (f->joined && f->next->ref == current))
+            return f;
+    return NULL;
+}
+
+static struct rfile *
+search_next(struct rfile *f, bool only1)
+{
+    return only1 && !f->joined ? NULL : f->next;
+}
+
+/* Whether the file joined over f has this resource (id) or type (no id) too. */
+static bool
+hidden(struct rfile *f, ResType type, const ResID *id)
+{
+    for (struct rfile *u = top; u && u != f; u = u->next)
+        if (u->joined && u->next == f)
+            for (long i = 0; i < u->n; i++)
+                if (u->v[i].type == type && (!id || u->v[i].id == *id))
+                    return true;
+    return false;
 }
 
 static Handle
@@ -526,7 +566,7 @@ get(ResType type, ResID id, const unsigned char *name, bool only1)
     pthread_mutex_lock(&lock);
     Handle h = NULL;
     res_err = noErr;
-    for (struct rfile *f = search_start(); f && !h; f = only1 ? NULL : f->next)
+    for (struct rfile *f = search_start(); f && !h; f = search_next(f, only1))
         for (long i = 0; i < f->n; i++) {
             struct res *r = &f->v[i];
             if (r->type == type &&
@@ -549,9 +589,9 @@ count(ResType type, bool only1)
 {
     pthread_mutex_lock(&lock);
     ResourceCount n = 0;
-    for (struct rfile *f = search_start(); f; f = only1 ? NULL : f->next)
+    for (struct rfile *f = search_start(); f; f = search_next(f, only1))
         for (long i = 0; i < f->n; i++)
-            n += f->v[i].type == type;
+            n += f->v[i].type == type && !hidden(f, type, &f->v[i].id);
     res_err = noErr;
     pthread_mutex_unlock(&lock);
     return n;
@@ -566,9 +606,9 @@ get_ind(ResType type, ResourceIndex index, bool only1)
     pthread_mutex_lock(&lock);
     Handle h = NULL;
     ResourceIndex k = 0;
-    for (struct rfile *f = search_start(); f && !h; f = only1 ? NULL : f->next)
+    for (struct rfile *f = search_start(); f && !h; f = search_next(f, only1))
         for (long i = 0; i < f->n && !h; i++)
-            if (f->v[i].type == type && ++k == index)
+            if (f->v[i].type == type && !hidden(f, type, &f->v[i].id) && ++k == index)
                 h = load(&f->v[i]);
     if (!h)
         res_err = resNotFound;
@@ -584,10 +624,10 @@ count_types(bool only1)
 {
     pthread_mutex_lock(&lock);
     ResourceCount n = 0;
-    for (struct rfile *f = search_start(); f; f = only1 ? NULL : f->next)
+    for (struct rfile *f = search_start(); f; f = search_next(f, only1))
         for (long t = 0; t < f->ntypes; t++)
             for (long i = 0; i < f->n; i++)
-                if (f->v[i].type == f->types[t]) {
+                if (f->v[i].type == f->types[t] && !hidden(f, f->types[t], NULL)) {
                     n++;
                     break;
                 }
@@ -606,10 +646,10 @@ ind_type(ResType *theType, ResourceIndex index, bool only1)
     ResourceIndex k = 0;
     *theType = 0;
     res_err = resNotFound;
-    for (struct rfile *f = search_start(); f && res_err; f = only1 ? NULL : f->next)
+    for (struct rfile *f = search_start(); f && res_err; f = search_next(f, only1))
         for (long t = 0; t < f->ntypes && res_err; t++)
             for (long i = 0; i < f->n; i++)
-                if (f->v[i].type == f->types[t]) {
+                if (f->v[i].type == f->types[t] && !hidden(f, f->types[t], NULL)) {
                     if (++k == index) {
                         *theType = f->types[t];
                         res_err = noErr;
@@ -827,7 +867,7 @@ unique(ResType type, bool only1)
     ResID id = 128;
     for (;; id++) {
         bool used = false;
-        for (struct rfile *f = search_start(); f && !used; f = only1 ? NULL : f->next)
+        for (struct rfile *f = search_start(); f && !used; f = search_next(f, only1))
             for (long i = 0; i < f->n && !used; i++)
                 used = f->v[i].type == type && f->v[i].id == id;
         if (!used)

@@ -103,8 +103,22 @@ STRING_CONSTANT(kCFTeluguCalendar, "telugu");
 STRING_CONSTANT(kCFVietnameseCalendar, "vietnamese");
 STRING_CONSTANT(kCFVikramCalendar, "vikram");
 
-/* These keys are data only. The notification calls themselves need the
- * UserNotification service, which Finch does not provide. */
+/* CFUserNotification_Finch.c's keys, and those only programs of Apple's use. */
+STRING_CONSTANT(kCFUserNotificationAlertSourceKey, "AlertSource");
+STRING_CONSTANT(kCFUserNotificationCheckBoxLabelsKey, "CheckBoxTitles");
+STRING_CONSTANT(kCFUserNotificationEnsureVisibilityForProcessIDKey, "EnsureVisibilityForProcessID");
+STRING_CONSTANT(kCFUserNotificationFlagsKey, "Flags");
+STRING_CONSTANT(kCFUserNotificationHelpAnchorKey, "HelpAnchor");
+STRING_CONSTANT(kCFUserNotificationHelpBookKey, "HelpBook");
+STRING_CONSTANT(kCFUserNotificationHelpBundlePathKey, "HelpBundlePath");
+STRING_CONSTANT(kCFUserNotificationHelpBundleURLKey, "HelpBundleURL");
+STRING_CONSTANT(kCFUserNotificationIconPathKey, "IconPath");
+STRING_CONSTANT(kCFUserNotificationLocalizationPathKey, "LocalizationPath");
+STRING_CONSTANT(kCFUserNotificationSessionIDKey, "SessionID");
+STRING_CONSTANT(kCFUserNotificationSoundPathKey, "SoundPath");
+STRING_CONSTANT(kCFUserNotificationTextFieldLabelsKey, "TextFieldTitles");
+STRING_CONSTANT(kCFUserNotificationTimeoutKey, "Timeout");
+STRING_CONSTANT(kCFUserNotificationTokenKey, "Token");
 STRING_CONSTANT(kCFUserNotificationAlertTopMostKey, "AlertTopMost");
 STRING_CONSTANT(kCFUserNotificationAlternateButtonTitleKey, "AlternateButtonTitle");
 STRING_CONSTANT(kCFUserNotificationCheckBoxTitlesKey, "CheckBoxTitles");

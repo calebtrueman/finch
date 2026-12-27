@@ -180,7 +180,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | libSystem | Libc, libmalloc, libpthread, libplatform, libdispatch, Libinfo, Libnotify, dyld (with Finch's shared cache) | Apple open source | |
 | libSystem | libxpc, libcorecrypto, libsystem_* (sandbox, trace, secinit, ...) | Finch | |
 | libSystem | libc++, compiler-rt | LLVM | |
-| Processes | finch-init, finch-logd, finch-pboardd, authd, finch-update, finch-setup, finch-distnoted, panel and dialog agents, scutil, networksetup, security, kextload | Finch | |
+| Processes | finch-init, finch-logd, finch-pboardd, authd, finch-update, finch-setup, finch-distnoted, panel, dialog and alert agents (finch-usernotificationcenter shows CFUserNotification's), scutil, networksetup, security, kextload | Finch | |
 | Processes | notifyd, syslogd, configd, diskarbitrationd, mDNSResponder, cron, login, su, bash, zsh, file/shell/text/system commands | Apple open source | |
 | Kernel | XNU xnu-12377.101.15 | Apple open source | |
 | Kernel | FinchSandbox | Finch | Enforces compiled sandbox profiles |

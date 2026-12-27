@@ -1,0 +1,27 @@
+  Header | Message | visible 1 key 1 style 2 | [Yes] [No] [Perhaps]
+button: 0 flags 0 | 0 left
+  Header | Message | visible 1 key 1 style 1 | [Yes] [No] [Perhaps]
+button: 0 flags 1 | 0 left
+  Header | Message | visible 1 key 1 style 0 | [Yes] [No] [Perhaps]
+button: 0 flags 2 | 0 left
+Return: 0 flags 0 | 0 left
+Escape: 0 flags 1 | 0 left
+   |  | visible 1 key 1 style 2 | [OK]
+nothing given: 0 flags 0 | 0 left
+  Fields |  | visible 1 key 1 style 2 | [OK] NSTextField NSTextField NSTextField NSSecureTextField NSPopUpButton NSButton NSButton NSButton
+  values me, xsecret
+fields: 0 flags 1000100 'me' 'xsecret' | 0 left
+radio: 0 flags 400 '' | 0 left
+  Working |  | visible 1 key 1 style 2 | [OK] hidden NSProgressIndicator
+  still there after Return 1
+  Done |  | visible 1 key 1 style 2 | [Fine]
+  the first is gone 1
+cancelled: 0 flags 3 | 0 left
+timed out: 0 flags 3 | 0 left
+  Notice |  | visible 1 key 1 style 1 | [OK]
+notice gone: 0 left
+two: 2
+second: 0 flags 0 | 1 left
+abandoned: 0 left
+  A header | Two pieces | visible 1 key 1 style 2 | [Go] [Untranslated]
+localized: 0 flags 0 | 0 left

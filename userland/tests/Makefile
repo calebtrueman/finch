@@ -10,6 +10,7 @@ CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F
 	$(foreach framework,$(CONSTANT_TEST_FRAMEWORKS),-framework $(framework))
 
 all: $(OUT)/finch-constants-test
+all: $(OUT)/finch-cf-usernotification-test
 all: $(OUT)/finch-foundation-old-test
 all: $(OUT)/finch-swift-text-test
 all: $(OUT)/finch-swift-values-test
@@ -604,6 +605,20 @@ $(OUT)/finch-swift-text-test: swift-text-test.swift
 $(OUT)/finch-foundation-old-test: foundation-old-test.m
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -framework Foundation $< -o $@
+
+# In place of CFUserNotification's agent, so that no alert is shown.
+STAND_IN := $(OUT)/libfinch-usernotification-stand-in.dylib
+$(STAND_IN): usernotification-stand-in.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -dynamiclib -install_name @executable_path/$(@F) -o $@ $<
+
+all: $(OUT)/finch-appkit-notices-window-test
+$(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(STAND_IN) -framework AppKit -lbsm ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
+$(OUT)/finch-cf-usernotification-test: cf-usernotification-test.m usernotification-stand-in.h $(STAND_IN)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -framework Foundation -framework CoreServices $< $(STAND_IN) -o $@
 
 $(OUT)/finch-predicate-test: predicate-test.m
 	@mkdir -p $(OUT)

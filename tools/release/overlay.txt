@@ -32,6 +32,8 @@ userland/openandsavepanel/org.finch.openandsavepanel.root.plist /System/Library/
 userland/distnoted/org.finch.distnoted.plist /System/Library/Finch/LaunchAgents/org.finch.distnoted.plist
 userland/distnoted/org.finch.distnoted.root.plist /System/Library/Finch/LaunchDaemons/org.finch.distnoted.root.plist
 userland/securityagent/org.finch.securityagent.plist /System/Library/Finch/LaunchAgents/org.finch.securityagent.plist
+userland/usernotificationcenter/org.finch.usernotificationcenter.plist /System/Library/Finch/LaunchAgents/org.finch.usernotificationcenter.plist
+userland/usernotificationcenter/org.finch.usernotificationcenter.root.plist /System/Library/Finch/LaunchDaemons/org.finch.usernotificationcenter.root.plist
 userland/LaunchDaemons/com.apple.diskarbitrationd.plist /System/Library/Finch/LaunchDaemons/com.apple.diskarbitrationd.plist
 # The running kernel's symbols (Finch's own build, which the boot collection links), for CoreSymbolication
 build/xnu-work/build/xnu.sym/kernel.development.t8132 /System/Library/Kernels/kernel.development.t8132

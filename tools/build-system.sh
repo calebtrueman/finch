@@ -292,6 +292,8 @@ steps=(
     "distnoted|make -s -C userland/distnoted"
     # finch-securityagent: authorization's password dialog
     "securityagent|make -s -C userland/securityagent"
+    # finch-usernotificationcenter: CFUserNotification's alerts
+    "usernotificationcenter|make -s -C userland/usernotificationcenter"
     "CryptoTokenKit|userland/CryptoTokenKit/build.sh"
     # the re-exports of the frameworks built since the first of them
     "swift-framework-shims-2|userland/swift/framework-shims.sh Contacts Vision CryptoTokenKit"
