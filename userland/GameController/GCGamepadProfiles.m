@@ -34,6 +34,63 @@ static void GCAddDpad(GCPhysicalInputProfile *profile, GCControllerDirectionPad 
     }
 }
 
+/* What's written on the buttons, and the symbols that look like them. */
+static const struct GCElementName extendedNames[] = {
+    { @"Direction Pad", @"Direction Pad", @"dpad" },
+    { @"Left Thumbstick", @"Left Thumbstick", @"l.joystick" },
+    { @"Right Thumbstick", @"Right Thumbstick", @"r.joystick" },
+    { @"Button A", @"A Button", @"a.circle" },
+    { @"Button B", @"B Button", @"b.circle" },
+    { @"Button X", @"X Button", @"x.circle" },
+    { @"Button Y", @"Y Button", @"y.circle" },
+    { @"Button Home", @"Home Button", @"house.circle" },
+    { @"Button Menu", @"Menu Button", @"line.horizontal.3.circle" },
+    { @"Button Options", @"Options Button", @"ellipsis.circle" },
+    { @"Left Shoulder", @"L1 Button", @"l1.rectangle.roundedbottom" },
+    { @"Right Shoulder", @"R1 Button", @"r1.rectangle.roundedbottom" },
+    { @"Left Trigger", @"L2 Button", @"l2.rectangle.roundedtop" },
+    { @"Right Trigger", @"R2 Button", @"r2.rectangle.roundedtop" },
+    { @"Left Thumbstick Button", @"Left Thumbstick Button", @"l.joystick.down" },
+    { @"Right Thumbstick Button", @"Right Thumbstick Button", @"r.joystick.press.down" },
+    { @"Left Bumper", @"L4 Button", @"l4.button.horizontal" },
+    { @"Right Bumper", @"R4 Button", @"r4.button.horizontal" },
+    { @"Paddle 1", @"M1 Button", @"m1.button.horizontal" },
+    { @"Paddle 2", @"M3 Button", @"m3.button.horizontal" },
+    { @"Paddle 3", @"M2 Button", @"m2.button.horizontal" },
+    { @"Paddle 4", @"M4 Button", @"m4.button.horizontal" },
+};
+
+static void GCNameElement(GCControllerElement *element, NSString *name, NSString *symbol)
+{
+    element.localizedName = element.unmappedLocalizedName = name;
+    element.sfSymbolsName = element.unmappedSfSymbolsName = symbol;
+}
+
+void GCNameElements(GCPhysicalInputProfile *profile, const struct GCElementName *names, size_t count)
+{
+    for (; count--; names++) {
+        GCControllerElement *element = profile.elements[names->alias];
+        if (!element)
+            continue;
+        GCNameElement(element, names->name, names->symbol);
+        if (![element isKindOfClass:[GCControllerDirectionPad class]])
+            continue;
+        GCControllerDirectionPad *dpad = (GCControllerDirectionPad *)element;
+        NSString *symbol = nil;
+        if ([names->symbol isEqualToString:@"dpad"])
+            symbol = @"dpad.%@.fill";
+        else if ([names->symbol hasSuffix:@".joystick"])
+            symbol = [names->symbol stringByAppendingString:@".tilt.%@"];
+        NSArray *sides = @[@"Up", @"Down", @"Left", @"Right"];
+        NSArray *buttons = @[dpad.up, dpad.down, dpad.left, dpad.right];
+        for (NSUInteger i = 0; i < 4; i++)
+            GCNameElement(buttons[i], [NSString stringWithFormat:@"%@ (%@)", names->name, sides[i]],
+                          [symbol stringByReplacingOccurrencesOfString:@"%@" withString:[sides[i] lowercaseString]]);
+        GCNameElement(dpad.xAxis, [names->name stringByAppendingString:@" (Horizontal)"], nil);
+        GCNameElement(dpad.yAxis, [names->name stringByAppendingString:@" (Vertical)"], nil);
+    }
+}
+
 @implementation GCExtendedGamepad {
     GCController *_controller;
     GCExtendedGamepadValueChangedHandler _valueChangedHandler;
@@ -45,6 +102,7 @@ static void GCAddDpad(GCPhysicalInputProfile *profile, GCControllerDirectionPad 
     GCControllerButtonInput *_leftThumbstickButton, *_rightThumbstickButton;
 }
 
+/* One that no controller is behind has every element there can be, all of them analog. */
 - (instancetype)init
 {
     return [self _initWithController:nil];
@@ -52,46 +110,65 @@ static void GCAddDpad(GCPhysicalInputProfile *profile, GCControllerDirectionPad 
 
 - (instancetype)_initWithController:(GCController *)controller
 {
+    return [self _initWithController:controller backButtons:YES analogButtons:YES];
+}
+
+- (instancetype)initWithController:(GCController *)controller
+{
+    return [self _initWithController:controller backButtons:NO analogButtons:YES];
+}
+
+- (Class)_triggerClass { return [GCControllerButtonInput class]; }
+
+- (instancetype)_initWithController:(GCController *)controller backButtons:(BOOL)backButtons analogButtons:(BOOL)analog
+{
     self = [super init];
     if (!self)
         return nil;
     _controller = controller;
-    _dpad = [GCMakeDpad(controller, GCInputDirectionPad, YES) retain];
-    _leftThumbstick = [GCMakeDpad(controller, GCInputLeftThumbstick, YES) retain];
-    _rightThumbstick = [GCMakeDpad(controller, GCInputRightThumbstick, YES) retain];
-    GCAddDpad(self, _dpad, GCInputDirectionPad);
-    GCAddDpad(self, _leftThumbstick, GCInputLeftThumbstick);
-    GCAddDpad(self, _rightThumbstick, GCInputRightThumbstick);
+    [self _setDevice:controller];
+    _dpad = [[self _addDpad:GCInputDirectionPad analog:analog] retain];
+    _leftThumbstick = [[self _addDpad:GCInputLeftThumbstick analog:YES] retain];
+    _rightThumbstick = [[self _addDpad:GCInputRightThumbstick analog:YES] retain];
 
-    _buttonA = [GCMakeButton(controller, GCInputButtonA, YES) retain];
-    _buttonB = [GCMakeButton(controller, GCInputButtonB, YES) retain];
-    _buttonX = [GCMakeButton(controller, GCInputButtonX, YES) retain];
-    _buttonY = [GCMakeButton(controller, GCInputButtonY, YES) retain];
-    _leftShoulder = [GCMakeButton(controller, GCInputLeftShoulder, YES) retain];
-    _rightShoulder = [GCMakeButton(controller, GCInputRightShoulder, YES) retain];
-    _leftTrigger = [GCMakeButton(controller, GCInputLeftTrigger, YES) retain];
-    _rightTrigger = [GCMakeButton(controller, GCInputRightTrigger, YES) retain];
-    _buttonMenu = [GCMakeButton(controller, GCInputButtonMenu, NO) retain];
-    _buttonOptions = [GCMakeButton(controller, GCInputButtonOptions, NO) retain];
-    _buttonHome = [GCMakeButton(controller, GCInputButtonHome, NO) retain];
-    _leftThumbstickButton = [GCMakeButton(controller, GCInputLeftThumbstickButton, NO) retain];
-    _rightThumbstickButton = [GCMakeButton(controller, GCInputRightThumbstickButton, NO) retain];
-    GCAddButton(self, _buttonA, GCInputButtonA);
-    GCAddButton(self, _buttonB, GCInputButtonB);
-    GCAddButton(self, _buttonX, GCInputButtonX);
-    GCAddButton(self, _buttonY, GCInputButtonY);
-    GCAddButton(self, _leftShoulder, GCInputLeftShoulder);
-    GCAddButton(self, _leftShoulder, GCInputLeftBumper);
-    GCAddButton(self, _rightShoulder, GCInputRightShoulder);
-    GCAddButton(self, _rightShoulder, GCInputRightBumper);
-    GCAddButton(self, _leftTrigger, GCInputLeftTrigger);
-    GCAddButton(self, _rightTrigger, GCInputRightTrigger);
-    GCAddButton(self, _buttonMenu, GCInputButtonMenu);
-    GCAddButton(self, _buttonOptions, GCInputButtonOptions);
-    GCAddButton(self, _buttonHome, GCInputButtonHome);
-    GCAddButton(self, _leftThumbstickButton, GCInputLeftThumbstickButton);
-    GCAddButton(self, _rightThumbstickButton, GCInputRightThumbstickButton);
+    Class button = [GCControllerButtonInput class], trigger = [self _triggerClass];
+    _buttonA = [[self _addButton:GCInputButtonA class:button analog:analog] retain];
+    _buttonB = [[self _addButton:GCInputButtonB class:button analog:analog] retain];
+    _buttonX = [[self _addButton:GCInputButtonX class:button analog:analog] retain];
+    _buttonY = [[self _addButton:GCInputButtonY class:button analog:analog] retain];
+    _leftShoulder = [[self _addButton:GCInputLeftShoulder class:button analog:analog] retain];
+    _rightShoulder = [[self _addButton:GCInputRightShoulder class:button analog:analog] retain];
+    _leftTrigger = [[self _addButton:GCInputLeftTrigger class:trigger analog:YES] retain];
+    _rightTrigger = [[self _addButton:GCInputRightTrigger class:trigger analog:YES] retain];
+    _buttonMenu = [[self _addButton:GCInputButtonMenu class:button analog:analog] retain];
+    _buttonOptions = [[self _addButton:GCInputButtonOptions class:button analog:analog] retain];
+    _buttonHome = [[self _addButton:GCInputButtonHome class:button analog:analog] retain];
+    _leftThumbstickButton = [[self _addButton:GCInputLeftThumbstickButton class:button analog:analog] retain];
+    _rightThumbstickButton = [[self _addButton:GCInputRightThumbstickButton class:button analog:analog] retain];
+    if (backButtons) {
+        [self _addButton:GCInputLeftBumper class:button analog:analog];
+        [self _addButton:GCInputRightBumper class:button analog:analog];
+        GCAddButton(self, [self _addButton:GCInputXboxPaddleOne class:button analog:analog], GCInputBackRightButton(0));
+        GCAddButton(self, [self _addButton:GCInputXboxPaddleTwo class:button analog:analog], GCInputBackRightButton(1));
+        GCAddButton(self, [self _addButton:GCInputXboxPaddleThree class:button analog:analog], GCInputBackLeftButton(0));
+        GCAddButton(self, [self _addButton:GCInputXboxPaddleFour class:button analog:analog], GCInputBackLeftButton(1));
+    }
+    GCNameElements(self, extendedNames, sizeof(extendedNames) / sizeof(extendedNames[0]));
     return self;
+}
+
+- (GCControllerButtonInput *)_addButton:(NSString *)alias class:(Class)class analog:(BOOL)analog
+{
+    GCControllerButtonInput *button = [[[class alloc] _initWithAlias:alias collection:nil analog:analog owner:_controller] autorelease];
+    GCAddButton(self, button, alias);
+    return button;
+}
+
+- (GCControllerDirectionPad *)_addDpad:(NSString *)alias analog:(BOOL)analog
+{
+    GCControllerDirectionPad *dpad = GCMakeDpad(_controller, alias, analog);
+    GCAddDpad(self, dpad, alias);
+    return dpad;
 }
 
 - (void)dealloc
@@ -148,6 +225,9 @@ static void GCAddDpad(GCPhysicalInputProfile *profile, GCControllerDirectionPad 
     data.leftThumbstickX = _leftThumbstick.xAxis.value; data.leftThumbstickY = _leftThumbstick.yAxis.value;
     data.rightThumbstickX = _rightThumbstick.xAxis.value; data.rightThumbstickY = _rightThumbstick.yAxis.value;
     data.leftTrigger = _leftTrigger.value; data.rightTrigger = _rightTrigger.value;
+    data.supportsClickableThumbsticks = YES;
+    data.leftThumbstickButton = _leftThumbstickButton.pressed;
+    data.rightThumbstickButton = _rightThumbstickButton.pressed;
     NSData *bytes = NSDataFromGCExtendedGamepadSnapshotData(&data);
     return [[[GCExtendedGamepadSnapshot alloc] initWithController:_controller snapshotData:bytes] autorelease];
 }

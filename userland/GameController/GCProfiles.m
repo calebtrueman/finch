@@ -24,6 +24,12 @@ static void GCDispatchDeviceHandler(id<GCDevice> device, dispatch_block_t handle
     dispatch_async(queue, handler);
 }
 
+/* A real controller's values are its own to change. */
+static BOOL GCIsSettable(id<GCDevice> owner)
+{
+    return !owner || ([owner isKindOfClass:[GCController class]] && [(GCController *)owner isSnapshot]);
+}
+
 @implementation GCControllerElement {
     GCControllerElement *_collection;
     id<GCDevice> _owner;
@@ -169,8 +175,7 @@ static void GCDispatchDeviceHandler(id<GCDevice> device, dispatch_block_t handle
 
 - (void)setValue:(float)value
 {
-    id<GCDevice> owner = [self _owner];
-    if ([owner isKindOfClass:[GCController class]] && [(GCController *)owner isSnapshot])
+    if (GCIsSettable([self _owner]))
         [self _setInputValue:value touched:value > 0 notify:NO];
 }
 
@@ -224,8 +229,7 @@ static void GCDispatchDeviceHandler(id<GCDevice> device, dispatch_block_t handle
 }
 - (void)setValue:(float)value
 {
-    id<GCDevice> owner = [self _owner];
-    if ([owner isKindOfClass:[GCController class]] && [(GCController *)owner isSnapshot])
+    if (GCIsSettable([self _owner]))
         [self _setInputValue:value notify:NO];
 }
 - (void)_setInputValue:(float)value notify:(BOOL)notify
@@ -301,8 +305,7 @@ static void GCDispatchDeviceHandler(id<GCDevice> device, dispatch_block_t handle
 - (GCControllerButtonInput *)right { return _right; }
 - (void)setValueForXAxis:(float)x yAxis:(float)y
 {
-    id<GCDevice> owner = [self _owner];
-    if ([owner isKindOfClass:[GCController class]] && [(GCController *)owner isSnapshot])
+    if (GCIsSettable([self _owner]))
         [self _setPositionX:x y:y notify:NO];
 }
 - (void)_setPositionX:(float)x y:(float)y notify:(BOOL)notify
@@ -410,17 +413,9 @@ static void GCDispatchDeviceHandler(id<GCDevice> device, dispatch_block_t handle
 
 - (instancetype)capture
 {
-    GCController *copy = nil;
-    if ([self isKindOfClass:[GCExtendedGamepad class]])
-        copy = [GCController controllerWithExtendedGamepad];
-    else if ([self isKindOfClass:[GCMicroGamepad class]])
-        copy = [GCController controllerWithMicroGamepad];
-    else if ([self isKindOfClass:[GCGamepad class]])
-        copy = [[[GCController alloc] _initSnapshotWithProfileKind:1] autorelease];
-    if (!copy)
-        return nil;
-    [copy.physicalInputProfile _setStateFromProfile:self];
-    return [[copy.physicalInputProfile retain] autorelease];
+    GCPhysicalInputProfile *copy = [[[[self class] alloc] init] autorelease];
+    [copy _setStateFromProfile:self];
+    return copy;
 }
 
 - (void)setStateFromPhysicalInput:(GCPhysicalInputProfile *)profile

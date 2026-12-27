@@ -35,8 +35,18 @@
 - (void)_setStateFromProfile:(GCPhysicalInputProfile *)profile;
 @end
 
+struct GCElementName {
+    NSString *__unsafe_unretained alias, *__unsafe_unretained name, *__unsafe_unretained symbol;
+};
+void GCNameElements(GCPhysicalInputProfile *profile, const struct GCElementName *names, size_t count);
+
 @interface GCExtendedGamepad (FinchPrivate)
 - (instancetype)_initWithController:(GCController *)controller;
+- (instancetype)initWithController:(GCController *)controller;
+- (instancetype)_initWithController:(GCController *)controller backButtons:(BOOL)backButtons analogButtons:(BOOL)analog;
+- (Class)_triggerClass;
+- (GCControllerButtonInput *)_addButton:(NSString *)alias class:(Class)class analog:(BOOL)analog;
+- (GCControllerDirectionPad *)_addDpad:(NSString *)alias analog:(BOOL)analog;
 @end
 
 @interface GCMicroGamepad (FinchPrivate)

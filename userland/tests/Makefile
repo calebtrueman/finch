@@ -209,6 +209,11 @@ $(OUT)/finch-intents-test: intents-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-availability -o $@ $< -framework Intents -framework Foundation
 
+all: $(OUT)/finch-gamepads-test
+$(OUT)/finch-gamepads-test: gamepads-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-comparison -o $@ $< -framework GameController -framework Foundation
+
 all: $(OUT)/finch-gamecontroller-test
 all: $(OUT)/finch-vision-test
 

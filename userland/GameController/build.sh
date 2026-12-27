@@ -30,6 +30,7 @@ CFLAGS="-F${SDKROOT}/System/Library/Frameworks" \
     "${HERE}/GCInput.m" \
     "${HERE}/GCProfiles.m" \
     "${HERE}/GCSnapshots.m" \
+    "${HERE}/GCVendorGamepads.m" \
     -- -framework AppKit -framework IOKit -framework Foundation
 
 # The SDK supplies public declarations to Finch builds. Do not ship Apple headers.
