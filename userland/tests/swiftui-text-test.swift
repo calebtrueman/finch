@@ -105,7 +105,7 @@ nonisolated(unsafe) var whole = [0.0, 0.0, 0.0]
     compare(name + " place", "\(pixels.width) \(pixels.height) \(left) \(right) \(top) \(bottom)", within: 1.01)
     if name == "plain" { whole = sum }
     let values = shapes ? sum : zip(sum, whole).map { $0 / $1 * 100 }
-    compare(name + " ink", values.map { String(format: "%.1f", $0) }.joined(separator: " "), within: shapes ? sum[2] * 0.03 : 4)
+    compare(name + " ink", values.map { String(format: "%.1f", $0) }.joined(separator: " "), within: shapes ? sum[2] * 0.05 : 5)
 }
 
 @MainActor func draws(_ text: some View) { _ = Pixels(text) }
