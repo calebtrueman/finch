@@ -40,7 +40,7 @@ all: $(OUT)/finch-notify-path-permission-test
 all: $(OUT)/finch-bootstrap-failure-test
 all: $(OUT)/finch-cryptotokenkit-test $(OUT)/finch-cryptotokenkit-empty-test
 all: $(OUT)/finch-widgetkit-test
-all: $(OUT)/finch-avcapture-test $(OUT)/finch-coreaudio-hal-test $(OUT)/finch-avcomposition-test $(OUT)/finch-avcompose-test $(OUT)/finch-avaudiomix-test $(OUT)/finch-avmetadata-group-test $(OUT)/finch-avaudiomix-output-test $(OUT)/finch-avvideocomposition-test $(OUT)/finch-avmedia-selection-test $(OUT)/finch-avwriter-media-test $(OUT)/finch-avmovie-test $(OUT)/finch-avrender-sync-test $(OUT)/finch-avasset-compat-test $(OUT)/finch-avvariant-test $(OUT)/finch-avmusic-event-test $(OUT)/finch-avaudio-recorder-test $(OUT)/finch-avaudio-sequencer-test $(OUT)/finch-avaudio-midi-player-test $(OUT)/finch-avcaption-test $(OUT)/finch-avcaption-group-test $(OUT)/finch-avcaption-conformer-test $(OUT)/finch-avcaption-validator-test $(OUT)/finch-avcaption-renderer-test $(OUT)/finch-avsample-cursor-test $(OUT)/finch-avsample-buffer-generator-test $(OUT)/finch-avsample-buffer-layer-test $(OUT)/finch-avsample-reference-test $(OUT)/finch-avvideo-composition-reader-test $(OUT)/finch-avtext-style-test $(OUT)/finch-avdownload-values-test $(OUT)/finch-avtimeformatter-test $(OUT)/finch-avmedia-data-collector-test $(OUT)/finch-avcontent-auth-test $(OUT)/finch-avaudio-renderer-test
+all: $(OUT)/finch-avcapture-test $(OUT)/finch-coreaudio-hal-test $(OUT)/finch-avcomposition-test $(OUT)/finch-avcompose-test $(OUT)/finch-avexport-media-test $(OUT)/finch-avaudiomix-test $(OUT)/finch-avmetadata-group-test $(OUT)/finch-avaudiomix-output-test $(OUT)/finch-avvideocomposition-test $(OUT)/finch-avmedia-selection-test $(OUT)/finch-avwriter-media-test $(OUT)/finch-avmovie-test $(OUT)/finch-avrender-sync-test $(OUT)/finch-avasset-compat-test $(OUT)/finch-avvariant-test $(OUT)/finch-avmusic-event-test $(OUT)/finch-avaudio-recorder-test $(OUT)/finch-avaudio-sequencer-test $(OUT)/finch-avaudio-midi-player-test $(OUT)/finch-avcaption-test $(OUT)/finch-avcaption-group-test $(OUT)/finch-avcaption-conformer-test $(OUT)/finch-avcaption-validator-test $(OUT)/finch-avcaption-renderer-test $(OUT)/finch-avsample-cursor-test $(OUT)/finch-avsample-buffer-generator-test $(OUT)/finch-avsample-buffer-layer-test $(OUT)/finch-avsample-reference-test $(OUT)/finch-avvideo-composition-reader-test $(OUT)/finch-avtext-style-test $(OUT)/finch-avdownload-values-test $(OUT)/finch-avtimeformatter-test $(OUT)/finch-avmedia-data-collector-test $(OUT)/finch-avcontent-auth-test $(OUT)/finch-avaudio-renderer-test
 
 $(OUT)/finch-constants-test: constants-test.m ../../tools/constants/frameworks.mk
 	@mkdir -p $(OUT)
@@ -2038,6 +2038,10 @@ $(OUT)/finch-avcomposition-test: avcomposition-test.m avmovie.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreMedia
 $(OUT)/finch-avcompose-test: avcompose-test.m avclips.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics
+
+$(OUT)/finch-avexport-media-test: avexport-media-test.m avclips.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics
 $(OUT)/finch-avaudiomix-test: avaudiomix-test.m

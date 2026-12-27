@@ -111,6 +111,7 @@ flowchart TB
     swiftui["SwiftUI"]:::upstream
     appkit["AppKit"]:::finch
     avfoundation["AVFoundation"]:::finch
+    toolboxes["VideoToolbox,<br/>AudioToolbox"]:::finch
     uif["UIFoundation"]:::finch
     qc["QuartzCore"]:::finch
     coreimage["CoreImage"]:::finch
@@ -154,6 +155,7 @@ flowchart TB
     avfoundation --> coremedia --> foundation
     avfoundation --> qc
     avfoundation --> coreimage --> coremedia
+    avfoundation --> toolboxes --> coremedia
     qc --> iosurface --> foundation
     coremedia --> iosurface
     coredata --> foundation

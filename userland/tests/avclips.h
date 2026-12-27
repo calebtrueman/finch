@@ -208,7 +208,10 @@ make_clip(NSString *name, AVFileType type, NSDictionary *video, NSDictionary *au
         BOOL waited = YES;
         if (v && picture < pictures && v.readyForMoreMediaData) {
             CVPixelBufferRef buffer = NULL;
-            CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &buffer);
+            /* (held: macOS's writer may change it meanwhile) */
+            CVPixelBufferPoolRef pool = CVPixelBufferPoolRetain(adaptor.pixelBufferPool);
+            CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buffer);
+            CVPixelBufferPoolRelease(pool);
             int color[3];
             drawn_color(picture, color);
             draw_color(buffer, color);

@@ -9,19 +9,24 @@
  *   - Inputs are ready for data once writing has started; the adaptor's pool exists from
  *     then on. Inputs can't be added after starting (NSInternalInconsistencyException).
  *   - A file already at the URL fails startWriting with AVErrorFileAlreadyExists.
- *   - Video is encoded as JPEG (ImageIO; AVVideoQualityKey, 0.75 otherwise); audio is
- *     written as the linear PCM the settings ask for, converted by AudioToolbox; inputs
- *     without settings write the samples they're given as they are.
+ *   - Video is encoded as H.264 (VideoToolbox) or JPEG (ImageIO; AVVideoQualityKey, 0.75
+ *     otherwise), at the size the settings ask for; audio as linear PCM, AAC, Apple Lossless or
+ *     FLAC by AudioToolbox; inputs without settings write the samples they're given as they are,
+ *     and follow the edits and trims an asset reader's stored samples come with.
  *   - The movie's timescale is the largest of its media's, 600 at least (or movieTimeScale);
- *     video media has 600, audio its sample rate. A video sample lasts until the next; the last until the
- *     session's end (or as long as the one before).
- * H.264, HEVC and AAC wait for VideoToolbox's and AudioToolbox's encoders: settings that
- * ask for them can't be applied.
+ *     video media has 600, audio its sample rate. Media starts at its first sample; when that
+ *     plays, after an encoder's priming and in the session's time, is the edit list's. A video
+ *     sample lasts until the next; the last until the session's end (or as long as the one
+ *     before). About a second of a track goes into the file at a time.
+ * HEVC and ProRes have no encoder: settings that ask for them can't be applied. Files other than
+ * QuickTime's and MPEG-4's family aren't written.
  */
 #import "AVFInternal.h"
+#import "AVFTimeline.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #pragma mark - Boxes
 
@@ -112,12 +117,27 @@ matrix(NSMutableData *d, CGAffineTransform t)
 #pragma mark - Inputs
 
 typedef struct {
-    uint64_t offset;
-    uint32_t size, count;   /* count > 1: a run of fixed-size samples (PCM) */
-    int64_t time;            /* media timescale */
-    uint32_t duration;       /* per sample */
+    uint64_t offset;         /* in the chunk until that is written, then in the file */
+    uint32_t size, count;    /* count > 1: a run of frames of the same size (PCM) */
+    int64_t pts, dts;        /* media timescale */
+    uint32_t duration;       /* per sample; 0: until the next */
+    uint32_t chunk;
+    uint32_t description;    /* which of the track's, from 0 */
     BOOL sync;
+    uint8_t dependency;      /* as in 'sdtp'; 0: not known */
 } AVFWrittenSample;
+
+/* A piece of a track: media from source on, played from target on, for a duration (invalid: as long as the media). */
+@interface AVFWrittenEdit : NSObject {
+@public
+    CMTime target, duration;
+    int64_t source;          /* media timescale */
+    double rate;
+    BOOL empty;
+}
+@end
+@implementation AVFWrittenEdit
+@end
 
 @interface AVAssetWriterInput ()
 - (void)_finchStartWithWriter:(AVAssetWriter *)writer;
@@ -125,7 +145,10 @@ typedef struct {
 - (BOOL)_finchFinished;
 - (AVAssetWriter *)_finchWriter;
 - (BOOL)_finchHasSamples;
++ (BOOL)_finchCanWriteSettings:(NSDictionary *)settings mediaType:(AVMediaType)mediaType fileType:(AVFileType)fileType;
+- (BOOL)_finchFlush;
 - (CMTimeScale)_finchTimescale;
+- (BOOL)_finchAppendPixelBuffer:(CVPixelBufferRef)pb time:(CMTime)pts;
 - (NSDictionary<NSString *, NSArray<AVAssetWriterInput *> *> *)_finchTrackAssociations;
 - (NSData *)_finchTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
                     sessionEnd:(CMTime)end quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences
@@ -141,23 +164,166 @@ typedef struct {
                                                                           trackIDs:(NSDictionary<NSValue *, NSNumber *> *)trackIDs;
 @end
 
+static uint32_t
+codec_of(NSDictionary *settings)
+{
+    NSString *c = settings[AVVideoCodecKey];
+    if (![c isKindOfClass:NSString.class])
+        return 0;
+    NSData *d = [c dataUsingEncoding:NSMacOSRomanStringEncoding];
+    const uint8_t *b = d.bytes;
+    return d.length == 4 ? (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3] : 0;
+}
+
+static void
+bad_settings(NSString *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    NSString *what = [[NSString alloc] initWithFormat:format arguments:arguments];
+    va_end(arguments);
+    [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriterInput initWithMediaType:outputSettings:sourceFormatHint:] %@", what];
+}
+
+static void
+need_keys(NSDictionary *settings, NSArray<NSString *> *keys)
+{
+    for (NSString *key in keys)
+        if (!settings[key])
+            bad_settings(@"Missing required key %@", key);
+}
+
+static NSArray *
+encoding_values(AudioFormatPropertyID property, const void *specifier, UInt32 specifierSize)
+{
+    UInt32 size = 0;
+    if (AudioFormatGetPropertyInfo(property, specifierSize, specifier, &size) || !size)
+        return @[];
+    NSMutableData *data = [NSMutableData dataWithLength:size];
+    if (AudioFormatGetProperty(property, specifierSize, specifier, &size, data.mutableBytes))
+        return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    if (property == kAudioFormatProperty_EncodeFormatIDs) {
+        const UInt32 *v = data.bytes;
+        for (UInt32 i = 0; i < size / 4; i++)
+            [out addObject:@(v[i])];
+    } else {
+        const AudioValueRange *v = data.bytes;
+        for (UInt32 i = 0; i < size / sizeof *v; i++)
+            [out addObject:@(v[i].mMinimum)];
+    }
+    return out;
+}
+
+/* What the settings lack or have wrong raises, as on macOS. */
+static void
+check_settings(AVMediaType type, NSDictionary *settings)
+{
+    if (!settings)
+        return;
+    if (!settings.count)
+        bad_settings(@"Output settings dictionary is empty and valid");
+    if ([type isEqualToString:AVMediaTypeAudio]) {
+        UInt32 format = [settings[AVFormatIDKey] unsignedIntValue];
+        if (format == kAudioFormatLinearPCM) {
+            need_keys(settings, @[ AVLinearPCMIsBigEndianKey, AVLinearPCMIsFloatKey ]);
+            if (!settings[AVLinearPCMBitDepthKey])
+                bad_settings(@"If one of AVLinearPCMIsFloatKey and AVLinearPCMBitDepthKey is specified, both must be specified");
+        }
+        if (format != kAudioFormatLinearPCM && format != kAudioFormatMPEG4AAC && format != kAudioFormatAppleLossless && format != kAudioFormatFLAC)
+            return;
+        need_keys(settings, @[ AVSampleRateKey ]);
+        if (!settings[AVChannelLayoutKey] && (!settings[AVNumberOfChannelsKey] || [settings[AVNumberOfChannelsKey] intValue] > 2))
+            need_keys(settings, @[ AVChannelLayoutKey ]);
+        if (format == kAudioFormatAppleLossless)
+            need_keys(settings, @[ AVEncoderBitDepthHintKey ]);
+        if (format == kAudioFormatMPEG4AAC &&
+            ![encoding_values(kAudioFormatProperty_AvailableEncodeSampleRates, &format, sizeof format) containsObject:settings[AVSampleRateKey]])
+            bad_settings(@"%@ Hz is not a valid sample rate for Format ID 'aac '.  Use kAudioFormatProperty_AvailableEncodeSampleRates "
+                         @"(<AudioToolbox/AudioFormat.h>) to enumerate available rates for a given format.", settings[AVSampleRateKey]);
+        return;
+    }
+    if (![type isEqualToString:AVMediaTypeVideo])
+        return;
+    uint32_t codec = codec_of(settings);
+    if (settings[AVVideoWidthKey] && !settings[AVVideoHeightKey])
+        bad_settings(@"AVVideoSettings dictionary must specify a height if it specifies a width");
+    if (settings[AVVideoHeightKey] && !settings[AVVideoWidthKey])
+        bad_settings(@"AVVideoSettings dictionary must specify a width if it specifies a height");
+    if (codec != 'avc1' && codec != 'jpeg')
+        return;
+    need_keys(settings, @[ AVVideoHeightKey, AVVideoWidthKey ]);
+    if ([settings[AVVideoWidthKey] doubleValue] <= 0)
+        bad_settings(@"AVVideoSettings dictionary must specify a positive width");
+    if ([settings[AVVideoHeightKey] doubleValue] <= 0)
+        bad_settings(@"AVVideoSettings dictionary must specify a positive height");
+    NSString *scaling = settings[AVVideoScalingModeKey];
+    NSArray *modes = @[ AVVideoScalingModeResizeAspectFill, AVVideoScalingModeFit, AVVideoScalingModeResizeAspect, AVVideoScalingModeResize ];
+    if (scaling && ![modes containsObject:scaling])
+        bad_settings(@"Value for AVVideoScalingModeKey must be one of: %@", [modes componentsJoinedByString:@", "]);
+    if ([scaling isEqualToString:AVVideoScalingModeFit])
+        bad_settings(@"AVAssetWriterInput does not currently support AVVideoScalingModeFit");
+    static NSSet<NSString *> *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFDictionaryRef supported = NULL;
+        NSMutableSet *names = [NSMutableSet setWithArray:@[
+            AVVideoAverageBitRateKey, AVVideoQualityKey, AVVideoMaxKeyFrameIntervalKey, AVVideoMaxKeyFrameIntervalDurationKey,
+            AVVideoAllowFrameReorderingKey, AVVideoProfileLevelKey, AVVideoH264EntropyModeKey, AVVideoExpectedSourceFrameRateKey,
+            AVVideoAverageNonDroppableFrameRateKey, AVVideoCleanApertureKey, AVVideoPixelAspectRatioKey
+        ]];
+        if (VTCopySupportedPropertyDictionaryForEncoder(640, 480, kCMVideoCodecType_H264, NULL, NULL, &supported) == noErr && supported)
+            [names addObjectsFromArray:((__bridge_transfer NSDictionary *)supported).allKeys];
+        known = names;
+    });
+    for (NSString *key in settings[AVVideoCompressionPropertiesKey])
+        if (codec == 'jpeg' ? ![key isEqualToString:AVVideoQualityKey] : ![known containsObject:key])
+            bad_settings(@"Compression property %@ is not supported for video codec type %@", key, settings[AVVideoCodecKey]);
+}
+
 @implementation AVAssetWriterInput {
     AVMediaType _ftype;
     NSDictionary *_fsettings;
-    CMFormatDescriptionRef _hint, _written;
+    CMFormatDescriptionRef _hint, _written;     /* _written: the first of _descriptions */
+    NSMutableArray *_descriptions;
+    uint32_t _description;              /* of the samples being written */
     __weak AVAssetWriter *_fwriter;
-    BOOL _ready, _finished, _realTime;
+    BOOL _ready, _finished, _realTime, _flushed;
     CMTimeScale _timescale;
     CGAffineTransform _transform;
     float _volume;
     NSString *_language;
     NSString *_fextendedLanguageTag;
     BOOL _fenabled;
-    NSMutableData *_samples; /* AVFWrittenSample */
-    AudioConverterRef _converter;
-    AudioStreamBasicDescription _outFormat, _inFormat;
     NSArray *_metadata;
     NSMutableDictionary<NSString *, NSMutableArray<AVAssetWriterInput *> *> *_fassociations;
+
+    NSMutableData *_samples;            /* AVFWrittenSample */
+    NSMutableData *_chunk;              /* samples not in the file yet: about a second of them */
+    size_t _chunkFirst;
+    uint32_t _chunks;
+    int64_t _chunkStart;
+    int64_t _audioAt;                   /* audio written, media timescale */
+    BOOL _stored;                       /* samples come with times of their own */
+
+    NSMutableArray<AVFWrittenEdit *> *_edits;
+    int64_t _base, _next;               /* where the piece of stored media being written starts, and where the next can */
+    CMTime _pieceTime, _pieceDecodeTime;
+    BOOL _newPiece;
+    CMTime _audioOut, _audioMedia;      /* where the last stored audio ended */
+
+    AudioConverterRef _converter;
+    AudioStreamBasicDescription _outFormat, _inFormat;
+    NSMutableData *_pcm;                /* for the encoder */
+    size_t _pcmAt;
+    NSData *_pcmGiven;
+    BOOL _pcmEnds;
+    int64_t _framesIn;
+    UInt32 _packetSize;
+
+    VTCompressionSessionRef _encoder;
+    VTPixelTransferSessionRef _scaler;
+    CVPixelBufferPoolRef _scaled;
 }
 
 + (instancetype)assetWriterInputWithMediaType:(AVMediaType)mediaType outputSettings:(NSDictionary<NSString *, id> *)outputSettings
@@ -181,6 +347,7 @@ typedef struct {
                    outputSettings:(NSDictionary<NSString *, id> *)outputSettings
                  sourceFormatHint:(CMFormatDescriptionRef)sourceFormatHint
 {
+    check_settings(mediaType, outputSettings);
     if ((self = [super init])) {
         _ftype = [mediaType copy];
         _fsettings = [outputSettings copy];
@@ -190,7 +357,12 @@ typedef struct {
         _volume = [mediaType isEqualToString:AVMediaTypeAudio] ? 1 : 0;
         _fenabled = YES;
         _samples = [NSMutableData data];
+        _chunk = [NSMutableData data];
+        _descriptions = [NSMutableArray array];
+        _edits = [NSMutableArray array];
         _fassociations = [NSMutableDictionary dictionary];
+        _audioOut = _audioMedia = kCMTimeInvalid;
+        _newPiece = YES;
     }
     return self;
 }
@@ -203,6 +375,13 @@ typedef struct {
         CFRelease(_written);
     if (_converter)
         AudioConverterDispose(_converter);
+    if (_encoder) {
+        VTCompressionSessionInvalidate(_encoder);
+        CFRelease(_encoder);
+    }
+    if (_scaler)
+        CFRelease(_scaler);
+    CVPixelBufferPoolRelease(_scaled);
 }
 
 - (AVMediaType)mediaType { return _ftype; }
@@ -270,29 +449,29 @@ typedef struct {
     });
 }
 
-static uint32_t
-codec_of(NSDictionary *settings)
-{
-    NSString *c = settings[AVVideoCodecKey];
-    if (!c)
-        return 0;
-    NSData *d = [c dataUsingEncoding:NSMacOSRomanStringEncoding];
-    const uint8_t *b = d.bytes;
-    return d.length == 4 ? (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3] : 0;
-}
-
-/* Settings Finch can write: JPEG video, linear PCM audio, or none (as given). */
-+ (BOOL)_finchCanWriteSettings:(NSDictionary *)settings mediaType:(AVMediaType)mediaType
+/* Settings Finch can write in a type of file: H.264 and JPEG video, linear PCM and what AudioToolbox encodes,
+   or none (samples as they're given). */
++ (BOOL)_finchCanWriteSettings:(NSDictionary *)settings mediaType:(AVMediaType)mediaType fileType:(AVFileType)fileType
 {
     if (!settings)
         return YES;
+    BOOL phone = [fileType isEqualToString:AVFileType3GPP];
     if ([mediaType isEqualToString:AVMediaTypeVideo]) {
         uint32_t c = codec_of(settings);
-        return c == 'jpeg' && [settings[AVVideoWidthKey] integerValue] > 0 && [settings[AVVideoHeightKey] integerValue] > 0;
+        NSInteger width = [settings[AVVideoWidthKey] integerValue], height = [settings[AVVideoHeightKey] integerValue];
+        if (c == 'avc1')
+            return width > 0 && height > 0 && !(width & 1) && !(height & 1);
+        return c == 'jpeg' && width > 0 && height > 0;
     }
-    if ([mediaType isEqualToString:AVMediaTypeAudio])
-        return [settings[AVFormatIDKey] unsignedIntValue] == kAudioFormatLinearPCM;
-    return NO;
+    if (![mediaType isEqualToString:AVMediaTypeAudio])
+        return NO;
+    UInt32 format = [settings[AVFormatIDKey] unsignedIntValue];
+    if (phone && format != kAudioFormatMPEG4AAC)
+        return NO;
+    if (format == kAudioFormatLinearPCM)
+        return YES;
+    return (format == kAudioFormatMPEG4AAC || format == kAudioFormatAppleLossless || format == kAudioFormatFLAC) &&
+           [encoding_values(kAudioFormatProperty_EncodeFormatIDs, NULL, 0) containsObject:@(format)];
 }
 
 #pragma mark Appending
@@ -303,8 +482,9 @@ codec_of(NSDictionary *settings)
         return _timescale;
     if ([_ftype isEqualToString:AVMediaTypeAudio]) {
         double rate = _fsettings[AVSampleRateKey] ? [_fsettings[AVSampleRateKey] doubleValue] : _inFormat.mSampleRate;
-        if (!rate && _hint) {
-            const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription(_hint);
+        CMFormatDescriptionRef format = _written ?: _hint;
+        if (!rate && format) {
+            const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription(format);
             rate = a ? a->mSampleRate : 0;
         }
         return rate > 0 ? (CMTimeScale)rate : 44100;
@@ -312,27 +492,91 @@ codec_of(NSDictionary *settings)
     return 600;
 }
 
-- (void)_finchRecord:(AVFWrittenSample)s
+- (BOOL)_finchAudio { return [_ftype isEqualToString:AVMediaTypeAudio]; }
+
+- (int64_t)_finchMediaTime:(CMTime)t
 {
-    [_samples appendBytes:&s length:sizeof s];
+    return CMTimeConvertScale(t, [self _finchTimescale], kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
 }
 
+- (int64_t)_finchMediaTime:(CMTime)t at:(double)speed
+{
+    if (fabs(speed - 1) < 1e-6 || speed <= 0)
+        return [self _finchMediaTime:t];
+    return llround(CMTimeGetSeconds(t) / speed * [self _finchTimescale]);
+}
+
+- (BOOL)_finchWriteChunk
+{
+    if (!_chunk.length)
+        return YES;
+    AVAssetWriter *w = _fwriter;
+    uint64_t at = 0;
+    if (!w || ![w _finchWriteBytes:_chunk.bytes length:_chunk.length offset:&at])
+        return NO;
+    AVFWrittenSample *s = _samples.mutableBytes;
+    for (size_t i = _chunkFirst; i < _samples.length / sizeof *s; i++)
+        s[i].offset += at;
+    _chunk.length = 0;
+    _chunks++;
+    return YES;
+}
+
+/* A sample, or a run of frames, onto the track. Samples that arrive in a second go into the file together. */
 - (BOOL)_finchWrite:(const void *)bytes length:(size_t)length sample:(AVFWrittenSample)s
 {
-    AVAssetWriter *w = _fwriter;
-    uint64_t at;
-    if (!w || ![w _finchWriteBytes:bytes length:length offset:&at])
+    if (_fwriter.status != AVAssetWriterStatusWriting)
         return NO;
-    s.offset = at;
-    [self _finchRecord:s];
+    int64_t second = [self _finchTimescale];
+    const AVFWrittenSample *last = _samples.length ? (const AVFWrittenSample *)_samples.bytes + _samples.length / sizeof s - 1 : NULL;
+    BOOL full = self._finchAudio ? s.dts + (int64_t)s.duration * s.count - _chunkStart > second : s.dts - _chunkStart >= second;
+    if (_chunk.length && (full || (last && last->description != _description)) && ![self _finchWriteChunk])
+        return NO;
+    if (!_chunk.length) {
+        _chunkFirst = _samples.length / sizeof s;
+        _chunkStart = s.dts;
+    }
+    s.offset = _chunk.length;
+    s.chunk = _chunks;
+    s.description = _description;
+    [_chunk appendBytes:bytes length:length];
+    [_samples appendBytes:&s length:sizeof s];
     return YES;
 }
 
 - (void)_finchSetWritten:(CMFormatDescriptionRef)fd
 {
-    if (!_written && fd)
+    if (!fd)
+        return;
+    if (!_written)
         _written = (CMFormatDescriptionRef)CFRetain(fd);
+    for (_description = 0; _description < _descriptions.count; _description++)
+        if (CMFormatDescriptionEqual((__bridge CMFormatDescriptionRef)_descriptions[_description], fd))
+            return;
+    [_descriptions addObject:(__bridge id)fd];
 }
+
+- (AVFWrittenEdit *)_finchEditAt:(CMTime)target source:(int64_t)source
+{
+    AVFWrittenEdit *last = _edits.lastObject;
+    if (last && !CMTIME_IS_VALID(last->duration))
+        last->duration = CMTimeSubtract(target, last->target);
+    AVFWrittenEdit *edit = [AVFWrittenEdit new];
+    edit->target = target;
+    edit->source = source;
+    edit->duration = kCMTimeInvalid;
+    edit->rate = 1;
+    [_edits addObject:edit];
+    return edit;
+}
+
+- (BOOL)_finchFail:(NSError *)error
+{
+    [_fwriter _finchFailWithError:error];
+    return NO;
+}
+
+#pragma mark Video
 
 - (BOOL)_finchAppendJPEGFromPixelBuffer:(CVPixelBufferRef)pb time:(CMTime)pts
 {
@@ -341,30 +585,9 @@ codec_of(NSDictionary *settings)
     NSDictionary *props = _fsettings[AVVideoCompressionPropertiesKey];
     if (props[AVVideoQualityKey])
         quality = [props[AVVideoQualityKey] doubleValue];
-    CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-    OSType format = CVPixelBufferGetPixelFormatType(pb);
-    uint32_t info = format == kCVPixelFormatType_32ARGB ? (uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Big
-                    : format == kCVPixelFormatType_32RGBA ? (uint32_t)kCGImageAlphaNoneSkipLast | (uint32_t)kCGBitmapByteOrder32Big
-                                                          : (uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Little;
-    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef src = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pb), CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 8,
-                                             CVPixelBufferGetBytesPerRow(pb), cs, info);
-    CGImageRef im = src ? CGBitmapContextCreateImage(src) : NULL;
-    if (src)
-        CGContextRelease(src);
-    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-    if (im && ((NSInteger)CGImageGetWidth(im) != width || (NSInteger)CGImageGetHeight(im) != height)) {
-        CGContextRef c = CGBitmapContextCreate(NULL, (size_t)width, (size_t)height, 8, 0, cs,
-                                               (uint32_t)kCGImageAlphaNoneSkipLast | (uint32_t)kCGBitmapByteOrder32Big);
-        CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
-        CGContextDrawImage(c, CGRectMake(0, 0, width, height), im);
-        CGImageRelease(im);
-        im = CGBitmapContextCreateImage(c);
-        CGContextRelease(c);
-    }
-    CGColorSpaceRelease(cs);
+    CGImageRef im = AVFCopyImageOfPixelBuffer(pb);
     if (!im)
-        return NO;
+        return [self _finchFail:AVFError(AVErrorEncodeFailed, nil)];
     NSMutableData *jpeg = [NSMutableData data];
     CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
     CGImageDestinationAddImage(dst, im, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @(quality)});
@@ -372,7 +595,7 @@ codec_of(NSDictionary *settings)
     CFRelease(dst);
     CGImageRelease(im);
     if (!ok)
-        return NO;
+        return [self _finchFail:AVFError(AVErrorEncodeFailed, nil)];
     if (!_written) {
         CMVideoFormatDescriptionRef fd = NULL;
         NSDictionary *ext = @{
@@ -389,9 +612,70 @@ codec_of(NSDictionary *settings)
         if (fd)
             CFRelease(fd);
     }
-    CMTime t = CMTimeConvertScale(pts, [self _finchTimescale], kCMTimeRoundingMethod_RoundHalfAwayFromZero);
-    AVFWrittenSample s = {0, (uint32_t)jpeg.length, 1, t.value, 0, YES};
-    return [self _finchWrite:jpeg.bytes length:jpeg.length sample:s];
+    return [self _finchAppendPicture:jpeg.bytes length:jpeg.length time:pts sync:YES dependency:0];
+}
+
+/* An encoded picture, in the order they're shown: Finch's encoders don't reorder. */
+- (BOOL)_finchAppendPicture:(const void *)bytes length:(size_t)length time:(CMTime)pts sync:(BOOL)sync dependency:(uint8_t)dependency
+{
+    int64_t t = [self _finchMediaTime:pts];
+    if (!_edits.count) {
+        [self _finchEditAt:pts source:0];
+        _base = t;
+    }
+    AVFWrittenSample s = {.size = (uint32_t)length, .count = 1, .pts = t - _base, .dts = t - _base, .sync = sync, .dependency = dependency};
+    return [self _finchWrite:bytes length:length sample:s];
+}
+
+/* The picture at the size it's written: stretched to it, or in proportion with bars or cut off. */
+- (CVPixelBufferRef)_finchCopyScaled:(CVPixelBufferRef)pb
+{
+    size_t width = [_fsettings[AVVideoWidthKey] unsignedLongValue], height = [_fsettings[AVVideoHeightKey] unsignedLongValue];
+    if (CVPixelBufferGetWidth(pb) == width && CVPixelBufferGetHeight(pb) == height)
+        return CVPixelBufferRetain(pb);
+    if (!_scaler) {
+        if (VTPixelTransferSessionCreate(NULL, &_scaler))
+            return NULL;
+        NSString *mode = _fsettings[AVVideoScalingModeKey];
+        VTSessionSetProperty(_scaler, kVTPixelTransferPropertyKey_ScalingMode,
+                             [mode isEqualToString:AVVideoScalingModeResizeAspect]       ? kVTScalingMode_Letterbox
+                             : [mode isEqualToString:AVVideoScalingModeResizeAspectFill] ? kVTScalingMode_Trim
+                                                                                         : kVTScalingMode_Normal);
+        NSDictionary *attributes = @{
+            (id)kCVPixelBufferPixelFormatTypeKey : @(CVPixelBufferGetPixelFormatType(pb)), (id)kCVPixelBufferWidthKey : @(width),
+            (id)kCVPixelBufferHeightKey : @(height), (id)kCVPixelBufferIOSurfacePropertiesKey : @{}
+        };
+        CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attributes, &_scaled);
+    }
+    CVPixelBufferRef out = NULL;
+    if (!_scaled || CVPixelBufferPoolCreatePixelBuffer(NULL, _scaled, &out))
+        return NULL;
+    CVBufferPropagateAttachments(pb, out);
+    if (VTPixelTransferSessionTransferImage(_scaler, pb, out)) {
+        CVPixelBufferRelease(out);
+        return NULL;
+    }
+    return out;
+}
+
+- (OSStatus)_finchSetUpEncoder
+{
+    OSStatus status = VTCompressionSessionCreate(NULL, [_fsettings[AVVideoWidthKey] intValue], [_fsettings[AVVideoHeightKey] intValue],
+                                                 kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &_encoder);
+    if (status)
+        return status;
+    /* (AVFoundation's names for them are VideoToolbox's; what the encoder hasn't got stays as it is) */
+    [(NSDictionary *)_fsettings[AVVideoCompressionPropertiesKey] enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
+        VTSessionSetProperty(self->_encoder, (__bridge CFStringRef)key, (__bridge CFTypeRef)value);
+    }];
+    NSDictionary *colors = _fsettings[AVVideoColorPropertiesKey];
+    if (colors[AVVideoColorPrimariesKey])
+        VTSessionSetProperty(_encoder, kVTCompressionPropertyKey_ColorPrimaries, (__bridge CFTypeRef)colors[AVVideoColorPrimariesKey]);
+    if (colors[AVVideoTransferFunctionKey])
+        VTSessionSetProperty(_encoder, kVTCompressionPropertyKey_TransferFunction, (__bridge CFTypeRef)colors[AVVideoTransferFunctionKey]);
+    if (colors[AVVideoYCbCrMatrixKey])
+        VTSessionSetProperty(_encoder, kVTCompressionPropertyKey_YCbCrMatrix, (__bridge CFTypeRef)colors[AVVideoYCbCrMatrixKey]);
+    return VTCompressionSessionPrepareToEncodeFrames(_encoder);
 }
 
 - (BOOL)_finchAppendPixelBuffer:(CVPixelBufferRef)pb time:(CMTime)pts
@@ -400,21 +684,99 @@ codec_of(NSDictionary *settings)
         [NSException raise:NSInternalInconsistencyException
                     format:@"*** -[AVAssetWriterInputPixelBufferAdaptor appendPixelBuffer:withPresentationTime:] A pixel buffer cannot be "
                            @"appended when readyForMoreMediaData is NO."];
-    if (codec_of(_fsettings) == 'jpeg')
-        return [self _finchAppendJPEGFromPixelBuffer:pb time:pts];
-    [_fwriter _finchFailWithError:AVFError(AVErrorEncoderNotFound, nil)];
-    return NO;
+    uint32_t codec = codec_of(_fsettings);
+    if (codec != 'jpeg' && codec != 'avc1')
+        return [self _finchFail:AVFError(AVErrorEncoderNotFound, nil)];
+    CVPixelBufferRef scaled = [self _finchCopyScaled:pb];
+    if (!scaled)
+        return [self _finchFail:AVFError(AVErrorEncodeFailed, nil)];
+    BOOL ok;
+    if (codec == 'jpeg') {
+        ok = [self _finchAppendJPEGFromPixelBuffer:scaled time:pts];
+    } else {
+        OSStatus status = _encoder ? noErr : [self _finchSetUpEncoder];
+        __block BOOL written = YES;
+        if (!status)
+            status = VTCompressionSessionEncodeFrameWithOutputHandler(_encoder, scaled, pts, kCMTimeInvalid, NULL, NULL,
+                                                                      ^(OSStatus result, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
+                written = !result && (!sample || [self _finchAppendEncoded:sample]);
+            });
+        ok = !status && written;
+        if (!ok)
+            [self _finchFail:AVFError(AVErrorEncodeFailed, status ? [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil] : nil)];
+    }
+    CVPixelBufferRelease(scaled);
+    return ok;
 }
 
-/* Audio converted to the settings' linear PCM. */
-- (NSData *)_finchConvert:(NSData *)data frames:(UInt32)frames from:(const AudioStreamBasicDescription *)in
+static NSMutableData *
+bytes_of(CMSampleBufferRef sample)
 {
-    if (!_converter) {
-        _inFormat = *in;
-        AudioStreamBasicDescription out = {0};
-        out.mFormatID = kAudioFormatLinearPCM;
-        out.mSampleRate = _fsettings[AVSampleRateKey] ? [_fsettings[AVSampleRateKey] doubleValue] : in->mSampleRate;
-        out.mChannelsPerFrame = _fsettings[AVNumberOfChannelsKey] ? [_fsettings[AVNumberOfChannelsKey] unsignedIntValue] : in->mChannelsPerFrame;
+    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+    NSMutableData *data = [NSMutableData dataWithLength:block ? CMBlockBufferGetDataLength(block) : 0];
+    if (data.length)
+        CMBlockBufferCopyDataBytes(block, 0, data.length, data.mutableBytes);
+    return data;
+}
+
+static BOOL
+flag_of(NSDictionary *attachments, CFStringRef key)
+{
+    return [attachments[(__bridge id)key] boolValue];
+}
+
+/* What a picture depends on, as 'sdtp' has it. */
+static uint8_t
+dependency_of(NSDictionary *attachments)
+{
+    id depends = attachments[(id)kCMSampleAttachmentKey_DependsOnOthers], needed = attachments[(id)kCMSampleAttachmentKey_IsDependedOnByOthers];
+    uint8_t out = depends ? ([depends boolValue] ? 0x10 : 0x20) : 0;
+    if (needed)
+        out |= [needed boolValue] ? 0x04 : 0x08;
+    return out;
+}
+
+- (BOOL)_finchAppendEncoded:(CMSampleBufferRef)sample
+{
+    NSArray *all = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    NSDictionary *attachments = all.firstObject;
+    [self _finchSetWritten:CMSampleBufferGetFormatDescription(sample)];
+    NSData *data = bytes_of(sample);
+    return [self _finchAppendPicture:data.bytes length:data.length time:CMSampleBufferGetPresentationTimeStamp(sample)
+                                sync:!flag_of(attachments, kCMSampleAttachmentKey_NotSync) dependency:dependency_of(attachments)];
+}
+
+#pragma mark Audio
+
+static OSStatus
+give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, AudioStreamPacketDescription **descriptions, void *info)
+{
+    AVAssetWriterInput *self = (__bridge AVAssetWriterInput *)info;
+    size_t frame = self->_inFormat.mBytesPerFrame, there = (self->_pcm.length - self->_pcmAt) / frame;
+    if (!there && !self->_pcmEnds) {
+        *packets = 0;
+        return 'wait';
+    }
+    if (*packets > there)
+        *packets = (UInt32)there;
+    /* (the bytes must stay until the next call) */
+    self->_pcmGiven = [self->_pcm subdataWithRange:NSMakeRange(self->_pcmAt, *packets * frame)];
+    self->_pcmAt += *packets * frame;
+    list->mBuffers[0].mData = (void *)self->_pcmGiven.bytes;
+    list->mBuffers[0].mDataByteSize = (UInt32)self->_pcmGiven.length;
+    list->mBuffers[0].mNumberChannels = self->_inFormat.mChannelsPerFrame;
+    return noErr;
+}
+
+- (OSStatus)_finchSetUpConverter:(const AudioStreamBasicDescription *)in
+{
+    _inFormat = *in;
+    AudioStreamBasicDescription out = {0};
+    out.mFormatID = [_fsettings[AVFormatIDKey] unsignedIntValue];
+    out.mSampleRate = _fsettings[AVSampleRateKey] ? [_fsettings[AVSampleRateKey] doubleValue] : in->mSampleRate;
+    out.mChannelsPerFrame = _fsettings[AVNumberOfChannelsKey] ? [_fsettings[AVNumberOfChannelsKey] unsignedIntValue] : in->mChannelsPerFrame;
+    OSStatus status = noErr;
+    if (out.mFormatID == kAudioFormatLinearPCM) {
         BOOL isFloat = [_fsettings[AVLinearPCMIsFloatKey] boolValue];
         out.mBitsPerChannel = _fsettings[AVLinearPCMBitDepthKey] ? [_fsettings[AVLinearPCMBitDepthKey] unsignedIntValue] : 16;
         out.mFormatFlags = kAudioFormatFlagIsPacked | (isFloat ? kAudioFormatFlagIsFloat : kAudioFormatFlagIsSignedInteger) |
@@ -422,18 +784,281 @@ codec_of(NSDictionary *settings)
         out.mBytesPerFrame = out.mBitsPerChannel / 8 * out.mChannelsPerFrame;
         out.mBytesPerPacket = out.mBytesPerFrame;
         out.mFramesPerPacket = 1;
-        _outFormat = out;
-        if (memcmp(in, &out, sizeof out) && AudioConverterNew(in, &out, &_converter))
-            return nil;
+    } else {
+        if (out.mFormatID == kAudioFormatAppleLossless || out.mFormatID == kAudioFormatFLAC) {
+            int depth = _fsettings[AVEncoderBitDepthHintKey] ? [_fsettings[AVEncoderBitDepthHintKey] intValue] : 16;
+            out.mFormatFlags = depth <= 16   ? kAppleLosslessFormatFlag_16BitSourceData
+                               : depth <= 20 ? kAppleLosslessFormatFlag_20BitSourceData
+                               : depth <= 24 ? kAppleLosslessFormatFlag_24BitSourceData
+                                             : kAppleLosslessFormatFlag_32BitSourceData;
+        }
+        UInt32 size = sizeof out;
+        status = AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, NULL, &size, &out);
     }
-    if (!_converter)
-        return data;
-    NSMutableData *dst = [NSMutableData dataWithLength:(NSUInteger)ceil(frames * _outFormat.mSampleRate / in->mSampleRate + 16) * _outFormat.mBytesPerFrame];
-    UInt32 outBytes = (UInt32)dst.length;
-    if (AudioConverterConvertBuffer(_converter, (UInt32)data.length, data.bytes, &outBytes, dst.mutableBytes))
-        return nil;
-    dst.length = outBytes;
-    return dst;
+    if (!status)
+        status = AudioConverterNew(in, &out, &_converter);
+    if (status)
+        return status;
+    _pcm = [NSMutableData data];
+    if (out.mFormatID != kAudioFormatLinearPCM) {
+        UInt32 rate = [_fsettings[AVEncoderBitRateKey] unsignedIntValue];
+        if (!rate)
+            rate = [_fsettings[AVEncoderBitRatePerChannelKey] unsignedIntValue] * out.mChannelsPerFrame;
+        if (rate && out.mFormatID == kAudioFormatMPEG4AAC) {
+            /* the nearest the encoder has */
+            UInt32 size = 0;
+            UInt32 best = rate;
+            if (!AudioConverterGetPropertyInfo(_converter, kAudioConverterApplicableEncodeBitRates, &size, NULL) && size) {
+                NSMutableData *rates = [NSMutableData dataWithLength:size];
+                if (!AudioConverterGetProperty(_converter, kAudioConverterApplicableEncodeBitRates, &size, rates.mutableBytes)) {
+                    const AudioValueRange *r = rates.bytes;
+                    double off = DBL_MAX;
+                    for (UInt32 i = 0; i < size / sizeof *r; i++) {
+                        double near = MAX(r[i].mMinimum, MIN(r[i].mMaximum, (double)rate));
+                        if (fabs(near - rate) < off)
+                            off = fabs(near - rate), best = (UInt32)near;
+                    }
+                }
+            }
+            AudioConverterSetProperty(_converter, kAudioConverterEncodeBitRate, sizeof best, &best);
+        }
+        if (_fsettings[AVEncoderAudioQualityKey]) {
+            UInt32 quality = [_fsettings[AVEncoderAudioQualityKey] unsignedIntValue];
+            AudioConverterSetProperty(_converter, kAudioConverterCodecQuality, sizeof quality, &quality);
+        }
+        UInt32 size = sizeof _packetSize;
+        if (AudioConverterGetProperty(_converter, kAudioConverterPropertyMaximumOutputPacketSize, &size, &_packetSize) || !_packetSize)
+            _packetSize = 65536;
+    }
+    UInt32 size = sizeof out;
+    AudioConverterGetProperty(_converter, kAudioConverterCurrentOutputStreamDescription, &size, &out);
+    _outFormat = out;
+    size = 0;
+    NSMutableData *cookie = nil;
+    if (!AudioConverterGetPropertyInfo(_converter, kAudioConverterCompressionMagicCookie, &size, NULL) && size) {
+        cookie = [NSMutableData dataWithLength:size];
+        if (AudioConverterGetProperty(_converter, kAudioConverterCompressionMagicCookie, &size, cookie.mutableBytes))
+            cookie = nil;
+        else
+            cookie.length = size;
+    }
+    CMAudioFormatDescriptionRef fd = NULL;
+    CMAudioFormatDescriptionCreate(NULL, &out, 0, NULL, cookie.length, cookie.bytes, NULL, &fd);
+    [self _finchSetWritten:fd];
+    if (fd)
+        CFRelease(fd);
+    return noErr;
+}
+
+/* What the converter makes of the sound so far, onto the track. */
+- (BOOL)_finchEncodeAudio
+{
+    BOOL pcm = _outFormat.mFormatID == kAudioFormatLinearPCM;
+    UInt32 room = pcm ? 4096 : 1;
+    NSMutableData *out = [NSMutableData dataWithLength:pcm ? room * _outFormat.mBytesPerFrame : _packetSize];
+    for (;;) {
+        AudioBufferList list = {1, {{_outFormat.mChannelsPerFrame, (UInt32)out.length, out.mutableBytes}}};
+        AudioStreamPacketDescription packet = {0};
+        UInt32 packets = room;
+        OSStatus status = AudioConverterFillComplexBuffer(_converter, give_pcm, (__bridge void *)self, &packets, &list, pcm ? NULL : &packet);
+        if (status && status != 'wait')
+            return [self _finchFail:AVFError(AVErrorEncodeFailed, [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil])];
+        if (!packets)
+            break;
+        AVFWrittenSample s = {.pts = _audioAt, .dts = _audioAt, .sync = YES, .count = 1};
+        if (pcm) {
+            s.size = _outFormat.mBytesPerFrame, s.count = packets, s.duration = 1;
+        } else {
+            s.size = packet.mDataByteSize ?: list.mBuffers[0].mDataByteSize;
+            s.duration = packet.mVariableFramesInPacket ?: _outFormat.mFramesPerPacket;
+        }
+        size_t length = pcm ? packets * _outFormat.mBytesPerFrame : s.size;
+        _audioAt += (int64_t)s.duration * s.count;
+        if (![self _finchWrite:(const uint8_t *)out.bytes + (pcm ? 0 : packet.mStartOffset) length:length sample:s])
+            return NO;
+        if (status == 'wait')
+            break;
+    }
+    if (_pcmAt) {
+        [_pcm replaceBytesInRange:NSMakeRange(0, _pcmAt) withBytes:NULL length:0];
+        _pcmAt = 0;
+    }
+    return YES;
+}
+
+- (int64_t)_finchPriming
+{
+    AudioConverterPrimeInfo prime = {0};
+    UInt32 size = sizeof prime;
+    if (_outFormat.mFormatID == kAudioFormatLinearPCM || !_converter ||
+        AudioConverterGetProperty(_converter, kAudioConverterPrimeInfo, &size, &prime))
+        return 0;
+    return prime.leadingFrames;
+}
+
+- (BOOL)_finchAppendPCM:(CMSampleBufferRef)sample format:(const AudioStreamBasicDescription *)a
+{
+    CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
+    CMItemCount n = CMSampleBufferGetNumSamples(sample);
+    NSMutableData *data = bytes_of(sample);
+    if (!_fsettings) {
+        [self _finchSetWritten:CMSampleBufferGetFormatDescription(sample)];
+        [self _finchFollowStoredAudio:sample at:_audioAt];
+        /* (a frame is one tick, or some when the track began at a higher rate) */
+        double ticks = [self _finchTimescale] / a->mSampleRate;
+        if (ticks < 1 || ticks != floor(ticks))
+            return [self _finchFail:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
+        AVFWrittenSample s = {.size = a->mBytesPerFrame, .count = (uint32_t)(data.length / a->mBytesPerFrame), .duration = (uint32_t)ticks,
+                              .sync = YES, .pts = _audioAt, .dts = _audioAt};
+        _audioAt += (int64_t)s.count * s.duration;
+        return [self _finchWrite:data.bytes length:data.length sample:s];
+    }
+    if (a->mFormatFlags & kAudioFormatFlagIsNonInterleaved && a->mChannelsPerFrame > 1) {
+        /* a channel after the other, to frames */
+        size_t width = a->mBytesPerFrame, channels = a->mChannelsPerFrame;
+        NSMutableData *woven = [NSMutableData dataWithLength:data.length];
+        for (size_t c = 0; c < channels; c++)
+            for (size_t i = 0; i < (size_t)n && (c * (size_t)n + i + 1) * width <= data.length; i++)
+                memcpy((uint8_t *)woven.mutableBytes + (i * channels + c) * width, (const uint8_t *)data.bytes + (c * (size_t)n + i) * width, width);
+        data = woven;
+    }
+    if (!_converter) {
+        AudioStreamBasicDescription in = *a;
+        if (in.mFormatFlags & kAudioFormatFlagIsNonInterleaved) {
+            in.mFormatFlags &= ~(UInt32)kAudioFormatFlagIsNonInterleaved;
+            in.mBytesPerFrame *= in.mChannelsPerFrame;
+            in.mBytesPerPacket = in.mBytesPerFrame;
+        }
+        OSStatus status = [self _finchSetUpConverter:&in];
+        if (status)
+            return [self _finchFail:AVFError(AVErrorEncoderNotFound, [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil])];
+        [self _finchEditAt:pts source:[self _finchPriming]];
+    }
+    [_pcm appendData:data];
+    _framesIn += n;
+    return [self _finchEncodeAudio];
+}
+
+/* Where stored sound plays: its output times, without what's trimmed. Sound that goes on from the last needs no new edit. */
+- (void)_finchFollowStoredAudio:(CMSampleBufferRef)sample at:(int64_t)media
+{
+    CMTimeScale scale = [self _finchTimescale];
+    CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample), out = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+    CMTime trim = kCMTimeZero;
+    CFTypeRef start = CMGetAttachment(sample, kCMSampleBufferAttachmentKey_TrimDurationAtStart, NULL);
+    if (start)
+        trim = CMTimeMakeFromDictionary(start);
+    CMTime last = CMSampleBufferGetOutputDuration(sample);
+    CMTime first = CMTimeAdd(CMTimeMake(media, scale), trim);
+    BOOL same = CMTIME_IS_VALID(_audioOut) && CMTimeCompare(out, _audioOut) == 0 && CMTimeCompare(first, _audioMedia) == 0;
+    if (!same && !(CMTIME_IS_VALID(_audioOut) && !_edits.lastObject->empty && !CMTIME_IS_VALID(_edits.lastObject->duration) &&
+                   CMTimeCompare(out, pts) == 0)) {
+        AVFWrittenEdit *edit = [self _finchEditAt:out source:[self _finchMediaTime:first]];
+        CFNumberRef speed = CMGetAttachment(sample, kCMSampleBufferAttachmentKey_SpeedMultiplier, NULL);
+        if (speed)
+            edit->rate = ((__bridge NSNumber *)speed).doubleValue;
+        if (CMTimeCompare(out, pts) != 0 || start)
+            edit->duration = last;
+    } else if (same && CMTIME_IS_VALID(_edits.lastObject->duration)) {
+        _edits.lastObject->duration = CMTimeAdd(_edits.lastObject->duration, last);
+    }
+    _audioOut = CMTimeAdd(out, last);
+    _audioMedia = CMTimeAdd(first, CMTimeMultiplyByFloat64(last, _edits.lastObject->rate));
+}
+
+#pragma mark Samples as they are
+
+/* A buffer with no samples says what's at a time: an edit, or nothing. */
+- (void)_finchAppendMarker:(CMSampleBufferRef)sample
+{
+    CMTime out = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+    AVFWrittenEdit *last = _edits.lastObject;
+    if (CMGetAttachment(sample, kCMSampleBufferAttachmentKey_EmptyMedia, NULL)) {
+        if (last && !CMTIME_IS_VALID(last->duration))
+            last->duration = CMTimeSubtract(out, last->target);
+        _newPiece = YES;
+    } else if (CMGetAttachment(sample, CFSTR("EditBoundary"), NULL)) {
+        AVFWrittenEdit *edit = [self _finchEditAt:out source:0];
+        CFNumberRef speed = CMGetAttachment(sample, kCMSampleBufferAttachmentKey_SpeedMultiplier, NULL);
+        if (speed)
+            edit->rate = ((__bridge NSNumber *)speed).doubleValue;
+        _pieceTime = CMSampleBufferGetPresentationTimeStamp(sample);
+        _newPiece = YES;
+    }
+}
+
+- (BOOL)_finchAppendStored:(CMSampleBufferRef)sample
+{
+    CMItemCount n = CMSampleBufferGetNumSamples(sample);
+    [self _finchSetWritten:CMSampleBufferGetFormatDescription(sample)];
+    NSData *data = bytes_of(sample);
+    CMItemCount sizeCount = 0, timeCount = 0;
+    CMSampleBufferGetSampleSizeArray(sample, 0, NULL, &sizeCount);
+    CMSampleBufferGetSampleTimingInfoArray(sample, 0, NULL, &timeCount);
+    NSMutableData *sizes = [NSMutableData dataWithLength:(size_t)MAX(sizeCount, 1) * sizeof(size_t)];
+    CMSampleBufferGetSampleSizeArray(sample, sizeCount, sizes.mutableBytes, NULL);
+    const size_t *size = sizes.bytes;
+    NSArray<NSDictionary *> *all = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    BOOL audio = self._finchAudio;
+    const AudioStreamPacketDescription *packets = NULL;
+    size_t packetBytes = 0;
+    if (audio) {
+        CMSampleBufferGetAudioStreamPacketDescriptionsPtr(sample, &packets, &packetBytes);
+        [self _finchFollowStoredAudio:sample at:_audioAt];
+    }
+    const AudioStreamBasicDescription *a = audio && _written ? CMAudioFormatDescriptionGetStreamBasicDescription(_written) : NULL;
+    _stored = YES;
+    size_t at = 0;
+    for (CMItemCount i = 0; i < n; i++) {
+        size_t bytes = sizeCount == 1 ? size[0] : i < sizeCount ? size[i] : 0;
+        CMSampleTimingInfo timing = {kCMTimeInvalid, kCMTimeInvalid, kCMTimeInvalid};
+        CMSampleBufferGetSampleTimingInfo(sample, i, &timing);
+        AVFWrittenSample s = {.count = 1, .size = (uint32_t)bytes, .sync = YES};
+        size_t from = at;
+        if (audio) {
+            if (packets && (size_t)i < packetBytes / sizeof *packets) {
+                from = (size_t)packets[i].mStartOffset;
+                s.size = packets[i].mDataByteSize;
+                s.duration = packets[i].mVariableFramesInPacket;
+            }
+            if (!s.duration)
+                s.duration = CMTIME_IS_NUMERIC(timing.duration) && timing.duration.value > 0 ? (uint32_t)[self _finchMediaTime:timing.duration]
+                             : a && a->mFramesPerPacket                                      ? a->mFramesPerPacket
+                                                                                             : 1;
+            s.pts = s.dts = _audioAt;
+            _audioAt += s.duration;
+        } else {
+            NSDictionary *attachments = i < (CMItemCount)all.count ? all[(NSUInteger)i] : nil;
+            s.sync = !flag_of(attachments, kCMSampleAttachmentKey_NotSync);
+            s.dependency = dependency_of(attachments);
+            /* (pictures played at another speed are written at it: as far apart as they're shown) */
+            CFNumberRef speeds = CMGetAttachment(sample, kCMSampleBufferAttachmentKey_SpeedMultiplier, NULL);
+            double speed = speeds ? ((__bridge NSNumber *)speeds).doubleValue : 1;
+            CMTime pts = timing.presentationTimeStamp, dts = CMTIME_IS_NUMERIC(timing.decodeTimeStamp) ? timing.decodeTimeStamp : pts;
+            if (_newPiece) {
+                /* the first is what a piece is counted from; pieces come after one another */
+                _newPiece = NO;
+                _base = _next;
+                AVFWrittenEdit *edit = _edits.lastObject;
+                if (!edit || CMTIME_IS_VALID(edit->duration))
+                    edit = [self _finchEditAt:pts source:_base];
+                else
+                    edit->source = _base + [self _finchMediaTime:_pieceTime at:speed] - [self _finchMediaTime:pts at:speed];
+                edit->rate = 1;
+                _pieceTime = pts;
+                _pieceDecodeTime = dts;
+            }
+            s.pts = _base + [self _finchMediaTime:pts at:speed] - [self _finchMediaTime:_pieceTime at:speed];
+            s.dts = _base + [self _finchMediaTime:dts at:speed] - [self _finchMediaTime:_pieceDecodeTime at:speed];
+            if (CMTIME_IS_NUMERIC(timing.duration) && timing.duration.value > 0)
+                s.duration = (uint32_t)[self _finchMediaTime:timing.duration at:speed];
+            _next = MAX(_next, MAX(s.pts, s.dts) + (int64_t)MAX(s.duration, 1u));
+        }
+        if (!s.size || from + s.size > data.length || ![self _finchWrite:(const uint8_t *)data.bytes + from length:s.size sample:s])
+            return s.size ? NO : [self _finchFail:AVFError(AVErrorUnknown, nil)];
+        at += bytes;
+    }
+    return YES;
 }
 
 - (BOOL)appendSampleBuffer:(CMSampleBufferRef)sampleBuffer
@@ -444,94 +1069,78 @@ codec_of(NSDictionary *settings)
     AVAssetWriter *w = _fwriter;
     if (!w || w.status != AVAssetWriterStatusWriting)
         return NO;
-    CMItemCount n = CMSampleBufferGetNumSamples(sampleBuffer);
-    if (!n)
+    CVImageBufferRef image = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (image)
+        return [self _finchAppendPixelBuffer:image time:CMSampleBufferGetOutputPresentationTimeStamp(sampleBuffer)];
+    if (!CMSampleBufferGetNumSamples(sampleBuffer)) {
+        [self _finchAppendMarker:sampleBuffer];
         return YES;
-    CMFormatDescriptionRef fd = CMSampleBufferGetFormatDescription(sampleBuffer);
-    CVImageBufferRef ib = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (ib)
-        return [self _finchAppendPixelBuffer:ib time:CMSampleBufferGetPresentationTimeStamp(sampleBuffer)];
-    CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sampleBuffer);
-    size_t total = bb ? CMBlockBufferGetDataLength(bb) : 0;
-    NSMutableData *data = [NSMutableData dataWithLength:total];
-    if (total)
-        CMBlockBufferCopyDataBytes(bb, 0, total, data.mutableBytes);
-    CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
-    CMTimeScale ts = [self _finchTimescale];
-    if ([_ftype isEqualToString:AVMediaTypeAudio] && fd) {
-        const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription(fd);
-        if (a && a->mFormatID == kAudioFormatLinearPCM) {
-            NSData *pcm = _fsettings ? [self _finchConvert:data frames:(UInt32)n from:a] : data;
-            if (!pcm) {
-                [w _finchFailWithError:AVFError(AVErrorUnknown, nil)];
-                return NO;
-            }
-            const AudioStreamBasicDescription *outA = _fsettings ? &_outFormat : a;
-            if (!_written) {
-                CMAudioFormatDescriptionRef wfd = NULL;
-                if (_fsettings)
-                    CMAudioFormatDescriptionCreate(NULL, &_outFormat, 0, NULL, 0, NULL, NULL, &wfd);
-                [self _finchSetWritten:_fsettings ? wfd : fd];
-                if (wfd)
-                    CFRelease(wfd);
-            }
-            uint32_t frames = (uint32_t)(pcm.length / outA->mBytesPerFrame);
-            CMTime t = CMTimeConvertScale(pts, ts, kCMTimeRoundingMethod_RoundHalfAwayFromZero);
-            AVFWrittenSample s = {0, outA->mBytesPerFrame, frames, t.value, 1, YES};
-            return [self _finchWrite:pcm.bytes length:pcm.length sample:s];
-        }
     }
-    if (_fsettings && ![_ftype isEqualToString:AVMediaTypeAudio]) {
-        [w _finchFailWithError:AVFError(AVErrorEncoderNotFound, nil)];
-        return NO;
+    CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sampleBuffer);
+    if (self._finchAudio && format) {
+        const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription(format);
+        if (a && a->mFormatID == kAudioFormatLinearPCM)
+            return [self _finchAppendPCM:sampleBuffer format:a];
     }
-    /* stored samples, as they are */
-    [self _finchSetWritten:fd];
-    size_t sizes[64];
-    CMItemCount sizeCount = 0;
-    CMSampleBufferGetSampleSizeArray(sampleBuffer, 64, sizes, &sizeCount);
-    CFArrayRef atts = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
-    size_t at = 0;
-    for (CMItemCount i = 0; i < n; i++) {
-        size_t size = sizeCount == 1 ? sizes[0] : (i < sizeCount ? sizes[i] : 0);
-        CMSampleTimingInfo timing;
-        CMSampleBufferGetSampleTimingInfo(sampleBuffer, i, &timing);
-        BOOL sync = YES;
-        if (atts && i < CFArrayGetCount(atts)) {
-            CFBooleanRef notSync = CFDictionaryGetValue(CFArrayGetValueAtIndex(atts, i), kCMSampleAttachmentKey_NotSync);
-            sync = !(notSync && CFBooleanGetValue(notSync));
-        }
-        CMTime t = CMTimeConvertScale(timing.presentationTimeStamp, ts, kCMTimeRoundingMethod_RoundHalfAwayFromZero);
-        AVFWrittenSample s = {0, (uint32_t)size, 1, t.value, 0, sync};
-        if (size && at + size <= data.length && ![self _finchWrite:(const uint8_t *)data.bytes + at length:size sample:s])
+    if (_fsettings)
+        return [self _finchFail:AVFError(AVErrorEncoderNotFound, nil)];
+    return [self _finchAppendStored:sampleBuffer];
+}
+
+/* The encoder's last packets, and the last chunk. */
+- (BOOL)_finchFlush
+{
+    if (_flushed)
+        return YES;
+    _flushed = YES;
+    if (_encoder)
+        VTCompressionSessionCompleteFrames(_encoder, kCMTimeInvalid);
+    if (_converter) {
+        _pcmEnds = YES;
+        if (![self _finchEncodeAudio])
             return NO;
-        at += size;
+        AVFWrittenEdit *edit = _edits.lastObject;
+        if (edit && !CMTIME_IS_VALID(edit->duration))
+            edit->duration = CMTimeMake(_framesIn, (int32_t)_inFormat.mSampleRate);
     }
-    return YES;
+    return [self _finchWriteChunk];
 }
 
 #pragma mark The track
 
-- (NSData *)_finchSampleTableQuickTime:(BOOL)quickTime durations:(uint32_t *)durations count:(size_t)count
+- (NSData *)_finchSampleTableQuickTime:(BOOL)quickTime durations:(const uint32_t *)durations shift:(int64_t)shift mediaEnd:(int64_t)mediaEnd
 {
     const AVFWrittenSample *s = _samples.bytes;
     size_t n = _samples.length / sizeof *s;
-    BOOL video = ![_ftype isEqualToString:AVMediaTypeAudio];
+    BOOL audio = self._finchAudio;
     /* stsd */
-    NSData *desc = nil;
-    CMBlockBufferRef bb = NULL;
-    if (_written) {
-        CMMediaType mt = CMFormatDescriptionGetMediaType(_written);
-        if (mt == kCMMediaType_Video)
-            CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(NULL, _written, kCFStringEncodingUTF8,
+    const AudioStreamBasicDescription *format = NULL;
+    NSMutableData *entries = [NSMutableData data];
+    uint32_t entryCount = 0;
+    BOOL uniform = YES;         /* frames of the same size */
+    uint32_t frameSize = 0;
+    for (id each in _descriptions) {
+        CMFormatDescriptionRef written = (__bridge CMFormatDescriptionRef)each;
+        CMBlockBufferRef bb = NULL;
+        CMMediaType mt = CMFormatDescriptionGetMediaType(written);
+        if (mt == kCMMediaType_Video) {
+            uniform = NO;
+            CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(NULL, written, kCFStringEncodingUTF8,
                                                                               quickTime ? NULL : kCMImageDescriptionFlavor_ISOFamily, &bb);
-        else if (mt == kCMMediaType_Audio)
-            CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(NULL, _written,
-                                                                              quickTime ? kCMSoundDescriptionFlavor_QuickTimeMovieV2
-                                                                                        : kCMSoundDescriptionFlavor_ISOFamily,
+        } else if (mt == kCMMediaType_Audio) {
+            const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription(written);
+            BOOL compressed = a && a->mFormatID != kAudioFormatLinearPCM;
+            format = format ?: a;
+            uniform = uniform && a && !compressed && (!frameSize || frameSize == a->mBytesPerFrame);
+            frameSize = a ? a->mBytesPerFrame : 0;
+            CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(NULL, written,
+                                                                              !quickTime   ? kCMSoundDescriptionFlavor_ISOFamily
+                                                                              : compressed ? NULL
+                                                                                           : kCMSoundDescriptionFlavor_QuickTimeMovieV2,
                                                                               &bb);
-    }
-    if (bb) {
+        }
+        if (!bb)
+            continue;
         NSMutableData *d = [NSMutableData dataWithLength:CMBlockBufferGetDataLength(bb)];
         CMBlockBufferCopyDataBytes(bb, 0, d.length, d.mutableBytes);
         /* (the data reference is the first) */
@@ -539,51 +1148,69 @@ codec_of(NSDictionary *settings)
             uint8_t *p = d.mutableBytes;
             p[14] = 0, p[15] = 1;
         }
-        desc = d;
+        [entries appendData:d];
+        entryCount++;
         CFRelease(bb);
     }
     NSData *stsd = full_box('stsd', 0, ^(NSMutableData *d) {
-        w32(d, desc ? 1 : 0);
-        if (desc)
-            [d appendData:desc];
+        w32(d, entryCount);
+        [d appendData:entries];
     });
-    /* stts: per sample (PCM runs count frames) */
-    NSMutableArray *stts = [NSMutableArray array];
-    uint32_t runCount = 0, runDelta = 0;
-    NSMutableData *sttsBody = [NSMutableData data];
-    uint32_t entries = 0;
-    void (^flush)(void) = ^{
-    };
-    (void)flush;
-    (void)stts;
-    for (size_t i = 0; i < count; i++) {
-        uint32_t frames = video ? 1 : s[i].count;
-        uint32_t delta = video ? durations[i] : 1;
-        if (runCount && delta == runDelta) {
-            runCount += frames;
-        } else {
-            if (runCount) {
-                w32(sttsBody, runCount), w32(sttsBody, runDelta);
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:stsd];
+    if (format && format->mFormatID == kAudioFormatMPEG4AAC) {
+        /* every packet needs the one before it */
+        uint32_t packets = 0;
+        while (packets < n && s[packets].description == s[0].description)
+            packets++;
+        [parts addObject:full_box('sgpd', 0x01000000, ^(NSMutableData *d) {
+            w32(d, 'roll'), w32(d, 2), w32(d, 1), w16(d, 0xffff);
+        })];
+        [parts addObject:full_box('sbgp', 0, ^(NSMutableData *d) {
+            w32(d, 'roll'), w32(d, 1), w32(d, packets), w32(d, 1);
+        })];
+    }
+    /* runs of the same value: stts, and ctts when pictures are reordered */
+    NSData * (^runs)(uint32_t, uint32_t (^)(size_t)) = ^(uint32_t type, uint32_t (^value)(size_t)) {
+        NSMutableData *body = [NSMutableData data];
+        uint32_t count = 0, last = 0, entries = 0;
+        for (size_t i = 0; i < n; i++) {
+            uint32_t v = value(i);
+            if (count && v != last) {
+                w32(body, count), w32(body, last);
                 entries++;
+                count = 0;
             }
-            runCount = frames, runDelta = delta;
+            last = v;
+            count += s[i].count;
         }
-    }
-    if (runCount) {
-        w32(sttsBody, runCount), w32(sttsBody, runDelta);
-        entries++;
-    }
-    NSData *sttsBox = full_box('stts', 0, ^(NSMutableData *d) {
-        w32(d, entries);
-        [d appendData:sttsBody];
-    });
-    /* stss for video when some samples aren't sync */
-    BOOL allSync = YES;
-    for (size_t i = 0; i < n; i++)
+        if (count) {
+            w32(body, count), w32(body, last);
+            entries++;
+        }
+        return full_box(type, 0, ^(NSMutableData *d) {
+            w32(d, entries);
+            [d appendData:body];
+        });
+    };
+    [parts addObject:runs('stts', ^(size_t i) { return durations[i]; })];
+    BOOL allSync = YES, reordered = NO, dependencies = NO;
+    int64_t least = 0, most = 0;
+    for (size_t i = 0; i < n; i++) {
+        int64_t offset = s[i].pts + shift - s[i].dts;
         allSync &= s[i].sync;
-    NSData *stss = nil;
-    if (video && !allSync)
-        stss = full_box('stss', 0, ^(NSMutableData *d) {
+        reordered |= s[i].pts != s[i].dts;
+        dependencies |= s[i].dependency != 0;
+        least = MIN(least, offset), most = MAX(most, offset);
+    }
+    if (reordered) {
+        [parts addObject:runs('ctts', ^(size_t i) { return (uint32_t)(int32_t)(s[i].pts + shift - s[i].dts); })];
+        if (quickTime)
+            [parts addObject:full_box('cslg', 0, ^(NSMutableData *d) {
+                w32(d, (uint32_t)-least), w32(d, (uint32_t)(int32_t)least), w32(d, (uint32_t)most), w32(d, 0), w32(d, (uint32_t)mediaEnd);
+            })];
+    }
+    if (!audio && !allSync)
+        [parts addObject:full_box('stss', 0, ^(NSMutableData *d) {
             uint32_t k = 0;
             for (size_t i = 0; i < n; i++)
                 k += s[i].sync;
@@ -591,51 +1218,47 @@ codec_of(NSDictionary *settings)
             for (size_t i = 0; i < n; i++)
                 if (s[i].sync)
                     w32(d, (uint32_t)i + 1);
-        });
-    /* chunks: a run of contiguous samples each */
-    NSMutableData *chunkOffsets = [NSMutableData data];
-    NSMutableData *stscBody = [NSMutableData data];
-    uint32_t chunks = 0, stscEntries = 0, lastPer = 0;
+        })];
+    if (!audio && dependencies && !allSync)
+        [parts addObject:full_box('sdtp', 0, ^(NSMutableData *d) {
+            for (size_t i = 0; i < n; i++)
+                w8(d, s[i].dependency);
+        })];
+    /* chunks */
+    NSMutableData *chunkOffsets = [NSMutableData data], *stscBody = [NSMutableData data];
+    uint32_t chunks = 0, stscEntries = 0, lastPer = 0, lastDescription = 0;
     BOOL wide = NO;
     for (size_t i = 0; i < n;) {
         size_t j = i;
-        uint64_t end = s[i].offset + (uint64_t)s[i].size * s[i].count;
-        uint32_t per = s[i].count;
-        while (j + 1 < n && s[j + 1].offset == end) {
-            j++;
-            end += (uint64_t)s[j].size * s[j].count;
+        uint32_t per = 0;
+        for (; j < n && s[j].chunk == s[i].chunk; j++)
             per += s[j].count;
-        }
         chunks++;
-        uint64_t off = s[i].offset;
-        [chunkOffsets appendBytes:&off length:8];
-        wide |= off > UINT32_MAX;
-        if (per != lastPer) {
-            w32(stscBody, chunks), w32(stscBody, per), w32(stscBody, 1);
+        [chunkOffsets appendBytes:&s[i].offset length:8];
+        wide |= s[i].offset > UINT32_MAX;
+        if (per != lastPer || s[i].description != lastDescription) {
+            w32(stscBody, chunks), w32(stscBody, per), w32(stscBody, s[i].description + 1);
             stscEntries++;
             lastPer = per;
+            lastDescription = s[i].description;
         }
-        i = j + 1;
+        i = j;
     }
-    NSData *stsc = full_box('stsc', 0, ^(NSMutableData *d) {
+    [parts addObject:full_box('stsc', 0, ^(NSMutableData *d) {
         w32(d, stscEntries);
         [d appendData:stscBody];
-    });
-    NSData *stsz = full_box('stsz', 0, ^(NSMutableData *d) {
-        if (!video && n) {
-            w32(d, s[0].size);
-            uint32_t frames = 0;
-            for (size_t i = 0; i < n; i++)
-                frames += s[i].count;
-            w32(d, frames);
-        } else {
-            w32(d, 0), w32(d, (uint32_t)n);
-            for (size_t i = 0; i < n; i++)
+    })];
+    [parts addObject:full_box('stsz', 0, ^(NSMutableData *d) {
+        uint32_t frames = 0;
+        for (size_t i = 0; i < n; i++)
+            frames += s[i].count;
+        w32(d, uniform ? s[0].size : 0), w32(d, frames);
+        for (size_t i = 0; i < n && !uniform; i++)
+            for (uint32_t k = 0; k < s[i].count; k++)
                 w32(d, s[i].size);
-        }
-    });
+    })];
     const uint64_t *offs = chunkOffsets.bytes;
-    NSData *stco = full_box(wide ? 'co64' : 'stco', 0, ^(NSMutableData *d) {
+    [parts addObject:full_box(wide ? 'co64' : 'stco', 0, ^(NSMutableData *d) {
         w32(d, chunks);
         for (uint32_t i = 0; i < chunks; i++) {
             if (wide)
@@ -643,11 +1266,7 @@ codec_of(NSDictionary *settings)
             else
                 w32(d, (uint32_t)offs[i]);
         }
-    });
-    NSMutableArray *parts = [NSMutableArray arrayWithObjects:stsd, sttsBox, nil];
-    if (stss)
-        [parts addObject:stss];
-    [parts addObjectsFromArray:@[ stsc, stsz, stco ]];
+    })];
     return boxes('stbl', parts);
 }
 
@@ -657,7 +1276,7 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     return full_box('hdlr', 0, ^(NSMutableData *d) {
         w32(d, quickTime ? component : 0);
         w32(d, subtype);
-        w32(d, quickTime && component == 'mhlr' ? 'appl' : 0), w32(d, 0), w32(d, 0);
+        w32(d, quickTime ? 'appl' : 0), w32(d, 0), w32(d, 0);
         NSData *n = [name dataUsingEncoding:NSUTF8StringEncoding];
         if (quickTime)
             w8(d, (uint32_t)n.length);
@@ -667,42 +1286,119 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     });
 }
 
+/* Encoded pictures' decode times are their times in order. */
+static int
+by_time(const void *a, const void *b)
+{
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
 - (NSData *)_finchTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
                     sessionEnd:(CMTime)end quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *,NSArray<NSNumber *> *> *)trackReferences
                      duration:(int64_t *)durationOut
 {
-    const AVFWrittenSample *s = _samples.bytes;
+    AVFWrittenSample *s = _samples.mutableBytes;
     size_t n = _samples.length / sizeof *s;
     if (!n)
         return nil;
-    BOOL video = ![_ftype isEqualToString:AVMediaTypeAudio];
+    BOOL audio = self._finchAudio, video = [_ftype isEqualToString:AVMediaTypeVideo];
     CMTimeScale ts = [self _finchTimescale];
-    int64_t startValue = CMTIME_IS_VALID(start) ? CMTimeConvertScale(start, ts, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value : 0;
-    /* durations: until the next sample; the last until the session's end */
-    uint32_t *durations = calloc(n, sizeof(uint32_t));
-    uint64_t mediaDuration = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (!video) {
-            durations[i] = 1;
-            mediaDuration += s[i].count;
-            continue;
-        }
-        int64_t next;
-        if (i + 1 < n)
-            next = s[i + 1].time;
-        else if (CMTIME_IS_VALID(end))
-            next = CMTimeConvertScale(end, ts, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
-        else
-            next = s[i].time + (i ? (int64_t)durations[i - 1] : ts / 30);
-        durations[i] = next > s[i].time ? (uint32_t)(next - s[i].time) : 1;
-        mediaDuration += durations[i];
+    if (!CMTIME_IS_NUMERIC(start))
+        start = kCMTimeZero;
+    /* stored pictures out of order without decode times get them */
+    BOOL ordered = YES;
+    for (size_t i = 1; i < n; i++)
+        ordered &= s[i].dts >= s[i - 1].dts;
+    if (!ordered) {
+        int64_t *times = calloc(n, sizeof *times);
+        for (size_t i = 0; i < n; i++)
+            times[i] = s[i].pts;
+        qsort(times, n, sizeof *times, by_time);
+        for (size_t i = 0; i < n; i++)
+            s[i].dts = times[i];
+        free(times);
     }
-    int64_t trackDuration = (int64_t)llround((double)mediaDuration * movieTimescale / ts);
+    /* durations: until the next sample; the last its own, or until the session's end, or as long as the one before */
+    uint32_t *durations = calloc(n, sizeof(uint32_t));
+    int64_t mediaDuration = 0, mediaEnd = 0, shift = 0, latest = 0;
+    AVFWrittenEdit *lastEdit = _edits.lastObject;
+    for (size_t i = 0; i < n; i++)
+        latest = MAX(latest, s[i].pts);
+    for (size_t i = 0; i < n; i++) {
+        if (audio) {
+            durations[i] = s[i].duration;
+        } else if (i + 1 < n) {
+            durations[i] = (uint32_t)MAX(s[i + 1].dts - s[i].dts, 0);
+        } else {
+            int64_t left = 0;
+            if (s[i].duration)
+                left = s[i].duration;
+            else if (CMTIME_IS_NUMERIC(end) && lastEdit)
+                left = [self _finchMediaTime:CMTimeSubtract(end, lastEdit->target)] + lastEdit->source - latest;
+            if (left <= 0)
+                left = i ? durations[i - 1] : ts / 15;
+            durations[i] = (uint32_t)left;
+        }
+        mediaDuration += (int64_t)durations[i] * s[i].count;
+        mediaEnd = MAX(mediaEnd, s[i].pts + (int64_t)durations[i] * s[i].count);
+        shift = MAX(shift, s[i].dts - s[i].pts);
+    }
+    if (quickTime)
+        shift = 0;      /* (its composition offsets are signed) */
+    /* the edits, in the session */
+    NSMutableData *list = [NSMutableData data];
+    __block uint32_t entries = 0;
+    int64_t (^movieTime)(CMTime) = ^(CMTime t) {
+        return CMTimeConvertScale(CMTimeSubtract(t, start), (int32_t)movieTimescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    };
+    int64_t at = 0, began = 0;
+    AVFWrittenEdit *before = nil;       /* the entry before, while more can go on from it */
+    CMTime ended = kCMTimeInvalid;
+    uint32_t rate = 0, first = 0;
+    for (AVFWrittenEdit *edit in _edits) {
+        CMTime from = edit->target, length = edit->duration;
+        if (!CMTIME_IS_NUMERIC(length))
+            length = CMTimeMake(mediaEnd - edit->source, ts);
+        CMTime to = CMTimeAdd(from, length);
+        int64_t source = edit->source;
+        if (CMTIME_IS_NUMERIC(end) && CMTimeCompare(to, end) > 0)
+            to = end;
+        if (CMTimeCompare(from, start) < 0) {
+            source += [self _finchMediaTime:CMTimeMultiplyByFloat64(CMTimeSubtract(start, from), edit->rate)];
+            from = start;
+        }
+        int64_t a = movieTime(from), b = movieTime(to);
+        if (b <= a)
+            continue;
+        if (a > at) {
+            w32(list, (uint32_t)(a - at)), w32(list, UINT32_MAX), w32(list, 0x10000);
+            entries++;
+        }
+        CMTime media = CMTimeMake(source, ts);
+        if (before && a == at && before->rate == edit->rate && CMTimeCompare(media, ended) == 0) {
+            /* the media goes on too: one entry */
+            list.length -= 12;
+            entries--;
+            a = began;
+        } else {
+            first = (uint32_t)(source + shift);
+            rate = (uint32_t)lround(edit->rate * 65536);
+        }
+        w32(list, (uint32_t)(b - a)), w32(list, first), w32(list, rate);
+        entries++;
+        before = edit;
+        began = a;
+        ended = CMTimeAdd(media, edit->rate == 1 ? CMTimeSubtract(to, from) : CMTimeMultiplyByFloat64(CMTimeSubtract(to, from), edit->rate));
+        at = b;
+    }
+    int64_t trackDuration = at;
     *durationOut = trackDuration;
-    int64_t firstTime = video ? s[0].time : s[0].time;
-    NSData *stbl = [self _finchSampleTableQuickTime:quickTime durations:durations count:n];
+    NSData *stbl = [self _finchSampleTableQuickTime:quickTime durations:durations shift:shift mediaEnd:mediaEnd];
     free(durations);
-    NSData *tkhd = full_box('tkhd', 0xF, ^(NSMutableData *d) {
+    uint32_t flags = (quickTime ? 0xE : 0) | (_fenabled ? 1 : 0);
+    CMVideoDimensions dim = video && _written ? CMVideoFormatDescriptionGetDimensions(_written) : (CMVideoDimensions){0, 0};
+    NSData *tkhd = full_box('tkhd', flags, ^(NSMutableData *d) {
         uint32_t now = (uint32_t)([[NSDate date] timeIntervalSince1970] + 2082844800.0);
         w32(d, now), w32(d, now);
         w32(d, trackID), w32(d, 0);
@@ -711,18 +1407,11 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
         w16(d, 0), w16(d, (uint16_t)alternateGroup);
         w16(d, (uint32_t)lround(self->_volume * 256)), w16(d, 0);
         matrix(d, self->_transform);
-        if (video && self->_written) {
-            CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(self->_written);
-            w32(d, (uint32_t)dim.width << 16), w32(d, (uint32_t)dim.height << 16);
-        } else {
-            w32(d, 0), w32(d, 0);
-        }
+        w32(d, (uint32_t)dim.width << 16), w32(d, (uint32_t)dim.height << 16);
     });
     NSData *elst = full_box('elst', 0, ^(NSMutableData *d) {
-        w32(d, 1);
-        w32(d, (uint32_t)trackDuration);
-        w32(d, (uint32_t)(firstTime - startValue > 0 ? firstTime - startValue : 0));
-        w32(d, 0x10000);
+        w32(d, entries);
+        [d appendData:list];
     });
     NSData *mdhd = full_box('mdhd', 0, ^(NSMutableData *d) {
         uint32_t now = (uint32_t)([[NSDate date] timeIntervalSince1970] + 2082844800.0);
@@ -730,12 +1419,12 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
         w32(d, (uint32_t)ts), w32(d, (uint32_t)mediaDuration);
         w16(d, writer_language_code(self->_language)), w16(d, 0);
     });
-    NSData *mediaHeader = video ? full_box('vmhd', 1, ^(NSMutableData *d) {
-        w16(d, 0x40), w16(d, 0x8000), w16(d, 0x8000), w16(d, 0x8000);
+    NSData *mediaHeader = !audio ? full_box('vmhd', 1, ^(NSMutableData *d) {
+        w16(d, quickTime ? 0x40 : 0);
+        for (int k = 0; k < 3; k++)
+            w16(d, quickTime ? 0x8000 : 0);
     })
-                                : full_box('smhd', 0, ^(NSMutableData *d) {
-                                      w32(d, 0);
-                                  });
+                                 : full_box('smhd', 0, ^(NSMutableData *d) { w32(d, 0); });
     NSData *dinf = boxes('dinf', @[ full_box('dref', 0, ^(NSMutableData *d) {
                              w32(d, 1);
                              [d appendData:full_box(quickTime ? 'alis' : 'url ', 1, ^(NSMutableData *x) {
@@ -746,10 +1435,19 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
         [minf addObject:hdlr_box(YES, 'dhlr', 'alis', @"Core Media Data Handler")];
     [minf addObjectsFromArray:@[ dinf, stbl ]];
     NSData *mdia = boxes('mdia', @[
-        mdhd, hdlr_box(quickTime, 'mhlr', video ? 'vide' : 'soun', video ? @"Core Media Video" : @"Core Media Audio"),
+        mdhd, hdlr_box(quickTime, 'mhlr', audio ? 'soun' : 'vide', audio ? @"Core Media Audio" : @"Core Media Video"),
         boxes('minf', minf)
     ]);
-    NSMutableArray *trak = [NSMutableArray arrayWithObjects:tkhd, boxes('edts', @[ elst ]), mdia, nil];
+    NSMutableArray *trak = [NSMutableArray arrayWithObject:tkhd];
+    if (quickTime && video) {
+        NSMutableArray *sizes = [NSMutableArray array];
+        for (NSNumber *kind in @[ @((uint32_t)'clef'), @((uint32_t)'prof'), @((uint32_t)'enof') ])
+            [sizes addObject:full_box(kind.unsignedIntValue, 0, ^(NSMutableData *d) {
+                w32(d, (uint32_t)dim.width << 16), w32(d, (uint32_t)dim.height << 16);
+            })];
+        [trak addObject:boxes('tapt', sizes)];
+    }
+    [trak addObjectsFromArray:@[ boxes('edts', @[ elst ]), mdia ]];
     NSMutableArray *references = [NSMutableArray array];
     [trackReferences enumerateKeysAndObjectsUsingBlock:^(NSString *type, NSArray<NSNumber *> *ids, BOOL *stop) {
         if (type.length != 4 || !ids.count)
@@ -902,6 +1600,11 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
 
 - (instancetype)initWithURL:(NSURL *)outputURL fileType:(AVFileType)outputFileType error:(NSError **)outError
 {
+    NSArray *types = @[ AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP ];
+    if (![types containsObject:outputFileType])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriter initWithURL:fileType:error:] Invalid file type UTI.  Available file types are: %@",
+                           [types componentsJoinedByString:@", "]];
     if ((self = [super init])) {
         _furl = [outputURL copy];
         _ffileType = [outputFileType copy];
@@ -963,13 +1666,15 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
 
 - (BOOL)canApplyOutputSettings:(NSDictionary<NSString *, id> *)outputSettings forMediaType:(AVMediaType)mediaType
 {
-    return [AVAssetWriterInput _finchCanWriteSettings:outputSettings mediaType:mediaType];
+    return [AVAssetWriterInput _finchCanWriteSettings:outputSettings mediaType:mediaType fileType:_ffileType];
 }
 
 - (BOOL)canAddInput:(AVAssetWriterInput *)input
 {
+    /* (samples as they are need a format to go by, but in QuickTime files) */
     return _fstatus == AVAssetWriterStatusUnknown && input && ![_finputs containsObject:input] &&
-           [AVAssetWriterInput _finchCanWriteSettings:input.outputSettings mediaType:input.mediaType];
+           (input.outputSettings || input.sourceFormatHint || [self _finchQuickTime]) &&
+           [AVAssetWriterInput _finchCanWriteSettings:input.outputSettings mediaType:input.mediaType fileType:_ffileType];
 }
 
 - (void)addInput:(AVAssetWriterInput *)input
@@ -1031,7 +1736,10 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     return references;
 }
 
-- (BOOL)_finchQuickTime { return ![_ffileType isEqualToString:AVFileTypeMPEG4] && ![_ffileType isEqualToString:AVFileTypeAppleM4V] && ![_ffileType isEqualToString:AVFileTypeAppleM4A]; }
+- (BOOL)_finchQuickTime
+{
+    return ![@[ AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP ] containsObject:_ffileType];
+}
 
 - (void)_finchFailWithError:(NSError *)error
 {
@@ -1062,7 +1770,15 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     if (qt) {
         w32(ftyp, 'qt  '), w32(ftyp, 0), w32(ftyp, 'qt  ');
     } else {
-        w32(ftyp, 'mp42'), w32(ftyp, 1), w32(ftyp, 'mp41'), w32(ftyp, 'mp42'), w32(ftyp, 'isom');
+        BOOL phone = [_ffileType isEqualToString:AVFileType3GPP], audio = [_ffileType isEqualToString:AVFileTypeAppleM4A];
+        if (phone)
+            w32(ftyp, '3gp4'), w32(ftyp, 0), w32(ftyp, 'isom'), w32(ftyp, '3gp4');
+        else if (audio)
+            w32(ftyp, 'M4A '), w32(ftyp, 0), w32(ftyp, 'M4A '), w32(ftyp, 'isom'), w32(ftyp, 'mp42');
+        else if ([_ffileType isEqualToString:AVFileTypeAppleM4V])
+            w32(ftyp, 'M4V '), w32(ftyp, 1), w32(ftyp, 'isom'), w32(ftyp, 'M4V '), w32(ftyp, 'mp42');
+        else
+            w32(ftyp, 'mp42'), w32(ftyp, 1), w32(ftyp, 'isom'), w32(ftyp, 'mp41'), w32(ftyp, 'mp42');
     }
     [head appendData:box('ftyp', ftyp)];
     w32(head, 8), w32(head, 'wide');
@@ -1160,6 +1876,13 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
 
 - (void)_finchFinish
 {
+    for (AVAssetWriterInput *input in _finputs)
+        if (![input _finchFlush]) {
+            [self _finchFailWithError:AVFError(AVErrorUnknown, nil)];
+            fclose(_ffile);
+            _ffile = NULL;
+            return;
+        }
     BOOL qt = [self _finchQuickTime];
     uint32_t movieTimescale = 600;
     for (AVAssetWriterInput *input in _finputs)

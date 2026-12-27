@@ -285,7 +285,7 @@ displayed(AVFSegment *s, const AVFSample *sample)
         return;
     CMBlockBufferRef block = block_of(segment->data, s.offset, s.size);
     CMTime pts = media_time(t, s.decodeTime + s.compositionOffset);
-    CMSampleTimingInfo timing = {media_time(t, s.duration), pts, _reorders ? media_time(t, s.decodeTime) : kCMTimeInvalid};
+    CMSampleTimingInfo timing = {media_time(t, s.duration), pts, _reorders || t->hasDependencies ? media_time(t, s.decodeTime) : kCMTimeInvalid};
     size_t size = s.size;
     CMSampleBufferRef buffer = NULL;
     CMSampleBufferCreate(NULL, block, true, NULL, NULL, description_of(t, s.description), 1, 1, &timing, 1, &size, &buffer);
@@ -322,6 +322,13 @@ displayed(AVFSegment *s, const AVFSample *sample)
     CMTime out = output_time(segment, pts);
     if (CMTimeCompare(out, pts) != 0)
         CMSampleBufferSetOutputPresentationTimeStamp(buffer, out);
+    if (CMTimeCompare(segment->source.duration, segment->target.duration) != 0) {
+        double lasts = CMTimeGetSeconds(CMTimeSubtract(output_time(segment, CMTimeAdd(pts, timing.duration)), out));
+        if (lasts > 0) {
+            double speed = CMTimeGetSeconds(timing.duration) / lasts;
+            CMSetAttachment(buffer, kCMSampleBufferAttachmentKey_SpeedMultiplier, (__bridge CFNumberRef)@(speed), kCMAttachmentMode_ShouldPropagate);
+        }
+    }
     [_queue addObject:(__bridge_transfer id)buffer];
     _queuedAny = YES;
 }
@@ -459,7 +466,8 @@ displayed(AVFSegment *s, const AVFSample *sample)
             _phase = 1;
             if (_video) {
                 CMSampleBufferRef edit = marker(s->source.start, CFSTR("EditBoundary"), kCFBooleanTrue);
-                CMSampleBufferSetOutputPresentationTimeStamp(edit, s->target.start);
+                if (CMTimeCompare(s->source.start, s->target.start) != 0)
+                    CMSampleBufferSetOutputPresentationTimeStamp(edit, s->target.start);
                 [_queue addObject:(__bridge_transfer id)edit];
                 [self _finchFindSamplesOf:s];
                 _queuedAny = NO;

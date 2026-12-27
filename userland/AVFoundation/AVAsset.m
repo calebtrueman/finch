@@ -241,7 +241,7 @@ asset_keys(void)
         CMTimeRange target = CMTimeRangeMake(CMTimeMake(at, (int32_t)ts), CMTimeMake(e.duration, (int32_t)ts));
         AVAssetTrackSegment *s;
         if (e.mediaTime < 0) {
-            s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, kCMTimeInvalid), target}
+            s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, target.duration), target}
                                                             empty:YES];
         } else {
             CMTime d = e.rate > 0 && e.rate != 1 ? CMTimeMultiplyByFloat64(target.duration, e.rate) : target.duration;

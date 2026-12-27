@@ -353,3 +353,27 @@ or faster has exactly the length it should; macOS's comes out up to 1% short.
 
 Open: metadata tracks, tagged buffers and render hints in custom compositors, sample references
 from compositions, the Core Animation tool, audio taps.
+
+## 2026-12-27: writing and exporting
+
+`AVAssetWriter` encodes: H.264 through VideoToolbox and JPEG; AAC, Apple Lossless, FLAC and linear
+PCM through AudioToolbox, with the encoder's priming left out by an edit, as in Apple's files. It
+writes MOV, MP4, M4V, M4A and 3GP, with several sample descriptions in a track, edit lists for
+media that starts late or is cut by the session, composition offsets, roll groups and sample
+dependencies. Stored samples go through as they are. Settings that macOS refuses raise its
+exceptions. CoreMedia's sound descriptions cover Apple Lossless, FLAC, Opus and AC-3 to the byte.
+
+`AVAssetExportSession` has passthrough and the 16 presets that make H.264 and AAC. Compositions,
+video compositions, audio mixes, time ranges, transforms, frame-rate limits, length limits and
+metadata all go in. H.264 and AAC that fit a preset are kept as they are, as macOS keeps them.
+
+`avexport-media-test` writes, composes, exports and reads back: tracks, timing, every picture's time
+and which picture it is, and how loud the sound is are the same on macOS and Finch.
+
+Differences from macOS: no B-frames, so media times start at 0 and files differ in size; JPEG
+pictures keep the colours they were given, where macOS moves them a little; the last frames of
+an M4A exported again stay.
+
+Open: the HEVC and ProRes presets (they aren't listed as compatible; asked for, they fail with
+"encoder not found"), the animation tool in exports, Opus in the writer, WAVE, AIFF, CAF and AMR files
+from the writer, fragmented movies, `AVMutableMovie`.

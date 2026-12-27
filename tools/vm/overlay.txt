@@ -509,6 +509,7 @@ build/userland/finch-avcapture-test /usr/local/bin/finch-avcapture-test
 build/userland/finch-coreaudio-hal-test /usr/local/bin/finch-coreaudio-hal-test
 build/userland/finch-avcomposition-test /usr/local/bin/finch-avcomposition-test
 build/userland/finch-avcompose-test /usr/local/bin/finch-avcompose-test
+build/userland/finch-avexport-media-test /usr/local/bin/finch-avexport-media-test
 build/userland/finch-avaudiomix-test /usr/local/bin/finch-avaudiomix-test
 build/userland/finch-avmetadata-group-test /usr/local/bin/finch-avmetadata-group-test
 build/userland/finch-avaudiomix-output-test /usr/local/bin/finch-avaudiomix-output-test
