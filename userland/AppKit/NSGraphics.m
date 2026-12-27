@@ -2,7 +2,7 @@
 /*
  * The NSGraphics.h functions: rect filling, framing and clipping in the
  * current context (filled with NSCompositingOperationCopy, as Apple's), tiled
- * rects and the classic bezels, window depths, and NSBeep.
+ * rects and the classic bezels, and window depths.
  */
 #import "AppKitDrawing.h"
 
@@ -149,7 +149,6 @@ NSDrawWindowBackground(NSRect rect)
 
 void NSHighlightRect(NSRect rect) { NSRectFillUsingOperation(rect, NSCompositingOperationXOR); }
 void NSSetFocusRingStyle(NSFocusRingPlacement placement) {}
-void NSBeep(void) {}
 void NSDisableScreenUpdates(void) {}
 void NSEnableScreenUpdates(void) {}
 void

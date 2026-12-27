@@ -1,37 +1,54 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * NSSound: a sound from a file or data, played through AudioToolbox's system sounds.
- * Sounds are found by name as on macOS (the app's resources, then ~/Library/Sounds,
- * /Library/Sounds and /System/Library/Sounds). Durations are read from WAVE, AIFF and
- * CAF headers. With no audio device (Finch has no audio driver yet) playing still
- * runs its course: the delegate hears that it finished.
+ * NSSound: a sound from a file or data, played by AVAudioPlayer, so volume, pausing, looping
+ * and the device are its. Sounds are found by name as on macOS (the app's resources, then
+ * ~/Library/Sounds, /Library/Sounds and /System/Library/Sounds). Durations are read from WAVE,
+ * AIFF and CAF headers, else they're the player's. With no audio device playing still runs
+ * its course: the delegate hears that it finished. NSBeep plays the alert sound.
  */
 #import "AppKit_Finch.h"
-#import <AudioToolbox/AudioToolbox.h>
+#import <AVFAudio/AVAudioPlayer.h>
+#import <AudioToolbox/AudioServices.h>
 #include <dlfcn.h>
 
-/* AudioToolbox, loaded when a sound first plays (AppKit is built before it). */
-static OSStatus (*create_sound)(CFURLRef, SystemSoundID *);
-static OSStatus (*dispose_sound)(SystemSoundID);
-static OSStatus (*add_completion)(SystemSoundID, CFRunLoopRef, CFStringRef, AudioServicesSystemSoundCompletionProc, void *);
-static void (*play_sound)(SystemSoundID);
-
-static BOOL
-audio_toolbox(void)
+/* A framework from the same system as this one (AppKit is built before these, and loads them
+   when a sound first plays): beside macOS's, where tests run, Finch's never plays with macOS's. */
+static void *
+sibling(const char *name)
 {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      void *h = dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", RTLD_LAZY);
-      if (!h)
-          return;
-      create_sound = dlsym(h, "AudioServicesCreateSystemSoundID");
-      dispose_sound = dlsym(h, "AudioServicesDisposeSystemSoundID");
-      add_completion = dlsym(h, "AudioServicesAddSystemSoundCompletion");
-      play_sound = dlsym(h, "AudioServicesPlaySystemSound");
-    });
-    return create_sound && play_sound;
+    Dl_info i;
+    const char *root = dladdr((void *)sibling, &i) ? strstr(i.dli_fname, "/System/Library/Frameworks/") : NULL;
+    char path[PATH_MAX];
+    if (!root)
+        return NULL;
+    snprintf(path, sizeof path, "%.*s/System/Library/Frameworks/%s.framework/%s", (int)(root - i.dli_fname), i.dli_fname, name, name);
+    return dlopen(path, RTLD_LAZY);
 }
 
+void
+NSBeep(void)
+{
+    static dispatch_once_t once;
+    static void (*play)(SystemSoundID);
+    dispatch_once(&once, ^{
+      void *h = sibling("AudioToolbox");
+      play = h ? dlsym(h, "AudioServicesPlayAlertSound") : NULL;
+    });
+    if (play)
+        play(kSystemSoundID_UserPreferredAlert);
+}
+
+static Class
+player_class(void)
+{
+    static dispatch_once_t once;
+    static Class c;
+    dispatch_once(&once, ^{
+      if (sibling("AVFAudio"))
+          c = NSClassFromString(@"AVAudioPlayer");
+    });
+    return c;
+}
 
 static NSMutableDictionary *named_sounds;
 
@@ -108,6 +125,9 @@ header_duration(NSData *d)
     return 0;
 }
 
+@interface NSSound () <AVAudioPlayerDelegate>
+@end
+
 @implementation NSSound {
     NSString *_name;
     NSURL *_url;
@@ -116,7 +136,7 @@ header_duration(NSData *d)
     float _volume;
     BOOL _loops, _playing, _paused;
     NSTimeInterval _duration, _started, _offset;
-    SystemSoundID _sound;
+    AVAudioPlayer *_player;
     NSString *_device;
     NSArray *_channels;
 }
@@ -201,8 +221,9 @@ header_duration(NSData *d)
 
 - (void)dealloc
 {
-    if (_sound && dispose_sound)
-        dispose_sound(_sound);
+    _player.delegate = nil;
+    [_player stop];
+    [_player release];
     if (_name && named_sounds[_name] == self)
         [named_sounds removeObjectForKey:_name];
     [_name release];
@@ -233,17 +254,44 @@ header_duration(NSData *d)
 
 - (id<NSSoundDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSSoundDelegate>)delegate { _delegate = delegate; }
-- (NSTimeInterval)duration { return _duration; }
+/* (made when it's needed: nil without AVFAudio, or for what it can't read) */
+- (AVAudioPlayer *)_finchPlayer
+{
+    if (!_player) {
+        _player = [[player_class() alloc] initWithData:_data error:NULL];
+        _player.delegate = self;
+        _player.volume = _volume;
+        if (_device)
+            _player.currentDevice = _device;
+    }
+    return _player;
+}
+
+- (NSTimeInterval)duration
+{
+    if (!_duration)
+        _duration = [self _finchPlayer].duration;
+    return _duration;
+}
 - (float)volume { return _volume; }
-- (void)setVolume:(float)volume { _volume = volume; }
+- (void)setVolume:(float)volume 
+{
+    _volume = volume;
+    _player.volume = volume;
+}
 - (BOOL)loops { return _loops; }
-- (void)setLoops:(BOOL)loops { _loops = loops; }
+- (void)setLoops:(BOOL)loops 
+{
+    _loops = loops;
+    _player.numberOfLoops = loops ? -1 : 0;
+}
 - (BOOL)isPlaying { return _playing && !_paused; }
 - (NSString *)playbackDeviceIdentifier { return _device; }
 - (void)setPlaybackDeviceIdentifier:(NSString *)d
 {
     [_device autorelease];
     _device = [d copy];
+    _player.currentDevice = d;
 }
 - (NSArray *)channelMapping { return _channels; }
 - (void)setChannelMapping:(NSArray *)m
@@ -254,70 +302,61 @@ header_duration(NSData *d)
 
 - (NSTimeInterval)currentTime
 {
+    if (_player)
+        return _player.currentTime;
     if (!_playing)
         return _offset;
     return _paused ? _offset : MIN(_duration, _offset + CFAbsoluteTimeGetCurrent() - _started);
 }
 
-- (void)setCurrentTime:(NSTimeInterval)t { _offset = t; }
-
-static void
-finished(SystemSoundID sid, void *info)
+- (void)setCurrentTime:(NSTimeInterval)t
 {
-    NSSound *s = (NSSound *)info;
-    dispatch_async(dispatch_get_main_queue(), ^{ [s _finchFinished]; });
+    if ([self _finchPlayer])
+        _player.currentTime = t;
+    else
+        _offset = t;
 }
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag { [self _finchFinished]; }
 
 - (void)_finchFinished
 {
     if (!_playing || _paused)
         return;
-    /* the end, after the sound's length (at once on a device that played nothing) */
-    NSTimeInterval left = _duration - (CFAbsoluteTimeGetCurrent() - _started) - _offset;
-    if (left > 0.01) {
-        [self performSelector:@selector(_finchFinished) withObject:nil afterDelay:left];
-        return;
-    }
-    if (_loops) {
-        _offset = 0;
-        _playing = NO;
-        [self play];
-        return;
+    if (!_player) { /* the end, after the sound's length */
+        NSTimeInterval left = _duration - (CFAbsoluteTimeGetCurrent() - _started) - _offset;
+        if (left > 0.01) {
+            [self performSelector:@selector(_finchFinished) withObject:nil afterDelay:left];
+            return;
+        }
+        if (_loops) {
+            _offset = 0;
+            _playing = NO;
+            [self play];
+            [self release];
+            return;
+        }
     }
     _playing = NO;
     _offset = 0;
     id<NSSoundDelegate> d = _delegate;
-    [self retain];
     if ([d respondsToSelector:@selector(sound:didFinishPlaying:)])
         [d sound:self didFinishPlaying:YES];
-    [self release];
-    [self release]; /* the play's own */
+    [self autorelease]; /* the play's own */
 }
 
 - (BOOL)play
 {
     if (_playing)
         return NO;
-    if (!_sound) {
-        NSURL *url = _url;
-        if (!url) {
-            NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
-            [_data writeToFile:tmp atomically:NO];
-            url = [NSURL fileURLWithPath:tmp];
-        }
-        if (audio_toolbox()) {
-            create_sound((CFURLRef)url, &_sound);
-            if (add_completion)
-                add_completion(_sound, NULL, NULL, finished, self);
-        }
-    }
     _playing = YES;
     _paused = NO;
     _started = CFAbsoluteTimeGetCurrent();
     [self retain]; /* a playing sound lives until it ends, as Apple's */
-    if (_sound && play_sound)
-        play_sound(_sound);
-    else
+    if ([self _finchPlayer]) {
+        _player.numberOfLoops = _loops ? -1 : 0;
+        [_player play];
+    } else
         [self performSelector:@selector(_finchFinished) withObject:nil afterDelay:_duration];
     return YES;
 }
@@ -326,6 +365,7 @@ finished(SystemSoundID sid, void *info)
 {
     if (!_playing || _paused)
         return NO;
+    [_player pause];
     _offset += CFAbsoluteTimeGetCurrent() - _started;
     _paused = YES;
     return YES;
@@ -337,7 +377,10 @@ finished(SystemSoundID sid, void *info)
         return NO;
     _paused = NO;
     _started = CFAbsoluteTimeGetCurrent();
-    [self performSelector:@selector(_finchFinished) withObject:nil afterDelay:MAX(0, _duration - _offset)];
+    if (_player)
+        [_player play];
+    else
+        [self performSelector:@selector(_finchFinished) withObject:nil afterDelay:MAX(0, _duration - _offset)];
     return YES;
 }
 
@@ -348,10 +391,12 @@ finished(SystemSoundID sid, void *info)
     _playing = NO;
     _paused = NO;
     _offset = 0;
+    [_player stop];
+    _player.currentTime = 0;
     id<NSSoundDelegate> d = _delegate;
     if ([d respondsToSelector:@selector(sound:didFinishPlaying:)])
         [d sound:self didFinishPlaying:NO];
-    [self release];
+    [self autorelease];
     return YES;
 }
 
