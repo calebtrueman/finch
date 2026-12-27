@@ -6,8 +6,9 @@ and what works so far.
 
 **Status.** The device isn't the system default: `MTLCreateSystemDefaultDevice` answers nil,
 as on a Mac without a Metal GPU, unless the program was started with
-`FINCH_METAL_SOFTWARE=1`. It becomes the default when render and compute pipelines do
-what apps expect of them. Until then a device would send apps down a path that fails later.
+`FINCH_METAL_SOFTWARE=1`. With it, compute and drawing work and reach the window. It becomes the
+default when stage 5 is done: many apps bring shader source or compressed textures, and until
+those work a device would send them down a path that fails later.
 
 ## Shaders
 
@@ -58,7 +59,9 @@ Apps bring shaders in two forms:
    encoders, argument buffers, function constants, reflection. **Done**, but for what's listed below.
 3. Render pipelines: vertex and fragment stages, rasterization, depth, stencil, blending, multisampling,
    layers, several viewports, framebuffer fetch, visibility results. **Done**, but for what's listed below.
-4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader, and Core Image.
+4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader. **Done.** Core Image's Metal
+   side isn't begun: `imageWithMTLTexture:` and `render:toMTLTexture:` are missing, a texture `CIRenderDestination`
+   can't be made, and a context made with a device draws on the CPU.
 5. Compressed textures; indirect command buffers; MSL source; then the device becomes the default.
 
 ## How it's built
@@ -78,6 +81,8 @@ Apps bring shaders in two forms:
 | `Soft/exec.cpp`, `Soft/sample.cpp` | The interpreter: numbers, memory, atomics, SIMD groups; sampling and texels |
 | `Soft/dispatch.cpp` | Threadgroups shared out to the CPUs, and what C sees of the rest |
 | `Soft/memory.cpp` | Handles for textures and samplers, and which memory shaders may reach |
+| `../QuartzCore/CAMetalLayer.m` | The layer, its drawables and when they're shown |
+| `../MetalKit/MTKView.m`, `MTKTextureLoader.m` | The view that draws at its rate or by need; images as textures |
 
 - Encoding makes a list of blocks. A queue runs its command buffers one at a time, in the order they
   were enqueued, on its own thread; fences and residency sets therefore have nothing to wait for.
@@ -96,6 +101,12 @@ Apps bring shaders in two forms:
 - Textures lie in memory row by row. All storage modes are the same memory, as on Apple silicon.
 - A buffer's GPU address is its address. A texture's or sampler's resource ID is an index
   into a table, with a count that makes stale ones invalid.
+- A drawable is a texture over an IOSurface from the layer's own pool. Presenting waits for the command buffer, then makes the
+  surface the layer's contents on the main thread (or in the caller's transaction, if the layer presents with it), and the window server
+  composites it. A surface is used again when neither the layer nor the server has it. If newer frames came first, only the newest is
+  shown, and the others' handlers get no time.
+- `MTKView` tells its layer the drawable size when it draws, not before, and an app's own size grows with the view, both as on macOS.
+  AppKit redraws a layer-backed view when a frame arrives; the view doesn't take that for a wish for another frame.
 - What the device can't do, it says: the `supports...` flags are off, and what makes such an object
   answers nil with an `MTLDeviceError`.
 
@@ -108,6 +119,10 @@ Apps bring shaders in two forms:
 - The depth of a triangle that's cut at the near or far end can differ in the fourth decimal, and with it which of two
   triangles that meet there is in front.
 - In a quad of pixels that two triangles share, the level taken from the quad's own gradients can differ.
+- A `CAMetalLayer` takes all of macOS's pixel formats, but in those with one or two components (10, 11, 30, 31, 65) and two undocumented ones
+  (550, 551) it has no drawables, as Finch's compositor can't show them. Its `contents` is an IOSurface, macOS's an image queue.
+- Off screen, macOS calls presented handlers up to seconds late; Finch calls them at once.
+- The texture loader also reads images with a palette, which macOS's refuses. It doesn't take ModelIO's textures or, from files, compressed ones.
 - The M4's compiler joins equal SIMD-group sums on both sides of a branch. Finch counts only the threads that are there.
 
 ## What shaders can't use yet
@@ -128,6 +143,10 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
   buffers, textures, samplers, reflection, errors.
 - `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
+- `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,
+  and the loader's textures, without a window, on both.
+- `metal-window-test`: frames from a `CAMetalLayer` (another thread's, and in transactions) and from `MTKView` (at its rate, told to, by need) on
+  a headless window server's screen (Finch only).
 - `metal-device-test`: all of stage 1, run on this Mac's GPU and on the software device, and compared.
 - `metal-devices-test`: no device unless asked for (Finch only).
 - `metal-test`: descriptors.

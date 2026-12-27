@@ -1578,9 +1578,13 @@ layer_changed(CALayer *layer)
     while ([root superlayer])
         root = [root superlayer];
     NSView *owner = objc_getAssociatedObject(root, &layer_owner_key);
-    if (owner && [owner layer] == root)
-        [owner setNeedsDisplayInRect:[owner bounds]];
-    else if (getenv("FINCH_TRACE_DISPLAY"))
+    if (owner && [owner layer] == root) {
+        /* (MetalKit's view takes being asked to display for a frame wanted; a frame shown isn't that) */
+        if ([owner respondsToSelector:@selector(_finchLayerChanged)])
+            [(id)owner _finchLayerChanged];
+        else
+            [owner setNeedsDisplayInRect:[owner bounds]];
+    } else if (getenv("FINCH_TRACE_DISPLAY"))
         fprintf(stderr, "display: layer %p changed outside a view's tree (root %p, owner %p)\n", layer, root, owner);
 }
 

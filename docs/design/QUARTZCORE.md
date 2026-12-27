@@ -97,13 +97,12 @@ screen: what `preservesFlip` does, the fences' one second, and the context's `co
 (surfaces that name no colour space are taken to be in it). `secure`, `level` and
 `inheritsSecurity` are kept but do nothing.
 
-Not there: `CAMetalDisplayLink`, whose updates carry a drawable, and Finch has no Metal device
-to make one; SkyLight's `SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a
+Not there: `CAMetalDisplayLink`, whose updates carry a drawable; SkyLight's `SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a
 window either (`contentsCenter`, shadow paths, perspective, filters) isn't sent.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit
-particles. `CAMetalLayer` keeps its public settings, but there is no Metal
-device and `nextDrawable` returns nil.
+particles. `CAMetalLayer` shows what Metal's software device draws; without a device
+`nextDrawable` returns nil ([METAL.md](METAL.md)).
 
 ## OpenGL rendering
 
@@ -118,7 +117,7 @@ of requested update rectangles, but each render draws the full bounds. Its next
 frame time is the current one while its layers animate, and infinite otherwise.
 
 The renderer honors its CoreGraphics color-space option. The Metal texture and
-Metal command-queue paths are unavailable without a Metal device. The OpenGL
+Metal command-queue paths aren't there yet. The OpenGL
 layer stores asynchronous and extended-range settings, but does not schedule
 asynchronous drawing or produce extended-range pixels.
 

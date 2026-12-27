@@ -725,6 +725,12 @@ $(OUT)/finch-layerhost-window-test: layerhost-window-test.m ../WindowServer/Finc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo -lsandbox ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
+# Metal's drawings on a window server's screen (Finch-only).
+all: $(OUT)/finch-metal-window-test
+$(OUT)/finch-metal-window-test: metal-window-test.m $(OUT)/metal-render-test.metallib ../WindowServer/FinchRSProtocol.h
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib \
+		-framework MetalKit -framework Metal -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
 all: $(OUT)/finch-appkit-notices-window-test
 $(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(STAND_IN) -framework AppKit -lbsm ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
@@ -1648,6 +1654,11 @@ $(OUT)/finch-metal-compute-test: metal-compute-test.m $(OUT)/metal-compute-test.
 all: $(OUT)/finch-metal-render-test
 $(OUT)/finch-metal-render-test: metal-render-test.m $(OUT)/metal-render-test.metallib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib -framework Metal -framework Foundation
+
+all: $(OUT)/finch-metal-layer-test
+$(OUT)/finch-metal-layer-test: metal-layer-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalKit -framework Metal -framework QuartzCore \
+		-framework AppKit -framework ImageIO -framework CoreGraphics -framework IOSurface -framework Foundation
 
 # MetalKit: view state and resource errors when no Metal device is available.
 all: $(OUT)/finch-metalkit-test

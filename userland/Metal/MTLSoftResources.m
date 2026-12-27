@@ -141,6 +141,7 @@ FinchMTLBufferNew(FinchMTLMemory *memory, NSUInteger length, MTLResourceOptions 
     NSUInteger _parentLevel, _parentSlice, _bufferOffset, _bufferBytesPerRow, _plane;
     id<MTLBuffer> _buffer;
     IOSurfaceRef _surface;
+    BOOL _framebufferOnly;
     BOOL _optimized;
 }
 - (void)dealloc
@@ -276,7 +277,8 @@ FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteg
 - (NSUInteger)arrayLength { return _t.slices / (is_cube(_t.type) ? 6 : 1); }
 - (MTLTextureUsage)usage { return _usage; }
 - (BOOL)isShareable { return NO; }
-- (BOOL)isFramebufferOnly { return NO; }
+- (BOOL)isFramebufferOnly { return _framebufferOnly; }
+- (void)_finchSetFramebufferOnly:(BOOL)flag { _framebufferOnly = flag; }   /* (CAMetalLayer's drawables) */
 - (BOOL)isSparse { return NO; }
 - (BOOL)allowGPUOptimizedContents { return _optimized; }
 - (MTLTextureCompressionType)compressionType { return MTLTextureCompressionTypeLossless; }

@@ -146,6 +146,37 @@ convert_420(IOSurfaceRef s, BOOL full)
 }
 @end
 
+/* Formats CoreGraphics has none of, to half floats: ten bits a colour with red first, and Metal's wide ones (0 at 384, 1 at 894). */
+static CFDataRef
+convert_ten_bits(IOSurfaceRef s, uint32_t format, size_t w, size_t h, size_t row, const uint8_t *base)
+{
+    CFMutableDataRef out = CFDataCreateMutable(NULL, (CFIndex)(w * h * 8));
+    CFDataSetLength(out, (CFIndex)(w * h * 8));
+    __fp16 *pixels = (__fp16 *)(void *)CFDataGetMutableBytePtr(out);
+    dispatch_apply((h + 63) / 64, DISPATCH_APPLY_AUTO, ^(size_t band) {
+        for (size_t y = band * 64; y < MIN(h, band * 64 + 64); y++) {
+            __fp16 *p = pixels + y * w * 4;
+            for (size_t x = 0; x < w; x++, p += 4) {
+                if (format == 'w40a') {
+                    uint16_t v[4];
+                    memcpy(v, base + y * row + x * 8, 8);
+                    for (int c = 0; c < 4; c++)
+                        p[c == 3 ? 3 : 2 - c] = (__fp16)(((v[c] >> 6) - 384) / 510.0f);
+                    continue;
+                }
+                uint32_t v;
+                memcpy(&v, base + y * row + x * 4, 4);
+                for (int c = 0; c < 3; c++) {
+                    int part = (int)(v >> c * 10 & 1023);
+                    p[format == 'R10k' ? c : 2 - c] = (__fp16)(format == 'R10k' ? (float)part / 1023 : (float)(part - 384) / 510);
+                }
+                p[3] = format == 'R10k' ? (__fp16)((float)(v >> 30) / 3) : 1;
+            }
+        }
+    });
+    return out;
+}
+
 CGImageRef
 FinchSurfaceCreateImage(IOSurfaceRef s, BOOL opaque, CGColorSpaceRef untagged)
 {
@@ -172,6 +203,19 @@ FinchSurfaceCreateImage(IOSurfaceRef s, BOOL opaque, CGColorSpaceRef untagged)
         bpc = 10;
         info = kCGImagePixelFormatRGB101010 | kCGBitmapByteOrder32Little | (opaque ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst);
         break;
+    case 'R10k':
+    case 'w30r':
+    case 'w40a': {
+        if (IOSurfaceGetPlaneCount(s) || !base || row < w * bpe || bpe != (IOSurfaceGetPixelFormat(s) == 'w40a' ? 8 : 4) || w > kMostPixels || h > kMostPixels)
+            return NULL;
+        CFDataRef data = convert_ten_bits(s, IOSurfaceGetPixelFormat(s), w, h, row, base);
+        CGColorSpaceRef space = surface_space(s, untagged);
+        CGImageRef image = image_over(data, CFDataGetBytePtr(data), w, h, 16, 64, w * 8, space,
+            kCGBitmapFloatComponents | kCGBitmapByteOrder16Little | (opaque ? kCGImageAlphaNoneSkipLast : kCGImageAlphaPremultipliedLast));
+        CGColorSpaceRelease(space);
+        CFRelease(data);
+        return image;
+    }
     case '420v':
     case '420f': {
         static const char key;

@@ -1,0 +1,17 @@
+Finch Software Renderer, pipeline 1
+transaction 0: 20 frames, some shown 1
+layer: outside white, corner blue, middle green
+transaction 1: 20 frames, some shown 1
+layer: outside white, corner red, middle green
+no layer: outside white, corner white, middle white
+drawable 440 240
+at 30 a second 1
+view: outside white, corner red, middle blue
+paused: 0
+told to draw: 1
+view: outside white, corner red, middle green
+by need, and there's none: 0
+by need: 1
+view: outside white, corner red, middle black
+size 400 240
+another size: 1

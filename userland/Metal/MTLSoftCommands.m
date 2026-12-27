@@ -184,6 +184,7 @@ events(void)
 
 @implementation FinchMTLCommandBuffer {
     FinchMTLCommandQueue *_queue;
+    NSMutableArray<dispatch_group_t> *_waiters;  /* who waits for all that's committed */
     NSCondition *_changed;
     MTLCommandBufferStatus _status;
     NSMutableArray<void (^)(void)> *_work;
@@ -280,11 +281,40 @@ now(void)
     [self setStatus:MTLCommandBufferStatusEnqueued];
     [_queue add:self];
 }
+/* What's committed and hasn't run yet. */
+static NSMutableArray<FinchMTLCommandBuffer *> *
+unfinished(void)
+{
+    static NSMutableArray *all;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ all = [NSMutableArray array]; });
+    return all;
+}
++ (void)afterCommittedWork:(dispatch_block_t)block
+{
+    dispatch_group_t group = nil;
+    @synchronized(unfinished()) {
+        for (FinchMTLCommandBuffer *b in unfinished()) {
+            group = group ?: dispatch_group_create();
+            dispatch_group_enter(group);
+            b->_waiters = b->_waiters ?: [NSMutableArray array];
+            [b->_waiters addObject:group];
+        }
+    }
+    if (group)
+        dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), block);
+    else
+        block();
+}
+
 - (void)commit
 {
     if (self.status >= MTLCommandBufferStatusCommitted)
         return;
     [_encoder endEncoding];
+    @synchronized(unfinished()) {
+        [unfinished() addObject:self];
+    }
     [self enqueue];
     [self setStatus:MTLCommandBufferStatusCommitted];
     [_queue runReady];
@@ -316,6 +346,12 @@ now(void)
     _finished = YES;
     _status = _error ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
     [_changed unlock];
+    @synchronized(unfinished()) {
+        [unfinished() removeObjectIdenticalTo:self];
+        for (dispatch_group_t group in _waiters)
+            dispatch_group_leave(group);
+        _waiters = nil;
+    }
     for (MTLCommandBufferHandler handler in _completed)
         handler(self);
     [_scheduled removeAllObjects];
@@ -403,6 +439,11 @@ now(void)
 - (void)popDebugGroup {}
 - (void)useResidencySet:(id<MTLResidencySet>)set {}
 - (void)useResidencySets:(const id<MTLResidencySet>[])sets count:(NSUInteger)count {}
+@end
+
+/* CAMetalLayer shows a drawable when what draws in it has run. */
+@implementation FinchMTLDevice (Presenting)
+- (void)_finchAfterCommittedWork:(dispatch_block_t)block { [FinchMTLCommandBuffer afterCommittedWork:block]; }
 @end
 
 /* --- encoders --- */

@@ -310,6 +310,9 @@ build/userland/finch-metal-test /usr/local/bin/finch-metal-test
 build/userland/finch-metal-device-test /usr/local/bin/finch-metal-device-test
 build/userland/finch-metal-compute-test /usr/local/bin/finch-metal-compute-test
 build/userland/finch-metal-render-test /usr/local/bin/finch-metal-render-test
+build/userland/finch-metal-layer-test /usr/local/bin/finch-metal-layer-test
+build/userland/finch-metal-window-test /usr/local/bin/finch-metal-window-test
+userland/tests/metal-window-test.expected /usr/local/share/finch/metal-window-test.expected
 build/userland/finch-metalkit-test /usr/local/bin/finch-metalkit-test
 build/userland/finch-iosurface-test /usr/local/bin/finch-iosurface-test
 build/userland/finch-surface-sharing-test /usr/local/bin/finch-surface-sharing-test
