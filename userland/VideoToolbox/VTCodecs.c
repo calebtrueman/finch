@@ -149,6 +149,13 @@ _VTDav1dDecoderDestroy(void *context)
     free(decoder);
 }
 
+/* A 10-bit sample rounded to 8 (1022 and 1023 would round to 256). */
+static uint8_t
+eight_bits(uint16_t v)
+{
+    return v >= 1021 ? 255 : (uint8_t)((v + 2) >> 2);
+}
+
 static OSStatus
 copy_dav1d_picture(const Dav1dPicture *picture, VTDecodedFrame *frame)
 {
@@ -170,14 +177,14 @@ copy_dav1d_picture(const Dav1dPicture *picture, VTDecodedFrame *frame)
     } else if (picture->p.bpc == 10) {
         for (size_t y = 0; y < height; y++) {
             const uint16_t *src = (const uint16_t *)((const uint8_t *)picture->data[0] + y * (size_t)picture->stride[0]);
-            for (size_t x = 0; x < width; x++) data[y * width + x] = (uint8_t)((src[x] + 2) >> 2);
+            for (size_t x = 0; x < width; x++) data[y * width + x] = eight_bits(src[x]);
         }
         for (size_t y = 0; y < chromaHeight; y++) {
             const uint16_t *u = (const uint16_t *)((const uint8_t *)picture->data[1] + y * (size_t)picture->stride[1]);
             const uint16_t *v = (const uint16_t *)((const uint8_t *)picture->data[2] + y * (size_t)picture->stride[1]);
             for (size_t x = 0; x < chromaWidth; x++) {
-                data[ySize + y * chromaWidth + x] = (uint8_t)((u[x] + 2) >> 2);
-                data[ySize + chromaSize + y * chromaWidth + x] = (uint8_t)((v[x] + 2) >> 2);
+                data[ySize + y * chromaWidth + x] = eight_bits(u[x]);
+                data[ySize + chromaSize + y * chromaWidth + x] = eight_bits(v[x]);
             }
         }
     } else {
