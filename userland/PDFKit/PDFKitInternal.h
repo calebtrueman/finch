@@ -76,6 +76,24 @@ PDF_PRIVATE CGPDFBox PDFBoxForDisplayBox(PDFDisplayBox box);
 - (void)_drawOnBox:(PDFDisplayBox)box inContext:(CGContextRef)context;
 @end
 
+/* A page's text and where it is, in the page's space (PDFText.m). */
+PDF_PRIVATE
+@interface PDFPageText : NSObject
+- (instancetype)initWithPage:(CGPDFPageRef)page;
+- (NSString *)string;
+- (NSAttributedString *)attributedStringForRange:(NSRange)range;
+- (CGRect)inkAtIndex:(NSUInteger)index;
+- (NSUInteger)indexAtPoint:(CGPoint)point;      /* NSNotFound off the text */
+- (NSUInteger)caretAtPoint:(CGPoint)point;      /* the nearest place between characters */
+- (NSUInteger)indexNearestPoint:(CGPoint)point;
+- (NSRange)wordAtIndex:(NSUInteger)index;
+- (NSRange)wordAtPoint:(CGPoint)point;          /* empty beside the lines */
+- (NSRange)lineAtIndex:(NSUInteger)index;
+- (NSRange)lineAtPoint:(CGPoint)point;
+- (NSArray *)rangesInRect:(CGRect)rect;
+- (NSArray *)rectsForRange:(NSRange)range;      /* one for each line */
+@end
+
 @interface PDFPage () {
 @public
     PDFDocument *_fdocument;          /* not retained */
@@ -85,14 +103,11 @@ PDF_PRIVATE CGPDFBox PDFBoxForDisplayBox(PDFDisplayBox box);
     BOOL _fboxSet[5];
     BOOL _fdisplaysAnnotations;
     NSMutableArray *_fannotations;    /* nil until asked for */
-    NSString *_ftext;
-    NSMutableArray *_fcharacterRects;
-    BOOL _ftextLoaded;
+    PDFPageText *_fpageText;          /* nil until asked for */
 }
 - (instancetype)_initWithDocument:(PDFDocument *)document pageRef:(CGPDFPageRef)pageRef;
 - (NSMutableArray *)_annotationList;
-- (CGRect)_boundsForRange:(NSRange)range;
-- (NSString *)_stringForRange:(NSRange)range;
+- (PDFPageText *)_pageText;
 - (BOOL)_hasCustomDrawing;
 - (void)_markDirty;
 @end

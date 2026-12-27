@@ -83,334 +83,6 @@ static CGRect PDFRectForCGPDFBox(CGPDFPageRef page, PDFDisplayBox box)
     return CGPDFPageGetBoxRect(page, PDFBoxForDisplayBox(box));
 }
 
-static BOOL PDFCharacterIsWord(NSString *string, NSUInteger index)
-{
-    if (index >= string.length)
-        return NO;
-    unichar c = [string characterAtIndex:index];
-    return [[NSCharacterSet alphanumericCharacterSet] characterIsMember:c] || c == '_';
-}
-
-typedef struct {
-    NSMutableString *text;
-    NSMutableArray *rects;
-    PDFPage *page;
-    CGFloat x;
-    CGFloat y;
-    CGFloat fontSize;
-    BOOL hasPosition;
-    CTFontRef font;
-    NSDictionary *unicodeMap;
-    size_t unicodeCodeLength;
-} PDFTextScan;
-
-static void PDFTextEnsurePosition(PDFTextScan *scan, PDFPage *page)
-{
-    if (scan->hasPosition)
-        return;
-    CGRect bounds = [page boundsForBox:kPDFDisplayBoxCropBox];
-    scan->x = CGRectGetMinX(bounds) + 36.0;
-    scan->y = CGRectGetMaxY(bounds) - 36.0;
-    scan->hasPosition = YES;
-}
-
-static void PDFTextSetFont(PDFTextScan *scan, CGFloat size)
-{
-    scan->fontSize = size > 0 ? size : 12.0;
-    if (scan->font)
-        CFRelease(scan->font);
-    scan->font = CTFontCreateWithName(CFSTR("Helvetica"), scan->fontSize, NULL);
-}
-
-static BOOL PDFNextCMapHex(const char **cursor, const char *limit, char *hex, size_t capacity)
-{
-    const char *p = *cursor;
-    while (p < limit && *p != '<') p++;
-    if (p >= limit || p + 1 >= limit || p[1] == '<') return NO;
-    p++;
-    size_t length = 0;
-    while (p < limit && isxdigit((unsigned char)*p)) {
-        if (length + 1 >= capacity) return NO;
-        hex[length++] = (char)toupper((unsigned char)*p++);
-    }
-    if (p >= limit || *p != '>' || !length || length % 2) return NO;
-    hex[length] = 0;
-    *cursor = p + 1;
-    return YES;
-}
-
-static NSString *PDFStringForUnicodeHex(const char *hex)
-{
-    size_t length = strlen(hex);
-    if (!length || length % 2) return nil;
-    NSMutableData *bytes = [NSMutableData dataWithLength:length / 2];
-    uint8_t *output = [bytes mutableBytes];
-    for (size_t i = 0; i < length / 2; i++) {
-        unsigned value = 0;
-        if (sscanf(hex + i * 2, "%2x", &value) != 1) return nil;
-        output[i] = (uint8_t)value;
-    }
-    CFStringRef decoded = CFStringCreateWithBytes(kCFAllocatorDefault, [bytes bytes], (CFIndex)[bytes length], kCFStringEncodingUTF16BE, false);
-    return decoded ? [(NSString *)decoded autorelease] : nil;
-}
-
-static void PDFAddCMapEntry(NSMutableDictionary *map, const char *source, const char *destination, size_t *codeLength)
-{
-    NSString *value = PDFStringForUnicodeHex(destination);
-    if (!value.length) return;
-    NSString *key = [NSString stringWithUTF8String:source];
-    if (key) [map setObject:value forKey:key];
-    if (!*codeLength) *codeLength = strlen(source) / 2;
-}
-
-static NSDictionary *PDFUnicodeMapForFont(CGPDFScannerRef scanner, const char *fontName, size_t *codeLength)
-{
-    CGPDFObjectRef fontObject = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), "Font", fontName);
-    CGPDFDictionaryRef font = NULL;
-    CGPDFStreamRef stream = NULL;
-    if (!fontObject || !CGPDFObjectGetValue(fontObject, kCGPDFObjectTypeDictionary, &font) ||
-        !CGPDFDictionaryGetStream(font, "ToUnicode", &stream)) return nil;
-    CFDataRef data = CGPDFStreamCopyData(stream, NULL);
-    if (!data) return nil;
-    size_t dataLength = (size_t)CFDataGetLength(data);
-    char *bytes = malloc(dataLength + 1);
-    if (!bytes) { CFRelease(data); return nil; }
-    memcpy(bytes, CFDataGetBytePtr(data), dataLength);
-    bytes[dataLength] = 0;
-    const char *end = bytes + dataLength;
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
-
-    for (const char *block = strstr(bytes, "beginbfchar"); block && block < end;) {
-        const char *limit = strstr(block, "endbfchar");
-        if (!limit || limit > end) break;
-        const char *cursor = block + strlen("beginbfchar");
-        while (cursor < limit) {
-            char source[64], destination[128];
-            if (!PDFNextCMapHex(&cursor, limit, source, sizeof(source)) ||
-                !PDFNextCMapHex(&cursor, limit, destination, sizeof(destination))) break;
-            PDFAddCMapEntry(map, source, destination, codeLength);
-        }
-        block = strstr(limit + strlen("endbfchar"), "beginbfchar");
-    }
-
-    for (const char *block = strstr(bytes, "beginbfrange"); block && block < end;) {
-        const char *limit = strstr(block, "endbfrange");
-        if (!limit || limit > end) break;
-        const char *cursor = block + strlen("beginbfrange");
-        while (cursor < limit) {
-            char first[64], last[64], destination[128];
-            if (!PDFNextCMapHex(&cursor, limit, first, sizeof(first)) ||
-                !PDFNextCMapHex(&cursor, limit, last, sizeof(last))) break;
-            unsigned long start = strtoul(first, NULL, 16), finish = strtoul(last, NULL, 16);
-            if (finish < start || finish - start > 4096) break;
-            while (cursor < limit && isspace((unsigned char)*cursor)) cursor++;
-            if (cursor < limit && *cursor == '[') {
-                cursor++;
-                for (unsigned long code = start; code <= finish && cursor < limit; code++) {
-                    if (!PDFNextCMapHex(&cursor, limit, destination, sizeof(destination))) break;
-                    char key[64]; snprintf(key, sizeof(key), "%0*lX", (int)strlen(first), code);
-                    PDFAddCMapEntry(map, key, destination, codeLength);
-                }
-                while (cursor < limit && *cursor != ']') cursor++;
-                if (cursor < limit) cursor++;
-            } else if (PDFNextCMapHex(&cursor, limit, destination, sizeof(destination))) {
-                unsigned long base = strtoul(destination, NULL, 16);
-                for (unsigned long code = start; code <= finish; code++) {
-                    char key[64], value[128];
-                    snprintf(key, sizeof(key), "%0*lX", (int)strlen(first), code);
-                    snprintf(value, sizeof(value), "%0*lX", (int)strlen(destination), base + code - start);
-                    PDFAddCMapEntry(map, key, value, codeLength);
-                }
-            }
-        }
-        block = strstr(limit + strlen("endbfrange"), "beginbfrange");
-    }
-    CFRelease(data);
-    free(bytes);
-    return map.count ? map : nil;
-}
-
-static NSString *PDFTextString(PDFTextScan *scan, CGPDFStringRef pdfString)
-{
-    if (scan->unicodeMap.count && scan->unicodeCodeLength) {
-        const unsigned char *bytes = CGPDFStringGetBytePtr(pdfString);
-        size_t length = CGPDFStringGetLength(pdfString), width = scan->unicodeCodeLength;
-        if (bytes && length >= width) {
-            NSMutableString *decoded = [NSMutableString string];
-            for (size_t offset = 0; offset + width <= length; offset += width) {
-                NSMutableString *key = [NSMutableString stringWithCapacity:width * 2];
-                for (size_t i = 0; i < width; i++) [key appendFormat:@"%02X", bytes[offset + i]];
-                NSString *character = [scan->unicodeMap objectForKey:key];
-                if (character) [decoded appendString:character];
-            }
-            if (decoded.length) return decoded;
-        }
-    }
-    return PDFStringFromPDFString(pdfString);
-}
-
-
-static void PDFTextAppendString(PDFTextScan *scan, PDFPage *page, CGPDFStringRef pdfString, BOOL newLine)
-{
-    NSString *string = PDFTextString(scan, pdfString);
-    if (!string.length)
-        return;
-    PDFTextEnsurePosition(scan, page);
-    if (newLine && scan->text.length && [scan->text characterAtIndex:scan->text.length - 1] != '\n') {
-        [scan->text appendString:@"\n"];
-        [scan->rects addObject:[NSValue valueWithRect:NSZeroRect]];
-        scan->x = CGRectGetMinX([page boundsForBox:kPDFDisplayBoxCropBox]) + 36.0;
-        scan->y -= scan->fontSize * 1.2;
-    }
-    for (NSUInteger i = 0; i < string.length;) {
-        NSRange range = [string rangeOfComposedCharacterSequenceAtIndex:i];
-        NSString *part = [string substringWithRange:range];
-        [scan->text appendString:part];
-        UniChar character = [part characterAtIndex:0];
-        CGGlyph glyph = 0;
-        CGSize advance = CGSizeMake(scan->fontSize * 0.5, 0);
-        if (scan->font && CTFontGetGlyphsForCharacters(scan->font, &character, &glyph, 1))
-            CTFontGetAdvancesForGlyphs(scan->font, kCTFontOrientationHorizontal, &glyph, &advance, 1);
-        CGFloat ascent = scan->font ? CTFontGetAscent(scan->font) : scan->fontSize * 0.8;
-        CGFloat descent = scan->font ? CTFontGetDescent(scan->font) : scan->fontSize * 0.2;
-        CGRect bounds = CGRectMake(scan->x, scan->y - descent, MAX(advance.width, 0.1), ascent + descent);
-        for (NSUInteger j = 0; j < range.length; j++)
-            [scan->rects addObject:[NSValue valueWithRect:(j == 0 ? bounds : CGRectZero)]];
-        scan->x += advance.width;
-        i = NSMaxRange(range);
-    }
-}
-
-static void PDFTextDrawString(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFStringRef string = NULL;
-    if (CGPDFScannerPopString(scanner, &string))
-        PDFTextAppendString(scan, scan->page, string, NO);
-}
-
-static void PDFTextDrawArray(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFArrayRef array = NULL;
-    if (!CGPDFScannerPopArray(scanner, &array) || !array)
-        return;
-    for (size_t i = 0; i < CGPDFArrayGetCount(array); i++) {
-        CGPDFStringRef string = NULL;
-        CGPDFReal adjustment = 0;
-        if (CGPDFArrayGetString(array, i, &string))
-            PDFTextAppendString(scan, scan->page, string, NO);
-        else if (CGPDFArrayGetNumber(array, i, &adjustment))
-            scan->x -= adjustment * scan->fontSize / 1000.0;
-    }
-}
-
-static void PDFTextMoveLine(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFReal ty = 0, tx = 0;
-    if (CGPDFScannerPopNumber(scanner, &ty) && CGPDFScannerPopNumber(scanner, &tx)) {
-        if (scan->text.length && [scan->text characterAtIndex:scan->text.length - 1] != '\n') {
-            [scan->text appendString:@"\n"];
-            [scan->rects addObject:[NSValue valueWithRect:NSZeroRect]];
-        }
-        scan->x += tx;
-        scan->y += ty;
-        scan->hasPosition = YES;
-    }
-}
-
-static void PDFTextNextLine(CGPDFScannerRef scanner, void *info)
-{
-    (void)scanner;
-    PDFTextScan *scan = (PDFTextScan *)info;
-    if (scan->text.length && [scan->text characterAtIndex:scan->text.length - 1] != '\n') {
-        [scan->text appendString:@"\n"];
-        [scan->rects addObject:[NSValue valueWithRect:NSZeroRect]];
-    }
-    scan->x = 0;
-    scan->y -= scan->fontSize * 1.2;
-}
-
-static void PDFTextSetMatrix(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFReal v[6];
-    for (int i = 5; i >= 0; i--)
-        if (!CGPDFScannerPopNumber(scanner, &v[i]))
-            return;
-    scan->x = v[4];
-    scan->y = v[5];
-    scan->hasPosition = YES;
-}
-
-static void PDFTextSetFontSize(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFReal size = 0;
-    const char *name = NULL;
-    if (CGPDFScannerPopNumber(scanner, &size) && CGPDFScannerPopName(scanner, &name)) {
-        PDFTextSetFont(scan, size);
-        [scan->unicodeMap release];
-        scan->unicodeCodeLength = 0;
-        scan->unicodeMap = [PDFUnicodeMapForFont(scanner, name, &scan->unicodeCodeLength) retain];
-    }
-}
-
-static void PDFTextQuote(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextNextLine(scanner, info);
-    PDFTextDrawString(scanner, info);
-}
-
-static void PDFTextDoubleQuote(CGPDFScannerRef scanner, void *info)
-{
-    PDFTextScan *scan = (PDFTextScan *)info;
-    CGPDFReal wordSpacing = 0, charSpacing = 0;
-    CGPDFStringRef string = NULL;
-    if (CGPDFScannerPopString(scanner, &string)) {
-        CGPDFScannerPopNumber(scanner, &charSpacing);
-        CGPDFScannerPopNumber(scanner, &wordSpacing);
-        (void)charSpacing;
-        (void)wordSpacing;
-        PDFTextNextLine(scanner, info);
-        PDFTextAppendString(scan, scan->page, string, NO);
-    }
-}
-
-static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableArray *rects)
-{
-    NSMutableString *text = [NSMutableString string];
-    PDFTextScan scan = { text, rects, page, 0, 0, 12.0, NO, NULL, nil, 0 };
-    PDFTextSetFont(&scan, 12.0);
-    CGPDFOperatorTableRef table = CGPDFOperatorTableCreate();
-    CGPDFOperatorTableSetCallback(table, "Tj", PDFTextDrawString);
-    CGPDFOperatorTableSetCallback(table, "TJ", PDFTextDrawArray);
-    CGPDFOperatorTableSetCallback(table, "Td", PDFTextMoveLine);
-    CGPDFOperatorTableSetCallback(table, "TD", PDFTextMoveLine);
-    CGPDFOperatorTableSetCallback(table, "Tm", PDFTextSetMatrix);
-    CGPDFOperatorTableSetCallback(table, "Tf", PDFTextSetFontSize);
-    CGPDFOperatorTableSetCallback(table, "T*", PDFTextNextLine);
-    CGPDFOperatorTableSetCallback(table, "'", PDFTextQuote);
-    CGPDFOperatorTableSetCallback(table, "\"", PDFTextDoubleQuote);
-    CGPDFContentStreamRef stream = CGPDFContentStreamCreateWithPage(pageRef);
-    CGPDFScannerRef scanner = stream ? CGPDFScannerCreate(stream, table, &scan) : NULL;
-    if (scanner)
-        CGPDFScannerScan(scanner);
-    if (scanner)
-        CGPDFScannerRelease(scanner);
-    if (stream)
-        CGPDFContentStreamRelease(stream);
-    CGPDFOperatorTableRelease(table);
-    if (scan.font)
-        CFRelease(scan.font);
-    [scan.unicodeMap release];
-    while (rects.count < text.length)
-        [rects addObject:[NSValue valueWithRect:NSZeroRect]];
-    (void)page;
-    return text;
-}
-
 /* An outline item and those under it, from the file's linked dictionaries. */
 static void PDFReadOutline(PDFOutline *parent, CGPDFDictionaryRef node, PDFDocument *document, NSUInteger *left, int depth)
 {
@@ -554,7 +226,6 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
 - (instancetype)initWithImage:(NSImage *)image { return [self initWithImage:image options:@{}]; }
 - (void)_setPageRef:(CGPDFPageRef)page
 {
-    _fcharacterRects = [NSMutableArray new];
     _fdisplaysAnnotations = YES;
     _fboxes[0] = CGRectMake(0, 0, 612, 792);
     _fpageRef = CGPDFPageRetain(page);
@@ -567,7 +238,7 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
 }
 - (instancetype)_initWithDocument:(PDFDocument *)document pageRef:(CGPDFPageRef)pageRef
 {
-    if ((self = [self init])) { _fdocument = document; [_fcharacterRects release]; [self _setPageRef:pageRef]; }
+    if ((self = [self init])) { _fdocument = document; [self _setPageRef:pageRef]; }
     return self;
 }
 - (NSMutableArray *)_annotationList
@@ -723,94 +394,40 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     CGImageRelease(image);
     return result;
 }
-- (NSString *)string
+- (PDFPageText *)_pageText
 {
-    if (!_ftextLoaded) {
-        [_ftext release]; _ftext = [PDFExtractText(self, _fpageRef, _fcharacterRects) mutableCopy];
-        _ftextLoaded = YES;
-    }
-    return _ftext;
+    if (!_fpageText) _fpageText = [[PDFPageText alloc] initWithPage:_fpageRef];
+    return _fpageText;
 }
-- (NSAttributedString *)attributedString
-{
-    NSString *string = self.string;
-    if (!string) return nil;
-    CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
-    NSDictionary *attributes = font ? [NSDictionary dictionaryWithObject:(id)font forKey:(id)kCTFontAttributeName] : [NSDictionary dictionary];
-    NSAttributedString *result = [[[NSAttributedString alloc] initWithString:string attributes:attributes] autorelease];
-    if (font) CFRelease(font);
-    return result;
-}
+- (NSString *)string { return [self _pageText].string.length ? [self _pageText].string : nil; }      /* none is nil, as on macOS */
+- (NSAttributedString *)attributedString { return self.string ? [[self _pageText] attributedStringForRange:NSMakeRange(0, self.string.length)] : nil; }
 - (NSUInteger)numberOfCharacters { return self.string.length; }
 - (PDFRect)characterBoundsAtIndex:(NSInteger)index
 {
-    NSString *string = self.string;
-    if (index < 0 || (NSUInteger)index >= string.length) [NSException raise:NSRangeException format:@"PDF character index out of range"];
-    return [_fcharacterRects[(NSUInteger)index] rectValue];
+    return index < 0 ? CGRectZero : [[self _pageText] inkAtIndex:(NSUInteger)index];
 }
-- (NSInteger)characterIndexAtPoint:(PDFPoint)point
-{
-    [self string];
-    for (NSUInteger i = 0; i < _fcharacterRects.count; i++)
-        if (CGRectContainsPoint([_fcharacterRects[i] rectValue], point)) return (NSInteger)i;
-    return NSNotFound;
-}
+- (NSInteger)characterIndexAtPoint:(PDFPoint)point { return (NSInteger)[[self _pageText] indexAtPoint:point]; }
+- (PDFSelection *)_selectionWithRange:(NSRange)range { return [[[PDFSelection alloc] _initWithDocument:_fdocument page:self range:range] autorelease]; }
 - (PDFSelection *)selectionForRange:(NSRange)range
 {
-    NSUInteger length = self.string.length;
+    NSUInteger length = self.numberOfCharacters;
     if (range.location >= length || !range.length) return nil;
     range.length = MIN(range.length, length - range.location);
-    return [[[PDFSelection alloc] _initWithDocument:_fdocument page:self range:range] autorelease];
+    return [self _selectionWithRange:range];
 }
-- (PDFSelection *)selectionForWordAtPoint:(PDFPoint)point
-{
-    NSInteger index = [self characterIndexAtPoint:point];
-    if (index == NSNotFound) return nil;
-    NSString *string = self.string; NSUInteger start = (NSUInteger)index, end = start + 1;
-    while (start && PDFCharacterIsWord(string, start - 1)) start--;
-    while (end < string.length && PDFCharacterIsWord(string, end)) end++;
-    return [self selectionForRange:NSMakeRange(start, end - start)];
-}
-- (PDFSelection *)selectionForLineAtPoint:(PDFPoint)point
-{
-    NSInteger index = [self characterIndexAtPoint:point];
-    if (index == NSNotFound) return nil;
-    NSString *string = self.string; NSUInteger start = (NSUInteger)index, end = start;
-    while (start && [string characterAtIndex:start - 1] != '\n') start--;
-    while (end < string.length && [string characterAtIndex:end] != '\n') end++;
-    return [self selectionForRange:NSMakeRange(start, end - start)];
-}
+/* These give an empty selection where there is no text. */
+- (PDFSelection *)selectionForWordAtPoint:(PDFPoint)point { return [self _selectionWithRange:[[self _pageText] wordAtPoint:point]]; }
+- (PDFSelection *)selectionForLineAtPoint:(PDFPoint)point { return [self _selectionWithRange:[[self _pageText] lineAtPoint:point]]; }
 - (PDFSelection *)selectionFromPoint:(PDFPoint)startPoint toPoint:(PDFPoint)endPoint
 {
-    NSInteger a = [self characterIndexAtPoint:startPoint], b = [self characterIndexAtPoint:endPoint];
-    if (a == NSNotFound || b == NSNotFound) return nil;
-    NSUInteger start = MIN((NSUInteger)a, (NSUInteger)b), end = MAX((NSUInteger)a, (NSUInteger)b) + 1;
-    return [self selectionForRange:NSMakeRange(start, end - start)];
+    NSUInteger a = [[self _pageText] caretAtPoint:startPoint], b = [[self _pageText] caretAtPoint:endPoint];
+    return [self _selectionWithRange:NSMakeRange(MIN(a, b), MAX(a, b) - MIN(a, b))];
 }
 - (PDFSelection *)selectionForRect:(PDFRect)rect
 {
-    [self string]; NSUInteger start = NSNotFound, end = 0;
-    for (NSUInteger i = 0; i < _fcharacterRects.count; i++) {
-        if (CGRectIntersectsRect([_fcharacterRects[i] rectValue], rect)) { if (start == NSNotFound) start = i; end = i + 1; }
-    }
-    return start == NSNotFound ? nil : [self selectionForRange:NSMakeRange(start, end - start)];
-}
-- (CGRect)_boundsForRange:(NSRange)range
-{
-    [self string]; CGRect result = CGRectNull;
-    NSUInteger end = MIN(NSMaxRange(range), _fcharacterRects.count);
-    for (NSUInteger i = range.location; i < end; i++) {
-        CGRect rect = [_fcharacterRects[i] rectValue];
-        if (CGRectIsEmpty(rect)) continue;
-        result = CGRectIsNull(result) ? rect : CGRectUnion(result, rect);
-    }
-    return CGRectIsNull(result) ? CGRectZero : result;
-}
-- (NSString *)_stringForRange:(NSRange)range
-{
-    NSString *string = self.string;
-    if (range.location >= string.length) return @"";
-    return [string substringWithRange:NSMakeRange(range.location, MIN(range.length, string.length - range.location))];
+    PDFSelection *selection = [self _selectionWithRange:NSMakeRange(0, 0)];
+    for (NSValue *range in [[self _pageText] rangesInRect:rect]) [selection _addPage:self range:range.rangeValue];
+    return selection;
 }
 - (NSData *)dataRepresentation { return PDFWritePages(@[self], nil, nil); }
 - (void)_markDirty { [_fdocument _markDirty]; }
@@ -827,7 +444,7 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
 {
     for (PDFAnnotation *annotation in _fannotations) annotation->_fpage = nil;
     CGPDFPageRelease(_fpageRef);
-    [_fannotations release]; [_ftext release]; [_fcharacterRects release];
+    [_fannotations release]; [_fpageText release];
     [super dealloc];
 }
 @end
@@ -863,95 +480,114 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     if ((self = [self initWithDocument:document])) [self _addPage:page range:range];
     return self;
 }
+/* Ranges are kept in the document's order, and those that touch are one. */
 - (void)_addPage:(PDFPage *)page range:(NSRange)range
 {
     if (!page || !range.length) return;
-    PDFSelectionRange *entry = [PDFSelectionRange new]; entry->page = [page retain]; entry->range = range; [_franges addObject:entry]; [entry release];
+    for (NSUInteger i = _franges.count; i-- > 0;) {
+        PDFSelectionRange *other = _franges[i];
+        if (other->page != page || range.location > NSMaxRange(other->range) || other->range.location > NSMaxRange(range)) continue;
+        range = NSUnionRange(range, other->range); [_franges removeObjectAtIndex:i];
+    }
+    NSUInteger index = [_fdocument indexForPage:page], at = _franges.count;
+    while (at) {
+        PDFSelectionRange *other = _franges[at - 1]; NSUInteger where = other->page == page ? index : [_fdocument indexForPage:other->page];
+        if (where < index || (where == index && other->range.location < range.location)) break;
+        at--;
+    }
+    PDFSelectionRange *entry = [PDFSelectionRange new]; entry->page = [page retain]; entry->range = range; [_franges insertObject:entry atIndex:at]; [entry release];
 }
 - (NSArray *)pages
 {
     NSMutableArray *pages = [NSMutableArray array];
-    for (PDFSelectionRange *entry in _franges) if (![pages containsObject:entry->page]) [pages addObject:entry->page];
-    [pages sortUsingComparator:^NSComparisonResult(PDFPage *a, PDFPage *b) { NSUInteger x = [_fdocument indexForPage:a], y = [_fdocument indexForPage:b]; return x < y ? NSOrderedAscending : (x > y ? NSOrderedDescending : NSOrderedSame); }];
+    for (PDFSelectionRange *entry in _franges) if ([pages lastObject] != entry->page) [pages addObject:entry->page];
     return pages;
 }
 - (NSColor *)color { return _fcolor; }
 - (void)setColor:(NSColor *)color { if (_fcolor != color) { [_fcolor release]; _fcolor = [color copy]; } }
-- (NSString *)string
+/* Each page's text, less the line break at its end, on lines of its own. */
+- (NSAttributedString *)attributedString
 {
-    NSMutableArray *parts = [NSMutableArray array];
-    PDFPage *lastPage = nil;
-    for (PDFSelectionRange *entry in _franges) {
-        if (lastPage && lastPage != entry->page) [parts addObject:@"\n"];
-        [parts addObject:[entry->page _stringForRange:entry->range]]; lastPage = entry->page;
+    if (!_franges.count) return nil;
+    NSMutableAttributedString *whole = [[NSMutableAttributedString new] autorelease];
+    for (PDFPage *page in self.pages) {
+        NSMutableAttributedString *text = [[NSMutableAttributedString new] autorelease];
+        for (PDFSelectionRange *entry in _franges) if (entry->page == page) [text appendAttributedString:[[page _pageText] attributedStringForRange:entry->range]];
+        if ([text.string hasSuffix:@"\n"]) [text deleteCharactersInRange:NSMakeRange(text.length - 1, 1)];
+        if (whole.length) [whole appendAttributedString:[[[NSAttributedString alloc] initWithString:@"\n"] autorelease]];
+        [whole appendAttributedString:text];
     }
-    return [parts componentsJoinedByString:@""];
+    return whole;
 }
-- (NSAttributedString *)attributedString { return [[[NSAttributedString alloc] initWithString:self.string ?: @""] autorelease]; }
+- (NSString *)string { return self.attributedString.string; }
+/* CGRectNull if it has nothing there. */
 - (PDFRect)boundsForPage:(PDFPage *)page
 {
     CGRect bounds = CGRectNull;
-    for (PDFSelectionRange *entry in _franges) if (entry->page == page) { CGRect part = [page _boundsForRange:entry->range]; if (!CGRectIsEmpty(part)) bounds = CGRectIsNull(bounds) ? part : CGRectUnion(bounds, part); }
-    return CGRectIsNull(bounds) ? CGRectZero : bounds;
+    for (PDFSelectionRange *entry in _franges) if (entry->page == page) for (NSValue *rect in [[page _pageText] rectsForRange:entry->range]) bounds = CGRectUnion(bounds, rect.rectValue);
+    return bounds;
 }
 - (NSUInteger)numberOfTextRangesOnPage:(PDFPage *)page { NSUInteger n = 0; for (PDFSelectionRange *entry in _franges) if (entry->page == page) n++; return n; }
 - (NSRange)rangeAtIndex:(NSUInteger)index onPage:(PDFPage *)page
 {
     for (PDFSelectionRange *entry in _franges) if (entry->page == page) { if (!index--) return entry->range; }
-    [NSException raise:NSRangeException format:@"PDF selection range index out of range"];
     return NSMakeRange(NSNotFound, 0);
 }
 - (NSArray *)selectionsByLine
 {
     NSMutableArray *result = [NSMutableArray array];
-    for (PDFSelectionRange *entry in _franges) {
-        NSString *text = entry->page.string; NSUInteger end = NSMaxRange(entry->range), start = entry->range.location;
-        while (start < end) {
-            NSUInteger lineEnd = start;
-            while (lineEnd < end && [text characterAtIndex:lineEnd] != '\n') lineEnd++;
-            PDFSelection *line = [[[PDFSelection alloc] _initWithDocument:_fdocument page:entry->page range:NSMakeRange(start, lineEnd - start)] autorelease];
-            if (line.string.length) [result addObject:line];
-            start = lineEnd + 1;
+    for (PDFSelectionRange *entry in _franges)
+        for (NSUInteger start = entry->range.location, end = NSMaxRange(entry->range); start < end;) {
+            NSUInteger next = MIN(end, MAX(start + 1, NSMaxRange([[entry->page _pageText] lineAtIndex:start])));
+            [result addObject:[[[PDFSelection alloc] _initWithDocument:_fdocument page:entry->page range:NSMakeRange(start, next - start)] autorelease]];
+            start = next;
         }
-    }
     return result;
 }
 - (void)addSelection:(PDFSelection *)selection { for (PDFSelectionRange *entry in selection->_franges) [self _addPage:entry->page range:entry->range]; }
 - (void)addSelections:(NSArray *)selections { for (PDFSelection *selection in selections) [self addSelection:selection]; }
+/* On into the next pages, or back. */
 - (void)extendSelectionAtEnd:(NSInteger)succeed
 {
-    if (!_franges.count || !succeed) return;
-    PDFSelectionRange *last = [_franges lastObject]; NSUInteger length = last->page.string.length;
-    NSInteger target = (NSInteger)NSMaxRange(last->range) + succeed;
-    target = MAX((NSInteger)last->range.location, MIN(target, (NSInteger)length));
-    last->range.length = (NSUInteger)target - last->range.location;
+    PDFSelectionRange *last = [_franges lastObject];
+    if (!last) return;
+    if (succeed <= 0) { last->range.length -= MIN((NSUInteger)-succeed, last->range.length); if (!last->range.length) [_franges removeLastObject]; return; }
+    NSUInteger left = (NSUInteger)succeed, index = [_fdocument indexForPage:last->page], end = NSMaxRange(last->range);
+    for (PDFPage *page = last->page; page && left; page = index != NSNotFound && index + 1 < _fdocument.pageCount ? [_fdocument pageAtIndex:++index] : nil, end = 0) {
+        NSUInteger some = MIN(left, page.numberOfCharacters - end);
+        [self _addPage:page range:NSMakeRange(end, some)]; left -= some;
+    }
 }
 - (void)extendSelectionAtStart:(NSInteger)precede
 {
-    if (!_franges.count || !precede) return;
-    PDFSelectionRange *first = [_franges objectAtIndex:0]; NSInteger start = (NSInteger)first->range.location - precede;
-    start = MAX(0, MIN(start, (NSInteger)NSMaxRange(first->range)));
-    first->range.length += first->range.location - (NSUInteger)start; first->range.location = (NSUInteger)start;
+    PDFSelectionRange *first = [_franges firstObject];
+    if (!first) return;
+    if (precede <= 0) { NSUInteger less = MIN((NSUInteger)-precede, first->range.length); first->range.location += less; first->range.length -= less; if (!first->range.length) [_franges removeObjectAtIndex:0]; return; }
+    NSUInteger left = (NSUInteger)precede, index = [_fdocument indexForPage:first->page], start = first->range.location;
+    for (PDFPage *page = first->page; page && left; page = index != NSNotFound && index ? [_fdocument pageAtIndex:--index] : nil, start = page.numberOfCharacters) {
+        NSUInteger some = MIN(left, start);
+        [self _addPage:page range:NSMakeRange(start - some, some)]; left -= some;
+    }
 }
 - (void)extendSelectionForLineBoundaries
 {
-    for (PDFSelectionRange *entry in _franges) {
-        NSString *text = entry->page.string; NSUInteger start = entry->range.location, end = NSMaxRange(entry->range);
-        while (start && [text characterAtIndex:start - 1] != '\n') start--;
-        while (end < text.length && [text characterAtIndex:end] != '\n') end++;
-        entry->range = NSMakeRange(start, end - start);
+    for (PDFSelectionRange *entry in [[_franges copy] autorelease]) {
+        PDFPageText *text = [entry->page _pageText];
+        [self _addPage:entry->page range:NSUnionRange([text lineAtIndex:entry->range.location], [text lineAtIndex:NSMaxRange(entry->range) - 1])];
     }
 }
 - (void)drawForPage:(PDFPage *)page active:(BOOL)active { [self drawForPage:page withBox:kPDFDisplayBoxCropBox active:active]; }
+/* Over the page as drawWithBox: draws it, so that the text shows through. */
 - (void)drawForPage:(PDFPage *)page withBox:(PDFDisplayBox)box active:(BOOL)active
 {
-    NSColor *color = _fcolor ?: (active ? [NSColor selectedTextBackgroundColor] : [NSColor secondarySelectedControlColor]);
-    [color set];
-    for (PDFSelectionRange *entry in _franges) if (entry->page == page) {
-        NSUInteger end = MIN(NSMaxRange(entry->range), page.numberOfCharacters);
-        for (NSUInteger i = entry->range.location; i < end; i++) NSRectFill([page characterBoundsAtIndex:(NSInteger)i]);
-    }
-    (void)box;
+    CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
+    if (!context) return;
+    CGContextSaveGState(context);
+    [page transformContext:context forBox:box];
+    CGContextSetBlendMode(context, kCGBlendModeMultiply);
+    CGContextSetFillColorWithColor(context, (_fcolor ? _fcolor : active ? [NSColor selectedTextBackgroundColor] : [NSColor unemphasizedSelectedTextBackgroundColor]).CGColor);
+    for (PDFSelectionRange *entry in _franges) if (entry->page == page) for (NSValue *rect in [[page _pageText] rectsForRange:entry->range]) CGContextFillRect(context, rect.rectValue);
+    CGContextRestoreGState(context);
 }
 - (id)copyWithZone:(NSZone *)zone
 {
@@ -1132,22 +768,26 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     return [class isSubclassOfClass:[PDFAnnotation class]] ? class : [PDFAnnotation class];
 }
 - (Class)pageClass { return [_fdelegate respondsToSelector:@selector(classForPage)] ? [_fdelegate classForPage] : [PDFPage class]; }
-- (NSArray *)findString:(NSString *)query withOptions:(NSStringCompareOptions)options
+- (NSArray *)_find:(NSString *)query options:(NSStringCompareOptions)options page:(PDFPage *)page
 {
-    if (!query.length) return @[];
     NSMutableArray *results = [NSMutableArray array];
     BOOL backwards = (options & NSBackwardsSearch) != 0;
-    NSStringCompareOptions compareOptions = options & ~NSBackwardsSearch;
-    for (PDFPage *page in (backwards ? [[[self _allPages] reverseObjectEnumerator] allObjects] : [self _allPages])) {
-        NSString *text = page.string; NSRange search = NSMakeRange(0, text.length);
-        while (search.length) {
-            NSRange match = [text rangeOfString:query options:compareOptions range:search];
-            if (match.location == NSNotFound) break;
-            PDFSelection *selection = [page selectionForRange:match]; if (selection) [results addObject:selection];
-            if (backwards) { if (!match.location) break; search.length = match.location; }
-            else { NSUInteger end = NSMaxRange(match); if (end >= text.length) break; search = NSMakeRange(end, text.length - end); }
-        }
+    NSString *text = page.string;
+    NSRange search = NSMakeRange(0, text.length);
+    while (query.length && search.length) {
+        NSRange match = [text rangeOfString:query options:options range:search];
+        if (match.location == NSNotFound || !match.length) break;
+        PDFSelection *selection = [page selectionForRange:match]; if (selection) [results addObject:selection];
+        if (backwards) search.length = match.location;
+        else search = NSMakeRange(NSMaxRange(match), text.length - NSMaxRange(match));
     }
+    return results;
+}
+- (NSArray *)findString:(NSString *)query withOptions:(NSStringCompareOptions)options
+{
+    NSMutableArray *results = [NSMutableArray array];
+    NSArray *pages = [self _allPages];
+    for (PDFPage *page in options & NSBackwardsSearch ? [[pages reverseObjectEnumerator] allObjects] : pages) @autoreleasepool { [results addObjectsFromArray:[self _find:query options:options page:page]]; }
     return results;
 }
 - (void)beginFindString:(NSString *)query withOptions:(NSStringCompareOptions)options { [self beginFindStrings:query ? @[query] : @[] withOptions:options]; }
@@ -1156,31 +796,38 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     _ffinding = YES; _fcancelFind = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidBeginFindNotification object:self];
-        for (PDFPage *page in [self _allPages]) {
-            if (_fcancelFind) break;
-            NSUInteger index = [self indexForPage:page];
-            NSDictionary *info = @{ PDFDocumentPageIndexKey: @(index) };
-            [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidBeginPageFindNotification object:self userInfo:info];
-            for (NSString *query in queries) for (PDFSelection *selection in [self findString:query withOptions:options]) {
-                if (_fcancelFind) break;
-                if ([selection.pages containsObject:page]) {
-                    NSDictionary *match = @{ PDFDocumentFoundSelectionKey: selection };
-                    [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidFindMatchNotification object:self userInfo:match];
-                    if ([_fdelegate respondsToSelector:@selector(didMatchString:)]) [_fdelegate didMatchString:selection];
-                }
-            }
-            [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidEndPageFindNotification object:self userInfo:info];
-        }
-        _ffinding = NO;
-        [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidEndFindNotification object:self];
+        if ([_fdelegate respondsToSelector:@selector(documentDidBeginDocumentFind:)]) [_fdelegate documentDidBeginDocumentFind:[NSNotification notificationWithName:PDFDocumentDidBeginFindNotification object:self]];
+        [self _findNext:queries options:options index:0];
     });
+}
+/* A page at a time, so that the program goes on in between. */
+- (void)_findNext:(NSArray *)queries options:(NSStringCompareOptions)options index:(NSUInteger)index
+{
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (_fcancelFind || index >= self.pageCount) {
+        _ffinding = NO;
+        [center postNotificationName:PDFDocumentDidEndFindNotification object:self];
+        if ([_fdelegate respondsToSelector:@selector(documentDidEndDocumentFind:)]) [_fdelegate documentDidEndDocumentFind:[NSNotification notificationWithName:PDFDocumentDidEndFindNotification object:self]];
+        return;
+    }
+    NSDictionary *info = @{ PDFDocumentPageIndexKey: @(index) };
+    [center postNotificationName:PDFDocumentDidBeginPageFindNotification object:self userInfo:info];
+    for (NSString *query in queries) for (PDFSelection *selection in [self _find:query options:options page:[self pageAtIndex:index]]) {
+        if (_fcancelFind) break;
+        NSNotification *note = [NSNotification notificationWithName:PDFDocumentDidFindMatchNotification object:self userInfo:@{ PDFDocumentFoundSelectionKey: selection }];
+        [center postNotification:note];
+        if ([_fdelegate respondsToSelector:@selector(didMatchString:)]) [_fdelegate didMatchString:selection];
+        if ([_fdelegate respondsToSelector:@selector(documentDidFindMatch:)]) [_fdelegate documentDidFindMatch:note];
+    }
+    [center postNotificationName:PDFDocumentDidEndPageFindNotification object:self userInfo:info];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self _findNext:queries options:options index:index + 1]; });
 }
 - (PDFSelection *)findString:(NSString *)query fromSelection:(PDFSelection *)selection withOptions:(NSStringCompareOptions)options
 {
     NSArray *matches = [self findString:query withOptions:options];
     if (!matches.count) return nil;
-    if (!selection || !selection.pages.count) return (options & NSBackwardsSearch) ? [matches lastObject] : [matches firstObject];
-    PDFPage *fromPage = [selection.pages lastObject]; NSUInteger fromIndex = [self indexForPage:fromPage]; NSRange fromRange = [selection rangeAtIndex:[selection numberOfTextRangesOnPage:fromPage] - 1 onPage:fromPage];
+    if (!selection || !selection.pages.count) return [matches firstObject];
+    PDFPage *fromPage = options & NSBackwardsSearch ? [selection.pages firstObject] : [selection.pages lastObject]; NSUInteger fromIndex = [self indexForPage:fromPage]; NSRange fromRange = [selection rangeAtIndex:options & NSBackwardsSearch ? 0 : [selection numberOfTextRangesOnPage:fromPage] - 1 onPage:fromPage];
     for (PDFSelection *candidate in matches) {
         PDFPage *candidatePage = [candidate.pages firstObject]; NSUInteger index = [self indexForPage:candidatePage];
         NSRange range = [candidate rangeAtIndex:0 onPage:candidatePage];
@@ -1197,31 +844,39 @@ static NSString *PDFLabelForPage(CGPDFPageRef page)
     for (PDFPage *page in [self _allPages]) if (page.numberOfCharacters) [selection _addPage:page range:NSMakeRange(0, page.numberOfCharacters)];
     return selection;
 }
-- (PDFSelection *)selectionFromPage:(PDFPage *)startPage atCharacterIndex:(NSUInteger)start toPage:(PDFPage *)endPage atCharacterIndex:(NSUInteger)end
+/* From one place between characters to another, whichever is first. */
+- (PDFSelection *)_selectionFromPage:(PDFPage *)startPage caret:(NSUInteger)start toPage:(PDFPage *)endPage caret:(NSUInteger)end
 {
-    NSUInteger a = [self indexForPage:startPage], b = [self indexForPage:endPage];
+    NSUInteger a = startPage ? [self indexForPage:startPage] : NSNotFound, b = endPage ? [self indexForPage:endPage] : NSNotFound;
     if (a == NSNotFound || b == NSNotFound) return nil;
     if (a > b || (a == b && start > end)) { NSUInteger t = a; a = b; b = t; t = start; start = end; end = t; }
     PDFSelection *selection = [[[PDFSelection alloc] initWithDocument:self] autorelease];
     for (NSUInteger i = a; i <= b; i++) {
         PDFPage *page = [self pageAtIndex:i]; NSUInteger length = page.numberOfCharacters;
-        NSUInteger first = i == a ? MIN(start, length) : 0, last = i == b ? MIN(end + 1, length) : length;
+        NSUInteger first = i == a ? MIN(start, length) : 0, last = i == b ? MIN(end, length) : length;
         if (last > first) [selection _addPage:page range:NSMakeRange(first, last - first)];
     }
     return selection;
 }
+- (PDFSelection *)selectionFromPage:(PDFPage *)startPage atCharacterIndex:(NSUInteger)start toPage:(PDFPage *)endPage atCharacterIndex:(NSUInteger)end
+{
+    NSUInteger a = startPage ? [self indexForPage:startPage] : NSNotFound, b = endPage ? [self indexForPage:endPage] : NSNotFound;
+    BOOL backwards = a > b || (a == b && start > end);
+    return [self _selectionFromPage:startPage caret:start + (backwards ? 1 : 0) toPage:endPage caret:end + (backwards ? 0 : 1)];
+}
 - (PDFSelection *)selectionFromPage:(PDFPage *)startPage atPoint:(PDFPoint)startPoint toPage:(PDFPage *)endPage atPoint:(PDFPoint)endPoint
 {
-    NSInteger a = [startPage characterIndexAtPoint:startPoint], b = [endPage characterIndexAtPoint:endPoint];
-    if (a == NSNotFound || b == NSNotFound) return nil;
-    return [self selectionFromPage:startPage atCharacterIndex:(NSUInteger)a toPage:endPage atCharacterIndex:(NSUInteger)b];
+    return [self selectionFromPage:startPage atPoint:startPoint toPage:endPage atPoint:endPoint withGranularity:PDFSelectionGranularityCharacter];
 }
+/* By words or lines, both ends reach out to whole ones. */
 - (PDFSelection *)selectionFromPage:(PDFPage *)startPage atPoint:(PDFPoint)startPoint toPage:(PDFPage *)endPage atPoint:(PDFPoint)endPoint withGranularity:(PDFSelectionGranularity)granularity
 {
-    PDFSelection *selection = [self selectionFromPage:startPage atPoint:startPoint toPage:endPage atPoint:endPoint];
-    if (granularity == PDFSelectionGranularityWord && selection) {
-        PDFSelection *first = [startPage selectionForWordAtPoint:startPoint], *last = [endPage selectionForWordAtPoint:endPoint];
-        if (first && last && startPage == endPage) { selection = [[[PDFSelection alloc] initWithDocument:self] autorelease]; [selection addSelection:first]; [selection addSelection:last]; }
+    PDFSelection *selection = [self _selectionFromPage:startPage caret:[[startPage _pageText] caretAtPoint:startPoint] toPage:endPage caret:[[endPage _pageText] caretAtPoint:endPoint]];
+    if (granularity == PDFSelectionGranularityCharacter || !selection) return selection;
+    for (int end = 0; end < 2; end++) {
+        PDFPage *page = end ? endPage : startPage; PDFPageText *text = [page _pageText];
+        NSUInteger index = [text indexNearestPoint:end ? endPoint : startPoint];
+        [selection _addPage:page range:granularity == PDFSelectionGranularityWord ? [text wordAtIndex:index] : [text lineAtIndex:index]];
     }
     return selection;
 }

@@ -203,7 +203,7 @@ $(OUT)/finch-videotoolbox-test: videotoolbox-test.c
 
 all: $(OUT)/finch-cloudkit-test $(OUT)/finch-cloudkit-unavailable-test $(OUT)/finch-coredata-test
 all: $(OUT)/finch-text-metrics-test
-all: $(OUT)/finch-pdfkit-test $(OUT)/finch-pdfkit-annotations-test $(OUT)/finch-avkit-test
+all: $(OUT)/finch-pdfkit-test $(OUT)/finch-pdfkit-annotations-test $(OUT)/finch-pdfkit-text-test $(OUT)/finch-avkit-test
 all: $(OUT)/finch-intents-test
 
 # Intents value objects, secure coding, Siri's unavailable state and Finch's local store.
@@ -796,6 +796,10 @@ $(OUT)/finch-pdfkit-test: pdfkit-test.m
 $(OUT)/finch-pdfkit-annotations-test: pdfkit-annotations-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -o $@ $< -framework PDFKit -framework AppKit -framework CoreGraphics
+
+$(OUT)/finch-pdfkit-text-test: pdfkit-text-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework PDFKit -framework AppKit
 
 # AVKit player and route-picker view state plus the Picture in Picture support query.
 $(OUT)/finch-avkit-test: avkit-test.m

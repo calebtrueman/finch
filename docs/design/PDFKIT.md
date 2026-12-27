@@ -8,15 +8,38 @@ image. No Apple framework binary or closed implementation code is included.
 
 `PDFDocument` reads PDFs from data or a file URL. It exposes pages, metadata, page
 permissions, outlines, search results and selections. `PDFPage` reads page boxes,
-rotation and annotations, draws through CoreGraphics, makes thumbnails, and extracts
-text. Text extraction reads each PDF font's Unicode map and uses CoreText for glyph
-measurements. `findString:withOptions:` searches that extracted text. The asynchronous
-find calls post the document and page notifications as they scan.
+rotation and annotations, draws through CoreGraphics and makes thumbnails. The
+asynchronous find calls scan a page at a time and post the document and page
+notifications as they go.
 
 The current `PDFView` draws the selected page in an AppKit view. It supports page
 navigation and history, display and scale settings, zoom, selection and printing.
 `PDFThumbnailView` draws page thumbnails and marks the current page. These views do not
 yet match every PDFKit layout mode, delegate callback or annotation interaction.
+
+## Text
+
+`PDFText.m` follows a page's text operators with their matrices, spacing, fonts and
+colours, into forms too, so each character knows its place. Characters come from the
+font's Unicode map, or its encoding and glyph names. Glyphs on one baseline make a line;
+a gap of half the font's space is a space, and spaces are never doubled. A line drawn
+later goes before one it stands above. A line that reads from the right is turned round,
+with the left-to-right words in it kept. Selections are ranges of that text, with one box
+for each line: they are found from points (the nearest line, then the middles of its
+characters), from rectangles, by words and by lines.
+
+Where Finch differs on purpose:
+
+- Character indices count line breaks, as the page's string does. Apple's skip them, so
+  they are off by one more on each line.
+- A backwards search ends. Apple's (26.4) goes on for ever.
+- An empty selection has no pages, and a selection's string and ranges are never stale
+  after it is extended.
+- The ff, ffi and ffl ligatures are spelled out like fi and fl, so words with them are found.
+- Numbers between a right-to-left and a left-to-right word stay with the latter.
+- A selection is drawn where the page is, also on a turned page.
+- Columns drawn out of order stay in the order they were drawn in. Apple's sometimes puts
+  the left one first.
 
 ## Annotations and forms
 
@@ -50,7 +73,9 @@ Where Finch differs on purpose:
 framework. `pdfkit-annotations-test` compares every annotation type's values, drawing,
 actions, saving and reading back, another program's file, page changes, drawing by
 subclasses, burning in and passwords. Text that is drawn is compared only by its rough
-place, because the fonts are not the same.
+place, because the fonts are not the same. `pdfkit-text-test` compares the text, lines and places
+of pages written by hand with every text operator and kind of font, and every way to
+select and find.
 
 ## Open
 
