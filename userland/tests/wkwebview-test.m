@@ -621,7 +621,8 @@ main(int argc, char **argv)
             page.finished = 0;
             [v loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"finch-test://host/one"]]];
             wait_for(page, 1);
-            say(v, @"document.getElementById('next').click(), 1");
+            /* the click comes well after the result: which is first otherwise is chance */
+            say(v, @"setTimeout(() => document.getElementById('next').click(), 500), 1");
             wait_for(page, 2);
             printf("  at %s, back %d, forward %d\n", v.URL.path.UTF8String, v.canGoBack, v.canGoForward);
             [v goBack];
