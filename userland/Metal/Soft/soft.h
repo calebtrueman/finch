@@ -89,6 +89,7 @@ const void *soft_handle_get(uint64_t handle, int kind);
    of textures and samplers, lengths of threadgroup memory. */
 typedef struct {
     uint64_t buffers[31], textures[128], samplers[16];
+    uint64_t starts[31];         /* buffers without their offsets */
     uint32_t strides[31];        /* a vertex buffer's own stride, or ~0 for its layout's */
     uint32_t threadgroup[31];
 } SoftArguments;
@@ -97,6 +98,44 @@ typedef struct {
    GPU addresses). Outside of it, reads give 0 and writes do nothing. */
 void soft_memory_add(const void *start, size_t length);
 void soft_memory_remove(const void *start);
+
+/* --- shaders (bitcode.cpp, program.cpp) --- */
+
+/* An AIR module, and what its metadata says: a tree of nodes, strings and numbers. */
+typedef struct SoftModule SoftModule;
+typedef struct SoftMeta SoftMeta;
+SoftModule *soft_module_new(const void *air, size_t length, char *error, size_t error_size);
+void soft_module_free(SoftModule *module);
+/* What's listed under a name ("air.kernel"), or NULL past its end. */
+/* Whether some function asks if a function constant has a value: it can do without. */
+bool soft_module_asks(const SoftModule *module, const SoftMeta *constant);
+const SoftMeta *soft_module_named(const SoftModule *module, const char *name, unsigned i);
+unsigned soft_meta_count(const SoftMeta *node);
+const SoftMeta *soft_meta_at(const SoftMeta *node, unsigned i);   /* or NULL */
+const char *soft_meta_text(const SoftMeta *node, unsigned i);     /* "" when that isn't a string */
+int64_t soft_meta_number(const SoftMeta *node, unsigned i);       /* 0 when that isn't a number */
+
+/* A function made ready to run, with the values of its function constants (which may be left undefined:
+   the answer is false). NULL, and what's wrong, when there's something it can't run. */
+typedef struct SoftProgram SoftProgram;
+typedef bool (*SoftConstant)(void *context, const char *name, unsigned index, uint8_t value[32]);
+SoftProgram *soft_program_new(SoftModule *module, const SoftMeta *function, SoftConstant constant, void *context, char *error, size_t error_size);
+void soft_program_free(SoftProgram *program);
+/* Whether a parameter is there: those that depend on a function constant may not be. */
+bool soft_program_has_argument(const SoftProgram *program, unsigned i);
+unsigned soft_program_threadgroup_bytes(const SoftProgram *program);
+unsigned soft_program_max_threads(const SoftProgram *program);    /* 0: it doesn't say */
+
+/* --- compute (dispatch.cpp) --- */
+
+#define SOFT_WAVE 32                 /* threads that run together: a SIMD group */
+typedef struct {
+    uint32_t threads[3];         /* in the whole grid */
+    uint32_t group[3];           /* in a threadgroup; those at the grid's end may have fewer */
+    uint32_t origin[3], size[3]; /* the stage-in region */
+} SoftGrid;
+/* Runs a kernel over a grid, on all CPUs; returns when it's done. */
+void soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
 
 #ifdef __cplusplus
 }

@@ -1615,6 +1615,18 @@ $(OUT)/finch-metal-device-test: metal-device-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework IOSurface -framework Foundation
 
+# Compute kernels, compiled into the program by Apple's compiler.
+# What's compiled for older systems calls some functions otherwise.
+$(OUT)/%.metallib: %.metal
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx metal -std=metal3.2 -mmacosx-version-min=26.0 -o $@ $<
+$(OUT)/%-old.metallib: %.metal
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -o $@ $<
+all: $(OUT)/finch-metal-compute-test
+$(OUT)/finch-metal-compute-test: metal-compute-test.m $(OUT)/metal-compute-test.metallib $(OUT)/metal-compute-test-old.metallib
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-compute-test.metallib -sectcreate __DATA __oldlib $(OUT)/metal-compute-test-old.metallib -framework Metal -framework Foundation
+
 # MetalKit: view state and resource errors when no Metal device is available.
 all: $(OUT)/finch-metalkit-test
 $(OUT)/finch-metalkit-test: metalkit-test.m

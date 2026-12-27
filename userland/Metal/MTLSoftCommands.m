@@ -188,7 +188,7 @@ events(void)
     MTLCommandBufferStatus _status;
     NSMutableArray<void (^)(void)> *_work;
     NSMutableArray<MTLCommandBufferHandler> *_scheduled, *_completed;
-    NSMutableArray *_kept;
+    NSMutableSet *_kept;
     FinchMTLMemory *_bytes;
     NSUInteger _bytesUsed;
     NSError *_error;
@@ -216,7 +216,7 @@ now(void)
     _queue = queue, _retained = retained, _options = options;
     _changed = [[NSCondition alloc] init];
     _work = [NSMutableArray array];
-    _scheduled = [NSMutableArray array], _completed = [NSMutableArray array], _kept = [NSMutableArray array];
+    _scheduled = [NSMutableArray array], _completed = [NSMutableArray array], _kept = [NSMutableSet set];
     return self;
 }
 - (void)dealloc
@@ -370,6 +370,11 @@ now(void)
     }
     _bytesUsed = at + length;
     return memcpy(_bytes->_bytes + at, bytes, length);
+}
+- (void)keep:(id)object
+{
+    if (object && _retained)
+        [_kept addObject:object];
 }
 - (id)begin:(FinchMTLEncoder *)encoder
 {

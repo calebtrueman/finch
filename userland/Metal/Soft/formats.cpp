@@ -13,9 +13,23 @@ template <class T> void put(uint8_t *p, T v, int i = 0) { memcpy(p + i * sizeof(
 
 // (a NaN stores as 0)
 float sat(float v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
-uint32_t unorm(float v, uint32_t max) { return (uint32_t)lrintf(sat(v) * max); }
-int32_t snorm(float v, int32_t max) { return (int32_t)lrintf((v > -1 ? (v < 1 ? v : 1) : v <= -1 ? -1 : 0) * max); }
+uint32_t unorm(float v, uint32_t max) { return (uint32_t)lrint((double)sat(v) * max); }
+int32_t snorm(float v, int32_t max) { return (int32_t)lrint((double)(v > -1 ? (v < 1 ? v : 1) : v <= -1 ? -1 : 0) * max); }
 float unsnorm(int32_t v, int32_t max) { return std::max(-1.0f, (float)v / max); }
+
+// What's written to floats of fewer bits loses the bits that don't fit; what's too large is
+// the largest there is.
+__fp16 short_float(float v)
+{
+    __fp16 h = (__fp16)v;
+    if (std::isinf(v) || std::isnan(v) || fabsf((float)h) <= fabsf(v))
+        return h;
+    uint16_t bits;
+    memcpy(&bits, &h, 2);
+    bits--;
+    memcpy(&h, &bits, 2);
+    return h;
+}
 
 struct SRGB {
     float linear[256];
@@ -49,7 +63,7 @@ template <int M> uint32_t to_small_float(float v)
     int e;
     frexpf(v, &e);
     e = std::max(e - 1, -14);
-    uint32_t m = (uint32_t)lrintf(ldexpf(v, M - e));   // with the leading one, when there is one
+    uint32_t m = (uint32_t)ldexpf(v, M - e);            // with the leading one, when there is one
     uint32_t bits = ((uint32_t)(e + 14) << M) + m;
     return std::min(bits, (31u << M) - 1);             // (too large: the largest finite)
 }
@@ -87,7 +101,8 @@ template <class T, int N, Norm K, bool BGR = false> struct Channels {
             } else if constexpr (K == BFLOAT) {
                 uint32_t u = t->u[c];
                 v = (T)((u + 0x7fff + ((u >> 16) & 1)) >> 16);
-            } else v = (T)t->f[c];
+            } else if constexpr (std::is_same_v<T, __fp16>) v = short_float(t->f[c]);
+            else v = (T)t->f[c];
             put<T>(p, v, at(c));
         }
     }
@@ -148,13 +163,11 @@ void store_rgb9e5(uint8_t *p, const SoftTexel *t)
     if (top > 0) {
         frexpf(top, &e);                               // top = m * 2^e, m in [0.5, 1)
         e = std::max(e, -15);
-        if (lrintf(ldexpf(top, 9 - e)) == 512)
-            e++;
     } else
         e = -15;
     uint32_t v = (uint32_t)(e + 15) << 27;
     for (int i = 0; i < 3; i++)
-        v |= (uint32_t)lrintf(ldexpf(c[i], 9 - e)) << (9 * i);
+        v |= (uint32_t)ldexpf(c[i], 9 - e) << (9 * i);
     put<uint32_t>(p, v);
 }
 

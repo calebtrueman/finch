@@ -301,6 +301,7 @@ build/userland/finch-contacts-search-links-swift-test /usr/local/bin/finch-conta
 build/userland/finch-accounts-test /usr/local/bin/finch-accounts-test
 build/userland/finch-metal-test /usr/local/bin/finch-metal-test
 build/userland/finch-metal-device-test /usr/local/bin/finch-metal-device-test
+build/userland/finch-metal-compute-test /usr/local/bin/finch-metal-compute-test
 build/userland/finch-metalkit-test /usr/local/bin/finch-metalkit-test
 build/userland/finch-iosurface-test /usr/local/bin/finch-iosurface-test
 build/userland/finch-surface-sharing-test /usr/local/bin/finch-surface-sharing-test

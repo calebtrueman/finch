@@ -193,6 +193,12 @@ constants(id object)
     return d;
 }
 
+NSDictionary *
+FinchMTLConstantValues(MTLFunctionConstantValues *values)
+{
+    return [constants(values) copy];
+}
+
 @implementation MTLFunctionConstantValues (FinchValues)
 - (void)setConstantValue:(const void *)value type:(MTLDataType)type atIndex:(NSUInteger)index
 {

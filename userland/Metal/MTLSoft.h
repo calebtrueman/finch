@@ -90,12 +90,17 @@ const char *MTLPixelFormatGetName(MTLPixelFormat format);
 - (instancetype)initWithLimit:(NSUInteger)limit;
 @end
 
+@class FinchMTLEncoder;
+
 @interface FinchMTLCommandBuffer : NSObject <MTLCommandBuffer>
 /* Work for when the buffer runs, in the order it was encoded. */
 - (void)encode:(void (^)(void))work;
 /* A copy of bytes that lives as long as the buffer, which shaders may read. */
 - (void *)copyBytes:(const void *)bytes length:(NSUInteger)length;
 - (void)failWith:(NSError *)error;
+/* Holds on to what the commands use until they've run, when the buffer retains references. */
+- (void)keep:(id)object;
+- (id)begin:(FinchMTLEncoder *)encoder;
 @end
 
 @interface FinchMTLEncoder : NSObject <MTLCommandEncoder> {
@@ -108,3 +113,42 @@ const char *MTLPixelFormatGetName(MTLPixelFormat format);
 
 @interface FinchMTLBlitEncoder : FinchMTLEncoder <MTLBlitCommandEncoder>
 @end
+
+@interface FinchMTLComputeEncoder : FinchMTLEncoder <MTLComputeCommandEncoder>
+@property (readwrite) MTLDispatchType dispatchType;
+@end
+
+/* What's set for a stage, by index. */
+void FinchMTLSetBuffer(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger stride, NSUInteger index);
+void FinchMTLSetBytes(SoftArguments *a, FinchMTLCommandBuffer *owner, const void *bytes, NSUInteger length, NSUInteger stride, NSUInteger index);
+void FinchMTLSetTexture(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLTexture> texture, NSUInteger index);
+void FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSamplerState> sampler, NSUInteger index);
+
+/* --- shaders --- */
+
+NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
+
+@interface FinchMTLModule : NSObject {
+@public
+    SoftModule *_module;
+}
+@end
+@interface FinchMTLProgram : NSObject {
+@public
+    SoftProgram *_program;
+}
+@end
+
+@interface FinchMTLFunction : NSObject <MTLFunction> {
+@public
+    FinchMTLModule *_module;
+    const SoftMeta *_node;       /* what AIR's metadata says of it */
+    NSString *_name;
+    MTLFunctionType _type;
+    NSDictionary *_values;       /* of function constants */
+}
+- (SoftProgram *)newProgram:(NSError **)error;
+@end
+
+/* The buffers, textures and samplers a function takes (with a program: those its constants leave). */
+NSArray *FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program);

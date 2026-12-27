@@ -1,0 +1,778 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * Libraries of compiled shaders (.metallib files, which hold a module of AIR for each
+ * function) on the software Metal device, their functions, and what's said about functions'
+ * parameters: reflection and argument encoders.
+ */
+#import "MTLSoft.h"
+#include "MTLTables.inc"
+
+/* A name or a number for each value given. (MTLMethods.m) */
+NSDictionary *FinchMTLConstantValues(MTLFunctionConstantValues *values);
+
+NSError *
+FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what)
+{
+    return [NSError errorWithDomain:domain code:code userInfo:@{NSLocalizedDescriptionKey : what}];
+}
+#define FAIL(domain, code, ...)                                            \
+    do {                                                                   \
+        if (error)                                                         \
+            *error = FinchMTLError(domain, code, [NSString stringWithFormat:__VA_ARGS__]); \
+        return nil;                                                        \
+    } while (0)
+
+/* --- types --- */
+
+/* "float4", "packed_float3", "texture2d<float, sample>", "array<sampler, 2>"... */
+static MTLDataType
+data_type(NSString *name)
+{
+    if ([name hasPrefix:@"array<"])
+        name = [name substringFromIndex:6];
+    if ([name hasPrefix:@"texture"] || [name hasPrefix:@"depth"])
+        return MTLDataTypeTexture;
+    if ([name hasPrefix:@"sampler"])
+        return MTLDataTypeSampler;
+    if ([name hasPrefix:@"packed_"])
+        name = [name substringFromIndex:7];
+    for (size_t i = 0; i < sizeof data_types / sizeof *data_types; i++)
+        if (!strcasecmp(data_types[i].name + strlen("MTLDataType"), name.UTF8String))
+            return (MTLDataType)data_types[i].type;
+    return MTLDataTypeStruct;
+}
+
+static unsigned
+type_size(MTLDataType type, BOOL align)
+{
+    for (size_t i = 0; i < sizeof data_types / sizeof *data_types; i++)
+        if (data_types[i].type == (int)type)
+            return align ? data_types[i].align : data_types[i].size;
+    return 0;
+}
+
+static MTLTextureType
+texture_type(NSString *name)
+{
+    static const struct { const char *name; MTLTextureType type; } types[] = {
+        {"texture1d_array", MTLTextureType1DArray}, {"texture1d", MTLTextureType1D}, {"texture2d_ms_array", MTLTextureType2DMultisampleArray},
+        {"texture2d_ms", MTLTextureType2DMultisample}, {"texture2d_array", MTLTextureType2DArray}, {"texture2d", MTLTextureType2D},
+        {"texture3d", MTLTextureType3D}, {"texturecube_array", MTLTextureTypeCubeArray}, {"texturecube", MTLTextureTypeCube},
+        {"texture_buffer", MTLTextureTypeTextureBuffer}, {"depth2d_ms_array", MTLTextureType2DMultisampleArray}, {"depth2d_ms", MTLTextureType2DMultisample},
+        {"depth2d_array", MTLTextureType2DArray}, {"depth2d", MTLTextureType2D}, {"depthcube_array", MTLTextureTypeCubeArray}, {"depthcube", MTLTextureTypeCube}};
+    for (size_t i = 0; i < sizeof types / sizeof *types; i++)
+        if ([name containsString:@(types[i].name)])
+            return types[i].type;
+    return MTLTextureType2D;
+}
+/* What's between a texture type's brackets first: its texels' type. */
+static MTLDataType
+texel_type(NSString *name)
+{
+    NSRange open = [name rangeOfString:@"<" options:NSBackwardsSearch];
+    if (open.location == NSNotFound)
+        return MTLDataTypeFloat;
+    NSString *inside = [name substringFromIndex:NSMaxRange(open)];
+    return data_type([[inside componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",>"]] firstObject]);
+}
+
+@interface FinchMTLArrayType : MTLArrayType
+@property MTLStructType *elementStructType;
+@property MTLArrayType *elementArrayType;
+@property MTLTextureReferenceType *elementTextureReferenceType;
+@property MTLPointerType *elementPointerType;
+@property MTLTensorReferenceType *elementTensorReferenceType;
+@end
+@implementation FinchMTLArrayType
+@end
+@interface FinchMTLPointerType : MTLPointerType
+@property MTLStructType *elementStructType;
+@property MTLArrayType *elementArrayType;
+@end
+@implementation FinchMTLPointerType
+@end
+@interface FinchMTLStructMember : MTLStructMember
+@property MTLStructType *structType;
+@property MTLArrayType *arrayType;
+@property MTLTextureReferenceType *textureReferenceType;
+@property MTLPointerType *pointerType;
+@property MTLTensorReferenceType *tensorReferenceType;
+@end
+@implementation FinchMTLStructMember
+@end
+@interface FinchMTLStructType : MTLStructType
+@end
+@implementation FinchMTLStructType
+- (MTLStructMember *)memberByName:(NSString *)name
+{
+    for (MTLStructMember *m in self.members)
+        if ([m.name isEqualToString:name])
+            return m;
+    return nil;
+}
+@end
+
+/* What a parameter's (or a member's) node says after its kind. */
+typedef struct {
+    const char *kind;
+    unsigned location, count, space, size, align;
+    const SoftMeta *structure;
+    const char *type, *name;
+    MTLBindingAccess access;
+    BOOL unused, conditional;
+} Parameter;
+
+static Parameter
+parameter(const SoftMeta *node)
+{
+    Parameter p = {.kind = "", .count = 1, .type = "", .name = "", .access = MTLBindingAccessReadOnly};
+    unsigned i = 1;
+    if (!strcmp(soft_meta_text(node, 1), "air.function_constant"))
+        i = 3, p.conditional = YES;
+    p.kind = soft_meta_text(node, i);
+    for (i++; i < soft_meta_count(node); i++) {
+        const char *k = soft_meta_text(node, i);
+        if (!strcmp(k, "air.location_index"))
+            p.location = (unsigned)soft_meta_number(node, i + 1), p.count = (unsigned)soft_meta_number(node, i + 2), i += 2;
+        else if (!strcmp(k, "air.address_space"))
+            p.space = (unsigned)soft_meta_number(node, ++i);
+        else if (!strcmp(k, "air.struct_type_info"))
+            p.structure = soft_meta_at(node, ++i);
+        else if (!strcmp(k, "air.arg_type_size"))
+            p.size = (unsigned)soft_meta_number(node, ++i);
+        else if (!strcmp(k, "air.arg_type_align_size"))
+            p.align = (unsigned)soft_meta_number(node, ++i);
+        else if (!strcmp(k, "air.arg_type_name"))
+            p.type = soft_meta_text(node, ++i);
+        else if (!strcmp(k, "air.arg_name"))
+            p.name = soft_meta_text(node, ++i);
+        else if (!strcmp(k, "air.read_write"))
+            p.access = MTLBindingAccessReadWrite;
+        else if (!strcmp(k, "air.write"))
+            p.access = MTLBindingAccessWriteOnly;
+        else if (!strcmp(k, "air.arg_unused"))
+            p.unused = YES;
+    }
+    return p;
+}
+
+static MTLStructType *struct_type(const SoftMeta *info, unsigned base);
+
+/* What a member of an array or a struct, or what a pointer goes to, is. */
+static id
+element_type(MTLDataType type, Parameter p, NSString *name, const SoftMeta *structure, unsigned base)
+{
+    if (type == MTLDataTypeTexture) {
+        MTLTextureReferenceType *t = [[MTLTextureReferenceType alloc] init];
+        [t setValue:@(MTLDataTypeTexture) forKey:@"dataType"];
+        [t setValue:@(texel_type(name)) forKey:@"textureDataType"];
+        [t setValue:@(texture_type(name)) forKey:@"textureType"];
+        [t setValue:@(p.access) forKey:@"access"];
+        [t setValue:@([name containsString:@"depth"]) forKey:@"isDepthTexture"];
+        return t;
+    }
+    if (type == MTLDataTypePointer) {
+        FinchMTLPointerType *t = [[FinchMTLPointerType alloc] init];
+        MTLDataType element = data_type(name);
+        [t setValue:@(MTLDataTypePointer) forKey:@"dataType"];
+        [t setValue:@(element) forKey:@"elementType"];
+        [t setValue:@(p.access) forKey:@"access"];
+        [t setValue:@(p.align) forKey:@"alignment"];
+        [t setValue:@(p.size) forKey:@"dataSize"];
+        [t setValue:@(!strcmp(p.kind, "air.indirect_buffer")) forKey:@"elementIsArgumentBuffer"];
+        t.elementStructType = p.structure ? struct_type(p.structure, 0) : nil;
+        return t;
+    }
+    return structure ? struct_type(structure, base) : nil;
+}
+
+static MTLStructType *
+struct_type(const SoftMeta *info, unsigned base)
+{
+    NSMutableArray *members = [NSMutableArray array];
+    unsigned n = soft_meta_count(info);
+    for (unsigned i = 0; i < n;) {
+        const SoftMeta *structure = NULL;
+        if (!strcmp(soft_meta_text(info, i), "air.struct_type_info"))
+            structure = soft_meta_at(info, i + 1), i += 2;
+        unsigned offset = (unsigned)soft_meta_number(info, i), size = (unsigned)soft_meta_number(info, i + 1), length = (unsigned)soft_meta_number(info, i + 2);
+        NSString *type = @(soft_meta_text(info, i + 3)), *name = @(soft_meta_text(info, i + 4));
+        i += 5;
+        Parameter p = {.kind = "", .count = 1};
+        unsigned index = 0;
+        if (i < n && !strcmp(soft_meta_text(info, i), "air.indirect_argument")) {
+            const SoftMeta *node = soft_meta_at(info, i + 1);
+            if (soft_meta_count(node))
+                p = parameter(node), index = base + p.location;
+            else
+                index = base + (unsigned)soft_meta_number(info, i + 1);
+            i += 2;
+        }
+        BOOL pointer = !strcmp(p.kind, "air.buffer") || !strcmp(p.kind, "air.indirect_buffer");
+        MTLDataType element = pointer ? MTLDataTypePointer : structure ? MTLDataTypeStruct : data_type(type);
+        if ([type hasPrefix:@"array<"])
+            length = p.count, size /= MAX(length, 1u);
+        id inner = element_type(element, p, type, structure, index);
+        FinchMTLStructMember *m = [[FinchMTLStructMember alloc] init];
+        [m setValue:name forKey:@"name"];
+        [m setValue:@(offset) forKey:@"offset"];
+        [m setValue:@(index) forKey:@"argumentIndex"];
+        [m setValue:@(length ? MTLDataTypeArray : element) forKey:@"dataType"];
+        if (length) {
+            FinchMTLArrayType *a = [[FinchMTLArrayType alloc] init];
+            [a setValue:@(MTLDataTypeArray) forKey:@"dataType"];
+            [a setValue:@(element) forKey:@"elementType"];
+            [a setValue:@(length) forKey:@"arrayLength"];
+            [a setValue:@(element == MTLDataTypeTexture || element == MTLDataTypeSampler ? 0 : size) forKey:@"stride"];
+            [a setValue:@(*p.kind ? 1 : 0) forKey:@"argumentIndexStride"];
+            if (element == MTLDataTypeStruct) a.elementStructType = inner;
+            if (element == MTLDataTypeTexture) a.elementTextureReferenceType = inner;
+            if (element == MTLDataTypePointer) a.elementPointerType = inner;
+            m.arrayType = a;
+        } else {
+            if (element == MTLDataTypeStruct) m.structType = inner;
+            if (element == MTLDataTypeTexture) m.textureReferenceType = inner;
+            if (element == MTLDataTypePointer) m.pointerType = inner;
+        }
+        [members addObject:m];
+    }
+    FinchMTLStructType *t = [[FinchMTLStructType alloc] init];
+    [t setValue:@(MTLDataTypeStruct) forKey:@"dataType"];
+    [t setValue:members forKey:@"members"];
+    return t;
+}
+
+/* --- bindings: also the arguments of old --- */
+
+@interface FinchMTLBinding : MTLArgument
+@property (readonly, getter=isUsed) BOOL used;
+@property (readonly, getter=isArgument) BOOL argument;
+@end
+@implementation FinchMTLBinding
+- (BOOL)isUsed { return self.isActive; }
+- (BOOL)isArgument { return YES; }
+- (BOOL)isDepthTexture { return [[self valueForKey:@"isDepthTexture"] boolValue]; }
+@end
+@interface FinchMTLBufferBinding : FinchMTLBinding <MTLBufferBinding>
+@end
+@implementation FinchMTLBufferBinding
+@dynamic type;
+@end
+@interface FinchMTLThreadgroupBinding : FinchMTLBinding <MTLThreadgroupBinding>
+@end
+@implementation FinchMTLThreadgroupBinding
+@dynamic type;
+@end
+@interface FinchMTLTextureBinding : FinchMTLBinding <MTLTextureBinding> {
+@public
+    BOOL _depth;
+}
+@end
+@implementation FinchMTLTextureBinding
+@dynamic type;
+- (BOOL)isDepthTexture { return _depth; }
+@end
+@interface FinchMTLSamplerBinding : FinchMTLBinding
+@end
+@implementation FinchMTLSamplerBinding
+@end
+
+NSArray *
+FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
+{
+    NSMutableArray *all = [NSMutableArray array];
+    const SoftMeta *in = soft_meta_at(function->_node, 2);
+    for (unsigned i = 0; i < soft_meta_count(in); i++) {
+        if (program && !soft_program_has_argument(program, i))
+            continue;
+        Parameter p = parameter(soft_meta_at(in, i));
+        NSString *type = @(p.type);
+        FinchMTLBinding *b = nil;
+        if (!strcmp(p.kind, "air.buffer") || !strcmp(p.kind, "air.indirect_buffer")) {
+            if (p.space == 3) {
+                b = [[FinchMTLThreadgroupBinding alloc] init];
+                [b setValue:@(MTLArgumentTypeThreadgroupMemory) forKey:@"type"];
+                [b setValue:@(p.align) forKey:@"threadgroupMemoryAlignment"];
+                [b setValue:@(p.size) forKey:@"threadgroupMemoryDataSize"];
+            } else {
+                b = [[FinchMTLBufferBinding alloc] init];
+                MTLDataType element = p.structure ? MTLDataTypeStruct : data_type(type);
+                [b setValue:@(MTLArgumentTypeBuffer) forKey:@"type"];
+                [b setValue:@(p.align) forKey:@"bufferAlignment"];
+                [b setValue:@(p.size) forKey:@"bufferDataSize"];
+                [b setValue:@(element) forKey:@"bufferDataType"];
+                FinchMTLPointerType *pointer = element_type(MTLDataTypePointer, p, type, NULL, 0);
+                [b setValue:pointer.elementStructType forKey:@"bufferStructType"];
+                [b setValue:pointer forKey:@"bufferPointerType"];
+            }
+        } else if (!strcmp(p.kind, "air.texture")) {
+            FinchMTLTextureBinding *t = [[FinchMTLTextureBinding alloc] init];
+            t->_depth = [type containsString:@"depth"];
+            b = t;
+            [b setValue:@(MTLArgumentTypeTexture) forKey:@"type"];
+            [b setValue:@(texture_type(type)) forKey:@"textureType"];
+            [b setValue:@(texel_type(type)) forKey:@"textureDataType"];
+            [b setValue:@(p.count) forKey:@"arrayLength"];
+        } else if (!strcmp(p.kind, "air.sampler")) {
+            b = [[FinchMTLSamplerBinding alloc] init];
+            [b setValue:@(MTLArgumentTypeSampler) forKey:@"type"];
+        } else
+            continue;
+        [b setValue:@(p.name) forKey:@"name"];
+        [b setValue:@(p.location) forKey:@"index"];
+        [b setValue:@(p.access) forKey:@"access"];
+        [b setValue:@(!p.unused) forKey:@"active"];
+        [all addObject:b];
+    }
+    return all;
+}
+
+/* --- argument encoders --- */
+
+typedef struct { unsigned index, count, offset, stride; char kind; const SoftMeta *inner; } Slot;    /* b, t, s or c (a constant) */
+
+@interface FinchMTLArgumentEncoder : NSObject <MTLArgumentEncoder>
+@end
+@implementation FinchMTLArgumentEncoder {
+    NSMutableData *_slots;
+    NSUInteger _length, _alignment;
+    FinchMTLBuffer *_buffer;
+    NSUInteger _offset;
+}
+@synthesize label = _label;
+- (id<MTLDevice>)device { return FinchMTLDevice.shared; }
+- (NSUInteger)encodedLength { return _length; }
+- (NSUInteger)alignment { return _alignment; }
+
+- (void)addStruct:(const SoftMeta *)info base:(unsigned)base offset:(unsigned)from
+{
+    unsigned n = soft_meta_count(info);
+    for (unsigned i = 0; i < n;) {
+        const SoftMeta *structure = NULL;
+        if (!strcmp(soft_meta_text(info, i), "air.struct_type_info"))
+            structure = soft_meta_at(info, i + 1), i += 2;
+        unsigned offset = (unsigned)soft_meta_number(info, i), size = (unsigned)soft_meta_number(info, i + 1), length = (unsigned)soft_meta_number(info, i + 2);
+        i += 5;
+        if (i >= n || strcmp(soft_meta_text(info, i), "air.indirect_argument"))
+            continue;
+        const SoftMeta *node = soft_meta_at(info, i + 1);
+        unsigned index = base + (unsigned)soft_meta_number(info, i + 1);
+        i += 2;
+        if (!soft_meta_count(node)) {
+            if (structure)
+                [self addStruct:structure base:index offset:from + offset];
+            continue;
+        }
+        Parameter p = parameter(node);
+        BOOL pointer = !strcmp(p.kind, "air.buffer") || !strcmp(p.kind, "air.indirect_buffer");
+        unsigned count = length ? length : MAX(p.count, 1u);
+        Slot s = {base + p.location, count, from + offset, length ? size : size / count,
+                  pointer ? 'b' : !strcmp(p.kind, "air.texture") ? 't' : !strcmp(p.kind, "air.sampler") ? 's' : 'c', pointer ? p.structure : NULL};
+        [_slots appendBytes:&s length:sizeof s];
+    }
+}
+- (instancetype)initWithParameter:(Parameter)p
+{
+    if (!(self = [super init]) || !p.structure)
+        return nil;
+    _slots = [NSMutableData data];
+    [self addStruct:p.structure base:0 offset:0];
+    _length = p.size, _alignment = p.align;
+    return _slots.length ? self : nil;
+}
+- (instancetype)initWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments
+{
+    if (!(self = [super init]) || !arguments.count)
+        return nil;
+    _slots = [NSMutableData data];
+    _alignment = 8;
+    arguments = [arguments sortedArrayUsingComparator:^(MTLArgumentDescriptor *a, MTLArgumentDescriptor *b) {
+        return a.index < b.index ? NSOrderedAscending : a.index > b.index ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (MTLArgumentDescriptor *a in arguments) {
+        BOOL constant = a.dataType != MTLDataTypeTexture && a.dataType != MTLDataTypeSampler && a.dataType != MTLDataTypePointer;
+        unsigned size = 8, align = 8;
+        if (constant) {
+            size = type_size(a.dataType, NO), align = type_size(a.dataType, YES);
+            if (!size)
+                return nil;
+            align = MAX(align, (unsigned)a.constantBlockAlignment);
+        }
+        unsigned count = (unsigned)MAX(a.arrayLength, 1u);
+        _length = (_length + align - 1) / align * align;
+        Slot s = {(unsigned)a.index, count, (unsigned)_length, size, a.dataType == MTLDataTypeTexture ? 't' : a.dataType == MTLDataTypeSampler ? 's' : constant ? 'c' : 'b', NULL};
+        [_slots appendBytes:&s length:sizeof s];
+        _length += (NSUInteger)size * count;
+        _alignment = MAX(_alignment, align);
+    }
+    _length = (_length + _alignment - 1) / _alignment * _alignment;
+    return self;
+}
+- (void)setArgumentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset { _buffer = (FinchMTLBuffer *)buffer, _offset = offset; }
+- (void)setArgumentBuffer:(id<MTLBuffer>)buffer startOffset:(NSUInteger)offset arrayElement:(NSUInteger)element
+{
+    [self setArgumentBuffer:buffer offset:offset + element * ((_length + _alignment - 1) / _alignment * _alignment)];
+}
+/* Where an index's value goes. */
+- (uint8_t *)at:(NSUInteger)index kind:(char)kind slot:(Slot *)slot
+{
+    const Slot *s = _slots.bytes;
+    for (NSUInteger i = 0; i < _slots.length / sizeof *s; i++)
+        if (s[i].kind == kind && index >= s[i].index && index < s[i].index + s[i].count) {
+            NSUInteger at = _offset + s[i].offset + (index - s[i].index) * s[i].stride;
+            if (slot)
+                *slot = s[i];
+            return _buffer && at + s[i].stride <= _buffer->_size ? _buffer->_base + at : NULL;
+        }
+    return NULL;
+}
+- (void)set:(uint64_t)value at:(NSUInteger)index kind:(char)kind
+{
+    uint8_t *p = [self at:index kind:kind slot:NULL];
+    if (p)
+        memcpy(p, &value, sizeof value);
+}
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { [self set:buffer ? buffer.gpuAddress + offset : 0 at:index kind:'b']; }
+- (void)setBuffers:(const id<MTLBuffer>[])buffers offsets:(const NSUInteger[])offsets withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setBuffer:buffers[i] offset:offsets[i] atIndex:range.location + i];
+}
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index { [self set:texture ? ((FinchMTLTexture *)texture)->_handle : 0 at:index kind:'t']; }
+- (void)setTextures:(const id<MTLTexture>[])textures withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setTexture:textures[i] atIndex:range.location + i];
+}
+- (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { [self set:sampler ? ((FinchMTLSamplerState *)sampler)->_handle : 0 at:index kind:'s']; }
+- (void)setSamplerStates:(const id<MTLSamplerState>[])samplers withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setSamplerState:samplers[i] atIndex:range.location + i];
+}
+- (void *)constantDataAtIndex:(NSUInteger)index { return [self at:index kind:'c' slot:NULL]; }
+- (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index
+{
+    Slot s = {};
+    [self at:index kind:'b' slot:&s];
+    if (!s.inner)
+        return nil;
+    Parameter p = {.structure = s.inner, .align = 8};
+    /* (its size: where its last member ends) */
+    FinchMTLArgumentEncoder *e = [[FinchMTLArgumentEncoder alloc] initWithParameter:p];
+    if (e) {
+        const Slot *all = e->_slots.bytes;
+        for (NSUInteger i = 0; i < e->_slots.length / sizeof *all; i++) {
+            e->_length = MAX(e->_length, all[i].offset + (NSUInteger)all[i].stride * all[i].count);
+            e->_alignment = MAX(e->_alignment, MIN(all[i].stride, 16u));
+        }
+        e->_length = (e->_length + e->_alignment - 1) / e->_alignment * e->_alignment;
+    }
+    return e;
+}
+@end
+
+@implementation FinchMTLDevice (Arguments)
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments
+{
+    return [[FinchMTLArgumentEncoder alloc] initWithArguments:arguments];
+}
+@end
+
+/* --- modules and functions --- */
+
+@implementation FinchMTLModule
+- (void)dealloc { soft_module_free(_module); }
+@end
+
+@implementation FinchMTLFunction
+@synthesize label = _label;
+- (id<MTLDevice>)device { return FinchMTLDevice.shared; }
+- (NSString *)name { return _name; }
+- (MTLFunctionType)functionType { return _type; }
+- (MTLFunctionOptions)options { return MTLFunctionOptionNone; }
+- (MTLPatchType)patchType { return MTLPatchTypeNone; }
+- (NSInteger)patchControlPointCount { return -1; }
+- (NSString *)description { return [NSString stringWithFormat:@"<%@: %p> name = %@", self.class, self, _name]; }
+
+/* The parameters that come from the stage before: what the vertex descriptor gives. */
+- (NSArray *)attributesOf:(Class)class
+{
+    NSMutableArray *all = [NSMutableArray array];
+    const SoftMeta *in = soft_meta_at(_node, 2);
+    for (unsigned i = 0; i < soft_meta_count(in); i++) {
+        Parameter p = parameter(soft_meta_at(in, i));
+        if (strcmp(p.kind, "air.vertex_input"))
+            continue;
+        id a = [[class alloc] init];
+        [a setValue:@(p.name) forKey:@"name"];
+        [a setValue:@(p.location) forKey:@"attributeIndex"];
+        [a setValue:@(data_type(@(p.type))) forKey:@"attributeType"];
+        [a setValue:@(!p.unused) forKey:@"active"];
+        [all addObject:a];
+    }
+    return all.count ? all : nil;
+}
+- (NSArray<MTLVertexAttribute *> *)vertexAttributes { return _type == MTLFunctionTypeVertex ? [self attributesOf:MTLVertexAttribute.class] : nil; }
+- (NSArray<MTLAttribute *> *)stageInputAttributes { return [self attributesOf:MTLAttribute.class]; }
+- (NSDictionary<NSString *, MTLFunctionConstant *> *)functionConstantsDictionary
+{
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    const SoftMeta *c;
+    for (unsigned i = 0; (c = soft_module_named(_module->_module, "air.function_constants", i)); i++) {
+        MTLFunctionConstant *f = [[MTLFunctionConstant alloc] init];
+        NSString *name = @(soft_meta_text(c, 2));
+        [f setValue:name forKey:@"name"];
+        [f setValue:@(data_type(@(soft_meta_text(c, 1)))) forKey:@"type"];
+        [f setValue:@(soft_meta_number(c, 3)) forKey:@"index"];
+        [f setValue:@(!soft_module_asks(_module->_module, c)) forKey:@"required"];
+        all[name] = f;
+    }
+    return all;
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index { return [self newArgumentEncoderWithBufferIndex:index reflection:NULL]; }
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index reflection:(MTLAutoreleasedArgument *)reflection
+{
+    const SoftMeta *in = soft_meta_at(_node, 2);
+    for (unsigned i = 0; i < soft_meta_count(in); i++) {
+        Parameter p = parameter(soft_meta_at(in, i));
+        if (strcmp(p.kind, "air.indirect_buffer") || p.location != index)
+            continue;
+        if (reflection)
+            for (MTLArgument *a in FinchMTLBindings(self, NULL))
+                if (a.type == MTLArgumentTypeBuffer && a.index == index)
+                    *reflection = a;
+        return [[FinchMTLArgumentEncoder alloc] initWithParameter:p];
+    }
+    return nil;
+}
+
+static bool
+constant_value(void *context, const char *name, unsigned index, uint8_t value[32])
+{
+    NSDictionary *values = (__bridge NSDictionary *)context;
+    NSArray *v = values[@(index)] ?: values[@(name)];
+    if (!v)
+        return false;
+    NSData *d = v[1];
+    memcpy(value, d.bytes, MIN(d.length, 32u));
+    return true;
+}
+- (SoftProgram *)newProgram:(NSError **)error
+{
+    char why[256] = "";
+    SoftProgram *p = soft_program_new(_module->_module, _node, constant_value, (__bridge void *)_values, why, sizeof why);
+    if (!p && error)
+        *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported,
+                               [NSString stringWithFormat:@"The software device can't run the function %@: %s.", _name, why]);
+    return p;
+}
+@end
+
+/* --- libraries --- */
+
+@interface FinchMTLLibrary : NSObject <MTLLibrary>
+- (instancetype)initWithData:(NSData *)data error:(NSError **)error;
+@end
+
+@implementation FinchMTLLibrary {
+    NSData *_data;
+    NSMutableArray<NSString *> *_names;
+    NSMutableDictionary<NSString *, NSArray *> *_functions;    /* a type, and where its bitcode is */
+    NSMutableDictionary<NSString *, FinchMTLModule *> *_modules;
+}
+@synthesize label = _label;
+- (id<MTLDevice>)device { return FinchMTLDevice.shared; }
+- (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
+- (NSString *)installName { return nil; }
+- (NSArray<NSString *> *)functionNames { return _names; }
+
+static uint64_t
+number(NSData *d, uint64_t at, int size)
+{
+    uint64_t v = 0;
+    if (at + (uint64_t)size <= d.length)
+        memcpy(&v, (const uint8_t *)d.bytes + at, (size_t)size);
+    return v;
+}
+
+/* The file: a header with the places of its sections, a list of functions (each a list of tags with a
+   size and a value), what's said about them, and their modules. */
+- (instancetype)initWithData:(NSData *)data error:(NSError **)error
+{
+    self = [super init];
+    /* (a file for several kinds of device holds a library for each: any with modules of the kind for all) */
+    if (data.length > 8 && number(data, 0, 4) == 0xcbfebabe) {
+        for (uint64_t i = 0, n = MIN(number(data, 4, 4), 64u); i < n; i++) {
+            uint64_t at = number(data, 8 + i * 24 + 8, 8), size = number(data, 8 + i * 24 + 16, 8);
+            if (at < data.length && size <= data.length - at && number(data, at, 4) == 0x424c544d)
+                return [self initWithData:[data subdataWithRange:NSMakeRange(at, size)] error:error];
+        }
+    }
+    if (data.length < 0x58 || number(data, 0, 4) != 0x424c544d)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"Invalid library file");
+    _data = data;
+    _names = [NSMutableArray array];
+    _functions = [NSMutableDictionary dictionary], _modules = [NSMutableDictionary dictionary];
+    uint64_t list = number(data, 0x18, 8), bitcode = number(data, 0x48, 8), at = list + 4;
+    for (uint64_t n = number(data, list, 4); n-- && at + 4 < data.length;) {
+        uint64_t end = at + number(data, at, 4), p = at + 4, size = 0, offset = 0, type = 0;
+        NSString *name = nil;
+        while (p + 6 <= end) {
+            char tag[5] = "";
+            memcpy(tag, (const uint8_t *)data.bytes + p, 4);
+            if (!strcmp(tag, "ENDT"))
+                break;
+            uint64_t length = number(data, p + 4, 2), v = p + 6;
+            if (v + length > data.length)
+                break;
+            if (!strcmp(tag, "NAME"))
+                name = [[NSString alloc] initWithBytes:(const char *)data.bytes + v length:length ? length - 1 : 0 encoding:NSUTF8StringEncoding];
+            if (!strcmp(tag, "TYPE"))
+                type = number(data, v, 1);
+            if (!strcmp(tag, "MDSZ"))
+                size = number(data, v, 8);
+            if (!strcmp(tag, "OFFT"))
+                offset = number(data, v + 16, 8);
+            p = v + length;
+        }
+        if (end <= at)
+            break;
+        at = end;
+        if (!name || bitcode + offset > data.length || size > data.length - bitcode - offset)
+            continue;
+        [_names addObject:name];
+        _functions[name] = @[ @(type), @(bitcode + offset), @(size) ];
+    }
+    return self;
+}
+
+- (FinchMTLFunction *)function:(NSString *)name values:(MTLFunctionConstantValues *)values error:(NSError **)error
+{
+    NSArray *entry = name ? _functions[name] : nil;
+    if (!entry)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, @"Function %@ was not found in the library", name);
+    static const struct { MTLFunctionType type; const char *stage; } types[] = {
+        {MTLFunctionTypeVertex, "air.vertex"}, {MTLFunctionTypeFragment, "air.fragment"}, {MTLFunctionTypeKernel, "air.kernel"}};
+    unsigned type = [entry[0] unsignedIntValue];
+    if (type >= sizeof types / sizeof *types)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device doesn't support functions of the kind of %@.", name);
+    FinchMTLModule *module;
+    @synchronized(self) {
+        if (!(module = _modules[name])) {
+            char why[256] = "";
+            module = [[FinchMTLModule alloc] init];
+            module->_module = soft_module_new((const uint8_t *)_data.bytes + [entry[1] unsignedLongLongValue], [entry[2] unsignedLongValue], why, sizeof why);
+            if (!module->_module)
+                FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ can't be read: %s.", name, why);
+            _modules[name] = module;
+        }
+    }
+    FinchMTLFunction *f = [[FinchMTLFunction alloc] init];
+    f->_module = module, f->_name = [name copy], f->_type = types[type].type, f->_node = soft_module_named(module->_module, types[type].stage, 0);
+    f->_values = values ? FinchMTLConstantValues(values) : @{};
+    if (!f->_node)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ isn't in its module.", name);
+    return f;
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name { return [self function:name values:nil error:NULL]; }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)values error:(NSError **)error
+{
+    return [self function:name values:values error:error];
+}
+- (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)values completionHandler:(void (^)(id<MTLFunction>, NSError *))handler
+{
+    values = [values copy];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+      NSError *error = nil;
+      id<MTLFunction> f = [self function:name values:values error:&error];
+      handler(f, error);
+    });
+}
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d error:(NSError **)error
+{
+    FinchMTLFunction *f = [self function:d.name values:d.constantValues error:error];
+    if (f && d.specializedName)
+        f->_name = [d.specializedName copy];
+    return f;
+}
+- (void)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d completionHandler:(void (^)(id<MTLFunction>, NSError *))handler
+{
+    d = [d copy];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+      NSError *error = nil;
+      id<MTLFunction> f = [self newFunctionWithDescriptor:d error:&error];
+      handler(f, error);
+    });
+}
+- (id<MTLFunction>)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor *)d error:(NSError **)error
+{
+    if (error)
+        *error = FinchMTLUnsupported(@"ray tracing");
+    return nil;
+}
+- (void)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor *)d completionHandler:(void (^)(id<MTLFunction>, NSError *))handler
+{
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(nil, FinchMTLUnsupported(@"ray tracing")); });
+}
+- (MTLFunctionReflection *)reflectionForFunctionWithName:(NSString *)name
+{
+    FinchMTLFunction *f = [self function:name values:nil error:NULL];
+    if (!f)
+        return nil;
+    MTLFunctionReflection *r = [[MTLFunctionReflection alloc] init];
+    [r setValue:FinchMTLBindings(f, NULL) forKey:@"bindings"];
+    return r;
+}
+@end
+
+@implementation FinchMTLDevice (Libraries)
+- (id<MTLLibrary>)newDefaultLibrary { return [self newDefaultLibraryWithBundle:NSBundle.mainBundle error:NULL]; }
+- (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)error
+{
+    NSURL *url = [bundle URLForResource:@"default" withExtension:@"metallib"];
+    if (!url)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorFileNotFound, @"no default library was found");
+    return [self newLibraryWithURL:url error:error];
+}
+- (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)error { return [self newLibraryWithURL:[NSURL fileURLWithPath:path] error:error]; }
+- (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error
+{
+    NSData *data = url ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL] : nil;
+    if (!data)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorFileNotFound, @"library not found");
+    return [[FinchMTLLibrary alloc] initWithData:data error:error];
+}
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error
+{
+    const void *bytes = NULL;
+    size_t length = 0;
+    __attribute__((objc_precise_lifetime)) dispatch_data_t whole = data ? dispatch_data_create_map(data, &bytes, &length) : nil;
+    NSData *contents = [NSData dataWithBytes:bytes length:length];
+    (void)whole;
+    return [[FinchMTLLibrary alloc] initWithData:contents error:error];
+}
+/* (There's no compiler for the source yet: docs/design/METAL.md.) */
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError **)error
+{
+    FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device can't compile Metal's source.");
+}
+- (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options completionHandler:(MTLNewLibraryCompletionHandler)handler
+{
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+      NSError *error = nil;
+      id<MTLLibrary> l = [self newLibraryWithSource:source options:options error:&error];
+      handler(l, error);
+    });
+}
+- (id<MTLLibrary>)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)d error:(NSError **)error
+{
+    if (error)
+        *error = FinchMTLUnsupported(@"stitched libraries");
+    return nil;
+}
+- (void)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)d completionHandler:(MTLNewLibraryCompletionHandler)handler
+{
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(nil, FinchMTLUnsupported(@"stitched libraries")); });
+}
+@end

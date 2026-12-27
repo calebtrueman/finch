@@ -205,7 +205,21 @@ FinchMTLUnsupported(NSString *what)
     SoftTexture t;
     return (MTLSizeAndAlign){FinchMTLTextureLayout(d, &t), 128};
 }
-- (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d { return [[FinchMTLSamplerState alloc] initWithDescriptor:d]; }
+/* Equal descriptors have the same state, which the device keeps: argument buffers may name one
+ * that nothing else holds. */
+- (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d
+{
+    static NSMutableDictionary<NSArray *, FinchMTLSamplerState *> *samplers;
+    if (!d)
+        return nil;
+    NSArray *key = @[ @(d.minFilter), @(d.magFilter), @(d.mipFilter), @(d.sAddressMode), @(d.tAddressMode), @(d.rAddressMode), @(d.borderColor), @(d.compareFunction),
+                      @(d.reductionMode), @(d.maxAnisotropy), @(d.normalizedCoordinates), @(d.lodMinClamp), @(d.lodMaxClamp), @(d.lodBias), @(d.lodAverage),
+                      @(d.supportArgumentBuffers), d.label ?: @"" ];
+    @synchronized(FinchMTLSamplerState.class) {
+        samplers = samplers ?: [NSMutableDictionary dictionary];
+        return samplers[key] ?: (samplers[key] = [[FinchMTLSamplerState alloc] initWithDescriptor:d]);
+    }
+}
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d
 {
     return [[FinchMTLDepthStencilState alloc] initWithDescriptor:d];
