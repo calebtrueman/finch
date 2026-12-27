@@ -13,7 +13,7 @@
  *     refresh, from a run-loop timer at the display's rate.
  *   - CALayerGetSuperlayer.
  */
-#import <QuartzCore/QuartzCore.h>
+#import "CAPlay_Finch.h"
 #import <objc/message.h>
 
 #define CA_EXPORT __attribute__((visibility("default")))
@@ -276,9 +276,29 @@ __attribute__((visibility("default")))
 - (void)invalidate;
 @end
 
-@implementation CATransactionCompletionItem
-+ (instancetype)completionItem { return [[[self alloc] init] autorelease]; }
-- (void)invalidate {}
+@implementation CATransactionCompletionItem {
+    NSArray<FinchCompletion *> *_open;
+}
++ (instancetype)completionItem
+{
+    CATransactionCompletionItem *item = [[[self alloc] init] autorelease];
+    item->_open = [FinchOpenCompletions() retain];
+    for (FinchCompletion *c in item->_open)
+        [c enter];
+    return item;
+}
+- (void)invalidate
+{
+    for (FinchCompletion *c in _open)
+        [c leave];
+    [_open release];
+    _open = nil;
+}
+- (void)dealloc
+{
+    [self invalidate];
+    [super dealloc];
+}
 @end
 
 #pragma mark - CADisplayLink

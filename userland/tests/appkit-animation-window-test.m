@@ -128,6 +128,16 @@ static int drawings;
 }
 @end
 
+@interface RedView : NSView
+@end
+@implementation RedView
+- (void)drawRect:(NSRect)rect
+{
+    [[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] set];
+    NSRectFill(self.bounds);
+}
+@end
+
 static void
 tests(void)
 {
@@ -233,6 +243,43 @@ tests(void)
     until(^{ return done; });
     printf(", then runs %d, all white %d\n", done, red().count == 0);
     CGColorRelease(clear), CGColorRelease(c);
+
+    /* a view's animator: the view is there at once, and shows the way */
+    RedView *v = [[RedView alloc] initWithFrame:NSMakeRect(0, 90, 20, 20)];
+    [window.contentView addSubview:v];
+    pump(0.2);
+    void (^group)(void (^)(void)) = ^(void (^changes)(void)) {
+        done = NO;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 1;
+            changes();
+        } completionHandler:^{ done = YES; }];
+    };
+    group(^{ v.animator.frameOrigin = NSMakePoint(280, 90); });
+    printf("a view: x %.0f at once, done %d\n", v.frame.origin.x, done);
+    report("moves", watch(1.2), 1, YES);
+    until(^{ return done; });
+    r = red();
+    printf("then: %.0f points at %.0f %.0f\n", r.count, r.x, r.y);
+    group(^{ v.animator.frame = NSMakeRect(0, 0, 300, 200); });
+    report("grows", watch(1.2), 0, YES);
+    until(^{ return done; });
+    printf("then: %.0f points\n", red().count);
+    group(^{ v.animator.frame = NSMakeRect(100, 50, 20, 20); });
+    report("shrinks", watch(1.2), 0, NO);
+    until(^{ return done; });
+    r = red();
+    printf("then: %.0f points at %.0f %.0f\n", r.count, r.x, r.y);
+    group(^{ v.animator.alphaValue = 0.2; });
+    printf("alpha %.1f at once\n", v.alphaValue);
+    report("fades", watch(1.2), 3, NO);
+    until(^{ return done; });
+    v.alphaValue = 1;
+    group(^{ v.animator.hidden = YES; });
+    printf("hidden %d at once\n", v.hidden);
+    report("fades out", watch(1.2), 3, NO);
+    until(^{ return done; });
+    printf("then: %.0f points\n", red().count);
 }
 
 int

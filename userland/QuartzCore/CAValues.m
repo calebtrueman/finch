@@ -783,3 +783,21 @@ FinchAnimationApply(CAAnimation *a, CFTimeInterval time, CALayer *layer)
         [layer setTransform:CATransform3DConcat(CATransform3DMakeRotation(angle, 0, 0, 1), [layer transform])];
     }
 }
+
+/* For AppKit's animators: what an animation makes of any value on the way from `from` to `to`,
+   so long after it began, and whether it is over by then. */
+__attribute__((visibility("default"))) id
+FinchAnimationValue(CAAnimation *animation, CFTimeInterval elapsed, id from, id to, BOOL *over)
+{
+    CAAnimation *a = [[animation copy] autorelease];
+    [a setBeginTime:0];
+    *over = elapsed * fabs([a speed]) >= FinchAnimationTotal(a);
+    if (![a isKindOfClass:[CAPropertyAnimation class]]) return to;
+    [(CAPropertyAnimation *)a setKeyPath:@"finchValue"];
+    if ([a isKindOfClass:[CABasicAnimation class]] && ![(CABasicAnimation *)a fromValue] && ![(CABasicAnimation *)a byValue])
+        [(CABasicAnimation *)a setFromValue:from];
+    CALayer *scratch = [CALayer layer];
+    [scratch setValue:to forKey:@"finchValue"];
+    FinchAnimationApply(a, elapsed, scratch);
+    return [scratch valueForKey:@"finchValue"];
+}

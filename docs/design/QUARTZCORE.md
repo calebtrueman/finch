@@ -38,8 +38,7 @@ Finch has no render server: the process that owns a layer tree also animates it.
 
 Not there, or different: a `CATransition` takes its time and tells its delegate, but the new
 state shows at once; `CADisplayLink` and the clock are run-loop timers, not tied to the
-screen's refresh, and stop while the main thread is busy; view and window `animator` proxies
-still set their values at once; `renderInContext:` flattens 3D to its affine part, so
+screen's refresh, and stop while the main thread is busy; `renderInContext:` flattens 3D to its affine part, so
 perspective doesn't show.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit

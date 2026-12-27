@@ -25,6 +25,17 @@ void FinchViewInstallLayerHook(void);
 /* The view a hosted layer belongs to (an associated object on the layer, not retained). */
 static char layer_owner_key;
 
+/* Whether a view has been in its window for a turn of the main run loop. (Until then Apple's
+   has no layer, and its animator changes the view itself step by step.) */
+static unsigned turns;
+
+static void
+count_turn(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info)
+{
+    (void)o, (void)a, (void)info;
+    turns++;
+}
+
 @implementation NSView {
     NSRect _frame, _bounds;
     NSView *_superview;  /* not retained */
@@ -63,6 +74,7 @@ static char layer_owner_key;
         unsigned extendedRangeGL : 1;
     } _f;
     CGFloat _alpha;
+    unsigned _windowTurn;         /* the run loop's turn when it came into its window */
     NSView *_mask;
     NSViewLayerContentsPlacement _layerContentsPlacement;
 }
@@ -142,9 +154,22 @@ static void
 did_move_to_window(NSView *view, NSWindow *window)
 {
     view->_window = window;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, count_turn, NULL);
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+        CFRelease(o);
+    });
+    view->_windowTurn = turns;
     for (NSView *v in view->_subviews)
         did_move_to_window(v, window);
     [view viewDidMoveToWindow];
+}
+
+BOOL
+FinchViewIsSetUp(NSView *view)
+{
+    return [view window] && view->_windowTurn != turns;
 }
 
 - (void)_finchSetWindow:(NSWindow *)window
@@ -1427,6 +1452,44 @@ enum {
 
 #pragma mark - Drawing a tree
 
+/* What a view shows with while its animator takes it to its values, which it has at once:
+   frameOrigin, frameSize, alphaValue, and hidden (the alpha it fades with). */
+static char shown_key;
+
+id
+FinchViewShown(NSView *view, NSString *key)
+{
+    return [(NSDictionary *)objc_getAssociatedObject(view, &shown_key) objectForKey:key];
+}
+
+static NSRect
+shown_frame(NSView *view)
+{
+    NSRect f = [view frame];
+    NSValue *origin = FinchViewShown(view, @"frameOrigin"), *size = FinchViewShown(view, @"frameSize");
+    if (origin) f.origin = [origin pointValue];
+    if (size) f.size = [size sizeValue];
+    return f;
+}
+
+void
+FinchViewSetShown(NSView *view, NSString *key, id value)
+{
+    NSMutableDictionary *all = objc_getAssociatedObject(view, &shown_key);
+    if (!value && ![all objectForKey:key])
+        return;
+    NSRect was = NSUnionRect(shown_frame(view), [view frame]);
+    if (!all) {
+        all = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(view, &shown_key, all, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (value) [all setObject:value forKey:key];
+    else [all removeObjectForKey:key];
+    if (![all count]) objc_setAssociatedObject(view, &shown_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[view superview] setNeedsDisplayInRect:NSUnionRect(was, shown_frame(view))];
+    [view setNeedsDisplay:YES];
+}
+
 /* The rect being drawn in each view while the tree draws, in its bounds. */
 static NSMapTable *being_drawn;
 
@@ -1570,17 +1633,31 @@ draw_gl_image(NSView *view, CGContextRef cg, CGAffineTransform base, NSRect visi
 static void
 draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
-    if ([view isHidden])
+    NSNumber *shownAlpha = FinchViewShown(view, @"alphaValue"), *fade = FinchViewShown(view, @"hidden");
+    if ([view isHidden] && !fade)
         return;
-    CGFloat alpha = [view alphaValue];
+    CGFloat alpha = (shownAlpha ? [shownAlpha doubleValue] : [view alphaValue]) * (fade ? [fade doubleValue] : 1);
     if (alpha <= 0)
         return;
     NSRect bounds = [view bounds];
     /* a view that doesn't clip to its bounds draws its subviews (and itself) beyond them */
     BOOL clips = [view clipsToBounds];
-    NSRect r = clips ? NSIntersectionRect(rect, bounds) : rect;
-    if (NSIsEmptyRect(r) && clips)
+    /* on its way to another size, its own drawing is stretched, and its subviews' isn't */
+    NSRect extent = bounds;
+    CGAffineTransform own = base;
+    NSValue *size = FinchViewShown(view, @"frameSize");
+    NSSize full = [view frame].size;
+    if (size && full.width > 0 && full.height > 0) {
+        CGFloat sx = [size sizeValue].width / full.width, sy = [size sizeValue].height / full.height;
+        extent.size.width *= sx, extent.size.height *= sy;
+        own = CGAffineTransformTranslate(own, bounds.origin.x, bounds.origin.y);
+        own = CGAffineTransformScale(own, sx, sy);
+        own = CGAffineTransformTranslate(own, -bounds.origin.x, -bounds.origin.y);
+    }
+    NSRect inner = clips ? NSIntersectionRect(rect, extent) : rect;
+    if (NSIsEmptyRect(inner) && clips)
         return;
+    NSRect r = size ? bounds : inner;
     /* a view with a mask (its maskView) is drawn apart, then the mask's alpha is applied */
     NSView *mask = [view maskView];
     BOOL layered = alpha < 1 || mask;
@@ -1591,7 +1668,7 @@ draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
     }
     [view viewWillDraw];
     CGContextSaveGState(cg);
-    CGContextConcatCTM(cg, base);
+    CGContextConcatCTM(cg, own);
     if (clips)
         CGContextClipToRect(cg, NSRectToCGRect(bounds));
     CGContextClipToRect(cg, NSRectToCGRect(r));
@@ -1620,9 +1697,9 @@ draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
            (after the tree), or over just its own when ordered below */
         if (FinchViewOpenGLImage(view)) {
             if (objc_getAssociatedObject(view, &gl_below_key) || !gl_pending) {
-                draw_gl_image(view, cg, base, r, YES);
+                draw_gl_image(view, cg, own, r, YES);
             } else {
-                GLSurface g = {view, base, r};
+                GLSurface g = {view, own, r};
                 [view retain];
                 [gl_pending appendBytes:&g length:sizeof g];
             }
@@ -1635,11 +1712,18 @@ draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
         CGContextRestoreGState(cg);
     }
     [view setNeedsDisplay:NO];
-    render_layer(view, cg, r, base);
+    render_layer(view, cg, r, own);
     for (NSView *sub in [view subviews]) {
-        NSRect inSub = [sub convertRect:r fromView:view];
-        CGAffineTransform t = CGAffineTransformConcat(
-            CGAffineTransformConcat(FinchViewToBase(sub), CGAffineTransformInvert(FinchViewToBase(view))), base);
+        NSRect inSub = [sub convertRect:inner fromView:view];
+        CGAffineTransform t = CGAffineTransformConcat(FinchViewToBase(sub), CGAffineTransformInvert(FinchViewToBase(view)));
+        if (FinchViewShown(sub, @"frameOrigin") || FinchViewShown(sub, @"frameSize")) {
+            /* by where the corner that its bounds' origin is at shows */
+            NSRect f = [sub frame], now = shown_frame(sub);
+            CGFloat dy = [sub isFlipped] == [view isFlipped] ? NSMinY(now) - NSMinY(f) : NSMaxY(now) - NSMaxY(f);
+            t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(NSMinX(now) - NSMinX(f), dy));
+            inSub = NSRectFromCGRect(CGRectApplyAffineTransform(NSRectToCGRect(inner), CGAffineTransformInvert(t)));
+        }
+        t = CGAffineTransformConcat(t, base);
         draw_view(sub, cg, inSub, t);
     }
     if (mask) {

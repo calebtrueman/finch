@@ -68,4 +68,11 @@ FINCH_PRIVATE void FinchLayoutDecodeView(NSView *view, NSCoder *coder);
 /* A view's frame changed: geometry-in-window observers on it or above it are told (AppKitPrivate.m). */
 FINCH_PRIVATE void FinchViewGeometryInWindowDidChange(NSView *view);
 
+
+/* What a view shows with (frameOrigin, frameSize, alphaValue, hidden) while its animator takes
+   it there; nil: its own. */
+id FinchViewShown(NSView *view, NSString *key);
+void FinchViewSetShown(NSView *view, NSString *key, id value);
+/* In its window since an earlier turn of the run loop. */
+BOOL FinchViewIsSetUp(NSView *view);
 #endif

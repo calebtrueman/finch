@@ -552,8 +552,11 @@ draws (`userland/tests/app-test.c`).
   duration, timing, implicit-animation flag and completion handler, and queues completion
   callbacks after a group closes. A changes block that throws still closes its group. Views,
   windows and constraints have cached animator proxies and animation dictionaries; proxies
-  hold weak targets. The proxy applies final values at once, so it does not yet draw the
-  intermediate frames of a view or window animation. `NSAnimation` has timed progress, curves,
+  hold weak targets. (Since 2026-12-27 they animate. As Apple's, windows, constraints, views'
+  bounds and views new to their window take each value on the way; other views have their new
+  frame, alpha or hiding at once and only show the way there, a new size by stretching the
+  view's own drawing. Not yet: `frameRotation`, which Finch doesn't draw, and the fades of
+  added and removed subviews.) `NSAnimation` has timed progress, curves,
   progress marks and delegate calls; `NSViewAnimation` changes frames and handles basic
   fade-in/fade-out visibility. Not yet: linked start/stop triggers, `NSAnimation` archives,
   full alpha fades, or separate-thread blocking behavior.

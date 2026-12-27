@@ -4,11 +4,9 @@
  * constraints (NSAnimatablePropertyContainer), and NSAnimation and
  * NSViewAnimation.
  *
- * Finch has no compositor animation yet, so an animator sets its target's
- * values at once: what Apple's shows at the end of the animation, which is
- * also what its getters answer meanwhile. Grouping, durations and
- * completion handlers behave as Apple's (completions run on the main queue
- * once the group closes). NSAnimation runs on a timer, or in a loop when
+ * An animator steps its target's values on a timer, or sets them and shows the
+ * way there (see FinchStep), as Apple's does. A group is a transaction, whose
+ * completion handler waits for what it started. NSAnimation runs on a timer, or in a loop when
  * blocking, with Apple's curves, progress marks and delegate calls.
  */
 #import "NSView_Finch.h"
@@ -145,8 +143,214 @@ stack(void)
 
 #pragma mark The animator proxy
 
+/* A property on its way, by a timer. Windows, constraints, views' bounds, and views that aren't
+   set up yet take each value on the way, and setting them directly ends that. A view that is
+   set up has its new frame, alpha or hiding at once, and only shows the way there. As Apple's. */
+@interface FinchStep : NSObject {
+@public
+    id target;
+    NSString *key;
+    id from, to, last;   /* (to and last: nil when only shown) */
+    BOOL shown;
+    CAAnimation *animation;
+    CFTimeInterval began;
+    id waiting;   /* holds the group's handler back */
+}
+@end
+@implementation FinchStep
+- (void)dealloc
+{
+    [target release];
+    [key release];
+    [from release];
+    [to release];
+    [last release];
+    [animation release];
+    [waiting release];
+    [super dealloc];
+}
+@end
+
+@interface CATransactionCompletionItem : NSObject
++ (instancetype)completionItem;
+@end
+extern id FinchAnimationValue(CAAnimation *animation, CFTimeInterval elapsed, id from, id to, BOOL *over) __attribute__((weak_import));
+
+static NSMutableArray<FinchStep *> *steps;
+static NSTimer *stepper;
+
+static id
+value_of(id target, NSString *key)
+{
+    if ([key isEqualToString:@"frame"]) return [NSValue valueWithRect:[(NSView *)target frame]];
+    if ([key isEqualToString:@"frameOrigin"]) return [NSValue valueWithPoint:[(NSView *)target frame].origin];
+    if ([key isEqualToString:@"frameSize"]) return [NSValue valueWithSize:[(NSView *)target frame].size];
+    if ([key isEqualToString:@"bounds"]) return [NSValue valueWithRect:[(NSView *)target bounds]];
+    if ([key isEqualToString:@"boundsOrigin"]) return [NSValue valueWithPoint:[(NSView *)target bounds].origin];
+    if ([key isEqualToString:@"boundsSize"]) return [NSValue valueWithSize:[(NSView *)target bounds].size];
+    return [target valueForKey:key];
+}
+
+static void
+set_value(id target, NSString *key, id v)
+{
+    if ([key isEqualToString:@"frame"]) [(NSWindow *)target setFrame:[v rectValue] display:YES];
+    else if ([key isEqualToString:@"frameOrigin"]) [(NSView *)target setFrameOrigin:[v pointValue]];
+    else if ([key isEqualToString:@"frameSize"]) [(NSView *)target setFrameSize:[v sizeValue]];
+    else if ([key isEqualToString:@"bounds"]) [(NSView *)target setBounds:[v rectValue]];
+    else if ([key isEqualToString:@"boundsOrigin"]) [(NSView *)target setBoundsOrigin:[v pointValue]];
+    else if ([key isEqualToString:@"boundsSize"]) [(NSView *)target setBoundsSize:[v sizeValue]];
+    else [target setValue:v forKey:key];
+}
+
+static void
+end_step(FinchStep *s)
+{
+    if (s->shown) FinchViewSetShown(s->target, s->key, nil);
+    [steps removeObjectIdenticalTo:s];
+}
+
+@interface FinchStepper : NSObject
+@end
+@implementation FinchStepper
++ (void)step:(NSTimer *)timer
+{
+    for (FinchStep *s in [[steps copy] autorelease]) {
+        if ([steps indexOfObjectIdenticalTo:s] == NSNotFound) continue;
+        if (s->shown) {
+            BOOL over = NO;
+            BOOL hiding = [s->key isEqualToString:@"hidden"];
+            id to = hiding ? @([(NSView *)s->target isHidden] ? 0.0 : 1.0) : value_of(s->target, s->key);
+            id v = FinchAnimationValue(s->animation, CACurrentMediaTime() - s->began, s->from, to, &over);
+            if (over || ![(NSView *)s->target window]) end_step(s);
+            else FinchViewSetShown(s->target, s->key, v ?: to);
+            continue;
+        }
+        if (![value_of(s->target, s->key) isEqual:s->last]) {   /* (set directly since) */
+            end_step(s);
+            continue;
+        }
+        BOOL over = NO;
+        id v = FinchAnimationValue(s->animation, CACurrentMediaTime() - s->began, s->from, s->to, &over);
+        set_value(s->target, s->key, over || !v ? s->to : v);
+        [s->last release];
+        s->last = [value_of(s->target, s->key) retain];
+        if (over) end_step(s);
+    }
+    if (![steps count]) {
+        [stepper invalidate];
+        [stepper release];
+        stepper = nil;
+    }
+}
+@end
+
+static FinchStep *
+step_of(id target, NSString *key)
+{
+    for (FinchStep *s in steps)
+        if (s->target == target && [s->key isEqualToString:key]) return s;
+    return nil;
+}
+
+static void
+start_step(id target, NSString *key, id from, id to, CAAnimation *animation, BOOL shown)
+{
+    FinchStep *s = [[[FinchStep alloc] init] autorelease];
+    s->target = [target retain];
+    s->key = [key copy];
+    s->from = [from retain];
+    s->to = [to retain];
+    s->last = shown ? nil : [from retain];
+    s->shown = shown;
+    s->animation = [animation copy];
+    /* (one with its own duration keeps its own timing, which is linear if it has none) */
+    if (![s->animation duration]) {
+        [s->animation setDuration:[[NSAnimationContext currentContext] duration]];
+        if (![s->animation timingFunction])
+            [s->animation setTimingFunction:[[NSAnimationContext currentContext] timingFunction] ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault]];
+    }
+    s->began = CACurrentMediaTime();
+    s->waiting = [[NSClassFromString(@"CATransactionCompletionItem") completionItem] retain];
+    if (shown) FinchViewSetShown(target, key, from);
+    if (!steps) steps = [[NSMutableArray alloc] init];
+    [steps addObject:s];
+    if (!stepper) {
+        stepper = [[NSTimer timerWithTimeInterval:1.0 / 60 target:[FinchStepper class] selector:@selector(step:) userInfo:nil repeats:YES] retain];
+        [[NSRunLoop mainRunLoop] addTimer:stepper forMode:NSRunLoopCommonModes];
+    }
+}
+
+static BOOL
+can_animate(id animation)
+{
+    return [NSThread isMainThread] && FinchAnimationValue && [[NSAnimationContext currentContext] duration] > 0 &&
+           [animation isKindOfClass:[CAPropertyAnimation class]];
+}
+
+/* Takes a property to a value through its animation, or sets it at once if it has none. */
+static void
+animate(id target, NSString *key, id to)
+{
+    FinchStep *old = step_of(target, key);
+    if (old) end_step(old);
+    id from = value_of(target, key), animation = [target animationForKey:key];
+    if (!animation && [key isEqualToString:@"frame"]) animation = [CABasicAnimation animation];   /* (a window's) */
+    if (!can_animate(animation) || [from isEqual:to] || ([target isKindOfClass:[NSView class]] && ![target window]))
+        set_value(target, key, to);
+    else
+        start_step(target, key, from, to, animation, NO);
+}
+
+/* What a view and, when its size may change, the views in it show now. */
+static void
+note_shown(NSView *view, BOOL deep, NSMutableArray *into)
+{
+    NSNumber *alpha = FinchViewShown(view, @"alphaValue"), *fade = FinchViewShown(view, @"hidden");
+    [into addObject:@[ view, FinchViewShown(view, @"frameOrigin") ?: value_of(view, @"frameOrigin"),
+                       FinchViewShown(view, @"frameSize") ?: value_of(view, @"frameSize"),
+                       alpha ?: @([view alphaValue]), fade ?: @([view isHidden] ? 0.0 : 1.0),
+                       value_of(view, @"frameOrigin"), value_of(view, @"frameSize"), @([view alphaValue]), @([view isHidden] ? 0.0 : 1.0) ]];
+    if (deep)
+        for (NSView *sub in [view subviews]) note_shown(sub, YES, into);
+}
+
+/* Changes a view that is set up at once, and shows the way from what it showed. */
+static void
+animate_shown(NSView *view, BOOL deep, void (^change)(void))
+{
+    if (![[view window] isVisible] || [[view superview] isHiddenOrHasHiddenAncestor]) {   /* nobody would see it */
+        change();
+        return;
+    }
+    NSMutableArray *before = [NSMutableArray array];
+    note_shown(view, deep, before);
+    change();
+    NSArray *keys = @[ @"frameOrigin", @"frameSize", @"alphaValue", @"hidden" ];
+    for (NSArray *was in before) {
+        NSView *v = was[0];
+        id now[] = { value_of(v, @"frameOrigin"), value_of(v, @"frameSize"), @([v alphaValue]), @([v isHidden] ? 0.0 : 1.0) };
+        for (int i = 0; i < 4; i++) {
+            if ([now[i] isEqual:was[5 + i]]) continue;
+            FinchStep *old = step_of(v, keys[i]);
+            if (old) end_step(old);
+            id animation = i == 3 ? [CABasicAnimation animation] : [v animationForKey:keys[i]];
+            if (can_animate(animation)) start_step(v, keys[i], was[1 + i], nil, animation, YES);
+        }
+    }
+}
+
+/* Where a property is going, or where it is. */
+static id
+destination(id target, NSString *key)
+{
+    FinchStep *s = step_of(target, key);
+    return s && !s->shown ? s->to : value_of(target, key);
+}
+
 /*
- * Forwards everything to its target; it answers -class and kind-of as the
+ * Forwards to its target, but for the setters of animatable properties, which animate, and
+ * their getters, which answer where they are going; it answers -class and kind-of as the
  * target does (Apple's is a proxy of a class named after the target's).
  */
 @interface FinchAnimator : NSProxy {
@@ -158,8 +362,60 @@ stack(void)
 @implementation FinchAnimator
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel { return [_target methodSignatureForSelector:sel]; }
-- (void)forwardInvocation:(NSInvocation *)inv { [inv invokeWithTarget:_target]; }
-- (id)forwardingTargetForSelector:(SEL)sel { return _target; }
+- (void)forwardInvocation:(NSInvocation *)inv
+{
+    id target = _target;
+    SEL sel = [inv selector];
+    BOOL window = [target isKindOfClass:[NSWindow class]], view = [target isKindOfClass:[NSView class]];
+    double d[4] = {0};
+    BOOL size = sel == @selector(setFrame:) || sel == @selector(setFrameSize:);
+    if (view && (size || sel == @selector(setFrameOrigin:) || sel == @selector(setAlphaValue:) || sel == @selector(setHidden:)) &&
+        FinchViewIsSetUp(target)) {
+        animate_shown(target, size, ^{ [inv invokeWithTarget:target]; });
+    } else if (view && sel == @selector(setFrame:)) {
+        [inv getArgument:d atIndex:2];
+        animate(target, @"frameOrigin", [NSValue valueWithPoint:NSMakePoint(d[0], d[1])]);
+        animate(target, @"frameSize", [NSValue valueWithSize:NSMakeSize(d[2], d[3])]);
+    } else if (window && (sel == @selector(setFrame:display:) || sel == @selector(setFrame:display:animate:))) {
+        [inv getArgument:d atIndex:2];
+        animate(target, @"frame", [NSValue valueWithRect:NSMakeRect(d[0], d[1], d[2], d[3])]);
+    } else if (view && sel == @selector(setBounds:)) {
+        [inv getArgument:d atIndex:2];
+        animate(target, @"bounds", [NSValue valueWithRect:NSMakeRect(d[0], d[1], d[2], d[3])]);
+    } else if (view && (sel == @selector(setFrameOrigin:) || sel == @selector(setBoundsOrigin:))) {
+        [inv getArgument:d atIndex:2];
+        animate(target, sel == @selector(setFrameOrigin:) ? @"frameOrigin" : @"boundsOrigin", [NSValue valueWithPoint:NSMakePoint(d[0], d[1])]);
+    } else if (view && (sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:))) {
+        [inv getArgument:d atIndex:2];
+        animate(target, sel == @selector(setFrameSize:) ? @"frameSize" : @"boundsSize", [NSValue valueWithSize:NSMakeSize(d[0], d[1])]);
+    } else if (window && sel == @selector(setAlphaValue:)) {
+        [inv getArgument:d atIndex:2];
+        animate(target, @"alphaValue", @(d[0]));
+    } else if (sel == @selector(setConstant:)) {
+        [inv getArgument:d atIndex:2];
+        animate(target, @"constant", @(d[0]));
+    } else if (view && sel == @selector(frame)) {
+        NSRect r = {[destination(target, @"frameOrigin") pointValue], [destination(target, @"frameSize") sizeValue]};
+        [inv setReturnValue:&r];
+    } else if (sel == @selector(frame) || (view && sel == @selector(bounds))) {
+        NSRect r = [destination(target, NSStringFromSelector(sel)) rectValue];
+        [inv setReturnValue:&r];
+    } else if (sel == @selector(constant) || (window && sel == @selector(alphaValue))) {
+        CGFloat v = [destination(target, NSStringFromSelector(sel)) doubleValue];
+        [inv setReturnValue:&v];
+    } else {
+        [inv invokeWithTarget:target];
+    }
+}
+
+- (id)forwardingTargetForSelector:(SEL)sel
+{
+    static const char *const ours[] = {"setFrame:", "setFrame:display:", "setFrame:display:animate:", "setBounds:", "setFrameOrigin:", "setFrameSize:",
+        "setBoundsOrigin:", "setBoundsSize:", "setAlphaValue:", "setHidden:", "setConstant:", "frame", "bounds", "constant", "alphaValue"};
+    for (size_t i = 0; i < sizeof ours / sizeof *ours; i++)
+        if (!strcmp(sel_getName(sel), ours[i])) return nil;   /* (to -forwardInvocation:) */
+    return _target;
+}
 - (BOOL)respondsToSelector:(SEL)sel { return [_target respondsToSelector:sel]; }
 - (BOOL)isKindOfClass:(Class)c { return [_target isKindOfClass:c]; }
 - (BOOL)isMemberOfClass:(Class)c { return [_target isMemberOfClass:c]; }
