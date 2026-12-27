@@ -440,6 +440,16 @@ build/userland/finch-intents-test /usr/local/bin/finch-intents-test
 build/userland/finch-gamecontroller-test /usr/local/bin/finch-gamecontroller-test
 build/userland/finch-gamepads-test /usr/local/bin/finch-gamepads-test
 build/userland/finch-vision-test /usr/local/bin/finch-vision-test
+build/userland/finch-coreml-test /usr/local/bin/finch-coreml-test
+build/userland/finch-coreml-models-test /usr/local/bin/finch-coreml-models-test
+build/userland/coreml-models/nn_types.mlmodel /usr/local/share/finch/coreml-models/nn_types.mlmodel
+build/userland/coreml-models/nn_glm_regressor.mlmodel /usr/local/share/finch/coreml-models/nn_glm_regressor.mlmodel
+build/userland/coreml-models/nn_scaler.in /usr/local/share/finch/coreml-models/nn_scaler.in
+build/userland/coreml-models/state.mlmodel /usr/local/share/finch/coreml-models/state.mlmodel
+build/userland/coreml-models/nn_innerProduct_2.mlmodel /usr/local/share/finch/coreml-models/nn_innerProduct_2.mlmodel
+build/userland/coreml-models/conv_same.mlpackage/Data/com.apple.CoreML/model.mlmodel /usr/local/share/finch/coreml-models/conv_same.mlpackage/Data/com.apple.CoreML/model.mlmodel
+build/userland/coreml-models/conv_same.mlpackage/Data/com.apple.CoreML/weights/weight.bin /usr/local/share/finch/coreml-models/conv_same.mlpackage/Data/com.apple.CoreML/weights/weight.bin
+build/userland/coreml-models/conv_same.mlpackage/Manifest.json /usr/local/share/finch/coreml-models/conv_same.mlpackage/Manifest.json
 build/userland/finch-cloudkit-test /usr/local/bin/finch-cloudkit-test
 build/userland/finch-avcapture-test /usr/local/bin/finch-avcapture-test
 build/userland/finch-coreaudio-hal-test /usr/local/bin/finch-coreaudio-hal-test
@@ -577,6 +587,7 @@ build/userland/finch-coreaudio-overlay-test /usr/local/bin/finch-coreaudio-overl
 build/userland/finch-corevideo-overlay-test /usr/local/bin/finch-corevideo-overlay-test
 build/userland/finch-coremedia-overlay-test /usr/local/bin/finch-coremedia-overlay-test
 build/userland/finch-coremidi-overlay-test /usr/local/bin/finch-coremidi-overlay-test
+build/userland/finch-coreml-overlay-test /usr/local/bin/finch-coreml-overlay-test
 build/userland/finch-metal-overlay-test /usr/local/bin/finch-metal-overlay-test
 build/userland/finch-compression-overlay-test /usr/local/bin/finch-compression-overlay-test
 build/userland/finch-corelocation-overlay-test /usr/local/bin/finch-corelocation-overlay-test

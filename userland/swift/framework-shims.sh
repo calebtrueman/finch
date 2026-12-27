@@ -51,3 +51,4 @@ shim Contacts 3 $F/Contacts.framework/Versions/A/Contacts "$(force_load Contacts
 shim CryptoTokenKit 805.100.44 $F/CryptoTokenKit.framework/Versions/A/CryptoTokenKit "$(force_load CryptoTokenKit)"
 shim Vision 4 $F/Vision.framework/Versions/A/Vision "$(force_load Vision)"
 shim CloudKit 2350.34 $F/CloudKit.framework/Versions/A/CloudKit "$(force_load CloudKit)"
+shim CoreML 3520.5.1 $F/CoreML.framework/Versions/A/CoreML "$(force_load CoreML)"

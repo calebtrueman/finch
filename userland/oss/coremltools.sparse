@@ -1,0 +1,4 @@
+# What tools/fetch-src.sh checks out of coremltools: the model format's .proto files and the licences.
+/*
+!/*/
+/mlmodel/format/

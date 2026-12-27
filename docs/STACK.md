@@ -34,7 +34,7 @@ block-beta
     swiftui["SwiftUI<br/>(OpenSwiftUI)"]
     graphics["CoreGraphics,<br/>CoreText, ImageIO,<br/>QuartzCore, Metal"]
     media["AVFoundation,<br/>CoreMedia,<br/>CoreAudio"]
-    accelerate["Accelerate<br/>(vDSP, BLAS,<br/>LAPACK)"]
+    accelerate["Accelerate<br/>(vDSP, BLAS,<br/>LAPACK), CoreML"]
     services["CoreServices,<br/>Contacts, PDFKit,<br/>60+ more"]
     space
     jsc["JavaScriptCore,<br/>WebCore (WebKit's)"]
@@ -117,6 +117,7 @@ flowchart TB
     iosurface["IOSurface"]:::finch
     coredata["CoreData"]:::finch
     accelerate["Accelerate"]:::finch
+    coreml["CoreML"]:::finch
     symbols["Symbols,<br/>DataDetection"]:::finch
     ct["CoreText"]:::finch
     imageio["ImageIO"]:::finch
@@ -153,6 +154,9 @@ flowchart TB
     coremedia --> iosurface
     coredata --> foundation
     coredata --> sqlite
+    coreml --> accelerate
+    coreml --> imageio
+    coreml --> foundation
     accelerate --> cg
     accelerate --> colorsync --> cf
     ct --> cg --> skia
@@ -197,6 +201,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL; Metal has no device yet |
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
+| App frameworks | CoreML | Finch, with a reader generated from coremltools 9.0's format descriptions (BSD-3) | Reads, compiles and runs ML Programs, neural networks and the simple model kinds on the CPU; no training, custom layers or MLTensor ([design](design/COREML.md)) |
 | App frameworks | JavaScriptCore (WTF, bmalloc and libpas inside) and its `jsc` tool | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), unpatched | Interpreter, three compiling tiers, WebAssembly; the C and Objective-C API ([design](design/WEBKIT.md)) |
 | App frameworks | WebCore and WebKitLegacy, inside `WebKit.framework`, which has no library of its own yet | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), one small patch | `WebView` draws pages in the app's process; no WebGL, WebGPU, WebRTC or `WKWebView` ([design](design/WEBKIT.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events within and between processes, AppleScript, printing to PDF |

@@ -253,6 +253,8 @@ steps=(
     # CoreMediaIO: a machine without cameras, and what camera extensions are written with
     "CoreMediaIO|userland/CoreMediaIO/build.sh"
     # Vision's CPU image requests use CoreGraphics, ImageIO, CoreImage and CoreMedia.
+    # CoreML: models read, compiled and run on the CPU, over Accelerate
+    "CoreML|userland/CoreML/build.sh"
     "Vision|userland/Vision/build.sh"
     "VideoToolbox|userland/VideoToolbox/build.sh"
     "AVFAudio|userland/AVFAudio/build.sh"
@@ -320,7 +322,7 @@ steps=(
     "usernotificationcenter|make -s -C userland/usernotificationcenter"
     "CryptoTokenKit|userland/CryptoTokenKit/build.sh"
     # the re-exports of the frameworks built since the first of them
-    "swift-framework-shims-2|userland/swift/framework-shims.sh Contacts Vision CryptoTokenKit"
+    "swift-framework-shims-2|userland/swift/framework-shims.sh Contacts Vision CryptoTokenKit CoreML"
     "securityd|userland/securityd/build.sh"
     "pam-keychain|make -s -C userland/pam keychain"
     "SecurityFoundation|userland/SecurityFoundation/build.sh"

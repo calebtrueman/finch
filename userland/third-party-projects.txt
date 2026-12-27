@@ -17,3 +17,5 @@ nghttp3 v1.20.0 https://github.com/ngtcp2/nghttp3.git
 # Built only with FINCH_HEVC=1, into a module of its own (userland/HEVC/build.sh, which checks the
 # commit too). Only common/ and decoder/ are used.
 libhevc v1.8.8 https://github.com/ittiam-systems/libhevc.git
+# Only mlmodel/format (the .proto files that describe Core ML models) is read, to generate CoreML's reader.
+coremltools 9.0 https://github.com/apple/coremltools.git

@@ -228,6 +228,22 @@ $(OUT)/finch-vision-test: vision-test.m
 	$(CC) $(CFLAGS) -fno-objc-arc -Wno-deprecated-declarations -Wno-availability -o $@ $< \
 	    -framework Vision -framework CoreImage -framework CoreGraphics -framework CoreMedia -framework CoreVideo -framework ImageIO -framework Foundation
 
+# CoreML: the data classes and errors; and little models of each operation, layer and simple kind
+# (written by the scripts in coreml/), compiled, loaded and run, for tools/coreml_comparison.py.
+all: $(OUT)/finch-coreml-test $(OUT)/finch-coreml-models-test $(OUT)/coreml-models/.made
+$(OUT)/finch-coreml-test: coreml-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -o $@ $< \
+	    -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
+$(OUT)/finch-coreml-models-test: coreml-models-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreML -framework CoreVideo -framework Foundation
+$(OUT)/coreml-models/.made: coreml/ops.py coreml/kinds.py coreml/milwriter.py
+	@mkdir -p $(OUT)/coreml-models
+	python3 coreml/ops.py $(OUT)/coreml-models
+	python3 coreml/kinds.py $(OUT)/coreml-models
+	@touch $@
+
 # CloudKit's offline record, sharing, subscription and sync data models.
 $(OUT)/finch-cloudkit-test: cloudkit-test.m
 	@mkdir -p $(OUT)
@@ -2105,7 +2121,7 @@ $(OUT)/finch-auth-frameworks-test: auth-frameworks-test.swift
 	codesign -f -s - -i org.finch.test.auth-frameworks $@
 
 # The Swift overlays (/usr/lib/swift/libswiftX.dylib), compared with Apple's.
-OVERLAY_TESTS = $(OUT)/finch-coreaudio-overlay-test $(OUT)/finch-corevideo-overlay-test $(OUT)/finch-coremedia-overlay-test $(OUT)/finch-coremidi-overlay-test $(OUT)/finch-metal-overlay-test $(OUT)/finch-compression-overlay-test $(OUT)/finch-corelocation-overlay-test $(OUT)/finch-videotoolbox-overlay-test $(OUT)/finch-intents-overlay-test $(OUT)/finch-quicklookui-overlay-test $(OUT)/finch-cloudkit-overlay-test
+OVERLAY_TESTS = $(OUT)/finch-coreaudio-overlay-test $(OUT)/finch-corevideo-overlay-test $(OUT)/finch-coremedia-overlay-test $(OUT)/finch-coremidi-overlay-test $(OUT)/finch-metal-overlay-test $(OUT)/finch-compression-overlay-test $(OUT)/finch-corelocation-overlay-test $(OUT)/finch-videotoolbox-overlay-test $(OUT)/finch-intents-overlay-test $(OUT)/finch-quicklookui-overlay-test $(OUT)/finch-cloudkit-overlay-test $(OUT)/finch-coreml-overlay-test
 all: $(OVERLAY_TESTS)
 $(OVERLAY_TESTS): $(OUT)/finch-%: %.swift
 	@mkdir -p $(OUT)
