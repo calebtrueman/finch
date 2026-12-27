@@ -46,10 +46,12 @@ main(void)
             @kAudioAggregateDeviceNameKey : @"Finch test",
             @kAudioAggregateDeviceUIDKey : @"finch.test.aggregate",
             @kAudioAggregateDeviceSubDeviceListKey : subdevices,
+            @kAudioAggregateDeviceIsPrivateKey : @1, /* (gone with this process) */
         };
         AudioObjectID aggregateID = 0;
         OSStatus aggregate = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)description, &aggregateID);
-        printf("aggregate %d %u destroy %d\n", (int)aggregate, (unsigned)aggregateID,
+        /* (Finch, with no audio devices, makes no aggregates; macOS does) */
+        printf("aggregate has an ID only if made %d destroy %d\n", (aggregate == noErr) == (aggregateID != 0),
                (int)AudioHardwareDestroyAggregateDevice(bogus));
 
         CATapDescription *tap = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(bogus)]];
