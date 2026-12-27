@@ -12,9 +12,9 @@
  * Defaults and values (configuration defaults and presets, frame info keys, the error
  * domain, recording and picker configurations) are Apple's, as measured on macOS 26.4
  * (screencapturekit-test.m). Finch has no screen-recording permission prompt: capture is
- * allowed, as CGPreflightScreenCaptureAccess answers. Not yet: audio and microphone
- * capture (no samples are delivered), HDR (an HDR screenshot is the SDR pixels), the
- * recording output (Finch has no video encoder yet: adding one fails), idle frames.
+ * allowed, as CGPreflightScreenCaptureAccess answers. Finch
+ * has no audio device, so nothing plays and a stream's sound is silence, and there's no
+ * microphone to start. Not yet: windows brighter than SDR white, idle frames.
  */
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <AppKit/AppKit.h>

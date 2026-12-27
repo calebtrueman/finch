@@ -377,3 +377,27 @@ an M4A exported again stay.
 Open: the HEVC and ProRes presets (they aren't listed as compatible; asked for, they fail with
 "encoder not found"), the animation tool in exports, Opus in the writer, WAVE, AIFF, CAF and AMR files
 from the writer, fragmented movies, `AVMutableMovie`.
+
+## 2026-12-27: ScreenCaptureKit records
+
+`SCRecordingOutput` writes a stream to MP4 or MOV through `AVAssetWriter`: frames as H.264, sound as
+AAC, from the first frame until it's removed, the stream stops or its configuration changes. A
+screen that doesn't change lasts as long as it did. The delegate hears of the start, the end and
+failures.
+
+Frames come in BGRA, 10-bit RGB, half floats, and YCbCr of 8 and 10 bits, in the configuration's
+colour space and matrix. SDR white is where Core Graphics puts it on macOS: 203 cd/m2 in PQ, 75% in
+HLG. The window server composites 8-bit sRGB, so an HDR capture holds nothing brighter than that.
+
+Finch has no audio device, so nothing plays, and a stream's sound is silence in macOS's format (960
+float frames a buffer, a buffer per channel). When there is an audio server, its mix goes in
+`-[SCStream _finchSound]`. Asking for the microphone fails with "failed to start microphone".
+
+`appkit-screenrecord-test` records a window of a headless server and reads the movie back. Its
+colours are checked against numbers from Core Graphics on macOS; the captures themselves can't be
+compared with Apple's, which asks the user for the screen. The 960 frames are from what's known of
+macOS, not measured here.
+
+Open: sound of real programs, HEVC and HDR recording (HEVC isn't among the codecs offered), windows
+brighter than white, idle frames. Finch's Core Graphics doesn't yet put SDR white at 203 cd/m2 when it
+converts to PQ and HLG spaces.

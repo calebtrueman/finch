@@ -3,8 +3,8 @@
  * Screenshots: a filter's content (or a rect of the screen) captured once, as an image,
  * a sample buffer or a screenshot output (written to a file when one is given, as HEIC,
  * PNG or JPEG through ImageIO). As Apple's, a screenshot configuration's zero size is the
- * content's own size in pixels, and its null rects are all of it. Finch has no HDR yet:
- * an HDR screenshot is the SDR pixels in extended sRGB.
+ * content's own size in pixels, and its null rects are all of it. An HDR screenshot has half
+ * floats in extended Display P3 (what's on the screen is still of standard range).
  */
 #import "SCInternal.h"
 #import <AppKit/AppKit.h>
@@ -98,28 +98,10 @@ copy_screen_rect(CGRect rect, BOOL cursor)
     return FWSCaptureImage(fr, FWS_CAPTURE_SHADOWS | (cursor ? FWS_CAPTURE_CURSOR : 0), NULL, 0);
 }
 
-/* An image of a pixel buffer's BGRA pixels. */
-static CGImageRef
-image_of_buffer(CVPixelBufferRef pb)
-{
-    CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-    size_t w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb);
-    CFDataRef data = CFDataCreate(NULL, CVPixelBufferGetBaseAddress(pb), (CFIndex)(bpr * h));
-    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-    CGDataProviderRef prov = CGDataProviderCreateWithCFData(data);
-    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef im = CGImageCreate(w, h, 8, 32, bpr, srgb, (uint32_t)kCGImageAlphaPremultipliedFirst | (uint32_t)kCGBitmapByteOrder32Little,
-                                  prov, NULL, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(srgb);
-    CGDataProviderRelease(prov);
-    CFRelease(data);
-    return im;
-}
-
 /* The captured image fitted as a configuration asks (its size, rects, background). */
 static CGImageRef
 fitted_image(CGImageRef image, CGFloat scale, size_t width, size_t height, CGRect source, CGRect destination,
-             BOOL scalesToFit, BOOL preserves, CGColorRef background)
+             BOOL scalesToFit, BOOL preserves, CGColorRef background, CFStringRef spaceName, BOOL deep)
 {
     if (!width || !height) {
         /* (the content's own size, or the source rect's, in pixels) */
@@ -128,11 +110,11 @@ fitted_image(CGImageRef image, CGFloat scale, size_t width, size_t height, CGRec
         else
             width = CGImageGetWidth(image), height = CGImageGetHeight(image);
     }
-    CVPixelBufferRef pb = SCFinchPixelBuffer(image, scale, kCVPixelFormatType_32BGRA, width, height, source, destination,
-                                             scalesToFit, preserves, background, NULL);
+    CVPixelBufferRef pb = SCFinchPixelBuffer(image, scale, deep ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA, width, height,
+                                             source, destination, scalesToFit, preserves, background, spaceName, NULL, NULL);
     if (!pb)
         return NULL;
-    CGImageRef out = image_of_buffer(pb);
+    CGImageRef out = SCFinchImage(pb, spaceName);
     CVPixelBufferRelease(pb);
     return out;
 }
@@ -171,7 +153,8 @@ access_error(void)
         CGImageRef image = [contentFilter _finchCopyImageOfRect:CGRectNull cursor:config.showsCursor shadows:!config.ignoreShadowsDisplay];
         CVPixelBufferRef pb = SCFinchPixelBuffer(image, [contentFilter pointPixelScale], config.pixelFormat, config.width,
                                                  config.height, config.sourceRect, config.destinationRect, config.scalesToFit,
-                                                 config.preservesAspectRatio, config.backgroundColor, NULL);
+                                                 config.preservesAspectRatio, config.backgroundColor, SCFinchSpaceName(config),
+                                                 config.colorMatrix, NULL);
         CGImageRelease(image);
         if (pb) {
             CMVideoFormatDescriptionRef fd = NULL;
@@ -199,7 +182,8 @@ access_error(void)
         CGImageRef image = [contentFilter _finchCopyImageOfRect:CGRectNull cursor:config.showsCursor shadows:!config.ignoreShadowsDisplay];
         if (image)
             out = fitted_image(image, [contentFilter pointPixelScale], config.width, config.height, config.sourceRect,
-                               config.destinationRect, config.scalesToFit, config.preservesAspectRatio, config.backgroundColor);
+                               config.destinationRect, config.scalesToFit, config.preservesAspectRatio, config.backgroundColor,
+                               SCFinchSpaceName(config), config.captureDynamicRange != SCCaptureDynamicRangeSDR);
         CGImageRelease(image);
         if (!out)
             error = SCFinchError(SCStreamErrorNoCaptureSource, @"There was nothing to capture");
@@ -222,7 +206,7 @@ make_output(CGImageRef image, CGFloat scale, SCScreenshotConfiguration *config, 
 {
     SCScreenshotOutput *out = [[[SCScreenshotOutput alloc] init] autorelease];
     CGImageRef sdr = fitted_image(image, scale, (size_t)MAX(config.width, 0), (size_t)MAX(config.height, 0), config.sourceRect,
-                                  config.destinationRect, YES, YES, NULL);
+                                  config.destinationRect, YES, YES, NULL, NULL, NO);
     if (!sdr) {
         *error = SCFinchError(SCStreamErrorNoCaptureSource, @"There was nothing to capture");
         return out;
@@ -230,9 +214,8 @@ make_output(CGImageRef image, CGFloat scale, SCScreenshotConfiguration *config, 
     if (config.dynamicRange != SCScreenshotDynamicRangeHDR)
         [out setSdrImage:sdr];
     if (config.dynamicRange != SCScreenshotDynamicRangeSDR) {
-        CGColorSpaceRef ext = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
-        CGImageRef hdr = CGImageCreateCopyWithColorSpace(sdr, ext);
-        CGColorSpaceRelease(ext);
+        CGImageRef hdr = fitted_image(image, scale, (size_t)MAX(config.width, 0), (size_t)MAX(config.height, 0), config.sourceRect,
+                                      config.destinationRect, YES, YES, NULL, kCGColorSpaceExtendedDisplayP3, YES);
         [out setHdrImage:hdr ?: sdr];
         CGImageRelease(hdr);
     }

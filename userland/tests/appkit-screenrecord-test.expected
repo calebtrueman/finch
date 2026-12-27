@@ -1,0 +1,35 @@
+window found 1
+recording added 1, a second 0 -3812
+started 0
+so far: started 1, has a length 1
+stopped 0
+finished 1, failure 0, has a size 1
+  vide avc1 320x240
+  soun aac  0x0 48000 Hz 2 channels, as long as the movie 1
+  shows red blue green, status 2
+  as long as it took 1
+sound: 48000 Hz 2 channels 32 bits flags 29, 960 frames of 7680 bytes; whole 1 silent 1, enough 1
+added while running 1
+removed 1, again 0
+  vide avc1 320x240
+  shows green, status 2
+  finished 1, half a second 1
+over a file: finished 0, failed 1
+HEVC 0
+HDR recorded 0
+HDR stream 0, 10-bit 4:4:4 1
+microphone -3820
+an odd rate -3812
+nothing asked for: BGRA right, ITU_R_709_2 IEC_sRGB
+8-bit video: 420v right, ITU_R_709_2 IEC_sRGB
+10-bit RGB: l10r right, ITU_R_709_2 IEC_sRGB
+Display P3: BGRA right, P3_D65 IEC_sRGB
+BT.709: 420f right, ITU_R_709_2 ITU_R_709_2
+BT.2020: x420 right, ITU_R_2020 ITU_R_709_2
+linear P3: RGhA right, P3_D65 Linear
+HDR, half floats: RGhA right, P3_D65 IEC_sRGB
+HDR, P3 PQ: xf44 right, P3_D65 SMPTE_ST_2084_PQ
+HDR, 2100 PQ: x420 right, ITU_R_2020 SMPTE_ST_2084_PQ
+HDR, 2100 HLG: x420 right, ITU_R_2020 ITU_R_2100_HLG
+HDR, P3 HLG: l10r right, P3_D65 ITU_R_2100_HLG
+HDR image: 16 bits a component, floats 1, kCGColorSpaceExtendedDisplayP3

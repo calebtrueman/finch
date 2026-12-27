@@ -20,7 +20,20 @@ dispatch_queue_t SCFinchQueue(void);
 
 /* The image drawn into a new pixel buffer of the format, size and placement asked for
    (sourceRect in the image's points, destinationRect in the buffer's pixels; null or empty:
-   all of it); NULL if the format isn't one Finch makes. */
+   all of it), in a colour space (NULL: sRGB) and with a YCbCr matrix (NULL: BT.709); NULL if
+   the format isn't one Finch makes. */
 CVPixelBufferRef SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width, size_t height,
                                     CGRect sourceRect, CGRect destinationRect, BOOL scalesToFit, BOOL preservesAspectRatio,
-                                    CGColorRef background, CGRect *contentRectOut);
+                                    CGColorRef background, CFStringRef spaceName, CFStringRef matrix, CGRect *contentRectOut);
+BOOL SCFinchHasFormat(OSType format);
+/* The colour space a stream is captured in. */
+CFStringRef SCFinchSpaceName(SCStreamConfiguration *c);
+/* An image of a BGRA or half float buffer. */
+CGImageRef SCFinchImage(CVPixelBufferRef pb, CFStringRef spaceName);
+
+@interface SCRecordingOutput (Finch)
+/* Why it can't record a stream so configured, or nil. */
+- (NSError *)_finchErrorFor:(SCStreamConfiguration *)c;
+- (void)_finchAppend:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type with:(SCStreamConfiguration *)c;
+- (void)_finchEndAt:(CMTime)time;
+@end

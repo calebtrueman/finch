@@ -436,6 +436,8 @@ build/userland/finch-outline-bindings-test /usr/local/bin/finch-outline-bindings
 build/userland/finch-typeselect-test /usr/local/bin/finch-typeselect-test
 build/userland/finch-screencapturekit-test /usr/local/bin/finch-screencapturekit-test
 build/userland/finch-appkit-screencapture-test /usr/local/bin/finch-appkit-screencapture-test
+build/userland/finch-appkit-screenrecord-test /usr/local/bin/finch-appkit-screenrecord-test
+userland/tests/appkit-screenrecord-test.expected /usr/local/share/finch/appkit-screenrecord-test.expected
 build/userland/finch-appkit-compat-test /usr/local/bin/finch-appkit-compat-test
 build/userland/finch-pdf-image-rep-test /usr/local/bin/finch-pdf-image-rep-test
 build/userland/finch-sounddesc-test /usr/local/bin/finch-sounddesc-test

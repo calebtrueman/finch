@@ -47,6 +47,15 @@ main(void)
                 [(__bridge NSString *)pc.colorMatrix UTF8String], pc.showsCursor, (long)pc.queueDepth);
         }
 
+        /* (every property copies) */
+        if ([c conformsToProtocol:@protocol(NSCopying)] || [c respondsToSelector:@selector(copyWithZone:)]) {
+            c.sampleRate = 24000, c.channelCount = 1, c.excludesCurrentProcessAudio = YES, c.includeChildWindows = NO;
+            c.showMouseClicks = YES, c.captureResolution = SCCaptureResolutionNominal, c.microphoneCaptureDeviceID = @"none";
+            SCStreamConfiguration *copy = [c copy];
+            printf("a copy: %ld %ld %d %d %d %ld %s\n", (long)copy.sampleRate, (long)copy.channelCount, copy.excludesCurrentProcessAudio,
+                copy.includeChildWindows, copy.showMouseClicks, (long)copy.captureResolution, copy.microphoneCaptureDeviceID.UTF8String);
+        }
+
         SCScreenshotConfiguration *s = [SCScreenshotConfiguration new];
         printf("screenshot config:\n");
         dump(s, @[
@@ -59,9 +68,10 @@ main(void)
         printf("output %p %p %s\n", o.sdrImage, o.hdrImage, o.fileURL.description.UTF8String);
 
         SCRecordingOutputConfiguration *rc = [SCRecordingOutputConfiguration new];
-        printf("recording config: url %s codec %s type %s\n  codecs %s\n  types %s\n", rc.outputURL.description.UTF8String,
+        /* (macOS has HEVC too) */
+        printf("recording config: url %s codec %s type %s\n  first codec %s\n  types %s\n", rc.outputURL.description.UTF8String,
             rc.videoCodecType.UTF8String, rc.outputFileType.UTF8String,
-            [rc.availableVideoCodecTypes componentsJoinedByString:@" "].UTF8String,
+            rc.availableVideoCodecTypes.firstObject.UTF8String,
             [rc.availableOutputFileTypes componentsJoinedByString:@" "].UTF8String);
         SCRecordingOutput *ro = [[SCRecordingOutput alloc] initWithConfiguration:rc delegate:(id)[NSNull null]];
         printf("recording output: duration %lld size %ld\n", ro.recordedDuration.value, (long)ro.recordedFileSize);

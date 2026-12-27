@@ -1,122 +1,15 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Streams: a filter's content captured at the configuration's frame interval, drawn
- * into pixel buffers of its size and format (BGRA, or 4:2:0 video- or full-range
- * biplanar YCbCr by BT.709), and handed to the outputs as sample buffers carrying Apple's
+ * into pixel buffers of its size, format and colour space (SCPixelBuffer.m), and handed to the outputs as sample buffers carrying Apple's
  * frame info attachments. A frame is delivered when the content changed (the first
- * always). Configuration defaults and presets are Apple's.
+ * always). Sound comes as macOS hands it out, 960 float frames a buffer, a buffer per channel: it's
+ * what plays on the system, and with no audio device that's nothing. Configuration defaults and presets are Apple's.
  */
 #import "SCInternal.h"
 #import <AppKit/AppKit.h>
 #import <CoreMedia/CoreMedia.h>
 #include <mach/mach_time.h>
-
-#pragma mark - Pixel buffers
-
-static void
-bt709_from_bgra(const uint8_t *bgra, size_t bpr, size_t w, size_t h, CVPixelBufferRef out, BOOL full)
-{
-    uint8_t *yp = CVPixelBufferGetBaseAddressOfPlane(out, 0), *cp = CVPixelBufferGetBaseAddressOfPlane(out, 1);
-    size_t ybpr = CVPixelBufferGetBytesPerRowOfPlane(out, 0), cbpr = CVPixelBufferGetBytesPerRowOfPlane(out, 1);
-    double yscale = full ? 255 : 219, yoff = full ? 0 : 16, cscale = full ? 255 : 224;
-    for (size_t y = 0; y < h; y++) {
-        const uint8_t *row = bgra + y * bpr;
-        for (size_t x = 0; x < w; x++) {
-            double b = row[x * 4] / 255.0, g = row[x * 4 + 1] / 255.0, r = row[x * 4 + 2] / 255.0;
-            double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            yp[y * ybpr + x] = (uint8_t)lround(yoff + yscale * luma);
-        }
-    }
-    for (size_t y = 0; y < h / 2; y++)
-        for (size_t x = 0; x < w / 2; x++) {
-            double r = 0, g = 0, b = 0;
-            for (int dy = 0; dy < 2; dy++)
-                for (int dx = 0; dx < 2; dx++) {
-                    const uint8_t *p = bgra + (y * 2 + dy) * bpr + (x * 2 + dx) * 4;
-                    b += p[0], g += p[1], r += p[2];
-                }
-            r /= 4 * 255.0, g /= 4 * 255.0, b /= 4 * 255.0;
-            double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            double cb = (b - luma) / 1.8556, cr = (r - luma) / 1.5748;
-            cp[y * cbpr + x * 2] = (uint8_t)MAX(0, MIN(255, lround(128 + cscale * cb)));
-            cp[y * cbpr + x * 2 + 1] = (uint8_t)MAX(0, MIN(255, lround(128 + cscale * cr)));
-        }
-}
-
-CVPixelBufferRef
-SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width, size_t height, CGRect sourceRect,
-                   CGRect destinationRect, BOOL scalesToFit, BOOL preservesAspectRatio, CGColorRef background,
-                   CGRect *contentRectOut)
-{
-    BOOL yuv = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    if (!image || !width || !height || !(yuv || format == kCVPixelFormatType_32BGRA))
-        return NULL;
-    size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
-    /* the part of the image (pixels, top-left origin) */
-    CGRect src = CGRectMake(0, 0, iw, ih);
-    if (!CGRectIsNull(sourceRect) && !CGRectIsEmpty(sourceRect))
-        src = CGRectIntersection(src, CGRectMake(sourceRect.origin.x * scale, sourceRect.origin.y * scale,
-                                                 sourceRect.size.width * scale, sourceRect.size.height * scale));
-    /* where it goes (pixels, top-left origin) */
-    CGRect dst = CGRectMake(0, 0, width, height);
-    if (!CGRectIsNull(destinationRect) && !CGRectIsEmpty(destinationRect))
-        dst = destinationRect;
-    CGRect place = CGRectMake(dst.origin.x, dst.origin.y, src.size.width, src.size.height);
-    if (scalesToFit || src.size.width > dst.size.width || src.size.height > dst.size.height) {
-        if (preservesAspectRatio) {
-            double k = MIN(dst.size.width / src.size.width, dst.size.height / src.size.height);
-            double w = src.size.width * k, h = src.size.height * k;
-            place = CGRectMake(dst.origin.x + (dst.size.width - w) / 2, dst.origin.y + (dst.size.height - h) / 2, w, h);
-        } else {
-            place = dst;
-        }
-    }
-    if (contentRectOut)
-        *contentRectOut = place;
-
-    size_t bpr = width * 4;
-    uint8_t *pixels = calloc(height, bpr);
-    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(pixels, width, height, 8, bpr, srgb,
-                                             (uint32_t)kCGImageAlphaPremultipliedFirst | (uint32_t)kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(srgb);
-    if (background) {
-        CGContextSetFillColorWithColor(ctx, background);
-        CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
-    } else if (yuv) {
-        CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
-        CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
-    }
-    CGImageRef part = CGImageCreateWithImageInRect(image, src);
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    /* (bitmap contexts are bottom-up) */
-    CGContextDrawImage(ctx, CGRectMake(place.origin.x, (CGFloat)height - CGRectGetMaxY(place), place.size.width, place.size.height),
-                       part);
-    CGImageRelease(part);
-    CGContextRelease(ctx);
-
-    CVPixelBufferRef pb = NULL;
-    NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
-    if (CVPixelBufferCreate(NULL, width, height, format, (CFDictionaryRef)attrs, &pb) != kCVReturnSuccess) {
-        free(pixels);
-        return NULL;
-    }
-    CVPixelBufferLockBaseAddress(pb, 0);
-    if (yuv) {
-        bt709_from_bgra(pixels, bpr, width, height, pb, format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
-        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
-    } else {
-        uint8_t *base = CVPixelBufferGetBaseAddress(pb);
-        size_t obpr = CVPixelBufferGetBytesPerRow(pb);
-        for (size_t y = 0; y < height; y++)
-            memcpy(base + y * obpr, pixels + y * bpr, bpr);
-    }
-    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
-    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, kCVAttachmentMode_ShouldPropagate);
-    CVPixelBufferUnlockBaseAddress(pb, 0);
-    free(pixels);
-    return pb;
-}
 
 #pragma mark - Configuration
 
@@ -250,85 +143,18 @@ SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width,
     c->_ignoreShadowsSingleWindow = _ignoreShadowsSingleWindow, c->_shouldBeOpaque = _shouldBeOpaque;
     c->_capturesAudio = _capturesAudio, c->_captureMicrophone = _captureMicrophone;
     c->_captureDynamicRange = _captureDynamicRange;
+    c->_showMouseClicks = _showMouseClicks, c->_sampleRate = _sampleRate, c->_channelCount = _channelCount;
+    c->_excludesCurrentProcessAudio = _excludesCurrentProcessAudio, c->_captureResolution = _captureResolution;
+    c->_capturesShadowsOnly = _capturesShadowsOnly, c->_ignoreGlobalClipDisplay = _ignoreGlobalClipDisplay;
+    c->_ignoreGlobalClipSingleWindow = _ignoreGlobalClipSingleWindow, c->_includeChildWindows = _includeChildWindows;
+    c->_presenterOverlayPrivacyAlertSetting = _presenterOverlayPrivacyAlertSetting;
+    [c setMicrophoneCaptureDeviceID:_microphoneID];
     [c setBackgroundColor:_background];
     [c setColorMatrix:_colorMatrix];
     [c setColorSpaceName:_colorSpaceName];
     [c setStreamName:_streamName];
     return c;
 }
-
-@end
-
-#pragma mark - Recording
-
-@implementation SCRecordingOutputConfiguration {
-    NSURL *_url;
-    AVVideoCodecType _codec;
-    AVFileType _fileType;
-}
-
-- (instancetype)init
-{
-    if ((self = [super init])) {
-        _codec = [@"avc1" copy];
-        _fileType = [@"public.mpeg-4" copy];
-    }
-    return self;
-}
-
-- (void)dealloc
-{
-    [_url release];
-    [_codec release];
-    [_fileType release];
-    [super dealloc];
-}
-
-- (NSURL *)outputURL { return _url; }
-- (void)setOutputURL:(NSURL *)url
-{
-    [_url autorelease];
-    _url = [url copy];
-}
-- (AVVideoCodecType)videoCodecType { return _codec; }
-- (void)setVideoCodecType:(AVVideoCodecType)codec
-{
-    [_codec autorelease];
-    _codec = [codec copy];
-}
-- (AVFileType)outputFileType { return _fileType; }
-- (void)setOutputFileType:(AVFileType)type
-{
-    [_fileType autorelease];
-    _fileType = [type copy];
-}
-- (NSArray<AVVideoCodecType> *)availableVideoCodecTypes { return @[ @"avc1", @"hvc1" ]; }
-- (NSArray<AVFileType> *)availableOutputFileTypes { return @[ @"public.mpeg-4", @"com.apple.quicktime-movie" ]; }
-
-@end
-
-@implementation SCRecordingOutput {
-    SCRecordingOutputConfiguration *_config;
-    id<SCRecordingOutputDelegate> _delegate; /* not retained */
-}
-
-- (instancetype)initWithConfiguration:(SCRecordingOutputConfiguration *)configuration delegate:(id<SCRecordingOutputDelegate>)delegate
-{
-    if ((self = [super init])) {
-        _config = [configuration retain];
-        _delegate = delegate;
-    }
-    return self;
-}
-
-- (void)dealloc
-{
-    [_config release];
-    [super dealloc];
-}
-
-- (CMTime)recordedDuration { return kCMTimeZero; }
-- (NSInteger)recordedFileSize { return 0; }
 
 @end
 
@@ -359,6 +185,11 @@ SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width,
     dispatch_queue_t _queue;
     dispatch_source_t _timer;
     NSData *_last;
+    CMSampleBufferRef _shown;       /* the last frame handed out */
+    SCRecordingOutput *_recording;
+    dispatch_source_t _sound;
+    CMTime _soundStart;
+    int64_t _soundFrames;
     BOOL _running;
 }
 
@@ -381,7 +212,14 @@ SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width,
         dispatch_source_cancel(_timer);
         dispatch_release(_timer);
     }
+    if (_sound) {
+        dispatch_source_cancel(_sound);
+        dispatch_release(_sound);
+    }
     dispatch_release(_queue);
+    if (_shown)
+        CFRelease(_shown);
+    [_recording release];
     [_filter release];
     [_config release];
     [_outputs release];
@@ -421,28 +259,39 @@ SCFinchPixelBuffer(CGImageRef image, CGFloat scale, OSType format, size_t width,
 
 - (void)updateContentFilter:(SCContentFilter *)contentFilter completionHandler:(void (^)(NSError *))completionHandler
 {
+    void (^done)(NSError *) = [[completionHandler copy] autorelease];
     dispatch_async(_queue, ^{
         [_filter autorelease];
         _filter = [contentFilter retain];
         [_last release];
         _last = nil;
-        if (completionHandler)
-            completionHandler(nil);
+        if (done)
+            dispatch_async(SCFinchQueue(), ^{
+                done(nil);
+            });
     });
 }
 
 - (void)updateConfiguration:(SCStreamConfiguration *)streamConfig completionHandler:(void (^)(NSError *))completionHandler
 {
     SCStreamConfiguration *copy = [[streamConfig copy] autorelease];
+    void (^done)(NSError *) = [[completionHandler copy] autorelease];
     dispatch_async(_queue, ^{
+        [self _finchEndRecording];
         [_config autorelease];
         _config = [copy retain];
         [_last release];
         _last = nil;
-        if (_timer)
+        NSError *error = nil;
+        if (_running) {
             [self _finchSetTimer];
-        if (completionHandler)
-            completionHandler(nil);
+            [self _finchStopSound];
+            error = [self _finchStartSound];
+        }
+        if (done)
+            dispatch_async(SCFinchQueue(), ^{
+                done(error);
+            });
     });
 }
 
@@ -486,7 +335,7 @@ rect_dict(CGRect r)
     CGFloat scale = [_filter pointPixelScale];
     CGRect content = CGRectZero;
     CVPixelBufferRef pb = SCFinchPixelBuffer(image, scale, c.pixelFormat, c.width, c.height, c.sourceRect, c.destinationRect,
-                                             c.scalesToFit, c.preservesAspectRatio, c.backgroundColor, &content);
+                                             c.scalesToFit, c.preservesAspectRatio, c.backgroundColor, SCFinchSpaceName(c), c.colorMatrix, &content);
     CGImageRelease(image);
     if (!pb)
         return;
@@ -516,23 +365,101 @@ rect_dict(CGRect r)
         CFDictionarySetValue(d, (CFStringRef)SCStreamFrameInfoScreenRect, (CFTypeRef)(rect_dict(screen)));
         CFDictionarySetValue(d, (CFStringRef)SCStreamFrameInfoDirtyRects, (CFTypeRef)(@[ rect_dict(CGRectMake(0, 0, c.width, c.height)) ]));
     }
+    [self _finchHandOut:sb ofType:SCStreamOutputTypeScreen];
+    if (_shown)
+        CFRelease(_shown);
+    _shown = sb;
+}
+
+- (void)_finchHandOut:(CMSampleBufferRef)sb ofType:(SCStreamOutputType)type
+{
+    [_recording _finchAppend:sb ofType:type with:_config];
     NSArray *outputs;
     @synchronized(self) {
         outputs = [[_outputs copy] autorelease];
     }
     for (_SCOutput *o in outputs) {
-        if (o->type != SCStreamOutputTypeScreen || ![o->output respondsToSelector:@selector(stream:didOutputSampleBuffer:ofType:)])
+        if (o->type != type || ![o->output respondsToSelector:@selector(stream:didOutputSampleBuffer:ofType:)])
             continue;
         CFRetain(sb);
         [self retain];
-        id<SCStreamOutput> out = o->output;
+        id<SCStreamOutput> out = [o->output retain];
         dispatch_async(o->queue, ^{
-            [out stream:self didOutputSampleBuffer:sb ofType:SCStreamOutputTypeScreen];
+            [out stream:self didOutputSampleBuffer:sb ofType:type];
             CFRelease(sb);
+            [out release];
             [self release];
         });
     }
-    CFRelease(sb);
+}
+
+#pragma mark Sound
+
+enum { kSoundFrames = 960 };
+
+/* The buffers due by now, of what the system plays: nothing. */
+- (void)_finchSound
+{
+    int32_t rate = (int32_t)_config.sampleRate;
+    UInt32 channels = (UInt32)_config.channelCount;
+    CMTime now = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), _soundStart);
+    AudioStreamBasicDescription a = {rate, kAudioFormatLinearPCM,
+                                     kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, channels, 32, 0};
+    while (CMTimeCompare(CMTimeMake(_soundFrames + kSoundFrames, rate), now) <= 0) {
+        CMAudioFormatDescriptionRef fd = NULL;
+        CMBlockBufferRef block = NULL;
+        CMSampleBufferRef sb = NULL;
+        size_t size = (size_t)channels * kSoundFrames * 4;
+        CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, 0, NULL, NULL, &fd);
+        CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, kCMBlockBufferAssureMemoryNowFlag, &block);
+        if (block)
+            CMBlockBufferFillDataBytes(0, block, 0, size);
+        if (block && fd)
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, fd, kSoundFrames,
+                                                                 CMTimeAdd(_soundStart, CMTimeMake(_soundFrames, rate)), NULL, &sb);
+        if (block)
+            CFRelease(block);
+        if (fd)
+            CFRelease(fd);
+        if (!sb)
+            return;
+        _soundFrames += kSoundFrames;
+        [self _finchHandOut:sb ofType:SCStreamOutputTypeAudio];
+        CFRelease(sb);
+    }
+}
+
+- (NSError *)_finchStartSound
+{
+    if (_config.captureMicrophone)
+        return SCFinchError(SCStreamErrorFailedToStartMicrophoneCapture, @"There is no microphone");
+    if (!_config.capturesAudio)
+        return nil;
+    NSInteger rate = _config.sampleRate;
+    if ((rate != 8000 && rate != 16000 && rate != 24000 && rate != 48000) || _config.channelCount < 1 || _config.channelCount > 2)
+        return SCFinchError(SCStreamErrorInvalidParameter, @"The sound's sample rate or channel count is not one that's captured");
+    _soundStart = CMClockGetTime(CMClockGetHostTimeClock());
+    _soundFrames = 0;
+    _sound = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    dispatch_source_set_event_handler(_sound, ^{
+        @autoreleasepool {
+            [self _finchSound];
+        }
+    });
+    uint64_t each = (uint64_t)kSoundFrames * NSEC_PER_SEC / (uint64_t)rate;
+    dispatch_source_set_timer(_sound, dispatch_time(DISPATCH_TIME_NOW, (int64_t)each), each, each / 10);
+    dispatch_resume(_sound);
+    return nil;
+}
+
+- (void)_finchStopSound
+{
+    if (!_sound)
+        return;
+    [self _finchSound];
+    dispatch_source_cancel(_sound);
+    dispatch_release(_sound);
+    _sound = NULL;
 }
 
 - (void)startCaptureWithCompletionHandler:(void (^)(NSError *))completionHandler
@@ -545,11 +472,12 @@ rect_dict(CGRect r)
             error = SCFinchError(SCStreamErrorAttemptToStartStreamState, @"The stream is already running");
         else if (!CGPreflightScreenCaptureAccess())
             error = SCFinchError(SCStreamErrorUserDeclined, @"The user declined TCCs for application, window, display capture");
-        else if (f != kCVPixelFormatType_32BGRA && f != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
-                 f != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        else if (!SCFinchHasFormat(f))
             error = SCFinchError(SCStreamErrorInvalidParameter, @"The pixel format is not one Finch captures in");
         else if (!_config.width || !_config.height)
             error = SCFinchError(SCStreamErrorInvalidParameter, @"The output size is empty");
+        else
+            error = [self _finchStartSound];
         if (!error) {
             _running = YES;
             [_last release];
@@ -579,6 +507,8 @@ rect_dict(CGRect r)
             error = SCFinchError(SCStreamErrorAttemptToStopStreamState, @"The stream is not running");
         } else {
             _running = NO;
+            [self _finchStopSound];
+            [self _finchEndRecording];
             dispatch_source_cancel(_timer);
             dispatch_release(_timer);
             _timer = NULL;
@@ -590,18 +520,55 @@ rect_dict(CGRect r)
     });
 }
 
+/* (a movie that has begun ends now; one that never got a frame says so) */
+- (void)_finchEndRecording
+{
+    [_recording _finchEndAt:CMClockGetTime(CMClockGetHostTimeClock())];
+    [_recording release];
+    _recording = nil;
+}
+
 - (BOOL)addRecordingOutput:(SCRecordingOutput *)recordingOutput error:(NSError **)error
 {
+    __block NSError *failed = nil;
+    dispatch_sync(_queue, ^{
+        if (!recordingOutput)
+            failed = [SCFinchError(SCStreamErrorInvalidParameter, @"There is no recording output") retain];
+        else if (_recording)
+            failed = [SCFinchError(SCStreamErrorInvalidParameter, @"The stream has a recording output already") retain];
+        else
+            failed = [[recordingOutput _finchErrorFor:_config] retain];
+        if (failed)
+            return;
+        _recording = [recordingOutput retain];
+        /* (a screen that doesn't change has no new frame to begin with: the last one, now) */
+        if (_running && _shown) {
+            CMSampleTimingInfo timing = {_config.minimumFrameInterval, CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid};
+            CMSampleBufferRef again = NULL;
+            CMSampleBufferCreateCopyWithNewTiming(NULL, _shown, 1, &timing, &again);
+            if (again) {
+                [_recording _finchAppend:again ofType:SCStreamOutputTypeScreen with:_config];
+                CFRelease(again);
+            }
+        }
+    });
     if (error)
-        *error = SCFinchError(SCStreamErrorInternalError, @"Finch can't encode video to record a stream yet");
-    return NO;
+        *error = failed;
+    [failed autorelease];
+    return !failed;
 }
 
 - (BOOL)removeRecordingOutput:(SCRecordingOutput *)recordingOutput error:(NSError **)error
 {
-    if (error)
+    __block BOOL found = NO;
+    dispatch_sync(_queue, ^{
+        found = recordingOutput && recordingOutput == _recording;
+        if (found)
+            [self _finchEndRecording];
+    });
+    if (!found && error)
         *error = SCFinchError(SCStreamErrorInvalidParameter, @"The recording output was not added");
-    return NO;
+    return found;
 }
 
 @end
