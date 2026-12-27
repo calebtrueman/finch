@@ -10,6 +10,7 @@ CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F
 	$(foreach framework,$(CONSTANT_TEST_FRAMEWORKS),-framework $(framework))
 
 all: $(OUT)/finch-constants-test
+all: $(OUT)/finch-swift-messages-test
 all: $(OUT)/finch-swift-predicate-test
 all: $(OUT)/finch-predicate-options-test
 all: $(OUT)/finch-coreservices-additions-test
@@ -579,6 +580,10 @@ $(OUT)/finch-predicate-options-test: predicate-options-test.m
 $(OUT)/finch-swift-predicate-test: swift-predicate-test.swift
 	@mkdir -p $(dir $@)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -swift-version 5 -O -o $@ $<
+
+$(OUT)/finch-swift-messages-test: swift-messages-test.swift
+	@mkdir -p $(dir $@)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $<
 
 $(OUT)/finch-predicate-test: predicate-test.m
 	@mkdir -p $(OUT)
