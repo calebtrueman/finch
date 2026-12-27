@@ -2,10 +2,11 @@
 
 WebKit is the framework that blocks the most apps ([APPS.md](../APPS.md)). Apple publishes
 its source, so Finch builds Apple's: JavaScriptCore, then WebCore and WebKitLegacy, whose
-`WebView` draws a page in the app's own process, on Finch's frameworks alone. WebKit itself,
-with `WKWebView`, builds but doesn't run yet, so `WebKit.framework` holds the other two and no
-library of its own: an app that needs it still fails to launch, with dyld naming the missing
-library.
+`WebView` draws a page in the app's own process, and WebKit, whose `WKWebView` draws it in
+others, on Finch's frameworks alone. `WKWebView` has run on the build Mac, under macOS's launchd
+and kernel, not yet on Finch. Until it has, the system's build leaves it out, and
+`WebKit.framework` holds the other two and no library of its own: an app that needs it still
+fails to launch, with dyld naming the missing library.
 
 ## The source
 
@@ -122,7 +123,7 @@ Apple's macOS 26.4.1 binaries checked against Finch's `build/root` with
 | WebKit | 150 | Network 34 of 98 (WebTransport), AppKit 21 of 238, CoreServices 19 of 32, CFNetwork 15 of 45, IOKit 15 of 23 (HID), CoreGraphics 13 of 119, Security 8 |
 
 That was the start. Finch now has every symbol that its own builds of WebCore and WebKitLegacy
-import; WebKit's own gaps remain. What WebCore's were for:
+import, and those that WebKit's import without a weak link. What WebCore's were for:
 
 - **CFNetwork's C API for cookies, caches and storage sessions** (`CFHTTPCookieStorage*`,
   `CFURLCache*`, `_CFURLStorageSession*`). The Networking process is built on it.
@@ -136,9 +137,10 @@ import; WebKit's own gaps remain. What WebCore's were for:
   drawing, for scroll bars, form controls and editing.
 - **`CALayerHost`** in QuartzCore: done, below.
 
-WebKit links strongly against private frameworks Finch doesn't have: AppServerSupport (1
+Apple's WebKit links strongly against private frameworks Finch doesn't have: AppServerSupport (1
 symbol), ApplePushService (3), AuthKit (1) and RunningBoardServices (5), plus
-URLFormatting and UIIntelligenceSupport, from which it takes no symbol. The other missing
+URLFormatting and UIIntelligenceSupport, from which it takes no symbol. Finch's build does without
+them, by a patch and settings. The other missing
 libraries are linked weakly: WebGPU, ANGLE, libwebrtc, SceneKit, NetworkExtension,
 CorePrediction, PowerLog and WritingTools. libxslt is built from Apple's source, and
 libAccessibility has the one setting WebCore asks it for.
@@ -159,15 +161,15 @@ WebKit can't draw a page in the app's own process: `WKWebView` always starts the
 2. **Several instances of one service.** Done: `xpc_connection_set_oneshot_instance`,
    `xpc_connection_set_instance` and `xpc_connection_set_bootstrap` work, with `RunLoopType`
    `NSRunLoop` and `_MultipleInstances` as WebKit's services have them. Tested with small
-   services, not with WebKit's own.
-3. **Showing another process's layers.** The app shows a page's layers through `CAContext`
-   and `CALayerHost`. Done, not yet tried with WebKit: contexts and fences work between
-   processes ([QUARTZCORE.md](QUARTZCORE.md), "Showing another process's layers"). The other
-   route, WebKit's remote layer tree, sends layer properties and IOSurfaces instead, and
-   Finch's IOSurfaces cross processes too.
-4. **The sandbox.** WebKit applies its profiles itself. Finch's libsandbox exports the calls
-   it uses that were checked, but WebKit's own profiles haven't been compiled with it.
-5. **Entitlements.** The JIT in WebContent needs `allow-jit`.
+   services, not with WebKit's own, which have only run under macOS's launchd and libxpc.
+3. **Showing another process's layers.** WebKit sends layer properties and IOSurfaces (its remote
+   layer tree), and Finch's IOSurfaces cross processes. Contexts and fences between processes work
+   too ([QUARTZCORE.md](QUARTZCORE.md), "Showing another process's layers"); WebKit wants them for
+   video, which hasn't been tried.
+4. **The sandbox.** WebKit applies its profiles itself, and keeps them compiled in a file named by
+   `SANDBOX_BUILD_ID`. Finch's libsandbox compiles them; Finch's kernel hasn't run them.
+5. **Entitlements.** The JIT in WebContent needs `allow-jit`. The processes hand each other XPC
+   endpoints, which they take only from one with `com.apple.private.webkit.use-xpc-endpoint`.
 
 ### WebView on Finch
 
@@ -207,11 +209,53 @@ On the build Mac, `tools/hide-absent.py` changes the test's copies so that they 
 Mac's own frameworks where Finch has none. Those would load over Finch's Foundation and stop the
 process; in the image they aren't there.
 
+### WKWebView on Finch's frameworks
+
+`wkwebview-test` runs WebKit with its three processes (pages, network, GPU) on the build Mac, once
+with Apple's frameworks and once with Finch's. The 180 lines it prints are the same:
+
+- a page from a string and from a file: text, the box of every element, its colours in a snapshot;
+- script and its results, exceptions, `callAsyncJavaScript`, user scripts, message handlers;
+- a custom URL scheme, the navigation delegate, back and forward, a refused navigation;
+- alert, confirm, prompt and `window.open`; snapshots of a part and at another width;
+- clicks, a double click, dragging over text, typing, Tab, the scroll wheel, a link to a fragment;
+- pages of an HTTP server in the test: style sheet, script and image, cookies (also `HttpOnly`), a
+  redirect, 404, Basic sign-in, `fetch`, `XMLHttpRequest`, a posted form;
+- the web process killed, then another page.
+
+An HTTPS page from a local server with a certificate of its own was tried by hand, with the same result as
+Apple's: refused, and then loaded once the navigation delegate accepts it, with `serverTrust` set.
+
+It is the same with and without the GPU process. In that run launchd, libxpc, libsandbox and the
+kernel are macOS's, the window is never shown and events are given to the view directly, so none of
+this has been tried on Finch: services started by finch-init, the sandbox, what the window server
+shows, and events from it.
+
+A page of gradients, shadows, transforms, filters, a canvas, SVG, a frame and a scrolled box was
+also compared by eye and by pixel: 1.6% of the pixels are off by more than 24 of 255, mostly at the
+edges of text and shapes (Apple's side drew at 2x, Finch's at 1x). A thin double border came out solid,
+perhaps for that reason.
+
+What differs or is missing:
+
+- a page that names no colours has those of Finch's theme, since WebKit asks AppKit for the text's
+  and the background's: dark grey on cream where Safari has black on white. A site that sets only one
+  of the two may look wrong;
+- a text field is 138 points wide where Apple's is 156, by the system font's average width;
+- not tried: downloads, uploads, WebSocket, service workers, storage kept on disk, media, printing, PDF, full
+  screen, drag and drop, input methods, the inspector, web extensions;
+- accessibility doesn't cross processes, there is no push and no passkeys, and WebGL, WebGPU, WebRTC and
+  3D models are off;
+- these stop the process that uses them, as WebKit insists on classes and functions Finch lacks: parts of
+  media (FairPlay keys, captions as an output, camera formats, AirPlay), form fields in PDFs and
+  turning captured video.
+
 ### Building it
 
 `userland/WebKit/build.sh` builds WebCore and WebKitLegacy from the same tag, after
 JavaScriptCore, and installs them where Apple's are, inside `WebKit.framework` (59 MB).
-`build.sh WebKit` builds WebKit too, as an experiment, and installs nothing. WebGL, WebGPU and
+`build.sh WebKit` builds WebKit and its processes too, and `build.sh install` puts them into the
+framework (24 MB more), signed with the entitlements above. The system's build runs neither. WebGL, WebGPU and
 WebRTC are off, so ANGLE and libwebrtc aren't built (WebCore compiles 761 objects without them).
 Apple's published tree expects Apple's internal SDK in places. What the public one needed:
 
@@ -224,21 +268,19 @@ Apple's published tree expects Apple's internal SDK in places. What the public o
 - material backgrounds off, which use SwiftUI calls only Apple's SDK declares, and URLFormatting,
   from which nothing is used.
 
-WebKit links (53 MB unstripped), and Finch lacked 124 of its symbols when it was last checked,
-before WebCore's were filled. Its XPC services are separate targets that haven't been built, so
-its `WKWebView` hasn't been tried anywhere.
+For WebKit there is a second patch, for what needs a system service Finch lacks (push, passwords
+kept by the system, process assertions), and settings that turn off WebTransport, Liquid Glass and a few smaller features.
 
 ### The plan
 
 1. **Fill WebCore's gaps.** Done.
 2. **WebKitLegacy's `WebView` with a local page.** Done, above, and in the VM.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
-   and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit.
-4. **WebKit's own gaps**, then `WKWebView` with a local page, using the remote layer tree and
-   IOSurfaces, and the GPU process off at first if the settings allow it.
-5. **The network process** over Finch's CFNetwork and Network, for pages from the web.
-6. **The sandbox profiles**, media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
+   and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit in the VM.
+4. **WebKit's own gaps**, then `WKWebView` with a local page. Done on the build Mac; next in the VM.
+5. **The network process** over Finch's CFNetwork, for pages from the web. Done on the build Mac, with a local server; next in the VM, and then real sites.
+6. **The sandbox profiles** in Finch's kernel, media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
 
-`WebKit.framework` gets its own library at step 4, not before: apps check for its classes, and
+`WebKit.framework` gets its own library in the system's build when a page loads in the VM, not before: apps check for its classes, and
 one that can't load a page would mislead them.

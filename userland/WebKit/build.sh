@@ -6,11 +6,13 @@
 #   userland/JavaScriptCore/build.sh       # first: its products and headers are used
 #   userland/WebKit/build.sh
 #     -> build/root/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/{WebCore,WebKitLegacy}.framework
-#   userland/WebKit/build.sh WebKit        # an experiment, after the others: builds it, and installs nothing
+#   userland/WebKit/build.sh WebKit        # after the others: WKWebView and its processes; installs nothing
 #     -> build/obj/WebKit/sym/Production/WebKit.framework
+#   userland/WebKit/build.sh install       # puts those into the framework, for a test image
+#     -> build/root/System/Library/Frameworks/WebKit.framework/Versions/A/{WebKit,XPCServices,Resources}
 #
-# WebKit.framework gets no library of its own, on purpose: apps look for its classes, and its WKWebView needs
-# processes that Finch can't start yet.
+# The last two aren't part of the whole system's build yet, on purpose: apps look for WebKit's classes, and its
+# processes have run on macOS's launchd with Finch's frameworks, not on Finch itself.
 #
 # WebGL, WebGPU and WebRTC are off, which leaves out ANGLE and libwebrtc, and so are
 # material backgrounds, which use SwiftUI calls that only Apple's SDK has. The patches in
@@ -96,6 +98,42 @@ HAVE_LOSSLESS_COMPRESSED_IOSURFACE_CG_SUPPORT=0 HAVE_NSVIEW_CORNER_CONFIGURATION
 ENABLE_CONTENT_INSET_BACKGROUND_FILL=0 HAVE_FULL_FEATURED_USER_NOTIFICATIONS=0 \
 ENABLE_DNS_SERVER_FOR_TESTING_IN_NETWORKING_PROCESS=0"
 INSTALL=0
+if [[ "${1:-}" == install ]]; then
+    UMBRELLA="${FINCH_ROOT}/build/root/System/Library/Frameworks/WebKit.framework"
+    NOTICES="${FINCH_ROOT}/build/root/usr/share/finch/licenses/WebKit"
+    built="${PRODUCTS}/WebKit.framework/Versions/A" to="${UMBRELLA}/Versions/A"
+    [[ -d "${to}/Frameworks/WebCore.framework" && -f "${built}/WebKit" ]] ||
+        { echo "run userland/WebKit/build.sh, then userland/WebKit/build.sh WebKit first" >&2; exit 1; }
+    echo "==> installing WebKit and its processes"
+    rm -rf "${to:?}"/{WebKit,Resources,XPCServices}
+    mkdir "${to}/XPCServices"
+    cp "${built}/WebKit" "${to}/WebKit"
+    cp -R "${built}/Resources" "${to}/Resources"
+    rm "${to}/Resources/com.apple.WebKit.webpushd.mac.sb"
+    strip -x "${to}/WebKit" 2>/dev/null
+    # Pages' process may write code. Each may hand another an endpoint, which WebKit checks for by this name.
+    for service in WebContent WebContent.CaptivePortal WebContent.Development WebContent.EnhancedSecurity Networking GPU; do
+        rights="${OBJ}/${service}.entitlements"
+        rm -f "${rights}"
+        /usr/libexec/PlistBuddy -c "Add :com.apple.private.webkit.use-xpc-endpoint bool YES" "${rights}" > /dev/null
+        case "${service}" in
+        WebContent | WebContent.Development) /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.allow-jit bool YES" "${rights}" ;;
+        esac
+        cp -R "${PRODUCTS}/com.apple.WebKit.${service}.xpc" "${to}/XPCServices/"
+        rm -rf "${to}/XPCServices/com.apple.WebKit.${service}.xpc/Contents/_CodeSignature"
+        codesign -f -s - --entitlements "${rights}" "${to}/XPCServices/com.apple.WebKit.${service}.xpc" 2>/dev/null
+    done
+    for part in WebKit Resources XPCServices; do
+        ln -sfn "Versions/Current/${part}" "${UMBRELLA}/${part}"
+    done
+    codesign -f -s - -i com.apple.WebKit "${to}/WebKit" 2>/dev/null
+    (cd "${SRC}/Source" && find WebKit \( -name '*.h' -o -name '*.c' -o -name '*.cpp' -o -name '*.m' -o -name '*.mm' -o -name '*.swift' \
+        -o -name '*.js' -o -name '*.css' -o -name '*.sb.in' -o -name '*.messages.in' \) \
+        -not -path '*/glib/*' -not -path '*/gtk/*' -not -path '*/win/*' -not -path '*/wpe/*' -not -path '*/ios/*' -print0 | sort -z |
+        xargs -0 -n 20000 python3 "${FINCH_ROOT}/tools/collect-notices.py" "WebKit" "${NOTICES}/NOTICES-WebKit.txt") | cut -c1-160
+    echo "==> installed ${to#"${FINCH_ROOT}/"}/WebKit"
+    exit 0
+fi
 [[ $# -gt 0 ]] || { INSTALL=1; set -- WebCore WebKitLegacy; }
 for project in "$@"; do
     echo "==> building ${project}"
@@ -104,8 +142,9 @@ for project in "$@"; do
         # Linked, and nothing used: push, passwords and process management are system services' own.
         WK_APPLE_PUSH_SERVICE_LDFLAGS= WK_APPSERVERSUPPORT_LDFLAGS= WK_AUTHKIT_LDFLAGS= WK_RUNNINGBOARD_SERVICES_LDFLAGS=)
     TARGETS=(-target "${project}")
-    # WebKit's processes: one for pages, one for the network, one that draws and plays.
-    [[ "${project}" != WebKit ]] || TARGETS+=(-target WebContent -target Networking -target GPU -target "Sandbox Profiles")
+    # WebKit's processes: one for pages (and its variants), one for the network, one that draws and plays.
+    [[ "${project}" != WebKit ]] || TARGETS+=(-target WebContent -target WebContent.CaptivePortal -target WebContent.Development
+        -target WebContent.EnhancedSecurity -target Networking -target GPU -target "Sandbox Profiles")
     xcodebuild -project "${SRC}/Source/${project}/${project}.xcodeproj" "${TARGETS[@]}" -configuration Production \
         -jobs "${FINCH_BUILD_JOBS:-4}" SYMROOT="${OBJ}/sym" OBJROOT="${OBJ}/obj" "${SETTINGS[@]}" ${MORE[@]+"${MORE[@]}"} \
         -IDEBuildingContinueBuildingAfterErrors=YES > "${LOGS}/WebKit-${project}.log" 2>&1 || {

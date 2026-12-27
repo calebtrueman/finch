@@ -52,6 +52,26 @@ if [[ -d "${R}/Frameworks/WebKit.framework/Versions/A/Frameworks" ]]; then
     done
     FW="${FW}:${TMP}/webkit"
 fi
+# WebKit.framework with its processes (userland/WebKit/build.sh install), started by the Mac's launchd: a copy without
+# the private entitlements it would refuse, whose sandboxes may read Finch's frameworks where they are (not /System).
+WEBKIT=""
+if [[ -f "${R}/Frameworks/WebKit.framework/Versions/A/WebKit" ]]; then
+    WEBKIT="$(cd "${TMP}" && pwd -P)/wkwebview"
+    mkdir "${WEBKIT}"
+    cp -Rc "${R}/Frameworks/WebKit.framework" "${WEBKIT}/"
+    v="${WEBKIT}/WebKit.framework/Versions/A"
+    for f in WebCore WebKitLegacy; do cp -c "${TMP}/webkit/${f}.framework/Versions/A/${f}" "${v}/Frameworks/${f}.framework/Versions/A/${f}"; done
+    for f in "${v}"/Resources/*.sb; do
+        printf '\n(allow file-read* file-map-executable (subpath "%s") (subpath "%s") (subpath "%s"))\n' "${FINCH_ROOT}/build" "${WEBKIT%/*}" "${v}" >> "${f}"
+    done
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.allow-jit bool YES" "${TMP}/jit.entitlements" > /dev/null
+    for f in "${v}"/XPCServices/*.xpc; do
+        tools/hide-absent.py build/root "${f}/Contents/MacOS/$(basename "${f}" .xpc)"
+        codesign -f -s - --entitlements "${TMP}/jit.entitlements" "${f}" 2>/dev/null
+    done
+    tools/hide-absent.py build/root "${v}/WebKit"
+    codesign -f -s - "${v}/WebKit" 2>/dev/null
+fi
 ln -s "${FINCH_ROOT}/build/root/usr/lib/libpmenergy.dylib" "${FINCH_ROOT}/build/root/usr/lib/libpmsample.dylib" "${TMP}/lib/"
 # The optional HEVC decoder, when it was built (userland/HEVC); alone, so that a test can do without
 mkdir -p "${TMP}/hevc"
@@ -80,7 +100,7 @@ COMPARE=(
     "cf-classes-test|" "distnotify-test|" "file-replace-test|" "new-classes-test|" "websocket-test|" "do-test|" "foundation-edges-test|" "appkit-edges-test|" "appkit-classes-test|" "archive-test|" "predicate-test|" "measurement-test|" "bridge-test|" "streams-test|" "documents-test|"
     "files-test|" "xmlparser-test|" "cfnotify-test|" "l10n-test|" "uti-test|" "cg-test|" "cg-overlay-test|" "cg-api-test|" "cg-private-test|" "cg-region-test|" "foundation-overlay-test|" "swift-predicate-test|" "predicate-options-test|" "swift-messages-test|" "foundation-values-test|" "swift-text-test|" "swift-values-test|" "foundation-old-test|" "cf-usernotification-test|" "foundation-private-test|" \
     "cg-draw-test|userland/tests/cg-draw-reference.bin" "cgpdf-test|" "imageio-test|" "imageio-gif-test|" "imageio-metadata-test|" "imageio-heif-test|" "imageio-heic-test|" "imageio-heic-test|--without" "videotoolbox-hevc-test|" "videotoolbox-hevc-test|--without"
-    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "ca-webkit-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "cfurl-loading-test|" "webkit-calls-test|" "scrollerimp-test|" "webview-test|" "urlconnection-test|" "urlsession-http3-test|"
+    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "ca-webkit-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "cfurl-loading-test|" "webkit-calls-test|" "scrollerimp-test|" "webview-test|" "wkwebview-test|" "urlconnection-test|" "urlsession-http3-test|"
     "appkit-containers-test|" "appkit-controls-test|${B}/controls-test.nib" "appkit-menu-test|${B}/menu-test.nib"
     "appkit-text-test|${B}/appkit-text-test.nib" "appkit-document-test|${B}" "nib-test|${B}/nib-test.nib"
     "appkit-layout-test|${B}" "appkit-bindings-test|${B}/appkit-bindings-test.nib" "appkit-panels-test|"
@@ -207,7 +227,7 @@ for entry in "${COMPARE[@]}"; do
     args="${entry#*|}"
     want "${name}" || continue
     bin="${B}/finch-${name}"
-    if [[ ! -x "${bin}" ]]; then
+    if [[ ! -x "${bin}" || ( "${name}" == wkwebview-test && -z "${WEBKIT}" ) ]]; then
         report "${name}" "not built"
         skip=$((skip + 1))
         continue
@@ -246,6 +266,18 @@ for entry in "${COMPARE[@]}"; do
             apple_status=$?
             CFFIXED_USER_HOME="${FINCH_ROOT}/build/cf-pref-test-home" DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" \
                 FINCH_FILTER_DIRS="build/root/System/Library/Filters" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" ${args} > "${TMP}/finch" 2> "${TMP}/finch.err"
+            finch_status=$?
+        elif [[ "${name}" == wkwebview-test ]]; then
+            "${bin}" > "${TMP}/apple" 2> "${TMP}/apple.err"
+            apple_status=$?
+            # (a profile Finch's libsandbox compiles is for Finch's kernel)
+            mkdir -p "${TMP}/weblib"
+            cp -P "${TMP}/lib/"* "${TMP}/weblib/"
+            rm "${TMP}/weblib/libsandbox.1.dylib"
+            libs="${LIBS/${TMP}\/lib:/${TMP}/weblib:}"
+            fw="${WEBKIT}:${WEBKIT}/WebKit.framework/Versions/A/Frameworks:${FW}"
+            DYLD_FRAMEWORK_PATH="${fw}" DYLD_LIBRARY_PATH="${libs}" __XPC_DYLD_FRAMEWORK_PATH="${fw//build\/root/${FINCH_ROOT}/build/root}" \
+                __XPC_DYLD_LIBRARY_PATH="${libs//build\/root/${FINCH_ROOT}/build/root}" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" > "${TMP}/finch" 2> "${TMP}/finch.err"
             finch_status=$?
         else
             "${bin}" ${args} > "${TMP}/apple" 2> "${TMP}/apple.err"
