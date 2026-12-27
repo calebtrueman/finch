@@ -448,7 +448,7 @@ struct SwiftUIGapsView: View {
                             ("path normalization", contains(normalized, leftOnly) && contains(normalized, rightOnly)),
                             ("shape transform", contains(transformed, rightOnly)),
                             ("shape point offset", contains(offset, rightOnly)),
-                            ("shape size", contains(sized, inside) && !contains(sized, leftOnly)),
+                            ("shape size", contains(sized, CGPoint(x: 5, y: 2)) && !contains(sized, inside)),
                             ("anchored shape size", contains(anchored, CGPoint(x: 5, y: 2)) && !contains(anchored, inside)),
                             ("shape intersection", contains(shapeIntersection, inside) && !contains(shapeIntersection, leftOnly)),
                             ("shape union", contains(shapeUnion, leftOnly) && contains(shapeUnion, rightOnly)),

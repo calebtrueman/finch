@@ -463,5 +463,9 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     customization by the person, menu dismissal, writing tools, `scrollInputBehavior`,
     `scrollEdgeEffectHidden`, materials' active appearance. Background tasks never run, and
     glass doesn't join shapes.
+  - SwiftUI has 8,412 of 8,816 public items and SwiftUICore 3,643 of 3,803. An item present
+    isn't an item checked: the spatial events, AppKit gesture recognizers, custom detents,
+    hosted sheets and suggestion panels are built but have no test.
+  - `size(_:anchor:)` adds its rectangle's origin, which Apple's leaves out.
   - Still missing: Core Data's fetch requests, the Touch Bar, preview modifiers, scene
     hosting in AppKit apps, attributed text formatting definitions, immersive spaces.
