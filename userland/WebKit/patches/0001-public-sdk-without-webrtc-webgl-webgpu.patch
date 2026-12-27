@@ -1,0 +1,99 @@
+Build WebCore and WebKit with Xcode's public SDK and with WebRTC, WebGL and WebGPU off:
+guards for code that assumes one of those is on, and two missing includes.
+Each file keeps its own licence (BSD-2-Clause).
+
+diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
+index b03a7dfc..fe501d20 100644
+--- a/Source/WebCore/loader/DocumentLoader.cpp
++++ b/Source/WebCore/loader/DocumentLoader.cpp
+@@ -52,6 +52,7 @@
+ #include "DocumentWriter.h"
+ #include "ElementChildIteratorInlines.h"
+ #include "Event.h"
++#include "EventLoop.h"
+ #include "EventNames.h"
+ #include "ExtensionStyleSheets.h"
+ #include "FormSubmission.h"
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/SourceBufferPrivateAVFObjC.mm b/Source/WebCore/platform/graphics/avfoundation/objc/SourceBufferPrivateAVFObjC.mm
+index 271802fa..3d588280 100644
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/SourceBufferPrivateAVFObjC.mm
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/SourceBufferPrivateAVFObjC.mm
+@@ -779,8 +779,10 @@
+             protectedThis->didProvideContentKeyRequestInitializationDataForTrackID(WTF::move(initData), trackID);
+     });
+ 
++#if ENABLE(MEDIA_RECORDER_WEBM)
+     if (RefPtr webmParser = dynamicDowncast<SourceBufferParserWebM>(parser); webmParser && m_configuration.supportsLimitedMatroska)
+         webmParser->allowLimitedMatroska();
++#endif
+ 
+ #if !RELEASE_LOG_DISABLED
+     parser.setLogger(m_logger.get(), m_logIdentifier);
+diff --git a/Source/WebCore/platform/graphics/cocoa/VP9UtilitiesCocoa.mm b/Source/WebCore/platform/graphics/cocoa/VP9UtilitiesCocoa.mm
+index 0347c8a6..aea5358e 100644
+--- a/Source/WebCore/platform/graphics/cocoa/VP9UtilitiesCocoa.mm
++++ b/Source/WebCore/platform/graphics/cocoa/VP9UtilitiesCocoa.mm
+@@ -146,7 +146,9 @@ static ResolutionCategory resolutionCategory(const FloatSize& size)
+ 
+ void registerWebKitVP9Decoder()
+ {
++#if USE(LIBWEBRTC)
+     LibWebRTCProvider::registerWebKitVP9Decoder();
++#endif
+ }
+ 
+ static std::optional<bool> s_vp9HardwareDecoderAvailableInProcess = { };
+diff --git a/Source/WebCore/platform/graphics/coreimage/FEConvolveMatrixCoreImageApplier.mm b/Source/WebCore/platform/graphics/coreimage/FEConvolveMatrixCoreImageApplier.mm
+index bb519d0d..9d818833 100644
+--- a/Source/WebCore/platform/graphics/coreimage/FEConvolveMatrixCoreImageApplier.mm
++++ b/Source/WebCore/platform/graphics/coreimage/FEConvolveMatrixCoreImageApplier.mm
+@@ -33,6 +33,7 @@
+ #import "FilterImage.h"
+ #import <CoreImage/CIFilterBuiltins.h>
+ #import <CoreImage/CoreImage.h>
++#import <simd/simd.h>
+ #import <wtf/MathExtras.h>
+ #import <wtf/TZoneMallocInlines.h>
+ 
+diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateAVFImpl.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateAVFImpl.cpp
+index 74a0cf53..e75a9515 100644
+--- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateAVFImpl.cpp
++++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateAVFImpl.cpp
+@@ -60,7 +60,7 @@ bool MediaRecorderPrivateAVFImpl::isTypeSupported(Document& document, ContentTyp
+         for (auto& codec : mimeType.codecs()) {
+             // FIXME: We should further validate parameters.
+             if (!startsWithLettersIgnoringASCIICase(codec, "avc1"_s)
+-#if ENABLE(AV1)
++#if ENABLE(AV1) && ENABLE(WEB_RTC)
+                 && !(codec.startsWith("av01."_s) && document.settings().webRTCAV1CodecEnabled())
+ #endif
+ #if ENABLE(WEB_RTC)
+diff --git a/Source/WebKit/UIProcess/API/APIFeature.h b/Source/WebKit/UIProcess/API/APIFeature.h
+index b9505704..00c11208 100644
+--- a/Source/WebKit/UIProcess/API/APIFeature.h
++++ b/Source/WebKit/UIProcess/API/APIFeature.h
+@@ -39,7 +39,7 @@ public:
+     template <FeatureStatus Status, bool DefaultValue>
+     static Ref<Feature> create(const WTF::String& name, const WTF::String& key, FeatureConstant<Status> status, FeatureCategory category, const WTF::String& details, std::bool_constant<DefaultValue> defaultValue, bool hidden)
+     {
+-#if ENABLE(FEATURE_DEFAULT_VALIDATION)
++#if ENABLE(FEATURE_DEFAULT_VALIDATION) && ENABLE(WEB_RTC)
+         constexpr auto impliedDefaultValue = API::defaultValueForFeatureStatus(Status);
+         if constexpr (impliedDefaultValue && *impliedDefaultValue)
+             static_assert(defaultValue, "Feature's status implies it should be on by default");
+diff --git a/Source/WebKit/WebProcess/GPU/media/RemoteVideoFrameProxy.cpp b/Source/WebKit/WebProcess/GPU/media/RemoteVideoFrameProxy.cpp
+index d9558ff3..d7a55538 100644
+--- a/Source/WebKit/WebProcess/GPU/media/RemoteVideoFrameProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/media/RemoteVideoFrameProxy.cpp
+@@ -123,7 +123,11 @@ CVPixelBufferRef RemoteVideoFrameProxy::pixelBuffer() const
+         auto videoFrameObjectHeapProxy = std::exchange(m_videoFrameObjectHeapProxy, nullptr);
+ 
+         bool canSendSync = isMainRunLoop(); // FIXME: we should be able to sendSync from other threads too.
++#if ENABLE(WEBGL)
+         bool canUseIOSurface = !WebProcess::singleton().shouldUseRemoteRenderingForWebGL();
++#else
++        bool canUseIOSurface = true;
++#endif
+         if (!canUseIOSurface || !canSendSync) {
+             Ref protectedThis { *this };
+             BinarySemaphore semaphore;
