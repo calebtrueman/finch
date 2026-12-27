@@ -18,6 +18,7 @@ IOKit has Apple's own HID library for devices, elements, queues and managers (it
 ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, and Security signs code ad hoc.
 Apple events go between processes, whose ports finch-appleeventsd hands out.
 A process can show another's layers (`CAContext`, `CALayerHost`), through the window server.
+CoreML reads, compiles and runs models on the CPU.
 
 ## Layers
 
