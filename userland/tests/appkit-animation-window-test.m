@@ -19,6 +19,7 @@ bool FWSConnect(void);
 CGImageRef FWSCopyScreenImage(void);
 
 static NSWindow *window;
+static double slow = 1;   /* animations take so many times longer (FINCH_TEST_TICK: the VM draws few frames) */
 
 /* The red pixels of the window's content on the screen: how many (in points), and their middle. */
 typedef struct {
@@ -63,7 +64,7 @@ pump(double seconds)
 static void
 until(BOOL (^so)(void))
 {
-    for (int i = 0; i < 400 && !so(); i++) pump(0.02);
+    for (int i = 0; i < 400 * slow && !so(); i++) pump(0.02);
     pump(0.05);
 }
 
@@ -152,24 +153,24 @@ tests(void)
     Red r = red();
     printf("at first: %.0f points at %.0f %.0f\n", r.count, r.x, r.y);
     [CATransaction begin];
-    [CATransaction setAnimationDuration:1];
+    [CATransaction setAnimationDuration:1 * slow];
     __block BOOL done = NO;
     [CATransaction setCompletionBlock:^{ done = YES; }];
     l.position = CGPointMake(290, 100);
     [CATransaction commit];
     printf("ends at once: %d\n", done);
-    report("moved", watch(1.2), 1, YES);
+    report("moved", watch(1.2 * slow), 1, YES);
     until(^{ return done; });
     r = red();
     printf("then: %.0f points at %.0f %.0f, completed %d, keys %lu\n", r.count, r.x, r.y, done, l.animationKeys.count);
 
     CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"];
     a.toValue = @0;
-    a.duration = 1;
+    a.duration = 1 * slow;
     a.fillMode = kCAFillModeForwards;
     a.removedOnCompletion = NO;
     [l addAnimation:a forKey:@"fade"];
-    report("fades", watch(1.2), 3, NO);
+    report("fades", watch(1.2 * slow), 3, NO);
     until(^{ return (BOOL)(red().count == 0); });
     r = red();
     printf("stays faded: %.0f points, the model's opacity %.0f\n", r.count, l.opacity);
@@ -179,9 +180,9 @@ tests(void)
 
     /* a paused layer holds its place */
     a = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    a.fromValue = @10, a.toValue = @290, a.duration = 4;
+    a.fromValue = @10, a.toValue = @290, a.duration = 4 * slow;
     [l addAnimation:a forKey:@"go"];
-    pump(0.6);
+    pump(0.6 * slow);
     l.timeOffset = [l convertTime:CACurrentMediaTime() fromLayer:nil];
     l.speed = 0;
     pump(0.1);
@@ -201,9 +202,9 @@ tests(void)
     [window.contentView.layer addSublayer:s];
     pump(0.1);
     printf("a quarter stroked: %.0f points\n", red().count);
-    [CATransaction setAnimationDuration:1];
+    [CATransaction setAnimationDuration:1 * slow];
     s.strokeEnd = 1;
-    report("strokes", watch(1.2), 0, YES);
+    report("strokes", watch(1.2 * slow), 0, YES);
     until(^{ return (BOOL)(red().count > 2990); });
     printf("stroked: %.0f points\n", red().count);
     [s removeFromSuperlayer];
@@ -217,9 +218,9 @@ tests(void)
     pump(0.1);
     drawings = 0;
     a = [CABasicAnimation animationWithKeyPath:@"level"];
-    a.fromValue = @100, a.toValue = @300, a.duration = 1, a.fillMode = kCAFillModeForwards, a.removedOnCompletion = NO;
+    a.fromValue = @100, a.toValue = @300, a.duration = 1 * slow, a.fillMode = kCAFillModeForwards, a.removedOnCompletion = NO;
     [d addAnimation:a forKey:@"level"];
-    report("draws itself", watch(1.2), 0, YES);
+    report("draws itself", watch(1.2 * slow), 0, YES);
     until(^{ return (BOOL)(red().count > 2990); });
     [d removeAllAnimations];
     until(^{ return (BOOL)(red().count < 1010); });
@@ -233,7 +234,7 @@ tests(void)
     printf("a view's own layer changes at once: %.2f, keys %lu\n", red().level, own.animationKeys.count);
     done = NO;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = 3;
+        context.duration = 3 * slow;
         context.allowsImplicitAnimation = YES;
         own.backgroundColor = clear;
     } completionHandler:^{ done = YES; }];
@@ -251,34 +252,39 @@ tests(void)
     void (^group)(void (^)(void)) = ^(void (^changes)(void)) {
         done = NO;
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = 1;
+            context.duration = 1 * slow;
             changes();
         } completionHandler:^{ done = YES; }];
     };
     group(^{ v.animator.frameOrigin = NSMakePoint(280, 90); });
     printf("a view: x %.0f at once, done %d\n", v.frame.origin.x, done);
-    report("moves", watch(1.2), 1, YES);
+    report("moves", watch(1.2 * slow), 1, YES);
     until(^{ return done; });
+    printf("handler ran %d\n", done);
     r = red();
     printf("then: %.0f points at %.0f %.0f\n", r.count, r.x, r.y);
     group(^{ v.animator.frame = NSMakeRect(0, 0, 300, 200); });
-    report("grows", watch(1.2), 0, YES);
+    report("grows", watch(1.2 * slow), 0, YES);
     until(^{ return done; });
+    printf("handler ran %d\n", done);
     printf("then: %.0f points\n", red().count);
     group(^{ v.animator.frame = NSMakeRect(100, 50, 20, 20); });
-    report("shrinks", watch(1.2), 0, NO);
+    report("shrinks", watch(1.2 * slow), 0, NO);
     until(^{ return done; });
+    printf("handler ran %d\n", done);
     r = red();
     printf("then: %.0f points at %.0f %.0f\n", r.count, r.x, r.y);
     group(^{ v.animator.alphaValue = 0.2; });
     printf("alpha %.1f at once\n", v.alphaValue);
-    report("fades", watch(1.2), 3, NO);
+    report("fades", watch(1.2 * slow), 3, NO);
     until(^{ return done; });
+    printf("handler ran %d\n", done);
     v.alphaValue = 1;
     group(^{ v.animator.hidden = YES; });
     printf("hidden %d at once\n", v.hidden);
-    report("fades out", watch(1.2), 3, NO);
+    report("fades out", watch(1.2 * slow), 3, NO);
     until(^{ return done; });
+    printf("handler ran %d\n", done);
     printf("then: %.0f points\n", red().count);
 }
 
@@ -287,6 +293,7 @@ main(int argc, char **argv)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
+        if (getenv("FINCH_TEST_TICK")) slow = 4;
         const char *server = argc > 1 ? argv[1] : "/usr/libexec/finch-windowserver";
         char sock[64];
         snprintf(sock, sizeof sock, "/tmp/finch-anim.%d", getpid());

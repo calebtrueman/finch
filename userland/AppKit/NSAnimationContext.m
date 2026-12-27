@@ -173,6 +173,7 @@ stack(void)
 
 @interface CATransactionCompletionItem : NSObject
 + (instancetype)completionItem;
+- (void)invalidate;
 @end
 extern id FinchAnimationValue(CAAnimation *animation, CFTimeInterval elapsed, id from, id to, BOOL *over) __attribute__((weak_import));
 
@@ -207,6 +208,7 @@ static void
 end_step(FinchStep *s)
 {
     if (s->shown) FinchViewSetShown(s->target, s->key, nil);
+    [s->waiting invalidate];   /* (now: the step itself may stay in an autorelease pool) */
     [steps removeObjectIdenticalTo:s];
 }
 

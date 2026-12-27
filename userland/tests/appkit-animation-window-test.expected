@@ -16,13 +16,18 @@ a view's own layer changes at once: 1.00, keys 0
 in a group that allows it, slowly: 1, handler waits 1, then runs 1, all white 1
 a view: x 280 at once, done 0
 moves: goes one way 1, passes through values between 1
+handler ran 1
 then: 400 points at 290 100
 grows: goes one way 1, passes through values between 1
+handler ran 1
 then: 60000 points
 shrinks: goes one way 1, passes through values between 1
+handler ran 1
 then: 400 points at 110 60
 alpha 0.2 at once
 fades: goes one way 1, passes through values between 1
+handler ran 1
 hidden 1 at once
 fades out: goes one way 1, passes through values between 1
+handler ran 1
 then: 0 points
