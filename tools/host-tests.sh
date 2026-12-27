@@ -241,37 +241,7 @@ for entry in "${COMPARE[@]}"; do
     elif [[ "${name}" == vision-test ]]; then
         # Rectangle and QR coordinates vary slightly between the two CPU paths;
         # every other Vision field must match exactly.
-        python3 - "${TMP}/a.masked" "${TMP}/f.masked" <<'PY'
-import re, sys
-from pathlib import Path
-
-apple = Path(sys.argv[1]).read_text().splitlines()
-finch = Path(sys.argv[2]).read_text().splitlines()
-if len(apple) != len(finch):
-    raise SystemExit(f"Vision output line counts differ: {len(apple)} / {len(finch)}")
-
-rect = re.compile(r"^rectangles\.box=")
-barcode = re.compile(r"^barcode\.value=(\S+) symbology=(\S+) confidence=([0-9.]+) box=([0-9.,-]+)$")
-for line_number, (left, right) in enumerate(zip(apple, finch), 1):
-    if rect.match(left) and rect.match(right):
-        a, f = [float(value) for value in re.findall(r"-?[0-9]+\.[0-9]+", left)], \
-               [float(value) for value in re.findall(r"-?[0-9]+\.[0-9]+", right)]
-        if len(a) != 13 or len(f) != 13 or any(abs(x - y) > (0.03 if i == 12 else 0.015)
-                                               for i, (x, y) in enumerate(zip(a, f))):
-            raise SystemExit(f"rectangle observation differs beyond its documented tolerance at line {line_number}: {left} / {right}")
-    elif left.startswith("barcode.value=") and right.startswith("barcode.value="):
-        a, f = barcode.fullmatch(left), barcode.fullmatch(right)
-        if not a or not f or a.group(1, 2) != f.group(1, 2):
-            raise SystemExit(f"barcode payload or symbology differs at line {line_number}: {left} / {right}")
-        av = [float(a.group(3)), *[float(value) for value in a.group(4).split(",")]]
-        fv = [float(f.group(3)), *[float(value) for value in f.group(4).split(",")]]
-        if len(av) != 5 or len(fv) != 5 or abs(av[0] - fv[0]) > 0.005 or any(
-            abs(x - y) > 0.005 for x, y in zip(av[1:], fv[1:])
-        ):
-            raise SystemExit(f"barcode observation differs beyond its documented tolerance at line {line_number}: {left} / {right}")
-    elif left != right:
-        raise SystemExit(f"Vision output differs at line {line_number}: {left} / {right}")
-PY
+        python3 tools/vision_comparison.py "${TMP}/a.masked" "${TMP}/f.masked"
         d=$?
         [[ "${d}" -eq 0 ]] && d=0 || d=1
     else

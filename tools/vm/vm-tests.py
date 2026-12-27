@@ -44,6 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from video_comparison import matches as video_matches
+from vision_comparison import matches as vision_matches
 B = 'build/userland'
 SERVER = '/usr/libexec/finch-windowserver'
 # smoke.exp's message for a VM that died while booting (QEMU's intermittent SIGHUP): tried again once
@@ -875,9 +876,9 @@ def main():
                 verdict, ok = "no output from Apple's run", False
             elif check != 'exit' and got != want[name]:
                 lines = re.findall(r'^VMOUT\|%s\|(.*?)\r?$' % re.escape(name), text, re.M)
-                ok = name == 'videotoolbox-test' and video_matches(
-                    wanted[name].decode(), '\n'.join(lines))
-                verdict = 'ok (lossy video comparison)' if ok else 'DIFFERS from %s' % (
+                close = {'videotoolbox-test': video_matches, 'vision-test': vision_matches}.get(name)
+                ok = close is not None and close(wanted[name].decode(), '\n'.join(lines))
+                verdict = 'ok (within its tolerance)' if ok else 'DIFFERS from %s' % (
                     "Apple's" if check == 'compare' else 'expected')
             else:
                 verdict, ok = 'ok (%s)' % check, True
