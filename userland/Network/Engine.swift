@@ -303,6 +303,8 @@ final class ConnectionCore: @unchecked Sendable {
     private var sentContent: UInt64 = 0
     private let tcpMetadata = NWProtocolTCP.Metadata()
     private let udpMetadata = NWProtocolUDP.Metadata()
+    let quicMetadata = NWProtocolQUIC.Metadata()
+    private var endWritten = false, endRead = false, bothEnded = false
     private let ipMetadata = NWProtocolIP.Metadata()
 
     /* (how much an app that isn't receiving can have waiting before the socket is left alone) */
@@ -366,6 +368,10 @@ final class ConnectionCore: @unchecked Sendable {
                 _betterPathHandler = nil
             }
         }
+        switch state {
+        case .ready, .failed, .cancelled: queue.async { [weak self] in self?.releaseWaiters() }
+        default: break
+        }
     }
 
     // MARK: Starting
@@ -398,6 +404,9 @@ final class ConnectionCore: @unchecked Sendable {
         resolutions = []
         endReceived = false
         writeEnded = false
+        endWritten = false
+        endRead = false
+        bothEnded = false
         failure = nil
         failureReported = false
         /* (as Apple's: the path comes first, then the state) */
@@ -523,8 +532,10 @@ final class ConnectionCore: @unchecked Sendable {
         }
         socket.onRead = { [unowned self] in receiveFromSocket(Data($0)) }
         socket.onEnd = { [unowned self] in
+            endRead = true
             if let first = layers.first { first.receiveEnd() } else { deliverEnd(from: nil) }
             serve()
+            endIfBothEnded()
         }
         socket.onError = { [unowned self] code, writing in
             let error = networkError(code)
@@ -637,7 +648,7 @@ final class ConnectionCore: @unchecked Sendable {
         endReceived = true
         let isStream = !(layers.last?.deliversMessages ?? (transport?.isDatagram == true))
         if let last = segments.last, !last.isComplete { segments[segments.count - 1].isComplete = true; if isStream { return } }
-        segments.append(Segment(data: Data(), context: isStream ? layers.last?.streamContext ?? socketStreamContext : .finalMessage, isComplete: true))
+        segments.append(Segment(data: Data(), context: isStream && receivedContent > 0 ? layers.last?.streamContext ?? socketStreamContext : .finalMessage, isComplete: true))
     }
 
     func write(_ data: Data, complete: Bool, from layer: ProtocolLayer) {
@@ -650,7 +661,21 @@ final class ConnectionCore: @unchecked Sendable {
     }
 
     func writeEnd(from layer: ProtocolLayer) {
-        if let next = below(layer) { next.sendEnd() } else { transport?.writeEnd() }
+        if let next = below(layer) { next.sendEnd() } else { writeTransportEnd() }
+    }
+    private func writeTransportEnd() {
+        transport?.writeEnd()
+        transport?.whenWritten { [unowned self] in
+            endWritten = true
+            queue.async { [weak self] in self?.endIfBothEnded() }
+        }
+    }
+    /* (as Apple's: once both sides have finished, the connection has failed with ENETDOWN;
+       what has come can still be read) */
+    private func endIfBothEnded() {
+        guard endRead, endWritten, failure == nil, !isStopping, state == .ready else { return }
+        bothEnded = true
+        fail(networkError(ENETDOWN))
     }
 
     /* Work a layer started itself (a timer, an async block) has finished. */
@@ -707,7 +732,7 @@ final class ConnectionCore: @unchecked Sendable {
             sentContent += UInt64(content.count)
             if item.isComplete && item.context.isFinal && transport?.isDatagram != true {
                 writeEnded = true
-                if let top = layers.last { top.sendEnd() } else { transport?.writeEnd() }
+                if let top = layers.last { top.sendEnd() } else { writeTransportEnd() }
             }
             pendingCompletions += 1
             let written = SendMarker(completion)
@@ -755,7 +780,8 @@ final class ConnectionCore: @unchecked Sendable {
                     let first = !failureReported
                     failureReported = true
                     receives.removeFirst()
-                    notify { next.completion(nil, .finalMessage, first, error) }
+                    if bothEnded { notify { next.completion(nil, nil, false, networkError(ENOTCONN)) } }
+                    else { notify { next.completion(nil, .finalMessage, first, error) } }
                     continue
                 }
                 guard endReceived else { break }
@@ -906,6 +932,22 @@ final class ConnectionCore: @unchecked Sendable {
             if definition == NWProtocolUDP.definition, parameters.transport == .udp { return udpMetadata }
             return layers.last { !($0 is FramerLayer) && $0.metadata?.definition == definition }?.metadata
         }
+    }
+
+    private var readyWaiters: [() -> Void] = []
+    /* Calls back on the connection's queue once it's ready, or has failed or been cancelled. */
+    func whenSettled(_ call: @escaping () -> Void) {
+        queue.async { [self] in
+            switch state {
+            case .setup, .preparing, .waiting: readyWaiters.append(call)
+            default: call()
+            }
+        }
+    }
+    private func releaseWaiters() {
+        let waiting = readyWaiters
+        readyWaiters = []
+        waiting.forEach { $0() }
     }
 
     func establishmentReport(_ completion: @escaping (NWConnection.EstablishmentReport?) -> Void) {

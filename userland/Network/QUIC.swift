@@ -70,3 +70,65 @@ public class NWProtocolQUIC: NWProtocol, @unchecked Sendable {
         public var keepAlive: KeepAliveBehavior = .off
     }
 }
+
+// MARK: - Structured concurrency
+
+/* Streams and datagrams of a QUIC connection. None can be opened without QUIC, so asking
+   for one throws EPROTONOSUPPORT. */
+extension QUIC {
+    final public class Stream<ApplicationProtocol>: NetworkChannel<ApplicationProtocol>, @unchecked Sendable where ApplicationProtocol: NetworkProtocolOptions {
+        public let parent: NetworkConnection<QUIC>
+        private let quic = NWProtocolQUIC.Metadata()
+        init(_ connection: NWConnection, parent: NetworkConnection<QUIC>) {
+            self.parent = parent
+            super.init(connection)
+        }
+        public var streamID: UInt64 { quic.streamIdentifier }
+        /* (the two low bits of a stream's number say what it is: RFC 9000, 2.1) */
+        public var directionality: QUICStream.Directionality { streamID & 2 == 0 ? .bidirectional : .unidirectional }
+        public var initiator: QUICStream.Initiator { streamID & 1 == 0 ? .client : .server }
+        public var streamApplicationErrorCode: UInt64 {
+            get { quic.streamApplicationErrorCode }
+            set { quic.streamApplicationErrorCode = newValue }
+        }
+    }
+    final public class Datagrams<ApplicationProtocol>: NetworkChannel<ApplicationProtocol>, @unchecked Sendable where ApplicationProtocol: NetworkProtocolOptions {
+        public let parent: NetworkConnection<QUIC>
+        init(_ connection: NWConnection, parent: NetworkConnection<QUIC>) {
+            self.parent = parent
+            super.init(connection)
+        }
+    }
+}
+
+extension NetworkConnection where ApplicationProtocol == QUIC {
+    private var quic: NWProtocolQUIC.Metadata { connection.core.quicMetadata }
+    private func unavailable() -> NWError {
+        startIfNeeded()
+        return networkError(EPROTONOSUPPORT)
+    }
+
+    final public var securityProtocolMetadata: sec_protocol_metadata_t { quic.securityProtocolMetadata }
+    final public var negotiatedALPN: String? { quic.negotiatedALPN }
+    final public var remoteIdleTimeout: Int { quic.remoteIdleTimeout }
+    final public var applicationError: NWProtocolQUIC.ApplicationError {
+        get { quic.applicationError }
+        set { quic.applicationError = newValue }
+    }
+    final public var remoteMaxStreamsUnidirectional: Int { quic.remoteMaxStreamsUnidirectional }
+    final public var remoteMaxStreamsBidirectional: Int { quic.remoteMaxStreamsBidirectional }
+    final public var usableDatagramFrameSize: Int { quic.usableDatagramFrameSize }
+    final public var keepalive: NWProtocolQUIC.Metadata.KeepAliveBehavior {
+        get { quic.keepAlive }
+        set { quic.keepAlive = newValue }
+    }
+    final public func openStream(directionality: QUICStream.Directionality = .bidirectional) async throws -> QUIC.Stream<QUICStream> { throw unavailable() }
+    final public func openStream<NewApplicationProtocol>(directionality: QUICStream.Directionality = .bidirectional,
+                                                         @ProtocolStackBuilder<NewApplicationProtocol> _ prepending: (QUICStream) -> NewApplicationProtocol) async throws -> QUIC.Stream<NewApplicationProtocol>
+        where NewApplicationProtocol: OneToOneProtocol { throw unavailable() }
+    final public var datagrams: QUIC.Datagrams<QUICDatagram> { get async throws { throw unavailable() } }
+    final public func inboundStreams(@_inheritActorContext _ handler: @escaping @isolated(any) @Sendable (QUIC.Stream<QUICStream>) async throws -> Void) async throws { throw unavailable() }
+    final public func inboundStreams<NewApplicationProtocol>(@ProtocolStackBuilder<NewApplicationProtocol> prepending: @escaping (QUICStream) -> NewApplicationProtocol,
+                                                             @_inheritActorContext _ handler: @escaping @isolated(any) @Sendable (QUIC.Stream<NewApplicationProtocol>) async throws -> Void) async throws
+        where NewApplicationProtocol: OneToOneProtocol { throw unavailable() }
+}

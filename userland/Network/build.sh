@@ -15,6 +15,10 @@ exec "${FINCH_ROOT}/tools/build-swift-framework.sh" Network 5812 \
     "${FINCH_ROOT}/userland/Network/QUIC.swift" \
     "${FINCH_ROOT}/userland/Network/EthernetChannel.swift" \
     "${FINCH_ROOT}/userland/Network/Connection.swift" \
+    "${FINCH_ROOT}/userland/Network/ProtocolStacks.swift" \
+    "${FINCH_ROOT}/userland/Network/NetworkConnection.swift" \
+    "${FINCH_ROOT}/userland/Network/NetworkListener.swift" \
+    "${FINCH_ROOT}/userland/Network/NetworkBrowser.swift" \
     "${FINCH_ROOT}/userland/Network/Listener.swift" \
     "${FINCH_ROOT}/userland/Network/Browser.swift" \
     "${FINCH_ROOT}/userland/Network/ConnectionGroup.swift" \

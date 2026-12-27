@@ -365,7 +365,8 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
         case .customIP: parts = ["custom-ip"]
         default: parts = [transportOptions?.protocolDefinition?.name ?? "generic"]
         }
-        parts += applicationProtocols.reversed().compactMap { $0.protocolDefinition?.name }
+        /* (as Apple's: of the protocols above the transport only TLS is named) */
+        if tlsOptions != nil { parts.append("tls") }
         switch serviceClass {
         case .bestEffort: break
         case .background: parts.append("traffic class: 200")

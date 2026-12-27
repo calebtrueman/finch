@@ -226,7 +226,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     public var debugDescription: String {
         let path = state == .ready ? NWPath.current().debugDescription : "<NULL>"
         return "[L\(number) \(listenerStateName(state)), local endpoint: <NULL>, parameters: \(listeningParameters), port: \(port?.rawValue ?? 0), " +
-            "path \(path), service: \(service?.debugDescription ?? "<NULL>")]"
+            "path \(path), service: \(state == .setup ? "<NULL>" : service?.debugDescription ?? "<NULL>")]"
     }
 
     private var listeningParameters: String {
