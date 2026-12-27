@@ -762,8 +762,9 @@ bool
 CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index)
 {
     CFTypeRef style = CFAttributedStringGetAttribute(string, index, kCTParagraphStyleAttributeName, NULL);
-    if (style && CFGetTypeID(style) == CTParagraphStyleGetTypeID()) {
-        CTWritingDirection d = ((CTParagraphStyleRef)style)->values.direction;
+    if (CTParagraphStyleRef own = CTParagraphStyleCopyFromAttribute(style)) {
+        CTWritingDirection d = own->values.direction;
+        CFRelease(own);
         if (d != kCTWritingDirectionNatural)
             return d == kCTWritingDirectionRightToLeft;
     }
@@ -788,8 +789,47 @@ CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index)
     return false;
 }
 
+/*
+ * Tabs advance to the paragraph style's next tab stop, counted from the
+ * paragraph's edge, `offset` before the line's start; past the last one they
+ * take no room. What it adds to the line's width.
+ */
+static double
+set_tabs(CFAttributedStringRef string, CFRange range, const std::vector<UniChar> &chars, CFArrayRef runs, double offset)
+{
+    if (!range.length || std::find(chars.begin(), chars.end(), '\t') == chars.end())
+        return 0;
+    CTParagraphStyleRef style = CTParagraphStyleCopyFromAttribute(
+        CFAttributedStringGetAttribute(string, range.location, kCTParagraphStyleAttributeName, NULL));
+    if (!style)
+        style = CTParagraphStyleCreate(NULL, 0);
+    double shift = 0, interval = style->values.tab_interval;
+    for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++) {
+        struct __CTRun *r = (struct __CTRun *)CFArrayGetValueAtIndex(runs, ri);
+        for (size_t k = 0; k < r->glyphs->size(); k++) {
+            (*r->positions)[k].x += shift;
+            if (chars[(size_t)((*r->indices)[k] - range.location)] != '\t')
+                continue;
+            double pen = (*r->positions)[k].x + offset, stop = -1;
+            for (CFIndex t = 0; t < CFArrayGetCount(style->tabs) && stop < 0; t++) {
+                double loc = CTTextTabGetLocation((CTTextTabRef)CFArrayGetValueAtIndex(style->tabs, t));
+                if (loc > pen + 0.001)
+                    stop = loc;
+            }
+            if (stop < 0 && interval > 0)
+                stop = (floor(pen / interval) + 1) * interval;
+            double adv = stop >= 0 ? stop - pen : 0;
+            shift += adv - (*r->advances)[k].width;
+            r->width += adv - (*r->advances)[k].width;
+            (*r->advances)[k].width = adv;
+        }
+    }
+    CFRelease(style);
+    return shift;
+}
+
 CTLineRef
-CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level)
+CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level, double tab_offset)
 {
     struct __CTLine *l = (struct __CTLine *)CTTypeCreateInstance(CTLineGetTypeID(), sizeof(struct __CTLine));
     l->string = (CFAttributedStringRef)CFRetain(string);
@@ -877,42 +917,7 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range,
     for (auto &p : pieces)
         if (p.font)
             CFRelease(p.font);
-    /* tabs advance to the paragraph style's next tab stop */
-    CFDictionaryRef first = range.length ? CFAttributedStringGetAttributes(string, range.location, NULL) : NULL;
-    CTParagraphStyleRef style = first ? (CTParagraphStyleRef)CFDictionaryGetValue(first, kCTParagraphStyleAttributeName) : NULL;
-    double shift = 0;
-    for (CFIndex ri = 0; ri < CFArrayGetCount(runs); ri++) {
-        struct __CTRun *r = (struct __CTRun *)CFArrayGetValueAtIndex(runs, ri);
-        for (size_t k = 0; k < r->glyphs->size(); k++) {
-            (*r->positions)[k].x += shift;
-            if (chars[(size_t)((*r->indices)[k] - range.location)] != '\t')
-                continue;
-            double pen = (*r->positions)[k].x, stop = -1;
-            CFArrayRef tabs = style ? style->tabs : NULL;
-            static CFArrayRef defaults;
-            if (!tabs) {
-                if (!defaults) {
-                    CTParagraphStyleRef d = CTParagraphStyleCreate(NULL, 0);
-                    defaults = (CFArrayRef)CFRetain(d->tabs);
-                    CFRelease(d);
-                }
-                tabs = defaults;
-            }
-            for (CFIndex t = 0; t < CFArrayGetCount(tabs) && stop < 0; t++) {
-                double loc = CTTextTabGetLocation((CTTextTabRef)CFArrayGetValueAtIndex(tabs, t));
-                if (loc > pen + 0.001)
-                    stop = loc;
-            }
-            double interval = style ? style->values.tab_interval : 0;
-            if (stop < 0 && interval > 0)
-                stop = (floor(pen / interval) + 1) * interval;
-            double adv = stop >= 0 ? stop - pen : (*r->advances)[k].width;
-            shift += adv - (*r->advances)[k].width;
-            r->width += adv - (*r->advances)[k].width;
-            (*r->advances)[k].width = adv;
-        }
-    }
-    x += shift;
+    x += set_tabs(string, range, chars, runs, tab_offset);
     l->width = x;
     l->ascent = ascent, l->descent = descent, l->leading = leading;
     double trailing = 0;
@@ -935,9 +940,11 @@ CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range,
  * A line cut from a line shaped over more text, as Apple's typesetter makes
  * lines: glyphs keep the advances (and kerning) they had in context.
  * Left-to-right lines only; the caller reshapes when the text has bidi.
+ * Tabs are set again for a line that starts `tab_offset` from the paragraph's
+ * edge, unless that is negative.
  */
 CTLineRef
-CTLineCreateSlice(CTLineRef whole, CFRange range)
+CTLineCreateSlice(CTLineRef whole, CFRange range, double tab_offset)
 {
     struct __CTLine *l = (struct __CTLine *)CTTypeCreateInstance(CTLineGetTypeID(), sizeof(struct __CTLine));
     l->string = (CFAttributedStringRef)CFRetain(whole->string);
@@ -985,10 +992,12 @@ CTLineCreateSlice(CTLineRef whole, CFRange range)
         CFArrayAppendValue(runs, n);
         CFRelease(n);
     }
-    l->width = x;
     l->ascent = ascent, l->descent = descent, l->leading = leading;
     std::vector<UniChar> chars((size_t)range.length + 1);
     CFStringGetCharacters(CFAttributedStringGetString(l->string), range, chars.data());
+    if (tab_offset >= 0)
+        x += set_tabs(l->string, range, chars, runs, tab_offset);
+    l->width = x;
     CFCharacterSetRef ws = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
     CFIndex t = range.length;
     while (t > 0 && CFCharacterSetIsCharacterMember(ws, chars[(size_t)t - 1]))

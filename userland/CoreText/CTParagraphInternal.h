@@ -23,4 +23,11 @@ struct __CTParagraphStyle {
     CFArrayRef tabs;
 };
 
+/*
+ * What a paragraph style attribute says: the style itself, or an
+ * NSParagraphStyle's settings, which macOS takes in its place. NULL if it's
+ * neither; the caller releases it.
+ */
+CT_PRIVATE CTParagraphStyleRef CTParagraphStyleCopyFromAttribute(CFTypeRef attribute);
+
 #endif

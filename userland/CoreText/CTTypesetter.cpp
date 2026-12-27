@@ -77,8 +77,10 @@ CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef string, C
     for (CFIndex i = 0; i < n && !t->reshape;) {
         CFRange run;
         CFTypeRef style = CFAttributedStringGetAttribute(t->string, i, kCTParagraphStyleAttributeName, &run);
-        t->reshape = style && CFGetTypeID(style) == CTParagraphStyleGetTypeID() &&
-                     ((CTParagraphStyleRef)style)->values.direction == kCTWritingDirectionRightToLeft;
+        if (CTParagraphStyleRef own = CTParagraphStyleCopyFromAttribute(style)) {
+            t->reshape = own->values.direction == kCTWritingDirectionRightToLeft;
+            CFRelease(own);
+        }
         i = run.location + run.length;
     }
     return t;
@@ -166,16 +168,17 @@ hard_end(CTTypesetterRef t, CFIndex start)
 }
 
 static CTLineRef
-make_line(CTTypesetterRef t, CFRange range)
+make_line(CTTypesetterRef t, CFRange range, double offset = 0)
 {
-    return t->reshape ? CTLineCreateWithAttributedSubstring(t->string, range, t->forced_level) : CTLineCreateSlice(t->whole, range);
+    return t->reshape ? CTLineCreateWithAttributedSubstring(t->string, range, t->forced_level, offset)
+                      : CTLineCreateSlice(t->whole, range, std::max(0.0, offset));
 }
 
 /* The width of [start, end): less trailing whitespace for line breaks, all of it for cluster breaks. */
 static double
-used_width(CTTypesetterRef t, CFIndex start, CFIndex end, bool with_trailing = false)
+used_width(CTTypesetterRef t, CFIndex start, CFIndex end, double offset, bool with_trailing = false)
 {
-    CTLineRef l = make_line(t, CFRangeMake(start, end - start));
+    CTLineRef l = make_line(t, CFRangeMake(start, end - start), offset);
     double w = with_trailing ? l->width : l->width - l->trailing_whitespace;
     CFRelease(l);
     return w;
@@ -189,7 +192,7 @@ CTTypesetterSuggestClusterBreakWithOffset(CTTypesetterRef t, CFIndex start, doub
     CFIndex limit = hard_end(t, start), best = 0;
     for (int32_t b = ubrk_following(t->clusters, (int32_t)start); b != UBRK_DONE && b <= limit;
          b = ubrk_next(t->clusters)) {
-        if (best && used_width(t, start, b, true) > width)
+        if (best && used_width(t, start, b, offset, true) > width)
             break;
         best = b - start;
         if (b == limit)
@@ -204,20 +207,31 @@ CTTypesetterSuggestClusterBreak(CTTypesetterRef t, CFIndex start, double width)
     return CTTypesetterSuggestClusterBreakWithOffset(t, start, width, 0);
 }
 
+/* A tab that reaches past the width ends the line, whatever white space follows it. */
+static CFIndex
+break_after_wide_tab(CTTypesetterRef t, CFIndex start, CFIndex length, double width, double offset)
+{
+    for (CFIndex i = start; i + 1 < start + length; i++)
+        if ((*t->chars)[(size_t)i] == '\t' && (*t->chars)[(size_t)i + 1] == '\t' &&
+            used_width(t, start, i + 1, offset, true) > width)
+            return i + 1 - start;
+    return length;
+}
+
 CFIndex
 CTTypesetterSuggestLineBreakWithOffset(CTTypesetterRef t, CFIndex start, double width, double offset)
 {
     if (!t)
         return 0;
     CFIndex limit = hard_end(t, start), best = 0;
-    if (used_width(t, start, limit) <= width)
-        return limit - start;
+    if (used_width(t, start, limit, offset) <= width)
+        return break_after_wide_tab(t, start, limit - start, width, offset);
     for (int32_t b = ubrk_following(t->lines, (int32_t)start); b != UBRK_DONE && b <= limit; b = ubrk_next(t->lines)) {
-        if (used_width(t, start, b) > width)
+        if (used_width(t, start, b, offset) > width)
             break;
         best = b - start;
     }
-    return best ? best : CTTypesetterSuggestClusterBreakWithOffset(t, start, width, offset);
+    return best ? break_after_wide_tab(t, start, best, width, offset) : CTTypesetterSuggestClusterBreakWithOffset(t, start, width, offset);
 }
 
 CFIndex
@@ -233,7 +247,7 @@ CTTypesetterCreateLineWithOffset(CTTypesetterRef t, CFRange range, double offset
         return NULL;
     if (range.length == 0)
         range.length = (CFIndex)t->chars->size() - 1 - range.location;
-    return make_line(t, range);
+    return make_line(t, range, offset);
 }
 
 CTLineRef
@@ -318,12 +332,13 @@ struct Layout {
 };
 }  // namespace
 
+/* The paragraph style of the text at `i`, or NULL; the caller releases it. */
 static CTParagraphStyleRef
-style_at(CFAttributedStringRef s, CFIndex i)
+copy_style_at(CFAttributedStringRef s, CFIndex i)
 {
     CFDictionaryRef a = CFAttributedStringGetAttributes(s, i, NULL);
     CFTypeRef p = a ? CFDictionaryGetValue(a, kCTParagraphStyleAttributeName) : NULL;
-    return p && CFGetTypeID(p) == CTParagraphStyleGetTypeID() ? (CTParagraphStyleRef)p : NULL;
+    return CTParagraphStyleCopyFromAttribute(p);
 }
 
 /* An ellipsis with the attributes of the text at `i`. */
@@ -334,6 +349,51 @@ ellipsis(CFAttributedStringRef s, CFIndex i)
     CTLineRef l = CTLineCreateWithAttributedString(e);
     CFRelease(e);
     return l;
+}
+
+/*
+ * A line's heights in a frame. Helvetica, Times and Courier get a fifth of
+ * their two heights more above, as on macOS; Liberation's fonts, which stand
+ * in for them, count as they do.
+ */
+static void
+frame_line_heights(CTLineRef line, double *ascent, double *descent, double *leading)
+{
+    static const struct { CFStringRef family, stand_in; double descent; } printers[] = {
+        {CFSTR("Helvetica"), CFSTR("Liberation Sans"), 0.229980},
+        {CFSTR("Times"), CFSTR("Liberation Serif"), 0.25},
+        {CFSTR("Courier"), CFSTR("Liberation Mono"), 0.246094},
+    };
+    double a = 0, d = 0, l = 0;
+    CFIndex count = line->runs ? CFArrayGetCount(line->runs) : 0;
+    bool any = false;
+    for (CFIndex i = 0; i < count; i++) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(line->runs, i);
+        double ra = CTRunAscent(run), rd = CTRunDescent(run), rl = 0;
+        if (!run->delegated && run->font) {
+            rl = CTFontGetLeading(run->font);
+            CFStringRef family = CTFontCopyFamilyName(run->font);
+            for (size_t k = 0; family && k < sizeof printers / sizeof *printers; k++) {
+                bool stand_in = CFEqual(family, printers[k].stand_in) && CTFontRegistryIsInstalledFont(run->font->cg);
+                if (!stand_in && !CFEqual(family, printers[k].family))
+                    continue;
+                if (stand_in) {
+                    rd = printers[k].descent * CTFontGetSize(run->font);
+                    ra = CTFontGetSize(run->font) - rd;
+                    rl = 0;
+                }
+                ra += 0.2 * (ra + rd);
+                any = true;
+                break;
+            }
+            if (family)
+                CFRelease(family);
+        }
+        a = std::max(a, ra), d = std::max(d, rd), l = std::max(l, rl);
+    }
+    *ascent = any ? a : line->ascent;
+    *descent = any ? d : line->descent;
+    *leading = any ? l : line->leading;
 }
 
 /*
@@ -350,12 +410,14 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
     bool para_start = true;
     out.end = i;
     while (i < end) {
-        CTParagraphStyleRef ps = style_at(s, i);
+        CTParagraphStyleRef ps = copy_style_at(s, i);
         CTParagraphValues v = {};
         v.alignment = kCTTextAlignmentNatural;
         v.max_line_spacing = 1e30;
-        if (ps)
+        if (ps) {
             v = ps->values;
+            CFRelease(ps);
+        }
         double head = para_start ? v.first_indent : v.head_indent;
         double right = v.tail_indent > 0 ? v.tail_indent : width + v.tail_indent;
         double avail = right - head;
@@ -365,9 +427,9 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         if (truncate || v.line_break == kCTLineBreakByClipping)
             len = hard_end(ts, i) - i;
         else if (v.line_break == kCTLineBreakByCharWrapping)
-            len = CTTypesetterSuggestClusterBreak(ts, i, avail);
+            len = CTTypesetterSuggestClusterBreakWithOffset(ts, i, avail, head);
         else
-            len = CTTypesetterSuggestLineBreak(ts, i, avail);
+            len = CTTypesetterSuggestLineBreakWithOffset(ts, i, avail, head);
         if (len <= 0)
             break;
         if (i + len > end)
@@ -375,7 +437,7 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         UniChar last = (*ts->chars)[(size_t)(i + len - 1)];
         bool para_end = is_line_end(last) && last != 0x2028 && last != '\v';
         bool text_end = i + len >= end;
-        CTLineRef line = make_line(ts, CFRangeMake(i, len));
+        CTLineRef line = make_line(ts, CFRangeMake(i, len), head);
         if (truncate && line->width - line->trailing_whitespace > avail) {
             CTLineRef token = ellipsis(s, i);
             CTLineRef t = CTLineCreateTruncatedLine(line, avail,
@@ -405,8 +467,10 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
                        : rtl                                   ? 1
                                                                : 0;
         double x = (rtl ? v.tail_indent : head) + (avail - used) * flush;
-        double ascent = round(line->ascent), descent = round(line->descent), leading = round(line->leading);
-        double below = line->descent;
+        double ascent, descent, leading;
+        frame_line_heights(line, &ascent, &descent, &leading);
+        double below = descent;
+        ascent = round(ascent), descent = round(descent), leading = round(leading);
         if (v.line_height_multiple > 0)
             ascent += (ascent + descent) * (v.line_height_multiple - 1);
         double line_height = ascent + descent, wanted = line_height;
@@ -429,7 +493,7 @@ layout(CTTypesetterRef ts, CFRange range, double width, double height, bool clip
         if (para_start && !out.lines.empty() && v.paragraph_spacing_before > 0)
             y -= v.paragraph_spacing_before;
         double origin = y - ascent;
-        if (clip && origin - descent < -0.001) {
+        if (clip && origin - below < -0.001) {
             CFRelease(line);
             break;
         }

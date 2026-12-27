@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* CTParagraphStyle and CTTextTab: paragraph settings with Apple's defaults (twelve 28-point tab stops). */
 #include "CTParagraphInternal.h"
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <string.h>
 
 #pragma mark - CTTextTab
@@ -155,11 +158,79 @@ CTParagraphStyleCreate(const CTParagraphStyleSetting *settings, size_t count)
     return p;
 }
 
+/* AppKit counts center 1 and right 2 on Apple silicon; CoreText the other way round. */
+static CTTextAlignment
+alignment_from_appkit(long a)
+{
+    return a == 1 ? kCTTextAlignmentCenter : a == 2 ? kCTTextAlignmentRight : (CTTextAlignment)a;
+}
+
+static CGFloat
+ask_float(id o, const char *name)
+{
+    return ((CGFloat(*)(id, SEL))objc_msgSend)(o, sel_registerName(name));
+}
+
+static long
+ask_integer(id o, const char *name)
+{
+    return ((long (*)(id, SEL))objc_msgSend)(o, sel_registerName(name));
+}
+
+CTParagraphStyleRef
+CTParagraphStyleCopyFromAttribute(CFTypeRef attribute)
+{
+    if (!attribute)
+        return NULL;
+    if (CFGetTypeID(attribute) == CTParagraphStyleGetTypeID())
+        return (CTParagraphStyleRef)CFRetain(attribute);
+    static Class ns;
+    if (!ns)
+        ns = (Class)objc_lookUpClass("NSParagraphStyle");
+    bool is = false;
+    for (Class c = object_getClass((id)attribute); ns && c && !is; c = class_getSuperclass(c))
+        is = c == ns;
+    if (!is)
+        return NULL;
+    id s = (id)attribute;
+    struct __CTParagraphStyle *p = (struct __CTParagraphStyle *)CTParagraphStyleCreate(NULL, 0);
+    CTParagraphValues &v = p->values;
+    v.alignment = alignment_from_appkit(ask_integer(s, "alignment"));
+    v.line_break = (CTLineBreakMode)ask_integer(s, "lineBreakMode");
+    v.direction = (CTWritingDirection)ask_integer(s, "baseWritingDirection");
+    v.first_indent = ask_float(s, "firstLineHeadIndent");
+    v.head_indent = ask_float(s, "headIndent");
+    v.tail_indent = ask_float(s, "tailIndent");
+    v.tab_interval = ask_float(s, "defaultTabInterval");
+    v.line_height_multiple = ask_float(s, "lineHeightMultiple");
+    v.max_line_height = ask_float(s, "maximumLineHeight");
+    v.min_line_height = ask_float(s, "minimumLineHeight");
+    v.paragraph_spacing = ask_float(s, "paragraphSpacing");
+    v.paragraph_spacing_before = ask_float(s, "paragraphSpacingBefore");
+    v.line_spacing_adjustment = ask_float(s, "lineSpacing");
+    v.max_line_spacing = 1e7;
+    CFArrayRef stops = ((CFArrayRef(*)(id, SEL))objc_msgSend)(s, sel_registerName("tabStops"));
+    CFIndex count = stops ? CFArrayGetCount(stops) : 0;
+    CFMutableArrayRef tabs = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0; i < count; i++) {
+        id stop = (id)CFArrayGetValueAtIndex(stops, i);
+        CTTextTabRef tab = CTTextTabCreate(alignment_from_appkit(ask_integer(stop, "alignment")), ask_float(stop, "location"),
+                                           ((CFDictionaryRef(*)(id, SEL))objc_msgSend)(stop, sel_registerName("options")));
+        CFArrayAppendValue(tabs, tab);
+        CFRelease(tab);
+    }
+    CFRelease(p->tabs);
+    p->tabs = tabs;
+    return p;
+}
+
 CTParagraphStyleRef
 CTParagraphStyleCreateCopy(CTParagraphStyleRef style)
 {
     if (!style)
         return NULL;
+    if (CFGetTypeID(style) != CTParagraphStyleGetTypeID())
+        return CTParagraphStyleCopyFromAttribute(style);
     struct __CTParagraphStyle *p =
         (struct __CTParagraphStyle *)CTTypeCreateInstance(CTParagraphStyleGetTypeID(), sizeof(struct __CTParagraphStyle));
     p->values = style->values;
@@ -178,6 +249,11 @@ CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef style, CTParagraphStyle
     }
     if (!out)
         return false;
+    if (CFGetTypeID(style) != CTParagraphStyleGetTypeID()) {
+        /* an NSParagraphStyle; its tabs belong to the caller's pool */
+        CTParagraphStyleRef own = CTParagraphStyleCopyFromAttribute(style);
+        return own && CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)CFAutorelease(own), spec, size, out);
+    }
     const CTParagraphValues &v = style->values;
     auto put = [&](const void *src, size_t n) {
         if (size != n)

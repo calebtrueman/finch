@@ -38,8 +38,8 @@ struct __CTLine {
 };
 
 CT_PRIVATE CTFontRef CTDefaultFont(void);
-CT_PRIVATE CTLineRef CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level = 0);
-CT_PRIVATE CTLineRef CTLineCreateSlice(CTLineRef whole, CFRange range);
+CT_PRIVATE CTLineRef CTLineCreateWithAttributedSubstring(CFAttributedStringRef string, CFRange range, int8_t forced_level = 0, double tab_offset = 0);
+CT_PRIVATE CTLineRef CTLineCreateSlice(CTLineRef whole, CFRange range, double tab_offset = -1);
 CT_PRIVATE bool CTLineHasRightToLeft(CTLineRef l);
 CT_PRIVATE struct __CTLine *CTLineCreateCopy(CTLineRef l);
 CT_PRIVATE bool CTParagraphIsRightToLeft(CFAttributedStringRef string, CFIndex index);

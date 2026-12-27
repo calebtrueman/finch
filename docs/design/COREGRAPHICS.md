@@ -641,3 +641,11 @@ The tests follow Foundation's:
     Hebrew kerning, and in lines squeezed until glyphs overlap; string ranges
     of some truncated lines differ; middle truncation at a word's edge can
     keep two letters fewer.
+- 2026-12-27: frames and paragraph styles. `CTFrame` gives Helvetica, Times and
+  Courier the fifth more above that macOS does; Liberation's fonts count as
+  them when the registry gave them in their place, not when a program opened
+  the file itself. An `NSParagraphStyle` is read wherever a
+  `CTParagraphStyle` is. Tabs are set for each line from the paragraph's
+  edge, take no room past the last stop, and one that crosses the width ends
+  the line. `text-metrics-test` compares these. Left: tabs between
+  left-to-right words in a right-to-left paragraph.

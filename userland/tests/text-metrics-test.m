@@ -48,6 +48,106 @@ static void Layout(NSString *what, NSDictionary *attributes, BOOL leading)
     }];
 }
 
+/* What CTFramesetter makes of it: each line's place, how many fit, and the size it asks for. */
+static void
+frame(NSString *what, NSAttributedString *text)
+{
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    CGPathRef path = CGPathCreateWithRect(CGRectMake(0, 0, 200, 60), NULL);
+    CTFrameRef made = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, NULL);
+    CGPoint at[9] = {{0}};
+    CFIndex n = MIN(9, CFArrayGetCount(CTFrameGetLines(made)));
+    CTFrameGetLineOrigins(made, CFRangeMake(0, n), at);
+    CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), NULL, CGSizeMake(200, 1e6), NULL);
+    NSMutableString *lines = [NSMutableString string];
+    for (CFIndex i = 0; i < n; i++)
+        [lines appendFormat:@" %.0f,%.2f", at[i].x, at[i].y];
+    printf("frame %s:%s, %.0f by %.2f\n", what.UTF8String, lines.UTF8String, size.width, size.height);
+    CFRelease(made);
+    CFRelease(path);
+    CFRelease(setter);
+}
+
+/* CoreText's frames, and AppKit's paragraph styles in them. */
+static void
+frames(void)
+{
+    for (NSString *name in @[@"Helvetica", @"Times-Roman", @"Courier", @"Helvetica-Bold"])
+        for (int size = 9; size < 25; size++)
+            frame([NSString stringWithFormat:@"%@ %d", name, size],
+                  [[NSAttributedString alloc] initWithString:@"HHH\nHHH\nHHH"
+                                                  attributes:@{NSFontAttributeName : [NSFont fontWithName:name size:size]}]);
+    for (int k = 0; k < 12; k++) {
+        NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+            initWithString:k == 9 ? @"HHHHHH\nHHH" : @"HHHHHH\nH\tH"
+                attributes:@{NSFontAttributeName : [NSFont fontWithName:@"Helvetica" size:12]}];
+        [text addAttribute:NSFontAttributeName value:[NSFont fontWithName:k & 1 ? @"Times-Roman" : @"Courier" size:9 + k] range:NSMakeRange(2, 2)];
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        if (k == 3) style.lineSpacing = 4;
+        if (k == 4) style.minimumLineHeight = 30;
+        if (k == 5) style.lineHeightMultiple = 1.5;
+        if (k == 6) style.alignment = NSTextAlignmentCenter;
+        if (k == 7) style.alignment = NSTextAlignmentRight;
+        if (k == 8) { style.firstLineHeadIndent = 20; style.paragraphSpacing = 5; }
+        if (k == 9) { style.baseWritingDirection = NSWritingDirectionRightToLeft; style.paragraphSpacingBefore = 3; }
+        if (k == 10) style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:77 options:@{}]];
+        if (k == 11) style.maximumLineHeight = 10;
+        [text addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, text.length)];
+        frame([NSString stringWithFormat:@"style %d", k], text);
+    }
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    CTParagraphStyleRef seen = (__bridge CTParagraphStyleRef)style;
+    for (int i = 0; i < 5; i++) {
+        style.alignment = (NSTextAlignment)i;
+        CTTextAlignment a = 99;
+        bool ok = CTParagraphStyleGetValueForSpecifier(seen, kCTParagraphStyleSpecifierAlignment, sizeof a, &a);
+        printf("alignment %d: %d %d\n", i, ok, a);
+    }
+    style.lineSpacing = 3; style.minimumLineHeight = 20; style.maximumLineHeight = 40; style.lineHeightMultiple = 1.25;
+    style.paragraphSpacing = 5; style.paragraphSpacingBefore = 6; style.firstLineHeadIndent = 7; style.headIndent = 8;
+    style.tailIndent = -9; style.defaultTabInterval = 36;
+    for (int spec = 1; spec <= 17; spec++) {
+        if (spec == kCTParagraphStyleSpecifierTabStops || spec == kCTParagraphStyleSpecifierLineBreakMode || spec == kCTParagraphStyleSpecifierBaseWritingDirection)
+            continue;
+        CGFloat v = -1;
+        bool ok = CTParagraphStyleGetValueForSpecifier(seen, (CTParagraphStyleSpecifier)spec, sizeof v, &v);
+        printf("setting %d: %d %g\n", spec, ok, v);
+    }
+}
+
+/* Tabs in lines after the first, past the last stop, and at the edge. */
+static void
+tabs(void)
+{
+    for (int k = 0; k < 4; k++)
+        for (int w = 30; w < 200; w += 17) {
+            NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+            if (k == 1)
+                style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:50 options:@{}],
+                                   [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:90 options:@{}]];
+            if (k == 2) { style.headIndent = 13; style.firstLineHeadIndent = 5; }
+            if (k == 3) { style.tabStops = @[]; style.defaultTabInterval = 20; }
+            NSAttributedString *text = [[NSAttributedString alloc]
+                initWithString:@"a\tb cc\tdd e\tf\nggg\th\tii jj\tk\t\tl mm"
+                    attributes:@{NSFontAttributeName : [NSFont fontWithName:@"Helvetica" size:12], NSParagraphStyleAttributeName : style}];
+            CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+            CGPathRef path = CGPathCreateWithRect(CGRectMake(0, 0, w, 900), NULL);
+            CTFrameRef made = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, NULL);
+            printf("tabs %d in %d:", k, w);
+            for (id each in (__bridge NSArray *)CTFrameGetLines(made)) {
+                CTLineRef line = (__bridge CTLineRef)each;
+                CFRange range = CTLineGetStringRange(line);
+                printf(" %ld+%ld:%.1f", range.location, range.length, CTLineGetTypographicBounds(line, NULL, NULL, NULL));
+                for (CFIndex i = 0; i <= range.length; i++)
+                    printf(",%.0f", CTLineGetOffsetForStringIndex(line, range.location + i, NULL));
+            }
+            printf("\n");
+            CFRelease(made);
+            CFRelease(path);
+            CFRelease(setter);
+        }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -97,5 +197,7 @@ int main(void)
             CFRelease(line);
         }
     }
+    frames();
+    tabs();
     return 0;
 }

@@ -92,6 +92,8 @@ CT_PRIVATE CFStringRef CTFontNameString(CTFontRef f, uint16_t nameID);
 /* The font with this PostScript, full or family name, if installed or registered in this process. */
 CT_PRIVATE CGFontRef CTFontRegistryCopyGraphicsFont(CFStringRef name);
 CT_PRIVATE void CTFontRegistryAddGraphicsFont(CGFontRef font);
+/* Whether a font is an installed one the registry loaded, not one the program made or registered itself. */
+CT_PRIVATE bool CTFontRegistryIsInstalledFont(CGFontRef font);
 /* The file a registered font came from, and the file of a font by PostScript name. */
 CT_PRIVATE void CTFontRegistrySetURL(CGFontRef font, CFURLRef url);
 CT_PRIVATE CFURLRef CTFontRegistryCopyURL(CFStringRef postscriptName);

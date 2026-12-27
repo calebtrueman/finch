@@ -9,6 +9,7 @@
  */
 #include "CTRegistry.h"
 #include "../fonts/FinchFonts.h"
+#include <objc/runtime.h>
 #include <algorithm>
 #include <dirent.h>
 #include <limits.h>
@@ -290,6 +291,14 @@ CTFontRegistryRegisteredNames(void)
 }
 
 /* An installed face: its file, or for a collection's later face that face as a file of its own. */
+static char installed_key;
+
+bool
+CTFontRegistryIsInstalledFont(CGFontRef font)
+{
+    return font && objc_getAssociatedObject((id)font, &installed_key);
+}
+
 static CGFontRef
 load_font_at(const CTInstalledFont &face)
 {
@@ -339,6 +348,7 @@ font_at(const CTInstalledFont &face)
     CGFontRef f = load_font_at(face);
     if (!f)
         return NULL;
+    objc_setAssociatedObject((id)f, &installed_key, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
     CGFontRef old = NULL;
     pthread_mutex_lock(&kept_lock);
     if (kept->size() >= 16) {
