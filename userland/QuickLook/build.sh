@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Quick Look, Finch's own: QuickLook (thumbnails of files: QuickLook.m),
 # QuickLookThumbnailing (QLThumbnailGenerator: QuickLookThumbnailing.m) and QuickLookUI
-# (the preview panel and view: QuickLookUI.m).
+# (the preview panel and view: QuickLookUI.m; extensions' replies: QLPreviewReply.m).
 #   userland/QuickLook/build.sh -> build/root/System/Library/Frameworks/QuickLook{,Thumbnailing,UI}.framework
 set -euo pipefail
 FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -14,5 +14,5 @@ OBJC_ARC=1 "$B" $F/QuickLook.framework/Versions/A/QuickLook 1 1 com.apple.QuickL
     -- -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers
 OBJC_ARC=1 "$B" $F/QuickLookThumbnailing.framework/Versions/A/QuickLookThumbnailing 1 1 com.apple.QuickLookThumbnailing 1.0 \
     "${HERE}/QuickLookThumbnailing.m" -- -framework AppKit -framework ImageIO -framework UniformTypeIdentifiers "${QL}"
-OBJC_ARC=1 "$B" $F/QuickLookUI.framework/Versions/A/QuickLookUI 1 1 com.apple.QuickLookUIFramework 1.0 "${HERE}/QuickLookUI.m" \
+OBJC_ARC=1 "$B" $F/QuickLookUI.framework/Versions/A/QuickLookUI 1 1 com.apple.QuickLookUIFramework 1.0 "${HERE}/QuickLookUI.m" "${HERE}/QLPreviewReply.m" \
     -- -framework AppKit -framework UniformTypeIdentifiers "${QL}"

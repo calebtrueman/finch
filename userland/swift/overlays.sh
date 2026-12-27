@@ -28,7 +28,7 @@
 #   XPC, UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreAudio
 #                (with swift-5.2.5's buffer lists), CoreMedia (with its times), CoreMIDI,
 #                Metal (with 5.2.5's first half), Compression (5.2.5's, adapted),
-#                CoreLocation, VideoToolbox
+#                CoreLocation, VideoToolbox, Intents (its strings 5.2.5's), QuickLookUI
 #                Finch's own code (overlays/<Module>), over Finch's libxpc and
 #                frameworks.
 # Apple's SDK .swiftinterface files are the specification: the declarations,
@@ -257,6 +257,10 @@ overlay Compression 11 1 "${HERE}/Compression/Compression.swift" "${FINCH_LINK[@
 overlay CoreLocation 53 1 "${HERE}"/CoreLocation/*.swift "${FINCH_LINK[@]}" -framework CoreLocation -framework Foundation
 
 overlay VideoToolbox 3305.24.5 1 "${HERE}"/VideoToolbox/*.swift "${FINCH_LINK[@]}" -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework Metal -framework Foundation
+
+overlay Intents 12 1 "${HERE}"/Intents/*.swift "${OLD52}/stdlib/public/Darwin/Intents/NSStringIntents.swift" "${FINCH_LINK[@]}" -framework Intents -framework Foundation
+
+overlay QuickLookUI 1018.5.5 1 "${HERE}"/QuickLookUI/*.swift "${FINCH_LINK[@]}" -framework QuickLookUI -framework PDFKit -framework Foundation
 
 # AVFoundation's public Swift async properties and convenience methods. The
 # source in overlays/AVFoundation is Finch-written and calls Finch's ObjC APIs.

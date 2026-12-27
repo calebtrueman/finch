@@ -757,6 +757,35 @@ FinchWriteInteractions(NSArray *interactions, NSError **error)
 @end
 
 @implementation INShortcut (FinchDescription)
+/* Calls being answered or hung up aren't things to do again, and a bare intent does nothing. */
+- (instancetype)initWithIntent:(INIntent *)intent
+{
+    if (!intent || [intent class] == [INIntent class] || [intent isKindOfClass:[INAnswerCallIntent class]] ||
+        [intent isKindOfClass:[INHangUpCallIntent class]]) {
+        [self release];
+        return nil;
+    }
+    if ((self = [super init]))
+        FinchStorePropertyValue(self, "intent", intent);
+    return self;
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if (self == other)
+        return YES;
+    if (![other isKindOfClass:[INShortcut class]])
+        return NO;
+    id intent = FinchValue(self, @"intent"), activity = FinchValue(self, @"userActivity");
+    id otherIntent = FinchValue(other, @"intent"), otherActivity = FinchValue(other, @"userActivity");
+    return (intent == otherIntent || [intent isEqual:otherIntent]) && (activity == otherActivity || [activity isEqual:otherActivity]);
+}
+
+- (NSUInteger)hash
+{
+    return [FinchValue(self, @"intent") hash] ^ [FinchValue(self, @"userActivity") hash];
+}
+
 - (id)copyWithZone:(NSZone *)zone
 {
     return [self retain];

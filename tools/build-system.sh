@@ -194,8 +194,8 @@ steps=(
     # Network (the path monitor) and MobileAsset (empty asset catalogs): what Font Book links besides
     "Network|userland/Network/build.sh"
     "MobileAsset|userland/MobileAsset/build.sh"
-    # libswiftFoundation, libswiftAppKit, libswiftCoreGraphics: re-exports, for older Swift apps
-    "swift-framework-shims|userland/swift/framework-shims.sh"
+    # libswiftFoundation, libswiftAppKit, libswiftCoreGraphics...: re-exports, for older Swift apps
+    "swift-framework-shims|userland/swift/framework-shims.sh Foundation AppKit CoreGraphics System_Foundation CoreData CloudKit"
     # What Terminal links besides: Carbon (HIToolbox, and OpenScripting: Finch's AppleScript
     # and the OSA calls, with osascript), audio, analytics, data detectors
     "Carbon|userland/Carbon/build.sh"
@@ -293,6 +293,8 @@ steps=(
     # finch-securityagent: authorization's password dialog
     "securityagent|make -s -C userland/securityagent"
     "CryptoTokenKit|userland/CryptoTokenKit/build.sh"
+    # the re-exports of the frameworks built since the first of them
+    "swift-framework-shims-2|userland/swift/framework-shims.sh Contacts Vision CryptoTokenKit"
     "securityd|userland/securityd/build.sh"
     "pam-keychain|make -s -C userland/pam keychain"
     "SecurityFoundation|userland/SecurityFoundation/build.sh"

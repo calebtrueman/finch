@@ -511,3 +511,5 @@ build/userland/finch-metal-overlay-test /usr/local/bin/finch-metal-overlay-test
 build/userland/finch-compression-overlay-test /usr/local/bin/finch-compression-overlay-test
 build/userland/finch-corelocation-overlay-test /usr/local/bin/finch-corelocation-overlay-test
 build/userland/finch-videotoolbox-overlay-test /usr/local/bin/finch-videotoolbox-overlay-test
+build/userland/finch-intents-overlay-test /usr/local/bin/finch-intents-overlay-test
+build/userland/finch-quicklookui-overlay-test /usr/local/bin/finch-quicklookui-overlay-test

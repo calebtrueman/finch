@@ -267,9 +267,15 @@ runtime and Foundation. ObjectiveC and Dispatch use the pinned objc4 and
 libdispatch sources. CoreFoundation, IOKit, simd and Darwin use the pinned
 Swift 5.4 and 5.2.5 open sources plus Finch's additions. Finch supplies XPC,
 UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreMIDI, CoreAudio, CoreMedia,
-Metal and Compression overlays (the last four on the 5.2.5 sources), CoreLocation, VideoToolbox, and the
+Metal and Compression overlays (the last four on the 5.2.5 sources), CoreLocation,
+VideoToolbox, Intents (its strings on 5.2.5) and QuickLookUI, and the
 newer logging and locking parts of `os`. The build leaves an overlay out if
 its Foundation imports are still missing.
+
+`userland/swift/framework-shims.sh` makes the overlays that moved into their
+frameworks: Foundation, AppKit, CoreGraphics, CoreData, CloudKit, Contacts, Vision,
+CryptoTokenKit and System_Foundation. Each only re-exports its framework, so it has
+as much of the Swift half as Finch's framework does.
 
 `tools/check-swift-parity.sh` compares exported Swift names. On 2026-10-09,
 CoreFoundation, ObjectiveC, IOKit, simd and Darwin have all the checked names.
