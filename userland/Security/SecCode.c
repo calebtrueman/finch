@@ -384,6 +384,32 @@ static CFURLRef enclosingBundle(const char *exe)
 	return CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), true);
 }
 
+/* The bundle this file is the main executable of. */
+static CFURLRef bundleOfExecutable(const char *path)
+{
+	char real[PATH_MAX], own[PATH_MAX];
+	if (!realpath(path, real))
+		return NULL;
+	CFURLRef url = enclosingBundle(real);
+	char *framework = strstr(real, ".framework/Versions/");
+	if (!url && framework)
+		url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)real, framework + strlen(".framework") - real, true);
+	CFBundleRef b = url ? CFBundleCreate(NULL, url) : NULL;
+	CFURLRef executable = b ? CFBundleCopyExecutableURL(b) : NULL;
+	char listed[PATH_MAX];
+	bool same = executable && CFURLGetFileSystemRepresentation(executable, true, (UInt8 *)listed, sizeof(listed)) &&
+	    realpath(listed, own) && !strcmp(own, real);
+	if (executable)
+		CFRelease(executable);
+	if (b)
+		CFRelease(b);
+	if (url && !same) {
+		CFRelease(url);
+		url = NULL;
+	}
+	return url;
+}
+
 static OSStatus staticCreate(CFURLRef url, SecStaticCodeRef *out)
 {
 	*out = NULL;
@@ -391,6 +417,12 @@ static OSStatus staticCreate(CFURLRef url, SecStaticCodeRef *out)
 	struct stat st;
 	if (!url || !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)) || stat(path, &st) < 0)
 		return errSecCSStaticCodeNotFound;
+	CFURLRef whole = S_ISDIR(st.st_mode) ? NULL : bundleOfExecutable(path);
+	if (whole) {
+		OSStatus err = staticCreate(whole, out);
+		CFRelease(whole);
+		return err;
+	}
 	StaticCode *s = (StaticCode *)_SecCreateInstance(SecStaticCodeGetTypeID(), sizeof(*s));
 	s->path = CFRetain(url);
 	if (S_ISDIR(st.st_mode)) {
@@ -428,6 +460,41 @@ static OSStatus staticCreate(CFURLRef url, SecStaticCodeRef *out)
 	if (!s->cdhashes)
 		s->cdhashes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	*out = (SecStaticCodeRef)s;
+	return 0;
+}
+
+const struct evp_md_st *_SecCodeHashFor(uint8_t type, size_t *size)
+{
+	return hashFor(type, size);
+}
+
+CFDataRef _SecCodeCopyFile(const char *path)
+{
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
+	CFDataRef d = NULL;
+	readFile(url, &d);
+	CFRelease(url);
+	return d;
+}
+
+void _SecStaticCodeGetURLs(SecStaticCodeRef code, CFURLRef *bundle, CFURLRef *executable)
+{
+	*bundle = ((StaticCode *)code)->bundle;
+	*executable = ((StaticCode *)code)->executable;
+}
+
+OSStatus _SecStaticCodeReload(SecStaticCodeRef code)
+{
+	SecStaticCodeRef fresh;
+	OSStatus err = staticCreate(((StaticCode *)code)->path, &fresh);
+	if (err)
+		return err;
+	/* All but the object's header changes places. */
+	StaticCode *a = (StaticCode *)code, *b = (StaticCode *)fresh, old = *a;
+	size_t start = sizeof(CFRuntimeBase);
+	memcpy((char *)a + start, (char *)b + start, sizeof(old) - start);
+	memcpy((char *)b + start, (char *)&old + start, sizeof(old) - start);
+	CFRelease(fresh);
 	return 0;
 }
 
@@ -502,6 +569,14 @@ static CFURLRef bundleFile(StaticCode *s, CFStringRef relative)
 		return u;
 	if (u)
 		CFRelease(u);
+	/* A framework is signed by version. */
+	rel = CFStringCreateWithFormat(NULL, NULL, CFSTR("Versions/Current/%@"), relative);
+	u = CFURLCreateCopyAppendingPathComponent(NULL, s->bundle, rel, false);
+	CFRelease(rel);
+	if (u && CFURLGetFileSystemRepresentation(u, true, (UInt8 *)p, sizeof(p)) && access(p, F_OK) == 0)
+		return u;
+	if (u)
+		CFRelease(u);
 	return CFURLCreateCopyAppendingPathComponent(NULL, s->bundle, relative, false);
 }
 
@@ -520,9 +595,17 @@ static OSStatus checkResources(StaticCode *s)
 	}
 	CFPropertyListRef plist = CFPropertyListCreateWithData(NULL, d, 0, NULL, NULL);
 	CFRelease(d);
-	CFDictionaryRef files = isType(plist, CFDictionaryGetTypeID()) ? CFDictionaryGetValue(plist, CFSTR("files2")) : NULL;
-	err = 0;
-	if (isType(files, CFDictionaryGetTypeID())) {
+	CFDictionaryRef files = NULL;
+	bool one = false;
+	/* Without the version 1 parts it isn't taken for a seal, even if version 2's are there. */
+	if (!isType(plist, CFDictionaryGetTypeID()) || !isType(CFDictionaryGetValue(plist, CFSTR("rules")), CFDictionaryGetTypeID()) ||
+	    !isType(CFDictionaryGetValue(plist, CFSTR("files")), CFDictionaryGetTypeID()))
+		err = errSecCSResourcesNotFound;
+	else if (!(files = CFDictionaryGetValue(plist, CFSTR("files2")))) {
+		files = CFDictionaryGetValue(plist, CFSTR("files"));
+		one = true;
+	}
+	if (!err && isType(files, CFDictionaryGetTypeID())) {
 		CFIndex n = CFDictionaryGetCount(files);
 		const void **keys = malloc(sizeof(void *) * n), **values = malloc(sizeof(void *) * n);
 		CFDictionaryGetKeysAndValues(files, keys, values);
@@ -545,6 +628,8 @@ static OSStatus checkResources(StaticCode *s)
 			if (!f || readFile(f, &content)) {
 				if (!optional)
 					err = errSecCSBadResource;
+			} else if (one && s->hashType != 1) {
+				err = errSecCSBadResource;   /* its SHA-1s aren't good enough for a newer code directory */
 			} else if (isType(h2, CFDataGetTypeID())) {
 				if (!hashMatches(CFDataGetBytePtr(h2), CFDataGetLength(h2), EVP_sha256(), CFDataGetBytePtr(content), CFDataGetLength(content)))
 					err = errSecCSBadResource;
@@ -569,8 +654,9 @@ static OSStatus checkResources(StaticCode *s)
  * collected leaf first. Chains aren't checked against any root store. */
 static OSStatus checkCMS(StaticCode *s)
 {
+	/* Only code that says it's ad hoc may do without. */
 	if (!s->cms || CFDataGetLength(s->cms) == 0)
-		return 0;
+		return (s->flags & kSecCodeSignatureAdhoc) ? 0 : errSecUnknownFormat;
 	const unsigned char *p = CFDataGetBytePtr(s->cms);
 	CMS_ContentInfo *cms = d2i_CMS_ContentInfo(NULL, &p, CFDataGetLength(s->cms));
 	if (!cms)
@@ -671,6 +757,11 @@ static OSStatus validate(StaticCode *s, SecCSFlags flags, SecRequirementRef req)
 	}
 	if (!err && s->bundle) {
 		CFURLRef info = bundleFile(s, CFSTR("Info.plist"));
+		char p[PATH_MAX];
+		if (info && CFURLGetFileSystemRepresentation(info, true, (UInt8 *)p, sizeof(p)) && access(p, F_OK)) {
+			CFRelease(info);
+			info = bundleFile(s, CFSTR("Resources/Info.plist"));
+		}
 		err = checkFileSlot(s, kSlotInfo, info);
 		if (info)
 			CFRelease(info);

@@ -416,6 +416,15 @@ XPC message. Apple-format trust exceptions and the old CSSM, search, and
 transform APIs remain unsupported; hardware keys and Apple assessment services
 also remain unavailable.
 
+## Signing code (2026-12-27)
+
+`SecCodeSigner.c` signs Mach-O files and bundles ad hoc, as Chrome and Electron do
+with the app bundles they make. `finch-codesigner-test` signs copies of itself with
+Apple's Security and with Finch's and compares every byte. Not supported, and refused
+with `errSecCSUnimplemented`: real identities, detached signatures, editing or keeping
+parts of an old signature, launch constraints, timestamps, requirements as text,
+32-bit code and main executables that aren't Mach-O.
+
 ## Shared authorization (2026-10-26)
 
 `authd` (`userland/authd`, Mach service `com.apple.authd`, started on demand by

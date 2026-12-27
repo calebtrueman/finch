@@ -1158,6 +1158,10 @@ all: $(OUT)/finch-coremediaio-test
 $(OUT)/finch-coremediaio-test: coremediaio-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-deprecated-declarations $< -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -framework CoreFoundation -framework Foundation -o $@
 
+all: $(OUT)/finch-codesigner-test
+$(OUT)/finch-codesigner-test: codesigner-test.c
+	$(CC) $(CFLAGS) $< -framework Security -framework CoreFoundation -o $@
+
 all: $(OUT)/finch-safariservices-test
 $(OUT)/finch-safariservices-test: safariservices-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-unused-value $< -framework SafariServices -framework AppKit -framework Foundation -o $@

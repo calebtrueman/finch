@@ -591,3 +591,4 @@ build/userland/libforcefeedback-plugin.dylib /usr/local/bin/libforcefeedback-plu
 build/userland/finch-corehaptics-test /usr/local/bin/finch-corehaptics-test
 build/userland/finch-coremediaio-test /usr/local/bin/finch-coremediaio-test
 build/userland/finch-safariservices-test /usr/local/bin/finch-safariservices-test
+build/userland/finch-codesigner-test /usr/local/bin/finch-codesigner-test
