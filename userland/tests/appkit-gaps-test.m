@@ -493,6 +493,42 @@ webkit_classes(void)
     out(@"  popover well %d", [well isKindOfClass:[NSColorWell class]]);
 }
 
+@interface NSView (Geometry)
+- (id)_observerForChangesInGeometryInWindow:(void (^)(NSView *))block;
+@end
+
+/* What tells SwiftUI's hosting views where they are: at once, at each change, and never once it is let go. */
+static void
+geometry_observers(void)
+{
+    out(@"geometry observers");
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100) styleMask:0 backing:NSBackingStoreBuffered defer:YES];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    __block int calls = 0;
+    __weak id over;
+    @autoreleasepool {
+        id observer = [view _observerForChangesInGeometryInWindow:^(NSView *v) { calls += v == view; }];
+        over = observer;
+        out(@"  asked %d", calls);
+        [window.contentView addSubview:view];
+        out(@"  added %d", calls);
+        [view setFrameOrigin:NSMakePoint(5, 5)];
+        out(@"  moved %d", calls);
+        [view setFrame:NSMakeRect(1, 1, 20, 20)];
+        out(@"  moved and resized %d", calls);
+        [view setFrameSize:NSMakeSize(30, 30)];
+        out(@"  resized %d", calls);
+        [window.contentView setFrameOrigin:NSMakePoint(13, 30)];
+        out(@"  superview moved %d", calls);
+        [view removeFromSuperview];
+        out(@"  removed %d", calls);
+        observer = nil;
+    }
+    calls = 0;
+    [view setFrameOrigin:NSMakePoint(9, 5)];
+    out(@"  let go %d %d", over == nil, calls);
+}
+
 int
 main(void)
 {
@@ -507,6 +543,7 @@ main(void)
         table_values();
         pasteboard_values();
         webkit_classes();
+        geometry_observers();
     }
     return 0;
 }

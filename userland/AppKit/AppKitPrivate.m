@@ -15,6 +15,8 @@
 
 #pragma mark - Geometry in window
 
+extern id objc_autoreleaseReturnValue(id object);
+
 @interface _FinchGeometryObserver : NSObject {
   @public
     id _view; /* (weak: who asked may keep the observer longer than the view) */
@@ -37,12 +39,15 @@ static NSHashTable *geometry_observers;
 void
 FinchViewGeometryInWindowDidChange(NSView *view)
 {
-    if (![geometry_observers count])
+    if (!geometry_observers)
         return;
-    for (_FinchGeometryObserver *o in [geometry_observers allObjects]) {
-        NSView *observed = objc_loadWeak(&o->_view);
-        if ([observed isDescendantOf:view])
-            o->_block(observed);
+    /* (the pool: an observer is over when its keeper lets go of it) */
+    @autoreleasepool {
+        for (_FinchGeometryObserver *o in [geometry_observers allObjects]) {
+            NSView *observed = objc_loadWeak(&o->_view);
+            if ([observed isDescendantOf:view])
+                o->_block(observed);
+        }
     }
 }
 
@@ -52,11 +57,14 @@ FinchViewGeometryInWindowDidChange(NSView *view)
 {
     if (!geometry_observers)
         geometry_observers = [[NSHashTable weakObjectsHashTable] retain];
-    _FinchGeometryObserver *o = [[[_FinchGeometryObserver alloc] init] autorelease];
+    _FinchGeometryObserver *o = [[_FinchGeometryObserver alloc] init];
     objc_storeWeak(&o->_view, self);
     o->_block = [block copy];
-    [geometry_observers addObject:o];
-    return o;
+    @autoreleasepool {
+        [geometry_observers addObject:o];
+    }
+    o->_block(self); /* (as Apple's, which tells where it is at once) */
+    return objc_autoreleaseReturnValue(o);
 }
 
 - (void)_updateLayerGeometryFromView {}

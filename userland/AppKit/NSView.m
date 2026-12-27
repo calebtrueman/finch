@@ -233,6 +233,7 @@ FinchViewIsSetUp(NSView *view)
         did_move_to_window(view, _window);
     FinchLayoutViewDidMoveToSuperview(view);
     [view viewDidMoveToSuperview];
+    FinchViewGeometryInWindowDidChange(view);
     [view setNeedsDisplay:YES];
     [view release];
 }
@@ -264,6 +265,7 @@ FinchViewIsSetUp(NSView *view)
     if (_window)
         did_move_to_window(self, nil);
     [self viewDidMoveToSuperview];
+    FinchViewGeometryInWindowDidChange(self);
     [self autorelease];
 }
 
@@ -623,13 +625,19 @@ FinchViewAppearanceDidChange(NSView *view, BOOL top)
 - (void)setBoundsRotation:(CGFloat)angle { _boundsRotation = angle; }
 - (void)rotateByAngle:(CGFloat)angle { _boundsRotation += angle; }
 
+/* (a view whose size changes next: its geometry changes once) */
+static NSView *resized_next;
+
 - (void)setFrame:(NSRect)frame
 {
     if (NSEqualRects(frame, _frame))
         return;
     BOOL posts = _f.postsFrame;
     _f.postsFrame = NO;
+    NSView *outer = resized_next;
+    resized_next = NSEqualSizes(frame.size, _frame.size) ? nil : self;
     [self setFrameOrigin:frame.origin];
+    resized_next = outer;
     [self setFrameSize:frame.size];
     _f.postsFrame = posts;
     if (posts)
@@ -646,7 +654,8 @@ FinchViewAppearanceDidChange(NSView *view, BOOL top)
     if (_superview)
         [_superview setNeedsDisplayInRect:_frame];
     FinchLayoutViewFrameDidChange(self);
-    FinchViewGeometryInWindowDidChange(self);
+    if (resized_next != self)
+        FinchViewGeometryInWindowDidChange(self);
     if (_f.postsFrame)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
 }
