@@ -301,6 +301,7 @@ run_loops(void)
     [l performSelector:@selector(b:) target:p argument:@1 order:1 modes:modes];
     [p performSelector:@selector(a:) withObject:@"later" afterDelay:0];
     [l cancelPerformSelectorsWithTarget:p];
+    usleep(20000);   /* (until the timer of "later" is due) */
     turn("cancelled all", NSDefaultRunLoopMode);
     [l performSelector:@selector(again:) target:p argument:@1 order:1 modes:modes];
     turn("again", NSDefaultRunLoopMode);
