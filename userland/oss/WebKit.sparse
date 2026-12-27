@@ -1,0 +1,9 @@
+# What tools/fetch-src.sh checks out of WebKit: JavaScriptCore and what it's built on.
+/*
+!/*/
+/Configurations/
+/Source/*
+!/Source/*/
+/Source/JavaScriptCore/
+/Source/WTF/
+/Source/bmalloc/

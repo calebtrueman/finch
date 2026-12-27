@@ -11,6 +11,7 @@ CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F
 
 all: $(OUT)/finch-constants-test
 all: $(OUT)/finch-foundation-private-test
+all: $(OUT)/finch-javascriptcore-test $(OUT)/finch-javascriptcore-swift-test
 all: $(OUT)/finch-cf-usernotification-test
 all: $(OUT)/finch-foundation-old-test
 all: $(OUT)/finch-swift-text-test
@@ -45,6 +46,12 @@ $(OUT)/finch-constants-test: constants-test.m ../../tools/constants/frameworks.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework Foundation $(CONSTANT_TEST_LINKS)
 
+$(OUT)/finch-javascriptcore-test: javascriptcore-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework JavaScriptCore -framework CoreGraphics
+$(OUT)/finch-javascriptcore-swift-test: javascriptcore-swift-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -swift-version 5 -O -warnings-as-errors -parse-as-library -o $@ $<
 $(OUT)/finch-media-player-test: media-player-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -fblocks -Wno-availability -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework MediaPlayer

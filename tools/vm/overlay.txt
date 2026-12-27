@@ -539,3 +539,5 @@ build/userland/finch-ca-animation-test /usr/local/bin/finch-ca-animation-test
 build/userland/finch-appkit-animation-window-test /usr/local/bin/finch-appkit-animation-window-test
 userland/tests/appkit-animation-window-test.expected /usr/local/share/finch/appkit-animation-window-test.expected
 build/userland/finch-appkit-animator-test /usr/local/bin/finch-appkit-animator-test
+build/userland/finch-javascriptcore-test /usr/local/bin/finch-javascriptcore-test
+build/userland/finch-javascriptcore-swift-test /usr/local/bin/finch-javascriptcore-swift-test

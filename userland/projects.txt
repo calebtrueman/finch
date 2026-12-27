@@ -79,3 +79,7 @@ Security        Security-61901.101.4
 #   swift-foundation                      swift-6.3.1-RELEASE
 #   swift-collections                     1.1.6
 #   swift (stdlib/public/Darwin overlays) swift-5.4-RELEASE, swift-5.2.5-RELEASE
+
+# WebKit: JavaScriptCore with WTF, bmalloc and libpas (userland/JavaScriptCore). Only the
+# folders in userland/oss/WebKit.sparse are fetched.
+WebKit          WebKit-7624.1.16.11.4

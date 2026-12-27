@@ -108,6 +108,8 @@ steps=(
     "CFNetwork|userland/CFNetwork/build.sh"
     "UniformTypeIdentifiers|userland/UniformTypeIdentifiers/build.sh"
     "CoreServices|userland/CoreServices/build.sh"
+    # JavaScriptCore, from Apple's WebKit (docs/design/WEBKIT.md)
+    "JavaScriptCore|userland/JavaScriptCore/build.sh"
     # CoreSpotlight: a local searchable-item index and query engine over Finch's Metadata layer.
     "CoreSpotlight|userland/CoreSpotlight/build.sh"
     "IOKit|userland/IOKit/build.sh"
