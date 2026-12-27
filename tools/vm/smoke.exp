@@ -5,7 +5,9 @@
 #   FINCH_INIT=0 expect tools/vm/smoke.exp   # the base image's launchd (tools/vm/run.sh)
 #   expect tools/vm/smoke.exp "cmd1" "cmd2"   # run these instead of the defaults
 # Exits non-zero on a failed command, timeout, early exit or dyld error.
+# (seconds for a command; FINCH_SMOKE_TIMEOUT for one that needs longer)
 set timeout 300
+if {[info exists env(FINCH_SMOKE_TIMEOUT)]} { set timeout $env(FINCH_SMOKE_TIMEOUT) }
 set send_slow {8 0.03}
 log_user 1
 set root [file normalize [file dirname [info script]]/../..]
@@ -13,6 +15,10 @@ set root [file normalize [file dirname [info script]]/../..]
 # a whole prompt arriving in one read does not look like a stalled shell.
 set prompt {[#$] (?:\x1b\[[0-9;?]*[A-Za-z])*$}
 
+# On a busy Mac expect sometimes reads an end of file from the terminal that isn't one (seen
+# while the banner is printed). It closes the terminal then, and that hang-up is what ends the
+# VM: only for that signal is the boot tried again.
+set boots 1
 spawn $root/tools/vm/run.sh
 # A kernel message printed just after the prompt hides it from the pattern (which wants the
 # prompt last): on a timeout, ask the shell for a fresh prompt before calling it a stall.
@@ -20,7 +26,14 @@ expect {
   -re $prompt {}
   "panic" { puts "\n### PANIC"; catch {send "\x01x"}; exit 2 }
   eof {
+    catch {close}
     catch {wait} reason
+    if {[lsearch $reason SIGHUP] >= 0 && $boots < 3} {
+      incr boots
+      puts "\n### the terminal closed by itself: starting the VM again"
+      spawn $root/tools/vm/run.sh
+      exp_continue
+    }
     puts "\n### VM exited before the shell started: $reason"
     exit 1
   }
