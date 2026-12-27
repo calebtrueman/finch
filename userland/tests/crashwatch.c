@@ -24,6 +24,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -223,6 +224,22 @@ crashwatch_sample(pid_t pid)
     fflush(stdout);
 }
 
+/* the process an exception's token stands for: the child, or one the child started */
+static pid_t
+token_pid(mach_port_t token)
+{
+    mach_port_t name = MACH_PORT_NULL;
+    int pid = 0;
+    if (task_identity_token_get_task_port(token, TASK_FLAVOR_NAME, &name) != KERN_SUCCESS)
+        return child;
+    if (pid_for_task(name, &pid) != KERN_SUCCESS || pid <= 0)
+        pid = child;
+    mach_port_deallocate(mach_task_self(), name);
+    if (pid != child)
+        printf("crash: in process %d, which %d started\n", pid, child);
+    return pid;
+}
+
 static void *
 watch(void *unused)
 {
@@ -247,7 +264,8 @@ watch(void *unused)
             if (task_identity_token_get_task_port(request.task_token.name, TASK_FLAVOR_CONTROL, &task) != KERN_SUCCESS &&
                 task_identity_token_get_task_port(request.task_token.name, TASK_FLAVOR_READ, &task) != KERN_SUCCESS &&
                 /* or by its pid: for root, when it allows debugging (get-task-allow) */
-                (!child || geteuid() != 0 || task_for_pid(mach_task_self(), child, &task) != KERN_SUCCESS))
+                (!child || geteuid() != 0 ||
+                 task_for_pid(mach_task_self(), token_pid(request.task_token.name), &task) != KERN_SUCCESS))
                 task = MACH_PORT_NULL;
             report_backtrace(task, &state);
             if (task != MACH_PORT_NULL)
@@ -283,9 +301,14 @@ crashwatch_spawnattr(posix_spawnattr_t *attr)
         pthread_create(&t, NULL, watch, NULL);
         pthread_detach(t);
     }
+    exception_mask_t mask = EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_BREAKPOINT |
+                            EXC_MASK_SOFTWARE | EXC_MASK_GUARD;
+    /* FINCH_CRASHWATCH=aborts: a process that ends itself with abort() too, and with it the
+       processes the program starts, which inherit these ports */
+    const char *which = getenv("FINCH_CRASHWATCH");
+    if (which && !strcmp(which, "aborts"))
+        mask |= EXC_MASK_CRASH;
     posix_spawnattr_setexceptionports_np(
-        attr,
-        EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_BREAKPOINT |
-            EXC_MASK_SOFTWARE | EXC_MASK_GUARD,
+        attr, mask,
         port, (exception_behavior_t)(EXCEPTION_STATE_IDENTITY_PROTECTED | MACH_EXCEPTION_CODES), ARM_THREAD_STATE64);
 }
