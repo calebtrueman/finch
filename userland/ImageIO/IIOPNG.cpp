@@ -11,7 +11,7 @@
  *   RGBA              alpha last, not premultiplied
  *   palette           8 bpp indexed over sRGB (RGBA when it has tRNS)
  */
-#include "ImageIOInternal.h"
+#include "IIOMetadata.h"
 #include <math.h>
 #include <png.h>
 #include <setjmp.h>
@@ -34,7 +34,6 @@ struct Header {
     uint32_t gamma = 0, chrm_v[8] = {}, ppx = 0, ppy = 0;
     std::vector<uint8_t> icc;
     std::vector<uint8_t> exif;
-    std::string xmp;
     bool ready = false;
 };
 
@@ -67,14 +66,13 @@ struct TextKey {
 const TextKey text_keys[] = {
     {"Title", &kCGImagePropertyPNGTitle},       {"Author", &kCGImagePropertyPNGAuthor},
     {"Description", &kCGImagePropertyPNGDescription}, {"Copyright", &kCGImagePropertyPNGCopyright},
-    {"Creation Time", &kCGImagePropertyPNGCreationTime}, {"Software", &kCGImagePropertyPNGSoftware},
+    {"CreationTime", &kCGImagePropertyPNGCreationTime}, {"Software", &kCGImagePropertyPNGSoftware},
     {"Disclaimer", &kCGImagePropertyPNGDisclaimer}, {"Warning", &kCGImagePropertyPNGWarning},
-    {"Source", &kCGImagePropertyPNGSource},     {"Comment", &kCGImagePropertyPNGComment},
+    {"ModificationTime", &kCGImagePropertyPNGModificationTime}, {"Source", &kCGImagePropertyPNGSource},     {"Comment", &kCGImagePropertyPNGComment},
 };
 
 void
-text_chunk(const char *type, const uint8_t *d, uint32_t len, IIODict &png, IIODict &iptc, IIODict &exif,
-           std::string &xmp)
+text_chunk(const char *type, const uint8_t *d, uint32_t len, IIODict &png, IIOBlocks &blocks)
 {
     const uint8_t *nul = (const uint8_t *)memchr(d, 0, len);
     if (!nul)
@@ -109,22 +107,19 @@ text_chunk(const char *type, const uint8_t *d, uint32_t len, IIODict &png, IIODi
         enc = kCFStringEncodingUTF8;
     }
     if (keyword == "XML:com.adobe.xmp") {
-        xmp.assign((const char *)text.data(), text.size());
+        blocks.xmp.assign((const char *)text.data(), text.size());
         return;
     }
     for (const TextKey &t : text_keys) {
         if (keyword != t.keyword)
             continue;
         png.str(*t.key, (const char *)text.data(), text.size(), enc);
-        if (keyword == "Title")
-            iptc.str(kCGImagePropertyIPTCObjectName, (const char *)text.data(), text.size(), enc);
-        if (keyword == "Comment")
-            exif.str(kCGImagePropertyExifUserComment, (const char *)text.data(), text.size(), enc);
+        blocks.text.push_back({keyword, (CFStringRef)CFRetain(CFDictionaryGetValue(png.d, *t.key))});
     }
 }
 
 void
-read_header(const uint8_t *p, size_t n, Header &h, IIODict *pngd, IIODict *iptc, IIODict *exifd)
+read_header(const uint8_t *p, size_t n, Header &h, IIODict *pngd, IIOBlocks *blocks)
 {
     size_t o = 8;
     while (o + 8 <= n) {
@@ -161,7 +156,7 @@ read_header(const uint8_t *p, size_t n, Header &h, IIODict *pngd, IIODict *iptc,
         } else if (!strcmp(type, "eXIf")) {
             h.exif.assign(d, d + len);
         } else if (pngd && (!strcmp(type, "tEXt") || !strcmp(type, "zTXt") || !strcmp(type, "iTXt"))) {
-            text_chunk(type, d, len, *pngd, *iptc, *exifd, h.xmp);
+            text_chunk(type, d, len, *pngd, *blocks);
         }
         o += 12 + (size_t)len;
     }
@@ -252,11 +247,12 @@ png_space(const Header &h, bool *named)
 } // namespace
 
 CFDictionaryRef
-IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation)
+IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation, CGMutableImageMetadataRef *tags)
 {
     Header h;
-    IIODict png, iptc, exifd;
-    read_header(p, n, h, &png, &iptc, &exifd);
+    IIODict png;
+    IIOBlocks blocks;
+    read_header(p, n, h, &png, &blocks);
     *ready = h.ready;
     *orientation = 0;
     if (!h.ready)
@@ -306,32 +302,18 @@ IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation)
     } else if (h.phys && h.ppx) {
         png.f32(kCGImagePropertyPNGPixelsAspectRatio, (float)h.ppy / (float)h.ppx);
     }
-    IIOExif e;
-    bool have_exif = !h.exif.empty() && IIOParseExif(h.exif.data(), h.exif.size(), e);
-    if (!h.xmp.empty()) {
-        IIOParseXMP(h.xmp.data(), h.xmp.size(), e);
-        have_exif = true;
-    }
+    blocks.exif = h.exif.data(), blocks.exif_size = h.exif.size();
+    CGMutableImageMetadataRef m;
+    IIOAddMetadataProperties(d, blocks, !(h.phys && h.phys_unit == 1), orientation, &m);
     double colorspace;
-    if (!named && !gray && IIOGetDouble(e.exif.d, kCGImagePropertyExifColorSpace, &colorspace) && colorspace == 1)
+    CFDictionaryRef exif = (CFDictionaryRef)CFDictionaryGetValue(d.d, kCGImagePropertyExifDictionary);
+    if (!named && !gray && IIOGetDouble(exif, kCGImagePropertyExifColorSpace, &colorspace) && colorspace == 1)
         d.str(kCGImagePropertyProfileName, "sRGB IEC61966-2.1", 17);
-    if (!e.creator_tool.empty())
-        png.str(kCGImagePropertyPNGSoftware, e.creator_tool.data(), e.creator_tool.size());
-    if (have_exif) {
-        /* text-derived Exif keys (UserComment) join the chunk's */
-        CFIndex k = CFDictionaryGetCount(exifd.d);
-        if (k) {
-            std::vector<const void *> keys(k), vals(k);
-            CFDictionaryGetKeysAndValues(exifd.d, keys.data(), vals.data());
-            for (CFIndex i = 0; i < k; i++)
-                CFDictionarySetValue(e.exif.d, keys[i], vals[i]);
-        }
-        IIOAddExif(d, e, !(h.phys && h.phys_unit == 1));
-        *orientation = e.orientation;
-    } else {
-        d.sub(kCGImagePropertyExifDictionary, exifd);
-    }
-    d.sub(kCGImagePropertyIPTCDictionary, iptc);
+    IIOAddPNGText(png, m);
+    if (tags)
+        *tags = m;
+    else
+        CFRelease(m);
     d.sub(kCGImagePropertyPNGDictionary, png);
     return d.copy();
 }
@@ -439,7 +421,7 @@ bool
 IIOPNGDecode(const uint8_t *p, size_t n, IIOPixels &out)
 {
     Header h;
-    read_header(p, n, h, NULL, NULL, NULL);
+    read_header(p, n, h, NULL, NULL);
     if (!h.ready || !h.w || !h.h || (uint64_t)h.w * h.h > (1u << 28))
         return false;
     Decode d;
@@ -478,7 +460,9 @@ struct PNGCodec : IIOCodec {
         count = 1;
         bool r;
         int o;
-        CFDictionaryRef d = IIOPNGCopyProperties(p, n, &r, &o);
+        CGMutableImageMetadataRef m = NULL;
+        CFDictionaryRef d = IIOPNGCopyProperties(p, n, &r, &o, &m);
+        metadata.push_back(m);
         ready.push_back(r);
         props.push_back(d);
         orientation.push_back(o);
@@ -590,6 +574,22 @@ IIOEncodePNG(CGImageRef im, const IIOEncodeOptions &opt, std::vector<uint8_t> &o
             }
     }
 
+    /* before libpng's setjmp */
+    const IIOWriteBlocks &blocks = *opt.blocks;
+    std::vector<uint8_t> exif = IIOWriteExif(blocks, w, h, !gray);
+    std::vector<png_text> text;
+    auto add_text = [&](const char *keyword, const std::string &s) {
+        png_text t = {};
+        t.compression = PNG_ITXT_COMPRESSION_NONE;
+        t.key = (png_charp)keyword;
+        t.text = (png_charp)s.c_str();
+        t.lang = t.lang_key = (png_charp) "";
+        text.push_back(t);
+    };
+    if (!blocks.xmp.empty())
+        add_text("XML:com.adobe.xmp", blocks.xmp);
+    for (auto &t : blocks.text)
+        add_text(t.first.c_str(), t.second);
     Encode e;
     e.out = &out;
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, &e, enc_error, png_warn_fn);
@@ -624,11 +624,12 @@ IIOEncodePNG(CGImageRef im, const IIOEncodeOptions &opt, std::vector<uint8_t> &o
                 }
             }
         }
-        if (opt.dpi_x > 0 && opt.dpi_y > 0)
-            png_set_pHYs(png, info, (png_uint_32)lround(opt.dpi_x / 0.0254), (png_uint_32)lround(opt.dpi_y / 0.0254),
-                         PNG_RESOLUTION_METER);
-        std::vector<uint8_t> exif = IIOMakeExif(w, h, !gray, opt.orientation, opt.dpi_x, opt.dpi_y);
+        if (blocks.dpi_x > 0 && blocks.dpi_y > 0)
+            png_set_pHYs(png, info, (png_uint_32)lround(fmin(blocks.dpi_x, 1e6) / 0.0254),
+                         (png_uint_32)lround(fmin(blocks.dpi_y, 1e6) / 0.0254), PNG_RESOLUTION_METER);
         png_set_eXIf_1(png, info, (png_uint_32)exif.size(), exif.data());
+        if (!text.empty())
+            png_set_text(png, info, text.data(), (int)text.size());
         png_write_info(png, info);
         int passes = opt.interlace ? png_set_interlace_handling(png) : 1;
         for (int pass = 0; pass < passes; pass++)

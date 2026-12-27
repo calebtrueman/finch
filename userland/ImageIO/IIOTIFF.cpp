@@ -19,7 +19,7 @@
  * (associated alpha) and sample format. LZW and PackBits are encoded as
  * libtiff encodes them, so the bytes match Apple's.
  */
-#include "ImageIOInternal.h"
+#include "IIOMetadata.h"
 #include <algorithm>
 #include <math.h>
 #include <string.h>
@@ -76,6 +76,7 @@ struct IFD {
     uint32_t resunit = 2;
     const uint8_t *icc = NULL;
     size_t icc_len = 0;
+    Entry xmp, iptc, photoshop;
     bool tiled() const { return tile_w && tile_h; }
 };
 
@@ -156,6 +157,9 @@ read_ifd(const Reader &r, size_t at, IFD &f, size_t *next)
         case 325: tiles_c = x; break;
         case 338: extra = x; break;
         case 339: sf = x; break;
+        case 700: f.xmp = x; break;
+        case 33723: f.iptc = x; break;
+        case 34377: f.photoshop = x; break;
         case 34675: f.icc = r.p + x.offset; f.icc_len = size; break;
         }
     }
@@ -399,9 +403,18 @@ struct TIFFCodec : IIOCodec {
                 CFStringRef name = IIOCopyICCDescription(f.icc, f.icc_len);
                 if (name) d.set(kCGImagePropertyProfileName, name);
             }
-            IIOExif e;
-            IIOParseTIFFIFD(p, n, f.at, e);
-            IIOAddExif(d, e, true);
+            IIOBlocks b;
+            b.exif = p, b.exif_size = n, b.ifd = f.at;
+            auto bytes = [&](const Entry &x) { return x.present ? type_size(x.type) * (size_t)x.count : 0; };
+            if (f.photoshop.present) IIOReadPhotoshop(p + f.photoshop.offset, bytes(f.photoshop), b);
+            if (f.iptc.present) {
+                b.has_iptc = true;
+                b.iptc.assign(p + f.iptc.offset, p + f.iptc.offset + bytes(f.iptc));
+            }
+            if (f.xmp.present) b.xmp.assign((const char *)p + f.xmp.offset, bytes(f.xmp));
+            CGMutableImageMetadataRef tags;
+            IIOAddMetadataProperties(d, b, true, NULL, &tags);
+            metadata.push_back(tags);
             props.push_back(d.copy());
             ready.push_back(final || f.offsets.empty() || f.offsets.back() + (f.counts.empty() ? 0 : f.counts.back()) <= n);
             orientation.push_back(f.orientation ? (int)f.orientation : 1);
@@ -851,8 +864,22 @@ IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncode
         o.align();
         size_t ifd = out.size();
         o.at32(link, (uint32_t)ifd);
-        bool dpi = opt.dpi_x > 0 && opt.dpi_y > 0 && !(opt.dpi_x == 72 && opt.dpi_y == 72);
-        uint16_t n = (uint16_t)(14 + (dpi ? 2 : 0) + (compression == 5 ? 1 : 0) + (s.alpha ? 1 : 0));
+        const IIOWriteBlocks &blocks = *opt.blocks;
+        bool dpi = blocks.dpi_x > 0 && blocks.dpi_y > 0 && !(blocks.dpi_x == 72 && blocks.dpi_y == 72);
+        /* the image's metadata: tags beside its own, and XMP, IPTC, EXIF and GPS */
+        std::vector<IIOEntry> more;
+        uint32_t unit = 2;
+        for (const IIOEntry &e : blocks.tiff) {
+            if (e.tag == 296) unit = e.value[1];
+            if (e.tag >= 269 && e.tag != 274 && e.tag != 282 && e.tag != 283 && e.tag != 296 && e.tag != 322 && e.tag != 323)
+                more.push_back(e);
+        }
+        if (!blocks.xmp.empty())
+            more.push_back({700, 1, (uint32_t)blocks.xmp.size(), {blocks.xmp.begin(), blocks.xmp.end()}});
+        if (!blocks.iptc.empty()) more.push_back({33723, 7, (uint32_t)blocks.iptc.size(), blocks.iptc});
+        if (!blocks.exif.empty()) more.push_back({0x8769, 4, 1, {0, 0, 0, 0}});
+        if (!blocks.gps.empty()) more.push_back({0x8825, 4, 1, {0, 0, 0, 0}});
+        uint16_t n = (uint16_t)(14 + (dpi ? 2 : 0) + (compression == 5 ? 1 : 0) + (s.alpha ? 1 : 0) + more.size());
         o.u16(n);
         /* the values that don't fit in their entries, after the IFD, in Apple's order */
         size_t extra = ifd + 2 + (size_t)n * 12 + 4;
@@ -863,7 +890,29 @@ IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncode
         size_t counts_size = strips > 1 ? strips * 4 : 0;
         size_t offsets_at = counts_at + counts_size;
         size_t sf_at = offsets_at + counts_size;
+        size_t more_at = sf_at + (s.spp > 2 ? s.spp * 2 : 0);
+        more_at = (more_at + 1) & ~(size_t)1;
+        std::vector<uint8_t> more_data;
+        size_t next_more = 0, exif_entry = 0, gps_entry = 0;
+        /* the metadata's entries that come before `tag` */
+        auto merge = [&](uint32_t tag) {
+            for (; next_more < more.size() && more[next_more].tag < tag; next_more++) {
+                const IIOEntry &e = more[next_more];
+                o.u16(e.tag), o.u16(e.type), o.u32(e.count);
+                if (e.tag == 0x8769) exif_entry = out.size();
+                if (e.tag == 0x8825) gps_entry = out.size();
+                if (e.value.size() <= 4) {
+                    for (size_t b = 0; b < 4; b++) o.u8(b < e.value.size() ? e.value[b] : 0);
+                } else {
+                    o.u32((uint32_t)(more_at + more_data.size()));
+                    more_data.insert(more_data.end(), e.value.begin(), e.value.end());
+                    more_data.resize((more_data.size() + 1) & ~(size_t)1);
+                }
+            }
+        };
+        std::sort(more.begin(), more.end(), [](const IIOEntry &a, const IIOEntry &b) { return a.tag < b.tag; });
         auto entry = [&](uint16_t tag, uint16_t type, uint32_t count, uint32_t value) {
+            merge(tag);
             o.u16(tag), o.u16(type), o.u32(count);
             if (type == 3 && count == 1) o.u16((uint16_t)value), o.u16(0);
             else if (type == 3 && count == 2) o.u16((uint16_t)value), o.u16((uint16_t)value);
@@ -876,7 +925,7 @@ IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncode
         entry(262, 3, 1, s.rgb ? 2 : 1);
         entry(266, 3, 1, 1);
         entry(273, 4, (uint32_t)strips, strips > 1 ? (uint32_t)offsets_at : offsets[0]);
-        entry(274, 3, 1, (uint32_t)(opt.orientation ? opt.orientation : 1));
+        entry(274, 3, 1, (uint32_t)(blocks.orientation ? blocks.orientation : 1));
         entry(277, 3, 1, (uint32_t)s.spp);
         entry(278, 3, 1, (uint32_t)rows_per_strip);
         entry(279, 4, (uint32_t)strips, strips > 1 ? (uint32_t)counts_at : counts[0]);
@@ -885,15 +934,16 @@ IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncode
             entry(283, 5, 1, (uint32_t)yres_at);
         }
         entry(284, 3, 1, 1);
-        entry(296, 3, 1, 2);
+        entry(296, 3, 1, unit);
         if (compression == 5) entry(317, 3, 1, 2);
         if (s.alpha) entry(338, 3, 1, s.associated ? 1 : 2);
         entry(339, 3, (uint32_t)s.spp, s.spp > 2 ? (uint32_t)sf_at : 1);
+        merge(0x10000);
         link = out.size();
         o.u32(0);
         if (dpi) {
-            rational_value(o, opt.dpi_x);
-            rational_value(o, opt.dpi_y);
+            rational_value(o, blocks.dpi_x);
+            rational_value(o, blocks.dpi_y);
         }
         if (s.spp > 2) {
             for (size_t c = 0; c < s.spp; c++) o.u16((uint16_t)s.bits);
@@ -906,6 +956,20 @@ IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std::vector<IIOEncode
         if (s.spp > 2)
             for (size_t c = 0; c < s.spp; c++) o.u16(1);
         o.align();
+        out.insert(out.end(), more_data.begin(), more_data.end());
+        if (exif_entry) {
+            o.at32(exif_entry, (uint32_t)out.size());
+            std::vector<IIOEntry> exif;
+            for (const IIOEntry &e : blocks.exif)
+                if (e.tag != 0xa002 && e.tag != 0xa003) exif.push_back(e);
+            exif.push_back({0xa002, 4, 1, {(uint8_t)(s.w >> 24), (uint8_t)(s.w >> 16), (uint8_t)(s.w >> 8), (uint8_t)s.w}});
+            exif.push_back({0xa003, 4, 1, {(uint8_t)(s.h >> 24), (uint8_t)(s.h >> 16), (uint8_t)(s.h >> 8), (uint8_t)s.h}});
+            IIOWriteIFD(out, exif);
+        }
+        if (gps_entry) {
+            o.at32(gps_entry, (uint32_t)out.size());
+            IIOWriteIFD(out, blocks.gps);
+        }
     }
     return true;
 }

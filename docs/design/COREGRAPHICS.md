@@ -356,7 +356,7 @@ The tests follow Foundation's:
   within 4 levels of Apple's (a different IDCT and upsampler), and on about
   700 PNGs and JPEGs from macOS itself the PNG pixels are identical.
 - Known gaps (ImageIO): Apple's CgBI ("crushed" iOS) PNGs are not read. No
-  HEIF or GIF writing yet; metadata (XMP) objects are empty.
+  HEIF writing.
 - 2026-10-10: TIFF, Finch's own (`IIOTIFF.cpp`; Skia has no TIFF codec).
   Reading: every IFD a frame; strips or tiles, contiguous or planar;
   uncompressed, LZW (with the horizontal predictor), PackBits and Deflate;
@@ -545,3 +545,22 @@ The tests follow Foundation's:
     between RGB and gray or CMYK data in cases Apple's refuses.
   - `cg-api-test` and `cg-overlay-test` compare all this with Apple's, using only displays
     that don't exist; `ws-test` checks the display calls on Finch's window server.
+- 2026-12-26: ImageIO writes GIFs, still and animated (`IIOGIF.cpp`): one
+  palette for all frames or one each, a caller's `ImageColorMap`, one
+  transparent colour, delays and loop count. `imageio-gif-test` compares
+  decoded pixels, timing and properties, and has each implementation read the
+  other's files. Left: half-transparent pixels round up to two levels apart,
+  scaled frames use another filter, and CMYK converts differently.
+- 2026-12-26: ImageIO metadata works as macOS's. `IIOXMP.cpp` reads (libxml2)
+  and writes XMP; `CGImageMetadata.cpp` has tags, paths and namespaces;
+  `IIOMetadata.cpp` turns EXIF, IPTC, XMP and PNG text into one set of tags
+  and back into the property dictionaries, by the tables in
+  `IIOMetadataTable.h`, and makes the blocks that JPEG, PNG, TIFF and GIF files
+  carry. `CGImageDestinationCopyImageSource` (`IIOEdit.cpp`) replaces or merges
+  metadata, turns or dates an image without touching its compressed data.
+  `imageio-metadata-test` compares 1,326 lines, across both implementations.
+  Where macOS's own result is plainly a mistake Finch keeps the right one:
+  every language of a text alternative keeps its own text (macOS repeats the
+  first), PNG keeps all authors, and changing the metadata of a PNG or TIFF
+  really replaces the old EXIF. A non-ASCII `UserComment` is written as
+  Unicode; macOS writes "?".

@@ -5,7 +5,7 @@
  * them out (RGBX with kCGImageAlphaNoneSkipLast, 8-bit gray, CMYK), and the
  * encoder with Apple's markers (JFIF, Exif, an ICC profile for non-sRGB).
  */
-#include "ImageIOInternal.h"
+#include "IIOMetadata.h"
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -64,7 +64,8 @@ read_header(const uint8_t *p, size_t n, Header &h)
         } else if (m == 0xe1 && dl >= 6 && !memcmp(d, "Exif\0\0", 6) && h.exif.empty()) {
             h.exif.assign(d + 6, d + dl);
         } else if (m == 0xe1 && dl >= 29 && !memcmp(d, "http://ns.adobe.com/xap/1.0/", 29)) {
-            h.xmp.assign((const char *)d + 29, dl - 29);
+            if (h.xmp.empty())
+                h.xmp.assign((const char *)d + 29, dl - 29);
         } else if (m == 0xed && dl >= 14 && !memcmp(d, "Photoshop 3.0", 14)) {
             h.photoshop.insert(h.photoshop.end(), d + 14, d + dl);
         } else if (m == 0xe2 && dl >= 14 && !memcmp(d, "ICC_PROFILE", 12)) {
@@ -166,24 +167,14 @@ struct JPEGCodec : IIOCodec {
         }
         if (h.progressive)
             jfif.b(kCGImagePropertyJFIFIsProgressive, true);
-        IIOExif e;
-        bool have_exif = !h.exif.empty() && IIOParseExif(h.exif.data(), h.exif.size(), e);
-        if (!h.xmp.empty()) {
-            IIOParseXMP(h.xmp.data(), h.xmp.size(), e);
-            have_exif = true;
-        }
-        IIODict iptc;
-        if (!h.photoshop.empty()) {
-            IIOParsePhotoshop(h.photoshop.data(), h.photoshop.size(), iptc, e);
-            have_exif = true;
-        }
-        d.sub(kCGImagePropertyIPTCDictionary, iptc);
-        bool dpi = false;
-        if (have_exif) {
-            IIOAddExif(d, e, true);
-            orientation[0] = e.orientation;
-            dpi = CFDictionaryContainsKey(d.d, kCGImagePropertyDPIWidth);
-        }
+        IIOBlocks b;
+        b.exif = h.exif.data(), b.exif_size = h.exif.size();
+        b.xmp = h.xmp;
+        IIOReadPhotoshop(h.photoshop.data(), h.photoshop.size(), b);
+        CGMutableImageMetadataRef tags;
+        IIOAddMetadataProperties(d, b, true, &orientation[0], &tags);
+        metadata.push_back(tags);
+        bool dpi = CFDictionaryContainsKey(d.d, kCGImagePropertyDPIWidth);
         if (!dpi && h.jfif && (h.density_unit == 1 || h.density_unit == 2) && h.xdensity && h.ydensity) {
             double k = h.density_unit == 2 ? 2.54 : 1;
             d.f32(kCGImagePropertyDPIWidth, (float)(h.xdensity * k));
@@ -318,6 +309,17 @@ IIOEncodeJPEG(CGImageRef im, const IIOEncodeOptions &opt, std::vector<uint8_t> &
                 px[(y * w + x) * nc + k] = (uint8_t)lround(v * 255);
             }
         }
+    /* before libjpeg's setjmp: EXIF, XMP and IPTC, each in its marker */
+    std::vector<uint8_t> markers[3];
+    static const char *const names[] = {"Exif\0", "http://ns.adobe.com/xap/1.0/", "Photoshop 3.0"};
+    static const size_t lengths[] = {6, 29, 14};
+    markers[0] = IIOWriteExif(*opt.blocks, w, h, nc == 3);
+    markers[1].assign(opt.blocks->xmp.begin(), opt.blocks->xmp.end());
+    if (!opt.blocks->iptc.empty())
+        markers[2] = IIOWritePhotoshop(opt.blocks->iptc);
+    for (size_t i = 0; i < 3; i++)
+        if (!markers[i].empty())
+            markers[i].insert(markers[i].begin(), names[i], names[i] + lengths[i]);
     jpeg_compress_struct cinfo;
     ErrorMgr err;
     cinfo.err = jpeg_std_error(&err.pub);
@@ -341,14 +343,15 @@ IIOEncodeJPEG(CGImageRef im, const IIOEncodeOptions &opt, std::vector<uint8_t> &
     cinfo.write_JFIF_header = TRUE;
     cinfo.JFIF_major_version = 1, cinfo.JFIF_minor_version = 1;
     cinfo.density_unit = 0;
-    bool dpi = opt.dpi_x > 0 && opt.dpi_y > 0;
-    cinfo.X_density = (UINT16)(dpi ? lround(opt.dpi_x) : 72);
-    cinfo.Y_density = (UINT16)(dpi ? lround(opt.dpi_y) : 72);
+    const IIOWriteBlocks &blocks = *opt.blocks;
+    bool dpi = blocks.dpi_x > 0 && blocks.dpi_y > 0;
+    cinfo.X_density = (UINT16)(dpi ? fmin(blocks.dpi_x, 65535) : 72);
+    cinfo.Y_density = (UINT16)(dpi ? fmin(blocks.dpi_y, 65535) : 72);
     cinfo.dct_method = JDCT_ISLOW;
     jpeg_start_compress(&cinfo, TRUE);
-    std::vector<uint8_t> exif = IIOMakeExif(w, h, nc == 3, opt.orientation, opt.dpi_x, opt.dpi_y);
-    exif.insert(exif.begin(), {'E', 'x', 'i', 'f', 0, 0});
-    jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exif.data(), (unsigned)exif.size());
+    for (size_t i = 0; i < 3; i++)
+        if (!markers[i].empty() && markers[i].size() <= 65533)  /* what doesn't fit is left out */
+            jpeg_write_marker(&cinfo, i == 2 ? JPEG_APP0 + 13 : JPEG_APP0 + 1, markers[i].data(), (unsigned)markers[i].size());
     CGColorSpaceRef cs = f.space;
     CFStringRef name = CGColorSpaceGetName(cs);
     if (!(name && CFEqual(name, kCGColorSpaceSRGB))) {

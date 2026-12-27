@@ -52,6 +52,15 @@ static const IIORuntimeClass source_class = {
     0, "CGImageSource", NULL, NULL, source_finalize, NULL, NULL, NULL, source_desc, NULL, NULL, 0,
 };
 
+CFDataRef
+IIOSourceCopyData(CGImageSourceRef s)
+{
+    pthread_mutex_lock(&s->lock);
+    CFDataRef d = s->data ? (CFDataRef)CFRetain(s->data) : NULL;
+    pthread_mutex_unlock(&s->lock);
+    return d;
+}
+
 CFTypeID
 CGImageSourceGetTypeID(void)
 {
@@ -339,7 +348,12 @@ CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef
 CGImageMetadataRef
 CGImageSourceCopyMetadataAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef options)
 {
-    return NULL;
+    CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(s, i, options);  /* reads the headers, and checks i */
+    if (!props)
+        return NULL;
+    CFRelease(props);
+    const std::vector<CGMutableImageMetadataRef> &m = s->codec->metadata;
+    return i < m.size() && m[i] ? CGImageMetadataCreateMutableCopy(m[i]) : CGImageMetadataCreateMutable();
 }
 
 CFDictionaryRef

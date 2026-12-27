@@ -339,7 +339,7 @@ lzw(std::vector<uint8_t> &out, const std::vector<uint8_t> &px, int min)
 
 bool
 IIOEncodeGIF(const std::vector<CGImageRef> &images, const std::vector<IIOGIFFrame> &frames, int loops, bool shared,
-             const std::string &xmp, std::vector<uint8_t> &out)
+             std::vector<uint8_t> &out)
 {
     size_t w = 0, h = 0, n = images.size();
     for (CGImageRef im : images)
@@ -420,7 +420,8 @@ IIOEncodeGIF(const std::vector<CGImageRef> &images, const std::vector<IIOGIFFram
         put16(out, (size_t)std::min(hundredths, 65535.0));
         out.push_back(clear ? (uint8_t)pal.transparent : 0);
         out.push_back(0);
-        if (!i && !xmp.empty()) {
+        const std::string &xmp = frames[i].xmp;
+        if (!xmp.empty()) {
             /* in ordinary sub-blocks, as Apple writes it, not as the bare
              * packet and "magic trailer" Adobe's specification describes */
             out.insert(out.end(), {0x21, 0xff, 11, 'X', 'M', 'P', ' ', 'D', 'a', 't', 'a', 'X', 'M', 'P'});

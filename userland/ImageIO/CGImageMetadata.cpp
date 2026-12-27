@@ -1,61 +1,43 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Image metadata tags and XMP packets, represented with Core Foundation
- * values and parsed as XML without resolving external resources. */
-#include "ImageIOInternal.h"
-#include <Block.h>
-#include <dispatch/dispatch.h>
-#include <libxml/parser.h>
+/*
+ * CGImageMetadata: tags held as trees of Core Foundation values, and the paths
+ * that name them ("dc:creator[0]", "exif:Flash.Fired", "dc:title[x-default]",
+ * "dc:title[fr]?xml:lang"). IIOXMP.cpp reads and writes them as XMP, and
+ * IIOMetadata.cpp has the map to the image property dictionaries.
+ */
+#include "IIOMetadata.h"
+#include <algorithm>
 #include <libxml/tree.h>
-#include <libxml/xmlwriter.h>
-#include <limits.h>
-#include <string>
-#include <vector>
-
-struct CGImageMetadata {
-    IIORuntimeBase base;
-    CFMutableArrayRef tags;
-    CFMutableDictionaryRef namespaces;
-};
-
-struct CGImageMetadataTag {
-    IIORuntimeBase base;
-    CFStringRef xmlns;
-    CFStringRef prefix;
-    CFStringRef name;
-    CGImageMetadataType type;
-    CFTypeRef value;
-    CFArrayRef qualifiers;
-};
 
 static CFTypeID metadata_type_id, tag_type_id;
+
+static CFStringRef copy_metadata_description(CFTypeRef cf);
+static CFStringRef copy_tag_description(CFTypeRef cf);
 
 static void
 metadata_finalize(CFTypeRef cf)
 {
-    CGImageMetadataRef metadata = (CGImageMetadataRef)cf;
-    if (metadata->tags)
-        CFRelease(metadata->tags);
-    if (metadata->namespaces)
-        CFRelease(metadata->namespaces);
+    CGImageMetadataRef m = (CGImageMetadataRef)cf;
+    for (CFTypeRef part : {(CFTypeRef)m->tags, (CFTypeRef)m->index, (CFTypeRef)m->namespaces, (CFTypeRef)m->registered})
+        if (part)
+            CFRelease(part);
 }
 
 static void
 tag_finalize(CFTypeRef cf)
 {
-    CGImageMetadataTagRef tag = (CGImageMetadataTagRef)cf;
-    if (tag->xmlns) CFRelease(tag->xmlns);
-    if (tag->prefix) CFRelease(tag->prefix);
-    if (tag->name) CFRelease(tag->name);
-    if (tag->value) CFRelease(tag->value);
-    if (tag->qualifiers) CFRelease(tag->qualifiers);
+    CGImageMetadataTagRef t = (CGImageMetadataTagRef)cf;
+    for (CFTypeRef part : {(CFTypeRef)t->xmlns, (CFTypeRef)t->prefix, (CFTypeRef)t->name, t->value, (CFTypeRef)t->qualifiers})
+        if (part)
+            CFRelease(part);
 }
 
 static const IIORuntimeClass metadata_class = {
-    0, "CGImageMetadata", NULL, NULL, metadata_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+    0, "CGImageMetadata", NULL, NULL, metadata_finalize, NULL, NULL, NULL, copy_metadata_description, NULL, NULL, 0,
 };
 
 static const IIORuntimeClass tag_class = {
-    0, "CGImageMetadataTag", NULL, NULL, tag_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+    0, "CGImageMetadataTag", NULL, NULL, tag_finalize, NULL, NULL, NULL, copy_tag_description, NULL, NULL, 0,
 };
 
 CFTypeID
@@ -70,194 +52,236 @@ CGImageMetadataTagGetTypeID(void)
     return IIOTypeRegister(&tag_class, &tag_type_id);
 }
 
-static std::string
-utf8(CFStringRef string)
+/* ---- values -------------------------------------------------------------- */
+
+static bool
+is_a(CFTypeRef v, CFTypeID type)
 {
-    if (!string)
-        return {};
-    CFIndex size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(string), kCFStringEncodingUTF8) + 1;
-    if (size <= 0)
-        return {};
-    std::string result((size_t)size, '\0');
-    if (!CFStringGetCString(string, &result[0], size, kCFStringEncodingUTF8))
-        return {};
-    result.resize(strlen(result.c_str()));
-    return result;
+    return v && CFGetTypeID(v) == type;
+}
+
+static bool is_string(CFTypeRef v) { return is_a(v, CFStringGetTypeID()); }
+static bool is_array(CFTypeRef v) { return is_a(v, CFArrayGetTypeID()); }
+static bool is_dict(CFTypeRef v) { return is_a(v, CFDictionaryGetTypeID()); }
+static bool is_tag(CFTypeRef v) { return is_a(v, CGImageMetadataTagGetTypeID()); }
+
+std::string
+IIOUTF8(CFStringRef s)
+{
+    std::string out;
+    if (!s)
+        return out;
+    CFRange all = CFRangeMake(0, CFStringGetLength(s));
+    CFIndex used = 0;
+    CFStringGetBytes(s, all, kCFStringEncodingUTF8, '?', false, NULL, 0, &used);
+    out.resize((size_t)used);
+    CFStringGetBytes(s, all, kCFStringEncodingUTF8, '?', false, (UInt8 *)&out[0], used, &used);
+    return out;
 }
 
 static CFStringRef
-string_from_utf8(const xmlChar *bytes)
+cfstring(const std::string &s)
 {
-    if (!bytes)
-        return NULL;
-    return CFStringCreateWithBytes(NULL, bytes, (CFIndex)xmlStrlen(bytes), kCFStringEncodingUTF8, false);
+    return CFStringCreateWithBytes(NULL, (const UInt8 *)s.data(), (CFIndex)s.size(), kCFStringEncodingUTF8, false);
 }
 
-static const char *
-known_prefix(CFStringRef xmlns)
+/* The keys of a structure, in order: a dictionary has none of its own. */
+static std::vector<CFStringRef>
+sorted_keys(CFDictionaryRef d)
 {
-    struct Pair { CFStringRef uri; const char *prefix; };
-    static const Pair pairs[] = {
-        {kCGImageMetadataNamespaceExif, "exif"},
-        {kCGImageMetadataNamespaceExifAux, "aux"},
-        {kCGImageMetadataNamespaceExifEX, "exifEX"},
-        {kCGImageMetadataNamespaceDublinCore, "dc"},
-        {kCGImageMetadataNamespaceIPTCCore, "Iptc4xmpCore"},
-        {kCGImageMetadataNamespaceIPTCExtension, "Iptc4xmpExt"},
-        {kCGImageMetadataNamespacePhotoshop, "photoshop"},
-        {kCGImageMetadataNamespaceTIFF, "tiff"},
-        {kCGImageMetadataNamespaceXMPBasic, "xmp"},
-        {kCGImageMetadataNamespaceXMPRights, "xmpRights"},
-    };
-    for (const Pair &pair : pairs)
-        if (CFEqual(xmlns, pair.uri))
-            return pair.prefix;
+    CFIndex n = CFDictionaryGetCount(d);
+    std::vector<const void *> keys((size_t)n);
+    CFDictionaryGetKeysAndValues(d, keys.data(), NULL);
+    std::vector<CFStringRef> out;
+    for (const void *k : keys)
+        if (is_string(k))
+            out.push_back((CFStringRef)k);
+    std::sort(out.begin(), out.end(), [](CFStringRef a, CFStringRef b) { return CFStringCompare(a, b, 0) == kCFCompareLessThan; });
+    return out;
+}
+
+/* ---- tags ---------------------------------------------------------------- */
+
+static const struct {
+    const char *prefix, *uri;
+} known[] = {
+    {"exif", "http://ns.adobe.com/exif/1.0/"},
+    {"dc", "http://purl.org/dc/elements/1.1/"},
+    {"iio", "http://ns.apple.com/ImageIO/1.0/"},
+    {"tiff", "http://ns.adobe.com/tiff/1.0/"},
+    {"xmpRights", "http://ns.adobe.com/xap/1.0/rights/"},
+    {"exifEX", "http://cipa.jp/exif/1.0/"},
+    {"aux", "http://ns.adobe.com/exif/1.0/aux/"},
+    {"crs", "http://ns.adobe.com/camera-raw-settings/1.0/"},
+    {"Iptc4xmpExt", "http://iptc.org/std/Iptc4xmpExt/2008-02-29/"},
+    {"Iptc4xmpCore", "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"},
+    {"photoshop", "http://ns.adobe.com/photoshop/1.0/"},
+    {"xmp", "http://ns.adobe.com/xap/1.0/"},
+    {"xml", "http://www.w3.org/XML/1998/namespace"},
+    {"mwg-rs", "http://www.metadataworkinggroup.com/schemas/regions/"},
+};
+static const size_t nknown = sizeof known / sizeof *known;
+
+/* The table's strings, made once. */
+static CFStringRef
+known_string(size_t i, bool uri)
+{
+    static CFStringRef strings[nknown][2];
+    static dispatch_once_t once;
+    dispatch_once_f(&once, NULL, [](void *) {
+        for (size_t k = 0; k < nknown; k++) {
+            strings[k][0] = CFStringCreateWithCString(NULL, known[k].prefix, kCFStringEncodingASCII);
+            strings[k][1] = CFStringCreateWithCString(NULL, known[k].uri, kCFStringEncodingASCII);
+        }
+    });
+    return strings[i][uri];
+}
+
+CFStringRef
+IIOKnownNamespace(const char *prefix)
+{
+    for (size_t i = 0; i < nknown; i++)
+        if (!strcmp(known[i].prefix, prefix))
+            return known_string(i, true);
     return NULL;
 }
 
 static CFStringRef
-copy_value(CFTypeRef value)
+known_prefix(CFStringRef uri)
 {
-    if (!value)
-        return NULL;
-    CFTypeID type = CFGetTypeID(value);
-    if (type == CFStringGetTypeID())
-        return (CFStringRef)CFRetain(value);
-    if (type == CFBooleanGetTypeID())
-        return CFStringCreateWithFormat(NULL, NULL, CFSTR("%@"), CFBooleanGetValue((CFBooleanRef)value) ? CFSTR("true") : CFSTR("false"));
-    if (type == CFNumberGetTypeID())
-        return CFStringCreateWithFormat(NULL, NULL, CFSTR("%@"), value);
+    for (size_t i = 0; i < nknown; i++)
+        if (CFEqual(known_string(i, true), uri))
+            return known_string(i, false);
     return NULL;
-}
-
-static CFTypeRef
-copy_container(CFTypeRef value, CGImageMetadataType type)
-{
-    if (!value)
-        return NULL;
-    if (type == kCGImageMetadataTypeString)
-        return copy_value(value);
-    if (type >= kCGImageMetadataTypeArrayUnordered && type <= kCGImageMetadataTypeAlternateText &&
-        CFGetTypeID(value) == CFArrayGetTypeID())
-        return CFArrayCreateCopy(NULL, (CFArrayRef)value);
-    if (type == kCGImageMetadataTypeStructure && CFGetTypeID(value) == CFDictionaryGetTypeID())
-        return CFDictionaryCreateCopy(NULL, (CFDictionaryRef)value);
-    return NULL;
-}
-
-static Boolean
-valid_name(CFStringRef name)
-{
-    std::string text = utf8(name);
-    return !text.empty() && xmlValidateNCName(BAD_CAST text.c_str(), 0) == 0;
 }
 
 static CGImageMetadataTagRef
-tag_create(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type, CFTypeRef value,
-    CFArrayRef qualifiers)
+tag_alloc(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type)
 {
-    if (!xmlns || !name || !value || !valid_name(name))
+    CGImageMetadataTagRef t = (CGImageMetadataTagRef)IIOTypeCreateInstance(CGImageMetadataTagGetTypeID(),
+                                                                           sizeof(struct CGImageMetadataTag));
+    if (!t)
         return NULL;
-    CFStringRef actualPrefix = prefix;
-    if (!actualPrefix) {
-        const char *known = known_prefix(xmlns);
-        if (!known)
-            return NULL;
-        actualPrefix = CFStringCreateWithCString(NULL, known, kCFStringEncodingUTF8);
-    } else {
-        CFRetain(actualPrefix);
-    }
-    if (!valid_name(actualPrefix)) {
-        CFRelease(actualPrefix);
-        return NULL;
-    }
+    t->xmlns = xmlns ? CFStringCreateCopy(NULL, xmlns) : NULL;
+    t->prefix = prefix ? CFStringCreateCopy(NULL, prefix) : NULL;
+    t->name = name ? CFStringCreateCopy(NULL, name) : NULL;
+    t->type = type;
+    return t;
+}
 
-    if (type == kCGImageMetadataTypeDefault) {
-        CFTypeID valueType = CFGetTypeID(value);
-        type = valueType == CFArrayGetTypeID() ? kCGImageMetadataTypeArrayOrdered :
-            valueType == CFDictionaryGetTypeID() ? kCGImageMetadataTypeStructure : kCGImageMetadataTypeString;
-    }
-    CFTypeRef saved = copy_container(value, type);
-    if (!saved) {
-        CFRelease(actualPrefix);
-        return NULL;
-    }
-    if (type == kCGImageMetadataTypeArrayUnordered || type == kCGImageMetadataTypeArrayOrdered ||
-        type == kCGImageMetadataTypeAlternateArray || type == kCGImageMetadataTypeAlternateText) {
-        CFArrayRef array = (CFArrayRef)saved;
-        for (CFIndex i = 0; i < CFArrayGetCount(array); i++) {
-            CFTypeRef item = CFArrayGetValueAtIndex(array, i);
-            CFTypeID itemType = CFGetTypeID(item);
-            if (itemType != CFStringGetTypeID() && itemType != CGImageMetadataTagGetTypeID()) {
-                CFRelease(saved);
-                CFRelease(actualPrefix);
-                return NULL;
+/* Strings inside a container become tags of their own; other values stay as they are. */
+static CFTypeRef
+copy_value(CFTypeRef value, CFStringRef xmlns, CFStringRef prefix)
+{
+    if (is_string(value))
+        return CFStringCreateCopy(NULL, (CFStringRef)value);
+    if (is_a(value, CFBooleanGetTypeID()))
+        return CFRetain(CFBooleanGetValue((CFBooleanRef)value) ? CFSTR("True") : CFSTR("False"));
+    if (is_a(value, CFNumberGetTypeID()))
+        return CFStringCreateWithFormat(NULL, NULL, CFSTR("%@"), value);
+    if (is_array(value)) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)value);
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)value, i);
+            if (is_string(item)) {
+                CFStringRef name = CFStringCreateWithFormat(NULL, NULL, CFSTR("[%ld]"), (long)i);
+                item = IIOTagCreate(xmlns, prefix, name, kCGImageMetadataTypeString, item, NULL);
+                CFRelease(name);
+                CFArrayAppendValue(a, item);
+                CFRelease(item);
+            } else {
+                CFArrayAppendValue(a, item);
             }
         }
-    } else if (type == kCGImageMetadataTypeStructure) {
-        CFDictionaryRef dictionary = (CFDictionaryRef)saved;
-        CFIndex count = CFDictionaryGetCount(dictionary);
-        std::vector<const void *> keys((size_t)count), values((size_t)count);
-        CFDictionaryGetKeysAndValues(dictionary, keys.data(), values.data());
-        for (CFIndex i = 0; i < count; i++) {
-            CFTypeID keyType = CFGetTypeID(keys[(size_t)i]);
-            CFTypeID valueType = CFGetTypeID(values[(size_t)i]);
-            if (keyType != CFStringGetTypeID() ||
-                (valueType != CFStringGetTypeID() && valueType != CGImageMetadataTagGetTypeID())) {
-                CFRelease(saved);
-                CFRelease(actualPrefix);
-                return NULL;
+        return a;
+    }
+    if (is_dict(value)) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                             &kCFTypeDictionaryValueCallBacks);
+        for (CFStringRef key : sorted_keys((CFDictionaryRef)value)) {
+            CFTypeRef item = CFDictionaryGetValue((CFDictionaryRef)value, key);
+            if (is_string(item)) {
+                item = IIOTagCreate(xmlns, prefix, key, kCGImageMetadataTypeString, item, NULL);
+                CFDictionarySetValue(d, key, item);
+                CFRelease(item);
+            } else {
+                CFDictionarySetValue(d, key, item);
             }
         }
-    } else if (type != kCGImageMetadataTypeString) {
-        CFRelease(saved);
-        CFRelease(actualPrefix);
-        return NULL;
+        return d;
     }
+    return NULL;
+}
 
-    CGImageMetadataTagRef tag = (CGImageMetadataTagRef)IIOTypeCreateInstance(CGImageMetadataTagGetTypeID(), sizeof(struct CGImageMetadataTag));
-    if (!tag) {
-        CFRelease(saved);
-        CFRelease(actualPrefix);
+CGImageMetadataTagRef
+IIOTagCreate(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type, CFTypeRef value, const char *lang)
+{
+    bool array = is_array(value), dict = is_dict(value);
+    if (is_a(value, CFNullGetTypeID()))  /* stands for a tag to be removed */
+        return tag_alloc(xmlns, prefix, name, kCGImageMetadataTypeInvalid);
+    if (!array && !dict && !is_string(value) && !is_a(value, CFBooleanGetTypeID()) && !is_a(value, CFNumberGetTypeID()))
         return NULL;
+    if (type == kCGImageMetadataTypeDefault)
+        type = array ? kCGImageMetadataTypeArrayOrdered : dict ? kCGImageMetadataTypeStructure : kCGImageMetadataTypeString;
+    CGImageMetadataTagRef t = tag_alloc(xmlns, prefix, name, type);
+    if (!t)
+        return NULL;
+    /* a value the type can't have leaves the tag without one */
+    bool fits = type == kCGImageMetadataTypeString ? !array && !dict : type == kCGImageMetadataTypeStructure || array;
+    if (fits)
+        t->value = copy_value(value, xmlns, prefix);
+    if (lang) {
+        CFStringRef l = CFStringCreateWithCString(NULL, lang, kCFStringEncodingUTF8);
+        if (l) {
+            CGImageMetadataTagRef q = IIOTagCreate(IIOKnownNamespace("xml"), CFSTR("xml"), CFSTR("lang"),
+                                                   kCGImageMetadataTypeString, l, NULL);
+            t->qualifiers = CFArrayCreate(NULL, (const void **)&q, 1, &kCFTypeArrayCallBacks);
+            CFRelease(q);
+            CFRelease(l);
+        }
     }
-    tag->xmlns = (CFStringRef)CFRetain(xmlns);
-    tag->prefix = actualPrefix;
-    tag->name = (CFStringRef)CFRetain(name);
-    tag->type = type;
-    tag->value = saved;
-    tag->qualifiers = qualifiers && CFArrayGetCount(qualifiers) ? CFArrayCreateCopy(NULL, qualifiers) : NULL;
-    return tag;
+    return t;
 }
 
 CGImageMetadataTagRef
 CGImageMetadataTagCreate(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type, CFTypeRef value)
 {
-    return tag_create(xmlns, prefix, name, type, value, NULL);
+    if (!xmlns || !name || !value || type < kCGImageMetadataTypeDefault || type > kCGImageMetadataTypeStructure)
+        return NULL;
+    if (!prefix && !(prefix = known_prefix(xmlns)))
+        return tag_alloc(NULL, NULL, NULL, kCGImageMetadataTypeInvalid);
+    return IIOTagCreate(xmlns, prefix, name, type, value, NULL);
+}
+
+static CFTypeRef
+retained(CFTypeRef cf)
+{
+    return cf ? CFRetain(cf) : NULL;
 }
 
 CFStringRef
 CGImageMetadataTagCopyNamespace(CGImageMetadataTagRef tag)
 {
-    return tag ? (CFStringRef)CFRetain(tag->xmlns) : NULL;
+    return tag ? (CFStringRef)retained(tag->xmlns) : NULL;
 }
 
 CFStringRef
 CGImageMetadataTagCopyPrefix(CGImageMetadataTagRef tag)
 {
-    return tag ? (CFStringRef)CFRetain(tag->prefix) : NULL;
+    return tag ? (CFStringRef)retained(tag->prefix) : NULL;
 }
 
 CFStringRef
 CGImageMetadataTagCopyName(CGImageMetadataTagRef tag)
 {
-    return tag ? (CFStringRef)CFRetain(tag->name) : NULL;
+    return tag ? (CFStringRef)retained(tag->name) : NULL;
 }
 
 CFTypeRef
 CGImageMetadataTagCopyValue(CGImageMetadataTagRef tag)
 {
-    return tag && tag->value ? CFRetain(tag->value) : NULL;
+    return tag ? retained(tag->value) : NULL;
 }
 
 CGImageMetadataType
@@ -269,760 +293,637 @@ CGImageMetadataTagGetType(CGImageMetadataTagRef tag)
 CFArrayRef
 CGImageMetadataTagCopyQualifiers(CGImageMetadataTagRef tag)
 {
-    return tag && tag->qualifiers ? CFArrayCreateCopy(NULL, tag->qualifiers) : NULL;
+    return tag ? (CFArrayRef)retained(tag->qualifiers) : NULL;
+}
+
+CFStringRef
+IIOTagLanguage(CGImageMetadataTagRef tag)
+{
+    if (!tag->qualifiers)
+        return NULL;
+    for (CFIndex i = 0; i < CFArrayGetCount(tag->qualifiers); i++) {
+        CGImageMetadataTagRef q = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(tag->qualifiers, i);
+        if (is_tag(q) && CFEqual(q->name, CFSTR("lang")) && CFEqual(q->prefix, CFSTR("xml")) && is_string(q->value))
+            return (CFStringRef)q->value;
+    }
+    return NULL;
+}
+
+CFStringRef
+IIOTagString(CGImageMetadataTagRef tag)
+{
+    for (int depth = 0; tag && depth < 8; depth++) {
+        if (is_string(tag->value))
+            return (CFStringRef)tag->value;
+        if (!is_array(tag->value) || !CFArrayGetCount((CFArrayRef)tag->value))
+            return NULL;
+        CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)tag->value, 0);
+        for (CFIndex i = 0; tag->type == kCGImageMetadataTypeAlternateText && i < CFArrayGetCount((CFArrayRef)tag->value); i++) {
+            CFTypeRef c = CFArrayGetValueAtIndex((CFArrayRef)tag->value, i);
+            CFStringRef lang = is_tag(c) ? IIOTagLanguage((CGImageMetadataTagRef)c) : NULL;
+            if (lang && CFEqual(lang, CFSTR("x-default"))) {
+                item = c;
+                break;
+            }
+        }
+        if (is_string(item))
+            return (CFStringRef)item;
+        tag = is_tag(item) ? (CGImageMetadataTagRef)item : NULL;
+    }
+    return NULL;
+}
+
+/* ---- the set of tags ------------------------------------------------------ */
+
+static CFStringRef
+copy_key(CFStringRef prefix, CFStringRef name)
+{
+    return CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), prefix, name);
+}
+
+static CGImageMetadataTagRef
+find_top(CGImageMetadataRef m, CFStringRef prefix, CFStringRef name)
+{
+    CFStringRef key = copy_key(prefix, name);
+    CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFDictionaryGetValue(m->index, key);
+    CFRelease(key);
+    return t;
+}
+
+CGImageMetadataTagRef
+IIOMetadataFind(CGImageMetadataRef m, const char *prefix, const char *name)
+{
+    CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s:%s"), prefix, name);
+    CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFDictionaryGetValue(m->index, key);
+    CFRelease(key);
+    return t;
+}
+
+void
+IIOMetadataPut(CGMutableImageMetadataRef m, CGImageMetadataTagRef tag, bool replace)
+{
+    if (!tag)
+        return;
+    if (tag->prefix && tag->name) {
+        CFStringRef key = copy_key(tag->prefix, tag->name);
+        CFTypeRef old = CFDictionaryGetValue(m->index, key);
+        if (!old) {
+            CFArrayAppendValue(m->tags, tag);
+            CFDictionarySetValue(m->index, key, tag);
+        } else if (replace && old != tag) {
+            CFIndex at = CFArrayGetFirstIndexOfValue(m->tags, CFRangeMake(0, CFArrayGetCount(m->tags)), old);
+            CFArraySetValueAtIndex(m->tags, at, tag);
+            CFDictionarySetValue(m->index, key, tag);
+        }
+        CFRelease(key);
+    }
+    CFRelease(tag);
 }
 
 static void
-register_common_namespaces(CGMutableImageMetadataRef metadata)
+remove_top(CGMutableImageMetadataRef m, CGImageMetadataTagRef t)
 {
-    struct Pair { CFStringRef prefix; CFStringRef uri; };
-    static const Pair pairs[] = {
-        {kCGImageMetadataPrefixExif, kCGImageMetadataNamespaceExif},
-        {kCGImageMetadataPrefixExifAux, kCGImageMetadataNamespaceExifAux},
-        {kCGImageMetadataPrefixExifEX, kCGImageMetadataNamespaceExifEX},
-        {kCGImageMetadataPrefixDublinCore, kCGImageMetadataNamespaceDublinCore},
-        {kCGImageMetadataPrefixIPTCCore, kCGImageMetadataNamespaceIPTCCore},
-        {kCGImageMetadataPrefixIPTCExtension, kCGImageMetadataNamespaceIPTCExtension},
-        {kCGImageMetadataPrefixPhotoshop, kCGImageMetadataNamespacePhotoshop},
-        {kCGImageMetadataPrefixTIFF, kCGImageMetadataNamespaceTIFF},
-        {kCGImageMetadataPrefixXMPBasic, kCGImageMetadataNamespaceXMPBasic},
-        {kCGImageMetadataPrefixXMPRights, kCGImageMetadataNamespaceXMPRights},
-    };
-    for (const Pair &pair : pairs)
-        CFDictionarySetValue(metadata->namespaces, pair.prefix, pair.uri);
+    CFStringRef key = copy_key(t->prefix, t->name);
+    CFArrayRemoveValueAtIndex(m->tags, CFArrayGetFirstIndexOfValue(m->tags, CFRangeMake(0, CFArrayGetCount(m->tags)), t));
+    CFDictionaryRemoveValue(m->index, key);
+    CFRelease(key);
+}
+
+void
+IIOMergeMetadata(CGMutableImageMetadataRef m, CGImageMetadataRef from)
+{
+    for (CFIndex i = 0; i < CFArrayGetCount(from->tags); i++) {
+        CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(from->tags, i);
+        CGImageMetadataTagRef old = t->value ? NULL : find_top(m, t->prefix, t->name);
+        if (t->value)
+            IIOMetadataPut(m, (CGImageMetadataTagRef)CFRetain(t), true);
+        else if (old)
+            remove_top(m, old);
+    }
 }
 
 CGMutableImageMetadataRef
 CGImageMetadataCreateMutable(void)
 {
-    CGMutableImageMetadataRef metadata = (CGMutableImageMetadataRef)IIOTypeCreateInstance(CGImageMetadataGetTypeID(), sizeof(struct CGImageMetadata));
-    if (!metadata)
+    CGMutableImageMetadataRef m = (CGMutableImageMetadataRef)IIOTypeCreateInstance(CGImageMetadataGetTypeID(),
+                                                                                   sizeof(struct CGImageMetadata));
+    if (!m)
         return NULL;
-    metadata->tags = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    metadata->namespaces = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    register_common_namespaces(metadata);
-    return metadata;
+    m->tags = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    m->index = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    m->namespaces = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    m->registered = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    for (size_t i = 0; i < nknown; i++)
+        CFDictionarySetValue(m->namespaces, known_string(i, false), known_string(i, true));
+    return m;
+}
+
+/* Tags are changed in place, so a copy needs its own all the way down. */
+static CFTypeRef
+deep_copy(CFTypeRef v)
+{
+    if (is_tag(v)) {
+        CGImageMetadataTagRef t = (CGImageMetadataTagRef)v, c = tag_alloc(t->xmlns, t->prefix, t->name, t->type);
+        c->value = t->value ? deep_copy(t->value) : NULL;
+        c->qualifiers = (CFArrayRef)retained(t->qualifiers);
+        return c;
+    }
+    if (is_array(v)) {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)v); i++) {
+            CFTypeRef item = deep_copy(CFArrayGetValueAtIndex((CFArrayRef)v, i));
+            CFArrayAppendValue(a, item);
+            CFRelease(item);
+        }
+        return a;
+    }
+    if (is_dict(v)) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)v);
+        for (CFStringRef key : sorted_keys((CFDictionaryRef)v)) {
+            CFTypeRef item = deep_copy(CFDictionaryGetValue((CFDictionaryRef)v, key));
+            CFDictionarySetValue(d, key, item);
+            CFRelease(item);
+        }
+        return d;
+    }
+    return CFRetain(v);
 }
 
 CGMutableImageMetadataRef
 CGImageMetadataCreateMutableCopy(CGImageMetadataRef source)
 {
-    if (!source || CFGetTypeID(source) != CGImageMetadataGetTypeID())
+    if (!is_a(source, CGImageMetadataGetTypeID()))
         return NULL;
-    CGMutableImageMetadataRef metadata = CGImageMetadataCreateMutable();
-    if (!metadata)
+    CGMutableImageMetadataRef m = CGImageMetadataCreateMutable();
+    if (!m)
         return NULL;
-    CFArrayRemoveAllValues(metadata->tags);
+    CFRelease(m->namespaces);
+    m->namespaces = CFDictionaryCreateMutableCopy(NULL, 0, source->namespaces);
+    CFRelease(m->registered);
+    m->registered = CFDictionaryCreateMutableCopy(NULL, 0, source->registered);
     for (CFIndex i = 0; i < CFArrayGetCount(source->tags); i++)
-        CFArrayAppendValue(metadata->tags, CFArrayGetValueAtIndex(source->tags, i));
-    CFDictionaryRemoveAllValues(metadata->namespaces);
-    CFIndex count = CFDictionaryGetCount(source->namespaces);
-    std::vector<const void *> keys((size_t)count), values((size_t)count);
-    CFDictionaryGetKeysAndValues(source->namespaces, keys.data(), values.data());
-    for (CFIndex i = 0; i < count; i++)
-        CFDictionarySetValue(metadata->namespaces, keys[(size_t)i], values[(size_t)i]);
-    return metadata;
+        IIOMetadataPut(m, (CGImageMetadataTagRef)deep_copy(CFArrayGetValueAtIndex(source->tags, i)), true);
+    return m;
 }
 
 CFArrayRef
-CGImageMetadataCopyTags(CGImageMetadataRef metadata)
+CGImageMetadataCopyTags(CGImageMetadataRef m)
 {
-    return metadata && metadata->tags ? CFArrayCreateCopy(NULL, metadata->tags) : NULL;
-}
-
-static CFStringRef
-path_for_tag(CGImageMetadataTagRef tag)
-{
-    return CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), tag->prefix, tag->name);
-}
-
-static CGImageMetadataTagRef
-find_top_tag(CGImageMetadataRef metadata, CFStringRef prefix, CFStringRef name)
-{
-    for (CFIndex i = 0; i < CFArrayGetCount(metadata->tags); i++) {
-        CGImageMetadataTagRef tag = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(metadata->tags, i);
-        if (CFEqual(tag->prefix, prefix) && CFEqual(tag->name, name))
-            return tag;
-    }
-    return NULL;
-}
-
-struct ParsedPath {
-    CFStringRef prefix = NULL;
-    CFStringRef name = NULL;
-    std::string suffix;
-};
-
-static bool
-parse_path(CFStringRef path, ParsedPath &out)
-{
-    std::string text = utf8(path);
-    size_t colon = text.find(':');
-    if (colon == std::string::npos || colon == 0 || colon + 1 >= text.size())
-        return false;
-    size_t end = text.find_first_of(".[?", colon + 1);
-    if (end == std::string::npos)
-        end = text.size();
-    if (end == colon + 1)
-        return false;
-    out.prefix = CFStringCreateWithBytes(NULL, (const UInt8 *)text.data(), (CFIndex)colon, kCFStringEncodingUTF8, false);
-    out.name = CFStringCreateWithBytes(NULL, (const UInt8 *)text.data() + colon + 1, (CFIndex)(end - colon - 1), kCFStringEncodingUTF8, false);
-    out.suffix = text.substr(end);
-    if (!out.prefix || !out.name) {
-        if (out.prefix) CFRelease(out.prefix);
-        if (out.name) CFRelease(out.name);
-        out.prefix = out.name = NULL;
-        return false;
-    }
-    return true;
-}
-
-static CGImageMetadataTagRef
-find_path(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    ParsedPath parsed;
-    if (!parse_path(path, parsed))
-        return NULL;
-    CGImageMetadataTagRef tag = parent ? parent : find_top_tag(metadata, parsed.prefix, parsed.name);
-    if (parent && (!CFEqual(parent->prefix, parsed.prefix) || !CFEqual(parent->name, parsed.name)))
-        tag = NULL;
-    CFRelease(parsed.prefix);
-    CFRelease(parsed.name);
-    if (!tag || !parsed.suffix.empty())
-        return NULL;
-    return tag;
-}
-
-CGImageMetadataTagRef
-CGImageMetadataCopyTagWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    if (!metadata || !path)
-        return NULL;
-    CGImageMetadataTagRef tag = find_path(metadata, parent, path);
-    return tag ? (CGImageMetadataTagRef)CFRetain(tag) : NULL;
-}
-
-CFStringRef
-CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    CGImageMetadataTagRef tag = CGImageMetadataCopyTagWithPath(metadata, parent, path);
-    if (!tag)
-        return NULL;
-    CFStringRef value = tag->type == kCGImageMetadataTypeString ? (CFStringRef)CFRetain(tag->value) : NULL;
-    CFRelease(tag);
-    return value;
-}
-
-static void
-set_error(CFErrorRef *error, CGImageMetadataErrors code)
-{
-    if (error)
-        *error = CFErrorCreate(NULL, kCFErrorDomainCGImageMetadata, code, NULL);
+    return m ? CFArrayCreateCopy(NULL, m->tags) : NULL;
 }
 
 bool
-CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef metadata, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *error)
+CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef m, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *error)
 {
     if (error)
         *error = NULL;
-    if (!metadata || !xmlns || !prefix || !valid_name(prefix) || CFStringGetLength(xmlns) == 0) {
-        set_error(error, kCGImageMetadataErrorBadArgument);
+    if (!m || !xmlns || !prefix) {
+        if (error)
+            *error = CFErrorCreate(NULL, kCFErrorDomainCGImageMetadata, kCGImageMetadataErrorBadArgument, NULL);
         return false;
     }
-    /* Apple accepts a prefix again with another URI and uses the new
-     * association for subsequent path operations. */
-    CFDictionarySetValue(metadata->namespaces, prefix, xmlns);
+    /* a prefix may move to another namespace, but a namespace registered here has one prefix */
+    CFStringRef conflict = (CFStringRef)CFDictionaryGetValue(m->registered, xmlns);
+    if (conflict && !CFEqual(conflict, prefix)) {
+        if (error) {
+            CFStringRef text = CFStringCreateWithFormat(
+                NULL, NULL, CFSTR("Error: Cannot register the prefix '%@', '%@' is already associated with the prefix '%@'."),
+                prefix, xmlns, conflict);
+            CFStringRef key = CFSTR("NSDescription");
+            CFDictionaryRef info = CFDictionaryCreate(NULL, (const void **)&key, (const void **)&text, 1,
+                                                      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            *error = CFErrorCreate(NULL, kCFErrorDomainCGImageMetadata, kCGImageMetadataErrorPrefixConflict, info);
+            CFRelease(info);
+            CFRelease(text);
+        }
+        return false;
+    }
+    CFStringRef p = CFStringCreateCopy(NULL, prefix), u = CFStringCreateCopy(NULL, xmlns);
+    CFDictionarySetValue(m->namespaces, p, u);
+    if (!known_prefix(u))
+        CFDictionaryAddValue(m->registered, u, p);
+    CFRelease(p);
+    CFRelease(u);
     return true;
 }
 
-static void
-replace_top_tag(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef oldTag, CGImageMetadataTagRef newTag)
-{
-    if (oldTag) {
-        CFIndex index = CFArrayGetFirstIndexOfValue(metadata->tags, CFRangeMake(0, CFArrayGetCount(metadata->tags)), oldTag);
-        if (index >= 0)
-            CFArraySetValueAtIndex(metadata->tags, index, newTag);
-    } else {
-        CFArrayAppendValue(metadata->tags, newTag);
-    }
-}
+/* ---- paths ---------------------------------------------------------------- */
 
-bool
-CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag)
-{
-    if (!metadata || !path || !tag || parent)
-        return false;
-    ParsedPath parsed;
-    if (!parse_path(path, parsed))
-        return false;
-    CFTypeRef registered = CFDictionaryGetValue(metadata->namespaces, tag->prefix);
-    bool direct = parsed.suffix.empty() && CFEqual(parsed.prefix, tag->prefix) && CFEqual(parsed.name, tag->name) &&
-        registered && CFEqual(registered, tag->xmlns);
-    if (direct) {
-        CGImageMetadataTagRef old = find_top_tag(metadata, parsed.prefix, parsed.name);
-        replace_top_tag(metadata, old, tag);
-    }
-    CFRelease(parsed.prefix);
-    CFRelease(parsed.name);
-    return direct;
-}
+namespace {
 
-bool
-CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value)
-{
-    if (!metadata || parent || !path || !value)
-        return false;
-    ParsedPath parsed;
-    if (!parse_path(path, parsed))
-        return false;
-    CFStringRef xmlns = (CFStringRef)CFDictionaryGetValue(metadata->namespaces, parsed.prefix);
-    bool ok = false;
-    if (xmlns && parsed.suffix.empty()) {
-        CGImageMetadataTagRef made = tag_create(xmlns, parsed.prefix, parsed.name, kCGImageMetadataTypeDefault, value, NULL);
-        if (made) {
-            CGImageMetadataTagRef old = find_top_tag(metadata, parsed.prefix, parsed.name);
-            replace_top_tag(metadata, old, made);
-            CFRelease(made);
-            ok = true;
-        }
-    }
-    CFRelease(parsed.prefix);
-    CFRelease(parsed.name);
-    return ok;
-}
-
-bool
-CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    if (!metadata || parent || !path)
-        return false;
-    ParsedPath parsed;
-    if (!parse_path(path, parsed))
-        return false;
-    CGImageMetadataTagRef tag = parsed.suffix.empty() ? find_top_tag(metadata, parsed.prefix, parsed.name) : NULL;
-    if (tag) {
-        CFIndex index = CFArrayGetFirstIndexOfValue(metadata->tags, CFRangeMake(0, CFArrayGetCount(metadata->tags)), tag);
-        if (index >= 0)
-            CFArrayRemoveValueAtIndex(metadata->tags, index);
-    }
-    CFRelease(parsed.prefix);
-    CFRelease(parsed.name);
-    return tag != NULL;
-}
-
-static bool
-enumerate_one(CFStringRef path, CGImageMetadataTagRef tag, CGImageMetadataTagBlock block, bool recursive)
-{
-    if (!block(path, tag))
-        return false;
-    if (!recursive)
-        return true;
-    if (tag->type == kCGImageMetadataTypeStructure) {
-        CFDictionaryRef values = (CFDictionaryRef)tag->value;
-        CFIndex count = CFDictionaryGetCount(values);
-        std::vector<const void *> keys((size_t)count), items((size_t)count);
-        CFDictionaryGetKeysAndValues(values, keys.data(), items.data());
-        for (CFIndex i = 0; i < count; i++) {
-            if (CFGetTypeID(items[(size_t)i]) != CGImageMetadataTagGetTypeID())
-                continue;
-            CGImageMetadataTagRef child = (CGImageMetadataTagRef)items[(size_t)i];
-            CFStringRef childPath = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@.%@:%@"), path, child->prefix, child->name);
-            bool keepGoing = enumerate_one(childPath, child, block, true);
-            CFRelease(childPath);
-            if (!keepGoing)
-                return false;
-        }
-    } else if (tag->type >= kCGImageMetadataTypeArrayUnordered && tag->type <= kCGImageMetadataTypeAlternateText) {
-        CFArrayRef values = (CFArrayRef)tag->value;
-        for (CFIndex i = 0; i < CFArrayGetCount(values); i++) {
-            CFTypeRef item = CFArrayGetValueAtIndex(values, i);
-            if (CFGetTypeID(item) != CGImageMetadataTagGetTypeID())
-                continue;
-            CGImageMetadataTagRef child = (CGImageMetadataTagRef)item;
-            CFStringRef childPath = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@[%ld]"), path, i);
-            bool keepGoing = enumerate_one(childPath, child, block, true);
-            CFRelease(childPath);
-            if (!keepGoing)
-                return false;
-        }
-    }
-    return true;
-}
-
-void
-CGImageMetadataEnumerateTagsUsingBlock(CGImageMetadataRef metadata, CFStringRef rootPath, CFDictionaryRef options, CGImageMetadataTagBlock block)
-{
-    if (!metadata || !block)
-        return;
-    bool recursive = options && CFDictionaryGetValue(options, kCGImageMetadataEnumerateRecursively) &&
-        CFBooleanGetValue((CFBooleanRef)CFDictionaryGetValue(options, kCGImageMetadataEnumerateRecursively));
-    if (rootPath && CFStringGetLength(rootPath)) {
-        CGImageMetadataTagRef root = CGImageMetadataCopyTagWithPath(metadata, NULL, rootPath);
-        if (root) {
-            enumerate_one(rootPath, root, block, recursive);
-            CFRelease(root);
-        }
-        return;
-    }
-    for (CFIndex i = 0; i < CFArrayGetCount(metadata->tags); i++) {
-        CGImageMetadataTagRef tag = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(metadata->tags, i);
-        CFStringRef path = path_for_tag(tag);
-        bool keepGoing = enumerate_one(path, tag, block, recursive);
-        CFRelease(path);
-        if (!keepGoing)
-            break;
-    }
-}
-
-struct ImagePropertyMap {
-    CFStringRef dictionary;
-    CFStringRef property;
-    CFStringRef xmlns;
-    CFStringRef prefix;
-    CFStringRef name;
+struct Step {
+    enum Kind { Field, Index, Language } kind;
+    std::string prefix, name;  /* Field: the prefix may be empty; Language: the name is the language */
+    CFIndex index;
 };
 
-static const ImagePropertyMap image_properties[] = {
-    {kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, CFSTR("Orientation")},
-    {kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFMake, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, CFSTR("Make")},
-    {kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFModel, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, CFSTR("Model")},
-    {kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFSoftware, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, CFSTR("Software")},
-    {kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFDateTime, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, CFSTR("DateTime")},
-    {kCGImagePropertyExifDictionary, kCGImagePropertyExifDateTimeOriginal, kCGImageMetadataNamespacePhotoshop, kCGImageMetadataPrefixPhotoshop, CFSTR("DateCreated")},
+struct Path {
+    std::vector<Step> steps;
+    std::string qualifier;
 };
 
-static const ImagePropertyMap *
-property_map(CFStringRef dictionary, CFStringRef property)
+bool
+valid_name(const std::string &s)
 {
-    for (const ImagePropertyMap &map : image_properties)
-        if (CFEqual(dictionary, map.dictionary) && CFEqual(property, map.property))
-            return &map;
-    return NULL;
+    return !s.empty() && !memchr(s.data(), 0, s.size()) && xmlValidateNCName(BAD_CAST s.c_str(), 0) == 0;
+}
+
+bool
+parse_name(const std::string &s, Step &step)
+{
+    step.kind = Step::Field;
+    size_t colon = s.find(':');
+    step.prefix = colon == std::string::npos ? "" : s.substr(0, colon);
+    step.name = colon == std::string::npos ? s : s.substr(colon + 1);
+    return valid_name(step.name) && (colon == std::string::npos || valid_name(step.prefix));
+}
+
+/* field { "[" index or language "]" | "." field } [ "?" qualifier ]; from a parent it may start with "[". */
+bool
+parse_path(CFStringRef path, bool relative, Path &out)
+{
+    std::string s = IIOUTF8(path);
+    size_t at = 0;
+    while (at < s.size()) {
+        Step step = {Step::Field, "", "", 0};
+        if (s[at] == '?') {
+            out.qualifier = s.substr(at + 1);
+            Step q;
+            return !out.steps.empty() && parse_name(out.qualifier, q);
+        }
+        if (s[at] == '[') {
+            size_t end = s.find(']', at);
+            if (end == std::string::npos || end == at + 1 || (out.steps.empty() && !relative))
+                return false;
+            std::string in = s.substr(at + 1, end - at - 1);
+            if (in.find_first_not_of("0123456789") == std::string::npos) {
+                if (in.size() > 9)
+                    return false;
+                step.kind = Step::Index, step.index = atol(in.c_str());
+            } else if (isalpha((unsigned char)in[0]) && in.size() > 1 &&
+                       in.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") == std::string::npos) {
+                step.kind = Step::Language, step.name = in;
+            } else {
+                return false;
+            }
+            at = end + 1;
+        } else {
+            if (!out.steps.empty()) {
+                if (s[at] != '.')
+                    return false;
+                at++;
+            }
+            size_t end = std::min(s.find_first_of(".[?", at), s.size());
+            if (!parse_name(s.substr(at, end - at), step))
+                return false;
+            at = end;
+        }
+        out.steps.push_back(step);
+        if (out.steps.size() > 64)
+            return false;
+    }
+    return !out.steps.empty() && (relative || !out.steps[0].prefix.empty());
+}
+
+/* An item's place in an array of language alternatives, or -1. */
+CFIndex
+language_index(CFArrayRef a, const std::string &lang)
+{
+    for (CFIndex i = 0; i < CFArrayGetCount(a); i++) {
+        CFTypeRef item = CFArrayGetValueAtIndex(a, i);
+        CFStringRef l = is_tag(item) ? IIOTagLanguage((CGImageMetadataTagRef)item) : NULL;
+        if (l && IIOUTF8(l) == lang)
+            return i;
+    }
+    return -1;
+}
+
+/* One step down from a tag; borrowed. */
+CGImageMetadataTagRef
+child(CGImageMetadataTagRef t, const Step &step)
+{
+    CFTypeRef found = NULL;
+    if (step.kind == Step::Field && is_dict(t->value)) {
+        CFStringRef name = cfstring(step.name);
+        found = CFDictionaryGetValue((CFDictionaryRef)t->value, name);  /* whatever prefix the path gives */
+        CFRelease(name);
+    } else if (step.kind != Step::Field && is_array(t->value)) {
+        CFArrayRef a = (CFArrayRef)t->value;
+        CFIndex i = step.kind == Step::Index ? step.index : language_index(a, step.name);
+        if (i >= 0 && i < CFArrayGetCount(a))
+            found = CFArrayGetValueAtIndex(a, i);
+    }
+    return is_tag(found) ? (CGImageMetadataTagRef)found : NULL;
 }
 
 CGImageMetadataTagRef
-CGImageMetadataCopyTagMatchingImageProperty(CGImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName)
+top_tag(CGImageMetadataRef m, const Step &step)
 {
-    if (!metadata || !dictionaryName || !propertyName)
+    CFStringRef prefix = cfstring(step.prefix), name = cfstring(step.name);
+    CGImageMetadataTagRef t = find_top(m, prefix, name);
+    CFRelease(prefix);
+    CFRelease(name);
+    return t;
+}
+
+/* The tag a path leads to, without its qualifier; borrowed. */
+CGImageMetadataTagRef
+find_path(CGImageMetadataRef m, CGImageMetadataTagRef parent, const Path &path)
+{
+    CGImageMetadataTagRef t = parent;
+    for (size_t i = 0; i < path.steps.size(); i++) {
+        t = t ? child(t, path.steps[i]) : top_tag(m, path.steps[i]);
+        if (!t)
+            return NULL;
+    }
+    return t;
+}
+
+/* What a set puts at the end of a path: a value, or a tag that takes the place's name. */
+struct Leaf {
+    CFTypeRef value;
+    CGImageMetadataTagRef tag;
+};
+
+/*
+ * The tag at steps[at - 1] with the leaf set below it: `old` changed in place,
+ * or a new tag when there was none. NULL if the path doesn't fit. Owned.
+ */
+CGImageMetadataTagRef
+set_below(CGImageMetadataTagRef old, CFStringRef xmlns, CFStringRef prefix, CFStringRef name, const char *lang,
+          const std::vector<Step> &steps, size_t at, const Leaf &leaf)
+{
+    if (at == steps.size()) {
+        if (!leaf.tag)
+            return IIOTagCreate(xmlns, prefix, name, kCGImageMetadataTypeDefault, leaf.value, lang);
+        CGImageMetadataTagRef src = leaf.tag, t = tag_alloc(src->xmlns, src->prefix, name, src->type);
+        t->value = src->value ? deep_copy(src->value) : NULL;
+        t->qualifiers = (CFArrayRef)retained(src->qualifiers);
+        return t;
+    }
+    const Step &step = steps[at];
+    CGImageMetadataTagRef made = NULL;
+    if (step.kind == Step::Field) {
+        if (old && !is_dict(old->value))
+            return NULL;
+        CFStringRef field = cfstring(step.name);
+        CFTypeRef was = old ? CFDictionaryGetValue((CFDictionaryRef)old->value, field) : NULL;
+        CGImageMetadataTagRef item = is_tag(was) ? (CGImageMetadataTagRef)was : NULL;
+        made = set_below(item, item ? item->xmlns : xmlns, item ? item->prefix : prefix, field, NULL, steps, at + 1, leaf);
+        if (made) {
+            CFMutableDictionaryRef d = old ? CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)old->value)
+                                           : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                                       &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(d, field, made);
+            CFRelease(made);
+            made = old ? (CGImageMetadataTagRef)CFRetain(old) : tag_alloc(xmlns, prefix, name, kCGImageMetadataTypeStructure);
+            if (made->value)
+                CFRelease(made->value);
+            made->value = d;
+        }
+        CFRelease(field);
+        return made;
+    }
+
+    if (old && !is_array(old->value))
         return NULL;
-    const ImagePropertyMap *map = property_map(dictionaryName, propertyName);
-    if (!map)
+    CFArrayRef items = old ? (CFArrayRef)old->value : NULL;
+    CFIndex n = items ? CFArrayGetCount(items) : 0;
+    bool by_lang = step.kind == Step::Language;
+    if (by_lang && ((old && old->type != kCGImageMetadataTypeAlternateText) || at + 1 != steps.size()))
         return NULL;
-    CFStringRef path = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), map->prefix, map->name);
-    CGImageMetadataTagRef tag = CGImageMetadataCopyTagWithPath(metadata, NULL, path);
-    CFRelease(path);
-    return tag;
+    CFIndex i = by_lang ? (items ? language_index(items, step.name) : -1) : step.index;
+    if (i < 0)
+        i = n;
+    if (i > n)
+        return NULL;
+    CFTypeRef was = i < n ? CFArrayGetValueAtIndex(items, i) : NULL;
+    CGImageMetadataTagRef item = is_tag(was) ? (CGImageMetadataTagRef)was : NULL;
+    CFStringRef field = cfstring("[" + (by_lang ? step.name : std::to_string(i)) + "]");
+    std::string kept = item && IIOTagLanguage(item) ? IIOUTF8(IIOTagLanguage(item)) : "";
+    made = set_below(item, item ? item->xmlns : xmlns, item ? item->prefix : prefix, field,
+                     by_lang ? step.name.c_str() : kept.empty() ? NULL : kept.c_str(), steps, at + 1, leaf);
+    CFRelease(field);
+    if (!made)
+        return NULL;
+    CFMutableArrayRef a = items ? CFArrayCreateMutableCopy(NULL, 0, items) : CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFArrayReplaceValues(a, CFRangeMake(i, i < n ? 1 : 0), (const void **)&made, 1);
+    CFRelease(made);
+    made = old ? (CGImageMetadataTagRef)CFRetain(old)
+               : tag_alloc(xmlns, prefix, name, by_lang ? kCGImageMetadataTypeAlternateText : kCGImageMetadataTypeArrayOrdered);
+    if (made->value)
+        CFRelease(made->value);
+    made->value = a;
+    return made;
 }
 
 bool
-CGImageMetadataSetValueMatchingImageProperty(CGMutableImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName, CFTypeRef value)
+set_path(CGMutableImageMetadataRef m, CGImageMetadataTagRef parent, const Path &path, const Leaf &leaf)
 {
-    if (!metadata || !dictionaryName || !propertyName || !value)
-        return false;
-    const ImagePropertyMap *map = property_map(dictionaryName, propertyName);
-    if (!map)
-        return false;
-    CFStringRef path = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), map->prefix, map->name);
-    bool ok = CGImageMetadataSetValueWithPath(metadata, NULL, path, value);
-    CFRelease(path);
-    return ok;
-}
-
-static bool
-write_xml_value(xmlTextWriterPtr writer, CGImageMetadataTagRef tag, unsigned depth)
-{
-    if (depth > 64)
-        return false;
-    std::string prefix = utf8(tag->prefix), name = utf8(tag->name), xmlns = utf8(tag->xmlns);
-    std::string qname = prefix + ":" + name;
-    if (xmlTextWriterStartElement(writer, BAD_CAST qname.c_str()) < 0 ||
-        xmlTextWriterWriteAttribute(writer, BAD_CAST ("xmlns:" + prefix).c_str(), BAD_CAST xmlns.c_str()) < 0)
-        return false;
-    if (tag->type == kCGImageMetadataTypeString) {
-        std::string value = utf8((CFStringRef)tag->value);
-        if (xmlTextWriterWriteString(writer, BAD_CAST value.c_str()) < 0)
-            return false;
-    } else if (tag->type >= kCGImageMetadataTypeArrayUnordered && tag->type <= kCGImageMetadataTypeAlternateText) {
-        const char *kind = tag->type == kCGImageMetadataTypeArrayUnordered ? "Bag" :
-            tag->type == kCGImageMetadataTypeAlternateArray || tag->type == kCGImageMetadataTypeAlternateText ? "Alt" : "Seq";
-        if (xmlTextWriterStartElement(writer, BAD_CAST (std::string("rdf:") + kind).c_str()) < 0 ||
-            xmlTextWriterWriteAttribute(writer, BAD_CAST "xmlns:rdf", BAD_CAST "http://www.w3.org/1999/02/22-rdf-syntax-ns#") < 0)
-            return false;
-        CFArrayRef values = (CFArrayRef)tag->value;
-        for (CFIndex i = 0; i < CFArrayGetCount(values); i++) {
-            CFTypeRef item = CFArrayGetValueAtIndex(values, i);
-            if (xmlTextWriterStartElement(writer, BAD_CAST "rdf:li") < 0)
-                return false;
-            if (CFGetTypeID(item) == CFStringGetTypeID()) {
-                std::string text = utf8((CFStringRef)item);
-                if (xmlTextWriterWriteString(writer, BAD_CAST text.c_str()) < 0)
-                    return false;
-            } else if (!write_xml_value(writer, (CGImageMetadataTagRef)item, depth + 1)) {
-                return false;
-            }
-            if (xmlTextWriterEndElement(writer) < 0)
-                return false;
-        }
-        if (xmlTextWriterEndElement(writer) < 0)
-            return false;
-    } else if (tag->type == kCGImageMetadataTypeStructure) {
-        CFDictionaryRef values = (CFDictionaryRef)tag->value;
-        CFIndex count = CFDictionaryGetCount(values);
-        std::vector<const void *> keys((size_t)count), items((size_t)count);
-        CFDictionaryGetKeysAndValues(values, keys.data(), items.data());
-        for (CFIndex i = 0; i < count; i++) {
-            if (CFGetTypeID(items[(size_t)i]) == CGImageMetadataTagGetTypeID()) {
-                if (!write_xml_value(writer, (CGImageMetadataTagRef)items[(size_t)i], depth + 1))
-                    return false;
-            } else {
-                std::string key = utf8((CFStringRef)keys[(size_t)i]);
-                if (xmlTextWriterStartElement(writer, BAD_CAST (prefix + ":" + key).c_str()) < 0)
-                    return false;
-                std::string text = utf8((CFStringRef)items[(size_t)i]);
-                if (xmlTextWriterWriteString(writer, BAD_CAST text.c_str()) < 0 || xmlTextWriterEndElement(writer) < 0)
-                    return false;
-            }
+    if (parent) {
+        CGImageMetadataTagRef t = set_below(parent, parent->xmlns, parent->prefix, parent->name, NULL, path.steps, 0, leaf);
+        if (t)
+            CFRelease(t);
+        return t != NULL;
+    }
+    CFStringRef prefix = cfstring(path.steps[0].prefix), name = cfstring(path.steps[0].name);
+    CFStringRef xmlns = (CFStringRef)CFDictionaryGetValue(m->namespaces, prefix);
+    CGImageMetadataTagRef t = NULL;
+    if (xmlns) {
+        CGImageMetadataTagRef old = find_top(m, prefix, name);
+        t = set_below(old, old ? old->xmlns : xmlns, prefix, name, NULL, path.steps, 1, leaf);
+        if (t) {
+            CFRetain(t);
+            IIOMetadataPut(m, t, true);
         }
     }
-    return xmlTextWriterEndElement(writer) >= 0;
-}
-
-CFDataRef
-CGImageMetadataCreateXMPData(CGImageMetadataRef metadata, CFDictionaryRef options)
-{
-    if (!metadata)
-        return NULL;
-    xmlBufferPtr buffer = xmlBufferCreate();
-    xmlTextWriterPtr writer = buffer ? xmlNewTextWriterMemory(buffer, 0) : NULL;
-    if (!writer) {
-        if (buffer) xmlBufferFree(buffer);
-        return NULL;
-    }
-    bool ok = xmlTextWriterStartDocument(writer, "1.0", "UTF-8", NULL) >= 0 &&
-        xmlTextWriterStartElement(writer, BAD_CAST "x:xmpmeta") >= 0 &&
-        xmlTextWriterWriteAttribute(writer, BAD_CAST "xmlns:x", BAD_CAST "adobe:ns:meta/") >= 0 &&
-        xmlTextWriterStartElement(writer, BAD_CAST "rdf:RDF") >= 0 &&
-        xmlTextWriterWriteAttribute(writer, BAD_CAST "xmlns:rdf", BAD_CAST "http://www.w3.org/1999/02/22-rdf-syntax-ns#") >= 0 &&
-        xmlTextWriterStartElement(writer, BAD_CAST "rdf:Description") >= 0 &&
-        xmlTextWriterWriteAttribute(writer, BAD_CAST "rdf:about", BAD_CAST "") >= 0;
-    for (CFIndex i = 0; ok && i < CFArrayGetCount(metadata->tags); i++)
-        ok = write_xml_value(writer, (CGImageMetadataTagRef)CFArrayGetValueAtIndex(metadata->tags, i), 0);
-    if (ok)
-        ok = xmlTextWriterEndElement(writer) >= 0 && xmlTextWriterEndElement(writer) >= 0 &&
-            xmlTextWriterEndElement(writer) >= 0 && xmlTextWriterEndDocument(writer) >= 0;
-    CFDataRef result = ok ? CFDataCreate(NULL, xmlBufferContent(buffer), (CFIndex)xmlBufferLength(buffer)) : NULL;
-    xmlFreeTextWriter(writer);
-    xmlBufferFree(buffer);
-    return result;
-}
-
-static CGImageMetadataTagRef
-parse_xml_property(CGMutableImageMetadataRef metadata, xmlNodePtr node, unsigned depth)
-{
-    if (depth > 64 || !node->ns || !node->ns->href)
-        return NULL;
-    CFStringRef xmlns = string_from_utf8(node->ns->href);
-    CFStringRef prefix = string_from_utf8(node->ns->prefix);
-    CFStringRef name = string_from_utf8(node->name);
-    if (!prefix) {
-        const char *known = known_prefix(xmlns);
-        if (known)
-            prefix = CFStringCreateWithCString(NULL, known, kCFStringEncodingUTF8);
-    }
-    if (!xmlns || !prefix || !name || !CGImageMetadataRegisterNamespaceForPrefix(metadata, xmlns, prefix, NULL)) {
-        if (xmlns) CFRelease(xmlns);
-        if (prefix) CFRelease(prefix);
-        if (name) CFRelease(name);
-        return NULL;
-    }
-
-    xmlNodePtr child = node->children;
-    while (child && child->type != XML_ELEMENT_NODE)
-        child = child->next;
-    CGImageMetadataTagRef result = NULL;
-    static const char *rdfURI = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-    if (child && child->ns && child->ns->href && xmlStrEqual(child->ns->href, BAD_CAST rdfURI) &&
-        (xmlStrEqual(child->name, BAD_CAST "Bag") || xmlStrEqual(child->name, BAD_CAST "Seq") || xmlStrEqual(child->name, BAD_CAST "Alt"))) {
-        CFMutableArrayRef values = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-        for (xmlNodePtr item = child->children; item; item = item->next)
-            if (item->type == XML_ELEMENT_NODE && xmlStrEqual(item->name, BAD_CAST "li")) {
-                xmlChar *content = xmlNodeGetContent(item);
-                CFStringRef value = string_from_utf8(content);
-                if (content) xmlFree(content);
-                if (value) {
-                    CFArrayAppendValue(values, value);
-                    CFRelease(value);
-                }
-            }
-        CGImageMetadataType type = xmlStrEqual(child->name, BAD_CAST "Bag") ? kCGImageMetadataTypeArrayUnordered :
-            xmlStrEqual(child->name, BAD_CAST "Alt") ? kCGImageMetadataTypeAlternateText : kCGImageMetadataTypeArrayOrdered;
-        result = tag_create(xmlns, prefix, name, type, values, NULL);
-        CFRelease(values);
-    } else if (child) {
-        CFMutableDictionaryRef values = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        bool hasElement = false;
-        for (xmlNodePtr item = node->children; item; item = item->next)
-            if (item->type == XML_ELEMENT_NODE) {
-                hasElement = true;
-                CGImageMetadataTagRef nested = parse_xml_property(metadata, item, depth + 1);
-                if (nested) {
-                    CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), nested->prefix, nested->name);
-                    CFDictionarySetValue(values, key, nested);
-                    CFRelease(key);
-                    CFRelease(nested);
-                }
-            }
-        if (hasElement) {
-            result = tag_create(xmlns, prefix, name, kCGImageMetadataTypeStructure, values, NULL);
-        } else {
-            xmlChar *content = xmlNodeGetContent(node);
-            CFStringRef text = string_from_utf8(content);
-            if (content) xmlFree(content);
-            if (text) {
-                result = tag_create(xmlns, prefix, name, kCGImageMetadataTypeString, text, NULL);
-                CFRelease(text);
-            }
-        }
-        CFRelease(values);
-    } else {
-        xmlChar *content = xmlNodeGetContent(node);
-        CFStringRef text = string_from_utf8(content);
-        if (content) xmlFree(content);
-        if (text) {
-            result = tag_create(xmlns, prefix, name, kCGImageMetadataTypeString, text, NULL);
-            CFRelease(text);
-        }
-    }
-    CFRelease(xmlns);
     CFRelease(prefix);
     CFRelease(name);
-    return result;
+    if (t)
+        CFRelease(t);
+    return t != NULL;
 }
 
-CGImageMetadataRef
-CGImageMetadataCreateFromXMPData(CFDataRef data)
+} // namespace
+
+CGImageMetadataTagRef
+CGImageMetadataCopyTagWithPath(CGImageMetadataRef m, CGImageMetadataTagRef parent, CFStringRef path)
 {
-    if (!data || CFDataGetLength(data) <= 0 || CFDataGetLength(data) > INT_MAX)
+    Path p;
+    if (!m || !path || !parse_path(path, parent != NULL, p))
         return NULL;
-    xmlDocPtr doc = xmlReadMemory((const char *)CFDataGetBytePtr(data), (int)CFDataGetLength(data), "metadata.xmp", NULL,
-        XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NOBLANKS);
-    if (!doc)
-        return NULL;
-    CGMutableImageMetadataRef metadata = CGImageMetadataCreateMutable();
-    if (!metadata) {
-        xmlFreeDoc(doc);
-        return NULL;
-    }
-    bool found = false;
-    static const char *rdfURI = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-    for (xmlNodePtr node = xmlDocGetRootElement(doc); node; ) {
-        if (node->type == XML_ELEMENT_NODE && node->ns && node->ns->href &&
-            xmlStrEqual(node->ns->href, BAD_CAST rdfURI) && xmlStrEqual(node->name, BAD_CAST "RDF")) {
-            for (xmlNodePtr description = node->children; description; description = description->next) {
-                if (description->type != XML_ELEMENT_NODE || !xmlStrEqual(description->name, BAD_CAST "Description"))
-                    continue;
-                found = true;
-                for (xmlNodePtr property = description->children; property; property = property->next)
-                    if (property->type == XML_ELEMENT_NODE) {
-                        CGImageMetadataTagRef tag = parse_xml_property(metadata, property, 0);
-                        if (tag) {
-                            CFArrayAppendValue(metadata->tags, tag);
-                            CFRelease(tag);
-                        }
-                    }
-                for (xmlAttrPtr attr = description->properties; attr; attr = attr->next) {
-                    if (!attr->ns || !attr->ns->href || xmlStrEqual(attr->name, BAD_CAST "about"))
-                        continue;
-                    xmlChar *content = xmlNodeListGetString(doc, attr->children, 1);
-                    CFStringRef xmlns = string_from_utf8(attr->ns->href);
-                    CFStringRef prefix = string_from_utf8(attr->ns->prefix);
-                    CFStringRef name = string_from_utf8(attr->name);
-                    CFStringRef value = string_from_utf8(content);
-                    if (content) xmlFree(content);
-                    if (xmlns && prefix && name && value && CGImageMetadataRegisterNamespaceForPrefix(metadata, xmlns, prefix, NULL)) {
-                        CGImageMetadataTagRef tag = tag_create(xmlns, prefix, name, kCGImageMetadataTypeString, value, NULL);
-                        if (tag) {
-                            CFArrayAppendValue(metadata->tags, tag);
-                            CFRelease(tag);
-                        }
-                    }
-                    if (xmlns) CFRelease(xmlns);
-                    if (prefix) CFRelease(prefix);
-                    if (name) CFRelease(name);
-                    if (value) CFRelease(value);
-                }
-            }
-            break;
+    CGImageMetadataTagRef t = find_path(m, parent, p);
+    if (t && !p.qualifier.empty()) {
+        CGImageMetadataTagRef found = NULL;
+        for (CFIndex i = 0; t->qualifiers && i < CFArrayGetCount(t->qualifiers); i++) {
+            CGImageMetadataTagRef q = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(t->qualifiers, i);
+            if (IIOUTF8(q->prefix) + ":" + IIOUTF8(q->name) == p.qualifier)
+                found = q;
         }
-        node = node->children;
+        t = found;
     }
-    xmlFreeDoc(doc);
-    if (!found) {
-        CFRelease(metadata);
-        return NULL;
-    }
-    return metadata;
+    return (CGImageMetadataTagRef)retained(t);
 }
 
-struct Animation {
-    CGImageSourceRef source;
-    CGImageSourceAnimationBlock block;
-    size_t count;
-    size_t start;
-    size_t index;
-    size_t cycle;
-    size_t cycles;
-    double delayOverride;
-    bool hasDelayOverride;
-};
+CFStringRef
+CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef m, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    CGImageMetadataTagRef t = CGImageMetadataCopyTagWithPath(m, parent, path);
+    if (!t)
+        return NULL;
+    CFStringRef s = (CFStringRef)retained(IIOTagString(t));
+    CFRelease(t);
+    return s;
+}
+
+bool
+CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef m, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag)
+{
+    Path p;
+    if (!m || !path || !tag || !tag->prefix || !parse_path(path, parent != NULL, p) || !p.qualifier.empty())
+        return false;
+    if (!parent && p.steps.size() == 1) {
+        /* at the top a tag has its own prefix, which must be registered */
+        CFStringRef name = cfstring(p.steps[0].name);
+        bool known = CFDictionaryContainsKey(m->namespaces, tag->prefix);
+        if (known)
+            IIOMetadataPut(m, set_below(NULL, NULL, NULL, name, NULL, p.steps, 1, {NULL, tag}), true);
+        CFRelease(name);
+        return known;
+    }
+    return set_path(m, parent, p, {NULL, tag});
+}
+
+bool
+CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef m, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value)
+{
+    Path p;
+    if (!m || !path || !value || !parse_path(path, parent != NULL, p))
+        return false;
+    if (!p.qualifier.empty())
+        return find_path(m, parent, p) == NULL;  /* never sets a qualifier; macOS only says so of a tag it has */
+    if (!is_string(value) && !is_array(value) && !is_dict(value) && !is_a(value, CFBooleanGetTypeID()) &&
+        !is_a(value, CFNumberGetTypeID()) && !is_a(value, CFNullGetTypeID()))
+        return true;  /* nor other kinds of value */
+    return set_path(m, parent, p, {value, NULL});
+}
+
+bool
+CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef m, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    Path p;
+    if (!m || !path || !parse_path(path, parent != NULL, p) || !p.qualifier.empty())
+        return false;
+    CGImageMetadataTagRef t = find_path(m, parent, p);
+    if (!t)
+        return false;
+    if (!parent && p.steps.size() == 1) {
+        remove_top(m, t);
+        return true;
+    }
+    p.steps.pop_back();
+    CGImageMetadataTagRef in = p.steps.empty() ? parent : find_path(m, parent, p);
+    CFTypeRef value;
+    if (is_dict(in->value)) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)in->value);
+        CFDictionaryRemoveValue(d, t->name);
+        value = d;
+    } else {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)in->value); i++)
+            if (CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)in->value, i); item != t)
+                CFArrayAppendValue(a, item);
+        value = a;
+    }
+    CFRelease(in->value);
+    in->value = value;
+    return true;
+}
+
+/* ---- enumeration ----------------------------------------------------------- */
+
+static bool enumerate_children(CFStringRef path, CGImageMetadataTagRef tag, CGImageMetadataTagBlock block, bool recursive);
 
 static bool
-option_number(CFDictionaryRef options, CFStringRef key, double *value)
+enumerate(CFStringRef path, CGImageMetadataTagRef tag, CGImageMetadataTagBlock block, bool recursive)
 {
-    CFTypeRef item = options ? CFDictionaryGetValue(options, key) : NULL;
-    return item && CFGetTypeID(item) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)item, kCFNumberDoubleType, value);
+    return block(path, tag) && (!recursive || enumerate_children(path, tag, block, true));
 }
 
-static void
-animation_finish(Animation *animation)
+static bool
+enumerate_children(CFStringRef path, CGImageMetadataTagRef tag, CGImageMetadataTagBlock block, bool recursive)
 {
-    Block_release(animation->block);
-    CFRelease(animation->source);
-    free(animation);
-}
-
-static double
-animation_delay(Animation *animation, size_t index)
-{
-    if (animation->hasDelayOverride)
-        return animation->delayOverride;
-    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(animation->source, index, NULL);
-    CFDictionaryRef gif = properties ? (CFDictionaryRef)CFDictionaryGetValue(properties, kCGImagePropertyGIFDictionary) : NULL;
-    CFTypeRef delay = gif ? CFDictionaryGetValue(gif, kCGImagePropertyGIFUnclampedDelayTime) : NULL;
-    if (!delay && gif)
-        delay = CFDictionaryGetValue(gif, kCGImagePropertyGIFDelayTime);
-    double seconds = 0.1;
-    if (delay && CFGetTypeID(delay) == CFNumberGetTypeID())
-        CFNumberGetValue((CFNumberRef)delay, kCFNumberDoubleType, &seconds);
-    if (properties)
-        CFRelease(properties);
-    if (seconds < 0.02)
-        seconds = 0.1;
-    return seconds;
-}
-
-static void animation_tick(Animation *animation);
-
-static void
-animation_schedule(Animation *animation, double delay)
-{
-    int64_t nanoseconds = delay <= 0 ? 0 : (int64_t)(delay * (double)NSEC_PER_SEC);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, nanoseconds), dispatch_get_main_queue(), ^{
-        animation_tick(animation);
-    });
-}
-
-static void
-animation_tick(Animation *animation)
-{
-    if (animation->index >= animation->count) {
-        animation_finish(animation);
-        return;
-    }
-    size_t index = animation->index;
-    CGImageRef image = CGImageSourceCreateImageAtIndex(animation->source, index, NULL);
-    if (!image) {
-        animation_finish(animation);
-        return;
-    }
-    bool stop = false;
-    animation->block(index, image, &stop);
-    CGImageRelease(image);
-    if (stop) {
-        animation_finish(animation);
-        return;
-    }
-    double delay = animation_delay(animation, index);
-    animation->index++;
-    if (animation->index == animation->count) {
-        animation->cycle++;
-        if (animation->cycles && animation->cycle >= animation->cycles) {
-            animation_finish(animation);
-            return;
+    CFTypeRef value = tag->value;
+    bool go = true;
+    if (is_dict(value)) {
+        for (CFStringRef key : sorted_keys((CFDictionaryRef)value)) {
+            CFTypeRef item = CFDictionaryGetValue((CFDictionaryRef)value, key);
+            if (!go || !is_tag(item))
+                continue;
+            CFStringRef p = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@.%@"), path, key);
+            go = enumerate(p, (CGImageMetadataTagRef)item, block, recursive);
+            CFRelease(p);
         }
-        animation->index = animation->start;
+    } else if (is_array(value)) {
+        for (CFIndex i = 0; go && i < CFArrayGetCount((CFArrayRef)value); i++) {
+            CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)value, i);
+            if (!is_tag(item))
+                continue;
+            CFStringRef lang = tag->type == kCGImageMetadataTypeAlternateText ? IIOTagLanguage((CGImageMetadataTagRef)item) : NULL;
+            CFStringRef p = lang ? CFStringCreateWithFormat(NULL, NULL, CFSTR("%@[%@]"), path, lang)
+                                 : CFStringCreateWithFormat(NULL, NULL, CFSTR("%@[%ld]"), path, (long)i);
+            go = enumerate(p, (CGImageMetadataTagRef)item, block, recursive);
+            CFRelease(p);
+        }
     }
-    animation_schedule(animation, delay);
+    return go;
 }
 
-static OSStatus
-animate_source(CGImageSourceRef source, CFDictionaryRef options, CGImageSourceAnimationBlock block)
+void
+CGImageMetadataEnumerateTagsUsingBlock(CGImageMetadataRef m, CFStringRef root, CFDictionaryRef options, CGImageMetadataTagBlock block)
 {
-    if (!source || !block) {
-        if (source) CFRelease(source);
-        return -50; /* Apple's ImageIO reports paramErr for missing arguments. */
+    if (!m || !block)
+        return;
+    bool recursive = options && IIOGetBool(options, kCGImageMetadataEnumerateRecursively);
+    if (root && CFStringGetLength(root)) {
+        CGImageMetadataTagRef t = CGImageMetadataCopyTagWithPath(m, NULL, root);
+        if (t) {
+            enumerate_children(root, t, block, recursive);
+            CFRelease(t);
+        }
+        return;
     }
-    size_t count = CGImageSourceGetCount(source);
-    CFStringRef type = CGImageSourceGetType(source);
-    if (!count || !type) {
-        CFRelease(source);
-        return kCGImageAnimationStatus_CorruptInputImage;
+    CFArrayRef tags = CFArrayCreateCopy(NULL, m->tags);  /* the block may change the set */
+    for (CFIndex i = 0; i < CFArrayGetCount(tags); i++) {
+        CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(tags, i);
+        CFStringRef path = copy_key(t->prefix, t->name);
+        bool go = enumerate(path, t, block, recursive);
+        CFRelease(path);
+        if (!go)
+            break;
     }
-    if (!CFEqual(type, CFSTR("com.compuserve.gif"))) {
-        OSStatus status = CFEqual(type, CFSTR("public.png")) ?
-            kCGImageAnimationStatus_CorruptInputImage : kCGImageAnimationStatus_UnsupportedFormat;
-        CFRelease(source);
-        return status;
-    }
-
-    Animation *animation = (Animation *)calloc(1, sizeof(Animation));
-    if (!animation) {
-        CFRelease(source);
-        return kCGImageAnimationStatus_AllocationFailure;
-    }
-    animation->source = source;
-    animation->block = (CGImageSourceAnimationBlock)Block_copy(block);
-    animation->count = count;
-    double start = 0;
-    if (option_number(options, kCGImageAnimationStartIndex, &start) && start >= 0)
-        animation->start = (size_t)start % count;
-    animation->index = animation->start;
-    if (option_number(options, kCGImageAnimationDelayTime, &animation->delayOverride))
-        animation->hasDelayOverride = true;
-    double loops = -1;
-    if (option_number(options, kCGImageAnimationLoopCount, &loops)) {
-        animation->cycles = loops < 0 ? 0 : (size_t)loops + 1;
-    } else {
-        CFDictionaryRef properties = CGImageSourceCopyProperties(source, NULL);
-        CFDictionaryRef gif = properties ? (CFDictionaryRef)CFDictionaryGetValue(properties, kCGImagePropertyGIFDictionary) : NULL;
-        CFTypeRef value = gif ? CFDictionaryGetValue(gif, kCGImagePropertyGIFLoopCount) : NULL;
-        double gifLoops = 0;
-        if (value && CFGetTypeID(value) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &gifLoops))
-            animation->cycles = gifLoops == 0 ? 0 : (size_t)gifLoops + 1;
-        else
-            animation->cycles = 1;
-        if (properties)
-            CFRelease(properties);
-    }
-    animation_schedule(animation, 0);
-    return noErr;
+    CFRelease(tags);
 }
 
-OSStatus
-CGAnimateImageDataWithBlock(CFDataRef data, CFDictionaryRef options, CGImageSourceAnimationBlock block)
+/* ---- descriptions ----------------------------------------------------------- */
+
+static CFStringRef
+copy_tag_description(CFTypeRef cf)
 {
-    if (!data || !block)
-        return -50; /* Apple's ImageIO reports paramErr for missing arguments. */
-    return animate_source(CGImageSourceCreateWithData(data, NULL), options, block);
+    CGImageMetadataTagRef t = (CGImageMetadataTagRef)cf;
+    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGImageMetadataTag %p> %@:%@ = %@"), t, t->prefix, t->name, t->value);
 }
 
-OSStatus
-CGAnimateImageAtURLWithBlock(CFURLRef url, CFDictionaryRef options, CGImageSourceAnimationBlock block)
+static CFStringRef
+copy_metadata_description(CFTypeRef cf)
 {
-    if (!url || !block)
-        return -50; /* Apple's ImageIO reports paramErr for missing arguments. */
-    CGImageSourceRef source = CGImageSourceCreateWithURL(url, NULL);
-    if (!source)
-        return kCGImageAnimationStatus_CorruptInputImage;
-    return animate_source(source, options, block);
+    CGImageMetadataRef m = (CGImageMetadataRef)cf;
+    CFMutableStringRef s = CFStringCreateMutable(NULL, 0);
+    CFStringAppendFormat(s, NULL, CFSTR("<CGImageMetadata %p> (\n"), m);
+    for (CFIndex i = 0; i < CFArrayGetCount(m->tags); i++) {
+        CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(m->tags, i);
+        CFStringAppendFormat(s, NULL, CFSTR("    %@:%@ = %@\n"), t->prefix, t->name, t->value);
+    }
+    CFStringAppend(s, CFSTR(")"));
+    return s;
 }

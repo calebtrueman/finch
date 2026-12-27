@@ -136,31 +136,6 @@ IIO_PRIVATE CFStringRef IIOCopyICCDescription(const uint8_t *p, size_t n);
 IIO_PRIVATE CFStringRef IIOCopyProfileName(CGColorSpaceRef cs);
 IIO_PRIVATE CGColorSpaceRef IIOSpaceFromICC(const uint8_t *p, size_t n, CGColorSpaceModel want);
 
-/* ---- EXIF (TIFF structure) --------------------------------------------- */
-
-struct IIOExif {
-    IIODict tiff, exif, gps;
-    int orientation = 0;
-    double xres = 0, yres = 0;
-    int resunit = 0;
-    int xmp_props = 0, xmp_tiff_props = 0;
-    IIODict xmp_tiff;          /* xmp:ModifyDate, xmp:CreatorTool as TIFF keys */
-    std::string creator_tool;  /* xmp:CreatorTool */
-    std::string create_date;   /* xmp:CreateDate, as written */
-};
-IIO_PRIVATE bool IIOParseExif(const uint8_t *p, size_t n, IIOExif &out);
-/* One IFD of a TIFF file (at byte `ifd`), and the Exif and GPS IFDs it points to. */
-IIO_PRIVATE bool IIOParseTIFFIFD(const uint8_t *p, size_t n, size_t ifd, IIOExif &out);
-/* XMP packets: the tiff:, exif: and xmp: properties EXIF didn't give. */
-IIO_PRIVATE void IIOParseXMP(const char *p, size_t n, IIOExif &out);
-/* Photoshop image resources (JPEG APP13): IPTC, and the EXIF dates it implies. */
-IIO_PRIVATE void IIOParsePhotoshop(const uint8_t *p, size_t n, IIODict &iptc, IIOExif &e);
-/* Apple's layout: IFD0 (Orientation, resolution) and the Exif IFD. */
-IIO_PRIVATE std::vector<uint8_t> IIOMakeExif(size_t w, size_t h, bool rgb, int orientation, double dpi_x,
-                                             double dpi_y);
-/* Top-level DPI and Orientation from parsed EXIF. */
-IIO_PRIVATE void IIOAddExif(IIODict &props, IIOExif &e, bool dpi);
-
 /* ---- codecs ------------------------------------------------------------ */
 
 struct IIOCodec {
@@ -169,6 +144,7 @@ struct IIOCodec {
     std::vector<CFDictionaryRef> props; /* owned */
     CFDictionaryRef container = NULL;   /* format sub-dictionaries for CopyProperties */
     std::vector<int> orientation;
+    std::vector<CGMutableImageMetadataRef> metadata; /* owned; NULL or short where a frame has none */
 
     virtual ~IIOCodec();
     void reset();
@@ -188,15 +164,19 @@ IIO_PRIVATE IIOCodec *IIOCodecCreateICNS();
 IIO_PRIVATE IIOCodec *IIOCodecCreateTIFF();
 
 /* PNG and BMP helpers shared with ICO. */
-IIO_PRIVATE CFDictionaryRef IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation);
+IIO_PRIVATE CFDictionaryRef IIOPNGCopyProperties(const uint8_t *p, size_t n, bool *ready, int *orientation,
+                                                 CGMutableImageMetadataRef *tags = NULL);
 IIO_PRIVATE bool IIOPNGDecode(const uint8_t *p, size_t n, IIOPixels &out);
 
+/* The bytes a source has so far (to release), or NULL. */
+IIO_PRIVATE CFDataRef IIOSourceCopyData(CGImageSourceRef s);
+
 /* Encoders (CGImageDestination). */
+struct IIOWriteBlocks;  /* IIOMetadata.h */
 struct IIOEncodeOptions {
     double quality = -1;
-    double dpi_x = 0, dpi_y = 0;
-    int orientation = 0;
     int interlace = 0;
+    const IIOWriteBlocks *blocks = NULL;  /* metadata; never NULL when encoding */
 };
 IIO_PRIVATE bool IIOEncodePNG(CGImageRef im, const IIOEncodeOptions &o, std::vector<uint8_t> &out);
 IIO_PRIVATE bool IIOEncodeJPEG(CGImageRef im, const IIOEncodeOptions &o, std::vector<uint8_t> &out);
@@ -206,15 +186,15 @@ IIO_PRIVATE bool IIOEncodeTIFF(const std::vector<CGImageRef> &images, const std:
 
 /*
  * GIF: every image a frame. `loops` as {GIF} LoopCount says it (0 for ever, 1
- * for no loop extension); one palette for all when `shared`; `xmp` is an XMP
- * packet's x:xmpmeta element, or empty.
+ * for no loop extension); one palette for all when `shared`.
  */
 struct IIOGIFFrame {
     double delay = 0;           /* seconds */
     CFDataRef colors = NULL;    /* {GIF} ImageColorMap: RGB triples (borrowed) */
+    std::string xmp;            /* a packet, or empty */
 };
 IIO_PRIVATE bool IIOEncodeGIF(const std::vector<CGImageRef> &images, const std::vector<IIOGIFFrame> &frames, int loops,
-                              bool shared, const std::string &xmp, std::vector<uint8_t> &out);
+                              bool shared, std::vector<uint8_t> &out);
 
 /*
  * The image turned upright from an EXIF orientation (0 or 1: as it is) and

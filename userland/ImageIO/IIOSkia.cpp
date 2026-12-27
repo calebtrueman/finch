@@ -5,7 +5,7 @@
  * own reading of the containers, with Apple's keys: frame delays (clamped as
  * Apple clamps them), loop counts, canvas sizes.
  */
-#include "ImageIOInternal.h"
+#include "IIOMetadata.h"
 #include "include/codec/SkCodec.h"
 #include "include/codec/SkGifDecoder.h"
 #include "include/codec/SkWebpDecoder.h"
@@ -45,6 +45,7 @@ struct GIFFrame {
     bool control = false;      /* it has a graphic control extension */
     bool transparent = false;  /* the flag, on this frame or one before it */
     bool complete = false;
+    std::string xmp;
 };
 
 struct GIFInfo {
@@ -66,6 +67,24 @@ skip_blocks(const uint8_t *p, size_t n, size_t o)
     return 0;
 }
 
+/*
+ * XMP from its extension's data at [o, end): the bare packet, whose "magic
+ * trailer" makes it skippable as sub-blocks, or (as Apple writes it) in
+ * ordinary sub-blocks.
+ */
+std::string
+gif_xmp(const uint8_t *p, size_t o, size_t end)
+{
+    std::string s;
+    if (end - o > 258 && p[o] == '<')
+        return std::string((const char *)p + o, end - o - 258);
+    while (o < end && p[o] && p[o] < end - o) {
+        s.append((const char *)p + o + 1, p[o]);
+        o += 1 + (size_t)p[o];
+    }
+    return s;
+}
+
 void
 gif_read(const uint8_t *p, size_t n, GIFInfo &g)
 {
@@ -77,6 +96,7 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
     size_t o = 13 + (g.gct ? 3u << ((p[10] & 7) + 1) : 0);
     int delay = 0;
     bool control = false, transparent = false;
+    std::string xmp;
     while (o < n) {
         uint8_t b = p[o];
         if (b == 0x3b)
@@ -101,6 +121,8 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
             size_t e = skip_blocks(p, n, o + 2);
             if (!e)
                 return;
+            if (label == 0xff && o + 14 <= n && p[o + 2] == 11 && !memcmp(p + o + 3, "XMP DataXMP", 11))
+                xmp = gif_xmp(p, o + 14, e);
             o = e;
         } else if (b == 0x2c) {
             if (o + 10 > n)
@@ -112,6 +134,7 @@ gif_read(const uint8_t *p, size_t n, GIFInfo &g)
             f.control = control, f.transparent = transparent;
             delay = 0;
             control = false;
+            f.xmp.swap(xmp);
             g.frames.push_back(f);
             if (d + 1 > n)
                 return;
@@ -153,6 +176,11 @@ struct GIFCodec : IIOCodec {
             CFArrayAppendValue(info, fd.d);
             if (f.control)
                 d.sub(kCGImagePropertyGIFDictionary, fd);
+            IIOBlocks b;
+            b.xmp = f.xmp;
+            CGMutableImageMetadataRef tags;
+            IIOAddMetadataProperties(d, b, true, NULL, &tags);
+            metadata.push_back(tags);
             alpha.push_back(f.transparent);
             props.push_back(d.copy());
             ready.push_back(true);
