@@ -2142,12 +2142,12 @@ finch_sandbox_socket_check_create(kauth_cred_t cred, int domain, int type, int p
  * other host. Returns the length.
  */
 static size_t
-finch_sb_ip_name(const struct sockaddr *addr, char *buf, size_t size)
+finch_sb_ip_name(const struct sockaddr *addr, int family, char *buf, size_t size)
 {
 	bool localhost;
 	in_port_t port;
 
-	if (addr->sa_family == AF_INET) {
+	if (family == AF_INET) {
 		const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
 		localhost = in->sin_addr.s_addr == htonl(INADDR_LOOPBACK) || in->sin_addr.s_addr == htonl(INADDR_ANY);
 		port = in->sin_port;
@@ -2160,8 +2160,9 @@ finch_sb_ip_name(const struct sockaddr *addr, char *buf, size_t size)
 }
 
 /*
- * A socket address as the network filters see it: a UNIX socket's path, or
- * "host:port" for an IP one ("localhost" for a loopback address).
+ * A socket address as the network filters see it: "host:port" for an IP one
+ * ("localhost" for a loopback address). What kind it is goes by the socket: the
+ * internet protocols take an address that says family 0 for one of their own.
  */
 static int
 finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int address_field,
@@ -2172,40 +2173,36 @@ finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int address_field,
 	int domain = 0, type = 0;
 	struct sockaddr_storage bound;
 	char local[32];
-	char buf[MAX(sizeof(((struct sockaddr_un *)0)->sun_path) + 1, 64)];
+	char buf[64];
 
 	if (finch_sb_profile_of(label) == NULL) {
 		return 0;
 	}
+	/* (this takes the socket's lock, which connect, send, bind and listen don't hold here) */
+	if (sock_gettype(so, &domain, &type, NULL) != 0) {
+		return EINVAL;
+	}
+	/* (a UNIX socket's name is a file's: asked about below, once the file is found) */
+	if (addr != NULL && domain == PF_UNIX) {
+		return 0;
+	}
+	bool ip = domain == PF_INET || domain == PF_INET6;
+	int family = domain;
+	if (addr != NULL && (!ip || addr->sa_family == AF_INET || addr->sa_family == AF_INET6)) {
+		family = addr->sa_family;
+	}
 	fsb_request_init(&r, op);
-	if (addr != NULL && addr->sa_family == AF_UNIX) {
-		struct sockaddr_un *un = (struct sockaddr_un *)addr;
-		/* As long as the address says, which is what the socket layer uses. */
-		size_t most = un->sun_len > offsetof(struct sockaddr_un, sun_path) ?
-		    un->sun_len - offsetof(struct sockaddr_un, sun_path) : 0;
-		size_t n = strnlen(un->sun_path, MIN(most, sizeof(un->sun_path)));
-		memcpy(buf, un->sun_path, n);
-		buf[n] = '\0';
-		fsb_request_string(&r, FSB_F_PATH, buf, n);
-	} else if (addr != NULL && (addr->sa_family == AF_INET || addr->sa_family == AF_INET6)) {
-		fsb_request_string(&r, address_field, buf, finch_sb_ip_name(addr, buf, sizeof(buf)));
+	if (addr != NULL && ip) {
+		fsb_request_string(&r, address_field, buf, finch_sb_ip_name(addr, family, buf, sizeof(buf)));
 	}
-	if (addr != NULL) {
-		fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)addr->sa_family);
-	}
-	/* (these take the socket's lock, which connect, send, bind and listen don't hold here) */
-	if (sock_gettype(so, &domain, &type, NULL) == 0) {
-		fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);
-		if (addr == NULL) {
-			fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)domain);
-		}
-		/* A connect, a send and a listen have the address the socket is bound to as well. */
-		if ((domain == PF_INET || domain == PF_INET6) && (addr == NULL || address_field == FSB_F_REMOTE)) {
-			bzero(&bound, sizeof(bound));
-			if (sock_getsockname(so, (struct sockaddr *)&bound, sizeof(bound)) == 0) {
-				fsb_request_string(&r, FSB_F_LOCAL, local,
-				    finch_sb_ip_name((struct sockaddr *)&bound, local, sizeof(local)));
-			}
+	fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)family);
+	fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);
+	/* A connect, a send and a listen have the address the socket is bound to as well. */
+	if (ip && (addr == NULL || address_field == FSB_F_REMOTE)) {
+		bzero(&bound, sizeof(bound));
+		if (sock_getsockname(so, (struct sockaddr *)&bound, sizeof(bound)) == 0) {
+			fsb_request_string(&r, FSB_F_LOCAL, local,
+			    finch_sb_ip_name((struct sockaddr *)&bound, bound.ss_family, local, sizeof(local)));
 		}
 	}
 	return finch_sb_decide(label, &r, true);
@@ -2246,6 +2243,53 @@ finch_sandbox_socket_check_listen(kauth_cred_t cred, socket_t so,
 	return finch_sb_check_socket(cred, FSB_OP_NETWORK_INBOUND, FSB_F_LOCAL, so, NULL);
 }
 
+/*
+ * UNIX sockets go by the real path of the socket's file, whatever name the caller used, and
+ * one that isn't there is ENOENT whatever the rules (measured on macOS 26.4). The kernel asks
+ * here with the file it is about to use, for connect and for a datagram sent to a name.
+ */
+static int
+finch_sb_check_unix_socket(kauth_cred_t cred, uint32_t op, vnode_t vp, vnode_t dvp,
+    struct componentname *cnp, socket_t so)
+{
+	intptr_t label = finch_sb_label(cred);
+	struct fsb_request r;
+	char *path;
+	int domain = 0, type = 0;
+	int error;
+
+	if (finch_sb_profile_of(label) == NULL) {
+		return 0;
+	}
+	error = finch_sb_file_request(&r, op, vp, dvp, cnp, &path);
+	if (error == 0) {
+		fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, AF_UNIX);
+		if (so != NULL && sock_gettype(so, &domain, &type, NULL) == 0) {
+			fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);
+		}
+		error = finch_sb_decide(label, &r, true);
+	}
+	if (path != NULL) {
+		kfree_data(path, MAXPATHLEN);
+	}
+	return error;
+}
+
+static int
+finch_sandbox_vnode_check_uipc_connect(kauth_cred_t cred, struct vnode *vp,
+    struct label *label __unused, socket_t so)
+{
+	return finch_sb_check_unix_socket(cred, FSB_OP_NETWORK_OUTBOUND, vp, NULLVP, NULL, so);
+}
+
+/* (the socket's type isn't known here, so a rule on it doesn't match a bind) */
+static int
+finch_sandbox_vnode_check_uipc_bind(kauth_cred_t cred, struct vnode *dvp,
+    struct label *dlabel __unused, struct componentname *cnp, struct vnode_attr *vap __unused)
+{
+	return finch_sb_check_unix_socket(cred, FSB_OP_NETWORK_BIND, NULLVP, dvp, cnp, NULL);
+}
+
 /* ---- IOKit ---- */
 
 /* FinchSandboxIOKit.cpp; io_object_t is an OSObject in the kernel */
@@ -2279,6 +2323,8 @@ static struct mac_policy_ops finch_sandbox_policy_ops = {
 	.mpo_vnode_check_read = finch_sandbox_vnode_check_read,
 	.mpo_vnode_check_write = finch_sandbox_vnode_check_write,
 	.mpo_vnode_check_create = finch_sandbox_vnode_check_create,
+	.mpo_vnode_check_uipc_bind = finch_sandbox_vnode_check_uipc_bind,
+	.mpo_vnode_check_uipc_connect = finch_sandbox_vnode_check_uipc_connect,
 	.mpo_vnode_check_unlink = finch_sandbox_vnode_check_unlink,
 	.mpo_vnode_check_rename = finch_sandbox_vnode_check_rename,
 	.mpo_vnode_check_link = finch_sandbox_vnode_check_link,

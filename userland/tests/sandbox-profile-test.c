@@ -382,6 +382,63 @@ datagrams(void)
 	unlink(path);
 }
 
+/* A UNIX socket goes by where its file really is, whatever name is used for it. */
+static int
+unix_call(int (*call)(int, const struct sockaddr *, socklen_t), const char *path)
+{
+	struct sockaddr_un un = { .sun_family = AF_UNIX };
+	strlcpy(un.sun_path, path, sizeof(un.sun_path));
+	un.sun_len = (uint8_t)SUN_LEN(&un);
+	int s = socket(AF_UNIX, SOCK_STREAM, 0);
+	int error = call(s, (struct sockaddr *)&un, un.sun_len) == 0 ? 0 : errno;
+	close(s);
+	return error;
+}
+
+static void
+unix_names(void)
+{
+	char folder[] = "/private/tmp/finch-names.XXXXXX", profile[900];
+	struct sockaddr_un un = { .sun_family = AF_UNIX };
+
+	if (mkdtemp(folder) == NULL || chdir(folder) != 0) {
+		CHECK(0, "a folder for the sockets");
+		return;
+	}
+	const char *names[] = { "a", "b" };
+	for (int i = 0; i < 2; i++) {
+		int s = socket(AF_UNIX, SOCK_STREAM, 0);
+		strlcpy(un.sun_path, names[i], sizeof(un.sun_path));
+		un.sun_len = (uint8_t)SUN_LEN(&un);
+		CHECK(bind(s, (struct sockaddr *)&un, un.sun_len) == 0 && listen(s, 4) == 0, "a listener");
+	}
+	symlink("a", "link-a");
+	symlink("b", "link-b");
+	snprintf(profile, sizeof(profile), "(version 1)(allow default)(deny network*)"
+	    "(allow network-outbound (literal \"%s/a\") (literal \"%s/link-b\"))"
+	    "(allow network-bind (literal \"%s/c\") (literal \"%s/d\"))(deny file-write-create (literal \"%s/d\"))",
+	    folder, folder, folder, folder, folder);
+	if (apply(profile) != 0) {
+		failures++;
+		return;
+	}
+	CHECK(unix_call(connect, "a") == 0, "a rule on the real path allows a short name");
+	CHECK(unix_call(connect, "link-a") == 0, "and a link to it");
+	CHECK(unix_call(connect, folder + strlen("/private")) != 0, "(a folder is no socket)");
+	CHECK(unix_call(connect, "link-b") == EPERM, "a rule on a link's name allows nothing");
+	CHECK(unix_call(connect, "b") == EPERM, "nor the file it leads to");
+	CHECK(unix_call(connect, "none") == ENOENT, "one that isn't there isn't there");
+	CHECK(unix_call(bind, "c") == 0, "a bind goes by the real path too");
+	CHECK(unix_call(bind, "e") == EPERM, "and is refused elsewhere");
+	CHECK(unix_call(bind, "d") == EPERM, "making the file must be allowed as well");
+	CHECK(unix_call(bind, "a") == EADDRINUSE, "a name that is taken is taken");
+	const char *made[] = { "a", "b", "c", "link-a", "link-b" };
+	for (int i = 0; i < 5; i++) {
+		unlink(made[i]);
+	}
+	rmdir(folder);
+}
+
 /* The filters go by the port a socket is bound to, and by what counts as localhost. */
 static void
 addresses(void)
@@ -511,6 +568,7 @@ main(void)
 	in_child("issuing IOKit extensions", iokit_extension_issuing);
 	in_child("ioctl", ioctls);
 	in_child("datagrams", datagrams);
+	in_child("UNIX names", unix_names);
 	in_child("addresses", addresses);
 	in_child("access lists", access_lists);
 	in_child("version 1", version1_unfiltered);

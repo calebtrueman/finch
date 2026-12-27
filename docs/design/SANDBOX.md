@@ -56,6 +56,9 @@ Measured on macOS 26.4 with rules that deny everything of a kind, and followed b
   address is the one the socket is bound to. The host is `*` or `localhost`: 127.0.0.1, ::1, and the
   unspecified 0.0.0.0 and `::`. As on macOS, `::ffff:127.0.0.1` isn't `localhost`, so a rule that denies
   only `localhost` doesn't stop it. `unix-socket` never matches yet.
+- A UNIX socket is judged by the real path of its file: a rule that names a link, or `/tmp` for
+  `/private/tmp`, allows nothing. One that isn't there is `ENOENT` whatever the rules. Making one
+  by `bind` needs `file-write-create` as well as `network-bind`.
 
 macOS leaves some more calls alone, which Finch still refuses where a profile denies them, since its policy has
 no check that covers them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`,
