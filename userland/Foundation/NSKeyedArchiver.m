@@ -220,7 +220,8 @@ inline_value(id object, Class cls)
     if (cls == [NSNumber class] && [object isKindOfClass:[NSNumber class]]) {
         if (object == (id)kCFBooleanTrue || object == (id)kCFBooleanFalse) return object;
         const char *t = [object objCType];
-        if (*t == 'f' || *t == 'd') return [NSNumber numberWithDouble:[object doubleValue]];
+        if (*t == 'f') return [NSNumber numberWithFloat:[object floatValue]];
+        if (*t == 'd') return [NSNumber numberWithDouble:[object doubleValue]];
         if (*t == 'Q') return [NSNumber numberWithUnsignedLongLong:[object unsignedLongLongValue]];
         return [NSNumber numberWithLongLong:[object longLongValue]];
     }

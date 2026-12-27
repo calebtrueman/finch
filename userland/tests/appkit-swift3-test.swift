@@ -173,14 +173,13 @@ struct Main {
 
   @MainActor static func assets() async {
     print("assets")
-    let finder = Bundle(path: "/System/Library/CoreServices/Finder.app")!
-    let icon = NSImage(resource: ImageResource(name: "Finder", bundle: finder))
+    // (the assets test's catalog: installed in Finch's image, beside this program in the build folder)
+    let beside = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("apps/AssetsTest.app").path
+    let catalog = Bundle(path: beside) ?? Bundle(path: "/Applications/AssetsTest.app")!
+    let icon = NSImage(resource: ImageResource(name: "Dot", bundle: catalog))
     print("  image", icon.size.width > 0, icon.name() ?? "unnamed")
-    let colors = Bundle(path: "/System/Library/PrivateFrameworks/SiriTranslationUI.framework")!
-    if NSColor(named: "translationTint", bundle: colors) != nil {
-      let c = NSColor(resource: ColorResource(name: "translationTint", bundle: colors))
-      print("  colour", c.type.rawValue, c.usingColorSpace(.sRGB) == NSColor(named: "translationTint", bundle: colors)?.usingColorSpace(.sRGB))
-    }
+    let tint = NSColor(resource: ColorResource(name: "Tint", bundle: catalog))
+    print("  colour", tint.type.rawValue, tint.usingColorSpace(.sRGB) == NSColor(named: "Tint", bundle: catalog)?.usingColorSpace(.sRGB))
 
     print("transferring")
     func types(_ t: [UTType]) -> [String] { t.map(\.identifier) }

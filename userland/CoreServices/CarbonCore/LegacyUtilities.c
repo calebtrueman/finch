@@ -27,8 +27,9 @@ ReadLocation(MachineLocation *location)
     SInt32 offset = (SInt32)CFTimeZoneGetSecondsFromGMT(zone, now);
     Boolean daylight = CFTimeZoneIsDaylightSavingTime(zone, now);
     CFRelease(zone);
-    UInt32 packed = ((UInt32)offset & 0x00ffffffu) | (daylight ? 0x80000000u : 0);
-    location->u.gmtDelta = (long)(SInt32)packed;
+    /* (a long: the sign goes on above the daylight byte) */
+    location->u.gmtDelta = offset;
+    location->u.dls.Delta = (SInt8)(daylight ? 0x80 : 0);
 }
 
 UInt32

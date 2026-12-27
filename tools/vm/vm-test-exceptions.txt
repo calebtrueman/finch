@@ -2,3 +2,5 @@
 # Each is a release exception (docs/ROADMAP.md, Phase 5's test runner check). A test that
 # passes again fails the run until its line is removed.
 metalkit-test: ModelIO is not implemented or packaged; the mesh creation branch is untested
+security-test: the keychain service is per login session and this run's console has none (tools/vm/test-keychain.sh covers it)
+urlsession-trust-test: its server is macOS's /usr/bin/openssl, which the image has no copy of

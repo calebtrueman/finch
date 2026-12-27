@@ -34,3 +34,5 @@ sysconfig-test s#^notification keys [01]$#notification keys X#
 runtime-test s#^(arguments: [0-9]+ last) .*/#\1 #
 # (the maths library's last digit: Finch's rounds correctly where Apple's is one out)
 cg-overlay-test s#(\.[0-9]{13})[0-9]+#\1#g
+# (gzip's output size: Finch's zlib and Apple's find different matches)
+urlsession-coding-test s#^(  on the wire) [0-9]{7}  #\1 X  #

@@ -101,6 +101,10 @@ EXTRA_ARGS = {
 }
 # Settings the host suite runs Finch with (tools/host-tests.sh), for the guest too
 GUEST_ENV = 'export FINCH_THEME=Classic FINCH_TEST_TICK=1'  # (window tests' steps a second apart: QEMU is slow)
+# (and the time zone Apple's run has: tests print local times)
+_ZONE = re.search(r'zoneinfo/(.+)', os.path.realpath('/etc/localtime'))
+if _ZONE:
+    GUEST_ENV += ' TZ=' + shlex.quote(_ZONE.group(1))
 # Host paths in arguments that the image doesn't hold, and where the guest uses instead
 # (made before the test runs)
 VM_DIRS = {
@@ -801,7 +805,7 @@ def main():
         out = '/tmp/vmt.out'
         body = 'tail -n +2 %s' % out if check == 'compare' else 'cat %s' % out
         for pattern, replacement in MASKS.get(name, []):
-            body += " | sed -E %s" % shlex.quote('s#%s#%s#' % (pattern, replacement))
+            body += " | sed -E %s" % shlex.quote('s#%s#%s#g' % (pattern, replacement))
         made = [VM_DIRS[a] for a in shlex.split(args) if a in VM_DIRS] + ([SETUP[name]] if name in SETUP else [])
         cmd = ''.join('mkdir -p %s; ' % shlex.quote(d) for d in made)
         if name == 'cf-preferences-container-test':
