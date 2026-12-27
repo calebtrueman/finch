@@ -85,10 +85,29 @@ const void *_SCCreateIPv4Interface(void)
 	return interfaceCreate(NULL, kSCNetworkInterfaceTypeIPv4, NULL);
 }
 
+/* Whether the kernel has an "en" interface down as Wi-Fi: the name doesn't tell. */
+static bool isWiFi(const char *name)
+{
+	enum { kFunctionalWiFiInfrastructure = 3 }; /* IFRTYPE_FUNCTIONAL_WIFI_INFRA (xnu's private net/if.h) */
+	struct ifreq r = { 0 };
+	int s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s < 0)
+		return false;
+	strlcpy(r.ifr_name, name, sizeof r.ifr_name);
+	bool wifi = ioctl(s, SIOCGIFFUNCTIONALTYPE, &r) == 0 && r.ifr_ifru.ifru_intval == kFunctionalWiFiInfrastructure;
+	close(s);
+	return wifi;
+}
+
 /* The kernel's interfaces as SCNetworkInterfaceCopyAll reports them: real
  * network hardware, not loopback, tunnels or the kernel's private ones. */
 static bool listed(const char *name, CFStringRef *type, CFStringRef *display)
 {
+	if (!strncmp(name, "en", 2) && isWiFi(name)) {
+		*type = kSCNetworkInterfaceTypeIEEE80211;
+		*display = CFSTR("Wi-Fi");
+		return true;
+	}
 	if (!strncmp(name, "en", 2)) {
 		*type = kSCNetworkInterfaceTypeEthernet;
 		*display = CFSTR("Ethernet");

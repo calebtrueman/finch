@@ -587,6 +587,7 @@ interfaces(void)
     printf("== interfaces\n");
     NSArray *all = CFBridgingRelease(SCNetworkInterfaceCopyAll());
     bool named = true, typed = true, loopback = false;
+    NSMutableArray *kinds = [NSMutableArray array]; /* of the "en" ones: which is Wi-Fi, the name doesn't tell */
     for (id x in all) {
         SCNetworkInterfaceRef i = (__bridge SCNetworkInterfaceRef)x;
         named = named && SCNetworkInterfaceGetBSDName(i) != NULL;
@@ -594,7 +595,11 @@ interfaces(void)
         loopback = loopback || [(__bridge NSString *)SCNetworkInterfaceGetBSDName(i) isEqual:@"lo0"];
         if (CFGetTypeID(i) != SCNetworkInterfaceGetTypeID())
             typed = false;
+        NSString *name = (__bridge NSString *)SCNetworkInterfaceGetBSDName(i);
+        if ([name hasPrefix:@"en"])
+            [kinds addObject:[NSString stringWithFormat:@"%@ %@", name, (__bridge NSString *)SCNetworkInterfaceGetInterfaceType(i)]];
     }
+    printf("kinds: %s\n", [[kinds sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "].UTF8String);
     printf("all %s named %d typed %d loopback %d\n", typeName(all).UTF8String, named, typed, loopback);
     printf("ipv4 interface %s\n", [(__bridge NSString *)SCNetworkInterfaceGetInterfaceType(kSCNetworkInterfaceIPv4) UTF8String]);
 }
