@@ -2423,7 +2423,11 @@ $(OUT)/finch-appkit-flipped-layer-test: appkit-flipped-layer-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework QuartzCore
 
-$(OUT)/finch-wkwebview-test: wkwebview-test.m
-	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework WebKit
+$(OUT)/finch-wkwebview-test: wkwebview-test.m http2-test-server.c ../Foundation/nghttp2.sh $(CRYPTO)/libssl.a
+	@mkdir -p $(OUT)/wkwebview
+	../Foundation/nghttp2.sh
+	$(CC) $(CFLAGS) -Wno-unused-parameter -DNGHTTP2_STATICLIB -I../../build/obj/nghttp2/include -I$(CRYPTO)/include \
+	    -I../../build/src/openssl/include -c http2-test-server.c -o $(OUT)/wkwebview/http2-test-server.o
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(OUT)/wkwebview/http2-test-server.o \
+	    ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework AppKit -framework WebKit
 	codesign -f -s - $@ 2>/dev/null

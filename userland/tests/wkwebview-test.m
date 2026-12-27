@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * WKWebView, whose page lives in other processes: a page kept in this file from a string and from a file, script in
- * both directions, a custom URL scheme, navigation, snapshots, clicks and typing, pages of an HTTP server, and the end
- * of the web process. The server is this program's, on the loopback interface; the window is never shown and nothing
- * is kept (the data store is in memory).
+ * both directions, a custom URL scheme, navigation, snapshots, clicks and typing, pages of an HTTP server, also over
+ * TLS, and the end of the web process. The servers are this program's, on the loopback interface; the window
+ * is never shown and nothing is kept (the data store is in memory).
  *
  *   finch-wkwebview-test [step...]    all of them without arguments:
- *       string file script colors messages scheme history dialogs snapshots input http crash
+ *       string file script colors messages scheme history dialogs snapshots input http tls crash
  *
  * FINCH_WEBVIEW_OFF=key,key turns WebKit features off, by the names of its preferences, to draw without the GPU
  * process: UseGPUProcessForDOMRenderingEnabled,UseGPUProcessForCanvasRenderingEnabled,UseGPUProcessForMediaEnabled
@@ -18,6 +18,10 @@
 #include <netinet/in.h>
 #include <signal.h>
 #include <sys/socket.h>
+
+/* http2-test-server.c: TLS with a certificate of its own, HTTP/2 or 1.1 */
+int http2_test_server_start(void);
+void http2_test_server_offer(int h2);
 
 @interface WKWebView (Private)
 - (pid_t)_webProcessIdentifier;
@@ -43,7 +47,7 @@ spin(double seconds, BOOL (^done)(void))
 
 @interface Page : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKUIDelegate>
 @property int finished, ended;
-@property BOOL quiet;
+@property BOOL askedToTrust, quiet, trusts; /* trusts: accept a server's certificate, whatever it is */
 @end
 
 @implementation Page
@@ -126,6 +130,14 @@ spin(double seconds, BOOL (^done)(void))
 - (void)webView:(WKWebView *)v didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)c
         completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer
 {
+    if ([c.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust]) {
+        self.askedToTrust = YES; /* (how often and when depends on how many connections it opens, and how early) */
+        if (self.trusts)
+            answer(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:c.protectionSpace.serverTrust]);
+        else
+            answer(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+        return;
+    }
     printf("  asked to sign in: %s, realm %s, failures %ld\n", c.protectionSpace.authenticationMethod.UTF8String, c.protectionSpace.realm.UTF8String, (long)c.previousFailureCount);
     if (c.previousFailureCount)
         answer(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
@@ -543,6 +555,46 @@ http(Page *page)
     port = was;
 }
 
+/* One view, so one network session: its page, what it says of the connection, and more requests on it. */
+static void
+tls_page(Page *page, int at, NSString *host, NSString *path, BOOL more)
+{
+    WKWebView *v = make(page);
+    page.finished = 0;
+    page.askedToTrust = NO;
+    [v loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"https://%@:%d%@", host, at, path]]]];
+    wait_for(page, 1);
+    printf("  asked about the certificate %d, secure only %d, trust %d\n", page.askedToTrust, v.hasOnlySecureContent, v.serverTrust != NULL);
+    if (!more)
+        return;
+    say(v, @"document.body.textContent.trim()");
+    say(v, @"performance.getEntriesByType('navigation')[0].nextHopProtocol + ', secure ' + isSecureContext");
+    __block BOOL done = NO;
+    [v callAsyncJavaScript:@"let all = await Promise.all(['/big', '/hello', '/missing', '/empty'].map(async p => { let r = await fetch(p); return r.status + ' ' + (await r.arrayBuffer()).byteLength; }));"
+                            "return all.join(', ')"
+                 arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+         completionHandler:^(id r, NSError *e) { printf("  fetched %s\n", [r ?: e.userInfo[@"WKJavaScriptExceptionMessage"] description].UTF8String); done = YES; }];
+    if (!spin(60, ^{ return done; }))
+        printf("  no answer after 60 seconds\n");
+}
+
+static void
+tls(Page *page)
+{
+    int at = http2_test_server_start();
+    printf(" refused\n");
+    page.trusts = NO;
+    tls_page(page, at, @"localhost", @"/hello", NO);
+    tls_page(page, at, @"127.0.0.1", @"/hello", NO);
+    printf(" HTTP/2\n");
+    page.trusts = YES;
+    tls_page(page, at, @"localhost", @"/hello", YES);
+    printf(" HTTP/1.1\n");
+    http2_test_server_offer(0);
+    tls_page(page, at, @"localhost", @"/hello", YES);
+    page.trusts = NO;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -655,6 +707,8 @@ main(int argc, char **argv)
             input(page);
         if (wanted(@"http"))
             http(page);
+        if (wanted(@"tls"))
+            tls(page);
         if (wanted(@"crash")) {
             page.finished = page.ended = 0;
             pid_t web = v._webProcessIdentifier; /* this view's own, never another program's */
