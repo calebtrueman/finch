@@ -75,28 +75,52 @@ public struct DisplayRepresentation: ExpressibleByStringLiteral, Equatable {
     public var synonyms: [LocalizedStringResource] = []
 
     public struct Image: Equatable {
-        enum Source: Equatable, Codable { case systemName(String), named(String), url(URL), data(Data) }
+        enum Source: Equatable, Codable {
+            case systemName(String), named(String), url(URL), data(Data)
+            case sizedURL(URL, width: Double, height: Double)
+        }
+
+        public struct DisplayStyle: Equatable, Sendable, Codable {
+            private enum Kind: Codable { case `default`, circular }
+            private let kind: Kind
+
+            public static var circular: DisplayStyle { DisplayStyle(kind: .circular) }
+            public static var `default`: DisplayStyle { DisplayStyle(kind: .default) }
+        }
+
         var source: Source
         public var isTemplate: Bool?
+        var displayStyle: DisplayStyle
 
-        public init(systemName: String, isTemplate: Bool? = nil) {
-            source = .systemName(systemName)
+        private init(_ source: Source, _ isTemplate: Bool?, _ displayStyle: DisplayStyle = .default) {
+            self.source = source
             self.isTemplate = isTemplate
+            self.displayStyle = displayStyle
         }
 
-        public init(named name: String, isTemplate: Bool? = nil) {
-            source = .named(name)
-            self.isTemplate = isTemplate
+        public init(systemName: String, isTemplate: Bool? = nil) { self.init(.systemName(systemName), isTemplate) }
+        public init(named name: String, isTemplate: Bool? = nil) { self.init(.named(name), isTemplate) }
+        public init(url: URL, isTemplate: Bool? = nil) { self.init(.url(url), isTemplate) }
+        public init(data: Data, isTemplate: Bool? = nil) { self.init(.data(data), isTemplate) }
+
+        public init(url: URL, width: Double, height: Double, isTemplate: Bool? = nil) {
+            self.init(.sizedURL(url, width: width, height: height), isTemplate)
         }
 
-        public init(url: URL, isTemplate: Bool? = nil) {
-            source = .url(url)
-            self.isTemplate = isTemplate
+        public init(named name: String, isTemplate: Bool? = nil, displayStyle: DisplayStyle) {
+            self.init(.named(name), isTemplate, displayStyle)
         }
 
-        public init(data: Data, isTemplate: Bool? = nil) {
-            source = .data(data)
-            self.isTemplate = isTemplate
+        public init(data: Data, isTemplate: Bool? = nil, displayStyle: DisplayStyle) {
+            self.init(.data(data), isTemplate, displayStyle)
+        }
+
+        public init(url: URL, isTemplate: Bool? = nil, displayStyle: DisplayStyle) {
+            self.init(.url(url), isTemplate, displayStyle)
+        }
+
+        public init(url: URL, width: Double, height: Double, isTemplate: Bool? = nil, displayStyle: DisplayStyle) {
+            self.init(.sizedURL(url, width: width, height: height), isTemplate, displayStyle)
         }
     }
 
@@ -224,6 +248,10 @@ extension CaseDisplayRepresentable {
     }
 }
 
+extension CaseDisplayRepresentable where Self: InstanceDisplayRepresentable {
+    public var localizedStringResource: LocalizedStringResource { displayRepresentation.title }
+}
+
 extension InstanceDisplayRepresentable {
     public var localizedStringResource: LocalizedStringResource { displayRepresentation.title }
 
@@ -242,36 +270,6 @@ public protocol StaticDisplayRepresentable: CaseDisplayRepresentable, TypeDispla
 
 // MARK: - Values
 
-/// Something that resolves a parameter's value (Shortcuts asks it; Finch has no Shortcuts).
-public protocol Resolver: Sendable {}
-
-public protocol ResolverSpecification: Hashable, Sendable, Sequence where Element == any Resolver {
-    associatedtype Output: _IntentValue
-}
-
-/// The resolvers of a value with none of its own: none.
-public struct EmptyResolverSpecification<Output>: ResolverSpecification where Output: _IntentValue {
-    public typealias Element = any Resolver
-
-    public init() {}
-
-    public func makeIterator() -> IndexingIterator<[any Resolver]> {
-        [any Resolver]().makeIterator()
-    }
-
-    public static func == (a: Self, b: Self) -> Bool { true }
-    public func hash(into hasher: inout Hasher) {}
-}
-
-public typealias _FinchEmptyResolverSpecification<Output: _IntentValue> = EmptyResolverSpecification<Output>
-
-public protocol _IntentValue {
-    associatedtype ValueType: _IntentValue = Self
-    associatedtype UnwrappedType: _IntentValue = Self
-    associatedtype Specification: ResolverSpecification
-    static var defaultResolverSpecification: Specification { get }
-}
-
 public protocol AppValue: PersistentlyIdentifiable, TypeDisplayRepresentable, _IntentValue, Sendable {}
 
 public protocol AppEnum: AppValue, StaticDisplayRepresentable, RawRepresentable where RawValue: LosslessStringConvertible {}
@@ -280,46 +278,6 @@ extension AppEnum {
     public static var defaultResolverSpecification: some ResolverSpecification {
         EmptyResolverSpecification<Self>()
     }
-}
-
-extension Optional: _IntentValue where Wrapped: _IntentValue {
-    public typealias ValueType = Wrapped.ValueType
-    public typealias UnwrappedType = Wrapped
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Optional<Wrapped>> {
-        EmptyResolverSpecification()
-    }
-}
-
-extension String: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<String> { EmptyResolverSpecification() }
-}
-
-extension Int: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Int> { EmptyResolverSpecification() }
-}
-
-extension Double: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Double> { EmptyResolverSpecification() }
-}
-
-extension Bool: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Bool> { EmptyResolverSpecification() }
-}
-
-extension Date: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Date> { EmptyResolverSpecification() }
-}
-
-extension DateComponents: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<DateComponents> { EmptyResolverSpecification() }
-}
-
-extension URL: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<URL> { EmptyResolverSpecification() }
-}
-
-extension AttributedString: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<AttributedString> { EmptyResolverSpecification() }
 }
 
 public protocol ResultsCollection<Result> {
@@ -337,10 +295,6 @@ extension Array: ResultsCollection where Element: _IntentValue {
     public var usesIndexedCollation: Bool { false }
     public var items: [Element.ValueType] { compactMap { $0 as? Element.ValueType } }
     public static var empty: [Element] { [] }
-}
-
-extension Array: _IntentValue where Element: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<[Element]> { EmptyResolverSpecification() }
 }
 
 public protocol EntityIdentifierConvertible {
@@ -420,7 +374,7 @@ public struct FileEntityIdentifier: Hashable, Sendable, Codable, EntityIdentifie
 public struct EntityIdentifier: Hashable, Sendable, CustomStringConvertible {
     public let entityType: any AppEntity.Type
     public let identifier: String
-    public static let valueMaximumLength = 512
+    public static let valueMaximumLength = 4096
 
     public init<Entity>(for entity: Entity) where Entity: AppEntity {
         entityType = Entity.self
@@ -432,7 +386,7 @@ public struct EntityIdentifier: Hashable, Sendable, CustomStringConvertible {
         self.identifier = identifier.entityIdentifierString
     }
 
-    public var description: String { "\(entityType.persistentIdentifier):\(identifier)" }
+    public var description: String { "\(entityType.persistentIdentifier)/<redacted>" }
 
     public static func == (lhs: EntityIdentifier, rhs: EntityIdentifier) -> Bool {
         ObjectIdentifier(lhs.entityType) == ObjectIdentifier(rhs.entityType) && lhs.identifier == rhs.identifier
@@ -589,16 +543,6 @@ extension EntityQueryComparatorMode: Equatable {
 }
 
 extension EntityQueryComparatorMode: Hashable {}
-
-public class EntityQueryComparator<Property, PropertyType, InputType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      InputType: _IntentValue {
-    fileprivate let mappingTransform: Any
-
-    internal init(_ mappingTransform: Any) {
-        self.mappingTransform = mappingTransform
-    }
-}
 
 public struct AnyEntityQueryComparator<Entity, Subject, Property, PropertyType, ComparatorMappingType>
 where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable {
@@ -769,193 +713,7 @@ extension EntityQuerySort.Ordering: Equatable {
 
 extension EntityQuerySort.Ordering: Hashable {}
 
-public final class EqualToComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue,
-      PropertyType: Equatable, PropertyType: Sendable {
-    public init(mappingTransform: @escaping (PropertyType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class NotEqualToComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue,
-      PropertyType: Equatable, PropertyType: Sendable {
-    public init(mappingTransform: @escaping (PropertyType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class GreaterThanComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType.UnwrappedType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      PropertyType.UnwrappedType: Comparable {
-    public init(mappingTransform: @escaping (PropertyType.UnwrappedType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class LessThanComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType.UnwrappedType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      PropertyType.UnwrappedType: Comparable {
-    public init(mappingTransform: @escaping (PropertyType.UnwrappedType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class GreaterThanOrEqualToComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType.UnwrappedType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      PropertyType.UnwrappedType: Comparable {
-    public init(mappingTransform: @escaping (PropertyType.UnwrappedType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class LessThanOrEqualToComparator<Property, PropertyType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, PropertyType.UnwrappedType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      PropertyType.UnwrappedType: Comparable {
-    public init(mappingTransform: @escaping (PropertyType.UnwrappedType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class IsBetweenComparator<Property, PropertyType, InputType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, InputType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      InputType: Comparable, InputType == PropertyType.UnwrappedType {
-    public init(mappingTransform: @escaping (InputType, InputType) -> ComparatorMappingType) {
-        super.init(mappingTransform)
-    }
-}
-
-public final class ContainsComparator<Property, PropertyType, InputType, ComparatorMappingType>:
-    EntityQueryComparator<Property, PropertyType, InputType, ComparatorMappingType>
-where Property: EntityProperty<PropertyType>, PropertyType: _IntentValue, PropertyType: Sendable,
-      InputType: _IntentValue {
-    public init(mappingTransform: @escaping (InputType) -> ComparatorMappingType)
-    where Property: EntityProperty<String>, PropertyType == String, InputType == String {
-        super.init(mappingTransform)
-    }
-}
-
 // MARK: - App-owned values
-
-public protocol AnyIntentValue: Sendable {
-    associatedtype Value: _IntentValue, Sendable
-    var isOptional: Bool { get }
-    var title: LocalizedStringResource { get }
-}
-
-@propertyWrapper
-public final class EntityProperty<Value>: AnyIntentValue, @unchecked Sendable where Value: _IntentValue, Value: Sendable {
-    private var storedValue: Value?
-    private var defaultValue: Value.UnwrappedType?
-    public final var title: LocalizedStringResource
-
-    @available(*, unavailable)
-    public init() {
-        fatalError("Use an entity property initializer")
-    }
-
-    init(title: LocalizedStringResource, defaultValue: Value.UnwrappedType? = nil) {
-        self.title = title
-        self.defaultValue = defaultValue
-    }
-
-    public final var isOptional: Bool { Value.self != Value.UnwrappedType.self }
-    public final var projectedValue: EntityProperty<Value> { self }
-
-    fileprivate var urlRepresentationValue: Any? {
-        if let storedValue { return storedValue }
-        if let value = defaultValue as? Value { return value }
-        if let defaultValue,
-           let value = Optional<Value.UnwrappedType>.some(defaultValue) as? Value {
-            return value
-        }
-        if let value = Optional<Value.UnwrappedType>.none as? Value { return value }
-        return nil
-    }
-
-    public final var wrappedValue: Value {
-        get {
-            if let storedValue { return storedValue }
-            if let value = defaultValue as? Value { return value }
-            if let defaultValue, let optional = Optional<Value.UnwrappedType>.some(defaultValue) as? Value {
-                return optional
-            }
-            if let none = Optional<Value.UnwrappedType>.none as? Value { return none }
-            fatalError("AppIntents: \(title.key) has no value")
-        }
-        set { storedValue = newValue }
-    }
-}
-
-extension EntityProperty where Value.ValueType == String {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == Int {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == Double {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == Bool {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == Date {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == DateComponents {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *)
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == URL {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == AttributedString {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *)
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType == IntentFile {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *)
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType: AppEntity {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *)
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
-
-extension EntityProperty where Value.ValueType: AppEnum {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title, defaultValue: nil) }
-    public convenience init() { self.init(title: "", defaultValue: nil) }
-}
 
 private struct AppDependencyKey: Hashable {
     let type: ObjectIdentifier
@@ -1253,32 +1011,37 @@ extension IntentFile: Codable {
 // MARK: - Dialogs and descriptions
 
 public struct IntentDialog: ExpressibleByStringInterpolation, Sendable {
+    public typealias StringInterpolation = String.LocalizationValue.StringInterpolation
+
     let full: LocalizedStringResource
+    /// What is said when the rest is on screen
     let supporting: LocalizedStringResource?
+    let systemImageName: String?
 
-    public init(_ string: LocalizedStringResource) {
-        full = string
-        supporting = nil
-    }
-
-    public init(full: LocalizedStringResource, supporting: LocalizedStringResource) {
+    private init(_ full: LocalizedStringResource, _ supporting: LocalizedStringResource?, _ systemImageName: String?) {
         self.full = full
         self.supporting = supporting
+        self.systemImageName = systemImageName
     }
 
-    public init(full: LocalizedStringResource, systemImageName: String) {
-        self.full = full
-        supporting = nil
+    public init(_ string: LocalizedStringResource) { self.init(string, nil, nil) }
+
+    public init(full: LocalizedStringResource, supporting: LocalizedStringResource) { self.init(full, supporting, nil) }
+
+    @available(macOS 14.0, iOS 17.2, watchOS 10.2, tvOS 17.2, *)
+    public init(full: LocalizedStringResource, systemImageName: String) { self.init(full, nil, systemImageName) }
+
+    @available(macOS 14.0, iOS 17.2, watchOS 10.2, tvOS 17.2, *)
+    public init(full: LocalizedStringResource, supporting: LocalizedStringResource, systemImageName: String) {
+        self.init(full, supporting, systemImageName)
     }
 
-    public init(stringLiteral value: String) {
-        full = LocalizedStringResource(stringLiteral: value)
-        supporting = nil
-    }
+    @_semantics("localization_key.init_literal")
+    public init(stringLiteral value: String) { self.init(LocalizedStringResource(stringLiteral: value)) }
 
-    public init(stringInterpolation: String.StringInterpolation) {
-        full = LocalizedStringResource(stringLiteral: String(stringInterpolation: stringInterpolation))
-        supporting = nil
+    @_semantics("localization_key.init_interpolation")
+    public init(stringInterpolation: String.LocalizationValue.StringInterpolation) {
+        self.init(LocalizedStringResource(stringInterpolation: stringInterpolation))
     }
 }
 
@@ -1286,12 +1049,19 @@ public struct IntentDescription: ExpressibleByStringLiteral {
     public var descriptionText: LocalizedStringResource
     public var categoryName: LocalizedStringResource?
     public var searchKeywords: [LocalizedStringResource]
+    public var resultValueName: LocalizedStringResource?
 
     public init(_ descriptionText: LocalizedStringResource, categoryName: LocalizedStringResource? = nil,
                 searchKeywords: [LocalizedStringResource] = []) {
+        self.init(descriptionText, categoryName: categoryName, searchKeywords: searchKeywords, resultValueName: nil)
+    }
+
+    public init(_ descriptionText: LocalizedStringResource, categoryName: LocalizedStringResource? = nil,
+                searchKeywords: [LocalizedStringResource] = [], resultValueName: LocalizedStringResource?) {
         self.descriptionText = descriptionText
         self.categoryName = categoryName
         self.searchKeywords = searchKeywords
+        self.resultValueName = resultValueName
     }
 
     public init(stringLiteral value: String) {
@@ -1449,14 +1219,6 @@ public struct ConfirmationConditions: OptionSet, Sendable {
     public static let lowConfidenceSource = ConfirmationConditions(rawValue: 1 << 0)
 }
 
-public struct ConfirmationActionName: Sendable {
-    private let value: String
-
-    private init(_ value: String) { self.value = value }
-
-    public static var `continue`: ConfirmationActionName { ConfirmationActionName("continue") }
-}
-
 public enum IntentAuthenticationPolicy: Sendable, Hashable {
     case alwaysAllowed
     case requiresAuthentication
@@ -1488,8 +1250,9 @@ extension String {
         public var smartQuotes: Bool
         public var smartDashes: Bool
 
-        public init(keyboardType: KeyboardType = .asciiCapable, capitalizationType: CapitalizationType = .sentences,
-                    multiline: Bool = false, autocorrect: Bool = true, smartQuotes: Bool = true, smartDashes: Bool = true) {
+        public init(keyboardType: _const KeyboardType = .asciiCapable, capitalizationType: _const CapitalizationType = .sentences,
+                    multiline: _const Bool = false, autocorrect: _const Bool = true, smartQuotes: _const Bool = true,
+                    smartDashes: _const Bool = true) {
             self.keyboardType = keyboardType
             self.capitalizationType = capitalizationType
             self.multiline = multiline
@@ -1512,378 +1275,6 @@ extension Bool {
     }
 }
 
-@propertyWrapper
-public final class IntentParameter<Value>: @unchecked Sendable where Value: _IntentValue, Value: Sendable {
-    public enum DateKind: Hashable {
-        case date
-        case time
-        case dateTime
-    }
-
-    public final let defaultValue: Value.UnwrappedType?
-    public final let title: LocalizedStringResource
-    let parameterDescription: LocalizedStringResource?
-    private let storedDateKind: DateKind?
-    private let storedInputOptions: String.IntentInputOptions?
-    private let storedDisplayName: Bool.IntentDisplayName?
-    private let storedSupportedContentTypes: [UTType]?
-    private let storedRequestValueDialog: IntentDialog?
-    private let storedRequestDisambiguationDialog: IntentDialog?
-    private let storedInputConnectionBehavior: InputConnectionBehavior
-    private let storedSupportedValues: [Any]?
-    private let storedDynamicOptionsProvider: Any?
-    private let storedEntityQuery: Any?
-    private var value: Value?
-
-    public enum ValueState {
-        case unset
-        case set(Value)
-    }
-
-    @available(*, unavailable)
-    public init() {
-        fatalError("Use an intent parameter initializer")
-    }
-
-    init(title: LocalizedStringResource, description: LocalizedStringResource?, defaultValue: Value.UnwrappedType?,
-         dateKind: DateKind? = nil,
-         inputOptions: String.IntentInputOptions? = nil, displayName: Bool.IntentDisplayName? = nil,
-         supportedContentTypes: [UTType]? = nil, requestValueDialog: IntentDialog? = nil,
-         requestDisambiguationDialog: IntentDialog? = nil,
-         inputConnectionBehavior: InputConnectionBehavior = .default,
-         supportedValues: [Any]? = nil,
-         dynamicOptionsProvider: Any? = nil,
-         entityQuery: Any? = nil) {
-        self.title = title
-        parameterDescription = description
-        storedDateKind = dateKind
-        self.defaultValue = defaultValue
-        storedInputOptions = inputOptions
-        storedDisplayName = displayName
-        storedSupportedContentTypes = supportedContentTypes
-        storedRequestValueDialog = requestValueDialog
-        storedRequestDisambiguationDialog = requestDisambiguationDialog
-        storedInputConnectionBehavior = inputConnectionBehavior
-        storedSupportedValues = supportedValues
-        storedDynamicOptionsProvider = dynamicOptionsProvider
-        storedEntityQuery = entityQuery
-    }
-
-    public final var isOptional: Bool { Value.self != Value.UnwrappedType.self }
-
-    public final var projectedValue: IntentParameter<Value> { self }
-
-    fileprivate var urlRepresentationValue: Any? {
-        if let value { return value }
-        if let value = defaultValue as? Value { return value }
-        if let defaultValue,
-           let value = Optional<Value.UnwrappedType>.some(defaultValue) as? Value {
-            return value
-        }
-        if let value = Optional<Value.UnwrappedType>.none as? Value { return value }
-        return nil
-    }
-
-    public final var valueState: ValueState {
-        value.map { .set($0) } ?? .unset
-    }
-
-    public final var wrappedValue: Value {
-        get {
-            if let value { return value }
-            if let d = defaultValue as? Value { return d }
-            if let d = defaultValue, let wrapped = Optional<Value.UnwrappedType>.some(d) as? Value { return wrapped }
-            if let none = Optional<Value.UnwrappedType>.none as? Value { return none }
-            fatalError("AppIntents: \(title.key) has no value")
-        }
-        set { value = newValue }
-    }
-}
-
-extension IntentParameter: AnyIntentValue {}
-
-extension IntentParameter where Value.ValueType == String {
-    public final var inputOptions: String.IntentInputOptions? { storedInputOptions }
-
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            inputOptions: String.IntentInputOptions? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue, inputOptions: inputOptions,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            inputOptions: String.IntentInputOptions? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue, inputOptions: inputOptions,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == Bool {
-    public final var displayName: Bool.IntentDisplayName? { storedDisplayName }
-
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            displayName: Bool.IntentDisplayName? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue, displayName: displayName,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            displayName: Bool.IntentDisplayName? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue, displayName: displayName,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter.ValueState: Equatable where Value: Equatable {
-    public static func == (lhs: IntentParameter<Value>.ValueState, rhs: IntentParameter<Value>.ValueState) -> Bool {
-        switch (lhs, rhs) {
-        case (.unset, .unset): true
-        case let (.set(a), .set(b)): a == b
-        default: false
-        }
-    }
-}
-
-extension IntentParameter where Value.ValueType: AppEnum {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil, requestValueDialog: IntentDialog? = nil,
-                            requestDisambiguationDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default,
-                            supportedValues: [Value.ValueType] = Array(Value.ValueType.allCases)) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior, supportedValues: supportedValues)
-    }
-
-    public convenience init(description: LocalizedStringResource? = nil, default defaultValue: _const Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil, requestDisambiguationDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default,
-                            supportedValues: [Value.ValueType] = Array(Value.ValueType.allCases)) {
-        self.init(title: "", description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior, supportedValues: supportedValues)
-    }
-}
-
-@available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *)
-extension IntentParameter where Value.ValueType: AppEntity {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil, requestValueDialog: IntentDialog? = nil,
-                            requestDisambiguationDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil, requestValueDialog: IntentDialog? = nil,
-                            requestDisambiguationDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    public convenience init<OptionsProvider: DynamicOptionsProvider>(
-        title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-        default defaultValue: Value.UnwrappedType? = nil,
-        requestValueDialog: IntentDialog? = nil,
-        requestDisambiguationDialog: IntentDialog? = nil,
-        inputConnectionBehavior: _const InputConnectionBehavior = .default,
-        optionsProvider: OptionsProvider
-    ) where OptionsProvider.DefaultValue.ValueType == Value.ValueType {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior,
-                  dynamicOptionsProvider: optionsProvider)
-    }
-
-    public convenience init<Query: EntityQuery>(
-        title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-        default defaultValue: Value.UnwrappedType? = nil,
-        requestValueDialog: IntentDialog? = nil,
-        requestDisambiguationDialog: IntentDialog? = nil,
-        inputConnectionBehavior: _const InputConnectionBehavior = .default,
-        query: Query
-    ) where Query.Entity == Value.ValueType {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog,
-                  requestDisambiguationDialog: requestDisambiguationDialog,
-                  inputConnectionBehavior: inputConnectionBehavior, entityQuery: query)
-    }
-}
-
-extension IntentParameter {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == IntentFile {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            supportedContentTypes: [UTType] = [.item],
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  supportedContentTypes: supportedContentTypes, requestValueDialog: requestValueDialog,
-                  inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            supportedContentTypes: [UTType] = [.item],
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue,
-                  supportedContentTypes: supportedContentTypes, requestValueDialog: requestValueDialog,
-                  inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-@available(macOS 14.2, iOS 17.2, watchOS 10.2, tvOS 17.2, *)
-extension IntentParameter where Value.ValueType == StringSearchCriteria {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: nil,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: nil,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == URL {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == Date {
-    public final var dateKind: DateKind? { storedDateKind }
-
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: nil, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == DateComponents {
-    public final var dateKind: DateKind? { storedDateKind }
-
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: nil, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: Value.UnwrappedType? = nil,
-                            kind: _const DateKind = .dateTime,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue, dateKind: kind,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
-extension IntentParameter where Value.ValueType == AttributedString {
-    public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: title, description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-
-    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
-    public convenience init(description: LocalizedStringResource? = nil,
-                            default defaultValue: _const Value.UnwrappedType? = nil,
-                            requestValueDialog: IntentDialog? = nil,
-                            inputConnectionBehavior: _const InputConnectionBehavior = .default) {
-        self.init(title: "", description: description, defaultValue: defaultValue,
-                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
-    }
-}
-
 // MARK: - Intents and results
 
 public struct AppIntentError: Error, CustomNSError, CustomStringConvertible, CustomLocalizedStringResourceConvertible, Equatable {
@@ -1895,7 +1286,7 @@ public struct AppIntentError: Error, CustomNSError, CustomStringConvertible, Cus
         customDescription = nil
     }
 
-    fileprivate init(customDescription: String) {
+    init(customDescription: String) {
         message = nil
         self.customDescription = customDescription
     }
@@ -1911,30 +1302,43 @@ public struct AppIntentError: Error, CustomNSError, CustomStringConvertible, Cus
     }
 
     public var localizedStringResource: LocalizedStringResource {
-        LocalizedStringResource(stringLiteral: localizedResourceKey)
-    }
-
-    private var localizedResourceKey: String {
-        switch message {
-        case "You need to be signed in to complete this action": "SIGNIN_ERROR"
-        case "Please complete your account setup to continue": "ACCOUNT_SETUP_ERROR"
-        case "Please confirm the action on the device": "USER_CONFIRMATION_ERROR"
-        case "Please grant Siri permission to the app.": "SIRI_PERMISSION_ERROR"
-        case "Please grant Local Network permission to the app": "LOCAL_NETWORK_PERMISSION_ERROR"
-        case "Please grant Bluetooth permission to the app": "BLUETOOTH_PERMISSION_ERROR"
-        case "Please grant Photos permission to the app": "PHOTOS_PERMISSION_ERROR"
-        case "Please grant Contacts permission to the app": "CONTACTS_PERMISSION_ERROR"
-        case "Please grant Location permission to the app": "LOCATION_PERMISSION_ERROR"
-        case "Please grant Precise Location permission to the app": "PRECISE_LOCATION_PERMISSION_ERROR"
-        case "You need to be connected to internet for this action": "NETWORK_FAILURE_UNRECOVERABLE_ERROR"
-        case "Not every action was completed": "PARTIAL_FAILURE_UNRECOVERABLE_ERROR"
-        case "This current action is not allowed": "ACTION_NOT_ALLOWED_UNRECOVERABLE_ERROR"
-        case "Something went wrong": "UNKNOWN_ERROR_UNRECOVERABLE_ERROR"
-        case "This feature is not supported on this device": "UNSUPPORTED_ON_DEVICE_UNRECOVERABLE_ERROR"
+        guard let message else { return "\(description)" }
+        return switch message {
+        case "You need to be signed in to complete this action":
+            LocalizedStringResource("SIGNIN_ERROR", defaultValue: "You need to be signed in to complete this action")
+        case "Please complete your account setup to continue":
+            LocalizedStringResource("ACCOUNT_SETUP_ERROR", defaultValue: "Please complete your account setup to continue")
+        case "Please confirm the action on the device":
+            LocalizedStringResource("USER_CONFIRMATION_ERROR", defaultValue: "Please confirm the action on the device")
+        case "Please grant Siri permission to the app.":
+            LocalizedStringResource("SIRI_PERMISSION_ERROR", defaultValue: "Please grant Siri permission to the app.")
+        case "Please grant Local Network permission to the app":
+            LocalizedStringResource("LOCAL_NETWORK_PERMISSION_ERROR", defaultValue: "Please grant Local Network permission to the app")
+        case "Please grant Bluetooth permission to the app":
+            LocalizedStringResource("BLUETOOTH_PERMISSION_ERROR", defaultValue: "Please grant Bluetooth permission to the app")
+        case "Please grant Photos permission to the app":
+            LocalizedStringResource("PHOTOS_PERMISSION_ERROR", defaultValue: "Please grant Photos permission to the app")
+        case "Please grant Contacts permission to the app":
+            LocalizedStringResource("CONTACTS_PERMISSION_ERROR", defaultValue: "Please grant Contacts permission to the app")
+        case "Please grant Location permission to the app":
+            LocalizedStringResource("LOCATION_PERMISSION_ERROR", defaultValue: "Please grant Location permission to the app")
+        case "Please grant Precise Location permission to the app":
+            LocalizedStringResource("PRECISE_LOCATION_PERMISSION_ERROR", defaultValue: "Please grant Precise Location permission to the app")
+        case "You need to be connected to internet for this action":
+            LocalizedStringResource("NETWORK_FAILURE_UNRECOVERABLE_ERROR", defaultValue: "You need to be connected to internet for this action")
+        case "Not every action was completed":
+            LocalizedStringResource("PARTIAL_FAILURE_UNRECOVERABLE_ERROR", defaultValue: "Not every action was completed")
+        case "This current action is not allowed":
+            LocalizedStringResource("ACTION_NOT_ALLOWED_UNRECOVERABLE_ERROR", defaultValue: "This current action is not allowed")
+        case "Something went wrong":
+            LocalizedStringResource("UNKNOWN_ERROR_UNRECOVERABLE_ERROR", defaultValue: "Something went wrong")
+        case "This feature is not supported on this device":
+            LocalizedStringResource("UNSUPPORTED_ON_DEVICE_UNRECOVERABLE_ERROR", defaultValue: "This feature is not supported on this device")
         case "This feature is currently restricted (due to screen time restrictions, MDM profiles etc.)":
-            "FEATURE_CURRENTLY_RESTRICTED_UNRECOVERABLE_ERROR"
-        case "The entity was not found. Try changing your search criteria.": "ENTITY_NOT_FOUND_UNRECOVERABLE_ERROR"
-        default: "%@"
+            LocalizedStringResource("FEATURE_CURRENTLY_RESTRICTED_UNRECOVERABLE_ERROR", defaultValue: "This feature is currently restricted (due to screen time restrictions, MDM profiles etc.)")
+        case "The entity was not found. Try changing your search criteria.":
+            LocalizedStringResource("ENTITY_NOT_FOUND_UNRECOVERABLE_ERROR", defaultValue: "The entity was not found. Try changing your search criteria.")
+        default: "\(message)"
         }
     }
 
@@ -1979,20 +1383,6 @@ public struct AppIntentError: Error, CustomNSError, CustomStringConvertible, Cus
     }
 }
 
-extension IntentParameter {
-    public final func needsValueError(_ dialog: IntentDialog? = nil) -> AppIntentError {
-        _ = dialog
-        return AppIntentError(customDescription: "AppIntent has missing parameter value. You may need to set a default value in the initializer of your @Parameter, or using the default method on your Query.")
-    }
-
-    public final func needsDisambiguationError(among itemsToDisambiguate: [Value.ValueType],
-                                                dialog: IntentDialog? = nil) -> AppIntentError {
-        _ = itemsToDisambiguate
-        _ = dialog
-        return AppIntentError(customDescription: "AppIntent needs to disambiguate a parameter value.")
-    }
-}
-
 public protocol IntentResult: Sendable {
     associatedtype Value: _IntentValue = Never
     associatedtype Snippet = Never
@@ -2004,95 +1394,6 @@ public protocol IntentResult: Sendable {
 public protocol ReturnsValue<Value>: IntentResult {}
 public protocol OpensIntent: IntentResult {}
 public protocol ProvidesDialog: IntentResult where Dialog == IntentDialog {}
-
-/// A result's value and any dialog or follow-up intent, kept together for the caller.
-public struct IntentResultContainer<Value: _IntentValue, OpensAppIntent: AppIntent, Snippet, Dialog>: IntentResult, @unchecked Sendable {
-    public var value: Value?
-    public var dialog: IntentDialog?
-    public var opensIntent: OpensAppIntent?
-    public var activityIdentifier: String?
-
-    public init(value: Value? = nil, dialog: IntentDialog? = nil, opensIntent: OpensAppIntent? = nil,
-                activityIdentifier: String? = nil) {
-        self.value = value
-        self.dialog = dialog
-        self.opensIntent = opensIntent
-        self.activityIdentifier = activityIdentifier
-    }
-}
-
-extension IntentResult {
-    public static func result() -> Self where Self == IntentResultContainer<Never, Never, Never, Never> {
-        IntentResultContainer()
-    }
-
-    public static func result<Value>(value: Value) -> Self
-    where Self == IntentResultContainer<Value, Never, Never, Never>, Value: _IntentValue {
-        IntentResultContainer(value: value)
-    }
-
-    @_disfavoredOverload
-    public static func result<OpensAppIntent>(opensIntent: OpensAppIntent) -> Self
-    where Self == IntentResultContainer<Never, OpensAppIntent, Never, Never>, OpensAppIntent: AppIntent {
-        _ = opensIntent
-        AppIntentsSystemServices.recordUnavailable("OpenIntent")
-        return IntentResultContainer()
-    }
-
-    @_disfavoredOverload
-    public static func result<Value, OpensAppIntent>(value: Value, opensIntent: OpensAppIntent) -> Self
-    where Self == IntentResultContainer<Value, OpensAppIntent, Never, Never>,
-          Value: _IntentValue, OpensAppIntent: AppIntent {
-        _ = opensIntent
-        AppIntentsSystemServices.recordUnavailable("OpenIntent")
-        return IntentResultContainer(value: value)
-    }
-
-    public static func result<Value, OpensAppIntent>(value: Value, opensIntent: OpensAppIntent) -> Self
-    where Self == IntentResultContainer<Value, Never, Never, Never>,
-          Value: _IntentValue, OpensAppIntent: AppIntent {
-        _ = opensIntent
-        AppIntentsSystemServices.recordUnavailable("OpenIntent")
-        return IntentResultContainer(value: value)
-    }
-
-    public static func result(dialog: IntentDialog) -> Self
-    where Self == IntentResultContainer<Never, Never, Never, IntentDialog> {
-        IntentResultContainer(dialog: dialog)
-    }
-
-    public static func result<Value>(value: Value, dialog: IntentDialog) -> Self
-    where Self == IntentResultContainer<Value, Never, Never, IntentDialog>, Value: _IntentValue {
-        IntentResultContainer(value: value, dialog: dialog)
-    }
-
-    @_disfavoredOverload
-    public static func result<OpensAppIntent>(opensIntent: OpensAppIntent, dialog: IntentDialog) -> Self
-    where Self == IntentResultContainer<Never, OpensAppIntent, Never, IntentDialog>,
-          OpensAppIntent: AppIntent {
-        _ = opensIntent
-        AppIntentsSystemServices.recordUnavailable("OpenIntent")
-        return IntentResultContainer(dialog: dialog)
-    }
-
-    @_disfavoredOverload
-    public static func result<Value, OpensAppIntent>(value: Value, opensIntent: OpensAppIntent,
-                                                       dialog: IntentDialog) -> Self
-    where Self == IntentResultContainer<Value, OpensAppIntent, Never, IntentDialog>,
-          Value: _IntentValue, OpensAppIntent: AppIntent {
-        _ = opensIntent
-        AppIntentsSystemServices.recordUnavailable("OpenIntent")
-        return IntentResultContainer(value: value, dialog: dialog)
-    }
-}
-
-extension IntentResultContainer: ReturnsValue {}
-extension IntentResultContainer: OpensIntent {}
-extension IntentResultContainer: ProvidesDialog where Dialog == IntentDialog {}
-
-extension Never: _IntentValue {
-    public static var defaultResolverSpecification: EmptyResolverSpecification<Never> { EmptyResolverSpecification() }
-}
 
 extension Never: IntentResult {
     public var value: Never? { nil }
@@ -2182,149 +1483,6 @@ public struct IntentParameterSummary<Intent: AppIntent>: ParameterSummary {
     }
 }
 
-@resultBuilder
-public enum ParameterSummaryBuilder<Intent: AppIntent> {
-    public static func buildExpression<Summary>(_ expression: Summary) -> Summary
-    where Summary: ParameterSummary, Intent == Summary.Intent { expression }
-
-    public static func buildBlock<Summary>(_ block: Summary) -> Summary
-    where Summary: ParameterSummary, Intent == Summary.Intent { block }
-}
-
-public protocol _ParameterSummarySwitchCase {
-    associatedtype Intent: AppIntent
-    associatedtype Value: _IntentValue
-    associatedtype Summary: ParameterSummary
-}
-
-public struct ParameterSummaryCaseCondition<Intent: AppIntent, Value: _IntentValue, Summary: ParameterSummary>: _ParameterSummarySwitchCase {
-    private let value: [Value]
-    private let parameterSummary: Summary
-
-    public init(_ value: Value, @ParameterSummaryBuilder<Intent> _ parameterSummary: () -> Summary) {
-        self.value = [value]
-        self.parameterSummary = parameterSummary()
-    }
-
-    public init(_ value: [Value], @ParameterSummaryBuilder<Intent> _ parameterSummary: () -> Summary) {
-        self.value = value
-        self.parameterSummary = parameterSummary()
-    }
-}
-
-public struct ParameterSummaryDefaultCaseCondition<Intent: AppIntent, Value: _IntentValue, Summary: ParameterSummary>: _ParameterSummarySwitchCase {
-    private let parameterSummary: Summary
-
-    public init(@ParameterSummaryBuilder<Intent> _ parameterSummary: () -> Summary) {
-        self.parameterSummary = parameterSummary()
-    }
-}
-
-public struct ParameterSummaryTupleCaseCondition<Intent: AppIntent, Value: _IntentValue, ValueType>: _ParameterSummarySwitchCase {
-    public typealias Summary = Never
-    let value: ValueType
-}
-
-@resultBuilder
-public enum ParameterSummaryCaseBuilder<Intent: AppIntent, Value: _IntentValue> {
-    public static func buildExpression<Condition>(_ expression: Condition) -> Condition
-    where Condition: _ParameterSummarySwitchCase, Condition.Intent == Intent, Condition.Value == Value {
-        expression
-    }
-
-    public static func buildBlock<Condition, DefaultSummary>(
-        _ condition: Condition,
-        _ defaultCase: ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>
-    ) -> ParameterSummaryTupleCaseCondition<Intent, Value, (Condition, ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>)>
-    where Intent == Condition.Intent, Condition: _ParameterSummarySwitchCase,
-          DefaultSummary: ParameterSummary {
-        ParameterSummaryTupleCaseCondition(value: (condition, defaultCase))
-    }
-
-    public static func buildBlock<First, Second, DefaultSummary>(
-        _ first: First,
-        _ second: Second,
-        _ defaultCase: ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>
-    ) -> ParameterSummaryTupleCaseCondition<Intent, Value, (First, Second, ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>)>
-    where Intent == First.Intent, First: _ParameterSummarySwitchCase,
-          Second: _ParameterSummarySwitchCase, DefaultSummary: ParameterSummary,
-          First.Intent == Second.Intent {
-        ParameterSummaryTupleCaseCondition(value: (first, second, defaultCase))
-    }
-
-    public static func buildBlock<First, Second, Third, DefaultSummary>(
-        _ first: First,
-        _ second: Second,
-        _ third: Third,
-        _ defaultCase: ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>
-    ) -> ParameterSummaryTupleCaseCondition<Intent, Value, (First, Second, Third, ParameterSummaryDefaultCaseCondition<Intent, Value, DefaultSummary>)>
-    where Intent == First.Intent, First: _ParameterSummarySwitchCase,
-          Second: _ParameterSummarySwitchCase, Third: _ParameterSummarySwitchCase,
-          DefaultSummary: ParameterSummary, First.Intent == Second.Intent,
-          Second.Intent == Third.Intent {
-        ParameterSummaryTupleCaseCondition(value: (first, second, third, defaultCase))
-    }
-}
-
-public struct ParameterSummarySwitchCondition<Intent: AppIntent, Value: _IntentValue, CaseCondition: _ParameterSummarySwitchCase>: ParameterSummary {
-    private let parameterKeyPath: KeyPath<Intent, IntentParameter<Value>>?
-    private let cases: CaseCondition
-
-    public init(_ keyPath: KeyPath<Intent, IntentParameter<Value>>,
-                @ParameterSummaryCaseBuilder<Intent, Value> _ builder: () -> CaseCondition) {
-        parameterKeyPath = keyPath
-        cases = builder()
-    }
-}
-
-public enum HasValueComparisonOperator: Hashable {
-    case hasNoValue
-    case hasAnyValue
-}
-
-public enum EquatableComparisonOperator: Hashable {
-    case notEqualTo
-    case equalTo
-}
-
-public struct ParameterSummaryWhenCondition<Intent: AppIntent, WhenCondition: ParameterSummary, Otherwise: ParameterSummary>: ParameterSummary {
-    private let comparedKeyPath: AnyKeyPath
-    private let comparisonOperator: Any
-    private let comparedValue: Any?
-    private let whenCondition: WhenCondition
-    private let otherwiseCondition: Otherwise
-
-    public init<Parameter>(_ keyPath: KeyPath<Intent, Parameter>, _ comparisonOperator: HasValueComparisonOperator,
-                          @ParameterSummaryBuilder<Intent> _ when: () -> WhenCondition,
-                          @ParameterSummaryBuilder<Intent> otherwise: () -> Otherwise)
-    where Parameter: AnyIntentValue {
-        comparedKeyPath = keyPath
-        self.comparisonOperator = comparisonOperator
-        comparedValue = nil
-        whenCondition = when()
-        otherwiseCondition = otherwise()
-    }
-
-    public init<ValueType, Parameter>(_ keyPath: KeyPath<Intent, Parameter>, _ comparisonOperator: EquatableComparisonOperator,
-                                      _ value: ValueType,
-                                      @ParameterSummaryBuilder<Intent> _ when: () -> WhenCondition,
-                                      @ParameterSummaryBuilder<Intent> otherwise: () -> Otherwise)
-    where ValueType: Equatable, ValueType == Parameter.Value, Parameter: AnyIntentValue,
-          WhenCondition.Intent == Otherwise.Intent {
-        comparedKeyPath = keyPath
-        self.comparisonOperator = comparisonOperator
-        comparedValue = value
-        whenCondition = when()
-        otherwiseCondition = otherwise()
-    }
-}
-
-extension ParameterSummaryWhenCondition: CustomReflectable {
-    public var customMirror: Mirror {
-        Mirror(self, children: [:], displayStyle: .struct)
-    }
-}
-
 extension AppIntent {
     public typealias Parameter = IntentParameter
     public typealias When = ParameterSummaryWhenCondition
@@ -2356,7 +1514,7 @@ extension AppIntent {
     public static var persistentIdentifier: String { String(describing: Self.self) }
     public static var openAppWhenRun: Bool { false }
     public static var supportedModes: IntentModes { openAppWhenRun ? .foreground : .background }
-    public static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
+    public static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     public static var isDiscoverable: Bool { true }
     public static var description: IntentDescription? { nil }
     public static var parameterSummary: some ParameterSummary { _FinchParameterSummary<Self>() }
@@ -2376,10 +1534,6 @@ public struct IntentSystemContext: Sendable {
     public var preciseTimestamp: Date? { nil }
     public var source: Source? { nil }
     public var kind: Kind? { nil }
-}
-
-public enum ShortcutTileColor: Int, CaseIterable, Hashable, Sendable {
-    case red, orange, yellow, green, blue, purple, pink, gray, grayBlue, grayGreen, grayBrown
 }
 
 public enum AppShortcutPhraseToken: Hashable {
@@ -2428,32 +1582,7 @@ public struct AppShortcutPhrase<Intent: AppIntent>: ExpressibleByStringInterpola
         formatString = stringInterpolation.formatString
     }
 
-    fileprivate var value: String { formatString }
-}
-
-public struct AppShortcut {
-    public let intent: any AppIntent
-    public let phrases: [String]
-    public let shortTitle: LocalizedStringResource?
-    public let systemImageName: String?
-
-    public init<Intent>(intent: Intent, phrases: [AppShortcutPhrase<Intent>],
-                        shortTitle: LocalizedStringResource? = nil, systemImageName: _const String? = nil)
-    where Intent: AppIntent {
-        self.intent = intent
-        self.phrases = phrases.map(\.value)
-        self.shortTitle = shortTitle
-        self.systemImageName = systemImageName
-    }
-
-    public init<Intent>(intent: Intent, phrases: [AppShortcutPhrase<Intent>],
-                        shortTitle: LocalizedStringResource, systemImageName: _const String)
-    where Intent: AppIntent {
-        self.intent = intent
-        self.phrases = phrases.map(\.value)
-        self.shortTitle = shortTitle
-        self.systemImageName = systemImageName
-    }
+    var value: String { formatString }
 }
 
 @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
@@ -2738,16 +1867,11 @@ public enum AppIntentsSystemServices {
         return unavailableRequests.last
     }
 
-    fileprivate static func recordUnavailable(_ service: String) {
+    static func recordUnavailable(_ service: String) {
         lock.lock()
         unavailableRequests.append(service)
         lock.unlock()
     }
-}
-
-private func unavailableOpenIntent() throws -> IntentResultContainer<Never, Never, Never, Never> {
-    AppIntentsSystemServices.recordUnavailable("OpenIntent")
-    throw AppIntentError(customDescription: "Opening the target requires the unavailable system service.")
 }
 
 public protocol SystemIntent: AppIntent {}
@@ -2999,12 +2123,11 @@ extension AssistantSchemaEnum {
 extension OpenIntent {
     public static var openAppWhenRun: Bool {
         !(Self.self is any URLRepresentableIntent.Type
-          && Self.Value.self is any URLRepresentableEntity.Type)
+          && (Self.Value.self is any URLRepresentableEntity.Type || Self.Value.self is any URLRepresentableEnum.Type))
     }
 
-    public func perform() async throws -> some IntentResult {
-        return try unavailableOpenIntent()
-    }
+    /// Showing the target is the app's to do; one that only needs to be open has nothing to add.
+    public func perform() async throws -> some IntentResult { .result() }
 }
 
 @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
@@ -3086,7 +2209,7 @@ public struct EntityURLRepresentation<Entity>: ExpressibleByStringInterpolation 
               Subject: KeyPath<Entity, EntityProperty<ValueType>> {
             let keyPath = subject as KeyPath<Entity, EntityProperty<ValueType>>
             segments.append(.value { entity in
-                guard let value = entity[keyPath: keyPath].urlRepresentationValue,
+                guard let value = entity[keyPath: keyPath].currentValue,
                       let convertible = value as? any CustomURLRepresentationParameterConvertible else {
                     return nil
                 }
@@ -3136,6 +2259,13 @@ extension URLRepresentableEntity {
 @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
 public struct IntentURLRepresentation<Intent>: ExpressibleByStringInterpolation where Intent: AppIntent {
     fileprivate let segments: [_URLTemplateSegment<Intent>]
+    /// Another value's address, where the intent only opens that
+    private var other: ((Intent) async -> URL?)?
+
+    init(_ other: @escaping (Intent) async -> URL?) {
+        segments = []
+        self.other = other
+    }
 
     public init(_ value: String) {
         segments = [.literal(value)]
@@ -3165,7 +2295,7 @@ public struct IntentURLRepresentation<Intent>: ExpressibleByStringInterpolation 
               Subject: KeyPath<Intent, IntentParameter<ValueType>> {
             let keyPath = subject as KeyPath<Intent, IntentParameter<ValueType>>
             segments.append(.value { intent in
-                guard let value = intent[keyPath: keyPath].urlRepresentationValue,
+                guard let value = intent[keyPath: keyPath].currentValue,
                       let convertible = value as? any CustomURLRepresentationParameterConvertible else {
                     return nil
                 }
@@ -3177,7 +2307,8 @@ public struct IntentURLRepresentation<Intent>: ExpressibleByStringInterpolation 
     }
 
     fileprivate func url(for intent: Intent) async -> URL? {
-        await _resolveURLTemplate(segments, for: intent)
+        if let other { return await other(intent) }
+        return await _resolveURLTemplate(segments, for: intent)
     }
 
     public typealias ExtendedGraphemeClusterLiteralType = String
@@ -3207,6 +2338,7 @@ extension URLRepresentableIntent {
 @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
 extension URLRepresentableIntent where Self: OpenIntent, Self.Value: URLRepresentableEntity {
     public static var urlRepresentation: Self.URLRepresentation {
+        // no address of its own, unlike an enum's: the system opens the entity's
         Self.URLRepresentation("")
     }
 
@@ -3241,13 +2373,10 @@ public enum StringSearchScope: String, AppEnum {
 @available(macOS 14.2, iOS 17.2, watchOS 10.2, tvOS 17.2, *)
 public struct StringSearchCriteria: SearchCriteria {
     public typealias SearchScopes = [StringSearchScope]
-    public typealias Specification = EmptyResolverSpecification<StringSearchCriteria>
 
     public var term: String
 
     public init(term: String) { self.term = term }
-
-    public static var defaultResolverSpecification: Specification { Specification() }
 }
 
 @available(macOS 14.2, iOS 17.2, watchOS 10.2, tvOS 17.2, *)
@@ -3273,9 +2402,7 @@ extension ShowInAppSearchResultsIntent where Criteria == StringSearchCriteria {
 }
 
 extension Never: AppIntent {
-    public typealias PerformResult = Never
-
-    public static var title: LocalizedStringResource { "" }
-    public func perform() async throws -> Never { switch self {} }
+    public static var title: LocalizedStringResource = ""
+    public func perform() async throws -> IntentResultContainer<Never, Never, Never, Never> { switch self {} }
     public init() { fatalError("Never has no value") }
 }

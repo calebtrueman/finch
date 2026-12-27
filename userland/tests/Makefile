@@ -2152,7 +2152,13 @@ $(OUT)/finch-tipkit-test: tipkit-test.swift
 	codesign -f -s - -i org.finch.test.tipkit $@
 
 # AppIntents declarations, parameters, queries, shortcuts and in-process execution.
-all: $(OUT)/finch-appintents-test $(OUT)/finch-appintents-local-test
+all: $(OUT)/finch-appintents-test $(OUT)/finch-appintents-values-test $(OUT)/finch-appintents-local-test
+$(OUT)/finch-appintents-values-test: appintents-values-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O \
+	    -Xfrontend -disable-autolink-library -Xfrontend swiftCoreLocation \
+	    -o $@ $< -framework AppIntents -framework CoreSpotlight -framework CoreLocation
+	codesign -f -s - -i org.finch.test.appintents.values $@
 $(OUT)/finch-appintents-test: appintents-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O \

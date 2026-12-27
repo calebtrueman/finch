@@ -1,6 +1,6 @@
 # AppIntents
 
-Design note updated 2026-10-17. The app sweep and comparison tests were run on 2026-10-17.
+Design note updated 2026-12-27, when the comparison tests and the app sweep were last run.
 
 AppIntents lets an app describe actions, values and records that another part of the system
 can use. Finch's AppIntents framework now lets an app declare those types, read their
@@ -23,68 +23,64 @@ or system URL routing is present.
 - `_AppIntents_SwiftUI` attaches entity metadata to a view's environment and connects view
   actions to an app's `perform()` method.
 
-When an operation needs a system service Finch does not have, Finch records the unavailable
-request. A URL intent cannot open another app here. Shortcut registration and donation,
-Siri and Spotlight indexing are not reported as successful.
+- Parameters and properties take every type a value can have (numbers, text, dates,
+  measurements in 22 dimensions, money, payment methods, people, places, files, enums,
+  entities, recurrence rules, and collections of them), with their defaults, ranges, units,
+  control styles, options providers and resolvers.
+- Resolvers turn one value into another as macOS's do ("3 feet" into a length, 2.5 into 2).
+- Intents can be called as functions, which checks that required parameters have values.
+- Item collections, unique and transient entities, enums that are entities, enum URLs,
+  assistant schemas, predictions, shortcut parameter presentations, summaries' conditions,
+  deprecated and migrated intents, and entities attached to user activities and to
+  searchable items.
+
+The declarations that come in families are not in the repository: `gen-declarations.py` reads
+their signatures from the SDK's module interface when AppIntents is built and gives each a
+body that ends in one stored form (`Parameters.swift`). The builders' overloads by number of
+arguments are counted out by the same script.
+
+What needs a service Finch doesn't have:
+
+- Asking for a value, a choice or a confirmation throws, as it does on macOS for an intent the
+  app performs itself. There is no system to run intents for the app yet.
+- Donations are kept for the life of the process, where the app can delete them again. Nothing
+  suggests them.
+- Shortcut registration, snippets outside the app, Focus filters, workouts and opening
+  universal links record the request as unavailable (`AppIntentsSystemServices`).
+- `IntentParameterDependency` has no value: nothing edits a widget's configuration.
+
+## Open
+
+- `RelevantIntentManager` and `RelevantIntent`, which need RelevanceKit (a public framework
+  Finch doesn't have), and `AppIntentsExtension`, which needs ExtensionFoundation.
+- `EntityIdentifier(activityIdentifier:)`: it needs the app's entity types by name.
+- Dates within a sentence: the date resolvers read text that is a date and nothing else, until
+  Finch's data detector knows dates.
+- The error a resolver throws for a value out of range isn't compared: nothing public makes a
+  resolver's context with a range.
+- Private API that Mail, Books, Freeform and Podcasts import (updatable entities, generated
+  dialogs, media items).
+
+Two differences are deliberate: `IntentPaymentMethod.icon` and an `IntentPerson` parameter's
+`parameterMode` give back what was set. macOS 26.4 gives nil for both.
 
 ## App sweep
 
-The table counts app-symbol pairs because one missing symbol can be imported by several
-apps. “Apps” counts apps with at least one missing import from that framework. “Unique” counts
-distinct missing symbols. The before list uses the original AppIntents image with the import
-checker fixed to match framework names exactly. The earlier checker matched some short
-framework names by prefix, which hid or invented missing imports. The supplied first report
-said 26 ready apps; the corrected baseline and current sweep each report 19 of 101.
+The table counts what 101 apps import and Finch lacks. A pair is one app and one symbol.
 
-| Framework | Before: apps / unique / pairs | After: apps / unique / pairs |
-|---|---:|---:|
-| AppIntents | 15 / 514 / 628 | 15 / 267 / 315 |
-| _AppIntents_AppKit | 0 / 0 / 0 | 0 / 0 / 0 |
-| _AppIntents_SwiftUI | 0 / 0 / 0 | 0 / 0 / 0 |
+| AppIntents | Apps | Unique | Pairs |
+|---|---:|---:|---:|
+| 2026-10-17, before | 15 | 514 | 628 |
+| 2026-10-17, after | 15 | 267 | 315 |
+| 2026-12-27, before | 16 | 267 | 329 |
+| 2026-12-27, after | 10 | 126 | 131 |
 
-No app is blocked by AppIntents alone; every affected app also needs symbols from other Finch
-frameworks. This change removed 313 AppIntents app-symbol pairs. The full sweep marks 19 of
-101 apps ready across all their imports.
+What remains is private: see Open. [APPINTENTS-MISSING-2026-10-17.tsv](APPINTENTS-MISSING-2026-10-17.tsv)
+is the older list; `tools/app-sweep.py --symbols` prints the present one.
 
-Remaining AppIntents pairs by app:
+## Checks
 
-| App | Missing pairs |
-|---|---:|
-| Books | 64 |
-| Podcasts | 60 |
-| Freeform | 58 |
-| Mail | 47 |
-| Notes | 29 |
-| VoiceMemos | 23 |
-| Weather | 13 |
-| Preview | 7 |
-| Journal | 5 |
-| CotEditor | 2 |
-| Reminders | 2 |
-| Shortcuts | 2 |
-| Contacts | 1 |
-| Print Center | 1 |
-| Tips | 1 |
-
-The complete list of remaining symbols and the apps that import them is in
-[APPINTENTS-MISSING-2026-10-17.tsv](APPINTENTS-MISSING-2026-10-17.tsv). The table groups an
-identical symbol once and names every affected app.
-
-The remaining imports include shortcut donation and confirmation flows, private entity-update
-protocols, and Mail-specific intent types. Donation and confirmation need system services
-Finch does not provide. Finch leaves those operations unavailable instead of reporting a
-successful system action.
-
-## Build and checks
-
-Built AppIntents and ran its comparison tests against Apple and Finch:
-
-- `appintents-test` (48 output lines)
-- `appintents-local-test` (17 output lines)
-
-The 2026-10-17 run passed both tests. `constants-test` also passed with 10,645 values checked
-and no differences.
-
-The SwiftUI bridge build still prints an actor-isolation warning at its intent-backed
-`Toggle` initializer and a linker warning for a missing iOS support private-framework search
-path. Both bridge builds complete.
+`tools/host-tests.sh` runs these on Apple's framework and on Finch's and compares them:
+`appintents-test`, `appintents-values-test` (parameters, properties, resolvers, collections,
+URLs, calls), `appintents-local-test` and `appintents-swiftui-test`. None of them donates to
+the system or registers anything.

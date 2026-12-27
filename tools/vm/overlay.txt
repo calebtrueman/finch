@@ -540,6 +540,7 @@ build/userland/finch-network-c-test /usr/local/bin/finch-network-c-test
 build/userland/finch-cfxml-test /usr/local/bin/finch-cfxml-test
 build/userland/finch-cf-bundle-arch-test /usr/local/bin/finch-cf-bundle-arch-test
 build/userland/finch-appintents-test /usr/local/bin/finch-appintents-test
+build/userland/finch-appintents-values-test /usr/local/bin/finch-appintents-values-test
 build/userland/finch-appintents-local-test /usr/local/bin/finch-appintents-local-test
 build/userland/finch-appintents-swiftui-test /usr/local/bin/finch-appintents-swiftui-test
 build/userland/finch-swiftui-effects-test /usr/local/bin/finch-swiftui-effects-test
