@@ -1,0 +1,124 @@
+== a password asked for, none given
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== a password refused
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Connection: keep-alive|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive||
+  proxy: carried the end
+== a password refused on a new connection
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: read the end
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Connection: keep-alive|Proxy-Authorization: Basic dXNlcjp3cm9uZw==|Proxy-Connection: keep-alive||
+  proxy: carried the end
+== another way of asking
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== SOCKS, a password refused
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read 05 02 00 02
+  proxy: read 01 04 75 73 65 72 05 77 72 6f 6e 67
+  proxy: carried the end
+== SOCKS, a password asked for, none given
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read 05 01 00
+  proxy: carried the end
+== SOCKS, no way in
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read 05 01 00
+  proxy: carried the end
+== TCP through a relay
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== UDP through a relay
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== QUIC through a relay
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== to an IPv6 address
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  client: got 'hello' in 'endpoint_flow' complete false
+  proxy: read CONNECT [2001:db8::1]:4242 HTTP/1.1|Host: [2001:db8::1]:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== no HTTP
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== a head without end
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== a name with a line break
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read the end
+== SOCKS, the server speaks first
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'early' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp"], resolutions 0
+  proxy: read 05 01 00
+  proxy: read 05 01 00 03 0c 65 78 61 6d 70 6c 65 2e 74 65 73 74 10 92
+  proxy: carried hello
+  proxy: carried the end

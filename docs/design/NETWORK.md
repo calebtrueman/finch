@@ -122,6 +122,26 @@ What differs from Apple's:
 A connection to a name goes through a flow, as Apple's: what comes has the context `endpoint_flow`, and
 receives stay pending while the connection waits.
 
+## Proxies
+
+`Proxy.swift` takes TCP connections through the proxies of `NWParameters.PrivacyContext` (and of the C
+API's `nw_privacy_context_add_proxy`): HTTP CONNECT, over TLS if the configuration has options for it, and
+SOCKS 5, both with a password if one is asked for. Rules follow Apple's: match and excluded domains, the
+next proxy when one fails, a direct connection after the last only if `allowFailover` says so, and never a
+proxy for this computer itself. The proxy looks up names; Finch doesn't. As on macOS, UDP doesn't go through
+these proxies but directly, and `preferNoProxies` doesn't keep a connection from a proxy set this way.
+
+`finch-network-proxy-test` compares this with Apple's. A proxy that asks for a password nobody gave, or
+refuses one, isn't compared: macOS asks the user then, with a dialog. `finch-network-proxy-auth-test` has
+those cases for Finch alone, and stops if other frameworks are loaded. Finch's connection waits with `EAUTH`.
+
+What differs from Apple's: an IPv6 address has its brackets in the CONNECT request; an answer that isn't
+HTTP is an error (Apple's hands it to the app as the server's); and what a server sends along with a SOCKS
+proxy's answer is kept.
+
+Relays (MASQUE) and Oblivious HTTP aren't done: a connection that would use one, UDP and QUIC included,
+waits with `EOPNOTSUPP`, and goes directly only if the relay's `allowFailover` says so.
+
 ## Limits
 
 - Application-service discovery and its encrypted local-device connection require an
@@ -135,8 +155,7 @@ receives stay pending while the connection waits.
   certificate during the handshake, before it finishes or sends a client certificate
   (`ssl-server-auth-test`).
   A TLS failure before the connection is ready leaves it waiting, as macOS's.
-- Interface routing rules, expensive or constrained path rules, multipath, and explicit
-  proxy configurations are not applied. A connection or listener that requests one of
+- Interface routing rules, expensive or constrained path rules, and multipath are not applied. A connection or listener that requests one of
   these unsupported rules fails with `EOPNOTSUPP`. Direct sockets do not apply system
   proxy settings.
 - Raw Ethernet channels report `EOPNOTSUPP` when started.

@@ -1366,6 +1366,8 @@ status_of(struct SSLContext *c, int r)
 			return errSSLBadRecordMac;
 		if (reason == SSL_R_SSLV3_ALERT_BAD_RECORD_MAC)
 			return errSSLPeerBadRecordMac;
+		if (reason == SSL_R_SSLV3_ALERT_UNEXPECTED_MESSAGE)
+			return errSSLUnexpectedMessage;
 		if (reason == SSL_R_SSLV3_ALERT_CERTIFICATE_UNKNOWN)
 			return errSSLPeerCertUnknown;
 		if (reason == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE)

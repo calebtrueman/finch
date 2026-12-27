@@ -320,6 +320,12 @@ final class ConnectionCore: @unchecked Sendable {
     private var readyAt: TimeInterval = 0
     private var resolutions: [NWConnection.EstablishmentReport.Resolution] = []
     private(set) var resolvedHost: String?
+    /* The ways not tried yet, and the proxy of the one being tried or used. */
+    private var routes: ArraySlice<ProxyConfiguration?> = []
+    private var proxy: ProxyConfiguration?
+    private var proxyConfigured = false, proxyAuthorizes = false
+    private var proxyHost: String?
+    private var proxyLayers: [ProtocolLayer] = []
     private var receivedContent: UInt64 = 0
     private var sentContent: UInt64 = 0
     private let tcpMetadata = NWProtocolTCP.Metadata()
@@ -490,22 +496,50 @@ final class ConnectionCore: @unchecked Sendable {
             adopt(SocketTransport(descriptor: descriptor, isDatagram: parameters.transport == .udp, queue: queue))
             return
         }
+        routes = ProxyConfiguration.routes(to: endpoint, parameters)[...]
+        proxyConfigured = routes.contains { $0 != nil }
+        if proxyConfigured { isByName = true }
+        takeRoute()
+    }
+
+    /* Goes to the endpoint, or to the proxy it's reached through. */
+    private func takeRoute(authorizing: Bool = false) {
+        if !authorizing { proxy = routes.popFirst() ?? nil }
+        proxyAuthorizes = authorizing
+        proxyLayers = []
+        guard proxy == nil || proxy?.server != nil else { return fail(networkError(EOPNOTSUPP)) }
         let current = attempt
-        let resolveStart = startedAt
-        resolve(endpoint, socketType: socketType, using: queue) { [weak self] result in
+        let resolveStart = ProcessInfo.processInfo.systemUptime
+        resolve(proxy?.server?.endpoint ?? endpoint, socketType: socketType, using: queue) { [weak self] result in
             guard let self, self.attempt == current, !self.isStopping else { return }
             self.resolvedHost = result.host
+            if self.proxy != nil, case let .hostPort(host, _) = self.endpoint { self.resolvedHost = networkHostName(host) }
+            self.proxyHost = self.proxy == nil ? nil : result.host
             guard let first = result.addresses.first else {
                 /* (as Apple's: a name that resolves to nothing waits, with DNS's no-such-record) */
                 return self.fail(result.error ?? .dns(-65554))
             }
-            if result.wasLookedUp, let preferred = networkEndpoint(for: first.storage) {
+            if self.proxy == nil, result.wasLookedUp, let preferred = networkEndpoint(for: first.storage) {
                 self.resolutions = [.init(source: .query, duration: ProcessInfo.processInfo.systemUptime - resolveStart,
                                           endpointCount: result.addresses.count, successfulEndpoint: preferred, preferredEndpoint: preferred)]
             }
             self.tryAddresses(result.addresses[...], attempt: current, lastError: EHOSTUNREACH)
         }
     }
+
+    /* Whether what goes wrong is between here and the proxy. */
+    private var isAtProxy: Bool { proxy != nil && state == .preparing && proxyLayers.last?.isReady != true }
+
+    /* Lets go of a proxy, and goes on to the next way there is or asks the same one again. */
+    private func leaveProxy(_ error: NWError?, authorizing: Bool) {
+        tearDown(error)
+        let current = attempt
+        queue.async { [weak self] in
+            guard let self, self.attempt == current, !self.isStopping, self.state == .preparing else { return }
+            self.takeRoute(authorizing: authorizing)
+        }
+    }
+    func askProxyAgain() { leaveProxy(nil, authorizing: true) }
 
     /* The QUIC connection is there already, or being made. */
     private func join() {
@@ -684,6 +718,11 @@ final class ConnectionCore: @unchecked Sendable {
         }
         layers = []
         do {
+            if let proxy, case let .hostPort(host, port) = endpoint {
+                if let tls = proxy.server?.tls { proxyLayers.append(try TLSLayer(core: self, options: tls, serverName: proxyHost)) }
+                proxyLayers.append(ProxyLayer(core: self, proxy: proxy, host: host, port: port.rawValue, authorizes: proxyAuthorizes))
+                layers = proxyLayers
+            }
             for options in parameters.applicationProtocols.reversed() { layers.append(try makeLayer(options)) }
         } catch {
             return fail(error as? NWError ?? networkError(EPROTONOSUPPORT), permanently: true)
@@ -742,7 +781,7 @@ final class ConnectionCore: @unchecked Sendable {
 
     /* Whether the app connected to a name. (As Apple's: there may be more than one way to it, so
        what comes is a flow's, and a try that fails leaves the app's receives waiting.) */
-    private(set) lazy var isByName: Bool = {
+    private(set) lazy var isByName: Bool = {  /* (or through a proxy) */
         guard !isServer, parameters.transport != .quic else { return false }
         switch endpoint {
         case let .hostPort(host, _): if case .name = host { return true } else { return false }
@@ -992,6 +1031,7 @@ final class ConnectionCore: @unchecked Sendable {
        one, or a ready one, fails. */
     func fail(_ error: NWError, permanently: Bool = false) {
         guard failure == nil, !isStopping else { return }
+        if isAtProxy, !permanently, !routes.isEmpty { return leaveProxy(error, authorizing: false) }
         failing(error, permanently: permanently)
         finishFailing(error, permanently: permanently)
     }
@@ -1105,7 +1145,7 @@ final class ConnectionCore: @unchecked Sendable {
                 return tcpMetadata
             }
             if definition == NWProtocolUDP.definition, parameters.transport == .udp { return udpMetadata }
-            return layers.last { !($0 is FramerLayer) && $0.metadata?.definition == definition }?.metadata
+            return layers.dropFirst(proxyLayers.count).last { !($0 is FramerLayer) && $0.metadata?.definition == definition }?.metadata
         }
     }
 
@@ -1138,12 +1178,12 @@ final class ConnectionCore: @unchecked Sendable {
                                         handshakeRTT: Double(session.info.smoothedRTT) / 1e9))
             }
             for layer in layers {
-                guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? layer.metadata?.definition else { continue }
+                guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? (layer as? ProxyLayer)?.handshakeDefinition ?? layer.metadata?.definition else { continue }
                 let duration = max(0, layer.readyAt - layer.startedAt)
                 handshakes.append(.init(definition: definition, handshakeDuration: duration, handshakeRTT: 0))
             }
-            completion(.init(duration: readyAt - startedAt, attemptStartedAfterInterval: 0, previousAttemptCount: 0, usedProxy: false,
-                             proxyConfigured: false, proxyEndpoint: nil, resolutions: resolutions, handshakes: handshakes))
+            completion(.init(duration: readyAt - startedAt, attemptStartedAfterInterval: 0, previousAttemptCount: 0, usedProxy: proxy != nil,
+                             proxyConfigured: proxyConfigured, proxyEndpoint: proxy?.server?.endpoint, resolutions: resolutions, handshakes: handshakes))
         }
     }
 
@@ -1228,7 +1268,7 @@ class TLSLayer: ProtocolLayer {
     private var isDeciding = false
     fileprivate var isFinished = false
 
-    init(core: ConnectionCore, options: NWProtocolTLS.Options) throws {
+    init(core: ConnectionCore, options: NWProtocolTLS.Options, serverName: String? = nil) throws {
         guard let context = tlsCreate(nil, core.isServer ? 0 : 1, core.parameters.transport == .udp ? 1 : 0) else { throw NWError.tls(errSecAllocate) }
         self.options = options
         self.context = context
@@ -1239,7 +1279,7 @@ class TLSLayer: ProtocolLayer {
             if core.isServer {
                 status = tlsApply(options.securityProtocolOptions, context, nil)
                 if status == noErr { status = tlsApplyServer(options.securityProtocolOptions, context) }
-            } else if let name = core.resolvedHost {
+            } else if let name = serverName ?? core.resolvedHost {
                 status = name.withCString { tlsApply(options.securityProtocolOptions, context, $0) }
             } else {
                 status = errSSLBadConfiguration

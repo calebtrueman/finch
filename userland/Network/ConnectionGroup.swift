@@ -365,7 +365,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     public var debugDescription: String { "[G\(number) \(parameters.debugDescription)]" }
 
     private func openGroup() {
-        guard !parameters.hasUnsupportedRoutingPolicy else {
+        guard !parameters.hasUnsupportedRoutingPolicy, !parameters.allProxies.contains(where: { $0.server == nil }) else {
             transition(to: .failed(networkError(EOPNOTSUPP)))
             return
         }

@@ -355,8 +355,7 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
             !(prohibitedInterfaces ?? []).isEmpty || !(prohibitedInterfaceTypes ?? []).isEmpty ||
             prohibitExpensivePaths || prohibitConstrainedPaths || includePeerToPeer ||
             multipathServiceType != .disabled || expiredDNSBehavior != .systemDefault ||
-            requiresDNSSECValidation || privacyContext?.requiresEncryptedResolution == true ||
-            (!preferNoProxies && !(proxyConfigurations + (privacyContext?.proxyConfigurations ?? [])).isEmpty)
+            requiresDNSSECValidation || privacyContext?.requiresEncryptedResolution == true
     }
 
     public var debugDescription: String {
@@ -430,7 +429,7 @@ extension NWProtocolIP.Metadata {
     }
 }
 
-/* A proxy for connections. Finch keeps these and refuses connections that would need one. */
+/* A proxy for connections (Proxy.swift). Finch refuses connections that would need a relay. */
 @available(macOS 14.0, *)
 public struct ProxyConfiguration: CustomDebugStringConvertible, Sendable {
     public struct RelayHop: CustomDebugStringConvertible, Sendable {
