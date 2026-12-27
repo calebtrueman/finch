@@ -189,6 +189,14 @@ element_type(MTLDataType type, Parameter p, NSString *name, const SoftMeta *stru
 static MTLStructType *
 struct_type(const SoftMeta *info, unsigned base)
 {
+    /* A structure may hold a pointer to its own kind: that's the same object again. */
+    static _Thread_local struct Begun { const SoftMeta *info; unsigned base; void *type; struct Begun *next; } *begun;
+    for (struct Begun *b = begun; b; b = b->next)
+        if (b->info == info && b->base == base)
+            return (__bridge MTLStructType *)b->type;
+    FinchMTLStructType *t = [[FinchMTLStructType alloc] init];
+    struct Begun this = {info, base, (__bridge void *)t, begun};
+    begun = &this;
     NSMutableArray *members = [NSMutableArray array];
     unsigned n = soft_meta_count(info);
     for (unsigned i = 0; i < n;) {
@@ -236,7 +244,7 @@ struct_type(const SoftMeta *info, unsigned base)
         }
         [members addObject:m];
     }
-    FinchMTLStructType *t = [[FinchMTLStructType alloc] init];
+    begun = this.next;
     [t setValue:@(MTLDataTypeStruct) forKey:@"dataType"];
     [t setValue:members forKey:@"members"];
     return t;

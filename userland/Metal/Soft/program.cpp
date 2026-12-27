@@ -704,6 +704,7 @@ Lower::texture(const std::string &full, const Value *v)
 {
     auto &o = v->instruction->operands;
     std::string name = full.substr(4, full.find('.', 4) - 4);
+    const Function *f = withoutCasts(o.back())->function;
     TextureOp t;
     static const struct { const char *start; TextureOp::Kind kind; } kinds[] = {
         {"sample_compare_", TextureOp::Compare}, {"sample_", TextureOp::Sample}, {"gather_compare_", TextureOp::GatherCompare},
@@ -719,7 +720,7 @@ Lower::texture(const std::string &full, const Value *v)
     std::string rest = name.substr(strlen(kinds[k].start));
     if (t.kind == TextureOp::Atomic) {
         static const struct { const char *name; char op; } atomics[] = {{"load", 'l'}, {"store", 's'}, {"exchange", 'x'}, {"fetch_add", '+'},
-            {"fetch_sub", '-'}, {"fetch_min", '<'}, {"fetch_max", '>'}, {"fetch_and", '&'}, {"fetch_or", '|'}, {"fetch_xor", '^'}, {"min", '<'}, {"max", '>'}};
+            {"fetch_sub", '-'}, {"fetch_min", '<'}, {"fetch_max", '>'}, {"fetch_and", '&'}, {"fetch_or", '|'}, {"fetch_xor", '^'}, {"min", '<'}, {"max", '>'}, {"compare_exchange_weak", '?'}};
         size_t e = rest.find("_explicit_");
         for (auto &a : atomics)
             if (e != std::string::npos && rest.substr(0, e) == a.name) t.atomic = a.op;
@@ -806,11 +807,35 @@ Lower::texture(const std::string &full, const Value *v)
         program.writes = true;
         break;
     case TextureOp::Atomic:
+        if (t.atomic == 's') t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size(), t.value = take();     // (the value is first)
         t.coord = take();
         if (t.cube) t.face = take();
         if (t.array) t.slice = take();
+        if (t.atomic == '?') {
+            // (..., [an offset,] pointer to what's expected, value, ...): what was there is left where the expected value was
+            while (at < a.size() && o[at]->type->kind != Type::Pointer) at++;
+            const Type *held = f->type->elements.at(at + 2);
+            if (at + 1 >= a.size()) throw Error("the function " + full + " is called wrongly");
+            if (held->kind != Type::Vector) held = o[at + 1]->type;
+            Refs p = a[at], expected = load(held, p);
+            at++;
+            t.expected = (uint32_t)list.size(), list.push_back(place(expected));
+            t.element = a[at][0].element, t.components = (uint32_t)a[at].size(), t.value = take();
+            program.writes = true;
+            Refs old = reserve(held);
+            Handler h = textureHandler(t);
+            if (!h) throw unsupported(full);
+            program.textures.push_back(t);
+            uint32_t size = elementSizes[t.element];
+            Low &l = emit(h, {old[0].reg, 0}, Lanes, {{old[0].offset, (uint32_t)old.size() * Lanes * size, size}});
+            l.list = std::move(list);
+            l.i.imm = (int64_t)program.textures.size() - 1;
+            store(held, p, old);
+            Refs one{old[0]}, other{expected[0]};
+            return each(compareHandler(32, t.element), I1, one, &other);
+        }
         if (a.size() - at > (t.atomic == 'l' ? 2u : 3u)) at++;     // (from macOS 26 an offset, always 0)
-        if (t.atomic != 'l') t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size(), t.value = take();
+        if (t.atomic != 'l' && t.atomic != 's') t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size(), t.value = take();
         program.writes = true;
         break;
     case TextureOp::Width: case TextureOp::Height: case TextureOp::Depth:
@@ -1008,11 +1033,49 @@ Lower::call(const Value *v)
     if (name == "get_read_sampler") return {constant(I64, 0)};
     if (name == "get_simdgroup_size") return {constant(elementOf(v->type), Lanes)};
     if (starts(name, "fence_texture")) return {};
+    if (words.size() > 1 && words[1] == "device_coherent" && (name == "load" || name == "store")) {      // (all memory is)
+        if (name == "load") return load(v->type, argument(0));
+        store(o[0]->type, argument(1), argument(0));
+        return {};
+    }
+    if (name == "get_num_samples") return result(sampleCount, I32, 1, Lanes);
+    if (name == "get_sample_position") return result(samplePlace, F32, 2, Lanes, place(argument(0)));
+    if (starts(name, "interpolate_")) {
+        std::string where = name.substr(12, name.find('_', 12) - 12);
+        Refs a = argument(0), b = count > 1 ? argument(1) : Refs();
+        size_t n = components(v->type);
+        Element to = elementOf(scalar);
+        if (n > 4 || (to != F32 && to != F16)) throw unsupported(full);
+        Place pa = place(a), pb = b.empty() ? Nowhere : place(b);
+        Refs r = result(interpolateAt, to, n, (uint32_t)n * Lanes, pa, pb, Nowhere, &l);
+        l->i.imm = where == "center" ? 'c' : where == "centroid" ? 'd' : where == "sample" ? 's' : 'o';
+        l->i.imm2 = (name.find("no_perspective") != std::string::npos) | (to == F16) << 1;
+        return r;
+    }
     if (name.find("texture_") != std::string::npos || name.find("depth_") != std::string::npos) return texture(full, v);
     if (name == "simdgroup_matrix_8x8_multiply_accumulate") {
         Refs a = argument(0), b = argument(1), c = argument(2);
         if (a.size() != 64 || b.size() != 64 || a[0].element != b[0].element || c[0].element != a[0].element) throw unsupported(full);
         return each(a[0].element == F16 ? matrixMultiply16 : matrixMultiply32, a[0].element, a, &b, &c);
+    }
+    if (starts(name, "simdgroup_matrix_8x8_init_")) {
+        Refs a = argument(0);
+        if (name.ends_with("filled")) return Refs(64, a[0]);
+        if (a[0].element != F32 && a[0].element != F16) throw unsupported(full);
+        return result(a[0].element == F16 ? matrixDiagonal16 : matrixDiagonal32, a[0].element, 64, 64 * Lanes, place(a));
+    }
+    if (name == "simdgroup_matrix_8x8_load" || name == "simdgroup_matrix_8x8_store") {
+        bool put = name.ends_with("store");
+        Refs m = put ? argument(0) : Refs(), to = argument(put), shape = argument(put + 2), origin = argument(put + 3);
+        shape.insert(shape.end(), origin.begin(), origin.end());
+        Element e = put ? m[0].element : elementOf(scalar);
+        if ((e != F32 && e != F16) || shape.size() != 4 || (put && m.size() != 64)) throw unsupported(full);
+        Place pa = place(to), pb = put ? place(m) : Nowhere, pc = place(shape);
+        Refs r;
+        if (put) program.writes = true, l = &emit(e == F16 ? matrixStore16 : matrixStore32, Nowhere, 64, {}, pa, pb, pc);
+        else r = result(e == F16 ? matrixLoad16 : matrixLoad32, e, 64, 64, pa, pb, pc, &l);
+        l->i.aux = program.caches++;
+        return r;
     }
     if (starts(name, "simd_") || starts(name, "quad_")) return group(full, name.substr(5), sign, name[0] == 'q', v);
     if (name == "dot") {

@@ -81,6 +81,7 @@ isTexture(QualType t)
     return r && (r->getName().starts_with("texture") || r->getName().starts_with("depth")) && library(t, r->getName());
 }
 bool isSampler(QualType t) { return library(t, "sampler"); }
+bool isInterpolant(QualType t) { return library(t, "interpolant"); }
 // The N of an array<T, N>, or a T[N], and T.
 bool
 isArray(QualType t, QualType &element, uint64_t &count, ASTContext &c)
@@ -144,7 +145,7 @@ typeName(QualType t, ASTContext &c)
 bool
 isStructure(QualType t)
 {
-    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
+    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !isInterpolant(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
 }
 
 struct Leaf {
@@ -357,7 +358,7 @@ private:
     llvm::Type *valueType(QualType t)
     {
         if (t->isBooleanType()) return llvm::Type::getInt1Ty(x);
-        if (isTexture(t)) return llvm::PointerType::get(x, 1);
+        if (isTexture(t) || isInterpolant(t)) return llvm::PointerType::get(x, 1);
         if (isSampler(t)) return llvm::PointerType::get(x, 2);
         return memoryType(t);
     }
@@ -384,6 +385,7 @@ private:
     void wrap(Entry &e);
     bool builtin(const Decl *d, QualType t, unsigned stage, List &words);
     llvm::MDNode *structure(QualType t, bool arguments);
+    std::map<std::pair<void *, bool>, llvm::MDNode *> structures;
     void members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &ordinal, List &all);
     void resource(QualType t, int64_t location, int64_t count, List &words);
     void buffer(QualType pointee, bool reference, int64_t location, List &words);
@@ -464,15 +466,26 @@ Builder::buffer(QualType to, bool reference, int64_t location, List &words)
 llvm::MDNode *
 Builder::structure(QualType t, bool arguments)
 {
+    // (a structure can lead back to itself: a node stands in for it while its members are described)
+    auto &known = structures[{t.getCanonicalType().getUnqualifiedType().getAsOpaquePtr(), arguments}];
+    if (known) return known;
+    auto later = llvm::MDNode::getTemporary(x, {});
+    known = later.get();
     List all;
     int64_t id = 0, ordinal = 0;
     members(t, 0, arguments, id, ordinal, all);
-    return n.node(all);
+    llvm::MDNode *made = n.node(all);
+    llvm::TrackingMDNodeRef kept(made);
+    later->replaceAllUsesWith(made);
+    made = kept.get();
+    if (!made->isResolved() && llvm::none_of(structures, [](auto &s) { return s.second && s.second->isTemporary(); })) made->resolveCycles();
+    return structures[{t.getCanonicalType().getUnqualifiedType().getAsOpaquePtr(), arguments}] = made;
 }
 void
 Builder::members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &ordinal, List &all)
 {
     const RecordDecl *r = t->getAsRecordDecl();
+    if (!r->isCompleteDefinition()) return;                  // (a template's, pointed to and never looked into)
     const ASTRecordLayout &l = c.getASTRecordLayout(r);
     if (auto *d = dyn_cast<CXXRecordDecl>(r))
         for (auto &b : d->bases()) members(b.getType(), at + (uint64_t)l.getBaseClassOffset(b.getType()->getAsCXXRecordDecl()).getQuantity(), arguments, id, ordinal, all);
@@ -573,11 +586,17 @@ Builder::wrap(Entry &e)
             leaves(t, 0, c, all);
             int64_t next = 0;
             for (auto &l : all) {
-                if (e.stage == 1 && attribute(l.field, "msl.point_size")) continue;     // (not readable there)
+                if (e.stage == 1 && (attribute(l.field, "msl.point_size") || attribute(l.field, "msl.clip_distance"))) continue;     // (not readable there)
                 Input one;
                 one.argument = (unsigned)types.size();
                 if (auto *a = attribute(l.field, "msl.function_constant")) one.when = variable(a);
+                QualType shown = l.type;
                 if (builtin(l.field, l.type, e.stage, one.words)) {}
+                else if (e.stage == 1 && isInterpolant(l.type)) {
+                    shown = templateArgument(l.type, 0)->getAsType();
+                    one.words = {n.s("air.fragment_input"), n.s(linked(l.field, shown)), n.s("air.interpolation_function"),
+                                 n.s(templateArgument(l.type, 1)->getAsIntegral().getZExtValue() ? "air.no_perspective" : "air.perspective")};
+                }
                 else if (e.stage == 1) {
                     one.words = {n.s("air.fragment_input"), n.s(linked(l.field, l.type))};
                     QualType scalar = l.type;
@@ -597,7 +616,7 @@ Builder::wrap(Entry &e)
                     next = number(attribute(l.field, "msl.attribute"), 0, next);
                     one.words = {n.s("air.vertex_input"), n.s("air.location_index"), n.i(next++), n.i(1)};
                 }
-                named(one.words, l.type, l.field);
+                named(one.words, shown, l.field);
                 moves.push_back({i, Move::Into, l.offset, l.type, one.argument});
                 types.push_back(valueType(l.type));
                 e.inputs.push_back(std::move(one));

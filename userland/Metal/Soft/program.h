@@ -69,7 +69,7 @@ struct TextureOp {
     uint32_t components = 4;
     static constexpr uint32_t None = ~0u;
     uint32_t texture = None, sampler = None, coord = None, slice = None, face = None, offset = None, reference = None, explicitLevel = None, level = None,
-             minLod = None, dx = None, dy = None, component = None, sample = None, value = None, value2 = None;
+             minLod = None, dx = None, dy = None, expected = None, component = None, sample = None, value = None, value2 = None;
 };
 
 struct FunctionConstant { bool defined = false; uint8_t bytes[32] = {}; };
@@ -115,6 +115,17 @@ struct Shared {
                                own{(uint64_t)p->globals.data(), (uint64_t)(p->globals.data() + p->globals.size())} {}
 };
 
+// What a wave of pixels can ask while it runs.
+struct Wave;
+struct Pixels {
+    uint32_t samples = 1;
+    const float (*places)[2] = nullptr;                      // of samples in a pixel
+    // Values between the vertices, at the middle ('c'), a covered place ('d'), samples ('s') or offsets ('o').
+    virtual void interpolate(const Wave &w, const uint64_t *inputs, char where, bool straight, const void *at, uint32_t components, float *out) = 0;
+protected:
+    ~Pixels() = default;
+};
+
 struct Wave {
     const Program *program;
     const Shared *shared;
@@ -122,6 +133,7 @@ struct Wave {
     uint32_t mask = 0;               // the threads running this block
     uint32_t live = 0;               // the threads there are
     uint32_t helpers = 0;            // of those, the ones that write nothing
+    Pixels *pixels = nullptr;
     bool quads = false;              // threads are in quads, and derivatives make sense
     uint8_t *stack = nullptr, *threadgroup = nullptr;
     uint64_t threadgroupSize = 0;
@@ -161,6 +173,7 @@ Handler textureHandler(const TextureOp &op);
 Handler loadHandler(uint32_t size), storeHandler(uint32_t size);
 Handler moveHandler(uint32_t size);                          // for the running threads only
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,
-    discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply16, matrixMultiply32;
+    discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply16, matrixMultiply32,
+    sampleCount, samplePlace, interpolateAt, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
 
 }  // namespace air

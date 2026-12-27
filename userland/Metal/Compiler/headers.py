@@ -33,9 +33,17 @@ w('''
 #define __PURE __attribute__((const, nothrow))
 #define __TOGETHER __attribute__((convergent, nothrow))
 #define __INLINE static inline __attribute__((always_inline))
+#define METAL_CONST_ARG(x) __attribute__((enable_if(__builtin_constant_p(x), #x " must be a constant")))
 #define METAL_FUNC inline __attribute__((always_inline))
 #define METAL_INTERNAL inline __attribute__((always_inline))
 #define METAL_CONST constant
+namespace std { template <typename T> class initializer_list { const T *__data; unsigned long __size;
+public: typedef T value_type; constexpr initializer_list() : __data(nullptr), __size(0) {} constexpr unsigned long size() const { return __size; }
+    constexpr const T *begin() const { return __data; } constexpr const T *end() const { return __data + __size; } }; }
+namespace metal { using std::initializer_list; }
+#if __METAL_VERSION__ >= 320
+#define coherent __coherent
+#endif
 #ifdef __METAL_FAST
 #define __FAST "air.fast_"
 #else
@@ -143,15 +151,17 @@ template <typename T> struct is_floating_point : __floating<remove_cv_t<T>> {};
 template <typename T> struct __integral : false_type {};
 template <> struct __integral<bool> : true_type {};
 ''')
+w('template <typename T, int N> struct __floating<vec<T, N>> : __floating<T> {}; template <typename T, int N> struct __integral<vec<T, N>> : __integral<T> {};')
 for t, _, _ in INTS: w(f'template <> struct __integral<{t}> : true_type {{}};')
 w('''
-template <typename T> struct is_integral : __integral<remove_cv_t<T>> {};
-template <typename T> struct is_arithmetic : bool_constant<is_integral<T>::value || is_floating_point<T>::value> {};
-template <typename T> struct is_scalar : bool_constant<is_arithmetic<T>::value || __is_enum(T) || __is_pointer(T)> {};
-template <typename T> struct is_signed : bool_constant<is_floating_point<T>::value || (is_integral<T>::value && T(-1) < T(0))> {};
-template <typename T> struct is_unsigned : bool_constant<is_integral<T>::value && !(T(-1) < T(0))> {};
 template <typename T> struct is_vector : false_type {};
 template <typename T, int N> struct is_vector<vec<T, N>> : true_type {};
+template <typename T> struct is_integral : __integral<remove_cv_t<T>> {};
+template <typename T> struct is_arithmetic : bool_constant<is_integral<T>::value || is_floating_point<T>::value> {};
+template <typename T> struct is_scalar : bool_constant<(is_arithmetic<T>::value && !is_vector<T>::value) || __is_enum(T) || __is_pointer(T)> {};
+template <typename T> struct __negative : bool_constant<__is_signed(T)> {}; template <typename T, int N> struct __negative<vec<T, N>> : bool_constant<__is_signed(T)> {};
+template <typename T> struct is_signed : bool_constant<is_floating_point<T>::value || (is_integral<T>::value && __negative<remove_cv_t<T>>::value)> {};
+template <typename T> struct is_unsigned : bool_constant<is_integral<T>::value && !__negative<remove_cv_t<T>>::value> {};
 #define __VALUE(name) template <typename T> constexpr constant bool name##_v = name<T>::value;
 __VALUE(is_floating_point) __VALUE(is_integral) __VALUE(is_arithmetic) __VALUE(is_scalar) __VALUE(is_signed) __VALUE(is_unsigned) __VALUE(is_vector) __VALUE(is_const)
 __VALUE(is_pointer) __VALUE(is_reference) __VALUE(is_enum) __VALUE(is_class) __VALUE(is_union) __VALUE(is_array) __VALUE(is_void) __VALUE(is_empty)
@@ -183,12 +193,15 @@ for t, (low, high, digits) in LIMITS.items():
   static constexpr {t} round_error() {{ return 0; }} static constexpr {t} infinity() {{ return 0; }} static constexpr {t} quiet_NaN() {{ return 0; }} static constexpr {t} signaling_NaN() {{ return 0; }} static constexpr {t} denorm_min() {{ return 0; }} }};''')
 for t, low, high, eps, denorm, digits, d10, m10, emin, emax, e10a, e10b in [
         ('float', '0x1p-126f', '0x1.fffffep127f', '0x1p-23f', '0x1p-149f', 24, 6, 9, -125, 128, -37, 38),
-        ('half', '0x1p-14h', '0x1.ffcp15h', '0x1p-10h', '0x1p-24h', 11, 3, 5, -13, 16, -4, 4)]:
+        ('half', '0x1p-14h', '0x1.ffcp15h', '0x1p-10h', '0x1p-24h', 11, 3, 5, -13, 16, -4, 4),
+        ('bfloat', 'bfloat(0x1p-126f)', 'bfloat(0x1.fep127f)', 'bfloat(0x1p-7f)', 'bfloat(0x1p-133f)', 8, 2, 4, -125, 128, -37, 38)]:
     w(f'''template <> struct numeric_limits<{t}> {{ static constexpr constant bool is_specialized = true, is_signed = true, is_integer = false, is_exact = false, has_infinity = true, has_quiet_NaN = true;
   static constexpr constant int radix = 2, digits = {digits}, digits10 = {d10}, max_digits10 = {m10}, min_exponent = {emin}, max_exponent = {emax}, min_exponent10 = {e10a}, max_exponent10 = {e10b};
   static constexpr {t} min() {{ return {low}; }} static constexpr {t} max() {{ return {high}; }} static constexpr {t} lowest() {{ return -{high}; }} static constexpr {t} epsilon() {{ return {eps}; }}
   static constexpr {t} round_error() {{ return 0.5; }} static constexpr {t} denorm_min() {{ return {denorm}; }}
   static constexpr {t} infinity() {{ return __builtin_inff(); }} static constexpr {t} quiet_NaN() {{ return __builtin_nanf(""); }} static constexpr {t} signaling_NaN() {{ return __builtin_nansf(""); }} }};''')
+w('template <typename T, int N> struct numeric_limits<vec<T, N>> : numeric_limits<T> {\n' + ''.join(f'  static constexpr vec<T, N> {f}() {{ return vec<T, N>(numeric_limits<T>::{f}()); }}\n' for f in
+  ('min', 'max', 'lowest', 'epsilon', 'round_error', 'infinity', 'quiet_NaN', 'signaling_NaN', 'denorm_min')) + '};')
 w('''
 }
 #define CHAR_BIT 8
@@ -336,7 +349,7 @@ w('namespace fast { using metal::dot; using metal::length_squared; using metal::
 w('namespace precise { using metal::dot; using metal::length_squared; using metal::length; using metal::distance; using metal::distance_squared; using metal::normalize; using metal::cross; }')
 
 # --- matrices ---
-w('template <typename T, int C, int R> struct matrix {\n    vec<T, R> columns[C];\n    constexpr matrix() thread = default;')
+w('template <typename T, int C, int R> struct matrix {\n    vec<T, R> columns[C];\n    constexpr matrix() thread = default; constexpr METAL_INTERNAL matrix() constant : columns{} {}')
 w('''    explicit constexpr METAL_INTERNAL matrix(T x) thread : columns{} { for (int i = 0; i < (C < R ? C : R); i++) columns[i][i] = x; }
     template <typename... A, typename = enable_if_t<sizeof...(A) + 2 == C && (is_convertible<A, vec<T, R>>::value && ...)>>
     constexpr METAL_INTERNAL matrix(vec<T, R> a, vec<T, R> b, A... rest) thread : columns{a, b, vec<T, R>(rest)...} {}
@@ -376,6 +389,8 @@ template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator-=({
 template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator*=({s} matrix<T, C, R> &a, matrix<T, C, C> b) {{ a = matrix<T, C, R>(a) * b; return a; }}
 template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator*=({s} matrix<T, C, R> &a, typename __same<T>::type b) {{ a = matrix<T, C, R>(a) * b; return a; }}''')
 
+    if s != 'constant': w(f'template <typename T, int C, int R> METAL_FUNC {s} vec<T, C> &operator*=({s} vec<T, R> &a, matrix<T, C, R> b) {{ a = vec<T, R>(a) * b; return a; }}')
+
 # --- packed vectors ---
 for n, names in ((2, 'x, y'), (3, 'x, y, z'), (4, 'x, y, z, w')):
     if n == 2: w('template <typename T, int N> struct packed_vec;')
@@ -407,11 +422,25 @@ for t, _ in REALS:
 w('template <typename T, size_t N> struct array {\n    T __elements[N];\n    static constexpr METAL_INTERNAL size_t size() { return N; } static constexpr METAL_INTERNAL bool empty() { return N == 0; }')
 for s in SPACES:
     if s != 'constant':
-        w(f'''    constexpr METAL_INTERNAL {s} T &operator[](size_t i) {s} {{ return __elements[i]; }} constexpr METAL_INTERNAL {s} T *data() {s} {{ return __elements; }}
-    constexpr METAL_INTERNAL {s} T *begin() {s} {{ return __elements; }} constexpr METAL_INTERNAL {s} T *end() {s} {{ return __elements + N; }}''')
-    w(f'''    constexpr METAL_INTERNAL const {s} T &operator[](size_t i) const {s} {{ return __elements[i]; }} constexpr METAL_INTERNAL const {s} T *data() const {s} {{ return __elements; }}
-    constexpr METAL_INTERNAL const {s} T *begin() const {s} {{ return __elements; }} constexpr METAL_INTERNAL const {s} T *end() const {s} {{ return __elements + N; }}''')
+        w(f'''    constexpr METAL_INTERNAL {s} T &operator[](size_t i) {s} {{ return __elements[i]; }} constexpr METAL_INTERNAL {s} T *data() {s} {{ return __elements; }}''')
+    w(f'''    constexpr METAL_INTERNAL const {s} T &operator[](size_t i) const {s} {{ return __elements[i]; }} constexpr METAL_INTERNAL const {s} T *data() const {s} {{ return __elements; }}''')
 w('};')
+
+w('''template <typename T> struct array_ref {
+    const T *__data; size_t __size;
+    constexpr METAL_INTERNAL array_ref() thread : __data(nullptr), __size(0) {}
+    constexpr METAL_INTERNAL array_ref(const T *data, size_t size) thread : __data(data), __size(size) {}
+    template <size_t N> constexpr METAL_INTERNAL array_ref(const T (&a)[N]) thread : __data(a), __size(N) {}
+    template <typename A, typename = decltype((const T *)nullptr == ((A *)nullptr)->data())> constexpr METAL_INTERNAL array_ref(A &a) thread : __data(a.data()), __size(a.size()) {}
+    constexpr METAL_INTERNAL size_t size() const { return __size; } constexpr METAL_INTERNAL bool empty() const { return !__size; }
+    constexpr METAL_INTERNAL const T &operator[](size_t i) const { return __data[i]; } constexpr METAL_INTERNAL const T *data() const { return __data; }
+};''')
+for s in SPACES:
+    w(f'''template <typename T, size_t N> METAL_FUNC constexpr array_ref<{s} T> make_array_ref(const {s} array<T, N> &a) {{ return array_ref<{s} T>(a.data(), N); }}
+template <typename T, size_t N> METAL_FUNC constexpr array_ref<{s} T> make_array_ref(const {s} T (&a)[N]) {{ return array_ref<{s} T>(a, N); }}
+template <typename T> METAL_FUNC constexpr array_ref<{s} T> make_array_ref(const {s} T *a, size_t n) {{ return array_ref<{s} T>(a, n); }}''')
+w('''struct MTLQuadTessellationFactorsHalf { half edgeTessellationFactor[4]; half insideTessellationFactor[2]; };
+struct MTLTriangleTessellationFactorsHalf { half edgeTessellationFactor[3]; half insideTessellationFactor; };''')
 
 # --- samplers ---
 w('''
@@ -472,6 +501,7 @@ out[:] = [text]
 # --- textures ---
 w('''
 enum class access { sample, read, write, read_write };
+enum memory_coherence { memory_coherence_threadgroup = 0, memory_coherence_device = 1 };
 enum class component { x, y, z, w };
 struct bias { float value; explicit constexpr bias(float v) : value(v) {} };
 struct level { float lod; explicit constexpr level(float v) : lod(v) {} };
@@ -530,11 +560,12 @@ for t, v4, sign, scalar in TEXELS:
         body.append(f'static {result} read_{x.msl}({T}, {d}{x.texel}, {face}{arr}{tail}int) __AIR("air.read_{x.air}.{end}") __attribute__((pure, nothrow));')
         if not x.ms and not x.depth:
             body.append(f'static void write_{x.msl}({T}, {x.texel}, {face}{arr}{t}4, {tail}int) __AIR("air.write_{x.air}.{sign}{v4}") __attribute__((nothrow));')
-            if t in ('int', 'uint') and not x.cube:
+            if t in ('int', 'uint'):
                 for op in ('fetch_add', 'fetch_sub', 'fetch_and', 'fetch_or', 'fetch_xor', 'fetch_max', 'fetch_min', 'exchange'):
-                    body.append(f'static {t}4 atomic_{op}_{x.msl}({T}, {x.texel}, {arr}{t}4, int, int) __AIR("air.atomic_{op}_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
-                body.append(f'static {t}4 atomic_load_{x.msl}({T}, {x.texel}, {arr}int, int) __AIR("air.atomic_load_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
-                body.append(f'static void atomic_store_{x.msl}({T}, {x.texel}, {arr}{t}4, int, int) __AIR("air.atomic_store_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
+                    body.append(f'static {t}4 atomic_{op}_{x.msl}({T}, {x.texel}, {face}{arr}{t}4, int, int) __AIR("air.atomic_{op}_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
+                body.append(f'static bool atomic_cas_{x.msl}({T}, {x.texel}, {face}{arr}thread {t}4 *, {t}4, int, int, int) __AIR("air.atomic_compare_exchange_weak_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
+                body.append(f'static {t}4 atomic_load_{x.msl}({T}, {x.texel}, {face}{arr}int, int) __AIR("air.atomic_load_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
+                body.append(f'static void atomic_store_{x.msl}({T}, {t}4, {x.texel}, {face}{arr}int, int) __AIR("air.atomic_store_explicit_{x.air}.{sign}{v4}") __attribute__((nothrow));')
     w(f'template <> struct __texel<{t}> {{\n' + '\n'.join(body) + '\n};')
 QUERY = '__attribute__((pure, nothrow))'
 for x in SHAPES:
@@ -561,7 +592,7 @@ for x in SHAPES:
     arrlast = ', uint array' if x.array else ''
     offp = f', {x.offset} offset = {x.offset}(0)' if x.offset and x.dims > 1 else ''
     offv = ('true, offset, ' if x.dims > 1 else 'false, 0, ') if x.offset else ''
-    body = [f'template <typename T, access A = {default}> struct {n} {{\n    device __{x.air}_t *__t;\n    typedef __texel<T> __o;']
+    body = [f'template <typename T, access A = {default}, memory_coherence C = memory_coherence_threadgroup> struct {n} {{\n    device __{x.air}_t *__t;\n    typedef __texel<T> __o;']
     head = '    METAL_INTERNAL '
     if x.sampled:
         def sample(name, extra_p, extra_v, opts):
@@ -601,13 +632,13 @@ for x in SHAPES:
             body.append(f'{head}{value} read({form} coord{sface}{sarr}{slod}) const {{ return __o::read_{n}(__t, {d}{x.texel}(coord), {facev}{arrv}{lodv}0).value; }}')
             if not x.ms and not x.depth:
                 body.append(f'{head}void write(vec<T, 4> color, {form} coord{sface}{sarr}{slod}) const {{ static_assert(A == access::write || A == access::read_write, "the texture isn\'t one to write"); __o::write_{n}(__t, {x.texel}(coord), {facev}{arrv}color, {lodv}0); }}')
-    if not x.ms and not x.depth and not x.cube:
+    if not x.ms and not x.depth:
         c = x.texel
         for op in ('fetch_add', 'fetch_sub', 'fetch_and', 'fetch_or', 'fetch_xor', 'fetch_max', 'fetch_min', 'exchange'):
-            for e, ev in (('', ''), ('_explicit', ', memory_order order')):
-                body.append(f'{head}vec<T, 4> atomic_{op}{e}({c} coord{arrlast}, vec<T, 4> value{ev}) const {{ return __o::atomic_{op}_{n}(__t, coord, {arrv}value, 0, 0); }}')
-        body.append(f'{head}vec<T, 4> atomic_load({c} coord{arrlast}) const {{ return __o::atomic_load_{n}(__t, coord, {arrv}0, 0); }}')
-        body.append(f'{head}void atomic_store(vec<T, 4> value, {c} coord{arrlast}) const {{ __o::atomic_store_{n}(__t, coord, {arrv}value, 0, 0); }}')
+            body.append(f'{head}vec<T, 4> atomic_{op}({c} coord{face}{arrlast}, vec<T, 4> value) const {{ return __o::atomic_{op}_{n}(__t, coord, {facev}{arrv}value, 0, 0); }}')
+        body.append(f'{head}bool atomic_compare_exchange_weak({c} coord{face}{arrlast}, thread vec<T, 4> *expected, vec<T, 4> value) const {{ return __o::atomic_cas_{n}(__t, coord, {facev}{arrv}expected, value, 0, 0, 0); }}')
+        body.append(f'{head}vec<T, 4> atomic_load({c} coord{face}{arrlast}) const {{ return __o::atomic_load_{n}(__t, coord, {facev}{arrv}0, 0); }}')
+        body.append(f'{head}void atomic_store(vec<T, 4> value, {c} coord{face}{arrlast}) const {{ __o::atomic_store_{n}(__t, value, coord, {facev}{arrv}0, 0); }}')
     lodp, lodv = ('', '') if x.ms or x.buffer else ('uint lod = 0', ', lod')
     body.append(f'{head}uint get_width({lodp}) const {{ return __get_width(__t{lodv}); }}')
     if x.dims > 1: body.append(f'{head}uint get_height({lodp}) const {{ return __get_height(__t{lodv}); }}')
@@ -618,7 +649,7 @@ for x in SHAPES:
     body.append(f'{head}void fence() const {{}}\n}};')
     # (from memory other than a thread's own, as in argument buffers, a texture is copied first)
     w('\n'.join(body))
-    w(f'template <typename T, access A> METAL_FUNC bool is_null_texture({n}<T, A> t) {{ return __is_null(t.__t); }}')
+    w(f'template <typename T, access A, memory_coherence C> METAL_FUNC bool is_null_texture({n}<T, A, C> t) {{ return __is_null(t.__t); }}')
 
 # --- atomics, barriers ---
 w('''
@@ -626,13 +657,13 @@ enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_te
 METAL_FUNC constexpr mem_flags operator|(mem_flags a, mem_flags b) { return mem_flags(int(a) | int(b)); }
 METAL_FUNC constexpr mem_flags operator&(mem_flags a, mem_flags b) { return mem_flags(int(a) & int(b)); }
 enum memory_scope { memory_scope_thread = 0, memory_scope_threadgroup = 1, memory_scope_device = 2, memory_scope_simdgroup = 4 };
-enum class thread_scope { thread_scope_thread = 0, thread_scope_threadgroup = 1, thread_scope_simdgroup = 4 };
+enum thread_scope { thread_scope_thread = 0, thread_scope_threadgroup = 1, thread_scope_device = 2, thread_scope_simdgroup = 4 };
 void __wg_barrier(int, int) __AIR("air.wg.barrier") __TOGETHER;
 void __simdgroup_barrier(int, int) __AIR("air.simdgroup.barrier") __TOGETHER;
 void __fence(int, int, int) __AIR("air.atomic.fence") __TOGETHER;
 METAL_FUNC void threadgroup_barrier(mem_flags f, memory_scope s = memory_scope_threadgroup) { __wg_barrier(int(f), int(s)); }
 METAL_FUNC void simdgroup_barrier(mem_flags f, memory_scope s = memory_scope_simdgroup) { __simdgroup_barrier(int(f), int(s)); }
-METAL_FUNC void atomic_thread_fence(mem_flags f, memory_order o, thread_scope s = thread_scope::thread_scope_threadgroup) { __fence(int(f), int(o), int(s)); }
+METAL_FUNC void atomic_thread_fence(mem_flags f, memory_order o, thread_scope s = thread_scope_device) { __fence(int(f), int(o), int(s)); }
 template <typename T> struct _atomic { T __s; };
 template <typename T> using atomic = _atomic<T>;
 typedef _atomic<int> atomic_int; typedef _atomic<uint> atomic_uint; typedef _atomic<bool> atomic_bool; typedef _atomic<float> atomic_float; typedef _atomic<ulong> atomic_ulong; typedef _atomic<long> atomic_long;
@@ -677,12 +708,57 @@ ulong __{g}_ballot(bool) __AIR("air.{g}_ballot.{bits}") __TOGETHER; ulong __{g}_
 struct {g}_vote {{ typedef {'ulong' if g == 'simd' else 'ushort'} vote_t; ulong __v; explicit constexpr {g}_vote(vote_t v = 0) : __v(v) {{}} explicit constexpr operator vote_t() const {{ return vote_t(__v); }} constexpr bool all() const {{ return __v == {'0xfffffffful' if g == 'simd' else '15'}; }} constexpr bool any() const {{ return __v != 0; }} }};
 METAL_FUNC {g}_vote {g}_ballot(bool x) {{ return {g}_vote({g}_vote::vote_t(__{g}_ballot(x))); }} METAL_FUNC {g}_vote {g}_active_threads_mask() {{ return {g}_vote({g}_vote::vote_t(__{g}_active_threads_mask())); }}''')
 
+# --- matrices spread over a SIMD group ---
+w('template <typename T, int C, int R> struct simdgroup_matrix;')
+for t, a in REALS:
+    e = f'{a}'
+    m = f'simdgroup_matrix<{t}, 8, 8>'
+    w(f'''typedef __attribute__((ext_vector_type(64))) {t} __{t}8x8;
+__{t}8x8 __matrix_filled({t}) __AIR("air.simdgroup_matrix_8x8_init_filled.v64{e}.{e}") __TOGETHER; __{t}8x8 __matrix_diagonal({t}) __AIR("air.simdgroup_matrix_8x8_init_diag.v64{e}.{e}") __TOGETHER;
+__{t}8x8 __matrix_product(__{t}8x8, __{t}8x8, __{t}8x8) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.v64{e}.v64{e}.v64{e}.v64{e}") __TOGETHER;''')
+    for s, k in (('device', 1), ('threadgroup', 3), ('constant', 2)):
+        w(f'__{t}8x8 __matrix_load(const {s} {t} *, long2, long2, long2) __AIR("air.simdgroup_matrix_8x8_load.v64{e}.p{k}{e}") __TOGETHER;')
+        if s != 'constant': w(f'void __matrix_store(__{t}8x8, {s} {t} *, long2, long2, long2) __AIR("air.simdgroup_matrix_8x8_store.v64{e}.p{k}{e}") __TOGETHER;')
+w('''template <typename T> struct __spread; template <> struct __spread<float> { typedef __float8x8 type; }; template <> struct __spread<half> { typedef __half8x8 type; };
+template <typename T> struct simdgroup_matrix<T, 8, 8> {
+    typedef typename __spread<T>::type storage_type; storage_type __m;
+    METAL_INTERNAL thread storage_type &thread_elements() thread { return __m; } METAL_INTERNAL const thread storage_type &thread_elements() const thread { return __m; }
+    simdgroup_matrix() thread = default;
+    explicit METAL_INTERNAL simdgroup_matrix(T d) thread : __m(__matrix_diagonal(d)) {}
+};
+typedef simdgroup_matrix<float, 8, 8> simdgroup_float8x8; typedef simdgroup_matrix<half, 8, 8> simdgroup_half8x8;
+template <typename T, int C, int R> simdgroup_matrix<T, C, R> make_filled_simdgroup_matrix(T v);
+template <typename T> METAL_FUNC simdgroup_matrix<T, 8, 8> __matrix_of(typename __spread<T>::type m) { simdgroup_matrix<T, 8, 8> r; r.__m = m; return r; }
+template <> METAL_FUNC simdgroup_float8x8 make_filled_simdgroup_matrix<float, 8, 8>(float v) { return __matrix_of<float>(__matrix_filled(v)); }
+template <> METAL_FUNC simdgroup_half8x8 make_filled_simdgroup_matrix<half, 8, 8>(half v) { return __matrix_of<half>(__matrix_filled(v)); }
+template <typename T> METAL_FUNC simdgroup_matrix<T, 8, 8> operator*(simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b) { return __matrix_of<T>(__matrix_product(a.__m, b.__m, typename __spread<T>::type(0))); }
+template <typename T> METAL_FUNC void simdgroup_multiply(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b) { d.__m = __matrix_product(a.__m, b.__m, typename __spread<T>::type(0)); }
+template <typename T> METAL_FUNC void simdgroup_multiply_accumulate(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b, simdgroup_matrix<T, 8, 8> c) { d.__m = __matrix_product(a.__m, b.__m, c.__m); }''')
+for s in ('device', 'threadgroup', 'constant'):
+    how = 'transpose ? long2(8, per_row) : long2(per_row, 8), transpose ? long2(per_row, 1) : long2(1, per_row), transpose ? long2(origin.yx) : long2(origin)'
+    w(f'template <typename T> METAL_FUNC void simdgroup_load(thread simdgroup_matrix<T, 8, 8> &d, const {s} T *p, ulong per_row = 8, ulong2 origin = 0, bool transpose = false) {{ d.__m = __matrix_load(p, {how}); }}')
+    if s != 'constant':
+        w(f'template <typename T> METAL_FUNC void simdgroup_store(simdgroup_matrix<T, 8, 8> d, {s} T *p, ulong per_row = 8, ulong2 origin = 0, bool transpose = false) {{ __matrix_store(d.__m, p, {how}); }}')
+
 # --- fragments ---
 w('void discard_fragment() __AIR("air.discard_fragment") __TOGETHER;')
 for t, a in REALS:
     for n in (1, 2, 3, 4):
         v, s = vector(t, n), suffix(a, n)
         w(' '.join(f'{v} {op}({v}) __AIR("air.{op}.{s}") __TOGETHER;' for op in ('dfdx', 'dfdy', 'fwidth')))
+
+# --- values between the vertices, where the function wants them ---
+w('struct __interpolant_t; enum class interpolation { perspective, no_perspective }; template <typename T, interpolation P> struct interpolant;')
+for t, a in REALS:
+    for n in (1, 2, 3, 4):
+        v, s = vector(t, n), suffix(a, n)
+        for p in ('perspective', 'no_perspective'):
+            f = lambda where, more: f'static {v} __{where}(device __interpolant_t *{more}) __AIR("air.interpolate_{where}_{p}.{s}") __PURE;'
+            w(f'''template <> struct interpolant<{v}, interpolation::{p}> {{ device __interpolant_t *__p; {f('center', '')} {f('centroid', '')} {f('sample', ', uint')} {f('offset', ', float2')}
+    METAL_INTERNAL {v} interpolate_at_center() const {{ return __center(__p); }} METAL_INTERNAL {v} interpolate_at_centroid() const {{ return __centroid(__p); }}
+    METAL_INTERNAL {v} interpolate_at_sample(uint i) const {{ return __sample(__p, i); }} METAL_INTERNAL {v} interpolate_at_offset(float2 o) const {{ return __offset(__p, o); }} }};''')
+w('''float2 __sample_position(uint, int) __AIR("air.get_sample_position.v2f32") __PURE; uint __num_samples(int) __AIR("air.get_num_samples.i32") __PURE;
+METAL_FUNC float2 get_sample_position(uint i) { return __sample_position(i, 0); } METAL_FUNC uint get_num_samples() { return __num_samples(0); }''')
 
 # --- packed numbers ---
 PACK = [('unorm4x8', 'unorm4x8', 4, 'uint', 'i32'), ('snorm4x8', 'snorm4x8', 4, 'uint', 'i32'), ('unorm2x16', 'unorm2x16', 2, 'uint', 'i32'), ('snorm2x16', 'snorm2x16', 2, 'uint', 'i32'),
@@ -709,7 +785,7 @@ def main():
             packed_vector pull_model_interpolation quadgroup raster_order_groups raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
             visible_function_table'''.split():
         # (what isn't there yet has no header: asking whether it's there gets the right answer)
-        if name in ('command_buffer', 'imageblocks', 'interpolate', 'mesh', 'raytracing', 'simdgroup_matrix', 'tensor', 'tessellation', 'uniform', 'visible_function_table', 'pull_model_interpolation', 'assert', 'raster_order_groups'):
+        if name in ('command_buffer', 'imageblocks', 'interpolate', 'mesh', 'raytracing', 'tensor', 'uniform', 'visible_function_table', 'assert', 'raster_order_groups'):
             continue
         with open(f'{where}/metal_{name}', 'w') as f:
             f.write(guard)

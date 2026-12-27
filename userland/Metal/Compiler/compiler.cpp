@@ -112,7 +112,7 @@ compile(const std::string &source, const Options &options, const Headers &header
     const char *standard = major >= 4 ? "-std=c++17" : "-std=c++14";
     std::vector<const char *> arguments = {
         "-triple", "spir64-unknown-unknown", "-x", "c++", standard, "-emit-llvm-only", "-internal-isystem", "/metal", "-nobuiltininc", "-nostdsysteminc", "-fno-rtti",
-        "-disable-free", "-fnative-half-type", "-fnative-half-arguments-and-returns", "-cl-single-precision-constant", "-fno-threadsafe-statics", "-O2",
+        "-fnative-half-type", "-fnative-half-arguments-and-returns", "-cl-single-precision-constant", "-fno-threadsafe-statics", "-O2",
         "-fgnuc-version=4.2.1", "-Wno-unknown-attributes", "-Wno-unused-value"};
     if (options.math == 2) arguments.insert(arguments.end(), {"-ffast-math", "-menable-no-infs", "-menable-no-nans", "-funsafe-math-optimizations", "-ffp-contract=fast"});
     else if (options.math == 1) arguments.insert(arguments.end(), {"-funsafe-math-optimizations", "-ffp-contract=fast"});

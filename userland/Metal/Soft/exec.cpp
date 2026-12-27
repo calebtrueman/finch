@@ -649,16 +649,52 @@ doDot(Wave &w, const Instr &i)
     for (uint32_t c = 1; c < (uint64_t)i.imm; c++)
         for (uint32_t l = 0; l < Lanes; l++) d[l] += a[c * Lanes + l] * b[c * Lanes + l];
 }
-template <class T> void                          // a × b + c, of 8 columns of 8
+// A matrix of 8 × 8 is spread over a SIMD group: each thread has two numbers next to each other in a row
+// (the first two of its 64), and these threads the ones of these rows and columns.
+inline uint32_t rowOf(uint32_t l) { return (l >> 1 & 1) | (l >> 1 & 2) | (l >> 2 & 4); }
+inline uint32_t columnOf(uint32_t l) { return (l & 1) << 1 | (l >> 1 & 4); }
+template <class T> void                          // a × b + c
 doMatrix(Wave &w, const Instr &i)
 {
-    T *__restrict d = w.reg<T>(i.dst);
-    const T *a = w.reg<T>(i.a), *b = w.reg<T>(i.b);
-    memcpy(d, w.reg<T>(i.c), i.n * sizeof(T));
-    for (uint32_t r = 0; r < 8; r++)
-        for (uint32_t c = 0; c < 8; c++)
-            for (uint32_t k = 0; k < 8; k++)
-                for (uint32_t l = 0; l < Lanes; l++) d[(r * 8 + c) * Lanes + l] += a[(r * 8 + k) * Lanes + l] * b[(k * 8 + c) * Lanes + l];
+    float a[8][8], b[8][8];
+    const T *from = w.reg<T>(i.a), *with = w.reg<T>(i.b), *more = w.reg<T>(i.c);
+    for (uint32_t l = 0; l < Lanes; l++)
+        for (uint32_t e = 0; e < 2; e++) a[rowOf(l)][columnOf(l) + e] = (float)from[e * Lanes + l], b[rowOf(l)][columnOf(l) + e] = (float)with[e * Lanes + l];
+    T *d = w.reg<T>(i.dst);
+    for (uint32_t l = 0; l < Lanes; l++)
+        for (uint32_t e = 0; e < 2; e++) {
+            T sum = more[e * Lanes + l];
+            for (uint32_t k = 0; k < 8; k++) sum += (T)a[rowOf(l)][k] * (T)b[k][columnOf(l) + e];
+            d[e * Lanes + l] = sum;
+        }
+    memset(d + 2 * Lanes, 0, 62 * Lanes * sizeof(T));
+}
+template <class T> void
+doMatrixDiagonal(Wave &w, const Instr &i)
+{
+    T *d = w.reg<T>(i.dst);
+    const T *a = w.reg<T>(i.a);
+    for (uint32_t l = 0; l < Lanes; l++)
+        for (uint32_t e = 0; e < 64; e++) d[e * Lanes + l] = e < 2 && rowOf(l) == columnOf(l) + e ? a[l] : (T)0;
+}
+// c: how far apart columns and rows are, and where the matrix starts in them (two and two numbers of 64 bits).
+template <class T, bool Store> void
+doMatrixMemory(Wave &w, const Instr &i)
+{
+    const uint64_t *a = w.reg<uint64_t>(i.a);
+    const int64_t *shape = w.reg<int64_t>(i.c);
+    T *v = w.reg<T>(Store ? i.b : i.dst);
+    if constexpr (!Store) memset(v, 0, 64 * Lanes * sizeof(T));
+    EACH_LANE(Store ? w.writers() : w.mask, l) {
+        int64_t across = shape[l], down = shape[Lanes + l];
+        for (uint32_t e = 0; e < 2; e++) {
+            int64_t from = (shape[2 * Lanes + l] + columnOf(l) + e) * across + (shape[3 * Lanes + l] + rowOf(l)) * down;
+            uint64_t at = a[l] + (uint64_t)from * sizeof(T);
+            if (!w.reach(i.aux, at, at + sizeof(T))) continue;
+            if constexpr (Store) memcpy((void *)at, &v[e * Lanes + l], sizeof(T));
+            else memcpy(&v[e * Lanes + l], (const void *)at, sizeof(T));
+        }
+    }
 }
 template <bool All> void
 doAnyAll(Wave &w, const Instr &i)
@@ -676,6 +712,30 @@ doHelper(Wave &w, const Instr &i)
 {
     uint8_t *d = w.reg<uint8_t>(i.dst);
     for (uint32_t l = 0; l < Lanes; l++) d[l] = w.helpers >> l & 1;
+}
+
+void
+doSampleCount(Wave &w, const Instr &i)
+{
+    std::fill_n(w.reg<uint32_t>(i.dst), Lanes, w.pixels ? w.pixels->samples : 1);
+}
+void
+doSamplePlace(Wave &w, const Instr &i)
+{
+    float *d = w.reg<float>(i.dst);
+    const uint32_t *a = w.reg<uint32_t>(i.a);
+    for (uint32_t l = 0; l < Lanes; l++)
+        for (uint32_t k = 0; k < 2; k++) d[k * Lanes + l] = w.pixels && a[l] < w.pixels->samples ? w.pixels->places[a[l]][k] : .5f;
+}
+// imm: where; imm2: straight, and whether the answer is of halves.
+void
+doInterpolate(Wave &w, const Instr &i)
+{
+    float v[4 * Lanes] = {};
+    uint32_t n = i.n / Lanes;
+    if (w.pixels) w.pixels->interpolate(w, w.reg<uint64_t>(i.a), (char)i.imm, i.imm2 & 1, w.regs + i.b, n, v);
+    if (i.imm2 & 2) for (uint32_t k = 0; k < i.n; k++) w.reg<half>(i.dst)[k] = (half)v[k];
+    else memcpy(w.regs + i.dst, v, i.n * 4);
 }
 
 // All of a group's threads taken together, or those before each. G threads are a group.
@@ -1117,7 +1177,10 @@ Handler moveHandler(uint32_t size) { return size == 1 ? doMove<uint8_t> : size =
 const Handler copyBytes = doCopy, addressOf = doAddress, threadgroupAddress = doThreadgroupAddress, stackAddress = doStackAddress,
               reinterpret = doReinterpret, dotF16 = doDot<half>, dotF32 = doDot<float>, anyOf = doAnyAll<false>, allOf = doAnyAll<true>,
               discard = doDiscard, helperThread = doHelper, copyMemory = doCopyMemory, fillMemory = doFillMemory, signExtend = doSignExtend,
-              matrixMultiply16 = doMatrix<half>, matrixMultiply32 = doMatrix<float>;
+              matrixMultiply16 = doMatrix<half>, matrixMultiply32 = doMatrix<float>,
+              sampleCount = doSampleCount, samplePlace = doSamplePlace, interpolateAt = doInterpolate,
+              matrixDiagonal16 = doMatrixDiagonal<half>, matrixDiagonal32 = doMatrixDiagonal<float>,
+              matrixLoad16 = doMatrixMemory<half, false>, matrixLoad32 = doMatrixMemory<float, false>, matrixStore16 = doMatrixMemory<half, true>, matrixStore32 = doMatrixMemory<float, true>;
 const Handler selectBytes[4] = BY_SIZE(doSelect), selectSame[4] = BY_SIZE(doSelectSame), extractDynamic[4] = BY_SIZE(doExtract), insertDynamic[4] = BY_SIZE(doInsert);
 
 }  // namespace air

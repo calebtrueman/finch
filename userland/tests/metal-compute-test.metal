@@ -282,5 +282,6 @@ kernel void writes(texture3d<float, access::write> t3 [[texture(0)]], texture2d_
 {
     t3.write(float4(p.x, p.y, 1, 2) / 8, uint3(p, p.x & 1)), ta.write(half4(p.x / 4.0h, 0.5h, p.y / 4.0h, 1), p, p.y & 1);
     at.atomic_fetch_add(uint2(p.x & 1, 0), p.y + 1), at.atomic_fetch_max(uint2(2, 0), p.x * p.y);
+    if (all(p == 0)) at.atomic_store(uint4(77), uint2(3, 0));
     ti.write(int4(p.x, -int(p.y), 300, -300), p), ti.write(int4(1), uint2(99, 99));
 }

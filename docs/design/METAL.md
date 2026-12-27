@@ -156,19 +156,25 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 - The M4's compiler joins equal SIMD-group sums on both sides of a branch. Finch counts only the threads that are there.
 
 - Under fast maths Clang 20 may add in another order than macOS's compiler, so that a sum can differ in its last bit.
+- On the M4 an atomic in a fragment function is done once for each sample the pixel covers, though the function runs once. Finch does it once.
+- A constant that takes one of the library's functions (`constant float x = sin(2.0);`) is an error on macOS. Finch works it out when the
+  pipeline is made. So are values taken out of a vector that has none yet in a `constexpr` function: Finch's are 0.
+- Arrays in threadgroup memory with an initializer hold it on Finch, and zeros on the M4.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet
 
-In source, besides what's below: SIMD-group matrices, `bias()` in a `constexpr sampler`, raster order groups (accepted and
-not kept to), and dynamic libraries.
+In source, besides what's below: matrices of `bfloat` for SIMD groups, `os_log`, `bias()` in a `constexpr sampler`, raster order groups
+(accepted and not kept to), and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
+accepts 1,753 and Finch's 1,665 of those (2026-12-27); the other 88 are tessellation, mesh functions and ray tracing, but for two.
+The first error is the same for all 29 that both refuse.
 
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
 - Tessellation, vertex amplification, custom sample positions, and commands encoded ahead (indirect command buffers)
-- `bfloat`; bicubic filtering; 64-bit and compare-and-exchange texture atomics
+- `bfloat`; bicubic filtering; 64-bit texture atomics
 - Stage-in for kernels; commands encoded by shaders; logging
 - Compute passes with counters, and what `MTL4` adds
 
@@ -179,7 +185,7 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
   buffers, textures, samplers, reflection, errors.
 - `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
-- `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word. On macOS it runs in an
+- `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,

@@ -72,7 +72,7 @@ pair(void)
             printf(" %08x", p[y * 16 + x]);
 }
 
-/* Runs a kernel over eight threads and shows the words it leaves. */
+/* Runs a kernel over a SIMD group and shows the first words it leaves. */
 static void
 work(const char *name, NSString *function, NSString *source, MTLCompileOptions *options, MTLFunctionConstantValues *values)
 {
@@ -89,7 +89,7 @@ work(const char *name, NSString *function, NSString *source, MTLCompileOptions *
     id<MTLCommandBuffer> c = [queue commandBuffer];
     id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
     [e setComputePipelineState:state], [e setBuffer:out offset:0 atIndex:0];
-    [e dispatchThreads:MTLSizeMake(8, 1, 1) threadsPerThreadgroup:MTLSizeMake(8, 1, 1)];
+    [e dispatchThreads:MTLSizeMake(32, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
     [e endEncoding], [c commit], [c waitUntilCompleted];
     printf(" ");
     for (int i = 0; i < 8; i++)
@@ -218,6 +218,105 @@ later(void)
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
 }
 
+/* More of the language: each in a kernel of its own, so that one that fails doesn't take others along. */
+static void
+language(void)
+{
+    static const struct { const char *name, *before, *arguments, *body; } parts[] = {
+        {"threadgroup variables with values", "", "", "threadgroup uint t = 7; out[i] = t + i;"},
+        {"vectors that count", "", "", "uint3 v = uint3(i, 5, 9); v++; uint3 w = v--; out[i] = v.x + w.y * 16 + (++v).z * 256;"},
+        {"vectors of vectors", "", "", "uint2 a = uint2(i, 3); uint4 v = uint4(a, a.yx); out[i] = v.x + v.y * 16 + v.z * 256 + v.w * 4096;"},
+        {"types", "constant int fixed[4] = {1, 2, 3, 4};\ntemplate <typename T> uint is_plain(constant T &) { return is_same_v<T, int>; }\n", "",
+         "out[i] = is_plain(fixed[0]) + 2 * is_integral_v<uint3> + 4 * is_floating_point_v<half2> + 8 * is_scalar_v<float4> + 16 * is_same_v<constant int, const constant int>;"},
+        {"limits", "", "", "out[i] = as_type<uint>(numeric_limits<float>::max()) + uint(numeric_limits<short>::min()) + i;"},
+        {"a struct that points to itself", "struct Node { device Node *next; uint value; };\n", "device Node *list [[buffer(1)]], ", "out[i] = i + sizeof(Node);"},
+        {"array references", "uint total(array_ref<uint> a) { uint n = 0; for (uint i = 0; i < a.size(); i++) n += a[i]; return n; }\n", "", "array<uint, 4> a = {{i, 1, 2, 3}}; out[i] = total(a);"},
+        {"coherent memory", "", "", "device coherent(device) uint *o = out; o[i] = i * 3; atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);"},
+        {"matrices of a SIMD group", "", "", "threadgroup float t[80]; for (uint k = i; k < 80; k += 8) t[k] = k % 11;\nthreadgroup_barrier(mem_flags::mem_threadgroup);\n"
+         "simdgroup_float8x8 a, b, c = simdgroup_float8x8(2.0f), d; simdgroup_load(a, t); simdgroup_load(b, t, 9, ulong2(1, 0)); simdgroup_load(d, t, 8, ulong2(0, 1), true);\n"
+         "simdgroup_multiply_accumulate(c, a, b, c); simdgroup_multiply(c, c, d);\nsimdgroup_barrier(mem_flags::mem_threadgroup); simdgroup_store(c, t); threadgroup_barrier(mem_flags::mem_threadgroup); out[i] = uint(t[i * 9]);"},
+        {"a SIMD group's elements", "", "", "threadgroup half t[64]; for (uint k = i; k < 64; k += 32) t[k] = k;\nthreadgroup_barrier(mem_flags::mem_threadgroup);\n"
+         "simdgroup_half8x8 a, d(3.0h); simdgroup_load(a, t); a.thread_elements()[1] += 100; out[i] = uint(a.thread_elements()[0]) + uint(a.thread_elements()[1]) * 256 + uint(d.thread_elements()[0]) * 65536;"},
+        {"constants without values", "constant float3x3 none = {};\nconstexpr float3 set() { float3 v = float3(0); v[0] = 4; v.y = 5; v[2] = 6; return v; }\nconstant float3 some = set();\n", "",
+         "out[i] = uint(none[1][1]) + uint(some[i % 3]) + uint(transpose(float2x2(1, 2, 3, 4))[0][1]) * 16;"},
+        {"constants worked out", "constant float turn = 2.5f + float3x3(2.0f)[1][1];\nconstant uint2 twice = uint2(turn * 100, 3) * 2;\n", "", "out[i] = twice[i % 2];"},
+        {"a length of a packed vector", "template <typename T, uint N> uint length_of(packed_vec<T, N>) { return N; }\n", "", "out[i] = length_of(packed_float3(1.0f)) + length_of(packed_half2(1.0h));"},
+        {"views of arrays", "", "", "const array<uint, 3> a = {{4, 5, i}}; const uint b[2] = {7, 8}; out[i] = make_array_ref(a)[2] + make_array_ref(b)[1] + make_array_ref(b).size();"},
+        {"matrix products", "", "", "float3x3 m = float3x3(2.0f); m[0][1] = i; float3 v = float3(1, 2, 3); v *= m; out[i] = uint(v.x) + uint(v.y) * 256 + uint(v.z) * 65536;"},
+        {"lambdas", "", "", "auto twice = [&](uint x) { return x * 2 + i; }; out[i] = twice(5);"},
+        {"derived structs", "struct A { uint x; }; struct B : A { uint y; };\n", "", "B b; b.x = i; b.y = 2; out[i] = b.x + b.y;"},
+        {"unknown words", "", "", "goto end; end: out[i] = 1;"},
+    };
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
+        work(parts[i].name, @"k", [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n%skernel void k(device uint *out [[buffer(0)]], %suint i [[thread_position_in_grid]]) {\n%s\n}\n",
+                                                             parts[i].before, parts[i].arguments, parts[i].body], nil, nil);
+}
+
+/* Fragments that ask for values where they want them, compare and exchange on textures, and samples. */
+static void
+fragments(NSUInteger samples)
+{
+    id<MTLLibrary> l = library("fragments",
+                               @"#include <metal_stdlib>\nusing namespace metal;\n"
+                                "struct Out { float4 at [[position]]; float2 a; float3 b; };\n"
+                                "struct In { interpolant<float2, interpolation::perspective> a; interpolant<float3, interpolation::no_perspective> b; float4 at [[position]]; };\n"
+                                "vertex Out corner(uint i [[vertex_id]]) {\n"
+                                "    float2 p = float2(i == 1 ? 3 : -1, i == 2 ? 3 : -1);\n    float w = 1 + i;\n    return {float4(p, 0, 1) * w, float2(i, p.x), float3(p, i * i)};\n}\n"
+                                "fragment float4 fill(In in [[stage_in]], device int *out [[buffer(0)]], texture2d<uint, access::read_write> t [[texture(0)]]) {\n"
+                                "    device int *o = out + (uint(in.at.y) * 8 + uint(in.at.x)) * 8;\n"
+                                "    float2 a = in.a.interpolate_at_center(), s = in.a.interpolate_at_sample(get_num_samples() - 1), off = in.a.interpolate_at_offset(float2(0.25, 0.875));\n"
+                                "    float3 b = in.b.interpolate_at_centroid(), bs = in.b.interpolate_at_sample(0);\n"
+                                "    o[0] = rint(a.x * 1024), o[1] = rint(a.y * 1024), o[2] = rint(s.x * 1024), o[3] = rint(off.y * 1024), o[4] = rint(b.z * 1024), o[5] = rint(bs.x * 1024);\n"
+                                "    o[6] = get_num_samples(); float2 where = get_sample_position(get_num_samples() - 1); o[7] = where.x * 256 + where.y * 65536;\n"
+                                "    uint4 expected = uint4(uint(in.at.x) & 1); bool done;\n"
+                                "    do done = t.atomic_compare_exchange_weak(uint2(in.at.xy), &expected, uint4(9 + uint(in.at.x)));\n"
+                                "    while (!done && expected.x == (uint(in.at.x) & 1));\n"
+                                "    return float4(done, expected.x, 0, 1);\n}\n",
+                               nil);
+    if (!l)
+        return;
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [l newFunctionWithName:@"corner"], d.fragmentFunction = [l newFunctionWithName:@"fill"];
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm, d.rasterSampleCount = samples;
+    NSError *error = nil;
+    id<MTLRenderPipelineState> state = [dev newRenderPipelineStateWithDescriptor:d error:&error];
+    if (!state) {
+        printf("no pipeline: %s\n", error.localizedDescription.UTF8String);
+        return;
+    }
+    MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Uint width:8 height:8 mipmapped:NO];
+    t.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic, t.storageMode = MTLStorageModeShared;
+    id<MTLTexture> words = [dev newTextureWithDescriptor:t];
+    uint32_t zero[64] = {0}, p[64];
+    [words replaceRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0 withBytes:zero bytesPerRow:32];
+    t.pixelFormat = MTLPixelFormatRGBA8Unorm, t.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> image = [dev newTextureWithDescriptor:t];
+    t.storageMode = MTLStorageModePrivate;
+    if (samples > 1)
+        t.textureType = MTLTextureType2DMultisample, t.sampleCount = samples;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+    pass.colorAttachments[0].texture = samples > 1 ? [dev newTextureWithDescriptor:t] : image, pass.colorAttachments[0].resolveTexture = samples > 1 ? image : nil;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear, pass.colorAttachments[0].storeAction = samples > 1 ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
+    id<MTLBuffer> out = [dev newBufferWithLength:64 * 32 options:0];
+    id<MTLCommandBuffer> c = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:pass];
+    [e setRenderPipelineState:state], [e setFragmentBuffer:out offset:0 atIndex:0], [e setFragmentTexture:words atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [e endEncoding], [c commit], [c waitUntilCompleted];
+    printf(" status %ld\n", (long)c.status);
+    for (int i = 0; i < 64; i += 9, puts(""))
+        for (int k = 0; k < 8; k++)
+            printf(" %d", ((const int *)out.contents)[i * 8 + k]);
+    [words getBytes:p bytesPerRow:32 fromRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0];
+    for (int i = 0; i < 8; i++) printf(" %u", p[24 + i]);
+    puts("");
+    if (samples > 1)
+        return;                                              /* (with more, this Mac's GPU does an atomic once for each sample) */
+    [image getBytes:p bytesPerRow:32 fromRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0];
+    for (int i = 0; i < 8; i++) printf(" %08x", p[24 + i]);
+    puts("");
+}
+
 int
 main(void)
 {
@@ -228,7 +327,7 @@ main(void)
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);
         queue = [dev newCommandQueue];
-        pair(), options(), constants(), names(), errors(), later();
+        pair(), options(), constants(), names(), errors(), later(), language(), fragments(1), fragments(4);
     }
     return 0;
 }

@@ -27,6 +27,7 @@ struct Input {
     enum Place { Center, Centroid, Sample } place = Center;
     const Argument *to = nullptr;
     uint32_t at = 0, target = 0;
+    bool pull = false;                                       // the function asks for it, where it wants
 };
 
 const struct { const char *name; Input::Kind kind; } inputNames[] = {
@@ -110,6 +111,7 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
                     while (strcmp(a.node->text(at), n.name)) at++;
                     in.way = says(a.node, "air.flat") ? Input::Flat : says(a.node, "air.no_perspective") ? Input::Straight : Input::Perspective;
                     in.place = says(a.node, "air.sample") ? Input::Sample : says(a.node, "air.centroid") ? Input::Centroid : Input::Center;
+                    in.pull = in.kind == Input::Value && says(a.node, "air.interpolation_function");
                     if (in.kind == Input::Value) {
                         std::string name = a.node->text(at + 1);
                         auto from = named.find(name);
@@ -601,13 +603,13 @@ passes(uint8_t compare, float a, float b)
     }
 }
 
-struct Tile {
+struct Tile : Pixels {
     Drawing &d;
     const SoftPipeline &p;
     const SoftDrawState &state;
-    uint32_t samples;
     int64_t offsets[4][2];                                   // of samples, in 1/256
     float places[4][2];
+    float x[Lanes], y[Lanes], cx[Lanes], cy[Lanes];          // of the wave's pixels, the middles and places that are covered
     Wave wave;
     Quad quads[Lanes / 4];
     uint32_t count = 0;
@@ -616,8 +618,9 @@ struct Tile {
     uint32_t stencilAt;
     bool tests;                                              // depth or stencil matter
 
-    explicit Tile(Drawing &from) : d(from), p(from.p), state(from.state), samples(from.targets.samples)
+    explicit Tile(Drawing &from) : d(from), p(from.p), state(from.state)
     {
+        samples = from.targets.samples, Pixels::places = places;
         static const uint8_t standard[7][2] = {{8, 8}, {12, 12}, {4, 4}, {6, 2}, {14, 6}, {2, 10}, {10, 14}};
         for (uint32_t i = 0; i < samples && i < 4; i++)
             for (int k = 0; k < 2; k++) offsets[i][k] = standard[samples - 1 + i][k] * 16, places[i][k] = standard[samples - 1 + i][k] / 16.f;
@@ -625,12 +628,14 @@ struct Tile {
         stencilAt = stencil && stencil->format->bytes == 8 ? 4 : 0;
         tests = (depth && (state.depth_stencil.compare != 7 || state.depth_stencil.write)) || (stencil && state.depth_stencil.stencils);
         if (p.fragment) {
-            wave.quads = true;
+            wave.quads = true, wave.pixels = this;
             wave.prepare(&d.fragmentShared);
             bind(wave, *d.fragmentArguments, nullptr);
         }
     }
 
+    static void shares(const Shape &s, float px, float py, uint32_t l, float to[3][Lanes], float plain[3][Lanes]);
+    void interpolate(const Wave &w, const uint64_t *inputs, char where, bool straight, const void *at, uint32_t components, float *out);
     float depthAt(const Shape &s, float x, float y) const
     {
         float dx = x - s.x, dy = y - s.y;
@@ -733,37 +738,63 @@ struct Tile {
     void thin(const Shape &s, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 };
 
+// How much of each vertex is at a place, along the triangle and along the target.
+void
+Tile::shares(const Shape &s, float px, float py, uint32_t l, float to[3][Lanes], float plain[3][Lanes])
+{
+    float dx = px - s.x, dy = py - s.y, l1 = dx * s.l1x + dy * s.l1y, l2 = dx * s.l2x + dy * s.l2y, l0 = 1 - l1 - l2;
+    if (s.point) l1 = l2 = 0, l0 = 1;
+    float b[3] = {l0, l1, l2};
+    if (!s.level) {
+        float w0 = l0 * s.w[0], w1 = l1 * s.w[1], w2 = l2 * s.w[2], sum = w0 + w1 + w2;
+        b[0] = w0 / sum, b[1] = w1 / sum, b[2] = w2 / sum;
+    }
+    if (!s.clipped) {
+        for (int k = 0; k < 3; k++) to[k][l] = b[k];
+        plain[0][l] = l0, plain[1][l] = l1, plain[2][l] = l2;
+        return;
+    }
+    // Of the vertices, not the corners clipping made. (Straight over the target: each vertex by its own w.)
+    float sum = 0;
+    for (int k = 0; k < 3; k++) {
+        to[k][l] = b[0] * s.share[0][k] + b[1] * s.share[1][k] + b[2] * s.share[2][k];
+        float w;
+        memcpy(&w, s.v[k] + AtPosition + 3, 4);
+        plain[k][l] = to[k][l] * w, sum += plain[k][l];
+    }
+    for (int k = 0; k < 3; k++) plain[k][l] /= sum;
+}
+void
+Tile::interpolate(const Wave &w, const uint64_t *inputs, char where, bool straight, const void *at, uint32_t components, float *out)
+{
+    float share[3][Lanes], plain[3][Lanes];
+    for (uint32_t left = w.mask; left; left &= left - 1) {
+        uint32_t l = (uint32_t)__builtin_ctz(left);
+        if (l / 4 >= count) break;
+        const Shape &s = *quads[l / 4].s;
+        float px = x[l], py = y[l];
+        if (where == 'd') px = cx[l], py = cy[l];
+        else if (where == 's') {
+            uint32_t k = ((const uint32_t *)at)[l];
+            if (k < samples) px += places[k][0] - .5f, py += places[k][1] - .5f;
+        } else if (where == 'o') px += ((const float *)at)[l] - .5f, py += ((const float *)at)[Lanes + l] - .5f;
+        shares(s, px, py, l, share, plain);
+        auto &from = straight ? plain : share;
+        for (uint32_t c = 0; c < components; c++) {
+            float f[3];
+            for (int k = 0; k < 3; k++) memcpy(&f[k], s.v[k] + inputs[l] + c, 4);
+            out[c * Lanes + l] = f[0] + from[1][l] * (f[1] - f[0]) + from[2][l] * (f[2] - f[0]);
+        }
+    }
+}
 void
 Tile::shade(uint32_t only, int sample)
 {
     uint32_t live = 0, wanted = 0;
     // How much of each vertex is in each pixel, for each place it may be asked for: the middle, a covered place, a sample.
-    float x[Lanes], y[Lanes], mid[3][Lanes], straight[3][Lanes], cx[Lanes], cy[Lanes], other[3][Lanes], otherStraight[3][Lanes];
+    float mid[3][Lanes], straight[3][Lanes], other[3][Lanes], otherStraight[3][Lanes];
     bool needsOther = false;
-    for (auto &in : p.inputs) needsOther = needsOther || in.place != Input::Center;
-    auto shares = [&](const Shape &s, float px, float py, uint32_t l, float to[3][Lanes], float plain[3][Lanes]) {
-        float dx = px - s.x, dy = py - s.y, l1 = dx * s.l1x + dy * s.l1y, l2 = dx * s.l2x + dy * s.l2y, l0 = 1 - l1 - l2;
-        if (s.point) l1 = l2 = 0, l0 = 1;
-        float b[3] = {l0, l1, l2};
-        if (!s.level) {
-            float w0 = l0 * s.w[0], w1 = l1 * s.w[1], w2 = l2 * s.w[2], sum = w0 + w1 + w2;
-            b[0] = w0 / sum, b[1] = w1 / sum, b[2] = w2 / sum;
-        }
-        if (!s.clipped) {
-            for (int k = 0; k < 3; k++) to[k][l] = b[k];
-            plain[0][l] = l0, plain[1][l] = l1, plain[2][l] = l2;
-            return;
-        }
-        // Of the vertices, not the corners clipping made. (Straight over the target: each vertex by its own w.)
-        float sum = 0;
-        for (int k = 0; k < 3; k++) {
-            to[k][l] = b[0] * s.share[0][k] + b[1] * s.share[1][k] + b[2] * s.share[2][k];
-            float w;
-            memcpy(&w, s.v[k] + AtPosition + 3, 4);
-            plain[k][l] = to[k][l] * w, sum += plain[k][l];
-        }
-        for (int k = 0; k < 3; k++) plain[k][l] /= sum;
-    };
+    for (auto &in : p.inputs) needsOther = needsOther || in.pull || in.place != Input::Center;
     for (uint32_t i = 0; i < count; i++) {
         const Quad &q = quads[i];
         for (uint32_t k = 0; k < 4; k++) {
@@ -786,6 +817,10 @@ Tile::shade(uint32_t only, int sample)
         const Argument &a = *in.to;
         switch (in.kind) {
         case Input::Value: {
+            if (in.pull) {
+                std::fill_n(w.reg<uint64_t>(a.reg), Lanes, (uint64_t)in.at);
+                break;
+            }
             bool real = a.element == F32 || a.element == F16;
             for (uint32_t c = 0; c < a.components; c++) {
                 float v[Lanes];

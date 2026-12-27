@@ -476,6 +476,11 @@ doAtomic(Wave &w, const Instr &i)
             case '&': old = __atomic_fetch_and(at, x, __ATOMIC_RELAXED); break;
             case '|': old = __atomic_fetch_or(at, x, __ATOMIC_RELAXED); break;
             case '^': old = __atomic_fetch_xor(at, x, __ATOMIC_RELAXED); break;
+            case '?': {
+                old = ((const uint32_t *)(w.regs + list[op.expected]))[l];
+                __atomic_compare_exchange_n(at, &old, x, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+                break;
+            }
             case '<': old = sign ? (uint32_t)__atomic_fetch_min((int32_t *)at, (int32_t)x, __ATOMIC_RELAXED) : __atomic_fetch_min(at, x, __ATOMIC_RELAXED); break;
             case '>': old = sign ? (uint32_t)__atomic_fetch_max((int32_t *)at, (int32_t)x, __ATOMIC_RELAXED) : __atomic_fetch_max(at, x, __ATOMIC_RELAXED); break;
             }
