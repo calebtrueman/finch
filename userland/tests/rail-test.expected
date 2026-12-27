@@ -1,0 +1,33 @@
+started: Two is active
+-- names
+on One: a name beside the Rail at 54, centred on 96
+on Three: a name beside the Rail at 54, centred on 140
+on Two: a name beside the Rail at 54, centred on 193
+on the mark: a name beside the Rail at 54, centred on 46
+on nothing: no name
+off the Rail: no name
+-- clicks
+a click on the Rail itself: Two is active
+One's: One is active
+Two's: Two is active
+-- menus
+One's menu: 1, Two is active
+a click in Two: menu gone 1, Two is active
+the launcher: 1, Two is active
+a click in Two: menu gone 1
+-- dragging
+Two between them: pinned One Two Three Gone
+One to the end: pinned Two Three One Gone
+Escape: pinned Two Three One Gone
+Three dragged away: pinned Two One Gone
+Two dragged away: pinned One Gone
+afterwards: no name
+-- full screen
+retracted: x -47 alpha 0
+at the edge: x 0 alpha 1
+left: x -47 alpha 0
+windowed: x 0 alpha 1
+-- an app that quits, and one the Rail opens
+where Two was: no name
+One opened: 1
+One's: One is active

@@ -795,6 +795,11 @@ handle_input(FWSEvent e)
     /* keys: a hot key to its client, the rest to the key window */
     if (hotkey(e))
         return;
+    /* Escape gives up a drag, though the window dragged from may not take the keyboard (the Rail) */
+    if (e.type == FWS_EVENT_KEY_DOWN && e.key_code == 53 && buttons_down && windows.count(capture_window)) {
+        deliver(windows[capture_window], e);
+        return;
+    }
     if (key_window && windows.count(key_window))
         deliver(windows[key_window], e);
 }
@@ -1124,10 +1129,9 @@ drop_client(Client *c)
     for (auto it = drag_senders.begin(); it != drag_senders.end();)
         it = it->first.first == c || it->second == c ? drag_senders.erase(it) : std::next(it);
     clients.erase(std::find(clients.begin(), clients.end(), c));
-    if (active_pid == c->pid) {
+    if (active_pid == c->pid)
         active_pid = 0;
-        windows_changed = true;
-    }
+    windows_changed = true;
     delete c;
 }
 

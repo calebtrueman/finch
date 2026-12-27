@@ -153,6 +153,19 @@ paper text, whichever reads better.
   It doesn't magnify or float; it's part of the desktop's structure. It retracts for
   full-screen apps.
 
+  - **Names** show at once beside the Rail, with the number of windows in the technical
+    face. There is no delay to wait out and no fade.
+  - **Pinning** is by place: above the rule is pinned, below it is only running. An app
+    dragged above the rule is pinned where an accent rule shows; a pinned one dragged
+    away is unpinned, and a label says so before it is let go. Escape gives up. Apps
+    dropped from elsewhere are pinned too, and each app's menu has the same commands.
+  - **Clicks** in the Rail don't make it the active app. A running app comes forward with
+    its key window; one with no windows is asked to open one.
+  - **Retracting** is by what is seen: when the active app's front window covers the
+    Rail's place from side to side and down to the bottom. It slides out in 120 ms; the
+    screen's left edge brings it back over the window until the pointer leaves.
+  - It lists the window server's own clients, so apps of another login don't show.
+
 Windows sit inside this frame like sheets on a drafting table. The wallpaper is free
 to be beautiful, and the frame keeps Finch recognisable on any wallpaper.
 
@@ -307,3 +320,8 @@ without touching the compatibility stack.
   active has no key window, and one app can bring another forward. Open: full screen has
   no animation, no space of its own and ignores the delegate's custom sizes; zones are
   for the main screen's workbench only; no keyboard way to place a window yet.
+- 2026-12-27: the Rail shows names, pins by dragging and retracts (`rail-test`). It hears
+  of changes from the window server instead of looking every second. Open: badges
+  (`NSDockTile`), documents dropped on an app, no keyboard way in, and nothing starts the
+  Rail at login yet. The workbench numbers only remember the choice until workbenches
+  exist. The Instrument Bar is still drawn by each app.

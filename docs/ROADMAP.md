@@ -66,11 +66,11 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] Calculator and the other "Ready" apps through every recorded task, not just launch.
 
 ### Fieldwork desktop ([design](design/FIELDWORK.md))
-- [ ] The remaining controls: buttons, pop-ups, segmented controls, check boxes, sliders.
+- [x] The remaining controls: buttons, pop-ups, segmented controls, check boxes, sliders.
 - [ ] A system process owning the Instrument Bar (network, battery, the launcher).
-- [ ] The Rail: hover names, drag to pin, retracting for full-screen apps.
+- [x] The Rail: hover names, drag to pin, retracting for full-screen apps.
 - [ ] Workbenches: named, persistent, defined in text files.
-- [ ] Window behaviour: alignment guides, layout zones, fill the workbench.
+- [x] Window behaviour: alignment guides, layout zones, fill the workbench.
 - [ ] Illustrated icons, and the mascot in onboarding, empty states and About.
 
 ### Daily use
