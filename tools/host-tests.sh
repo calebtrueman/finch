@@ -63,7 +63,7 @@ COMPARE=(
     "javascriptcore-test|" "javascriptcore-swift-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
-    "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|"
+    "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|" "appleevents-test|"
     "iokit-test|" "pdfkit-test|" "avkit-test|" "intents-test|" "gamecontroller-test|" "gamepads-test|" "vision-test|" "cloudkit-test|"
     "avcapture-test|" "coreaudio-hal-test|" "coreaudio-overlay-test|" "corevideo-overlay-test|" "coremedia-overlay-test|" "coremidi-overlay-test|" "metal-overlay-test|" "compression-overlay-test|" "corelocation-overlay-test|" "videotoolbox-overlay-test|" "intents-overlay-test|" "quicklookui-overlay-test|" "cloudkit-overlay-test|" "avcomposition-test|" "avaudiomix-test|" "avmetadata-group-test|" "avaudiomix-output-test|" "avvideocomposition-test|" "avmedia-selection-test|" "avwriter-media-test|" "avmovie-test|" "avrender-sync-test|" "avasset-compat-test|" "avvariant-test|" "avmusic-event-test|" "avaudio-recorder-test|" "avaudio-sequencer-test|" "avaudio-midi-player-test|" "avcaption-test|" "avcaption-group-test|" "avcaption-conformer-test|" "avcaption-validator-test|" "avcaption-renderer-test|" "avsample-cursor-test|" "avsample-buffer-generator-test|" "avsample-buffer-layer-test|" "avsample-reference-test|" "avvideo-composition-reader-test|" "avtext-style-test|" "avdownload-values-test|" "avtimeformatter-test|" "avmedia-data-collector-test|" "avcontent-auth-test|" "avaudio-renderer-test|"
     "media-player-test|" "media-accessibility-test|" "corebluetooth-test|" "libsandbox-test|" "cryptotokenkit-test|" "widgetkit-test|"
@@ -81,7 +81,7 @@ COMPARE=(
 )
 # Finch-only window-server tests and their expected output
 EXPECT=(window controls-window menu-window text-window panels-window notices-window animation-window tables-window statusbar drag-window screencapture avplayer opengl symbol-motion)
-FINCH_ONLY=("ws-test|${SERVER}" "font-replacements-test|" "lapack-qz-test|" "cloudkit-unavailable-test|" "contacts-search-links-fetch-test|--fetch-local" "quartzcore-renderer-test|" "security-core-test|" "security-keychain-encryption-test|" "keychain-crypto-test|" "security-keychain-storage-test|" "security-trust-settings-test|" "security-roots-test|userland/tests/security-https-chain.pem" "audiounit-test|" "audioqueue-test|" "avaudio-buffer-test|" "avaudio-services-test|" "configd-daemon-test|" "console-policy-test|" "corebluetooth-unsupported-test|" "cryptotokenkit-empty-test|" "quic-engine-test|" "network-proxy-auth-test|")
+FINCH_ONLY=("ws-test|${SERVER}" "appleevents-finch-test|${SERVER} build/root/usr/libexec/finch-appleeventsd" "font-replacements-test|" "lapack-qz-test|" "cloudkit-unavailable-test|" "contacts-search-links-fetch-test|--fetch-local" "quartzcore-renderer-test|" "security-core-test|" "security-keychain-encryption-test|" "keychain-crypto-test|" "security-keychain-storage-test|" "security-trust-settings-test|" "security-roots-test|userland/tests/security-https-chain.pem" "audiounit-test|" "audioqueue-test|" "avaudio-buffer-test|" "avaudio-services-test|" "configd-daemon-test|" "console-policy-test|" "corebluetooth-unsupported-test|" "cryptotokenkit-empty-test|" "quic-engine-test|" "network-proxy-auth-test|")
 
 want() {
     [[ $# -eq 0 || -z "${SELECTED}" ]] && return 0

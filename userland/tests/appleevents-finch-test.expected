@@ -1,0 +1,73 @@
+Finch's AE: 1
+== a tool
+  | tool: ready
+wait: reply 10, error 0
+  | tool: 1, main thread 1, from its parent 1, same user 1, reply wanted 1
+no reply: reply 0, error 0
+  | tool: 1, main thread 1, from its parent 1, same user 1, reply wanted 0
+forged sender: reply 20, error 0
+  | tool: 2, main thread 1, from its parent 1, same user 1, reply wanted 1
+  | tool: claims pid 1: 0
+suspended: reply 33, error 0
+  | tool: 3, main thread 1, from its parent 1, same user 1, reply wanted 1
+  | tool: suspended 1, current 0, its event 3
+  | tool: current again 3
+  | tool: resumed, current 0
+serial number: reply 10, error 0
+  | tool: 1, main thread 1, from its parent 1, same user 1, reply wanted 1
+queued: 0, reply now 0
+  | tool: 6, main thread 1, from its parent 1, same user 1, reply wanted 1
+  | carbon: handler the reply
+the tool: may automate 0
+too slow: reply 0, error -1712
+  | tool: 5, main thread 1, from its parent 1, same user 1, reply wanted 1
+dies: reply 0, error -609
+  | tool: 4, main thread 1, from its parent 1, same user 1, reply wanted 1
+gone: reply 0, error -600
+gone: may automate -600
+no such bundle: reply 0, error -600
+== the Carbon event queue
+  | carbon: received 'oapp'
+  | carbon: handler open
+  | carbon: processed 0, again -9870
+received: reply 77, error 0
+  | carbon: received 'test'
+  | carbon: handler test
+  | carbon: processed 0, again -9870
+  | carbon: run loop
+dispatched: reply 77, error 0
+  | carbon: handler test
+== an app, launched with files by Launch Services
+open 0
+  | app: will finish launching
+  | app: open URLs one.txt two é.txt
+  | app: did finish launching, default launch 0, arguments 0
+open again 0
+  | app: reopen, visible windows 0
+open a file and a URL 0
+  | app: open URLs one.txt
+  | app: open URLs finch-test://hello?a=b
+quit: error -128
+  | app: should terminate
+quit: error 0
+  | app: should terminate
+  | app: will terminate
+== launched with nothing by NSWorkspace
+  | app: will finish launching
+  | app: did finish launching, default launch 1, arguments 0
+  | app: untitled
+  | app: reopen, visible windows 0
+  | app: open URLs one.txt two é.txt
+terminate 1
+  | app: should terminate
+terminate 1
+  | app: should terminate
+  | app: will terminate
+terminated 1
+== a delegate that opens files and answers later
+  | app: will finish launching
+  | app: open files one.txt
+  | app: did finish launching, default launch 0, arguments 0
+cancelled: error -128
+  | app: open files two é.txt
+a URL it can't open: error -1708

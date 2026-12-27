@@ -1525,6 +1525,17 @@ all: $(OUT)/finch-daemon-test
 $(OUT)/finch-daemon-test: daemon-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -framework CoreServices -o $@ $<
 
+# Apple events: flattening, suspending, and between two processes (diff Apple's and Finch's).
+all: $(OUT)/finch-appleevents-test
+$(OUT)/finch-appleevents-test: appleevents-test.c
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -framework Carbon -o $@ $<
+
+# Apple events through finch-appleeventsd, and the ones Launch Services sends apps (Finch-only:
+# appleevents-finch-test.expected; guest: tools/vm/test-appleevents.sh).
+all: $(OUT)/finch-appleevents-finch-test
+$(OUT)/finch-appleevents-finch-test: appleevents-finch-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -framework AppKit -framework Carbon -o $@ $<
+
 all: $(OUT)/finch-hid-test
 $(OUT)/finch-hid-test: hid-test.c
 	$(CC) $(CFLAGS) -fblocks -framework IOKit -framework CoreFoundation -o $@ $<

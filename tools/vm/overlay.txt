@@ -19,6 +19,7 @@ userland/LaunchDaemons/com.apple.notifyd.plist /System/Library/Finch/LaunchDaemo
 userland/LaunchDaemons/com.apple.syslogd.plist /System/Library/Finch/LaunchDaemons/com.apple.syslogd.plist
 userland/LaunchDaemons/com.apple.logd.plist /System/Library/Finch/LaunchDaemons/com.apple.logd.plist
 userland/pboard/com.apple.pboard.plist /System/Library/Finch/LaunchDaemons/com.apple.pboard.plist
+userland/appleeventsd/org.finch.appleeventsd.plist /System/Library/Finch/LaunchDaemons/org.finch.appleeventsd.plist
 userland/screencapture/com.apple.screencapture.plist /System/Library/Finch/LaunchDaemons/com.apple.screencapture.plist
 userland/LaunchDaemons/com.apple.aslmanager.plist /System/Library/Finch/LaunchDaemons/com.apple.aslmanager.plist
 userland/LaunchDaemons/com.apple.newsyslog.plist /System/Library/Finch/LaunchDaemons/com.apple.newsyslog.plist
@@ -428,6 +429,9 @@ build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.
 build/userland/finch-iokit-test /usr/local/bin/finch-iokit-test
 build/userland/finch-carbon-events-test /usr/local/bin/finch-carbon-events-test
 build/userland/finch-daemon-test /usr/local/bin/finch-daemon-test
+build/userland/finch-appleevents-test /usr/local/bin/finch-appleevents-test
+build/userland/finch-appleevents-finch-test /usr/local/bin/finch-appleevents-finch-test
+userland/tests/appleevents-finch-test.expected /usr/local/share/finch/appleevents-finch-test.expected
 build/userland/finch-hid-test /usr/local/bin/finch-hid-test
 build/userland/finch-pdfkit-test /usr/local/bin/finch-pdfkit-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test

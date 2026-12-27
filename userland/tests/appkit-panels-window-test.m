@@ -740,6 +740,9 @@ launching(void)
     [script writeToFile:exe atomically:NO encoding:NSUTF8StringEncoding error:nil];
     chmod(exe.fileSystemRepresentation, 0755);
 
+    /* A script takes no Apple events: without the server for them it gets the file by name, on the
+       Mac and in the guest (appleevents-finch-test.m has the events). */
+    setenv("FINCH_APPLEEVENTSD", "org.finch.test.none", 1);
     NSWorkspace *w = [NSWorkspace sharedWorkspace];
     NSMutableArray *notes = [NSMutableArray array];
     id o1 = [w.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil
