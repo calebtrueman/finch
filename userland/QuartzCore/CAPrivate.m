@@ -2,8 +2,8 @@
 /*
  * Core Animation classes beyond QuartzCore's headers that SwiftUI's renderer uses,
  * with Finch's behaviour:
- *   - CAFilter: a named filter type and its inputs, set and read by key. Layers keep
- *     filters as given; Finch's layer drawing doesn't apply them yet.
+ *   - CAFilter: a named filter type and its inputs, set and read by key. Layers draw
+ *     through them (CAFilterDrawing.m).
  *   - CABackdropLayer: a layer with its backdrop settings (drawn as an ordinary layer).
  *   - CAChameleonLayer: the layer AppKit tints from what is behind it, for
  *     vibrant content (drawn as an ordinary layer).

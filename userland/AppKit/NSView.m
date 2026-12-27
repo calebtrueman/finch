@@ -1695,8 +1695,57 @@ draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 
 @end
 
+static void draw_view_plainly(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base);
+
+/* (QuartzCore's CAFilterDrawing.m) */
+extern void FinchCADrawFiltered(CGContextRef cg, NSArray *filters, id compositing, CGFloat alpha,
+                                void (^draw)(CGContextRef)) __attribute__((weak_import));
+extern CGFloat FinchCAFiltersOutset(NSArray *filters) __attribute__((weak_import));
+
+static char content_filters_key, background_filters_key, compositing_filter_key, shadow_key;
+
+/* A view and its subviews: as one picture, when the view has content filters, a compositing
+   filter or a shadow. */
 static void
 draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
+{
+    NSArray *filters = objc_getAssociatedObject(view, &content_filters_key);
+    id compositing = objc_getAssociatedObject(view, &compositing_filter_key);
+    NSShadow *shadow = objc_getAssociatedObject(view, &shadow_key);
+    if ([view isHidden] && !FinchViewShown(view, @"hidden"))
+        return;
+    if (shadow) {
+        CGSize offset = [shadow shadowOffset];
+        CGColorRef color = [[shadow shadowColor] CGColor];
+        /* a shadow is given in device space, whatever the matrix; the superview's axes place it */
+        CGAffineTransform toDevice = CGContextGetUserSpaceToDeviceSpaceTransform(cg), ctm = CGContextGetCTM(cg);
+        CGAffineTransform t = CGAffineTransformConcat(base, toDevice);
+        CGFloat scale = sqrt(fabs(t.a * t.d - t.b * t.c));
+        if ([view isFlipped] != [[view superview] isFlipped])
+            offset.height = -offset.height;
+        CGSize device = CGSizeApplyAffineTransform(offset, t);
+        /* (a bitmap's device space runs down here, a shadow's offset up) */
+        if ((toDevice.a * toDevice.d - toDevice.b * toDevice.c) * (ctm.a * ctm.d - ctm.b * ctm.c) < 0)
+            device.height = -device.height;
+        CGContextSaveGState(cg);
+        CGContextSetShadowWithColor(cg, device, [shadow shadowBlurRadius] * 2 * scale, color);
+        CGContextBeginTransparencyLayer(cg, NULL);
+    }
+    if (([filters count] || compositing) && &FinchCADrawFiltered) {
+        CGFloat reach = FinchCAFiltersOutset(filters);
+        NSRect wider = NSInsetRect(rect, -reach, -reach);
+        FinchCADrawFiltered(cg, filters, compositing, 1, ^(CGContextRef c) { draw_view_plainly(view, c, wider, base); });
+    } else {
+        draw_view_plainly(view, cg, rect, base);
+    }
+    if (shadow) {
+        CGContextEndTransparencyLayer(cg);
+        CGContextRestoreGState(cg);
+    }
+}
+
+static void
+draw_view_plainly(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
     NSNumber *shownAlpha = FinchViewShown(view, @"alphaValue"), *fade = FinchViewShown(view, @"hidden");
     if ([view isHidden] && !fade)
@@ -1964,6 +2013,42 @@ static char focus_ring_key, touch_types_key, compositing_key;
 - (void)setCompositingOperation:(NSCompositingOperation)op
 {
     objc_setAssociatedObject(self, &compositing_key, @(op), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+/* Filters over the view and its subviews, how the result combines with what's under it, and
+   its shadow: applied where the tree is drawn (draw_view). Filters of what's behind the view
+   are kept, and change nothing. */
+- (NSArray *)contentFilters { return objc_getAssociatedObject(self, &content_filters_key) ?: @[]; }
+- (void)setContentFilters:(NSArray *)filters
+{
+    if (![filters count] && !objc_getAssociatedObject(self, &content_filters_key))
+        return;
+    objc_setAssociatedObject(self, &content_filters_key, [filters count] ? filters : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [self setNeedsDisplay:YES];
+}
+
+- (NSArray *)backgroundFilters { return objc_getAssociatedObject(self, &background_filters_key) ?: @[]; }
+- (void)setBackgroundFilters:(NSArray *)filters
+{
+    objc_setAssociatedObject(self, &background_filters_key, filters, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (id)compositingFilter { return objc_getAssociatedObject(self, &compositing_filter_key); }
+- (void)setCompositingFilter:(id)filter
+{
+    if (filter == [self compositingFilter])
+        return;
+    objc_setAssociatedObject(self, &compositing_filter_key, filter, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self setNeedsDisplay:YES];
+}
+
+- (NSShadow *)shadow { return objc_getAssociatedObject(self, &shadow_key); }
+- (void)setShadow:(NSShadow *)shadow
+{
+    if (shadow == [self shadow])
+        return;
+    objc_setAssociatedObject(self, &shadow_key, shadow, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [self setNeedsDisplay:YES];
 }
 
 - (CGFloat)backingScaleFactor { return [self window] ? [[self window] backingScaleFactor] : [[NSScreen mainScreen] backingScaleFactor]; }

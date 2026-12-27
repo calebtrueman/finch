@@ -48,8 +48,13 @@ changed(CALayer *layer)
 - (void)_finchDrawContents:(id)contents in:(CGContextRef)cg;
 - (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay;
 - (void)_finchRenderInContext:(CGContextRef)cg;
+- (void)_finchRenderUnfilteredInContext:(CGContextRef)cg;
 - (void)_finchDrawContent:(CGContextRef)cg;
+- (void)_finchSetFilter:(id)f forKey:(NSString *)key;
 @end
+
+/* CAFilterDrawing.m */
+extern void FinchCADrawFiltered(CGContextRef cg, NSArray *filters, id compositing, CGFloat alpha, void (^draw)(CGContextRef));
 
 void FinchLayerDrawContentsImage(CALayer *layer, CGContextRef cg, CGRect r, CGImageRef image); /* CAPrivate2.m */
 
@@ -1184,12 +1189,24 @@ _Thread_local BOOL FinchHostFlipped;
 - (void)setActions:(NSDictionary *)a { [_actions autorelease]; _actions = [a copy]; }
 - (NSDictionary *)style { return _style; }
 - (void)setStyle:(NSDictionary *)s { [_style autorelease]; _style = [s copy]; }
-- (NSArray *)filters { return nil; }
-- (void)setFilters:(NSArray *)f {}
+- (NSArray *)filters { return _values[@"_finchFilters"]; }
+- (void)setFilters:(NSArray *)f { [self _finchSetFilter:[[f copy] autorelease] forKey:@"_finchFilters"]; }
 - (NSArray *)backgroundFilters { return nil; }
 - (void)setBackgroundFilters:(NSArray *)f {}
-- (id)compositingFilter { return nil; }
-- (void)setCompositingFilter:(id)f {}
+- (id)compositingFilter { return _values[@"_finchCompositingFilter"]; }
+- (void)setCompositingFilter:(id)f { [self _finchSetFilter:f forKey:@"_finchCompositingFilter"]; }
+- (void)_finchSetFilter:(id)f forKey:(NSString *)key
+{
+    if (f == _values[key])
+        return;
+    if (!_values)
+        _values = [[NSMutableDictionary alloc] init];
+    if (f)
+        _values[key] = f;
+    else
+        [_values removeObjectForKey:key];
+    changed(self);
+}
 - (NSArray *)constraints { return [_constraints count] ? [[_constraints copy] autorelease] : nil; }
 - (void)setConstraints:(NSArray *)c { [_constraints release]; _constraints = [c mutableCopy]; }
 - (void)addConstraint:(id)c
@@ -1384,8 +1401,21 @@ FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg)
     drawn_for = now;
 }
 
-/* The layer in its own coordinates; the caller has placed them. */
+/* The layer in its own coordinates; the caller has placed them. Its filters, if it has any,
+   change the layer and its sublayers as one picture. */
 - (void)_finchRenderInContext:(CGContextRef)cg
+{
+    NSArray *filters = [self filters];
+    id compositing = [self compositingFilter];
+    if (_f.hidden || _opacity <= 0)
+        return;
+    if ([filters count] || compositing)
+        FinchCADrawFiltered(cg, filters, compositing, 1, ^(CGContextRef c) { [self _finchRenderUnfilteredInContext:c]; });
+    else
+        [self _finchRenderUnfilteredInContext:cg];
+}
+
+- (void)_finchRenderUnfilteredInContext:(CGContextRef)cg
 {
     if (_f.hidden || _opacity <= 0)
         return;
