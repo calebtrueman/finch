@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "NSURLSession_Finch.h"
+#import "NSURLSessionCoding_Finch.h"
 #include "NSURLSessionHTTP2_Finch.h"
 
 const int64_t NSURLSessionTransferSizeUnknown = -1;
@@ -382,6 +383,7 @@ extensions_for_mime(NSString *type)
     [_MIMEType autorelease];
     _MIMEType = [type copy];
 }
+- (void)_finchSetExpectedContentLength:(long long)length { _length = length; }
 - (long long)expectedContentLength { return _length; }
 - (NSString *)textEncodingName { return _encoding; }
 
@@ -522,6 +524,7 @@ typedef NS_ENUM(NSUInteger, FinchMetricDateField) {
 
 @interface NSURLResponse (Finch)
 - (void)_finchSetMIMEType:(NSString *)type;
+- (void)_finchSetExpectedContentLength:(long long)length;
 @end
 
 @interface NSURLSessionTaskTransactionMetrics (Finch)
@@ -1157,8 +1160,8 @@ answered_by_load(NSHTTPURLResponse *r)
            (s == 401 && (http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
 }
 
-/* A response body as it arrives: by its length, chunked, or to the end of the connection;
-   decoded into memory or a download's file. */
+/* A response body as it arrives: by its length, chunked, or to the end of the connection; its
+   coding undone, and put into memory or a download's file. */
 typedef struct {
     BOOL chunked, done, failed;
     int64_t length, got; /* (length -1: to the connection's end) */
@@ -1166,16 +1169,23 @@ typedef struct {
     uint64_t remaining;
     char line[64];
     int lineLength;
+    BodyDecoder *decoder;
+    BOOL undecodable;
+    NSMutableData *held; /* (while set, what has come out waits here for the response to be shown) */
     NSMutableData *memory;
     Download *download;
     Hooks *hooks; /* (the delegate gets the body as it comes, and memory keeps it for the cache) */
 } Body;
 
 static void
-body_emit(Body *b, const char *p, size_t n)
+body_put(Body *b, const char *p, size_t n)
 {
     if (!n || b->failed)
         return;
+    if (b->held) {
+        [b->held appendBytes:p length:n];
+        return;
+    }
     if (!b->download) {
         [b->memory appendBytes:p length:n];
         if (b->hooks)
@@ -1194,6 +1204,17 @@ body_emit(Body *b, const char *p, size_t n)
     }
     if (b->download->progress)
         b->download->progress();
+}
+
+static void
+body_emit(Body *b, const char *p, size_t n)
+{
+    if (!b->decoder)
+        body_put(b, p, n);
+    else if (!b->undecodable && !body_decoder_feed(b->decoder, p, n, ^(const void *out, size_t length) {
+                 body_put(b, out, length);
+             }))
+        b->undecodable = YES;
 }
 
 static void
@@ -1288,17 +1309,24 @@ outgoing_request(NSURLRequest *request, NSURL *url)
     o.target = query ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
     o.authority = [url port] ? [NSString stringWithFormat:@"%@:%@", [url host], [url port]] : [url host];
     NSDictionary *fields = [request allHTTPHeaderFields] ?: @{};
-    BOOL hasUA = NO, hasAccept = NO, hasType = NO;
+    BOOL hasUA = NO, hasAccept = NO, hasType = NO, hasEncoding = NO, hasLanguage = NO;
     for (NSString *k in fields) {
         [o.fields addObject:@[ k, fields[k] ]];
         hasUA |= [k caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame;
         hasAccept |= [k caseInsensitiveCompare:@"Accept"] == NSOrderedSame;
         hasType |= [k caseInsensitiveCompare:@"Content-Type"] == NSOrderedSame;
+        hasEncoding |= [k caseInsensitiveCompare:@"Accept-Encoding"] == NSOrderedSame;
+        hasLanguage |= [k caseInsensitiveCompare:@"Accept-Language"] == NSOrderedSame;
     }
     if (!hasUA)
         [o.fields addObject:@[ @"User-Agent", [NSString stringWithFormat:@"%@ (Finch)", [[NSProcessInfo processInfo] processName]] ]];
     if (!hasAccept)
         [o.fields addObject:@[ @"Accept", @"*/*" ]];
+    if (!hasLanguage)
+        [o.fields addObject:@[ @"Accept-Language", accept_language() ]];
+    if (!hasEncoding) /* (Brotli only over TLS, as proxies have mangled it) */
+        [o.fields addObject:@[ @"Accept-Encoding",
+            [[url scheme] caseInsensitiveCompare:@"https"] == NSOrderedSame ? @"gzip, deflate, br" : @"gzip, deflate" ]];
     if (!hasType && [o.body length] && [[request HTTPMethod] isEqualToString:@"POST"])
         [o.fields addObject:@[ @"Content-Type", @"application/x-www-form-urlencoded" ]];
     NSURL *uploadFile = [NSURLProtocol propertyForKey:@"_FinchUploadFile" inRequest:request];
@@ -1622,7 +1650,30 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     char buf[16384];
     ssize_t n = 0;
     BOOL bodiless = !rb.chunked && rb.length == 0;
-    if (![*outResponse valueForHTTPHeaderField:@"Content-Type"]) {
+    NSString *keptType = nil;
+    rb.decoder = body_decoder_create(*outResponse, url, &keptType);
+    if (keptType)
+        [*outResponse _finchSetMIMEType:keptType];
+    int64_t responseBodyWireBytes = (int64_t)[in.rest length];
+    if (rb.decoder) {
+        /* The response tells the decoded body's length when that is known: when the body is short,
+           and all here. */
+        enum { SHORT_BODY = 16384 };
+        rb.held = [NSMutableData data];
+        body_feed(&rb, [in.rest bytes], [in.rest length]);
+        while (!bodiless && !rb.done && (!responseBodyWireBytes || (rb.length > 0 && rb.length <= SHORT_BODY)) &&
+               (n = stream ? http2_read(stream, buf, sizeof buf) : conn_read(&c, buf, sizeof buf)) > 0) {
+            responseBodyWireBytes += n;
+            body_feed(&rb, buf, (size_t)n);
+        }
+        BOOL whole = rb.done && !bodiless && [rb.held length] <= SHORT_BODY;
+        [*outResponse _finchSetExpectedContentLength:whole ? (long long)[rb.held length] : -1];
+        if (rb.undecodable)
+            failure = NSURLErrorCannotDecodeRawData;
+    }
+    if (rb.decoder && ![*outResponse valueForHTTPHeaderField:@"Content-Type"]) {
+        [*outResponse _finchSetMIMEType:sniffed_type([rb.held bytes], [rb.held length])];
+    } else if (!keptType && ![*outResponse valueForHTTPHeaderField:@"Content-Type"]) {
         if (![in.rest length] && !bodiless && (n = stream ? http2_read(stream, buf, sizeof buf) : conn_read(&c, buf, sizeof buf)) > 0)
             in.rest = [NSData dataWithBytes:buf length:(NSUInteger)n];
         /* (a chunked body's first size line isn't part of it) */
@@ -1630,18 +1681,19 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         size_t skipped = line ? (size_t)(line + 1 - first) : 0;
         [*outResponse _finchSetMIMEType:sniffed_type(first + skipped, bodiless ? 0 : [in.rest length] - skipped)];
     }
-    if (download && code >= 200 && code < 300) {
+    if (!failure && download && code >= 200 && code < 300) {
         /* a 206 continues the file where the resume data left it; anything else starts it again */
         NSString *range = [*outResponse valueForHTTPHeaderField:@"Content-Range"];
         long long start = -1;
-        if (code == 206 && !(range && sscanf([range UTF8String], "bytes %lld-", &start) == 1 && start == download->offset))
+        if (code == 206 && !(range && sscanf([range UTF8String], "bytes %lld-", &start) == 1 && start == download->offset && !(start && rb.decoder)))
             failure = NSURLErrorBadServerResponse;
         if (code != 206)
             download->offset = 0;
         if (!failure && (ftruncate(download->fd, download->offset) < 0 || lseek(download->fd, download->offset, SEEK_SET) < 0))
             failure = NSURLErrorCannotWriteToFile;
         download->written = download->offset;
-        download->expected = rb.length >= 0 ? download->offset + rb.length : -1;
+        int64_t whole = !rb.decoder ? rb.length : rb.done ? (int64_t)[rb.held length] : -1;
+        download->expected = whole >= 0 ? download->offset + whole : -1;
         if (!failure && download->offset > 0 && download->resumed)
             download->resumed();
         [download->response release];
@@ -1656,16 +1708,25 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         else
             rb.hooks = hooks;
     }
-    int64_t responseBodyWireBytes = (int64_t)[in.rest length];
     if (!failure) {
-        body_feed(&rb, [in.rest bytes], [in.rest length]);
+        if (rb.decoder) {
+            NSData *held = rb.held;
+            rb.held = nil;
+            body_put(&rb, [held bytes], [held length]);
+        } else {
+            responseBodyWireBytes = (int64_t)[in.rest length];
+            body_feed(&rb, [in.rest bytes], [in.rest length]);
+        }
         while (n >= 0 && !rb.done && !rb.failed && (n = stream ? http2_read(stream, buf, sizeof buf) : conn_read(&c, buf, sizeof buf)) > 0) {
             responseBodyWireBytes += n;
             body_feed(&rb, buf, (size_t)n);
         }
         if (stream && n < 0)
             failure = http2_error(stream) ?: NSURLErrorNetworkConnectionLost;
+        if (!failure && rb.undecodable)
+            failure = NSURLErrorCannotDecodeRawData;
     }
+    body_decoder_free(rb.decoder);
     if (current_transaction_metrics) {
         int64_t decodedBytes = rb.download ? MAX((int64_t)0, rb.download->written - rb.download->offset) : (int64_t)[rb.memory length];
         [current_transaction_metrics _finchSetResponseHeaderBytes:in.bytes bodyBytes:responseBodyWireBytes decodedBytes:decodedBytes];
@@ -2694,7 +2755,9 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     NSData *resumeData = nil;
     if (error || transfer.cancelled) {
         NSString *etag = [got valueForHTTPHeaderField:@"ETag"], *date = [got valueForHTTPHeaderField:@"Last-Modified"];
-        if (got && dl.written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
+        /* (a decoded file's size isn't a place in what the server sends) */
+        BOOL coded = [got valueForHTTPHeaderField:@"Content-Encoding"] != nil;
+        if (got && !coded && dl.written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
             NSMutableDictionary *info = [NSMutableDictionary dictionary];
             info[@"NSURLSessionResumeInfoVersion"] = @2;
             info[@"NSURLSessionDownloadURL"] = [[_original URL] absoluteString];
@@ -2773,18 +2836,20 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     void (^completion)(id, NSURLResponse *, NSError *) = [[_completion retain] autorelease];
     NSURLSession *session = [[_session retain] autorelease];
     [session.delegateQueue addOperationWithBlock:^{
+      id d = session.delegate;
       if (completion) {
+          if ([d respondsToSelector:@selector(URLSession:task:didFinishCollectingMetrics:)])
+              [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didFinishCollectingMetrics:_taskMetrics];
           completion(result, response, error);
       } else {
-          id d = session.delegate;
           if (result && [result isKindOfClass:[NSData class]] && [d respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)])
               [(id<NSURLSessionDataDelegate>)d URLSession:session dataTask:(NSURLSessionDataTask *)self didReceiveData:result];
+          if ([d respondsToSelector:@selector(URLSession:task:didFinishCollectingMetrics:)])
+              [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didFinishCollectingMetrics:_taskMetrics];
           if (result && [result isKindOfClass:[NSURL class]] &&
               [d respondsToSelector:@selector(URLSession:downloadTask:didFinishDownloadingToURL:)])
               [(id<NSURLSessionDownloadDelegate>)d URLSession:session downloadTask:(NSURLSessionDownloadTask *)self
                                     didFinishDownloadingToURL:result];
-          if ([d respondsToSelector:@selector(URLSession:task:didFinishCollectingMetrics:)])
-              [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didFinishCollectingMetrics:_taskMetrics];
           if ([d respondsToSelector:@selector(URLSession:task:didCompleteWithError:)])
               [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didCompleteWithError:error];
       }

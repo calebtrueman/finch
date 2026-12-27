@@ -73,7 +73,7 @@ all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
-all: $(OUT)/finch-urlsession-http2-test
+all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-defaults-arguments-test
 all: $(OUT)/finch-blas-args-test
 all: $(OUT)/finch-lapack-test $(OUT)/finch-lapack-qz-test
 all: $(OUT)/finch-bnns-test
@@ -846,6 +846,16 @@ $(OUT)/finch-sysconfig-test: sysconfig-test.m
 $(OUT)/finch-urlsession-test: urlsession-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation
+
+# Defaults from the command line (diff Apple's and Finch's).
+$(OUT)/finch-defaults-arguments-test: defaults-arguments-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
+
+# Compressed bodies and the headers that ask for them (diff Apple's and Finch's).
+$(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -lcompression -lz
 
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
 $(OUT)/finch-urlsession-trust-test: urlsession-trust-test.m

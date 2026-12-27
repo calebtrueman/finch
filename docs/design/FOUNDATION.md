@@ -133,6 +133,22 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   Apple's run. Differences: macOS gives downloads a connection of their own; HTTP/1.1
   connections are still closed after each request; bodies aren't requested compressed or
   decompressed; HTTP/3 isn't there.
+- 2026-12-26: compressed bodies (`NSURLSessionCoding.m`). Requests ask for gzip and
+  deflate (and Brotli over https), and what comes back is decoded as it arrives, by zlib
+  and libcompression. As on macOS: only the first coding a response lists is undone; a
+  cut-off body gives what there was; a body that isn't in its coding fails with -1015,
+  while one that goes wrong further on ends there without an error; gzip's checksum is not
+  looked at; `.gz` and `.tgz` files stay compressed, by the name in Content-Disposition,
+  or by the URL when the type is application/x-gzip, x-tar or octet-stream. The response's
+  expected length is the decoded one for a short body that is already here, else unknown;
+  macOS decides that by timing, so the test leaves it out. A compressed download makes no
+  resume data. Accept-Language comes from the user's first language, by a table of what
+  macOS sends. Metrics reach the delegate before a download's file, and for tasks with
+  completion handlers too. `finch-urlsession-coding-test` (384 lines) matches macOS's.
+- 2026-12-26: the command line's defaults and the registered ones belong to the process:
+  every `NSUserDefaults` and `CFPreferencesCopyAppValue` for any app answer from them, so
+  `-AppleLanguages '(fr)'` sets the preferred languages, as on macOS.
+  `finch-defaults-arguments-test` matches macOS's.
 - 2026-10-17: closed 607 items in the Foundation API audit. Added URL component formatting
   and parsing, locale-aware `PersonNameComponents` formatting and parsing, and measurement
   styles with usage-based unit choice, attributed number and unit parts, temperature options,
