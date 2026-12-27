@@ -73,6 +73,9 @@ struct Client {
     std::set<uint32_t> contexts;
     std::map<uint32_t, mach_port_t> surfaces; /* global ones it made */
     std::deque<FRSMessage> late; /* small messages it had no room for */
+    /* surfaces that came ahead of a commit, by its context: its sequence, and their ports */
+    std::map<uint32_t, std::pair<uint64_t, std::vector<mach_port_t>>> ahead;
+    size_t ahead_count = 0;
 };
 
 struct Fence {
@@ -142,6 +145,29 @@ Commit::~Commit()
     tell(it->second, m);
 }
 
+/* A message's surfaces, taken out of it. */
+static void
+take_ports(FRSMessage &m, std::vector<mach_port_t> &into)
+{
+    for (uint32_t i = 0; i < m.count; i++) {
+        into.push_back(m.ports[i].name);
+        m.ports[i].name = MACH_PORT_NULL;
+    }
+}
+
+static void
+forget_ahead(Client *c, uint32_t context)
+{
+    auto it = c->ahead.find(context);
+    if (it == c->ahead.end())
+        return;
+    for (mach_port_t p : it->second.second)
+        if (MACH_PORT_VALID(p))
+            mach_port_deallocate(mach_task_self(), p);
+    c->ahead_count -= it->second.second.size();
+    c->ahead.erase(it);
+}
+
 /* Commits whose fences have passed take their place, in order. */
 static void
 settle(Context &x)
@@ -179,6 +205,8 @@ update(Client *c)
     for (uint32_t id : list) {
         Subscription &s = c->hosted[id];
         FRSMessage m;
+        const mach_port_t *ports = nullptr;
+        uint32_t count = 0;
         FRSPrepare(&m, FRS_UPDATE);
         m.context = id;
         m.batch = batch;
@@ -191,15 +219,15 @@ update(Client *c)
         } else {
             CommitRef k = it->second.current;
             m.sequence = k->sequence;
-            m.ports.address = k->ports.data();
-            m.ports.count = (mach_msg_size_t)k->ports.size();
+            ports = k->ports.data();
+            count = (uint32_t)k->ports.size();
             m.data.address = k->data;
             m.data.size = (mach_msg_size_t)k->size;
             s.sent = k;
         }
         /* (its port holds a thousand messages, and no more than one batch comes at a time; one
            that's given up is a process that no longer listens, and mustn't hold up the others) */
-        if (FRSSend(&m, c->notify, MACH_PORT_NULL, 100) != KERN_SUCCESS) {
+        if (FRSSendSurfaces(&m, c->notify, ports, count, 100) != KERN_SUCCESS) {
             c->deaf = true;
             break;
         }
@@ -275,6 +303,8 @@ drop_client(Client *c)
         hosts_changed(kv.first, -1);
     for (auto &kv : c->surfaces)
         mach_port_deallocate(mach_task_self(), kv.second);
+    while (!c->ahead.empty())
+        forget_ahead(c, c->ahead.begin()->first);
     mach_port_deallocate(mach_task_self(), c->notify);
     drop_receive(c->connection);
     delete c;
@@ -341,23 +371,48 @@ handle(FRSMessage &m)
         break;
     }
     case FRS_DESTROY_CONTEXT:
+        forget_ahead(c, m.context);
         if (c->contexts.erase(m.context))
             destroy_context(m.context);
         break;
+    case FRS_SURFACES: {
+        if (!owns(c, m.context))
+            break;
+        auto it = c->ahead.find(m.context);
+        if (it != c->ahead.end() && it->second.first != m.sequence)
+            forget_ahead(c, m.context); /* (of a commit that never came) */
+        if (c->ahead_count + m.count > kMaxSurfaces)
+            break;
+        auto &a = c->ahead[m.context];
+        a.first = m.sequence;
+        take_ports(m, a.second);
+        c->ahead_count += m.count;
+        break;
+    }
     case FRS_COMMIT: {
         if (!owns(c, m.context))
             break;
+        auto it = c->ahead.find(m.context);
+        if (it != c->ahead.end() && it->second.first != m.sequence) {
+            forget_ahead(c, m.context);
+            it = c->ahead.end();
+        }
+        size_t before = it == c->ahead.end() ? 0 : it->second.second.size();
+        if (before + m.count != m.surfaces) { /* (some didn't come: its layers would show others') */
+            forget_ahead(c, m.context);
+            break;
+        }
         Context &x = contexts[m.context];
         CommitRef k = std::make_shared<Commit>();
         k->context = m.context;
         k->owner = c->connection;
         k->sequence = m.sequence;
-        mach_port_t *names = (mach_port_t *)m.ports.address;
-        k->ports.assign(names, names + m.ports.count);
-        if (names)
-            vm_deallocate(mach_task_self(), (vm_address_t)names, m.ports.count * sizeof *names);
-        m.ports.address = nullptr;
-        m.ports.count = 0;
+        if (before) {
+            k->ports.swap(it->second.second);
+            c->ahead_count -= before;
+            c->ahead.erase(it);
+        }
+        take_ports(m, k->ports);
         k->data = m.data.address;
         k->size = m.data.size;
         m.data.address = nullptr;

@@ -43,6 +43,8 @@ enum {
     FRS_REGISTER_SURFACE,   /* a global IOSurface: its ID (context) and port */
     FRS_UNREGISTER_SURFACE,
     FRS_LOOKUP_SURFACE,     /* the reply's port, if there's one with the ID */
+    /* either way */
+    FRS_SURFACES,           /* surfaces of the commit (context, sequence) that follows, when it has more than one message holds */
     /* server -> client */
     FRS_REPLY,
     FRS_UPDATE,             /* a hosted context's commit; `remaining` more follow in its batch */
@@ -54,18 +56,25 @@ enum {
 /* (FRS_UPDATE's flags) the context is no more: its hosts show nothing */
 enum { FRS_GONE = 1 };
 
-/* Every message has this one form: a port, an array of ports and some bytes, any of them empty. */
+/* How many surfaces come in one message. */
+#define FRS_PORTS 16
+
+/* Every message has this one form: a port, some surfaces' ports and some bytes, any of them empty.
+   (The ports are descriptors of their own: the kernel kills a system process, or an app with the
+   hardened runtime, that sends an array of ports to a port not made for one.) */
 typedef struct {
     mach_msg_header_t head;
     mach_msg_body_t body;
     mach_msg_port_descriptor_t port;
-    mach_msg_ool_ports_descriptor_t ports;
+    mach_msg_port_descriptor_t ports[FRS_PORTS];
     mach_msg_ool_descriptor_t data;
     uint32_t context;
     uint32_t flags;
     uint64_t sequence;
     uint32_t batch;
     uint32_t remaining;
+    uint32_t count;    /* the ports in this message */
+    uint32_t surfaces; /* all of the commit's, with those sent ahead of it */
 } FRSMessage;
 
 typedef struct {
@@ -94,12 +103,13 @@ FRSPrepare(FRSMessage *m, uint32_t type)
     memset(m, 0, sizeof *m);
     m->head.msgh_id = (mach_msg_id_t)type;
     m->head.msgh_size = sizeof *m;
-    m->body.msgh_descriptor_count = 3;
+    m->body.msgh_descriptor_count = FRS_PORTS + 2;
     m->port.type = MACH_MSG_PORT_DESCRIPTOR;
     m->port.disposition = MACH_MSG_TYPE_COPY_SEND;
-    m->ports.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
-    m->ports.disposition = MACH_MSG_TYPE_COPY_SEND;
-    m->ports.copy = MACH_MSG_VIRTUAL_COPY;
+    for (int i = 0; i < FRS_PORTS; i++) {
+        m->ports[i].type = MACH_MSG_PORT_DESCRIPTOR;
+        m->ports[i].disposition = MACH_MSG_TYPE_COPY_SEND;
+    }
     m->data.type = MACH_MSG_OOL_DESCRIPTOR;
     m->data.copy = MACH_MSG_VIRTUAL_COPY;
 }
@@ -108,10 +118,15 @@ FRSPrepare(FRSMessage *m, uint32_t type)
 static inline int
 FRSValid(const FRSMessage *m)
 {
-    return m->head.msgh_id >= FRS_FIRST && m->head.msgh_id < FRS_LAST && (m->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
-           m->head.msgh_size == sizeof *m && m->body.msgh_descriptor_count == 3 && m->port.type == MACH_MSG_PORT_DESCRIPTOR &&
-           (m->port.disposition == MACH_MSG_TYPE_MOVE_SEND || !m->port.name) && m->ports.type == MACH_MSG_OOL_PORTS_DESCRIPTOR &&
-           (m->ports.disposition == MACH_MSG_TYPE_MOVE_SEND || !m->ports.count) && m->data.type == MACH_MSG_OOL_DESCRIPTOR;
+    if (m->head.msgh_id < FRS_FIRST || m->head.msgh_id >= FRS_LAST || !(m->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        m->head.msgh_size != sizeof *m || m->body.msgh_descriptor_count != FRS_PORTS + 2 || m->count > FRS_PORTS)
+        return 0;
+    for (int i = -1; i < FRS_PORTS; i++) {
+        const mach_msg_port_descriptor_t *p = i < 0 ? &m->port : &m->ports[i];
+        if (p->type != MACH_MSG_PORT_DESCRIPTOR || (p->disposition != MACH_MSG_TYPE_MOVE_SEND && p->name))
+            return 0;
+    }
+    return m->data.type == MACH_MSG_OOL_DESCRIPTOR;
 }
 
 /* Sends, waiting no more than a while for room (or not at all). What can't be sent is given up,
@@ -126,6 +141,32 @@ FRSSend(FRSMessage *m, mach_port_t to, mach_port_t reply, mach_msg_timeout_t wai
     if (kr == MACH_SEND_TIMED_OUT || kr == MACH_SEND_INVALID_DEST)
         mach_msg_destroy(&m->head); /* (the kernel gives it back, as if received) */
     return kr;
+}
+
+/* A commit with its surfaces, those that don't fit in its message ahead of it. The caller keeps its rights. */
+static inline kern_return_t
+FRSSendSurfaces(FRSMessage *m, mach_port_t to, const mach_port_t *ports, uint32_t count, mach_msg_timeout_t wait)
+{
+    uint32_t left = count;
+    while (left > FRS_PORTS) {
+        FRSMessage some;
+        FRSPrepare(&some, FRS_SURFACES);
+        some.context = m->context;
+        some.sequence = m->sequence;
+        some.count = FRS_PORTS;
+        for (uint32_t i = 0; i < FRS_PORTS; i++)
+            some.ports[i].name = ports[i];
+        kern_return_t kr = FRSSend(&some, to, MACH_PORT_NULL, wait);
+        if (kr != KERN_SUCCESS)
+            return kr;
+        ports += FRS_PORTS;
+        left -= FRS_PORTS;
+    }
+    for (uint32_t i = 0; i < left; i++)
+        m->ports[i].name = ports[i];
+    m->count = left;
+    m->surfaces = count;
+    return FRSSend(m, to, MACH_PORT_NULL, wait);
 }
 
 /* Sends and waits for the answer: false without one. Its rights and memory are the caller's. */

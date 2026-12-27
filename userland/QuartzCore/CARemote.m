@@ -162,6 +162,23 @@ surface_from_port(mach_port_t port)
 }
 
 static NSMutableArray *arriving;   /* the batch so far: @[ID, tree or null] */
+static NSMutableArray *ahead;      /* surfaces that came ahead of a commit, */
+static uint32_t ahead_context;     /* this one's */
+static uint64_t ahead_sequence;
+
+/* A message's surfaces, after those that came ahead of it. */
+static void
+add_surfaces(FRSMessage *m)
+{
+    if (!ahead)
+        ahead = [[NSMutableArray alloc] init];
+    if (ahead_context != m->context || ahead_sequence != m->sequence)
+        [ahead removeAllObjects];
+    ahead_context = m->context;
+    ahead_sequence = m->sequence;
+    for (uint32_t i = 0; i < m->count; i++)
+        [ahead addObject:surface_from_port(m->ports[i].name) ?: [NSNull null]];
+}
 
 static void
 received(FRSMessage *m)
@@ -173,6 +190,9 @@ received(FRSMessage *m)
     case FRS_HOSTED:
         context_hosted(m->context, m->flags != 0);
         return;
+    case FRS_SURFACES:
+        add_surfaces(m);
+        return;
     case FRS_UPDATE:
         break;
     default:
@@ -181,12 +201,12 @@ received(FRSMessage *m)
     updates++;
     id tree = [NSNull null];
     if (!(m->flags & FRS_GONE)) {
-        NSMutableArray *surfaces = [NSMutableArray array];
-        mach_port_t *ports = m->ports.address;
-        for (mach_msg_size_t i = 0; i < m->ports.count; i++)
-            [surfaces addObject:surface_from_port(ports[i]) ?: [NSNull null]];
+        add_surfaces(m);
+        NSArray *surfaces = [[ahead copy] autorelease];
+        [ahead removeAllObjects];
         NSData *data = [NSData dataWithBytesNoCopy:m->data.address ?: (void *)"" length:m->data.size freeWhenDone:NO];
-        tree = decode_tree(data, surfaces, m->context) ?: tree;
+        if ([surfaces count] == m->surfaces)
+            tree = decode_tree(data, surfaces, m->context) ?: tree;
         /* (none that could be out of use yet: as many commits as apps have buffers) */
         for (NSNumber *port in [kept allKeys])
             if (kept[port]->used + 8 < updates)
@@ -1423,11 +1443,9 @@ context_hosted(uint32_t contextId, BOOL flag)
             m.context = _id;
             m.sequence = _sequence;
             m.port.name = _fence;
-            m.ports.address = ports;
-            m.ports.count = (mach_msg_size_t)n;
             m.data.address = (void *)[w.data bytes];
             m.data.size = (mach_msg_size_t)[w.data length];
-            sent = FRSSend(&m, broker, MACH_PORT_NULL, 1000) == KERN_SUCCESS;
+            sent = FRSSendSurfaces(&m, broker, ports, (uint32_t)n, 1000) == KERN_SUCCESS;
             for (NSUInteger i = 0; i < n; i++)
                 mach_port_deallocate(mach_task_self(), ports[i]);
             free(ports);

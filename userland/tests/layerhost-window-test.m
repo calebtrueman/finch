@@ -244,6 +244,16 @@ command(NSString *line)
     NSString *what = w[0];
     if ([what isEqual:@"everything"]) {
         context = new_context(everything());
+    } else if ([what isEqual:@"many"]) {   /* so many surfaces, each a square of its own colour, 16 to a row */
+        CALayer *root = [CALayer layer];
+        for (int i = 0; i < w[1].intValue; i++) {
+            CALayer *l = box(CGRectMake(i % 16 * 10, i / 16 * 10, 10, 10), NULL);
+            IOSurfaceRef s = surface(10, 10, nil);
+            fill(s, 0xff000000u | (uint32_t)(i + 1) * 0x010203);
+            l.contents = CFBridgingRelease(s);
+            [root addSublayer:l];
+        }
+        context = new_context(root);
     } else if ([what isEqual:@"pair"]) {   /* two layers that are always the same colour, by the end of a transaction */
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -742,6 +752,24 @@ test_nested(void)
     stop(inner), stop(outer);
 }
 
+/* More surfaces than a message to the window server holds: each is on its own layer. */
+static void
+test_many(void)
+{
+    for (NSNumber *n in @[ @16, @17, @70 ]) {
+        Other o = start();
+        show(number(ask(o, [NSString stringWithFormat:@"many %@", n])), CGPointMake(10, 10));
+        int last = n.intValue - 1;
+        BOOL shown = until(^{ return (BOOL)(look(15 + last % 16 * 10, 185 - last / 16 * 10) == (uint32_t)(last + 1) * 0x010203); });
+        NSData *p = picture();
+        int right = 0;
+        for (int i = 0; i <= last; i++) right += at(p, 15 + i % 16 * 10, 185 - i / 16 * 10) == (uint32_t)(i + 1) * 0x010203;
+        printf("%d surfaces: shown %d, right %d\n", n.intValue, shown, right);
+        clear();
+        stop(o);
+    }
+}
+
 static void
 test_local(void)
 {
@@ -915,7 +943,15 @@ test_nonsense(void)
         FRSPrepare(&m, FRS_COMMIT);
         m.context = contextId, m.sequence = (uint64_t)i + 1;
         m.data.address = words, m.data.size = (mach_msg_size_t)(8 + random() % (sizeof words - 8));
-        m.ports.address = &c, m.ports.count = 1; /* (not a surface) */
+        m.ports[0].name = c, m.count = 1; /* (not a surface) */
+        m.surfaces = i % 5 ? 1 : (uint32_t)random() % 40; /* (or not as many as it says) */
+        if (i % 7 == 0) {
+            FRSMessage stray = m;
+            stray.head.msgh_id = FRS_SURFACES;
+            stray.data.address = NULL, stray.data.size = 0;
+            stray.sequence += random() % 2;
+            FRSSend(&stray, c, MACH_PORT_NULL, 1000);
+        }
         FRSSend(&m, c, MACH_PORT_NULL, 1000);
         if (i % 20 == 0) pump(0.001);
     }
@@ -1034,6 +1070,7 @@ main(int argc, char **argv)
             test_transactions();
             test_buffers();
             test_nested();
+            test_many();
             test_local();
             test_animation();
             test_fences();
