@@ -572,3 +572,11 @@ static const char centered_look;
         [t concat];
 }
 @end
+
+/* The bar of text styles under a window's title: Finch's text views have none yet, so no window has one. */
+@interface NSWindow (FinchInspectorBar)
+- (id)inspectorBar;
+@end
+@implementation NSWindow (FinchInspectorBar)
+- (id)inspectorBar { return nil; }
+@end

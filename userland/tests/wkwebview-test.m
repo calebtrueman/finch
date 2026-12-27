@@ -1,18 +1,23 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * WKWebView, whose page lives in other processes: a page kept in this file from a string and from a file, script in
- * both directions, a custom URL scheme, navigation, a snapshot, and the end of the web process. Nothing is loaded
- * from a network, nothing is shown and nothing is kept (the data store is in memory).
+ * both directions, a custom URL scheme, navigation, snapshots, clicks and typing, pages of an HTTP server, and the end
+ * of the web process. The server is this program's, on the loopback interface; the window is never shown and nothing
+ * is kept (the data store is in memory).
  *
- *   finch-wkwebview-test [step...]    all of them without arguments: string file script messages scheme history crash
+ *   finch-wkwebview-test [step...]    all of them without arguments:
+ *       string file script messages scheme history dialogs snapshots input http crash
  *
  * FINCH_WEBVIEW_OFF=key,key turns WebKit features off, by the names of its preferences, to draw without the GPU
  * process: UseGPUProcessForDOMRenderingEnabled,UseGPUProcessForCanvasRenderingEnabled,UseGPUProcessForMediaEnabled
  */
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#include <arpa/inet.h>
 #include <dlfcn.h>
+#include <netinet/in.h>
 #include <signal.h>
+#include <sys/socket.h>
 
 @interface WKWebView (Private)
 - (pid_t)_webProcessIdentifier;
@@ -36,7 +41,7 @@ spin(double seconds, BOOL (^done)(void))
     return done();
 }
 
-@interface Page : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler>
+@interface Page : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKUIDelegate>
 @property int finished, ended;
 @property BOOL quiet;
 @end
@@ -89,6 +94,44 @@ spin(double seconds, BOOL (^done)(void))
     [task didFinish];
 }
 - (void)webView:(WKWebView *)v stopURLSchemeTask:(id<WKURLSchemeTask>)task { }
+- (void)webView:(WKWebView *)v runJavaScriptAlertPanelWithMessage:(NSString *)m initiatedByFrame:(WKFrameInfo *)f completionHandler:(void (^)(void))done
+{
+    printf("  alert \"%s\"\n", m.UTF8String);
+    done();
+}
+- (void)webView:(WKWebView *)v runJavaScriptConfirmPanelWithMessage:(NSString *)m initiatedByFrame:(WKFrameInfo *)f completionHandler:(void (^)(BOOL))done
+{
+    printf("  confirm \"%s\"\n", m.UTF8String);
+    done(YES);
+}
+- (void)webView:(WKWebView *)v runJavaScriptTextInputPanelWithPrompt:(NSString *)m defaultText:(NSString *)text initiatedByFrame:(WKFrameInfo *)f
+        completionHandler:(void (^)(NSString *))done
+{
+    printf("  prompt \"%s\", \"%s\"\n", m.UTF8String, text.UTF8String);
+    done(@"an answer");
+}
+- (WKWebView *)webView:(WKWebView *)v createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)a
+        windowFeatures:(WKWindowFeatures *)w
+{
+    printf("  a window for %s, %g wide\n", a.request.URL.absoluteString.UTF8String, w.width.doubleValue);
+    return nil;
+}
+- (void)webView:(WKWebView *)v didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)n { printf("  redirected\n"); }
+- (void)webView:(WKWebView *)v decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))decide
+{
+    if ([r.response isKindOfClass:[NSHTTPURLResponse class]])
+        printf("  response %ld %s, shown %d\n", (long)((NSHTTPURLResponse *)r.response).statusCode, r.response.MIMEType.UTF8String, r.canShowMIMEType);
+    decide(WKNavigationResponsePolicyAllow);
+}
+- (void)webView:(WKWebView *)v didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)c
+        completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer
+{
+    printf("  asked to sign in: %s, realm %s, failures %ld\n", c.protectionSpace.authenticationMethod.UTF8String, c.protectionSpace.realm.UTF8String, (long)c.previousFailureCount);
+    if (c.previousFailureCount)
+        answer(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+    else
+        answer(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialWithUser:@"user" password:@"pass" persistence:NSURLCredentialPersistenceNone]);
+}
 @end
 
 static WKWebView *
@@ -108,6 +151,7 @@ make(Page *page)
             [c.preferences _setEnabled:NO forFeature:feature];
     WKWebView *v = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 640, 480) configuration:c];
     v.navigationDelegate = page;
+    v.UIDelegate = page;
     return v;
 }
 
@@ -199,6 +243,306 @@ look(WKWebView *v)
     }
 }
 
+/* Snapshots of a part of the page and of another width: their sizes and a few of their colours. */
+static void
+snapshot(WKWebView *v, CGRect rect, NSNumber *width)
+{
+    WKSnapshotConfiguration *c = [WKSnapshotConfiguration new];
+    c.rect = rect;
+    c.snapshotWidth = width;
+    __block BOOL done = NO;
+    __block NSImage *image;
+    [v takeSnapshotWithConfiguration:c completionHandler:^(NSImage *i, NSError *e) { image = i; done = YES; }];
+    if (!spin(20, ^{ return done; }) || !image) {
+        printf("  no snapshot\n");
+        return;
+    }
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:40 pixelsHigh:20 bitsPerSample:8 samplesPerPixel:4
+                                                                      hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    [image drawInRect:NSMakeRect(0, 0, 40, 20)];
+    [NSGraphicsContext restoreGraphicsState];
+    printf("  %s:", NSStringFromSize(image.size).UTF8String);
+    for (int x = 5; x < 40; x += 10) {
+        const unsigned char *p = rep.bitmapData + 10 * rep.bytesPerRow + x * 4;
+        printf(" %s%s%s", p[0] > 150 ? "r" : "-", p[1] > 150 ? "g" : "-", p[2] > 150 ? "b" : "-");
+    }
+    printf("\n");
+}
+
+/* To the view itself: Apple's windows pass no mouse events on until they are on screen. */
+static void
+mouse(WKWebView *v, NSEventType type, NSPoint p, NSInteger clicks)
+{
+    static NSInteger number;
+    NSEvent *e = [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:[NSProcessInfo processInfo].systemUptime
+                                windowNumber:v.window.windowNumber context:nil eventNumber:++number clickCount:clicks pressure:type == NSEventTypeLeftMouseDown];
+    if (type == NSEventTypeLeftMouseDown)
+        [v mouseDown:e];
+    else if (type == NSEventTypeLeftMouseDragged)
+        [v mouseDragged:e];
+    else
+        [v mouseUp:e];
+}
+
+/* A point of an element (0 to 1 across it), in the window. */
+static NSPoint
+point_in(WKWebView *v, NSString *element, double across)
+{
+    NSArray *a = script(v, [NSString stringWithFormat:@"(() => { let r = document.getElementById('%@').getBoundingClientRect(); return [r.x + r.width * %g, r.y + r.height / 2]; })()",
+                                                      element, across]);
+    if (![a isKindOfClass:[NSArray class]])
+        return NSZeroPoint;
+    return [v convertPoint:NSMakePoint([a[0] doubleValue], v.isFlipped ? [a[1] doubleValue] : NSHeight(v.bounds) - [a[1] doubleValue]) toView:nil];
+}
+
+static void
+click(WKWebView *v, NSString *element, NSInteger clicks)
+{
+    NSPoint p = point_in(v, element, .5);
+    for (NSInteger i = 1; i <= clicks; i++) {
+        mouse(v, NSEventTypeLeftMouseDown, p, i);
+        mouse(v, NSEventTypeLeftMouseUp, p, i);
+    }
+    spin(.3, ^{ return NO; });
+}
+
+static void
+key(WKWebView *v, NSString *characters, unsigned short code)
+{
+    for (int up = 0; up < 2; up++) {
+        NSEvent *e = [NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                     timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:v.window.windowNumber context:nil
+                                    characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:code];
+        if (up)
+            [v keyUp:e];
+        else
+            [v keyDown:e];
+    }
+    spin(.1, ^{ return NO; });
+}
+
+static void
+input(Page *page)
+{
+    page.quiet = YES;
+    page.finished = 0;
+    WKWebView *v = make(page);
+    [v setFrame:NSMakeRect(0, 0, 400, 300)];
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:NO];
+    w.releasedWhenClosed = NO;
+    [w.contentView addSubview:v];
+    [w makeFirstResponder:v];
+    [v loadHTMLString:@"<!DOCTYPE html><style>body { margin: 10px; font: 16px Page; height: 1500px; } #far { position: absolute; top: 1200px; }</style>"
+        "<p><a id=link href='#far'>down</a> <a id=script href='javascript:void(log.push(\"link\"))'>script</a></p>"
+        "<p><button id=button>Press</button> <input id=check type=checkbox> <input id=field size=12> <textarea id=area rows=2></textarea></p>"
+        "<p><span id=words>several plain words</span></p><p id=far>far down</p><script>var log = [];"
+        "for (let t of ['mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'input', 'change', 'focus', 'blur'])"
+        "document.addEventListener(t, e => { if (e.target.id) log.push(t + ' ' + e.target.id + (e.key ? ' ' + e.key : '')); }, true);"
+        "addEventListener('scroll', e => log.push('scroll'));</script>" baseURL:nil];
+    wait_for(page, 1);
+    NSString *said = @"log.splice(0).join(', ')";
+    click(v, @"button", 1);
+    say(v, said);
+    click(v, @"script", 1);
+    say(v, said);
+    click(v, @"check", 1);
+    say(v, @"document.getElementById('check').checked");
+    say(v, said);
+    click(v, @"field", 1);
+    say(v, @"document.activeElement.id");
+    say(v, said);
+    key(v, @"h", 4);
+    key(v, @"i", 34);
+    key(v, @"!", 18);
+    key(v, @"\x7f", 51);
+    say(v, @"document.getElementById('field').value");
+    say(v, said);
+    key(v, @"\t", 48);
+    key(v, @"o", 31);
+    key(v, @"\r", 36);
+    key(v, @"k", 40);
+    say(v, @"document.getElementById('area').value.replace('\\n', '|')");
+    say(v, said);
+    click(v, @"words", 2);
+    say(v, @"getSelection().toString()");
+    say(v, said);
+    mouse(v, NSEventTypeLeftMouseDown, point_in(v, @"words", 0), 1);
+    mouse(v, NSEventTypeLeftMouseDragged, point_in(v, @"words", .5), 1);
+    mouse(v, NSEventTypeLeftMouseDragged, point_in(v, @"words", 1), 1);
+    mouse(v, NSEventTypeLeftMouseUp, point_in(v, @"words", 1), 1);
+    spin(.3, ^{ return NO; });
+    say(v, @"getSelection().toString().length > 0 ? 'dragged over text' : 'nothing selected'");
+    say(v, said);
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -120);
+    [v scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+    CFRelease(wheel);
+    spin(.5, ^{ return NO; });
+    say(v, @"scrollY > 0 ? 'scrolled by the wheel' : 'not scrolled'");
+    say(v, @"scrollTo(0, 50), 1");
+    spin(.3, ^{ return NO; });
+    say(v, @"scrollY");
+    say(v, @"scrollTo(0, 0), log.length = 0, 1");
+    spin(.3, ^{ return NO; });
+    click(v, @"link", 1);
+    say(v, @"location.hash + ' ' + (scrollY > 100)");
+    [w close];
+    page.quiet = NO;
+}
+
+/* The server: a request's head, and an answer by its path. */
+static int port;
+
+static void
+reply(int fd, NSString *status, NSString *headers, NSData *body)
+{
+    NSMutableData *all = [[[NSString stringWithFormat:@"HTTP/1.1 %@\r\n%@Content-Length: %lu\r\nCache-Control: no-store\r\n\r\n", status, headers,
+                                                      (unsigned long)body.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [all appendData:body];
+    for (size_t at = 0; at < all.length;) {
+        ssize_t n = write(fd, (const char *)all.bytes + at, all.length - at);
+        if (n <= 0)
+            return;
+        at += (size_t)n;
+    }
+}
+
+static NSString *
+header(NSString *head, NSString *name)
+{
+    for (NSString *line in [head componentsSeparatedByString:@"\r\n"])
+        if ([line.lowercaseString hasPrefix:[name.lowercaseString stringByAppendingString:@": "]])
+            return [line substringFromIndex:name.length + 2];
+    return nil;
+}
+
+static BOOL
+answer(int fd)
+{
+    NSMutableData *in = [NSMutableData data];
+    NSRange end;
+    char buffer[4096];
+    while ((end = [in rangeOfData:[NSData dataWithBytes:"\r\n\r\n" length:4] options:0 range:NSMakeRange(0, in.length)]).length == 0) {
+        ssize_t n = read(fd, buffer, sizeof buffer);
+        if (n <= 0)
+            return NO;
+        [in appendBytes:buffer length:(size_t)n];
+    }
+    NSString *head = [[NSString alloc] initWithData:[in subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+    NSUInteger want = NSMaxRange(end) + (NSUInteger)header(head, @"Content-Length").integerValue;
+    while (in.length < want) {
+        ssize_t n = read(fd, buffer, sizeof buffer);
+        if (n <= 0)
+            return NO;
+        [in appendBytes:buffer length:(size_t)n];
+    }
+    NSString *body = [[NSString alloc] initWithData:[in subdataWithRange:NSMakeRange(NSMaxRange(end), want - NSMaxRange(end))] encoding:NSUTF8StringEncoding];
+    NSArray *words = [head componentsSeparatedByString:@" "];
+    NSString *path = words[1], *html = @"Content-Type: text/html; charset=utf-8\r\n", *cookie = header(head, @"Cookie") ?: @"none";
+    NSData *(^text)(NSString *) = ^(NSString *t) { return [t dataUsingEncoding:NSUTF8StringEncoding]; };
+    if ([path isEqualToString:@"/page"])
+        reply(fd, @"200 OK", [html stringByAppendingString:@"Set-Cookie: plain=1; Path=/\r\nSet-Cookie: hidden=2; Path=/; HttpOnly\r\n"],
+              text(@"<!DOCTYPE html><title>Served</title><link rel=stylesheet href=/style.css><p id=p>served</p><img id=i src=/image.png><script src=/script.js></script>"));
+    else if ([path isEqualToString:@"/style.css"])
+        reply(fd, @"200 OK", @"Content-Type: text/css\r\n", text(@"#p { color: rgb(1, 2, 3); }"));
+    else if ([path isEqualToString:@"/script.js"])
+        reply(fd, @"200 OK", @"Content-Type: text/javascript\r\n", text(@"var served = 'script ran';"));
+    else if ([path isEqualToString:@"/image.png"]) {
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:3 pixelsHigh:2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                                                                          isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+        reply(fd, @"200 OK", @"Content-Type: image/png\r\n", [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]);
+    } else if ([path isEqualToString:@"/moved"])
+        reply(fd, @"302 Found", @"Location: /page\r\n", [NSData data]);
+    else if ([path isEqualToString:@"/cookies"])
+        reply(fd, @"200 OK", html, text([NSString stringWithFormat:@"<p id=p>%@", [[[cookie componentsSeparatedByString:@"; "] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"; "]]));
+    else if ([path isEqualToString:@"/form"])
+        reply(fd, @"200 OK", html, text([NSString stringWithFormat:@"<p id=p>%@ %@ %@", words[0], header(head, @"Content-Type"), body]));
+    else if ([path isEqualToString:@"/secret"] && ![header(head, @"Authorization") isEqualToString:@"Basic dXNlcjpwYXNz"])
+        reply(fd, @"401 Unauthorized", [html stringByAppendingString:@"WWW-Authenticate: Basic realm=\"here\"\r\n"], text(@"<p id=p>no"));
+    else if ([path isEqualToString:@"/secret"])
+        reply(fd, @"200 OK", html, text(@"<p id=p>signed in"));
+    else if ([path isEqualToString:@"/json"])
+        reply(fd, @"200 OK", @"Content-Type: application/json\r\nX-Said: yes\r\n", text(@"{\"a\": [1, 2]}"));
+    else
+        reply(fd, @"404 Not Found", html, text(@"<p id=p>not here"));
+    return YES;
+}
+
+static void
+serve(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t n = sizeof a;
+    if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 50) || getsockname(s, (struct sockaddr *)&a, &n))
+        printf("  no server\n");
+    port = ntohs(a.sin_port);
+    [NSThread detachNewThreadWithBlock:^{
+        for (;;) {
+            int fd = accept(s, NULL, NULL), on = 1;
+            if (fd < 0)
+                continue;
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+            [NSThread detachNewThreadWithBlock:^{
+                for (BOOL more = YES; more;)
+                    @autoreleasepool { more = answer(fd); }
+                close(fd);
+            }];
+        }
+    }];
+}
+
+static void
+load(WKWebView *v, Page *page, NSString *path)
+{
+    printf(" %s\n", path.UTF8String);
+    page.finished = 0;
+    [v loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d%@", port, path]]]];
+    wait_for(page, 1);
+}
+
+static void
+http(Page *page)
+{
+    serve();
+    WKWebView *v = make(page);
+    NSString *said = @"document.getElementById('p').textContent";
+    load(v, page, @"/page");
+    say(v, @"let i = document.getElementById('i'); [document.title, served, getComputedStyle(document.getElementById('p')).color, i.naturalWidth + 'x' + i.naturalHeight, document.cookie].join(' / ')");
+    load(v, page, @"/cookies");
+    say(v, said);
+    __block BOOL done = NO;
+    [v.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+        for (NSHTTPCookie *c in [all sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]])
+            printf("  kept: %s=%s, script may %s\n", c.name.UTF8String, c.value.UTF8String, c.HTTPOnly ? "not see it" : "see it");
+        done = YES;
+    }];
+    spin(10, ^{ return done; });
+    load(v, page, @"/moved");
+    printf("  at %s\n", v.URL.path.UTF8String);
+    load(v, page, @"/missing");
+    say(v, said);
+    load(v, page, @"/secret");
+    say(v, said);
+    load(v, page, @"/page");
+    done = NO;
+    [v callAsyncJavaScript:@"let r = await fetch('/json'), j = await r.json(), x = new XMLHttpRequest(); x.open('GET', '/missing', false); x.send();"
+                            "return [r.status, r.headers.get('X-Said'), j.a[1], x.status].join(' ')"
+                 arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+         completionHandler:^(id r, NSError *e) { printf("  fetched %s\n", [r ?: e description].UTF8String); done = YES; }];
+    spin(15, ^{ return done; });
+    page.finished = 0;
+    say(v, @"let f = document.createElement('form'); f.method = 'post'; f.action = '/form'; f.innerHTML = '<input name=n value=\"a b&\u00e9\">'; document.body.append(f); f.submit(), 1");
+    wait_for(page, 1);
+    say(v, said);
+    int was = port;
+    port = 1; /* (a port browsers refuse to open) */
+    load(v, page, @"/refused");
+    port = was;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -275,6 +619,31 @@ main(int argc, char **argv)
             printf("  at %s, back %d, forward %d\n", v.URL.path.UTF8String, v.canGoBack, v.canGoForward);
             say(v, @"location.hash = 'refused', location.hash");
         }
+        if (wanted(@"dialogs")) {
+            page.finished = 0;
+            [v loadHTMLString:@"<p>dialogs" baseURL:nil];
+            wait_for(page, 1);
+            say(v, @"alert('look'), confirm('sure?') + ' ' + prompt('name', 'nobody')");
+            say(v, @"window.open('finch-test://host/new', '', 'width=300') === null");
+        }
+        if (wanted(@"snapshots")) {
+            page.quiet = YES;
+            page.finished = 0;
+            [v loadHTMLString:@"<!DOCTYPE html><body style='margin: 0; background: white'><div style='display: flex; height: 100px'>"
+                               "<div style='width: 100px; background: red'></div><div style='width: 100px; background: blue'></div></div>"
+                               "<div style='width: 200px; height: 100px; background: linear-gradient(90deg, lime 50%, black 50%)'></div>"
+                      baseURL:nil];
+            wait_for(page, 1);
+            snapshot(v, CGRectMake(0, 0, 200, 100), nil);
+            snapshot(v, CGRectMake(0, 100, 200, 100), nil);
+            snapshot(v, CGRectMake(100, 0, 200, 100), @50);
+            snapshot(v, CGRectNull, nil);
+            page.quiet = NO;
+        }
+        if (wanted(@"input"))
+            input(page);
+        if (wanted(@"http"))
+            http(page);
         if (wanted(@"crash")) {
             page.finished = page.ended = 0;
             pid_t web = v._webProcessIdentifier; /* this view's own, never another program's */
