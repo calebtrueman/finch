@@ -52,8 +52,8 @@ own Makefile against the private-header overlay.
 
 ## Non-goals (for now)
 
-XPC services inside app bundles (`.xpc`), `NSXPCConnection` itself (that's Foundation),
-sandbox extensions, and the Apple-account-backed services.
+`NSXPCConnection` itself (that's Foundation, below), sandbox extensions, and the
+Apple-account-backed services.
 
 Apple's launchd itself. finch-init is PID 1, and launchd imports private SPI nothing else
 in the image uses, so Finch's libxpc doesn't export it yet, and the base image's launchd stops at "Symbol
@@ -165,6 +165,86 @@ symbols are: the bundle SPI (`xpc_bundle_*`, `xpc_string_cache_create`,
   name already gone no longer deallocates it (a Mach port guard exception when client
   and listener share a task).
 
+- **XPC services (2026-12-27):** services in frameworks, several instances of one,
+  bootstrap dictionaries, real transactions and idle exit. See "XPC services".
+
+## XPC services
+
+A bundle `NAME.xpc`, started for a client by finch-init (`userland/finch-init/services.c`)
+when `xpc_connection_create(NAME)` or `NSXPCConnection initWithServiceName:` asks libxpc
+(`userland/libxpc/service.c`) for it. `userland/tests/xpc-multi-test.c` describes the
+behaviour, and prints the same on macOS and on Finch.
+
+### Finding one
+
+libxpc looks for `XPCServices/NAME.xpc` in the app's own `Contents`, in every framework or
+bundle dyld has loaded (`Versions/X/XPCServices`; a sub-framework counts once it's loaded
+itself), and in what `xpc_add_bundle` named. As on macOS, a framework that isn't loaded
+doesn't count, and a name that isn't found is not looked up as a Mach service: the
+connection gets `XPC_ERROR_CONNECTION_INVALID`, with the reason "Connection init failed at
+lookup with error 3 - No such process".
+
+finch-init doesn't trust that answer. It resolves the path itself and starts the service only
+if the bundle is
+
+- in `/System/Library`, or
+- inside the client's own outermost `.app`, or
+- beside code the client has loaded, outside any other app. This one is not for sandboxed or
+  set-user-ID clients.
+
+The bundle's `CFBundleIdentifier` must be the name asked for. A sandboxed client also needs
+`mach-lookup` for the `xpc-service-name` (`application.sb` allows every name, and the rules
+above decide), and must not be able to write to the bundle. A missing path and a forbidden
+one get the same answer. A service runs as the client's effective user, never another one.
+
+The service's port is private: no look-up by name finds it, so one client can't reach
+another's service. finch-init hands the port only to the client it started it for.
+
+### Instances
+
+| Asked for | Process |
+|---|---|
+| nothing | One per client process and service |
+| `xpc_connection_set_instance(uuid)` | One per client, service and UUID. The bundle must have `XPCService` `_MultipleInstances`, else the connection is invalid with error 137 |
+| `xpc_connection_set_oneshot_instance(uuid)` | The same, and it isn't started again behind the connection's back: when it dies the connection is invalid, not interrupted |
+
+`ServiceType` `Application` (the default) is per client. `User` is one per user, shared by
+the user's processes; only an unsandboxed one may signal it. `System`, which would run as
+root, isn't supported and isn't found. Finch has no audit sessions, so
+`JoinExistingSession` is accepted and changes nothing.
+
+`xpc_connection_set_bootstrap(dictionary)` gives a new instance a dictionary that it reads
+with `xpc_copy_bootstrap()`, which may hold data and up to 4 descriptors or send rights.
+WebKit passes its processes' settings that way. Foundation and CoreFoundation pass the
+client's languages (`_NSBundleEntry`, `MainBundleLanguages`), which a service with
+`CFBundleFollowParentLocalization` uses as its own.
+
+### Ending
+
+- A service with no connections and no transactions exits by itself after 30 s, a one-shot
+  one after 2 s.
+- When its client exits or execs, finch-init sends SIGTERM, then SIGKILL 5 s later.
+- SIGTERM gives the peers `XPC_ERROR_TERMINATION_IMMINENT`; the process then exits once its
+  transactions (`os_transaction_create`, `xpc_transaction_begin`, a message being handled)
+  are done. `xpc_connection_kill` sends the service a signal through finch-init.
+- A service that dies interrupts its connections, and the next message starts it again.
+- finch-init forgets a stopped service 15 s later, or with its client. The limits are 256
+  services per client and 512 per user, and 128 passed descriptors per user.
+
+`launchctl print pid/PID` lists a process's services.
+
+### Different from macOS
+
+- `xpc_add_bundle` only works for bundles the rules above allow. macOS takes any path.
+- The environment is `LANG`, `PATH`, `SHELL`, `TMPDIR`, the client's `__XPC_*` variables
+  (without the prefix, never `DYLD_*`) and a few of Finch's. A sandboxed client passes only
+  `LANG` and the text encoding.
+- macOS keeps an idle service for longer (none ended within 20 s) and leaves a clean one
+  running after a SIGTERM sent with `xpc_connection_kill`. Finch's exits.
+- The reason text on a one-shot connection whose process died isn't Apple's.
+- `xpc_connection_set_bootstrap` after resuming only counts for the next start.
+- Missing: `xpc_connection_get_peer_instance`, and audit sessions.
+
 ## NSXPC (Foundation)
 
 `NSXPCConnection`, `NSXPCListener`, `NSXPCInterface`, `NSXPCListenerEndpoint` and
@@ -248,18 +328,16 @@ cycles), as in Apple's NSXPCCoder.
   doesn't exist); 4101 for a reply that can't be decoded. Messages sent after
   invalidation fail at once (only those with a reply block report it). After
   invalidation both handlers are released.
-- A named connection looks its service up when it's first resumed and is invalidated if
-  that fails (Finch's libxpc would otherwise drop the messages silently).
-- `+[NSXPCListener serviceListener]` `-resume` calls `xpc_main` (or, with the bundle's
-  `XPCService` `RunLoopType` = `NSRunLoop`, checks in `XPC_SERVICE_NAME` and runs the
-  main run loop).
+- A connection to a Mach service looks it up when it's first resumed and is invalidated if
+  that fails (Finch's libxpc would otherwise drop the messages silently). For an XPC
+  service libxpc does this itself.
+- `+[NSXPCListener serviceListener]` `-resume` calls `xpc_main`, which follows the bundle's
+  `RunLoopType`.
+- Apple's private `_setUUID:`, `_setBootstrapObject:forKey:`, `_setLanguages:` and
+  `_killConnection:` work on XPC services' instances.
 
 ### Not yet
 
-- App-bundled services (`Contents/XPCServices/*.xpc`) aren't found by finch-init:
-  `initWithServiceName:` looks the name up as a Mach service, so a service needs a job
-  plist naming it (`userland/tests/launchd/org.finch.test.nsxpc.plist`). Apple starts one
-  instance per app, in the app's domain.
 - Methods returning `NSProgress *` (Apple's progress reporting across the connection),
   `remoteObjectProxyWithTimeout:` timeouts, code-signing requirements (libxpc fails them
   closed), and passing a proxy back to the side that exported it (it becomes a proxy

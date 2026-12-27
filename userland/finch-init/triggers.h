@@ -54,6 +54,8 @@ struct job {
 	int runs;                   /* times started */
 	int last_exit;              /* exit status, or -signal; INT_MIN if never exited */
 	bool unloading;             /* removed; freed when the process exits */
+	uint64_t serial;            /* for timers, which may outlive the job */
+	struct xpc_service *service;   /* a job of an XPC service (services.c), else NULL */
 	struct job *next;
 
 	/* Triggers (triggers.c). */
@@ -73,8 +75,16 @@ struct job {
 /* From jobs.c. */
 extern dispatch_queue_t queue;
 extern void (*log_fn)(const char *fmt, ...);
+extern struct job *jobs;
 void job_start(struct job *j);
 void job_free(struct job *j);
+/* A job that runs `program`, to finish and add to `jobs`. */
+struct job *job_create(struct job_domain *d, const char *label, const char *program, const char *path);
+void job_add(struct job *j);
+/* Unload the job: its services go, its process is terminated. */
+void job_remove(struct job *j);
+/* The loaded job with this serial, or NULL. */
+struct job *job_find_serial(uint64_t serial);
 
 /* Parse the trigger keys of `plist` into `j`. False (logged) if they're invalid. */
 bool triggers_parse(struct job *j, xpc_object_t plist);

@@ -44,6 +44,7 @@
 
 #include "bootstrapd.h"
 #include "jobs.h"
+#include "services.h"
 #include "triggers.h"
 
 xpc_object_t xpc_create_from_plist(const void *data, size_t length);
@@ -62,7 +63,8 @@ static const char *const agent_dirs[] = {
 
 static struct job_domain system_domain = { .name = "system" };
 static struct job_domain *user_domains;
-static struct job *jobs;
+struct job *jobs;
+static struct job *removed;     /* unloaded jobs whose process hasn't exited yet */
 dispatch_queue_t queue;
 static bool shutting_down;
 void (*log_fn)(const char *fmt, ...);
@@ -86,7 +88,48 @@ job_free(struct job *j)
 	free(j->cwd); free(j->stdin_path); free(j->stdout_path); free(j->stderr_path);
 	free(j->user); free(j->group);
 	free(j->path);
+	free(j->service);
 	free(j);
+}
+
+static uint64_t
+next_serial(void)
+{
+	static uint64_t serial;
+	return ++serial;
+}
+
+struct job *
+job_create(struct job_domain *d, const char *label, const char *program, const char *path)
+{
+	struct job *j = calloc(1, sizeof(*j));
+
+	j->serial = next_serial();
+	j->domain = d;
+	j->label = strdup(label);
+	j->path = strdup(path);
+	j->program = strdup(program);
+	j->argv = calloc(2, sizeof(char *));
+	j->argv[0] = strdup(program);
+	j->last_exit = INT_MIN;
+	j->throttle = DEFAULT_THROTTLE_SEC;
+	return j;
+}
+
+void
+job_add(struct job *j)
+{
+	j->next = jobs;
+	jobs = j;
+}
+
+struct job *
+job_find_serial(uint64_t serial)
+{
+	for (struct job *j = jobs; j != NULL; j = j->next) {
+		if (j->serial == serial) return j;
+	}
+	return NULL;
 }
 
 /*
@@ -139,6 +182,7 @@ job_from_plist(struct job_domain *d, xpc_object_t plist, const char *path)
 		return NULL;
 	}
 	j = calloc(1, sizeof(*j));
+	j->serial = next_serial();
 	j->domain = d;
 	j->label = dup_string(plist, "Label");
 	j->path = strdup(path);
@@ -211,6 +255,9 @@ job_find_pid(pid_t pid)
 	for (struct job *j = jobs; j != NULL; j = j->next) {
 		if (j->pid == pid) return j;
 	}
+	for (struct job *j = removed; j != NULL; j = j->next) {
+		if (j->pid == pid) return j;
+	}
 	return NULL;
 }
 
@@ -218,7 +265,7 @@ static struct job *
 job_find_label(struct job_domain *d, const char *label)
 {
 	for (struct job *j = jobs; j != NULL; j = j->next) {
-		if (j->domain == d && strcmp(j->label, label) == 0) return j;
+		if (j->domain == d && j->service == NULL && strcmp(j->label, label) == 0) return j;
 	}
 	return NULL;
 }
@@ -297,7 +344,7 @@ job_spawn(struct job *j)
 	posix_spawnattr_setsigdefault(&attr, &all);
 	posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF |
 	    POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
-	if (gr != NULL || pw != NULL) {
+	if ((gr != NULL || pw != NULL) && geteuid() == 0) {   /* (the host tests aren't root) */
 		gid_t gid = gr ? gr->gr_gid : pw->pw_gid;
 		gid_t groups[NGROUPS_MAX];
 		int ngroups = NGROUPS_MAX;
@@ -310,10 +357,10 @@ job_spawn(struct job *j)
 		}
 		posix_spawnattr_set_groups_np(&attr, ngroups, groups, pw ? pw->pw_uid : 0);
 	}
-	if (pw != NULL) {
+	if (pw != NULL && geteuid() == 0) {
 		posix_spawnattr_set_uid_np(&attr, pw->pw_uid);
 	}
-	if (j->domain != &system_domain) {
+	if (j->domain != &system_domain || j->service != NULL) {
 		/* Else it inherits finch-init's: the system domain's. */
 		posix_spawnattr_setspecialport_np(&attr, j->domain->port, TASK_BOOTSTRAP_PORT);
 	}
@@ -394,7 +441,7 @@ static int job_load_plist(struct job_domain *d, xpc_object_t plist, const char *
 static int
 job_load_file(struct job_domain *d, const char *path, bool strict, struct job **out)
 {
-	int fd = open(path, O_RDONLY | O_CLOEXEC | (strict ? O_NOFOLLOW : 0));
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (strict ? O_NOFOLLOW : 0));
 	struct stat st;
 	xpc_object_t plist = NULL;
 	char *buf;
@@ -578,8 +625,6 @@ user_domain(uid_t uid, int *err)
 	return d;
 }
 
-static void job_remove(struct job *j);
-
 /* `launchctl bootout user/<uid>`: stop its agents and close the domain. */
 static void
 user_domain_remove(struct job_domain *d)
@@ -613,6 +658,12 @@ jobs_child_exited(pid_t pid, int status)
 	j->pid = 0;
 	j->last_exit = WIFSIGNALED(status) ? -WTERMSIG(status) : WEXITSTATUS(status);
 	if (j->unloading) {
+		for (struct job **pp = &removed; *pp != NULL; pp = &(*pp)->next) {
+			if (*pp == j) {
+				*pp = j->next;
+				break;
+			}
+		}
 		job_free(j);
 		return true;
 	}
@@ -634,12 +685,31 @@ jobs_child_exited(pid_t pid, int status)
 	triggers_exited(j);
 	/* Its services' receive rights come back via port-destroyed; watch them again. */
 	bootstrapd_rearm(j);
+	if (j->service != NULL) {
+		services_exited(j);
+	}
 	return true;
 }
 
 #pragma mark - Control (launchctl)
 
+#define JOB_EXIT_TIMEOUT_SEC   20   /* launchd's default ExitTimeOut */
+
+/* An unloaded job had its SIGTERM. Kill what's left of it in a while. */
 static void
+kill_later(struct job *j)
+{
+	uint64_t serial = j->serial;
+	int sec = j->service != NULL ? XPC_SERVICE_EXIT_SEC : JOB_EXIT_TIMEOUT_SEC;
+
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, sec * (int64_t)NSEC_PER_SEC), queue, ^{
+		for (struct job *k = removed; k != NULL; k = k->next) {
+			if (k->serial == serial && k->pid > 0) kill(k->pid, SIGKILL);
+		}
+	});
+}
+
+void
 job_remove(struct job *j)
 {
 	for (struct job **pp = &jobs; *pp != NULL; pp = &(*pp)->next) {
@@ -652,8 +722,14 @@ job_remove(struct job *j)
 	triggers_disarm(j);
 	j->unloading = true;
 	j->domain = NULL;   /* the domain may go before the process does */
+	if (j->service != NULL) {
+		services_forget(j);
+	}
 	if (j->pid > 0) {
-		kill(j->pid, SIGTERM);   /* freed when it exits */
+		j->next = removed;       /* freed when it exits */
+		removed = j;
+		kill(j->pid, SIGTERM);
+		kill_later(j);
 	} else if (!j->start_pending) {
 		job_free(j);             /* else freed when the pending start fires */
 	}
@@ -747,77 +823,6 @@ may_change(const struct job_domain *d, uid_t euid)
 	return euid == 0 || (d != &system_domain && euid == d->uid);
 }
 
-
-/*
- * An app's XPC service (libxpc asks when the app connects to one by name):
- * the .xpc bundle must be in the caller's own app, in Contents/XPCServices. Its
- * job runs the bundle's executable as the caller's user, on demand, serving the
- * Mach service named by its CFBundleIdentifier, in the caller's domain. One job
- * per service and domain: a second app instance shares the first's.
- */
-static int
-xpc_service_load(void *context, const char *path, const audit_token_t *token, xpc_object_t reply)
-{
-	struct job_domain *d = context;
-	pid_t pid = (pid_t)token->val[5];
-	uid_t euid = (uid_t)token->val[1];
-	char caller[PROC_PIDPATHINFO_MAXSIZE], contents[PATH_MAX], real[PATH_MAX], plist_path[PATH_MAX];
-	const char *id, *exe, *macos;
-	xpc_object_t info, job, services, args;
-	struct passwd *pw;
-	struct job *loaded;
-	char *buf;
-	int fd, err;
-	struct stat st;
-
-	if (path == NULL || realpath(path, real) == NULL) return ENOENT;
-	/* the caller's bundle: .../X.app/Contents/MacOS/exe -> .../X.app/Contents */
-	if (proc_pidpath(pid, caller, sizeof(caller)) <= 0 || (macos = strstr(caller, "/Contents/MacOS/")) == NULL) {
-		return EPERM;
-	}
-	snprintf(contents, sizeof(contents), "%.*s/Contents/XPCServices/", (int)(macos - caller), caller);
-	if (strncmp(real, contents, strlen(contents)) != 0 || strchr(real + strlen(contents), '/') != NULL) {
-		return EPERM;
-	}
-	snprintf(plist_path, sizeof(plist_path), "%s/Contents/Info.plist", real);
-	if ((fd = open(plist_path, O_RDONLY | O_CLOEXEC)) < 0) return errno;
-	info = NULL;
-	if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < (1 << 20) && (buf = malloc((size_t)st.st_size)) != NULL) {
-		if (read(fd, buf, (size_t)st.st_size) == st.st_size) info = xpc_create_from_plist(buf, (size_t)st.st_size);
-		free(buf);
-	}
-	close(fd);
-	if (info == NULL || xpc_get_type(info) != XPC_TYPE_DICTIONARY ||
-	    (id = xpc_dictionary_get_string(info, "CFBundleIdentifier")) == NULL ||
-	    (exe = xpc_dictionary_get_string(info, "CFBundleExecutable")) == NULL || strchr(exe, '/') != NULL) {
-		if (info) xpc_release(info);
-		return EINVAL;
-	}
-	xpc_dictionary_set_string(reply, "label", id);
-	if (job_find_label(d, id) != NULL) {
-		xpc_release(info);
-		return 0;   /* already there */
-	}
-	job = xpc_dictionary_create(NULL, NULL, 0);
-	xpc_dictionary_set_string(job, "Label", id);
-	snprintf(plist_path, sizeof(plist_path), "%s/Contents/MacOS/%s", real, exe);
-	xpc_dictionary_set_string(job, "Program", plist_path);
-	args = xpc_array_create(NULL, 0);
-	xpc_array_set_string(args, XPC_ARRAY_APPEND, plist_path);
-	xpc_dictionary_set_value(job, "ProgramArguments", args);
-	xpc_release(args);
-	services = xpc_dictionary_create(NULL, NULL, 0);
-	xpc_dictionary_set_bool(services, id, true);
-	xpc_dictionary_set_value(job, "MachServices", services);
-	xpc_release(services);
-	if (d == &system_domain && (pw = getpwuid(euid)) != NULL) {
-		xpc_dictionary_set_string(job, "UserName", pw->pw_name);
-	}
-	xpc_release(info);
-	err = job_load_plist(d, job, real, &loaded);
-	return err == EEXIST ? 0 : err;
-}
-
 /*
  * Requests: {op, domain?, label?, path?, signal?, kill?, uid?}. Each acts on a
  * domain (target_domain). Anyone may read the system domain and a user its
@@ -858,9 +863,8 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 		}
 		return ESRCH;
 	}
-	if (strcmp(op, "xpc-service") == 0) {
-		/* An XPC service in the caller's app bundle, started on demand. */
-		return xpc_service_load(context, xpc_dictionary_get_string(request, "path"), token, reply);
+	if (strncmp(op, "xpc-", 4) == 0) {
+		return services_control(context, op, request, reply, token);
 	}
 	if (strcmp(op, "reboot") == 0) {
 		int howto = (int)xpc_dictionary_get_uint64(request, "howto");
@@ -887,7 +891,7 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 	if (strcmp(op, "list") == 0) {
 		xpc_object_t a = xpc_array_create(NULL, 0);
 		for (struct job *k = jobs; k != NULL; k = k->next) {
-			if (k->domain != d) continue;
+			if (k->domain != d || k->service != NULL) continue;
 			xpc_object_t desc = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_set_string(desc, "label", k->label);
 			xpc_dictionary_set_int64(desc, "pid", k->pid);
@@ -944,10 +948,12 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 			kill(j->pid, SIGKILL);
 			j->started = 0;   /* no throttle for an explicit restart */
 			pid_t old = j->pid;
+			uint64_t serial = j->serial;
 			dispatch_async(queue, ^{
+				struct job *k = job_find_serial(serial);
 				int status;
-				if (j->pid == old && waitpid(old, &status, 0) == old) jobs_child_exited(old, status);
-				job_start(j);
+				if (k != NULL && k->pid == old && waitpid(old, &status, 0) == old) jobs_child_exited(old, status);
+				if ((k = job_find_serial(serial)) != NULL) job_start(k);
 			});
 			return 0;
 		}
@@ -966,7 +972,6 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 
 #pragma mark - Shutdown
 
-#define JOB_EXIT_TIMEOUT_SEC   20   /* launchd's default ExitTimeOut */
 #define PROCESS_GRACE_SEC       5   /* after SIGTERM to everything else */
 #define POLL_MS               100
 
@@ -1010,6 +1015,16 @@ no_other_processes(void)
 	return kill(-1, 0) == -1 && errno == ESRCH;
 }
 
+#ifdef JOBS_TESTING
+/* The host tests run this in an ordinary process: it must never signal or stop
+ * everything else. */
+void
+jobs_shutdown(int howto)
+{
+	(void)howto; (void)no_other_processes; (void)wait_until; (void)any_job_running;
+	abort();
+}
+#else
 static void
 finish(int howto)
 {
@@ -1049,3 +1064,4 @@ jobs_shutdown(int howto)
 		});
 	});
 }
+#endif

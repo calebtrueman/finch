@@ -13,7 +13,7 @@
  * the one its bootstrap port names.
  *
  *   launchctl list [label]
- *   launchctl print <domain> | <service-target>
+ *   launchctl print <domain> | <service-target> | pid/<pid> (the process's XPC services)
  *   launchctl start|stop <label>
  *   launchctl kickstart [-k] <service-target>
  *   launchctl kill <signal> <service-target>
@@ -197,9 +197,46 @@ print_kv(const char *key, xpc_object_t job, const char *field)
 	if (s) printf("\t%s = %s\n", key, s);
 }
 
+/* print pid/<pid>: the XPC services finch-init runs for that process. */
+static int
+print_pid(const char *target, long pid)
+{
+	xpc_object_t r = make("xpc-list", NULL), reply;
+	int err;
+
+	xpc_dictionary_set_int64(r, "pid", pid);
+	err = request(r, &reply);
+	xpc_release(r);
+	if (err != 0) {
+		xpc_release(reply);
+		return report(target, err);
+	}
+	printf("%s = {\n\tservices = {\n", target);
+	xpc_array_apply(xpc_dictionary_get_value(reply, "services"), ^bool(size_t i, xpc_object_t s) {
+		(void)i;
+		int64_t running = xpc_dictionary_get_int64(s, "pid");
+		const uint8_t *uuid = xpc_dictionary_get_uuid(s, "instance");
+		uuid_string_t instance = "";
+		if (running > 0) printf("\t\t%8lld\t", running); else printf("\t\t%8s\t", "-");
+		print_status(s);
+		if (uuid != NULL) uuid_unparse(uuid, instance);
+		printf("\t%s%s%s\n", xpc_dictionary_get_string(s, "label"), uuid ? "." : "", instance);
+		return true;
+	});
+	printf("\t}\n}\n");
+	xpc_release(reply);
+	return 0;
+}
+
 static int
 cmd_print(const char *target)
 {
+	if (strncmp(target, "pid/", 4) == 0) {
+		char *end;
+		long pid = strtol(target + 4, &end, 10);
+		if (pid <= 0 || pid > INT_MAX || *end != '\0') return report(target, EINVAL);
+		return print_pid(target, pid);
+	}
 	if (is_domain(target)) {
 		xpc_object_t r = make("list", NULL), reply;
 		xpc_dictionary_set_string(r, "domain", target);

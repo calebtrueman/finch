@@ -47,6 +47,20 @@ void bootstrapd_domain_destroy(mach_port_t domain);
  * Returns 0, EEXIST, EINVAL, ESRCH (no such domain) or ENOMEM. */
 int bootstrapd_declare(mach_port_t domain, const char *name, void *owner);
 
+/* Reserve a service that no look-up finds: `owner`'s process checks it in by name,
+ * and others reach it only by the port. Names needn't be unique. On the queue. */
+int bootstrapd_declare_private(const char *name, void *owner);
+
+/* `owner`'s first service: its port; whether finch-init holds its receive right;
+ * and whether it does with no message waiting. On the queue. */
+mach_port_t bootstrapd_port(void *owner);
+bool bootstrapd_held(void *owner);
+bool bootstrapd_idle(void *owner);
+
+/* Take back the receive rights of processes that exited, if their notifications are
+ * here already. (They're also handled as they come.) On the queue. */
+void bootstrapd_take_returned(void);
+
 /* Remove `owner`'s declared services. On the queue. */
 void bootstrapd_undeclare(void *owner);
 

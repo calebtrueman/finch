@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include <mach/mach.h>
+#include <dispatch/dispatch.h>
 #include <uuid/uuid.h>
 #include <xpc/xpc.h>
 
@@ -155,6 +156,7 @@ struct _xpc_dictionary_s {
 	xpc_object_t connection;    /* received messages: the connection (retained) */
 	uint32_t msgid;             /* received pipe requests: the Mach message id */
 	bool has_audit;             /* received messages: sender's audit token */
+	bool transaction;           /* holds a transaction: a peer's message, or its reply until it's sent */
 	audit_token_t audit;
 };
 
@@ -205,7 +207,34 @@ XPC_INTERNAL int _xpc_pipe_routine_port(mach_port_t port, uint32_t msgid, xpc_ob
 void xpc_connection_get_audit_token(xpc_connection_t connection, audit_token_t *token);
 xpc_object_t xpc_create_from_plist(const void *data, size_t length);
 
+/* transaction.c: work the process has to finish before it may exit */
+XPC_INTERNAL void _xpc_transaction_hold(void);
+XPC_INTERNAL void _xpc_transaction_drop(void);
+XPC_INTERNAL bool _xpc_transaction_any(void);
+void xpc_transaction_exit_clean(void);
+
+/* service.c: XPC services. Look-ups return 0 or an error for xpc_strerror(). */
+#define XPC_EBADACTION 137   /* "Service does not support the specified action" */
+XPC_INTERNAL int _xpc_service_look_up(const char *name, const uuid_t instance, bool oneshot,
+    xpc_object_t bootstrap, mach_port_t *port);
+XPC_INTERNAL void _xpc_service_kill(const char *name, const uuid_t instance, int sig);
+XPC_INTERNAL bool _xpc_image_services_dir(const char *image, char *dir, size_t size);
+XPC_INTERNAL void _xpc_service_maybe_idle(void);
+XPC_INTERNAL bool _xpc_service_is_listener(xpc_connection_t listener);
+XPC_INTERNAL void _xpc_service_peer_came(void);
+XPC_INTERNAL void _xpc_service_peer_went(void);
+const char *xpc_strerror(int error);
+
+/* connection.c, for service.c */
+XPC_INTERNAL mach_port_t _xpc_connection_receive_port(xpc_connection_t connection);
+XPC_INTERNAL dispatch_queue_t _xpc_connection_queue(xpc_connection_t connection);
+XPC_INTERNAL void _xpc_connection_terminate_peers(void);
+
+/* runtime.c: the property list in a regular file, or NULL */
+XPC_INTERNAL xpc_object_t _xpc_read_plist_file(const char *path);
+
 /* ports.c */
+mach_port_t xpc_mach_send_copy_right(xpc_object_t xsend);
 mach_port_t xpc_endpoint_copy_listener_port_4sim(xpc_object_t endpoint);
 
 /* object.m */

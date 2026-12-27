@@ -12,7 +12,7 @@ SDK     := $(ROOT)/build/sdk
 SDKROOT := $(shell xcrun --sdk macosx --show-sdk-path)
 CC      := xcrun -sdk macosx clang
 
-SRCS    := object.m values.c array.c dictionary.c error.c description.c serialize.c ports.c message.c pipe.c connection.c bootstrap.c plist.c runtime.c compat.c events.c launch.c
+SRCS    := object.m values.c array.c dictionary.c error.c description.c serialize.c ports.c message.c pipe.c connection.c bootstrap.c plist.c runtime.c compat.c events.c launch.c service.c transaction.c
 HDRS    := internal.h
 
 COMMON  := -mmacosx-version-min=26.0 -O2 -g -fblocks -fno-objc-arc \
@@ -103,6 +103,7 @@ test: $(OUT)/test/xpc-test $(OUT)/test/serial-test $(OUT)/test/interop-test $(OU
 	$(OUT)/test/bootstrap-test 2>/dev/null
 	$(OUT)/test/bootstrap-failure-test 2>/dev/null
 	$(OUT)/test/plist-test $(PLISTS) 2>/dev/null | tail -5
+	tests/service-test.sh $(OUT)/test/services $(OUT)/test 2>/dev/null
 
 clean:
 	rm -rf $(OUT)
@@ -131,5 +132,8 @@ asan: $(SRCS) $(HDRS) tests/*.c $(BOOTSTRAPD)
 	$(ASAN)/conn-test 2>&1 | grep -v '^objc\['
 	$(ASAN)/bootstrap-test 2>&1 | grep -v '^objc\['
 	$(ASAN)/bootstrap-failure-test
+	-tests/service-test.sh $(ASAN)/services $(ASAN) $(SANFLAGS) 2>&1 | grep -v '^objc\[' | tee $(ASAN)/services.log
+	! grep -q 'FAILED\|ERROR: AddressSanitizer\|runtime error:' $(ASAN)/services.log
+	grep -q '^PASSED: finch-xpc-multi-test' $(ASAN)/services.log
 
 .PHONY: asan

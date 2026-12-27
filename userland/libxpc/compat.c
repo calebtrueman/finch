@@ -51,6 +51,12 @@ struct finch_rich_error_s {
 	bool can_retry;
 };
 
+/* An os_transaction is an os_object; it ends when it's released (transaction.c). */
+struct finch_transaction_s {
+	XPC_OBJECT_HEADER;
+	char *name;
+};
+
 static xpc_rich_error_t
 _xpc_rich_error_create(const char *description, bool can_retry)
 {
@@ -75,6 +81,9 @@ _xpc_compat_dispose(xpc_object_t obj)
 
 	if (t == (xpc_type_t)&_xpc_type_rich_error) {
 		free(((struct finch_rich_error_s *)obj)->description);
+	} else if (t == (xpc_type_t)&_xpc_type_transaction) {
+		free(((struct finch_transaction_s *)obj)->name);
+		_xpc_transaction_drop();
 	}
 }
 
@@ -154,8 +163,15 @@ xpc_session_t
 xpc_session_create_xpc_service(const char *name, dispatch_queue_t target_queue,
     xpc_session_create_flags_t flags, xpc_rich_error_t *error_out)
 {
-	/* App-bundled XPC services resolve through the bootstrap namespace too. */
-	return xpc_session_create_mach_service(name, target_queue, flags, error_out);
+	xpc_connection_t c = xpc_connection_create(name, target_queue);
+
+	if (c == NULL) {
+		if (error_out) {
+			*error_out = _xpc_rich_error_create("Unable to create session for XPC service", false);
+		}
+		return NULL;
+	}
+	return _xpc_session_wrap(c, !_session_create_inactive(flags));
 }
 
 xpc_session_t xpc_session_create_xpc_endpoint(xpc_endpoint_t endpoint, dispatch_queue_t target_queue,
@@ -611,12 +627,6 @@ void xpc_track_activity(void) {}
 
 #pragma mark - Transactions
 
-/* An os_transaction is an os_object; Finch processes aren't idle-exited yet. */
-struct finch_transaction_s {
-	XPC_OBJECT_HEADER;
-	char *name;
-};
-
 typedef struct finch_transaction_s *os_transaction_t;
 os_transaction_t os_transaction_create(const char *description);
 char *os_transaction_copy_description(os_transaction_t transaction);
@@ -626,6 +636,7 @@ os_transaction_create(const char *description)
 {
 	struct finch_transaction_s *t = _xpc_object_alloc(&_xpc_type_transaction, sizeof(*t));
 	t->name = description ? strdup(description) : NULL;
+	_xpc_transaction_hold();
 	return t;
 }
 
@@ -635,46 +646,8 @@ os_transaction_copy_description(os_transaction_t transaction)
 	return strdup(transaction->name ? transaction->name : "");
 }
 
-void
-xpc_transaction_begin(void)
-{
-}
-
-void
-xpc_transaction_end(void)
-{
-}
-
-void xpc_transaction_exit_clean(void);
-void xpc_transactions_enable(void);
-void xpc_transaction_exit_clean(void) {}
-void xpc_transactions_enable(void) {}
-
 typedef void *vproc_t;
-typedef void *vproc_transaction_t;
-vproc_transaction_t vproc_transaction_begin(vproc_t vp);
-void vproc_transaction_end(vproc_t vp, vproc_transaction_t vpt);
-void _vproc_transaction_try_exit(int status);
 void *vproc_swap_string(vproc_t vp, int key, const char *inval, char **outval);
-
-vproc_transaction_t
-vproc_transaction_begin(vproc_t vp)
-{
-	(void)vp;
-	return (vproc_transaction_t)vproc_transaction_begin;   /* non-NULL token */
-}
-
-void
-vproc_transaction_end(vproc_t vp, vproc_transaction_t vpt)
-{
-	(void)vp; (void)vpt;
-}
-
-void
-_vproc_transaction_try_exit(int status)
-{
-	(void)status;
-}
 
 void *
 vproc_swap_string(vproc_t vp, int key, const char *inval, char **outval)
@@ -828,10 +801,7 @@ xpc_mach_send_create_with_disposition(mach_port_t port, mach_msg_type_name_t dis
 #pragma mark - Connection extras
 
 char *xpc_connection_copy_bundle_id(xpc_connection_t connection);
-void xpc_connection_kill(xpc_connection_t connection, int signal);
 void xpc_connection_send_notification(xpc_connection_t connection, xpc_object_t message);
-void xpc_connection_set_bootstrap(xpc_connection_t connection, xpc_object_t bootstrap);
-void xpc_connection_set_instance(xpc_connection_t connection, uuid_t instance);
 void xpc_connection_set_legacy(xpc_connection_t connection);
 void xpc_connection_set_privileged(xpc_connection_t connection);
 
@@ -843,32 +813,13 @@ xpc_connection_copy_bundle_id(xpc_connection_t connection)
 }
 
 void
-xpc_connection_kill(xpc_connection_t connection, int sig)
-{
-	pid_t pid = xpc_connection_get_pid(connection);
-	if (pid > 0) {
-		kill(pid, sig);
-	}
-}
-
-void
 xpc_connection_send_notification(xpc_connection_t connection, xpc_object_t message)
 {
 	xpc_connection_send_message(connection, message);
 }
 
-/* Launchd-domain and instance routing: Finch has a single bootstrap domain. */
-void xpc_connection_set_bootstrap(xpc_connection_t c, xpc_object_t b) { (void)c; (void)b; }
-void xpc_connection_set_instance(xpc_connection_t c, uuid_t i) { (void)c; (void)i; }
 void xpc_connection_set_legacy(xpc_connection_t c) { (void)c; }
 void xpc_connection_set_privileged(xpc_connection_t c) { (void)c; }
-
-char *
-xpc_connection_copy_invalidation_reason(xpc_connection_t connection)
-{
-	(void)connection;
-	return NULL;
-}
 
 /* FINCH-NOT-YET: code-signing requirements can't be evaluated; refuse rather
  * than pretend to enforce. */
@@ -942,7 +893,12 @@ xpc_object_t xpc_create_with_format(const char *format, ...);
 char *xpc_copy_short_description(xpc_object_t o) { return xpc_copy_description(o); }
 char *xpc_dictionary_copy_basic_description(xpc_object_t o) { return xpc_copy_description(o); }
 char *xpc_inspect_copy_description(xpc_object_t o) { return xpc_copy_description(o); }
-const char *xpc_strerror(int error) { return strerror(error); }
+
+const char *
+xpc_strerror(int error)
+{
+	return error == XPC_EBADACTION ? "Service does not support the specified action" : strerror(error);
+}
 
 /* Finch strings own their bytes; "no copy" still copies (always safe). */
 xpc_object_t xpc_string_create_no_copy(const char *string) { return xpc_string_create(string); }
@@ -957,19 +913,15 @@ xpc_create_with_format(const char *format, ...)
 
 #pragma mark - Identity, bootstrap and launchd SPI
 
-xpc_object_t xpc_copy_bootstrap(void);
 char *xpc_copy_code_signing_identity_for_token(audit_token_t *token);
 xpc_object_t xpc_copy_entitlements_data_for_token(audit_token_t *token);
 xpc_object_t _xpc_runtime_get_entitlements_data(void);
 Class xpc_get_class4NSXPC(xpc_type_t type);
-void xpc_add_bundle(const char *path, unsigned int flags);
 void xpc_handle_service(void *handler);
 
-xpc_object_t xpc_copy_bootstrap(void) { return NULL; }
 char *xpc_copy_code_signing_identity_for_token(audit_token_t *token) { (void)token; return NULL; }
 xpc_object_t xpc_copy_entitlements_data_for_token(audit_token_t *token) { (void)token; return NULL; }
 xpc_object_t _xpc_runtime_get_entitlements_data(void) { return NULL; }
-void xpc_add_bundle(const char *path, unsigned int flags) { (void)path; (void)flags; }
 void xpc_handle_service(void *handler) { (void)handler; }
 
 /* NSXPC asks libxpc for the class of an XPC type; types are classes. */
@@ -977,27 +929,6 @@ Class
 xpc_get_class4NSXPC(xpc_type_t type)
 {
 	return (Class)type;
-}
-
-/* xpc_main: become the XPC service named by the environment, serve forever. */
-void
-xpc_main(xpc_connection_handler_t handler)
-{
-	const char *name = getenv("XPC_SERVICE_NAME");
-	xpc_connection_t l = name ? xpc_connection_create_mach_service(name, NULL,
-	    XPC_CONNECTION_MACH_SERVICE_LISTENER) : NULL;
-
-	if (l == NULL) {
-		fprintf(stderr, "xpc_main: no service to check in (XPC_SERVICE_NAME unset or unknown)\n");
-		exit(EXIT_FAILURE);
-	}
-	xpc_connection_set_event_handler(l, ^(xpc_object_t peer) {
-		if (xpc_get_type(peer) == XPC_TYPE_CONNECTION) {
-			handler((xpc_connection_t)peer);
-		}
-	});
-	xpc_connection_resume(l);
-	dispatch_main();
 }
 
 kern_return_t bootstrap_look_up3(mach_port_t bp, const name_t name, mach_port_t *sp, pid_t pid,
@@ -1167,7 +1098,6 @@ char *xpc_copy_clean_description(xpc_object_t object);
 xpc_object_t xpc_copy_event(const char *stream, const char *name);
 xpc_object_t xpc_coalition_copy_info(uint64_t coalition_id);
 void os_transaction_needs_more_time(os_transaction_t transaction);
-void xpc_transaction_try_exit_clean(void);
 
 /* The string cache only deduplicates key strings; the result is the same. */
 xpc_object_t
@@ -1187,7 +1117,6 @@ xpc_object_t xpc_coalition_copy_info(uint64_t coalition_id) { (void)coalition_id
 
 /* Finch doesn't idle-exit processes, so there's no deadline to extend or exit to try. */
 void os_transaction_needs_more_time(os_transaction_t t) { (void)t; }
-void xpc_transaction_try_exit_clean(void) {}
 
 /*
  * reboot3(): the service manager's reboot/halt entry point (reboot(8),

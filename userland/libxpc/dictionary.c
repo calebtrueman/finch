@@ -165,6 +165,9 @@ _xpc_dictionary_dispose(struct _xpc_dictionary_s *d)
 	if (d->connection) {
 		xpc_release(d->connection);
 	}
+	if (d->transaction) {
+		_xpc_transaction_drop();
+	}
 }
 
 size_t
@@ -347,6 +350,10 @@ xpc_dictionary_create_reply(xpc_object_t original)
 	reply->reply_port = req->reply_port;
 	reply->reply_msgid = XPC_MSGID_REPLY;
 	req->reply_port = MACH_PORT_NULL;
+	if (req->transaction) {
+		reply->transaction = true;
+		_xpc_transaction_hold();
+	}
 	return reply;
 }
 

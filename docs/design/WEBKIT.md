@@ -151,13 +151,12 @@ feature, but not every use checks that the framework loaded, so each needs readi
 
 WebKit can't draw a page in the app's own process: `WKWebView` always starts the others.
 
-1. **Services in a framework.** finch-init starts an XPC service only from the calling app's
-   own `Contents/XPCServices`, and refuses any other path. WebKit's are in
-   `WebKit.framework`.
-2. **Several instances of one service.** WebKit asks for a new WebContent process with
-   `xpc_connection_set_oneshot_instance`, which Finch's libxpc lacks; its
-   `xpc_connection_set_instance` and `xpc_connection_set_bootstrap` do nothing, and
-   finch-init runs one job per service and user. Every page would share one process.
+1. **Services in a framework.** Done: finch-init starts the services of frameworks the app
+   has loaded, so `WebKit.framework`'s are found ([XPC.md](XPC.md), "XPC services").
+2. **Several instances of one service.** Done: `xpc_connection_set_oneshot_instance`,
+   `xpc_connection_set_instance` and `xpc_connection_set_bootstrap` work, with `RunLoopType`
+   `NSRunLoop` and `_MultipleInstances` as WebKit's services have them. Tested with small
+   services, not with WebKit's own.
 3. **Showing another process's layers.** The app shows a page's layers through `CAContext`
    and `CALayerHost`. Finch's contexts have no identifier another process can use, because
    there is no render server. The other route, WebKit's remote layer tree, sends layer
@@ -207,7 +206,7 @@ until the missing symbols exist.
    none of the process work below, and it proves WebCore on Finch's frameworks. A host test
    can compare its text, layout and pixels with Apple's.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
-   and one-shot instances, in finch-init and libxpc.
+   and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit.
 4. **WebKit's own gaps**, then `WKWebView` with a local page, using the remote layer tree and
    IOSurfaces, and the GPU process off at first if the settings allow it.
 5. **The network process** over Finch's CFNetwork and Network, for pages from the web.

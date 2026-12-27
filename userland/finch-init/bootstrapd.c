@@ -8,7 +8,7 @@
  * bootstrap_look_up, bootstrap_check_in and XPC Mach-service connections work
  * unchanged.
  *
- * Two kinds of service:
+ * Three kinds of service:
  *
  *   Declared (a job's MachServices). The name exists from the moment the job
  *   is loaded: finch-init allocates the port and holds its receive right, so
@@ -21,6 +21,9 @@
  *   job restarts. Requests are dropped only when a job fails before that
  *   service has ever checked in, so clients do not wait forever for a server
  *   that never started.
+ *
+ *   Private (an XPC service's, services.c). Declared, but no look-up finds it:
+ *   the job manager gives its port to the process it belongs to.
  *
  *   Dynamic (checked in by any process, no declaration). check_in creates
  *   it; it disappears when its owner's receive right is destroyed. A process
@@ -92,7 +95,8 @@ struct domain {
 	struct domain *next;
 };
 
-static struct domain *domains;  /* the system domain is last */
+static struct domain *domains;
+static struct domain private_services;   /* bootstrapd_declare_private(): a domain without a port */
 static dispatch_queue_t queue;
 static struct bootstrapd_hooks hooks;
 static mach_port_t demand_set;       /* held declared ports waiting for a first message */
@@ -154,11 +158,34 @@ find_port(mach_port_t port)
 	return NULL;
 }
 
+/* The private service `name` of the job that process `pid` runs. */
+static struct service *
+find_private(const char *name, pid_t pid)
+{
+	for (struct service *s = private_services.services; s != NULL; s = s->next) {
+		if (strcmp(s->name, name) == 0 && hooks.may_check_in != NULL && hooks.may_check_in(s->owner, pid)) {
+			return s;
+		}
+	}
+	return NULL;
+}
+
+static struct service *
+find_owner(void *owner)
+{
+	for (struct domain *d = domains; d != NULL; d = d->next) {
+		for (struct service *s = d->services; s != NULL; s = s->next) {
+			if (s->owner == owner) return s;
+		}
+	}
+	return NULL;
+}
+
 static struct domain *
 domain_for_port(mach_port_t port)
 {
 	for (struct domain *d = domains; d != NULL; d = d->next) {
-		if (d->port == port) {
+		if (d->port == port && d != &private_services) {
 			return d;
 		}
 	}
@@ -185,10 +212,13 @@ disarm(struct service *s)
 static kern_return_t
 check_in(struct domain *d, const char *name, pid_t pid, xpc_object_t reply, struct service **checked_in)
 {
-	struct service *s = find_in(d, name);
+	struct service *s = find_private(name, pid);
 	mach_port_t port, previous = MACH_PORT_NULL;
 	xpc_object_t recv;
 
+	if (s == NULL) {
+		s = find_in(d, name);
+	}
 	if (s != NULL && s->owner != NULL) {
 		if (!s->held) {
 			return BOOTSTRAP_SERVICE_ACTIVE;
@@ -388,21 +418,61 @@ handle(struct domain *d, xpc_object_t request)
 
 #pragma mark - Declared services
 
+static int declare(struct domain *d, const char *name, void *owner);
+
 int
 bootstrapd_declare(mach_port_t domain, const char *name, void *owner)
 {
 	struct domain *d = domain_for_port(domain);
-	struct service *s;
-	mach_port_t port;
 
 	if (d == NULL) {
 		return ESRCH;
 	}
-	if (strnlen(name, sizeof(name_t)) >= sizeof(name_t)) {
-		return EINVAL;
-	}
 	if (find_in(d, name) != NULL) {
 		return EEXIST;   /* a name in the parent may be shadowed, as in launchd */
+	}
+	return declare(d, name, owner);
+}
+
+int
+bootstrapd_declare_private(const char *name, void *owner)
+{
+	return declare(&private_services, name, owner);
+}
+
+mach_port_t
+bootstrapd_port(void *owner)
+{
+	struct service *s = find_owner(owner);
+	return s != NULL ? s->port : MACH_PORT_NULL;
+}
+
+bool
+bootstrapd_held(void *owner)
+{
+	struct service *s = find_owner(owner);
+	return s != NULL && s->held;
+}
+
+bool
+bootstrapd_idle(void *owner)
+{
+	struct service *s = find_owner(owner);
+	mach_port_status_t st;
+	mach_msg_type_number_t n = MACH_PORT_RECEIVE_STATUS_COUNT;
+
+	return s != NULL && s->held && mach_port_get_attributes(mach_task_self(), s->port,
+	    MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&st, &n) == KERN_SUCCESS && st.mps_msgcount == 0;
+}
+
+static int
+declare(struct domain *d, const char *name, void *owner)
+{
+	struct service *s;
+	mach_port_t port;
+
+	if (strnlen(name, sizeof(name_t)) >= sizeof(name_t)) {
+		return EINVAL;
 	}
 	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS) {
 		return ENOMEM;
@@ -606,6 +676,12 @@ port_returned(void)
 	}
 }
 
+void
+bootstrapd_take_returned(void)
+{
+	port_returned();
+}
+
 #pragma mark - Threads
 
 static void *
@@ -752,6 +828,10 @@ bootstrapd_start(dispatch_queue_t q, const struct bootstrapd_hooks *h, void *con
 	pthread_detach(thread);
 	/* Domains are created on the queue, like every other registry change. */
 	__block mach_port_t port;
-	dispatch_sync(q, ^{ port = domain_create(NULL, context); });
+	dispatch_sync(q, ^{
+		port = domain_create(NULL, context);
+		private_services.next = domains;
+		domains = &private_services;
+	});
 	return port;
 }

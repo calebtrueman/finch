@@ -96,6 +96,10 @@
        (global-name "com.apple.lsd.mapdb")
        (global-name "com.apple.pasteboard.1"))
 
+;;; XPC services by name. finch-init decides which the app has: those of its own bundle
+;;; (that it can't write to) and the system's.
+(allow mach-lookup (xpc-service-name-prefix ""))
+
 ;;; Network: outgoing connections and incoming ones, each by its entitlement.
 (if (entitlement "com.apple.security.network.client")
     (allow network-outbound system-socket))

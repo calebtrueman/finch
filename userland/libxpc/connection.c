@@ -14,19 +14,22 @@
  * every event handler call happens, and a dispatch source on its receive
  * port. Death detection uses Mach notifications: a client watches S with a
  * dead-name notification; a peer watches S with a no-senders notification.
+ *
+ * A client of an XPC service (a .xpc bundle, by name) gets its port from
+ * service.c when it's resumed, and sends the handshake with its first message:
+ * that's what starts the service.
  */
 
 #include <Block.h>
-#include <dirent.h>
-#include <fcntl.h>
-#include <limits.h>
 #include <servers/bootstrap.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <bsm/audit.h>
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,10 +43,19 @@ struct xpc_connection_s {
 	enum xpc_conn_kind kind;
 	char *name;                     /* service name, or NULL */
 	bool from_endpoint;             /* client of an endpoint (no reconnect) */
+	bool service;                   /* client of an XPC service (service.c) */
+	bool has_instance;              /* ... of the instance `instance` */
+	bool oneshot;                   /* ... which ends with its first process */
+	bool spent;                     /* ... and has been connected to */
+	bool counted;                   /* peer: one of the XPC service's clients */
 	bool connected;                 /* client: handshake sent */
 	bool canceled;
 	bool activated;                 /* resumed at least once */
 	int suspend_count;              /* starts at 1 (created suspended) */
+	uuid_t instance;
+	xpc_object_t bootstrap;         /* service: xpc_connection_set_bootstrap() */
+	char *reason;                   /* why it was invalidated */
+	struct xpc_connection_s *next_peer;   /* live_peers, while `source` exists */
 
 	mach_port_t service_port;       /* client: send right to the listener */
 	mach_port_t send_port;          /* client: S (send); peer: C (send) */
@@ -65,6 +77,11 @@ static void _xpc_connection_deliver(struct xpc_connection_s *c, xpc_object_t eve
 static void _xpc_connection_start_source(struct xpc_connection_s *c);
 static void _xpc_connection_teardown(struct xpc_connection_s *c);
 static void _xpc_connection_activate(struct xpc_connection_s *c);
+static void _xpc_connection_invalidate(struct xpc_connection_s *c, const char *fmt, ...) __printflike(2, 3);
+
+/* Every peer with a source, which holds a reference to it as long as it's here. */
+static os_unfair_lock peers_lock = OS_UNFAIR_LOCK_INIT;
+static struct xpc_connection_s *live_peers;
 
 #pragma mark - Lifecycle
 
@@ -99,6 +116,13 @@ _xpc_connection_dispose(xpc_object_t obj)
 		c->finalizer(c->context);
 	}
 	_xpc_connection_teardown(c);
+	if (c->counted) {   /* released without having been canceled */
+		_xpc_service_peer_went();
+	}
+	if (c->bootstrap) {
+		xpc_release(c->bootstrap);
+	}
+	free(c->reason);
 	if (c->handler) {
 		Block_release(c->handler);
 	}
@@ -136,72 +160,6 @@ _xpc_connection_teardown(struct xpc_connection_s *c)
 
 #pragma mark - Creation
 
-xpc_object_t xpc_create_from_plist(const void *data, size_t length);
-int _NSGetExecutablePath(char *buf, uint32_t *bufsize);
-
-/* Whether the .xpc bundle at `path` serves `name` (its CFBundleIdentifier). */
-static bool
-_xpc_bundle_serves(const char *path, const char *name)
-{
-	char plist_path[PATH_MAX];
-	struct stat st;
-	xpc_object_t info = NULL;
-	bool serves = false;
-	char *buf;
-	int fd;
-
-	snprintf(plist_path, sizeof(plist_path), "%s/Contents/Info.plist", path);
-	if ((fd = open(plist_path, O_RDONLY | O_CLOEXEC)) < 0) return false;
-	if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < (1 << 20) && (buf = malloc((size_t)st.st_size)) != NULL) {
-		if (read(fd, buf, (size_t)st.st_size) == st.st_size) info = xpc_create_from_plist(buf, (size_t)st.st_size);
-		free(buf);
-	}
-	close(fd);
-	if (info != NULL) {
-		const char *id = xpc_get_type(info) == XPC_TYPE_DICTIONARY ?
-		    xpc_dictionary_get_string(info, "CFBundleIdentifier") : NULL;
-		serves = id != NULL && strcmp(id, name) == 0;
-		xpc_release(info);
-	}
-	return serves;
-}
-
-/* If the main executable's app has an XPC service `name` in Contents/XPCServices,
- * have finch-init load its job (once per domain; later calls find it there). */
-static void
-_xpc_app_service_load(const char *name)
-{
-	char exe[PATH_MAX], dir[PATH_MAX], path[PATH_MAX];
-	uint32_t size = sizeof(exe);
-	const char *macos;
-	struct dirent *e;
-	DIR *services;
-
-	if (_NSGetExecutablePath(exe, &size) != 0 || (macos = strstr(exe, "/Contents/MacOS/")) == NULL) {
-		return;
-	}
-	snprintf(dir, sizeof(dir), "%.*s/Contents/XPCServices", (int)(macos - exe), exe);
-	if ((services = opendir(dir)) == NULL) {
-		return;
-	}
-	while ((e = readdir(services)) != NULL) {
-		size_t n = strlen(e->d_name);
-		if (n < 5 || strcmp(e->d_name + n - 4, ".xpc") != 0) continue;
-		snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-		if (_xpc_bundle_serves(path, name)) {
-			xpc_object_t req = xpc_dictionary_create(NULL, NULL, 0), reply = NULL;
-			xpc_dictionary_set_string(req, "op", "xpc-service");
-			xpc_dictionary_set_string(req, "path", path);
-			if (_xpc_pipe_routine_port(bootstrap_port, XPC_MSGID_PIPE_ROUTINE, req, &reply, NULL) == 0) {
-				xpc_release(reply);
-			}
-			xpc_release(req);
-			break;
-		}
-	}
-	closedir(services);
-}
-
 xpc_connection_t
 xpc_connection_create(const char *name, dispatch_queue_t targetq)
 {
@@ -209,10 +167,10 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	mach_port_t port;
 
 	if (name != NULL) {
-		/* An XPC service in the app's bundle: finch-init starts it on demand
-		 * as the Mach service of that name (as launchd's per-app domain does). */
-		_xpc_app_service_load(name);
-		return xpc_connection_create_mach_service(name, targetq, 0);
+		/* An XPC service, looked up on resume. Never a Mach service. */
+		c = _xpc_connection_alloc(XPC_CONN_CLIENT, name, targetq);
+		c->service = true;
+		return (xpc_connection_t)c;
 	}
 	/* Anonymous listener: a fresh receive right; reach it via an endpoint. */
 	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS) {
@@ -274,11 +232,131 @@ xpc_endpoint_create(xpc_connection_t connection)
 	return (xpc_endpoint_t)_xpc_endpoint_adopt(c->recv_port);
 }
 
+#pragma mark - XPC service instances
+
+static void __attribute__((noreturn))
+_xpc_connection_misuse(const char *what)
+{
+	fprintf(stderr, "XPC API misuse: %s\n", what);
+	abort();
+}
+
+void xpc_connection_set_instance(xpc_connection_t connection, uuid_t instance);
+void xpc_connection_set_oneshot_instance(xpc_connection_t connection, uuid_t instance);
+void xpc_connection_get_instance(xpc_connection_t connection, uuid_t instance);
+void xpc_connection_set_bootstrap(xpc_connection_t connection, xpc_object_t bootstrap);
+void xpc_connection_kill(xpc_connection_t connection, int sig);
+char *xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
+
+static void
+_xpc_connection_set_instance(struct xpc_connection_s *c, const uuid_t instance, bool oneshot)
+{
+	if (c->kind == XPC_CONN_LISTENER) {
+		_xpc_connection_misuse("setting the instance of a listener");
+	}
+	if (c->kind == XPC_CONN_PEER || c->activated) {
+		_xpc_connection_misuse("setting the instance of a live connection");
+	}
+	uuid_copy(c->instance, instance);
+	c->has_instance = true;
+	c->oneshot = oneshot;
+}
+
+/* Connect to the service's process with this uuid, started for it if there's none.
+ * The service's bundle must say _MultipleInstances. */
+void
+xpc_connection_set_instance(xpc_connection_t connection, uuid_t instance)
+{
+	_xpc_connection_set_instance((struct xpc_connection_s *)connection, instance, false);
+}
+
+/* The same, but the instance isn't started again after its process ends: the
+ * connection is then invalid. */
+void
+xpc_connection_set_oneshot_instance(xpc_connection_t connection, uuid_t instance)
+{
+	_xpc_connection_set_instance((struct xpc_connection_s *)connection, instance, true);
+}
+
+/* The uuid set above; zeros if there's none. */
+void
+xpc_connection_get_instance(xpc_connection_t connection, uuid_t instance)
+{
+	uuid_copy(instance, ((struct xpc_connection_s *)connection)->instance);
+}
+
+/* A dictionary the service's process gets from xpc_copy_bootstrap(). It's passed on
+ * when the service is looked up, so set it before resuming. */
+void
+xpc_connection_set_bootstrap(xpc_connection_t connection, xpc_object_t bootstrap)
+{
+	struct xpc_connection_s *c = (struct xpc_connection_s *)connection;
+	xpc_object_t old;
+
+	if (bootstrap != NULL && xpc_get_type(bootstrap) != XPC_TYPE_DICTIONARY) {
+		_xpc_connection_misuse("the bootstrap object must be a dictionary");
+	}
+	os_unfair_lock_lock(&c->lock);
+	old = c->bootstrap;
+	c->bootstrap = bootstrap ? xpc_retain(bootstrap) : NULL;
+	os_unfair_lock_unlock(&c->lock);
+	if (old != NULL) {
+		xpc_release(old);
+	}
+}
+
+/* Signal the process at the other end. For an XPC service that's whichever process
+ * serves it now, so this works before a reply came and after canceling. */
+void
+xpc_connection_kill(xpc_connection_t connection, int sig)
+{
+	struct xpc_connection_s *c = (struct xpc_connection_s *)connection;
+	pid_t pid = xpc_connection_get_pid(connection);
+
+	if (c->service) {
+		_xpc_service_kill(c->name, c->has_instance ? c->instance : NULL, sig);
+	} else if (pid > 0) {
+		kill(pid, sig);
+	}
+}
+
+/* Why the connection is invalid (to free), or NULL if it isn't. */
+char *
+xpc_connection_copy_invalidation_reason(xpc_connection_t connection)
+{
+	struct xpc_connection_s *c = (struct xpc_connection_s *)connection;
+	char *reason;
+
+	os_unfair_lock_lock(&c->lock);
+	reason = c->reason ? strdup(c->reason) : NULL;
+	os_unfair_lock_unlock(&c->lock);
+	return reason;
+}
+
 #pragma mark - Client connect (handshake)
+
+/* Get the listener's port if there's none yet. Called with c->lock held; returns 0
+ * or an error for xpc_strerror(). */
+static int
+_xpc_connection_look_up_locked(struct xpc_connection_s *c)
+{
+	if (MACH_PORT_VALID(c->service_port)) {
+		return 0;
+	}
+	if (c->service) {
+		return _xpc_service_look_up(c->name, c->has_instance ? c->instance : NULL, c->oneshot,
+		    c->bootstrap, &c->service_port);
+	}
+	if (c->from_endpoint || c->name == NULL ||
+	    bootstrap_look_up(bootstrap_port, c->name, &c->service_port) != KERN_SUCCESS) {
+		return ESRCH;
+	}
+	return 0;
+}
 
 /* Called with c->lock held. */
 static bool
-_xpc_connection_connect_locked(struct xpc_connection_s *c)
+_xpc_connection_connect_locked(struct xpc_connection_s *c, int *error)
 {
 	mach_port_t S = MACH_PORT_NULL, C = MACH_PORT_NULL, prev;
 	kern_return_t kr;
@@ -291,11 +369,8 @@ _xpc_connection_connect_locked(struct xpc_connection_s *c)
 	if (c->connected || c->canceled) {
 		return c->connected;
 	}
-	if (!MACH_PORT_VALID(c->service_port)) {
-		if (c->from_endpoint || c->name == NULL ||
-		    bootstrap_look_up(bootstrap_port, c->name, &c->service_port) != KERN_SUCCESS) {
-			return false;
-		}
+	if ((*error = _xpc_connection_look_up_locked(c)) != 0) {
+		return false;
 	}
 	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &S) != KERN_SUCCESS ||
 	    mach_port_insert_right(mach_task_self(), S, S, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS ||
@@ -332,25 +407,37 @@ _xpc_connection_connect_locked(struct xpc_connection_s *c)
 	}
 	c->send_port = S;
 	c->recv_port = C;
-	c->connected = true;
+	c->connected = c->spent = true;
 	return true;
 }
 
 static bool
 _xpc_connection_ensure_connected(struct xpc_connection_s *c)
 {
-	bool ok;
-	bool start = false;
+	bool ok, start = false, over = false;
+	int error = 0;
 
 	os_unfair_lock_lock(&c->lock);
 	if (c->kind != XPC_CONN_CLIENT) {
 		ok = !c->canceled;
+	} else if (c->oneshot && c->spent && !c->connected) {
+		ok = false;
+		over = true;
 	} else {
 		bool was = c->connected;
-		ok = _xpc_connection_connect_locked(c);
+		ok = _xpc_connection_connect_locked(c, &error);
+		if (!ok && error == 0 && c->service && !c->canceled) {
+			/* The service was removed since it was looked up: once more. */
+			ok = _xpc_connection_connect_locked(c, &error);
+		}
 		start = ok && !was;
 	}
 	os_unfair_lock_unlock(&c->lock);
+	if (over) {
+		_xpc_connection_invalidate(c, "The one-shot instance has exited");
+	} else if (error != 0 && c->service) {
+		_xpc_connection_invalidate(c, "Connection init failed at lookup with error %d - %s", error, xpc_strerror(error));
+	}
 	if (start) {
 		_xpc_connection_start_source(c);
 	}
@@ -368,6 +455,10 @@ _xpc_connection_set_remote(xpc_object_t dict, struct xpc_connection_s *c, mach_m
 	 * message's kernel-supplied identity even if another message arrives. */
 	d->audit = c->audit;
 	d->has_audit = true;
+	if (c->kind == XPC_CONN_PEER) {
+		d->transaction = true;   /* a client's message: don't exit before it's dealt with */
+		_xpc_transaction_hold();
+	}
 
 	if (MACH_PORT_VALID(h->msgh_remote_port) &&
 	    MACH_MSGH_BITS_REMOTE(h->msgh_bits) == MACH_MSG_TYPE_PORT_SEND_ONCE) {
@@ -405,6 +496,10 @@ _xpc_listener_accept(struct xpc_connection_s *listener, mach_msg_header_t *h)
 	    0, peer->recv_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
 	if (MACH_PORT_VALID(prev)) {
 		mach_port_deallocate(mach_task_self(), prev);
+	}
+	if (_xpc_service_is_listener((xpc_connection_t)listener)) {
+		peer->counted = true;
+		_xpc_service_peer_came();
 	}
 	_xpc_connection_deliver(listener, (xpc_object_t)peer);   /* consumes */
 }
@@ -484,13 +579,13 @@ _xpc_connection_receive(struct xpc_connection_s *c)
 				free(h);
 				return;
 			}
-			xpc_connection_cancel((xpc_connection_t)c);
+			_xpc_connection_invalidate(c, "The listener's process has exited or canceled the connection");
 			free(h);
 			return;
 		}
 		case MACH_NOTIFY_NO_SENDERS:
 			/* Peer: the client is gone. */
-			xpc_connection_cancel((xpc_connection_t)c);
+			_xpc_connection_invalidate(c, "The client has exited or canceled the connection");
 			free(h);
 			return;
 		default:
@@ -515,17 +610,47 @@ _xpc_connection_start_source(struct xpc_connection_s *c)
 	port = c->recv_port;
 	s = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, port, 0, c->queue);
 	c->source = s;
+	xpc_retain((xpc_object_t)c);   /* held by the source until it's canceled */
+	if (c->kind == XPC_CONN_PEER) {
+		os_unfair_lock_lock(&peers_lock);
+		c->next_peer = live_peers;
+		live_peers = c;
+		os_unfair_lock_unlock(&peers_lock);
+	}
 	os_unfair_lock_unlock(&c->lock);
 
-	xpc_retain((xpc_object_t)c);   /* held by the source until it's canceled */
 	dispatch_source_set_event_handler(s, ^{
 		_xpc_connection_receive(c);
 	});
 	dispatch_source_set_cancel_handler(s, ^{
 		mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+		if (c->kind == XPC_CONN_PEER) {
+			os_unfair_lock_lock(&peers_lock);
+			for (struct xpc_connection_s **p = &live_peers; *p != NULL; p = &(*p)->next_peer) {
+				if (*p == c) {
+					*p = c->next_peer;
+					break;
+				}
+			}
+			os_unfair_lock_unlock(&peers_lock);
+		}
 		xpc_release((xpc_object_t)c);
 	});
 	dispatch_resume(s);
+}
+
+/* Tell every client's connection that this process is about to exit. Each holds a
+ * transaction until its handler has run, so it can begin one of its own. */
+XPC_INTERNAL void
+_xpc_connection_terminate_peers(void)
+{
+	os_unfair_lock_lock(&peers_lock);
+	for (struct xpc_connection_s *c = live_peers; c != NULL; c = c->next_peer) {
+		_xpc_transaction_hold();
+		_xpc_connection_deliver(c, (xpc_object_t)XPC_ERROR_TERMINATION_IMMINENT);
+		dispatch_async(c->queue, ^{ _xpc_transaction_drop(); });
+	}
+	os_unfair_lock_unlock(&peers_lock);
 }
 
 /* Call the event handler on the connection queue; consumes `event`. */
@@ -614,16 +739,31 @@ xpc_connection_suspend(xpc_connection_t connection)
 void
 xpc_connection_cancel(xpc_connection_t connection)
 {
-	struct xpc_connection_s *c = (struct xpc_connection_s *)connection;
+	_xpc_connection_invalidate((struct xpc_connection_s *)connection, "xpc_connection_cancel()");
+}
+
+static void
+_xpc_connection_invalidate(struct xpc_connection_s *c, const char *fmt, ...)
+{
 	dispatch_source_t s;
 	mach_port_t send, service, recv;
+	char *reason = NULL;
+	bool counted;
+	va_list ap;
 
+	va_start(ap, fmt);
+	vasprintf(&reason, fmt, ap);
+	va_end(ap);
 	os_unfair_lock_lock(&c->lock);
 	if (c->canceled) {
 		os_unfair_lock_unlock(&c->lock);
+		free(reason);
 		return;
 	}
 	c->canceled = true;
+	c->reason = reason;
+	counted = c->counted;
+	c->counted = false;
 	s = c->source;
 	c->source = NULL;
 	send = c->send_port;
@@ -656,6 +796,9 @@ xpc_connection_cancel(xpc_connection_t connection)
 	}
 	/* The last event a connection's handler sees. */
 	_xpc_connection_deliver(c, (xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
+	if (counted) {
+		_xpc_service_peer_went();
+	}
 }
 
 /* Replies created with xpc_dictionary_create_reply go to their reply right. */
@@ -673,6 +816,10 @@ _xpc_send_reply_if_reply(xpc_object_t message)
 	if (_xpc_message_send(rp, MACH_MSG_TYPE_MOVE_SEND_ONCE, message, XPC_MSGID_REPLY,
 	        MACH_PORT_NULL, 0, 0, MACH_MSG_TIMEOUT_NONE) != MACH_MSG_SUCCESS) {
 		mach_port_deallocate(mach_task_self(), rp);
+	}
+	if (d->transaction) {
+		d->transaction = false;
+		_xpc_transaction_drop();
 	}
 	return true;
 }
@@ -821,11 +968,40 @@ xpc_connection_send_barrier(xpc_connection_t connection, dispatch_block_t barrie
 	});
 }
 
-/* Resuming a client connects it (Apple sends the handshake on resume). */
+XPC_INTERNAL mach_port_t
+_xpc_connection_receive_port(xpc_connection_t connection)
+{
+	struct xpc_connection_s *c = (struct xpc_connection_s *)connection;
+	mach_port_t port;
+
+	os_unfair_lock_lock(&c->lock);
+	port = c->recv_port;
+	os_unfair_lock_unlock(&c->lock);
+	return port;
+}
+
+XPC_INTERNAL dispatch_queue_t
+_xpc_connection_queue(xpc_connection_t connection)
+{
+	return ((struct xpc_connection_s *)connection)->queue;
+}
+
+/* Resuming a client connects it (Apple sends the handshake on resume). An XPC
+ * service is only looked up: its first message starts it. */
 static void
 _xpc_connection_activate(struct xpc_connection_s *c)
 {
-	if (c->kind == XPC_CONN_CLIENT) {
+	if (c->service) {
+		int error;
+
+		os_unfair_lock_lock(&c->lock);
+		error = c->canceled ? 0 : _xpc_connection_look_up_locked(c);
+		os_unfair_lock_unlock(&c->lock);
+		if (error != 0) {
+			_xpc_connection_invalidate(c, "Connection init failed at lookup with error %d - %s",
+			    error, xpc_strerror(error));
+		}
+	} else if (c->kind == XPC_CONN_CLIENT) {
 		_xpc_connection_ensure_connected(c);
 	} else {
 		_xpc_connection_start_source(c);

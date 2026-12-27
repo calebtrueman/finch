@@ -291,10 +291,12 @@ the window server socket the asking app names. Each instance shows one panel
 and exits, so the next starts on the asking app's display.
 `tools/vm/test-textedit.sh` now passes sandboxed, documents and autosaves in
 TextEdit's container and Export as PDF and Print's Save as PDF through the
-panel. An app's own XPC services (Contents/XPCServices) are open to it: secinit
-adds a lookup rule for each one's bundle identifier, which libxpc asks
-finch-init to start, as launchd's per-app domain does (Stickies asks its
-migration service where its notes live; tools/vm/test-stickies.sh).
+panel. The profile allows XPC services by name (`xpc-service-name`, which doesn't
+open any Mach service), and finch-init decides which the app has: its own
+bundle's, if it can't write to them, and the system's ([XPC.md](XPC.md);
+Stickies asks its migration service where its notes live,
+tools/vm/test-stickies.sh). The service doesn't inherit the app's sandbox, as
+on macOS.
 
 Open: app groups, and containers for app extensions and XPC services.
 

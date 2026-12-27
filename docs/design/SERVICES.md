@@ -203,6 +203,9 @@ key (and a `domain` when one is named), with errno results. Anyone may read the 
 domain, and a user may read their own. Changes need an effective uid of 0, taken from the
 request's audit token, except that a user may change their own domain.
 
+XPC services (`.xpc` bundles) are jobs too, but a client's rather than a domain's:
+[XPC.md](XPC.md), "XPC services". `launchctl print pid/<pid>` lists a process's.
+
 ## Shutdown and reboot
 
 `reboot`, `halt` and `shutdown` (system_cmds, built from source) end in `reboot3(howto)`,
@@ -241,6 +244,11 @@ exit.
   the port returns, then sets up a new watch for the next start. This failed-reply
   case also passes in QEMU using the same test job manager and Finch's kernel
   and libxpc (2026-10-17).
+
+- `userland/libxpc/tests/service-test.sh` (host, also with ASan and UBSan) runs
+  finch-init's XPC service code against real clients: its rules, hostile requests, a
+  sandboxed client, and leftover jobs, ports and descriptors. `finch-xpc-multi-test` runs
+  under it, on macOS and in the VM.
 
 - `userland/libxpc/tests/bootstrap-test.c` (host, ASan/UBSan) covers:
   - The registry rules.

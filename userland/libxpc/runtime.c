@@ -289,17 +289,17 @@ _xpc_bundle_dispose(xpc_object_t obj)
 	}
 }
 
-static xpc_object_t
+XPC_INTERNAL xpc_object_t
 _xpc_read_plist_file(const char *path)
 {
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);   /* a FIFO must not block */
 	struct stat st;
 	xpc_object_t o = NULL;
 
 	if (fd < 0) {
 		return NULL;
 	}
-	if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < (16 << 20)) {
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < (16 << 20)) {
 		char *buf = malloc((size_t)st.st_size);
 		if (buf && read(fd, buf, (size_t)st.st_size) == st.st_size) {
 			o = xpc_create_from_plist(buf, (size_t)st.st_size);
