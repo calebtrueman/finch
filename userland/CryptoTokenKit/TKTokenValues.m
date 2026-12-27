@@ -357,6 +357,59 @@ static TKTokenKeychainItem *TKFindKeychainItem(NSArray *items, id objectID, Clas
 - (void)setDelegate:(id<TKTokenDriverDelegate>)delegate { TKSetWeak(self, &TKDriverDelegateKey, delegate); }
 @end
 
+/* A card in a reader's slot. Finch has no slots, so it makes none; what a program makes or derives from the class
+ * itself is a card that isn't there. */
+@implementation TKSmartCard
+
+@synthesize allowedProtocols = _allowedProtocols, sensitive = _sensitive, context = _context;
+
+- (instancetype)init
+{
+    if ((self = [super init]))
+        _allowedProtocols = TKSmartCardProtocolAny;
+    return self;
+}
+
+- (void)dealloc
+{
+    [_context release];
+    [super dealloc];
+}
+
+- (TKSmartCardSlot *)slot { return nil; }
+- (BOOL)valid { return NO; }
+- (TKSmartCardProtocol)currentProtocol { return TKSmartCardProtocolNone; }
+
+- (void)beginSessionWithReply:(void (^)(BOOL success, NSError *error))reply
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ reply(NO, TKMissingObjectError()); });
+}
+
+- (void)transmitRequest:(NSData *)request reply:(void (^)(NSData *response, NSError *error))reply
+{
+    (void)request;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ reply(nil, TKMissingObjectError()); });
+}
+
+- (void)endSession { }
+
+/* (nil where the reader has no way to enter a PIN of its own) */
+- (TKSmartCardUserInteractionForSecurePINVerification *)userInteractionForSecurePINVerificationWithPINFormat:(TKSmartCardPINFormat *)format
+    APDU:(NSData *)APDU PINByteOffset:(NSInteger)offset
+{
+    (void)format, (void)APDU, (void)offset;
+    return nil;
+}
+
+- (TKSmartCardUserInteractionForSecurePINChange *)userInteractionForSecurePINChangeWithPINFormat:(TKSmartCardPINFormat *)format
+    APDU:(NSData *)APDU currentPINByteOffset:(NSInteger)current newPINByteOffset:(NSInteger)new
+{
+    (void)format, (void)APDU, (void)current, (void)new;
+    return nil;
+}
+
+@end
+
 @implementation TKSmartCardSlotManager
 
 + (TKSmartCardSlotManager *)defaultManager { return nil; }

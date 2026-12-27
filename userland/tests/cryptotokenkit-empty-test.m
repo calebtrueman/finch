@@ -18,6 +18,14 @@ int main(void)
             [watcher tokenInfoForTokenID:@"finch-test-token-that-is-not-present"] == nil,
             (unsigned long)removalCalls, manager != nil, (unsigned long)manager.slotNames.count,
             [manager slotNamed:@"finch-test-slot"] == nil);
+        TKSmartCard *card = [[TKSmartCard alloc] init];
+        dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+        [card beginSessionWithReply:^(BOOL success, NSError *error) {
+            printf("no card: valid=%d session=%d error=%ld\n", card.valid, success, (long)error.code);
+            dispatch_semaphore_signal(answered);
+        }];
+        if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
+            printf("no card: no answer\n");
     }
     return 0;
 }
