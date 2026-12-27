@@ -271,12 +271,12 @@ _VTH264DecoderDecode(void *context, const uint8_t *bytes, size_t length, VTDecod
     frame->size = ySize + 2 * chromaSize;
     frame->yStride = (size_t)width; frame->uStride = frame->vStride = chromaWidth;
     frame->bitsPerComponent = 8;
-    const int *strides = info.UsrData.sSystemBuffer.iStride;
+    const int *strides = info.UsrData.sSystemBuffer.iStride;    /* (two: both chroma planes have the second) */
     for (int row = 0; row < height; row++)
         memcpy(frame->data + (size_t)row * frame->yStride, planes[0] + (size_t)row * strides[0], (size_t)width);
     for (size_t row = 0; row < chromaHeight; row++) {
         memcpy(frame->data + ySize + row * chromaWidth, planes[1] + row * (size_t)strides[1], chromaWidth);
-        memcpy(frame->data + ySize + chromaSize + row * chromaWidth, planes[2] + row * (size_t)strides[2], chromaWidth);
+        memcpy(frame->data + ySize + chromaSize + row * chromaWidth, planes[2] + row * (size_t)strides[1], chromaWidth);
     }
     return noErr;
 }

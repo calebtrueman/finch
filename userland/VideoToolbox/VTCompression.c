@@ -59,7 +59,10 @@ number_as_double(CFTypeRef value, double *result)
 static int32_t
 default_bitrate(int32_t width, int32_t height)
 {
-    int64_t value = (int64_t)width * height * 4;
+    /* (a fifth of a bit a pixel at 30 frames a second; small pictures need more for their size) */
+    int64_t value = (int64_t)width * height * 6;
+    if (value < 1000000)
+        value = 1000000;
     return value > INT32_MAX ? INT32_MAX : (int32_t)value;
 }
 
