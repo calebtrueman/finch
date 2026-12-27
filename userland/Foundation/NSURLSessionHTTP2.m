@@ -2,6 +2,7 @@
 /*
  * HTTP/2 connections for URL loads (NSURLSessionHTTP2_Finch.h). Framing, HPACK and the streams'
  * state are nghttp2's; here are the socket's thread, the streams' buffers and the session's pool.
+ * HTTP/3's connections (NSURLSessionHTTP3.m) use the same streams and pool.
  *
  * One lock per connection guards everything in it: the nghttp2 session, the TLS session and the
  * streams. Its thread holds the lock except while waiting in poll(), so the socket never blocks.
@@ -16,53 +17,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#import "NSURLSessionHTTP2_Finch.h"
-
-enum {
-    STREAM_WINDOW = 2 << 20,
-    CONNECTION_WINDOW = 16 << 20,
-    IDLE_MILLISECONDS = 60000,
-};
-
-struct HTTP2Stream {
-    HTTP2Connection *connection;
-    HTTP2Stream *next;
-    pthread_cond_t changed;
-    int32_t id;
-    NSTimeInterval timeout;
-    uint64_t progress; /* counts what arrives and what is sent, for the timeout */
-    NSData *upload;
-    size_t uploaded;
-    char **fields; /* the response's headers: name, value, name, ... */
-    size_t fieldCount, fieldRoom;
-    int status;
-    BOOL responded, closed, cancelled, timedOut;
-    uint32_t code; /* when closed */
-    uint8_t *data; /* the body: what has arrived and not been read is [start, end) */
-    size_t start, end, room;
-    int64_t headersSent, headersReceived;
-};
-
-struct HTTP2Connection {
-    pthread_mutex_t lock;
-    int references;
-    Connection socket;
-    nghttp2_session *session;
-    int wake[2];
-    HTTP2Stream *streams;
-    BOOL closing;  /* no new requests */
-    BOOL retiring; /* closes once it has no streams (its session is invalidated) */
-    BOOL unused;   /* (it hasn't had its first request yet) */
-    BOOL dead;    /* the socket and session are gone */
-    const uint8_t *out;
-    size_t outLength;
-};
+#import "NSURLSessionStreams_Finch.h"
 
 typedef struct Origin {
     struct Origin *next;
     NSString *name;
     HTTP2Connection *connection; /* (retained) */
     BOOL connecting, http1;
+    int http3Port;        /* by the origin's Alt-Svc header (0: it hasn't said) */
+    CFAbsoluteTime until; /* it's good until then */
+    CFAbsoluteTime avoid; /* HTTP/3 didn't work where TCP did: don't try until then */
 } Origin;
 
 struct HTTP2Pool {
@@ -74,7 +38,7 @@ struct HTTP2Pool {
 
 #pragma mark - Streams (with the connection's lock)
 
-static void
+void
 stream_clear_fields(HTTP2Stream *s)
 {
     for (size_t i = 0; i < s->fieldCount; i++)
@@ -83,18 +47,98 @@ stream_clear_fields(HTTP2Stream *s)
     s->status = 0;
 }
 
-static void
+void
 stream_progress(HTTP2Stream *s)
 {
     s->progress++;
     pthread_cond_broadcast(&s->changed);
 }
 
-static void
+void
 connection_wake(HTTP2Connection *c)
 {
     if (!c->dead)
         (void)write(c->wake[1], "", 1);
+}
+
+BOOL
+stream_add_field(HTTP2Stream *s, const uint8_t *name, size_t nameLength, const uint8_t *value, size_t valueLength)
+{
+    if (s->fieldCount + 2 > s->fieldRoom) {
+        size_t room = s->fieldRoom ? s->fieldRoom * 2 : 32;
+        char **fields = realloc(s->fields, room * sizeof *fields);
+        if (!fields)
+            return NO;
+        s->fields = fields;
+        s->fieldRoom = room;
+    }
+    char *n = strndup((const char *)name, nameLength), *v = strndup((const char *)value, valueLength);
+    if (!n || !v) {
+        free(n);
+        free(v);
+        return NO;
+    }
+    s->fields[s->fieldCount++] = n;
+    s->fields[s->fieldCount++] = v;
+    return YES;
+}
+
+BOOL
+stream_add_data(HTTP2Stream *s, const uint8_t *data, size_t length)
+{
+    if (s->start && s->end + length > s->room) {
+        memmove(s->data, s->data + s->start, s->end - s->start);
+        s->end -= s->start;
+        s->start = 0;
+    }
+    if (s->end + length > s->room) {
+        size_t room = MAX(s->end + length, s->room ? s->room * 2 : 65536);
+        uint8_t *bigger = realloc(s->data, room);
+        if (!bigger)
+            return NO;
+        s->data = bigger;
+        s->room = room;
+    }
+    memcpy(s->data + s->end, data, length);
+    s->end += length;
+    stream_progress(s);
+    return YES;
+}
+
+void
+stream_close(HTTP2Stream *s, uint32_t code)
+{
+    if (!s->closed) {
+        s->closed = YES;
+        s->code = code;
+    }
+    stream_progress(s);
+}
+
+BOOL
+connection_pipe(HTTP2Connection *c)
+{
+    if (pipe(c->wake) != 0)
+        return NO;
+    for (int i = 0; i < 2; i++) {
+        fcntl(c->wake[i], F_SETFL, O_NONBLOCK);
+        fcntl(c->wake[i], F_SETFD, FD_CLOEXEC);
+    }
+    return YES;
+}
+
+/* Start the connection's thread. */
+BOOL
+connection_start(HTTP2Connection *c, void *(*run)(void *))
+{
+    pthread_attr_t attributes;
+    pthread_t thread;
+    pthread_attr_init(&attributes);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0);
+    int error = pthread_create(&thread, &attributes, run, c);
+    pthread_attr_destroy(&attributes);
+    return !error;
 }
 
 #pragma mark - nghttp2's callbacks (on the connection's thread, with its lock)
@@ -119,23 +163,7 @@ on_header(nghttp2_session *session, const nghttp2_frame *frame, const uint8_t *n
         s->status = atoi((const char *)value);
         return 0;
     }
-    if (s->fieldCount + 2 > s->fieldRoom) {
-        size_t room = s->fieldRoom ? s->fieldRoom * 2 : 32;
-        char **fields = realloc(s->fields, room * sizeof *fields);
-        if (!fields)
-            return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
-        s->fields = fields;
-        s->fieldRoom = room;
-    }
-    char *n = strndup((const char *)name, nameLength), *v = strndup((const char *)value, valueLength);
-    if (!n || !v) {
-        free(n);
-        free(v);
-        return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
-    }
-    s->fields[s->fieldCount++] = n;
-    s->fields[s->fieldCount++] = v;
-    return 0;
+    return stream_add_field(s, name, nameLength, value, valueLength) ? 0 : NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
 }
 
 static int
@@ -178,23 +206,7 @@ on_data(nghttp2_session *session, uint8_t flags, int32_t id, const uint8_t *data
         nghttp2_session_consume_connection(session, length);
         return 0;
     }
-    if (s->start && s->end + length > s->room) {
-        memmove(s->data, s->data + s->start, s->end - s->start);
-        s->end -= s->start;
-        s->start = 0;
-    }
-    if (s->end + length > s->room) {
-        size_t room = MAX(s->end + length, s->room ? s->room * 2 : 65536);
-        uint8_t *bigger = realloc(s->data, room);
-        if (!bigger)
-            return NGHTTP2_ERR_CALLBACK_FAILURE;
-        s->data = bigger;
-        s->room = room;
-    }
-    memcpy(s->data + s->end, data, length);
-    s->end += length;
-    stream_progress(s);
-    return 0;
+    return stream_add_data(s, data, length) ? 0 : NGHTTP2_ERR_CALLBACK_FAILURE;
 }
 
 static int
@@ -203,9 +215,7 @@ on_stream_close(nghttp2_session *session, int32_t id, uint32_t code, void *user)
     HTTP2Stream *s = nghttp2_session_get_stream_user_data(session, id);
     if (!s)
         return 0;
-    s->closed = YES;
-    s->code = code;
-    stream_progress(s);
+    stream_close(s, code);
     return 0;
 }
 
@@ -306,13 +316,8 @@ connection_run(void *argument)
     }
     c->closing = YES;
     c->dead = YES;
-    for (HTTP2Stream *s = c->streams; s; s = s->next) {
-        if (!s->closed) {
-            s->closed = YES;
-            s->code = NGHTTP2_CONNECT_ERROR; /* (cut) */
-        }
-        stream_progress(s);
-    }
+    for (HTTP2Stream *s = c->streams; s; s = s->next)
+        stream_close(s, STREAM_CUT);
     nghttp2_session_del(c->session);
     c->session = NULL;
     conn_close(&c->socket);
@@ -331,16 +336,25 @@ http2_connection_release(HTTP2Connection *c)
     pthread_mutex_unlock(&c->lock);
     if (!last)
         return;
+    if (c->http3)
+        http3_free(c->http3);
     pthread_mutex_destroy(&c->lock);
     free(c);
 }
 
 void
-http2_connection_inspect(HTTP2Connection *c, void (^block)(const Connection *))
+http2_connection_inspect(HTTP2Connection *c, void (^block)(int, uint16_t, uint16_t))
 {
     pthread_mutex_lock(&c->lock);
-    if (!c->dead)
-        block(&c->socket);
+    if (!c->dead) {
+        uint16_t version, suite = 0;
+        const SSL_CIPHER *cipher = c->http3 ? NULL : SSL_get_current_cipher(c->socket.ssl);
+        if (c->http3)
+            http3_cipher(c, &version, &suite);
+        else
+            version = (uint16_t)SSL_version(c->socket.ssl);
+        block(c->socket.fd, version, cipher ? SSL_CIPHER_get_protocol_id(cipher) : suite);
+    }
     pthread_mutex_unlock(&c->lock);
 }
 
@@ -353,13 +367,9 @@ connection_create(const Connection *socket)
     nghttp2_session_callbacks *callbacks = NULL;
     nghttp2_option *option = NULL;
     BOOL piped = NO;
-    if (!c || pipe(c->wake) != 0)
+    if (!c || !connection_pipe(c))
         goto failed;
     piped = YES;
-    for (int i = 0; i < 2; i++) {
-        fcntl(c->wake[i], F_SETFL, O_NONBLOCK);
-        fcntl(c->wake[i], F_SETFD, FD_CLOEXEC);
-    }
     if (nghttp2_session_callbacks_new(&callbacks) || nghttp2_option_new(&option))
         goto failed;
     nghttp2_session_callbacks_set_on_begin_headers_callback(callbacks, on_begin_headers);
@@ -383,14 +393,7 @@ connection_create(const Connection *socket)
     c->unused = YES;
     fcntl(c->socket.fd, F_SETFL, fcntl(c->socket.fd, F_GETFL) | O_NONBLOCK);
     SSL_set_mode(c->socket.ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-    pthread_attr_t attributes;
-    pthread_t thread;
-    pthread_attr_init(&attributes);
-    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-    pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0);
-    int error = pthread_create(&thread, &attributes, connection_run, c);
-    pthread_attr_destroy(&attributes);
-    if (error)
+    if (!connection_start(c, connection_run))
         goto failed;
     nghttp2_session_callbacks_del(callbacks);
     nghttp2_option_del(option);
@@ -419,6 +422,7 @@ http2_request(HTTP2Connection *c, const HTTP2Field *fields, size_t count, NSData
 {
     HTTP2Stream *s = calloc(1, sizeof *s);
     nghttp2_nv *nv = calloc(count, sizeof *nv);
+    BOOL sent = NO;
     if (!s || !nv) {
         free(s);
         free(nv);
@@ -434,8 +438,11 @@ http2_request(HTTP2Connection *c, const HTTP2Field *fields, size_t count, NSData
     pthread_cond_init(&s->changed, NULL);
     nghttp2_data_provider2 provider = {.read_callback = read_upload};
     pthread_mutex_lock(&c->lock);
-    s->id = c->closing ? -1 : nghttp2_submit_request2(c->session, NULL, nv, count, [body length] ? &provider : NULL, s);
-    if (s->id > 0) {
+    if (!c->closing && c->http3)
+        sent = http3_submit(s, fields, count);
+    else if (!c->closing)
+        sent = (s->id = nghttp2_submit_request2(c->session, NULL, nv, count, [body length] ? &provider : NULL, s)) > 0;
+    if (sent) {
         s->next = c->streams;
         c->streams = s;
         c->references++;
@@ -444,7 +451,7 @@ http2_request(HTTP2Connection *c, const HTTP2Field *fields, size_t count, NSData
     }
     pthread_mutex_unlock(&c->lock);
     free(nv);
-    if (s->id > 0)
+    if (sent)
         return s;
     pthread_cond_destroy(&s->changed);
     [s->upload release];
@@ -483,7 +490,7 @@ http2_response(HTTP2Stream *s, void (^header)(const char *, const char *), BOOL 
     while (!s->responded && !s->closed && !s->cancelled && stream_wait(s))
         ;
     NSInteger error = s->responded && !s->cancelled ? 0 : stream_error(s);
-    *retry = error == NSURLErrorNetworkConnectionLost && s->code == NGHTTP2_REFUSED_STREAM;
+    *retry = error == NSURLErrorNetworkConnectionLost && s->code == STREAM_REFUSED;
     pthread_mutex_unlock(&s->connection->lock);
     if (error)
         return error;
@@ -510,8 +517,10 @@ http2_read(HTTP2Stream *s, void *buf, size_t n)
         s->start += (size_t)got;
         if (s->start == s->end)
             s->start = s->end = 0;
-        if (!c->dead) {
-            nghttp2_session_consume(c->session, s->id, (size_t)got);
+        if (!c->dead && c->http3) {
+            http3_consumed(s, (size_t)got);
+        } else if (!c->dead) {
+            nghttp2_session_consume(c->session, (int32_t)s->id, (size_t)got);
             if (nghttp2_session_want_write(c->session))
                 connection_wake(c);
         }
@@ -560,19 +569,25 @@ http2_finish(HTTP2Stream *s)
             *at = s->next;
             break;
         }
-    if (!c->dead) {
+    if (!c->dead && c->http3) {
+        http3_discard(s);
+        connection_wake(c);
+    } else if (!c->dead) {
         /* what nobody will read still counts against the connection's window */
         if (s->end > s->start)
             nghttp2_session_consume_connection(c->session, s->end - s->start);
         if (!s->closed) {
-            nghttp2_session_set_stream_user_data(c->session, s->id, NULL);
-            nghttp2_submit_rst_stream(c->session, NGHTTP2_FLAG_NONE, s->id, NGHTTP2_CANCEL);
+            nghttp2_session_set_stream_user_data(c->session, (int32_t)s->id, NULL);
+            nghttp2_submit_rst_stream(c->session, NGHTTP2_FLAG_NONE, (int32_t)s->id, NGHTTP2_CANCEL);
         }
         connection_wake(c);
     }
     pthread_mutex_unlock(&c->lock);
     stream_clear_fields(s);
     free(s->fields);
+    for (size_t i = 0; i < s->requestCount; i++)
+        free(s->request[i]);
+    free(s->request);
     free(s->data);
     [s->upload release];
     pthread_cond_destroy(&s->changed);
@@ -679,12 +694,10 @@ http2_pool_find(HTTP2Pool *pool, NSString *name)
     return found;
 }
 
-HTTP2Connection *
-http2_pool_connected(HTTP2Pool *pool, NSString *name, Connection *socket, BOOL http1)
+/* (with the pool's lock) The connection attempt is over, with c or nothing. */
+static void
+pool_settle(HTTP2Pool *pool, Origin *o, HTTP2Connection *c, BOOL http1)
 {
-    HTTP2Connection *c = socket ? connection_create(socket) : NULL;
-    pthread_mutex_lock(&pool->lock);
-    Origin *o = pool_origin(pool, name);
     o->connecting = NO;
     o->http1 = http1;
     if (c) {
@@ -696,6 +709,81 @@ http2_pool_connected(HTTP2Pool *pool, NSString *name, Connection *socket, BOOL h
         o->connection = c;
     }
     pthread_cond_broadcast(&pool->changed);
+}
+
+HTTP2Connection *
+http2_pool_connected(HTTP2Pool *pool, NSString *name, Connection *socket, BOOL http1)
+{
+    HTTP2Connection *c = socket ? connection_create(socket) : NULL;
+    pthread_mutex_lock(&pool->lock);
+    pool_settle(pool, pool_origin(pool, name), c, http1);
     pthread_mutex_unlock(&pool->lock);
     return c;
+}
+
+void
+http2_pool_adopt(HTTP2Pool *pool, NSString *name, HTTP2Connection *c)
+{
+    pthread_mutex_lock(&pool->lock);
+    pool_settle(pool, pool_origin(pool, name), c, NO);
+    pthread_mutex_unlock(&pool->lock);
+}
+
+/* RFC 7838, 3: clear, or alternatives, the best first, each protocol="host:port" with parameters. As
+   macOS does, take only the first, and only on the same host. */
+void
+http2_pool_alternative(HTTP2Pool *pool, NSString *name, NSString *host, NSString *header)
+{
+    NSCharacterSet *space = [NSCharacterSet whitespaceCharacterSet];
+    NSScanner *scan = [NSScanner scannerWithString:header];
+    [scan setCharactersToBeSkipped:space];
+    NSString *protocol = nil, *authority = nil;
+    int port = 0;
+    double age = 86400;
+    if ([scan scanUpToString:@"=" intoString:&protocol] && [scan scanString:@"=" intoString:NULL] && [scan scanString:@"\"" intoString:NULL] &&
+        [scan scanUpToString:@"\"" intoString:&authority] && [scan scanString:@"\"" intoString:NULL] &&
+        [[protocol stringByTrimmingCharactersInSet:space] isEqualToString:@"h3"]) {
+        NSRange colon = [authority rangeOfString:@":" options:NSBackwardsSearch];
+        NSString *there = colon.location == NSNotFound ? nil : [authority substringToIndex:colon.location];
+        int number = there ? [[authority substringFromIndex:NSMaxRange(colon)] intValue] : 0;
+        if (there && (![there length] || [there caseInsensitiveCompare:host] == NSOrderedSame) && number > 0 && number < 65536)
+            port = number;
+        while ([scan scanString:@";" intoString:NULL]) {
+            NSString *parameter = nil;
+            [scan scanUpToCharactersFromSet:[NSCharacterSet characterSetWithCharactersInString:@";,"] intoString:&parameter];
+            if ([parameter hasPrefix:@"ma="])
+                age = [[[parameter substringFromIndex:3] stringByTrimmingCharactersInSet:
+                           [NSCharacterSet characterSetWithCharactersInString:@"\""]] doubleValue];
+        }
+    }
+    pthread_mutex_lock(&pool->lock);
+    Origin *o = pool_origin(pool, name);
+    o->http3Port = port;
+    o->until = CFAbsoluteTimeGetCurrent() + age;
+    pthread_mutex_unlock(&pool->lock);
+}
+
+int
+http2_pool_http3_port(HTTP2Pool *pool, NSString *name, int assumed)
+{
+    pthread_mutex_lock(&pool->lock);
+    Origin *o = pool_origin(pool, name);
+    CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
+    int port = time < o->avoid ? 0 : o->http3Port && time < o->until ? o->http3Port : assumed;
+    pthread_mutex_unlock(&pool->lock);
+    return port;
+}
+
+void
+http2_pool_avoid_http3(HTTP2Pool *pool, NSString *name)
+{
+    pthread_mutex_lock(&pool->lock);
+    pool_origin(pool, name)->avoid = CFAbsoluteTimeGetCurrent() + 300;
+    pthread_mutex_unlock(&pool->lock);
+}
+
+BOOL
+http2_connection_http3(HTTP2Connection *c)
+{
+    return c->http3 != NULL;
 }

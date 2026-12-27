@@ -39,6 +39,7 @@
 #import "NSURLSessionCoding_Finch.h"
 #import "NSURLSessionHTTP1_Finch.h"
 #include "NSURLSessionHTTP2_Finch.h"
+#include "NSURLSessionHTTP3_Finch.h"
 
 const int64_t NSURLSessionTransferSizeUnknown = -1;
 const float NSURLSessionTaskPriorityDefault = 0.5f;
@@ -913,6 +914,7 @@ mime_for_extension(NSString *ext)
 }
 
 static NSInteger conn_server_trust(Connection *c, NSURL *url);
+static NSInteger judge_trust(SecTrustRef trust, NSURL *url);
 static NSInteger conn_open_offering(Connection *c, NSURL *url, NSTimeInterval timeout, BOOL http2);
 
 ssize_t
@@ -1113,6 +1115,7 @@ typedef struct {
     HTTP2Pool *pool;
     HTTP1Pool *http1;
     float priority;
+    BOOL whole; /* nobody hears of the body before it's all there */
     BOOL unanswered; /* the last request's connection ended with nothing of a response read */
 } Transfer;
 static __thread Transfer *current_transfer;
@@ -1509,7 +1512,7 @@ http1_exchange(Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, N
     return 0;
 }
 
-/* The same over HTTP/2: *outStream is left with the body to read. retry: the server never
+/* The same over HTTP/2 or 3: *outStream is left with the body to read. retry: the server never
    handled the request. */
 static NSInteger
 http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *in, NSMutableArray *setCookies,
@@ -1533,7 +1536,8 @@ http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *
         }
     }
     if (!hasPriority)
-        [fields addObject:@[ @"priority", [NSString stringWithFormat:@"u=%d, i", http2_urgency(transfer ? transfer->priority : 0.5f)] ]];
+        [fields addObject:@[ @"priority", [NSString stringWithFormat:transfer && transfer->whole ? @"u=%d" : @"u=%d, i",
+                                                               http2_urgency(transfer ? transfer->priority : 0.5f)] ]];
     NSArray *pseudo = @[ @[ @":method", [request HTTPMethod] ], @[ @":scheme", [[url scheme] lowercaseString] ],
                          @[ @":authority", o.authority ], @[ @":path", o.target ] ];
     NSArray<NSArray<NSString *> *> *every = [pseudo arrayByAddingObjectsFromArray:fields];
@@ -1571,16 +1575,14 @@ http2_exchange(HTTP2Connection *c, NSURLRequest *request, NSURL *url, Incoming *
         http2_finish(stream);
         return error;
     }
-    in->version = @"HTTP/2.0";
-    in->protocol = @"h2";
+    BOOL http3 = http2_connection_http3(c);
+    in->version = http3 ? @"HTTP/3" : @"HTTP/2.0";
+    in->protocol = http3 ? @"h3" : @"h2";
     in->rest = [NSData data];
     *outStream = stream;
     return 0;
 }
 
-/* Send the request over the session's HTTP/2 connection to its origin, or a new connection of
-   whichever protocol the server picks, and read the response's head. 0 and one of c (open, HTTP/1.1)
-   and *stream to read the body from, or an NSURLError code. */
 /* How long a connection may wait for another request after a response: 0 when it can't be used again. */
 static NSTimeInterval
 keep_time(const Incoming *in, BOOL handshake)
@@ -1603,6 +1605,62 @@ keep_time(const Incoming *in, BOOL handshake)
     return MIN(MAX(seconds, 0), 60);
 }
 
+static NSString *
+https_origin(NSURL *url)
+{
+    return [NSString stringWithFormat:@"%@:%d", [[url host] lowercaseString], [url port] ? [[url port] intValue] : 443];
+}
+
+/* Begin an HTTP/3 connection, for the metrics too. NULL: the host has no address. */
+static HTTP2Connection *
+begin_http3(NSURL *url, int port)
+{
+    NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
+    struct in6_addr address;
+    const char *host = [[url host] UTF8String];
+    BOOL literal = inet_pton(AF_INET, host, &address) == 1 || inet_pton(AF_INET6, host, &address) == 1;
+    if (!literal)
+        [metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupStart];
+    HTTP2Connection *c = http3_open([url host], port);
+    if (!literal)
+        [metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupEnd];
+    return c;
+}
+
+/* Wait some seconds for the connection to get anywhere, and then have the server's certificate
+   judged. NO: it hasn't; else *error is 0, and it's ready, or why the certificate was refused. */
+static BOOL
+settle_http3(HTTP2Connection *c, NSURL *url, NSDate *began, NSTimeInterval seconds, NSTimeInterval timeout, NSInteger *error)
+{
+    Transfer *transfer = current_transfer;
+    BOOL (^cancelled)(void) = ^{ return transfer_cancelled(transfer); };
+    HTTP3Progress progress = http3_wait(c, seconds, cancelled);
+    *error = 0;
+    SecTrustRef trust = progress == HTTP3_JUDGE ? http3_trust(c) : NULL;
+    if (trust) {
+        *error = judge_trust(trust, url);
+        http3_answer(c, !*error);
+        if (*error)
+            return YES;
+        progress = http3_wait(c, timeout, cancelled);
+    }
+    if (progress != HTTP3_READY)
+        return NO;
+    NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
+    NSDate *now = metric_now();
+    [metrics _finchSetDate:began field:FinchMetricConnectStart];
+    [metrics _finchSetDate:began field:FinchMetricSecureConnectionStart];
+    [metrics _finchSetDate:now field:FinchMetricConnectEnd];
+    [metrics _finchSetDate:now field:FinchMetricSecureConnectionEnd];
+    return YES;
+}
+
+/* Send the request over the session's HTTP/2 or 3 connection to its origin, or a new connection of
+   whichever protocol the server has, and read the response's head. 0 and one of c (open, HTTP/1.1)
+   and *stream to read the body from, or an NSURLError code.
+
+   HTTP/3 is tried when the request assumes it or the origin has said that it's there (Alt-Svc). It
+   has 0.3 seconds to get an answer before TCP is tried as well, and whichever is there first is used. */
 static NSInteger
 http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **stream, Incoming *in, NSMutableArray *setCookies,
               NSString **turn)
@@ -1627,7 +1685,7 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
         return error;
     }
     HTTP2Pool *pool = !handshake && transfer && [[[url scheme] lowercaseString] isEqualToString:@"https"] ? transfer->pool : NULL;
-    NSString *origin = [NSString stringWithFormat:@"%@:%d", [[url host] lowercaseString], [url port] ? [[url port] intValue] : 443];
+    NSString *origin = https_origin(url);
     BOOL idempotent = ![@[ @"POST", @"PATCH", @"CONNECT" ] containsObject:[request HTTPMethod]];
     for (int attempt = 0;; attempt++) {
         if (transfer_cancelled(transfer))
@@ -1637,10 +1695,22 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
         if (reused && current_transaction_metrics) {
             NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
             [metrics _finchSetReusedConnection:YES];
-            http2_connection_inspect(shared, ^(const Connection *open) {
-              [metrics _finchSetAddressesWithSocket:open->fd];
-              record_tls(open);
+            http2_connection_inspect(shared, ^(int sock, uint16_t version, uint16_t cipher) {
+              [metrics _finchSetAddressesWithSocket:sock];
+              [metrics _finchSetTLSVersion:version cipherSuite:cipher];
             });
+        }
+        int port = pool && !shared ? http2_pool_http3_port(pool, origin, ![request assumesHTTP3Capable] ? 0 : [url port] ? [[url port] intValue] : 443) : 0;
+        HTTP2Connection *http3 = port ? begin_http3(url, port) : NULL;
+        NSDate *began = metric_now();
+        NSInteger refused = 0;
+        if (http3 && settle_http3(http3, url, began, MIN(timeout, 0.3), timeout, &refused)) {
+            http2_pool_adopt(pool, origin, refused ? NULL : http3);
+            if (refused) {
+                http3_abandon(http3);
+                return refused;
+            }
+            shared = http3;
         }
         if (!shared) {
             HTTP1Pool *http1 = transfer && !handshake ? transfer->http1 : NULL;
@@ -1660,6 +1730,24 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             }
             if (next == HTTP1_CONNECT)
                 error = conn_open_offering(c, url, timeout, pool != NULL);
+            if (http3 && next == HTTP1_CONNECT && settle_http3(http3, url, began, error ? timeout : 0, timeout, &refused)) {
+                http2_pool_adopt(pool, origin, refused ? NULL : http3);
+                conn_close(c);
+                *c = (Connection){.fd = -1};
+                if (http1)
+                    http1_pool_end(http1, host, NULL, 0);
+                if (refused) {
+                    http3_abandon(http3);
+                    return refused;
+                }
+                shared = http3;
+                goto connected;
+            }
+            if (http3) {
+                http3_abandon(http3);
+                if (!error)
+                    http2_pool_avoid_http3(pool, origin);
+            }
             if (!error && next == HTTP1_CONNECT)
                 error = conn_server_trust(c, url);
             BOOL http2 = !error && conn_http2(c);
@@ -1690,7 +1778,15 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
             if (!shared)
                 return NSURLErrorNetworkConnectionLost;
         }
-        [current_transaction_metrics _finchSetNetworkProtocolName:@"h2"];
+    connected:
+        [current_transaction_metrics _finchSetNetworkProtocolName:http2_connection_http3(shared) ? @"h3" : @"h2"];
+        if (http2_connection_http3(shared) && !reused && current_transaction_metrics) {
+            NSURLSessionTaskTransactionMetrics *metrics = current_transaction_metrics;
+            http2_connection_inspect(shared, ^(int sock, uint16_t version, uint16_t cipher) {
+              [metrics _finchSetAddressesWithSocket:sock];
+              [metrics _finchSetTLSVersion:version cipherSuite:cipher];
+            });
+        }
         BOOL retry = NO;
         NSInteger error = http2_exchange(shared, request, url, in, setCookies, stream, &retry);
         http2_connection_release(shared);
@@ -1769,6 +1865,10 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         return nil;
     }
     *outResponse = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:in.status HTTPVersion:in.version headerFields:in.fields] autorelease];
+    NSString *alternative = transfer && transfer->pool && [[[url scheme] lowercaseString] isEqualToString:@"https"]
+                                ? [*outResponse valueForHTTPHeaderField:@"Alt-Svc"] : nil;
+    if (alternative)
+        http2_pool_alternative(transfer->pool, https_origin(url), [url host], alternative);
     if (current_transaction_metrics) {
         [current_transaction_metrics _finchSetNetworkProtocolName:in.protocol];
         [current_transaction_metrics _finchSetResponse:*outResponse];
@@ -2172,8 +2272,13 @@ conn_server_trust(Connection *c, NSURL *url)
     if (!c->ssl)
         return 0;
     SecTrustRef trust = server_trust(c, url);
-    if (!trust)
-        return NSURLErrorSecureConnectionFailed;
+    return trust ? judge_trust(trust, url) : NSURLErrorSecureConnectionFailed;
+}
+
+/* By the delegate, or by itself. Releases trust. */
+static NSInteger
+judge_trust(SecTrustRef trust, NSURL *url)
+{
     BOOL trusted = SecTrustEvaluateWithError(trust, NULL);
     NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
     NSURLCredential *credential = nil;
@@ -2753,7 +2858,7 @@ _FinchURLLoadAsync(void (^block)(void))
       [self _finchEnterLoad:configuration hooks:&hooks];
       current_metrics_collector = _metricsCollector;
       Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
-                           .priority = _priority};
+                           .priority = _priority, .whole = _completion != nil};
       @synchronized(self) {
           _transfer = &transfer;
           transfer.cancelled = _state == NSURLSessionTaskStateCompleted; /* (cancelled before it began) */
@@ -2915,7 +3020,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
                                            [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [[NSUUID UUID] UUIDString]]];
     Download dl = {.fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT, 0600), .offset = offset, .expected = -1};
     Transfer transfer = {.lock = OS_UNFAIR_LOCK_INIT, .sock = -1, .pool = [_session _finchHTTP2Pool], .http1 = [_session _finchHTTP1Pool],
-                           .priority = _priority};
+                           .priority = _priority, .whole = _completion != nil};
     if (dl.fd < 0) {
         [self _finchFinishWithResult:nil response:nil
                                error:url_error(NSURLErrorCannotCreateFile, [request URL], @"cannot create file")];

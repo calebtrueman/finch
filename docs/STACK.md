@@ -124,7 +124,7 @@ flowchart TB
     openssl["OpenSSL<br/>(static)"]:::upstream
     dav1d["dav1d<br/>(static)"]:::upstream
     libhevc["libfinch_hevc, over libhevc<br/>(optional, off by default)"]:::upstream
-    nghttp2["nghttp2<br/>(static)"]:::upstream
+    nghttp2["nghttp2, nghttp3<br/>(static)"]:::upstream
     network["Network"]:::finch
     ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
@@ -186,7 +186,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | JavaScriptCore (WTF, bmalloc and libpas inside) and its `jsc` tool | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), unpatched | Interpreter, three compiling tiers, WebAssembly; the C and Objective-C API ([design](design/WEBKIT.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events, AppleScript, printing to PDF |
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, DataDetection, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
-| Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1 and HTTP/2 ([design](design/FOUNDATION.md)) |
+| Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, nghttp3, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1, HTTP/2 and HTTP/3 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL and ngtcp2 static, swift-crypto) | Keys, certificates, trust, keychains, code signatures, TLS and QUIC ([design](design/SECURITY.md)) |
 | Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |

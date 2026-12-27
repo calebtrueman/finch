@@ -21,6 +21,7 @@ FW="${ROOT}/System/Library/Frameworks/Foundation.framework"
 CFFW="${ROOT}/System/Library/Frameworks/CoreFoundation.framework"
 OPENSSL="${FINCH_ROOT}/build/obj/corecrypto-openssl"
 NGHTTP2="${FINCH_ROOT}/build/obj/nghttp2"
+NGHTTP3="${FINCH_ROOT}/build/obj/nghttp3"
 CMARK_SRC="${FINCH_ROOT}/build/src/cmark-gfm"
 CMARK_BUILD="${FINCH_ROOT}/build/obj/cmark-gfm"
 CMARK_CORE="${CMARK_BUILD}/src/libcmark-gfm.a"
@@ -46,7 +47,7 @@ CFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -g
     -Wno-objc-missing-super-calls -Wno-sign-compare -Wno-objc-method-access
     -I"${SDKROOT}/usr/include/libxml2" -I"${OPENSSL}/include" -I"${FINCH_ROOT}/build/src/openssl/include"
     -I"${CMARK_SRC}/src" -I"${CMARK_BUILD}/src" -I"${CMARK_SRC}/extensions" -I"${CMARK_BUILD}/extensions"
-    -DNGHTTP2_STATICLIB -I"${NGHTTP2}/include")
+    -DNGHTTP2_STATICLIB -I"${NGHTTP2}/include" -DNGHTTP3_STATICLIB -I"${NGHTTP3}/include")
 
 # CommonMark parsing for NSAttributedString's Markdown constructors. cmark-gfm
 # is pinned in userland/third-party-projects.txt and its notice ships in the image.
@@ -57,6 +58,7 @@ cmake -S "${CMARK_SRC}" -B "${CMARK_BUILD}" -DCMARK_TESTS=OFF -DCMARK_STATIC=ON 
 cmake --build "${CMARK_BUILD}" --target libcmark-gfm_static libcmark-gfm-extensions_static --parallel 8
 
 "${HERE}/nghttp2.sh"
+"${HERE}/nghttp3.sh"
 
 log "compiling"
 rm -rf "${OBJ}" && mkdir -p "${OBJ}"
@@ -75,7 +77,7 @@ mkdir -p "${FW}/Versions/C"
     -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
     -current_version 4424.1.255 -compatibility_version 300 \
     "${OBJ}"/*.o "${SWIFTOBJ}/Foundation-swift.o" "${SWIFTOBJ}"/cshims/*.o -o "${FW}/Versions/C/Foundation" -licucore -lxml2 -lcompression -lz -Wl,-no_warn_inits \
-    "${CMARK_EXTENSIONS}" "${CMARK_CORE}" "${NGHTTP2}/libnghttp2.a" \
+    "${CMARK_EXTENSIONS}" "${CMARK_CORE}" "${NGHTTP2}/libnghttp2.a" "${NGHTTP3}/libnghttp3.a" \
     -L"${OPENSSL}" -Wl,-hidden-lssl -Wl,-hidden-lcrypto \
     -L"${SWIFTOBJ}/coll" -Wl,-hidden-lCollectionsInternal -Wl,-hidden-lReflectionInternal -L"${SDKROOT}/usr/lib/swift" \
     -F"${ROOT}/System/Library/Frameworks" -Wl,-reexport_framework,CoreFoundation -Wl,-reexport-lobjc -lSystem -framework Combine -framework Security \
@@ -92,11 +94,13 @@ ln -sfn Versions/Current/Foundation "${FW}/Foundation"
 "${FINCH_ROOT}/tools/mkframeworkplist.sh" "${FW}" C Foundation com.apple.Foundation Foundation 6.9 4424.1.402 en_US
 codesign -f -s - -i com.apple.Foundation "${FW}/Versions/C/Foundation" 2>/dev/null
 NOTICES="${ROOT}/usr/share/finch/licenses"
-mkdir -p "${NOTICES}/openssl" "${NOTICES}/swift-foundation" "${NOTICES}/swift-collections" "${NOTICES}/swift-foundation-overlay" "${NOTICES}/cmark-gfm" "${NOTICES}/nghttp2"
+mkdir -p "${NOTICES}/openssl" "${NOTICES}/swift-foundation" "${NOTICES}/swift-collections" "${NOTICES}/swift-foundation-overlay" "${NOTICES}/cmark-gfm" "${NOTICES}/nghttp2" "${NOTICES}/nghttp3"
 cp "${FINCH_ROOT}/build/src/swift-foundation/"{LICENSE.md,NOTICE.txt} "${NOTICES}/swift-foundation/"
 cp "${FINCH_ROOT}/build/src/swift-collections/LICENSE.txt" "${NOTICES}/swift-collections/"
 cp "${FINCH_ROOT}/build/src/openssl/LICENSE.txt" "${NOTICES}/openssl/"
 cp "${CMARK_SRC}/COPYING" "${NOTICES}/cmark-gfm/"
 cp "${FINCH_ROOT}/build/src/nghttp2/COPYING" "${NOTICES}/nghttp2/"
+cp "${FINCH_ROOT}/build/src/nghttp3/COPYING" "${NOTICES}/nghttp3/"
+cp "${FINCH_ROOT}/build/src/nghttp3/lib/sfparse/COPYING" "${NOTICES}/nghttp3/sfparse-COPYING"
 cp "${HERE}/swift/Darwin/LICENSE.txt" "${NOTICES}/swift-foundation-overlay/"
 log "installed ${FW#"${FINCH_ROOT}/"}"

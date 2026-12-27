@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* HTTP/2 for URL loads (NSURLSessionHTTP2.m): a session's connections, one per origin, shared by
+/* HTTP/2 and 3 for URL loads (NSURLSessionHTTP2.m): a session's connections, one per origin, shared by
    its tasks. The loading threads block; each connection has a thread of its own for its socket. */
 #pragma once
 #import "NSURLSession_Finch.h"
@@ -27,9 +27,18 @@ HTTP2Connection *http2_pool_find(HTTP2Pool *pool, NSString *origin);
    attempt failed, or the server speaks HTTP/1.1. */
 HTTP2Connection *http2_pool_connected(HTTP2Pool *pool, NSString *origin, Connection *c, BOOL http1);
 
+/* The same for a new HTTP/3 connection (NSURLSessionHTTP3_Finch.h), which the pool retains. */
+void http2_pool_adopt(HTTP2Pool *pool, NSString *origin, HTTP2Connection *connection);
+/* The origin's Alt-Svc header; the port where that says it has HTTP/3, else assumed; and that it
+   doesn't work there, so the port is 0 for five minutes. */
+void http2_pool_alternative(HTTP2Pool *pool, NSString *origin, NSString *host, NSString *header);
+int http2_pool_http3_port(HTTP2Pool *pool, NSString *origin, int assumed);
+void http2_pool_avoid_http3(HTTP2Pool *pool, NSString *origin);
+
 void http2_connection_release(HTTP2Connection *connection);
-/* Its socket and TLS session, for metrics; the block isn't called when it's closed. */
-void http2_connection_inspect(HTTP2Connection *connection, void (^block)(const Connection *c));
+BOOL http2_connection_http3(HTTP2Connection *connection);
+/* Its socket, and TLS version and cipher suite, for metrics; the block isn't called when it's closed. */
+void http2_connection_inspect(HTTP2Connection *connection, void (^block)(int socket, uint16_t version, uint16_t cipher));
 
 /* Send a request; NULL if the connection can't take it (closed meanwhile). body is retained. */
 HTTP2Stream *http2_request(HTTP2Connection *connection, const HTTP2Field *fields, size_t count, NSData *body, NSTimeInterval timeout);

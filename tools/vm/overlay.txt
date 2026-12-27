@@ -493,6 +493,7 @@ build/userland/finch-linearalgebra-test /usr/local/bin/finch-linearalgebra-test
 build/userland/finch-sparseblas-test /usr/local/bin/finch-sparseblas-test
 build/userland/finch-sparse-test /usr/local/bin/finch-sparse-test
 build/userland/finch-urlsession-http2-test /usr/local/bin/finch-urlsession-http2-test
+build/userland/finch-urlsession-http3-test /usr/local/bin/finch-urlsession-http3-test
 build/userland/finch-urlsession-coding-test /usr/local/bin/finch-urlsession-coding-test
 build/userland/finch-urlsession-keepalive-test /usr/local/bin/finch-urlsession-keepalive-test
 build/userland/finch-urlsession-ntlm-test /usr/local/bin/finch-urlsession-ntlm-test

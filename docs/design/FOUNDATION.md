@@ -140,7 +140,24 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   `finch-urlsession-http2-test` runs a server of its own (`http2-test-server.c`) and matches
   Apple's run. Differences: macOS gives downloads a connection of their own; HTTP/1.1
   connections are still closed after each request; bodies aren't requested compressed or
-  decompressed; HTTP/3 isn't there.
+  decompressed.
+- 2026-12-27: HTTP/3 (`NSURLSessionHTTP3.m`), with Security's QUIC engine
+  ([SECURITY.md](SECURITY.md), "QUIC") and nghttp3 (MIT, linked in with its symbols hidden). It is
+  tried for a request with `assumesHTTP3Capable`, or once an origin's `Alt-Svc` header has offered
+  it: the first alternative listed, on the same host, for as long as `ma` says. HTTP/3 gets 0.3
+  seconds to be answered before TCP is tried too; the first there is used, so a network without UDP
+  costs that much, once in five minutes for a session. An origin has one connection, of either
+  protocol, and later requests share it whatever they assume. When packets stop being answered for
+  about 6 seconds the connection is given up, and harmless requests go again over another. The
+  server's certificate is judged, by the delegate or `SecTrust`, before the client answers its
+  handshake: a refused server sees no request. There is no 0-RTT.
+  `finch-urlsession-http3-test` has a server of its own (`http3-test-server.c`) and matches Apple's
+  run; `finch-urlsession-http3-test fuzz 600` has the server say broken things. Differences: Apple
+  keeps what `Alt-Svc` said on disk for sessions that aren't ephemeral, Finch while the session
+  lives; Apple moves a connection to another network interface, Finch opens a new one; a delegate
+  that takes over 0.3 seconds to accept a certificate still gets HTTP/3, where Apple's may have
+  gone over to HTTP/2; and a malformed response other than one shorter than its `Content-Length`
+  ends its connection (nghttp3's choice), not only its stream.
 - 2026-12-26: compressed bodies (`NSURLSessionCoding.m`). Requests ask for gzip and
   deflate (and Brotli over https), and what comes back is decoded as it arrives, by zlib
   and libcompression. As on macOS: only the first coding a response lists is undone; a

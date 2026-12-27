@@ -58,6 +58,7 @@ static SSL_CTX *context;
 static int listener = -1;
 static atomic_int connections, refused;
 static int offer_h2;
+static const char *_Atomic altSvc;
 
 static int alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength, const unsigned char *in, unsigned int inLength, void *arg)
 {
@@ -110,6 +111,7 @@ static void respond(Conn *c, Stream *s, const char *status, const char *text, si
     nv[n++] = NV("x-connection", number);
     nv[n++] = NV("x-stream", stream);
     for (int i = 0; i < moreCount; ++i) nv[n++] = more[i];
+    if (altSvc) nv[n++] = NV("alt-svc", altSvc);
     s->out = malloc(length + 1);
     memcpy(s->out, text, length);
     s->outLength = length;
@@ -400,3 +402,7 @@ int http2_test_server_start(void)
 /* Whether new connections may be HTTP/2. */
 void http2_test_server_offer(int h2) { offer_h2 = h2; }
 int http2_test_server_connections(void) { return atomic_load(&connections); }
+/* An Alt-Svc header for every answer over HTTP/2 (NULL: none; not copied). */
+void http2_test_server_alt_svc(const char *value) { altSvc = value; }
+/* For http3-test-server.c, which has the same certificate. */
+SSL_CTX *http2_test_server_context(void) { return context; }

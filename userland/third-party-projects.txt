@@ -12,6 +12,8 @@ OpenBLAS v0.3.34 https://github.com/OpenMathLib/OpenBLAS.git
 nghttp2 v1.72.0 https://github.com/nghttp2/nghttp2.git
 # Only lib/ and the crypto helper for OpenSSL are built: QUIC, for Security's engine that Network uses.
 ngtcp2 v1.27.0 https://github.com/ngtcp2/ngtcp2.git
+# Only lib/ and its sfparse submodule are built: HTTP/3 framing and QPACK for Foundation's URL loading.
+nghttp3 v1.20.0 https://github.com/ngtcp2/nghttp3.git
 # Built only with FINCH_HEVC=1, into a module of its own (userland/HEVC/build.sh, which checks the
 # commit too). Only common/ and decoder/ are used.
 libhevc v1.8.8 https://github.com/ittiam-systems/libhevc.git
