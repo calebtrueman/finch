@@ -921,6 +921,24 @@ test_nonsense(void)
     }
     pump(0.3);
     printf("nonsense is survived\n");
+    /* surfaces with less memory than their heights suggest: not drawn, nor read past */
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    NSDictionary *plane = @{(id)kIOSurfacePlaneWidth : @16, (id)kIOSurfacePlaneHeight : @16, (id)kIOSurfacePlaneBytesPerElement : @1};
+    for (NSDictionary *more in @[ @{}, @{(id)kIOSurfaceElementHeight : @1000}, @{(id)kIOSurfacePlaneInfo : @[ plane ]} ]) {
+        IOSurfaceRef s = surface(64, [more count] ? 16000 : 64, more);
+        memset(IOSurfaceGetBaseAddress(s), 0xff, IOSurfaceGetAllocSize(s));
+        uint32_t pixel = 0;
+        CGContextRef cg = CGBitmapContextCreate(&pixel, 1, 1, 8, 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CALayer *l = [CALayer layer];
+        l.bounds = CGRectMake(0, 0, 1, 1);
+        l.contents = (__bridge id)s;
+        [l renderInContext:cg];
+        CGContextFlush(cg);
+        printf("surface of %zu bytes: %s\n", IOSurfaceGetAllocSize(s), pixel ? "drawn" : "not drawn");
+        CGContextRelease(cg);
+        CFRelease(s);
+    }
+    CGColorSpaceRelease(rgb);
     clear();
 }
 

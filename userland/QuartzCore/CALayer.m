@@ -30,13 +30,14 @@ __attribute__((visibility("default"))) void (*FinchCALayerDidChange)(CALayer *la
 /* (while this thread makes layers from another process's description, which nobody watches) */
 _Thread_local BOOL FinchLayersUnwatched;
 
+static void stamp(CALayer *layer); /* (below, where the class is) */
+
 static void
 changed(CALayer *layer)
 {
     if (FinchLayersUnwatched)
         return;
-    static _Atomic uint64_t changes;
-    layer->_stamp = ++changes;
+    stamp(layer);
     FinchContextLayerChanged(layer);
     if (FinchCALayerDidChange && [layer modelLayer] == layer)
         FinchCALayerDidChange(layer);
@@ -1462,6 +1463,13 @@ FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg)
 }
 
 /* (another number each time it changes, that no other layer ever has) */
+static void
+stamp(CALayer *layer)
+{
+    static _Atomic uint64_t changes;
+    layer->_stamp = ++changes;
+}
+
 - (uint64_t)_finchStamp { return _stamp; }
 /* (whether its own drawing may go past its bounds) */
 - (BOOL)_finchDrawsOutside { return NO; }

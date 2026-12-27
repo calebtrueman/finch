@@ -17,6 +17,7 @@ WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `W
 IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
 ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, and Security signs code ad hoc.
 Apple events go between processes, whose ports finch-appleeventsd hands out.
+A process can show another's layers (`CAContext`, `CALayerHost`), through the window server.
 
 ## Layers
 
