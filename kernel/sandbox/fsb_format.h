@@ -53,7 +53,10 @@ struct fsb_header {
 /* (version 2) and later: system calls obey the syscall-unix rules (version 1
    profiles leave them unfiltered, as macOS does). */
 #define FSB_PROFILE_FILTER_SYSCALLS	0x2u
-#define FSB_PROFILE_FLAGS		(FSB_PROFILE_DEBUG_DENIALS | FSB_PROFILE_FILTER_SYSCALLS)
+/* Some rule has a (file-mode) filter: file requests need the file's mode. */
+#define FSB_PROFILE_WANTS_FILE_MODE	0x4u
+#define FSB_PROFILE_FLAGS		(FSB_PROFILE_DEBUG_DENIALS | FSB_PROFILE_FILTER_SYSCALLS | \
+					 FSB_PROFILE_WANTS_FILE_MODE)
 
 struct fsb_op {
 	uint32_t first_rule;

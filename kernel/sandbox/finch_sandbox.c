@@ -379,6 +379,25 @@ finch_sb_file_request(struct fsb_request *r, uint32_t op, vnode_t vp,
 	return 0;
 }
 
+/* The file's permission bits, for a profile with (file-mode) filters. Without them such a
+ * filter doesn't match. */
+static void
+finch_sb_add_file_mode(struct fsb_request *r, intptr_t label, vnode_t vp)
+{
+	struct finch_sb_profile *p = finch_sb_profile_of(label);
+	struct vnode_attr va;
+
+	if (p == NULL || vp == NULLVP ||
+	    (((const struct fsb_header *)finch_sb_profile_data(p))->flags & FSB_PROFILE_WANTS_FILE_MODE) == 0) {
+		return;
+	}
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_mode);
+	if (vnode_getattr(vp, &va, vfs_context_kernel()) == 0 && VATTR_IS_SUPPORTED(&va, va_mode)) {
+		fsb_request_number(r, FSB_F_FILE_MODE, va.va_mode & 07777);
+	}
+}
+
 /* A file operation under the caller's profile. */
 static int
 finch_sb_check_file(kauth_cred_t cred, uint32_t op, vnode_t vp, vnode_t dvp,
@@ -394,6 +413,7 @@ finch_sb_check_file(kauth_cred_t cred, uint32_t op, vnode_t vp, vnode_t dvp,
 	}
 	error = finch_sb_file_request(&r, op, vp, dvp, cnp, &path);
 	if (error == 0) {
+		finch_sb_add_file_mode(&r, label, vp);
 		error = finch_sb_decide(label, &r, true);
 	}
 	if (path != NULL) {
