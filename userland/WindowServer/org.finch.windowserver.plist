@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- The system's window server, on the display that the boot-arg finch_display names
+     (system-display.h). It exits at once when there's none, which is a success and so the end of it. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.finch.windowserver</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/finch-windowserver</string>
+		<string>--system</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+	<key>StandardErrorPath</key>
+	<string>/var/log/windowserver.log</string>
+</dict>
+</plist>

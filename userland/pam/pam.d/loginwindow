@@ -1,0 +1,8 @@
+# loginwindow: auth account session (Finch)
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# login's, less pam_launchd (loginwindow opens gui/<uid>, not its own bootstrap), pam_uwtmp and
+# pam_console (it records the login itself, as it starts afresh for the session).
+auth       required       pam_unix.so
+account    required       pam_nologin.so
+account    required       pam_unix.so
+session    required       pam_keychain.so

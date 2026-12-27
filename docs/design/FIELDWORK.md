@@ -185,6 +185,39 @@ paper text, whichever reads better.
 Windows sit inside this frame like sheets on a drafting table. The wallpaper is free
 to be beautiful, and the frame keeps Finch recognisable on any wallpaper.
 
+## Logging in
+
+On a system with a display (`WINDOWSERVER-DISPLAY.md`, "Which display") the first thing on the screen is
+the login window, `userland/shell/LoginWindow`. The strip along the top has the mark and the
+time, where the Instrument Bar will have them. In the middle is one sheet of slate:
+
+- **The people** who can log in, by name, with the account's name in the technical face; the
+  chosen one is a sage row. Accounts are the directory's: a uid from 501 on, with a shell.
+- **The password**, a field that shows a dot for each character. The up and down arrows
+  choose a person from it.
+- **What was refused**, in words, in a place kept for it, so nothing moves or shakes. It doesn't
+  say more than it should: a wrong password is a wrong password. From the fourth
+  on, each takes a second longer to answer, up to ten.
+- **Restart** and **Shut Down**.
+
+Everything can be reached with Tab, whatever the keyboard settings say, and what has the
+keyboard has an accent ring. A system with no account yet has the first account's form
+instead: full name, account name, password twice, computer name. The account and the
+computer are named after the person until someone names them otherwise. It's what
+`finch-setup` does at the text console, by the same code, and whichever is finished first
+makes the account.
+
+The password goes to PAM's `loginwindow` stack, which is `login`'s but for what a text login
+needs. Nobody is logged in without one unless `autoLoginUser` in
+`/Library/Preferences/com.apple.loginwindow` names them, a file that only root may write; it counts
+once each time the system starts, and leaves the login keychain locked.
+
+**Keeping the password in.** The field's bytes are in one buffer that is never paged out
+and is cleared after each use. When the password is right, the process opens the user's session and
+then replaces itself with a fresh one (`exec`) that never had it. It writes no core file, and
+logs a refusal with the uid only. While any password field has the keyboard, secure event
+input is on (`WINDOWSERVER.md`, "Secure input").
+
 ## Workbenches
 
 Workbenches are virtual desktops treated as named, persistent environments:
@@ -342,11 +375,15 @@ without touching the compatibility stack.
   exist.
 - 2026-12-27: the Instrument Bar's process, with the launcher, which has moved there from
   the Rail (`instrumentbar-test`). Both processes are launchd agents of the user's session
-  (`userland/shell/desktop.h`): they start with it or when the window server's socket
-  appears, exit without complaint where there is no window server, end with it, and there
+  (`userland/shell/desktop.h`): they start with it, exit without complaint where there is no window server, end with it, and there
   is only one of each per window server. Reduce Motion and the other display settings are
   the user's (`NSWorkspace`), so the Rail doesn't slide with Reduce Motion on. Open: the
   workbench isn't in the bar until workbenches exist; the mark has no system commands
-  (restarting needs a way for a user to ask finch-init); Finch has no graphical login of
-  its own yet, so nothing starts the window server; the bar and the Rail keep the size
+  (restarting needs a way for a user to ask finch-init); the bar and the Rail keep the size
   the screen had when they started.
+- 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
+  a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
+  people; a hint after wrong passwords; an account not in the list can't be typed;
+  composed characters (dead keys, input methods) in the password; it has the root
+  account's appearance, Day unless that's changed; locking the screen and switching
+  users.

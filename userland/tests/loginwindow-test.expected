@@ -1,0 +1,16 @@
+3 people: the login window shows 1, secure input 1
+two passwords of a length look the same: 1
+a wrong password: check robin: 8 bytes, wrong
+after it: secure input 1
+the second person, with what was typed for them only: check wren: 3 bytes, wrong
+an account that can't log in: check wren: 21 bytes, right
+the keyboard is a button's: secure input 0
+its button, by the keyboard: restart
+the first person, chosen with the keyboard: check robin: 21 bytes, right
+begin robin
+the login window is done: 1, windows left 0
+no account yet: the form shows 1
+in the password's field: secure input 1
+the first account: create "Robin Example" as robinexample on "Robin Example’s Finch", the password right
+its login: check robinexample: 21 bytes, right
+begin robinexample

@@ -116,7 +116,7 @@ name. `LoginWindow`, `StandardIO` and `System` agents aren't loaded.
 
 **The graphical login's domain.** Only root opens and closes `gui/<uid>`, with the control
 requests `session-start` (the uid, and the audit session that the login's agents join)
-and `session-end`, which loginwindow sends. There is one graphical login at a time. Without
+and `session-end`, which loginwindow (`userland/shell/LoginWindow/system.m`) sends. There is one graphical login at a time. Without
 one, `gui/<uid>` doesn't exist and requests that name it fail with `ESRCH`.
 `launchctl bootout gui/<uid>` is refused (`EBUSY`), as is `bootout user/<uid>` while that
 user has a graphical login; logging out is the way to end it.

@@ -9,6 +9,7 @@ userland/release/etc/group /private/etc/group
 userland/release/etc/shells /private/etc/shells
 userland/release/etc/finch/rc /private/etc/finch/rc
 userland/pam/pam.d/login /private/etc/pam.d/login
+userland/pam/pam.d/loginwindow /private/etc/pam.d/loginwindow
 userland/pam/pam.d/login.term /private/etc/pam.d/login.term
 userland/pam/pam.d/su /private/etc/pam.d/su
 userland/pam/pam.d/passwd /private/etc/pam.d/passwd
@@ -35,6 +36,10 @@ userland/distnoted/org.finch.distnoted.root.plist /System/Library/Finch/LaunchDa
 userland/securityagent/org.finch.securityagent.plist /System/Library/Finch/LaunchAgents/org.finch.securityagent.plist
 userland/usernotificationcenter/org.finch.usernotificationcenter.plist /System/Library/Finch/LaunchAgents/org.finch.usernotificationcenter.plist
 userland/usernotificationcenter/org.finch.usernotificationcenter.root.plist /System/Library/Finch/LaunchDaemons/org.finch.usernotificationcenter.root.plist
+userland/shell/Rail/org.finch.rail.plist /System/Library/Finch/LaunchAgents/org.finch.rail.plist
+userland/shell/InstrumentBar/org.finch.instrumentbar.plist /System/Library/Finch/LaunchAgents/org.finch.instrumentbar.plist
+userland/WindowServer/org.finch.windowserver.plist /System/Library/Finch/LaunchDaemons/org.finch.windowserver.plist
+userland/shell/LoginWindow/org.finch.loginwindow.plist /System/Library/Finch/LaunchDaemons/org.finch.loginwindow.plist
 userland/LaunchDaemons/com.apple.diskarbitrationd.plist /System/Library/Finch/LaunchDaemons/com.apple.diskarbitrationd.plist
 # The running kernel's symbols (Finch's own build, which the boot collection links), for CoreSymbolication
 build/xnu-work/build/xnu.sym/kernel.development.t8132 /System/Library/Kernels/kernel.development.t8132

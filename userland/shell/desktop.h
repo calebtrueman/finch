@@ -3,9 +3,8 @@
  * What the desktop's own processes (the Rail, the Instrument Bar) share: finding the
  * window server, being the only one of their kind on it, and ending with it.
  *
- * launchd starts them in a user's session (their .plist files), and again when the
- * window server's socket appears (WatchPaths). A session without a window server, a text
- * login say, has no desktop to draw: they exit then, and that isn't a failure.
+ * launchd starts them in a graphical login (their .plist files; gui/<uid>). Where there's no
+ * window server there's no desktop to draw: they exit then, and that isn't a failure.
  */
 #ifndef FINCH_DESKTOP_H
 #define FINCH_DESKTOP_H

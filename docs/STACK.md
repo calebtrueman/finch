@@ -28,7 +28,7 @@ block-beta
     t7["Apps and<br/>desktop"]
     apps["Unmodified<br/>Mac apps"]
     windowserver["finch-<br/>windowserver"]
-    shell["Fieldwork shell<br/>(the Rail, the Instrument Bar)"]
+    shell["Fieldwork shell<br/>(login window, the Rail,<br/>the Instrument Bar)"]
     space:3
     t6["App<br/>frameworks"]
     appkit["AppKit,<br/>UIFoundation"]
@@ -200,6 +200,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 |---|---|---|---|
 | Apps | Apple's apps (Calculator, TextEdit, Stickies, Terminal, Grapher, Script Editor, Console, ...) | macOS, for testing | Run sandboxed in the VM on Finch's frameworks ([APPS.md](APPS.md)) |
 | Desktop | finch-windowserver | Finch | Windows over shared memory, Skia compositor, cursor, input, window capture; hands layer trees and surfaces from process to process ([design](design/WINDOWSERVER.md)) |
+| Desktop | loginwindow | Finch | Login window, first account, and the keeper of each graphical login ([design](design/FIELDWORK.md)) |
 | Desktop | Fieldwork shell: the Rail, the Instrument Bar | Finch | Pinned and running apps, workbench switcher; app launcher, network, battery, clock ([design](design/FIELDWORK.md)) |
 | App frameworks | AppKit, UIFoundation, Cocoa, ApplicationServices | Finch | Windows, views, controls, text (TextKit 1 and 2), nibs and storyboards, Auto Layout, bindings, panels, drag and drop, Fieldwork and Classic themes ([design](design/APPKIT.md)) |
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |

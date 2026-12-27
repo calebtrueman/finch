@@ -13,6 +13,13 @@ set root [file normalize [file dirname [info script]]/../..]
 set prompt {[#$] $}
 set size [expr {[llength $argv] > 0 ? [lindex $argv 0] : "1280x800"}]
 set apps [lrange $argv 1 end]
+set scale [expr {[info exists env(DESKTOP_SCALE)] ? $env(DESKTOP_SCALE) : 1}]
+# DESKTOP_LOGIN: the system's own window server and login window (docs/design/WINDOWSERVER-DISPLAY.md)
+set login [info exists env(DESKTOP_LOGIN)]
+if {$login} {
+  set extra [expr {[info exists env(BOOT_ARGS_EXTRA)] ? "$env(BOOT_ARGS_EXTRA) " : ""}]
+  set env(BOOT_ARGS_EXTRA) "${extra}finch_display=tty:/dev/cu.qemuport0,$size@$scale"
+}
 
 spawn $root/tools/vm/run.sh
 expect {
@@ -27,16 +34,17 @@ expect {
     }
   }
 }
-set scale [expr {[info exists env(DESKTOP_SCALE)] ? $env(DESKTOP_SCALE) : 1}]
-send "/usr/libexec/finch-windowserver --viewer-tty /dev/cu.qemuport0 --size $size --scale $scale > /tmp/finch-windowserver.log 2>&1 &\r"
-expect -re $prompt
+if {!$login} {
+  send "/usr/libexec/finch-windowserver --viewer-tty /dev/cu.qemuport0 --size $size --scale $scale > /tmp/finch-windowserver.log 2>&1 &\r"
+  expect -re $prompt
+}
 foreach app $apps {
   send "sleep 1; $app > /tmp/[file tail $app].log 2>&1 &\r"
   expect -re $prompt
 }
 if {[info exists env(DESKTOP_SECONDS)]} {
   sleep $env(DESKTOP_SECONDS)
-  send "cat /tmp/finch-windowserver.log\r"
+  send "cat [expr {$login ? "/var/log/windowserver.log /var/log/loginwindow.log" : "/tmp/finch-windowserver.log"}]\r"
   expect -re $prompt
   foreach app $apps {
     send "echo '### [file tail $app].log'; cat /tmp/[file tail $app].log\r"

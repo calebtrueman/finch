@@ -30,7 +30,7 @@ policy: $(addprefix $(ROOT)/private/etc/pam.d/,$(CONFS))
 # Security is built after PAM. The login hook is built in a later stage.
 keychain: $(KEYCHAIN_MOD) $(CONSOLE_MOD)
 
-$(CONSOLE_MOD): pam_console.c \
+$(CONSOLE_MOD): pam_console.c console_user.h ../WindowServer/system-display.h \
 		$(ROOT)/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wl,-F$(ROOT)/System/Library/Frameworks \

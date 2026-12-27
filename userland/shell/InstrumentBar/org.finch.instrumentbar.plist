@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-<!-- Part of the desktop (userland/shell/desktop.h): it starts with the user's session, or when the
-     window server does, and exits quietly where there's none. After a crash it starts again. -->
+<!-- Part of the desktop (userland/shell/desktop.h): it starts with a graphical login, in gui/<uid>,
+     and ends with it. After a crash it starts again. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -20,9 +20,5 @@
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
-	<key>WatchPaths</key>
-	<array>
-		<string>/private/tmp/finch-windowserver</string>
-	</array>
 </dict>
 </plist>

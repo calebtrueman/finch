@@ -12,48 +12,19 @@
  * It runs as root, from finch-init only; nothing else starts it.
  */
 #include "account_tools.h"
+#include "first_account.h"
 
 #include <ctype.h>
 #include <errno.h>
-#include <limits.h>
 #include <pwd.h>
 #include <readpassphrase.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #define LOGIN "/usr/bin/login"
-#define SCUTIL "/usr/sbin/scutil"
-#define FIRST_UID 501
-#define STAFF_GID 20
-#define ACCOUNT_NAME_MAX 31
-
-extern char **environ;
-
-/* An account a person logs in with: a regular uid and a password set. */
-static bool
-has_person_account(void)
-{
-	struct passwd *pw;
-	bool found = false;
-
-	setpwent();
-	while ((pw = getpwent()) != NULL) {
-		if (pw->pw_uid >= FIRST_UID && pw->pw_uid < 0xfffe &&
-		    strcmp(pw->pw_shell, "/usr/bin/false") != 0) {
-			found = true;
-			break;
-		}
-	}
-	endpwent();
-	return found;
-}
 
 static void
 hand_over_to_login(void)
@@ -92,104 +63,6 @@ ask(const char *prompt, const char *suggestion, char *out, size_t size)
 	return true;
 }
 
-/* macOS's account names: lowercase letters, digits, '_', '-' and '.', starting
-   with a letter or '_'. */
-static bool
-valid_account_name(const char *s)
-{
-	size_t n = strlen(s);
-	if (n == 0 || n > ACCOUNT_NAME_MAX || !(islower((unsigned char)s[0]) || s[0] == '_')) {
-		return false;
-	}
-	for (size_t i = 0; i < n; i++) {
-		if (!islower((unsigned char)s[i]) && !isdigit((unsigned char)s[i]) &&
-		    s[i] != '_' && s[i] != '-' && s[i] != '.') {
-			return false;
-		}
-	}
-	return true;
-}
-
-/* "Ada Lovelace" -> "adalovelace", as macOS suggests. */
-static void
-suggest_account_name(const char *full, char *out, size_t size)
-{
-	size_t n = 0;
-	for (const char *p = full; *p && n + 1 < size && n < ACCOUNT_NAME_MAX; p++) {
-		if (isalnum((unsigned char)*p)) {
-			out[n++] = (char)tolower((unsigned char)*p);
-		}
-	}
-	out[n] = '\0';
-	if (n == 0 || isdigit((unsigned char)out[0])) {
-		strlcpy(out, "user", size);
-	}
-}
-
-/* "Ada's Finch" -> "Adas-Finch", for the local host name. */
-static void
-local_host_name(const char *computer, char *out, size_t size)
-{
-	size_t n = 0;
-	bool dash = false;
-	for (const char *p = computer; *p && n + 1 < size && n < 63; p++) {
-		if (isalnum((unsigned char)*p)) {
-			out[n++] = *p;
-			dash = false;
-		} else if (isspace((unsigned char)*p) && !dash && n > 0) {
-			out[n++] = '-';
-			dash = true;
-		}
-	}
-	while (n > 0 && out[n - 1] == '-') {
-		n--;
-	}
-	out[n] = '\0';
-	if (n == 0) {
-		strlcpy(out, "Finch", size);
-	}
-}
-
-static uid_t
-free_uid(void)
-{
-	uid_t uid = FIRST_UID;
-	while (getpwuid(uid) != NULL) {
-		uid++;
-	}
-	return uid;
-}
-
-/* Where homes are made: the real folder /Users leads to, less "/Users". */
-static bool
-home_root(char *out, size_t size)
-{
-	char real[PATH_MAX];
-	if (realpath("/Users", real) == NULL) {
-		return false;
-	}
-	size_t n = strlen(real);
-	if (n < 6 || strcmp(real + n - 6, "/Users") != 0) {
-		return false;
-	}
-	real[n - 6] = '\0';
-	strlcpy(out, real[0] ? real : "/", size);
-	return true;
-}
-
-static int
-run(char *const argv[])
-{
-	pid_t pid;
-	int status = 0;
-	if (posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) != 0) {
-		return -1;
-	}
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-	}
-	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
 static bool
 read_password(char *out, size_t size)
 {
@@ -218,14 +91,14 @@ read_password(char *out, size_t size)
 int
 main(void)
 {
-	char full[256], account[64], suggested[64], computer[256], local[64];
-	char password[AT_PASSWORD_MAX + 1], root[PATH_MAX], home[PATH_MAX], error[256];
+	char full[256], account[64], suggested[64], computer[256];
+	char password[AT_PASSWORD_MAX + 1], error[256];
 
 	if (getuid() != 0) {
 		fprintf(stderr, "finch-setup: run by finch-init only\n");
 		return 1;
 	}
-	if (has_person_account()) {
+	if (first_account_exists()) {
 		hand_over_to_login();
 	}
 
@@ -237,12 +110,12 @@ main(void)
 			return 1;
 		}
 	} while (full[0] == '\0' || strchr(full, ':') != NULL);
-	suggest_account_name(full, suggested, sizeof(suggested));
+	first_account_suggest_name(full, suggested, sizeof(suggested));
 	for (;;) {
 		if (!ask("Account name", suggested, account, sizeof(account))) {
 			return 1;
 		}
-		if (!valid_account_name(account)) {
+		if (!first_account_name_valid(account)) {
 			printf("Use lowercase letters, digits, '_', '-' or '.', starting with a letter.\n");
 		} else if (getpwnam(account) != NULL) {
 			printf("That name is taken. Choose another.\n");
@@ -254,36 +127,27 @@ main(void)
 		return 1;
 	}
 	char default_computer[300];
-	snprintf(default_computer, sizeof(default_computer), "%s's Finch", full);
+	first_account_computer_name(full, default_computer, sizeof(default_computer));
 	if (!ask("Computer name", default_computer, computer, sizeof(computer))) {
 		at_secure_clear(password, sizeof(password));
 		return 1;
 	}
 
 	printf("\nMaking your account...\n");
-	struct at_store store = { .directory_fd = -1 };
-	snprintf(home, sizeof(home), "/Users/%s", account);
-	int failed = !home_root(root, sizeof(root));
-	if (failed) {
-		snprintf(error, sizeof(error), "there's no folder for homes at /Users");
-	} else {
-		failed = at_store_open_default(&store, error, sizeof(error)) != 0 ||
-		    at_store_create_user_with_home_root(&store, account, free_uid(), STAFF_GID, full,
-		        home, "/bin/zsh", password, root, error, sizeof(error)) != 0 ||
-		    at_store_add_group_member(&store, "admin", account, error, sizeof(error)) != 0;
-	}
+	bool named = false;
+	enum first_account_result made = first_account_create(full, account, password, computer, &named,
+	    error, sizeof(error));
 	at_secure_clear(password, sizeof(password));
-	if (store.directory_fd >= 0) {
-		at_store_close(&store);
+	if (made == FIRST_ACCOUNT_EXISTS) {
+		printf("An account was made in the meantime. Log in with it.\n\n");
+		fflush(stdout);
+		hand_over_to_login();
 	}
-	if (failed) {
+	if (made != FIRST_ACCOUNT_MADE) {
 		printf("Your account couldn't be made: %s\n", error);
 		return 1;	/* finch-init starts setup again */
 	}
-	local_host_name(computer, local, sizeof(local));
-	char *set_computer[] = { SCUTIL, "--set", "ComputerName", computer, NULL };
-	char *set_local[] = { SCUTIL, "--set", "LocalHostName", local, NULL };
-	if (run(set_computer) != 0 || run(set_local) != 0) {
+	if (!named) {
 		printf("(The computer name couldn't be set; set it later with scutil.)\n");
 	}
 	printf("Done. Log in as %s.\n\n", account);

@@ -137,6 +137,8 @@ build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-appkit-secure-window-test /usr/local/bin/finch-appkit-secure-window-test
 userland/tests/appkit-secure-window-test.expected /usr/local/share/finch/appkit-secure-window-test.expected
+build/userland/finch-loginwindow-test /usr/local/bin/finch-loginwindow-test
+userland/tests/loginwindow-test.expected /usr/local/share/finch/loginwindow-test.expected
 build/userland/finch-ws-session-test /usr/local/bin/finch-ws-session-test
 userland/tests/ws-session-test.expected /usr/local/share/finch/ws-session-test.expected
 build/userland/finch-system-display-test /usr/local/bin/finch-system-display-test
@@ -382,6 +384,8 @@ userland/openandsavepanel/org.finch.openandsavepanel.root.plist /System/Library/
 userland/distnoted/org.finch.distnoted.plist /System/Library/Finch/LaunchAgents/org.finch.distnoted.plist
 userland/shell/Rail/org.finch.rail.plist /System/Library/Finch/LaunchAgents/org.finch.rail.plist
 userland/shell/InstrumentBar/org.finch.instrumentbar.plist /System/Library/Finch/LaunchAgents/org.finch.instrumentbar.plist
+userland/WindowServer/org.finch.windowserver.plist /System/Library/Finch/LaunchDaemons/org.finch.windowserver.plist
+userland/shell/LoginWindow/org.finch.loginwindow.plist /System/Library/Finch/LaunchDaemons/org.finch.loginwindow.plist
 userland/distnoted/org.finch.distnoted.root.plist /System/Library/Finch/LaunchDaemons/org.finch.distnoted.root.plist
 userland/tests/trust-settings-fixture/root.pem /usr/local/share/finch/trust-settings/root.pem
 userland/tests/trust-settings-fixture/server.pem /usr/local/share/finch/trust-settings/server.pem
