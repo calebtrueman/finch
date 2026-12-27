@@ -309,6 +309,23 @@ point_in(WKWebView *v, NSString *element, double across)
     return [v convertPoint:NSMakePoint([a[0] doubleValue], v.isFlipped ? [a[1] doubleValue] : NSHeight(v.bounds) - [a[1] doubleValue]) toView:nil];
 }
 
+/* Until the page has seen the end of each click and key given to it: it may be seconds behind on a slow machine, and
+   WebKit queues clicks and keys apart, so a key could overtake a click. A page that counts them in `ends` can say. */
+static NSInteger ends;
+static void
+settle(WKWebView *v, NSInteger more)
+{
+    ends += more;
+    NSDate *late = [NSDate dateWithTimeIntervalSinceNow:60];
+    while (late.timeIntervalSinceNow > 0) {
+        id seen = script(v, @"typeof ends == 'number' ? ends : -1");
+        if (![seen isKindOfClass:[NSNumber class]] || [seen integerValue] < 0 || [seen integerValue] >= ends)
+            return;
+        spin(.05, ^{ return NO; });
+    }
+    printf("  the page didn't get its events within 60 seconds\n");
+}
+
 static void
 click(WKWebView *v, NSString *element, NSInteger clicks)
 {
@@ -317,6 +334,7 @@ click(WKWebView *v, NSString *element, NSInteger clicks)
         mouse(v, NSEventTypeLeftMouseDown, p, i);
         mouse(v, NSEventTypeLeftMouseUp, p, i);
     }
+    settle(v, clicks);
     spin(.3, ^{ return NO; });
 }
 
@@ -332,12 +350,14 @@ key(WKWebView *v, NSString *characters, unsigned short code)
         else
             [v keyDown:e];
     }
+    settle(v, 1);
     spin(.1, ^{ return NO; });
 }
 
 static void
 input(Page *page)
 {
+    ends = 0;
     page.quiet = YES;
     page.finished = 0;
     WKWebView *v = make(page);
@@ -350,7 +370,8 @@ input(Page *page)
     [v loadHTMLString:@"<!DOCTYPE html><style>body { margin: 10px; font: 16px Page; height: 1500px; } #far { position: absolute; top: 1200px; }</style>"
         "<p><a id=link href='#far'>down</a> <a id=script href='javascript:void(log.push(\"link\"))'>script</a></p>"
         "<p><button id=button>Press</button> <input id=check type=checkbox> <input id=field size=12> <textarea id=area rows=2></textarea></p>"
-        "<p><span id=words>several plain words</span></p><p id=far>far down</p><script>var log = [];"
+        "<p><span id=words>several plain words</span></p><p id=far>far down</p><script>var log = [], ends = 0;"
+        "for (let t of ['mouseup', 'keyup']) addEventListener(t, () => ends++, true);"
         "for (let t of ['mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'input', 'change', 'focus', 'blur'])"
         "document.addEventListener(t, e => { if (e.target.id) log.push(t + ' ' + e.target.id + (e.key ? ' ' + e.key : '')); }, true);"
         "addEventListener('scroll', e => log.push('scroll'));</script>" baseURL:nil];
@@ -385,6 +406,7 @@ input(Page *page)
     mouse(v, NSEventTypeLeftMouseDragged, point_in(v, @"words", .5), 1);
     mouse(v, NSEventTypeLeftMouseDragged, point_in(v, @"words", 1), 1);
     mouse(v, NSEventTypeLeftMouseUp, point_in(v, @"words", 1), 1);
+    settle(v, 1);
     spin(.3, ^{ return NO; });
     say(v, @"getSelection().toString().length > 0 ? 'dragged over text' : 'nothing selected'");
     say(v, said);

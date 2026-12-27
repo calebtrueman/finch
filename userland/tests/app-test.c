@@ -35,6 +35,8 @@
  *                     as numbered, checksummed lines, twice; half scales it down
  *                     by two (tools/vm/png-from-console.py decodes it)
  *   output            print what the app has written since the last time
+ *   until:TEXT        print what the app writes until TEXT is in it, up to two minutes (from where the
+ *                     last until: ended; better than wait: on a machine that may be slow)
  *
  * If the app crashes, its exception, registers and backtrace are printed as "crash:" lines.
  */
@@ -156,14 +158,42 @@ locate_window(void)
     free(list);
 }
 
+/* what the app has written that no until: has gone past */
+static char *said;
+static size_t said_length;
+
 static void
 drain_output(bool print)
 {
     char buf[4096];
     ssize_t n;
-    while ((n = read(app_out, buf, sizeof buf)) > 0)
+    while ((n = read(app_out, buf, sizeof buf)) > 0) {
         if (print)
             fwrite(buf, 1, (size_t)n, stdout);
+        char *more = realloc(said, said_length + (size_t)n);
+        if (!more)
+            continue;
+        said = more;
+        memcpy(said + said_length, buf, (size_t)n);
+        said_length += (size_t)n;
+    }
+}
+
+static bool
+output_until(const char *text)
+{
+    for (int i = 0; i < 2400; i++) {
+        drain_output(true);
+        const char *at = said ? memmem(said, said_length, text, strlen(text)) : NULL;
+        if (at) {
+            size_t past = (size_t)(at - said) + strlen(text);
+            memmove(said, said + past, said_length - past);
+            said_length -= past;
+            return true;
+        }
+        usleep(50000);
+    }
+    return false;
 }
 
 int
@@ -417,6 +447,11 @@ main(int argc, char **argv)
                     printf("  window \"%s\" at %g,%g %gx%g level %d\n", list[k].title, list[k].frame.x, list[k].frame.y,
                            list[k].frame.width, list[k].frame.height, list[k].level);
             free(list);
+        } else if (!strncmp(s, "until:", 6)) {
+            if (!output_until(s + 6)) {
+                printf("the app didn't write \"%s\"\n", s + 6);
+                failures++;
+            }
         } else if (!strcmp(s, "output")) {
             usleep(300000);
             drain_output(true);
