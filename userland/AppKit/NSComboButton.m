@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A primary button and a menu can share one body or use two click areas. */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 @implementation NSComboButton {
     NSString *_title;
@@ -115,12 +117,25 @@
     else if ([s length] && [s characterAtIndex:0] == NSDownArrowFunctionKey) [self _finchShowMenu];
     else [super keyDown:event];
 }
+/* (the button, or its menu's part) */
+- (NSInteger)_finchHoverPart:(NSPoint)p
+{
+    if (!NSPointInRect(p, [self bounds])) return 0;
+    return _style == NSComboButtonStyleSplit && p.x >= NSMaxX([self bounds]) - 20 ? 2 : 1;
+}
 - (void)drawRect:(NSRect)dirty
 {
     NSRect r = [self bounds];
-    FinchDrawBezel(r, 5, FinchControlFill(_pressed), FinchControlStroke());
     CGFloat split = NSMaxX(r) - 20;
-    if (_style == NSComboButtonStyleSplit) {
+    BOOL fieldwork = !FinchThemeIsClassic();
+    if (fieldwork) {
+        unsigned look = ([self isEnabled] ? 0 : FinchLookDisabled) | (_pressed ? FinchLookPressed : 0) |
+                        (FinchIsHovered(self, r) ? FinchLookHover : 0);
+        FinchDrawPlate(r, FinchControlRadius(_size), look, nil);
+        if (_style == NSComboButtonStyleSplit) FinchDrawDivider(split, r, look);
+    } else
+        FinchDrawBezel(r, 5, FinchControlFill(_pressed), FinchControlStroke());
+    if (!fieldwork && _style == NSComboButtonStyleSplit) {
         [FinchControlStroke() setStroke]; NSBezierPath *line = [NSBezierPath bezierPath];
         [line moveToPoint:NSMakePoint(split, r.origin.y + 3)]; [line lineToPoint:NSMakePoint(split, NSMaxY(r) - 3)]; [line stroke];
     }
@@ -133,6 +148,13 @@
     NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease]; [ps setAlignment:NSTextAlignmentCenter];
     NSAttributedString *text = [[[NSAttributedString alloc] initWithString:_title attributes:@{NSFontAttributeName:[self font], NSForegroundColorAttributeName:FinchDisabled([NSColor controlTextColor], [self isEnabled] && [self action] != NULL), NSParagraphStyleAttributeName:ps}] autorelease];
     FinchDrawCellText(text, content, YES);
+    if (fieldwork) {
+        BOOL lit = FinchIsHovered(self, NSMakeRect(split, r.origin.y, NSMaxX(r) - split, r.size.height));
+        FinchDrawPointer(NSMakePoint(split + 10, NSMidY(r)), 7, NO,
+                         FinchDisabled(lit ? [NSColor labelColor] : FinchControlGlyphColor(), [self isEnabled] && [_menu numberOfItems] > 0));
+        if (FinchShowsFocus(self, [self focusRingType])) FinchDrawFocus(r, FinchControlRadius(_size), r);
+        return;
+    }
     [FinchDisabled([NSColor controlTextColor], [self isEnabled] && [_menu numberOfItems] > 0) setStroke];
     NSBezierPath *arrow = [NSBezierPath bezierPath]; [arrow setLineWidth:1.3];
     [arrow moveToPoint:NSMakePoint(split + 6, NSMidY(r) - 2)]; [arrow lineToPoint:NSMakePoint(split + 10, NSMidY(r) + 2)];

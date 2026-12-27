@@ -6,6 +6,7 @@
  * twentieth of the range.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 
 @implementation NSSlider {
     NSColor *_trackFillColor;
@@ -145,5 +146,7 @@ cell_of(NSSlider *s)
 - (void)pageDown:(id)sender { [self _finchStep:-5]; }
 
 - (BOOL)_finchBecomesFirstResponderOnClick { return NO; }
+
+- (NSInteger)_finchHoverPart:(NSPoint)p { return NSPointInRect(p, [self bounds]); }
 
 @end

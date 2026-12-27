@@ -7,6 +7,8 @@
  * the selected segments in the accent colour.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 /* One segment (the nib's class name). */
 @interface NSSegmentItem : NSObject <NSCoding, NSCopying>
@@ -396,8 +398,12 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     [p setAlignment:[self alignmentForSegment:s]];
     [p setLineBreakMode:NSLineBreakByTruncatingTail];
     BOOL enabled = [self isEnabled] && [self isEnabledForSegment:s];
-    NSColor *c = selected && _trackingMode == NSSegmentSwitchTrackingSelectOne ? FinchOnAccentColor()
-                                                                               : [NSColor controlTextColor];
+    /* (Fieldwork's selected segment is a sage plate, its text ink) */
+    NSColor *c = selected && _trackingMode == NSSegmentSwitchTrackingSelectOne && FinchThemeIsClassic()
+                     ? FinchOnAccentColor()
+                     : [NSColor controlTextColor];
+    if (selected && !FinchThemeIsClassic() && [self _finchSelectedTint])
+        c = FinchTextOnColor([self _finchSelectedTint]);
     return @{
         NSFontAttributeName : [self font] ?: [NSFont systemFontOfSize:0],
         NSForegroundColorAttributeName : FinchDisabled(c, enabled),
@@ -504,6 +510,48 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
 
 #pragma mark Drawing
 
+- (NSColor *)_finchSelectedTint
+{
+    NSView *v = [self controlView];
+    return [v respondsToSelector:@selector(selectedSegmentBezelColor)] ? [(NSSegmentedControl *)v selectedSegmentBezelColor] : nil;
+}
+
+/* Fieldwork: one plate, ruled into segments; the selected ones are sage with an accent rule. */
+- (void)_finchDrawPlates:(NSRect)body inFrame:(NSRect)frame view:(NSView *)view
+{
+    unsigned base = [self isEnabled] ? 0 : FinchLookDisabled;
+    CGFloat radius = FinchControlRadius([self controlSize]);
+    NSArray *rects = [self _finchSegmentRects:body];
+    FinchDrawPlate(body, radius, base, nil);
+    NSColor *tint = [self _finchSelectedTint];
+    for (NSUInteger s = 0; s < [rects count]; s++) {
+        NSRect r = [rects[s] rectValue];
+        NSSegmentItem *item = _items[s];
+        unsigned look = base | (item.disabled ? FinchLookDisabled : 0) | (item.selected ? FinchLookOn : 0) |
+                        ((NSInteger)s == _pressed ? FinchLookPressed : 0);
+        NSRect whole = NSMakeRect(NSMinX(r), NSMinY(frame), NSWidth(r), NSHeight(frame));
+        if (!(look & FinchLookDisabled) && FinchIsHovered(view, whole))
+            look |= FinchLookHover;
+        /* (inside the plate's outline) */
+        NSRect in = NSIntersectionRect(r, NSInsetRect(body, 1, 1));
+        if (look & (FinchLookOn | FinchLookPressed))
+            FinchFillPart(body, radius, in, FinchPlateFill(look, item.selected ? tint : nil));
+        else if (look & FinchLookHover)
+            FinchFillPart(body, radius, in, [NSColor quaternarySystemFillColor]);
+        BOOL flipped = [view isFlipped];
+        CGFloat thick = NSHeight(body) > 15 ? 2 : 1;
+        NSRect rule = NSMakeRect(NSMinX(in), flipped ? NSMaxY(in) - thick : NSMinY(in), NSWidth(in), thick);
+        if (look & FinchLookOn)
+            FinchFillPart(body, radius, rule, FinchDisabled(FinchAccentColor(), !(look & FinchLookDisabled)));
+        else if ((look & FinchLookHover) && !(look & FinchLookPressed))
+            FinchFillPart(body, radius, NSMakeRect(NSMinX(rule), flipped ? NSMaxY(rule) - 1 : NSMinY(rule), NSWidth(rule), 1),
+                          FinchIndicatorOutline());
+    }
+    for (NSUInteger s = 1; s < [rects count]; s++)
+        FinchDrawDivider(NSMinX([rects[s] rectValue]), _items[s].selected || _items[s - 1].selected
+                                                           ? NSInsetRect(body, 0, body.size.height > 18 ? -4 : -3) : body, base);
+}
+
 - (void)drawSegment:(NSInteger)s inFrame:(NSRect)frame withView:(NSView *)controlView
 {
     NSSegmentItem *item = [self _item:s];
@@ -539,6 +587,15 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     body.size.height = h;
     body = NSInsetRect(body, 1, 0);
     BOOL enabled = [self isEnabled];
+    if (!FinchThemeIsClassic()) {
+        [self _finchDrawPlates:body inFrame:frame view:controlView];
+        NSArray *rects = [self _finchSegmentRects:body];
+        for (NSUInteger s = 0; s < [rects count]; s++)
+            [self drawSegment:(NSInteger)s inFrame:[rects[s] rectValue] withView:controlView];
+        if (FinchShowsFocus(controlView, [self focusRingType]))
+            FinchDrawFocus(body, FinchControlRadius([self controlSize]), frame);
+        return;
+    }
     CGFloat radius = _segmentStyle == NSSegmentStyleCapsule ? h / 2 : 6;
     if (_segmentStyle == NSSegmentStyleSmallSquare || _segmentStyle == NSSegmentStyleTexturedSquare)
         radius = 2;

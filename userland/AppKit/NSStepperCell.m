@@ -13,6 +13,8 @@
  * in each half.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 @implementation NSStepperCell {
     double _value, _min, _max, _increment;
@@ -185,10 +187,43 @@ chevron(NSRect half, BOOL up, BOOL flipped, NSColor *color)
     [p stroke];
 }
 
+/* Fieldwork: a plate ruled across, a pointer in each half. */
+- (void)_finchDrawPlate:(NSRect)body frame:(NSRect)frame view:(NSView *)view
+{
+    BOOL flipped = [view isFlipped];
+    unsigned off = [self isEnabled] ? 0 : FinchLookDisabled;
+    CGFloat radius = FinchControlRadius([self controlSize]), half = body.size.height / 2;
+    FinchDrawPlate(body, radius, off, nil);
+    for (int way = 1; way >= -1; way -= 2) {
+        BOOL low = (way > 0) == flipped; /* at the smaller y */
+        NSRect r = NSMakeRect(NSMinX(body), NSMinY(body) + (low ? 0 : half), NSWidth(body), half);
+        NSRect whole = NSMakeRect(NSMinX(frame), low ? NSMinY(frame) : NSMidY(frame), NSWidth(frame), NSHeight(frame) / 2);
+        BOOL hover = !off && FinchIsHovered(view, whole);
+        if (_pressed == way)
+            FinchFillPart(body, radius, NSInsetRect(r, 1, 0), FinchControlFill(YES));
+        NSColor *c = FinchDisabled(hover || _pressed == way ? [NSColor labelColor] : FinchControlGlyphColor(), !off);
+        FinchDrawPointer(NSMakePoint(NSMidX(r), NSMidY(r)), MIN(7, round(NSWidth(body) / 2)), way > 0, c);
+        if (hover && _pressed != way) {
+            NSColor *line = FinchIndicatorOutline();
+            NSRect edge = NSMakeRect(NSMinX(body), low ? NSMinY(body) : NSMaxY(body) - 1, NSWidth(body), 1);
+            FinchFillPart(body, radius, edge, line);
+        }
+    }
+    [FinchDisabled(FinchThemePaletteColor(@"controlOutline") ?: FinchControlStroke(), !off) setFill];
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(body) + 1, round(NSMidY(body) - 0.5), NSWidth(body) - 2, 1),
+                             NSCompositingOperationSourceOver);
+    if (FinchShowsFocus(view, [self focusRingType]))
+        FinchDrawFocus(body, radius, frame);
+}
+
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view
 {
     BOOL flipped = [view isFlipped], enabled = [self isEnabled];
     NSRect body = [self _finchBody:frame];
+    if (!FinchThemeIsClassic()) {
+        [self _finchDrawPlate:body frame:frame view:view];
+        return;
+    }
     FinchDrawBezel(body, 5, FinchDisabled(FinchControlFill(NO), enabled), FinchDisabled(FinchControlStroke(), enabled));
     NSRect upper = body, lower = body;
     upper.size.height = lower.size.height = body.size.height / 2;

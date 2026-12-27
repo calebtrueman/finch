@@ -21,6 +21,8 @@
  * default button and for "on" checkboxes and radio buttons.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 /* The images a switch or radio button shows (Finch's drawings, named as Apple's). */
 static NSImage *
@@ -99,6 +101,7 @@ enum {
         unsigned mouseInside : 1;
         unsigned hugsTitle : 1;
     } _b;
+    NSRect _hoverFrame; /* the frame being drawn */
 }
 
 /* (as Apple's, a button cell's border and bezel are set apart: neither clears the other) */
@@ -617,7 +620,35 @@ position_to_flags(NSCellImagePosition p)
 
 - (BOOL)_finchDrawsBezel
 {
-    return [self isBordered] && !_b.transparent && (!_b.borderOnlyInside || _b.mouseInside);
+    if (![self isBordered] || _b.transparent)
+        return NO;
+    return !_b.borderOnlyInside || _b.mouseInside || [self isHighlighted] ||
+           ([self isEnabled] && FinchIsHovered([self controlView], [[self controlView] bounds]));
+}
+
+/* The plate's colour, if the app chose one (the default button keeps the accent's text colours). */
+- (NSColor *)_finchPlateTint
+{
+    NSView *v = [self controlView];
+    return _backgroundColor ?: [v respondsToSelector:@selector(bezelColor)] ? [(NSButton *)v bezelColor] : nil;
+}
+
+/* This cell's state, as Fieldwork draws it. */
+- (unsigned)_finchLook:(NSRect)frame inView:(NSView *)view
+{
+    unsigned look = 0;
+    if (![self isEnabled])
+        look |= FinchLookDisabled;
+    if ([self isHighlighted] && ([self _finchIsSwitch] ||
+                                 (_highlightsBy & (NSPushInCellMask | NSChangeGrayCellMask | NSChangeBackgroundCellMask))))
+        look |= FinchLookPressed;
+    if (FinchIsHovered(view, frame))
+        look |= FinchLookHover;
+    if ([self state] != NSControlStateValueOff && (_showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask)))
+        look |= FinchLookOn;
+    else if ([self _finchIsDefault] || _bezelStyle == NSBezelStyleBadge)
+        look |= FinchLookPrimary;
+    return look;
 }
 
 - (CGFloat)_finchBezelHeight
@@ -780,6 +811,18 @@ position_to_flags(NSCellImagePosition p)
     BOOL on = [self state] != NSControlStateValueOff && (_showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask));
     BOOL accent = [self _finchIsDefault] || on || _bezelStyle == NSBezelStyleBadge;
     NSRect r = [self _finchBezelRect:frame];
+    if (!FinchThemeIsClassic()) {
+        BOOL round = _bezelStyle == NSBezelStyleCircular || _bezelStyle == NSBezelStyleHelpButton;
+        if (round) {
+            CGFloat d = MIN(r.size.width, r.size.height);
+            r = NSMakeRect(NSMidX(r) - d / 2, NSMidY(r) - d / 2, d, d);
+        }
+        unsigned look = [self _finchLook:frame inView:controlView];
+        FinchDrawPlate(r, round ? r.size.height / 2 : FinchControlRadius([self controlSize]), look, [self _finchPlateTint]);
+        if (_bezelStyle == NSBezelStyleHelpButton && ![[self title] length] && ![self image])
+            [self _finchDrawHelpMark:r];
+        return;
+    }
     NSColor *fill = _backgroundColor ?: (accent ? FinchAccentColor() : FinchControlFill(NO));
     if (pressed)
         fill = [fill blendedColorWithFraction:accent ? 0.2 : 0.12 ofColor:[NSColor blackColor]];
@@ -795,13 +838,16 @@ position_to_flags(NSCellImagePosition p)
         radius = r.size.height / 2;
     }
     FinchDrawBezel(r, radius, FinchDisabled(fill, enabled), accent ? nil : FinchDisabled(FinchControlStroke(), enabled));
-    if (_bezelStyle == NSBezelStyleHelpButton && ![[self title] length] && ![self image]) {
-        /* the help button's own mark */
-        NSDictionary *a = @{NSFontAttributeName : [NSFont systemFontOfSize:r.size.height * 0.6 weight:NSFontWeightMedium],
-                            NSForegroundColorAttributeName : FinchDisabled([NSColor controlTextColor], enabled)};
-        NSSize q = [@"?" sizeWithAttributes:a];
-        [@"?" drawAtPoint:NSMakePoint(NSMidX(r) - q.width / 2, NSMidY(r) - q.height / 2) withAttributes:a];
-    }
+    if (_bezelStyle == NSBezelStyleHelpButton && ![[self title] length] && ![self image])
+        [self _finchDrawHelpMark:r];
+}
+
+- (void)_finchDrawHelpMark:(NSRect)r
+{
+    NSDictionary *a = @{NSFontAttributeName : [NSFont systemFontOfSize:r.size.height * 0.6 weight:NSFontWeightMedium],
+                        NSForegroundColorAttributeName : FinchDisabled([NSColor controlTextColor], [self isEnabled])};
+    NSSize q = [@"?" sizeWithAttributes:a];
+    [@"?" drawAtPoint:NSMakePoint(NSMidX(r) - q.width / 2, NSMidY(r) - q.height / 2) withAttributes:a];
 }
 
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView
@@ -809,6 +855,15 @@ position_to_flags(NSCellImagePosition p)
     BOOL enabled = [self isEnabled];
     if ([self _finchIsSwitch] && (image == standard_image(@"NSSwitch") || image == standard_image(@"NSRadioButton") || !image)) {
         BOOL pressed = [self isHighlighted];
+        if (!FinchThemeIsClassic()) {
+            /* (hovered anywhere over the cell, title included: a click there acts) */
+            unsigned look = [self _finchLook:_hoverFrame inView:controlView];
+            if ([self _finchIsRadio])
+                FinchDrawRadioMark(frame, [self controlSize], [self state], look);
+            else
+                FinchDrawCheckMark(frame, [self controlSize], [self state], look);
+            return;
+        }
         if ([self _finchIsRadio])
             FinchDrawRadio(frame, [self state], pressed, enabled);
         else
@@ -827,7 +882,14 @@ position_to_flags(NSCellImagePosition p)
                  ([self _finchIsDefault] || ([self state] != NSControlStateValueOff &&
                                              (_showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask))) ||
                   _bezelStyle == NSBezelStyleBadge);
-    if (light)
+    if (!FinchThemeIsClassic() && [self isBordered] && !_b.transparent && ![self _finchIsSwitch]) {
+        /* on: ink on sage; paper on the accent; whichever reads better on the app's own colour */
+        unsigned look = [self _finchLook:frame inView:controlView];
+        NSColor *tint = [self _finchPlateTint];
+        if ([self _finchDrawsBezel] && (tint || (look & FinchLookPrimary)))
+            [t addAttribute:NSForegroundColorAttributeName
+                      value:tint ? FinchTextOnColor(FinchPlateFill(look, tint)) : FinchOnAccentColor() range:all];
+    } else if (light)
         [t addAttribute:NSForegroundColorAttributeName value:FinchOnAccentColor() range:all];
     if (![self isEnabled])
         [t addAttribute:NSForegroundColorAttributeName value:[NSColor disabledControlTextColor] range:all];
@@ -868,9 +930,31 @@ position_to_flags(NSCellImagePosition p)
 {
     if (_b.transparent)
         return;
+    _hoverFrame = frame;
     if ([self _finchDrawsBezel] && ![self _finchIsSwitch])
         [self drawBezelWithFrame:frame inView:controlView];
     [self drawInteriorWithFrame:frame inView:controlView];
+    if (!FinchThemeIsClassic()) {
+        BOOL shows = FinchShowsFocus(controlView, [self focusRingType]);
+        if (shows && [controlView isKindOfClass:[NSMatrix class]])
+            shows = [(NSMatrix *)controlView selectedCell] == self;
+        if (!shows)
+            return;
+        CGFloat radius = FinchControlRadius([self controlSize]);
+        NSRect fr = [self _finchBezelRect:frame];
+        if ([self _finchIsSwitch]) {
+            fr = [self imageRectForBounds:frame];
+            fr = NSMakeRect(fr.origin.x, floor(NSMidY(frame) - 8), 16, 16);
+            FinchDrawFocus(fr, [self _finchIsRadio] ? 8 : 2, fr);
+            return;
+        } else if (_bezelStyle == NSBezelStyleCircular || _bezelStyle == NSBezelStyleHelpButton) {
+            CGFloat d = MIN(fr.size.width, fr.size.height);
+            fr = NSMakeRect(NSMidX(fr) - d / 2, NSMidY(fr) - d / 2, d, d);
+            radius = d / 2;
+        }
+        FinchDrawFocus(fr, radius, frame);
+        return;
+    }
     if ([self showsFirstResponder] && [[controlView window] firstResponder] == controlView &&
         [self focusRingType] != NSFocusRingTypeNone && [[controlView window] isKeyWindow]) {
         NSRect fr = [self _finchIsSwitch] ? [self imageRectForBounds:frame] : [self _finchBezelRect:frame];

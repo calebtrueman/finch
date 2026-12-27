@@ -29,7 +29,8 @@ NSColor *
 FinchControlFill(BOOL pressed)
 {
     if (!FinchThemeIsClassic())
-        return pressed ? [NSColor unemphasizedSelectedContentBackgroundColor] : [NSColor controlColor];
+        return pressed ? (FinchThemePaletteColor(@"controlPressed") ?: [NSColor unemphasizedSelectedContentBackgroundColor])
+                       : [NSColor controlColor];
     return pressed ? [NSColor colorWithSRGBRed:0.84 green:0.85 blue:0.87 alpha:1]
                    : [NSColor colorWithSRGBRed:0.985 green:0.985 blue:0.99 alpha:1];
 }
@@ -65,7 +66,7 @@ NSColor *
 FinchControlStroke(void)
 {
     if (!FinchThemeIsClassic())
-        return FinchThemePaletteColor(@"outline") ?: [NSColor separatorColor];
+        return FinchThemePaletteColor(@"controlOutline") ?: [NSColor separatorColor];
     return [NSColor colorWithSRGBRed:0.70 green:0.71 blue:0.74 alpha:1];
 }
 

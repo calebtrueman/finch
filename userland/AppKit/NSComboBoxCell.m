@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The combo box keeps the typed value separate from its selected list item. */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 @interface NSComboBox (FinchComboBox)
 - (void)_finchComboSelectionChanged;
@@ -204,6 +206,14 @@
 {
     [super drawWithFrame:r inView:view];
     NSRect button = NSMakeRect(NSMaxX(r) - 24, r.origin.y, 24, r.size.height);
+    if (!FinchThemeIsClassic()) {
+        /* its list's compartment, ruled off the field */
+        unsigned look = ([self isEnabled] ? 0 : FinchLookDisabled) | (FinchIsHovered(view, button) ? FinchLookHover : 0);
+        if (_buttonBordered) FinchDrawDivider(NSMinX(button) + 4, r, look);
+        FinchDrawPointer(NSMakePoint(NSMidX(button) + 2, NSMidY(button)), 7, NO,
+                         FinchDisabled(look & FinchLookHover ? [NSColor labelColor] : FinchControlGlyphColor(), [self isEnabled]));
+        return;
+    }
     if (_buttonBordered) FinchDrawBezel(button, 3, FinchControlFill(NO), FinchControlStroke());
     [FinchDisabled([NSColor labelColor], [self isEnabled]) setStroke];
     NSBezierPath *p = [NSBezierPath bezierPath]; [p setLineWidth:1.4];

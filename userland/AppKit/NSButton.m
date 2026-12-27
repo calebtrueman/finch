@@ -6,6 +6,7 @@
  * NSButtonCell's -setState:).
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 
 @interface NSButtonCell (FinchButton)
 - (void)_finchSetImageHugsTitle:(BOOL)flag;
@@ -250,6 +251,8 @@ key_modifiers(NSEventModifierFlags f)
 
 /* A click doesn't take the focus from (say) a text field being edited, as on macOS. */
 - (BOOL)_finchBecomesFirstResponderOnClick { return NO; }
+
+- (NSInteger)_finchHoverPart:(NSPoint)p { return NSPointInRect(p, [self bounds]); }
 
 - (void)updateTrackingAreas
 {

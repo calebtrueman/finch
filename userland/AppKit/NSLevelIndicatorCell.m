@@ -14,6 +14,7 @@
  * shapes.
  */
 #import "NSControl_Finch.h"
+#import "FinchTheme.h"
 
 @implementation NSLevelIndicatorCell {
     double _value, _min, _max, _warning, _critical;
@@ -254,7 +255,8 @@ star(NSRect r)
     BOOL flipped = [view isFlipped], enabled = [self isEnabled];
     double range = _max - _min, level = MAX(_min, MIN(_max, _value));
     double f = range > 0 ? (level - _min) / range : 0;
-    NSColor *track = FinchDisabled([NSColor colorWithSRGBRed:0.86 green:0.87 blue:0.89 alpha:1], enabled);
+    NSColor *track = FinchDisabled(FinchThemeIsClassic() ? [NSColor colorWithSRGBRed:0.86 green:0.87 blue:0.89 alpha:1]
+                                                           : [NSColor secondarySystemFillColor], enabled);
     if (_style == NSLevelIndicatorStyleRating) {
         NSInteger n = (NSInteger)ceil(_max);
         for (NSInteger i = 0; i < n; i++) {

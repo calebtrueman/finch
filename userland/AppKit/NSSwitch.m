@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A switch keeps its value without a cell. Mouse and keyboard clicks share one action path. */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 #import "NSKeyValueBinding_Finch.h"
 
 @implementation NSSwitch {
@@ -50,7 +52,6 @@
 - (void)mouseDown:(NSEvent *)event
 {
     if (![self isEnabled]) return;
-    [[self window] makeFirstResponder:self];
     _pressed = YES; [self setNeedsDisplay:YES];
     BOOL inside = YES;
     for (;;) {
@@ -70,9 +71,29 @@
     if ([s isEqual:@" "] || [s isEqual:@"\r"]) [self performClick:self];
     else [super keyDown:event];
 }
+- (NSInteger)_finchHoverPart:(NSPoint)p { return NSPointInRect(p, [self bounds]); }
 - (void)drawRect:(NSRect)dirty
 {
     NSRect bounds = [self bounds];
+    if (!FinchThemeIsClassic()) {
+        /* a slot, its plate at one end: on, the slot is the accent's and the plate's line is lit */
+        CGFloat w = MIN(_size == NSControlSizeMini ? 26 : _size == NSControlSizeSmall ? 32 : 38, bounds.size.width - 4);
+        CGFloat h = MIN(_size == NSControlSizeMini ? 14 : _size == NSControlSizeSmall ? 17 : 20, bounds.size.height - 4);
+        NSRect slot = NSMakeRect(floor(NSMidX(bounds) - w / 2), floor(NSMidY(bounds) - h / 2), w, h);
+        BOOL enabled = [self isEnabled], on = _state != NSControlStateValueOff;
+        unsigned look = (enabled ? 0 : FinchLookDisabled) | (_pressed ? FinchLookPressed : 0) | (on ? FinchLookOn : 0) |
+                        (FinchIsHovered(self, bounds) ? FinchLookHover : 0);
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(slot, 0.5, 0.5) xRadius:3 yRadius:3];
+        [FinchDisabled(on ? FinchAccentColor() : FinchControlFill(YES), enabled) setFill];
+        [p fill];
+        [FinchDisabled(on ? FinchAccentColor() : FinchIndicatorOutline(), enabled) setStroke];
+        [p stroke];
+        CGFloat side = round(w * 0.45);
+        FinchDrawKnob(NSMakeRect(on ? NSMaxX(slot) - side : NSMinX(slot), NSMinY(slot), side, h), YES, look);
+        if (FinchShowsFocus(self, [self focusRingType]))
+            FinchDrawFocus(slot, 3, bounds);
+        return;
+    }
     CGFloat width = MIN(38, bounds.size.width), height = MIN(22, bounds.size.height);
     NSRect track = NSMakeRect(NSMidX(bounds) - width / 2, NSMidY(bounds) - height / 2, width, height);
     NSColor *fill = _state ? FinchAccentColor() : [NSColor colorWithWhite:_pressed ? 0.57 : 0.68 alpha:1];

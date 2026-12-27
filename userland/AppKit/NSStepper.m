@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* NSStepper: an NSControl over an NSStepperCell; the up and down arrow keys step it. */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 
 @interface NSStepperCell (FinchStepper)
 - (void)_finchStep:(int)direction;
+- (int)_finchHalfAt:(NSPoint)p frame:(NSRect)frame flipped:(BOOL)flipped;
 @end
 
 @implementation NSStepper
@@ -32,6 +34,12 @@ cell_of(NSStepper *s)
 - (void)setAutorepeat:(BOOL)flag { [cell_of(self) setAutorepeat:flag]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)_finchBecomesFirstResponderOnClick { return NO; }
+
+/* (its upper half, or its lower) */
+- (NSInteger)_finchHoverPart:(NSPoint)p
+{
+    return NSPointInRect(p, [self bounds]) ? [cell_of(self) _finchHalfAt:p frame:[self bounds] flipped:[self isFlipped]] : 0;
+}
 
 - (void)keyDown:(NSEvent *)event
 {

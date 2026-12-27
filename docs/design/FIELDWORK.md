@@ -82,6 +82,38 @@ highlight carry the structure, not a tonal jump.
 
 Originality in design, familiarity in operation.
 
+## Controls
+
+A control's body is a plate of slate: a thin ink outline, a highlight along its top
+edge and a faint lip along its bottom one. Corners are 3 px; nothing is a pill, and
+only things that turn or are chosen one at a time (dials, radio buttons, the help button)
+are round. Sizes, baselines and tracking are what apps expect; only the drawing is
+Fieldwork's.
+
+| State | How it shows |
+|---|---|
+| Hover | the outline turns to graphite, and pointers and marks to ink; the fill stays |
+| Pressed | the plate sits down: a darker fill, shade along the top, no lip |
+| On, selected | a sage plate with a 2 px accent rule along its bottom, the text still ink |
+| Default button | a plate of the accent with paper text |
+| Focused | a 2 px accent ring with a 1 px gap inside it, so it shows on accent plates too |
+| Disabled | everything at 45%, no highlight or lip |
+
+- **Pop-ups** end in a ruled compartment: two solid pointers for a choice, one for a
+  pull-down's menu. Steppers, combo boxes and combo buttons use the same pointers.
+- **Segmented controls** are one plate ruled into segments.
+- **Check boxes** fill with the accent and carry a square-cut tick, or a dash when mixed.
+  **Radio buttons** are a ring around a dot.
+- **Sliders** are faders: a narrow plate with an index line, over an ink groove whose
+  part up to the knob is a thicker accent line. A round slider is a dial with a pointer.
+- **Switches** are slots with a plate at one end; the plate's index line is lit when on.
+
+Outlines of things with no words of their own (boxes, knobs, grooves) are at least 3:1
+on slate and on canvas (`indicatorOutline`); a button's outline (`controlOutline`) may be
+fainter, as its title identifies it. Hover shows only where a click would act: in the key
+window, on an enabled control. A colour the app chose (`bezelColor`) is kept, with ink or
+paper text, whichever reads better.
+
 ## The desktop: an L-shaped frame
 
 - **The Instrument Bar** runs along the top. Its left side holds the active app's menus,
@@ -242,3 +274,9 @@ without touching the compatibility stack.
     frame, only in the key window (as macOS shows focus).
   - Table headers are a slate strip with outline rules between columns and below; a
     pressed or selected column is sage. Night draws them in iron.
+- 2026-12-27: every control in every state (`FinchLook.m`): buttons, pop-ups, segmented
+  controls, check boxes, radio buttons, sliders, steppers, switches and combo boxes, in
+  their sizes, Day and Night. `appkit-fieldwork-controls-test` reaches each state as a user
+  would, and checks that it shows and that colours meet their contrast. Open: a
+  segmented control takes no keys yet; date pickers, colour wells and level indicators
+  have the colours but no hover of their own.

@@ -122,6 +122,8 @@ build/userland/finch-appkit-controls-test /usr/local/bin/finch-appkit-controls-t
 build/userland/controls-test.nib /usr/local/share/finch/controls-test.nib
 build/userland/finch-appkit-controls-window-test /usr/local/bin/finch-appkit-controls-window-test
 userland/tests/appkit-controls-window-test.expected /usr/local/share/finch/appkit-controls-window-test.expected
+build/userland/finch-appkit-fieldwork-controls-test /usr/local/bin/finch-appkit-fieldwork-controls-test
+userland/tests/appkit-fieldwork-controls-test.expected /usr/local/share/finch/appkit-fieldwork-controls-test.expected
 build/userland/nib-test.nib /usr/local/share/finch/nib-test.nib
 build/userland/finch-appkit-text-test /usr/local/bin/finch-appkit-text-test
 build/userland/appkit-text-test.nib /usr/local/share/finch/appkit-text-test.nib

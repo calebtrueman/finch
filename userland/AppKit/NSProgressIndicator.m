@@ -16,6 +16,7 @@
  * on a timer while the indicator is in a window.
  */
 #import "NSControl_Finch.h"
+#import "FinchTheme.h"
 
 enum {
     PI_BEZELED = 0x1,
@@ -307,7 +308,8 @@ pi_defaults(NSProgressIndicator *self)
     CGFloat h = _controlSize == NSControlSizeRegular || _controlSize == NSControlSizeLarge ? 6 : 4;
     h = MIN(h, b.size.height);
     NSRect track = NSMakeRect(b.origin.x, floor(NSMidY(b) - h / 2), b.size.width, h);
-    FinchDrawBezel(track, h / 2, [NSColor colorWithSRGBRed:0.86 green:0.87 blue:0.89 alpha:1], nil);
+    FinchDrawBezel(track, h / 2, FinchThemeIsClassic() ? [NSColor colorWithSRGBRed:0.86 green:0.87 blue:0.89 alpha:1]
+                                                       : [NSColor secondarySystemFillColor], nil);
     NSRect fill = track;
     if (_p.indeterminate) {
         /* a band a third of the track, moved along by the animation */
@@ -342,7 +344,8 @@ pi_defaults(NSProgressIndicator *self)
         [p lineToPoint:NSMakePoint(c.x + sin(a) * outer, c.y - cos(a) * outer)];
         [p setLineWidth:width];
         [p setLineCapStyle:NSLineCapStyleRound];
-        [[NSColor colorWithSRGBRed:0.35 green:0.36 blue:0.4 alpha:alpha] setStroke];
+        [(FinchThemeIsClassic() ? [NSColor colorWithSRGBRed:0.35 green:0.36 blue:0.4 alpha:alpha]
+                                : [[NSColor labelColor] colorWithAlphaComponent:alpha * 0.8]) setStroke];
         [p stroke];
     }
 }

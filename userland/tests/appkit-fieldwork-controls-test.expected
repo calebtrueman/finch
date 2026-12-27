@@ -1,0 +1,86 @@
+key window: 1
+Day
+  button, large: hover pressed focused disabled
+  button, regular: hover pressed focused disabled
+  button, small: hover pressed focused disabled
+  button, mini: hover pressed focused disabled
+  button, default: hover pressed focused disabled
+  button, on: hover pressed focused disabled
+  button, its own colour: hover pressed focused disabled
+  button, help: hover pressed focused disabled
+  pop-up, regular: hover pressed focused disabled
+  pop-up, small: hover pressed focused disabled
+  pop-up, mini: hover pressed focused disabled
+  pull-down: hover pressed focused disabled
+  segments, regular: hover pressed focused disabled
+  segments, small: hover pressed focused disabled
+  segments, mini: hover pressed focused disabled
+  segments, any: hover pressed focused disabled
+  check box, off: hover pressed focused disabled
+  check box, on: hover pressed focused disabled
+  check box, mixed: hover pressed focused disabled
+  radio button, off: hover pressed focused disabled
+  radio button, on: hover pressed focused disabled
+  check box, small: hover pressed focused disabled
+  check box, mini: hover pressed focused disabled
+  slider, regular: hover pressed focused disabled
+  slider, small: hover pressed focused disabled
+  slider, mini: hover pressed focused disabled
+  slider, marked: hover pressed focused disabled
+  slider, vertical: hover pressed focused disabled
+  slider, dial: hover pressed focused disabled
+  stepper: hover pressed focused disabled
+  switch, off: hover pressed focused disabled
+  switch, on: hover pressed focused disabled
+  combo box: hover disabled
+  combo button: hover pressed focused disabled
+  text on a control: at least 4.5
+  text on a selected part: at least 4.5
+  glyphs on a control: at least 3.0
+  accent on a control: at least 3.0
+  accent rule on a selected part: at least 3.0
+  focus ring on the window: at least 3.0
+  focus ring on a control: at least 3.0
+Night
+  button, large: hover pressed focused disabled
+  button, regular: hover pressed focused disabled
+  button, small: hover pressed focused disabled
+  button, mini: hover pressed focused disabled
+  button, default: hover pressed focused disabled
+  button, on: hover pressed focused disabled
+  button, its own colour: hover pressed focused disabled
+  button, help: hover pressed focused disabled
+  pop-up, regular: hover pressed focused disabled
+  pop-up, small: hover pressed focused disabled
+  pop-up, mini: hover pressed focused disabled
+  pull-down: hover pressed focused disabled
+  segments, regular: hover pressed focused disabled
+  segments, small: hover pressed focused disabled
+  segments, mini: hover pressed focused disabled
+  segments, any: hover pressed focused disabled
+  check box, off: hover pressed focused disabled
+  check box, on: hover pressed focused disabled
+  check box, mixed: hover pressed focused disabled
+  radio button, off: hover pressed focused disabled
+  radio button, on: hover pressed focused disabled
+  check box, small: hover pressed focused disabled
+  check box, mini: hover pressed focused disabled
+  slider, regular: hover pressed focused disabled
+  slider, small: hover pressed focused disabled
+  slider, mini: hover pressed focused disabled
+  slider, marked: hover pressed focused disabled
+  slider, vertical: hover pressed focused disabled
+  slider, dial: hover pressed focused disabled
+  stepper: hover pressed focused disabled
+  switch, off: hover pressed focused disabled
+  switch, on: hover pressed focused disabled
+  combo box: hover disabled
+  combo button: hover pressed focused disabled
+  text on a control: at least 4.5
+  text on a selected part: at least 4.5
+  glyphs on a control: at least 3.0
+  accent on a control: at least 3.0
+  accent rule on a selected part: at least 3.0
+  focus ring on the window: at least 3.0
+  focus ring on a control: at least 3.0
+every state shows

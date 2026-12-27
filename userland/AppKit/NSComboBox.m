@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 #import "NSKeyValueBinding_Finch.h"
 
 NSNotificationName NSComboBoxWillPopUpNotification = @"NSComboBoxWillPopUpNotification";
@@ -121,6 +122,12 @@ NSNotificationName NSComboBoxSelectionIsChangingNotification = @"NSComboBoxSelec
     }
     return NO;
 }
+/* (its list's compartment) */
+- (NSInteger)_finchHoverPart:(NSPoint)p
+{
+    return NSPointInRect(p, [self bounds]) && p.x >= NSMaxX([self bounds]) - 24;
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     if (![self isEnabled]) return;

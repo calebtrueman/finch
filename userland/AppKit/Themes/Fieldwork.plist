@@ -133,9 +133,9 @@
 		<key>keyboardFocusIndicatorColor</key>
 		<dict>
 			<key>day</key>
-			<string>#3D705880</string>
+			<string>#3D7058</string>
 			<key>night</key>
-			<string>#8DD5A080</string>
+			<string>#8DD5A0</string>
 		</dict>
 		<key>knobColor</key>
 		<dict>
@@ -527,6 +527,27 @@
 			<key>night</key>
 			<string>#181D1C</string>
 		</dict>
+		<key>controlLip</key>
+		<dict>
+			<key>day</key>
+			<string>#24292524</string>
+			<key>night</key>
+			<string>#0B0E0D66</string>
+		</dict>
+		<key>controlOutline</key>
+		<dict>
+			<key>day</key>
+			<string>#24292559</string>
+			<key>night</key>
+			<string>#EAEDE640</string>
+		</dict>
+		<key>controlPressed</key>
+		<dict>
+			<key>day</key>
+			<string>#E2E1DA</string>
+			<key>night</key>
+			<string>#161B19</string>
+		</dict>
 		<key>edgeHighlight</key>
 		<dict>
 			<key>day</key>
@@ -540,6 +561,13 @@
 			<string>#646C66</string>
 			<key>night</key>
 			<string>#9EA9A2</string>
+		</dict>
+		<key>indicatorOutline</key>
+		<dict>
+			<key>day</key>
+			<string>#7A817C</string>
+			<key>night</key>
+			<string>#87918B</string>
 		</dict>
 		<key>ink</key>
 		<dict>

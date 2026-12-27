@@ -22,6 +22,8 @@
  */
 #import "NSMenu_Finch.h"
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 NSNotificationName NSPopUpButtonCellWillPopUpNotification = @"NSPopUpButtonCellWillPopUpNotification";
 NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUpNotification";
@@ -486,10 +488,45 @@ chevron(CGFloat x, CGFloat y, CGFloat dir, NSColor *color)
     [p stroke];
 }
 
+/* Fieldwork: a plate with a ruled compartment at its end, whose pointers say what it opens: both ways for a
+   choice, down for a pull-down's menu. */
+- (void)_finchDrawPlate:(NSRect)frame inView:(NSView *)view
+{
+    NSControlSize size = [self controlSize];
+    CGFloat h = size == NSControlSizeMini ? 15 : size == NSControlSizeSmall ? 18 : size == NSControlSizeLarge ? 26 : 22;
+    NSRect body = NSInsetRect(frame, 2, MAX(0, floor((frame.size.height - h) / 2)));
+    unsigned look = ([self _finchDrawsEnabled] ? 0 : FinchLookDisabled) | ([self isHighlighted] ? FinchLookPressed : 0) |
+                    (FinchIsHovered(view, frame) ? FinchLookHover : 0);
+    CGFloat radius = FinchControlRadius(size);
+    if ([self isBordered])
+        FinchDrawPlate(body, radius, look, nil);
+    [self drawInteriorWithFrame:frame inView:view];
+    if (_arrow != NSPopUpNoArrow) {
+        CGFloat part = size == NSControlSizeMini ? 14 : 18, x = NSMaxX(body) - part / 2, mid = NSMidY(body);
+        CGFloat w = size == NSControlSizeMini ? 5 : 6;
+        NSColor *c = FinchDisabled(look & FinchLookHover ? [NSColor labelColor] : FinchControlGlyphColor(), !(look & FinchLookDisabled));
+        if ([self isBordered])
+            FinchDrawDivider(NSMaxX(body) - part, body, look);
+        if (_p.pullsDown)
+            FinchDrawPointer(NSMakePoint(x, mid), w + 1, NO, c);
+        else {
+            CGFloat apart = ([view isFlipped] ? -1 : 1) * (w * 0.3 + 1.25);
+            FinchDrawPointer(NSMakePoint(x, mid + apart), w, YES, c);
+            FinchDrawPointer(NSMakePoint(x, mid - apart), w, NO, c);
+        }
+    }
+    if (FinchShowsFocus(view, [self focusRingType]))
+        FinchDrawFocus(body, radius, frame);
+}
+
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view
 {
     BOOL enabled = [self _finchDrawsEnabled];
     NSRect body = NSInsetRect(frame, 2, MAX(0, floor((frame.size.height - 21) / 2)));
+    if (!FinchThemeIsClassic()) {
+        [self _finchDrawPlate:frame inView:view];
+        return;
+    }
     if ([self isBordered])
         FinchDrawBezel(body, 5, FinchControlFill([self isHighlighted]), FinchControlStroke());
     [self drawInteriorWithFrame:frame inView:view];

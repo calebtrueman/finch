@@ -12,6 +12,7 @@
  * coordinates; the area drawn is flushed to the server.
  */
 #import "FinchTheme.h"
+#import "FinchLook.h"
 #import "NSView_Finch.h"
 
 NSNotificationName NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
@@ -989,6 +990,7 @@ check_chrome(NSWindow *w, NSRect *last)
         return YES;
     /* who is coming and going, for WebKit's views to ask while they resign and become */
     NSResponder *coming = _comingResponder, *going = _goingResponder;
+    NSControl *was = [_firstResponder isKindOfClass:[NSControl class]] ? [[(NSControl *)_firstResponder retain] autorelease] : nil;
     int changing = _changing;
     _comingResponder = responder;
     _goingResponder = _firstResponder;
@@ -996,6 +998,11 @@ check_chrome(NSWindow *w, NSRect *last)
     _comingResponder = coming;
     _goingResponder = going;
     _changing = changing;
+    /* the focus ring goes with it (FinchLook.m) */
+    if ([was window] == self)
+        [was setNeedsDisplay:YES];
+    if ([_firstResponder isKindOfClass:[NSControl class]])
+        [(NSControl *)_firstResponder setNeedsDisplay:YES];
     return made;
 }
 
@@ -1827,6 +1834,7 @@ pass_key_on(NSWindow *leaving)
     if (!_w.key)
         return;
     _w.key = NO;
+    FinchHoverLeft(self);
     FinchApplicationSetKeyWindow(nil);
     [_frameView setNeedsDisplay:YES];
     [_frameView _windowChangedKeyState];
@@ -2063,6 +2071,7 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
     _lastMouseView = view;
     NSPoint p = [event locationInWindow];
     BOOL inside = NSPointInRect(p, NSMakeRect(0, 0, _frame.size.width, _frame.size.height));
+    FinchHoverMoved(self, inside ? view : nil, p);
     track(_frameView, p, event, _number, inside);
 }
 

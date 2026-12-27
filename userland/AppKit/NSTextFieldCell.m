@@ -6,6 +6,7 @@
  * NSPlaceholderString, NSTextBezelStyle, NSAllowedInputLocales.
  */
 #import "NSControl_Finch.h"
+#import "FinchTheme.h"
 
 @implementation NSTextFieldCell {
     NSColor *_textColor, *_backgroundColor;
@@ -271,7 +272,7 @@
         CGFloat r = [self isBezeled] && _bezelStyle == NSTextFieldRoundedBezel ? frame.size.height / 2 : 3;
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 1, 1) xRadius:r yRadius:r];
         [p setLineWidth:2];
-        [[FinchAccentColor() colorWithAlphaComponent:0.7] setStroke];
+        [(FinchThemeIsClassic() ? [FinchAccentColor() colorWithAlphaComponent:0.7] : [NSColor keyboardFocusIndicatorColor]) setStroke];
         [p stroke];
     }
 }

@@ -15,6 +15,8 @@
  * knob in the accent colour, and a round white knob.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
+#import "FinchTheme.h"
 
 #define SLIDER_ACTION_MASK (NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged)
 
@@ -388,8 +390,9 @@
 - (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped
 {
     NSRect bar = [self barRectFlipped:flipped];
-    BOOL enabled = [self isEnabled];
-    FinchDrawBezel(bar, 2, FinchDisabled([NSColor colorWithSRGBRed:0.82 green:0.83 blue:0.85 alpha:1], enabled), nil);
+    BOOL enabled = [self isEnabled], fieldwork = !FinchThemeIsClassic();
+    if (!fieldwork)
+        FinchDrawBezel(bar, 2, FinchDisabled([NSColor colorWithSRGBRed:0.82 green:0.83 blue:0.85 alpha:1], enabled), nil);
     NSPoint c = [self _finchKnobCentreIn:[self _finchFrame] flipped:flipped];
     NSRect fill = bar;
     if ([self isVertical]) {
@@ -404,13 +407,59 @@
     NSColor *accent = nil;
     if ([[self controlView] respondsToSelector:@selector(trackFillColor)])
         accent = [(NSSlider *)[self controlView] trackFillColor];
-    if (fill.size.width > 0 && fill.size.height > 0)
+    if (fieldwork) {
+        /* a groove ruled in ink; the part up to the knob is the accent's, and thicker */
+        NSRect rest = bar;
+        if ([self isVertical]) {
+            rest.size.height -= fill.size.height;
+            if (!flipped)
+                rest.origin.y = NSMaxY(fill);
+            rest = NSInsetRect(rest, 1, 0);
+        } else {
+            rest.size.width -= fill.size.width;
+            rest.origin.x = NSMaxX(fill);
+            rest = NSInsetRect(rest, 0, 1);
+        }
+        if (rest.size.width > 0 && rest.size.height > 0)
+            FinchDrawGroove(rest, enabled ? 0 : FinchLookDisabled);
+        [FinchDisabled(accent ?: FinchAccentColor(), enabled) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:fill xRadius:1 yRadius:1] fill];
+    } else if (fill.size.width > 0 && fill.size.height > 0)
         FinchDrawBezel(fill, 2, FinchDisabled(accent ?: FinchAccentColor(), enabled), nil);
 }
 
 - (void)drawKnob:(NSRect)knob
 {
     BOOL enabled = [self isEnabled];
+    if (!FinchThemeIsClassic()) {
+        NSView *view = [self controlView];
+        unsigned look = (enabled ? 0 : FinchLookDisabled) | ([self isHighlighted] ? FinchLookPressed : 0) |
+                        (FinchIsHovered(view, [view bounds]) ? FinchLookHover : 0) | FinchLookOn;
+        if (_sliderType == NSSliderTypeCircular) {
+            /* the dial's pointer, from near its centre to its edge */
+            NSRect dial = [self _finchDialIn:[self _finchFrame]];
+            NSPoint c = NSMakePoint(NSMidX(dial), NSMidY(dial));
+            CGFloat dx = NSMidX(knob) - c.x, dy = NSMidY(knob) - c.y, r = MAX(1, hypot(dx, dy)), out = dial.size.width / 2 - 2.5;
+            NSBezierPath *p = [NSBezierPath bezierPath];
+            [p moveToPoint:NSMakePoint(c.x + dx / r * out * 0.35, c.y + dy / r * out * 0.35)];
+            [p lineToPoint:NSMakePoint(c.x + dx / r * out, c.y + dy / r * out)];
+            [p setLineWidth:2];
+            [FinchDisabled(FinchAccentColor(), enabled) setStroke];
+            [p stroke];
+            return;
+        }
+        /* a fader: a plate across the groove, within the knob's square (which is what a click grabs) */
+        NSRect plate = knob;
+        CGFloat w = round(NSWidth(knob) * 0.31) * 2;
+        if ([self isVertical])
+            plate = NSMakeRect(NSMinX(knob), NSMidY(knob) - w / 2, NSWidth(knob), w);
+        else
+            plate = NSMakeRect(NSMidX(knob) - w / 2, NSMinY(knob), w, NSHeight(knob));
+        FinchDrawKnob(plate, ![self isVertical], look);
+        if (FinchShowsFocus(view, [self focusRingType]))
+            FinchDrawFocus(plate, 1, [view bounds]);
+        return;
+    }
     if (_sliderType == NSSliderTypeCircular) {
         [FinchDisabled(FinchAccentColor(), enabled) setFill];
         [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
@@ -434,7 +483,7 @@
 {
     if (_tickCount <= 0 || _sliderType == NSSliderTypeCircular)
         return;
-    [FinchDisabled(FinchControlStroke(), [self isEnabled]) setFill];
+    [FinchDisabled(FinchThemeIsClassic() ? FinchControlStroke() : FinchIndicatorOutline(), [self isEnabled]) setFill];
     for (NSInteger i = 0; i < _tickCount; i++)
         NSRectFill([self rectOfTickMarkAtIndex:i]);
 }
@@ -445,6 +494,19 @@
     BOOL flipped = [view isFlipped];
     if (_sliderType == NSSliderTypeCircular) {
         NSRect dial = [self _finchDialIn:frame];
+        if (!FinchThemeIsClassic()) {
+            unsigned look = ([self isEnabled] ? 0 : FinchLookDisabled) | ([self isHighlighted] ? FinchLookPressed : 0) |
+                            (FinchIsHovered(view, frame) ? FinchLookHover : 0);
+            NSBezierPath *rim = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dial, 0.5, 0.5)];
+            [FinchPlateFill(look, nil) setFill];
+            [rim fill];
+            [FinchDisabled(look & FinchLookHover ? [NSColor labelColor] : FinchIndicatorOutline(), [self isEnabled]) setStroke];
+            [rim stroke];
+            [self drawKnob:[self knobRectFlipped:flipped]];
+            if (FinchShowsFocus(view, [self focusRingType]))
+                FinchDrawFocus(dial, dial.size.width / 2, frame);
+            return;
+        }
         FinchDrawBezel(dial, dial.size.width / 2, FinchDisabled(FinchKnobColor(), [self isEnabled]),
                        FinchDisabled(FinchControlStroke(), [self isEnabled]));
         [self drawKnob:[self knobRectFlipped:flipped]];

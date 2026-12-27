@@ -5,6 +5,7 @@
  * action; momentary segments are selected only while the action is sent.
  */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 
 @interface NSSegmentedCell (FinchSegments)
 - (NSInteger)_finchSegmentAtPoint:(NSPoint)p inFrame:(NSRect)frame;
@@ -135,6 +136,12 @@ seg(NSSegmentedControl *c)
 - (BOOL)acceptsFirstResponder
 {
     return [self segmentCount] > 0 && [super acceptsFirstResponder];
+}
+
+/* (the segment, from 1) */
+- (NSInteger)_finchHoverPart:(NSPoint)p
+{
+    return NSPointInRect(p, [self bounds]) ? [seg(self) _finchSegmentAtPoint:p inFrame:[self bounds]] + 1 : 0;
 }
 
 #pragma mark Clicks

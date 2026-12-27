@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A matrix owns a row-by-row array of cells and a separate selection. */
 #import "NSControl_Finch.h"
+#import "FinchLook.h"
 #import "NSKeyValueBinding_Finch.h"
 
 @interface NSControl (FinchMatrixEditing)
@@ -366,6 +367,12 @@
 - (void)performClick:(id)sender { if ([self isEnabled] && [[self selectedCell] isEnabled]) [self sendAction]; }
 - (BOOL)acceptsFirstResponder { return [self isEnabled] && [_cells count] > 0; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+/* (the cell, from 1) */
+- (NSInteger)_finchHoverPart:(NSPoint)p
+{
+    NSInteger row, column;
+    return [self getRow:&row column:&column forPoint:p] ? row * _columns + column + 1 : 0;
+}
 - (void)mouseDown:(NSEvent *)event
 {
     if (![self isEnabled]) return;
