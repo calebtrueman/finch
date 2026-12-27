@@ -103,7 +103,7 @@ for selected in "$@"; do
     for name in "${EXPECT[@]}"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
-    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test|swiftui-document-app-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -433,6 +433,30 @@ if want swiftui-gestures-test; then
     else
         report swiftui-gestures-test "DIFFERS from expected"
         diff "${TMP}/finch" userland/tests/swiftui-gestures-test.expected | head -40
+        count_fail
+    fi
+fi
+
+if want swiftui-document-app-test; then
+    # (Finch-only: files opened in document groups, edited, undone, saved, and new documents)
+    mkdir -p "${TMP}/documents"
+    printf hello > "${TMP}/documents/first.txt"
+    printf 7 > "${TMP}/documents/tally.json"
+    # (a home of its own: recent documents are kept in the app's preferences)
+    CFFIXED_USER_HOME="${TMP}/documents" FINCH_APP_ARGS="${TMP}/documents/tally.json ${TMP}/documents/first.txt" \
+        DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
+        "${B}/apps/Notes.app/Contents/MacOS/Notes" window:first.txt wait:3000 output click:150,52 wait:500 click:150,92 wait:500 output \
+        click:150,92 wait:500 output click:150,172 wait:500 output click:150,212 wait:500 output cmd:s wait:800 output \
+        cmd:z wait:7000 output click:150,132 wait:1500 windows output cmd:n wait:1500 windows output cmd:w wait:900 windows \
+        > "${TMP}/finch" 2> "${TMP}/finch.err"
+    finch_status=$?
+    printf 'first.txt is %s\n' "$(cat "${TMP}/documents/first.txt")" >> "${TMP}/finch"
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-document-app-test.expected > /dev/null; then
+        report swiftui-document-app-test "ok (expected)"
+        count_pass
+    else
+        report swiftui-document-app-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/swiftui-document-app-test.expected | head -40
         count_fail
     fi
 fi

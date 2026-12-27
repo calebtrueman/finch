@@ -256,6 +256,22 @@ enum _FinchMainMenu {
         let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         services.submenu = NSMenu(title: "Services")
         NSApp.servicesMenu = services.submenu
+        // a document app's File menu
+        var documentItems: [NSMenuItem] = [], savingItems: [NSMenuItem] = []
+        if !_FinchDocuments.groups.isEmpty {
+            let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+            recent.submenu = NSMenu(title: "Open Recent")
+            recent.submenu?.addItem(item("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:))))
+            documentItems = [item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"), recent]
+            if _FinchDocuments.groupForNew() != nil {
+                documentItems.insert(item("New", #selector(NSDocumentController.newDocument(_:)), "n"), at: 0)
+                savingItems = [item("Save…", #selector(NSDocument.save(_:)), "s"),
+                               item("Duplicate", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]),
+                               item("Rename…", #selector(NSDocument.rename(_:))),
+                               item("Move To…", #selector(NSDocument.move(_:))),
+                               item("Revert to Saved", #selector(NSDocument.revertToSaved(_:)))]
+            }
+        }
         return [
             (appName, [
                 (.appInfo, [item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))]),
@@ -268,8 +284,8 @@ enum _FinchMainMenu {
                 (.appTermination, [item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q")]),
             ]),
             ("File", [
-                (.newItem, []),
-                (.saveItem, [item("Close", #selector(NSWindow.performClose(_:)), "w")]),
+                (.newItem, documentItems),
+                (.saveItem, [item("Close", #selector(NSWindow.performClose(_:)), "w")] + savingItems),
                 (.importExport, []),
                 (.printItem, []),
             ]),

@@ -41,15 +41,29 @@ enum _FinchWindows {
         }
     }
 
-    /// Opens a window for a scene.
+    /// Whether the app starts with a document's window: its first window scene is a document group.
+    static var startsWithDocuments: Bool {
+        items.first { if case .settings = $0.value { false } else { true } }.map(_FinchDocuments.isGroup) ?? false
+    }
+
+    /// Makes a window for a document of a group's scene, which AppKit shows.
+    static func openDocument(id: String, undoManager: UndoManager?, content: @escaping () -> AnyView) -> NSWindowController? {
+        items.first { $0.id == .string(id) }.map { open($0, undoManager: undoManager, content: content) }
+    }
+
+    /// Opens a window for a scene, with the scene's content or a document's.
     @discardableResult
-    static func open(_ item: SceneList.Item) -> NSWindowController {
+    static func open(_ item: SceneList.Item, undoManager documentUndoManager: UndoManager? = nil,
+                     content documentContent: (() -> AnyView)? = nil) -> NSWindowController {
         Update.begin()
         defer { Update.end() }
+        // made before the window, as the content reads it first
+        let undoManager = documentUndoManager ?? UndoManager()
         // The scene stores app values, including environment objects, separately from its view.
         func content(_ item: SceneList.Item) -> some View {
-            item.value.view
+            (documentContent?() ?? item.value.view)
                 ._finchContainer(.window)
+                .environment(\._finchUndoManager, undoManager)
                 ._finchInheriting(item.environment, colorScheme: false)
                 .rootEnvironment()
         }
@@ -69,6 +83,8 @@ enum _FinchWindows {
         }
         windowVC.window?.title = title
         if let window = windowVC.window {
+            // (Finch's AppKit) a document's windows have the document's by themselves
+            if documentUndoManager == nil { window.perform(NSSelectorFromString("_finchSetUndoManager:"), with: undoManager) }
             options.apply(to: window)
             // the style can run the content under the title bar: its safe area changed
             hostingVC.view.willChangeValue(forKey: "safeAreaInsets")
@@ -243,9 +259,9 @@ enum _FinchWindows {
     static func openFirst() -> NSWindowController? {
         let windows = items.filter { if case .settings = $0.value { false } else { true } }
         // those a scene asks for, and otherwise the first
-        let presented = windows.filter { $0.environment._finchWindowOptions.launch.kind == .presented }
+        let presented = windows.filter { $0.environment._finchWindowOptions.launch.kind == .presented && !_FinchDocuments.isGroup($0) }
         guard presented.isEmpty else { return presented.map { open($0) }.first }
-        guard let item = windows.first, item.environment._finchWindowOptions.launch.kind != .suppressed else { return nil }
+        guard let item = windows.first, !_FinchDocuments.isGroup(item), item.environment._finchWindowOptions.launch.kind != .suppressed else { return nil }
         return open(item)
     }
 
@@ -256,7 +272,7 @@ enum _FinchWindows {
     }
 
     private static func openNow(id: String) {
-        guard let item = items.first(where: { $0.id == .string(id) }) else { return }
+        guard let item = items.first(where: { $0.id == .string(id) }), !_FinchDocuments.isGroup(item) else { return }
         if singleWindowIDs.contains(id),
            let existing = open.first(where: { $0.id == .string(id) && $0.controller.window?.isVisible == true }) {
             existing.controller.window?.makeKeyAndOrderFront(nil)
@@ -271,7 +287,7 @@ enum _FinchWindows {
     }
 
     private static func openFirstGroupNow() {
-        if let item = items.first(where: { if case .windowGroup = $0.value { true } else { false } }) {
+        if let item = items.first(where: { if case .windowGroup = $0.value { !_FinchDocuments.isGroup($0) } else { false } }) {
             open(item)
         }
     }

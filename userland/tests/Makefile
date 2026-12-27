@@ -1039,6 +1039,12 @@ $(OUT)/apps/Tables.app/Contents/MacOS/Tables: swiftui-tables-app.swift
 	@mkdir -p $(@D)
 	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
 
+# Another: text files in a document group.
+all: $(OUT)/apps/Notes.app/Contents/MacOS/Notes
+$(OUT)/apps/Notes.app/Contents/MacOS/Notes: swiftui-document-app.swift
+	@mkdir -p $(@D)
+	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
+
 # QuartzCore's transforms and constants (diff Apple's run and Finch's).
 $(OUT)/finch-quartzcore-test: quartzcore-test.m
 	@mkdir -p $(OUT)

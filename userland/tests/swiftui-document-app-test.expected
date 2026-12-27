@@ -1,0 +1,27 @@
+window "first.txt": shown 300x232
+count 7, file tally.json, editable false
+read public.plain-text hello
+text hello, file first.txt, editable true
+text hello+, file first.txt, editable true
+text hello++, file first.txt, editable true
+text hello+, file first.txt, editable true
+text hello++, file first.txt, editable true
+write public.plain-text hello++
+text hello+, file first.txt, editable true
+write public.plain-text hello+
+  window "" 1024x24 level 24
+  window "Untitled" 300x232 level 0
+  window "first.txt" 300x232 level 0
+  window "tally.json" 200x132 level 0
+text copy of hello+, file none, editable true
+  window "" 1024x24 level 24
+  window "Untitled 2" 300x232 level 0
+  window "Untitled" 300x232 level 0
+  window "first.txt" 300x232 level 0
+  window "tally.json" 200x132 level 0
+text new, file none, editable true
+  window "" 1024x24 level 24
+  window "Untitled" 300x232 level 0
+  window "first.txt" 300x232 level 0
+  window "tally.json" 200x132 level 0
+first.txt is hello+

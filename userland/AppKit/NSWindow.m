@@ -2265,6 +2265,12 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
+/* For SwiftUI, whose content reads its window's undo manager before the window is made. */
+- (void)_finchSetUndoManager:(NSUndoManager *)manager
+{
+    objc_setAssociatedObject(self, @selector(undoManager), manager, OBJC_ASSOCIATION_RETAIN);
+}
+
 - (NSUndoManager *)undoManager
 {
     if ([(id)_delegate respondsToSelector:@selector(windowWillReturnUndoManager:)])

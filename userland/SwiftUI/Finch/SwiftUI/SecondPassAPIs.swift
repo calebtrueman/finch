@@ -20,7 +20,17 @@ extension Link where Label == Text {
 
 extension EnvironmentValues {
     public var undoManager: UndoManager? {
-        NSApp.keyWindow?.undoManager
+        _finchUndoManager ?? NSApp.keyWindow?.undoManager
+    }
+
+    /// The undo manager of the scene's window.
+    var _finchUndoManager: UndoManager? {
+        get { self[UndoManagerKey.self] }
+        set { self[UndoManagerKey.self] = newValue }
+    }
+
+    private struct UndoManagerKey: EnvironmentKey {
+        static var defaultValue: UndoManager? { nil }
     }
 }
 

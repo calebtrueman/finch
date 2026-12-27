@@ -907,6 +907,22 @@ enum ShapeType {'''),
      '''    func applicationWillFinishLaunching(_ notification: Notification) {
         _FinchMainMenu.install()
         Update.begin()'''),
+    # document apps' delegate (Finch/SwiftUI/DocumentGroup.swift)
+    ('SwiftUI/App/App/AppKit/AppKitAppDelegate.swift',
+     '''        _FinchMainMenu.install()
+        Update.begin()''',
+     '''        _FinchDocuments.install()
+        _FinchMainMenu.install()
+        Update.begin()'''),
+    ('SwiftUI/App/App/AppKit/AppKitAppDelegate.swift',
+     '    private var appDelegate: NSApplicationDelegate? = nil', '    var appDelegate: NSApplicationDelegate? = nil'),
+    ('SwiftUI/App/App/AppKit/AppKitAppDelegate.swift',
+     '        let canSelfRespond = AppDelegate.instancesRespond(to: aSelector)',
+     '        let canSelfRespond = AppDelegate.answersForDocuments(aSelector) ?? AppDelegate.instancesRespond(to: aSelector)'),
+    ('SwiftUI/App/Document/DocumentBaseBox.swift', 'protocol DocumentBaseBox: AnyObject {',
+     '@available(macOS 14.0, *)\npublic protocol DocumentBaseBox<Document>: AnyObject {'),
+    ('SwiftUI/App/Document/AsyncNewDocumentProvider.swift', 'struct AsyncNewDocumentProvider {',
+     '@available(macOS 14.0, *)\nstruct AsyncNewDocumentProvider {'),
     # an identified view reports its frame where a ScrollViewReader asks (ScrollTargets.swift)
     ('SwiftUICore/View/DynamicView/IDView.swift',
      '''            var inputs = inputs

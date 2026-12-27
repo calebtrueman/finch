@@ -14,7 +14,7 @@ func n(_ x: CGFloat) -> String { x == x.rounded() ? "\(Int(x))" : "\(x)" }
   let h = NSHostingView(rootView: v.frame(width: 300, height: 400)); h.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
   let w = NSWindow(contentRect: h.frame, styleMask: [.borderless], backing: .buffered, defer: false); w.contentView = h
   h.layoutSubtreeIfNeeded(); for _ in 0..<5 { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
-  print(name, at.sorted { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) }.map { "\($0.key)@\(n($0.value.minX)),\(n($0.value.minY))w\(n($0.value.width))" }.joined(separator: " "))
+  print(name, at.sorted { ($0.value.minY, $0.value.minX, $0.key) < ($1.value.minY, $1.value.minX, $1.key) }.map { "\($0.key)@\(n($0.value.minX)),\(n($0.value.minY))w\(n($0.value.width))" }.joined(separator: " "))
 }
 let tree = [P(id: "a", kids: [P(id: "a1"), P(id: "a2", kids: [P(id: "a21")])]), P(id: "b"), P(id: "c", kids: [])]
 let flat = ["x", "z", "y"].map { P(id: $0) }

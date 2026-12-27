@@ -1079,7 +1079,7 @@ answer_close(id delegate, SEL selector, NSDocument *doc, BOOL yes, void *context
         return [self readFromURL:url ofType:typeName];
     BOOL dir = NO;
     [[NSFileManager defaultManager] fileExistsAtPath:[url path] isDirectory:&dir];
-    if (dir) {
+    if (dir || overrides(self, @selector(readFromFileWrapper:ofType:error:))) {
         NSFileWrapper *w = [[[NSFileWrapper alloc] initWithURL:url options:0 error:outError] autorelease];
         return w && [self readFromFileWrapper:w ofType:typeName error:outError];
     }
