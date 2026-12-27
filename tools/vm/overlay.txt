@@ -593,3 +593,4 @@ build/userland/finch-coremediaio-test /usr/local/bin/finch-coremediaio-test
 build/userland/finch-safariservices-test /usr/local/bin/finch-safariservices-test
 build/userland/finch-codesigner-test /usr/local/bin/finch-codesigner-test
 build/userland/finch-pmenergy-test /usr/local/bin/finch-pmenergy-test
+build/userland/finch-laembeddedui-test /usr/local/bin/finch-laembeddedui-test

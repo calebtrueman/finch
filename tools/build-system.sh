@@ -261,6 +261,7 @@ steps=(
     "CoreHaptics|userland/CoreHaptics/build.sh"
     # SafariServices: without a Safari, so nothing has an extension or a universal link
     "SafariServices|userland/SafariServices/build.sh"
+    "LocalAuthenticationEmbeddedUI|userland/LocalAuthenticationEmbeddedUI/build.sh"
     # AVKit's player and route views sit on AppKit and AVFoundation.
     "AVKit|userland/AVKit/build.sh"
     # Link metadata fetched by Finch Foundation's URL loader and shown with AppKit.
