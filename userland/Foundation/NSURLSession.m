@@ -56,7 +56,7 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
     NSTimeInterval _timeout;
     NSURL *_mainDocumentURL;
     NSURLRequestNetworkServiceType _serviceType;
-    BOOL _allowsCellular, _allowsExpensive, _allowsConstrained, _handlesCookies, _pipelining, _assumesHTTP3;
+    BOOL _allowsCellular, _allowsExpensive, _allowsConstrained, _allowsUltraConstrained, _handlesCookies, _pipelining, _assumesHTTP3, _requiresDNSSEC;
     NSString *_method;
     NSMutableDictionary<NSString *, NSString *> *_headers;
     NSData *_body;
@@ -131,6 +131,7 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
     r->_mainDocumentURL = [_mainDocumentURL copy];
     r->_serviceType = _serviceType;
     r->_allowsCellular = _allowsCellular, r->_allowsExpensive = _allowsExpensive, r->_allowsConstrained = _allowsConstrained;
+    r->_allowsUltraConstrained = _allowsUltraConstrained, r->_requiresDNSSEC = _requiresDNSSEC;
     r->_handlesCookies = _handlesCookies, r->_pipelining = _pipelining, r->_assumesHTTP3 = _assumesHTTP3;
     r->_method = [_method copy];
     r->_headers = [_headers mutableCopy];
@@ -168,9 +169,10 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 - (BOOL)allowsCellularAccess { return _allowsCellular; }
 - (BOOL)allowsExpensiveNetworkAccess { return _allowsExpensive; }
 - (BOOL)allowsConstrainedNetworkAccess { return _allowsConstrained; }
+- (BOOL)allowsUltraConstrainedNetworkAccess { return _allowsUltraConstrained; }
 - (BOOL)assumesHTTP3Capable { return _assumesHTTP3; }
 - (NSURLRequestAttribution)attribution { return _attribution; }
-- (BOOL)requiresDNSSECValidation { return NO; }
+- (BOOL)requiresDNSSECValidation { return _requiresDNSSEC; }
 - (BOOL)allowsPersistentDNS { return NO; }
 - (NSString *)cookiePartitionIdentifier { return nil; }
 - (NSString *)HTTPMethod { return _method; }
@@ -196,12 +198,16 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
     if (![other isKindOfClass:[NSURLRequest class]])
         return NO;
     NSURLRequest *o = other;
-    return (_URL == o->_URL || [_URL isEqual:o->_URL]) && [_method isEqual:o->_method] &&
-           [_headers isEqual:o->_headers] && (_body == o->_body || [_body isEqual:o->_body]) &&
-           _cachePolicy == o->_cachePolicy && _timeout == o->_timeout;
+    /* (the timeout, the body and the service type don't count, as in Apple's) */
+    return (_URL == o->_URL || [_URL isEqual:o->_URL]) && [_method isEqual:o->_method] && [_headers isEqual:o->_headers] &&
+           (_mainDocumentURL == o->_mainDocumentURL || [_mainDocumentURL isEqual:o->_mainDocumentURL]) &&
+           _cachePolicy == o->_cachePolicy && _allowsCellular == o->_allowsCellular && _allowsExpensive == o->_allowsExpensive &&
+           _allowsConstrained == o->_allowsConstrained && _allowsUltraConstrained == o->_allowsUltraConstrained &&
+           _handlesCookies == o->_handlesCookies && _assumesHTTP3 == o->_assumesHTTP3 &&
+           _requiresDNSSEC == o->_requiresDNSSEC && _attribution == o->_attribution;
 }
 
-- (NSUInteger)hash { return [_URL hash] ^ [_method hash]; }
+- (NSUInteger)hash { return [_URL hash] ^ (NSUInteger)_cachePolicy; }
 
 - (NSString *)description { return [NSString stringWithFormat:@"<%@: %p> { URL: %@ }", [self class], self, _URL]; }
 
@@ -213,6 +219,16 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
     [coder encodeObject:_method forKey:@"HTTPMethod"];
     [coder encodeObject:_headers forKey:@"headers"];
     [coder encodeObject:_body forKey:@"HTTPBody"];
+    [coder encodeObject:_mainDocumentURL forKey:@"mainDocumentURL"];
+    [coder encodeInteger:(NSInteger)_serviceType forKey:@"networkServiceType"];
+    [coder encodeInteger:(NSInteger)_attribution forKey:@"attribution"];
+    [coder encodeBool:_allowsCellular forKey:@"allowsCellularAccess"];
+    [coder encodeBool:_allowsExpensive forKey:@"allowsExpensiveNetworkAccess"];
+    [coder encodeBool:_allowsConstrained forKey:@"allowsConstrainedNetworkAccess"];
+    [coder encodeBool:_allowsUltraConstrained forKey:@"allowsUltraConstrainedNetworkAccess"];
+    [coder encodeBool:_handlesCookies forKey:@"HTTPShouldHandleCookies"];
+    [coder encodeBool:_assumesHTTP3 forKey:@"assumesHTTP3Capable"];
+    [coder encodeBool:_requiresDNSSEC forKey:@"requiresDNSSECValidation"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder
@@ -230,6 +246,18 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
         if (h)
             [_headers setDictionary:h];
         _body = [[coder decodeObjectOfClass:[NSData class] forKey:@"HTTPBody"] copy];
+        if ([coder containsValueForKey:@"allowsCellularAccess"]) {
+            _mainDocumentURL = [[coder decodeObjectOfClass:[NSURL class] forKey:@"mainDocumentURL"] copy];
+            _serviceType = (NSURLRequestNetworkServiceType)[coder decodeIntegerForKey:@"networkServiceType"];
+            _attribution = (NSURLRequestAttribution)[coder decodeIntegerForKey:@"attribution"];
+            _allowsCellular = [coder decodeBoolForKey:@"allowsCellularAccess"];
+            _allowsExpensive = [coder decodeBoolForKey:@"allowsExpensiveNetworkAccess"];
+            _allowsConstrained = [coder decodeBoolForKey:@"allowsConstrainedNetworkAccess"];
+            _allowsUltraConstrained = [coder decodeBoolForKey:@"allowsUltraConstrainedNetworkAccess"];
+            _handlesCookies = [coder decodeBoolForKey:@"HTTPShouldHandleCookies"];
+            _assumesHTTP3 = [coder decodeBoolForKey:@"assumesHTTP3Capable"];
+            _requiresDNSSEC = [coder decodeBoolForKey:@"requiresDNSSECValidation"];
+        }
     }
     return self;
 }
@@ -254,9 +282,10 @@ NSString *const NSURLSessionUploadTaskResumeData = @"NSURLSessionUploadTaskResum
 - (void)setAllowsCellularAccess:(BOOL)f { _allowsCellular = f; }
 - (void)setAllowsExpensiveNetworkAccess:(BOOL)f { _allowsExpensive = f; }
 - (void)setAllowsConstrainedNetworkAccess:(BOOL)f { _allowsConstrained = f; }
+- (void)setAllowsUltraConstrainedNetworkAccess:(BOOL)f { _allowsUltraConstrained = f; }
 - (void)setAssumesHTTP3Capable:(BOOL)f { _assumesHTTP3 = f; }
 - (void)setAttribution:(NSURLRequestAttribution)a { _attribution = a; }
-- (void)setRequiresDNSSECValidation:(BOOL)f {}
+- (void)setRequiresDNSSECValidation:(BOOL)f { _requiresDNSSEC = f; }
 - (void)setAllowsPersistentDNS:(BOOL)f {}
 - (void)setCookiePartitionIdentifier:(NSString *)s {}
 - (void)setHTTPMethod:(NSString *)m

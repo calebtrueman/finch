@@ -71,9 +71,25 @@ posix_error(int code, NSString *path)
     return [NSError errorWithDomain:NSCocoaErrorDomain code:cocoa userInfo:info];
 }
 
+/* A failure on an open handle, as Apple's: a Cocoa error of reading or writing over the
+ * POSIX one. */
+static NSError *
+handle_error(int code, BOOL writing)
+{
+    NSInteger cocoa = writing ? NSFileWriteUnknownError : NSFileReadUnknownError;
+    if (writing && code == ENOSPC) cocoa = NSFileWriteOutOfSpaceError;
+    else if (writing && code == EROFS) cocoa = NSFileWriteVolumeReadOnlyError;
+    else if (code == EACCES || code == EPERM) cocoa = writing ? NSFileWriteNoPermissionError : NSFileReadNoPermissionError;
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:cocoa
+        userInfo:@{ NSUnderlyingErrorKey: [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil] }];
+}
+
 /* MARK: - NSFileHandle */
 
 void NSRequestConcreteImplementation(id self, SEL cmd, Class absClass);
+
+@interface NSNullFileHandle : NSFileHandle
+@end
 
 @interface NSConcreteFileHandle : NSFileHandle {
 @public
@@ -114,8 +130,10 @@ shared(int fd)
 
 + (NSFileHandle *)fileHandleWithNullDevice
 {
-    int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
-    return [[[self alloc] initWithFileDescriptor:fd closeOnDealloc:YES] autorelease];
+    static NSFileHandle *null;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ null = [[NSNullFileHandle alloc] init]; });
+    return null;
 }
 
 static NSFileHandle *
@@ -157,6 +175,38 @@ open_path(Class cls, NSString *path, int flags, NSError **error)
 
 @end
 
+/* The null device's: one object, without a descriptor. */
+@implementation NSNullFileHandle
+- (instancetype)retain { return self; }
+- (oneway void)release {}
+- (instancetype)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+- (int)fileDescriptor { return -1; }
+- (NSData *)availableData { return [NSData data]; }
+- (NSData *)readDataToEndOfFileAndReturnError:(NSError **)error { return [NSData data]; }
+- (NSData *)readDataUpToLength:(NSUInteger)length error:(NSError **)error { return [NSData data]; }
+- (NSData *)readDataToEndOfFile { return [NSData data]; }
+- (NSData *)readDataOfLength:(NSUInteger)length { return [NSData data]; }
+- (BOOL)writeData:(NSData *)data error:(NSError **)error { return YES; }
+- (void)writeData:(NSData *)data {}
+- (BOOL)getOffset:(unsigned long long *)offset error:(NSError **)error { if (offset) *offset = 0; return YES; }
+- (BOOL)seekToEndReturningOffset:(unsigned long long *)offset error:(NSError **)error { if (offset) *offset = 0; return YES; }
+- (BOOL)seekToOffset:(unsigned long long)offset error:(NSError **)error { return YES; }
+- (unsigned long long)offsetInFile { return 0; }
+- (unsigned long long)seekToEndOfFile { return 0; }
+- (void)seekToFileOffset:(unsigned long long)offset {}
+- (void)truncateFileAtOffset:(unsigned long long)offset {}
+- (BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError **)error { return YES; }
+- (void)synchronizeFile {}
+- (BOOL)synchronizeAndReturnError:(NSError **)error { return YES; }
+- (void)closeFile {}
+- (BOOL)closeAndReturnError:(NSError **)error { return YES; }
+- (void (^)(NSFileHandle *))readabilityHandler { return nil; }
+- (void)setReadabilityHandler:(void (^)(NSFileHandle *))handler {}
+- (void (^)(NSFileHandle *))writeabilityHandler { return nil; }
+- (void)setWriteabilityHandler:(void (^)(NSFileHandle *))handler {}
+@end
+
 @implementation NSConcreteFileHandle
 
 - (instancetype)initWithFileDescriptor:(int)fd closeOnDealloc:(BOOL)closeopt
@@ -188,7 +238,7 @@ static NSError *
 raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 {
     if (!error) FinchRaise(NSFileHandleOperationException, "*** -[NSConcreteFileHandle %s]: %s", sel_getName(cmd), strerror(code));
-    *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil];
+    *error = handle_error(code, cmd == @selector(writeData:error:));
     return *error;
 }
 
@@ -273,7 +323,7 @@ raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 - (BOOL)getOffset:(unsigned long long *)offsetInFile error:(NSError **)error
 {
     off_t o = _closed ? -1 : lseek(_fd, 0, SEEK_CUR);
-    if (o < 0) { if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:_closed ? EBADF : errno userInfo:nil]; return NO; }
+    if (o < 0) { if (error) *error = handle_error(_closed ? EBADF : errno, NO); return NO; }
     if (offsetInFile) *offsetInFile = (unsigned long long)o;
     return YES;
 }
@@ -281,7 +331,7 @@ raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 - (BOOL)seekToEndReturningOffset:(unsigned long long *)offsetInFile error:(NSError **)error
 {
     off_t o = _closed ? -1 : lseek(_fd, 0, SEEK_END);
-    if (o < 0) { if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:_closed ? EBADF : errno userInfo:nil]; return NO; }
+    if (o < 0) { if (error) *error = handle_error(_closed ? EBADF : errno, NO); return NO; }
     if (offsetInFile) *offsetInFile = (unsigned long long)o;
     return YES;
 }
@@ -289,7 +339,7 @@ raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 - (BOOL)seekToOffset:(unsigned long long)offset error:(NSError **)error
 {
     if (_closed || lseek(_fd, (off_t)offset, SEEK_SET) < 0) {
-        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:_closed ? EBADF : errno userInfo:nil];
+        if (error) *error = handle_error(_closed ? EBADF : errno, NO);
         return NO;
     }
     return YES;
@@ -304,8 +354,8 @@ raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 
 - (BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError **)error
 {
-    if (_closed || ftruncate(_fd, (off_t)offset) < 0 || lseek(_fd, (off_t)offset, SEEK_SET) < 0) {
-        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:_closed ? EBADF : errno userInfo:nil];
+    if (_closed || lseek(_fd, (off_t)offset, SEEK_SET) < 0 || ftruncate(_fd, (off_t)offset) < 0) {
+        if (error) *error = handle_error(_closed ? EBADF : errno, YES);
         return NO;
     }
     return YES;
@@ -315,7 +365,7 @@ raise_or_error(NSConcreteFileHandle *self, SEL cmd, int code, NSError **error)
 - (BOOL)synchronizeAndReturnError:(NSError **)error
 {
     if (_closed || fsync(_fd) < 0) {
-        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:_closed ? EBADF : errno userInfo:nil];
+        if (error) *error = handle_error(_closed ? EBADF : errno, YES);
         return NO;
     }
     return YES;

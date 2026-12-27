@@ -462,6 +462,7 @@ build/userland/finch-cg-private-test /usr/local/bin/finch-cg-private-test
 build/userland/finch-cg-region-test /usr/local/bin/finch-cg-region-test
 build/userland/finch-foundation-overlay-test /usr/local/bin/finch-foundation-overlay-test
 build/userland/finch-swift-messages-test /usr/local/bin/finch-swift-messages-test
+build/userland/finch-foundation-values-test /usr/local/bin/finch-foundation-values-test
 build/userland/finch-swift-predicate-test /usr/local/bin/finch-swift-predicate-test
 build/userland/finch-predicate-options-test /usr/local/bin/finch-predicate-options-test
 build/userland/finch-vdsp-test /usr/local/bin/finch-vdsp-test

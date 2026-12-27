@@ -198,14 +198,42 @@
     }
 }
 
+/* The collection decoders are for flat collections: as Apple's, a class of nested ones
+ * among those asked for fails the coder. What the elements are is the secure decoding's to
+ * check (which lets property list values through). */
 static BOOL
-all_kind_of(id<NSFastEnumeration> objects, NSSet *classes)
+is_collection_class(Class c)
 {
-    for (id o in objects) {
-        BOOL ok = NO;
-        for (Class c in classes) if ([o isKindOfClass:c]) { ok = YES; break; }
-        if (!ok) return NO;
-    }
+    Class nested[] = { [NSArray class], [NSDictionary class], [NSSet class], [NSOrderedSet class], [NSHashTable class], [NSPointerArray class] };
+    for (; c; c = class_getSuperclass(c))
+        for (size_t i = 0; i < sizeof nested / sizeof *nested; i++)
+            if (c == nested[i]) return YES;
+    return NO;
+}
+
+static BOOL
+fail_nested(NSCoder *coder, SEL cmd, Class c)
+{
+    NSString *why = [NSString stringWithFormat:@"*** -[%@ %@]: the elements can't be collections themselves (%@); decodeObjectOfClasses:forKey: decodes nested ones",
+        [coder class], NSStringFromSelector(cmd), c];
+    [coder failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:@{ NSDebugDescriptionErrorKey: why }]];
+    return NO;
+}
+
+static BOOL
+flat_classes(NSCoder *coder, SEL cmd, NSSet *classes)
+{
+    for (Class c in classes)
+        if (is_collection_class(c)) return fail_nested(coder, cmd, c);
+    return YES;
+}
+
+/* (NSObject among the classes doesn't let them through either) */
+static BOOL
+flat_values(NSCoder *coder, SEL cmd, id<NSFastEnumeration> values)
+{
+    for (id v in values)
+        if (is_collection_class([v class])) return fail_nested(coder, cmd, [v class]);
     return YES;
 }
 
@@ -216,9 +244,9 @@ all_kind_of(id<NSFastEnumeration> objects, NSSet *classes)
 
 - (NSArray *)decodeArrayOfObjectsOfClasses:(NSSet *)classes forKey:(NSString *)key
 {
+    if (!flat_classes(self, _cmd, classes)) return nil;
     NSArray *a = [self decodeObjectOfClasses:[classes setByAddingObject:[NSArray class]] forKey:key];
-    if (a && (![a isKindOfClass:[NSArray class]] || !all_kind_of(a, classes))) return nil;
-    return a;
+    return [a isKindOfClass:[NSArray class]] && flat_values(self, _cmd, a) ? a : nil;
 }
 
 - (NSDictionary *)decodeDictionaryWithKeysOfClass:(Class)keyCls objectsOfClass:(Class)objectCls forKey:(NSString *)key
@@ -228,11 +256,10 @@ all_kind_of(id<NSFastEnumeration> objects, NSSet *classes)
 
 - (NSDictionary *)decodeDictionaryWithKeysOfClasses:(NSSet *)keyClasses objectsOfClasses:(NSSet *)objectClasses forKey:(NSString *)key
 {
+    if (!flat_classes(self, _cmd, keyClasses) || !flat_classes(self, _cmd, objectClasses)) return nil;
     NSSet *all = [[keyClasses setByAddingObjectsFromSet:objectClasses] setByAddingObject:[NSDictionary class]];
     NSDictionary *d = [self decodeObjectOfClasses:all forKey:key];
-    if (d && (![d isKindOfClass:[NSDictionary class]] || !all_kind_of([d allKeys], keyClasses) || !all_kind_of([d allValues], objectClasses)))
-        return nil;
-    return d;
+    return [d isKindOfClass:[NSDictionary class]] && flat_values(self, _cmd, d) && flat_values(self, _cmd, [d allValues]) ? d : nil;
 }
 
 - (id)decodePropertyListForKey:(NSString *)key
