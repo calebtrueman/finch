@@ -56,7 +56,7 @@ Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILIT
 - [ ] QuartzCore: transitions, perspective and a render server. Done: layer animations and AppKit's animators play on the screen, timed and valued as macOS's.
 - [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.
 - [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
-- [ ] Networking: HTTP/3; QUIC, DTLS and proxies in Network (its Swift and C API are there, WebSocket, framers and structured connections included); NetworkExtension.
+- [ ] Networking: MASQUE relays and Oblivious HTTP, QUIC migration and 0-RTT, `proxyConfigurations` in URLSession; NetworkExtension. Done: Network's Swift and C API with QUIC, DTLS, proxies, WebSocket, framers and structured connections; HTTP/3.
 - [ ] Media: AVFoundation export sessions, compositions, audio mixes, AVMovie; compressed audio conversion; ScreenCaptureKit audio and HDR; screen recording.
 - [ ] Missing frameworks apps import, in [APPS.md](APPS.md)'s blocking order (WebKit, VideoToolbox's codecs, MetalKit, ...).
 - [ ] Cameras and scanners (device modules, with Phase 3 USB).

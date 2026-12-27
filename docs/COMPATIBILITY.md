@@ -6,7 +6,7 @@ This report compares public C declarations and SDK export lists, Objective-C cla
 
 Behavior-verified counts come from item IDs in build/compat-results/*.json. Generated comparison records count only when the item's run matches the saved SDK, test code, and Finch image for this report, the Finch image was loaded during the run, and both sides produced output. Standalone verified IDs without item records are kept as history but are not counted. These checks cover the recorded safe inputs, not every input an API can accept. Constant checks also merge into the framework files. The full name-by-name report is kept in build/api-coverage.json.
 
-Overall: **64.6%** (355,581 of 550,825 API items across 842 parsed frameworks or dylibs).
+Overall: **64.6%** (355,817 of 550,825 API items across 842 parsed frameworks or dylibs).
 
 7 frameworks or dylibs had a parse or load issue and are left out of the overall percentage. 86 parsed successfully but had no public macOS API items.
 
@@ -218,7 +218,7 @@ Overall: **64.6%** (355,581 of 550,825 API items across 842 parsed frameworks or
 | iTunesLibrary | 221 | 0 | 221 | 0.0% | 0/221 | complete |
 | JavaNativeFoundation | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | JavaRuntimeSupport | 81 | 0 | 81 | 0.0% | 0/81 | complete |
-| JavaScriptCore | 224 | 0 | 224 | 0.0% | 0/224 | complete |
+| JavaScriptCore | 224 | 224 | 0 | 100.0% | 0/224 | complete |
 | Kerberos | 418 | 0 | 418 | 0.0% | 0/418 | complete |
 | Kernel | 1 | 0 | 1 | incomplete | 0/1 | incomplete |
 | KernelManagement | 4 | 0 | 4 | 0.0% | 0/4 | complete |
@@ -700,9 +700,9 @@ Overall: **64.6%** (355,581 of 550,825 API items across 842 parsed frameworks or
 | ScreenSaver | 35 | 0 | 35 | 0.0% | 0/35 | complete |
 | ScreenTime | 26 | 0 | 26 | 0.0% | 0/26 | complete |
 | ScriptingBridge | 37 | 0 | 37 | 0.0% | 0/37 | complete |
-| Security | 1,858 | 1,557 | 301 | 83.8% | 1135/1858 | complete |
-| SecurityFoundation | 1,890 | 1,569 | 321 | 83.0% | 0/1890 | complete |
-| SecurityInterface | 2,022 | 1,682 | 340 | 83.2% | 4/2022 | complete |
+| Security | 1,858 | 1,561 | 297 | 84.0% | 1135/1858 | complete |
+| SecurityFoundation | 1,890 | 1,573 | 317 | 83.2% | 0/1890 | complete |
+| SecurityInterface | 2,022 | 1,686 | 336 | 83.4% | 4/2022 | complete |
 | SecurityUI | 13 | 0 | 13 | 0.0% | 0/13 | complete |
 | SensitiveContentAnalysis | 28 | 0 | 28 | 0.0% | 0/28 | complete |
 | SensorKit | 15 | 0 | 15 | 0.0% | 0/15 | complete |
@@ -988,7 +988,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libAppleArchive | 232 |
 | MetalFX | 232 |
 | libNFC_Comet | 231 |
-| JavaScriptCore | 224 |
 | libcmark-gfm | 223 |
 | CoreMotion | 222 |
 | iTunesLibrary | 221 |
@@ -1357,14 +1356,14 @@ Priority score is missing API items multiplied by the number of apps app-sweep.p
 | SwiftUI | 2,895 | 26 | 75,270 |
 | AppIntents | 3,185 | 16 | 50,960 |
 | AppKit | 1,528 | 21 | 32,088 |
+| Carbon | 1,266 | 17 | 21,522 |
 | MetalPerformanceShaders | 2,675 | 8 | 21,400 |
-| Carbon | 1,266 | 13 | 16,458 |
-| ApplicationServices | 966 | 15 | 14,490 |
+| ApplicationServices | 966 | 18 | 17,388 |
 | MetalPerformanceShaders/MPSNeuralNetwork | 1,541 | 8 | 12,328 |
+| Quartz | 1,867 | 6 | 11,202 |
 | CoreML | 900 | 12 | 10,800 |
-| Quartz | 1,867 | 5 | 9,335 |
+| CoreServices | 496 | 20 | 9,920 |
+| QuartzCore | 845 | 11 | 9,295 |
 | RealityKit | 4,501 | 2 | 9,002 |
 | RealityFoundation | 4,295 | 2 | 8,590 |
-| QuartzCore | 845 | 10 | 8,450 |
-| CoreServices | 496 | 17 | 8,432 |
 | MapKit | 782 | 10 | 7,820 |
