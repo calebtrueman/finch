@@ -200,6 +200,13 @@ static NSMutableArray *available;
     return nil;
 }
 
+/* (a list can do without a name, though the header doesn't say so) */
+- (instancetype)init
+{
+    NSColorListName none = nil;
+    return [self initWithName:none];
+}
+
 - (instancetype)initWithName:(NSColorListName)name
 {
     if ((self = [super init])) {

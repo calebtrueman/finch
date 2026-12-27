@@ -137,7 +137,7 @@ static const struct { unichar mark; NSUInteger flag; } encoded_modifiers[] = {
     return s;
 }
 
-/* (without a key it is Command alone, as Apple's) */
+/* (without a key it is Command alone, and the key is in lower case, as Apple's) */
 + (instancetype)shortcutWithPreferencesEncoding:(NSString *)encoding
 {
     NSUInteger at = 0, mask = 0;
@@ -153,7 +153,7 @@ static const struct { unichar mark; NSUInteger flag; } encoded_modifiers[] = {
     NSString *key = [encoding substringFromIndex:at] ?: @"";
     if (!key.length || [encoding isEqualToString:@"@"])
         return [self shortcutWithKeyEquivalent:@"" modifierMask:NSEventModifierFlagCommand];
-    return [self shortcutWithKeyEquivalent:[key isEqualToString:@"Space"] ? @" " : key modifierMask:mask];
+    return [self shortcutWithKeyEquivalent:[key isEqualToString:@"Space"] ? @" " : key.lowercaseString modifierMask:mask];
 }
 
 - (NSString *)description

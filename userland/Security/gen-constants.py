@@ -25,7 +25,8 @@ EXTRA = {
 # Declared in the headers but not exported by Apple's Security.
 NOT_EXPORTED = {"kSecUseUserIndependentKeychain"}
 
-declared = set()
+# Of the private headers' constants, those that programs built from open source use (WebKit).
+declared = {"kSecAttrAlias"}
 decl_re = re.compile(r"\bextern\s+const\s+(?:CFStringRef|SecKeyAlgorithm|SecKeyKeyExchangeParameter|CFTypeRef)\b[^;]*?\b((?:kSec|kAuthorization|kCMS)\w+)")
 for name in sorted(os.listdir(hdrs)):
     if not name.endswith(".h"):

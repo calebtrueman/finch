@@ -317,6 +317,24 @@ TransformProcessType(const ProcessSerialNumber *psn, ProcessApplicationTransform
     return psn_pid(psn) < 0 ? procNotFound : noErr;
 }
 
+/* Makes the calling process one Launch Services knows, by its bundle's information, and gives its serial number.
+ * (AppKit does it for apps. WebKit's web process calls it, not being one.) */
+__attribute__((visibility("default"))) OSStatus _RegisterApplication(CFDictionaryRef information, ProcessSerialNumber *psn);
+extern CFDictionaryRef _LSApplicationCheckIn(int session, CFDictionaryRef information);
+
+OSStatus
+_RegisterApplication(CFDictionaryRef information, ProcessSerialNumber *psn)
+{
+    if (!information) {
+        CFBundleRef bundle = CFBundleGetMainBundle();
+        information = bundle ? CFBundleGetInfoDictionary(bundle) : NULL;
+    }
+    CFDictionaryRef registered = _LSApplicationCheckIn(-2 /* the default session */, information);
+    if (registered)
+        CFRelease(registered);
+    return psn ? GetCurrentProcess(psn) : noErr;
+}
+
 /* A process that says it's a daemon can't connect to the window server from then on. */
 __attribute__((visibility("default"))) OSStatus SetApplicationIsDaemon(Boolean isDaemon);
 extern CGError CGSSetDenyWindowServerConnections(bool deny);
