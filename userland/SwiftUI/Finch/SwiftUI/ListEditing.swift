@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Moving a list's rows by dragging them, and dropping things between them, as the row's
+// collection takes it (onMove, onInsert and dropDestination on the ForEach).
+
+import AppKit
+import SwiftUICore
+import UniformTypeIdentifiers
+
+/// What a row's traits say about editing the collection it is of.
+struct _FinchEditedRow {
+    /// Which collection of the list, and the row's place in it.
+    var collection: Int?
+    var offset: Int?
+    var move: ((IndexSet, Int) -> Void)?
+    var insertion: _FinchInsertion?
+    var provider: (() -> NSItemProvider?)?
+
+    init(_ child: _VariadicView.Children.Element) {
+        collection = child[DynamicViewContentIDTraitKey.self]
+        offset = child[DynamicViewContentOffsetTraitKey.self]
+        move = child[IsMoveDisabledTraitKey.self] ? nil : child[OnMoveTraitKey.self]
+        insertion = child[_FinchOnInsertTraitKey.self]
+        provider = child[ItemProviderTraitKey.self]
+    }
+}
+
+struct _FinchRowEditing: ViewModifier {
+    var row: _FinchEditedRow
+    /// Where a drop would go: before the row, or after it.
+    @State private var isAfter: Bool?
+    @State private var height: CGFloat = 0
+
+    /// The row being dragged: its collection and place.
+    @MainActor static var dragged: (collection: Int, offset: Int)?
+    /// Marks a row on the pasteboard that has no provider of its own.
+    static let type = UTType(exportedAs: "org.finch.swiftui.list-row")
+
+    func body(content: Content) -> some View {
+        if row.move != nil || row.insertion != nil || row.provider != nil {
+            content
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                .overlay(alignment: isAfter == true ? .bottom : .top) {
+                    if isAfter != nil { Color.accentColor.frame(height: 2) }
+                }
+                .modifier(_FinchRowDrag(row: row))
+                .onDrop(of: [Self.type] + (row.insertion?.types ?? []),
+                        delegate: _FinchRowDrop(row: row, isAfter: $isAfter, height: height))
+        } else {
+            content
+        }
+    }
+}
+
+private struct _FinchRowDrag: ViewModifier {
+    var row: _FinchEditedRow
+
+    func body(content: Content) -> some View {
+        if row.move != nil || row.provider != nil {
+            content.onDrag {
+                _FinchRowEditing.dragged = row.move == nil ? nil : row.collection.flatMap { id in row.offset.map { (id, $0) } }
+                let provider = row.provider?() ?? NSItemProvider()
+                provider.registerDataRepresentation(forTypeIdentifier: _FinchRowEditing.type.identifier, visibility: .ownProcess) { done in
+                    done(Data([0]), nil)
+                    return nil
+                }
+                return provider
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct _FinchRowDrop: DropDelegate {
+    var row: _FinchEditedRow
+    @Binding var isAfter: Bool?
+    var height: CGFloat
+
+    private var moved: Int? {
+        guard let dragged = _FinchRowEditing.dragged, row.move != nil, dragged.collection == row.collection else { return nil }
+        return dragged.offset
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        if info.hasItemsConforming(to: [_FinchRowEditing.type]), moved != nil { return true }
+        return row.insertion.map { info.hasItemsConforming(to: $0.types) } ?? false
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        isAfter = info.location.y > height / 2
+        return DropProposal(operation: moved == nil ? .copy : .move)
+    }
+
+    func dropExited(info: DropInfo) { isAfter = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isAfter = nil
+        guard let offset = row.offset else { return false }
+        let destination = info.location.y > height / 2 ? offset + 1 : offset
+        if info.hasItemsConforming(to: [_FinchRowEditing.type]), let moved {
+            _FinchRowEditing.dragged = nil
+            // to where it is already: nothing
+            if destination != moved, destination != moved + 1 { row.move?([moved], destination) }
+            return true
+        }
+        guard let insertion = row.insertion else { return false }
+        insertion.action(destination, info.itemProviders(for: insertion.types))
+        return true
+    }
+}

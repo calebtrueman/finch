@@ -220,27 +220,46 @@ extension ContentUnavailableView where Label == SwiftUI.Label<Text, Image>, Desc
 // MARK: - Scroll indicators and content margins
 
 @available(OpenSwiftUI_v4_0, *)
-public struct ScrollIndicatorVisibility {
-    enum Kind { case automatic, visible, hidden, never }
-    var kind: Kind
+public struct ScrollIndicatorVisibility: Equatable {
+    enum Role { case automatic, visible, hidden, never }
+    var role: Role
 
-    public static var automatic: ScrollIndicatorVisibility { .init(kind: .automatic) }
-    public static var visible: ScrollIndicatorVisibility { .init(kind: .visible) }
-    public static var hidden: ScrollIndicatorVisibility { .init(kind: .hidden) }
-    public static var never: ScrollIndicatorVisibility { .init(kind: .never) }
+    public static var automatic: ScrollIndicatorVisibility { .init(role: .automatic) }
+    public static var visible: ScrollIndicatorVisibility { .init(role: .visible) }
+    public static var hidden: ScrollIndicatorVisibility { .init(role: .hidden) }
+    public static var never: ScrollIndicatorVisibility { .init(role: .never) }
+
+    var isHidden: Bool { role == .hidden || role == .never }
 }
 
 @available(*, unavailable) extension ScrollIndicatorVisibility: Sendable {}
 
-private struct _FinchScrollIndicatorsKey: EnvironmentKey {
-    static var defaultValue: Axis.Set { [] }
+private struct _FinchVerticalScrollIndicatorKey: EnvironmentKey {
+    static var defaultValue: ScrollIndicatorVisibility { .automatic }
 }
 
+private struct _FinchHorizontalScrollIndicatorKey: EnvironmentKey {
+    static var defaultValue: ScrollIndicatorVisibility { .automatic }
+}
+
+@available(OpenSwiftUI_v4_0, *)
 extension EnvironmentValues {
+    public var verticalScrollIndicatorVisibility: ScrollIndicatorVisibility {
+        get { self[_FinchVerticalScrollIndicatorKey.self] }
+        set { self[_FinchVerticalScrollIndicatorKey.self] = newValue }
+    }
+
+    public var horizontalScrollIndicatorVisibility: ScrollIndicatorVisibility {
+        get { self[_FinchHorizontalScrollIndicatorKey.self] }
+        set { self[_FinchHorizontalScrollIndicatorKey.self] = newValue }
+    }
+
     /// The axes whose scroll indicators are hidden.
     var _finchHiddenScrollIndicators: Axis.Set {
-        get { self[_FinchScrollIndicatorsKey.self] }
-        set { self[_FinchScrollIndicatorsKey.self] = newValue }
+        var hidden: Axis.Set = []
+        if verticalScrollIndicatorVisibility.isHidden { hidden.insert(.vertical) }
+        if horizontalScrollIndicatorVisibility.isHidden { hidden.insert(.horizontal) }
+        return hidden
     }
 }
 
@@ -248,11 +267,9 @@ extension EnvironmentValues {
 extension View {
     nonisolated public func scrollIndicators(_ visibility: ScrollIndicatorVisibility,
                                              axes: Axis.Set = [.vertical, .horizontal]) -> some View {
-        transformEnvironment(\._finchHiddenScrollIndicators) { hidden in
-            switch visibility.kind {
-            case .hidden, .never: hidden.formUnion(axes)
-            case .visible, .automatic: hidden.subtract(axes)
-            }
+        transformEnvironment(\.self) { values in
+            if axes.contains(.vertical) { values.verticalScrollIndicatorVisibility = visibility }
+            if axes.contains(.horizontal) { values.horizontalScrollIndicatorVisibility = visibility }
         }
     }
 }

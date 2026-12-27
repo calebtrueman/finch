@@ -557,6 +557,14 @@ enum FinchFocusBridgeSupport {
 
     static func defaultFocusItem(for responder: any BaseFocusResponder) -> FocusItem? {
         var result: FocusItem?
+        // the view a defaultFocus modifier around says, before the first that takes the focus
+        responder.visitBaseFocusResponders { candidate in
+            guard let evaluate = (candidate as? FocusableViewResponder)?.evaluateDefaultFocus?.onEvaluate,
+                  let item = (evaluate() as? any FocusResponder)?.focusItem, item.isFocusable else { return .next }
+            result = item
+            return .cancel
+        }
+        if let result { return result }
         responder.visitBaseFocusResponders { candidate in
             guard let candidate = candidate as? any FocusResponder,
                   let item = candidate.focusItem,

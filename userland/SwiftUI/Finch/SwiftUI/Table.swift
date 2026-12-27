@@ -1097,6 +1097,7 @@ struct _FinchTableView<Value: Identifiable>: View {
     var sortOrder: _FinchTableSortOrder?
     var columnCustomization: Binding<TableColumnCustomization<Value>>?
     @Environment(\._finchTableAppearance) private var appearance
+    @Environment(\._finchTableHeaders) private var headers
 
     private var visibleColumns: [_FinchTableColumn<Value>] {
         let visible = columns.filter { column in
@@ -1135,8 +1136,10 @@ struct _FinchTableView<Value: Identifiable>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            if headers != .hidden {
+                header
+                Divider()
+            }
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(sortedRows.enumerated()), id: \.offset) { index, value in

@@ -536,6 +536,8 @@ build/userland/finch-swiftui-containers-test /usr/local/bin/finch-swiftui-contai
 userland/tests/swiftui-containers.pixels /usr/local/share/finch/swiftui-containers.pixels
 build/userland/finch-swiftui-scrolling-test /usr/local/bin/finch-swiftui-scrolling-test
 userland/tests/swiftui-scrolling.pixels /usr/local/share/finch/swiftui-scrolling.pixels
+build/userland/finch-swiftui-modifiers-test /usr/local/bin/finch-swiftui-modifiers-test
+userland/tests/swiftui-modifiers.pixels /usr/local/share/finch/swiftui-modifiers.pixels
 build/userland/finch-cf-classes-test /usr/local/bin/finch-cf-classes-test
 build/userland/finch-file-replace-test /usr/local/bin/finch-file-replace-test
 build/userland/finch-do-test /usr/local/bin/finch-do-test

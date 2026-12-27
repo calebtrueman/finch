@@ -46,6 +46,15 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    ('SwiftUI/View/Control/SensoryFeedback/SensoryFeedback.swift',
+     'public static let impact: SensoryFeedback = .init(type: .impactWeight(.light), payload: .intensity(1.0))',
+     'public static let impact: SensoryFeedback = .init(type: .impactWeight(.medium), payload: .intensity(1.0))'),
+    ('SwiftUI/View/Label/Label.swift', '''    var labelIconToTitleSpacing: CGFloat? {''', '''    @available(macOS 15.0, *)
+    public var labelIconToTitleSpacing: CGFloat? {'''),
+    # the public SearchSuggestionsPlacement is Finch's (Search.swift)
+    ('SwiftUI/Event/Focus/SearchFieldState.swift', 'var suggestionPlacement: SearchSuggestionsPlacement.Role',
+     'var suggestionPlacement: SearchSuggestionsRole.Role'),
+    ('SwiftUI/Event/Focus/SearchFieldState.swift', 'struct SearchSuggestionsPlacement {', 'struct SearchSuggestionsRole {'),
     # a collection's elements in a scroll view say where they are, by their ids (ScrollTargets.swift)
     ('SwiftUICore/View/DynamicViewContent/ForEach.swift', '''                var outputs = Content.makeDebuggableViewList(
                     view: .init(child),

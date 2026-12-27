@@ -94,6 +94,7 @@ struct _FinchPickerOptions: View {
     var selectedIndex: Int?
     var select: (Int) -> Void
     @Environment(\._finchPickerStyle) private var style
+    @Environment(\._finchHorizontalRadioGroup) private var isHorizontal
 
     var body: some View {
         switch style {
@@ -102,7 +103,8 @@ struct _FinchPickerOptions: View {
         case .segmented:
             _FinchSegmentedControl(items: items, selectedIndex: selectedIndex, select: select).fixedSize()
         case .radioGroup, .inline:
-            VStack(alignment: .leading, spacing: 4) {
+            let layout = isHorizontal ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            layout {
                 ForEach(items.indices, id: \.self) { index in
                     _FinchRadioButton(item: items[index], isOn: index == selectedIndex, select: { select(index) })
                         .fixedSize()

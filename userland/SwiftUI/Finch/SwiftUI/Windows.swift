@@ -25,6 +25,14 @@ enum _FinchWindows {
 
     private static var items: [SceneList.Item] { AppGraph.shared?.rootSceneList?.items ?? [] }
 
+    static var supportsMultipleWindows: Bool {
+        items.contains { item in
+            guard case .windowGroup = item.value else { return false }
+            if case let .string(name) = item.id { return !singleWindowIDs.contains(name) }
+            return true
+        }
+    }
+
     /// Opens a window for a scene.
     @discardableResult
     static func open(_ item: SceneList.Item) -> NSWindowController {
@@ -32,6 +40,7 @@ enum _FinchWindows {
         defer { Update.end() }
         // The scene stores app values, including environment objects, separately from its view.
         let rootView = item.value.view
+            ._finchContainer(.window)
             ._finchInheriting(item.environment, colorScheme: false)
             .rootEnvironment()
         let hostingVC = NSHostingController(rootView: rootView)

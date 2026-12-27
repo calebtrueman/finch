@@ -249,6 +249,39 @@ struct _FinchBezel: NSViewRepresentable {
     }
 }
 
+/// The room around a bordered button's label, by its control size, as Apple's.
+struct _FinchButtonPadding: ViewModifier {
+    @Environment(\.controlSize) private var controlSize
+
+    func body(content: Content) -> some View {
+        let (across, along): (CGFloat, CGFloat) = switch controlSize {
+        case .mini: (8, 1)
+        case .small: (10, 3)
+        case .large: (14, 6)
+        case .extraLarge: (18, 10)
+        default: (12, 4)
+        }
+        content.padding(.horizontal, across).padding(.vertical, along)
+    }
+}
+
+/// A capsule of glass behind the label: the accent's for a prominent button.
+struct _FinchGlassButtonStyle: ButtonStyle {
+    var glass: Glass
+    var isProminent: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isProminent ? Color.white : Color.primary)
+            .modifier(_FinchButtonPadding())
+            .background { if isProminent { Capsule().fill(Color.accentColor) } }
+            .glassEffect(isProminent ? glass.tint(.accentColor) : glass, in: Capsule())
+            .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.5)
+            .contentShape(Capsule())
+    }
+}
+
 struct _FinchBorderedButtonStyle: ButtonStyle {
     var isProminent: Bool
     @Environment(\.isEnabled) private var isEnabled
@@ -258,8 +291,7 @@ struct _FinchBorderedButtonStyle: ButtonStyle {
         let prominent = prominence == .increased
         configuration.label
             .foregroundStyle(prominent ? Color.white : Color.primary)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 32, minHeight: 22)
+            .modifier(_FinchButtonPadding())
             .background(_FinchBezel(isPressed: configuration.isPressed, isProminent: prominent, isEnabled: isEnabled))
     }
 }

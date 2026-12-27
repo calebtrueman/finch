@@ -379,21 +379,10 @@ extension View {
     nonisolated public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View { self }
 }
 
-private struct _FinchScrollDisabledKey: EnvironmentKey {
-    static var defaultValue: Bool { false }
-}
-
-extension EnvironmentValues {
-    var _finchScrollDisabled: Bool {
-        get { self[_FinchScrollDisabledKey.self] }
-        set { self[_FinchScrollDisabledKey.self] = newValue }
-    }
-}
-
 @available(OpenSwiftUI_v4_0, *)
 extension View {
     nonisolated public func scrollDisabled(_ disabled: Bool) -> some View {
-        transformEnvironment(\._finchScrollDisabled) { $0 = $0 || disabled }
+        transformEnvironment(\.isScrollEnabled) { $0 = $0 && !disabled }
     }
 
     nonisolated public func scrollContentBackground<S>(_ style: S?) -> some View where S: ShapeStyle { self }
@@ -410,33 +399,80 @@ extension ScrollViewProxy {
 
 // MARK: - Commands as actions
 
-/// Puts a command responder after the window's content in the responder chain.
+/// Puts a responder with the action after the view's window in the responder chain, where menu
+/// commands and key bindings find it when nothing focused takes them.
 struct _FinchCommandHost: NSViewRepresentable {
     var selector: Selector
+    var isEnabled: () -> Bool = { true }
     var action: (() -> Void)?
 
-    func makeNSView(context: Context) -> _FinchCommandView { _FinchCommandView() }
+    final class HostView: NSView {
+        let responder = _FinchCommandResponder()
 
-    func updateNSView(_ view: _FinchCommandView, context: Context) {
-        view.commands[selector] = action
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow new: NSWindow?) {
+            super.viewWillMove(toWindow: new)
+            guard new !== window else { return }
+            responder.unlink(from: window)
+            if let new {
+                responder.nextResponder = new.nextResponder
+                new.nextResponder = responder
+            }
+        }
     }
+
+    func makeNSView(context: Context) -> HostView { HostView() }
+
+    func updateNSView(_ view: HostView, context: Context) {
+        view.responder.set(selector, action, isEnabled: isEnabled)
+    }
+
+    static func dismantleNSView(_ view: HostView, coordinator: ()) { view.responder.unlink(from: view.window) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: HostView, context: Context) -> CGSize? { .zero }
 }
 
-final class _FinchCommandView: NSView {
-    var commands: [Selector: () -> Void] = [:]
+final class _FinchCommandResponder: NSResponder, NSUserInterfaceValidations {
+    private var commands: [Selector: (action: () -> Void, isEnabled: () -> Bool)] = [:]
 
-    override func responds(to aSelector: Selector!) -> Bool {
-        if let aSelector, commands[aSelector] != nil { return true }
-        return super.responds(to: aSelector)
+    func set(_ selector: Selector, _ action: (() -> Void)?, isEnabled: @escaping () -> Bool) {
+        commands = action.map { [selector: ($0, isEnabled)] } ?? [:]
+        // a method for the selector, whichever it is, for senders that call it directly
+        if class_getInstanceMethod(Self.self, selector) == nil {
+            let method: @convention(block) (_FinchCommandResponder, Any?) -> Void = { $0.perform(selector, from: $1) }
+            class_addMethod(Self.self, selector, imp_implementationWithBlock(method), "v@:@")
+        }
+    }
+
+    private func perform(_ selector: Selector, from sender: Any?) {
+        if let command = commands[selector] { command.action() } else { nextResponder?.tryToPerform(selector, with: sender) }
+    }
+
+    func unlink(from window: NSWindow?) {
+        var previous: NSResponder? = window
+        while let responder = previous, responder.nextResponder !== self { previous = responder.nextResponder }
+        previous?.nextResponder = nextResponder
+        nextResponder = nil
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        // the class has every command's method: only this one's own count
+        if let selector, class_getInstanceMethod(NSResponder.self, selector) == nil,
+           class_getInstanceMethod(Self.self, selector) != nil, String(cString: sel_getName(selector)).hasSuffix(":") {
+            if commands[selector] != nil { return true }
+            return selector == #selector(validateUserInterfaceItem(_:))
+        }
+        return super.responds(to: selector)
     }
 
     override func doCommand(by selector: Selector) {
-        if let action = commands[selector] { action() } else { super.doCommand(by: selector) }
+        if let command = commands[selector] { command.action() } else { super.doCommand(by: selector) }
     }
 
-    @objc func delete(_ sender: Any?) { commands[#selector(NSText.delete(_:))]?() }
-    override var acceptsFirstResponder: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action.flatMap { commands[$0]?.isEnabled() } ?? true
+    }
 }
 
 @available(OpenSwiftUI_v1_0, *)
@@ -448,8 +484,6 @@ extension View {
     nonisolated public func onCommand(_ selector: Selector, perform action: (() -> Void)?) -> some View {
         background(_FinchCommandHost(selector: selector, action: action))
     }
-
-    nonisolated public func onCopyCommand(perform payloadAction: (() -> [NSItemProvider])?) -> some View { self }
 }
 
 // MARK: - Forms and controls
@@ -461,8 +495,6 @@ extension View {
 
 @available(OpenSwiftUI_v1_0, *)
 extension View {
-    nonisolated public func disableAutocorrection(_ disable: Bool?) -> some View { self }
-    nonisolated public func autocorrectionDisabled(_ disable: Bool = true) -> some View { self }
     nonisolated public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View { self }
 }
 
@@ -478,25 +510,6 @@ extension View {
 }
 
 // MARK: - Gestures
-
-@available(OpenSwiftUI_v1_0, *)
-public struct MagnificationGesture: Gesture {
-    public var minimumScaleDelta: CGFloat
-
-    public init(minimumScaleDelta: CGFloat = 0.01) {
-        self.minimumScaleDelta = minimumScaleDelta
-    }
-
-    /// Finch's pointer has no pinch yet: the gesture never begins.
-    nonisolated public static func _makeGesture(gesture: _GraphValue<MagnificationGesture>,
-                                               inputs: _GestureInputs) -> _GestureOutputs<CGFloat> {
-        _GestureOutputs(phase: Attribute(value: GesturePhase<CGFloat>.failed))
-    }
-
-    public typealias Value = CGFloat
-    public typealias Body = Never
-    public var body: Never { fatalError("\(Self.self) has no body") }
-}
 
 @available(OpenSwiftUI_v1_0, *)
 public struct _ModifiersGesture<Content>: Gesture where Content: Gesture {

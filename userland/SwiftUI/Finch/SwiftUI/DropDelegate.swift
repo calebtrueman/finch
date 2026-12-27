@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// Drop delegates and onDrop(of:delegate:), and onDrag, to Apple's interface. A drop target
+// Drop delegates and onDrop(of:delegate:), to Apple's interface. A drop target
 // is an AppKit view over the content, registered for the content types' pasteboard types:
 // it takes part in hit testing only while a drag is under way (clicks go through to the
 // content), and turns AppKit's dragging calls into the delegate's, with the item providers
@@ -20,12 +20,13 @@ public enum DropOperation: Sendable {
     public struct Set: OptionSet, Hashable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
-        public static let cancel = Set(rawValue: 1 << 0)
-        public static let copy = Set(rawValue: 1 << 1)
-        public static let move = Set(rawValue: 1 << 2)
-        public static let forbidden = Set(rawValue: 1 << 3)
-        public static let delete = Set(rawValue: 1 << 4)
-        public static let alias = Set(rawValue: 1 << 5)
+        // cancel is no operation: a set can't say it
+        public static let cancel = Set([])
+        public static let copy = Set(rawValue: 1 << 0)
+        public static let move = Set(rawValue: 1 << 1)
+        public static let forbidden = Set(rawValue: 1 << 2)
+        public static let delete = Set(rawValue: 1 << 3)
+        public static let alias = Set(rawValue: 1 << 4)
     }
 
     var dragOperation: NSDragOperation {
@@ -48,6 +49,27 @@ public struct DropProposal: Sendable {
         self.operation = operation
         operationOutsideApplication = nil
     }
+
+    @available(macOS 15.0, *)
+    public init(withinApplication: DropOperation, outsideApplication: DropOperation) {
+        operation = withinApplication
+        operationOutsideApplication = outsideApplication
+    }
+}
+
+extension DropProposal: CustomDebugStringConvertible {
+    public var debugDescription: String {
+        let outside = operationOutsideApplication.map { "\($0)" } ?? "nil"
+        return "DropProposal:(operationWithinApplication: \(operation), operationOutsideApplication: \(outside))"
+    }
+}
+
+extension DropOperation.Set: CustomStringConvertible {
+    public var description: String {
+        let names: [(DropOperation.Set, String)] = [(.copy, "copy"), (.move, "move"), (.forbidden, "forbidden"), (.delete, "delete"),
+                                                    (.alias, "alias")]
+        return "DropOperation.Set(" + (isEmpty ? "cancel" : names.filter { contains($0.0) }.map(\.1).joined(separator: ", ")) + ")"
+    }
 }
 
 @available(OpenSwiftUI_v1_0, *)
@@ -64,6 +86,12 @@ public struct DropInfo {
     public func itemProviders(for contentTypes: [UTType]) -> [NSItemProvider] {
         _finchItemProviders(pasteboard, contentTypes)
     }
+}
+
+extension DropInfo {
+    public func hasItemsConforming(to types: [String]) -> Bool { hasItemsConforming(to: types.compactMap { UTType($0) }) }
+
+    public func itemProviders(for types: [String]) -> [NSItemProvider] { itemProviders(for: types.compactMap { UTType($0) }) }
 }
 
 @available(*, unavailable) extension DropInfo: Sendable {}
@@ -202,11 +230,19 @@ extension View {
                                                                     locatedAction: action)))
     }
 
-    /// The content as a drag source: Finch's SwiftUI doesn't start drags from views yet.
-    nonisolated public func onDrag(_ data: @escaping () -> NSItemProvider) -> some View { self }
+    nonisolated public func onDrop(of supportedTypes: [String], delegate: any DropDelegate) -> some View {
+        onDrop(of: supportedTypes.compactMap { UTType($0) }, delegate: delegate)
+    }
 
-    nonisolated public func onDrag<V>(_ data: @escaping () -> NSItemProvider, @ViewBuilder preview: () -> V) -> some View
-        where V: View { self }
+    nonisolated public func onDrop(of supportedTypes: [String], isTargeted: Binding<Bool>?,
+                                   perform action: @escaping ([NSItemProvider]) -> Bool) -> some View {
+        onDrop(of: supportedTypes.compactMap { UTType($0) }, isTargeted: isTargeted, perform: action)
+    }
+
+    nonisolated public func onDrop(of supportedTypes: [String], isTargeted: Binding<Bool>?,
+                                   perform action: @escaping ([NSItemProvider], CGPoint) -> Bool) -> some View {
+        onDrop(of: supportedTypes.compactMap { UTType($0) }, isTargeted: isTargeted, perform: action)
+    }
 }
 
 struct _FinchActionDropDelegate: DropDelegate {

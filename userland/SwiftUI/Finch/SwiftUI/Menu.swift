@@ -33,22 +33,23 @@ struct _FinchMenuItem {
 
 @available(OpenSwiftUI_v3_0, *)
 public struct MenuOrder: Hashable, Sendable {
-    var isPriority: Bool
+    enum Guts { case automatic, priority, fixed }
+    var guts: Guts
+    var isPriority: Bool { guts == .priority }
 
-    private init(priority: Bool) { isPriority = priority }
-
-    public static var fixed: Self { .init(priority: false) }
-    public static var priority: Self { .init(priority: true) }
+    public static let automatic = MenuOrder(guts: .automatic)
+    public static let priority = MenuOrder(guts: .priority)
+    public static let fixed = MenuOrder(guts: .fixed)
 }
 
 @available(OpenSwiftUI_v3_0, *)
 private struct _FinchMenuOrderKey: EnvironmentKey {
-    static let defaultValue = MenuOrder.fixed
+    static let defaultValue = MenuOrder.automatic
 }
 
 @available(OpenSwiftUI_v3_0, *)
 extension EnvironmentValues {
-    var _finchMenuOrder: MenuOrder {
+    public var menuOrder: MenuOrder {
         get { self[_FinchMenuOrderKey.self] }
         set { self[_FinchMenuOrderKey.self] = newValue }
     }
@@ -57,7 +58,7 @@ extension EnvironmentValues {
 @available(OpenSwiftUI_v3_0, *)
 extension View {
     nonisolated public func menuOrder(_ order: MenuOrder) -> some View {
-        environment(\._finchMenuOrder, order)
+        environment(\.menuOrder, order)
     }
 }
 
@@ -270,7 +271,7 @@ extension _TraitWritingModifier: _FinchTraitWriting {
 func _finchMenu(_ items: [_FinchMenuItem], environment: EnvironmentValues) -> NSMenu {
     let menu = NSMenu()
     var lastWasSeparator = true
-    let items = environment._finchMenuOrder.isPriority ? _finchPriorityOrder(items) : items
+    let items = environment.menuOrder.isPriority ? _finchPriorityOrder(items) : items
     for item in items {
         let title = item.title?._resolveText(in: environment) ?? item.fallback
         switch item.kind {

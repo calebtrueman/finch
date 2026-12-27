@@ -64,6 +64,7 @@ COMPARE=(
     "swiftui-effects-test|userland/tests/swiftui-effects.pixels" "swiftui-canvas-test|userland/tests/swiftui-canvas.pixels" "swiftui-styles-test|userland/tests/swiftui-styles.pixels" "swiftui-keyframes-test|userland/tests/swiftui-keyframes.pixels"
     "swiftui-values-test|userland/tests/swiftui-values.pixels" "swiftui-containers-test|userland/tests/swiftui-containers.pixels"
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
+    "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
     "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|" "appleevents-test|"

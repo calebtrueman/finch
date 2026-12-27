@@ -82,6 +82,7 @@ struct _FinchScrollView<Content: View>: View {
     var configuration: _FinchScrollConfiguration
     @Environment(\._finchContentMargins) private var margins
     @Environment(\._finchHiddenScrollIndicators) private var hidden
+    @Environment(\.isScrollEnabled) private var isScrollEnabled
     @Environment(\._finchScrollGeometryObservers) private var geometryObservers
 
     var body: some View {
@@ -93,7 +94,7 @@ struct _FinchScrollView<Content: View>: View {
         let scrollContent = content.padding(insets).environment(\._finchScrollGeometryObservers, [])
         _FinchClipScroll(content: scrollContent, axes: axes,
                          showsIndicators: configuration.showsIndicators && hidden.isDisjoint(with: axes),
-                         isDisabled: configuration.isScrollDisabled, geometryObservers: geometryObservers,
+                         isDisabled: configuration.isScrollDisabled || !isScrollEnabled, geometryObservers: geometryObservers,
                          contentMargins: insets)
     }
 }

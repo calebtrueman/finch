@@ -4,7 +4,8 @@
 // background, the selected rows highlighted with the accent colour. A row is selected by
 // clicking it (with the Command key, added to or removed from a multiple selection), and is
 // identified by its tag, or by its identity in a ForEach, as Apple's are. Hierarchical lists
-// (OutlineGroup) and editing aren't here yet.
+// (OutlineGroup) aren't here yet. Rows of collections with onMove, onInsert or onDelete are
+// dragged to other places, take drops between them, and are deleted by the Delete command.
 
 import AppKit
 import SwiftUICore
@@ -166,6 +167,21 @@ struct _FinchListRows<Value: Hashable>: View {
         .background(background)
         .overlay(style.kind == .bordered ? Rectangle().stroke(Color(nsColor: .separatorColor)) : nil)
         .clipped()
+        .onDeleteCommand(perform: deletion)
+    }
+
+    /// Deletes the selected rows of the collections that can delete theirs.
+    private var deletion: (() -> Void)? {
+        let rows = children.filter { child in
+            child[OnDeleteTraitKey.self] != nil && !child[IsDeleteDisabledTraitKey.self]
+                && _finchTag(of: child, as: Value.self).map(selection.isSelected) == true
+        }
+        guard !rows.isEmpty else { return nil }
+        return {
+            for (_, rows) in Dictionary(grouping: rows, by: { $0[DynamicViewContentIDTraitKey.self] }) {
+                rows[0][OnDeleteTraitKey.self]?(IndexSet(rows.compactMap { $0[DynamicViewContentOffsetTraitKey.self] }))
+            }
+        }
     }
 
     @ViewBuilder
@@ -181,8 +197,12 @@ struct _FinchListRows<Value: Hashable>: View {
                     })
                 let alternate = style.alternatesRowBackgrounds && index % 2 == 1
                 let insets = child[ListRowInsetsTraitKey.self]
+                let badge = child[_FinchBadgeTraitKey.self]
                 let rowBackground = child[ListRowBackgroundTraitKey.self]
-                child
+                HStack(spacing: 8) {
+                    child.frame(maxWidth: badge == nil ? nil : .infinity, alignment: .leading)
+                    if let badge { _FinchBadgeView(badge: badge) }
+                }
                     .foregroundStyle(selected ? Color.white : Color.primary)
                     .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
                     .padding(insets ?? EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
@@ -196,6 +216,7 @@ struct _FinchListRows<Value: Hashable>: View {
                     )
                     .padding(.horizontal, inset)
                     .contentShape(Rectangle())
+                    .modifier(_FinchRowEditing(row: _FinchEditedRow(child)))
                     .environment(\._finchListSelectionSnapshot, selectionSnapshot)
                     .onTapGesture {
                         if let value { selection.select(value) }

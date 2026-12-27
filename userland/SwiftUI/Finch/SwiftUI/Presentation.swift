@@ -205,7 +205,7 @@ struct _FinchPresenter: NSViewRepresentable {
     /// clears the binding.
     private func hosted(_ content: AnyView, environment: EnvironmentValues, isSheet: Bool = false) -> AnyView {
         let isPresented = isPresented
-        return AnyView(content
+        return AnyView(_FinchPresented(content: content)
             ._finchInheriting(environment)
             .environment(\._finchIsSheet, isSheet)
             .environment(\._finchDismiss, { isPresented.wrappedValue = false }))
@@ -262,10 +262,13 @@ struct _FinchPresenter: NSViewRepresentable {
                 if button.isCancel { added.keyEquivalent = "\u{1b}" }
                 added.hasDestructiveAction = button.isDestructive
             }
+            let options = environment._finchDialogOptions
+            options.apply(to: alert, environment: environment)
             coordinator.alert = alert
             alert.beginSheetModal(for: window) { response in
                 MainActor.assumeIsolated {
                     guard coordinator.alert === alert else { return }
+                    options.finish(alert)
                     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
                     coordinator.didDismiss()
                     if index >= 0, index < ordered.count { ordered[index].action() }

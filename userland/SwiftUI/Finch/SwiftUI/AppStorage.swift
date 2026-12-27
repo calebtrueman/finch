@@ -17,7 +17,9 @@ class UserDefaultLocation<Value>: @unchecked Sendable {
     var wasRead = false
 
     let key: String
-    let store: UserDefaults
+    private var store: UserDefaults
+    /// Whether the app named the store: otherwise it is the environment's.
+    private let hasOwnStore: Bool
     let defaultValue: Value
     private let read: (UserDefaults, String) -> Value?
     private let write: (UserDefaults, String, Value) -> Void
@@ -29,9 +31,15 @@ class UserDefaultLocation<Value>: @unchecked Sendable {
          write: @escaping (UserDefaults, String, Value) -> Void) {
         self.key = key
         self.store = store ?? .standard
+        hasOwnStore = store != nil
         self.defaultValue = defaultValue
         self.read = read
         self.write = write
+        observe()
+    }
+
+    private func observe() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: self.store,
                                                           queue: .main) { [weak self] _ in
             self?.changed()
@@ -58,6 +66,13 @@ class UserDefaultLocation<Value>: @unchecked Sendable {
     @usableFromInline
     static func == (lhs: UserDefaultLocation<Value>, rhs: UserDefaultLocation<Value>) -> Bool {
         lhs === rhs
+    }
+
+    /// Reads from the environment's store, unless the app named one.
+    func useStore(_ environmentStore: UserDefaults) {
+        guard !hasOwnStore, environmentStore !== store else { return }
+        store = environmentStore
+        observe()
     }
 
     func observe(_ owner: AnyObject, _ invalidate: @escaping () -> Void) {
@@ -105,7 +120,7 @@ public struct AppStorage<Value>: DynamicProperty {
     public static func _makeProperty<V>(in buffer: inout _DynamicPropertyBuffer, container: _GraphValue<V>, fieldOffset: Int,
                                         inputs: inout _GraphInputs) {
         let attribute = Attribute(value: ())
-        buffer.append(AppStorageBox<Value>(host: .currentHost, invalidation: WeakAttribute(attribute)), fieldOffset: fieldOffset)
+        buffer.append(AppStorageBox<Value>(host: .currentHost, invalidation: WeakAttribute(attribute), environment: inputs.environment), fieldOffset: fieldOffset)
     }
 }
 
@@ -134,14 +149,17 @@ private final class AppStorageObserver {
 private struct AppStorageBox<Value>: DynamicPropertyBox {
     let observer: AppStorageObserver
     var location: UserDefaultLocation<Value>?
+    @Attribute var environment: EnvironmentValues
 
-    init(host: GraphHost, invalidation: WeakAttribute<()>) {
+    init(host: GraphHost, invalidation: WeakAttribute<()>, environment: Attribute<EnvironmentValues>) {
+        _environment = environment
         observer = AppStorageObserver(host: host, attribute: invalidation)
     }
 
     typealias Property = AppStorage<Value>
 
     mutating func update(property: inout Property, phase: ViewPhase) -> Bool {
+        property.location.useStore(environment._finchDefaultStore)
         if location !== property.location {
             location?.stopObserving(observer)
             let observer = observer
