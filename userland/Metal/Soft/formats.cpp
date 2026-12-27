@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The software Metal device's pixel formats: how each lies in memory and what shaders
 // read from it and write to it; texture layout; mipmaps.
-#include "soft.h"
+#include "formats.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -31,17 +31,18 @@ __fp16 short_float(float v)
     return h;
 }
 
+// (to 12 bits, as the M4's texture units do)
 struct SRGB {
     float linear[256];
     SRGB()
     {
         for (int i = 0; i < 256; i++) {
             double c = i / 255.0;
-            linear[i] = (float)(c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+            linear[i] = (float)lrint((c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)) * 4095) / 4095;
         }
     }
 };
-const float *srgb_linear() { static const SRGB s; return s.linear; }
+const float *srgb_linear() { return soft_srgb_linear(); }
 float to_srgb(float v) { v = sat(v); return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1 / 2.4f) - 0.055f; }
 
 // Small unsigned floats: 5 exponent bits, M of mantissa (11- and 10-bit channels).
@@ -213,8 +214,8 @@ void store_d32(uint8_t *p, const SoftTexel *t) { put<float>(p, t->f[0]); }
 void load_x32s8(const uint8_t *p, SoftTexel *t) { t->u[0] = p[4]; t->u[1] = t->u[2] = 0; t->u[3] = 1; }
 void store_x32s8(uint8_t *p, const SoftTexel *t) { p[4] = (uint8_t)t->u[0]; }
 
-#define F(number, kind, bytes, srgb, ...) {number, SOFT_KIND_##kind, bytes, srgb, __VA_ARGS__::load, __VA_ARGS__::store}
-#define G(number, kind, bytes, srgb, name) {number, SOFT_KIND_##kind, bytes, srgb, load_##name, store_##name}
+#define F(number, kind, bytes, srgb, ...) {number, SOFT_KIND_##kind, bytes, srgb, __VA_ARGS__::load, __VA_ARGS__::store, 0, 0, nullptr}
+#define G(number, kind, bytes, srgb, name) {number, SOFT_KIND_##kind, bytes, srgb, load_##name, store_##name, 0, 0, nullptr}
 const SoftFormat formats[] = {
     G(1, FLOAT, 1, 0, a8),
     F(10, FLOAT, 1, 0, Channels<uint8_t, 1, UNORM>),
@@ -280,12 +281,14 @@ const SoftFormat formats[] = {
 
 }  // namespace
 
+const float *soft_srgb_linear() { static const SRGB s; return s.linear; }
+
 const SoftFormat *
 soft_format(unsigned format)
 {
     const SoftFormat *end = std::end(formats);
     const SoftFormat *f = std::lower_bound(std::begin(formats), end, format, [](const SoftFormat &a, unsigned b) { return a.format < b; });
-    return f != end && f->format == format ? f : nullptr;
+    return f != end && f->format == format ? f : soft_compressed_format(format);
 }
 
 uint64_t
@@ -296,8 +299,8 @@ soft_texture_layout(SoftTexture *t, uint32_t width, uint32_t height, uint32_t de
         SoftLevel *l = &t->level[i];
         l->width = std::max(1u, width >> i), l->height = std::max(1u, height >> i), l->depth = std::max(1u, depth >> i);
         l->offset = at;
-        l->row_bytes = ((uint64_t)l->width * t->samples * t->format->bytes + 15) & ~15ull;
-        l->image_bytes = l->row_bytes * l->height;
+        l->row_bytes = ((uint64_t)soft_columns(t->format, l->width) * t->samples * t->format->bytes + 15) & ~15ull;
+        l->image_bytes = l->row_bytes * soft_rows(t->format, l->height);
         at += l->image_bytes * l->depth;
     }
     t->slice_bytes = (at + 127) & ~127ull;
@@ -307,7 +310,7 @@ soft_texture_layout(SoftTexture *t, uint32_t width, uint32_t height, uint32_t de
 void
 soft_generate_mipmaps(const SoftTexture *t)
 {
-    if (!t->base || t->format->kind != SOFT_KIND_FLOAT)
+    if (!t->base || t->format->kind != SOFT_KIND_FLOAT || t->format->decode)
         return;
     for (uint32_t slice = 0; slice < t->slices; slice++)
         for (uint32_t n = 1; n < t->levels; n++) {

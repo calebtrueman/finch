@@ -14,6 +14,12 @@ using half = _Float16;
 enum { ClampToEdge, MirrorClampToEdge, Repeat, MirrorRepeat, ClampToZero, ClampToBorder };
 enum { Type1D, Type1DArray, Type2D, Type2DArray, Type2DMS, TypeCube, TypeCubeArray, Type3D, Type2DMSArray, TypeBuffer };
 
+// Formats of floats no longer than a half: what a filter makes of them is one, too.
+inline bool
+keepsHalves(unsigned f)
+{
+    return f == 25 || f == 65 || f == 92 || f == 93 || f == 115 || f == 150 || f == 151;
+}
 inline bool isReal(const SoftTexture &t) { return t.format->kind != SOFT_KIND_UINT && t.format->kind != SOFT_KIND_SINT && t.format->kind != SOFT_KIND_STENCIL; }
 
 void
@@ -32,7 +38,7 @@ swizzle(const SoftTexture &t, SoftTexel &x)
 inline void
 texel(const SoftTexture &t, uint32_t level, uint32_t slice, uint32_t x, uint32_t y, uint32_t z, uint32_t sample, SoftTexel &to)
 {
-    t.format->load(soft_texel(&t, level, slice, x, y, z, sample), &to);
+    soft_load(&t, level, slice, x, y, z, sample, &to);
     if (t.swizzled) swizzle(t, to);
 }
 
@@ -378,6 +384,7 @@ doSample(Wave &w, const Instr &i)
                     if (detailed.taps > 1) for (int e = 0; e < 4; e++) sum[e] += out.f[e] / (float)detailed.taps;
                 }
                 if (detailed.taps > 1 && isReal(*t)) memcpy(out.f, sum, sizeof sum);
+                if (keepsHalves(t->format->format)) for (float &f : out.f) f = (float)(half)f;
             }
             for (uint32_t k = 0; k < op.components; k++) d[k * Lanes + l] = as<T>(*t, out, (int)k);
         } else
@@ -433,7 +440,7 @@ doWrite(Wave &w, const Instr &i)
     for (uint32_t left = w.writers(); left; left &= left - 1) {
         uint32_t l = (uint32_t)__builtin_ctz(left);
         Spot p;
-        if (!spot(w, op, list, l, p)) continue;
+        if (!spot(w, op, list, l, p) || !p.t->format->store) continue;
         SoftTexel x = {};
         bool real = isReal(*p.t), sign = p.t->format->kind == SOFT_KIND_SINT;
         for (uint32_t k = 0; k < op.components; k++) {

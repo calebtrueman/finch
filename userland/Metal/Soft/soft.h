@@ -23,13 +23,21 @@ typedef union { float f[4]; uint32_t u[4]; int32_t i[4]; } SoftTexel;
 
 typedef struct {
     uint16_t format;             /* MTLPixelFormat */
-    uint8_t kind, bytes, srgb;   /* bytes a texel */
+    uint8_t kind, bytes, srgb;   /* bytes a texel, or a block */
     void (*load)(const uint8_t *from, SoftTexel *to);
     void (*store)(uint8_t *to, const SoftTexel *from);
+    /* Compressed ones (compressed.cpp) have these, and neither of the two above. */
+    uint8_t block_width, block_height;
+    void (*decode)(const uint8_t *block, SoftTexel *texels);
 } SoftFormat;
 
 /* NULL for a format the software device doesn't have. */
 const SoftFormat *soft_format(unsigned format);
+/* A texel of a compressed format's block. */
+void soft_compressed_texel(const SoftFormat *format, const uint8_t *block, unsigned x, unsigned y, SoftTexel *to);
+/* How many blocks (or texels) a length has, whole or not. */
+static inline uint32_t soft_columns(const SoftFormat *f, uint32_t width) { return f->block_width ? (width + f->block_width - 1) / f->block_width : width; }
+static inline uint32_t soft_rows(const SoftFormat *f, uint32_t height) { return f->block_height ? (height + f->block_height - 1) / f->block_height : height; }
 
 /* --- textures --- */
 
@@ -55,12 +63,24 @@ typedef struct {
    its first; answers its bytes. */
 uint64_t soft_texture_layout(SoftTexture *t, uint32_t width, uint32_t height, uint32_t depth);
 
+/* (in a compressed texture x and y count blocks) */
 static inline uint8_t *
 soft_texel(const SoftTexture *t, uint32_t level, uint32_t slice, uint32_t x, uint32_t y, uint32_t z, uint32_t sample)
 {
     const SoftLevel *l = &t->level[level];
     return t->base + slice * t->slice_bytes + l->offset + z * l->image_bytes + y * l->row_bytes +
            ((uint64_t)x * t->samples + sample) * t->format->bytes;
+}
+
+/* What a shader reads at a texel, of any format. */
+static inline void
+soft_load(const SoftTexture *t, uint32_t level, uint32_t slice, uint32_t x, uint32_t y, uint32_t z, uint32_t sample, SoftTexel *to)
+{
+    const SoftFormat *f = t->format;
+    if (!f->decode)
+        f->load(soft_texel(t, level, slice, x, y, z, sample), to);
+    else
+        soft_compressed_texel(f, soft_texel(t, level, slice, x / f->block_width, y / f->block_height, z, 0), x % f->block_width, y % f->block_height, to);
 }
 
 /* Each level after the first from the one before it, filtered. */

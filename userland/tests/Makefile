@@ -1655,6 +1655,13 @@ all: $(OUT)/finch-metal-render-test
 $(OUT)/finch-metal-render-test: metal-render-test.m $(OUT)/metal-render-test.metallib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib -framework Metal -framework Foundation
 
+$(OUT)/metal-compressed-test.metallib: metal-compressed-test.metal
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx metal -o $@ $<
+all: $(OUT)/finch-metal-compressed-test
+$(OUT)/finch-metal-compressed-test: metal-compressed-test.m $(OUT)/metal-compressed-test.metallib
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-compressed-test.metallib -framework Metal -framework Foundation
+
 all: $(OUT)/finch-metal-layer-test
 $(OUT)/finch-metal-layer-test: metal-layer-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalKit -framework Metal -framework QuartzCore \

@@ -492,15 +492,19 @@ clip(const SoftTexture *t, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLS
 }
 
 - (void)copyFromTexture:(id<MTLTexture>)source sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
-           sourceOrigin:(MTLOrigin)from sourceSize:(MTLSize)size toTexture:(id<MTLTexture>)destination destinationSlice:(NSUInteger)slice
-       destinationLevel:(NSUInteger)level destinationOrigin:(MTLOrigin)to
+           sourceOrigin:(MTLOrigin)source_origin sourceSize:(MTLSize)size toTexture:(id<MTLTexture>)destination destinationSlice:(NSUInteger)slice
+       destinationLevel:(NSUInteger)level destinationOrigin:(MTLOrigin)destination_origin
 {
     [_buffer encode:^{
       const SoftTexture *s = &((FinchMTLTexture *)source)->_t, *d = &((FinchMTLTexture *)destination)->_t;
       MTLSize n = size;
-      if (!clip(s, sourceSlice, sourceLevel, from, &n) || !clip(d, slice, level, to, &n) || s->format->bytes != d->format->bytes ||
-          s->samples != d->samples)
+      if (!clip(s, sourceSlice, sourceLevel, source_origin, &n) || !clip(d, slice, level, destination_origin, &n) || s->format->bytes != d->format->bytes ||
+          s->samples != d->samples || s->format->block_width != d->format->block_width || s->format->block_height != d->format->block_height)
           return;
+      MTLOrigin from = source_origin, to = destination_origin;
+      MTLSize whole = n;
+      FinchMTLBlocks(s->format, &from, &n.width, &n.height);
+      FinchMTLBlocks(d->format, &to, &whole.width, &whole.height);
       /* (texel by texel nothing changes; between overlapping rows, the last row first) */
       for (NSUInteger z = 0; z < n.depth; z++)
           for (NSUInteger i = 0; i < n.height; i++) {
@@ -546,6 +550,7 @@ transfer(FinchMTLBuffer *buffer, NSUInteger offset, NSUInteger row, NSUInteger i
     const SoftTexture *t = &texture->_t;
     if (!clip(t, slice, level, o, &size))
         return;
+    FinchMTLBlocks(t->format, &o, &size.width, &size.height);
     size_t texel = (size_t)t->format->bytes * t->samples, at = 0, part = texel;
     if (t->format->kind == SOFT_KIND_DEPTH_STENCIL || t->format->format == MTLPixelFormatX32_Stencil8) {
         BOOL stencil = (options & MTLBlitOptionStencilFromDepthStencil) || t->format->kind == SOFT_KIND_STENCIL;

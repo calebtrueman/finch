@@ -184,6 +184,7 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
 {
     Attachment to = {.load = a.loadAction, .store = a.storeAction};
     FinchMTLTexture *t = (FinchMTLTexture *)a.texture, *r = (FinchMTLTexture *)a.resolveTexture;
+    t = t && t->_t.format->decode ? nil : t, r = r && r->_t.format->decode ? nil : r;     /* (nothing can be drawn into blocks) */
     if (t) {
         to.target = (SoftTarget){stencil ? stencil_of(b, &t->_t) : &t->_t, (uint32_t)a.level, (uint32_t)a.slice, (uint32_t)a.depthPlane};
         [b keep:t];

@@ -125,7 +125,7 @@ FinchMTLUnsupported(NSString *what)
 - (NSUInteger)maximumConcurrentCompilationTaskCount { return NSProcessInfo.processInfo.activeProcessorCount; }
 
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
-- (BOOL)supportsBCTextureCompression { return NO; }
+- (BOOL)supportsBCTextureCompression { return YES; }
 - (BOOL)supports32BitFloatFiltering { return YES; }
 - (BOOL)supports32BitMSAA { return YES; }
 - (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 2 || count == 4; }

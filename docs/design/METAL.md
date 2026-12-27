@@ -7,8 +7,8 @@ and what works so far.
 **Status.** The device isn't the system default: `MTLCreateSystemDefaultDevice` answers nil,
 as on a Mac without a Metal GPU, unless the program was started with
 `FINCH_METAL_SOFTWARE=1`. With it, compute and drawing work and reach the window. It becomes the
-default when stage 5 is done: many apps bring shader source or compressed textures, and until
-those work a device would send them down a path that fails later.
+default when stage 5 is done: many apps bring shader source, and until that works
+a device would send them down a path that fails later.
 
 ## Shaders
 
@@ -30,7 +30,7 @@ Apps bring shaders in two forms:
 |---|---|---|---|
 | Mesa 25.0.7, as built here for OpenGL | MIT | softpipe, NIR, GLSL. `libGL.dylib` is 14 MB; the build folder is 122 MB. | Nothing in it reads AIR. Its CPU interpreter (TGSI) has no 64-bit pointers, which AIR is full of. NIR stays the way to the M4's GPU later. |
 | Mesa's llvmpipe and lavapipe, SPIR-V and OpenCL paths | MIT | Fast CPU rendering, Vulkan | Need LLVM, and AIR would still have to become SPIR-V |
-| Mesa's texture decoders (S3TC, RGTC, BPTC, ETC, ASTC) | MIT | Compressed textures | Use them; they stand alone |
+| Mesa's texture decoders (BPTC, ETC2 and EAC, ASTC) | MIT | Compressed textures | Used: trimmed copies in `Soft/mesa` |
 | LLVM 20.1.8, which `userland/OpenGL/llvm.sh` builds for llvmpipe | Apache-2.0 with LLVM exception | A bitcode reader, an optimizer, a JIT | Not needed to run AIR. If the interpreter ever has to be faster, this is the one to use. |
 | Clang, same tag | same | The C++ front end MSL needs; upstream has no MSL | The way to MSL source. Needs Finch's own `metal_stdlib` and attribute support. |
 | Iridium and Indium (Darling), metal2vulkan | Darling's need a per-file check; LGPL-3.0 | AIR to SPIR-V | Not used |
@@ -62,7 +62,7 @@ Apps bring shaders in two forms:
 4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader. **Done.** Core Image's Metal
    side isn't begun: `imageWithMTLTexture:` and `render:toMTLTexture:` are missing, a texture `CIRenderDestination`
    can't be made, and a context made with a device draws on the CPU.
-5. Compressed textures; indirect command buffers; MSL source; then the device becomes the default.
+5. Compressed textures: **done**. MSL source; indirect command buffers; then the device becomes the default.
 
 ## How it's built
 
@@ -72,6 +72,7 @@ Apps bring shaders in two forms:
 | `MTLSoftResources.m` | Memory, buffers, textures and views (also over IOSurfaces and buffers), heaps, samplers |
 | `MTLSoftCommands.m` | Queues, command buffers, events, fences, the blit encoder |
 | `Soft/formats.cpp` | Pixel formats (57 of them), texture layout, mipmaps |
+| `Soft/compressed.cpp`, `Soft/mesa/` | 52 compressed formats: BC, ETC2, EAC, ASTC (LDR); Mesa's decoders for all but BC1 to BC5 |
 | `MTLSoftLibrary.m` | Metallibs, functions and their constants, reflection, argument encoders |
 | `MTLSoftCompute.m` | Compute pipelines and the compute encoder |
 | `MTLSoftRender.m` | Render pipelines, passes, the render encoder and the parallel one |
@@ -82,7 +83,7 @@ Apps bring shaders in two forms:
 | `Soft/dispatch.cpp` | Threadgroups shared out to the CPUs, and what C sees of the rest |
 | `Soft/memory.cpp` | Handles for textures and samplers, and which memory shaders may reach |
 | `../QuartzCore/CAMetalLayer.m` | The layer, its drawables and when they're shown |
-| `../MetalKit/MTKView.m`, `MTKTextureLoader.m` | The view that draws at its rate or by need; images as textures |
+| `../MetalKit/MTKView.m`, `MTKTextureLoader.m`, `MTKTextureFile.m` | The view that draws at its rate or by need; images as textures; KTX and PVR files |
 
 - Encoding makes a list of blocks. A queue runs its command buffers one at a time, in the order they
   were enqueued, on its own thread; fences and residency sets therefore have nothing to wait for.
@@ -98,6 +99,10 @@ Apps bring shaders in two forms:
   that a quad's diagonals count when the gradients are its own), vertices at the nearest 1/256 of a pixel, lines by the diamond
   rule or, with samples, a pixel wide across their longer way, which
   texel counts twice at a cube's corner, and float texels of fewer bits cut, not rounded.
+- Compressed textures keep their blocks, so copies move bytes. A thread that reads one decodes the whole block and keeps
+  the last 64, each with the bytes it came from: when those have changed, it's decoded again.
+- What the M4's texture units keep of a value was measured too: 12 bits of a linear value from sRGB and of an ASTC one, 11 of EAC's, weights in
+  64ths between BC's two ends (rounded to 8 bits, but not in BC4 and BC5), and a half for what a filter makes of floats that are halves or shorter.
 - Textures lie in memory row by row. All storage modes are the same memory, as on Apple silicon.
 - A buffer's GPU address is its address. A texture's or sampler's resource ID is an index
   into a table, with a count that makes stale ones invalid.
@@ -113,7 +118,8 @@ Apps bring shaders in two forms:
 ## Where it differs from the M4's device on purpose
 
 - Its name, limits and allocation sizes are its own, and it claims no GPU family yet.
-- No BC, ETC or ASTC textures yet: making one answers nil.
+- ASTC's HDR formats, PVRTC and packed YUV aren't there: making such a texture answers nil. What macOS stops a program for (compressed 1D, multisample
+  and linear textures, 3D ones of ETC2) answers nil, too.
 - Purgeable memory is never taken away.
 - A copy that reaches outside a texture or buffer is cut to what's inside; Apple's result is undefined.
 - The depth of a triangle that's cut at the near or far end can differ in the fourth decimal, and with it which of two
@@ -122,7 +128,8 @@ Apps bring shaders in two forms:
 - A `CAMetalLayer` takes all of macOS's pixel formats, but in those with one or two components (10, 11, 30, 31, 65) and two undocumented ones
   (550, 551) it has no drawables, as Finch's compositor can't show them. Its `contents` is an IOSurface, macOS's an image queue.
 - Off screen, macOS calls presented handlers up to seconds late; Finch calls them at once.
-- The texture loader also reads images with a palette, which macOS's refuses. It doesn't take ModelIO's textures or, from files, compressed ones.
+- The texture loader also reads images with a palette, which macOS's refuses. It doesn't take ModelIO's textures, or DDS files,
+  which ImageIO reads on macOS.
 - The M4's compiler joins equal SIMD-group sums on both sides of a branch. Finch counts only the threads that are there.
 
 ## What shaders can't use yet
@@ -144,7 +151,9 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,
-  and the loader's textures, without a window, on both.
+  the loader's textures, and KTX and PVR files, without a window, on both.
+- `metal-compressed-test`: thousands of blocks of each of the 52 formats, whose texels must be the M4's to the last bit; levels, filters, cubes, arrays, 3D,
+  copies, views.
 - `metal-window-test`: frames from a `CAMetalLayer` (another thread's, and in transactions) and from `MTKView` (at its rate, told to, by need) on
   a headless window server's screen (Finch only).
 - `metal-device-test`: all of stage 1, run on this Mac's GPU and on the software device, and compared.

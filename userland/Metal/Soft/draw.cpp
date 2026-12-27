@@ -99,7 +99,7 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
             }
         }
         for (int i = 0; i < 8; i++)
-            if (info->colors[i].format && !(p->formats[i] = soft_format(info->colors[i].format))) throw Error("a color attachment's pixel format isn't supported");
+            if (info->colors[i].format && (!(p->formats[i] = soft_format(info->colors[i].format)) || p->formats[i]->decode)) throw Error("a color attachment's pixel format isn't supported");
         if (p->fragment) {
             for (const Argument &a : p->fragment->arguments) {
                 if (!a.node) continue;

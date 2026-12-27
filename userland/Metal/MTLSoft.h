@@ -60,6 +60,7 @@ FinchMTLBuffer *FinchMTLBufferNew(FinchMTLMemory *memory, NSUInteger length, MTL
 FinchMTLTexture *FinchMTLTextureNew(MTLTextureDescriptor *d, FinchMTLMemory *memory, uint8_t *base);
 FinchMTLTexture *FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteger plane);
 uint64_t FinchMTLTextureLayout(MTLTextureDescriptor *d, SoftTexture *t);
+void FinchMTLBlocks(const SoftFormat *f, MTLOrigin *o, NSUInteger *width, NSUInteger *height);
 /* (MTLRuntime.m) */
 const char *MTLPixelFormatGetName(MTLPixelFormat format);
 

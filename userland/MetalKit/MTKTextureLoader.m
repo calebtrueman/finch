@@ -3,12 +3,13 @@
  * Images as textures. A CGImage's pixels are taken as they are: 8 bits a component, gray, RGBA or BGRA.
  * Files and data go through ImageIO, and their colours aren't multiplied by alpha: 8-bit RGB
  * becomes BGRA (sRGB if that's the image's space or the caller says so), the rest keeps its components.
- * Textures from ModelIO and compressed ones aren't there yet, and are errors.
+ * KTX and PVR files hold textures as they are (MTKTextureFile.m). ModelIO's textures aren't there yet, and are errors.
  */
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #import <MetalKit/MetalKit.h>
 #import <dispatch/dispatch.h>
+#import "MTKTextureFile.h"
 
 NSString *const MTKTextureLoaderErrorDomain = @"MTKTextureLoaderErrorDomain";
 NSString *const MTKTextureLoaderErrorKey = @"MTKTextureLoaderErrorKey";
@@ -253,6 +254,15 @@ pixels_of_source(CGImageRef image, NSDictionary *options, Pixels *p)
 
 - (id<MTLTexture>)newTextureWithData:(NSData *)data options:(NSDictionary *)options error:(NSError **)error
 {
+    if (_device && FinchMTKIsTextureFile(data)) {
+        NSString *why = nil;
+        id<MTLTexture> texture = FinchMTKTextureFromFile(data, _device, options, &why);
+        if (!texture)
+            return fail(error, why);
+        if (error)
+            *error = nil;
+        return texture;
+    }
     CGImageSourceRef source = _device && data.length ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
     CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
     Pixels p;

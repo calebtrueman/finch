@@ -94,7 +94,7 @@ tracked(MTLResourceOptions options, MTLHazardTrackingMode otherwise)
 {
     const SoftFormat *format = soft_format((unsigned)d.pixelFormat);
     BOOL texels = d.textureType == MTLTextureTypeTextureBuffer;
-    if (!format || (!texels && d.textureType != MTLTextureType2D) || d.mipmapLevelCount > 1 || offset % 16 ||
+    if (!format || format->decode || (!texels && d.textureType != MTLTextureType2D) || d.mipmapLevelCount > 1 || offset % 16 ||
         bytesPerRow < d.width * format->bytes || offset + bytesPerRow * (texels ? 1 : d.height) > _size)
         return nil;
     FinchMTLTexture *t = [[FinchMTLTexture alloc] init];
@@ -203,6 +203,9 @@ FinchMTLTextureLayout(MTLTextureDescriptor *d, SoftTexture *t)
         height > (one ? 1 : type == MTLTextureType3D ? 2048 : 16384) || depth > (type == MTLTextureType3D ? 2048 : 1) || layers > 2048 ||
         (is_cube(type) && width != height))
         return 0;
+    /* (compressed ones are flat, or cubes; ETC2's and EAC's have no depth) */
+    if (t->format->decode && (one || is_multisample(type) || (type == MTLTextureType3D && d.pixelFormat >= 170 && d.pixelFormat <= 183)))
+        return 0;
     BOOL array = type == MTLTextureType1DArray || type == MTLTextureType2DArray || type == MTLTextureTypeCubeArray ||
                  type == MTLTextureType2DMultisampleArray;
     if ((!array && layers > 1) || (is_multisample(type) ? levels > 1 || (d.sampleCount != 2 && d.sampleCount != 4) : d.sampleCount > 1))
@@ -246,7 +249,7 @@ FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteg
     size_t row = planar ? IOSurfaceGetBytesPerRowOfPlane(surface, plane) : IOSurfaceGetBytesPerRow(surface);
     size_t height = planar ? IOSurfaceGetHeightOfPlane(surface, plane) : IOSurfaceGetHeight(surface);
     uint8_t *base = planar ? IOSurfaceGetBaseAddressOfPlane(surface, plane) : IOSurfaceGetBaseAddress(surface);
-    if (!base || d.width * t.format->bytes > row || d.height > height)
+    if (!base || t.format->decode || d.width * t.format->bytes > row || d.height > height)
         return nil;
     FinchMTLTexture *x = [[FinchMTLTexture alloc] init];
     t.level[0].row_bytes = row;
@@ -292,6 +295,17 @@ FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteg
     return MTLTextureSwizzleChannelsMake(_t.swizzle[0], _t.swizzle[1], _t.swizzle[2], _t.swizzle[3]);
 }
 
+/* A region of a compressed level in blocks: those it touches. Others stay as they are. */
+void
+FinchMTLBlocks(const SoftFormat *f, MTLOrigin *o, NSUInteger *width, NSUInteger *height)
+{
+    if (!f->decode)
+        return;
+    NSUInteger x = o->x / f->block_width, y = o->y / f->block_height;
+    *width = soft_columns(f, (uint32_t)(o->x + *width)) - x, *height = soft_rows(f, (uint32_t)(o->y + *height)) - y;
+    o->x = x, o->y = y;
+}
+
 /* Between memory and a region of a level; what lies outside of the level isn't touched. */
 - (void)move:(uint8_t *)bytes row:(NSUInteger)row image:(NSUInteger)image region:(MTLRegion)r level:(NSUInteger)level slice:(NSUInteger)slice
           in:(BOOL)in
@@ -304,6 +318,7 @@ FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteg
     size_t texel = (size_t)_t.format->bytes * _t.samples;
     NSUInteger w = MIN(r.size.width, l->width - r.origin.x), h = MIN(r.size.height, l->height - r.origin.y),
                d = MIN(r.size.depth, l->depth - r.origin.z);
+    FinchMTLBlocks(_t.format, &r.origin, &w, &h);
     for (NSUInteger z = 0; z < d; z++)
         for (NSUInteger y = 0; y < h; y++) {
             uint8_t *mine = soft_texel(&_t, (uint32_t)level, (uint32_t)slice, (uint32_t)r.origin.x, (uint32_t)(r.origin.y + y),
@@ -343,6 +358,8 @@ view_format(const SoftFormat *from, MTLPixelFormat to)
     const SoftFormat *f = soft_format((unsigned)to);
     if (!f || f == from)
         return f;
+    if (from->decode || f->decode)               /* (the same blocks, sRGB or not) */
+        return from->decode == f->decode || (from->format >= 186 ? ABS(from->format - f->format) == 18 : (from->format ^ 1) == f->format && from->srgb != f->srgb) ? f : NULL;
     BOOL color = from->kind <= SOFT_KIND_SINT && f->kind <= SOFT_KIND_SINT;
     BOOL stencil = from->kind == SOFT_KIND_DEPTH_STENCIL && f->format == MTLPixelFormatX32_Stencil8;
     return (color && f->bytes == from->bytes) || stencil ? f : NULL;
