@@ -12,6 +12,7 @@
 UIF_HIDDEN void UIFStringDrawingContextSetResult(NSStringDrawingContext *c, CGFloat scale, CGRect bounds, CGFloat firstBaseline,
                                                  CGFloat lastBaselineFromBottom, NSInteger lines, BOOL truncated);
 UIF_HIDDEN NSUInteger UIFStringDrawingContextMaximumLines(NSStringDrawingContext *c);
+UIF_HIDDEN BOOL UIFStringDrawingContextWraps(NSStringDrawingContext *c);
 
 /* A layout's results, for the drawing context. */
 static void
@@ -147,7 +148,8 @@ static CGRect
 bounding_rect(NSAttributedString *s, NSDictionary *typing, CGSize size, NSStringDrawingOptions options,
               NSStringDrawingContext *context, BOOL scales)
 {
-    UIFLayoutParams p = {size.width, size.height, options, 0, NO, NO, UIFStringDrawingContextMaximumLines(context), NO};
+    UIFLayoutParams p = {size.width, size.height, options, 0, NO, NO, UIFStringDrawingContextMaximumLines(context), NO,
+                         UIFStringDrawingContextWraps(context)};
     CGFloat scale;
     UIFLayout L = layout_scaled(&s, &typing, p, size.width, context, scales, &scale);
     CGRect r = UIFLayoutUsedRect(&L, p);
@@ -163,7 +165,8 @@ draw_in_rect(NSAttributedString *s, NSDictionary *typing, CGRect rect, NSStringD
     BOOL flipped = UIFCurrentContextIsFlipped();
     BOOL multi = (options & NSStringDrawingUsesLineFragmentOrigin) != 0;
     UIFLayoutParams p = {multi ? rect.size.width : 0, multi ? rect.size.height : 0, options, 0, NO, NO,
-                         UIFStringDrawingContextMaximumLines(context), NO};
+                         UIFStringDrawingContextMaximumLines(context), NO,
+                         UIFStringDrawingContextWraps(context)};
     CGFloat scale;
     UIFLayout L = layout_scaled(&s, &typing, p, rect.size.width, context, scales, &scale);
     CGRect used = UIFLayoutUsedRect(&L, p);
@@ -191,7 +194,7 @@ static void
 draw_at_point(NSAttributedString *s, NSDictionary *typing, CGPoint point)
 {
     BOOL flipped = UIFCurrentContextIsFlipped();
-    UIFLayoutParams p = {0, 0, NSStringDrawingUsesLineFragmentOrigin, 0, NO, NO, 0, NO};
+    UIFLayoutParams p = {0, 0, NSStringDrawingUsesLineFragmentOrigin, 0, NO, NO, 0, NO, NO};
     UIFLayout L = UIFLayoutString(s, typing, p);
     /* The point is the top-left of the text in a flipped context, its bottom-left otherwise. */
     CGFloat top = flipped ? point.y : point.y + L.height;

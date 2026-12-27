@@ -515,6 +515,7 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
         CTLineTruncationType trunc = mode == NSLineBreakByTruncatingHead     ? kCTLineTruncationStart
                                      : mode == NSLineBreakByTruncatingMiddle ? kCTLineTruncationMiddle
                                                                              : kCTLineTruncationEnd;
+        BOOL wrapsUntilLast = multi && !wraps && p.wrapsForTruncation;
         BOOL truncates = mode == NSLineBreakByTruncatingHead || mode == NSLineBreakByTruncatingTail ||
                          mode == NSLineBreakByTruncatingMiddle;
         /* its text blocks: where its content goes */
@@ -545,7 +546,7 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
                                                          : containerWidth + tail;
             CGFloat avail = right == CGFLOAT_MAX ? CGFLOAT_MAX : MAX(right - indent, 0);
             CFIndex count = plen - pos;
-            if (ts && wraps && avail != CGFLOAT_MAX) {
+            if (ts && (wraps || wrapsUntilLast) && avail != CGFLOAT_MAX) {
                 count = mode == NSLineBreakByCharWrapping ? CTTypesetterSuggestClusterBreak(ts, pos, avail)
                                                           : CTTypesetterSuggestLineBreak(ts, pos, avail);
                 if (count <= 0)
@@ -578,6 +579,14 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
                 nextFits = after + h <= p.height + 0.001;
             }
             BOOL moreText = !lastInParagraph || next < len;
+            if (wrapsUntilLast && line && !lastInParagraph && (!nextFits || (p.maximumLines && L.count + 1 >= p.maximumLines))) {
+                /* the last line takes the rest of its paragraph, truncated or clipped below */
+                CFRelease(line);
+                count = plen - pos;
+                line = CTTypesetterCreateLine(ts, CFRangeMake(pos, count));
+                lastInParagraph = YES;
+                stop = YES;
+            }
             if (line && (p.options & NSStringDrawingTruncatesLastVisibleLine) && multi && !nextFits && moreText &&
                 avail != CGFLOAT_MAX) {
                 CTLineRef whole = CTTypesetterCreateLine(ts, CFRangeMake(pos, plen - pos));
@@ -586,12 +595,16 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
                 CFRelease(line);
                 line = t;
                 stop = YES;
-            } else if (line && truncates && avail != CGFLOAT_MAX && multi) {
+            } else if (line && truncates && avail != CGFLOAT_MAX && multi && (!wrapsUntilLast || stop)) {
+                if (CTLineGetTypographicBounds(line, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(line) > avail)
+                    L.truncated = YES;
                 CTLineRef t = truncated(line, ct, CFRangeMake((CFIndex)start + pos, count), avail, trunc);
                 CFRelease(line);
                 line = t;
             }
             CGFloat w = line ? line_width(line, avail) : 0;
+            if (!wraps && !truncates && multi)
+                w = MIN(w, avail); /* clipped */
             CGFloat x = indent;
             NSTextAlignment align = ps.alignment;
             if (align == NSTextAlignmentNatural || align == NSTextAlignmentJustified)

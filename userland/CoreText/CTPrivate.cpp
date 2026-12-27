@@ -25,7 +25,7 @@ const TextStyle styles[] = {
     {"UICTFontTextStyleHeadline", 13, 0.4},      {"UICTFontTextStyleSubhead", 11, 0},
     {"UICTFontTextStyleBody", 13, 0},            {"UICTFontTextStyleCallout", 12, 0},
     {"UICTFontTextStyleFootnote", 10, 0},        {"UICTFontTextStyleFootnote2", 10, -0.4},
-    {"UICTFontTextStyleCaption1", 10, 0},        {"UICTFontTextStyleCaption2", 10, 0},
+    {"UICTFontTextStyleCaption1", 10, 0},        {"UICTFontTextStyleCaption2", 10, 0.23},
     {"UICTFontTextStyleCaption3", 10.5, 0.23},   {"UICTFontTextStyleExtraLargeTitle", 36, 0.4},
     {"UICTFontTextStyleExtraLargeTitle2", 28, 0.4},
     {"UICTFontTextStyleTitle4", 38, 0},
@@ -134,10 +134,23 @@ CTFontDescriptorCreateForUIType(CTFontUIFontType type, CGFloat size, CFStringRef
 }
 
 CT_SPI CGFloat
-CTFontDescriptorGetTextStyleSize(CFStringRef textStyle, CFStringRef sizeCategory, int32_t platform, const CGFloat *weight,
-                                 const CGFloat *size)
+CTFontDescriptorGetTextStyleSize(CFStringRef textStyle, CFStringRef sizeCategory, int32_t platform, CGFloat *weight,
+                                 CGFloat *lineHeight)
 {
-    return style_named(textStyle)->size;
+    const TextStyle *s = style_named(textStyle);
+    if (weight)
+        *weight = s->weight;
+    if (lineHeight) {
+        /* (the styles' own line heights, as the Mac's; SwiftUI scales custom fonts by them) */
+        static const struct { CGFloat size, height; } heights[] = {
+            {10, 13}, {11, 14}, {12, 15}, {13, 16}, {15, 20}, {17, 22}, {22, 26}, {26, 32},
+        };
+        *lineHeight = ceil(s->size * 1.2);
+        for (auto &h : heights)
+            if (h.size == s->size)
+                *lineHeight = h.height;
+    }
+    return s->size;
 }
 
 CT_SPI CTFontDescriptorRef

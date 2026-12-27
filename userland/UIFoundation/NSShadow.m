@@ -256,6 +256,12 @@ UIFStringDrawingContextMaximumLines(NSStringDrawingContext *c)
     return c && c->_maximumNumberOfLines > 0 ? (NSUInteger)c->_maximumNumberOfLines : 0;
 }
 
+UIF_HIDDEN BOOL
+UIFStringDrawingContextWraps(NSStringDrawingContext *c)
+{
+    return c && c->_wrapsForTruncationMode;
+}
+
 /* Set by string drawing (NSStringDrawing.m): the scale, bounds, baselines and line count. */
 UIF_HIDDEN void
 UIFStringDrawingContextSetResult(NSStringDrawingContext *c, CGFloat scale, CGRect bounds, CGFloat firstBaseline,
@@ -266,9 +272,13 @@ UIFStringDrawingContextSetResult(NSStringDrawingContext *c, CGFloat scale, CGRec
     c->_actualScaleFactor = scale;
     c->_totalBounds = bounds;
     c->_firstBaselineOffset = firstBaseline;
-    c->_baselineOffset = lastBaselineFromBottom;
-    c->_scaledBaselineOffset = lastBaselineFromBottom;
-    c->_scaledLineHeight = lines ? bounds.size.height / lines : 0;
+    /* As Apple's: the last baseline is from the top, unscaled; the scaled results (of all the
+       lines) are set only for text that may shrink, and are 0 otherwise. */
+    BOOL scales = c->_minimumScaleFactor > 0 && lines;
+    CGFloat last = lines ? bounds.size.height - lastBaselineFromBottom : 0;
+    c->_baselineOffset = scale > 0 && scale < 1 ? round(last / scale) : last;
+    c->_scaledBaselineOffset = scales ? last : 0;
+    c->_scaledLineHeight = scales ? bounds.size.height : 0;
     c->_numberOfLineFragments = lines;
     c->_hasTruncatedRanges = truncated;
 }

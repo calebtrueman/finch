@@ -100,6 +100,20 @@ CGPathFromSkPath(const SkPath &path)
     return out;
 }
 
+/* A simplified path's outlines, turned so holes stay holes under the winding rule too (a CGPath
+   has no rule of its own, and Skia's answers are for the even-odd one). */
+static CGPathRef
+copy_simplified(const SkPath &path)
+{
+    std::optional<SkPath> simple = Simplify(path);
+    if (!simple)
+        return NULL;
+    std::optional<SkPath> winding = AsWinding(*simple);
+    CGMutablePathRef out = CGPathFromSkPath(winding ? *winding : *simple);
+    out->is_mutable = false;
+    return out;
+}
+
 static CGPathRef
 path_operation(CGPathRef path, CGPathRef mask, bool evenOdd, SkPathOp operation)
 {
@@ -108,12 +122,7 @@ path_operation(CGPathRef path, CGPathRef mask, bool evenOdd, SkPathOp operation)
     std::optional<SkPath> result = Op(CGSkPath(path, NULL, evenOdd), CGSkPath(mask, NULL, evenOdd), operation);
     if (!result)
         return NULL;
-    std::optional<SkPath> normalized = Simplify(*result);
-    if (!normalized)
-        return NULL;
-    CGMutablePathRef out = CGPathFromSkPath(*normalized);
-    out->is_mutable = false;
-    return out;
+    return copy_simplified(*result);
 }
 
 extern "C" CGPathRef
@@ -121,12 +130,7 @@ CGPathCreateCopyByNormalizing(CGPathRef path, bool evenOddFillRule)
 {
     if (!path)
         return NULL;
-    std::optional<SkPath> result = Simplify(CGSkPath(path, NULL, evenOddFillRule));
-    if (!result)
-        return NULL;
-    CGMutablePathRef out = CGPathFromSkPath(*result);
-    out->is_mutable = false;
-    return out;
+    return copy_simplified(CGSkPath(path, NULL, evenOddFillRule));
 }
 
 extern "C" CGPathRef

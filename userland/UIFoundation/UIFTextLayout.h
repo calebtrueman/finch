@@ -49,6 +49,7 @@ typedef struct {
     BOOL roundLeading;   /* fonts' leading in whole points (NSLayoutManager's) */
     NSUInteger maximumLines; /* 0: no limit */
     BOOL inTextView;     /* text without a colour is textColor (a text view's), not black */
+    BOOL wrapsForTruncation; /* truncating and clipping modes wrap too, up to the last line that fits */
 } UIFLayoutParams;
 
 UIF_HIDDEN UIFLayout UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p);
