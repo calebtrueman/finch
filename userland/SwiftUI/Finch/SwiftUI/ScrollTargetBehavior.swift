@@ -27,9 +27,16 @@ public struct _ScrollTargetBehaviorEnvironmentContext: Sendable {}
 
 @available(macOS 15.4, *)
 public struct ScrollTargetBehaviorProperties: Equatable, Sendable {
-    public init() {}
+    var _limitsScrolls = false
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { true }
+    /// Whether a scroll goes no further than its target allows, however fast it is.
+    @available(macOS, unavailable)
+    public var limitsScrolls: Bool {
+        get { _limitsScrolls }
+        set { _limitsScrolls = newValue }
+    }
+
+    public init() {}
 }
 
 @available(macOS 15.4, *)
@@ -82,9 +89,16 @@ extension ScrollTargetBehavior {
 @available(macOS 14.0, *)
 struct _FinchAnyScrollTargetBehavior {
     var update: (inout ScrollTarget, ScrollTargetBehaviorContext) -> Void
+    /// Asks for the behaviour's properties, as each scroll view does once. (macOS has none to set.)
+    var ask: (EnvironmentValues, Axis.Set) -> Void
 
     init<Behavior: ScrollTargetBehavior>(_ behavior: Behavior) {
         update = behavior.updateTarget
+        ask = { environment, axes in
+            if #available(macOS 15.4, *) {
+                _ = behavior.properties(context: ScrollTargetBehaviorPropertiesContext(environment: environment, axes: axes))
+            }
+        }
     }
 }
 
@@ -126,6 +140,12 @@ public struct PagingScrollTargetBehavior: ScrollTargetBehavior {
             target.rect.origin.y = min(max(0, (projected / height).rounded() * height), maxY)
         }
     }
+}
+
+@available(macOS 15.4, *)
+extension PagingScrollTargetBehavior {
+    /// A scroll ends at the next page however fast it is.
+    public func properties(context: PropertiesContext) -> Properties { .init() }
 }
 
 @available(macOS 14.0, *)
@@ -178,6 +198,11 @@ public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior {
         target.rect = nearest
         target.anchor = anchor ?? (vertical ? .top : .leading)
     }
+}
+
+@available(macOS 15.4, *)
+extension ViewAlignedScrollTargetBehavior {
+    public func properties(context: PropertiesContext) -> Properties { .init() }
 }
 
 @available(macOS 14.0, *)

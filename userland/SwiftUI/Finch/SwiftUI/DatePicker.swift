@@ -233,8 +233,7 @@ private struct _FinchDatePickerContent: View {
     let style: _FinchDatePickerControlStyle
 
     var body: some View {
-        HStack(spacing: 6) {
-            _FinchControlLabel(label: configuration.label)
+        _FinchLabeled(configuration.label) {
             _FinchNativeDatePicker(selection: configuration.$selection,
                                    minimumDate: configuration.minimumDate,
                                    maximumDate: configuration.maximumDate,

@@ -246,6 +246,13 @@ struct _FinchTextField: NSViewRepresentable {
             if field.isBordered { field.isBordered = false }
             if field.drawsBackground { field.drawsBackground = false }
         }
+        let isRightToLeft = context.environment.layoutDirection == .rightToLeft
+        let alignment: NSTextAlignment = switch context.environment.multilineTextAlignment {
+        case .leading: .natural
+        case .center: .center
+        case .trailing: isRightToLeft ? .left : .right
+        }
+        if field.alignment != alignment { field.alignment = alignment }
         context.coordinator.parent = self
         context.coordinator.environment = context.environment
         let text = model.get()

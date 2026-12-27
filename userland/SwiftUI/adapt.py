@@ -196,6 +196,58 @@ FIXES = [
     ('SwiftUICore/View/Container/ContainerValueKey.swift',
      'package struct ContainerValueViewTraitKey<Key>: _ViewTraitKey where',
      'package protocol _FinchContainerValueTrait {}\n\npackage struct ContainerValueViewTraitKey<Key>: _ViewTraitKey, _FinchContainerValueTrait where'),
+    # labels beside what they label (Finch/SwiftUI/LabeledControls.swift)
+    ('SwiftUI/View/Toggle/SwitchToggleStyle.swift', '''            switchView()
+                .fixedSize()
+''', '''            switchView()
+                .fixedSize()
+                ._finchLevelWithText()
+'''),
+    ('SwiftUI/View/LabelContent/AutomaticLabeledContentStyle.swift',
+     '        #if os(iOS) || os(visionOS)\n        LabeledContent {\n',
+     '        #if os(macOS)\n        _FinchLabeled(configuration.label) { configuration.content }\n'
+     '        #elseif os(iOS) || os(visionOS)\n        LabeledContent {\n'),
+    # several texts' last baseline is the lowest, and their first line's centre the highest
+    ('SwiftUICore/Layout/Alignment/AlignmentGuide.swift', '''    private enum LastTextBaseline: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context.height
+        }
+
+        static func _combineExplicit(childValue: CGFloat, _: Int, into parentValue: inout CGFloat?) {
+            parentValue = min(childValue, parentValue ?? .infinity)
+''', '''    private enum LastTextBaseline: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context.height
+        }
+
+        static func _combineExplicit(childValue: CGFloat, _: Int, into parentValue: inout CGFloat?) {
+            parentValue = max(childValue, parentValue ?? -.infinity)
+'''),
+    ('SwiftUICore/Layout/Alignment/AlignmentGuide.swift', '''    private enum FirstTextLineCenter: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+
+        static func _combineExplicit(childValue: CGFloat, _: Int, into parentValue: inout CGFloat?) {
+            parentValue = max(childValue, parentValue ?? -.infinity)
+''', '''    private enum FirstTextLineCenter: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+
+        static func _combineExplicit(childValue: CGFloat, _: Int, into parentValue: inout CGFloat?) {
+            parentValue = min(childValue, parentValue ?? .infinity)
+'''),
+    # a stack's guides are its children's where the children are
+    ('SwiftUICore/Layout/Stack/StackLayout.swift', '''            let alignments = childrenPtr.map {
+                $0.geometry.dimensions[explicit: key]
+            }
+''', '''            let alignments = childrenPtr.map { child in
+                child.geometry.dimensions[explicit: key].map {
+                    $0 + (key.axis == .horizontal ? child.geometry.origin.x : child.geometry.origin.y)
+                }
+            }
+'''),
     # the user's accessibility display options (Finch/SwiftUI/DisplayOptions.swift)
     ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
      '            environment = EnvironmentValues()\n            environment.configureForRoot()\n',

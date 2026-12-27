@@ -49,7 +49,8 @@ for name in sorted(names):
     while end and name[end:end + 1] in ('V', 'O', 'C'):
         end += 1
         if name[end:end + 3] == 'AAE':
-            alias = name[:end] + name[end + 3:]
+            # (a type of the same extension, named after it, is one of the type itself then)
+            alias = name[:end] + name[end + 3:].replace('AcAE', 'AC')
             if alias not in names:
                 print(name, alias)
             break

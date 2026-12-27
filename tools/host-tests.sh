@@ -84,7 +84,7 @@ COMPARE=(
     "swiftui-effects-test|userland/tests/swiftui-effects.pixels" "swiftui-canvas-test|userland/tests/swiftui-canvas.pixels" "swiftui-styles-test|userland/tests/swiftui-styles.pixels" "swiftui-keyframes-test|userland/tests/swiftui-keyframes.pixels"
     "swiftui-values-test|userland/tests/swiftui-values.pixels" "swiftui-containers-test|userland/tests/swiftui-containers.pixels"
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
-    "swiftui-stress-test|"
+    "swiftui-stress-test|" "swiftui-forms-test|"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
     "swiftui-pieces-test|userland/tests/swiftui-pieces.pixels"
     "swiftui-text-test|userland/tests/swiftui-text.pixels" "swiftui-coredata-test|"

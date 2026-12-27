@@ -68,12 +68,14 @@ public struct Stepper<Label>: View where Label: View {
     @MainActor
     @preconcurrency
     public var body: some View {
-        HStack(spacing: 8) {
-            label
-            if let field { _FinchTextField(model: field).frame(minWidth: 40, idealWidth: 60, maxWidth: 80) }
-            _FinchStepperControl(value: value, step: step, minimum: minimum, maximum: maximum,
-                                 isEnabled: isEnabled, change: change, onEditingChanged: onEditingChanged)
-                .fixedSize()
+        _FinchLabeled(label) {
+            HStack(spacing: 8) {
+                if let field { _FinchTextField(model: field).frame(minWidth: 40, idealWidth: 60, maxWidth: 80) }
+                _FinchStepperControl(value: value, step: step, minimum: minimum, maximum: maximum,
+                                     isEnabled: isEnabled, change: change, onEditingChanged: onEditingChanged)
+                    .fixedSize()
+                    ._finchLevelWithText()
+            }
         }
     }
 }

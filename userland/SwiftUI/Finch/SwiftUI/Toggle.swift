@@ -14,6 +14,7 @@ public struct Toggle<Label>: View where Label: View {
     var label: Label
     @Environment(\._finchInToolbar) private var inToolbar
     @Environment(\._finchToggleStyles) private var toggleStyles
+    @Environment(\._finchLabelLook) private var look
 
     public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
         self.init(toggledOn: [isOn], label: label)
@@ -73,6 +74,9 @@ public struct Toggle<Label>: View where Label: View {
             style.body(configuration)
                 .environment(\._finchToggleStyles, Array(toggleStyles.dropLast()))
                 .viewAlias(ToggleStyleConfiguration.Label.self) { label.environment(\._finchToggleStyles, toggleStyles) }
+        } else if look == .grouped {
+            SwitchToggleStyle().makeBody(configuration: configuration).controlSize(.mini)
+                .viewAlias(ToggleStyleConfiguration.Label.self) { label }
         } else {
             HStack(spacing: 6) {
                 _FinchCheckbox(state: $toggleState).fixedSize()

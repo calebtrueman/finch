@@ -55,24 +55,18 @@ public struct GroupBoxStyleConfiguration {
 /// The box AppKit draws (NSBox's): the label above, the content inset in a rounded,
 /// lightly tinted box.
 struct _FinchDefaultGroupBoxStyle: GroupBoxStyle {
+    @Environment(\._finchLabelLook) private var look
+
     func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             configuration.label
                 .font(.system(size: 11))
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
-                configuration.content
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-            )
+                .padding(.leading, 10)
+            VStack { configuration.content }
+                .environment(\._finchLabelLook, .none)
+                .padding(look == .grouped ? 0 : 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.03)))
         }
     }
 }
@@ -446,10 +440,10 @@ public struct ColorPicker<Label>: View where Label: View {
     @MainActor
     @preconcurrency
     public var body: some View {
-        HStack(spacing: 6) {
-            _FinchControlLabel(label: label)
+        _FinchLabeled(label) {
             _FinchColorWell(color: color.wrappedValue, supportsOpacity: supportsOpacity) { color.wrappedValue = $0 }
                 .frame(width: 44, height: 23)
+                .alignmentGuide(.firstTextBaseline) { $0.height }
         }
     }
 }

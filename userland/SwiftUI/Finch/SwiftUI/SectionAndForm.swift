@@ -229,10 +229,7 @@ public struct ColumnsFormStyle: FormStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            configuration.content
-        }
-        .padding(20)
+        _FinchFormColumns { configuration.content }.environment(\._finchLabelLook, .columns)
     }
 }
 
@@ -241,10 +238,8 @@ public struct GroupedFormStyle: FormStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _VariadicView.Tree(_FinchGroupedFormRoot()) {
-            configuration.content
-        }
-        .padding(20)
+        // (around the content too: a section's only view keeps the environment the content has)
+        Group(sections: configuration.content.environment(\._finchLabelLook, .grouped)) { _FinchGroupedForm(sections: $0) }
     }
 }
 
@@ -273,56 +268,98 @@ extension FormStyle where Self == GroupedFormStyle {
     public static var grouped: GroupedFormStyle { .init() }
 }
 
-/// A grouped form's sections: each header over a box of its rows, its footer under it.
-struct _FinchGroupedFormRoot: _VariadicView_UnaryViewRoot {
-    static var _viewListOptions: Int { _finchSectionedViewListOptions }
+/// A grouped form's sections, one under another in a scroll view: each a header over a box of its
+/// rows, with its footer and its actions under that.
+private struct _FinchGroupedForm: View {
+    var sections: SectionCollection
+    @Environment(\._finchScrollContentBackground) private var contentBackground
 
-    struct Group {
-        var header: Int?
-        var rows: [Int] = []
-        var footer: Int?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var background: Color { colorScheme == .dark ? Color(white: 0.157) : .white }
+    private var tint: Color { colorScheme == .dark ? .white : .black }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(sections.indices, id: \.self) { index in
+                    section(sections[index]).padding(.top, index == 0 ? 0 : space(before: index))
+                }
+            }
+            .padding(20)
+            .environment(\._finchLabelLook, .grouped)
+        }
+        .background(contentBackground == .hidden ? nil : background)
     }
 
-    func body(children: _VariadicView.Children) -> some View {
-        var groups: [Group] = []
-        for (index, child) in children.enumerated() {
-            switch _FinchSectionPart(child) {
-            case .header:
-                groups.append(Group(header: index))
-            case .footer:
-                if groups.isEmpty { groups.append(Group()) }
-                groups[groups.count - 1].footer = index
-            case .row:
-                if groups.isEmpty || groups[groups.count - 1].footer != nil { groups.append(Group()) }
-                groups[groups.count - 1].rows.append(index)
+    /// Boxes are close together, headers and footers farther from what isn't theirs.
+    private func space(before index: Int) -> CGFloat {
+        sections[index].header.isEmpty && sections[index - 1].footer.isEmpty ? 10 : 30
+    }
+
+    private func section(_ section: SectionConfiguration) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !section.header.isEmpty {
+                VStack(alignment: .leading, spacing: 0) { section.header }.font(.headline).padding(.horizontal, 10)
             }
-        }
-        return VStack(alignment: .leading, spacing: 16) {
-            ForEach(groups.indices, id: \.self) { g in
-                let group = groups[g]
-                VStack(alignment: .leading, spacing: 6) {
-                    if let header = group.header {
-                        children[header].font(.headline).padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(section.content) { row in
+                    if row.id != section.content.first?.id {
+                        Rectangle().fill(tint.opacity(0.047)).frame(height: 1).padding(.horizontal, 10)
                     }
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(group.rows.indices, id: \.self) { r in
-                            if r > 0 { Divider() }
-                            children[group.rows[r]]
-                                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-                                .padding(.vertical, 6)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
-                    if let footer = group.footer {
-                        children[footer].font(.footnote).foregroundStyle(Color.secondary).padding(.leading, 4)
-                    }
+                    row.frame(maxWidth: .infinity, minHeight: 16, alignment: .leading).padding(10)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.03)))
+            if !section.footer.isEmpty || section.actions.content != nil {
+                HStack(alignment: .bottom, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) { section.footer }
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                        .padding(.leading, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { section.actions.content }
                 }
             }
         }
     }
 }
+
+// MARK: - Section actions
+
+/// The actions of the sections in a view, which a container that shows them finds with the section.
+struct _FinchSectionActionsKey: _ViewTraitKey {
+    static var defaultValue: AnyView? { nil }
+}
+
+@available(OpenSwiftUI_v6_0, *)
+extension View {
+    nonisolated public func sectionActions<Content>(@ViewBuilder content: () -> Content) -> some View where Content: View {
+        _trait(_FinchSectionActionsKey.self, AnyView(content()))
+    }
+}
+
+@available(OpenSwiftUI_v6_0, *)
+extension SectionConfiguration {
+    /// The views given to `sectionActions(content:)`, or none.
+    public var actions: SectionConfiguration.Actions {
+        Actions(content: containerValues.base[_FinchSectionActionsKey.self])
+    }
+
+    @MainActor
+    @preconcurrency
+    public struct Actions: View {
+        nonisolated let content: AnyView?
+
+        nonisolated init(content: AnyView?) { self.content = content }
+
+        @MainActor
+        @preconcurrency
+        public var body: some View { content }
+    }
+}
+
+@available(OpenSwiftUI_v6_0, *)
+extension SectionConfiguration.Actions: @unchecked Sendable {}
 
 // MARK: - Form
 

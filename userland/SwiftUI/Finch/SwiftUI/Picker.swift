@@ -42,8 +42,7 @@ public struct Picker<Label, SelectionValue, Content>: View where Label: View, Se
     @MainActor
     @preconcurrency
     public var body: some View {
-        HStack(spacing: 6) {
-            _FinchControlLabel(label: label)
+        _FinchLabeled(label) {
             _VariadicView.Tree(_FinchPickerRoot(selection: selection, titles: _finchPickerTitles)) {
                 content
             }

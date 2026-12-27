@@ -160,7 +160,10 @@ struct _FinchClipScroll<Content: View>: View {
             }
             .modifier(_FinchScrollSpaces(axes: axes, visible: viewport.width > 0 && viewport.height > 0 ? viewport : nil,
                                          margins: margins))
-            .onAppear { phaseBox.begin(scrollGeometry) }
+            .onAppear {
+                phaseBox.begin(scrollGeometry)
+                scrollTargetBehavior?.ask(environment, axes)
+            }
         return Group {
             if clipDisabled {
                 scrolledContent

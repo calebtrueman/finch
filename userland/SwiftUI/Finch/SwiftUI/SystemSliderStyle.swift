@@ -25,21 +25,22 @@ private struct SliderTrack: View {
 
 private struct SystemSliderStyle: SliderStyle {
     func body(configuration: Slider<SliderStyleLabel, SliderStyleValueLabel>) -> some View {
-        HStack(spacing: 6) {
-            _FinchControlLabel(label: configuration.label)
-            if configuration.hasCustomMinMaxValueLabels {
-                configuration._minimumValueLabel
-            }
-            if let extras = configuration._finchExtras, extras.hasTicks {
-                // the marks begin under the track, inside the slider's own height
-                SliderTrack(configuration: configuration)
-                    .padding(.bottom, extras.ticks.contains { $0.label != nil } ? 15 : 2)
-                    .overlay(alignment: .top) { _FinchSliderTicks(ticks: extras.ticks).padding(.top, 14) }
-            } else {
-                SliderTrack(configuration: configuration)
-            }
-            if configuration.hasCustomMinMaxValueLabels {
-                configuration._maximumValueLabel
+        _FinchLabeled(configuration.label) {
+            HStack(spacing: 6) {
+                if configuration.hasCustomMinMaxValueLabels {
+                    configuration._minimumValueLabel
+                }
+                if let extras = configuration._finchExtras, extras.hasTicks {
+                    // the marks begin under the track, inside the slider's own height
+                    SliderTrack(configuration: configuration)
+                        .padding(.bottom, extras.ticks.contains { $0.label != nil } ? 15 : 2)
+                        .overlay(alignment: .top) { _FinchSliderTicks(ticks: extras.ticks).padding(.top, 14) }
+                } else {
+                    SliderTrack(configuration: configuration)
+                }
+                if configuration.hasCustomMinMaxValueLabels {
+                    configuration._maximumValueLabel
+                }
             }
         }
     }

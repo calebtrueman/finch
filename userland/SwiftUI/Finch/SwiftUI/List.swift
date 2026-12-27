@@ -211,7 +211,7 @@ struct _FinchListRows<Value: Hashable>: View {
                 let badge = child[_FinchBadgeTraitKey.self]
                 let rowBackground = child[ListRowBackgroundTraitKey.self]
                 HStack(spacing: 8) {
-                    child.frame(maxWidth: badge == nil ? nil : .infinity, alignment: .leading)
+                    child.environment(\._finchLabelLook, .list).frame(maxWidth: badge == nil ? nil : .infinity, alignment: .leading)
                     if let badge { _FinchBadgeView(badge: badge) }
                 }
                     .foregroundStyle(selected ? Color.white : Color.primary)

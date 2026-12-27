@@ -93,14 +93,33 @@ struct _FinchStyledTextField<Label: View>: View {
     var model: _FinchTextFieldModel
     var label: Label
     @Environment(\._finchTextFieldStyles) private var styles
+    @Environment(\._finchLabelLook) private var look
 
     var body: some View {
+        switch look {
+        case .none: field(model, .square)
+        case .columns: _FinchLabeled(label) { field(titled, .square) }
+        case .grouped: _FinchLabeled(label) { field(titled, .none).multilineTextAlignment(.trailing) }
+        case .groupedValue: field(model, .none).multilineTextAlignment(.trailing)
+        case .list: field(model, .none)
+        }
+    }
+
+    /// The field beside its title, which isn't a prompt in it then.
+    private var titled: _FinchTextFieldModel {
+        var model = model
+        if let title = label as? Text, model.placeholder == title { model.placeholder = nil }
+        return model
+    }
+
+    @ViewBuilder
+    private func field(_ model: _FinchTextFieldModel, _ border: _FinchTextField.Border) -> some View {
         if let style = styles.last, style.border == nil {
             style.body(TextField(model: model, label: _TextFieldStyleLabel()))
                 .environment(\._finchTextFieldStyles, Array(styles.dropLast()))
                 .viewAlias(_TextFieldStyleLabel.self) { label }
         } else {
-            _FinchTextField(model: model, border: styles.last?.border ?? .square)
+            _FinchTextField(model: model, border: styles.last?.border ?? border)
         }
     }
 }

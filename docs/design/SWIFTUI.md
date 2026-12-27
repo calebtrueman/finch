@@ -502,3 +502,22 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     inverted colours, contrast, button shapes) come from `NSWorkspace` and follow its
     notification. A view's own value wins, and images are rendered without any.
   - A window has its size and place, or its restored frame, before it is first shown.
+- 2026-12-27, forms, labels and hosting, compared with Apple's by `swiftui-forms-test` and
+  `swiftui-hosting-test`:
+  - A grouped form puts headers, boxes of rows, footers and sections' actions where Apple's does;
+    a form of columns has its labels end at one line and its controls begin after it, with no
+    padding of its own (`LabeledControls.swift`). Fields in a grouped form have no bezel and its
+    toggles are switches. Labels of controls are beside them as labelled content's are.
+  - A stack's explicit guides are where its children are, several texts' last baseline is the
+    lowest and their first line's centre the highest (OpenSwiftUI had these otherwise).
+  - `Section` actions, also through `Group(sections:)`; scroll targets' properties; content
+    toolbars of a tab view's sidebar; previews' traits and modifiers (types only: nothing shows
+    previews); `NSHostingSceneRepresentation`.
+  - `NSHostingView` tells AppKit its first and last lines of text, validates menu commands for
+    what has the keyboard in it, and is the source of its content's drags.
+  - Not as Apple's: a command (`onCommand`, `onDeleteCommand`) sent without a menu runs without
+    the keyboard being in the view; `onExitCommand` and `onMoveCommand` hear keys, not
+    `cancelOperation:` and `moveUp:`; buttons wider than a grouped form overflow it. Speech
+    announcements' queueing is a priority chosen from the documentation, not measured.
+  - Still without effect: `interactiveDismissDisabled`, `formInsets`, `scrollEdgeEffectDisabled`,
+    and the value of `openWindow(value:)`.
