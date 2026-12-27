@@ -5,13 +5,12 @@
 #
 # Apple's Quartz re-exports QuartzCore, PDFKit, QuickLookUI and its three
 # subframeworks (ImageKit, QuartzComposer, QuartzFilters). Finch re-exports the
-# frameworks it has built: QuartzCore, PDFKit, ImageKit and QuartzFilters.
-# QuickLookUI and QuartzComposer are not implemented yet.
+# frameworks it has built: all but QuartzComposer, which is not implemented yet.
 #
 # QuartzFilters (QuartzFilters/): Quartz filters and their manager, with
 # Finch's own filters in /System/Library/Filters (QuartzFilter.m explains them). Loading needs only the libraries Quartz lists, so apps that
-# link Quartz load; those that bind PDFKit or Quick Look symbols through it
-# wait for those frameworks.
+# link Quartz load; those that bind Quartz Composer's symbols through it wait
+# for that framework.
 #
 # ImageKit (ImageKit/): the device views Image Capture is built from
 # (IKDeviceBrowserView, IKCameraDeviceView, IKScannerDeviceView) and every
@@ -34,7 +33,7 @@ SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 CC="$(xcrun -f clang)"
 log() { echo "==> $*"; }
 
-for f in AppKit ImageCaptureCore QuartzCore; do
+for f in AppKit ImageCaptureCore QuartzCore PDFKit QuickLookUI; do
     [[ -f "${FWS}/${f}.framework/${f}" ]] || { echo "build ${f} first" >&2; exit 1; }
 done
 
@@ -88,6 +87,7 @@ REEXPORTS=(
     "${FWS}/QuartzCore.framework/QuartzCore"
     "${IK}/ImageKit"
     "${QF}/QuartzFilters"
+    "${FWS}/QuickLookUI.framework/QuickLookUI"
 )
 # Apple's exports nothing of its own either.
 echo 'static int quartz_unused __attribute__((unused));' > "${OBJ}/empty.c"
@@ -98,6 +98,8 @@ echo 'static int quartz_unused __attribute__((unused));' > "${OBJ}/empty.c"
 ln -sfn A "${FW}/Versions/Current"
 ln -sfn Versions/Current/Quartz "${FW}/Quartz"
 ln -sfn Versions/Current/Frameworks "${FW}/Frameworks"
+# Both are frameworks of their own now, and links here, as on macOS.
+for f in PDFKit QuickLookUI; do ln -sfn "../../../../${f}.framework" "${FW}/Versions/A/Frameworks/${f}.framework"; done
 "${FINCH_ROOT}/tools/mkframeworkplist.sh" "${FW}" A Quartz com.apple.quartzframework Quartz 1.5 26 English
 codesign -f -s - -i com.apple.quartzframework "${FW}/Versions/A/Quartz" 2>/dev/null
 log "installed ${FW#"${FINCH_ROOT}/"}"

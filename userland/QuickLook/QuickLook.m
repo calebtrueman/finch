@@ -14,6 +14,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/message.h>
 #include <dlfcn.h>
+#include <os/lock.h>
 
 #define QL_EXPORT __attribute__((visibility("default")))
 
@@ -176,15 +177,252 @@ FinchQuickLookThumbnail(NSURL *url, size_t maxPixels, BOOL iconMode, BOOL *isIco
     return icon_thumbnail(url, maxPixels);
 }
 
-/* The C call: maxSize in points, scaled by the options' scale factor. */
-QL_EXPORT CGImageRef
-QLThumbnailImageCreate(CFAllocatorRef allocator, CFURLRef url, CGSize maxSize, CFDictionaryRef options)
+/* A document's thumbnail for the C calls, whose maxSize is in points, scaled by the
+   options' scale factor: NULL for what only has an icon. In icon mode the thumbnail sits in
+   the middle of a square, with a margin of 6% for its shadow and edge; `content` is then
+   where. */
+static CGImageRef
+document_thumbnail(NSURL *url, CGSize maxSize, NSDictionary *o, CGRect *content)
 {
-    NSDictionary *o = (__bridge NSDictionary *)options;
     double scale = [o[(__bridge NSString *)kQLThumbnailOptionScaleFactorKey] doubleValue];
     if (scale <= 0)
         scale = 1;
-    BOOL iconMode = [o[(__bridge NSString *)kQLThumbnailOptionIconModeKey] boolValue];
-    size_t px = (size_t)lround(MAX(maxSize.width, maxSize.height) * scale);
-    return FinchQuickLookThumbnail((__bridge NSURL *)url, px, iconMode, NULL);
+    size_t side = (size_t)lround(MAX(maxSize.width, maxSize.height) * scale);
+    if (side < 1)
+        return NULL;
+    BOOL framed = [o[(__bridge NSString *)kQLThumbnailOptionIconModeKey] boolValue], icon = NO;
+    size_t px = framed ? MAX(1, (size_t)lround(side * 0.88)) : side;
+    CGImageRef im = FinchQuickLookThumbnail(url, px, NO, &icon);
+    if (icon) {
+        CGImageRelease(im);
+        return NULL;
+    }
+    if (!im || !framed)
+        return im;
+    CGContextRef c = bitmap(side, side);
+    CGRect r = CGRectMake(0, 0, CGImageGetWidth(im), CGImageGetHeight(im));
+    r.origin = CGPointMake(floor((side - r.size.width) / 2), floor((side - r.size.height) / 2));
+    if (c) {
+        CGContextSaveGState(c);
+        CGContextSetShadow(c, CGSizeMake(0, -(double)side / 100), (double)side / 50);
+        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+        CGContextFillRect(c, r);
+        CGContextRestoreGState(c);
+        CGContextDrawImage(c, r, im);
+        CGImageRelease(im);
+        im = CGBitmapContextCreateImage(c);
+        CGContextRelease(c);
+        if (content)
+            *content = r;
+    }
+    return im;
+}
+
+QL_EXPORT CGImageRef
+QLThumbnailImageCreate(CFAllocatorRef allocator, CFURLRef url, CGSize maxSize, CFDictionaryRef options)
+{
+    return document_thumbnail((__bridge NSURL *)url, maxSize, (__bridge NSDictionary *)options, NULL);
+}
+
+#pragma mark - QLThumbnail
+
+/* CF's runtime class interface (CFRuntime.h, private to CF). */
+typedef struct {
+    CFIndex version;
+    const char *className;
+    void (*init)(CFTypeRef);
+    CFTypeRef (*copy)(CFAllocatorRef, CFTypeRef);
+    void (*finalize)(CFTypeRef);
+    Boolean (*equal)(CFTypeRef, CFTypeRef);
+    CFHashCode (*hash)(CFTypeRef);
+    CFStringRef (*copyFormattingDesc)(CFTypeRef, CFDictionaryRef);
+    CFStringRef (*copyDebugDesc)(CFTypeRef);
+    void (*reclaim)(CFTypeRef);
+    uint32_t (*refcount)(intptr_t, CFTypeRef);
+    uintptr_t requiredAlignment;
+} FinchCFRuntimeClass;
+extern CFTypeID _CFRuntimeRegisterClass(const FinchCFRuntimeClass *cls);
+extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID typeID, CFIndex extraBytes, unsigned char *category);
+
+/* A thumbnail that can be made in the background: a CF object holding its request, and the
+   image once it's made. Cancelling counts only while it is being made, as on macOS. */
+typedef struct __QLThumbnail {
+    uintptr_t isa;
+    uint64_t info;
+    CFURLRef url;
+    CFDictionaryRef options;
+    CGSize maxSize;
+    os_unfair_lock lock;             /* the fields below */
+    dispatch_group_t working;        /* while it's being made */
+    bool made, cancelled;
+    CGImageRef image;
+    CGRect content;
+} *QLThumbnailRef;
+
+static void
+thumbnail_finalize(CFTypeRef cf)
+{
+    QLThumbnailRef t = (QLThumbnailRef)cf;
+    if (t->url)
+        CFRelease(t->url);
+    if (t->options)
+        CFRelease(t->options);
+    CGImageRelease(t->image);
+    t->working = nil;
+}
+
+static CFStringRef
+thumbnail_description(CFTypeRef cf)
+{
+    QLThumbnailRef t = (QLThumbnailRef)cf;
+    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<QLThumbnail %p %@>"), cf, CFURLGetString(t->url));
+}
+
+QL_EXPORT CFTypeID
+QLThumbnailGetTypeID(void)
+{
+    static CFTypeID type;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        static const FinchCFRuntimeClass cls = {
+            .className = "QLThumbnail",
+            .finalize = thumbnail_finalize,
+            .copyDebugDesc = thumbnail_description,
+        };
+        type = _CFRuntimeRegisterClass(&cls);
+    });
+    return type;
+}
+
+QL_EXPORT QLThumbnailRef
+QLThumbnailCreate(CFAllocatorRef allocator, CFURLRef url, CGSize maxSize, CFDictionaryRef options)
+{
+    if (!url)
+        return NULL;
+    QLThumbnailRef t = (QLThumbnailRef)_CFRuntimeCreateInstance(allocator, QLThumbnailGetTypeID(),
+                                                                sizeof(struct __QLThumbnail) - 2 * sizeof(uint64_t), NULL);
+    if (!t)
+        return NULL;
+    t->url = CFRetain(url);
+    t->options = options ? CFDictionaryCreateCopy(allocator, options) : NULL;
+    t->maxSize = maxSize;
+    t->lock = OS_UNFAIR_LOCK_INIT;
+    return t;
+}
+
+QL_EXPORT CFURLRef
+QLThumbnailCopyDocumentURL(QLThumbnailRef t)
+{
+    return CFRetain(t->url);
+}
+
+QL_EXPORT CGSize
+QLThumbnailGetMaximumSize(QLThumbnailRef t)
+{
+    return t->maxSize;
+}
+
+QL_EXPORT CFDictionaryRef
+QLThumbnailCopyOptions(QLThumbnailRef t)
+{
+    return t->options ? CFRetain(t->options) : NULL;
+}
+
+/* Take on making the image: true for the one caller that does, who then calls
+   thumbnail_make. The others wait on `working`. */
+static bool
+thumbnail_begin(QLThumbnailRef t, dispatch_group_t *working)
+{
+    os_unfair_lock_lock(&t->lock);
+    bool begin = !t->made && !t->working;
+    if (begin) {
+        t->working = dispatch_group_create();
+        t->cancelled = false;
+        dispatch_group_enter(t->working);
+    }
+    *working = t->working;
+    os_unfair_lock_unlock(&t->lock);
+    return begin;
+}
+
+static void
+thumbnail_make(QLThumbnailRef t)
+{
+    CGRect content = CGRectZero;
+    CGImageRef im = NULL;
+    @autoreleasepool {
+        im = document_thumbnail((__bridge NSURL *)t->url, t->maxSize, (__bridge NSDictionary *)t->options, &content);
+    }
+    os_unfair_lock_lock(&t->lock);
+    dispatch_group_t working = t->working;
+    t->working = nil;
+    if (t->cancelled) {
+        CGImageRelease(im);
+    } else {
+        t->image = im;
+        t->content = content;
+        t->made = true;
+    }
+    os_unfair_lock_unlock(&t->lock);
+    dispatch_group_leave(working);
+}
+
+QL_EXPORT void
+QLThumbnailDispatchAsync(QLThumbnailRef t, dispatch_queue_t queue, dispatch_block_t completion)
+{
+    dispatch_group_t working = nil;
+    bool begin = thumbnail_begin(t, &working);
+    CFRetain(t);
+    if (begin)
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ thumbnail_make(t); });
+    dispatch_block_t done = ^{
+        if (completion)
+            completion();
+        CFRelease(t);
+    };
+    if (working)
+        dispatch_group_notify(working, queue, done);
+    else
+        dispatch_async(queue, done);
+}
+
+QL_EXPORT CGImageRef
+QLThumbnailCopyImage(QLThumbnailRef t)
+{
+    dispatch_group_t working = nil;
+    if (thumbnail_begin(t, &working))
+        thumbnail_make(t);
+    else if (working)
+        dispatch_group_wait(working, DISPATCH_TIME_FOREVER);
+    os_unfair_lock_lock(&t->lock);
+    CGImageRef im = CGImageRetain(t->image);
+    os_unfair_lock_unlock(&t->lock);
+    return im;
+}
+
+QL_EXPORT CGRect
+QLThumbnailGetContentRect(QLThumbnailRef t)
+{
+    os_unfair_lock_lock(&t->lock);
+    CGRect r = t->content;
+    os_unfair_lock_unlock(&t->lock);
+    return r;
+}
+
+QL_EXPORT void
+QLThumbnailCancel(QLThumbnailRef t)
+{
+    os_unfair_lock_lock(&t->lock);
+    if (t->working)
+        t->cancelled = true;
+    os_unfair_lock_unlock(&t->lock);
+}
+
+QL_EXPORT Boolean
+QLThumbnailIsCancelled(QLThumbnailRef t)
+{
+    os_unfair_lock_lock(&t->lock);
+    bool cancelled = t->cancelled;
+    os_unfair_lock_unlock(&t->lock);
+    return cancelled;
 }

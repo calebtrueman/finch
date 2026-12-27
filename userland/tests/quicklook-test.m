@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Quick Look: thumbnails (QLThumbnailImageCreate) of an image, a PDF and a text file
+ * Quick Look: thumbnails (QLThumbnailImageCreate and QLThumbnail) of an image, a PDF and a text file
  * within the size asked for, QLThumbnailGenerator's best representation (a thumbnail for
  * an image, an icon for a folder) and the shared preview panel. Thumbnails are each
  * system's own drawing, so only sizes and kinds are compared. Compared with Apple's.
@@ -46,6 +46,37 @@ main(void)
             printf("%-9s thumbnail %d, within 128: %d, wider than tall: %d\n", name.UTF8String, im != NULL,
                    im && CGImageGetWidth(im) <= 128 && CGImageGetHeight(im) <= 128, im && CGImageGetWidth(im) > CGImageGetHeight(im));
             CGImageRelease(im);
+        }
+        for (NSString *name in @[ @"wide.png", @"missing.png", @"." ]) {
+            for (NSDictionary *o in @[ @{}, @{(id)kQLThumbnailOptionScaleFactorKey : @2}, @{(id)kQLThumbnailOptionIconModeKey : @YES} ]) {
+                NSURL *u = [dir URLByAppendingPathComponent:name];
+                QLThumbnailRef t = QLThumbnailCreate(NULL, (__bridge CFURLRef)u, CGSizeMake(100, 100), (__bridge CFDictionaryRef)o);
+                NSURL *copied = CFBridgingRelease(QLThumbnailCopyDocumentURL(t));
+                NSDictionary *options = CFBridgingRelease(QLThumbnailCopyOptions(t));
+                CGImageRef im = QLThumbnailCopyImage(t);
+                printf("%-11s QLThumbnail url %d, options %d, max %g, image %zux%zu, content %s\n", name.UTF8String, [copied isEqual:u],
+                       [options isEqual:o], QLThumbnailGetMaximumSize(t).width, im ? CGImageGetWidth(im) : 0, im ? CGImageGetHeight(im) : 0,
+                       NSStringFromRect(QLThumbnailGetContentRect(t)).UTF8String);
+                CGImageRelease(im);
+                CFRelease(t);
+            }
+        }
+        {
+            QLThumbnailRef t = QLThumbnailCreate(NULL, (__bridge CFURLRef)[dir URLByAppendingPathComponent:@"wide.png"], CGSizeMake(100, 100), NULL);
+            CFStringRef type = CFCopyTypeIDDescription(CFGetTypeID(t));
+            printf("type %s, right %d, no options %d\n", [(__bridge NSString *)type UTF8String], CFGetTypeID(t) == QLThumbnailGetTypeID(),
+                   QLThumbnailCopyOptions(t) == NULL);
+            CFRelease(type);
+            QLThumbnailCancel(t);
+            printf("cancelled before it starts: %d\n", QLThumbnailIsCancelled(t));
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            /* (once: Apple's aborts when a thumbnail is dispatched again) */
+            QLThumbnailDispatchAsync(t, dispatch_get_global_queue(0, 0), ^{ dispatch_semaphore_signal(done); });
+            printf("in the background: %d", dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0);
+            CGImageRef im = QLThumbnailCopyImage(t);
+            printf(", %zu wide\n", im ? CGImageGetWidth(im) : 0);
+            CGImageRelease(im);
+            CFRelease(t);
         }
         for (NSURL *u in @[ [dir URLByAppendingPathComponent:@"wide.png"], dir ]) {
             QLThumbnailGenerationRequest *r = [[QLThumbnailGenerationRequest alloc] initWithFileAtURL:u size:CGSizeMake(64, 64) scale:2
