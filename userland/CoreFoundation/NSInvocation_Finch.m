@@ -491,6 +491,26 @@ frame_set(const ArgInfo *a, unsigned char *frame, const void *value, void *indir
 - (void)invokeUsingIMP:(IMP)imp;
 @end
 
+struct FinchBlockLayout {
+    void *isa;
+    int32_t flags;
+    int32_t reserved;
+    void (*invoke)(void *, ...);
+};
+
+static IMP
+block_function(id block)
+{
+    struct FinchBlockLayout *layout = (struct FinchBlockLayout *)block;
+    void *fn = (void *)layout->invoke;
+#if __has_feature(ptrauth_calls)
+    /* Stored signed with the block-function key, diversified by its address
+       (libclosure's Block_private.h); signed again as a plain C function. */
+    fn = ptrauth_auth_function(fn, ptrauth_key_block_function, &layout->invoke);
+#endif
+    return (IMP)fn;
+}
+
 @implementation NSInvocation
 
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)sig
@@ -651,7 +671,9 @@ check_index(NSInvocation *self, SEL _cmd, NSInteger idx, NSMethodSignature *sig)
         memset(_retdata, 0, [_signature methodReturnLength]);
         return;
     }
-    [self invokeUsingIMP:(IMP)objc_msgSend];
+    /* A signature whose first argument is a block (@?) is a block's: call it. */
+    BOOL block = [_signature numberOfArguments] && [_signature _finchArgument:0]->isBlock;
+    [self invokeUsingIMP:block ? block_function([self target]) : (IMP)objc_msgSend];
 }
 
 - (void)invokeWithTarget:(id)target
@@ -683,26 +705,12 @@ check_index(NSInvocation *self, SEL _cmd, NSInteger idx, NSMethodSignature *sig)
 @interface NSBlockInvocation : NSInvocation
 @end
 
-struct FinchBlockLayout {
-    void *isa;
-    int32_t flags;
-    int32_t reserved;
-    void (*invoke)(void *, ...);
-};
-
 @implementation NSBlockInvocation
 
 - (void)invoke
 {
-    struct FinchBlockLayout *block = (struct FinchBlockLayout *)[self target];
-    if (!block) return;
-    void *fn = (void *)block->invoke;
-#if __has_feature(ptrauth_calls)
-    /* Stored signed with the block-function key, diversified by its address
-       (libclosure's Block_private.h); signed again as a plain C function. */
-    fn = ptrauth_auth_function(fn, ptrauth_key_block_function, &block->invoke);
-#endif
-    [super invokeUsingIMP:(IMP)fn];
+    id block = [self target];
+    if (block) [super invokeUsingIMP:block_function(block)];
 }
 
 - (SEL)selector { [self doesNotRecognizeSelector:_cmd]; return NULL; }

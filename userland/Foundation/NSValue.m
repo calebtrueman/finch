@@ -374,6 +374,9 @@ _FinchStripTypeNames(const char *type)
         FinchRaise(NSInvalidArgumentException, "*** -[%s compare:]: nil argument", object_getClassName(self));
     Scalar a = [self _finchScalar], b = [other _finchScalar];
     if (a.isFloat || b.isFloat) {
+        /* As CF orders them: NaNs are equal, above the negatives (-0 too) and below the rest. */
+        if (isnan(a.d)) return isnan(b.d) ? NSOrderedSame : signbit(b.d) ? NSOrderedDescending : NSOrderedAscending;
+        if (isnan(b.d)) return signbit(a.d) ? NSOrderedAscending : NSOrderedDescending;
         if (a.d < b.d) return NSOrderedAscending;
         if (a.d > b.d) return NSOrderedDescending;
         return NSOrderedSame;
@@ -386,8 +389,7 @@ _FinchStripTypeNames(const char *type)
 
 - (BOOL)isEqualToNumber:(NSNumber *)number
 {
-    if (!number || isnan([self doubleValue]) || isnan([number doubleValue])) return NO;
-    return [self compare:number] == NSOrderedSame;
+    return number && [self compare:number] == NSOrderedSame;
 }
 - (BOOL)isEqual:(id)object
 {

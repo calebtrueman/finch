@@ -210,7 +210,8 @@ number_objc_type(CFNumberRef n)
 @implementation __NSCFNumber
 FINCH_CF_OBJECT_MEMORY
 - (NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
-- (BOOL)isEqual:(id)other { return other == self || (other && CFEqual((CFTypeRef)self, (CFTypeRef)other)); }
+/* As NSNumber compares (an integer with a double, as doubles), not as CFEqual does. */
+- (BOOL)isEqual:(id)other { return other == self || ([other isNSNumber__] && [self compare:other] == kCFCompareEqualTo); }
 - (BOOL)isNSNumber__ { return YES; }
 - (const char *)objCType { return number_objc_type((CFNumberRef)self); }
 - (void)getValue:(void *)value
@@ -245,7 +246,7 @@ FINCH_CF_OBJECT_MEMORY
 - (void)dealloc { }
 - (CFTypeID)_cfTypeID { return CFBooleanGetTypeID(); }
 - (NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
-- (BOOL)isEqual:(id)other { return other == self || (other && CFEqual((CFTypeRef)self, (CFTypeRef)other)); }
+- (BOOL)isEqual:(id)other { return other == self || ([other isNSNumber__] && [self compare:other] == kCFCompareEqualTo); }
 - (const char *)objCType { return "c"; }
 - (void)getValue:(void *)value { *(char *)value = CFBooleanGetValue((CFBooleanRef)self) ? 1 : 0; }
 - (void)getValue:(void *)value size:(NSUInteger)size { [self getValue:value]; }

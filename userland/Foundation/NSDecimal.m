@@ -792,6 +792,7 @@ CONSTANT(minimumDecimalNumber,
     if (!other)
         FinchRaise(NSInvalidArgumentException, "*** -[%s compare:]: nil argument", object_getClassName(self));
     double value = [other doubleValue];
+    if (isnan(value) || isnan([self doubleValue])) return [super compare:other];
     if (isinf(value)) return value < 0 ? NSOrderedDescending : NSOrderedAscending;
     NSDecimal a = [self decimalValue], b = [other decimalValue];
     return NSDecimalCompare(&a, &b);

@@ -153,6 +153,33 @@ tagged_strings(void)
     }
 }
 
+/* NaN numbers are equal, and sort above the negatives and below everything else. */
+static void
+number_order(void)
+{
+    double nan = NAN;
+    NSNumber *numbers[] = { [NSNumber numberWithDouble:nan], [NSNumber numberWithDouble:-nan], [NSNumber numberWithFloat:NAN],
+        [NSDecimalNumber notANumber], [NSNumber numberWithDouble:-1], [NSNumber numberWithInt:0], [NSNumber numberWithDouble:-0.0],
+        [NSNumber numberWithDouble:3], [NSNumber numberWithDouble:INFINITY], [NSNumber numberWithUnsignedLongLong:UINT64_MAX] };
+    for (size_t i = 0; i < 10; i++) {
+        char row[64] = "";
+        for (size_t j = 0; j < 10; j++)
+            snprintf(row + strlen(row), sizeof row - strlen(row), "%2ld%s", (long)[numbers[i] compare:numbers[j]],
+                [numbers[i] isEqual:numbers[j]] ? "=" : ".");
+        line("number order", "%s", row);
+    }
+    /* An integer and a double are compared as doubles. */
+    NSNumber *integers[] = { [NSNumber numberWithLongLong:(1LL << 53) + 1], [NSNumber numberWithLongLong:INT64_MAX], [NSNumber numberWithInt:3] };
+    double doubles[] = { 0x1p53, 0x1p63, 3.5 };
+    for (size_t i = 0; i < 3; i++)
+        line("number order", "%s against %g: %ld, equal %s", [[integers[i] stringValue] UTF8String], doubles[i],
+            (long)[integers[i] compare:[NSNumber numberWithDouble:doubles[i]]], yes([integers[i] isEqual:[NSNumber numberWithDouble:doubles[i]]]));
+    NSNumber *one = [NSNumber numberWithInt:1], *yesNumber = [NSNumber numberWithBool:YES];
+    line("number order", "a number is a string %s, 1 is true %s, true is 1 %s, true is 1.0 %s, true is 2 %s, nil %s",
+        yes([one isEqual:@"1"]), yes([one isEqual:yesNumber]), yes([yesNumber isEqual:one]),
+        yes([yesNumber isEqual:[NSNumber numberWithDouble:1]]), yes([yesNumber isEqual:[NSNumber numberWithInt:2]]), yes([one isEqual:nil]));
+}
+
 static void
 block_invocation(void)
 {
@@ -187,6 +214,25 @@ block_invocation(void)
     NSInvocation *plain = [objc_getClass("NSBlockInvocation") invocationWithMethodSignature:[NSMethodSignature signatureWithObjCTypes:"v@?"]];
     [plain setTarget:noArgs];
     [plain invoke];
+
+    /* NSInvocation itself calls a block, given a block's signature (JavaScriptCore does). */
+    inv = [NSInvocation invocationWithMethodSignature:sig];
+    [inv setArgument:&x atIndex:1];
+    [inv setArgument:&y atIndex:2];
+    [inv invokeWithTarget:block];
+    [inv getReturnValue:&r];
+    line("invocation of a block", "class %s returns %d", object_getClassName(inv), r);
+    CGRect (^structs)(CGRect, double) = ^(CGRect f, double by) { return CGRectMake(f.origin.x + by, f.origin.y - by, f.size.width, f.size.height); };
+    inv = [NSInvocation invocationWithMethodSignature:[NSMethodSignature signatureWithObjCTypes:
+        "{CGRect={CGPoint=dd}{CGSize=dd}}48@?0{CGRect={CGPoint=dd}{CGSize=dd}}8d40"]];
+    CGRect rect = {{1, 2}, {3, 4}};
+    double by = 5;
+    [inv setArgument:&rect atIndex:1];
+    [inv setArgument:&by atIndex:2];
+    [inv setTarget:structs];
+    [inv invoke];
+    [inv getReturnValue:&rect];
+    line("invocation of a block", "structures %g %g %g %g", rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
 }
 
 static void
@@ -231,7 +277,8 @@ main(void)
         classes();
         constant_objects();
         tagged_strings();
-        block_invocation();
+        number_order();
+    block_invocation();
         shared_key_sets();
     }
     return 0;

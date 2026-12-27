@@ -118,6 +118,7 @@ struct NSFastEnumerationState_;
 - (CFNumberType)_cfNumberType;
 - (BOOL)_getValue:(void *)value forType:(CFNumberType)type;
 - (BOOL)boolValue;
+- (CFComparisonResult)compare:(NSNumber *)other;
 - (CFComparisonResult)_reverseCompare:(NSNumber *)other;
 @end
 
