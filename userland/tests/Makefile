@@ -1480,6 +1480,10 @@ $(OUT)/finch-coremedia-test: coremedia-test.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 
 # CoreVideo: pixel buffer layouts, attachments, pools, pixel formats (diff host and VM runs).
+all: $(OUT)/finch-carbon-events-test
+$(OUT)/finch-carbon-events-test: carbon-events-test.c
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework Carbon -o $@ $<
+
 all: $(OUT)/finch-hid-test
 $(OUT)/finch-hid-test: hid-test.c
 	$(CC) $(CFLAGS) -fblocks -framework IOKit -framework CoreFoundation -o $@ $<

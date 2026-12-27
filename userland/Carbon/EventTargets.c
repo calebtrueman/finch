@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Carbon event targets and handlers, and hot keys. A target (the application's, which
- * is also the event dispatcher's here) has a stack of handlers, each for some event
+ * Carbon event targets and handlers, and hot keys. A target (the application's,
+ * or the event dispatcher's, which passes on to the application's what it doesn't handle) has a stack of handlers, each for some event
  * classes and kinds; SendEventToEventTarget calls them newest first until one handles
  * the event, and CallNextEventHandler passes it along. Hot keys are registered with the
  * window server, which sends the key to this app whichever app is active; AppKit hands
@@ -34,10 +34,12 @@ struct OpaqueEventHandlerCallRef {
 };
 
 static struct OpaqueEventTargetRef application_target;
+static struct OpaqueEventTargetRef dispatcher_target; /* what its handlers leave goes to the application's */
+static __thread EventRef current; /* the user's event the dispatcher is handling */
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
 EventTargetRef GetApplicationEventTarget(void) { return &application_target; }
-EventTargetRef GetEventDispatcherTarget(void) { return &application_target; }
+EventTargetRef GetEventDispatcherTarget(void) { return &dispatcher_target; }
 EventTargetRef GetUserFocusEventTarget(void) { return &application_target; }
 EventTargetRef GetEventMonitorTarget(void) { return &application_target; }
 
@@ -120,8 +122,10 @@ wants(EventHandlerRef h, EventRef e)
 
 /* Calls the handlers from `from` on until one handles the event. */
 static OSStatus
-dispatch(EventHandlerRef from, EventRef e)
+dispatch(EventTargetRef target, EventHandlerRef from, EventRef e)
 {
+    if (!from && target == &dispatcher_target)
+        target = &application_target, from = target->handlers;
     for (EventHandlerRef h = from; h; h = h->next) {
         if (!wants(h, e))
             continue;
@@ -130,7 +134,7 @@ dispatch(EventHandlerRef from, EventRef e)
         if (r != eventNotHandledErr)
             return r;
     }
-    return eventNotHandledErr;
+    return target == &dispatcher_target ? dispatch(&application_target, application_target.handlers, e) : eventNotHandledErr;
 }
 
 OSStatus
@@ -138,8 +142,18 @@ SendEventToEventTarget(EventRef inEvent, EventTargetRef inTarget)
 {
     if (!inEvent || !inTarget)
         return paramErr;
-    return dispatch(inTarget->handlers, inEvent);
+    if (inTarget != &dispatcher_target)
+        return dispatch(inTarget, inTarget->handlers, inEvent);
+    EventRef outer = current;
+    OSType cls = GetEventClass(inEvent);
+    if (cls == kEventClassMouse || cls == kEventClassKeyboard || cls == kEventClassTablet)
+        current = inEvent;
+    OSStatus r = dispatch(inTarget, inTarget->handlers, inEvent);
+    current = outer;
+    return r;
 }
+
+EventRef GetCurrentEvent(void) { return current; }
 
 OSStatus
 SendEventToEventTargetWithOptions(EventRef inEvent, EventTargetRef inTarget, OptionBits inOptions)
@@ -152,7 +166,7 @@ CallNextEventHandler(EventHandlerCallRef inCallRef, EventRef inEvent)
 {
     if (!inCallRef || !inCallRef->at)
         return paramErr;
-    return dispatch(inCallRef->at->next, inEvent);
+    return dispatch(inCallRef->at->target, inCallRef->at->next, inEvent);
 }
 
 /* --- hot keys --- */

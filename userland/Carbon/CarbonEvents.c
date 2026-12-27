@@ -4,9 +4,9 @@
  * class, a kind, a time (seconds since startup), attributes and named, typed
  * parameters, reference counted. Apps make them to hand to the Carbon calls
  * that still take them (Terminal translates keys through
- * TSMProcessRawKeyCode with one); there is no Carbon event loop.
+ * TSMProcessRawKeyCode with one). Loops, queues and timers are in EventLoop.c.
  */
-#include <Carbon/Carbon.h>
+#include "CarbonEvents_Finch.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +28,23 @@ struct OpaqueEventRef {
     EventAttributes attributes;
     Param *params;
     size_t count, capacity;
+    CGEventRef cg;
+    _Atomic(EventQueueRef) queue;
 };
+
+void
+FinchEventSetCGEvent(EventRef event, CGEventRef cg)
+{
+    if (cg)
+        CFRetain(cg);
+    if (event->cg)
+        CFRelease(event->cg);
+    event->cg = cg;
+}
+
+CGEventRef FinchEventGetCGEvent(EventRef event) { return event->cg; }
+EventQueueRef FinchEventGetQueue(EventRef event) { return event->queue; }
+void FinchEventSetQueue(EventRef event, EventQueueRef queue) { event->queue = queue; }
 
 EventTime
 GetCurrentEventTime(void)
@@ -37,8 +53,8 @@ GetCurrentEventTime(void)
 }
 
 /* The modifier keys held now, as Carbon's flags (cmdKey, shiftKey, ...), from Quartz's state. */
-static UInt32
-carbon_modifiers(CGEventFlags f)
+UInt32
+FinchCarbonModifiers(CGEventFlags f)
 {
     UInt32 m = 0;
     if (f & kCGEventFlagMaskCommand)
@@ -61,13 +77,13 @@ carbon_modifiers(CGEventFlags f)
 UInt32
 GetCurrentKeyModifiers(void)
 {
-    return carbon_modifiers(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState));
+    return FinchCarbonModifiers(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState));
 }
 
 UInt32
 GetCurrentEventKeyModifiers(void)
 {
-    return carbon_modifiers(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState));
+    return FinchCarbonModifiers(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState));
 }
 
 /* Mouse buttons held: bit 0 the primary button, as Carbon's. */
@@ -235,6 +251,8 @@ ReleaseEvent(EventRef inEvent)
     for (size_t i = 0; i < inEvent->count; i++)
         free(inEvent->params[i].data);
     free(inEvent->params);
+    if (inEvent->cg)
+        CFRelease(inEvent->cg);
     pthread_mutex_destroy(&inEvent->lock);
     free(inEvent);
 }
@@ -253,6 +271,7 @@ CopyEvent(EventRef inOther)
         SetEventParameter(e, p->name, p->type, p->size, p->data);
     }
     pthread_mutex_unlock(&inOther->lock);
+    FinchEventSetCGEvent(e, inOther->cg);
     return e;
 }
 
@@ -276,12 +295,6 @@ SetEventTime(EventRef inEvent, EventTime inTime)
         return paramErr;
     inEvent->when = inTime;
     return noErr;
-}
-
-Boolean
-IsEventInQueue(EventQueueRef inQueue, EventRef inEvent)
-{
-    return false;
 }
 
 /* Script Editor asks these while a script runs. Command-period isn't watched for yet. */

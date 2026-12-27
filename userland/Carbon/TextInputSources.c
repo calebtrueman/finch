@@ -163,4 +163,5 @@ OSStatus TISRegisterInputSource(CFURLRef location) { return paramErr; }
 
 /* The keyboard type (LowMem): an ANSI keyboard. */
 UInt8 LMGetKbdType(void) { return 40; }
+UInt8 LMGetKbdLast(void) { return 40; }
 UInt32 KBGetLayoutType(SInt16 iKeyboardType) { return kKeyboardANSI; }

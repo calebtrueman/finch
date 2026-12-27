@@ -34,12 +34,28 @@ TSMSetDeadKeyState(UInt32 inState)
     return old;
 }
 
-/* Secure keyboard entry: CoreGraphics keeps the count. */
+/* Secure keyboard entry, which CoreGraphics counts; an app can only take back its own. */
 extern CGError CGSSetSecureEventInput(int cid, bool enabled);
 extern bool FWSSecureEventInputEnabled(void);
 
-OSStatus EnableSecureEventInput(void) { return CGSSetSecureEventInput(0, true); }
-OSStatus DisableSecureEventInput(void) { return CGSSetSecureEventInput(0, false); }
+static _Atomic int secure_count;
+
+OSStatus
+EnableSecureEventInput(void)
+{
+    secure_count++;
+    return CGSSetSecureEventInput(0, true);
+}
+
+OSStatus
+DisableSecureEventInput(void)
+{
+    if (secure_count-- > 0)
+        return CGSSetSecureEventInput(0, false);
+    secure_count++;
+    return paramErr;
+}
+
 Boolean IsSecureEventInputEnabled(void) { return FWSSecureEventInputEnabled(); }
 
 /* What text documents say about themselves (the input sources a field takes, ...), by the document and

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Carbon.framework: Finch's. An umbrella (version.c) re-exporting ApplicationServices and
-# HIToolbox, as Apple's does; so far HIToolbox has Carbon events (CarbonEvents.c) and raw
+# HIToolbox, as Apple's does; so far HIToolbox has Carbon events (CarbonEvents.c), their loops, queues and timers (EventLoop.c) and raw
 # key translation with dead keys (TSM.c); OpenScripting (AppleScript and the OSA calls) is
 # built by userland/OpenScripting/build.sh first. Apple's other subframeworks come as apps need them.
 #   userland/Carbon/build.sh -> build/root/System/Library/Frameworks/Carbon.framework
@@ -14,7 +14,7 @@ CARBON=/System/Library/Frameworks/Carbon.framework/Versions/A
 CFLAGS="-F${SDKROOT}/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks" \
 "${FINCH_ROOT}/tools/build-small-framework.sh" \
     "${CARBON}/Frameworks/HIToolbox.framework/Versions/A/HIToolbox" 1249.3 1 com.apple.HIToolbox 2.1.1 \
-    "${HERE}/CarbonEvents.c" "${HERE}/TSM.c" "${HERE}/EventTargets.c" "${HERE}/TextInputSources.c" "${HERE}/HIConstants.c" "${HERE}/AESend.c" \
+    "${HERE}/CarbonEvents.c" "${HERE}/EventLoop.c" "${HERE}/TSM.c" "${HERE}/EventTargets.c" "${HERE}/TextInputSources.c" "${HERE}/HIConstants.c" "${HERE}/AESend.c" \
     -- -Wl,-umbrella,Carbon -framework CoreFoundation -framework CoreGraphics -framework CoreServices
 "${FINCH_ROOT}/tools/build-small-framework.sh" "${CARBON}/Carbon" 170 2 com.apple.carbonframework 1.6 \
     "${HERE}/version.c" -- -framework ApplicationServices \

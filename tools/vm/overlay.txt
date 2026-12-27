@@ -426,6 +426,7 @@ build/xnu-work/build/xnu.sym/kernel.development.t8132 /System/Library/Kernels/ke
 build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/Info.plist /System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/Info.plist
 build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib /System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib
 build/userland/finch-iokit-test /usr/local/bin/finch-iokit-test
+build/userland/finch-carbon-events-test /usr/local/bin/finch-carbon-events-test
 build/userland/finch-hid-test /usr/local/bin/finch-hid-test
 build/userland/finch-pdfkit-test /usr/local/bin/finch-pdfkit-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test
