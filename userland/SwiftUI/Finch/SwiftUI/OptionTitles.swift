@@ -50,6 +50,20 @@ extension ModifiedContent: _FinchModifiedView {
     var _finchContent: Any { content }
 }
 
+/// An erased view is what it holds.
+extension AnyView: _FinchModifiedView {
+    private struct Content: ViewVisitor {
+        var view: Any = EmptyView()
+        mutating func visit<V>(_ view: V) where V: View { self.view = view }
+    }
+
+    var _finchContent: Any {
+        var content = Content()
+        visitContent(&content)
+        return content.view
+    }
+}
+
 /// The options of `content`, each its first Text (nil when it has none).
 func _finchOptionTitles(_ content: Any) -> [Text?] {
     if let sequence = content as? _FinchViewSequence {

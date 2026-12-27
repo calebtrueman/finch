@@ -13,6 +13,8 @@ import SwiftUICore
 public struct OutlineGroup<Data, ID, Parent, Leaf, Subgroup> where Data: RandomAccessCollection, ID: Hashable {
     /// The rows, built when the group's body is asked for.
     var rows: () -> AnyView
+    /// The same in a table.
+    var tableRows: (() -> [_FinchTableRow])?
 }
 
 @available(*, unavailable) extension OutlineGroup: Sendable {}

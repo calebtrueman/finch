@@ -66,7 +66,7 @@ COMPARE=(
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
     "swiftui-controls-test|userland/tests/swiftui-controls.pixels"
-    "swiftui-accessibility-test|"
+    "swiftui-accessibility-test|" "swiftui-tables-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
     "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|" "appleevents-test|"
@@ -103,7 +103,7 @@ for selected in "$@"; do
     for name in "${EXPECT[@]}"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
-    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -418,6 +418,24 @@ if want swiftui-controls-app-test; then
     else
         report swiftui-controls-app-test "DIFFERS from expected"
         diff "${TMP}/finch" userland/tests/swiftui-controls-app-test.expected | head -40
+        count_fail
+    fi
+fi
+
+if want swiftui-tables-app-test; then
+    # (Finch-only: a table's rows disclosed, selected, hovered, dragged and with a menu)
+    DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
+        "${B}/apps/Tables.app/Contents/MacOS/Tables" window:Tables wait:3000 output click:21,79 wait:500 click:33,103 wait:500 output \
+        click:100,149 wait:300 output click:100,175 wait:300 output drag:60,245,60,300 wait:700 output \
+        rclick:60,269 wait:600 click:100,283 wait:500 output click:380,219 wait:500 output click:380,219 wait:500 output \
+        > "${TMP}/finch" 2> "${TMP}/finch.err"
+    finch_status=$?
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-tables-app-test.expected > /dev/null; then
+        report swiftui-tables-app-test "ok (expected)"
+        count_pass
+    else
+        report swiftui-tables-app-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/swiftui-tables-app-test.expected | head -40
         count_fail
     fi
 fi

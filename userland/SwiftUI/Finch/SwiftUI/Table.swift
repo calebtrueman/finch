@@ -2,14 +2,16 @@
 //
 // Table, TableColumn and their row and column content, to Apple's interface, drawn as a macOS
 // table: a header of the columns' titles (a sortable column's title sorts by it when clicked,
-// again to reverse), then a row per value, each cell its column's content for the value, rows
-// alternating in shade and the selected ones in the accent color. Columns take their widths
-// (or share what's left), and the rows scroll under the header. The columns and rows are read
-// from the content (tuples, conditions, ForEach-built rows), as menus are.
+// again to reverse; the rows are the app's to sort, as with Apple's), then a row per value,
+// each cell its column's content for the value, rows alternating in shade and the selected ones
+// in the accent color. Columns take their widths (or share what's left), and the rows scroll
+// under the header. The columns and rows are read from the content (tuples, conditions,
+// ForEach-built rows), as menus are. The measures are those of Apple's tables.
 
 public import Foundation
 import AppKit
 import OpenAttributeGraphShims
+import UniformTypeIdentifiers
 @_spi(ForOpenSwiftUIOnly)
 import SwiftUICore
 
@@ -113,6 +115,10 @@ extension Never: TableColumnContent {
 @available(OpenSwiftUI_v3_0, *)
 extension Never: TableRowContent {
     public typealias TableRowBody = Never
+
+    @MainActor
+    @preconcurrency
+    public var tableRowBody: Never { fatalError("Never has no body") }
 
     nonisolated public static func _tableRowCount(inputs: _TableRowInputs) -> Int? { 0 }
 
@@ -381,9 +387,7 @@ extension Optional: _FinchTableColumns {
 
 @available(OpenSwiftUI_v3_0, *)
 extension _ConditionalContent: TableColumnContent
-    where TrueContent: TableColumnContent, FalseContent: TableColumnContent,
-    TrueContent.TableRowValue == FalseContent.TableRowValue,
-    TrueContent.TableColumnSortComparator == FalseContent.TableColumnSortComparator {
+    where TrueContent: TableColumnContent, FalseContent: TableColumnContent {
     public typealias TableRowValue = TrueContent.TableRowValue
     public typealias TableColumnSortComparator = TrueContent.TableColumnSortComparator
     public typealias TableColumnBody = Never
@@ -403,7 +407,7 @@ extension _ConditionalContent: TableColumnContent
 
 @available(OpenSwiftUI_v3_0, *)
 extension _ConditionalContent: TableRowContent
-    where TrueContent: TableRowContent, FalseContent: TableRowContent, TrueContent.TableRowValue == FalseContent.TableRowValue {
+    where TrueContent: TableRowContent, FalseContent: TableRowContent {
     public typealias TableRowValue = TrueContent.TableRowValue
     public typealias TableRowBody = Never
 
@@ -411,14 +415,15 @@ extension _ConditionalContent: TableRowContent
     init(storage: Storage) {
         self.init(__storage: storage)
     }
-}
 
-extension _ConditionalContent: _FinchTableRows {
-    var _finchRowValues: [Any] {
-        switch storage {
-        case let .trueContent(content): _finchTableRowsOf(content)
-        case let .falseContent(content): _finchTableRowsOf(content)
-        }
+    nonisolated public static func _makeRows(content: _GraphValue<_ConditionalContent<TrueContent, FalseContent>>, inputs: _TableRowInputs) -> _TableRowOutputs {
+        _TableRowOutputs()
+    }
+
+    nonisolated public static func _tableRowCount(inputs: _TableRowInputs) -> Int? { nil }
+
+    nonisolated public static func _containsOutlineSymbol(inputs: _TableRowInputs) -> Bool {
+        TrueContent._containsOutlineSymbol(inputs: inputs) || FalseContent._containsOutlineSymbol(inputs: inputs)
     }
 }
 
@@ -440,31 +445,19 @@ extension Optional: TableColumnContent where Wrapped: TableColumnContent {
 extension Optional: TableRowContent where Wrapped: TableRowContent {
     public typealias TableRowValue = Wrapped.TableRowValue
     public typealias TableRowBody = Never
-}
 
-extension Optional: _FinchTableRows {
-    var _finchRowValues: [Any] { map { _finchTableRowsOf($0) } ?? [] }
+    nonisolated public static func _makeRows(content: _GraphValue<Optional<Wrapped>>, inputs: _TableRowInputs) -> _TableRowOutputs {
+        _TableRowOutputs()
+    }
+
+    nonisolated public static func _tableRowCount(inputs: _TableRowInputs) -> Int? { nil }
+
+    nonisolated public static func _containsOutlineSymbol(inputs: _TableRowInputs) -> Bool {
+        Wrapped._containsOutlineSymbol(inputs: inputs)
+    }
 }
 
 // MARK: - Rows
-
-@MainActor
-protocol _FinchTableRows {
-    var _finchRowValues: [Any] { get }
-}
-
-@MainActor
-func _finchTableRowsOf(_ content: Any) -> [Any] {
-    if let rows = content as? _FinchTableRows { return rows._finchRowValues }
-    if let rows = content as? any TableRowContent { return _finchTableRowBody(rows) }
-    return []
-}
-
-@MainActor
-private func _finchTableRowBody<R: TableRowContent>(_ rows: R) -> [Any] {
-    guard R.TableRowBody.self != Never.self else { return [] }
-    return _finchTableRowsOf(rows.tableRowBody)
-}
 
 @available(OpenSwiftUI_v3_0, *)
 @MainActor
@@ -490,10 +483,6 @@ public struct TableRow<Value>: TableRowContent where Value: Identifiable {
 
 @available(*, unavailable) extension TableRow: Sendable {}
 
-extension TableRow: _FinchTableRows {
-    var _finchRowValues: [Any] { [value] }
-}
-
 @available(OpenSwiftUI_v3_0, *)
 @MainActor
 @preconcurrency
@@ -510,10 +499,6 @@ public struct TableForEachContent<Data>: TableRowContent where Data: RandomAcces
 }
 
 @available(*, unavailable) extension TableForEachContent: Sendable {}
-
-extension TableForEachContent: _FinchTableRows {
-    var _finchRowValues: [Any] { data.map { $0 as Any } }
-}
 
 @available(OpenSwiftUI_v3_0, *)
 @frozen
@@ -538,13 +523,6 @@ public struct TupleTableRowContent<Value, T>: TableRowContent where Value: Ident
 }
 
 @available(*, unavailable) extension TupleTableRowContent: Sendable {}
-
-extension TupleTableRowContent: _FinchTableRows {
-    var _finchRowValues: [Any] {
-        if let rows = value as? [Any] { return rows.flatMap(_finchTableRowsOf) }
-        return Mirror(reflecting: value).children.flatMap { _finchTableRowsOf($0.value) }
-    }
-}
 
 // MARK: - Builders
 
@@ -803,7 +781,13 @@ enum _FinchTableSelection {
         switch self {
         case .none: break
         case let .single(_, set): set(id)
-        case let .multiple(_, set): set([id])
+        case let .multiple(get, set):
+            // command adds to the selection, or takes from it
+            if NSApplication.shared.currentEvent?.modifierFlags.contains(.command) == true {
+                set(get().symmetricDifference([id]))
+            } else {
+                set([id])
+            }
         }
     }
 }
@@ -840,7 +824,7 @@ public struct Table<Value, Rows, Columns>: View
     @preconcurrency
     public var body: some View {
         let content = _FinchTableView(columns: _finchTableColumnsOf(columns, Value.self),
-                                       rows: _finchTableRowsOf(rows).compactMap { $0 as? Value },
+                                       rows: _finchTableRowsOf(rows),
                                        selection: selection, sortOrder: sortOrder,
                                        columnCustomization: columnCustomization)
         let style = styles.last ?? _FinchAnyTableStyle(AutomaticTableStyle())
@@ -852,16 +836,16 @@ public struct Table<Value, Rows, Columns>: View
 
 @available(*, unavailable) extension Table: Sendable {}
 
-private func _finchSelection<ID: Hashable>(_ binding: Binding<ID?>) -> _FinchTableSelection {
+func _finchSelection<ID: Hashable>(_ binding: Binding<ID?>) -> _FinchTableSelection {
     .single(get: { binding.wrappedValue.map(AnyHashable.init) }, set: { binding.wrappedValue = $0?.base as? ID })
 }
 
-private func _finchSelection<ID: Hashable>(_ binding: Binding<Set<ID>>) -> _FinchTableSelection {
+func _finchSelection<ID: Hashable>(_ binding: Binding<Set<ID>>) -> _FinchTableSelection {
     .multiple(get: { Set(binding.wrappedValue.map(AnyHashable.init)) },
               set: { binding.wrappedValue = Set($0.compactMap { $0.base as? ID }) })
 }
 
-private func _finchSortOrder<Sort>(_ binding: Binding<[Sort]>) -> _FinchTableSortOrder {
+func _finchSortOrder<Sort>(_ binding: Binding<[Sort]>) -> _FinchTableSortOrder {
     _FinchTableSortOrder(get: { binding.wrappedValue }, set: { binding.wrappedValue = $0.compactMap { $0 as? Sort } })
 }
 
@@ -1092,12 +1076,14 @@ extension Table {
 /// The table: a header of titles over scrolling rows of cells.
 struct _FinchTableView<Value: Identifiable>: View {
     var columns: [_FinchTableColumn<Value>]
-    var rows: [Value]
+    var rows: [_FinchTableRow]
     var selection: _FinchTableSelection
     var sortOrder: _FinchTableSortOrder?
     var columnCustomization: Binding<TableColumnCustomization<Value>>?
     @Environment(\._finchTableAppearance) private var appearance
     @Environment(\._finchTableHeaders) private var headers
+    /// The rows disclosed by the table itself, by their ids and those above them.
+    @State private var expanded: Set<[AnyHashable]> = []
 
     private var visibleColumns: [_FinchTableColumn<Value>] {
         let visible = columns.filter { column in
@@ -1117,45 +1103,126 @@ struct _FinchTableView<Value: Identifiable>: View {
 
     private var defaultColumnOrder: [String] { columns.compactMap(\.customizationID) }
 
-    /// Rows stay in their original order when no column is sorted. Multiple sort
-    /// descriptors are applied from first to last, with the source order breaking ties.
-    private var sortedRows: [Value] {
-        guard let sortOrder else { return rows }
-        let comparators = sortOrder.get().compactMap { $0 as? any SortComparator<Value> }
-        guard !comparators.isEmpty else { return rows }
-        return rows.enumerated().sorted { lhs, rhs in
-            for comparator in comparators {
-                let result = comparator.compare(lhs.element, rhs.element)
-                if result != .orderedSame { return result == .orderedAscending }
+    // MARK: Measures
+
+    private var isBordered: Bool { appearance.kind == .bordered }
+    /// Before the first column and after the last.
+    private var margin: CGFloat { isBordered ? 6 : 16 }
+    /// Above the first row.
+    private var topInset: CGFloat { isBordered ? 0 : visibleColumns.count == 1 ? 10 : 5 }
+    private static var spacing: CGFloat { 17 }
+    private static var rowHeight: CGFloat { 24 }
+    private static var headerHeight: CGFloat { 28 }
+    private static var indentation: CGFloat { 13 }
+    private static var chevronWidth: CGFloat { 9 }
+
+    /// The columns' widths: the ideal ones, sharing equally what's left up to their maximums.
+    private func widths(in width: CGFloat) -> [CGFloat] {
+        let columns = visibleColumns
+        let limits = columns.map { $0.width.max ?? .infinity }
+        var widths = columns.map { min(max($0.width.ideal ?? 100, $0.width.min ?? 10), $0.width.max ?? .infinity) }
+        var left = width - 2 * margin - Self.spacing * CGFloat(max(columns.count - 1, 0)) - widths.reduce(0, +)
+        var growing = widths.indices.filter { widths[$0] < limits[$0] }
+        while left > 0.01, !growing.isEmpty {
+            let share = left / CGFloat(growing.count)
+            for i in growing {
+                let grown = min(widths[i] + share, limits[i])
+                left -= grown - widths[i]
+                widths[i] = grown
             }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
+            growing.removeAll { widths[$0] >= limits[$0] }
+        }
+        return widths
     }
 
-    private static var rowHeight: CGFloat { 24 }
+    // MARK: Rows
+
+    /// A row shown.
+    private struct Shown: Identifiable {
+        var id: AnyHashable
+        var row: _FinchTableRow
+        var path: [AnyHashable]
+        var depth: Int
+        /// Its number among the rows, for their shades and the gap above a header.
+        var index: Int
+    }
+
+    private func isExpanded(_ row: _FinchTableRow, _ path: [AnyHashable]) -> Bool {
+        row.isExpanded?.wrappedValue ?? expanded.contains(path)
+    }
+
+    private var shownRows: [Shown] {
+        var shown: [Shown] = []
+        var seen: [AnyHashable: Int] = [:]
+        func add(_ rows: [_FinchTableRow], above: [AnyHashable], depth: Int) {
+            for (position, row) in rows.enumerated() {
+                let id = (row.value as? Value).map { AnyHashable($0.id) } ?? AnyHashable([-1, position])
+                let path = above + [id]
+                // values can repeat: later ones are told apart by their number
+                let count = seen[path, default: 0]
+                seen[path] = count + 1
+                shown.append(Shown(id: AnyHashable(path + (count == 0 ? [] : [AnyHashable(count)])), row: row, path: path,
+                                   depth: depth, index: shown.count))
+                if let children = row.children, isExpanded(row, path) {
+                    // a section's rows aren't indented
+                    add(children(), above: path, depth: row.header == nil ? depth + 1 : depth)
+                }
+            }
+        }
+        add(rows, above: [], depth: 0)
+        return shown
+    }
+
+    private func toggle(_ shown: Shown) {
+        if let isExpanded = shown.row.isExpanded {
+            isExpanded.wrappedValue.toggle()
+        } else {
+            expanded.formSymmetricDifference([shown.path])
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if headers != .hidden {
-                header
-                Divider()
-            }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array(sortedRows.enumerated()), id: \.offset) { index, value in
-                        row(value, index: index)
-                    }
-                }
+        GeometryReader { proxy in
+            let widths = widths(in: proxy.size.width)
+            let total = widths.reduce(0, +) + Self.spacing * CGFloat(max(widths.count - 1, 0)) + 2 * margin
+            if total > proxy.size.width + 0.01 {
+                ScrollView(.horizontal) { table(widths).frame(width: total, height: proxy.size.height) }
+            } else {
+                table(widths)
             }
         }
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    private var header: some View {
-        HStack(spacing: 0) {
+    private func table(_ widths: [CGFloat]) -> some View {
+        let shown = shownRows
+        let isOutline = shown.contains { $0.row.header == nil && $0.row.children != nil }
+        return VStack(spacing: 0) {
+            if headers != .hidden {
+                header(widths)
+                Divider().frame(height: 1)
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(shown) { shown in
+                        if shown.row.header != nil {
+                            sectionHeader(shown)
+                        } else {
+                            row(shown, widths, isOutline: isOutline)
+                        }
+                    }
+                }
+                .padding(.top, topInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func header(_ widths: [CGFloat]) -> some View {
+        HStack(spacing: Self.spacing) {
             ForEach(visibleColumns.indices, id: \.self) { index in
                 let column = visibleColumns[index]
-                cell(index) {
+                cell(index, widths) {
                     HStack(spacing: 4) {
                         column.title.font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                         if let mark = sortMark(index) {
@@ -1163,7 +1230,13 @@ struct _FinchTableView<Value: Identifiable>: View {
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
+                .overlay(alignment: .trailing) {
+                    if index < visibleColumns.count - 1 {
+                        Color(nsColor: .separatorColor).frame(width: 1, height: 16).offset(x: Self.spacing / 2)
+                    }
+                }
                 .onTapGesture { sort(by: index) }
                 .onDrag {
                     guard let id = column.customizationID,
@@ -1199,39 +1272,81 @@ struct _FinchTableView<Value: Identifiable>: View {
                         }
                     }
                 }
-                if index < visibleColumns.count - 1 { Divider() }
             }
         }
-        .frame(height: 22)
+        .padding(.horizontal, margin)
+        .frame(height: Self.headerHeight - 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func row(_ value: Value, index: Int) -> some View {
-        let id = AnyHashable(value.id)
+    private func chevron(_ shown: Shown) -> some View {
+        Text(verbatim: isExpanded(shown.row, shown.path) ? "\u{25BE}" : "\u{25B8}")
+            .font(.system(size: 15))
+            .foregroundStyle(.secondary)
+            .fixedSize()
+            .frame(width: Self.chevronWidth, height: 16)
+            .contentShape(Rectangle())
+            .onTapGesture { toggle(shown) }
+            .accessibilityHidden(true)
+    }
+
+    /// A section's header, over all the columns.
+    private func sectionHeader(_ shown: Shown) -> some View {
+        HStack(spacing: 0) {
+            shown.row.header
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if shown.row.children != nil { chevron(shown) }
+        }
+        .padding(.horizontal, margin)
+        .frame(height: Self.headerHeight)
+        .padding(.top, shown.index == 0 ? 0 : 20)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func row(_ shown: Shown, _ widths: [CGFloat], isOutline: Bool) -> some View {
+        let value = shown.row.value as? Value
+        let id = value.map { AnyHashable($0.id) } ?? shown.id
         let selected = selection.contains(id)
-        return HStack(spacing: 0) {
+        let shade = selected ? Color.accentColor :
+            appearance.alternatesRowBackgrounds && shown.index % 2 == 1 ? Color.primary.opacity(0.04) : Color.clear
+        let content = HStack(spacing: Self.spacing) {
             ForEach(visibleColumns.indices, id: \.self) { column in
-                cell(column) { visibleColumns[column].cell(value) }
-                if column < visibleColumns.count - 1 { Spacer().frame(width: 1) }
+                cell(column, widths) {
+                    if column == 0, isOutline {
+                        HStack(spacing: 0) {
+                            ZStack(alignment: .trailing) {
+                                Color.clear
+                                if shown.row.children != nil { chevron(shown) }
+                            }
+                            .frame(width: Self.chevronWidth + Self.indentation * CGFloat(shown.depth), height: 16)
+                            if let value { visibleColumns[column].cell(value) }
+                        }
+                    } else if let value {
+                        visibleColumns[column].cell(value)
+                    }
+                }
             }
         }
-        .frame(height: Self.rowHeight)
+        .padding(.vertical, 4)
+        .padding(.horizontal, margin)
+        .frame(minHeight: Self.rowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(selected ? Color.white : Color.primary)
-        .background(selected ? Color.accentColor :
-                    appearance.alternatesRowBackgrounds && index % 2 == 1 ? Color.primary.opacity(0.04) : Color.clear)
+        .background {
+            RoundedRectangle(cornerRadius: isBordered ? 0 : 5).fill(shade).padding(.horizontal, isBordered ? 0 : 10)
+        }
         .contentShape(Rectangle())
-        .onTapGesture { selection.select(id) }
+        .onTapGesture { if !shown.row.isSelectionDisabled { selection.select(id) } }
+        return content.modifier(_FinchTableRowBehavior(row: shown.row))
     }
 
-    /// A column's cell: at its width (or sharing what's left), its content leading.
-    @ViewBuilder
-    private func cell<C: View>(_ index: Int, @ViewBuilder _ content: () -> C) -> some View {
-        let column = visibleColumns[index]
-        let width = column.width
+    /// A column's cell, at its width.
+    private func cell<C: View>(_ index: Int, _ widths: [CGFloat], @ViewBuilder _ content: () -> C) -> some View {
         content()
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .frame(minWidth: width.min ?? width.ideal, idealWidth: width.ideal, maxWidth: width.max ?? .infinity,
-                   alignment: column.alignment._finchHorizontalAlignment)
+            .frame(width: widths[index], alignment: visibleColumns[index].alignment._finchHorizontalAlignment)
     }
 
     /// The column's sort mark, if it's the sort order's first.
@@ -1273,4 +1388,53 @@ private func _finchReversed(_ comparator: Any) -> Any {
     guard var c = comparator as? any SortComparator else { return comparator }
     c.order = c.order == .forward ? .reverse : .forward
     return c
+}
+
+/// What a row's modifiers added: a menu, hovering, dragging and drops.
+private struct _FinchTableRowBehavior: ViewModifier {
+    var row: _FinchTableRow
+    @State private var height: CGFloat = 0
+
+    private var dropTypes: [UTType] { (row.insertion?.types ?? []) + (row.drop?.types ?? []) }
+
+    private func perform(_ providers: [NSItemProvider], at location: CGPoint) -> Bool {
+        // the middle of a row is the row, its edges are between rows
+        let edge = row.drop == nil ? height / 2 : height / 4
+        if let insertion = row.insertion, location.y < edge || location.y > height - edge || row.drop == nil {
+            insertion.action(row.element + (location.y > height / 2 ? 1 : 0), providers)
+        } else if let drop = row.drop {
+            drop.action(providers)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    @ViewBuilder
+    private func hovering(_ content: Content) -> some View {
+        if row.onHover.isEmpty { content } else { content.onHover { inside in row.onHover.forEach { $0(inside) } } }
+    }
+
+    @ViewBuilder
+    private func dragging(_ content: some View) -> some View {
+        if let provider = row.itemProvider { content.onDrag { provider() ?? NSItemProvider() } } else { content }
+    }
+
+    @ViewBuilder
+    private func dropping(_ content: some View) -> some View {
+        if dropTypes.isEmpty {
+            content
+        } else {
+            content
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { height = $0 })
+                .onDrop(of: dropTypes, isTargeted: nil) { perform($0, at: $1) }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(_ content: some View) -> some View {
+        if let menu = row.contextMenu { content.contextMenu { menu } } else { content }
+    }
+
+    func body(content: Content) -> some View { menu(dropping(dragging(hovering(content)))) }
 }

@@ -1,0 +1,19 @@
+window "Tables": shown 400x382
+shown c
+shown b
+shown a
+shown fixed
+shown top
+shown beside
+shown inside
+shown deep
+selection: ["beside"]
+hover true
+hover false
+drop ["a"] at 3
+rename b
+section: false
+section: true
+shown c
+shown b
+shown a

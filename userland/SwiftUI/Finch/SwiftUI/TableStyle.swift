@@ -90,7 +90,7 @@ private struct _FinchBuiltInTableStyle: View {
     var body: some View {
         configuration.content
             .environment(\._finchTableAppearance, appearance)
-            .padding(appearance.kind == .inset ? 8 : 0)
+            .padding(appearance.kind == .bordered ? 1 : 0)
             .overlay {
                 if case .bordered = appearance.kind {
                     RoundedRectangle(cornerRadius: 5)
