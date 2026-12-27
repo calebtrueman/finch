@@ -196,6 +196,20 @@ API_UNAVAILABLE_END
         self.assertNotIn("objc-class-method:SPIThing:-spiMethod", by_id)
         self.assertEqual(excluded_classes, {"HiddenThing", "SPIThing"})
 
+    def test_swift_libraries_take_the_interface_beside_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            swift = Path(folder) / "usr/lib/swift"
+            for module in ("Overlay", "Swift"):
+                (swift / f"{module}.swiftmodule").mkdir(parents=True)
+                (swift / f"{module}.swiftmodule" / coverage.INTERFACE_NAME).write_text("")
+            for name in ("Overlay", "Core", "Moved"):
+                (swift / f"libswift{name}.tbd").write_text("")
+            specs = {spec["id"]: spec for spec in coverage.framework_specs(Path(folder))}
+        self.assertEqual(specs["swift/libswiftOverlay"]["module"], "Overlay")
+        self.assertEqual(len(specs["swift/libswiftOverlay"]["swift_interfaces"]), 1)
+        self.assertEqual(specs["swift/libswiftCore"]["module"], "Swift")
+        self.assertEqual(specs["swift/libswiftMoved"]["swift_interfaces"], [])
+
     def test_swift_api_items_skip_spi_and_internal_names(self):
         root = {"children": [
             {"declKind": "Func", "name": "send", "printedName": "send()", "usr": "s:Example.send",
@@ -216,6 +230,8 @@ API_UNAVAILABLE_END
     def test_swift_symbols_cover_constructor_and_enum_case_abi_names(self):
         constructor = {"kind": "Constructor", "mangled": "$sExample5ThingV3rawACSi_tKc"}
         enum_case = {"kind": "EnumElement", "mangled": "$sExample5StateO4readyyA2CmF"}
+        empty_protocol = {"kind": "Protocol", "mangled": "$sExample6MarkerP"}
+        self.assertTrue(coverage.swift_symbol_present(empty_protocol, {"_$sExample6MarkerMp"}))
         protocol_method = {"kind": "Func", "protocol_req": True,
                            "mangled": "$sExample8ProviderP4readyyyF"}
         self.assertTrue(coverage.swift_symbol_present(

@@ -639,8 +639,15 @@ def parse_sdk_api(spec, ctx, force=False):
                                      force_interface=bool(spec.get("swift_interfaces")))
             finally:
                 dump_path.unlink(missing_ok=True)
+            # Programs compile against the SDK's interface of a library, so what it can lack is
+            # what they link: not type aliases, inlined functions or members the importer makes.
+            linked = None
+            if spec["kind"] == "dylib" and exports is not None:
+                linked = {normalized_swift_symbol(symbol) for symbol in exports["symbols"]}
+                sorted_linked = sorted(linked)
             for item in swift_nodes(root, name):
-                items[item["id"]] = item
+                if linked is None or swift_symbol_present(item["check"], (), linked, sorted_linked):
+                    items[item["id"]] = item
             sources.append("Swift API digester")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             errors.append(f"Swift interface {interface.name}: {error}")
@@ -717,6 +724,18 @@ def framework_spec(path, framework_root, tbd_override=None):
             "swift_binary": swift_binary, "binary": None}
 
 
+def swift_library_interface(tbd, sdk):
+    """The module, and its interface, of a Swift library: libswift<Module>'s are beside it.
+
+    An overlay that has moved into its framework has none here: what it re-exports is counted."""
+    if tbd.parent != sdk / "usr/lib/swift" or not tbd.name.startswith("libswift"):
+        return None, None
+    module = tbd.name[len("libswift"):-len(".tbd")]
+    module = {"Core": "Swift"}.get(module, module)
+    interface = tbd.parent / f"{module}.swiftmodule" / INTERFACE_NAME
+    return (module, interface) if interface.is_file() else (None, None)
+
+
 def dylib_spec(tbd, sdk):
     framework_root = sdk / "System/Library/Frameworks"
     owner = next((path for path in tbd.parents if path.name.endswith(".framework")), None)
@@ -746,10 +765,11 @@ def dylib_spec(tbd, sdk):
         parts = parts[1:]
     name = parts[-1] if parts else tbd.name[:-len(".tbd")]
     identifier = "/".join(parts) or name
-    return {"id": identifier, "name": identifier, "module": name,
+    module, interface = swift_library_interface(tbd, sdk)
+    return {"id": identifier, "name": identifier, "module": module or name,
             "priority_name": name, "parent_name": None,
             "relative_path": None, "kind": "dylib", "sdk_path": tbd,
-            "tbd": tbd, "swift_interfaces": [], "swift_binary": None,
+            "tbd": tbd, "swift_interfaces": [interface] if interface else [], "swift_binary": None,
             "binary": None}
 
 
@@ -868,6 +888,9 @@ def swift_symbol_present(check, exports, normalized_exports=None, sorted_exports
     if check.get("kind") == "Constructor":
         candidates += [symbol[:-1] + "C" for symbol in candidates if symbol.endswith("c")]
     candidates = [normalized_swift_symbol(symbol) for symbol in candidates if symbol]
+    if check.get("kind") == "Protocol":
+        # (one without requirements has only its descriptor)
+        candidates += [symbol[:-1] + "Mp" for symbol in candidates if symbol.endswith("P")]
     # A resilient class's own members are reached, and exported, only through dispatch thunks.
     candidates += [symbol + "Tj" for symbol in candidates]
     normalized = normalized_exports
@@ -1497,6 +1520,8 @@ def main(argv=None):
                     errors.append(f"Finch SwiftUICore re-export: {error}")
             if binary and spec["kind"] != "framework":
                 exports |= reexported_exports(binary, args.build_root)
+            normalized_exports = {normalized_swift_symbol(symbol) for symbol in exports}
+            sorted_exports = sorted(normalized_exports)
             objc_answers, objc_error = objc_responses(spec, items, binary, args.build_root)
             if objc_error:
                 errors.append(f"Finch runtime and re-export checks: {objc_error}")
@@ -1511,7 +1536,8 @@ def main(argv=None):
                     elif spec["kind"] == "framework" and spec["id"] in finch_modules:
                         item["present"] = False
                     else:
-                        item["present"] = swift_symbol_present(check, exports) if binary else False
+                        item["present"] = swift_symbol_present(
+                            check, exports, normalized_exports, sorted_exports) if binary else False
                 elif item["kind"] == "objc class" and spec["kind"] != "framework":
                     # (a library's classes, like libdispatch's OS_ objects, by their symbols)
                     item["present"] = f"_OBJC_CLASS_$_{check['name']}" in exports
