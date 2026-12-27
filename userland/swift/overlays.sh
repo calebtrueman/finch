@@ -266,7 +266,12 @@ overlay QuickLookUI 1018.5.5 1 "${HERE}"/QuickLookUI/*.swift "${FINCH_LINK[@]}" 
 # source in overlays/AVFoundation is Finch-written and calls Finch's ObjC APIs.
 # (Finch's frameworks are on the link path only: their headerless runtime
 # images would hide the SDK headers the compile imports.)
-overlay AVFoundation 2410.24.5.1 1 "${HERE}/AVFoundation/AVFoundation.swift" \
+if [[ "${ONLY}" == "  " || "${ONLY}" == *" AVFoundation "* ]]; then
+    mkdir -p "${OBJ}/AVFoundation-values"
+    "${SWIFTC}" "${SWIFTFLAGS[@]}" -emit-object -wmo -module-name AVFoundation -no-verify-emitted-module-interface \
+        "${HERE}/AVFoundation/TimeValues.swift" -o "${OBJ}/AVFoundation-values/TimeValues.o"
+fi
+overlay AVFoundation 2410.24.5.1 1 "${HERE}/AVFoundation/AVFoundation.swift" "${OBJ}/AVFoundation-values/TimeValues.o" \
     -Xlinker -F"${ROOT}/System/Library/Frameworks" -framework AVFoundation -framework Foundation \
     -framework CoreMedia -framework CoreGraphics "${WEAK_FOUNDATION[@]}"
 

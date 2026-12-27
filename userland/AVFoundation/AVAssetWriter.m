@@ -254,7 +254,7 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
         NSMutableArray *items = [NSMutableArray array];
         for (AVMetadataItem *m in udta) {
             uint32_t code = [m.key isKindOfClass:[NSNumber class]] ? [(NSNumber *)m.key unsignedIntValue] : 0;
-            NSString *text = m.stringValue;
+            NSString *text = [m.value isKindOfClass:[NSDate class]] ? [[[NSISO8601DateFormatter alloc] init] stringFromDate:(NSDate *)m.value] : m.stringValue;
             if (!code || !text)
                 continue;
             NSData *t = [text dataUsingEncoding:NSUTF8StringEncoding];

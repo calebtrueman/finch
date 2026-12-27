@@ -175,9 +175,7 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
         return _value;
     if ([_value isKindOfClass:[NSNumber class]])
         return [_value stringValue];
-    if ([_value isKindOfClass:[NSDate class]])
-        return [[[NSISO8601DateFormatter alloc] init] stringFromDate:_value];
-    return nil;
+    return nil; /* (nor of a date) */
 }
 
 - (NSNumber *)numberValue

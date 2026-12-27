@@ -329,7 +329,15 @@ asset_keys(void)
         return h == 'text' || h == 'sbtl' || h == 'clcp';
     if ([characteristic isEqualToString:AVMediaCharacteristicFrameBased])
         return h == 'vide';
-    return NO;
+    /* what a track is tagged with; without tags it is the main program's */
+    BOOL tagged = NO;
+    for (AVMetadataItem *item in [self metadata])
+        if ([item.identifier isEqualToString:AVMetadataIdentifierQuickTimeUserDataTaggedCharacteristic]) {
+            if ([item.stringValue isEqualToString:characteristic])
+                return YES;
+            tagged = YES;
+        }
+    return !tagged && [characteristic isEqualToString:AVMediaCharacteristicIsMainProgramContent];
 }
 
 - (NSArray<AVMetadataItem *> *)metadata { return _fmetadata; }
