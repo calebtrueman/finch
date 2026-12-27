@@ -2,17 +2,21 @@
 /*
  * AudioToolbox's system sounds (AudioServices.h). Sounds are registered
  * from files and keep their properties and completion procs as Apple's do.
- * Finch has no audio output yet, so playing one finishes at once: its
- * completions (procs on their run loop, blocks on the main queue) run, and
- * nothing is heard. kSystemSoundID_UserPreferredAlert is the alert sound.
+ * They play through an audio queue on the default device for system sounds, at the
+ * alert volume, and completions (procs on their run loop, blocks on the main queue)
+ * run when the sound has played: at once where there is no audio device.
+ * kSystemSoundID_UserPreferredAlert is the alert sound.
  */
-#include <AudioToolbox/AudioServices.h>
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/AudioHardware.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct Sound {
     SystemSoundID id;
@@ -106,24 +110,155 @@ finished(SystemSoundID id)
     CFRunLoopWakeUp(rl);
 }
 
+/* --- playing --- */
+
+/* A sound playing: used on its queue of callbacks only, once it has started. */
+struct Playing {
+    AudioQueueRef queue;
+    ExtAudioFileRef file;
+    void (^done)(void);
+    UInt32 channels;
+    bool ended;
+};
+
+static bool
+feed(struct Playing *p, AudioQueueBufferRef b)
+{
+    UInt32 frames = b->mAudioDataBytesCapacity / (p->channels * 4);
+    AudioBufferList list = {1, {{p->channels, b->mAudioDataBytesCapacity, b->mAudioData}}};
+    if (ExtAudioFileRead(p->file, &frames, &list))
+        frames = 0;
+    b->mAudioDataByteSize = frames * p->channels * 4;
+    return frames && !AudioQueueEnqueueBuffer(p->queue, b, 0, NULL);
+}
+
+static void
+stop_playing(struct Playing *p)
+{
+    if (p->queue)
+        AudioQueueDispose(p->queue, true);
+    ExtAudioFileDispose(p->file);
+    if (p->done)
+        Block_release(p->done);
+    free(p);
+}
+
+static void
+playing_changed(void *data, AudioQueueRef queue, AudioQueuePropertyID property)
+{
+    struct Playing *p = data;
+    UInt32 running = 1, size = sizeof running;
+    if (AudioQueueGetProperty(queue, property, &running, &size) || running)
+        return;
+    p->done();
+    stop_playing(p);
+}
+
+/* Plays a file and calls done when it has been heard; false if it can't be. */
+static bool
+play_file(CFURLRef url, Float32 volume, void (^done)(void))
+{
+    static dispatch_queue_t callbacks;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        callbacks = dispatch_queue_create("org.finch.systemsounds", dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    });
+    struct Playing *p = calloc(1, sizeof *p);
+    AudioStreamBasicDescription f = {0};
+    UInt32 size = sizeof f;
+    if (!p || ExtAudioFileOpenURL(url, &p->file)) {
+        free(p);
+        return false;
+    }
+    if (ExtAudioFileGetProperty(p->file, kExtAudioFileProperty_FileDataFormat, &size, &f) || !f.mChannelsPerFrame) {
+        stop_playing(p);
+        return false;
+    }
+    p->channels = f.mChannelsPerFrame;
+    f = (AudioStreamBasicDescription){f.mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked,
+        4 * p->channels, 1, 4 * p->channels, p->channels, 32, 0};
+    if (ExtAudioFileSetProperty(p->file, kExtAudioFileProperty_ClientDataFormat, sizeof f, &f) ||
+        AudioQueueNewOutputWithDispatchQueue(&p->queue, &f, 0, callbacks, ^(AudioQueueRef queue, AudioQueueBufferRef b) {
+            if (!p->ended && !feed(p, b)) {
+                p->ended = true;
+                AudioQueueStop(queue, false);
+            }
+        })) {
+        stop_playing(p);
+        return false;
+    }
+    /* (system sounds have a default device of their own) */
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultSystemOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+    AudioObjectID device = kAudioObjectUnknown;
+    CFStringRef uid = NULL;
+    size = sizeof device;
+    if (!AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &device) && device) {
+        a.mSelector = kAudioDevicePropertyDeviceUID;
+        size = sizeof uid;
+        if (!AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &uid) && uid) {
+            AudioQueueSetProperty(p->queue, kAudioQueueProperty_CurrentDevice, &uid, sizeof uid);
+            CFRelease(uid);
+        }
+    }
+    AudioQueueSetParameter(p->queue, kAudioQueueParam_Volume, volume);
+    bool any = false;
+    for (int i = 0; device && i < 3; i++) {
+        AudioQueueBufferRef b;
+        if (AudioQueueAllocateBuffer(p->queue, (UInt32)(f.mSampleRate / 10) * f.mBytesPerFrame, &b) || !feed(p, b))
+            break;
+        any = true;
+    }
+    p->done = Block_copy(done);
+    AudioQueueAddPropertyListener(p->queue, kAudioQueueProperty_IsRunning, playing_changed, p);
+    if (!any || AudioQueueStart(p->queue, NULL)) {
+        stop_playing(p);
+        return false;
+    }
+    return true;
+}
+
+static CFURLRef alert_sound_url(void);
+
 static void
 play(SystemSoundID id, void (^completion)(void))
 {
+    CFURLRef url = NULL;
+    bool effects = false;
     if (!builtin(id)) {
         pthread_mutex_lock(&lock);
-        Boolean known = find(id) != NULL;
+        Sound *s = find(id);
+        if (s) {
+            url = CFRetain(s->url);
+            effects = s->is_ui;
+        }
         pthread_mutex_unlock(&lock);
-        if (!known)
+        if (!url)
             return;
+    } else if (id == kSystemSoundID_UserPreferredAlert) {
+        url = alert_sound_url();
     }
-    finished(id);
-    if (completion) {
-        void (^done)(void) = Block_copy(completion);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            done();
-            Block_release(done);
-        });
+    Float32 volume;
+    memcpy(&volume, &alert_volume_bits, sizeof volume);
+    if (effects) { /* (the setting that turns user interface sounds off) */
+        Boolean set = false;
+        CFIndex on = CFPreferencesGetAppIntegerValue(CFSTR("com.apple.sound.uiaudio.enabled"), kCFPreferencesAnyApplication, &set);
+        if (set && !on)
+            volume = 0;
     }
+    void (^block)(void) = completion ? Block_copy(completion) : NULL;
+    void (^done)(void) = ^{
+        finished(id);
+        if (block)
+            dispatch_async(dispatch_get_main_queue(), ^{
+                block();
+                Block_release(block);
+            });
+    };
+    if (!url || !play_file(url, volume, done))
+        done();
+    if (url)
+        CFRelease(url);
 }
 
 void AudioServicesPlayAlertSound(SystemSoundID inSystemSoundID) { play(inSystemSoundID, NULL); }

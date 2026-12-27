@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Small PCM audio units for Finch's device-free audio stack; the effect, time and
-   instrument units' processing is in AudioUnitEffects.c. */
+/* The audio units and the calls on them; the output units' work with devices is in
+   AudioOutputUnit.c, and the effect, time and instrument units' processing in AudioUnitEffects.c. */
 #include <AudioToolbox/AudioToolbox.h>
+#include "AudioOutputUnit.h"
 #include "AudioUnitEffects.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -54,12 +55,15 @@ struct RenderNotifierSnapshot {
 };
 
 static const struct ComponentRecord base_components[] = {
+    {{kAudioUnitType_Output, kAudioUnitSubType_HALOutput,
+        kAudioUnitManufacturer_Apple, kAudioComponentFlag_SandboxSafe, 0},
+        "Finch: AudioDeviceOutput", 0x00010000, UnitOutput, NULL},
     {{kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput,
         kAudioUnitManufacturer_Apple, kAudioComponentFlag_SandboxSafe, 0},
-        "Finch Default Output (no device)", 0x00010000, UnitOutput, NULL},
+        "Finch: DefaultOutputUnit", 0x00010000, UnitOutput, NULL},
     {{kAudioUnitType_Output, kAudioUnitSubType_SystemOutput,
         kAudioUnitManufacturer_Apple, kAudioComponentFlag_SandboxSafe, 0},
-        "Finch System Output (no device)", 0x00010000, UnitOutput, NULL},
+        "Finch: SystemOutputUnit", 0x00010000, UnitOutput, NULL},
     {{kAudioUnitType_FormatConverter, kAudioUnitSubType_AUConverter,
         kAudioUnitManufacturer_Apple, kAudioComponentFlag_SandboxSafe, 0},
         "Finch PCM Converter", 0x00010000, UnitConverter, NULL},
@@ -101,7 +105,6 @@ struct UnitInstance {
     UInt32 signature;
     const struct ComponentRecord *component;
     bool initialized;
-    bool running;
     UInt32 inputCount;
     UInt32 maximumFrames;
     AudioStreamBasicDescription inputFormats[FINCH_MAX_INPUTS];
@@ -122,6 +125,7 @@ struct UnitInstance {
     void *inputScratch[FINCH_MAX_INPUTS];
     UInt32 inputScratchFrames[FINCH_MAX_INPUTS];
     Float32 *mixScratch;
+    struct FinchOutput *output; /* an output unit's */
     struct Effect *effect;
     float *effectOut[FINCH_MAX_CHANNELS];
     pthread_mutex_t notificationLock;
@@ -242,6 +246,23 @@ unit_instance(AudioUnit handle)
             return unit;
     }
     return NULL;
+}
+
+static OSStatus notify_render(struct UnitInstance *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32,
+    AudioBufferList *);
+static void notify_property(struct UnitInstance *, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement);
+
+static OSStatus
+output_notify_render(void *unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus, UInt32 frames,
+    AudioBufferList *data)
+{
+    return notify_render(unit, flags, time, bus, frames, data);
+}
+
+static void
+output_notify_property(void *unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element)
+{
+    notify_property(unit, property, scope, element);
 }
 
 static OSStatus
@@ -473,8 +494,8 @@ unit_uninitialize(struct UnitInstance *unit)
 {
     if (!unit->initialized)
         return noErr;
-    if (unit->running)
-        return kAudioUnitErr_CannotDoInCurrentContext;
+    if (unit->output)
+        _FinchOutputUninitialize(unit->output);
     free_render_memory(unit);
     unit->inputSampleTime = 0.0;
     unit->inputSampleTimeValid = false;
@@ -561,6 +582,13 @@ AudioComponentInstanceNew(AudioComponent inComponent, AudioComponentInstance *ou
         }
         unit->inputCount = _FinchEffectHasInput(record->effect) ? 1 : 0;
     }
+    if (record->kind == UnitOutput &&
+        !(unit->output = _FinchOutputNew(record->description.componentSubType,
+            (struct FinchOutputHost){unit, &unit->maximumFrames, output_notify_render, output_notify_property}))) {
+        pthread_mutex_destroy(&unit->notificationLock);
+        free(unit);
+        return kAudioUnitErr_FailedInitialization;
+    }
     unit->outputFormat = format;
     for (UInt32 i = 0; i < FINCH_MAX_INPUTS; i++) {
         unit->inputFormats[i] = format;
@@ -574,6 +602,7 @@ AudioComponentInstanceNew(AudioComponent inComponent, AudioComponentInstance *ou
         ;
     if (slot == FINCH_MAX_INSTANCES) {
         pthread_mutex_unlock(&instance_registry_lock);
+        _FinchOutputDispose(unit->output);
         _FinchEffectDispose(unit->effect);
         pthread_mutex_destroy(&unit->notificationLock);
         free(unit);
@@ -594,6 +623,8 @@ AudioComponentInstanceDispose(AudioComponentInstance inInstance)
     struct UnitInstance *unit = unit_instance((AudioUnit)inInstance);
     if (!unit)
         return kAudio_ParamError;
+    if (unit->output) /* (before the lock below: this waits for a cycle to end) */
+        _FinchOutputUninitialize(unit->output);
 
     pthread_mutex_lock(&instance_registry_lock);
     size_t slot;
@@ -613,6 +644,7 @@ AudioComponentInstanceDispose(AudioComponentInstance inInstance)
     atomic_store_explicit(&instances[slot], NULL, memory_order_release);
     pthread_mutex_unlock(&instance_registry_lock);
     unit->signature = 0;
+    _FinchOutputDispose(unit->output);
     _FinchEffectDispose(unit->effect);
     struct RenderNotifierSnapshot *snapshot = unit->renderNotifierSnapshots;
     while (snapshot) {
@@ -673,7 +705,7 @@ AudioComponentInstanceCanDo(AudioComponentInstance inInstance, SInt16 inSelector
         return true;
     case kAudioUnitGetParameterSelect:
     case kAudioUnitSetParameterSelect:
-        return unit->component->kind == UnitMixer || unit->component->kind == UnitEffect;
+        return unit->component->kind != UnitConverter;
     case kMusicDeviceMIDIEventSelect:
         return unit->component->description.componentType == kAudioUnitType_MusicDevice;
     case kAudioOutputUnitStartSelect:
@@ -710,6 +742,11 @@ property_info(struct UnitInstance *unit, AudioUnitPropertyID property, AudioUnit
     if (unit->effect) {
         status = _FinchEffectPropertyInfo(unit->effect, property, scope, element, size, writable);
         if (status != kAudioUnitErr_InvalidProperty || property == kAudioUnitProperty_TailTime)
+            return status;
+    }
+    if (unit->output) {
+        status = _FinchOutputPropertyInfo(unit->output, property, scope, element, size, writable);
+        if (status != kAudioUnitErr_InvalidProperty)
             return status;
     }
     Boolean writeable = false;
@@ -830,6 +867,11 @@ AudioUnitGetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope 
         return status;
     if (unit->effect && _FinchEffectPropertyInfo(unit->effect, inID, inScope, inElement, &size, NULL) == noErr)
         return _FinchEffectGetProperty(unit->effect, inID, inScope, inElement, outData, ioDataSize);
+    if (unit->output) {
+        status = _FinchOutputGetProperty(unit->output, inID, inScope, inElement, outData, ioDataSize);
+        if (status != kAudioUnitErr_InvalidProperty)
+            return status;
+    }
     switch (inID) {
     case kAudioUnitProperty_StreamFormat:
         return copy_property(inScope == kAudioUnitScope_Input ? &unit->inputFormats[inElement] :
@@ -1057,6 +1099,14 @@ AudioUnitSetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope 
             notify_property(unit, inID, inScope, inElement);
         return status;
     }
+    if (unit->output) { /* (some of its own can change while it plays) */
+        const AudioStreamBasicDescription *format = inData;
+        if (inID == kAudioUnitProperty_StreamFormat && (inDataSize != size || !valid_pcm_format(format)))
+            return kAudioUnitErr_FormatNotSupported;
+        status = _FinchOutputSetProperty(unit->output, inID, inScope, inElement, inData, inDataSize);
+        if (status != kAudioUnitErr_InvalidProperty)
+            return status;
+    }
     if (!inData || inDataSize != size)
         return kAudioUnitErr_InvalidPropertyValue;
     if (unit->initialized)
@@ -1087,6 +1137,9 @@ AudioUnitSetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope 
         if (!connection->sourceAudioUnit) {
             memset(&unit->inputConnections[inElement], 0, sizeof(unit->inputConnections[inElement]));
             memset(&unit->inputCallbacks[inElement], 0, sizeof(unit->inputCallbacks[inElement]));
+            if (unit->output)
+                _FinchOutputSetProperty(unit->output, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                    &unit->inputCallbacks[0], sizeof(AURenderCallbackStruct));
             notify_property(unit, inID, inScope, inElement);
             return noErr;
         }
@@ -1102,6 +1155,11 @@ AudioUnitSetProperty(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitScope 
             return status;
         unit->inputFormats[inElement] = format;
         unit->inputCallbacks[inElement] = (AURenderCallbackStruct){render_connected_input, &unit->inputConnections[inElement]};
+        if (unit->output) {
+            _FinchOutputSetProperty(unit->output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
+            _FinchOutputSetProperty(unit->output, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                &unit->inputCallbacks[0], sizeof(AURenderCallbackStruct));
+        }
         notify_property(unit, inID, inScope, inElement);
         return noErr;
     }
@@ -1378,7 +1436,7 @@ AudioUnitInitialize(AudioUnit inUnit)
         if (!valid_pcm_format(&unit->inputFormats[i]))
             return kAudioUnitErr_FormatNotSupported;
     }
-    OSStatus status = allocate_render_memory(unit);
+    OSStatus status = unit->output ? _FinchOutputInitialize(unit->output) : allocate_render_memory(unit);
     if (status) {
         free_render_memory(unit);
         return status;
@@ -1651,9 +1709,10 @@ AudioUnitRender(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionFlags,
         return kAudio_ParamError;
     if (!unit->initialized)
         return kAudioUnitErr_Uninitialized;
-    if (unit->component->kind == UnitOutput) {
-        unit->lastRenderError = kAudioUnitErr_NoConnection;
-        return kAudioUnitErr_NoConnection;
+    if (unit->output) { /* (its input, for the input callback; its output only the device asks for) */
+        unit->lastRenderError = inOutputBusNumber == 1 ? _FinchOutputRenderInput(unit->output, inNumberFrames, ioData) :
+            kAudioUnitErr_NoConnection;
+        return unit->lastRenderError;
     }
     if (inOutputBusNumber != 0) {
         unit->lastRenderError = kAudioUnitErr_InvalidElement;
@@ -1841,8 +1900,7 @@ AudioOutputUnitStart(AudioUnit inUnit)
         return kAudio_ParamError;
     if (!unit->initialized)
         return kAudioUnitErr_Uninitialized;
-    unit->running = false;
-    return kAudioUnitErr_NoConnection;
+    return _FinchOutputStart(unit->output);
 }
 
 OSStatus
@@ -1852,14 +1910,17 @@ AudioOutputUnitStop(AudioUnit inUnit)
     struct UnitInstance *unit = unit_instance(inUnit);
     if (!unit || unit->component->kind != UnitOutput)
         return kAudio_ParamError;
-    unit->running = false;
-    return noErr;
+    return _FinchOutputStop(unit->output);
 }
 
 static OSStatus
 get_mixer_parameter(struct UnitInstance *unit, AudioUnitParameterID id, AudioUnitScope scope,
     AudioUnitElement element, AudioUnitParameterValue *value)
 {
+    if (unit->output && id == kHALOutputParam_Volume) {
+        *value = _FinchOutputVolume(unit->output, NULL);
+        return noErr;
+    }
     if (unit->component->kind != UnitMixer)
         return kAudioUnitErr_InvalidParameter;
     if (id == kMultiChannelMixerParam_Volume || id == kMultiChannelMixerParam_Enable) {
@@ -1914,7 +1975,9 @@ AudioUnitSetParameter(AudioUnit inUnit, AudioUnitParameterID inID, AudioUnitScop
     OSStatus status = get_mixer_parameter(unit, inID, inScope, inElement, &previous);
     if (status)
         return status;
-    if (inID == kMultiChannelMixerParam_Volume) {
+    if (unit->output) {
+        _FinchOutputVolume(unit->output, &inValue);
+    } else if (inID == kMultiChannelMixerParam_Volume) {
         if (inScope == kAudioUnitScope_Global)
             unit->outputVolume = inValue;
         else

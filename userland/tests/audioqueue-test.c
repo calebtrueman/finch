@@ -308,11 +308,12 @@ test_input_queue(void)
 int
 main(void)
 {
+    setenv("FINCH_AUDIO_SERVICE", "org.finch.test.none", 1); /* (as on a machine without sound) */
     AudioStreamBasicDescription bad = pcm32();
     bad.mFormatID = kAudioFormatMPEG4AAC;
     AudioQueueRef queue = (AudioQueueRef)(uintptr_t)1;
     expect(AudioQueueNewOutput(&bad, output_done, NULL, NULL, NULL, 0, &queue),
-        kAudioQueueErr_InvalidPropertyValue, "reject compressed queue format");
+        kAudioFormatUnsupportedDataFormatError, "reject an impossible compressed format");
     if (queue) {
         fprintf(stderr, "failed queue creation returned a handle\n");
         return 1;

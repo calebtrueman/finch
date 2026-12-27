@@ -163,7 +163,7 @@ new_unit(UInt32 type, UInt32 subtype)
         fprintf(stderr, "unit did not keep its component\n");
         exit(1);
     }
-    Boolean supportsParameters = subtype == kAudioUnitSubType_MultiChannelMixer;
+    Boolean supportsParameters = subtype == kAudioUnitSubType_MultiChannelMixer || type == kAudioUnitType_Output;
     Boolean supportsOutputStart = type == kAudioUnitType_Output;
     if (!AudioComponentInstanceCanDo(instance, kAudioUnitInitializeSelect) ||
         !AudioComponentInstanceCanDo(instance, kAudioUnitRenderSelect) ||
@@ -222,17 +222,17 @@ static void
 components(void)
 {
     AudioComponentDescription all = {0};
-    /* (the four below, and the eighteen effect, time and instrument units) */
-    if (AudioComponentCount(&all) != 22) {
+    /* (the five below, and the eighteen effect, time and instrument units) */
+    if (AudioComponentCount(&all) != 23) {
         fprintf(stderr, "component count did not include the Finch units\n");
         exit(1);
     }
     const UInt32 types[] = {
-        kAudioUnitType_Output, kAudioUnitType_Output,
+        kAudioUnitType_Output, kAudioUnitType_Output, kAudioUnitType_Output,
         kAudioUnitType_FormatConverter, kAudioUnitType_Mixer
     };
     const UInt32 subtypes[] = {
-        kAudioUnitSubType_DefaultOutput, kAudioUnitSubType_SystemOutput,
+        kAudioUnitSubType_DefaultOutput, kAudioUnitSubType_SystemOutput, kAudioUnitSubType_HALOutput,
         kAudioUnitSubType_AUConverter,
         kAudioUnitSubType_MultiChannelMixer
     };
@@ -261,7 +261,7 @@ components(void)
     };
     if (AudioComponentCount(&genericOutput) != 0)
         exit(1);
-    printf("components 4 names versions filters ok\n");
+    printf("components 5 names versions filters ok\n");
 }
 
 static void
@@ -493,6 +493,7 @@ silent_output(void)
 int
 main(void)
 {
+    setenv("FINCH_AUDIO_SERVICE", "org.finch.test.none", 1); /* (as on a machine without sound) */
     puts("Finch software audio units");
     components();
     converter();
