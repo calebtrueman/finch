@@ -6,7 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/err.h>
-#include <poll.h>
+#include "FinchSocketWait.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,7 +166,7 @@ static BOOL
 still_open(const Connection *c)
 {
     struct pollfd p = {.fd = c->fd, .events = POLLIN};
-    if (poll(&p, 1, 0) == 0)
+    if (socket_wait(&p, 1, 0) == 0)
         return YES;
     if (!c->ssl)
         return NO;

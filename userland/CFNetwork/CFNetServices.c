@@ -12,7 +12,7 @@
 #include <dns_sd.h>
 #include <errno.h>
 #include <netinet/in.h>
-#include <poll.h>
+#include "../Foundation/FinchSocketWait.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -103,7 +103,7 @@ op_wait(Op *op, volatile bool *done, double timeout)
             ms = (int)(left * 1000) + 1;
         }
         struct pollfd p = {DNSServiceRefSockFD(op->ref), POLLIN, 0};
-        int r = poll(&p, 1, ms);
+        int r = socket_wait(&p, 1, ms);
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0)
@@ -493,7 +493,7 @@ CFNetServiceResolveWithTimeout(CFNetServiceRef theService, CFTimeInterval timeou
             break;
         Op *active = s->addrOp.ref ? &s->addrOp : &s->op;
         struct pollfd p = {DNSServiceRefSockFD(active->ref), POLLIN, 0};
-        if (poll(&p, 1, 250) > 0 && DNSServiceProcessResult(active->ref) != kDNSServiceErr_NoError)
+        if (socket_wait(&p, 1, 250) > 0 && DNSServiceProcessResult(active->ref) != kDNSServiceErr_NoError)
             break;
     }
     bool ok = s->done && !s->error.domain;

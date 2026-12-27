@@ -22,7 +22,7 @@
 #import <objc/message.h>
 #include <openssl/err.h>
 #include <errno.h>
-#include <poll.h>
+#include "FinchSocketWait.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -49,7 +49,7 @@ io_read(Connection *c, pthread_mutex_t *lock, void *buf, size_t n)
         pthread_mutex_unlock(lock);
         if (!pending) {
             struct pollfd p = {.fd = c->fd, .events = POLLIN};
-            if (poll(&p, 1, -1) < 0 && errno != EINTR)
+            if (socket_wait(&p, 1, -1) < 0 && errno != EINTR)
                 return -1;
         }
         pthread_mutex_lock(lock);
@@ -807,7 +807,7 @@ expected_accept(NSString *key)
                 if (!_c.ssl || !SSL_pending(_c.ssl)) {
                     int wait = until ? (int)MAX(0, [until timeIntervalSinceNow] * 1000) : -1;
                     struct pollfd p = {.fd = _c.fd, .events = POLLIN};
-                    int ready = poll(&p, 1, wait);
+                    int ready = socket_wait(&p, 1, wait);
                     if (ready == 0) {
                         error = posix_error(ETIMEDOUT);
                         break;

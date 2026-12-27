@@ -5,7 +5,7 @@
  * the two. The streams and the pool are NSURLSessionHTTP2.m's.
  *
  * As with HTTP/2, one lock per connection guards everything in it, and its thread holds the lock
- * except while waiting in poll().
+ * except while waiting for it.
  */
 #define __APPLE_USE_RFC_3542 1 /* IPV6_DONTFRAG */
 #import <Foundation/Foundation.h>
@@ -14,7 +14,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <nghttp3/nghttp3.h>
-#include <poll.h>
+#include "FinchSocketWait.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -552,7 +552,7 @@ run(void *argument)
         /* (to the millisecond, rounded up) */
         int milliseconds = wait > 1000 * SECONDS ? -1 : (int)(limit.tv_sec * 1000 + (limit.tv_nsec + 999999) / 1000000);
         pthread_mutex_unlock(&c->lock);
-        if (poll(on, 2, milliseconds) > 0 && on[1].revents) {
+        if (socket_wait(on, 2, milliseconds) > 0 && on[1].revents) {
             char drain[64];
             while (read(c->wake[0], drain, sizeof drain) == (ssize_t)sizeof drain)
                 ;

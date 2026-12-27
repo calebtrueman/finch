@@ -5,7 +5,7 @@
  * HTTP/3's connections (NSURLSessionHTTP3.m) use the same streams and pool.
  *
  * One lock per connection guards everything in it: the nghttp2 session, the TLS session and the
- * streams. Its thread holds the lock except while waiting in poll(), so the socket never blocks.
+ * streams. Its thread holds the lock except while waiting for it, so the socket never blocks.
  * A stream's body is buffered up to its flow control window, which opens again as the loading
  * thread reads. Lock order: the pool's, then a connection's.
  */
@@ -13,7 +13,7 @@
 #include <openssl/err.h>
 #include <nghttp2/nghttp2.h>
 #include <fcntl.h>
-#include <poll.h>
+#include "FinchSocketWait.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -307,7 +307,7 @@ connection_run(void *argument)
                                  {.fd = c->wake[0], .events = POLLIN}};
         BOOL idle = !c->streams;
         pthread_mutex_unlock(&c->lock);
-        int ready = poll(wait, 2, idle ? IDLE_MILLISECONDS : -1);
+        int ready = socket_wait(wait, 2, idle ? IDLE_MILLISECONDS : -1);
         if (ready > 0 && wait[1].revents) {
             char drain[64];
             while (read(c->wake[0], drain, sizeof drain) == (ssize_t)sizeof drain)

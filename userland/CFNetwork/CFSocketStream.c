@@ -24,7 +24,7 @@
 #include <openssl/ssl.h>
 #include <arpa/inet.h>
 #include <openssl/x509v3.h>
-#include <poll.h>
+#include "../Foundation/FinchSocketWait.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -301,7 +301,7 @@ cfn_conn_read(cfn_conn *c, void *buf, size_t n)
     /* wait for bytes outside the lock, so a writer isn't held up by a reader */
     if (!SSL_pending(c->ssl)) {
         struct pollfd p = {c->fd, POLLIN, 0};
-        while (poll(&p, 1, -1) < 0 && errno == EINTR)
+        while (socket_wait(&p, 1, -1) < 0 && errno == EINTR)
             ;
     }
     pthread_mutex_lock(&c->lock);
@@ -348,7 +348,7 @@ cfn_conn_readable(cfn_conn *c)
     if (c->ssl && SSL_pending(c->ssl))
         return true;
     struct pollfd p = {c->fd, POLLIN, 0};
-    return poll(&p, 1, 0) > 0;
+    return socket_wait(&p, 1, 0) > 0;
 }
 
 void
@@ -771,7 +771,7 @@ ws_can_write(CFWriteStreamRef s, CFErrorRef *error, void *info)
 {
     Pair *p = info;
     struct pollfd fd = {p->conn.fd, POLLOUT, 0};
-    return poll(&fd, 1, 0) > 0;
+    return socket_wait(&fd, 1, 0) > 0;
 }
 
 static void
