@@ -1,0 +1,28 @@
+diff --git a/crypto/poly1305/poly1305.c b/crypto/poly1305/poly1305.c
+index 8836dbf..bbd3c11 100644
+--- a/crypto/poly1305/poly1305.c
++++ b/crypto/poly1305/poly1305.c
+@@ -7,6 +7,9 @@
+  * https://www.openssl.org/source/license.html
+  */
+ 
++#if defined(__arm64e__)
++#include <ptrauth.h>
++#endif
+ #include <stdlib.h>
+ #include <string.h>
+ #include <openssl/crypto.h>
+@@ -421,6 +424,13 @@ void Poly1305_Init(POLY1305 *ctx, const unsigned char key[32])
+         ctx->func.blocks = poly1305_blocks;
+         ctx->func.emit = poly1305_emit;
+     }
++#if defined(__arm64e__)
++    else {
++        /* The assembly's pointers are unsigned; arm64e calls signed ones. */
++        ctx->func.blocks = ptrauth_sign_unauthenticated(ctx->func.blocks, ptrauth_key_function_pointer, 0);
++        ctx->func.emit = ptrauth_sign_unauthenticated(ctx->func.emit, ptrauth_key_function_pointer, 0);
++    }
++#endif
+ #endif
+ 
+     ctx->num = 0;

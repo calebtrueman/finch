@@ -153,7 +153,9 @@ start_server(void)
             close(null);
         }
         execl("/usr/bin/openssl", "openssl", "s_server", "-quiet", "-WWW", "-accept", port,
-              "-cert", certificate, "-key", key, (char *)NULL);
+              "-cert", certificate, "-key", key,
+              /* (a cipher other tests don't reach: it once crashed Finch's arm64e build) */
+              "-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305", (char *)NULL);
         _exit(127);
     }
     for (int i = 0; i < 100 && !server_ready(); i++)

@@ -16,7 +16,11 @@ if [[ "$(git -C "${src}" rev-parse HEAD)" != "${revision}" ]]; then
     echo "OpenSSL source is at a different revision; leaving it untouched." >&2
     exit 1
 fi
-if [[ -n "$(git -C "${src}" status --porcelain --untracked-files=no)" ]]; then
+# Finch's patch, and no other edits: the assembly gives poly1305.c unsigned function pointers, which arm64e refuses.
+patch="${root}/userland/corecrypto/patches/0001-poly1305-arm64e.patch"
+if [[ -z "$(git -C "${src}" status --porcelain --untracked-files=no)" ]]; then
+    git -C "${src}" apply "${patch}"
+elif ! diff -q <(git -C "${src}" diff --no-ext-diff | grep -v '^index ') <(grep -v '^index ' "${patch}") > /dev/null; then
     echo "OpenSSL source has local edits; leaving it untouched." >&2
     exit 1
 fi
