@@ -1137,6 +1137,14 @@ $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test: nsxpc-test.m nsxpc-service.m nsxpc
 	cp apps/FinchXPCTest/Info.plist $(NSXPC_APP)/Contents/Info.plist
 	codesign -f -s - -i org.finch.test.nsxpc-client $(NSXPC_APP)
 
+# ForceFeedback, with a plug-in library that stands in for IOKit's plug-in calls.
+all: $(OUT)/finch-forcefeedback-test
+$(OUT)/libforcefeedback-plugin.dylib: forcefeedback-plugin.c forcefeedback-plugin.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -dynamiclib -install_name @loader_path/libforcefeedback-plugin.dylib -o $@ $< -framework IOKit -framework CoreFoundation
+$(OUT)/finch-forcefeedback-test: forcefeedback-test.c $(OUT)/libforcefeedback-plugin.dylib
+	$(CC) $(CFLAGS) -o $@ $^ -framework ForceFeedback -framework CoreFoundation
+
 all: $(OUT)/finch-cups-test
 $(OUT)/finch-cups-test: cups-test.c
 	$(CC) $(CFLAGS) $< -lcups -o $@

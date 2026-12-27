@@ -121,6 +121,8 @@ steps=(
     "IOKit|userland/IOKit/build.sh"
     # The plug-in IOKit reaches HID devices through.
     "IOHIDLib|userland/IOKit/hidlib/build.sh"
+    # ForceFeedback: joysticks' effects, through their drivers' plug-ins
+    "ForceFeedback|userland/ForceFeedback/build.sh"
     # Finch's CoreGraphics over Skia (docs/design/COREGRAPHICS.md)
     "skia|userland/skia/build.sh"
     "CoreGraphics|userland/CoreGraphics/build.sh"

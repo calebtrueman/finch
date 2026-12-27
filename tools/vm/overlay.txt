@@ -585,3 +585,5 @@ build/userland/finch-appkit-animator-test /usr/local/bin/finch-appkit-animator-t
 build/userland/finch-javascriptcore-test /usr/local/bin/finch-javascriptcore-test
 build/userland/finch-javascriptcore-swift-test /usr/local/bin/finch-javascriptcore-swift-test
 build/userland/finch-cups-test /usr/local/bin/finch-cups-test
+build/userland/finch-forcefeedback-test /usr/local/bin/finch-forcefeedback-test
+build/userland/libforcefeedback-plugin.dylib /usr/local/bin/libforcefeedback-plugin.dylib
