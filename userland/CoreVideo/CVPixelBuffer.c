@@ -391,6 +391,8 @@ _FinchCVPixelBufferCreate(CFAllocatorRef allocator, size_t width, size_t height,
     *pixelBufferOut = NULL;
     if (!width || !height)
         return kCVReturnInvalidArgument;
+    if (width > INT32_MAX || height > INT32_MAX) /* (row bytes would wrap) */
+        return kCVReturnAllocationFailed;
     CFDictionaryRef desc;
     if (!describe(pixelFormatType, &desc))
         return kCVReturnInvalidPixelFormat;
@@ -698,8 +700,11 @@ CVPixelBufferFillExtendedPixels(CVPixelBufferRef b)
         return kCVReturnSuccess;
     CFDictionaryRef desc = _FinchCVCopyPixelFormatDescription(b->format);
     size_t bits = dict_size(desc, kCVPixelFormatBitsPerBlock, 8), bw = dict_size(desc, kCVPixelFormatBlockWidth, 1) ?: 1;
+    bool fills = desc && CFDictionaryContainsKey(desc, kCVPixelFormatFillExtendedPixelsCallback);
     if (desc)
         CFRelease(desc);
+    if (!fills)
+        return kCVReturnUnsupported;
     size_t px = (bits + 7) / 8;
     if (bw != 1 || !px)
         return kCVReturnSuccess;
@@ -735,15 +740,18 @@ CVPixelBufferIsCompatibleWithAttributes(CVPixelBufferRef b, CFDictionaryRef attr
     if (f && CFGetTypeID(f) == CFNumberGetTypeID()) {
         OSType t;
         CFNumberGetValue(f, kCFNumberSInt32Type, &t);
-        return t == b->format;
+        if (t != b->format)
+            return false;
     }
     if (f && CFGetTypeID(f) == CFArrayGetTypeID()) {
+        bool found = false;
         for (CFIndex i = 0; i < CFArrayGetCount(f); i++) {
             OSType t;
             if (CFNumberGetValue(CFArrayGetValueAtIndex(f, i), kCFNumberSInt32Type, &t) && t == b->format)
-                return true;
+                found = true;
         }
-        return false;
+        if (!found)
+            return false;
     }
     if (CFDictionaryContainsKey(attributes, kCVPixelBufferIOSurfacePropertiesKey) && !b->surface)
         return false;
@@ -756,38 +764,176 @@ CVPixelBufferWasAllocatedFromPool(CVPixelBufferRef b)
     return as_pixel(b) && b->pool;
 }
 
-/* Several attribute dictionaries made one: formats gathered into an array, the rest the later's. */
+/* --- several attribute dictionaries made one --- */
+
+static bool
+truthy(CFTypeRef v)
+{
+    int n = 0;
+    if (v && CFGetTypeID(v) == CFBooleanGetTypeID())
+        return CFBooleanGetValue(v);
+    return v && CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, kCFNumberIntType, &n) && n != 0;
+}
+
+/* v as an array: itself, or an array of it. */
+static CFArrayRef
+copy_array(CFTypeRef v)
+{
+    return CFGetTypeID(v) == CFArrayGetTypeID() ? CFRetain(v) : CFArrayCreate(NULL, &v, 1, &kCFTypeArrayCallBacks);
+}
+
+/* The values of a that b has too, in a's order. */
+static CFMutableArrayRef
+intersect(CFArrayRef a, CFArrayRef b)
+{
+    CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0; i < CFArrayGetCount(a); i++) {
+        CFTypeRef v = CFArrayGetValueAtIndex(a, i);
+        if (CFArrayContainsValue(b, CFRangeMake(0, CFArrayGetCount(b)), v))
+            CFArrayAppendValue(out, v);
+    }
+    return out;
+}
+
+/* Merges value into out under key; false when the two can't both be had. */
+static bool
+merge_value(CFMutableDictionaryRef out, CFStringRef key, CFTypeRef value)
+{
+    CFTypeRef old = CFDictionaryGetValue(out, key);
+    CFStringRef flags[] = {kCVPixelBufferCGBitmapContextCompatibilityKey, kCVPixelBufferCGImageCompatibilityKey, kCVPixelBufferOpenGLCompatibilityKey,
+                           kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, kCVPixelBufferIOSurfaceOpenGLFBOCompatibilityKey,
+                           kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey, kCVPixelBufferMetalCompatibilityKey,
+                           CFSTR("IOSurfaceWiringAssertion")};
+    for (size_t i = 0; i < sizeof flags / sizeof *flags; i++)
+        if (CFEqual(key, flags[i])) {
+            if (truthy(value))
+                CFDictionarySetValue(out, key, kCFBooleanTrue);
+            return true;
+        }
+    CFStringRef exact[] = {kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferMemoryAllocatorKey};
+    for (size_t i = 0; i < sizeof exact / sizeof *exact; i++)
+        if (CFEqual(key, exact[i])) {
+            if (old)
+                return CFEqual(old, value);
+            CFDictionarySetValue(out, key, value);
+            return true;
+        }
+    CFStringRef numbers[] = {kCVPixelBufferBytesPerRowAlignmentKey, kCVPixelBufferPlaneAlignmentKey, kCVPixelBufferExtendedPixelsLeftKey,
+                             kCVPixelBufferExtendedPixelsRightKey, kCVPixelBufferExtendedPixelsTopKey, kCVPixelBufferExtendedPixelsBottomKey};
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++)
+        if (CFEqual(key, numbers[i])) {
+            if (old) {
+                size_t a = dict_size(out, key, 0), b = 0;
+                CFNumberGetValue(value, kCFNumberLongType, &b);
+                size_t g = gcd(a, b);
+                /* (alignments: the least both divide; extended pixels: the most) */
+                long n = (long)(i < 2 ? (g ? a / g * b : 0) : (a > b ? a : b));
+                CFNumberRef merged = CFNumberCreate(NULL, kCFNumberLongType, &n);
+                CFDictionarySetValue(out, key, merged);
+                CFRelease(merged);
+            } else
+                CFDictionarySetValue(out, key, value);
+            return true;
+        }
+    if (CFEqual(key, kCVPixelBufferIOSurfacePropertiesKey) && CFGetTypeID(value) == CFDictionaryGetTypeID()) {
+        CFMutableDictionaryRef m = old ? CFDictionaryCreateMutableCopy(NULL, 0, old)
+                                       : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFIndex n = CFDictionaryGetCount(value);
+        const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1) * 2), **values = keys + n;
+        CFDictionaryGetKeysAndValues(value, keys, values);
+        bool ok = true;
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef before = CFDictionaryGetValue(m, keys[i]);
+            if (before && !CFEqual(before, values[i]))
+                ok = false;
+            CFDictionarySetValue(m, keys[i], values[i]);
+        }
+        free(keys);
+        CFDictionarySetValue(out, key, m);
+        CFRelease(m);
+        return ok;
+    }
+    if (CFEqual(key, CFSTR("CacheMode"))) {
+        CFArrayRef a = copy_array(value);
+        CFMutableArrayRef both = old ? intersect(old, a) : NULL;
+        CFDictionarySetValue(out, key, both ? both : a);
+        bool ok = !both || CFArrayGetCount(both) > 0;
+        CFRelease(a);
+        if (both)
+            CFRelease(both);
+        return ok;
+    }
+    return true; /* (anything else is dropped) */
+}
+
+/* Whether a format can be had with the compatibilities out asks for. */
+static bool
+format_allowed(CFTypeRef format, CFDictionaryRef out)
+{
+    OSType type;
+    if (CFGetTypeID(format) != CFNumberGetTypeID() || !CFNumberGetValue(format, kCFNumberSInt32Type, &type))
+        return false;
+    CFDictionaryRef desc = _FinchCVCopyPixelFormatDescription(type);
+    if (!desc)
+        return false;
+    /* (the attributes' keys and the descriptions' are the same strings) */
+    CFStringRef needed[] = {kCVPixelBufferCGBitmapContextCompatibilityKey, kCVPixelBufferCGImageCompatibilityKey,
+                            kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, kCVPixelBufferIOSurfaceOpenGLFBOCompatibilityKey,
+                            kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey};
+    bool ok = true;
+    for (size_t i = 0; i < sizeof needed / sizeof *needed; i++)
+        if (CFDictionaryContainsKey(out, needed[i]) && !truthy(CFDictionaryGetValue(desc, needed[i])))
+            ok = false;
+    CFRelease(desc);
+    return ok;
+}
+
+/* What satisfies every dictionary: the formats they all take (of all there are, if none
+ * says), least common alignments, the most extended pixels; an error if nothing does. */
 CVReturn
 CVPixelBufferCreateResolvedAttributesDictionary(CFAllocatorRef allocator, CFArrayRef attributes, CFDictionaryRef *resolvedDictionaryOut)
 {
     if (!resolvedDictionaryOut)
         return kCVReturnInvalidArgument;
     CFMutableDictionaryRef out = CFDictionaryCreateMutable(allocator, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFMutableArrayRef formats = CFArrayCreateMutable(allocator, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef formats = NULL;
+    bool ok = true;
     for (CFIndex i = 0; attributes && i < CFArrayGetCount(attributes); i++) {
         CFDictionaryRef d = CFArrayGetValueAtIndex(attributes, i);
         if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID())
             continue;
         CFIndex n = CFDictionaryGetCount(d);
-        const void **keys = malloc(sizeof(void *) * (size_t)n * 2), **values = keys + n;
+        const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1) * 2), **values = keys + n;
         CFDictionaryGetKeysAndValues(d, keys, values);
         for (CFIndex k = 0; k < n; k++) {
-            if (CFEqual(keys[k], kCVPixelBufferPixelFormatTypeKey)) {
-                CFTypeRef v = values[k];
-                if (CFGetTypeID(v) == CFArrayGetTypeID()) {
-                    for (CFIndex j = 0; j < CFArrayGetCount(v); j++)
-                        if (!CFArrayContainsValue(formats, CFRangeMake(0, CFArrayGetCount(formats)), CFArrayGetValueAtIndex(v, j)))
-                            CFArrayAppendValue(formats, CFArrayGetValueAtIndex(v, j));
-                } else if (!CFArrayContainsValue(formats, CFRangeMake(0, CFArrayGetCount(formats)), v))
-                    CFArrayAppendValue(formats, v);
-            } else
-                CFDictionarySetValue(out, keys[k], values[k]);
+            if (!CFEqual(keys[k], kCVPixelBufferPixelFormatTypeKey)) {
+                ok = merge_value(out, keys[k], values[k]) && ok;
+                continue;
+            }
+            CFArrayRef a = copy_array(values[k]);
+            CFMutableArrayRef both = formats ? intersect(formats, a) : CFArrayCreateMutableCopy(NULL, 0, a);
+            if (formats)
+                CFRelease(formats);
+            formats = both;
+            CFRelease(a);
         }
         free(keys);
     }
-    if (CFArrayGetCount(formats) > 0)
-        CFDictionarySetValue(out, kCVPixelBufferPixelFormatTypeKey, formats);
+    if (!formats) {
+        CFArrayRef all = CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes(NULL);
+        formats = CFArrayCreateMutableCopy(NULL, 0, all);
+        CFRelease(all);
+    }
+    for (CFIndex i = CFArrayGetCount(formats); i-- > 0;)
+        if (!format_allowed(CFArrayGetValueAtIndex(formats, i), out))
+            CFArrayRemoveValueAtIndex(formats, i);
+    ok = ok && CFArrayGetCount(formats) > 0;
+    CFDictionarySetValue(out, kCVPixelBufferPixelFormatTypeKey, formats);
     CFRelease(formats);
+    if (!ok) {
+        CFRelease(out);
+        return kCVReturnError;
+    }
     *resolvedDictionaryOut = out;
     return kCVReturnSuccess;
 }

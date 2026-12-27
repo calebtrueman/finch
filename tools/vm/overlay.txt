@@ -504,3 +504,4 @@ build/userland/finch-data-detection-test /usr/local/bin/finch-data-detection-tes
 build/userland/finch-pasteboard-detection-test /usr/local/bin/finch-pasteboard-detection-test
 build/userland/finch-appkit-symbol-motion-test /usr/local/bin/finch-appkit-symbol-motion-test
 build/userland/finch-coreaudio-overlay-test /usr/local/bin/finch-coreaudio-overlay-test
+build/userland/finch-corevideo-overlay-test /usr/local/bin/finch-corevideo-overlay-test

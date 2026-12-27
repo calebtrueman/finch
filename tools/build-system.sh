@@ -128,6 +128,8 @@ steps=(
     # Accelerate (vecLib: all of vDSP; vImage) on the CPU, over CoreGraphics, ColorSync and
     # CoreFoundation.
     "Accelerate|userland/Accelerate/build.sh"
+    # CoreVideo: pixel buffers, pools and the display link, with their Swift types
+    "CoreVideo|userland/CoreVideo/build.sh"
     # CoreImage: images as recipes, filters rendered on the CPU
     "CoreImage|userland/CoreImage/build.sh"
     # QuartzCore re-exports CoreImage, so link it after that framework is built.
