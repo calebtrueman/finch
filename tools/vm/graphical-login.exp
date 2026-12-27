@@ -133,7 +133,7 @@ checked {d admits 501 && ! d admits 502} only-the-user-is-admitted
 checked {who | grep -q '^adalovelace  *console'} who-is-logged-in
 checked {launchctl bootout gui/501 2>/dev/null; test $? -ne 0 && launchctl print gui/501 >/dev/null} bootout-is-refused
 # neither log nor process list nor core file has a password
-checked {! grep -rqF -f /var/root/right /var/log /private/var/run 2>/dev/null && ! grep -rqF -f /var/root/wrong /var/log /private/var/run 2>/dev/null && ! ps -axww -o command | grep -F -f /var/root/right && ! ls /cores/core.* 2>/dev/null} password-is-nowhere
+checked {! grep -rqF -D skip -f /var/root/right /var/log /private/var/run 2>/dev/null && ! grep -rqF -D skip -f /var/root/wrong /var/log /private/var/run 2>/dev/null && ! ps -axww -o command | grep -F -f /var/root/right && test -z "$(find /cores -name 'core.*' 2>/dev/null)"} password-is-nowhere
 
 if {$phase eq "first"} {
     command lo log-out
