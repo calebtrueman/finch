@@ -9,6 +9,8 @@
  */
 #import "Session.h"
 #import <Carbon/Carbon.h>
+#import <IOKit/IOMessage.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #include <signal.h>
 
 bool FWSGetInputState(FWSInputState *st);
@@ -50,16 +52,118 @@ key_pressed(EventHandlerCallRef next, EventRef event, void *info)
     return noErr;
 }
 
-void
-session_keys(void)
+/* The key that types a letter with Command down, in the layout there is now (some change to a Latin one for
+   Command). A layout without the letter has it where a US keyboard does. */
+static UInt32
+key_of(UniChar letter, UInt32 otherwise)
+{
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    CFDataRef data = source ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+    UInt32 found = otherwise;
+    for (UInt16 code = 0; data && code < 128; code++) {
+        UInt32 dead = 0;
+        UniCharCount n = 0;
+        UniChar typed[4];
+        if (UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), code, kUCKeyActionDown, cmdKey >> 8, LMGetKbdType(),
+                           kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, typed) == noErr && n == 1 && typed[0] == letter) {
+            found = code;
+            break;
+        }
+    }
+    if (source)
+        CFRelease(source);
+    return found;
+}
+
+static void
+register_keys(void)
 {
     static const UInt32 held[3] = {controlKey | cmdKey, shiftKey | cmdKey, shiftKey | optionKey | cmdKey};
+    static EventHotKeyRef keys[3];
+    UInt32 code = key_of('q', kVK_ANSI_Q);
+    for (UInt32 i = 0; i < 3; i++) {
+        if (keys[i])
+            UnregisterEventHotKey(keys[i]);
+        keys[i] = NULL;
+        RegisterEventHotKey(code, held[i], (EventHotKeyID){'sess', i + 1}, GetApplicationEventTarget(), 0, &keys[i]);
+    }
+}
+
+#define SCREENSAVER CFSTR("com.apple.screensaver")
+
+NSInteger
+session_idle(void)
+{
+    CFPreferencesAppSynchronize(SCREENSAVER);
+    id n = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("idleTime"), SCREENSAVER));
+    return [n isKindOfClass:[NSNumber class]] && [n integerValue] >= 0 ? [n integerValue] : 20 * 60;
+}
+
+void
+session_set_idle(NSInteger seconds)
+{
+    CFPreferencesSetAppValue(CFSTR("idleTime"), (__bridge CFNumberRef)@(seconds), SCREENSAVER);
+    CFPreferencesAppSynchronize(SCREENSAVER);
+}
+
+/* A film, a call or a presentation says that the display is to stay on. */
+static BOOL
+display_is_held(void)
+{
+    CFDictionaryRef status = NULL;
+    if (IOPMCopyAssertionsStatus(&status) != kIOReturnSuccess || !status)
+        return NO;
+    NSDictionary *d = CFBridgingRelease(status);
+    return [d[(__bridge NSString *)kIOPMAssertPreventUserIdleDisplaySleep] intValue] || [d[(__bridge NSString *)kIOPMAssertionTypeNoDisplaySleep] intValue];
+}
+
+static BOOL
+is_locked(void)
+{
+    FWSInputState st;
+    return FWSGetInputState(&st) && (st.flags & FWS_INPUT_LOCKED);
+}
+
+static void
+look_for_idleness(void)
+{
+    NSInteger limit = session_idle();
+    if (limit > 0 && !is_locked() && CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) >= limit &&
+        !display_is_held())
+        FWSRequestSession(FWS_SESSION_LOCK);
+}
+
+static io_connect_t power;
+
+/* Sleep waits for the answer, which is given once the screen is covered. */
+static void
+power_changed(void *info, io_service_t service, natural_t message, void *argument)
+{
+    if (message == kIOMessageSystemWillSleep) {
+        FWSRequestSession(FWS_SESSION_LOCK);
+        is_locked(); /* (its reply comes after the server has done that) */
+    }
+    if (message == kIOMessageSystemWillSleep || message == kIOMessageCanSystemSleep)
+        IOAllowPowerChange(power, (intptr_t)argument);
+}
+
+void
+session_begin(void)
+{
     EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
     InstallApplicationEventHandler(NewEventHandlerUPP(key_pressed), 1, &pressed, NULL, NULL);
-    for (UInt32 i = 0; i < 3; i++) {
-        EventHotKeyRef key;
-        RegisterEventHotKey(kVK_ANSI_Q, held[i], (EventHotKeyID){'sess', i + 1}, GetApplicationEventTarget(), 0, &key);
-    }
+    register_keys();
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged
+                                                                 object:nil queue:[NSOperationQueue mainQueue]
+                                                             usingBlock:^(NSNotification *n) { register_keys(); }];
+    NSTimer *idle = [NSTimer timerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { look_for_idleness(); }];
+    idle.tolerance = 2;
+    [[NSRunLoop mainRunLoop] addTimer:idle forMode:NSRunLoopCommonModes];
+    IONotificationPortRef port = NULL;
+    io_object_t notifier;
+    power = IORegisterForSystemPower(NULL, &port, power_changed, &notifier);
+    if (power)
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port), kCFRunLoopCommonModes);
 }
 
 /* The apps here: those with windows, shown or not, front to back, then those without. */

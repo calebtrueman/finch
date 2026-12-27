@@ -543,6 +543,7 @@ draw_power(NSPoint c)
 }
 
 - (void)choose:(NSMenuItem *)item { _chosen((int)item.tag); }
+- (void)lockAfter:(NSMenuItem *)item { session_set_idle(item.tag); }
 
 - (void)showMenu
 {
@@ -554,8 +555,20 @@ draw_power(NSPoint c)
         i.keyEquivalentModifierMask = NSEventModifierFlagCommand | (r == FWS_SESSION_LOCK ? NSEventModifierFlagControl : NSEventModifierFlagShift);
         i.target = self;
         i.tag = r;
-        if (!n)
-            [menu addItem:[NSMenuItem separatorItem]];
+        if (n)
+            continue;
+        NSMenu *after = [[NSMenu alloc] initWithTitle:@"Lock After"];
+        NSInteger now = session_idle();
+        for (NSNumber *minutes in @[ @5, @10, @20, @60, @0 ]) {
+            NSInteger m = minutes.integerValue;
+            NSString *title = !m ? @"Never" : m == 60 ? @"1 Hour" : [NSString stringWithFormat:@"%ld Minutes", (long)m];
+            NSMenuItem *choice = [after addItemWithTitle:title action:@selector(lockAfter:) keyEquivalent:@""];
+            choice.target = self;
+            choice.tag = m * 60;
+            choice.state = now == m * 60 ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+        [menu addItemWithTitle:@"Lock After" action:nil keyEquivalent:@""].submenu = after;
+        [menu addItem:[NSMenuItem separatorItem]];
     }
     _open = YES;
     [self setNeedsDisplay:YES];
@@ -716,7 +729,7 @@ power_changed(void *info)
     notify_register_dispatch(FINCH_LAUNCHER_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int t) { [me toggleLauncher]; });
 
     if (session_open())
-        session_keys();
+        session_begin();
     /* the server's desktop is Day's or Night's with the user's apps */
     FWSSetNight([[NSApp effectiveAppearance].name rangeOfString:@"Dark"].location != NSNotFound);
     [nc addObserver:self selector:@selector(screenLocked:) name:@"FinchScreenLockedNotification" object:nil];

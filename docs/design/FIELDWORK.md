@@ -401,12 +401,17 @@ without touching the compatibility stack.
   the user's (`NSWorkspace`), so the Rail doesn't slide with Reduce Motion on. Open: the
   workbench isn't in the bar until workbenches exist; the bar and the Rail keep the size
   the screen had when they started.
+- 2026-12-27: the lock also comes after 20 minutes without input (`com.apple.screensaver`'s
+  `idleTime` in seconds, 0 for never; the session menu's Lock After sets it), unless an app keeps the
+  display on, and before the computer sleeps. The session's shortcuts are where the keyboard layout has
+  Q, and follow a change of layout. Open: Finch has only the U.S. layout yet, so no other is
+  tested; the lock before sleep hasn't been seen, as nothing sleeps in the VM or on the host's
+  headless server.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;
   composed characters (dead keys, input methods) in the password; opening the last session's apps
-  again; the lock doesn't come by itself after a while, or with sleep; the shortcuts are at the Q of
-  a US keyboard, whatever the layout; no switching between users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
+  again; no switching between users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
   apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
   console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's
   domain, the console user and restarting, which the host can't.

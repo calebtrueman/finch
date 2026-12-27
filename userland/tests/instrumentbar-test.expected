@@ -42,12 +42,15 @@ OK: One is active
 One doesn't answer: 1
 asked of the login window: 0
 it quits after all: 1
-Tab, Space and the third: it asks 1
+Tab, Space and the fourth: it asks 1
 One quits: 1, asked of the login window: 2
 -- the keyboard's ways
 One again: One is active
 Control-Command-Q: asked of the login window: 4, locked 1
 locked, the keys do nothing: 0, One runs 1
+unlocked: One is active
+left alone, set to never: asked of the login window: 0
+set to two seconds: asked of the login window: 4, locked 1
 unlocked: One is active
 Shift-Command-Q: it asks 1
 Escape: One is active

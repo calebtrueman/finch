@@ -420,7 +420,7 @@ main(int argc, char **argv)
         key(" ", 49);
         usleep(600000);
         picture(@"2026-12-27-fieldwork-logout-menu.png");
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 125, .length = 1, .characters = {NSDownArrowFunctionKey},
                           .unmodified = {NSDownArrowFunctionKey}};
             FWSPostEvent(&e);
@@ -429,7 +429,7 @@ main(int argc, char **argv)
             usleep(50000);
         }
         key("\r", 36);
-        printf("Tab, Space and the third: it asks %d\n", alert_shown(bar));
+        printf("Tab, Space and the fourth: it asks %d\n", alert_shown(bar));
         key("\r", 36);
         printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(10));
 
@@ -457,6 +457,19 @@ main(int argc, char **argv)
         picture(@"2026-12-27-fieldwork-lock-covered.png");
         q(NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
         printf("locked, the keys do nothing: %d, One runs %d\n", request_after(2), runs(p1));
+        FWSUnlock();
+        wait_active(@"One", "unlocked");
+        /* nobody touches it (the bar reads the setting each time, and looks every five seconds) */
+        void (^idle)(int) = ^(int seconds) {
+          CFPreferencesSetAppValue(CFSTR("idleTime"), (__bridge CFNumberRef)@(seconds), CFSTR("com.apple.screensaver"));
+          CFPreferencesAppSynchronize(CFSTR("com.apple.screensaver"));
+        };
+        idle(0);
+        printf("left alone, set to never: asked of the login window: %d\n", request_after(9));
+        idle(2);
+        printf("set to two seconds: asked of the login window: %d, locked %d\n", request_after(15),
+               FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
+        idle(0);
         FWSUnlock();
         wait_active(@"One", "unlocked");
         q(NSEventModifierFlagCommand | NSEventModifierFlagShift);

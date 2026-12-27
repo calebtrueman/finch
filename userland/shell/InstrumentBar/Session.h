@@ -12,9 +12,14 @@ extern const int kSessionRequests[4];
 /* What a request is called in a menu. */
 NSString *session_title(int request);
 
-/* Control-Command-Q locks the screen, Shift-Command-Q asks to log out, and with Option too it doesn't
-   ask: while there's a session, whatever app is active. */
-void session_keys(void);
+/* For a bar whose session is open. Control-Command-Q locks the screen, Shift-Command-Q asks to log out, and with
+   Option too it doesn't ask, whatever app is active; Q is where the keyboard layout has it. The screen
+   also locks when nobody has touched the computer for a while, and when it sleeps. */
+void session_begin(void);
+
+/* After how many seconds without input the screen locks; 0: never. It's com.apple.screensaver's idleTime. */
+NSInteger session_idle(void);
+void session_set_idle(NSInteger seconds);
 
 /* Locks the screen, at once. Or asks the user (unless `sure`), then every app of the session to quit; when all have, the login window is
    asked to do the rest. An app that says no, or nothing, stops it. */
