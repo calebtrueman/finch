@@ -1,0 +1,57 @@
+control sizes [2, 1, 0, 3, 4] [true, true, true, true, true]
+underlines [true, false, false, false, true, false, true, true, false] true
+grid items true false true false
+payload 3 q Payload(a: 3, b: "q")
+another payload DecodingError
+a list encodingError
+dismiss DismissBehavior(role: SwiftUI.DismissBehavior.Role.interactive)
+dismiss DismissBehavior(role: SwiftUI.DismissBehavior.Role.destructive)
+menu One false 0  [] 0
+menu Two false 1  [] 0
+menu  true 0  [] 0
+menu More false 0  ["Three"] 0
+menu Label false 0  [] 0
+menu Four false 0 k [] 1179648
+one
+path automatic 0 0 m 60 0 l 60 30 l 0 30 l h
+border automatic: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+border of buttons automatic: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+inset automatic: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0], [253, 0, 0, 253], [0, 0, 0, 0], [0, 0, 0, 0]]
+path capsule 0 0 m 60 0 l 60 30 l 0 30 l h
+border capsule: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+border of buttons capsule: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+inset capsule: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0], [253, 0, 0, 253], [0, 0, 0, 0], [0, 0, 0, 0]]
+path rounded 0 0 m 60 0 l 60 30 l 0 30 l h
+border rounded: 60x30 [[208, 0, 0, 208], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [208, 0, 0, 208]]
+border of buttons rounded: 60x30 [[208, 0, 0, 208], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [208, 0, 0, 208]]
+inset rounded: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0], [253, 0, 0, 253], [0, 0, 0, 0], [0, 0, 0, 0]]
+path rounded 9 0 0 m 60 0 l 60 30 l 0 30 l h
+border rounded 9: 60x30 [[0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+border of buttons rounded 9: 60x30 [[0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+inset rounded 9: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0], [253, 0, 0, 253], [0, 0, 0, 0], [0, 0, 0, 0]]
+path circle 0 0 m 60 0 l 60 30 l 0 30 l h
+border circle: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+border of buttons circle: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+inset circle: 60x30 [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0], [253, 0, 0, 253], [0, 0, 0, 0], [0, 0, 0, 0]]
+line inside: 60x60 [[255, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+line outside: 60x60 [[0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]]
+slider 16.0
+slider ticks 18.0
+slider labels 31.0
+slider steps 18.0
+slider neutral 16.0
+slider track 6.0
+ticks 4 3 true true
+symbol true true true
+symbol scales true true
+effect scale up true
+effect scale down true
+effect scale off true
+effect pulse true
+effect bounce true
+effect removed around true
+effect removed inside true
+effect not removed true
+effect transitions true
+effect on text true
+toggle true true

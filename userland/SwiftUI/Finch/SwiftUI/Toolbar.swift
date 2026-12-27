@@ -232,7 +232,7 @@ public struct ToolbarSpacer: ToolbarContent, CustomizableToolbarContent {
 
 @available(OpenSwiftUI_v4_0, *)
 public struct ToolbarPlacement {
-    private enum Kind: Equatable, Sendable { case automatic, windowToolbar }
+    private enum Kind: Equatable, @unchecked Sendable { case automatic, windowToolbar, accessory(AnyHashable) }
     private var kind: Kind
 
     private init(_ kind: Kind) { self.kind = kind }
@@ -241,6 +241,13 @@ public struct ToolbarPlacement {
 
     @available(macOS 13.0, *)
     public static var windowToolbar: Self { .init(.windowToolbar) }
+
+    /// A bar under the toolbar, which Finch's windows don't have.
+    @available(macOS, introduced: 13.0, deprecated: 14.0, renamed: "accessoryBar")
+    public init<ID>(id: ID) where ID: Hashable { self.init(.accessory(AnyHashable(id))) }
+
+    @available(macOS 14.0, *)
+    public static func accessoryBar<ID>(id: ID) -> ToolbarPlacement where ID: Hashable { .init(.accessory(AnyHashable(id))) }
 
     var isWindowToolbar: Bool { kind == .windowToolbar || kind == .automatic }
 }
@@ -276,6 +283,7 @@ public struct ToolbarItemPlacement {
     enum Kind {
         case automatic, principal, navigation, primaryAction, secondaryAction, status
         case confirmationAction, cancellationAction, destructiveAction, keyboard
+        case accessory(AnyHashable)
     }
 
     var kind: Kind

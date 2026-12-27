@@ -230,7 +230,7 @@ struct _FinchListRows<Value: Hashable>: View {
                     .modifier(_FinchRowEditing(row: _FinchEditedRow(child)))
                     .environment(\._finchListSelectionSnapshot, selectionSnapshot)
                     .onTapGesture {
-                        if let value { selection.select(value) }
+                        if let value, child[IsSelectionEnabledTraitKey.self] { selection.select(value) }
                         keys.focus()
                     }
                     // for a ScrollViewReader: where the row is, by its id

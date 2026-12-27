@@ -219,8 +219,7 @@ struct _FinchSearchField: NSViewRepresentable {
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var parent: _FinchSearchField
         private var wasSearching = false, wasFocused = false
-        private var panel: NSPanel?
-        private var controller: NSHostingController<AnyView>?
+        private lazy var suggestionPanel = _FinchSuggestionPanel()
 
         init(_ parent: _FinchSearchField) { self.parent = parent }
 
@@ -285,38 +284,9 @@ struct _FinchSearchField: NSViewRepresentable {
             }
         }
 
-        func showSuggestions(under field: NSSearchField) {
-            guard let list = parent.suggestions, field.currentEditor() != nil, let window = field.window, window.isVisible else {
-                closeSuggestions()
-                return
-            }
-            let controller = controller ?? NSHostingController(rootView: list)
-            controller.rootView = list
-            let size = controller.host.sizeThatFits(_ProposedSize(width: nil, height: nil))
-            guard size.height > 1 else {
-                closeSuggestions()
-                return
-            }
-            let panel = panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-            if panel.contentViewController == nil {
-                panel.contentViewController = controller
-                panel.hasShadow = true
-            }
-            let below = window.convertToScreen(field.convert(field.bounds, to: nil))
-            let width = max(size.width, below.width), height = min(size.height, 400)
-            panel.setFrame(NSRect(x: below.minX, y: below.minY - height - 4, width: width, height: height), display: true)
-            if self.panel == nil { window.addChildWindow(panel, ordered: .above) }
-            self.panel = panel
-            self.controller = controller
-        }
+        func showSuggestions(under field: NSSearchField) { suggestionPanel.show(parent.suggestions, under: field) }
 
-        func closeSuggestions() {
-            guard let panel else { return }
-            panel.parent?.removeChildWindow(panel)
-            panel.orderOut(nil)
-            self.panel = nil
-            controller = nil
-        }
+        func closeSuggestions() { suggestionPanel.close() }
     }
 }
 

@@ -133,6 +133,31 @@ public struct PresentationDetent: Hashable, Sendable {
     public static func height(_ height: CGFloat) -> PresentationDetent {
         PresentationDetent(kind: .height(height))
     }
+
+    /// A height the type works out from the largest there can be.
+    public static func custom<D>(_ type: D.Type) -> PresentationDetent where D: CustomPresentationDetent {
+        PresentationDetent(kind: .custom(ObjectIdentifier(type)))
+    }
+
+    @dynamicMemberLookup
+    public struct Context {
+        public let maxDetentValue: CGFloat
+        var environment: EnvironmentValues
+
+        public subscript<T>(dynamicMember keyPath: KeyPath<EnvironmentValues, T>) -> T { environment[keyPath: keyPath] }
+    }
+}
+
+@available(*, unavailable) extension PresentationDetent.Context: Sendable {}
+
+@available(OpenSwiftUI_v4_0, *)
+public protocol CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat?
+}
+
+@available(OpenSwiftUI_v4_0, *)
+extension CustomPresentationDetent {
+    public typealias Context = PresentationDetent.Context
 }
 
 @available(OpenSwiftUI_v4_0, *)

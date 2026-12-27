@@ -279,14 +279,34 @@ struct _FinchTextField: NSViewRepresentable {
 
         weak var field: NSTextField?
 
-        func controlTextDidBeginEditing(_ obj: Notification) { parent.model.onEditingChanged(true) }
+        @MainActor private lazy var suggestions = _FinchSuggestionPanel()
+
+        @MainActor func showSuggestions() {
+            guard let field else { return }
+            suggestions.show(environment._finchSuggestionList { [weak self] completion in
+                self?.parent.model.set(completion)
+                field.stringValue = completion
+                field.currentEditor()?.string = completion
+                self?.suggestions.close()
+            }, under: field)
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            parent.model.onEditingChanged(true)
+            MainActor.assumeIsolated { showSuggestions() }
+        }
 
         func controlTextDidChange(_ obj: Notification) {
             guard let field = obj.object as? NSTextField else { return }
             parent.model.set(field.stringValue)
+            // (with what the text's new value suggests)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.showSuggestions() } }
         }
 
-        func controlTextDidEndEditing(_ obj: Notification) { parent.model.onEditingChanged(false) }
+        func controlTextDidEndEditing(_ obj: Notification) {
+            parent.model.onEditingChanged(false)
+            MainActor.assumeIsolated { suggestions.close() }
+        }
 
         @objc func commit(_ sender: NSTextField) {
             parent.model.set(sender.stringValue)

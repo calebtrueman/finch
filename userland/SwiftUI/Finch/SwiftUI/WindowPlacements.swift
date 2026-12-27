@@ -120,10 +120,11 @@ public struct WindowManagerRole: Sendable {
 
 @available(macOS 14.0, *)
 public struct DismissBehavior: Sendable {
-    var isDestructive: Bool
+    enum Role { case interactive, destructive }
+    var role: Role
 
-    public static let interactive = DismissBehavior(isDestructive: false)
-    public static let destructive = DismissBehavior(isDestructive: true)
+    public static let interactive = DismissBehavior(role: .interactive)
+    public static let destructive = DismissBehavior(role: .destructive)
 }
 
 /// Work the system wakes an app for. Finch doesn't start apps for a finished URL session, so

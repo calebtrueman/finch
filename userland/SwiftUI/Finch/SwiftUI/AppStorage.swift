@@ -295,3 +295,22 @@ extension AppStorage {
                                                 write: { setObject($0, $1, $2?.rawValue) }))
     }
 }
+
+/// A customization is kept as its JSON.
+@available(macOS 15.0, *)
+extension AppStorage {
+    public init(wrappedValue: Value = TabViewCustomization(), _ key: String, store: UserDefaults? = nil) where Value == TabViewCustomization {
+        self.init(location: UserDefaultLocation(key: key, store: store, defaultValue: wrappedValue,
+                  read: { store, key in store.data(forKey: key).flatMap { try? JSONDecoder().decode(TabViewCustomization.self, from: $0) } },
+                  write: { store, key, value in store.set(try? JSONEncoder().encode(value), forKey: key) }))
+    }
+}
+
+@available(macOS 15.0, *)
+extension AppStorage {
+    public init(wrappedValue: Value = ToolbarLabelStyle.automatic, _ key: String, store: UserDefaults? = nil) where Value == ToolbarLabelStyle {
+        self.init(location: UserDefaultLocation(key: key, store: store, defaultValue: wrappedValue,
+                                                read: { (object($0, $1) as Int?).flatMap { ToolbarLabelStyle(number: $0) } },
+                                                write: { $0.set($2.number, forKey: $1) }))
+    }
+}

@@ -247,3 +247,13 @@ extension SceneStorage {
                   })
     }
 }
+
+/// A customization is kept as its JSON.
+@available(macOS 15.0, *)
+extension SceneStorage {
+    public init(wrappedValue: Value = TabViewCustomization(), _ key: String) where Value == TabViewCustomization {
+        self.init(key: key, defaultValue: wrappedValue,
+                  read: { store, key in store.data(forKey: key).flatMap { try? JSONDecoder().decode(TabViewCustomization.self, from: $0) } },
+                  write: { store, key, value in store.set(try? JSONEncoder().encode(value), forKey: key) })
+    }
+}

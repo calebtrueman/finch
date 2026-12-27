@@ -140,6 +140,36 @@ public struct Gauge<Label, CurrentValueLabel, BoundsLabel, MarkedValueLabels>: V
         self.maximumValueLabel = maximumValueLabel()
     }
 
+    /// (No style shows the marked values' labels, as none of Apple's does on macOS.)
+    nonisolated public init<V>(value: V, in bounds: ClosedRange<V> = 0...1,
+                               @ViewBuilder label: () -> Label,
+                               @ViewBuilder currentValueLabel: () -> CurrentValueLabel,
+                               @ViewBuilder markedValueLabels: () -> MarkedValueLabels)
+        where BoundsLabel == EmptyView, V: BinaryFloatingPoint {
+        self.value = Double(value)
+        self.bounds = Double(bounds.lowerBound)...Double(bounds.upperBound)
+        self.label = label()
+        self.currentValueLabel = currentValueLabel()
+        self.minimumValueLabel = EmptyView()
+        self.maximumValueLabel = EmptyView()
+    }
+
+    /// (No style shows the marked values' labels, as none of Apple's does on macOS.)
+    nonisolated public init<V>(value: V, in bounds: ClosedRange<V> = 0...1,
+                               @ViewBuilder label: () -> Label,
+                               @ViewBuilder currentValueLabel: () -> CurrentValueLabel,
+                               @ViewBuilder minimumValueLabel: () -> BoundsLabel,
+                               @ViewBuilder maximumValueLabel: () -> BoundsLabel,
+                               @ViewBuilder markedValueLabels: () -> MarkedValueLabels)
+        where V: BinaryFloatingPoint {
+        self.value = Double(value)
+        self.bounds = Double(bounds.lowerBound)...Double(bounds.upperBound)
+        self.label = label()
+        self.currentValueLabel = currentValueLabel()
+        self.minimumValueLabel = minimumValueLabel()
+        self.maximumValueLabel = maximumValueLabel()
+    }
+
     @MainActor @preconcurrency
     public var body: some View {
         let span = bounds.upperBound - bounds.lowerBound

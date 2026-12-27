@@ -40,3 +40,23 @@ public struct CheckboxToggleStyle: ToggleStyle {
 
 @available(*, unavailable)
 extension CheckboxToggleStyle: Sendable {}
+
+/// The style a toggle has by itself: a checkbox.
+@available(macOS 10.15, *)
+public struct DefaultToggleStyle: ToggleStyle {
+    public init() {}
+
+    @MainActor
+    @preconcurrency
+    public func makeBody(configuration: Configuration) -> some View { CheckboxToggleStyle().makeBody(configuration: configuration) }
+}
+
+@available(*, unavailable)
+extension DefaultToggleStyle: Sendable {}
+
+@available(macOS 10.15, *)
+extension ToggleStyle where Self == DefaultToggleStyle {
+    @MainActor
+    @preconcurrency
+    public static var automatic: DefaultToggleStyle { .init() }
+}

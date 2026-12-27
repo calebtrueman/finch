@@ -16,6 +16,13 @@ public struct ToolbarLabelStyle: Sendable, Equatable {
 
     let kind: Kind
 
+    /// As app storage keeps it.
+    var number: Int { Int(kind.rawValue) }
+    init?(number: Int) {
+        guard let kind = UInt8(exactly: number).flatMap(Kind.init) else { return nil }
+        self.kind = kind
+    }
+
     private init(_ kind: Kind) {
         self.kind = kind
     }

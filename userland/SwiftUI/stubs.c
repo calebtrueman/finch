@@ -32,7 +32,8 @@ typedef struct { double x, y, w, h; } FinchRect;
 typedef struct { double w, h; } FinchSize;
 
 __attribute__((visibility("hidden"))) CGImageRef
-_FinchPlatformImageCreate(const char *name, void *bundle, double *scale, _Bool *isTemplate)
+_FinchPlatformImageCreate(const char *name, void *bundle, double pointSize, double weight, long symbolScale,
+                          double *scale, _Bool *isTemplate)
 {
     Class NSImageClass = objc_getClass("NSImage"), NSStringClass = objc_getClass("NSString");
     if (!NSImageClass || !NSStringClass || !name)
@@ -43,6 +44,13 @@ _FinchPlatformImageCreate(const char *name, void *bundle, double *scale, _Bool *
                                                                   str, nil);
     if (!image)
         return NULL;
+    if (!bundle) {
+        Class Configuration = objc_getClass("NSImageSymbolConfiguration");
+        id c = ((id (*)(Class, SEL, double, double, long))objc_msgSend)(Configuration, sel_registerName("configurationWithPointSize:weight:scale:"),
+                                                                      pointSize, weight, symbolScale);
+        id sized = ((id (*)(id, SEL, id))objc_msgSend)(image, sel_registerName("imageWithSymbolConfiguration:"), c);
+        image = sized ? sized : image;
+    }
     FinchSize size = ((FinchSize (*)(id, SEL))objc_msgSend)(image, sel_registerName("size"));
     FinchRect rect = {0, 0, size.w * 2, size.h * 2};
     CGImageRef cg = ((CGImageRef (*)(id, SEL, FinchRect *, id, id))objc_msgSend)(image, sel_registerName("CGImageForProposedRect:context:hints:"),

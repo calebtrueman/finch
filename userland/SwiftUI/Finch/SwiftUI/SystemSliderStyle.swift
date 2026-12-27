@@ -6,6 +6,23 @@
 
 import SwiftUICore
 
+/// The slider itself. (A view, as a style's environment isn't read.)
+private struct SliderTrack: View {
+    var configuration: Slider<SliderStyleLabel, SliderStyleValueLabel>
+    @Environment(\._finchSliderThumb) private var thumb
+
+    var body: some View {
+        let extras = configuration._finchExtras
+        if thumb == .hidden {
+            _FinchThumblessSlider(value: configuration.$value, neutral: extras?.neutral ?? 0, onEditingChanged: configuration.onEditingChanged)
+        } else {
+            // (a slider that draws its own ticks shows none for its steps)
+            _FinchSlider(value: configuration.$value, discreteValueCount: extras == nil ? configuration.discreteValueCount : 0,
+                         onEditingChanged: configuration.onEditingChanged)
+        }
+    }
+}
+
 private struct SystemSliderStyle: SliderStyle {
     func body(configuration: Slider<SliderStyleLabel, SliderStyleValueLabel>) -> some View {
         HStack(spacing: 6) {
@@ -13,8 +30,14 @@ private struct SystemSliderStyle: SliderStyle {
             if configuration.hasCustomMinMaxValueLabels {
                 configuration._minimumValueLabel
             }
-            _FinchSlider(value: configuration.$value, discreteValueCount: configuration.discreteValueCount,
-                         onEditingChanged: configuration.onEditingChanged)
+            if let extras = configuration._finchExtras, extras.hasTicks {
+                // the marks begin under the track, inside the slider's own height
+                SliderTrack(configuration: configuration)
+                    .padding(.bottom, extras.ticks.contains { $0.label != nil } ? 15 : 2)
+                    .overlay(alignment: .top) { _FinchSliderTicks(ticks: extras.ticks).padding(.top, 14) }
+            } else {
+                SliderTrack(configuration: configuration)
+            }
             if configuration.hasCustomMinMaxValueLabels {
                 configuration._maximumValueLabel
             }

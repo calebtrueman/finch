@@ -46,8 +46,7 @@ public struct _SizedShape<Content>: Shape where Content: Shape {
     }
 
     nonisolated public func path(in rect: CGRect) -> Path {
-        let origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
-        return shape.path(in: CGRect(origin: origin, size: size))
+        shape.path(in: CGRect(origin: rect.origin, size: size))
     }
 
     nonisolated public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { size }
@@ -114,6 +113,17 @@ extension Shape {
     @inlinable
     nonisolated public func symmetricDifference<Other: Shape>(_ other: Other, eoFill: Bool = false) -> some Shape {
         _ShapeSymmetricDifference(self, other, eoFill: eoFill)
+    }
+
+    /// The parts of this shape's outline inside the other, or outside it.
+    @inlinable
+    nonisolated public func lineIntersection<Other: Shape>(_ other: Other, eoFill: Bool = false) -> some Shape {
+        _ShapeLineIntersection(self, other, eoFill: eoFill)
+    }
+
+    @inlinable
+    nonisolated public func lineSubtraction<Other: Shape>(_ other: Other, eoFill: Bool = false) -> some Shape {
+        _ShapeLineSubtraction(self, other, eoFill: eoFill)
     }
 }
 
@@ -209,6 +219,56 @@ public struct _ShapeSymmetricDifference<Left, Right>: Shape where Left: Shape, R
     }
 
     nonisolated public func path(in rect: CGRect) -> Path { lhs.path(in: rect).symmetricDifference(rhs.path(in: rect), eoFill: eoFill) }
+    nonisolated public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { lhs.sizeThatFits(proposal) }
+    public typealias AnimatableData = AnimatablePair<Left.AnimatableData, Right.AnimatableData>
+    public var animatableData: AnimatableData {
+        get { AnimatablePair(lhs.animatableData, rhs.animatableData) }
+        set { lhs.animatableData = newValue.first; rhs.animatableData = newValue.second }
+    }
+}
+
+@available(OpenSwiftUI_v5_0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)
+@frozen
+public struct _ShapeLineIntersection<Left, Right>: Shape where Left: Shape, Right: Shape {
+    @usableFromInline internal var lhs: Left
+    @usableFromInline internal var rhs: Right
+    @usableFromInline internal var eoFill: Bool
+
+    @_alwaysEmitIntoClient
+    @usableFromInline
+    internal init(_ lhs: Left, _ rhs: Right, eoFill: Bool) {
+        self.lhs = lhs
+        self.rhs = rhs
+        self.eoFill = eoFill
+    }
+
+    nonisolated public func path(in rect: CGRect) -> Path { lhs.path(in: rect).lineIntersection(rhs.path(in: rect), eoFill: eoFill) }
+    nonisolated public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { lhs.sizeThatFits(proposal) }
+    public typealias AnimatableData = AnimatablePair<Left.AnimatableData, Right.AnimatableData>
+    public var animatableData: AnimatableData {
+        get { AnimatablePair(lhs.animatableData, rhs.animatableData) }
+        set { lhs.animatableData = newValue.first; rhs.animatableData = newValue.second }
+    }
+}
+
+@available(OpenSwiftUI_v5_0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)
+@frozen
+public struct _ShapeLineSubtraction<Left, Right>: Shape where Left: Shape, Right: Shape {
+    @usableFromInline internal var lhs: Left
+    @usableFromInline internal var rhs: Right
+    @usableFromInline internal var eoFill: Bool
+
+    @_alwaysEmitIntoClient
+    @usableFromInline
+    internal init(_ lhs: Left, _ rhs: Right, eoFill: Bool) {
+        self.lhs = lhs
+        self.rhs = rhs
+        self.eoFill = eoFill
+    }
+
+    nonisolated public func path(in rect: CGRect) -> Path { lhs.path(in: rect).lineSubtraction(rhs.path(in: rect), eoFill: eoFill) }
     nonisolated public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { lhs.sizeThatFits(proposal) }
     public typealias AnimatableData = AnimatablePair<Left.AnimatableData, Right.AnimatableData>
     public var animatableData: AnimatableData {

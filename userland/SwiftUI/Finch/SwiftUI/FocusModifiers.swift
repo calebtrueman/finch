@@ -219,3 +219,9 @@ extension View {
         focusedSceneValue(T.focusedValueKey, object)
     }
 }
+
+extension FocusedValue {
+    /// The object of a type that `focusedValue(_:)` put in focus.
+    @available(macOS 14.0, *)
+    public init(_ objectType: Value.Type) where Value: AnyObject, Value: Observable { self.init(Value.focusedValueKey) }
+}

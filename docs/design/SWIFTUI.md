@@ -439,3 +439,29 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     `drawingGroup` is the view itself; text renderers draw the text as it is; and the system
     font is Finch's, whose lines are less tall than SF's (13 points against 16 at the body
     size), so text isn't the size it is on macOS.
+- 2026-12-27: whole families of the public API, in `userland/SwiftUI/Finch/`. Those with a
+  drawn or printed result are compared with Apple's by the `swiftui-*-test` programs; those
+  that need a window are driven on the headless window server with Finch's frameworks only.
+  - Scrolling (transitions, phases, visibility, container-relative frames), search, focus,
+    dialogs, file panels, drag and drop, previews, split views, tabs as values, editable
+    lists, scenes and window placement, and sequence gestures.
+  - Accessibility: views' nodes go to AppKit as `NSAccessibilityElement`s, compared with the
+    tree Apple's gives. Speech and style attributes aren't in it, and Finch has no
+    accessibility server for another process to read it through.
+  - Tables: outlines, sections, `ForEach` rows. Rows aren't lazy, arrow keys and shift don't
+    select, and columns can't be dragged wider.
+  - Document groups: value and reference documents opened, edited, undone and saved. The
+    panels, autosaving of untitled documents and viewer-only launches are untested.
+  - Symbol effects animate the whole symbol: Finch's symbols have no layers, and drawing on
+    and off is appearing and disappearing. A symbol's size follows its font and image scale
+    (it was always 15 points), within a few points of Apple's; its weight doesn't widen it.
+  - Smaller pieces: slider ticks, button border shapes, context menus as values,
+    `NSHostingMenu`, sheets of hosting windows, line intersections of shapes, text input
+    suggestions, spatial events, AppKit gesture recognizers, custom detents.
+  - Kept but without effect: navigation transitions, shared toolbar backgrounds, window resize
+    anchors, background extension, section index labels, presented window styles, toolbar
+    customization by the person, menu dismissal, writing tools, `scrollInputBehavior`,
+    `scrollEdgeEffectHidden`, materials' active appearance. Background tasks never run, and
+    glass doesn't join shapes.
+  - Still missing: Core Data's fetch requests, the Touch Bar, preview modifiers, scene
+    hosting in AppKit apps, attributed text formatting definitions, immersive spaces.

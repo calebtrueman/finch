@@ -923,6 +923,74 @@ enum ShapeType {'''),
      '@available(macOS 14.0, *)\npublic protocol DocumentBaseBox<Document>: AnyObject {'),
     ('SwiftUI/App/Document/AsyncNewDocumentProvider.swift', 'struct AsyncNewDocumentProvider {',
      '@available(macOS 14.0, *)\nstruct AsyncNewDocumentProvider {'),
+    # symbol images show the symbol effects around them (Finch/SwiftUICore/SymbolEffects.swift)
+    ('SwiftUICore/View/Image/Image.swift', '''    nonisolated public static func _makeView(
+        view: _GraphValue<Self>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        var newInputs = inputs''', '''    nonisolated public static func _makeView(
+        view: _GraphValue<Self>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        _finchMakeEffects(view: view, inputs: inputs) ?? _finchMakeImage(view: view, inputs: inputs)
+    }
+
+    nonisolated static func _finchMakeImage(
+        view: _GraphValue<Self>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        var newInputs = inputs'''),
+    ('SwiftUICore/Render/SymbolEffect.swift', '''        package init() {
+            // TODO
+        }
+    }
+}
+
+extension _SymbolEffect {
+    package struct Identified''', '''        package var style: _FinchSymbolEffect.ReplaceStyle
+        package var speed: Double
+
+        package init(style: _FinchSymbolEffect.ReplaceStyle, speed: Double) {
+            self.style = style
+            self.speed = speed
+        }
+    }
+}
+
+extension _SymbolEffect {
+    package struct Identified'''),
+    # a slider's ticks, neutral value and enabled bounds (SliderTicks.swift)
+    ('SwiftUI/View/Control/Slider/Slider.swift', '''    var accessibilityValue: AccessibilityBoundedNumber?
+
+    @Environment''', '''    var accessibilityValue: AccessibilityBoundedNumber?
+    var _finchExtras: _FinchSliderExtras? = nil
+
+    @Environment'''),
+    ('SwiftUI/View/Control/Slider/Slider.swift', '''        label = SliderStyleLabel()
+        accessibilityValue = slider.accessibilityValue''', '''        label = SliderStyleLabel()
+        accessibilityValue = slider.accessibilityValue
+        _finchExtras = slider._finchExtras'''),
+    # a click that activates the window counts where a view says so (WindowInteractions.swift),
+    # and a hosting view made by a nib's subclass
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''    deinit {
+        updateRemovedState()''', '''    /// For a subclass from a nib, which knows its root view.
+    public convenience init?(coder: NSCoder, rootView: Content) {
+        self.init(rootView: rootView)
+    }
+
+    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        event.flatMap { _FinchActivationView.answer(in: self, at: $0.locationInWindow) } ?? super.acceptsFirstMouse(for: event)
+    }
+
+    deinit {
+        updateRemovedState()'''),
+    # AppKit's control size for SwiftUI's is a public initializer that may fail (BridgedTypes.swift)
+    ('SwiftUI/Integration/Graphic/AppKit/AppKitConversions.swift', '    init(_ controlSize: ControlSize) {', '    init(_finch controlSize: ControlSize) {'),
+    ('SwiftUI/Data/Environment/PlatformEnvironment.swift', 'NSControl.ControlSize(controlSize)', 'NSControl.ControlSize(_finch: controlSize)'),
+    ('SwiftUI/View/Control/ProgressView/AppKitProgressView.swift', 'NSControl.ControlSize(controlSize)', 'NSControl.ControlSize(_finch: controlSize)'),
+    # a path's description begins with its first number, not a space
+    ('OpenSwiftUI_SPI/Overlay/CoreGraphics/CGPath+OpenSwiftUI.m', 'if (path_info->description != NULL) {',
+     'if (CFStringGetLength(path_info->description) != 0) {'),
     # an identified view reports its frame where a ScrollViewReader asks (ScrollTargets.swift)
     ('SwiftUICore/View/DynamicView/IDView.swift',
      '''            var inputs = inputs
@@ -1375,7 +1443,12 @@ extension _FocusableModifier: Sendable {}'''),
      '''            #endif
             var platformScale: Double = 1
             var platformTemplate = false
+            // a symbol is as large and heavy as the text around it
+            let traits = context.textStyle?.fontTraits(in: context.environment)
+                ?? context.environment.effectiveSymbolFont.resolveTraits(in: context.environment)
+            let symbolScale = Image.HashableScale(context.environment.imageScale).glyphSize
             if let cg = name.withCString({ _FinchPlatformImageCreate($0, location.bundle.map { Unmanaged.passUnretained($0).toOpaque() },
+                                                                       Double(traits.pointSize), Double(traits.weight), symbolScale,
                                                                        &platformScale, &platformTemplate) })?.takeRetainedValue() {
                 return Image.Resolved(
                     image: GraphicsImage(
@@ -1393,7 +1466,8 @@ extension _FocusableModifier: Sendable {}'''),
         }'''),
     ('SwiftUICore/View/Image/NamedImage.swift', 'public import Foundation\n',
      'public import Foundation\n\n/* (userland/SwiftUI/stubs.c) */\n@_silgen_name("_FinchPlatformImageCreate")\n'
-     'func _FinchPlatformImageCreate(_ name: UnsafePointer<CChar>, _ bundle: UnsafeMutableRawPointer?, _ scale: UnsafeMutablePointer<Double>,'
+     'func _FinchPlatformImageCreate(_ name: UnsafePointer<CChar>, _ bundle: UnsafeMutableRawPointer?,'
+     ' _ pointSize: Double, _ weight: Double, _ symbolScale: Int, _ scale: UnsafeMutablePointer<Double>,'
      ' _ isTemplate: UnsafeMutablePointer<Bool>) -> Unmanaged<CGImage>?\n'),
     # PresentedWindowContent is Finch's, generic as Apple's is (Finch/SwiftUI/ScenesAndModifiers.swift)
     ('SwiftUI/Modifier/ViewModifier/PresentedSceneValueInputModifier.swift',

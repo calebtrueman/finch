@@ -466,8 +466,6 @@ public struct OpenDocumentAction {
     }
 }
 
-@available(*, unavailable) extension NewDocumentAction: Sendable {}
-@available(*, unavailable) extension OpenDocumentAction: Sendable {}
 
 @available(macOS 13.0, *)
 extension EnvironmentValues {

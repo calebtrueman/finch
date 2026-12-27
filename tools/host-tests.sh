@@ -65,6 +65,7 @@ COMPARE=(
     "swiftui-values-test|userland/tests/swiftui-values.pixels" "swiftui-containers-test|userland/tests/swiftui-containers.pixels"
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
+    "swiftui-pieces-test|userland/tests/swiftui-pieces.pixels"
     "swiftui-controls-test|userland/tests/swiftui-controls.pixels"
     "swiftui-accessibility-test|" "swiftui-tables-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
