@@ -102,5 +102,12 @@ FINCH_PRIVATE NSSize FinchCellTextSize(NSAttributedString *text, CGFloat width);
 /* Draw an image into rect (scaled, aligned), respecting the view's flippedness. */
 FINCH_PRIVATE void FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align,
                                         BOOL flipped, CGFloat alpha);
+/* Where that puts it. */
+FINCH_PRIVATE NSRect FinchImageRectInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align,
+                                          BOOL flipped);
+/* An image view's symbol effects (NSImageViewSymbolEffects.m): draws its image as they have it
+   now, and says whether it did. */
+FINCH_PRIVATE BOOL FinchDrawSymbolEffects(NSView *view, NSImage *image, NSRect rect, NSImageScaling scaling,
+                                          NSImageAlignment align, CGFloat alpha);
 
 #endif

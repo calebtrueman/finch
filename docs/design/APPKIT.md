@@ -917,6 +917,20 @@ draws (`userland/tests/app-test.c`).
   first). The old C functions (window lists, `NSDrawBitmap`, OpenGL's options, alerts over
   a window) are there, and pasteboard items detect what their text looks like. Tests:
   `finch-appkit-swift3-test`, `finch-appkit-small4-test`. Not yet, of what is public: symbol
-  effects (`NSImageView`; no Symbols framework), the detected links, addresses and
-  events (no DataDetection), CloudKit shares in item providers, `#Preview`, correction
+  effects and the detected links, addresses and events (both below), CloudKit shares in item providers, `#Preview`, correction
   indicators and inline predictions in the spell checker, `decodeNXColor`.
+- 2026-12-26: symbol effects on image views (`NSImageViewSymbolEffects.m`, over Symbols).
+  Bounce, pulse, breathe, scale, appear, disappear, wiggle, rotate and the replace
+  transitions animate, with speed (half to double), repeat counts, delays and continuous
+  motion. Durations, sizes and curves follow measurements of Apple's; the arriving half of
+  a replacement could not be measured and mirrors the leaving half. State behaves as Apple's:
+  an effect put on without animation only leaves its scale or hides the symbol, removing a
+  type stops its motion but keeps that state, removing all clears it, and images that aren't
+  symbols have no effects. The view redraws at 60 Hz only while something moves and can be
+  seen. macOS has no completion handlers or contexts for these methods; those are UIKit's.
+  Finch's symbols are drawn in one piece, so these differ from Apple's: by-layer effects
+  move the whole symbol; variable colour fades the whole symbol instead of running through
+  its layers; draw on and draw off fade as appear and disappear do (what Apple's does for
+  symbols without drawing data); magic replace always uses its fallback. Tests:
+  `finch-appkit-symbol-effects-test`, `finch-appkit-symbol-effects-swift-test` (both against
+  Apple's) and `finch-appkit-symbol-motion-test` (Finch's window server).

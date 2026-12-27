@@ -156,8 +156,10 @@
 
 - (void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)controlView
 {
-    FinchDrawImageInRect(_image, [self drawingRectForBounds:frame], _scaling, _alignment, [controlView isFlipped],
-                         [self isEnabled] ? 1 : 0.5);
+    NSRect r = [self drawingRectForBounds:frame];
+    CGFloat alpha = [self isEnabled] ? 1 : 0.5;
+    if (!FinchDrawSymbolEffects(controlView, _image, r, _scaling, _alignment, alpha))
+        FinchDrawImageInRect(_image, r, _scaling, _alignment, [controlView isFlipped], alpha);
 }
 
 @end

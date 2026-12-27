@@ -207,15 +207,14 @@ FinchDrawCellText(NSAttributedString *text, NSRect rect, BOOL flipped)
     [text drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine];
 }
 
-void
-FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align, BOOL flipped,
-                     CGFloat alpha)
+NSRect
+FinchImageRectInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align, BOOL flipped)
 {
     if (!image || NSIsEmptyRect(rect))
-        return;
+        return NSZeroRect;
     NSSize is = [image size];
     if (is.width <= 0 || is.height <= 0)
-        return;
+        return NSZeroRect;
     NSSize d = is;
     switch (scaling) {
     case NSImageScaleAxesIndependently:
@@ -249,8 +248,16 @@ FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImag
     CGFloat top = flipped ? rect.origin.y : NSMaxY(rect) - d.height;
     CGFloat bottom = flipped ? NSMaxY(rect) - d.height : rect.origin.y;
     CGFloat y = vy == 0 ? top : vy == 2 ? bottom : rect.origin.y + (rect.size.height - d.height) / 2;
-    [image drawInRect:NSMakeRect(round(x), round(y), d.width, d.height) fromRect:NSZeroRect
-            operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
+    return NSMakeRect(round(x), round(y), d.width, d.height);
+}
+
+void
+FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align, BOOL flipped,
+                     CGFloat alpha)
+{
+    NSRect r = FinchImageRectInRect(image, rect, scaling, align, flipped);
+    if (!NSIsEmptyRect(r))
+        [image drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
 }
 
 /* Apple's three- and nine-part image functions (NSCell.h). */

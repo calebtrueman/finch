@@ -8,7 +8,7 @@ updates this page; `tools/render-stack.sh` checks that the diagrams render.
 
 **As of 2026-12-26:** Accelerate is laid out as Apple's and has all of vDSP, vMisc
 (vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API; CoreData reads
-and writes macOS's XML and binary stores; Symbols describes symbol effects.
+and writes macOS's XML and binary stores; Symbols describes symbol effects and AppKit animates them.
 
 ## Layers
 
@@ -104,6 +104,7 @@ flowchart TB
     coremedia["CoreMedia,<br/>CoreVideo"]:::finch
     coredata["CoreData"]:::finch
     accelerate["Accelerate"]:::finch
+    symbols["Symbols"]:::finch
     ct["CoreText"]:::finch
     imageio["ImageIO"]:::finch
     colorsync["ColorSync"]:::finch
@@ -124,6 +125,7 @@ flowchart TB
     swiftui --> appkit
     appkit --> uif --> ct
     appkit --> qc --> coreimage --> cg
+    appkit --> symbols --> foundation
     appkit --> foundation
     avfoundation --> coremedia --> foundation
     avfoundation --> qc
