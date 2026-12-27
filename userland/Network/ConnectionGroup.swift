@@ -320,7 +320,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
             if isExtracted { continue }
             guard let handler, !(reject && count > maximumSize) else { continue }
             let message = Message(remote: remoteEndpoint, local: socketEndpoint(fd, peer: false),
-                                  path: NWPath.current(localEndpoint: socketEndpoint(fd, peer: false), remoteEndpoint: remoteEndpoint),
+                                  path: NWPath.connected(local: socketEndpoint(fd, peer: false) ?? remoteEndpoint, remote: remoteEndpoint),
                                   using: parameters,
                                   reply: { [weak self] content, replyMessage in
                                       self?.send(content: content, to: replyMessage.remoteEndpoint ?? remoteEndpoint, message: replyMessage) { _ in }
