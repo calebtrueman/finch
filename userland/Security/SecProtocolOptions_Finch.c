@@ -165,6 +165,30 @@ void sec_protocol_options_append_tls_ciphersuite(sec_protocol_options_t options,
 	appendNumber(options, CFSTR("ciphersuites"), ciphersuite);
 }
 
+/* The suites of each group, in the order macOS offers them (read from its ClientHello). */
+void sec_protocol_options_append_tls_ciphersuite_group(sec_protocol_options_t options, tls_ciphersuite_group_t group)
+{
+	static const uint16_t standard[] = { 0x1302, 0x1303, 0x1301, 0xc02c, 0xc02b, 0xcca9, 0xc030, 0xc02f, 0xcca8,
+	    0xc00a, 0xc009, 0xc014, 0xc013, 0 };
+	static const uint16_t compatibility[] = { 0x1302, 0x1303, 0x1301, 0x009d, 0x009c, 0x0035, 0x002f, 0xc009, 0xc00a,
+	    0xc013, 0xc014, 0xc008, 0xc012, 0x000a, 0 };
+	static const uint16_t legacy[] = { 0x1302, 0x1303, 0x1301, 0x0016, 0 };
+	static const uint16_t ats[] = { 0x1302, 0x1301, 0x1303, 0xc02c, 0xc030, 0xc02b, 0xcca9, 0xc02f, 0xcca8,
+	    0xc00a, 0xc009, 0xc014, 0xc013, 0 };
+	static const uint16_t atsCompatibility[] = { 0x1302, 0x1303, 0x1301, 0x009d, 0x009c, 0x0035, 0x002f, 0 };
+	const uint16_t *suites;
+	switch (group) {
+	case tls_ciphersuite_group_default: suites = standard; break;
+	case tls_ciphersuite_group_compatibility: suites = compatibility; break;
+	case tls_ciphersuite_group_legacy: suites = legacy; break;
+	case tls_ciphersuite_group_ats: suites = ats; break;
+	case tls_ciphersuite_group_ats_compatibility: suites = atsCompatibility; break;
+	default: return;
+	}
+	for (; *suites; suites++)
+		sec_protocol_options_append_tls_ciphersuite(options, (tls_ciphersuite_t)*suites);
+}
+
 void sec_protocol_options_add_tls_ciphersuite(sec_protocol_options_t options, SSLCipherSuite ciphersuite)
 {
 	sec_protocol_options_append_tls_ciphersuite(options, (tls_ciphersuite_t)ciphersuite);
