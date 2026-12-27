@@ -586,23 +586,27 @@ max_sample(NSInteger bps)
     BOOL premul = hasAlpha && !(_format & NSBitmapFormatAlphaNonpremultiplied);
     NSInteger ncomp = _spp - (hasAlpha ? 1 : 0), first = hasAlpha && alphaFirst ? 1 : 0;
     double a = 1;
+    /* (8-bit samples side by side, as most images have, are read here: programs ask for every pixel) */
+    const unsigned char *bytes = NULL;
+    if (!_planar && [self bitsPerSample] == 8 && !(_format & (NSBitmapFormatThirtyTwoBitLittleEndian | NSBitmapFormatFloatingPointSamples)))
+        bytes = _planes[0] + y * _bpr + x * _bpp / 8;
     if (hasAlpha)
-        a = [self _value:[self _sample:alphaFirst ? 0 : ncomp x:x y:y]];
+        a = bytes ? bytes[alphaFirst ? 0 : ncomp] / 255.0 : [self _value:[self _sample:alphaFirst ? 0 : ncomp x:x y:y]];
     CGFloat c[6];
     for (NSInteger i = 0; i < ncomp; i++) {
-        double v = [self _value:[self _sample:first + i x:x y:y]];
+        double v = bytes ? bytes[first + i] / 255.0 : [self _value:[self _sample:first + i x:x y:y]];
         if (premul)
             v = a > 0 ? v / a : 0;
         c[i] = v;
     }
     c[ncomp] = a;
     NSString *name = [self colorSpaceName];
-    if ([name isEqualToString:NSDeviceBlackColorSpace] || [name isEqualToString:NSCalibratedBlackColorSpace])
-        c[0] = 1 - c[0];
     if ([name isEqualToString:NSDeviceRGBColorSpace])
         return [NSColor colorWithDeviceRed:c[0] green:c[1] blue:c[2] alpha:c[3]];
     if ([name isEqualToString:NSCalibratedRGBColorSpace])
         return [NSColor colorWithCalibratedRed:c[0] green:c[1] blue:c[2] alpha:c[3]];
+    if ([name isEqualToString:NSDeviceBlackColorSpace] || [name isEqualToString:NSCalibratedBlackColorSpace])
+        c[0] = 1 - c[0];
     if (([name isEqualToString:NSDeviceWhiteColorSpace] || [name isEqualToString:NSDeviceBlackColorSpace]) && [self bitsPerSample] >= 8)
         return [NSColor colorWithDeviceWhite:c[0] alpha:c[1]];  /* (Apple's reads fewer bits as calibrated) */
     if ([name isEqualToString:NSCalibratedWhiteColorSpace] || [name isEqualToString:NSCalibratedBlackColorSpace] ||

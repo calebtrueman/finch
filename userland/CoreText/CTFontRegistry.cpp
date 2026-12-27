@@ -9,6 +9,7 @@
  */
 #include "CTRegistry.h"
 #include "../fonts/FinchFonts.h"
+#include <algorithm>
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
@@ -290,7 +291,7 @@ CTFontRegistryRegisteredNames(void)
 
 /* An installed face: its file, or for a collection's later face that face as a file of its own. */
 static CGFontRef
-font_at(const CTInstalledFont &face)
+load_font_at(const CTInstalledFont &face)
 {
     CGDataProviderRef p = CGDataProviderCreateWithFilename(face.path.c_str());
     if (p && face.face) {
@@ -310,6 +311,44 @@ font_at(const CTInstalledFont &face)
     CGFontRef f = p ? CGFontCreateWithDataProvider(p) : NULL;
     if (p)
         CFRelease(p);
+    return f;
+}
+
+/* The same, keeping the fonts used last: programs make the same few again and again, and
+   reading a file of megabytes each time is slow. */
+static CGFontRef
+font_at(const CTInstalledFont &face)
+{
+    struct Kept {
+        std::string path;
+        decltype(face.face) index;
+        CGFontRef font;
+    };
+    static pthread_mutex_t kept_lock = PTHREAD_MUTEX_INITIALIZER;
+    static std::vector<Kept> *kept = new std::vector<Kept>;   /* the latest at the end */
+    pthread_mutex_lock(&kept_lock);
+    for (size_t i = 0; i < kept->size(); i++) {
+        if ((*kept)[i].index != face.face || (*kept)[i].path != face.path)
+            continue;
+        std::rotate(kept->begin() + (ptrdiff_t)i, kept->begin() + (ptrdiff_t)i + 1, kept->end());
+        CGFontRef f = (CGFontRef)CFRetain(kept->back().font);
+        pthread_mutex_unlock(&kept_lock);
+        return f;
+    }
+    pthread_mutex_unlock(&kept_lock);
+    CGFontRef f = load_font_at(face);
+    if (!f)
+        return NULL;
+    CGFontRef old = NULL;
+    pthread_mutex_lock(&kept_lock);
+    if (kept->size() >= 16) {
+        old = kept->front().font;
+        kept->erase(kept->begin());
+    }
+    kept->push_back({face.path, face.face, (CGFontRef)CFRetain(f)});
+    pthread_mutex_unlock(&kept_lock);
+    if (old)
+        CFRelease(old);
     return f;
 }
 
