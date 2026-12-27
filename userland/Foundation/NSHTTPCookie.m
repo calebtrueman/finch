@@ -311,6 +311,16 @@ default_path(NSURL *url)
 
 #pragma mark - Storage
 
+/* WebKit takes a storage's first variable (_internal) and asks it for notifications about that storage's cookies. Finch's storages
+ * always post them (-_changed). */
+__attribute__((visibility("default")))
+@interface NSHTTPCookieStorageInternal : NSObject
+@end
+
+@implementation NSHTTPCookieStorageInternal
+- (void)registerForPostingNotificationsWithContext:(NSHTTPCookieStorage *)storage {}
+@end
+
 @implementation NSHTTPCookieStorage {
     NSMutableArray<NSHTTPCookie *> *_cookies;
     NSHTTPCookieAcceptPolicy _policy;
@@ -398,6 +408,7 @@ static NSHTTPCookieStorage *replaced_storage;
 - (instancetype)_initWithFile:(NSString *)file
 {
     if ((self = [super init])) {
+        _internal = [[NSHTTPCookieStorageInternal alloc] init];
         _cookies = [[NSMutableArray alloc] init];
         _policy = NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain;
         _file = [file copy];
@@ -412,6 +423,7 @@ static NSHTTPCookieStorage *replaced_storage;
 
 - (void)dealloc
 {
+    [_internal release];
     [_cookies release];
     [_file release];
     [_added release];

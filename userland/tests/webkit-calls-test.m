@@ -235,6 +235,72 @@ xslt(void)
     xmlFree(text);
 }
 
+/* Requests, credentials and protection spaces as property lists, and made again from them: what they say, by name. */
+@interface NSObject (WebKitPropertyLists)
+- (NSDictionary *)_webKitPropertyListData;
+- (id)_initWithWebKitPropertyListData:(NSDictionary *)list;
+@end
+
+static void
+as_property_list(const char *what, id object, NSArray<NSString *> *keys)
+{
+    NSDictionary *d = [object _webKitPropertyListData];
+    printf("%s:", what);
+    for (NSString *key in keys) {
+        id v = d[key];
+        if ([v isKindOfClass:[NSDictionary class]]) {
+            NSMutableArray *all = [NSMutableArray array];
+            for (NSString *k in [[v allKeys] sortedArrayUsingSelector:@selector(compare:)])
+                [all addObject:[NSString stringWithFormat:@"%@=%@", k, [v[k] isKindOfClass:[NSArray class]] ? [v[k] componentsJoinedByString:@"|"] : v[k]]];
+            v = [NSString stringWithFormat:@"{%@}", [all componentsJoinedByString:@" "]];
+        } else if ([v isKindOfClass:[NSData class]])
+            v = [[NSString alloc] initWithData:v encoding:NSUTF8StringEncoding];
+        printf(" %s=%s", key.UTF8String, [v description].UTF8String ?: "-");
+    }
+    Class cls = [object isKindOfClass:[NSURLRequest class]] ? [NSURLRequest class] : [object class];
+    id again = [[cls alloc] _initWithWebKitPropertyListData:d];
+    printf("; again %d\n", [again isEqual:object]);
+}
+
+static void
+property_lists(void)
+{
+    NSURL *url = [NSURL URLWithString:@"http://localhost/a?b"];
+    NSArray *keys = @[ @"URL", @"mainDocumentURL", @"timeout", @"cachePolicy", @"shouldHandleHTTPCookies", @"allowCellular", @"networkServiceType",
+                       @"attribution", @"assumesHTTP3Capable", @"allowsExpensiveNetworkAccess", @"allowsConstrainedNetworkAccess",
+                       @"requiresDNSSECValidation", @"isMutable", @"body", @"protocolProperties", @"useEnhancedPrivacyMode", @"blockTrackers" ];
+    as_property_list("request", [NSURLRequest requestWithURL:url], keys);
+    as_property_list("no URL", [[NSURLRequest alloc] init], keys);
+    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:url];
+    r.HTTPMethod = @"POST";
+    [r setValue:@"b" forHTTPHeaderField:@"X-A"];
+    [r addValue:@"c" forHTTPHeaderField:@"X-A"];
+    r.HTTPBody = [@"hello" dataUsingEncoding:NSUTF8StringEncoding];
+    r.mainDocumentURL = url;
+    r.timeoutInterval = 9;
+    r.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    r.HTTPShouldHandleCookies = NO;
+    r.allowsCellularAccess = r.allowsExpensiveNetworkAccess = r.allowsConstrainedNetworkAccess = NO;
+    r.networkServiceType = NSURLNetworkServiceTypeVideo;
+    r.assumesHTTP3Capable = r.requiresDNSSECValidation = YES;
+    r.attribution = NSURLRequestAttributionUser;
+    [NSURLProtocol setProperty:@"v" forKey:@"k" inRequest:r];
+    as_property_list("changed request", r, [keys arrayByAddingObjectsFromArray:@[ @"isHTTP", @"httpMethod", @"headerFields" ]]);
+    keys = @[ @"persistence", @"type", @"user", @"password" ];
+    as_property_list("password", [NSURLCredential credentialWithUser:@"u" password:@"p" persistence:NSURLCredentialPersistenceNone], keys);
+    as_property_list("permanent", [NSURLCredential credentialWithUser:@"u" password:@"p" persistence:NSURLCredentialPersistencePermanent], keys);
+    keys = @[ @"host", @"port", @"realm", @"scheme", @"type" ];
+    for (NSString *method in @[ NSURLAuthenticationMethodDefault, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+                                NSURLAuthenticationMethodHTMLForm, NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate,
+                                NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodServerTrust ])
+        as_property_list(method.UTF8String, [[NSURLProtectionSpace alloc] initWithHost:@"h" port:80 protocol:@"http" realm:@"r" authenticationMethod:method], keys);
+    for (NSString *protocol in @[ @"https", @"ftp" ])
+        as_property_list(protocol.UTF8String, [[NSURLProtectionSpace alloc] initWithHost:@"h" port:80 protocol:protocol realm:nil authenticationMethod:nil], keys);
+    for (NSString *type in @[ NSURLProtectionSpaceHTTPProxy, NSURLProtectionSpaceHTTPSProxy, NSURLProtectionSpaceFTPProxy, NSURLProtectionSpaceSOCKSProxy ])
+        as_property_list([@"proxy " stringByAppendingString:type].UTF8String,
+                         [[NSURLProtectionSpace alloc] initWithProxyHost:@"h" port:80 type:type realm:nil authenticationMethod:nil], keys);
+}
+
 int
 main(void)
 {
@@ -259,6 +325,7 @@ main(void)
         xslt();
         captures();
         restrictions();
+        property_lists();
     }
     return 0;
 }

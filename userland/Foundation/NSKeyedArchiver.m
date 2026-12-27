@@ -590,6 +590,12 @@ decode_root(NSData *data, NSSet *classes, BOOL secure, NSError **error)
     return decode_root(data, classes, YES, error);
 }
 
+/* (for WebKit; Finch's decoding is as strict without being asked) */
++ (id)_strictlyUnarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError **)error
+{
+    return decode_root(data, classes, YES, error);
+}
+
 + (NSArray *)unarchivedArrayOfObjectsOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error
 {
     return [self unarchivedArrayOfObjectsOfClasses:[NSSet setWithObject:cls] fromData:data error:error];

@@ -241,6 +241,13 @@ close_event_group(CFRunLoopObserverRef observer, CFRunLoopActivity activity, voi
     if (self->_autoGroup && self->_level == 1) [self endUndoGrouping];
 }
 
+/* Closes the event's group now, for who doesn't wait for the run loop (WebKit). */
+- (void)_processEndOfEventNotification:(NSNotification *)notification
+{
+    if (_autoGroup && _level == 1)
+        [self endUndoGrouping];
+}
+
 /* With groupsByEvent, the first registration opens a group the run loop
  * closes when this pass ends. */
 - (void)openEventGroupIfNeeded

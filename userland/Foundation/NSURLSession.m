@@ -130,6 +130,19 @@ static _Atomic(double) default_timeout = 60;
     }
 }
 
+/* What programs have put there, as far as it can go into a property list. */
+- (NSDictionary *)_finchProtocolProperties
+{
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    @synchronized(self) {
+        for (NSString *key in _properties)
+            if (![key hasPrefix:@"_Finch"] &&
+                [NSPropertyListSerialization propertyList:_properties[key] isValidForFormat:NSPropertyListBinaryFormat_v1_0])
+                all[key] = _properties[key];
+    }
+    return all;
+}
+
 - (void)_finchCopyTo:(NSURLRequest *)r
 {
     r->_URL = [_URL copy];

@@ -138,6 +138,38 @@ same(id a, id b)
                   persistence:(NSURLCredentialPersistence)[coder decodeIntegerForKey:@"persistence"]];
 }
 
+/*
+ * The credential as property list objects (and a trust), for WebKit's processes. The persistence and the types are
+ * CFNetwork's numbers: 1 is none, and so on; 0 is a password, 1 a server's trust, 3 a client's certificate. WebKit
+ * doesn't pass an identity, so a certificate's stays behind.
+ */
+- (NSDictionary *)_webKitPropertyListData
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    d[@"persistence"] = @((int)_persistence + 1);
+    d[@"type"] = @(_trust ? 1 : _identity ? 3 : _user || _password ? 0 : 1);
+    d[@"user"] = _user;
+    d[@"password"] = _password;
+    if (_user || _password)
+        d[@"useKeychain"] = @NO;
+    d[@"trust"] = (id)_trust;
+    return d;
+}
+
+- (instancetype)_initWithWebKitPropertyListData:(NSDictionary *)d
+{
+    id user = d[@"user"], password = d[@"password"], persistence = d[@"persistence"], trust = d[@"trust"];
+    NSInteger n = [persistence isKindOfClass:[NSNumber class]] ? [persistence integerValue] - 1 : 0;
+    if (n < NSURLCredentialPersistenceNone || n > NSURLCredentialPersistenceSynchronizable)
+        n = NSURLCredentialPersistenceNone;
+    if ((self = [self initWithUser:(NSString *_Nonnull)([user isKindOfClass:[NSString class]] ? user : nil)
+                          password:(NSString *_Nonnull)([password isKindOfClass:[NSString class]] ? password : nil)
+                       persistence:(NSURLCredentialPersistence)n]) &&
+        trust && CFGetTypeID((CFTypeRef)trust) == SecTrustGetTypeID())
+        _trust = (SecTrustRef)CFRetain((CFTypeRef)trust);
+    return self;
+}
+
 @end
 
 #pragma mark - NSURLProtectionSpace
@@ -254,6 +286,60 @@ same(id a, id b)
                              realm:[coder decodeObjectOfClass:[NSString class] forKey:@"realm"]
               authenticationMethod:[coder decodeObjectOfClass:[NSString class] forKey:@"authenticationMethod"]]))
         _proxyType = [proxy copy];
+    return self;
+}
+
+/* CFNetwork's numbers for kinds of server and ways to authenticate, which start at 1. */
+static NSArray<NSString *> *
+server_kinds(void)
+{
+    return @[ @"http", @"https", @"ftp", @"ftps", NSURLProtectionSpaceHTTPProxy, NSURLProtectionSpaceHTTPSProxy,
+              NSURLProtectionSpaceFTPProxy, NSURLProtectionSpaceSOCKSProxy ];
+}
+
+static NSArray<NSString *> *
+authentication_kinds(void)
+{
+    return @[ NSURLAuthenticationMethodDefault, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+              NSURLAuthenticationMethodHTMLForm, NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate,
+              NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodServerTrust, @"", NSURLAuthenticationMethodOAuth ];
+}
+
+/* The space as property list objects (and a trust), for WebKit's processes. */
+- (NSDictionary *)_webKitPropertyListData
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSUInteger type = [server_kinds() indexOfObject:_proxyType ?: _protocol ?: @"" inRange:NSMakeRange(_proxyType ? 4 : 0, 4)];
+    NSUInteger scheme = [authentication_kinds() indexOfObject:_method];
+    d[@"host"] = _host;
+    d[@"port"] = @(_port);
+    d[@"realm"] = _realm;
+    d[@"type"] = @(type == NSNotFound ? 1 : (int)type + 1);
+    d[@"scheme"] = @(scheme == NSNotFound ? 1 : (int)scheme + 1);
+    d[@"trust"] = (id)_trust;
+    d[@"distnames"] = _distinguishedNames;
+    return d;
+}
+
+- (instancetype)_initWithWebKitPropertyListData:(NSDictionary *)d
+{
+    id host = d[@"host"], realm = d[@"realm"], port = d[@"port"], trust = d[@"trust"], names = d[@"distnames"];
+    id type = d[@"type"], scheme = d[@"scheme"];
+    NSUInteger t = [type isKindOfClass:[NSNumber class]] ? [type unsignedIntegerValue] - 1 : 0;
+    NSUInteger m = [scheme isKindOfClass:[NSNumber class]] ? [scheme unsignedIntegerValue] - 1 : 0;
+    NSString *kind = server_kinds()[t < server_kinds().count ? t : 0];
+    if ((self = [self initWithHost:[host isKindOfClass:[NSString class]] ? host : @""
+                              port:[port isKindOfClass:[NSNumber class]] ? [port integerValue] : 0
+                          protocol:t < 4 ? kind : nil
+                             realm:[realm isKindOfClass:[NSString class]] ? realm : nil
+              authenticationMethod:authentication_kinds()[m < authentication_kinds().count ? m : 0]])) {
+        if (t >= 4 && t < 8)
+            _proxyType = [kind copy];
+        if (trust && CFGetTypeID((CFTypeRef)trust) == SecTrustGetTypeID())
+            _trust = (SecTrustRef)CFRetain((CFTypeRef)trust);
+        if ([names isKindOfClass:[NSArray class]])
+            _distinguishedNames = [names copy];
+    }
     return self;
 }
 

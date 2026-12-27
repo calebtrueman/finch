@@ -241,6 +241,9 @@
 - (NSURLRequest *)originalRequest { return _original; }
 - (NSURLRequest *)currentRequest { return _current; }
 
+/* Where cookie storages and the like do their waiting: Finch's do none, so any run loop that runs will do. */
++ (NSRunLoop *)resourceLoaderRunLoop { return [NSRunLoop mainRunLoop]; }
+
 - (void)scheduleInRunLoop:(NSRunLoop *)aRunLoop forMode:(NSRunLoopMode)mode
 {
     if (aRunLoop && mode)

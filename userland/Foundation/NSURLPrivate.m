@@ -78,6 +78,134 @@ KEPT_FLAG(_allowPrivateAccessTokensForThirdParty, _setAllowPrivateAccessTokensFo
 KEPT_FLAG(_allowOnlyPartitionedCookies, _setAllowOnlyPartitionedCookies)
 KEPT_FLAG(_isWebSearchContent, _setWebSearchContent)
 
+/* The wishes above under the names they have in the dictionary below. */
+static NSDictionary *
+webkit_flags(void)
+{
+    static NSDictionary *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      names = [@{
+          @"useEnhancedPrivacyMode" : @"_FinchEnhancedPrivacyMode", @"preventHSTSStorage" : @"_Finch_preventHSTSStorage",
+          @"ignoreHSTS" : @"_Finch_ignoreHSTS", @"prohibitPrivacyProxy" : @"_Finch_prohibitPrivacyProxy",
+          @"privacyProxyFailClosed" : @"_Finch_privacyProxyFailClosed",
+          @"privacyProxyFailClosedForUnreachableHosts" : @"_Finch_privacyProxyFailClosedForUnreachableHosts",
+          @"privacyProxyFailClosedForUnreachableNonMainHosts" : @"_Finch_privacyProxyFailClosedForUnreachableNonMainHosts",
+          @"privacyProxyStrictFailClosed" : @"_Finch_privacyProxyStrictFailClosed", @"blockTrackers" : @"_Finch_blockTrackers",
+          @"allowPrivateAccessTokensForThirdParty" : @"_Finch_allowPrivateAccessTokensForThirdParty",
+          @"allowOnlyPartitionedCookies" : @"_Finch_allowOnlyPartitionedCookies",
+          @"isWebSearchContent" : @"_Finch_isWebSearchContent", @"schemeWasUpgradedDueToDynamicHSTS" : @"_FinchUpgradedByHSTS"
+      } retain];
+    });
+    return names;
+}
+
+/*
+ * The request as property list objects (and its URLs), which is how WebKit's processes pass one to each other.
+ * What Finch's requests don't have (boxed proxies, time windows, priorities) isn't in it, and WebKit takes that as
+ * unset. A body stream can't be passed: WebKit sends bodies by itself.
+ */
+- (NSDictionary *)_webKitPropertyListData
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    d[@"isMutable"] = @([self isKindOfClass:[NSMutableURLRequest class]]);
+    d[@"URL"] = self.URL;
+    d[@"mainDocumentURL"] = self.mainDocumentURL;
+    d[@"timeout"] = @(self.timeoutInterval);
+    d[@"cachePolicy"] = @(self.cachePolicy);
+    d[@"shouldHandleHTTPCookies"] = @(self.HTTPShouldHandleCookies);
+    d[@"allowCellular"] = @(self.allowsCellularAccess);
+    d[@"networkServiceType"] = @((int)self.networkServiceType);
+    d[@"attribution"] = @(self.attribution);
+    d[@"assumesHTTP3Capable"] = @(self.assumesHTTP3Capable);
+    if (!self.allowsExpensiveNetworkAccess)
+        d[@"allowsExpensiveNetworkAccess"] = @NO;
+    if (!self.allowsConstrainedNetworkAccess)
+        d[@"allowsConstrainedNetworkAccess"] = @NO;
+    if (@available(macOS 26.1, *))
+        if (self.allowsUltraConstrainedNetworkAccess)
+            d[@"allowsUCA"] = @YES;
+    if (self.requiresDNSSECValidation)
+        d[@"requiresDNSSECValidation"] = @YES;
+    NSDictionary *fields = self.allHTTPHeaderFields;
+    if (fields || ![self.HTTPMethod isEqualToString:@"GET"] || [[self.URL.scheme lowercaseString] hasPrefix:@"http"]) {
+        NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+        for (NSString *name in fields)
+            headers[name] = @[ fields[name] ];
+        d[@"isHTTP"] = @YES;
+        d[@"httpMethod"] = self.HTTPMethod;
+        d[@"headerFields"] = headers;
+    }
+    d[@"body"] = self.HTTPBody;
+    d[@"contentDispositionEncodingFallbackArray"] = self.contentDispositionEncodingFallbackArray;
+    NSDictionary *flags = webkit_flags();
+    for (NSString *name in flags)
+        d[name] = @([[self _finchPropertyForKey:flags[name]] boolValue]);
+    NSDictionary *others = [self _finchProtocolProperties];
+    if (others.count)
+        d[@"protocolProperties"] = others;
+    return d;
+}
+
+/* (it comes from another process: whatever has the wrong type is left out) */
+- (instancetype)_initWithWebKitPropertyListData:(NSDictionary *)d
+{
+    id (^get)(NSString *, Class) = ^id(NSString *key, Class kind) {
+      id value = d[key];
+      return [value isKindOfClass:kind] ? value : nil;
+    };
+    Class number = [NSNumber class], string = [NSString class];
+    NSNumber *n;
+    NSMutableURLRequest *r = [[NSMutableURLRequest alloc] initWithURL:(NSURL *_Nonnull)get(@"URL", [NSURL class])];
+    r.mainDocumentURL = get(@"mainDocumentURL", [NSURL class]);
+    if ((n = get(@"timeout", number)))
+        r.timeoutInterval = n.doubleValue;
+    if ((n = get(@"cachePolicy", number)))
+        r.cachePolicy = n.unsignedIntegerValue;
+    if ((n = get(@"shouldHandleHTTPCookies", number)))
+        r.HTTPShouldHandleCookies = n.boolValue;
+    if ((n = get(@"allowCellular", number)))
+        r.allowsCellularAccess = n.boolValue;
+    if ((n = get(@"networkServiceType", number)))
+        r.networkServiceType = n.unsignedIntegerValue;
+    if ((n = get(@"attribution", number)))
+        r.attribution = n.unsignedIntegerValue;
+    if ((n = get(@"assumesHTTP3Capable", number)))
+        r.assumesHTTP3Capable = n.boolValue;
+    if ((n = get(@"allowsExpensiveNetworkAccess", number)))
+        r.allowsExpensiveNetworkAccess = n.boolValue;
+    if ((n = get(@"allowsConstrainedNetworkAccess", number)))
+        r.allowsConstrainedNetworkAccess = n.boolValue;
+    if (@available(macOS 26.1, *))
+        if ((n = get(@"allowsUCA", number)))
+            r.allowsUltraConstrainedNetworkAccess = n.boolValue;
+    if ((n = get(@"requiresDNSSECValidation", number)))
+        r.requiresDNSSECValidation = n.boolValue;
+    if (get(@"httpMethod", string))
+        r.HTTPMethod = (NSString *_Nonnull)get(@"httpMethod", string);
+    NSDictionary *headers = get(@"headerFields", [NSDictionary class]);
+    for (NSString *name in headers) {
+        id value = headers[name];
+        for (NSString *one in [value isKindOfClass:[NSArray class]] ? value : @[ value ])
+            if ([name isKindOfClass:string] && [one isKindOfClass:string])
+                [r addValue:one forHTTPHeaderField:name];
+    }
+    r.HTTPBody = get(@"body", [NSData class]);
+    [r _setProperty:get(@"contentDispositionEncodingFallbackArray", [NSArray class]) forKey:@"_FinchContentDispositionEncodings"];
+    NSDictionary *flags = webkit_flags();
+    for (NSString *name in flags)
+        if ([get(name, number) boolValue])
+            [r _finchSetProperty:@YES forKey:flags[name]];
+    NSDictionary *others = get(@"protocolProperties", [NSDictionary class]);
+    for (NSString *key in others)
+        if ([key isKindOfClass:string] && ![key hasPrefix:@"_Finch"])
+            [r _finchSetProperty:others[key] forKey:key];
+    if ((self = [self init]))
+        [self _finchAdopt:r];
+    [r release];
+    return self;
+}
+
 @end
 
 @implementation NSMutableURLRequest (CFNetworkPrivate)
