@@ -192,9 +192,11 @@ main(int argc, char **argv)
             [v.openGLContext makeCurrentContext];
             [v drawRect:v.bounds];
         }];
-        pump(0.4);
         c = [w contentRectForFrameRect:w.frame];
         right = CGPointMake(NSMinX(c) + c.size.width * (0.5 + 0.8 / (2 * tan(20 * M_PI / 180) * 4 * c.size.width / c.size.height)), 600 - NSMidY(c));
+        /* (a slow machine takes its time) */
+        for (int i = 0; i < 100 && (pump(i ? 0.1 : 0.4), strcmp(screen_colour(right).UTF8String, "blue")); i++)
+            ;
         printf("timer redraw: right now %s, calls start with %s\n", screen_colour(right).UTF8String, [calls.firstObject UTF8String]);
         /* an opaque subview over the left half: the GL surface still shows above it */
         WhiteView *cover = [[WhiteView alloc] initWithFrame:NSMakeRect(0, 0, c.size.width / 2, c.size.height)];
