@@ -602,6 +602,19 @@ CFDateRef SecCertificateCopyNotValidAfterDate(SecCertificateRef c)
 	    ? CFDateCreate(NULL, asn1Time(X509_get0_notAfter(((Certificate *)c)->cert)))
 	    : NULL;
 }
+/* Private, as Apple's (CUPS uses them). */
+extern const CFStringRef kSecUseSystemKeychainAlways;
+const CFStringRef kSecUseSystemKeychainAlways = CFSTR("u_SystemKeychainAlways");
+CFAbsoluteTime SecCertificateNotValidBefore(SecCertificateRef c);
+CFAbsoluteTime SecCertificateNotValidBefore(SecCertificateRef c)
+{
+	return valid(c, SecCertificateGetTypeID()) ? asn1Time(X509_get0_notBefore(((Certificate *)c)->cert)) : 0;
+}
+CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef c);
+CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef c)
+{
+	return valid(c, SecCertificateGetTypeID()) ? asn1Time(X509_get0_notAfter(((Certificate *)c)->cert)) : 0;
+}
 /* Private, as Apple's: a certificate's CA flag (basic constraints), whether it issued
    itself, and whether it's valid at a time. */
 bool SecCertificateIsCA(SecCertificateRef c)

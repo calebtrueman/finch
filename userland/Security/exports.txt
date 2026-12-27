@@ -618,3 +618,8 @@ _oidStateOrProvinceName
 _oidSubjectAltName
 _oidSubjectInfoAccess
 _oidSubjectKeyIdentifier
+_SSLSetDHEEnabled
+_SSLGetDHEEnabled
+_SecCertificateNotValidBefore
+_SecCertificateNotValidAfter
+_kSecUseSystemKeychainAlways

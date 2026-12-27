@@ -41,6 +41,7 @@ struct SSLContext {
 	SSLProtocol minVersion, maxVersion;
 	bool options[10];
 	bool authReported, verify, allowAnyRoot, allowExpired;
+	bool dhe;                   /* DHE suites are offered too */
 	SSLSessionState state;
 	CFArrayRef certificates;   /* identity, then intermediates */
 	SSLAuthenticate clientAuth;
@@ -838,30 +839,76 @@ cipher_ctx(void)
 	return ctx;
 }
 
+/* What Secure Transport says it supports, in its order. (OpenSSL lacks some of the weakest:
+ * those are never agreed on.) */
+static const SSLCipherSuite supported[] = {
+	0xc02c, 0xc02b, 0xc024, 0xc023, 0xc00a, 0xc009, 0xc008, 0xc030, 0xc02f, 0xc028,
+	0xc027, 0xc014, 0xc013, 0xc012, 0xc02e, 0xc02d, 0xc026, 0xc025, 0xc005, 0xc004,
+	0xc003, 0xc032, 0xc031, 0xc02a, 0xc029, 0xc00f, 0xc00e, 0xc00d, 0x009f, 0x009e,
+	0x006b, 0x0067, 0x0039, 0x0033, 0x0016, 0x009d, 0x009c, 0x003d, 0x003c, 0x0035,
+	0x002f, 0x000a, 0x1301, 0x1302, 0x1303, 0x00a7, 0x00a6, 0x006c, 0x006d, 0x0034,
+	0x003a, 0x001b, 0xc006, 0xc010, 0xc001, 0xc00b, 0x00af, 0x00ae, 0x008d, 0x008c,
+	0x008b, 0x00b1, 0x00b0, 0x002c, 0x003b, 0x0002, 0x0001,
+};
+/* Those it offers unless the app chooses; with DHE ones only if the app asks. */
+static const SSLCipherSuite usual[] = {
+	0xc02c, 0xc02b, 0xc024, 0xc023, 0xc00a, 0xc009, 0xc008, 0xc030, 0xc02f, 0xc028,
+	0xc027, 0xc014, 0xc013, 0xc012, 0x009f, 0x009e, 0x006b, 0x0067, 0x0039, 0x0033,
+	0x0016, 0x009d, 0x009c, 0x003d, 0x003c, 0x0035, 0x002f, 0x000a,
+};
+
+static bool
+is_dhe(SSLCipherSuite suite)
+{
+	return suite == 0x9f || suite == 0x9e || suite == 0x6b || suite == 0x67 || suite == 0x39 || suite == 0x33 || suite == 0x16;
+}
+
+static OSStatus
+give_suites(const SSLCipherSuite *from, size_t count, bool dhe, SSLCipherSuite *ciphers, size_t *numCiphers)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < count; i++)
+		n += dhe || !is_dhe(from[i]);
+	if (ciphers && *numCiphers < n)
+		return errSSLBufferOverflow;
+	*numCiphers = n;
+	for (size_t i = 0, k = 0; ciphers && i < count; i++)
+		if (dhe || !is_dhe(from[i]))
+			ciphers[k++] = from[i];
+	return noErr;
+}
+
 SEC_API OSStatus
 SSLGetNumberSupportedCiphers(SSLContextRef context, size_t *numCiphers)
 {
 	CHECK(context);
-	if (!numCiphers)
-		return errSecParam;
-	STACK_OF(SSL_CIPHER) *all = SSL_CTX_get_ciphers(cipher_ctx());
-	*numCiphers = all ? (size_t)sk_SSL_CIPHER_num(all) : 0;
-	return noErr;
+	return numCiphers ? give_suites(supported, sizeof supported / sizeof *supported, true, NULL, numCiphers) : errSecParam;
 }
 
 SEC_API OSStatus
 SSLGetSupportedCiphers(SSLContextRef context, SSLCipherSuite *ciphers, size_t *numCiphers)
 {
 	CHECK(context);
-	if (!ciphers || !numCiphers)
+	return ciphers && numCiphers ? give_suites(supported, sizeof supported / sizeof *supported, true, ciphers, numCiphers) : errSecParam;
+}
+
+/* Private, as Apple's (CUPS uses it). Either way the app's own choice of suites is forgotten. */
+SEC_API OSStatus SSLSetDHEEnabled(SSLContextRef context, Boolean enabled);
+SEC_API OSStatus
+SSLSetDHEEnabled(SSLContextRef context, Boolean enabled)
+{
+	CHECK(context);
+	CTX(context)->dhe = enabled;
+	return SSLSetEnabledCiphers(context, NULL, 0);
+}
+SEC_API OSStatus SSLGetDHEEnabled(SSLContextRef context, Boolean *enabled);
+SEC_API OSStatus
+SSLGetDHEEnabled(SSLContextRef context, Boolean *enabled)
+{
+	CHECK(context);
+	if (!enabled)
 		return errSecParam;
-	STACK_OF(SSL_CIPHER) *all = SSL_CTX_get_ciphers(cipher_ctx());
-	size_t n = all ? (size_t)sk_SSL_CIPHER_num(all) : 0;
-	if (*numCiphers < n)
-		return errSSLBufferOverflow;
-	for (size_t i = 0; i < n; i++)
-		ciphers[i] = (SSLCipherSuite)SSL_CIPHER_get_protocol_id(sk_SSL_CIPHER_value(all, (int)i));
-	*numCiphers = n;
+	*enabled = CTX(context)->dhe;
 	return noErr;
 }
 
@@ -886,7 +933,7 @@ SSLGetNumberEnabledCiphers(SSLContextRef context, size_t *numCiphers)
 	if (CTX(context)->enabled)
 		*numCiphers = CTX(context)->enabledCount;
 	else
-		return SSLGetNumberSupportedCiphers(context, numCiphers);
+		return give_suites(usual, sizeof usual / sizeof *usual, CTX(context)->dhe, NULL, numCiphers);
 	return noErr;
 }
 
@@ -894,10 +941,10 @@ SEC_API OSStatus
 SSLGetEnabledCiphers(SSLContextRef context, SSLCipherSuite *ciphers, size_t *numCiphers)
 {
 	CHECK(context);
-	if (!CTX(context)->enabled)
-		return SSLGetSupportedCiphers(context, ciphers, numCiphers);
 	if (!ciphers || !numCiphers)
 		return errSecParam;
+	if (!CTX(context)->enabled)
+		return give_suites(usual, sizeof usual / sizeof *usual, CTX(context)->dhe, ciphers, numCiphers);
 	if (*numCiphers < CTX(context)->enabledCount)
 		return errSSLBufferOverflow;
 	memcpy(ciphers, CTX(context)->enabled, CTX(context)->enabledCount * sizeof(SSLCipherSuite));
@@ -922,8 +969,11 @@ SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSuite)
 static void
 apply_ciphers(struct SSLContext *c)
 {
-	if (!c->enabled)
+	if (!c->enabled) {
+		if (!c->dhe)
+			SSL_set_cipher_list(c->ssl, "DEFAULT:!kDHE");
 		return;
+	}
 	STACK_OF(SSL_CIPHER) *all = SSL_CTX_get_ciphers(cipher_ctx());
 	char list12[4096] = "", list13[1024] = "";
 	for (size_t i = 0; i < c->enabledCount; i++)
