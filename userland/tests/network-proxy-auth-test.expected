@@ -82,8 +82,8 @@
   client: state ready
   client: state cancelled
   client: sent hello
-  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
   client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
   proxy: read CONNECT [2001:db8::1]:4242 HTTP/1.1|Host: [2001:db8::1]:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
   proxy: carried hello
   proxy: carried the end

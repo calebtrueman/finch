@@ -69,13 +69,14 @@ func through(_ title: String, _ proxies: [ProxyConfiguration], _ watched: [Scrip
     let context = NWParameters.PrivacyContext(description: "test")
     context.proxyConfigurations = proxies
     parameters.setPrivacyContext(context)
-    let log = Log("client"), connection = NWConnection(host: host, port: port, using: parameters)
+    /* (the report has a log of its own: it may come before or after "sent") */
+    let log = Log("client"), reports = Log("client"), connection = NWConnection(host: host, port: port, using: parameters)
     connection.stateUpdateHandler = { state in
         log.add("state \(describe(state))")
         guard state == .ready else { return }
         connection.requestEstablishmentReport(queue: queue) { report in
             guard let report else { return }
-            log.add("report: used \(report.usedProxy), configured \(report.proxyConfigured), endpoint \(report.proxyEndpoint != nil), " +
+            reports.add("report: used \(report.usedProxy), configured \(report.proxyConfigured), endpoint \(report.proxyEndpoint != nil), " +
                 "handshakes \(report.handshakes.map(\.definition.name)), resolutions \(report.resolutions.count)")
         }
     }
@@ -86,7 +87,7 @@ func through(_ title: String, _ proxies: [ProxyConfiguration], _ watched: [Scrip
     connection.send(content: Data("hello".utf8), completion: .contentProcessed { log.add("sent \($0?.debugDescription ?? "hello")") })
     if fails { log.wait("state waiting") } else {
         log.wait("got ")
-        log.wait("report")
+        reports.wait("report")
         print("  is still for the endpoint asked for \(connection.endpoint == .hostPort(host: host, port: port)), by the proxy \(watched.contains { $0.endpoint == connection.currentPath?.remoteEndpoint })")
     }
     connection.cancel()
@@ -94,6 +95,7 @@ func through(_ title: String, _ proxies: [ProxyConfiguration], _ watched: [Scrip
     log.wait("got ")
     log.wait("sent ")
     log.dump()
+    reports.dump()
     usleep(100_000)  /* (for the proxies to see the end) */
     watched.forEach { $0.log.dump() }
 }

@@ -80,11 +80,11 @@ source leaves that check to the kernel, so on macOS an unhardened, unentitled pr
 the JIT with Finch's framework and only the interpreter with Apple's. `jsc` is signed with
 the entitlement.
 
-**Not tested in the VM.** QEMU's darwin-vm has no SPRR, so there JavaScriptCore should take
-the second-mapping path, which has not run anywhere yet: on the build Mac, claiming that SPRR
-is missing crashes with SIGBUS, and that proves little, since the hardware still enforces it.
-The first thing to run in the VM is `finch-javascriptcore-test`, and if it crashes,
-`JSC_useJIT=0 finch-javascriptcore-test`.
+**In the VM** (2026-12-27) `finch-javascriptcore-test` and `finch-javascriptcore-swift-test`
+print the same as Apple's on the build Mac. The darwin-vm has no SPRR, so JavaScriptCore should
+take the second-mapping path there; which path it took, and its speed, weren't measured. On the
+build Mac, claiming that SPRR is missing crashes with SIGBUS, which proves little, since the
+hardware still enforces it. If a JIT fault is suspected, compare with `JSC_useJIT=0`.
 
 ## The rest of WebKit
 
