@@ -18,6 +18,9 @@ struct CTFamilyFace {
     CGFontRef font; /* retained: the caller releases it; NULL if its file can't be read */
 };
 CT_PRIVATE std::vector<CTFamilyFace> CTFontRegistryFamilyFaces(const std::string &family);
+/* The family, or the font by its PostScript name, that stands in for an Apple one; "" if none. */
+CT_PRIVATE std::string CTStandInFamily(const std::string &family);
+CT_PRIVATE std::string CTStandInName(const std::string &name);
 CT_PRIVATE bool CTFontRegistryRemoveGraphicsFont(CGFontRef font);
 CT_PRIVATE std::vector<std::string> CTFontRegistryRegisteredNames(void);
 /* The installed face of a family with these traits (bold, italic), or NULL. */

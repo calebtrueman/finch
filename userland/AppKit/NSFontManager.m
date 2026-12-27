@@ -253,7 +253,7 @@ static BOOL
 known_family_alias(NSString *family)
 {
     static NSArray *const aliases = @[
-        @"Helvetica", @"Helvetica Neue", @"Arial", @"Verdana", @"Times", @"Times New Roman", @"Courier",
+        @"Helvetica", @"Helvetica Neue", @"Geneva", @"Arial", @"Verdana", @"Times", @"Times New Roman", @"Courier",
         @"Courier New", @"Menlo", @"Monaco", @"SF Mono", @"SF Pro", @"SF Pro Text", @"SF Pro Display",
         @"System Font", @"Lucida Grande", @"SF Pro Rounded", @"Charter", @"Palatino", @"Apple Color Emoji",
         @"Apple Symbols", @"PingFang SC", @"PingFang TC", @"PingFang HK", @"Hiragino Sans",
@@ -546,7 +546,7 @@ static NSFontManager *sharedManager;
 
 - (NSArray<NSArray *> *)availableMembersOfFontFamily:(NSString *)family
 {
-    NSArray *members = family_members(family);
+    NSArray *members = family_members(catalogue_family(family));
     if (![members count])
         return nil;
     NSMutableArray *out = [NSMutableArray array];

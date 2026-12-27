@@ -42,24 +42,37 @@ postscript_name(CGFontRef cg)
     return out;
 }
 
+/* The font that stands in for an Apple font's name, or "". */
+static std::string
+stand_in(const std::string &name, CFStringRef (*copy)(CTFontRef))
+{
+    const char *alias = finch_font_alias(name.c_str());
+    if (!alias)
+        return "";
+    CFStringRef s = CFStringCreateWithCString(NULL, alias, kCFStringEncodingUTF8);
+    CTFontRef f = CTFontCreateWithName(s, 12, NULL);
+    CFStringRef own = f ? copy(f) : NULL;
+    std::string out = utf8(own);
+    CFRelease(s);
+    if (own)
+        CFRelease(own);
+    if (f)
+        CFRelease(f);
+    return out;
+}
+
+std::string CTStandInFamily(const std::string &family) { return stand_in(family, CTFontCopyFamilyName); }
+std::string CTStandInName(const std::string &name) { return stand_in(name, CTFontCopyPostScriptName); }
+
 /* A family's faces: its own, or those of the family that stands in for it. */
 static std::vector<CTFamilyFace>
 family_faces(const std::string &family)
 {
     std::vector<CTFamilyFace> faces = CTFontRegistryFamilyFaces(family);
-    const char *alias = faces.empty() ? finch_font_alias(family.c_str()) : NULL;
-    if (!alias)
+    if (!faces.empty())
         return faces;
-    CFStringRef name = CFStringCreateWithCString(NULL, alias, kCFStringEncodingUTF8);
-    CTFontRef f = CTFontCreateWithName(name, 12, NULL);
-    CFStringRef own = f ? CTFontCopyFamilyName(f) : NULL;
-    faces = CTFontRegistryFamilyFaces(utf8(own));
-    CFRelease(name);
-    if (own)
-        CFRelease(own);
-    if (f)
-        CFRelease(f);
-    return faces;
+    std::string own = CTStandInFamily(family);
+    return own.empty() ? faces : CTFontRegistryFamilyFaces(own);
 }
 
 CFArrayRef

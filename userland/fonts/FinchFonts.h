@@ -93,6 +93,7 @@ static const struct FinchFontAlias finch_font_aliases[] = {
     {"Verdana-Bold", "LiberationSans-Bold"},
     {"Verdana-Italic", "LiberationSans-Italic"},
     {"Verdana-BoldItalic", "LiberationSans-BoldItalic"},
+    {"Geneva", "LiberationSans"},
     {"Arial", "LiberationSans"},
     {"ArialMT", "LiberationSans"},
     {"Arial-BoldMT", "LiberationSans-Bold"},

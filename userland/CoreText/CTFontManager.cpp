@@ -437,23 +437,50 @@ CTFontCollectionSetExclusionDescriptors(CTMutableFontCollectionRef c, CFArrayRef
 
 /* Does an installed font satisfy a query descriptor (by name, family, symbolic traits
    and languages)? The font itself is opened only for traits and languages. */
-static bool
-matches(const CTInstalledFont &f, CTFontDescriptorRef d)
+/* The names a descriptor asks for, and those of the fonts that stand in for them when the
+ * fonts themselves aren't installed. */
+struct NamesWanted {
+    bool any_name, any_family;
+    std::string name, family;
+};
+
+static NamesWanted
+names_wanted(CTFontDescriptorRef d)
 {
+    NamesWanted w = {true, true, "", ""};
+    char buf[512];
     CFStringRef name = (CFStringRef)CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute);
     CFStringRef family = (CFStringRef)CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute);
-    CFDictionaryRef traits = (CFDictionaryRef)CTFontDescriptorCopyAttribute(d, kCTFontTraitsAttribute);
-    CFArrayRef languages = (CFArrayRef)CTFontDescriptorCopyAttribute(d, kCTFontLanguagesAttribute);
-    char buf[512];
-    bool ok = true;
+    auto &fonts = CTInstalledFonts();
     if (name) {
-        ok &= CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingUTF8) && (f.postscript == buf || f.full == buf);
+        w.any_name = false;
+        if (CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingUTF8))
+            w.name = buf;
+        bool have = std::any_of(fonts.begin(), fonts.end(), [&](const CTInstalledFont &f) { return f.postscript == w.name || f.full == w.name; });
+        std::string other = have ? "" : CTStandInName(w.name);
+        if (!other.empty())
+            w.name = other;
         CFRelease(name);
     }
     if (family) {
-        ok &= CFStringGetCString(family, buf, sizeof buf, kCFStringEncodingUTF8) && f.family == buf;
+        w.any_family = false;
+        if (CFStringGetCString(family, buf, sizeof buf, kCFStringEncodingUTF8))
+            w.family = buf;
+        bool have = std::any_of(fonts.begin(), fonts.end(), [&](const CTInstalledFont &f) { return f.family == w.family; });
+        std::string other = have ? "" : CTStandInFamily(w.family);
+        if (!other.empty())
+            w.family = other;
         CFRelease(family);
     }
+    return w;
+}
+
+static bool
+matches(const CTInstalledFont &f, CTFontDescriptorRef d, const NamesWanted &w)
+{
+    CFDictionaryRef traits = (CFDictionaryRef)CTFontDescriptorCopyAttribute(d, kCTFontTraitsAttribute);
+    CFArrayRef languages = (CFArrayRef)CTFontDescriptorCopyAttribute(d, kCTFontLanguagesAttribute);
+    bool ok = (w.any_name || f.postscript == w.name || f.full == w.name) && (w.any_family || f.family == w.family);
     uint32_t want = 0;
     if (traits && CFGetTypeID(traits) == CFDictionaryGetTypeID()) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(traits, kCTFontSymbolicTrait);
@@ -492,14 +519,19 @@ CTFontCollectionCreateMatchingFontDescriptors_impl(CTFontCollectionRef c)
         return NULL;
     CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     std::set<std::string> seen;
+    std::vector<NamesWanted> query, exclusions;
+    for (CFIndex i = 0; c->query && i < CFArrayGetCount(c->query); i++)
+        query.push_back(names_wanted((CTFontDescriptorRef)CFArrayGetValueAtIndex(c->query, i)));
+    for (CFIndex i = 0; c->exclusions && i < CFArrayGetCount(c->exclusions); i++)
+        exclusions.push_back(names_wanted((CTFontDescriptorRef)CFArrayGetValueAtIndex(c->exclusions, i)));
     for (auto &f : CTInstalledFonts()) {
         if (f.postscript.empty() || f.postscript[0] == '.' || !seen.insert(f.postscript).second)
             continue;
         bool want = !c->query;
         for (CFIndex i = 0; c->query && i < CFArrayGetCount(c->query) && !want; i++)
-            want = matches(f, (CTFontDescriptorRef)CFArrayGetValueAtIndex(c->query, i));
+            want = matches(f, (CTFontDescriptorRef)CFArrayGetValueAtIndex(c->query, i), query[(size_t)i]);
         for (CFIndex i = 0; c->exclusions && i < CFArrayGetCount(c->exclusions) && want; i++)
-            want = !matches(f, (CTFontDescriptorRef)CFArrayGetValueAtIndex(c->exclusions, i));
+            want = !matches(f, (CTFontDescriptorRef)CFArrayGetValueAtIndex(c->exclusions, i), exclusions[(size_t)i]);
         if (!want)
             continue;
         CFStringRef s = CFStringCreateWithCString(NULL, f.postscript.c_str(), kCFStringEncodingUTF8);

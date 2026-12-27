@@ -257,10 +257,33 @@ trait_conversion(NSString *base, CTFontSymbolicTraits traits, NSString *expected
         CFRelease(font);
 }
 
+/* The fonts of a family that others stand in for, by each call that lists them (Chromium asks
+ * these for its default fonts), and no fonts for a family nothing stands in for. */
+static void
+families(void)
+{
+    for (NSString *family in @[ @"Times", @"Lucida Grande", @"Menlo", @"Helvetica", @"Courier", @"Geneva", @"Arial", @"No Such Family" ]) {
+        BOOL known = ![family isEqualToString:@"No Such Family"];
+        CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes(
+            (__bridge CFDictionaryRef) @{ (__bridge id)kCTFontFamilyNameAttribute : family });
+        CTFontCollectionRef collection =
+            CTFontCollectionCreateWithFontDescriptors((__bridge CFArrayRef) @[ (__bridge id)d ], NULL);
+        CFArrayRef fonts = CTFontCollectionCreateMatchingFontDescriptors(collection);
+        check(!!(fonts && CFArrayGetCount(fonts)) == known, [family stringByAppendingString:@": a collection's fonts"]);
+        check(!![[NSFontManager sharedFontManager] availableMembersOfFontFamily:family].count == known,
+              [family stringByAppendingString:@": the font manager's members"]);
+        if (fonts)
+            CFRelease(fonts);
+        CFRelease(collection);
+        CFRelease(d);
+    }
+}
+
 int
 main(void)
 {
     @autoreleasepool {
+        families();
         named_fonts();
         system_fonts();
         system_descriptors();
