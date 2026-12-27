@@ -1271,6 +1271,7 @@ typedef struct {
     void (^current)(NSURLRequest *request); /* what the task loads now */
     NSDictionary *(^site)(void); /* for which site's sake, by the cookies' SameSite rules; nil: not said */
     NSString *(^partition)(void);
+    NSArray<NSHTTPCookie *> *(^cookies)(NSArray<NSHTTPCookie *> *set); /* those of a response that are kept, perhaps changed */
     NSURLSessionAuthChallengeDisposition (^challenge)(NSURLAuthenticationChallenge *challenge, NSURLCredential **credential);
     BOOL (^response)(NSURLResponse *response); /* NO: cancel the task */
     void (^data)(NSData *data);
@@ -2605,7 +2606,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         current_transaction_metrics = nil;
         if (jar && !code && !current_cookies_refused)
             for (NSString *line in setCookies)
-                [jar setCookies:[NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]]
+                [jar setCookies:hooks && hooks->cookies ? hooks->cookies([NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]])
+                                                        : [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]]
                          forURL:[r URL]
                 mainDocumentURL:[r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL]];
         NSString *strict = code || [[[r URL] scheme] caseInsensitiveCompare:@"https"] ? nil : [resp valueForHTTPHeaderField:@"Strict-Transport-Security"];
@@ -3078,6 +3080,7 @@ _FinchURLLoadAsync(void (^block)(void))
     NSURLSessionConfiguration *_adopted;
     NSHTTPCookieStorage *_explicitCookies;
     NSURL *_siteForCookies;
+    NSArray *(^_cookieTransform)(NSArray *);
     NSString *_partition, *_downloadPath;
     BOOL _topLevel, _preconnect;
     int64_t _bytesPerSecond;
@@ -3109,6 +3112,7 @@ _FinchURLLoadAsync(void (^block)(void))
     [_adopted release];
     [_explicitCookies release];
     [_siteForCookies release];
+    [_cookieTransform release];
     [_partition release];
     [_downloadPath release];
     [_response release];
@@ -3150,6 +3154,20 @@ _FinchURLLoadAsync(void (^block)(void))
     @synchronized(self) {
         [_siteForCookies autorelease];
         _siteForCookies = [url copy];
+    }
+}
+/* (it may change between a redirect and the next request) */
+- (NSArray<NSHTTPCookie *> * (^)(NSArray<NSHTTPCookie *> *))_cookieTransformCallback
+{
+    @synchronized(self) {
+        return [[_cookieTransform retain] autorelease];
+    }
+}
+- (void)set_cookieTransformCallback:(NSArray<NSHTTPCookie *> * (^)(NSArray<NSHTTPCookie *> *))transform
+{
+    @synchronized(self) {
+        [_cookieTransform autorelease];
+        _cookieTransform = [transform copy];
     }
 }
 - (NSString *)_storagePartitionIdentifier
@@ -3323,6 +3341,10 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           [_current autorelease];
           _current = [request copy];
       }
+    } copy] autorelease];
+    h->cookies = [[^NSArray *(NSArray *set) {
+      NSArray *(^transform)(NSArray *) = [self _cookieTransformCallback];
+      return transform ? transform(set) ?: @[] : set;
     } copy] autorelease];
     if (_siteForCookies || _topLevel) {
         h->site = [[^NSDictionary *{
