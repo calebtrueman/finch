@@ -918,12 +918,13 @@ def apple_has_no_symbol(check, apple_exports):
     return bool(apple_exports) and not swift_symbol_present(check, *apple_exports)
 
 
-def settle_symbolless_swift(items, module, exports, apple_exports):
+def settle_symbolless_swift(items, module, exports, apple_exports, inherited=()):
     """Count declarations without a symbol by the type they are declared in.
 
     Apps compile against Apple's SDK, so such a declaration works once what it is part of
     is there: its enclosing type (the longest declared USR it extends), or, for an extension
-    of another module's type, any Swift of the framework's own."""
+    of another module's type, any Swift of the framework's own. Items re-exported from the
+    frameworks named in `inherited` (whose symbols the exports include) are settled as well."""
     types = {item["check"]["usr"]: item for item in items
              if item["check"]["type"] == "swift" and
              item["check"].get("kind") in ("Class", "Struct", "Enum", "Protocol")}
@@ -933,7 +934,8 @@ def settle_symbolless_swift(items, module, exports, apple_exports):
         return
     for item in items:
         check = item["check"]
-        if (check["type"] != "swift" or item["present"] or item.get("reexported") or
+        if (check["type"] != "swift" or item["present"] or
+                (item.get("reexported") and item.get("origin_framework") not in inherited) or
                 not apple_has_no_symbol(check, apple_exports)):
             continue
         usr = check["usr"]
@@ -1637,10 +1639,17 @@ def main(argv=None):
                             item["check"], (), reexported_swift_symbols, reexported_swift_sorted)
             if binary and spec["kind"] == "framework":
                 if spec["id"] not in finch_modules and spec.get("tbd"):
-                    apple = spec.get("tbd_data") or tbd_exports(spec["tbd"])
-                    symbols = {normalized_swift_symbol(symbol) for symbol in apple["symbols"]}
-                    settle_symbolless_swift(items, spec.get("module", spec["name"]), exports,
-                                            (apple["symbols"], symbols, sorted(symbols)))
+                    apple_symbols = set((spec.get("tbd_data") or tbd_exports(spec["tbd"]))["symbols"])
+                    # (SwiftUICore's Swift is part of SwiftUI's: its ABI name is SwiftUI)
+                    core = swift_core if reexported_swift_exports else None
+                    if core and core.get("tbd"):
+                        apple_symbols |= set((core.get("tbd_data") or tbd_exports(core["tbd"]))["symbols"])
+                    symbols = {normalized_swift_symbol(symbol) for symbol in apple_symbols}
+                    module = spec.get("module", spec["name"])
+                    settle_symbolless_swift(items, "SwiftUI" if module == "SwiftUICore" else module,
+                                            exports | reexported_swift_exports,
+                                            (apple_symbols, symbols, sorted(symbols)),
+                                            (core["id"],) if core else ())
                 settle_undeclared_objc(items, spec)
             missing = sum(not item["present"] for item in items)
             status = "complete" if not errors and items else ("empty" if not errors else "incomplete")
