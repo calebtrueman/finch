@@ -5,7 +5,8 @@
  * main-thread timer at 60 Hz moves the current item, runs time observers and stops at
  * the end. Frames are decoded from the asset (AVFTimeline.m) when asked for, through the
  * item's video composition when it has one.
- * Finch has no audio device yet, so audio isn't heard. As Apple's (macOS 26.4,
+ * Sound is played by an audio queue from the moment that clock starts (AVFPlayerSound.m), at
+ * rates from half to double; faster or slower is silent. As Apple's (macOS 26.4,
  * avplayer-test.m):
  *   - An item's duration is indefinite and its status unknown until its asset has
  *     loaded (asynchronously); then it's ready (a player becomes ready with it) or failed
@@ -19,6 +20,7 @@
  *   - A layer fits the presentation size into its bounds by its gravity (aspect by
  *     default); an empty layer's video rect is empty.
  */
+#import "AVFPlayerSound.h"
 #import "AVFTimeline.h"
 
 /* (the initialisers chain as Apple's headers allow, not as they mark them) */
@@ -60,6 +62,10 @@
 
 @interface AVMutableMediaSelection (FinchAutomaticSelection)
 - (void)_finchSetOption:(AVMediaSelectionOption *)option inGroup:(AVMediaSelectionGroup *)group automatic:(BOOL)automatic;
+@end
+
+@interface AVMediaSelectionOption (FinchPlayback)
+- (AVAssetTrack *)_finchTrack;
 @end
 
 @interface AVMediaSelectionGroup (FinchCustomMediaSelection)
@@ -642,6 +648,9 @@
     NSTimer *_ftimer;
     CMTime _fanchorTime;   /* item time when the clock started */
     double _fanchorHost;   /* host seconds then */
+    double _fstartHost;    /* when it was asked to start, or 0 */
+    AVFPlayerSound *_fsound;
+    NSString *_foutputDevice;
 }
 
 + (instancetype)playerWithURL:(NSURL *)URL { return [[self alloc] initWithURL:URL]; }
@@ -664,7 +673,11 @@
     return self;
 }
 
-- (void)dealloc { [_ftimer invalidate]; }
+- (void)dealloc
+{
+    [_ftimer invalidate];
+    [_fsound stop];
+}
 
 static double
 host_seconds(void)
@@ -705,9 +718,17 @@ host_seconds(void)
 - (float)defaultRate { return _fdefaultRate; }
 - (void)setDefaultRate:(float)r { _fdefaultRate = r; }
 - (float)volume { return _fvolume; }
-- (void)setVolume:(float)v { _fvolume = v; }
+- (void)setVolume:(float)v
+{
+    _fvolume = v;
+    _fsound.volume = _fmuted ? 0 : _fvolume;
+}
 - (BOOL)isMuted { return _fmuted; }
-- (void)setMuted:(BOOL)m { _fmuted = m; }
+- (void)setMuted:(BOOL)m
+{
+    _fmuted = m;
+    _fsound.volume = _fmuted ? 0 : _fvolume;
+}
 - (AVPlayerTimeControlStatus)timeControlStatus { return _fcontrol; }
 - (AVPlayerWaitingReason)reasonForWaitingToPlay
 {
@@ -722,8 +743,13 @@ host_seconds(void)
 - (BOOL)isExternalPlaybackActive { return NO; }
 - (BOOL)allowsExternalPlayback { return NO; }
 - (void)setAllowsExternalPlayback:(BOOL)a {}
-- (NSString *)audioOutputDeviceUniqueID { return nil; }
-- (void)setAudioOutputDeviceUniqueID:(NSString *)uid {}
+- (NSString *)audioOutputDeviceUniqueID { return _foutputDevice; }
+- (void)setAudioOutputDeviceUniqueID:(NSString *)uid
+{
+    _foutputDevice = [uid copy];
+    if (_fsound)
+        [self _finchStartSound];
+}
 - (BOOL)appliesMediaSelectionCriteriaAutomatically { return _fappliesMediaSelectionCriteriaAutomatically; }
 - (void)setAppliesMediaSelectionCriteriaAutomatically:(BOOL)flag
 {
@@ -801,12 +827,60 @@ host_seconds(void)
         return kCMTimeZero;
     if (!_ftimer)
         return [_fitem _finchStoredTime];
-    double elapsed = (host_seconds() - _fanchorHost) * _frate;
+    double elapsed = fmax(0, host_seconds() - _fanchorHost) * _frate; /* (it may be about to start) */
     CMTime t = CMTimeAdd(_fanchorTime, CMTimeMakeWithSeconds(elapsed, 600));
     CMTime d = _fitem.duration;
     if (CMTIME_IS_NUMERIC(d) && CMTimeCompare(t, d) > 0)
         t = d;
     return t;
+}
+
+/* The tracks heard: enabled in the item, and of alternatives the one selected. */
+- (NSArray<AVAssetTrack *> *)_finchSoundTracks
+{
+    NSMutableArray<AVAssetTrack *> *tracks = [NSMutableArray array];
+    for (AVPlayerItemTrack *t in _fitem.tracks)
+        if (t.enabled && [t.assetTrack.mediaType isEqualToString:AVMediaTypeAudio])
+            [tracks addObject:t.assetTrack];
+    if (tracks.count < 2)
+        return tracks;
+    AVMediaSelectionGroup *group = [_fitem.asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicAudible];
+    AVMediaSelectionOption *chosen = group ? [_fitem.currentMediaSelection selectedMediaOptionInMediaSelectionGroup:group] : nil;
+    for (AVMediaSelectionOption *option in group.options) {
+        AVAssetTrack *track = [option _finchTrack];
+        if (option != chosen && ![option isEqual:chosen] && track)
+            for (AVAssetTrack *t in [tracks copy])
+                if (t.trackID == track.trackID)
+                    [tracks removeObject:t];
+    }
+    return tracks;
+}
+
+/* Starts the sound with the clock, or again where the clock is when what is heard changes. */
+- (void)_finchStartSound
+{
+    [_fsound stop];
+    _fsound = nil;
+    NSArray *tracks = _frate > 0 ? [self _finchSoundTracks] : nil;
+    if (!tracks.count)
+        return;
+    double now = host_seconds(), lead = 0.05;
+    BOOL running = now > _fanchorHost;
+    /* (while the clock runs, from where it will be when the sound is ready) */
+    CMTime from = running ? CMTimeAdd(_fanchorTime, CMTimeMakeWithSeconds((now + lead - _fanchorHost) * _frate, 48000)) : _fanchorTime;
+    AVFPlayerSound *sound = [[AVFPlayerSound alloc] initWithAsset:_fitem.asset tracks:tracks mix:_fitem.audioMix from:from
+        rate:_frate device:_foutputDevice];
+    if (!sound)
+        return;
+    sound.volume = _fmuted ? 0 : _fvolume;
+    [sound startAtHostTime:CMClockConvertHostTimeToSystemUnits(CMTimeMakeWithSeconds(running ? now + lead : _fanchorHost, 1000000000))];
+    _fsound = sound;
+}
+
+- (void)_finchStopSound
+{
+    [_fsound stop];
+    _fsound = nil;
 }
 
 - (void)_finchStartClock
@@ -818,6 +892,12 @@ host_seconds(void)
         return;
     _fanchorTime = [_fitem _finchStoredTime];
     _fanchorHost = host_seconds();
+    if (_fstartHost > _fanchorHost) /* (told when) */
+        _fanchorHost = _fstartHost;
+    else if (_frate > 0 && [self _finchSoundTracks].count && AVFHasSoundDevice(_foutputDevice))
+        _fanchorHost += 0.05; /* (its sound is got ready first, so that none of it is lost) */
+    _fstartHost = 0;
+    [self _finchStartSound];
     __weak AVPlayer *weakSelf = self;
     _ftimer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
         [weakSelf _finchTick];
@@ -837,6 +917,7 @@ host_seconds(void)
     CMTime now = [self currentTime];
     [_ftimer invalidate];
     _ftimer = nil;
+    [self _finchStopSound];
     [_fitem _finchSetTime:now];
 }
 
@@ -874,6 +955,8 @@ host_seconds(void)
     CMTime now = [self currentTime];
     [_fitem _finchSetTime:now];
     double after = CMTimeGetSeconds(now);
+    if (_fsound && (_fsound.mix != _fitem.audioMix || ![_fsound.tracks isEqual:[self _finchSoundTracks]]))
+        [self _finchStartSound];
     [self _finchFireObserversFrom:before to:after];
     CMTime d = _fitem.duration;
     if (_frate > 0 && CMTIME_IS_NUMERIC(d) && CMTimeCompare(now, d) >= 0)
@@ -885,6 +968,7 @@ host_seconds(void)
     AVPlayerItem *item = _fitem;
     [_ftimer invalidate];
     _ftimer = nil;
+    [self _finchStopSound];
     [item _finchSetTime:item.duration];
     [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
     [self _finchItemEnded:item];
@@ -927,6 +1011,7 @@ host_seconds(void)
 {
     if (CMTIME_IS_NUMERIC(itemTime))
         [_fitem _finchSetTime:itemTime];
+    _fstartHost = CMTIME_IS_NUMERIC(hostClockTime) ? CMTimeGetSeconds(hostClockTime) : 0;
     [self setRate:rate];
 }
 - (void)prerollAtRate:(float)rate completionHandler:(void (^)(BOOL))handler
