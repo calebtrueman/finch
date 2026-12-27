@@ -133,6 +133,8 @@ const SoftMeta *soft_module_named(const SoftModule *module, const char *name, un
 unsigned soft_meta_count(const SoftMeta *node);
 const SoftMeta *soft_meta_at(const SoftMeta *node, unsigned i);   /* or NULL */
 const char *soft_meta_text(const SoftMeta *node, unsigned i);     /* "" when that isn't a string */
+/* The name of the function a node is about, or "". */
+const char *soft_meta_function(const SoftMeta *node);
 int64_t soft_meta_number(const SoftMeta *node, unsigned i);       /* 0 when that isn't a number */
 
 /* A function made ready to run, with the values of its function constants (which may be left undefined:

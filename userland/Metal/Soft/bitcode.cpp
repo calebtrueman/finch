@@ -490,10 +490,11 @@ private:
                 break;
             case 10: { auto *i = expression(Instruction::Binary, (uint32_t)r[0]); i->operands = {value(r[1]), value(r[2])}; break; }
             case 11: { auto *i = expression(Instruction::Cast, (uint32_t)r[0]); i->operands = {value(r[2], type(r[1]))}; break; }
-            case 12: case 20: case 24: {
+            case 12: case 20: case 24: case 32: {
                 auto *i = expression(Instruction::GEP, 0);
                 size_t at = 0;
-                if (r.code == 24 || r.size() % 2) i->type = type(r[at++]);
+                if (r.code == 32) i->type = type(r[at++]), at++;     // (LLVM 19 and later: always a type, and flags)
+                else if (r.code == 24 || r.size() % 2) i->type = type(r[at++]);
                 if (r.code == 24) at++;
                 for (; at + 1 < r.size(); at += 2) i->operands.push_back(value(r[at + 1], type(r[at])));
                 if (!i->type) i->type = i->operands.at(0)->type->element();

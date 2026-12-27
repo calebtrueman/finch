@@ -57,6 +57,14 @@ soft_module_asks(const SoftModule *m, const SoftMeta *constant)
 unsigned soft_meta_count(const SoftMeta *m) { return m ? (unsigned)meta(m)->operands.size() : 0; }
 const SoftMeta *soft_meta_at(const SoftMeta *m, unsigned i) { return m ? (const SoftMeta *)meta(m)->at(i) : nullptr; }
 const char *soft_meta_text(const SoftMeta *m, unsigned i) { return m ? meta(m)->text(i) : ""; }
+const char *
+soft_meta_function(const SoftMeta *m)
+{
+    const Metadata *first = m ? meta(m)->at(0) : nullptr;
+    const Value *v = first ? first->value : nullptr;
+    while (v && v->kind == Value::Expression && !v->instruction->operands.empty()) v = v->instruction->operands[0];
+    return v && v->function ? v->function->name.c_str() : "";
+}
 int64_t soft_meta_number(const SoftMeta *m, unsigned i) { return m ? meta(m)->number(i) : 0; }
 
 // The kinds of parameters each stage may have.
