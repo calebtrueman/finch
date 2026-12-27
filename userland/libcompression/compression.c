@@ -174,6 +174,11 @@ static compression_status
 lzma_process(struct cs *s, compression_stream *st, bool fin)
 {
 	lzma_stream *x = &s->u.x;
+	/* As Apple's, what isn't xz is refused once there are four bytes to see it by
+	 * (liblzma waits for the whole header). */
+	if (s->op == COMPRESSION_STREAM_DECODE && x->total_in == 0 && st->src_size >= 4 &&
+	    memcmp(st->src_ptr, "\xfd" "7zX", 4) != 0)
+		return COMPRESSION_STATUS_ERROR;
 	x->next_in = st->src_ptr;
 	x->avail_in = st->src_size;
 	x->next_out = st->dst_ptr;
@@ -424,7 +429,9 @@ lzfse_decode_stream(struct cs *s, compression_stream *st)
 		d->dst_begin = s->out;
 		d->dst = s->out + s->olen;
 		d->dst_end = s->out + s->ocap;
+		const uint8_t *src0 = d->src, *dst0 = d->dst;
 		int r = lzfse_decode(d);
+		bool moved = d->src != src0 || d->dst != dst0;
 		src_off = (size_t)(d->src - d->src_begin);
 		s->olen = (size_t)(d->dst - s->out);
 		if (r == LZFSE_STATUS_OK) {
@@ -435,9 +442,11 @@ lzfse_decode_stream(struct cs *s, compression_stream *st)
 			return true;
 		if (r != LZFSE_STATUS_DST_FULL)
 			return false;
-		/* DST_FULL: the loop grows the buffer and carries on. */
-		if (!grow(&s->out, &s->ocap, s->ocap * 2))
-			return false;
+		/* DST_FULL: the loop makes room and carries on. But that is also what the
+		 * decoder says inside an LZVN block whose input has run out: there was room,
+		 * so if nothing moved, it waits for more input. */
+		if (!moved)
+			return true;
 	}
 }
 
@@ -503,10 +512,15 @@ compression_stream_process(compression_stream *st, int flags)
 	if (!s || s->failed)
 		return COMPRESSION_STATUS_ERROR;
 	bool fin = flags & COMPRESSION_STREAM_FINALIZE;
+	size_t src0 = st->src_size, dst0 = st->dst_size;
 	compression_status r;
 	switch (s->alg) {
 	case COMPRESSION_ZLIB:
-		r = s->done ? COMPRESSION_STATUS_END : zlib_process(s, st, fin);
+		/* (as Apple's, only the decoder may be called again after its end) */
+		if (s->done)
+			r = s->op == COMPRESSION_STREAM_ENCODE ? COMPRESSION_STATUS_ERROR : COMPRESSION_STATUS_END;
+		else
+			r = zlib_process(s, st, fin);
 		break;
 	case COMPRESSION_LZMA:
 		r = s->done ? COMPRESSION_STATUS_END : lzma_process(s, st, fin);
@@ -532,6 +546,10 @@ compression_stream_process(compression_stream *st, int flags)
 		r = s->done && s->opos == s->olen ? COMPRESSION_STATUS_END : COMPRESSION_STATUS_OK;
 		break;
 	}
+	/* As Apple's: a last call that neither reads nor writes anything can't finish (the
+	 * input is cut short, or there is no room), which is an error, not something to repeat. */
+	if (r == COMPRESSION_STATUS_OK && fin && st->src_size == src0 && st->dst_size == dst0)
+		r = COMPRESSION_STATUS_ERROR;
 	if (r == COMPRESSION_STATUS_ERROR)
 		s->failed = true;
 	return r;

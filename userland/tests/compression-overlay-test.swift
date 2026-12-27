@@ -60,7 +60,7 @@ func roundTrip(_ algorithm: Algorithm, _ input: Data, piece: Int, capacity: Int)
                 algorithm, "garbage",
                 attempt { () -> String in
                     let filter = try OutputFilter(.decompress, using: algorithm) { _ in }
-                    try filter.write(Data([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+                    try filter.write(Data([7, 2, 3, 4, 5, 6, 7, 8, 9]))
                     return "taken"
                 })
         }

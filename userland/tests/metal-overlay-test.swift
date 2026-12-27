@@ -324,7 +324,8 @@ func files() {
                     out.prefix(compression_decode_buffer(&out, out.count, part, part.count, nil, algorithm)).isEmpty
                     ? [] : out.prefix(min(word(1), size - read.count))
             }
-            print("file", name, size, chunk, status.rawValue, String(word(0), radix: 16), word(1), packed, word(4), read == Array(text.prefix(size)))
+            // (whether LZ4 gains on so little is up to its encoder)
+            print("file", name, size, chunk, status.rawValue, String(word(0), radix: 16), word(1), name == "lz4" ? "-" : "\(packed)", word(4), read == Array(text.prefix(size)))
         }
     }
 }
