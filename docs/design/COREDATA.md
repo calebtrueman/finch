@@ -118,3 +118,5 @@ before a coordinator has the model and when two models name the class.
 `coredata-entities-test` compares these, and what a fetched results controller tells its
 delegate, with Apple's. The controller fetches again at each change of its context and tells the
 difference, so the order of moves and updates may differ from Apple's; there are no caches.
+A request's limit and offset are for the first fetch only, as on macOS: afterwards what changes
+and matches joins the objects, wherever it falls.

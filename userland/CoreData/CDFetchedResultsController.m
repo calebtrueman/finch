@@ -6,7 +6,7 @@
 @end
 
 @interface NSFetchedResultsController (FinchInternal)
-- (BOOL)fetch:(NSError **)error;
+- (BOOL)showObjects:(NSArray *)objects error:(NSError **)error;
 - (void)notifyDelegateOfChanges:(NSSet *)changed fromSections:(NSArray *)oldSections;
 - (void)contextObjectsDidChange:(NSNotification *)notification;
 @end
@@ -68,10 +68,33 @@ static NSIndexPath *CDIndexPath(NSUInteger section, NSUInteger row) {
     return index == NSNotFound ? NSNotFound : (NSInteger)index;
 }
 + (void)deleteCacheWithName:(NSString *)name { (void)name; }
-- (BOOL)performFetch:(NSError **)error { return [self fetch:error]; }
-- (BOOL)fetch:(NSError **)error {
+- (BOOL)performFetch:(NSError **)error {
     NSArray *objects = [self.managedObjectContext executeFetchRequest:self.fetchRequest error:error];
-    if (!objects) return NO;
+    return objects && [self showObjects:objects error:error];
+}
+/*
+ * The objects after a change. As on macOS, a limit and an offset are the first fetch's: then what
+ * was there stays while it matches, and what changed and matches joins it, wherever it falls.
+ */
+- (void)fetchAgainWithChanged:(NSSet *)changed {
+    NSFetchRequest *request = self.fetchRequest;
+    BOOL partial = request.fetchLimit || request.fetchOffset;
+    if (partial) {
+        request = [[request copy] autorelease];
+        request.fetchLimit = 0;
+        request.fetchOffset = 0;
+    }
+    NSArray *objects = [self.managedObjectContext executeFetchRequest:request error:NULL];
+    if (!objects) return;
+    if (partial) {
+        NSSet *shown = [changed setByAddingObjectsFromArray:self.fetchedObjects];
+        objects = [objects objectsAtIndexes:[objects indexesOfObjectsPassingTest:^(id object, NSUInteger index, BOOL *stop) {
+            return [shown containsObject:object];
+        }]];
+    }
+    [self showObjects:objects error:NULL];
+}
+- (BOOL)showObjects:(NSArray *)objects error:(NSError **)error {
     NSMutableArray *sections = [NSMutableArray array];
     NSMutableSet *names = [NSMutableSet set];
     NSString *keyPath = self.sectionNameKeyPath;
@@ -168,13 +191,13 @@ static NSDictionary *CDPlaces(NSArray *sections, NSDictionary *others) {
 }
 - (void)contextObjectsDidChange:(NSNotification *)notification {
     if (!CDGet(self, @"fetchedObjects")) return;
-    NSMutableSet *changed = [NSMutableSet set];
-    for (NSString *key in @[NSUpdatedObjectsKey, NSRefreshedObjectsKey]) {
+    NSMutableSet *changed = [NSMutableSet set], *inserted = [NSMutableSet set];
+    for (NSString *key in @[NSUpdatedObjectsKey, NSRefreshedObjectsKey, NSInsertedObjectsKey]) {
         id objects = [notification.userInfo objectForKey:key];
-        if ([objects isKindOfClass:[NSSet class]]) [changed unionSet:objects];
+        if ([objects isKindOfClass:[NSSet class]]) [key isEqual:NSInsertedObjectsKey] ? [inserted unionSet:objects] : [changed unionSet:objects];
     }
     NSArray *old = [[self.sections retain] autorelease];
-    [self fetch:NULL];
+    [self fetchAgainWithChanged:[changed setByAddingObjectsFromSet:inserted]];
     [self notifyDelegateOfChanges:changed fromSections:old];
 }
 - (id)objectAtIndexPath:(NSIndexPath *)indexPath {

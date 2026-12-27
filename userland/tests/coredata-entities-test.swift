@@ -208,5 +208,51 @@ final class Listener: NSObject, NSFetchedResultsControllerDelegate {
     do { try unordered.performFetch(); print("  out of order", unordered.sections!.count, unordered.fetchedObjects!.count) } catch { print("  out of order threw", (error as NSError).domain, (error as NSError).code) }
 }
 
+/// A limit and an offset are the first fetch's; what matches later joins what is there.
+@MainActor func limits(_ limit: Int, _ offset: Int) {
+    let context = context((1...8).map { ("item \($0 * 10)", $0 == 3 ? "off" : "on", $0 * 10) })
+    let request = NSFetchRequest<Item>(entityName: "Item")
+    request.sortDescriptors = [NSSortDescriptor(key: "amount", ascending: true)]
+    let all = Dictionary(uniqueKeysWithValues: try! context.fetch(request).map { ($0.amount, $0) })
+    request.predicate = NSPredicate(format: "kind == 'on'")
+    request.fetchLimit = limit
+    request.fetchOffset = offset
+    let controller = NSFetchedResultsController(fetchRequest: request, managedObjectContext: context, sectionNameKeyPath: nil, cacheName: nil)
+    let listener = Listener()
+    controller.delegate = listener
+    try! controller.performFetch()
+    func say(_ what: String) {
+        context.processPendingChanges()
+        print("  limit \(limit) offset \(offset), \(what):", controller.fetchedObjects!.map(\.amount), listener.events)
+        listener.events = []
+    }
+    say("fetched")
+    for amount in [1, 25, 100, 45] {
+        add(("item \(amount)", "on", amount), to: context)
+        say("\(amount) inserted")
+    }
+    context.delete(all[10]!)
+    say("10 deleted")
+    all[20]!.kind = "off"
+    say("20 doesn't match")
+    all[30]!.kind = "on"
+    say("30 matches")
+    all[70]!.amount = 5
+    say("70 became 5")
+    all[30]!.amount = 200
+    say("30 became 200")
+    all[60]!.amount = 61
+    say("60 became 61")
+    try! context.save()
+    say("saved")
+    try! controller.performFetch()
+    say("fetched again")
+}
+
 try classes()
-MainActor.assumeIsolated { controllers() }
+MainActor.assumeIsolated {
+    controllers()
+    limits(3, 0)
+    limits(3, 2)
+    limits(0, 2)
+}
