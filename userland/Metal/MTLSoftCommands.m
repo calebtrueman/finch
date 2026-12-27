@@ -266,6 +266,13 @@ now(void)
     _error = _error ?: error;
     [_changed unlock];
 }
+/* What takes too long is ended, and the buffer fails as on macOS. */
+- (void)failTimedOut
+{
+    [self failWith:[NSError errorWithDomain:MTLCommandBufferErrorDomain
+                                       code:MTLCommandBufferErrorTimeout
+                                   userInfo:@{NSLocalizedDescriptionKey : @"Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)"}]];
+}
 - (void)setStatus:(MTLCommandBufferStatus)status
 {
     [_changed lock];

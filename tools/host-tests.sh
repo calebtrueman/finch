@@ -130,7 +130,7 @@ for selected in "$@"; do
     for name in "${EXPECT[@]}"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
-    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test|swiftui-document-app-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|metal-limits-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test|swiftui-document-app-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -422,16 +422,31 @@ if want contacts-store-test; then
     fi
 fi
 
+if want metal-limits-test; then
+    # (Finch-only: shaders that never end, and sources that end the compiler, are nothing to give to this Mac's GPU)
+    FINCH_METAL_COMPILER=org.finch.test.metalcompiler DYLD_FRAMEWORK_PATH="${FW}" "${B}/apps/MetalSource.app/Contents/MacOS/finch-metal-source-test" limits > "${TMP}/raw" 2> "${TMP}/finch.err"
+    finch_status=$?
+    tail -n +2 "${TMP}/raw" > "${TMP}/finch"
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/metal-limits-test.expected > /dev/null; then
+        report metal-limits-test "ok (expected)"
+        count_pass
+    else
+        report metal-limits-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/metal-limits-test.expected | head -20
+        count_fail
+    fi
+fi
+
 if want metal-devices-test; then
     # (Finch-only: no GPU is driven yet, so there are no devices)
     DYLD_FRAMEWORK_PATH="${FW}" "${B}/finch-metal-test" devices > "${TMP}/raw" 2> "${TMP}/finch.err"
     finch_status=$?
     tail -n +2 "${TMP}/raw" > "${TMP}/finch"
     if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/metal-devices-test.expected > /dev/null; then
-        report metal-devices-test "ok (expected)"
+        report metal-devices-test metal-limits-test "ok (expected)"
         count_pass
     else
-        report metal-devices-test "DIFFERS from expected"
+        report metal-devices-test metal-limits-test "DIFFERS from expected"
         count_fail
     fi
 fi

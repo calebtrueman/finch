@@ -740,6 +740,17 @@ for s in ('device', 'threadgroup', 'constant'):
     if s != 'constant':
         w(f'template <typename T> METAL_FUNC void simdgroup_store(simdgroup_matrix<T, 8, 8> d, {s} T *p, ulong per_row = 8, ulong2 origin = 0, bool transpose = false) {{ __matrix_store(d.__m, p, {how}); }}')
 
+# --- logging: the calls are looked at and make nothing, as on macOS where MTLCompileOptions doesn't ask for it ---
+w('''#if __METAL_VERSION__ >= 320
+enum log_type { log_type_debug, log_type_info, log_type_default, log_type_error, log_type_fault };
+struct os_log {
+    METAL_INTERNAL os_log(constant char *subsystem, constant char *category) constant {} METAL_INTERNAL os_log(constant char *subsystem, constant char *category) thread {}''')
+for s in ('constant', 'thread'):
+    w('    ' + ' '.join(f'METAL_INTERNAL void log{k}(constant char *format, ...) const {s} __attribute__((format(printf, 2, 3))) {{}}' for k in ('', '_debug', '_info', '_error', '_fault')))
+w('''};
+constant os_log os_log_default("", "");
+#endif''')
+
 # --- fragments ---
 w('void discard_fragment() __AIR("air.discard_fragment") __TOGETHER;')
 for t, a in REALS:

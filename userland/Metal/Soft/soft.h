@@ -157,7 +157,8 @@ typedef struct {
     uint32_t origin[3], size[3]; /* the stage-in region */
 } SoftGrid;
 /* Runs a kernel over a grid, on all CPUs; returns when it's done. */
-void soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
+/* False: it ran for too long, and was stopped. */
+bool soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
 
 /* --- drawing (draw.cpp) --- */
 
@@ -208,7 +209,7 @@ typedef struct {
     uint32_t count, instances, start, base_instance;
     int32_t base_vertex;
 } SoftDrawCall;
-void soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex,
+bool soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex,
                const SoftArguments *fragment, const SoftDrawCall *call);
 /* (Unlike a depth that's drawn, one that's cleared to is rounded down in 16 bits.) */
 void soft_clear(const SoftTarget *target, uint32_t width, uint32_t height, uint32_t layers, const SoftTexel *value);

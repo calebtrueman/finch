@@ -490,6 +490,7 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
     FinchMTLRenderPipelineState *pipeline = _pipeline;
     FinchMTLBuffer *from = (FinchMTLBuffer *)indices;
     const SoftTargets *targets = _pass->_targets;
+    __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer keep:from];
     [_work addObject:^{
       SoftDrawCall c = {.primitive = (uint8_t)type, .instances = 1};
@@ -500,7 +501,8 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
           c.indices = from->_base + at, c.start = 0;
           c.count = (uint32_t)MIN(c.count, there);
       }
-      soft_draw(pipeline->_pipeline, targets, state, vertex, fragment, &c);
+      if (!soft_draw(pipeline->_pipeline, targets, state, vertex, fragment, &c))
+          [buffer failTimedOut];
     }];
 }
 - (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base

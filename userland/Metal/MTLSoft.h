@@ -96,6 +96,7 @@ const char *MTLPixelFormatGetName(MTLPixelFormat format);
 @interface FinchMTLCommandBuffer : NSObject <MTLCommandBuffer>
 /* Work for when the buffer runs, in the order it was encoded. */
 - (void)encode:(void (^)(void))work;
+- (void)failTimedOut;
 /* A copy of bytes that lives as long as the buffer, which shaders may read. */
 - (void *)copyBytes:(const void *)bytes length:(NSUInteger)length;
 - (void)failWith:(NSError *)error;

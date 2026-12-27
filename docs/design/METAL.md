@@ -160,11 +160,13 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 - A constant that takes one of the library's functions (`constant float x = sin(2.0);`) is an error on macOS. Finch works it out when the
   pipeline is made. So are values taken out of a vector that has none yet in a `constexpr` function: Finch's are 0.
 - Arrays in threadgroup memory with an initializer hold it on Finch, and zeros on the M4.
+- A program that runs on is ended, and its command buffer fails with macOS's time-out error, after 10 seconds of a processor's time
+  for one group of threads. The next buffer runs; macOS may refuse some of a queue's after such an error.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet
 
-In source, besides what's below: matrices of `bfloat` for SIMD groups, `os_log`, `bias()` in a `constexpr sampler`, raster order groups
+In source, besides what's below: matrices of `bfloat` for SIMD groups, `bias()` in a `constexpr sampler`, raster order groups
 (accepted and not kept to), and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
 accepts 1,753 and Finch's 1,665 of those (2026-12-27); the other 88 are tessellation, mesh functions and ray tracing, but for two.
 The first error is the same for all 29 that both refuse.
@@ -175,7 +177,7 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
 - Tessellation, vertex amplification, custom sample positions, and commands encoded ahead (indirect command buffers)
 - `bfloat`; bicubic filtering; 64-bit texture atomics
-- Stage-in for kernels; commands encoded by shaders; logging
+- Stage-in for kernels; commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
 ## Tests
@@ -187,6 +189,7 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
+- `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,
   the loader's textures, and KTX and PVR files, without a window, on both.

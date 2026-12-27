@@ -243,10 +243,12 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
     FinchMTLProgram *program = _pipeline->_program;
     SoftGrid base = {};
     memcpy(base.origin, _region, sizeof _region);
+    __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer encode:^{
       SoftGrid g = base;
       fill(&g);
-      soft_dispatch(program->_program, a, &g);
+      if (!soft_dispatch(program->_program, a, &g))
+          [buffer failTimedOut];
     }];
 }
 - (void)dispatchThreads:(MTLSize)t threadsPerThreadgroup:(MTLSize)g

@@ -1,0 +1,13 @@
+too deep: not compiled 
+  MTLLibraryErrorDomain 2
+after it: compiled k
+  0 1 2 3 4 5 6 7
+too large: Compilation needs too much memory
+after it: compiled k
+  0 1 2 3 4 5 6 7
+endless: compiled k
+  status 5, MTLCommandBufferErrorDomain 2 Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)
+endless: compiled k
+  status 5, MTLCommandBufferErrorDomain 2 Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)
+after it: compiled k
+  status 4, (null) 0 (null)

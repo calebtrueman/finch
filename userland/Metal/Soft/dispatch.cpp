@@ -181,14 +181,14 @@ inParallel(size_t count, const std::function<void(const std::function<bool(size_
 
 }  // namespace air
 
-void
+bool
 soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid)
 {
     const Program &p = *program->program;
     uint32_t groups[3];
     size_t count = 1, size = 1;
     for (int i = 0; i < 3; i++) {
-        if (!grid->threads[i] || !grid->group[i]) return;
+        if (!grid->threads[i] || !grid->group[i]) return true;
         groups[i] = (grid->threads[i] + grid->group[i] - 1) / grid->group[i];
         count *= groups[i], size *= grid->group[i];
     }
@@ -207,7 +207,7 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
         }
         uint32_t lastThreads[3] = {0, 0, 0};
         size_t g;
-        while (next(g)) {
+        while (!shared.stopped && next(g)) {
             uint32_t at[3] = {(uint32_t)(g % groups[0]), (uint32_t)(g / groups[0] % groups[1]), (uint32_t)(g / groups[0] / groups[1])}, here[3];
             for (int i = 0; i < 3; i++) here[i] = std::min(grid->group[i], grid->threads[i] - at[i] * grid->group[i]);
             uint32_t threads = here[0] * here[1] * here[2], waveCount = (threads + Lanes - 1) / Lanes, planned = (uint32_t)size;
@@ -260,4 +260,5 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
             }
         }
     });
+    return !shared.stopped;
 }

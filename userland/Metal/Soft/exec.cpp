@@ -31,10 +31,23 @@ Wave::prepare(const Shared *s)
 void
 Wave::begin(uint32_t lanes, uint32_t helper)
 {
-    live = lanes, helpers = helper, next = 0;
+    live = lanes, helpers = helper, next = 0, turns = 0, began = 0;
     std::fill(pending.begin(), pending.end(), 0);
     waiting.clear();
     pending[0] = lanes;
+}
+
+// A GPU ends what doesn't end by itself. Here that's after 10 seconds of a processor's time for the same threads.
+bool
+Wave::late()
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+    if (!began) began = now;
+    if (now - began > 10 * 1000000000ull) shared->stopped = true;
+    if (!shared->stopped) return false;
+    std::fill(pending.begin(), pending.end(), 0);
+    waiting.clear();
+    return true;
 }
 
 static uint32_t
@@ -101,10 +114,11 @@ Wave::run()
         case Code::Barrier: waiting.push_back({c.edges[0].to, m}); break;
         case Code::Stop: break;
         }
+        if (at <= b && !(++turns & 1023) && late()) return true;
         b = at;
     }
     next = 0;
-    if (waiting.empty()) return true;
+    if (waiting.empty() || (!(++turns & 1023) && late())) return true;
     for (auto &[block, threads] : waiting) pending[block] |= threads;
     waiting.clear();
     return false;

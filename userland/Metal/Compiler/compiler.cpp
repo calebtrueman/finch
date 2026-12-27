@@ -113,12 +113,13 @@ compile(const std::string &source, const Options &options, const Headers &header
     std::vector<const char *> arguments = {
         "-triple", "spir64-unknown-unknown", "-x", "c++", standard, "-emit-llvm-only", "-internal-isystem", "/metal", "-nobuiltininc", "-nostdsysteminc", "-fno-rtti",
         "-fnative-half-type", "-fnative-half-arguments-and-returns", "-cl-single-precision-constant", "-fno-threadsafe-statics", "-O2",
-        "-fgnuc-version=4.2.1", "-Wno-unknown-attributes", "-Wno-unused-value"};
+        "-fgnuc-version=4.2.1", "-Wno-unknown-attributes", "-Wno-unused-value", "-Wformat", "-Werror=format"};
     if (options.math == 2) arguments.insert(arguments.end(), {"-ffast-math", "-menable-no-infs", "-menable-no-nans", "-funsafe-math-optimizations", "-ffp-contract=fast"});
     else if (options.math == 1) arguments.insert(arguments.end(), {"-funsafe-math-optimizations", "-ffp-contract=fast"});
     else arguments.insert(arguments.end(), {"-ffp-contract=on"});
     arguments.push_back("program_source");
     if (!CompilerInvocation::CreateFromArgs(ci.getInvocation(), arguments, ci.getDiagnostics())) return out;
+    ProcessWarningOptions(ci.getDiagnostics(), ci.getDiagnosticOpts(), *files);
     LangOptions &l = ci.getLangOpts();
     l.Metal = l.Half = l.NativeHalfType = l.NativeHalfArgsAndReturns = l.SinglePrecisionConstants = l.PreserveVec3Type = l.Bool = 1;
     l.CharIsSigned = 1, l.Exceptions = 0, l.CXXExceptions = 1;     // (their words are refused where they're read)

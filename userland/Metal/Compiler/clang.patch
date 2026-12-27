@@ -178,7 +178,7 @@ index e99d2cf2..92e3fcc8 100644
    void ParseHLSLQualifiers(ParsedAttributes &Attrs);
  
 diff --git a/clang/lib/AST/ASTContext.cpp b/clang/lib/AST/ASTContext.cpp
-index dbeb3d10..a28ae06d 100644
+index dbeb3d10..7ee9c40b 100644
 --- a/clang/lib/AST/ASTContext.cpp
 +++ b/clang/lib/AST/ASTContext.cpp
 @@ -2017,7 +2017,8 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
@@ -201,6 +201,18 @@ index dbeb3d10..a28ae06d 100644
  
    return getExtQualType(TypeNode, Quals);
  }
+@@ -5047,8 +5051,9 @@ QualType ASTContext::getPipeType(QualType T, bool ReadOnly) const {
+ 
+ QualType ASTContext::adjustStringLiteralBaseType(QualType Ty) const {
+   // OpenCL v1.1 s6.5.3: a string literal is in the constant address space.
+-  return LangOpts.OpenCL ? getAddrSpaceQualType(Ty, LangAS::opencl_constant)
+-                         : Ty;
++  return LangOpts.OpenCL || LangOpts.Metal
++             ? getAddrSpaceQualType(Ty, LangAS::opencl_constant)
++             : Ty;
+ }
+ 
+ QualType ASTContext::getReadPipeType(QualType T) const {
 diff --git a/clang/lib/AST/ExprConstant.cpp b/clang/lib/AST/ExprConstant.cpp
 index 209b2691..3fa8d860 100644
 --- a/clang/lib/AST/ExprConstant.cpp
@@ -223,6 +235,51 @@ index 209b2691..3fa8d860 100644
        return handler.found(O->getVectorElt(Index), ObjType);
      } else if (const FieldDecl *Field = getAsField(Sub.Entries[I])) {
        if (Field->isMutable() &&
+diff --git a/clang/lib/AST/FormatString.cpp b/clang/lib/AST/FormatString.cpp
+index e892c159..e8edc18d 100644
+--- a/clang/lib/AST/FormatString.cpp
++++ b/clang/lib/AST/FormatString.cpp
+@@ -183,7 +183,7 @@ clang::analyze_format_string::ParseVectorModifier(FormatStringHandler &H,
+                                                   const char *&I,
+                                                   const char *E,
+                                                   const LangOptions &LO) {
+-  if (!LO.OpenCL)
++  if (!LO.OpenCL && !LO.Metal)
+     return false;
+ 
+   const char *Start = I;
+@@ -223,7 +223,7 @@ clang::analyze_format_string::ParseLengthModifier(FormatSpecifier &FS,
+       if (I != E && *I == 'h') {
+         ++I;
+         lmKind = LengthModifier::AsChar;
+-      } else if (I != E && *I == 'l' && LO.OpenCL) {
++      } else if (I != E && *I == 'l' && (LO.OpenCL || LO.Metal)) {
+         ++I;
+         lmKind = LengthModifier::AsShortLong;
+       } else {
+@@ -887,7 +887,7 @@ bool FormatSpecifier::hasValidLengthModifier(const TargetInfo &Target,
+       }
+ 
+     case LengthModifier::AsShortLong:
+-      return LO.OpenCL && !VectorNumElts.isInvalid();
++      return (LO.OpenCL || LO.Metal) && !VectorNumElts.isInvalid();
+ 
+     // Handle 'l' flag
+     case LengthModifier::AsLong: // or AsWideChar
+diff --git a/clang/lib/AST/PrintfFormatString.cpp b/clang/lib/AST/PrintfFormatString.cpp
+index 2181591b..280ad8f3 100644
+--- a/clang/lib/AST/PrintfFormatString.cpp
++++ b/clang/lib/AST/PrintfFormatString.cpp
+@@ -402,6 +402,9 @@ static PrintfSpecifierResult ParsePrintfSpecifier(FormatStringHandler &H,
+     return true;
+   }
+ 
++  // Metal's logs have numbers and pointers only.
++  if (LO.Metal && StringRef("nsS@Cmb").contains(*conversionPosition))
++    k = ConversionSpecifier::InvalidSpecifier;
+   PrintfConversionSpecifier CS(conversionPosition, k);
+   FS.setConversionSpecifier(CS);
+   if (CS.consumesDataArgument() && !FS.usesPositionalArg())
 diff --git a/clang/lib/AST/TypePrinter.cpp b/clang/lib/AST/TypePrinter.cpp
 index 31695374..2b2f8002 100644
 --- a/clang/lib/AST/TypePrinter.cpp
@@ -455,7 +512,7 @@ index 115b6180..b1b04c23 100644
  
  llvm::Type *CGOpenCLRuntime::convertOpenCLSpecificType(const Type *T) {
 diff --git a/clang/lib/CodeGen/CodeGenModule.cpp b/clang/lib/CodeGen/CodeGenModule.cpp
-index eb8d3cee..1d5730d5 100644
+index eb8d3cee..b17a4334 100644
 --- a/clang/lib/CodeGen/CodeGenModule.cpp
 +++ b/clang/lib/CodeGen/CodeGenModule.cpp
 @@ -391,7 +391,7 @@ CodeGenModule::CodeGenModule(ASTContext &C,
@@ -494,6 +551,15 @@ index eb8d3cee..1d5730d5 100644
 +
    if (LangOpts.SYCLIsDevice &&
        (!D || D->getType().getAddressSpace() == LangAS::Default))
+     return LangAS::sycl_global;
+@@ -5380,7 +5383,7 @@ LangAS CodeGenModule::GetGlobalVarAddressSpace(const VarDecl *D) {
+ 
+ LangAS CodeGenModule::GetGlobalConstantAddressSpace() const {
+   // OpenCL v1.2 s6.5.3: a string literal is in the constant address space.
+-  if (LangOpts.OpenCL)
++  if (LangOpts.OpenCL || LangOpts.Metal)
+     return LangAS::opencl_constant;
+   if (LangOpts.SYCLIsDevice)
      return LangAS::sycl_global;
 @@ -5653,7 +5656,7 @@ void CodeGenModule::EmitGlobalVarDefinition(const VarDecl *D,
  
@@ -1005,7 +1071,7 @@ index d0d44e88..b5483131 100644
    Op.DestRange = CastTypeInfo->getTypeLoc().getSourceRange();
    Op.OpRange = SourceRange(Op.DestRange.getBegin(), RPLoc);
 diff --git a/clang/lib/Sema/SemaDecl.cpp b/clang/lib/Sema/SemaDecl.cpp
-index 41d5f9f2..205417a7 100644
+index 41d5f9f2..8e0449f9 100644
 --- a/clang/lib/Sema/SemaDecl.cpp
 +++ b/clang/lib/Sema/SemaDecl.cpp
 @@ -2173,7 +2173,7 @@ static void CheckPoppedLabel(LabelDecl *L, Sema &S,
@@ -1063,7 +1129,23 @@ index 41d5f9f2..205417a7 100644
    // OpenCL v1.2 s6.8 - The static qualifier is valid only in program
    // scope.
    if (getLangOpts().OpenCLVersion == 120 &&
-@@ -13541,7 +13566,8 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
+@@ -10852,6 +10877,15 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+                                    D.isFunctionDefinition());
+   }
+ 
++  if (getLangOpts().Metal && NewFD->isVariadic() &&
++      !getSourceManager().isInSystemHeader(NewFD->getLocation())) {
++    Diag(NewFD->getLocation(),
++         PP.getDiagnostics().getCustomDiagID(
++             DiagnosticsEngine::Error, "invalid prototype, variadic arguments "
++                                       "are not allowed in Metal"));
++    NewFD->setInvalidDecl();
++  }
++
+   if (getLangOpts().CUDA) {
+     IdentifierInfo *II = NewFD->getIdentifier();
+     if (II && II->isStr(CUDA().getConfigureFuncName()) &&
+@@ -13541,7 +13575,8 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
  
    // OpenCL 1.1 6.5.2: "Variables allocated in the __local address space inside
    // a kernel function cannot be initialized."
@@ -1073,7 +1155,7 @@ index 41d5f9f2..205417a7 100644
      Diag(VDecl->getLocation(), diag::err_local_cant_init);
      VDecl->setInvalidDecl();
      return;
-@@ -13990,6 +14016,9 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+@@ -13990,6 +14025,9 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
      if (!Var->isInvalidDecl() &&
          Var->getType().getAddressSpace() == LangAS::opencl_constant &&
          Var->getStorageClass() != SC_Extern && !Var->getInit()) {
@@ -1083,7 +1165,7 @@ index 41d5f9f2..205417a7 100644
        bool HasConstExprDefaultConstructor = false;
        if (CXXRecordDecl *RD = Var->getType()->getAsCXXRecordDecl()) {
          for (auto *Ctor : RD->ctors()) {
-@@ -14184,7 +14213,7 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+@@ -14184,7 +14222,7 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
      }
      // In OpenCL, we can't initialize objects in the __local address space,
      // even implicitly, so don't synthesize an implicit initializer.
@@ -1093,7 +1175,7 @@ index 41d5f9f2..205417a7 100644
        return;
      // C++03 [dcl.init]p9:
 diff --git a/clang/lib/Sema/SemaExpr.cpp b/clang/lib/Sema/SemaExpr.cpp
-index 23d0f953..10d354cb 100644
+index 23d0f953..114d768f 100644
 --- a/clang/lib/Sema/SemaExpr.cpp
 +++ b/clang/lib/Sema/SemaExpr.cpp
 @@ -3839,7 +3839,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
@@ -1159,10 +1241,15 @@ index 23d0f953..10d354cb 100644
      // OK! ( C/C++ Language Extensions for CBEA(Version 2.6) 10.3 )
    } else if (S.getLangOpts().ZVector && ResType->isVectorType() &&
               (ResType->castAs<VectorType>()->getVectorKind() !=
-@@ -15363,6 +15374,40 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
+@@ -15363,6 +15374,45 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
    LHSExpr = LHS.get();
    RHSExpr = RHS.get();
  
++  // (a template's that's only been pointed to so far is made whole)
++  if (getLangOpts().Metal && Opc == BO_Assign &&
++      LHSExpr->getType()->isRecordType())
++    (void)isCompleteType(OpLoc, LHSExpr->getType());
++
 +  // (one made from a list, or converted, is made first)
 +  if (getLangOpts().Metal && Opc == BO_Assign && !RHSExpr->isTypeDependent() &&
 +      LHSExpr->getType()->isRecordType() &&

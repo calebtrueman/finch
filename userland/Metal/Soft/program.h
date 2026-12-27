@@ -10,6 +10,7 @@
 #pragma once
 #include "air.h"
 #include "memory.h"
+#include <atomic>
 #include <functional>
 
 namespace air {
@@ -111,6 +112,7 @@ struct Shared {
     std::vector<SoftRange> ranges;   // sorted
     SoftRange own;                   // the program's constants and variables
     SoftRange arguments{};           // (arrays of textures are read from there)
+    mutable std::atomic<bool> stopped{false};                // something ran for too long: the rest isn't run
     Shared(const Program *p) : program(p), ranges(soft_memory_ranges()),
                                own{(uint64_t)p->globals.data(), (uint64_t)(p->globals.data() + p->globals.size())} {}
 };
@@ -140,7 +142,9 @@ struct Wave {
     std::vector<uint32_t> pending;   // a mask for each block
     std::vector<RangeCache> caches;
     std::vector<uint8_t> memory, stackMemory;
-    uint32_t next = 0;
+    uint32_t next = 0, turns = 0;    // (loops gone around, by which the time is looked at)
+    uint64_t began = 0;
+    bool late();
 
     // Registers of its own, with the constants in them.
     void prepare(const Shared *s);

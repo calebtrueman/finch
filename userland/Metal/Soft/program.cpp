@@ -1508,6 +1508,7 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
             w.prepare(&shared);
             w.begin(1);
             w.run();
+            if (shared.stopped) throw Error("a constant takes too long to work out");
         }
     }
 

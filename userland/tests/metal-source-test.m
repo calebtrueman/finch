@@ -243,8 +243,14 @@ language(void)
         {"a length of a packed vector", "template <typename T, uint N> uint length_of(packed_vec<T, N>) { return N; }\n", "", "out[i] = length_of(packed_float3(1.0f)) + length_of(packed_half2(1.0h));"},
         {"views of arrays", "", "", "const array<uint, 3> a = {{4, 5, i}}; const uint b[2] = {7, 8}; out[i] = make_array_ref(a)[2] + make_array_ref(b)[1] + make_array_ref(b).size();"},
         {"matrix products", "", "", "float3x3 m = float3x3(2.0f); m[0][1] = i; float3 v = float3(1, 2, 3); v *= m; out[i] = uint(v.x) + uint(v.y) * 256 + uint(v.z) * 65536;"},
+        {"matrices behind pointers", "struct Both { const device float2x3 *from; device float2x3 *to; };\n", "", "Both b = {(const device float2x3 *)(out + 32), (device float2x3 *)out}; if (i == 0) (*b.to) = (*b.from);"},
+        {"strings", "", "", "const constant char *a = \"abcdefgh\"; out[i] = a[i] + sizeof(\"xyz\");"},
+        {"a string elsewhere", "", "", "const thread char *a = \"abc\"; out[i] = a[i];"},
         {"lambdas", "", "", "auto twice = [&](uint x) { return x * 2 + i; }; out[i] = twice(5);"},
         {"derived structs", "struct A { uint x; }; struct B : A { uint y; };\n", "", "B b; b.x = i; b.y = 2; out[i] = b.x + b.y;"},
+        {"logs", "", "", "out[i] = i; os_log_default.log(\"%u %f %v4hli\", i, 1.0f, int4(1)); os_log_default.log_error(\"none\");"},
+        {"wrong logs", "", "", "os_log_default.log(\"%d\", 1.0f);\nos_log_default.log(\"%d\");\nos_log_default.log(\"%d\", 1, 2);\nos_log_default.log(\"%s\", 1);"},
+        {"any arguments", "struct A { void p(int a, ...) {} };\ntemplate <typename... T> uint count(T... all) { return sizeof...(all); }\n", "", "out[i] = count(1, 2, i);"},
         {"unknown words", "", "", "goto end; end: out[i] = 1;"},
     };
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
@@ -317,8 +323,49 @@ fragments(NSUInteger samples)
     puts("");
 }
 
+/* What must not take the app, or the whole system, along: programs that end the compiler, keep it busy or fill its memory,
+   and shaders that never end. Only Finch's software device gets these ("limits"): a real GPU would stop drawing the screen. */
+static void
+limits(void)
+{
+    if (![dev.name isEqual:@"Finch Software Renderer"]) {
+        puts("only for Finch's software device");
+        return;
+    }
+    NSString *good = @"kernel void k(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i; }\n";
+    NSMutableString *deep = [NSMutableString stringWithString:@"kernel void k(device int *o) { o[0] = "];
+    for (int i = 0; i < 400000; i++)
+        [deep appendString:@"-"];
+    [deep appendString:@"1; }"];
+    work("too deep", @"k", deep, nil, nil);
+    work("after it", @"k", good, nil, nil);
+    NSMutableString *large = [NSMutableString stringWithString:@"#define A0 +1+1+1+1\n"];
+    for (int i = 1; i < 40; i++)
+        [large appendFormat:@"#define A%d A%d A%d\n", i, i - 1, i - 1];
+    [large appendString:@"kernel void k(device int *o) { o[0] = 0 A39; }"];
+    NSError *error = nil;
+    [dev newLibraryWithSource:large options:nil error:&error];
+    printf("too large: %s\n", error.localizedDescription.UTF8String);
+    work("after it", @"k", good, nil, nil);
+
+    static const char *const endless[] = {"for (uint k = i; out[k & 7] != 12345; k++) out[k & 7] = k & 1023;",
+                                          "for (uint k = i; out[k & 7] != 12345; k++) { out[k & 7] = k & 1023; threadgroup_barrier(mem_flags::mem_device); }"};
+    id<MTLBuffer> out = [dev newBufferWithLength:256 options:0];
+    for (int i = 0; i < 3; i++) {
+        id<MTLLibrary> l = library(i < 2 ? "endless" : "after it", i == 2 ? good : [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n"
+                                                           "kernel void k(device volatile uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { %s }\n", endless[i]], nil);
+        id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@"k"] error:&error];
+        id<MTLCommandBuffer> c = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+        [e setComputePipelineState:state], [e setBuffer:out offset:0 atIndex:0];
+        [e dispatchThreads:MTLSizeMake(4096, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [e endEncoding], [c commit], [c waitUntilCompleted];
+        printf("  status %ld, %s %ld %s\n", (long)c.status, c.error.domain.UTF8String, (long)c.error.code, c.error.localizedDescription.UTF8String);
+    }
+}
+
 int
-main(void)
+main(int argc, char **argv)
 {
     @autoreleasepool {
         setenv("FINCH_METAL_SOFTWARE", "1", 1);
@@ -327,6 +374,10 @@ main(void)
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);
         queue = [dev newCommandQueue];
+        if (argc > 1 && !strcmp(argv[1], "limits")) {
+            limits();
+            return 0;
+        }
         pair(), options(), constants(), names(), errors(), later(), language(), fragments(1), fragments(4);
     }
     return 0;

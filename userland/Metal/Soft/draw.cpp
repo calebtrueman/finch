@@ -293,7 +293,7 @@ Drawing::shade()
         bind(w, bound, nullptr);
         std::vector<RangeCache> caches(31, RangeCache{1, 0});
         size_t at;
-        while (next(at)) {
+        while (!vertexShared.stopped && next(at)) {
             const Vertex *v = &vertices[at * Lanes];
             uint32_t lanes = (uint32_t)std::min<size_t>(vertices.size() - at * Lanes, Lanes);
             for (auto &[kind, a] : p.vertexInputs) {
@@ -790,6 +790,7 @@ Tile::interpolate(const Wave &w, const uint64_t *inputs, char where, bool straig
 void
 Tile::shade(uint32_t only, int sample)
 {
+    if (d.fragmentShared.stopped) return;
     uint32_t live = 0, wanted = 0;
     // How much of each vertex is in each pixel, for each place it may be asked for: the middle, a covered place, a sample.
     float mid[3][Lanes], straight[3][Lanes], other[3][Lanes], otherStraight[3][Lanes];
@@ -1107,7 +1108,7 @@ Drawing::flush()
 {
     if (vertices.empty()) return;
     shade();
-    if (p.info.rasterizes && !primitives.empty()) {
+    if (p.info.rasterizes && !primitives.empty() && !vertexShared.stopped) {
         // Set up some at a time, side by side, and put together in order.
         constexpr size_t Some = 256;
         std::vector<std::vector<Shape>> parts((primitives.size() + Some - 1) / Some);
@@ -1234,10 +1235,10 @@ Drawing::run()
 
 }  // namespace
 
-void
+bool
 soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex, const SoftArguments *fragment, const SoftDrawCall *call)
 {
-    if (!call->count || !call->instances) return;
+    if (!call->count || !call->instances) return true;
     FlushDenormals flush;
     Drawing d{*pipeline, *targets, *state, *vertex, fragment, *call, Shared(pipeline->vertex), Shared(pipeline->fragment ? pipeline->fragment : pipeline->vertex)};
     d.vertexShared.arguments = {(uint64_t)vertex, (uint64_t)(vertex + 1)};
@@ -1246,6 +1247,7 @@ soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDr
     d.clipCount = pipeline->clip ? std::min(pipeline->clip->components, 8u) : 0;
     d.run();
     if (state->visible) *state->visible += d.visible;
+    return !d.vertexShared.stopped && !d.fragmentShared.stopped;
 }
 
 void
