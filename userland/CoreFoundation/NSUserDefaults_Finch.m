@@ -7,8 +7,11 @@
  * the argument domain (-key value on the command line, the value read as a
  * property list when it is one), then the app's (or suite's) domain and the
  * global domain (CFPreferences searches both), then the registration
- * domain (-registerDefaults:). The typed getters convert as Apple's do.
- * Changes post NSUserDefaultsDidChangeNotification.
+ * domain (-registerDefaults:). The first and the last belong to the whole
+ * process, and CFPreferencesCopyAppValue answers from them too, for any app
+ * (patches/0015): the user's languages can come from the command line. The
+ * typed getters convert as Apple's do. Changes post
+ * NSUserDefaultsDidChangeNotification.
  */
 #include "CFObjCClasses_Finch.h"
 #include <crt_externs.h>
@@ -52,17 +55,18 @@ is_kind(id o, const char *cls)
 
 @interface NSUserDefaults : NSObject {
     CFStringRef _app;
-    CFMutableDictionaryRef _registration;
     CFMutableDictionaryRef _volatile;
 }
 @end
 
-static CFDictionaryRef arguments;
+/* (each is immutable and replaced whole, under the lock) */
+static pthread_mutex_t domains_lock = PTHREAD_MUTEX_INITIALIZER;
+static CFDictionaryRef arguments, registration;
 
 /* "-key value" pairs from the command line, values parsed as property lists
  * ("-flag YES" stays the string "YES", as on macOS). */
-static CFDictionaryRef
-argument_domain(void)
+static void
+parse_arguments(void)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -84,10 +88,48 @@ argument_domain(void)
             if (key) CFRelease(key);
             i++;
         }
+        pthread_mutex_lock(&domains_lock);
         arguments = d;
+        pthread_mutex_unlock(&domains_lock);
     });
-    return arguments;
 }
+
+static CFDictionaryRef
+copy_domain(CFDictionaryRef *domain)
+{
+    parse_arguments();
+    pthread_mutex_lock(&domains_lock);
+    CFDictionaryRef d = *domain ? CFRetain(*domain) : NULL;
+    pthread_mutex_unlock(&domains_lock);
+    return d ?: CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+static void
+set_domain(CFDictionaryRef *domain, CFDictionaryRef value)
+{
+    parse_arguments();
+    CFDictionaryRef new = CFDictionaryCreateCopy(NULL, value);
+    pthread_mutex_lock(&domains_lock);
+    CFDictionaryRef old = *domain;
+    *domain = new;
+    pthread_mutex_unlock(&domains_lock);
+    if (old) CFRelease(old);
+}
+
+static CFTypeRef
+copy_value(CFDictionaryRef *domain, CFStringRef key)
+{
+    parse_arguments();
+    pthread_mutex_lock(&domains_lock);
+    CFTypeRef v = *domain ? CFDictionaryGetValue(*domain, key) : NULL;
+    if (v) CFRetain(v);
+    pthread_mutex_unlock(&domains_lock);
+    return v;
+}
+
+/* For CFPreferencesCopyAppValue. */
+CF_PRIVATE CFTypeRef _CFFinchCopyArgumentDefault(CFStringRef key) { return copy_value(&arguments, key); }
+CF_PRIVATE CFTypeRef _CFFinchCopyRegisteredDefault(CFStringRef key) { return copy_value(&registration, key); }
 
 static void
 set_entry(const void *key, const void *value, void *dict)
@@ -117,7 +159,6 @@ static NSUserDefaults *standard;
 {
     if ((self = [super init])) {
         _app = suite ? CFStringCreateCopy(NULL, (CFStringRef)suite) : (CFStringRef)CFRetain(kCFPreferencesCurrentApplication);
-        _registration = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         _volatile = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     }
     return self;
@@ -128,7 +169,6 @@ static NSUserDefaults *standard;
 - (void)dealloc
 {
     CFRelease(_app);
-    CFRelease(_registration);
     CFRelease(_volatile);
     [super dealloc];
 }
@@ -147,11 +187,8 @@ static NSUserDefaults *standard;
 - (id)objectForKey:(id)key
 {
     if (!key) return nil;
-    CFTypeRef v = CFDictionaryGetValue(argument_domain(), key);
-    if (v) return (id)v;
     CFPropertyListRef p = CFPreferencesCopyAppValue((CFStringRef)key, _app);
-    if (p) return [(id)p autorelease];
-    return (id)CFDictionaryGetValue(_registration, key);
+    return [(id)p autorelease];
 }
 
 /* The domains changed since they were last written, and whether a write is scheduled. Apple's
@@ -279,21 +316,32 @@ numeric(id v)
 
 - (void)registerDefaults:(id)registrationDictionary
 {
-    CFDictionaryApplyFunction((CFDictionaryRef)registrationDictionary, set_entry, _registration);
+    if (!registrationDictionary) return;
+    pthread_mutex_lock(&domains_lock);
+    CFMutableDictionaryRef all = registration ? CFDictionaryCreateMutableCopy(NULL, 0, registration)
+        : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryApplyFunction((CFDictionaryRef)registrationDictionary, set_entry, all);
+    CFDictionaryRef old = registration;
+    registration = all;
+    pthread_mutex_unlock(&domains_lock);
+    if (old) CFRelease(old);
 }
 
 - (BOOL)synchronize { return CFPreferencesAppSynchronize(_app); }
 
 - (id)dictionaryRepresentation
 {
-    CFMutableDictionaryRef all = CFDictionaryCreateMutableCopy(NULL, 0, _registration);
+    CFDictionaryRef registered = copy_domain(&registration), given = copy_domain(&arguments);
+    CFMutableDictionaryRef all = CFDictionaryCreateMutableCopy(NULL, 0, registered);
     CFDictionaryRef global = CFPreferencesCopyMultiple(NULL, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFDictionaryRef app = CFPreferencesCopyMultiple(NULL, _app, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFDictionaryRef src[] = { global, app, argument_domain() };
+    CFDictionaryRef src[] = { global, app, given };
     for (int i = 0; i < 3; i++)
         if (src[i]) CFDictionaryApplyFunction(src[i], set_entry, all);
     if (global) CFRelease(global);
     if (app) CFRelease(app);
+    CFRelease(registered);
+    CFRelease(given);
     return [(id)all autorelease];
 }
 
@@ -325,13 +373,17 @@ numeric(id v)
 
 - (id)volatileDomainForName:(id)name
 {
+    if ([name isEqual:@"NSArgumentDomain"]) return [(id)copy_domain(&arguments) autorelease];
+    if ([name isEqual:@"NSRegistrationDomain"]) return [(id)copy_domain(&registration) autorelease];
     return (id)CFDictionaryGetValue(_volatile, name);
 }
 
 /* (a domain set again is replaced, as macOS 26's are; earlier releases raised) */
 - (void)setVolatileDomain:(id)domain forName:(id)name
 {
-    CFDictionarySetValue(_volatile, name, domain);
+    if ([name isEqual:@"NSArgumentDomain"]) set_domain(&arguments, (CFDictionaryRef)domain);
+    else if ([name isEqual:@"NSRegistrationDomain"]) set_domain(&registration, (CFDictionaryRef)domain);
+    else CFDictionarySetValue(_volatile, name, domain);
 }
 
 /* (the arguments domain stays, values and all, as Apple's does) */
@@ -344,8 +396,10 @@ numeric(id v)
 - (id)volatileDomainNames
 {
     CFIndex n = CFDictionaryGetCount(_volatile);
-    const void **keys = malloc(((size_t)n + 1) * sizeof(void *));
+    const void **keys = malloc(((size_t)n + 2) * sizeof(void *));
     CFDictionaryGetKeysAndValues(_volatile, keys, NULL);
+    keys[n++] = CFSTR("NSArgumentDomain");
+    keys[n++] = CFSTR("NSRegistrationDomain");
     CFArrayRef a = CFArrayCreate(NULL, keys, n, &kCFTypeArrayCallBacks);
     free(keys);
     return [(id)a autorelease];

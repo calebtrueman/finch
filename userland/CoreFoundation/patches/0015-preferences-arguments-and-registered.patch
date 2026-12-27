@@ -1,0 +1,28 @@
+CFApplicationPreferences.c: CFPreferencesCopyAppValue answers from the command line's defaults
+first and the registered ones last, whatever the app, as Apple's does.
+
+diff --git a/Sources/CoreFoundation/CFApplicationPreferences.c b/Sources/CoreFoundation/CFApplicationPreferences.c
+--- a/Sources/CoreFoundation/CFApplicationPreferences.c
++++ b/Sources/CoreFoundation/CFApplicationPreferences.c
+@@ -46,13 +46,20 @@
+ 
+ // Right now, nothing is getting destroyed pretty much ever.  We probably don't want this to be the case, but it's very tricky - domains live in the cache as well as a given application's preferences, and since they're not CFTypes, there's no reference count.  Also, it's not clear we ever want domains destroyed.  When they're synchronized, they clear their internal state (to force reading from the disk again), so they're not very big.... REW, 12/17/98
+ 
++extern CFTypeRef _CFFinchCopyArgumentDefault(CFStringRef key);   // NSUserDefaults_Finch.m
++extern CFTypeRef _CFFinchCopyRegisteredDefault(CFStringRef key);
++
+ CFPropertyListRef CFPreferencesCopyAppValue(CFStringRef key, CFStringRef appName) {
+     _CFApplicationPreferences *standardPrefs;
+     CFAssert1(appName != NULL, __kCFLogAssertion, "%s(): Cannot access application preferences with a NULL application name", __PRETTY_FUNCTION__);
+     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
+     
++    // Finch: the command line's defaults come first and the registered ones last, for any app.
++    CFTypeRef given = _CFFinchCopyArgumentDefault(key);
++    if (given) return given;
+     standardPrefs = _CFStandardApplicationPreferences(appName);
+-    return standardPrefs ? _CFApplicationPreferencesCreateValueForKey2(standardPrefs, key) : NULL;
++    CFTypeRef stored = standardPrefs ? _CFApplicationPreferencesCreateValueForKey2(standardPrefs, key) : NULL;
++    return stored ? stored : _CFFinchCopyRegisteredDefault(key);
+ }
+ 
+ CF_EXPORT Boolean CFPreferencesAppBooleanValue(CFStringRef key, CFStringRef appName, Boolean *keyExistsAndHasValidFormat) {
