@@ -209,11 +209,14 @@ NSString * const PDFThumbnailViewDocumentEditedNotification = @"PDFThumbnailView
     if (!page || !context) return;
     CGContextSaveGState(context);
     CGContextSetRGBFillColor(context, 1, 1, 1, 1);
-    CGContextFillRect(context, [page boundsForBox:_fbox]);
+    CGContextFillRect(context, CGRectApplyAffineTransform([page boundsForBox:_fbox], [page transformForBox:_fbox]));
     CGContextRestoreGState(context);
     [page drawWithBox:_fbox toContext:context];
+    CGContextSaveGState(context);
+    [page transformContext:context forBox:_fbox];
     if (_fselection) [_fselection drawForPage:page withBox:_fbox active:YES];
     for (PDFSelection *selection in _fhighlights) [selection drawForPage:page withBox:_fbox active:NO];
+    CGContextRestoreGState(context);
 }
 - (void)drawPagePost:(PDFPage *)page toContext:(CGContextRef)context { (void)page; (void)context; }
 - (void)drawRect:(NSRect)dirtyRect
@@ -227,7 +230,7 @@ NSString * const PDFThumbnailViewDocumentEditedNotification = @"PDFThumbnailView
     CGFloat top = NSMaxY(self.bounds) - _fmargins.top;
     for (NSUInteger index = first; index < last; index++) {
         PDFPage *page = [_fdocument pageAtIndex:index];
-        CGRect bounds = [page boundsForBox:_fbox];
+        CGRect bounds = CGRectApplyAffineTransform([page boundsForBox:_fbox], [page transformForBox:_fbox]);
         CGFloat scale = _fscale;
         CGFloat width = bounds.size.width * scale, height = bounds.size.height * scale;
         CGFloat x = NSMinX(self.bounds) + (NSWidth(self.bounds) - width) / 2.0;
@@ -236,7 +239,6 @@ NSString * const PDFThumbnailViewDocumentEditedNotification = @"PDFThumbnailView
             CGContextSaveGState(context);
             CGContextTranslateCTM(context, x, y);
             CGContextScaleCTM(context, scale, scale);
-            CGContextTranslateCTM(context, -bounds.origin.x, -bounds.origin.y);
             [self drawPage:page toContext:context];
             [self drawPagePost:page toContext:context];
             CGContextRestoreGState(context);

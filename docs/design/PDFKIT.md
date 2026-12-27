@@ -18,21 +18,46 @@ navigation and history, display and scale settings, zoom, selection and printing
 `PDFThumbnailView` draws page thumbnails and marks the current page. These views do not
 yet match every PDFKit layout mode, delegate callback or annotation interaction.
 
-PDFKit reads basic annotations, including link rectangles and URI actions. It can save
-an unchanged file byte for byte. After a document changes, it rebuilds the pages through
-`CGPDFContext` and writes outlines plus simple URI links with the default border. If an
-annotation has other fields, another action, or a different border, saving returns no
-data instead of silently dropping that information. Generic annotations, forms,
-encrypted writes, incremental saves and PDF features that need appearance streams are
-not supported yet.
+## Annotations and forms
+
+`PDFAnnotation` keeps its dictionary's values under their keys and answers every public
+accessor from them, as macOS does: the types' own properties, form fields and their
+states, borders, actions, destinations, appearance characteristics and popups. An
+annotation is drawn from its appearance stream when the file has one, and otherwise by
+`PDFAnnotationDrawing.m`. A page's `drawWithBox:toContext:` puts the box's corner at the
+origin and turns the page, as `transformForBox:` says.
+
+## Saving
+
+`PDFWriter.m` copies the original objects and writes only what changed anew, with the
+public CGPDF calls, zlib and CommonCrypto. It writes added, moved, removed and turned
+pages, pages drawn by a subclass, page labels, outlines, attributes, annotations with
+their appearance, form fields, burnt-in annotations, and AES-128 encryption with
+passwords and permissions. An unchanged document is given back byte for byte.
+
+Where Finch differs on purpose:
+
+- An annotation nobody changed keeps its original dictionary; Apple's rewrites them all.
+- Apple's loses a push button's caption, `/NM`, the page labels and a remote go-to
+  action's file when it saves. Finch's keeps them.
+- `exchangePageAtIndex:withPageAtIndex:` works for a page that was just inserted, where
+  Apple's raises.
+- An image page whose media box is offset has its picture in the middle of the box.
+
+## Tests
+
+`pdfkit-test` compares search, links, an outline, saving and navigation with Apple's
+framework. `pdfkit-annotations-test` compares every annotation type's values, drawing,
+actions, saving and reading back, another program's file, page changes, drawing by
+subclasses, burning in and passwords. Text that is drawn is compared only by its rough
+place, because the fonts are not the same.
+
+## Open
+
+- `PDFView` and `PDFThumbnailView`, as said above.
+- The write options `SaveImagesAsJPEG`, `OptimizeImagesForScreen` and
+  `SaveTextFromOCR`, and `PDFPageImage`'s compression quality, have no effect.
+- `selectionForRange:` gives nil where Apple's gives an empty selection.
 
 Quartz's umbrella framework re-exports the top-level PDFKit binary, as the SDK does.
-The build order places PDFKit after AppKit and before Quartz. `pdfkit-test` creates a
-two-page PDF with CoreGraphics, then compares text search, links, an outline, saving,
-reopening and page navigation against Apple's framework.
-
-The API report for the macOS 26.4 SDK finds 371 of 562 PDFKit items present (66.0%).
-The Quartz/PDFKit view reports the same count. The report checks whether names are
-present, not whether they behave correctly; the host comparison checks the behavior
-listed above. Most annotation subclasses, delegate methods, newer view helpers and
-specialized PDF features remain absent.
+The build order places PDFKit after AppKit and before Quartz.

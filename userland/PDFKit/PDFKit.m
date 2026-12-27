@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-#import <PDFKit/PDFKit.h>
-#import <PDFKit/PDFAnnotationUtilities.h>
-#import <AppKit/AppKit.h>
+/* Documents, pages, outlines and selections. Annotations are in PDFAnnotation.m, saving in PDFWriter.m. */
+#import "PDFKitInternal.h"
 #import <CoreText/CoreText.h>
-#import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
+#import <CommonCrypto/CommonCrypto.h>
+#import <objc/runtime.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -38,67 +38,17 @@ PDFDocumentWriteOption const PDFDocumentSaveTextFromOCROption = @"PDFDocumentSav
 PDFDocumentWriteOption const PDFDocumentSaveImagesAsJPEGOption = @"PDFDocumentSaveImagesAsJPEGOption";
 PDFDocumentWriteOption const PDFDocumentOptimizeImagesForScreenOption = @"PDFDocumentOptimizeImagesForScreenOption";
 
-PDFAnnotationSubtype const PDFAnnotationSubtypeText = @"Text";
-PDFAnnotationSubtype const PDFAnnotationSubtypeLink = @"Link";
-PDFAnnotationSubtype const PDFAnnotationSubtypeFreeText = @"FreeText";
-PDFAnnotationSubtype const PDFAnnotationSubtypeLine = @"Line";
-PDFAnnotationSubtype const PDFAnnotationSubtypeSquare = @"Square";
-PDFAnnotationSubtype const PDFAnnotationSubtypeCircle = @"Circle";
-PDFAnnotationSubtype const PDFAnnotationSubtypeHighlight = @"Highlight";
-PDFAnnotationSubtype const PDFAnnotationSubtypeUnderline = @"Underline";
-PDFAnnotationSubtype const PDFAnnotationSubtypeStrikeOut = @"StrikeOut";
-PDFAnnotationSubtype const PDFAnnotationSubtypeInk = @"Ink";
-PDFAnnotationSubtype const PDFAnnotationSubtypeStamp = @"Stamp";
-PDFAnnotationSubtype const PDFAnnotationSubtypePopup = @"Popup";
-PDFAnnotationSubtype const PDFAnnotationSubtypeWidget = @"Widget";
-PDFAnnotationKey const PDFAnnotationKeyAppearanceDictionary = @"AP";
-PDFAnnotationKey const PDFAnnotationKeyAppearanceState = @"AS";
-PDFAnnotationKey const PDFAnnotationKeyBorder = @"Border";
-PDFAnnotationKey const PDFAnnotationKeyColor = @"C";
-PDFAnnotationKey const PDFAnnotationKeyContents = @"Contents";
-PDFAnnotationKey const PDFAnnotationKeyFlags = @"F";
-PDFAnnotationKey const PDFAnnotationKeyDate = @"M";
-PDFAnnotationKey const PDFAnnotationKeyName = @"NM";
-PDFAnnotationKey const PDFAnnotationKeyPage = @"P";
-PDFAnnotationKey const PDFAnnotationKeyRect = @"Rect";
-PDFAnnotationKey const PDFAnnotationKeySubtype = @"Subtype";
-PDFAnnotationKey const PDFAnnotationKeyAction = @"A";
-PDFAnnotationKey const PDFAnnotationKeyBorderStyle = @"BS";
-PDFAnnotationKey const PDFAnnotationKeyDestination = @"Dest";
-PDFBorderKey const PDFBorderKeyLineWidth = @"W";
-PDFBorderKey const PDFBorderKeyStyle = @"S";
-PDFBorderKey const PDFBorderKeyDashPattern = @"D";
-const CGFloat kPDFDestinationUnspecifiedValue = -1.0;
-
-@interface PDFPage (FinchPrivate)
-- (instancetype)_initWithDocument:(PDFDocument *)document pageRef:(CGPDFPageRef)pageRef index:(NSUInteger)index;
-- (CGRect)_boundsForRange:(NSRange)range;
-- (NSString *)_stringForRange:(NSRange)range;
-- (BOOL)_hasUnsupportedAnnotations;
-- (void)_markDirty;
-@end
-
-@interface PDFDocument (FinchPrivate)
-- (void)_markDirty;
-- (BOOL)_loadData:(NSData *)data;
-@end
+PDFPageImageInitializationOption const PDFPageImageInitializationOptionMediaBox = @"PDFPageImageInitializationOptionMediaBox";
+PDFPageImageInitializationOption const PDFPageImageInitializationOptionRotation = @"PDFPageImageInitializationOptionRotation";
+PDFPageImageInitializationOption const PDFPageImageInitializationOptionUpscaleIfSmaller = @"PDFPageImageInitializationOptionUpscaleIfSmaller";
+PDFPageImageInitializationOption const PDFPageImageInitializationOptionCompressionQuality = @"PDFPageImageInitializationOptionCompressionQuality";
 
 @interface PDFSelection (FinchPrivate)
 - (instancetype)_initWithDocument:(PDFDocument *)document page:(PDFPage *)page range:(NSRange)range;
 - (void)_addPage:(PDFPage *)page range:(NSRange)range;
 @end
 
-@interface PDFAnnotation (FinchPrivate)
-- (instancetype)_initWithDictionary:(CGPDFDictionaryRef)dictionary page:(PDFPage *)page;
-@end
-
-@interface PDFOutline (FinchPrivate)
-- (void)_setDocument:(PDFDocument *)document parent:(PDFOutline *)parent root:(BOOL)root;
-@end
-
-static NSData *PDFCreateDataForPages(NSArray *pages, NSDictionary *attributes, PDFOutline *outline, PDFDocument *document);
-
-static NSString *PDFStringFromPDFString(CGPDFStringRef value)
+NSString *PDFStringFromPDFString(CGPDFStringRef value)
 {
     if (!value)
         return nil;
@@ -106,14 +56,7 @@ static NSString *PDFStringFromPDFString(CGPDFStringRef value)
     return string ? [(NSString *)string autorelease] : nil;
 }
 
-static NSString *PDFCanonicalKey(NSString *key)
-{
-    if ([key hasPrefix:@"/"])
-        return [key substringFromIndex:1];
-    return key;
-}
-
-static BOOL PDFReadRect(CGPDFArrayRef array, CGRect *rect)
+BOOL PDFReadRect(CGPDFArrayRef array, CGRect *rect)
 {
     if (!array || CGPDFArrayGetCount(array) < 4)
         return NO;
@@ -125,7 +68,7 @@ static BOOL PDFReadRect(CGPDFArrayRef array, CGRect *rect)
     return YES;
 }
 
-static CGPDFBox PDFBoxForDisplayBox(PDFDisplayBox box)
+CGPDFBox PDFBoxForDisplayBox(PDFDisplayBox box)
 {
     static const CGPDFBox boxes[] = { kCGPDFMediaBox, kCGPDFCropBox, kCGPDFBleedBox, kCGPDFTrimBox, kCGPDFArtBox };
     if (box < kPDFDisplayBoxMediaBox || box > kPDFDisplayBoxArtBox)
@@ -306,51 +249,6 @@ static NSString *PDFTextString(PDFTextScan *scan, CGPDFStringRef pdfString)
     return PDFStringFromPDFString(pdfString);
 }
 
-typedef struct { BOOL unsupported; } PDFAnnotationDictionaryCheck;
-
-static void PDFCheckURLActionKey(const char *key, CGPDFObjectRef value, void *info)
-{
-    PDFAnnotationDictionaryCheck *check = (PDFAnnotationDictionaryCheck *)info;
-    if (strcmp(key, "S") && strcmp(key, "URI") && strcmp(key, "Type")) check->unsupported = YES;
-    if (!strcmp(key, "Type")) {
-        const char *type = NULL;
-        if (!CGPDFObjectGetValue(value, kCGPDFObjectTypeName, &type) || strcmp(type, "Action")) check->unsupported = YES;
-    }
-}
-
-static BOOL PDFIsSimpleURLAction(CGPDFDictionaryRef action)
-{
-    const char *kind = NULL;
-    CGPDFStringRef url = NULL;
-    if (!action || !CGPDFDictionaryGetName(action, "S", &kind) || strcmp(kind, "URI") ||
-        !CGPDFDictionaryGetString(action, "URI", &url)) return NO;
-    PDFAnnotationDictionaryCheck check = { NO };
-    CGPDFDictionaryApplyFunction(action, PDFCheckURLActionKey, &check);
-    return !check.unsupported;
-}
-
-static BOOL PDFIsDefaultURLBorder(CGPDFArrayRef border)
-{
-    if (!border) return YES;
-    if (CGPDFArrayGetCount(border) != 3) return NO;
-    for (size_t i = 0; i < 3; i++) {
-        CGPDFReal value = -1;
-        if (!CGPDFArrayGetNumber(border, i, &value) || value != 0) return NO;
-    }
-    return YES;
-}
-
-static void PDFCheckURLAnnotationKey(const char *key, CGPDFObjectRef value, void *info)
-{
-    PDFAnnotationDictionaryCheck *check = (PDFAnnotationDictionaryCheck *)info;
-    if (!strcmp(key, "Type")) {
-        const char *type = NULL;
-        if (!CGPDFObjectGetValue(value, kCGPDFObjectTypeName, &type) || strcmp(type, "Annot")) check->unsupported = YES;
-    } else if (strcmp(key, "Subtype") && strcmp(key, "Rect") && strcmp(key, "Border") &&
-               strcmp(key, "A") && strcmp(key, "P") && strcmp(key, "F")) {
-        check->unsupported = YES;
-    }
-}
 
 static void PDFTextAppendString(PDFTextScan *scan, PDFPage *page, CGPDFStringRef pdfString, BOOL newLine)
 {
@@ -513,375 +411,74 @@ static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableAr
     return text;
 }
 
-@implementation PDFAction {
-@public
-    NSString *_factionType;
-}
-- (NSString *)type { return _factionType ? _factionType : @""; }
-- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
-- (void)dealloc { [_factionType release]; [super dealloc]; }
-@end
-
-@implementation PDFActionURL {
-@public
-    NSURL *_furl;
-}
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnonnull"
-- (instancetype)init { return [self initWithURL:nil]; }
-#pragma clang diagnostic pop
-- (instancetype)initWithURL:(NSURL *)url
+/* An outline item and those under it, from the file's linked dictionaries. */
+static void PDFReadOutline(PDFOutline *parent, CGPDFDictionaryRef node, PDFDocument *document, NSUInteger *left, int depth)
 {
-    if ((self = [super init])) {
-        _factionType = [@"URL" copy];
-        _furl = [url copy];
-    }
-    return self;
-}
-- (NSURL *)URL { return _furl; }
-- (void)setURL:(NSURL *)url { if (_furl != url) { [_furl release]; _furl = [url copy]; } }
-- (id)copyWithZone:(NSZone *)zone { return [[[self class] allocWithZone:zone] initWithURL:_furl]; }
-- (void)dealloc { [_furl release]; [super dealloc]; }
-@end
-
-@implementation PDFActionGoTo {
-@public
-    PDFDestination *_fdestination;
-}
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnonnull"
-- (instancetype)init { return [self initWithDestination:nil]; }
-#pragma clang diagnostic pop
-- (instancetype)initWithDestination:(PDFDestination *)destination
-{
-    if ((self = [super init])) {
-        _factionType = [@"GoTo" copy];
-        _fdestination = [destination retain];
-    }
-    return self;
-}
-- (PDFDestination *)destination { return _fdestination; }
-- (void)setDestination:(PDFDestination *)destination { if (_fdestination != destination) { [_fdestination release]; _fdestination = [destination retain]; } }
-- (id)copyWithZone:(NSZone *)zone { return [[[self class] allocWithZone:zone] initWithDestination:_fdestination]; }
-- (void)dealloc { [_fdestination release]; [super dealloc]; }
-@end
-
-@implementation PDFDestination {
-@public
-    PDFPage *_fpage;
-    PDFPoint _fpoint;
-    CGFloat _fzoom;
-}
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnonnull"
-- (instancetype)init { return [self initWithPage:nil atPoint:CGPointZero]; }
-#pragma clang diagnostic pop
-- (instancetype)initWithPage:(PDFPage *)page atPoint:(PDFPoint)point
-{
-    if ((self = [super init])) {
-        _fpage = page;
-        _fpoint = point;
-        _fzoom = kPDFDestinationUnspecifiedValue;
-    }
-    return self;
-}
-- (PDFPage *)page { return _fpage; }
-- (PDFPoint)point { return _fpoint; }
-- (CGFloat)zoom { return _fzoom; }
-- (void)setZoom:(CGFloat)zoom { _fzoom = zoom; }
-- (NSComparisonResult)compare:(PDFDestination *)other
-{
-    if (!other || !_fpage || !other->_fpage)
-        [NSException raise:NSInvalidArgumentException format:@"PDF destinations need pages"];
-    PDFDocument *document = _fpage.document;
-    if (document != other->_fpage.document)
-        [NSException raise:NSInvalidArgumentException format:@"PDF destinations must belong to the same document"];
-    NSUInteger a = [document indexForPage:_fpage], b = [document indexForPage:other->_fpage];
-    if (a < b) return NSOrderedAscending;
-    if (a > b) return NSOrderedDescending;
-    if (_fpoint.y > other->_fpoint.y) return NSOrderedAscending;
-    if (_fpoint.y < other->_fpoint.y) return NSOrderedDescending;
-    return NSOrderedSame;
-}
-- (id)copyWithZone:(NSZone *)zone
-{
-    PDFDestination *copy = [[[self class] allocWithZone:zone] initWithPage:_fpage atPoint:_fpoint];
-    copy->_fzoom = _fzoom;
-    return copy;
-}
-@end
-
-@implementation PDFBorder {
-@public
-    PDFBorderStyle _fstyle;
-    CGFloat _fwidth;
-    NSArray *_fdash;
-}
-- (instancetype)init { if ((self = [super init])) { _fstyle = kPDFBorderStyleSolid; _fwidth = 1.0; } return self; }
-- (PDFBorderStyle)style { return _fstyle; }
-- (void)setStyle:(PDFBorderStyle)style { _fstyle = style; }
-- (CGFloat)lineWidth { return _fwidth; }
-- (void)setLineWidth:(CGFloat)width { _fwidth = MAX(0, width); }
-- (NSArray *)dashPattern { return _fdash; }
-- (void)setDashPattern:(NSArray *)pattern { if (_fdash != pattern) { [_fdash release]; _fdash = [pattern copy]; } }
-- (NSDictionary *)borderKeyValues
-{
-    NSMutableDictionary *values = [NSMutableDictionary dictionaryWithObjectsAndKeys:@(_fwidth), PDFBorderKeyLineWidth, @(_fstyle), PDFBorderKeyStyle, nil];
-    if (_fdash) [values setObject:_fdash forKey:PDFBorderKeyDashPattern];
-    return values;
-}
-- (void)drawInRect:(PDFRect)rect
-{
-    CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    if (!context) return;
-    CGContextSetLineWidth(context, _fwidth);
-    if (_fdash.count) {
-        CGFloat pattern[16];
-        size_t count = MIN(_fdash.count, 16);
-        for (size_t i = 0; i < count; i++) pattern[i] = [_fdash[i] doubleValue];
-        CGContextSetLineDash(context, 0, pattern, count);
-    }
-    CGContextStrokeRect(context, rect);
-}
-- (id)copyWithZone:(NSZone *)zone
-{
-    PDFBorder *copy = [[[self class] allocWithZone:zone] init];
-    copy->_fstyle = _fstyle; copy->_fwidth = _fwidth; copy->_fdash = [_fdash copy];
-    return copy;
-}
-- (void)encodeWithCoder:(NSCoder *)coder
-{
-    [coder encodeInteger:_fstyle forKey:@"style"];
-    [coder encodeDouble:_fwidth forKey:@"lineWidth"];
-    [coder encodeObject:_fdash forKey:@"dashPattern"];
-}
-- (instancetype)initWithCoder:(NSCoder *)coder
-{
-    if ((self = [super init])) {
-        _fstyle = [coder decodeIntegerForKey:@"style"];
-        _fwidth = [coder decodeDoubleForKey:@"lineWidth"];
-        _fdash = [[coder decodeObjectForKey:@"dashPattern"] copy];
-    }
-    return self;
-}
-- (void)dealloc { [_fdash release]; [super dealloc]; }
-@end
-
-@implementation PDFAnnotation {
-@public
-    PDFPage *_fpage;
-    NSString *_ftype;
-    PDFRect _fbounds;
-    NSMutableDictionary *_fvalues;
-    PDFAction *_faction;
-    PDFBorder *_fborder;
-    NSColor *_fcolor;
-    BOOL _fdisplay, _fprint, _fhighlighted;
-    BOOL _fchanged;
-    BOOL _funsupportedForURLRewrite;
-}
-- (instancetype)init
-{
-    self = [self initWithBounds:NSZeroRect forType:@"Unknown" withProperties:nil];
-    [self release];
-    [NSException raise:NSInvalidArgumentException format:@"Use initWithBounds:forType:withProperties:"];
-    return nil;
-}
-- (instancetype)initWithBounds:(PDFRect)bounds forType:(PDFAnnotationSubtype)type withProperties:(NSDictionary *)properties
-{
-    if ((self = [super init])) {
-        _fbounds = bounds; _ftype = [type copy]; _fvalues = [NSMutableDictionary new];
-        if (properties) [_fvalues addEntriesFromDictionary:properties];
-        [_fvalues setObject:type forKey:PDFAnnotationKeySubtype];
-        [_fvalues setObject:[NSValue valueWithRect:bounds] forKey:PDFAnnotationKeyRect];
-        _fdisplay = YES; _fprint = YES;
-    }
-    return self;
-}
-- (instancetype)_initWithDictionary:(CGPDFDictionaryRef)dictionary page:(PDFPage *)page
-{
-    const char *subtype = NULL;
-    CGPDFDictionaryGetName(dictionary, "Subtype", &subtype);
-    CGPDFArrayRef array = NULL;
-    CGRect bounds = CGRectZero;
-    if (CGPDFDictionaryGetArray(dictionary, "Rect", &array)) PDFReadRect(array, &bounds);
-    NSString *type = subtype ? [NSString stringWithUTF8String:subtype] : @"Unknown";
-    if ((self = [self initWithBounds:bounds forType:type withProperties:nil])) {
-        _fpage = page;
-        PDFAnnotationDictionaryCheck check = { NO };
-        CGPDFDictionaryApplyFunction(dictionary, PDFCheckURLAnnotationKey, &check);
-        _funsupportedForURLRewrite = check.unsupported;
-        CGPDFStringRef contents = NULL, user = NULL;
-        if (CGPDFDictionaryGetString(dictionary, "Contents", &contents)) [_fvalues setObject:PDFStringFromPDFString(contents) forKey:PDFAnnotationKeyContents];
-        if (CGPDFDictionaryGetString(dictionary, "T", &user)) [_fvalues setObject:PDFStringFromPDFString(user) forKey:@"T"];
-        CGPDFInteger flags = 0;
-        CGPDFDictionaryGetInteger(dictionary, "F", &flags);
-        if (flags != 0) _funsupportedForURLRewrite = YES;
-        _fdisplay = !(flags & (1 | 2));
-        _fprint = (flags & 4) != 0;
-        CGPDFArrayRef linkBorder = NULL;
-        if (CGPDFDictionaryGetArray(dictionary, "Border", &linkBorder) && !PDFIsDefaultURLBorder(linkBorder))
-            _funsupportedForURLRewrite = YES;
-        CGPDFArrayRef color = NULL;
-        if (CGPDFDictionaryGetArray(dictionary, "C", &color)) {
-            NSMutableArray *components = [NSMutableArray array];
-            for (size_t i = 0; i < CGPDFArrayGetCount(color); i++) {
-                CGPDFReal component = 0;
-                if (CGPDFArrayGetNumber(color, i, &component)) [components addObject:@(component)];
-            }
-            [_fvalues setObject:components forKey:PDFAnnotationKeyColor];
-            if (components.count == 1) _fcolor = [[NSColor colorWithCalibratedWhite:[components[0] doubleValue] alpha:1] retain];
-            else if (components.count >= 3) _fcolor = [[NSColor colorWithCalibratedRed:[components[0] doubleValue] green:[components[1] doubleValue] blue:[components[2] doubleValue] alpha:1] retain];
+    CGPDFDictionaryRef item = NULL;
+    if (depth > 64 || !CGPDFDictionaryGetDictionary(node, "First", &item)) return;
+    for (; item && *left; (*left)--) {
+        PDFOutline *outline = [[PDFOutline alloc] init];
+        CGPDFObjectRef object = NULL; CGPDFDictionaryRef action = NULL; CGPDFInteger count = 0;
+        outline->_fparent = parent; outline->_fdocument = document;
+        outline->_flabel = [PDFStringValue(item, "Title") copy];
+        if (CGPDFDictionaryGetObject(item, "Dest", &object)) outline->_fdestination = [PDFDestinationFromObject(object, document) retain];
+        else if (CGPDFDictionaryGetDictionary(item, "A", &action)) {
+            outline->_faction = [PDFActionFromDictionary(action, document) retain];
+            if ([outline->_faction isKindOfClass:[PDFActionGoTo class]]) outline->_fdestination = [[(PDFActionGoTo *)outline->_faction destination] retain];
         }
-        CGPDFDictionaryRef style = NULL;
-        if (CGPDFDictionaryGetDictionary(dictionary, "BS", &style)) {
-            PDFBorder *border = [[PDFBorder alloc] init];
-            CGPDFReal width = 1;
-            CGPDFDictionaryGetNumber(style, "W", &width);
-            border.lineWidth = width;
-            const char *borderStyle = NULL;
-            CGPDFDictionaryGetName(style, "S", &borderStyle);
-            if (borderStyle && !strcmp(borderStyle, "D")) border.style = kPDFBorderStyleDashed;
-            _fborder = border;
-        }
-        CGPDFDictionaryRef action = NULL;
-        const char *actionType = NULL;
-        if (CGPDFDictionaryGetDictionary(dictionary, "A", &action)) {
-            if (!PDFIsSimpleURLAction(action)) _funsupportedForURLRewrite = YES;
-        }
-        if (action && CGPDFDictionaryGetName(action, "S", &actionType)) {
-            if (!strcmp(actionType, "URI")) {
-                CGPDFStringRef uri = NULL;
-                if (CGPDFDictionaryGetString(action, "URI", &uri)) {
-                    NSString *urlString = PDFStringFromPDFString(uri);
-                    NSURL *url = urlString ? [NSURL URLWithString:urlString] : nil;
-                    if (url) _faction = [[PDFActionURL alloc] initWithURL:url];
-                }
-            }
-        }
-        CGPDFDictionaryRef appearance = NULL;
-        if (CGPDFDictionaryGetDictionary(dictionary, "AP", &appearance)) [_fvalues setObject:@YES forKey:PDFAnnotationKeyAppearanceDictionary];
+        CGPDFDictionaryGetInteger(item, "Count", &count);
+        outline->_fopen = count > 0;
+        [parent->_fchildren addObject:outline]; [outline release];
+        PDFReadOutline(outline, item, document, left, depth + 1);
+        if (!CGPDFDictionaryGetDictionary(item, "Next", &item)) break;
     }
-    return self;
 }
-- (PDFPage *)page { return _fpage; }
-- (void)setPage:(PDFPage *)page { _fpage = page; }
-- (NSString *)type { return _ftype; }
-- (void)setType:(NSString *)type { if (!_ftype && type) _ftype = [type copy]; }
-- (PDFRect)bounds { return _fbounds; }
-- (void)setBounds:(PDFRect)bounds { _fbounds = bounds; [_fvalues setObject:[NSValue valueWithRect:bounds] forKey:PDFAnnotationKeyRect]; _fchanged = YES; [_fpage _markDirty]; }
-- (BOOL)shouldDisplay { return _fdisplay; }
-- (void)setShouldDisplay:(BOOL)value { if (_fdisplay != value) _funsupportedForURLRewrite = YES; _fdisplay = value; _fchanged = YES; [_fpage _markDirty]; }
-- (BOOL)shouldPrint { return _fprint; }
-- (void)setShouldPrint:(BOOL)value { if (_fprint != value) _funsupportedForURLRewrite = YES; _fprint = value; _fchanged = YES; [_fpage _markDirty]; }
-- (NSDate *)modificationDate { return [_fvalues objectForKey:PDFAnnotationKeyDate]; }
-- (void)setModificationDate:(NSDate *)date { if (date) [_fvalues setObject:date forKey:PDFAnnotationKeyDate]; else [_fvalues removeObjectForKey:PDFAnnotationKeyDate]; _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (NSString *)userName { return [_fvalues objectForKey:@"T"]; }
-- (void)setUserName:(NSString *)name { if (name) [_fvalues setObject:name forKey:@"T"]; else [_fvalues removeObjectForKey:@"T"]; _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (PDFAnnotation *)popup { return [_fvalues objectForKey:@"Popup"]; }
-- (void)setPopup:(PDFAnnotation *)popup { if (popup) [_fvalues setObject:popup forKey:@"Popup"]; else [_fvalues removeObjectForKey:@"Popup"]; _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (PDFBorder *)border { return _fborder; }
-- (void)setBorder:(PDFBorder *)border { if (_fborder != border) { [_fborder release]; _fborder = [border retain]; _funsupportedForURLRewrite = YES; } _fchanged = YES; [_fpage _markDirty]; }
-- (NSColor *)color
-{
-    if (!_fcolor) return [NSColor blackColor];
-    return _fcolor;
-}
-- (void)setColor:(NSColor *)color
-{
-    if (_fcolor != color) { [_fcolor release]; _fcolor = [color copy]; _funsupportedForURLRewrite = YES; }
-    [_fvalues removeObjectForKey:PDFAnnotationKeyColor]; _fchanged = YES; [_fpage _markDirty];
-}
-- (NSString *)contents { return [_fvalues objectForKey:PDFAnnotationKeyContents]; }
-- (void)setContents:(NSString *)contents { if (contents) [_fvalues setObject:contents forKey:PDFAnnotationKeyContents]; else [_fvalues removeObjectForKey:PDFAnnotationKeyContents]; _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (PDFAction *)action { return _faction; }
-- (void)setAction:(PDFAction *)action { if (_faction != action) { [_faction release]; _faction = [action retain]; } if (![action isKindOfClass:[PDFActionURL class]] || ![(PDFActionURL *)action URL]) _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (BOOL)hasAppearanceStream { return [_fvalues objectForKey:PDFAnnotationKeyAppearanceDictionary] != nil; }
-- (BOOL)isHighlighted { return _fhighlighted; }
-- (void)setHighlighted:(BOOL)value { _fhighlighted = value; }
-- (BOOL)setValue:(id)value forAnnotationKey:(PDFAnnotationKey)key
-{
-    if (![key isKindOfClass:[NSString class]] || !value) return NO;
-    NSString *canonical = PDFCanonicalKey(key);
-    if ([canonical isEqualToString:PDFAnnotationKeySubtype] && _ftype) return NO;
-    if ([canonical isEqualToString:PDFAnnotationKeyRect]) {
-        if (![value respondsToSelector:@selector(rectValue)]) return NO;
-        self.bounds = [value rectValue];
-        return YES;
-    }
-    _funsupportedForURLRewrite = YES;
-    [_fvalues setObject:value forKey:canonical];
-    if ([canonical isEqualToString:PDFAnnotationKeyContents]) { /* property reads through the same dictionary */ }
-    _fchanged = YES; [_fpage _markDirty];
-    return YES;
-}
-- (BOOL)setBoolean:(BOOL)value forAnnotationKey:(PDFAnnotationKey)key { return [self setValue:@(value) forAnnotationKey:key]; }
-- (BOOL)setRect:(PDFRect)value forAnnotationKey:(PDFAnnotationKey)key { return [self setValue:[NSValue valueWithRect:value] forAnnotationKey:key]; }
-- (NSDictionary *)annotationKeyValues { return [[_fvalues copy] autorelease]; }
-- (id)valueForAnnotationKey:(PDFAnnotationKey)key { return [[[_fvalues objectForKey:PDFCanonicalKey(key)] copy] autorelease]; }
-- (void)removeValueForAnnotationKey:(PDFAnnotationKey)key { [_fvalues removeObjectForKey:PDFCanonicalKey(key)]; _funsupportedForURLRewrite = YES; _fchanged = YES; [_fpage _markDirty]; }
-- (void)drawWithBox:(PDFDisplayBox)box inContext:(CGContextRef)context
-{
-    if (!_fdisplay || !context || CGRectIsEmpty(_fbounds)) return;
-    CGContextSaveGState(context);
-    NSColor *color = [self color];
-    if ([color respondsToSelector:@selector(CGColor)]) CGContextSetStrokeColorWithColor(context, color.CGColor);
-    if ([_ftype isEqualToString:@"Highlight"]) {
-        CGContextSetRGBFillColor(context, 1.0, 0.85, 0.15, 0.35);
-        CGContextFillRect(context, _fbounds);
-    } else if ([_ftype isEqualToString:@"Square"] || [_ftype isEqualToString:@"Circle"]) {
-        if (_fborder) CGContextSetLineWidth(context, _fborder.lineWidth);
-        if ([_ftype isEqualToString:@"Circle"]) CGContextStrokeEllipseInRect(context, _fbounds);
-        else CGContextStrokeRect(context, _fbounds);
-    }
-    CGContextRestoreGState(context);
-    (void)box;
-}
-- (id)copyWithZone:(NSZone *)zone
-{
-    PDFAnnotation *copy = [[[self class] allocWithZone:zone] initWithBounds:_fbounds forType:_ftype withProperties:_fvalues];
-    copy->_fdisplay = _fdisplay; copy->_fprint = _fprint; copy->_fcolor = [_fcolor copy]; copy->_fborder = [_fborder copy]; copy->_faction = [_faction copy];
-    return copy;
-}
-- (void)encodeWithCoder:(NSCoder *)coder
-{
-    [coder encodeRect:_fbounds forKey:@"bounds"];
-    [coder encodeObject:_ftype forKey:@"type"];
-    [coder encodeObject:_fvalues forKey:@"values"];
-    [coder encodeObject:_fcolor forKey:@"color"];
-    [coder encodeObject:_fborder forKey:@"border"];
-    [coder encodeObject:_faction forKey:@"action"];
-    [coder encodeBool:_fdisplay forKey:@"display"];
-    [coder encodeBool:_fprint forKey:@"print"];
-}
-- (instancetype)initWithCoder:(NSCoder *)coder
-{
-    PDFRect bounds = [coder decodeRectForKey:@"bounds"];
-    NSString *type = [coder decodeObjectForKey:@"type"];
-    NSDictionary *values = [coder decodeObjectForKey:@"values"];
-    if ((self = [self initWithBounds:bounds forType:type ?: @"Unknown" withProperties:values])) {
-        _fcolor = [[coder decodeObjectForKey:@"color"] copy];
-        _fborder = [[coder decodeObjectForKey:@"border"] retain];
-        _faction = [[coder decodeObjectForKey:@"action"] retain];
-        _fdisplay = [coder decodeBoolForKey:@"display"];
-        _fprint = [coder decodeBoolForKey:@"print"];
-    }
-    return self;
-}
-- (void)dealloc { [_ftype release]; [_fvalues release]; [_faction release]; [_fborder release]; [_fcolor release]; [super dealloc]; }
-@end
 
-@implementation PDFOutline {
-@public
-    PDFDocument *_fdocument;
-    PDFOutline *_fparent;
-    NSMutableArray *_fchildren;
-    NSString *_flabel;
-    PDFDestination *_fdestination;
-    PDFAction *_faction;
-    BOOL _fopen;
-    BOOL _froot;
+/* The value for a page in a number tree of labels: the last one at or before it. */
+static CGPDFDictionaryRef PDFLabelRange(CGPDFDictionaryRef node, CGPDFInteger page, CGPDFInteger *start, int depth)
+{
+    CGPDFArrayRef array = NULL; CGPDFDictionaryRef best = NULL, found = NULL; CGPDFInteger at = 0;
+    if (depth > 32) return NULL;
+    if (CGPDFDictionaryGetArray(node, "Nums", &array))
+        for (size_t i = 0; i + 1 < CGPDFArrayGetCount(array); i += 2)
+            if (CGPDFArrayGetInteger(array, i, &at) && at <= page && (!best || at >= *start) && CGPDFArrayGetDictionary(array, i + 1, &found)) { best = found; *start = at; }
+    if (CGPDFDictionaryGetArray(node, "Kids", &array))
+        for (size_t i = 0; i < CGPDFArrayGetCount(array); i++) {
+            CGPDFDictionaryRef kid = NULL; CGPDFInteger from = 0;
+            if (CGPDFArrayGetDictionary(array, i, &kid) && (found = PDFLabelRange(kid, page, &from, depth + 1)) && (!best || from >= *start)) { best = found; *start = from; }
+        }
+    return best;
 }
+
+static NSString *PDFRoman(NSInteger value)
+{
+    static const struct { NSInteger value; NSString *text; } parts[] = { {1000, @"m"}, {900, @"cm"}, {500, @"d"}, {400, @"cd"}, {100, @"c"}, {90, @"xc"},
+        {50, @"l"}, {40, @"xl"}, {10, @"x"}, {9, @"ix"}, {5, @"v"}, {4, @"iv"}, {1, @"i"} };
+    NSMutableString *text = [NSMutableString string];
+    for (size_t i = 0; i < 13; i++) for (; value >= parts[i].value; value -= parts[i].value) [text appendString:parts[i].text];
+    return text;
+}
+
+/* A page's label in its own file: a prefix, then a number written one of five ways. */
+static NSString *PDFLabelForPage(CGPDFPageRef page)
+{
+    CGPDFDocumentRef document = CGPDFPageGetDocument(page);
+    CGPDFInteger index = (CGPDFInteger)CGPDFPageGetPageNumber(page) - 1, start = 0, first = 1;
+    CGPDFDictionaryRef tree = NULL, range = NULL, catalog = document ? CGPDFDocumentGetCatalog(document) : NULL;
+    if (catalog && CGPDFDictionaryGetDictionary(catalog, "PageLabels", &tree)) range = PDFLabelRange(tree, index, &start, 0);
+    if (!range) return [NSString stringWithFormat:@"%ld", (long)index + 1];
+    CGPDFDictionaryGetInteger(range, "St", &first);
+    NSInteger number = index - start + first;
+    NSString *style = PDFNameValue(range, "S"), *text = @"";
+    if ([style isEqualToString:@"D"]) text = [NSString stringWithFormat:@"%ld", (long)number];
+    else if ([style.lowercaseString isEqualToString:@"r"]) text = PDFRoman(number);
+    else if ([style.lowercaseString isEqualToString:@"a"] && number > 0)
+        text = [@"" stringByPaddingToLength:(NSUInteger)(number - 1) / 26 + 1 withString:[NSString stringWithFormat:@"%c", (char)('a' + (number - 1) % 26)] startingAtIndex:0];
+    if ([style isEqualToString:@"R"] || [style isEqualToString:@"A"]) text = text.uppercaseString;
+    return [PDFStringValue(range, "P") ?: @"" stringByAppendingString:text];
+}
+
+@implementation PDFOutline
 - (instancetype)init
 {
     if ((self = [super init])) { _fchildren = [NSMutableArray new]; _fopen = YES; }
@@ -900,25 +497,25 @@ static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableAr
 {
     if (!child || index > _fchildren.count) [NSException raise:NSRangeException format:@"PDF outline child index out of range"];
     [child retain]; [child removeFromParent];
-    child->_fparent = self; child->_fdocument = _fdocument;
-    [_fchildren insertObject:child atIndex:index]; [child release];
-    [_fdocument _markDirty];
+    [_fchildren insertObject:child atIndex:index]; [child _setDocument:_fdocument parent:self root:NO]; [child release];
+    [self _changed];
 }
 - (void)removeFromParent
 {
     if (!_fparent) return;
     PDFOutline *parent = _fparent;
     [self retain]; [parent->_fchildren removeObjectIdenticalTo:self]; _fparent = nil;
-    [_fdocument _markDirty]; [self release];
+    PDFDocument *document = _fdocument; [self _setDocument:nil parent:nil root:NO]; if (document) { document->_foutlineChanged = YES; [document _markDirty]; } [self release];
 }
 - (NSString *)label { return _flabel; }
-- (void)setLabel:(NSString *)label { if (_flabel != label) { [_flabel release]; _flabel = [label copy]; } [_fdocument _markDirty]; }
+- (void)setLabel:(NSString *)label { if (_flabel != label) { [_flabel release]; _flabel = [label copy]; } [self _changed]; }
 - (BOOL)isOpen { return _froot ? YES : (_fchildren.count ? _fopen : NO); }
-- (void)setIsOpen:(BOOL)value { if (!_froot && _fchildren.count) _fopen = value; }
+- (void)setIsOpen:(BOOL)value { if (!_froot && _fchildren.count) { _fopen = value; [self _changed]; } }
 - (PDFDestination *)destination { return _fdestination; }
-- (void)setDestination:(PDFDestination *)destination { if (_fdestination != destination) { [_fdestination release]; _fdestination = [destination retain]; } if (destination) { [_faction release]; _faction = nil; } [_fdocument _markDirty]; }
+- (void)setDestination:(PDFDestination *)destination { if (_fdestination != destination) { [_fdestination release]; _fdestination = [destination retain]; } if (destination) { [_faction release]; _faction = nil; } [self _changed]; }
 - (PDFAction *)action { return _faction ? _faction : (_fdestination ? [[[PDFActionGoTo alloc] initWithDestination:_fdestination] autorelease] : nil); }
-- (void)setAction:(PDFAction *)action { if (_faction != action) { [_faction release]; _faction = [action retain]; } if (action) { [_fdestination release]; _fdestination = nil; } [_fdocument _markDirty]; }
+- (void)setAction:(PDFAction *)action { if (_faction != action) { [_faction release]; _faction = [action retain]; } if (action) { [_fdestination release]; _fdestination = nil; } [self _changed]; }
+- (void)_changed { if (_fdocument) { _fdocument->_foutlineChanged = YES; [_fdocument _markDirty]; } }
 - (void)_setDocument:(PDFDocument *)document parent:(PDFOutline *)parent root:(BOOL)root
 {
     _fdocument = document; _fparent = parent; _froot = root;
@@ -927,163 +524,203 @@ static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableAr
 - (void)dealloc { [_fchildren release]; [_flabel release]; [_fdestination release]; [_faction release]; [super dealloc]; }
 @end
 
-@implementation PDFPage {
-@public
-    PDFDocument *_fdocument;
-    CGPDFPageRef _fpageRef;
-    NSUInteger _findex;
-    NSInteger _frotation;
-    CGRect _fboxes[5];
-    BOOL _fboxSet[5];
-    BOOL _fdisplaysAnnotations;
-    NSMutableArray *_fannotations;
-    NSMutableString *_ftext;
-    NSMutableArray *_fcharacterRects;
-    BOOL _ftextLoaded;
-    NSImage *_fimage;
-}
+@implementation PDFPage
 - (instancetype)initWithImage:(NSImage *)image options:(NSDictionary *)options
 {
-    if ((self = [super init])) {
-        if (!image) { [self release]; return nil; }
-        _fannotations = [NSMutableArray new]; _fcharacterRects = [NSMutableArray new];
-        _fdisplaysAnnotations = YES;
-        _fimage = [image copy];
-        NSSize size = image.size;
-        _fboxes[0] = CGRectMake(0, 0, MAX(1, size.width), MAX(1, size.height));
-        (void)options;
-    }
+    NSInteger turn = [options[PDFPageImageInitializationOptionRotation] integerValue];
+    if (turn % 90) [NSException raise:NSInvalidArgumentException format:@"PDFPageImageInitializationOptionRotation must be a multiple of 90"];
+    if (!(self = [super init])) return nil;
+    CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!pixels) { [self release]; return nil; }
+    turn = (turn % 360 + 360) % 360;
+    BOOL side = turn == 90 || turn == 270;
+    CGFloat width = CGImageGetWidth(pixels), height = CGImageGetHeight(pixels);
+    CGSize size = side ? CGSizeMake(height, width) : CGSizeMake(width, height);
+    NSValue *given = options[PDFPageImageInitializationOptionMediaBox];
+    CGRect box = given ? given.rectValue : CGRectMake(0, 0, size.width, size.height);
+    CGFloat fit = MIN(box.size.width / size.width, box.size.height / size.height);
+    if (fit > 1 && ![options[PDFPageImageInitializationOptionUpscaleIfSmaller] boolValue]) fit = 1;
+    CGPDFDocumentRef made = PDFCreateDrawn(box, ^(CGContextRef context) {
+        CGContextTranslateCTM(context, CGRectGetMidX(box), CGRectGetMidY(box));
+        CGContextRotateCTM(context, -turn * M_PI / 180);
+        CGContextDrawImage(context, CGRectMake(-width * fit / 2, -height * fit / 2, width * fit, height * fit), pixels);
+    });
+    CGPDFPageRef page = made ? CGPDFDocumentGetPage(made, 1) : NULL;
+    if (!page) { CGPDFDocumentRelease(made); [self release]; return nil; }
+    [self _setPageRef:page];
+    CGPDFDocumentRelease(made);
     return self;
 }
 - (instancetype)initWithImage:(NSImage *)image { return [self initWithImage:image options:@{}]; }
+- (void)_setPageRef:(CGPDFPageRef)page
+{
+    _fcharacterRects = [NSMutableArray new];
+    _fdisplaysAnnotations = YES;
+    _fboxes[0] = CGRectMake(0, 0, 612, 792);
+    _fpageRef = CGPDFPageRetain(page);
+    if (page) _frotation = CGPDFPageGetRotationAngle(page);
+}
 - (instancetype)init
 {
-    if ((self = [super init])) {
-        _fannotations = [NSMutableArray new]; _fcharacterRects = [NSMutableArray new];
-        _fboxes[0] = CGRectMake(0, 0, 612, 792); _fdisplaysAnnotations = YES;
-    }
+    if ((self = [super init])) [self _setPageRef:NULL];
     return self;
 }
-- (instancetype)_initWithDocument:(PDFDocument *)document pageRef:(CGPDFPageRef)pageRef index:(NSUInteger)index
+- (instancetype)_initWithDocument:(PDFDocument *)document pageRef:(CGPDFPageRef)pageRef
 {
-    if ((self = [self init])) {
-        _fdocument = document; _fpageRef = pageRef ? CGPDFPageRetain(pageRef) : NULL; _findex = index;
-        if (_fpageRef) {
-            _frotation = CGPDFPageGetRotationAngle(_fpageRef);
-            CGPDFDictionaryRef dictionary = CGPDFPageGetDictionary(_fpageRef);
-            CGPDFArrayRef array = NULL;
-            if (CGPDFDictionaryGetArray(dictionary, "Annots", &array)) {
-                for (size_t i = 0; i < CGPDFArrayGetCount(array); i++) {
-                    CGPDFDictionaryRef annotationDictionary = NULL;
-                    if (CGPDFArrayGetDictionary(array, i, &annotationDictionary)) {
-                        PDFAnnotation *annotation = [[PDFAnnotation alloc] _initWithDictionary:annotationDictionary page:self];
-                        if (annotation) [_fannotations addObject:annotation];
-                        [annotation release];
-                    }
-                }
-            }
-        }
-    }
+    if ((self = [self init])) { _fdocument = document; [_fcharacterRects release]; [self _setPageRef:pageRef]; }
     return self;
+}
+- (NSMutableArray *)_annotationList
+{
+    if (_fannotations) return _fannotations;
+    _fannotations = [NSMutableArray new];
+    CGPDFArrayRef array = NULL;
+    if (!_fpageRef || !CGPDFDictionaryGetArray(CGPDFPageGetDictionary(_fpageRef), "Annots", &array)) return _fannotations;
+    size_t count = CGPDFArrayGetCount(array);
+    NSMapTable *made = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality valueOptions:NSPointerFunctionsStrongMemory];
+    for (size_t i = 0; i < count; i++) {
+        CGPDFDictionaryRef dictionary = NULL;
+        if (!CGPDFArrayGetDictionary(array, i, &dictionary) || !PDFNameValue(dictionary, "Subtype") || [(id)NSMapGet(made, dictionary) isKindOfClass:[PDFAnnotation class]]) continue;
+        Class class = _fdocument ? [_fdocument _classForAnnotationType:PDFNameValue(dictionary, "Subtype")] : [PDFAnnotation class];
+        PDFAnnotation *annotation = [[class alloc] _initWithDictionary:dictionary page:self document:CGPDFPageGetDocument(_fpageRef)];
+        if (!annotation) continue;
+        [_fannotations addObject:annotation];
+        NSMapInsert(made, dictionary, annotation);
+        [annotation release];
+    }
+    /* notes and their windows; a note without one gets one */
+    for (PDFAnnotation *annotation in _fannotations) {
+        CGPDFDictionaryRef popup = NULL;
+        if ([[annotation _subtype] isEqualToString:@"Popup"] || !annotation->_fsource) continue;
+        if (CGPDFDictionaryGetDictionary(annotation->_fsource, "Popup", &popup)) {
+            PDFAnnotation *window = (id)NSMapGet(made, popup);
+            if ([[window _subtype] isEqualToString:@"Popup"] && !window->_fparent) { annotation->_fpopup = [window retain]; window->_fparent = annotation; }
+        }
+        if (!annotation->_fpopup && [[annotation _subtype] isEqualToString:@"Text"]) [annotation _addPopup];
+    }
+    return _fannotations;
 }
 - (PDFDocument *)document { return _fdocument; }
 - (CGPDFPageRef)pageRef { return _fpageRef; }
-- (NSString *)label { return [NSString stringWithFormat:@"%lu", (unsigned long)(_findex + 1)]; }
+- (NSString *)description { return [NSString stringWithFormat:@"<%@: %p> page index %lu", [self class], self, (unsigned long)(_fdocument ? [_fdocument indexForPage:self] : 0)]; }
+- (NSString *)label { return _fpageRef ? PDFLabelForPage(_fpageRef) : nil; }
 - (PDFRect)boundsForBox:(PDFDisplayBox)box
 {
     if (box < kPDFDisplayBoxMediaBox || box > kPDFDisplayBoxArtBox) [NSException raise:NSRangeException format:@"Invalid PDF display box %ld", (long)box];
-    if (_fboxSet[box]) return _fboxes[box];
-    if (_fpageRef) return PDFRectForCGPDFBox(_fpageRef, box);
-    if (box == kPDFDisplayBoxMediaBox) return _fboxes[box];
-    return _fboxes[0];
+    CGRect media = _fboxSet[0] || !_fpageRef ? _fboxes[0] : PDFRectForCGPDFBox(_fpageRef, kPDFDisplayBoxMediaBox);
+    if (box == kPDFDisplayBoxMediaBox) return media;
+    CGRect rect = media;
+    if (_fboxSet[box]) rect = _fboxes[box];
+    else if (box != kPDFDisplayBoxCropBox && _fboxSet[1]) rect = _fboxes[1];
+    else if (_fpageRef) rect = PDFRectForCGPDFBox(_fpageRef, box);
+    CGRect inside = CGRectIntersection(rect, media);
+    return CGRectIsEmpty(inside) ? media : inside;
 }
 - (void)setBounds:(PDFRect)bounds forBox:(PDFDisplayBox)box
 {
     if (box < kPDFDisplayBoxMediaBox || box > kPDFDisplayBoxArtBox) [NSException raise:NSRangeException format:@"Invalid PDF display box %ld", (long)box];
-    if (box == kPDFDisplayBoxMediaBox && CGRectIsEmpty(bounds)) [NSException raise:NSInvalidArgumentException format:@"The media box cannot be empty"];
+    if (CGRectIsEmpty(bounds)) {
+        /* takes the box away, but a page always has a media box */
+        if (box == kPDFDisplayBoxMediaBox) return;
+        bounds = [self boundsForBox:kPDFDisplayBoxMediaBox];
+    }
     _fboxes[box] = bounds; _fboxSet[box] = YES; [self _markDirty];
 }
 - (NSInteger)rotation { return _frotation; }
 - (void)setRotation:(NSInteger)rotation
 {
-    NSInteger normalized = rotation % 360; if (normalized < 0) normalized += 360;
+    NSInteger normalized = (rotation % 360 + 360) % 360;
     normalized = ((normalized + 45) / 90 * 90) % 360;
     if (_frotation != normalized) { _frotation = normalized; [self _markDirty]; }
 }
-- (NSArray *)annotations { return [[_fannotations copy] autorelease]; }
+- (NSArray *)annotations { return [[[self _annotationList] copy] autorelease]; }
 - (BOOL)displaysAnnotations { return _fdisplaysAnnotations; }
 - (void)setDisplaysAnnotations:(BOOL)value { _fdisplaysAnnotations = value; }
 - (void)addAnnotation:(PDFAnnotation *)annotation
 {
-    if (!annotation) return;
-    if (annotation.page && annotation.page != self) [annotation.page removeAnnotation:annotation];
-    if (![_fannotations containsObject:annotation]) { [_fannotations addObject:annotation]; annotation.page = self; [self _markDirty]; }
+    NSMutableArray *list = [self _annotationList];
+    if (!annotation || [list indexOfObjectIdenticalTo:annotation] != NSNotFound) return;
+    [[annotation retain] autorelease];
+    if (annotation->_fpage) [annotation->_fpage removeAnnotation:annotation];
+    [list addObject:annotation]; annotation.page = self;
+    PDFAnnotation *popup = annotation->_fpopup;
+    if (popup && [list indexOfObjectIdenticalTo:popup] == NSNotFound) [list addObject:popup];
+    [self _markDirty];
 }
 - (void)removeAnnotation:(PDFAnnotation *)annotation
 {
-    if ([_fannotations containsObject:annotation]) { [_fannotations removeObject:annotation]; annotation.page = nil; [self _markDirty]; }
+    NSMutableArray *list = [self _annotationList];
+    if (!annotation || [list indexOfObjectIdenticalTo:annotation] == NSNotFound) return;
+    [[annotation retain] autorelease];
+    annotation.page = nil;
+    if (annotation->_fpopup) [list removeObjectIdenticalTo:annotation->_fpopup];
+    [list removeObjectIdenticalTo:annotation];
+    [self _markDirty];
 }
 - (PDFAnnotation *)annotationAtPoint:(PDFPoint)point
 {
-    for (PDFAnnotation *annotation in [_fannotations reverseObjectEnumerator])
+    for (PDFAnnotation *annotation in [[self _annotationList] reverseObjectEnumerator])
         if (annotation.shouldDisplay && CGRectContainsPoint(annotation.bounds, point)) return annotation;
     return nil;
 }
+/* From the page's space to one where the box, turned, has its corner at 0,0. */
 - (CGAffineTransform)transformForBox:(PDFDisplayBox)box
 {
-    CGRect rect = [self boundsForBox:box];
-    return _fpageRef ? CGPDFPageGetDrawingTransform(_fpageRef, PDFBoxForDisplayBox(box), rect, (int)_frotation, true) : CGAffineTransformIdentity;
+    CGRect r = [self boundsForBox:box];
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
+    switch (_frotation) {
+    case 90: return CGAffineTransformMake(0, -1, 1, 0, -y, x + w);
+    case 180: return CGAffineTransformMake(-1, 0, 0, -1, x + w, y + h);
+    case 270: return CGAffineTransformMake(0, 1, -1, 0, y + h, -x);
+    default: return CGAffineTransformMake(1, 0, 0, 1, -x, -y);
+    }
 }
 - (void)transformContext:(CGContextRef)context forBox:(PDFDisplayBox)box
 {
-    if (_fpageRef && context) CGContextConcatCTM(context, [self transformForBox:box]);
+    if (context) CGContextConcatCTM(context, [self transformForBox:box]);
 }
-- (void)drawWithBox:(PDFDisplayBox)box
-{
-    CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    if (context) [self drawWithBox:box toContext:context];
-}
-- (void)transformContextForBox:(PDFDisplayBox)box
-{
-    CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    if (context) [self transformContext:context forBox:box];
-}
+- (void)transformContextForBox:(PDFDisplayBox)box { [self transformContext:[[NSGraphicsContext currentContext] CGContext] forBox:box]; }
+- (void)drawWithBox:(PDFDisplayBox)box { [self drawWithBox:box toContext:[[NSGraphicsContext currentContext] CGContext]]; }
 - (void)drawWithBox:(PDFDisplayBox)box toContext:(CGContextRef)context
 {
     if (!context) return;
-    CGRect rect = [self boundsForBox:box];
     CGContextSaveGState(context);
-    CGContextClipToRect(context, rect);
-    if (_fimage && !_fpageRef) {
-        CGImageRef image = [_fimage CGImageForProposedRect:NULL context:nil hints:nil];
-        if (image) CGContextDrawImage(context, rect, image);
-    } else if (_fpageRef) {
-        CGContextConcatCTM(context, [self transformForBox:box]);
+    if (_fpageRef) {
+        CGContextSaveGState(context);
+        [self transformContext:context forBox:box];
+        CGContextClipToRect(context, [self boundsForBox:box]);
         CGContextDrawPDFPage(context, _fpageRef);
+        CGContextRestoreGState(context);
     }
-    CGContextRestoreGState(context);
     if (_fdisplaysAnnotations)
-        for (PDFAnnotation *annotation in _fannotations) [annotation drawWithBox:box inContext:context];
+        for (PDFAnnotation *annotation in [self _annotationList])
+            if (annotation.shouldDisplay && !([annotation->_fvalues[@"/F"] unsignedIntegerValue] & 2)) [annotation drawWithBox:box inContext:context];
+    CGContextRestoreGState(context);
+}
+- (BOOL)_hasCustomDrawing
+{
+    SEL now = @selector(drawWithBox:toContext:), older = @selector(drawWithBox:);
+    return class_getMethodImplementation([self class], now) != class_getMethodImplementation([PDFPage class], now) ||
+           class_getMethodImplementation([self class], older) != class_getMethodImplementation([PDFPage class], older);
 }
 - (NSImage *)thumbnailOfSize:(PDFSize)size forBox:(PDFDisplayBox)box
 {
     if (size.width <= 0 || size.height <= 0) return nil;
-    CGRect bounds = [self boundsForBox:box];
-    CGFloat scale = MIN(size.width / MAX(bounds.size.width, 1), size.height / MAX(bounds.size.height, 1));
-    size_t width = MAX(1, (size_t)ceil(bounds.size.width * scale));
-    size_t height = MAX(1, (size_t)ceil(bounds.size.height * scale));
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGSize bounds = [self boundsForBox:box].size;
+    if (_frotation % 180) bounds = CGSizeMake(bounds.height, bounds.width);
+    CGFloat scale = MIN(size.width / MAX(bounds.width, 1), size.height / MAX(bounds.height, 1));
+    size_t width = MAX(1, (size_t)(bounds.width * scale + 1e-6)), height = MAX(1, (size_t)(bounds.height * scale + 1e-6));
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, width * 4, colorSpace, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(colorSpace);
     if (!context) return nil;
     CGContextSetRGBFillColor(context, 1, 1, 1, 1); CGContextFillRect(context, CGRectMake(0, 0, width, height));
     CGContextScaleCTM(context, scale, scale);
-    CGContextTranslateCTM(context, -bounds.origin.x, -bounds.origin.y);
     [self drawWithBox:box toContext:context];
     CGImageRef image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     NSImage *result = image ? [[[NSImage alloc] initWithCGImage:image size:NSMakeSize(width, height)] autorelease] : nil;
-    if (image) CGImageRelease(image);
+    CGImageRelease(image);
     return result;
 }
 - (NSString *)string
@@ -1175,40 +812,22 @@ static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableAr
     if (range.location >= string.length) return @"";
     return [string substringWithRange:NSMakeRange(range.location, MIN(range.length, string.length - range.location))];
 }
-- (NSData *)dataRepresentation
-{
-    NSData *data = PDFCreateDataForPages([NSArray arrayWithObject:self], nil, nil, _fdocument);
-    return data;
-}
-- (BOOL)_hasUnsupportedAnnotations
-{
-    for (PDFAnnotation *annotation in _fannotations) {
-        if (annotation->_funsupportedForURLRewrite || ![annotation.type isEqualToString:PDFAnnotationSubtypeLink] ||
-            ![annotation.action isKindOfClass:[PDFActionURL class]] || ![(PDFActionURL *)annotation.action URL] ||
-            annotation->_fborder || annotation->_fcolor) return YES;
-        for (NSString *key in annotation->_fvalues) {
-            if ([key isEqualToString:PDFAnnotationKeySubtype] || [key isEqualToString:PDFAnnotationKeyRect]) continue;
-            if (![key isEqualToString:PDFAnnotationKeyBorder] || ![annotation->_fvalues[key] isKindOfClass:[NSArray class]]) return YES;
-            NSArray *border = annotation->_fvalues[key];
-            if (border.count != 3 || [border[0] doubleValue] != 0 || [border[1] doubleValue] != 0 || [border[2] doubleValue] != 0) return YES;
-        }
-    }
-    return NO;
-}
+- (NSData *)dataRepresentation { return PDFWritePages(@[self], nil, nil); }
 - (void)_markDirty { [_fdocument _markDirty]; }
 - (id)copyWithZone:(NSZone *)zone
 {
-    PDFPage *copy = [[[self class] allocWithZone:zone] init];
-    copy->_frotation = _frotation; memcpy(copy->_fboxes, _fboxes, sizeof(_fboxes)); memcpy(copy->_fboxSet, _fboxSet, sizeof(_fboxSet));
-    copy->_fimage = [_fimage copy];
-    if (_fpageRef) { copy->_fpageRef = CGPDFPageRetain(_fpageRef); copy->_findex = _findex; }
-    for (PDFAnnotation *annotation in _fannotations) [copy addAnnotation:[[annotation copy] autorelease]];
+    PDFPage *copy = [[[self class] allocWithZone:zone] _initWithDocument:nil pageRef:_fpageRef];
+    copy->_frotation = _frotation; memcpy(copy->_fboxes, _fboxes, sizeof _fboxes); memcpy(copy->_fboxSet, _fboxSet, sizeof _fboxSet);
+    copy->_fdisplaysAnnotations = _fdisplaysAnnotations;
+    copy->_fannotations = [NSMutableArray new];
+    for (PDFAnnotation *annotation in [self _annotationList]) if (!annotation->_fparent) [copy addAnnotation:[[annotation copy] autorelease]];
     return copy;
 }
 - (void)dealloc
 {
-    if (_fpageRef) CGPDFPageRelease(_fpageRef);
-    [_fannotations release]; [_ftext release]; [_fcharacterRects release]; [_fimage release];
+    for (PDFAnnotation *annotation in _fannotations) annotation->_fpage = nil;
+    CGPDFPageRelease(_fpageRef);
+    [_fannotations release]; [_ftext release]; [_fcharacterRects release];
     [super dealloc];
 }
 @end
@@ -1342,129 +961,17 @@ static NSString *PDFExtractText(PDFPage *page, CGPDFPageRef pageRef, NSMutableAr
 - (void)dealloc { [_fdocument release]; [_franges release]; [_fcolor release]; [super dealloc]; }
 @end
 
-static CFDataRef PDFDataForRect(CGRect rect)
-{
-    return CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&rect, sizeof(rect));
-}
-
-static CFDictionaryRef PDFCreateOutlineDictionary(PDFOutline *outline, PDFDocument *document)
-{
-    if (!outline) return NULL;
-    CFMutableDictionaryRef result = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (outline.label) CFDictionarySetValue(result, kCGPDFOutlineTitle, (CFStringRef)outline.label);
-    if ([outline.action isKindOfClass:[PDFActionURL class]]) {
-        NSURL *url = [(PDFActionURL *)outline.action URL]; if (url) CFDictionarySetValue(result, kCGPDFOutlineDestination, (CFURLRef)url);
-    } else if (outline.destination.page) {
-        long page = (long)[document indexForPage:outline.destination.page] + 1;
-        CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &page);
-        if (number) { CFDictionarySetValue(result, kCGPDFOutlineDestination, number); CFRelease(number); }
-    }
-    if (outline.numberOfChildren) {
-        CFMutableArrayRef children = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-        for (NSUInteger i = 0; i < outline.numberOfChildren; i++) {
-            CFDictionaryRef child = PDFCreateOutlineDictionary([outline childAtIndex:i], document);
-            if (child) { CFArrayAppendValue(children, child); CFRelease(child); }
-        }
-        CFDictionarySetValue(result, kCGPDFOutlineChildren, children); CFRelease(children);
-    }
-    return result;
-}
-
-static NSDictionary *PDFCGContextAttributes(NSDictionary *attributes)
-{
-    NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    NSDictionary *mapping = @{ PDFDocumentTitleAttribute: (id)kCGPDFContextTitle,
-                                PDFDocumentAuthorAttribute: (id)kCGPDFContextAuthor,
-                                PDFDocumentSubjectAttribute: (id)kCGPDFContextSubject,
-                                PDFDocumentCreatorAttribute: (id)kCGPDFContextCreator,
-                                PDFDocumentKeywordsAttribute: (id)kCGPDFContextKeywords };
-    for (NSString *key in mapping) if ([attributes objectForKey:key]) [result setObject:[attributes objectForKey:key] forKey:[mapping objectForKey:key]];
-    return result;
-}
-
-static NSData *PDFCreateDataForPages(NSArray *pages, NSDictionary *attributes, PDFOutline *outline, PDFDocument *document)
-{
-    for (PDFPage *page in pages) if ([page _hasUnsupportedAnnotations]) return nil;
-    CFMutableDataRef output = CFDataCreateMutable(kCFAllocatorDefault, 0);
-    CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData(output);
-    NSDictionary *contextAttributes = PDFCGContextAttributes(attributes ?: @{});
-    CGContextRef context = CGPDFContextCreate(consumer, NULL, (CFDictionaryRef)contextAttributes);
-    CGDataConsumerRelease(consumer);
-    if (!context) { CFRelease(output); return nil; }
-    CFDictionaryRef outlineDictionary = PDFCreateOutlineDictionary(outline, document);
-    if (outlineDictionary) { CGPDFContextSetOutline(context, outlineDictionary); CFRelease(outlineDictionary); }
-    for (PDFPage *page in pages) {
-        CGRect media = [page boundsForBox:kPDFDisplayBoxMediaBox];
-        CFMutableDictionaryRef pageInfo = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        CFDataRef boxData = PDFDataForRect(media);
-        if (boxData) { CFDictionarySetValue(pageInfo, kCGPDFContextMediaBox, boxData); CFRelease(boxData); }
-        CGPDFContextBeginPage(context, pageInfo);
-        CFRelease(pageInfo);
-        for (PDFAnnotation *annotation in page.annotations) {
-            NSURL *url = [(PDFActionURL *)annotation.action URL];
-            if (url) CGPDFContextSetURLForRect(context, (CFURLRef)url, annotation.bounds);
-        }
-        [page drawWithBox:kPDFDisplayBoxMediaBox toContext:context];
-        CGPDFContextEndPage(context);
-    }
-    CGPDFContextClose(context);
-    CGContextRelease(context);
-    NSData *data = [[NSData alloc] initWithBytes:CFDataGetBytePtr(output) length:(NSUInteger)CFDataGetLength(output)];
-    CFRelease(output);
-    return [data autorelease];
-}
-
-static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocument *document, PDFOutline *parent, BOOL root)
-{
-    if (!dictionary) return nil;
-    PDFOutline *outline = [[PDFOutline alloc] init];
-    outline->_fparent = parent;
-    outline->_froot = root;
-    if (!root) {
-        CFStringRef title = CFDictionaryGetValue(dictionary, kCGPDFOutlineTitle);
-        if (title) outline.label = (NSString *)title;
-        CFTypeRef destination = CFDictionaryGetValue(dictionary, kCGPDFOutlineDestination);
-        if (destination && CFGetTypeID(destination) == CFNumberGetTypeID()) {
-            long index = 0; CFNumberGetValue(destination, kCFNumberLongType, &index);
-            if (index > 0 && (NSUInteger)index <= document.pageCount) {
-                PDFPage *page = [document pageAtIndex:(NSUInteger)index - 1];
-                outline.destination = [[[PDFDestination alloc] initWithPage:page atPoint:CGPointZero] autorelease];
-            }
-        } else if (destination && CFGetTypeID(destination) == CFURLGetTypeID()) {
-            outline.action = [[[PDFActionURL alloc] initWithURL:(NSURL *)destination] autorelease];
-        }
-    }
-    CFArrayRef children = CFDictionaryGetValue(dictionary, kCGPDFOutlineChildren);
-    if (children && CFGetTypeID(children) == CFArrayGetTypeID()) {
-        for (CFIndex i = 0; i < CFArrayGetCount(children); i++) {
-            PDFOutline *child = PDFOutlineFromDictionary(CFArrayGetValueAtIndex(children, i), document, outline, NO);
-            if (child) [outline->_fchildren addObject:child];
-        }
-    }
-    [outline _setDocument:document parent:parent root:root];
-    return [outline autorelease];
-}
-
-@implementation PDFDocument {
-@public
-    CGPDFDocumentRef _fdocumentRef;
-    NSData *_fdata;
-    NSURL *_furl;
-    NSMutableArray *_fpages;
-    NSMutableDictionary *_fattributes;
-    PDFOutline *_foutline;
-    id<PDFDocumentDelegate> _fdelegate;
-    BOOL _fdirty, _ffinding, _fcancelFind;
-    NSInteger _fmajor, _fminor;
-}
+@implementation PDFDocument
+- (void)_start { _fpages = [NSMutableArray new]; _fattributes = [NSMutableDictionary new]; _fdirty = YES; }
 - (instancetype)init
 {
-    if ((self = [super init]) && ![self _loadData:[NSData data]]) { [self release]; return nil; }
+    if ((self = [super init])) [self _start];
     return self;
 }
 - (instancetype)initWithURL:(NSURL *)url
 {
     if (!(self = [super init])) return nil;
+    [self _start];
     NSData *data = [NSData dataWithContentsOfURL:url];
     if (!data || ![self _loadData:data]) { [self release]; return nil; }
     _furl = [url copy];
@@ -1473,52 +980,66 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
 - (instancetype)initWithData:(NSData *)data
 {
     if (!(self = [super init])) return nil;
+    [self _start];
     if (![self _loadData:data]) { [self release]; return nil; }
     return self;
 }
 - (BOOL)_loadData:(NSData *)data
 {
-    _fdata = [data copy]; _fpages = [NSMutableArray new]; _fattributes = [NSMutableDictionary new];
-    if (!_fdata.length) return YES;
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef)_fdata);
-    _fdocumentRef = CGPDFDocumentCreateWithProvider(provider);
-    if (provider) CGDataProviderRelease(provider);
-    if (!_fdocumentRef || !CGPDFDocumentGetNumberOfPages(_fdocumentRef)) return NO;
+    CGDataProviderRef provider = data.length ? CGDataProviderCreateWithCFData((CFDataRef)data) : NULL;
+    _fdocumentRef = provider ? CGPDFDocumentCreateWithProvider(provider) : NULL;
+    CGDataProviderRelease(provider);
+    if (!_fdocumentRef) return NO;
+    _fdata = [data copy]; _fdirty = NO;
     int major = 0, minor = 0;
     CGPDFDocumentGetVersion(_fdocumentRef, &major, &minor);
     _fmajor = major; _fminor = minor;
+    if (CGPDFDocumentIsUnlocked(_fdocumentRef)) [self _loadContents];
+    else [_fpages addObject:@0];
+    return self.isLocked || _fpages.count;
+}
+/* What can be read once the document is unlocked. Pages themselves are made when asked for, by which time
+   there may be a delegate with a class for them. */
+- (void)_loadContents
+{
     CGPDFDictionaryRef info = CGPDFDocumentGetInfo(_fdocumentRef);
-    struct { const char *pdfKey; NSString *attribute; } keys[] = {
-        {"Title", PDFDocumentTitleAttribute}, {"Author", PDFDocumentAuthorAttribute}, {"Subject", PDFDocumentSubjectAttribute},
-        {"Creator", PDFDocumentCreatorAttribute}, {"Producer", PDFDocumentProducerAttribute}, {"Keywords", PDFDocumentKeywordsAttribute}
-    };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-        CGPDFStringRef value = NULL;
-        if (info && CGPDFDictionaryGetString(info, keys[i].pdfKey, &value)) {
-            NSString *string = PDFStringFromPDFString(value); if (string) [_fattributes setObject:string forKey:keys[i].attribute];
-        }
+    [_fpages removeAllObjects]; [_fattributes removeAllObjects];
+    for (size_t i = 0; i < CGPDFDocumentGetNumberOfPages(_fdocumentRef); i++) [_fpages addObject:@(i)];
+    if (!info) return;
+    for (NSString *key in @[PDFDocumentTitleAttribute, PDFDocumentAuthorAttribute, PDFDocumentSubjectAttribute, PDFDocumentCreatorAttribute, PDFDocumentProducerAttribute]) {
+        NSString *value = PDFStringValue(info, key.UTF8String);
+        if (value) _fattributes[key] = value;
     }
-    for (size_t i = 1; i <= CGPDFDocumentGetNumberOfPages(_fdocumentRef); i++) {
-        CGPDFPageRef pageRef = CGPDFDocumentGetPage(_fdocumentRef, i);
-        Class cls = [self pageClass];
-        PDFPage *page = [[cls alloc] _initWithDocument:self pageRef:pageRef index:i - 1];
-        if (page) { [_fpages addObject:page]; [page release]; }
+    for (NSString *key in @[PDFDocumentCreationDateAttribute, PDFDocumentModificationDateAttribute]) {
+        CGPDFStringRef string = NULL;
+        NSDate *date = CGPDFDictionaryGetString(info, key.UTF8String, &string) ? [(NSDate *)CGPDFStringCopyDate(string) autorelease] : nil;
+        if (date) _fattributes[key] = date;
     }
-    return YES;
+    NSString *words = PDFStringValue(info, "Keywords");
+    if (words) {
+        NSMutableArray *list = [NSMutableArray array];
+        for (NSString *word in [words componentsSeparatedByString:@","]) [list addObject:[word stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
+        _fattributes[PDFDocumentKeywordsAttribute] = list;
+    }
 }
 - (NSURL *)documentURL { return _furl; }
 - (CGPDFDocumentRef)documentRef { return _fdocumentRef; }
 - (NSDictionary *)documentAttributes { return [[_fattributes copy] autorelease]; }
-- (void)setDocumentAttributes:(NSDictionary *)attributes { [_fattributes setDictionary:attributes ?: @{}]; [self _markDirty]; }
+- (void)setDocumentAttributes:(NSDictionary *)attributes { [_fattributes setDictionary:attributes ?: @{}]; _fattributesChanged = YES; [self _markDirty]; }
 - (NSInteger)majorVersion { return _fmajor; }
 - (NSInteger)minorVersion { return _fminor; }
 - (BOOL)isEncrypted { return _fdocumentRef && CGPDFDocumentIsEncrypted(_fdocumentRef); }
 - (BOOL)isLocked { return _fdocumentRef && !CGPDFDocumentIsUnlocked(_fdocumentRef); }
 - (BOOL)unlockWithPassword:(NSString *)password
 {
-    BOOL unlocked = _fdocumentRef && CGPDFDocumentUnlockWithPassword(_fdocumentRef, [password UTF8String]);
-    if (unlocked) [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidUnlockNotification object:self];
-    return unlocked;
+    if (!_fdocumentRef) return NO;
+    BOOL locked = self.isLocked;
+    if (!CGPDFDocumentUnlockWithPassword(_fdocumentRef, password.UTF8String ?: "")) return NO;
+    /* Kept to protect the document the same way when it's saved. Everything allowed is what an owner gets. */
+    if ((CGPDFDocumentGetAccessPermissions(_fdocumentRef) & 0xff) == 0xff) { [_fownerPassword release]; _fownerPassword = [password copy]; }
+    else { [_fuserPassword release]; _fuserPassword = [password copy]; _fuserPermissions = CGPDFDocumentGetAccessPermissions(_fdocumentRef); }
+    if (locked) { [self _loadContents]; [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidUnlockNotification object:self]; }
+    return YES;
 }
 - (BOOL)allowsPrinting { return !_fdocumentRef || CGPDFDocumentAllowsPrinting(_fdocumentRef); }
 - (BOOL)allowsCopying { return !_fdocumentRef || CGPDFDocumentAllowsCopying(_fdocumentRef); }
@@ -1528,49 +1049,87 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
 - (BOOL)allowsCommenting { return !_fdocumentRef || (CGPDFDocumentGetAccessPermissions(_fdocumentRef) & kCGPDFAllowsCommenting); }
 - (BOOL)allowsFormFieldEntry { return !_fdocumentRef || (CGPDFDocumentGetAccessPermissions(_fdocumentRef) & kCGPDFAllowsFormFieldEntry); }
 - (PDFAccessPermissions)accessPermissions { return _fdocumentRef ? (PDFAccessPermissions)CGPDFDocumentGetAccessPermissions(_fdocumentRef) : (PDFAllowsLowQualityPrinting | PDFAllowsHighQualityPrinting | PDFAllowsDocumentChanges | PDFAllowsDocumentAssembly | PDFAllowsContentCopying | PDFAllowsContentAccessibility | PDFAllowsCommenting | PDFAllowsFormFieldEntry); }
-- (PDFDocumentPermissions)permissionsStatus { return self.isLocked ? kPDFDocumentPermissionsNone : (self.isEncrypted ? kPDFDocumentPermissionsUser : kPDFDocumentPermissionsOwner); }
+- (PDFDocumentPermissions)permissionsStatus { return self.isLocked ? kPDFDocumentPermissionsNone : (self.isEncrypted && !_fownerPassword ? kPDFDocumentPermissionsUser : kPDFDocumentPermissionsOwner); }
 - (NSString *)string
 {
     NSMutableArray *strings = [NSMutableArray array];
-    for (PDFPage *page in _fpages) if (page.string) [strings addObject:page.string];
+    for (PDFPage *page in [self _allPages]) if (page.string) [strings addObject:page.string];
     return [strings componentsJoinedByString:@"\n"];
 }
 - (id<PDFDocumentDelegate>)delegate { return _fdelegate; }
 - (void)setDelegate:(id<PDFDocumentDelegate>)delegate { _fdelegate = delegate; }
 - (PDFOutline *)outlineRoot
 {
-    if (!_foutline && _fdocumentRef) {
-        CFDictionaryRef source = CGPDFDocumentGetOutline(_fdocumentRef);
-        if (source) _foutline = [PDFOutlineFromDictionary(source, self, nil, YES) retain];
+    if (!_foutlineLoaded && _fdocumentRef && !self.isLocked) {
+        _foutlineLoaded = YES;
+        CGPDFDictionaryRef catalog = CGPDFDocumentGetCatalog(_fdocumentRef), source = NULL, first = NULL;
+        if (catalog && CGPDFDictionaryGetDictionary(catalog, "Outlines", &source) && CGPDFDictionaryGetDictionary(source, "First", &first)) {
+            _foutline = [PDFOutline new];
+            _foutline->_froot = YES; _foutline->_fdocument = self;
+            NSUInteger left = 100000;  /* a loop of items ends somewhere */
+            PDFReadOutline(_foutline, source, self, &left, 0);
+        }
     }
     return _foutline;
 }
 - (void)setOutlineRoot:(PDFOutline *)outline
 {
     if (_foutline != outline) { [_foutline release]; _foutline = [outline retain]; }
+    _foutlineLoaded = _foutlineChanged = YES;
     [_foutline _setDocument:self parent:nil root:YES]; [self _markDirty];
 }
 - (NSUInteger)pageCount { return _fpages.count; }
-- (PDFPage *)pageAtIndex:(NSUInteger)index { return index < _fpages.count ? [_fpages objectAtIndex:index] : nil; }
-- (NSUInteger)indexForPage:(PDFPage *)page { NSUInteger index = [_fpages indexOfObjectIdenticalTo:page]; return index == NSNotFound ? NSNotFound : index; }
+- (PDFPage *)pageAtIndex:(NSUInteger)index
+{
+    if (index >= _fpages.count) return nil;
+    PDFPage *page = _fpages[index];
+    if ([page isKindOfClass:[NSNumber class]]) {
+        CGPDFPageRef source = CGPDFDocumentGetPage(_fdocumentRef, [(NSNumber *)page unsignedIntegerValue] + 1);
+        page = [[[self pageClass] alloc] _initWithDocument:self pageRef:source];
+        if (!page) return nil;
+        _fpages[index] = page; [page release];
+    }
+    return page;
+}
+- (NSArray *)_allPages
+{
+    for (NSUInteger i = 0; i < _fpages.count; i++) [self pageAtIndex:i];
+    return [[_fpages copy] autorelease];
+}
+- (PDFPage *)_pageForDictionary:(CGPDFDictionaryRef)dictionary
+{
+    for (NSUInteger i = 0; i < _fpages.count; i++) {
+        PDFPage *page = _fpages[i];
+        CGPDFPageRef source = [page isKindOfClass:[NSNumber class]] ? CGPDFDocumentGetPage(_fdocumentRef, [(NSNumber *)page unsignedIntegerValue] + 1) : page->_fpageRef;
+        if (source && CGPDFPageGetDictionary(source) == dictionary) return [self pageAtIndex:i];
+    }
+    return nil;
+}
+- (NSUInteger)indexForPage:(PDFPage *)page { return [_fpages indexOfObjectIdenticalTo:page]; }
 - (void)insertPage:(PDFPage *)page atIndex:(NSUInteger)index
 {
     if (!page || index > _fpages.count) [NSException raise:NSRangeException format:@"PDF page index out of range"];
-    PDFPage *copy = page.document && page.document != self ? [page copy] : [page retain];
-    copy->_fdocument = self; [_fpages insertObject:copy atIndex:index]; [copy release]; [self _markDirty];
-    for (NSUInteger i = 0; i < _fpages.count; i++) ((PDFPage *)_fpages[i])->_findex = i;
+    /* a page of another document's is this one's from now on */
+    page->_fdocument = self; [_fpages insertObject:page atIndex:index];
+    _fpagesChanged = YES; [self _markDirty];
 }
 - (void)removePageAtIndex:(NSUInteger)index
 {
-    if (index >= _fpages.count) [NSException raise:NSRangeException format:@"PDF page index out of range"];
-    ((PDFPage *)_fpages[index])->_fdocument = nil; [_fpages removeObjectAtIndex:index]; [self _markDirty];
-    for (NSUInteger i = 0; i < _fpages.count; i++) ((PDFPage *)_fpages[i])->_findex = i;
+    if (index >= _fpages.count) return;
+    PDFPage *page = _fpages[index];
+    if ([page isKindOfClass:[PDFPage class]] && page->_fdocument == self) page->_fdocument = nil;
+    [_fpages removeObjectAtIndex:index];
+    _fpagesChanged = YES; [self _markDirty];
 }
 - (void)exchangePageAtIndex:(NSUInteger)a withPageAtIndex:(NSUInteger)b
 {
     if (a >= _fpages.count || b >= _fpages.count) [NSException raise:NSRangeException format:@"PDF page index out of range"];
-    if (a != b) { [_fpages exchangeObjectAtIndex:a withObjectAtIndex:b]; [self _markDirty]; }
-    for (NSUInteger i = 0; i < _fpages.count; i++) ((PDFPage *)_fpages[i])->_findex = i;
+    if (a != b) { [_fpages exchangeObjectAtIndex:a withObjectAtIndex:b]; _fpagesChanged = YES; [self _markDirty]; }
+}
+- (Class)_classForAnnotationType:(NSString *)type
+{
+    Class class = type && [_fdelegate respondsToSelector:@selector(classForAnnotationType:)] ? [_fdelegate classForAnnotationType:type] : Nil;
+    return [class isSubclassOfClass:[PDFAnnotation class]] ? class : [PDFAnnotation class];
 }
 - (Class)pageClass { return [_fdelegate respondsToSelector:@selector(classForPage)] ? [_fdelegate classForPage] : [PDFPage class]; }
 - (NSArray *)findString:(NSString *)query withOptions:(NSStringCompareOptions)options
@@ -1579,7 +1138,7 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
     NSMutableArray *results = [NSMutableArray array];
     BOOL backwards = (options & NSBackwardsSearch) != 0;
     NSStringCompareOptions compareOptions = options & ~NSBackwardsSearch;
-    for (PDFPage *page in (backwards ? [[_fpages reverseObjectEnumerator] allObjects] : _fpages)) {
+    for (PDFPage *page in (backwards ? [[[self _allPages] reverseObjectEnumerator] allObjects] : [self _allPages])) {
         NSString *text = page.string; NSRange search = NSMakeRange(0, text.length);
         while (search.length) {
             NSRange match = [text rangeOfString:query options:compareOptions range:search];
@@ -1597,7 +1156,7 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
     _ffinding = YES; _fcancelFind = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:PDFDocumentDidBeginFindNotification object:self];
-        for (PDFPage *page in _fpages) {
+        for (PDFPage *page in [self _allPages]) {
             if (_fcancelFind) break;
             NSUInteger index = [self indexForPage:page];
             NSDictionary *info = @{ PDFDocumentPageIndexKey: @(index) };
@@ -1635,7 +1194,7 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
 - (PDFSelection *)selectionForEntireDocument
 {
     PDFSelection *selection = [[[PDFSelection alloc] initWithDocument:self] autorelease];
-    for (PDFPage *page in _fpages) if (page.numberOfCharacters) [selection _addPage:page range:NSMakeRange(0, page.numberOfCharacters)];
+    for (PDFPage *page in [self _allPages]) if (page.numberOfCharacters) [selection _addPage:page range:NSMakeRange(0, page.numberOfCharacters)];
     return selection;
 }
 - (PDFSelection *)selectionFromPage:(PDFPage *)startPage atCharacterIndex:(NSUInteger)start toPage:(PDFPage *)endPage atCharacterIndex:(NSUInteger)end
@@ -1645,7 +1204,7 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
     if (a > b || (a == b && start > end)) { NSUInteger t = a; a = b; b = t; t = start; start = end; end = t; }
     PDFSelection *selection = [[[PDFSelection alloc] initWithDocument:self] autorelease];
     for (NSUInteger i = a; i <= b; i++) {
-        PDFPage *page = _fpages[i]; NSUInteger length = page.numberOfCharacters;
+        PDFPage *page = [self pageAtIndex:i]; NSUInteger length = page.numberOfCharacters;
         NSUInteger first = i == a ? MIN(start, length) : 0, last = i == b ? MIN(end + 1, length) : length;
         if (last > first) [selection _addPage:page range:NSMakeRange(first, last - first)];
     }
@@ -1669,9 +1228,9 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
 - (NSData *)dataRepresentation { return [self dataRepresentationWithOptions:@{}]; }
 - (NSData *)dataRepresentationWithOptions:(NSDictionary *)options
 {
-    if (options.count) return nil;
-    if (!_fdirty && _fdata) return [[_fdata copy] autorelease];
-    return PDFCreateDataForPages(_fpages, _fattributes, self.outlineRoot, self);
+    if (self.isLocked) return [[_fdata copy] autorelease];
+    if (!_fdirty && _fdata && !options.count) return [[_fdata copy] autorelease];
+    return PDFWritePages([self _allPages], self, options);
 }
 - (BOOL)writeToFile:(NSString *)path { return [self writeToFile:path withOptions:nil]; }
 - (BOOL)writeToFile:(NSString *)path withOptions:(NSDictionary *)options { return [self writeToURL:[NSURL fileURLWithPath:path] withOptions:options]; }
@@ -1709,7 +1268,6 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
     (void)index;
     return nil;
 }
-- (Class)classForAnnotationType:(NSString *)annotationType { (void)annotationType; return [PDFAnnotation class]; }
 - (void)_markDirty { _fdirty = YES; }
 - (id)copyWithZone:(NSZone *)zone
 {
@@ -1719,7 +1277,10 @@ static PDFOutline *PDFOutlineFromDictionary(CFDictionaryRef dictionary, PDFDocum
 }
 - (void)dealloc
 {
-    if (_fdocumentRef) CGPDFDocumentRelease(_fdocumentRef);
+    for (PDFPage *page in _fpages) if ([page isKindOfClass:[PDFPage class]] && page->_fdocument == self) page->_fdocument = nil;
+    [_foutline _setDocument:nil parent:nil root:YES];
+    [_fuserPassword release]; [_fownerPassword release];
+    CGPDFDocumentRelease(_fdocumentRef);
     [_fdata release]; [_furl release]; [_fpages release]; [_fattributes release]; [_foutline release];
     [super dealloc];
 }

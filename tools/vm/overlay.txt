@@ -457,6 +457,7 @@ build/userland/finch-appleevents-finch-test /usr/local/bin/finch-appleevents-fin
 userland/tests/appleevents-finch-test.expected /usr/local/share/finch/appleevents-finch-test.expected
 build/userland/finch-hid-test /usr/local/bin/finch-hid-test
 build/userland/finch-pdfkit-test /usr/local/bin/finch-pdfkit-test
+build/userland/finch-pdfkit-annotations-test /usr/local/bin/finch-pdfkit-annotations-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test
 build/userland/finch-intents-test /usr/local/bin/finch-intents-test
 build/userland/finch-gamecontroller-test /usr/local/bin/finch-gamecontroller-test

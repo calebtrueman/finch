@@ -24,7 +24,8 @@ done
 CFLAGS="-Wno-incomplete-implementation -F${SDKROOT}/System/Library/Frameworks" \
     "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/PDFKit.framework/Versions/A/PDFKit 1451.4.2 1.0 com.apple.PDFKit 1.0 \
-    "${HERE}/PDFKit.m" "${HERE}/PDFView.m" -- -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
+    "${HERE}/PDFKit.m" "${HERE}/PDFAnnotation.m" "${HERE}/PDFAnnotationDrawing.m" "${HERE}/PDFWriter.m" \
+    "${HERE}/PDFView.m" -- -lz -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
 
 # Public declarations and module metadata come from the SDK at build time. Finch does
 # not redistribute those files in its framework image.
