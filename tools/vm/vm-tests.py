@@ -33,6 +33,7 @@ import datetime
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -110,6 +111,10 @@ SETUP = {
     'appkit-containers2-render-test': '/tmp/vmt-render',
     'appkit-color-browser-render-test': '/tmp/vmt-render',
 }
+# Tests that write a store and then read it back: as in the host suite, what the guest reads of
+# its own store is compared with what Apple's says it wrote (the second argument is the model).
+WRITE_AND_READ = {name: B + '/CoreDataTest.momd'
+                  for name in ('coredata-xml-test', 'coredata-binary-test', 'filewrapper-rtfd-test')}
 # Tests that need a guest set up first: their own scripts run them (with --scripts).
 SCRIPTS = {
     'tools/vm/test-bootstrap-startup-failure.sh': [],
@@ -229,6 +234,9 @@ def reference_output(name, args):
         with contextlib.ExitStack() as cleanup:
             if name == 'cf-preferences-container-test':
                 env['CFFIXED_USER_HOME'] = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='finch-vmt-prefs-'))
+            if name in WRITE_AND_READ:
+                folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='finch-vmt-store-'))
+                args = shlex.join(['write', folder + '/store', WRITE_AND_READ[name]])
             run = subprocess.run([str(ROOT / B / ('finch-' + name))] + shlex.split(args),
                                  cwd=ROOT, capture_output=True, timeout=LIMIT, env=env)
     except subprocess.TimeoutExpired:
@@ -797,10 +805,16 @@ def main():
         cmd = ''.join('mkdir -p %s; ' % shlex.quote(d) for d in made)
         if name == 'cf-preferences-container-test':
             cmd += 'CFFIXED_USER_HOME=/tmp/finch-vmt-prefs '
-        cmd += ('finch-%s %s > %s 2> /tmp/vmt.err & p=$!; (sleep %d; kill -9 $p) 2> /dev/null & w=$!; '
+        program = paths.get('%s/finch-%s' % (B, name), 'finch-' + name)
+        if name in WRITE_AND_READ:
+            model = posixpath.dirname(paths[WRITE_AND_READ[name] + '/VersionInfo.plist'])
+            cmd += 'rm -rf /tmp/vmt.store; %s write /tmp/vmt.store %s > /dev/null 2>&1; ' % (program, model)
+            args = 'read /tmp/vmt.store ' + model
+        # (by its whole path, as the host suite does: some start themselves again by argv[0])
+        cmd += ('%s %s > %s 2> /tmp/vmt.err & p=$!; (sleep %d; kill -9 $p) 2> /dev/null & w=$!; '
                'wait $p; s=$?; kill $w 2> /dev/null; %s > /tmp/vmt.checked; m=$?; '
                '[ $m -eq 0 ] || s=$m; c=$(cksum < /tmp/vmt.checked); echo "VMT|%s|$s|$c"; '
-               % (name, vm_args(args, paths), out, LIMIT, body, name))
+               % (program, vm_args(args, paths), out, LIMIT, body, name))
         bad = '[ $s -ne 0 ]' if check == 'exit' else '[ $s -ne 0 ] || [ "$c" != "%s" ]' % (want.get(name) or '-')
         cmd += ('if %s; then head -n 2000 /tmp/vmt.checked | sed "s/^/VMOUT|%s|/"; tail -n 40 /tmp/vmt.err | sed "s/^/VMERR|%s|/"; fi; true'
                 % (bad, name, name))
