@@ -121,12 +121,9 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
                                       space: colorSpace,
                                       bitmapInfo: bitmapInfo) else { return nil }
 
-        let graphicsContext = NSGraphicsContext(cgContext: context, flipped: true)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = graphicsContext
         context.scaleBy(x: scale, y: scale)
-        hostingView.displayIgnoringOpacity(hostingView.bounds)
-        NSGraphicsContext.restoreGraphicsState()
+        // (into the bitmap: the view has no window whose context it could draw in)
+        hostingView.displayIgnoringOpacity(hostingView.bounds, in: NSGraphicsContext(cgContext: context, flipped: false))
         return context.makeImage()
     }
 }

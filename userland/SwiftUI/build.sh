@@ -63,11 +63,11 @@ fi
 # Observable): Finch's build of it, whose module has the SPI SwiftUI uses (the SDK's doesn't)
 OBSERVATION="${FINCH_ROOT}/build/obj/swift-supplemental/Observation"
 [[ -d "${OBSERVATION}/Observation.swiftmodule" ]] || { echo "build Finch's Swift runtime first (userland/swift)" >&2; exit 1; }
-swift build -c release --triple arm64e-apple-macosx26.0 --scratch-path "${PKG}/build" --target SwiftUI \
+swift build -c release --jobs "${FINCH_BUILD_JOBS:-4}" --triple arm64e-apple-macosx26.0 --scratch-path "${PKG}/build" --target SwiftUI \
     -Xswiftc -I -Xswiftc "${OBSERVATION}"
 # Compute's C++ helpers, which SwiftPM builds only as their own targets
 for t in Platform Utilities; do
-    swift build -c release --triple arm64e-apple-macosx26.0 --scratch-path "${PKG}/build" --target "${t}" \
+    swift build -c release --jobs "${FINCH_BUILD_JOBS:-4}" --triple arm64e-apple-macosx26.0 --scratch-path "${PKG}/build" --target "${t}" \
         -Xswiftc -I -Xswiftc "${OBSERVATION}"
 done
 log "built"
@@ -122,17 +122,23 @@ xcrun clang++ -arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -O2 
 core=(); while IFS= read -r o; do core+=("$o"); done < <(objs SwiftUICore COpenSwiftUI OpenSwiftUI_SPI Compute ComputeCxx ComputeCxxSwiftSupport Platform Utilities \
     OpenAttributeGraphShims OpenCoreGraphicsShims OpenQuartzCoreShims \
     OpenRenderBox OpenRenderBoxCxx OpenRenderBoxShims OpenRenderBoxShimsCxx)
-# SwiftUICore names two of SwiftUI's protocols (Scene, Commands); SwiftUI, which re-exports it,
-# is always loaded with it, so they're found at load time.
-link SwiftUICore 7.4.26 "${core[@]}" "${PKG}/stubs.o" "${PKG}/demangle.o" -- -Wl,-not_for_dyld_shared_cache -Wl,-U,'_$s7SwiftUI5SceneMp' -Wl,-U,'_$s7SwiftUI8CommandsMp' \
-    -lz -framework AppKit -framework QuartzCore -framework CoreText \
-    -framework Combine -framework CoreGraphics -framework Foundation -lc++
+# SwiftUICore names two of SwiftUI's protocols (Scene, Commands), and SwiftUI links SwiftUICore:
+# it's linked once with those left open, and again below with an upward link to SwiftUI, so
+# that loading either alone brings the other.
+link_core() {
+    link SwiftUICore 7.4.26 "${core[@]}" "${PKG}/stubs.o" "${PKG}/demangle.o" -- -Wl,-not_for_dyld_shared_cache "$@" \
+        -lz -framework AppKit -framework QuartzCore -framework CoreText \
+        -framework Combine -framework CoreGraphics -framework Foundation -lc++ \
+        -Wl,-reexport_framework,CoreTransferable -Wl,-reexport_framework,DeveloperToolsSupport
+}
+link_core -Wl,-U,'_$s7SwiftUI5SceneMp' -Wl,-U,'_$s7SwiftUI8CommandsMp'
 ui=(); while IFS= read -r o; do ui+=("$o"); done < <(objs SwiftUI)
 # Apple's names for SwiftUI's extensions of SwiftUICore's types, as well (extension-aliases.py)
 python3 "${HERE}/extension-aliases.py" "${ui[@]}" > "${PKG}/extension-aliases.txt"
 link SwiftUI 7.4.26 "${ui[@]}" "${PKG}/stubs.o" -- -Wl,-reexport_framework,SwiftUICore -Wl,-alias_list,"${PKG}/extension-aliases.txt" \
     -framework AppKit -framework QuartzCore \
     -framework Combine -framework Foundation
+link_core -Wl,-upward_framework,SwiftUI
 
 # Notices for the open code linked in.
 NOTICES="${ROOT}/usr/share/finch/licenses"

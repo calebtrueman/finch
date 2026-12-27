@@ -410,4 +410,32 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     Settings); and toolbar default-item removal (Gemini, Tips, iPhone Mirroring). These need
     behavior the current view graph or renderer does not provide, so they remain unsupported.
     `python3 tools/app-sweep.py --symbols` prints the full missing symbol and app list.
-
+- 2026-12-27: drawing, measured against Apple's. Four tests (`userland/tests/swiftui-*-test.swift`)
+  draw views offscreen with ImageRenderer and compare pixels and values with Apple's, kept in
+  the `.pixels` files beside them (`NAME-test --measure`, run with Apple's frameworks, writes one).
+  - Colour effects (`grayscale`, `saturation`, `contrast`, `brightness`, `colorInvert`,
+    `hueRotation`, `colorMultiply`, `luminanceToAlpha`), `blur`, `shadow`, every blend mode,
+    `compositingGroup`, transform and projection effects, and `visualEffect`. The display list
+    turns them into `CAFilter`s, which QuartzCore now applies when a layer or view draws itself
+    (`userland/QuartzCore/CAFilterDrawing.m`), and NSView draws its content filters,
+    compositing filter and shadow.
+  - All of `GraphicsContext`: transforms, clips, layers, filters, shadings (gradients with their
+    options, tiled images, meshes, styles, palettes), resolved text, images and symbols.
+  - `MeshGradient`, keyframes (`KeyframeTimeline`, `KeyframeAnimator`, `keyframeAnimator`),
+    `PhaseAnimator` and `phaseAnimator`, and views made from preferences and anchors.
+  - Gradients are interpolated in their colour space (perceptual, as Apple's, unless asked),
+    premultiplied; `AnyGradient` keeps its colour space; `Color.gradient` is Apple's.
+  - The system's colours, hierarchical styles, fills and backgrounds are the Mac's, in both
+    schemes and with raised contrast (they were a phone's).
+  - Three bugs beneath: text of several lines was as tall as one and never wrapped
+    (`NSStringDrawingContext`'s results, and its `wrapsForTruncationMode`, in UIFoundation);
+    custom fonts were 12 points (`CTFontDescriptorGetTextStyleSize` left its results unset); and
+    a level of a style (`Color.red.secondary`) recursed without end.
+  - SwiftUICore can be loaded on its own: it's linked again once SwiftUI exists, upward to it.
+  - Not as Apple's: shaders aren't run (`Shader` effects and shadings draw nothing or leave the
+    view as it is); perspective in a projection is drawn as the nearest affine transform;
+    `.backdrop` shadings draw nothing; `backgroundFilters` are kept but not applied; blurs are
+    three box blurs, within 10 levels of Apple's; a mesh with bent cells is within 14 levels;
+    `drawingGroup` is the view itself; text renderers draw the text as it is; and the system
+    font is Finch's, whose lines are less tall than SF's (13 points against 16 at the body
+    size), so text isn't the size it is on macOS.

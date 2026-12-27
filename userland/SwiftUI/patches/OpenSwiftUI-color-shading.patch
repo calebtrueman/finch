@@ -1,14 +1,110 @@
 diff --git a/Sources/SwiftUICore/Graphic/GraphicsContext.swift b/Sources/SwiftUICore/Graphic/GraphicsContext.swift
 --- a/Sources/SwiftUICore/Graphic/GraphicsContext.swift
 +++ b/Sources/SwiftUICore/Graphic/GraphicsContext.swift
-@@ -521,2 +521,8 @@
+@@ -129,6 +129,9 @@
+     final class Storage {
+         var cgContext: CGContext?
+         var environment: EnvironmentValues
++        /// What drawing goes through (Finch/SwiftUICore/GraphicsContextFinch.swift); mutating
++        /// calls give the context a storage of its own first.
++        var state = _FinchGraphicsState()
+ 
+         init(cgContext: CGContext?, environment: EnvironmentValues) {
+             self.cgContext = cgContext
+@@ -518,9 +521,15 @@
+         public static var inverse: ClipOptions { Self(rawValue: 1 << 0) }
+     }
+ 
 -    // FIXME
 -    public struct Shading: Sendable {}
-+    // Finch's CoreGraphics renderer needs to keep the color until the path is drawn.
++    // kept as it was given until something is drawn with it
 +    public struct Shading: Sendable {
-+        var finchColor: Color?
-+
-+        init(_finchColor: Color) {
-+            finchColor = _finchColor
++        var finchShading: _FinchShading
+ 
++        init(_ shading: _FinchShading) {
++            finchShading = shading
 +        }
 +    }
++
+     // FIXME
+     package enum ResolvedShading: Sendable {
+         case backdrop(Color.Resolved)
+@@ -528,78 +537,5 @@
+         case sRGBColor(ORBColor)
+         case style(_ShapeStyle_Pack.Style)
+         case levels([GraphicsContext.ResolvedShading])
+-    }
+-}
+-
+-extension GraphicsContext {
+-    #if OPENSWIFTUI_SWIFTUI_RENDERER
+-    @_silgen_name("OpenSwiftUITestStub_GraphicsContextDrawImageInRectStyleShading")
+-    private func swiftUI_draw(
+-        _ image: GraphicsImage,
+-        in rect: CGRect,
+-        style: FillStyle,
+-        shading: Shading?
+-    )
+-    #endif
+-
+-    package func draw(
+-        _ image: GraphicsImage,
+-        in rect: CGRect,
+-        style: FillStyle,
+-        shading: Shading?
+-    ) {
+-        #if OPENSWIFTUI_SWIFTUI_RENDERER
+-        swiftUI_draw(image, in: rect, style: style, shading: shading)
+-        #else
+-        _openSwiftUIUnimplementedWarning()
+-        #endif
+-    }
+-
+-    #if OPENSWIFTUI_SWIFTUI_RENDERER
+-    @_silgen_name("OpenSwiftUITestStub_GraphicsContextDrawPathWithShadingAndStyle")
+-    private func swiftUI_draw(_ path: Path, with shading: GraphicsContext.ResolvedShading, style: PathDrawingStyle)
+-    #endif
+-
+-    package func draw(_ path: Path, with shading: GraphicsContext.ResolvedShading, style: PathDrawingStyle) {
+-        #if OPENSWIFTUI_SWIFTUI_RENDERER
+-        swiftUI_draw(path, with: shading, style: style)
+-        #else
+-        _openSwiftUIUnimplementedWarning()
+-        #endif
+     }
+-
+-    package func renderMissingPlatformView(size: CGSize) {
+-        _openSwiftUIUnimplementedWarning()
+-    }
+-
+-    // FIXME
+-    struct ORBLayerFlags: OptionSet {
+-        let rawValue: UInt32
+-
+-        init(rawValue: UInt32) {
+-            self.rawValue = rawValue
+-        }
+-    }
+-
+-    func drawLayer(
+-        flags: ORBLayerFlags,
+-        content: (inout GraphicsContext) throws -> Void
+-    ) throws {
+-        _openSwiftUIUnimplementedFailure()
+-    }
+-
+-    package mutating func translateBy(x: CGFloat, y: CGFloat) {
+-        guard x != 0 || y != 0 else { return }
+-        _openSwiftUIUnimplementedFailure()
+-    }
+-
+-    // FIXME
+-    static func renderingTo(
+-        cgContext: CGContext,
+-        environment: EnvironmentValues,
+-        deviceScale: CGFloat?,
+-        content: (inout GraphicsContext) -> ()
+-    ) {
+-        _openSwiftUIUnimplementedFailure()
+-    }
+ }

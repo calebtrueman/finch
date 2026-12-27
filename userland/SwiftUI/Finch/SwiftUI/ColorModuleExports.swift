@@ -59,7 +59,4 @@ public extension Color {
 
     public var cgColor: CGColor? { _finchSwiftUICGColor }
     public var description: String { _finchSwiftUIDescription }
-
-    @available(macOS 13.0, *)
-    public var gradient: AnyGradient { AnyGradient(Gradient(colors: [self])) }
 }

@@ -2113,6 +2113,17 @@ $(OUT)/finch-appintents-swiftui-test: appintents-swiftui-test.swift
 	    -o $@ $< -framework AppKit -framework AppIntents -framework SwiftUI -framework _AppIntents_SwiftUI
 	codesign -f -s - -i org.finch.test.appintents.swiftui $@
 
+# SwiftUI against Apple's SDK: what views, styles and keyframes come to, drawn offscreen and
+# compared with Apple's measured values (NAME-test --measure prints them) in the .pixels files.
+SWIFTUI_TESTS = effects canvas styles keyframes
+all: $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test)
+$(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test): $(OUT)/finch-swiftui-%-test: swiftui-%-test.swift swiftui-test-support.swift
+	@mkdir -p $(OUT)/swiftui-$*
+	@cp $< $(OUT)/swiftui-$*/main.swift
+	xcrun -sdk macosx swiftc -swift-version 5 -target arm64e-apple-macos26.0 -O -o $@ $(OUT)/swiftui-$*/main.swift \
+	    swiftui-test-support.swift -framework AppKit -framework SwiftUI
+	codesign -f -s - -i org.finch.test.swiftui.$* $@
+
 # SecurityInterface and AuthenticationServices request values, checked against Apple's.
 all: $(OUT)/finch-auth-frameworks-test
 $(OUT)/finch-auth-frameworks-test: auth-frameworks-test.swift

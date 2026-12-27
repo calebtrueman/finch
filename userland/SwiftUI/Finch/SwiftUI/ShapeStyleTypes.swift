@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// System shape styles resolve to the matching dynamic AppKit colors.
+// System shape styles, in the Mac's colours for each colour scheme.
 
-import AppKit
 @_spi(ForOpenSwiftUIOnly) import SwiftUICore
 
 @available(macOS 14.0, *)
@@ -11,7 +10,7 @@ public struct FillShapeStyle: ShapeStyle {
     public init() {}
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        shape.result = .color(.primary)
+        _FinchFillLevels()._apply(to: &shape)
     }
 
     public typealias Resolved = Never
@@ -23,7 +22,7 @@ public struct PlaceholderTextShapeStyle: ShapeStyle {
     public init() {}
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        shape.result = .color(Color(nsColor: .placeholderTextColor))
+        HierarchicalShapeStyle.secondary._apply(to: &shape)
     }
 
     public typealias Resolved = Never
@@ -35,7 +34,7 @@ public struct LinkShapeStyle: ShapeStyle {
     public init() {}
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        shape.result = .color(Color(nsColor: .linkColor))
+        Color(light: 0x0068DA, dark: 0x419CFF)._apply(to: &shape)
     }
 
     public typealias Resolved = Never
@@ -46,7 +45,7 @@ public struct SelectionShapeStyle: ShapeStyle {
     public init() {}
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        shape.result = .color(Color(nsColor: .selectedTextBackgroundColor))
+        Color(light: 0xDCDCDC, dark: 0x464646)._apply(to: &shape)
     }
 
     @available(macOS 14.0, *)
@@ -59,7 +58,7 @@ public struct WindowBackgroundShapeStyle: ShapeStyle {
     public init() {}
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        shape.result = .color(Color(nsColor: .windowBackgroundColor))
+        BackgroundStyle()._apply(to: &shape)
     }
 
     public typealias Resolved = Never

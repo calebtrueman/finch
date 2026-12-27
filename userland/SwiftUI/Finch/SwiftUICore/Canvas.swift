@@ -1,44 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// GraphicsContext over CoreGraphics, text renderers, the brightness effect, drawing groups,
-// symbols' variable-value mode, and rounded rectangular shapes, to Apple's interface. A
-// GraphicsContext made for a canvas (Finch/SwiftUI/Canvas.swift) hands out the CoreGraphics
-// context it draws into (withCGContext). A text renderer is kept but the text draws as it
-// would without one. A drawing group is the view itself (Finch already draws views through
-// CoreGraphics).
+// Text renderers, drawing groups, symbols' variable-value mode, and rounded rectangular
+// shapes, to Apple's interface (GraphicsContext itself: GraphicsContextFinch.swift). A text
+// renderer is kept but the text draws as it would without one. A drawing group is the view
+// itself (Finch already draws views through CoreGraphics).
 
 public import Foundation
 import OpenAttributeGraphShims
 public import OpenCoreGraphicsShims
 
-// MARK: - GraphicsContext over CoreGraphics
+// MARK: - Lines of laid-out text
 
-@available(OpenSwiftUI_v3_0, *)
+@available(OpenSwiftUI_v5_0, *)
 extension GraphicsContext {
-    /// A context drawing into `cgContext`, with the view's environment (Canvas's, in SwiftUI).
-    package init(_finchCGContext cgContext: CGContext, environment: EnvironmentValues) {
-        self.init(storage: Storage(cgContext: cgContext, environment: environment))
-    }
-
-    public func withCGContext(content: (CGContext) throws -> Void) rethrows {
-        guard let cg = storage.cgContext else { return }
-        cg.saveGState()
-        defer { cg.restoreGState() }
-        try content(cg)
-    }
-
-    public mutating func scaleBy(x: CGFloat, y: CGFloat) {
-        storage.cgContext?.scaleBy(x: x, y: y)
-    }
-
-    public mutating func rotate(by angle: Angle) {
-        storage.cgContext?.rotate(by: CGFloat(angle.radians))
-    }
-
-    public mutating func concatenate(_ matrix: CGAffineTransform) {
-        storage.cgContext?.concatenate(matrix)
-    }
-
     /// A line of laid-out text (from a text renderer): Finch's text renderers aren't given
     /// layouts yet, so there's nothing to draw.
     public func draw(_ line: Text.Layout.Line, options: Text.Layout.DrawingOptions = .init()) {}
@@ -102,49 +76,10 @@ extension View {
     }
 }
 
-// MARK: - Brightness and drawing groups
-
-@available(OpenSwiftUI_v1_0, *)
-@frozen
-public struct _BrightnessEffect: Equatable {
-    public var amount: Double
-
-    @inlinable
-    nonisolated public init(amount: Double) {
-        self.amount = amount
-    }
-
-    public var animatableData: Double {
-        get { amount }
-        set { amount = newValue }
-    }
-
-    public static func == (a: _BrightnessEffect, b: _BrightnessEffect) -> Bool { a.amount == b.amount }
-
-    public typealias AnimatableData = Double
-    public typealias Body = Never
-}
-
-/// Brightening or darkening: an overlay of white or black, as much as the amount, blended
-/// over the content's own pixels only.
-@available(OpenSwiftUI_v1_0, *)
-extension _BrightnessEffect: ViewModifier {
-    public func body(content: Content) -> some View {
-        content.overlay(
-            (amount >= 0 ? Color.white : Color.black)
-                .opacity(min(abs(amount), 1))
-                .allowsHitTesting(false)
-        )
-    }
-}
+// MARK: - Drawing groups
 
 @available(OpenSwiftUI_v1_0, *)
 extension View {
-    @inlinable
-    nonisolated public func brightness(_ amount: Double) -> some View {
-        modifier(_BrightnessEffect(amount: amount))
-    }
-
     nonisolated public func drawingGroup(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear) -> some View {
         self
     }

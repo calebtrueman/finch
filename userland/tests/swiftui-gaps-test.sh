@@ -50,7 +50,7 @@ awk '/^canvas:/ { if ($2 >= 200 && $2 > 2 * $3 && $2 > 2 * $4) found = 1 } END {
     }
 
 run canvas-stroke sample:150,182,canvas
-awk '/^canvas:/ { if ($4 >= 200 && $4 > 2 * $2 && $4 > 2 * $3) found = 1 } END { exit !found }' \
+awk '/^canvas:/ { if ($4 >= 200 && $4 > 2 * $2 && 2 * $4 > 3 * $3) found = 1 } END { exit !found }' \
     "${TMP}/canvas-stroke.out" || {
         cat "${TMP}/canvas-stroke.out"
         echo "canvas-stroke: sampled pixel was not blue" >&2

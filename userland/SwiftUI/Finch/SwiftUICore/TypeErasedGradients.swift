@@ -2,9 +2,9 @@
 //
 // Shape styles that keep their geometry when a gradient is type-erased.
 
-@_spi(ForOpenSwiftUIOnly) import SwiftUICore
+public import OpenCoreGraphicsShims
 
-@available(macOS 13.0, *)
+@available(OpenSwiftUI_v4_0, *)
 @frozen
 public struct _AnyLinearGradient: ShapeStyle {
     @usableFromInline var gradient: AnyGradient
@@ -12,7 +12,7 @@ public struct _AnyLinearGradient: ShapeStyle {
     @usableFromInline var endPoint: UnitPoint
 
     @usableFromInline
-    internal init(gradient: AnyGradient, startPoint: UnitPoint, endPoint: UnitPoint) {
+    package init(gradient: AnyGradient, startPoint: UnitPoint, endPoint: UnitPoint) {
         self.gradient = gradient
         self.startPoint = startPoint
         self.endPoint = endPoint
@@ -21,11 +21,11 @@ public struct _AnyLinearGradient: ShapeStyle {
     public typealias Resolved = Never
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
-        LinearGradient(gradient: gradient.gradient, startPoint: startPoint, endPoint: endPoint)._apply(to: &shape)
+        LinearGradient(gradient: gradient.gradient, startPoint: startPoint, endPoint: endPoint)._finchApply(to: &shape, in: gradient.space)
     }
 }
 
-@available(macOS 13.0, *)
+@available(OpenSwiftUI_v4_0, *)
 @frozen
 public struct _AnyRadialGradient: ShapeStyle {
     @usableFromInline var gradient: AnyGradient
@@ -34,7 +34,7 @@ public struct _AnyRadialGradient: ShapeStyle {
     @usableFromInline var endRadius: CGFloat
 
     @usableFromInline
-    internal init(gradient: AnyGradient, center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) {
+    package init(gradient: AnyGradient, center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) {
         self.gradient = gradient
         self.center = center
         self.startRadius = startRadius
@@ -45,11 +45,11 @@ public struct _AnyRadialGradient: ShapeStyle {
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
         RadialGradient(gradient: gradient.gradient, center: center,
-                       startRadius: startRadius, endRadius: endRadius)._apply(to: &shape)
+                       startRadius: startRadius, endRadius: endRadius)._finchApply(to: &shape, in: gradient.space)
     }
 }
 
-@available(macOS 13.0, *)
+@available(OpenSwiftUI_v4_0, *)
 @frozen
 public struct _AnyEllipticalGradient: ShapeStyle {
     @usableFromInline var gradient: AnyGradient
@@ -58,7 +58,7 @@ public struct _AnyEllipticalGradient: ShapeStyle {
     @usableFromInline var endRadiusFraction: CGFloat
 
     @usableFromInline
-    internal init(gradient: AnyGradient, center: UnitPoint = .center,
+    package init(gradient: AnyGradient, center: UnitPoint = .center,
                   startRadiusFraction: CGFloat, endRadiusFraction: CGFloat) {
         self.gradient = gradient
         self.center = center
@@ -71,11 +71,11 @@ public struct _AnyEllipticalGradient: ShapeStyle {
     public func _apply(to shape: inout _ShapeStyle_Shape) {
         EllipticalGradient(gradient: gradient.gradient, center: center,
                            startRadiusFraction: startRadiusFraction,
-                           endRadiusFraction: endRadiusFraction)._apply(to: &shape)
+                           endRadiusFraction: endRadiusFraction)._finchApply(to: &shape, in: gradient.space)
     }
 }
 
-@available(macOS 13.0, *)
+@available(OpenSwiftUI_v4_0, *)
 @frozen
 public struct _AnyAngularGradient: ShapeStyle {
     @usableFromInline var gradient: AnyGradient
@@ -84,7 +84,7 @@ public struct _AnyAngularGradient: ShapeStyle {
     @usableFromInline var endAngle: Angle
 
     @usableFromInline
-    internal init(gradient: AnyGradient, center: UnitPoint, startAngle: Angle, endAngle: Angle) {
+    package init(gradient: AnyGradient, center: UnitPoint, startAngle: Angle, endAngle: Angle) {
         self.gradient = gradient
         self.center = center
         self.startAngle = startAngle
@@ -95,6 +95,6 @@ public struct _AnyAngularGradient: ShapeStyle {
 
     public func _apply(to shape: inout _ShapeStyle_Shape) {
         AngularGradient(gradient: gradient.gradient, center: center,
-                       startAngle: startAngle, endAngle: endAngle)._apply(to: &shape)
+                       startAngle: startAngle, endAngle: endAngle)._finchApply(to: &shape, in: gradient.space)
     }
 }

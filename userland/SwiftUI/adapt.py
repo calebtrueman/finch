@@ -44,6 +44,60 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # the Mac's system colours, not a phone's (Finch/SwiftUICore/MacSystemColors.swift)
+    ('SwiftUICore/Graphic/Color/SystemColors.swift',
+     'SystemColorDefinitionType(base: DefaultSystemColorDefinition_PhoneTV.self)',
+     'SystemColorDefinitionType(base: _FinchSystemColorDefinition.self)'),
+    # the Mac's backgrounds, and a level's own (each level asked for was drawn as the first)
+    ('SwiftUICore/Shape/ShapeStyle/BackgroundStyle.swift',
+     '''        case .light:
+            return .white
+        case .dark:
+            return Color.Resolved(red: 30 / 255, green: 30 / 255, blue: 30 / 255)''',
+     '''        case .light:
+            return info.groupCount & 1 == 0 ? .white : Color.Resolved(red: 248 / 255, green: 248 / 255, blue: 248 / 255)
+        case .dark:
+            let white = Float(raised ? 30 + 6 * min(info.groupCount, 3) : [46, 52, 58, 63][min(max(info.groupCount, 0), 3)]) / 255
+            return Color.Resolved(red: white, green: white, blue: white)'''),
+    ('SwiftUICore/Shape/ShapeStyle/BackgroundStyle.swift',
+     '''        scheme: ColorScheme
+    ) -> Color.Resolved {''',
+     '''        scheme: ColorScheme,
+        raised: Bool = false
+    ) -> Color.Resolved {'''),
+    ('SwiftUICore/Shape/ShapeStyle/BackgroundStyle.swift',
+     'scheme: environment.colorScheme\n', 'scheme: environment.colorScheme,\n                raised: environment.colorSchemeContrast == .increased\n'),
+    ('SwiftUICore/Shape/ShapeStyle/BackgroundStyle.swift',
+     'scheme: env.colorScheme\n', 'scheme: env.colorScheme,\n            raised: env.colorSchemeContrast == .increased\n'),
+    ('SwiftUICore/Shape/ShapeStyle/BackgroundStyle.swift',
+     '                var innerShape = shape\n',
+     '                var innerShape = shape\n                innerShape.operation = .resolveStyle(name: name, levels: 0 ..< 1)\n'),
+    ('SwiftUICore/Graphic/Gradient/ResolvedGradient.swift', '            _openSwiftUIUnimplementedFailure()',
+     '            _finchMix(lhs, rhs, by: fraction)'),
+    # a separator is the hierarchy's fourth level, as on the Mac
+    ('SwiftUICore/Shape/ShapeStyle/SeparatorShapeStyle.swift',
+     '''            let colorScheme = environment.colorScheme
+            let colorSchemeContrast = environment.colorSchemeContrast
+            let color = Color(
+                .sRGB,
+                red: colorScheme != .light ? 80 / 255 : 60 / 255,
+                green: colorScheme != .light ? 80 / 255 : 60 / 255,
+                blue: colorScheme != .light ? 88 / 255 : 67 / 255,
+                opacity: ((colorScheme != .light) ? 0.6 : 0.29) + ((colorSchemeContrast != .standard) ? 0.08 : 0.0)
+            )
+            color._apply(to: &shape)''',
+     '''            Color(provider: SystemColorType.quaternary)._apply(to: &shape)'''),
+    # asked for its primary style, a level of a style asked itself, without end
+    ('SwiftUICore/Shape/ShapeStyle/ContentStyle.swift',
+     '''        if let primaryStyle = primaryStyle(in: shape.environment) {
+            primaryStyle.offset(by: level)._apply(to: &shape)
+        } else {''',
+     '''        if case .primaryStyle = shape.operation {
+            base._apply(to: &shape)
+            if case .style = shape.result {} else { shape.result = .style(AnyShapeStyle(base)) }
+        } else if let primaryStyle = base.primaryStyle(in: shape.environment) {
+            primaryStyle.offset(by: level)._apply(to: &shape)
+        } else {'''),
     # export the task(value:) constructor for compiled apps; its body remains in this module,
     # but an inlinable-only entry has no dynamic symbol for apps that reference it directly
     ('SwiftUI/Modifier/ViewModifier/TaskModifier.swift',
@@ -345,13 +399,17 @@ package func _finchNamedResource(_ resource: Any) -> (String?, Bundle?) {
         }
         return Color(color)''',
      '''        _ = systemAccentValueProvider
-        guard let nsColor = (NSClassFromString("NSColor") as? NSObject.Type)?
-            .perform(NSSelectorFromString("controlAccentColor"))?.takeUnretainedValue() as? NSObject,
-            let cgColor = nsColor.perform(NSSelectorFromString("CGColor"))?.takeUnretainedValue()
-        else {
-            return .blue
-        }
-        return Color(cgColor: cgColor as! CGColor)'''),
+        // the accent chosen in System Settings, else blue (as SwiftUI's own colours)
+        switch UserDefaults.standard.object(forKey: "AppleAccentColor") as? Int {
+        case -1: return .gray
+        case 0: return .red
+        case 1: return .orange
+        case 2: return .yellow
+        case 3: return .green
+        case 5: return .purple
+        case 6: return .pink
+        default: return .blue
+        }'''),
     # Observation's access list lives in the Swift runtime's thread-local slot for it
     # (__PTK_FRAMEWORK_SWIFT_KEY6, as swift/Threading/Impl/Darwin.h has it), which the real
     # Observation library sets while tracking; Apple's SwiftUI shares it the same way
