@@ -1,8 +1,8 @@
-# Six small framework images
+# Small framework images
 
 These images cover app imports that Finch previously could not load at all. Each build uses declarations from the macOS SDK at compile time. Finch does not ship those headers or Apple's binaries.
 
-The API coverage tool finds 712 of 1,433 items across the six images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
+The API coverage tool finds 984 of 1,709 items across the seven images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
 
 | Image | Present | Main behavior checked |
 |---|---:|---|
@@ -12,6 +12,7 @@ The API coverage tool finds 712 of 1,433 items across the six images. That count
 | libsandbox.1.dylib | 7 / 27 | Unsandboxed checks, local extension tokens, and parameter storage |
 | CryptoTokenKit | 154 / 221 | BER, Simple, and Compact TLV records, token values, and PIN formatting |
 | WidgetKit | 99 / 272 | Timeline values, rendering modes, no-host results, and push info |
+| Symbols | 272 / 276 | Every effect, transition and option: contents, equality, archives, and both languages' forms |
 
 ## MediaPlayer
 
@@ -49,8 +50,14 @@ Timeline entries, reload policies, provider protocols, widget families, renderin
 
 The SDK declares `Widget` and `WidgetConfiguration` in Finch's SwiftUI module. This task forbids changes to SwiftUI, so those protocols and configuration builders remain unsupported. Finch does not have a widget host to display or schedule widgets.
 
+## Symbols
+
+Symbols holds descriptions of symbol effects, not the drawing: `NSSymbolEffect` and its family, `NSSymbolEffectOptions`, and the Swift effect types, protocols and options. All of it is values, and the contents, equality, archives, copies and printed forms are Apple's. The four items the coverage tool counts as missing are Swift marker protocols (`DiscreteSymbolEffect` and the like), which leave nothing in a binary, Apple's included.
+
+The Swift types turn into the Objective-C objects through the same entry points as Apple's, which is how AppKit's Swift overlay passes them on. Apple's private RenderBox configuration (`rbOptions`, `rbAnimation`) is left out. AppKit's image views do the animating ([APPKIT.md](APPKIT.md)).
+
 ## Tests
 
-`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, and `widgetkit-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
+`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, `widgetkit-test`, `symbol-effects-test` and `symbol-effects-swift-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
 
 The app sweep now finds no missing `libsandbox` or CryptoTokenKit imports. It still finds five apps looking for the separate iOS support copy of MediaPlayer and eight looking for the iOS support copy of WidgetKit; this build provides the regular macOS framework images. It also finds missing MediaPlayer symbols in Music (413 imports), MediaAccessibility symbols in Preview (2), and CoreBluetooth symbols in Find My and VoiceOver Utility (7 total).

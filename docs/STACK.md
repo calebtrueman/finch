@@ -8,7 +8,7 @@ updates this page; `tools/render-stack.sh` checks that the diagrams render.
 
 **As of 2026-12-26:** Accelerate is laid out as Apple's and has all of vDSP, vMisc
 (vForce, vfp, vBasicOps, vBigNum), BLAS, LAPACK (built from OpenBLAS's C sources), Quadrature, LinearAlgebra, Sparse BLAS, the sparse solvers, BNNS (without its model compiler) and all of vImage; Network has its C API; CoreData reads
-and writes macOS's XML and binary stores.
+and writes macOS's XML and binary stores; Symbols describes symbol effects.
 
 ## Layers
 
@@ -162,7 +162,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events, AppleScript, printing to PDF |
-| App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
+| App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1 and HTTP/2 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL, swift-crypto) | Keys, certificates, trust, keychains, code signatures ([design](design/SECURITY.md)) |
