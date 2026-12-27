@@ -156,6 +156,30 @@ void _VTHEVCDecoderDestroy(void *codec);
 OSStatus _VTHEVCDecoderDecode(void *codec, const uint8_t *bytes, size_t length, VTDecodedFrame *frame);
 void _VTDecodedFrameFree(VTDecodedFrame *frame);
 
-OSStatus _VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CFDictionaryRef attributes, CVPixelBufferRef *bufferOut);
+OSStatus _VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CMVideoFormatDescriptionRef format, CFDictionaryRef attributes,
+                                              CVPixelBufferRef *bufferOut);
+
+/* The Y'CbCr matrix an image buffer's or a format's YCbCrMatrix names: its red and blue weights. */
+typedef struct { double red, blue; } VTMatrix;
+VTMatrix _VTMatrixNamed(CFTypeRef name, VTMatrix otherwise);
+/* Fixed-point (16 bits) factors to R'G'B' for luma and chroma of a range. */
+typedef struct { int32_t offset, y, rv, gu, gv, bu; } VTToRGB;
+VTToRGB _VTToRGBMake(VTMatrix matrix, Boolean fullRange);
+
+static inline uint8_t
+_VTClampByte(int32_t value)
+{
+    return (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+}
+
+static inline void
+_VTConvertToRGB(const VTToRGB *f, int y, int u, int v, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    int32_t luma = (y - f->offset) * f->y + 32768;
+    u -= 128; v -= 128;
+    *r = _VTClampByte((luma + v * f->rv) >> 16);
+    *g = _VTClampByte((luma - u * f->gu - v * f->gv) >> 16);
+    *b = _VTClampByte((luma + u * f->bu) >> 16);
+}
 
 #endif

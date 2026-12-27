@@ -32,7 +32,11 @@ ARCH_FLAGS="-arch arm64e -mmacosx-version-min=26.0 -isysroot ${SDKROOT}"
 HIDDEN_FLAGS="${ARCH_FLAGS} -O2 -DNDEBUG -fvisibility=hidden"
 
 log "building OpenH264 v2.6.0 as a static library"
-make -C "${OPENH264}" clean >/dev/null
+rm -rf "${OBJ}/openh264"    # a patched copy (patches/)
+mkdir -p "${OBJ}/openh264"
+git -C "${OPENH264}" archive HEAD | tar -x -C "${OBJ}/openh264"
+OPENH264="${OBJ}/openh264"
+patch -s -p1 -d "${OPENH264}" < "${HERE}/patches/openh264-decode-order.patch"
 make -C "${OPENH264}" -j"${FINCH_BUILD_JOBS}" ARCH=arm64 USE_ASM=No \
     CC="${CC}" CXX="${CXX}" AR=ar V=No \
     CFLAGS="${HIDDEN_FLAGS} -fPIC -MMD -MP -DGENERATED_VERSION_HEADER" \

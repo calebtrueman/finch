@@ -199,8 +199,13 @@ make_h264_sample(struct OpaqueVTCompressionSession *session, const uint8_t *byte
     CFRelease(block);
     if (status != noErr || !sample)
         return status == noErr ? kVTAllocationFailedErr : status;
-    CMSetAttachment(sample, kCMSampleAttachmentKey_NotSync,
-                    keyFrame ? kCFBooleanFalse : kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate);
+    CFArrayRef all = CMSampleBufferGetSampleAttachmentsArray(sample, true);
+    if (all && CFArrayGetCount(all) == 1) {
+        CFMutableDictionaryRef attachments = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(all, 0);
+        CFDictionarySetValue(attachments, kCMSampleAttachmentKey_DependsOnOthers, keyFrame ? kCFBooleanFalse : kCFBooleanTrue);
+        if (!keyFrame)
+            CFDictionarySetValue(attachments, kCMSampleAttachmentKey_NotSync, kCFBooleanTrue);
+    }
     *sampleOut = sample;
     return noErr;
 }
@@ -622,9 +627,8 @@ _VTCompressionPropertyChanged(struct OpaqueVTCompressionSession *session, CFStri
             CFEqual(value, kVTProfileLevel_H264_Main_AutoLevel) || CFEqual(value, kVTProfileLevel_H264_High_AutoLevel))))
             return kVTPropertyNotSupportedErr;
         profile = value ? (CFStringRef)value : kVTProfileLevel_H264_Baseline_AutoLevel;
-    } else if (CFEqual(key, kVTCompressionPropertyKey_AllowFrameReordering) ||
-               CFEqual(key, kVTCompressionPropertyKey_RealTime)) {
-        /* The encoder is synchronous and does not reorder frames; both flags are informational. */
+    } else if (CFEqual(key, kVTCompressionPropertyKey_AllowFrameReordering)) {
+        /* The encoder is synchronous and does not reorder frames. */
         return noErr;
     } else {
         return noErr;

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "videotoolbox-bframes.h"
 
 #define FRAME_COUNT 4
 #define FRAME_WIDTH 64
@@ -369,6 +370,13 @@ encode_and_decode_test(DecodeStats *stats, Boolean *sessionPropertyOkay)
         goto fail;
     }
     *stats = result;
+    for (size_t i = 0; i < 2; i++) {
+        CFArrayRef all = CMSampleBufferGetSampleAttachmentsArray(output.samples[i], false);
+        CFDictionaryRef attachments = all ? CFArrayGetValueAtIndex(all, 0) : NULL;
+        printf("sample %zu: depends on others %d, not sync %d\n", i,
+               attachments && CFDictionaryGetValue(attachments, kCMSampleAttachmentKey_DependsOnOthers) == kCFBooleanTrue,
+               attachments && CFDictionaryGetValue(attachments, kCMSampleAttachmentKey_NotSync) == kCFBooleanTrue);
+    }
     if (decoder) CFRelease(decoder);
     if (encoder) CFRelease(encoder);
     if (bitrate) CFRelease(bitrate);
@@ -389,6 +397,139 @@ fail:
     pthread_cond_destroy(&output.changed);
     pthread_mutex_destroy(&output.lock);
     return false;
+}
+
+/* A picture of videotoolbox-bframes.h: its luma. */
+static uint8_t
+shade(int i, int x, int y)
+{
+    int left = (i * 5) % 144;
+    return x >= left && x < left + 16 && y >= 40 && y < 56 ? 235 : (uint8_t)(40 + x / 2 + i * 3 + y / 4);
+}
+
+typedef struct { int calls, inOrder, right; } BFrames;
+
+static void
+b_frame_output(void *refCon, void *frame, OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration)
+{
+    (void)flags; (void)duration;
+    BFrames *result = refCon;
+    size_t at = (size_t)(uintptr_t)frame;
+    if (status == noErr && result->calls++ == (int)at && pts.value == kBFrames[at].index)
+        result->inOrder++;
+    if (status != noErr || !image)
+        return;
+    CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(image, 0);
+    size_t stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0);
+    long off = 0;
+    for (int y = 0; y < 96; y++)
+        for (int x = 0; x < 160; x++)
+            off += abs(base[(size_t)y * stride + (size_t)x] - shade(kBFrames[at].index, x, y));
+    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    if (off < 160 * 96 * 4) result->right++;
+    else printf("frame %zu is off by %ld\n", at, off / (160 * 96));
+}
+
+/* A stream with B-frames: a picture for each frame in decoding order, with the frame's own time. Without colours in the
+ * format they are SD's, by the size; and a session scales to the size asked for. */
+static void
+b_frame_test(void)
+{
+    CFDataRef avcC = CFDataCreate(NULL, kBFramesAvcC, sizeof(kBFramesAvcC));
+    CFStringRef name = CFSTR("avcC"), atoms = kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms;
+    CFDictionaryRef atom = CFDictionaryCreate(NULL, (const void **)&name, (const void **)&avcC, 1,
+                                              &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryRef extensions = CFDictionaryCreate(NULL, (const void **)&atoms, (const void **)&atom, 1,
+                                                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CMVideoFormatDescriptionRef format = NULL;
+    CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_H264, 160, 96, extensions, &format);
+    int32_t type = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, half = 80;
+    CFNumberRef typeNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &type), halfNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &half);
+    for (int small = 0; small < 2; small++) {
+        const void *keys[] = {kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey}, *values[] = {typeNumber, halfNumber};
+        CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, small ? 2 : 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        BFrames result = {0};
+        VTDecompressionOutputCallbackRecord callback = {b_frame_output, &result};
+        VTDecompressionSessionRef session = NULL;
+        OSStatus status = VTDecompressionSessionCreate(NULL, format, NULL, attributes, small ? NULL : &callback, &session);
+        size_t offset = 0, count = sizeof(kBFrames) / sizeof(kBFrames[0]);
+        for (size_t i = 0; status == noErr && i < (small ? 1 : count); i++) {
+            CMBlockBufferRef block = NULL;
+            CMSampleBufferRef sample = NULL;
+            CMSampleTimingInfo timing = {kCMTimeInvalid, CMTimeMake(kBFrames[i].index, 30), kCMTimeInvalid};
+            CMBlockBufferCreateWithMemoryBlock(NULL, (void *)(kBFramesData + offset), kBFrames[i].length, kCFAllocatorNull, NULL, 0,
+                                               kBFrames[i].length, 0, &block);
+            CMSampleBufferCreateReady(NULL, block, format, 1, 1, &timing, 1, &kBFrames[i].length, &sample);
+            if (small)
+                status = VTDecompressionSessionDecodeFrameWithOutputHandler(session, sample, 0, NULL,
+                    ^(OSStatus error, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration) {
+                        (void)flags; (void)pts; (void)duration;
+                        if (error != noErr || !image) { printf("no small picture\n"); return; }
+                        CFTypeRef primaries = CVBufferCopyAttachment(image, kCVImageBufferColorPrimariesKey, NULL),
+                                  matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, NULL);
+                        printf("small %zux%zu, SMPTE C %d, 601 %d\n", CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image),
+                               primaries && CFEqual(primaries, kCVImageBufferColorPrimaries_SMPTE_C),
+                               matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4));
+                        if (primaries) CFRelease(primaries);
+                        if (matrix) CFRelease(matrix);
+                    });
+            else
+                status = VTDecompressionSessionDecodeFrame(session, sample, 0, (void *)(uintptr_t)i, NULL);
+            CFRelease(sample);
+            CFRelease(block);
+            offset += kBFrames[i].length;
+        }
+        if (session) {
+            VTDecompressionSessionWaitForAsynchronousFrames(session);
+            CFRelease(session);
+        }
+        CFRelease(attributes);
+        if (!small)
+            printf("B-frames: status %d, %d of %zu frames, %d with their own times, %d right\n", status, result.calls, count, result.inOrder, result.right);
+    }
+    CFRelease(typeNumber); CFRelease(halfNumber);
+    CFRelease(format); CFRelease(extensions); CFRelease(atom); CFRelease(avcC);
+}
+
+/* The matrix R'G'B' and Y'CbCr go through: the source's, 709 without one (in memory). */
+static void
+matrix_test(void)
+{
+    const CFStringRef matrices[] = {NULL, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_601_4};
+    static const uint8_t expected[3][3] = {{147, 75, 60}, {147, 75, 60}, {128, 83, 65}}, back[3][3] = {{41, 200, 31}, {41, 200, 31}, {40, 199, 30}};
+    for (int i = 0; i < 3; i++) {
+        CVPixelBufferRef rgb = NULL, yuv = NULL, again = NULL;
+        CVPixelBufferCreate(NULL, 32, 32, kCVPixelFormatType_32BGRA, NULL, &rgb);
+        CVPixelBufferCreate(NULL, 32, 32, kCVPixelFormatType_32BGRA, NULL, &again);
+        CVPixelBufferCreate(NULL, 32, 32, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, NULL, &yuv);
+        CVPixelBufferLockBaseAddress(rgb, 0);
+        uint8_t *p = CVPixelBufferGetBaseAddress(rgb);
+        size_t stride = CVPixelBufferGetBytesPerRow(rgb);
+        for (size_t y = 0; y < 32; y++)
+            for (size_t x = 0; x < 32; x++)
+                memcpy(p + y * stride + x * 4, (uint8_t[]){40, 200, 30, 255}, 4);
+        CVPixelBufferUnlockBaseAddress(rgb, 0);
+        if (matrices[i]) CVBufferSetAttachment(rgb, kCVImageBufferYCbCrMatrixKey, matrices[i], kCVAttachmentMode_ShouldPropagate);
+        VTPixelTransferSessionRef session = NULL;
+        VTPixelTransferSessionCreate(NULL, &session);
+        OSStatus to = VTPixelTransferSessionTransferImage(session, rgb, yuv);
+        CVPixelBufferLockBaseAddress(yuv, kCVPixelBufferLock_ReadOnly);
+        const uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(yuv, 0), *chroma = CVPixelBufferGetBaseAddressOfPlane(yuv, 1);
+        Boolean near = abs(luma[0] - expected[i][0]) < 3 && abs(chroma[0] - expected[i][1]) < 3 && abs(chroma[1] - expected[i][2]) < 3;
+        CVPixelBufferUnlockBaseAddress(yuv, kCVPixelBufferLock_ReadOnly);
+        CFTypeRef tag = CVBufferCopyAttachment(yuv, kCVImageBufferYCbCrMatrixKey, NULL);
+        Boolean tagged = tag && CFEqual(tag, matrices[i] ? matrices[i] : kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+        if (tag) CFRelease(tag);
+        if (!i) CVBufferRemoveAttachment(yuv, kCVImageBufferYCbCrMatrixKey);
+        OSStatus from = VTPixelTransferSessionTransferImage(session, yuv, again);
+        CVPixelBufferLockBaseAddress(again, kCVPixelBufferLock_ReadOnly);
+        p = CVPixelBufferGetBaseAddress(again);
+        Boolean returned = abs(p[0] - back[i][0]) < 3 && abs(p[1] - back[i][1]) < 3 && abs(p[2] - back[i][2]) < 3;
+        CVPixelBufferUnlockBaseAddress(again, kCVPixelBufferLock_ReadOnly);
+        printf("matrix %d: status %d %d, Y'CbCr %d, tagged %d, back %d\n", i, to, from, near, tagged, returned);
+        CFRelease(session); CFRelease(rgb); CFRelease(yuv); CFRelease(again);
+    }
 }
 
 static void
@@ -412,6 +553,8 @@ main(void)
     DecodeStats stats = {0};
     Boolean sessionPropertyOkay = false;
     Boolean codecOkay = encode_and_decode_test(&stats, &sessionPropertyOkay);
+    b_frame_test();
+    matrix_test();
     printf("encoder property queries %d\n", propertiesOkay);
     printf("session property readback %d\n", sessionPropertyOkay);
     printf("pixel transfer exact %d\n", transferOkay);

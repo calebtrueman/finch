@@ -32,6 +32,11 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   far as the framework says. The framework reports that hardware decoding is unavailable.
   The public SDK has VTPixelRotationSession but no VTImageRotation API, so Finch does not
   invent a private ABI for it.
+  A session gives a picture for each frame in decoding order, with the frame's own time,
+  B-frames included (OpenH264 is patched not to hold pictures back); the encoder drops no
+  frames. Pixels go through the matrix their buffer names, with macOS's defaults without
+  one (709 from R'G'B'; for decoded video by the picture's size), and a session scales to
+  the size its attributes ask for (2026-12-27).
 - `AudioUnit.framework` is a small compatibility image that re-exports AudioToolbox,
   the same framework that owns most of Apple's AudioUnit API.
 - CoreMIDI keeps clients, ports and virtual sources or destinations in a local

@@ -90,7 +90,7 @@ BSD_XCCONFIG = re.compile(r'^[-+](//)?#include ".*(Makefiles/CoreOS/Xcode/BSD\.x
 # Projects built only when asked for, and what is in the image then.
 OPTIONAL = {'libhevc': 'usr/lib/finch/libfinch_hevc.dylib'}
 # Patches a build applies to a copy, so that the checkout stays as it was.
-PATCHED_COPIES = {'libhevc': 'userland/HEVC/patches'}
+PATCHED_COPIES = {'libhevc': 'userland/HEVC/patches', 'openh264': 'userland/VideoToolbox/patches'}
 
 
 def tool_edits(project):

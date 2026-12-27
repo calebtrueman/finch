@@ -42,6 +42,8 @@ _VTH264EncoderCreate(int width, int height, int frameRate, int bitrate, CFString
     }
     encoder->width = width;
     encoder->height = height;
+    int quiet = WELS_LOG_QUIET;
+    encoder->api->SetOption(ENCODER_OPTION_TRACE_LEVEL, &quiet);
     SEncParamExt params{};
     if (encoder->api->GetDefaultParams(&params) != 0) {
         WelsDestroySVCEncoder(encoder->api);
@@ -60,7 +62,7 @@ _VTH264EncoderCreate(int width, int height, int frameRate, int bitrate, CFString
     params.uiIntraPeriod = 30;
     params.iNumRefFrame = 1;
     params.iMultipleThreadIdc = 1;
-    params.bEnableFrameSkip = true;
+    params.bEnableFrameSkip = false;    /* every frame given comes out, as on macOS */
     params.bEnableSceneChangeDetect = false;
     params.eSpsPpsIdStrategy = CONSTANT_ID;
     params.sSpatialLayers[0].iVideoWidth = width;
@@ -75,8 +77,6 @@ _VTH264EncoderCreate(int width, int height, int frameRate, int bitrate, CFString
         delete encoder;
         return nullptr;
     }
-    int quiet = WELS_LOG_QUIET;
-    encoder->api->SetOption(ENCODER_OPTION_TRACE_LEVEL, &quiet);
     return encoder;
 }
 
@@ -221,6 +221,8 @@ _VTH264DecoderCreate(void)
     params.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
     params.uiTargetDqLayer = 255;
     params.eEcActiveIdc = ERROR_CON_FRAME_COPY;
+    int quiet = WELS_LOG_QUIET;
+    decoder->api->SetOption(DECODER_OPTION_TRACE_LEVEL, &quiet);
     if (decoder->api->Initialize(&params) != 0) {
         WelsDestroyDecoder(decoder->api);
         delete decoder;

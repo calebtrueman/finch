@@ -197,7 +197,7 @@ $(OUT)/finch-vmisc-test: vmisc-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework Accelerate
 
 # VideoToolbox's software encode/decode, pixel transfer and rotation against Apple's.
-$(OUT)/finch-videotoolbox-test: videotoolbox-test.c
+$(OUT)/finch-videotoolbox-test: videotoolbox-test.c videotoolbox-bframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 

@@ -11,9 +11,46 @@ typedef struct {
     uint8_t *planes[3];
     size_t strides[3];
     size_t widths[3], heights[3], bytesPerPixel[3];
+    VTMatrix matrix;    /* Y'CbCr's */
+    VTToRGB toRGB;
 } VTPixelView;
 
 typedef struct { uint8_t r, g, b, a; } VTRGBA;
+
+static const VTMatrix kMatrix601 = {0.299, 0.114}, kMatrix709 = {0.2126, 0.0722};
+
+VTMatrix
+_VTMatrixNamed(CFTypeRef name, VTMatrix otherwise)
+{
+    if (!_VTIsCFString(name)) return otherwise;
+    if (CFEqual(name, kCVImageBufferYCbCrMatrix_ITU_R_709_2)) return kMatrix709;
+    if (CFEqual(name, kCVImageBufferYCbCrMatrix_ITU_R_601_4)) return kMatrix601;
+    if (CFEqual(name, kCVImageBufferYCbCrMatrix_SMPTE_240M_1995)) return (VTMatrix){0.212, 0.087};
+    if (CFEqual(name, kCVImageBufferYCbCrMatrix_ITU_R_2020)) return (VTMatrix){0.2627, 0.0593};
+    return otherwise;
+}
+
+VTToRGB
+_VTToRGBMake(VTMatrix m, Boolean fullRange)
+{
+    double green = 1 - m.red - m.blue, luma = fullRange ? 1 : 255.0 / 219, chroma = fullRange ? 1 : 255.0 / 224;
+    double rv = 2 * (1 - m.red) * chroma, bu = 2 * (1 - m.blue) * chroma;
+#define FIXED(value) (int32_t)lrint((value) * 65536)
+    return (VTToRGB){fullRange ? 0 : 16, FIXED(luma), FIXED(rv), FIXED(bu * m.blue / green), FIXED(rv * m.red / green), FIXED(bu)};
+#undef FIXED
+}
+
+static Boolean
+is_rgb(const VTPixelView *view)
+{
+    return view->planeCount == 1;
+}
+
+static Boolean
+is_full_range(const VTPixelView *view)
+{
+    return view->format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+}
 
 static Boolean
 pixel_view(CVPixelBufferRef buffer, VTPixelView *view)
@@ -97,17 +134,7 @@ read_rgb(const VTPixelView *view, size_t x, size_t y)
         uu = view->planes[1][(y / 2) * view->strides[1] + x / 2];
         vv = view->planes[2][(y / 2) * view->strides[2] + x / 2];
     }
-    int c = yy, d = uu - 128, e = vv - 128;
-    if (view->format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
-        p.r = clamp_byte((int)lrint(c + 1.402 * e));
-        p.g = clamp_byte((int)lrint(c - 0.344136 * d - 0.714136 * e));
-        p.b = clamp_byte((int)lrint(c + 1.772 * d));
-    } else {
-        c -= 16;
-        p.r = clamp_byte((298 * c + 409 * e + 128) >> 8);
-        p.g = clamp_byte((298 * c - 100 * d - 208 * e + 128) >> 8);
-        p.b = clamp_byte((298 * c + 516 * d + 128) >> 8);
-    }
+    _VTConvertToRGB(&view->toRGB, yy, uu, vv, &p.r, &p.g, &p.b);
     return p;
 }
 
@@ -119,6 +146,8 @@ sample_rgb(const VTPixelView *view, double x, double y)
     if (x > (double)view->width - 1) x = (double)view->width - 1;
     if (y > (double)view->height - 1) y = (double)view->height - 1;
     size_t x0 = (size_t)x, y0 = (size_t)y;
+    if (x == (double)x0 && y == (double)y0)
+        return read_rgb(view, x0, y0);
     size_t x1 = x0 + 1 < view->width ? x0 + 1 : x0;
     size_t y1 = y0 + 1 < view->height ? y0 + 1 : y0;
     double fx = x - (double)x0, fy = y - (double)y0;
@@ -145,17 +174,14 @@ write_rgb(const VTPixelView *view, size_t x, size_t y, VTRGBA p)
 }
 
 static void
-rgb_to_yuv(VTRGBA p, Boolean fullRange, int *y, int *u, int *v)
+rgb_to_yuv(const VTPixelView *view, VTRGBA p, int *y, int *u, int *v)
 {
-    if (fullRange) {
-        *y = (77 * p.r + 150 * p.g + 29 * p.b + 128) >> 8;
-        *u = ((-43 * p.r - 85 * p.g + 128 * p.b + 128) >> 8) + 128;
-        *v = ((128 * p.r - 107 * p.g - 21 * p.b + 128) >> 8) + 128;
-    } else {
-        *y = ((66 * p.r + 129 * p.g + 25 * p.b + 128) >> 8) + 16;
-        *u = ((-38 * p.r - 74 * p.g + 112 * p.b + 128) >> 8) + 128;
-        *v = ((112 * p.r - 94 * p.g - 18 * p.b + 128) >> 8) + 128;
-    }
+    VTMatrix m = view->matrix;
+    Boolean fullRange = is_full_range(view);
+    double luma = m.red * p.r + (1 - m.red - m.blue) * p.g + m.blue * p.b, scale = fullRange ? 1 : 224.0 / 255;
+    *y = fullRange ? (int)lrint(luma) : 16 + (int)lrint(luma * 219 / 255);
+    *u = 128 + (int)lrint((p.b - luma) / (2 * (1 - m.blue)) * scale);
+    *v = 128 + (int)lrint((p.r - luma) / (2 * (1 - m.red)) * scale);
 }
 
 static void
@@ -168,6 +194,36 @@ copy_same_format(const VTPixelView *source, const VTPixelView *destination)
         for (size_t y = 0; y < source->heights[plane]; y++)
             memcpy(destination->planes[plane] + y * destination->strides[plane], source->planes[plane] + y * source->strides[plane], bytes);
     }
+}
+
+/* The same size and range of Y'CbCr, with the chroma in one plane or two. */
+static void
+copy_chroma_layout(const VTPixelView *source, const VTPixelView *destination)
+{
+    for (size_t y = 0; y < source->height; y++)
+        memcpy(destination->planes[0] + y * destination->strides[0], source->planes[0] + y * source->strides[0], source->width);
+    for (size_t y = 0; y < source->heights[1]; y++) {
+        const uint8_t *u = source->planes[1] + y * source->strides[1];
+        const uint8_t *v = source->planeCount == 2 ? u + 1 : source->planes[2] + y * source->strides[2];
+        uint8_t *toU = destination->planes[1] + y * destination->strides[1];
+        uint8_t *toV = destination->planeCount == 2 ? toU + 1 : destination->planes[2] + y * destination->strides[2];
+        size_t from = source->planeCount == 2 ? 2 : 1, to = destination->planeCount == 2 ? 2 : 1;
+        for (size_t x = 0; x < source->widths[1]; x++) {
+            toU[x * to] = u[x * from];
+            toV[x * to] = v[x * from];
+        }
+    }
+}
+
+/* The matrix the pixels go through: the source's own; without one 709, but 601 from Y'CbCr in a surface, as macOS does. */
+static void
+choose_matrix(CVPixelBufferRef buffer, VTPixelView *source, VTPixelView *destination)
+{
+    CFTypeRef name = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, NULL);
+    VTMatrix matrix = _VTMatrixNamed(name, is_rgb(source) || !CVPixelBufferGetIOSurface(buffer) ? kMatrix709 : kMatrix601);
+    if (name) CFRelease(name);
+    source->matrix = destination->matrix = matrix;
+    source->toRGB = _VTToRGBMake(matrix, is_full_range(source));
 }
 
 static CFStringRef
@@ -185,6 +241,12 @@ copy_attachments(CVPixelBufferRef source, CVPixelBufferRef destination)
 {
     CVBufferRemoveAllAttachments(destination);
     CVBufferPropagateAttachments(source, destination);
+    if (CVPixelBufferIsPlanar(destination) && !CVPixelBufferIsPlanar(source)) {
+        CFTypeRef name = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
+        if (name) CFRelease(name);
+        else CVBufferSetAttachment(destination, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                                   kCVAttachmentMode_ShouldPropagate);
+    }
 }
 
 static void
@@ -236,7 +298,7 @@ transfer_pixels(const VTPixelView *source, const VTPixelView *destination, CFStr
                 write_rgb(destination, x, y, pixel);
             } else {
                 int yy, uu, vv;
-                rgb_to_yuv(pixel, destination->format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, &yy, &uu, &vv);
+                rgb_to_yuv(destination, pixel, &yy, &uu, &vv);
                 destination->planes[0][y * destination->strides[0] + x] = clamp_byte(yy);
             }
         }
@@ -255,7 +317,7 @@ transfer_pixels(const VTPixelView *source, const VTPixelView *destination, CFStr
                     double sy = srcY + (((double)py + 0.5 - dstY) * srcH / dstH) - 0.5;
                     VTRGBA pixel = sample_rgb(source, sx, sy);
                     int yy, uu, vv;
-                    rgb_to_yuv(pixel, destination->format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, &yy, &uu, &vv);
+                    rgb_to_yuv(destination, pixel, &yy, &uu, &vv);
                     totalU += uu; totalV += vv; count++;
                 }
                 int u = (totalU + count / 2) / count, v = (totalV + count / 2) / count;
@@ -322,9 +384,12 @@ VTPixelTransferSessionTransferImage(VTPixelTransferSessionRef sessionRef, CVPixe
     if (downsampling) CFRetain(downsampling);
     pthread_mutex_unlock(&session->lock);
     if (!downsampling) downsampling = CFRetain(kVTDownsamplingMode_Average);
-    if (source.format == destination.format && source.width == destination.width && source.height == destination.height &&
-        CFEqual(mode, kVTScalingMode_Normal))
+    choose_matrix(sourceBuffer, &source, &destination);
+    Boolean sameSize = source.width == destination.width && source.height == destination.height;
+    if (source.format == destination.format && sameSize && CFEqual(mode, kVTScalingMode_Normal))
         copy_same_format(&source, &destination);
+    else if (sameSize && !is_rgb(&source) && !is_rgb(&destination) && is_full_range(&source) == is_full_range(&destination))
+        copy_chroma_layout(&source, &destination);
     else
         transfer_pixels(&source, &destination, mode, downsampling);
     CFRelease(mode);

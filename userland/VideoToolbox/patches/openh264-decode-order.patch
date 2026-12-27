@@ -1,0 +1,16 @@
+Give pictures in decoding order. OpenH264 holds pictures back to give them in
+display order, and says nothing of which input one came from; a VideoToolbox
+session calls back once for each frame it is given, with that frame's picture,
+and leaves display order to its caller.
+
+--- a/codec/decoder/plus/src/welsDecoderExt.cpp
++++ b/codec/decoder/plus/src/welsDecoderExt.cpp
+@@ -1138,6 +1138,8 @@
+ 
+ DECODING_STATE CWelsDecoder::ReorderPicturesInDisplay(PWelsDecoderContext pDecContext, unsigned char** ppDst,
+   SBufferInfo* pDstInfo) {
++  if (pDstInfo != NULL) return dsErrorFree;    /* Finch */
++
+   DECODING_STATE iRet = dsErrorFree;
+   if (pDecContext->pSps != NULL) {
+     m_bIsBaseline = pDecContext->pSps->uiProfileIdc == 66 || pDecContext->pSps->uiProfileIdc == 83;
