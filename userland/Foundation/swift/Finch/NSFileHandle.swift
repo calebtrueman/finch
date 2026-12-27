@@ -19,6 +19,12 @@ extension FileHandle {
         try finchRead(fileDescriptor, maximum: nil, untilEnd: true)
     }
 
+    public func offset() throws -> UInt64 {
+        var position: UInt64 = 0
+        try __getOffset(&position)
+        return position
+    }
+
     public func seekToEnd() throws -> UInt64 {
         let position = Darwin.lseek(fileDescriptor, 0, SEEK_END)
         guard position >= 0 else {

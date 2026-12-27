@@ -47,12 +47,26 @@ FOUNDATION_EXPORT NSString * const NSLocaleTemperatureUnitFahrenheit;
 @interface NSMeasurementFormatter (NSMeasurementFormatterPrivateForSwift)
 - (void)_setFinchUsageOverride:(nullable NSString *)usage;
 - (void)_setFinchAllowsMultipleUnits:(BOOL)allows;
+// The unit a locale measures a dimension in, for ICU's usage; nil when ICU has no say.
++ (nullable NSDimension *)_finchUnitOfDimension:(Class)dimension usage:(NSString *)usage locale:(NSLocale *)locale;
+@end
+@interface NSDimension (NSDimensionPrivateForSwift)
+- (NSInteger)specifier;
+- (instancetype)initWithSpecifier:(NSInteger)specifier symbol:(NSString *)symbol converter:(NSUnitConverter *)converter;
 @end
 
 @interface NSString (NSStringPrivateForSwift)
 - (nullable const unichar *)_fastCharacterContents;   // the UTF-16 buffer, when there is one
 - (nullable const char *)_fastCStringContents:(BOOL)nullTerminationRequired;   // the 8-bit buffer, when there is one
 @end
+
+// Whether a format has the given specifiers (the arguments are formatted with it to see).
+static inline NSError * _Nullable _FinchFormatError(NSString *format, NSString *specifiers, va_list arguments)
+{
+    NSError *error = nil;
+    [[NSString alloc] initWithValidatedFormat:format validFormatSpecifiers:specifiers arguments:arguments error:&error];
+    return error;
+}
 
 @interface NSURL (NSURLPrivateForSwift)
 - (CFURLRef)_cfurl;   // the URL as a CFURL (not retained)

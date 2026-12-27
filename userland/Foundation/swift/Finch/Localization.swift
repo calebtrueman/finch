@@ -82,26 +82,16 @@ extension String {
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
     public struct LocalizationOptions {
         public var replacements: [any CVarArg]?
+        /// Apple's SPI: the localization to read the table of, whatever the preferred one is.
+        @_spi(Finch) public var _localization: String?
         public init() {}
     }
 
     public struct LocalizationValue: Equatable, ExpressibleByStringInterpolation {
         /// The format key: literal text with a format specifier per argument.
+        /// (Printed in this order, as Apple's.)
+        internal var arguments: [Argument] = []
         internal var key: String
-        internal var arguments: [_Argument]
-
-        internal enum _Argument: Equatable, @unchecked Sendable {
-            case value(any CVarArg, String)   // the argument and its description, for ==
-            case attributed(AttributedString)
-
-            static func == (a: _Argument, b: _Argument) -> Bool {
-                switch (a, b) {
-                case (.value(_, let x), .value(_, let y)): return x == y
-                case (.attributed(let x), .attributed(let y)): return x == y
-                default: return false
-                }
-            }
-        }
 
         @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
         public enum Placeholder: Codable, Hashable, Sendable {
@@ -129,7 +119,7 @@ extension String {
 
         public struct StringInterpolation: StringInterpolationProtocol {
             internal var key = ""
-            internal var arguments: [_Argument] = []
+            internal var arguments: [Argument] = []
 
             @_semantics("localization.interpolation_init")
             public init(literalCapacity: Int, interpolationCount: Int) {
@@ -144,7 +134,7 @@ extension String {
             @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation(_ string: String) {
                 key += "%@"
-                arguments.append(.value(string as NSString, string))
+                arguments.append(.string(string))
             }
 
             @_alwaysEmitIntoClient @_semantics("localization.interpolation.appendInterpolation_@_specifier")
@@ -161,7 +151,7 @@ extension String {
             @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation<Subject: NSObject>(_ subject: Subject) {
                 key += "%@"
-                arguments.append(.value(subject, subject.description))
+                arguments.append((subject as? NSString).map { .string($0 as String) } ?? .object(.init(object: subject)))
             }
 
             @_transparent
@@ -172,7 +162,7 @@ extension String {
             @_semantics("localization.interpolation.appendInterpolation_param_specifier")
             public mutating func appendInterpolation<T: _FormatSpecifiable>(_ value: T, specifier: String) {
                 key += specifier
-                arguments.append(.value(value._arg, "\(value)"))
+                arguments.append(Argument(value) ?? .string("\(value)"))
             }
 
             @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
@@ -185,25 +175,28 @@ extension String {
             @_semantics("localization.interpolation.appendInterpolation_param_specifier")
             public mutating func appendInterpolation(placeholder: Placeholder, specifier: String) {
                 key += specifier
+                arguments.append(.placeholder(placeholder))
             }
 
             @preconcurrency @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation<T: Sendable, F: FormatStyle & Sendable>(_ value: T, format: F)
                 where T == F.FormatInput, F.FormatOutput: StringProtocol {
-                appendInterpolation(String(format.format(value)))
+                key += "%@"
+                arguments.append(Argument(value, format: format))
             }
 
             @preconcurrency @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation<T: Sendable, F: FormatStyle & Sendable>(_ value: T, format: F)
                 where T == F.FormatInput, F.FormatOutput: AttributedStringProtocol {
-                appendInterpolation(AttributedString(format.format(value)))
+                key += "%@"
+                arguments.append(.formattedAttributedString { AttributedString(format.locale($0).format(value)) })
             }
 
             @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation(_ attrStr: AttributedString,
                                                      options: AttributedString.InterpolationOptions = []) {
                 key += "%@"
-                arguments.append(.attributed(attrStr))
+                arguments.append(.attributedString(attrStr, options: options))
             }
 
             @_alwaysEmitIntoClient @_semantics("localization.interpolation.appendInterpolation_@_specifier")
@@ -215,30 +208,29 @@ extension String {
             @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
             @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation<T: CustomLocalizedStringResourceConvertible>(_ value: T) {
-                appendInterpolation(String(localized: value.localizedStringResource))
+                key += "%@"
+                arguments.append(.localizedStringResource(value.localizedStringResource))
             }
 
             @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
             @_semantics("localization.interpolation.appendInterpolation_@_specifier")
             public mutating func appendInterpolation<C: Collection>(_ value: C, format: ListFormatStyle<StringStyle, [String]>)
                 where C.Element: CustomLocalizedStringResourceConvertible {
-                appendInterpolation(format.format(value.map { String(localized: $0.localizedStringResource) }))
+                key += "%@"
+                arguments.append(.formattedList(value.map(\.localizedStringResource), format))
             }
         }
 
         /// The value's text in the bundle's table (its key when there is no
         /// entry), formatted with its arguments.
-        internal func resolve(table: String?, bundle: Bundle?, locale: Locale, replacements: [any CVarArg]? = nil) -> String {
-            let format = (bundle ?? .main).localizedString(forKey: key, value: key, table: table)
-            let args: [any CVarArg] = replacements ?? arguments.map {
-                switch $0 {
-                case .value(let v, _): return v
-                case .attributed(let a): return String(a.characters) as NSString
-                }
-            }
+        /// Replacements stand in for the value's placeholders.
+        internal func resolve(table: String?, bundle: Bundle?, locale: Locale, replacements: [any CVarArg]? = nil,
+                              localization: String? = nil) -> String {
+            let format = (bundle ?? .main)._finchString(key, value: key, table: table, localization: localization)
             // without arguments the text is as the table has it, as Apple's (unformatted)
-            if args.isEmpty && (replacements != nil || arguments.isEmpty) { return format }
-            return String(format: format, locale: locale, arguments: args)
+            if arguments.isEmpty { return format }
+            var rest = (replacements ?? [])[...]
+            return String(format: format, locale: locale, arguments: arguments.map { $0.formatArgument(locale: locale, replacements: &rest) })
         }
     }
 
@@ -261,7 +253,8 @@ extension String {
     @_semantics("string.init_localized")
     public init(localized keyAndValue: LocalizationValue, options: LocalizationOptions, table: String? = nil,
                 bundle: Bundle? = nil, locale: Locale = .current, comment: StaticString? = nil) {
-        self = keyAndValue.resolve(table: table, bundle: bundle, locale: locale, replacements: options.replacements)
+        self = keyAndValue.resolve(table: table, bundle: bundle, locale: locale, replacements: options.replacements,
+                                     localization: options._localization)
     }
 
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
@@ -269,9 +262,18 @@ extension String {
     public init(localized key: StaticString, defaultValue: LocalizationValue, options: LocalizationOptions,
                 table: String? = nil, bundle: Bundle? = nil, locale: Locale = .current, comment: StaticString? = nil) {
         var value = defaultValue
-        value.key = (bundle ?? .main).localizedString(forKey: key.description, value: defaultValue.key, table: table)
+        value.key = (bundle ?? .main)._finchString(key.description, value: defaultValue.key, table: table,
+                                                   localization: options._localization)
         self = value.resolve(table: nil, bundle: _FinchIdentityBundle.shared, locale: locale,
                              replacements: options.replacements)
+    }
+}
+
+extension Bundle {
+    /// A string of a table, in one localization if it's given.
+    fileprivate func _finchString(_ key: String, value: String, table: String?, localization: String?) -> String {
+        guard let localization else { return localizedString(forKey: key, value: value, table: table) }
+        return __localizedString(forKey: key, value: value, table: table, localizations: [localization])
     }
 }
 
@@ -312,7 +314,65 @@ public struct TermOfAddress: Sendable, Equatable, Hashable {
 }
 
 @available(macOS 14, iOS 17, tvOS 17, watchOS 10, *)
-extension TermOfAddress: Codable {}
+extension TermOfAddress: Codable {
+    private enum CodingKeys: String, CodingKey { case termOfAddress, user, language, pronouns }
+    private static let names = ["neuter", "feminine", "masculine"]
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let name = try c.decodeIfPresent(String.self, forKey: .termOfAddress) {
+            guard let index = Self.names.firstIndex(of: name) else { throw CocoaError(.coderInvalidValue) }
+            self.init(kind: index + 1)
+        } else if try c.decodeIfPresent(Bool.self, forKey: .user) == true {
+            self.init(kind: 4)
+        } else {
+            self.init(kind: 5, language: try c.decode(String.self, forKey: .language),
+                      pronouns: try c.decode([Morphology.Pronoun].self, forKey: .pronouns))
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch _kind {
+        case 1...3: try c.encode(Self.names[_kind - 1], forKey: .termOfAddress)
+        case 4: try c.encode(true, forKey: .user)
+        default:
+            try c.encode(_language, forKey: .language)
+            try c.encode(pronouns, forKey: .pronouns)
+        }
+    }
+}
+
+@available(macOS 14, iOS 17, tvOS 17, watchOS 10, *)
+extension TermOfAddress: _ObjectiveCBridgeable {
+    public func _bridgeToObjectiveC() -> __NSTermOfAddress {
+        switch _kind {
+        case 1: return .neutral()
+        case 2: return .feminine()
+        case 3: return .masculine()
+        case 4: return .currentUser()
+        default: return .localized(forLanguageIdentifier: _language ?? "", with: pronouns.map { $0._bridgeToObjectiveC() })
+        }
+    }
+    public static func _forceBridgeFromObjectiveC(_ source: __NSTermOfAddress, result: inout TermOfAddress?) {
+        if let language = source.languageIdentifier {
+            result = TermOfAddress(kind: 5, language: language,
+                                   pronouns: (source.pronouns ?? []).map { ._unconditionallyBridgeFromObjectiveC($0) })
+        } else if source.isEqual(__NSTermOfAddress.feminine()) {
+            result = .feminine
+        } else {
+            result = source.isEqual(__NSTermOfAddress.masculine()) ? .masculine : .neutral
+        }
+    }
+    public static func _conditionallyBridgeFromObjectiveC(_ source: __NSTermOfAddress, result: inout TermOfAddress?) -> Bool {
+        _forceBridgeFromObjectiveC(source, result: &result)
+        return result != nil
+    }
+    public static func _unconditionallyBridgeFromObjectiveC(_ source: __NSTermOfAddress?) -> TermOfAddress {
+        var result: TermOfAddress?
+        _forceBridgeFromObjectiveC(source!, result: &result)
+        return result!
+    }
+}
 
 @available(macOS 14, iOS 17, tvOS 17, watchOS 10, *)
 public enum InflectionConcept: Sendable, Hashable, Equatable, Codable {
@@ -324,9 +384,20 @@ public enum InflectionConcept: Sendable, Hashable, Equatable, Codable {
 
 @available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
 extension AttributedString {
+    /// The text with its inflection rules applied. Finch doesn't inflect: it's as it was.
+    public func inflected() -> AttributedString { self }
+
+    @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
+    public func inflected(locale: Locale = .current, userTermOfAddress: TermOfAddress? = .currentUser,
+                          inflectionConcepts: [InflectionConcept] = []) -> AttributedString { self }
+}
+
+@available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
+extension AttributedString {
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
     public struct LocalizationOptions {
         public var replacements: [any CVarArg]?
+        @_spi(Finch) public var _localization: String?
         private var _concepts: [Any]?
         @available(macOS 14, iOS 17, tvOS 17, watchOS 10, *)
         public var concepts: [InflectionConcept]? {
@@ -394,6 +465,7 @@ extension AttributedString {
                 bundle: Bundle? = nil, locale: Locale? = nil, comment: StaticString? = nil) {
         var o = String.LocalizationOptions()
         o.replacements = options.replacements
+        o._localization = options._localization
         self = Self._localized(String(localized: key, options: o, table: table, bundle: bundle, locale: locale ?? .current))
     }
 
@@ -403,6 +475,7 @@ extension AttributedString {
                 table: String? = nil, bundle: Bundle? = nil, locale: Locale? = nil, comment: StaticString? = nil) {
         var o = String.LocalizationOptions()
         o.replacements = options.replacements
+        o._localization = options._localization
         self = Self._localized(String(localized: key, defaultValue: defaultValue, options: o, table: table,
                                       bundle: bundle, locale: locale ?? .current))
     }
@@ -555,16 +628,16 @@ public struct LocalizedStringResource: Equatable, Codable, CustomLocalizedString
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(key, forKey: .key)
-        try c.encode(String(localized: self), forKey: .defaultValue)
+        try c.encode(defaultValue, forKey: .defaultValue)
         try c.encodeIfPresent(table, forKey: .table)
         try c.encode(locale, forKey: .locale)
-        if case .atURL(let url) = _bundle { try c.encode(url, forKey: .bundleURL) }
+        try c.encode(_bundle.bundle.bundleURL, forKey: .bundleURL)
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
-        defaultValue = String.LocalizationValue(try c.decode(String.self, forKey: .defaultValue))
+        defaultValue = try c.decode(String.LocalizationValue.self, forKey: .defaultValue)
         table = try c.decodeIfPresent(String.self, forKey: .table)
         locale = try c.decode(Locale.self, forKey: .locale)
         _bundle = try c.decodeIfPresent(URL.self, forKey: .bundleURL).map { .atURL($0) } ?? .main
@@ -593,8 +666,8 @@ extension String {
     @_disfavoredOverload
     public init(localized resource: LocalizedStringResource, options: LocalizationOptions) {
         var value = resource.defaultValue
-        value.key = resource.bundle.bundle.localizedString(forKey: resource.key, value: resource.defaultValue.key,
-                                                          table: resource.table)
+        value.key = resource.bundle.bundle._finchString(resource.key, value: resource.defaultValue.key, table: resource.table,
+                                                        localization: options._localization)
         self = value.resolve(table: nil, bundle: _FinchIdentityBundle.shared, locale: resource.locale,
                              replacements: options.replacements)
     }
@@ -619,6 +692,7 @@ extension AttributedString {
     public init(localized resource: LocalizedStringResource, options: LocalizationOptions) {
         var o = String.LocalizationOptions()
         o.replacements = options.replacements
+        o._localization = options._localization
         self = Self._localized(String(localized: resource, options: o))
     }
     @_disfavoredOverload

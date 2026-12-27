@@ -149,6 +149,18 @@ public struct URLRequest : ReferenceConvertible, Equatable, Hashable, @unchecked
         }
     }
 
+    /// `true` if the receiver may use an ultra constrained interface (a satellite's, say)
+    /// to satisfy the request, `false` otherwise.  (Finch's addition)
+    @available(macOS 26.1, iOS 26.1, watchOS 26.1, tvOS 26.1, visionOS 26.1, *)
+    public var allowsUltraConstrainedNetworkAccess: Bool {
+        get {
+            return _handle.map { $0.allowsUltraConstrainedNetworkAccess }
+        }
+        set {
+            _applyMutation { $0.allowsUltraConstrainedNetworkAccess = newValue }
+        }
+    }
+
     // Finch: the properties added since Swift 5.4, as Apple's overlay has them.
     @available(macOS 11.3, iOS 14.5, watchOS 7.4, tvOS 14.5, *)
     public var assumesHTTP3Capable: Bool {

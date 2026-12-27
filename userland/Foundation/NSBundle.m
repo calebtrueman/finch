@@ -344,8 +344,8 @@ extern CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bundle
 {
     if (!key)
         return value ?: @"";
-    NSArray *preferred = [NSBundle preferredLocalizationsFromArray:localizations ?: @[]
-                                                     forPreferences:[self preferredLocalizations]];
+    NSArray *preferred = [localizations count] ? [NSBundle preferredLocalizationsFromArray:[self localizations] forPreferences:localizations]
+                                               : [self preferredLocalizations];
     NSString *localization = [preferred firstObject];
     if (!localization)
         return value ?: key;

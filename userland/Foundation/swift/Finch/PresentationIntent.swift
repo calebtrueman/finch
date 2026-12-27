@@ -83,3 +83,65 @@ public struct PresentationIntent: Hashable, Codable, CustomDebugStringConvertibl
         }
     }
 }
+
+@available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
+extension PresentationIntent: _ObjectiveCBridgeable {
+    public static func _getObjectiveCType() -> Any.Type { __NSPresentationIntent.self }
+    @_semantics("convertToObjectiveC") public func _bridgeToObjectiveC() -> __NSPresentationIntent {
+        // (the outermost block first, each the parent of the next)
+        var intent: __NSPresentationIntent?
+        for c in components.reversed() {
+            switch c.kind {
+            case .paragraph: intent = .paragraphIntent(withIdentity: c.identity, nestedInside: intent)
+            case .header(let level): intent = .headerIntent(withIdentity: c.identity, level: level, nestedInside: intent)
+            case .orderedList: intent = .orderedListIntent(withIdentity: c.identity, nestedInside: intent)
+            case .unorderedList: intent = .unorderedListIntent(withIdentity: c.identity, nestedInside: intent)
+            case .listItem(let ordinal): intent = .listItemIntent(withIdentity: c.identity, ordinal: ordinal, nestedInside: intent)
+            case .codeBlock(let hint): intent = .codeBlockIntent(withIdentity: c.identity, languageHint: hint, nestedInside: intent)
+            case .blockQuote: intent = .blockQuoteIntent(withIdentity: c.identity, nestedInside: intent)
+            case .thematicBreak: intent = .thematicBreak(withIdentity: c.identity, nestedInside: intent)
+            case .table(let columns):
+                intent = .tableIntent(withIdentity: c.identity, columnCount: columns.count,
+                                      alignments: columns.map { NSNumber(value: $0.alignment.rawValue) }, nestedInside: intent)
+            case .tableHeaderRow: intent = .tableHeaderRowIntent(withIdentity: c.identity, nestedInside: intent)
+            case .tableRow(let row): intent = .tableRowIntent(withIdentity: c.identity, row: row, nestedInside: intent)
+            case .tableCell(let column): intent = .tableCellIntent(withIdentity: c.identity, column: column, nestedInside: intent)
+            }
+        }
+        guard let intent else { fatalError("Unexpectedly empty intent") }
+        return intent
+    }
+    public static func _forceBridgeFromObjectiveC(_ source: __NSPresentationIntent, result: inout PresentationIntent?) {
+        var types: [IntentType] = []
+        var next: __NSPresentationIntent? = source
+        while let i = next {
+            let kind: Kind
+            switch i.intentKind {
+            case .header: kind = .header(level: i.headerLevel)
+            case .orderedList: kind = .orderedList
+            case .unorderedList: kind = .unorderedList
+            case .listItem: kind = .listItem(ordinal: i.ordinal)
+            case .codeBlock: kind = .codeBlock(languageHint: i.languageHint)
+            case .blockQuote: kind = .blockQuote
+            case .thematicBreak: kind = .thematicBreak
+            case .table: kind = .table(columns: (i.columnAlignments ?? []).map { .init(alignment: .init(rawValue: $0.intValue) ?? .left) })
+            case .tableHeaderRow: kind = .tableHeaderRow
+            case .tableRow: kind = .tableRow(rowIndex: i.row)
+            case .tableCell: kind = .tableCell(columnIndex: i.column)
+            default: kind = .paragraph
+            }
+            types.append(IntentType(kind: kind, identity: i.identity))
+            next = i.parent
+        }
+        result = PresentationIntent(types: types)
+    }
+    public static func _conditionallyBridgeFromObjectiveC(_ source: __NSPresentationIntent, result: inout PresentationIntent?) -> Bool {
+        _forceBridgeFromObjectiveC(source, result: &result)
+        return result != nil
+    }
+    public static func _unconditionallyBridgeFromObjectiveC(_ source: __NSPresentationIntent?) -> PresentationIntent {
+        var result: PresentationIntent?
+        _forceBridgeFromObjectiveC(source!, result: &result)
+        return result!
+    }
+}

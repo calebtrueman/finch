@@ -10,6 +10,8 @@ CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F
 	$(foreach framework,$(CONSTANT_TEST_FRAMEWORKS),-framework $(framework))
 
 all: $(OUT)/finch-constants-test
+all: $(OUT)/finch-swift-text-test
+all: $(OUT)/finch-swift-values-test
 all: $(OUT)/finch-swift-messages-test
 all: $(OUT)/finch-foundation-values-test
 all: $(OUT)/finch-swift-predicate-test
@@ -587,6 +589,14 @@ $(OUT)/finch-foundation-values-test: foundation-values-test.m
 	$(CC) $(CFLAGS) -mmacosx-version-min=26.4 -Wno-deprecated-declarations -framework Foundation $< -o $@
 
 $(OUT)/finch-swift-messages-test: swift-messages-test.swift
+	@mkdir -p $(dir $@)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $<
+
+$(OUT)/finch-swift-values-test: swift-values-test.swift
+	@mkdir -p $(dir $@)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $<
+
+$(OUT)/finch-swift-text-test: swift-text-test.swift
 	@mkdir -p $(dir $@)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $<
 

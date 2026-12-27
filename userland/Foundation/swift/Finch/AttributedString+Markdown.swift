@@ -77,3 +77,76 @@ extension AttributedString {
         }
     }
 }
+
+@available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+extension AttributedString.MarkdownSourcePosition: _ObjectiveCBridgeable {
+    public func _bridgeToObjectiveC() -> __NSAttributedStringMarkdownSourcePosition {
+        __NSAttributedStringMarkdownSourcePosition(startLine: startLine, startColumn: startColumn, endLine: endLine, endColumn: endColumn)
+    }
+    public static func _forceBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownSourcePosition, result: inout AttributedString.MarkdownSourcePosition?) {
+        result = .init(startLine: source.startLine, startColumn: source.startColumn, endLine: source.endLine, endColumn: source.endColumn)
+    }
+    public static func _conditionallyBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownSourcePosition, result: inout AttributedString.MarkdownSourcePosition?) -> Bool {
+        _forceBridgeFromObjectiveC(source, result: &result)
+        return result != nil
+    }
+    public static func _unconditionallyBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownSourcePosition?) -> AttributedString.MarkdownSourcePosition {
+        var result: AttributedString.MarkdownSourcePosition?
+        _forceBridgeFromObjectiveC(source!, result: &result)
+        return result!
+    }
+}
+
+@available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
+extension AttributedString.MarkdownParsingOptions: _ObjectiveCBridgeable {
+    @_semantics("convertToObjectiveC") public func _bridgeToObjectiveC() -> __NSAttributedStringMarkdownParsingOptions {
+        let o = __NSAttributedStringMarkdownParsingOptions()
+        o.allowsExtendedAttributes = allowsExtendedAttributes
+        o.interpretedSyntax = .init(rawValue: interpretedSyntax._finchRawValue)!
+        o.failurePolicy = .init(rawValue: failurePolicy == .throwError ? 0 : 1)!
+        o.languageCode = languageCode
+        o.appliesSourcePositionAttributes = appliesSourcePositionAttributes
+        return o
+    }
+    public static func _forceBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownParsingOptions, result: inout AttributedString.MarkdownParsingOptions?) {
+        var o = AttributedString.MarkdownParsingOptions()
+        o.allowsExtendedAttributes = source.allowsExtendedAttributes
+        o.interpretedSyntax = source.interpretedSyntax == .inlineOnly ? .inlineOnly
+            : source.interpretedSyntax == .inlineOnlyPreservingWhitespace ? .inlineOnlyPreservingWhitespace : .full
+        o.failurePolicy = source.failurePolicy.rawValue == 0 ? .throwError : .returnPartiallyParsedIfPossible
+        o.languageCode = source.languageCode
+        o.appliesSourcePositionAttributes = source.appliesSourcePositionAttributes
+        result = o
+    }
+    public static func _conditionallyBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownParsingOptions, result: inout AttributedString.MarkdownParsingOptions?) -> Bool {
+        _forceBridgeFromObjectiveC(source, result: &result)
+        return result != nil
+    }
+    public static func _unconditionallyBridgeFromObjectiveC(_ source: __NSAttributedStringMarkdownParsingOptions?) -> AttributedString.MarkdownParsingOptions {
+        var result: AttributedString.MarkdownParsingOptions?
+        _forceBridgeFromObjectiveC(source!, result: &result)
+        return result!
+    }
+}
+
+@available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
+extension AttributedString.MarkdownParsingOptions.InterpretedSyntax {
+    fileprivate var _finchRawValue: Int {
+        switch self {
+        case .full: return 0
+        case .inlineOnly: return 1
+        case .inlineOnlyPreservingWhitespace: return 2
+        @unknown default: return 0
+        }
+    }
+}
+
+@available(macOS 12, iOS 15, tvOS 15, watchOS 8, *)
+extension NSAttributedString {
+    public convenience init(contentsOf url: URL, options: AttributedString.MarkdownParsingOptions = .init(), baseURL: URL? = nil) throws {
+        try self.init(__contentsOfMarkdownFileAt: url, options: options._bridgeToObjectiveC(), baseURL: baseURL)
+    }
+    public convenience init(markdown: Data, options: AttributedString.MarkdownParsingOptions = .init(), baseURL: URL? = nil) throws {
+        try self.init(__markdown: markdown, options: options._bridgeToObjectiveC(), baseURL: baseURL)
+    }
+}

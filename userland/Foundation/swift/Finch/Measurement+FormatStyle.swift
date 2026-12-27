@@ -293,3 +293,195 @@ extension FormatStyle {
                                                  numberFormatStyle: numberFormatStyle)
     }
 }
+
+// MARK: - The unit a locale uses
+
+@available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+extension Dimension {
+    /// A new unit like the one `locale` measures this class's dimension in: the base unit
+    /// when there is no preference. (Energy's is food's, as Apple's.)
+    public convenience init(forLocale locale: Locale) {
+        self.init(_finchLocale: locale, usage: Self.self == UnitEnergy.self ? "food" : "default")
+    }
+
+    fileprivate convenience init(_finchLocale locale: Locale, usage: String) {
+        let dimension: Dimension.Type = Self.self
+        let unit = MeasurementFormatter._finchUnit(ofDimension: dimension, usage: usage, locale: locale) ?? dimension.baseUnit()
+        self.init(specifier: unit.specifier(), symbol: unit.symbol, converter: unit.converter)
+    }
+}
+
+extension UnitTemperature {
+    @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitTemperature> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+extension UnitLength {
+    @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitLength> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+extension UnitEnergy {
+    @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitEnergy> = .general) {
+        if usage.usesProvidedUnit {
+            self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+        } else {   // as Apple's, wherever it is
+            let unit = UnitEnergy.kilocalories
+            self.init(specifier: unit.specifier(), symbol: unit.symbol, converter: unit.converter)
+        }
+    }
+}
+
+extension UnitMass {
+    @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitMass> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+extension UnitPressure {
+    @available(macOS 14, iOS 16, tvOS 17, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitPressure> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+extension UnitSpeed {
+    @available(macOS 14, iOS 16, tvOS 17, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitSpeed> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+extension UnitVolume {
+    @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+    @_disfavoredOverload
+    public convenience init(forLocale locale: Locale, usage: MeasurementFormatUnitUsage<UnitVolume> = .general) {
+        self.init(_finchLocale: locale, usage: usage.preferenceUsage)
+    }
+}
+
+@available(macOS 12.0, iOS 15.0, tvOS 15.0, watchOS 8.0, *)
+extension MeasurementFormatUnitUsage {
+    /// ICU's usage for the unit alone.
+    fileprivate var preferenceUsage: String {
+        if usesProvidedUnit { return "general" }
+        return identifier ?? "default"
+    }
+}
+
+// MARK: - Byte counts
+
+@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
+extension ByteCountFormatStyle {
+    /// A measurement's bytes, parts of one included.
+    fileprivate func formatted(_ value: Measurement<UnitInformationStorage>) -> AttributedString {
+        let bytes = value.converted(to: .bytes).value
+        return attributed._format(.floatingPoint(bytes), doubleValue: bytes)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
+extension Measurement.FormatStyle where UnitType == UnitInformationStorage {
+    public struct ByteCount: Foundation.FormatStyle, Sendable {
+        public typealias Style = ByteCountFormatStyle.Style
+        public typealias Units = ByteCountFormatStyle.Units
+
+        public var style: Style
+        public var allowedUnits: Units
+        public var spellsOutZero: Bool
+        public var includesActualByteCount: Bool
+        public var locale: Locale
+
+        public var attributed: Measurement<UnitInformationStorage>.AttributedStyle.ByteCount { .init(byteCountStyle: self) }
+
+        public init(style: Style, allowedUnits: Units, spellsOutZero: Bool, includesActualByteCount: Bool, locale: Locale) {
+            self.style = style
+            self.allowedUnits = allowedUnits
+            self.spellsOutZero = spellsOutZero
+            self.includesActualByteCount = includesActualByteCount
+            self.locale = locale
+        }
+
+        fileprivate var plain: ByteCountFormatStyle {
+            ByteCountFormatStyle(style: style, allowedUnits: allowedUnits, spellsOutZero: spellsOutZero,
+                                 includesActualByteCount: includesActualByteCount, locale: locale)
+        }
+
+        public func format(_ value: Measurement<UnitInformationStorage>) -> String {
+            String(plain.formatted(value).characters)
+        }
+
+        public func locale(_ locale: Locale) -> Self {
+            var copy = self
+            copy.locale = locale
+            return copy
+        }
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
+extension Measurement.AttributedStyle where UnitType == UnitInformationStorage {
+    public struct ByteCount: Foundation.FormatStyle, Sendable {
+        public typealias Style = ByteCountFormatStyle.Style
+        public typealias Units = ByteCountFormatStyle.Units
+
+        fileprivate var byteCountStyle: Measurement<UnitInformationStorage>.FormatStyle.ByteCount
+
+        public var style: Style {
+            get { byteCountStyle.style } set { byteCountStyle.style = newValue }
+        }
+        public var allowedUnits: Units {
+            get { byteCountStyle.allowedUnits } set { byteCountStyle.allowedUnits = newValue }
+        }
+        public var spellsOutZero: Bool {
+            get { byteCountStyle.spellsOutZero } set { byteCountStyle.spellsOutZero = newValue }
+        }
+        public var includesActualByteCount: Bool {
+            get { byteCountStyle.includesActualByteCount } set { byteCountStyle.includesActualByteCount = newValue }
+        }
+        public var locale: Locale {
+            get { byteCountStyle.locale } set { byteCountStyle.locale = newValue }
+        }
+
+        fileprivate init(byteCountStyle: Measurement<UnitInformationStorage>.FormatStyle.ByteCount) {
+            self.byteCountStyle = byteCountStyle
+        }
+
+        public init(style: Style, allowedUnits: Units, spellsOutZero: Bool, includesActualByteCount: Bool, locale: Locale) {
+            byteCountStyle = .init(style: style, allowedUnits: allowedUnits, spellsOutZero: spellsOutZero,
+                                   includesActualByteCount: includesActualByteCount, locale: locale)
+        }
+
+        public func format(_ value: Measurement<UnitInformationStorage>) -> AttributedString {
+            byteCountStyle.plain.formatted(value)
+        }
+
+        public func locale(_ locale: Locale) -> Self {
+            var copy = self
+            copy.locale = locale
+            return copy
+        }
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
+extension FormatStyle where Self == Measurement<UnitInformationStorage>.FormatStyle.ByteCount {
+    public static func byteCount(style: Measurement<UnitInformationStorage>.FormatStyle.ByteCount.Style,
+                                 allowedUnits: Measurement<UnitInformationStorage>.FormatStyle.ByteCount.Units = .all,
+                                 spellsOutZero: Bool = true, includesActualByteCount: Bool = false) -> Self {
+        .init(style: style, allowedUnits: allowedUnits, spellsOutZero: spellsOutZero,
+              includesActualByteCount: includesActualByteCount, locale: .autoupdatingCurrent)
+    }
+}

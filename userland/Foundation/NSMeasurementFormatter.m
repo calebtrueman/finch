@@ -472,6 +472,16 @@ usage_for(int spec)
 - (NSNumberFormatter *)numberFormatter { return [UNIT_FORMATTER numberFormatter]; }
 - (void)setNumberFormatter:(NSNumberFormatter *)nf { [UNIT_FORMATTER setNumberFormatter:nf]; }
 
++ (NSDimension *)_finchUnitOfDimension:(Class)dimension usage:(NSString *)usage locale:(NSLocale *)locale
+{
+    NSString *type = [dimension icuType];
+    if (![type length]) return nil;
+    UErrorCode err = 0;
+    int found[8];
+    int32_t n = uameasfmt_getUnitsForUsage([[locale localeIdentifier] UTF8String], [type UTF8String], [usage UTF8String], found, 8, &err);
+    return U_FAILURE(err) || n < 1 ? nil : FinchUnitForSpecifier(found[0]);
+}
+
 - (void)_setFinchUsageOverride:(NSString *)usage
 {
     [UNIT_FORMATTER setUsageOverride:usage];

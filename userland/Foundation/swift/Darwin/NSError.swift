@@ -712,6 +712,12 @@ extension URLError {
   public var downloadTaskResumeData: Data? {
     return _nsUserInfo["NSURLSessionDownloadTaskResumeData"] as? Data  // Finch: CFNetwork's key, without linking CFNetwork
   }
+
+  /// An opaque data blob to resume a failed upload task.  (Finch's addition)
+  @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
+  public var uploadTaskResumeData: Data? {
+    return _nsUserInfo["NSURLSessionUploadTaskResumeData"] as? Data
+  }
 }
 
 extension URLError {
