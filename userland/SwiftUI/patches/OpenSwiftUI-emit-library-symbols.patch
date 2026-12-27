@@ -282,8 +282,8 @@
      nonisolated public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some Scene {
          modifier(_EnvironmentKeyWritingModifier(keyPath: keyPath, value: value))
      }
---- a/Sources/SwiftUI/Modifier/ViewModifier/GeometryActionModifier.swift
-+++ b/Sources/SwiftUI/Modifier/ViewModifier/GeometryActionModifier.swift
+--- a/Sources/SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift
++++ b/Sources/SwiftUICore/Modifier/ViewModifier/GeometryActionModifier.swift
 @@ -311,7 +311,7 @@
      ///   - action: A closure to run when the transformed data changes.
      ///   - newValue: The new value that failed the comparison check.

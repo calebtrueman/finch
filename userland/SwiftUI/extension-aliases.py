@@ -7,22 +7,50 @@ SwiftUICore's types are named in SwiftUI's module (@_originallyDefinedIn). For a
 adds to one (EnvironmentValues.dismiss), Swift mangles the extension context in
 (_$s7SwiftUI17EnvironmentValuesVAAE7dismiss...), Apple's SwiftUI mostly leaves it out
 (_$s7SwiftUI17EnvironmentValuesV7dismiss...), and apps import that name. Both are exported.
-Protocol extensions (View, Scene) keep the context in Apple's names too.
+Protocol extensions (View, Scene) keep the context in Apple's names too. Types within types
+(Text.LineStyle) are treated alike.
 """
 import re
 import subprocess
 import sys
 
-PREFIX = re.compile(r'_\$s7SwiftUI(\d+)')
+PREFIX = '_$s7SwiftUI'
+
+
+def identifier_end(name, i):
+    """Where the mangled identifier at i ends: a length and its text, or (after a 0) words
+    already seen, as letters, among such texts. None if there is no identifier."""
+    if not name[i:i + 1].isdigit():
+        return None
+    words = name[i] == '0'
+    i += words
+    while True:
+        while words and name[i:i + 1].isalpha():
+            words = name[i].islower()
+            i += 1
+        length = re.match(r'\d+', name[i:])
+        if not length:
+            return None
+        if length[0][0] == '0':
+            return i + 1
+        i += len(length[0]) + int(length[0])
+        if not words:
+            return i
+
 
 names = set()
 for obj in sys.argv[1:]:
     out = subprocess.run(['nm', '-gUj', obj], capture_output=True, text=True).stdout
     names.update(out.split())
 for name in sorted(names):
-    m = PREFIX.match(name)
-    if not m:
+    if not name.startswith(PREFIX):
         continue
-    end = m.end() + int(m.group(1))
-    if name[end:end + 1] in ('V', 'O', 'C') and name[end + 1:end + 4] == 'AAE':
-        print(name, name[:end + 1] + name[end + 4:])
+    end = identifier_end(name, len(PREFIX))
+    while end and name[end:end + 1] in ('V', 'O', 'C'):
+        end += 1
+        if name[end:end + 3] == 'AAE':
+            alias = name[:end] + name[end + 3:]
+            if alias not in names:
+                print(name, alias)
+            break
+        end = identifier_end(name, end)
