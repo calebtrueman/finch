@@ -36,3 +36,8 @@ runtime-test s#^(arguments: [0-9]+ last) .*/#\1 #
 cg-overlay-test s#(\.[0-9]{13})[0-9]+#\1#g
 # (gzip's output size: Finch's zlib and Apple's find different matches)
 urlsession-coding-test s#^(  on the wire) [0-9]{7}  #\1 X  #
+# the folder a user last saved to, in macOS's panels only
+appkit-panels-test s#^(  home_relative\(p\.(directoryURL|directory)\): ).*#\1X#
+appkit-panels-test s#^(  home_relative\(p\.(URL|filename)\): ).*/Untitled$#\1X/Untitled#
+# whether the user let the terminal use Bluetooth
+corebluetooth-test s#^(authorization: manager=)[0-9]#\1X#

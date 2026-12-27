@@ -22,6 +22,7 @@ main(void)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        NSAppearance.currentAppearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua]; /* (whatever the user's is) */
 
         /* toolbar items */
         NSMenuToolbarItem *m = [[NSMenuToolbarItem alloc] initWithItemIdentifier:@"menu"];

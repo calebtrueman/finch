@@ -1574,6 +1574,7 @@ int
 main(int argc, char **argv)
 {
     @autoreleasepool {
+        NSAppearance.currentAppearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua]; /* (whatever the user's is) */
         const char *write = NULL, *ref_path = NULL;
         for (int i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "--write") && i + 1 < argc)
