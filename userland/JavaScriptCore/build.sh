@@ -44,6 +44,8 @@ SETTINGS=(
     WTF_BUILD_SCRIPTS_DIR="${PRODUCTS}/usr/local/include/wtf/Scripts"
     # The public build never calls BrowserEngineCore, which Finch doesn't have.
     JSC_SEC_LD_FLAGS=
+    # WebKit's settings turn on Xcode's compilation cache, over 1 GB in the user's cache folder.
+    COMPILATION_CACHE_ENABLE_CACHING=NO
     # Link-time optimisation takes several GB of memory and disk.
     WK_LTO_MODE=none GCC_GENERATE_DEBUGGING_SYMBOLS=NO DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO
 )
