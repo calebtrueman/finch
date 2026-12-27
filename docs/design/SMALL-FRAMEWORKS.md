@@ -2,7 +2,7 @@
 
 These images cover app imports that Finch previously could not load at all. Each build uses declarations from the macOS SDK at compile time. Finch does not ship those headers or Apple's binaries.
 
-The API coverage tool finds 984 of 1,709 items across the seven images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
+The API coverage tool finds 1,107 of 1,832 items across the eight images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
 
 | Image | Present | Main behavior checked |
 |---|---:|---|
@@ -13,6 +13,7 @@ The API coverage tool finds 984 of 1,709 items across the seven images. That cou
 | CryptoTokenKit | 154 / 221 | BER, Simple, and Compact TLV records, token values, and PIN formatting |
 | WidgetKit | 99 / 272 | Timeline values, rendering modes, no-host results, and push info |
 | Symbols | 272 / 276 | Every effect, transition and option: contents, equality, archives, and both languages' forms |
+| DataDetection | 123 / 123 | Links, email addresses and phone numbers: places, contents, labels |
 
 ## MediaPlayer
 
@@ -56,8 +57,14 @@ Symbols holds descriptions of symbol effects, not the drawing: `NSSymbolEffect` 
 
 The Swift types turn into the Objective-C objects through the same entry points as Apple's, which is how AppKit's Swift overlay passes them on. Apple's private RenderBox configuration (`rbOptions`, `rbAnimation`) is left out. AppKit's image views do the animating ([APPKIT.md](APPKIT.md)).
 
+## DataDetection
+
+`text.dataDetectorMatches()` and the `DDMatch` classes AppKit's pasteboards give, over Foundation's `NSDataDetector`. It finds links, email addresses (with "work:" and the like as labels) and phone numbers. Postal addresses, dates, amounts of money, measurements, flights, parcels and payment identifiers have their types but are never found, so asking for them gives no matches, and `DataDetector.Options` changes nothing.
+
+It differs from Apple's where `NSDataDetector` does. Of phone numbers it misses seven-digit ones, many international ones ("+44 20 7946 0958") and runs of more than ten digits, and drops the "1-" before a number and an extension after it. The other way round, Apple's finds no phone numbers when only phone numbers, email addresses and links are asked for; Finch's does. A link ending in brackets loses its closing one. The kinds Apple keeps private (invitations, sign-in codes, identity numbers) are left out.
+
 ## Tests
 
-`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, `widgetkit-test`, `symbol-effects-test` and `symbol-effects-swift-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
+`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, `widgetkit-test`, `symbol-effects-test`, `symbol-effects-swift-test` and `data-detection-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
 
 The app sweep now finds no missing `libsandbox` or CryptoTokenKit imports. It still finds five apps looking for the separate iOS support copy of MediaPlayer and eight looking for the iOS support copy of WidgetKit; this build provides the regular macOS framework images. It also finds missing MediaPlayer symbols in Music (413 imports), MediaAccessibility symbols in Preview (2), and CoreBluetooth symbols in Find My and VoiceOver Utility (7 total).

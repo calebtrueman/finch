@@ -155,6 +155,8 @@ steps=(
     "DeveloperToolsSupport|userland/DeveloperToolsSupport/build.sh"
     # Symbols: symbol effects and their options, as values; AppKit's image views animate them
     "Symbols|userland/Symbols/build.sh"
+    # DataDetection: the matches in text, over NSDataDetector; AppKit's pasteboards look for them
+    "DataDetection|userland/DataDetection/build.sh"
     "AppKit|userland/AppKit/build.sh"
     # Now-playing values, remote commands and artwork over AppKit.
     "MediaPlayer|userland/MediaPlayer/build.sh"
