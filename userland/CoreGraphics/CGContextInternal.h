@@ -83,6 +83,7 @@ struct CGContext {
     int delegate_type;            /* the type such a context was made as */
     void *io_surface;             /* the IOSurface a bitmap context draws in (CGIOSurfaceContext.cpp), or NULL */
     uint32_t display_mask;
+    mach_port_t owner;            /* CGContextSetOwnerIdentity's (a task's token, not retained) */
 };
 
 CG_PRIVATE struct CGContext *CGContextCreateBase(int type, size_t width, size_t height);

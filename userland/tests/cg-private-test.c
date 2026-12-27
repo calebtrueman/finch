@@ -5,6 +5,8 @@
 
 extern bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space);
 extern CGAffineTransform CGContextGetBaseCTM(CGContextRef context);
+extern void CGContextSetOwnerIdentity(CGContextRef context, unsigned token);
+extern unsigned CGContextGetOwnerIdentity(CGContextRef context);
 extern void CGContextSetBaseCTM(CGContextRef context, CGAffineTransform transform);
 extern CGColorSpaceRef CGContextCopyDeviceColorSpace(CGContextRef context);
 extern int CGSMainConnectionID(void);
@@ -81,6 +83,10 @@ main(void)
 
     uint8_t pixel[4] = {0};
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, sizeof pixel, rgb, kCGImageAlphaPremultipliedLast);
+    unsigned owner = CGContextGetOwnerIdentity(context);
+    CGContextSetOwnerIdentity(context, 1234);
+    printf("owner: %u, %u, no context's %u\n", owner, CGContextGetOwnerIdentity(context), CGContextGetOwnerIdentity(NULL));
+    CGContextSetOwnerIdentity(context, 0);
     CGAffineTransform base = CGContextGetBaseCTM(context);
     printf("base %.0f %.0f %.0f %.0f %.0f %.0f\n", base.a, base.b, base.c, base.d, base.tx, base.ty);
     CGAffineTransform replacement = CGAffineTransformMake(2, 3, 4, 5, 6, 7);

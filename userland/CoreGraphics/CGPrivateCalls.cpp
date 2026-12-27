@@ -829,3 +829,15 @@ extern "C" CGError CGSSetEventCapture(CGSConnectionID cid, void *a, void *b, voi
 extern "C" CGError CGSSetSystemDefinedCursor(CGSConnectionID cid, int cursor) { return kCGErrorSuccess; }
 extern "C" CGError CGSRegisterNotifyProc(CGSNotifyProcPtr proc, int type, void *userInfo) { return proc ? kCGErrorSuccess : kCGErrorIllegalArgument; }
 extern "C" CGError CGSRemoveNotifyProc(CGSNotifyProcPtr proc, int type, void *userInfo) { return kCGErrorSuccess; }
+
+/* The task a context draws for, whose memory its surface should count as: kept (Finch doesn't
+   count graphics memory by task). The token stays the caller's, as with Apple's. */
+CG_EXTERN_C void CGContextSetOwnerIdentity(CGContextRef context, mach_port_t token);
+CG_EXTERN_C mach_port_t CGContextGetOwnerIdentity(CGContextRef context);
+void
+CGContextSetOwnerIdentity(CGContextRef context, mach_port_t token)
+{
+    if (context)
+        context->owner = token;
+}
+mach_port_t CGContextGetOwnerIdentity(CGContextRef context) { return context ? context->owner : MACH_PORT_NULL; }
