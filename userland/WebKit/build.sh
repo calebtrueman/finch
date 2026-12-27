@@ -1,12 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# WebCore, WebKitLegacy and WebKit from the same source as JavaScriptCore: work in progress
-# (docs/design/WEBKIT.md). It installs nothing, isn't part of the system build, and what it
-# makes needs symbols that Finch's frameworks don't have yet; tools/check-imports.py lists them.
+# WebCore and WebKitLegacy (WebView, in the app's own process), from the same source as
+# JavaScriptCore (docs/design/WEBKIT.md).
 #
 #   userland/JavaScriptCore/build.sh       # first: its products and headers are used
-#   userland/WebKit/build.sh [project...]  # WebCore, WebKitLegacy, WebKit
-#     -> build/obj/WebKit/sym/Production/<project>.framework
+#   userland/WebKit/build.sh
+#     -> build/root/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/{WebCore,WebKitLegacy}.framework
+#   userland/WebKit/build.sh WebKit        # an experiment, after the others: builds it, and installs nothing
+#     -> build/obj/WebKit/sym/Production/WebKit.framework
+#
+# WebKit.framework gets no library of its own, on purpose: apps look for its classes, and its WKWebView needs
+# processes that Finch can't start yet.
 #
 # WebGL, WebGPU and WebRTC are off, which leaves out ANGLE and libwebrtc, and so are
 # material backgrounds, which use SwiftUI calls that only Apple's SDK has. The patches in
@@ -79,9 +83,12 @@ SETTINGS=(
     WEBKITLEGACY_PRIVATE_HEADERS_DIR="${PRODUCTS}/WebKitLegacy.framework/PrivateHeaders"
     WEBCORE_TEST_SUPPORT_DIR="${INCLUDE}/WebCoreTestSupport" LIBWEBRTC_HEADER_SEARCH_PATHS="${WEBRTC}"
     JSC_SEC_LD_FLAGS= COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO
+    # It takes no symbol from URLFormatting, which Finch doesn't have.
+    WK_HAVE_URL_FORMATTING=NO
     WK_LTO_MODE=none GCC_GENERATE_DEBUGGING_SYMBOLS=NO DEBUG_INFORMATION_FORMAT=dwarf
 )
-[[ $# -gt 0 ]] || set -- WebCore WebKitLegacy WebKit
+INSTALL=0
+[[ $# -gt 0 ]] || { INSTALL=1; set -- WebCore WebKitLegacy; }
 for project in "$@"; do
     echo "==> building ${project}"
     xcodebuild -project "${SRC}/Source/${project}/${project}.xcodeproj" -target "${project}" -configuration Production \
@@ -93,3 +100,33 @@ for project in "$@"; do
         exit 1
     }
 done
+[[ "${INSTALL}" == 1 ]] || exit 0
+
+ROOT="${FINCH_ROOT}/build/root"
+UMBRELLA="${ROOT}/System/Library/Frameworks/WebKit.framework"
+NOTICES="${ROOT}/usr/share/finch/licenses/WebKit"
+echo "==> installing WebCore and WebKitLegacy"
+rm -rf "${UMBRELLA:?}"
+mkdir -p "${UMBRELLA}/Versions/A/Frameworks" "${NOTICES}"
+ln -s A "${UMBRELLA}/Versions/Current"
+ln -s Versions/Current/Frameworks "${UMBRELLA}/Frameworks"
+for name in WebCore WebKitLegacy; do
+    built="${PRODUCTS}/${name}.framework/Versions/A" fw="${UMBRELLA}/Versions/A/Frameworks/${name}.framework"
+    mkdir -p "${fw}/Versions/A"
+    cp "${built}/${name}" "${fw}/Versions/A/${name}"
+    cp -R "${built}/Resources" "${fw}/Versions/A/Resources"
+    strip -x "${fw}/Versions/A/${name}" 2>/dev/null
+    ln -s A "${fw}/Versions/Current"
+    ln -s "Versions/Current/${name}" Versions/Current/Resources "${fw}/"
+    codesign -f -s - -i "com.apple.${name}" "${fw}/Versions/A/${name}" 2>/dev/null
+done
+# Every notice in the sources built, beside JavaScriptCore's and the LGPL's text.
+cp "${SRC}/Source/WebCore/LICENSE-APPLE" "${SRC}/Source/WebCore/LICENSE-LGPL-2" "${SRC}/Source/WebCore/LICENSE-LGPL-2.1" "${NOTICES}/"
+cp "${SRC}/Source/WebKitLegacy/LICENSE" "${NOTICES}/LICENSE-WebKitLegacy"
+cp "${WEBRTC}/third_party/libwebm/LICENSE.TXT" "${NOTICES}/LICENSE-libwebm.txt"
+(cd "${SRC}/Source" && find WebCore WebKitLegacy ThirdParty/libwebrtc/Source/third_party/libwebm ThirdParty/libwebrtc/Source/third_party/opus \
+    \( -name '*.h' -o -name '*.c' -o -name '*.cpp' -o -name '*.m' -o -name '*.mm' -o -name '*.js' -o -name '*.css' -o -name '*.idl' \) \
+    -not -path '*/glib/*' -not -path '*/gtk/*' -not -path '*/win/*' -not -path '*/wpe/*' -print0 | sort -z |
+    xargs -0 -n 20000 python3 "${FINCH_ROOT}/tools/collect-notices.py" "WebKit (WebCore, WebKitLegacy)" "${NOTICES}/NOTICES-WebCore.txt") | cut -c1-160
+[[ "${KEEP_OBJECTS:-0}" == 1 ]] || rm -rf "${OBJ:?}/obj/WebCore.build" "${OBJ:?}/obj/WebKitLegacy.build"
+echo "==> installed ${UMBRELLA#"${FINCH_ROOT}/"}/Versions/A/Frameworks/{WebCore,WebKitLegacy}.framework"

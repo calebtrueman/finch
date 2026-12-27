@@ -1,10 +1,11 @@
 # WebKit
 
 WebKit is the framework that blocks the most apps ([APPS.md](../APPS.md)). Apple publishes
-its source, so Finch builds Apple's: JavaScriptCore first, which is done, then WebCore and
-WebKit, which build but don't run on Finch yet. There is no `WebKit.framework` in the image
-until it can load a page: an app that needs it still fails to launch, with dyld naming the
-missing library.
+its source, so Finch builds Apple's: JavaScriptCore, then WebCore and WebKitLegacy, whose
+`WebView` draws a page in the app's own process, on Finch's frameworks alone. WebKit itself,
+with `WKWebView`, builds but doesn't run yet, so `WebKit.framework` holds the other two and no
+library of its own: an app that needs it still fails to launch, with dyld naming the missing
+library.
 
 ## The source
 
@@ -120,7 +121,8 @@ Apple's macOS 26.4.1 binaries checked against Finch's `build/root` with
 | WebKitLegacy | 23 | AppKit 8, CFNetwork 6, Carbon 4 |
 | WebKit | 150 | Network 34 of 98 (WebTransport), AppKit 21 of 238, CoreServices 19 of 32, CFNetwork 15 of 45, IOKit 15 of 23 (HID), CoreGraphics 13 of 119, Security 8 |
 
-What they are for:
+That was the start. Finch now has every symbol that its own builds of WebCore and WebKitLegacy
+import; WebKit's own gaps remain. What WebCore's were for:
 
 - **CFNetwork's C API for cookies, caches and storage sessions** (`CFHTTPCookieStorage*`,
   `CFURLCache*`, `_CFURLStorageSession*`). The Networking process is built on it.
@@ -137,8 +139,9 @@ What they are for:
 WebKit links strongly against private frameworks Finch doesn't have: AppServerSupport (1
 symbol), ApplePushService (3), AuthKit (1) and RunningBoardServices (5), plus
 URLFormatting and UIIntelligenceSupport, from which it takes no symbol. The other missing
-libraries are linked weakly: libxslt (Apple publishes it), WebGPU, ANGLE, libwebrtc,
-libAccessibility, SceneKit, NetworkExtension, CorePrediction, PowerLog and WritingTools.
+libraries are linked weakly: WebGPU, ANGLE, libwebrtc, SceneKit, NetworkExtension,
+CorePrediction, PowerLog and WritingTools. libxslt is built from Apple's source, and
+libAccessibility has the one setting WebCore asks it for.
 
 WebKit also opens frameworks as it needs them (its `SOFT_LINK` macros), which import lists
 don't show. Outside the iOS folders it names 83 that macOS has. Finch has 32 of them. The 51
@@ -166,11 +169,46 @@ WebKit can't draw a page in the app's own process: `WKWebView` always starts the
    it uses that were checked, but WebKit's own profiles haven't been compiled with it.
 5. **Entitlements.** The JIT in WebContent needs `allow-jit`.
 
+### WebView on Finch
+
+`webview-test` loads a page in a WebKitLegacy `WebView`, off screen, once with Apple's frameworks
+and once with Finch's, both with Finch's fonts. What it prints has to be the same: the text, the
+box of every element, styles, fonts, images and a canvas's pixels. Each part of the picture has
+to be close to Apple's:
+
+| Part of the page | Mean difference, of 255 | Pixels in 1000 off by more than 48 |
+|---|---|---|
+| Latin text | 3.0 | 23 |
+| Hebrew text | 1.8 | 12 |
+| Heading, grid, canvas, SVG, table and list | under 1 | up to 7 |
+| Form controls | 0.9 | 3 |
+| Filters, conic gradient, clip, mask and a frame | 0.6 | 0 |
+| Boxes, borders, shadows, images | 0.1 | 0 |
+
+Text differs because Finch's glyphs are drawn by Skia. The page is loaded from a string and from
+a file, and a file that isn't there fails as Apple's does. Then a `WebView` in a window scrolls,
+takes clicks, typing and Tab, and follows a link. The window is never shown: the test sends the
+events itself.
+
+Not tried: pages from the web, in the VM or on a real screen, editing beyond a field and a simple
+`contenteditable`, media, printing and accessibility. What is known to differ:
+
+- a page printed or saved as PDF should lose its frames (not tried): WebKit draws them there with
+  `-displayRectIgnoringOpacity:`, which in Finch draws only in the view's window;
+- WOFF 2 fonts aren't read;
+- with the system font, controls get slightly other sizes, as Finch's system font isn't Apple's;
+- features whose frameworks Finch lacks (WebGL, WebGPU, WebRTC, 3D models) are missing.
+
+On the build Mac, `tools/hide-absent.py` changes the test's copies so that they don't find the
+Mac's own frameworks where Finch has none. Those would load over Finch's Foundation and stop the
+process; in the image they aren't there.
+
 ### Building it
 
-`userland/WebKit/build.sh` builds WebCore, WebKitLegacy and WebKit from the same tag, as an
-experiment: it installs nothing and the system build doesn't run it. WebGL, WebGPU and WebRTC
-are off, so ANGLE and libwebrtc aren't built (WebCore compiles 761 objects without them).
+`userland/WebKit/build.sh` builds WebCore and WebKitLegacy from the same tag, after
+JavaScriptCore, and installs them where Apple's are, inside `WebKit.framework` (59 MB).
+`build.sh WebKit` builds WebKit too, as an experiment, and installs nothing. WebGL, WebGPU and
+WebRTC are off, so ANGLE and libwebrtc aren't built (WebCore compiles 761 objects without them).
 Apple's published tree expects Apple's internal SDK in places. What the public one needed:
 
 - one BSD header from WebKit's own repository, absent from Apple's release, that shows code
@@ -179,32 +217,17 @@ Apple's published tree expects Apple's internal SDK in places. What the public o
   WebKitAdditions lists;
 - one patch of a few lines in seven files, mostly guards for code that assumes one of the
   features that are off;
-- material backgrounds off, which use SwiftUI calls only Apple's SDK declares.
+- material backgrounds off, which use SwiftUI calls only Apple's SDK declares, and URLFormatting,
+  from which nothing is used.
 
-| | Result | Symbols Finch lacks |
-|---|---|---|
-| WebCore | links, 91 MB unstripped | 217, nearly the same list as Apple's |
-| WebKitLegacy | links | 23, the same count as Apple's |
-| WebKit | links, 53 MB unstripped | 124 |
-
-WebKit's XPC services are separate targets that haven't been built, so its `WKWebView` hasn't
-been tried anywhere.
-
-To see that this WebCore works, a test program loaded a local page (CSS grid, Hebrew and
-Latin text, a script) in a WebKitLegacy `WebView`, off screen, on the build Mac: with Finch's
-builds of JavaScriptCore, WebCore and WebKitLegacy over Apple's other frameworks, the picture
-was the same file, byte for byte, as with Apple's WebKit. It can't run on Finch's frameworks
-until the missing symbols exist.
+WebKit links (53 MB unstripped), and Finch lacked 124 of its symbols when it was last checked,
+before WebCore's were filled. Its XPC services are separate targets that haven't been built, so
+its `WKWebView` hasn't been tried anywhere.
 
 ### The plan
 
-1. **Fill WebCore's gaps**, in the order a page needs them: CoreText's CSS and shaping calls,
-   CoreGraphics' style, state and gradient calls, CFNetwork's cookies, cache and storage
-   sessions, then AppKit's scrollers and CoreUI's keys. Build libxslt from Apple's source.
-   Anything not implemented stays missing, so it shows in `check-imports.py`.
-2. **WebKitLegacy's `WebView` with a local page.** It runs in the app's process, so it needs
-   none of the process work below, and it proves WebCore on Finch's frameworks. A host test
-   can compare its text, layout and pixels with Apple's.
+1. **Fill WebCore's gaps.** Done.
+2. **WebKitLegacy's `WebView` with a local page.** Done, above; in the VM it is still to be tried.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
    and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit.
 4. **WebKit's own gaps**, then `WKWebView` with a local page, using the remote layer tree and
@@ -213,5 +236,5 @@ until the missing symbols exist.
 6. **The sandbox profiles**, media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
 
-`WebKit.framework` goes into the image at step 4, not before: apps check for its classes, and
+`WebKit.framework` gets its own library at step 4, not before: apps check for its classes, and
 one that can't load a page would mislead them.

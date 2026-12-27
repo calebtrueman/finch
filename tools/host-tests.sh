@@ -34,13 +34,24 @@ trap 'rm -rf "${TMP}"' EXIT
 # Finch's standalone libraries, alone on the library path (all of build/root/usr/lib would
 # swap in its libSystem as well)
 mkdir -p "${TMP}/lib"
-for l in libMobileGestalt libDiagnosticMessagesClient libcups.2; do ln -s "${FINCH_ROOT}/build/root/usr/lib/${l}.dylib" "${TMP}/lib/"; done
+for l in libMobileGestalt libDiagnosticMessagesClient libcups.2 libAccessibility libxslt.1 libexslt.0; do ln -s "${FINCH_ROOT}/build/root/usr/lib/${l}.dylib" "${TMP}/lib/"; done
 ln -s "${FINCH_ROOT}/build/root/usr/lib/system/libfinchaccount.dylib" "${TMP}/lib/"
 ln -s "${FINCH_ROOT}/build/root/usr/lib/system/libsystem_dnssd.dylib" "${TMP}/lib/"
 ln -s "${FINCH_ROOT}/build/root/usr/lib/libsandbox.1.dylib" "${TMP}/lib/"
 # IOKit loads this plug-in by its full path; dyld looks here for its name first. (The
 # Mac's own needs HID events, which Finch's IOKit doesn't have.)
 ln -s "${FINCH_ROOT}/build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib" "${TMP}/lib/"
+# WebCore links weakly to frameworks Finch doesn't have, and opens others when it needs them. Here the build Mac's
+# would load, over Finch's Foundation, and stop the process: copies that look for them where nothing is, as in the image.
+if [[ -d "${R}/Frameworks/WebKit.framework/Versions/A/Frameworks" ]]; then
+    mkdir "${TMP}/webkit"
+    cp -Rc "${R}/Frameworks/WebKit.framework/Versions/A/Frameworks/"*.framework "${TMP}/webkit/"
+    for f in WebCore WebKitLegacy; do
+        tools/hide-absent.py build/root "${TMP}/webkit/${f}.framework/Versions/A/${f}"
+        codesign -f -s - "${TMP}/webkit/${f}.framework/Versions/A/${f}" 2>/dev/null
+    done
+    FW="${FW}:${TMP}/webkit"
+fi
 # The optional HEVC decoder, when it was built (userland/HEVC); alone, so that a test can do without
 mkdir -p "${TMP}/hevc"
 [[ ! -e build/root/usr/lib/finch/libfinch_hevc.dylib ]] || ln -s "${FINCH_ROOT}/build/root/usr/lib/finch/libfinch_hevc.dylib" "${TMP}/hevc/"
@@ -60,7 +71,7 @@ COMPARE=(
     "cf-classes-test|" "distnotify-test|" "file-replace-test|" "new-classes-test|" "websocket-test|" "do-test|" "foundation-edges-test|" "appkit-edges-test|" "appkit-classes-test|" "archive-test|" "predicate-test|" "measurement-test|" "bridge-test|" "streams-test|" "documents-test|"
     "files-test|" "xmlparser-test|" "cfnotify-test|" "l10n-test|" "uti-test|" "cg-test|" "cg-overlay-test|" "cg-api-test|" "cg-private-test|" "cg-region-test|" "foundation-overlay-test|" "swift-predicate-test|" "predicate-options-test|" "swift-messages-test|" "foundation-values-test|" "swift-text-test|" "swift-values-test|" "foundation-old-test|" "cf-usernotification-test|" "foundation-private-test|" \
     "cg-draw-test|userland/tests/cg-draw-reference.bin" "cgpdf-test|" "imageio-test|" "imageio-gif-test|" "imageio-metadata-test|" "imageio-heif-test|" "imageio-heic-test|" "imageio-heic-test|--without" "videotoolbox-hevc-test|" "videotoolbox-hevc-test|--without"
-    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "cfurl-loading-test|" "urlconnection-test|" "urlsession-http3-test|"
+    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "cfurl-loading-test|" "webkit-calls-test|" "scrollerimp-test|" "webview-test|" "urlconnection-test|" "urlsession-http3-test|"
     "appkit-containers-test|" "appkit-controls-test|${B}/controls-test.nib" "appkit-menu-test|${B}/menu-test.nib"
     "appkit-text-test|${B}/appkit-text-test.nib" "appkit-document-test|${B}" "nib-test|${B}/nib-test.nib"
     "appkit-layout-test|${B}" "appkit-bindings-test|${B}/appkit-bindings-test.nib" "appkit-panels-test|"

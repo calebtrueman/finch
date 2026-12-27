@@ -34,7 +34,7 @@ block-beta
     accelerate["Accelerate<br/>(vDSP, BLAS,<br/>LAPACK)"]
     services["CoreServices,<br/>Contacts, PDFKit,<br/>60+ more"]
     space
-    jsc["JavaScriptCore<br/>(WebKit's)"]
+    jsc["JavaScriptCore,<br/>WebCore (WebKit's)"]
     space:5
     t5["Foundation<br/>layer"]
     foundation["Foundation,<br/>CoreFoundation"]
@@ -131,6 +131,8 @@ flowchart TB
     ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     jsc["JavaScriptCore,<br/>with WTF and bmalloc"]:::apple
+    webcore["WebCore,<br/>WebKitLegacy"]:::apple
+    xslt["libxslt"]:::apple
     objc["libobjc"]:::apple
     xpc["libxpc"]:::finch
     sys["libSystem"]:::apple
@@ -159,6 +161,10 @@ flowchart TB
     network --> foundation
     network --> security --> ngtcp2 --> openssl
     security --> cf
+    webcore --> jsc
+    webcore --> appkit
+    webcore --> foundation
+    webcore --> xslt
     jsc --> foundation
     jsc --> icu
     jsc --> security
@@ -186,6 +192,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
 | App frameworks | JavaScriptCore (WTF, bmalloc and libpas inside) and its `jsc` tool | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), unpatched | Interpreter, three compiling tiers, WebAssembly; the C and Objective-C API ([design](design/WEBKIT.md)) |
+| App frameworks | WebCore and WebKitLegacy, inside `WebKit.framework`, which has no library of its own yet | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), one small patch | `WebView` draws pages in the app's process; no WebGL, WebGPU, WebRTC or `WKWebView` ([design](design/WEBKIT.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events, AppleScript, printing to PDF |
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, DataDetection, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, nghttp3, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1, HTTP/2 and HTTP/3 ([design](design/FOUNDATION.md)) |

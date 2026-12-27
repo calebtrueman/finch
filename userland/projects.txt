@@ -68,6 +68,9 @@ AvailabilityVersions AvailabilityVersions-157.2
 # Foundation's NSXMLParser
 libxml2         libxml2-39.10
 
+# WebKit's XSLT
+libxslt         libxslt-21.13
+
 # Security.framework (libDER, certificate parsing; docs/design/SECURITY.md)
 Security        Security-61901.101.4
 

@@ -2050,3 +2050,24 @@ $(OUT)/finch-urlconnection-test: urlconnection-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CFNetwork
 	codesign -f -s - $@ 2>/dev/null
+
+# WebKit's WebView, off screen: a page's text, layout and picture against Apple's.
+all: $(OUT)/finch-webview-test
+$(OUT)/finch-webview-test: webview-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit
+	codesign -f -s - $@ 2>/dev/null
+
+# What WebKit asks of AppKit under its scroll bars and editing.
+all: $(OUT)/finch-scrollerimp-test
+$(OUT)/finch-scrollerimp-test: scrollerimp-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit
+	codesign -f -s - $@ 2>/dev/null
+
+# Calls WebKit makes of the smaller libraries, and XSLT.
+all: $(OUT)/finch-webkit-calls-test
+$(OUT)/finch-webkit-calls-test: webkit-calls-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Carbon -framework AudioToolbox -framework ImageIO -framework Network -framework QuartzCore -I$(SDKROOT)/usr/include/libxml2 -lxslt -lxml2
+	codesign -f -s - $@ 2>/dev/null

@@ -90,6 +90,8 @@ steps=(
     "configd|userland/oss/configd.daemon.build.sh"
     # libxml2, for Foundation's NSXMLParser
     "libxml2|oss libxml2"
+    # libxslt, for WebKit's XSLT
+    "libxslt|oss libxslt"
     # SQLite's pinned public-domain amalgamation, shared by CoreData.
     "libsqlite3|userland/libsqlite3/build.sh"
     # Auto Layout's private framework, which Foundation re-exports (docs/design/APPKIT.md)
@@ -112,6 +114,8 @@ steps=(
     "CoreServices|userland/CoreServices/build.sh"
     # JavaScriptCore, from Apple's WebKit (docs/design/WEBKIT.md)
     "JavaScriptCore|userland/JavaScriptCore/build.sh"
+    # WebCore and WebKitLegacy's WebView, from the same source, with the products the line before leaves
+    "WebKit|userland/WebKit/build.sh"
     # CoreSpotlight: a local searchable-item index and query engine over Finch's Metadata layer.
     "CoreSpotlight|userland/CoreSpotlight/build.sh"
     "IOKit|userland/IOKit/build.sh"
@@ -215,6 +219,7 @@ steps=(
     "CoreMIDI|userland/CoreMIDI/build.sh"
     "CoreAnalytics|userland/CoreAnalytics/build.sh"
     "libScreenReader|userland/libScreenReader/build.sh"
+    "libAccessibility|userland/libAccessibility/build.sh"
     "DataDetectorsCore|userland/DataDetectorsCore/build.sh"
     # Frameworks apps link for services Finch answers as a Mac without them would
     # (no location, biometrics, Wi-Fi, Bluetooth or App Store yet); notifications and
