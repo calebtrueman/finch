@@ -726,3 +726,29 @@ audit, including its bond/VLAN configuration and legacy connection interfaces.
 The 203-line `sysconfig-test` comparison passes against Apple. This count covers
 exports; it does not make Finch's configuration daemon provide Wi-Fi, DHCP,
 hardware link changes, or every network service.
+
+## 2026-12-27: QUIC
+
+`SecQUIC_Finch.c` is a QUIC version 1 endpoint without sockets or threads: Network gives it the
+packets that came and the time, and takes from it packets to send and events. The transport is
+[ngtcp2](https://github.com/ngtcp2/ngtcp2) (MIT), through its helper for the QUIC callbacks that
+OpenSSL has had since 3.5 (`SSL_set_quic_tls_cbs`; ngtcp2 calls that helper experimental). OpenSSL's
+own QUIC was the other choice, but it needs its sockets and threads, which the tree's build leaves out,
+and it has no datagrams.
+
+The TLS part is a Secure Transport session, so the options, certificates, verify blocks and metadata
+are those of TLS over TCP. As there, the server's certificate is judged before the handshake goes on: the
+client answers nothing, gives no certificate of its own and sends no data until the verify block or the
+trust evaluation has accepted it, and a server that asks for a client's certificate holds back what the
+client sent until that is judged. A client that doesn't share a protocol name fails with alert 120, as RFC 9001 asks.
+There is no resumption and no 0-RTT: nothing is sent early, and early data isn't accepted.
+
+A server whose first packet from a client is damaged makes nothing for it. If the packet is only out of
+order, the client first shows its address with a Retry, as it does when many handshakes are unfinished.
+A connection the server has forgotten is reset (RFC 9000, 10.3).
+
+`quic-engine-test` puts a client and a server in one process with a network that loses, repeats,
+reorders and damages packets. `quic-engine-test storm 100` tries a hundred such networks;
+`quic-engine-test fuzz 600`, against a Security built with `FINCH_CFLAGS=-fsanitize=address,undefined`,
+gives both sides damaged and made-up packets. The fuzzer doesn't reach what is only read after a packet
+has been decrypted, since what it damages no longer decrypts.

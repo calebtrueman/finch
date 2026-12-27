@@ -10,10 +10,12 @@
 #   - Resources/authorization.plist, Apple's authorization rights database
 # Certificates, keys, trust and CMS use OpenSSL 3.5.9, from Finch's corecrypto
 # build (build/obj/corecrypto-openssl), linked statically with its symbols hidden.
+# QUIC (SecQUIC_Finch.c, for Network and URL loading) uses ngtcp2 (ngtcp2.sh), linked the same way.
 # The keychain client also uses Finch's libxpc to reach the per-user service.
 #
 # Linked as Apple ships it: install name, current version 61901.100.255.
 #   FINCH_OUTPUT_ROOT / FINCH_OBJ_DIR override build/root and build/obj/Security.
+#   FINCH_CFLAGS adds flags (sanitizers, for the fuzzers; give it an output root of its own).
 #
 #   userland/Security/build.sh -> build/root/System/Library/Frameworks/Security.framework
 set -euo pipefail
@@ -26,6 +28,7 @@ FW="$ROOT/System/Library/Frameworks/Security.framework"
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 SDKH="$SDKROOT/System/Library/Frameworks/Security.framework/Headers"
 OPENSSL="$FINCH_ROOT/build/obj/corecrypto-openssl"
+NGTCP2="$FINCH_ROOT/build/obj/ngtcp2${FINCH_CFLAGS:+-extra}"
 CC="$(xcrun -f clang)"
 log() { echo "==> $*"; }
 
@@ -33,6 +36,8 @@ log() { echo "==> $*"; }
 [[ -f "$OPENSSL/libcrypto.a" ]] || { echo "build corecrypto first (make -C userland/corecrypto install)" >&2; exit 1; }
 [[ -f "$FINCH_ROOT/build/root/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" ]] \
     || { echo "build CoreFoundation first (userland/CoreFoundation/build.sh)" >&2; exit 1; }
+
+FINCH_OBJ_DIR="$NGTCP2" "$HERE/ngtcp2.sh"
 
 log "generating constants and error strings"
 rm -rf "$OBJ" && mkdir -p "$OBJ/hdr/CoreFoundation" "$OBJ/o" "$OBJ/res/en.lproj"
@@ -46,7 +51,8 @@ perl "$SRC/OSX/lib/generateErrStrings.pl" NO "$OBJ/res" "$OBJ/res/en.lproj/SecEr
 
 CFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "$SDKROOT" -Os -g -fblocks -fno-common
     -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -Wno-nonnull
-    -I"$HERE" -I"$OBJ/hdr" -I"$OPENSSL/include" -I"$FINCH_ROOT/build/src/openssl/include")
+    -I"$HERE" -I"$OBJ/hdr" -I"$OPENSSL/include" -I"$FINCH_ROOT/build/src/openssl/include"
+    -I"$NGTCP2/include" -DNGTCP2_STATICLIB ${FINCH_CFLAGS:-})
 
 log "compiling"
 objects=()
@@ -60,9 +66,9 @@ done
 log "linking"
 mkdir -p "$FW/Versions/A/Resources/en.lproj"
 "$CC" -arch arm64e -mmacosx-version-min=26.0 -isysroot "$SDKROOT" -dynamiclib \
-    -install_name /System/Library/Frameworks/Security.framework/Versions/A/Security \
+    ${FINCH_CFLAGS:+${FINCH_CFLAGS} -Wl,-not_for_dyld_shared_cache} -install_name /System/Library/Frameworks/Security.framework/Versions/A/Security \
     -current_version 61901.100.255 -compatibility_version 1 \
-    "${objects[@]}" "$OPENSSL/libssl.a" "$OPENSSL/libcrypto.a" \
+    "${objects[@]}" "$NGTCP2/libngtcp2.a" "$OPENSSL/libssl.a" "$OPENSSL/libcrypto.a" \
     -F"$FINCH_ROOT/build/root/System/Library/Frameworks" -framework CoreFoundation -lbsm \
     -L"$FINCH_ROOT/build/userland/libxpc" -lxpc \
     -Wl,-exported_symbols_list,"$HERE/exports.txt" -Wl,-no_warn_inits \
@@ -74,10 +80,11 @@ cp "$OBJ/res/en.lproj/SecErrorMessages.strings" "$FW/Versions/A/Resources/en.lpr
 cp "$SRC/OSX/authd/authorization.plist" "$FW/Versions/A/Resources/"
 codesign -f -s - -i com.apple.security "$FW/Versions/A/Security" 2>/dev/null
 
-# Notices: Apple's (APSL) for the data taken from Security; OpenSSL's for the
-# code linked in.
+# Notices: Apple's (APSL) for the data taken from Security; OpenSSL's and
+# ngtcp2's for the code linked in.
 LIC="$ROOT/usr/share/finch/licenses/Security"
 mkdir -p "$LIC"
 cp "$SRC/OSX/APPLE_LICENSE" "$LIC/APPLE_LICENSE"
 cp "$FINCH_ROOT/build/src/openssl/LICENSE.txt" "$LIC/OpenSSL-LICENSE.txt"
+cp "$FINCH_ROOT/build/src/ngtcp2/COPYING" "$LIC/ngtcp2-COPYING.txt"
 log "installed ${FW#"$FINCH_ROOT/"}"

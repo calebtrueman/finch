@@ -430,7 +430,9 @@ public struct QUIC: MultiplexProtocol, StackElement {
     }
 }
 
-public struct QUICStream: StreamProtocol {
+public struct QUICStream: StreamProtocol, StackElement {
+    init() {}
+    func apply(to parameters: NWParameters) {}      // (its connection's parameters have it)
     public struct Metadata: NetworkMetadataProtocol {
         public let endOfStream: Bool
         public let other: [NWProtocolMetadata]

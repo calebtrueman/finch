@@ -181,13 +181,13 @@ final public class NWConnection: CustomDebugStringConvertible, @unchecked Sendab
 extension NWConnection {
     convenience public init?(message: NWConnectionGroup.Message) {
         guard let connection = message.extractConnection() else { return nil }
-        self.init(to: connection.endpoint, using: connection.parameters.copy())
+        self.init(core: connection.core)
     }
 
     convenience public init?(from group: NWConnectionGroup, to endpoint: NWEndpoint? = nil,
                              using options: NWProtocolOptions? = nil) {
         guard let connection = group.extract(connectionTo: endpoint, using: options) else { return nil }
-        self.init(to: connection.endpoint, using: connection.parameters.copy())
+        self.init(core: connection.core)
     }
 
     public struct EstablishmentReport: CustomDebugStringConvertible, Sendable {

@@ -103,6 +103,13 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     private var workQueue: DispatchQueue?
     private var descriptorSocket: Int32 = -1
     private var source: DispatchSourceRead?
+    /* QUIC: the connection as a whole, and its datagrams if that's what the group is for. Else, as
+       Apple's, the group has the first stream itself, and never uses it. */
+    private let tunnel: ConnectionCore?
+    private let datagrams: ConnectionCore?
+    private var first: QUICFlow?             // (on the connection's queue)
+    private var waiting: [NWConnection] = []
+    private var keepAlive: NWConnectionGroup?
 
     public final let descriptor: any NWGroupDescriptor
     public final let parameters: NWParameters
@@ -110,6 +117,26 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     public init(with descriptor: any NWGroupDescriptor, using parameters: NWParameters) {
         self.descriptor = descriptor
         self.parameters = parameters
+        guard parameters.transport == .quic, descriptor is NWMultiplexGroup, let endpoint = descriptor.members.first else {
+            tunnel = nil
+            datagrams = nil
+            return
+        }
+        let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy())
+        core.opensStream = false
+        tunnel = core
+        let sendsDatagrams = (parameters.transportOptions as? NWProtocolQUIC.Options)?.isDatagram == true
+        datagrams = sendsDatagrams ? ConnectionCore(streamOf: core, parameters: parameters.copy()) : nil
+    }
+
+    /* A listener's: a client's QUIC connection. */
+    init(session: QUICSession, parameters: NWParameters) {
+        let core = ConnectionCore(session: session, parameters: parameters)
+        descriptor = NWMultiplexGroup(to: core.endpoint)
+        self.parameters = parameters
+        tunnel = core
+        let sendsDatagrams = (parameters.transportOptions as? NWProtocolQUIC.Options)?.isDatagram == true
+        datagrams = sendsDatagrams ? ConnectionCore(streamOf: core, parameters: parameters.copy()) : nil
     }
 
     final public var state: State { lock.withLock { currentState } }
@@ -123,7 +150,15 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     @preconcurrency
     final public var newConnectionHandler: (@Sendable (NWConnection) -> Void)? {
         get { lock.withLock { newConnection } }
-        set { lock.withLock { newConnection = newValue } }
+        set {
+            let early = lock.withLock { () -> [NWConnection] in
+                newConnection = newValue
+                guard newValue != nil else { return [] }
+                defer { waiting = [] }
+                return waiting
+            }
+            if let newValue { early.forEach { connection in queue?.async { newValue(connection) } } }
+        }
     }
 
     @preconcurrency
@@ -139,6 +174,13 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     final public func send(content: Data?, to endpoint: NWEndpoint? = nil, message: Message = .default,
                            completion: @escaping (NWError?) -> Void) {
         guard let queue else { completion(networkError(ENOTCONN)); return }
+        if let datagrams { return datagrams.send(content: content, context: message, isComplete: true, completion: completion) }
+        if let tunnel {
+            /* (as Apple's: a stream for each message) */
+            let stream = ConnectionCore(streamOf: tunnel, parameters: parameters.copy())
+            stream.start(queue: queue)
+            return stream.send(content: content, context: message, isComplete: true, completion: completion)
+        }
         queue.async { [weak self] in
             guard let self, self.state == .ready, let target = endpoint ?? self.descriptor.members.first else {
                 completion(networkError(EDESTADDRREQ))
@@ -161,9 +203,27 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
         return result < 0 ? networkError() : nil
     }
 
-    final public func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? { nil }
+    final public func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? {
+        guard let tunnel, definition == NWProtocolQUIC.definition else { return nil }
+        switch state {
+        case .ready: return tunnel.quicMetadata
+        case .waiting where !tunnel.isServer: return tunnel.quicMetadata
+        default: return nil
+        }
+    }
 
     final public func extract(connectionTo endpoint: NWEndpoint? = nil, using options: NWProtocolOptions? = nil) -> NWConnection? {
+        if let tunnel {
+            /* (a stream of the connection, which can only be to the one place) */
+            switch state {
+            case .failed, .cancelled: return nil
+            default: break
+            }
+            guard options == nil || options is NWProtocolQUIC.Options else { return nil }
+            let streamParameters = parameters.copy()
+            if let options { streamParameters.transportOptions = options }
+            return NWConnection(core: ConnectionCore(streamOf: tunnel, parameters: streamParameters))
+        }
         guard parameters.transport == .udp,
               let endpoint = endpoint ?? descriptor.members.first,
               !isMulticastEndpoint(endpoint) else { return nil }
@@ -197,6 +257,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
             return true
         }
         guard shouldStart else { return }
+        if let tunnel { return start(tunnel, queue: queue) }
         transition(to: .waiting(networkError(EINPROGRESS)))
         queue.async { [weak self] in self?.openGroup() }
     }
@@ -214,6 +275,82 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
         source?.cancel()
         if descriptor >= 0 { Darwin.close(descriptor) }
         transition(to: .cancelled)
+        if let tunnel {
+            tunnel.queue.async { [self] in
+                first?.writeEnd()
+                first?.close(reset: false)
+                tunnel.session?.onStream = { $0.close(reset: true) }
+            }
+            datagrams?.cancel()
+            tunnel.cancel()
+            lock.withLock { keepAlive = nil }
+        }
+    }
+
+    // MARK: QUIC
+
+    private func start(_ tunnel: ConnectionCore, queue: DispatchQueue) {
+        lock.withLock { keepAlive = self }
+        if tunnel.isServer { transition(to: .waiting(networkError(ENETDOWN))) }
+        tunnel.stateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                /* (as Apple's: a client's group is told of the wait when it's over) */
+                self?.transition(to: .waiting(networkError(ENETDOWN)))
+                self?.transition(to: .ready)
+            case let .waiting(error): self?.transition(to: .waiting(error))
+            case let .failed(error): self?.tunnelFailed(error)
+            default: break
+            }
+        }
+        tunnel.start(queue: queue)
+        datagrams?.start(queue: queue)
+        if datagrams != nil { receiveDatagram() }
+        tunnel.whenSettled { [weak self, weak tunnel] in
+            guard let self, tunnel?.state == .ready, let session = tunnel?.session else { return }
+            if self.datagrams == nil {
+                let flow = QUICFlow(session: session)
+                self.first = flow
+                flow.whenOpen { _ in }
+            }
+            session.onStream = { [weak self] flow in self?.arrived(flow) }
+            session.onDatagram = { [weak self] data in
+                queue.async { self?.received(data, isComplete: true, .init(identifier: "quic", metadata: [NWProtocolQUIC.Metadata(session: session)])) }
+            }
+        }
+    }
+
+    private func arrived(_ flow: QUICFlow) {
+        let connection = NWConnection(core: ConnectionCore(flow: flow, parameters: parameters.copy()))
+        let (handler, queue) = lock.withLock { () -> ((@Sendable (NWConnection) -> Void)?, DispatchQueue?) in
+            if newConnection == nil { waiting.append(connection) }
+            return (newConnection, workQueue)
+        }
+        if let handler { queue?.async { handler(connection) } }
+    }
+
+    private func receiveDatagram() {
+        datagrams?.receive(minimum: 1, maximum: .max, wholeMessage: true) { [weak self] data, context, isComplete, error in
+            guard let self, error == nil else { return }
+            self.received(data, isComplete: isComplete, context ?? .defaultMessage)
+            self.receiveDatagram()
+        }
+    }
+    private func received(_ data: Data?, isComplete: Bool, _ context: NWConnection.ContentContext) {
+        let (handler, reject, maximum) = lock.withLock { (receiveHandler, rejectOversizedMessages, maximumMessageSize) }
+        guard let handler, !(reject && (data?.count ?? 0) > maximum) else { return }
+        let message = Message(identifier: context.identifier, isFinal: context.isFinal, metadata: context.protocolMetadata)
+        message.remoteEndpoint = tunnel?.remoteEndpoint
+        message.localEndpoint = tunnel?.localEndpoint
+        message.path = tunnel?.path
+        message.replyHandler = { [weak self] content, reply in self?.send(content: content, message: reply) { _ in } }
+        handler(message, data, isComplete)
+    }
+
+    private func tunnelFailed(_ error: NWError) {
+        /* (as Apple's: whatever ended a group that was ready, it's EINVAL) */
+        transition(to: .failed(state == .ready ? networkError(EINVAL) : error))
+        lock.withLock { keepAlive = nil }
     }
 
     private let number = NWConnectionGroup.nextNumber()

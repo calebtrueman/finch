@@ -70,6 +70,12 @@ SEC_API sec_protocol_metadata_t _FinchSecProtocolMetadataCreate(void);
 SEC_API OSStatus _FinchSecProtocolMetadataPopulate(sec_protocol_metadata_t metadata,
 	SSLContextRef context, const char *serverName);
 
+/* SecureTransport.c, for SecQUIC.c */
+struct ssl_st;
+SEC_HIDDEN struct ssl_st *_SecTransportStartQUIC(SSLContextRef context, OSStatus *status);
+SEC_HIDDEN void _SecTransportAcceptPeer(SSLContextRef context);
+SEC_HIDDEN OSStatus _SecTransportVerdict(SSLContextRef context);
+
 /* Apple's SPI (SecKeychainPriv.h): a keychain's password changed, old to new. */
 OSStatus SecKeychainChangePassword(SecKeychainRef keychain, UInt32 oldPasswordLength, const void *oldPassword,
     UInt32 newPasswordLength, const void *newPassword);

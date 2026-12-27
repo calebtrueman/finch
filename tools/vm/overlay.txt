@@ -70,6 +70,8 @@ build/userland/finch-network-framer-test /usr/local/bin/finch-network-framer-tes
 build/userland/finch-network-structured-test /usr/local/bin/finch-network-structured-test
 build/userland/finch-network-tls-listener-test /usr/local/bin/finch-network-tls-listener-test
 build/userland/finch-ssl-server-auth-test /usr/local/bin/finch-ssl-server-auth-test
+build/userland/finch-network-quic-test /usr/local/bin/finch-network-quic-test
+build/userland/finch-quic-engine-test /usr/local/bin/finch-quic-engine-test
 build/userland/finch-dlopen /usr/local/bin/finch-dlopen
 build/userland/finch-pam-test /usr/local/bin/finch-pam-test
 build/userland/finch-compression-test /usr/local/bin/finch-compression-test

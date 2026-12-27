@@ -42,7 +42,8 @@ public class NetworkChannel<ApplicationProtocol>: CustomDebugStringConvertible, 
             switch state {
             case .setup: self = .setup
             case let .waiting(error): self = .waiting(error)
-            case .preparing: self = .preparing
+            /* (as Apple's: a QUIC connection waits for the network to be up) */
+            case .preparing: self = ApplicationProtocol.self == QUIC.self ? .waiting(networkError(ENETDOWN)) : .preparing
             case .ready: self = .ready
             case let .failed(error): self = .failed(error)
             case .cancelled: self = .cancelled
@@ -53,9 +54,12 @@ public class NetworkChannel<ApplicationProtocol>: CustomDebugStringConvertible, 
     final let connection: NWConnection
     final let handlers = HandlerQueue()
     private let lock = NSLock()
-    private var isStarted = false
+    private var isStarted: Bool
 
-    init(_ connection: NWConnection) { self.connection = connection }
+    init(_ connection: NWConnection, isStarted: Bool = false) {
+        self.connection = connection
+        self.isStarted = isStarted
+    }
     deinit { close() }
 
     public var id: String { String(connection.name.dropFirst()) }
@@ -149,7 +153,7 @@ extension NetworkChannel: Identifiable, Hashable {
 }
 
 final public class NetworkConnection<ApplicationProtocol>: NetworkChannel<ApplicationProtocol>, @unchecked Sendable where ApplicationProtocol: NetworkProtocolOptions {
-    override init(_ connection: NWConnection) { super.init(connection) }
+    init(_ connection: NWConnection) { super.init(connection) }
 
     public var currentPath: NWPath? { connection.currentPath }
     public var localEndpoint: NWEndpoint? { connection.core.localEndpoint }
@@ -158,13 +162,20 @@ final public class NetworkConnection<ApplicationProtocol>: NetworkChannel<Applic
 
     @discardableResult
     public func onStateUpdate(@_inheritActorContext _ handler: @escaping @isolated(any) @Sendable (_ connection: NetworkConnection<ApplicationProtocol>, _ state: NetworkChannel<ApplicationProtocol>.State) -> Void) -> Self {
+        let isLate = ApplicationProtocol.self == QUIC.self && !connection.core.isServer
         connection.stateUpdateHandler = { [weak self] state in
+            /* (as Apple's: a QUIC client is told of the wait when it's over) */
+            if isLate, state == .preparing { return }
+            if isLate, state == .ready { self?.handlers.add { [weak self] in if let self { await handler(self, State(.preparing)) } } }
             self?.handlers.add { [weak self] in if let self { await handler(self, State(state)) } }
         }
         return self
     }
 
-    fileprivate convenience init(_ endpoint: NWEndpoint, _ parameters: NWParameters) { self.init(NWConnection(to: endpoint, using: parameters)) }
+    fileprivate convenience init(_ endpoint: NWEndpoint, _ parameters: NWParameters) {
+        self.init(NWConnection(to: endpoint, using: parameters))
+        connection.core.opensStream = ApplicationProtocol.self != QUIC.self
+    }
     fileprivate static func endpoint(of provider: any Connectable) -> NWEndpoint {
         guard let provider = provider as? any EndpointProvider else { preconditionFailure("\(type(of: provider)) has no endpoint to connect to") }
         return provider.nwEndpoint

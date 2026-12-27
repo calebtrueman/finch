@@ -88,6 +88,9 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     private var _service: Service?
     private var workQueue: DispatchQueue?
     private var descriptor: Int32 = -1
+    private var quicPort: QUICPort?
+    /* NetworkListener's: each QUIC connection as a whole. */
+    var sessionHandler: (@Sendable (NWConnection) -> Void)?
     private var acceptSource: DispatchSourceRead?
     private var dnsService: UnsafeMutableRawPointer?
     private var dnsReadSource: DispatchSourceRead?
@@ -105,8 +108,8 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     public static let InfiniteConnectionLimit = Int.max
 
     public init(using parameters: NWParameters, on port: NWEndpoint.Port = .any) throws {
-        guard parameters.transport == .tcp || parameters.transport == .udp else { throw networkError(EPROTONOSUPPORT) }
-        guard parameters.transport == .tcp || parameters.tlsOptions == nil else { throw NWError.tls(errSSLBadConfiguration) }
+        guard [.tcp, .udp, .quic].contains(parameters.transport) else { throw networkError(EPROTONOSUPPORT) }
+        guard parameters.transport != .udp || parameters.tlsOptions == nil else { throw NWError.tls(errSSLBadConfiguration) }
         guard !parameters.hasUnsupportedRoutingPolicy else { throw networkError(EOPNOTSUPP) }
         self.parameters = parameters
         requestedPort = port
@@ -207,6 +210,10 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         dnsSource?.cancel()
         if dnsSource == nil { finchDNSCancel(dnsService) }
         if fd >= 0 { Darwin.close(fd) }
+        lock.withLock { () -> QUICPort? in
+            defer { quicPort = nil }
+            return quicPort
+        }?.close()
         let removal = lock.withLock { () -> (NWEndpoint, (@Sendable (ServiceRegistrationChange) -> Void)?, DispatchQueue?)? in
             defer { registeredEndpoint = nil }
             guard let endpoint = registeredEndpoint else { return nil }
@@ -243,7 +250,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     private func openListener() {
         var chosenError: Int32 = EADDRNOTAVAIL
         for address in listenerAddresses() {
-            let isDatagram = parameters.transport == .udp
+            let isDatagram = parameters.transport != .tcp
             let protocolType = address.family == AF_UNIX ? 0 : isDatagram ? IPPROTO_UDP : IPPROTO_TCP
             let fd = socket(address.family, isDatagram ? SOCK_DGRAM : SOCK_STREAM, protocolType)
             guard fd >= 0 else { chosenError = errno; continue }
@@ -262,7 +269,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             }
             setSocketNonblocking(fd)
             /* (each UDP peer gets a socket of its own on this port) */
-            if isDatagram { Self.allowSharing(fd) }
+            if parameters.transport == .udp { Self.allowSharing(fd) }
             guard let local = socketEndpoint(fd, peer: false) else {
                 chosenError = EADDRNOTAVAIL
                 Darwin.close(fd)
@@ -290,7 +297,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             }
             guard accepted else { Darwin.close(fd); return }
             transition(to: .ready)
-            beginAccepting(fd)
+            if parameters.transport == .quic { beginQUIC(fd) } else { beginAccepting(fd) }
             beginServiceRegistration()
             return
         }
@@ -318,6 +325,43 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         source.setEventHandler { [weak self] in self?.acceptConnections() }
         acceptSource = source
         source.resume()
+    }
+
+    /* All of its connections are on the one socket, which is the port's from now on. */
+    private func beginQUIC(_ fd: Int32) {
+        guard let options = parameters.transportOptions as? NWProtocolQUIC.Options else { return }
+        let isLocal = parameters.acceptLocalOnly
+        lock.withLock {
+            guard descriptor == fd else { return }
+            descriptor = -1
+            quicPort = QUICPort(descriptor: fd, options: options,
+                                admits: { [weak self] peer in (!isLocal || isOnLocalLink(peer)) && self?.takeFromLimit() == true },
+                                arrived: { [weak self] session in
+                                    guard let self, let queue = self.queue else { return session.queue.async { session.close() } }
+                                    queue.async { self.deliver(session) }
+                                })
+        }
+    }
+
+    private func deliver(_ session: QUICSession) {
+        let (group, whole, single) = lock.withLock { (groupHandler, sessionHandler, connectionHandler) }
+        if let group { return group(NWConnectionGroup(session: session, parameters: parameters.copy())) }
+        if let whole { return whole(NWConnection(core: ConnectionCore(session: session, parameters: parameters.copy()))) }
+        guard let single else { return session.queue.async { session.close() } }
+        /* A connection for the whole, on a stream of this side's or on the datagrams, and then one
+           for each stream of the client's. */
+        let options = parameters.transportOptions as? NWProtocolQUIC.Options
+        let flow = QUICFlow(session: session, unidirectional: options?.direction == .unidirectional, datagrams: options?.isDatagram == true)
+        single(NWConnection(core: ConnectionCore(flow: flow, ownsSession: true, parameters: parameters.copy())))
+        session.queue.async { [weak self] in
+            session.onStream = { [weak self] stream in
+                guard let self, let queue = self.queue else { return stream.close(reset: true) }
+                queue.async {
+                    guard let handler = self.lock.withLock({ self.connectionHandler }) else { return session.queue.async { stream.close(reset: true) } }
+                    handler(NWConnection(core: ConnectionCore(flow: stream, parameters: self.parameters.copy())))
+                }
+            }
+        }
     }
 
     private func beginServiceRegistration() {
@@ -522,6 +566,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 stateHandler = nil
                 connectionHandler = nil
                 groupHandler = nil
+                sessionHandler = nil
                 registrationHandler = nil
                 keepAlive = nil
             }

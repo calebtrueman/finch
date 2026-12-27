@@ -9,6 +9,9 @@
  * kSSLSessionOptionBreakOnServerAuth (or ClientAuth) the handshake stops once there with
  * errSSLPeerAuthCompleted, for the caller to judge them itself (SSLCopyPeerTrust), and
  * goes on at the next SSLHandshake. DTLS isn't offered.
+ *
+ * SecQUIC.c uses a context for QUIC's TLS: the same settings and judging, but TLS 1.3 only
+ * and with the QUIC transport in place of the I/O functions.
  */
 #include "SecInternal.h"
 #include <openssl/err.h>
@@ -47,7 +50,20 @@ struct SSLContext {
 	OSStatus ioStatus;         /* the I/O functions' last status */
 	bool judged;               /* the server's certificates, during the handshake */
 	OSStatus verdict;
+	bool quic, answered;       /* QUIC: the client's own judge has accepted the server */
 };
+
+/* (the SSL's app data is the QUIC transport's when there is one) */
+static int
+context_index(void)
+{
+	static int index;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
+	});
+	return index;
+}
 
 static void
 context_free(CFTypeRef o)
@@ -801,7 +817,7 @@ apply_ciphers(struct SSLContext *c)
 static int
 client_certificate(SSL *ssl, X509 **certificate, EVP_PKEY **privateKey)
 {
-	struct SSLContext *c = SSL_get_app_data(ssl);
+	struct SSLContext *c = SSL_get_ex_data(ssl, context_index());
 	if (!c || !c->clientIdentityCallback)
 		return 0;
 	CFArrayRef certificates = NULL;
@@ -851,8 +867,10 @@ select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength,
 	const unsigned char *offered, unsigned int offeredLength, void *context)
 {
 	struct SSLContext *c = context;
+	/* (QUIC has no connection without a protocol both sides know: RFC 9001, 8.1) */
+	int none = c && c->quic ? SSL_TLSEXT_ERR_ALERT_FATAL : SSL_TLSEXT_ERR_NOACK;
 	if (!c || !c->alpn || CFArrayGetCount(c->alpn) == 0)
-		return SSL_TLSEXT_ERR_NOACK;
+		return none;
 	unsigned char supported[1024];
 	size_t at = 0;
 	for (CFIndex i = 0; i < CFArrayGetCount(c->alpn); i++) {
@@ -872,7 +890,7 @@ select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength,
 	int status = SSL_select_next_proto(&selected, &selectedLength, supported, (unsigned int)at,
 	    offered, offeredLength);
 	if (status != OPENSSL_NPN_NEGOTIATED)
-		return SSL_TLSEXT_ERR_NOACK;
+		return none;
 	*out = selected;
 	*outLength = selectedLength;
 	return SSL_TLSEXT_ERR_OK;
@@ -917,8 +935,14 @@ verify_peer(X509_STORE_CTX *store, void *info)
 	struct SSLContext *c = info;
 	if (c->side != kSSLClientSide)
 		return 1;
-	if (c->options[kSSLSessionOptionBreakOnServerAuth])
-		return c->authReported ? 1 : SSL_set_retry_verify(c->ssl);
+	if (c->options[kSSLSessionOptionBreakOnServerAuth]) {
+		/* (more of the handshake may come, and bring us here again, before QUIC's judge answers) */
+		if (c->quic ? c->answered : c->authReported)
+			return 1;
+		if (c->quic)
+			c->authReported = true;
+		return SSL_set_retry_verify(c->ssl);
+	}
 	c->verdict = judge_peer(c);
 	c->judged = true;
 	if (!c->verdict)
@@ -968,7 +992,7 @@ setup(struct SSLContext *c)
 		               NULL);
 	if (c->side == kSSLServerSide && c->clientAuth != kNeverAuthenticate)
 		SSL_set_verify_result(c->ssl, X509_V_OK);
-	SSL_set_app_data(c->ssl, c);
+	SSL_set_ex_data(c->ssl, context_index(), c);
 	if (c->fallbackAttempt)
 		SSL_set_mode(c->ssl, SSL_MODE_SEND_FALLBACK_SCSV);
 	apply_ciphers(c);
@@ -1016,15 +1040,38 @@ setup(struct SSLContext *c)
 	} else if (c->side == kSSLServerSide) {
 		return errSSLBadConfiguration;
 	}
-	BIO *bio = BIO_new(io_method);
-	BIO_set_data(bio, c);
-	SSL_set_bio(c->ssl, bio, bio);
+	if (!c->quic) {
+		BIO *bio = BIO_new(io_method);
+		BIO_set_data(bio, c);
+		SSL_set_bio(c->ssl, bio, bio);
+	}
 	if (c->side == kSSLServerSide)
 		SSL_set_accept_state(c->ssl);
 	else
 		SSL_set_connect_state(c->ssl);
 	return noErr;
 }
+
+/* The context's TLS for a QUIC connection, not yet started; NULL with a status if it can't be. */
+SSL *
+_SecTransportStartQUIC(SSLContextRef context, OSStatus *status)
+{
+	struct SSLContext *c = CTX(context);
+	*status = errSSLBadConfiguration;
+	if (c->ssl || openssl_version(c->maxVersion) < TLS1_3_VERSION)
+		return NULL;
+	c->quic = true;
+	c->minVersion = c->maxVersion = kTLSProtocol13;
+	*status = setup(c);
+	c->state = kSSLHandshake;
+	return *status ? NULL : c->ssl;
+}
+
+/* The app's judge has accepted the server's certificates. */
+void _SecTransportAcceptPeer(SSLContextRef context) { CTX(context)->answered = true; }
+
+/* What was wrong with the peer's certificates, if they were judged here. */
+OSStatus _SecTransportVerdict(SSLContextRef context) { return CTX(context)->verdict; }
 
 /* What an OpenSSL result is as a Secure Transport status. */
 static OSStatus

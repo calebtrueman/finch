@@ -1,0 +1,32 @@
+ok one stream there and back
+ok a megabyte, past every window
+ok 400 streams, 100 at a time
+ok 5% lost
+ok 20% lost, repeats, out of order
+ok 10% damaged
+ok after a retry
+ok the retry was sent
+ok the server hears nothing until its certificate is judged
+ok and goes on when it's accepted
+ok refused
+ok with bad_certificate
+ok self-signed: refused by SecTrust
+ok a client's certificate accepted
+ok after the server asked
+ok a client's certificate refused
+ok and the server's app hears none of its data
+ok no protocol in common
+ok stream numbers
+ok a stream opens those before it
+ok reset, stop and one-way
+ok no datagrams unless both take them
+ok the app's error and reason
+ok a peer that doesn't read isn't sent more
+ok until it does
+usable datagram 1197
+ok datagrams up to that long
+ok come
+ok both end when idle for the shorter timeout
+ok but not when kept alive
+ok a forgotten connection is reset
+all good

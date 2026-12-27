@@ -87,7 +87,7 @@ all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
-all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
+all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
 all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
@@ -476,13 +476,20 @@ $(OUT)/finch-ssl-server-auth-test: ssl-server-auth-test.c network-test-identity.
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -o $@ ssl-server-auth-test.c network-test-identity.c ../../build/obj/corecrypto-openssl/libssl.a ../../build/obj/corecrypto-openssl/libcrypto.a -framework Security -framework CoreFoundation
 
+# Security's QUIC engine through bad networks; Finch only.
+all: $(OUT)/finch-quic-engine-test
+$(OUT)/finch-quic-engine-test: quic-engine-test.c network-test-identity.c ../Security/SecQUIC_Finch.h ../../build/obj/corecrypto-openssl/libcrypto.a
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -o $@ quic-engine-test.c network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a -framework Security -framework Network -framework CoreFoundation
+
 # A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
-$(OUT)/finch-network-tls-listener-test: network-tls-listener-test.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
-	@mkdir -p $(OUT)/network-main/network-tls-listener-test
-	cp network-tls-listener-test.swift $(OUT)/network-main/network-tls-listener-test/main.swift
-	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/network-test-identity.o
-	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/network-tls-listener-test/main.swift network-test-support.swift $(OUT)/network-main/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
-	codesign -f -s - -i org.finch.test.network-tls-listener $@
+# QUIC, in this process and with another that has the system's own frameworks: likewise.
+$(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
+	@mkdir -p $(OUT)/network-main/$*
+	cp $*.swift $(OUT)/network-main/$*/main.swift
+	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/$*/network-test-identity.o
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift network-test-support.swift $(OUT)/network-main/$*/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
+	codesign -f -s - -i org.finch.test.$* $@
 
 # Combine (Finch's from OpenCombine, docs/design/COMBINE.md): same output against Apple's and Finch's.
 $(OUT)/finch-combine-test: combine-test.swift

@@ -257,7 +257,7 @@ OSStatus _FinchSecProtocolMetadataPopulate(sec_protocol_metadata_t object, SSLCo
 	const char *name = serverName;
 	if (!name) {
 		size_t length = sizeof(peerName) - 1;
-		if (SSLGetPeerDomainName(context, peerName, &length) == noErr && length < sizeof(peerName)) {
+		if (SSLGetPeerDomainName(context, peerName, &length) == noErr && length && length < sizeof(peerName)) {
 			peerName[length] = '\0';
 			name = peerName;
 		}

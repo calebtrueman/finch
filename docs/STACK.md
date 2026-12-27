@@ -125,6 +125,8 @@ flowchart TB
     dav1d["dav1d<br/>(static)"]:::upstream
     libhevc["libfinch_hevc, over libhevc<br/>(optional, off by default)"]:::upstream
     nghttp2["nghttp2<br/>(static)"]:::upstream
+    network["Network"]:::finch
+    ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     jsc["JavaScriptCore,<br/>with WTF and bmalloc"]:::apple
     objc["libobjc"]:::apple
@@ -152,6 +154,8 @@ flowchart TB
     foundation --> cf --> icu
     foundation --> security --> openssl
     foundation --> nghttp2
+    network --> foundation
+    network --> security --> ngtcp2 --> openssl
     security --> cf
     jsc --> foundation
     jsc --> icu
@@ -184,7 +188,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, DataDetection, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1 and HTTP/2 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
-| Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL, swift-crypto) | Keys, certificates, trust, keychains, code signatures ([design](design/SECURITY.md)) |
+| Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL and ngtcp2 static, swift-crypto) | Keys, certificates, trust, keychains, code signatures, TLS and QUIC ([design](design/SECURITY.md)) |
 | Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |
 | Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1; Finch for the frameworks' overlays | The Swift halves of CoreAudio, CoreMedia and others in `userland/swift/overlays` |

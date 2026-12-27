@@ -1,6 +1,6 @@
 # Network.framework
 
-Date: 2026-12-26
+Date: 2026-12-27
 
 ## What this covers
 
@@ -65,6 +65,40 @@ count is zero.
   interface subnets. `requiredLocalEndpoint`, local endpoint reuse, service class, and TCP
   socket options are applied to sockets.
 
+## QUIC
+
+`QUICSession.swift` has QUIC connections, over Security's engine ([SECURITY.md](SECURITY.md), "QUIC").
+A session is one QUIC connection; its streams, and its datagrams, are flows, which the connection
+engine uses as it uses sockets, so that WebSocket and framers also go over a stream. Everything of one
+session happens on one queue. A client has a UDP socket of its own; all of a listener's connections
+share the listener's, told apart by the connection IDs in the packets.
+
+- An `NWConnection` with QUIC parameters has a connection with one stream. A listener's
+  `newConnectionHandler` gets a connection for the client as a whole and then one for each stream.
+- An `NWConnectionGroup` with an `NWMultiplexGroup`, and the groups of `newConnectionGroupHandler`, have
+  many: `NWConnection(from:)` opens a stream, inbound ones come to the group's `newConnectionHandler`, and
+  `send` uses a stream for each message, as Apple's. The QUIC connection closes, with the group's
+  `applicationError`, once the group is cancelled and the last of its streams is.
+- Streams in one or both directions, datagrams (`isDatagram`), stream and connection errors, limits,
+  idle timeouts, keepalives, the `nw_quic_*` functions, and `NetworkConnection<QUIC>` with `openStream`,
+  `inboundStreams` and `datagrams`.
+- The peer may open another stream for each that both sides and the app have finished with.
+
+`network-quic-test` compares all this with Apple's, then runs a second process with the system's own
+frameworks as the server and as the client: on a Mac, Finch's QUIC with Apple's, both ways.
+
+What differs from Apple's, on purpose:
+
+- `NWConnection(from:using:)` takes any QUIC options and uses their direction and `isDatagram`; Apple's
+  fails with `ENETDOWN` unless they are the group's own. Extracting before the group is ready works too.
+- A group's datagrams come to its receive handler. (Apple's were not seen to arrive there.)
+- Writing on a stream that only the peer writes fails that stream with `EPIPE`; Apple's ends the whole
+  connection.
+- `applicationError` keeps the reason the app gave, and the peer of a single connection reads its code.
+  `keepAlive` reads back what was set, and `.on` keeps to the shorter idle timeout.
+- A message left incomplete doesn't hold back the next with another context.
+- Not done: migration to another path, resumption and 0-RTT. `preferred address` is ignored.
+
 ## Limits
 
 - Application-service discovery and its encrypted local-device connection require an
@@ -82,9 +116,7 @@ count is zero.
   proxy configurations are not applied. A connection or listener that requests one of
   these unsupported rules fails with `EOPNOTSUPP`. Direct sockets do not apply system
   proxy settings.
-- QUIC: options and metadata hold their settings, but the tree's OpenSSL is built without
-  QUIC, so a connection whose stack names it fails with `EPROTONOSUPPORT`, as do opening a
-  stream and `datagrams`. Raw Ethernet channels report `EOPNOTSUPP` when started.
+- Raw Ethernet channels report `EOPNOTSUPP` when started.
 - `NetworkBrowser` and Bonjour listeners of the structured API have not been compared with
   macOS's, since that would advertise on the local network.
 - `URLSessionConfiguration.proxyConfigurations` is absent: Finch's URL loading has no
@@ -112,7 +144,7 @@ use only this machine's loopback interface; TLS identities are made for each run
 TMPDIR="$PWD/build/tmp" userland/Network/build.sh
 for t in network-test network-c-test network-c-protocols-test network-loopback-test \
          network-websocket-test network-framer-test network-structured-test \
-         network-tls-listener-test network-stress-test; do
+         network-tls-listener-test network-quic-test network-stress-test; do
     TMPDIR="$PWD/build/tmp" make -C userland/tests ../../build/userland/finch-$t
     TMPDIR="$PWD/build/tmp" tools/host-tests.sh $t
 done

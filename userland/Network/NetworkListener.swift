@@ -104,7 +104,8 @@ final public class NetworkListener<ApplicationProtocol>: @unchecked Sendable, Cu
         }
         guard isFirst else { throw networkError(ECANCELED) }
         let (connections, arrivals) = AsyncThrowingStream<NWConnection, any Error>.makeStream()
-        listener.newConnectionHandler = { arrivals.yield($0) }
+        if ApplicationProtocol.self == QUIC.self { listener.sessionHandler = { arrivals.yield($0) } }
+        else { listener.newConnectionHandler = { arrivals.yield($0) } }
         listener.stateUpdateHandler = { [weak self] state in
             if let self, let update = self.lock.withLock({ self.stateHandler }) {
                 self.handlers.add { [weak self] in if let self { await update(self, State(state)) } }
@@ -116,6 +117,7 @@ final public class NetworkListener<ApplicationProtocol>: @unchecked Sendable, Cu
         defer {
             listener.stateUpdateHandler = nil
             listener.newConnectionHandler = nil
+            listener.sessionHandler = nil
             listener.cancel()
         }
         try await withThrowingDiscardingTaskGroup { group in

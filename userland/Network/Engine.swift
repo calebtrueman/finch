@@ -53,7 +53,29 @@ class ProtocolLayer {
 
 // MARK: - The socket
 
-final class SocketTransport {
+/* What the layers stand on: a socket, or a stream of a QUIC connection. */
+class ContentTransport {
+    let isDatagram: Bool
+    var onRead: ((UnsafeRawBufferPointer) -> Void)?
+    var onEnd: (() -> Void)?
+    var onError: ((Int32, _ writing: Bool) -> Void)?
+    var sentBytes: UInt64 = 0
+    var receivedBytes: UInt64 = 0
+    /* The end is about to follow what is being read, so the app gets them together. */
+    var endFollows = false
+    init(isDatagram: Bool) { self.isDatagram = isDatagram }
+
+    func startReading() {}
+    var isPaused = false
+    func write(_ data: Data) {}
+    func writeEnd() {}
+    /* Calls back once everything written so far has left. */
+    func whenWritten(_ handler: @escaping () -> Void) {}
+    func flush() {}
+    func close(reset: Bool = false) {}
+}
+
+final class SocketTransport: ContentTransport {
     private enum Output {
         case data(Data)
         case marker(() -> Void)
@@ -61,7 +83,6 @@ final class SocketTransport {
     }
 
     let descriptor: Int32
-    let isDatagram: Bool
     private let queue: DispatchQueue
     private var readSource: DispatchSourceRead?
     private var readSuspended = false
@@ -71,16 +92,10 @@ final class SocketTransport {
     private var output: [Output] = []
     private var outputStart = 0
 
-    var onRead: ((UnsafeRawBufferPointer) -> Void)?
-    var onEnd: (() -> Void)?
-    var onError: ((Int32, _ writing: Bool) -> Void)?
-    private(set) var sentBytes: UInt64 = 0
-    private(set) var receivedBytes: UInt64 = 0
-
     init(descriptor: Int32, isDatagram: Bool, queue: DispatchQueue) {
         self.descriptor = descriptor
-        self.isDatagram = isDatagram
         self.queue = queue
+        super.init(isDatagram: isDatagram)
     }
 
     /* The descriptor closes once every source on it has finished with it. */
@@ -104,7 +119,7 @@ final class SocketTransport {
         source.resume()
     }
 
-    func startReading() {
+    override func startReading() {
         guard !isClosed, readSource == nil else { return }
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         readSource = source
@@ -114,7 +129,7 @@ final class SocketTransport {
         source.resume()
     }
 
-    var isPaused: Bool {
+    override var isPaused: Bool {
         get { readSuspended }
         set {
             guard let readSource, newValue != readSuspended else { return }
@@ -156,15 +171,14 @@ final class SocketTransport {
         }
     }
 
-    func write(_ data: Data) {
+    override func write(_ data: Data) {
         guard !isClosed, isDatagram || !data.isEmpty else { return }
         output.append(.data(data))
     }
-    func writeEnd() { output.append(.end) }
-    /* Calls back once everything written so far is with the kernel. */
-    func whenWritten(_ handler: @escaping () -> Void) { output.append(.marker(handler)) }
+    override func writeEnd() { output.append(.end) }
+    override func whenWritten(_ handler: @escaping () -> Void) { output.append(.marker(handler)) }
 
-    func flush() {
+    override func flush() {
         while !isClosed, outputStart < output.count {
             switch output[outputStart] {
             case let .marker(handler):
@@ -205,7 +219,7 @@ final class SocketTransport {
         }
     }
 
-    func close(reset: Bool = false) {
+    override func close(reset: Bool = false) {
         guard !isClosed else { return }
         flush()
         stopReading()
@@ -277,7 +291,14 @@ final class ConnectionCore: @unchecked Sendable {
 
     // On the connection's queue only.
     private var attempt = 0
-    private var transport: SocketTransport?
+    private var transport: ContentTransport?
+    private(set) var session: QUICSession?
+    private var flow: QUICFlow?              // given: a stream of a QUIC connection made already
+    /* False for one that is a QUIC connection as a whole, whose streams are opened apart. */
+    var opensStream = true
+    private var ownsSession = true
+    private var tunnel: ConnectionCore?      // the QUIC connection to open a stream on, until it's open
+    weak var datagramChannel: AnyObject?
     private var acceptedDescriptor: Int32?
     private var nextAddresses: ArraySlice<NetworkSocketAddress>?
     private var firstDatagrams: [Data]
@@ -303,13 +324,12 @@ final class ConnectionCore: @unchecked Sendable {
     private var sentContent: UInt64 = 0
     private let tcpMetadata = NWProtocolTCP.Metadata()
     private let udpMetadata = NWProtocolUDP.Metadata()
-    let quicMetadata = NWProtocolQUIC.Metadata()
+    let quicMetadata: NWProtocolQUIC.Metadata
     private var endWritten = false, endRead = false, bothEnded = false
     private let ipMetadata = NWProtocolIP.Metadata()
 
     /* (how much an app that isn't receiving can have waiting before the socket is left alone) */
     private static let bufferLimit = 512 * 1024
-    private static let onQueue = DispatchSpecificKey<ObjectIdentifier>()
     private static let serial = DispatchQueue(label: "com.finch.network.connection.unused")
 
     init(endpoint: NWEndpoint, parameters: NWParameters, acceptedSocket: Int32? = nil, firstDatagrams: [Data] = []) {
@@ -319,10 +339,57 @@ final class ConnectionCore: @unchecked Sendable {
         isServer = acceptedSocket != nil
         self.firstDatagrams = firstDatagrams
         queue = DispatchQueue(label: "com.finch.network.connection")
-        queue.setSpecific(key: Self.onQueue, value: ObjectIdentifier(self))
+        quicMetadata = NWProtocolQUIC.Metadata()
+        QUICSession.mark(queue)
     }
 
-    deinit { if let acceptedDescriptor { Darwin.close(acceptedDescriptor) } }
+    /* A stream of a QUIC connection, or its datagrams. */
+    init(flow: QUICFlow, ownsSession: Bool = false, parameters: NWParameters) {
+        self.ownsSession = ownsSession
+        endpoint = flow.session.remoteEndpoint ?? .hostPort(host: "0.0.0.0", port: 0)
+        self.parameters = parameters
+        isServer = flow.session.isServer
+        firstDatagrams = []
+        queue = flow.session.queue
+        session = flow.session
+        self.flow = flow
+        quicMetadata = NWProtocolQUIC.Metadata(flow: flow)
+        _localEndpoint = flow.session.localEndpoint
+        _remoteEndpoint = flow.session.remoteEndpoint
+    }
+    /* A stream to be opened on a QUIC connection that may not be ready yet. */
+    init(streamOf tunnel: ConnectionCore, parameters: NWParameters) {
+        endpoint = tunnel.endpoint
+        self.parameters = parameters
+        isServer = tunnel.isServer
+        firstDatagrams = []
+        queue = tunnel.queue
+        quicMetadata = NWProtocolQUIC.Metadata()
+        self.tunnel = tunnel
+        ownsSession = false
+    }
+    /* A whole QUIC connection, with no stream of its own. */
+    init(session: QUICSession, parameters: NWParameters) {
+        endpoint = session.remoteEndpoint ?? .hostPort(host: "0.0.0.0", port: 0)
+        self.parameters = parameters
+        isServer = session.isServer
+        firstDatagrams = []
+        queue = session.queue
+        self.session = session
+        quicMetadata = NWProtocolQUIC.Metadata(session: session)
+        opensStream = false
+        _localEndpoint = session.localEndpoint
+        _remoteEndpoint = session.remoteEndpoint
+    }
+
+    deinit {
+        if let acceptedDescriptor { Darwin.close(acceptedDescriptor) }
+        guard let session else { return }
+        queue.async { [flow, ownsSession] in
+            flow?.close(reset: true)
+            if ownsSession { session.release() }
+        }
+    }
 
     // MARK: What the app sees
 
@@ -414,10 +481,10 @@ final class ConnectionCore: @unchecked Sendable {
         set(.preparing)
 
         guard !parameters.hasUnsupportedRoutingPolicy else { return fail(networkError(EOPNOTSUPP), permanently: true) }
-        /* (OpenSSL is built without QUIC, and Secure Transport here has no DTLS) */
-        if parameters.transport == .quic || parameters.applicationProtocols.contains(where: { $0 is NWProtocolQUIC.Options }) {
-            return fail(networkError(EPROTONOSUPPORT), permanently: true)
-        }
+        if parameters.applicationProtocols.contains(where: { $0 is NWProtocolQUIC.Options }) { return fail(networkError(EPROTONOSUPPORT), permanently: true) }
+        if let tunnel { return open(on: tunnel) }
+        if flow != nil || (session != nil && isServer) { return join() }
+        /* (Secure Transport here has no DTLS) */
         if parameters.transport == .udp && parameters.tlsOptions != nil { return fail(.tls(errSSLBadConfiguration), permanently: true) }
 
         if let descriptor = acceptedDescriptor {
@@ -442,6 +509,70 @@ final class ConnectionCore: @unchecked Sendable {
         }
     }
 
+    /* The QUIC connection is there already, or being made. */
+    private func join() {
+        guard let session else { return }
+        let current = attempt
+        let settled: (NWError?) -> Void = { [weak self] error in
+            guard let self, self.attempt == current, !self.isStopping else { return }
+            if let error { return self.fail(error, permanently: true) }
+            if let flow = self.flow { self.adopt(flow) } else { self.stand(on: session) }
+        }
+        if let flow { flow.whenOpen(settled) } else { session.whenSettled(settled) }
+    }
+
+    private func open(on tunnel: ConnectionCore) {
+        tunnel.whenSettled { [self, tunnel] in
+            guard !isStopping, state == .preparing, flow == nil else { return }
+            self.tunnel = nil
+            guard tunnel.state == .ready, let session = tunnel.session else { return fail(networkError(ENETDOWN), permanently: true) }
+            let options = parameters.transportOptions as? NWProtocolQUIC.Options
+            let flow = QUICFlow(session: session, unidirectional: options?.direction == .unidirectional, datagrams: options?.isDatagram == true)
+            self.flow = flow
+            self.session = session
+            quicMetadata.begin(session, flow)
+            join()
+        }
+    }
+
+    /* Ready with the connection alone. */
+    private func stand(on session: QUICSession) {
+        lock.withLock {
+            _localEndpoint = session.localEndpoint
+            _remoteEndpoint = session.remoteEndpoint
+        }
+        session.whenEnded { [weak self, weak session] error in if let self, self.session === session { self.fail(error) } }
+        becomeReady()
+    }
+
+    /* A new QUIC connection on a connected UDP socket. */
+    private func beginQUIC(_ descriptor: Int32, attempt current: Int, rest: ArraySlice<NetworkSocketAddress>) {
+        guard let options = parameters.transportOptions as? NWProtocolQUIC.Options else { return fail(networkError(EINVAL), permanently: true) }
+        let session: QUICSession
+        do { session = try QUICSession(descriptor: descriptor, options: options, serverName: resolvedHost, queue: queue) }
+        catch { return fail(error as? NWError ?? networkError(EIO), permanently: true) }
+        self.session = session
+        quicMetadata.begin(session)
+        session.whenSettled { [weak self, weak session] error in
+            guard let self, let session, self.attempt == current, !self.isStopping else { return }
+            if let error {
+                /* (nobody there: another of its addresses may do) */
+                if case let .posix(code) = error, [.ECONNREFUSED, .ETIMEDOUT, .EHOSTUNREACH, .ENETUNREACH].contains(code) {
+                    return self.tryAddresses(rest, attempt: current, lastError: code.rawValue)
+                }
+                return self.fail(error)
+            }
+            guard self.opensStream else { return self.stand(on: session) }
+            let flow = QUICFlow(session: session, unidirectional: options.direction == .unidirectional, datagrams: options.isDatagram)
+            self.quicMetadata.begin(session, flow)
+            flow.whenOpen { [weak self] error in
+                guard let self, self.attempt == current, !self.isStopping else { return }
+                if let error { self.fail(error) } else { self.adopt(flow) }
+            }
+        }
+        session.begin()
+    }
+
     /* Gives up on the address being tried and goes on to the next. */
     func tryNextEndpoint() {
         queue.async { [self] in
@@ -449,13 +580,14 @@ final class ConnectionCore: @unchecked Sendable {
             attempt += 1
             transport?.close()
             transport = nil
+            closeSession()
             tryAddresses(next, attempt: attempt, lastError: ECANCELED)
         }
     }
 
     private var socketType: Int32 {
         switch parameters.transport {
-        case .udp: return SOCK_DGRAM
+        case .udp, .quic: return SOCK_DGRAM
         case .customIP: return SOCK_RAW
         default: return SOCK_STREAM
         }
@@ -473,7 +605,7 @@ final class ConnectionCore: @unchecked Sendable {
         nextAddresses = rest
         let wire: Int32
         switch parameters.transport {
-        case .udp: wire = IPPROTO_UDP
+        case .udp, .quic: wire = IPPROTO_UDP
         case let .customIP(number): wire = Int32(number)
         default: wire = IPPROTO_TCP
         }
@@ -492,6 +624,11 @@ final class ConnectionCore: @unchecked Sendable {
         lock.withLock {
             _localEndpoint = socketEndpoint(descriptor, peer: false)
             _remoteEndpoint = networkEndpoint(for: address.storage) ?? endpoint
+        }
+        if parameters.transport == .quic {
+            if result == 0 { return beginQUIC(descriptor, attempt: current, rest: rest) }
+            Darwin.close(descriptor)
+            return tryAddresses(rest, attempt: current, lastError: code)
         }
         let candidate = SocketTransport(descriptor: descriptor, isDatagram: parameters.transport != .tcp, queue: queue)
         if result == 0 { return adopt(candidate) }
@@ -521,11 +658,13 @@ final class ConnectionCore: @unchecked Sendable {
         return address.withSockaddr { bind(descriptor, $0, address.length) } == 0
     }
 
-    /* The socket is connected: put the protocols over it. */
-    private func adopt(_ socket: SocketTransport) {
+    /* The socket is connected, or the stream open: put the protocols over it. */
+    private func adopt(_ socket: ContentTransport) {
         transport = socket
         connectedAt = ProcessInfo.processInfo.systemUptime
-        let local = socketEndpoint(socket.descriptor, peer: false), remote = socketEndpoint(socket.descriptor, peer: true)
+        let descriptor = (socket as? SocketTransport)?.descriptor
+        let local = descriptor.map { socketEndpoint($0, peer: false) } ?? session?.localEndpoint
+        let remote = descriptor.map { socketEndpoint($0, peer: true) } ?? session?.remoteEndpoint
         lock.withLock {
             _localEndpoint = local
             _remoteEndpoint = remote ?? endpoint
@@ -606,16 +745,19 @@ final class ConnectionCore: @unchecked Sendable {
         switch parameters.transport {
         case .udp: return [udpMetadata]
         case .customIP: return [ipMetadata]
-        default: return [tcpMetadata]
+        case .quic: return [quicMetadata]
+        case .tcp: return [tcpMetadata]
         }
     }
-    private lazy var socketStreamContext = Context(identifier: "socket", priority: 0, isFinal: true, metadata: transportMetadata)
-    private lazy var datagramContext = Context(identifier: "socket", priority: 0, isFinal: false, metadata: transportMetadata)
+    private lazy var transportName = parameters.transport == .quic ? "quic" : "socket"
+    private lazy var socketStreamContext = Context(identifier: transportName, priority: 0, isFinal: true, metadata: transportMetadata)
+    private lazy var datagramContext = Context(identifier: transportName, priority: 0, isFinal: false, metadata: transportMetadata)
 
     private func receiveFromSocket(_ data: Data) {
         let isDatagram = transport?.isDatagram == true
         if let first = layers.first { first.receive(data, complete: isDatagram) }
         else { deliver(data, context: isDatagram ? datagramContext : socketStreamContext, complete: isDatagram, from: nil) }
+        guard transport?.endFollows != true else { return }
         transport?.flush()
         serve()
     }
@@ -648,7 +790,7 @@ final class ConnectionCore: @unchecked Sendable {
         endReceived = true
         let isStream = !(layers.last?.deliversMessages ?? (transport?.isDatagram == true))
         if let last = segments.last, !last.isComplete { segments[segments.count - 1].isComplete = true; if isStream { return } }
-        segments.append(Segment(data: Data(), context: isStream && receivedContent > 0 ? layers.last?.streamContext ?? socketStreamContext : .finalMessage, isComplete: true))
+        segments.append(Segment(data: Data(), context: isStream && (receivedContent > 0 || parameters.transport == .quic) ? layers.last?.streamContext ?? socketStreamContext : .finalMessage, isComplete: true))
     }
 
     func write(_ data: Data, complete: Bool, from layer: ProtocolLayer) {
@@ -673,7 +815,7 @@ final class ConnectionCore: @unchecked Sendable {
     /* (as Apple's: once both sides have finished, the connection has failed with ENETDOWN;
        what has come can still be read) */
     private func endIfBothEnded() {
-        guard endRead, endWritten, failure == nil, !isStopping, state == .ready else { return }
+        guard parameters.transport != .quic, endRead, endWritten, failure == nil, !isStopping, state == .ready else { return }
         bothEnded = true
         fail(networkError(ENETDOWN))
     }
@@ -842,9 +984,11 @@ final class ConnectionCore: @unchecked Sendable {
         guard failure == nil else { return }
         failure = error
         transport?.flush()
+        /* (of what was partly read before, nothing is left) */
+        if parameters.transport == .quic, segments.allSatisfy({ $0.data.isEmpty && !$0.isComplete }) { segments = [] }
         if !receives.isEmpty, segments.isEmpty {
             failureReported = true
-            endReceives(context: .finalMessage, complete: true, error: error)
+            endReceives(context: parameters.transport == .quic && receivedContent > 0 ? socketStreamContext : .finalMessage, complete: true, error: error)
         }
     }
 
@@ -868,8 +1012,16 @@ final class ConnectionCore: @unchecked Sendable {
         ended.reversed().forEach { $0.finish(error) }
         transport?.close(reset: reset)
         transport = nil
+        closeSession()
         if let acceptedDescriptor { Darwin.close(acceptedDescriptor) }
         acceptedDescriptor = nil
+    }
+
+    /* Lets the QUIC connection go, if it's this one's; other streams' connections still have it. */
+    private func closeSession() {
+        guard let session, ownsSession else { return }
+        session.release()
+        if !isServer { self.session = nil }
     }
 
     func cancel(force: Bool = false) {
@@ -903,10 +1055,10 @@ final class ConnectionCore: @unchecked Sendable {
 
     private func finishCancelling(force: Bool) {
         guard state != .cancelled else { return }
-        let wasReady = state == .ready
+        let wasReady = state == .ready, isDatagram = transport?.isDatagram == true
         tearDown(networkError(ECANCELED), reset: force && wasReady)
         endSends(networkError(ECANCELED))
-        if wasReady && !force { endReceives(context: .finalMessage, complete: true, error: datagramError) }
+        if wasReady && !force && (parameters.transport != .quic || isDatagram) { endReceives(context: .finalMessage, complete: true, error: datagramError) }
         else { endReceives(context: nil, complete: false, error: networkError(ECANCELED)) }
         segments = []
         bufferedBytes = 0
@@ -917,12 +1069,17 @@ final class ConnectionCore: @unchecked Sendable {
 
     /* Waits for the connection's queue, which never blocks. (A framer's code is on it already.) */
     private func onQueue<T>(_ body: () -> T) -> T {
-        DispatchQueue.getSpecific(key: Self.onQueue) == ObjectIdentifier(self) ? body() : queue.sync(execute: body)
+        QUICSession.isOn(queue) ? body() : queue.sync(execute: body)
     }
     func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? {
         onQueue {
+            if definition == NWProtocolQUIC.definition, parameters.transport == .quic {
+                /* (as Apple's: it still says why the connection failed) */
+                if case .failed = state, readyAt > 0 { return quicMetadata }
+                return state == .ready ? quicMetadata : nil
+            }
             guard state == .ready else { return nil }
-            if let transport, definition == NWProtocolTCP.definition, parameters.transport == .tcp {
+            if let transport = transport as? SocketTransport, definition == NWProtocolTCP.definition, parameters.transport == .tcp {
                 var value: Int32 = 0
                 if ioctl(transport.descriptor, UInt(FIONREAD_), &value) == 0 { tcpMetadata.availableReceiveBuffer = UInt32(max(0, value)) }
                 var length = socklen_t(MemoryLayout<Int32>.size)
@@ -958,6 +1115,10 @@ final class ConnectionCore: @unchecked Sendable {
                 let duration = max(0, connectedAt - startedAt)
                 handshakes.append(.init(definition: NWProtocolTCP.definition, handshakeDuration: duration, handshakeRTT: duration))
             }
+            if parameters.transport == .quic, let session, session.establishedAt > 0 {
+                handshakes.append(.init(definition: NWProtocolQUIC.definition, handshakeDuration: max(0, session.establishedAt - session.startedAt),
+                                        handshakeRTT: Double(session.info.smoothedRTT) / 1e9))
+            }
             for layer in layers {
                 guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? layer.metadata?.definition else { continue }
                 let duration = max(0, layer.readyAt - layer.startedAt)
@@ -981,7 +1142,7 @@ final class ConnectionCore: @unchecked Sendable {
             if let transport {
                 counters.receivedBytes = transport.receivedBytes
                 counters.sentBytes = transport.sentBytes
-                if parameters.transport == .tcp {
+                if let transport = transport as? SocketTransport, parameters.transport == .tcp {
                     var info = tcp_connection_info()
                     var length = socklen_t(MemoryLayout<tcp_connection_info>.size)
                     if getsockopt(transport.descriptor, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &length) == 0 { counters.tcp = info }

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The C globals Network's header macros name (the C API itself is CAPI*.swift), opaque
 // TLS values for the protocol-options API, and DNS-SD glue for the Swift browsers.
+#define __APPLE_USE_RFC_3542 1
 #import <Foundation/Foundation.h>
 #import <Network/Network.h>
 #import <Security/Security.h>
 #import <dns_sd.h>
 #import <ifaddrs.h>
 #import <net/if.h>
+#import <netinet/in.h>
+#import <netinet/in_systm.h>
+#import <netinet/ip.h>
 #import <stdbool.h>
 #import <stdlib.h>
 
@@ -24,6 +28,93 @@ sec_protocol_options_t finch_network_sec_protocol_options_create(void) {
 
 sec_protocol_metadata_t finch_network_sec_protocol_metadata_create(void) {
 	return _FinchSecProtocolMetadataCreate();
+}
+
+/* --- QUIC's sockets --- */
+
+/* Has the socket say which of this machine's addresses each packet came to (QUIC answers from the
+ * same one), and has packets too long for the path dropped, not cut up (RFC 9000, 14). */
+void finch_network_udp_prepare(int fd, int family) {
+    int on = 1, size = 1 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+    if (family == AF_INET6) {
+        setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof(on));
+        setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, &on, sizeof(on));
+    } else {
+        setsockopt(fd, IPPROTO_IP, IP_RECVPKTINFO, &on, sizeof(on));
+        setsockopt(fd, IPPROTO_IP, IP_DONTFRAG, &on, sizeof(on));
+    }
+}
+
+/* A packet, where it's from and which address it came to; `local` keeps its port. */
+ssize_t finch_network_udp_receive(int fd, void *data, size_t capacity, struct sockaddr_storage *remote,
+                                  struct sockaddr_storage *local) {
+    union { struct cmsghdr header; char space[256]; } control;
+    struct iovec part = {data, capacity};
+    struct msghdr message = {.msg_name = remote, .msg_namelen = sizeof(*remote), .msg_iov = &part, .msg_iovlen = 1,
+                             .msg_control = &control, .msg_controllen = sizeof(control)};
+    ssize_t count = recvmsg(fd, &message, 0);
+    if (count < 0)
+        return count;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c)) {
+        if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO && local->ss_family == AF_INET6) {
+            struct in6_pktinfo info;
+            memcpy(&info, CMSG_DATA(c), sizeof(info));
+            ((struct sockaddr_in6 *)local)->sin6_addr = info.ipi6_addr;
+            if (IN6_IS_ADDR_LINKLOCAL(&info.ipi6_addr))
+                ((struct sockaddr_in6 *)local)->sin6_scope_id = info.ipi6_ifindex;
+        } else if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_PKTINFO) {
+            struct in_pktinfo info;
+            memcpy(&info, CMSG_DATA(c), sizeof(info));
+            if (local->ss_family == AF_INET) {
+                ((struct sockaddr_in *)local)->sin_addr = info.ipi_addr;
+            } else {
+                struct in6_addr mapped = IN6ADDR_V4MAPPED_INIT;
+                memcpy(&mapped.s6_addr[12], &info.ipi_addr, 4);
+                ((struct sockaddr_in6 *)local)->sin6_addr = mapped;
+            }
+        }
+    }
+    return count;
+}
+
+ssize_t finch_network_udp_send(int fd, const void *data, size_t length, const struct sockaddr_storage *remote,
+                               const struct sockaddr_storage *local) {
+    union { struct cmsghdr header; char space[256]; } control = {0};
+    struct iovec part = {(void *)data, length};
+    struct msghdr message = {.msg_name = (void *)remote, .msg_namelen = remote->ss_len, .msg_iov = &part, .msg_iovlen = 1};
+    if (local && local->ss_family == AF_INET6 && remote->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *from = (const struct sockaddr_in6 *)local;
+        message.msg_control = &control;
+        if (IN6_IS_ADDR_V4MAPPED(&from->sin6_addr)) {
+            struct in_pktinfo info = {0};
+            memcpy(&info.ipi_spec_dst, &from->sin6_addr.s6_addr[12], 4);
+            control.header = (struct cmsghdr){CMSG_LEN(sizeof(info)), IPPROTO_IP, IP_PKTINFO};
+            memcpy(CMSG_DATA(&control.header), &info, sizeof(info));
+            message.msg_controllen = CMSG_SPACE(sizeof(info));
+        } else {
+            struct in6_pktinfo info = {from->sin6_addr, from->sin6_scope_id};
+            control.header = (struct cmsghdr){CMSG_LEN(sizeof(info)), IPPROTO_IPV6, IPV6_PKTINFO};
+            memcpy(CMSG_DATA(&control.header), &info, sizeof(info));
+            message.msg_controllen = CMSG_SPACE(sizeof(info));
+        }
+    } else if (local && local->ss_family == AF_INET && remote->ss_family == AF_INET) {
+        struct in_pktinfo info = {0};
+        info.ipi_spec_dst = ((const struct sockaddr_in *)local)->sin_addr;
+        message.msg_control = &control;
+        control.header = (struct cmsghdr){CMSG_LEN(sizeof(info)), IPPROTO_IP, IP_PKTINFO};
+        memcpy(CMSG_DATA(&control.header), &info, sizeof(info));
+        message.msg_controllen = CMSG_SPACE(sizeof(info));
+    }
+    ssize_t count = sendmsg(fd, &message, 0);
+    if (count < 0 && errno == EINVAL && message.msg_control) {
+        /* (the system chooses the address, then) */
+        message.msg_control = NULL;
+        message.msg_controllen = 0;
+        count = sendmsg(fd, &message, 0);
+    }
+    return count;
 }
 
 typedef void (*FinchDNSBrowseCallback)(void *, uint32_t, uint32_t, int32_t,
