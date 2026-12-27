@@ -17,7 +17,12 @@
 #include <string.h>
 #include <netinet/in.h>
 #include <sys/mman.h>
+#include <sys/acl.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#include <membership.h>
+#include <uuid/uuid.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
@@ -251,21 +256,141 @@ syscall_filter(void)
 	CHECK(syscall(SYS_getpid) == getpid(), "another system call runs");
 }
 
+/* With no operation that could allow them, the numbers count. */
+static void
+numbers_alone(void)
+{
+	struct sockaddr_in in = { .sin_family = AF_INET, .sin_len = sizeof(in), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+
+	int before = socket(AF_INET, SOCK_DGRAM, 0);
+	if (apply("(version 2)(allow default)(deny network-bind network-inbound)(deny system-socket)(deny file-write-mode file-write-setugid)"
+	          "(deny syscall-unix (syscall-number SYS_socket SYS_connect SYS_bind SYS_fchmod SYS_getpid))") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(socket(AF_INET, SOCK_STREAM, 0) < 0 && errno == EPERM, "an IP socket is refused");
+	CHECK(socket(AF_UNIX, SOCK_STREAM, 0) < 0 && errno == EPERM, "and a UNIX one");
+	CHECK(bind(-1, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == EPERM, "bind before its arguments are looked at");
+	CHECK(fchmod(-1, 0600) != 0 && errno == EPERM, "fchmod too");
+	CHECK(connect(-1, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == EBADF, "connect isn't, as network-outbound allows");
+	CHECK(syscall(SYS_getpid) == getpid(), "getpid never is");
+	close(before);
+}
+
+/* A datagram with an address needs no connect, but the same permission. */
+static void
+datagrams(void)
+{
+	char path[64];
+	struct sockaddr_in in = { .sin_family = AF_INET, .sin_len = sizeof(in), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	struct sockaddr_un un = { .sun_family = AF_UNIX };
+	socklen_t len = sizeof(in);
+	struct iovec v = { "x", 1 };
+	struct msghdr m = { .msg_name = &in, .msg_namelen = sizeof(in), .msg_iov = &v, .msg_iovlen = 1 };
+
+	snprintf(path, sizeof(path), "/private/tmp/finch-datagrams.%d", getpid());
+	strlcpy(un.sun_path, path, sizeof(un.sun_path));
+	un.sun_len = (uint8_t)SUN_LEN(&un);
+	int to = socket(AF_INET, SOCK_DGRAM, 0), to_unix = socket(AF_UNIX, SOCK_DGRAM, 0);
+	if (bind(to, (struct sockaddr *)&in, sizeof(in)) != 0 || getsockname(to, (struct sockaddr *)&in, &len) != 0 ||
+	    bind(to_unix, (struct sockaddr *)&un, un.sun_len) != 0) {
+		CHECK(0, "receivers");
+		return;
+	}
+	int before = socket(AF_INET, SOCK_DGRAM, 0);
+	CHECK(sendto(before, "x", 1, 0, (struct sockaddr *)&in, sizeof(in)) == 1, "a datagram is sent without a sandbox");
+	if (apply("(version 1)(deny default)(allow file-write-unlink)") != 0) {
+		failures++;
+		return;
+	}
+	int s = socket(AF_INET, SOCK_DGRAM, 0), u = socket(AF_UNIX, SOCK_DGRAM, 0);
+	CHECK(s >= 0 && u >= 0, "sockets are made under deny default");
+	CHECK(sendto(s, "x", 1, 0, (struct sockaddr *)&in, sizeof(in)) < 0 && errno == EPERM, "sendto is refused");
+	CHECK(sendmsg(s, &m, 0) < 0 && errno == EPERM, "and sendmsg");
+	CHECK(sendto(before, "x", 1, 0, (struct sockaddr *)&in, sizeof(in)) < 0 && errno == EPERM, "on an older socket too");
+	CHECK(sendto(u, "x", 1, 0, (struct sockaddr *)&un, un.sun_len) < 0 && errno == EPERM, "and to a UNIX socket");
+	unlink(path);
+}
+
+/* The filters go by the port a socket is bound to, and by what counts as localhost. */
+static void
+addresses(void)
+{
+	struct sockaddr_in in = { .sin_family = AF_INET, .sin_len = sizeof(in), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	struct sockaddr_in to = in, any = in;
+	socklen_t len = sizeof(in);
+	char profile[300];
+
+	int bound = socket(AF_INET, SOCK_DGRAM, 0), other = socket(AF_INET, SOCK_DGRAM, 0);
+	int listener = socket(AF_INET, SOCK_STREAM, 0);
+	bind(bound, (struct sockaddr *)&in, sizeof(in));
+	getsockname(bound, (struct sockaddr *)&in, &len);
+	int port = ntohs(in.sin_port);
+	CHECK(bind(listener, (struct sockaddr *)&in, sizeof(in)) == 0, "the same port for TCP");
+	in.sin_port = 0;
+	bind(other, (struct sockaddr *)&in, sizeof(in));
+	to.sin_port = any.sin_port = htons((uint16_t)(port == 65535 ? 1024 : port + 1));
+	any.sin_addr.s_addr = htonl(INADDR_ANY);
+	snprintf(profile, sizeof(profile), "(version 1)(allow default)(deny network-outbound (local udp \"*:%d\"))"
+	         "(deny network-inbound (local tcp \"*:%d\"))(deny network-outbound (remote tcp \"localhost:*\"))", port, port);
+	if (apply(profile) != 0) {
+		failures++;
+		return;
+	}
+	CHECK(sendto(bound, "x", 1, 0, (struct sockaddr *)&to, sizeof(to)) < 0 && errno == EPERM, "a rule on the local port stops a send");
+	CHECK(connect(bound, (struct sockaddr *)&to, sizeof(to)) != 0 && errno == EPERM, "and a connect");
+	CHECK(connect(other, (struct sockaddr *)&to, sizeof(to)) == 0, "not from another port");
+	CHECK(listen(listener, 1) != 0 && errno == EPERM, "a listen on it is refused");
+	int s = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(connect(s, (struct sockaddr *)&any, sizeof(any)) != 0 && errno == EPERM, "0.0.0.0 is localhost");
+	close(s);
+}
+
+static void
+access_lists(void)
+{
+	char path[] = "/private/tmp/finch-acl.XXXXXX";
+	int fd = mkstemp(path);
+	acl_t acl = acl_init(1);
+	acl_entry_t entry;
+	acl_permset_t perms;
+	uuid_t who;
+
+	mbr_uid_to_uuid(getuid(), who);
+	acl_create_entry(&acl, &entry);
+	acl_set_tag_type(entry, ACL_EXTENDED_ALLOW);
+	acl_set_qualifier(entry, who);
+	acl_get_permset(entry, &perms);
+	acl_add_perm(perms, ACL_READ_DATA);
+	acl_set_permset(entry, perms);
+	CHECK(acl_set_file(path, ACL_TYPE_EXTENDED, acl) == 0, "an access list is set without a sandbox");
+	if (apply("(version 1)(allow default)(deny file-write-acl)") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(acl_set_file(path, ACL_TYPE_EXTENDED, acl) != 0 && errno == EPERM, "and refused by file-write-acl");
+	CHECK(acl_set_fd(fd, acl) != 0 && errno == EPERM, "by descriptor too");
+	CHECK(chmod(path, 0640) == 0, "which leaves the mode alone");
+	unlink(path);
+}
+
 static void
 network_calls(void)
 {
 	struct sockaddr_in in = { .sin_family = AF_INET, .sin_len = sizeof(in), .sin_port = htons(9),
 	    .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
 
-	/* Rules on numbers don't refuse the calls that have an operation of their
-	   own, and system-socket isn't asked for IP and UNIX sockets. */
-	if (apply("(version 2)(allow default)(deny network*)(allow network-outbound (remote tcp))(deny system-socket)"
+	/* A rule on a number doesn't refuse a call whose own operation may allow something,
+	   and system-socket isn't asked for IP and UNIX sockets. */
+	if (apply("(version 2)(allow default)(deny network*)(allow network-outbound (remote tcp))"
+	          "(deny network-bind (local tcp))(allow network-bind (local tcp \"*:1\"))"
+	          "(deny system-socket (socket-domain AF_ROUTE))"
 	          "(deny syscall-unix (syscall-number SYS_socket SYS_connect SYS_connectx SYS_bind SYS_getpid SYS_poll))") != 0) {
 		failures++;
 		return;
 	}
 	int s = socket(AF_INET, SOCK_STREAM, 0);
-	CHECK(s >= 0, "a TCP socket is made whatever the rules say");
+	CHECK(s >= 0, "a TCP socket is made");
 	CHECK(connect(s, (struct sockaddr *)&in, sizeof(in)) != 0 && errno == ECONNREFUSED, "connect is network-outbound's to decide");
 	close(s);
 	s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -308,6 +433,10 @@ main(void)
 	in_child("newer operations by name", newer_operations_named);
 	in_child("system call filter", syscall_filter);
 	in_child("network calls", network_calls);
+	in_child("system calls by number alone", numbers_alone);
+	in_child("datagrams", datagrams);
+	in_child("addresses", addresses);
+	in_child("access lists", access_lists);
 	in_child("version 1", version1_unfiltered);
 
 	unlink(DIR "/secret");

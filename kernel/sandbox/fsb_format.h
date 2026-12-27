@@ -238,6 +238,9 @@ int fsb_profile_validate(const void *profile, size_t size);
 int fsb_evaluate(const void *profile, const struct fsb_request *r,
     void *scratch_memory, uint32_t *rule_flags);
 
+/* 1 if some request for the operation could be allowed. */
+int fsb_op_may_allow(const void *profile, uint32_t op);
+
 /* Each operation's group (FSB_NONE for default), from the names. */
 uint32_t fsb_op_parent(uint32_t op);
 /* The operation's index for a name, or FSB_NONE. */

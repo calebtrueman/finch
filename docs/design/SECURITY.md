@@ -229,9 +229,9 @@ downloads.read-write and a read-only exception may connect, use Downloads and
 read, but not write, the excepted file (19 checks); without a sandbox the same
 user reads all those files and connects. `system.sb` now also allows
 `sysctl.name2oid` (behind `sysctlbyname`) and ioctls on `/dev/null`, `/dev/zero`
-and `/dev/dtracehelper`. Each sandboxed child still logs one
-`dynamic-code-generation` denial at start (a `MAP_JIT` probe in a borrowed
-library), which is harmless.
+and `/dev/dtracehelper`. (Since 2026-12-27 a `(version 1)` profile's `(deny default)`
+leaves `dynamic-code-generation` and other newer operations alone, as on macOS, so a
+child no longer logs a denial for its `MAP_JIT` probe.)
 
 **Sandbox extensions (2026-10-26).** FinchSandbox issues, consumes and
 releases extensions itself (calls 0x104 to 0x106; `sandbox_extension_issue_*`,

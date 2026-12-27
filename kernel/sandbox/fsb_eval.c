@@ -506,6 +506,37 @@ fsb_op_after_version_1(uint32_t op)
 	}
 }
 
+/*
+ * 1 if some request for the operation could be allowed: a rule that allows, with a filter or
+ * without, comes before one that denies everything.
+ */
+int
+fsb_op_may_allow(const void *profile, uint32_t of)
+{
+	struct fsb_view v;
+
+	if (of >= FSB_OP_COUNT ||
+	    fsb_view(profile, ((const struct fsb_header *)profile)->size, &v) != 0) {
+		return 0;
+	}
+	for (uint32_t op = of; op != FSB_NONE; op = fsb_op_parents[op]) {
+		const struct fsb_op *o = &v.ops[op];
+		for (uint32_t i = o->rule_count; i > 0; i--) {
+			const struct fsb_rule *rule = &v.rules[o->first_rule + i - 1];
+			if ((rule->flags & FSB_RULE_DENY) == 0) {
+				return 1;
+			}
+			if (rule->node == FSB_NONE) {
+				return 0;
+			}
+		}
+		if ((v.h->flags & FSB_PROFILE_FILTER_SYSCALLS) == 0 && fsb_op_after_version_1(op)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int
 fsb_evaluate(const void *profile, const struct fsb_request *r,
     void *scratch_memory, uint32_t *rule_flags)

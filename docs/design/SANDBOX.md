@@ -40,17 +40,21 @@ candidate name. It does not create the file; callers retain that job.
 Measured on macOS 26.4 with rules that deny everything of a kind, and followed by the kernel policy
 (`kernel/sandbox/finch_sandbox.c`):
 
-- `syscall-unix` rules don't refuse the calls that have an operation of their own (`open`, `connect`,
-  `bind`, `kill`, `sysctl` and so on), that work on what the process already holds (`close`, `pwrite`),
-  or that only tell it about itself (`getpid`). The operation decides. WebKit's profiles deny every
-  call they don't list, and don't list these. `poll`, `select` and `getsockopt` are refused by number.
-- `system-socket` isn't asked for IPv4, IPv6 and UNIX sockets. What they connect or bind to is.
-- `(remote tcp "*:443")`, `(local udp)` and the like match a socket's family, type and address; the host
-  is `*` or `localhost`. When a socket connects, Finch doesn't look up its local address, so a rule
-  with a `local` host or port allows less than macOS's. `unix-socket` never matches yet.
+- A `syscall-unix` rule doesn't refuse a call while an operation of the call's own could allow something:
+  `connect` goes by `network-outbound`, `open` by `file-read-data` and `file-write-create`, and so on. The
+  operation then decides. Where every such operation is denied outright, the number counts. WebKit's
+  profiles deny every call they don't list, and don't list these. A few calls, such as `getpid` and `kill`,
+  are never refused by number; `poll`, `select` and `getsockopt` always are. The table is in the source.
+- `system-socket` isn't asked for IPv4, IPv6 and UNIX sockets. What they connect, send or bind to is, and
+  so is a number rule on `socket`, as above.
+- A datagram sent with an address is `network-outbound`, as a connect is.
+- `(remote tcp "*:443")`, `(local udp)` and the like match a socket's family, type and address. The local
+  address is the one the socket is bound to. The host is `*` or `localhost`: 127.0.0.1, ::1, and the
+  unspecified 0.0.0.0 and `::`. As on macOS, `::ffff:127.0.0.1` isn't `localhost`, so a rule that denies
+  only `localhost` doesn't stop it. `unix-socket` never matches yet.
 
 macOS leaves some more calls alone, which Finch still refuses where a profile denies them, since its policy has
-no check of its own for them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`, `ioctl`,
+no check that covers them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`, `ioctl`,
 `mount`, `setpriority`, `sem_open` and a few others the source lists.
 
 On macOS this filter works in `(version 1)` profiles too; in Finch only in `(version 2)` ones.
