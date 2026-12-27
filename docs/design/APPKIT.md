@@ -677,7 +677,7 @@ draws (`userland/tests/app-test.c`).
   asks its delegate for the list and for each service's delegate, reports the choice
   (or nil when the menu closes without one), and gives `standardShareMenuItem` the same
   menu as a submenu. SwiftUI's ShareLink drives it; the copy round trip was checked through
-  the pasteboard. NSSound is still to do.
+  the pasteboard. (NSSound came later: `NSSound.m`.)
 - 2026-10-09: AppKit's Swift overlay. Apple compiles AppKit's Swift half
   (module AppKit) into AppKit.framework, and Swift apps import it from there
   (TextEdit imports `CGRect.fill(using:)` and `CGRect.frame(withWidth:using:)`).
