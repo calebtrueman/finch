@@ -7,7 +7,8 @@
  *     to its HTTP proxy as it is, with the whole URL (RFC 9112, 3.2.2); anything else through
  *     HTTP CONNECT (RFC 9110, 9.3.6) or SOCKS 5 (RFC 1928, with RFC 1929's passwords).
  *   - proxyConfigurations, Network.framework's: always a tunnel. Network says which are for
- *     a host, and opens those that are behind TLS or are relays.
+ *     a host, and opens those that are behind TLS or are relays. Oblivious HTTP is for
+ *     requests, not connections: each goes to Network by a socket of its own.
  *
  * Whatever goes wrong at a proxy is the load's error. Nothing goes around one unless its
  * configuration allows that.
@@ -34,12 +35,16 @@
 
 /* What Network.framework's proxy configurations answer (userland/Network/ProxyTunnel.swift). */
 @interface NSObject (FinchNetworkProxies)
-/* Those for a host, in order: dictionaries with "kind" ("connect", "socks", "tunnel", "direct"), and
+/* Those for a host, in order: dictionaries with "kind" ("connect", "socks", "tunnel", "oblivious", "direct"), and
    "host", "port", "user" and "password". */
 + (NSArray<NSDictionary *> *)finchRoutesThrough:(NSArray *)proxies toHost:(NSString *)host;
 /* A socket whose other end is the server's. */
 - (int)finchTunnelToHost:(NSString *)host port:(int)port timeout:(double)timeout peer:(NSString **)peer
                 peerPort:(int *)peerPort urlError:(NSInteger *)error;
+/* A socket for one HTTP/1.1 request, which is asked by Oblivious HTTP. */
+- (int)finchObliviousForScheme:(NSString *)scheme timeout:(double)timeout peer:(NSString **)peer
+                      peerPort:(int *)peerPort urlError:(NSInteger *)error;
++ (NSInteger)finchObliviousFailureOf:(int)socket;
 @end
 
 static void *
@@ -195,7 +200,8 @@ configured_routes(NSArray *proxies, NSURL *url)
     for (NSDictionary *found in [network finchRoutesThrough:proxies toHost:[url host] ?: @""]) {
         NSString *kind = found[@"kind"];
         FinchRoute *r = route([kind isEqual:@"direct"] ? FinchRouteDirect : [kind isEqual:@"connect"] ? FinchRouteConnect
-                                                     : [kind isEqual:@"socks"] ? FinchRouteSOCKS : FinchRouteTunnel);
+                                                     : [kind isEqual:@"socks"] ? FinchRouteSOCKS
+                                                     : [kind isEqual:@"oblivious"] ? FinchRouteOblivious : FinchRouteTunnel);
         r.configured = r.kind != FinchRouteDirect;
         r.host = found[@"host"];
         r.port = [found[@"port"] intValue];
@@ -432,11 +438,36 @@ say_socks(int fd, FinchRoute *r, NSString *host, int port)
 }
 
 FinchTunnel
+oblivious_open(FinchRoute *r, NSString *scheme, NSTimeInterval timeout)
+{
+    FinchTunnel t = {.fd = -1};
+    NSString *peer = nil;
+    int peerPort = 0;
+    NSInteger error = NSURLErrorCannotConnectToHost;
+    if ([r.proxy respondsToSelector:@selector(finchObliviousForScheme:timeout:peer:peerPort:urlError:)])
+        t.fd = [r.proxy finchObliviousForScheme:scheme timeout:timeout peer:&peer peerPort:&peerPort urlError:&error];
+    t.error = t.fd < 0 ? error ?: NSURLErrorCannotConnectToHost : 0;
+    strlcpy(t.peer, [peer UTF8String] ?: "", sizeof t.peer);
+    t.peerPort = (uint16_t)peerPort;
+    return t;
+}
+
+NSInteger
+oblivious_failure(FinchRoute *r, int fd)
+{
+    return [[r.proxy class] respondsToSelector:@selector(finchObliviousFailureOf:)] ? [[r.proxy class] finchObliviousFailureOf:fd] : 0;
+}
+
+FinchTunnel
 proxy_tunnel(FinchRoute *r, NSString *host, int port, NSTimeInterval timeout, NSString *authorization, int (^dial)(FinchRoute *), FinchProxyAnswer answer)
 {
     FinchTunnel t = {.fd = -1};
     if (r.kind == FinchRouteImpossible) {
         t.error = r.failure;
+        return t;
+    }
+    if (r.kind == FinchRouteOblivious) { /* (nothing but a request goes that way) */
+        t.error = NSURLErrorCannotConnectToHost;
         return t;
     }
     if (r.kind == FinchRouteTunnel) {

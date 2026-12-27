@@ -9,11 +9,19 @@ public class NWProtocolQUIC: NWProtocol, @unchecked Sendable {
     public static let definition = NWProtocolDefinition(name: "quic")
 
     public class Options: NWProtocolOptions, @unchecked Sendable {
-        let tls = NWProtocolTLS.Options()
+        let tls: NWProtocolTLS.Options
 
         public enum Direction: Sendable { case bidirectional, unidirectional }
 
-        public override init() { super.init() }
+        public override init() {
+            tls = NWProtocolTLS.Options()
+            super.init()
+        }
+        init(tls: NWProtocolTLS.Options, alpn: [String]) {
+            self.tls = tls
+            super.init()
+            self.alpn = alpn
+        }
         public convenience init(alpn: [String]) {
             self.init()
             self.alpn = alpn

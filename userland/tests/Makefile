@@ -88,7 +88,7 @@ all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-private-test
 all: $(OUT)/finch-urlsession-trust-test
-all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
+all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-relay-test $(OUT)/finch-network-relay-refusal-test $(OUT)/finch-urlsession-relay-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
 all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-http3-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
@@ -548,6 +548,15 @@ $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test: $(OU
 	cp $*.swift $(OUT)/network-main/$*/main.swift
 	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/$*/network-test-identity.o
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift urlsession-proxy-support.swift network-test-support.swift $(OUT)/network-main/$*/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
+	codesign -f -s - -i org.finch.test.$* $@
+
+# Relays (MASQUE) and Oblivious HTTP, against relays of the test's own on loopback.
+RELAY_LIBS := ../../build/obj/nghttp2/libnghttp2.a ../../build/obj/nghttp3/libnghttp3.a ../../build/obj/ngtcp2/libngtcp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a
+$(OUT)/finch-network-relay-test $(OUT)/finch-network-relay-refusal-test $(OUT)/finch-urlsession-relay-test: $(OUT)/finch-%: %.swift network-relay-support.swift network-test-support.swift relay-test-server.c network-test-identity.c $(RELAY_LIBS)
+	@mkdir -p $(OUT)/network-main/$*
+	cp $*.swift $(OUT)/network-main/$*/main.swift
+	for c in relay-test-server network-test-identity; do $(CC) $(CFLAGS) -Wno-unused-parameter -DNGHTTP2_STATICLIB -DNGHTTP3_STATICLIB -DNGTCP2_STATICLIB -I../../build/obj/nghttp2/include -I../../build/obj/nghttp3/include -I../../build/obj/ngtcp2/include -I$(CRYPTO)/include -I../../build/src/openssl/include -c $$c.c -o $(OUT)/network-main/$*/$$c.o || exit 1; done
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift network-relay-support.swift network-test-support.swift $(OUT)/network-main/$*/relay-test-server.o $(OUT)/network-main/$*/network-test-identity.o $(RELAY_LIBS) -framework Network -framework Security
 	codesign -f -s - -i org.finch.test.$* $@
 
 # Combine (Finch's from OpenCombine, docs/design/COMBINE.md): same output against Apple's and Finch's.

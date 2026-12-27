@@ -429,7 +429,7 @@ extension NWProtocolIP.Metadata {
     }
 }
 
-/* A proxy for connections (Proxy.swift). Finch refuses connections that would need a relay. */
+/* A proxy for connections (Proxy.swift), or relays (Relay.swift), or a relay for requests (ObliviousHTTP.swift). */
 @available(macOS 14.0, *)
 public struct ProxyConfiguration: CustomDebugStringConvertible, Sendable {
     public struct RelayHop: CustomDebugStringConvertible, Sendable {

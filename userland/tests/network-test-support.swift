@@ -41,6 +41,7 @@ final class Log: @unchecked Sendable {
         }
         return true
     }
+    var all: [String] { condition.withLock { lines } }
     func reset() {
         condition.lock()
         lines = []

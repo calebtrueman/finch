@@ -149,8 +149,40 @@ What differs from Apple's: an IPv6 address has its brackets in the CONNECT reque
 HTTP is an error (Apple's hands it to the app as the server's); and what a server sends along with a SOCKS
 proxy's answer is kept.
 
-Relays (MASQUE) and Oblivious HTTP aren't done: a connection that would use one, UDP and QUIC included,
-waits with `EOPNOTSUPP`, and goes directly only if the relay's `allowFailover` says so.
+### Relays
+
+`Relay.swift` takes connections through relays (MASQUE), one or a chain: TCP by CONNECT, UDP and so QUIC by
+connect-udp (RFC 9298), over HTTP/3 or HTTP/2 (`RelayHTTP.m`, by nghttp3 and nghttp2, over the same QUIC and TLS
+as the app's own connections). A tunnel is a `ContentTransport`, as a socket is, so the app's protocols stand on
+it unchanged, and so does the connection to the next relay. A relay with both kinds of address is asked over
+HTTP/3, and after a second, or at once if that fails, over HTTP/2 too.
+
+The next configuration, or with `allowFailover` a direct connection, is tried when a relay fails; otherwise the
+connection waits, with Apple's errors: `ECONNREFUSED` for an answer that isn't 2xx, `EAGAIN` for a reset, the TLS
+error for a relay that isn't trusted, `ENOTCONN` (HTTP/3) or `ECONNRESET` (HTTP/2) for one that has no UDP. A
+relay's own refusal isn't asked again over the other version. A UDP packet that is too long for one of the
+relay's goes in a capsule on the stream (RFC 9297, 3.5).
+
+`finch-network-relay-test` compares this with Apple's against relays of the test's own (`relay-test-server.c`),
+`finch-urlsession-relay-test` URL loads through them, and `finch-network-relay-refusal-test` has what can't be
+compared: a relay that asks for a password (macOS might ask the user), and chains that mix HTTP/3 and HTTP/2,
+which macOS goes around, to DNS. Different on purpose: each connection has its own connection to the relay
+(Apple's keeps an HTTP/3 one for the next); Finch doesn't offer to have QUIC's packets forwarded
+(`proxy-quic-forwarding`), which it can't do; and a field with a name HTTP can't have fails the connection
+(Apple's stops the program). A configuration's credential isn't sent: relays are given a field.
+
+### Oblivious HTTP
+
+An Oblivious HTTP configuration is for URL loads (`ObliviousHTTP.swift`, RFC 9458 and 9292). Foundation gets a
+socket for one HTTP/1.1 request, whose other end is Network, in the same process: that writes the request as
+binary HTTP, seals it for the gateway (HPKE with X25519, HKDF-SHA256 and AES-GCM, by corecrypto), posts it to the
+relay and opens the answer. Redirects, cookies and the rest are Foundation's, as for any load. As with Apple's,
+the relay is named by a URL, a request ends in a random number of zeros, an answer that nobody sealed is
+`NSURLErrorUserAuthenticationRequired`, and a status of the relay's own is the load's, with no body.
+
+A connection that isn't a request (`NWConnection`, a WebSocket) can't go that way. Apple's goes directly then;
+Finch's waits with `EOPNOTSUPP`, as it can't be what the app meant. Not done: other key types than X25519, and
+answers in parts.
 
 ### URL loading
 
@@ -160,10 +192,10 @@ the dictionary and went past the proxy. The order is Apple's: a dictionary whose
 proxy, then `proxyConfigurations`, then the system's. A configuration always makes a tunnel, for http too;
 a dictionary's HTTP proxy gets http requests whole and a CONNECT for https. Neither carries HTTP/3.
 Foundation's half is `NSURLSessionProxy.m`; a tunnel through a configuration is opened by Network's own
-engine and handed over as a socket, so what the engine learns (relays) URL loading gets.
+engine and handed over as a socket, so URL loading has relays as well.
 
 Whatever can't be followed fails the load: a proxy that is not there or says no, a script that can't be
-fetched or run, SOCKS 4, a relay. Only `allowFailover`, or a script or list that says DIRECT, leads past.
+fetched or run, SOCKS 4, a relay that refuses. Only `allowFailover`, or a script or list that says DIRECT, leads past.
 A 407 is answered with Basic or Digest, from the delegate, the credential storage or the configuration's
 own password, and only if a proxy of the session's sent it: a server that answers 407 gets nothing.
 

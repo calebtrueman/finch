@@ -23,7 +23,7 @@ one("another way of asking", [[bytes("HTTP/1.1 407 No\r\nProxy-Authenticate: Dig
 one("SOCKS, a password refused", [[[5, 2], [1, 1]]], socks: true, password: "wrong")
 one("SOCKS, a password asked for, none given", [[[5, 2]]], socks: true)
 one("SOCKS, no way in", [[[5, 255]]], socks: true)
-/* a relay, which Finch has none of: nothing may go past it, on any transport */
+/* a relay that is not there: nothing may go past it, on any transport */
 for (name, parameters) in [("TCP", .tcp), ("UDP", .udp), ("QUIC", NWParameters(quic: .init(alpn: ["test"])))] as [(String, NWParameters)] {
     let relay = ProxyConfiguration.RelayHop(http3RelayEndpoint: .hostPort(host: "127.0.0.1", port: 9))
     through("\(name) through a relay", [ProxyConfiguration(relayHops: [relay])], [], host: "192.0.2.1", parameters: parameters, fails: true)

@@ -288,6 +288,7 @@ final class ConnectionCore: @unchecked Sendable {
     private var _remoteEndpoint: NWEndpoint?
     private var keepAlive: ConnectionCore?   // from start until it has ended, as Apple's: an app may let go of it
     private var _abandoned = false
+    private var _relayIsTCP: Bool?
 
     // On the connection's queue only.
     private var attempt = 0
@@ -326,6 +327,12 @@ final class ConnectionCore: @unchecked Sendable {
     private var proxyConfigured = false, proxyAuthorizes = false
     private var proxyHost: String?
     private var proxyLayers: [ProtocolLayer] = []
+    /* Through relays (Relay.swift): the way being made, then the tunnels that make it. */
+    private var relayRoute: RelayRoute?
+    private var relays: [RelayTunnel] = []
+    /* This one is only the way to a relay, perhaps through another. */
+    private let isToRelay: Bool
+    private var carrier: RelayTunnel?
     private var receivedContent: UInt64 = 0
     private var sentContent: UInt64 = 0
     private let tcpMetadata = NWProtocolTCP.Metadata()
@@ -345,8 +352,22 @@ final class ConnectionCore: @unchecked Sendable {
         isServer = acceptedSocket != nil
         self.firstDatagrams = firstDatagrams
         queue = DispatchQueue(label: "com.finch.network.connection")
+        isToRelay = false
         quicMetadata = NWProtocolQUIC.Metadata()
         QUICSession.mark(queue)
+    }
+
+    /* The connection to a relay, on the queue of the connection it's for. */
+    init(toRelay endpoint: NWEndpoint, parameters: NWParameters, queue: DispatchQueue, carrier: RelayTunnel?) {
+        self.endpoint = endpoint
+        self.parameters = parameters
+        self.queue = queue
+        self.carrier = carrier
+        isToRelay = true
+        isServer = false
+        firstDatagrams = []
+        quicMetadata = NWProtocolQUIC.Metadata()
+        opensStream = false
     }
 
     /* A stream of a QUIC connection, or its datagrams. */
@@ -355,6 +376,7 @@ final class ConnectionCore: @unchecked Sendable {
         endpoint = flow.session.remoteEndpoint ?? .hostPort(host: "0.0.0.0", port: 0)
         self.parameters = parameters
         isServer = flow.session.isServer
+        isToRelay = false
         firstDatagrams = []
         queue = flow.session.queue
         session = flow.session
@@ -368,6 +390,7 @@ final class ConnectionCore: @unchecked Sendable {
         endpoint = tunnel.endpoint
         self.parameters = parameters
         isServer = tunnel.isServer
+        isToRelay = false
         firstDatagrams = []
         queue = tunnel.queue
         quicMetadata = NWProtocolQUIC.Metadata()
@@ -379,6 +402,7 @@ final class ConnectionCore: @unchecked Sendable {
         endpoint = session.remoteEndpoint ?? .hostPort(host: "0.0.0.0", port: 0)
         self.parameters = parameters
         isServer = session.isServer
+        isToRelay = false
         firstDatagrams = []
         queue = session.queue
         self.session = session
@@ -409,7 +433,7 @@ final class ConnectionCore: @unchecked Sendable {
     var remoteEndpoint: NWEndpoint? { lock.withLock { _remoteEndpoint } }
     var maximumDatagramSize: Int {
         guard state == .ready, let localEndpoint else { return 1500 }
-        return datagramLimit(local: localEndpoint, isTCP: parameters.transport == .tcp)
+        return datagramLimit(local: localEndpoint, isTCP: lock.withLock { _relayIsTCP } ?? (parameters.transport == .tcp))
     }
     var path: NWPath? {
         let (local, remote) = lock.withLock { (_localEndpoint, _remoteEndpoint) }
@@ -496,7 +520,12 @@ final class ConnectionCore: @unchecked Sendable {
             adopt(SocketTransport(descriptor: descriptor, isDatagram: parameters.transport == .udp, queue: queue))
             return
         }
-        routes = ProxyConfiguration.routes(to: endpoint, parameters)[...]
+        if let carrier, case let .hostPort(host, _) = endpoint {
+            self.carrier = nil
+            resolvedHost = networkHostName(host)
+            return parameters.transport == .quic ? beginQUIC(over: .relay(carrier), attempt: attempt) : adopt(carrier)
+        }
+        routes = isToRelay ? [nil] : ProxyConfiguration.routes(to: endpoint, parameters)[...]
         proxyConfigured = routes.contains { $0 != nil }
         if proxyConfigured { isByName = true }
         takeRoute()
@@ -507,6 +536,7 @@ final class ConnectionCore: @unchecked Sendable {
         if !authorizing { proxy = routes.popFirst() ?? nil }
         proxyAuthorizes = authorizing
         proxyLayers = []
+        if case let .relay(hops)? = proxy?.kind { return openRelays(hops) }
         guard proxy == nil || proxy?.server != nil else { return fail(networkError(EOPNOTSUPP)) }
         let current = attempt
         let resolveStart = ProcessInfo.processInfo.systemUptime
@@ -527,8 +557,35 @@ final class ConnectionCore: @unchecked Sendable {
         }
     }
 
+    private func openRelays(_ hops: [ProxyConfiguration.RelayHop]) {
+        guard case let .hostPort(host, port) = endpoint else { return fail(networkError(EINVAL)) }
+        let purpose: RelayPurpose
+        switch parameters.transport {
+        case .tcp: purpose = .tcp(host: host, port: port.rawValue)
+        case .udp, .quic: purpose = .udp(host: host, port: port.rawValue)
+        case .customIP: return fail(networkError(EOPNOTSUPP))
+        }
+        resolvedHost = networkHostName(host)
+        let current = attempt, route = RelayRoute(hops: hops, purpose: purpose, parameters: parameters, queue: queue)
+        relayRoute = route
+        route.open { [weak self] result in
+            guard let self, self.attempt == current, !self.isStopping else {
+                if case let .success(tunnels) = result { tunnels.last?.close(reset: true) }
+                return
+            }
+            self.relayRoute = nil
+            switch result {
+            case let .failure(error): self.fail(error)
+            case let .success(tunnels):
+                self.relays = tunnels
+                self.lock.withLock { self._relayIsTCP = !tunnels[0].isHTTP3 }
+                if self.parameters.transport == .quic { self.beginQUIC(over: .relay(tunnels.last!), attempt: current) } else { self.adopt(tunnels.last!) }
+            }
+        }
+    }
+
     /* Whether what goes wrong is between here and the proxy. */
-    private var isAtProxy: Bool { proxy != nil && state == .preparing && proxyLayers.last?.isReady != true }
+    private var isAtProxy: Bool { proxy != nil && state == .preparing && relays.isEmpty && proxyLayers.last?.isReady != true }
 
     /* Lets go of a proxy, and goes on to the next way there is or asks the same one again. */
     private func leaveProxy(_ error: NWError?, authorizing: Bool) {
@@ -577,12 +634,17 @@ final class ConnectionCore: @unchecked Sendable {
         becomeReady()
     }
 
-    /* A new QUIC connection on a connected UDP socket. */
-    private func beginQUIC(_ descriptor: Int32, attempt current: Int, rest: ArraySlice<NetworkSocketAddress>) {
+    private enum PacketPath { case socket(Int32), relay(RelayTunnel) }
+    /* A new QUIC connection on a connected UDP socket, or through a relay. */
+    private func beginQUIC(over path: PacketPath, attempt current: Int, rest: ArraySlice<NetworkSocketAddress> = []) {
         guard let options = parameters.transportOptions as? NWProtocolQUIC.Options else { return fail(networkError(EINVAL), permanently: true) }
         let session: QUICSession
-        do { session = try QUICSession(descriptor: descriptor, options: options, serverName: resolvedHost, queue: queue) }
-        catch { return fail(error as? NWError ?? networkError(EIO), permanently: true) }
+        do {
+            switch path {
+            case let .socket(descriptor): session = try QUICSession(descriptor: descriptor, options: options, serverName: resolvedHost, queue: queue)
+            case let .relay(tunnel): session = try QUICSession(carrier: tunnel, options: options, serverName: resolvedHost, queue: queue)
+            }
+        } catch { return fail(error as? NWError ?? networkError(EIO), permanently: true) }
         self.session = session
         quicMetadata.begin(session)
         session.whenSettled { [weak self, weak session] error in
@@ -658,7 +720,7 @@ final class ConnectionCore: @unchecked Sendable {
             _remoteEndpoint = networkEndpoint(for: address.storage) ?? endpoint
         }
         if parameters.transport == .quic {
-            if result == 0 { return beginQUIC(descriptor, attempt: current, rest: rest) }
+            if result == 0 { return beginQUIC(over: .socket(descriptor), attempt: current, rest: rest) }
             Darwin.close(descriptor)
             return tryAddresses(rest, attempt: current, lastError: code)
         }
@@ -695,8 +757,9 @@ final class ConnectionCore: @unchecked Sendable {
         transport = socket
         connectedAt = ProcessInfo.processInfo.systemUptime
         let descriptor = (socket as? SocketTransport)?.descriptor
-        let local = descriptor.map { socketEndpoint($0, peer: false) } ?? session?.localEndpoint
-        let remote = descriptor.map { socketEndpoint($0, peer: true) } ?? session?.remoteEndpoint
+        let tunnel = socket as? RelayTunnel
+        let local = descriptor.map { socketEndpoint($0, peer: false) } ?? tunnel?.localEndpoint ?? session?.localEndpoint
+        let remote = descriptor.map { socketEndpoint($0, peer: true) } ?? tunnel?.remoteEndpoint ?? session?.remoteEndpoint
         lock.withLock {
             _localEndpoint = local
             _remoteEndpoint = remote ?? endpoint
@@ -718,7 +781,7 @@ final class ConnectionCore: @unchecked Sendable {
         }
         layers = []
         do {
-            if let proxy, case let .hostPort(host, port) = endpoint {
+            if let proxy, relays.isEmpty, case let .hostPort(host, port) = endpoint {
                 if let tls = proxy.server?.tls { proxyLayers.append(try TLSLayer(core: self, options: tls, serverName: proxyHost)) }
                 proxyLayers.append(ProxyLayer(core: self, proxy: proxy, host: host, port: port.rawValue, authorizes: proxyAuthorizes))
                 layers = proxyLayers
@@ -1067,6 +1130,12 @@ final class ConnectionCore: @unchecked Sendable {
         let ended = layers
         layers = []
         ended.reversed().forEach { $0.finish(error) }
+        relayRoute?.cancel()
+        relayRoute = nil
+        if transport == nil, session == nil { relays.last?.close(reset: true) }
+        relays = []
+        carrier?.close(reset: true)
+        carrier = nil
         transport?.close(reset: reset)
         transport = nil
         closeSession()
@@ -1144,6 +1213,7 @@ final class ConnectionCore: @unchecked Sendable {
                 if getsockopt(transport.descriptor, SOL_SOCKET, SO_NWRITE, &value, &length) == 0 { tcpMetadata.availableSendBuffer = UInt32(max(0, value)) }
                 return tcpMetadata
             }
+            if transport is RelayTunnel, definition == NWProtocolTCP.definition, parameters.transport == .tcp { return tcpMetadata }
             if definition == NWProtocolUDP.definition, parameters.transport == .udp { return udpMetadata }
             return layers.dropFirst(proxyLayers.count).last { !($0 is FramerLayer) && $0.metadata?.definition == definition }?.metadata
         }
@@ -1168,23 +1238,32 @@ final class ConnectionCore: @unchecked Sendable {
     func establishmentReport(_ completion: @escaping (NWConnection.EstablishmentReport?) -> Void) {
         queue.async { [self] in
             guard readyAt > 0 else { return completion(nil) }
-            var handshakes: [NWConnection.EstablishmentReport.Handshake] = []
-            if parameters.transport == .tcp {
-                let duration = max(0, connectedAt - startedAt)
-                handshakes.append(.init(definition: NWProtocolTCP.definition, handshakeDuration: duration, handshakeRTT: duration))
-            }
-            if parameters.transport == .quic, let session, session.establishedAt > 0 {
-                handshakes.append(.init(definition: NWProtocolQUIC.definition, handshakeDuration: max(0, session.establishedAt - session.startedAt),
-                                        handshakeRTT: Double(session.info.smoothedRTT) / 1e9))
-            }
-            for layer in layers {
-                guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? (layer as? ProxyLayer)?.handshakeDefinition ?? layer.metadata?.definition else { continue }
-                let duration = max(0, layer.readyAt - layer.startedAt)
-                handshakes.append(.init(definition: definition, handshakeDuration: duration, handshakeRTT: 0))
-            }
             completion(.init(duration: readyAt - startedAt, attemptStartedAfterInterval: 0, previousAttemptCount: 0, usedProxy: proxy != nil,
-                             proxyConfigured: proxyConfigured, proxyEndpoint: proxy?.server?.endpoint, resolutions: resolutions, handshakes: handshakes))
+                             proxyConfigured: proxyConfigured, proxyEndpoint: proxy?.server?.endpoint ?? relays.first?.core.endpoint,
+                             resolutions: resolutions, handshakes: handshakes))
         }
+    }
+    private static let masque = NWProtocolDefinition(name: "masque")
+    /* (on the queue) */
+    private var handshakes: [NWConnection.EstablishmentReport.Handshake] {
+        var handshakes: [NWConnection.EstablishmentReport.Handshake] = relays.flatMap { tunnel in
+            let asked = max(0, tunnel.openedAt - tunnel.connectedAt)
+            return tunnel.core.handshakes + [.init(definition: Self.masque, handshakeDuration: asked, handshakeRTT: asked)]
+        }
+        if parameters.transport == .tcp, lock.withLock({ _relayIsTCP }) == nil { // (also once it has ended, and has no transport)
+            let duration = max(0, connectedAt - startedAt)
+            handshakes.append(.init(definition: NWProtocolTCP.definition, handshakeDuration: duration, handshakeRTT: duration))
+        }
+        if parameters.transport == .quic, let session, session.establishedAt > 0 {
+            handshakes.append(.init(definition: NWProtocolQUIC.definition, handshakeDuration: max(0, session.establishedAt - session.startedAt),
+                                    handshakeRTT: Double(session.info.smoothedRTT) / 1e9))
+        }
+        for layer in layers {
+            guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? (layer as? ProxyLayer)?.handshakeDefinition ?? layer.metadata?.definition else { continue }
+            let duration = max(0, layer.readyAt - layer.startedAt)
+            handshakes.append(.init(definition: definition, handshakeDuration: duration, handshakeRTT: 0))
+        }
+        return handshakes
     }
 
     struct Counters {

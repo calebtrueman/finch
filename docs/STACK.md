@@ -171,6 +171,7 @@ flowchart TB
     foundation --> security --> openssl
     foundation --> nghttp2
     network --> foundation
+    network --> nghttp2
     network --> security --> ngtcp2 --> openssl
     security --> cf
     webcore --> jsc

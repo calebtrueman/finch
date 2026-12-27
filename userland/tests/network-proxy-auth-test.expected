@@ -60,19 +60,19 @@
   proxy: carried the end
 == TCP through a relay
   client: state preparing
-  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
   client: state cancelled
   client: sent POSIXErrorCode(rawValue: 89): Operation canceled
   client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
 == UDP through a relay
   client: state preparing
-  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
   client: state cancelled
   client: sent POSIXErrorCode(rawValue: 89): Operation canceled
   client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
 == QUIC through a relay
   client: state preparing
-  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
   client: state cancelled
   client: sent POSIXErrorCode(rawValue: 89): Operation canceled
   client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled

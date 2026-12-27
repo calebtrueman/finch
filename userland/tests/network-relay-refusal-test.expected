@@ -1,0 +1,129 @@
+== h3, it wants a password
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h3 connection, protocol h3, name none
+  first: h3 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== h3, it wants a password, and there's one
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h3 connection, protocol h3, name none
+  first: h3 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== h2, it wants a password
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+  first: h2 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== h2, it wants a password, and there's one
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+  first: h2 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== two, HTTP/3 then HTTP/2
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' 
+  first: h3 connection, protocol h3, name none
+  first: h3 asked :method: CONNECT|:authority: 127.0.0.1:RELAY|priority: i
+  second: h2 connection, protocol h2, name none
+  second: h2 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== two, HTTP/2 then HTTP/3
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' 
+  first: h2 connection, protocol h2, name none
+  first: h2 asked :method: CONNECT|:scheme: https|:authority: 127.0.0.1:RELAY|:path: /.well-known/masque/udp/127.0.0.1/RELAY/|:protocol: connect-udp|capsule-protocol: ?1|priority: i
+  second: h3 connection, protocol h3, name none
+  second: h3 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== two, UDP over HTTP/2 then HTTP/3
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' 
+  first: h2 connection, protocol h2, name none
+  first: h2 asked :method: CONNECT|:scheme: https|:authority: 127.0.0.1:RELAY|:path: /.well-known/masque/udp/127.0.0.1/RELAY/|:protocol: connect-udp|capsule-protocol: ?1|priority: i
+  second: h3 connection, protocol h3, name none
+  second: h3 asked :method: CONNECT|:scheme: https|:authority: 127.0.0.1:RELAY|:path: /.well-known/masque/udp/example.test/PORT/|:protocol: connect-udp|capsule-protocol: ?1|priority: i
+== no HTTP/3, and it says nothing
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+  first: h2 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+  within three seconds: true
+== a refusal over HTTP/3 isn't asked again over HTTP/2
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h3 connection, protocol h3, name none
+  first: h3 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== no relays
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+== a field called ":path"
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+== a field called "a b"
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+== a field called "a\r\nb"
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+== a field called ""
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  first: h2 connection, protocol h2, name none
+== not to be trusted, and then another
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' 
+  first: h2: no TLS
+  second: h2 connection, protocol h2, name none
+  second: h2 asked :method: CONNECT|:authority: example.test:PORT|priority: i
+== a relay before a proxy that isn't there
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  first: h2: no TLS
+== Oblivious HTTP is for requests, not connections
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state cancelled
+== nor for UDP
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 102): Operation not supported on socket
+  client: state cancelled
+== h3, to its end
+  sent all
+  back: 8388608, the same, ended true
+== h3, long datagrams
+  got 1400 true
+  got 9000 true
+== h3, a hundred
+  ready: 100, descriptors left: none
+== h2, to its end
+  sent all
+  back: 8388608, the same, ended true
+== h2, long datagrams
+  got 1400 true
+  got 9000 true
+== h2, a hundred
+  ready: 100, descriptors left: none

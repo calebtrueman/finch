@@ -218,6 +218,7 @@ final class QUICSession: @unchecked Sendable {
     private var engine: Engine?
     private let port: QUICPort?             // a server's
     private var descriptor: Int32 = -1      // a client's
+    private var carrier: RelayTunnel?       // a client's through a relay, instead
     private var source: DispatchSourceRead?
     private var local = sockaddr_storage(), remote = sockaddr_storage()
     private var timer: DispatchSourceTimer?
@@ -294,6 +295,52 @@ final class QUICSession: @unchecked Sendable {
         source.setCancelHandler { Darwin.close(descriptor) }
         self.source = source
         source.resume()
+    }
+
+    /* A client through a relay, whose tunnel takes its packets and becomes the session's. */
+    init(carrier: RelayTunnel, options: NWProtocolQUIC.Options, serverName: String?, queue: DispatchQueue) throws {
+        self.queue = queue
+        self.options = options
+        isServer = false
+        port = nil
+        /* (there's one path, whatever it's called) */
+        for (address, number) in [(\QUICSession.local, UInt16(1)), (\QUICSession.remote, UInt16(2))] {
+            var name = sockaddr_in()
+            name.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            name.sin_family = sa_family_t(AF_INET)
+            name.sin_port = number.bigEndian
+            name.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
+            withUnsafeMutableBytes(of: &self[keyPath: address]) { bytes in withUnsafeBytes(of: name) { bytes.copyMemory(from: $0) } }
+        }
+        /* (packets that fit in a packet of the relay's, or else the least there can be, in its stream) */
+        var settings = options.engineSettings, status: Int32 = 0
+        settings[7] = min(settings[7], UInt64(max(1200, carrier.datagramCapacity)))
+        engine = engineClient(options.securityProtocolOptions, serverName, options.protocolNames, settings, &local, &remote, &status)
+        guard engine != nil else { throw NWError.tls(status) }
+        self.carrier = carrier
+        setUp()
+        localEndpoint = carrier.localEndpoint
+        remoteEndpoint = carrier.remoteEndpoint
+        carrier.onRead = { [weak self] packet in
+            guard let self, let engine = self.engine else { return }
+            engineReceive(engine, packet.bindMemory(to: UInt8.self).baseAddress, packet.count, nil, nil)
+            self.pumpSoon()
+        }
+        carrier.onError = { [weak self] code, _ in
+            self?.end(networkError(code))
+            self?.discard()
+        }
+        carrier.startReading()
+    }
+    private var pumpIsDue = false
+    /* (once for all the packets that came together) */
+    private func pumpSoon() {
+        guard !pumpIsDue else { return }
+        pumpIsDue = true
+        queue.async { [weak self] in
+            self?.pumpIsDue = false
+            self?.pump()
+        }
     }
 
     fileprivate init?(port: QUICPort, options: NWProtocolQUIC.Options, packet: UnsafePointer<UInt8>, length: Int, local: sockaddr_storage, remote: sockaddr_storage) {
@@ -409,9 +456,13 @@ final class QUICSession: @unchecked Sendable {
             while let engine {
                 var from = sockaddr_storage(), to = sockaddr_storage()
                 let length = engineSend(engine, buffer.baseAddress!, buffer.count, &from, &to)
-                guard length > 0 else { return }
+                guard length > 0 else {
+                    carrier?.flush()
+                    return
+                }
                 /* (one that can't be sent is lost, and goes again as lost packets do) */
-                if let port { _ = udpSend(port.descriptor, buffer.baseAddress!, length, &to, &from) }
+                if let carrier { carrier.write(Data(bytes: buffer.baseAddress!, count: length)) }
+                else if let port { _ = udpSend(port.descriptor, buffer.baseAddress!, length, &to, &from) }
                 else if Darwin.send(descriptor, buffer.baseAddress, length, 0) < 0, errno == ECONNREFUSED || errno == ENETUNREACH || errno == EHOSTUNREACH {
                     socketFailed(errno)
                 }
@@ -597,6 +648,8 @@ final class QUICSession: @unchecked Sendable {
         timer = nil
         source?.cancel()
         source = nil
+        carrier?.close()
+        carrier = nil
         port?.ended(identifiers)
         identifiers = []
         keepSelf = nil

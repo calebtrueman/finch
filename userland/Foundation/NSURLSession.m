@@ -1931,6 +1931,34 @@ settle_http3(HTTP2Connection *c, NSURL *url, NSDate *began, NSTimeInterval secon
     return YES;
 }
 
+/* A request that goes by Oblivious HTTP, on a connection made for it. 0, or an NSURLError code: with c open
+   if it had begun. */
+static NSInteger
+oblivious_exchange(NSURLRequest *request, NSURL *url, FinchRoute *route, Connection *c, Incoming *in, NSMutableArray *setCookies, NSTimeInterval timeout)
+{
+    *c = (Connection){.fd = -1};
+    if (current_transfer && current_transfer->connectOnly)
+        return 0;
+    [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectStart];
+    FinchTunnel tunnel = oblivious_open(route, [[url scheme] lowercaseString], timeout);
+    if (tunnel.fd < 0) {
+        [current_transaction_metrics _finchForgetConnection];
+        return tunnel.error;
+    }
+    c->fd = tunnel.fd;
+    c->tunnelled = c->fallback = YES;
+    c->peerPort = tunnel.peerPort;
+    strlcpy(c->peer, tunnel.peer, sizeof c->peer);
+    [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricConnectEnd];
+    [current_transaction_metrics _finchSetConnection:c];
+    transfer_use(current_transfer, c->fd, NULL);
+    NSInteger error = http1_exchange(c, request, url, in, setCookies, NO);
+    NSInteger known = oblivious_failure(route, c->fd);
+    if (error)
+        transfer_use(current_transfer, -1, NULL);
+    return error == NSURLErrorNetworkConnectionLost && known ? known : error;
+}
+
 /* Send the request over the session's HTTP/2 or 3 connection to its origin, or a new connection of
    whichever protocol the server has, and read the response's head. 0 and one of c (open, HTTP/1.1)
    and *stream to read the body from, or an NSURLError code.
@@ -1966,6 +1994,15 @@ http_exchange(NSURLRequest *request, NSURL *url, Connection *c, HTTP2Stream **st
     NSArray<FinchRoute *> *routes = proxy_routes(current_configuration, url, NO);
     BOOL proxied = [routes count] > 1 || routes[0].kind != FinchRouteDirect;
     current_proxy.forwarded = NO;
+    if (routes[0].kind == FinchRouteOblivious) {
+        NSInteger error = oblivious_exchange(request, url, routes[0], c, in, setCookies, timeout);
+        if (!error || c->fd >= 0 || [routes count] == 1 || transfer_cancelled(transfer)) {
+            if (error)
+                conn_close(c);
+            return error;
+        }
+        routes = [routes subarrayWithRange:NSMakeRange(1, [routes count] - 1)]; /* (the relay isn't there, and the app allows another way) */
+    }
     for (int attempt = 0;; attempt++) {
         if (transfer_cancelled(transfer))
             return NSURLErrorCancelled;

@@ -27,6 +27,7 @@ extension NWConcreteProxyConfig {
         parameters.proxyConfigurations = known.map(\.configuration)
         return ProxyConfiguration.routes(to: .hostPort(host: NWEndpoint.Host(host), port: .any), parameters).map { proxy in
             guard let proxy else { return ["kind": "direct"] }
+            if case .obliviousHTTP = proxy.kind { return ["kind": "oblivious", "proxy": NWConcreteProxyConfig(proxy)] }
             guard let server = proxy.server, server.tls == nil, case let .hostPort(host, port) = server.endpoint else {
                 return ["kind": "tunnel", "proxy": NWConcreteProxyConfig(proxy)]
             }
@@ -72,33 +73,34 @@ extension NWConcreteProxyConfig {
                 urlError.pointee = late ? NSURLErrorTimedOut : Self.urlError(failure)
                 return -1
             }
-            var ends: [Int32] = [-1, -1], one: Int32 = 1
-            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else {
+            guard let ends = Self.socketPair(timeout: timeout) else {
                 connection.cancel()
                 urlError.pointee = NSURLErrorCannotConnectToHost
                 return -1
-            }
-            for (index, end) in ends.enumerated() {
-                setsockopt(end, SOL_SOCKET, SO_NOSIGPIPE, &one, 4)
-                _ = fcntl(end, F_SETFD, FD_CLOEXEC)
-                var limit = timeval(tv_sec: Int(max(timeout, 1)), tv_usec: 0)
-                if index == 0 {
-                    setsockopt(end, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-                    setsockopt(end, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-                } else {
-                    _ = fcntl(end, F_SETFL, O_NONBLOCK)
-                }
             }
             if case let .hostPort(host, port)? = connection.currentPath?.remoteEndpoint {
                 peer.pointee = networkHostName(host) as NSString
                 peerPort.pointee = Int32(port.rawValue)
             }
-            Tunnel(connection, ends[1], queue).start()
-            return ends[0]
+            Tunnel(connection, ends.ours, queue).start()
+            return ends.theirs
         }
     }
 
-    private static func urlError(_ error: NWError?) -> Int {
+    /* Foundation's end, which it waits on for so long, and Network's, which never waits. */
+    static func socketPair(timeout: Double) -> (theirs: Int32, ours: Int32)? {
+        var ends: [Int32] = [-1, -1], one: Int32 = 1, limit = timeval(tv_sec: Int(max(timeout, 1)), tv_usec: 0)
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else { return nil }
+        for end in ends {
+            setsockopt(end, SOL_SOCKET, SO_NOSIGPIPE, &one, 4)
+            _ = fcntl(end, F_SETFD, FD_CLOEXEC)
+        }
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] { setsockopt(ends[0], SOL_SOCKET, option, &limit, socklen_t(MemoryLayout<timeval>.size)) }
+        _ = fcntl(ends[1], F_SETFL, O_NONBLOCK)
+        return (ends[0], ends[1])
+    }
+
+    static func urlError(_ error: NWError?) -> Int {
         switch error {
         case let .posix(code)?:
             switch code {
