@@ -1438,7 +1438,7 @@ clean:
 	rm -f $(OUT)/finch-extaudiofile-test $(OUT)/finch-audiounit-test $(OUT)/finch-audioqueue-test $(OUT)/finch-avaudio-buffer-test $(OUT)/finch-mdnsd-test
 	rm -f $(OUT)/finch-avaudio-file-test $(OUT)/finch-avaudio-converter-test
 	rm -f $(OUT)/finch-configd-service-test $(OUT)/finch-diskarbitration-session-test
-	rm -f $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-contained-service $(OUT)/finch-configd-dns-test $(OUT)/finch-dns-configuration-test
+	rm -f $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-contained-service $(OUT)/finch-configd-dns-test $(OUT)/finch-dns-configuration-test $(OUT)/finch-mdnsd-resolvers-test
 	rm -rf $(OUT)/configd-dns-test.include
 	rm -f $(OUT)/finch-account-tools-test
 	rm -f $(OUT)/finch-account-login-test
@@ -1847,7 +1847,7 @@ all: $(OUT)/finch-avexport-test
 all: $(OUT)/finch-audiounit-effects-test $(OUT)/finch-avaudio-unit-test
 all: $(OUT)/finch-itemprovider-test $(OUT)/finch-formatters2-test $(OUT)/finch-urlcache-test $(OUT)/finch-appkit-small3-test $(OUT)/finch-compositional-test $(OUT)/finch-filepromise-test $(OUT)/finch-appkit-swift2-test $(OUT)/finch-private-calls-test $(OUT)/finch-mobilegestalt-test $(OUT)/finch-utilities-test $(OUT)/finch-foundation-audit-test $(OUT)/finch-tree-test $(OUT)/finch-tree-controller-test $(OUT)/finch-controllers-coredata-test $(OUT)/finch-browser-bindings-test $(OUT)/finch-outline-tree-test $(OUT)/finch-persistent-document-test $(OUT)/finch-appkit-swift3-test $(OUT)/finch-appkit-small4-test $(OUT)/finch-xml-test $(OUT)/finch-document-more-test $(OUT)/finch-textview-more-test $(OUT)/finch-windowing-more-test $(OUT)/finch-appkit-drag-window-test $(OUT)/finch-appkit-drag-apps-test $(OUT)/finch-outline-bindings-test $(OUT)/finch-typeselect-test $(OUT)/finch-screencapturekit-test $(OUT)/finch-appkit-screencapture-test $(OUT)/finch-appkit-compat-test $(OUT)/finch-pdf-image-rep-test $(OUT)/finch-sounddesc-test $(OUT)/finch-avasset-test $(OUT)/finch-avreader-test $(OUT)/finch-avwriter-test $(OUT)/finch-avimage-test $(OUT)/finch-avplayer-test $(OUT)/finch-appkit-avplayer-test $(OUT)/finch-opengl-test $(OUT)/finch-opengl-core-test $(OUT)/finch-appkit-opengl-test $(OUT)/finch-appkit-typedstream-test $(OUT)/finch-system-images-test $(OUT)/finch-quartzfilters-test $(OUT)/finch-printcore-test $(OUT)/finch-symbols-test $(OUT)/finch-symbol-effects-test $(OUT)/finch-symbol-effects-swift-test $(OUT)/finch-appkit-symbol-effects-test $(OUT)/finch-appkit-symbol-motion-test $(OUT)/finch-appkit-symbol-effects-swift-test $(OUT)/finch-data-detection-test $(OUT)/finch-pasteboard-detection-test
 all: $(OUT)/finch-configd-service-test $(OUT)/finch-diskarbitration-session-test
-all: $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-dns-test $(OUT)/finch-dns-configuration-test
+all: $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-dns-test $(OUT)/finch-mdnsd-resolvers-test $(OUT)/finch-dns-configuration-test
 all: $(OUT)/finch-configd-contained-service
 all: $(OUT)/finch-account-tools-test
 all: $(OUT)/finch-account-login-test
@@ -1920,7 +1920,15 @@ $(OUT)/finch-configd-contained-service: configd-contained-service.c ../oss/confi
 $(OUT)/finch-configd-dns-test: configd-dns-test.c ../oss/configd.dns.c ../oss/configd.dns.h
 	@mkdir -p $(OUT)/configd-dns-test.include/SystemConfiguration
 	@: > $(OUT)/configd-dns-test.include/SystemConfiguration/SCPrivate.h # (the reader wants it only for its log)
-	$(CC) $(CFLAGS) -fblocks -Wno-deprecated-declarations -Wno-unused-function -Wno-sign-compare -Wno-pointer-arith -I../../build/src/configd/dnsinfo -I$(OUT)/configd-dns-test.include -o $@ $<
+	$(CC) $(CFLAGS) -fblocks -Wno-deprecated-declarations -Wno-unused-function -Wno-sign-compare -Wno-pointer-arith -I../../build/src/configd/dnsinfo -I$(OUT)/configd-dns-test.include -o $@ $< -framework CoreFoundation
+# mdnsd's own objects (tools/build-system.sh dnssd), without its main and its clients
+MDNSD := ../../build/src/mDNSResponder
+MDNSD_OBJECTS := $(filter-out %/PosixDaemon.c.o %/uds_daemon.c.o %/mDNSPosix.c.o %/dnssd_clientshim.c.o, $(wildcard ../../build/obj/mDNSResponder/mdnsd/objects/*.c.o))
+$(OUT)/finch-mdnsd-resolvers-test: mdnsd-resolvers-test.c $(MDNSD)/mDNSPosix/mDNSPosix.c $(MDNSD_OBJECTS)
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -w -I$(MDNSD)/mDNSPosix -I$(MDNSD)/mDNSCore -I$(MDNSD)/mDNSShared -I$(MDNSD)/mDNSShared/utilities -I$(MDNSD)/DSO -idirafter ../../build/sdk/include \
+	    -DPOSIX_BUILD -DHAVE_IPV6 -DHAVE_STRLCPY=1 -DTARGET_OS_MAC=1 -D__APPLE_USE_RFC_2292 -DMDNS_NO_STRICT=1 -DMDNS_DEBUGMSGS=0 -DFINCH=1 \
+	    -DMDNS_UDS_SERVERPATH=\"/var/run/mDNSResponder\" -o $@ $< $(MDNSD_OBJECTS)
 $(OUT)/finch-dns-configuration-test: dns-configuration-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -I../../build/src/configd/dnsinfo -o $@ $< -lresolv

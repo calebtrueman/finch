@@ -458,6 +458,11 @@ xpcArrayFromStrings(CFArrayRef keys)
 static void
 notifyPeers(CFArrayRef changedKeys)
 {
+	for (CFIndex i = 0; i < CFArrayGetCount(changedKeys); i++)
+		if (CFStringHasPrefix(CFArrayGetValueAtIndex(changedKeys, i), CFSTR("State:/Network/Service/"))) {
+			configd_dns_changed();
+			break;
+		}
 	CFArrayRef keys = uniqueKeys(changedKeys);
 	if (CFArrayGetCount(keys) == 0) {
 		CFRelease(keys);
@@ -2311,6 +2316,47 @@ listenerEventHandler(xpc_object_t event)
 	xpc_connection_resume(peer->connection);
 }
 
+/* What the services in the store say about DNS (configd.dns.h). The interface is the one that
+ * the service's DNS or, failing that, its addresses name. */
+#define SERVICE_PREFIX "State:/Network/Service/"
+static CFDictionaryRef
+copyServiceDNS(void)
+{
+	CFMutableDictionaryRef found = newDictionary();
+	pthread_mutex_lock(&stateLock);
+	CFIndex count = dynamicValues ? CFDictionaryGetCount(dynamicValues) : 0;
+	const void **keys = calloc(count ? (size_t)count : 1, sizeof(*keys));
+	if (keys && count)
+		CFDictionaryGetKeysAndValues(dynamicValues, keys, NULL);
+	for (CFIndex i = 0; keys && i < count; i++) {
+		CFTypeRef dns = CFDictionaryGetValue(dynamicValues, keys[i]);
+		if (!CFStringHasPrefix(keys[i], CFSTR(SERVICE_PREFIX)) || !CFStringHasSuffix(keys[i], CFSTR("/DNS")) ||
+		    CFGetTypeID(dns) != CFDictionaryGetTypeID())
+			continue;
+		CFIndex start = sizeof(SERVICE_PREFIX) - 1, end = CFStringGetLength(keys[i]) - 4;
+		if (end <= start)
+			continue;
+		CFStringRef service = CFStringCreateWithSubstring(NULL, keys[i], CFRangeMake(start, end - start));
+		CFMutableDictionaryRef own = CFDictionaryCreateMutableCopy(NULL, 0, dns);
+		static const char *const others[] = { "IPv4", "IPv6" };
+		for (int k = 0; k < 2 && !CFDictionaryContainsKey(own, CFSTR("InterfaceName")); k++) {
+			CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR(SERVICE_PREFIX "%@/%s"), service, others[k]);
+			CFTypeRef addresses = CFDictionaryGetValue(dynamicValues, key);
+			CFTypeRef name = addresses && CFGetTypeID(addresses) == CFDictionaryGetTypeID() ?
+			    CFDictionaryGetValue(addresses, CFSTR("InterfaceName")) : NULL;
+			if (name)
+				CFDictionarySetValue(own, CFSTR("InterfaceName"), name);
+			CFRelease(key);
+		}
+		CFDictionarySetValue(found, service, own);
+		CFRelease(own);
+		CFRelease(service);
+	}
+	pthread_mutex_unlock(&stateLock);
+	free(keys);
+	return found;
+}
+
 #ifndef CONFIGD_NO_MAIN
 int
 main(int argc, char **argv)
@@ -2327,6 +2373,7 @@ main(int argc, char **argv)
 		listenerEventHandler(event);
 	});
 	xpc_connection_resume(listener);
+	configd_dns_services = copyServiceDNS;
 	if (!configd_dns_start())
 		fprintf(stderr, "configd: no DNS configuration service\n");
 	dispatch_main();

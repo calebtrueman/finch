@@ -74,6 +74,55 @@ static void dump(const char *title)
 	free(bytes);
 }
 
+/* Services as the store has them. */
+static CFMutableDictionaryRef services;
+static CFDictionaryRef copyServices(void)
+{
+	return CFRetain(services);
+}
+
+static CFArrayRef list(const char *words)
+{
+	CFStringRef all = CFStringCreateWithCString(NULL, words, kCFStringEncodingUTF8);
+	CFArrayRef made = CFStringCreateArrayBySeparatingStrings(NULL, all, CFSTR(" "));
+	CFRelease(all);
+	return made;
+}
+
+static void service(CFStringRef name, const char *servers, const char *interface, const char *domains, const char *search, int order)
+{
+	CFMutableDictionaryRef dns = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (servers)
+		CFDictionarySetValue(dns, CFSTR("ServerAddresses"), list(servers));
+	if (interface)
+		CFDictionarySetValue(dns, CFSTR("InterfaceName"), CFStringCreateWithCString(NULL, interface, kCFStringEncodingUTF8));
+	if (domains)
+		CFDictionarySetValue(dns, CFSTR("SupplementalMatchDomains"), list(domains));
+	if (search)
+		CFDictionarySetValue(dns, CFSTR("SearchDomains"), list(search));
+	if (order) {
+		CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &order);
+		CFDictionarySetValue(dns, CFSTR("SupplementalMatchOrders"), CFArrayCreate(NULL, (const void **)&number, 1, &kCFTypeArrayCallBacks));
+	}
+	CFDictionarySetValue(services, name, dns);
+}
+
+static void test_services(void)
+{
+	services = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	configd_dns_services = copyServices;
+	dump("no services");
+	service(CFSTR("A-VPN"), "127.0.0.2 ::1", "lo0", "corp.test. lab.test", "corp.test", 7);
+	service(CFSTR("B-everything"), "127.0.0.3", NULL, " ", NULL, 0);
+	service(CFSTR("C-same-interface"), "127.0.0.4", "lo0", NULL, NULL, 0);
+	service(CFSTR("D-no-such-interface"), "127.0.0.5", "none9", NULL, NULL, 0);
+	service(CFSTR("E-no-servers"), NULL, "lo0", "x.test", NULL, 0);
+	service(CFSTR("F-bad-servers"), "not-an-address", "lo0", "x.test", NULL, 0);
+	CFDictionarySetValue(services, CFSTR("G-not-a-dictionary"), CFSTR("text"));
+	dump("services");
+	configd_dns_services = NULL;
+}
+
 int main(void)
 {
 	char root[] = "/tmp/finch-configd-dns.XXXXXX";
@@ -86,6 +135,7 @@ int main(void)
 	                 "nameserver\ndomain example.test.\nsearch a.test. b.test .\nsearch ignored.test\noptions ndots:2 timeout:3\n"
 	                 "sortlist 10.0.0.0/255.0.0.0 192.168.1.0\nunknown word\n");
 	dump("resolv.conf");
+	test_services();
 	mkdir(fixtureFolder, 0755);
 	write_file("one.test", "nameserver 127.0.0.1\nport 54\ntimeout 9\nsearch_order 3\n");
 	write_file("two", "domain two.test\nnameserver not-an-address\nnameserver 127.0.0.1.99999\n");

@@ -22,7 +22,7 @@ platform_flags=(
     -DHAVE_IPV6
     -D__MAC_OS_X_VERSION_MIN_REQUIRED=__MAC_OS_X_VERSION_10_4
     -DHAVE_STRLCPY=1 -DTARGET_OS_MAC=1 -D__APPLE_USE_RFC_2292
-    -DNO_PID_FILE=1
+    -DNO_PID_FILE=1 -DFINCH=1
     -Wno-declaration-after-statement -Wno-unused-but-set-variable
 )
 compiler_flags="-arch arm64e -mmacosx-version-min=26.0 -isysroot ${SDKROOT} -Os -fwrapv ${FINCH_SDK_CFLAGS:-}"

@@ -1,0 +1,61 @@
+== nothing
+  www.example.com.: nobody (timeout 30)
+  host.corp.test.: nobody (timeout 30)
+  a.host.CORP.test.: nobody (timeout 30)
+  notcorp.test.: nobody (timeout 30)
+  deep.lab.corp.test.: nobody (timeout 30)
+  www.example.com. on five: nobody (timeout 30)
+  host.corp.test. on five: nobody (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  0 servers in all
+== a default resolver
+  www.example.com.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  host.corp.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  a.host.CORP.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  notcorp.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  deep.lab.corp.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  www.example.com. on five: nobody (timeout 30)
+  host.corp.test. on five: nobody (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  2 servers in all
+== domains and an interface's
+  www.example.com.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  host.corp.test.: *192.0.2.3 port 53 192.0.2.2 port 5300 (timeout 9)
+  a.host.CORP.test.: *192.0.2.3 port 53 192.0.2.2 port 5300 (timeout 9)
+  notcorp.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  deep.lab.corp.test.: *2001:db8::2 port 54 no AAAA (timeout 30)
+  www.example.com. on five: *192.0.2.4 port 53 (timeout 30)
+  host.corp.test. on five: *192.0.2.4 port 53 (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  6 servers in all
+== the same again
+  www.example.com.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  host.corp.test.: *192.0.2.3 port 53 192.0.2.2 port 5300 (timeout 9)
+  a.host.CORP.test.: *192.0.2.3 port 53 192.0.2.2 port 5300 (timeout 9)
+  notcorp.test.: *192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  deep.lab.corp.test.: *2001:db8::2 port 54 no AAAA (timeout 30)
+  www.example.com. on five: *192.0.2.4 port 53 (timeout 30)
+  host.corp.test. on five: *192.0.2.4 port 53 (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  6 servers in all
+== one for everything, first
+  www.example.com.: *192.0.2.6 port 53 192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  host.corp.test.: *192.0.2.6 port 53 192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  a.host.CORP.test.: *192.0.2.6 port 53 192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  notcorp.test.: *192.0.2.6 port 53 192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  deep.lab.corp.test.: *192.0.2.6 port 53 192.0.2.1 port 53 2001:db8::1 port 53 (timeout 30)
+  www.example.com. on five: nobody (timeout 30)
+  host.corp.test. on five: nobody (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  3 servers in all
+== all gone
+  www.example.com.: nobody (timeout 30)
+  host.corp.test.: nobody (timeout 30)
+  a.host.CORP.test.: nobody (timeout 30)
+  notcorp.test.: nobody (timeout 30)
+  deep.lab.corp.test.: nobody (timeout 30)
+  www.example.com. on five: nobody (timeout 30)
+  host.corp.test. on five: nobody (timeout 30)
+  www.example.com. on six: nobody (timeout 30)
+  0 servers in all
+every configuration is freed: yes

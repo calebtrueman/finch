@@ -10,8 +10,11 @@
  *
  * Finch's settings end up in /etc/resolv.conf, so that is where the default
  * resolver comes from; /etc/resolver adds one for each file, as on macOS. The
- * names that belong to multicast DNS have resolvers of their own. The answer
- * is made anew for each request, and a notification tells when it changed.
+ * names that belong to multicast DNS have resolvers of their own. A network
+ * service (a VPN's, say) adds supplemental resolvers for the domains it asks
+ * for, and a resolver scoped to its interface, which answers what is asked on
+ * that interface alone; the default one is there scoped as well. The answer is
+ * made anew for each request, and a notification tells when it changed.
  */
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -116,6 +119,7 @@ typedef struct {
 	uint32_t pointers; /* how many the lists will need */
 	bool hasDomain, hasFlags;
 	char route[IFNAMSIZ]; /* the interface that leads to the first server */
+	char *addresses[MAXNS]; /* the servers as they were given, for a copy */
 } Resolver;
 
 typedef struct {
@@ -123,6 +127,15 @@ typedef struct {
 	Bytes attributes;
 	uint32_t padding;
 } Configuration;
+
+static void
+discard(Resolver *r)
+{
+	free(r->attributes.bytes);
+	for (int i = 0; i < MAXNS; i++)
+		free(r->addresses[i]);
+	memset(r, 0, sizeof(*r));
+}
 
 static void
 addResolver(Configuration *c, Resolver *r)
@@ -158,8 +171,7 @@ addResolver(Configuration *c, Resolver *r)
 		c->padding += (1 + r->pointers) * (uint32_t)sizeof(uint64_t);
 	}
 	free(whole.bytes);
-	free(r->attributes.bytes);
-	memset(r, 0, sizeof(*r));
+	discard(r);
 }
 
 /* --- what the network says --- */
@@ -277,15 +289,20 @@ static void
 addServer(Resolver *r, char *word, const struct ifaddrs *all)
 {
 	uint32_t port = 0;
+	char *given = strdup(word);
 	struct addrinfo *found = numericAddress(word);
 	if (found == NULL) {
 		/* address.port */
 		char *dot = strrchr(word, '.');
-		if (dot == NULL || !number(dot + 1, UINT16_MAX, &port))
+		if (dot == NULL || !number(dot + 1, UINT16_MAX, &port)) {
+			free(given);
 			return;
+		}
 		*dot = '\0';
-		if ((found = numericAddress(word)) == NULL)
+		if ((found = numericAddress(word)) == NULL) {
+			free(given);
 			return;
+		}
 	}
 	struct sockaddr *sa = found->ai_addr;
 	bool loopback;
@@ -308,7 +325,7 @@ addServer(Resolver *r, char *word, const struct ifaddrs *all)
 	if (loopback && !r->hasFlags)
 		r->values.flags |= DNS_RESOLVER_FLAGS_REQUEST_ALL_RECORDS;
 	appendAttribute(&r->attributes, RESOLVER_ATTRIBUTE_ADDRESS, sa, sa->sa_len);
-	r->values.n_nameserver++;
+	r->addresses[r->values.n_nameserver++] = given;
 	r->pointers++;
 	freeaddrinfo(found);
 }
@@ -364,7 +381,7 @@ readResolver(const char *path, Resolver *r, const struct ifaddrs *all)
 		return false;
 	}
 	static const char separators[] = " \t\r\n";
-	enum { DOMAIN, FLAGS, INTERFACE, OPTIONS, PORT, SEARCH, ORDER, SORTLIST, TIMEOUT, KINDS };
+	enum { ZONE, FLAGS, INTERFACE, OPTIONS, PORT, SEARCH, ORDER, SORTLIST, TIMEOUT, KINDS };
 	static const char *const names[KINDS] = {
 		"domain", "flags", "interface", "options", "port", "search", "search_order", "sortlist", "timeout"
 	};
@@ -392,7 +409,7 @@ readResolver(const char *path, Resolver *r, const struct ifaddrs *all)
 		seen[kind] = any = true;
 		uint32_t n;
 		switch (kind) {
-		case DOMAIN:
+		case ZONE:
 			if ((value = trimDots(value)) != NULL)
 				appendText(&r->attributes, RESOLVER_ATTRIBUTE_DOMAIN, value);
 			r->hasDomain = true;
@@ -487,10 +504,152 @@ addFolder(Configuration *c, const struct ifaddrs *all, uint32_t flags)
 				r.values.flags = flags;
 			addResolver(c, &r);
 		} else {
-			free(r.attributes.bytes);
+			discard(&r);
 		}
 		free(names[i]);
 	}
+}
+
+/* --- network services --- */
+
+ConfigdDNSServices configd_dns_services;
+
+static CFTypeRef
+member(CFDictionaryRef dns, CFStringRef key, CFTypeID type)
+{
+	CFTypeRef value = CFDictionaryGetValue(dns, key);
+	return value && CFGetTypeID(value) == type ? value : NULL;
+}
+
+/* A string of a list, without the dots at its end; false if it isn't text or is too long. */
+static bool
+textAt(CFArrayRef list, CFIndex i, char text[NI_MAXHOST])
+{
+	CFTypeRef value = CFArrayGetValueAtIndex(list, i);
+	if (CFGetTypeID(value) != CFStringGetTypeID() || !CFStringGetCString(value, text, NI_MAXHOST, kCFStringEncodingUTF8))
+		return false;
+	for (size_t n = strlen(text); n > 0 && text[n - 1] == '.';)
+		text[--n] = '\0';
+	return strpbrk(text, " \t\r\n") == NULL;
+}
+
+/* A service's servers, and what goes with them. */
+static void
+addServiceServers(Resolver *r, CFDictionaryRef dns, const struct ifaddrs *all, uint32_t flags)
+{
+	char text[NI_MAXHOST];
+	CFArrayRef servers = member(dns, CFSTR("ServerAddresses"), CFArrayGetTypeID());
+	for (CFIndex i = 0; servers && i < CFArrayGetCount(servers) && r->values.n_nameserver < MAXNS; i++)
+		if (textAt(servers, i, text))
+			addServer(r, text, all);
+	int32_t n;
+	CFNumberRef port = member(dns, CFSTR("ServerPort"), CFNumberGetTypeID()), timeout = member(dns, CFSTR("ServerTimeout"), CFNumberGetTypeID());
+	if (port && CFNumberGetValue(port, kCFNumberSInt32Type, &n) && n > 0 && n <= UINT16_MAX)
+		r->values.port = (uint16_t)n;
+	if (timeout && CFNumberGetValue(timeout, kCFNumberSInt32Type, &n) && n > 0)
+		r->values.timeout = (uint32_t)n;
+	if (r->values.flags == 0)
+		r->values.flags = flags;
+}
+
+static void
+addSearch(Resolver *r, CFDictionaryRef dns)
+{
+	char text[NI_MAXHOST];
+	CFArrayRef domains = member(dns, CFSTR("SearchDomains"), CFArrayGetTypeID());
+	for (CFIndex i = 0; domains && i < CFArrayGetCount(domains) && r->values.n_search < MAXDNSRCH; i++)
+		if (textAt(domains, i, text) && text[0]) {
+			appendText(&r->attributes, RESOLVER_ATTRIBUTE_SEARCH, text);
+			r->values.n_search++;
+			r->pointers++;
+		}
+	CFStringRef domain = member(dns, CFSTR("DomainName"), CFStringGetTypeID());
+	if (domain && CFStringGetCString(domain, text, sizeof(text), kCFStringEncodingUTF8) && trimDots(text))
+		appendText(&r->attributes, RESOLVER_ATTRIBUTE_DOMAIN, text);
+}
+
+static CFComparisonResult
+byText(const void *a, const void *b, void *context)
+{
+	(void)context;
+	return CFStringCompare(a, b, 0);
+}
+
+/* The resolvers for the domains that services ask for, or those scoped to their interfaces.
+ * Says which interfaces have one. */
+static void
+addServices(Configuration *c, CFDictionaryRef services, bool scoped, const struct ifaddrs *all, uint32_t flags,
+    CFMutableSetRef interfaces)
+{
+	CFIndex count = services ? CFDictionaryGetCount(services) : 0;
+	if (count == 0)
+		return;
+	const void **keys = calloc((size_t)count, sizeof(*keys));
+	if (keys == NULL)
+		return;
+	CFDictionaryGetKeysAndValues(services, keys, NULL);
+	CFMutableArrayRef names = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	for (CFIndex i = 0; i < count; i++)
+		CFArrayAppendValue(names, keys[i]);
+	free(keys);
+	CFArraySortValues(names, CFRangeMake(0, count), byText, NULL);
+	for (CFIndex i = 0; i < count; i++) {
+		CFStringRef service = CFArrayGetValueAtIndex(names, i);
+		CFDictionaryRef dns = CFDictionaryGetValue(services, service);
+		if (CFGetTypeID(dns) != CFDictionaryGetTypeID() || member(dns, CFSTR("ServerAddresses"), CFArrayGetTypeID()) == NULL)
+			continue;
+		char name[128] = "", interface[IFNAMSIZ] = "", identifier[sizeof(name) + 32];
+		CFStringGetCString(service, name, sizeof(name), kCFStringEncodingUTF8);
+		CFStringRef on = member(dns, CFSTR("InterfaceName"), CFStringGetTypeID());
+		if (on)
+			CFStringGetCString(on, interface, sizeof(interface), kCFStringEncodingUTF8);
+		if (scoped) {
+			if (interface[0] == '\0' || CFSetContainsValue(interfaces, on))
+				continue;
+			Resolver r = {0};
+			addServiceServers(&r, dns, all, flags);
+			setInterface(&r, interface);
+			if (r.values.n_nameserver == 0 || r.values.if_index == 0) {
+				discard(&r);
+				continue;
+			}
+			addSearch(&r, dns);
+			r.values.flags |= DNS_RESOLVER_FLAGS_SCOPED;
+			snprintf(identifier, sizeof(identifier), "Scoped: %s 0", interface);
+			appendText(&r.attributes, RESOLVER_ATTRIBUTE_CONFIGURATION_ID, identifier);
+			CFSetAddValue(interfaces, on);
+			addResolver(c, &r);
+			continue;
+		}
+		CFArrayRef domains = member(dns, CFSTR("SupplementalMatchDomains"), CFArrayGetTypeID());
+		CFArrayRef orders = member(dns, CFSTR("SupplementalMatchOrders"), CFArrayGetTypeID());
+		for (CFIndex d = 0; domains && d < CFArrayGetCount(domains) && d < MAX_RESOLVER_FILES; d++) {
+			char domain[NI_MAXHOST];
+			Resolver r = {0};
+			if (!textAt(domains, d, domain))
+				continue;
+			addServiceServers(&r, dns, all, flags);
+			if (r.values.n_nameserver == 0) {
+				discard(&r);
+				break;
+			}
+			/* (no name is every name: the resolver goes before the default one) */
+			if (domain[0])
+				appendText(&r.attributes, RESOLVER_ATTRIBUTE_DOMAIN, domain);
+			if (interface[0])
+				setInterface(&r, interface);
+			int32_t order = 0;
+			CFTypeRef given = orders && d < CFArrayGetCount(orders) ? CFArrayGetValueAtIndex(orders, d) : NULL;
+			if (given && CFGetTypeID(given) == CFNumberGetTypeID())
+				CFNumberGetValue(given, kCFNumberSInt32Type, &order);
+			r.values.search_order = order > 0 ? (uint32_t)order : DEFAULT_SEARCH_ORDER / 2 + (uint32_t)d;
+			r.values.flags |= DNS_RESOLVER_FLAGS_SUPPLEMENTAL;
+			snprintf(identifier, sizeof(identifier), "Supplemental: %s %ld", name, (long)d);
+			appendText(&r.attributes, RESOLVER_ATTRIBUTE_CONFIGURATION_ID, identifier);
+			addResolver(c, &r);
+		}
+	}
+	CFRelease(names);
 }
 
 uint8_t *
@@ -515,7 +674,27 @@ configd_dns_configuration(uint64_t generation, size_t *length)
 	if (first.route[0] != '\0')
 		setInterface(&first, first.route);
 	appendText(&first.attributes, RESOLVER_ATTRIBUTE_CONFIGURATION_ID, "Default: 0");
+	/* (what is asked on an interface goes to scoped resolvers only) */
+	Resolver scoped = {0};
+	char route[IFNAMSIZ];
+	strlcpy(route, first.route, sizeof(route));
+	if (route[0] != '\0') {
+		for (int i = 0; i < first.values.n_nameserver; i++)
+			if (first.addresses[i])
+				addServer(&scoped, first.addresses[i], all);
+		setInterface(&scoped, route);
+		scoped.values.port = first.values.port;
+		scoped.values.timeout = first.values.timeout;
+		scoped.values.flags = (first.values.flags & DNS_RESOLVER_FLAGS_REQUEST_ALL_RECORDS) | DNS_RESOLVER_FLAGS_SCOPED;
+		char identifier[IFNAMSIZ + 16];
+		snprintf(identifier, sizeof(identifier), "Scoped: %s 0", route);
+		appendText(&scoped.attributes, RESOLVER_ATTRIBUTE_CONFIGURATION_ID, identifier);
+	}
 	addResolver(&c, &first);
+
+	CFDictionaryRef services = configd_dns_services ? configd_dns_services() : NULL;
+	CFMutableSetRef interfaces = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	addServices(&c, services, false, all, flags, interfaces);
 
 	for (uint32_t i = 0; i < sizeof(multicast) / sizeof(multicast[0]); i++) {
 		Resolver r = {0};
@@ -530,6 +709,17 @@ configd_dns_configuration(uint64_t generation, size_t *length)
 		addResolver(&c, &r);
 	}
 	addFolder(&c, all, flags);
+	addServices(&c, services, true, all, flags, interfaces);
+	CFStringRef routeName = CFStringCreateWithCString(NULL, route, kCFStringEncodingUTF8);
+	if (scoped.values.if_index != 0 && routeName && !CFSetContainsValue(interfaces, routeName))
+		addResolver(&c, &scoped);
+	else
+		discard(&scoped);
+	if (routeName)
+		CFRelease(routeName);
+	CFRelease(interfaces);
+	if (services)
+		CFRelease(services);
 	if (all)
 		freeifaddrs(all);
 
@@ -614,6 +804,15 @@ refreshSoon(void)
 		watch();
 		refresh();
 	});
+}
+
+void
+configd_dns_changed(void)
+{
+	if (queue)
+		dispatch_async(queue, ^{
+			refreshSoon();
+		});
 }
 
 /* Addresses and routes, which say what is reachable and what to ask for. */

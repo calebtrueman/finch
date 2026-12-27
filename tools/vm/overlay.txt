@@ -80,6 +80,7 @@ build/userland/finch-network-relay-refusal-test /usr/local/bin/finch-network-rel
 build/userland/finch-network-system-proxy-test /usr/local/bin/finch-network-system-proxy-test
 build/userland/libfinch-test-system-proxies.dylib /usr/local/bin/libfinch-test-system-proxies.dylib
 build/userland/finch-tls-server-name-test /usr/local/bin/finch-tls-server-name-test
+build/userland/finch-mdnsd-resolvers-test /usr/local/bin/finch-mdnsd-resolvers-test
 build/userland/finch-urlsession-relay-test /usr/local/bin/finch-urlsession-relay-test
 build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
 build/userland/finch-networkextension-refusal-test /usr/local/bin/finch-networkextension-refusal-test

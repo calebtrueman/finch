@@ -364,8 +364,20 @@ domains have theirs, with macOS's orders and options. The notification
 address or a route changes the answer. `finch-configd-dns-test` reads fixtures back
 with the pinned configd's own reader; `finch-dns-configuration-test` checks a running
 system and passes on macOS (it needs a network with a DNS server; not yet run in the
-VM). Open: per-interface ("scoped") and supplemental resolvers from network services,
-which configd has no source for; and with no `resolv.conf` the default resolver has no
+VM).
+
+A network service in the dynamic store (`State:/Network/Service/ID/DNS`, as a VPN's
+software writes it) adds a supplemental resolver for each of its
+`SupplementalMatchDomains` and a resolver scoped to its interface; the default resolver
+is there scoped to the interface that leads to it. mdnsd now reads this configuration,
+at the start and at each change (`userland/patches/mDNSResponder/0004`): servers with
+IPv6 addresses, ports, domains, orders and interfaces. Until 2026-12-27 it read the
+IPv4 servers of `/etc/resolv.conf` once, so `/etc/resolver` and a new network's servers
+did nothing. If configd doesn't answer it reads that file. `finch-mdnsd-resolvers-test`
+checks which server is asked for a name, with mdnsd's own core and no sockets.
+Open: a resolver scoped to a point-to-point interface (a VPN's `utun`), which mdnsd's
+POSIX layer doesn't list, is left out; its supplemental domains work, by the routes.
+With no `resolv.conf` the default resolver has no
 servers, as on a Mac without a network, so Chromium's message is right then.
 
 Apple's open-source Disk Arbitration daemon now builds against Finch's

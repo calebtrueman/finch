@@ -1,0 +1,194 @@
+Finch: unicast resolvers come from the DNS configuration configd serves (IPv6, ports, domains,
+interfaces, and changes), where the POSIX platform layer read IPv4 lines of resolv.conf once.
+
+diff --git a/mDNSPosix/PosixDaemon.c b/mDNSPosix/PosixDaemon.c
+index c63e654..d4527de 100644
+--- a/mDNSPosix/PosixDaemon.c
++++ b/mDNSPosix/PosixDaemon.c
+@@ -88,14 +88,22 @@ mDNSlocal void mDNS_StatusCallback(mDNS *const m, mStatus result)
+ // -- all client layers running on top of mDNSPosix.c need to handle network configuration changes,
+ // not only the Unix Domain Socket Daemon
+ 
++#if defined(FINCH)
++#include "uDNS.h"
++#endif
++
+ static void Reconfigure(mDNS *m)
+ {
+ #ifndef UNICAST_DISABLED
+     mDNSAddr DynDNSIP;
+     const mDNSAddr dummy = { mDNSAddrType_IPv4, { { { 1, 1, 1, 1 } } } };;
+     mDNS_SetPrimaryInterfaceInfo(m, NULL, NULL, NULL);
++#if defined(FINCH)
++    uDNS_SetupDNSConfig(m);     // (which asks the platform layer for the servers)
++#else
+     if (ParseDNSServers(m, uDNS_SERVERS_FILE) < 0)
+         LogMsg("Unable to parse DNS server list. Unicast DNS-SD unavailable");
++#endif
+     ReadDDNSSettingsFromConfFile(m, CONFIG_FILE, &DynDNSHostname, &DynDNSZone, NULL);
+     mDNSPlatformSourceAddrForDest(&DynDNSIP, &dummy);
+     if (DynDNSHostname.c[0]) mDNS_AddDynDNSHostName(m, &DynDNSHostname, NULL, NULL);
+diff --git a/mDNSPosix/mDNSPosix.c b/mDNSPosix/mDNSPosix.c
+index ee69a3d..90cd81f 100644
+--- a/mDNSPosix/mDNSPosix.c
++++ b/mDNSPosix/mDNSPosix.c
+@@ -932,11 +932,137 @@ mDNSexport void FreeEtcHosts(mDNS *const m, AuthRecord *const rr, mStatus result
+ #pragma mark ***** DDNS Config Platform Functions
+ #endif
+ 
++#if defined(FINCH)
++// Finch: the resolvers come from the DNS configuration that configd serves, as on macOS: those for
++// everything, for a domain (/etc/resolver, a VPN's) and for what is asked on one interface.
++
++#include <dnsinfo.h>
++#include <notify.h>
++#include "uDNS.h"
++
++mDNSlocal mDNSBool SockAddrToServer(const struct sockaddr *sa, mDNSu16 port, mDNSAddr *addr, mDNSIPPort *addrPort)
++{
++    mDNSu16 own;
++    if (!sa) return mDNSfalse;
++    if (sa->sa_family == AF_INET)
++    {
++        const struct sockaddr_in *sin = (const struct sockaddr_in *)(const void *)sa;
++        addr->type = mDNSAddrType_IPv4;
++        addr->ip.v4.NotAnInteger = sin->sin_addr.s_addr;
++        own = ntohs(sin->sin_port);
++    }
++    else if (sa->sa_family == AF_INET6)
++    {
++        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)(const void *)sa;
++        addr->type = mDNSAddrType_IPv6;
++        mDNSPlatformMemCopy(&addr->ip.v6, &sin6->sin6_addr, sizeof(addr->ip.v6));
++        own = ntohs(sin6->sin6_port);
++    }
++    else return mDNSfalse;
++    if (own) port = own;
++    *addrPort = port ? mDNSOpaque16fromIntVal(port) : UnicastDNSPort;
++    return mDNStrue;
++}
++
++// (the first resolver is the default one: its domain is this computer's, not one it answers for)
++mDNSlocal void AddResolver(mDNS *const m, const dns_resolver_t *r, mDNSBool first, mDNSBool scoped)
++{
++    domainname domain;
++    mDNSInterfaceID interface = mDNSInterface_Any;
++    int i;
++    const mDNSu32 both = DNS_RESOLVER_FLAGS_REQUEST_ALL_RECORDS;
++    const mDNSu32 usable = (r->flags & both) ? (r->flags & both) : both;
++
++    if (r->options && !strcmp(r->options, "mdns")) return;     // the core knows multicast DNS's names
++    domain.c[0] = 0;
++    if (!first && !scoped && r->domain && !MakeDomainNameFromDNSNameString(&domain, r->domain))
++    {
++        LogMsg("AddResolver: ignoring a resolver for a name that isn't a domain's");
++        return;
++    }
++    if (scoped)
++    {
++        // Without the interface it would answer nothing, or worse, what is asked on others.
++        if (r->if_index == 0) return;
++        interface = (mDNSInterfaceID)SearchForInterfaceByIndex(m, r->if_index);
++        if (!interface) return;
++    }
++    for (i = 0; i < r->n_nameserver; i++)
++    {
++        mDNSAddr addr;
++        mDNSIPPort port;
++        if (!SockAddrToServer(r->nameserver[i], r->port, &addr, &port)) continue;
++        // (cached answers are shared within a group: an interface's stay its own)
++        mDNS_AddDNSServer(m, &domain, interface, 0, &addr, port, scoped ? kScopeInterfaceID : kScopeNone, r->timeout,
++            mDNSfalse, mDNSfalse, mDNSfalse, mDNSfalse, scoped ? r->if_index : 0,
++            (usable & DNS_RESOLVER_FLAGS_REQUEST_A_RECORDS) != 0, (usable & DNS_RESOLVER_FLAGS_REQUEST_AAAA_RECORDS) != 0, mDNSfalse);
++    }
++}
++
++mDNSlocal void SetDNSConfig(mDNS *const m, mDNSBool setservers, mDNSBool setsearch)
++{
++    dns_config_t *config = dns_configuration_copy();
++    int i;
++
++    if (!config)
++    {
++        if (setservers && ParseDNSServers(m, uDNS_SERVERS_FILE) < 0) LogMsg("SetDNSConfig: no DNS servers");
++        return;
++    }
++    if (setsearch && config->n_resolver > 0)
++    {
++        const dns_resolver_t *first = config->resolver[0];
++        for (i = 0; i < first->n_search; i++) mDNS_AddSearchDomain_CString(first->search[i], mDNSInterface_Any);
++        if (first->n_search == 0) mDNS_AddSearchDomain_CString(first->domain, mDNSInterface_Any);
++    }
++    if (setservers)
++    {
++        // Of equally good servers the core tries the ones it was given first: add them by their order
++        // (a few resolvers, so walk the list for each).
++        uint64_t done = 0;    // the order and place that were added last, plus one
++        for (;;)
++        {
++            uint64_t best = 0;
++            for (i = 0; i < config->n_resolver && i < 0xFFFF; i++)
++            {
++                const uint64_t place = (((uint64_t)config->resolver[i]->search_order << 16) | (uint64_t)i) + 1;
++                if (place > done && (best == 0 || place < best)) best = place;
++            }
++            if (best == 0) break;
++            i = (int)((best - 1) & 0xFFFF);
++            AddResolver(m, config->resolver[i], i == 0, mDNSfalse);
++            done = best;
++        }
++        for (i = 0; i < config->n_scoped_resolver; i++) AddResolver(m, config->scoped_resolver[i], mDNSfalse, mDNStrue);
++    }
++    dns_configuration_free(config);
++}
++
++mDNSlocal void DNSConfigChangeCallback(int fd, void *context)
++{
++    int token;
++    if (read(fd, &token, sizeof(token)) == (ssize_t)sizeof(token)) uDNS_SetupDNSConfig((mDNS *)context);
++}
++
++mDNSlocal void WatchForDNSConfigChange(mDNS *const m)
++{
++    int fd = -1, token;
++    if (notify_register_file_descriptor(dns_configuration_notify_key(), &fd, 0, &token) != NOTIFY_STATUS_OK ||
++        mDNSPosixAddFDToEventLoop(fd, DNSConfigChangeCallback, m) != mStatus_NoError)
++        LogMsg("WatchForDNSConfigChange: changes to the DNS configuration won't be noticed");
++}
++#endif // FINCH
++
+ mDNSexport mDNSBool mDNSPlatformSetDNSConfig(mDNSBool setservers, mDNSBool setsearch, domainname *const fqdn, DNameListElem **RegDomains,
+     DNameListElem **BrowseDomains, mDNSBool ackConfig)
+ {
++#if defined(FINCH)
++    extern mDNS mDNSStorage;
++    SetDNSConfig(&mDNSStorage, setservers, setsearch);
++#else
+     (void) setservers;
+     (void) setsearch;
++#endif
+     (void) ackConfig;
+ 
+     if (fqdn         ) fqdn->c[0]      = 0;
+@@ -1959,7 +2085,10 @@ mDNSexport mStatus mDNSPlatformInit(mDNS *const m)
+     // Tell mDNS core about the network interfaces on this machine.
+     if (err == mStatus_NoError) err = SetupInterfaceList(m);
+ 
+-#ifndef UNICAST_DISABLED
++#if defined(FINCH)
++    // (mDNS_Init asks for the DNS servers next)
++    if (err == mStatus_NoError) WatchForDNSConfigChange(m);
++#elif !defined(UNICAST_DISABLED)
+     // Tell mDNS core about DNS Servers
+     mDNS_Lock(m);
+     if (err == mStatus_NoError) ParseDNSServers(m, uDNS_SERVERS_FILE);
+@@ -2023,6 +2152,9 @@ mDNSexport mStatus mDNSPlatformPosixRefreshInterfaceList(mDNS *const m)
+     // We should make it like the OS X version, which leaves unchanged interfaces alone.
+     ClearInterfaceList(m);
+     err = SetupInterfaceList(m);
++#if defined(FINCH)
++    uDNS_SetupDNSConfig(m);     // the scoped servers name the interfaces that were there before
++#endif
+     return PosixErrorToStatus(err);
+ }
+ 
