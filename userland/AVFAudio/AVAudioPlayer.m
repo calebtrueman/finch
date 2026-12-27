@@ -1,15 +1,22 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * AVAudioPlayer, Finch's: a sound from a file or from memory, read through
- * ExtAudioFile. With no audio device yet, playing runs a clock at the sound's own
- * pace: the current time advances, meters read the audio under it, loops repeat and
- * the delegate hears that the sound finished, on the main thread, as with Apple's.
+ * AVAudioPlayer, Finch's: a sound from a file or from memory, read through ExtAudioFile and
+ * played by an audio queue. The delegate hears that the sound finished on the main thread, as
+ * with Apple's. Where there is no audio device a clock runs at the sound's own pace instead:
+ * the current time advances, the meters read the audio under it and loops repeat.
  */
 #import <AVFAudio/AVFAudio.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <mach/mach_time.h>
+
+@interface AVAudioPlayer ()
+- (void)_finish;
+- (void)_closeQueue;
+- (double)_position;
+- (void)_stopClock;
+@end
 
 @interface FinchAudioPlayerState : NSObject {
 @public
@@ -28,6 +35,12 @@
     uint64_t startedHost; /* (host time position was measured at, while playing) */
     dispatch_source_t timer;
     float peak[16], average[16];
+    /* what plays it, if there is a device; the queue's blocks keep this object */
+    AudioQueueRef queue;
+    dispatch_queue_t feeding;
+    __unsafe_unretained AVAudioPlayer *player;
+    BOOL queuePaused, ended;
+    double heardBefore; /* (the queue's time that position goes with) */
     __unsafe_unretained id<AVAudioPlayerDelegate> delegate;
     NSString *device;
     NSArray *assignments;
@@ -42,6 +55,8 @@
         dispatch_source_cancel(timer);
         dispatch_release(timer);
     }
+    if (feeding)
+        dispatch_release(feeding);
     if (ext)
         ExtAudioFileDispose(ext);
     if (file)
@@ -162,8 +177,148 @@ data_size(void *client)
 
 - (void)dealloc
 {
+    [self _closeQueue];
+    [self _stopClock];
     [STATE release];
     [super dealloc];
+}
+
+/* --- the audio queue --- */
+
+/* Fills a buffer from where the sound was read to, beginning again while there are loops:
+   NO at its end. (On the feeding queue.) */
+static BOOL
+feed(FinchAudioPlayerState *s, AudioQueueBufferRef b, UInt32 frameBytes, UInt32 channels)
+{
+    UInt32 room = b->mAudioDataBytesCapacity / frameBytes, done = 0;
+    int empty = 0;
+    while (done < room && empty < 2) {
+        UInt32 n = room - done;
+        AudioBufferList list = {1, {{channels, n * frameBytes, (char *)b->mAudioData + done * frameBytes}}};
+        if (ExtAudioFileRead(s->ext, &n, &list))
+            break;
+        done += n;
+        if (n) {
+            empty = 0;
+            continue;
+        }
+        empty++;
+        if (s->loops >= 0 && s->loopsDone >= s->loops)
+            break;
+        s->loopsDone++;
+        ExtAudioFileSeek(s->ext, 0);
+    }
+    b->mAudioDataByteSize = done * frameBytes;
+    return done > 0;
+}
+
+static void
+queue_running(void *data, AudioQueueRef queue, AudioQueuePropertyID property)
+{
+    FinchAudioPlayerState *s = data;
+    UInt32 running = 1, size = sizeof running;
+    if (AudioQueueGetProperty(queue, property, &running, &size) || running)
+        return;
+    [s retain];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (s->queue == queue && s->ended && s->player)
+            [s->player _finish];
+        [s release];
+    });
+}
+
+static Float32
+played_rate(FinchAudioPlayerState *s)
+{
+    return !s->enableRate ? 1 : s->playbackRate < 0.5f ? 0.5f : s->playbackRate > 2 ? 2 : s->playbackRate;
+}
+
+- (void)_closeQueue
+{
+    FinchAudioPlayerState *s = STATE;
+    AudioQueueRef q = s->queue;
+    s->queue = NULL;
+    s->queuePaused = NO;
+    if (!q)
+        return;
+    AudioQueueDispose(q, true);
+    dispatch_sync(s->feeding, ^{}); /* (a buffer it was reading for) */
+}
+
+/* A queue with the sound from position on in it; nothing where there is no device. */
+- (BOOL)_openQueue
+{
+    FinchAudioPlayerState *s = STATE;
+    [self _closeQueue];
+    UInt32 channels = s->format.channelCount, frameBytes = channels * 4, on = 1;
+    AudioStreamBasicDescription f = {s->rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked,
+        frameBytes, 1, frameBytes, channels, 32, 0};
+    if (!s->feeding)
+        s->feeding = dispatch_queue_create("org.finch.audioplayer", dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    AudioQueueRef q = NULL;
+    if (AudioQueueNewOutputWithDispatchQueue(&q, &f, 0, s->feeding, ^(AudioQueueRef queue, AudioQueueBufferRef b) {
+            if (s->ended)
+                return;
+            if (feed(s, b, frameBytes, channels))
+                AudioQueueEnqueueBuffer(queue, b, 0, NULL);
+            else {
+                s->ended = YES;
+                AudioQueueStop(queue, false);
+            }
+        }))
+        return NO;
+    if (s->device)
+        AudioQueueSetProperty(q, kAudioQueueProperty_CurrentDevice, &s->device, sizeof s->device);
+    UInt32 size = 0;
+    if (AudioQueueGetPropertySize(q, kAudioQueueProperty_CurrentDevice, &size)) { /* (no device) */
+        AudioQueueDispose(q, true);
+        return NO;
+    }
+    if (s->enableRate)
+        AudioQueueSetProperty(q, kAudioQueueProperty_EnableTimePitch, &on, sizeof on);
+    AudioQueueSetParameter(q, kAudioQueueParam_PlayRate, played_rate(s));
+    AudioQueueSetParameter(q, kAudioQueueParam_Volume, s->volume);
+    AudioQueueSetParameter(q, kAudioQueueParam_Pan, s->pan);
+    AudioQueueSetProperty(q, kAudioQueueProperty_EnableLevelMetering, &on, sizeof on);
+    AudioQueueAddPropertyListener(q, kAudioQueueProperty_IsRunning, queue_running, s);
+    ExtAudioFileSetProperty(s->ext, kExtAudioFileProperty_ClientDataFormat, sizeof f, &f);
+    ExtAudioFileSeek(s->ext, (SInt64)(s->position * s->rate));
+    s->ended = NO;
+    s->player = self;
+    s->heardBefore = 0;
+    int queued = 0;
+    for (int i = 0; i < 4; i++) {
+        AudioQueueBufferRef b;
+        if (AudioQueueAllocateBuffer(q, (UInt32)(s->rate / 20) * frameBytes, &b))
+            break;
+        if (!feed(s, b, frameBytes, channels))
+            break;
+        queued += !AudioQueueEnqueueBuffer(q, b, 0, NULL);
+    }
+    if (!queued) {
+        AudioQueueDispose(q, true);
+        return NO;
+    }
+    s->queue = q;
+    return YES;
+}
+
+static double
+queue_seconds(FinchAudioPlayerState *s)
+{
+    AudioTimeStamp t = {0};
+    return s->queue && !AudioQueueGetCurrentTime(s->queue, NULL, &t, NULL) ? t.mSampleTime / s->rate : s->heardBefore;
+}
+
+/* Takes the time heard into the position, before what it's counted with changes. */
+- (void)_mark
+{
+    FinchAudioPlayerState *s = STATE;
+    double now = queue_seconds(s), at = [self _position];
+    s->position = at;
+    s->heardBefore = now;
+    s->startedHost = mach_absolute_time();
 }
 
 - (double)duration
@@ -177,6 +332,10 @@ data_size(void *client)
     FinchAudioPlayerState *s = STATE;
     if (!s->playing)
         return s->position;
+    if (s->queue) { /* (each time round begins again) */
+        double at = s->position + (queue_seconds(s) - s->heardBefore) * played_rate(s), duration = self.duration;
+        return at < duration || !s->loops || duration <= 0 ? at : fmod(at, duration);
+    }
     double r = s->playbackRate < 0.5 ? 0.5 : s->playbackRate > 2 ? 2 : s->playbackRate;
     double elapsed = host_seconds(mach_absolute_time() - s->startedHost) * (s->enableRate ? r : 1);
     return s->position + elapsed;
@@ -188,13 +347,14 @@ data_size(void *client)
     if (!s->playing)
         return;
     double duration = self.duration;
-    if (s->loops < 0 || s->loopsDone < s->loops) {
+    if (!s->queue && (s->loops < 0 || s->loopsDone < s->loops)) {
         s->loopsDone++;
         s->position = fmod([self _position], duration > 0 ? duration : 1);
         s->startedHost = mach_absolute_time();
         return;
     }
     [self _stopClock];
+    [self _closeQueue];
     s->playing = NO;
     s->position = 0;
     s->loopsDone = 0;
@@ -229,18 +389,28 @@ data_size(void *client)
 
 - (BOOL)prepareToPlay
 {
+    if (!STATE->playing && !STATE->queue)
+        [self _openQueue];
+    return YES;
+}
+
+- (BOOL)_playFrom:(const AudioTimeStamp *)start
+{
+    FinchAudioPlayerState *s = STATE;
+    if (s->playing)
+        return YES;
+    if ((s->queue || [self _openQueue]) && AudioQueueStart(s->queue, start))
+        [self _closeQueue];
+    s->playing = YES;
+    s->startedHost = mach_absolute_time();
+    if (!s->queue)
+        [self _startClock];
     return YES;
 }
 
 - (BOOL)play
 {
-    FinchAudioPlayerState *s = STATE;
-    if (s->playing)
-        return YES;
-    s->playing = YES;
-    s->startedHost = mach_absolute_time();
-    [self _startClock];
-    return YES;
+    return [self _playFrom:NULL];
 }
 
 - (BOOL)playAtTime:(NSTimeInterval)time
@@ -248,6 +418,11 @@ data_size(void *client)
     double delay = time - self.deviceCurrentTime;
     if (delay <= 0)
         return [self play];
+    if (!STATE->playing && (STATE->queue || [self _openQueue])) {
+        AudioTimeStamp t = {.mHostTime = mach_absolute_time() + (uint64_t)(delay / host_seconds(1000000) * 1000000),
+            .mFlags = kAudioTimeStampHostTimeValid};
+        return [self _playFrom:&t];
+    }
     [self retain];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       [self play];
@@ -261,6 +436,10 @@ data_size(void *client)
     FinchAudioPlayerState *s = STATE;
     if (!s->playing)
         return;
+    if (s->queue) {
+        AudioQueuePause(s->queue);
+        [self _mark];
+    }
     s->position = MIN([self _position], self.duration);
     s->playing = NO;
     [self _stopClock];
@@ -269,6 +448,7 @@ data_size(void *client)
 - (void)stop
 {
     [self pause];
+    [self _closeQueue];
 }
 
 - (BOOL)isPlaying
@@ -290,6 +470,14 @@ data_size(void *client)
 {
     [STATE->device autorelease];
     STATE->device = [d copy];
+    [self _again];
+}
+
+/* Plays on with another queue, for what a queue can't change as it plays. */
+- (void)_again
+{
+    if (STATE->queue)
+        self.currentTime = self.currentTime;
 }
 
 - (id<AVAudioPlayerDelegate>)delegate
@@ -320,6 +508,8 @@ data_size(void *client)
 - (void)setPan:(float)v
 {
     STATE->pan = v; /* (kept as given, as Apple's) */
+    if (STATE->queue)
+        AudioQueueSetParameter(STATE->queue, kAudioQueueParam_Pan, v);
 }
 
 - (float)volume
@@ -329,12 +519,16 @@ data_size(void *client)
 
 - (void)setVolume:(float)v
 {
-    STATE->volume = v < 0 ? 0 : v;
+    [self setVolume:v fadeDuration:0];
 }
 
 - (void)setVolume:(float)volume fadeDuration:(NSTimeInterval)duration
 {
-    self.volume = volume;
+    STATE->volume = volume < 0 ? 0 : volume;
+    if (STATE->queue) {
+        AudioQueueSetParameter(STATE->queue, kAudioQueueParam_VolumeRampTime, (Float32)duration);
+        AudioQueueSetParameter(STATE->queue, kAudioQueueParam_Volume, STATE->volume);
+    }
 }
 
 - (BOOL)enableRate
@@ -344,7 +538,12 @@ data_size(void *client)
 
 - (void)setEnableRate:(BOOL)v
 {
+    if (STATE->enableRate == v)
+        return;
+    if (STATE->playing)
+        [self _mark];
     STATE->enableRate = v;
+    [self _again];
 }
 
 - (float)rate
@@ -355,12 +554,11 @@ data_size(void *client)
 - (void)setRate:(float)v
 {
     FinchAudioPlayerState *s = STATE;
-    double now = [self _position];
+    if (s->playing)
+        [self _mark];
     s->playbackRate = v; /* (kept as given; played at 0.5 to 2) */
-    if (s->playing) {
-        s->position = now;
-        s->startedHost = mach_absolute_time();
-    }
+    if (s->queue)
+        AudioQueueSetParameter(s->queue, kAudioQueueParam_PlayRate, played_rate(s));
 }
 
 - (NSTimeInterval)currentTime
@@ -372,8 +570,14 @@ data_size(void *client)
 - (void)setCurrentTime:(NSTimeInterval)t
 {
     FinchAudioPlayerState *s = STATE;
+    BOOL playing = s->playing;
+    s->playing = NO;
+    [self _closeQueue];
     s->position = t < 0 ? 0 : t > self.duration ? self.duration : t;
-    s->startedHost = mach_absolute_time();
+    if (playing) {
+        [self _stopClock];
+        [self play];
+    }
 }
 
 - (NSTimeInterval)deviceCurrentTime
@@ -420,6 +624,16 @@ data_size(void *client)
         s->peak[i] = s->average[i] = -160;
     if (!s->meteringEnabled || !s->playing || channels > 16)
         return;
+    if (s->queue) {
+        AudioQueueLevelMeterState levels[16];
+        UInt32 size = (UInt32)sizeof *levels * channels;
+        if (!AudioQueueGetProperty(s->queue, kAudioQueueProperty_CurrentLevelMeterDB, levels, &size))
+            for (AVAudioChannelCount c = 0; c < channels; c++) {
+                s->peak[c] = levels[c].mPeakPower <= -120 ? -160 : levels[c].mPeakPower;
+                s->average[c] = levels[c].mAveragePower <= -120 ? -160 : levels[c].mAveragePower;
+            }
+        return;
+    }
     UInt32 window = (UInt32)(s->rate * 0.05);
     SInt64 end = (SInt64)([self currentTime] * s->rate), start = end - window < 0 ? 0 : end - window;
     UInt32 n = (UInt32)(end - start);

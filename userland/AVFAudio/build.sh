@@ -22,4 +22,4 @@ exec "${FINCH_ROOT}/tools/build-small-framework.sh" \
     "${FINCH_ROOT}/userland/AVFAudio/AVAudioSequencer.m" \
     "${FINCH_ROOT}/userland/AVFAudio/AVMIDIPlayer.m" \
     "${FINCH_ROOT}/userland/AVFAudio/AVProtocolReferences.m" \
-    -- -framework Foundation -framework AudioToolbox -framework CoreMedia
+    -- -framework Foundation -framework AudioToolbox -framework CoreMedia -framework CoreAudio

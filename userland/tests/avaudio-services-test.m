@@ -33,6 +33,7 @@
 int
 main(void)
 {
+    setenv("FINCH_AUDIO_SERVICE", "org.finch.test.none", 1); /* (as without a device, wherever it runs) */
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         id s = [NSClassFromString(@"AVAudioSession") performSelector:@selector(sharedInstance)];

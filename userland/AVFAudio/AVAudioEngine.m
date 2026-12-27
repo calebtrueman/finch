@@ -9,15 +9,17 @@
  * does (equal power, except that a centred mono input goes to both sides at full
  * level; a stereo input's pan is a balance), sums, and applies its output volume.
  *
- * Offline manual rendering renders on the caller's thread. Real-time rendering has no
- * audio device to play through yet, so a started engine renders on a timer at the
- * output's rate and the audio goes nowhere: players, taps and completion handlers run
- * as they would.
+ * Offline manual rendering renders on the caller's thread. Otherwise a started engine is
+ * pulled by its output unit, on the device's thread. Where there is no audio device a timer
+ * pulls it at the output's rate and the audio goes nowhere: players, taps and completion
+ * handlers run as they would.
  */
 #import "AVAudioNodeInternal.h"
 #import <Block.h>
 #include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +28,26 @@ NSString *const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineCo
 #define kSilentChunk 512
 
 @class FinchAudioEngineGraph;
+
+#define kFollowDefault 'fdef' /* (AudioToolbox's AudioOutputUnit.h) */
+
+static double
+host_ticks(double seconds)
+{
+    static mach_timebase_info_data_t i;
+    if (!i.denom)
+        mach_timebase_info(&i);
+    return seconds * 1e9 * i.denom / i.numer;
+}
+
+/* A time of a node's, with the host's where it is known. */
+static AVAudioTime *
+node_time(AVAudioEngine *engine, AVAudioFramePosition sample, double rate, double later)
+{
+    uint64_t host = finch_cycle_host(engine);
+    return host ? [AVAudioTime timeWithHostTime:host + (uint64_t)host_ticks(later) sampleTime:sample atRate:rate] :
+        [AVAudioTime timeWithSampleTime:sample atRate:rate];
+}
 
 /* --- connection points --- */
 
@@ -61,7 +83,7 @@ NSString *const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineCo
     AVAudioFrameCount size;
     AVAudioFormat *format;
     AVAudioPCMBuffer *pending;
-    AVAudioFramePosition start;
+    AVAudioTime *start;
 }
 @end
 
@@ -71,6 +93,7 @@ NSString *const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineCo
     Block_release(block);
     [format release];
     [pending release];
+    [start release];
     [super dealloc];
 }
 @end
@@ -121,7 +144,11 @@ NSString *const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineCo
 
 - (AVAudioTime *)lastRenderTime
 {
-    return _engine && _engine.running ? _lastRender : nil;
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
+    AVAudioTime *t = engine.running ? [[_lastRender retain] autorelease] : nil;
+    finch_unlock(engine);
+    return t;
 }
 
 - (NSTimeInterval)latency
@@ -186,14 +213,19 @@ NSString *const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineCo
     double rate = t->format.sampleRate > 0 ? t->format.sampleRate : 44100;
     AVAudioFrameCount least = (AVAudioFrameCount)(rate * 0.1), most = (AVAudioFrameCount)(rate * 0.4);
     t->size = bufferSize < least ? least : bufferSize > most ? most : bufferSize;
-    t->start = -1;
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
     _taps[@(bus)] = t;
+    finch_unlock(engine);
     [t release];
 }
 
 - (void)removeTapOnBus:(AVAudioNodeBus)bus
 {
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
     [_taps removeObjectForKey:@(bus)];
+    finch_unlock(engine);
 }
 
 /* What the node puts out on a bus (subclasses render; a plain node renders silence). */
@@ -216,14 +248,14 @@ tap_queue(void)
 
 /* Feeds a tap the frames rendered on its bus. */
 static void
-feed_tap(FinchTap *t, AVAudioPCMBuffer *b, AVAudioFramePosition time)
+feed_tap(AVAudioEngine *engine, FinchTap *t, AVAudioPCMBuffer *b, AVAudioFramePosition time)
 {
     AVAudioFrameCount have = b.frameLength, at = 0;
     while (at < have) {
         if (!t->pending) {
             t->pending = [[AVAudioPCMBuffer alloc] initWithPCMFormat:b.format frameCapacity:t->size];
             t->pending.frameLength = 0;
-            t->start = time + at;
+            t->start = [node_time(engine, time + at, b.format.sampleRate, at / b.format.sampleRate) retain];
         }
         AVAudioFrameCount room = t->size - t->pending.frameLength, n = have - at < room ? have - at : room;
         for (AVAudioChannelCount c = 0; c < b.format.channelCount; c++)
@@ -233,7 +265,8 @@ feed_tap(FinchTap *t, AVAudioPCMBuffer *b, AVAudioFramePosition time)
         if (t->pending.frameLength == t->size) {
             /* (delivered on another thread, as Apple's are) */
             AVAudioPCMBuffer *full = t->pending;
-            AVAudioTime *when = [[AVAudioTime timeWithSampleTime:t->start atRate:b.format.sampleRate] retain];
+            AVAudioTime *when = t->start;
+            t->start = nil;
             AVAudioNodeTapBlock block = Block_copy(t->block);
             t->pending = nil;
             dispatch_async(tap_queue(), ^{
@@ -270,10 +303,10 @@ feed_tap(FinchTap *t, AVAudioPCMBuffer *b, AVAudioFramePosition time)
             return e;
         b.frameLength = frames;
         [_lastRender release];
-        _lastRender = [[AVAudioTime timeWithSampleTime:time + frames atRate:f.sampleRate] retain];
+        _lastRender = [node_time(_engine, time + frames, f.sampleRate, frames / f.sampleRate) retain];
         FinchTap *t = _taps[@(bus)];
         if (t)
-            feed_tap(t, b, time);
+            feed_tap(_engine, t, b, time);
     }
     *out = b;
     return noErr;
@@ -484,6 +517,7 @@ MIXING_ACCESSORS
         _scratch = [[AVAudioPCMBuffer alloc] initWithPCMFormat:target frameCapacity:frames > 4096 ? frames : 4096];
     }
     UInt32 n = frames;
+    _scratch.frameLength = frames;
     OSStatus e = AudioConverterFillComplexBuffer(s->converter, rate_input, s, &n, _scratch.mutableAudioBufferList, NULL);
     if (e)
         return e;
@@ -589,13 +623,21 @@ completion_queue(void)
 /* (handlers are called on another thread, as Apple's are, not from inside the render) */
 - (void)complete
 {
+    [self completeAt:0];
+}
+/* (one that waits for the sound to be heard is called when it has been) */
+- (void)completeAt:(uint64_t)host
+{
     AVAudioNodeCompletionHandler h = handler;
     AVAudioPlayerNodeCompletionHandler t = typedHandler;
     AVAudioPlayerNodeCompletionCallbackType type = callbackType;
     handler = nil, typedHandler = nil;
     if (!h && !t)
         return;
-    dispatch_async(completion_queue(), ^{
+    uint64_t now = mach_absolute_time();
+    dispatch_time_t then = type == AVAudioPlayerNodeCompletionDataPlayedBack && host > now ?
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)((double)(host - now) / host_ticks(1) * NSEC_PER_SEC)) : DISPATCH_TIME_NOW;
+    dispatch_after(then, completion_queue(), ^{
       if (h) {
           h();
           Block_release(h);
@@ -623,6 +665,7 @@ completion_queue(void)
     BOOL _playing;
     AVAudioFramePosition _startNodeTime; /* (node time when player time was 0; -1 until the first render) */
     AVAudioFramePosition _playerTime, _cursor;
+    uint64_t _startHost; /* (when it is to start, if it was told by the host's clock) */
     AVAudioPCMBuffer *_fileChunk;
 }
 
@@ -652,6 +695,8 @@ MIXING_ACCESSORS
 
 - (void)_schedule:(FinchScheduled *)s at:(AVAudioTime *)when
 {
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
     s->when = when && when.sampleTimeValid ? when.sampleTime : -1;
     if (s->options & AVAudioPlayerNodeBufferInterrupts) {
         for (FinchScheduled *old in _queue)
@@ -662,6 +707,7 @@ MIXING_ACCESSORS
             old->options &= ~AVAudioPlayerNodeBufferLoops;
     }
     [_queue addObject:s];
+    finch_unlock(engine);
 }
 
 - (void)scheduleBuffer:(AVAudioPCMBuffer *)buffer completionHandler:(AVAudioNodeCompletionHandler)completionHandler
@@ -743,19 +789,28 @@ MIXING_ACCESSORS
 
 - (void)playAtTime:(AVAudioTime *)when
 {
-    if (_playing)
-        return;
-    _playing = YES;
-    _startNodeTime = when && when.sampleTimeValid ? when.sampleTime - _playerTime : -1;
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
+    if (!_playing) {
+        _playing = YES;
+        _startNodeTime = when && when.sampleTimeValid ? when.sampleTime - _playerTime : -1;
+        _startHost = when && !when.sampleTimeValid && when.hostTimeValid ? when.hostTime : 0;
+    }
+    finch_unlock(engine);
 }
 
 - (void)pause
 {
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
     _playing = NO;
+    finch_unlock(engine);
 }
 
 - (void)stop
 {
+    AVAudioEngine *engine = _engine;
+    finch_lock(engine);
     _playing = NO;
     NSArray *pending = [[_queue copy] autorelease];
     [_queue removeAllObjects];
@@ -763,6 +818,7 @@ MIXING_ACCESSORS
         [s complete];
     _playerTime = _cursor = 0;
     _startNodeTime = -1;
+    finch_unlock(engine);
 }
 
 - (void)reset
@@ -781,7 +837,9 @@ MIXING_ACCESSORS
 {
     if (!_playing || _startNodeTime < 0 || !nodeTime.sampleTimeValid)
         return nil;
-    return [AVAudioTime timeWithSampleTime:nodeTime.sampleTime - _startNodeTime atRate:nodeTime.sampleRate];
+    AVAudioFramePosition sample = nodeTime.sampleTime - _startNodeTime;
+    return nodeTime.hostTimeValid ? [AVAudioTime timeWithHostTime:nodeTime.hostTime sampleTime:sample atRate:nodeTime.sampleRate] :
+        [AVAudioTime timeWithSampleTime:sample atRate:nodeTime.sampleRate];
 }
 
 /* Copies count frames of s, from its frame at, into out at offset. */
@@ -811,8 +869,13 @@ MIXING_ACCESSORS
     zero(out, frames);
     if (!_playing)
         return noErr;
-    if (_startNodeTime < 0)
+    if (_startNodeTime < 0) {
+        uint64_t host = finch_cycle_host(_engine);
         _startNodeTime = time - _playerTime;
+        if (_startHost && host && _startHost > host)
+            _startNodeTime += (AVAudioFramePosition)((double)(_startHost - host) / host_ticks(1) * out.format.sampleRate);
+        _startHost = 0;
+    }
     AVAudioFramePosition first = time - _startNodeTime;
     if (first + frames <= 0) {
         return noErr;
@@ -849,7 +912,8 @@ MIXING_ACCESSORS
             _cursor = now;
             [[s retain] autorelease];
             [_queue removeObjectAtIndex:0];
-            [s complete];
+            uint64_t host = finch_cycle_host(_engine);
+            [s completeAt:host ? host + (uint64_t)host_ticks(offset / out.format.sampleRate) : 0];
         }
     }
     _playerTime = first + frames;
@@ -951,6 +1015,12 @@ MIXING_ACCESSORS
 
 /* --- input and output --- */
 
+@interface AVAudioEngine (FinchOutput)
+- (AudioUnit)_outputUnit;
+- (AudioObjectID)_outputDevice;
+- (AVAudioFormat *)_outputFormat;
+@end
+
 @implementation AVAudioIONode
 
 - (NSTimeInterval)presentationLatency
@@ -994,6 +1064,37 @@ MIXING_ACCESSORS
 {
     [_experience release];
     [super dealloc];
+}
+
+/* (the HAL output unit it plays through, which programs choose a device with) */
+- (AudioUnit)audioUnit
+{
+    return [_engine _outputUnit];
+}
+
+- (NSTimeInterval)presentationLatency
+{
+    AudioObjectID device = [_engine _outputDevice];
+    Float64 rate = 0;
+    UInt32 size = sizeof rate, frames = 0;
+    AudioObjectPropertyAddress a = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, 0};
+    if (!device || AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &rate) || rate <= 0)
+        return 0;
+    AudioObjectPropertySelector parts[] = {kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyBufferFrameSize};
+    for (int i = 0; i < 3; i++) {
+        UInt32 v = 0;
+        a = (AudioObjectPropertyAddress){parts[i], kAudioObjectPropertyScopeOutput, 0};
+        size = sizeof v;
+        if (!AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &v))
+            frames += v;
+    }
+    return frames / rate;
+}
+
+/* (its output is the device's; what comes in is what was connected to it) */
+- (AVAudioFormat *)_defaultOutputFormat
+{
+    return _engine ? [_engine _outputFormat] : [super _defaultOutputFormat];
 }
 
 - (CASpatialAudioExperience *)intendedSpatialExperience
@@ -1092,6 +1193,7 @@ MIXING_ACCESSORS
 /* --- the engine --- */
 
 @interface AVAudioEngine () {
+@public
     NSMutableSet *_nodes;
     AVAudioOutputNode *_output;
     AVAudioInputNode *_input;
@@ -1101,18 +1203,49 @@ MIXING_ACCESSORS
     AVAudioFormat *_manualFormat;
     AVAudioFrameCount _maxFrames;
     AVAudioFramePosition _sampleTime;
-    AVAudioPCMBuffer *_renderBuffer;
     MusicSequence _sequence;
     dispatch_source_t _clock;
     dispatch_queue_t _queue;
+    AudioUnit _unit;
+    uint64_t _cycleHost;
+    pthread_mutex_t _lock;
 }
+- (AudioUnit)_outputUnit;
 @end
+
+void
+finch_lock(AVAudioEngine *engine)
+{
+    if (engine)
+        pthread_mutex_lock(&engine->_lock);
+}
+
+void
+finch_unlock(AVAudioEngine *engine)
+{
+    if (engine)
+        pthread_mutex_unlock(&engine->_lock);
+}
+
+uint64_t
+finch_cycle_host(AVAudioEngine *engine)
+{
+    return engine ? engine->_cycleHost : 0;
+}
+
+static void device_changed(void *data, AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element);
 
 @implementation AVAudioEngine
 
 - (instancetype)init
 {
     if ((self = [super init])) {
+        pthread_mutexattr_t a;
+        pthread_mutexattr_init(&a);
+        pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);
+        pthread_mutex_init(&_lock, &a);
+        pthread_mutexattr_destroy(&a);
         _nodes = [NSMutableSet new];
         _output = [[AVAudioOutputNode alloc] _init];
         [self attachNode:_output];
@@ -1124,6 +1257,11 @@ MIXING_ACCESSORS
 - (void)dealloc
 {
     [self stop];
+    if (_unit) {
+        AudioUnitRemovePropertyListenerWithUserData(_unit, kAudioUnitProperty_StreamFormat, device_changed, self);
+        AudioUnitRemovePropertyListenerWithUserData(_unit, kAudioOutputUnitProperty_CurrentDevice, device_changed, self);
+        AudioComponentInstanceDispose(_unit);
+    }
     for (AVAudioNode *n in _nodes)
         n->_engine = nil;
     [_nodes release];
@@ -1131,9 +1269,99 @@ MIXING_ACCESSORS
     [_input release];
     [_mixer release];
     [_manualFormat release];
-    [_renderBuffer release];
     dispatch_release(_queue);
+    pthread_mutex_destroy(&_lock);
     [super dealloc];
+}
+
+/* --- the device --- */
+
+static OSStatus
+render_output(void *data, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus, UInt32 frames,
+    AudioBufferList *io)
+{
+    AVAudioEngine *engine = data;
+    @autoreleasepool {
+        AVAudioPCMBuffer *b = nil;
+        finch_lock(engine);
+        engine->_cycleHost = time->mFlags & kAudioTimeStampHostTimeValid ? time->mHostTime : 0;
+        OSStatus e = [engine _cycle:frames giving:&b];
+        for (UInt32 i = 0; i < io->mNumberBuffers; i++) {
+            if (!e && b && i < b.format.channelCount)
+                memcpy(io->mBuffers[i].mData, b.floatChannelData[i], frames * sizeof(float));
+            else
+                memset(io->mBuffers[i].mData, 0, io->mBuffers[i].mDataByteSize);
+        }
+        finch_unlock(engine);
+    }
+    return noErr;
+}
+
+/* The device is another, or its format is: the engine stops and says so, for the program to
+   connect its nodes as it wants them now and start it again, as with Apple's. */
+static void
+device_changed(void *data, AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element)
+{
+    AVAudioEngine *engine = data;
+    if (property == kAudioUnitProperty_StreamFormat && scope != kAudioUnitScope_Output)
+        return;
+    if (!engine->_running || engine->_manual)
+        return;
+    [engine retain];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (engine->_running) {
+            [engine _stopClock];
+            engine->_running = NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:AVAudioEngineConfigurationChangeNotification object:engine];
+        }
+        [engine release];
+    });
+}
+
+- (AudioUnit)_outputUnit
+{
+    finch_lock(self);
+    if (!_unit) {
+        AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_HALOutput, kAudioUnitManufacturer_Apple, 0, 0};
+        AudioComponent c = AudioComponentFindNext(NULL, &d);
+        UInt32 on = 1;
+        if (c && !AudioComponentInstanceNew(c, &_unit)) {
+            AudioUnitSetProperty(_unit, kFollowDefault, kAudioUnitScope_Global, 0, &on, sizeof on);
+            AudioUnitAddPropertyListener(_unit, kAudioUnitProperty_StreamFormat, device_changed, self);
+            AudioUnitAddPropertyListener(_unit, kAudioOutputUnitProperty_CurrentDevice, device_changed, self);
+        }
+    }
+    finch_unlock(self);
+    return _unit;
+}
+
+- (AudioObjectID)_outputDevice
+{
+    AudioObjectID device = kAudioObjectUnknown;
+    UInt32 size = sizeof device;
+    if ([self _outputUnit])
+        AudioUnitGetProperty(_unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, &size);
+    return device;
+}
+
+/* Starts the output unit at the format that was connected to the output: NO without a device. */
+- (BOOL)_startUnit:(OSStatus *)outStatus
+{
+    if (![self _outputDevice])
+        return NO;
+    AVAudioFormat *f = [self _renderFormat];
+    AURenderCallbackStruct callback = {render_output, self};
+    AudioUnitUninitialize(_unit);
+    OSStatus e = AudioUnitSetProperty(_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, f.streamDescription,
+        sizeof(AudioStreamBasicDescription));
+    if (!e)
+        e = AudioUnitSetProperty(_unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback);
+    if (!e)
+        e = AudioUnitInitialize(_unit);
+    if (!e)
+        e = AudioOutputUnitStart(_unit);
+    *outStatus = e;
+    return YES;
 }
 
 - (NSSet *)attachedNodes
@@ -1147,24 +1375,41 @@ MIXING_ACCESSORS
         return;
     if (node->_engine && node->_engine != self)
         [NSException raise:NSInternalInconsistencyException format:@"required condition is false: !nodeimpl->HasEngineImpl()"];
+    finch_lock(self);
     [_nodes addObject:node];
     node->_engine = self;
+    finch_unlock(self);
 }
 
 - (void)detachNode:(AVAudioNode *)node
 {
     if (![_nodes containsObject:node])
         return;
+    finch_lock(self);
     [self disconnectNodeInput:node];
     [self disconnectNodeOutput:node];
     node->_engine = nil;
     [_nodes removeObject:node];
+    finch_unlock(self);
 }
 
 /* The format the engine's output runs at: the manual rendering format, or the device's. */
 - (AVAudioFormat *)_outputFormat
 {
-    return _manual ? _manualFormat : standard(44100, 2);
+    if (_manual)
+        return _manualFormat;
+    AudioStreamBasicDescription d = {0};
+    UInt32 size = sizeof d;
+    if (![self _outputDevice] || AudioUnitGetProperty(_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &d, &size))
+        return standard(44100, 2);
+    return standard(d.mSampleRate, d.mChannelsPerFrame);
+}
+
+/* What the output is rendered at: what was connected to it, which its unit converts. */
+- (AVAudioFormat *)_renderFormat
+{
+    AVAudioFormat *in = _output->_in[0].source ? _output->_in[0].format : nil;
+    return !_manual && in ? in : [self _outputFormat];
 }
 
 - (void)connect:(AVAudioNode *)node1 to:(AVAudioNode *)node2 fromBus:(AVAudioNodeBus)bus1 toBus:(AVAudioNodeBus)bus2 format:(AVAudioFormat *)format
@@ -1188,6 +1433,7 @@ MIXING_ACCESSORS
     AVAudioFormat *f = format ? format : [sourceNode outputFormatForBus:sourceBus];
     if (sourceNode == _mixer || [sourceNode isKindOfClass:[AVAudioOutputNode class]])
         f = format ? format : [self _outputFormat];
+    finch_lock(self);
     sourceNode->_outFormats[@(sourceBus)] = f;
     [self disconnectNodeOutput:sourceNode bus:sourceBus];
     for (AVAudioConnectionPoint *p in destNodes) {
@@ -1200,15 +1446,18 @@ MIXING_ACCESSORS
         d->_in[p.bus].format = [f retain];
         [d _wasConnected];
     }
+    finch_unlock(self);
 }
 
 - (void)disconnectNodeInput:(AVAudioNode *)node bus:(AVAudioNodeBus)bus
 {
     if (bus >= 64 || !node->_in[bus].source)
         return;
+    finch_lock(self);
     node->_in[bus].source = nil;
     [node->_in[bus].format release];
     node->_in[bus].format = nil;
+    finch_unlock(self);
 }
 
 - (void)disconnectNodeInput:(AVAudioNode *)node
@@ -1302,22 +1551,35 @@ MIXING_ACCESSORS
 {
 }
 
-/* One cycle: the output's input pulled for frames, and the sinks. */
-- (OSStatus)_renderCycle:(AVAudioFrameCount)frames into:(AVAudioPCMBuffer *)out
+/* One cycle: the output's input pulled for frames, and the sinks. (With the lock held.) */
+- (OSStatus)_cycle:(AVAudioFrameCount)frames giving:(AVAudioPCMBuffer **)out
 {
-    AVAudioFormat *f = [self _outputFormat];
-    if (!_renderBuffer || _renderBuffer.frameCapacity < frames || ![_renderBuffer.format isEqual:f]) {
-        [_renderBuffer release];
-        _renderBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:f frameCapacity:frames > 4096 ? frames : 4096];
-    }
-    AVAudioPCMBuffer *b = nil;
-    OSStatus e = [_output _pull:0 frames:frames at:_sampleTime into:&b];
+    if (!_manual)
+        _output->_outFormats[@0] = [self _renderFormat];
+    OSStatus e = [_output _pull:0 frames:frames at:_sampleTime into:out];
+    if (!_manual)
+        [_output->_outFormats removeObjectForKey:@0];
     for (AVAudioNode *n in [[_nodes copy] autorelease])
         if ([n isKindOfClass:[AVAudioSinkNode class]])
             [(AVAudioSinkNode *)n _receive:frames at:_sampleTime];
     _sampleTime += frames;
-    if (e)
-        return e;
+    return e;
+}
+
+- (OSStatus)_renderCycle:(AVAudioFrameCount)frames into:(AVAudioPCMBuffer *)out
+{
+    AVAudioPCMBuffer *b = nil;
+    finch_lock(self);
+    OSStatus e = [self _cycle:frames giving:&b];
+    if (!e)
+        e = [self _copy:b frames:frames into:out];
+    finch_unlock(self);
+    return e;
+}
+
+- (OSStatus)_copy:(AVAudioPCMBuffer *)b frames:(AVAudioFrameCount)frames into:(AVAudioPCMBuffer *)out
+{
+    OSStatus e = noErr;
     if (out) {
         /* (into the caller's buffer, in its format) */
         if ([out.format isEqual:b.format]) {
@@ -1345,8 +1607,16 @@ MIXING_ACCESSORS
         /* (nothing to render: Apple's starts all the same) */
     }
     _running = YES;
-    if (!_manual) {
-        /* (no device to play through yet: the output's rate kept by a timer, the audio dropped) */
+    OSStatus status = noErr;
+    if (!_manual && [self _startUnit:&status]) {
+        if (status) {
+            _running = NO;
+            if (outError)
+                *outError = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+            return NO;
+        }
+    } else if (!_manual) {
+        /* (no device: the output's rate kept by a timer, the audio dropped) */
         AVAudioFormat *f = [self _outputFormat];
         uint64_t interval = (uint64_t)(kSilentChunk / f.sampleRate * NSEC_PER_SEC);
         _clock = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
@@ -1370,6 +1640,10 @@ MIXING_ACCESSORS
 
 - (void)_stopClock
 {
+    /* (not with the lock: these wait for the cycle that wants it) */
+    if (_unit)
+        AudioOutputUnitStop(_unit);
+    _cycleHost = 0;
     if (_clock) {
         dispatch_source_cancel(_clock);
         dispatch_sync(_queue, ^{

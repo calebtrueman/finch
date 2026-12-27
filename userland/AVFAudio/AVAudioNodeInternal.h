@@ -38,6 +38,14 @@ typedef struct {
 - (void)_wasConnected;
 @end
 
+/* An engine renders on its device's thread while the program changes the graph: both hold its
+   lock (nothing, for a node without an engine). The program must not wait for the device's
+   thread with it held. */
+void finch_lock(AVAudioEngine *engine);
+void finch_unlock(AVAudioEngine *engine);
+/* The host time that the cycle being rendered will be heard at (0: it won't be). */
+uint64_t finch_cycle_host(AVAudioEngine *engine);
+
 static inline AVAudioFormat *
 standard(double rate, AVAudioChannelCount channels)
 {

@@ -2,14 +2,18 @@
 /*
  * AVAudioSession (for Mac Catalyst apps; the SDK marks it unavailable to macOS code,
  * so its interfaces are declared here), AVAudioApplication and AVAudioRoutingArbiter,
- * Finch's. Finch has no audio devices yet: the route has no inputs or outputs, input
- * isn't available, and recording permission can't be granted.
+ * Finch's. The route's output and the hardware's values are the default output device's (none,
+ * without a device). There are no input devices yet: input isn't available, and recording
+ * permission can't be granted.
  */
+#import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 #import <Block.h>
 #import <AVFAudio/AVAudioChannelLayout.h>
 #import <AVFAudio/AVAudioApplication.h>
 #import <AVFAudio/AVAudioRoutingArbiter.h>
+
+#pragma clang diagnostic ignored "-Wundeclared-selector"
 
 typedef NSString *AVAudioSessionCategory_;
 
@@ -49,13 +53,91 @@ typedef NSString *AVAudioSessionCategory_;
 }
 @end
 
-/* --- descriptions (none are made while there are no devices) --- */
+/* --- the default output device --- */
+
+static AudioObjectID
+output_device(void)
+{
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+    AudioObjectID device = kAudioObjectUnknown;
+    UInt32 size = sizeof device;
+    return AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &device) ? kAudioObjectUnknown : device;
+}
+
+/* A property of it, of a value's size (NO without a device, or the property). */
+static BOOL
+output_value(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope, void *value, UInt32 size)
+{
+    AudioObjectPropertyAddress a = {selector, scope, 0};
+    AudioObjectID device = output_device();
+    return device && !AudioObjectGetPropertyData(device, &a, 0, NULL, &size, value);
+}
+
+static UInt32
+output_u32(AudioObjectPropertySelector selector, UInt32 without)
+{
+    UInt32 v;
+    return output_value(selector, kAudioObjectPropertyScopeOutput, &v, sizeof v) ? v : without;
+}
+
+static double
+output_rate(void)
+{
+    Float64 v;
+    return output_value(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, &v, sizeof v) ? v : 0;
+}
+
+static NSString *
+output_string(AudioObjectPropertySelector selector)
+{
+    CFStringRef v = NULL;
+    return output_value(selector, kAudioObjectPropertyScopeGlobal, &v, sizeof v) && v ? [(NSString *)v autorelease] : @"";
+}
+
+static NSInteger
+output_channels(NSInteger without)
+{
+    struct { AudioBufferList list; AudioBuffer more[31]; } b = {0};
+    NSInteger channels = 0;
+    if (!output_value(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput, &b, sizeof b))
+        return without;
+    for (UInt32 i = 0; i < b.list.mNumberBuffers; i++)
+        channels += b.list.mBuffers[i].mNumberChannels;
+    return channels;
+}
+
+/* --- descriptions --- */
+
+typedef struct {
+    NSString *owner;
+    NSUInteger number;
+} Channel;
 
 @implementation AVAudioSessionChannelDescription
-- (NSString *)channelName { return @""; }
-- (NSString *)owningPortUID { return @""; }
-- (NSUInteger)channelNumber { return 0; }
-- (AudioChannelLabel)channelLabel { return kAudioChannelLabel_Unknown; }
+- (instancetype)_initWithNumber:(NSUInteger)number owner:(NSString *)uid
+{
+    if ((self = [super init])) {
+        Channel *c = _impl = calloc(1, sizeof *c);
+        c->owner = [uid copy];
+        c->number = number;
+    }
+    return self;
+}
+- (void)dealloc
+{
+    if (_impl)
+        [((Channel *)_impl)->owner release];
+    free(_impl);
+    [super dealloc];
+}
+- (NSString *)channelName { return _impl ? [NSString stringWithFormat:@"%@ %lu", self.owningPortUID, (unsigned long)self.channelNumber] : @""; }
+- (NSString *)owningPortUID { return _impl ? ((Channel *)_impl)->owner : @""; }
+- (NSUInteger)channelNumber { return _impl ? ((Channel *)_impl)->number : 0; }
+- (AudioChannelLabel)channelLabel
+{
+    NSUInteger n = self.channelNumber;
+    return n == 1 ? kAudioChannelLabel_Left : n == 2 ? kAudioChannelLabel_Right : kAudioChannelLabel_Unknown;
+}
 @end
 
 @implementation AVAudioSessionDataSourceDescription
@@ -79,13 +161,47 @@ typedef NSString *AVAudioSessionCategory_;
 - (AVAudioSessionCapability *)farFieldCapture { return [[AVAudioSessionCapability new] autorelease]; }
 @end
 
+typedef struct {
+    NSString *type, *name, *uid;
+    NSArray *channels;
+} Port;
+
 @implementation AVAudioSessionPortDescription
-- (NSString *)portType { return @""; }
-- (NSString *)portName { return @""; }
-- (NSString *)UID { return @""; }
+/* The default output device, as a port. */
+- (instancetype)_initWithOutput
+{
+    if ((self = [super init])) {
+        Port *p = _impl = calloc(1, sizeof *p);
+        UInt32 transport = output_u32(kAudioDevicePropertyTransportType, 0);
+        p->type = transport == kAudioDeviceTransportTypeBuiltIn ? @"Speaker" : transport == kAudioDeviceTransportTypeHDMI ? @"HDMI" :
+            transport == kAudioDeviceTransportTypeUSB ? @"USBAudio" : transport == kAudioDeviceTransportTypeBluetooth ? @"BluetoothA2DPOutput" :
+            transport == kAudioDeviceTransportTypeAirPlay ? @"AirPlay" : transport == kAudioDeviceTransportTypeVirtual ? @"Virtual" : @"LineOut";
+        p->name = [output_string(kAudioObjectPropertyName) copy];
+        p->uid = [output_string(kAudioDevicePropertyDeviceUID) copy];
+        NSMutableArray *channels = [NSMutableArray new];
+        for (NSInteger i = 1; i <= output_channels(0); i++)
+            [channels addObject:[[[AVAudioSessionChannelDescription alloc] _initWithNumber:(NSUInteger)i owner:p->uid] autorelease]];
+        p->channels = channels;
+    }
+    return self;
+}
+- (void)dealloc
+{
+    Port *p = _impl;
+    if (p) {
+        [p->name release];
+        [p->uid release];
+        [p->channels release];
+    }
+    free(p);
+    [super dealloc];
+}
+- (NSString *)portType { return _impl ? ((Port *)_impl)->type : @""; }
+- (NSString *)portName { return _impl ? ((Port *)_impl)->name : @""; }
+- (NSString *)UID { return _impl ? ((Port *)_impl)->uid : @""; }
 - (BOOL)hasHardwareVoiceCallProcessing { return NO; }
 - (BOOL)isSpatialAudioEnabled { return NO; }
-- (NSArray *)channels { return nil; }
+- (NSArray *)channels { return _impl ? ((Port *)_impl)->channels : nil; }
 - (NSArray *)dataSources { return nil; }
 - (AVAudioSessionDataSourceDescription *)selectedDataSource { return nil; }
 - (AVAudioSessionDataSourceDescription *)preferredDataSource { return nil; }
@@ -95,10 +211,13 @@ typedef NSString *AVAudioSessionCategory_;
 
 @implementation AVAudioSessionRouteDescription
 - (NSArray *)inputs { return @[]; }
-- (NSArray *)outputs { return @[]; }
+- (NSArray *)outputs { return output_device() ? @[ [[[AVAudioSessionPortDescription alloc] _initWithOutput] autorelease] ] : @[]; }
 - (NSString *)description
 {
-    return [NSString stringWithFormat:@"<AVAudioSessionRouteDescription: %p, \ninputs = (\n); \noutputs = (\n)>", self];
+    AVAudioSessionPortDescription *out = [self outputs].firstObject;
+    return out ? [NSString stringWithFormat:@"<AVAudioSessionRouteDescription: %p, \ninputs = (\n); \noutputs = (\n    \"%@ (%@)\"\n)>",
+        self, out.portName, out.portType] :
+        [NSString stringWithFormat:@"<AVAudioSessionRouteDescription: %p, \ninputs = (\n); \noutputs = (\n)>", self];
 }
 @end
 
@@ -273,7 +392,7 @@ no_device(void)
 - (NSInteger)preferredInputOrientation { return S->preferredOrientation; }
 - (NSInteger)inputOrientation { return 0; }
 - (NSInteger)maximumInputNumberOfChannels { return 0; }
-- (NSInteger)maximumOutputNumberOfChannels { return 2; }
+- (NSInteger)maximumOutputNumberOfChannels { return output_channels(2); }
 
 - (BOOL)setInputGain:(float)gain error:(NSError **)outError
 {
@@ -291,19 +410,35 @@ no_device(void)
 - (NSArray *)outputDataSources { return nil; }
 - (AVAudioSessionDataSourceDescription *)outputDataSource { return nil; }
 - (BOOL)setOutputDataSource:(AVAudioSessionDataSourceDescription *)d error:(NSError **)outError { return d == nil; }
-- (double)sampleRate { return S->preferredRate > 0 ? S->preferredRate : 44100; }
+- (double)sampleRate
+{
+    double rate = output_rate();
+    return rate > 0 ? rate : S->preferredRate > 0 ? S->preferredRate : 44100;
+}
 - (NSInteger)inputNumberOfChannels { return 0; }
-- (NSInteger)outputNumberOfChannels { return 2; }
+- (NSInteger)outputNumberOfChannels { return output_channels(2); }
 - (NSTimeInterval)inputLatency { return 0; }
-- (NSTimeInterval)outputLatency { return 0; }
-- (NSTimeInterval)IOBufferDuration { return S->preferredBuffer > 0 ? S->preferredBuffer : 0.0116; }
+- (NSTimeInterval)outputLatency
+{
+    double rate = output_rate();
+    return rate > 0 ? (output_u32(kAudioDevicePropertyLatency, 0) + output_u32(kAudioDevicePropertySafetyOffset, 0)) / rate : 0;
+}
+- (NSTimeInterval)IOBufferDuration
+{
+    double rate = output_rate();
+    return rate > 0 ? output_u32(kAudioDevicePropertyBufferFrameSize, 0) / rate : S->preferredBuffer > 0 ? S->preferredBuffer : 0.0116;
+}
 - (NSArray<AVAudioChannelLayout *> *)supportedOutputChannelLayouts { return @[]; }
 
 /* observation */
 
 - (BOOL)isOtherAudioPlaying { return NO; }
 - (BOOL)secondaryAudioShouldBeSilencedHint { return NO; }
-- (float)outputVolume { return 1; }
+- (float)outputVolume
+{
+    Float32 v;
+    return output_value(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput, &v, sizeof v) ? v : 1;
+}
 - (NSInteger)promptStyle { return 'norm'; }
 
 /* routing */
