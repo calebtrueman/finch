@@ -6,7 +6,7 @@
  * asking for locations fails with kCLErrorDenied; geocoding, which needs Apple's
  * servers, fails with kCLErrorNetwork. The value classes (locations, headings,
  * regions, placemarks, visits) and the geodesy (distances on the WGS 84 ellipsoid)
- * work in full.
+ * work in full. Conditions, monitors, live updates and beacons are in CLMonitoring.m.
  */
 #import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
@@ -338,9 +338,6 @@ geodesic_distance(CLLocationCoordinate2D p1, CLLocationCoordinate2D p2)
 {
     return [self initCircularRegionWithCenter:center radius:radius identifier:identifier];
 }
-@end
-
-@implementation CLBeaconRegion
 @end
 
 /* --- placemarks and geocoding --- */

@@ -267,7 +267,7 @@ runtime and Foundation. ObjectiveC and Dispatch use the pinned objc4 and
 libdispatch sources. CoreFoundation, IOKit, simd and Darwin use the pinned
 Swift 5.4 and 5.2.5 open sources plus Finch's additions. Finch supplies XPC,
 UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreMIDI, CoreAudio, CoreMedia,
-Metal and Compression overlays (the last four on the 5.2.5 sources), and the
+Metal and Compression overlays (the last four on the 5.2.5 sources), CoreLocation, and the
 newer logging and locking parts of `os`. The build leaves an overlay out if
 its Foundation imports are still missing.
 
