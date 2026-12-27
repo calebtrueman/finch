@@ -240,6 +240,11 @@ void sec_protocol_options_set_peer_authentication_required(sec_protocol_options_
 	setBoolean(options, CFSTR("peer_authentication_required"), required);
 }
 
+void sec_protocol_options_set_peer_authentication_optional(sec_protocol_options_t options, bool optional)
+{
+	setBoolean(options, CFSTR("peer_authentication_optional"), optional);
+}
+
 void sec_protocol_options_set_challenge_block(sec_protocol_options_t options, sec_protocol_challenge_t block,
     dispatch_queue_t queue)
 {
@@ -294,6 +299,33 @@ static SSLProtocol secureTransportVersion(int64_t value)
 	}
 }
 
+static const char resumeAssociation;
+static const char choiceAssociation;	/* NSNull while asking, then the chosen certificates (maybe none) */
+
+SEC_API void _FinchSecProtocolSetResumeHandler(SSLContextRef context, void (^resume)(void))
+{
+	objc_setAssociatedObject((id)context, &resumeAssociation, (id)resume, OBJC_ASSOCIATION_COPY);
+}
+
+/* An identity and its intermediates as SSLSetCertificate takes them. */
+static CFArrayRef copyCertificates(sec_identity_t selected)
+{
+	SecIdentityRef identity = selected ? sec_identity_copy_ref(selected) : NULL;
+	if (!identity)
+		return NULL;
+	CFArrayRef intermediates = sec_identity_copy_certificates_ref(selected);
+	CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	if (result) {
+		CFArrayAppendValue(result, identity);
+		if (intermediates)
+			CFArrayAppendArray(result, intermediates, CFRangeMake(0, CFArrayGetCount(intermediates)));
+	}
+	CFRelease(identity);
+	if (intermediates)
+		CFRelease(intermediates);
+	return result;
+}
+
 static OSStatus clientIdentityForChallenge(SSLContextRef context, CFArrayRef *certificates, void *contextInfo)
 {
 	sec_protocol_options_t options = (sec_protocol_options_t)contextInfo;
@@ -301,10 +333,41 @@ static OSStatus clientIdentityForChallenge(SSLContextRef context, CFArrayRef *ce
 	    &challengeBlockAssociation);
 	if (!challenge || !certificates)
 		return errSecItemNotFound;
+	void (^resume)(void) = (void (^)(void))objc_getAssociatedObject((id)context, &resumeAssociation);
+	if (resume) {
+		CFTypeRef choice = (CFTypeRef)objc_getAssociatedObject((id)context, &choiceAssociation);
+		if (choice == kCFNull)
+			return errSSLWouldBlock;
+		if (choice) {
+			if (CFArrayGetCount((CFArrayRef)choice) == 0)
+				return errSecItemNotFound;
+			*certificates = (CFArrayRef)CFRetain(choice);
+			return noErr;
+		}
+	}
 	sec_protocol_metadata_t metadata = _FinchSecProtocolMetadataCreate();
 	if (!metadata)
 		return errSecAllocate;
 	_FinchSecProtocolMetadataPopulate(metadata, context, NULL);
+	dispatch_queue_t queue = (dispatch_queue_t)objc_getAssociatedObject((id)options, &challengeQueueAssociation);
+	if (!queue)
+		queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+	if (resume) {
+		objc_setAssociatedObject((id)context, &choiceAssociation, (id)kCFNull, OBJC_ASSOCIATION_RETAIN);
+		sec_protocol_challenge_complete_t finish = ^(sec_identity_t identity) {
+			CFArrayRef chosen = copyCertificates(identity);
+			if (!chosen)
+				chosen = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+			objc_setAssociatedObject((id)context, &choiceAssociation, (id)chosen, OBJC_ASSOCIATION_RETAIN);
+			CFRelease(chosen);
+			resume();
+		};
+		dispatch_async(queue, ^{
+			challenge(metadata, finish);
+			sec_release(metadata);
+		});
+		return errSSLWouldBlock;
+	}
 	dispatch_semaphore_t completed = dispatch_semaphore_create(0);
 	if (!completed) {
 		sec_release(metadata);
@@ -315,33 +378,17 @@ static OSStatus clientIdentityForChallenge(SSLContextRef context, CFArrayRef *ce
 		selected = identity ? sec_retain(identity) : NULL;
 		dispatch_semaphore_signal(completed);
 	};
-	dispatch_queue_t queue = (dispatch_queue_t)objc_getAssociatedObject((id)options, &challengeQueueAssociation);
-	dispatch_async(queue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+	dispatch_async(queue, ^{
 		challenge(metadata, finish);
 	});
 	dispatch_semaphore_wait(completed, DISPATCH_TIME_FOREVER);
+	dispatch_release(completed);
 	sec_release(metadata);
 	if (!selected)
 		return errSecItemNotFound;
-	SecIdentityRef identity = sec_identity_copy_ref(selected);
-	CFArrayRef intermediates = sec_identity_copy_certificates_ref(selected);
+	*certificates = copyCertificates(selected);
 	sec_release(selected);
-	if (!identity) {
-		if (intermediates)
-			CFRelease(intermediates);
-		return errSecItemNotFound;
-	}
-	CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	if (result) {
-		CFArrayAppendValue(result, identity);
-		if (intermediates)
-			CFArrayAppendArray(result, intermediates, CFRangeMake(0, CFArrayGetCount(intermediates)));
-		*certificates = result;
-	}
-	CFRelease(identity);
-	if (intermediates)
-		CFRelease(intermediates);
-	return result ? noErr : errSecAllocate;
+	return *certificates ? noErr : errSecItemNotFound;
 }
 
 SEC_API OSStatus _FinchSecProtocolOptionsCopy(sec_protocol_options_t source, sec_protocol_options_t destination)
@@ -478,8 +525,21 @@ SEC_API OSStatus _FinchSecProtocolOptionsApply(sec_protocol_options_t options, S
 	return noErr;
 }
 
-SEC_API Boolean _FinchSecProtocolOptionsVerifyPeer(sec_protocol_options_t options,
-	sec_protocol_metadata_t metadata, SSLContextRef context)
+SEC_API OSStatus _FinchSecProtocolOptionsApplyServer(sec_protocol_options_t options, SSLContextRef context)
+{
+	if (!options || !context)
+		return errSecParam;
+	SSLAuthenticate authenticate = booleanForKey(options, CFSTR("peer_authentication_required"), false) ? kAlwaysAuthenticate
+	    : booleanForKey(options, CFSTR("peer_authentication_optional"), false) ? kTryAuthenticate : kNeverAuthenticate;
+	OSStatus status = SSLSetClientSideAuthenticate(context, authenticate);
+	if (status == noErr && authenticate != kNeverAuthenticate &&
+	    objc_getAssociatedObject((id)options, &verifyBlockAssociation))
+		status = SSLSetSessionOption(context, kSSLSessionOptionBreakOnClientAuth, true);
+	return status;
+}
+
+SEC_API Boolean _FinchSecProtocolOptionsVerifyPeerAsync(sec_protocol_options_t options,
+	sec_protocol_metadata_t metadata, SSLContextRef context, void (^decided)(Boolean accepted))
 {
 	sec_protocol_verify_t verify = (sec_protocol_verify_t)objc_getAssociatedObject((id)options,
 	    &verifyBlockAssociation);
@@ -492,21 +552,26 @@ SEC_API Boolean _FinchSecProtocolOptionsVerifyPeer(sec_protocol_options_t option
 	CFRelease(trust);
 	if (!wrappedTrust)
 		return false;
-	dispatch_semaphore_t completed = dispatch_semaphore_create(0);
-	if (!completed) {
-		sec_release(wrappedTrust);
-		return false;
-	}
-	__block Boolean accepted = false;
-	sec_protocol_verify_complete_t finish = ^(bool result) {
-		accepted = result;
-		dispatch_semaphore_signal(completed);
-	};
 	dispatch_queue_t queue = (dispatch_queue_t)objc_getAssociatedObject((id)options, &verifyQueueAssociation);
 	dispatch_async(queue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-		verify(metadata, wrappedTrust, finish);
+		verify(metadata, wrappedTrust, ^(bool result) {
+			decided(result);
+		});
+		sec_release(wrappedTrust);
 	});
-	dispatch_semaphore_wait(completed, DISPATCH_TIME_FOREVER);
-	sec_release(wrappedTrust);
+	return true;
+}
+
+SEC_API Boolean _FinchSecProtocolOptionsVerifyPeer(sec_protocol_options_t options,
+	sec_protocol_metadata_t metadata, SSLContextRef context)
+{
+	dispatch_semaphore_t completed = dispatch_semaphore_create(0);
+	__block Boolean accepted = false;
+	if (_FinchSecProtocolOptionsVerifyPeerAsync(options, metadata, context, ^(Boolean result) {
+		accepted = result;
+		dispatch_semaphore_signal(completed);
+	}))
+		dispatch_semaphore_wait(completed, DISPATCH_TIME_FOREVER);
+	dispatch_release(completed);
 	return accepted;
 }

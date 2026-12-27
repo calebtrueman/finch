@@ -801,6 +801,9 @@ client_certificate(SSL *ssl, X509 **certificate, EVP_PKEY **privateKey)
 		return 0;
 	CFArrayRef certificates = NULL;
 	OSStatus status = c->clientIdentityCallback((SSLContextRef)c, &certificates, c->clientIdentityContext);
+	/* (an identity still being chosen: the handshake stops here until it's called again) */
+	if (status == errSSLWouldBlock)
+		return -1;
 	if (status != noErr || !certificates || CFArrayGetCount(certificates) == 0) {
 		if (certificates)
 			CFRelease(certificates);
@@ -974,6 +977,7 @@ status_of(struct SSLContext *c, int r)
 	switch (e) {
 	case SSL_ERROR_NONE: return noErr;
 	case SSL_ERROR_WANT_READ:
+	case SSL_ERROR_WANT_X509_LOOKUP:
 	case SSL_ERROR_WANT_WRITE: return errSSLWouldBlock;
 	case SSL_ERROR_ZERO_RETURN: return errSSLClosedGraceful;
 	case SSL_ERROR_SYSCALL:
@@ -1139,6 +1143,17 @@ SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferSize)
 	if (!bufferSize)
 		return errSecParam;
 	*bufferSize = CTX(context)->ssl ? (size_t)SSL_pending(CTX(context)->ssl) : 0;
+	return noErr;
+}
+
+/* Ends our side of the connection (close_notify); the peer's data can still be read. */
+SEC_API OSStatus
+_FinchSSLEndWriting(SSLContextRef context)
+{
+	CHECK(context);
+	struct SSLContext *c = CTX(context);
+	if (c->ssl && c->state == kSSLConnected)
+		SSL_shutdown(c->ssl);
 	return noErr;
 }
 
