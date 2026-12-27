@@ -17,7 +17,13 @@ public protocol ScrollTargetBehavior {
 
     @available(macOS 15.4, *)
     func properties(context: PropertiesContext) -> Properties
+
+    static func _makeInputs(_ behavior: _GraphValue<Self>, inputs: inout _ViewInputs)
+    func _updateEnvironment(_ env: inout EnvironmentValues, context: _ScrollTargetBehaviorEnvironmentContext)
 }
+
+@available(macOS 14.0, *)
+public struct _ScrollTargetBehaviorEnvironmentContext: Sendable {}
 
 @available(macOS 15.4, *)
 public struct ScrollTargetBehaviorProperties: Equatable, Sendable {
@@ -68,6 +74,9 @@ public struct ScrollTargetBehaviorContext {
 extension ScrollTargetBehavior {
     @available(macOS 15.4, *)
     public func properties(context: PropertiesContext) -> Properties { .init() }
+
+    public static func _makeInputs(_ behavior: _GraphValue<Self>, inputs: inout _ViewInputs) {}
+    public func _updateEnvironment(_ env: inout EnvironmentValues, context: _ScrollTargetBehaviorEnvironmentContext) {}
 }
 
 @available(macOS 14.0, *)

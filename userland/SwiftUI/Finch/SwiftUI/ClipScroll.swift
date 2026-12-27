@@ -20,6 +20,7 @@ struct _FinchClipScroll<Content: View>: View {
     var showsIndicators = true
     var isDisabled = false
     var geometryObservers: [_FinchScrollGeometryObserver] = []
+    var contentMargins = EdgeInsets()
     @State private var offset: CGPoint = .zero
     @State private var contentSize: CGSize = .zero
     @State private var viewport: CGSize = .zero
@@ -29,6 +30,9 @@ struct _FinchClipScroll<Content: View>: View {
     @State private var appliedPosition: ScrollPosition?
     @State private var lastPositionOffset: CGPoint?
     @State private var lastWheelVelocity: CGPoint = .zero
+    @State private var phaseBox = _FinchScrollPhaseBox()
+    @Environment(\._finchScrollTargetObservers) private var targetObservers
+    @Environment(\._finchScrollPhaseObservers) private var phaseObservers
     @Environment(\._finchScrollReader) private var reader
     @Environment(\._finchScrollPosition) private var scrollPosition
     @Environment(\._finchScrollPositionAnchor) private var scrollPositionAnchor
@@ -77,6 +81,8 @@ struct _FinchClipScroll<Content: View>: View {
         let scrollPosition = scrollPosition
         let scrollPositionAnchor = scrollPositionAnchor
         let clipDisabled = scrollClipDisabled
+        let phaseBox = phaseBox
+        phaseBox.observers = phaseObservers
         let contentAlignment = _finchScrollAlignment(scrollAnchor(for: .alignment))
         target.axes = axes
         target.scroll = { [$offset] rect, anchor in
@@ -84,22 +90,34 @@ struct _FinchClipScroll<Content: View>: View {
                 $offset.wrappedValue = target.offset(toShow: rect, anchor: anchor, from: $offset.wrappedValue)
             }
         }
+        let margins = contentMargins
         let scrolledContent = content
+            .environment(\._finchScrollAxes, axes)
+            .environment(\._finchScrollTargetObservers, [])
+            .environment(\._finchScrollPhaseObservers, [])
             // in a reader: the identified views say where they are, and the reader can find us
-            .environment(\._finchReportsScrollTargets, reader != nil || scrollPosition != nil)
-            .background(_FinchScrollRootReporter(enabled: reader != nil || scrollPosition != nil))
+            .environment(\._finchReportsScrollTargets, reader != nil || scrollPosition != nil || !targetObservers.isEmpty)
+            .background(_FinchScrollRootReporter(enabled: reader != nil || scrollPosition != nil || !targetObservers.isEmpty))
             .onPreferenceChange(_FinchScrollTargetsKey.self) { targets in
                 MainActor.assumeIsolated {
                     let root = targets[_FinchScrollRootReporter.id]?.origin ?? .zero
                     let localTargets = targets.mapValues { $0.offsetBy(dx: -root.x, dy: -root.y) }
                     target.targets = localTargets
                     scrollTargetFrames = localTargets.filter { $0.key != _FinchScrollRootReporter.id }
+                    reportTargets()
                     reader?.register(target)
                     if let position = scrollPosition?.wrappedValue {
                         apply(position, anchor: scrollPositionAnchor)
                     }
                 }
             }
+            .onPreferenceChange(_FinchHasScrollTargetLayoutKey.self) { has in
+                MainActor.assumeIsolated {
+                    target.hasTargetLayout = has
+                    reportTargets()
+                }
+            }
+            .transformPreference(_FinchHasScrollTargetLayoutKey.self) { $0 = false }
             // not for a scroller around this one: its views aren't in that one's content
             .transformPreference(_FinchScrollTargetsKey.self) { $0 = [:] }
             // along the scrolling axes, the content's ideal size
@@ -117,6 +135,8 @@ struct _FinchClipScroll<Content: View>: View {
                 for observer in geometryObservers {
                     observer.report(geometry)
                 }
+                phaseBox.geometry = geometry
+                reportTargets()
                 let moved = lastPositionOffset.map { $0 != geometry.contentOffset } ?? false
                 lastPositionOffset = geometry.contentOffset
                 if moved, let scrollPosition {
@@ -136,7 +156,11 @@ struct _FinchClipScroll<Content: View>: View {
                 target.viewport = $0
                 applyDefaultAnchorIfNeeded()
                 if let position = scrollPosition?.wrappedValue { apply(position, anchor: scrollPositionAnchor) }
+                reportTargets()
             }
+            .modifier(_FinchScrollSpaces(axes: axes, visible: viewport.width > 0 && viewport.height > 0 ? viewport : nil,
+                                         margins: margins))
+            .onAppear { phaseBox.begin(scrollGeometry) }
         return Group {
             if clipDisabled {
                 scrolledContent
@@ -170,6 +194,7 @@ struct _FinchClipScroll<Content: View>: View {
                 limit.y > 0 || activeBounceAxes.contains(.vertical) ? Axis.Set.vertical : [],
             ], scrolled: { dx, dy in
                 lastWheelVelocity = CGPoint(x: -dx, y: -dy)
+                phaseBox.enter(.interacting, velocity: CGVector(dx: -dx, dy: -dy))
                 offsetState.wrappedValue = CGPoint(
                     x: _finchScrolledOffset(offsetState.wrappedValue.x, delta: dx, limit: limit.x,
                                             bounces: activeBounceAxes.contains(.horizontal)),
@@ -196,11 +221,23 @@ struct _FinchClipScroll<Content: View>: View {
                 }
                 lastWheelVelocity = .zero
                 let settled = destination
-                guard settled != current else { return }
+                guard settled != current else { return phaseBox.enter(.idle) }
+                phaseBox.enter(.decelerating)
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
                     offsetState.wrappedValue = settled
+                } completion: {
+                    phaseBox.enter(.idle)
                 }
             }))
+    }
+
+    /// Tells those who ask which of the content's targets show.
+    private func reportTargets() {
+        guard !targetObservers.isEmpty, target.hasTargetLayout, viewport.width > 0, viewport.height > 0 else { return }
+        let targets = target.targets.filter { $0.key != _FinchScrollRootReporter.id }
+        for observer in targetObservers {
+            observer.report(targets, CGRect(origin: displayedOffset, size: viewport))
+        }
     }
 
     /// Set the initial offset once the scroll view knows both the content and viewport sizes.
@@ -318,6 +355,7 @@ final class _FinchClipScrollTarget: _FinchScrollTargetView {
     var viewport: CGSize = .zero
     var contentSize: CGSize = .zero
     var axes: Axis.Set = .vertical
+    var hasTargetLayout = false
     var scroll: (CGRect, UnitPoint?) -> Void = { _, _ in }
 
     func scroll(toShow rect: CGRect, anchor: UnitPoint?) {
@@ -390,5 +428,38 @@ struct _FinchScrollWheelCatcher: NSViewRepresentable {
         view.canScroll = canScroll
         view.scrolled = scrolled
         view.scrollEnded = scrollEnded
+    }
+}
+
+/// The phase a scroll view is in, told to those who ask as it changes.
+@MainActor
+final class _FinchScrollPhaseBox {
+    var observers: [_FinchScrollPhaseObserver] = []
+    var geometry: ScrollGeometry?
+    private var phase: ScrollPhase = .idle
+    private var began = false
+
+    nonisolated init() {}
+
+    /// The first phase is told as one that didn't change, as Apple's.
+    func begin(_ geometry: ScrollGeometry) {
+        guard !began else { return }
+        began = true
+        self.geometry = self.geometry ?? geometry
+        report(from: .idle, velocity: nil)
+    }
+
+    func enter(_ new: ScrollPhase, velocity: CGVector? = nil) {
+        guard new != phase else { return }
+        let old = phase
+        phase = new
+        report(from: old, velocity: velocity)
+    }
+
+    private func report(from old: ScrollPhase, velocity: CGVector?) {
+        guard let geometry else { return }
+        for observer in observers {
+            observer.report(old, phase, ScrollPhaseChangeContext(_geometry: geometry, _velocity: velocity))
+        }
     }
 }

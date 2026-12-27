@@ -46,6 +46,37 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # a collection's elements in a scroll view say where they are, by their ids (ScrollTargets.swift)
+    ('SwiftUICore/View/DynamicViewContent/ForEach.swift', '''                var outputs = Content.makeDebuggableViewList(
+                    view: .init(child),
+                    inputs: childInputs
+                )
+''', '''                var outputs = if !view!.idGenerator.isConstant, childInputs.base[_FinchIsInScrollView.self] {
+                    ModifiedContent<Content, _FinchScrollTargetModifier>.makeDebuggableViewList(
+                        view: .init(Attribute(_FinchReportedChild(content: child, id: AnyHashable(id)))), inputs: childInputs)
+                } else {
+                    Content.makeDebuggableViewList(
+                        view: .init(child),
+                        inputs: childInputs
+                    )
+                }
+'''),
+    # a window that isn't on the screen has no display cycle to lay the view out in
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''            needsLayout = true
+''', '''            needsLayout = true
+            if let window, !window.isVisible, !_finchLaysOutOffscreen {
+                _finchLaysOutOffscreen = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+                    guard let self else { return }
+                    _finchLaysOutOffscreen = false
+                    if needsLayout, let window = self.window, !window.isVisible { layoutSubtreeIfNeeded() }
+                }
+            }
+'''),
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''    package var updateTimer: Timer?
+''', '''    package var updateTimer: Timer?
+    private var _finchLaysOutOffscreen = false
+'''),
     # Finch's AppKit draws layers with y up in the view's space, where contents are upright only in
     # a layer whose geometry is flipped
     ('SwiftUICore/View/Image/ImageLayer.swift', '''        contents = layerContents

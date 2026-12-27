@@ -99,6 +99,7 @@ extension View {
 
     nonisolated public func scrollTargetLayout(isEnabled: Bool = true) -> some View {
         environment(\._finchReportsScrollTargets, isEnabled)
+            .preference(key: _FinchHasScrollTargetLayoutKey.self, value: isEnabled)
     }
 
     nonisolated public func scrollClipDisabled(_ disabled: Bool = true) -> some View {

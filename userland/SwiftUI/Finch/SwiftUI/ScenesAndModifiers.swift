@@ -375,6 +375,7 @@ public struct ScrollEdgeEffectStyle: Hashable, Sendable {
 @available(OpenSwiftUI_v7_0, *)
 extension View {
     nonisolated public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { self }
+    nonisolated public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View { self }
     nonisolated public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View { self }
 }
 
