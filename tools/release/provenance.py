@@ -238,6 +238,8 @@ def main():
             lines.append(f'{name}\t{tag}\tnot built\t{url}')
             continue
         have = git(path, 'describe', '--tags', '--exact-match').stdout.strip()
+        if re.fullmatch(r'[0-9a-f]{40}', tag):  # (a project with no tags is pinned to a commit)
+            have = git(path, 'rev-parse', 'HEAD').stdout.strip()
         if have != tag:
             problems.append(f'{name}: checkout is at {have or "an untagged commit"}, pinned {tag}')
         commit = git(path, 'rev-parse', 'HEAD').stdout.strip()

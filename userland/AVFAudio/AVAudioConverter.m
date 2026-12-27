@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* AVAudioConverter's supported PCM paths use AudioConverter for the work. */
+/* AVAudioConverter, over AudioConverter: PCM to PCM, and to and from the formats with codecs. */
 #import <AVFAudio/AVAudioConverter.h>
-#import <AudioToolbox/AudioConverter.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <Block.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -23,7 +23,8 @@ struct AVAudioConverterImpl {
     NSInteger quality;
     AVAudioConverterPrimeMethod primeMethod;
     AVAudioConverterPrimeInfo primeInfo;
-    AVAudioPCMBuffer *pendingInputBuffer;
+    AVAudioBuffer *pendingInputBuffer; /* frames, or packets of a compressed one */
+    AudioStreamPacketDescription pendingPacket;
     UInt32 pendingInputOffset;
     BOOL dither;
     BOOL endOfStream;
@@ -59,6 +60,24 @@ is_pcm(AVAudioFormat *format)
         format.streamDescription->mFormatID == kAudioFormatLinearPCM;
 }
 
+/* Finch's own: the caller has no input for now, which isn't the stream's end. */
+enum { kInputRanDry = 'dry ' };
+
+/* A pending buffer's frames, or packets. */
+static UInt32
+buffer_count(AVAudioBuffer *buffer)
+{
+    return [buffer isKindOfClass:[AVAudioCompressedBuffer class]] ? ((AVAudioCompressedBuffer *)buffer).packetCount
+                                                                  : ((AVAudioPCMBuffer *)buffer).frameLength;
+}
+
+/* Whether one side is compressed. */
+static BOOL
+is_coded(struct AVAudioConverterImpl *impl)
+{
+    return !is_pcm(impl->inputFormat) || !is_pcm(impl->outputFormat);
+}
+
 static void
 release_pending_input(struct AVAudioConverterImpl *impl)
 {
@@ -67,12 +86,33 @@ release_pending_input(struct AVAudioConverterImpl *impl)
     impl->pendingInputOffset = 0;
 }
 
+/* The next packet of a compressed buffer. */
+static OSStatus
+give_packet(struct AVAudioConverterImpl *impl, UInt32 *packets, AudioBufferList *data, AudioStreamPacketDescription **descriptions)
+{
+    AVAudioCompressedBuffer *buffer = (AVAudioCompressedBuffer *)impl->pendingInputBuffer;
+    const AudioStreamPacketDescription *all = buffer.packetDescriptions;
+    UInt32 size = buffer.format.streamDescription->mBytesPerPacket;
+    AudioStreamPacketDescription packet = all ? all[impl->pendingInputOffset]
+                                              : (AudioStreamPacketDescription){(SInt64)impl->pendingInputOffset * size, 0, size};
+    if (packet.mStartOffset < 0 || (UInt64)packet.mStartOffset + packet.mDataByteSize > buffer.byteLength)
+        return kAudioConverterErr_InvalidInputSize;
+    data->mNumberBuffers = 1;
+    data->mBuffers[0] = (AudioBuffer){buffer.format.channelCount, packet.mDataByteSize, (UInt8 *)buffer.data + packet.mStartOffset};
+    packet.mStartOffset = 0;
+    impl->pendingPacket = packet;
+    if (descriptions)
+        *descriptions = &impl->pendingPacket;
+    impl->pendingInputOffset++;
+    *packets = 1;
+    return noErr;
+}
+
 static OSStatus
 input_proc(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data,
     AudioStreamPacketDescription **descriptions, void *userData)
 {
     (void)converter;
-    (void)descriptions;
     struct AVAudioConverterInputContext *context = userData;
     context->lastStatus = AVAudioConverterInputStatus_NoDataNow;
     if (!packets || !data || !context->block) {
@@ -88,7 +128,7 @@ input_proc(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data,
     }
 
     if (impl->pendingInputBuffer &&
-        impl->pendingInputOffset >= impl->pendingInputBuffer.frameLength)
+        impl->pendingInputOffset >= buffer_count(impl->pendingInputBuffer))
         release_pending_input(impl);
 
     if (!impl->pendingInputBuffer) {
@@ -112,7 +152,13 @@ input_proc(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data,
             if (inputStatus == AVAudioConverterInputStatus_EndOfStream)
                 impl->endOfStream = YES;
             *packets = 0;
-            return noErr;
+            return inputStatus == AVAudioConverterInputStatus_NoDataNow && is_coded(impl) ? kInputRanDry : noErr;
+        }
+        if (inputStatus == AVAudioConverterInputStatus_HaveData && !is_pcm(context->format) &&
+            [buffer isKindOfClass:[AVAudioCompressedBuffer class]] && [buffer.format isEqual:context->format] && buffer_count(buffer)) {
+            impl->pendingInputBuffer = [buffer retain];
+            impl->pendingInputOffset = 0;
+            return give_packet(impl, packets, data, descriptions);
         }
         if (inputStatus != AVAudioConverterInputStatus_HaveData ||
             ![buffer isKindOfClass:[AVAudioPCMBuffer class]] ||
@@ -132,7 +178,9 @@ input_proc(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data,
         impl->pendingInputOffset = 0;
     }
 
-    AVAudioPCMBuffer *pcmBuffer = impl->pendingInputBuffer;
+    if (!is_pcm(context->format))
+        return give_packet(impl, packets, data, descriptions);
+    AVAudioPCMBuffer *pcmBuffer = (AVAudioPCMBuffer *)impl->pendingInputBuffer;
     const AudioBufferList *source = pcmBuffer.audioBufferList;
     if (!source || !source->mNumberBuffers || source->mNumberBuffers > data->mNumberBuffers ||
         impl->pendingInputOffset >= pcmBuffer.frameLength) {
@@ -188,7 +236,7 @@ dispose_impl(struct AVAudioConverterImpl *impl)
 
 - (instancetype)initFromFormat:(AVAudioFormat *)fromFormat toFormat:(AVAudioFormat *)toFormat
 {
-    if (!is_pcm(fromFormat) || !is_pcm(toFormat) || !fromFormat.channelCount || !toFormat.channelCount ||
+    if ((!is_pcm(fromFormat) && !is_pcm(toFormat)) || !fromFormat.channelCount || !toFormat.channelCount ||
         fromFormat.channelCount > 256 || toFormat.channelCount > 256) {
         [self release];
         return nil;
@@ -305,7 +353,20 @@ dispose_impl(struct AVAudioConverterImpl *impl)
     free(map);
 }
 
-- (NSData *)magicCookie { return ((struct AVAudioConverterImpl *)_impl)->magicCookie; }
+- (NSData *)magicCookie
+{
+    struct AVAudioConverterImpl *impl = _impl;
+    UInt32 size = 0;
+    if (!is_pcm(impl->outputFormat) &&
+        !AudioConverterGetPropertyInfo(impl->converter, kAudioConverterCompressionMagicCookie, &size, NULL) && size) {
+        NSMutableData *cookie = [NSMutableData dataWithLength:size];
+        if (!AudioConverterGetProperty(impl->converter, kAudioConverterCompressionMagicCookie, &size, cookie.mutableBytes)) {
+            cookie.length = size;
+            return cookie;
+        }
+    }
+    return impl->magicCookie;
+}
 
 - (void)setMagicCookie:(NSData *)magicCookie
 {
@@ -315,6 +376,8 @@ dispose_impl(struct AVAudioConverterImpl *impl)
     [magicCookie retain];
     [impl->magicCookie release];
     impl->magicCookie = magicCookie;
+    if (!is_pcm(impl->inputFormat) && magicCookie)
+        (void)AudioConverterSetProperty(impl->converter, kAudioConverterDecompressionMagicCookie, (UInt32)magicCookie.length, magicCookie.bytes);
 }
 
 - (BOOL)downmix { return NO; }
@@ -396,11 +459,20 @@ dispose_impl(struct AVAudioConverterImpl *impl)
 
 - (AVAudioConverterPrimeInfo)primeInfo
 {
-    return ((struct AVAudioConverterImpl *)_impl)->primeInfo;
+    struct AVAudioConverterImpl *impl = _impl;
+    AudioConverterPrimeInfo info;
+    UInt32 size = sizeof(info);
+    if (is_coded(impl) && !AudioConverterGetProperty(impl->converter, kAudioConverterPrimeInfo, &size, &info))
+        return (AVAudioConverterPrimeInfo){info.leadingFrames, info.trailingFrames};
+    return impl->primeInfo;
 }
 
 - (void)setPrimeInfo:(AVAudioConverterPrimeInfo)primeInfo
 {
+    struct AVAudioConverterImpl *impl = _impl;
+    AudioConverterPrimeInfo info = {primeInfo.leadingFrames, primeInfo.trailingFrames};
+    if (is_coded(impl) && !AudioConverterSetProperty(impl->converter, kAudioConverterPrimeInfo, sizeof(info), &info))
+        return;
     if (primeInfo.leadingFrames || primeInfo.trailingFrames)
         [NSException raise:NSInvalidArgumentException
             format:@"This AudioConverter implementation does not accept manual priming frames."];
@@ -449,14 +521,16 @@ dispose_impl(struct AVAudioConverterImpl *impl)
 {
     if (outError) *outError = nil;
     struct AVAudioConverterImpl *impl = _impl;
-    if (![outputBuffer isKindOfClass:[AVAudioPCMBuffer class]] ||
+    BOOL packed = !is_pcm(impl->outputFormat);
+    if (![outputBuffer isKindOfClass:packed ? [AVAudioCompressedBuffer class] : [AVAudioPCMBuffer class]] ||
         ![outputBuffer.format isEqual:impl->outputFormat] || !inputBlock) {
         set_converter_error(outError, kAudio_ParamError,
             @"The output buffer and input block must match the converter's PCM formats.");
         return AVAudioConverterOutputStatus_Error;
     }
-    AVAudioPCMBuffer *pcmOutput = (AVAudioPCMBuffer *)outputBuffer;
-    UInt32 capacity = pcmOutput.frameCapacity;
+    AVAudioPCMBuffer *pcmOutput = packed ? nil : (AVAudioPCMBuffer *)outputBuffer;
+    AVAudioCompressedBuffer *packedOutput = packed ? (AVAudioCompressedBuffer *)outputBuffer : nil;
+    UInt32 capacity = packed ? packedOutput.packetCapacity : pcmOutput.frameCapacity;
     pcmOutput.frameLength = capacity;
     struct AVAudioConverterInputContext context = {0};
     context.block = Block_copy(inputBlock);
@@ -470,10 +544,15 @@ dispose_impl(struct AVAudioConverterImpl *impl)
     }
 
     UInt32 frames = capacity;
+    AudioBufferList room = {1, {{impl->outputFormat.channelCount, packedOutput.byteCapacity, packedOutput.data}}};
     OSStatus status = AudioConverterFillComplexBuffer(impl->converter, input_proc, &context,
-        &frames, pcmOutput.mutableAudioBufferList, NULL);
+        &frames, packed ? &room : pcmOutput.mutableAudioBufferList, packedOutput.packetDescriptions);
     pcmOutput.frameLength = frames;
+    packedOutput.packetCount = frames;
+    packedOutput.byteLength = frames ? room.mBuffers[0].mDataByteSize : 0;
     Block_release(context.block);
+    if (status == kInputRanDry)
+        return AVAudioConverterOutputStatus_InputRanDry;
     if (status || context.callbackError) {
         pcmOutput.frameLength = 0;
         OSStatus error = context.callbackError ? context.callbackError : status;
@@ -492,10 +571,36 @@ dispose_impl(struct AVAudioConverterImpl *impl)
     return AVAudioConverterOutputStatus_HaveData;
 }
 
-- (NSInteger)bitRate { return 0; }
-- (void)setBitRate:(NSInteger)bitRate { (void)bitRate; }
-- (NSString *)bitRateStrategy { return nil; }
-- (void)setBitRateStrategy:(NSString *)strategy { (void)strategy; }
+- (NSInteger)bitRate
+{
+    UInt32 value = 0, size = sizeof(value);
+    return AudioConverterGetProperty(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterEncodeBitRate, &size, &value) ? 0 : (SInt32)value;
+}
+
+- (void)setBitRate:(NSInteger)bitRate
+{
+    UInt32 value = (UInt32)bitRate;
+    (void)AudioConverterSetProperty(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterEncodeBitRate, sizeof(value), &value);
+}
+
+- (NSString *)bitRateStrategy
+{
+    UInt32 value = 0, size = sizeof(value);
+    if (AudioConverterGetProperty(((struct AVAudioConverterImpl *)_impl)->converter, kAudioCodecPropertyBitRateControlMode, &size, &value))
+        return nil;
+    return value == kAudioCodecBitRateControlMode_Constant ? AVAudioBitRateStrategy_Constant
+           : value == kAudioCodecBitRateControlMode_LongTermAverage ? AVAudioBitRateStrategy_LongTermAverage
+           : value == kAudioCodecBitRateControlMode_VariableConstrained ? AVAudioBitRateStrategy_VariableConstrained : AVAudioBitRateStrategy_Variable;
+}
+
+- (void)setBitRateStrategy:(NSString *)strategy
+{
+    UInt32 value = [strategy isEqualToString:AVAudioBitRateStrategy_Constant] ? kAudioCodecBitRateControlMode_Constant
+                   : [strategy isEqualToString:AVAudioBitRateStrategy_LongTermAverage] ? kAudioCodecBitRateControlMode_LongTermAverage
+                   : [strategy isEqualToString:AVAudioBitRateStrategy_VariableConstrained] ? kAudioCodecBitRateControlMode_VariableConstrained
+                   : kAudioCodecBitRateControlMode_Variable;
+    (void)AudioConverterSetProperty(((struct AVAudioConverterImpl *)_impl)->converter, kAudioCodecPropertyBitRateControlMode, sizeof(value), &value);
+}
 
 - (NSInteger)maximumOutputPacketSize
 {
@@ -506,11 +611,30 @@ dispose_impl(struct AVAudioConverterImpl *impl)
     return value;
 }
 
-- (NSArray<NSNumber *> *)availableEncodeBitRates { return nil; }
-- (NSArray<NSNumber *> *)applicableEncodeBitRates { return nil; }
-- (NSArray<NSNumber *> *)availableEncodeSampleRates { return nil; }
-- (NSArray<NSNumber *> *)applicableEncodeSampleRates { return nil; }
-- (NSArray<NSNumber *> *)availableEncodeChannelLayoutTags { return nil; }
+/* A list of the converter's, as numbers; nil if it has none. */
+static NSArray<NSNumber *> *
+numbers(AudioConverterRef converter, AudioConverterPropertyID property)
+{
+    AudioValueRange list[64];
+    UInt32 size = 0;
+    if (AudioConverterGetPropertyInfo(converter, property, &size, NULL) || size > sizeof(list) ||
+        AudioConverterGetProperty(converter, property, &size, list))
+        return nil;
+    NSMutableArray *result = [NSMutableArray array];
+    if (property == kAudioConverterAvailableEncodeChannelLayoutTags)
+        for (UInt32 i = 0; i < size / sizeof(AudioChannelLayoutTag); i++)
+            [result addObject:@(((AudioChannelLayoutTag *)list)[i])];
+    else
+        for (UInt32 i = 0; i < size / sizeof(*list); i++)
+            [result addObject:@((NSInteger)list[i].mMaximum)];
+    return result;
+}
+
+- (NSArray<NSNumber *> *)availableEncodeBitRates { return numbers(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterAvailableEncodeBitRates); }
+- (NSArray<NSNumber *> *)applicableEncodeBitRates { return numbers(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterApplicableEncodeBitRates); }
+- (NSArray<NSNumber *> *)availableEncodeSampleRates { return numbers(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterAvailableEncodeSampleRates); }
+- (NSArray<NSNumber *> *)applicableEncodeSampleRates { return numbers(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterApplicableEncodeSampleRates); }
+- (NSArray<NSNumber *> *)availableEncodeChannelLayoutTags { return numbers(((struct AVAudioConverterImpl *)_impl)->converter, kAudioConverterAvailableEncodeChannelLayoutTags); }
 
 - (void)dealloc
 {

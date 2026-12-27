@@ -1693,6 +1693,11 @@ $(OUT)/finch-coremidi-test: coremidi-test.c
 	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -Wno-nonnull -o $@ $< -framework CoreMIDI -framework CoreFoundation
 
 # AudioConverter: compare samples, channel maps and callback reads with the host.
+all: $(OUT)/finch-audiocodec-test
+$(OUT)/finch-audiocodec-test: audiocodec-test.c audiocodec-mp3.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework AudioToolbox -framework CoreFoundation
+
 $(OUT)/finch-audioconverter-test: audioconverter-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fblocks -Wno-deprecated-declarations -o $@ $< -framework AudioToolbox
@@ -1835,6 +1840,11 @@ $(OUT)/finch-diskarbitration-session-test: diskarbitration-session-test.c
 $(OUT)/finch-avaudio-file-test: avaudio-file-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AVFAudio -framework AudioToolbox -framework Foundation
+all: $(OUT)/finch-avaudio-codec-test
+$(OUT)/finch-avaudio-codec-test: avaudio-codec-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -fblocks -o $@ $< -framework AVFAudio -framework AudioToolbox -framework Foundation
+
 $(OUT)/finch-avaudio-converter-test: avaudio-converter-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AVFAudio -framework AudioToolbox -framework Foundation

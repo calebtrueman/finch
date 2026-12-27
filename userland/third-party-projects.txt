@@ -19,3 +19,10 @@ nghttp3 v1.20.0 https://github.com/ngtcp2/nghttp3.git
 libhevc v1.8.8 https://github.com/ittiam-systems/libhevc.git
 # Only mlmodel/format (the .proto files that describe Core ML models) is read, to generate CoreML's reader.
 coremltools 9.0 https://github.com/apple/coremltools.git
+# AudioToolbox's compressed formats (userland/AudioToolbox/codecs.sh). FLAC and Opus are Xiph's; vo-aacenc
+# encodes AAC Low Complexity. alac and minimp3 have no tags, so they are pinned to a commit.
+flac 1.5.0 https://github.com/xiph/flac.git
+opus v1.6.1 https://github.com/xiph/opus.git
+vo-aacenc v0.1.3 https://github.com/mstorsjo/vo-aacenc.git
+alac c38887c5c5e64a4b31108733bd79ca9b2496d987 https://github.com/macosforge/alac.git
+minimp3 43ca0d8b20ff6a03c69de11f355364fc290c0cb7 https://github.com/lieff/minimp3.git

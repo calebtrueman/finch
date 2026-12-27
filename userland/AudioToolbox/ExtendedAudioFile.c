@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* High-level audio-file reads and writes over Finch's AudioFile and AudioConverter. */
+/* High-level audio-file reads and writes over Finch's AudioFile and AudioConverter, in PCM or,
+   through a codec, a compressed file's packets. */
+#include "AudioConverterCodec.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreServices/CoreServices.h>
 #include <limits.h>
@@ -23,6 +25,14 @@ struct OpaqueExtAudioFile {
     UInt32 writeQueueCapacity, writeQueueFrames, writeQueueReadFrame;
     UInt64 writeInputFrames, writeOutputFrames;
     OSStatus writeError;
+    /* a compressed file's (its packets hold many frames, the first of them priming) */
+    bool coded;
+    SInt64 priming, validFrames, filePacket; /* the next packet to read or write */
+    void *packetBuffer;
+    UInt32 packetBufferSize;
+    AudioStreamPacketDescription packet;
+    const AudioBufferList *pending;
+    UInt32 pendingFrames, pendingUsed;
     bool ownsFile, writing, clientSet, ioStarted;
 };
 
@@ -58,9 +68,20 @@ usable_file_format(const AudioStreamBasicDescription *a)
         !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved);
 }
 
+static bool
+usable_coded_format(const AudioStreamBasicDescription *a)
+{
+    return !a->mBytesPerPacket && a->mFramesPerPacket && a->mSampleRate > 0 && a->mChannelsPerFrame &&
+           (FinchCodecSupports(a->mFormatID, false) || FinchCodecSupports(a->mFormatID, true));
+}
+
 static OSStatus
 file_length_frames(ExtAudioFileRef f, SInt64 *frames)
 {
+    if (f->coded) {
+        *frames = f->writing ? f->filePacket * f->fileFormat.mFramesPerPacket : f->validFrames;
+        return noErr;
+    }
     UInt64 bytes = 0;
     UInt32 size = sizeof(bytes);
     OSStatus e = AudioFileGetProperty(f->file, kAudioFilePropertyAudioDataByteCount, &size, &bytes);
@@ -83,6 +104,11 @@ read_file_format(AudioFileID file, AudioStreamBasicDescription *format)
 }
 
 static OSStatus flush_sample_rate_write(ExtAudioFileRef f);
+static OSStatus coded_configured(ExtAudioFileRef f);
+static OSStatus coded_seek(ExtAudioFileRef f, SInt64 frame);
+static OSStatus coded_read(ExtAudioFileRef f, UInt32 *frames, AudioBufferList *data);
+static OSStatus coded_write(ExtAudioFileRef f, UInt32 frames, const AudioBufferList *data, bool last);
+static OSStatus coded_finish(ExtAudioFileRef f);
 
 static OSStatus
 configure_converter(ExtAudioFileRef f, const AudioStreamBasicDescription *client, AudioConverterRef *result)
@@ -119,9 +145,23 @@ new_extended_file(AudioFileID file, bool writing, bool owns, ExtAudioFileRef *re
         free(f);
         return e;
     }
-    if (!usable_file_format(&f->fileFormat)) {
+    f->coded = usable_coded_format(&f->fileFormat);
+    if (!f->coded && !usable_file_format(&f->fileFormat)) {
         free(f);
         return kExtAudioFileError_InvalidDataFormat;
+    }
+    if (f->coded && !writing) {
+        AudioFilePacketTableInfo info;
+        UInt32 size = sizeof info;
+        UInt64 packets = 0;
+        if (!AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &size, &info)) {
+            f->priming = info.mPrimingFrames;
+            f->validFrames = info.mNumberValidFrames;
+        } else {
+            size = sizeof packets;
+            AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &size, &packets);
+            f->validFrames = (SInt64)packets * f->fileFormat.mFramesPerPacket;
+        }
     }
     *result = f;
     return noErr;
@@ -233,7 +273,7 @@ ExtAudioFileDispose(ExtAudioFileRef inExtAudioFile)
     ExtAudioFileRef f = inExtAudioFile;
     OSStatus e = noErr;
     if (f->writing && !f->writeError)
-        e = flush_sample_rate_write(f);
+        e = f->coded ? coded_finish(f) : flush_sample_rate_write(f);
     if (f->converter)
         AudioConverterDispose(f->converter);
     if (f->writing) {
@@ -249,6 +289,7 @@ ExtAudioFileDispose(ExtAudioFileRef inExtAudioFile)
     free(f->fileLayout);
     free(f->clientLayout);
     free(f->writeQueue);
+    free(f->packetBuffer);
     free(f);
     return e;
 }
@@ -521,6 +562,186 @@ flush_sample_rate_write(ExtAudioFileRef f)
     return e;
 }
 
+/* --- compressed files --- */
+
+static bool
+packet_room(ExtAudioFileRef f, UInt32 size)
+{
+    if (size <= f->packetBufferSize)
+        return true;
+    free(f->packetBuffer);
+    f->packetBuffer = malloc(size);
+    f->packetBufferSize = f->packetBuffer ? size : 0;
+    return f->packetBuffer != NULL;
+}
+
+/* The converter was made, or its settings changed: a decoder needs the file's cookie, and a file its encoder's. */
+static OSStatus
+coded_configured(ExtAudioFileRef f)
+{
+    UInt32 size = 0;
+    if (f->writing) {
+        if (!AudioConverterGetPropertyInfo(f->converter, kAudioConverterCompressionMagicCookie, &size, NULL) && size) {
+            UInt8 *cookie = malloc(size);
+            if (!AudioConverterGetProperty(f->converter, kAudioConverterCompressionMagicCookie, &size, cookie))
+                AudioFileSetProperty(f->file, kAudioFilePropertyMagicCookieData, size, cookie);
+            free(cookie);
+        }
+        return noErr;
+    }
+    if (!AudioFileGetPropertyInfo(f->file, kAudioFilePropertyMagicCookieData, &size, NULL) && size) {
+        UInt8 *cookie = malloc(size);
+        OSStatus e = AudioFileGetProperty(f->file, kAudioFilePropertyMagicCookieData, &size, cookie);
+        if (!e)
+            e = AudioConverterSetProperty(f->converter, kAudioConverterDecompressionMagicCookie, size, cookie);
+        free(cookie);
+        if (e)
+            return e;
+    }
+    return coded_seek(f, f->position);
+}
+
+/* Starts decoding some packets early, for the sound of the first one that counts to be whole. */
+static OSStatus
+coded_seek(ExtAudioFileRef f, SInt64 frame)
+{
+    SInt64 per = f->fileFormat.mFramesPerPacket, raw = frame + f->priming, early = 0;
+    SInt64 held = f->fileFormat.mFormatID == kAudioFormatOpus ? (SInt64)(f->fileFormat.mSampleRate / 400) : 0; /* (AudioCodecs.cpp) */
+    switch (f->fileFormat.mFormatID) {
+    case kAudioFormatMPEG4AAC: early = 1; break;
+    case kAudioFormatOpus: early = (SInt64)(f->fileFormat.mSampleRate * 0.08) / per + 1; break;
+    case kAudioFormatMPEGLayer1:
+    case kAudioFormatMPEGLayer2: early = 1; break;
+    case kAudioFormatMPEGLayer3: early = 10; break; /* (its packets may use bits from many before them) */
+    }
+    SInt64 first = raw / per > early ? raw / per - early : 0;
+    f->position = f->seekPosition = frame;
+    f->clientFramesSinceSeek = 0;
+    f->filePacket = first;
+    if (f->converter) {
+        AudioConverterReset(f->converter);
+        SInt64 skip = raw - first * per - held;
+        FinchConverterSetRange(f->converter, skip > 0 ? skip : 0, f->validFrames - frame);
+    }
+    return noErr;
+}
+
+static OSStatus
+coded_input(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioStreamPacketDescription **descriptions, void *user)
+{
+    (void)converter;
+    ExtAudioFileRef f = user;
+    UInt32 most = 0, size = sizeof most, count = 1;
+    OSStatus e = AudioFileGetProperty(f->file, kAudioFilePropertyMaximumPacketSize, &size, &most);
+    if (e || !packet_room(f, most))
+        return e ? e : kAudio_MemFullError;
+    size = f->packetBufferSize;
+    e = AudioFileReadPacketData(f->file, false, &size, &f->packet, f->filePacket, &count, f->packetBuffer);
+    if (e || !count) {
+        *packets = 0;
+        return e == kAudioFileEndOfFileError ? noErr : e;
+    }
+    f->filePacket++;
+    *packets = 1;
+    data->mBuffers[0].mData = f->packetBuffer;
+    data->mBuffers[0].mDataByteSize = size;
+    if (descriptions)
+        *descriptions = &f->packet;
+    return noErr;
+}
+
+static OSStatus
+coded_read(ExtAudioFileRef f, UInt32 *frames, AudioBufferList *data)
+{
+    if (!f->converter) {
+        *frames = 0;
+        return kExtAudioFileError_InvalidDataFormat;
+    }
+    UInt32 n = frames_in_buffers(&f->clientFormat, data, *frames);
+    if (n == UINT32_MAX) {
+        *frames = 0;
+        return -1;
+    }
+    OSStatus e = n ? AudioConverterFillComplexBuffer(f->converter, coded_input, f, &n, data, NULL) : noErr;
+    set_buffer_sizes(&f->clientFormat, data, n);
+    f->clientFramesSinceSeek += n;
+    f->position = f->seekPosition + (SInt64)((double)f->clientFramesSinceSeek * f->fileFormat.mSampleRate / f->clientFormat.mSampleRate);
+    f->ioStarted = true;
+    *frames = n;
+    return e;
+}
+
+static OSStatus
+coded_pending(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioStreamPacketDescription **descriptions, void *user)
+{
+    (void)converter;
+    (void)descriptions;
+    ExtAudioFileRef f = user;
+    UInt32 left = f->pendingFrames - f->pendingUsed, bytes = f->clientFormat.mBytesPerFrame;
+    if (!left) {
+        *packets = 0;
+        return f->pending ? kExtAudioFileInputQueueEmpty : noErr;
+    }
+    if (*packets > left)
+        *packets = left;
+    for (UInt32 i = 0; i < data->mNumberBuffers; i++) {
+        const AudioBuffer *b = &f->pending->mBuffers[i];
+        data->mBuffers[i] = (AudioBuffer){b->mNumberChannels, *packets * bytes, (UInt8 *)b->mData + (size_t)f->pendingUsed * bytes};
+    }
+    f->pendingUsed += *packets;
+    return noErr;
+}
+
+/* Gives the encoder the caller's frames, or their end, and writes the packets it makes. */
+static OSStatus
+coded_write(ExtAudioFileRef f, UInt32 frames, const AudioBufferList *data, bool last)
+{
+    enum { Several = 8 };
+    AudioStreamPacketDescription described[Several];
+    UInt32 most = 0, size = sizeof most;
+    OSStatus e = AudioConverterGetProperty(f->converter, kAudioConverterPropertyMaximumOutputPacketSize, &size, &most);
+    if (e || !packet_room(f, most * Several))
+        return e ? e : kAudio_MemFullError;
+    f->pending = last ? NULL : data;
+    f->pendingFrames = last ? 0 : frames;
+    f->pendingUsed = 0;
+    f->ioStarted = true;
+    for (;;) {
+        AudioBufferList list = {1, {{f->fileFormat.mChannelsPerFrame, f->packetBufferSize, f->packetBuffer}}};
+        UInt32 n = Several;
+        e = AudioConverterFillComplexBuffer(f->converter, coded_pending, f, &n, &list, described);
+        if (n) {
+            UInt32 wrote = n;
+            OSStatus failed = AudioFileWritePackets(f->file, false, list.mBuffers[0].mDataByteSize, described, f->filePacket, &wrote, f->packetBuffer);
+            f->filePacket += wrote;
+            f->position = f->filePacket * f->fileFormat.mFramesPerPacket;
+            if (failed)
+                return failed;
+        }
+        if (e == kExtAudioFileInputQueueEmpty)
+            return noErr;
+        if (e || !n)
+            return e;
+    }
+}
+
+static OSStatus
+coded_finish(ExtAudioFileRef f)
+{
+    if (!f->converter || !f->ioStarted)
+        return noErr;
+    OSStatus e = coded_write(f, 0, NULL, true);
+    if (e)
+        return e;
+    AudioConverterPrimeInfo prime = {0, 0};
+    UInt32 size = sizeof prime;
+    AudioConverterGetProperty(f->converter, kAudioConverterPrimeInfo, &size, &prime);
+    AudioFilePacketTableInfo info = {f->filePacket * f->fileFormat.mFramesPerPacket - prime.leadingFrames - prime.trailingFrames,
+                                     (SInt32)prime.leadingFrames, (SInt32)prime.trailingFrames};
+    AudioFileSetProperty(f->file, kAudioFilePropertyPacketTableInfo, sizeof info, &info); /* (ADTS has nowhere for it) */
+    return coded_configured(f);
+}
+
 OSStatus
 ExtAudioFileRead(ExtAudioFileRef inExtAudioFile, UInt32 *ioNumberFrames, AudioBufferList *ioData)
 {
@@ -529,6 +750,8 @@ ExtAudioFileRead(ExtAudioFileRef inExtAudioFile, UInt32 *ioNumberFrames, AudioBu
     ExtAudioFileRef f = inExtAudioFile;
     if (f->writing)
         return kExtAudioFileError_InvalidOperationOrder;
+    if (f->coded)
+        return coded_read(f, ioNumberFrames, ioData);
     if (f->fileFormat.mFramesPerPacket != 1 || !f->fileFormat.mBytesPerFrame)
         return kExtAudioFileError_InvalidDataFormat;
     if (f->clientSet && f->clientFormat.mFormatID != kAudioFormatLinearPCM)
@@ -620,6 +843,13 @@ ExtAudioFileWrite(ExtAudioFileRef inExtAudioFile, UInt32 inNumberFrames, const A
         return kAudioFilePermissionsError;
     if (f->writeError)
         return f->writeError;
+    if (f->coded) {
+        if (!f->converter)
+            return kExtAudioFileError_InvalidDataFormat;
+        if (frames_in_buffers(&f->clientFormat, ioData, inNumberFrames) != inNumberFrames)
+            return kAudioConverterErr_InvalidInputSize;
+        return f->writeError = coded_write(f, inNumberFrames, ioData, false);
+    }
     if (f->fileFormat.mFramesPerPacket != 1 || !f->fileFormat.mBytesPerFrame)
         return kExtAudioFileError_InvalidDataFormat;
     if (!inNumberFrames)
@@ -707,6 +937,8 @@ ExtAudioFileSeek(ExtAudioFileRef inExtAudioFile, SInt64 inFrameOffset)
         return e;
     if (f->writing || inFrameOffset < 0 || inFrameOffset > length)
         return kExtAudioFileError_InvalidSeek;
+    if (f->coded)
+        return coded_seek(f, inFrameOffset);
     f->position = inFrameOffset;
     f->seekPosition = inFrameOffset;
     f->fileReadPosition = inFrameOffset;
@@ -936,7 +1168,7 @@ ExtAudioFileSetProperty(ExtAudioFileRef inExtAudioFile, ExtAudioFilePropertyID i
         f->clientFormat = *client;
         f->clientSet = true;
         f->converter = converter;
-        return noErr;
+        return f->coded ? coded_configured(f) : noErr;
     }
     case kExtAudioFileProperty_ClientChannelLayout: {
         if (!f->clientSet)
@@ -961,6 +1193,8 @@ ExtAudioFileSetProperty(ExtAudioFileRef inExtAudioFile, ExtAudioFilePropertyID i
             return kExtAudioFileError_InvalidProperty;
         if (!f->clientSet)
             return noErr;
+        if (f->coded) /* (the converter's own settings, such as its bit rate, were changed) */
+            return f->writing ? coded_configured(f) : noErr;
         AudioConverterRef converter = NULL;
         OSStatus e = configure_converter(f, &f->clientFormat, &converter);
         if (e)

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* AVAudioFile: PCM and G.711 file access through ExtAudioFile. */
+/* AVAudioFile: files of PCM, G.711 and the formats AudioToolbox has codecs for, through ExtAudioFile. */
 #import <AVFAudio/AVAudioFile.h>
 #import <AVFAudio/AVAudioBuffer.h>
 #import <AVFAudio/AVAudioSettings.h>
@@ -157,6 +157,20 @@ file_type_for_url(NSURL *url)
         return kAudioFileCAFType;
     if ([extension isEqualToString:@"snd"] || [extension isEqualToString:@"au"])
         return kAudioFileNextType;
+    if ([extension isEqualToString:@"m4a"] || [extension isEqualToString:@"m4r"])
+        return kAudioFileM4AType;
+    if ([extension isEqualToString:@"m4b"])
+        return kAudioFileM4BType;
+    if ([extension isEqualToString:@"mp4"] || [extension isEqualToString:@"mpg4"])
+        return kAudioFileMPEG4Type;
+    if ([extension isEqualToString:@"3gp"] || [extension isEqualToString:@"3gpp"])
+        return kAudioFile3GPType;
+    if ([extension isEqualToString:@"3g2"] || [extension isEqualToString:@"3gp2"])
+        return kAudioFile3GP2Type;
+    if ([extension isEqualToString:@"aac"] || [extension isEqualToString:@"adts"])
+        return kAudioFileAAC_ADTSType;
+    if ([extension isEqualToString:@"flac"])
+        return kAudioFileFLACType;
     return 0;
 }
 
@@ -214,6 +228,23 @@ file_format_from_settings(NSDictionary *settings, NSError **outError)
         return format;
     }
 
+    if (formatID == kAudioFormatMPEG4AAC || formatID == kAudioFormatAppleLossless || formatID == kAudioFormatFLAC || formatID == kAudioFormatOpus) {
+        AVAudioChannelLayout *layout = layout_from_settings(settings, channels);
+        AudioStreamBasicDescription asbd = {.mSampleRate = rate, .mFormatID = formatID, .mChannelsPerFrame = channels};
+        if (formatID == kAudioFormatAppleLossless || formatID == kAudioFormatFLAC) {
+            id hint = settings[AVEncoderBitDepthHintKey];
+            int bits = [hint isKindOfClass:[NSNumber class]] ? [hint intValue] : 16;
+            asbd.mFormatFlags = bits == 20 ? kAppleLosslessFormatFlag_20BitSourceData : bits == 24 ? kAppleLosslessFormatFlag_24BitSourceData
+                                : bits == 32 ? kAppleLosslessFormatFlag_32BitSourceData : kAppleLosslessFormatFlag_16BitSourceData;
+        }
+        AVAudioFormat *format = [[AVAudioFormat alloc] initWithStreamDescription:&asbd channelLayout:layout];
+        [layout release];
+        if (!format)
+            set_audio_error(outError, kAudioFileUnsupportedDataFormatError,
+                @"The requested file format is not supported.");
+        return format;
+    }
+
     set_audio_error(outError, kAudioConverterErr_FormatNotSupported,
         @"This audio codec is not supported by Finch's audio file layer.");
     return nil;
@@ -246,6 +277,25 @@ set_client_format(ExtAudioFileRef file, AVAudioFormat *format)
         status = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientChannelLayout, size, layout);
     }
     return status;
+}
+
+/* The settings that are the encoder's. */
+static OSStatus
+set_encoder_settings(ExtAudioFileRef file, AVAudioFormat *format, NSDictionary *settings)
+{
+    if (format.streamDescription->mBytesPerPacket)
+        return noErr;
+    AudioConverterRef converter = NULL;
+    UInt32 size = sizeof(converter);
+    OSStatus status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter);
+    id rate = settings[AVEncoderBitRateKey], each = settings[AVEncoderBitRatePerChannelKey];
+    UInt32 value = [rate isKindOfClass:[NSNumber class]] ? [rate unsignedIntValue]
+                   : [each isKindOfClass:[NSNumber class]] ? [each unsignedIntValue] * format.channelCount : 0;
+    if (status || !converter || !value || AudioConverterGetPropertyInfo(converter, kAudioConverterEncodeBitRate, NULL, NULL))
+        return status;
+    status = AudioConverterSetProperty(converter, kAudioConverterEncodeBitRate, sizeof(value), &value);
+    CFArrayRef none = NULL;
+    return status ? status : ExtAudioFileSetProperty(file, kExtAudioFileProperty_ConverterConfig, sizeof(none), &none);
 }
 
 static BOOL
@@ -460,6 +510,8 @@ dispose_file(struct AVAudioFileImpl *impl)
         diskFormat.streamDescription, layout, kAudioFileFlags_EraseFile, &file);
     if (!status)
         status = set_client_format(file, clientFormat);
+    if (!status)
+        status = set_encoder_settings(file, diskFormat, settings);
     if (status) {
         if (file)
             ExtAudioFileDispose(file);
@@ -545,6 +597,8 @@ dispose_file(struct AVAudioFileImpl *impl)
         diskFormat.streamDescription, layout, kAudioFileFlags_EraseFile, &file);
     if (!status)
         status = set_client_format(file, clientFormat);
+    if (!status)
+        status = set_encoder_settings(file, diskFormat, settings);
     if (status) {
         if (file)
             ExtAudioFileDispose(file);

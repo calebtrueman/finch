@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Audio sample conversion, Finch's. PCM and G.711 need no external codec.
+/* Audio sample conversion, Finch's. PCM and G.711 need no external codec; a converter with a
+   compressed side is AudioConverterCodec.c's, over this one.
    Integer paths preserve bits; float paths follow the host's rounding and clipping. */
+#include "AudioConverterCodec.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -11,6 +13,7 @@
 #include <string.h>
 
 struct OpaqueAudioConverter {
+    CodedConverter *coded; /* and nothing else, when one side is compressed */
     AudioStreamBasicDescription input, output;
     SInt32 *map;
     UInt32 complexity, quality, primeMethod, dithering, ditherDepth;
@@ -222,11 +225,20 @@ AudioConverterNew(const AudioStreamBasicDescription *input, const AudioStreamBas
     if (!input || !output || !result)
         return -50;
     *result = NULL;
-    if (!valid_format(input) || !valid_format(output))
+    bool coded = CodedConverterWanted(input, output);
+    if (!coded && (!valid_format(input) || !valid_format(output)))
         return kAudioConverterErr_FormatNotSupported;
     AudioConverterRef c = calloc(1, sizeof(*c));
     if (!c)
         return -108;
+    if (coded) {
+        OSStatus failed = CodedConverterNew(c, input, output, &c->coded);
+        if (failed)
+            free(c);
+        else
+            *result = c;
+        return failed;
+    }
     c->map = calloc(output->mChannelsPerFrame, sizeof(*c->map));
     c->ditherError = calloc(output->mChannelsPerFrame, sizeof(*c->ditherError));
     if (!c->map || !c->ditherError) {
@@ -298,11 +310,19 @@ AudioConverterNewWithOptions(const AudioStreamBasicDescription *input, const Aud
     return status;
 }
 
+void
+FinchConverterSetRange(AudioConverterRef c, SInt64 skip, SInt64 keep)
+{
+    if (c->coded)
+        CodedConverterSetRange(c->coded, skip, keep);
+}
+
 OSStatus
 AudioConverterDispose(AudioConverterRef c)
 {
     if (!c)
         return -50;
+    CodedConverterFree(c->coded);
     free(c->inputList);
     free(c->outputList);
     free(c->srcSamples);
@@ -319,6 +339,8 @@ AudioConverterReset(AudioConverterRef c)
 {
     if (!c)
         return -50;
+    if (c->coded)
+        return CodedConverterReset(c->coded);
     c->srcFrames = 0;
     c->srcBaseFrame = 0;
     c->srcTotalFrames = 0;
@@ -479,6 +501,8 @@ valid_buffers(const AudioStreamBasicDescription *a, const AudioBufferList *list,
 OSStatus
 AudioConverterConvertComplexBuffer(AudioConverterRef c, UInt32 frames, const AudioBufferList *input, AudioBufferList *output)
 {
+    if (c && c->coded)
+        return kAudioConverterErr_OperationNotSupported;
     if (!c || !valid_buffers(&c->input, input, frames) || !valid_buffers(&c->output, output, frames))
         return -50;
     if (c->input.mSampleRate != c->output.mSampleRate)
@@ -506,6 +530,8 @@ AudioConverterConvertComplexBuffer(AudioConverterRef c, UInt32 frames, const Aud
 OSStatus
 AudioConverterConvertBuffer(AudioConverterRef c, UInt32 inputBytes, const void *input, UInt32 *outputBytes, void *output)
 {
+    if (c && c->coded)
+        return kAudioConverterErr_OperationNotSupported;
     if (!c || !input || !outputBytes || !output || planar(&c->input) || planar(&c->output))
         return -50;
     if (!*outputBytes)
@@ -526,6 +552,8 @@ AudioConverterGetPropertyInfo(AudioConverterRef c, AudioConverterPropertyID prop
 {
     if (!c)
         return -50;
+    if (c->coded)
+        return CodedConverterGetPropertyInfo(c->coded, property, size, writable);
     UInt32 n;
     Boolean write = false;
     switch (property) {
@@ -563,6 +591,8 @@ AudioConverterGetProperty(AudioConverterRef c, AudioConverterPropertyID property
 {
     if (!c || !size || !data)
         return -50;
+    if (c->coded)
+        return CodedConverterGetProperty(c->coded, property, size, data);
     UInt32 need;
     OSStatus status = AudioConverterGetPropertyInfo(c, property, &need, NULL);
     if (status)
@@ -634,6 +664,8 @@ AudioConverterSetProperty(AudioConverterRef c, AudioConverterPropertyID property
 {
     if (!c || !data)
         return -50;
+    if (c->coded)
+        return CodedConverterSetProperty(c->coded, property, size, data);
     if (property == kAudioConverterChannelMap) {
         if (size != c->output.mChannelsPerFrame * sizeof(SInt32))
             return kAudioConverterErr_BadPropertySizeError;
@@ -924,6 +956,8 @@ OSStatus
 AudioConverterFillComplexBuffer(AudioConverterRef c, AudioConverterComplexInputDataProc callback, void *user,
     UInt32 *packets, AudioBufferList *output, AudioStreamPacketDescription *descriptions)
 {
+    if (c && c->coded && callback && packets && output)
+        return CodedConverterFill(c->coded, callback, user, packets, output, descriptions);
     if (!c || !callback || !packets || !valid_buffers(&c->output, output, *packets))
         return -50;
     if (c->unbuffered)
@@ -942,7 +976,7 @@ AudioConverterFillComplexBufferRealtimeSafe(AudioConverterRef c, AudioConverterC
 {
     if (!c || !callback)
         return -50;
-    if (c->input.mFormatID != kAudioFormatLinearPCM || c->output.mFormatID != kAudioFormatLinearPCM)
+    if (c->coded || c->input.mFormatID != kAudioFormatLinearPCM || c->output.mFormatID != kAudioFormatLinearPCM)
         return kAudioConverterErr_OperationNotSupported;
     return AudioConverterFillComplexBuffer(c, (AudioConverterComplexInputDataProc)callback, user,
         packets, output, descriptions);
@@ -986,6 +1020,8 @@ OSStatus
 AudioConverterFillBuffer(AudioConverterRef c, AudioConverterInputDataProc callback, void *user,
     UInt32 *outputBytes, void *output)
 {
+    if (c && c->coded)
+        return kAudioConverterErr_OperationNotSupported;
     if (!c || !callback || !outputBytes || !output || planar(&c->input) || planar(&c->output))
         return -50;
     if (c->unbuffered || c->input.mSampleRate != c->output.mSampleRate)

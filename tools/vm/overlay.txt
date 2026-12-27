@@ -312,6 +312,7 @@ build/userland/finch-videotoolbox-test /usr/local/bin/finch-videotoolbox-test
 build/userland/finch-audiotoolbox-test /usr/local/bin/finch-audiotoolbox-test
 build/userland/finch-audiounit-framework-test /usr/local/bin/finch-audiounit-framework-test
 build/userland/finch-coremidi-test /usr/local/bin/finch-coremidi-test
+build/userland/finch-audiocodec-test /usr/local/bin/finch-audiocodec-test
 build/userland/finch-audioconverter-test /usr/local/bin/finch-audioconverter-test
 
 # Offline HTTPS chain for Finch root-store checks.
@@ -325,6 +326,7 @@ build/userland/finch-extaudiofile-test /usr/local/bin/finch-extaudiofile-test
 build/userland/finch-audiounit-test /usr/local/bin/finch-audiounit-test
 build/userland/finch-avaudio-buffer-test /usr/local/bin/finch-avaudio-buffer-test
 build/userland/finch-avaudio-file-test /usr/local/bin/finch-avaudio-file-test
+build/userland/finch-avaudio-codec-test /usr/local/bin/finch-avaudio-codec-test
 build/userland/finch-avaudio-converter-test /usr/local/bin/finch-avaudio-converter-test
 build/userland/finch-configd-service-test /usr/local/bin/finch-configd-service-test
 build/userland/finch-configd-daemon-test /usr/local/bin/finch-configd-daemon-test

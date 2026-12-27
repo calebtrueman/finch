@@ -20,9 +20,35 @@ set_sparse() {   # set_sparse <checkout> <patterns>: only when they differ
     git -C "$1" sparse-checkout set --no-cone --stdin <<<"${patterns}"
 }
 
+# A project without release tags is pinned to a commit's full hash.
+fetch_commit() {
+    local dir="$1" commit="$2" url="$3" sparse="$4"
+    if [[ "$(git -C "${dir}" rev-parse HEAD 2>/dev/null)" == "${commit}" ]]; then
+        [[ ! -f "${sparse}" ]] || set_sparse "${dir}" "${sparse}"
+        return
+    fi
+    echo "fetching $(basename "${dir}") at ${commit}"
+    rm -rf "${dir:?}"
+    git init -q "${dir}"
+    git -C "${dir}" remote add origin "${url}"
+    if [[ -f "${sparse}" ]]; then
+        git -C "${dir}" config remote.origin.promisor true
+        git -C "${dir}" config remote.origin.partialclonefilter blob:none
+        set_sparse "${dir}" "${sparse}"
+        git -C "${dir}" fetch -q --depth 1 --filter=blob:none origin "${commit}"
+    else
+        git -C "${dir}" fetch -q --depth 1 origin "${commit}"
+    fi
+    git -C "${dir}" -c advice.detachedHead=false checkout -q FETCH_HEAD
+}
+
 fetch() {
     local name="$1" tag="$2" url="$3"
     local dir="${SRC}/${name}" sparse="${FINCH_ROOT}/userland/oss/${name}.sparse"
+    if [[ "${tag}" =~ ^[0-9a-f]{40}$ ]]; then
+        fetch_commit "${dir}" "${tag}" "${url}" "${sparse}"
+        return
+    fi
     if [[ -d "${dir}" ]]; then
         local have
         have=$(git -C "${dir}" describe --tags --exact-match 2>/dev/null || echo none)

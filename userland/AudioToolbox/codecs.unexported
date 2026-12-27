@@ -1,0 +1,26 @@
+# Finch's own names in AudioCodecs.cpp and AACDecoder.c, not part of AudioToolbox's interface.
+_FinchCodec*
+_FinchAAC*
+_AACDecoder*
+_AACRateIndex
+_AACMakeConfig
+_AACParseConfig
+_CodedConverter*
+_mp3dec*
+__Z*
+_opus_*
+_FinchConverter*
+_compressed_*
+_mpeg4_*
+_mpeg_*
+_adts_*
+_framed_*
+_flac_*
+_caf_compressed_*
+_scan_packets
+_packet_byte
+_total_frames
+_is_mpeg4_type
+_read_varying_packets
+_write_varying_packets
+_is_partial

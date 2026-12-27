@@ -51,9 +51,9 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   PCM callback conversion. Its 76-line host comparison passes (2026-10-11),
   including all 65,536 signed 16-bit values through both G.711 encoders and all
   256 codes through both decoders. The test also passes in QEMU. Compressed
-  audio conversion, minimum-phase filtering and the remaining codec properties
-  are open. Unsupported minimum-phase requests return an error.
-- `ExtAudioFile` reads and writes PCM and G.711 files, converts client PCM,
+  formats go through the codecs described [below](#2026-12-27-compressed-audio);
+  minimum-phase filtering is open. Unsupported minimum-phase requests return an error.
+- `ExtAudioFile` reads and writes PCM, G.711 and [compressed](#2026-12-27-compressed-audio) files, converts client PCM,
   seeks and flushes buffered sample-rate conversion when a file closes. The
   default host comparison passes in 59 lines; separate rate checks cover final
   samples, resets, chunk stability, bounds and errors. Both pass in QEMU.
@@ -125,7 +125,7 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   timeControlStatus as Apple's, seeks, time observers, the end notification); the layer
   shows decoded frames as its contents, so they reach the window server like any layer.
   `avplayer-test` matches Apple's; `appkit-avplayer-test` checks the screen. Audio waits
-  for a device; AAC remains for AudioToolbox.
+  for a device.
 - AVKit: `AVPlayerView` shows an `AVPlayerLayer`, a play or pause button and an optional
   full-screen button. Its control style, player, video gravity and basic view settings
   work. `AVRoutePickerView` has no route service to open; its button is drawn disabled
@@ -143,8 +143,7 @@ audio stored in memory and files; hardware playback and recording remain open.
 ## The order from here
 
 1. **AudioToolbox**: continue the remaining audio-file component calls, codec plug-ins
-   and hardware-backed services. MP3 and MPEG-4 audio reads need the open decoders
-   listed below. Keep reporting no device for hardware playback and recording.
+   and hardware-backed services. Keep reporting no device for hardware playback and recording.
 2. **AVFAudio**: the sequencer, MIDI player and recorder now have stateful paths. Add
    `AUAudioUnit` and the environment node when their processing and device behavior
    can be matched.
@@ -162,15 +161,26 @@ audio stored in memory and files; hardware playback and recording remain open.
 
 Finch's own code does containers and PCM. Compressed formats come from open libraries,
 dynamically linked where their licence asks for it (see `docs/LICENSING.md`):
-H.264 (openh264 v2.6.0, BSD-2), AV1 (dav1d 1.5.4, BSD-2), VP8/VP9 (libvpx v1.17.0, BSD-3), Opus, Vorbis and
-FLAC (BSD), MP3 (minimp3, CC0); AAC from an LGPL decoder, linked dynamically; HEVC
-(libhevc v1.8.8, Apache 2.0) only in the optional module.
-Each is pinned to an exact release.
+H.264 (openh264 v2.6.0, BSD-2), AV1 (dav1d 1.5.4, BSD-2), VP8/VP9 (libvpx v1.17.0, BSD-3), Opus (v1.6.1) and
+FLAC (1.5.0; both BSD), Apple Lossless (Apple's own release, Apache 2.0), MP1 to MP3
+(minimp3, CC0); AAC Low Complexity encoded by vo-aacenc v0.1.3 (Apache 2.0) and decoded by
+Finch's own decoder; HEVC (libhevc v1.8.8, Apache 2.0) only in the optional module.
+Each is pinned to an exact release, or a commit where the project has none.
+
+AAC was to come from an LGPL decoder, linked dynamically. A Low Complexity decoder turned out
+small enough to write (`userland/AudioToolbox/AACDecoder.c`, within 135 dB of Apple's), so there
+is no LGPL library to ship. libxaac (Apache 2.0) also has HE-AAC, but its build ties it to USAC,
+which is still patented, so HE-AAC is left out for now.
 
 **Patent question for the project owner:** Cisco's H.264 patent license covers Cisco-built
 openh264 binaries, not Finch's builds from source. The owner must decide whether Finch
 should distribute source-built H.264 support; this note records the choice to be made and
 does not make it.
+
+**And for AAC:** vo-aacenc's notice says it grants no patent rights. The Low Complexity
+patents date from the 1990s (distributions such as Fedora ship LC and leave HE-AAC out), but
+whether Finch distributes it is the owner's decision too. The last MP3
+patents ran out in 2017, and Opus and Apple Lossless come with patent grants. Without vo-aacenc in `codecs.sh`, only AAC goes.
 
 ## 2026-10-15: CoreVideo and CoreMedia C APIs
 
@@ -287,3 +297,31 @@ suite then passed all 61 selected AV, audio, CoreAudio and constants comparisons
 Swift overlay build and its async-property and flash-mode comparison also passed. The Mac
 has camera and audio hardware, so the capture and HAL comparison tests only assert
 device-independent values and bogus-device error paths.
+
+## 2026-12-27: compressed audio
+
+`AudioConverter`, `ExtAudioFile`, `AudioFile`, `AudioFileStream`, `AVAudioConverter` and
+`AVAudioFile` work with compressed audio, as on macOS:
+
+| Format | Decode | Encode | Files |
+|---|---|---|---|
+| AAC Low Complexity | yes | 1 or 2 channels, to 48 kHz and 160 kbit/s a channel | M4A, M4B, MP4, 3GP, 3G2, ADTS, CAF |
+| Apple Lossless | yes | yes | M4A, M4B, MP4, CAF |
+| FLAC | yes | 1 or 2 channels | FLAC, MP4, CAF |
+| Opus | yes | yes | CAF |
+| MPEG layers 1 to 3 | yes | no (nor does macOS) | read only |
+
+Encoder delay, packet tables, magic cookies, priming, bit-rate lists and the order in which
+`AudioFileStream` announces properties are Apple's; `audiocodec-test` and `avaudio-codec-test`
+compare them, and check that the sound comes back where it was. The bytes of lossy encoders
+differ, being other encoders. Each system reads the files the other writes: AAC decodes to within
+137 dB of Apple's, Apple Lossless and FLAC to the bit, Opus 141 dB, MP3 88 dB.
+
+Known differences: an Opus file read after a seek starts from a shorter pre-roll than Apple's
+(both are right by the format); the last few frames of an MP3 differ; FLAC in MP4 reports the
+length that was written, where Apple's rounds it up oddly; `AVAudioConverter` decodes Apple
+Lossless packets it made, where Apple's gives an error for the test's.
+
+Open: HE-AAC, xHE-AAC and more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
+encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3, iLBC
+and IMA 4:1; tags in the info dictionary; `ExtAudioFileWriteAsync`.
