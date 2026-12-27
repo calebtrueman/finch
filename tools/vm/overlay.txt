@@ -5,6 +5,8 @@
 build/userland/finch-init   /usr/appleinternal/sbin/launchd.finch
 userland/etc/finch/rc       /etc/finch/rc
 userland/etc/hosts          /etc/hosts
+userland/etc/services       /etc/services
+userland/etc/protocols      /etc/protocols
 userland/release/etc/shells /etc/shells
 build/userland/finch-libsystem-test /usr/local/bin/finch-libsystem-test
 build/userland/libxpc/libxpc.dylib /usr/lib/system/libxpc.dylib
@@ -149,6 +151,10 @@ userland/tests/cg-draw-reference.bin /usr/local/share/finch/cg-draw-reference.bi
 build/userland/finch-cgpdf-test /usr/local/bin/finch-cgpdf-test
 userland/tests/cgpdf-reference.bin /usr/local/share/finch/cgpdf-reference.bin
 build/src/skia/resources/fonts/Roboto-Regular.ttf /usr/local/share/finch/test-fonts/Roboto-Regular.ttf
+build/src/skia/resources/fonts/colr.ttf /usr/local/share/finch/test-fonts/colr.ttf
+build/src/skia/resources/fonts/planetcolr.ttf /usr/local/share/finch/test-fonts/planetcolr.ttf
+build/src/skia/resources/fonts/sbix.ttf /usr/local/share/finch/test-fonts/sbix.ttf
+build/src/skia/resources/fonts/planetsbix.ttf /usr/local/share/finch/test-fonts/planetsbix.ttf
 build/userland/finch-uifoundation-test /usr/local/bin/finch-uifoundation-test
 build/userland/finch-appkit-draw-test /usr/local/bin/finch-appkit-draw-test
 userland/tests/appkit-draw-reference.bin /usr/local/share/finch/appkit-draw-reference.bin
@@ -160,6 +166,7 @@ build/userland/finch-debuggee /usr/local/bin/finch-debuggee
 build/userland/finch-introspect-test /usr/local/bin/finch-introspect-test
 build/userland/finch-excwatch /usr/local/bin/finch-excwatch
 build/userland/finch-app-test-vm /usr/local/bin/finch-app-test
+build/userland/finch-watch /usr/local/bin/finch-watch
 build/userland/finch-quartzcore-test /usr/local/bin/finch-quartzcore-test
 build/userland/finch-imagekit-test /usr/local/bin/finch-imagekit-test
 build/userland/finch-calayer-test /usr/local/bin/finch-calayer-test

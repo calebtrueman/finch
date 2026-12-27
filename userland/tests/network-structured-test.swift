@@ -113,7 +113,7 @@ func main() async {
             let t = Task {
                 do {
                     try await listener.run { c in
-                        c.onStateUpdate { _, s in begin(s, sl) }
+                        // (no state updates: the connection has started, and which of them still come is a race)
                         sl.add("new \(describe(c.state))")
                         do { try await server(c, sl) } catch {
                             sl.add("handler threw")
@@ -149,6 +149,8 @@ func main() async {
             await attempt(log, "receive") { try await c.receive(exactly: 5) }
             await attempt(log, "int") { try await c.receive(as: UInt16.self) }
             try await c.send(Data("reply".utf8))
+            // (whether the last byte says it ends the stream depends on the end having come by then)
+            try await Task.sleep(nanoseconds: 300_000_000)
             await attempt(log, "end") { try await c.receive(atLeast: 1, atMost: 10) }
             await attempt(log, "end2") { try await c.receive(atLeast: 1, atMost: 10) }
             await attempt(log, "endx") { try await c.receive(exactly: 10) }

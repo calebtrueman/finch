@@ -294,6 +294,14 @@ A crash that happens only in the VM may depend on what memory holds: try the hos
 `MallocPreScribble=1 MallocScribble=1`, which fills new and freed memory, before a
 long VM hunt.
 
+### A test that hangs or traps
+
+`finch-watch SECONDS PROGRAM [ARGUMENTS]`, in the image, runs any program: it reports a crash
+as above, and prints the threads' backtraces of one still running after so many seconds
+(three times, a second apart), then kills it. The program must allow debugging: sign a copy
+with `userland/tests/apps/debug.entitlements` and add it to `tools/vm/overlay.txt` for that
+image. The same symbolizer reads the log.
+
 ### A stalled app
 
 An app that hangs or spins shows nothing to `finch-app-test`. With `FINCH_SAMPLE_MAIN` set

@@ -41,3 +41,10 @@ appkit-panels-test s#^(  home_relative\(p\.(directoryURL|directory)\): ).*#\1X#
 appkit-panels-test s#^(  home_relative\(p\.(URL|filename)\): ).*/Untitled$#\1X/Untitled#
 # whether the user let the terminal use Bluetooth
 corebluetooth-test s#^(authorization: manager=)[0-9]#\1X#
+# the folder the test runs from, and the temporary folder
+swift-values-test s#"bundlePath":"[^"]*"#"bundlePath":"FOLDER"#
+foundation-private-test s#file:///[^ ]*/FILE#file:///TMP/FILE#
+# what a sandbox extension's token says inside is the system's own (Finch's libsandbox in the VM)
+foundation-private-test s#^(wrapper .* scope 1) [01] #\1 X #
+# this Mac's region
+coreservices-locales-test s#^locale-region-only _[A-Z]+#locale-region-only _REGION#

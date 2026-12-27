@@ -17,6 +17,7 @@
  */
 #include "crashwatch.h"
 #include <mach/mach.h>
+#include <mach/mach_error.h>
 #include <mach/mach_vm.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
@@ -190,6 +191,35 @@ report_backtrace(mach_port_t task, const arm_thread_state64_t *registers)
             break;
         fp = next;
     }
+    fflush(stdout);
+}
+
+/* the backtraces of a running child's threads, for one that hangs */
+void
+crashwatch_sample(pid_t pid)
+{
+    mach_port_t task = MACH_PORT_NULL;
+    kern_return_t result = task_for_pid(mach_task_self(), pid, &task);
+    if (result != KERN_SUCCESS) {
+        printf("crash: no access to process %d: %s\n", pid, mach_error_string(result));
+        return;
+    }
+    thread_act_array_t threads = NULL;
+    mach_msg_type_number_t n = 0;
+    task_suspend(task);
+    if (task_threads(task, &threads, &n) == KERN_SUCCESS) {
+        for (mach_msg_type_number_t i = 0; i < n; i++) {
+            arm_thread_state64_t state;
+            mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+            printf("crash: thread %u of %u\n", i + 1, n);
+            if (thread_get_state(threads[i], ARM_THREAD_STATE64, (thread_state_t)&state, &count) == KERN_SUCCESS)
+                report_backtrace(task, &state);
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        }
+        vm_deallocate(mach_task_self(), (vm_address_t)threads, n * sizeof *threads);
+    }
+    task_resume(task);
+    mach_port_deallocate(mach_task_self(), task);
     fflush(stdout);
 }
 

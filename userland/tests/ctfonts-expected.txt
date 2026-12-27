@@ -146,12 +146,12 @@ LucidaGrande: Inter-Regular (Inter) size 12 weight 0 traits 0x0
 Lucida Grande: Inter-Regular (Inter) size 12 weight 0 traits 0x0
   upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 128.127
   CGFont: Inter-Regular
-.SFNS-Ultralight: Inter-ExtraLight (Inter) size 12 weight -0.6 traits 0x0
-  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 123.75
-  CGFont: Inter-ExtraLight
-.SFNS-Thin: Inter-Thin (Inter) size 12 weight -0.8 traits 0x0
+.SFNS-Ultralight: Inter-Thin (Inter) size 12 weight -0.8 traits 0x0
   upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 121.57
   CGFont: Inter-Thin
+.SFNS-Thin: Inter-ExtraLight (Inter) size 12 weight -0.6 traits 0x0
+  upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 123.75
+  CGFont: Inter-ExtraLight
 .SFNS-Heavy: Inter-ExtraBold (Inter) size 12 weight 0.56 traits 0x2
   upem 2048 ascent 11.625 descent 2.89453 leading 0 cap 8.73047 x 6.55078 width 135.779
   CGFont: Inter-ExtraBold

@@ -918,6 +918,12 @@ $(ASSETS_APP)/MacOS/finch-assets-test: assets-test.m apps/AssetsTest/Info.plist 
 	codesign -f -s - -i org.finch.test.assets $@
 
 # Runs an app on a headless window server and drives it (Finch-only); hello-test.sh drives Hello.app.
+all: $(OUT)/finch-watch
+$(OUT)/finch-watch: watch.c crashwatch.c crashwatch.h debugger-vm.entitlements
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ watch.c crashwatch.c
+	codesign -f -s - --entitlements debugger-vm.entitlements $@
+
 $(OUT)/finch-app-test: app-test.c crashwatch.c crashwatch.h debugger.entitlements debugger-vm.entitlements
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ app-test.c crashwatch.c ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO
