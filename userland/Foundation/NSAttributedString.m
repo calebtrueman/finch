@@ -104,6 +104,28 @@ check_range(id self, SEL _cmd, NSRange r)
     return s;
 }
 
++ (instancetype)localizedAttributedStringWithFormat:(NSAttributedString *)format context:(NSDictionary *)context, ...
+{
+    va_list ap;
+    va_start(ap, context);
+    id s = [[[self alloc] initWithFormat:format options:0 locale:[NSLocale currentLocale] context:context arguments:ap] autorelease];
+    va_end(ap);
+    return s;
+}
+
++ (instancetype)localizedAttributedStringWithFormat:(NSAttributedString *)format options:(NSAttributedStringFormattingOptions)options
+                                            context:(NSDictionary *)context, ...
+{
+    va_list ap;
+    va_start(ap, context);
+    id s = [[[self alloc] initWithFormat:format options:options locale:[NSLocale currentLocale] context:context arguments:ap] autorelease];
+    va_end(ap);
+    return s;
+}
+
+/* Finch doesn't inflect: the text as it is. */
+- (NSAttributedString *)attributedStringByInflectingString { return [[[[self class] alloc] initWithAttributedString:self] autorelease]; }
+
 - (instancetype)initWithString:(NSString *)str { return [self init]; }
 - (instancetype)initWithString:(NSString *)str attributes:(NSDictionary *)attrs { return [self init]; }
 - (instancetype)initWithAttributedString:(NSAttributedString *)attrStr { return [self init]; }
@@ -562,47 +584,85 @@ edit_runs(NSMutableAttributedString *self, NSRange range, void (^edit)(NSMutable
     return (id)m;
 }
 
+/* The end of the conversion that starts at the '%' at `i`: its position ("2$") and how many
+ * of its numbers are arguments ("*") are taken out; 0 for one that isn't whole. */
+static NSUInteger
+conversion_end(NSString *f, NSUInteger i, NSInteger *position, NSUInteger *stars)
+{
+    NSUInteger n = [f length], start = i + 1;
+    *position = 0;
+    *stars = 0;
+    for (NSUInteger k = start; k < n; k++) {
+        unichar c = [f characterAtIndex:k];
+        if (c == '$' && k > start && !*position) *position = [[f substringWithRange:NSMakeRange(start, k - start)] integerValue];
+        else if (c == '*') ++*stars;
+        else if (c == '%' || c == '@' || (c < 128 && isalpha(c) && !strchr("hlqLjzt", c))) return k + 1;
+    }
+    return 0;
+}
+
 /*
- * A format's literal text keeps its attributes; each value takes the attributes at its
- * specifier. Finch maps the text before the first specifier and after the last; between
- * them the result takes the attributes at the first specifier.
+ * Literal text keeps its attributes. A value takes the attributes at its conversion, and an
+ * attributed string its own over them (or alone, without merging). Every conversion is
+ * formatted by itself: a variadic argument is an eight-byte slot on this machine.
  */
 - (instancetype)initWithFormat:(NSAttributedString *)format options:(NSAttributedStringFormattingOptions)options
                         locale:(NSLocale *)locale arguments:(va_list)arguments
 {
-    NSString *f = [format string];
-    NSString *out = [[[NSString alloc] initWithFormat:FinchLocalizedFormatOf(format) locale:locale arguments:arguments] autorelease];
-    NSRange first = [f rangeOfString:@"%"];
-    while (first.location != NSNotFound && first.location + 1 < [f length] && [f characterAtIndex:first.location + 1] == '%')
-        first = [f rangeOfString:@"%" options:0 range:NSMakeRange(first.location + 2, [f length] - first.location - 2)];
+    NSString *f = [format string], *localized = FinchLocalizedFormatOf(format);
     CFMutableAttributedStringRef m = CFAttributedStringCreateMutable(NULL, 0);
-    CFAttributedStringReplaceString(m, CFRangeMake(0, 0), (CFStringRef)out);
-    NSUInteger flen = [f length], olen = [out length];
-    if (flen && olen) {
-        NSUInteger prefix = first.location == NSNotFound ? MIN(flen, olen) : MIN(first.location, olen);
-        /* the literal suffix after the last specifier: as long as format and result agree from the end */
-        NSUInteger suffix = 0;
-        while (suffix < flen - prefix && suffix < olen - prefix &&
-               [f characterAtIndex:flen - 1 - suffix] == [out characterAtIndex:olen - 1 - suffix] &&
-               [f characterAtIndex:flen - 1 - suffix] != '%')
-            suffix++;
-        NSDictionary *middle = [format attributesAtIndex:MIN(prefix, flen - 1) effectiveRange:NULL] ?: @{};
-        CFAttributedStringSetAttributes(m, CFRangeMake(0, (CFIndex)olen), (CFDictionaryRef)middle, true);
-        for (NSUInteger i = 0; i < prefix;) {
-            NSRange r;
-            NSDictionary *a = [format attributesAtIndex:i effectiveRange:&r];
-            NSUInteger end = MIN(NSMaxRange(r), prefix);
-            CFAttributedStringSetAttributes(m, CFRangeMake((CFIndex)i, (CFIndex)(end - i)), (CFDictionaryRef)(a ?: @{}), true);
-            i = end;
+    NSMutableAttributedString *out = (NSMutableAttributedString *)m;
+    NSUInteger n = [f length], next = 0;
+    if (localized != f && ![localized isEqualToString:f]) {
+        /* (a plural rule's format has its own conversions: the text, with the first attributes) */
+        NSString *text = [[[NSString alloc] initWithFormat:localized locale:locale arguments:arguments] autorelease];
+        CFAttributedStringReplaceString(m, CFRangeMake(0, 0), (CFStringRef)text);
+        if (n && [text length])
+            CFAttributedStringSetAttributes(m, CFRangeMake(0, (CFIndex)[text length]), (CFDictionaryRef)([format attributesAtIndex:0 effectiveRange:NULL] ?: @{}), true);
+        n = 0;
+    }
+    for (NSUInteger i = 0; i < n;) {
+        NSRange percent = [f rangeOfString:@"%" options:NSLiteralSearch range:NSMakeRange(i, n - i)];
+        NSUInteger literal = percent.location == NSNotFound ? n : percent.location;
+        if (literal > i) [out appendAttributedString:[format attributedSubstringFromRange:NSMakeRange(i, literal - i)]];
+        if (literal == n) break;
+        NSInteger position;
+        NSUInteger stars, end = conversion_end(f, literal, &position, &stars);
+        if (!end) break;
+        NSString *one = [f substringWithRange:NSMakeRange(literal, end - literal)];
+        NSDictionary *attributes = [format attributesAtIndex:literal effectiveRange:NULL] ?: @{};
+        unichar kind = [f characterAtIndex:end - 1];
+        i = end;
+        if (kind == '%') {
+            [out appendAttributedString:[[[NSAttributedString alloc] initWithString:@"%" attributes:attributes] autorelease]];
+            continue;
         }
-        for (NSUInteger k = 0; k < suffix;) {
-            NSRange r;
-            NSUInteger fi = flen - suffix + k;
-            NSDictionary *a = [format attributesAtIndex:fi effectiveRange:&r];
-            NSUInteger n = MIN(NSMaxRange(r), flen) - fi;
-            CFAttributedStringSetAttributes(m, CFRangeMake((CFIndex)(olen - suffix + k), (CFIndex)n), (CFDictionaryRef)(a ?: @{}), true);
-            k += n;
+        NSUInteger slot = next;
+        if (position) {
+            slot = (NSUInteger)position - 1;
+            one = [@"%" stringByAppendingString:[one substringFromIndex:[one rangeOfString:@"$"].location + 1]];
+        } else {
+            next += stars + 1;
         }
+        uintptr_t *slots = (uintptr_t *)arguments;
+        id value = kind == '@' ? (id)slots[slot + stars] : nil;
+        NSMutableAttributedString *piece;
+        if ([value isKindOfClass:[NSAttributedString class]]) {
+            piece = [[value mutableCopy] autorelease];
+            if (!(options & NSAttributedStringFormattingInsertArgumentAttributesWithoutMerging)) {
+                [value enumerateAttributesInRange:NSMakeRange(0, [value length]) options:0 usingBlock:^(NSDictionary *own, NSRange r, BOOL *stop) {
+                    NSMutableDictionary *merged = [[attributes mutableCopy] autorelease];
+                    [merged addEntriesFromDictionary:own];
+                    [piece setAttributes:merged range:r];
+                }];
+            }
+        } else {
+            NSString *text = [[[NSString alloc] initWithFormat:one locale:locale arguments:(va_list)(slots + slot)] autorelease];
+            piece = [[[NSMutableAttributedString alloc] initWithString:text attributes:attributes] autorelease];
+        }
+        if (options & NSAttributedStringFormattingApplyReplacementIndexAttribute)
+            [piece addAttribute:NSReplacementIndexAttributeName value:@(slot + stars + 1) range:NSMakeRange(0, [piece length])];
+        [out appendAttributedString:piece];
     }
     if ([self isMutablePlaceholder]) return (id)m;
     CFAttributedStringRef copy = CFAttributedStringCreateCopy(NULL, m);

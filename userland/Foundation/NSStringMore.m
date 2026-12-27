@@ -697,30 +697,141 @@ parse_date(NSString *string, NSString *format, id locale, NSTimeZone **zoneOut)
     return c;
 }
 
-/* Dates as people write them: the formats -description and ISO 8601 use, "today",
-   "tomorrow", "yesterday" and "now", and whatever a data detector finds. */
+/* The hour and minute words[*i] is at: "noon", "5 pm", "17:30"; NO if it's no time. */
+static BOOL
+time_word(NSArray *words, NSUInteger *i, NSInteger *hour, NSInteger *minute, NSInteger *second)
+{
+    static NSString *const meals[] = { @"midnight", @"noon", @"lunch", @"dinner" };
+    static const NSInteger hours[] = { 0, 12, 12, 19 };
+    NSString *w = words[*i];
+    for (int k = 0; k < 4; k++)
+        if ([w isEqualToString:meals[k]]) {
+            *hour = hours[k];
+            ++*i;
+            return YES;
+        }
+    int h, m = 0, s = 0, used = 0;
+    const char *text = [w UTF8String];
+    BOOL clock = sscanf(text, "%2d:%2d:%2d%n", &h, &m, &s, &used) == 3 || (s = 0, used = 0, sscanf(text, "%2d:%2d%n", &h, &m, &used) == 2);
+    if (!clock && (m = 0, used = 0, sscanf(text, "%2d%n", &h, &used) != 1)) return NO;
+    NSString *half = [w substringFromIndex:(NSUInteger)used];
+    BOOL separate = ![half length] && *i + 1 < [words count];
+    if (separate) half = words[*i + 1];
+    half = [half stringByReplacingOccurrencesOfString:@"." withString:@""];
+    BOOL am = [half isEqualToString:@"am"], pm = [half isEqualToString:@"pm"];
+    if (!am && !pm && (!clock || !separate) && [half length]) return NO;
+    if (!am && !pm && !clock) return NO;
+    if (h > 23 || m > 59 || s > 59 || ((am || pm) && (h > 12 || !h))) return NO;
+    *hour = am || pm ? h % 12 + (pm ? 12 : 0) : h;
+    *minute = m;
+    *second = s;
+    *i += (am || pm) && separate ? 2 : 1;
+    return YES;
+}
+
+static NSInteger
+name_index(NSArray *names, NSArray *shorter, NSString *w)
+{
+    for (NSArray *list in @[ names, shorter ])
+        for (NSUInteger k = 0; k < [list count]; k++)
+            if ([list[k] caseInsensitiveCompare:w] == NSOrderedSame) return (NSInteger)k;
+    return -1;
+}
+
+/* Dates as people write them, in English: a day ("tomorrow", "next Tuesday", "last month",
+   "3/4/2020", "March 4") and a time ("5 pm", "noon", "17:30"), either alone and in any
+   order. A day without a time is its noon, but today's is its start, as Apple's has it; a
+   time without a day is today's. What isn't understood goes to the data detector. */
+static NSDate *
+worded_date(NSString *string, NSDate *now)
+{
+    NSCalendar *cal = gregorian_in(nil);
+    NSString *text = [[string lowercaseString] stringByReplacingOccurrencesOfString:@"," withString:@" "];
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *w in [text componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]])
+        if ([w length] && ![w isEqualToString:@"at"] && ![w isEqualToString:@"on"] && ![w isEqualToString:@"the"]) [words addObject:w];
+    NSDateFormatter *names = [[[NSDateFormatter alloc] init] autorelease];
+    [names setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+    NSDateComponents *day = nil;
+    BOOL today = NO, timed = NO;
+    NSInteger hour = 12, minute = 0, second = 0;
+    NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitWeekday;
+    NSDateComponents *current = [cal components:units fromDate:now];
+    for (NSUInteger i = 0; i < [words count];) {
+        NSString *w = words[i];
+        if (!timed && time_word(words, &i, &hour, &minute, &second)) {
+            timed = YES;
+            continue;
+        }
+        if (day) return nil;
+        NSInteger direction = [w isEqualToString:@"next"] ? 1 : [w isEqualToString:@"last"] ? -1 : 0;
+        if (direction || [w isEqualToString:@"this"]) {
+            if (++i == [words count]) return nil;
+            w = words[i];
+        }
+        NSCalendarUnit unit = [w isEqualToString:@"week"] ? NSCalendarUnitWeekOfYear : [w isEqualToString:@"month"] ? NSCalendarUnitMonth
+                            : [w isEqualToString:@"year"] ? NSCalendarUnitYear : 0;
+        NSInteger weekday = name_index([names weekdaySymbols], [names shortWeekdaySymbols], w);
+        NSInteger offset = [w isEqualToString:@"tomorrow"] ? 1 : [w isEqualToString:@"yesterday"] ? -1 : 0;
+        int a, b, c, used = 0;
+        const char *digits = [w UTF8String];
+        if (unit && direction) {
+            day = [cal components:units fromDate:[cal dateByAddingUnit:unit value:direction toDate:now options:0]];
+        } else if (weekday >= 0) {
+            NSInteger away = (weekday + 1 - current.weekday + 7) % 7;
+            if (direction < 0) away -= 7;
+            else if (!away) away = 7;
+            day = [cal components:units fromDate:[cal dateByAddingUnit:NSCalendarUnitDay value:away toDate:now options:0]];
+        } else if (offset || [w isEqualToString:@"today"]) {
+            today = !offset;
+            day = [cal components:units fromDate:[cal dateByAddingUnit:NSCalendarUnitDay value:offset toDate:now options:0]];
+        } else {
+            day = [[[NSDateComponents alloc] init] autorelease];
+            day.year = current.year;
+            NSInteger month = name_index([names monthSymbols], [names shortMonthSymbols], w);
+            BOOL named = NO;
+            if (sscanf(digits, "%d-%d-%d%n", &a, &b, &c, &used) == 3 && !digits[used]) {
+                day.year = a, day.month = b, day.day = c;
+            } else if (used = 0, sscanf(digits, "%d/%d/%d%n", &a, &b, &c, &used) == 3 && !digits[used]) {
+                day.month = a, day.day = b, day.year = c < 100 ? (c < 70 ? 2000 + c : 1900 + c) : c;
+            } else if (used = 0, sscanf(digits, "%d/%d%n", &a, &b, &used) == 2 && !digits[used]) {
+                day.month = a, day.day = b;
+            } else if (i + 1 < [words count] && month >= 0 && [words[i + 1] integerValue] > 0) {
+                day.month = month + 1, day.day = [words[++i] integerValue];
+                named = YES;
+            } else if (i + 1 < [words count] && [w integerValue] > 0 &&
+                       (month = name_index([names monthSymbols], [names shortMonthSymbols], words[i + 1])) >= 0) {
+                day.day = [w integerValue], day.month = month + 1;
+                i++;
+                named = YES;
+            } else {
+                return nil;
+            }
+            if (named && i + 1 < [words count] && [words[i + 1] length] == 4 && [words[i + 1] integerValue] > 999) day.year = [words[++i] integerValue];
+            if (day.month < 1 || day.month > 12 || day.day < 1 || day.day > 31) return nil;
+        }
+        i++;
+    }
+    if (!day && !timed) return nil;
+    NSDateComponents *all = [[[NSDateComponents alloc] init] autorelease];
+    all.year = (day ?: current).year, all.month = (day ?: current).month, all.day = (day ?: current).day;
+    all.hour = !timed && today ? 0 : hour, all.minute = minute, all.second = second;
+    return [cal dateFromComponents:all];
+}
+
 + (id)dateWithNaturalLanguageString:(NSString *)string locale:(id)locale
 {
-    NSString *s = [[string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    NSString *s = [string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![s length])
         return nil;
     NSDate *now = [NSDate date];
-    NSCalendar *cal = [NSCalendar currentCalendar];
-    NSDictionary *words = @{@"now" : @0, @"today" : @0, @"tomorrow" : @1, @"yesterday" : @-1};
-    if (words[s]) {
-        if ([s isEqualToString:@"now"])
-            return now;
-        NSDate *noon = [cal dateBySettingHour:12 minute:0 second:0 ofDate:now options:0];
-        return [cal dateByAddingUnit:NSCalendarUnitDay value:[words[s] integerValue] toDate:noon options:0];
-    }
-    for (NSString *f in @[ @"%Y-%m-%d %H:%M:%S %z", @"%Y-%m-%d %H:%M:%S", @"%Y-%m-%d %H:%M", @"%Y-%m-%d", @"%m/%d/%Y", @"%d %B %Y", @"%B %d, %Y" ]) {
-        NSDate *d = parse_date(string, f, locale, NULL);
-        if (d)
-            return d;
-    }
+    if ([s caseInsensitiveCompare:@"now"] == NSOrderedSame)
+        return now;
+    NSDate *d = worded_date(s, now) ?: parse_date(s, @"%Y-%m-%d %H:%M:%S %z", locale, NULL);
+    if (d)
+        return d;
     NSDataDetector *detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeDate error:NULL];
-    NSTextCheckingResult *r = [detector firstMatchInString:string options:0 range:NSMakeRange(0, [string length])];
-    return [r date];
+    return [[detector firstMatchInString:string options:0 range:NSMakeRange(0, [string length])] date];
 }
 
 + (id)dateWithNaturalLanguageString:(NSString *)string

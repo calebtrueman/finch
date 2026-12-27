@@ -123,6 +123,8 @@ cocoa_description(NSInteger code, NSDictionary *info)
     case NSFileWriteVolumeReadOnlyError:
         WITH_FILE(@"You can’t save the file “%@” because the volume is read only.", @"The file couldn’t be saved because the volume is read only.");
     case NSFormattingError:
+        if (info[@"NSMinimumValidValue"]) return [NSString stringWithFormat:@"The value %@ is too small.", value];
+        if (info[@"NSMaximumValidValue"]) return [NSString stringWithFormat:@"The value %@ is too large.", value];
     case NSKeyValueValidationError: return value ? [NSString stringWithFormat:@"The value “%@” is invalid.", value] : @"The value is invalid.";
     case NSUserCancelledError: return @"The operation was cancelled.";
     case NSPropertyListReadCorruptError: return @"The data couldn’t be read because it isn’t in the correct format.";

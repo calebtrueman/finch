@@ -154,11 +154,6 @@ write_plist(id plist, NSString *path, BOOL atomically)
     return [self writeToFile:[url path] atomically:useAuxiliaryFile encoding:enc error:error];
 }
 
-- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile
-{
-    return [self writeToFile:path atomically:useAuxiliaryFile encoding:NSUTF8StringEncoding error:NULL];
-}
-
 + (instancetype)stringWithContentsOfURL:(NSURL *)url encoding:(NSStringEncoding)enc error:(NSError **)error
 {
     return [self stringWithContentsOfFile:[url path] encoding:enc error:error];

@@ -311,8 +311,8 @@ not applied); and the linked-on-or-after switches (all current behaviour).
 
 The current app sweep checks 101 apps. Twenty-six load with no missing Finch framework
 symbols; 11 still have 24 missing Foundation imports. Most other app blocks come from
-frameworks Finch does not ship. The Foundation API audit reports 12,048 of 13,636 public
-items present (88.4%). Swift predicates and expressions archive, and convert to `NSPredicate` and
+frameworks Finch does not ship. The Foundation API audit reports 13,345 of 13,636 public
+items present (97.9%). Swift predicates and expressions archive, and convert to `NSPredicate` and
 `NSExpression`, through `ReflectionInternal`: Finch's own small module (`swift/ReflectionInternal`,
 linked in hidden) that takes a type apart into its nominal type and generic arguments and
 puts it together again with the runtime's exported metadata functions.
@@ -773,3 +773,22 @@ optional attribute providers; it does not load a missing UI framework.
   paths are written `#word`. Apple's parser refuses some reserved words as plain keys
   (`a.union == 1`) and reads `a.first` as a subscript word; Finch's takes them as keys.
   `[c]` finding "①" in "1" is not matched. `finch-predicate-options-test`, `finch-swift-predicate-test`.
+- 2026-12-26: the rest of the Swift overlay: the typed notification messages of every class
+  (`MainActorMessage` and `AsyncMessage`, both ways between a message and its notification),
+  `String.LocalizationValue`'s arguments and options, `Morphology`'s coding, byte-count styles,
+  units for a locale and usage (from ICU's unit preferences), `URLResource`, the collections'
+  and coders' refined members, and `FileHandle`'s throwing calls with Apple's errors. Known
+  differences: nothing is inflected (Finch has no inflection engine), and
+  `AttributedString(localized:)` leaves out the attributes of an attributed argument.
+  `finch-swift-messages-test`, `finch-swift-values-test`, `finch-swift-text-test`,
+  `finch-foundation-values-test`.
+- 2026-12-26: the old Objective-C methods the headers still declare (`NSOldMethods.m`): the
+  C-string family in the default C encoding (MacRoman), files read by their byte-order mark or
+  that encoding, `NSFileManager`'s and `NSURL`'s calls without errors, the run loop's ordered
+  performs (an observer before the timers, which does not wake a waiting loop), scripting's
+  property calls. A formatter made with a `%` format is the 10.0 one, and reads dates in words
+  ("next Tuesday at 3:15 pm", `NSStringMore.m`) if asked. Attributed formats are filled in
+  conversion by conversion, so each value has its own attributes. Differences: a number
+  formatter with 10.0 behaviour works as a 10.4 one; Apple's logs for deprecated calls are not
+  written; Apple raises for resource data of a URL whose scheme it doesn't know, Finch has none.
+  `finch-foundation-old-test`.

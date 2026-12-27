@@ -51,6 +51,7 @@
     BOOL _lenient, _relative;
     NSDate *_defaultDate;
     NSMutableDictionary *_properties;   /* CF property -> value, re-applied after remaking */
+    BOOL _calendarFormat, _naturalLanguage;   /* made with a %-format, as NSCalendarDate's */
 }
 
 - (instancetype)init
@@ -82,6 +83,8 @@
     c->_timeStyle = _timeStyle;
     c->_lenient = _lenient;
     c->_defaultDate = [_defaultDate retain];
+    c->_calendarFormat = _calendarFormat;
+    c->_naturalLanguage = _naturalLanguage;
     [c->_properties addEntriesFromDictionary:_properties];
     return c;
 }
@@ -107,15 +110,34 @@
     return _f;
 }
 
+/* The 10.0 formatter: a format like strftime's, in the system's time zone, and dates in
+   words if asked. */
+- (id)initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag
+{
+    if ((self = [self init])) {
+        _format = [format ? format : @"%m/%d/%y" copy];
+        _behavior = NSDateFormatterBehavior10_0;
+        _calendarFormat = YES;
+        _naturalLanguage = flag;
+    }
+    return self;
+}
+- (BOOL)allowsNaturalLanguage { return _naturalLanguage; }
+
 - (NSString *)stringFromDate:(NSDate *)date
 {
     if (!date) return nil;
+    if (_calendarFormat) return [date descriptionWithCalendarFormat:_format timeZone:[NSTimeZone systemTimeZone] locale:nil];
     return [(id)CFDateFormatterCreateStringWithDate(NULL, [self _finchFormatter], (CFDateRef)date) autorelease];
 }
 
 - (NSDate *)dateFromString:(NSString *)string
 {
     if (!string) return nil;
+    if (_calendarFormat) {
+        NSDate *date = [NSCalendarDate dateWithString:string calendarFormat:_format];
+        return date || !_naturalLanguage ? date : [NSDate dateWithNaturalLanguageString:string];
+    }
     CFRange r = CFRangeMake(0, CFStringGetLength((CFStringRef)string));
     CFAbsoluteTime at;
     if (!CFDateFormatterGetAbsoluteTimeFromString([self _finchFormatter], (CFStringRef)string, &r, &at)) return nil;
@@ -126,6 +148,10 @@
 - (NSString *)stringForObjectValue:(id)obj { return [obj isKindOfClass:[NSDate class]] ? [self stringFromDate:obj] : nil; }
 - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string errorDescription:(out NSString **)error
 {
+    if (_calendarFormat && string && ![string length]) {   /* (no date, but no error) */
+        if (obj) *obj = nil;
+        return YES;
+    }
     NSDate *d = [self dateFromString:string];
     if (obj) *obj = d;
     if (!d && error) *error = @"Error";
@@ -273,8 +299,8 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     NSNumberFormatterBehavior _behavior;
     NSMutableDictionary *_properties;
     NSNumber *_minimum, *_maximum;
-    BOOL _allowsFloats, _generatesDecimal;
-    NSString *_nilSymbol;
+    BOOL _allowsFloats, _generatesDecimal, _unlocalizedFormat;
+    NSString *_nilSymbol, *_positiveInfinitySymbol, *_negativeInfinitySymbol;
 }
 
 - (instancetype)init
@@ -282,6 +308,9 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     if ((self = [super init])) {
         _properties = [[NSMutableDictionary alloc] init];
         _allowsFloats = YES;
+        _nilSymbol = @"";
+        _positiveInfinitySymbol = @"+∞";
+        _negativeInfinitySymbol = @"-∞";
     }
     return self;
 }
@@ -296,6 +325,15 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     [_minimum release];
     [_maximum release];
     [_nilSymbol release];
+    [_positiveInfinitySymbol release];
+    [_negativeInfinitySymbol release];
+    [_textAttributesForZero release];
+    [_textAttributesForNil release];
+    [_textAttributesForNotANumber release];
+    [_textAttributesForPositiveInfinity release];
+    [_textAttributesForNegativeInfinity release];
+    [_textAttributesForPositiveValues release];
+    [_textAttributesForNegativeValues release];
     [super dealloc];
 }
 
@@ -310,6 +348,19 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     c->_minimum = [_minimum retain];
     c->_maximum = [_maximum retain];
     c->_allowsFloats = _allowsFloats;
+    c->_generatesDecimal = _generatesDecimal;
+    c->_unlocalizedFormat = _unlocalizedFormat;
+    [c setPositiveInfinitySymbol:_positiveInfinitySymbol];
+    [c setNegativeInfinitySymbol:_negativeInfinitySymbol];
+    [c->_nilSymbol release];
+    c->_nilSymbol = [_nilSymbol copy];
+    c.textAttributesForZero = self.textAttributesForZero;
+    c.textAttributesForNil = self.textAttributesForNil;
+    c.textAttributesForNotANumber = self.textAttributesForNotANumber;
+    c.textAttributesForPositiveInfinity = self.textAttributesForPositiveInfinity;
+    c.textAttributesForNegativeInfinity = self.textAttributesForNegativeInfinity;
+    c.textAttributesForPositiveValues = self.textAttributesForPositiveValues;
+    c.textAttributesForNegativeValues = self.textAttributesForNegativeValues;
     return c;
 }
 
@@ -336,7 +387,9 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 - (NSString *)stringFromNumber:(NSNumber *)number
 {
-    if (!number) return _nilSymbol;
+    if (!number) return nil;
+    double v = [number doubleValue];
+    if (isinf(v) && (v > 0 ? _positiveInfinitySymbol : _negativeInfinitySymbol)) return v > 0 ? _positiveInfinitySymbol : _negativeInfinitySymbol;
     return [(id)CFNumberFormatterCreateStringWithNumber(NULL, [self _finchFormatter], (CFNumberRef)number) autorelease];
 }
 
@@ -353,13 +406,108 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     return num;
 }
 
-- (NSString *)stringForObjectValue:(id)obj { return [obj isKindOfClass:[NSNumber class]] ? [self stringFromNumber:obj] : nil; }
+- (NSString *)stringForObjectValue:(id)obj { return !obj ? _nilSymbol : [obj isKindOfClass:[NSNumber class]] ? [self stringFromNumber:obj] : nil; }
 - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string errorDescription:(out NSString **)error
 {
     NSNumber *n = [self numberFromString:string];
     if (obj) *obj = n;
     if (!n && error) *error = @"Error";
     return n != nil;
+}
+
+/* The number at the start of the range, which becomes what was read. Empty text is no
+   number, without an error. */
+- (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string range:(inout NSRange *)rangep error:(out NSError **)error
+{
+    CFRange r = rangep ? CFRangeMake((CFIndex)rangep->location, (CFIndex)rangep->length) : CFRangeMake(0, (CFIndex)[string length]);
+    if (![string length]) {
+        if (obj) *obj = nil;
+        return YES;
+    }
+    CFNumberRef n = CFNumberFormatterCreateNumberFromString(NULL, [self _finchFormatter], (CFStringRef)string, &r,
+        _allowsFloats ? 0 : kCFNumberFormatterParseIntegersOnly);
+    NSNumber *num = [(id)n autorelease];
+    if (num && rangep) *rangep = NSMakeRange((NSUInteger)r.location, (NSUInteger)r.length);
+    BOOL small = num && _minimum && [num compare:_minimum] == NSOrderedAscending;
+    BOOL large = num && _maximum && [num compare:_maximum] == NSOrderedDescending;
+    if (!num || small || large) {
+        if (error) {
+            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:num ? [self stringFromNumber:num] : string forKey:@"NSInvalidValue"];
+            if (small) info[@"NSMinimumValidValue"] = _minimum;
+            if (large) info[@"NSMaximumValidValue"] = _maximum;
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFormattingError userInfo:info];
+        }
+        return NO;
+    }
+    if (obj) *obj = num;
+    return YES;
+}
+
+/* The text with the attributes for its kind of number over the default ones. */
+- (NSAttributedString *)attributedStringForObjectValue:(id)obj withDefaultAttributes:(NSDictionary *)attrs
+{
+    NSString *text = obj ? [self stringForObjectValue:obj] : _nilSymbol;
+    if (!text) return nil;
+    double v = [obj doubleValue];
+    NSDictionary *own = !obj ? self.textAttributesForNil : isnan(v) ? self.textAttributesForNotANumber : v == 0 ? self.textAttributesForZero
+        : isinf(v) ? (v > 0 ? self.textAttributesForPositiveInfinity : self.textAttributesForNegativeInfinity)
+        : v > 0 ? self.textAttributesForPositiveValues : self.textAttributesForNegativeValues;
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:attrs ? attrs : @{}];
+    if (own) [all addEntriesFromDictionary:own];
+    return [[[NSAttributedString alloc] initWithString:text attributes:all] autorelease];
+}
+
+/* The 10.0 names of the grouping, the symbols with their attributes, and the rounding. */
+- (BOOL)hasThousandSeparators { return [self usesGroupingSeparator]; }
+- (void)setHasThousandSeparators:(BOOL)b { [self setUsesGroupingSeparator:b]; }
+- (NSString *)thousandSeparator { return [self groupingSeparator]; }
+- (void)setThousandSeparator:(NSString *)s { [self setGroupingSeparator:s]; }
+- (BOOL)localizesFormat { return !_unlocalizedFormat; }
+- (void)setLocalizesFormat:(BOOL)b { _unlocalizedFormat = !b; }
+
+static NSAttributedString *
+with_attributes(NSString *s, NSDictionary *attributes)
+{
+    return s ? [[[NSAttributedString alloc] initWithString:s attributes:attributes] autorelease] : nil;
+}
+
+static NSDictionary *
+first_attributes(NSAttributedString *s)
+{
+    return [s length] ? [s attributesAtIndex:0 effectiveRange:NULL] : nil;
+}
+
+- (NSAttributedString *)attributedStringForZero { return with_attributes([self zeroSymbol], self.textAttributesForZero); }
+- (void)setAttributedStringForZero:(NSAttributedString *)s
+{
+    [self setZeroSymbol:[s string]];
+    self.textAttributesForZero = first_attributes(s);
+}
+- (NSAttributedString *)attributedStringForNil { return with_attributes([self nilSymbol], self.textAttributesForNil); }
+- (void)setAttributedStringForNil:(NSAttributedString *)s
+{
+    [self setNilSymbol:[s string]];
+    self.textAttributesForNil = first_attributes(s);
+}
+- (NSAttributedString *)attributedStringForNotANumber { return with_attributes([self notANumberSymbol], self.textAttributesForNotANumber); }
+- (void)setAttributedStringForNotANumber:(NSAttributedString *)s
+{
+    [self setNotANumberSymbol:[s string]];
+    self.textAttributesForNotANumber = first_attributes(s);
+}
+
+/* (as Apple's: only the mode counts, as near as the two kinds of modes match) */
+- (NSDecimalNumberHandler *)roundingBehavior
+{
+    static const NSRoundingMode modes[] = { NSRoundUp, NSRoundDown, NSRoundDown, NSRoundUp, NSRoundBankers, NSRoundDown, NSRoundPlain };
+    NSNumberFormatterRoundingMode mode = [self roundingMode];
+    return [NSDecimalNumberHandler decimalNumberHandlerWithRoundingMode:mode < 7 ? modes[mode] : NSRoundBankers scale:NSDecimalNoScale
+        raiseOnExactness:NO raiseOnOverflow:NO raiseOnUnderflow:NO raiseOnDivideByZero:NO];
+}
+- (void)setRoundingBehavior:(NSDecimalNumberHandler *)b
+{
+    static const NSNumberFormatterRoundingMode modes[] = { NSNumberFormatterRoundHalfUp, NSNumberFormatterRoundDown, NSNumberFormatterRoundUp, NSNumberFormatterRoundHalfEven };
+    if (b && [b roundingMode] < 4) [self setRoundingMode:modes[[b roundingMode]]];
 }
 
 + (NSString *)localizedStringFromNumber:(NSNumber *)num numberStyle:(NSNumberFormatterStyle)nstyle
@@ -430,6 +578,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
     NSArray *parts = [format componentsSeparatedByString:@";"];
     NSString *pos = parts.firstObject ?: @"";
     [self setPositiveFormat:pos];
+    if (parts.count > 2) [self setZeroSymbol:parts[1]];
     [self setNegativeFormat:parts.count > 1 ? parts.lastObject : [@"-" stringByAppendingString:pos]];
 }
 
@@ -464,7 +613,6 @@ OBJ_PROPERTY(NSString *, plusSign, PlusSign, kCFNumberFormatterPlusSign)
 OBJ_PROPERTY(NSString *, exponentSymbol, ExponentSymbol, kCFNumberFormatterExponentSymbol)
 OBJ_PROPERTY(NSString *, zeroSymbol, ZeroSymbol, kCFNumberFormatterZeroSymbol)
 OBJ_PROPERTY(NSString *, notANumberSymbol, NotANumberSymbol, kCFNumberFormatterNaNSymbol)
-OBJ_PROPERTY(NSString *, positiveInfinitySymbol, PositiveInfinitySymbol, kCFNumberFormatterInfinitySymbol)
 OBJ_PROPERTY(NSString *, negativePrefix, NegativePrefix, kCFNumberFormatterNegativePrefix)
 OBJ_PROPERTY(NSString *, negativeSuffix, NegativeSuffix, kCFNumberFormatterNegativeSuffix)
 OBJ_PROPERTY(NSString *, positivePrefix, PositivePrefix, kCFNumberFormatterPositivePrefix)
@@ -509,7 +657,11 @@ INT_PROPERTY(secondaryGroupingSize, SecondaryGroupingSize, kCFNumberFormatterSec
 - (void)setMinimum:(NSNumber *)n { NSNumber *o = _minimum; _minimum = [n retain]; [o release]; }
 - (NSNumber *)maximum { return _maximum; }
 - (void)setMaximum:(NSNumber *)n { NSNumber *o = _maximum; _maximum = [n retain]; [o release]; }
-- (NSString *)nilSymbol { return _nilSymbol ? _nilSymbol : @""; }
+- (NSString *)positiveInfinitySymbol { return _positiveInfinitySymbol; }
+- (void)setPositiveInfinitySymbol:(NSString *)s { NSString *o = _positiveInfinitySymbol; _positiveInfinitySymbol = [s copy]; [o release]; }
+- (NSString *)negativeInfinitySymbol { return _negativeInfinitySymbol; }
+- (void)setNegativeInfinitySymbol:(NSString *)s { NSString *o = _negativeInfinitySymbol; _negativeInfinitySymbol = [s copy]; [o release]; }
+- (NSString *)nilSymbol { return _nilSymbol; }
 - (void)setNilSymbol:(NSString *)s { NSString *o = _nilSymbol; _nilSymbol = [s copy]; [o release]; }
 
 @end
