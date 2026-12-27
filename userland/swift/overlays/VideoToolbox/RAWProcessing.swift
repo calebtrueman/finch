@@ -1,9 +1,9 @@
-import CoreVideo
-import Foundation
-import Metal
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // RAW processing sessions, and their parameters as values.
 @_exported import VideoToolbox
+import CoreVideo
+import Foundation
+import Metal
 
 public protocol _VTInitTrampoline<T> {
     associatedtype T: AnyObject

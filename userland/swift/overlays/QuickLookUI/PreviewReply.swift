@@ -1,9 +1,9 @@
-import CoreGraphics
-import Foundation
-import PDFKit
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Quick Look's preview replies with closures that throw.
 @_exported import QuickLookUI
+import CoreGraphics
+import Foundation
+import PDFKit
 import UniformTypeIdentifiers
 
 /// What a throwing closure makes, or nil with its error where Objective-C looks for it.
