@@ -436,8 +436,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     view as it is); perspective in a projection is drawn as the nearest affine transform;
     `.backdrop` shadings draw nothing; `backgroundFilters` are kept but not applied; blurs are
     three box blurs, within 10 levels of Apple's; a mesh with bent cells is within 14 levels;
-    `drawingGroup` is the view itself; text renderers draw the text as it is; and the system
-    font is Finch's, whose lines are less tall than SF's (13 points against 16 at the body
+    `drawingGroup` is the view itself; and the system font is Finch's, whose lines are less tall than SF's (13 points against 16 at the body
     size), so text isn't the size it is on macOS.
 - 2026-12-27: whole families of the public API, in `userland/SwiftUI/Finch/`. Those with a
   drawn or printed result are compared with Apple's by the `swiftui-*-test` programs; those
@@ -467,5 +466,29 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     isn't an item checked: the spatial events, AppKit gesture recognizers, custom detents,
     hosted sheets and suggestion panels are built but have no test.
   - `size(_:anchor:)` adds its rectangle's origin, which Apple's leaves out.
-  - Still missing: Core Data's fetch requests, the Touch Bar, preview modifiers, scene
-    hosting in AppKit apps, attributed text formatting definitions, immersive spaces.
+  - Still missing: the Touch Bar, preview modifiers, section actions, scene hosting in AppKit
+    apps, immersive spaces.
+- 2026-12-27, later: text and data, compared with Apple's by `swiftui-text-test` and
+  `swiftui-coredata-test`.
+  - Text renderers (`TextRenderers.swift`, `OpenSwiftUI-zz-text-layout.patch`) are given the
+    text's real lines, runs and glyphs, with their bounds, characters, directions and custom
+    attributes, and draw any of them, moved, scaled or faded; they can size the text and draw
+    outside it. The layouts of views' texts are in `Text.LayoutKey`. The lines are UIFoundation's
+    string drawing's (`-[NSAttributedString _finchLinesInSize:context:truncated:]`), where Apple's
+    are TextKit's. Not as Apple's: an empty text's renderer isn't asked to draw, an empty line's
+    bounds don't have the line spacing in them, and Finch's glyphs have about a tenth less ink.
+  - Attributed text formatting (`AttributedTextFormatting.swift`): definitions limit text to
+    their scope, then apply their constraints in order, each to what the one before left. A text
+    editor shows its text so constrained and leaves the binding alone until the text is edited;
+    then what was there keeps the attributes outside the scope, and what was typed has none.
+  - Core Data (`FetchRequests.swift`): `FetchRequest`, `SectionedFetchRequest`, their results
+    and configurations, and the environment's context, over a fetched results controller. A
+    request made again by its parent takes back what the view had set, as on macOS.
+  - Images (PNG, JPEG), colours and attributed text (RTFD, RTF) are transferable (`Transfers.swift`).
+  - Several lines of text are aligned as asked. They were always at the left: the paragraph
+    style's private horizontal alignment, which SwiftUI sets, did nothing in UIFoundation.
+  - `ignoredByLayout()`, colours from an app's own styles with a headroom, `Material.ultraThick`,
+    and attributed text's alignment and line height (which its Codable form leaves out).
+  - SwiftUI has 8,540 of 8,816 public items and SwiftUICore 3,715 of 3,803. Much of the rest is in
+    other frameworks (CoreTransferable's and DeveloperToolsSupport's types, which Apple's SwiftUI
+    re-exports), needs a headset, or is a widget's.

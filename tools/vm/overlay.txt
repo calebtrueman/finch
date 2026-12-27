@@ -574,6 +574,9 @@ build/userland/finch-swiftui-keyframes-test /usr/local/bin/finch-swiftui-keyfram
 userland/tests/swiftui-keyframes.pixels /usr/local/share/finch/swiftui-keyframes.pixels
 build/userland/finch-swiftui-pieces-test /usr/local/bin/finch-swiftui-pieces-test
 userland/tests/swiftui-pieces.pixels /usr/local/share/finch/swiftui-pieces.pixels
+build/userland/finch-swiftui-text-test /usr/local/bin/finch-swiftui-text-test
+userland/tests/swiftui-text.pixels /usr/local/share/finch/swiftui-text.pixels
+build/userland/finch-swiftui-coredata-test /usr/local/bin/finch-swiftui-coredata-test
 build/userland/finch-swiftui-values-test /usr/local/bin/finch-swiftui-values-test
 userland/tests/swiftui-values.pixels /usr/local/share/finch/swiftui-values.pixels
 build/userland/finch-swiftui-containers-test /usr/local/bin/finch-swiftui-containers-test

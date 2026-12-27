@@ -10,6 +10,12 @@ animates 0.001 0.0 0.0 1.0: 9.52621 7.6311383 5.699904 128.0 half 0.0009999998 6
 animates -1.0 0.0 0.0 1.0: -95.2621 -76.311386 -56.999043 128.0 half -0.9999999 -4.656613e-08 1.4901161e-08 0.5
 animates 2.0 0.0 0.0 1.0: 120.02273 96.146324 71.81429 128.0 half 1.9999998 1.0058284e-07 -5.9604645e-08 0.5
 animates 1.0 1.0 1.0 0.0: 0.0 0.0 0.0 0.0 half 0.0 0.0 0.0 0.0
+own style #FF8040FF^2.0 true false
+materials Material Color
+ignored false true 30.0 30.0 true
+frames Optional((30.0, 0.0, 10.0, 10.0)) Optional((0.0, 10.0, 10.0, 10.0))
+half red: 10x10 [[0, 0, 0, 108]]
+paragraph Optional((extension in CoreText):Foundation.AttributedString.TextAlignment.center) true Optional((extension in CoreText):Foundation.AttributedString.TextAlignment.center)
 [.topLeading, .topTrailing, .bottomLeading, .bottomLeading] [.topLeading, .topTrailing] [.topLeading, .topTrailing, .bottomLeading, .bottomLeading] [] [.topTrailing, .bottomLeading]
 [0, 1, 2, 4, 8, 15, 5, 10, 12, 3] true 4
 ["false 9.0", "false 2.0", "true 34.0", "false 2.0", "false 25.0"]

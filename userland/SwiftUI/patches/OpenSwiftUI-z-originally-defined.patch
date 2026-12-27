@@ -247,15 +247,6 @@
      nonisolated public func allowsHitTesting(_ enabled: Bool) -> some View {
 --- a/Sources/SwiftUICore/Finch/Canvas.swift
 +++ b/Sources/SwiftUICore/Finch/Canvas.swift
-@@ -96,6 +96,8 @@
- }
- 
- @available(OpenSwiftUI_v5_0, *)
-+@available(macOS 10.15, *)
-+@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)
- extension View {
-     nonisolated public func textRenderer<T>(_ renderer: T) -> some View where T: TextRenderer {
-         modifier(_TextRendererViewModifier(renderer: renderer))
 @@ -139,6 +141,8 @@
  }
  

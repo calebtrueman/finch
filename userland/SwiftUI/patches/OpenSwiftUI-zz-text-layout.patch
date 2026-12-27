@@ -1,0 +1,339 @@
+--- a/Sources/SwiftUICore/View/Text/Text/Text+Renderer.swift
++++ b/Sources/SwiftUICore/View/Text/Text/Text+Renderer.swift
+@@ -28,7 +28,7 @@
+     /// - Returns: the size that the text view requires for the
+     ///   given proposal.
+     public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+-        _openSwiftUIUnimplementedFailure()
++        proposal == .zero ? .zero : text.sizeThatFits(_ProposedSize(proposal))
+     }
+ }
+ 
+@@ -177,6 +177,12 @@
+     public struct Layout: RandomAccessCollection, Equatable {
+         private var lines: [Text.Layout.Line]
+ 
++        init(lines: [Text.Layout.Line], isTruncated: Bool) {
++            self.lines = lines
++            self.isTruncated = isTruncated
++            numberOfLines = lines.count
++        }
++
+         /// Indicates if this text is truncated.
+         @available(OpenSwiftUI_v6_0, *)
+         public private(set) var isTruncated: Bool
+@@ -278,12 +284,25 @@
+             private enum Line {
+                 #if canImport(CoreText)
+                 case ctLine(CTLine, AnyTextLayoutRenderer?)
++                /// The lines string drawing lays out (Finch/SwiftUICore/TextRenderers.swift).
++                case finch(_FinchTextLine)
+                 #endif
+                 case nsLine(NSTextLineFragment)
+             }
+ 
+             private var _line: Text.Layout.Line.Line
+ 
++            init(_ line: _FinchTextLine, origin: CGPoint) {
++                _line = .finch(line)
++                self.origin = origin
++                drawingOptions = .init()
++            }
++
++            var _finchLine: _FinchTextLine? {
++                guard case let .finch(line) = _line else { return nil }
++                return line
++            }
++
+             @inline(__always)
+             var attributedString: NSAttributedString? {
+                 guard case let .nsLine(nSTextLineFragment) = _line else {
+@@ -303,22 +322,22 @@
+             }
+ 
+             public var endIndex: Int {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.runCount ?? 0
+             }
+ 
+             public subscript(index: Int) -> Text.Layout.Run {
+-                _openSwiftUIUnimplementedFailure()
++                Run(line: self, index: index)
+             }
+ 
+             /// The typographic bounds of the line.
+             public var typographicBounds: Text.Layout.TypographicBounds {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.bounds(at: origin) ?? .init()
+             }
+ 
+             @_spi(Private)
+             @available(OpenSwiftUI_v6_0, *)
+             public var characterRange: Range<Text.Layout.CharacterIndex> {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.characterRange ?? .init(value: 0) ..< .init(value: 0)
+             }
+ 
+ //            package func characterRanges(runIndices: Range<Int>) -> _RangeSet<Text.Layout.CharacterIndex> {
+@@ -342,6 +361,7 @@
+                 case let (.ctLine(lhsLine, _), .ctLine(rhsLine, _)): lhsLine === rhsLine
+                 #endif
+                 case let (.nsLine(lhsLine), .nsLine(rhsLine)): lhsLine === rhsLine
++                case let (.finch(lhsLine), .finch(rhsLine)): lhsLine === rhsLine
+                 default: false
+                 }
+             }
+@@ -351,6 +371,19 @@
+ 
+         /// A run of placed glyphs in a text layout.
+         public struct Run: RandomAccessCollection, Equatable {
++            let _finchLine: _FinchTextLine?
++            let index: Int
++
++            init(line: Line, index: Int) {
++                _finchLine = line._finchLine
++                self.index = index
++                lineOrigin = line.origin
++            }
++
++            public static func == (lhs: Run, rhs: Run) -> Bool {
++                lhs._finchLine === rhs._finchLine && lhs.index == rhs.index && lhs.lineOrigin == rhs.lineOrigin
++            }
++
+             @_spi(Private)
+             @available(OpenSwiftUI_v6_0, *)
+             public var lineOrigin: CGPoint
+@@ -367,7 +400,7 @@
+             }
+ 
+             public var endIndex: Int {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.glyphCount(ofRun: index) ?? 0
+             }
+ 
+ 
+@@ -384,29 +417,29 @@
+             /// run of glyphs, or nil. If no run contains the custom
+             /// attribute we also check its attachment's runs.
+             public subscript<T>(key: T.Type) -> T? where T: TextAttribute {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.attributes(ofRun: index)?[key]
+             }
+ 
+             /// The layout direction of the text run.
+             public var layoutDirection: LayoutDirection {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.layoutDirection(ofRun: index) ?? .leftToRight
+             }
+ 
+             /// The typographic bounds of the run of glyphs.
+             public var typographicBounds: Text.Layout.TypographicBounds {
+-                _openSwiftUIUnimplementedFailure()
++                self[startIndex ..< endIndex].typographicBounds
+             }
+ 
+             /// The array of character indices corresponding to the
+             /// glyphs in `self`.
+             public var characterIndices: [Text.Layout.CharacterIndex] {
+-                _openSwiftUIUnimplementedFailure()
++                self[startIndex ..< endIndex].characterIndices
+             }
+ 
+             @_spi(Private)
+             @available(OpenSwiftUI_v6_0, *)
+             public var characterRange: Range<Text.Layout.CharacterIndex> {
+-                _openSwiftUIUnimplementedFailure()
++                _finchLine?.characterRange(ofRun: index) ?? .init(value: 0) ..< .init(value: 0)
+             }
+         }
+ 
+@@ -439,7 +472,7 @@
+             }
+ 
+             public subscript(bounds: Range<Int>) -> Text.Layout.RunSlice {
+-                _openSwiftUIUnimplementedFailure()
++                RunSlice(run: run, indices: bounds)
+             }
+ 
+             /// The custom attribute of type `T` associated with the
+@@ -451,13 +484,13 @@
+ 
+             /// The typographic bounds of the partial run of glyphs.
+             public var typographicBounds: Text.Layout.TypographicBounds {
+-                _openSwiftUIUnimplementedFailure()
++                run._finchLine?.bounds(ofRun: run.index, glyphs: indices, at: run.lineOrigin) ?? .init()
+             }
+ 
+             /// The array of character indices corresponding to the
+             /// glyphs in `self`.
+             public var characterIndices: [Text.Layout.CharacterIndex] {
+-                _openSwiftUIUnimplementedFailure()
++                run._finchLine?.characters(ofRun: run.index, glyphs: indices) ?? []
+             }
+         }
+     }
+--- a/Sources/SwiftUICore/View/Text/Text/Text+StringDrawingContext.swift
++++ b/Sources/SwiftUICore/View/Text/Text/Text+StringDrawingContext.swift
+@@ -511,6 +511,70 @@
+             guard let storage else {
+                 return
+             }
++            if let renderer {
++                _finchDraw(in: drawingArea, with: measuredSize, applyingMarginOffsets: applyingMarginOffsets, renderer: renderer)
++                return
++            }
++            let (rect, scale, reusableKitCache) = place(
++                in: drawingArea,
++                with: measuredSize,
++                applyingMarginOffsets: applyingMarginOffsets,
++                containsResolvable: containsResolvable
++            )
++            // TODO: CoreGraphicsContext.current + RB with cgStyleHandler
++            #if canImport(Darwin)
++            context.withStringDrawingContext(
++                minScaleFactor: 1,
++                lineLimit: layoutProperties.lineLimit,
++                kitCache: reusableKitCache,
++                useNSLayoutManager: storage.hasLinkAttributes
++            ) { drawingContext in
++                let drawingString = storage.scaled(by: scale)
++                drawingString.draw(
++                    with: rect,
++                    options: [
++                        .usesLineFragmentOrigin,
++                        .requiresFullTextLayout,
++                    ],
++                    context: drawingContext
++                )
++            }
++            #else
++            _openSwiftUIPlatformUnimplementedWarning()
++            #endif
++        }
++
++        override package func layoutValue(
++            in drawingArea: CGRect,
++            with measuredSize: CGSize,
++            applyingMarginOffsets: Bool
++        ) -> Text.Layout? {
++            guard let storage else {
++                return nil
++            }
++            let (rect, scale, _) = place(
++                in: drawingArea,
++                with: measuredSize,
++                applyingMarginOffsets: applyingMarginOffsets,
++                containsResolvable: true
++            )
++            return TextDrawingContext.shared.withStringDrawingContext(
++                minScaleFactor: 1,
++                lineLimit: layoutProperties.lineLimit,
++                kitCache: nil,
++                useNSLayoutManager: storage.hasLinkAttributes
++            ) { drawingContext in
++                Text.Layout(storage.scaled(by: scale), in: rect, context: drawingContext)
++            }
++        }
++
++        /// Where the string is drawn, how much it's scaled, and the layout measuring left.
++        private func place(
++            in drawingArea: CGRect,
++            with measuredSize: CGSize,
++            applyingMarginOffsets: Bool,
++            containsResolvable: Bool
++        ) -> (CGRect, CGFloat, AnyObject?) {
+             let metrics = cache.metrics(
+                 requestedSize: measuredSize,
+                 layoutMargins: layoutMargins,
+@@ -554,27 +618,7 @@
+                 rect.origin.x += (availableWidth - requestedWidth) * alignmentFactor
+                 rect.size.width = requestedWidth
+             }
+-            // TODO: CoreGraphicsContext.current + RB with cgStyleHandler
+-            #if canImport(Darwin)
+-            context.withStringDrawingContext(
+-                minScaleFactor: 1,
+-                lineLimit: layoutProperties.lineLimit,
+-                kitCache: reusableKitCache,
+-                useNSLayoutManager: storage.hasLinkAttributes
+-            ) { drawingContext in
+-                let drawingString = storage.scaled(by: scale)
+-                drawingString.draw(
+-                    with: rect,
+-                    options: [
+-                        .usesLineFragmentOrigin,
+-                        .requiresFullTextLayout,
+-                    ],
+-                    context: drawingContext
+-                )
+-            }
+-            #else
+-            _openSwiftUIPlatformUnimplementedWarning()
+-            #endif
++            return (rect, scale, reusableKitCache)
+         }
+ 
+         override package func linkURL(
+--- a/Sources/SwiftUICore/View/Text/Text/Text+View.swift
++++ b/Sources/SwiftUICore/View/Text/Text/Text+View.swift
+@@ -330,7 +330,18 @@
+                 StyledTextLayoutComputer(textView: view.value)
+             )
+         }
+-        // TODO: Text.Layout.Key
++        if inputs.preferences.contains(Text.LayoutKey.self) {
++            outputs.preferences.makePreferenceWriter(
++                inputs: inputs.preferences,
++                key: Text.LayoutKey.self,
++                value: Attribute(TextLayoutQuery(
++                    resolvedText: view.value[keyPath: \.text],
++                    position: inputs.position,
++                    size: inputs.size.cgSize,
++                    transform: inputs.transform
++                ))
++            )
++        }
+         if inputs.preferences.requiresViewResponders {
+             outputs.preferences.viewResponders = Attribute(
+                 StyledTextResponderFilter(
+@@ -649,7 +660,6 @@
+ 
+     final package var needsRBDisplayList: Bool {
+         !isDynamic && (
+-            features.contains(.customRenderer) ||
+             (archiveOptions.isArchived && archiveOptions.preciseTextLayout)
+         )
+     }
+@@ -949,15 +959,19 @@
+     }
+ 
+     package func frame(in request: CGSize, renderer: TextRendererBoxBase?) -> CGRect {
+-        let textSize: CGSize
++        var textSize: CGSize
+         if let renderer {
++            // the request has the renderer's padding, which its text isn't laid out in
++            let padding = renderer.displayPadding
+             textSize = renderer.sizeThatFits(
+                 proposal: ProposedViewSize(
+-                    width: request.width,
+-                    height: request.height
++                    width: request.width - padding.horizontal,
++                    height: request.height - padding.vertical
+                 ),
+                 text: .init(text: self)
+             )
++            textSize.width += padding.horizontal
++            textSize.height += padding.vertical
+         } else {
+             textSize = frameSize(in: request)
+         }
+@@ -1031,9 +1045,7 @@
+         scaleFactorOverride: CGFloat?
+     ) -> ResolvedStyledText {
+         let layoutManagerFeatures: Text.ResolvedProperties.Features = [
+-            .customRenderer,
+             .useTextLayoutManager,
+-            .produceTextLayout,
+             .checkInterpolationStrategy,
+         ]
+         let requiresTextLayoutManager =

@@ -131,6 +131,25 @@ extension Color.ResolvedHDR: ShapeStyle, PrimitiveShapeStyle {
     }
 }
 
+/// An app's own style that resolves to a colour with a headroom.
+/// (of one type for all, for resolveHDR(in:) to know; styles are Sendable)
+struct CustomHDRColor: ColorProvider, @unchecked Sendable {
+    private var base: AnyHashable
+    private var resolved: (EnvironmentValues) -> Color.ResolvedHDR
+
+    init<P>(base: P) where P: Hashable, P: ShapeStyle, P.Resolved == Color.ResolvedHDR {
+        self.base = AnyHashable(base)
+        resolved = { base.resolve(in: $0) }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.base == rhs.base }
+    func hash(into hasher: inout Hasher) { hasher.combine(base) }
+
+    func resolve(in environment: EnvironmentValues) -> Color.Resolved { resolved(environment).base }
+    func resolveHDR(in environment: EnvironmentValues) -> Color.ResolvedHDR { resolved(environment) }
+    var colorDescription: String { String(describing: base.base) }
+}
+
 /// A resolved colour with a headroom, as a colour.
 private struct ResolvedHDRColor: ColorProvider {
     var color: Color.ResolvedHDR
@@ -197,6 +216,7 @@ extension Color {
     /// The colour with its headroom, if it has one: the system's have 1, the standard range's.
     public func resolveHDR(in environment: EnvironmentValues) -> Color.ResolvedHDR {
         if let color = provider.as(ResolvedHDRColor.self) { return color.resolveHDR(in: environment) }
+        if let color = provider.as(CustomHDRColor.self) { return color.resolveHDR(in: environment) }
         if let color = provider.as(HeadroomColor.self) { return color.resolveHDR(in: environment) }
         if let color = provider.as(LinearScaleColor.self) { return color.resolveHDR(in: environment) }
         let isSystem = provider.as(SystemColorType.self) != nil

@@ -180,8 +180,50 @@ func paths() {
     path("added", line)
 }
 
+/// An app's own style that is a colour with a headroom.
+struct Bright: ShapeStyle, Hashable {
+    var headroom: Float
+    func resolve(in environment: EnvironmentValues) -> Color.ResolvedHDR {
+        Color.ResolvedHDR(Color.Resolved(red: 1, green: 0.5, blue: 0.25), headroom: headroom)
+    }
+}
+
+struct Shift: GeometryEffect, Equatable {
+    var offset: CGFloat
+    var animatableData: CGFloat { get { offset } set { offset = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: offset, y: 0)) }
+}
+
+@MainActor func pieces() {
+    let env = EnvironmentValues()
+    print("own style", Color(Bright(headroom: 2)).resolveHDR(in: env), Color(Bright(headroom: 2)) == Color(Bright(headroom: 2)), Color(Bright(headroom: 2)) == Color(Bright(headroom: 3)))
+    print("materials", type(of: Material.ultraThick), type(of: Color.red.opacity(0.5) as any ShapeStyle))
+    let effect = Shift(offset: 30).ignoredByLayout()
+    print("ignored", type(of: effect)._affectsLayout, Shift._affectsLayout, effect.animatableData, effect.effectValue(size: .zero).m31, effect == Shift(offset: 30).ignoredByLayout())
+    nonisolated(unsafe) var frames: [String: CGRect] = [:]
+    func reader(_ name: String) -> some View {
+        GeometryReader { proxy in
+            let _ = frames[name] = proxy.frame(in: .named("all"))
+            Color.clear
+        }.frame(width: 10, height: 10)
+    }
+    let view = NSHostingView(rootView: VStack(spacing: 0) {
+        reader("moved").modifier(Shift(offset: 30))
+        reader("ignored").modifier(Shift(offset: 30).ignoredByLayout())
+    }.coordinateSpace(.named("all")))
+    view.frame = CGRect(x: 0, y: 0, width: 10, height: 20)
+    view.layoutSubtreeIfNeeded()
+    print("frames", frames["moved"] as Any, frames["ignored"] as Any)
+    check("half red", Rectangle().fill(HierarchicalShapeStyle.primary.opacity(0.5)).frame(width: 10, height: 10), [(5, 5)])
+    var text = AttributedString("one")
+    text.alignment = .center
+    text.lineHeight = .loose
+    print("paragraph", text.alignment as Any, text.lineHeight == .loose, text.runs.first?.swiftUI.alignment as Any)
+}
+
 MainActor.assumeIsolated {
     colors()
+    pieces()
     corners()
     animations()
     fonts()

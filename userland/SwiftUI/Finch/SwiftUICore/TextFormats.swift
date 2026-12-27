@@ -472,3 +472,15 @@ extension AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute: CodableAttr
     public static func decode(from decoder: any Decoder) throws -> Value { try CodedLineStyle(from: decoder).line }
     public static func encode(_ value: Value, to encoder: any Encoder) throws { try CodedLineStyle(value).encode(to: encoder) }
 }
+
+// MARK: - CoreText's attributes in SwiftUI's scope
+
+// (Computed: the scope is older than the attributes. Apps name them by key path, which reads nothing.)
+@available(macOS 26.0, *)
+extension AttributeScopes.SwiftUIAttributes {
+    /// A property for accessing a paragraph's text alignment attribute.
+    public var alignment: AttributeScopes.CoreTextAttributes.TextAlignmentAttribute { fatalError("attributes have no values") }
+
+    /// A property for accessing a paragraph's line height attribute.
+    public var lineHeight: AttributeScopes.CoreTextAttributes.LineHeightAttribute { fatalError("attributes have no values") }
+}

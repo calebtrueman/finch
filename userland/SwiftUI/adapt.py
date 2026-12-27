@@ -196,6 +196,21 @@ FIXES = [
     ('SwiftUICore/View/Container/ContainerValueKey.swift',
      'package struct ContainerValueViewTraitKey<Key>: _ViewTraitKey where',
      'package protocol _FinchContainerValueTrait {}\n\npackage struct ContainerValueViewTraitKey<Key>: _ViewTraitKey, _FinchContainerValueTrait where'),
+    # (these three in their structures, as their symbols say; the first is for apps built before
+    # the closures had an isolation, the last for Finch/SwiftUICore/HDRColors.swift)
+    ('SwiftUICore/Data/Binding/Binding.swift',
+     '    #else\n    /// Creates a binding with closures that read and write the binding value.',
+     '    #else\n    @_disfavoredOverload\n    @usableFromInline\n'
+     '    init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {\n'
+     '        self.init(value: get(), location: LocationBox(FunctionalLocation(getValue: get, setValue: set)))\n    }\n\n'
+     '    /// Creates a binding with closures that read and write the binding value.'),
+    ('SwiftUICore/Shape/ShapeStyle/Material.swift', 'public struct Material: Sendable {\n',
+     'public struct Material: Sendable {\n    public static let ultraThick = Material(id: .ultraThick)\n\n'),
+    ('SwiftUICore/Graphic/Color/Color.swift',
+     '    /// Evaluates this color to a resolved color given the current\n',
+     '    public init<T>(_ color: T) where T: Hashable, T: ShapeStyle, T.Resolved == Color.ResolvedHDR {\n'
+     '        self.init(provider: CustomHDRColor(base: color))\n    }\n\n'
+     '    /// Evaluates this color to a resolved color given the current\n'),
     # upstream has the two ways of animating colours the wrong way round (Finch/SwiftUICore/Gradients.swift)
     ('SwiftUICore/Graphic/Color/ConstantColor.swift',
      '''            if Self.legacyInterpolation {

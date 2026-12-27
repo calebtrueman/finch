@@ -108,3 +108,13 @@ Build and run the host comparison with:
 make -C userland/tests ../../build/userland/finch-coredata-test
 tools/host-tests.sh coredata-test
 ```
+
+## Classes and fetched results controllers
+
+Classes are known by the entities that name them in the models coordinators use, for
+`+entity`, `+fetchRequest`, `init(context:)` and the accessors of `@NSManaged` properties, which
+have the types the properties are declared with. As on macOS, `+entity` is nil (with a message)
+before a coordinator has the model and when two models name the class.
+`coredata-entities-test` compares these, and what a fetched results controller tells its
+delegate, with Apple's. The controller fetches again at each change of its context and tells the
+difference, so the order of moves and updates may differ from Apple's; there are no caches.

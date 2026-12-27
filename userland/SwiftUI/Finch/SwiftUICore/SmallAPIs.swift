@@ -166,3 +166,11 @@ extension Group {
         self.init(_content: content)
     }
 }
+
+@available(OpenSwiftUI_v3_0, *)
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 26.0)
+extension ShapeStyle {
+    @inlinable
+    public func opacity(_ opacity: Double) -> some ShapeStyle { _OpacityShapeStyle(style: self, opacity: Float(opacity)) }
+}

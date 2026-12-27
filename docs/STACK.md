@@ -145,6 +145,7 @@ flowchart TB
     xnu["XNU"]:::apple
 
     swiftui --> appkit
+    swiftui --> coredata
     appkit --> uif --> ct
     appkit --> qc --> coreimage --> cg
     appkit --> symbols --> foundation
