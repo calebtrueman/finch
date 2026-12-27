@@ -727,6 +727,19 @@ The 203-line `sysconfig-test` comparison passes against Apple. This count covers
 exports; it does not make Finch's configuration daemon provide Wi-Fi, DHCP,
 hardware link changes, or every network service.
 
+## 2026-12-27: DTLS and pre-shared keys
+
+`SSLCreateContext` makes datagram contexts, for DTLS 1.0 and 1.2 over OpenSSL. The system's OpenSSL is
+built without sockets, and so without DTLS, for libcorecrypto; Security links one built from the same
+source with them (`userland/corecrypto/build-openssl.sh --dtls`, in `build/obj/security-openssl`).
+`SSLSetDatagramHelloCookie` makes a server ask for the cookie first. macOS's was not seen to ask, and
+stays at DTLS 1.0 whatever is set. As macOS's, the record size can be set but stays 1,400.
+`_FinchSSLGetTimeout` tells Network when to call `SSLHandshake` again for what was lost.
+
+Pre-shared keys (`sec_protocol_options_add_pre_shared_key`, its hint and selection block, and
+`sec_protocol_metadata_access_pre_shared_keys`) are for TLS 1.2 and DTLS. A peer that proved it has the key
+isn't judged by a certificate. Identities with a zero byte can't be used: OpenSSL takes C strings.
+
 ## 2026-12-27: QUIC
 
 `SecQUIC_Finch.c` is a QUIC version 1 endpoint without sockets or threads: Network gives it the

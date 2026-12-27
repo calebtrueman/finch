@@ -52,6 +52,16 @@ SEC_HIDDEN OSStatus _FinchSSLSetClientIdentityCallback(SSLContextRef context,
 SEC_HIDDEN OSStatus _FinchSSLSetFallbackAttempt(SSLContextRef context, Boolean enabled);
 SEC_HIDDEN OSStatus _FinchSSLSetRenegotiationEnabled(SSLContextRef context, Boolean enabled);
 
+SEC_HIDDEN Boolean _FinchSSLIsDatagram(SSLContextRef context);
+/* Pre-shared keys: each key is followed by its identity. The callback, if there is one, chooses a
+ * client's identity (returned retained; NULL for none), on the thread of SSLHandshake. */
+typedef CFDataRef (*FinchSSLPreSharedKeyCallback)(SSLContextRef context, CFDataRef hint, void *contextInfo);
+SEC_HIDDEN OSStatus _FinchSSLSetPreSharedKeys(SSLContextRef context, CFArrayRef keys, CFDataRef hint,
+	FinchSSLPreSharedKeyCallback callback, void *contextInfo);
+SEC_HIDDEN CFArrayRef _FinchSSLGetPreSharedKeys(SSLContextRef context);
+SEC_API Boolean _FinchSSLGetTimeout(SSLContextRef context, double *seconds);
+SEC_API void _FinchSSLRefusePeer(SSLContextRef context);
+
 SEC_API OSStatus _FinchSecProtocolOptionsApply(sec_protocol_options_t options, SSLContextRef context,
 	const char *defaultServerName);
 SEC_API Boolean _FinchSecProtocolOptionsVerifyPeer(sec_protocol_options_t options,

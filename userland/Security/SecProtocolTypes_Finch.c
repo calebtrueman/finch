@@ -33,6 +33,7 @@ typedef struct {
 	char *negotiatedProtocol;
 	char *serverName;
 	CFArrayRef peerCertificates;
+	CFArrayRef preSharedKeys;	/* a key, its identity, the next key... */
 } ProtocolMetadata;
 
 typedef struct ProtocolObjectNode {
@@ -173,6 +174,8 @@ static void metadataFinalize(CFTypeRef object)
 	free(metadata->serverName);
 	if (metadata->peerCertificates)
 		CFRelease(metadata->peerCertificates);
+	if (metadata->preSharedKeys)
+		CFRelease(metadata->preSharedKeys);
 }
 
 static CFTypeID metadataTypeID(void)
@@ -206,6 +209,8 @@ static tls_protocol_version_t protocolType(SSLProtocol protocol)
 	case kTLSProtocol11: return tls_protocol_version_TLSv11;
 	case kTLSProtocol12: return tls_protocol_version_TLSv12;
 	case kTLSProtocol13: return tls_protocol_version_TLSv13;
+	case kDTLSProtocol1: return tls_protocol_version_DTLSv10;
+	case kDTLSProtocol12: return tls_protocol_version_DTLSv12;
 	default: return 0;
 	}
 }
@@ -217,6 +222,8 @@ static SSLProtocol secureTransportType(tls_protocol_version_t version)
 	case tls_protocol_version_TLSv11: return kTLSProtocol11;
 	case tls_protocol_version_TLSv12: return kTLSProtocol12;
 	case tls_protocol_version_TLSv13: return kTLSProtocol13;
+	case tls_protocol_version_DTLSv10: return kDTLSProtocol1;
+	case tls_protocol_version_DTLSv12: return kDTLSProtocol12;
 	default: return kSSLProtocolUnknown;
 	}
 }
@@ -253,6 +260,9 @@ OSStatus _FinchSecProtocolMetadataPopulate(sec_protocol_metadata_t object, SSLCo
 			CFRelease(metadata->peerCertificates);
 		metadata->peerCertificates = certificates;
 	}
+	CFArrayRef keys = _FinchSSLGetPreSharedKeys(context);
+	if (keys && !metadata->preSharedKeys)
+		metadata->preSharedKeys = CFRetain(keys);
 	char peerName[1024];
 	const char *name = serverName;
 	if (!name) {
@@ -349,6 +359,25 @@ dispatch_data_t sec_protocol_metadata_copy_peer_public_key(sec_protocol_metadata
 	if (!result)
 		CFRelease(data);
 	return result;
+}
+
+/* (as macOS's: every key the app gave, not just the one used) */
+bool sec_protocol_metadata_access_pre_shared_keys(sec_protocol_metadata_t object,
+	void (^handler)(dispatch_data_t psk, dispatch_data_t psk_identity))
+{
+	ProtocolMetadata *metadata = protocolMetadata(object);
+	if (!metadata || !metadata->preSharedKeys || !handler)
+		return false;
+	for (CFIndex i = 0; i + 1 < CFArrayGetCount(metadata->preSharedKeys); i += 2) {
+		CFDataRef key = CFArrayGetValueAtIndex(metadata->preSharedKeys, i);
+		CFDataRef identity = CFArrayGetValueAtIndex(metadata->preSharedKeys, i + 1);
+		dispatch_data_t k = dispatch_data_create(CFDataGetBytePtr(key), (size_t)CFDataGetLength(key), NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+		dispatch_data_t n = dispatch_data_create(CFDataGetBytePtr(identity), (size_t)CFDataGetLength(identity), NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+		handler(k, n);
+		dispatch_release(k);
+		dispatch_release(n);
+	}
+	return CFArrayGetCount(metadata->preSharedKeys) > 0;
 }
 
 const char *sec_protocol_metadata_get_server_name(sec_protocol_metadata_t object)

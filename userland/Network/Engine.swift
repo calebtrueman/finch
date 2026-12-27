@@ -27,7 +27,7 @@ class ProtocolLayer {
     /* Whether the content above this layer is messages or a stream. */
     var deliversMessages: Bool { false }
     var metadata: NWProtocolMetadata? { nil }
-    lazy var streamContext = NWConnection.ContentContext(identifier: "socket", priority: 0, isFinal: true,
+    lazy var streamContext = NWConnection.ContentContext(identifier: core.isByName ? "endpoint_flow" : name, priority: 0, isFinal: true,
                                                          metadata: metadata.map { [$0] } ?? core.transportMetadata)
 
     /* The layer below is ready. */
@@ -484,8 +484,6 @@ final class ConnectionCore: @unchecked Sendable {
         if parameters.applicationProtocols.contains(where: { $0 is NWProtocolQUIC.Options }) { return fail(networkError(EPROTONOSUPPORT), permanently: true) }
         if let tunnel { return open(on: tunnel) }
         if flow != nil || (session != nil && isServer) { return join() }
-        /* (Secure Transport here has no DTLS) */
-        if parameters.transport == .udp && parameters.tlsOptions != nil { return fail(.tls(errSSLBadConfiguration), permanently: true) }
 
         if let descriptor = acceptedDescriptor {
             acceptedDescriptor = nil
@@ -699,7 +697,8 @@ final class ConnectionCore: @unchecked Sendable {
 
     private func makeLayer(_ options: NWProtocolOptions) throws -> ProtocolLayer {
         switch options {
-        case let tls as NWProtocolTLS.Options: return try TLSLayer(core: self, options: tls)
+        case let tls as NWProtocolTLS.Options:
+            return parameters.transport == .udp ? try DTLSLayer(core: self, options: tls) : try TLSLayer(core: self, options: tls)
         case let webSocket as NWProtocolWebSocket.Options: return WebSocketLayer(core: self, options: webSocket)
         case let framer as NWProtocolFramer.Options: return FramerLayer(core: self, options: framer)
         default: throw networkError(EPROTONOSUPPORT)
@@ -741,6 +740,17 @@ final class ConnectionCore: @unchecked Sendable {
 
     // MARK: Between the layers
 
+    /* Whether the app connected to a name. (As Apple's: there may be more than one way to it, so
+       what comes is a flow's, and a try that fails leaves the app's receives waiting.) */
+    private(set) lazy var isByName: Bool = {
+        guard !isServer, parameters.transport != .quic else { return false }
+        switch endpoint {
+        case let .hostPort(host, _): if case .name = host { return true } else { return false }
+        case .service: return true
+        default: return false
+        }
+    }()
+
     var transportMetadata: [NWProtocolMetadata] {
         switch parameters.transport {
         case .udp: return [udpMetadata]
@@ -749,7 +759,7 @@ final class ConnectionCore: @unchecked Sendable {
         case .tcp: return [tcpMetadata]
         }
     }
-    private lazy var transportName = parameters.transport == .quic ? "quic" : "socket"
+    private lazy var transportName = parameters.transport == .quic ? "quic" : isByName ? "endpoint_flow" : "socket"
     private lazy var socketStreamContext = Context(identifier: transportName, priority: 0, isFinal: true, metadata: transportMetadata)
     private lazy var datagramContext = Context(identifier: transportName, priority: 0, isFinal: false, metadata: transportMetadata)
 
@@ -862,6 +872,12 @@ final class ConnectionCore: @unchecked Sendable {
                     do { try top.send(content, context: item.context, complete: item.isComplete) }
                     catch {
                         let error = error as? NWError ?? networkError(EIO)
+                        /* (a datagram that can't go is only that datagram's trouble) */
+                        if top is DTLSLayer, case .posix = error {
+                            openContext = nil
+                            notify { completion?(error) }
+                            continue
+                        }
                         failing(error)
                         notify { completion?(error) }
                         return finishFailing(error)
@@ -986,7 +1002,8 @@ final class ConnectionCore: @unchecked Sendable {
         transport?.flush()
         /* (of what was partly read before, nothing is left) */
         if parameters.transport == .quic, segments.allSatisfy({ $0.data.isEmpty && !$0.isComplete }) { segments = [] }
-        if !receives.isEmpty, segments.isEmpty {
+        let waits = isByName && state == .preparing && !permanently
+        if !receives.isEmpty, segments.isEmpty, !waits {
             failureReported = true
             endReceives(context: parameters.transport == .quic && receivedContent > 0 ? socketStreamContext : .finalMessage, complete: true, error: error)
         }
@@ -1057,8 +1074,9 @@ final class ConnectionCore: @unchecked Sendable {
         guard state != .cancelled else { return }
         let wasReady = state == .ready, isDatagram = transport?.isDatagram == true
         tearDown(networkError(ECANCELED), reset: force && wasReady)
+        if !wasReady { endReceives(context: nil, complete: false, error: networkError(ECANCELED)) }
         endSends(networkError(ECANCELED))
-        if wasReady && !force && (parameters.transport != .quic || isDatagram) { endReceives(context: .finalMessage, complete: true, error: datagramError) }
+        if wasReady && !force && (parameters.transport != .quic || isDatagram) { endReceives(context: .finalMessage, complete: true, error: parameters.tlsOptions == nil ? datagramError : nil) }
         else { endReceives(context: nil, complete: false, error: networkError(ECANCELED)) }
         segments = []
         bufferedBytes = 0
@@ -1172,6 +1190,10 @@ private func tlsHandshake(_ context: UnsafeMutableRawPointer) -> Int32
 private func tlsWrite(_ context: UnsafeMutableRawPointer, _ data: UnsafeRawPointer?, _ length: Int, _ processed: UnsafeMutablePointer<Int>) -> Int32
 @_silgen_name("SSLRead")
 private func tlsRead(_ context: UnsafeMutableRawPointer, _ data: UnsafeMutableRawPointer, _ length: Int, _ processed: UnsafeMutablePointer<Int>) -> Int32
+@_silgen_name("_FinchSSLRefusePeer")
+private func tlsRefuse(_ context: UnsafeMutableRawPointer)
+@_silgen_name("_FinchSSLGetTimeout")
+private func tlsTimeout(_ context: UnsafeMutableRawPointer, _ seconds: UnsafeMutablePointer<Double>) -> Bool
 @_silgen_name("_FinchSSLEndWriting")
 private func tlsEndWriting(_ context: UnsafeMutableRawPointer) -> Int32
 @_silgen_name("_FinchSecProtocolOptionsApply")
@@ -1196,18 +1218,18 @@ private let tlsWriteBuffer: TLSWrite = { connection, data, length in
 }
 
 /* TLS, by Secure Transport over buffers: the socket's data in, records out. */
-final class TLSLayer: ProtocolLayer {
+class TLSLayer: ProtocolLayer {
     private let options: NWProtocolTLS.Options
-    private let context: UnsafeMutableRawPointer
+    fileprivate let context: UnsafeMutableRawPointer
     private let tls = NWProtocolTLS.Metadata()
     private var input = Data()
     private var inputEnded = false
-    private var endDelivered = false
+    fileprivate var endDelivered = false
     private var isDeciding = false
-    private var isFinished = false
+    fileprivate var isFinished = false
 
     init(core: ConnectionCore, options: NWProtocolTLS.Options) throws {
-        guard let context = tlsCreate(nil, core.isServer ? 0 : 1, 0) else { throw NWError.tls(errSecAllocate) }
+        guard let context = tlsCreate(nil, core.isServer ? 0 : 1, core.parameters.transport == .udp ? 1 : 0) else { throw NWError.tls(errSecAllocate) }
         self.options = options
         self.context = context
         super.init(core: core, name: "tls")
@@ -1255,7 +1277,7 @@ final class TLSLayer: ProtocolLayer {
 
     override func start() { step() }
 
-    private func step() {
+    fileprivate func step() {
         guard !isReady, !isDeciding, !isFinished else { return }
         let status = tlsHandshake(context)
         switch status {
@@ -1273,7 +1295,8 @@ final class TLSLayer: ProtocolLayer {
                 queue.async {
                     guard let self, !self.isFinished, self.isDeciding else { return }
                     self.isDeciding = false
-                    if accepted { self.resume() } else { self.core.fail(.tls(errSSLBadCert)) }
+                    if !accepted { tlsRefuse(self.context) }
+                    self.resume()
                 }
             }
             if !asked {
@@ -1284,7 +1307,9 @@ final class TLSLayer: ProtocolLayer {
         default:
             /* (as Apple's: whatever was wrong with the certificate, it's a bad certificate) */
             let judgements = [errSSLXCertChainInvalid, errSSLUnknownRootCert, errSSLNoRootCert, errSSLCertExpired, errSSLCertNotYetValid, errSSLHostNameMismatch]
-            core.fail(.tls(judgements.contains(status) ? errSSLBadCert : status))
+            if judgements.contains(status) { return core.fail(.tls(errSSLBadCert)) }
+            /* (and the other side's bad_certificate and certificate_unknown go by these names) */
+            core.fail(.tls(status == errSSLPeerBadCert ? errSSLBadCert : status == errSSLPeerCertUnknown ? errSSLPeerBadCert : status))
         }
     }
 
@@ -1298,7 +1323,7 @@ final class TLSLayer: ProtocolLayer {
         if isReady { drain() } else { step() }
     }
 
-    private func drain() {
+    fileprivate func drain() {
         while !isFinished, !endDelivered {
             var processed = 0
             var chunk = Data(count: 32_768)
@@ -1333,4 +1358,87 @@ final class TLSLayer: ProtocolLayer {
         done()
     }
     override func finish(_ error: NWError?) { isFinished = true }
+}
+
+/* DTLS: every datagram is taken by itself, and every message is a record in a datagram of its own.
+   What the handshake loses is sent again. */
+final class DTLSLayer: TLSLayer {
+    static let largestMessage = 16_384
+    /* (more than one while the app judges a certificate) */
+    private var datagrams: ArraySlice<Data> = []
+    private var timer: DispatchSourceTimer?
+    private lazy var messageContext = NWConnection.ContentContext(identifier: core.isByName ? "endpoint_flow" : name, priority: 0, isFinal: false,
+                                                                  metadata: metadata.map { [$0] } ?? [])
+
+    deinit { timer?.cancel() }
+
+    override var deliversMessages: Bool { true }
+
+    override fileprivate func take(into data: UnsafeMutableRawPointer, _ length: UnsafeMutablePointer<Int>) -> Int32 {
+        guard let next = datagrams.popFirst() else {
+            length.pointee = 0
+            return errSSLWouldBlock
+        }
+        let count = min(length.pointee, next.count)
+        next.copyBytes(to: UnsafeMutableRawBufferPointer(start: data, count: length.pointee), count: count)
+        length.pointee = count
+        return noErr
+    }
+
+    override fileprivate func step() {
+        super.step()
+        schedule()
+    }
+
+    private func schedule() {
+        timer?.cancel()
+        timer = nil
+        var seconds = 0.0
+        guard !isReady, !isFinished, tlsTimeout(context, &seconds) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: core.queue)
+        timer.schedule(deadline: .now() + max(seconds, 0.001))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.isFinished else { return }
+            self.step()
+            self.core.settle()
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    override func receive(_ data: Data, complete: Bool) {
+        guard !data.isEmpty, datagrams.count < 64 else { return }
+        datagrams.append(data)
+        if isReady { drain() } else { step() }
+    }
+
+    override fileprivate func drain() {
+        while !isFinished, !endDelivered {
+            var processed = 0
+            var message = Data(count: Self.largestMessage)
+            let status = message.withUnsafeMutableBytes { tlsRead(context, $0.baseAddress!, $0.count, &processed) }
+            if status == noErr {
+                core.deliver(message.prefix(processed), context: messageContext, complete: true, from: self)
+            } else if status == errSSLClosedGraceful {
+                endDelivered = true
+                core.deliverEnd(from: self)
+            } else if status != errSSLWouldBlock {
+                core.fail(.tls(status))
+            } else {
+                return
+            }
+        }
+    }
+
+    override func send(_ data: Data, context: NWConnection.ContentContext, complete: Bool) throws {
+        guard complete else { throw networkError(ENOTSUP) }
+        guard data.count <= Self.largestMessage else { throw networkError(EMSGSIZE) }
+        try super.send(data, context: context, complete: complete)
+    }
+
+    override func finish(_ error: NWError?) {
+        super.finish(error)
+        timer?.cancel()
+        timer = nil
+    }
 }

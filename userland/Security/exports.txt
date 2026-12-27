@@ -16,6 +16,8 @@ __FinchSecProtocolOptionsVerifyPeerAsync
 __FinchSecProtocolOptionsApplyServer
 __FinchSecProtocolSetResumeHandler
 __FinchSSLEndWriting
+__FinchSSLGetTimeout
+__FinchSSLRefusePeer
 __FinchQUICAllowStreams
 __FinchQUICAnswer
 __FinchQUICClose

@@ -87,7 +87,7 @@ all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-trust-test
-all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
+all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
 all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-http3-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
@@ -498,7 +498,7 @@ $(OUT)/finch-quic-engine-test: quic-engine-test.c network-test-identity.c ../Sec
 
 # A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
 # QUIC, in this process and with another that has the system's own frameworks: likewise.
-$(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
+$(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
 	@mkdir -p $(OUT)/network-main/$*
 	cp $*.swift $(OUT)/network-main/$*/main.swift
 	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/$*/network-test-identity.o

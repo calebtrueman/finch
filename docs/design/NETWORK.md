@@ -99,6 +99,29 @@ What differs from Apple's, on purpose:
 - A message left incomplete doesn't hold back the next with another context.
 - Not done: migration to another path, resumption and 0-RTT. `preferred address` is ignored.
 
+## DTLS and pre-shared keys
+
+TLS options over UDP are DTLS 1.2, or 1.0 if the app asks for it; TLS versions in the options say
+nothing about it, as on macOS. Each message is a record in a datagram of its own, 16,384 bytes at most
+(`EMSGSIZE` beyond, `ENOTSUP` for a message in parts). A refusal is told to the other side with an alert,
+over TCP too. Pre-shared keys work over TLS and DTLS as macOS's do: with a key only suites that use keys
+are offered (those the app chose, or `TLS_PSK_WITH_AES_128_GCM_SHA256`), at most in TLS 1.2, with an
+identity hint and a selection block. `finch-network-dtls-test` compares this with Apple's, through a relay that
+loses, doubles, delays and forges packets, and then between two processes as `finch-network-quic-test` does.
+
+What differs from Apple's:
+
+- When the server's first flight is lost, Finch's sends it again; Apple's was not seen to recover.
+  An empty datagram is ignored; it ends Apple's connection.
+- Apple's client takes up an accepted session with the same address again without asking the verify
+  block. Finch's asks each time.
+- The handshake waits while a key's selection block decides, for a minute at most, and the connection
+  can't be cancelled meanwhile. `TLS_PSK_WITH_CHACHA20_POLY1305_SHA256` is used if chosen; Apple's ignores it.
+- A TLS 1.3 connection never uses a pre-shared key of the app's, on either.
+
+A connection to a name goes through a flow, as Apple's: what comes has the context `endpoint_flow`, and
+receives stay pending while the connection waits.
+
 ## Limits
 
 - Application-service discovery and its encrypted local-device connection require an
@@ -108,7 +131,7 @@ What differs from Apple's, on purpose:
   limits, server name, ALPN, cipher suites, session tickets, fallback and renegotiation
   settings, peer checks, client identities, and verify and challenge callbacks. TLS
   metadata reports the negotiated version and cipher, ALPN, server name, and peer
-  certificates. DTLS and pre-shared keys are unavailable. Finch's Secure Transport judges the server's
+  certificates. Finch's Secure Transport judges the server's
   certificate during the handshake, before it finishes or sends a client certificate
   (`ssl-server-auth-test`).
   A TLS failure before the connection is ready leaves it waiting, as macOS's.

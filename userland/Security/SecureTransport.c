@@ -8,7 +8,12 @@
  * name) when the handshake completes, as Secure Transport judges them; with
  * kSSLSessionOptionBreakOnServerAuth (or ClientAuth) the handshake stops once there with
  * errSSLPeerAuthCompleted, for the caller to judge them itself (SSLCopyPeerTrust), and
- * goes on at the next SSLHandshake. DTLS isn't offered.
+ * goes on at the next SSLHandshake.
+ *
+ * A datagram context (kSSLDatagramType) speaks DTLS 1.0 and 1.2: each read or write of the
+ * caller's is one datagram, and so is each SSLRead and SSLWrite. What was lost is sent again when
+ * SSLHandshake is called after _FinchSSLGetTimeout's time. Security has an OpenSSL of its own for
+ * this (corecrypto/build-openssl.sh --dtls); the system's is built without.
  *
  * SecQUIC.c uses a context for QUIC's TLS: the same settings and judging, but TLS 1.3 only
  * and with the QUIC transport in place of the I/O functions.
@@ -48,6 +53,14 @@ struct SSLContext {
 	void *peerID;
 	size_t peerIDLength;
 	OSStatus ioStatus;         /* the I/O functions' last status */
+	bool refused;              /* by the app's judge */
+	bool peerEnded, ended;     /* the peer's close_notify has come; ours is sent */
+	CFArrayRef preSharedKeys;  /* CFData: a key, its identity, the next key... */
+	CFDataRef pskHint;
+	FinchSSLPreSharedKeyCallback pskCallback;
+	void *pskContext;
+	unsigned char cookie[32];
+	size_t cookieLength;
 	bool judged;               /* the server's certificates, during the handshake */
 	OSStatus verdict;
 	bool quic, answered;       /* QUIC: the client's own judge has accepted the server */
@@ -82,6 +95,10 @@ context_free(CFTypeRef o)
 		CFRelease(c->alpn);
 	if (c->anchors)
 		CFRelease(c->anchors);
+	if (c->preSharedKeys)
+		CFRelease(c->preSharedKeys);
+	if (c->pskHint)
+		CFRelease(c->pskHint);
 }
 
 SEC_API SEC_DEFINE_TYPE(SSLContextGetTypeID, "SSLContext", context_free, NULL, NULL)
@@ -149,15 +166,13 @@ io_create(BIO *b)
 SEC_API SSLContextRef
 SSLCreateContext(CFAllocatorRef alloc, SSLProtocolSide protocolSide, SSLConnectionType connectionType)
 {
-	if (connectionType != kSSLStreamType)
-		return NULL; /* (no DTLS) */
 	struct SSLContext *c = (struct SSLContext *)_SecCreateInstance(SSLContextGetTypeID(), sizeof(struct SSLContext));
 	if (!c)
 		return NULL;
 	c->side = protocolSide;
 	c->type = connectionType;
-	c->minVersion = kTLSProtocol1;
-	c->maxVersion = kTLSProtocol13;
+	c->minVersion = connectionType == kSSLDatagramType ? kDTLSProtocol1 : kTLSProtocol1;
+	c->maxVersion = connectionType == kSSLDatagramType ? kDTLSProtocol12 : kTLSProtocol13;
 	c->verify = true;
 	c->renegotiationEnabled = true;
 	c->state = kSSLIdle;
@@ -283,6 +298,25 @@ _FinchSSLSetRenegotiationEnabled(SSLContextRef context, Boolean enabled)
 	return noErr;
 }
 
+Boolean _FinchSSLIsDatagram(SSLContextRef context) { return CTX(context)->type == kSSLDatagramType; }
+
+OSStatus
+_FinchSSLSetPreSharedKeys(SSLContextRef context, CFArrayRef keys, CFDataRef hint,
+	FinchSSLPreSharedKeyCallback callback, void *contextInfo)
+{
+	CHECK(context);
+	struct SSLContext *c = CTX(context);
+	if (c->state != kSSLIdle || c->preSharedKeys)
+		return errSecBadReq;
+	c->preSharedKeys = CFArrayCreateCopy(NULL, keys);
+	c->pskHint = hint ? CFRetain(hint) : NULL;
+	c->pskCallback = callback;
+	c->pskContext = contextInfo;
+	return noErr;
+}
+
+CFArrayRef _FinchSSLGetPreSharedKeys(SSLContextRef context) { return CTX(context)->preSharedKeys; }
+
 SEC_API OSStatus
 SSLGetPeerDomainNameLength(SSLContextRef context, size_t *peerNameLen)
 {
@@ -344,8 +378,20 @@ openssl_version(SSLProtocol p)
 	case kTLSProtocol12: return TLS1_2_VERSION;
 	case kTLSProtocol13: case kTLSProtocolMaxSupported: return TLS1_3_VERSION;
 	case kSSLProtocol3: return SSL3_VERSION;
+	case kDTLSProtocol1: return DTLS1_VERSION;
+	case kDTLSProtocol12: return DTLS1_2_VERSION;
 	default: return 0;
 	}
+}
+
+/* Whether a context can have a version: TLS's are for streams, DTLS's for datagrams. */
+static OSStatus
+check_version(struct SSLContext *c, SSLProtocol p)
+{
+	bool datagram = p == kDTLSProtocol1 || p == kDTLSProtocol12;
+	if (datagram != (c->type == kSSLDatagramType))
+		return errSSLIllegalParam;
+	return openssl_version(p) ? noErr : errSecParam;
 }
 
 static SSLProtocol
@@ -357,6 +403,8 @@ st_version(int v)
 	case TLS1_2_VERSION: return kTLSProtocol12;
 	case TLS1_3_VERSION: return kTLSProtocol13;
 	case SSL3_VERSION: return kSSLProtocol3;
+	case DTLS1_VERSION: return kDTLSProtocol1;
+	case DTLS1_2_VERSION: return kDTLSProtocol12;
 	default: return kSSLProtocolUnknown;
 	}
 }
@@ -365,8 +413,9 @@ SEC_API OSStatus
 SSLSetProtocolVersionMin(SSLContextRef context, SSLProtocol minVersion)
 {
 	CHECK(context);
-	if (!openssl_version(minVersion))
-		return errSecParam;
+	OSStatus st = check_version(CTX(context), minVersion);
+	if (st)
+		return st;
 	CTX(context)->minVersion = minVersion;
 	return noErr;
 }
@@ -385,8 +434,9 @@ SEC_API OSStatus
 SSLSetProtocolVersionMax(SSLContextRef context, SSLProtocol maxVersion)
 {
 	CHECK(context);
-	if (!openssl_version(maxVersion))
-		return errSecParam;
+	OSStatus st = check_version(CTX(context), maxVersion);
+	if (st)
+		return st;
 	CTX(context)->maxVersion = maxVersion == kTLSProtocolMaxSupported ? kTLSProtocol13 : maxVersion;
 	return noErr;
 }
@@ -407,6 +457,8 @@ SSLSetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolea
 {
 	CHECK(context);
 	struct SSLContext *c = CTX(context);
+	if (c->type == kSSLDatagramType)
+		return errSSLIllegalParam;
 	if (protocol == kSSLProtocolAll) {
 		c->minVersion = kTLSProtocol1, c->maxVersion = kTLSProtocol13;
 		return noErr;
@@ -433,7 +485,11 @@ SSLGetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolea
 	if (!enable)
 		return errSecParam;
 	int v = openssl_version(protocol);
-	*enable = v >= openssl_version(CTX(context)->minVersion) && v <= openssl_version(CTX(context)->maxVersion);
+	/* (DTLS counts down) */
+	if (CTX(context)->type == kSSLDatagramType)
+		*enable = v && v <= openssl_version(CTX(context)->minVersion) && v >= openssl_version(CTX(context)->maxVersion);
+	else
+		*enable = v >= openssl_version(CTX(context)->minVersion) && v <= openssl_version(CTX(context)->maxVersion);
 	return noErr;
 }
 
@@ -441,6 +497,8 @@ SEC_API OSStatus
 SSLSetProtocolVersion(SSLContextRef context, SSLProtocol version)
 {
 	CHECK(context);
+	if (CTX(context)->type == kSSLDatagramType)
+		return errSSLIllegalParam;
 	CTX(context)->minVersion = kTLSProtocol1;
 	CTX(context)->maxVersion = version == kSSLProtocolAll ? kTLSProtocol13 : version;
 	return noErr;
@@ -689,11 +747,83 @@ SEC_API OSStatus SSLGetRsaBlinding(SSLContextRef context, Boolean *blinding) { C
 SEC_API OSStatus SSLSetSessionTicketsEnabled(SSLContextRef context, Boolean enabled) { CHECK(context); CTX(context)->options[kSSLSessionOptionEnableSessionTickets] = enabled; return noErr; }
 SEC_API OSStatus SSLSetError(SSLContextRef context, OSStatus status) { CHECK(context); return noErr; }
 
-/* DTLS: not offered. */
-SEC_API OSStatus SSLSetDatagramHelloCookie(SSLContextRef dtlsContext, const void *cookie, size_t cookieLen) { return errSSLBadConfiguration; }
-SEC_API OSStatus SSLSetMaxDatagramRecordSize(SSLContextRef dtlsContext, size_t maxSize) { return errSSLBadConfiguration; }
-SEC_API OSStatus SSLGetMaxDatagramRecordSize(SSLContextRef dtlsContext, size_t *maxSize) { return errSSLBadConfiguration; }
-SEC_API OSStatus SSLGetDatagramWriteSize(SSLContextRef dtlsContext, size_t *bufSize) { return errSSLBadConfiguration; }
+/* --- DTLS --- */
+
+/* (as macOS's: a size can be set, but this one stays) */
+enum { DatagramRecordSize = 1400 };
+
+#define CHECK_DATAGRAM(ref)                                                                        \
+	do {                                                                                       \
+		CHECK(ref);                                                                        \
+		if (CTX(ref)->type != kSSLDatagramType)                                            \
+			return errSecParam;                                                        \
+	} while (0)
+
+SEC_API OSStatus
+SSLSetDatagramHelloCookie(SSLContextRef context, const void *cookie, size_t cookieLen)
+{
+	CHECK_DATAGRAM(context);
+	struct SSLContext *c = CTX(context);
+	if (cookieLen > sizeof(c->cookie) || (cookieLen && !cookie))
+		return errSecParam;
+	if (cookieLen)
+		memcpy(c->cookie, cookie, cookieLen);
+	c->cookieLength = cookieLen;
+	return noErr;
+}
+
+static int
+make_cookie(SSL *ssl, unsigned char *cookie, unsigned int *length)
+{
+	struct SSLContext *c = SSL_get_ex_data(ssl, context_index());
+	memcpy(cookie, c->cookie, c->cookieLength);
+	*length = (unsigned)c->cookieLength;
+	return 1;
+}
+
+static int
+check_cookie(SSL *ssl, const unsigned char *cookie, unsigned int length)
+{
+	struct SSLContext *c = SSL_get_ex_data(ssl, context_index());
+	return length == c->cookieLength && !CRYPTO_memcmp(cookie, c->cookie, length);
+}
+
+SEC_API OSStatus SSLSetMaxDatagramRecordSize(SSLContextRef context, size_t maxSize) { CHECK_DATAGRAM(context); return noErr; }
+
+SEC_API OSStatus
+SSLGetMaxDatagramRecordSize(SSLContextRef context, size_t *maxSize)
+{
+	CHECK_DATAGRAM(context);
+	if (!maxSize)
+		return errSecParam;
+	*maxSize = DatagramRecordSize;
+	return noErr;
+}
+
+SEC_API OSStatus
+SSLGetDatagramWriteSize(SSLContextRef context, size_t *bufSize)
+{
+	CHECK_DATAGRAM(context);
+	if (!bufSize)
+		return errSecParam;
+	struct SSLContext *c = CTX(context);
+	/* (before there's a cipher: less its record header and the most a cipher adds) */
+	size_t size = c->state == kSSLConnected ? DTLS_get_data_mtu(c->ssl) : 0;
+	*bufSize = size ? size : DatagramRecordSize - 13 - 60;
+	return noErr;
+}
+
+/* When SSLHandshake is to be called if nothing comes: false if there's nothing to wait for. */
+SEC_API Boolean
+_FinchSSLGetTimeout(SSLContextRef context, double *seconds)
+{
+	struct SSLContext *c = CTX(context);
+	struct timeval left;
+	if (c->type != kSSLDatagramType || c->state != kSSLHandshake || !c->ssl || DTLSv1_get_timeout(c->ssl, &left) != 1)
+		return false;
+	*seconds = (double)left.tv_sec + left.tv_usec / 1e6;
+	return true;
+}
 
 /* --- cipher suites (their IANA numbers, as Secure Transport's are) --- */
 
@@ -814,6 +944,90 @@ apply_ciphers(struct SSLContext *c)
 		SSL_set_ciphersuites(c->ssl, list13);
 }
 
+/* --- pre-shared keys (RFC 4279) --- */
+
+static bool
+is_psk(const SSL_CIPHER *cipher)
+{
+	int nid = cipher ? SSL_CIPHER_get_auth_nid(cipher) : NID_undef;
+	return nid == NID_auth_psk;
+}
+
+/* As macOS's: with keys only suites that use them are offered, those the app chose or this one,
+ * and in TLS 1.2 at most. */
+static OSStatus
+apply_pre_shared_keys(struct SSLContext *c)
+{
+	char list[1024] = "";
+	STACK_OF(SSL_CIPHER) *all = SSL_CTX_get_ciphers(cipher_ctx());
+	for (size_t i = 0; i < c->enabledCount; i++)
+		for (int k = 0; all && k < sk_SSL_CIPHER_num(all); k++) {
+			const SSL_CIPHER *sc = sk_SSL_CIPHER_value(all, k);
+			if (!is_psk(sc) || SSL_CIPHER_get_protocol_id(sc) != c->enabled[i])
+				continue;
+			if (*list)
+				strlcat(list, ":", sizeof list);
+			strlcat(list, SSL_CIPHER_get_name(sc), sizeof list);
+		}
+	if (SSL_set_cipher_list(c->ssl, *list ? list : "PSK-AES128-GCM-SHA256") != 1)
+		return errSSLBadConfiguration;
+	if (c->type == kSSLDatagramType)
+		return noErr;
+	if (openssl_version(c->minVersion) > TLS1_2_VERSION)
+		return errSSLHandshakeFail;
+	if (openssl_version(c->maxVersion) > TLS1_2_VERSION)
+		SSL_set_max_proto_version(c->ssl, TLS1_2_VERSION);
+	return noErr;
+}
+
+static unsigned int
+copy_key(struct SSLContext *c, const void *identity, size_t length, unsigned char *key, unsigned int room)
+{
+	for (CFIndex i = 0; i + 1 < CFArrayGetCount(c->preSharedKeys); i += 2) {
+		CFDataRef k = CFArrayGetValueAtIndex(c->preSharedKeys, i), name = CFArrayGetValueAtIndex(c->preSharedKeys, i + 1);
+		if ((size_t)CFDataGetLength(name) != length || memcmp(CFDataGetBytePtr(name), identity, length))
+			continue;
+		if (CFDataGetLength(k) > (CFIndex)room)
+			return 0;
+		CFDataGetBytes(k, CFRangeMake(0, CFDataGetLength(k)), key);
+		return (unsigned)CFDataGetLength(k);
+	}
+	return 0;
+}
+
+static unsigned int
+client_key(SSL *ssl, const char *hint, char *identity, unsigned int identityRoom, unsigned char *key, unsigned int room)
+{
+	struct SSLContext *c = SSL_get_ex_data(ssl, context_index());
+	CFDataRef chosen = NULL;
+	if (c->pskCallback) {
+		CFDataRef told = hint ? CFDataCreate(NULL, (const UInt8 *)hint, (CFIndex)strlen(hint)) : NULL;
+		chosen = c->pskCallback((SSLContextRef)c, told, c->pskContext);
+		if (told)
+			CFRelease(told);
+	} else if (CFArrayGetCount(c->preSharedKeys) > 1) {
+		chosen = CFRetain(CFArrayGetValueAtIndex(c->preSharedKeys, 1));
+	}
+	if (!chosen)
+		return 0;
+	unsigned int length = 0;
+	size_t n = (size_t)CFDataGetLength(chosen);
+	/* (OpenSSL takes a C string; a name with a zero in it can't be told) */
+	if (n < identityRoom && !memchr(CFDataGetBytePtr(chosen), 0, n)) {
+		memcpy(identity, CFDataGetBytePtr(chosen), n);
+		identity[n] = '\0';
+		length = copy_key(c, identity, n, key, room);
+	}
+	CFRelease(chosen);
+	return length;
+}
+
+static unsigned int
+server_key(SSL *ssl, const char *identity, unsigned char *key, unsigned int room)
+{
+	return copy_key(SSL_get_ex_data(ssl, context_index()), identity, strlen(identity), key, room);
+}
+
 static int
 client_certificate(SSL *ssl, X509 **certificate, EVP_PKEY **privateKey)
 {
@@ -904,6 +1118,9 @@ judge_peer(struct SSLContext *c)
 {
 	if (!c->verify || c->allowAnyRoot)
 		return noErr;
+	/* (the key both have says who they are) */
+	if (c->preSharedKeys && is_psk(SSL_get_current_cipher(c->ssl)))
+		return noErr;
 	if (c->side == kSSLServerSide && c->clientAuth == kNeverAuthenticate)
 		return noErr;
 	SecTrustRef trust = make_trust(c);
@@ -935,6 +1152,11 @@ verify_peer(X509_STORE_CTX *store, void *info)
 	struct SSLContext *c = info;
 	if (c->side != kSSLClientSide)
 		return 1;
+	if (c->refused) {
+		/* (its alert is certificate_unknown, as macOS's) */
+		X509_STORE_CTX_set_error(store, X509_V_ERR_NO_EXPLICIT_POLICY);
+		return 0;
+	}
 	if (c->options[kSSLSessionOptionBreakOnServerAuth]) {
 		/* (more of the handshake may come, and bring us here again, before QUIC's judge answers) */
 		if (c->quic ? c->answered : c->authReported)
@@ -949,7 +1171,7 @@ verify_peer(X509_STORE_CTX *store, void *info)
 		return 1;
 	X509_STORE_CTX_set_error(store, c->verdict == errSSLCertExpired ? X509_V_ERR_CERT_HAS_EXPIRED
 	                                : c->verdict == errSSLHostNameMismatch ? X509_V_ERR_HOSTNAME_MISMATCH
-	                                : c->verdict == errSSLUnknownRootCert ? X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY
+	                                : c->quic && c->verdict == errSSLUnknownRootCert ? X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY
 	                                                                     : X509_V_ERR_CERT_UNTRUSTED);
 	return 0;
 }
@@ -967,9 +1189,22 @@ setup(struct SSLContext *c)
 		BIO_meth_set_create(m, io_create);
 		io_method = m;
 	}
-	c->ctx = SSL_CTX_new(c->side == kSSLServerSide ? TLS_server_method() : TLS_client_method());
+	bool datagram = c->type == kSSLDatagramType;
+	c->ctx = SSL_CTX_new(datagram ? (c->side == kSSLServerSide ? DTLS_server_method() : DTLS_client_method())
+	                              : (c->side == kSSLServerSide ? TLS_server_method() : TLS_client_method()));
 	if (!c->ctx)
 		return errSSLInternal;
+	if (datagram) {
+		/* (OpenSSL allows DTLS 1.0's hashes at level 0 alone) */
+		if (c->minVersion == kDTLSProtocol1)
+			SSL_CTX_set_security_level(c->ctx, 0);
+		SSL_CTX_set_options(c->ctx, SSL_OP_NO_QUERY_MTU | SSL_OP_NO_RENEGOTIATION);
+		if (c->side == kSSLServerSide && c->cookieLength) {
+			SSL_CTX_set_options(c->ctx, SSL_OP_COOKIE_EXCHANGE);
+			SSL_CTX_set_cookie_generate_cb(c->ctx, make_cookie);
+			SSL_CTX_set_cookie_verify_cb(c->ctx, check_cookie);
+		}
+	}
 	SSL_CTX_set_min_proto_version(c->ctx, openssl_version(c->minVersion));
 	SSL_CTX_set_max_proto_version(c->ctx, openssl_version(c->maxVersion));
 	if (!c->renegotiationEnabled)
@@ -995,7 +1230,27 @@ setup(struct SSLContext *c)
 	SSL_set_ex_data(c->ssl, context_index(), c);
 	if (c->fallbackAttempt)
 		SSL_set_mode(c->ssl, SSL_MODE_SEND_FALLBACK_SCSV);
-	apply_ciphers(c);
+	if (datagram)
+		SSL_set_mtu(c->ssl, DatagramRecordSize);
+	if (c->preSharedKeys) {
+		OSStatus st = apply_pre_shared_keys(c);
+		if (st)
+			return st;
+		if (c->side == kSSLServerSide) {
+			SSL_set_psk_server_callback(c->ssl, server_key);
+			char hint[PSK_MAX_IDENTITY_LEN + 1];
+			CFIndex n = c->pskHint ? CFDataGetLength(c->pskHint) : 0;
+			if (n && n < (CFIndex)sizeof hint) {
+				CFDataGetBytes(c->pskHint, CFRangeMake(0, n), (UInt8 *)hint);
+				hint[n] = '\0';
+				SSL_use_psk_identity_hint(c->ssl, hint);
+			}
+		} else {
+			SSL_set_psk_client_callback(c->ssl, client_key);
+		}
+	} else {
+		apply_ciphers(c);
+	}
 	if (c->peerName && c->side == kSSLClientSide)
 		SSL_set_tlsext_host_name(c->ssl, c->peerName);
 	if (c->side == kSSLClientSide && c->alpn && CFArrayGetCount(c->alpn)) {
@@ -1037,8 +1292,8 @@ setup(struct SSLContext *c)
 					SSL_add1_chain_cert(c->ssl, _SecCertificateGetX509((SecCertificateRef)o));
 			}
 		}
-	} else if (c->side == kSSLServerSide) {
-		return errSSLBadConfiguration;
+	} else if (c->side == kSSLServerSide && !c->preSharedKeys && !datagram) {
+		return errSSLBadConfiguration; /* (over DTLS the client is told there's no suite, as macOS's) */
 	}
 	if (!c->quic) {
 		BIO *bio = BIO_new(io_method);
@@ -1073,6 +1328,9 @@ void _SecTransportAcceptPeer(SSLContextRef context) { CTX(context)->answered = t
 /* What was wrong with the peer's certificates, if they were judged here. */
 OSStatus _SecTransportVerdict(SSLContextRef context) { return CTX(context)->verdict; }
 
+/* The app's judge has refused the server's certificates: the next SSLHandshake says so and fails. */
+SEC_API void _FinchSSLRefusePeer(SSLContextRef context) { CTX(context)->refused = true; }
+
 /* What an OpenSSL result is as a Secure Transport status. */
 static OSStatus
 status_of(struct SSLContext *c, int r)
@@ -1090,12 +1348,27 @@ status_of(struct SSLContext *c, int r)
 			return c->ioStatus;
 		return errSSLClosedAbort;
 	default: {
-		unsigned long err = ERR_get_error();
+		/* (what the TLS library made of it: what its ciphers said comes before) */
+		unsigned long err = ERR_get_error(), next;
+		while (ERR_GET_LIB(err) != ERR_LIB_SSL && (next = ERR_get_error()))
+			err = next;
 		ERR_clear_error();
 		int reason = ERR_GET_REASON(err);
 		if (reason == SSL_R_UNSUPPORTED_PROTOCOL || reason == SSL_R_WRONG_VERSION_NUMBER || reason == SSL_R_TLSV1_ALERT_PROTOCOL_VERSION)
 			return errSSLPeerProtocolVersion;
-		if (reason == SSL_R_NO_SHARED_CIPHER || reason == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE)
+		if (reason == SSL_R_NO_SHARED_CIPHER || reason == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE)
+			return errSSLHandshakeFail;
+		if (reason == SSL_R_PSK_IDENTITY_NOT_FOUND)
+			return c->side == kSSLServerSide ? errSSLUnknownPSKIdentity : errSSLHandshakeFail;
+		if (reason == SSL_AD_REASON_OFFSET + SSL_AD_UNKNOWN_PSK_IDENTITY)
+			return errSSLUnknownPSKIdentity;
+		if (reason == SSL_R_DECRYPTION_FAILED_OR_BAD_RECORD_MAC)
+			return errSSLBadRecordMac;
+		if (reason == SSL_R_SSLV3_ALERT_BAD_RECORD_MAC)
+			return errSSLPeerBadRecordMac;
+		if (reason == SSL_R_SSLV3_ALERT_CERTIFICATE_UNKNOWN)
+			return errSSLPeerCertUnknown;
+		if (reason == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE)
 			return errSSLPeerHandshakeFail;
 		if (reason == SSL_R_TLSV1_ALERT_UNKNOWN_CA)
 			return errSSLPeerUnknownCA;
@@ -1120,6 +1393,10 @@ SSLHandshake(SSLContextRef context)
 		return st;
 	c->state = kSSLHandshake;
 	if (!SSL_is_init_finished(c->ssl)) {
+		if (c->type == kSSLDatagramType && DTLSv1_handle_timeout(c->ssl) < 0 && (st = status_of(c, -1)) != errSSLWouldBlock) {
+			c->state = kSSLAborted;
+			return st;
+		}
 		int r = SSL_do_handshake(c->ssl);
 		if (r != 1) {
 			if (SSL_get_error(c->ssl, r) == SSL_ERROR_WANT_RETRY_VERIFY) {
@@ -1129,6 +1406,8 @@ SSLHandshake(SSLContextRef context)
 			st = status_of(c, r);
 			if (c->verdict)
 				st = c->verdict;
+			else if (c->refused)
+				st = errSSLBadCert;
 			if (st != errSSLWouldBlock)
 				c->state = kSSLAborted;
 			return st;
@@ -1138,6 +1417,8 @@ SSLHandshake(SSLContextRef context)
 	   weren't on the way (a resumed session sends none) */
 	bool asked = c->side == kSSLClientSide ? c->options[kSSLSessionOptionBreakOnServerAuth]
 	                                       : c->options[kSSLSessionOptionBreakOnClientAuth];
+	if (c->preSharedKeys && is_psk(SSL_get_current_cipher(c->ssl)))
+		asked = false;
 	if (asked && !c->authReported) {
 		c->authReported = true;
 		return errSSLPeerAuthCompleted;
@@ -1159,12 +1440,15 @@ SSLWrite(SSLContextRef context, const void *data, size_t dataLength, size_t *pro
 	struct SSLContext *c = CTX(context);
 	if (processed)
 		*processed = 0;
-	if (c->state != kSSLConnected) {
+	/* (the peer having ended its side doesn't end ours) */
+	if (c->state != kSSLConnected && !(c->state == kSSLClosed && c->peerEnded && !c->ended)) {
 		OSStatus st = SSLHandshake(context);
 		if (st)
 			return st == errSSLPeerAuthCompleted ? errSSLWouldBlock : st;
 	}
 	size_t done = 0;
+	if (c->type == kSSLDatagramType && dataLength > SSL3_RT_MAX_PLAIN_LENGTH)
+		return errSSLBufferOverflow;
 	while (done < dataLength) {
 		size_t n = 0;
 		int r = SSL_write_ex(c->ssl, (const char *)data + done, dataLength - done, &n);
@@ -1205,13 +1489,17 @@ SSLRead(SSLContextRef context, void *data, size_t dataLength, size_t *processed)
 			if (processed)
 				*processed = done;
 			OSStatus st = status_of(c, r);
-			if (st == errSSLClosedGraceful)
+			if (st == errSSLClosedGraceful) {
 				c->state = kSSLClosed;
+				c->peerEnded = SSL_get_shutdown(c->ssl) & SSL_RECEIVED_SHUTDOWN;
+			}
 			else if (st != errSSLWouldBlock)
 				c->state = kSSLAborted;
 			return st;
 		}
 		done += n;
+		if (c->type == kSSLDatagramType)
+			break;
 	}
 	if (processed)
 		*processed = done;
@@ -1228,14 +1516,22 @@ SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferSize)
 	return noErr;
 }
 
+static void
+end_writing(struct SSLContext *c)
+{
+	if (c->ssl && !c->ended && (c->state == kSSLConnected || (c->state == kSSLClosed && c->peerEnded))) {
+		c->ended = true;
+		SSL_shutdown(c->ssl);
+	}
+}
+
 /* Ends our side of the connection (close_notify); the peer's data can still be read. */
 SEC_API OSStatus
 _FinchSSLEndWriting(SSLContextRef context)
 {
 	CHECK(context);
 	struct SSLContext *c = CTX(context);
-	if (c->ssl && c->state == kSSLConnected)
-		SSL_shutdown(c->ssl);
+	end_writing(c);
 	return noErr;
 }
 
@@ -1244,8 +1540,7 @@ SSLClose(SSLContextRef context)
 {
 	CHECK(context);
 	struct SSLContext *c = CTX(context);
-	if (c->ssl && c->state == kSSLConnected)
-		SSL_shutdown(c->ssl);
+	end_writing(c);
 	c->state = kSSLClosed;
 	return noErr;
 }

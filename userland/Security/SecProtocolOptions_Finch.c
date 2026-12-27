@@ -15,6 +15,8 @@ static const char challengeBlockAssociation;
 static const char challengeQueueAssociation;
 static const char verifyBlockAssociation;
 static const char verifyQueueAssociation;
+static const char pskBlockAssociation;
+static const char pskQueueAssociation;
 
 static CFMutableDictionaryRef optionsState(sec_protocol_options_t options, bool create)
 {
@@ -291,6 +293,94 @@ void sec_protocol_options_set_verify_block(sec_protocol_options_t options, sec_p
 	    queue ? OBJC_ASSOCIATION_RETAIN_NONATOMIC : OBJC_ASSOCIATION_ASSIGN);
 }
 
+static CFDataRef copyData(dispatch_data_t data)
+{
+	CFMutableDataRef copy = CFDataCreateMutable(NULL, 0);
+	dispatch_data_apply(data, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
+		CFDataAppendBytes(copy, bytes, (CFIndex)size);
+		return true;
+	});
+	return copy;
+}
+
+void sec_protocol_options_add_pre_shared_key(sec_protocol_options_t options, dispatch_data_t psk,
+    dispatch_data_t psk_identity)
+{
+	CFMutableDictionaryRef state = psk && psk_identity ? optionsState(options, true) : NULL;
+	if (!state)
+		return;
+	CFArrayRef old = (CFArrayRef)CFDictionaryGetValue(state, CFSTR("pre_shared_keys"));
+	/* (a new array each time: a copy of the options has the old one) */
+	CFMutableArrayRef keys = old ? CFArrayCreateMutableCopy(NULL, 0, old) : CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	CFDataRef key = copyData(psk), identity = copyData(psk_identity);
+	CFArrayAppendValue(keys, key);
+	CFArrayAppendValue(keys, identity);
+	CFDictionarySetValue(state, CFSTR("pre_shared_keys"), keys);
+	CFRelease(key);
+	CFRelease(identity);
+	CFRelease(keys);
+}
+
+void sec_protocol_options_set_tls_pre_shared_key_identity_hint(sec_protocol_options_t options,
+    dispatch_data_t psk_identity_hint)
+{
+	CFDataRef hint = psk_identity_hint ? copyData(psk_identity_hint) : NULL;
+	setObject(options, CFSTR("psk_identity_hint"), hint);
+	if (hint)
+		CFRelease(hint);
+}
+
+void sec_protocol_options_set_pre_shared_key_selection_block(sec_protocol_options_t options,
+    sec_protocol_pre_shared_key_selection_t block, dispatch_queue_t queue)
+{
+	setPointer(options, CFSTR("psk_selection_block"), block);
+	setPointer(options, CFSTR("psk_selection_queue"), queue);
+	setAssociated(options, &pskBlockAssociation, (id)block,
+	    block ? OBJC_ASSOCIATION_COPY_NONATOMIC : OBJC_ASSOCIATION_ASSIGN);
+	setAssociated(options, &pskQueueAssociation, (id)queue,
+	    queue ? OBJC_ASSOCIATION_RETAIN_NONATOMIC : OBJC_ASSOCIATION_ASSIGN);
+}
+
+/* The app's choice of an identity. OpenSSL can't stop here and go on later, so the handshake's
+ * thread waits, but not for ever: an app that doesn't answer has chosen none. */
+static CFDataRef identityForHint(SSLContextRef context, CFDataRef hint, void *contextInfo)
+{
+	sec_protocol_options_t options = (sec_protocol_options_t)contextInfo;
+	sec_protocol_pre_shared_key_selection_t block = (sec_protocol_pre_shared_key_selection_t)objc_getAssociatedObject(
+	    (id)options, &pskBlockAssociation);
+	dispatch_queue_t queue = (dispatch_queue_t)objc_getAssociatedObject((id)options, &pskQueueAssociation);
+	sec_protocol_metadata_t metadata = _FinchSecProtocolMetadataCreate();
+	if (!block || !metadata)
+		return NULL;
+	_FinchSecProtocolMetadataPopulate(metadata, context, NULL);
+	dispatch_data_t told = hint ? dispatch_data_create(CFDataGetBytePtr(hint), (size_t)CFDataGetLength(hint), NULL,
+	    DISPATCH_DATA_DESTRUCTOR_DEFAULT) : NULL;
+	dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+	/* (an array the late answer can still be put in) */
+	CFMutableArrayRef answer = CFArrayCreateMutable(NULL, 1, &kCFTypeArrayCallBacks);
+	dispatch_async(queue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		block(metadata, told, ^(dispatch_data_t identity) {
+			CFDataRef copy = identity ? copyData(identity) : NULL;
+			if (copy) {
+				CFArrayAppendValue(answer, copy);
+				CFRelease(copy);
+			}
+			dispatch_semaphore_signal(answered);
+		});
+	});
+	CFDataRef chosen = NULL;
+	if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) == 0) {
+		if (CFArrayGetCount(answer))
+			chosen = CFRetain(CFArrayGetValueAtIndex(answer, 0));
+		CFRelease(answer);
+		dispatch_release(answered);
+		if (told)
+			dispatch_release(told);
+		sec_release(metadata);
+	}
+	return chosen;
+}
+
 static bool numberForKey(sec_protocol_options_t options, CFStringRef key, int64_t *value)
 {
 	CFDictionaryRef state = optionsState(options, false);
@@ -321,6 +411,22 @@ static SSLProtocol secureTransportVersion(int64_t value)
 	case kTLSProtocol13:	return (SSLProtocol)value;
 	default:	return kSSLProtocolUnknown;
 	}
+}
+
+/* The version set, if it's one for this kind of context, as Network's: TLS's say nothing about
+ * DTLS, nor the other way round. */
+static SSLProtocol chosenVersion(sec_protocol_options_t options, SSLContextRef context, CFStringRef key, SSLProtocol otherwise)
+{
+	int64_t value = 0;
+	bool isSet = numberForKey(options, key, &value);
+	bool datagram = value == tls_protocol_version_DTLSv10 || value == tls_protocol_version_DTLSv12 ||
+	    value == kDTLSProtocol1 || value == kDTLSProtocol12;
+	if (_FinchSSLIsDatagram(context)) {
+		if (!isSet || !datagram)
+			return kDTLSProtocol12;
+		return value == tls_protocol_version_DTLSv10 || value == kDTLSProtocol1 ? kDTLSProtocol1 : kDTLSProtocol12;
+	}
+	return isSet && !datagram ? secureTransportVersion(value) : otherwise;
 }
 
 static const char resumeAssociation;
@@ -434,6 +540,10 @@ SEC_API OSStatus _FinchSecProtocolOptionsCopy(sec_protocol_options_t source, sec
 	    objc_getAssociatedObject((id)source, &verifyBlockAssociation), OBJC_ASSOCIATION_COPY_NONATOMIC);
 	setAssociated(destination, &verifyQueueAssociation,
 	    objc_getAssociatedObject((id)source, &verifyQueueAssociation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	setAssociated(destination, &pskBlockAssociation,
+	    objc_getAssociatedObject((id)source, &pskBlockAssociation), OBJC_ASSOCIATION_COPY_NONATOMIC);
+	setAssociated(destination, &pskQueueAssociation,
+	    objc_getAssociatedObject((id)source, &pskQueueAssociation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	return noErr;
 }
 
@@ -442,15 +552,11 @@ SEC_API OSStatus _FinchSecProtocolOptionsApply(sec_protocol_options_t options, S
 {
 	if (!options || !context)
 		return errSecParam;
-	int64_t rawVersion = tls_protocol_version_TLSv12;
-	numberForKey(options, CFSTR("min_tls_version"), &rawVersion);
-	SSLProtocol minVersion = secureTransportVersion(rawVersion);
+	SSLProtocol minVersion = chosenVersion(options, context, CFSTR("min_tls_version"), kTLSProtocol12);
 	if (minVersion == kSSLProtocolUnknown)
 		return errSecParam;
 	OSStatus status = SSLSetProtocolVersionMin(context, minVersion);
-	rawVersion = tls_protocol_version_TLSv13;
-	numberForKey(options, CFSTR("max_tls_version"), &rawVersion);
-	SSLProtocol maxVersion = secureTransportVersion(rawVersion);
+	SSLProtocol maxVersion = chosenVersion(options, context, CFSTR("max_tls_version"), kTLSProtocol13);
 	if (maxVersion == kSSLProtocolUnknown)
 		return errSecParam;
 	if (status == noErr)
@@ -495,6 +601,14 @@ SEC_API OSStatus _FinchSecProtocolOptionsApply(sec_protocol_options_t options, S
 		}
 		status = SSLSetEnabledCiphers(context, suites, (size_t)count);
 		free(suites);
+		if (status != noErr)
+			return status;
+	}
+
+	CFArrayRef keys = state ? (CFArrayRef)CFDictionaryGetValue(state, CFSTR("pre_shared_keys")) : NULL;
+	if (keys) {
+		status = _FinchSSLSetPreSharedKeys(context, keys, (CFDataRef)CFDictionaryGetValue(state, CFSTR("psk_identity_hint")),
+		    objc_getAssociatedObject((id)options, &pskBlockAssociation) ? identityForHint : NULL, (void *)options);
 		if (status != noErr)
 			return status;
 	}

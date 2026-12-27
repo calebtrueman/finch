@@ -9,7 +9,7 @@
 #     generateErrStrings.pl from the SDK's headers, for SecCopyErrorMessageString
 #   - Resources/authorization.plist, Apple's authorization rights database
 # Certificates, keys, trust and CMS use OpenSSL 3.5.9, from Finch's corecrypto
-# build (build/obj/corecrypto-openssl), linked statically with its symbols hidden.
+# source, built with DTLS (build/obj/security-openssl), linked statically with its symbols hidden.
 # QUIC (SecQUIC_Finch.c, for Network and URL loading) uses ngtcp2 (ngtcp2.sh), linked the same way.
 # The keychain client also uses Finch's libxpc to reach the per-user service.
 #
@@ -27,16 +27,17 @@ ROOT="${FINCH_OUTPUT_ROOT:-$FINCH_ROOT/build/root}"
 FW="$ROOT/System/Library/Frameworks/Security.framework"
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 SDKH="$SDKROOT/System/Library/Frameworks/Security.framework/Headers"
-OPENSSL="$FINCH_ROOT/build/obj/corecrypto-openssl"
+OPENSSL="$FINCH_ROOT/build/obj/security-openssl"
 NGTCP2="$FINCH_ROOT/build/obj/ngtcp2${FINCH_CFLAGS:+-extra}"
 CC="$(xcrun -f clang)"
 log() { echo "==> $*"; }
 
 [[ -d "$SRC" ]] || { echo "missing Security (tools/fetch-src.sh Security)" >&2; exit 1; }
-[[ -f "$OPENSSL/libcrypto.a" ]] || { echo "build corecrypto first (make -C userland/corecrypto install)" >&2; exit 1; }
+[[ -f "$FINCH_ROOT/build/obj/corecrypto-openssl/libcrypto.a" ]] || { echo "build corecrypto first (make -C userland/corecrypto install)" >&2; exit 1; }
 [[ -f "$FINCH_ROOT/build/root/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" ]] \
     || { echo "build CoreFoundation first (userland/CoreFoundation/build.sh)" >&2; exit 1; }
 
+[[ -f "$OPENSSL/libssl.a" ]] || "$FINCH_ROOT/userland/corecrypto/build-openssl.sh" --dtls
 FINCH_OBJ_DIR="$NGTCP2" "$HERE/ngtcp2.sh"
 
 log "generating constants and error strings"

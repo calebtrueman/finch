@@ -109,7 +109,6 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     public init(using parameters: NWParameters, on port: NWEndpoint.Port = .any) throws {
         guard [.tcp, .udp, .quic].contains(parameters.transport) else { throw networkError(EPROTONOSUPPORT) }
-        guard parameters.transport != .udp || parameters.tlsOptions == nil else { throw NWError.tls(errSSLBadConfiguration) }
         guard !parameters.hasUnsupportedRoutingPolicy else { throw networkError(EOPNOTSUPP) }
         self.parameters = parameters
         requestedPort = port
