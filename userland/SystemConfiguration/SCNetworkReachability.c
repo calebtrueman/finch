@@ -239,27 +239,47 @@ static bool onLink(const struct sockaddr *target, const struct sockaddr *addr, c
 	return any;
 }
 
-static bool routeTo(const struct sockaddr *sa)
+/* The interface with an address: one end of a tunnel (a VPN, PPP) or not. */
+static bool pointToPoint(const struct sockaddr *local)
+{
+	bool found = false;
+	struct ifaddrs *ifa = NULL;
+	if (getifaddrs(&ifa) != 0)
+		return false;
+	for (struct ifaddrs *i = ifa; i && !found; i = i->ifa_next)
+		found = i->ifa_addr && (i->ifa_flags & IFF_POINTOPOINT) && sameAddress(local, i->ifa_addr);
+	freeifaddrs(ifa);
+	return found;
+}
+
+/* Reachable if packets for it would leave, and by a transient connection if through a tunnel. */
+static SCNetworkReachabilityFlags routeTo(const struct sockaddr *sa)
 {
 	int s = socket(sa->sa_family, SOCK_DGRAM, 0);
 	if (s < 0)
-		return false;
-	struct sockaddr_storage to;
+		return 0;
+	struct sockaddr_storage to, from = {0};
+	socklen_t length = sizeof(from);
 	copyAddress(&to, sa);
 	if (to.ss_family == AF_INET && ((struct sockaddr_in *)&to)->sin_port == 0)
 		((struct sockaddr_in *)&to)->sin_port = htons(9);
 	if (to.ss_family == AF_INET6 && ((struct sockaddr_in6 *)&to)->sin6_port == 0)
 		((struct sockaddr_in6 *)&to)->sin6_port = htons(9);
-	bool ok = connect(s, (struct sockaddr *)&to, to.ss_len) == 0;
+	SCNetworkReachabilityFlags f = 0;
+	if (connect(s, (struct sockaddr *)&to, to.ss_len) == 0) {
+		f = kSCNetworkReachabilityFlagsReachable;
+		if (getsockname(s, (struct sockaddr *)&from, &length) == 0 && pointToPoint((struct sockaddr *)&from))
+			f |= kSCNetworkReachabilityFlagsTransientConnection;
+	}
 	close(s);
-	return ok;
+	return f;
 }
 
 static SCNetworkReachabilityFlags addressFlags(const struct sockaddr *sa)
 {
-	if (!routeTo(sa))
+	SCNetworkReachabilityFlags f = routeTo(sa);
+	if (!f)
 		return 0;
-	SCNetworkReachabilityFlags f = kSCNetworkReachabilityFlagsReachable;
 	if (isLoopback(sa))
 		return f | kSCNetworkReachabilityFlagsIsLocalAddress | kSCNetworkReachabilityFlagsIsDirect;
 	struct ifaddrs *ifa = NULL;
@@ -286,6 +306,30 @@ static bool loopbackName(const char *name)
 	    (n > 10 && !strncasecmp(name + n - 10, ".localhost", 10));
 }
 
+/* How the first name server is reached; false if none is set. */
+static bool nameServerFlags(SCNetworkReachabilityFlags *flags)
+{
+	CFDictionaryRef dns = SCDynamicStoreCopyValue(NULL, CFSTR("State:/Network/Global/DNS"));
+	if (!dns)
+		return false;
+	bool found = false;
+	CFArrayRef servers = CFGetTypeID(dns) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(dns, CFSTR("ServerAddresses")) : NULL;
+	CFStringRef first = servers && CFGetTypeID(servers) == CFArrayGetTypeID() && CFArrayGetCount(servers)
+	    ? CFArrayGetValueAtIndex(servers, 0) : NULL;
+	char text[INET6_ADDRSTRLEN + IFNAMSIZ];
+	if (first && CFGetTypeID(first) == CFStringGetTypeID() &&
+	    CFStringGetCString(first, text, sizeof(text), kCFStringEncodingASCII)) {
+		struct addrinfo hints = {.ai_flags = AI_NUMERICHOST, .ai_socktype = SOCK_DGRAM}, *address = NULL;
+		if (getaddrinfo(text, NULL, &hints, &address) == 0 && address) {
+			*flags = routeTo(address->ai_addr);
+			found = true;
+			freeaddrinfo(address);
+		}
+	}
+	CFRelease(dns);
+	return found;
+}
+
 static SCNetworkReachabilityFlags evaluate(Target *t)
 {
 	if (t->hasRemote)
@@ -297,12 +341,17 @@ static SCNetworkReachabilityFlags evaluate(Target *t)
 			struct sockaddr_in lo = {.sin_len = sizeof(lo), .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
 			return addressFlags((struct sockaddr *)&lo);
 		}
-		/* Reachable if packets for it would leave: a default route exists. */
+		/* As its name server is: looking the name up comes first. */
+		SCNetworkReachabilityFlags server;
+		if (nameServerFlags(&server))
+			return server;
+		/* None set: reachable if packets for it would leave, by a default route. */
 		struct sockaddr_in v4 = {.sin_len = sizeof(v4), .sin_family = AF_INET};
 		inet_pton(AF_INET, "192.0.2.1", &v4.sin_addr);
 		struct sockaddr_in6 v6 = {.sin6_len = sizeof(v6), .sin6_family = AF_INET6};
 		inet_pton(AF_INET6, "2001:db8::1", &v6.sin6_addr);
-		return routeTo((struct sockaddr *)&v4) || routeTo((struct sockaddr *)&v6) ? kSCNetworkReachabilityFlagsReachable : 0;
+		SCNetworkReachabilityFlags f = routeTo((struct sockaddr *)&v4);
+		return f ? f : routeTo((struct sockaddr *)&v6);
 	}
 	return 0;
 }

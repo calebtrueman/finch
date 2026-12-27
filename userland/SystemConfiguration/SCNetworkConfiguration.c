@@ -6,8 +6,11 @@
  * session's preferences, committed with SCPreferencesCommitChanges.
  */
 #include "SCFinch.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <ifaddrs.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/network/IONetworkController.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/if_media.h>
@@ -982,6 +985,43 @@ CFArrayRef SCVLANInterfaceCopyAll(SCPreferencesRef prefs)
 	return copyVirtualInterfaces(prefs, kSCNetworkInterfaceTypeVLAN);
 }
 
+/* Whether an interface's controller says it takes tagged packets. (IOKit is loaded when first
+ * asked for, as few programs that use this framework need it.) */
+static bool supportsVLAN(CFStringRef bsdName)
+{
+	static __typeof__(&IOBSDNameMatching) matching;
+	static __typeof__(&IOServiceGetMatchingService) service;
+	static __typeof__(&IORegistryEntrySearchCFProperty) search;
+	static __typeof__(&IOObjectRelease) release;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_LAZY | RTLD_LOCAL);
+		if (!iokit)
+			return;
+		matching = (__typeof__(matching))dlsym(iokit, "IOBSDNameMatching");
+		service = (__typeof__(service))dlsym(iokit, "IOServiceGetMatchingService");
+		search = (__typeof__(search))dlsym(iokit, "IORegistryEntrySearchCFProperty");
+		release = (__typeof__(release))dlsym(iokit, "IOObjectRelease");
+	});
+	char name[IFNAMSIZ];
+	if (!matching || !service || !search || !release ||
+	    !CFStringGetCString(bsdName, name, sizeof(name), kCFStringEncodingASCII))
+		return false;
+	io_service_t interface = service(MACH_PORT_NULL, matching(MACH_PORT_NULL, 0, name));
+	if (!interface)
+		return false;
+	int features = 0;
+	CFTypeRef value = search(interface, kIOServicePlane, CFSTR(kIOFeatures), NULL,
+	    kIORegistryIterateRecursively | kIORegistryIterateParents);
+	release(interface);
+	if (value) {
+		if (CFGetTypeID(value) == CFNumberGetTypeID())
+			CFNumberGetValue(value, kCFNumberIntType, &features);
+		CFRelease(value);
+	}
+	return features & (kIONetworkFeatureHardwareVlan | kIONetworkFeatureSoftwareVlan);
+}
+
 CFArrayRef SCVLANInterfaceCopyAvailablePhysicalInterfaces(void)
 {
 	CFArrayRef all = SCNetworkInterfaceCopyAll();
@@ -989,8 +1029,10 @@ CFArrayRef SCVLANInterfaceCopyAvailablePhysicalInterfaces(void)
 	for (CFIndex i = 0; i < CFArrayGetCount(all); i++) {
 		Interface *candidate = (Interface *)CFArrayGetValueAtIndex(all, i);
 		if (candidate->bsdName && (CFEqual(candidate->type, kSCNetworkInterfaceTypeEthernet) ||
-		    CFEqual(candidate->type, kSCNetworkInterfaceTypeIEEE80211) ||
-		    CFEqual(candidate->type, kSCNetworkInterfaceTypeBond)))
+		    CFEqual(candidate->type, kSCNetworkInterfaceTypeIEEE80211)) &&
+		    supportsVLAN(candidate->bsdName))
+			CFArrayAppendValue(available, candidate);
+		else if (candidate->bsdName && CFEqual(candidate->type, kSCNetworkInterfaceTypeBond))
 			CFArrayAppendValue(available, candidate);
 	}
 	CFRelease(all);
