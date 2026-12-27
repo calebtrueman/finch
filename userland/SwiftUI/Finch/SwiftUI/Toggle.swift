@@ -46,6 +46,18 @@ public struct Toggle<Label>: View where Label: View {
             isMixed: false,
             effect: .binding
         )
+        Group { styled(configuration) }
+            ._finchAccessibilityControl {
+                $0.traits = .init(adding: toggleState == .on ? [AccessibilityTrait.isCheckbox, .isSelected] : [.isCheckbox])
+                $0.actions = [AnyAccessibilityAction(action: AccessibilityVoidAction(kind: .default), label: nil, image: nil, handler: { _ in
+                    toggleState = toggleState == .on ? .off : .on
+                    return .success
+                }, bridged: false)]
+            }
+    }
+
+    @ViewBuilder
+    private func styled(_ configuration: ToggleStyleConfiguration) -> some View {
         if inToolbar {
             // in a toolbar, as Apple's: a button showing the label's icon, shaded when on
             Button {

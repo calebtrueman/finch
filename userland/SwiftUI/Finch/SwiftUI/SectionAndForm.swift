@@ -44,6 +44,15 @@ private struct SectionContent<Parent, Content, Footer>: Rule {
     }
 }
 
+/// The header, a heading for assistive apps.
+private struct SectionHeader<Parent: View, Content, Footer>: Rule {
+    @Attribute var section: Section<Parent, Content, Footer>
+
+    var value: ModifiedContent<Parent, AccessibilityAttachmentModifier> {
+        section.header.accessibilityAddTraits(.isHeader)
+    }
+}
+
 @available(OpenSwiftUI_v1_0, *)
 extension Section: View, PrimitiveView where Parent: View, Content: View, Footer: View {
     public typealias Body = Never
@@ -56,7 +65,8 @@ extension Section: View, PrimitiveView where Parent: View, Content: View, Footer
 
     nonisolated public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
         let content = _GraphValue(SectionContent(section: view.value))
-        return .groupViewList(parent: view[\.header], footer: view[\.footer].value, inputs: inputs) { _, inputs in
+        let header = _GraphValue(SectionHeader(section: view.value))
+        return .groupViewList(parent: header, footer: view[\.footer].value, inputs: inputs) { _, inputs in
             Content?._makeViewList(view: content, inputs: inputs)
         }
     }

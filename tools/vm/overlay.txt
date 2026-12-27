@@ -540,6 +540,7 @@ build/userland/finch-swiftui-modifiers-test /usr/local/bin/finch-swiftui-modifie
 userland/tests/swiftui-modifiers.pixels /usr/local/share/finch/swiftui-modifiers.pixels
 build/userland/finch-swiftui-controls-test /usr/local/bin/finch-swiftui-controls-test
 userland/tests/swiftui-controls.pixels /usr/local/share/finch/swiftui-controls.pixels
+build/userland/finch-swiftui-accessibility-test /usr/local/bin/finch-swiftui-accessibility-test
 build/userland/finch-cf-classes-test /usr/local/bin/finch-cf-classes-test
 build/userland/finch-file-replace-test /usr/local/bin/finch-file-replace-test
 build/userland/finch-do-test /usr/local/bin/finch-do-test

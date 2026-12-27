@@ -180,22 +180,21 @@ extension View {
 
 @available(OpenSwiftUI_v3_0, *)
 extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
-    /// An attribute for assistive apps (Finch's accessibility doesn't carry custom ones).
+    /// An attribute for assistive apps, under a name of the app's own.
+    nonisolated private func customAttribute(_ name: String, _ value: AccessibilityCustomAttributes.Value) -> ModifiedContent<Content, AccessibilityAttachmentModifier> {
+        update(AccessibilityProperties.CustomAttributesKey.self, combining: AccessibilityCustomAttributes(name, value: value))
+    }
+
     nonisolated public func accessibilityCustomAttribute(_ name: String, value: String) -> ModifiedContent<Content, AccessibilityAttachmentModifier> {
-        self
+        customAttribute(name, .string(value))
     }
 
     nonisolated public func accessibilityCustomAttribute(_ name: String, value: Bool) -> ModifiedContent<Content, AccessibilityAttachmentModifier> {
-        self
+        customAttribute(name, .nsNumber(NSNumber(value: value)))
     }
 
     nonisolated public func accessibilityCustomAttribute(_ name: String, value: NSObject) -> ModifiedContent<Content, AccessibilityAttachmentModifier> {
-        self
-    }
-
-    nonisolated public func accessibilityCustomContent(_ labelKey: LocalizedStringKey, _ value: Text,
-                                                       importance: AXCustomContent.Importance = .default) -> ModifiedContent<Content, AccessibilityAttachmentModifier> {
-        self
+        customAttribute(name, .object(value))
     }
 }
 

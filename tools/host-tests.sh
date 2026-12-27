@@ -66,6 +66,7 @@ COMPARE=(
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
     "swiftui-controls-test|userland/tests/swiftui-controls.pixels"
+    "swiftui-accessibility-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
     "daemon-test|" "carbon-events-test|" "hid-test|devices" "hid-test|" "appleevents-test|"

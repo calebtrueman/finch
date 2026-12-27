@@ -157,3 +157,12 @@ extension Material {
 extension LayoutSubview {
     public var containerValues: ContainerValues { ContainerValues(base: proxy.traits ?? .init()) }
 }
+
+// MARK: - Groups of other content
+
+extension Group {
+    /// For SwiftUI's groups of rotor entries, table rows and the like.
+    package nonisolated init(_finchContent content: Content) {
+        self.init(_content: content)
+    }
+}

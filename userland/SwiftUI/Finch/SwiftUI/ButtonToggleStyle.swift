@@ -23,7 +23,6 @@ public struct ButtonToggleStyle: ToggleStyle {
             .stroke(isOn ? Color.accentColor.opacity(0.75) : Color.clear, lineWidth: 1)
             .allowsHitTesting(false))
         .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(Text(isOn ? "On" : "Off"))
     }
 }
 

@@ -35,6 +35,7 @@ public struct ScrollView<Content>: View where Content: View {
     @preconcurrency
     public var body: some View {
         _FinchScrollView(content: content, configuration: configuration)
+            ._finchAccessibilityContainer(.scrollArea)
     }
 }
 

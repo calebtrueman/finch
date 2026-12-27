@@ -1269,6 +1269,7 @@ extension _FocusableModifier: Sendable {}'''),
             environment.plist.override(with: environmentOverride.plist)
         }
         environment.focusBridge = focusBridge
+        environment.accessibilityEnabled = viewGraph.accessibilityEnabled
         viewGraph.setEnvironment(environment)'''),
     ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
      '''    package func `as`<T>(_ type: T.Type) -> T? {
@@ -1428,6 +1429,102 @@ extension _FocusableModifier: Sendable {}'''),
      '''        if window != nil {
             applyPreferredColorScheme()
             invalidateProperties([.transform, .safeArea])'''),
+    # the accessibility tree, given to AppKit (Finch/SwiftUI/AccessibilityNodes.swift)
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '    private var attachmentsStorage: [',
+     '    var attachmentsStorage: ['),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     'private struct AccessibilityAttachmentStorage',
+     'struct AccessibilityAttachmentStorage'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        if platformElement != nil {\n            // TODO: Apply platform properties and relationships to the element.\n            _openSwiftUIUnimplementedFailure()\n        }\n',
+     ''),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Resolve labeled-pair content in the relationship scope.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        return false\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Resolve explicit, child, and implicit activation points.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        .screen(_finchPoint(location))\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '    @objc func accessibilityFrameForRange(_ range: NSRange) -> CGRect {\n        // TODO: Resolve text bounds and convert them to screen coordinates.\n        _openSwiftUIUnimplementedFailure()\n',
+     '    @objc func accessibilityFrameForRange(_ range: NSRange) -> CGRect {\n        accessibilityFrame()\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Resolve the exposed text and extract the requested range.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        guard let text = resolvedPlainTextLabel, let range = Range(range, in: text) else { return nil }\n        return String(text[range])\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Schedule AccessibilityCore.ScreenChanged on the main queue.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        _finchScheduleLayoutChanged()\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Compute attachment notifications and post them on the main queue.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        _finchScheduleLayoutChanged()\n'),
+    ('SwiftUI/Accessibility/AccessibilityNode.swift',
+     '        // TODO: Schedule AccessibilityCore.ScreenChanged or LayoutChanged.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        _finchScheduleLayoutChanged()\n'),
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '        viewGraph.append(feature: FocusViewGraph(graph: viewGraph))\n',
+     '        viewGraph.append(feature: FocusViewGraph(graph: viewGraph))\n        viewGraph.append(feature: _FinchAccessibilityFeature())\n'),
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '    open override func updateConstraints() {\n',
+     '    open override func isAccessibilityElement() -> Bool { true }\n    open override func accessibilityRole() -> NSAccessibility.Role? { .group }\n    open override func accessibilitySubrole() -> NSAccessibility.Subrole? { .init(rawValue: "AXHostingView") }\n    open override func accessibilityChildren() -> [Any]? { _finchAccessibilityElements }\n\n    open override func updateConstraints() {\n'),
+    ('SwiftUI/Accessibility/Platform/AppKitAccessibility.swift',
+     '        // TODO: Resolve the next rotor entry and its platform item result.\n        _openSwiftUIUnimplementedFailure()\n',
+     '        _finchRotorResult(for: rotorInfo, going: direction, from: currentItem)\n'),
+    ('SwiftUI/Accessibility/Platform/AppKitAccessibility.swift',
+     '            // TODO: Resolve and prepare the rotor entry at token.index.\n            _openSwiftUIUnimplementedFailure()\n',
+     '            nil // entries are found and prepared when searched for, without tokens\n'),
+    ('SwiftUI/Accessibility/Platform/AppKitAccessibility.swift',
+     '            // TODO: Resolve the range of the prepared rotor entry at token.index.\n            _openSwiftUIUnimplementedFailure()\n',
+     '            nil\n'),
+    ('SwiftUI/Accessibility/Platform/AppKitAccessibility.swift',
+     '        node?.result(for: rotorInfo, going: searchParameters.searchDirection, from: searchParameters.currentItem)',
+     '        node?._finchRotorResult(for: rotorInfo, going: searchParameters.searchDirection, from: searchParameters.currentItem,\n                                filter: searchParameters.filterString)'),
+    ('SwiftUI/Accessibility/AccessibilityRotor.swift',
+     '    var id: Int?\n}',
+     '    var id: Int?\n    /// Finch: the entries, as they are when asked for\n    var _finchEntries: ((EnvironmentValues) -> [AccessibilityListRotorEntry])? = nil\n}'),
+    ('SwiftUI/View/Control/ProgressView/ProgressView.swift',
+     '        case let .custom(custom): custom\n',
+     '        case let .custom(custom):\n            custom._finchAccessibilityControl {\n                $0.role = .progressIndicator\n                if case let .absolute(fraction?, _) = custom.value {\n                    $0.value = AccessibilityValueStorage(AccessibilityProgressValue(percent: fraction))\n                }\n            }\n'),
+    ('SwiftUI/View/Control/Link/Link.swift',
+     '            label\n        }\n    }\n',
+     '            label\n        }\n        .accessibilityAddTraits(.isLink)\n    }\n'),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '            _openSwiftUIUnimplementedFailure()\n',
+     '            return text.resolveString(in: environment, with: .includeAccessibility, idiom: idiom)\n'),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '        separator: String = ", "\n    ) -> String? {\n        _openSwiftUIUnimplementedFailure()\n',
+     '        separator: String = ", "\n    ) -> String? {\n        let strings = texts.map {\n            textResolvedToPlainText($0, in: environment, updateResolvableAttributes: updateResolvableAttributes,\n                                    resolveSuffix: resolveSuffix, idiom: idiom)\n        }.filter { !$0.isEmpty }\n        return strings.isEmpty ? nil : strings.joined(separator: separator)\n'),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '        updateResolvableAttributes: Bool = true,\n        idiom: AnyInterfaceIdiom? = nil\n    ) -> NSAttributedString? {\n        _openSwiftUIUnimplementedFailure()\n',
+     "        updateResolvableAttributes: Bool = true,\n        idiom: AnyInterfaceIdiom? = nil\n    ) -> NSAttributedString? {\n        // the text alone: Finch's accessibility has no speech or style attributes\n        NSAttributedString(string: textResolvedToPlainText(text, in: environment, idiom: idiom))\n"),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '        includeResolvableAttributes: Bool = false\n    ) -> Bool {\n        _openSwiftUIUnimplementedFailure()\n',
+     '        includeResolvableAttributes: Bool = false\n    ) -> Bool {\n        false\n'),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '        separator: String = ", "\n    ) -> NSAttributedString? {\n        _openSwiftUIUnimplementedFailure()\n',
+     '        separator: String = ", "\n    ) -> NSAttributedString? {\n        textsResolvedToPlainText(texts, in: environment, resolveSuffix: resolveSuffix, idiom: idiom, separator: separator)\n            .map { NSAttributedString(string: $0) }\n'),
+    ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
+     '    convenience package init(axAttributedString: String) {\n        _openSwiftUIUnimplementedFailure()\n',
+     '    convenience package init(axAttributedString: String) {\n        self.init(string: axAttributedString)\n'),
+    # Finch has no list of the symbols' names in words: images of them go by the symbol's name
+    ('SwiftUICore/Accessibility/AccessibilityCore.swift',
+     '''        let description = soft_AXSSAccessibilityDescriptionForSymbolName(
+            symbolName,
+            environment.locale.identifier
+        )
+        guard !description.isEmpty else {
+            return nil
+        }
+        return description.capitalized(with: environment.locale)
+''',
+     '''        return nil
+'''),
+    ('SwiftUI/View/Text/Text+Accessibility.swift',
+     '''        static let comma = Text(
+            "comma",
+            tableName: "Localizable",
+            bundle: .openSwiftUI
+        )''',
+     '        static let comma = Text(verbatim: ", ")'),
 ]
 
 

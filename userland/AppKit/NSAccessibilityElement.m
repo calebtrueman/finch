@@ -290,7 +290,13 @@ FinchAccessibilityResolve(Class cls, SEL sel)
 {
     if ((self = [super init])) {
         _type = type;
-        _label = @"";
+        /* the types' names, by number (NSAccessibilityCustomRotorType's) */
+        static NSString *const names[] = {
+            @"Custom", @"", @"Annotation", @"Bold Text", @"Heading", @"Heading 1", @"Heading 2", @"Heading 3",
+            @"Heading 4", @"Heading 5", @"Heading 6", @"Image", @"Italic Text", @"Landmark", @"Link", @"List",
+            @"Misspelled", @"Table", @"Text Field", @"Underline Text", @"Visited Link", @"Audiograph",
+        };
+        _label = type >= 0 && type < (NSInteger)(sizeof(names) / sizeof(*names)) ? names[type] : @"";
         _searchDelegate = delegate;
     }
     return self;

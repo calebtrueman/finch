@@ -30,6 +30,7 @@ public struct Button<Label>: View where Label: View {
     @preconcurrency
     public var body: some View {
         _FinchStyledButton(configuration: PrimitiveButtonStyleConfiguration(role: role, action: action), label: label)
+            ._finchAccessibilityButton(action: action)
     }
 }
 

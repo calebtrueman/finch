@@ -59,6 +59,7 @@ struct _FinchDefaultGroupBoxStyle: GroupBoxStyle {
         VStack(alignment: .leading, spacing: 4) {
             configuration.label
                 .font(.system(size: 11))
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
                 configuration.content
             }
@@ -118,6 +119,7 @@ public struct GroupBox<Label, Content>: View where Label: View, Content: View {
         return styled
             .viewAlias(GroupBoxStyleConfiguration.Label.self) { label }
             .viewAlias(GroupBoxStyleConfiguration.Content.self) { content }
+            .accessibilityElement(children: .contain)
     }
 }
 

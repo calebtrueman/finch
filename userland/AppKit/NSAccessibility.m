@@ -42,9 +42,32 @@ NSAccessibilityRoleDescription(NSAccessibilityRole role, NSAccessibilitySubrole 
 {
     if (!role)
         return nil;
-    if ([subrole isEqualToString:NSAccessibilitySwitchSubrole])
-        return @"switch";
-    /* "AXButton" -> "button" */
+    /* subroles with a name of their own, then roles not called by theirs */
+    static NSDictionary<NSString *, NSString *> *subroles, *roles;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        subroles = [@{
+            @"AXSwitch" : @"switch", @"AXToggle" : @"toggle button", @"AXTabButton" : @"tab",
+            @"AXCloseButton" : @"close button", @"AXMinimizeButton" : @"minimize button",
+            @"AXZoomButton" : @"zoom button", @"AXToolbarButton" : @"toolbar button",
+            @"AXFullScreenButton" : @"full screen button", @"AXSortButton" : @"sort button",
+            @"AXSecureTextField" : @"secure text field", @"AXSearchField" : @"search text field",
+            @"AXIncrementArrow" : @"increment arrow button", @"AXDecrementArrow" : @"decrement arrow button",
+            @"AXTableRow" : @"table row", @"AXOutlineRow" : @"outline row",
+            @"AXStandardWindow" : @"standard window", @"AXDialog" : @"dialog",
+            @"AXSystemDialog" : @"system dialog", @"AXFloatingWindow" : @"floating window",
+            @"AXContentList" : @"content list", @"AXDefinitionList" : @"definition list",
+            @"AXTimeline" : @"time line",
+        } retain];
+        roles = [@{
+            @"AXStaticText" : @"text", @"AXTextArea" : @"text entry area", @"AXCheckBox" : @"checkbox",
+            @"AXIncrementor" : @"stepper", @"AXSystemWide" : @"system wide element",
+        } retain];
+    });
+    NSString *known = (subrole ? subroles[subrole] : nil) ?: roles[role];
+    if (known)
+        return known;
+    /* "AXPopUpButton" -> "pop up button" */
     NSString *r = [role hasPrefix:@"AX"] ? [role substringFromIndex:2] : role;
     NSMutableString *out = [NSMutableString string];
     for (NSUInteger i = 0; i < [r length]; i++) {

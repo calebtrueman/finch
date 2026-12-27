@@ -144,12 +144,17 @@ public struct Gauge<Label, CurrentValueLabel, BoundsLabel, MarkedValueLabels>: V
     public var body: some View {
         let span = bounds.upperBound - bounds.lowerBound
         let fraction = span == 0 ? 0 : min(max((value - bounds.lowerBound) / span, 0), 1)
+        // one element, named by the labels
         style.makeBody(GaugeStyleConfiguration(
             value: fraction,
             label: AnyView(label),
             currentValueLabel: currentValueLabel is EmptyView ? nil : AnyView(currentValueLabel),
             minimumValueLabel: minimumValueLabel is EmptyView ? nil : AnyView(minimumValueLabel),
             maximumValueLabel: maximumValueLabel is EmptyView ? nil : AnyView(maximumValueLabel)))
+            ._finchAccessibilityControl {
+                $0.role = .unknown
+                $0.value = AccessibilityValueStorage(AccessibilityProgressValue(percent: value))
+            }
     }
 }
 
