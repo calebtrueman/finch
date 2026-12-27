@@ -263,6 +263,21 @@ API_UNAVAILABLE_END
         self.assertTrue(coverage.swift_module_item_present(check, {check["usr"]}, set()))
         self.assertFalse(coverage.swift_module_item_present(check, set(), set()))
 
+    def test_swift_without_a_symbol_in_apples_library_follows_its_type(self):
+        def item(usr, kind, present=False, **more):
+            return {"check": {"type": "swift", "usr": usr, "mangled": "$" + usr[0] + usr[2:],
+                              "kind": kind, "accessors": [], **more}, "present": present}
+        there, gone = item("s:3Foo3BarV", "Struct", True), item("s:3Foo3BazV", "Struct")
+        alias, orphan = item("s:3Foo3BarV1Aa", "TypeAlias"), item("s:3Foo3BazV1Aa", "TypeAlias")
+        client = item("s:3Foo3BarV3runyyF", "Func", inlined=True)
+        real = item("s:3Foo3BarV4stopyyF", "Func")
+        apple = {"_$s3Foo3BarVMn", "_$s3Foo3BazVMn", "_$s3Foo3BarV4stopyyF"}
+        normalized = {coverage.normalized_swift_symbol(symbol) for symbol in apple}
+        items = [there, gone, alias, orphan, client, real]
+        coverage.settle_symbolless_swift(items, "Foo", {"_$s3Foo3BarVMn"},
+                                         (apple, normalized, sorted(normalized)))
+        self.assertEqual([entry["present"] for entry in items], [True, False, True, False, True, False])
+
     def test_behavior_results_set_item_ids(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

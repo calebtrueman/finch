@@ -908,6 +908,55 @@ def swift_symbol_present(check, exports, normalized_exports=None, sorted_exports
     return False
 
 
+def apple_has_no_symbol(check, apple_exports):
+    """A Swift declaration that Apple's own library exports nothing for: a type alias, an associated
+    type, a case of a frozen enum, a body compiled into every client."""
+    if check.get("kind") in ("TypeAlias", "AssociatedType") or check.get("inlined"):
+        return True
+    if check.get("kind") in ("Class", "Struct", "Enum", "Protocol"):
+        return False
+    return bool(apple_exports) and not swift_symbol_present(check, *apple_exports)
+
+
+def settle_symbolless_swift(items, module, exports, apple_exports):
+    """Count declarations without a symbol by the type they are declared in.
+
+    Apps compile against Apple's SDK, so such a declaration works once what it is part of
+    is there: its enclosing type (the longest declared USR it extends), or, for an extension
+    of another module's type, any Swift of the framework's own."""
+    types = {item["check"]["usr"]: item for item in items
+             if item["check"]["type"] == "swift" and
+             item["check"].get("kind") in ("Class", "Struct", "Enum", "Protocol")}
+    own = any(re.match(r"_?\$s(\d+)%s" % re.escape(module), symbol) or
+              ("%d%s" % (len(module), module)) in symbol for symbol in exports)
+    if not own:
+        return
+    for item in items:
+        check = item["check"]
+        if (check["type"] != "swift" or item["present"] or item.get("reexported") or
+                not apple_has_no_symbol(check, apple_exports)):
+            continue
+        usr = check["usr"]
+        owner = next((types[usr[:end]] for end in range(len(usr) - 1, 2, -1) if usr[:end] in types), None)
+        item["present"] = owner is None or owner["present"]
+
+
+def settle_undeclared_objc(items, spec):
+    """Informal protocols (categories of NSObject that nothing implements) and protocols
+    Apple's library carries no metadata for aren't missing from Finch's."""
+    asked = [item for item in items if not item["present"] and
+             (item["check"]["type"].startswith("protocol") or
+              item["check"]["type"] == "method" and item["check"]["name"] == "NSObject")]
+    binary = Path("/System/Library/Frameworks") / spec["relative_path"] / spec["name"]
+    if not asked:
+        return
+    answers, error = objc_responses(spec, asked, binary, None)
+    if error:
+        return
+    for item in asked:
+        item["present"] = answers.get(item["id"]) is False
+
+
 def swift_module_item_present(check, own_usrs, exports, normalized_exports=None, sorted_exports=None):
     """Compare a Swift declaration from Finch's module with its emitted ABI symbols."""
     if check["usr"] not in own_usrs:
@@ -1034,6 +1083,10 @@ def objc_responses(spec, items, binary, build_root):
             lines.extend(queries)
             item_queries[item["id"]] = queries
     env = os.environ.copy()
+    if build_root is None:   # Apple's own framework, as the host loads it
+        env = {key: value for key, value in env.items() if not key.startswith("DYLD_")}
+        result = command([str(RESPONDER), str(binary)], input="\n".join(lines) + "\n", env=env)
+        return read_responses(runtime_items, item_queries, result)
     system = build_root / "System/Library"
     env["DYLD_FRAMEWORK_PATH"] = ":".join(str(p) for p in (
         system / "Frameworks", system / "PrivateFrameworks",
@@ -1056,6 +1109,10 @@ def objc_responses(spec, items, binary, build_root):
         ) if path.is_dir())
         env["FINCH_THEME"] = "Classic"
         result = command([str(RESPONDER), str(binary)], input="\n".join(lines) + "\n", env=env)
+    return read_responses(runtime_items, item_queries, result)
+
+
+def read_responses(runtime_items, item_queries, result):
     if result.returncode:
         return {item["id"]: False for item in runtime_items}, \
             (result.stderr or result.stdout).strip()[-1400:] or f"the responder exited with status {result.returncode}"
@@ -1522,13 +1579,15 @@ def main(argv=None):
                 exports |= reexported_exports(binary, args.build_root)
             normalized_exports = {normalized_swift_symbol(symbol) for symbol in exports}
             sorted_exports = sorted(normalized_exports)
+            # (a symbol bound to a framework is found in what it re-exports too)
+            linkable = exports | (reexported_exports(binary, args.build_root) if binary else set())
             objc_answers, objc_error = objc_responses(spec, items, binary, args.build_root)
             if objc_error:
                 errors.append(f"Finch runtime and re-export checks: {objc_error}")
             for item in items:
                 check = item["check"]
                 if check["type"] == "symbol":
-                    item["present"] = check["symbol"] in exports or (
+                    item["present"] = check["symbol"] in linkable or (
                         item.get("reexported") and objc_answers.get(item["id"], False))
                 elif check["type"] == "swift":
                     if item.get("reexported") and spec["kind"] == "framework":
@@ -1576,6 +1635,13 @@ def main(argv=None):
                     if item["check"]["type"] == "swift" and not item["present"]:
                         item["present"] = swift_symbol_present(
                             item["check"], (), reexported_swift_symbols, reexported_swift_sorted)
+            if binary and spec["kind"] == "framework":
+                if spec["id"] not in finch_modules and spec.get("tbd"):
+                    apple = spec.get("tbd_data") or tbd_exports(spec["tbd"])
+                    symbols = {normalized_swift_symbol(symbol) for symbol in apple["symbols"]}
+                    settle_symbolless_swift(items, spec.get("module", spec["name"]), exports,
+                                            (apple["symbols"], symbols, sorted(symbols)))
+                settle_undeclared_objc(items, spec)
             missing = sum(not item["present"] for item in items)
             status = "complete" if not errors and items else ("empty" if not errors else "incomplete")
             total = len(items)
