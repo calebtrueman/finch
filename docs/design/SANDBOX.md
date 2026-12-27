@@ -48,13 +48,17 @@ Measured on macOS 26.4 with rules that deny everything of a kind, and followed b
 - `system-socket` isn't asked for IPv4, IPv6 and UNIX sockets. What they connect, send or bind to is, and
   so is a number rule on `socket`, as above.
 - A datagram sent with an address is `network-outbound`, as a connect is.
+- `file-ioctl` isn't asked about reading a terminal's settings or size, or how much there is to read, and an
+  `ioctl` on a socket or pipe has no operation.
+- An extension for an IOKit class opens user clients and services of that class. A sandboxed program can issue
+  one only for a class it may open itself; macOS asks for `iokit-issue-extension` alone.
 - `(remote tcp "*:443")`, `(local udp)` and the like match a socket's family, type and address. The local
   address is the one the socket is bound to. The host is `*` or `localhost`: 127.0.0.1, ::1, and the
   unspecified 0.0.0.0 and `::`. As on macOS, `::ffff:127.0.0.1` isn't `localhost`, so a rule that denies
   only `localhost` doesn't stop it. `unix-socket` never matches yet.
 
 macOS leaves some more calls alone, which Finch still refuses where a profile denies them, since its policy has
-no check that covers them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`, `ioctl`,
+no check that covers them: System V IPC, `clonefileat`, `revoke`, `searchfs`, `fsctl`,
 `mount`, `setpriority`, `sem_open` and a few others the source lists.
 
 On macOS this filter works in `(version 1)` profiles too; in Finch only in `(version 2)` ones.

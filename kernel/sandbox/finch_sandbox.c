@@ -40,6 +40,8 @@
 #include <sys/codesign.h>
 #include <sys/un.h>
 #include <sys/syscall.h>
+#include <sys/filio.h>
+#include <sys/ttycom.h>
 #include <netinet/in.h>
 
 #include <kern/locks.h>
@@ -221,7 +223,8 @@ finch_sb_report(proc_t p, const struct fsb_request *r, uint32_t rule_flags)
 /*
  * (extension "class"): does one of the caller's extensions of that class cover
  * the request? A file extension covers its path and everything below it; a
- * Mach one its service; a generic one any request.
+ * Mach one its service; an IOKit one a user client or a service of its class; a
+ * generic one any request.
  */
 static bool
 finch_sb_extension_covers(const void *arg, const char *extension_class, size_t length,
@@ -237,7 +240,10 @@ finch_sb_extension_covers(const void *arg, const char *extension_class, size_t l
 		if (x->type == FINCH_SANDBOX_EXTENSION_GENERIC) {
 			return true;
 		}
-		int field = x->type == FINCH_SANDBOX_EXTENSION_MACH ? FSB_F_GLOBAL_NAME : FSB_F_PATH;
+		int field = x->type == FINCH_SANDBOX_EXTENSION_MACH ? FSB_F_GLOBAL_NAME :
+		    x->type != FINCH_SANDBOX_EXTENSION_IOKIT ? FSB_F_PATH :
+		    r->op == FSB_OP_IOKIT_OPEN_SERVICE ? FSB_F_IOKIT_REGISTRY_ENTRY_CLASS :
+		    FSB_F_IOKIT_USER_CLIENT_CLASS;
 		if ((r->strings_present & (1u << field)) == 0) {
 			continue;
 		}
@@ -588,7 +594,7 @@ finch_sandbox_profile_request(proc_t p, user_addr_t arg)
  * every system call they don't list, and count on this.
  *
  * Measured on macOS 26.4, one operation at a time. macOS leaves some more calls
- * alone (clonefileat, ioctl, sem_open, System V IPC, mount, setpriority and a
+ * alone (clonefileat, sem_open, System V IPC, mount, setpriority and a
  * few others). They aren't here, as this policy has no check that covers them.
  */
 #define FINCH_SB_ANY_OP		FSB_NONE	/* no operation: never refused by number */
@@ -650,7 +656,8 @@ static const struct {
 	    FSB_OP_IPC_POSIX_SHM_READ_DATA, FSB_OP_IPC_POSIX_SHM_WRITE_CREATE, FSB_OP_IPC_POSIX_SHM_WRITE_DATA } },
 	{ SYS_close_nocancel, { FSB_OP_FILE_READ_DATA, FSB_OP_FILE_WRITE_CREATE, FSB_OP_FILE_WRITE_DATA,
 	    FSB_OP_IPC_POSIX_SHM_READ_DATA, FSB_OP_IPC_POSIX_SHM_WRITE_CREATE, FSB_OP_IPC_POSIX_SHM_WRITE_DATA } },
-	/* checked where they act, or only about the process itself */
+	/* checked where they act (ioctl by file-ioctl, for files), or only about the process itself */
+	{ SYS_ioctl, { FINCH_SB_ANY_OP } },
 	{ SYS_link, { FINCH_SB_ANY_OP } },
 	{ SYS_linkat, { FINCH_SB_ANY_OP } },
 	{ SYS_kill, { FINCH_SB_ANY_OP } },
@@ -1090,7 +1097,7 @@ finch_sandbox_extension_issue(proc_t p, user_addr_t arg)
 	}
 	if (request.version != FINCH_SANDBOX_ABI_VERSION || request.size != sizeof(request) ||
 	    (request.type != FINCH_SANDBOX_EXTENSION_FILE && request.type != FINCH_SANDBOX_EXTENSION_MACH &&
-	    request.type != FINCH_SANDBOX_EXTENSION_GENERIC) || request.extension_class == 0 ||
+	    request.type != FINCH_SANDBOX_EXTENSION_IOKIT && request.type != FINCH_SANDBOX_EXTENSION_GENERIC) || request.extension_class == 0 ||
 	    request.token == 0 || request.token_size == 0) {
 		return EINVAL;
 	}
@@ -1141,6 +1148,23 @@ finch_sandbox_extension_issue(proc_t p, user_addr_t arg)
 			if (error == 0 && finch_sb_names_write(extension_class)) {
 				fsb_request_init(&r, FSB_OP_FILE_WRITE_DATA);
 				fsb_request_string(&r, FSB_F_PATH, resolved, strnlen(resolved, MAXPATHLEN));
+				error = finch_sb_decide(label, &r, true);
+			}
+		} else if (request.type == FINCH_SANDBOX_EXTENSION_IOKIT) {
+			/* The extension opens the class as a client and as a service, so the
+			   issuer needs both: profiles often leave services alone. (macOS asks
+			   for iokit-issue-extension only.) */
+			size_t n = strnlen(resolved, MAXPATHLEN);
+			fsb_request_init(&r, FSB_OP_IOKIT_ISSUE_EXTENSION);
+			error = finch_sb_decide(label, &r, true);
+			if (error == 0) {
+				fsb_request_init(&r, FSB_OP_IOKIT_OPEN_USER_CLIENT);
+				fsb_request_string(&r, FSB_F_IOKIT_USER_CLIENT_CLASS, resolved, n);
+				error = finch_sb_decide(label, &r, true);
+			}
+			if (error == 0) {
+				fsb_request_init(&r, FSB_OP_IOKIT_OPEN_SERVICE);
+				fsb_request_string(&r, FSB_F_IOKIT_REGISTRY_ENTRY_CLASS, resolved, n);
 				error = finch_sb_decide(label, &r, true);
 			}
 		} else {
@@ -1788,15 +1812,22 @@ finch_sandbox_vnode_check_listextattr(kauth_cred_t cred, struct vnode *vp,
 }
 
 static int
-finch_sandbox_vnode_check_ioctl(kauth_cred_t cred, struct vnode *vp,
+finch_sandbox_vnode_check_ioctl(kauth_cred_t cred __unused, struct vnode *vp,
     struct label *vlabel __unused, unsigned long cmd)
 {
-	intptr_t label = finch_sb_label(cred);
+	/* The caller's: ioctl() passes the credential the file was opened with,
+	   which may be from before the process entered its sandbox. */
+	intptr_t label = finch_sb_current();
 	struct fsb_request r;
 	char *path;
 	int error;
 
 	if (finch_sb_profile_of(label) == NULL) {
+		return 0;
+	}
+	/* As on macOS, asking for a terminal's settings (isatty does) or size, or
+	   how much there is to read, needs no permission. */
+	if (cmd == TIOCGETA || cmd == TIOCGWINSZ || cmd == FIONREAD) {
 		return 0;
 	}
 	error = finch_sb_file_request(&r, FSB_OP_FILE_IOCTL, vp, NULLVP, NULL, &path);

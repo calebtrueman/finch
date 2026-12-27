@@ -17,7 +17,10 @@
 #include <string.h>
 #include <netinet/in.h>
 #include <sys/mman.h>
+#include <IOKit/IOKitLib.h>
 #include <sys/acl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>
@@ -277,6 +280,73 @@ numbers_alone(void)
 	close(before);
 }
 
+char *sandbox_extension_issue_iokit_registry_entry_class(const char *, const char *, uint32_t);
+int64_t sandbox_extension_consume(const char *);
+
+/* An extension for an IOKit class opens user clients of that class, and no others. */
+static int
+open_surface_root(void)
+{
+	io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching("IOSurfaceRoot"));
+	io_connect_t connection = 0;
+	if (service == 0) {
+		return -1;
+	}
+	int r = IOServiceOpen(service, mach_task_self(), 0, &connection);
+	if (connection != 0) {
+		IOServiceClose(connection);
+	}
+	return r;
+}
+
+static char *client_token, *other_token;
+
+static void
+iokit_extensions(void)
+{
+	if (open_surface_root() == -1) {
+		printf("(no IOSurfaceRoot here)\n");
+		return;
+	}
+	if (apply("(version 1)(allow default)(deny iokit-open-user-client)(allow iokit-open-user-client (extension \"my.ext\"))") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(open_surface_root() == kIOReturnNotPermitted, "a user client is refused");
+	CHECK(sandbox_extension_consume(other_token) >= 0 && open_surface_root() == kIOReturnNotPermitted,
+	    "an extension for another class doesn't open it");
+	CHECK(sandbox_extension_consume(client_token) >= 0 && open_surface_root() == 0, "one for its class does");
+}
+
+static void
+iokit_extension_issuing(void)
+{
+	if (apply("(version 1)(allow default)(deny iokit-issue-extension)") != 0) {
+		failures++;
+		return;
+	}
+	char *t = sandbox_extension_issue_iokit_registry_entry_class("my.ext", "IOSurfaceRootUserClient", 0);
+	CHECK(t == NULL && errno == EPERM, "issuing one needs iokit-issue-extension");
+}
+
+/* An ioctl on a socket isn't refused by number; one on a file is file-ioctl's to decide. */
+static void
+ioctls(void)
+{
+	int master = posix_openpt(O_RDWR | O_NOCTTY), n = 0;
+	int terminal = grantpt(master) == 0 && unlockpt(master) == 0 ? open(ptsname(master), O_RDWR | O_NOCTTY) : -1;
+	struct termios settings;
+	CHECK(ioctl(terminal, TIOCGETA, &settings) == 0, "a terminal's settings are read without a sandbox");
+	if (apply("(version 2)(allow default)(deny file-ioctl)(deny syscall-unix (syscall-number SYS_ioctl))") != 0) {
+		failures++;
+		return;
+	}
+	int s = socket(AF_INET, SOCK_DGRAM, 0);
+	CHECK(ioctl(s, FIONREAD, &n) == 0, "an ioctl on a socket works");
+	CHECK(ioctl(terminal, TIOCGETA, &settings) == 0 && isatty(terminal), "a terminal's settings are still read");
+	CHECK(ioctl(terminal, TIOCSETA, &settings) != 0 && errno == EPERM, "but not changed");
+}
+
 /* A datagram with an address needs no connect, but the same permission. */
 static void
 datagrams(void)
@@ -434,6 +504,12 @@ main(void)
 	in_child("system call filter", syscall_filter);
 	in_child("network calls", network_calls);
 	in_child("system calls by number alone", numbers_alone);
+	client_token = sandbox_extension_issue_iokit_registry_entry_class("my.ext", "IOSurfaceRootUserClient", 0);
+	other_token = sandbox_extension_issue_iokit_registry_entry_class("my.ext", "SomeOtherUserClient", 0);
+	CHECK(client_token != NULL && other_token != NULL, "IOKit extensions are issued");
+	in_child("IOKit extensions", iokit_extensions);
+	in_child("issuing IOKit extensions", iokit_extension_issuing);
+	in_child("ioctl", ioctls);
 	in_child("datagrams", datagrams);
 	in_child("addresses", addresses);
 	in_child("access lists", access_lists);

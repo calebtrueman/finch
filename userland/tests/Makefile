@@ -283,7 +283,7 @@ $(OUT)/finch-sandbox-enforcement-proof-test: sandbox-enforcement-proof-test.c
 # Guest-only: Finch's compiled profiles end to end (libsandbox, FinchSandbox).
 $(OUT)/finch-sandbox-profile-test: sandbox-profile-test.c jit.entitlements
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -idirafter ../../build/sdk/include -o $@ $<
+	$(CC) $(CFLAGS) -idirafter ../../build/sdk/include -o $@ $< -framework IOKit
 	codesign -f -s - --entitlements jit.entitlements $@
 
 $(OUT)/finch-sandbox-request-test: sandbox-request-test.c ../../kernel/include/finch_sandbox_abi.h

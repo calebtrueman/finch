@@ -94,8 +94,9 @@ struct finch_sandbox_query_request {
 /*
  * Call 0x104: issue an extension token, a string the kernel signs. type is
  * FINCH_SANDBOX_EXTENSION_FILE (data a path, resolved by the kernel),
- * _MACH (a global service name) or _GENERIC (no data). A sandboxed issuer may
- * issue a file or Mach extension only for what its own profile allows. When
+ * _MACH (a global service name), _IOKIT (the class of a user client or a
+ * service) or _GENERIC (no data). A sandboxed issuer may issue one, but for a
+ * generic one, only for what its own profile allows. When
  * target_pid isn't 0 only that process (with target_pidversion, if not 0) can
  * consume it. The token (NUL-terminated) goes to token, of token_size bytes.
  */
@@ -114,6 +115,7 @@ struct finch_sandbox_extension_issue_request {
 
 #define FINCH_SANDBOX_EXTENSION_FILE 0u
 #define FINCH_SANDBOX_EXTENSION_MACH 1u
+#define FINCH_SANDBOX_EXTENSION_IOKIT 2u
 #define FINCH_SANDBOX_EXTENSION_GENERIC 3u
 /* Don't resolve the path's last component (SANDBOX_EXTENSION_NOFOLLOW). */
 #define FINCH_SANDBOX_EXTENSION_NOFOLLOW 0x20u
