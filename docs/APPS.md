@@ -87,28 +87,19 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 
 | Missing | Apps blocked | Kind |
 |---|---|---|
-| AppIntents | 21 | 3123 symbols short |
-| ContactsUI | 18 | no image |
-| AppKit | 17 | 82 symbols short |
-| SwiftUI | 17 | 501 symbols short |
-| CoreSpotlight | 16 | no image |
+| SwiftUI | 15 | 324 symbols short |
 | WebKit | 15 | no image |
+| AppIntents | 14 | 313 symbols short |
+| AppKit | 14 | 65 symbols short |
 | UIKit | 14 | no image |
-| Foundation | 12 | 28 symbols short |
-| LinkPresentation | 12 | no image |
 | AppleMediaServices | 11 | no image |
 | AuthKit | 11 | no image |
-| Intents | 11 | no image |
 | OnBoardingKit | 11 | no image |
 | SwiftUI | 11 | no image |
-| AVFoundation | 10 | 71 symbols short |
-| AVKit | 10 | no image |
-| Accelerate | 10 | no image |
-| CloudKit | 10 | no image |
-| CoreServices | 9 | 73 symbols short |
+| ContactsUI | 9 | 32 symbols short |
 | CrashReporterSupport | 9 | no image |
-| CoreGraphics | 8 | 50 symbols short |
-| CoreText | 8 | 17 symbols short |
+| ContactsUI | 8 | no image |
+| CoreServices | 8 | 65 symbols short |
 | MapKit | 8 | no image |
 | RecapPerformanceTesting | 8 | no image |
 | TelephonyUtilities | 8 | no image |
@@ -117,51 +108,48 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | AppAnalytics | 7 | no image |
 | AppSupportUI | 7 | no image |
 | AppleAccount | 7 | no image |
-| ApplicationServices | 7 | 16 symbols short |
-| CoreData | 7 | no image |
 | CoreSuggestions | 7 | no image |
-| PDFKit | 7 | no image |
-| _AppIntents_AppKit | 7 | no image |
+| Foundation | 7 | 9 symbols short |
 | _LocationEssentials | 7 | no image |
+| CoreGraphics | 6 | 40 symbols short |
 | CoreTelephony | 6 | no image |
 | GeoServices | 6 | no image |
-| MediaPlayer | 6 | no image |
+| LinkPresentation | 6 | no image |
+| LinkPresentation | 6 | 16 symbols short |
 | MediaRemote | 6 | no image |
 | MediaToolbox | 6 | no image |
 | PhotosFormats | 6 | no image |
 | StoreKit | 6 | no image |
-| Symbols | 6 | no image |
 | ViewBridge | 6 | no image |
-| _AppIntents_SwiftUI | 6 | no image |
 | _AppIntents_UIKit | 6 | no image |
-| libsqlite3.dylib | 6 | no image |
+| AVFoundation | 5 | 9 symbols short |
 | AVRouting | 5 | no image |
 | AddressBook | 5 | no image |
+| ApplicationServices | 5 | 14 symbols short |
 | AssistantServices | 5 | no image |
 | AuthKitUI | 5 | no image |
+| CloudKit | 5 | 324 symbols short |
 | ContactsAutocompleteUI | 5 | no image |
 | CoreRecents | 5 | no image |
-| CryptoKit | 5 | no image |
+| CoreText | 5 | 7 symbols short |
 | DataDetectorsCore | 5 | 10 symbols short |
 | FamilyCircle | 5 | no image |
-| ImageIO | 5 | 22 symbols short |
 | JavaScriptCore | 5 | no image |
 | JetEngine | 5 | no image |
+| MediaPlayer | 5 | no image |
 | MessageUI | 5 | no image |
-| Network | 5 | 34 symbols short |
 | Photos | 5 | no image |
 | PhotosUI | 5 | no image |
 | Quartz | 5 | 21 symbols short |
 | RecapPerformanceTesting | 5 | 5 symbols short |
-| SecurityInterface | 5 | no image |
 | ShareSheet | 5 | no image |
 | TCC | 5 | no image |
 | TipKit | 5 | no image |
-| VideoToolbox | 5 | no image |
 | libAccessibility.dylib | 5 | no image |
 | libswiftCoreMedia.dylib | 5 | no image |
 | AOSAccounts | 4 | no image |
 | AOSUI | 4 | no image |
+| AVKit | 4 | 30 symbols short |
 | AppleMediaServicesUI | 4 | no image |
 | ApplePushService | 4 | no image |
 | AskPermission | 4 | no image |
@@ -171,7 +159,6 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | Coherence | 4 | no image |
 | CommunicationsFilter | 4 | no image |
 | ContactsAutocomplete | 4 | no image |
-| CoreFoundation | 4 | 11 symbols short |
 | CorePhoneNumbers | 4 | no image |
 | DataDetectors | 4 | no image |
 | EventKit | 4 | no image |
@@ -179,14 +166,12 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | GraphicsServices | 4 | no image |
 | IDS | 4 | no image |
 | IMCore | 4 | no image |
+| Intents | 4 | 7 symbols short |
 | IntlPreferences | 4 | no image |
 | JetUI | 4 | no image |
 | ManagedConfiguration | 4 | no image |
-| MediaAccessibility | 4 | no image |
-| MetalKit | 4 | no image |
 | NaturalLanguage | 4 | no image |
 | PencilKit | 4 | no image |
-| QuartzCore | 4 | 6 symbols short |
 | RunningBoardServices | 4 | no image |
 | SceneKit | 4 | no image |
 | SharedWithYou | 4 | no image |
@@ -203,22 +188,20 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | _MapKit_SwiftUI | 4 | no image |
 | iTunesCloud | 4 | no image |
 | login | 4 | no image |
+| AVKit | 3 | no image |
 | AccessibilityUtilities | 3 | no image |
 | AggregateDictionary | 3 | no image |
-| AuthenticationServices | 3 | no image |
 | BackBoardServices | 3 | no image |
 | BaseBoard | 3 | no image |
 | CalendarUI | 3 | no image |
-| Carbon | 3 | 18 symbols short |
+| Carbon | 3 | 16 symbols short |
 | CollectionsInternal | 3 | no image |
 | ContactsFoundation | 3 | no image |
 | ConversationKit | 3 | no image |
-| CoreAudio | 3 | 7 symbols short |
 | CoreCDPUI | 3 | no image |
 | CoreDuet | 3 | no image |
 | CoreEmoji | 3 | no image |
-| CoreMedia | 3 | 23 symbols short |
-| CoreSymbolication | 3 | no image |
+| CoreMedia | 3 | 21 symbols short |
 | CoreUtils | 3 | no image |
 | EmailAddressing | 3 | no image |
 | FeedbackService | 3 | no image |
@@ -247,7 +230,6 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | _IconServices_SwiftUI | 3 | no image |
 | iCalendar | 3 | no image |
 | iTunesLibrary | 3 | no image |
-| libswiftAVFoundation.dylib | 3 | no image |
 | libswiftNaturalLanguage.dylib | 3 | no image |
 | AMPDesktopUI | 2 | no image |
 | AMPDevices | 2 | no image |
@@ -264,7 +246,6 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | AsyncAlgorithmsInternal | 2 | no image |
 | AudioToolbox | 2 | 9 symbols short |
 | AudioToolboxCore | 2 | no image |
-| AudioUnit | 2 | no image |
 | Backup | 2 | no image |
 | CFNetwork | 2 | 72 symbols short |
 | CPAnalytics | 2 | no image |
@@ -281,12 +262,13 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | CommunicationTrust | 2 | no image |
 | CommunicationsUI | 2 | no image |
 | ContactsUICore | 2 | no image |
-| CoreBluetooth | 2 | no image |
+| CoreBluetooth | 2 | 7 symbols short |
+| CoreFoundation | 2 | 2 symbols short |
 | CoreMediaIO | 2 | no image |
 | CoreRecognition | 2 | no image |
 | CoreRoutine | 2 | no image |
+| CoreSpotlight | 2 | 2 symbols short |
 | CoreSuggestionsUI | 2 | no image |
-| CryptoTokenKit | 2 | no image |
 | DiskImages | 2 | no image |
 | DiskManagement | 2 | no image |
 | ExtensionFoundation | 2 | no image |
@@ -307,6 +289,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | HealthKit | 2 | no image |
 | IASUtilities | 2 | no image |
 | IOKit | 2 | 15 symbols short |
+| ImageIO | 2 | 5 symbols short |
 | ImagePlayground | 2 | no image |
 | IntentsCore | 2 | no image |
 | LiveCommunicationKit | 2 | no image |
@@ -314,6 +297,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | LoginUIKit | 2 | no image |
 | MarkupUI | 2 | no image |
 | MessagesKit | 2 | no image |
+| Metal | 2 | 2 symbols short |
 | MobileAsset | 2 | 2 symbols short |
 | MobileKeyBag | 2 | no image |
 | ModelIO | 2 | no image |
@@ -338,6 +322,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | PreferencePanes | 2 | no image |
 | PrintingPrivate | 2 | no image |
 | ProtocolBuffer | 2 | no image |
+| QuartzCore | 2 | 2 symbols short |
 | QuickLookUI | 2 | 2 symbols short |
 | RTCReporting | 2 | no image |
 | ReminderKit | 2 | no image |
@@ -358,12 +343,10 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | TeaDB | 2 | no image |
 | TeaSnappy | 2 | no image |
 | TranslationUIServices | 2 | no image |
-| UIKit | 2 | 862 symbols short |
 | UIKitMacHelper | 2 | 5 symbols short |
 | UniformTypeIdentifiers | 2 | 3 symbols short |
 | UniversalAccess | 2 | no image |
 | VectorKit | 2 | no image |
-| Vision | 2 | no image |
 | VisionKit | 2 | no image |
 | VoiceShortcutClient | 2 | no image |
 | WatchListKit | 2 | no image |
@@ -373,6 +356,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | iCloudQuotaUI | 2 | no image |
 | libDiskUnlock.dylib | 2 | no image |
 | libexpat.1.dylib | 2 | no image |
+| libsqlite3 | 2 | 3 symbols short |
 | libswiftCoreLocation.dylib | 2 | no image |
 | ? | 1 | no image |
 | AAAFoundation | 1 | no image |
@@ -385,6 +369,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | AccessibilitySettingsUI | 1 | no image |
 | AccessibilitySharedSupport | 1 | no image |
 | AccessibilitySharedUISupport | 1 | no image |
+| Accounts | 1 | 1 symbols short |
 | AccountsUISettings | 1 | no image |
 | ActionKit | 1 | no image |
 | ActionKitUI | 1 | no image |
@@ -405,6 +390,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | AssertionServices | 1 | no image |
 | AssetCacheServicesExtensions | 1 | no image |
 | AtomicsInternal | 1 | no image |
+| AudioUnit | 1 | 7 symbols short |
 | AudioVideoBridging | 1 | no image |
 | Automator | 1 | no image |
 | BackgroundTaskManagement | 1 | no image |
@@ -454,19 +440,19 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | CoreFollowUp | 1 | no image |
 | CoreFollowUpUI | 1 | no image |
 | CoreHaptics | 1 | no image |
-| CoreMIDI | 1 | no image |
+| CoreMIDI | 1 | 33 symbols short |
 | CoreML | 1 | no image |
 | CoreMediaStream | 1 | no image |
 | CoreMotion | 1 | no image |
 | CorePDF | 1 | no image |
 | CoreParsec | 1 | no image |
 | CoreRE | 1 | no image |
+| CoreSymbolication | 1 | 6 symbols short |
 | CoreUI | 1 | 10 symbols short |
-| CoreVideo | 1 | 9 symbols short |
+| CoreVideo | 1 | 1 symbols short |
 | DFRFoundation | 1 | no image |
 | DataAccess | 1 | no image |
 | DataAccessExpress | 1 | no image |
-| DataDetectors | 1 | 5 symbols short |
 | DataDetectorsUI | 1 | no image |
 | DeauthorizationKit | 1 | no image |
 | DeclaredAgeRange | 1 | no image |
@@ -558,12 +544,14 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | MapsSupport | 1 | no image |
 | MapsSync | 1 | no image |
 | Marco | 1 | no image |
+| MediaAccessibility | 1 | 2 symbols short |
 | MediaConversionService | 1 | no image |
 | MediaExperience | 1 | no image |
 | MediaLibrary | 1 | no image |
 | MediaPlaybackCore | 1 | no image |
+| MediaPlayer | 1 | 413 symbols short |
 | MediaStream | 1 | no image |
-| Metal | 1 | 1 symbols short |
+| MetalKit | 1 | 2 symbols short |
 | MobileDevice | 1 | no image |
 | MobileObliteration | 1 | no image |
 | MobileStoreDemoCore | 1 | no image |
@@ -579,6 +567,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | NLP | 1 | no image |
 | NanoRegistry | 1 | no image |
 | Navigation | 1 | no image |
+| Network | 1 | 14 symbols short |
 | NetworkStatistics | 1 | no image |
 | NeutrinoCore | 1 | no image |
 | NeutrinoKit | 1 | no image |
@@ -599,6 +588,8 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | OSEligibility | 1 | no image |
 | PAImaging | 1 | no image |
 | PAImagingCore | 1 | no image |
+| PDFKit | 1 | no image |
+| PDFKit | 1 | 11 symbols short |
 | PassKitUI | 1 | no image |
 | PasswordManagerUI | 1 | no image |
 | PegasusAPI | 1 | no image |
@@ -648,6 +639,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | ScreenSharing | 1 | no image |
 | ScreenSharingKit | 1 | no image |
 | ScreenTimeUI | 1 | no image |
+| SecurityInterface | 1 | 1 symbols short |
 | Seeding | 1 | no image |
 | Settings | 1 | no image |
 | SetupAssistantFramework | 1 | no image |
@@ -734,9 +726,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | libarchive.2.dylib | 1 | no image |
 | libcups.2.dylib | 1 | no image |
 | libquit.dylib | 1 | no image |
-| libsandbox.1.dylib | 1 | no image |
 | libswiftAppleArchive.dylib | 1 | no image |
-| libswiftCore | 1 | 603 symbols short |
 | libswiftCoreAudio.dylib | 1 | no image |
 | libswiftMapKit.dylib | 1 | no image |
 | libsystemstats.dylib | 1 | no image |
@@ -745,51 +735,51 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 
 | App | Lacks |
 |---|---|
-| Activity Monitor | AssetCacheServicesExtensions, CoreSymbolication, NetworkStatistics, RemoteServiceDiscovery, SafeEjectGPU, libIOReport.dylib, libLaunchServicesSupport.dylib, libquit.dylib, libsystemstats.dylib, Suggestions, OpenCL, CrashReporterSupport |
-| App Store | AOSUI, AVKit, AddressBook, AppState, AppStoreDaemon, AppStoreFoundation, AppStoreKit, AppleMediaServices, AppleMediaServicesUI, AskPermission, AuthKit, CommerceKit, ContactsUI, CoreSpotlight, FamilyCircle, FamilyCircleUI, GameCenterFoundation, GameCenterUI, JetEngine, JetUI, LinkPresentation, StoreFoundation, StoreJavaScript, StoreUI, VideoSubscriberAccount, _AppIntents_AppKit, _JetEngine_SwiftUI, SoftwareUpdate, AppStoreUI, AppIntents (97 symbols), AppKit (3 symbols), CoreText (1 symbols) |
-| Audio MIDI Setup | AVRouting, AudioVideoBridging, CoreAudioKit, CoreMIDI, MobileDevice, SceneKit, caulk, libAudioStatistics.dylib, ScriptingBridge |
+| Activity Monitor | AssetCacheServicesExtensions, NetworkStatistics, RemoteServiceDiscovery, SafeEjectGPU, libIOReport.dylib, libLaunchServicesSupport.dylib, libquit.dylib, libsystemstats.dylib, Suggestions, OpenCL, CrashReporterSupport, CoreSymbolication (6 symbols) |
+| App Store | AOSUI, AddressBook, AppState, AppStoreDaemon, AppStoreFoundation, AppStoreKit, AppleMediaServices, AppleMediaServicesUI, AskPermission, AuthKit, CommerceKit, FamilyCircle, FamilyCircleUI, GameCenterFoundation, GameCenterUI, JetEngine, JetUI, StoreFoundation, StoreJavaScript, StoreUI, VideoSubscriberAccount, _JetEngine_SwiftUI, SoftwareUpdate, AppStoreUI, AppKit (2 symbols), ContactsUI (2 symbols), LinkPresentation (2 symbols) |
+| Audio MIDI Setup | AVRouting, AudioVideoBridging, CoreAudioKit, MobileDevice, SceneKit, caulk, libAudioStatistics.dylib, ScriptingBridge, CoreMIDI (33 symbols) |
 | Automator | Automator, ViewBridge |
-| Books | AVKit, AXRuntime, AppAnalytics, AppleMediaServices, AppleMediaServicesUI, AudioToolboxCore, AuthKit, BookCoverUtility, BookDataStore, BookFoundation, BookKit, BookLibraryCore, BookUtility, CloudKit, ContactsUI, CoreData, CoreSpotlight, DataDetectorsUI, Intents, InternalSwiftProtobuf, JavaScriptCore, JetEngine, JetUI, LinkPresentation, MediaCoreUI, MediaPlayer, NaturalLanguage, OnBoardingKit, RecapPerformanceTesting, RevealCore, ShareSheet, StoreKit, SwiftUI, TSReading, TeaFoundation, TeaSettings, TeaUI, TipKit, UIAccessibility, UIKit, WebKit, _AppIntents_SwiftUI, _AppIntents_UIKit, iTunesCloud, libAccessibility.dylib, libswiftCoreMedia.dylib, TSUtility, BookLibrary, PDFKit, VisionKitCore, WebKitLegacy, TranslationUIServices, AVRouting, MediaRemote, GraphicsServices, MediaAccessibility, MessageUI, SceneKit, BiomeStreams, CoreTelephony, CrashReporterSupport, _JetEngine_SwiftUI, CMPhoto, CloudDocs, Coherence, CoreBrightness, ProtocolBuffer, RemoteConfiguration, libsqlite3.dylib, VideoToolbox, SharedWithYou, SocialLayer, Symbols, TVAppServices, WatchListKit, ComputationalGraph, Charts, AskPermission, FamilyCircle, FrontBoardServices, AVFoundation (6 symbols), AppIntents (326 symbols), Foundation (3 symbols), CoreText (8 symbols), ImageIO (3 symbols), AppSupport (1 symbols), Network (1 symbols), AppKit (1 symbols), UIKitMacHelper (4 symbols) |
+| Books | AVKit, AXRuntime, AppAnalytics, AppleMediaServices, AppleMediaServicesUI, AudioToolboxCore, AuthKit, BookCoverUtility, BookDataStore, BookFoundation, BookKit, BookLibrary, BookLibraryCore, BookUtility, ContactsUI, DataDetectorsUI, InternalSwiftProtobuf, JavaScriptCore, JetEngine, JetUI, LinkPresentation, MediaCoreUI, MediaPlayer, NaturalLanguage, OnBoardingKit, RecapPerformanceTesting, RevealCore, ShareSheet, StoreKit, SwiftUI, TSReading, TeaFoundation, TeaSettings, TeaUI, TipKit, UIAccessibility, UIKit, WebKit, _AppIntents_UIKit, iTunesCloud, libAccessibility.dylib, libswiftCoreMedia.dylib, TSUtility, PDFKit, VisionKitCore, WebKitLegacy, TranslationUIServices, AVRouting, MediaRemote, GraphicsServices, MessageUI, SceneKit, BiomeStreams, CoreTelephony, CrashReporterSupport, _JetEngine_SwiftUI, CMPhoto, CloudDocs, Coherence, CoreBrightness, ProtocolBuffer, RemoteConfiguration, SharedWithYou, SocialLayer, TVAppServices, WatchListKit, ComputationalGraph, Charts, AskPermission, FamilyCircle, FrontBoardServices, AVFoundation (2 symbols), AppIntents (64 symbols), Foundation (2 symbols), AppSupport (1 symbols), UIKitMacHelper (4 symbols) |
 | Boot Camp Assistant | APFS, CacheDelete, DiskImages, DiskManagement, SoftwareUpdate, libDiskUnlock.dylib |
-| Calendar | AccountsUI, CalDAV, CalendarDatabase, CalendarDraw, CalendarFoundation, CalendarLink, CalendarUIKitInternal, CalendarWeatherKit, CommunicationsFilter, ContactsAutocomplete, ContactsUI, CoreDAV, CoreData, CoreRecents, CoreSpotlight, CoreSuggestions, DataAccess, DataAccessExpress, EmailAddressing, EventKit, ExchangeWebServices, Intents, IntlPreferences, ReminderKit, RemindersAppIntents, Suggestions, TCC, iCalendar, CalendarUI, CalendarUIKit, GeoKit, MapKit, SecurityInterface, SystemUIPlugin, AppIntents (3 symbols), AppKit (6 symbols), ApplicationServices (2 symbols), CoreServices (1 symbols), CoreUI (10 symbols), RecapPerformanceTesting (1 symbols) |
-| Chess | GameKit, GroupActivities, MetalPerformanceShaders, MetalKit, ModelIO |
-| Clock | AppSupportUI, GeoServices, Intents, MediaPlayer, MobileTimer, MobileTimerSupport, MobileTimerUI, NetAppsUtilities, NetAppsUtilitiesUI, RecapPerformanceTesting, SwiftUI, ToneLibrary, UIKit, _LocationEssentials, HealthKit, OnBoardingKit, MobileCoreServices, GraphicsServices, Accelerate, CoreDuet, AggregateDictionary, ToneKit, IconFoundation, IntlPreferences, CoreText (1 symbols), CoreServices (1 symbols), IconServices (2 symbols) |
-| Contacts | AccountsDaemon, AccountsUI, AddressBook, Backup, ContactsAutocomplete, ContactsAutocompleteUI, ContactsDonation, ContactsFoundation, ContactsPersistence, ContactsUI, ContactsUICore, CoreData, CoreSuggestions, FamilyCircle, IntlPreferences, RTTUtilities, TCC, vCard, MessagesKit, PrintingPrivate, SecurityInterface, ShareKit, ContactsMetrics, AppIntents (4 symbols), ApplicationServices (1 symbols), SwiftUI (9 symbols) |
+| Calendar | AccountsUI, CalDAV, CalendarDatabase, CalendarDraw, CalendarFoundation, CalendarLink, CalendarUI, CalendarUIKit, CalendarUIKitInternal, CalendarWeatherKit, CommunicationsFilter, ContactsAutocomplete, CoreDAV, CoreRecents, CoreSuggestions, DataAccess, DataAccessExpress, EmailAddressing, EventKit, ExchangeWebServices, IntlPreferences, ReminderKit, RemindersAppIntents, Suggestions, TCC, iCalendar, GeoKit, MapKit, SystemUIPlugin, AppKit (5 symbols), ApplicationServices (2 symbols), ContactsUI (2 symbols), CoreServices (1 symbols), CoreUI (10 symbols), Intents (1 symbols), RecapPerformanceTesting (1 symbols) |
+| Chess | GameKit, GroupActivities, MetalPerformanceShaders, ModelIO, MetalKit (2 symbols) |
+| Clock | AppSupportUI, GeoServices, MediaPlayer, MobileTimer, MobileTimerSupport, MobileTimerUI, NetAppsUtilities, NetAppsUtilitiesUI, RecapPerformanceTesting, SwiftUI, ToneLibrary, UIKit, _LocationEssentials, HealthKit, OnBoardingKit, MobileCoreServices, GraphicsServices, CoreDuet, AggregateDictionary, ToneKit, IconFoundation, IntlPreferences, CoreText (1 symbols), Intents (1 symbols), CoreServices (1 symbols), IconServices (2 symbols) |
+| Contacts | AccountsDaemon, AccountsUI, AddressBook, Backup, ContactsAutocomplete, ContactsAutocompleteUI, ContactsDonation, ContactsFoundation, ContactsPersistence, ContactsUICore, CoreSuggestions, FamilyCircle, IntlPreferences, RTTUtilities, TCC, vCard, MessagesKit, PrintingPrivate, ShareKit, ContactsMetrics, AppIntents (1 symbols), ApplicationServices (1 symbols), ContactsUI (14 symbols), SwiftUI (4 symbols) |
 | Dictionary | RTTUtilities, WebKit, InternationalSupport, AppKit (1 symbols), Carbon (1 symbols), CoreServices (52 symbols), MobileAsset (1 symbols) |
-| Disk Utility | APFS, DiskImages, DiskManagement, FindMyDeviceUI, LoginUIKit, MobileObliteration, Restore, SecurityInterface, StorageKit, apfs_boot_mount, libDiskUnlock.dylib, libsandbox.1.dylib, IASUtilities, LocalAuthenticationRecoveryUI |
-| FaceTime | AddressBookCore, AppSupportUI, CallHistory, CallsAppServices, CallsAppUI, CallsDialer, CallsSearch, CollectionsInternal, CommonUtilities, CommunicationTrust, CommunicationsUI, ContactsAutocomplete, ContactsUI, ConversationKit, CoreEmoji, CorePhoneNumbers, FaceTimeAuthentication, FaceTimeMac, FaceTimeMacHelperCore, FaceTimeMessageStore, FaceTimeNotificationCore, IDS, IMFoundation, LiveCommunicationKit, PhoneKit, RTTUtilities, ScreenTimeUI, SwiftUI, TelephonyUI, TelephonyUtilities, UIKit, FaceTimeDockSupport, AuthKit, AuthKitUI, AVConference, ContactsUICore, CoreTelephony, FrontBoardServices, IMCore, MapsUI, MessageUI, OnBoardingKit, PhoneNumbers, ContactsAutocompleteUI, FaceTimeSettingsUI, FTServices, AccountsUI, DataDetectors, FaceTimeTouchBarSupport, NotificationCenterUI, ToneLibrary, FaceTimeTouchBarProtocols, login, ToneKit, AVFoundation (1 symbols), IOKit (7 symbols), CoreGraphics (6 symbols), DataDetectorsCore (2 symbols), QuickLookUI (1 symbols), SkyLight (2 symbols) |
-| FindMy | AppSupportUI, AuthKitUI, BiomeLibrary, BluetoothManager, CloudKit, ContactsUI, CoreBluetooth, CoreDuet, CorePhoneNumbers, CryptoKit, FMCore, FMCoreLite, FMCoreUI, FMF, FMFCore, FMIPCore, FindMyBase, FindMyCore, FindMyDevice, FindMyLocate, FindMyMessaging, FindMyUICore, GeoServices, IDS, Intents, MapKit, MapsUI, MessageUI, OnBoardingKit, SPOwner, SPShared, SwiftUI, _LocationEssentials, _MapKit_SwiftUI, libswiftCoreMedia.dylib, ManagedConfiguration, CoreTelephony, AuthKit, UIKit, ContactsAutocompleteUI, UIKit (290 symbols) |
-| Freeform | Accelerate, AppAnalytics, AppSubscriptions, AppleAccount, AppleMediaServices, AppleMediaServicesKitInternal, AppleMediaServicesUIKitInternal, AuthKit, CloudDocs, CloudKit, CloudKitCode, CloudSharing, Coherence, ContactsUI, CoreCDPUI, CoreML, CoreRE, CoreSpotlight, CryptoKit, ExtensionFoundation, ExtensionKit, GroupActivities, ImagePlayground, InternalSwiftProtobuf, LinkPresentation, MetalKit, OSEligibility, PDFKit, PencilKit, PhotosFormats, PhotosUI, RealityFoundation, RealityKit, RunningBoardServices, SharedWithYou, Symbols, TelephonyUtilities, TranslationUIServices, UniversalAccess, VideoToolbox, Vision, VisionKitCore, WebKit, _AppIntents_AppKit, _Coherence_CloudKit_Private, iCloudQuotaUI, libsqlite3.dylib, libusd_ms.dylib, MetalPerformanceShaders, FeedbackService, Photos, _PhotosUI_SwiftUI, AppRemoteAssets, GameplayKit, DeclaredAgeRange, MobileStoreDemoCore, NetworkServiceProxy, RemoteConfiguration, libswiftAppleArchive.dylib, AVFoundation (9 symbols), AppIntents (340 symbols), AppKit (6 symbols), CoreText (2 symbols), Foundation (2 symbols), ImageIO (1 symbols), Network (8 symbols), RecapPerformanceTesting (1 symbols), StoreKit (7 symbols), SwiftUI (143 symbols), libswiftCore (603 symbols), CoreServices (8 symbols) |
-| Games | AppState, AppleMediaServices, BaseBoard, CoreSpotlight, GameCenterFoundation, GameServices, GameStoreKit, JetEngine, ShimGameServices, _JetEngine_SwiftUI, SwiftUI (15 symbols) |
-| Home | HMFoundation, HomeAccessoryControlUI, HomeKitFeatures, HomeRecommendationEngine, HomeUI2, Intents, NetAppsUtilities, OnBoardingKit, RecapPerformanceTesting, UIKit, WebKit, WidgetKit, _AppIntents_SwiftUI, CoreCDP, CoreCDPUI, SwiftUI, AggregateDictionary, AppSupportUI, AuthKit, AssistantServices, ContactsUI, CoreRecents, Home, HomeKit, HomeUI, ManagedConfiguration, NetAppsUtilitiesUI, Sharing, MapKit, AppIntents (5 symbols), Network (5 symbols) |
-| Image Playground | ImagePlaygroundInternal, ImagePlayground, Frameworks, SwiftUI (7 symbols) |
-| Journal | Accelerate, AppAnalytics, AsyncAlgorithmsInternal, Charts, CloudKit, Coherence, CollectionsInternal, CoreData, CoreEmoji, CoreSpotlight, GenerativeFunctions, GenerativeFunctionsFoundation, GenerativeModels, GenerativeModelsFoundation, GeoServices, GeoToolbox, HealthKit, HelpKit, JournalShared, JournalUI, LinkPresentation, MapKit, MediaPlayer, MobileKeyBag, ModelCatalog, MusicKit, NaturalLanguage, OnBoardingKit, PaperKit, PencilKit, Photos, PhotosFormats, PhotosUI, PhotosUICore, PrintKitUI, PromptKit, RecapPerformanceTesting, Speech, StoreKit, SwiftUI, Symbols, TipKit, TokenGeneration, TokenGenerationCore, UIKitServices, VectorKit, WebKit, WidgetKit, _GeoToolbox_AppIntents, _LocationEssentials, _MapKit_SwiftUI, libswiftAVFoundation.dylib, libswiftCoreLocation.dylib, libswiftCoreMedia.dylib, libswiftMapKit.dylib, libswiftNaturalLanguage.dylib, UIKit, Frameworks, CharacterPicker, SidecarCore, SidecarUI, AVFoundation (4 symbols), AppIntents (224 symbols), AppKit (3 symbols), Foundation (7 symbols), Network (5 symbols) |
-| Mail | AccountsDaemon, AccountsUI, AccountsUISettings, AddressBook, AuthKit, CalendarUIKit, CloudKit, ContactsAutocompleteUI, ContactsFoundation, ContactsUI, CoreRecents, CoreSpotlight, CoreSuggestions, CoreSuggestionsUI, DFRFoundation, DataDetectors, Email, EmailAddressing, EmailCore, EmailDaemon, EmailFoundation, EventKit, IMAP, Mail, MailCore, MailKit, MailService, MailSupport, MailUI, MarkupUI, NetworkServiceProxy, PDFKit, PassKitCore, PassKitUI, PhotosUI, SearchFoundation, SecurityInterface, SidecarCore, SocialAppsCore, SpotlightServices, Suggestions, Synapse, TelephonyUtilities, UserNotificationsSettings, WebKit, _AppIntents_AppKit, iCalendar, AppleAccount, Backup, CalendarUI, CrashReporterSupport, icloudMCCKit, SymptomDiagnosticReporter, AppIntents (423 symbols), AppKit (24 symbols), DataDetectorsCore (1 symbols), Foundation (1 symbols), ImageIO (1 symbols), Quartz (1 symbols), UniformTypeIdentifiers (1 symbols), libSystem (1 symbols) |
-| Maps | Accelerate, AppSupportUI, AppleMediaServices, ApplePushService, AssistantServices, AuthenticationServices, BiomeLibrary, Charts, CommunicationsFilter, ContactsUI, CoreDuet, CoreMotion, CoreRecents, CoreRoutine, CoreSpotlight, CoreSuggestions, CoreTelephony, EventKit, FindMyBase, FindMyLocate, FrontBoardServices, GeoAnalytics, GeoServices, GeoServicesCore, GraphicsServices, IDS, IconFoundation, IntentsUI, IntentsCore, LinkPresentation, MapKit, MapsDesign, MapsIntelligence, MapsSuggestions, MapsSupport, MapsSync, MapsUI, Navigation, OnBoardingKit, PassKitCore, PeopleSuggester, Photos, ProtocolBuffer, RecapPerformanceTesting, RunningBoardServices, SAObjects, SafariServices, ShareSheet, SwiftUI, TCC, TelephonyUtilities, TipKit, VectorKit, VirtualGarage, WeatherKit, WeatherUI, WebKit, WidgetKit, _AppIntents_UIKit, _LocationEssentials, _MapKit_SwiftUI, iCalendar, libsqlite3.dylib, libswiftCoreLocation.dylib, CarPlay, libCTGreenTeaLogger.dylib, JavaScriptCore, ARKit, libarchive.2.dylib, IdleTimerServices, NanoRegistry, IMCore, Speech, Weather, BackBoardServices, CryptoKit, AppleAccount, StoreKit, PersonalizationPortrait, DeviceCheck, CloudKit, AggregateDictionary, Intents, QuickLook, MobileCoreServices, UIKit, AVFoundation (1 symbols), AppIntents (1 symbols), Contacts (1 symbols), CoreFoundation (3 symbols), CoreText (1 symbols), DataDetectorsCore (3 symbols), Foundation (1 symbols), GSS (1 symbols), IOKit (8 symbols), UIKit (572 symbols) |
-| Messages | ChatKit, ContactsUI, FTClientServices, FTServices, IDSFoundation, IMCore, IMSharedUtilities, UIKit, BackBoardServices, Photos, Marco, AAAFoundation, AccountsUI, AppleAccount, CharacterPicker, CoreSuggestions, IMFoundation, ReminderKitUI, ToneKit, ToneLibrary, CommunicationsFilter, CorePhoneNumbers, DataDetectors, IMDPersistence, CoreServices (1 symbols), DataDetectors (5 symbols), DataDetectorsCore (2 symbols), UIKitMacHelper (1 symbols) |
+| Disk Utility | APFS, DiskImages, DiskManagement, FindMyDeviceUI, LoginUIKit, MobileObliteration, Restore, StorageKit, apfs_boot_mount, libDiskUnlock.dylib, IASUtilities, LocalAuthenticationRecoveryUI, SecurityInterface (1 symbols) |
+| FaceTime | AddressBookCore, AppSupportUI, CallHistory, CallsAppServices, CallsAppUI, CallsDialer, CallsSearch, CollectionsInternal, CommonUtilities, CommunicationTrust, CommunicationsUI, ContactsUI, ConversationKit, CoreEmoji, CorePhoneNumbers, FaceTimeAuthentication, FaceTimeMac, FaceTimeMacHelperCore, FaceTimeMessageStore, FaceTimeNotificationCore, IDS, IMFoundation, LiveCommunicationKit, PhoneKit, RTTUtilities, ScreenTimeUI, SwiftUI, TelephonyUI, TelephonyUtilities, UIKit, FaceTimeDockSupport, AuthKit, AuthKitUI, AVConference, ContactsAutocomplete, ContactsUICore, CoreTelephony, FrontBoardServices, IMCore, MapsUI, MessageUI, OnBoardingKit, PhoneNumbers, ContactsAutocompleteUI, FaceTimeSettingsUI, FTServices, AccountsUI, DataDetectors, FaceTimeTouchBarSupport, NotificationCenterUI, ToneLibrary, FaceTimeTouchBarProtocols, login, ToneKit, IOKit (7 symbols), CoreGraphics (5 symbols), DataDetectorsCore (2 symbols), QuickLookUI (1 symbols), SkyLight (2 symbols) |
+| FindMy | AppSupportUI, AuthKit, AuthKitUI, BiomeLibrary, BluetoothManager, ContactsUI, CoreDuet, CorePhoneNumbers, FMCore, FMCoreLite, FMCoreUI, FMF, FMFCore, FMIPCore, FindMyBase, FindMyCore, FindMyDevice, FindMyLocate, FindMyMessaging, FindMyUICore, GeoServices, IDS, MapKit, MapsUI, MessageUI, OnBoardingKit, SPOwner, SPShared, SwiftUI, UIKit, _LocationEssentials, _MapKit_SwiftUI, libswiftCoreMedia.dylib, ManagedConfiguration, CoreTelephony, ContactsAutocompleteUI, CoreBluetooth (1 symbols) |
+| Freeform | AppAnalytics, AppSubscriptions, AppleAccount, AppleMediaServices, AppleMediaServicesKitInternal, AppleMediaServicesUIKitInternal, AuthKit, CloudDocs, CloudKitCode, CloudSharing, Coherence, CoreCDPUI, CoreML, CoreRE, ExtensionFoundation, ExtensionKit, GroupActivities, ImagePlayground, InternalSwiftProtobuf, OSEligibility, PencilKit, PhotosFormats, PhotosUI, RealityFoundation, RealityKit, RunningBoardServices, SharedWithYou, TelephonyUtilities, TranslationUIServices, UniversalAccess, VisionKitCore, WebKit, _Coherence_CloudKit_Private, iCloudQuotaUI, libusd_ms.dylib, MetalPerformanceShaders, FeedbackService, Photos, _PhotosUI_SwiftUI, AppRemoteAssets, GameplayKit, DeclaredAgeRange, MobileStoreDemoCore, NetworkServiceProxy, RemoteConfiguration, libswiftAppleArchive.dylib, AppIntents (58 symbols), CloudKit (187 symbols), ContactsUI (3 symbols), CoreText (2 symbols), LinkPresentation (4 symbols), Metal (1 symbols), RecapPerformanceTesting (1 symbols), StoreKit (7 symbols), SwiftUI (81 symbols), AVFoundation (1 symbols) |
+| Games | AppState, AppleMediaServices, BaseBoard, GameCenterFoundation, GameServices, GameStoreKit, JetEngine, ShimGameServices, _JetEngine_SwiftUI, SwiftUI (15 symbols) |
+| Home | HMFoundation, Home, HomeAccessoryControlUI, HomeKit, HomeRecommendationEngine, HomeUI, NetAppsUtilities, OnBoardingKit, RecapPerformanceTesting, UIKit, WebKit, WidgetKit, CoreCDP, HomeKitFeatures, CoreCDPUI, SwiftUI, AggregateDictionary, AppSupportUI, AuthKit, AssistantServices, ContactsUI, CoreRecents, HomeUI2, ManagedConfiguration, NetAppsUtilitiesUI, Sharing, MapKit, Intents (2 symbols) |
+| Image Playground | ImagePlayground, ImagePlaygroundInternal, Frameworks, SwiftUI (5 symbols) |
+| Journal | AppAnalytics, AsyncAlgorithmsInternal, Charts, Coherence, CollectionsInternal, CoreEmoji, GenerativeFunctions, GenerativeFunctionsFoundation, GenerativeModels, GenerativeModelsFoundation, GeoServices, GeoToolbox, HealthKit, HelpKit, JournalShared, JournalUI, LinkPresentation, MapKit, MediaPlayer, MobileKeyBag, ModelCatalog, MusicKit, NaturalLanguage, OnBoardingKit, PaperKit, PencilKit, Photos, PhotosFormats, PhotosUI, PhotosUICore, PrintKitUI, PromptKit, RecapPerformanceTesting, Speech, StoreKit, SwiftUI, TipKit, TokenGeneration, TokenGenerationCore, UIKit, UIKitServices, VectorKit, WebKit, WidgetKit, _GeoToolbox_AppIntents, _LocationEssentials, _MapKit_SwiftUI, libswiftCoreLocation.dylib, libswiftCoreMedia.dylib, libswiftMapKit.dylib, libswiftNaturalLanguage.dylib, Frameworks, CharacterPicker, SidecarCore, SidecarUI, AVFoundation (2 symbols), AppIntents (5 symbols), AppKit (2 symbols), CloudKit (123 symbols), CoreSpotlight (1 symbols), Foundation (1 symbols) |
+| Mail | AccountsUI, AccountsUISettings, AddressBook, AuthKit, CalendarUIKit, ContactsFoundation, CoreRecents, CoreSuggestions, CoreSuggestionsUI, DFRFoundation, DataDetectors, Email, EmailAddressing, EmailCore, EmailDaemon, EmailFoundation, EventKit, IMAP, Mail, MailCore, MailKit, MailService, MailSupport, MailUI, MarkupUI, NetworkServiceProxy, PassKitCore, PassKitUI, PhotosUI, SearchFoundation, SidecarCore, SocialAppsCore, SpotlightServices, Suggestions, Synapse, TelephonyUtilities, UserNotificationsSettings, WebKit, iCalendar, AccountsDaemon, AppleAccount, Backup, CalendarUI, ContactsAutocompleteUI, CrashReporterSupport, icloudMCCKit, SymptomDiagnosticReporter, Accounts (1 symbols), AppIntents (47 symbols), AppKit (23 symbols), CloudKit (2 symbols), ContactsUI (3 symbols), CoreSpotlight (1 symbols), DataDetectorsCore (1 symbols), ImageIO (1 symbols), Quartz (1 symbols), UniformTypeIdentifiers (1 symbols), libSystem (1 symbols) |
+| Maps | AppSupportUI, AppleMediaServices, ApplePushService, AssistantServices, BiomeLibrary, Charts, CommunicationsFilter, ContactsUI, CoreDuet, CoreMotion, CoreRecents, CoreRoutine, CoreSuggestions, CoreTelephony, EventKit, FindMyBase, FindMyLocate, FrontBoardServices, GeoAnalytics, GeoServices, GeoServicesCore, GraphicsServices, IDS, IconFoundation, IntentsCore, IntentsUI, LinkPresentation, MapKit, MapsDesign, MapsIntelligence, MapsSuggestions, MapsSupport, MapsSync, MapsUI, Navigation, OnBoardingKit, PassKitCore, PeopleSuggester, Photos, ProtocolBuffer, RecapPerformanceTesting, RunningBoardServices, SAObjects, SafariServices, ShareSheet, SwiftUI, TCC, TelephonyUtilities, TipKit, UIKit, VectorKit, VirtualGarage, WeatherKit, WeatherUI, WebKit, WidgetKit, _AppIntents_UIKit, _LocationEssentials, _MapKit_SwiftUI, iCalendar, libswiftCoreLocation.dylib, CarPlay, libCTGreenTeaLogger.dylib, JavaScriptCore, ARKit, libarchive.2.dylib, IdleTimerServices, NanoRegistry, IMCore, Speech, Weather, BackBoardServices, AppleAccount, StoreKit, PersonalizationPortrait, DeviceCheck, AggregateDictionary, QuickLook, MobileCoreServices, Contacts (1 symbols), CoreText (1 symbols), DataDetectorsCore (3 symbols), GSS (1 symbols), IOKit (8 symbols), Intents (3 symbols) |
+| Messages | ChatKit, ContactsUI, FTClientServices, FTServices, IDSFoundation, IMCore, IMSharedUtilities, UIKit, BackBoardServices, Photos, Marco, AAAFoundation, AccountsUI, AppleAccount, CharacterPicker, CoreSuggestions, DataDetectors, IMFoundation, ReminderKitUI, ToneKit, ToneLibrary, CommunicationsFilter, CorePhoneNumbers, IMDPersistence, CoreServices (1 symbols), DataDetectorsCore (2 symbols), UIKitMacHelper (1 symbols) |
 | Migration Assistant | LoginUIKit, SetupAssistantFramework, login, IASUtilities, SystemAdministration (1 symbols) |
-| Music | AMPDesktopUI, AMPDevices, AMPLibrary, AVFoundationCF, AVKit, AVRouting, Accelerate, ApplePushService, ApplicationFirewall, AskPermission, AudioUnit, AuthKitUI, BluetoothServices, CharacterPicker, ContactsUI, CoreRecognition, CoreUtils, CrashReporterSupport, CryptoKit, DiscRecording, FamilyCircle, JetEngine, JetUI, MediaAccessibility, MediaCoreUI, MediaPlayer, MediaRemote, MediaServices, MediaToolbox, MetalKit, MetalPerformanceShaders, MusicKit, MusicKitInternal, MusicUI_Mac, NaturalLanguage, PIP, PhotosFormats, RTCReporting, ShazamKit, Symbols, ViewBridge, WebKit, _AppIntents_AppKit, _MusicKitInternal_MediaPlayer, iTunesCloud, iTunesLibrary, libexpat.1.dylib, libsqlite3.dylib, libswiftNaturalLanguage.dylib, AppleMediaServices, AuthKit, AOSAccounts, CryptoTokenKit, JavaScriptCore, SoftwareUpdate, MediaLibrary, PhotosUI, CoreSymbolication, AppIntents (2 symbols), AppKit (11 symbols), ApplicationServices (1 symbols), AudioToolbox (8 symbols), CFNetwork (36 symbols), Carbon (9 symbols), CoreAudio (3 symbols), CoreFoundation (6 symbols), CoreGraphics (1 symbols), CoreMedia (10 symbols), CoreServices (4 symbols), CoreText (1 symbols), Foundation (1 symbols), Metal (1 symbols), Quartz (1 symbols), QuartzCore (1 symbols), RecapPerformanceTesting (1 symbols), SwiftUI (1 symbols) |
-| News | AXRuntime, Accelerate, BiomeLibrary, CookingKit, CookingSupport, CoreSpotlight, Intents, NewsAds, NewsAnalytics, NewsArticles, NewsCore, NewsEngagement, NewsFeed, NewsFoundation, NewsPersonalization, NewsServicesInternal, NewsSubscription, NewsTransport, NewsUI2, PersonalizationPortrait, Silex, TeaFoundation, TeaSnappy, TeaUI, TelephonyUtilities, UIKit, WebKit, WidgetKit, SilexWeb, CloudKit, MobileCoreServices, libsqlite3.dylib, CoreTelephony, MessageUI, StoreKit, AVKit, UIAccessibility, BackBoardServices, ManagedConfiguration, AppStoreDaemon, Weather, ProactiveEventTracker, SearchFoundation, CoreRoutine, OnBoardingKit, SilexVideo, AuthenticationServices, AppleMediaServices, LinkPresentation, AdPlatforms, GraphicsServices, MediaPlayer, InternationalSupport, NewsKit, TVAppServices, CoreParsec, SocialLayer, EmailAddressing, WatchListKit, NewsAnalyticsUpload, NewsDaemon, AppleMediaServicesUI, TeaSettings, DistributedEvaluation, AppAnalytics, NewsUI, AppIntents (14 symbols) |
-| Notes | AVKit, AccountsUI, CloudKitCode, ContactsUI, CoreCDPUI, CoreData, CoreSpotlight, DocumentCamera, ExchangeSyncExpress, GroupActivities, Intents, InternalSwiftProtobuf, LinkPresentation, NotesAnalytics, NotesEditor, NotesHTML, NotesShared, NotesSiriUI, NotesSupport, NotesUI, PDFKit, PaperKit, PencilKit, ?, SecurityInterface, SharedWithYou, Speech, Synapse, TabularData, TelephonyUtilities, VisionKitCore, WebKit, _AppIntents_AppKit, iCloudQuotaUI, AppleAccount, AuthKit, AuthKitUI, CloudKitCodeProtobuf, ContactsFoundation, CoreEmoji, LocalAuthenticationUI, MarkupUI, SidecarCore, TextComposer, VisionKit, CloudKit, AppIntents (394 symbols), AppKit (6 symbols), CoreText (2 symbols), Foundation (1 symbols), SwiftUI (14 symbols) |
+| Music | AMPDesktopUI, AMPDevices, AMPLibrary, AVFoundationCF, AVRouting, AppleMediaServices, ApplePushService, ApplicationFirewall, AskPermission, AuthKit, AuthKitUI, BluetoothServices, CharacterPicker, CoreRecognition, CoreUtils, CrashReporterSupport, DiscRecording, FamilyCircle, JetEngine, JetUI, MediaCoreUI, MediaRemote, MediaServices, MediaToolbox, MetalPerformanceShaders, MusicKit, MusicKitInternal, MusicUI_Mac, NaturalLanguage, PIP, PhotosFormats, RTCReporting, ShazamKit, ViewBridge, WebKit, _MusicKitInternal_MediaPlayer, iTunesCloud, iTunesLibrary, libexpat.1.dylib, libswiftNaturalLanguage.dylib, AOSAccounts, JavaScriptCore, SoftwareUpdate, MediaLibrary, PhotosUI, AVKit (5 symbols), AppKit (8 symbols), AudioToolbox (8 symbols), AudioUnit (7 symbols), CFNetwork (36 symbols), Carbon (8 symbols), ContactsUI (2 symbols), CoreMedia (9 symbols), CoreServices (4 symbols), Foundation (1 symbols), MediaPlayer (413 symbols), Metal (1 symbols), Quartz (1 symbols), QuartzCore (1 symbols), RecapPerformanceTesting (1 symbols), libsqlite3 (2 symbols) |
+| News | AXRuntime, BiomeLibrary, CookingKit, CookingSupport, NewsAds, NewsAnalytics, NewsArticles, NewsCore, NewsEngagement, NewsFeed, NewsFoundation, NewsPersonalization, NewsServicesInternal, NewsSubscription, NewsTransport, NewsUI, NewsUI2, PersonalizationPortrait, Silex, TeaFoundation, TeaSnappy, TeaUI, TelephonyUtilities, UIKit, WebKit, WidgetKit, SilexWeb, MobileCoreServices, CoreTelephony, MessageUI, StoreKit, AVKit, UIAccessibility, BackBoardServices, ManagedConfiguration, AppStoreDaemon, Weather, ProactiveEventTracker, SearchFoundation, CoreRoutine, OnBoardingKit, SilexVideo, AppleMediaServices, LinkPresentation, AdPlatforms, GraphicsServices, MediaPlayer, InternationalSupport, NewsKit, TVAppServices, CoreParsec, SocialLayer, EmailAddressing, WatchListKit, NewsAnalyticsUpload, NewsDaemon, AppleMediaServicesUI, TeaSettings, DistributedEvaluation, AppAnalytics |
+| Notes | AccountsUI, CloudKitCode, CoreCDPUI, DocumentCamera, ExchangeSyncExpress, GroupActivities, InternalSwiftProtobuf, NotesAnalytics, NotesEditor, NotesHTML, NotesShared, NotesSiriUI, NotesSupport, NotesUI, PaperKit, PencilKit, ?, SharedWithYou, Speech, Synapse, TabularData, TelephonyUtilities, VisionKitCore, WebKit, iCloudQuotaUI, AppleAccount, AuthKit, AuthKitUI, CloudKitCodeProtobuf, ContactsFoundation, CoreEmoji, LocalAuthenticationUI, MarkupUI, SidecarCore, TextComposer, VisionKit, AppIntents (29 symbols), AppKit (5 symbols), CloudKit (7 symbols), CoreText (2 symbols), Foundation (1 symbols), LinkPresentation (2 symbols), SwiftUI (8 symbols) |
 | Passwords | PasswordManagerUI, SafariCore, SwiftUI (10 symbols) |
-| Phone | CallHistory, CallsAppServices, CallsAppUI, CallsDialer, CallsSearch, CommonUtilities, CommunicationTrust, CommunicationsUI, ContactsUI, ConversationKit, FaceTimeAuthentication, FaceTimeMac, FaceTimeMacHelperCore, FaceTimeMessageStore, IDS, LiveCommunicationKit, PhoneKit, SwiftUI, TelephonyUtilities, UIKit, FaceTimeSettingsUI, FaceTimeDockSupport, AccountsUI, DataDetectors, FaceTimeTouchBarSupport, NotificationCenterUI, ToneLibrary, FaceTimeTouchBarProtocols, login, ToneKit, CoreGraphics (6 symbols), DataDetectorsCore (2 symbols), QuickLookUI (1 symbols), SkyLight (2 symbols) |
-| Photo Booth | AVKit, AudioUnit, CPAnalytics, DisplayServices, IOPlatformPluginFamily, OpenCL, SceneKit, ScriptingBridge, VideoToolbox, Vision, WebKit, login, VisionKit, MessagesKit, CrashReporterSupport, MediaToolbox, AVFoundation (7 symbols), AppKit (1 symbols), CoreGraphics (6 symbols), CoreServices (1 symbols), CoreVideo (9 symbols), ImageKit (6 symbols), Quartz (12 symbols) |
-| Photos | AOSUI, AVKit, CPAnalytics, ContactsUI, CoreMediaStream, CoreSpotlight, Feedback, FeedbackService, FileProvider, GeoKit, Geode, GridZero, IMCore, IMFoundation, LibraryRepair, MapKit, MediaConversionService, MediaStream, MediaToolbox, Mondrian, NeutrinoCore, NeutrinoKit, PAImaging, PAImagingCore, PhotoFoundation, PhotoFoundationLegacy, PhotoImaging, PhotoLibraryServices, PhotoLibraryServicesCore, PhotoPrintProduct, PhotosSwiftUICore, PhotosFormats, PhotosImagingFoundation, PhotosIntelligence, PhotosPlayer, PhotosUI, PhotosUICore, PhotosUIEdit, PhotosUIFoundation, PhotosUIPrivate, Portrait, ShareServicesCore, Slideshows, SocialAppsCore, SocialUI, Tungsten, UXKit, _LocationEssentials, iTunesLibrary, AddressBook, AOSAccounts, QueryParser, CloudPhotoServicesConfiguration, GeoServices, Intents, OpenCL, Photos, PlugInKit, SocialLayer, VideoToolbox, ViewBridge, AVFoundation (2 symbols), AppKit (5 symbols), ApplicationServices (2 symbols), Foundation (3 symbols), ImageIO (1 symbols), RecapPerformanceTesting (1 symbols), SwiftUI (4 symbols), UniformTypeIdentifiers (2 symbols) |
-| Podcasts | AppleMediaServices, AppleMediaServicesUI, AssistantServices, AuthKit, BackgroundTasks, ClassKit, CoreData, CoreSpotlight, Intents, JetEngine, JetUI, LinkPresentation, MediaCoreUI, MediaPlaybackCore, MediaPlayer, MediaRemote, MediaServices, OnBoardingKit, PodcastServices, PodcastsFoundation, PodcastsUI, RunningBoardServices, SAObjects, ShareSheet, SwiftUI, UIKit, WidgetKit, _JetEngine_SwiftUI, iTunesCloud, libAccessibility.dylib, AssertionServices, ManagedConfiguration, CoreTelephony, MobileKeyBag, CrashReporterSupport, ApplePushService, CoreSuggestions, PersonalizationPortrait, RecapPerformanceTesting, UserActivity, MessageUI, _AppIntents_SwiftUI, JavaScriptCore, AppIntentsServices, AVRouting, ShazamKit, libswiftAVFoundation.dylib, libswiftCoreMedia.dylib, AccessibilityUtilities, AtomicsInternal, AuthenticationServices, CollectionsInternal, ContactsUI, SocialLayer, Symbols, _IconServices_SwiftUI, AVKit, StoreKit, UIAccessibility, _AppIntents_UIKit, AVFoundation (8 symbols), AppIntents (205 symbols), CoreText (1 symbols), UserManagement (1 symbols), AppKit (2 symbols), CoreGraphics (4 symbols) |
-| Preview | Accelerate, AnnotationKit, CoreMediaIO, CorePDF, FinderKit, Hydra, MediaAccessibility, MetalKit, PDFKit, PaperKit, SceneKit, Synapse, VisionKitCore, _AppIntents_AppKit, _LocationEssentials, _MapKit_SwiftUI, ModelIO, AppIntents (230 symbols), AppKit (2 symbols), CoreGraphics (13 symbols), CoreServices (1 symbols), ImageCaptureCore (2 symbols), ImageIO (16 symbols), Quartz (6 symbols), QuartzCore (2 symbols), RecapPerformanceTesting (1 symbols), SwiftUI (1 symbols) |
-| Print Center | ActivityKit, LinkMetadata, PDFKit, PrintKit, PrintingPrivate, VoiceShortcutClient, libcups.2.dylib, CoreUtils, AppIntents (73 symbols), ApplicationServices (8 symbols), Foundation (1 symbols), SwiftUI (9 symbols) |
-| QuickTime Player | AVKit, Accelerate, CoreMediaIO, GeoKit, MediaRemote, MediaToolbox, MonitorPanel, PhotosFormats, TCC, VideoToolbox, WebKit, AVFoundation (20 symbols), AppKit (4 symbols), CoreGraphics (13 symbols), CoreMedia (3 symbols), MobileAsset (1 symbols) |
-| Reminders | AppSupportUI, AppleAccount, AsyncAlgorithmsInternal, CalendarFoundation, CalendarUI, CharacterPicker, CloudKit, ContactsAutocomplete, ContactsAutocompleteUI, ContactsUI, CoreSpotlight, CoreSuggestions, Feedback, FeedbackService, LinkPresentation, ReminderKitInternal, RemindersAppIntents, RemindersUICore, SharedWithYou, TCC, WebKit, AOSAccounts, MapKit, CoreRecents, NLP, ReminderKit, AOSKit (5 symbols), AppIntents (61 symbols), SwiftUI (1 symbols) |
-| Screen Sharing | AddressBook, CommunicationsFilter, ContactsUI, CorePhoneNumbers, ScreenSharing, SocialAppsCore, TimeSync, ConversationKit, Kerberos, KerberosHelper, PreferencePanes, PhoneNumbers, Foundation (1 symbols), SwiftUI (31 symbols) |
-| Shortcuts | ContentKit, IntelligencePlatform, LinkPresentation, SnippetUI, ToolKit, VoiceShortcutClient, WorkflowEditor, WorkflowKit, WorkflowUIServices, WorkflowUICore, _AppIntents_AppKit, _AppIntents_SwiftUI, _IconServices_SwiftUI, libAccessibility.dylib, WorkflowUI, ActionKitUI, CardKit, ActionKit, AppIntents (157 symbols), AppKit (3 symbols), CoreFoundation (1 symbols), SwiftUI (34 symbols) |
-| Stocks | AppAnalytics, NewsAds, NewsArticles, NewsCore, NewsEngagement, NewsFeed, NewsPersonalization, NewsSubscription, NewsUI, ShareSheet, Silex, StocksAnalytics, StocksCore, StocksPersonalization, StocksUI, TeaCharts, TeaDB, TeaFoundation, TeaSettings, TeaSnappy, TeaTemplate, TeaUI, UIKit, WidgetKit, _AppIntents_UIKit, StocksKit, EventKitUI, EventKit, NewsFoundation, AppIntents (5 symbols) |
-| System Information | AboutSettings, AppleSystemInfo, CoreDisplay, DeviceRegulatoryInfo, ExpansionSlotSupport, PDFKit, SPSupport, Seeding, SystemDesktopAppearance, AOSUI, AppleAccount, CrashReporterSupport, NewDeviceOutreachMacUI, ViewBridge, PrivateFrameworks |
-| System Settings | AppleSystemInfo, BaseBoard, BiomeLibrary, CoreFollowUpUI, CoreSpotlight, ExtensionFoundation, PreferencePanesSupport, Settings, SystemDesktopAppearance, _IconServices_SwiftUI, ViewBridge, AOSUI, CoreFollowUp, PreferencePanes, DeauthorizationKit, Foundation (1 symbols), SwiftUI (59 symbols) |
-| TV | AMPDesktopUI, AMPDevices, AMPLibrary, AVFoundationCF, AVKit, AVRouting, AccessibilitySupport, AppleMediaServices, ApplePushService, ApplicationFirewall, AskPermission, AuthKit, AuthKitUI, CoreRecognition, CrashReporterSupport, FamilyCircle, MediaAccessibility, MediaRemote, MediaToolbox, PIP, PhotosFormats, RTCReporting, RemoteServiceDiscovery, SymptomDiagnosticReporter, TVLibrary, VideosUI, WebKit, iTunesCloud, libAccessibility.dylib, libexpat.1.dylib, libsqlite3.dylib, iTunesLibrary, Accelerate, InternationalSupport, ClassroomKit, IntlPreferences, CoreUtils, AOSAccounts, CryptoTokenKit, JavaScriptCore, ViewBridge, CoreSymbolication, AppKit (3 symbols), ApplicationServices (1 symbols), AudioToolbox (1 symbols), CFNetwork (36 symbols), Carbon (8 symbols), CoreAudio (3 symbols), CoreMedia (10 symbols), CoreServices (4 symbols), Quartz (1 symbols) |
-| Tips | AssistantServices, CoreSpotlight, CrashReporterSupport, HelpData, IntentsCore, LinkPresentation, PegasusAPI, TipsCore, TipsUI, WebKit, _AppIntents_SwiftUI, AppIntents (113 symbols), SwiftUI (44 symbols) |
-| VoiceMemos | Accelerate, AccessibilityUtilities, AppAnalytics, AppSupportUI, AppleMediaServices, AssistantServices, AudioToolboxCore, Cinematic, CoreData, CoreSpotlight, LinkPresentation, NaturalLanguage, OnBoardingKit, PencilKit, RecapPerformanceTesting, ShareSheet, Speech, StoreKit, SwiftUI, Symbols, TelephonyUtilities, TipKit, UIAccessibility, UIKit, VoiceMemos, WidgetKit, _AppIntents_UIKit, libswiftAVFoundation.dylib, libswiftCoreAudio.dylib, libswiftCoreMedia.dylib, libswiftNaturalLanguage.dylib, MediaExperience, RunningBoardServices, MediaToolbox, CloudKit, FrontBoardServices, NetAppsUtilities, MediaRemote, MediaServices, AVFoundation (13 symbols), AppIntents (248 symbols), QuartzCore (2 symbols) |
-| VoiceOver Utility | AXAssetLoader, AccessibilityUtilities, AccessibilitySettingsUI, AccessibilitySharedSupport, ScreenReader, CoreBluetooth, CoreBluetoothUI, IconFoundation, MultitouchSupport, ScreenReaderCore, SpeechObjects, TextToSpeechVoiceBankingUI, TranslationUI, UniversalAccess, libAXSafeCategoryBundle.dylib, AccessibilitySharedUISupport, AccessibilitySupport, TextToSpeech, AXCoreUtilities (13 symbols), ApplicationServices (1 symbols), CoreAudio (1 symbols), SwiftUI (36 symbols), SystemAdministration (2 symbols), libScreenReader (2 symbols) |
-| Weather | AppAnalytics, AppleMediaServices, BackgroundTaskManagement, Charts, Coherence, CoreHaptics, CoreSuggestionsUI, CryptoKit, GeoServices, Intents, MapKit, NewsFeed, NewsKit, OnBoardingKit, RecapPerformanceTesting, SafariServices, SwiftUI, TeaDB, TeaFoundation, TeaSettings, TeaUI, TipKit, UIKit, VFX, WeatherAnalytics, WeatherAppSupport, WeatherCore, WeatherDaemon, WeatherKit, WeatherMaps, WeatherUI, WidgetKit, _AppIntents_SwiftUI, _AppIntents_UIKit, _LocationEssentials, libAccessibility.dylib, AppSSOCore, SyncedDefaults, AppIntents (198 symbols), Foundation (6 symbols), Network (15 symbols), QuartzCore (1 symbols), AppKit (1 symbols) |
-| iPhone Mirroring | ScreenContinuityServices, ScreenSharingKit, BaseBoard, LocalAuthenticationUI, RemoteTextInput, UniversalDrag, UniversalHID, WiFiPeerToPeer, CoreFoundation (1 symbols), CoreGraphics (1 symbols), SwiftUI (83 symbols) |
+| Phone | CallHistory, CallsAppServices, CallsAppUI, CallsDialer, CallsSearch, CommonUtilities, CommunicationTrust, CommunicationsUI, ContactsUI, ConversationKit, FaceTimeAuthentication, FaceTimeMac, FaceTimeMacHelperCore, FaceTimeMessageStore, IDS, LiveCommunicationKit, PhoneKit, SwiftUI, TelephonyUtilities, UIKit, FaceTimeSettingsUI, FaceTimeDockSupport, AccountsUI, DataDetectors, FaceTimeTouchBarSupport, NotificationCenterUI, ToneLibrary, FaceTimeTouchBarProtocols, login, ToneKit, CoreGraphics (5 symbols), DataDetectorsCore (2 symbols), QuickLookUI (1 symbols), SkyLight (2 symbols) |
+| Photo Booth | CPAnalytics, DisplayServices, IOPlatformPluginFamily, OpenCL, SceneKit, ScriptingBridge, WebKit, login, VisionKit, MessagesKit, CrashReporterSupport, MediaToolbox, CoreGraphics (5 symbols), CoreServices (1 symbols), CoreVideo (1 symbols), ImageKit (6 symbols), Quartz (12 symbols) |
+| Photos | AOSUI, CPAnalytics, CoreMediaStream, Feedback, FeedbackService, FileProvider, GeoKit, Geode, GridZero, IMCore, IMFoundation, LibraryRepair, MapKit, MediaConversionService, MediaStream, MediaToolbox, Mondrian, NeutrinoCore, NeutrinoKit, PAImaging, PAImagingCore, PhotoFoundation, PhotoFoundationLegacy, PhotoImaging, PhotoLibraryServices, PhotoLibraryServicesCore, PhotoPrintProduct, Photos, PhotosFormats, PhotosImagingFoundation, PhotosIntelligence, PhotosPlayer, PhotosSwiftUICore, PhotosUI, PhotosUICore, PhotosUIEdit, PhotosUIFoundation, PhotosUIPrivate, Portrait, ShareServicesCore, Slideshows, SocialAppsCore, SocialUI, Tungsten, UXKit, _LocationEssentials, iTunesLibrary, AddressBook, AOSAccounts, QueryParser, CloudPhotoServicesConfiguration, GeoServices, OpenCL, PlugInKit, SocialLayer, ViewBridge, AVKit (4 symbols), AppKit (5 symbols), ApplicationServices (2 symbols), ContactsUI (1 symbols), Foundation (2 symbols), RecapPerformanceTesting (1 symbols), SwiftUI (2 symbols), UniformTypeIdentifiers (2 symbols) |
+| Podcasts | AppleMediaServices, AppleMediaServicesUI, AssistantServices, AuthKit, BackgroundTasks, ClassKit, JetEngine, JetUI, LinkPresentation, MediaCoreUI, MediaPlaybackCore, MediaPlayer, MediaRemote, MediaServices, OnBoardingKit, PodcastServices, PodcastsFoundation, PodcastsUI, RunningBoardServices, SAObjects, ShareSheet, SwiftUI, UIKit, WidgetKit, _JetEngine_SwiftUI, iTunesCloud, libAccessibility.dylib, AssertionServices, ManagedConfiguration, CoreTelephony, MobileKeyBag, CrashReporterSupport, ApplePushService, CoreSuggestions, PersonalizationPortrait, RecapPerformanceTesting, UserActivity, MessageUI, JavaScriptCore, AppIntentsServices, AVRouting, ShazamKit, libswiftCoreMedia.dylib, AccessibilityUtilities, AtomicsInternal, CollectionsInternal, ContactsUI, SocialLayer, _IconServices_SwiftUI, AVKit, StoreKit, UIAccessibility, _AppIntents_UIKit, AVFoundation (3 symbols), AppIntents (60 symbols), CoreText (1 symbols), UserManagement (1 symbols), AppKit (2 symbols) |
+| Preview | AnnotationKit, CorePDF, FinderKit, Hydra, PaperKit, SceneKit, Synapse, VisionKitCore, _LocationEssentials, _MapKit_SwiftUI, ModelIO, CoreMediaIO, AppIntents (7 symbols), AppKit (2 symbols), CoreGraphics (11 symbols), CoreServices (1 symbols), ImageCaptureCore (2 symbols), ImageIO (4 symbols), MediaAccessibility (2 symbols), PDFKit (11 symbols), Quartz (6 symbols), RecapPerformanceTesting (1 symbols) |
+| Print Center | ActivityKit, LinkMetadata, PrintKit, PrintingPrivate, VoiceShortcutClient, libcups.2.dylib, CoreUtils, AppIntents (1 symbols), ApplicationServices (8 symbols), Foundation (1 symbols), SwiftUI (3 symbols) |
+| QuickTime Player | CoreMediaIO, GeoKit, MediaRemote, MediaToolbox, MonitorPanel, PhotosFormats, TCC, WebKit, AVFoundation (1 symbols), AVKit (16 symbols), AppKit (4 symbols), CoreGraphics (13 symbols), CoreMedia (3 symbols), MobileAsset (1 symbols) |
+| Reminders | AppSupportUI, AppleAccount, AsyncAlgorithmsInternal, CalendarFoundation, CalendarUI, CharacterPicker, ContactsAutocomplete, ContactsAutocompleteUI, CoreSuggestions, Feedback, FeedbackService, ReminderKit, ReminderKitInternal, RemindersAppIntents, RemindersUICore, SharedWithYou, TCC, WebKit, AOSAccounts, MapKit, CoreRecents, NLP, AOSKit (5 symbols), AppIntents (2 symbols), CloudKit (5 symbols), ContactsUI (1 symbols), LinkPresentation (3 symbols), SwiftUI (1 symbols) |
+| Screen Sharing | AddressBook, CommunicationsFilter, CorePhoneNumbers, ScreenSharing, SocialAppsCore, TimeSync, ConversationKit, Kerberos, KerberosHelper, PreferencePanes, PhoneNumbers, ContactsUI (4 symbols), SwiftUI (23 symbols) |
+| Shortcuts | ContentKit, IntelligencePlatform, SnippetUI, ToolKit, VoiceShortcutClient, WorkflowEditor, WorkflowKit, WorkflowUI, WorkflowUICore, _IconServices_SwiftUI, libAccessibility.dylib, WorkflowUIServices, ActionKitUI, CardKit, ActionKit, AppIntents (2 symbols), AppKit (2 symbols), CoreFoundation (1 symbols), LinkPresentation (2 symbols), SwiftUI (32 symbols) |
+| Stocks | AppAnalytics, NewsAds, NewsArticles, NewsCore, NewsEngagement, NewsFeed, NewsPersonalization, NewsSubscription, NewsUI, ShareSheet, Silex, StocksAnalytics, StocksCore, StocksPersonalization, StocksUI, TeaCharts, TeaDB, TeaFoundation, TeaSettings, TeaSnappy, TeaTemplate, TeaUI, UIKit, WidgetKit, _AppIntents_UIKit, StocksKit, EventKitUI, EventKit, NewsFoundation |
+| System Information | AboutSettings, AppleSystemInfo, CoreDisplay, DeviceRegulatoryInfo, ExpansionSlotSupport, SPSupport, Seeding, SystemDesktopAppearance, AOSUI, AppleAccount, CrashReporterSupport, NewDeviceOutreachMacUI, ViewBridge, PrivateFrameworks |
+| System Settings | AppleSystemInfo, BaseBoard, BiomeLibrary, CoreFollowUpUI, ExtensionFoundation, PreferencePanes, PreferencePanesSupport, Settings, SystemDesktopAppearance, _IconServices_SwiftUI, ViewBridge, AOSUI, CoreFollowUp, DeauthorizationKit, Foundation (1 symbols), SwiftUI (36 symbols) |
+| TV | AMPDesktopUI, AMPDevices, AMPLibrary, AVFoundationCF, AVRouting, AppleMediaServices, ApplePushService, ApplicationFirewall, AskPermission, AuthKit, AuthKitUI, CoreRecognition, CrashReporterSupport, FamilyCircle, MediaRemote, MediaToolbox, PIP, PhotosFormats, RTCReporting, RemoteServiceDiscovery, SymptomDiagnosticReporter, TVLibrary, VideosUI, WebKit, iTunesCloud, libAccessibility.dylib, libexpat.1.dylib, iTunesLibrary, InternationalSupport, ClassroomKit, IntlPreferences, CoreUtils, AOSAccounts, AccessibilitySupport, JavaScriptCore, ViewBridge, AVKit (5 symbols), AppKit (3 symbols), AudioToolbox (1 symbols), CFNetwork (36 symbols), Carbon (7 symbols), CoreMedia (9 symbols), CoreServices (4 symbols), Quartz (1 symbols), libsqlite3 (1 symbols) |
+| Tips | AssistantServices, CrashReporterSupport, HelpData, IntentsCore, PegasusAPI, TipsCore, TipsUI, WebKit, AppIntents (1 symbols), LinkPresentation (3 symbols), SwiftUI (29 symbols) |
+| VoiceMemos | AppAnalytics, AppSupportUI, AppleMediaServices, AssistantServices, AudioToolboxCore, Cinematic, LinkPresentation, NaturalLanguage, OnBoardingKit, PencilKit, RecapPerformanceTesting, ShareSheet, Speech, StoreKit, SwiftUI, TelephonyUtilities, TipKit, UIAccessibility, UIKit, VoiceMemos, WidgetKit, _AppIntents_UIKit, libswiftCoreAudio.dylib, libswiftCoreMedia.dylib, libswiftNaturalLanguage.dylib, MediaExperience, RunningBoardServices, AccessibilityUtilities, MediaToolbox, FrontBoardServices, NetAppsUtilities, MediaRemote, MediaServices, AppIntents (23 symbols) |
+| VoiceOver Utility | AXAssetLoader, AccessibilitySettingsUI, AccessibilitySharedSupport, AccessibilityUtilities, ScreenReader, CoreBluetoothUI, IconFoundation, MultitouchSupport, ScreenReaderCore, SpeechObjects, TextToSpeech, TranslationUI, UniversalAccess, libAXSafeCategoryBundle.dylib, TextToSpeechVoiceBankingUI, AccessibilitySharedUISupport, AccessibilitySupport, AXCoreUtilities (13 symbols), ApplicationServices (1 symbols), CoreBluetooth (6 symbols), SwiftUI (13 symbols), SystemAdministration (2 symbols), libScreenReader (2 symbols) |
+| Weather | AppAnalytics, AppleMediaServices, BackgroundTaskManagement, Charts, Coherence, CoreHaptics, CoreSuggestionsUI, GeoServices, MapKit, NewsFeed, NewsKit, OnBoardingKit, RecapPerformanceTesting, SafariServices, SwiftUI, TeaDB, TeaFoundation, TeaSettings, TeaUI, TipKit, UIKit, VFX, WeatherAnalytics, WeatherAppSupport, WeatherCore, WeatherDaemon, WeatherKit, WeatherMaps, WeatherUI, WidgetKit, _AppIntents_UIKit, _LocationEssentials, libAccessibility.dylib, AppSSOCore, SyncedDefaults, AppIntents (13 symbols), Network (14 symbols), QuartzCore (1 symbols), AppKit (1 symbols) |
+| iPhone Mirroring | ScreenContinuityServices, ScreenSharingKit, BaseBoard, LocalAuthenticationUI, RemoteTextInput, UniversalDrag, UniversalHID, WiFiPeerToPeer, CoreFoundation (1 symbols), CoreGraphics (1 symbols), SwiftUI (62 symbols) |
 
 Ready: AirPort Utility, Apps, Bluetooth File Exchange, Calculator, ColorSync Utility, Console, Digital Color Meter, Font Book, Grapher, Image Capture, Magnifier, Mission Control, Screenshot, Script Editor, Siri, Stickies, Terminal, TextEdit, Time Machine.

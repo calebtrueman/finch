@@ -481,3 +481,10 @@ build/userland/finch-cryptotokenkit-empty-test /usr/local/bin/finch-cryptotokenk
 build/userland/finch-bootstrap-register-test /usr/local/bin/finch-bootstrap-register-test
 build/userland/finch-data-detector-test /usr/local/bin/finch-data-detector-test
 build/userland/finch-content-types-test /usr/local/bin/finch-content-types-test
+build/userland/finch-symbol-effects-test /usr/local/bin/finch-symbol-effects-test
+build/userland/finch-symbol-effects-swift-test /usr/local/bin/finch-symbol-effects-swift-test
+build/userland/finch-appkit-symbol-effects-test /usr/local/bin/finch-appkit-symbol-effects-test
+build/userland/finch-appkit-symbol-effects-swift-test /usr/local/bin/finch-appkit-symbol-effects-swift-test
+build/userland/finch-data-detection-test /usr/local/bin/finch-data-detection-test
+build/userland/finch-pasteboard-detection-test /usr/local/bin/finch-pasteboard-detection-test
+build/userland/finch-appkit-symbol-motion-test /usr/local/bin/finch-appkit-symbol-motion-test
