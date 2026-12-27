@@ -122,6 +122,16 @@ What differs from Apple's:
 A connection to a name goes through a flow, as Apple's: what comes has the context `endpoint_flow`, and
 receives stay pending while the connection waits.
 
+## A listener's port
+
+A listener is one IPv6 socket for both families. XNU lets such a socket have a port that an IPv4 socket has
+already: always, for UDP, when the kernel chooses it, and for UDP and TCP when the app names it and the other
+is bound to every address. IPv4 packets then go to the other. Until 2026-12-27 Finch's listener was "ready"
+there; clients timed out (`finch-network-dtls-test`, now and then), and what they sent went to another
+program. The listener now takes the port on IPv4 first, as a claim, and fails with `EADDRINUSE` if it can't
+(`finch-network-listener-port-test`, as Apple's). One case is left: a TCP listener with
+`allowLocalEndpointReuse` still starts on a port held on 127.0.0.1 alone, where Apple's fails.
+
 ## Proxies
 
 `Proxy.swift` takes TCP connections through the proxies of `NWParameters.PrivacyContext` (and of the C

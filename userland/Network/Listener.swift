@@ -258,12 +258,12 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 var both: Int32 = 0
                 _ = setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &both, socklen_t(MemoryLayout<Int32>.size))
             }
-            let result = withUnsafePointer(to: address.storage) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, address.length) }
-            }
-            guard result == 0, isDatagram || listen(fd, SOMAXCONN) == 0 else {
-                chosenError = errno
+            let failure = bindListener(fd, to: address, isDatagram: isDatagram)
+            guard failure == 0, isDatagram || listen(fd, SOMAXCONN) == 0 else {
+                chosenError = failure != 0 ? failure : errno
                 Darwin.close(fd)
+                /* (somebody has the port: IPv4 alone wouldn't be any better) */
+                if chosenError == EADDRINUSE { break }
                 continue
             }
             setSocketNonblocking(fd)
@@ -301,6 +301,39 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             return
         }
         transition(to: .failed(networkError(chosenError)))
+    }
+
+    /* Binds; 0 or the error. An IPv6 socket that also takes IPv4 may get a port that an IPv4 socket
+       of anybody's has already (the kernel doesn't always look, neither for a port it chooses nor
+       for one that's asked for), and IPv4 packets would go on to that one. So the port is taken for
+       IPv4 first, and let go once the listener has it for both. */
+    private func bindListener(_ descriptor: Int32, to address: NetworkSocketAddress, isDatagram: Bool) -> Int32 {
+        func bound(_ descriptor: Int32, _ address: NetworkSocketAddress) -> Int32 {
+            address.withSockaddr { bind(descriptor, $0, address.length) } == 0 ? 0 : errno
+        }
+        guard case let .hostPort(host, port)? = networkEndpoint(for: address.storage), case let .ipv6(ip) = host, ip.isAny else {
+            return bound(descriptor, address)
+        }
+        var failure = EADDRINUSE
+        for _ in 0 ..< (port == .any ? 32 : 1) {
+            let claim = socket(AF_INET, isDatagram ? SOCK_DGRAM : SOCK_STREAM, isDatagram ? IPPROTO_UDP : IPPROTO_TCP)
+            /* (no IPv4 here, so nobody has the port on it) */
+            guard claim >= 0 else { return errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT ? bound(descriptor, address) : errno }
+            defer { Darwin.close(claim) }
+            if !isDatagram, parameters.allowLocalEndpointReuse {
+                var one: Int32 = 1
+                _ = setsockopt(claim, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+            }
+            guard let any = numericAddresses(for: .hostPort(host: .ipv4(.any), port: port))?.first else { return EADDRNOTAVAIL }
+            failure = bound(claim, any)
+            guard failure == 0 else { return failure }
+            guard case let .hostPort(_, claimed)? = socketEndpoint(claim, peer: false),
+                  let both = numericAddresses(for: .hostPort(host: host, port: claimed))?.first else { return EADDRNOTAVAIL }
+            failure = bound(descriptor, both)
+            /* (an IPv6 socket has the one chosen here: try another) */
+            if failure != EADDRINUSE { return failure }
+        }
+        return failure
     }
 
     private func listenerAddresses() -> [NetworkSocketAddress] {
