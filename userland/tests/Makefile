@@ -2362,6 +2362,13 @@ $(OUT)/finch-appintents-local-test: appintents-local-test.swift ../../build/obj/
 	    -o $@ $< -framework AppKit -framework AppIntents -framework _AppIntents_AppKit
 	codesign -f -s - -i org.finch.test.appintents.local $@
 
+# SwiftUI's VideoPlayer (_AVKit_SwiftUI), with no player.
+all: $(OUT)/finch-videoplayer-test
+$(OUT)/finch-videoplayer-test: videoplayer-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -o $@ $< -framework AppKit -framework AVKit -framework SwiftUI
+	codesign -f -s - -i org.finch.test.videoplayer $@
+
 all: $(OUT)/finch-appintents-swiftui-test
 $(OUT)/finch-appintents-swiftui-test: appintents-swiftui-test.swift
 	@mkdir -p $(OUT)

@@ -133,8 +133,8 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   shows decoded frames as its contents, so they reach the window server like any layer.
   `avplayer-test` matches Apple's; `appkit-avplayer-test` checks the screen. Audio waits
   for a device.
-- AVKit: `AVPlayerView` shows an `AVPlayerLayer`, a play or pause button and an optional
-  full-screen button. Its control style, player, video gravity and basic view settings
+- AVKit: `AVPlayerView` shows an `AVPlayerLayer`, a play or pause button, a menu of
+  playback speeds and an optional full-screen button. SwiftUI's `VideoPlayer` (`_AVKit_SwiftUI`) is one. Its control style, player, video gravity and basic view settings
   work. `AVRoutePickerView` has no route service to open; its button is drawn disabled
   and its accessibility label says no playback routes are available. Picture in Picture
   is unsupported because Finch has no separate video window service, so its support

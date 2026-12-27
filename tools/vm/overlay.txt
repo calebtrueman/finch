@@ -505,6 +505,7 @@ build/userland/finch-pdfkit-annotations-test /usr/local/bin/finch-pdfkit-annotat
 build/userland/finch-pdfkit-text-test /usr/local/bin/finch-pdfkit-text-test
 build/userland/finch-pdfkit-view-test /usr/local/bin/finch-pdfkit-view-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test
+build/userland/finch-videoplayer-test /usr/local/bin/finch-videoplayer-test
 build/userland/finch-intents-test /usr/local/bin/finch-intents-test
 build/userland/finch-gamecontroller-test /usr/local/bin/finch-gamecontroller-test
 build/userland/finch-gamepads-test /usr/local/bin/finch-gamepads-test

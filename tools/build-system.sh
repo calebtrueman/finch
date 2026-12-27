@@ -212,6 +212,8 @@ steps=(
     "AppIntents|userland/AppIntents/build.sh"
     "_AppIntents_AppKit|userland/_AppIntents_AppKit/build.sh"
     "_AppIntents_SwiftUI|userland/_AppIntents_SwiftUI/build.sh"
+    # VideoPlayer (SwiftUI and AVKit)
+    "_AVKit_SwiftUI|userland/_AVKit_SwiftUI/build.sh"
     "AXCoreUtilities|userland/AXCoreUtilities/build.sh"
     # Network (the path monitor) and MobileAsset (empty asset catalogs): what Font Book links besides
     "Network|userland/Network/build.sh"
