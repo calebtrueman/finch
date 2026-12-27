@@ -45,7 +45,7 @@ kernel void exact(device const float4 *in [[buffer(0)]], device uint *out [[buff
     o[k++] = signbit(b), o[k++] = as_type<uint>(half2(half(a), half(b)));
     o[k++] = int(a), o[k++] = uint(fabs(b)), o[k++] = as_type<uint>(float(in[i].w)), o[k++] = any(in[i] > 1.0f), o[k++] = all(in[i] > -100.0f);
     float3x3 M = float3x3(float3(a, b, c), float3(b, c, a), float3(1, 2, 3));
-    float3 v = M * float3(1, 2, 4), u = float3(2, 1, 0) * M;
+    float3 v = M * float3(1, 2, in[i].w), u = float3(2, 1, 0) * M;
     float3x3 T = transpose(M);
     o[k++] = as_type<uint>(v.x + 0.0f), o[k++] = as_type<uint>(u.y + 0.0f), o[k++] = as_type<uint>(T[2].x + 0.0f), o[k++] = as_type<uint>(cross(v, float3(0, 0, 1)).y + 0.0f);
 }

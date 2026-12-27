@@ -22,3 +22,17 @@ mkdir -p "${NOTICES}"
 for f in astc bptc etc2; do
     sed '/\*\//q' "${HERE}/Soft/mesa/${f}.h" > "${NOTICES}/mesa-${f}.txt"
 done
+
+# The compiler of Metal's source, a service of the framework's. It needs Clang, which takes an hour
+# to build the first time (clang.sh): without it there's none, and compiling source fails.
+FRAMEWORK="${FINCH_ROOT}/build/root/System/Library/Frameworks/Metal.framework"
+if [[ -d "${FINCH_ROOT}/build/metal-clang/lib" ]]; then
+    "${HERE}/Compiler/build.sh"
+    rm -rf "${FRAMEWORK}/Versions/A/XPCServices"
+    mkdir -p "${FRAMEWORK}/Versions/A/XPCServices"
+    cp -Rc "${FINCH_ROOT}/build/userland/metal-compiler/MTLCompilerService.xpc" "${FRAMEWORK}/Versions/A/XPCServices/"
+    ln -sfn Versions/Current/XPCServices "${FRAMEWORK}/XPCServices"
+    cp "${FINCH_ROOT}/build/metal-clang/LICENSE.TXT" "${NOTICES}/clang.txt"
+else
+    echo "no compiler service: build Clang first (userland/Metal/clang.sh)"
+fi

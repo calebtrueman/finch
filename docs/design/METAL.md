@@ -6,9 +6,8 @@ and what works so far.
 
 **Status.** The device isn't the system default: `MTLCreateSystemDefaultDevice` answers nil,
 as on a Mac without a Metal GPU, unless the program was started with
-`FINCH_METAL_SOFTWARE=1`. With it, compute and drawing work and reach the window. It becomes the
-default when stage 5 is done: many apps bring shader source, and until that works
-a device would send them down a path that fails later.
+`FINCH_METAL_SOFTWARE=1`. With it, compute and drawing work and reach the window, with shaders that were compiled
+before and with shader source. It becomes the default when stage 5 is done.
 
 ## Shaders
 
@@ -32,7 +31,7 @@ Apps bring shaders in two forms:
 | Mesa's llvmpipe and lavapipe, SPIR-V and OpenCL paths | MIT | Fast CPU rendering, Vulkan | Need LLVM, and AIR would still have to become SPIR-V |
 | Mesa's texture decoders (BPTC, ETC2 and EAC, ASTC) | MIT | Compressed textures | Used: trimmed copies in `Soft/mesa` |
 | LLVM 20.1.8, which `userland/OpenGL/llvm.sh` builds for llvmpipe | Apache-2.0 with LLVM exception | A bitcode reader, an optimizer, a JIT | Not needed to run AIR. If the interpreter ever has to be faster, this is the one to use. |
-| Clang, same tag | same | The C++ front end MSL needs; upstream has no MSL | The way to MSL source. Needs Finch's own `metal_stdlib` and attribute support. |
+| Clang, same tag | same | The C++ front end MSL needs; upstream has no MSL | Used for MSL source, with Finch's own `metal_stdlib` and what the language adds to C++ (`Compiler/clang.patch`) |
 | Iridium and Indium (Darling), metal2vulkan | Darling's need a per-file check; LGPL-3.0 | AIR to SPIR-V | Not used |
 | libfloor's Clang | GPL-2.0 project around it | Clang that writes AIR | Not used |
 | Apple's `metal` compiler and headers | proprietary | | Only on the build Mac, to make test shaders; never in the repo or the image |
@@ -45,10 +44,8 @@ Apps bring shaders in two forms:
    vector code. It costs under 2 MB in Metal.framework, no disk or build time to speak of, needs no
    memory that is both written and run (hardened apps don't allow that), and is an exact reference
    for the GPU driver that comes later. It's slower than compiled code.
-2. **MSL source: Clang**, later, from the same tag and checkout as the LLVM that OpenGL's llvmpipe uses
-   (20.1.8), so that there's one LLVM. It would run as a
-   service that turns source into AIR, so nothing else depends on it. Until then
-   `newLibraryWithSource:` fails with an error that says why.
+2. **MSL source: Clang**, from the same commit as the LLVM that OpenGL's llvmpipe uses (20.1.8). It runs as a
+   service that turns source into AIR, so nothing else depends on it.
 3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Not planned until something needs it.
 
 ## Stages
@@ -62,7 +59,28 @@ Apps bring shaders in two forms:
 4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader. **Done.** Core Image's Metal
    side isn't begun: `imageWithMTLTexture:` and `render:toMTLTexture:` are missing, a texture `CIRenderDestination`
    can't be made, and a context made with a device draws on the CPU.
-5. Compressed textures: **done**. MSL source; indirect command buffers; then the device becomes the default.
+5. Compressed textures: **done**. MSL source: **works**, but for what's listed below. Indirect command buffers; then the device becomes the default.
+
+## Shader source
+
+`newLibraryWithSource:` sends the source, the options and the macros to `com.apple.MTLCompilerService`, an XPC service in
+`Metal.framework/XPCServices`. macOS's has the same name, so the sandbox profiles of apps (Chromium's GPU process, for one) already let
+programs reach it. A program that crashes Clang ends the service and not the app; one that takes over 60 seconds or 3 GB gets an error, and
+the service starts anew. What comes back is a metallib with one module, or Clang's messages.
+
+- **The language.** `Compiler/clang.patch` adds a `Metal` language to Clang's C++: the address spaces and function kinds as keywords, the attributes
+  (kept as annotations), vectors of `bool` with a byte an element, conversions between vectors, structures that are copied between
+  address spaces, literals that are `float`, function constants, and errors in macOS's words for what Metal leaves out.
+- **The library.** `Compiler/headers.py` writes `metal_stdlib` when the service is built, from the public Metal Shading Language
+  Specification and the names of the AIR functions that compiled shaders call. Nothing in it is from Apple's headers. As on macOS a program has it without including it.
+- **AIR.** Clang's code generator runs for the `spir64` target, whose address spaces are numbered as AIR's. `Compiler/air.cpp` checks what a pipeline can
+  run (types, attributes, places that are taken twice), then wraps each vertex, fragment and kernel function in one that takes
+  its arguments as AIR does, optimizes, and writes the metadata that says what each one is.
+- **Settings.** Language versions 1.0 to 4.0 (C++14, and C++17 from 4.0), the maths modes, precise or fast functions, and macros, which macOS's service reads as
+  a command line: a space ends one.
+- **Building it.** `userland/Metal/clang.sh` builds the parts of Clang it needs, about an hour the first time. Without them
+  `userland/Metal/build.sh` leaves the service out, and compiling source fails with an error. The service is 53 MB.
+- On macOS, tests name the compiler with `FINCH_METAL_COMPILER`: a path (a process of the framework's own), or the name of an XPC service in the test's bundle.
 
 ## How it's built
 
@@ -74,6 +92,11 @@ Apps bring shaders in two forms:
 | `Soft/formats.cpp` | Pixel formats (57 of them), texture layout, mipmaps |
 | `Soft/compressed.cpp`, `Soft/mesa/` | 52 compressed formats: BC, ETC2, EAC, ASTC (LDR); Mesa's decoders for all but BC1 to BC5 |
 | `MTLSoftLibrary.m` | Metallibs, functions and their constants, reflection, argument encoders |
+| `MTLSoftSource.m` | Libraries from source: asks the service |
+| `clang.sh`, `Compiler/clang.patch` | The pinned Clang, and Metal's language in it |
+| `Compiler/headers.py` | Metal's library, `metal_stdlib` and `simd/simd.h` |
+| `Compiler/compiler.cpp`, `air.cpp` | A program into AIR: options and macros, checks, arguments and metadata |
+| `Compiler/main.cpp` | The service, and its limits on time and memory |
 | `MTLSoftCompute.m` | Compute pipelines and the compute encoder |
 | `MTLSoftRender.m` | Render pipelines, passes, the render encoder and the parallel one |
 | `Soft/draw.cpp` | Drawing: vertices, clipping, which pixels, tests, blending, resolves |
@@ -132,7 +155,13 @@ Apps bring shaders in two forms:
   which ImageIO reads on macOS.
 - The M4's compiler joins equal SIMD-group sums on both sides of a branch. Finch counts only the threads that are there.
 
+- Under fast maths Clang 20 may add in another order than macOS's compiler, so that a sum can differ in its last bit.
+- Notes that show a line of the library show Finch's, whose lines and places are its own.
+
 ## What shaders can't use yet
+
+In source, besides what's below: SIMD-group matrices, `bias()` in a `constexpr sampler`, raster order groups (accepted and
+not kept to), and dynamic libraries.
 
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
@@ -150,6 +179,9 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
   buffers, textures, samplers, reflection, errors.
 - `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
+- `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word. On macOS it runs in an
+  app with the compiler service inside, so that XPC is part of the test.
+- `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,
   the loader's textures, and KTX and PVR files, without a window, on both.
 - `metal-compressed-test`: thousands of blocks of each of the 52 formats, whose texels must be the M4's to the last bit; levels, filters, cubes, arrays, 3D,

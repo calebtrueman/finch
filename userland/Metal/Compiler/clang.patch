@@ -1,0 +1,1326 @@
+diff --git a/clang/include/clang/Basic/LangOptions.def b/clang/include/clang/Basic/LangOptions.def
+index 1bcec212..674347cd 100644
+--- a/clang/include/clang/Basic/LangOptions.def
++++ b/clang/include/clang/Basic/LangOptions.def
+@@ -283,6 +283,7 @@ LANGOPT(OpenMPForceUSM     , 1, 0, "Enable OpenMP unified shared memory mode via
+ LANGOPT(NoGPULib  , 1, 0, "Indicate a build without the standard GPU libraries.")
+ 
+ LANGOPT(HLSL, 1, 0, "HLSL")
++LANGOPT(Metal, 1, 0, "Metal Shading Language")
+ ENUM_LANGOPT(HLSLVersion, HLSLLangStd, 16, HLSL_Unset, "HLSL Version")
+ LANGOPT(HLSLStrictAvailability, 1, 0,
+         "Strict availability diagnostic mode for HLSL built-in functions.")
+diff --git a/clang/include/clang/Basic/TokenKinds.def b/clang/include/clang/Basic/TokenKinds.def
+index 8902a20b..482f1d53 100644
+--- a/clang/include/clang/Basic/TokenKinds.def
++++ b/clang/include/clang/Basic/TokenKinds.def
+@@ -294,6 +294,7 @@ PUNCTUATOR(greatergreatergreater, ">>>")
+ //   KEYFIXEDPOINT - This is a keyword according to the N1169 fixed point
+ //                   extension.
+ //   KEYZOS - This is a keyword in C/C++ on z/OS
++//   KEYMETAL - This is a keyword in the Metal Shading Language
+ //
+ KEYWORD(auto                        , KEYALL)
+ KEYWORD(break                       , KEYALL)
+@@ -629,6 +630,16 @@ ALIAS("generic", __generic          , KEYOPENCLC | KEYOPENCLCXX)
+ // OpenCL function qualifiers
+ KEYWORD(__kernel                    , KEYOPENCLC | KEYOPENCLCXX)
+ ALIAS("kernel", __kernel            , KEYOPENCLC | KEYOPENCLCXX)
++
++// The Metal Shading Language's address spaces and kinds of function.
++KEYWORD(device                      , KEYMETAL)
++KEYWORD(constant                    , KEYMETAL)
++KEYWORD(threadgroup                 , KEYMETAL)
++KEYWORD(thread                      , KEYMETAL)
++KEYWORD(vertex                      , KEYMETAL)
++KEYWORD(fragment                    , KEYMETAL)
++KEYWORD(kernel                      , KEYMETAL)
++ALIAS("bfloat", __bf16              , KEYMETAL)
+ // OpenCL access qualifiers
+ KEYWORD(__read_only                 , KEYOPENCLC | KEYOPENCLCXX)
+ KEYWORD(__write_only                , KEYOPENCLC | KEYOPENCLCXX)
+diff --git a/clang/include/clang/Parse/MetalAttributes.def b/clang/include/clang/Parse/MetalAttributes.def
+new file mode 100644
+index 00000000..235944db
+--- /dev/null
++++ b/clang/include/clang/Parse/MetalAttributes.def
+@@ -0,0 +1,108 @@
++// The attributes of the Metal Shading Language, by what's in their parentheses.
++#ifndef NONE
++#define NONE(X)
++#endif
++#ifndef EXPRS
++#define EXPRS(X)
++#endif
++NONE(vertex)
++NONE(fragment)
++NONE(kernel)
++NONE(object)
++NONE(mesh)
++NONE(visible)
++NONE(stitchable)
++NONE(stage_in)
++NONE(position)
++NONE(point_size)
++NONE(point_coord)
++NONE(clip_distance)
++NONE(invariant)
++NONE(front_facing)
++NONE(primitive_id)
++NONE(sample_id)
++NONE(sample_mask)
++NONE(stencil)
++NONE(viewport_array_index)
++NONE(render_target_array_index)
++NONE(barycentric_coord)
++NONE(amplification_count)
++NONE(amplification_id)
++NONE(vertex_id)
++NONE(instance_id)
++NONE(base_vertex)
++NONE(base_instance)
++NONE(patch_id)
++NONE(position_in_patch)
++NONE(thread_position_in_grid)
++NONE(thread_position_in_threadgroup)
++NONE(thread_index_in_threadgroup)
++NONE(threadgroup_position_in_grid)
++NONE(threads_per_grid)
++NONE(threads_per_threadgroup)
++NONE(threadgroups_per_grid)
++NONE(dispatch_threads_per_threadgroup)
++NONE(grid_origin)
++NONE(grid_size)
++NONE(stage_in_grid_origin)
++NONE(stage_in_grid_size)
++NONE(thread_index_in_simdgroup)
++NONE(thread_index_in_quadgroup)
++NONE(simdgroup_index_in_threadgroup)
++NONE(quadgroup_index_in_threadgroup)
++NONE(simdgroups_per_threadgroup)
++NONE(quadgroups_per_threadgroup)
++NONE(threads_per_simdgroup)
++NONE(threads_execution_width)
++NONE(dispatch_simdgroups_per_threadgroup)
++NONE(dispatch_quadgroups_per_threadgroup)
++NONE(thread_execution_width)
++NONE(early_fragment_tests)
++NONE(center_perspective)
++NONE(center_no_perspective)
++NONE(centroid_perspective)
++NONE(centroid_no_perspective)
++NONE(sample_perspective)
++NONE(sample_no_perspective)
++NONE(flat)
++NONE(shared)
++NONE(imageblock_data)
++NONE(payload)
++NONE(origin)
++NONE(direction)
++NONE(min_distance)
++NONE(max_distance)
++NONE(distance)
++NONE(primitive_culled)
++NONE(culled)
++NONE(accept_intersection)
++NONE(continue_search)
++NONE(instance_acceleration_structure)
++NONE(geometry_id)
++NONE(geometry_intersection_function_table_offset)
++NONE(user_instance_id)
++NONE(opaque_primitive)
++NONE(primitive_data)
++NONE(world_space_origin)
++NONE(world_space_direction)
++NONE(time)
++NONE(render_target_layout)
++NONE(threadgroup_imageblock)
++EXPRS(buffer)
++EXPRS(texture)
++EXPRS(sampler)
++EXPRS(threadgroup)
++EXPRS(color)
++EXPRS(attribute)
++EXPRS(id)
++EXPRS(index)
++EXPRS(raster_order_group)
++EXPRS(max_total_threads_per_threadgroup)
++EXPRS(max_total_threadgroups_per_mesh_grid)
++EXPRS(max_vertex_count)
++EXPRS(required_threads_per_threadgroup)
++EXPRS(host_name)
++EXPRS(visible_function_table)
++EXPRS(render_target)
++#undef NONE
++#undef EXPRS
+diff --git a/clang/include/clang/Parse/Parser.h b/clang/include/clang/Parse/Parser.h
+index e99d2cf2..e381405d 100644
+--- a/clang/include/clang/Parse/Parser.h
++++ b/clang/include/clang/Parse/Parser.h
+@@ -3086,6 +3086,18 @@ private:
+   void ParseOpenCLQualifiers(ParsedAttributes &Attrs);
+   void ParseNullabilityTypeSpecifiers(ParsedAttributes &attrs);
+   void ParseCUDAFunctionAttributes(ParsedAttributes &attrs);
++  /// The Metal Shading Language's address spaces and kinds of function, and its
++  /// [[attributes]], which become annotations ("msl.NAME", arguments...).
++  bool isMetalQualifier(const Token &Tok) const {
++    return Tok.isOneOf(tok::kw_device, tok::kw_constant, tok::kw_threadgroup,
++                       tok::kw_thread, tok::kw_vertex, tok::kw_fragment,
++                       tok::kw_kernel);
++  }
++  void ParseMetalQualifier(ParsedAttributes &Attrs);
++  /// Says that Metal doesn't have what the current token begins.
++  void checkMetalToken();
++  bool ParseMetalAttribute(IdentifierInfo *AttrName, SourceLocation AttrNameLoc,
++                           ParsedAttributes &Attrs, SourceLocation *EndLoc);
+   bool isHLSLQualifier(const Token &Tok) const;
+   void ParseHLSLQualifiers(ParsedAttributes &Attrs);
+ 
+diff --git a/clang/lib/AST/ASTContext.cpp b/clang/lib/AST/ASTContext.cpp
+index dbeb3d10..01ab4fc1 100644
+--- a/clang/lib/AST/ASTContext.cpp
++++ b/clang/lib/AST/ASTContext.cpp
+@@ -2017,7 +2017,8 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
+   case Type::Vector: {
+     const auto *VT = cast<VectorType>(T);
+     TypeInfo EltInfo = getTypeInfo(VT->getElementType());
+-    Width = VT->isExtVectorBoolType() ? VT->getNumElements()
++    Width = VT->isExtVectorBoolType() && !LangOpts.Metal
++                ? VT->getNumElements()
+                                       : EltInfo.Width * VT->getNumElements();
+     // Enforce at least byte size and alignment.
+     Width = std::max<unsigned>(8, Width);
+diff --git a/clang/lib/AST/TypePrinter.cpp b/clang/lib/AST/TypePrinter.cpp
+index 31695374..2b2f8002 100644
+--- a/clang/lib/AST/TypePrinter.cpp
++++ b/clang/lib/AST/TypePrinter.cpp
+@@ -2523,15 +2523,15 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
+     return "";
+   case LangAS::opencl_global:
+   case LangAS::sycl_global:
+-    return "__global";
++    return "device";
+   case LangAS::opencl_local:
+   case LangAS::sycl_local:
+-    return "__local";
++    return "threadgroup";
+   case LangAS::opencl_private:
+   case LangAS::sycl_private:
+-    return "__private";
++    return "thread";
+   case LangAS::opencl_constant:
+-    return "__constant";
++    return "constant";
+   case LangAS::opencl_generic:
+     return "__generic";
+   case LangAS::opencl_global_device:
+diff --git a/clang/lib/Basic/IdentifierTable.cpp b/clang/lib/Basic/IdentifierTable.cpp
+index 16151c94..2f8d5a6a 100644
+--- a/clang/lib/Basic/IdentifierTable.cpp
++++ b/clang/lib/Basic/IdentifierTable.cpp
+@@ -111,7 +111,8 @@ enum TokenKey : unsigned {
+   KEYNOZOS = 0x4000000,
+   KEYHLSL = 0x8000000,
+   KEYFIXEDPOINT = 0x10000000,
+-  KEYMAX = KEYFIXEDPOINT, // The maximum key
++  KEYMETAL = 0x20000000,
++  KEYMAX = KEYMETAL, // The maximum key
+   KEYALLCXX = KEYCXX | KEYCXX11 | KEYCXX20,
+   KEYALL = (KEYMAX | (KEYMAX - 1)) & ~KEYNOMS18 & ~KEYNOOPENCL &
+            ~KEYNOZOS // KEYNOMS18, KEYNOOPENCL, KEYNOZOS are excluded.
+@@ -205,6 +206,8 @@ static KeywordStatus getKeywordStatusHelper(const LangOptions &LangOpts,
+     return LangOpts.ZOSExt ? KS_Enabled : KS_Unknown;
+   case KEYHLSL:
+     return LangOpts.HLSL ? KS_Enabled : KS_Unknown;
++  case KEYMETAL:
++    return LangOpts.Metal ? KS_Enabled : KS_Unknown;
+   case KEYNOCXX:
+     // This is enabled in all non-C++ modes, but might be enabled for other
+     // reasons as well.
+diff --git a/clang/lib/Basic/Targets/SPIR.h b/clang/lib/Basic/Targets/SPIR.h
+index c0849b69..0e918aa8 100644
+--- a/clang/lib/Basic/Targets/SPIR.h
++++ b/clang/lib/Basic/Targets/SPIR.h
+@@ -103,6 +103,7 @@ protected:
+     UseAddrSpaceMapMangling = true;
+     HasLegalHalfType = true;
+     HasFloat16 = true;
++    HasBFloat16 = HasFullBFloat16 = true; // (for Metal)
+     // Define available target features
+     // These must be defined in sorted order!
+     NoAsmVariants = true;
+diff --git a/clang/lib/CodeGen/CGDecl.cpp b/clang/lib/CodeGen/CGDecl.cpp
+index 747e420d..fc25a8f3 100644
+--- a/clang/lib/CodeGen/CGDecl.cpp
++++ b/clang/lib/CodeGen/CGDecl.cpp
+@@ -428,7 +428,7 @@ void CodeGenFunction::EmitStaticVarDecl(const VarDecl &D,
+ 
+   var->setAlignment(alignment.getAsAlign());
+ 
+-  if (D.hasAttr<AnnotateAttr>())
++  if (D.hasAttr<AnnotateAttr>() && !getLangOpts().Metal)
+     CGM.AddGlobalAnnotations(&D, var);
+ 
+   if (auto *SA = D.getAttr<PragmaClangBSSSectionAttr>())
+@@ -1698,7 +1698,7 @@ CodeGenFunction::EmitAutoVarAlloca(const VarDecl &D) {
+                                         UsePointerValue);
+   }
+ 
+-  if (D.hasAttr<AnnotateAttr>() && HaveInsertPoint())
++  if (D.hasAttr<AnnotateAttr>() && !getLangOpts().Metal && HaveInsertPoint())
+     EmitVarAnnotations(&D, address.emitRawPointer(*this));
+ 
+   // Make sure we call @llvm.lifetime.end.
+@@ -2810,7 +2810,7 @@ void CodeGenFunction::EmitParmDecl(const VarDecl &D, ParamValue Arg,
+     }
+   }
+ 
+-  if (D.hasAttr<AnnotateAttr>())
++  if (D.hasAttr<AnnotateAttr>() && !getLangOpts().Metal)
+     EmitVarAnnotations(&D, DeclPtr.emitRawPointer(*this));
+ 
+   // We can only check return value nullability if all arguments to the
+diff --git a/clang/lib/CodeGen/CGExpr.cpp b/clang/lib/CodeGen/CGExpr.cpp
+index 9676e61c..aacb702b 100644
+--- a/clang/lib/CodeGen/CGExpr.cpp
++++ b/clang/lib/CodeGen/CGExpr.cpp
+@@ -1985,7 +1985,7 @@ llvm::Value *CodeGenFunction::EmitLoadOfScalar(Address Addr, bool Volatile,
+ 
+   if (const auto *ClangVecTy = Ty->getAs<VectorType>()) {
+     // Boolean vectors use `iN` as storage type.
+-    if (ClangVecTy->isExtVectorBoolType()) {
++    if (ClangVecTy->isExtVectorBoolType() && !getLangOpts().Metal) {
+       llvm::Type *ValTy = ConvertType(Ty);
+       unsigned ValNumElems =
+           cast<llvm::FixedVectorType>(ValTy)->getNumElements();
+@@ -2064,6 +2064,9 @@ llvm::Value *CodeGenFunction::EmitToMemory(llvm::Value *Value, QualType Ty) {
+ 
+   if (Ty->isExtVectorBoolType()) {
+     llvm::Type *StoreTy = convertTypeForLoadStore(Ty, Value->getType());
++    if (getLangOpts().Metal)
++      return Value->getType() == StoreTy ? Value
++                                         : Builder.CreateZExt(Value, StoreTy);
+     // Expand to the memory bit width.
+     unsigned MemNumElems = StoreTy->getPrimitiveSizeInBits();
+     // <N x i1> --> <P x i1>.
+@@ -2080,6 +2083,8 @@ llvm::Value *CodeGenFunction::EmitToMemory(llvm::Value *Value, QualType Ty) {
+ /// by ConvertType).
+ llvm::Value *CodeGenFunction::EmitFromMemory(llvm::Value *Value, QualType Ty) {
+   if (Ty->isExtVectorBoolType()) {
++    if (getLangOpts().Metal)
++      return Builder.CreateTrunc(Value, ConvertType(Ty));
+     const auto *RawIntTy = Value->getType();
+     // Bitcast iP --> <P x i1>.
+     auto *PaddedVecTy = llvm::FixedVectorType::get(
+@@ -2256,8 +2261,11 @@ RValue CodeGenFunction::EmitLoadOfLValue(LValue LV, SourceLocation Loc) {
+   if (LV.isVectorElt()) {
+     llvm::LoadInst *Load = Builder.CreateLoad(LV.getVectorAddress(),
+                                               LV.isVolatileQualified());
+-    return RValue::get(Builder.CreateExtractElement(Load, LV.getVectorIdx(),
+-                                                    "vecext"));
++    llvm::Value *Elt =
++        Builder.CreateExtractElement(Load, LV.getVectorIdx(), "vecext");
++    if (getLangOpts().Metal)
++      Elt = EmitFromMemory(Elt, LV.getType());
++    return RValue::get(Elt);
+   }
+ 
+   // If this is a reference to a subset of the elements of a vector, either
+@@ -2343,7 +2351,9 @@ RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
+   if (!ExprVT) {
+     unsigned InIdx = getAccessedFieldNo(0, Elts);
+     llvm::Value *Elt = llvm::ConstantInt::get(SizeTy, InIdx);
+-    return RValue::get(Builder.CreateExtractElement(Vec, Elt));
++    llvm::Value *V = Builder.CreateExtractElement(Vec, Elt);
++    return RValue::get(getLangOpts().Metal ? EmitFromMemory(V, LV.getType())
++                                           : V);
+   }
+ 
+   // Always use shuffle vector to try to retain the original program structure
+@@ -2354,6 +2364,8 @@ RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
+     Mask.push_back(getAccessedFieldNo(i, Elts));
+ 
+   Vec = Builder.CreateShuffleVector(Vec, Mask);
++  if (getLangOpts().Metal)
++    Vec = EmitFromMemory(Vec, LV.getType());
+   return RValue::get(Vec);
+ }
+ 
+@@ -2415,6 +2427,8 @@ void CodeGenFunction::EmitStoreThroughLValue(RValue Src, LValue Dst,
+         // iN --> <N x i1>.
+       }
+       llvm::Value *SrcVal = Src.getScalarVal();
++      if (getLangOpts().Metal)
++        SrcVal = EmitToMemory(SrcVal, Dst.getType());
+       // Allow inserting `<1 x T>` into an `<N x T>`. It can happen with scalar
+       // types which are mapped to vector LLVM IR types (e.g. for implementing
+       // an ABI).
+@@ -2626,6 +2640,8 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+   const llvm::Constant *Elts = Dst.getExtVectorElts();
+ 
+   llvm::Value *SrcVal = Src.getScalarVal();
++  if (getLangOpts().Metal)
++    SrcVal = EmitToMemory(SrcVal, Dst.getType());
+ 
+   if (const VectorType *VTy = Dst.getType()->getAs<VectorType>()) {
+     unsigned NumSrcElts = VTy->getNumElements();
+@@ -5055,7 +5071,7 @@ LValue CodeGenFunction::EmitLValueForField(LValue base,
+   // for both unions and structs.
+   addr = addr.withElementType(CGM.getTypes().ConvertTypeForMem(FieldType));
+ 
+-  if (field->hasAttr<AnnotateAttr>())
++  if (field->hasAttr<AnnotateAttr>() && !getLangOpts().Metal)
+     addr = EmitFieldAnnotations(field, addr);
+ 
+   LValue LV = MakeAddrLValue(addr, FieldType, FieldBaseInfo, FieldTBAAInfo);
+diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
+index df850421..ffa82c12 100644
+--- a/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -5306,6 +5306,14 @@ VisitAbstractConditionalOperator(const AbstractConditionalOperator *E) {
+     }
+   }
+ 
++  // Metal: a vector of bool chooses for each element.
++  if (CGF.getLangOpts().Metal && condExpr->getType()->isExtVectorBoolType()) {
++    llvm::Value *CondV = CGF.EmitScalarExpr(condExpr);
++    llvm::Value *LHS = Visit(lhsExpr);
++    llvm::Value *RHS = Visit(rhsExpr);
++    return Builder.CreateSelect(CondV, LHS, RHS, "cond");
++  }
++
+   // OpenCL: If the condition is a vector, we can treat this condition like
+   // the select function.
+   if ((CGF.getLangOpts().OpenCL && condExpr->getType()->isVectorType()) ||
+diff --git a/clang/lib/CodeGen/CodeGenModule.cpp b/clang/lib/CodeGen/CodeGenModule.cpp
+index eb8d3cee..1d5730d5 100644
+--- a/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -391,7 +391,7 @@ CodeGenModule::CodeGenModule(ASTContext &C,
+ 
+   if (LangOpts.ObjC)
+     createObjCRuntime();
+-  if (LangOpts.OpenCL)
++  if (LangOpts.OpenCL || LangOpts.Metal)
+     createOpenCLRuntime();
+   if (LangOpts.OpenMP)
+     createOpenMPRuntime();
+@@ -3883,7 +3883,7 @@ void CodeGenModule::EmitGlobal(GlobalDecl GD) {
+   if (const auto *FD = dyn_cast<FunctionDecl>(Global)) {
+     // Update deferred annotations with the latest declaration if the function
+     // function was already used or defined.
+-    if (FD->hasAttr<AnnotateAttr>()) {
++    if (FD->hasAttr<AnnotateAttr>() && !LangOpts.Metal) {
+       StringRef MangledName = getMangledName(GD);
+       if (GetGlobalValue(MangledName))
+         DeferredAnnotations[MangledName] = FD;
+@@ -4748,7 +4748,7 @@ llvm::Constant *CodeGenModule::GetOrCreateLLVMFunction(
+ 
+   // Store the declaration associated with this function so it is potentially
+   // updated by further declarations or definitions and emitted at the end.
+-  if (D && D->hasAttr<AnnotateAttr>())
++  if (D && D->hasAttr<AnnotateAttr>() && !LangOpts.Metal)
+     DeferredAnnotations[MangledName] = cast<ValueDecl>(D);
+ 
+   // If we already created a function with the same mangled name (but different
+@@ -5352,6 +5352,9 @@ LangAS CodeGenModule::GetGlobalVarAddressSpace(const VarDecl *D) {
+     return AS;
+   }
+ 
++  if (LangOpts.Metal)
++    return D ? D->getType().getAddressSpace() : LangAS::opencl_constant;
++
+   if (LangOpts.SYCLIsDevice &&
+       (!D || D->getType().getAddressSpace() == LangAS::Default))
+     return LangAS::sycl_global;
+@@ -5653,7 +5656,7 @@ void CodeGenModule::EmitGlobalVarDefinition(const VarDecl *D,
+ 
+   MaybeHandleStaticInExternC(D, GV);
+ 
+-  if (D->hasAttr<AnnotateAttr>())
++  if (D->hasAttr<AnnotateAttr>() && !LangOpts.Metal)
+     AddGlobalAnnotations(D, GV);
+ 
+   // Set the llvm linkage type as appropriate.
+diff --git a/clang/lib/CodeGen/CodeGenTypes.cpp b/clang/lib/CodeGen/CodeGenTypes.cpp
+index 405242e9..2ef12ff4 100644
+--- a/clang/lib/CodeGen/CodeGenTypes.cpp
++++ b/clang/lib/CodeGen/CodeGenTypes.cpp
+@@ -112,6 +112,9 @@ llvm::Type *CodeGenTypes::ConvertTypeForMem(QualType T) {
+   // Check for the boolean vector case.
+   if (T->isExtVectorBoolType()) {
+     auto *FixedVT = cast<llvm::FixedVectorType>(R);
++    if (Context.getLangOpts().Metal) // Metal's have a byte for each element.
++      return llvm::FixedVectorType::get(
++          llvm::Type::getInt8Ty(getLLVMContext()), FixedVT->getNumElements());
+     // Pad to at least one byte.
+     uint64_t BytePadded = std::max<uint64_t>(FixedVT->getNumElements(), 8);
+     return llvm::IntegerType::get(FixedVT->getContext(), BytePadded);
+diff --git a/clang/lib/CodeGen/EHScopeStack.h b/clang/lib/CodeGen/EHScopeStack.h
+index ed11dc2b..0792ab78 100644
+--- a/clang/lib/CodeGen/EHScopeStack.h
++++ b/clang/lib/CodeGen/EHScopeStack.h
+@@ -143,7 +143,15 @@ public:
+   ///
+   /// Cleanup implementations should generally be declared in an
+   /// anonymous namespace.
++  // (cleanups are copied as bytes, which on arm64e must not make their virtual
++  // functions' table unreadable)
++#if __has_feature(ptrauth_calls) && __has_attribute(ptrauth_vtable_pointer)
++  class [[clang::ptrauth_vtable_pointer(
++      process_independent, no_address_discrimination,
++      no_extra_discrimination)]] Cleanup {
++#else
+   class Cleanup {
++#endif
+     // Anchor the construction vtable.
+     virtual void anchor();
+ 
+diff --git a/clang/lib/CodeGen/Targets/SPIR.cpp b/clang/lib/CodeGen/Targets/SPIR.cpp
+index 5c75e985..a4d6a4d0 100644
+--- a/clang/lib/CodeGen/Targets/SPIR.cpp
++++ b/clang/lib/CodeGen/Targets/SPIR.cpp
+@@ -22,6 +22,21 @@ class CommonSPIRABIInfo : public DefaultABIInfo {
+ public:
+   CommonSPIRABIInfo(CodeGenTypes &CGT) : DefaultABIInfo(CGT) { setCCs(); }
+ 
++  // Metal: AIR's functions return structures as values, which the header marks
++  // with an annotation. All others are passed and returned in memory.
++  void computeInfo(CGFunctionInfo &FI) const override {
++    if (getContext().getLangOpts().Metal)
++      if (const RecordDecl *RD = QualType(FI.getReturnType())->getAsRecordDecl();
++          RD && RD->hasAttr<AnnotateAttr>()) {
++        FI.getReturnInfo() = ABIArgInfo::getDirect(
++            CGT.ConvertType(FI.getReturnType()), 0, nullptr, false);
++        for (auto &I : FI.arguments())
++          I.info = classifyArgumentType(I.type);
++        return;
++      }
++    DefaultABIInfo::computeInfo(FI);
++  }
++
+ private:
+   void setCCs();
+ };
+diff --git a/clang/lib/Parse/ParseDecl.cpp b/clang/lib/Parse/ParseDecl.cpp
+index f136d500..6c2097ac 100644
+--- a/clang/lib/Parse/ParseDecl.cpp
++++ b/clang/lib/Parse/ParseDecl.cpp
+@@ -1147,6 +1147,114 @@ void Parser::ParseOpenCLQualifiers(ParsedAttributes &Attrs) {
+                Tok.getKind());
+ }
+ 
++static Expr *metalString(Sema &Actions, StringRef Text, SourceLocation Loc) {
++  ASTContext &C = Actions.Context;
++  QualType T = C.getStringLiteralArrayType(C.CharTy, Text.size());
++  return StringLiteral::Create(C, Text, StringLiteralKind::Ordinary, false, T,
++                               Loc);
++}
++
++void Parser::checkMetalToken() {
++  if (!getLangOpts().Metal)
++    return;
++  DiagnosticsEngine &D = PP.getDiagnostics();
++  if (Tok.is(tok::kw_virtual))
++    Diag(Tok, D.getCustomDiagID(DiagnosticsEngine::Error,
++                                "virtual member functions are not supported in "
++                                "Metal"));
++  else
++    Diag(Tok, D.getCustomDiagID(DiagnosticsEngine::Error,
++                                "%0 is not supported in Metal"))
++        << Tok.getIdentifierInfo();
++}
++
++void Parser::ParseMetalQualifier(ParsedAttributes &Attrs) {
++  SourceLocation Loc = Tok.getLocation();
++  tok::TokenKind As;
++  const char *Name;
++  switch (Tok.getKind()) {
++  case tok::kw_device:
++    As = tok::kw___global, Name = "__global";
++    break;
++  case tok::kw_constant:
++    As = tok::kw___constant, Name = "__constant";
++    break;
++  case tok::kw_threadgroup:
++    As = tok::kw___local, Name = "__local";
++    break;
++  case tok::kw_thread: // Where memory is when nothing else is said.
++    return;
++  default: {
++    ArgsUnion Args[] = {metalString(
++        Actions, ("msl." + Tok.getIdentifierInfo()->getName()).str(), Loc)};
++    Attrs.addNew(PP.getIdentifierInfo("annotate"), Loc, nullptr, Loc, Args, 1,
++                 ParsedAttr::Form::GNU());
++    return;
++  }
++  }
++  Attrs.addNew(PP.getIdentifierInfo(Name), Loc, nullptr, Loc, nullptr, 0, As);
++}
++
++bool Parser::ParseMetalAttribute(IdentifierInfo *AttrName,
++                                 SourceLocation AttrNameLoc,
++                                 ParsedAttributes &Attrs,
++                                 SourceLocation *EndLoc) {
++  // What the arguments are: none, expressions, names, or a name and then
++  // expressions.
++  enum { None, Exprs, Names, NameFirst, Constant };
++  int Kind = llvm::StringSwitch<int>(AttrName->getName())
++#define NONE(X) .Case(#X, None)
++#include "clang/Parse/MetalAttributes.def"
++#define EXPRS(X) .Case(#X, Exprs)
++#include "clang/Parse/MetalAttributes.def"
++                 .Case("user", Names)
++                 .Case("depth", Names)
++                 .Case("intersection", Names)
++                 .Case("patch", NameFirst)
++                 .Case("function_constant", Constant)
++                 .Default(-1);
++  if (Kind < 0)
++    return false;
++  SmallVector<ArgsUnion, 4> Args;
++  Args.push_back(metalString(Actions, ("msl." + AttrName->getName()).str(),
++                             AttrNameLoc));
++  if (Tok.is(tok::l_paren)) {
++    BalancedDelimiterTracker T(*this, tok::l_paren);
++    T.consumeOpen();
++    while (!Tok.isOneOf(tok::r_paren, tok::eof)) {
++      if ((Kind == Names || (Kind == NameFirst && Args.size() == 1)) &&
++          Tok.getIdentifierInfo()) {
++        Args.push_back(metalString(Actions, Tok.getIdentifierInfo()->getName(),
++                                   Tok.getLocation()));
++        ConsumeToken();
++      } else {
++        ExprResult E = Kind == Constant ? ParseAssignmentExpression()
++                                        : ParseConstantExpression();
++        if (E.isUsable() && Kind == Constant)
++          if (auto *Ref = dyn_cast<DeclRefExpr>(E.get()->IgnoreParens()))
++            if (isa<VarDecl>(Ref->getDecl()))
++              E = Actions.CreateBuiltinUnaryOp(Ref->getLocation(), UO_AddrOf,
++                                               Ref);
++        if (E.isInvalid()) {
++          SkipUntil(tok::r_paren, StopAtSemi);
++          return true;
++        }
++        Args.push_back(E.get());
++      }
++      if (!TryConsumeToken(tok::comma))
++        break;
++    }
++    if (EndLoc)
++      *EndLoc = Tok.getLocation();
++    if (T.consumeClose())
++      return true;
++  }
++  Attrs.addNew(PP.getIdentifierInfo("annotate"), AttrNameLoc,
++               PP.getIdentifierInfo("clang"), AttrNameLoc, Args.data(),
++               Args.size(), ParsedAttr::Form::CXX11());
++  return true;
++}
++
+ bool Parser::isHLSLQualifier(const Token &Tok) const {
+   return Tok.is(tok::kw_groupshared);
+ }
+@@ -4403,6 +4511,7 @@ void Parser::ParseDeclarationSpecifiers(
+       isInvalid = DS.setFunctionSpecInline(Loc, PrevSpec, DiagID);
+       break;
+     case tok::kw_virtual:
++      checkMetalToken();
+       // C++ for OpenCL does not allow virtual function qualifier, to avoid
+       // function pointers restricted in OpenCL v2.0 s6.9.a.
+       if (getLangOpts().OpenCLCPlusPlus &&
+@@ -4567,6 +4676,7 @@ void Parser::ParseDeclarationSpecifiers(
+                                      DiagID, Policy);
+       break;
+     case tok::kw_double:
++      checkMetalToken();
+       isInvalid = DS.SetTypeSpecType(DeclSpec::TST_double, Loc, PrevSpec,
+                                      DiagID, Policy);
+       break;
+@@ -4826,6 +4936,16 @@ void Parser::ParseDeclarationSpecifiers(
+       ParseOpenCLQualifiers(DS.getAttributes());
+       break;
+ 
++    case tok::kw_device:
++    case tok::kw_constant:
++    case tok::kw_threadgroup:
++    case tok::kw_thread:
++    case tok::kw_vertex:
++    case tok::kw_fragment:
++    case tok::kw_kernel:
++      ParseMetalQualifier(DS.getAttributes());
++      break;
++
+     case tok::kw_groupshared:
+     case tok::kw_in:
+     case tok::kw_inout:
+@@ -5986,6 +6106,10 @@ bool Parser::isTypeSpecifierQualifier() {
+ 
+   case tok::kw___kindof:
+ 
++  case tok::kw_device:
++  case tok::kw_constant:
++  case tok::kw_threadgroup:
++  case tok::kw_thread:
+   case tok::kw___private:
+   case tok::kw___local:
+   case tok::kw___global:
+@@ -6275,6 +6399,13 @@ bool Parser::isDeclarationSpecifier(
+ 
+   case tok::kw___kindof:
+ 
++  case tok::kw_device:
++  case tok::kw_constant:
++  case tok::kw_threadgroup:
++  case tok::kw_thread:
++  case tok::kw_vertex:
++  case tok::kw_fragment:
++  case tok::kw_kernel:
+   case tok::kw___private:
+   case tok::kw___local:
+   case tok::kw___global:
+@@ -6523,6 +6654,16 @@ void Parser::ParseTypeQualifierListOpt(
+       ParseOpenCLQualifiers(DS.getAttributes());
+       break;
+ 
++    case tok::kw_device:
++    case tok::kw_constant:
++    case tok::kw_threadgroup:
++    case tok::kw_thread:
++    case tok::kw_vertex:
++    case tok::kw_fragment:
++    case tok::kw_kernel:
++      ParseMetalQualifier(DS.getAttributes());
++      break;
++
+     case tok::kw_groupshared:
+     case tok::kw_in:
+     case tok::kw_inout:
+@@ -7528,7 +7669,7 @@ void Parser::InitCXXThisScopeForDeclaratorIfRelevant(
+   // Carry on using the first addr space for the qualifiers of 'this'.
+   // The diagnostic will be given later while creating the function
+   // prototype for the method.
+-  if (getLangOpts().OpenCLCPlusPlus) {
++  if (getLangOpts().OpenCLCPlusPlus || getLangOpts().Metal) {
+     for (ParsedAttr &attr : DS.getAttributes()) {
+       LangAS ASIdx = attr.asOpenCLLangAS();
+       if (ASIdx != LangAS::Default) {
+diff --git a/clang/lib/Parse/ParseDeclCXX.cpp b/clang/lib/Parse/ParseDeclCXX.cpp
+index fddb8a57..62bcd794 100644
+--- a/clang/lib/Parse/ParseDeclCXX.cpp
++++ b/clang/lib/Parse/ParseDeclCXX.cpp
+@@ -2417,6 +2417,11 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
+ ///         base-specifier '...'[opt]
+ ///         base-specifier-list ',' base-specifier '...'[opt]
+ void Parser::ParseBaseClause(Decl *ClassDecl) {
++  if (getLangOpts().Metal &&
++      !PP.getSourceManager().isInSystemHeader(Tok.getLocation()))
++    Diag(Tok, PP.getDiagnostics().getCustomDiagID(
++                  DiagnosticsEngine::Error,
++                  "derived classes are not supported in Metal"));
+   assert(Tok.is(tok::colon) && "Not a base clause");
+   ConsumeToken();
+ 
+@@ -5024,6 +5029,12 @@ void Parser::ParseCXX11AttributeSpecifierInternal(ParsedAttributes &Attrs,
+       }
+     }
+ 
++    if (getLangOpts().Metal && !ScopeName &&
++        ParseMetalAttribute(AttrName, AttrLoc, Attrs, EndLoc)) {
++      AttrParsed = true;
++      continue;
++    }
++
+     // Parse attribute arguments
+     if (Tok.is(tok::l_paren))
+       AttrParsed = ParseCXX11AttributeArgs(AttrName, AttrLoc, Attrs, EndLoc,
+diff --git a/clang/lib/Parse/ParseExprCXX.cpp b/clang/lib/Parse/ParseExprCXX.cpp
+index 33a90e0c..b350eaa7 100644
+--- a/clang/lib/Parse/ParseExprCXX.cpp
++++ b/clang/lib/Parse/ParseExprCXX.cpp
+@@ -1660,6 +1660,8 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
+ ///         'addrspace_cast' '<' type-name '>' '(' expression ')'
+ ExprResult Parser::ParseCXXCasts() {
+   tok::TokenKind Kind = Tok.getKind();
++  if (Kind == tok::kw_dynamic_cast)
++    checkMetalToken();
+   const char *CastName = nullptr; // For error messages
+ 
+   switch (Kind) {
+@@ -1728,6 +1730,7 @@ ExprResult Parser::ParseCXXCasts() {
+ ///
+ ExprResult Parser::ParseCXXTypeid() {
+   assert(Tok.is(tok::kw_typeid) && "Not 'typeid'!");
++  checkMetalToken();
+ 
+   SourceLocation OpLoc = ConsumeToken();
+   SourceLocation LParenLoc, RParenLoc;
+@@ -1965,6 +1968,7 @@ ExprResult Parser::ParseCXXBoolLiteral() {
+ ///         'throw' assignment-expression[opt]
+ ExprResult Parser::ParseThrowExpression() {
+   assert(Tok.is(tok::kw_throw) && "Not throw!");
++  checkMetalToken();
+   SourceLocation ThrowLoc = ConsumeToken();           // Eat the throw token.
+ 
+   // If the current token isn't the start of an assignment-expression,
+@@ -3303,6 +3307,10 @@ bool Parser::ParseUnqualifiedId(CXXScopeSpec &SS, ParsedType ObjectType,
+ ExprResult
+ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
+   assert(Tok.is(tok::kw_new) && "expected 'new' token");
++  if (getLangOpts().Metal)
++    Diag(NextToken(), PP.getDiagnostics().getCustomDiagID(
++                          DiagnosticsEngine::Error,
++                          "'new' is not supported in Metal"));
+   ConsumeToken();   // Consume 'new'
+ 
+   // A '(' now can be a new-placement or the '(' wrapping the type-id in the
+@@ -3516,6 +3524,7 @@ bool Parser::ParseExpressionListOrTypeId(
+ ExprResult
+ Parser::ParseCXXDeleteExpression(bool UseGlobal, SourceLocation Start) {
+   assert(Tok.is(tok::kw_delete) && "Expected 'delete' keyword");
++  checkMetalToken();
+   ConsumeToken(); // Consume 'delete'
+ 
+   // Array delete?
+diff --git a/clang/lib/Parse/ParseStmt.cpp b/clang/lib/Parse/ParseStmt.cpp
+index cd450463..fb57973a 100644
+--- a/clang/lib/Parse/ParseStmt.cpp
++++ b/clang/lib/Parse/ParseStmt.cpp
+@@ -766,6 +766,13 @@ StmtResult Parser::ParseLabeledStatement(ParsedAttributes &Attrs,
+ 
+   // identifier ':' statement
+   SourceLocation ColonLoc = ConsumeToken();
++  if (getLangOpts().Metal) {
++    Diag(ColonLoc, PP.getDiagnostics().getCustomDiagID(
++                       DiagnosticsEngine::Error,
++                       "labeled statements are not supported in Metal"));
++    SkipUntil(tok::semi, StopBeforeMatch | StopAtSemi);
++    return StmtError();
++  }
+ 
+   // Read label attributes, if present.
+   StmtResult SubStmt;
+@@ -2427,6 +2434,7 @@ StmtResult Parser::ParseForStatement(SourceLocation *TrailingElseLoc) {
+ ///
+ StmtResult Parser::ParseGotoStatement() {
+   assert(Tok.is(tok::kw_goto) && "Not a goto stmt!");
++  checkMetalToken();
+   SourceLocation GotoLoc = ConsumeToken();  // eat the 'goto'.
+ 
+   StmtResult Res;
+@@ -2669,6 +2677,7 @@ bool Parser::trySkippingFunctionBody() {
+ ///         'try' compound-statement handler-seq
+ ///
+ StmtResult Parser::ParseCXXTryBlock() {
++  checkMetalToken();
+   assert(Tok.is(tok::kw_try) && "Expected 'try'");
+ 
+   SourceLocation TryLoc = ConsumeToken();
+diff --git a/clang/lib/Parse/ParseTemplate.cpp b/clang/lib/Parse/ParseTemplate.cpp
+index b2cb3d71..3635cea3 100644
+--- a/clang/lib/Parse/ParseTemplate.cpp
++++ b/clang/lib/Parse/ParseTemplate.cpp
+@@ -256,8 +256,12 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
+     Actions.ActOnDefinedDeclarationSpecifier(DS.getRepAsDecl());
+ 
+   // Move the attributes from the prefix into the DS.
+-  if (TemplateInfo.Kind == ParsedTemplateInfo::ExplicitInstantiation)
+-    ProhibitAttributes(DeclAttrs);
++  if (TemplateInfo.Kind == ParsedTemplateInfo::ExplicitInstantiation) {
++    if (getLangOpts().Metal)
++      DS.takeAttributesFrom(DeclAttrs);
++    else
++      ProhibitAttributes(DeclAttrs);
++  }
+ 
+   return ParseDeclGroup(DS, Context, DeclAttrs, TemplateInfo, &DeclEnd);
+ }
+diff --git a/clang/lib/Parse/ParseTentative.cpp b/clang/lib/Parse/ParseTentative.cpp
+index ff27ef70..172b1c9e 100644
+--- a/clang/lib/Parse/ParseTentative.cpp
++++ b/clang/lib/Parse/ParseTentative.cpp
+@@ -1537,6 +1537,13 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
+     if (!getLangOpts().OpenCL)
+       return TPResult::False;
+     [[fallthrough]];
++  case tok::kw_device:
++  case tok::kw_constant:
++  case tok::kw_threadgroup:
++  case tok::kw_thread:
++  case tok::kw_vertex:
++  case tok::kw_fragment:
++  case tok::kw_kernel:
+   case tok::kw___private:
+   case tok::kw___local:
+   case tok::kw___global:
+diff --git a/clang/lib/Sema/SemaCast.cpp b/clang/lib/Sema/SemaCast.cpp
+index d0d44e88..b5483131 100644
+--- a/clang/lib/Sema/SemaCast.cpp
++++ b/clang/lib/Sema/SemaCast.cpp
+@@ -3375,10 +3375,36 @@ static void DiagnoseCastQual(Sema &Self, const ExprResult &SrcExpr,
+         << TheOffendingSrcType << TheOffendingDestType << qualifiers;
+ }
+ 
++/// Metal converts between vectors of as many elements by converting each.
++static ExprResult convertMetalVector(Sema &S, QualType T, Expr *E,
++                                     SourceLocation LParen,
++                                     SourceLocation RParen, bool &Did) {
++  Did = false;
++  const auto *To = T->getAs<ExtVectorType>();
++  if (!S.getLangOpts().Metal || !To || E->isTypeDependent())
++    return E;
++  const auto *From = E->getType()->getAs<ExtVectorType>();
++  if (!From || From->getNumElements() != To->getNumElements() ||
++      S.Context.hasSameUnqualifiedType(E->getType(), T))
++    return E;
++  Did = true;
++  ExprResult R = S.DefaultFunctionArrayLvalueConversion(E);
++  if (R.isInvalid())
++    return ExprError();
++  return S.ConvertVectorExpr(
++      R.get(), S.Context.getTrivialTypeSourceInfo(T.getUnqualifiedType(), LParen),
++      LParen, RParen);
++}
++
+ ExprResult Sema::BuildCStyleCastExpr(SourceLocation LPLoc,
+                                      TypeSourceInfo *CastTypeInfo,
+                                      SourceLocation RPLoc,
+                                      Expr *CastExpr) {
++  bool Did;
++  ExprResult Vector = convertMetalVector(
++      *this, CastTypeInfo->getType(), CastExpr, LPLoc, RPLoc, Did);
++  if (Did)
++    return Vector;
+   CastOperation Op(*this, CastTypeInfo->getType(), CastExpr);
+   Op.DestRange = CastTypeInfo->getTypeLoc().getSourceRange();
+   Op.OpRange = SourceRange(LPLoc, CastExpr->getEndLoc());
+@@ -3407,6 +3433,10 @@ ExprResult Sema::BuildCXXFunctionalCastExpr(TypeSourceInfo *CastTypeInfo,
+                                             Expr *CastExpr,
+                                             SourceLocation RPLoc) {
+   assert(LPLoc.isValid() && "List-initialization shouldn't get here.");
++  bool Did;
++  ExprResult Vector = convertMetalVector(*this, Type, CastExpr, LPLoc, RPLoc, Did);
++  if (Did)
++    return Vector;
+   CastOperation Op(*this, Type, CastExpr);
+   Op.DestRange = CastTypeInfo->getTypeLoc().getSourceRange();
+   Op.OpRange = SourceRange(Op.DestRange.getBegin(), RPLoc);
+diff --git a/clang/lib/Sema/SemaDecl.cpp b/clang/lib/Sema/SemaDecl.cpp
+index 41d5f9f2..7cb419e0 100644
+--- a/clang/lib/Sema/SemaDecl.cpp
++++ b/clang/lib/Sema/SemaDecl.cpp
+@@ -7961,6 +7961,18 @@ NamedDecl *Sema::ActOnVariableDeclarator(
+   // Handle attributes prior to checking for duplicates in MergeVarDecl
+   ProcessDeclAttributes(S, NewVD, D);
+ 
++  // What's in Metal's constant address space doesn't change.
++  if (getLangOpts().Metal &&
++      NewVD->getType().getAddressSpace() == LangAS::opencl_constant)
++    NewVD->setType(NewVD->getType().withConst());
++  if (getLangOpts().Metal && SCSpec == DeclSpec::SCS_static &&
++      NewVD->isLocalVarDecl() &&
++      NewVD->getType().getAddressSpace() != LangAS::opencl_constant)
++    Diag(NewVD->getLocation(),
++         Diags.getCustomDiagID(
++             DiagnosticsEngine::Error,
++             "variables in function scope cannot be declared static"));
++
+   if (getLangOpts().HLSL)
+     HLSL().ActOnVariableDeclarator(NewVD);
+ 
+@@ -8665,12 +8677,29 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
+   // automatic variables that point to other address spaces.
+   // ISO/IEC TR 18037 S5.1.2
+   if (!getLangOpts().OpenCL && NewVD->hasLocalStorage() &&
+-      T.getAddressSpace() != LangAS::Default) {
++      T.getAddressSpace() != LangAS::Default &&
++      !(getLangOpts().Metal &&
++        T.getAddressSpace() == LangAS::opencl_local)) {
+     Diag(NewVD->getLocation(), diag::err_as_qualified_auto_decl) << 0;
+     NewVD->setInvalidDecl();
+     return;
+   }
+ 
++  if (getLangOpts().Metal && !T->isDependentType() &&
++      NewVD->isFileVarDecl() &&
++      T.getAddressSpace() != LangAS::opencl_constant) {
++    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
++    if (!(RD && RD->getDeclName().isIdentifier() &&
++          RD->getName() == "sampler" && T.isConstQualified())) {
++      unsigned ID = Diags.getCustomDiagID(
++          DiagnosticsEngine::Error,
++          "program scope variable must reside in constant address space");
++      Diag(NewVD->getLocation(), ID);
++      NewVD->setInvalidDecl();
++      return;
++    }
++  }
++
+   // OpenCL v1.2 s6.8 - The static qualifier is valid only in program
+   // scope.
+   if (getLangOpts().OpenCLVersion == 120 &&
+@@ -13990,6 +14019,9 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+     if (!Var->isInvalidDecl() &&
+         Var->getType().getAddressSpace() == LangAS::opencl_constant &&
+         Var->getStorageClass() != SC_Extern && !Var->getInit()) {
++      // (Metal's function constants get their values later)
++      if (getLangOpts().Metal && Var->hasAttr<AnnotateAttr>())
++        return;
+       bool HasConstExprDefaultConstructor = false;
+       if (CXXRecordDecl *RD = Var->getType()->getAsCXXRecordDecl()) {
+         for (auto *Ctor : RD->ctors()) {
+@@ -14184,7 +14216,7 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+     }
+     // In OpenCL, we can't initialize objects in the __local address space,
+     // even implicitly, so don't synthesize an implicit initializer.
+-    if (getLangOpts().OpenCL &&
++    if ((getLangOpts().OpenCL || getLangOpts().Metal) &&
+         Var->getType().getAddressSpace() == LangAS::opencl_local)
+       return;
+     // C++03 [dcl.init]p9:
+diff --git a/clang/lib/Sema/SemaExpr.cpp b/clang/lib/Sema/SemaExpr.cpp
+index 23d0f953..b01cf700 100644
+--- a/clang/lib/Sema/SemaExpr.cpp
++++ b/clang/lib/Sema/SemaExpr.cpp
+@@ -3839,7 +3839,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
+   } else if (Literal.isFloatingLiteral()) {
+     QualType Ty;
+     if (Literal.isHalf){
+-      if (getLangOpts().HLSL ||
++      if (getLangOpts().HLSL || getLangOpts().Metal ||
+           getOpenCLOptions().isAvailableOption("cl_khr_fp16", getLangOpts()))
+         Ty = Context.HalfTy;
+       else {
+@@ -3854,7 +3854,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
+       Ty = Context.Float16Ty;
+     else if (Literal.isFloat128)
+       Ty = Context.Float128Ty;
+-    else if (getLangOpts().HLSL)
++    else if (getLangOpts().HLSL || getLangOpts().Metal)
+       Ty = Context.FloatTy;
+     else
+       Ty = Context.DoubleTy;
+@@ -6740,6 +6740,15 @@ ExprResult Sema::BuildResolvedCallExpr(Expr *Fn, NamedDecl *NDecl,
+ 
+   // Functions with 'interrupt' attribute cannot be called directly.
+   if (FDecl) {
++    if (getLangOpts().Metal)
++      for (const auto *A : FDecl->specific_attrs<AnnotateAttr>())
++        if (A->getAnnotation() == "msl.kernel") {
++          Diag(Fn->getExprLoc(),
++               Diags.getCustomDiagID(DiagnosticsEngine::Error,
++                                     "call to kernel function %0"))
++              << FDecl->getNameAsString();
++          return ExprError();
++        }
+     if (FDecl->hasAttr<AnyX86InterruptAttr>()) {
+       Diag(Fn->getExprLoc(), diag::err_anyx86_interrupt_called);
+       return ExprError();
+@@ -12696,7 +12705,7 @@ QualType Sema::GetSignedVectorType(QualType V) {
+   unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
+ 
+   if (isa<ExtVectorType>(VTy)) {
+-    if (VTy->isExtVectorBoolType())
++    if (VTy->isExtVectorBoolType() || getLangOpts().Metal)
+       return Context.getExtVectorType(Context.BoolTy, VTy->getNumElements());
+     if (TypeSize == Context.getTypeSize(Context.CharTy))
+       return Context.getExtVectorType(Context.CharTy, VTy->getNumElements());
+@@ -12978,7 +12987,8 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
+   QualType vType = CheckVectorOperands(LHS, RHS, Loc, false,
+                                        /*AllowBothBool*/ true,
+                                        /*AllowBoolConversions*/ false,
+-                                       /*AllowBooleanOperation*/ false,
++                                       /*AllowBooleanOperation*/
++                                       getLangOpts().Metal,
+                                        /*ReportInvalid*/ false);
+   if (vType.isNull())
+     return InvalidOperands(Loc, LHS, RHS);
+@@ -15363,6 +15373,40 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
+   LHSExpr = LHS.get();
+   RHSExpr = RHS.get();
+ 
++  // (one made from a list, or converted, is made first)
++  if (getLangOpts().Metal && Opc == BO_Assign && !RHSExpr->isTypeDependent() &&
++      LHSExpr->getType()->isRecordType() &&
++      LHSExpr->getType().getAddressSpace() != LangAS::Default &&
++      !Context.hasSameUnqualifiedType(LHSExpr->getType(), RHSExpr->getType())) {
++    QualType T = LHSExpr->getType().getUnqualifiedType();
++    bool Own = !T.isTriviallyCopyableType(Context);
++    for (const CXXMethodDecl *M : T->getAsCXXRecordDecl()->methods())
++      Own |= M->getOverloadedOperator() == OO_Equal && !M->isImplicit();
++    if (!Own) {
++      ExprResult Made = PerformCopyInitialization(
++          InitializedEntity::InitializeTemporary(T), OpLoc, RHSExpr);
++      if (Made.isInvalid())
++        return ExprError();
++      RHSExpr = Made.get();
++    }
++  }
++
++  // Metal's structures are copied between address spaces member by member, as
++  // C's are, whatever the space of their operator=.
++  if (getLangOpts().Metal && Opc == BO_Assign &&
++      LHSExpr->getType()->isRecordType() && !RHSExpr->isTypeDependent() &&
++      Context.hasSameUnqualifiedType(LHSExpr->getType(), RHSExpr->getType()) &&
++      LHSExpr->getType().getUnqualifiedType().isTriviallyCopyableType(
++          Context) &&
++      (LHSExpr->getType().getAddressSpace() != LangAS::Default ||
++       RHSExpr->getType().getAddressSpace() != LangAS::Default)) {
++    if (RHSExpr->isGLValue())
++      RHSExpr = ImplicitCastExpr::Create(
++          Context, RHSExpr->getType().getUnqualifiedType(), CK_LValueToRValue,
++          RHSExpr, nullptr, VK_PRValue, FPOptionsOverride());
++    return CreateBuiltinBinOp(OpLoc, Opc, LHSExpr, RHSExpr);
++  }
++
+   // We want to end up calling one of SemaPseudoObject::checkAssignment
+   // (if the LHS is a pseudo-object), BuildOverloadedBinOp (if
+   // both expressions are overloadable or either is type-dependent),
+diff --git a/clang/lib/Sema/SemaExprCXX.cpp b/clang/lib/Sema/SemaExprCXX.cpp
+index c6621402..0119c0b5 100644
+--- a/clang/lib/Sema/SemaExprCXX.cpp
++++ b/clang/lib/Sema/SemaExprCXX.cpp
+@@ -1622,6 +1622,35 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
+         Context, Ty.getNonReferenceType(), TInfo, LParenOrBraceLoc, Exprs,
+         RParenOrBraceLoc, ListInitialization);
+ 
++  // A Metal vector is made from scalars and shorter vectors.
++  if (getLangOpts().Metal && Ty->isExtVectorType() && Exprs.size() > 1) {
++    QualType Element = Ty->castAs<ExtVectorType>()->getElementType();
++    SmallVector<Expr *, 16> Parts;
++    for (Expr *E : Exprs) {
++      ExprResult R = DefaultFunctionArrayLvalueConversion(E);
++      if (R.isInvalid())
++        return ExprError();
++      QualType From = R.get()->getType(), To = Element;
++      if (const auto *V = From->getAs<ExtVectorType>())
++        To = Context.getExtVectorType(Element, V->getNumElements());
++      if (!Context.hasSameUnqualifiedType(From, To)) {
++        TypeSourceInfo *TI =
++            Context.getTrivialTypeSourceInfo(To, E->getBeginLoc());
++        Expr *Part = R.get();
++        R = BuildCXXTypeConstructExpr(TI, E->getBeginLoc(), Part,
++                                      E->getEndLoc(), false);
++        if (R.isInvalid())
++          return ExprError();
++      }
++      Parts.push_back(R.get());
++    }
++    Expr *List = new (Context)
++        InitListExpr(Context, LParenOrBraceLoc, Parts, RParenOrBraceLoc);
++    List->setType(Context.VoidTy);
++    return BuildCXXTypeConstructExpr(TInfo, LParenOrBraceLoc, List,
++                                     RParenOrBraceLoc, true);
++  }
++
+   // C++ [expr.type.conv]p1:
+   // If the expression list is a parenthesized single expression, the type
+   // conversion expression is equivalent (in definedness, and if defined in
+@@ -6872,8 +6901,9 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+     return {};
+   }
+ 
+-  if (Context.getTypeSize(ResultElementTy) !=
+-      Context.getTypeSize(CondElementTy)) {
++  if (!(getLangOpts().Metal && CondElementTy->isBooleanType()) &&
++      Context.getTypeSize(ResultElementTy) !=
++          Context.getTypeSize(CondElementTy)) {
+     Diag(QuestionLoc, diag::err_conditional_vector_element_size) << CondType
+                                                                  << ResultType;
+     return {};
+diff --git a/clang/lib/Sema/SemaExprMember.cpp b/clang/lib/Sema/SemaExprMember.cpp
+index adb8e3cc..ebd991b4 100644
+--- a/clang/lib/Sema/SemaExprMember.cpp
++++ b/clang/lib/Sema/SemaExprMember.cpp
+@@ -436,7 +436,7 @@ CheckExtVectorComponent(Sema &S, QualType baseType, ExprValueKind &VK,
+     // didn't come from the same set *or* we encountered an illegal name.
+     size_t Offset = compStr - CompName->getNameStart() + 1;
+     char Fmt[3] = {'\'', *compStr, '\''};
+-    S.Diag(OpLoc.getLocWithOffset(Offset),
++    S.Diag(S.getLangOpts().Metal ? OpLoc : OpLoc.getLocWithOffset(Offset),
+            diag::err_ext_vector_component_name_illegal)
+         << StringRef(Fmt, 3) << SourceRange(CompLoc);
+     return QualType();
+@@ -1394,6 +1394,32 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
+         BaseExpr.get()->getValueKind(), FPOptionsOverride());
+   }
+ 
++  // Metal's packed vectors are structures whose components can be picked as
++  // those of other vectors can.
++  if (S.getLangOpts().Metal && MemberName.isIdentifier())
++    if (const auto *RD = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
++            BaseType->getAsRecordDecl());
++        RD && RD->getName() == "packed_vec" &&
++        RD->lookup(MemberName).empty()) {
++      QualType Vector = S.Context.getExtVectorType(
++          RD->getTemplateArgs()[0].getAsType(),
++          RD->getTemplateArgs()[1].getAsIntegral().getZExtValue());
++      Expr *Base = BaseExpr.get();
++      if (IsArrow) {
++        BaseExpr = S.CreateBuiltinUnaryOp(OpLoc, UO_Deref, Base);
++        if (BaseExpr.isInvalid())
++          return ExprError();
++        Base = BaseExpr.get();
++        IsArrow = false;
++      }
++      BaseExpr = S.BuildCXXFunctionalCastExpr(
++          S.Context.getTrivialTypeSourceInfo(Vector, MemberLoc), Vector,
++          MemberLoc, Base, MemberLoc);
++      if (BaseExpr.isInvalid())
++        return ExprError();
++      BaseType = Vector;
++    }
++
+   // Handle field access to simple records.
+   if (BaseType->getAsRecordDecl()) {
+     TypoExpr *TE = nullptr;
+@@ -1696,7 +1722,7 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
+         QualType(), false);
+   }
+ 
+-  if (BaseType->isExtVectorBoolType()) {
++  if (BaseType->isExtVectorBoolType() && !S.getLangOpts().Metal) {
+     // We disallow element access for ext_vector_type bool.  There is no way to
+     // materialize a reference to a vector element as a pointer (each element is
+     // one bit in the vector).
+diff --git a/clang/lib/Sema/SemaInit.cpp b/clang/lib/Sema/SemaInit.cpp
+index 6e9ed875..4c4154e5 100644
+--- a/clang/lib/Sema/SemaInit.cpp
++++ b/clang/lib/Sema/SemaInit.cpp
+@@ -1861,7 +1861,8 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
+     return;
+   }
+ 
+-  if (!SemaRef.getLangOpts().OpenCL && !SemaRef.getLangOpts().HLSL ) {
++  if (!SemaRef.getLangOpts().OpenCL && !SemaRef.getLangOpts().HLSL &&
++      !SemaRef.getLangOpts().Metal) {
+     // If the initializing element is a vector, try to copy-initialize
+     // instead of breaking it apart (which is doomed to failure anyway).
+     Expr *Init = IList->getInit(Index);
+@@ -6504,6 +6505,16 @@ void InitializationSequence::InitializeFrom(Sema &S,
+     }
+   }
+ 
++  // Metal's structures are copied between address spaces as C's are.
++  if (S.getLangOpts().Metal && DestType->isRecordType() &&
++      !SourceType.isNull() && Initializer->isGLValue() &&
++      SourceType.getAddressSpace() != LangAS::Default &&
++      Context.hasSameUnqualifiedType(SourceType, DestType) &&
++      DestType.getUnqualifiedType().isTriviallyCopyableType(Context)) {
++    AddCAssignmentStep(DestType.getUnqualifiedType());
++    return;
++  }
++
+   //     - If the destination type is a reference type, see 8.5.3.
+   if (DestType->isReferenceType()) {
+     // C++0x [dcl.init.ref]p1:
+@@ -8272,6 +8283,12 @@ ExprResult InitializationSequence::Perform(Sema &S,
+     }
+ 
+     case SK_CAssignment: {
++      if (S.getLangOpts().Metal && Step->Type->isRecordType()) {
++        CurInit = ImplicitCastExpr::Create(
++            S.Context, Step->Type.getUnqualifiedType(), CK_LValueToRValue,
++            CurInit.get(), nullptr, VK_PRValue, FPOptionsOverride());
++        break;
++      }
+       QualType SourceType = CurInit.get()->getType();
+       Expr *Init = CurInit.get();
+ 
+diff --git a/clang/lib/Sema/SemaOverload.cpp b/clang/lib/Sema/SemaOverload.cpp
+index 16ecea67..81f9ccf7 100644
+--- a/clang/lib/Sema/SemaOverload.cpp
++++ b/clang/lib/Sema/SemaOverload.cpp
+@@ -5775,6 +5775,29 @@ static bool TryCopyInitialization(const CanQualType FromQTy,
+   return !ICS.isBad();
+ }
+ 
++/// Metal's own classes (textures and the like) are small and don't change: a
++/// const method of one that's in another address space gets a copy, unless the
++/// class has the method for that space.
++static bool copiesMetalObject(Sema &S, QualType From,
++                              const CXXMethodDecl *Method) {
++  if (!S.getLangOpts().Metal || !From.hasAddressSpace() || !Method->isConst() ||
++      Method->getMethodQualifiers().hasAddressSpace() ||
++      !S.getSourceManager().isInSystemHeader(Method->getLocation()))
++    return false;
++  const CXXRecordDecl *Class = Method->getParent();
++  if (!S.Context.hasSameUnqualifiedType(From,
++                                        S.Context.getRecordType(Class)) ||
++      !From.getUnqualifiedType().isTriviallyCopyableType(S.Context))
++    return false;
++  for (const NamedDecl *D : Class->lookup(Method->getDeclName())) {
++    const auto *M = dyn_cast_or_null<CXXMethodDecl>(D->getAsFunction());
++    if (M && M->getMethodQualifiers().getAddressSpace() ==
++                 From.getAddressSpace())
++      return false;
++  }
++  return true;
++}
++
+ /// TryObjectArgumentInitialization - Try to initialize the object
+ /// parameter of the given member function (@c Method) from the
+ /// expression @p From.
+@@ -5857,6 +5880,8 @@ static ImplicitConversionSequence TryObjectArgumentInitialization(
+ 
+   // First check the qualifiers.
+   QualType FromTypeCanon = S.Context.getCanonicalType(FromType);
++  if (copiesMetalObject(S, FromType, Method))
++    FromTypeCanon = S.Context.removeAddrSpaceQualType(FromTypeCanon);
+   // MSVC ignores __unaligned qualifier for overload candidates; do the same.
+   if (ImplicitParamType.getCVRQualifiers() !=
+           FromTypeCanon.getLocalCVRQualifiers() &&
+@@ -5867,7 +5892,8 @@ static ImplicitConversionSequence TryObjectArgumentInitialization(
+     return ICS;
+   }
+ 
+-  if (FromTypeCanon.hasAddressSpace()) {
++  if ((FromTypeCanon.hasAddressSpace() ||
++       (S.getLangOpts().Metal && Quals.hasAddressSpace()))) {
+     Qualifiers QualsImplicitParamType = ImplicitParamType.getQualifiers();
+     Qualifiers QualsFromType = FromTypeCanon.getQualifiers();
+     if (!QualsImplicitParamType.isAddressSpaceSupersetOf(QualsFromType,
+@@ -6018,6 +6044,28 @@ ExprResult Sema::PerformImplicitObjectArgumentInitialization(
+     From = FromRes.get();
+   }
+ 
++  if (copiesMetalObject(*this, FromRecordType, Method)) {
++    bool Arrow = From->getType()->isPointerType();
++    if (Arrow) {
++      ExprResult Object =
++          CreateBuiltinUnaryOp(From->getExprLoc(), UO_Deref, From);
++      if (Object.isInvalid())
++        return ExprError();
++      From = Object.get();
++    }
++    QualType T = FromRecordType.getUnqualifiedType();
++    From = CreateMaterializeTemporaryExpr(
++        T.withConst(),
++        ImplicitCastExpr::Create(Context, T, CK_LValueToRValue, From, nullptr,
++                                 VK_PRValue, FPOptionsOverride()),
++        /*BoundToLvalueReference=*/true);
++    if (Arrow)
++      From = UnaryOperator::Create(Context, From, UO_AddrOf,
++                                   Context.getPointerType(T.withConst()),
++                                   VK_PRValue, OK_Ordinary, From->getExprLoc(),
++                                   false, FPOptionsOverride());
++  }
++
+   if (!Context.hasSameType(From->getType(), DestType)) {
+     CastKind CK;
+     QualType PteeTy = DestType->getPointeeType();
+diff --git a/clang/lib/Sema/SemaType.cpp b/clang/lib/Sema/SemaType.cpp
+index 77b52b83..3050c593 100644
+--- a/clang/lib/Sema/SemaType.cpp
++++ b/clang/lib/Sema/SemaType.cpp
+@@ -5299,7 +5299,9 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
+                      DeclaratorContext::LambdaExpr;
+         };
+ 
+-        if (state.getSema().getLangOpts().OpenCLCPlusPlus && IsClassMember()) {
++        if ((state.getSema().getLangOpts().OpenCLCPlusPlus ||
++             state.getSema().getLangOpts().Metal) &&
++            IsClassMember()) {
+           LangAS ASIdx = LangAS::Default;
+           // Take address space attr if any and mark as invalid to avoid adding
+           // them later while creating QualType.

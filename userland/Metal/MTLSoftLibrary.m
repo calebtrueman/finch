@@ -579,7 +579,7 @@ constant_value(void *context, const char *name, unsigned index, uint8_t value[32
     NSData *_data;
     NSMutableArray<NSString *> *_names;
     NSMutableDictionary<NSString *, NSArray *> *_functions;    /* a type, and where its bitcode is */
-    NSMutableDictionary<NSString *, FinchMTLModule *> *_modules;
+    NSMutableDictionary<NSNumber *, FinchMTLModule *> *_modules;   /* by where they are: several functions may share one */
 }
 @synthesize label = _label;
 - (id<MTLDevice>)device { return FinchMTLDevice.shared; }
@@ -659,17 +659,23 @@ number(NSData *d, uint64_t at, int size)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device doesn't support functions of the kind of %@.", name);
     FinchMTLModule *module;
     @synchronized(self) {
-        if (!(module = _modules[name])) {
+        if (!(module = _modules[entry[1]])) {
             char why[256] = "";
             module = [[FinchMTLModule alloc] init];
             module->_module = soft_module_new((const uint8_t *)_data.bytes + [entry[1] unsignedLongLongValue], [entry[2] unsignedLongValue], why, sizeof why);
             if (!module->_module)
                 FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ can't be read: %s.", name, why);
-            _modules[name] = module;
+            _modules[entry[1]] = module;
         }
     }
     FinchMTLFunction *f = [[FinchMTLFunction alloc] init];
-    f->_module = module, f->_name = [name copy], f->_type = types[type].type, f->_node = soft_module_named(module->_module, types[type].stage, 0);
+    f->_module = module, f->_name = [name copy], f->_type = types[type].type;
+    const SoftMeta *node;
+    for (unsigned i = 0; !f->_node && (node = soft_module_named(module->_module, types[type].stage, i)); i++)
+        if (!strcmp(soft_meta_function(node), name.UTF8String))
+            f->_node = node;
+    if (!f->_node && !soft_module_named(module->_module, types[type].stage, 1))
+        f->_node = soft_module_named(module->_module, types[type].stage, 0);
     f->_values = values ? FinchMTLConstantValues(values) : @{};
     if (!f->_node)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ isn't in its module.", name);
@@ -726,6 +732,12 @@ number(NSData *d, uint64_t at, int size)
 }
 @end
 
+id<MTLLibrary>
+FinchMTLLibraryNew(NSData *data, NSError **error)
+{
+    return [[FinchMTLLibrary alloc] initWithData:data error:error];
+}
+
 @implementation FinchMTLDevice (Libraries)
 - (id<MTLLibrary>)newDefaultLibrary { return [self newDefaultLibraryWithBundle:NSBundle.mainBundle error:NULL]; }
 - (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)error
@@ -751,19 +763,6 @@ number(NSData *d, uint64_t at, int size)
     NSData *contents = [NSData dataWithBytes:bytes length:length];
     (void)whole;
     return [[FinchMTLLibrary alloc] initWithData:contents error:error];
-}
-/* (There's no compiler for the source yet: docs/design/METAL.md.) */
-- (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError **)error
-{
-    FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device can't compile Metal's source.");
-}
-- (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options completionHandler:(MTLNewLibraryCompletionHandler)handler
-{
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{
-      NSError *error = nil;
-      id<MTLLibrary> l = [self newLibraryWithSource:source options:options error:&error];
-      handler(l, error);
-    });
 }
 - (id<MTLLibrary>)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)d error:(NSError **)error
 {

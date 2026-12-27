@@ -151,5 +151,8 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
 - (SoftProgram *)newProgram:(NSError **)error;
 @end
 
+/* A library from what a .metallib file has. */
+id<MTLLibrary> FinchMTLLibraryNew(NSData *data, NSError **error);
+
 /* The buffers, textures and samplers a function takes (with a program: those its constants leave). */
 NSArray *FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program);

@@ -1702,12 +1702,36 @@ $(OUT)/%-old.metallib: %.metal
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -o $@ $<
 all: $(OUT)/finch-metal-compute-test
-$(OUT)/finch-metal-compute-test: metal-compute-test.m $(OUT)/metal-compute-test.metallib $(OUT)/metal-compute-test-old.metallib
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-compute-test.metallib -sectcreate __DATA __oldlib $(OUT)/metal-compute-test-old.metallib -framework Metal -framework Foundation
+$(OUT)/finch-metal-compute-test: metal-compute-test.m $(OUT)/metal-compute-test.metallib $(OUT)/metal-compute-test-old.metallib metal-compute-test.metal
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __source metal-compute-test.metal -sectcreate __DATA __metallib $(OUT)/metal-compute-test.metallib -sectcreate __DATA __oldlib $(OUT)/metal-compute-test-old.metallib -framework Metal -framework Foundation
+
+all: $(OUT)/finch-metal-source-test
+$(OUT)/finch-metal-source-test: metal-source-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+
+# In an app with Metal's compiler service (userland/Metal/build.sh makes it) under another name than
+# Apple's, for tools/host-tests.sh. In the VM the framework's own service answers.
+METAL_SOURCE := $(OUT)/apps/MetalSource.app/Contents
+METAL_COMPILER := $(wildcard $(OUT)/metal-compiler/MTLCompilerService.xpc)
+ifneq ($(METAL_COMPILER),)
+all: $(METAL_SOURCE)/MacOS/finch-metal-source-test
+endif
+$(METAL_SOURCE)/MacOS/finch-metal-source-test: $(OUT)/finch-metal-source-test $(METAL_COMPILER)/Contents/MacOS/MTLCompilerService apps/FinchXPCTest/Info.plist
+	rm -rf $(METAL_SOURCE)
+	mkdir -p $(METAL_SOURCE)/MacOS $(METAL_SOURCE)/XPCServices
+	cp -Rc $(METAL_COMPILER) $(METAL_SOURCE)/XPCServices/org.finch.test.metalcompiler.xpc
+	plutil -replace CFBundleIdentifier -string org.finch.test.metalcompiler $(METAL_SOURCE)/XPCServices/org.finch.test.metalcompiler.xpc/Contents/Info.plist
+	cp apps/FinchXPCTest/Info.plist $(METAL_SOURCE)/Info.plist
+	plutil -replace CFBundleExecutable -string finch-metal-source-test $(METAL_SOURCE)/Info.plist
+	plutil -replace CFBundleIdentifier -string org.finch.test.metalsource $(METAL_SOURCE)/Info.plist
+	cp $< $@
+	codesign -f -s - $(METAL_SOURCE)/XPCServices/org.finch.test.metalcompiler.xpc
+	codesign -f -s - $(METAL_SOURCE)/..
 
 all: $(OUT)/finch-metal-render-test
-$(OUT)/finch-metal-render-test: metal-render-test.m $(OUT)/metal-render-test.metallib
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib -framework Metal -framework Foundation
+$(OUT)/finch-metal-render-test: metal-render-test.m $(OUT)/metal-render-test.metallib metal-render-test.metal
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __source metal-render-test.metal -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib -framework Metal -framework Foundation
 
 $(OUT)/metal-compressed-test.metallib: metal-compressed-test.metal
 	@mkdir -p $(OUT)

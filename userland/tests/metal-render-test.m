@@ -4,7 +4,7 @@
  * when it's built), drawn off screen on Apple's Metal and on Finch's software device (it asks
  * for it) and compared, pixel by pixel where Metal says what a pixel is: which ones a triangle covers,
  * depth, stencil, blending, samples, clipping, attributes, instances, layers, views.
- * With a folder's name it leaves every image there.
+ * With a folder's name it leaves every image there; with "source", Metal compiles the shaders when it runs.
  */
 #import <Metal/Metal.h>
 #include <dlfcn.h>
@@ -672,7 +672,8 @@ main(int argc, char **argv)
     @autoreleasepool {
         setenv("FINCH_METAL_SOFTWARE", "1", 1);
         setvbuf(stdout, NULL, _IOLBF, 0);
-        folder = argc > 1 ? argv[1] : NULL;
+        BOOL source = argc > 1 && !strcmp(argv[1], "source");    /* the shaders compiled here and now */
+        folder = argc > 1 && !source ? argv[1] : NULL;
         dev = MTLCreateSystemDefaultDevice();
         Dl_info info = {0};
         dladdr((const void *)MTLCreateSystemDefaultDevice, &info);
@@ -681,9 +682,10 @@ main(int argc, char **argv)
             return 1;
         queue = [dev newCommandQueue];
         unsigned long size = 0;
-        const uint8_t *data = getsectiondata(&_mh_execute_header, "__DATA", "__metallib", &size);
+        const uint8_t *data = getsectiondata(&_mh_execute_header, "__DATA", source ? "__source" : "__metallib", &size);
         NSError *error = nil;
-        library = [dev newLibraryWithData:dispatch_data_create(data, size, NULL, NULL) error:&error];
+        library = source ? [dev newLibraryWithSource:[[NSString alloc] initWithBytes:data length:size encoding:NSUTF8StringEncoding] options:nil error:&error]
+                         : [dev newLibraryWithData:dispatch_data_create(data, size, NULL, NULL) error:&error];
         if (!library) {
             printf("no library: %s\n", error.localizedDescription.UTF8String);
             return 1;

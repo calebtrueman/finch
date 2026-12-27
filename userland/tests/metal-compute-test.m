@@ -495,7 +495,7 @@ wrong(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
     @autoreleasepool {
         setenv("FINCH_METAL_SOFTWARE", "1", 1);
@@ -507,14 +507,16 @@ main(void)
         if (!dev)
             return 1;
         queue = [dev newCommandQueue];
-        /* Compiled for macOS 26, then for macOS 14. */
-        const char *const sections[] = {"__metallib", "__oldlib"};
-        for (int i = 0; i < 2; i++) {
+        /* Compiled for macOS 26, then for macOS 14; asked to ("source"), as it's compiled here and now. */
+        BOOL source = argc > 1 && !strcmp(argv[1], "source");
+        const char *const sections[] = {"__metallib", "__oldlib", "__source"};
+        for (int i = source ? 2 : 0; i < (source ? 3 : 2); i++) {
             printf("=== %s\n", sections[i]);
             unsigned long size = 0;
             const uint8_t *data = getsectiondata(&_mh_execute_header, "__DATA", sections[i], &size);
             NSError *error = nil;
-            library = [dev newLibraryWithData:dispatch_data_create(data, size, NULL, NULL) error:&error];
+            library = source ? [dev newLibraryWithSource:[[NSString alloc] initWithBytes:data length:size encoding:NSUTF8StringEncoding] options:nil error:&error]
+                             : [dev newLibraryWithData:dispatch_data_create(data, size, NULL, NULL) error:&error];
             if (!library) {
                 printf("no library: %s\n", error.localizedDescription.UTF8String);
                 return 1;
