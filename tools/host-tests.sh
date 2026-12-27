@@ -513,7 +513,7 @@ if want swiftui-tables-app-test; then
 fi
 
 if want hello-test; then
-    DYLD_FRAMEWORK_PATH="${FW}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
+    DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
         "${B}/apps/Hello.app/Contents/MacOS/Hello" "window:Hello, Finch" wait:1500 windows output sample:5,40,content \
         sample:180,16,titlebar click:222,68 type:Finch click:111,99 click:298,132 output sample:298,132,button cmd:q \
         output > "${TMP}/finch" 2> "${TMP}/finch.err"
