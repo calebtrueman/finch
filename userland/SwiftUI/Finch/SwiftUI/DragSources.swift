@@ -271,8 +271,9 @@ extension EnvironmentValues {
 
 // MARK: - The source
 
-/// The dragging session's source: which operations, and what becomes of it.
-private final class _FinchDragSource: NSObject, NSDraggingSource {
+/// What the hosting view, the dragging session's source, is asked: which operations, and what
+/// becomes of the drag.
+final class _FinchDragSource {
     var allowsMove = false
     static var current: _FinchDragSource?
 
@@ -284,20 +285,17 @@ private final class _FinchDragSource: NSObject, NSDraggingSource {
         self.itemIDs = itemIDs
     }
 
-    private func tell(_ session: NSDraggingSession, _ phase: DragSession.Phase, _ point: NSPoint) {
+    func tell(_ session: NSDraggingSession, _ phase: DragSession.Phase, _ point: NSPoint) {
         options.sessionUpdated?(DragSession(_id: .init(number: session.draggingSequenceNumber), _phase: phase, itemIDs: itemIDs, location: point))
     }
 
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    func operations(_ context: NSDraggingContext) -> NSDragOperation {
         guard context == .withinApplication else { return options.configuration.operationsOutsideApp.mask }
         let mask = options.configuration.operationsWithinApp.mask
         return allowsMove ? mask.union(.move) : mask
     }
 
-    func draggingSession(_ session: NSDraggingSession, willBeginAt point: NSPoint) { tell(session, .initial, point) }
-    func draggingSession(_ session: NSDraggingSession, movedTo point: NSPoint) { tell(session, .active, point) }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+    func end(_ session: NSDraggingSession, _ point: NSPoint, _ operation: NSDragOperation) {
         let ended: DropOperation = operation.contains(.move) ? .move : operation.contains(.delete) ? .delete
             : operation.contains(.link) ? .alias : operation.contains(.copy) ? .copy : .cancel
         tell(session, .ended(ended), point)
@@ -348,6 +346,10 @@ private struct _FinchDraggable: ViewModifier {
     private func begin(content: Content) {
         guard _FinchDragSource.current == nil, let view = anchor.view, let window = view.window, let content = window.contentView,
               let event = NSApp.currentEvent, event.type == .leftMouseDragged else { return }
+        // the hosting view is the session's source, as programs that subclass it see
+        var parent: NSView? = view
+        while let next = parent, !(next is any ViewRendererHost) { parent = next.superview }
+        guard let host = parent as? NSView & NSDraggingSource else { return }
         let (items, ids) = providers()
         guard !items.isEmpty else { return }
         var frame = view.convert(view.bounds, to: content), image: NSImage?
@@ -364,11 +366,11 @@ private struct _FinchDraggable: ViewModifier {
         let source = _FinchDragSource(options: options, itemIDs: ids)
         source.allowsMove = allowsMove
         _FinchDragSource.current = source
-        let session = content.beginDraggingSession(with: items.enumerated().map { index, provider in
+        let session = host.beginDraggingSession(with: items.enumerated().map { index, provider in
             let item = NSDraggingItem(pasteboardWriter: _finchPasteboardItem(provider))
-            item.setDraggingFrame(frame.offsetBy(dx: CGFloat(index) * 4, dy: CGFloat(index) * 4), contents: image)
+            item.setDraggingFrame(host.convert(frame.offsetBy(dx: CGFloat(index) * 4, dy: CGFloat(index) * 4), from: content), contents: image)
             return item
-        }, event: event, source: source)
+        }, event: event, source: host)
         session.draggingFormation = options.formation.native
     }
 }

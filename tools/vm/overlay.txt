@@ -615,6 +615,7 @@ build/userland/finch-swiftui-containers-test /usr/local/bin/finch-swiftui-contai
 userland/tests/swiftui-containers.pixels /usr/local/share/finch/swiftui-containers.pixels
 build/userland/finch-swiftui-scrolling-test /usr/local/bin/finch-swiftui-scrolling-test
 build/userland/finch-swiftui-stress-test /usr/local/bin/finch-swiftui-stress-test
+build/userland/finch-swiftui-hosting-test /usr/local/bin/finch-swiftui-hosting-test
 build/userland/finch-swiftui-forms-test /usr/local/bin/finch-swiftui-forms-test
 userland/tests/swiftui-scrolling.pixels /usr/local/share/finch/swiftui-scrolling.pixels
 build/userland/finch-swiftui-modifiers-test /usr/local/bin/finch-swiftui-modifiers-test

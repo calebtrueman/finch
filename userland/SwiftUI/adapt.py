@@ -196,6 +196,55 @@ FIXES = [
     ('SwiftUICore/View/Container/ContainerValueKey.swift',
      'package struct ContainerValueViewTraitKey<Key>: _ViewTraitKey where',
      'package protocol _FinchContainerValueTrait {}\n\npackage struct ContainerValueViewTraitKey<Key>: _ViewTraitKey, _FinchContainerValueTrait where'),
+    # a window doesn't grow to its content's ideal size by itself
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''        clipsToBounds = false
+        // TODO
+        wantsLayer = true
+''', '''        clipsToBounds = false
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            setContentCompressionResistancePriority(.defaultLow, for: axis)
+        }
+        wantsLayer = true
+'''),
+    # what AppKit asks a hosting view: its text's place, its menu commands, its drags
+    # (Finch/SwiftUI/HostingViewResponder.swift)
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     'open class NSHostingView<Content>: NSView, XcodeViewDebugDataProvider',
+     'open class NSHostingView<Content>: NSView, NSUserInterfaceValidations, NSDraggingSource, XcodeViewDebugDataProvider'),
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '    open override class var requiresConstraintBasedLayout: Bool { true }\n', '''    open override var firstBaselineOffsetFromTop: CGFloat {
+        _finchTextOffset(.firstTextBaseline).offset ?? .leastNormalMagnitude
+    }
+
+    open override var lastBaselineOffsetFromBottom: CGFloat {
+        let (offset, height) = _finchTextOffset(.lastTextBaseline)
+        return offset.map { height - $0 } ?? .leastNormalMagnitude
+    }
+
+    open var firstTextLineCenter: CGFloat? { _finchTextOffset(._firstTextLineCenter).offset }
+
+    @objc public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action.flatMap { _finchCommandResponder(for: $0, in: self) }?.validateUserInterfaceItem(item) ?? false
+    }
+
+    @objc public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        _FinchDragSource.current?.operations(context) ?? []
+    }
+
+    @objc public func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        _FinchDragSource.current?.tell(session, .initial, screenPoint)
+    }
+
+    @objc public func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        _FinchDragSource.current?.tell(session, .active, screenPoint)
+    }
+
+    @objc public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        _FinchDragSource.current?.end(session, screenPoint, operation)
+    }
+
+    open override class var requiresConstraintBasedLayout: Bool { true }
+'''),
     # labels beside what they label (Finch/SwiftUI/LabeledControls.swift)
     ('SwiftUI/View/Toggle/SwitchToggleStyle.swift', '''            switchView()
                 .fixedSize()

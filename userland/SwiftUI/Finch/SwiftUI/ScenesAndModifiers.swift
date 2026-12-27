@@ -415,6 +415,13 @@ struct _FinchCommandHost: NSViewRepresentable {
     final class HostView: NSView {
         let responder = _FinchCommandResponder()
 
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            responder.host = self
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) isn't used") }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewWillMove(toWindow new: NSWindow?) {
@@ -441,6 +448,8 @@ struct _FinchCommandHost: NSViewRepresentable {
 
 final class _FinchCommandResponder: NSResponder, NSUserInterfaceValidations {
     private var commands: [Selector: (action: () -> Void, isEnabled: () -> Bool)] = [:]
+    /// The view of the modifier the command is from.
+    weak var host: NSView?
 
     func set(_ selector: Selector, _ action: (() -> Void)?, isEnabled: @escaping () -> Bool) {
         commands = action.map { [selector: ($0, isEnabled)] } ?? [:]
@@ -564,8 +573,8 @@ extension Gesture {
 
 @available(OpenSwiftUI_v7_0, *)
 extension VerticalAlignment {
-    /// The center of the first line of text: its baseline, which Finch aligns to.
-    public static var firstTextLineCenter: VerticalAlignment { .firstTextBaseline }
+    /// The center of the capitals in the first line of text.
+    public static let firstTextLineCenter = VerticalAlignment._firstTextLineCenter
 }
 
 // MARK: - Slider marks

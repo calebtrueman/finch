@@ -31,10 +31,17 @@ enum _FinchWindows {
     /// Posted (object: the window) when a scene's window style is applied to its window.
     static let styleDidChangeNotification = Notification.Name("_FinchWindowStyleDidChange")
 
-    private static var items: [SceneList.Item] { AppGraph.shared?.rootSceneList?.items ?? [] }
+    private static var items: [SceneList.Item] { ([AppGraph.shared].compactMap { $0 } + added).flatMap { $0.rootSceneList?.items ?? [] } }
+    /// The scenes an AppKit app added (NSHostingSceneRepresentation).
+    private static var added: [AppGraph] = []
+
+    static func add(_ graph: AppGraph) {
+        if !added.contains(where: { $0 === graph }) { added.append(graph) }
+    }
 
     static var supportsMultipleWindows: Bool {
-        items.contains { item in
+        if !added.isEmpty { return true }
+        return items.contains { item in
             guard case .windowGroup = item.value else { return false }
             if case let .string(name) = item.id { return !singleWindowIDs.contains(name) }
             return true
