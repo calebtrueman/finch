@@ -259,6 +259,9 @@ test_editing(void)
     [tv insertText:@"X" replacementRange:NSMakeRange(0, 5)];
     show(tv, @"replace 0-5");
     tv.selectedRange = NSMakeRange(2, 3);
+    [tv setSelectedRanges:(id)nil];
+    out(@"  nil ranges: sel %@", Rg(tv.selectedRange));
+    @try { [tv setSelectedRanges:@[]]; } @catch (NSException *e) { out(@"  no ranges: %@", e.reason); }
     [tv insertText:@"ZZ"];
     show(tv, @"insertText over selection");
     tv.string = @"one two three";

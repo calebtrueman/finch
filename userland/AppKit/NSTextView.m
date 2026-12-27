@@ -1696,22 +1696,24 @@ sync_text_selections(NSTextView *self)
     [self setSelectedRange:range affinity:NSSelectionAffinityDownstream stillSelecting:NO];
 }
 
-static void
-require_ranges(NSArray *ranges)
+/* Whether there's something to select: nil changes nothing, an empty array is refused. */
+static BOOL
+have_ranges(NSArray *ranges)
 {
-    if (![ranges count])
+    if (ranges && ![ranges count])
         [NSException raise:NSInvalidArgumentException format:@"*** +[NSSelectionArray newWithArray:]: no ranges"];
+    return ranges != nil;
 }
 
 - (void)setSelectedRanges:(NSArray<NSValue *> *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)still
 {
-    require_ranges(ranges);
+    if (!have_ranges(ranges)) return;
     [self setSelectedRange:[ranges[0] rangeValue] affinity:affinity stillSelecting:still];
 }
 
 - (void)setSelectedRanges:(NSArray<NSValue *> *)ranges
 {
-    require_ranges(ranges);
+    if (!have_ranges(ranges)) return;
     [self setSelectedRange:[ranges[0] rangeValue]];
 }
 
