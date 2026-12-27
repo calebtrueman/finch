@@ -120,6 +120,8 @@ steps=(
     "fonts|userland/fonts/build.sh"
     "CoreText|userland/CoreText/build.sh"
     "WindowServer|userland/WindowServer/build.sh"
+    # The HEVC decoder ImageIO and VideoToolbox look for: only with FINCH_HEVC=1
+    "HEVC|userland/HEVC/build.sh"
     "ImageIO|userland/ImageIO/build.sh"
     # Caption settings and image-caption metadata over Finch's media frameworks.
     "MediaAccessibility|userland/MediaAccessibility/build.sh"

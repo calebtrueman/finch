@@ -143,7 +143,7 @@ IIO_PRIVATE CGColorSpaceRef IIOSpaceFromICC(const uint8_t *p, size_t n, CGColorS
  * How macOS makes thumbnails: ARGB, sides to the nearest pixel; and for HEIF,
  * sides to the nearest even one, and (but for HEIC sequences) RGBA.
  */
-enum IIOThumbnailStyle { kIIOPlainThumbnail, kIIOARGBThumbnail, kIIORGBAThumbnail };
+enum IIOThumbnailStyle { kIIOPlainThumbnail, kIIOARGBThumbnail, kIIORGBAThumbnail, kIIOReducedThumbnail /* from one in the file */ };
 
 struct IIOCodec {
     size_t count = 0;

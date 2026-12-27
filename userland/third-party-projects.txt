@@ -10,3 +10,6 @@ dav1d 1.5.4 https://github.com/videolan/dav1d.git
 OpenBLAS v0.3.34 https://github.com/OpenMathLib/OpenBLAS.git
 # Only lib/ is built: HTTP/2 framing and HPACK for Foundation's URL loading.
 nghttp2 v1.72.0 https://github.com/nghttp2/nghttp2.git
+# Built only with FINCH_HEVC=1, into a module of its own (userland/HEVC/build.sh, which checks the
+# commit too). Only common/ and decoder/ are used.
+libhevc v1.8.8 https://github.com/ittiam-systems/libhevc.git

@@ -117,6 +117,7 @@ flowchart TB
     sqlite["SQLite"]:::upstream
     openssl["OpenSSL<br/>(static)"]:::upstream
     dav1d["dav1d<br/>(static)"]:::upstream
+    libhevc["libfinch_hevc, over libhevc<br/>(optional, off by default)"]:::upstream
     nghttp2["nghttp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     objc["libobjc"]:::apple
@@ -138,6 +139,8 @@ flowchart TB
     ct --> cg --> skia
     imageio --> cg
     imageio --> dav1d
+    imageio -.-> libhevc
+    avfoundation -.-> libhevc
     ct --> cf
     foundation --> cf --> icu
     foundation --> security --> openssl
@@ -161,10 +164,10 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Desktop | Fieldwork shell: the Rail | Finch | Pinned and running apps, workbench switcher, app launcher ([design](design/FIELDWORK.md)) |
 | App frameworks | AppKit, UIFoundation, Cocoa, ApplicationServices | Finch | Windows, views, controls, text (TextKit 1 and 2), nibs and storyboards, Auto Layout, bindings, panels, drag and drop, Fieldwork and Classic themes ([design](design/APPKIT.md)) |
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |
-| App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
+| App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF; libhevc in an optional module for HEIC | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
 | App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers, filters on the CPU, asset catalogs |
 | App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL; Metal has no device yet |
-| App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
+| App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events, AppleScript, printing to PDF |
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, WidgetKit, CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, DataDetection, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |

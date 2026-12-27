@@ -7,7 +7,7 @@
  * properties, metadata and image layouts are printed; decoded pixels are
  * compared with macOS's here, and must be within one level.
  *
- * Finch decodes no HEVC, so the HEVC pictures are ones nobody can decode.
+ * The HEVC pictures are ones nobody can decode (imageio-heic-test has real ones).
  *
  *   finch-imageio-heif-test
  */

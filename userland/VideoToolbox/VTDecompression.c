@@ -48,6 +48,8 @@ destroy_decoder(struct OpaqueVTDecompressionSession *session)
             _VTVpxDecoderDestroy(session->codec);
         else if (session->codecType == kCMVideoCodecType_AV1)
             _VTDav1dDecoderDestroy(session->codec);
+        else if (session->codecType == kCMVideoCodecType_HEVC)
+            _VTHEVCDecoderDestroy(session->codec);
         session->codec = NULL;
     }
 }
@@ -107,7 +109,13 @@ VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDescriptionR
         session->codec = _VTVpxDecoderCreate(codecType, 1);
     else if (codecType == kCMVideoCodecType_AV1)
         session->codec = _VTDav1dDecoderCreate(1);
-    else {
+    else if (codecType == kCMVideoCodecType_HEVC && _VTHEVCDecoderAvailable()) {
+        OSStatus status = _VTHEVCDecoderCreate(formatDescription, &session->codec);
+        if (status != noErr) {
+            CFRelease(session);
+            return status;
+        }
+    } else {
         CFRelease(session);
         return kVTCouldNotFindVideoDecoderErr;
     }
@@ -380,6 +388,8 @@ decode_frame(VTDecompressionSessionRef sessionRef, CMSampleBufferRef sampleBuffe
         status = _VTH264DecoderDecode(session->codec, bytes, inputLength, &frame);
     else if (session->codecType == VTCodecTypeVP8 || session->codecType == kCMVideoCodecType_VP9)
         status = _VTVpxDecoderDecode(session->codec, bytes, inputLength, &frame);
+    else if (session->codecType == kCMVideoCodecType_HEVC)
+        status = _VTHEVCDecoderDecode(session->codec, bytes, inputLength, &frame);
     else
         status = _VTDav1dDecoderDecode(session->codec, bytes, inputLength, &frame);
     if (session->codecType == kCMVideoCodecType_H264 && status == noErr)

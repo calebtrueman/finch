@@ -26,7 +26,10 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   timebases, queues, memory pools, metadata, tags.
 - VideoToolbox: Finch's own pixel conversion, scaling and VTPixelRotationSession,
   H.264 encoding and decoding through OpenH264, VP8/VP9 decoding through libvpx, and
-  AV1 decoding through dav1d. The framework reports that hardware decoding is unavailable.
+  AV1 decoding through dav1d. HEVC decoding needs the optional module in `userland/HEVC`
+  (built with `FINCH_HEVC=1`; `docs/LICENSING.md`): 4:2:0 and monochrome, 8 and 10 bits,
+  into the same 8-bit buffers as the other codecs. Without it there is no HEVC decoder, as
+  far as the framework says. The framework reports that hardware decoding is unavailable.
   The public SDK has VTPixelRotationSession but no VTImageRotation API, so Finch does not
   invent a private ABI for it.
 - `AudioUnit.framework` is a small compatibility image that re-exports AudioToolbox,
@@ -122,7 +125,7 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   timeControlStatus as Apple's, seeks, time observers, the end notification); the layer
   shows decoded frames as its contents, so they reach the window server like any layer.
   `avplayer-test` matches Apple's; `appkit-avplayer-test` checks the screen. Audio waits
-  for a device; HEVC and AAC remain for VideoToolbox and AudioToolbox.
+  for a device; AAC remains for AudioToolbox.
 - AVKit: `AVPlayerView` shows an `AVPlayerLayer`, a play or pause button and an optional
   full-screen button. Its control style, player, video gravity and basic view settings
   work. `AVRoutePickerView` has no route service to open; its button is drawn disabled
@@ -145,8 +148,9 @@ audio stored in memory and files; hardware playback and recording remain open.
 2. **AVFAudio**: the sequencer, MIDI player and recorder now have stateful paths. Add
    `AUAudioUnit` and the environment node when their processing and device behavior
    can be matched.
-3. **VideoToolbox**: the first software codec path is in place. Add HEVC and wider
-   public API coverage after the owner decides whether Finch should distribute its
+3. **VideoToolbox**: the first software codec path is in place. Add 10-bit and 4:2:2
+   buffers, HEVC encoding and wider public API coverage after the owner decides whether
+   Finch should distribute its
    source-built H.264 implementation.
 4. **AVFoundation**: composition, media selection and no-device capture behavior are
    in place. The main open services are downloads, asset collections, FairPlay keys,
@@ -159,7 +163,8 @@ audio stored in memory and files; hardware playback and recording remain open.
 Finch's own code does containers and PCM. Compressed formats come from open libraries,
 dynamically linked where their licence asks for it (see `docs/LICENSING.md`):
 H.264 (openh264 v2.6.0, BSD-2), AV1 (dav1d 1.5.4, BSD-2), VP8/VP9 (libvpx v1.17.0, BSD-3), Opus, Vorbis and
-FLAC (BSD), MP3 (minimp3, CC0); HEVC and AAC from LGPL decoders, linked dynamically.
+FLAC (BSD), MP3 (minimp3, CC0); AAC from an LGPL decoder, linked dynamically; HEVC
+(libhevc v1.8.8, Apache 2.0) only in the optional module.
 Each is pinned to an exact release.
 
 **Patent question for the project owner:** Cisco's H.264 patent license covers Cisco-built

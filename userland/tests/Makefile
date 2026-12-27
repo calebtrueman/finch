@@ -709,6 +709,17 @@ $(OUT)/finch-imageio-gif-test $(OUT)/finch-imageio-metadata-test $(OUT)/finch-im
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework ImageIO -framework CoreGraphics -framework CoreFoundation
 
+# HEIC, and HEVC in VideoToolbox: with the optional decoder (userland/HEVC) and without it.
+all: $(OUT)/finch-imageio-heic-test $(OUT)/finch-videotoolbox-hevc-test
+
+$(OUT)/finch-imageio-heic-test: imageio-heic-test.c hevc-test.h imageio-dump.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework ImageIO -framework CoreGraphics -framework CoreFoundation
+
+$(OUT)/finch-videotoolbox-hevc-test: videotoolbox-hevc-test.c hevc-test.h imageio-dump.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework ImageIO -framework CoreGraphics -framework CoreFoundation
+
 $(OUT)/finch-imageio-test: imageio-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fblocks -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework ImageIO -framework CoreGraphics -framework CoreFoundation   # deprecated keys are still API

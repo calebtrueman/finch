@@ -356,7 +356,8 @@ The tests follow Foundation's:
   within 4 levels of Apple's (a different IDCT and upsampler), and on about
   700 PNGs and JPEGs from macOS itself the PNG pixels are identical.
 - Known gaps (ImageIO): Apple's CgBI ("crushed" iOS) PNGs are not read. No
-  HEIF writing, and HEIC images have no pixels (HEIF, 2026-12-26 below).
+  HEIF writing, and HEIC images have pixels only with the optional HEVC module
+  (2026-12-26 below).
 - 2026-10-10: TIFF, Finch's own (`IIOTIFF.cpp`; Skia has no TIFF codec).
   Reading: every IFD a frame; strips or tiles, contiguous or planar;
   uncompressed, LZW (with the horizontal predictor), PackBits and Deflate;
@@ -570,13 +571,9 @@ The tests follow Foundation's:
   - **AVIF pixels** through dav1d, which VideoToolbox already uses: 8, 10 and
     12 bits. Chroma is scaled as macOS scales it; 8-bit pixels are within one
     level. CoreGraphics gained 10-bit packed images for this.
-  - **HEIC has no pixels.** Finch has no HEVC decoder, so such an image has its
-    size, properties and metadata but no data, which is what macOS gives for a
-    file it can't decode. A decoder would take the parameter sets in `hvcC` and
-    length-prefixed NAL units and give 8- or 10-bit planes: Main Still Picture,
-    Main and Main 10 intra pictures for stills, inter pictures for sequences,
-    and the range extensions for 4:2:2, 4:4:4 and monochrome. It needs a
-    permissive licence, and HEVC is covered by patent pools.
+  - **HEIC has no pixels by default.** Such an image has its size, properties
+    and metadata but no data, which is what macOS gives for a file it can't
+    decode. The optional HEVC module (next entry) gives it pixels.
   - `imageio-heif-test` builds its files box by box and compares everything
     above, broken and cut-short files among them.
   - Left: `CGImageSourceCopyAuxiliaryDataInfoAtIndex` returns NULL for depth
@@ -584,6 +581,41 @@ The tests follow Foundation's:
     Finch's filter; an AVIF animation with an alpha track decodes, where macOS
     finds no images; so does a file with an essential `pasp` property, where
     macOS gives no data.
+- 2026-12-26: HEIC pixels, through an optional module. HEVC is covered by
+  patents, so nothing builds the decoder unless `FINCH_HEVC=1` is set
+  ([LICENSING.md](../LICENSING.md#hevc-is-off-by-default)):
+  `FINCH_HEVC=1 userland/HEVC/build.sh`. Run without it, the script takes the
+  module out of `build/root` again.
+  - **The module** is `/usr/lib/finch/libfinch_hevc.dylib`, Finch's interface
+    (`FinchHEVC.h`) over libhevc: an `hvcC` record and length-prefixed NAL units
+    in, 8- or 10-bit planes out. It decodes 4:0:0, 4:2:0, 4:2:2 and 4:4:4, intra
+    and inter pictures; 12 bits, depths that differ between luma and chroma, and
+    pictures over 35.7 million samples (level 6.2) are refused. It is C only:
+    libhevc's arm64 assembly is written for ELF, and its own build leaves it out
+    on macOS too. A 12-megapixel photo takes about half a second on an M4, in
+    one thread.
+  - ImageIO and VideoToolbox open it by that fixed path the first time HEVC is
+    to be decoded. No environment variable of Finch's changes that; the host
+    tests use dyld's own library path, as for Finch's other libraries.
+  - **As macOS**: grids, alpha, crop, rotation, embedded thumbnails (which HEIC,
+    unlike AVIF, also scales down), 10 bits and HEICS sequences, which macOS
+    always makes 8-bit sRGB. The range comes from the stream whatever `nclx`
+    says. Above 40,000 pixels, 10-bit images with even sides have their chroma
+    interpolated another way; AVIF's do too, and were wrong before this.
+  - **Measured** on files macOS's encoder makes: at most 2 of 255 (about one
+    sample in 100,000 by more than 1), 1 of 1023, and 1 of 65535 for 10 bits with
+    alpha. Gray is identical. 10-bit 4:2:2, which macOS's encoder for images
+    never makes, was up to 3 of 1023.
+  - **Damage**: libhevc conceals it and says nothing, where macOS gives no data.
+    A patch reports a slice that couldn't be parsed or whose data didn't end
+    where its NAL unit does.
+  - **Hostile input**: the module reads the sizes out of each sequence parameter
+    set itself and refuses them before libhevc adds up its memory (in an `int`);
+    a decoder that stops making progress is an error. Fuzzed with libhevc and
+    ImageIO both under the address and undefined-behaviour sanitizers.
+  - `imageio-heic-test` and `videotoolbox-hevc-test` have macOS make their files
+    as they run, and each runs with the module and without it.
+  - Left: writing HEIC; 12 bits; tiles are decoded one after another.
 - 2026-12-26: CoreText lays out, falls back and colours text as macOS does.
   - **Justification** (`CTJustify.cpp`), by the rule measured on macOS: a gap
     offers room on each side, more beside a space (half an em) than beside a

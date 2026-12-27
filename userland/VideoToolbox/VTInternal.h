@@ -150,6 +150,10 @@ OSStatus _VTVpxDecoderDecode(void *codec, const uint8_t *bytes, size_t length, V
 void *_VTDav1dDecoderCreate(int threads);
 void _VTDav1dDecoderDestroy(void *codec);
 OSStatus _VTDav1dDecoderDecode(void *codec, const uint8_t *bytes, size_t length, VTDecodedFrame *frame);
+Boolean _VTHEVCDecoderAvailable(void);
+OSStatus _VTHEVCDecoderCreate(CMVideoFormatDescriptionRef format, void **codecOut);
+void _VTHEVCDecoderDestroy(void *codec);
+OSStatus _VTHEVCDecoderDecode(void *codec, const uint8_t *bytes, size_t length, VTDecodedFrame *frame);
 void _VTDecodedFrameFree(VTDecodedFrame *frame);
 
 OSStatus _VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CFDictionaryRef attributes, CVPixelBufferRef *bufferOut);

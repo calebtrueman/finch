@@ -4,13 +4,14 @@
  * images (ISO/IEC 23008-12) and image sequences, with AV1 (AVIF) or HEVC
  * (HEIC) inside. The container is read here: items and their properties,
  * grids, auxiliary images, thumbnails, EXIF and XMP, and a sequence's track.
- * AV1 is decoded by dav1d. Nothing here decodes HEVC, so such an image has
- * its properties and size but no pixels, which is what macOS makes of a HEIF
- * file it can't decode.
+ * AV1 is decoded by dav1d. HEVC is decoded by a module a system may not have
+ * (userland/HEVC); without it such an image has its properties and size but no
+ * pixels, which is what macOS makes of a HEIF file it can't decode.
  *
  * Every length and offset comes from the file; Bytes checks them all.
  */
 #include "IIOMetadata.h"
+#include "FinchHEVCClient.h"
 #include <dav1d/dav1d.h>
 #include <errno.h>
 #include <math.h>
@@ -156,7 +157,7 @@ struct Codec {
     int depth = 8;
     int sx = 1, sy = 1;  /* chroma subsampling, as shifts */
     bool mono = false;
-    Bytes config;        /* AV1: the sequence header, when the box holds it */
+    Bytes config;        /* HEVC: the whole record; AV1: the sequence header, when the box holds it */
     bool present = false;
     bool broken = false;  /* there is a box, but it does not say enough */
 };
@@ -182,6 +183,7 @@ void
 read_hvcC(Bytes b, Codec &c)
 {
     c.broken = true;
+    c.config = b;
     b.skip(16);
     int chroma = b.u8() & 3, luma = b.u8() & 7, sets = 0;
     b.skip(4);
@@ -549,6 +551,7 @@ struct Planes {
     int depth = 8, sx = 0, sy = 0;
     bool mono = false, full = true;
     int matrix = 2;
+    bool own_range = false;  /* HEVC's own word on the range counts, whatever the file says */
     size_t tile_w = 0, tile_h = 0;  /* of a grid */
     std::vector<uint16_t> y, u, v;
 
@@ -592,16 +595,43 @@ describe(const Dav1dPicture &pic, Planes &out)
     out.matrix = pic.seq_hdr->mtrx;
 }
 
+void
+copy_plane(const FinchHEVCPicture &pic, int plane, size_t w, size_t h, std::vector<uint16_t> &to, size_t stride, size_t x,
+           size_t y, size_t to_h)
+{
+    for (size_t j = 0; j < h && y + j < to_h; j++) {
+        const uint8_t *row = (const uint8_t *)pic.plane[plane] + j * pic.stride[plane];
+        uint16_t *d = &to[(y + j) * stride + x];
+        size_t n = x < stride ? (w < stride - x ? w : stride - x) : 0;
+        if (pic.depth == 8)
+            for (size_t i = 0; i < n; i++)
+                d[i] = row[i];
+        else
+            memcpy(d, row, 2 * n);
+    }
+}
+
+void
+describe(const FinchHEVCPicture &pic, Planes &out)
+{
+    out.depth = pic.depth;
+    out.mono = pic.chroma == 0;
+    out.sx = pic.chroma == 1 || pic.chroma == 2;
+    out.sy = pic.chroma == 1;
+    out.full = pic.full_range;
+    out.matrix = pic.matrix == 2 && !pic.full_range ? 1 : pic.matrix;  /* as macOS guesses */
+    out.own_range = true;
+}
+
 /* Lay a decoded picture into planes that fit it, with its corner at (x, y): even where chroma is halved. */
-bool
-place(const Dav1dPicture &pic, Planes &out, size_t x, size_t y)
+template <class P> bool
+place(const P &pic, size_t w, size_t h, Planes &out, size_t x, size_t y)
 {
     Planes d;
     describe(pic, d);
     if (d.depth != out.depth || d.mono != out.mono || d.sx != out.sx || d.sy != out.sy || (x & (size_t)d.sx) ||
         (y & (size_t)d.sy) || x >= out.w || y >= out.h)
         return false;
-    size_t w = (size_t)pic.p.w, h = (size_t)pic.p.h;
     copy_plane(pic, 0, w, h, out.y, out.w, x, y, out.h);
     if (!out.mono) {
         size_t cw = (w + d.sx) >> d.sx, ch = (h + d.sy) >> d.sy;
@@ -679,17 +709,58 @@ struct Picture {
     bool ok() const { return pic.data[0]; }
 };
 
-/* One coded item's picture, of the size the file gives it. */
+struct HEVC {
+    FinchHEVCDecoder *d = NULL;
+    Bytes config;
+    HEVC() = default;
+    HEVC(const HEVC &) = delete;
+    HEVC &operator=(const HEVC &) = delete;
+    ~HEVC() { close(); }
+
+    void close()
+    {
+        if (d)
+            finch_hevc()->destroy(d);
+        d = NULL;
+    }
+    bool open(const Bytes &c, size_t w, size_t h, bool stills)
+    {
+        close();
+        config = c;
+        const FinchHEVCInterface *i = finch_hevc();
+        return i && w <= UINT32_MAX && h <= UINT32_MAX && i->create(c.p, c.n, (uint32_t)w, (uint32_t)h, stills, &d) == kFinchHEVCOK;
+    }
+    bool is_for(const Bytes &c) const { return d && c.n == config.n && !memcmp(c.p, config.p, c.n); }
+    bool send(const uint8_t *p, size_t n, FinchHEVCPicture *pic) { return finch_hevc()->decode(d, p, n, pic) == kFinchHEVCOK; }
+};
+
+/* One coded item's picture, of the size the file gives it, into planes at (x, y); the first one lays them out. */
 bool
-decode_item(const File &f, size_t i, Picture &out)
+decode_item(const File &f, size_t i, HEVC &hevc, Planes &out, size_t x, size_t y)
 {
     const Item &it = f.items[i];
     std::vector<uint8_t> d;
-    if (it.codec.coding != kAV1 || !it.codec.present || it.w > kMaxPixels || it.h > kMaxPixels / it.w || !f.payload(i, d))
+    if (!it.codec.present || it.w > kMaxPixels || it.h > kMaxPixels / it.w || !f.payload(i, d))
         return false;
-    AV1 av1;
-    return av1.open(it.w * it.h) && av1.send(d.data(), d.size(), &out.pic) && out.ok() &&
-           (size_t)out.pic.p.w == it.w && (size_t)out.pic.p.h == it.h;
+    auto put = [&](const auto &pic, size_t w, size_t h) {
+        if (w != it.w || h != it.h)
+            return false;
+        if (out.y.empty()) {
+            describe(pic, out);
+            out.alloc();
+        }
+        return place(pic, w, h, out, x, y);
+    };
+    if (it.codec.coding == kAV1) {
+        Picture p;
+        AV1 av1;
+        return av1.open(it.w * it.h) && av1.send(d.data(), d.size(), &p.pic) && p.ok() &&
+               put(p.pic, (size_t)p.pic.p.w, (size_t)p.pic.p.h);
+    }
+    /* a grid's tiles share a decoder */
+    FinchHEVCPicture p;
+    return it.codec.coding == kHEVC && (hevc.is_for(it.codec.config) || hevc.open(it.codec.config, it.w, it.h, true)) &&
+           hevc.send(d.data(), d.size(), &p) && put(p, p.width, p.height);
 }
 
 /* The planes of a coded item or a grid of them. */
@@ -697,14 +768,10 @@ bool
 decode_planes(const File &f, size_t i, Planes &out)
 {
     const Item &it = f.items[i];
+    HEVC hevc;
     if (it.type != fourcc("grid")) {
-        Picture p;
-        if (!decode_item(f, i, p))
-            return false;
-        describe(p.pic, out);
         out.w = it.w, out.h = it.h;
-        out.alloc();
-        return place(p.pic, out, 0, 0);
+        return decode_item(f, i, hevc, out, 0, 0);
     }
     int rows, cols;
     std::vector<size_t> tiles;
@@ -715,17 +782,10 @@ decode_planes(const File &f, size_t i, Planes &out)
     if (tw * cols < out.w || th * rows < out.h || tw * (cols - 1) >= out.w || th * (rows - 1) >= out.h)
         return false;
     out.tile_w = tw, out.tile_h = th;
-    for (size_t k = 0; k < tiles.size(); k++) {
-        Picture p;
-        if (f.items[tiles[k]].w != tw || f.items[tiles[k]].h != th || !decode_item(f, tiles[k], p))
+    for (size_t k = 0; k < tiles.size(); k++)
+        if (f.items[tiles[k]].w != tw || f.items[tiles[k]].h != th ||
+            !decode_item(f, tiles[k], hevc, out, (k % cols) * tw, (k / cols) * th))
             return false;
-        if (!k) {
-            describe(p.pic, out);
-            out.alloc();
-        }
-        if (!place(p.pic, out, (k % cols) * tw, (k / cols) * th))
-            return false;
-    }
     return true;
 }
 
@@ -960,24 +1020,41 @@ matrix_for(int code)
  * Where it is halved its samples sit on the even pixels, and in 8 bits the
  * pixels between get the mean of their neighbours, rounded down, as far as
  * the tile goes. In more bits, or when a side is odd, each sample just covers
- * two pixels. (All as macOS has it.)
+ * two pixels, except that a large image of more bits and even sides is
+ * interpolated with the samples between the pixels. (All as macOS has it.)
  */
+constexpr size_t kSmall = 40000;  /* the most pixels macOS converts in its simple way */
+
 struct Chroma {
     const Planes &im;
     size_t cx, cy, w, h;  /* the part shown, in chroma samples */
-    bool smooth;
+    bool smooth, centred;
     size_t tile_w, tile_h;
 
-    Chroma(const Planes &p, size_t x, size_t y, size_t width, size_t height)
+    Chroma(const Planes &p, int depth, size_t x, size_t y, size_t width, size_t height)
         : im(p), cx(x >> p.sx), cy(y >> p.sy), w((width + p.sx) >> p.sx), h((height + p.sy) >> p.sy),
-          smooth(p.depth == 8 && !(p.sx && width & 1) && !(p.sy && height & 1)),
+          smooth(depth == 8 && !(p.sx && width & 1) && !(p.sy && height & 1)),
+          centred(depth > 8 && !(p.sx && width & 1) && !(p.sy && height & 1) && width * height > kSmall),
           tile_w(p.tile_w >> p.sx), tile_h(p.tile_h >> p.sy)
     {
+    }
+    /* Which way the nearest other sample is, if there is one. */
+    static ptrdiff_t beside(size_t i, bool after, size_t n, size_t tile)
+    {
+        if (after)
+            return i + 1 < n && (!tile || (i + 1) % tile) ? 1 : 0;
+        return i && (!tile || i % tile) ? -1 : 0;
     }
     uint32_t at(const std::vector<uint16_t> &c, size_t x, size_t y) const
     {
         size_t i = x >> im.sx, j = y >> im.sy, stride = im.cw();
         const uint16_t *p = &c[(cy + j) * stride + cx + i];
+        if (centred) {
+            /* (at an edge, a tile's too, the sample stands in for the neighbour it lacks) */
+            ptrdiff_t across = im.sx ? beside(i, x & 1, w, tile_w) : 0;
+            ptrdiff_t down = im.sy ? beside(j, y & 1, h, tile_h) * (ptrdiff_t)stride : 0;
+            return (9u * p[0] + 3u * p[across] + 3u * p[down] + p[down + across] + 8) >> 4;
+        }
         if (!smooth)
             return *p;
         size_t right = im.sx && (x & 1) && i + 1 < w && (!tile_w || (i + 1) % tile_w) ? 1 : 0;
@@ -1003,7 +1080,7 @@ convert(const Planes &im, const Planes *alpha, int matrix, bool full, size_t cx,
     const double top = im.depth == 12 ? 4096 : (1 << im.depth) - 1, unit = 1 << (im.depth - 8), mid = 128 * unit;
     const double y0 = full ? 0 : 16 * unit, ys = full ? 1 / top : 1 / (219 * unit), cs = full ? 1 / top : 1 / (224 * unit);
     const Matrix m = matrix_for(matrix);
-    const Chroma chroma(im, cx, cy, w, h);
+    const Chroma chroma(im, (int)out.bpc, cx, cy, w, h);
     const double limit = out.bpc == 8 ? 255 : out.bpc == 10 ? 1023 : 65535;
     auto quantise = [limit](double v) { return (uint32_t)(v <= 0 ? 0 : v >= 1 ? limit : v * limit + 0.5); };
     double a_top = 1, a_low = 0;
@@ -1039,7 +1116,11 @@ convert(const Planes &im, const Planes *alpha, int matrix, bool full, size_t cx,
                 /* the alpha image may be of another size */
                 size_t ax = alpha->w == im.w ? cx + x : (cx + x) * alpha->w / im.w;
                 size_t ay = alpha->h == im.h ? cy + y : (cy + y) * alpha->h / im.h;
-                v[n++] = quantise((alpha->y[ay * alpha->w + ax] - a_low) / (a_top - a_low));
+                uint32_t a = alpha->y[ay * alpha->w + ax];
+                if (alpha->depth == 10 && alpha->full && out.bpc == 16)  /* only shifted up in a large image */
+                    v[n++] = w * h > kSmall ? a << 6 : a * 65535 / 1023;
+                else
+                    v[n++] = quantise((a - a_low) / (a_top - a_low));
             } else if (!gray) {
                 v[n++] = (uint32_t)limit;
             }
@@ -1218,38 +1299,50 @@ read_track(Bytes trak, size_t file_size, Track &t)
 /* A track's decoder, which stays at the frame after the last one asked for. */
 struct TrackDecoder {
     AV1 av1;
+    HEVC hevc;
     size_t next = SIZE_MAX;
+
+    void close() { av1.close(), hevc.close(), next = SIZE_MAX; }
 
     bool decode(const Track &t, size_t i, const uint8_t *p, size_t n, Planes &out)
     {
-        if (t.codec.coding != kAV1 || i >= t.samples.size())
+        bool hevc_track = t.codec.coding == kHEVC;
+        if (i >= t.samples.size())
             return false;
         size_t k = i;
         while (k && !t.samples[k].sync)
             k--;
-        if (av1.c && next <= i && next >= k) {
+        if ((av1.c || hevc.d) && next <= i && next >= k) {
             k = next;
-        } else if (!av1.open(t.w * t.h)) {
+        } else if (!(hevc_track ? hevc.open(t.codec.config, t.w, t.h, false) : av1.open(t.w * t.h))) {
             return false;
         }
         next = SIZE_MAX;
         Picture pic;
+        FinchHEVCPicture hevc_pic = {};
         for (; k <= i; k++) {
             const Sample &s = t.samples[k];
             if (s.offset > n || s.size > n - s.offset)
                 return false;
             if (pic.ok())
                 dav1d_picture_unref(&pic.pic);
-            if (!av1.send(p + s.offset, s.size, &pic.pic))
+            if (!(hevc_track ? hevc.send(p + s.offset, s.size, &hevc_pic) : av1.send(p + s.offset, s.size, &pic.pic)))
                 return false;
         }
-        if (!pic.ok() || (size_t)pic.pic.p.w != t.w || (size_t)pic.pic.p.h != t.h)
+        size_t w = hevc_track ? hevc_pic.width : pic.ok() ? (size_t)pic.pic.p.w : 0;
+        size_t h = hevc_track ? hevc_pic.height : pic.ok() ? (size_t)pic.pic.p.h : 0;
+        if (w != t.w || h != t.h)
             return false;
         next = i + 1;
+        out.w = w, out.h = h;
+        if (hevc_track) {
+            describe(hevc_pic, out);
+            out.alloc();
+            return place(hevc_pic, w, h, out, 0, 0);
+        }
         describe(pic.pic, out);
-        out.w = t.w, out.h = t.h;
         out.alloc();
-        return place(pic.pic, out, 0, 0);
+        return place(pic.pic, w, h, out, 0, 0);
     }
 };
 
@@ -1275,7 +1368,7 @@ struct HEIFCodec : IIOCodec {
         images.clear();
         tracks.clear();
         for (TrackDecoder &d : decoders)
-            d.av1.close(), d.next = SIZE_MAX;
+            d.close();
         file = File();
         file.p = p, file.n = n;
         Bytes all;
@@ -1319,7 +1412,7 @@ struct HEIFCodec : IIOCodec {
         return decode_image(k, -1, c, t.codec, t.cx, t.cy, t.cw, t.ch, out);
     }
 
-    bool shows_whole_image_as_thumbnail() override { return type != kIIOHEIC; }
+    bool shows_whole_image_as_thumbnail() override { return type != kIIOHEIC && (type != kIIOHEICS || tracks.empty()); }
     IIOThumbnailStyle thumbnail_style() override { return type == kIIOHEICS ? kIIOARGBThumbnail : kIIORGBAThumbnail; }
 
 private:
@@ -1339,16 +1432,16 @@ private:
         out.missing = !decode_planes(file, source, planes);
         if (alpha >= 0 && !out.missing)
             out.missing = !decode_planes(file, (size_t)alpha, mask);
-        finish(planes, alpha >= 0 ? &mask : NULL, alpha >= 0, c, codec.depth, cx, cy, w, h, gray, out);
+        finish(planes, alpha >= 0 ? &mask : NULL, alpha >= 0, c, out.missing ? codec.depth : planes.depth, cx, cy, w, h, gray, out);
         return true;
     }
 
     void finish(const Planes &planes, const Planes *mask, bool alpha, const Colour &c, int depth, size_t cx, size_t cy,
                 size_t w, size_t h, bool gray, IIOPixels &out)
     {
-        set_layout(out, w, h, out.missing ? depth : planes.depth, alpha, gray);
+        set_layout(out, w, h, depth, alpha, gray);
         if (!out.missing)
-            out.missing = !convert(planes, mask, c.nclx ? c.matrix : planes.matrix, c.nclx ? c.full : planes.full, cx, cy, gray, out);
+            out.missing = !convert(planes, mask, c.nclx ? c.matrix : planes.matrix, c.nclx && !planes.own_range ? c.full : planes.full, cx, cy, gray, out);
     }
 
     bool decode_frame(size_t i, const uint8_t *p, size_t n, IIOPixels &out)
@@ -1358,7 +1451,8 @@ private:
         set_space(out, t.colour, t.codec.mono, gray);
         Planes planes, mask;
         out.missing = !decoders[0].decode(t, i, p, n, planes) || (alpha && !decoders[1].decode(tracks[1], i, p, n, mask));
-        finish(planes, alpha ? &mask : NULL, alpha, t.colour, t.codec.depth, 0, 0, t.w, t.h, gray, out);
+        finish(planes, alpha ? &mask : NULL, alpha, t.colour, type == kIIOHEICS ? 8 : out.missing ? t.codec.depth : planes.depth, 0, 0, t.w, t.h,
+               gray, out);
         return true;
     }
 
@@ -1563,7 +1657,7 @@ private:
                 d.i32(CFSTR("ThumbnailOffset"), (int32_t)at);
                 d.i32(CFSTR("ThumbnailSize"), (int32_t)size);
             } else {
-                d.i32(kCGImagePropertyPixelFormat, 'L008');
+                d.i32(kCGImagePropertyPixelFormat, it.codec.depth == 10 ? 'L010' : 'L008');
                 if (it.aux == "urn:mpeg:mpegB:cicp:systems:auxiliary:depth" || it.aux == "urn:mpeg:hevc:2015:auxid:2")
                     d.set(kCGImagePropertyAuxiliaryDataType, CFRetain(kCGImageAuxiliaryDataTypeDepth));
                 else if (it.aux == "urn:com:apple:photo:2020:aux:hdrgainmap")
@@ -1608,13 +1702,20 @@ private:
                     t.w <= kMaxPixels / t.h)
                     alpha = std::move(t), has_alpha = true;
             }
+        bool avis = type == kIIOAVIS;
         long still = file.index_of(file.primary);
         if (!main.colour.nclx && !main.colour.icc && still >= 0)
             main.colour = file.items[still].colour;
-
-        bool avis = type == kIIOAVIS;
+        if (!avis) {
+            /* macOS makes 8-bit sRGB of any, whatever its colours were */
+            main.colour.icc = NULL, main.colour.icc_size = 0;
+            main.colour.primaries = 1, main.colour.transfer = 13;
+            main.codec.depth = 8;
+        }
         CFStringRef key = avis ? kCGImagePropertyAVISDictionary : kCGImagePropertyHEICSDictionary;
         int turn = main.turn.orientation();
+        bool sized = still >= 0 && file.items[still].has_size;
+        size_t tile_w = sized ? file.items[still].cw : main.w, tile_h = sized ? file.items[still].ch : main.h;
         IIODict c, seq, name;
         CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
         for (size_t i = 0; i < main.samples.size(); i++) {
@@ -1631,7 +1732,7 @@ private:
             d.sub(key, times);
             IIOBlocks none;
             none.tiff = true;
-            add_metadata(d, none, turn, i ? 0 : main.w, i ? 0 : main.h);
+            add_metadata(d, none, turn, i ? 0 : tile_w, i ? 0 : tile_h);
             add_frame(d, turn, final);
         }
         seq.b(kCanAnimate, true);

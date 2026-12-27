@@ -648,7 +648,8 @@ create_missing_thumbnail(CGImageRef full, size_t max)
 
 /*
  * A HEIF image's thumbnail: the one in the file when that is no bigger than
- * asked for, else the image scaled down.
+ * asked for, else the image scaled down. HEIC scales the one in the file,
+ * provided it can be decoded.
  */
 static CGImageRef
 create_heif_thumbnail(CGImageSourceRef s, size_t i, bool always, bool if_absent, int orientation, size_t max)
@@ -660,10 +661,14 @@ create_heif_thumbnail(CGImageSourceRef s, size_t i, bool always, bool if_absent,
     IIOThumbnailStyle style = s->codec->thumbnail_style();
     CGImageRef im = NULL;
     IIOPixels px;
-    if (has && !always && (max ? max >= (w > h ? w : h) : !whole && !if_absent) && s->codec->decode_thumbnail(i, px) && px.space)
+    bool fits = max ? max >= (w > h ? w : h) : !whole;
+    if (has && !always && (fits || !whole) && s->codec->decode_thumbnail(i, px) && px.space &&
+        !(px.missing && (max ? !fits : if_absent)))
         im = px.image();
     pthread_mutex_unlock(&s->lock);
     bool embedded = im;
+    if (embedded && !fits)
+        style = kIIOReducedThumbnail, embedded = false;
     if (!im && !max && !whole && !always)
         return NULL;
     if (!im)

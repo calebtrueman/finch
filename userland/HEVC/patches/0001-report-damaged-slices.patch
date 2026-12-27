@@ -1,0 +1,81 @@
+Report damage. libhevc conceals what it can't decode and says nothing of it;
+macOS gives no picture then, so ImageIO has to know. A slice counts as damaged
+when parsing it failed, or when its data didn't end where its NAL unit does.
+
+--- a/decoder/ihevcd_decode.c
++++ b/decoder/ihevcd_decode.c
+@@ -700,6 +700,7 @@
+ 
+     ps_codec->i4_pic_present = 0;
+     ps_codec->i4_slice_error = 0;
++    ps_codec->i4_damaged = 0;
+     ps_codec->ps_disp_buf = NULL;
+     ps_codec->e_dec_pic_type = IV_NA_FRAME;
+ 
+@@ -1118,6 +1119,9 @@
+         ret = IV_FAIL;
+     }
+     ihevcd_fill_outargs(ps_codec, ps_hevcd_dec_ip, ps_hevcd_dec_op);
++    /* Finch */
++    if(ps_codec->i4_damaged)
++        ps_dec_op->u4_error_code |= 1 << IVD_CORRUPTEDDATA;
+ 
+     if(1 == ps_dec_op->u4_output_present)
+     {
+--- a/decoder/ihevcd_parse_slice.c
++++ b/decoder/ihevcd_parse_slice.c
+@@ -2611,6 +2611,29 @@
+ }
+ 
+ /**
++ * Finch: whether a slice's data ended just where its NAL unit does, before the
++ * stop bit. Damaged data nearly always ends elsewhere.
++ */
++static WORD32 ihevcd_slice_ended_well(const bitstrm_t *ps_bitstrm)
++{
++    const UWORD8 *pu1_base = ps_bitstrm->pu1_buf_base;
++    LWORD64 bytes = ps_bitstrm->pu1_buf_max - 8 - pu1_base;
++    LWORD64 pos = ((const UWORD8 *)ps_bitstrm->pu4_buf - pu1_base) * 8 - 64 + ps_bitstrm->u4_bit_ofst;
++    LWORD64 stop;
++
++    /* zero bytes, and cabac_zero_words, may follow */
++    while(bytes > 0 && (0 == pu1_base[bytes - 1] ||
++                        (bytes > 2 && 3 == pu1_base[bytes - 1] && 0 == pu1_base[bytes - 2] && 0 == pu1_base[bytes - 3])))
++        bytes--;
++    if(0 == bytes)
++        return 0;
++    stop = bytes * 8 - 1;
++    while(0 == ((pu1_base[bytes - 1] >> (7 - (stop & 7))) & 1))
++        stop--;
++    return pos == stop + 1;
++}
++
++/**
+  *******************************************************************************
+  *
+  * @brief
+@@ -3810,6 +3833,10 @@
+         if(end_of_pic)
+             break;
+     } while(!end_of_slice_flag);
++
++    /* Finch */
++    if(ps_codec->i4_slice_error || !end_of_slice_flag || !ihevcd_slice_ended_well(&ps_codec->s_parse.s_bitstrm))
++        ps_codec->i4_damaged = 1;
+ 
+     /* Reset slice error */
+     ps_codec->i4_slice_error = 0;
+--- a/decoder/ihevcd_structs.h
++++ b/decoder/ihevcd_structs.h
+@@ -2013,6 +2013,11 @@
+     WORD32 i4_error_code;
+ 
+     /**
++     * Finch: a slice of this picture was damaged, whether or not it was concealed
++     */
++    WORD32 i4_damaged;
++
++    /**
+      * Pointer to input bitstream. This is incremented everytime a NAL is processed
+      */
+     UWORD8 *pu1_inp_bitsbuf;

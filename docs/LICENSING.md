@@ -39,6 +39,7 @@ Contributions are accepted under the same dual license (inbound = outbound).
 | OpenH264 v2.6.0 | BSD-2-Clause | Built statically into VideoToolbox for H.264 encoding and decoding. `LICENSE` ships at `/usr/share/finch/licenses/openh264/`. Cisco's separate patent grant applies to Cisco-built binaries, not Finch's source builds; the project owner's decision is recorded in `docs/design/MEDIA.md`. |
 | libvpx v1.17.0 | BSD-3-Clause with the WebM patent grant | Built statically into VideoToolbox for VP8 and VP9 decoding. `LICENSE` and `PATENTS` ship at `/usr/share/finch/licenses/libvpx/`. |
 | dav1d 1.5.4 | BSD-2-Clause | Built statically into VideoToolbox for AV1 decoding and into ImageIO for AVIF. `COPYING` ships at `/usr/share/finch/licenses/dav1d/`. |
+| libhevc v1.8.8 (commit `65a2fb5573a848fee460540a3b025c88657cfb87`), only its `common` and `decoder` | Apache 2.0 | **Not built by default.** `FINCH_HEVC=1 userland/HEVC/build.sh` builds it, with a small patch, into `/usr/lib/finch/libfinch_hevc.dylib`, which ImageIO and VideoToolbox load when it is there. `LICENSE` and `NOTICE` ship at `/usr/share/finch/licenses/libhevc/` with it. See [HEVC](#hevc-is-off-by-default). |
 | swift-foundation, swift-experimental-string-processing (`swift-6.3.1-RELEASE`), swift-collections 1.1.6 | Apache 2.0, with Swift's Runtime Library Exception where stated | Foundation's Swift value types and private collections; Swift's string and regex libraries. Source notices ship with the image. |
 | Swift Darwin overlays (`swift-5.4-RELEASE`, `swift-5.2.5-RELEASE`) | Apache 2.0 with Runtime Library Exception | Historical open Foundation, CoreFoundation, IOKit, simd and Darwin sources, adapted for the current SDK; and as they are, CoreAudio's buffer lists, CoreMedia's times and Metal's first half and Intents' strings, and CloudKit's record values and names; Compression with two algorithms added. Imported files retain their notices. |
 | swift-system 1.8.1 | Apache 2.0 with Runtime Library Exception | Built as `/usr/lib/swift/libswiftSystem.dylib` (Swift System: `FilePath`, `FileDescriptor`, `Errno`), with Finch's compatibility entry points (`userland/swift/overlays/System`). |
@@ -89,6 +90,16 @@ For every other pinned project, the system build's last step
 (`tools/release/provenance.py`) installs its licence files, or the notices its
 source files carry, and records its tag, commit and Finch's patches in
 `/usr/share/finch/SOURCES.txt`.
+
+## HEVC is off by default
+
+libhevc's licence covers its copyright, and the patents of those who wrote it. HEVC
+itself is covered by many other companies' patents, licensed through several pools, and
+no licence of libhevc's gives any right to those. So Finch's decoder for it is a separate
+module that is neither built nor put in an image unless whoever builds it sets
+`FINCH_HEVC=1`, and whether they may use or pass on such an image is for them to settle.
+Without it HEIC files open with their size and properties and no pixels, and VideoToolbox
+has no HEVC decoder.
 
 ## Clean-room rule for GPL drivers
 

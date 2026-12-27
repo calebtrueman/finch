@@ -21,6 +21,9 @@ whose checkout is in build/src:
     where it has none, the notices its source files carry
     (tools/collect-notices.py).
 
+A project that is only built when asked for (OPTIONAL) and isn't in the image
+counts as not built.
+
 It writes /usr/share/finch/SOURCES.txt: each project, its tag, the commit it
 resolved to, where it came from, and the patches applied. --check only
 verifies (no files written).
@@ -82,6 +85,12 @@ TOOL_EDITS = {
     'xnu': ['tools/darwin-xnu-build/build.sh', 'tools/darwin-xnu-build/patches/26.0'],
 }
 BSD_XCCONFIG = re.compile(r'^[-+](//)?#include ".*(Makefiles/CoreOS/Xcode/BSD\.xcconfig|userland/sdk/BSD\.xcconfig)"$')
+
+
+# Projects built only when asked for, and what is in the image then.
+OPTIONAL = {'libhevc': 'usr/lib/finch/libfinch_hevc.dylib'}
+# Patches a build applies to a copy, so that the checkout stays as it was.
+PATCHED_COPIES = {'libhevc': 'userland/HEVC/patches'}
 
 
 def tool_edits(project):
@@ -225,7 +234,7 @@ def main():
     problems, lines = [], []
     for name, tag, url in pins():
         path = checkout(name)
-        if path is None:
+        if path is None or (name in OPTIONAL and not os.path.exists(os.path.join(args.root, OPTIONAL[name]))):
             lines.append(f'{name}\t{tag}\tnot built\t{url}')
             continue
         have = git(path, 'describe', '--tags', '--exact-match').stdout.strip()
@@ -241,6 +250,9 @@ def main():
             a, b = os.path.join(ROOT, source), os.path.join(path, copy)
             if not os.path.exists(b) or open(a, 'rb').read() != open(b, 'rb').read():
                 problems.append(f'{name}: {copy} isn\'t Finch\'s {source}')
+        if name in PATCHED_COPIES:
+            patch_names += [os.path.basename(p)
+                            for p in sorted(glob.glob(os.path.join(ROOT, PATCHED_COPIES[name], '*.patch')))]
         made = generated(name)
         tools = tool_edits(name)
         for f in sorted(changed - patched):

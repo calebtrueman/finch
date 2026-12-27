@@ -48,7 +48,7 @@ COMMON=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -g -fn
 CFLAGS=("${COMMON[@]}" -std=c17)
 CXXFLAGS=("${COMMON[@]}" -std=c++20 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wno-deprecated-anon-enum-enum-conversion
     -I"${SKIA_SRC}" -I"${SKIA_SRC}/third_party/libpng" -I"${EXT}/libpng" -I"${EXT}/libjpeg-turbo/src"
-    -I"${EXT}/zlib" -I"${EXT}/libwebp/src" -I"${DAV1D}/include" -I"${SDKROOT}/usr/include/libxml2"
+    -I"${EXT}/zlib" -I"${EXT}/libwebp/src" -I"${DAV1D}/include" -I"${FINCH_ROOT}/userland/HEVC" -I"${SDKROOT}/usr/include/libxml2"
     $(cd "${SKIA_SRC}" && bin/gn desc "${SKIA_OBJ}" //:skia defines | grep -v SKIA_IMPLEMENTATION | sed 's/^/-D/'))
 
 log "compiling"
