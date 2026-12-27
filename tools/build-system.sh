@@ -363,6 +363,9 @@ steps=(
     "data-volume|make -s -C userland/data-volume"
     # scutil and networksetup (Finch's own, over its SystemConfiguration)
     "scutil|make -s -C userland/scutil"
+    # finch-init is launchd; launchctl talks to it
+    "finch-init|make -s -C userland/finch-init"
+    "launchctl|make -s -C userland/launchctl"
     # finch-setup: a new system's first account (finch-init runs it before login)
     "finch-setup|make -s -C userland/finch-setup"
     "networksetup|make -s -C userland/networksetup"
