@@ -16,6 +16,8 @@ public struct Stepper<Label>: View where Label: View {
     private var maximum: Double?
     private var change: (Int) -> Void
     private var onEditingChanged: (Bool) -> Void
+    /// The field beside the arrows, for a value with a format.
+    var field: _FinchTextFieldModel?
     @Environment(\.isEnabled) private var isEnabled
 
     nonisolated public init(onIncrement: (() -> Void)?, onDecrement: (() -> Void)?,
@@ -32,7 +34,7 @@ public struct Stepper<Label>: View where Label: View {
         }
     }
 
-    private init<V>(value: Binding<V>, step: V.Stride, bounds: ClosedRange<V>?,
+    nonisolated init<V>(value: Binding<V>, step: V.Stride, bounds: ClosedRange<V>?,
                     onEditingChanged: @escaping (Bool) -> Void,
                     @ViewBuilder label: () -> Label) where V: Strideable {
         self.label = label()
@@ -50,14 +52,14 @@ public struct Stepper<Label>: View where Label: View {
         }
     }
 
-    public init<V>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
+    nonisolated public init<V>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
                    onEditingChanged: @escaping (Bool) -> Void = { _ in },
                    @ViewBuilder label: () -> Label)
         where V: Strideable {
         self.init(value: value, step: step, bounds: bounds, onEditingChanged: onEditingChanged, label: label)
     }
 
-    public init<V>(value: Binding<V>, step: V.Stride = 1,
+    nonisolated public init<V>(value: Binding<V>, step: V.Stride = 1,
                    onEditingChanged: @escaping (Bool) -> Void = { _ in },
                    @ViewBuilder label: () -> Label) where V: Strideable {
         self.init(value: value, step: step, bounds: nil, onEditingChanged: onEditingChanged, label: label)
@@ -68,6 +70,7 @@ public struct Stepper<Label>: View where Label: View {
     public var body: some View {
         HStack(spacing: 8) {
             label
+            if let field { _FinchTextField(model: field).frame(minWidth: 40, idealWidth: 60, maxWidth: 80) }
             _FinchStepperControl(value: value, step: step, minimum: minimum, maximum: maximum,
                                  isEnabled: isEnabled, change: change, onEditingChanged: onEditingChanged)
                 .fixedSize()
@@ -77,13 +80,13 @@ public struct Stepper<Label>: View where Label: View {
 
 @available(OpenSwiftUI_v1_0, *)
 extension Stepper where Label == Text {
-    public init<V>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>,
+    nonisolated public init<V>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>,
                    step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where V: Strideable {
         self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged) { Text(titleKey) }
     }
 
     @_disfavoredOverload
-    public init<S, V>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>,
+    nonisolated public init<S, V>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>,
                        step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in })
         where S: StringProtocol, V: Strideable {
         self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged) { Text(title) }

@@ -1,0 +1,36 @@
+sizes: 0 32 1 1
+placements: false false true
+fresh: automatic nil false
+hidden: hidden automatic false
+section: nil
+keys: ["identifier", "perSectionState", "perTabState"]
+tabs: [{"base":{"explicit":{"_0":"a"}}},{"tabBarVisibility":{"automatic":{}},"visibility":{"hidden":{}}}]
+decoded: true
+empty: true
+reset: automatic
+tab: Tab<Int, Text, DefaultTabLabel>
+optional tab: Tab<Optional<Int>, Text, DefaultTabLabel>
+search tab: Tab<String, Text, DefaultTabLabel>
+labelled tab: Tab<String, Text, Color>
+section: TabSection<Text, Tab<Int, Text, DefaultTabLabel>, EmptyView, Int>
+any: AnyTabContent<Int>
+actions: 1 2 3 true 0 2
+editable: ForEach<IndexedIdentifierCollection<Array<Row>, Int>, Int, EditableCollectionContent<TextField<Text>, Array<Row>>>
+places: 2 0 1 2
+editable row: EditableCollectionContent<TextField<Text>, Array<Row>>
+editable list: List<Never, ForEach<IndexedIdentifierCollection<Array<Row>, Int>, Int, EditableCollectionContent<Text, Array<Row>>>>
+with selection: List<String, ForEach<IndexedIdentifierCollection<Array<Row>, String>, String, EditableCollectionContent<Text, Array<Row>>>>
+outline: OutlineGroup<Binding<Array<Row>>, Int, Text, Text, DisclosureGroup<Text, OutlineSubgroupChildren>>
+outline list: List<Never, OutlineGroup<Binding<Array<Row>>, Int, Text, Text, DisclosureGroup<Text, OutlineSubgroupChildren>>>
+role: ["Cancel"] ["xmark"]
+role: ["Delete"] ["trash"]
+role: ["Close"] ["xmark"]
+role: ["Done"] ["checkmark"]
+stepper: Stepper<Text>
+toggle: Toggle<Label<Text, Image>>
+picker: Picker<Label<Text, Image>, Int, <<opaque return type of tag<A where A1: Hashable>(_: A1, includeOptional: Bool) -> some>>.0>
+again: false
+outer: false
+on: true
+pair: 35.0 x 10.0
+feedback: true false false

@@ -57,8 +57,10 @@ public struct Toggle<Label>: View where Label: View {
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(toggleState == .on ? 0.12 : 0)))
         } else if let style = toggleStyles.last {
+            // toggles the style draws have the style around it; its label, all of them
             style.body(configuration)
-                .viewAlias(ToggleStyleConfiguration.Label.self) { label }
+                .environment(\._finchToggleStyles, Array(toggleStyles.dropLast()))
+                .viewAlias(ToggleStyleConfiguration.Label.self) { label.environment(\._finchToggleStyles, toggleStyles) }
         } else {
             HStack(spacing: 6) {
                 _FinchCheckbox(state: $toggleState).fixedSize()

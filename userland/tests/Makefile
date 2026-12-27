@@ -1027,6 +1027,12 @@ $(OUT)/apps/Desktop.app/Contents/MacOS/Desktop: swiftui-desktop-app.swift
 	@mkdir -p $(@D)
 	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
 
+# Another: tabs, text selections, editable lists and outlines.
+all: $(OUT)/apps/Controls.app/Contents/MacOS/Controls
+$(OUT)/apps/Controls.app/Contents/MacOS/Controls: swiftui-controls-app.swift
+	@mkdir -p $(@D)
+	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
+
 # QuartzCore's transforms and constants (diff Apple's run and Finch's).
 $(OUT)/finch-quartzcore-test: quartzcore-test.m
 	@mkdir -p $(OUT)
@@ -2121,7 +2127,7 @@ $(OUT)/finch-appintents-swiftui-test: appintents-swiftui-test.swift
 
 # SwiftUI against Apple's SDK: what views, styles and keyframes come to, drawn offscreen and
 # compared with Apple's measured values (NAME-test --measure prints them) in the .pixels files.
-SWIFTUI_TESTS = effects canvas styles keyframes values containers scrolling modifiers
+SWIFTUI_TESTS = effects canvas styles keyframes values containers scrolling modifiers controls
 all: $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test)
 $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test): $(OUT)/finch-swiftui-%-test: swiftui-%-test.swift swiftui-test-support.swift
 	@mkdir -p $(OUT)/swiftui-$*

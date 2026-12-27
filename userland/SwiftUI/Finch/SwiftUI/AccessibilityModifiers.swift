@@ -241,6 +241,70 @@ extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
 
 @available(OpenSwiftUI_v1_0, *)
 extension View {
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabels, isEnabled: isEnabled)
+    }
+
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabelKeys.map { Text($0) }, isEnabled: isEnabled)
+    }
+
+    @_disfavoredOverload
+    nonisolated public func accessibilityInputLabels<S>(_ inputLabels: [S], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> where S: StringProtocol {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabels.map { Text($0) }, isEnabled: isEnabled)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text], isEnabled: Bool) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabels, isEnabled: isEnabled)
+    }
+
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey], isEnabled: Bool) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabelKeys.map { Text($0) }, isEnabled: isEnabled)
+    }
+
+    @_disfavoredOverload
+    nonisolated public func accessibilityInputLabels<S>(_ inputLabels: [S], isEnabled: Bool) -> ModifiedContent<Content, Modifier> where S: StringProtocol {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabels.map { Text($0) }, isEnabled: isEnabled)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabels, isEnabled: true)
+    }
+
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabelKeys.map { Text($0) }, isEnabled: true)
+    }
+
+    @_disfavoredOverload
+    nonisolated public func accessibilityInputLabels<S>(_ inputLabels: [S]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> where S: StringProtocol {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabels.map { Text($0) }, isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text]) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabels, isEnabled: true)
+    }
+
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey]) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabelKeys.map { Text($0) }, isEnabled: true)
+    }
+
+    @_disfavoredOverload
+    nonisolated public func accessibilityInputLabels<S>(_ inputLabels: [S]) -> ModifiedContent<Content, Modifier> where S: StringProtocol {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabels.map { Text($0) }, isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
     nonisolated public func accessibilityIdentifier(_ identifier: String, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibility(AccessibilityProperties.IdentifierKey.self, AccessibilityIdentifierStorage(identifier), isEnabled: isEnabled)
     }
@@ -390,6 +454,48 @@ extension View {
 extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
     nonisolated public func accessibility(hint: Text) -> ModifiedContent<Content, Modifier> {
         update(AccessibilityProperties.HintsKey.self, replacing: [hint], isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
+    nonisolated public func accessibility(inputLabels: [Text]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.InputLabelsKey.self, inputLabels, isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
+    nonisolated public func accessibility(inputLabels: [Text]) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.InputLabelsKey.self, replacing: inputLabels, isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
+    nonisolated public func accessibility(addTraits traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.TraitsKey.self, AccessibilityTraitStorage(adding: traits), isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
+    nonisolated public func accessibility(addTraits traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.TraitsKey.self, replacing: AccessibilityTraitStorage(adding: traits), isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
+    nonisolated public func accessibility(removeTraits traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibility(AccessibilityProperties.TraitsKey.self, AccessibilityTraitStorage(removing: traits), isEnabled: true)
+    }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
+    nonisolated public func accessibility(removeTraits traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> {
+        update(AccessibilityProperties.TraitsKey.self, replacing: AccessibilityTraitStorage(removing: traits), isEnabled: true)
     }
 }
 

@@ -212,45 +212,168 @@ extension TabView where SelectionValue == Int {
     }
 }
 
-/// The tabs over the selected child. Without a selection binding, the view keeps its own
-/// (the first tab to begin with).
+/// The tabs over the selected child, or in a sidebar beside it. Without a selection binding,
+/// the view keeps its own (the first tab to begin with).
 struct _FinchTabViewRoot<Value: Hashable>: _VariadicView_UnaryViewRoot {
     var selection: Binding<Value>?
-    @State private var ownIndex = 0
 
     func body(children: _VariadicView.Children) -> some View {
-        let values = children.map { _finchTag(of: $0, as: Value.self) }
-        let selectedIndex: Int = {
-            if let selection, let index = values.firstIndex(where: { $0 == selection.wrappedValue }) { return index }
-            return min(ownIndex, max(children.count - 1, 0))
-        }()
-        return VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                ForEach(children.indices, id: \.self) { index in
-                    _FinchTabButton(isSelected: index == selectedIndex) {
-                        if let label = children[index][_FinchTabItemTraitKey.self] {
-                            label
-                        } else {
-                            Text("Tab \(index + 1)")
-                        }
-                    } action: {
-                        ownIndex = index
-                        if let selection, let value = values[index] { selection.wrappedValue = value }
-                    }
-                }
-            }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            if children.indices.contains(selectedIndex) {
-                children[selectedIndex]
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+        _FinchTabs(children: children, selection: selection)
+    }
+}
+
+private struct _FinchTabs<Value: Hashable>: View {
+    var children: _VariadicView.Children
+    var selection: Binding<Value>?
+    @Environment(\._finchTabViewParts) private var parts
+
+    // (a view's own binding property is what updates it)
+    var body: some View { _FinchTabsLayout(children: children, selection: selection, parts: parts, customization: parts.customization) }
+}
+
+private struct _FinchTabsLayout<Value: Hashable>: View {
+    var children: _VariadicView.Children
+    var selection: Binding<Value>?
+    var parts: _FinchTabViewParts
+    var customization: Binding<TabViewCustomization>?
+    @State private var ownID: [AnyHashable]?
+    @Environment(\._finchTabViewLook) private var look
+
+    private struct Entry: Identifiable {
+        var index: Int
+        var id: [AnyHashable]
+        var options: _FinchTabOptions
+        /// The section to head, at its first tab.
+        var heading: _FinchTabOptions.Section?
+    }
+
+    /// The tabs shown, in order: those hidden by a modifier or the person left out, a section's
+    /// in the person's order, and a search tab last.
+    private var entries: [Entry] {
+        let customization = customization?.wrappedValue
+        func isHidden(_ options: _FinchTabOptions) -> Bool {
+            if options.isHidden { return true }
+            var visibility = options.id.map { customization?[tab: $0].sidebarVisibility ?? .automatic } ?? .automatic
+            if visibility == .automatic { visibility = options.defaultVisibility }
+            return visibility == .hidden
         }
+        var all = _FinchDistinct.places(in: children).map { place in
+            Entry(index: place.index, id: place.id, options: _FinchTabOptions(of: children[place.index]))
+        }.filter { entry in !isHidden(entry.options) && !(entry.options.section.map { isHidden($0.options) } ?? false) }
+        for (start, entry) in all.enumerated() where start == 0 || all[start - 1].options.section?.token != entry.options.section?.token {
+            guard let section = entry.options.section else { continue }
+            var end = start
+            while end < all.count, all[end].options.section?.token == section.token { end += 1 }
+            if let order = section.options.id.flatMap({ customization?[section: $0].tabOrder }), !order.isEmpty {
+                let place = { (entry: Entry) in entry.options.id.flatMap { order.firstIndex(of: $0) } ?? Int.max }
+                all[start ..< end] = ArraySlice(all[start ..< end].enumerated()
+                    .sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element))
+            }
+            all[start].heading = section
+        }
+        return all.filter { $0.options.role != .search } + all.filter { $0.options.role == .search }
+    }
+
+    var body: some View {
+        let entries = entries
+        let selected = entries.first { entry in
+            if let selection { tag(entry) == selection.wrappedValue } else { entry.id == ownID }
+        } ?? entries.first { $0.id == ownID } ?? entries.first
+        switch look {
+        case .bar:
+            VStack(spacing: 0) {
+                bar(entries, selected).padding(.vertical, 6).frame(maxWidth: .infinity)
+                page(selected)
+            }
+        case .grouped:
+            page(selected).padding(.top, 12)
+                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.1)))
+                .padding(.top, 12)
+                .overlay(alignment: .top) { bar(entries, selected).background(.background, in: RoundedRectangle(cornerRadius: 6)) }
+        case .sidebar:
+            HStack(spacing: 0) {
+                sidebar(entries, selected).frame(width: 200)
+                Divider()
+                page(selected)
+            }
+            .environment(\._finchTabBarPlacement, .sidebar)
+        }
+    }
+
+    private func tag(_ entry: Entry) -> Value? {
+        entry.options.tag?.base as? Value ?? _finchTag(of: children[entry.index], as: Value.self)
+    }
+
+    @ViewBuilder
+    private func page(_ entry: Entry?) -> some View {
+        if let entry {
+            // (each tab's page is its own view, with its own state)
+            ZStack { ForEach([entry]) { children[$0.index] } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func bar(_ entries: [Entry], _ selected: Entry?) -> some View {
+        HStack(spacing: 2) {
+            ForEach(entries) { button($0, isSelected: $0.id == selected?.id) }
+        }
+    }
+
+    private func sidebar(_ entries: [Entry], _ selected: Entry?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    parts.header
+                    ForEach(entries) { entry in
+                        if let heading = entry.heading {
+                            HStack {
+                                labelled(heading.header, heading.options).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                heading.options.actions
+                            }
+                            .padding(.top, 10)
+                        }
+                        button(entry, isSelected: entry.id == selected?.id, fills: true)
+                    }
+                    parts.footer
+                }
+                .padding(8)
+            }
+            parts.bottomBar.padding(8)
+        }
+    }
+
+    private func labelled(_ label: AnyView, _ options: _FinchTabOptions) -> AnyView {
+        options.label.reduce(label) { $1($0) }
+    }
+
+    private func button(_ entry: Entry, isSelected: Bool, fills: Bool = false) -> some View {
+        _FinchTabButton(isSelected: isSelected, fills: fills) {
+            HStack(spacing: 6) {
+                entry.options.item ?? AnyView(Text("Tab \(entry.index + 1)"))
+                if fills { Spacer(minLength: 0) }
+                if let badge = entry.options.badge { _FinchBadgeView(badge: badge) }
+            }
+        } action: {
+            ownID = entry.id
+            if let selection, let value = tag(entry) { selection.wrappedValue = value }
+        }
+        .disabled(entry.options.isDisabled)
+        .modifier(_FinchTabLabelModifiers(options: entry.options))
+    }
+}
+
+private struct _FinchTabLabelModifiers: ViewModifier {
+    var options: _FinchTabOptions
+
+    func body(content: Content) -> some View {
+        options.label.reduce(AnyView(content)) { $1($0) }
     }
 }
 
 struct _FinchTabButton<Label: View>: View {
     var isSelected: Bool
+    var fills = false
     @ViewBuilder var label: () -> Label
     var action: () -> Void
 
@@ -259,6 +382,8 @@ struct _FinchTabButton<Label: View>: View {
             label()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
+                .frame(maxWidth: fills ? .infinity : nil)
+                .contentShape(Rectangle())
                 .background(
                     RoundedRectangle(cornerRadius: 5)
                         .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)

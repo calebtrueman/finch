@@ -43,6 +43,9 @@ SIMPLE_PROPERTIES = [
     ('accessibility', 'label: Text', 'LabelKey', 'AccessibilityLabelStorage(texts: [label])', False),
     ('accessibility', 'value: Text', 'ValueKey', 'AccessibilityValueStorage(description: value)', False),
     ('accessibility', 'hint: Text', 'HintsKey', '[hint]', False),
+    ('accessibility', 'inputLabels: [Text]', 'InputLabelsKey', 'inputLabels', False),
+    ('accessibility', 'addTraits traits: AccessibilityTraits', 'TraitsKey', 'AccessibilityTraitStorage(adding: traits)', False),
+    ('accessibility', 'removeTraits traits: AccessibilityTraits', 'TraitsKey', 'AccessibilityTraitStorage(removing: traits)', False),
     ('accessibility', 'hidden: Bool', 'VisibilityKey', HIDDEN, False),
     ('accessibility', 'identifier: String', 'IdentifierKey', 'AccessibilityIdentifierStorage(identifier)', False),
     ('accessibility', 'sortPriority: Double', 'SortPriorityKey', 'sortPriority', False),
@@ -87,6 +90,24 @@ def main():
     }}
 ''')
             out.append(both(*members))
+    for enabled in (True, False):
+        sig = ', isEnabled: Bool' if enabled else ''
+        arg = 'isEnabled' if enabled else 'true'
+        out.append(both(*(f'''
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text]{sig}) -> {ret} {{
+        {call}inputLabels, isEnabled: {arg})
+    }}
+
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey]{sig}) -> {ret} {{
+        {call}inputLabelKeys.map {{ Text($0) }}, isEnabled: {arg})
+    }}
+
+    @_disfavoredOverload
+    nonisolated public func accessibilityInputLabels<S>(_ inputLabels: [S]{sig}) -> {ret} where S: StringProtocol {{
+        {call}inputLabels.map {{ Text($0) }}, isEnabled: {arg})
+    }}
+''' for ret, call in (('ModifiedContent<Self, AccessibilityAttachmentModifier>', 'accessibility(AccessibilityProperties.InputLabelsKey.self, '),
+                      ('ModifiedContent<Content, Modifier>', 'update(AccessibilityProperties.InputLabelsKey.self, replacing: ')))))
     for fn, param, key, expr, enabled_too in SIMPLE_PROPERTIES:
         key = f'AccessibilityProperties.{key}'
         for enabled in ((True, False) if enabled_too else (False,)):

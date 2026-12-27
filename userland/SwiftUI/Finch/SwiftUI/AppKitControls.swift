@@ -210,6 +210,7 @@ struct _FinchTextFieldModel {
     var onCommit: () -> Void = {}
     var multiline = false
     var secure = false
+    var selection: Binding<TextSelection?>?
 }
 
 /// An editable text field over NSTextField.
@@ -229,6 +230,7 @@ struct _FinchTextField: NSViewRepresentable {
         field.action = #selector(Coordinator.commit(_:))
         field.isEditable = true
         field.usesSingleLineMode = !model.multiline
+        context.coordinator.field = field
         return field
     }
 
@@ -251,6 +253,9 @@ struct _FinchTextField: NSViewRepresentable {
         if field.stringValue != text { field.stringValue = text }
         let placeholder = model.placeholder?._resolveText(in: context.environment)
         if field.placeholderString != placeholder { field.placeholderString = placeholder }
+        if let selection = model.selection, let editor = field.currentEditor() as? NSTextView {
+            _FinchTextSelection.apply(selection.wrappedValue, to: editor)
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -258,7 +263,21 @@ struct _FinchTextField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: _FinchTextField
         var environment = EnvironmentValues()
-        init(_ parent: _FinchTextField) { self.parent = parent }
+        init(_ parent: _FinchTextField) {
+            self.parent = parent
+            super.init()
+            guard parent.model.selection != nil else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged(_:)),
+                                                   name: NSTextView.didChangeSelectionNotification, object: nil)
+        }
+
+        /// The field editor's selection moved, if it's this field's editor.
+        @MainActor @objc func selectionChanged(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView, editor.isFieldEditor, editor.delegate === field else { return }
+            _FinchTextSelection.report(editor, to: parent.model.selection)
+        }
+
+        weak var field: NSTextField?
 
         func controlTextDidBeginEditing(_ obj: Notification) { parent.model.onEditingChanged(true) }
 

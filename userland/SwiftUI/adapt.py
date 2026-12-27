@@ -46,6 +46,10 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # feedback for the parts of a control (Finch/SwiftUI/ControlInits.swift)
+    ('SwiftUI/View/Control/SensoryFeedback/SensoryFeedback.swift',
+     '        case impactFlexibility(SensoryFeedback.Flexibility.Storage)\n    }',
+     '        case impactFlexibility(SensoryFeedback.Flexibility.Storage)\n        case control(String)\n    }'),
     # native views have a place among the responders, for focus states to find
     ('SwiftUI/Integration/Representable/Platform/PlatformViewRepresentable.swift', '''                    graphHost: .currentHost
                 )

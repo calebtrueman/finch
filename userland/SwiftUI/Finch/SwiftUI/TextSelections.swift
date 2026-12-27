@@ -2,6 +2,7 @@
 //
 // TextSelection, to Apple's interface: a place or places in a string.
 
+import AppKit
 public import SwiftUICore
 
 @available(macOS 15.0, *)
@@ -48,6 +49,36 @@ public struct TextSelection: Equatable, Hashable {
 
 @available(*, unavailable) extension TextSelection: Sendable {}
 @available(*, unavailable) extension TextSelection.Indices: Sendable {}
+
+/// Text selections as a text view has them.
+@available(macOS 15.0, *)
+enum _FinchTextSelection {
+    static func ranges(of selection: TextSelection, in text: String) -> [NSRange] {
+        let ranges = switch selection.indices {
+        case let .selection(range): [range]
+        case let .multiSelection(set): Array(set.ranges)
+        }
+        // an index past the end of a text that has since got shorter
+        return ranges.filter { $0.upperBound <= text.endIndex }.map { NSRange($0, in: text) }
+    }
+
+    @MainActor
+    static func apply(_ selection: TextSelection?, to view: NSTextView) {
+        guard let selection else { return }
+        let ranges = ranges(of: selection, in: view.string)
+        guard !ranges.isEmpty, ranges != view.selectedRanges.map(\.rangeValue) else { return }
+        view.setSelectedRanges(ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+    }
+
+    @MainActor
+    static func report(_ view: NSTextView, to binding: Binding<TextSelection?>?) {
+        guard let binding else { return }
+        let text = view.string, ranges = view.selectedRanges.compactMap { Range($0.rangeValue, in: text) }
+        guard let first = ranges.first else { return }
+        let selection = ranges.count > 1 ? TextSelection(ranges: RangeSet(ranges)) : TextSelection(range: first)
+        if binding.wrappedValue != selection { binding.wrappedValue = selection }
+    }
+}
 
 private struct _FinchTextSelectionAffinityKey: EnvironmentKey {
     static var defaultValue: TextSelectionAffinity { .automatic }
