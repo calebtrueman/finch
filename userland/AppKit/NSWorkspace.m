@@ -17,6 +17,8 @@
  */
 #import "FinchAppleEvents.h"
 #import "FinchPanels.h"
+
+static void watch_display_options(void);
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -858,7 +860,11 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
     return self;
 }
 
-- (NSNotificationCenter *)notificationCenter { return _center; }
+- (NSNotificationCenter *)notificationCenter
+{
+    watch_display_options();
+    return _center;
+}
 
 #pragma mark Launching
 
@@ -1621,11 +1627,51 @@ file_operation(NSArray<NSURL *> *urls, NSString *verb, NSURL *(^destination)(NSU
 
 #pragma mark Accessibility, desktop, authorization
 
-- (BOOL)accessibilityDisplayShouldIncreaseContrast { return NO; }
-- (BOOL)accessibilityDisplayShouldDifferentiateWithoutColor { return NO; }
-- (BOOL)accessibilityDisplayShouldReduceTransparency { return NO; }
-- (BOOL)accessibilityDisplayShouldReduceMotion { return NO; }
-- (BOOL)accessibilityDisplayShouldInvertColors { return NO; }
+Boolean AXInterfaceGetIncreaseContrastEnabled(void);
+Boolean AXInterfaceGetDifferentiateWithoutColorEnabled(void);
+Boolean AXInterfaceGetReduceTransparencyEnabled(void);
+Boolean AXInterfaceGetReduceMotionEnabled(void);
+Boolean AXInterfaceGetClassicInvertColorEnabled(void);
+
+/* One changed, here or in another process: the workspace's observers are told, once the new value can be read. */
+static void
+display_option_changed(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef info)
+{
+    CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    [[ws notificationCenter] postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:ws];
+}
+
+/* (from the first time the app asks for one, or for the center it would hear of them on) */
+static void
+watch_display_options(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      CFStringRef names[] = {
+          CFSTR("AXInterfaceReduceMotionStatusDidChange"), CFSTR("AXInterfaceIncreaseContrastStatusDidChange"),
+          CFSTR("AXInterfaceReduceTransparencyStatusDidChange"), CFSTR("AXInterfaceDifferentiateWithoutColorStatusDidChange"),
+          CFSTR("AXInterfaceClassicInvertColorStatusDidChange"),
+      };
+      for (int i = 0; i < 5; i++)
+          CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), &once, display_option_changed, names[i], NULL,
+                                          CFNotificationSuspensionBehaviorDeliverImmediately);
+    });
+}
+
+static BOOL
+display_option(Boolean (*get)(void))
+{
+    watch_display_options();
+    return get();
+}
+
+/* The user's settings (com.apple.universalaccess), as HIServices reads them */
+- (BOOL)accessibilityDisplayShouldIncreaseContrast { return display_option(AXInterfaceGetIncreaseContrastEnabled); }
+- (BOOL)accessibilityDisplayShouldDifferentiateWithoutColor { return display_option(AXInterfaceGetDifferentiateWithoutColorEnabled); }
+- (BOOL)accessibilityDisplayShouldReduceTransparency { return display_option(AXInterfaceGetReduceTransparencyEnabled); }
+- (BOOL)accessibilityDisplayShouldReduceMotion { return display_option(AXInterfaceGetReduceMotionEnabled); }
+- (BOOL)accessibilityDisplayShouldInvertColors { return display_option(AXInterfaceGetClassicInvertColorEnabled); }
 - (BOOL)isVoiceOverEnabled { return NO; }
 - (BOOL)isSwitchControlEnabled { return NO; }
 
