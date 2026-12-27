@@ -243,7 +243,8 @@ static void round(const std::vector<uint8_t> &model, const std::map<std::string,
             Wire wire(bytes->data(), bytes->size());
             spec::parse(wire, parsed);
             stage = 1;
-            if (parsed.mlProgram && parsed.description) runner = makeRunner(mil::fromSpec(*parsed.mlProgram, blobs), *parsed.description, "");
+            if (!parsed.description) fail("the model has no description");     // (as ModelFile.mm)
+            if (parsed.mlProgram) runner = makeRunner(mil::fromSpec(*parsed.mlProgram, blobs), *parsed.description, "");
             else runner = makeRunner(parsed, folder, "", nullptr);
         }
         stage = 2;

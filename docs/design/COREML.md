@@ -124,8 +124,8 @@ All against Apple's framework with `MLComputeUnitsCPUOnly`, by `tools/host-tests
 `userland/tests/coreml/fuzz.sh` builds the engine with ASan and UBSan and a program that
 damages those models (protobuf fields, MIL text, weights, plain bytes), reads what is left,
 and runs it if it loads. About 3.5 million damaged models found four integer overflows, a padding
-list read beyond its end, and image sizes that asked for gigabytes; all fixed. The Objective-C
-half was only given some 5000 damaged models and 400 damaged `coremldata.bin` files, without
-sanitizers; none crashed it after the padding fix.
+list read beyond its end, and image sizes that asked for gigabytes; all fixed. The whole
+framework was only given 8000 damaged models and 400 damaged `coremldata.bin` files,
+without sanitizers. That found a crash on a model without a description, also fixed.
 
 No large or trained model has been run, and speed hasn't been compared.

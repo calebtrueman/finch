@@ -82,6 +82,7 @@ static void parseModel(FCMFile &f, Bytes b) {
     f.model = std::make_unique<spec::Model>();
     Wire w(b.p, b.n);
     spec::parse(w, *f.model);
+    if (!f.model->description) fail("the model has no description");
 }
 
 FCMFileRef FCMOpen(NSURL *url, NSError **error) {
