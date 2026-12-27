@@ -122,6 +122,9 @@ times(void)
            CMTimeRangeContainsTime(a, CMTimeMake(39, 10)), CMTimeRangeContainsTimeRange(a, CMTimeRangeMake(CMTimeMake(2, 1), CMTimeMake(1, 1))));
     printf("from-to %s equal %d\n", r(CMTimeRangeFromTimeToTime(CMTimeMake(1, 2), CMTimeMake(3, 1))),
            CMTimeRangeEqual(a, CMTimeRangeMake(CMTimeMake(2, 2), CMTimeMake(6, 2))));
+    CMTimeRange half = CMTimeRangeMake(kCMTimeInvalid, CMTimeMake(1, 2)), other = CMTimeRangeMake(CMTimeMake(1, 2), kCMTimeInvalid);
+    printf("invalid parts are kept: %d %d, %d %d\n", CMTIME_IS_VALID(half.start), CMTIME_IS_VALID(half.duration), CMTIME_IS_VALID(other.start),
+           CMTIME_IS_VALID(other.duration));
     printf("constants %s %s %s\n", r(kCMTimeRangeZero), r(kCMTimeRangeInvalid), r(CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity)));
     printf("clamp %s %s %s\n", t(CMTimeClampToRange(CMTimeMake(0, 1), a)), t(CMTimeClampToRange(CMTimeMake(9, 1), a)),
            t(CMTimeClampToRange(CMTimeMake(2, 1), a)));

@@ -231,6 +231,67 @@ read_chan(Parsed *r, const UInt8 *p, size_t n)
     r->layoutSize = size;
 }
 
+/* The flag Apple Lossless and FLAC give their source's depth. */
+static AudioFormatFlags
+lossless_depth(uint32_t bits)
+{
+    return bits == 16 ? 1 : bits == 20 ? 2 : bits == 24 ? 3 : bits == 32 ? 4 : 0;
+}
+
+/* Apple Lossless's cookie as QuickTime keeps it: 'frma', 'alac' and a terminator. */
+enum { kALACConfig = 24, kALACCookie = 56, kFLACCookie = 50 };
+static void
+make_alac_cookie(UInt8 out[kALACCookie], const UInt8 *config)
+{
+    static const UInt8 head[24] = {0, 0, 0, 12, 'f', 'r', 'm', 'a', 'a', 'l', 'a', 'c', 0, 0, 0, 36, 'a', 'l', 'a', 'c'};
+    static const UInt8 tail[8] = {0, 0, 0, 8};
+    memcpy(out, head, 24);
+    memcpy(out + 24, config, kALACConfig);
+    memcpy(out + 48, tail, 8);
+}
+
+/* What the 24 bytes of an Apple Lossless configuration say. */
+static void
+read_alac_config(const UInt8 *c, AudioStreamBasicDescription *a)
+{
+    a->mFormatID = kAudioFormatAppleLossless;
+    a->mFormatFlags = lossless_depth(c[5]);
+    a->mFramesPerPacket = get32(c);
+    a->mChannelsPerFrame = c[9];
+    a->mSampleRate = get32(c + 20);
+    a->mBytesPerPacket = a->mBytesPerFrame = a->mBitsPerChannel = 0;
+}
+
+/* What a FLAC cookie (a 'dfLa' box, its first block the stream's information) says. */
+static bool
+read_flac_cookie(const UInt8 *c, size_t n, AudioStreamBasicDescription *a)
+{
+    if (n < kFLACCookie || get32(c + 4) != 'dfLa' || (c[12] & 0x7F))
+        return false;
+    uint32_t v = get32(c + 26);
+    a->mFormatID = kAudioFormatFLAC;
+    a->mSampleRate = v >> 12;
+    a->mChannelsPerFrame = (v >> 9 & 7) + 1;
+    a->mFormatFlags = lossless_depth((v >> 4 & 31) + 1);
+    a->mFramesPerPacket = get16(c + 18);
+    a->mBytesPerPacket = a->mBytesPerFrame = a->mBitsPerChannel = 0;
+    return true;
+}
+
+static AudioChannelLayoutTag
+lossless_layout(bool flac, uint32_t channels)
+{
+    static const AudioChannelLayoutTag alacs[9] = {
+        0, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_MPEG_3_0_B, kAudioChannelLayoutTag_MPEG_4_0_B,
+        kAudioChannelLayoutTag_MPEG_5_0_D, kAudioChannelLayoutTag_MPEG_5_1_D, kAudioChannelLayoutTag_AAC_6_1, kAudioChannelLayoutTag_MPEG_7_1_B
+    };
+    static const AudioChannelLayoutTag flacs[9] = {
+        0, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_MPEG_3_0_A, kAudioChannelLayoutTag_WAVE_4_0_B,
+        kAudioChannelLayoutTag_MPEG_5_0_A, kAudioChannelLayoutTag_MPEG_5_1_A, kAudioChannelLayoutTag_WAVE_6_1, kAudioChannelLayoutTag_WAVE_7_1
+    };
+    return channels > 8 ? 0 : (flac ? flacs : alacs)[channels];
+}
+
 static void read_atoms(Parsed *r, const UInt8 *p, size_t n, bool iso, bool inWave);
 
 static void
@@ -268,7 +329,20 @@ read_atoms(Parsed *r, const UInt8 *p, size_t n, bool iso, bool inWave)
             r->littleEndian = get16(body) != 0;
         else if (type == 'esds' && (iso || inWave))
             read_esds(r, body, len);
-        else if (type == 'chan' && !iso)
+        else if (type == 'alac' && len >= 4 + kALACConfig && (iso || inWave)) {
+            UInt8 cookie[kALACCookie];
+            make_alac_cookie(cookie, body + 4);
+            read_alac_config(body + 4, &r->asbd);
+            set_cookie(r, cookie, sizeof cookie);
+            AudioChannelLayoutTag tag = lossless_layout(false, r->asbd.mChannelsPerFrame);
+            if (tag)
+                set_layout_tag(r, tag);
+        } else if (type == 'dfLa' && (iso || inWave) && read_flac_cookie(p + at, size, &r->asbd)) {
+            set_cookie(r, p + at, size);
+            AudioChannelLayoutTag tag = lossless_layout(true, r->asbd.mChannelsPerFrame);
+            if (tag)
+                set_layout_tag(r, tag);
+        } else if (type == 'chan' && !iso)
             read_chan(r, body, len);
         else if (type == 'chnl' && iso && len >= 8) {
             /* (a defined layout: stereo's code is 2, mono's 1) */
@@ -391,7 +465,8 @@ CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(CFAllocatorRef a
             a->mFormatID = codec;
             if (version == 1) {
                 a->mFramesPerPacket = spp;
-                a->mBytesPerPacket = bpf;
+                /* (these have no fixed packet size, whatever the description says) */
+                a->mBytesPerPacket = codec == 'alac' || codec == 'flac' || codec == 'opus' || codec == '.mp3' ? 0 : bpf;
             }
             if (codec == 'mp4a') {
                 a->mFormatID = kAudioFormatMPEG4AAC;
@@ -410,7 +485,17 @@ CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(CFAllocatorRef a
             a->mFormatFlags |= kAudioFormatFlagIsBigEndian;
     }
     if (a->mFormatID == 'mp4a')
-        a->mFormatID = kAudioFormatMPEG4AAC;
+        a->mFormatID = kAudioFormatMPEG4AAC, a->mFramesPerPacket = r.cookie ? a->mFramesPerPacket : 1024;
+    /* (a packet's size and length where the codec fixes them) */
+    if (!iso && a->mFormatID == kAudioFormatAppleIMA4)
+        a->mFramesPerPacket = 64, a->mBytesPerPacket = 34 * a->mChannelsPerFrame;
+    if (!iso && !r.cookie && (codec == 'alac' || codec == 'flac') && !a->mFramesPerPacket)
+        a->mFramesPerPacket = codec == 'alac' ? 4096 : 4608;
+    /* (an MPEG-4 file's lossless sound can't be decoded without its box) */
+    if (iso && !r.cookie && (codec == 'alac' || codec == 'fLaC')) {
+        free(r.layout);
+        return kCMFormatDescriptionBridgeError_InvalidSerializedSampleDescription;
+    }
     /* (the description as it was, written out again as it was in the same flavour) */
     CFMutableDictionaryRef extensions = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDataRef verbatim = CFDataCreate(NULL, b, (CFIndex)total);
@@ -502,6 +587,24 @@ put_esds(Out *o, const void *cookie, size_t n)
     put(o, cookie, n);
 }
 
+/* A QuickTime description's 'wave': an MPEG-4 cookie with what goes round it, others as they are. */
+static void
+put_wave(Out *o, bool aac, const void *cookie, size_t n)
+{
+    size_t at = o->size;
+    put32(o, 0);
+    put32(o, 'wave');
+    if (aac) {
+        put_box(o, 'frma', "mp4a", 4);
+        put_box(o, 'mp4a', "\0\0\0", 4);
+        put_esds(o, cookie, n);
+        put32(o, 8), put32(o, 0);
+    } else {
+        put(o, cookie, n);
+    }
+    patch32(o, at, (uint32_t)(o->size - at));
+}
+
 OSStatus
 CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRef allocator,
                                                                    CMAudioFormatDescriptionRef audioFormatDescription,
@@ -537,10 +640,40 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
         }
     }
     bool pcm = a->mFormatID == kAudioFormatLinearPCM;
+    /* (a lossless format is described by its cookie, whatever the description says beside it) */
+    bool alac = a->mFormatID == kAudioFormatAppleLossless, flac = a->mFormatID == kAudioFormatFLAC;
+    AudioStreamBasicDescription told = *a;
+    UInt8 whole[kALACCookie];
+    const UInt8 *config = NULL;
+    if (alac && cookie && cookieSize) {
+        const UInt8 *c = cookie;
+        if (cookieSize == kALACConfig) {
+            make_alac_cookie(whole, c);
+            cookie = whole, cookieSize = sizeof whole;
+            config = whole + 24;
+        } else if (cookieSize >= 48 && get32(c + 4) == 'frma' && get32(c + 16) == 'alac') {
+            config = c + 24;
+        } else {
+            return kCMFormatDescriptionBridgeError_IncompatibleFormatDescription;
+        }
+        read_alac_config(config, &told);
+        a = &told;
+    } else if (flac && cookie && cookieSize) {
+        if (!read_flac_cookie(cookie, cookieSize, &told))
+            return (OSStatus)'fmt?'; /* kAudioFormatUnsupportedDataFormatError */
+        a = &told;
+    }
+    if ((alac || flac) && !(cookie && cookieSize)) {
+        told.mFormatFlags = 0;
+        told.mFramesPerPacket = 0;
+        a = &told;
+    }
+    bool telephone = a->mFormatID == kAudioFormatULaw || a->mFormatID == kAudioFormatALaw;
     bool aac = a->mFormatID == kAudioFormatMPEG4AAC || a->mFormatID == kAudioFormatMPEG4AAC_HE ||
                a->mFormatID == kAudioFormatMPEG4AAC_HE_V2 || a->mFormatID == kAudioFormatMPEG4AAC_LD ||
                a->mFormatID == kAudioFormatMPEG4AAC_ELD;
-    uint32_t rate1616 = (uint32_t)a->mSampleRate << 16;
+    /* (a rate that doesn't fit is said to be 1; the codec's own data has the real one) */
+    uint32_t rate1616 = a->mSampleRate < 65536 ? (uint32_t)a->mSampleRate << 16 : 0x10000;
     Out o = {0};
     if (iso_flavor(flavor)) {
         uint32_t codec;
@@ -550,11 +683,19 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
             codec = a->mFormatFlags & kAudioFormatFlagIsFloat ? 'fpcm' : 'ipcm';
         } else if (aac) {
             codec = 'mp4a';
+        } else if (alac) {
+            codec = 'alac';
+        } else if (flac) {
+            codec = 'fLaC';
+        } else if (a->mFormatID == kAudioFormatOpus) {
+            codec = 'Opus';
+        } else if (a->mFormatID == kAudioFormatAC3) {
+            codec = 'ac-3';
         } else {
             return kCMFormatDescriptionBridgeError_IncompatibleFormatDescription;
         }
         put_header(&o, codec, 0);
-        put16(&o, a->mChannelsPerFrame), put16(&o, 16);
+        put16(&o, pcm ? a->mChannelsPerFrame : 2), put16(&o, 16);
         put16(&o, 0), put16(&o, 0);
         put32(&o, rate1616);
         if (pcm) {
@@ -564,10 +705,16 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
                 UInt8 chnl[8] = {1, 0, 0, 0, 0x11, 2, 2, 0};
                 put_box(&o, 'chnl', chnl, sizeof chnl);
             }
-        } else if (cookie && cookieSize) {
+        } else if (aac && cookie && cookieSize) {
             put_esds(&o, cookie, cookieSize);
+        } else if (config) {
+            put(&o, config - 12, 12 + kALACConfig);
+        } else if (flac && cookieSize) {
+            put(&o, cookie, cookieSize);
         }
-    } else if (v2_flavor(flavor)) {
+    } else if (v2_flavor(flavor) ||
+               (!pcm && !telephone && (a->mSampleRate >= 65536 || a->mChannelsPerFrame > 2 || ((alac || flac) && a->mFormatFlags > 1)))) {
+        /* (version 1 can't say more than two channels, such rates or deeper samples) */
         put_header(&o, pcm ? 'lpcm' : (aac ? 'mp4a' : a->mFormatID), 2);
         put16(&o, 3), put16(&o, 16), put16(&o, 0xFFFE), put16(&o, 0);
         put32(&o, 0x10000);
@@ -579,22 +726,24 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
         put32(&o, a->mChannelsPerFrame);
         put32(&o, 0x7F000000);
         put32(&o, a->mBitsPerChannel);
-        put32(&o, pcm ? a->mFormatFlags : 0);
+        put32(&o, a->mFormatFlags);
         put32(&o, a->mBytesPerPacket);
         put32(&o, a->mFramesPerPacket);
+        if (cookie && cookieSize)
+            put_wave(&o, aac, cookie, cookieSize);
     } else {
         bool wave = false;
         uint32_t codec = pcm ? quicktime_pcm_codec(a, &wave) : (aac ? 'mp4a' : a->mFormatID);
         put_header(&o, codec, 1);
-        uint32_t bytesPerSample = pcm ? (a->mBitsPerChannel + 7) / 8 : (codec == 'ulaw' || codec == 'alaw') ? 1 : 2;
+        uint32_t bytesPerSample = pcm ? (a->mBitsPerChannel + 7) / 8 : telephone ? 1 : 2;
         put16(&o, a->mChannelsPerFrame);
-        put16(&o, pcm && a->mBitsPerChannel <= 8 ? 8 : (codec == 'ulaw' || codec == 'alaw') ? 8 : 16);
-        put16(&o, aac ? 0xFFFE : 0xFFFF), put16(&o, 0);
+        put16(&o, pcm && a->mBitsPerChannel <= 8 ? 8 : telephone ? 8 : 16);
+        put16(&o, pcm || telephone ? 0xFFFF : 0xFFFE), put16(&o, 0);
         put32(&o, rate1616);
-        if (aac) {
+        if (!pcm && !telephone) {
             put32(&o, a->mFramesPerPacket);
-            put32(&o, 1);
-            put32(&o, a->mChannelsPerFrame);
+            put32(&o, a->mChannelsPerFrame == 1 ? 2 : 1);
+            put32(&o, 2);
             put32(&o, 2);
         } else {
             put32(&o, 1);
@@ -602,22 +751,16 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
             put32(&o, pcm ? a->mBytesPerFrame : a->mChannelsPerFrame * bytesPerSample);
             put32(&o, bytesPerSample > 2 ? 2 : bytesPerSample);
         }
-        if (wave || (aac && cookie && cookieSize)) {
-            size_t at = o.size;
-            put32(&o, 0);
+        if (wave) {
+            put32(&o, 38);
             put32(&o, 'wave');
             UInt8 frma[4] = {(UInt8)(codec >> 24), (UInt8)(codec >> 16), (UInt8)(codec >> 8), (UInt8)codec};
             put_box(&o, 'frma', frma, 4);
-            if (aac) {
-                UInt8 zero[4] = {0};
-                put_box(&o, 'mp4a', zero, 4);
-                put_esds(&o, cookie, cookieSize);
-            } else {
-                UInt8 enda[2] = {0, 1};
-                put_box(&o, 'enda', enda, 2);
-            }
+            UInt8 enda[2] = {0, 1};
+            put_box(&o, 'enda', enda, 2);
             put32(&o, 8), put32(&o, 0);
-            patch32(&o, at, (uint32_t)(o.size - at));
+        } else if (!pcm && cookie && cookieSize) {
+            put_wave(&o, aac, cookie, cookieSize);
         }
     }
     patch32(&o, 0, (uint32_t)o.size);

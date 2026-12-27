@@ -552,10 +552,8 @@ const CMTimeRange kCMTimeRangeInvalid = {{0, 0, 0, 0}, {0, 0, 0, 0}};
 CMTimeRange
 CMTimeRangeMake(CMTime start, CMTime duration)
 {
-    if (!VALID(start) || !VALID(duration) || duration.epoch != 0)
-        return kCMTimeRangeInvalid;
-    CMTimeRange r = {start, duration};
-    return r;
+    /* (kept as they're given: an empty edit's source has a duration and no start) */
+    return (CMTimeRange){start, duration};
 }
 
 CMTime

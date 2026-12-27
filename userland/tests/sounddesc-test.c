@@ -246,6 +246,63 @@ main(void)
         CFRelease(fd);
     }
 
+    /* lossless formats, described by their cookies whatever the description says beside them */
+    for (int i = 0; i < 12; i++) {
+        static const int channels[] = {2, 1, 6, 2, 8, 2}, bits[] = {16, 16, 24, 24, 16, 16}, rates[] = {44100, 48000, 48000, 96000, 48000, 88200};
+        uint8_t alac[24] = {0, 0, 0x10, 0, 0, (uint8_t)bits[i % 6], 40, 10, 14, (uint8_t)channels[i % 6], 0, 255};
+        uint8_t flac[50] = {0, 0, 0, 50, 'd', 'f', 'L', 'a', 0, 0, 0, 0, 0x80, 0, 0, 34, 0x12, 0, 0x12, 0};
+        uint8_t *at = alac + 20;
+        be32(&at, (uint32_t)rates[i % 6]);
+        at = flac + 26;
+        be32(&at, (uint32_t)rates[i % 6] << 12 | (uint32_t)(channels[i % 6] - 1) << 9 | (uint32_t)(bits[i % 6] - 1) << 4);
+        AudioStreamBasicDescription a = {44100, i < 6 ? kAudioFormatAppleLossless : kAudioFormatFLAC, 0, 0, 4096, 0, 2, 0, 0};
+        fd = NULL;
+        CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, i < 6 ? sizeof alac : sizeof flac, i < 6 ? alac : flac, NULL, &fd);
+        for (int f = 0; f < 3; f++) {
+            bb = NULL;
+            e = CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(NULL, fd, flavorNames[f], &bb);
+            char label[96];
+            snprintf(label, sizeof label, "%s %d as %s", i < 6 ? "alac" : "flac", i % 6, flavors[f]);
+            dump(label, bb, e);
+            CMAudioFormatDescriptionRef back = NULL;
+            e = CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionBlockBuffer(NULL, bb, flavorNames[f], &back);
+            show("  read back", back, e);
+            if (back)
+                CFRelease(back);
+            CFRelease(bb);
+        }
+        CFRelease(fd);
+    }
+    static const struct {
+        AudioFormatID format;
+        int rate, channels, packet;
+    } plain[] = {
+        {kAudioFormatMPEG4AAC, 44100, 1, 1024}, {kAudioFormatMPEG4AAC, 48000, 6, 1024}, {kAudioFormatMPEG4AAC, 96000, 2, 1024},
+        {kAudioFormatOpus, 48000, 2, 960},      {kAudioFormatMPEGLayer3, 44100, 2, 1152}, {kAudioFormatAppleLossless, 44100, 2, 4096},
+        {kAudioFormatFLAC, 44100, 2, 4608},     {kAudioFormatAppleIMA4, 44100, 2, 64},    {kAudioFormatAC3, 48000, 6, 1536},
+    };
+    for (size_t i = 0; i < sizeof plain / sizeof plain[0]; i++) {
+        AudioStreamBasicDescription a = {plain[i].rate, plain[i].format, 0, 0, (UInt32)plain[i].packet, 0, (UInt32)plain[i].channels, 0, 0};
+        fd = NULL;
+        CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, 0, NULL, NULL, &fd);
+        for (int f = 0; f < 3; f++) {
+            bb = NULL;
+            e = CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(NULL, fd, flavorNames[f], &bb);
+            char label[96];
+            snprintf(label, sizeof label, "without a cookie %zu as %s", i, flavors[f]);
+            dump(label, bb, e);
+            if (!bb)
+                continue;
+            CMAudioFormatDescriptionRef back = NULL;
+            e = CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionBlockBuffer(NULL, bb, flavorNames[f], &back);
+            show("  read back", back, e);
+            if (back)
+                CFRelease(back);
+            CFRelease(bb);
+        }
+        CFRelease(fd);
+    }
+
     /* swapping */
     n = v2(b, 'lpcm', 44100, 2, 16, 12, 4, 1, NULL, 0);
     e = CMSwapBigEndianSoundDescriptionToHost(b, n);
