@@ -502,7 +502,13 @@ static void
 pump(double seconds)
 {
     NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
-    for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]);) [NSApp sendEvent:e];
+    for (BOOL more = YES; more;) {
+        @autoreleasepool { /* (as an app's run loop has) */
+            NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (e) [NSApp sendEvent:e];
+            more = e != nil;
+        }
+    }
 }
 
 /* The window's content on the server's screen: BGRA rows from the top, 600 x 400 pixels (300 x 200 points). */
@@ -918,6 +924,14 @@ test_nonsense(void)
     clear();
 }
 
+static double
+megabytes(void)
+{
+    task_vm_info_data_t t;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&t, &n) ? 0 : (double)t.phys_footprint / 1048576;
+}
+
 static void
 rate(int width, int height, int touch)
 {
@@ -930,11 +944,13 @@ rate(int width, int height, int touch)
     struct rusage a, b;
     getrusage(RUSAGE_SELF, &a);
     int frames = 0;
-    double began = CACurrentMediaTime();
+    double memory = megabytes(), began = CACurrentMediaTime();
     uint32_t *(*buffer)(uint32_t, uint32_t *, uint32_t *, uint32_t *) = (uint32_t *(*)(uint32_t, uint32_t *, uint32_t *, uint32_t *))dlsym(RTLD_DEFAULT, "FWSWindowBuffer");
     uint32_t row, last = 0;
     while (CACurrentMediaTime() - began < 5) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+        @autoreleasepool {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+        }
         pump(0);
         uint32_t now = buffer((uint32_t)window.windowNumber, NULL, NULL, &row)[0];
         frames += now != last;
@@ -945,8 +961,8 @@ rate(int width, int height, int touch)
     double cpu = (double)(b.ru_utime.tv_sec - a.ru_utime.tv_sec + b.ru_stime.tv_sec - a.ru_stime.tv_sec) +
                  (b.ru_utime.tv_usec - a.ru_utime.tv_usec + b.ru_stime.tv_usec - a.ru_stime.tv_usec) / 1e6;
     NSArray *r = [ask(o, @"stop") componentsSeparatedByString:@" "];
-    printf("%d x %d%s: %.1f frames drawn a second here, %.1f commits there (%s with no free buffer), %.2f ms CPU a frame here\n", width, height,
-           touch ? ", all pixels new" : "", frames / seconds, [r[0] doubleValue] / (seconds + .5), [r[1] UTF8String], cpu * 1000 / MAX(frames, 1));
+    printf("%d x %d%s: %.1f frames drawn a second here, %.1f commits there (%s with no free buffer), %.2f ms CPU a frame here, memory %+.0f MB\n", width, height,
+           touch ? ", all pixels new" : "", frames / seconds, [r[0] doubleValue] / (seconds + .5), [r[1] UTF8String], cpu * 1000 / MAX(frames, 1), megabytes() - memory);
     clear();
     stop(o);
 }

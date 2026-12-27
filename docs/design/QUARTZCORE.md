@@ -179,8 +179,9 @@ window server's screen while layers move, fade, stroke and draw themselves (Finc
 window of a headless server: every kind of layer against the same tree in the window itself,
 commits and buffers in flight, flips, several hosts, nesting, animation, fences, processes
 killed on either side, a sandboxed process and nonsense from a hostile one. With `--rate` it
-measures: on the M4, 60 frames a second at 3840 x 2160, with 8 ms of CPU a frame in the host's
-process. `surface-sharing-test` compares surfaces shared
+measures: on the M4, 60 frames a second at 3840 x 2160, with 8 to 9 ms of CPU a frame in the
+host's process and no growth in memory (30 to 60 with the Mac busy building: 4K leaves little to
+spare). `surface-sharing-test` compares surfaces shared
 by two processes, and surfaces and `contentsRect` in layers, with Apple's.
 
 `userland/tests/coreimage-test.m` compares typed filter properties and selected
