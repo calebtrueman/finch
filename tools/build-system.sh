@@ -115,6 +115,8 @@ steps=(
     # CoreSpotlight: a local searchable-item index and query engine over Finch's Metadata layer.
     "CoreSpotlight|userland/CoreSpotlight/build.sh"
     "IOKit|userland/IOKit/build.sh"
+    # The plug-in IOKit reaches HID devices through.
+    "IOHIDLib|userland/IOKit/hidlib/build.sh"
     # Finch's CoreGraphics over Skia (docs/design/COREGRAPHICS.md)
     "skia|userland/skia/build.sh"
     "CoreGraphics|userland/CoreGraphics/build.sh"

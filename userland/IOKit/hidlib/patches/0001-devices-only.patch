@@ -1,0 +1,34 @@
+IOHIDLibFactory.mm: devices only.
+IOHIDEventServiceFastPathClass isn't published, and IOHIDUPSClass needs battery
+usages from headers that aren't. The plug-in makes device interfaces, old and new.
+
+diff --git a/IOHIDLib/IOHIDLibFactory.mm b/IOHIDLib/IOHIDLibFactory.mm
+index 17d5a5b..b222f80 100644
+--- a/IOHIDLib/IOHIDLibFactory.mm
++++ b/IOHIDLib/IOHIDLibFactory.mm
+@@ -29,8 +29,10 @@
+ #include "IOHIDIUnknown.h"
+ #import "IOHIDDeviceClass.h"
+ #import "IOHIDObsoleteDeviceClass.h"
++#ifndef FINCH_NO_HID_EVENTS
+ #import "IOHIDUPSClass.h"
+ #include "IOHIDEventServiceFastPathClass.h"
++#endif
+ 
+ extern "C" void *IOHIDLibFactory(CFAllocatorRef allocator __unused, CFUUIDRef typeID);
+ 
+@@ -46,12 +48,14 @@
+         IOHIDDeviceClass *device = [[IOHIDDeviceClass alloc] init];
+         [device queryInterface:CFUUIDGetUUIDBytes(kIOHIDDeviceDeviceInterfaceID)
+                   outInterface:(LPVOID *)&interface];
++#ifndef FINCH_NO_HID_EVENTS
+     } else if (CFEqual(typeID, kIOUPSPlugInTypeID)) {
+         IOHIDUPSClass *ups = [[IOHIDUPSClass alloc] init];
+         [ups queryInterface:CFUUIDGetUUIDBytes(kIOCFPlugInInterfaceID)
+                outInterface:(LPVOID *)&interface];
+     } else if (CFEqual(typeID, kIOHIDServiceFastPathPlugInTypeID)) {
+         interface = IOHIDEventServiceFastPathClass::alloc();
++#endif
+     }
+     
+     return (void *)interface;

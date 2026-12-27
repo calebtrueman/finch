@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * OSKextCopyLoadedKextInfo (IOKitUser's kext.subproj, which Finch doesn't
- * build): the loaded kexts as the kernel describes them, a dictionary by
+ * What Finch has of IOKitUser's kext.subproj, which it doesn't build.
+ *
+ * OSKextCopyLoadedKextInfo: the loaded kexts as the kernel describes them, a dictionary by
  * bundle identifier. It asks the kernel directly ("Get Loaded Kext Info",
  * libkern/kext_request_keys.h), which any process may ask; the identifiers
  * and info keys, when given, narrow the answer, as Apple's do. zprint names
  * its memory sites with it.
  */
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <IOKit/IOCFUnserialize.h>
 #include <mach/mach.h>
 #include <mach/host_priv.h>
@@ -60,4 +62,29 @@ OSKextCopyLoadedKextInfo(CFArrayRef kextIdentifiers, CFArrayRef infoKeys)
         plist = NULL;
     }
     return plist;
+}
+
+/* Where kexts are, in the order they're looked for: IOCFPlugIn.c finds a plug-in that a
+ * driver names with its kext in one of them. */
+CFArrayRef OSKextGetSystemExtensionsFolderURLs(void);
+
+CFArrayRef
+OSKextGetSystemExtensionsFolderURLs(void)
+{
+    static CFArrayRef folders;
+    static dispatch_once_t once;
+
+    dispatch_once(&once, ^{
+        static const CFStringRef paths[] = { CFSTR("/System/Library/Extensions"), CFSTR("/Library/Extensions"),
+            CFSTR("/System/Library/DriverExtensions"), CFSTR("/Library/DriverExtensions"),
+            CFSTR("/Library/Apple/System/Library/Extensions") };
+        enum { COUNT = sizeof(paths) / sizeof(paths[0]) };
+        CFURLRef urls[COUNT];
+        for (int i = 0; i < COUNT; i++)
+            urls[i] = CFURLCreateWithFileSystemPath(NULL, paths[i], kCFURLPOSIXPathStyle, true);
+        folders = CFArrayCreate(NULL, (const void **)urls, COUNT, &kCFTypeArrayCallBacks);
+        for (int i = 0; i < COUNT; i++)
+            CFRelease(urls[i]);
+    });
+    return folders;
 }

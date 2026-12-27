@@ -1460,6 +1460,10 @@ $(OUT)/finch-coremedia-test: coremedia-test.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 
 # CoreVideo: pixel buffer layouts, attachments, pools, pixel formats (diff host and VM runs).
+all: $(OUT)/finch-hid-test
+$(OUT)/finch-hid-test: hid-test.c
+	$(CC) $(CFLAGS) -fblocks -framework IOKit -framework CoreFoundation -o $@ $<
+
 all: $(OUT)/finch-iokit-test
 $(OUT)/finch-iokit-test: iokit-test.c
 	@mkdir -p $(OUT)

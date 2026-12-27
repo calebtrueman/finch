@@ -38,6 +38,9 @@ for l in libMobileGestalt libDiagnosticMessagesClient libcups.2; do ln -s "${FIN
 ln -s "${FINCH_ROOT}/build/root/usr/lib/system/libfinchaccount.dylib" "${TMP}/lib/"
 ln -s "${FINCH_ROOT}/build/root/usr/lib/system/libsystem_dnssd.dylib" "${TMP}/lib/"
 ln -s "${FINCH_ROOT}/build/root/usr/lib/libsandbox.1.dylib" "${TMP}/lib/"
+# IOKit loads this plug-in by its full path; dyld looks here for its name first. (The
+# Mac's own needs HID events, which Finch's IOKit doesn't have.)
+ln -s "${FINCH_ROOT}/build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib" "${TMP}/lib/"
 # The optional HEVC decoder, when it was built (userland/HEVC); alone, so that a test can do without
 mkdir -p "${TMP}/hevc"
 [[ ! -e build/root/usr/lib/finch/libfinch_hevc.dylib ]] || ln -s "${FINCH_ROOT}/build/root/usr/lib/finch/libfinch_hevc.dylib" "${TMP}/hevc/"
@@ -47,6 +50,8 @@ LIBS="build/root/usr/lib/swift:${TMP}/lib:${TMP}/hevc:${R}/Frameworks/OpenGL.fra
 COMPARE=(
     "javascriptcore-test|" "javascriptcore-swift-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
+    # hid-test: the VM runs the last one listed (it has other devices than this Mac).
+    "hid-test|devices" "hid-test|"
     "iokit-test|" "pdfkit-test|" "avkit-test|" "intents-test|" "gamecontroller-test|" "vision-test|" "cloudkit-test|"
     "avcapture-test|" "coreaudio-hal-test|" "coreaudio-overlay-test|" "corevideo-overlay-test|" "coremedia-overlay-test|" "coremidi-overlay-test|" "metal-overlay-test|" "compression-overlay-test|" "corelocation-overlay-test|" "videotoolbox-overlay-test|" "intents-overlay-test|" "quicklookui-overlay-test|" "cloudkit-overlay-test|" "avcomposition-test|" "avaudiomix-test|" "avmetadata-group-test|" "avaudiomix-output-test|" "avvideocomposition-test|" "avmedia-selection-test|" "avwriter-media-test|" "avmovie-test|" "avrender-sync-test|" "avasset-compat-test|" "avvariant-test|" "avmusic-event-test|" "avaudio-recorder-test|" "avaudio-sequencer-test|" "avaudio-midi-player-test|" "avcaption-test|" "avcaption-group-test|" "avcaption-conformer-test|" "avcaption-validator-test|" "avcaption-renderer-test|" "avsample-cursor-test|" "avsample-buffer-generator-test|" "avsample-buffer-layer-test|" "avsample-reference-test|" "avvideo-composition-reader-test|" "avtext-style-test|" "avdownload-values-test|" "avtimeformatter-test|" "avmedia-data-collector-test|" "avcontent-auth-test|" "avaudio-renderer-test|"
     "media-player-test|" "media-accessibility-test|" "corebluetooth-test|" "libsandbox-test|" "cryptotokenkit-test|" "widgetkit-test|"

@@ -14,6 +14,7 @@ Daemons and tools can show alerts (CFUserNotification), and ImageIO and VideoToo
 QuartzCore plays layer animations. Network speaks QUIC and
 DTLS and goes through proxies, and URL loading has HTTP/3. JavaScriptCore is Apple's own, built from its published
 WebKit with every tier of its JIT; the rest of WebKit is planned ([design](design/WEBKIT.md)).
+IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
 
 ## Layers
 
@@ -191,7 +192,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL and ngtcp2 static, swift-crypto) | Keys, certificates, trust, keychains, code signatures, TLS, DTLS and QUIC ([design](design/SECURITY.md)) |
 | Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |
-| Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), GCoreFramework | Apple open source | |
+| Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), IOHIDLib.plugin (IOHIDFamily), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1; Finch for the frameworks' overlays | The Swift halves of CoreAudio, CoreMedia and others in `userland/swift/overlays` |
 | Libraries | libcups (CUPS's client library) | Apple open source, cups-522.3 (Apache 2.0) | IPP, destinations and PPD files; there is no print scheduler, so no printers |
 | Libraries | libcompression, libsandbox, pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |

@@ -1,0 +1,25 @@
+IOHIDLibPrivate.c: without IOHIDEvent.
+Apple publishes the HID library's devices, elements, queues and managers, but
+IOHIDEvent.c and its headers only as empty files. The one function here that
+needs them (performance data in events, a debugging aid) is left out.
+
+diff --git a/hid.subproj/IOHIDLibPrivate.c b/hid.subproj/IOHIDLibPrivate.c
+index 63e8ab1..21097f7 100644
+--- a/hid.subproj/IOHIDLibPrivate.c
++++ b/hid.subproj/IOHIDLibPrivate.c
+@@ -168,6 +168,7 @@ void _IOHIDDebugTrace(uint32_t code, uint32_t func, uint64_t arg1, uint64_t arg2
+     }
+ }
+ 
++#ifndef FINCH_NO_HID_EVENTS   /* IOHIDEvent.c is published empty */
+ void _IOHIDDebugEventAddPerfData(IOHIDEventRef event, int timepoint, uint64_t timestamp) {
+     
+     IOHIDEventRef perfEvent = NULL;
+@@ -230,6 +231,7 @@ void _IOHIDDebugEventAddPerfData(IOHIDEventRef event, int timepoint, uint64_t ti
+         }
+     }
+ }
++#endif
+ 
+ typedef struct {
+     size_t             count;

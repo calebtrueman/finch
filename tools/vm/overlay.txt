@@ -416,7 +416,10 @@ build/xnu-work/build/xnu.sym/kernel.development.t8132 /System/Library/Kernels/ke
 
 # The rest of the host suite's tests. (Not lapack-test and blas-args-test: arithmetic alone,
 # the same code as on the host, and minutes long under emulation.)
+build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/Info.plist /System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/Info.plist
+build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib /System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib
 build/userland/finch-iokit-test /usr/local/bin/finch-iokit-test
+build/userland/finch-hid-test /usr/local/bin/finch-hid-test
 build/userland/finch-pdfkit-test /usr/local/bin/finch-pdfkit-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test
 build/userland/finch-intents-test /usr/local/bin/finch-intents-test

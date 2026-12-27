@@ -6,7 +6,8 @@
 # IOKitUser's Xcode project expects Apple's internal SDK, whose IOKit and
 # SystemConfiguration private headers aren't public. This builds IOKitLib
 # (registry, services, notifications, user clients), the CF serializers,
-# power management (pwr_mgt), power sources (ps), and open network client code.
+# power management (pwr_mgt), power sources (ps), open network client code, and
+# the HID library (hid).
 #
 # Headers come from open sources only:
 #   <IOKit/...>      the SDK's public IOKit headers, IOKitUser's own (mapped into
@@ -22,6 +23,7 @@ FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="${FINCH_ROOT}/userland/IOKit"
 SRC="${FINCH_ROOT}/build/src/IOKitUser"
 CONFIGD="${FINCH_ROOT}/build/src/configd"
+HIDFAMILY="${FINCH_ROOT}/build/src/IOHIDFamily"
 XNU="${FINCH_ROOT}/build/xnu-work"
 OBJ="${FINCH_ROOT}/build/obj/IOKit"
 ROOT="${FINCH_ROOT}/build/root"
@@ -34,6 +36,7 @@ log() { echo "==> $*"; }
 
 [[ -d "${SRC}" ]] || { echo "missing IOKitUser (tools/fetch-src.sh IOKitUser)" >&2; exit 1; }
 [[ -d "${CONFIGD}" ]] || { echo "missing configd (tools/fetch-src.sh configd)" >&2; exit 1; }
+[[ -d "${HIDFAMILY}" ]] || { echo "missing IOHIDFamily (tools/fetch-src.sh IOHIDFamily)" >&2; exit 1; }
 [[ -f "${ROOT}/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" ]] \
     || { echo "build CoreFoundation first (userland/CoreFoundation/build.sh)" >&2; exit 1; }
 
@@ -92,7 +95,7 @@ srcs=(
 )
 srcs+=(network.subproj/IONetworkLib.c)
 srcs=("${srcs[@]/#/${SRC}/}")
-srcs+=("${HERE}/IOHIDData_Finch.c" "${HERE}/OSKextLoaded_Finch.c")
+srcs+=("${HERE}/OSKextLoaded_Finch.c" "${HERE}/HIDDebug_Finch.c")
 srcs+=("${SRC}"/pwr_mgt.subproj/*.c "${SRC}"/ps.subproj/*.c "${SRC}"/platform.subproj/*.c "${OBJ}/gen/powermanagementUser.c" "${SRC}/IOTrap.s")
 
 CFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -g -fblocks
@@ -103,12 +106,28 @@ CFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -Os -g -fb
     # declares mach_msg2(), which the generated kernel-interface stubs call.
     -I"${SDK}/include" -idirafter "${SDK}/override" -idirafter "${SDK}/availability"
     -I"${FINCH_ROOT}/userland/corecrypto/compat"   # <corecrypto/ccmode.h> (IOHibernatePrivate.h)
-    -DIOKIT_SERVER_VERSION=20150101 -D__APPLE_API_PRIVATE -DPRIVATE
+    -DIOKIT_SERVER_VERSION=20150101 -DHAVE_CFPLUGIN -D__APPLE_API_PRIVATE -DPRIVATE
     -D__ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES=1
     -Wno-deprecated-declarations
     -Wno-error=int-conversion)   # Apple's pwr_mgt code mixes pointers and uintptr_t handles (same width)
 
+# The HID library (devices, elements, queues, managers), with IOHIDFamily's headers.
+# IOHIDEvent and the event system are published only as empty files: they're missing.
+HIDSRC="${SRC}/hid.subproj"
+hid=(HIDDeviceBase.m HIDElementBase.m IOHIDDeviceObjc.m IOHIDElementObjc.m IOHIDAnalytics.c IOHIDDevice.c
+    IOHIDElement.c IOHIDHelpersPrivate.c IOHIDLibPrivate.c IOHIDManager.c IOHIDPreferences.c IOHIDQueue.c
+    IOHIDTransaction.c IOHIDUserDevice.c IOHIDValue.c)
+srcs+=("${hid[@]/#/${HIDSRC}/}" "${SRC}"/hidsystem.subproj/{IOHIDLib,IOEventStatusAPI}.c)
+mkdir -p "${H}/IOKit/hidobjc"
+cp "${HIDSRC}"/*.h "${H}/IOKit/hid/"
+cp "${HIDSRC}"/{hidobjcbase,HID*}.h "${H}/IOKit/hidobjc/"
+cp "${HIDFAMILY}"/IOHIDFamily/{IOHIDPrivateKeys,IOHIDEventData,IOHIDLibUserClient,IOHIDResourceUserClient,AppleHIDUsageTables,IOHIDEventServiceKeys,IOHIDEventServiceKeys_Private,IOHIDEventServiceTypes,IOHIDTimeSyncKeys,IOHIDKeys,IOHIDUsageTables,IOHIDProperties,IOHIDDeviceKeys,IOHIDDeviceTypes}.h \
+    "${HIDFAMILY}/IOHIDLib/IOHIDLibObsolete.h" "${H}/IOKit/hid/"
+HIDFLAGS=(-include "${HERE}/include/hid/prefix.h" -I"${HERE}/include/hid" -I"${HIDSRC}" -fno-objc-arc
+    -DFINCH_NO_HID_EVENTS -Wno-everything -Werror=implicit-function-declaration)
+
 log "compiling"
+rm -rf "${OBJ}/o"
 mkdir -p "${OBJ}/o"
 failed=0
 for s in "${srcs[@]}"; do
@@ -116,6 +135,7 @@ for s in "${srcs[@]}"; do
     extra=()
     # IOPMEnergyPrefs.c messages powerd with keys no published header defines.
     [[ "$(basename "$s")" == IOPMEnergyPrefs.c ]] && extra=(-include "${HERE}/include/IOPMEnergyPrefs_Finch.h")
+    [[ "$s" == "${HIDSRC}/"* || "$s" == "${SRC}/hidsystem.subproj/"* ]] && extra=("${HIDFLAGS[@]}")
     "${CC}" "${CFLAGS[@]}" ${extra[@]+"${extra[@]}"} -c "$s" -o "$o" 2> "$o.log" \
         || { echo "  failed: $(basename "$s") ($(grep -c 'error:' "$o.log") errors, ${o#"${FINCH_ROOT}/"}.log)"; failed=1; }
 done
@@ -127,7 +147,7 @@ mkdir -p "${FW}/Versions/A"
     -install_name /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit \
     -current_version 275 -compatibility_version 1 \
     "${OBJ}"/o/*.o -o "${FW}/Versions/A/IOKit" \
-    -F"${ROOT}/System/Library/Frameworks" -framework CoreFoundation -lbsm -lSystem
+    -F"${ROOT}/System/Library/Frameworks" -framework CoreFoundation -lbsm -lobjc -lSystem
 ln -sfn A "${FW}/Versions/Current"
 ln -sfn Versions/Current/IOKit "${FW}/IOKit"
 "${FINCH_ROOT}/tools/mkframeworkplist.sh" "${FW}" A IOKit com.apple.framework.IOKit "I/O Kit Framework" 2.0.2 "" English
@@ -136,4 +156,6 @@ codesign -f -s - -i com.apple.framework.IOKit "${FW}/Versions/A/IOKit" 2>/dev/nu
 # (OSKextCopyLoadedKextInfo is OSKextLoaded_Finch.c's).
 mkdir -p "${SDK}/include/IOKit/kext"
 cp "${SRC}/kext.subproj/OSKext.h" "${SDK}/include/IOKit/kext/"
+mkdir -p "${ROOT}/usr/share/finch/licenses/IOKitUser"
+cp "${SRC}/APPLE_LICENSE" "${ROOT}/usr/share/finch/licenses/IOKitUser/"
 log "installed ${FW#"${FINCH_ROOT}/"}"

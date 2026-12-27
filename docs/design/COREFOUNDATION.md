@@ -243,6 +243,14 @@ still link. That's the work list for "nothing closed". On 2026-10-08 it found 14
   lines. The manager has no devices to return on this host. Device, queue,
   transaction, event-system, display, graphics, and kernel-extension APIs remain
   open; `IOHIDManagerSaveToPropertyDomain` is also still missing.
+- 2026-12-27: IOKit's HID library is Apple's, from IOKitUser's `hid.subproj` and
+  `hidsystem.subproj`, in place of Finch's elements, values and managers: devices, queues,
+  transactions, user devices, preferences and `IOHIDCheckAccess` (granted: nothing guards
+  input). IOHIDFamily supplies the headers and `IOHIDLib.plugin`. Apple publishes
+  `IOHIDEvent` and the event system as empty files, so those calls stay missing, and with
+  them the plug-in's UPS devices and event services. One header isn't published at all;
+  `userland/IOKit/include/hid` has Finch's. `hid-test` compares managers and the plug-in,
+  and every device of the Mac it runs on, without opening one.
 - 2026-12-26: `CFUserNotification` and the bundle resource-map calls (below), the last of
   CoreFoundation's public C API.
 

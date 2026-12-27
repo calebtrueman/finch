@@ -1,0 +1,77 @@
+hidsystem.subproj: without the HID event system and without TCC.
+Apple publishes neither. Parameters are only the HID system driver's then, a
+keyboard's lock state can't be set, and access to input that nothing guards is
+granted (IOHIDAccessCheckAuditToken says so already when TCC isn't there).
+
+diff --git a/hidsystem.subproj/IOEventStatusAPI.c b/hidsystem.subproj/IOEventStatusAPI.c
+index 8d74ed3..a7e2776 100644
+--- a/hidsystem.subproj/IOEventStatusAPI.c
++++ b/hidsystem.subproj/IOEventStatusAPI.c
+@@ -179,6 +179,15 @@ NXEventSystemInfoType NXEventSystemInfo(NXEventHandle handle,
+     return evs_info;
+ }
+ 
++#ifdef FINCH_NO_HID_EVENTS
++/* There's no HID event system to ask: as when it can't be reached. */
++kern_return_t IOHIDCopyHIDParameterFromEventSystem(io_connect_t handle, CFStringRef key, CFTypeRef *parameter) {
++    return kIOReturnNotReady;
++}
++kern_return_t IOHIDSetHIDParameterToEventSystem(io_connect_t handle, CFStringRef key, CFTypeRef parameter) {
++    return kIOReturnNotReady;
++}
++#else
+ kern_return_t IOHIDCopyHIDParameterFromEventSystem(io_connect_t handle, CFStringRef key, CFTypeRef *parameter) {
+     CFTypeRef param = NULL;
+     IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateWithType (kCFAllocatorDefault, kIOHIDEventSystemClientTypePassive, NULL);
+@@ -261,6 +270,8 @@ kern_return_t IOHIDSetHIDParameterToEventSystem(io_connect_t handle, CFStringRef
+ }
+ 
+ 
++#endif
++
+ kern_return_t IOHIDSetParameter( io_connect_t handle, CFStringRef key,
+                 const void * bytes, IOByteCount size )
+ {
+diff --git a/hidsystem.subproj/IOHIDLib.c b/hidsystem.subproj/IOHIDLib.c
+index 84f02f1..cd5bf7d 100644
+--- a/hidsystem.subproj/IOHIDLib.c
++++ b/hidsystem.subproj/IOHIDLib.c
+@@ -119,6 +119,11 @@ IOHIDAccessType IOHIDCheckAccess(IOHIDRequestType requestType) {
+     IOHIDAccessType result = kIOHIDAccessTypeUnknown;
+     CFStringRef request = NULL;
+     
++    if (!(__loadTCCFramework() && _preflightFunc)) {
++        // no such permissions here, as in IOHIDAccessCheckAuditToken
++        return kIOHIDAccessTypeGranted;
++    }
++    
+     require(__loadTCCFramework() && _preflightFunc, exit);
+     
+     if (requestType == kIOHIDRequestTypePostEvent) {
+@@ -154,6 +159,10 @@ bool IOHIDRequestAccess(IOHIDRequestType requestType) {
+     __block dispatch_semaphore_t semaphore = 0;
+     CFStringRef request = NULL;
+     
++    if (!(__loadTCCFramework() && _requestFunc)) {
++        return true;
++    }
++    
+     require(__loadTCCFramework() && _requestFunc, exit);
+     
+     if (requestType == kIOHIDRequestTypePostEvent) {
+@@ -554,6 +563,7 @@ IOHIDGetModifierLockState( io_connect_t handle, int selector, bool *state )
+     return err;
+ }
+ 
++#ifndef FINCH_NO_HID_EVENTS
+ kern_return_t
+ IOHIDSetModifierLockState( io_connect_t handle __unused, int selector, bool state )
+ {
+@@ -595,6 +605,7 @@ exit:
+     }
+     return err;
+ }
++#endif
+ 
+ kern_return_t
+ IOHIDRegisterVirtualDisplay( io_connect_t handle, UInt32 *display_token )
