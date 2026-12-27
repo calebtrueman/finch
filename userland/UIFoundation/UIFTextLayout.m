@@ -297,6 +297,9 @@ black(void)
  * key of their own, so CoreText splits runs where they change but ignores them. */
 static NSString *const kDrawnHere = @"UIFoundationDrawnAttributes";
 
+/* SwiftUI's Text.customAttribute(_:), which its text renderers ask runs for */
+static NSString *const kSwiftUICustomAttributes = @"SwiftUI.CustomAttributes";
+
 static NSDictionary *
 drawn_here(NSDictionary *attrs)
 {
@@ -304,6 +307,7 @@ drawn_here(NSDictionary *attrs)
         &NSUnderlineStyleAttributeName, &NSUnderlineColorAttributeName, &NSStrikethroughStyleAttributeName,
         &NSStrikethroughColorAttributeName, &NSBackgroundColorAttributeName, &NSShadowAttributeName,
         &NSBaselineOffsetAttributeName, &NSForegroundColorAttributeName, &NSAttachmentAttributeName,
+        &kSwiftUICustomAttributes,
     };
     NSMutableDictionary *d = nil;
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
@@ -823,6 +827,84 @@ draw_attachment(CGContextRef cg, NSTextAttachment *attachment, CTRunRef run, CGF
     CGContextRestoreGState(cg);
 }
 
+/* A run's background, behind the line fragment, for some of its glyphs (length 0: to its end). */
+static void
+draw_run_background(CGContextRef cg, UIFLine *ln, CTRunRef run, CFRange glyphs, CGFloat x, CGFloat top)
+{
+    NSDictionary *a = ((NSDictionary *)CTRunGetAttributes(run))[kDrawnHere];
+    CGColorRef bg = UIFCGColor(a[NSBackgroundColorAttributeName]);
+    if (!bg || !CTRunGetGlyphCount(run))
+        return;
+    CGPoint p0;
+    CTRunGetPositions(run, CFRangeMake(glyphs.location, 1), &p0);
+    double w = CTRunGetTypographicBounds(run, glyphs, NULL, NULL, NULL);
+    fill_rect(cg, CGRectMake(x + p0.x, top, w, ln->height), bg);
+}
+
+/* Some of a run's glyphs (length 0: to its end) with their decorations, on a line starting at
+   (x, baseline). */
+static void
+draw_run(CGContextRef cg, UIFLine *ln, CTRunRef run, CFRange glyphs, CGFloat x, CGFloat baseline, BOOL flipped)
+{
+    NSDictionary *ra = (NSDictionary *)CTRunGetAttributes(run);
+    NSDictionary *a = ra[kDrawnHere];
+    CGFloat offset = [a[NSBaselineOffsetAttributeName] doubleValue];
+    CGFloat by = flipped ? baseline - offset : baseline + offset;
+    NSShadow *shadow = a[NSShadowAttributeName];
+    CGContextSaveGState(cg);
+    if ([shadow isKindOfClass:[NSShadow class]])
+        [shadow set];
+    CGContextSetTextPosition(cg, x, by);
+    CTRunDraw(run, cg, glyphs);
+    CFIndex gc = CTRunGetGlyphCount(run);
+    NSTextAttachment *attachment = a[NSAttachmentAttributeName];
+    if (attachment && gc)
+        draw_attachment(cg, attachment, run, x, by, flipped);
+    /* Underline and strikethrough, from the first glyph's start to the last's end. */
+    NSInteger ul = [a[NSUnderlineStyleAttributeName] integerValue];
+    NSInteger st = [a[NSStrikethroughStyleAttributeName] integerValue];
+    if (gc > 0 && (ul || st)) {
+        NSFont *f = ra[(id)kCTFontAttributeName];
+        CGPoint p0;
+        CTRunGetPositions(run, CFRangeMake(glyphs.location, 1), &p0);
+        double w = CTRunGetTypographicBounds(run, glyphs, NULL, NULL, NULL);
+        /* Not under whitespace that ends the line. */
+        CFArrayRef runs = CTLineGetGlyphRuns(ln->line);
+        if (CFArrayGetValueAtIndex(runs, CFArrayGetCount(runs) - 1) == run
+            && (!glyphs.length || glyphs.location + glyphs.length == gc))
+            w = MAX(0, w - CTLineGetTrailingWhitespaceWidth(ln->line));
+        CGFloat x0 = x + p0.x, x1 = x0 + w;
+        CGColorRef fg = UIFCGColor(a[NSForegroundColorAttributeName]);
+        if (ul) {
+            CGColorRef uc = UIFCGColor(a[NSUnderlineColorAttributeName]);
+            decoration(cg, ul, x0, x1, by, f, NO, flipped, uc ? uc : fg);
+        }
+        if (st) {
+            CGColorRef sc = UIFCGColor(a[NSStrikethroughColorAttributeName]);
+            decoration(cg, st, x0, x1, by, f, YES, flipped, sc ? sc : fg);
+        }
+    }
+    CGContextRestoreGState(cg);
+}
+
+void
+UIFLineDrawRun(CGContextRef cg, UIFLine *ln, CTRunRef run, CFRange glyphs, CGFloat x, CGFloat baseline, BOOL background)
+{
+    CGAffineTransform savedTM = CGContextGetTextMatrix(cg);
+    CGContextSetTextMatrix(cg, CGAffineTransformMakeScale(1, -1));
+    if (background)
+        draw_run_background(cg, ln, run, glyphs, x, baseline - ln->baseline);
+    else
+        draw_run(cg, ln, run, glyphs, x, baseline, YES);
+    CGContextSetTextMatrix(cg, savedTM);
+}
+
+NSDictionary *
+UIFRunAttributes(CTRunRef run)
+{
+    return ((NSDictionary *)CTRunGetAttributes(run))[kDrawnHere];
+}
+
 void
 UIFLayoutDrawLinesInContext(CGContextRef cg, UIFLayout *L, size_t first, size_t count, CGFloat left, CGFloat top, BOOL flipped)
 {
@@ -836,61 +918,13 @@ UIFLayoutDrawLinesInContext(CGContextRef cg, UIFLayout *L, size_t first, size_t 
             continue;
         CGFloat x = left + ln->x;
         CGFloat baseline = flipped ? top + ln->top + ln->baseline : top - ln->top - ln->baseline;
+        CGFloat ltop = flipped ? top + ln->top : top - ln->top - ln->height;
         CFArrayRef runs = CTLineGetGlyphRuns(ln->line);
         CFIndex nruns = CFArrayGetCount(runs);
-        /* Backgrounds first, behind the line fragment. */
-        for (CFIndex r = 0; r < nruns; r++) {
-            CTRunRef run = CFArrayGetValueAtIndex(runs, r);
-            NSDictionary *a = ((NSDictionary *)CTRunGetAttributes(run))[kDrawnHere];
-            CGColorRef bg = UIFCGColor(a[NSBackgroundColorAttributeName]);
-            if (!bg || !CTRunGetGlyphCount(run))
-                continue;
-            CGPoint p0;
-            CTRunGetPositions(run, CFRangeMake(0, 1), &p0);
-            double w = CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
-            CGFloat rtop = flipped ? top + ln->top : top - ln->top - ln->height;
-            fill_rect(cg, CGRectMake(x + p0.x, rtop, w, ln->height), bg);
-        }
-        for (CFIndex r = 0; r < nruns; r++) {
-            CTRunRef run = CFArrayGetValueAtIndex(runs, r);
-            NSDictionary *ra = (NSDictionary *)CTRunGetAttributes(run);
-            NSDictionary *a = ra[kDrawnHere];
-            CGFloat offset = [a[NSBaselineOffsetAttributeName] doubleValue];
-            CGFloat by = flipped ? baseline - offset : baseline + offset;
-            NSShadow *shadow = a[NSShadowAttributeName];
-            CGContextSaveGState(cg);
-            if ([shadow isKindOfClass:[NSShadow class]])
-                [shadow set];
-            CGContextSetTextPosition(cg, x, by);
-            CTRunDraw(run, cg, CFRangeMake(0, 0));
-            NSTextAttachment *attachment = a[NSAttachmentAttributeName];
-            if (attachment && CTRunGetGlyphCount(run))
-                draw_attachment(cg, attachment, run, x, by, flipped);
-            /* Underline and strikethrough, from the run's start to its end. */
-            CFIndex gc = CTRunGetGlyphCount(run);
-            NSInteger ul = [a[NSUnderlineStyleAttributeName] integerValue];
-            NSInteger st = [a[NSStrikethroughStyleAttributeName] integerValue];
-            if (gc > 0 && (ul || st)) {
-                NSFont *f = ra[(id)kCTFontAttributeName];
-                CGPoint p0;
-                CTRunGetPositions(run, CFRangeMake(0, 1), &p0);
-                double w = CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
-                /* Not under whitespace that ends the line. */
-                if (r == nruns - 1)
-                    w = MAX(0, w - CTLineGetTrailingWhitespaceWidth(ln->line));
-                CGFloat x0 = x + p0.x, x1 = x0 + w;
-                CGColorRef fg = UIFCGColor(a[NSForegroundColorAttributeName]);
-                if (ul) {
-                    CGColorRef uc = UIFCGColor(a[NSUnderlineColorAttributeName]);
-                    decoration(cg, ul, x0, x1, by, f, NO, flipped, uc ? uc : fg);
-                }
-                if (st) {
-                    CGColorRef sc = UIFCGColor(a[NSStrikethroughColorAttributeName]);
-                    decoration(cg, st, x0, x1, by, f, YES, flipped, sc ? sc : fg);
-                }
-            }
-            CGContextRestoreGState(cg);
-        }
+        for (CFIndex r = 0; r < nruns; r++)
+            draw_run_background(cg, ln, CFArrayGetValueAtIndex(runs, r), CFRangeMake(0, 0), x, ltop);
+        for (CFIndex r = 0; r < nruns; r++)
+            draw_run(cg, ln, CFArrayGetValueAtIndex(runs, r), CFRangeMake(0, 0), x, baseline, flipped);
     }
     CGContextSetTextMatrix(cg, savedTM);
 }

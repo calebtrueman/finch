@@ -202,6 +202,63 @@ draw_at_point(NSAttributedString *s, NSDictionary *typing, CGPoint point)
     UIFLayoutFree(&L);
 }
 
+/*
+ * The lines a string is drawn as, for SwiftUI's text renderers, which draw them piece by piece
+ * (userland/SwiftUI/Finch/SwiftUICore/TextRenderers.swift; Apple's SwiftUI gets its lines from
+ * TextKit). Points are in a flipped context, from the top left of the rectangle.
+ */
+@interface _UIFDrawnLine : NSObject {
+    UIFLine _line;
+}
+@end
+
+@implementation _UIFDrawnLine
+- (instancetype)initWithLine:(UIFLine)line
+{
+    if ((self = [super init])) {
+        _line = line;
+        if (_line.line)
+            CFRetain(_line.line);
+    }
+    return self;
+}
+- (void)dealloc
+{
+    if (_line.line)
+        CFRelease(_line.line);
+    [super dealloc];
+}
+- (CTRunRef)runAt:(NSInteger)index { return CFArrayGetValueAtIndex(CTLineGetGlyphRuns(_line.line), index); }
+- (NSInteger)_finchRunCount { return _line.line ? CFArrayGetCount(CTLineGetGlyphRuns(_line.line)) : 0; }
+- (CGPoint)_finchOrigin { return CGPointMake(_line.x, _line.top + _line.baseline); }
+/* its width, ascent and descent */
+- (CGRect)_finchBounds { return CGRectMake(0, -_line.baseline, _line.width, _line.height); }
+- (id)_finchRunAt:(NSInteger)index { return (id)[self runAt:index]; }
+- (NSDictionary *)_finchAttributesOfRunAt:(NSInteger)index { return UIFRunAttributes([self runAt:index]); }
+- (void)_finchDrawRunAt:(NSInteger)index glyphs:(NSRange)glyphs at:(CGPoint)point background:(BOOL)background in:(CGContextRef)cg
+{
+    if (glyphs.length)
+        UIFLineDrawRun(cg, &_line, [self runAt:index], CFRangeMake((CFIndex)glyphs.location, (CFIndex)glyphs.length), point.x, point.y,
+                       background);
+}
+@end
+
+@implementation NSAttributedString (FinchDrawnLines)
+/* its lines (and whether they are all of it), as drawWithRect:options:context: draws them */
+- (NSArray *)_finchLinesInSize:(CGSize)size context:(NSStringDrawingContext *)context truncated:(BOOL *)truncated
+{
+    UIFLayoutParams p = {size.width, size.height, NSStringDrawingUsesLineFragmentOrigin, 0, NO, NO,
+                         UIFStringDrawingContextMaximumLines(context), NO, UIFStringDrawingContextWraps(context)};
+    UIFLayout L = UIFLayoutString(self, typing_attributes(self), p);
+    NSMutableArray *lines = [NSMutableArray array];
+    for (size_t i = 0; self.length && i < L.count; i++)
+        [lines addObject:[[[_UIFDrawnLine alloc] initWithLine:L.lines[i]] autorelease]];
+    *truncated = !fits(&L, self, size.width);
+    UIFLayoutFree(&L);
+    return lines;
+}
+@end
+
 @implementation NSString (NSStringDrawing)
 
 - (CGSize)sizeWithAttributes:(NSDictionary *)attrs

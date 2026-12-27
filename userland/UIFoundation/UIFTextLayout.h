@@ -64,6 +64,13 @@ UIF_HIDDEN void UIFLayoutDrawLines(UIFLayout *L, size_t first, size_t count, CGF
 UIF_HIDDEN void UIFLayoutDrawLinesInContext(CGContextRef cg, UIFLayout *L, size_t first, size_t count, CGFloat left,
                                             CGFloat top, BOOL flipped);
 
+/* Some of a run's glyphs (length 0: to its end) on a line starting at (x, baseline) in a flipped
+   context: their background, or themselves and their decorations. */
+UIF_HIDDEN void UIFLineDrawRun(CGContextRef cg, UIFLine *line, CTRunRef run, CFRange glyphs, CGFloat x, CGFloat baseline,
+                               BOOL background);
+/* The attributes a laid-out run's text had. */
+UIF_HIDDEN NSDictionary *UIFRunAttributes(CTRunRef run);
+
 UIF_HIDDEN NSFont *UIFFontIn(NSDictionary *attrs);
 UIF_HIDDEN NSParagraphStyle *UIFStyleIn(NSDictionary *attrs);
 
