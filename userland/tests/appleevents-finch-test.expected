@@ -71,3 +71,6 @@ terminated 1
 cancelled: error -128
   | app: open files two é.txt
 a URL it can't open: error -1708
+== check-in
+identifier org.finch.test.said, pid 1
+serial number agrees 1, leads back 1

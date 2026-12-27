@@ -432,6 +432,26 @@ apps(NSString *root, const char *self)
 	[a forceTerminate];
 }
 
+/* A process makes itself known to Launch Services, as WebKit's do, and its names agree. */
+static void
+check_in(void)
+{
+	extern CFDictionaryRef _LSApplicationCheckIn(int session, CFDictionaryRef info) __attribute__((weak_import));
+	extern CFTypeRef _LSGetCurrentApplicationASN(void) __attribute__((weak_import));
+	extern Boolean _LSASNExtractHighAndLowParts(CFTypeRef asn, UInt32 *high, UInt32 *low) __attribute__((weak_import));
+	NSDictionary *known = CFBridgingRelease(_LSApplicationCheckIn(-2, (__bridge CFDictionaryRef)@{@"CFBundleIdentifier" : @"org.finch.test.said"}));
+	ProcessSerialNumber psn = {0, 0}, mine = {0, 0};
+	pid_t pid = 0;
+
+	printf("== check-in\nidentifier %s, pid %d\n", [known[@"CFBundleIdentifier"] UTF8String], [known[@"pid"] intValue] == getpid());
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	_LSASNExtractHighAndLowParts(_LSGetCurrentApplicationASN(), &psn.highLongOfPSN, &psn.lowLongOfPSN);
+	GetProcessForPID(getpid(), &mine);
+	printf("serial number agrees %d, leads back %d\n", !memcmp(&psn, &mine, sizeof psn), GetProcessPID(&psn, &pid) == noErr && pid == getpid());
+#pragma clang diagnostic pop
+}
+
 int
 main(int argc, char **argv)
 {
@@ -475,6 +495,7 @@ main(int argc, char **argv)
 		}
 		tools(self);
 		apps(root, self);
+		check_in();
 		if (windows)
 			kill(windows, SIGTERM);
 		if (events)

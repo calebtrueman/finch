@@ -54,7 +54,7 @@ _LSASNCreateWithPid(CFAllocatorRef allocator, pid_t pid)
 {
     if (pid <= 0)
         return NULL;
-    UInt32 parts[2] = {0, (UInt32)pid};
+    UInt32 parts[2] = {1, (UInt32)pid}; /* (a process serial number, as HIServices makes them) */
     return CFDataCreate(allocator, (const UInt8 *)parts, sizeof parts);
 }
 
@@ -214,6 +214,24 @@ OSStatus
 _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, bool (^allow)(CFDictionaryRef))
 {
     return noErr;
+}
+
+/* A process that doesn't come from Launch Services makes itself known, with its Info.plist, and gets what
+ * is known of it. Finch reads that from the running process and its bundle, so there is nothing to register:
+ * what the caller says that its bundle doesn't is kept, as _LSSetApplicationInformationItem's is. */
+FINCH_EXPORT CFDictionaryRef _LSApplicationCheckIn(int sessionID, CFDictionaryRef applicationInfo);
+
+CFDictionaryRef
+_LSApplicationCheckIn(int sessionID, CFDictionaryRef applicationInfo)
+{
+    CFTypeRef me = _LSGetCurrentApplicationASN();
+    @autoreleasepool {
+        NSDictionary *said = (NSDictionary *)applicationInfo, *known = information(getpid());
+        NSString *bundleID = [said isKindOfClass:[NSDictionary class]] ? said[(id)kCFBundleIdentifierKey] : nil;
+        if ([bundleID isKindOfClass:[NSString class]] && !known[(id)kCFBundleIdentifierKey])
+            _LSSetApplicationInformationItem(sessionID, me, kCFBundleIdentifierKey, (CFTypeRef)bundleID, NULL);
+    }
+    return _LSCopyApplicationInformation(sessionID, me, NULL);
 }
 
 #pragma mark - Version numbers
