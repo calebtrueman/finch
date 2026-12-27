@@ -351,3 +351,19 @@ static NSString *const PNCKeys[] = { @"NS.namePrefix", @"NS.givenName", @"NS.mid
 - (BOOL)isEqual:(id)other { return [other isKindOfClass:[NSLocalizedNumberFormatRule class]]; }
 - (NSUInteger)hash { return 0x4c4e46; }
 @end
+
+/* Core Foundation's default and system time zones changed: Swift's follow (TimeZone+CoreFoundation.swift). */
+extern void (*_FinchCFTimeZoneChanged)(CFTimeZoneRef newDefault, Boolean systemReset);
+extern void _FinchTimeZoneChanged(NSTimeZone *newDefault, bool systemReset);
+
+static void
+time_zone_changed(CFTimeZoneRef newDefault, Boolean systemReset)
+{
+    _FinchTimeZoneChanged((NSTimeZone *)newDefault, systemReset);
+}
+
+__attribute__((constructor)) static void
+follow_time_zones(void)
+{
+    _FinchCFTimeZoneChanged = time_zone_changed;
+}

@@ -326,6 +326,12 @@ tables; `AttributedString(markdown:)` with a small Markdown parser;
 `Morphology`, `InflectionRule`, `TermOfAddress` and `PresentationIntent` (carried,
 not applied); and the linked-on-or-after switches (all current behaviour).
 
+The default and the system's time zone are kept in Core Foundation, and Swift's caches are told
+when either is set (`Finch/TimeZone+CoreFoundation.swift`). As on macOS, `NSTimeZone.default` is
+what calendars and date formatters use; `TimeZone.current`, `autoupdatingCurrent` and
+`NSTimeZone.local` stay the system's, whatever the default; and a changed `TZ` counts from
+`resetSystemTimeZone` on, and doesn't change a default already there.
+
 The current app sweep checks 101 apps. Twenty-six load with no missing Finch framework
 symbols; 11 still have 24 missing Foundation imports. Most other app blocks come from
 frameworks Finch does not ship. The Foundation API audit reports 13,540 of 13,636 public

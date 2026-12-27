@@ -164,7 +164,6 @@ FINCH_CF_OBJECT_MEMORY
 @end
 
 static __NSPlaceholderTimeZone *zonePlaceholder;
-static id defaultZone;
 
 @implementation NSTimeZone
 
@@ -190,15 +189,9 @@ static id defaultZone;
 }
 + (id)systemTimeZone { return owned(CFTimeZoneCopySystem()); }
 + (void)resetSystemTimeZone { CFTimeZoneResetSystem(); }
-+ (id)localTimeZone { return [self defaultTimeZone]; }
-+ (id)defaultTimeZone { return defaultZone ? defaultZone : owned(CFTimeZoneCopyDefault()); }
-+ (void)setDefaultTimeZone:(id)tz
-{
-    CFTimeZoneSetDefault((CFTimeZoneRef)tz);
-    id old = defaultZone;
-    defaultZone = [tz retain];
-    [old release];
-}
++ (id)localTimeZone { return [self systemTimeZone]; } /* (whatever the default is) */
++ (id)defaultTimeZone { return owned(CFTimeZoneCopyDefault()); }
++ (void)setDefaultTimeZone:(id)tz { CFTimeZoneSetDefault((CFTimeZoneRef)tz); }
 + (id)knownTimeZoneNames { return owned(CFTimeZoneCopyKnownNames()); }
 + (id)abbreviationDictionary { return owned(CFTimeZoneCopyAbbreviationDictionary()); }
 + (void)setAbbreviationDictionary:(id)d { CFTimeZoneSetAbbreviationDictionary((CFDictionaryRef)d); }

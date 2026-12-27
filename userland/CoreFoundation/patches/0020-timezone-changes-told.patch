@@ -1,0 +1,47 @@
+diff --git a/Sources/CoreFoundation/CFTimeZone.c b/Sources/CoreFoundation/CFTimeZone.c
+--- a/Sources/CoreFoundation/CFTimeZone.c
++++ b/Sources/CoreFoundation/CFTimeZone.c
+@@ -737,14 +737,14 @@
+     int ret;
+     char linkbuf[CFMaxPathSize];
+     
+-    tzenv = __CFgetenv("TZFILE");
++    tzenv = getenv("TZFILE");  // Finch: as it is now, not as it was at launch
+     if (NULL != tzenv) {
+         CFStringRef name = CFStringCreateWithBytes(kCFAllocatorSystemDefault, (uint8_t *)tzenv, strlen(tzenv), kCFStringEncodingUTF8, false);
+         result = CFTimeZoneCreateWithName(kCFAllocatorSystemDefault, name, false);
+         CFRelease(name);
+         if (result) return result;
+     }
+-    tzenv = __CFgetenv("TZ");
++    tzenv = getenv("TZ");
+     if (NULL != tzenv) {
+         CFStringRef name = CFStringCreateWithBytes(kCFAllocatorSystemDefault, (uint8_t *)tzenv, strlen(tzenv), kCFStringEncodingUTF8, false);
+         result = CFTimeZoneCreateWithName(kCFAllocatorSystemDefault, name, true);
+@@ -808,6 +808,10 @@
+ }
+ 
+ static CFIndex __noteCount = 0;
++
++// Finch: tells Foundation, whose Swift side has a default and a current time zone of its own.
++CF_EXPORT void (*_FinchCFTimeZoneChanged)(CFTimeZoneRef newDefault, Boolean systemReset);
++void (*_FinchCFTimeZoneChanged)(CFTimeZoneRef newDefault, Boolean systemReset) = NULL;
+ 
+ void CFTimeZoneResetSystem(void) {
+     __CFTimeZoneLockGlobal();
+@@ -819,6 +823,7 @@
+     __CFTimeZoneSystem = NULL;
+     __CFTimeZoneUnlockGlobal();
+     if (tz) CFRelease(tz);
++    if (_FinchCFTimeZoneChanged) _FinchCFTimeZoneChanged(NULL, true);
+ }
+ 
+ CFIndex _CFTimeZoneGetNoteCount(void) {
+@@ -852,6 +857,7 @@
+ 	__CFTimeZoneDefault = tz;
+     }
+     __CFTimeZoneUnlockGlobal();
++    if (_FinchCFTimeZoneChanged) _FinchCFTimeZoneChanged(tz, false);
+ }
+ 
+ static CFDictionaryRef __CFTimeZoneCopyCompatibilityDictionary(void);

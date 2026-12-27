@@ -2,6 +2,36 @@
 import Foundation
 import Darwin
 
+/// Who follows the default time zone: calendars and formatters, but not the system's and local ones.
+func timeZones() {
+    let system = TimeZone.current
+    func name(_ zone: TimeZone?) -> String { zone == nil ? "none" : zone!.identifier == system.identifier ? "the system's" : zone!.identifier }
+    func show(_ what: String) {
+        print("time zones, \(what): current", name(.current), "updating", name(.autoupdatingCurrent), "default", name(NSTimeZone.default),
+              "local", name(NSTimeZone.local), "system", name(NSTimeZone.system), "calendars", name(Calendar.current.timeZone),
+              name(Calendar.autoupdatingCurrent.timeZone), name(Calendar(identifier: .gregorian).timeZone),
+              name((NSCalendar.current as NSCalendar).timeZone), "formatter", name(DateFormatter().timeZone),
+              "Core Foundation", name(CFTimeZoneCopyDefault() as TimeZone), name(CFTimeZoneCopySystem() as TimeZone))
+    }
+    let held = Calendar.current, updating = Calendar.autoupdatingCurrent
+    show("at first")
+    NSTimeZone.default = TimeZone(identifier: "Asia/Tokyo")!
+    show("a default")
+    print("time zones, held:", name(held.timeZone), name(updating.timeZone))
+    NSTimeZone.resetSystemTimeZone()
+    show("the system's read again")
+    CFTimeZoneSetDefault(CFTimeZoneCreateWithName(nil, "Asia/Dubai" as CFString, true))
+    show("a default by Core Foundation")
+    setenv("TZ", "America/Lima", 1)
+    show("another TZ")
+    NSTimeZone.resetSystemTimeZone()
+    show("another TZ, read")
+    unsetenv("TZ")
+    NSTimeZone.resetSystemTimeZone()
+    NSTimeZone.default = TimeZone.current
+    show("as it was")
+}
+
 @main
 struct FoundationOverlayTest {
     static func main() throws {
@@ -48,6 +78,8 @@ struct FoundationOverlayTest {
             let object = path as NSIndexPath
             print("index path", object.length, (0..<object.length).map(object.index(atPosition:)), object as IndexPath == path)
         }
+
+        timeZones()
 
         let archive = try NSKeyedArchiver.archivedData(
             withRootObject: [NSString(string: "red"), NSString(string: "blue")],
