@@ -1,0 +1,1131 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What drives an NWConnection: one serial queue per connection, non-blocking sockets with
+// dispatch sources, and a stack of protocol layers (TLS, WebSocket, framers) between the
+// socket and the app. Nothing here blocks a dispatch worker thread: names are resolved on
+// the resolver's own threads, and TLS works over buffers.
+import Darwin
+import Dispatch
+import Foundation
+import Security
+
+// MARK: - Layers
+
+/* A protocol over the socket. A connection's layers are ordered from the socket up. All
+   calls come on the connection's queue. */
+class ProtocolLayer {
+    unowned let core: ConnectionCore
+    let name: String
+    private(set) var isReady = false
+    var startedAt: TimeInterval = 0
+    var readyAt: TimeInterval = 0
+
+    init(core: ConnectionCore, name: String) {
+        self.core = core
+        self.name = name
+    }
+
+    /* Whether the content above this layer is messages or a stream. */
+    var deliversMessages: Bool { false }
+    var metadata: NWProtocolMetadata? { nil }
+    lazy var streamContext = NWConnection.ContentContext(identifier: "socket", priority: 0, isFinal: true,
+                                                         metadata: metadata.map { [$0] } ?? core.transportMetadata)
+
+    /* The layer below is ready. */
+    func start() { markReady() }
+    /* Data from below; `complete` ends a message if below has messages. */
+    func receive(_ data: Data, complete: Bool) { core.deliver(data, context: streamContext, complete: false, from: self) }
+    func receiveEnd() { core.deliverEnd(from: self) }
+    /* Content from above. */
+    func send(_ data: Data, context: NWConnection.ContentContext, complete: Bool) throws { core.write(data, complete: complete, from: self) }
+    func sendEnd() { core.writeEnd(from: self) }
+    /* The connection is being cancelled: say goodbye, then call back. */
+    func stop(_ done: @escaping () -> Void) { done() }
+    /* The connection is over; nothing more is called. */
+    func finish(_ error: NWError?) {}
+
+    final func markReady() {
+        guard !isReady else { return }
+        isReady = true
+        readyAt = ProcessInfo.processInfo.systemUptime
+        core.layerIsReady(self)
+    }
+}
+
+// MARK: - The socket
+
+final class SocketTransport {
+    private enum Output {
+        case data(Data)
+        case marker(() -> Void)
+        case end
+    }
+
+    let descriptor: Int32
+    let isDatagram: Bool
+    private let queue: DispatchQueue
+    private var readSource: DispatchSourceRead?
+    private var readSuspended = false
+    private var writeSource: DispatchSourceWrite?
+    private var sources = 0
+    private var isClosed = false
+    private var output: [Output] = []
+    private var outputStart = 0
+
+    var onRead: ((UnsafeRawBufferPointer) -> Void)?
+    var onEnd: (() -> Void)?
+    var onError: ((Int32, _ writing: Bool) -> Void)?
+    private(set) var sentBytes: UInt64 = 0
+    private(set) var receivedBytes: UInt64 = 0
+
+    init(descriptor: Int32, isDatagram: Bool, queue: DispatchQueue) {
+        self.descriptor = descriptor
+        self.isDatagram = isDatagram
+        self.queue = queue
+    }
+
+    /* The descriptor closes once every source on it has finished with it. */
+    private func sourceFinished() {
+        sources -= 1
+        if isClosed && sources == 0 { Darwin.close(descriptor) }
+    }
+
+    func waitUntilWritable(_ handler: @escaping () -> Void) {
+        guard !isClosed, writeSource == nil else { return }
+        let source = DispatchSource.makeWriteSource(fileDescriptor: descriptor, queue: queue)
+        writeSource = source
+        sources += 1
+        source.setCancelHandler { self.sourceFinished() }
+        source.setEventHandler { [weak self, weak source] in
+            source?.cancel()
+            guard let self, !self.isClosed else { return }
+            self.writeSource = nil
+            handler()
+        }
+        source.resume()
+    }
+
+    func startReading() {
+        guard !isClosed, readSource == nil else { return }
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        readSource = source
+        sources += 1
+        source.setCancelHandler { self.sourceFinished() }
+        source.setEventHandler { [weak self] in self?.read() }
+        source.resume()
+    }
+
+    var isPaused: Bool {
+        get { readSuspended }
+        set {
+            guard let readSource, newValue != readSuspended else { return }
+            readSuspended = newValue
+            if newValue { readSource.suspend() } else { readSource.resume() }
+        }
+    }
+
+    private func stopReading() {
+        guard let source = readSource else { return }
+        if readSuspended { source.resume() }
+        readSuspended = false
+        readSource = nil
+        source.cancel()
+    }
+
+    private func read() {
+        /* (a few buffers at a time, so one busy connection's events don't starve its own) */
+        for _ in 0..<4 {
+            guard !isClosed, readSource != nil, !readSuspended else { return }
+            let more = withUnsafeTemporaryAllocation(byteCount: 65_536, alignment: 16) { buffer -> Bool in
+                var count: Int
+                repeat { count = recv(descriptor, buffer.baseAddress, buffer.count, 0) } while count < 0 && errno == EINTR
+                if count > 0 || (count == 0 && isDatagram) {
+                    receivedBytes += UInt64(count)
+                    onRead?(UnsafeRawBufferPointer(rebasing: buffer[..<count]))
+                    return isDatagram || count == buffer.count
+                }
+                if count == 0 {
+                    stopReading()
+                    onEnd?()
+                    return false
+                }
+                let code = errno
+                if code != EAGAIN && code != EWOULDBLOCK { onError?(code, false) }
+                return false
+            }
+            if !more { return }
+        }
+    }
+
+    func write(_ data: Data) {
+        guard !isClosed, isDatagram || !data.isEmpty else { return }
+        output.append(.data(data))
+    }
+    func writeEnd() { output.append(.end) }
+    /* Calls back once everything written so far is with the kernel. */
+    func whenWritten(_ handler: @escaping () -> Void) { output.append(.marker(handler)) }
+
+    func flush() {
+        while !isClosed, outputStart < output.count {
+            switch output[outputStart] {
+            case let .marker(handler):
+                outputStart += 1
+                handler()
+            case .end:
+                outputStart += 1
+                _ = shutdown(descriptor, SHUT_WR)
+            case let .data(data):
+                let count = data.withUnsafeBytes { bytes -> Int in
+                    var count: Int
+                    repeat { count = Darwin.send(descriptor, bytes.baseAddress, bytes.count, 0) } while count < 0 && errno == EINTR
+                    return count
+                }
+                if count < 0 {
+                    let code = errno
+                    if code == EAGAIN || code == EWOULDBLOCK || code == ENOBUFS {
+                        waitUntilWritable { [weak self] in self?.flush() }
+                        return
+                    }
+                    outputStart += 1
+                    onError?(code, true)
+                    if !isDatagram { return }
+                    continue
+                }
+                sentBytes += UInt64(count)
+                if isDatagram || count == data.count { outputStart += 1 }
+                else { output[outputStart] = .data(data.dropFirst(count)) }
+            }
+            if outputStart > 64 && outputStart * 2 > output.count {
+                output.removeFirst(outputStart)
+                outputStart = 0
+            }
+        }
+        if outputStart == output.count {
+            output.removeAll(keepingCapacity: false)
+            outputStart = 0
+        }
+    }
+
+    func close(reset: Bool = false) {
+        guard !isClosed else { return }
+        flush()
+        stopReading()
+        output = []
+        outputStart = 0
+        if reset {
+            var value = linger(l_onoff: 1, l_linger: 0)
+            _ = setsockopt(descriptor, SOL_SOCKET, SO_LINGER, &value, socklen_t(MemoryLayout<linger>.size))
+        } else if !isDatagram {
+            /* (closing over unread data resets the stream, which would lose what was just sent) */
+            _ = shutdown(descriptor, SHUT_WR)
+            withUnsafeTemporaryAllocation(byteCount: 16_384, alignment: 16) { buffer in
+                var limit = 64
+                while limit > 0, recv(descriptor, buffer.baseAddress, buffer.count, MSG_DONTWAIT) > 0 { limit -= 1 }
+            }
+        }
+        isClosed = true
+        onRead = nil
+        onEnd = nil
+        onError = nil
+        writeSource?.cancel()
+        writeSource = nil
+        if sources == 0 { Darwin.close(descriptor) }
+    }
+}
+
+// MARK: - The connection
+
+final class ConnectionCore: @unchecked Sendable {
+    typealias State = NWConnection.State
+    typealias Context = NWConnection.ContentContext
+    typealias ReceiveCompletion = (Data?, Context?, Bool, NWError?) -> Void
+
+    private struct Receive {
+        let minimum: Int
+        let maximum: Int
+        let wholeMessage: Bool
+        let completion: ReceiveCompletion
+    }
+    private struct Send {
+        let content: Data?
+        let context: Context
+        let isComplete: Bool
+        let completion: ((NWError?) -> Void)?
+    }
+    private struct Segment {
+        var data: Data
+        let context: Context
+        var isComplete: Bool
+    }
+
+    let endpoint: NWEndpoint
+    let parameters: NWParameters
+    let queue: DispatchQueue
+    let isServer: Bool
+
+    // Guarded by the lock: what the app reads and sets from anywhere.
+    private let lock = NSLock()
+    private var _state: State = .setup
+    private var _userQueue: DispatchQueue?
+    private var _stateHandler: (@Sendable (State) -> Void)?
+    private var _pathHandler: (@Sendable (NWPath) -> Void)?
+    private var _viabilityHandler: (@Sendable (Bool) -> Void)?
+    private var _betterPathHandler: (@Sendable (Bool) -> Void)?
+    private var _localEndpoint: NWEndpoint?
+    private var _remoteEndpoint: NWEndpoint?
+    private var keepAlive: ConnectionCore?   // from start until it has ended, as Apple's: an app may let go of it
+    private var _abandoned = false
+
+    // On the connection's queue only.
+    private var attempt = 0
+    private var transport: SocketTransport?
+    private var acceptedDescriptor: Int32?
+    private var nextAddresses: ArraySlice<NetworkSocketAddress>?
+    private var firstDatagrams: [Data]
+    private var layers: [ProtocolLayer] = []
+    private var receives: [Receive] = []
+    private var sends: [Send] = []
+    private var segments: [Segment] = []
+    private var bufferedBytes = 0
+    private var endReceived = false
+    private var writeEnded = false
+    private var openContext: Context?
+    private var failure: NWError?
+    private var failureReported = false
+    private var datagramError: NWError?
+    private var isStopping = false
+    private var pumping = false
+    private var startedAt: TimeInterval = 0
+    private var connectedAt: TimeInterval = 0
+    private var readyAt: TimeInterval = 0
+    private var resolutions: [NWConnection.EstablishmentReport.Resolution] = []
+    private(set) var resolvedHost: String?
+    private var receivedContent: UInt64 = 0
+    private var sentContent: UInt64 = 0
+    private let tcpMetadata = NWProtocolTCP.Metadata()
+    private let udpMetadata = NWProtocolUDP.Metadata()
+    private let ipMetadata = NWProtocolIP.Metadata()
+
+    /* (how much an app that isn't receiving can have waiting before the socket is left alone) */
+    private static let bufferLimit = 512 * 1024
+    private static let onQueue = DispatchSpecificKey<ObjectIdentifier>()
+    private static let serial = DispatchQueue(label: "com.finch.network.connection.unused")
+
+    init(endpoint: NWEndpoint, parameters: NWParameters, acceptedSocket: Int32? = nil, firstDatagrams: [Data] = []) {
+        self.endpoint = endpoint
+        self.parameters = parameters
+        acceptedDescriptor = acceptedSocket
+        isServer = acceptedSocket != nil
+        self.firstDatagrams = firstDatagrams
+        queue = DispatchQueue(label: "com.finch.network.connection")
+        queue.setSpecific(key: Self.onQueue, value: ObjectIdentifier(self))
+    }
+
+    deinit { if let acceptedDescriptor { Darwin.close(acceptedDescriptor) } }
+
+    // MARK: What the app sees
+
+    var state: State { lock.withLock { _state } }
+    var userQueue: DispatchQueue? { lock.withLock { _userQueue } }
+    var stateHandler: (@Sendable (State) -> Void)? { get { lock.withLock { _stateHandler } } set { lock.withLock { _stateHandler = newValue } } }
+    var pathHandler: (@Sendable (NWPath) -> Void)? { get { lock.withLock { _pathHandler } } set { lock.withLock { _pathHandler = newValue } } }
+    var viabilityHandler: (@Sendable (Bool) -> Void)? { get { lock.withLock { _viabilityHandler } } set { lock.withLock { _viabilityHandler = newValue } } }
+    var betterPathHandler: (@Sendable (Bool) -> Void)? { get { lock.withLock { _betterPathHandler } } set { lock.withLock { _betterPathHandler = newValue } } }
+    var localEndpoint: NWEndpoint? { lock.withLock { _localEndpoint } }
+    var remoteEndpoint: NWEndpoint? { lock.withLock { _remoteEndpoint } }
+    var maximumDatagramSize: Int {
+        guard state == .ready, let localEndpoint else { return 1500 }
+        return datagramLimit(local: localEndpoint, isTCP: parameters.transport == .tcp)
+    }
+    var path: NWPath? {
+        let (local, remote) = lock.withLock { (_localEndpoint, _remoteEndpoint) }
+        guard let local else { return nil }
+        return state == .cancelled ? nil : NWPath.connected(local: local, remote: remote)
+    }
+
+    /* Calls the app back on its queue, in the order these are made. */
+    func notify(_ call: @escaping () -> Void) { (userQueue ?? Self.serial).async(execute: call) }
+
+    private func set(_ state: State) {
+        let handler = lock.withLock { () -> (@Sendable (State) -> Void)? in
+            _state = state
+            return _stateHandler
+        }
+        /* (what waits can only go on if the app still has it) */
+        switch state {
+        case .waiting, .failed, .cancelled: queue.async { [self] in if self.state == state { keepAlive = nil } }
+        default: break
+        }
+        notify { [self] in
+            handler?(state)
+            guard state == .cancelled else { return }
+            /* (handlers usually hold their connection; nothing calls them any more) */
+            lock.withLock {
+                _stateHandler = nil
+                _pathHandler = nil
+                _viabilityHandler = nil
+                _betterPathHandler = nil
+            }
+        }
+    }
+
+    // MARK: Starting
+
+    func start(queue userQueue: DispatchQueue) {
+        let begins = lock.withLock { () -> Bool in
+            guard _userQueue == nil, !_abandoned else { return false }
+            _userQueue = userQueue
+            return true
+        }
+        guard begins else { return }
+        queue.async { [self] in
+            keepAlive = self
+            connect()
+        }
+    }
+
+    func restart() {
+        queue.async { [self] in
+            guard case .waiting = state, !isStopping else { return }
+            keepAlive = self
+            connect()
+        }
+    }
+
+    private func connect() {
+        guard !isStopping else { return }
+        attempt += 1
+        startedAt = ProcessInfo.processInfo.systemUptime
+        resolutions = []
+        endReceived = false
+        writeEnded = false
+        failure = nil
+        failureReported = false
+        /* (as Apple's: the path comes first, then the state) */
+        notify { [self] in if let handler = pathHandler { handler(path ?? NWPath.toward(endpoint)) } }
+        set(.preparing)
+
+        guard !parameters.hasUnsupportedRoutingPolicy else { return fail(networkError(EOPNOTSUPP), permanently: true) }
+        /* (OpenSSL is built without QUIC, and Secure Transport here has no DTLS) */
+        if parameters.transport == .quic || parameters.applicationProtocols.contains(where: { $0 is NWProtocolQUIC.Options }) {
+            return fail(networkError(EPROTONOSUPPORT), permanently: true)
+        }
+        if parameters.transport == .udp && parameters.tlsOptions != nil { return fail(.tls(errSSLBadConfiguration), permanently: true) }
+
+        if let descriptor = acceptedDescriptor {
+            acceptedDescriptor = nil
+            adopt(SocketTransport(descriptor: descriptor, isDatagram: parameters.transport == .udp, queue: queue))
+            return
+        }
+        let current = attempt
+        let resolveStart = startedAt
+        resolve(endpoint, socketType: socketType, using: queue) { [weak self] result in
+            guard let self, self.attempt == current, !self.isStopping else { return }
+            self.resolvedHost = result.host
+            guard let first = result.addresses.first else {
+                /* (as Apple's: a name that resolves to nothing waits, with DNS's no-such-record) */
+                return self.fail(result.error ?? .dns(-65554))
+            }
+            if result.wasLookedUp, let preferred = networkEndpoint(for: first.storage) {
+                self.resolutions = [.init(source: .query, duration: ProcessInfo.processInfo.systemUptime - resolveStart,
+                                          endpointCount: result.addresses.count, successfulEndpoint: preferred, preferredEndpoint: preferred)]
+            }
+            self.tryAddresses(result.addresses[...], attempt: current, lastError: EHOSTUNREACH)
+        }
+    }
+
+    /* Gives up on the address being tried and goes on to the next. */
+    func tryNextEndpoint() {
+        queue.async { [self] in
+            guard state == .preparing, let next = nextAddresses else { return }
+            attempt += 1
+            transport?.close()
+            transport = nil
+            tryAddresses(next, attempt: attempt, lastError: ECANCELED)
+        }
+    }
+
+    private var socketType: Int32 {
+        switch parameters.transport {
+        case .udp: return SOCK_DGRAM
+        case .customIP: return SOCK_RAW
+        default: return SOCK_STREAM
+        }
+    }
+
+    private func tryAddresses(_ addresses: ArraySlice<NetworkSocketAddress>, attempt current: Int, lastError: Int32) {
+        guard attempt == current, !isStopping else { return }
+        guard let address = addresses.first else {
+            /* (as Apple's: a refusal, timeout or unreachable network waits for a better path or
+               a restart; other errors fail) */
+            let transient: Set<Int32> = [ECONNREFUSED, ETIMEDOUT, ENETUNREACH, EHOSTUNREACH, ENETDOWN, EHOSTDOWN, EADDRNOTAVAIL, ENOENT]
+            return fail(networkError(lastError), permanently: !transient.contains(lastError))
+        }
+        let rest = addresses.dropFirst()
+        nextAddresses = rest
+        let wire: Int32
+        switch parameters.transport {
+        case .udp: wire = IPPROTO_UDP
+        case let .customIP(number): wire = Int32(number)
+        default: wire = IPPROTO_TCP
+        }
+        let descriptor = socket(address.family, socketType, address.family == AF_UNIX ? 0 : wire)
+        guard descriptor >= 0 else { return tryAddresses(rest, attempt: current, lastError: errno) }
+        setSocketNonblocking(descriptor)
+        configureSocket(descriptor, parameters: parameters, family: address.family)
+        guard bindLocal(descriptor, family: address.family) else {
+            let code = errno
+            Darwin.close(descriptor)
+            return tryAddresses(rest, attempt: current, lastError: code)
+        }
+        let result = address.withSockaddr { Darwin.connect(descriptor, $0, address.length) }
+        let code = errno
+        /* (a connection that ends up waiting still tells which way it tried) */
+        lock.withLock {
+            _localEndpoint = socketEndpoint(descriptor, peer: false)
+            _remoteEndpoint = networkEndpoint(for: address.storage) ?? endpoint
+        }
+        let candidate = SocketTransport(descriptor: descriptor, isDatagram: parameters.transport != .tcp, queue: queue)
+        if result == 0 { return adopt(candidate) }
+        guard code == EINPROGRESS else {
+            candidate.close()
+            return tryAddresses(rest, attempt: current, lastError: code)
+        }
+        transport = candidate
+        candidate.waitUntilWritable { [weak self] in
+            guard let self, self.attempt == current, !self.isStopping else { return }
+            var error: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            _ = getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &error, &length)
+            if error == 0 { return self.adopt(candidate) }
+            self.transport = nil
+            candidate.close()
+            self.tryAddresses(rest, attempt: current, lastError: error)
+        }
+    }
+
+    private func bindLocal(_ descriptor: Int32, family: Int32) -> Bool {
+        guard let local = parameters.requiredLocalEndpoint else { return true }
+        guard let address = numericAddresses(for: local)?.first(where: { $0.family == family }) else {
+            errno = EADDRNOTAVAIL
+            return false
+        }
+        return address.withSockaddr { bind(descriptor, $0, address.length) } == 0
+    }
+
+    /* The socket is connected: put the protocols over it. */
+    private func adopt(_ socket: SocketTransport) {
+        transport = socket
+        connectedAt = ProcessInfo.processInfo.systemUptime
+        let local = socketEndpoint(socket.descriptor, peer: false), remote = socketEndpoint(socket.descriptor, peer: true)
+        lock.withLock {
+            _localEndpoint = local
+            _remoteEndpoint = remote ?? endpoint
+        }
+        socket.onRead = { [unowned self] in receiveFromSocket(Data($0)) }
+        socket.onEnd = { [unowned self] in
+            if let first = layers.first { first.receiveEnd() } else { deliverEnd(from: nil) }
+            serve()
+        }
+        socket.onError = { [unowned self] code, writing in
+            let error = networkError(code)
+            if socket.isDatagram {
+                datagramError = error
+                if writing || code == ECONNREFUSED { return }
+            }
+            fail(error)
+        }
+        layers = []
+        do {
+            for options in parameters.applicationProtocols.reversed() { layers.append(try makeLayer(options)) }
+        } catch {
+            return fail(error as? NWError ?? networkError(EPROTONOSUPPORT), permanently: true)
+        }
+        socket.startReading()
+        if let first = layers.first { startLayer(first) } else { becomeReady() }
+        let waiting = firstDatagrams
+        firstDatagrams = []
+        waiting.forEach { receiveFromSocket($0) }
+    }
+
+    private func makeLayer(_ options: NWProtocolOptions) throws -> ProtocolLayer {
+        switch options {
+        case let tls as NWProtocolTLS.Options: return try TLSLayer(core: self, options: tls)
+        case let webSocket as NWProtocolWebSocket.Options: return WebSocketLayer(core: self, options: webSocket)
+        case let framer as NWProtocolFramer.Options: return FramerLayer(core: self, options: framer)
+        default: throw networkError(EPROTONOSUPPORT)
+        }
+    }
+
+    /* A datagram the listener's socket took for this connection. */
+    func inject(_ data: Data) {
+        queue.async { [self] in
+            if transport != nil { receiveFromSocket(data) } else if state != .cancelled { firstDatagrams.append(data) }
+        }
+    }
+
+    /* A framer adds a protocol above itself, before it's ready. */
+    func insert(_ options: NWProtocolOptions, above layer: ProtocolLayer) throws {
+        guard !layer.isReady, let index = layers.firstIndex(where: { $0 === layer }) else { throw networkError(EINVAL) }
+        layers.insert(try makeLayer(options), at: index + 1)
+    }
+
+    private func startLayer(_ layer: ProtocolLayer) {
+        layer.startedAt = ProcessInfo.processInfo.systemUptime
+        layer.start()
+        transport?.flush()
+    }
+
+    func layerIsReady(_ layer: ProtocolLayer) {
+        guard failure == nil, let index = layers.firstIndex(where: { $0 === layer }) else { return }
+        if index + 1 < layers.count { startLayer(layers[index + 1]) } else { becomeReady() }
+    }
+
+    private func becomeReady() {
+        guard state == .preparing, !isStopping else { return }
+        readyAt = ProcessInfo.processInfo.systemUptime
+        set(.ready)
+        notify { [self] in viabilityHandler?(true) }
+        pump()
+        serve()
+    }
+
+    // MARK: Between the layers
+
+    var transportMetadata: [NWProtocolMetadata] {
+        switch parameters.transport {
+        case .udp: return [udpMetadata]
+        case .customIP: return [ipMetadata]
+        default: return [tcpMetadata]
+        }
+    }
+    private lazy var socketStreamContext = Context(identifier: "socket", priority: 0, isFinal: true, metadata: transportMetadata)
+    private lazy var datagramContext = Context(identifier: "socket", priority: 0, isFinal: false, metadata: transportMetadata)
+
+    private func receiveFromSocket(_ data: Data) {
+        let isDatagram = transport?.isDatagram == true
+        if let first = layers.first { first.receive(data, complete: isDatagram) }
+        else { deliver(data, context: isDatagram ? datagramContext : socketStreamContext, complete: isDatagram, from: nil) }
+        transport?.flush()
+        serve()
+    }
+
+    private func above(_ layer: ProtocolLayer?) -> ProtocolLayer? {
+        guard let layer else { return layers.first }
+        guard let index = layers.firstIndex(where: { $0 === layer }), index + 1 < layers.count else { return nil }
+        return layers[index + 1]
+    }
+    private func below(_ layer: ProtocolLayer) -> ProtocolLayer? {
+        guard let index = layers.firstIndex(where: { $0 === layer }), index > 0 else { return nil }
+        return layers[index - 1]
+    }
+
+    func deliver(_ data: Data, context: Context, complete: Bool, from layer: ProtocolLayer?) {
+        if let next = above(layer) { return next.receive(data, complete: complete) }
+        bufferedBytes += data.count
+        receivedContent += UInt64(data.count)
+        if let last = segments.last, last.context === context, !last.isComplete {
+            segments[segments.count - 1].data.append(data)
+            segments[segments.count - 1].isComplete = complete
+        } else {
+            segments.append(Segment(data: data, context: context, isComplete: complete))
+        }
+    }
+
+    func deliverEnd(from layer: ProtocolLayer?) {
+        if let next = above(layer) { return next.receiveEnd() }
+        guard !endReceived else { return }
+        endReceived = true
+        let isStream = !(layers.last?.deliversMessages ?? (transport?.isDatagram == true))
+        if let last = segments.last, !last.isComplete { segments[segments.count - 1].isComplete = true; if isStream { return } }
+        segments.append(Segment(data: Data(), context: isStream ? layers.last?.streamContext ?? socketStreamContext : .finalMessage, isComplete: true))
+    }
+
+    func write(_ data: Data, complete: Bool, from layer: ProtocolLayer) {
+        if let next = below(layer) {
+            do { try next.send(data, context: .defaultMessage, complete: complete) }
+            catch { fail(error as? NWError ?? networkError(EIO)) }
+        } else {
+            transport?.write(data)
+        }
+    }
+
+    func writeEnd(from layer: ProtocolLayer) {
+        if let next = below(layer) { next.sendEnd() } else { transport?.writeEnd() }
+    }
+
+    /* Work a layer started itself (a timer, an async block) has finished. */
+    func settle() {
+        transport?.flush()
+        serve()
+    }
+
+    // MARK: Sending
+
+    func send(content: Data?, context: Context, isComplete: Bool, completion: ((NWError?) -> Void)?) {
+        queue.async { [self] in
+            if isStopping || state == .cancelled { return notify { completion?(networkError(ECANCELED)) } }
+            if failure != nil, case .failed = state { return notify { completion?(networkError(ENOTCONN)) } }
+            sends.append(Send(content: content, context: context, isComplete: isComplete, completion: completion))
+            pump()
+        }
+    }
+
+    private func pump() {
+        guard !pumping else { return }
+        pumping = true
+        defer { pumping = false }
+        let hasMessages = layers.last?.deliversMessages ?? false
+        while state == .ready, !isStopping, !sends.isEmpty {
+            /* (one message at a time: another waits until the open one is complete) */
+            var index = 0
+            if hasMessages, let openContext {
+                guard let next = sends.firstIndex(where: { $0.context === openContext }) else { break }
+                index = next
+            }
+            let item = sends.remove(at: index)
+            openContext = item.isComplete ? nil : item.context
+            let completion = item.completion
+            guard !writeEnded else {
+                notify { completion?(networkError(EPIPE)) }
+                continue
+            }
+            let content = item.content ?? Data()
+            if let top = layers.last {
+                if item.content != nil || hasMessages {
+                    do { try top.send(content, context: item.context, complete: item.isComplete) }
+                    catch {
+                        let error = error as? NWError ?? networkError(EIO)
+                        failing(error)
+                        notify { completion?(error) }
+                        return finishFailing(error)
+                    }
+                }
+            } else if item.content != nil {
+                transport?.write(content)
+            }
+            guard failure == nil else { return notify { completion?(networkError(ENOTCONN)) } }
+            sentContent += UInt64(content.count)
+            if item.isComplete && item.context.isFinal && transport?.isDatagram != true {
+                writeEnded = true
+                if let top = layers.last { top.sendEnd() } else { transport?.writeEnd() }
+            }
+            pendingCompletions += 1
+            let written = SendMarker(completion)
+            markers.append(written)
+            transport?.whenWritten { [unowned self] in
+                pendingCompletions -= 1
+                markers.removeFirst()
+                if let completion = written.take() { notify { completion(nil) } }
+            }
+        }
+        transport?.flush()
+    }
+
+    private final class SendMarker {
+        private var completion: ((NWError?) -> Void)?
+        init(_ completion: ((NWError?) -> Void)?) { self.completion = completion }
+        func take() -> ((NWError?) -> Void)? { defer { completion = nil }; return completion }
+    }
+    private var pendingCompletions = 0
+    private var markers: [SendMarker] = []
+
+    private func endSends(_ error: NWError) {
+        let unfinished = markers.compactMap { $0.take() } + sends.compactMap(\.completion)
+        markers = []
+        sends = []
+        openContext = nil
+        unfinished.forEach { completion in notify { completion(error) } }
+    }
+
+    // MARK: Receiving
+
+    func receive(minimum: Int, maximum: Int, wholeMessage: Bool, completion: @escaping ReceiveCompletion) {
+        queue.async { [self] in
+            if isStopping || state == .cancelled { return notify { completion(nil, nil, false, networkError(ECANCELED)) } }
+            receives.append(Receive(minimum: max(1, min(minimum, maximum)), maximum: max(1, maximum), wholeMessage: wholeMessage, completion: completion))
+            serve()
+        }
+    }
+
+    private func serve() {
+        while let next = receives.first {
+            guard var segment = segments.first else {
+                if case .failed = state {
+                    let error = failureReported ? networkError(ENOTCONN) : failure ?? networkError(ENOTCONN)
+                    let first = !failureReported
+                    failureReported = true
+                    receives.removeFirst()
+                    notify { next.completion(nil, .finalMessage, first, error) }
+                    continue
+                }
+                guard endReceived else { break }
+                receives.removeFirst()
+                notify { next.completion(nil, nil, false, networkError(ENODATA)) }
+                continue
+            }
+            guard state != .preparing, state != .setup else { break }
+            let hasFailed = failure != nil
+            let count = segment.data.count
+            /* (another message has begun, though this one was never finished) */
+            let isAbandoned = segments.count > 1 && !segment.isComplete
+            if isAbandoned && count == 0 {
+                segments.removeFirst()
+                continue
+            }
+            if !segment.isComplete && !hasFailed && !isAbandoned {
+                if count == 0 || next.wholeMessage || count < next.minimum { break }
+            }
+            let taken = min(count, next.maximum)
+            let content = taken == 0 ? nil : Data(segment.data.prefix(taken))
+            let isComplete = segment.isComplete && taken == count
+            if isComplete || ((hasFailed || isAbandoned) && taken == count) {
+                segments.removeFirst()
+            } else {
+                segment.data = taken == count ? Data() : segment.data.dropFirst(taken)
+                segments[0] = segment
+            }
+            bufferedBytes -= taken
+            receives.removeFirst()
+            /* (what came whole is delivered as usual; the error comes with the part, or after) */
+            let isCut = hasFailed && !segment.isComplete && taken == count
+            if isCut { failureReported = true }
+            let error = isCut ? failure : nil
+            let context = segment.context
+            notify { next.completion(content, context, isComplete || isCut, error) }
+        }
+        transport?.isPaused = receives.isEmpty && bufferedBytes > Self.bufferLimit
+    }
+
+    private func endReceives(context: Context?, complete: Bool, error: NWError?) {
+        let pending = receives
+        receives = []
+        pending.forEach { item in notify { item.completion(nil, context, complete, error) } }
+    }
+
+    // MARK: Ending
+
+    /* Something went wrong. Before it's ready, a connection the app opened waits; an accepted
+       one, or a ready one, fails. */
+    func fail(_ error: NWError, permanently: Bool = false) {
+        guard failure == nil, !isStopping else { return }
+        failing(error, permanently: permanently)
+        finishFailing(error, permanently: permanently)
+    }
+
+    private func failing(_ error: NWError, permanently: Bool = false) {
+        guard failure == nil else { return }
+        failure = error
+        transport?.flush()
+        if !receives.isEmpty, segments.isEmpty {
+            failureReported = true
+            endReceives(context: .finalMessage, complete: true, error: error)
+        }
+    }
+
+    private func finishFailing(_ error: NWError, permanently: Bool = false) {
+        let waits = state == .preparing && !isServer && !permanently
+        tearDown(error)
+        if waits {
+            segments = []
+            bufferedBytes = 0
+            return set(.waiting(error))
+        }
+        endSends(networkError(ENOTCONN))
+        set(.failed(error))
+        serve()
+    }
+
+    private func tearDown(_ error: NWError?, reset: Bool = false) {
+        attempt += 1
+        let ended = layers
+        layers = []
+        ended.reversed().forEach { $0.finish(error) }
+        transport?.close(reset: reset)
+        transport = nil
+        if let acceptedDescriptor { Darwin.close(acceptedDescriptor) }
+        acceptedDescriptor = nil
+    }
+
+    func cancel(force: Bool = false) {
+        let started = lock.withLock { () -> Bool in
+            if _userQueue == nil { _abandoned = true }
+            return _userQueue != nil
+        }
+        queue.async { [self] in
+            guard started else {
+                /* (as Apple's: one never started just stops; nothing is called) */
+                receives = []
+                sends = []
+                return
+            }
+            guard state != .cancelled, force || !isStopping else { return }
+            let wasStopping = isStopping
+            isStopping = true
+            if force || wasStopping || failure != nil || state != .ready { return finishCancelling(force: force) }
+            stopLayers(layers.count - 1)
+        }
+    }
+
+    private func stopLayers(_ index: Int) {
+        guard index >= 0, index < layers.count else { return finishCancelling(force: false) }
+        layers[index].stop { [self] in
+            guard state != .cancelled else { return }
+            transport?.flush()
+            stopLayers(index - 1)
+        }
+    }
+
+    private func finishCancelling(force: Bool) {
+        guard state != .cancelled else { return }
+        let wasReady = state == .ready
+        tearDown(networkError(ECANCELED), reset: force && wasReady)
+        endSends(networkError(ECANCELED))
+        if wasReady && !force { endReceives(context: .finalMessage, complete: true, error: datagramError) }
+        else { endReceives(context: nil, complete: false, error: networkError(ECANCELED)) }
+        segments = []
+        bufferedBytes = 0
+        set(.cancelled)
+    }
+
+    // MARK: Reports and metadata
+
+    /* Waits for the connection's queue, which never blocks. (A framer's code is on it already.) */
+    private func onQueue<T>(_ body: () -> T) -> T {
+        DispatchQueue.getSpecific(key: Self.onQueue) == ObjectIdentifier(self) ? body() : queue.sync(execute: body)
+    }
+    func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? {
+        onQueue {
+            guard state == .ready else { return nil }
+            if let transport, definition == NWProtocolTCP.definition, parameters.transport == .tcp {
+                var value: Int32 = 0
+                if ioctl(transport.descriptor, UInt(FIONREAD_), &value) == 0 { tcpMetadata.availableReceiveBuffer = UInt32(max(0, value)) }
+                var length = socklen_t(MemoryLayout<Int32>.size)
+                if getsockopt(transport.descriptor, SOL_SOCKET, SO_NWRITE, &value, &length) == 0 { tcpMetadata.availableSendBuffer = UInt32(max(0, value)) }
+                return tcpMetadata
+            }
+            if definition == NWProtocolUDP.definition, parameters.transport == .udp { return udpMetadata }
+            return layers.last { !($0 is FramerLayer) && $0.metadata?.definition == definition }?.metadata
+        }
+    }
+
+    func establishmentReport(_ completion: @escaping (NWConnection.EstablishmentReport?) -> Void) {
+        queue.async { [self] in
+            guard readyAt > 0 else { return completion(nil) }
+            var handshakes: [NWConnection.EstablishmentReport.Handshake] = []
+            if parameters.transport == .tcp {
+                let duration = max(0, connectedAt - startedAt)
+                handshakes.append(.init(definition: NWProtocolTCP.definition, handshakeDuration: duration, handshakeRTT: duration))
+            }
+            for layer in layers {
+                guard let definition = (layer as? FramerLayer)?.framerOptions.protocolDefinition ?? layer.metadata?.definition else { continue }
+                let duration = max(0, layer.readyAt - layer.startedAt)
+                handshakes.append(.init(definition: definition, handshakeDuration: duration, handshakeRTT: 0))
+            }
+            completion(.init(duration: readyAt - startedAt, attemptStartedAfterInterval: 0, previousAttemptCount: 0, usedProxy: false,
+                             proxyConfigured: false, proxyEndpoint: nil, resolutions: resolutions, handshakes: handshakes))
+        }
+    }
+
+    struct Counters {
+        var date: TimeInterval = 0
+        var receivedContent: UInt64 = 0, sentContent: UInt64 = 0
+        var tcp: tcp_connection_info?
+        var receivedBytes: UInt64 = 0, sentBytes: UInt64 = 0
+    }
+
+    func counters(_ completion: @escaping (Counters) -> Void) {
+        queue.async { [self] in
+            var counters = Counters(date: ProcessInfo.processInfo.systemUptime, receivedContent: receivedContent, sentContent: sentContent)
+            if let transport {
+                counters.receivedBytes = transport.receivedBytes
+                counters.sentBytes = transport.sentBytes
+                if parameters.transport == .tcp {
+                    var info = tcp_connection_info()
+                    var length = socklen_t(MemoryLayout<tcp_connection_info>.size)
+                    if getsockopt(transport.descriptor, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &length) == 0 { counters.tcp = info }
+                }
+            }
+            completion(counters)
+        }
+    }
+}
+
+private let FIONREAD_: UInt32 = 0x4004_667f
+
+// MARK: - TLS
+
+private typealias TLSRead = @convention(c) (UnsafeRawPointer, UnsafeMutableRawPointer, UnsafeMutablePointer<Int>) -> Int32
+private typealias TLSWrite = @convention(c) (UnsafeRawPointer, UnsafeRawPointer, UnsafeMutablePointer<Int>) -> Int32
+
+@_silgen_name("SSLCreateContext")
+private func tlsCreate(_ allocator: CFAllocator?, _ side: Int32, _ type: Int32) -> UnsafeMutableRawPointer?
+@_silgen_name("SSLSetIOFuncs")
+private func tlsSetIO(_ context: UnsafeMutableRawPointer, _ read: TLSRead, _ write: TLSWrite) -> Int32
+@_silgen_name("SSLSetConnection")
+private func tlsSetConnection(_ context: UnsafeMutableRawPointer, _ connection: UnsafeRawPointer?) -> Int32
+@_silgen_name("SSLHandshake")
+private func tlsHandshake(_ context: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("SSLWrite")
+private func tlsWrite(_ context: UnsafeMutableRawPointer, _ data: UnsafeRawPointer?, _ length: Int, _ processed: UnsafeMutablePointer<Int>) -> Int32
+@_silgen_name("SSLRead")
+private func tlsRead(_ context: UnsafeMutableRawPointer, _ data: UnsafeMutableRawPointer, _ length: Int, _ processed: UnsafeMutablePointer<Int>) -> Int32
+@_silgen_name("_FinchSSLEndWriting")
+private func tlsEndWriting(_ context: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("_FinchSecProtocolOptionsApply")
+private func tlsApply(_ options: sec_protocol_options_t, _ context: UnsafeMutableRawPointer, _ serverName: UnsafePointer<CChar>?) -> Int32
+@_silgen_name("_FinchSecProtocolOptionsApplyServer")
+private func tlsApplyServer(_ options: sec_protocol_options_t, _ context: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("_FinchSecProtocolOptionsVerifyPeerAsync")
+private func tlsVerify(_ options: sec_protocol_options_t, _ metadata: sec_protocol_metadata_t, _ context: UnsafeMutableRawPointer,
+                       _ decided: @escaping @convention(block) (Bool) -> Void) -> Bool
+@_silgen_name("_FinchSecProtocolSetResumeHandler")
+private func tlsSetResume(_ context: UnsafeMutableRawPointer, _ resume: (@convention(block) () -> Void)?)
+@_silgen_name("_FinchSecProtocolMetadataPopulate")
+private func tlsPopulate(_ metadata: sec_protocol_metadata_t, _ context: UnsafeMutableRawPointer, _ serverName: UnsafePointer<CChar>?) -> Int32
+
+private let tlsReadBuffer: TLSRead = { connection, data, length in
+    Unmanaged<TLSLayer>.fromOpaque(connection).takeUnretainedValue().take(into: data, length)
+}
+private let tlsWriteBuffer: TLSWrite = { connection, data, length in
+    let layer = Unmanaged<TLSLayer>.fromOpaque(connection).takeUnretainedValue()
+    layer.core.write(Data(bytes: data, count: length.pointee), complete: false, from: layer)
+    return noErr
+}
+
+/* TLS, by Secure Transport over buffers: the socket's data in, records out. */
+final class TLSLayer: ProtocolLayer {
+    private let options: NWProtocolTLS.Options
+    private let context: UnsafeMutableRawPointer
+    private let tls = NWProtocolTLS.Metadata()
+    private var input = Data()
+    private var inputEnded = false
+    private var endDelivered = false
+    private var isDeciding = false
+    private var isFinished = false
+
+    init(core: ConnectionCore, options: NWProtocolTLS.Options) throws {
+        guard let context = tlsCreate(nil, core.isServer ? 0 : 1, 0) else { throw NWError.tls(errSecAllocate) }
+        self.options = options
+        self.context = context
+        super.init(core: core, name: "tls")
+        var status = tlsSetIO(context, tlsReadBuffer, tlsWriteBuffer)
+        if status == noErr { status = tlsSetConnection(context, Unmanaged.passUnretained(self).toOpaque()) }
+        if status == noErr {
+            if core.isServer {
+                status = tlsApply(options.securityProtocolOptions, context, nil)
+                if status == noErr { status = tlsApplyServer(options.securityProtocolOptions, context) }
+            } else if let name = core.resolvedHost {
+                status = name.withCString { tlsApply(options.securityProtocolOptions, context, $0) }
+            } else {
+                status = errSSLBadConfiguration
+            }
+        }
+        guard status == noErr else { throw NWError.tls(status) }
+        let queue = core.queue
+        tlsSetResume(context) { [weak self] in queue.async { self?.resume() } }
+    }
+
+    deinit {
+        tlsSetResume(context, nil)
+        Unmanaged<AnyObject>.fromOpaque(context).release()
+    }
+
+    override var metadata: NWProtocolMetadata? { tls }
+
+    fileprivate func take(into data: UnsafeMutableRawPointer, _ length: UnsafeMutablePointer<Int>) -> Int32 {
+        let count = min(length.pointee, input.count)
+        let wanted = length.pointee
+        length.pointee = count
+        if count > 0 {
+            input.copyBytes(to: UnsafeMutableRawBufferPointer(start: data, count: count), count: count)
+            input = count == input.count ? Data() : input.dropFirst(count)
+        }
+        if count == wanted { return noErr }
+        return inputEnded ? errSSLClosedGraceful : errSSLWouldBlock
+    }
+
+    private func resume() {
+        guard !isFinished else { return }
+        step()
+        core.settle()
+    }
+
+    override func start() { step() }
+
+    private func step() {
+        guard !isReady, !isDeciding, !isFinished else { return }
+        let status = tlsHandshake(context)
+        switch status {
+        case noErr:
+            _ = tlsPopulate(tls.securityProtocolMetadata, context, nil)
+            markReady()
+            if !isFinished { drain() }
+        case errSSLWouldBlock:
+            break
+        case errSSLPeerAuthCompleted:
+            _ = tlsPopulate(tls.securityProtocolMetadata, context, nil)
+            isDeciding = true
+            let queue = core.queue
+            let asked = tlsVerify(options.securityProtocolOptions, tls.securityProtocolMetadata, context) { [weak self] accepted in
+                queue.async {
+                    guard let self, !self.isFinished, self.isDeciding else { return }
+                    self.isDeciding = false
+                    if accepted { self.resume() } else { self.core.fail(.tls(errSSLXCertChainInvalid), permanently: true) }
+                }
+            }
+            if !asked {
+                isDeciding = false
+                /* (a client that needn't give a certificate gave none) */
+                if core.isServer { step() } else { core.fail(.tls(errSSLXCertChainInvalid), permanently: true) }
+            }
+        default:
+            core.fail(.tls(status), permanently: true)
+        }
+    }
+
+    override func receive(_ data: Data, complete: Bool) {
+        input.append(data)
+        if isReady { drain() } else { step() }
+    }
+
+    override func receiveEnd() {
+        inputEnded = true
+        if isReady { drain() } else { step() }
+    }
+
+    private func drain() {
+        while !isFinished, !endDelivered {
+            var processed = 0
+            var chunk = Data(count: 32_768)
+            let status = chunk.withUnsafeMutableBytes { tlsRead(context, $0.baseAddress!, $0.count, &processed) }
+            if processed > 0 { core.deliver(chunk.prefix(processed), context: streamContext, complete: false, from: self) }
+            if status == noErr { continue }
+            if status == errSSLWouldBlock { break }
+            /* (a stream that ends without TLS's own goodbye still just ends) */
+            if status == errSSLClosedGraceful || (inputEnded && (status == errSSLClosedAbort || status == errSSLClosedNoNotify)) {
+                endDelivered = true
+                core.deliverEnd(from: self)
+            } else {
+                core.fail(.tls(status))
+            }
+            break
+        }
+    }
+
+    override func send(_ data: Data, context: NWConnection.ContentContext, complete: Bool) throws {
+        guard !data.isEmpty else { return }
+        var processed = 0
+        let status = data.withUnsafeBytes { tlsWrite(self.context, $0.baseAddress, $0.count, &processed) }
+        guard status == noErr else { throw NWError.tls(status) }
+    }
+
+    override func sendEnd() {
+        _ = tlsEndWriting(context)
+        super.sendEnd()
+    }
+    override func stop(_ done: @escaping () -> Void) {
+        _ = tlsEndWriting(context)
+        done()
+    }
+    override func finish(_ error: NWError?) { isFinished = true }
+}

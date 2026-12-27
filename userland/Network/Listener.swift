@@ -41,17 +41,35 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         public let name: String?
         public let type: String
         public let domain: String?
-        public let txtRecord: Data?
+        public private(set) var txtRecord: Data?
         public var noAutoRename = false
+        let isApplicationService: Bool
 
         public init(name: String? = nil, type: String, domain: String? = nil, txtRecord: Data? = nil) {
             self.name = name
             self.type = type
             self.domain = domain
             self.txtRecord = txtRecord
+            isApplicationService = false
+        }
+        public init(name: String? = nil, type: String, domain: String? = nil, txtRecord: NWTXTRecord) {
+            self.init(name: name, type: type, domain: domain, txtRecord: txtRecord.data)
+        }
+        public init(applicationService: String) {
+            name = nil
+            type = applicationService
+            domain = nil
+            isApplicationService = true
         }
 
-        public var debugDescription: String { "\(name ?? "").\(type)\(domain ?? "local.")" }
+        public var txtRecordObject: NWTXTRecord? {
+            get { txtRecord.map { NWTXTRecord($0) } }
+            set { txtRecord = newValue?.data }
+        }
+
+        public var debugDescription: String {
+            "\(name ?? "*").\(type).\(domain ?? "*")" + (txtRecord.map { " <\($0.count) bytes of txt>" } ?? "")
+        }
     }
 
     public enum ServiceRegistrationChange: Sendable {
@@ -77,16 +95,31 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     private var boundPort: NWEndpoint.Port?
     private var connectionLimit = Int.max
     private var acceptSuspended = false
+    /* From start until it has ended, though the app may have let go of it. */
+    private var keepAlive: NWListener?
+    /* UDP: the connection for each peer, so datagrams that reach the listener's socket before
+       the peer has one of its own still go to it. */
+    private var peers: [NWEndpoint: WeakConnection] = [:]
+    private struct WeakConnection { weak var core: ConnectionCore? }
 
     public static let InfiniteConnectionLimit = Int.max
 
     public init(using parameters: NWParameters, on port: NWEndpoint.Port = .any) throws {
-        guard parameters.transport == .tcp else { throw NWError.posix(POSIXErrorCode(rawValue: EPROTOTYPE) ?? .EIO) }
+        guard parameters.transport == .tcp || parameters.transport == .udp else { throw networkError(EPROTONOSUPPORT) }
+        guard parameters.transport == .tcp || parameters.tlsOptions == nil else { throw NWError.tls(errSSLBadConfiguration) }
         guard !parameters.hasUnsupportedRoutingPolicy else { throw networkError(EOPNOTSUPP) }
-        guard parameters.tlsOptions == nil else { throw NWError.tls(errSSLBadConfiguration) }
         self.parameters = parameters
         requestedPort = port
+        boundPort = .any
     }
+
+    /* Listens for an application service; other devices' copies of the app find it by name. */
+    public convenience init(applicationService name: String, using parameters: NWParameters = .applicationService) throws {
+        try self.init(service: Service(applicationService: name), using: parameters)
+    }
+
+    /* A socket launchd made for this job. (Finch's launchd hands none out by key yet.) */
+    public convenience init?(launchd key: String, using parameters: NWParameters) { return nil }
 
     public convenience init(service: Service, using parameters: NWParameters) throws {
         try self.init(using: parameters, on: .any)
@@ -143,10 +176,10 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         let shouldStart = lock.withLock { () -> Bool in
             guard currentState == .setup, workQueue == nil else { return false }
             workQueue = queue
+            keepAlive = self
             return true
         }
         guard shouldStart else { return }
-        transition(to: .waiting(NWError.posix(.EINPROGRESS)))
         queue.async { [weak self] in self?.openListener() }
     }
 
@@ -180,24 +213,51 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         transition(to: .cancelled)
     }
 
-    public var debugDescription: String { "NWListener(\(port?.rawValue ?? 0), \(listenerStateName(state)))" }
+    private let number = NWListener.nextNumber()
+    private static let numbers = NSLock()
+    nonisolated(unsafe) private static var lastNumber = 0
+    private static func nextNumber() -> Int {
+        numbers.withLock {
+            lastNumber += 1
+            return lastNumber
+        }
+    }
+
+    public var debugDescription: String {
+        let path = state == .ready ? NWPath.current().debugDescription : "<NULL>"
+        return "[L\(number) \(listenerStateName(state)), local endpoint: <NULL>, parameters: \(listeningParameters), port: \(port?.rawValue ?? 0), " +
+            "path \(path), service: \(service?.debugDescription ?? "<NULL>")]"
+    }
+
+    private var listeningParameters: String {
+        let shown = parameters.copy()
+        if shown.requiredLocalEndpoint == nil { shown.requiredLocalEndpoint = .hostPort(host: .ipv6(.any), port: requestedPort) }
+        return shown.debugDescription.replacingOccurrences(of: ", attribution:", with: ", definite, attribution:") + ", server"
+    }
 
     private func openListener() {
         var chosenError: Int32 = EADDRNOTAVAIL
         for address in listenerAddresses() {
-            let protocolType = address.family == AF_UNIX ? 0 : IPPROTO_TCP
-            let fd = socket(address.family, SOCK_STREAM, protocolType)
+            let isDatagram = parameters.transport == .udp
+            let protocolType = address.family == AF_UNIX ? 0 : isDatagram ? IPPROTO_UDP : IPPROTO_TCP
+            let fd = socket(address.family, isDatagram ? SOCK_DGRAM : SOCK_STREAM, protocolType)
             guard fd >= 0 else { chosenError = errno; continue }
-            configureSocket(fd, parameters: parameters, reuse: true, family: address.family)
+            configureSocket(fd, parameters: parameters, family: address.family)
+            if address.family == AF_INET6 {
+                var both: Int32 = 0
+                _ = setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &both, socklen_t(MemoryLayout<Int32>.size))
+            }
             let result = withUnsafePointer(to: address.storage) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, address.length) }
             }
-            guard result == 0, listen(fd, SOMAXCONN) == 0 else {
+            guard result == 0, isDatagram || listen(fd, SOMAXCONN) == 0 else {
                 chosenError = errno
                 Darwin.close(fd)
                 continue
             }
             setSocketNonblocking(fd)
+            /* (each UDP peer gets a socket of its own on this port) */
+            if isDatagram { Self.allowSharing(fd) }
             guard let local = socketEndpoint(fd, peer: false) else {
                 chosenError = EADDRNOTAVAIL
                 Darwin.close(fd)
@@ -234,11 +294,17 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     private func listenerAddresses() -> [NetworkSocketAddress] {
         if let local = parameters.requiredLocalEndpoint {
-            return networkAddresses(for: local, socketType: Int32(SOCK_STREAM))
+            if case let .hostPort(host, port) = local.resolved, port == .any { return numericAddresses(for: .hostPort(host: host, port: requestedPort)) ?? [] }
+            return numericAddresses(for: local) ?? []
         }
-        let endpoint = NWEndpoint.hostPort(host: "0.0.0.0", port: requestedPort)
-        let addresses = networkAddresses(for: endpoint, socketType: Int32(SOCK_STREAM))
-        return addresses.isEmpty ? networkAddresses(for: .hostPort(host: "::", port: requestedPort), socketType: Int32(SOCK_STREAM)) : addresses
+        /* (one socket takes both families; IPv4 alone if there's no IPv6) */
+        let hosts: [NWEndpoint.Host] = parameters.ipOptions.version == .v4 ? [.ipv4(.any)] : [.ipv6(.any), .ipv4(.any)]
+        return hosts.flatMap { numericAddresses(for: .hostPort(host: $0, port: requestedPort)) ?? [] }
+    }
+
+    private static func allowSharing(_ descriptor: Int32) {
+        var one: Int32 = 1
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_REUSEPORT, &one, socklen_t(MemoryLayout<Int32>.size))
     }
 
     private func beginAccepting(_ fd: Int32) {
@@ -251,6 +317,8 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     private func beginServiceRegistration() {
         guard state == .ready, let service, let queue, let port else { return }
+        /* (application services go over a system daemon Finch hasn't got) */
+        guard !service.isApplicationService else { return transition(to: .failed(networkError(EOPNOTSUPP))) }
         let txt = service.txtRecord ?? Data()
         guard txt.count <= Int(UInt16.max) else { transition(to: .failed(networkError(EINVAL))); return }
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -320,6 +388,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             return (descriptor, acceptSource, true)
         }
         guard fd >= 0, canAccept else { return }
+        if parameters.transport == .udp { return acceptDatagrams(fd) }
         while true {
             var peer = sockaddr_storage()
             var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
@@ -327,54 +396,138 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.accept(fd, $0, &length) }
             }
             if accepted < 0 {
-                if errno == EINTR { continue }
+                if errno == EINTR || errno == ECONNABORTED { continue }
+                if errno == EMFILE || errno == ENFILE { pauseAccepting() }
                 return
             }
             if parameters.acceptLocalOnly && !isOnLocalLink(peer) {
                 Darwin.close(accepted)
                 continue
             }
-            let (allowed, shouldSuspend) = lock.withLock { () -> (Bool, Bool) in
-                guard connectionLimit > 0 else {
-                    let shouldSuspend = !acceptSuspended
-                    if shouldSuspend { acceptSuspended = true }
-                    return (false, shouldSuspend)
-                }
-                if connectionLimit != Self.InfiniteConnectionLimit { connectionLimit -= 1 }
-                let shouldSuspend = connectionLimit == 0 && !acceptSuspended
-                if shouldSuspend { acceptSuspended = true }
-                return (true, shouldSuspend)
-            }
-            if shouldSuspend { source?.suspend() }
-            guard allowed else {
+            guard takeFromLimit() else {
                 Darwin.close(accepted)
-                if shouldSuspend { return }
-                continue
+                return
             }
             setSocketNonblocking(accepted)
             configureSocket(accepted, parameters: parameters, family: Int32(peer.ss_family))
-            let endpoint = networkEndpoint(for: peer) ?? .unix(path: "")
-            let connection = NWConnection(acceptedSocket: accepted, endpoint: endpoint, using: parameters.copy())
-            lock.withLock { connectionHandler }?(connection)
-            if shouldSuspend { return }
+            deliver(ConnectionCore(endpoint: networkEndpoint(for: peer) ?? .unix(path: ""), parameters: parameters.copy(), acceptedSocket: accepted))
+            if lock.withLock({ acceptSuspended }) { return }
         }
+    }
+
+    private func deliver(_ core: ConnectionCore) {
+        guard let handler = lock.withLock({ connectionHandler }) else { return }
+        handler(NWConnection(core: core))
+    }
+
+    /* One more connection, if the app's limit allows; accepting stops when it's used up. */
+    private func takeFromLimit() -> Bool {
+        let (allowed, source) = lock.withLock { () -> (Bool, DispatchSourceRead?) in
+            let allowed = connectionLimit > 0
+            if allowed && connectionLimit != Self.InfiniteConnectionLimit { connectionLimit -= 1 }
+            guard connectionLimit == 0, !acceptSuspended else { return (allowed, nil) }
+            acceptSuspended = true
+            return (allowed, acceptSource)
+        }
+        source?.suspend()
+        return allowed
+    }
+
+    /* Out of descriptors: the socket stays readable, so look again in a moment. */
+    private func pauseAccepting() {
+        let source = lock.withLock { () -> DispatchSourceRead? in
+            guard !acceptSuspended, let acceptSource else { return nil }
+            acceptSuspended = true
+            return acceptSource
+        }
+        guard let source, let queue else { return }
+        source.suspend()
+        queue.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            let resumes = self.lock.withLock { () -> Bool in
+                guard self.acceptSuspended, self.connectionLimit > 0, self.acceptSource === source else { return false }
+                self.acceptSuspended = false
+                return true
+            }
+            if resumes { source.resume() }
+        }
+    }
+
+    private func acceptDatagrams(_ fd: Int32) {
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            var peer = sockaddr_storage()
+            var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let count = withUnsafeMutablePointer(to: &peer) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            guard let endpoint = networkEndpoint(for: peer), !parameters.acceptLocalOnly || isOnLocalLink(peer) else { continue }
+            let data = Data(buffer.prefix(count))
+            if let core = lock.withLock({ peers[endpoint]?.core }), core.state != .cancelled {
+                core.inject(data)
+                continue
+            }
+            guard takeFromLimit() else { return }
+            guard let descriptor = connectedSocket(to: endpoint) else { continue }
+            let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy(), acceptedSocket: descriptor, firstDatagrams: [data])
+            lock.withLock {
+                if peers.count >= 256 { peers = peers.filter { $0.value.core != nil } }
+                peers[endpoint] = WeakConnection(core: core)
+            }
+            deliver(core)
+            if lock.withLock({ acceptSuspended }) { return }
+        }
+    }
+
+    /* A socket on the listener's port that only the one peer's datagrams reach. */
+    private func connectedSocket(to endpoint: NWEndpoint) -> Int32? {
+        guard let address = numericAddresses(for: endpoint)?.first, let port else { return nil }
+        let descriptor = socket(address.family, SOCK_DGRAM, IPPROTO_UDP)
+        guard descriptor >= 0 else { return nil }
+        setSocketNonblocking(descriptor)
+        configureSocket(descriptor, parameters: parameters, family: address.family)
+        Self.allowSharing(descriptor)
+        var host: NWEndpoint.Host = address.family == AF_INET6 ? .ipv6(.any) : .ipv4(.any)
+        if case let .hostPort(required, _)? = parameters.requiredLocalEndpoint?.resolved { host = required }
+        guard let local = numericAddresses(for: .hostPort(host: host, port: port))?.first,
+              local.withSockaddr({ bind(descriptor, $0, local.length) }) == 0,
+              address.withSockaddr({ Darwin.connect(descriptor, $0, address.length) }) == 0 else {
+            Darwin.close(descriptor)
+            return nil
+        }
+        return descriptor
     }
 
     private func transition(to state: State) {
         let (handler, queue) = lock.withLock { () -> ((@Sendable (State) -> Void)?, DispatchQueue?) in
             guard currentState != state else { return (nil, nil) }
             currentState = state
+            if case .failed = state { boundPort = nil }
             return (stateHandler, workQueue)
         }
-        if let handler, let queue { queue.async { handler(state) } }
+        queue?.async { [self] in
+            handler?(state)
+            guard state == .cancelled else { return }
+            /* (handlers usually hold their listener; nothing calls them any more) */
+            lock.withLock {
+                stateHandler = nil
+                connectionHandler = nil
+                groupHandler = nil
+                registrationHandler = nil
+                keepAlive = nil
+            }
+        }
     }
 
-    deinit { cancel() }
 }
 
 private func listenerStateName(_ state: NWListener.State) -> String {
     switch state {
-    case .setup: return "setup"
+    case .setup: return "invalid"
     case .waiting: return "waiting"
     case .ready: return "ready"
     case .failed: return "failed"

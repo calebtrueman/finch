@@ -63,7 +63,8 @@ final class NWConcreteEndpoint: NSObject, OS_nw_endpoint {
     private var storage: UnsafeMutableRawPointer?
 
     init(_ endpoint: NWEndpoint) {
-        self.endpoint = endpoint
+        self.endpoint = endpoint.resolved
+        txtRecord = endpoint.txtRecord
         super.init()
     }
 
@@ -143,13 +144,8 @@ public func finch_nw_endpoint_create_host(_ hostname: UnsafePointer<CChar>, _ po
     let host = String(cString: hostname), service = String(cString: port)
     guard let p = UInt16(service).flatMap({ NWEndpoint.Port(rawValue: $0) }) ?? NWEndpoint.Port(service) else { return nil }
     let h: NWEndpoint.Host
-    /* (an IPv6 address may name its interface: "fe80::1%lo0") */
-    let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    let parts = bare.split(separator: "%", maxSplits: 1).map(String.init)
-    let scope = parts.count == 2 ? NWInterface(name: parts[1], type: parts[1].hasPrefix("lo") ? .loopback : .other) : nil
-    if let v4 = IPv4Address(host) { h = .ipv4(v4) }
-    else if let v6 = IPv6Address(parts[0]).flatMap({ IPv6Address($0.rawValue, scope) }) { h = .ipv6(v6) }
-    else { h = .name(host, nil) }
+    let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+    h = NWEndpoint.Host(bare)
     return nwRetained(NWConcreteEndpoint(.hostPort(host: h, port: p)))
 }
 
@@ -180,7 +176,7 @@ public func finch_nw_endpoint_get_type(_ endpoint: nw_endpoint_t) -> nw_endpoint
     case .service?: return nw_endpoint_type_bonjour_service
     case .url?: return nw_endpoint_type_url
     case .unix?: return nw_endpoint_type_address
-    case nil: return nw_endpoint_type_invalid
+    case .opaque?, nil: return nw_endpoint_type_invalid
     }
 }
 
@@ -190,8 +186,8 @@ public func finch_nw_endpoint_get_hostname(_ endpoint: nw_endpoint_t) -> UnsafeP
     switch e.endpoint {
     case let .hostPort(.name(name, _), _): return e.strings.pointer("host", name)
     /* (as Apple's: an address's hostname is the address, without its interface) */
-    case let .hostPort(.ipv4(address), _): return e.strings.pointer("host", address.debugDescription)
-    case let .hostPort(.ipv6(address), _): return e.strings.pointer("host", address.debugDescription)
+    case let .hostPort(.ipv4(address), _): return e.strings.pointer("host", address.addressText)
+    case let .hostPort(.ipv6(address), _): return e.strings.pointer("host", address.addressText)
     case let .url(url): return e.strings.pointer("host", url.host)
     default: return nil
     }
@@ -696,32 +692,6 @@ func nwMetadata<T: NWProtocolMetadata>(_ object: nw_protocol_metadata_t?, _ type
     (object as AnyObject?).flatMap { ($0 as? NWConcreteProtocolMetadata)?.metadata as? T }
 }
 
-func nwDefinition(of options: NWProtocolOptions) -> NWProtocolDefinition? {
-    switch options {
-    case is NWProtocolTCP.Options: return NWProtocolTCP.definition
-    case is NWProtocolUDP.Options: return NWProtocolUDP.definition
-    case is NWProtocolTLS.Options: return NWProtocolTLS.definition
-    case is NWProtocolIP.Options: return NWProtocolIP.definition
-    case let other as NWCOnlyOptions: return other.definition
-    default: return nil
-    }
-}
-
-/* Options the C API keeps for protocols Finch's connections don't speak yet (QUIC,
-   WebSocket, framers): their settings are kept and read back, and a connection that
-   asks for them fails with EPROTONOSUPPORT. */
-class NWCOnlyOptions: NWProtocolOptions, @unchecked Sendable {
-    let definition: NWProtocolDefinition
-    init(definition: NWProtocolDefinition) {
-        self.definition = definition
-        super.init()
-    }
-}
-
-final class NWCOnlyMetadata: NWProtocolMetadata, @unchecked Sendable {
-    var values: [String: Any] = [:]
-}
-
 @_cdecl("nw_protocol_copy_tcp_definition")
 public func finch_nw_protocol_copy_tcp_definition() -> UnsafeMutableRawPointer? { nwRetained(NWConcreteProtocolDefinition(NWProtocolTCP.definition)) }
 @_cdecl("nw_protocol_copy_udp_definition")
@@ -738,7 +708,7 @@ public func finch_nw_protocol_definition_is_equal(_ a: nw_protocol_definition_t,
 
 @_cdecl("nw_protocol_options_copy_definition")
 public func finch_nw_protocol_options_copy_definition(_ options: nw_protocol_options_t) -> UnsafeMutableRawPointer? {
-    nwRetained(((options as AnyObject as? NWConcreteProtocolOptions).flatMap { nwDefinition(of: $0.options) }).map { NWConcreteProtocolDefinition($0) })
+    nwRetained(((options as AnyObject as? NWConcreteProtocolOptions).flatMap { $0.options.protocolDefinition }).map { NWConcreteProtocolDefinition($0) })
 }
 
 @_cdecl("nw_protocol_metadata_copy_definition")
@@ -865,11 +835,11 @@ func nwIPMetadata(_ m: nw_protocol_metadata_t) -> NWProtocolIP.Metadata? { nwMet
 
 @_cdecl("nw_ip_metadata_set_ecn_flag")
 public func finch_nw_ip_metadata_set_ecn_flag(_ m: nw_protocol_metadata_t, _ v: nw_ip_ecn_flag_t) {
-    nwIPMetadata(m)?.ecnFlag = [NWProtocolIP.ECN.nonECT, .ect1, .ect0, .ce][Int(min(v.rawValue, 3))]
+    nwIPMetadata(m)?.ecn = [NWProtocolIP.ECN.nonECT, .ect1, .ect0, .ce][Int(min(v.rawValue, 3))]
 }
 @_cdecl("nw_ip_metadata_get_ecn_flag")
 public func finch_nw_ip_metadata_get_ecn_flag(_ m: nw_protocol_metadata_t) -> nw_ip_ecn_flag_t {
-    switch nwIPMetadata(m)?.ecnFlag ?? .nonECT {
+    switch nwIPMetadata(m)?.ecn ?? .nonECT {
     case .nonECT: return nw_ip_ecn_flag_non_ect
     case .ect1: return nw_ip_ecn_flag_ect_1
     case .ect0: return nw_ip_ecn_flag_ect_0
@@ -915,10 +885,7 @@ public func finch_nw_ip_metadata_get_receive_time(_ m: nw_protocol_metadata_t) -
 @objc(NWConcrete_nw_parameters)
 final class NWConcreteParameters: NSObject, OS_nw_parameters {
     let parameters: NWParameters
-    var privacyContext: AnyObject?
-    var requiresDNSSEC = false
-    var allowUltraConstrained = false
-    var fastOpen = false
+    var privacyContext: NWConcretePrivacyContext? { didSet { if let privacyContext { parameters.setPrivacyContext(privacyContext.context) } } }
     init(_ parameters: NWParameters) {
         self.parameters = parameters
         super.init()
@@ -972,7 +939,7 @@ public func finch_nw_parameters_create_secure_udp(_ dtls: @convention(block) (nw
 
 @_cdecl("nw_parameters_create_custom_ip")
 public func finch_nw_parameters_create_custom_ip(_ protocolNumber: UInt8, _ ip: @convention(block) (nw_protocol_options_t) -> Void) -> UnsafeMutableRawPointer? {
-    let p = NWParameters(dtls: nil)
+    let p = NWParameters(customIPProtocolNumber: protocolNumber)
     nwApply(ip, p.ipOptions)
     return nwRetained(NWConcreteParameters(p))
 }
@@ -987,9 +954,6 @@ public func finch_nw_parameters_copy(_ parameters: nw_parameters_t) -> UnsafeMut
     guard let c = parameters as AnyObject as? NWConcreteParameters else { return nil }
     let copy = NWConcreteParameters(c.parameters.copy())
     copy.privacyContext = c.privacyContext
-    copy.requiresDNSSEC = c.requiresDNSSEC
-    copy.allowUltraConstrained = c.allowUltraConstrained
-    copy.fastOpen = c.fastOpen
     return nwRetained(copy)
 }
 
@@ -1080,11 +1044,11 @@ public func finch_nw_parameters_set_prohibit_constrained(_ p: nw_parameters_t, _
 public func finch_nw_parameters_get_prohibit_constrained(_ p: nw_parameters_t) -> Bool { nwParameters(p)?.prohibitConstrainedPaths ?? false }
 @_cdecl("nw_parameters_set_allow_ultra_constrained")
 public func finch_nw_parameters_set_allow_ultra_constrained(_ p: nw_parameters_t, _ v: Bool) {
-    (p as AnyObject as? NWConcreteParameters)?.allowUltraConstrained = v
+    nwParameters(p)?.allowUltraConstrainedPaths = v
 }
 @_cdecl("nw_parameters_get_allow_ultra_constrained")
 public func finch_nw_parameters_get_allow_ultra_constrained(_ p: nw_parameters_t) -> Bool {
-    (p as AnyObject as? NWConcreteParameters)?.allowUltraConstrained ?? false
+    nwParameters(p)?.allowUltraConstrainedPaths ?? false
 }
 @_cdecl("nw_parameters_set_reuse_local_address")
 public func finch_nw_parameters_set_reuse_local_address(_ p: nw_parameters_t, _ v: Bool) { nwParameters(p)?.allowLocalEndpointReuse = v }
@@ -1103,9 +1067,9 @@ public func finch_nw_parameters_set_include_peer_to_peer(_ p: nw_parameters_t, _
 @_cdecl("nw_parameters_get_include_peer_to_peer")
 public func finch_nw_parameters_get_include_peer_to_peer(_ p: nw_parameters_t) -> Bool { nwParameters(p)?.includePeerToPeer ?? false }
 @_cdecl("nw_parameters_set_fast_open_enabled")
-public func finch_nw_parameters_set_fast_open_enabled(_ p: nw_parameters_t, _ v: Bool) { (p as AnyObject as? NWConcreteParameters)?.fastOpen = v }
+public func finch_nw_parameters_set_fast_open_enabled(_ p: nw_parameters_t, _ v: Bool) { nwParameters(p)?.allowFastOpen = v }
 @_cdecl("nw_parameters_get_fast_open_enabled")
-public func finch_nw_parameters_get_fast_open_enabled(_ p: nw_parameters_t) -> Bool { (p as AnyObject as? NWConcreteParameters)?.fastOpen ?? false }
+public func finch_nw_parameters_get_fast_open_enabled(_ p: nw_parameters_t) -> Bool { nwParameters(p)?.allowFastOpen ?? false }
 @_cdecl("nw_parameters_set_service_class")
 public func finch_nw_parameters_set_service_class(_ p: nw_parameters_t, _ v: nw_service_class_t) { nwParameters(p)?.serviceClass = nwServiceClass(v) }
 @_cdecl("nw_parameters_get_service_class")
@@ -1150,13 +1114,13 @@ public func finch_nw_parameters_get_attribution(_ p: nw_parameters_t) -> nw_para
 }
 @_cdecl("nw_parameters_set_requires_dnssec_validation")
 public func finch_nw_parameters_set_requires_dnssec_validation(_ p: nw_parameters_t, _ v: Bool) {
-    (p as AnyObject as? NWConcreteParameters)?.requiresDNSSEC = v
+    nwParameters(p)?.requiresDNSSECValidation = v
 }
 @_cdecl("nw_parameters_requires_dnssec_validation")
 public func finch_nw_parameters_requires_dnssec_validation(_ p: nw_parameters_t) -> Bool {
-    (p as AnyObject as? NWConcreteParameters)?.requiresDNSSEC ?? false
+    nwParameters(p)?.requiresDNSSECValidation ?? false
 }
 @_cdecl("nw_parameters_set_privacy_context")
 public func finch_nw_parameters_set_privacy_context(_ p: nw_parameters_t, _ c: nw_privacy_context_t) {
-    (p as AnyObject as? NWConcreteParameters)?.privacyContext = c as AnyObject
+    (p as AnyObject as? NWConcreteParameters)?.privacyContext = c as AnyObject as? NWConcretePrivacyContext
 }

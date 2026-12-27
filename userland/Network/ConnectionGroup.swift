@@ -38,7 +38,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
     }
 
     public class Message: NWConnection.ContentContext, @unchecked Sendable {
-        public static let `default` = Message(identifier: "default")
+        public static let `default` = Message(identifier: "Default Message")
         public var remoteEndpoint: NWEndpoint?
         public var localEndpoint: NWEndpoint?
         public var path: NWPath?
@@ -131,24 +131,25 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
                            completion: @escaping (NWError?) -> Void) {
         guard let queue else { completion(networkError(ENOTCONN)); return }
         queue.async { [weak self] in
-            guard let self, self.state == .ready,
-                  let target = endpoint ?? self.descriptor.members.first,
-                  let address = networkAddresses(for: target, socketType: Int32(SOCK_DGRAM)).first else {
+            guard let self, self.state == .ready, let target = endpoint ?? self.descriptor.members.first else {
                 completion(networkError(EDESTADDRREQ))
                 return
             }
-            let descriptor = self.lock.withLock { self.descriptorSocket }
-            guard descriptor >= 0 else { completion(networkError(ENOTCONN)); return }
-            let bytes = content ?? Data()
-            let result = bytes.withUnsafeBytes { buffer in
-                withUnsafePointer(to: address.storage) { pointer in
-                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        Darwin.sendto(descriptor, buffer.baseAddress, buffer.count, 0, $0, address.length)
-                    }
-                }
+            /* (a name is looked up on a thread of its own, never on the app's queue) */
+            if let address = numericAddresses(for: target)?.first { return completion(self.send(content, to: address)) }
+            resolve(target, socketType: SOCK_DGRAM, using: queue) { result in
+                completion(result.addresses.first.map { self.send(content, to: $0) } ?? networkError(EDESTADDRREQ))
             }
-            completion(result < 0 ? networkError() : nil)
         }
+    }
+
+    private func send(_ content: Data?, to address: NetworkSocketAddress) -> NWError? {
+        let descriptor = lock.withLock { descriptorSocket }
+        guard descriptor >= 0 else { return networkError(ENOTCONN) }
+        let result = (content ?? Data()).withUnsafeBytes { buffer in
+            address.withSockaddr { Darwin.sendto(descriptor, buffer.baseAddress, buffer.count, 0, $0, address.length) }
+        }
+        return result < 0 ? networkError() : nil
     }
 
     final public func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? { nil }
@@ -206,7 +207,16 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
         transition(to: .cancelled)
     }
 
-    public var debugDescription: String { "NWConnectionGroup(\(state))" }
+    private let number = NWConnectionGroup.nextNumber()
+    private static let numbers = NSLock()
+    nonisolated(unsafe) private static var lastNumber = 0
+    private static func nextNumber() -> Int {
+        numbers.withLock {
+            lastNumber += 1
+            return lastNumber
+        }
+    }
+    public var debugDescription: String { "[G\(number) \(parameters.debugDescription)]" }
 
     private func openGroup() {
         guard !parameters.hasUnsupportedRoutingPolicy else {
@@ -223,18 +233,26 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
             return
         }
         guard parameters.transport == .udp, let endpoint = descriptor.members.first,
-              case let .hostPort(host: host, port: port) = endpoint,
-              let address = networkAddresses(for: endpoint, socketType: Int32(SOCK_DGRAM)).first else {
+              case let .hostPort(host: host, port: port) = endpoint, let queue else {
             transition(to: .failed(networkError(EOPNOTSUPP)))
             return
         }
+        if let address = numericAddresses(for: endpoint)?.first { return openGroup(host, port, address) }
+        resolve(endpoint, socketType: SOCK_DGRAM, using: queue) { [weak self] result in
+            guard let self, self.state != .cancelled else { return }
+            guard let address = result.addresses.first else { return self.transition(to: .failed(result.error ?? .dns(-65554))) }
+            self.openGroup(host, port, address)
+        }
+    }
+
+    private func openGroup(_ host: NWEndpoint.Host, _ port: NWEndpoint.Port, _ address: NetworkSocketAddress) {
         let fd = socket(address.family, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { transition(to: .failed(networkError())); return }
         configureSocket(fd, parameters: parameters, reuse: true, family: address.family)
 
         var bound = false
         if address.family == AF_INET, case let .ipv4(group) = host,
-           descriptor is NWMulticastGroup, let bindAddress = networkAddresses(for: .hostPort(host: "0.0.0.0", port: port), socketType: Int32(SOCK_DGRAM)).first {
+           descriptor is NWMulticastGroup, let bindAddress = numericAddresses(for: .hostPort(host: "0.0.0.0", port: port))?.first {
             bound = withUnsafePointer(to: bindAddress.storage) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, bindAddress.length) == 0 }
             }
@@ -247,7 +265,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible, @unchecked S
                 bound = false
             }
         } else if address.family == AF_INET6, case let .ipv6(group) = host,
-                  descriptor is NWMulticastGroup, let bindAddress = networkAddresses(for: .hostPort(host: "::", port: port), socketType: Int32(SOCK_DGRAM)).first {
+                  descriptor is NWMulticastGroup, let bindAddress = numericAddresses(for: .hostPort(host: "::", port: port))?.first {
             bound = withUnsafePointer(to: bindAddress.storage) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, bindAddress.length) == 0 }
             }

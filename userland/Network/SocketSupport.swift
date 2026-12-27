@@ -38,10 +38,127 @@ struct NetworkSocketAddress {
     var storage = sockaddr_storage()
     var length: socklen_t = 0
     var family: Int32 { Int32(storage.ss_family) }
+    func withSockaddr<T>(_ body: (UnsafePointer<sockaddr>) -> T) -> T {
+        withUnsafePointer(to: storage) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1, body) }
+    }
+}
+
+/* The addresses of an endpoint that needs no lookup; nil for one that does. */
+func numericAddresses(for endpoint: NWEndpoint) -> [NetworkSocketAddress]? {
+    switch endpoint.resolved {
+    case .unix, .hostPort(host: .ipv4, port: _), .hostPort(host: .ipv6, port: _): return networkAddresses(for: endpoint, socketType: SOCK_STREAM)
+    case let .url(url):
+        guard let host = url.host.map({ NWEndpoint.Host($0) }), let port = NWEndpoint.Port(rawValue: nwPortNumber(endpoint)) else { return nil }
+        if case .name = host { return nil }
+        return networkAddresses(for: .hostPort(host: host, port: port), socketType: SOCK_STREAM)
+    default: return nil
+    }
+}
+
+struct NetworkResolution {
+    var host: String?
+    var addresses: [NetworkSocketAddress] = []
+    var error: NWError?
+    var wasLookedUp = false
+}
+
+/* Runs lookups, which block, on a few threads of its own: on dispatch's shared workers a
+   handful of slow names would hold up every queue in the process. */
+final class NetworkResolver: @unchecked Sendable {
+    static let shared = NetworkResolver()
+    private let condition = NSCondition()
+    private var waiting: [() -> Void] = []
+    private var threads = 0
+    private var idle = 0
+    private static let threadLimit = 16
+
+    func perform(_ work: @escaping () -> Void) {
+        condition.lock()
+        waiting.append(work)
+        if idle >= waiting.count { condition.signal() }
+        else if threads < Self.threadLimit {
+            threads += 1
+            let thread = Thread { [self] in run() }
+            thread.name = "com.finch.network.resolver"
+            thread.start()
+        }
+        condition.unlock()
+    }
+
+    private func run() {
+        condition.lock()
+        defer { condition.unlock() }
+        while true {
+            while waiting.isEmpty {
+                idle += 1
+                let signalled = condition.wait(until: Date(timeIntervalSinceNow: 5))
+                idle -= 1
+                if !signalled && waiting.isEmpty {
+                    threads -= 1
+                    return
+                }
+            }
+            let work = waiting.removeFirst()
+            condition.unlock()
+            autoreleasepool { work() }
+            condition.lock()
+        }
+    }
+}
+
+/* Finds an endpoint's addresses and calls back on the queue; at once if it's numeric. */
+func resolve(_ endpoint: NWEndpoint, socketType: Int32, using queue: DispatchQueue, _ completion: @escaping (NetworkResolution) -> Void) {
+    let endpoint = endpoint.resolved
+    var result = NetworkResolution()
+    switch endpoint {
+    case let .hostPort(host, _): result.host = networkHostName(host)
+    case let .url(url): result.host = url.host
+    default: break
+    }
+    if let addresses = numericAddresses(for: endpoint) {
+        result.addresses = addresses
+        return completion(result)
+    }
+    result.wasLookedUp = true
+    NetworkResolver.shared.perform { [result] in
+        var result = result
+        if case let .service(name, type, domain, interface) = endpoint {
+            if let found = resolveService(name: name, type: type, domain: domain, interfaceIndex: UInt32(interface?.index ?? 0)) {
+                result.host = found.host
+                result.addresses = lookupAddresses(host: found.host, port: String(found.port), socketType: socketType, passive: false)
+            }
+        } else {
+            result.addresses = networkAddresses(for: endpoint, socketType: socketType)
+        }
+        queue.async { completion(result) }
+    }
+}
+
+/* The largest content one packet takes on the interface with this address. */
+func datagramLimit(local: NWEndpoint?, isTCP: Bool) -> Int {
+    guard case let .hostPort(host, _)? = local else { return 0 }
+    var name = "lo0", header = 20
+    switch host {
+    case let .ipv4(address) where address.rawValue.first != 127: name = NWPath.interfaceName(of: local!) ?? ""
+    case let .ipv6(address):
+        header = 40
+        if !address.isLoopback { name = NWPath.interfaceName(of: local!) ?? "" }
+    default: break
+    }
+    var mtu = 1500
+    let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
+    if descriptor >= 0 {
+        defer { Darwin.close(descriptor) }
+        var request = ifreq()
+        withUnsafeMutableBytes(of: &request.ifr_name) { $0.copyBytes(from: name.utf8.prefix($0.count - 1)) }
+        if ioctl(descriptor, 0xc020_6933 /* SIOCGIFMTU */, &request) == 0 { mtu = Int(request.ifr_ifru.ifru_mtu) }
+    }
+    return mtu - header - (isTCP ? 20 : 8)
 }
 
 func networkAddresses(for endpoint: NWEndpoint, socketType: Int32, passive: Bool = false) -> [NetworkSocketAddress] {
-    switch endpoint {
+    switch endpoint.resolved {
+    case .opaque: return []
     case let .unix(path):
         var address = NetworkSocketAddress()
         var unix = sockaddr_un()
@@ -154,8 +271,8 @@ func resolveService(name: String, type: String, domain: String,
 func networkHostName(_ host: NWEndpoint.Host) -> String {
     switch host {
     case let .name(name, _): return name
-    case let .ipv4(address): return address.debugDescription
-    case let .ipv6(address): return String(address.debugDescription.dropFirst().dropLast())
+    case let .ipv4(address): return address.addressText
+    case let .ipv6(address): return address.addressText
     }
 }
 
@@ -195,6 +312,10 @@ func networkEndpoint(for address: sockaddr_storage) -> NWEndpoint? {
         let bytes = withUnsafeBytes(of: value.sin6_addr) { Data($0) }
         let interface = value.sin6_scope_id == 0 ? nil : interfaceForIndex(value.sin6_scope_id)
         guard let ip = IPv6Address(bytes, interface) else { return nil }
+        /* (an IPv4 peer of a socket that takes both) */
+        if ip.isIPv4Mapped, let mapped = ip.asIPv4 {
+            return .hostPort(host: .ipv4(mapped), port: NWEndpoint.Port(rawValue: UInt16(bigEndian: value.sin6_port))!)
+        }
         return .hostPort(host: .ipv6(ip), port: NWEndpoint.Port(rawValue: UInt16(bigEndian: value.sin6_port))!)
     case AF_UNIX:
         let value = withUnsafePointer(to: address) { $0.withMemoryRebound(to: sockaddr_un.self, capacity: 1) { $0.pointee } }
@@ -273,7 +394,7 @@ func socketFamily(for endpoint: NWEndpoint) -> Int32? {
         case .ipv6: return AF_INET6
         }
     case .unix: return AF_UNIX
-    case .service, .url: return nil
+    case .service, .url, .opaque: return nil
     }
 }
 
@@ -317,12 +438,16 @@ func configureSocket(_ descriptor: Int32, parameters: NWParameters, reuse: Bool 
     _ = setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
     enabled = options.enableKeepalive ? 1 : 0
     _ = setsockopt(descriptor, SOL_SOCKET, SO_KEEPALIVE, &enabled, socklen_t(MemoryLayout<Int32>.size))
-    if options.enableKeepalive {
+    if options.enableKeepalive && options.keepaliveIdle > 0 {
         var value = Int32(options.keepaliveIdle)
         _ = setsockopt(descriptor, IPPROTO_TCP, TCP_KEEPALIVE, &value, socklen_t(MemoryLayout<Int32>.size))
-        value = Int32(options.keepaliveCount)
+    }
+    if options.enableKeepalive && options.keepaliveCount > 0 {
+        var value = Int32(options.keepaliveCount)
         _ = setsockopt(descriptor, IPPROTO_TCP, TCP_KEEPCNT, &value, socklen_t(MemoryLayout<Int32>.size))
-        value = Int32(options.keepaliveInterval)
+    }
+    if options.enableKeepalive && options.keepaliveInterval > 0 {
+        var value = Int32(options.keepaliveInterval)
         _ = setsockopt(descriptor, IPPROTO_TCP, TCP_KEEPINTVL, &value, socklen_t(MemoryLayout<Int32>.size))
     }
     if options.maximumSegmentSize > 0 {
@@ -373,5 +498,5 @@ func setSocketNonblocking(_ descriptor: Int32) {
 }
 
 func networkError(_ code: Int32 = errno) -> NWError {
-    .posix(POSIXErrorCode(rawValue: code) ?? .EIO)
+    NWError.posix(POSIXErrorCode(rawValue: code) ?? .EIO)
 }

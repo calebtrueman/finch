@@ -612,18 +612,14 @@ public func finch_nw_connection_group_copy_protocol_metadata_for_message(_ g: nw
 
 @objc(NWConcrete_nw_privacy_context)
 final class NWConcretePrivacyContext: NSObject, OS_nw_privacy_context {
-    let name: String
-    var proxies: [NWConcreteProxyConfig] = []
-    var loggingDisabled = false
-    var requireEncryptedResolution = false
-    var fallbackResolver: NWConcreteResolverConfig?
-    init(name: String) {
-        self.name = name
+    let context: NWParameters.PrivacyContext
+    init(_ context: NWParameters.PrivacyContext) {
+        self.context = context
         super.init()
     }
 }
 
-let nwDefaultPrivacyContext = NWConcretePrivacyContext(name: "default")
+let nwDefaultPrivacyContext = NWConcretePrivacyContext(.default)
 
 @_cdecl("finch_nw_default_privacy_context")
 public func finch_nw_default_privacy_context() -> UnsafeMutableRawPointer? { nwRetained(nwDefaultPrivacyContext) }
@@ -632,23 +628,22 @@ func nwPrivacy(_ c: nw_privacy_context_t) -> NWConcretePrivacyContext? { c as An
 
 @_cdecl("nw_privacy_context_create")
 public func finch_nw_privacy_context_create(_ description: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    nwRetained(NWConcretePrivacyContext(name: String(cString: description)))
+    nwRetained(NWConcretePrivacyContext(.init(description: String(cString: description))))
 }
 @_cdecl("nw_privacy_context_flush_cache")
-public func finch_nw_privacy_context_flush_cache(_ c: nw_privacy_context_t) {}
+public func finch_nw_privacy_context_flush_cache(_ c: nw_privacy_context_t) { nwPrivacy(c)?.context.flushCache() }
 @_cdecl("nw_privacy_context_disable_logging")
-public func finch_nw_privacy_context_disable_logging(_ c: nw_privacy_context_t) { nwPrivacy(c)?.loggingDisabled = true }
+public func finch_nw_privacy_context_disable_logging(_ c: nw_privacy_context_t) { nwPrivacy(c)?.context.disableLogging() }
 @_cdecl("nw_privacy_context_require_encrypted_name_resolution")
 public func finch_nw_privacy_context_require_encrypted_name_resolution(_ c: nw_privacy_context_t, _ require: Bool, _ fallback: nw_resolver_config_t?) {
-    nwPrivacy(c)?.requireEncryptedResolution = require
-    nwPrivacy(c)?.fallbackResolver = fallback as AnyObject? as? NWConcreteResolverConfig
+    nwPrivacy(c)?.context.requireEncryptedNameResolution(require, fallbackResolver: (fallback as AnyObject? as? NWConcreteResolverConfig)?.configuration)
 }
 @_cdecl("nw_privacy_context_add_proxy")
 public func finch_nw_privacy_context_add_proxy(_ c: nw_privacy_context_t, _ p: nw_proxy_config_t) {
-    if let proxy = p as AnyObject as? NWConcreteProxyConfig { nwPrivacy(c)?.proxies.append(proxy) }
+    if let proxy = p as AnyObject as? NWConcreteProxyConfig { nwPrivacy(c)?.context.proxyConfigurations.append(proxy.configuration) }
 }
 @_cdecl("nw_privacy_context_clear_proxies")
-public func finch_nw_privacy_context_clear_proxies(_ c: nw_privacy_context_t) { nwPrivacy(c)?.proxies = [] }
+public func finch_nw_privacy_context_clear_proxies(_ c: nw_privacy_context_t) { nwPrivacy(c)?.context.proxyConfigurations = [] }
 
 @objc(NWConcrete_nw_resolver_config)
 final class NWConcreteResolverConfig: NSObject, OS_nw_resolver_config {
@@ -659,6 +654,11 @@ final class NWConcreteResolverConfig: NSObject, OS_nw_resolver_config {
         self.url = url
         self.server = server
         super.init()
+    }
+    var configuration: NWParameters.PrivacyContext.ResolverConfiguration? {
+        if let server { return .tls(server, serverAddresses: addresses) }
+        if case let .url(url)? = url { return .https(url, serverAddresses: addresses) }
+        return nil
     }
 }
 
@@ -678,32 +678,30 @@ public func finch_nw_resolver_config_add_server_address(_ c: nw_resolver_config_
 @objc(NWConcrete_nw_relay_hop)
 final class NWConcreteRelayHop: NSObject, OS_nw_relay_hop {
     let http3: NWEndpoint?, http2: NWEndpoint?
-    let tls: NWProtocolOptions?
-    var headers: [(String, String)] = []
-    init(http3: NWEndpoint?, http2: NWEndpoint?, tls: NWProtocolOptions?) {
+    let tls: NWProtocolTLS.Options?
+    var headers: [String: String] = [:]
+    init(http3: NWEndpoint?, http2: NWEndpoint?, tls: NWProtocolTLS.Options?) {
         self.http3 = http3
         self.http2 = http2
         self.tls = tls
         super.init()
     }
+    var hop: ProxyConfiguration.RelayHop { .init(http3Endpoint: http3, http2Endpoint: http2, tlsOptions: tls ?? .init(), headerFields: headers) }
 }
 
 @_cdecl("nw_relay_hop_create")
 public func finch_nw_relay_hop_create(_ h3: nw_endpoint_t?, _ h2: nw_endpoint_t?, _ tls: nw_protocol_options_t?) -> UnsafeMutableRawPointer? {
-    nwRetained(NWConcreteRelayHop(http3: nwEndpoint(h3), http2: nwEndpoint(h2), tls: (tls as AnyObject? as? NWConcreteProtocolOptions)?.options))
+    nwRetained(NWConcreteRelayHop(http3: nwEndpoint(h3), http2: nwEndpoint(h2), tls: nwOptions(tls, NWProtocolTLS.Options.self)))
 }
 @_cdecl("nw_relay_hop_add_additional_http_header_field")
 public func finch_nw_relay_hop_add_additional_http_header_field(_ h: nw_relay_hop_t, _ name: UnsafePointer<CChar>, _ value: UnsafePointer<CChar>) {
-    (h as AnyObject as? NWConcreteRelayHop)?.headers.append((String(cString: name), String(cString: value)))
+    (h as AnyObject as? NWConcreteRelayHop)?.headers[String(cString: name)] = String(cString: value)
 }
 
 @objc(NWConcrete_nw_proxy_config)
 final class NWConcreteProxyConfig: NSObject, OS_nw_proxy_config {
-    var configuration: ProxyConfiguration?
-    var failoverAllowed = false
-    var matchDomains: [String] = []
-    var excludedDomains: [String] = []
-    init(_ configuration: ProxyConfiguration?) {
+    var configuration: ProxyConfiguration
+    init(_ configuration: ProxyConfiguration) {
         self.configuration = configuration
         super.init()
     }
@@ -723,81 +721,96 @@ public func finch_nw_proxy_config_create_http_connect(_ e: nw_endpoint_t, _ tls:
 }
 @_cdecl("nw_proxy_config_create_relay")
 public func finch_nw_proxy_config_create_relay(_ first: nw_relay_hop_t, _ second: nw_relay_hop_t?) -> UnsafeMutableRawPointer? {
-    nwRetained(NWConcreteProxyConfig(nil))
+    let hops = [first, second].compactMap { ($0 as AnyObject? as? NWConcreteRelayHop)?.hop }
+    return nwRetained(NWConcreteProxyConfig(ProxyConfiguration(relayHops: hops)))
 }
 @_cdecl("nw_proxy_config_create_oblivious_http")
 public func finch_nw_proxy_config_create_oblivious_http(_ relay: nw_relay_hop_t, _ path: UnsafePointer<CChar>, _ key: UnsafePointer<UInt8>,
                                                        _ length: Int) -> UnsafeMutableRawPointer? {
-    nwRetained(NWConcreteProxyConfig(nil))
+    guard let hop = (relay as AnyObject as? NWConcreteRelayHop)?.hop else { return nil }
+    return nwRetained(NWConcreteProxyConfig(ProxyConfiguration(obliviousHTTPRelay: hop, relayResourcePath: String(cString: path),
+                                                               gatewayKeyConfig: Data(bytes: key, count: length), matchDomains: [])))
 }
 @_cdecl("nw_proxy_config_set_username_and_password")
 public func finch_nw_proxy_config_set_username_and_password(_ p: nw_proxy_config_t, _ user: UnsafePointer<CChar>, _ password: UnsafePointer<CChar>?) {
-    nwProxy(p)?.configuration?.applyCredential(username: String(cString: user), password: nwString(password) ?? "")
+    nwProxy(p)?.configuration.applyCredential(username: String(cString: user), password: nwString(password) ?? "")
 }
 @_cdecl("nw_proxy_config_set_failover_allowed")
-public func finch_nw_proxy_config_set_failover_allowed(_ p: nw_proxy_config_t, _ v: Bool) { nwProxy(p)?.failoverAllowed = v }
+public func finch_nw_proxy_config_set_failover_allowed(_ p: nw_proxy_config_t, _ v: Bool) { nwProxy(p)?.configuration.allowFailover = v }
 @_cdecl("nw_proxy_config_get_failover_allowed")
-public func finch_nw_proxy_config_get_failover_allowed(_ p: nw_proxy_config_t) -> Bool { nwProxy(p)?.failoverAllowed ?? false }
+public func finch_nw_proxy_config_get_failover_allowed(_ p: nw_proxy_config_t) -> Bool { nwProxy(p)?.configuration.allowFailover ?? false }
 @_cdecl("nw_proxy_config_add_match_domain")
-public func finch_nw_proxy_config_add_match_domain(_ p: nw_proxy_config_t, _ d: UnsafePointer<CChar>) { nwProxy(p)?.matchDomains.append(String(cString: d)) }
+public func finch_nw_proxy_config_add_match_domain(_ p: nw_proxy_config_t, _ d: UnsafePointer<CChar>) { nwProxy(p)?.configuration.matchDomains.append(String(cString: d)) }
 @_cdecl("nw_proxy_config_clear_match_domains")
-public func finch_nw_proxy_config_clear_match_domains(_ p: nw_proxy_config_t) { nwProxy(p)?.matchDomains = [] }
+public func finch_nw_proxy_config_clear_match_domains(_ p: nw_proxy_config_t) { nwProxy(p)?.configuration.matchDomains = [] }
 @_cdecl("nw_proxy_config_add_excluded_domain")
-public func finch_nw_proxy_config_add_excluded_domain(_ p: nw_proxy_config_t, _ d: UnsafePointer<CChar>) { nwProxy(p)?.excludedDomains.append(String(cString: d)) }
+public func finch_nw_proxy_config_add_excluded_domain(_ p: nw_proxy_config_t, _ d: UnsafePointer<CChar>) { nwProxy(p)?.configuration.excludedDomains.append(String(cString: d)) }
 @_cdecl("nw_proxy_config_clear_excluded_domains")
-public func finch_nw_proxy_config_clear_excluded_domains(_ p: nw_proxy_config_t) { nwProxy(p)?.excludedDomains = [] }
+public func finch_nw_proxy_config_clear_excluded_domains(_ p: nw_proxy_config_t) { nwProxy(p)?.configuration.excludedDomains = [] }
 @_cdecl("nw_proxy_config_enumerate_match_domains")
 public func finch_nw_proxy_config_enumerate_match_domains(_ p: nw_proxy_config_t, _ block: @convention(block) (UnsafePointer<CChar>) -> Void) {
-    for d in nwProxy(p)?.matchDomains ?? [] { d.withCString { block($0) } }
+    for d in nwProxy(p)?.configuration.matchDomains ?? [] { d.withCString { block($0) } }
 }
 @_cdecl("nw_proxy_config_enumerate_excluded_domains")
 public func finch_nw_proxy_config_enumerate_excluded_domains(_ p: nw_proxy_config_t, _ block: @convention(block) (UnsafePointer<CChar>) -> Void) {
-    for d in nwProxy(p)?.excludedDomains ?? [] { d.withCString { block($0) } }
+    for d in nwProxy(p)?.configuration.excludedDomains ?? [] { d.withCString { block($0) } }
 }
 
 // MARK: - Ethernet channels
 
-/* Raw Ethernet needs a kernel channel Finch doesn't provide: a channel reports itself
-   failed with EOPNOTSUPP when started. */
 @objc(NWConcrete_nw_ethernet_channel)
 final class NWConcreteEthernetChannel: NSObject, OS_nw_ethernet_channel {
+    let channel: NWEthernetChannel
     var queue: DispatchQueue?
-    var stateHandler: ((nw_ethernet_channel_state_t, nw_error_t?) -> Void)?
+    init(_ channel: NWEthernetChannel) {
+        self.channel = channel
+        super.init()
+    }
 }
 
 func nwEthernet(_ c: nw_ethernet_channel_t) -> NWConcreteEthernetChannel? { c as AnyObject as? NWConcreteEthernetChannel }
 
 @_cdecl("nw_ethernet_channel_create")
-public func finch_nw_ethernet_channel_create(_ type: UInt16, _ i: nw_interface_t) -> UnsafeMutableRawPointer? { nwRetained(NWConcreteEthernetChannel()) }
+public func finch_nw_ethernet_channel_create(_ type: UInt16, _ i: nw_interface_t) -> UnsafeMutableRawPointer? {
+    guard let interface = (i as AnyObject as? NWConcreteInterface)?.interface else { return nil }
+    return nwRetained(NWConcreteEthernetChannel(NWEthernetChannel(on: interface, etherType: type)))
+}
 @_cdecl("nw_ethernet_channel_create_with_parameters")
 public func finch_nw_ethernet_channel_create_with_parameters(_ type: UInt16, _ i: nw_interface_t, _ p: nw_parameters_t) -> UnsafeMutableRawPointer? {
-    nwRetained(NWConcreteEthernetChannel())
+    guard let interface = (i as AnyObject as? NWConcreteInterface)?.interface, let parameters = nwParameters(p) else { return nil }
+    return nwRetained(NWConcreteEthernetChannel(NWEthernetChannel(on: interface, etherType: type, parameters: parameters)))
 }
 @_cdecl("nw_ethernet_channel_set_queue")
 public func finch_nw_ethernet_channel_set_queue(_ c: nw_ethernet_channel_t, _ q: DispatchQueue) { nwEthernet(c)?.queue = q }
 @_cdecl("nw_ethernet_channel_set_state_changed_handler")
 public func finch_nw_ethernet_channel_set_state_changed_handler(_ c: nw_ethernet_channel_t,
                                                                _ h: (@convention(block) (nw_ethernet_channel_state_t, nw_error_t?) -> Void)?) {
-    nwEthernet(c)?.stateHandler = h.map { block in { block($0, $1) } }
+    nwEthernet(c)?.channel.stateUpdateHandler = h.map { block in
+        { state in
+            switch state {
+            case .setup: break
+            case let .waiting(error): block(nw_ethernet_channel_state_waiting, NWConcreteError(error))
+            case .preparing: block(nw_ethernet_channel_state_preparing, nil)
+            case .ready: block(nw_ethernet_channel_state_ready, nil)
+            case let .failed(error): block(nw_ethernet_channel_state_failed, NWConcreteError(error))
+            case .cancelled: block(nw_ethernet_channel_state_cancelled, nil)
+            }
+        }
+    }
 }
 @_cdecl("nw_ethernet_channel_set_receive_handler")
 public func finch_nw_ethernet_channel_set_receive_handler(_ c: nw_ethernet_channel_t, _ h: UnsafeRawPointer?) {}
 @_cdecl("nw_ethernet_channel_start")
 public func finch_nw_ethernet_channel_start(_ c: nw_ethernet_channel_t) {
-    guard let channel = nwEthernet(c) else { return }
-    let handler = channel.stateHandler
-    (channel.queue ?? .global()).async { handler?(nw_ethernet_channel_state_failed, NWConcreteError(.posix(.EOPNOTSUPP))) }
+    nwEthernet(c).map { $0.channel.start(queue: $0.queue ?? DispatchQueue(label: "nw_ethernet_channel")) }
 }
 @_cdecl("nw_ethernet_channel_cancel")
-public func finch_nw_ethernet_channel_cancel(_ c: nw_ethernet_channel_t) {
-    guard let channel = nwEthernet(c) else { return }
-    let handler = channel.stateHandler
-    (channel.queue ?? .global()).async { handler?(nw_ethernet_channel_state_cancelled, nil) }
-}
+public func finch_nw_ethernet_channel_cancel(_ c: nw_ethernet_channel_t) { nwEthernet(c)?.channel.cancel() }
 @_cdecl("nw_ethernet_channel_send")
 public func finch_nw_ethernet_channel_send(_ c: nw_ethernet_channel_t, _ content: __DispatchData, _ vlan: UInt16, _ address: UnsafePointer<UInt8>,
                                            _ completion: @escaping @convention(block) (nw_error_t?) -> Void) {
-    (nwEthernet(c)?.queue ?? .global()).async { completion(NWConcreteError(.posix(.EOPNOTSUPP))) }
+    guard let remote = NWEthernetChannel.EthernetAddress(Data(bytes: address, count: 6)) else { return }
+    nwEthernet(c)?.channel.send(content: Data(content as DispatchData), to: remote, vlanTag: vlan) { completion(nwErrorObject($0)) }
 }
 @_cdecl("nw_ethernet_channel_get_maximum_payload_size")
-public func finch_nw_ethernet_channel_get_maximum_payload_size(_ c: nw_ethernet_channel_t) -> UInt32 { 1500 }
+public func finch_nw_ethernet_channel_get_maximum_payload_size(_ c: nw_ethernet_channel_t) -> UInt32 { UInt32(nwEthernet(c)?.channel.maximumPayloadSize ?? 1500) }

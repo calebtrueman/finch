@@ -326,7 +326,24 @@ final public class NWBrowser: CustomDebugStringConvertible, @unchecked Sendable 
         transition(to: .cancelled)
     }
 
-    public var debugDescription: String { "NWBrowser(\(state))" }
+    private let number = NWBrowser.nextNumber()
+    private static let numbers = NSLock()
+    nonisolated(unsafe) private static var lastNumber = 0
+    private static func nextNumber() -> Int {
+        numbers.withLock {
+            lastNumber += 1
+            return lastNumber
+        }
+    }
+    public var debugDescription: String {
+        let what: String
+        switch descriptor {
+        case let .bonjour(type, domain): what = "bonjour \(type).\(domain ?? "<NULL>") (no txt)"
+        case let .bonjourWithTXTRecord(type, domain): what = "bonjour \(type).\(domain ?? "<NULL>")"
+        case let .applicationService(name): what = "application service \(name)"
+        }
+        return "[B\(number) <nw_browse_descriptor \(what)>, \(parameters.debugDescription)]"
+    }
 
     fileprivate func receivedBrowse(flags: UInt32, interfaceIndex: UInt32, error: Int32,
                                      name: String?, type: String?, domain: String?) {

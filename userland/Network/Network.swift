@@ -34,7 +34,7 @@ public struct NWInterface: Hashable, CustomDebugStringConvertible, Sendable {
         index = Int(if_nametoindex(name))
     }
 
-    public var debugDescription: String { "\(name) (\(type))" }
+    public var debugDescription: String { name }
 }
 
 public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
@@ -62,7 +62,11 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     public let remoteEndpoint: NWEndpoint?
     public var unsatisfiedReason: UnsatisfiedReason { .notAvailable }
     public var isConstrained: Bool { false }
-    public var gateways: [NWEndpoint] { [] }
+    public var isUltraConstrained: Bool { false }
+    public private(set) var gateways: [NWEndpoint] = []
+    public enum LinkQuality: Sendable { case unknown, minimal, moderate, good }
+    public var linkQuality: LinkQuality { .unknown }
+    var isViable = false
 
     private let activeTypes: Set<NWInterface.InterfaceType>
 
@@ -85,19 +89,72 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     }
 
     public var debugDescription: String {
-        status == .satisfied ? "satisfied" : (status == .requiresConnection ? "requiresConnection" : "unsatisfied")
+        guard status != .unsatisfied else { return "unsatisfied (No network route)" }
+        var parts = ["\(status) (Path is \(status))"]
+        if isViable { parts.append("viable") }
+        if let first = availableInterfaces.first { parts.append("interface: \(first.name)\(first.type == .wifi ? "[802.11]" : "")") }
+        if supportsIPv4 { parts.append("ipv4") }
+        if supportsIPv6 { parts.append("ipv6") }
+        if supportsDNS { parts.append("dns") }
+        for type in [NWInterface.InterfaceType.wifi, .cellular] where activeTypes.contains(type) { parts.append("uses \(type == .wifi ? "wifi" : "cell")") }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func loopback(local: NWEndpoint?, remote: NWEndpoint?) -> NWPath {
+        NWPath(status: .satisfied, availableInterfaces: [NWInterface(name: "lo0", type: .loopback)], localEndpoint: local, remoteEndpoint: remote)
+    }
+    private static func isLocal(_ endpoint: NWEndpoint?) -> Bool {
+        switch endpoint?.resolved {
+        case .unix?: return true
+        case let .hostPort(.ipv4(address), _)?: return address.rawValue.first == 127
+        case let .hostPort(.ipv6(address), _)?: return address.isLoopback
+        case let .hostPort(.name(name, _), _)?: return name.lowercased() == "localhost"
+        default: return false
+        }
+    }
+    /* The path a connection is about to take, and the one it has. */
+    static func toward(_ endpoint: NWEndpoint) -> NWPath {
+        isLocal(endpoint) ? loopback(local: nil, remote: endpoint) : current(remoteEndpoint: endpoint)
+    }
+    static func connected(local: NWEndpoint, remote: NWEndpoint?) -> NWPath {
+        var path = isLocal(local) || isLocal(remote) ? loopback(local: local, remote: remote)
+            : current(localEndpoint: local, remoteEndpoint: remote, only: interfaceName(of: local))
+        path.isViable = true
+        return path
+    }
+    static func interfaceName(of local: NWEndpoint) -> String? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard case let .hostPort(host, _) = local, getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let address = entry.pointee.ifa_addr, case let .hostPort(candidate, _)? = nwEndpointFromSockaddr(address) else { continue }
+            switch (host, candidate) {
+            case let (.ipv4(a), .ipv4(b)) where a.rawValue == b.rawValue: return String(cString: entry.pointee.ifa_name)
+            case let (.ipv6(a), .ipv6(b)) where a.rawValue == b.rawValue: return String(cString: entry.pointee.ifa_name)
+            default: continue
+            }
+        }
+        return nil
+    }
+    private static func routers() -> [NWEndpoint] {
+        guard let store = SCDynamicStoreCreate(nil, "Network" as CFString, nil, nil) else { return [] }
+        return ["IPv4", "IPv6"].compactMap { family in
+            guard let value = SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString) as? [String: Any],
+                  let router = value["Router"] as? String else { return nil }
+            return .hostPort(host: .init(router), port: .any)
+        }
     }
 
     public static func == (lhs: NWPath, rhs: NWPath) -> Bool {
         lhs.status == rhs.status && lhs.availableInterfaces == rhs.availableInterfaces &&
             lhs.supportsIPv4 == rhs.supportsIPv4 && lhs.supportsIPv6 == rhs.supportsIPv6 &&
             lhs.supportsDNS == rhs.supportsDNS && lhs.localEndpoint == rhs.localEndpoint &&
-            lhs.remoteEndpoint == rhs.remoteEndpoint
+            lhs.remoteEndpoint == rhs.remoteEndpoint && lhs.gateways == rhs.gateways
     }
 
     static func current(localEndpoint: NWEndpoint? = nil, remoteEndpoint: NWEndpoint? = nil,
                         requiredType: NWInterface.InterfaceType? = nil,
-                        prohibitedTypes: Set<NWInterface.InterfaceType> = []) -> NWPath {
+                        prohibitedTypes: Set<NWInterface.InterfaceType> = [], only: String? = nil) -> NWPath {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else {
             return NWPath(status: .unsatisfied, localEndpoint: localEndpoint, remoteEndpoint: remoteEndpoint)
@@ -120,19 +177,25 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
             addresses[name] = current
         }
 
-        let interfaces = addresses.compactMap { name, value -> NWInterface? in
-            guard value.up, value.type != .loopback, !prohibitedTypes.contains(value.type),
+        var interfaces = addresses.compactMap { name, value -> NWInterface? in
+            guard only == nil || only == name, value.up, value.type != .loopback, !prohibitedTypes.contains(value.type),
                   requiredType == nil || requiredType == value.type else { return nil }
             return NWInterface(name: name, type: value.type)
         }.sorted { $0.index == $1.index ? $0.name < $1.name : $0.index < $1.index }
+        if only == nil {
+            let routed = routedInterfaces().compactMap { name in interfaces.first { $0.name == name } }
+            if !routed.isEmpty { interfaces = routed }
+        }
 
         let usableNames = Set(interfaces.map(\.name))
         let supportsIPv4 = addresses.contains { usableNames.contains($0.key) && $0.value.v4 }
         let supportsIPv6 = addresses.contains { usableNames.contains($0.key) && $0.value.v6 }
         let satisfied = !interfaces.isEmpty && (supportsIPv4 || supportsIPv6)
-        return NWPath(status: satisfied ? .satisfied : .unsatisfied, availableInterfaces: interfaces,
-                      supportsIPv4: supportsIPv4, supportsIPv6: supportsIPv6, supportsDNS: satisfied,
-                      localEndpoint: localEndpoint, remoteEndpoint: remoteEndpoint)
+        var path = NWPath(status: satisfied ? .satisfied : .unsatisfied, availableInterfaces: interfaces,
+                          supportsIPv4: supportsIPv4, supportsIPv6: supportsIPv6, supportsDNS: satisfied,
+                          localEndpoint: localEndpoint, remoteEndpoint: remoteEndpoint)
+        if satisfied { path.gateways = routers() }
+        return path
     }
 }
 
@@ -157,11 +220,43 @@ func networkInterfaceTypes() -> [String: NWInterface.InterfaceType] {
 }
 
 func interfaceType(_ name: String, knownTypes: [String: NWInterface.InterfaceType] = networkInterfaceTypes()) -> NWInterface.InterfaceType {
+    if isWiFi(name) { return .wifi }
     if let known = knownTypes[name] { return known }
     if name.hasPrefix("lo") { return .loopback }
     if name.hasPrefix("pdp_ip") { return .cellular }
     if name.hasPrefix("awdl") || name.hasPrefix("wl") || name.hasPrefix("wlan") { return .wifi }
     return .other
+}
+
+/* The driver knows which interfaces are Wi-Fi. */
+private func isWiFi(_ name: String) -> Bool {
+    let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
+    guard descriptor >= 0 else { return false }
+    defer { Darwin.close(descriptor) }
+    var request = ifmediareq()
+    withUnsafeMutableBytes(of: &request.ifm_name) { $0.copyBytes(from: name.utf8.prefix($0.count - 1)) }
+    let getMedia = UInt(0xc000_0000) | UInt(MemoryLayout<ifmediareq>.size & 0x1fff) << 16 | UInt(UInt8(ascii: "i")) << 8 | 56   // SIOCGIFMEDIA
+    guard ioctl(descriptor, getMedia, &request) == 0 else { return false }
+    return request.ifm_current & 0xe0 == 0x80                           // IFM_NMASK, IFM_IEEE80211
+}
+
+/* The interfaces that have a way out, the main one first. */
+private func routedInterfaces() -> [String] {
+    guard let store = SCDynamicStoreCreate(nil, "Network" as CFString, nil, nil) else { return [] }
+    var names: [String] = []
+    for family in ["IPv4", "IPv6"] {
+        if let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString) as? [String: Any],
+           let name = global["PrimaryInterface"] as? String { names.append(name) }
+    }
+    for family in ["IPv4", "IPv6"] {
+        let keys = SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/\(family)" as CFString) as? [String] ?? []
+        for key in keys.sorted() {
+            if let service = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any], service["Router"] != nil || service["ServerAddress"] != nil,
+               let name = service["InterfaceName"] as? String { names.append(name) }
+        }
+    }
+    var seen: Set<String> = []
+    return names.filter { seen.insert($0).inserted }
 }
 
 @_objcRuntimeName(_TtC7Network14_NWPathMonitor)
@@ -255,7 +350,10 @@ final public class NWPathMonitor: @unchecked Sendable, CustomDebugStringConverti
         continuations.forEach { $0.finish() }
     }
 
-    public var debugDescription: String { "NWPathMonitor(\(currentPath.debugDescription))" }
+    public var debugDescription: String { "Default evaluator" }
+
+    /* Watches for the interfaces Ethernet channels can use. */
+    public static var ethernetChannel: NWPathMonitor { NWPathMonitor(requiredInterfaceType: .wiredEthernet) }
 
     public struct Iterator: AsyncIteratorProtocol {
         private var iterator: AsyncStream<NWPath>.Iterator

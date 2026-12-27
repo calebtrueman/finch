@@ -8,12 +8,17 @@ public class NWProtocolDefinition: Equatable, CustomDebugStringConvertible, @unc
     public let name: String
     init(name: String) { self.name = name }
     public var debugDescription: String { name }
-    public static func == (lhs: NWProtocolDefinition, rhs: NWProtocolDefinition) -> Bool { lhs.name == rhs.name }
+    /* (two framers may share a label, so theirs compare by identity) */
+    func isEqual(to other: NWProtocolDefinition) -> Bool { name == other.name && !(other is NWProtocolFramer.Definition) }
+    public static func == (lhs: NWProtocolDefinition, rhs: NWProtocolDefinition) -> Bool { lhs === rhs || lhs.isEqual(to: rhs) }
 }
 
 @_objcRuntimeName(_TtC7Network18_NWProtocolOptions)
 public class NWProtocolOptions: @unchecked Sendable {
     init() {}
+    var protocolDefinition: NWProtocolDefinition? { nil }
+    /* Parameters copy their stack's options, so a connection's don't change under it. */
+    func copyOptions() -> NWProtocolOptions { self }
 }
 
 @_objcRuntimeName(_TtC7Network19_NWProtocolMetadata)
@@ -29,7 +34,7 @@ public class NWProtocol: @unchecked Sendable {
 
 @_objcRuntimeName(_TtC7Network14_NWProtocolTCP)
 public class NWProtocolTCP: NWProtocol, @unchecked Sendable {
-    public static let definition = NWProtocolDefinition(name: "TCP")
+    public static let definition = NWProtocolDefinition(name: "tcp")
 
     @_objcRuntimeName(_TtCC7Network14_NWProtocolTCP7Options)
     public class Options: NWProtocolOptions, @unchecked Sendable {
@@ -37,9 +42,9 @@ public class NWProtocolTCP: NWProtocol, @unchecked Sendable {
         public var noPush = false
         public var noOptions = false
         public var enableKeepalive = false
-        public var keepaliveCount = 8
-        public var keepaliveIdle = 60
-        public var keepaliveInterval = 60
+        public var keepaliveCount = 0
+        public var keepaliveIdle = 0
+        public var keepaliveInterval = 0
         public var maximumSegmentSize = 0
         public var connectionTimeout = 0
         public var persistTimeout = 0
@@ -51,6 +56,8 @@ public class NWProtocolTCP: NWProtocol, @unchecked Sendable {
 
         public override init() { super.init() }
 
+        override var protocolDefinition: NWProtocolDefinition? { NWProtocolTCP.definition }
+        override func copyOptions() -> NWProtocolOptions { copy() }
         func copy() -> Options {
             let value = Options()
             value.noDelay = noDelay
@@ -82,12 +89,14 @@ public class NWProtocolTCP: NWProtocol, @unchecked Sendable {
 
 @_objcRuntimeName(_TtC7Network14_NWProtocolUDP)
 public class NWProtocolUDP: NWProtocol, @unchecked Sendable {
-    public static let definition = NWProtocolDefinition(name: "UDP")
+    public static let definition = NWProtocolDefinition(name: "udp")
 
     @_objcRuntimeName(_TtCC7Network14_NWProtocolUDP7Options)
     public class Options: NWProtocolOptions, @unchecked Sendable {
         public var preferNoChecksum = false
         public override init() { super.init() }
+        override var protocolDefinition: NWProtocolDefinition? { NWProtocolUDP.definition }
+        override func copyOptions() -> NWProtocolOptions { copy() }
         func copy() -> Options {
             let value = Options()
             value.preferNoChecksum = preferNoChecksum
@@ -104,22 +113,25 @@ public class NWProtocolUDP: NWProtocol, @unchecked Sendable {
 /* IP: the version and per-packet settings a stack's internet protocol carries. */
 @_objcRuntimeName(_TtC7Network13_NWProtocolIP)
 public class NWProtocolIP: NWProtocol, @unchecked Sendable {
-    public static let definition = NWProtocolDefinition(name: "IP")
+    public static let definition = NWProtocolDefinition(name: "ip")
 
-    public enum Version: Equatable, Hashable, Sendable { case any, v4, v6 }
-    public enum LocalAddressPreference: Equatable, Hashable, Sendable { case `default`, temporary, stable }
-    public enum ECN: Equatable, Hashable, Sendable { case nonECT, ect0, ect1, ce }
+    public enum ECN: Equatable, Hashable { case nonECT, ect0, ect1, ce }
 
     @_objcRuntimeName(_TtCC7Network13_NWProtocolIP7Options)
     public class Options: NWProtocolOptions, @unchecked Sendable {
+        public enum Version: Equatable, Hashable { case any, v4, v6 }
+        public enum AddressPreference: Equatable, Hashable { case `default`, temporary, stable }
+
         public var version: Version = .any
         public var hopLimit: UInt8 = 0
         public var useMinimumMTU = false
         public var disableFragmentation = false
         public var shouldCalculateReceiveTime = false
-        public var localAddressPreference: LocalAddressPreference = .default
+        public var localAddressPreference: AddressPreference = .default
         public var disableMulticastLoopback = false
         public override init() { super.init() }
+        override var protocolDefinition: NWProtocolDefinition? { NWProtocolIP.definition }
+        override func copyOptions() -> NWProtocolOptions { copy() }
         func copy() -> Options {
             let value = Options()
             value.version = version
@@ -135,7 +147,7 @@ public class NWProtocolIP: NWProtocol, @unchecked Sendable {
 
     @_objcRuntimeName(_TtCC7Network13_NWProtocolIP8Metadata)
     public class Metadata: NWProtocolMetadata, @unchecked Sendable {
-        public var ecnFlag: ECN = .nonECT
+        public var ecn: ECN = .nonECT
         public var serviceClass: NWParameters.ServiceClass = .bestEffort
         public internal(set) var receiveTime: UInt64 = 0
         public init() { super.init(definition: NWProtocolIP.definition) }
@@ -154,13 +166,15 @@ private func copySecProtocolOptions(_ source: sec_protocol_options_t,
 
 @_objcRuntimeName(_TtC7Network14_NWProtocolTLS)
 public class NWProtocolTLS: NWProtocol, @unchecked Sendable {
-    public static let definition = NWProtocolDefinition(name: "TLS")
+    public static let definition = NWProtocolDefinition(name: "tls")
 
     @_objcRuntimeName(_TtCC7Network14_NWProtocolTLS7Options)
     public class Options: NWProtocolOptions, @unchecked Sendable {
         private let options = makeSecProtocolOptions()
         public var securityProtocolOptions: sec_protocol_options_t { options }
         public override init() { super.init() }
+        override var protocolDefinition: NWProtocolDefinition? { NWProtocolTLS.definition }
+        override func copyOptions() -> NWProtocolOptions { copy() }
         func copy() -> Options {
             let value = Options()
             _ = copySecProtocolOptions(options, value.options)
@@ -184,45 +198,46 @@ public class NWProtocolTLS: NWProtocol, @unchecked Sendable {
 
 @_objcRuntimeName(_TtC7Network13_NWParameters)
 public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendable {
-    enum Transport: Equatable { case tcp, udp }
+    enum Transport: Equatable { case tcp, udp, quic, customIP(UInt8) }
 
-    var transport: Transport = .tcp
-    var tlsOptions: NWProtocolTLS.Options?
-    var tcpOptions = NWProtocolTCP.Options()
-    var udpOptions = NWProtocolUDP.Options()
+    /* The stack: application protocols from the top down, over a transport, over IP. */
+    var applicationProtocols: [NWProtocolOptions] = []
+    var transportOptions: NWProtocolOptions?
     var ipOptions = NWProtocolIP.Options()
-    /* (application protocols other than TLS, kept in order for the stack's list) */
-    var otherApplicationProtocols: [NWProtocolOptions] = []
+    var customIPProtocol: UInt8?
     var requiresApplicationService = false
+    var privacyContext: PrivacyContext?
 
-    /* The protocols a connection uses: application protocols over a transport over IP. */
+    /* (parameters with no transport connect with TCP) */
+    var transport: Transport {
+        if let customIPProtocol { return .customIP(customIPProtocol) }
+        if transportOptions is NWProtocolUDP.Options { return .udp }
+        return transportOptions is NWProtocolQUIC.Options ? .quic : .tcp
+    }
+    var tlsOptions: NWProtocolTLS.Options? { applicationProtocols.lazy.compactMap { $0 as? NWProtocolTLS.Options }.first }
+    var tcpOptions: NWProtocolTCP.Options { transportOptions as? NWProtocolTCP.Options ?? NWProtocolTCP.Options() }
+    var udpOptions: NWProtocolUDP.Options {
+        get { transportOptions as? NWProtocolUDP.Options ?? NWProtocolUDP.Options() }
+        set { transportOptions = newValue }
+    }
+
     @_objcRuntimeName(_TtCC7Network13_NWParameters13ProtocolStack)
-    public final class ProtocolStack: @unchecked Sendable {
+    public class ProtocolStack: @unchecked Sendable {
         let parameters: NWParameters
         init(_ parameters: NWParameters) { self.parameters = parameters }
 
         public var applicationProtocols: [NWProtocolOptions] {
-            get { (parameters.tlsOptions.map { [$0 as NWProtocolOptions] } ?? []) + parameters.otherApplicationProtocols }
-            set {
-                parameters.tlsOptions = newValue.first { $0 is NWProtocolTLS.Options } as? NWProtocolTLS.Options
-                parameters.otherApplicationProtocols = newValue.filter { !($0 is NWProtocolTLS.Options) }
-            }
+            get { parameters.applicationProtocols }
+            set { parameters.applicationProtocols = newValue }
         }
-
         public var transportProtocol: NWProtocolOptions? {
-            get { parameters.transport == .tcp ? parameters.tcpOptions : parameters.udpOptions }
-            set {
-                if let tcp = newValue as? NWProtocolTCP.Options {
-                    parameters.transport = .tcp
-                    parameters.tcpOptions = tcp
-                } else if let udp = newValue as? NWProtocolUDP.Options {
-                    parameters.transport = .udp
-                    parameters.udpOptions = udp
-                }
-            }
+            get { parameters.transportOptions }
+            set { parameters.transportOptions = newValue }
         }
-
-        public var internetProtocol: NWProtocolOptions? { parameters.ipOptions }
+        public var internetProtocol: NWProtocolOptions? {
+            get { parameters.ipOptions }
+            set { if let options = newValue as? NWProtocolIP.Options { parameters.ipOptions = options } }
+        }
     }
 
     public var defaultProtocolStack: ProtocolStack { ProtocolStack(self) }
@@ -230,14 +245,19 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
     public var requiredInterface: NWInterface?
     public var requiredInterfaceType: NWInterface.InterfaceType = .other
     public var prohibitedInterfaces: [NWInterface]?
-    public var prohibitedInterfaceTypes: [NWInterface.InterfaceType]?
+    public var prohibitedInterfaceTypes: [NWInterface.InterfaceType]? {
+        didSet { if prohibitedInterfaceTypes?.isEmpty == true { prohibitedInterfaceTypes = nil } }
+    }
     public var prohibitExpensivePaths = false
     public var prohibitConstrainedPaths = false
+    public var allowUltraConstrainedPaths = false
     public var preferNoProxies = false
     public var requiredLocalEndpoint: NWEndpoint?
     public var allowLocalEndpointReuse = false
     public var acceptLocalOnly = false
     public var includePeerToPeer = false
+    public var requiresDNSSECValidation = false
+    public var allowFastOpen = false
     public var multipathServiceType: MultipathServiceType = .disabled
 
     public enum ServiceClass: Equatable, Hashable, Sendable {
@@ -265,36 +285,51 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
 
     public convenience init(tls: NWProtocolTLS.Options?, tcp: NWProtocolTCP.Options = NWProtocolTCP.Options()) {
         self.init()
-        transport = .tcp
-        tlsOptions = tls
-        tcpOptions = tcp
+        applicationProtocols = tls.map { [$0] } ?? []
+        transportOptions = tcp
     }
 
     public convenience init(dtls: NWProtocolTLS.Options?, udp: NWProtocolUDP.Options = NWProtocolUDP.Options()) {
         self.init()
-        transport = .udp
-        tlsOptions = dtls
-        udpOptions = udp
+        applicationProtocols = dtls.map { [$0] } ?? []
+        transportOptions = udp
     }
 
-    public static var tls: NWParameters { NWParameters(tls: NWProtocolTLS.Options()) }
-    public static var dtls: NWParameters { NWParameters(dtls: NWProtocolTLS.Options()) }
-    public static var tcp: NWParameters { NWParameters() }
-    public static var udp: NWParameters { NWParameters(dtls: nil) }
-    public static var applicationService: NWParameters {
-        let parameters = NWParameters.tls
+    public convenience init(quic: NWProtocolQUIC.Options) {
+        self.init()
+        transportOptions = quic
+    }
+
+    public init(customIPProtocolNumber: UInt8) { customIPProtocol = customIPProtocolNumber }
+
+    public class var tls: NWParameters { NWParameters(tls: NWProtocolTLS.Options()) }
+    public class var dtls: NWParameters { NWParameters(dtls: NWProtocolTLS.Options()) }
+    public class var tcp: NWParameters { NWParameters(tls: nil) }
+    public class var udp: NWParameters { NWParameters(dtls: nil) }
+    public class func quic(alpn: [String]) -> NWParameters { NWParameters(quic: NWProtocolQUIC.Options(alpn: alpn)) }
+    public class func quicDatagram(alpn: [String]) -> NWParameters {
+        let options = NWProtocolQUIC.Options(alpn: alpn)
+        options.isDatagram = true
+        return NWParameters(quic: options)
+    }
+    public class var applicationService: NWParameters {
+        let parameters = NWParameters.tcp
         parameters.requiresApplicationService = true
         return parameters
     }
 
+    public func setPrivacyContext(_ privacyContext: PrivacyContext) { self.privacyContext = privacyContext }
+
     public func copy() -> NWParameters {
         let copy = NWParameters()
-        copy.transport = transport
-        copy.tlsOptions = tlsOptions?.copy()
-        copy.tcpOptions = tcpOptions.copy()
-        copy.udpOptions = udpOptions.copy()
+        copy.applicationProtocols = applicationProtocols.map { $0.copyOptions() }
+        copy.transportOptions = transportOptions?.copyOptions()
         copy.ipOptions = ipOptions.copy()
-        copy.otherApplicationProtocols = otherApplicationProtocols
+        copy.customIPProtocol = customIPProtocol
+        copy.privacyContext = privacyContext
+        copy.allowUltraConstrainedPaths = allowUltraConstrainedPaths
+        copy.requiresDNSSECValidation = requiresDNSSECValidation
+        copy.allowFastOpen = allowFastOpen
         copy.requiresApplicationService = requiresApplicationService
         copy.requiredInterface = requiredInterface
         copy.requiredInterfaceType = requiredInterfaceType
@@ -320,45 +355,152 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
             !(prohibitedInterfaces ?? []).isEmpty || !(prohibitedInterfaceTypes ?? []).isEmpty ||
             prohibitExpensivePaths || prohibitConstrainedPaths || includePeerToPeer ||
             multipathServiceType != .disabled || expiredDNSBehavior != .systemDefault ||
-            (!preferNoProxies && !proxyConfigurations.isEmpty)
+            requiresDNSSECValidation || privacyContext?.requiresEncryptedResolution == true ||
+            (!preferNoProxies && !(proxyConfigurations + (privacyContext?.proxyConfigurations ?? [])).isEmpty)
     }
 
-    public var debugDescription: String { "NWParameters(\(transport == .tcp ? "TCP" : "UDP"))" }
+    public var debugDescription: String {
+        var parts: [String]
+        switch transport {
+        case .customIP: parts = ["custom-ip"]
+        default: parts = [transportOptions?.protocolDefinition?.name ?? "generic"]
+        }
+        parts += applicationProtocols.reversed().compactMap { $0.protocolDefinition?.name }
+        switch serviceClass {
+        case .bestEffort: break
+        case .background: parts.append("traffic class: 200")
+        case .responsiveData: parts.append("traffic class: 300")
+        case .interactiveVideo: parts.append("traffic class: 700")
+        case .interactiveVoice: parts.append("traffic class: 800")
+        case .signaling: parts.append("traffic class: 10002")
+        }
+        if let requiredLocalEndpoint { parts.append("local: \(requiredLocalEndpoint.debugDescription)") }
+        if multipathServiceType != .disabled { parts.append("multipath service: \(multipathServiceType)") }
+        if allowFastOpen { parts.append("fast-open") }
+        if prohibitExpensivePaths { parts.append("no expensive") }
+        if prohibitConstrainedPaths { parts.append("no constrained") }
+        if allowUltraConstrainedPaths { parts.append("allow ultra constrained") }
+        if prohibitedInterfaceTypes?.contains(.cellular) == true { parts.append("no cellular") }
+        if preferNoProxies { parts.append("prefer no proxy") }
+        parts.append("attribution: \(attribution == .user ? "website" : "developer")")
+        if requiresApplicationService { parts.append("don't always open listener socket") }
+        if transport == .quic { parts.append("attach protocol listener") }
+        if requiresDNSSECValidation { parts.append("requires DNSSEC") }
+        return parts.joined(separator: ", ")
+    }
+
+    /* Which resolver and proxies a connection may use, and what it may log. */
+    public class PrivacyContext: CustomDebugStringConvertible, @unchecked Sendable {
+        public enum ResolverConfiguration: CustomDebugStringConvertible, Sendable {
+            case tls(NWEndpoint, serverAddresses: [NWEndpoint])
+            case https(URL, serverAddresses: [NWEndpoint])
+            public var debugDescription: String {
+                switch self {
+                case let .tls(endpoint, addresses): return "tls \(endpoint.debugDescription) \(addresses)"
+                case let .https(url, addresses): return "https \(url.absoluteString) \(addresses)"
+                }
+            }
+        }
+        public static let `default` = PrivacyContext(description: "Default Context")
+        let name: String
+        var requiresEncryptedResolution = false
+        var fallbackResolver: ResolverConfiguration?
+        public var proxyConfigurations: [ProxyConfiguration] = []
+        public init(description: String) { name = description }
+        public var debugDescription: String { name }
+        public func flushCache() {}
+        public func disableLogging() {}
+        public func requireEncryptedNameResolution(_ requireEncryption: Bool, fallbackResolver: ResolverConfiguration?) {
+            requiresEncryptedResolution = requireEncryption
+            self.fallbackResolver = fallbackResolver
+        }
+    }
 }
 
+@available(macOS 26.0, *)
+extension NWProtocolIP.Metadata {
+    public func ecn(_ ecn: NWProtocolIP.ECN) -> Self {
+        self.ecn = ecn
+        return self
+    }
+    public func serviceClass(_ serviceClass: NWParameters.ServiceClass) -> Self {
+        self.serviceClass = serviceClass
+        return self
+    }
+}
+
+/* A proxy for connections. Finch keeps these and refuses connections that would need one. */
+@available(macOS 14.0, *)
 public struct ProxyConfiguration: CustomDebugStringConvertible, Sendable {
-    private enum Kind: Equatable, Sendable { case socks, httpConnect }
-    private final class CredentialState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: (String, String)?
-        func set(username: String, password: String) { lock.withLock { value = (username, password) } }
+    public struct RelayHop: CustomDebugStringConvertible, Sendable {
+        let http3Endpoint: NWEndpoint?
+        let http2Endpoint: NWEndpoint?
+        let tlsOptions: NWProtocolTLS.Options
+        let headerFields: [String: String]
+        init(http3Endpoint: NWEndpoint?, http2Endpoint: NWEndpoint?, tlsOptions: NWProtocolTLS.Options, headerFields: [String: String]) {
+            self.http3Endpoint = http3Endpoint
+            self.http2Endpoint = http2Endpoint
+            self.tlsOptions = tlsOptions
+            self.headerFields = headerFields
+        }
+        public init(http3RelayEndpoint: NWEndpoint, http2RelayEndpoint: NWEndpoint? = nil, tlsOptions: NWProtocolTLS.Options = .init(),
+                    additionalHTTPHeaderFields: [String: String] = [:]) {
+            http3Endpoint = http3RelayEndpoint
+            http2Endpoint = http2RelayEndpoint
+            self.tlsOptions = tlsOptions
+            headerFields = additionalHTTPHeaderFields
+        }
+        public init(http2RelayEndpoint: NWEndpoint, tlsOptions: NWProtocolTLS.Options = .init(), additionalHTTPHeaderFields: [String: String] = [:]) {
+            http3Endpoint = nil
+            http2Endpoint = http2RelayEndpoint
+            self.tlsOptions = tlsOptions
+            headerFields = additionalHTTPHeaderFields
+        }
+        public var debugDescription: String { (http3Endpoint ?? http2Endpoint)?.debugDescription ?? "" }
     }
 
-    private let kind: Kind
-    private let endpoint: NWEndpoint
-    private let tlsOptions: NWProtocolTLS.Options?
-    private let credentials = CredentialState()
+    enum Kind: Sendable {
+        case socks(NWEndpoint)
+        case httpConnect(NWEndpoint, NWProtocolTLS.Options?)
+        case relay([RelayHop])
+        case obliviousHTTP(RelayHop, path: String, keyConfiguration: Data)
+    }
+    final class Credential: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: (username: String, password: String)?
+        var value: (username: String, password: String)? {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    let kind: Kind
+    private(set) var credential = Credential()
     public var allowFailover = false
     public var matchDomains: [String] = []
     public var excludedDomains: [String] = []
 
-    public init(socksv5Proxy endpoint: NWEndpoint) {
-        kind = .socks
-        self.endpoint = endpoint
-        tlsOptions = nil
+    init(kind: Kind) { self.kind = kind }
+    public init(_nw: nw_proxy_config_t) { self = nwProxy(_nw)!.configuration }
+    public var _nw: nw_proxy_config_t { NWConcreteProxyConfig(self) }
+    public init(socksv5Proxy: NWEndpoint) { self.init(kind: .socks(socksv5Proxy)) }
+    public init(httpCONNECTProxy: NWEndpoint, tlsOptions: NWProtocolTLS.Options? = nil) {
+        self.init(kind: .httpConnect(httpCONNECTProxy, tlsOptions))
+    }
+    public init(relayHops: [RelayHop]) { self.init(kind: .relay(relayHops)) }
+    public init(obliviousHTTPRelay: RelayHop, relayResourcePath: String, gatewayKeyConfig: Data, matchDomains: [String]) {
+        self.init(kind: .obliviousHTTP(obliviousHTTPRelay, path: relayResourcePath, keyConfiguration: gatewayKeyConfig))
+        self.matchDomains = matchDomains
     }
 
-    public init(httpCONNECTProxy endpoint: NWEndpoint, tlsOptions: NWProtocolTLS.Options? = nil) {
-        kind = .httpConnect
-        self.endpoint = endpoint
-        self.tlsOptions = tlsOptions
-    }
-
-    public func applyCredential(username: String, password: String) {
-        credentials.set(username: username, password: password)
-    }
+    public func applyCredential(username: String, password: String) { credential.value = (username, password) }
 
     public var debugDescription: String {
-        "ProxyConfiguration(\(kind == .socks ? "SOCKS" : "HTTP CONNECT"), \(endpoint.debugDescription))"
+        switch kind {
+        case let .socks(endpoint): return "SOCKSv5 \(endpoint.debugDescription)"
+        case let .httpConnect(endpoint, _): return "HTTP CONNECT \(endpoint.debugDescription)"
+        case let .relay(hops): return "Relay \(hops)"
+        case let .obliviousHTTP(hop, path, _): return "Oblivious HTTP \(hop.debugDescription) \(path)"
+        }
     }
 }

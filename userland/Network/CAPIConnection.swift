@@ -14,11 +14,6 @@ func nwDispatchData(_ data: Data?) -> __DispatchData? {
 @_silgen_name("finch_nw_send_is_idempotent")
 func nwSendIsIdempotent(_ block: AnyObject) -> Bool
 
-/* A protocol Finch's connections can't speak yet, if the parameters ask for one. */
-func nwUnsupportedProtocol(_ parameters: NWParameters) -> Bool {
-    parameters.otherApplicationProtocols.contains { $0 is NWCOnlyOptions }
-}
-
 // MARK: - Connections
 
 @objc(NWConcrete_nw_connection)
@@ -27,10 +22,6 @@ final class NWConcreteConnection: NSObject, OS_nw_connection {
     let endpointObject: NWConcreteEndpoint
     let parametersObject: NWConcreteParameters
     var queue: DispatchQueue?
-    var stateHandler: ((nw_connection_state_t, nw_error_t?) -> Void)?
-    var failedEarly = false
-    /* A started connection lives until it's cancelled, though the app may have let go of it. */
-    var started: NWConcreteConnection?
 
     init(_ connection: NWConnection) {
         self.connection = connection
@@ -75,11 +66,9 @@ public func finch_nw_connection_set_state_changed_handler(_ c: nw_connection_t,
                                                          _ handler: (@convention(block) (nw_connection_state_t, nw_error_t?) -> Void)?) {
     guard let connection = nwConnection(c) else { return }
     guard let handler else {
-        connection.stateHandler = nil
         connection.connection.stateUpdateHandler = nil
         return
     }
-    connection.stateHandler = { handler($0, $1) }
     connection.connection.stateUpdateHandler = { state in
         let (s, error) = nwConnectionState(state)
         guard s != nw_connection_state_invalid else { return }
@@ -106,16 +95,6 @@ public func finch_nw_connection_set_path_changed_handler(_ c: nw_connection_t, _
 public func finch_nw_connection_start(_ c: nw_connection_t) {
     guard let connection = nwConnection(c) else { return }
     let queue = connection.queue ?? DispatchQueue(label: "nw_connection")
-    if nwUnsupportedProtocol(connection.connection.parameters) {
-        connection.failedEarly = true
-        let handler = connection.stateHandler
-        queue.async {
-            handler?(nw_connection_state_preparing, nil)
-            handler?(nw_connection_state_failed, NWConcreteError(.posix(.EPROTONOSUPPORT)))
-        }
-        return
-    }
-    if connection.connection.state == .setup { connection.started = connection }
     connection.connection.start(queue: queue)
 }
 
@@ -123,21 +102,10 @@ public func finch_nw_connection_start(_ c: nw_connection_t) {
 public func finch_nw_connection_restart(_ c: nw_connection_t) { nwConnection(c)?.connection.restart() }
 
 @_cdecl("nw_connection_cancel")
-public func finch_nw_connection_cancel(_ c: nw_connection_t) {
-    guard let connection = nwConnection(c) else { return }
-    if connection.failedEarly {
-        let handler = connection.stateHandler
-        (connection.queue ?? .global()).async { handler?(nw_connection_state_cancelled, nil) }
-        connection.failedEarly = false
-        return
-    }
-    connection.connection.cancel()
-    /* (let go after what the cancellation put on the queue) */
-    (connection.connection.queue ?? .global()).async { connection.started = nil }
-}
+public func finch_nw_connection_cancel(_ c: nw_connection_t) { nwConnection(c)?.connection.cancel() }
 
 @_cdecl("nw_connection_force_cancel")
-public func finch_nw_connection_force_cancel(_ c: nw_connection_t) { finch_nw_connection_cancel(c) }
+public func finch_nw_connection_force_cancel(_ c: nw_connection_t) { nwConnection(c)?.connection.forceCancel() }
 
 @_cdecl("nw_connection_cancel_current_endpoint")
 public func finch_nw_connection_cancel_current_endpoint(_ c: nw_connection_t) { nwConnection(c)?.connection.cancelCurrentEndpoint() }
