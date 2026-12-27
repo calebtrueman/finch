@@ -185,6 +185,7 @@
     NSMutableArray *_schedules; /* (run loop, mode) pairs */
     NSOperationQueue *_queue;
     BOOL _started, _cancelled, _defers;
+    NSMutableArray *_waiting; /* what the delegate's queue has still to run, the one running first */
     NSMutableArray *_held; /* what the delegate is to hear when it no longer defers */
 }
 
@@ -233,6 +234,7 @@
     [_schedules release];
     [_queue release];
     [_held release];
+    [_waiting release];
     [super dealloc];
 }
 
@@ -257,10 +259,30 @@
 }
 
 /* Runs block where the delegate hears from this connection. */
+- (void)_finchDeliverNext
+{
+    void (^block)(void) = _waiting.firstObject;
+    [_queue addOperationWithBlock:^{
+        block();
+        @synchronized(self) {
+            [_waiting removeObjectAtIndex:0];
+            if (_waiting.count)
+                [self _finchDeliverNext];
+        }
+    }];
+}
+
 - (void)_finchDeliver:(void (^)(void))block
 {
     if (_queue) {
-        [_queue addOperationWithBlock:block];
+        /* (one at a time and in order, though the queue may run many at once) */
+        @synchronized(self) {
+            if (!_waiting)
+                _waiting = [NSMutableArray new];
+            [_waiting addObject:[[block copy] autorelease]];
+            if (_waiting.count == 1)
+                [self _finchDeliverNext];
+        }
         return;
     }
     NSArray *where = _schedules.count ? _schedules : @[ @[ [NSRunLoop mainRunLoop], NSDefaultRunLoopMode ] ];

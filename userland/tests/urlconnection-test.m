@@ -124,6 +124,33 @@ serve(void *arg)
 }
 @end
 
+/* Notes what it hears, slowly at first. */
+@interface InOrder : NSObject <NSURLConnectionDataDelegate> {
+@public
+    NSMutableString *said;
+    BOOL over;
+}
+@end
+
+@implementation InOrder
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)r
+{
+    usleep(20000);
+    said = [@"response " mutableCopy];
+}
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)d
+{
+    usleep(5000);
+    [said appendString:@"data "];
+}
+- (void)connectionDidFinishLoading:(NSURLConnection *)c
+{
+    [said appendString:@"end "];
+    over = YES;
+}
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)e { over = YES; }
+@end
+
 static NSMutableURLRequest *
 request(NSString *path)
 {
@@ -195,6 +222,24 @@ main(void)
         printf("  heard while deferred %d\n", w->data != nil || w->over);
         c.defersCallbacks = NO;
         spin(20, &w->over);
+
+        printf("on a queue that runs many at once\n");
+        NSOperationQueue *queue = [NSOperationQueue new];
+        queue.maxConcurrentOperationCount = 16;
+        NSMutableArray<InOrder *> *many = [NSMutableArray array];
+        for (int i = 0; i < 20; i++) {
+            InOrder *o = [InOrder new];
+            [many addObject:o];
+            c = [[NSURLConnection alloc] initWithRequest:request(@"/secret") delegate:o startImmediately:NO];
+            [c setDelegateQueue:queue];
+            [c start];
+        }
+        int finished = 0;
+        for (InOrder *o in many) {
+            spin(20, &o->over);
+            finished += [o->said isEqualToString:@"response data end "];
+        }
+        printf("  in order %d of %lu\n", finished, many.count);
 
         printf("cancelled\n");
         w = [Watcher new];
