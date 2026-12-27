@@ -472,8 +472,12 @@ take_matching(NSEventMask mask, BOOL dequeue)
                 set_current(self, e);
             return e;
         }
-        if (needs_display)
-            [self updateWindows];
+        if (needs_display) {
+            /* (while a program animates and nothing happens, this doesn't return for its caller's pool to drain) */
+            @autoreleasepool {
+                [self updateWindows];
+            }
+        }
         CFRunLoopRunResult r = CFRunLoopRunInMode((CFStringRef)mode, MIN(wait, 1e10), true);
         if (r == kCFRunLoopRunFinished)
             [NSThread sleepForTimeInterval:MIN(wait, 0.01)];  /* nothing to wait on in this mode */

@@ -916,6 +916,13 @@ $(OUT)/finch-appkit-gaps-test: appkit-gaps-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework CoreImage
 
+# What drawing autoreleases while the run loop never waits (Finch-only: compare with
+# appkit-busy-loop-test.expected; without an argument it runs on macOS too).
+all: $(OUT)/finch-appkit-busy-loop-test
+$(OUT)/finch-appkit-busy-loop-test: appkit-busy-loop-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -o $@ $< -framework AppKit
+
 # Alerts, sheets, open and save panels and launching on the window server (Finch-only: compare with
 # appkit-panels-window-test.expected).
 $(OUT)/finch-appkit-panels-window-test: appkit-panels-window-test.m

@@ -138,6 +138,8 @@ build/userland/finch-textkit2-test /usr/local/bin/finch-textkit2-test
 build/userland/finch-appkit-panels-test /usr/local/bin/finch-appkit-panels-test
 build/userland/finch-appkit-panels-window-test /usr/local/bin/finch-appkit-panels-window-test
 userland/tests/appkit-panels-window-test.expected /usr/local/share/finch/appkit-panels-window-test.expected
+build/userland/finch-appkit-busy-loop-test /usr/local/bin/finch-appkit-busy-loop-test
+userland/tests/appkit-busy-loop-test.expected /usr/local/share/finch/appkit-busy-loop-test.expected
 build/userland/finch-appkit-notices-window-test /usr/local/bin/finch-appkit-notices-window-test
 userland/tests/appkit-notices-window-test.expected /usr/local/share/finch/appkit-notices-window-test.expected
 build/userland/libfinch-usernotification-stand-in.dylib /usr/local/bin/libfinch-usernotification-stand-in.dylib

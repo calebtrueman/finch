@@ -66,29 +66,18 @@ surface_space(IOSurfaceRef s, CGColorSpaceRef untagged)
 }
 
 static void
-release_info(void *p, void *info)
+release_owner(void *owner, const void *data, size_t size)
 {
-    CFRelease(info);
+    CFRelease(owner);
 }
 
-static const void *
-retain_info(const void *info)
-{
-    return CFRetain(info);
-}
-
+/* An image of the owner's memory where it is, which it keeps. (CFData would copy it.) */
 static CGImageRef
 image_over(CFTypeRef owner, const void *base, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef space, CGBitmapInfo info)
 {
-    CFAllocatorContext ctx = {0, (void *)owner, retain_info, CFRelease, NULL, NULL, NULL, release_info, NULL};
-    CFAllocatorRef keep = CFAllocatorCreate(NULL, &ctx); /* (whose "freeing" gives the surface up) */
-    CFRetain(owner);
-    CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, base, (CFIndex)(row * (h - 1) + (w * bpp + 7) / 8), keep);
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CGDataProviderRef provider = CGDataProviderCreateWithData((void *)CFRetain(owner), base, row * (h - 1) + (w * bpp + 7) / 8, release_owner);
     CGImageRef image = CGImageCreate(w, h, bpc, bpp, row, space, info, provider, NULL, true, kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
-    CFRelease(data);
-    CFRelease(keep);
     return image;
 }
 
