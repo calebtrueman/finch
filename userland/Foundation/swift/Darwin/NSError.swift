@@ -664,10 +664,12 @@ extension URLError {
 extension URLError {
   /// Reasons used by URLError to indicate that a URLSessionTask failed because of unsatisfiable network constraints.
   @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
-  public enum NetworkUnavailableReason : Int {
+  public enum NetworkUnavailableReason : Int, Sendable {
     case cellular
     case expensive
     case constrained
+    @available(macOS 26.1, iOS 26.1, watchOS 26.1, tvOS 26.1, visionOS 26.1, *)
+    case ultraConstrained   // (Finch's addition)
   }
 }
 

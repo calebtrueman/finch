@@ -147,7 +147,7 @@ attempt("dictionary") { try NSKeyedUnarchiver.unarchivedDictionary(ofKeyClass: N
 attempt("dictionary wrong") { try NSKeyedUnarchiver.unarchivedDictionary(ofKeyClass: NSString.self, objectClass: NSString.self, from: table) }
 attempt("dictionary not") { try NSKeyedUnarchiver.unarchivedDictionary(ofKeyClass: NSString.self, objectClass: NSString.self, from: strings) }
 attempt("dictionary any") { try NSKeyedUnarchiver.unarchivedDictionary(keysOfClasses: [NSString.self], objectsOfClasses: [NSNumber.self], from: table)?.map { "\($0.key)\($0.value)" }.sorted() as Any }
-attempt("dictionary any wrong") { try NSKeyedUnarchiver.unarchivedDictionary(keysOfClasses: [NSNumber.self], objectsOfClasses: [NSNumber.self], from: table) }
+attempt("dictionary any wrong") { try NSKeyedUnarchiver.unarchivedDictionary(keysOfClasses: [NSNumber.self], objectsOfClasses: [NSNumber.self], from: table)?.map { "\($0.key)\($0.value)" }.sorted() as Any }
 let ka = NSKeyedArchiver(requiringSecureCoding: true)
 ka.encode(["a", "b"] as NSArray, forKey: "s"); ka.encode(["a", 1] as NSArray, forKey: "m"); ka.encode(["k": 1] as NSDictionary, forKey: "d"); ka.encode("x", forKey: "x"); ka.encode(5, forKey: "i")
 for policy in [NSCoder.DecodingFailurePolicy.setErrorAndReturn] {
@@ -218,5 +218,51 @@ for ls in [["fr"], ["en"], ["de"], ["fr", "en"], ["fr-CA"], []] {
     print(b.localizedString(forKey: "k", value: nil, table: "S", localizations: ls), b.localizedString(forKey: "only", value: "v", table: "S", localizations: ls),
           b.localizedString(forKey: "k", value: "v", table: nil, localizations: ls), b.localizedString(forKey: "none", value: nil, table: "None", localizations: ls), b.localizedString(forKey: "none", value: "", table: "S", localizations: ls))
 }
+
+// The names the codes had in Swift 2.
+let oldNames: [Int] = [
+    CocoaError.fileNoSuchFileError.rawValue, CocoaError.fileLockingError.rawValue, CocoaError.fileReadUnknownError.rawValue,
+    CocoaError.fileReadNoPermissionError.rawValue, CocoaError.fileReadInvalidFileNameError.rawValue, CocoaError.fileReadCorruptFileError.rawValue,
+    CocoaError.fileReadNoSuchFileError.rawValue, CocoaError.fileReadInapplicableStringEncodingError.rawValue,
+    CocoaError.fileReadUnsupportedSchemeError.rawValue, CocoaError.fileReadTooLargeError.rawValue,
+    CocoaError.fileReadUnknownStringEncodingError.rawValue, CocoaError.fileWriteUnknownError.rawValue, CocoaError.fileWriteNoPermissionError.rawValue,
+    CocoaError.fileWriteInvalidFileNameError.rawValue, CocoaError.fileWriteFileExistsError.rawValue,
+    CocoaError.fileWriteInapplicableStringEncodingError.rawValue, CocoaError.fileWriteUnsupportedSchemeError.rawValue,
+    CocoaError.fileWriteOutOfSpaceError.rawValue, CocoaError.fileWriteVolumeReadOnlyError.rawValue,
+    CocoaError.fileManagerUnmountUnknownError.rawValue, CocoaError.fileManagerUnmountBusyError.rawValue, CocoaError.keyValueValidationError.rawValue,
+    CocoaError.formattingError.rawValue, CocoaError.userCancelledError.rawValue, CocoaError.featureUnsupportedError.rawValue,
+    CocoaError.executableNotLoadableError.rawValue, CocoaError.executableArchitectureMismatchError.rawValue,
+    CocoaError.executableRuntimeMismatchError.rawValue, CocoaError.executableLoadError.rawValue, CocoaError.executableLinkError.rawValue,
+    CocoaError.propertyListReadCorruptError.rawValue, CocoaError.propertyListReadUnknownVersionError.rawValue,
+    CocoaError.propertyListReadStreamError.rawValue, CocoaError.propertyListWriteStreamError.rawValue,
+    CocoaError.propertyListWriteInvalidError.rawValue, CocoaError.ubiquitousFileUnavailableError.rawValue,
+    CocoaError.ubiquitousFileNotUploadedDueToQuotaError.rawValue, CocoaError.userActivityHandoffFailedError.rawValue,
+    CocoaError.userActivityConnectionUnavailableError.rawValue, CocoaError.userActivityRemoteApplicationTimedOutError.rawValue,
+    CocoaError.userActivityHandoffUserInfoTooLargeError.rawValue, CocoaError.coderReadCorruptError.rawValue,
+    CocoaError.coderValueNotFoundError.rawValue,
+]
+let oldCodes: [Int] = [
+    CocoaError.Code.fileNoSuchFileError.rawValue, CocoaError.Code.fileLockingError.rawValue, CocoaError.Code.fileReadUnknownError.rawValue,
+    CocoaError.Code.fileReadNoPermissionError.rawValue, CocoaError.Code.fileReadInvalidFileNameError.rawValue,
+    CocoaError.Code.fileReadCorruptFileError.rawValue, CocoaError.Code.fileReadNoSuchFileError.rawValue,
+    CocoaError.Code.fileReadInapplicableStringEncodingError.rawValue, CocoaError.Code.fileReadUnsupportedSchemeError.rawValue,
+    CocoaError.Code.fileReadTooLargeError.rawValue, CocoaError.Code.fileReadUnknownStringEncodingError.rawValue,
+    CocoaError.Code.fileWriteUnknownError.rawValue, CocoaError.Code.fileWriteNoPermissionError.rawValue,
+    CocoaError.Code.fileWriteInvalidFileNameError.rawValue, CocoaError.Code.fileWriteFileExistsError.rawValue,
+    CocoaError.Code.fileWriteInapplicableStringEncodingError.rawValue, CocoaError.Code.fileWriteUnsupportedSchemeError.rawValue,
+    CocoaError.Code.fileWriteOutOfSpaceError.rawValue, CocoaError.Code.fileWriteVolumeReadOnlyError.rawValue,
+    CocoaError.Code.fileManagerUnmountUnknownError.rawValue, CocoaError.Code.fileManagerUnmountBusyError.rawValue,
+    CocoaError.Code.keyValueValidationError.rawValue, CocoaError.Code.formattingError.rawValue, CocoaError.Code.userCancelledError.rawValue,
+    CocoaError.Code.featureUnsupportedError.rawValue, CocoaError.Code.executableNotLoadableError.rawValue,
+    CocoaError.Code.executableArchitectureMismatchError.rawValue, CocoaError.Code.executableRuntimeMismatchError.rawValue,
+    CocoaError.Code.executableLoadError.rawValue, CocoaError.Code.executableLinkError.rawValue, CocoaError.Code.propertyListReadCorruptError.rawValue,
+    CocoaError.Code.propertyListReadUnknownVersionError.rawValue, CocoaError.Code.propertyListReadStreamError.rawValue,
+    CocoaError.Code.propertyListWriteStreamError.rawValue, CocoaError.Code.propertyListWriteInvalidError.rawValue,
+    CocoaError.Code.ubiquitousFileUnavailableError.rawValue, CocoaError.Code.ubiquitousFileNotUploadedDueToQuotaError.rawValue,
+    CocoaError.Code.userActivityHandoffFailedError.rawValue, CocoaError.Code.userActivityConnectionUnavailableError.rawValue,
+    CocoaError.Code.userActivityRemoteApplicationTimedOutError.rawValue, CocoaError.Code.userActivityHandoffUserInfoTooLargeError.rawValue,
+    CocoaError.Code.coderReadCorruptError.rawValue, CocoaError.Code.coderValueNotFoundError.rawValue,
+]
+print(oldNames, oldNames == oldCodes)
 
 try! FileManager.default.removeItem(at: dir)
