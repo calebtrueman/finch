@@ -357,7 +357,8 @@ build/userland/finch-volume-setup /usr/local/bin/finch-volume-setup
 # The running kernel's symbols (Finch's own build, which the boot collection links), for CoreSymbolication
 build/xnu-work/build/xnu.sym/kernel.development.t8132 /System/Library/Kernels/kernel.development.t8132
 
-# The rest of the host suite's tests.
+# The rest of the host suite's tests. (Not lapack-test and blas-args-test: arithmetic alone,
+# the same code as on the host, and minutes long under emulation.)
 build/userland/finch-iokit-test /usr/local/bin/finch-iokit-test
 build/userland/finch-pdfkit-test /usr/local/bin/finch-pdfkit-test
 build/userland/finch-avkit-test /usr/local/bin/finch-avkit-test
@@ -453,8 +454,6 @@ build/userland/finch-quadrature-test /usr/local/bin/finch-quadrature-test
 build/userland/finch-linearalgebra-test /usr/local/bin/finch-linearalgebra-test
 build/userland/finch-sparseblas-test /usr/local/bin/finch-sparseblas-test
 build/userland/finch-sparse-test /usr/local/bin/finch-sparse-test
-build/userland/finch-lapack-test /usr/local/bin/finch-lapack-test
-build/userland/finch-blas-args-test /usr/local/bin/finch-blas-args-test
 build/userland/finch-urlsession-http2-test /usr/local/bin/finch-urlsession-http2-test
 build/userland/finch-urlsession-coding-test /usr/local/bin/finch-urlsession-coding-test
 build/userland/finch-urlsession-keepalive-test /usr/local/bin/finch-urlsession-keepalive-test
