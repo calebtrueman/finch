@@ -66,7 +66,7 @@ static NSUserActivity *current;
 - (NSString *)activityType { return _activityType; }
 - (NSString *)title { return _title; }
 - (void)setTitle:(NSString *)title { [_title autorelease]; _title = [title copy]; }
-- (NSDictionary *)userInfo { return _userInfo; }
+- (NSDictionary *)userInfo { return _userInfo ?: @{}; }
 - (void)setUserInfo:(NSDictionary *)userInfo { [_userInfo autorelease]; _userInfo = [userInfo copy]; }
 
 - (void)addUserInfoEntriesFromDictionary:(NSDictionary *)otherDictionary
