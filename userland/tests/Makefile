@@ -1318,6 +1318,11 @@ all: $(OUT)/finch-codesigner-test
 $(OUT)/finch-codesigner-test: codesigner-test.c
 	$(CC) $(CFLAGS) $< -framework Security -framework CoreFoundation -o $@
 
+all: $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test
+$(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $(OUT)/finch-%: %.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
+
 all: $(OUT)/finch-safariservices-test
 $(OUT)/finch-safariservices-test: safariservices-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-unused-value $< -framework SafariServices -framework AppKit -framework Foundation -o $@

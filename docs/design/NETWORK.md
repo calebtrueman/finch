@@ -206,6 +206,40 @@ answer to CONNECT that isn't HTTP is an error. Open: NTLM and Negotiate proxies,
 WebSocket through an HTTP proxy, HTTP/3 through a proxy, and scripts that aren't constant (CFNetwork runs
 those that only return a string).
 
+## NetworkExtension
+
+`userland/NetworkExtension` has the settings of VPNs and nothing that runs one. macOS keeps an app's
+configurations in a helper (nehelper), runs them in nesessionmanager, and has the tunnel's packets
+go through a provider, the app's own extension. Finch has none of these, so an app must be able to
+tell that there is no VPN:
+
+- **Settings work as macOS's.** NEVPNProtocol and its IPSec, IKEv2 and tunnel provider kinds, IKEv2's
+  security associations and PPK, the tunnel network settings (addresses, routes, DNS, DNS over TLS and
+  HTTPS, proxies), on-demand and connection rules, and app rules. They have macOS's defaults, archive
+  keys, copies, equality, descriptions and checks, and decoding refuses values of the wrong class.
+- **Nothing is kept.** `loadFromPreferences`, `saveToPreferences`, `removeFromPreferences` and
+  `loadAllFromPreferences` give `NEVPNErrorDomain` 5 (`configurationReadWriteFailed`), "IPC failed",
+  which is macOS's answer when its helper can't be reached. A save checks the configuration first, and
+  gives code 1 (`configurationInvalid`) with macOS's messages if something is wrong with it.
+- **Nothing starts.** A connection's status is always `invalid`, that of a configuration that isn't
+  saved. Starting it, or sending its provider a message, fails with code 1. No notification is posted.
+- **What isn't done isn't there.** No provider class exists (NEPacketTunnelProvider, NEAppProxyProvider,
+  the filter and DNS proxy providers), so an extension that is one doesn't load rather than seem to run.
+  Also open: NERelayManager, NEDNSSettingsManager, NEDNSProxyManager, NEFilterManager,
+  NETransparentProxyManager, NEAppProxyProviderManager, NEAppPushManager, NEHotspot*, the flows,
+  the older NW* classes, and what the framework has in Swift: NEURLFilter and
+  `postQuantumKeyExchangeMethods` of IKEv2's associations (Objective-C's property of numbers works).
+
+A survey of the imports of macOS's own apps and sixteen others found one that uses the framework,
+Tailscale. Its app uses the classes above; its system extension needs a packet tunnel provider.
+
+Two things of an archive from macOS aren't kept when it is decoded: keychain items for passwords, and
+IKEv2's arrays of several associations. References to keychain items are.
+
+`networkextension-test` compares the settings with macOS's, in memory only: it never loads, saves or
+starts. `networkextension-refusal-test` checks the failures above. It runs on Finch only, and stops at
+once on macOS's framework, where it would change the user's VPN settings.
+
 ## Limits
 
 - Application-service discovery and its encrypted local-device connection require an

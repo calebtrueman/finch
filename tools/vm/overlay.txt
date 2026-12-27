@@ -78,6 +78,8 @@ build/userland/finch-network-proxy-test /usr/local/bin/finch-network-proxy-test
 build/userland/finch-network-relay-test /usr/local/bin/finch-network-relay-test
 build/userland/finch-network-relay-refusal-test /usr/local/bin/finch-network-relay-refusal-test
 build/userland/finch-urlsession-relay-test /usr/local/bin/finch-urlsession-relay-test
+build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
+build/userland/finch-networkextension-refusal-test /usr/local/bin/finch-networkextension-refusal-test
 build/userland/finch-network-proxy-auth-test /usr/local/bin/finch-network-proxy-auth-test
 build/userland/finch-urlsession-proxy-auth-test /usr/local/bin/finch-urlsession-proxy-auth-test
 build/userland/finch-urlsession-proxy-test /usr/local/bin/finch-urlsession-proxy-test

@@ -1,0 +1,133 @@
+== a manager, as it is
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing protocol or protocol has invalid type'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a manager, with a provider's protocol
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing protocol or protocol has invalid type'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a manager, with much that is wrong
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing name'
+'Invalid action'
+'Missing server address'
+'Unsupported authenticationMethod'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a manager, with nothing wrong
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a tunnel provider's, with IPSec
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing protocol or protocol has invalid type'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  the session started 0
+  start the session: NEVPNErrorDomain 1 ''
+  a message sent 0, answered 0
+  message: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a tunnel provider's, not an app's
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing plugin type'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  the session started 0
+  start the session: NEVPNErrorDomain 1 ''
+  a message sent 0, answered 0
+  message: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+== a tunnel provider's, per app
+  later 1, on the main thread 1
+  save: NEVPNErrorDomain 1 'Missing plugin type'
+'At least one match domain or match account identifier is required for this app rule'
+  later 1, on the main thread 1
+  load: NEVPNErrorDomain 5 'IPC failed'
+  later 1, on the main thread 1
+  remove: NEVPNErrorDomain 5 'IPC failed'
+  started 0
+  start: NEVPNErrorDomain 1 ''
+  started with options 0, and without a place for the error 0
+  start with options: NEVPNErrorDomain 1 ''
+  the session started 0
+  start the session: NEVPNErrorDomain 1 ''
+  a message sent 0, answered 0
+  message: NEVPNErrorDomain 1 ''
+  later 1, on the main thread 1
+  last disconnect: no error 0 ''
+  status 0, since never, notifications 0
+  later 1, on the main thread 1
+  load all: NEVPNErrorDomain 5 'IPC failed'
+  all: none
+a second NEVPNManager: raises
+NEProvider: not there
+NETunnelProvider: not there
+NEPacketTunnelProvider: not there
+NEAppProxyProvider: not there
+NETransparentProxyProvider: not there
+NEDNSProxyProvider: not there
+NEFilterProvider: not there
+NEFilterDataProvider: not there
+NEFilterPacketProvider: not there
+NEFilterManager: not there
+NEDNSProxyManager: not there
+NEDNSSettingsManager: not there
+NERelayManager: not there
+NETransparentProxyManager: not there
+NEAppProxyProviderManager: not there

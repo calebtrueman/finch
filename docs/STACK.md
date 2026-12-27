@@ -134,6 +134,7 @@ flowchart TB
     libhevc["libfinch_hevc, over libhevc<br/>(optional, off by default)"]:::upstream
     nghttp2["nghttp2, nghttp3<br/>(static)"]:::upstream
     network["Network"]:::finch
+    networkextension["NetworkExtension<br/>(settings only)"]:::finch
     ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     jsc["JavaScriptCore,<br/>with WTF and bmalloc"]:::apple
@@ -171,6 +172,8 @@ flowchart TB
     foundation --> cf --> icu
     foundation --> security --> openssl
     foundation --> nghttp2
+    networkextension --> network
+    networkextension --> foundation
     network --> foundation
     network --> nghttp2
     network --> security --> ngtcp2 --> openssl
@@ -213,7 +216,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, nghttp3, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1, HTTP/2 and HTTP/3 ([design](design/FOUNDATION.md)) |
 | Foundation | CoreData | Finch over SQLite | SQLite, XML, binary and custom stores; migration |
 | Foundation | Security, SecurityFoundation, CryptoKit | Finch (OpenSSL and ngtcp2 static, swift-crypto) | Keys, certificates, trust, keychains, code signatures, TLS, DTLS and QUIC ([design](design/SECURITY.md)) |
-| Foundation | SystemConfiguration, CFNetwork, Network, OpenDirectory | Finch | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), accounts |
+| Foundation | SystemConfiguration, CFNetwork, Network, NetworkExtension, OpenDirectory | Finch (Network has nghttp2 and nghttp3 static) | Settings, URL loading, TCP/UDP/TLS/WebSocket/framers/Bonjour (Swift and C API), proxies and relays, VPN settings (nothing carries a VPN), accounts ([design](design/NETWORK.md)) |
 | Foundation | libobjc (objc4), libicucore, IOKit (IOKitUser), IOHIDLib.plugin (IOHIDFamily), GCoreFramework | Apple open source | |
 | Foundation | Swift runtimes and overlays, swift-system | Swift 6.3.1; Finch for the frameworks' overlays | The Swift halves of CoreAudio, CoreMedia and others in `userland/swift/overlays` |
 | Libraries | libcups (CUPS's client library) | Apple open source, cups-522.3 (Apache 2.0) | IPP, destinations and PPD files; there is no print scheduler, so no printers |

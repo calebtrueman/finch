@@ -235,6 +235,8 @@ steps=(
     "CoreLocation|userland/CoreLocation/build.sh"
     "LocalAuthentication|userland/LocalAuthentication/build.sh"
     "ServiceManagement|userland/ServiceManagement/build.sh"
+    # the settings of VPNs; nothing carries one (re-exports Network)
+    "NetworkExtension|userland/NetworkExtension/build.sh"
     "CoreWLAN|userland/CoreWLAN/build.sh"
     "IOBluetooth|userland/IOBluetooth/build.sh"
     "IOBluetoothUI|userland/IOBluetoothUI/build.sh"
