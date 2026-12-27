@@ -2,6 +2,35 @@
 /* NSDataDetector: which phone numbers and links it takes out of text, and how much of them,
    each alone and in a sentence. */
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
+
+/* The phone number finder WebKit runs over a page's text (DataDetectorsCore's, looked up as WebKit does). */
+static void
+finder(void)
+{
+    void *core = dlopen("/System/Library/PrivateFrameworks/DataDetectorsCore.framework/DataDetectorsCore", RTLD_LAZY);
+    CFTypeRef (*cache)(void) = (CFTypeRef (*)(void))dlsym(core, "DDDFACacheCreateFromFramework");
+    CFTypeRef (*scanner)(CFTypeRef) = (CFTypeRef (*)(CFTypeRef))dlsym(core, "DDDFAScannerCreateFromCache");
+    Boolean (*first)(CFTypeRef, const UniChar *, unsigned, int *, int *) =
+        (Boolean (*)(CFTypeRef, const UniChar *, unsigned, int *, int *))dlsym(core, "DDDFAScannerFirstResultInUnicharArray");
+    if (!cache || !scanner || !first) {
+        printf("no finder\n");
+        return;
+    }
+    CFTypeRef c = cache(), s = scanner(c);
+    CFRelease(c);
+    for (NSString *t in @[ @"call 408-555-1234 now", @"(408) 555-1234", @"+1 408 555 1234", @"+972 3-555-1234", @"+44 20 7946 0958", @"5551234", @"555-1234",
+                           @"4085551234", @"408.555.1234", @"1-800-555-1234", @"12345", @"2024-01-02", @"no number", @"at 10:30 on 5/6/2020",
+                           @"tel 408-555-1234 or 415-555-9876", @"1234567890123456", @"$1,234,567", @"03-555-1234", @"054-1234567", @"3.14159265",
+                           @"192.168.1.10", @"408 555 1234 ext 5", @"x408-555-1234", @"408-555-1234x" ]) {
+        UniChar text[64];
+        int start = 0, end = 0;
+        [t getCharacters:text range:NSMakeRange(0, t.length)];
+        BOOL found = first(s, text, (unsigned)t.length, &start, &end);
+        printf("first in %s: %s\n", t.UTF8String, found ? [t substringWithRange:NSMakeRange((NSUInteger)start, (NSUInteger)(end - start))].UTF8String : "none");
+    }
+    CFRelease(s);
+}
 
 int main(void)
 {
@@ -38,6 +67,7 @@ int main(void)
                     printf(" <%s> %s", [s substringWithRange:r.range].UTF8String, (r.phoneNumber ?: r.URL.absoluteString).UTF8String);
                 printf("\n");
             }
+        finder();
     }
     return 0;
 }

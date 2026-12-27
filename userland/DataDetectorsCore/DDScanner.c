@@ -423,7 +423,8 @@ scan_ip_addresses(scan_t *sc)
 
 /* Phone numbers: an optional + and country code, then groups of digits split by
    spaces, hyphens, dots or an area code's parentheses; 7 to 15 digits, at least two
-   groups, and not shaped like a date (dddd-dd-dd). */
+   groups (or ten digits written together), and not shaped like a date (dddd-dd-dd) or
+   a decimal number. */
 static void
 scan_phones(scan_t *sc)
 {
@@ -462,7 +463,8 @@ scan_phones(scan_t *sc)
                 break;
         }
         bool date = groups == 3 && sizes[0] == 4 && sizes[1] <= 2 && sizes[2] <= 2;
-        bool shaped = groups >= 2 || (plus && groups >= 1);
+        bool decimal = groups == 2 && !plus && c != '(' && sc->s[i + sizes[0]] == '.';
+        bool shaped = (groups >= 2 && !decimal) || (groups == 1 && (plus || digits == 10));
         bool boundary = end >= sc->n || !(is_alnum(sc->s[end]) || (sc->s[end] == '.' && end + 1 < sc->n && is_digit(sc->s[end + 1])));
         if (digits >= 7 && digits <= 15 && shaped && !date && boundary && sizes[groups - 1] >= 4 && free_span(sc, i, end)) {
             add(sc, i, end, CFSTR("PhoneNumber"));
@@ -551,4 +553,66 @@ Boolean
 DDScannerScanQuery(DDScannerRef scanner, DDScanQueryRef query)
 {
     return query && DDScannerScanStringWithRange(scanner, query->string, query->range);
+}
+
+/*
+ * The phone number finder WebKit uses on a page's text: a cache of the patterns (Finch's
+ * are code, so it holds nothing) and a scanner made from it.
+ */
+typedef struct __DDDFACache *DDDFACacheRef;
+typedef struct __DDDFAScanner *DDDFAScannerRef;
+struct __DDDFACache {
+    CFRuntimeBase base;
+};
+struct __DDDFAScanner {
+    CFRuntimeBase base;
+};
+
+DDDFACacheRef DDDFACacheCreateFromFramework(void);
+DDDFAScannerRef DDDFAScannerCreateFromCache(DDDFACacheRef cache);
+Boolean DDDFAScannerFirstResultInUnicharArray(DDDFAScannerRef scanner, const UniChar *text, unsigned length, int *start, int *end);
+
+static const CFRuntimeClass cache_class = {0, "DDDFACache", NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+static const CFRuntimeClass finder_class = {0, "DDDFAScanner", NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+
+DDDFACacheRef
+DDDFACacheCreateFromFramework(void)
+{
+    static CFTypeID type;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ type = _CFRuntimeRegisterClass(&cache_class); });
+    return (DDDFACacheRef)_CFRuntimeCreateInstance(NULL, type, 0, NULL);
+}
+
+DDDFAScannerRef
+DDDFAScannerCreateFromCache(DDDFACacheRef cache)
+{
+    static CFTypeID type;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ type = _CFRuntimeRegisterClass(&finder_class); });
+    return cache ? (DDDFAScannerRef)_CFRuntimeCreateInstance(NULL, type, 0, NULL) : NULL;
+}
+
+/* The first number's start and end (after its last digit). */
+Boolean
+DDDFAScannerFirstResultInUnicharArray(DDDFAScannerRef scanner, const UniChar *text, unsigned length, int *start, int *end)
+{
+    if (!scanner || !text || !length)
+        return false;
+    CFStringRef string = CFStringCreateWithCharacters(NULL, text, length);
+    CFMutableArrayRef results = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    scan_t sc = {(UniChar *)text, length, 0, string, results, calloc((size_t)length + 1, 1)};
+    scan_ip_addresses(&sc);
+    CFArrayRemoveAllValues(results);
+    scan_phones(&sc);
+    Boolean found = CFArrayGetCount(results) > 0; /* (they are found in order) */
+    if (found) {
+        CFRange r = DDResultGetRange((DDResultRef)CFArrayGetValueAtIndex(results, 0));
+        *start = (int)r.location;
+        *end = (int)(r.location + r.length);
+    }
+    free(sc.taken);
+    CFRelease(results);
+    CFRelease(string);
+    return found;
 }
