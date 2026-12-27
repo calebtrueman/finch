@@ -389,8 +389,8 @@ The tests follow Foundation's:
   PDF font subsetting.
 - 2026-10-08: CoreText (`userland/CoreText`), linked as Apple's (Versions/A,
   877.4), with every public function and constant (Apple's 130 constant
-  values). CTFont reads metrics from the font's tables (OS/2 typographic
-  metrics when the font asks for them), CTLine shapes with HarfBuzz after
+  values). CTFont reads metrics from the font's tables (always hhea's heights,
+  whatever OS/2 asks for: corrected 2026-12-27), CTLine shapes with HarfBuzz after
   splitting by attributes, ICU bidi levels and font coverage, and the
   typesetter cuts lines from text shaped once, as Apple's does, so a line
   broken mid-word keeps its kerning. Details matched: caret offsets sit

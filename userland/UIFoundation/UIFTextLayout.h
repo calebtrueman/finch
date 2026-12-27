@@ -46,7 +46,8 @@ typedef struct {
     NSStringDrawingOptions options;
     NSUInteger start;    /* the first character to lay out */
     BOOL mayBeEmpty;     /* NO: the first line is kept even when it is too tall */
-    BOOL roundLeading;   /* fonts' leading in whole points (NSLayoutManager's) */
+    BOOL textKit;        /* NSLayoutManager's way with leading, not string drawing's or TextKit 2's: it counts towards the
+                          * line spacing instead of adding to it, and the empty last line has whole points of it */
     NSUInteger maximumLines; /* 0: no limit */
     BOOL inTextView;     /* text without a colour is textColor (a text view's), not black */
     BOOL wrapsForTruncation; /* truncating and clipping modes wrap too, up to the last line that fits */
@@ -71,6 +72,7 @@ UIF_HIDDEN void UIFLineDrawRun(CGContextRef cg, UIFLine *line, CTRunRef run, CFR
 /* The attributes a laid-out run's text had. */
 UIF_HIDDEN NSDictionary *UIFRunAttributes(CTRunRef run);
 
+UIF_HIDDEN void UIFFontHeights(CTFontRef font, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
 UIF_HIDDEN NSFont *UIFFontIn(NSDictionary *attrs);
 UIF_HIDDEN NSParagraphStyle *UIFStyleIn(NSDictionary *attrs);
 

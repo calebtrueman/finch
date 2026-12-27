@@ -144,6 +144,40 @@ typing_attributes(NSAttributedString *s)
     return s.length ? [s attributesAtIndex:s.length - 1 effectiveRange:NULL] : @{};
 }
 
+/* NSStringDrawingUsesDeviceMetrics: a single line's ink, from its baseline (or, laid out as a
+ * paragraph, from its own bottom). Spaces have none, but those after the first glyph still count
+ * by where they stand, as on macOS. */
+static CGRect
+ink_rect(UIFLayout *L, NSStringDrawingOptions options)
+{
+    CGRect ink = CGRectZero;
+    NSArray *runs = L->count && L->lines[0].line ? (NSArray *)CTLineGetGlyphRuns(L->lines[0].line) : nil;
+    for (id each in runs) {
+        CTRunRef run = (CTRunRef)each;
+        CTFontRef font = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        CFIndex n = CTRunGetGlyphCount(run);
+        if (!font || n <= 0)
+            continue;
+        CGGlyph *glyphs = calloc((size_t)n, sizeof *glyphs);
+        CGPoint *at = calloc((size_t)n, sizeof *at);
+        CGRect *boxes = calloc((size_t)n, sizeof *boxes);
+        CTRunGetGlyphs(run, CFRangeMake(0, 0), glyphs);
+        CTRunGetPositions(run, CFRangeMake(0, 0), at);
+        CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, glyphs, boxes, n);
+        for (CFIndex i = 0; i < n; i++) {
+            CGRect box = CGRectIsNull(boxes[i]) ? CGRectZero : boxes[i];
+            box = CGRectOffset(box, at[i].x, at[i].y);
+            ink = CGRectEqualToRect(ink, CGRectZero) ? box : CGRectUnion(ink, box);
+        }
+        free(glyphs);
+        free(at);
+        free(boxes);
+    }
+    if (options & NSStringDrawingUsesLineFragmentOrigin)
+        ink.origin.y = 0;
+    return ink;
+}
+
 static CGRect
 bounding_rect(NSAttributedString *s, NSDictionary *typing, CGSize size, NSStringDrawingOptions options,
               NSStringDrawingContext *context, BOOL scales)
@@ -152,7 +186,7 @@ bounding_rect(NSAttributedString *s, NSDictionary *typing, CGSize size, NSString
                          UIFStringDrawingContextWraps(context)};
     CGFloat scale;
     UIFLayout L = layout_scaled(&s, &typing, p, size.width, context, scales, &scale);
-    CGRect r = UIFLayoutUsedRect(&L, p);
+    CGRect r = (options & NSStringDrawingUsesDeviceMetrics) && L.count <= 1 ? ink_rect(&L, options) : UIFLayoutUsedRect(&L, p);
     set_result(context, &L, r, scale);
     UIFLayoutFree(&L);
     return r;

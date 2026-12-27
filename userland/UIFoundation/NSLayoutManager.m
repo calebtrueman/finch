@@ -346,7 +346,7 @@ redisplay(NSLayoutManager *self)
             continue;
         UIFLayoutParams p = {MAX(c.size.width - 2 * cl->padding, 0), c.size.height,
                              NSStringDrawingUsesLineFragmentOrigin | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0),
-                             start, YES, YES, c.maximumNumberOfLines, c.textView != nil, NO};
+                             start, YES, !_engine, c.maximumNumberOfLines, c.textView != nil, NO};
         /* An empty text has the typing font: the end of the text's, or Helvetica 12. */
         NSDictionary *typing = len ? [s attributesAtIndex:len - 1 effectiveRange:NULL] : @{};
         if (!len && [c.textView respondsToSelector:@selector(typingAttributes)])
@@ -454,7 +454,8 @@ used_rect(ContainerLayout *cl, size_t i)
 {
     UIFLine *ln = &cl->layout.lines[i];
     NSRect f = fragment_rect(cl, i);
-    return NSMakeRect(ln->x, f.origin.y, ln->width + 2 * cl->padding, f.size.height);
+    /* paragraph spacing isn't used */
+    return NSMakeRect(ln->x, f.origin.y, ln->width + 2 * cl->padding, MIN(f.size.height, ln->height + ln->spacingAfter));
 }
 
 /* The x of a character's start within its line (from the text's start): its
@@ -960,10 +961,21 @@ fractionOfDistanceBetweenInsertionPoints:(CGFloat *)partialFraction
 
 - (CGFloat)defaultLineHeightForFont:(NSFont *)font
 {
-    return round(font.ascender) + round(-font.descender) + (_usesFontLeading ? round(font.leading) : 0);
+    if (!font)
+        return 0;
+    CGFloat ascent, descent, leading;
+    UIFFontHeights((CTFontRef)font, &ascent, &descent, &leading);
+    return ascent + descent + (_usesFontLeading ? round(leading) : 0);
 }
 
-- (CGFloat)defaultBaselineOffsetForFont:(NSFont *)font { return round(font.ascender); }
+- (CGFloat)defaultBaselineOffsetForFont:(NSFont *)font
+{
+    if (!font)
+        return 0;
+    CGFloat ascent, descent, leading;
+    UIFFontHeights((CTFontRef)font, &ascent, &descent, &leading);
+    return ascent;
+}
 
 #pragma mark Drawing
 

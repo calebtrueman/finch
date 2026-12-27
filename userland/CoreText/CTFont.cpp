@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * CTFont: a CGFont at a size and matrix. Metrics come from the font's tables
- * as Apple's do (hhea, or OS/2 typographic metrics when the font asks for
- * them; post for underlines and slant), glyph outlines and boxes from
- * FreeType, and shaping (CTLine) from HarfBuzz over the same bytes.
+ * as Apple's do (hhea; post for underlines and slant), glyph outlines and
+ * boxes from FreeType, and shaping (CTLine) from HarfBuzz over the same bytes.
  */
 #include "CTInternal.h"
 #include "CTRegistry.h"
@@ -553,54 +552,19 @@ scale(CTFontRef f)
     return f->size / f->upem;
 }
 
-/* OS/2 fsSelection bit 7: use the typographic metrics. */
-static bool
-use_typo(CTFontRef f, const uint8_t **os2)
+/* One of hhea's three heights, in points. OS/2's typographic ones don't count, whatever the font's
+ * fsSelection asks for: macOS doesn't look at them. */
+static CGFloat
+hhea_height(CTFontRef f, size_t at)
 {
     size_t len;
-    const uint8_t *t = CTFontTable(f, 'OS/2', &len);
-    *os2 = t && len >= 78 ? t : NULL;
-    return *os2 && (ct_be16(t + 62) & 0x80);
+    const uint8_t *h = f ? CTFontTable(f, 'hhea', &len) : NULL;
+    return h && len >= 10 ? s16(h + at) * scale(f) : 0;
 }
 
-CGFloat
-CTFontGetAscent(CTFontRef f)
-{
-    if (!f)
-        return 0;
-    const uint8_t *os2;
-    if (use_typo(f, &os2))
-        return s16(os2 + 68) * scale(f);
-    size_t len;
-    const uint8_t *h = CTFontTable(f, 'hhea', &len);
-    return h && len >= 10 ? s16(h + 4) * scale(f) : 0;
-}
-
-CGFloat
-CTFontGetDescent(CTFontRef f)
-{
-    if (!f)
-        return 0;
-    const uint8_t *os2;
-    if (use_typo(f, &os2))
-        return -s16(os2 + 70) * scale(f);
-    size_t len;
-    const uint8_t *h = CTFontTable(f, 'hhea', &len);
-    return h && len >= 10 ? -s16(h + 6) * scale(f) : 0;
-}
-
-CGFloat
-CTFontGetLeading(CTFontRef f)
-{
-    if (!f)
-        return 0;
-    const uint8_t *os2;
-    if (use_typo(f, &os2))
-        return s16(os2 + 72) * scale(f);
-    size_t len;
-    const uint8_t *h = CTFontTable(f, 'hhea', &len);
-    return h && len >= 10 ? s16(h + 8) * scale(f) : 0;
-}
+CGFloat CTFontGetAscent(CTFontRef f) { return hhea_height(f, 4); }
+CGFloat CTFontGetDescent(CTFontRef f) { return 0 - hhea_height(f, 6); }
+CGFloat CTFontGetLeading(CTFontRef f) { return hhea_height(f, 8); }
 
 CGFloat
 CTFontGetCapHeight(CTFontRef f)

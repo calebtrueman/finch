@@ -96,8 +96,11 @@ draws (`userland/tests/app-test.c`).
   String drawing (`NSStringDrawing.h`) and a TextKit 1 text system
   (`NSTextStorage`, `NSTextContainer`, `NSLayoutManager`: one glyph per
   character, rectangular containers, flowing across containers) share one layout
-  (`UIFTextLayout.m`) that reproduces TextKit's: rounded line heights, line and
-  paragraph spacing, wrapping, alignment, truncation, the extra line fragment,
+  (`UIFTextLayout.m`) that reproduces TextKit's: rounded line heights (Helvetica,
+  Times and Courier get a fifth more above, and so do Liberation's fonts in their
+  place), leading below the line in fractions of a point, line and
+  paragraph spacing (`finch-text-metrics-test` compares these in TextKit 1, TextKit 2
+  and string drawing), wrapping, alignment, truncation, the extra line fragment,
   pixel-snapped underlines and strikethroughs. AppKit classes (`NSGraphicsContext`,
   `NSColor`) are reached by name; UIFoundation doesn't link AppKit. CoreText's
   registry now also finds process-registered fonts by full and family name.

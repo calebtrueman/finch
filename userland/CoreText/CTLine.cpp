@@ -1057,7 +1057,21 @@ CTLineGetBoundsWithOptions(CTLineRef l, CTLineBoundsOptions options)
     if (options & kCTLineBoundsExcludeTypographicShifts)
         (void)0;
     if (options & kCTLineBoundsUseGlyphPathBounds)
-        return CTLineGetImageBounds(l, NULL);
+    {
+        CGRect ink = CTLineGetImageBounds(l, NULL);
+        if (!CGRectIsNull(ink))
+            return ink;
+        /* nothing but spaces: an empty rectangle where the last one stands */
+        CFIndex runs = CFArrayGetCount(l->runs);
+        CGPoint last = CGPointZero;
+        if (runs > 0) {
+            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(l->runs, runs - 1);
+            CFIndex n = CTRunGetGlyphCount(run);
+            if (n > 0)
+                CTRunGetPositions(run, CFRangeMake(n - 1, 1), &last);
+        }
+        return CGRectMake(last.x, last.y, 0, 0);
+    }
     if (options & kCTLineBoundsUseHangingPunctuation)
         (void)0;
     if (!(options & kCTLineBoundsExcludeTypographicLeading))

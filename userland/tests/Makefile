@@ -202,6 +202,7 @@ $(OUT)/finch-videotoolbox-test: videotoolbox-test.c
 	$(CC) $(CFLAGS) -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 
 all: $(OUT)/finch-cloudkit-test $(OUT)/finch-cloudkit-unavailable-test $(OUT)/finch-coredata-test
+all: $(OUT)/finch-text-metrics-test
 all: $(OUT)/finch-pdfkit-test $(OUT)/finch-avkit-test
 all: $(OUT)/finch-intents-test
 
@@ -858,6 +859,11 @@ $(OUT)/finch-ct-css-test: ct-css-test.m
 $(OUT)/finch-ct-fonts-test: ct-fonts-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework Foundation
+
+# The heights of lines of text in TextKit 1 and 2 and string drawing, and ink bounds.
+$(OUT)/finch-text-metrics-test: text-metrics-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AppKit -framework CoreText
 
 # UIFoundation (fonts, paragraph styles, string drawing) through AppKit:
 # diff host runs against Apple's and Finch's (DYLD_FRAMEWORK_PATH, FINCH_FONT_DIRS),
