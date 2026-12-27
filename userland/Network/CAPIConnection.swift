@@ -29,6 +29,8 @@ final class NWConcreteConnection: NSObject, OS_nw_connection {
     var queue: DispatchQueue?
     var stateHandler: ((nw_connection_state_t, nw_error_t?) -> Void)?
     var failedEarly = false
+    /* A started connection lives until it's cancelled, though the app may have let go of it. */
+    var started: NWConcreteConnection?
 
     init(_ connection: NWConnection) {
         self.connection = connection
@@ -113,6 +115,7 @@ public func finch_nw_connection_start(_ c: nw_connection_t) {
         }
         return
     }
+    if connection.connection.state == .setup { connection.started = connection }
     connection.connection.start(queue: queue)
 }
 
@@ -129,6 +132,8 @@ public func finch_nw_connection_cancel(_ c: nw_connection_t) {
         return
     }
     connection.connection.cancel()
+    /* (let go after what the cancellation put on the queue) */
+    (connection.connection.queue ?? .global()).async { connection.started = nil }
 }
 
 @_cdecl("nw_connection_force_cancel")

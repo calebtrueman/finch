@@ -127,6 +127,8 @@ final public class NWConnection: CustomDebugStringConvertible, @unchecked Sendab
     private var tlsMetadata: NWProtocolTLS.Metadata?
     private var readSource: DispatchSourceRead?
     private var pendingReceive: PendingReceive?
+    /* Sends and receives made before the connection is ready, in order. */
+    private var held: [(NWError?) -> Void] = []
     private var startedAt = ProcessInfo.processInfo.systemUptime
     private var sentBytes: UInt64 = 0
     private var receivedBytes: UInt64 = 0
@@ -226,15 +228,29 @@ final public class NWConnection: CustomDebugStringConvertible, @unchecked Sendab
 
     final public func batch(_ block: () -> Void) { block() }
 
+    /* Runs an operation on the connection's queue once the connection is ready; before that
+       it waits (as Apple's: a send or receive may come before start, or before ready). It gets
+       an error instead if the connection ends first, or already has. */
+    private func whenReady(_ operation: @escaping (NWError?) -> Void) {
+        let (queue, error) = lock.withLock { () -> (DispatchQueue?, NWError?) in
+            switch currentState {
+            case .setup, .preparing, .waiting:
+                held.append(operation)
+                return (nil, nil)
+            case .ready: return (workQueue, nil)
+            case .failed, .cancelled: return (workQueue, networkError(ENOTCONN))
+            }
+        }
+        /* (holds the connection: one let go of right after a send still sends) */
+        if let queue { queue.async { withExtendedLifetime(self) { operation(error) } } }
+        else if let error { operation(error) }
+    }
+
     final public func send(content: Data?, contentContext: ContentContext = .defaultMessage,
                            isComplete: Bool = true, completion: SendCompletion) {
-        guard let queue = self.queue else {
-            deliverSend(completion, error: networkError(ENOTCONN))
-            return
-        }
-        queue.async { [weak self] in
-            guard let self, self.state == .ready else {
-                self?.deliverSend(completion, error: networkError(ENOTCONN))
+        whenReady { [weak self] error in
+            guard let self, error == nil, self.state == .ready else {
+                if case let .contentProcessed(handler) = completion { handler(error ?? networkError(ENOTCONN)) }
                 return
             }
             let descriptor = self.lock.withLock { self.descriptor }
@@ -290,13 +306,9 @@ final public class NWConnection: CustomDebugStringConvertible, @unchecked Sendab
             completion(nil, nil, false, networkError(EINVAL))
             return
         }
-        guard let queue = self.queue else {
-            completion(nil, nil, false, networkError(ENOTCONN))
-            return
-        }
-        queue.async { [weak self] in
-            guard let self, self.state == .ready else {
-                completion(nil, nil, false, networkError(ENOTCONN))
+        whenReady { [weak self] error in
+            guard let self, error == nil, self.state == .ready, let queue = self.queue else {
+                completion(nil, nil, false, error ?? networkError(ENOTCONN))
                 return
             }
             let descriptor = self.lock.withLock { self.descriptor }
@@ -588,13 +600,33 @@ final public class NWConnection: CustomDebugStringConvertible, @unchecked Sendab
     }
 
     private func transition(to state: State) {
-        let (changed, handler, queue) = lock.withLock { () -> (Bool, (@Sendable (State) -> Void)?, DispatchQueue?) in
-            guard currentState != state else { return (false, nil, nil) }
+        let (handler, queue, released, error) = lock.withLock { () -> ((@Sendable (State) -> Void)?, DispatchQueue?, [(NWError?) -> Void], NWError?) in
+            guard currentState != state else { return (nil, nil, [], nil) }
             currentState = state
-            return (true, stateHandler, workQueue)
+            var released: [(NWError?) -> Void] = []
+            var error: NWError?
+            switch state {
+            case .setup, .preparing, .waiting: break
+            case .ready: swap(&released, &held)
+            case let .failed(failure): swap(&released, &held); error = failure
+            case .cancelled: swap(&released, &held); error = networkError(ECANCELED)
+            }
+            /* (enqueued under the lock, so nothing made after this change overtakes them) */
+            if let workQueue, !released.isEmpty {
+                let operations = released
+                released = []
+                /* (not when the connection ends, which may be in its deinit) */
+                let connection = state == .ready ? self : nil
+                workQueue.async { [stateHandler] in
+                    stateHandler?(state)
+                    withExtendedLifetime(connection) { operations.forEach { $0(error) } }
+                }
+                return (nil, nil, [], nil)
+            }
+            return (stateHandler, workQueue, released, error)
         }
-        guard changed, let handler, let queue else { return }
-        queue.async { handler(state) }
+        if let handler, let queue { queue.async { handler(state) } }
+        released.forEach { $0(error) }
     }
 
     private func close(with state: State) {

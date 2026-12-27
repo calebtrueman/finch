@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #import <Network/Network.h>
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -62,6 +63,9 @@ main(void)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
+        Dl_info image;
+        dladdr((const void *)nw_connection_create, &image);
+        printf("Network loaded: %s\n", image.dli_fname);
 
         /* endpoints */
         endpoint("v4", nw_endpoint_create_host("127.0.0.1", "8080"));
@@ -167,14 +171,17 @@ main(void)
             if (state == nw_listener_state_ready)
                 dispatch_semaphore_signal(listening);
         });
+        __block bool quiet = false;
         nw_listener_set_new_connection_handler(listener, ^(nw_connection_t accepted) {
             nw_connection_set_queue(accepted, queue);
             nw_connection_start(accepted);
             nw_connection_receive(accepted, 5, 5, ^(dispatch_data_t content, nw_content_context_t ctx, bool complete, nw_error_t error) {
-                printf("server received '%s' error %d\n", string_of(content).UTF8String, error != nil);
+                if (!quiet)
+                    printf("server received '%s' error %d\n", string_of(content).UTF8String, error != nil);
                 dispatch_data_t reply = dispatch_data_create("world", 5, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
                 nw_connection_send(accepted, reply, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t sendError) {
-                    printf("server sent, error %d\n", sendError != nil);
+                    if (!quiet)
+                        printf("server sent, error %d\n", sendError != nil);
                 });
             });
         });
@@ -214,6 +221,34 @@ main(void)
         char *description = nw_connection_copy_description(connection);
         printf("description present %d\n", description != NULL && strlen(description) > 0);
         free(description);
+
+        /* a send and a receive made before the connection starts wait until it's ready */
+        dispatch_sync(queue, ^{ quiet = true; });
+        nw_connection_t early = nw_connection_create(nw_endpoint_create_host("127.0.0.1", portText),
+                                                     nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION));
+        __block bool earlyReady = false;
+        __block NSString *earlySent = @"no completion", *earlyReceived = @"no completion";
+        nw_connection_set_queue(early, queue);
+        nw_connection_set_state_changed_handler(early, ^(nw_connection_state_t state, nw_error_t error) {
+            if (state == nw_connection_state_ready)
+                earlyReady = true;
+        });
+        nw_connection_receive(early, 5, 5, ^(dispatch_data_t content, nw_content_context_t ctx, bool complete, nw_error_t error) {
+            earlyReceived = [NSString stringWithFormat:@"'%@' error %d after ready %d", string_of(content), error != nil, earlyReady];
+            dispatch_semaphore_signal(done);
+        });
+        nw_connection_send(early, dispatch_data_create("early", 5, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT), NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true,
+                           ^(nw_error_t error) {
+            earlySent = [NSString stringWithFormat:@"error %d after ready %d", error != nil, earlyReady];
+            dispatch_semaphore_signal(done);
+        });
+        nw_connection_start(early);
+        for (int i = 0; i < 2; i++)
+            dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_sync(queue, ^{
+            printf("early send: %s\nearly receive: %s\n", earlySent.UTF8String, earlyReceived.UTF8String);
+        });
+        nw_connection_cancel(early);
         nw_listener_cancel(listener);
 
         /* a refused connection */

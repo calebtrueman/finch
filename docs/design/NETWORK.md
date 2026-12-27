@@ -23,6 +23,9 @@ count is zero.
   explicit ports, or the usual HTTP, HTTPS, WS, and WSS ports.
 - `NWConnection` opens TCP or UDP sockets. It reports state changes, sends and receives
   data, exposes the current path, and supports callback and async send/receive calls.
+  Sends and receives made before the connection is ready, or before it starts, wait for
+  it, and get an error only if the connection ends first. A connection started through
+  the C API lives until it's cancelled, even if the app has let go of it.
   TCP options map to socket options where Darwin provides them.
 - `NWListener` accepts TCP connections. It can advertise a Bonjour service and report
   service registration changes. A finite `newConnectionLimit` counts down as connections
