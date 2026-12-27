@@ -1145,6 +1145,10 @@ $(OUT)/libforcefeedback-plugin.dylib: forcefeedback-plugin.c forcefeedback-plugi
 $(OUT)/finch-forcefeedback-test: forcefeedback-test.c $(OUT)/libforcefeedback-plugin.dylib
 	$(CC) $(CFLAGS) -o $@ $^ -framework ForceFeedback -framework CoreFoundation
 
+all: $(OUT)/finch-corehaptics-test
+$(OUT)/finch-corehaptics-test: corehaptics-test.m
+	$(CC) $(CFLAGS) -fobjc-arc $< -framework CoreHaptics -framework Foundation -o $@
+
 all: $(OUT)/finch-cups-test
 $(OUT)/finch-cups-test: cups-test.c
 	$(CC) $(CFLAGS) $< -lcups -o $@

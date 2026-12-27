@@ -253,6 +253,8 @@ steps=(
     "VideoToolbox|userland/VideoToolbox/build.sh"
     "AVFAudio|userland/AVFAudio/build.sh"
     "AVFoundation|userland/AVFoundation/build.sh"
+    # CoreHaptics: patterns and AHAP files; no Mac has the hardware to play them
+    "CoreHaptics|userland/CoreHaptics/build.sh"
     # AVKit's player and route views sit on AppKit and AVFoundation.
     "AVKit|userland/AVKit/build.sh"
     # Link metadata fetched by Finch Foundation's URL loader and shown with AppKit.

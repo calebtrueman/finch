@@ -69,6 +69,7 @@ is_directory(CFStringRef path)
 {
     [self release];   /* (the placeholder's is a no-op; a CF URL takes its place) */
     if (!path) __CFFinchRaise(NSInvalidArgumentException, "*** -[NSURL initFileURLWithPath:]: nil string parameter");
+    if (CFStringGetLength((CFStringRef)path) == 0) return nil;
     if (!base && !CFStringHasPrefix((CFStringRef)path, CFSTR("/"))) {
         char cwd[PATH_MAX];
         if (getcwd(cwd, sizeof(cwd))) {

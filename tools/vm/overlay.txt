@@ -587,3 +587,4 @@ build/userland/finch-javascriptcore-swift-test /usr/local/bin/finch-javascriptco
 build/userland/finch-cups-test /usr/local/bin/finch-cups-test
 build/userland/finch-forcefeedback-test /usr/local/bin/finch-forcefeedback-test
 build/userland/libforcefeedback-plugin.dylib /usr/local/bin/libforcefeedback-plugin.dylib
+build/userland/finch-corehaptics-test /usr/local/bin/finch-corehaptics-test
