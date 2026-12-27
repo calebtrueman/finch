@@ -190,7 +190,11 @@ a file, and a file that isn't there fails as Apple's does. Then a `WebView` in a
 takes clicks, typing and Tab, and follows a link. The window is never shown: the test sends the
 events itself.
 
-Not tried: pages from the web, in the VM or on a real screen, editing beyond a field and a simple
+In the VM (2026-12-27) the test gives the same, but for a text field that is 193 points wide
+where Apple's is 194, which moves what follows it on the line. The cause isn't known: on this Mac,
+with the same fonts and at either screen scale, Finch gives 194.
+
+Not tried: pages from the web, a page on a real screen, editing beyond a field and a simple
 `contenteditable`, media, printing and accessibility. What is known to differ:
 
 - a page printed or saved as PDF should lose its frames (not tried): WebKit draws them there with
@@ -227,7 +231,7 @@ its `WKWebView` hasn't been tried anywhere.
 ### The plan
 
 1. **Fill WebCore's gaps.** Done.
-2. **WebKitLegacy's `WebView` with a local page.** Done, above; in the VM it is still to be tried.
+2. **WebKitLegacy's `WebView` with a local page.** Done, above, and in the VM.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
    and one-shot instances, in finch-init and libxpc. Done, not yet tried with WebKit.
 4. **WebKit's own gaps**, then `WKWebView` with a local page, using the remote layer tree and
