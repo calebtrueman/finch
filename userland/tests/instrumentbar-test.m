@@ -7,10 +7,12 @@
  * SystemConfiguration and IOKit have them; the launcher takes the keyboard without
  * taking the active app's place, finds an app and opens it; and the Rail's mark opens it
  * too. Then the user's accessibility settings, as NSWorkspace has them, and a Rail that
- * doesn't slide with Reduce Motion on. The apps and the home are temporary ones, as in
+ * doesn't slide with Reduce Motion on. Then the test is the login window, and the launcher logs
+ * out and restarts: the apps are asked to quit, one says no, one doesn't answer, and the login
+ * window hears of it when none is left. The apps and the home are temporary ones, as in
  * rail-test. Finch-only: compare with the .expected file.
  *
- *   finch-instrumentbar-test SERVER BAR-EXECUTABLE RAIL-EXECUTABLE [folder for the pictures]
+ *   finch-instrumentbar-test SERVER BAR-EXECUTABLE RAIL-EXECUTABLE FINCH-APPLEEVENTSD [folder for the pictures]
  */
 #include "desktop-test.h"
 #import <IOKit/ps/IOPSKeys.h>
@@ -30,11 +32,28 @@
 }
 @end
 
+bool FWSClaimRole(int32_t role);
+void FWSSetSession(uid_t uid, bool open);
+void FWSSetEventHandler(void (*callback)(const FWSEvent *e, void *info), void *info);
+
+/* An app that stays open while there's a file that says so. */
+@interface Stays : NSObject <NSApplicationDelegate>
+@end
+@implementation Stays
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a
+{
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:[@"stays-" stringByAppendingString:NSBundle.mainBundle.bundleIdentifier.pathExtension]];
+    return [NSFileManager.defaultManager fileExistsAtPath:p] ? NSTerminateCancel : NSTerminateNow;
+}
+@end
+
 static int
 app(NSString *name)
 {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    static Stays *stays;
+    NSApp.delegate = stays = [Stays new];
     NSMenu *bar = [NSMenu new];
     for (NSString *title in @[ name, @"File", @"Edit" ]) {
         NSMenuItem *i = [bar addItemWithTitle:title action:nil keyEquivalent:@""];
@@ -134,6 +153,50 @@ show_menus(pid_t pid, BOOL whole, const char *when)
     printf("%s: its menus have %s: %d\n", when, whole ? "the whole bar" : "what's between the ends", ok);
 }
 
+static int requested;
+
+static void
+login_window_event(const FWSEvent *e, void *info)
+{
+    if (e->type == FWS_EVENT_SESSION_REQUEST)
+        requested = (int)e->button;
+}
+
+static int
+request_after(double seconds)
+{
+    for (int i = 0; i < seconds * 50 && !requested; i++)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    int r = requested;
+    requested = 0;
+    return r;
+}
+
+/* The bar's question or answer, once it's the window with the keyboard. */
+static BOOL
+alert_shown(pid_t bar)
+{
+    BOOL ok = until(^BOOL {
+      FWSInputState st;
+      return FWSGetInputState(&st) && st.active_pid == bar &&
+             find(^BOOL(const FWSWindowInfo *w) { return w->pid == bar && w->level != NSMainMenuWindowLevel - 1 && w->level < NSPopUpMenuWindowLevel; }, NULL);
+    });
+    usleep(400000);
+    return ok;
+}
+
+static BOOL
+ended(pid_t p)
+{
+    return until(^BOOL { return waitpid(p, NULL, WNOHANG) == p; });
+}
+
+static BOOL
+runs(pid_t p)
+{
+    return waitpid(p, NULL, WNOHANG) == 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -144,11 +207,11 @@ main(int argc, char **argv)
         if (argc == 2 && !strcmp(argv[1], "options"))
             return options();
     }
-    if (argc < 4)
+    if (argc < 5)
         return 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool {
-        folder = argc > 4 ? @(argv[4]) : nil;
+        folder = argc > 5 ? @(argv[5]) : nil;
         NSString *bar_path = @(argv[2]), *rail_path = @(argv[3]);
 
         printf("-- without a window server\n");
@@ -156,10 +219,17 @@ main(int argc, char **argv)
         printf("the bar ends with %d, the Rail with %d\n", status_of(start(bar_path)), status_of(start(rail_path)));
 
         pid_t server = start_desktop(argv[1]);
+        char service[64];
+        snprintf(service, sizeof service, "org.finch.test.appleeventsd.%d", getpid());
+        setenv("FINCH_APPLEEVENTSD", service, 1);
+        char *ae[] = {argv[4], "--service", service, NULL};
+        pid_t events = 0;
+        if (posix_spawn(&events, argv[4], NULL, NULL, ae, environ))
+            return 1;
         NSString *one = make_app(@"One"), *two = make_app(@"Two");
         make_app(@"Three");
         NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences"];
-        [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ]}
+        [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ], @"QuitTimeout" : @3}
             writeToFile:[prefs stringByAppendingPathComponent:@"org.finch.InstrumentBar.plist"] atomically:YES];
         [@{@"Pinned" : @[ one, two ]} writeToFile:[prefs stringByAppendingPathComponent:@"org.finch.Rail.plist"] atomically:YES];
 
@@ -272,14 +342,102 @@ main(int argc, char **argv)
             until(^BOOL { FWSWindowInfo r; return window_at_level(kCGDockWindowLevel, rail, &r) && r.frame.x == 0; });
         }
 
+        printf("-- logging out\n");
+        /* (Two was the bar's child, not this process's) */
+        kill(p2, SIGTERM);
+        until(^BOOL { return kill(p2, 0) != 0; });
+        p2 = start([two stringByAppendingPathComponent:@"Contents/MacOS/Two"]);
+        shown(@"Two");
+        wait_active(@"Two", "both run");
+        click(30, 12);
+        until(^BOOL { return launcher(); });
+        key("log", 37);
+        key("\r", 36);
+        usleep(300000);
+        printf("no session: \"log\" and Return do nothing: %d\n", launcher() && runs(p1) && runs(p2));
+        key("\x1b", 53);
+        until(^BOOL { return !launcher(); });
+
+        printf("the test is the login window: %d\n", FWSClaimRole(FWS_ROLE_LOGIN_WINDOW));
+        FWSSetEventHandler(login_window_event, NULL);
+        FWSSetSession(getuid(), true);
+        click(30, 12);
+        until(^BOOL { return launcher(); });
+        key("lo", 37);
+        usleep(300000);
+        picture(@"2026-12-27-fieldwork-logout-typed.png");
+        key("\r", 36);
+        printf("\"lo\" and Return: it asks %d\n", alert_shown(bar));
+        picture(@"2026-12-27-fieldwork-logout-ask.png");
+        key("\x1b", 53);
+        wait_active(@"Two", "Escape");
+        printf("nothing asked for: %d, both run: %d\n", request_after(1), runs(p1) && runs(p2));
+
+        void (^log_out)(void) = ^{
+          click(30, 12);
+          until(^BOOL { return launcher(); });
+          key("lo", 37);
+          usleep(200000);
+          key("\r", 36);
+          alert_shown(bar);
+          key("\r", 36);
+        };
+        NSString *refusal = [home stringByAppendingPathComponent:@"stays-One"];
+        [@"" writeToFile:refusal atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        log_out();
+        printf("Two, in front, quits: %d\n", ended(p2));
+        printf("One stays open, and the bar says so: %d\n", alert_shown(bar));
+        picture(@"2026-12-27-fieldwork-logout-stays.png");
+        printf("asked of the login window: %d, One runs: %d\n", request_after(1), runs(p1));
+        key("\r", 36);
+        wait_active(@"One", "OK");
+        [NSFileManager.defaultManager removeItemAtPath:refusal error:NULL];
+
+        kill(p1, SIGSTOP);
+        log_out();
+        sleep(3);
+        printf("One doesn't answer: %d\n", alert_shown(bar));
+        picture(@"2026-12-27-fieldwork-logout-silent.png");
+        printf("asked of the login window: %d\n", request_after(1));
+        kill(p1, SIGCONT); /* (and now it does) */
+        printf("it quits after all: %d\n", ended(p1));
+        key("\r", 36);
+        usleep(500000);
+
+        p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
+        shown(@"One");
+        click(30, 12);
+        until(^BOOL { return launcher(); });
+        key("\t", 48);
+        usleep(200000);
+        picture(@"2026-12-27-fieldwork-logout-focus.png");
+        key(" ", 49);
+        usleep(600000);
+        picture(@"2026-12-27-fieldwork-logout-menu.png");
+        for (int i = 0; i < 2; i++) {
+            FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 125, .length = 1, .characters = {NSDownArrowFunctionKey},
+                          .unmodified = {NSDownArrowFunctionKey}};
+            FWSPostEvent(&e);
+            e.type = FWS_EVENT_KEY_UP;
+            FWSPostEvent(&e);
+            usleep(50000);
+        }
+        key("\r", 36);
+        printf("Tab, Space and the second: it asks %d\n", alert_shown(bar));
+        key("\r", 36);
+        printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(10));
+        FWSSetSession(getuid(), false);
+        printf("the session ends, the bar with %d, the Rail with %d\n", status_of(bar), status_of(rail));
+
         printf("-- the window server ends\n");
-        kill(p1, SIGTERM);
-        if (p2 > 0)
-            kill(p2, SIGTERM);
-        waitpid(p1, NULL, 0);
+        bar = start(bar_path);
+        rail = start(rail_path);
+        until(^BOOL { return window_at_level(kCGDockWindowLevel, rail, NULL) && window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
         kill(server, SIGTERM);
         waitpid(server, NULL, 0);
         printf("the bar ends with %d, the Rail with %d\n", status_of(bar), status_of(rail));
+        kill(events, SIGTERM);
+        waitpid(events, NULL, 0);
         [NSFileManager.defaultManager removeItemAtPath:home error:NULL];
     }
     return 0;

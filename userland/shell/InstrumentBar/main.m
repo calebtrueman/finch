@@ -16,6 +16,7 @@
 #import <IOKit/ps/IOPowerSources.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include "../desktop.h"
+#import "Session.h"
 
 enum { kHeight = 24, kStart = 10, kPad = 9, kEnd = 14, kGap = 20, kRow = 32, kLauncherWidth = 380, kField = 46, kFoot = 26 };
 
@@ -354,6 +355,7 @@ draw_battery(NSRect r, Battery *b, NSColor *ink)
 @interface App : NSObject
 @property (copy) NSString *name, *path;
 @property (retain) NSImage *icon;
+@property int request; /* not an app but a way to end the session (FWS_SESSION_*) */
 @end
 @implementation App
 @end
@@ -378,6 +380,20 @@ installed_apps(void)
                 apps[a.name] = a;
         }
     return [apps.allValues sortedArrayUsingComparator:^(App *a, App *b) { return [a.name localizedCaseInsensitiveCompare:b.name]; }];
+}
+
+/* A ring, open at the top, with a stroke in the gap. */
+static void
+draw_power(NSPoint c)
+{
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-50 endAngle:230];
+    [p moveToPoint:NSMakePoint(c.x, c.y - 8.5)];
+    [p lineToPoint:NSMakePoint(c.x, c.y - 1.5)];
+    p.lineWidth = 1.5;
+    p.lineCapStyle = NSLineCapStyleRound;
+    [[NSColor labelColor] setStroke];
+    [p stroke];
 }
 
 @interface LauncherList : NSView
@@ -438,7 +454,9 @@ installed_apps(void)
             fill(NSMakeRect(0, NSMinY(r), 3, kRow));
         }
         App *app = _apps[i];
-        if (!app.icon)
+        if (app.request)
+            draw_power(NSMakePoint(27, NSMinY(r) + kRow / 2));
+        else if (!app.icon)
             app.icon = [[NSWorkspace sharedWorkspace] iconForFile:app.path];
         [app.icon drawInRect:NSMakeRect(16, NSMinY(r) + 5, 22, 22) fromRect:NSZeroRect
                    operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -468,8 +486,108 @@ installed_apps(void)
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
+/* Who is logged in, at the launcher's foot: a menu to end the session. */
+@interface SessionButton : NSView
+@property (copy) NSString *name;
+@property (copy) void (^chosen)(int request);
+@property (copy) void (^left)(void); /* the keyboard goes back to the field */
+@property (copy) void (^cancelled)(void);
+@end
+@implementation SessionButton {
+    BOOL _open;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+
+- (BOOL)becomeFirstResponder
+{
+    [self setNeedsDisplay:YES];
+    return YES;
+}
+
+- (BOOL)resignFirstResponder
+{
+    [self setNeedsDisplay:YES];
+    return YES;
+}
+
+- (NSDictionary *)style
+{
+    return @{NSFontAttributeName : technical(10, NSFontWeightMedium), NSForegroundColorAttributeName : [NSColor labelColor]};
+}
+
+- (CGFloat)width { return ceil([_name sizeWithAttributes:[self style]].width) + 27; }
+
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect b = [self bounds];
+    if (_open) {
+        [[NSColor selectedTextBackgroundColor] setFill];
+        fill(b);
+    }
+    [_name drawAtPoint:NSMakePoint(7, floor((NSHeight(b) - [_name sizeWithAttributes:[self style]].height) / 2)) withAttributes:[self style]];
+    NSBezierPath *arrow = [NSBezierPath bezierPath];
+    CGFloat x = NSMaxX(b) - 14, y = NSMidY(b);
+    [arrow moveToPoint:NSMakePoint(x, y - 1.5)];
+    [arrow lineToPoint:NSMakePoint(x + 3.5, y + 2)];
+    [arrow lineToPoint:NSMakePoint(x + 7, y - 1.5)];
+    [[NSColor labelColor] setStroke];
+    [arrow stroke];
+    if ([[self window] firstResponder] == self) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1) xRadius:2 yRadius:2];
+        ring.lineWidth = 2;
+        [[NSColor controlAccentColor] setStroke];
+        [ring stroke];
+    }
+}
+
+- (void)choose:(NSMenuItem *)item { _chosen((int)item.tag); }
+
+- (void)showMenu
+{
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Session"];
+    for (int r = FWS_SESSION_LOG_OUT; r <= FWS_SESSION_SHUT_DOWN; r++) {
+        NSMenuItem *i = [menu addItemWithTitle:[session_verb(r) stringByAppendingString:@"…"] action:@selector(choose:) keyEquivalent:@""];
+        i.target = self;
+        i.tag = r;
+    }
+    _open = YES;
+    [self setNeedsDisplay:YES];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight([self bounds])) inView:self];
+    _open = NO;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent *)event { [self showMenu]; }
+
+- (void)keyDown:(NSEvent *)event
+{
+    unichar c = event.characters.length ? [event.characters characterAtIndex:0] : 0;
+    if (c == ' ' || c == '\r' || c == 3 || c == NSDownArrowFunctionKey)
+        [self showMenu];
+    else if (c == '\t' || c == NSBackTabCharacter || c == NSUpArrowFunctionKey)
+        _left();
+    else if (c == 0x1b)
+        _cancelled();
+    else
+        [super keyDown:event];
+}
+
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityMenuButtonRole; }
+- (NSString *)accessibilityLabel { return [_name stringByAppendingString:@": log out, restart or shut down"]; }
+
+- (BOOL)accessibilityPerformPress
+{
+    dispatch_async(dispatch_get_main_queue(), ^{ [self showMenu]; });
+    return YES;
+}
+@end
+
 @interface LauncherBack : NSView
 @property (copy) NSString *count;
+@property BOOL session; /* the right end of the foot is the session's */
 @end
 @implementation LauncherBack
 - (BOOL)isFlipped { return YES; }
@@ -487,6 +605,8 @@ installed_apps(void)
                         NSForegroundColorAttributeName : [NSColor secondaryLabelColor]};
     CGFloat y = NSMaxY(b) - kFoot + 7;
     [_count drawAtPoint:NSMakePoint(16, y) withAttributes:a];
+    if (_session)
+        return;
     NSString *keys = @"RETURN OPENS";
     [keys drawAtPoint:NSMakePoint(NSMaxX(b) - 16 - ceil([keys sizeWithAttributes:a].width), y) withAttributes:a];
 }
@@ -504,6 +624,7 @@ installed_apps(void)
     LauncherBack *_back;
     LauncherList *_list;
     NSTextField *_field;
+    SessionButton *_person;
     NSArray<App *> *_apps;
     NSDateFormatter *_clock;
     NSTimer *_tick;
@@ -668,6 +789,12 @@ power_changed(void *info)
         _list.open = ^(App *a) { [me open:a]; };
         scroll.documentView = _list;
         [_back addSubview:scroll];
+        _person = [[SessionButton alloc] initWithFrame:NSZeroRect];
+        _person.name = (NSFullUserName().length ? NSFullUserName() : NSUserName()).localizedUppercaseString;
+        _person.chosen = ^(int request) { [me end:request]; };
+        _person.left = ^{ [me typeAgain]; };
+        _person.cancelled = ^{ [me closeLauncher]; };
+        [_back addSubview:_person];
     }
     _apps = installed_apps();
     _field.stringValue = @"";
@@ -679,10 +806,23 @@ power_changed(void *info)
     _back.frame = NSMakeRect(0, 0, kLauncherWidth, h);
     _field.frame = NSMakeRect(12, 12, kLauncherWidth - 24, 24);
     _list.enclosingScrollView.frame = NSMakeRect(1, kField, kLauncherWidth - 2, rows * kRow);
+    _back.session = session_open();
+    _person.hidden = !_back.session;
+    CGFloat w = MIN([_person width], kLauncherWidth - 120);
+    _person.frame = NSMakeRect(kLauncherWidth - 9 - w, h - kFoot + 3, w, kFoot - 5);
     [self filter];
     [_launcher makeKeyAndOrderFront:nil];
     [_launcher makeFirstResponder:_field];
     _bar.launcherShown = YES;
+}
+
+- (void)typeAgain { [_launcher makeFirstResponder:_field]; }
+
+/* (once the menu, or the key that chose it, is done with) */
+- (void)end:(int)request
+{
+    [self closeLauncher];
+    dispatch_async(dispatch_get_main_queue(), ^{ session_ask(request); });
 }
 
 /* Gone; the keyboard is the active app's again (the window server sees to that). */
@@ -707,8 +847,17 @@ power_changed(void *info)
         BOOL starts = [a.name rangeOfString:[@" " stringByAppendingString:typed] options:loose].location != NSNotFound;
         [r.location == 0 ? begin : starts ? word : have addObject:a];
     }
-    _list.apps = [[begin arrayByAddingObjectsFromArray:word] arrayByAddingObjectsFromArray:have];
-    _back.count = [NSString stringWithFormat:@"%lu APP%s", (unsigned long)_list.apps.count, _list.apps.count == 1 ? "" : "S"];
+    NSArray *found = [[begin arrayByAddingObjectsFromArray:word] arrayByAddingObjectsFromArray:have];
+    _back.count = [NSString stringWithFormat:@"%lu APP%s", (unsigned long)found.count, found.count == 1 ? "" : "S"];
+    /* the ways to end the session are found by their beginnings, after the apps; the list shows them only then */
+    for (int r = FWS_SESSION_LOG_OUT; r <= FWS_SESSION_SHUT_DOWN && _back.session && typed.length; r++)
+        if ([session_verb(r) rangeOfString:typed options:loose | NSAnchoredSearch].location == 0) {
+            App *a = [App new];
+            a.name = [session_verb(r) stringByAppendingString:@"…"];
+            a.request = r;
+            found = [found arrayByAddingObject:a];
+        }
+    _list.apps = found;
     [_back setNeedsDisplay:YES];
 }
 
@@ -725,6 +874,10 @@ power_changed(void *info)
         [self closeLauncher];
         return YES;
     }
+    if ((command == @selector(insertTab:) || command == @selector(insertBacktab:)) && _back.session) {
+        [_launcher makeFirstResponder:_person];
+        return YES;
+    }
     if (command == @selector(insertNewline:)) {
         if (_list.chosen < (NSInteger)_list.apps.count)
             [self open:_list.apps[_list.chosen]];
@@ -735,6 +888,10 @@ power_changed(void *info)
 
 - (void)open:(App *)a
 {
+    if (a.request) {
+        [self end:a.request];
+        return;
+    }
     [self closeLauncher];
     /* (one that's running comes forward) */
     for (NSRunningApplication *r in [[NSWorkspace sharedWorkspace] runningApplications])

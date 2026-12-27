@@ -569,6 +569,7 @@ window_counts(BOOL *covered)
     NSRect frame = NSMakeRect(NSMinX(screen), NSMinY(screen), kWidth, NSHeight(screen) - bar);
     _panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                           backing:NSBackingStoreBuffered defer:NO];
+    _panel.title = @"Rail";
     [_panel setLevel:kCGDockWindowLevel];
     [_panel setHasShadow:NO];
     [_panel setHidesOnDeactivate:NO];

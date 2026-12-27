@@ -212,6 +212,16 @@ needs. Nobody is logged in without one unless `autoLoginUser` in
 `/Library/Preferences/com.apple.loginwindow` names them, a file that only root may write; it counts
 once each time the system starts, and leaves the login keychain locked.
 
+**Logging out.** The launcher's foot has the user's name, a button that opens a menu: Log Out,
+Restart, Shut Down (Tab goes to it from the field). Typing the beginning of one in the launcher finds
+it too, after the apps. The bar asks once; then the apps, frontmost first, get the quit
+Apple event one after the other, and an app that takes over a second to answer comes
+forward, as it's probably asking something. An app that says no, or hasn't answered in a minute, stops
+it, and the bar says which; the apps behind it are left alone. When every app has quit, the bar asks
+the login window for the rest: it ends `gui/<uid>` and what is left of the login's processes, and is
+the login window again, or asks finch-init to restart or shut down. Without a login window behind it (a
+window server started by hand), the launcher has none of this.
+
 **Keeping the password in.** The field's bytes are in one buffer that is never paged out
 and is cleared after each use. When the password is right, the process opens the user's session and
 then replaces itself with a fresh one (`exec`) that never had it. It writes no core file, and
@@ -378,12 +388,15 @@ without touching the compatibility stack.
   (`userland/shell/desktop.h`): they start with it, exit without complaint where there is no window server, end with it, and there
   is only one of each per window server. Reduce Motion and the other display settings are
   the user's (`NSWorkspace`), so the Rail doesn't slide with Reduce Motion on. Open: the
-  workbench isn't in the bar until workbenches exist; the mark has no system commands
-  (restarting needs a way for a user to ask finch-init); the bar and the Rail keep the size
+  workbench isn't in the bar until workbenches exist; the bar and the Rail keep the size
   the screen had when they started.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords; an account not in the list can't be typed;
-  composed characters (dead keys, input methods) in the password; it has the root
+  composed characters (dead keys, input methods) in the password; opening the last session's apps
+  again; ⇧⌘Q; an app that never had a window isn't asked to quit; it has the root
   account's appearance, Day unless that's changed; locking the screen and switching
-  users.
+  users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
+  apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
+  console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's
+  domain, the console user and restarting, which the host can't.

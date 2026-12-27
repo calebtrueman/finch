@@ -143,6 +143,7 @@ build/userland/finch-ws-session-test /usr/local/bin/finch-ws-session-test
 userland/tests/ws-session-test.expected /usr/local/share/finch/ws-session-test.expected
 build/userland/finch-system-display-test /usr/local/bin/finch-system-display-test
 userland/tests/system-display-test.expected /usr/local/share/finch/system-display-test.expected
+build/userland/finch-login-driver /usr/local/bin/finch-login-driver
 build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
 userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected
 build/userland/finch-rail-test /usr/local/bin/finch-rail-test

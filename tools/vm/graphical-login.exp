@@ -1,0 +1,167 @@
+#!/usr/bin/expect -f
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# One boot of the graphical login's test (tools/vm/test-graphical-login.sh runs two):
+#   graphical-login.exp first   the first account, a login, log out, shut down
+#   graphical-login.exp again   the account logs in after a restart, then restarts the system
+# The console is a root shell, which watches; what's typed goes to the window server.
+# Run under tools/vm/with-vm-lock.sh with FINCH_DATA_IMAGE set.
+# (A login derives keys from the password several times: minutes, emulated on a busy host.)
+set timeout 900
+log_user 1
+set send_slow {8 0.03}
+set root [file normalize [file dirname [info script]]/../..]
+set env(FINCH_INIT) 1
+set env(FINCH_DEV_CONSOLE) 1
+set env(FINCH_PERSISTENT) 1
+set env(BOOT_ARGS_EXTRA) "finch_display=headless,1280x800"
+set phase [lindex $argv 0]
+set boot_prompt {[#$] (?:\x1b\[[0-9;?]*[A-Za-z])*$}
+set root_prompt {FINCH_ROOT_LOGIN# (?:\x1b\[[0-9;?]*[A-Za-z])*$}
+
+proc fail {message} {
+    puts "\n### $message"
+    catch {send -- "\x01x"}
+    catch {expect eof}
+    exit 1
+}
+
+# A command that must exit 0.
+proc checked {command label} {
+    global root_prompt
+    set status_pattern [format {FINCH_STATUS_%s=([0-9]+)} $label]
+    send -s -- "$command; printf '\\nFINCH_STATUS_${label}=%d\\n' \$?\r"
+    expect {
+        -re $status_pattern {
+            if {$expect_out(1,string) != 0} {
+                set status $expect_out(1,string)
+                # (what the two said, before giving up)
+                send -s -- "cat /var/log/windowserver.log /var/log/loginwindow.log; launchctl list\r"
+                expect -timeout 60 -re $root_prompt {}
+                expect -timeout 60 -re $root_prompt {}
+                fail "$label failed with exit status $status"
+            }
+        }
+        eof { fail "VM exited while running $label" }
+        timeout { fail "timed out while running $label" }
+    }
+    expect {
+        -re $root_prompt {}
+        eof { fail "VM exited after $label" }
+        timeout { fail "the shell did not return after $label" }
+    }
+}
+
+# What a user would do, with the driver.
+proc window {title label} { checked "d window '$title' 600" $label }
+proc type {text label} { checked "d type '$text'" $label }
+proc tab {label} { checked "d key 48 9" $label }
+proc enter {label} { checked "d key 36 13" $label }
+
+# Open the launcher, type a command's beginning, and agree.
+proc command {beginning label} {
+    checked "d click 30 12" $label-click
+    window Launcher $label-launcher
+    type $beginning $label-type
+    enter $label-choose
+    checked "d active InstrumentBar 120" $label-question
+    checked "sleep 3" $label-drawn
+    send -s -- "d key 36 13\r"
+}
+
+proc log_in {label} {
+    checked "d secure" $label-secure-input
+    checked "d typefile /var/root/right" $label-password
+    enter $label-return
+    window "Instrument Bar" $label-bar
+    window Rail $label-rail
+    checked "d session" $label-session
+}
+
+spawn $root/tools/vm/run.sh
+expect {
+    "development root console" {}
+    "panic" { fail "guest panicked during boot" }
+    eof { fail "guest exited before the root console started" }
+    timeout { fail "development root console did not start" }
+}
+expect {
+    -re $boot_prompt {}
+    "normal services and login will not start" { fail "startup failed" }
+    "panic" { fail "guest panicked before the root console started" }
+    eof { fail "guest exited before the root console started" }
+    timeout { fail "root console shell did not appear" }
+}
+send -s -- "stty -echo; PS1='FINCH_ROOT_'\"LOGIN# \"; export PS1; unset HISTFILE; d() { /usr/local/bin/finch-login-driver \"\$@\"; }\r"
+expect {
+    -re $root_prompt {}
+    timeout { fail "root prompt did not appear" }
+}
+checked {umask 077; printf 'Finch graphical login 2026' > /var/root/right; printf 'Finch graphical login 2025' > /var/root/wrong} passwords
+window "Login Window" login-window
+checked {launchctl print system/org.finch.windowserver >/dev/null && launchctl print system/org.finch.loginwindow >/dev/null} daemons
+checked {d admits 0} root-is-admitted
+checked {! d admits 501} nobody-else-is
+checked {! launchctl print gui/501 >/dev/null 2>&1} no-session-yet
+checked {sleep 5} drawn
+
+if {$phase eq "first"} {
+    # full name, account name (as suggested), password, again, computer's name (as suggested)
+    type "Ada Lovelace" full-name
+    tab to-account
+    tab to-password
+    checked "d secure" setup-secure-input
+    checked "d typefile /var/root/right" first-password
+    tab to-repeat
+    checked "d typefile /var/root/right" second-password
+    enter make-account
+    checked {i=0; while [ $i -lt 600 ] && ! id adalovelace >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done; test "$(id -u adalovelace)" = 501} account-made
+    checked {i=0; while [ $i -lt 600 ] && ! d secure; do sleep 1; i=$((i + 1)); done; sleep 5; d secure} login-asked
+    checked {id -Gn adalovelace | tr ' ' '\n' | grep -qx admin && test "$(stat -f %Lp /Users/adalovelace)" = 700} account-as-the-console-makes-it
+
+    # a wrong password: no session, and the log has the refusal but not the password
+    checked "d typefile /var/root/wrong" wrong-password
+    enter wrong-return
+    checked {sleep 60; ! d session && ! launchctl print gui/501 >/dev/null 2>&1} refused
+}
+
+log_in login
+checked {launchctl print gui/501 > /tmp/gui.txt && grep -q org.finch.rail /tmp/gui.txt && grep -q org.finch.instrumentbar /tmp/gui.txt} session-domain
+checked {test "$(ps -axo uid=,comm= | grep -c '^ *501 .*/\(Rail\|InstrumentBar\)$')" = 2} desktop-is-the-users
+checked {test "$(stat -f %Su /dev/console)" = root} text-console-stays-roots
+checked {echo 'show State:/Users/ConsoleUser' | scutil | grep -q 'Name : adalovelace'} console-user
+checked {d admits 501 && ! d admits 502} only-the-user-is-admitted
+checked {who | grep -q '^adalovelace  *console'} who-is-logged-in
+checked {launchctl bootout gui/501 2>/dev/null; test $? -ne 0 && launchctl print gui/501 >/dev/null} bootout-is-refused
+# neither log nor process list nor core file has a password
+checked {! grep -rqF -f /var/root/right /var/log /private/var/run 2>/dev/null && ! grep -rqF -f /var/root/wrong /var/log /private/var/run 2>/dev/null && ! ps -axww -o command | grep -F -f /var/root/right && ! ls /cores/core.* 2>/dev/null} password-is-nowhere
+
+if {$phase eq "first"} {
+    command lo log-out
+    expect -re $root_prompt {}
+    window "Login Window" login-window-again
+    checked {i=0; while [ $i -lt 120 ] && launchctl print gui/501 >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done; ! launchctl print gui/501 >/dev/null 2>&1} session-ended
+    checked {! ps -axo uid=,comm= | grep -q '^ *501 .*/\(Rail\|InstrumentBar\)$'} desktop-ended
+    checked {! echo 'show State:/Users/ConsoleUser' | scutil | grep -q adalovelace && ! d admits 501} console-given-back
+    checked {! who | grep -q '^adalovelace  *console'} nobody-is-logged-in
+    checked {sleep 5} drawn-again
+    log_in second-login
+    command shu shut-down
+    expect {
+        "halting" {}
+        eof { fail "VM exited before finch-init's shutdown" }
+        timeout { fail "Shut Down did not reach finch-init" }
+    }
+} else {
+    command re restart
+    expect {
+        "rebooting" {}
+        eof { fail "VM exited before finch-init's restart" }
+        timeout { fail "Restart did not reach finch-init" }
+    }
+}
+expect {
+    -timeout 60
+    eof {}
+    timeout { send -- "\x01x"; expect eof }
+}
+puts "\ngraphical login: $phase boot passed"

@@ -8,11 +8,11 @@ FINCH_ROOT="$(cd "${HERE}/../../.." && pwd)"
 APP="${FINCH_ROOT}/build/root/System/Library/CoreServices/InstrumentBar.app"
 rm -rf "${APP}" && mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 xcrun -sdk macosx clang -arch arm64e -mmacosx-version-min=26.0 -O2 -fobjc-arc -Wall -Wextra -Werror \
-    -Wno-unused-parameter -o "${APP}/Contents/MacOS/InstrumentBar" "${HERE}/main.m" -framework Cocoa -framework IOKit -framework SystemConfiguration \
+    -Wno-unused-parameter -o "${APP}/Contents/MacOS/InstrumentBar" "${HERE}/main.m" "${HERE}/Session.m" -framework Cocoa -framework IOKit -framework SystemConfiguration \
     "${FINCH_ROOT}/build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
 cp "${HERE}/Info.plist" "${APP}/Contents/Info.plist"
 # the Finch mark (branding/ui, made by tools/mkbrand.py)
-cp "${FINCH_ROOT}"/branding/ui/wordmark*.png "${APP}/Contents/Resources/"
+cp "${FINCH_ROOT}"/branding/ui/{wordmark,symbol}*.png "${APP}/Contents/Resources/"
 printf 'APPL????' > "${APP}/Contents/PkgInfo"
 codesign -f -s - "${APP}" 2>/dev/null
 echo "built ${APP#"${FINCH_ROOT}/"}"

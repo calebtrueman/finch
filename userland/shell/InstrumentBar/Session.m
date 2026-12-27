@@ -1,0 +1,156 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * Ending the user's session. The apps are the window server's clients, as in the Rail, and
+ * each is asked with the quit Apple event, whose answer says whether it does: an app with
+ * unsaved work asks the user first and may stay (userCanceledErr). They're asked one at a
+ * time, the frontmost first, so an app that stays leaves those behind it alone.
+ * Nothing here ends an app by force: the login window does that to what is left of the session,
+ * and only once every app has quit.
+ */
+#import "Session.h"
+#include <signal.h>
+
+bool FWSGetInputState(FWSInputState *st);
+void FWSRequestSession(int32_t request);
+void FWSActivateApplication(pid_t pid);
+
+BOOL
+session_open(void)
+{
+    FWSInputState st;
+    return FWSGetInputState(&st) && (st.flags & FWS_INPUT_SESSION);
+}
+
+NSString *
+session_verb(int request)
+{
+    return request == FWS_SESSION_LOG_OUT ? @"Log Out" : request == FWS_SESSION_RESTART ? @"Restart" : @"Shut Down";
+}
+
+/* The apps that have windows here, shown or not, front to back. */
+static NSArray<NSRunningApplication *> *
+session_apps(void)
+{
+    NSMutableArray *apps = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet setWithObject:@(getpid())];
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *w in list) {
+        NSNumber *pid = w[(id)kCGWindowOwnerPID];
+        if (!pid || [seen containsObject:pid])
+            continue;
+        [seen addObject:pid];
+        NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+        if (a && !a.terminated && a.activationPolicy == NSApplicationActivationPolicyRegular)
+            [apps addObject:a];
+    }
+    return apps;
+}
+
+typedef NS_ENUM(NSInteger, Answer) { AnswerQuit, AnswerStays, AnswerNothing };
+
+static BOOL
+gone_within(NSRunningApplication *a, NSTimeInterval seconds)
+{
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds]; !a.terminated; usleep(50000))
+        if (end.timeIntervalSinceNow < 0)
+            return NO;
+    return YES;
+}
+
+/* (off the main thread) */
+static Answer
+ask_to_quit(NSRunningApplication *a, NSTimeInterval patience)
+{
+    pid_t pid = a.processIdentifier;
+    __block BOOL answered = NO;
+    /* one that takes a while is asking the user something: it comes forward */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (!answered && !a.terminated)
+          FWSActivateApplication(pid);
+    });
+    NSAppleEventDescriptor *quit =
+        [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication
+                                        targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:pid]
+                                                returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    NSError *error = nil;
+    [quit sendEventWithOptions:NSAppleEventSendWaitForReply | NSAppleEventSendCanInteract timeout:patience error:&error];
+    dispatch_sync(dispatch_get_main_queue(), ^{ answered = YES; });
+    if (error.code == userCanceledErr)
+        return AnswerStays;
+    if (error.code == errAETimeout)
+        return a.terminated ? AnswerQuit : AnswerNothing;
+    /* (a signal is for one that handles no such events, as with NSRunningApplication's terminate) */
+    if (error && !a.terminated)
+        kill(pid, SIGTERM);
+    return gone_within(a, MIN(patience, 20)) ? AnswerQuit : AnswerNothing;
+}
+
+static NSModalResponse
+say(NSString *title, NSString *text, NSImage *icon, NSString *button, BOOL cancel)
+{
+    NSAlert *alert = [NSAlert new];
+    alert.icon = icon;
+    alert.messageText = title;
+    alert.informativeText = text;
+    [alert addButtonWithTitle:button];
+    if (cancel)
+        [alert addButtonWithTitle:@"Cancel"];
+    [NSApp activateIgnoringOtherApps:YES];
+    return [alert runModal];
+}
+
+void
+session_ask(int request)
+{
+    static BOOL busy;
+    if (busy)
+        return;
+    busy = YES;
+    FWSInputState st = {0};
+    FWSGetInputState(&st);
+    pid_t front = st.active_pid;
+    NSArray<NSRunningApplication *> *apps = session_apps(); /* (in the order they're in before the question) */
+    NSString *verb = session_verb(request);
+    NSString *title = request == FWS_SESSION_LOG_OUT ? @"Log out now?" : request == FWS_SESSION_RESTART ? @"Restart now?" : @"Shut down now?";
+    if (say(title, @"Your apps will be asked to quit first.", [[NSBundle mainBundle] imageForResource:@"symbol"], verb, YES) != NSAlertFirstButtonReturn) {
+        busy = NO;
+        if (front > 0 && front != getpid())
+            FWSActivateApplication(front);
+        return;
+    }
+    NSTimeInterval patience = [[NSUserDefaults standardUserDefaults] doubleForKey:@"QuitTimeout"] ?: 60;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      __block NSArray<NSRunningApplication *> *left = apps;
+      NSRunningApplication *stopped = nil;
+      Answer answer = AnswerQuit;
+      /* (and those that were opened meanwhile) */
+      while (left.count && !stopped) {
+          for (NSRunningApplication *a in left) {
+              answer = a.terminated ? AnswerQuit : ask_to_quit(a, patience);
+              if (answer != AnswerQuit) {
+                  stopped = a;
+                  break;
+              }
+          }
+          if (!stopped)
+              dispatch_sync(dispatch_get_main_queue(), ^{ left = session_apps(); });
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!stopped) {
+            FWSRequestSession(request); /* the login window ends the session, and this process */
+            busy = NO;
+            return;
+        }
+        NSString *name = stopped.localizedName ?: @"An app";
+        NSString *what = request == FWS_SESSION_LOG_OUT ? @"You haven’t been logged out."
+                       : request == FWS_SESSION_RESTART ? @"The computer hasn’t been restarted." : @"The computer hasn’t been shut down.";
+        say([NSString stringWithFormat:answer == AnswerStays ? @"“%@” is staying open" : @"“%@” hasn’t quit", name],
+            [NSString stringWithFormat:@"%@ %@", what,
+                                       answer == AnswerStays ? @"Finish there, then try again." : @"It isn’t answering, or is waiting for you."],
+            stopped.icon, @"OK", NO);
+        busy = NO;
+        if (!stopped.terminated)
+            FWSActivateApplication(stopped.processIdentifier);
+      });
+    });
+}

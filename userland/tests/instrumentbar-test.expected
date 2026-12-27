@@ -28,5 +28,22 @@ reduce motion 0, increase contrast 0, reduce transparency 0, without colour 0, i
 the Rail slid: 1
 reduce motion 1, increase contrast 0, reduce transparency 0, without colour 0, invert 0
 the Rail slid: 0
+-- logging out
+both run: Two is active
+no session: "log" and Return do nothing: 1
+the test is the login window: 1
+"lo" and Return: it asks 1
+Escape: Two is active
+nothing asked for: 0, both run: 1
+Two, in front, quits: 1
+One stays open, and the bar says so: 1
+asked of the login window: 0, One runs: 1
+OK: One is active
+One doesn't answer: 1
+asked of the login window: 0
+it quits after all: 1
+Tab, Space and the second: it asks 1
+One quits: 1, asked of the login window: 2
+the session ends, the bar with 0, the Rail with 0
 -- the window server ends
 the bar ends with 0, the Rail with 0
