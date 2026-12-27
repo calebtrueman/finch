@@ -1,0 +1,15 @@
+no frames without a window: ok
+frames in a window: ok
+the scene's colour: ok
+the box: ok
+an action in real time: ok
+the box has moved: ok
+a shape: ok
+a paused view: ok
+a paused scene isn't updated: ok
+the new scene is there at once: ok
+both during a push: ok
+the new one waits: ok
+the new one after it: ok
+nothing after the last scene: ok
+PASS

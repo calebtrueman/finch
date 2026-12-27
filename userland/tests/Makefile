@@ -1356,6 +1356,12 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
+SPRITEKIT_TESTS := $(OUT)/finch-spritekit-node-test $(OUT)/finch-spritekit-action-test $(OUT)/finch-spritekit-render-test $(OUT)/finch-spritekit-scene-test $(OUT)/finch-spritekit-view-test
+all: $(SPRITEKIT_TESTS)
+$(SPRITEKIT_TESTS): $(OUT)/finch-%: %.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework Metal -framework QuartzCore -framework SpriteKit
+
 all: $(OUT)/finch-safariservices-test
 $(OUT)/finch-safariservices-test: safariservices-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-unused-value $< -framework SafariServices -framework AppKit -framework Foundation -o $@

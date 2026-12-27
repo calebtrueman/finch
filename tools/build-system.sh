@@ -238,6 +238,8 @@ steps=(
     "ServiceManagement|userland/ServiceManagement/build.sh"
     # the settings of VPNs; nothing carries one (re-exports Network)
     "NetworkExtension|userland/NetworkExtension/build.sh"
+    # 2D scenes and games, drawn on the CPU
+    "SpriteKit|userland/SpriteKit/build.sh"
     "CoreWLAN|userland/CoreWLAN/build.sh"
     "IOBluetooth|userland/IOBluetooth/build.sh"
     "IOBluetoothUI|userland/IOBluetoothUI/build.sh"

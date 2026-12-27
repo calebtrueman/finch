@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * SpriteKit.framework: what its files share. See docs/design/SPRITEKIT.md.
+ */
+#pragma once
+#import <SpriteKit/SpriteKit.h>
+#import <CoreImage/CoreImage.h>
+#include <simd/simd.h>
+
+typedef struct { float r, g, b, a; } SKRGBA; /* not premultiplied */
+
+SKRGBA SKRGBAFromColor(NSColor *color);
+NSColor *SKColorFromRGBA(SKRGBA c);
+
+/* Points, sizes, rects and paths as macOS's archives of nodes have them: values, and the elements of a path. */
+CGPoint SKDecodePoint(NSCoder *c, NSString *key, CGPoint otherwise);
+CGSize SKDecodeSize(NSCoder *c, NSString *key, CGSize otherwise);
+CGRect SKDecodeRect(NSCoder *c, NSString *key, CGRect otherwise);
+void SKEncodePath(NSCoder *c, CGPathRef path);
+CGPathRef SKDecodePath(NSCoder *c) CF_RETURNS_RETAINED;
+
+/* For descriptions. */
+static inline NSString *SKPointText(CGPoint p) { return [NSString stringWithFormat:@"{%g, %g}", p.x, p.y]; }
+static inline NSString *SKRectText(CGRect r) { return [NSString stringWithFormat:@"{{%g, %g}, {%g, %g}}", r.origin.x, r.origin.y, r.size.width, r.size.height]; }
+
+/* --- pixels --- */
+
+/* A picture: RGBA, 8 bits, premultiplied, the top row first. */
+@interface _SKPixels : NSObject {
+@public
+	uint8_t *data;
+	int width, height; /* in pixels */
+}
++ (instancetype)pixelsWithWidth:(int)width height:(int)height;
++ (instancetype)pixelsWithImage:(CGImageRef)image;
+- (CGImageRef)copyImage CF_RETURNS_RETAINED;
+/* A context that draws in it, with its origin at the lower left corner. */
+- (CGContextRef)createContext CF_RETURNS_RETAINED;
+@end
+
+@interface SKTexture () {
+@package
+	_SKPixels *_pixels;
+	CGSize _size;       /* of the whole picture, in points */
+	CGRect _rect;       /* the part of the picture that this is, in units of it */
+	NSString *_imageName, *_atlasName;
+	BOOL _isData, _isPart;
+	SKTextureFilteringMode _filteringMode;
+	BOOL _usesMipmaps;
+}
+- (instancetype)_initWithPixels:(_SKPixels *)pixels size:(CGSize)size;
+- (_SKPixels *)_pixels;
+@end
+
+/* --- what is drawn --- */
+
+typedef NS_ENUM(int, SKDrawKind) { SKDrawQuad, SKDrawPicture, SKDrawGroup };
+
+@class SKDrawing;
+
+/* One thing to draw. The list is made without knowing who draws it: SKRaster.m does on the
+ * CPU; a Metal one would take the same list. */
+@interface SKDrawItem : NSObject {
+@public
+	SKDrawKind kind;
+	double z;
+	NSUInteger order;
+	CGAffineTransform transform; /* quads: the unit square to the drawing's points */
+	SKTexture *texture;          /* or none: just the colour */
+	CGRect part;                 /* of the texture, in units of it */
+	SKRGBA color;                /* the colour, or what the texture is multiplied by */
+	SKBlendMode blend;
+	float alpha;
+	/* pictures: drawn by a node with Core Graphics, in the drawing's points */
+	CGRect bounds;
+	void (^draw)(CGContextRef context);
+	/* groups: drawn on their own, then as one */
+	SKDrawing *group, *mask;
+	BOOL invertMask;
+	CIFilter *filter;
+}
+@end
+
+@interface SKDrawing : NSObject {
+@public
+	NSMutableArray<SKDrawItem *> *items;
+	double scale; /* pixels in a point of the view, for what nodes draw themselves */
+}
+- (SKDrawItem *)add:(SKDrawKind)kind z:(double)z;
+- (void)addNode:(SKNode *)node transform:(CGAffineTransform)transform alpha:(float)alpha z:(double)z;
+/* Sorts by depth; what was added first is lower among equals. */
+- (void)sort;
+/* Draws on the pixels; the transform takes the drawing's points to pixels, y downwards. */
+- (void)renderInto:(_SKPixels *)target transform:(CGAffineTransform)transform;
+@end
+
+/* --- nodes --- */
+
+typedef struct { float x, y; } SKVec2;
+
+@interface SKNode () {
+@package
+	NSMutableArray<SKNode *> *_children;
+	SKNode *__unsafe_unretained _parent;
+	SKVec2 _position, _scale;
+	float _zPosition, _zRotation, _alpha, _speed;
+	BOOL _paused, _hidden;
+	NSString *_name;
+	NSMutableDictionary *_userData;
+	NSMutableArray *_running; /* of _SKRunning */
+	NSArray<SKConstraint *> *_constraints;
+	SKReachConstraints *_reachConstraints;
+	double _time; /* of the scene when this was last updated */
+}
+/* From the node's coordinates to its parent's. */
+- (CGAffineTransform)_transform;
+- (CGAffineTransform)_worldTransform;
+/* What the node itself covers, in its own coordinates; null if nothing. */
+- (CGRect)_content;
+- (void)_addTo:(SKDrawing *)drawing transform:(CGAffineTransform)transform alpha:(float)alpha z:(double)z;
+- (BOOL)_drawsChildren; /* itself, in _addTo:... */
+- (void)_update:(double)time speed:(float)speed paused:(BOOL)paused;
+- (void)_applyConstraints;
+- (void)_moveToScenePoint:(CGPoint)point;
+- (void)_copyFrom:(SKNode *)node;
+@end
+
+@interface SKSpriteNode () {
+@package
+	SKRGBA _rgba;
+	CGSize _base; /* without the scale */
+}
+- (void)_setRGBA:(SKRGBA)rgba;
+@end
+
+@interface SKScene () {
+@package
+	SKView *__weak _skView;
+	BOOL _resetsTime;
+}
+- (void)_setView:(SKView *)view;
+- (void)_updateAt:(double)time;
+/* From the scene's coordinates to those of a view of a size, y upwards. */
+- (CGAffineTransform)_transformToSize:(CGSize)size;
+/* Draws the scene, with its background, to fill the pixels. */
+- (void)_renderInto:(_SKPixels *)target size:(CGSize)size scale:(double)scale transparent:(BOOL)transparent;
+@end
+
+@interface SKConstraint ()
+- (void)_applyTo:(SKNode *)node;
+@end
+
+/* --- actions --- */
+
+@interface SKAction () {
+@package
+	double _duration;
+	SKActionTimingMode _timingMode;
+	SKActionTimingFunction _timingFunction;
+	float _speed;
+	BOOL _begun;
+	float _lastRatio;
+}
+/* A run: the action is a copy of its own by then. Time is since the start, before the action's speed.
+ * Answers when it ended, or infinity. */
+- (double)_step:(double)time node:(SKNode *)node;
+- (void)_restart;
+- (void)_begin:(SKNode *)node;
+- (void)_apply:(float)ratio node:(SKNode *)node;
+- (float)_ease:(float)ratio;
+/* macOS doesn't tell when one of these is done. */
+- (BOOL)_endsSilently;
+@end
+
+@interface _SKRunning : NSObject {
+@public
+	SKAction *action;
+	NSString *key;
+	void (^completion)(void);
+	double time, last;
+	BOOL begun, removed;
+}
+@end
+
+/* --- transitions --- */
+
+@interface SKTransition () {
+@package
+	int _kind;
+	SKTransitionDirection _direction;
+	double _duration;
+	SKRGBA _color;
+	CIFilter *_filter;
+}
+- (void)_drawFrom:(SKTexture *)from to:(SKTexture *)to ratio:(double)t in:(_SKPixels *)target;
+@end
+
+double SKNow(void); /* seconds, as the views count them */
