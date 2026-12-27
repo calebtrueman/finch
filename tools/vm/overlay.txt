@@ -62,6 +62,12 @@ build/userland/finch-accelerate-test /usr/local/bin/finch-accelerate-test
 build/userland/finch-swift-overlay-test /usr/local/bin/finch-swift-overlay-test
 build/userland/finch-network-test /usr/local/bin/finch-network-test
 build/userland/finch-network-loopback-test /usr/local/bin/finch-network-loopback-test
+build/userland/finch-network-c-protocols-test /usr/local/bin/finch-network-c-protocols-test
+build/userland/finch-network-websocket-test /usr/local/bin/finch-network-websocket-test
+build/userland/finch-network-framer-test /usr/local/bin/finch-network-framer-test
+build/userland/finch-network-structured-test /usr/local/bin/finch-network-structured-test
+build/userland/finch-network-tls-listener-test /usr/local/bin/finch-network-tls-listener-test
+build/userland/finch-ssl-server-auth-test /usr/local/bin/finch-ssl-server-auth-test
 build/userland/finch-dlopen /usr/local/bin/finch-dlopen
 build/userland/finch-pam-test /usr/local/bin/finch-pam-test
 build/userland/finch-compression-test /usr/local/bin/finch-compression-test

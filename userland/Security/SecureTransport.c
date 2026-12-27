@@ -45,6 +45,8 @@ struct SSLContext {
 	void *peerID;
 	size_t peerIDLength;
 	OSStatus ioStatus;         /* the I/O functions' last status */
+	bool judged;               /* the server's certificates, during the handshake */
+	OSStatus verdict;
 };
 
 static void
@@ -445,7 +447,8 @@ SSLGetNegotiatedProtocolVersion(SSLContextRef context, SSLProtocol *protocol)
 	if (!protocol)
 		return errSecParam;
 	struct SSLContext *c = CTX(context);
-	*protocol = c->ssl && SSL_is_init_finished(c->ssl) &&
+	/* (settled once the server has sent its certificate) */
+	*protocol = c->ssl && (SSL_is_init_finished(c->ssl) || c->authReported) &&
 	    (c->state == kSSLHandshake || c->state == kSSLConnected) ? st_version(SSL_version(c->ssl))
 	                                                            : kSSLProtocolUnknown;
 	return noErr;
@@ -763,6 +766,8 @@ SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSuite)
 	if (!cipherSuite)
 		return errSecParam;
 	const SSL_CIPHER *c = CTX(context)->ssl ? SSL_get_current_cipher(CTX(context)->ssl) : NULL;
+	if (!c && CTX(context)->ssl && CTX(context)->authReported)
+		c = SSL_get_pending_cipher(CTX(context)->ssl);
 	*cipherSuite = c ? (SSLCipherSuite)SSL_CIPHER_get_protocol_id(c) : SSL_NULL_WITH_NULL_NULL;
 	return c ? noErr : errSecBadReq;
 }
@@ -875,6 +880,56 @@ select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength,
 
 /* --- the connection --- */
 
+/* The peer's certificates judged as Secure Transport judges them. */
+static OSStatus
+judge_peer(struct SSLContext *c)
+{
+	if (!c->verify || c->allowAnyRoot)
+		return noErr;
+	if (c->side == kSSLServerSide && c->clientAuth == kNeverAuthenticate)
+		return noErr;
+	SecTrustRef trust = make_trust(c);
+	if (!trust)
+		return c->side == kSSLServerSide && c->clientAuth != kAlwaysAuthenticate ? noErr : errSSLXCertChainInvalid;
+	CFErrorRef error = NULL;
+	bool ok = SecTrustEvaluateWithError(trust, &error);
+	OSStatus st = noErr;
+	if (!ok) {
+		CFIndex code = error ? CFErrorGetCode(error) : 0;
+		st = code == errSecCertificateExpired ? errSSLCertExpired
+		     : code == errSecHostNameMismatch ? errSSLHostNameMismatch
+		     : code == errSecNotTrusted       ? errSSLUnknownRootCert
+		                                      : errSSLXCertChainInvalid;
+		if (st == errSSLCertExpired && c->allowExpired)
+			st = noErr;
+	}
+	if (error)
+		CFRelease(error);
+	CFRelease(trust);
+	return st;
+}
+
+/* OpenSSL has the peer's certificates. A client that is to judge them itself gets them now: the
+ * handshake stops here (SSL_ERROR_WANT_RETRY_VERIFY) until it calls SSLHandshake again. */
+static int
+verify_peer(X509_STORE_CTX *store, void *info)
+{
+	struct SSLContext *c = info;
+	if (c->side != kSSLClientSide)
+		return 1;
+	if (c->options[kSSLSessionOptionBreakOnServerAuth])
+		return c->authReported ? 1 : SSL_set_retry_verify(c->ssl);
+	c->verdict = judge_peer(c);
+	c->judged = true;
+	if (!c->verdict)
+		return 1;
+	X509_STORE_CTX_set_error(store, c->verdict == errSSLCertExpired ? X509_V_ERR_CERT_HAS_EXPIRED
+	                                : c->verdict == errSSLHostNameMismatch ? X509_V_ERR_HOSTNAME_MISMATCH
+	                                : c->verdict == errSSLUnknownRootCert ? X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY
+	                                                                     : X509_V_ERR_CERT_UNTRUSTED);
+	return 0;
+}
+
 static OSStatus
 setup(struct SSLContext *c)
 {
@@ -895,8 +950,10 @@ setup(struct SSLContext *c)
 	SSL_CTX_set_max_proto_version(c->ctx, openssl_version(c->maxVersion));
 	if (!c->renegotiationEnabled)
 		SSL_CTX_set_options(c->ctx, SSL_OP_NO_RENEGOTIATION);
-	/* (the peer is judged by SecTrust when the handshake is done) */
-	SSL_CTX_set_verify(c->ctx, SSL_VERIFY_NONE, NULL);
+	/* A client judges the server by SecTrust before it sends anything more; a server judges a
+	   client's certificates when the handshake is done. */
+	SSL_CTX_set_cert_verify_callback(c->ctx, verify_peer, c);
+	SSL_CTX_set_verify(c->ctx, c->side == kSSLClientSide ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, NULL);
 	if (!c->options[kSSLSessionOptionEnableSessionTickets])
 		SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
 	if (c->side == kSSLServerSide && c->alpn)
@@ -1002,35 +1059,6 @@ status_of(struct SSLContext *c, int r)
 	}
 }
 
-/* The peer's certificates judged as Secure Transport judges them. */
-static OSStatus
-judge_peer(struct SSLContext *c)
-{
-	if (!c->verify || c->allowAnyRoot)
-		return noErr;
-	if (c->side == kSSLServerSide && c->clientAuth == kNeverAuthenticate)
-		return noErr;
-	SecTrustRef trust = make_trust(c);
-	if (!trust)
-		return c->side == kSSLServerSide && c->clientAuth != kAlwaysAuthenticate ? noErr : errSSLXCertChainInvalid;
-	CFErrorRef error = NULL;
-	bool ok = SecTrustEvaluateWithError(trust, &error);
-	OSStatus st = noErr;
-	if (!ok) {
-		CFIndex code = error ? CFErrorGetCode(error) : 0;
-		st = code == errSecCertificateExpired ? errSSLCertExpired
-		     : code == errSecHostNameMismatch ? errSSLHostNameMismatch
-		     : code == errSecNotTrusted       ? errSSLUnknownRootCert
-		                                      : errSSLXCertChainInvalid;
-		if (st == errSSLCertExpired && c->allowExpired)
-			st = noErr;
-	}
-	if (error)
-		CFRelease(error);
-	CFRelease(trust);
-	return st;
-}
-
 SEC_API OSStatus
 SSLHandshake(SSLContextRef context)
 {
@@ -1047,20 +1075,27 @@ SSLHandshake(SSLContextRef context)
 	if (!SSL_is_init_finished(c->ssl)) {
 		int r = SSL_do_handshake(c->ssl);
 		if (r != 1) {
+			if (SSL_get_error(c->ssl, r) == SSL_ERROR_WANT_RETRY_VERIFY) {
+				c->authReported = true;
+				return errSSLPeerAuthCompleted;
+			}
 			st = status_of(c, r);
+			if (c->verdict)
+				st = c->verdict;
 			if (st != errSSLWouldBlock)
 				c->state = kSSLAborted;
 			return st;
 		}
 	}
-	/* done: the peer's certificates, judged by the caller (asked to break) or here */
+	/* done: the peer's certificates, judged by the caller (asked to break) or here, if they
+	   weren't on the way (a resumed session sends none) */
 	bool asked = c->side == kSSLClientSide ? c->options[kSSLSessionOptionBreakOnServerAuth]
 	                                       : c->options[kSSLSessionOptionBreakOnClientAuth];
 	if (asked && !c->authReported) {
 		c->authReported = true;
 		return errSSLPeerAuthCompleted;
 	}
-	if (!asked && (st = judge_peer(c))) {
+	if (!asked && !c->judged && (st = judge_peer(c))) {
 		c->state = kSSLAborted;
 		return st;
 	}

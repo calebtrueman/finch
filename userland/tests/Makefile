@@ -454,6 +454,12 @@ $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finc
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift network-test-support.swift -framework Network
 	codesign -f -s - -i org.finch.test.$* $@
 
+# When a Secure Transport client judges its server.
+all: $(OUT)/finch-ssl-server-auth-test
+$(OUT)/finch-ssl-server-auth-test: ssl-server-auth-test.c network-test-identity.c ../../build/obj/corecrypto-openssl/libssl.a
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -o $@ ssl-server-auth-test.c network-test-identity.c ../../build/obj/corecrypto-openssl/libssl.a ../../build/obj/corecrypto-openssl/libcrypto.a -framework Security -framework CoreFoundation
+
 # A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
 $(OUT)/finch-network-tls-listener-test: network-tls-listener-test.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
 	@mkdir -p $(OUT)/network-main/network-tls-listener-test

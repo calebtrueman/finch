@@ -74,9 +74,9 @@ count is zero.
   limits, server name, ALPN, cipher suites, session tickets, fallback and renegotiation
   settings, peer checks, client identities, and verify and challenge callbacks. TLS
   metadata reports the negotiated version and cipher, ALPN, server name, and peer
-  certificates. DTLS and pre-shared keys are unavailable. In TLS 1.3 Finch's Secure Transport
-  judges the server's certificate after its own Finished message, not before: a server sees
-  a completed handshake from a client that then refuses it. No application data is sent.
+  certificates. DTLS and pre-shared keys are unavailable. Finch's Secure Transport judges the server's
+  certificate during the handshake, before it finishes or sends a client certificate
+  (`ssl-server-auth-test`).
   A TLS failure before the connection is ready leaves it waiting, as macOS's.
 - Interface routing rules, expensive or constrained path rules, multipath, and explicit
   proxy configurations are not applied. A connection or listener that requests one of
