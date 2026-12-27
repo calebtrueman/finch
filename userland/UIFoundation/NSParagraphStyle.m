@@ -397,6 +397,9 @@ set_defaults(NSParagraphStyle *p)
     p->_tighteningFactor = 0.0f;
 }
 
+/* the private horizontal alignment, where it was set (see FinchPrivateProperties) */
+static const char k_horizontal;
+
 static void
 copy_style(NSParagraphStyle *to, NSParagraphStyle *from)
 {
@@ -739,7 +742,12 @@ typed_measures(NSParagraphStyle *p, CGFloat *out[13], float *factors[2])
 
 @implementation NSMutableParagraphStyle
 
-- (void)setAlignment:(NSTextAlignment)v { _alignment = v; }
+- (void)setAlignment:(NSTextAlignment)v
+{
+    _alignment = v;
+    if (objc_getAssociatedObject(self, &k_horizontal))
+        objc_setAssociatedObject(self, &k_horizontal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (void)setLineSpacing:(CGFloat)v { _lineSpacing = v; }
 - (void)setParagraphSpacing:(CGFloat)v { _paragraphSpacing = v; }
 - (void)setParagraphSpacingBefore:(CGFloat)v { _paragraphSpacingBefore = v; }
@@ -832,9 +840,10 @@ NSTextAlignmentFromCTTextAlignment(CTTextAlignment a)
     }
 }
 
-/* Apple's private paragraph properties (TextEdit and SwiftUI set them): kept with the style;
-   Finch's layout doesn't use them yet. */
-static const char k_composition, k_fully, k_horizontal, k_spans, k_secondary;
+/* Apple's private paragraph properties (TextEdit and SwiftUI set them): kept with the style.
+   Finch's layout uses the alignment two of them make: the horizontal alignment (natural, -, left,
+   right, centre), or justified. */
+static const char k_composition, k_spans, k_secondary;
 
 static NSInteger
 private_int(id style, const void *key)
@@ -850,16 +859,42 @@ set_private_int(id style, const void *key, NSInteger v)
 
 @implementation NSParagraphStyle (FinchPrivateProperties)
 - (NSInteger)compositionLanguage { return private_int(self, &k_composition); }
-- (BOOL)fullyJustified { return private_int(self, &k_fully) != 0; }
-- (NSInteger)horizontalAlignment { return private_int(self, &k_horizontal); }
+- (BOOL)fullyJustified { return self.alignment == NSTextAlignmentJustified; }
+- (NSInteger)horizontalAlignment
+{
+    if (objc_getAssociatedObject(self, &k_horizontal))
+        return private_int(self, &k_horizontal);
+    switch (self.alignment) {
+    case NSTextAlignmentLeft: return 2;
+    case NSTextAlignmentRight: return 3;
+    case NSTextAlignmentCenter: return 4;
+    default: return 0;
+    }
+}
 - (BOOL)spansAllLines { return private_int(self, &k_spans) != 0; }
 - (NSLineBreakMode)secondaryLineBreakMode { return (NSLineBreakMode)private_int(self, &k_secondary); }
 @end
 
 @implementation NSMutableParagraphStyle (FinchHorizontalAlignment)
-- (void)setHorizontalAlignment:(NSInteger)a { set_private_int(self, &k_horizontal, a); }
+- (void)setHorizontalAlignment:(NSInteger)a
+{
+    if (!self.fullyJustified) {
+        static const NSTextAlignment made[] = {NSTextAlignmentNatural, NSTextAlignmentNatural, NSTextAlignmentLeft,
+                                               NSTextAlignmentRight, NSTextAlignmentCenter};
+        self.alignment = a >= 0 && a < 5 ? made[a] : NSTextAlignmentNatural;
+    }
+    set_private_int(self, &k_horizontal, a);
+}
 - (void)setCompositionLanguage:(NSInteger)l { set_private_int(self, &k_composition, l); }
-- (void)setFullyJustified:(BOOL)f { set_private_int(self, &k_fully, f); }
+- (void)setFullyJustified:(BOOL)f
+{
+    NSInteger horizontal = self.horizontalAlignment;
+    if (f)
+        self.alignment = NSTextAlignmentJustified;
+    else if (self.fullyJustified)
+        self.alignment = NSTextAlignmentNatural;
+    [self setHorizontalAlignment:horizontal];
+}
 - (void)setSpansAllLines:(BOOL)f { set_private_int(self, &k_spans, f); }
 - (void)setSecondaryLineBreakMode:(NSLineBreakMode)m { set_private_int(self, &k_secondary, m); }
 @end
