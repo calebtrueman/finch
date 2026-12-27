@@ -403,11 +403,9 @@ value_for_key(NSURL *url, NSString *key, const struct stat *st, BOOL exists)
     return [self getResourceValue:value forKey:key error:error];
 }
 
-/* Security-scoped access: Finch's sandbox extensions travel with the file's bookmark and
-   are consumed when it's resolved, so there's nothing more to start; as Apple's, a file
-   URL answers YES and any other NO. */
-- (BOOL)startAccessingSecurityScopedResource { return [self isFileURL]; }
-- (void)stopAccessingSecurityScopedResource { }
+/* Security-scoped access: as Apple's, a file URL answers YES and any other NO. */
+- (BOOL)startAccessingSecurityScopedResource { return [self isFileURL] && CFURLStartAccessingSecurityScopedResource((CFURLRef)self); }
+- (void)stopAccessingSecurityScopedResource { CFURLStopAccessingSecurityScopedResource((CFURLRef)self); }
 
 /* An alias file's target: as Apple's, the item itself is resolved when it's a link (its
    folders aren't), and anything else, missing files included, is returned as it is. */

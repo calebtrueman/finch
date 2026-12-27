@@ -54,6 +54,10 @@ NSUInteger FinchScanDecimal(NSString *s, NSUInteger start, NSString *separator, 
 - (NSArray *)_finchDecodeArrayOfObjectsForKey:(NSString *)key;
 @end
 
+/* Whether a uniform type conforms to another, if both are known (NSItemProvider.m). */
+__attribute__((visibility("hidden")))
+BOOL FinchTypeConforms(NSString *type, NSString *to, BOOL *known);
+
 /* NSString's NSRegularExpressionSearch (NSRegularExpression.m). */
 __attribute__((visibility("hidden")))
 NSRange FinchRegexRange(NSString *string, NSString *pattern, NSStringCompareOptions mask, NSRange range);

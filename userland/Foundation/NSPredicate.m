@@ -1304,10 +1304,8 @@ operator_class(NSPredicateOperatorType type)
 
 /* MARK: - NSComparisonPredicate */
 
-/* The UTI operators have no public operator types; these are Finch's. UTI
- * comparisons need the type database (Uniform Type Identifiers), which
- * Finch doesn't have yet: they evaluate false. */
-enum { UTI_CONFORMS_TO = 2000, UTI_EQUALS = 2001 };
+/* The UTI operators' types (not in the headers). */
+enum { UTI_EQUALS = 1100, UTI_CONFORMS_TO = 1101 };
 
 @implementation NSComparisonPredicate {
     NSExpression *_left, *_rightExpr;
@@ -1331,6 +1329,10 @@ enum { UTI_CONFORMS_TO = 2000, UTI_EQUALS = 2001 };
 - (instancetype)initWithLeftExpression:(NSExpression *)lhs rightExpression:(NSExpression *)rhs modifier:(NSComparisonPredicateModifier)modifier
                                   type:(NSPredicateOperatorType)type options:(NSComparisonPredicateOptions)options
 {
+    if (options && (type == (NSPredicateOperatorType)UTI_EQUALS || type == (NSPredicateOperatorType)UTI_CONFORMS_TO)) {
+        [self release];
+        [NSException raise:NSInternalInconsistencyException format:@"Unknown predicate type %lu", (unsigned long)type];
+    }
     if ((self = [super init])) {
         _left = [lhs retain];
         _rightExpr = [rhs retain];
@@ -1528,11 +1530,24 @@ regex_match(NSString *s, NSString *pattern, NSComparisonPredicateOptions options
     return m.location == 0 && m.length == [s length];
 }
 
+/* Uniform type identifiers, in any case; an unknown one conforms only to itself. */
+static BOOL
+compare_types(id l, id r, BOOL conforms)
+{
+    if (!l || !r) return NO;
+    if (![l isKindOfClass:[NSString class]] || ![r isKindOfClass:[NSString class]]) [NSException raise:NSInvalidArgumentException format:@"Unsupported variant"];
+    BOOL known;
+    return [l caseInsensitiveCompare:r] == NSOrderedSame || (conforms && FinchTypeConforms([l lowercaseString], [r lowercaseString], &known));
+}
+
 static BOOL
 compare(id l, id r, NSPredicateOperatorType type, NSComparisonPredicateOptions options, SEL selector)
 {
     if (l == [NSNull null]) l = nil;
     if (r == [NSNull null]) r = nil;
+    if ((NSUInteger)type == UTI_EQUALS || (NSUInteger)type == UTI_CONFORMS_TO) {
+        return compare_types(l, r, (NSUInteger)type == UTI_CONFORMS_TO);
+    }
     switch (type) {
     case NSEqualToPredicateOperatorType: return equal_values(l, r, options);
     case NSNotEqualToPredicateOperatorType: return !equal_values(l, r, options);

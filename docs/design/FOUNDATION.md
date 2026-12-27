@@ -311,8 +311,9 @@ not applied); and the linked-on-or-after switches (all current behaviour).
 
 The current app sweep checks 101 apps. Twenty-six load with no missing Finch framework
 symbols; 11 still have 24 missing Foundation imports. Most other app blocks come from
-frameworks Finch does not ship. The Foundation API audit reports 13,345 of 13,636 public
-items present (97.9%). Swift predicates and expressions archive, and convert to `NSPredicate` and
+frameworks Finch does not ship. The Foundation API audit reports 13,540 of 13,636 public
+items present (99.3%); those left are private classes, and `NSFileHandle`'s
+notifying calls, which as in Apple's only its concrete class has. Swift predicates and expressions archive, and convert to `NSPredicate` and
 `NSExpression`, through `ReflectionInternal`: Finch's own small module (`swift/ReflectionInternal`,
 linked in hidden) that takes a type apart into its nominal type and generic arguments and
 puts it together again with the runtime's exported metadata functions.
@@ -552,8 +553,8 @@ optional attribute providers; it does not load a missing UI framework.
   Apple's (integer division, constant casts folded when parsed, 0o and 0b
   literals as 0). Arrays, sets and ordered sets filter with predicates. A
   bare collection operator (@sum without a key) now fails as Apple's KVC
-  does. UTI comparisons parse but evaluate false until Finch has a type
-  database. `finch-predicate-test` is identical to Apple's on the host and
+  does. UTI comparisons ask UniformTypeIdentifiers (since 2026-12-27; before
+  that they evaluated false). `finch-predicate-test` is identical to Apple's on the host and
   in the VM.
 - 2026-10-08: documents. `NSProgress` (parent and child trees, implicit
   children while current, cancel/pause/resume with handlers, KVO-observable
@@ -792,3 +793,10 @@ optional attribute providers; it does not load a missing UI framework.
   formatter with 10.0 behaviour works as a 10.4 one; Apple's logs for deprecated calls are not
   written; Apple raises for resource data of a URL whose scheme it doesn't know, Finch has none.
   `finch-foundation-old-test`.
+- 2026-12-27: private parts apps import (`NSSecurityScope.m`). `NSSecurityScopedURLWrapper`
+  carries a file URL with a sandbox extension's token; the decoded URL has the token attached,
+  and `startAccessingSecurityScopedResource` consumes it. (Apple's also finds a token attached
+  to another URL of the same file; Finch's belongs to the URL.) `NSURLFileTypeMappings` knows
+  the web's common types only. `NSExtension` finds no extensions, as Finch neither registers
+  nor starts them; activation rules written as predicates are evaluated, dictionaries are
+  not. `NSExtensionMain` refuses its host's connections. `finch-foundation-private-test`.

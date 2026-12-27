@@ -9,6 +9,7 @@
  * CFURLEnumerator: a directory's contents (fts) or the mounted volumes (getfsstat).
  */
 #import <CoreFoundation/CoreFoundation.h>
+#import <objc/NSObject.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
@@ -222,9 +223,79 @@ CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CFURLBookm
 /* Alias records are Carbon's: none are made. */
 CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocatorRef, CFDataRef aliasRecordDataRef) { return NULL; }
 
-/* Security scope (sandboxed apps): Finch doesn't sandbox, so access is always there. */
-Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url) { return url != NULL; }
-void CFURLStopAccessingSecurityScopedResource(CFURLRef url) {}
+extern Boolean _CFURLIsFileURL(CFURLRef url);
+
+/*
+ * Security scope: a sandbox extension's token attached to a URL, which another process sent
+ * (NSSecurityScopedURLWrapper), is consumed while access is started. A bookmark's extension
+ * is consumed when it's resolved, and without a token there is nothing to start.
+ */
+extern int64_t sandbox_extension_consume(const char *token);
+extern int sandbox_extension_release(int64_t handle);
+
+@interface FinchSecurityScope : NSObject {
+@public
+    CFDataRef token;   /* ends with a zero byte */
+    int64_t handle;
+    int uses;
+}
+@end
+@implementation FinchSecurityScope
+- (void)dealloc
+{
+    if (uses && handle >= 0) sandbox_extension_release(handle);
+    CFRelease(token);
+    [super dealloc];
+}
+@end
+
+static char scope_key;
+
+void
+_CFURLAttachSecurityScopeToFileURL(CFURLRef url, CFDataRef token)
+{
+    if (!url || !_CFURLIsFileURL(url)) return;
+    if (!token) {
+        objc_setAssociatedObject((id)url, &scope_key, nil, OBJC_ASSOCIATION_RETAIN);
+        return;
+    }
+    FinchSecurityScope *scope = [[FinchSecurityScope alloc] init];
+    CFMutableDataRef ended = CFDataCreateMutableCopy(NULL, 0, token);
+    CFIndex n = CFDataGetLength(ended);
+    if (!n || CFDataGetBytePtr(ended)[n - 1]) CFDataAppendBytes(ended, (const UInt8 *)"", 1);
+    scope->token = ended;
+    objc_setAssociatedObject((id)url, &scope_key, scope, OBJC_ASSOCIATION_RETAIN);
+    [scope release];
+}
+
+CFDataRef
+_CFURLCopySecurityScopeFromFileURL(CFURLRef url)
+{
+    FinchSecurityScope *scope = url ? objc_getAssociatedObject((id)url, &scope_key) : nil;
+    return scope ? CFDataCreateCopy(NULL, scope->token) : NULL;
+}
+
+Boolean
+CFURLStartAccessingSecurityScopedResource(CFURLRef url)
+{
+    FinchSecurityScope *scope = url ? objc_getAssociatedObject((id)url, &scope_key) : nil;
+    if (scope) {
+        @synchronized(scope) {
+            if (!scope->uses++) scope->handle = sandbox_extension_consume((const char *)CFDataGetBytePtr(scope->token));
+        }
+    }
+    return url != NULL;
+}
+
+void
+CFURLStopAccessingSecurityScopedResource(CFURLRef url)
+{
+    FinchSecurityScope *scope = url ? objc_getAssociatedObject((id)url, &scope_key) : nil;
+    if (!scope) return;
+    @synchronized(scope) {
+        if (scope->uses && !--scope->uses && scope->handle >= 0) sandbox_extension_release(scope->handle);
+    }
+}
 
 /* (private) whether a URL is a file URL */
 Boolean

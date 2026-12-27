@@ -40,15 +40,23 @@ uttype(NSString *identifier)
     return cls && identifier ? ((id(*)(id, SEL, id))objc_msgSend)(cls, sel_registerName("typeWithIdentifier:"), identifier) : nil;
 }
 
+BOOL
+FinchTypeConforms(NSString *type, NSString *to, BOOL *known)
+{
+    id a = uttype(type), b = uttype(to);
+    *known = a && b;
+    return *known && ((BOOL(*)(id, SEL, id))objc_msgSend)(a, sel_registerName("conformsToType:"), b);
+}
+
 /* Whether a type is the other or conforms to it. */
 static BOOL
 conforms(NSString *type, NSString *to)
 {
     if ([type isEqualToString:to])
         return YES;
-    id a = uttype(type), b = uttype(to);
-    if (a && b)
-        return ((BOOL(*)(id, SEL, id))objc_msgSend)(a, sel_registerName("conformsToType:"), b);
+    BOOL known, answer = FinchTypeConforms(type, to, &known);
+    if (known)
+        return answer;
     return [to isEqualToString:@"public.item"] || [to isEqualToString:@"public.data"];
 }
 

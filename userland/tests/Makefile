@@ -10,6 +10,7 @@ CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F
 	$(foreach framework,$(CONSTANT_TEST_FRAMEWORKS),-framework $(framework))
 
 all: $(OUT)/finch-constants-test
+all: $(OUT)/finch-foundation-private-test
 all: $(OUT)/finch-cf-usernotification-test
 all: $(OUT)/finch-foundation-old-test
 all: $(OUT)/finch-swift-text-test
@@ -619,6 +620,10 @@ $(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotifi
 $(OUT)/finch-cf-usernotification-test: cf-usernotification-test.m usernotification-stand-in.h $(STAND_IN)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -framework Foundation -framework CoreServices $< $(STAND_IN) -o $@
+
+$(OUT)/finch-foundation-private-test: foundation-private-test.m
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -framework Foundation $< -o $@
 
 $(OUT)/finch-predicate-test: predicate-test.m
 	@mkdir -p $(OUT)

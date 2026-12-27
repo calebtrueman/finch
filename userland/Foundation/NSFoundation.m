@@ -11,7 +11,9 @@
 #import <objc/runtime.h>
 #include <fcntl.h>
 #include <os/log.h>
+#include <mach/mach.h>
 #include <pthread.h>
+#include <sys/mman.h>
 #import <objc/message.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -274,6 +276,41 @@ NSOpenStepRootDirectory(void)
     return @"/";
 }
 
+/* (private) Ways to free a data object's bytes, by name; old programs' copies of the Swift
+ * overlay use them. */
+typedef void (^Deallocator)(void *bytes, NSUInteger length);
+__attribute__((visibility("default"))) const Deallocator NSDataDeallocatorVM = ^(void *bytes, NSUInteger length) {
+    vm_deallocate(mach_task_self(), (vm_address_t)bytes, length);
+};
+__attribute__((visibility("default"))) const Deallocator NSDataDeallocatorUnmap = ^(void *bytes, NSUInteger length) { munmap(bytes, length); };
+__attribute__((visibility("default"))) const Deallocator NSDataDeallocatorFree = ^(void *bytes, NSUInteger length) { free(bytes); };
+__attribute__((visibility("default"))) const Deallocator NSDataDeallocatorNone = nil;
+
+/* (private) A function that takes NSLog's messages instead: the text, its length, and whether
+ * the usual date and process should go before it. */
+static void (*log_function)(const char *message, unsigned length, BOOL banner);
+
+__attribute__((visibility("default"))) void
+_NSSetLogCStringFunction(void (*function)(const char *, unsigned, BOOL))
+{
+    log_function = function;
+}
+
+__attribute__((visibility("default"))) void *
+_NSLogCStringFunction(void)
+{
+    return (void *)log_function;
+}
+
+/* (private) The start of an exception's reason: "*** -[Class method]". */
+__attribute__((visibility("default"))) NSString *
+_NSMethodExceptionProem(id object, SEL selector)
+{
+    BOOL is_class = object && object_isClass(object);
+    return [NSString stringWithFormat:@"*** %c[%s %s]", is_class || !object ? '+' : '-', object ? class_getName(is_class ? (Class)object : [object class]) : "nil",
+        sel_getName(selector)];
+}
+
 /* NSLog: "<date> <process>[<pid>:<thread>] <message>" on stderr, as
  * Apple's does for a terminal; and the message to os_log. */
 void
@@ -281,6 +318,15 @@ NSLogv(NSString *format, va_list args)
 {
     CFStringRef msg = FinchCreateWithFormat(NULL, (CFStringRef)format, args);
     const char *utf8 = [(NSString *)msg UTF8String];
+    if (!*utf8) {   /* (nothing at all is logged for an empty message) */
+        CFRelease(msg);
+        return;
+    }
+    if (log_function) {
+        log_function(utf8, (unsigned)strlen(utf8), YES);
+        CFRelease(msg);
+        return;
+    }
     os_log(OS_LOG_DEFAULT, "%{public}s", utf8);
     char when[64];
     struct timespec ts;

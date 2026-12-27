@@ -466,6 +466,7 @@ build/userland/finch-cg-api-test /usr/local/bin/finch-cg-api-test
 build/userland/finch-cg-private-test /usr/local/bin/finch-cg-private-test
 build/userland/finch-cg-region-test /usr/local/bin/finch-cg-region-test
 build/userland/finch-foundation-overlay-test /usr/local/bin/finch-foundation-overlay-test
+build/userland/finch-foundation-private-test /usr/local/bin/finch-foundation-private-test
 build/userland/finch-cf-usernotification-test /usr/local/bin/finch-cf-usernotification-test
 build/userland/finch-foundation-old-test /usr/local/bin/finch-foundation-old-test
 build/userland/finch-swift-text-test /usr/local/bin/finch-swift-text-test
