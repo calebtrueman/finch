@@ -476,7 +476,7 @@ main(int argc, char **argv)
 
 		pid_t windows = 0, events = 0;
 		char sock[64], service[64];
-		snprintf(sock, sizeof sock, "/tmp/finch-ae.%d", getpid());
+		snprintf(sock, sizeof sock, "/tmp/finch-ae-ws.%d", getpid());
 		if (argc == 3) {
 			setenv("FINCH_WINDOWSERVER_SOCKET", sock, 1);
 			char *w[] = {argv[1], "--headless", "--size", "800x600", NULL};

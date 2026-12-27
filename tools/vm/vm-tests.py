@@ -200,6 +200,10 @@ def vm_args(args, paths):
             out.append(paths[arg])
         elif arg == B:
             out.append('/usr/local/share/finch')
+        elif arg.startswith(B + '/'):
+            out.append('/usr/local/share/finch' + arg[len(B):])
+        elif arg.startswith('build/root/'):
+            out.append(arg[len('build/root'):])
         else:
             out.append(arg)
     return ' '.join(shlex.quote(a) for a in out)

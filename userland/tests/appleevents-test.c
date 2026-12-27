@@ -6,6 +6,8 @@
  * test's own. Every send says never to ask for consent, and none goes to another program.
  * How the processes of a system find each other is Finch's own: appleevents-finch-test.m.
  */
+#include <limits.h>
+#include <mach-o/dyld.h>
 #include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -350,16 +352,20 @@ main(int argc, char **argv)
 	addresses();
 	printf("installed %d\n", (int)AEGetEventHandler('Fnch', 'test', &other, &refcon, false));
 	printf("== to another process\n");
-	to_another(argv[0], "wait", 'test', 1, kAEWaitReply, 300);
-	to_another(argv[0], "no reply", 'test', 1, kAENoReply, 300);
-	to_another(argv[0], "fails", 'test', FAILS, kAEWaitReply, 300);
-	to_another(argv[0], "no handler", 'none', 1, kAEWaitReply, 300);
-	to_another(argv[0], "suspends", 'test', SUSPENDS, kAEWaitReply, 300);
-	to_another(argv[0], "suspends, returning an error", 'test', SUSPENDS_RETURNING, kAEWaitReply, 300);
-	to_another(argv[0], "dispatched again", 'test', REDISPATCHED, kAEWaitReply, 300);
-	to_another(argv[0], "its own dispatcher", 'test', OWN_DISPATCHER, kAEWaitReply, 300);
-	to_another(argv[0], "resumed inside", 'test', RESUMED_INSIDE, kAEWaitReply, 300);
-	to_another(argv[0], "too slow", 'test', SLOW, kAEWaitReply, 60);
-	to_another(argv[0], "dies", 'test', DIES, kAEWaitReply, 300);
+	/* (argv[0] is only a name when the shell found it in PATH) */
+	char self[PATH_MAX];
+	uint32_t size = sizeof self;
+	_NSGetExecutablePath(self, &size);
+	to_another(self, "wait", 'test', 1, kAEWaitReply, 300);
+	to_another(self, "no reply", 'test', 1, kAENoReply, 300);
+	to_another(self, "fails", 'test', FAILS, kAEWaitReply, 300);
+	to_another(self, "no handler", 'none', 1, kAEWaitReply, 300);
+	to_another(self, "suspends", 'test', SUSPENDS, kAEWaitReply, 300);
+	to_another(self, "suspends, returning an error", 'test', SUSPENDS_RETURNING, kAEWaitReply, 300);
+	to_another(self, "dispatched again", 'test', REDISPATCHED, kAEWaitReply, 300);
+	to_another(self, "its own dispatcher", 'test', OWN_DISPATCHER, kAEWaitReply, 300);
+	to_another(self, "resumed inside", 'test', RESUMED_INSIDE, kAEWaitReply, 300);
+	to_another(self, "too slow", 'test', SLOW, kAEWaitReply, 60);
+	to_another(self, "dies", 'test', DIES, kAEWaitReply, 300);
 	return 0;
 }

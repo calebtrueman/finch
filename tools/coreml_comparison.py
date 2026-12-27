@@ -30,8 +30,8 @@ def load(path):
         elif now is not None and line.startswith('!'):
             now['!'] = line
         elif now is not None and line:
-            # (Apple's runtime writes a remark of its own before one result)
-            line = re.sub(r'^E5RT.*?(?=y\d+ t\d)', '', line)
+            # (Apple's runtime writes remarks of its own before some results, as when its cache is stale)
+            line = re.sub(r'^(?:E5RT|Missing E5 bundle).*?(?=y\d+ t\d)', '', line)
             name, _, rest = line.partition(' ')
             now[name] = rest
     return out
