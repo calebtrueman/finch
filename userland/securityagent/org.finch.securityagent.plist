@@ -15,5 +15,10 @@
 		<key>org.finch.securityagent</key>
 		<true/>
 	</dict>
+	<key>LimitLoadToSessionType</key>
+	<array>
+		<string>Aqua</string>
+		<string>Background</string>
+	</array>
 </dict>
 </plist>

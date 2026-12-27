@@ -7,7 +7,7 @@
  * accepts the commonly used macOS syntax and talks to finch-init with control
  * requests over the bootstrap port.
  *
- * A <domain> is system, user/<uid>, or gui/<uid> (the same domain on Finch:
+ * A <domain> is system, user/<uid>, or gui/<uid> (that user's graphical login:
  * docs/design/SERVICES.md). A <service-target> is <domain>/<label>. Commands
  * without one (list, start, stop, load, unload) act on the caller's domain,
  * the one its bootstrap port names.
@@ -453,7 +453,7 @@ usage(void)
 	    "       launchctl asuser <uid> <command> [args...]\n"
 	    "       launchctl manageruid | managerpid | managername\n"
 	    "       launchctl version\n"
-	    "<domain> is system, user/<uid> or gui/<uid>.\n");
+	    "<domain> is system, user/<uid>, or gui/<uid> (a graphical login).\n");
 	return 64;
 }
 

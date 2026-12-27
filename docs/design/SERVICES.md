@@ -68,11 +68,14 @@ As in launchd, jobs and Mach service names live in domains:
 | Domain | Jobs | Created |
 |---|---|---|
 | `system` | LaunchDaemons | At boot |
-| `user/<uid>` (also addressed as `gui/<uid>`) | LaunchAgents, run as the user | On first request (below) |
+| `user/<uid>` | `Background` LaunchAgents, run as the user | On first request (below) |
+| `gui/<uid>` | `Aqua` LaunchAgents, run as the user, in the graphical login's audit session | By loginwindow, at a graphical login |
 
 A process's bootstrap port names its domain, and children inherit it. A look-up
-searches the caller's domain, then the system domain, so a user's processes see
-the user's agents and every system service. The system domain's processes don't
+searches the caller's domain, then the ones it's inside (`gui/<uid>` is inside
+`user/<uid>`, which is inside `system`), so a user's processes see
+the user's agents and every system service. A text login or a daemon acting for the user
+doesn't see the services of their graphical login's own agents. The system domain's processes don't
 see agents. A check-in registers in the caller's own domain. A user domain may
 declare a name that the system domain also has, and its own processes then get
 the user's.
@@ -100,13 +103,23 @@ It then starts the RunAtLoad and KeepAlive agents. Agents run as the domain's us
 (its primary group and `getgrouplist` groups), with `USER`, `LOGNAME` and `HOME`, and
 with the domain's port as their bootstrap port.
 
-**Session types.** On macOS, `user/<uid>` loads only agents limited to the
-`Background` session, and the Aqua (GUI) login's `gui/<uid>` domain loads the rest,
-since `Aqua` is the default. Finch has no GUI login yet, so a user's one domain stands
-in for both. It loads agents with no `LimitLoadToSessionType` or with `Aqua` or
-`Background`. `LoginWindow`, `StandardIO` and `System` agents aren't loaded.
-`launchctl managername` reports `Background`. This changes when Phase 2 brings a
-graphical login.
+**Session types.** As on macOS, `user/<uid>` loads the agents whose
+`LimitLoadToSessionType` names `Background`, and `gui/<uid>` the `Aqua` ones, which is
+what an agent without the key is. So `launchctl bootstrap user/<uid>` refuses such an
+agent. One that names both loads once, in `user/<uid>`, where the graphical login's
+processes find its services too. (macOS loads it in each.) Finch's own agents that a text
+login or a daemon needs as well name both: distnoted, usernotificationcenter, securityagent
+and openandsavepanel. `launchctl bootstrap gui/<uid>` can still put one there by
+name. `LoginWindow`, `StandardIO` and `System` agents aren't loaded.
+`launchctl managername` reports `Aqua` in a graphical login and `Background` in
+`user/<uid>`.
+
+**The graphical login's domain.** Only root opens and closes `gui/<uid>`, with the control
+requests `session-start` (the uid, and the audit session that the login's agents join)
+and `session-end`, which loginwindow sends. There is one graphical login at a time. Without
+one, `gui/<uid>` doesn't exist and requests that name it fail with `ESRCH`.
+`launchctl bootout gui/<uid>` is refused (`EBUSY`), as is `bootout user/<uid>` while that
+user has a graphical login; logging out is the way to end it.
 
 **Lifetime.** A user domain lasts until `launchctl bootout user/<uid>`, which stops its
 agents and destroys its port. The port becomes a dead name in any process still holding
@@ -191,11 +204,11 @@ macOS syntax:
 | `launchctl load` / `bootstrap system <plist>…` | Load jobs at runtime (RunAtLoad and KeepAlive apply) |
 | `launchctl unload <plist>…`, `bootout system/<label>` | SIGTERM the job, remove it and release its service names |
 
-| `launchctl print user/<uid>`, `print user/<uid>/<label>` | The same for a user domain (`gui/<uid>` is accepted for `user/<uid>`) |
+| `launchctl print user/<uid>`, `print user/<uid>/<label>` | The same for a user domain (`gui/<uid>` is the user's graphical login) |
 | `launchctl bootstrap user/<uid> <plist>…` | Load agents into a user's domain, creating it if needed |
 | `launchctl bootout user/<uid>/<label>`, `bootout user/<uid>` | Remove one agent, or the whole domain |
 | `launchctl asuser <uid> <command>…` | Run a command in the user's domain |
-| `launchctl manageruid`, `managerpid`, `managername` | The caller's domain: its uid (0 for system), finch-init's pid, `System` or `Background` |
+| `launchctl manageruid`, `managerpid`, `managername` | The caller's domain: its uid (0 for system), finch-init's pid, `System`, `Aqua` or `Background` |
 
 Commands without a domain (`list`, `start`, `stop`, `load`, `unload`) act on the
 caller's domain. Requests are xpc_pipe routines on the bootstrap port carrying an `op`
@@ -269,9 +282,13 @@ exit.
   group-writable copy is refused. `org.finch.test.agent` starts on demand as uid 501,
   and system services stay visible. The home agent (RunAtLoad) records that it ran as
   `finchtest`. From the system domain, `print system/org.finch.test.agent` fails and
-  `print gui/501/org.finch.test.agent` works. As the user, changing the system domain
+  `print user/501/org.finch.test.agent` works. As the user, changing the system domain
   is refused and booting out the user's own agent works. `launchctl asuser` and
   `bootout user/<uid>` were also checked.
+- `userland/libxpc/tests/session-test.c` (host, part of `make -C userland/libxpc test`):
+  finch-init's own job code with agents in a temporary folder: which load in `user/<uid>`
+  and which in `gui/<uid>`, what each sees, who may open and close a graphical login, and
+  that its agents stop with it while the user's others go on.
 - `finch-xpc-service-test ondemand` (VM): a client messages `org.finch.test.ondemand`.
   finch-init launches the daemon, which answers and then exits on request. The same
   client connection then relaunches it with a new pid.
@@ -285,8 +302,8 @@ exit.
 
 ## Not yet
 
-- A graphical login session (`gui/<uid>` as its own domain, Aqua-only agents), and
-  `login/<asid>` and `pid/<pid>` domains.
+- `login/<asid>` and `pid/<pid>` domains, and more than one graphical login at a time
+  (fast user switching).
 - Domains created on a user's first process even without pam_launchd. On macOS,
   launchd also creates them for any process of that uid.
 - These keys: `LaunchEvents`, `KeepAlive` conditions other than `SuccessfulExit`,

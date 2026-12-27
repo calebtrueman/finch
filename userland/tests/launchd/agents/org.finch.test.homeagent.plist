@@ -3,8 +3,8 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Test agent for ~/Library/LaunchAgents: the per-user test copies it into
      the test user's home. It runs once when the user's domain is created and
-     records which user it ran as. No LimitLoadToSessionType: an Aqua agent,
-     which Finch loads into the user's domain. -->
+     records which user it ran as. It names both session types, so it
+     loads in the user's domain, for text and graphical logins alike. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -18,5 +18,10 @@
 	<true/>
 	<key>StandardOutPath</key>
 	<string>/tmp/org.finch.test.homeagent.out</string>
+	<key>LimitLoadToSessionType</key>
+	<array>
+		<string>Aqua</string>
+		<string>Background</string>
+	</array>
 </dict>
 </plist>

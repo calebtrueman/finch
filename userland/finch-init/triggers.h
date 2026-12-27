@@ -29,10 +29,12 @@ struct job_socket {
 
 /* A domain of jobs: the system domain (LaunchDaemons) or a user's (LaunchAgents). */
 struct job_domain {
-	char name[32];              /* "system", "user/<uid>" */
+	char name[32];              /* "system", "user/<uid>", "gui/<uid>" */
 	uid_t uid;                  /* 0 for the system domain */
 	char *user, *home;          /* user domains */
 	mach_port_t port;           /* its bootstrap port (bootstrapd) */
+	bool aqua;                  /* a graphical login's, inside its user's */
+	mach_port_t audit_session;  /* the login's audit session, which its jobs join, or null */
 	struct job_domain *next;
 };
 

@@ -71,6 +71,12 @@ $(OUT)/test/bootstrap-test: tests/bootstrap-test.c $(BOOTSTRAPD) $(OUT)/test/lib
 	    tests/bootstrap-test.c ../finch-init/bootstrapd.c \
 	    -L$(OUT)/test -lxpc-finch -lobjc -Wl,-rpath,$(OUT)/test -o $@
 
+# finch-init's user and graphical-login domains, with agents of the test's own
+$(OUT)/test/session-test: tests/session-test.c ../finch-init/jobs.c ../finch-init/triggers.c ../finch-init/triggers.h ../finch-init/services.c $(BOOTSTRAPD) $(OUT)/test/libxpc-finch.dylib
+	xcrun -sdk macosx clang -arch arm64 -mmacosx-version-min=26.0 -O1 -g -Wall -Wextra -fblocks -DJOBS_TESTING -Wno-deprecated-declarations \
+	    tests/session-test.c ../finch-init/jobs.c ../finch-init/triggers.c ../finch-init/services.c ../finch-init/bootstrapd.c \
+	    -L$(OUT)/test -lxpc-finch -lobjc -Wl,-rpath,$(OUT)/test -o $@
+
 $(OUT)/test/plist-test: tests/plist-test.c $(OUT)/test/libxpc-finch.dylib
 	$(CC) -arch arm64 -mmacosx-version-min=26.0 -O1 -g -fblocks -Wall \
 	    tests/plist-test.c -L$(OUT)/test -lxpc-finch -lobjc -Wl,-rpath,$(OUT)/test -o $@
@@ -95,7 +101,7 @@ guest-bootstrap-failure-test: $(GUEST_BOOTSTRAP_FAILURE_TEST)
 PLISTS = $(shell ls /System/Library/LaunchDaemons/*.plist /System/Library/LaunchAgents/*.plist 2>/dev/null | head -200) \
          $(shell find /System/Library/CoreServices /Library/Preferences -maxdepth 3 -name '*.plist' 2>/dev/null | head -200)
 
-test: $(OUT)/test/xpc-test $(OUT)/test/serial-test $(OUT)/test/interop-test $(OUT)/test/conn-test $(OUT)/test/bootstrap-test $(OUT)/test/bootstrap-failure-test $(OUT)/test/plist-test
+test: $(OUT)/test/session-test $(OUT)/test/xpc-test $(OUT)/test/serial-test $(OUT)/test/interop-test $(OUT)/test/conn-test $(OUT)/test/bootstrap-test $(OUT)/test/bootstrap-failure-test $(OUT)/test/plist-test
 	$(OUT)/test/xpc-test 2>/dev/null
 	$(OUT)/test/serial-test tests/fixtures/apple-25E253.txt 2>/dev/null
 	$(OUT)/test/interop-test 2>/dev/null
@@ -103,6 +109,7 @@ test: $(OUT)/test/xpc-test $(OUT)/test/serial-test $(OUT)/test/interop-test $(OU
 	$(OUT)/test/bootstrap-test 2>/dev/null
 	$(OUT)/test/bootstrap-failure-test 2>/dev/null
 	$(OUT)/test/plist-test $(PLISTS) 2>/dev/null | tail -5
+	$(OUT)/test/session-test 2>/dev/null
 	tests/service-test.sh $(OUT)/test/services $(OUT)/test 2>/dev/null
 
 clean:

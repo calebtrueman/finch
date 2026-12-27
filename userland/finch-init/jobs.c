@@ -19,6 +19,8 @@
  * bootstrap_look_up_per_user, `launchctl asuser`, or `launchctl bootstrap
  * user/<uid>`). An agent runs as its domain's user with the domain's bootstrap
  * port, so it and its children find the user's services, then the system's.
+ * A graphical login has a domain of its own, gui/<uid>, inside its user's:
+ * loginwindow opens and closes it ("session-start", "session-end").
  *
  * Unknown keys are ignored. Everything runs on finch-init's serial queue.
  */
@@ -49,20 +51,30 @@
 
 xpc_object_t xpc_create_from_plist(const void *data, size_t length);
 xpc_object_t xpc_mach_send_create(mach_port_t port);
+mach_port_t xpc_mach_send_copy_right(xpc_object_t object);
+XPC_EXPORT XPC_TYPE(_xpc_type_mach_send);
+#define XPC_TYPE_MACH_SEND (&_xpc_type_mach_send)
 
 /* posix_spawn extensions (<spawn_private.h>): run the child as another user. */
 int posix_spawnattr_set_uid_np(const posix_spawnattr_t *attr, uid_t uid);
 int posix_spawnattr_set_gid_np(const posix_spawnattr_t *attr, gid_t gid);
+int posix_spawnattr_setauditsessionport_np(posix_spawnattr_t *attr, mach_port_t au_sessionport);
 int posix_spawnattr_set_groups_np(const posix_spawnattr_t *attr, int ngroups, gid_t *gidarray, uid_t gmuid);
 
 /* Where a user domain's agents come from, in order; then ~/Library/LaunchAgents. */
+#ifdef JOBS_TESTING
+/* The host tests never load the tester's own agents: session-test.c sets these. */
+const char *agent_dirs[] = { "/nonexistent", "/nonexistent" };
+const char *test_home = "/nonexistent";
+#else
 static const char *const agent_dirs[] = {
 	"/System/Library/Finch/LaunchAgents",   /* Finch's own agents */
 	"/Library/LaunchAgents",                /* third-party agents, as on macOS */
 };
+#endif
 
 static struct job_domain system_domain = { .name = "system" };
-static struct job_domain *user_domains;
+static struct job_domain *user_domains;   /* user/<uid>, and gui/<uid> */
 struct job *jobs;
 static struct job *removed;     /* unloaded jobs whose process hasn't exited yet */
 dispatch_queue_t queue;
@@ -133,40 +145,38 @@ job_find_serial(uint64_t serial)
 }
 
 /*
- * May an agent load into a user domain? LimitLoadToSessionType is a string or
- * an array of them. Finch has no graphical (Aqua) session yet, so a user's
- * one domain stands in for both user/<uid> (Background) and gui/<uid>
- * (Aqua, the default): agents for either load. LoginWindow, StandardIO and
- * System agents don't.
+ * May an agent load into a user's domain, or a graphical login's? As with launchd,
+ * LimitLoadToSessionType is a string or an array of them, and Aqua when it isn't there:
+ * gui/<uid> has the Aqua agents and user/<uid> the Background ones. One that names both
+ * loads once, in user/<uid>, whose services a graphical login's processes see too
+ * (unless `asked` to load it in the other, with launchctl bootstrap).
+ * LoginWindow, StandardIO and System agents aren't loaded.
  */
 static bool
-agent_session_ok(xpc_object_t plist)
+agent_session_ok(xpc_object_t plist, bool aqua_domain, bool asked)
 {
 	xpc_object_t v = xpc_dictionary_get_value(plist, "LimitLoadToSessionType");
-	__block bool ok = false;
+	__block bool aqua = v == NULL, background = false;
+	void (^note)(xpc_object_t) = ^(xpc_object_t t) {
+		if (xpc_get_type(t) != XPC_TYPE_STRING) return;
+		aqua |= strcmp(xpc_string_get_string_ptr(t), "Aqua") == 0;
+		background |= strcmp(xpc_string_get_string_ptr(t), "Background") == 0;
+	};
 
-	if (v == NULL) {
-		return true;
-	}
-	if (xpc_get_type(v) == XPC_TYPE_STRING) {
-		const char *t = xpc_string_get_string_ptr(v);
-		return strcmp(t, "Aqua") == 0 || strcmp(t, "Background") == 0;
-	}
-	if (xpc_get_type(v) == XPC_TYPE_ARRAY) {
+	if (v != NULL && xpc_get_type(v) == XPC_TYPE_ARRAY) {
 		xpc_array_apply(v, ^bool(size_t i, xpc_object_t t) {
 			(void)i;
-			if (xpc_get_type(t) == XPC_TYPE_STRING && (strcmp(xpc_string_get_string_ptr(t), "Aqua") == 0 ||
-			    strcmp(xpc_string_get_string_ptr(t), "Background") == 0)) {
-				ok = true;
-			}
-			return !ok;
+			note(t);
+			return true;
 		});
+	} else if (v != NULL) {
+		note(v);
 	}
-	return ok;
+	return aqua_domain ? aqua && (asked || !background) : background;
 }
 
 static struct job *
-job_from_plist(struct job_domain *d, xpc_object_t plist, const char *path)
+job_from_plist(struct job_domain *d, xpc_object_t plist, const char *path, bool asked)
 {
 	struct job *j;
 	xpc_object_t args, keepalive;
@@ -178,7 +188,7 @@ job_from_plist(struct job_domain *d, xpc_object_t plist, const char *path)
 	if (xpc_dictionary_get_bool(plist, "Disabled")) {
 		return NULL;
 	}
-	if (d != &system_domain && !agent_session_ok(plist)) {
+	if (d != &system_domain && !agent_session_ok(plist, d->aqua, asked)) {
 		return NULL;
 	}
 	j = calloc(1, sizeof(*j));
@@ -365,6 +375,10 @@ job_spawn(struct job *j)
 		posix_spawnattr_setspecialport_np(&attr, j->domain->port, TASK_BOOTSTRAP_PORT);
 	}
 
+	if (MACH_PORT_VALID(j->domain->audit_session)) {
+		posix_spawnattr_setauditsessionport_np(&attr, j->domain->audit_session);
+	}
+
 	rc = posix_spawn(&j->pid, j->program, &fa, &attr, j->argv, envp);
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&attr);
@@ -478,7 +492,7 @@ job_load_plist(struct job_domain *d, xpc_object_t plist, const char *path, struc
 	struct job *j;
 
 	if (out) *out = NULL;
-	j = job_from_plist(d, plist, path);
+	j = job_from_plist(d, plist, path, out != NULL);
 	if (j == NULL) {
 		xpc_release(plist);
 		return EINVAL;
@@ -577,40 +591,50 @@ jobs_start_all(void)
 #pragma mark - User domains
 
 static struct job_domain *
-user_domain_find(uid_t uid)
+domain_find(uid_t uid, bool aqua)
 {
 	for (struct job_domain *d = user_domains; d != NULL; d = d->next) {
-		if (d->uid == uid) return d;
+		if (d->uid == uid && d->aqua == aqua) return d;
 	}
 	return NULL;
 }
 
-/* The user's domain, created (and its agents loaded and started) if needed.
- * NULL with *err set if the user doesn't exist or the domain can't be made. */
 static struct job_domain *
-user_domain(uid_t uid, int *err)
+user_domain_find(uid_t uid)
 {
-	struct job_domain *d = user_domain_find(uid);
-	struct passwd *pw;
+	return domain_find(uid, false);
+}
+
+/* The graphical login, of which there is one at a time. */
+static struct job_domain *
+gui_domain(void)
+{
+	for (struct job_domain *d = user_domains; d != NULL; d = d->next) {
+		if (d->aqua) return d;
+	}
+	return NULL;
+}
+
+/* A new domain inside `parent`, with its user's agents loaded but not started. */
+static struct job_domain *
+domain_open(struct job_domain *parent, const struct passwd *pw, bool aqua)
+{
+	struct job_domain *d = calloc(1, sizeof(*d));
 	char dir[PATH_MAX];
 	int n = 0;
 
-	if (d != NULL) {
-		return d;
-	}
-	if (uid == 0 || (pw = getpwuid(uid)) == NULL) {
-		*err = uid == 0 ? EINVAL : ESRCH;   /* root's agents would run in the system domain */
-		return NULL;
-	}
-	d = calloc(1, sizeof(*d));
-	snprintf(d->name, sizeof(d->name), "user/%u", uid);
-	d->uid = uid;
+	snprintf(d->name, sizeof(d->name), "%s/%u", aqua ? "gui" : "user", pw->pw_uid);
+	d->uid = pw->pw_uid;
+	d->aqua = aqua;
 	d->user = strdup(pw->pw_name);
+#ifdef JOBS_TESTING
+	d->home = strdup(test_home);
+#else
 	d->home = strdup(pw->pw_dir);
-	d->port = bootstrapd_domain_create(system_domain.port, d);
+#endif
+	d->port = bootstrapd_domain_create(parent->port, d);
 	if (d->port == MACH_PORT_NULL) {
 		free(d->user); free(d->home); free(d);
-		*err = ENOMEM;
 		return NULL;
 	}
 	d->next = user_domains;
@@ -621,11 +645,57 @@ user_domain(uid_t uid, int *err)
 	snprintf(dir, sizeof(dir), "%s/Library/LaunchAgents", d->home);
 	n += load_dir(d, dir, true);
 	log_fn("%s: domain for %s created, %d agent%s", d->name, d->user, n, n == 1 ? "" : "s");
+	return d;
+}
+
+/* The user's domain, created (and its agents loaded and started) if needed.
+ * NULL with *err set if the user doesn't exist or the domain can't be made. */
+static struct job_domain *
+user_domain(uid_t uid, int *err)
+{
+	struct job_domain *d = user_domain_find(uid);
+	struct passwd *pw;
+
+	if (d != NULL) {
+		return d;
+	}
+	if (uid == 0 || (pw = getpwuid(uid)) == NULL) {
+		*err = uid == 0 ? EINVAL : ESRCH;   /* root's agents would run in the system domain */
+		return NULL;
+	}
+	if ((d = domain_open(&system_domain, pw, false)) == NULL) {
+		*err = ENOMEM;
+		return NULL;
+	}
 	start_domain(d);
 	return d;
 }
 
-/* `launchctl bootout user/<uid>`: stop its agents and close the domain. */
+/* loginwindow's: a graphical login for `uid`, whose jobs join `audit_session` (taken over here). */
+static int
+session_start(uid_t uid, mach_port_t audit_session)
+{
+	struct job_domain *user, *d;
+	struct passwd *pw;
+	int err = 0;
+
+	if (gui_domain() != NULL) {
+		err = EBUSY;
+	} else if ((user = user_domain(uid, &err)) != NULL) {
+		if ((pw = getpwuid(uid)) == NULL || (d = domain_open(user, pw, true)) == NULL) {
+			err = ENOMEM;
+		} else {
+			d->audit_session = audit_session;
+			start_domain(d);
+			return 0;
+		}
+	}
+	if (MACH_PORT_VALID(audit_session)) mach_port_deallocate(mach_task_self(), audit_session);
+	return err;
+}
+
+/* `launchctl bootout user/<uid>`, or the end of a graphical login: stop its agents
+ * and close the domain. */
 static void
 user_domain_remove(struct job_domain *d)
 {
@@ -642,6 +712,7 @@ user_domain_remove(struct job_domain *d)
 		}
 	}
 	bootstrapd_domain_destroy(d->port);
+	if (MACH_PORT_VALID(d->audit_session)) mach_port_deallocate(mach_task_self(), d->audit_session);
 	log_fn("%s: domain removed", d->name);
 	free(d->user); free(d->home); free(d);
 }
@@ -779,9 +850,9 @@ job_describe(struct job *j)
 
 /*
  * The domain a request names with "domain" ("system", "user/<uid>", or
- * "gui/<uid>", which is the same domain on Finch), or else the domain whose
- * port it arrived on. With `create`, a user domain is made if needed (if the
- * caller may). NULL with *err set if there's no such domain.
+ * "gui/<uid>"), or else the domain whose port it arrived on. With `create`, a
+ * user domain is made if needed (if the caller may); a graphical login's isn't,
+ * as only loginwindow opens one. NULL with *err set if there's no such domain.
  */
 static struct job_domain *
 target_domain(struct job_domain *here, xpc_object_t request, uid_t euid, bool create, int *err)
@@ -789,17 +860,21 @@ target_domain(struct job_domain *here, xpc_object_t request, uid_t euid, bool cr
 	const char *name = xpc_dictionary_get_string(request, "domain");
 	char *end;
 	unsigned long uid;
+	bool aqua = false;
 
 	*err = ESRCH;
 	if (name == NULL) return here;
 	if (strcmp(name, "system") == 0) return &system_domain;
 	if (strncmp(name, "user/", 5) == 0) name += 5;
-	else if (strncmp(name, "gui/", 4) == 0) name += 4;
+	else if (strncmp(name, "gui/", 4) == 0) name += 4, aqua = true;
 	else return NULL;
 	uid = strtoul(name, &end, 10);
 	if (*name == '\0' || *end != '\0' || uid > UINT32_MAX) {
 		*err = EINVAL;
 		return NULL;
+	}
+	if (aqua) {
+		return domain_find((uid_t)uid, true);
 	}
 	if (!create || user_domain_find((uid_t)uid) != NULL) {
 		return user_domain_find((uid_t)uid);
@@ -874,6 +949,20 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 		dispatch_async(queue, ^{ jobs_shutdown(howto); });
 		return 0;
 	}
+	if (strcmp(op, "session-start") == 0) {
+		xpc_object_t port = xpc_dictionary_get_value(request, "audit-session");
+		if (euid != 0) return EPERM;
+		if (shutting_down) return EBUSY;
+		return session_start((uid_t)xpc_dictionary_get_uint64(request, "uid"),
+		    port != NULL && xpc_get_type(port) == XPC_TYPE_MACH_SEND ? xpc_mach_send_copy_right(port) : MACH_PORT_NULL);
+	}
+	if (strcmp(op, "session-end") == 0) {
+		/* (whoever's it is: a loginwindow that starts afresh doesn't know) */
+		if (euid != 0) return EPERM;
+		if ((d = gui_domain()) == NULL) return ESRCH;
+		user_domain_remove(d);
+		return 0;
+	}
 	if ((d = target_domain(context, request, euid, load, &err)) == NULL) {
 		return err;
 	}
@@ -881,7 +970,7 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 		/* launchctl manageruid / managername, vproc's VPROC_GSK_MGR_UID. */
 		xpc_dictionary_set_string(reply, "name", d->name);
 		xpc_dictionary_set_uint64(reply, "uid", d->uid);
-		xpc_dictionary_set_string(reply, "session", d == &system_domain ? "System" : "Background");
+		xpc_dictionary_set_string(reply, "session", d == &system_domain ? "System" : d->aqua ? "Aqua" : "Background");
 		return 0;
 	}
 	if (!may_read(d, euid)) {
@@ -927,6 +1016,8 @@ control_hook(void *context, xpc_object_t request, xpc_object_t reply, const audi
 	}
 	if (strcmp(op, "remove-domain") == 0) {
 		if (d == &system_domain) return EINVAL;
+		/* A graphical login ends through its loginwindow, and is inside its user's domain. */
+		if (d->aqua || domain_find(d->uid, true) != NULL) return EBUSY;
 		user_domain_remove(d);
 		return 0;
 	}
