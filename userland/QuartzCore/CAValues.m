@@ -738,6 +738,9 @@ through_function(CAValueFunction *f, id v)
     return [NSValue valueWithCATransform3D:m];
 }
 
+id
+FinchValueSum(id a, id b) { return plus(a, b, 1); }
+
 void
 FinchAnimationApply(CAAnimation *a, CFTimeInterval time, CALayer *layer)
 {

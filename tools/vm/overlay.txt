@@ -619,6 +619,7 @@ build/userland/finch-intents-overlay-test /usr/local/bin/finch-intents-overlay-t
 build/userland/finch-quicklookui-overlay-test /usr/local/bin/finch-quicklookui-overlay-test
 build/userland/finch-cloudkit-overlay-test /usr/local/bin/finch-cloudkit-overlay-test
 build/userland/finch-ca-animation-test /usr/local/bin/finch-ca-animation-test
+build/userland/finch-ca-webkit-test /usr/local/bin/finch-ca-webkit-test
 build/userland/finch-appkit-animation-window-test /usr/local/bin/finch-appkit-animation-window-test
 userland/tests/appkit-animation-window-test.expected /usr/local/share/finch/appkit-animation-window-test.expected
 build/userland/finch-layerhost-window-test /usr/local/bin/finch-layerhost-window-test

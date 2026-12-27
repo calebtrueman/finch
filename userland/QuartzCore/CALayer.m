@@ -122,6 +122,8 @@ set_color(CGColorRef *slot, CGColorRef c)
         unsigned allowsEdgeAntialiasing : 1;
         unsigned allowsGroupOpacity : 1;
         unsigned committed : 1;   /* in a tree that shows, as of the last commit */
+        unsigned modified : 1;    /* has presentation modifiers (CAWebKit.m) */
+        unsigned ownTiming : 1;   /* plays by the absolute time, not its superlayer's */
     } _f;
 }
 
@@ -925,9 +927,17 @@ between(CALayer *from, CALayer *to)
                 p->_f.needsDisplay = YES;
         }
     }
+    if (_f.modified)
+        FinchLayerApplyModifiers(self, p);
     FinchLayerUnlock();
     return [p autorelease];
 }
+
+- (void)_finchSetModified:(BOOL)flag { _f.modified = flag; }
+
+/* (as in Apple's, it matters to what plays, not to -convertTime:fromLayer:) */
+- (BOOL)inheritsTiming { return !_f.ownTiming; }
+- (void)setInheritsTiming:(BOOL)flag { _f.ownTiming = !flag; }
 
 - (void)_finchCrossfadeFrom:(id)contents amount:(CGFloat)amount
 {
@@ -1327,7 +1337,7 @@ static _Thread_local CFTimeInterval drawn_for;
 static CALayer *
 as_drawn(CALayer *l)
 {
-    if (!drawn_for || !l->_f.committed || (![l->_animationKeys count] && ![l->_shown count]))
+    if (!drawn_for || !l->_f.committed || (![l->_animationKeys count] && ![l->_shown count] && !l->_f.modified))
         return l;
     if (l->_f.needsDisplay)
         [l display];

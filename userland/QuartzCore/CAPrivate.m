@@ -7,7 +7,6 @@
  *   - CABackdropLayer: a layer with its backdrop settings (drawn as an ordinary layer).
  *   - CAChameleonLayer: the layer AppKit tints from what is behind it, for
  *     vibrant content (drawn as an ordinary layer).
- *   - CAPresentationModifier and its group: values for a key path, applied on flush.
  *   - CATransactionCompletionItem: a token that holds a transaction's completion open.
  *   - CADisplayLink (public API since macOS 14): calls its target once per display
  *     refresh, from a run-loop timer at the display's rate.
@@ -164,108 +163,6 @@ __attribute__((visibility("default")))
 @end
 
 @implementation CAChameleonLayer
-@end
-
-#pragma mark - CAPresentationModifier
-
-@class CAPresentationModifier;
-
-__attribute__((visibility("default")))
-@interface CAPresentationModifierGroup : NSObject
-@property (nonatomic) BOOL updatesAsynchronously;
-@property (nonatomic, readonly) NSUInteger count;
-@property (nonatomic, readonly) NSUInteger capacity;
-+ (instancetype)groupWithCapacity:(NSUInteger)capacity;
-- (void)flush;
-- (void)flushWithTargetTime:(double)targetTime;
-- (void)flushLocally;
-- (void)flushLocallyWithTargetTime:(double)targetTime;
-- (void)flushWithTransaction;
-- (void)flushWithTransactionAndTargetTime:(double)targetTime;
-@end
-
-@implementation CAPresentationModifierGroup {
-    NSUInteger _capacity;
-    NSHashTable *_modifiers;
-}
-
-+ (instancetype)groupWithCapacity:(NSUInteger)capacity
-{
-    CAPresentationModifierGroup *g = [[[self alloc] init] autorelease];
-    g->_capacity = capacity;
-    return g;
-}
-
-- (instancetype)init
-{
-    if ((self = [super init]))
-        _modifiers = [[NSHashTable weakObjectsHashTable] retain];
-    return self;
-}
-
-- (void)dealloc
-{
-    [_modifiers release];
-    [super dealloc];
-}
-
-- (NSUInteger)capacity { return _capacity; }
-- (NSUInteger)count { return [_modifiers count]; }
-- (void)_finchAdd:(CAPresentationModifier *)m { [_modifiers addObject:m]; }
-- (void)flush {}
-- (void)flushWithTargetTime:(double)t {}
-- (void)flushLocally {}
-- (void)flushLocallyWithTargetTime:(double)t {}
-- (void)flushWithTransaction {}
-- (void)flushWithTransactionAndTargetTime:(double)t {}
-
-@end
-
-__attribute__((visibility("default")))
-@interface CAPresentationModifier : NSObject
-@property (nonatomic, copy, readonly) NSString *keyPath;
-@property (nonatomic, getter=isEnabled) BOOL enabled;
-@property (nonatomic, readonly) BOOL additive;
-@property (nonatomic, readonly) CAPresentationModifierGroup *group;
-@property (nonatomic, strong) id value;
-@end
-
-@implementation CAPresentationModifier
-
-- (instancetype)initWithKeyPath:(NSString *)keyPath initialValue:(id)value initialVelocity:(id)velocity additive:(BOOL)additive
-   preferredFrameRateRangeMaximum:(NSInteger)maximum group:(CAPresentationModifierGroup *)group
-{
-    if ((self = [super init])) {
-        _keyPath = [keyPath copy];
-        _value = [value retain];
-        _additive = additive;
-        _enabled = YES;
-        _group = [group retain];
-        [group _finchAdd:self];
-    }
-    return self;
-}
-
-- (instancetype)initWithKeyPath:(NSString *)keyPath initialValue:(id)value additive:(BOOL)additive group:(CAPresentationModifierGroup *)group
-{
-    return [self initWithKeyPath:keyPath initialValue:value initialVelocity:nil additive:additive preferredFrameRateRangeMaximum:0 group:group];
-}
-
-- (instancetype)initWithKeyPath:(NSString *)keyPath initialValue:(id)value additive:(BOOL)additive
-{
-    return [self initWithKeyPath:keyPath initialValue:value additive:additive group:nil];
-}
-
-- (void)dealloc
-{
-    [_keyPath release];
-    [_value release];
-    [_group release];
-    [super dealloc];
-}
-
-- (void)setValue:(id)value velocity:(id)velocity { self.value = value; }
-
 @end
 
 #pragma mark - CATransactionCompletionItem

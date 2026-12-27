@@ -1234,12 +1234,26 @@ static _Thread_local Drawing *drawing;
     return c;
 }
 
+BOOL
+FinchContextsExist(void)
+{
+    FinchLayerLock();
+    BOOL any = contexts_by_root && CFDictionaryGetCount(contexts_by_root);
+    FinchLayerUnlock();
+    return any;
+}
+
 + (instancetype)localContext { return [self _finchContextWithOptions:nil remote:NO]; }
 + (instancetype)localContextWithOptions:(NSDictionary *)options { return [self _finchContextWithOptions:options remote:NO]; }
 + (instancetype)remoteContext { return [self _finchContextWithOptions:nil remote:YES]; }
 + (instancetype)remoteContextWithOptions:(NSDictionary *)options { return [self _finchContextWithOptions:options remote:YES]; }
+/* A process whose sandbox keeps it from the window server (WebKit's) says so: then there are no contexts of a connection,
+   only remote ones, which need none here. */
+static BOOL no_connections;
++ (void)setAllowsCGSConnections:(BOOL)flag { no_connections = !flag; }
+
 /* (a process has one connection to the window server, and the context is the process's) */
-+ (instancetype)contextWithCGSConnection:(int)cid options:(NSDictionary *)options { return [self _finchContextWithOptions:options remote:YES]; }
++ (instancetype)contextWithCGSConnection:(int)cid options:(NSDictionary *)options { return no_connections ? nil : [self _finchContextWithOptions:options remote:YES]; }
 
 + (NSArray<CAContext *> *)allContexts
 {

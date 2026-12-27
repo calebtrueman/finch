@@ -71,12 +71,23 @@ FINCH_HIDDEN NSArray<FinchCompletion *> *FinchOpenCompletions(void);
 FINCH_HIDDEN void FinchEnsureTransaction(void);   /* the implicit one, committed by the run loop */
 FINCH_HIDDEN BOOL FinchExplicitTransactionOpen(void);
 FINCH_HIDDEN void FinchCloseImplicitTransaction(void);
+FINCH_HIDDEN unsigned FinchTransactionState(void);  /* +currentState (CAWebKit.m) */
+FINCH_HIDDEN extern _Thread_local unsigned FinchCommittingState;   /* that, while a commit goes on; else 0 */
+
+/* Values that show in place of a layer's own (CAWebKit.m). */
+FINCH_HIDDEN void FinchLayerApplyModifiers(CALayer *layer, CALayer *presentation);
+FINCH_HIDDEN id FinchValueSum(id a, id b);
+@interface CALayer (FinchModifiers)
+- (void)_finchSetModified:(BOOL)flag;
+- (BOOL)inheritsTiming;
+@end
 
 /* Layers shown by other processes (CARemote.m). */
 FINCH_HIDDEN void FinchContextLayerChanged(CALayer *layer);
 FINCH_HIDDEN BOOL FinchContextHasRoot(CALayer *root);          /* a context's layer: it shows */
 FINCH_HIDDEN BOOL FinchContextIsUnhosted(CALayer *layer);      /* in a context nobody shows now */
 FINCH_HIDDEN void FinchContextsPrepare(void);                  /* before a commit, and then */
+FINCH_HIDDEN BOOL FinchContextsExist(void);
 FINCH_HIDDEN BOOL FinchContextsCommit(void);                  /* (whether there are contexts) */
 FINCH_HIDDEN extern _Thread_local BOOL FinchLayersUnwatched, FinchDrawnMirrored, FinchHostFlipped;
 FINCH_HIDDEN CALayer *FinchLayerAsDrawn(CALayer *layer, CFTimeInterval time);

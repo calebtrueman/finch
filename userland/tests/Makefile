@@ -9,7 +9,7 @@ SDKROOT := $(shell xcrun --sdk macosx --show-sdk-path)
 CONSTANT_TEST_LINKS := $(foreach path,$(CONSTANT_TEST_FRAMEWORK_SEARCH_PATHS),-F$(SDKROOT)/$(path)) \
 	$(foreach framework,$(CONSTANT_TEST_FRAMEWORKS),-framework $(framework))
 
-all: $(OUT)/finch-constants-test
+all: $(OUT)/finch-ca-webkit-test $(OUT)/finch-constants-test
 all: $(OUT)/finch-foundation-private-test
 all: $(OUT)/finch-javascriptcore-test $(OUT)/finch-javascriptcore-swift-test
 all: $(OUT)/finch-cf-usernotification-test
@@ -675,6 +675,10 @@ all: $(OUT)/finch-ca-animation-test $(OUT)/finch-appkit-animation-window-test $(
 $(OUT)/finch-appkit-animator-test: appkit-animator-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework QuartzCore
+
+$(OUT)/finch-ca-webkit-test: ca-webkit-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework QuartzCore -Wl,-undefined,dynamic_lookup
 
 $(OUT)/finch-ca-animation-test: ca-animation-test.m
 	@mkdir -p $(OUT)

@@ -78,7 +78,7 @@ is_under(CALayer *layer, CALayer *root)
 CFTimeInterval
 FinchLayerTime(CALayer *layer, CFTimeInterval absolute, BOOL committed)
 {
-    CALayer *up = [layer _finchParent];
+    CALayer *up = [layer inheritsTiming] ? [layer _finchParent] : nil;
     CFTimeInterval t = up ? FinchLayerTime(up, absolute, committed) : absolute;
     FinchTiming m = [layer _finchTiming:committed];
     return (t - m.beginTime) * m.speed + m.timeOffset;
@@ -107,7 +107,7 @@ FinchLayerConvertTime(CFTimeInterval t, CALayer *from, CALayer *to)
 static BOOL
 clock_runs(CALayer *layer)
 {
-    for (; layer; layer = [layer _finchParent])
+    for (; layer; layer = [layer inheritsTiming] ? [layer _finchParent] : nil)
         if ([layer _finchTiming:YES].speed == 0) return NO;
     return YES;
 }
@@ -281,13 +281,15 @@ FinchAnimationRemoved(CALayer *layer, CAAnimation *animation)
     FinchLayerUnlock();
 }
 
-/* Blocks to run around the next commit: before layout, before the layers' changes are taken, after. */
-static NSMutableArray *commit_handlers[3];
+/* Blocks to run around the next commit: before layout (0), before the layers' changes are taken (1) and after (2);
+   between those, 4 comes first, and 3 and 6 after layout. 5 is for when all is over, off the main thread. */
+static NSMutableArray *commit_handlers[7];
+_Thread_local unsigned FinchCommittingState;
 
 void
 FinchAddCommitHandler(void (^block)(void), int phase)
 {
-    if (phase < 0 || phase > 2 || !block)
+    if (phase < 0 || phase > 6 || !block)
         return;
     FinchLayerLock();
     if (!commit_handlers[phase]) commit_handlers[phase] = [[NSMutableArray alloc] init];
@@ -315,8 +317,15 @@ static void run_clock(void);
 void
 FinchCommit(void)
 {
+    unsigned outer = FinchCommittingState;
+    FinchCommittingState = FinchTransactionState() | 8;
+    run_commit_handlers(4);
     run_commit_handlers(0);
     FinchContextsPrepare();
+    run_commit_handlers(3);
+    /* (when contexts have something to commit) */
+    if (FinchContextsExist()) FinchCommittingState |= 16;
+    run_commit_handlers(6);
     run_commit_handlers(1);
     commit_layers();
     /* (no drawing here starts the clock of layers that show elsewhere) */
@@ -326,6 +335,12 @@ FinchCommit(void)
         FinchLayerUnlock();
     }
     run_commit_handlers(2);
+    FinchCommittingState = outer;
+    FinchLayerLock();
+    BOOL last = commit_handlers[5] != nil;
+    FinchLayerUnlock();
+    if (last)
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ run_commit_handlers(5); });
 }
 
 static void

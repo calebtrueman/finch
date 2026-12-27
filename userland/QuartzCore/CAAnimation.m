@@ -490,6 +490,15 @@ FinchExplicitTransactionOpen(void)
     return t && !t->implicit;
 }
 
+unsigned
+FinchTransactionState(void)
+{
+    if (FinchCommittingState)
+        return FinchCommittingState;
+    FinchTransaction *t = [stack() firstObject];
+    return !t ? 0 : t->implicit ? 1 : 2;
+}
+
 static void
 end_innermost(void)
 {
@@ -582,7 +591,7 @@ FinchCloseImplicitTransaction(void)
     return nil;
 }
 
-/* (for the phases before layout, before the commit and after it) */
+/* (what the phases are: CAPlay.m) */
 + (void)addCommitHandler:(void (^)(void))block forPhase:(int)phase
 {
     extern void FinchAddCommitHandler(void (^block)(void), int phase);
