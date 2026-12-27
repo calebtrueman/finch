@@ -40,6 +40,8 @@ log() { echo "==> $*"; }
 [[ -f "${ROOT}/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" ]] \
     || { echo "build CoreFoundation first (userland/CoreFoundation/build.sh)" >&2; exit 1; }
 
+# A patch this file once had is gone (it kept SystemConfiguration, closed then, from loading).
+git -C "${SRC}" checkout -q -- IOSystemConfiguration.c
 # Finch fixes to IOKitUser (applied once; see each patch).
 for p in "${HERE}"/patches/*.patch; do
     [[ -e "$p" ]] || continue

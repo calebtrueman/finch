@@ -4,7 +4,9 @@
 #include <IOKit/hid/IOHIDElement.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDValue.h>
+#include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -128,5 +130,16 @@ int main(void)
     } else {
         puts("");
     }
+    /* IOKit has these names of SystemConfiguration's too, and programs bind to either's */
+    puts("SystemConfiguration through IOKit");
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY | RTLD_FIRST);
+    CFTypeRef (*create)(CFAllocatorRef, CFStringRef, void *, void *) = dlsym(iokit, "SCDynamicStoreCreate");
+    int (*error)(void) = dlsym(iokit, "SCError");
+    Dl_info info = {0};
+    dladdr((void *)create, &info);
+    CFTypeRef store = create ? create(NULL, CFSTR("iokit-test"), NULL, NULL) : NULL;
+    printf("from IOKit %d store %d error %d\n", info.dli_fname && strstr(info.dli_fname, "IOKit") != NULL,
+        store != NULL, error ? error() : -1);
+    if (store) CFRelease(store);
     return 0;
 }
