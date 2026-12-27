@@ -242,6 +242,21 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     }
     return NO;
 }
+/* The ramp that sets a value at a time: the last that has started, or the first; NO when there is none. */
+- (BOOL)_finchRampOfKind:(int)kind atTime:(CMTime)time start:(NSValue **)start end:(NSValue **)end range:(CMTimeRange *)range
+{
+    NSArray<AVFVideoRamp *> *ramps = [self _finchMutableRampsOfKind:(AVFVideoRampKind)kind];
+    AVFVideoRamp *found = ramps.firstObject;
+    for (AVFVideoRamp *ramp in ramps)
+        if (CMTimeCompare(ramp.timeRange.start, time) <= 0)
+            found = ramp;
+    if (!found)
+        return NO;
+    *start = found.startValue;
+    *end = found.endValue;
+    *range = found.timeRange;
+    return YES;
+}
 - (BOOL)getTransformRampForTime:(CMTime)time startTransform:(CGAffineTransform *)startTransform endTransform:(CGAffineTransform *)endTransform timeRange:(CMTimeRange *)timeRange
 {
     NSValue *start = nil, *end = nil;
@@ -623,6 +638,7 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     if (!AVFVideoValidationRangeIsValid(timeRange)) return NO;
     NSArray *instructions = _finchInstructions ?: @[];
     CMTime cursor = timeRange.start;
+    BOOL first = YES;
     CMTime requestedEnd = CMTimeRangeGetEnd(timeRange);
     NSSet *trackIDs = [NSSet setWithArray:[(tracks ?: @[]) valueForKey:@"trackID"]];
     for (id<AVVideoCompositionInstruction> instruction in instructions) {
@@ -632,8 +648,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
                 [delegate videoComposition:self shouldContinueValidatingAfterFindingInvalidTimeRangeInInstruction:instruction];
             return NO;
         }
-        if (CMTIME_IS_NUMERIC(duration) && CMTimeCompare(CMTimeRangeGetEnd(range), duration) > 0) return NO;
-        if (CMTimeCompare(CMTimeRangeGetEnd(range), cursor) <= 0 || CMTimeCompare(range.start, requestedEnd) >= 0) continue;
+        /* (only what's asked about counts: the first instruction in it can start before) */
+        if (CMTimeCompare(CMTimeRangeGetEnd(range), timeRange.start) <= 0 || CMTimeCompare(range.start, requestedEnd) >= 0) continue;
         CMTime effectiveStart = CMTimeCompare(range.start, cursor) > 0 ? range.start : cursor;
         if (CMTimeCompare(effectiveStart, cursor) > 0) {
             CMTimeRange gap = CMTimeRangeFromTimeToTime(cursor, effectiveStart);
@@ -641,7 +657,7 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
                 [delegate videoComposition:self shouldContinueValidatingAfterFindingEmptyTimeRange:gap];
             return NO;
         }
-        if (CMTimeCompare(range.start, cursor) < 0) {
+        if (!first && CMTimeCompare(range.start, cursor) < 0) {
             if ([delegate respondsToSelector:@selector(videoComposition:shouldContinueValidatingAfterFindingInvalidTimeRangeInInstruction:)])
                 [delegate videoComposition:self shouldContinueValidatingAfterFindingInvalidTimeRangeInInstruction:instruction];
             return NO;
@@ -655,8 +671,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
                 return NO;
             }
         }
-        cursor = CMTimeCompare(CMTimeRangeGetEnd(range), requestedEnd) < 0 ? CMTimeRangeGetEnd(range) : requestedEnd;
-        if (CMTimeCompare(cursor, requestedEnd) >= 0) return YES;
+        cursor = CMTimeRangeGetEnd(range);
+        first = NO;
     }
     if (CMTimeCompare(cursor, requestedEnd) < 0) {
         CMTimeRange gap = CMTimeRangeFromTimeToTime(cursor, requestedEnd);
@@ -667,6 +683,42 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     return YES;
 }
 @end
+
+CMTime
+AVFFrameDurationOfTrack(AVAssetTrack *track)
+{
+    float rate = track.nominalFrameRate;
+    return rate > 0 ? CMTimeMakeWithSeconds(1 / (double)rate, 90000) : kCMTimeInvalid;
+}
+
+/* Where a track has media: its segments, those that follow one another as one. */
+@interface AVFVideoSpan : NSObject {
+@public
+    CMTimeRange range;
+}
+@end
+@implementation AVFVideoSpan
+@end
+
+static NSArray<AVFVideoSpan *> *
+played_spans(AVAssetTrack *track)
+{
+    NSMutableArray<AVFVideoSpan *> *out = [NSMutableArray array];
+    for (AVAssetTrackSegment *segment in track.segments) {
+        CMTimeRange target = segment.timeMapping.target;
+        if (segment.empty || !AVFVideoRangeIsNumeric(target))
+            continue;
+        AVFVideoSpan *last = out.lastObject;
+        if (last && CMTimeCompare(CMTimeRangeGetEnd(last->range), target.start) == 0) {
+            last->range = CMTimeRangeFromTimeToTime(last->range.start, CMTimeRangeGetEnd(target));
+            continue;
+        }
+        AVFVideoSpan *span = [AVFVideoSpan new];
+        span->range = target;
+        [out addObject:span];
+    }
+    return out;
+}
 
 @implementation AVMutableVideoComposition
 @dynamic customVideoCompositorClass, frameDuration, sourceTrackIDForFrameTiming, renderSize, renderScale, instructions, animationTool;
@@ -695,19 +747,16 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
             if (!hasBounds) { minX = CGRectGetMinX(bounds); minY = CGRectGetMinY(bounds); maxX = CGRectGetMaxX(bounds); maxY = CGRectGetMaxY(bounds); hasBounds = YES; }
             else { minX = MIN(minX, CGRectGetMinX(bounds)); minY = MIN(minY, CGRectGetMinY(bounds)); maxX = MAX(maxX, CGRectGetMaxX(bounds)); maxY = MAX(maxY, CGRectGetMaxY(bounds)); }
         }
-        CMTime minFrame = track.minFrameDuration;
+        CMTime minFrame = AVFFrameDurationOfTrack(track);
         if (CMTIME_IS_NUMERIC(minFrame) && CMTimeCompare(minFrame, kCMTimeZero) > 0 &&
             (!CMTIME_IS_NUMERIC(frameDuration) || CMTimeCompare(minFrame, frameDuration) < 0))
             frameDuration = minFrame;
-        CMTimeRange range = track.timeRange;
-        if (AVFVideoRangeIsNumeric(range)) {
-            CMTime start = range.start;
-            CMTime end = CMTimeRangeGetEnd(range);
-            if (CMTimeCompare(start, kCMTimeZero) > 0 && CMTimeCompare(start, duration) < 0)
-                [boundaries addObject:[NSValue valueWithBytes:&start objCType:@encode(CMTime)]];
-            if (CMTimeCompare(end, kCMTimeZero) > 0 && CMTimeCompare(end, duration) < 0)
-                [boundaries addObject:[NSValue valueWithBytes:&end objCType:@encode(CMTime)]];
-        }
+        for (AVFVideoSpan *span in played_spans(track))
+            for (int edge = 0; edge < 2; edge++) {
+                CMTime at = edge ? CMTimeRangeGetEnd(span->range) : span->range.start;
+                if (CMTimeCompare(at, kCMTimeZero) > 0 && CMTimeCompare(at, duration) < 0)
+                    [boundaries addObject:[NSValue valueWithBytes:&at objCType:@encode(CMTime)]];
+            }
     }
     [boundaries sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
         CMTime av, bv; [a getValue:&av]; [b getValue:&bv];
@@ -727,8 +776,10 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
         CMTime midpoint = CMTimeAdd(start, CMTimeMultiplyByFloat64(CMTimeSubtract(end, start), 0.5));
         NSMutableArray *layers = [NSMutableArray array];
         for (AVAssetTrack *track in tracks) {
-            CMTimeRange trackRange = track.timeRange;
-            if (!AVFVideoRangeIsNumeric(trackRange) || CMTimeCompare(midpoint, trackRange.start) < 0 || CMTimeCompare(midpoint, CMTimeRangeGetEnd(trackRange)) >= 0)
+            BOOL plays = NO;
+            for (AVFVideoSpan *span in played_spans(track))
+                plays |= CMTimeRangeContainsTime(span->range, midpoint);
+            if (!plays)
                 continue;
             AVMutableVideoCompositionLayerInstruction *layer = [AVMutableVideoCompositionLayerInstruction videoCompositionLayerInstructionWithAssetTrack:track];
             CGAffineTransform transform = track.preferredTransform;

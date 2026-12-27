@@ -12,8 +12,8 @@
  *   - Video is encoded as JPEG (ImageIO; AVVideoQualityKey, 0.75 otherwise); audio is
  *     written as the linear PCM the settings ask for, converted by AudioToolbox; inputs
  *     without settings write the samples they're given as they are.
- *   - The movie's timescale is 600 (or movieTimeScale); video media takes the movie's,
- *     audio its sample rate. A video sample lasts until the next; the last until the
+ *   - The movie's timescale is the largest of its media's, 600 at least (or movieTimeScale);
+ *     video media has 600, audio its sample rate. A video sample lasts until the next; the last until the
  *     session's end (or as long as the one before).
  * H.264, HEVC and AAC wait for VideoToolbox's and AudioToolbox's encoders: settings that
  * ask for them can't be applied.
@@ -125,6 +125,7 @@ typedef struct {
 - (BOOL)_finchFinished;
 - (AVAssetWriter *)_finchWriter;
 - (BOOL)_finchHasSamples;
+- (CMTimeScale)_finchTimescale;
 - (NSDictionary<NSString *, NSArray<AVAssetWriterInput *> *> *)_finchTrackAssociations;
 - (NSData *)_finchTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
                     sessionEnd:(CMTime)end quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences
@@ -1160,7 +1161,12 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
 - (void)_finchFinish
 {
     BOOL qt = [self _finchQuickTime];
-    uint32_t movieTimescale = _fmovieTimeScale ? (uint32_t)_fmovieTimeScale : 600;
+    uint32_t movieTimescale = 600;
+    for (AVAssetWriterInput *input in _finputs)
+        if ([input _finchHasSamples])
+            movieTimescale = MAX(movieTimescale, (uint32_t)[input _finchTimescale]);
+    if (_fmovieTimeScale)
+        movieTimescale = (uint32_t)_fmovieTimeScale;
     NSMutableArray *traks = [NSMutableArray array];
     int64_t movieDuration = 0;
     NSMutableDictionary<NSValue *, NSNumber *> *trackIDs = [NSMutableDictionary dictionary];

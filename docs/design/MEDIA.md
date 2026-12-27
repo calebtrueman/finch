@@ -276,8 +276,7 @@ values and ramps, media selection, timed metadata, writer input groups, asset va
 sample cursors and sample-reference buffers, sample generation, display-layer state,
 render synchronization, caption conversion and rendering, and `AVTimeFormatter`.
 `AVSampleBufferAudioRenderer` reports the missing audio device instead of claiming to
-play sound. Video-composition reading supports one track with an identity transform;
-unsupported multi-track or non-identity work returns an error. Movie reading is present,
+play sound. Movie reading is present,
 but the separate mutable-movie editing API is not.
 
 The AVFoundation API audit now reports 2,440 of 2,681 entries and AVFAudio reports 638
@@ -330,3 +329,27 @@ Lossless packets it made, where Apple's gives an error for the test's.
 Open: HE-AAC, xHE-AAC and more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
 encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3, iLBC
 and IMA 4:1; tags in the info dictionary; `ExtAudioFileWriteAsync`.
+
+## 2026-12-27: compositions that play
+
+`AVFTimeline.m` holds what readers, players, image generators and exports share: a track as
+segments (from an edit list or a composition), and sources that give the picture or the sound at
+a time in it. `AVFCompositor.m` puts pictures together. On them, as on macOS:
+
+- `AVMutableComposition`'s edits, down to each segment's times: inserting assets, tracks and other
+  compositions' tracks, gaps, removing and scaling. Tracks are reused when their media is the same.
+- `AVAssetReader` reads compositions: stored samples with their edit, trim and decoder marks,
+  decoded frames and sound, slower and faster, with silence and black in gaps.
+- Video compositions with any number of layers: opacity, transform and crop, still or in ramps, and
+  background colours; custom compositors with their render context and requests; Core Image
+  filters. `AVAssetImageGenerator` and `AVPlayer` show them too.
+- Audio mixes over any number of tracks, with volume ramps.
+- Core Image takes pixel buffers and IOSurfaces, and renders into them (BGRA, ARGB, half floats,
+  8-bit 4:2:0 and 4:2:2, gray; sRGB, 709, SMPTE C, EBU, P3 and 2020 primaries). PQ and HLG are open.
+- `CMTime` ranges map one another with Apple's precision.
+
+`avcompose-test` makes clips, edits them, reads them back and compares the lot. Sound played slower
+or faster has exactly the length it should; macOS's comes out up to 1% short.
+
+Open: metadata tracks, tagged buffers and render hints in custom compositors, sample references
+from compositions, the Core Animation tool, audio taps.

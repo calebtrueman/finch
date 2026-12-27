@@ -377,3 +377,22 @@ AVFAudioMixProcessSampleBuffer(AVAudioMix *mix, CMPersistentTrackID trackID, CMS
     }
     return CMBlockBufferReplaceDataBytes(data.bytes, block, 0, length) == noErr;
 }
+
+void
+AVFAudioMixApply(AVAudioMix *mix, CMPersistentTrackID trackID, float *frames, size_t count, UInt32 channels, double rate, CMTime time)
+{
+    AVAudioMixInputParameters *parameters = nil;
+    for (AVAudioMixInputParameters *p in mix.inputParameters)
+        if (p.trackID == trackID) {
+            parameters = p;
+            break;
+        }
+    if (!parameters)
+        return;
+    for (size_t i = 0; i < count; i++) {
+        float volume = [parameters _finchVolumeAtTime:CMTimeAdd(time, CMTimeMake((int64_t)i, (int32_t)rate))];
+        if (volume != 1)
+            for (UInt32 c = 0; c < channels; c++)
+                frames[i * channels + c] *= volume;
+    }
+}

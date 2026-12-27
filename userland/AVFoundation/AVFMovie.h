@@ -23,6 +23,7 @@ typedef struct {
     uint32_t chunkSampleCount;
     bool chunkHasUniformSampleSizes;
     bool sync;
+    uint8_t dependency;    /* the sample dependency table's byte (dependsOn, isDependedOn, hasRedundancy), or 0 */
 } AVFSample;
 
 typedef struct {
@@ -60,6 +61,7 @@ typedef struct {
     AVFSample *samples;
     size_t sampleCount;
     uint64_t totalBytes;
+    BOOL hasDependencies;  /* the samples' dependencies are in the file */
     AVFEdit *edits;
     size_t editCount;
     NSMutableArray<AVFMetadataEntry *> *userData;

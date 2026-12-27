@@ -151,6 +151,7 @@ flowchart TB
     appkit --> foundation
     avfoundation --> coremedia --> foundation
     avfoundation --> qc
+    avfoundation --> coreimage --> coremedia
     qc --> iosurface --> foundation
     coremedia --> iosurface
     coredata --> foundation

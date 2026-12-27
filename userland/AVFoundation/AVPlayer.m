@@ -3,7 +3,8 @@
  * Playback: AVPlayerItem, AVPlayerItemTrack, AVPlayer, AVQueuePlayer, AVPlayerLooper,
  * AVPlayerItemVideoOutput and AVPlayerLayer. A player's clock is the host time clock; a
  * main-thread timer at 60 Hz moves the current item, runs time observers and stops at
- * the end. Frames are decoded from the asset when asked for (JPEG through ImageIO).
+ * the end. Frames are decoded from the asset (AVFTimeline.m) when asked for, through the
+ * item's video composition when it has one.
  * Finch has no audio device yet, so audio isn't heard. As Apple's (macOS 26.4,
  * avplayer-test.m):
  *   - An item's duration is indefinite and its status unknown until its asset has
@@ -18,7 +19,7 @@
  *   - A layer fits the presentation size into its bounds by its gravity (aspect by
  *     default); an empty layer's video rect is empty.
  */
-#import "AVFInternal.h"
+#import "AVFTimeline.h"
 
 /* (the initialisers chain as Apple's headers allow, not as they mark them) */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
@@ -40,7 +41,8 @@
 @interface AVPlayerItem ()
 - (void)_finchAttachPlayer:(AVPlayer *)player;
 - (void)_finchSetTime:(CMTime)time;
-- (CGImageRef)_finchCopyImageAtTime:(CMTime)time sampleIndex:(size_t *)indexOut;
+/* The frame on screen at a time (the last one past the end), and the time it started. */
+- (CVPixelBufferRef)_finchCopyPictureAtTime:(CMTime)time shown:(CMTime *)shown CF_RETURNS_RETAINED;
 @end
 
 @interface AVPlayerItemMediaDataCollector (FinchAssociation)
@@ -129,6 +131,8 @@
     AVContentAuthorizationStatus _fcontentAuthorizationStatus;
     AVAudioMix *_faudioMix;
     AVVideoComposition *_fvideoComposition;
+    AVFCompositor *_fcompositor;
+    AVFVideoTimeline *_ftimeline;
     AVMediaSelection *_fmediaSelection;
     NSArray<AVCustomMediaSelectionScheme *> *_fpreferredCustomSchemes;
     NSMutableDictionary<NSValue *, id> *_fselectedLanguages;
@@ -281,7 +285,12 @@
 - (AVAudioMix *)audioMix { return _faudioMix; }
 - (void)setAudioMix:(AVAudioMix *)mix { _faudioMix = mix; }
 - (AVVideoComposition *)videoComposition { return _fvideoComposition; }
-- (void)setVideoComposition:(AVVideoComposition *)c { _fvideoComposition = c; }
+- (void)setVideoComposition:(AVVideoComposition *)c
+{
+    _fvideoComposition = [c copy];
+    _fcompositor = c ? [[AVFCompositor alloc] initWithComposition:_fvideoComposition tracks:[_fasset tracksWithMediaType:AVMediaTypeVideo]] : nil;
+}
+- (id<AVVideoCompositing>)customVideoCompositor { return _fcompositor.customCompositor; }
 - (BOOL)seekingWaitsForVideoCompositionRendering { return NO; }
 - (void)setSeekingWaitsForVideoCompositionRendering:(BOOL)flag {}
 - (AVAudioTimePitchAlgorithm)audioTimePitchAlgorithm { return AVAudioTimePitchAlgorithmTimeDomain; }
@@ -473,26 +482,26 @@
     [self seekToTime:CMTimeAdd(self.currentTime, step) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:nil];
 }
 
-/* The frame on screen at a time (the last one past the end). */
-- (CGImageRef)_finchCopyImageAtTime:(CMTime)time sampleIndex:(size_t *)indexOut
+- (CVPixelBufferRef)_finchCopyPictureAtTime:(CMTime)time shown:(CMTime *)shown
 {
     AVAssetTrack *track = [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-    AVFMovie *movie = [_fasset respondsToSelector:@selector(_finchMovie)] ? [(AVURLAsset *)_fasset _finchMovie] : nil;
-    AVFTrack *t = [track _finchTrack];
-    if (!t || !movie || !t->sampleCount)
+    if (!track || CMTimeCompare(track.timeRange.duration, kCMTimeZero) <= 0)
         return NULL;
-    CMTime at = CMTimeConvertScale(time, (int32_t)t->timescale, kCMTimeRoundingMethod_RoundTowardNegativeInfinity);
-    size_t index = t->sampleCount - 1;
-    for (size_t i = 0; i < t->sampleCount; i++) {
-        int64_t pts = t->samples[i].decodeTime + t->samples[i].compositionOffset;
-        if (at.value < pts) {
-            index = i ? i - 1 : 0;
-            break;
+    time = AVFTimeInTrack(track, time);
+    if (_fcompositor) {
+        /* a frame every frameDuration */
+        CMTime step = _fvideoComposition.frameDuration;
+        if (CMTIME_IS_NUMERIC(step) && step.value > 0) {
+            int64_t frames = CMTimeConvertScale(time, step.timescale, kCMTimeRoundingMethod_RoundTowardNegativeInfinity).value / step.value;
+            time = CMTimeMake(frames * step.value, step.timescale);
         }
+        *shown = time;
+        return [_fcompositor copyFrameAtTime:time error:NULL];
     }
-    if (indexOut)
-        *indexOut = index;
-    return AVFCopySampleImage(t, movie->data, index);
+    if (!_ftimeline)
+        _ftimeline = [[AVFVideoTimeline alloc] initWithTrack:track attributes:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+    *shown = time;
+    return [_ftimeline copyPictureAtTime:time shown:shown error:NULL];
 }
 
 @end
@@ -528,7 +537,7 @@
 @implementation AVPlayerItemVideoOutput {
     NSDictionary *_fattributes;
     BOOL _fmoved;
-    size_t _flastIndex;
+    CMTime _flast;
     BOOL _fcopiedAny;
     __weak id<AVPlayerItemOutputPullDelegate> _fdelegate;
     dispatch_queue_t _fdelegateQueue;
@@ -569,12 +578,12 @@
     AVPlayerItem *item = _fitem;
     if (!item || !_fmoved)
         return NO;
-    size_t index = 0;
-    CGImageRef im = [item _finchCopyImageAtTime:itemTime sampleIndex:&index];
-    if (!im)
+    CMTime shown;
+    CVPixelBufferRef picture = [item _finchCopyPictureAtTime:itemTime shown:&shown];
+    if (!picture)
         return NO;
-    CGImageRelease(im);
-    return !_fcopiedAny || index != _flastIndex;
+    CVPixelBufferRelease(picture);
+    return !_fcopiedAny || CMTimeCompare(shown, _flast) != 0;
 }
 
 - (CVPixelBufferRef)copyPixelBufferForItemTime:(CMTime)itemTime itemTimeForDisplay:(CMTime *)outItemTimeForDisplay
@@ -582,32 +591,20 @@
     AVPlayerItem *item = _fitem;
     if (!item || !_fmoved)
         return NULL;
-    size_t index = 0;
-    CGImageRef im = [item _finchCopyImageAtTime:itemTime sampleIndex:&index];
-    if (!im)
+    CMTime shown;
+    CVPixelBufferRef picture = [item _finchCopyPictureAtTime:itemTime shown:&shown];
+    if (!picture)
         return NULL;
-    OSType format = _fattributes[(id)kCVPixelBufferPixelFormatTypeKey] ? [_fattributes[(id)kCVPixelBufferPixelFormatTypeKey] unsignedIntValue]
-                                                                         : kCVPixelFormatType_32BGRA;
-    size_t w = CGImageGetWidth(im), h = CGImageGetHeight(im);
-    CVPixelBufferRef pb = NULL;
-    NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
-    if (format != kCVPixelFormatType_32ARGB)
-        format = kCVPixelFormatType_32BGRA;
-    if (!CVPixelBufferCreate(NULL, w, h, format, (__bridge CFDictionaryRef)attrs, &pb)) {
-        CVPixelBufferLockBaseAddress(pb, 0);
-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        uint32_t info = format == kCVPixelFormatType_32ARGB ? (uint32_t)kCGImageAlphaPremultipliedFirst | (uint32_t)kCGBitmapByteOrder32Big
-                                                             : (uint32_t)kCGImageAlphaPremultipliedFirst | (uint32_t)kCGBitmapByteOrder32Little;
-        CGContextRef c = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pb), w, h, 8, CVPixelBufferGetBytesPerRow(pb), cs, info);
-        CGColorSpaceRelease(cs);
-        if (c) {
-            CGContextDrawImage(c, CGRectMake(0, 0, w, h), im);
-            CGContextRelease(c);
-        }
-        CVPixelBufferUnlockBaseAddress(pb, 0);
-    }
-    CGImageRelease(im);
-    _flastIndex = index;
+    id format = _fattributes[(id)kCVPixelBufferPixelFormatTypeKey];
+    if ([format isKindOfClass:NSArray.class])
+        format = [format firstObject];
+    CVPixelBufferRef pb = AVFCopyPixelBuffer(picture, format ? [format unsignedIntValue] : kCVPixelFormatType_32BGRA,
+                                             [_fattributes[(id)kCVPixelBufferWidthKey] unsignedLongValue],
+                                             [_fattributes[(id)kCVPixelBufferHeightKey] unsignedLongValue]);
+    CVPixelBufferRelease(picture);
+    if (!pb)
+        return NULL;
+    _flast = shown;
     _fcopiedAny = YES;
     if (outItemTimeForDisplay)
         *outItemTimeForDisplay = itemTime;
@@ -1173,7 +1170,7 @@ host_seconds(void)
     AVLayerVideoGravity _fgravity;
     BOOL _fready;
     NSTimer *_ftimer;
-    size_t _fshown;
+    CMTime _fshown;
     BOOL _fshownAny;
     NSDictionary *_fattributes;
 }
@@ -1256,16 +1253,18 @@ host_seconds(void)
     AVPlayerItem *item = _fplayer.currentItem;
     if (!item || item.status != AVPlayerItemStatusReadyToPlay || !self.superlayer)
         return;
-    size_t index = 0;
-    CGImageRef im = [item _finchCopyImageAtTime:item.currentTime sampleIndex:&index];
-    if (!im)
+    CMTime shown;
+    CVPixelBufferRef picture = [item _finchCopyPictureAtTime:item.currentTime shown:&shown];
+    if (!picture)
         return;
-    if (!_fshownAny || index != _fshown) {
+    if (!_fshownAny || CMTimeCompare(shown, _fshown) != 0) {
+        CGImageRef im = AVFCopyImageOfPixelBuffer(picture);
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         self.contents = (__bridge id)im;
         [CATransaction commit];
-        _fshown = index;
+        CGImageRelease(im);
+        _fshown = shown;
         _fshownAny = YES;
         if (!_fready) {
             [self willChangeValueForKey:@"readyForDisplay"];
@@ -1273,7 +1272,7 @@ host_seconds(void)
             [self didChangeValueForKey:@"readyForDisplay"];
         }
     }
-    CGImageRelease(im);
+    CVPixelBufferRelease(picture);
 }
 
 - (CVPixelBufferRef)copyDisplayedPixelBuffer { return NULL; }

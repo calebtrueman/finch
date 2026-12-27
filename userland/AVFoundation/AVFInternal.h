@@ -14,6 +14,8 @@ extern const AVFIdentifierInfo AVFIdentifierTable[];
 extern const size_t AVFIdentifierTableCount;
 
 /* An error in AVFoundation's domain, with Apple's code. */
+/* How long a frame of a track lasts by its nominal rate, in 90000ths, as video compositions made for an asset have it. */
+CMTime AVFFrameDurationOfTrack(AVAssetTrack *track);
 NSError *AVFError(NSInteger code, NSError *underlying);
 
 /* The common key a key in a key space has, as Apple's gives it (or nil). */
@@ -42,5 +44,5 @@ AVMediaSelectionGroup *AVFMediaSelectionGroupForCharacteristic(AVAsset *asset, A
 AVMediaSelection *AVFMediaSelectionForAsset(AVAsset *asset);
 NSArray<AVMediaSelection *> *AVFMediaSelectionsForAsset(AVAsset *asset);
 
-/* A video sample decoded (JPEG, through ImageIO), or NULL (AVAssetReader.m). */
-CGImageRef AVFCopySampleImage(AVFTrack *track, NSData *file, size_t index);
+/* Apply an AVAudioMix's volumes for a track to interleaved float frames from a time on. */
+void AVFAudioMixApply(AVAudioMix *mix, CMPersistentTrackID trackID, float *frames, size_t count, UInt32 channels, double rate, CMTime time);

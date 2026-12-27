@@ -7,15 +7,7 @@
  * tolerances default to infinity; asynchronous requests are answered in order on a
  * background queue.
  */
-#import "AVFInternal.h"
-
-@interface AVURLAsset (FinchImages)
-- (AVFMovie *)_finchMovie;
-@end
-
-@interface AVAssetTrack (FinchImages)
-- (AVFTrack *)_finchTrack;
-@end
+#import "AVFTimeline.h"
 
 @implementation AVAssetImageGenerator {
     AVAsset *_fasset;
@@ -26,6 +18,9 @@
     AVVideoComposition *_fcomposition;
     dispatch_queue_t _fqueue;
     BOOL _fcancelled;
+    AVFVideoTimeline *_ftimeline;       /* the first video track's pictures */
+    AVAssetTrack *_ftrack;
+    AVFCompositor *_fcompositor;
 }
 
 + (instancetype)assetImageGeneratorWithAsset:(AVAsset *)asset { return [[self alloc] initWithAsset:asset]; }
@@ -53,8 +48,14 @@
 - (CMTime)requestedTimeToleranceAfter { return _fafter; }
 - (void)setRequestedTimeToleranceAfter:(CMTime)t { _fafter = t; }
 - (AVVideoComposition *)videoComposition { return _fcomposition; }
-- (void)setVideoComposition:(AVVideoComposition *)c { _fcomposition = c; }
-- (id<AVVideoCompositing>)customVideoCompositor { return nil; }
+- (void)setVideoComposition:(AVVideoComposition *)c
+{
+    @synchronized(self) {
+        _fcomposition = [c copy];
+        _fcompositor = c ? [[AVFCompositor alloc] initWithComposition:_fcomposition tracks:[_fasset tracksWithMediaType:AVMediaTypeVideo]] : nil;
+    }
+}
+- (id<AVVideoCompositing>)customVideoCompositor { return _fcompositor.customCompositor; }
 - (AVAssetImageGeneratorDynamicRangePolicy)dynamicRangePolicy { return AVAssetImageGeneratorDynamicRangePolicyForceSDR; }
 - (void)setDynamicRangePolicy:(AVAssetImageGeneratorDynamicRangePolicy)policy {}
 
@@ -91,38 +92,41 @@ fitted(CGImageRef im, CGSize max, CGAffineTransform transform, BOOL turn)
 
 - (CGImageRef)copyCGImageAtTime:(CMTime)requestedTime actualTime:(CMTime *)actualTime error:(NSError **)outError
 {
-    AVAssetTrack *track = [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-    AVFMovie *movie = [_fasset respondsToSelector:@selector(_finchMovie)] ? [(AVURLAsset *)_fasset _finchMovie] : nil;
-    AVFTrack *t = [track _finchTrack];
-    if (!track || !movie || !t || !t->sampleCount) {
-        if (outError)
-            *outError = AVFError(AVErrorOperationNotSupportedForAsset, nil);
-        return NULL;
-    }
-    CMTime at = CMTimeConvertScale(requestedTime, (int32_t)t->timescale, kCMTimeRoundingMethod_RoundTowardNegativeInfinity);
-    size_t index = t->sampleCount - 1;
-    for (size_t i = 0; i < t->sampleCount; i++) {
-        int64_t pts = t->samples[i].decodeTime + t->samples[i].compositionOffset;
-        if (at.value >= pts && at.value < pts + t->samples[i].duration) {
-            index = i;
-            break;
+    @synchronized(self) {
+        NSError *error = nil;
+        AVAssetTrack *track = _ftrack ?: [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        CMTime end = track ? CMTimeRangeGetEnd(track.timeRange) : kCMTimeZero;
+        if (!track || CMTimeCompare(end, kCMTimeZero) <= 0) {
+            if (outError)
+                *outError = AVFError(AVErrorOperationNotSupportedForAsset, nil);
+            return NULL;
         }
-        if (at.value < pts) {
-            index = i ? i - 1 : 0;
-            break;
+        /* (a time outside the track shows its first or last frame) */
+        CMTime time = AVFTimeInTrack(track, requestedTime), shown = kCMTimeInvalid;
+        CVPixelBufferRef picture = NULL;
+        if (_fcompositor) {
+            shown = time;
+            picture = [_fcompositor copyFrameAtTime:time error:&error];
+        } else {
+            if (!_ftimeline) {
+                _ftrack = track;
+                _ftimeline = [[AVFVideoTimeline alloc] initWithTrack:track attributes:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+            }
+            picture = [_ftimeline copyPictureAtTime:time shown:&shown error:&error];
         }
+        CGImageRef image = picture ? AVFCopyImageOfPixelBuffer(picture) : NULL;
+        CVPixelBufferRelease(picture);
+        if (!image) {
+            if (outError)
+                *outError = error ?: AVFError(AVErrorNoImageAtTime, nil);
+            return NULL;
+        }
+        if (actualTime)
+            *actualTime = shown;
+        CGImageRef out = fitted(image, _fmax, track.preferredTransform, _ftransform && !_fcompositor);
+        CGImageRelease(image);
+        return out;
     }
-    CGImageRef im = AVFCopySampleImage(t, movie->data, index);
-    if (!im) {
-        if (outError)
-            *outError = AVFError(AVErrorDecoderNotFound, nil);
-        return NULL;
-    }
-    if (actualTime)
-        *actualTime = CMTimeMake(t->samples[index].decodeTime + t->samples[index].compositionOffset, (int32_t)t->timescale);
-    CGImageRef out = fitted(im, _fmax, track.preferredTransform, _ftransform);
-    CGImageRelease(im);
-    return out;
 }
 
 - (void)generateCGImagesAsynchronouslyForTimes:(NSArray<NSValue *> *)requestedTimes

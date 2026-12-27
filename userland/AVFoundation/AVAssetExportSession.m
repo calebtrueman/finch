@@ -183,6 +183,9 @@
             [inputs addObject:input];
         }
         writer.shouldOptimizeForNetworkUse = _foptimize;
+        /* (the timescale of the movie it was, or 600) */
+        CMTime whole = _fasset.duration;
+        writer.movieTimeScale = [_fasset isKindOfClass:AVURLAsset.class] && CMTIME_IS_NUMERIC(whole) ? whole.timescale : 600;
         writer.metadata = _fmetadata ?: _fasset.metadata;
         if (!configured || !reader.startReading || !writer.startWriting) {
             NSError *failure = writer.error ?: reader.error ?: AVFError(AVErrorExportFailed, nil);

@@ -22,7 +22,7 @@
 
 @interface AVCompositionTrack (FinchComposition)
 - (instancetype)initWithFinchComposition:(AVComposition *)composition mediaType:(AVMediaType)mediaType trackID:(CMPersistentTrackID)trackID;
-- (void)_finchInsertDuration:(CMTime)duration atTime:(CMTime)time;
+- (BOOL)_finchTakesTrack:(AVAssetTrack *)track;
 - (void)_finchInsertEmptyRange:(CMTimeRange)range;
 - (void)_finchRemoveRange:(CMTimeRange)range;
 - (void)_finchScaleRange:(CMTimeRange)range toDuration:(CMTime)duration;
@@ -59,57 +59,29 @@
 - (void)setNaturalSize:(CGSize)size;
 @end
 
-static CMTime
-map_time(CMTime time, CMTimeRange from, CMTimeRange to)
-{
-    if (!CMTIME_IS_VALID(time) || !CMTIME_IS_VALID(from.duration) || !CMTIME_IS_VALID(to.duration) ||
-        CMTimeCompare(from.duration, kCMTimeZero) <= 0)
-        return kCMTimeInvalid;
-    double scale = CMTimeGetSeconds(to.duration) / CMTimeGetSeconds(from.duration);
-    if (!isfinite(scale))
-        return kCMTimeInvalid;
-    return CMTimeAdd(to.start, CMTimeMultiplyByFloat64(CMTimeSubtract(time, from.start), scale));
-}
-
-static CMTimeRange
-map_range(CMTimeRange range, CMTimeRange from, CMTimeRange to)
-{
-    CMTime start = map_time(range.start, from, to);
-    CMTime end = map_time(CMTimeRangeGetEnd(range), from, to);
-    if (!CMTIME_IS_VALID(start) || !CMTIME_IS_VALID(end))
-        return CMTimeRangeMake(kCMTimeInvalid, kCMTimeInvalid);
-    return CMTimeRangeFromTimeToTime(start, end);
-}
-
 static CMTimeRange
 intersection(CMTimeRange a, CMTimeRange b)
 {
     if (!CMTIMERANGE_IS_VALID(a) || !CMTIMERANGE_IS_VALID(b))
-        return CMTimeRangeMake(kCMTimeInvalid, kCMTimeInvalid);
-    CMTime start = CMTimeCompare(a.start, b.start) > 0 ? a.start : b.start;
-    CMTime aEnd = CMTimeRangeGetEnd(a), bEnd = CMTimeRangeGetEnd(b);
-    CMTime end = CMTimeCompare(aEnd, bEnd) < 0 ? aEnd : bEnd;
+        return kCMTimeRangeInvalid;
+    if (CMTimeRangeContainsTimeRange(b, a))
+        return a;
+    if (CMTimeRangeContainsTimeRange(a, b))
+        return b;
+    CMTime start = CMTimeMaximum(a.start, b.start), end = CMTimeMinimum(CMTimeRangeGetEnd(a), CMTimeRangeGetEnd(b));
     if (CMTimeCompare(end, start) <= 0)
-        return CMTimeRangeMake(kCMTimeInvalid, kCMTimeInvalid);
+        return kCMTimeRangeInvalid;
     return CMTimeRangeFromTimeToTime(start, end);
 }
 
+/* A segment with other times: the same media, or as empty. */
 static AVCompositionTrackSegment *
-piece_mapped(AVCompositionTrackSegment *segment, CMTimeRange oldTargetRange, CMTimeRange newTargetRange)
+retimed(AVCompositionTrackSegment *segment, CMTimeRange source, CMTimeRange target)
 {
     if (segment.empty)
-        return [[AVCompositionTrackSegment alloc] initWithTimeRange:newTargetRange];
-    CMTimeRange sourceRange = map_range(oldTargetRange, segment.timeMapping.target, segment.timeMapping.source);
-    if (!CMTIMERANGE_IS_VALID(sourceRange) || !segment.sourceURL)
-        return nil;
-    return [[AVCompositionTrackSegment alloc] initWithURL:segment.sourceURL trackID:segment.sourceTrackID
-                                         sourceTimeRange:sourceRange targetTimeRange:newTargetRange];
-}
-
-static AVCompositionTrackSegment *
-piece(AVCompositionTrackSegment *segment, CMTimeRange targetRange)
-{
-    return piece_mapped(segment, targetRange, targetRange);
+        return [[AVCompositionTrackSegment alloc] initWithTimeRange:target];
+    return [[AVCompositionTrackSegment alloc] initWithURL:segment.sourceURL trackID:segment.sourceTrackID sourceTimeRange:source
+                                          targetTimeRange:target];
 }
 
 static BOOL
@@ -314,7 +286,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
 - (CMTimeRange)timeRange
 {
     if (!_finchSegments.count)
-        return CMTimeRangeMake(kCMTimeZero, kCMTimeZero);
+        return kCMTimeRangeInvalid;
     CMTime end = CMTimeRangeGetEnd(_finchSegments.lastObject.timeMapping.target);
     return CMTimeRangeFromTimeToTime(kCMTimeZero, end);
 }
@@ -362,6 +334,20 @@ format_description_from_data(NSString *key, NSCoder *coder)
     return nil;
 }
 
+/* Whether another track's media can go on in this one: an empty track, or one with the same media or formats. */
+- (BOOL)_finchTakesTrack:(AVAssetTrack *)track
+{
+    if (![_finchMediaType isEqualToString:track.mediaType])
+        return NO;
+    AVAssetTrack *source = [self _finchFirstSource];
+    if (!source || source == track)
+        return YES;
+    if ([source.asset isKindOfClass:AVURLAsset.class] && [track.asset isKindOfClass:AVURLAsset.class] && source.trackID == track.trackID &&
+        [((AVURLAsset *)source.asset).URL isEqual:((AVURLAsset *)track.asset).URL])
+        return YES;
+    return track.formatDescriptions.count && [self.formatDescriptions isEqual:track.formatDescriptions];
+}
+
 - (NSArray *)formatDescriptions
 {
     NSMutableArray *descriptions = [NSMutableArray array];
@@ -383,20 +369,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
             return NO;
     return YES;
 }
-- (long long)totalSampleDataLength
-{
-    long long total = 0;
-    for (AVCompositionTrackSegment *segment in _finchSegments) {
-        AVAssetTrack *track = [self _finchSourceForSegment:segment];
-        if (track && CMTIME_IS_VALID(segment.timeMapping.source.duration) && CMTIME_IS_VALID(track.timeRange.duration) &&
-            CMTimeCompare(track.timeRange.duration, kCMTimeZero) > 0) {
-            double fraction = CMTimeGetSeconds(segment.timeMapping.source.duration) / CMTimeGetSeconds(track.timeRange.duration);
-            if (isfinite(fraction) && fraction > 0)
-                total += (long long)(track.totalSampleDataLength * fraction);
-        }
-    }
-    return total;
-}
+- (long long)totalSampleDataLength { return 0; }
 - (CMTimeScale)naturalTimeScale
 {
     if (_finchNaturalTimeScale > 0)
@@ -417,22 +390,40 @@ format_description_from_data(NSString *key, NSCoder *coder)
 - (float)preferredVolume { return _finchVolume; }
 - (void)setPreferredVolume:(float)value { _finchVolume = value; }
 - (CGSize)naturalSize { return [self _finchFirstSource].naturalSize; }
-- (float)nominalFrameRate { return [self _finchFirstSource].nominalFrameRate; }
+/* The sources' frames over the time they play in. */
+- (float)nominalFrameRate
+{
+    double frames = 0, seconds = 0;
+    for (AVCompositionTrackSegment *segment in _finchSegments) {
+        AVAssetTrack *source = segment.empty ? nil : [self _finchSourceForSegment:segment];
+        if (!source)
+            continue;
+        frames += source.nominalFrameRate * CMTimeGetSeconds(segment.timeMapping.source.duration);
+        seconds += CMTimeGetSeconds(segment.timeMapping.target.duration);
+    }
+    return seconds > 0 ? (float)(frames / seconds) : 0;
+}
 - (float)estimatedDataRate
 {
-    CMTime duration = self.timeRange.duration;
-    double seconds = CMTimeGetSeconds(duration);
-    return seconds > 0 ? (float)(self.totalSampleDataLength * 8 / seconds) : 0;
+    double bits = 0, seconds = 0;
+    for (AVCompositionTrackSegment *segment in _finchSegments) {
+        AVAssetTrack *source = segment.empty ? nil : [self _finchSourceForSegment:segment];
+        if (!source)
+            continue;
+        bits += source.estimatedDataRate * CMTimeGetSeconds(segment.timeMapping.source.duration);
+        seconds += CMTimeGetSeconds(segment.timeMapping.target.duration);
+    }
+    return seconds > 0 ? (float)(bits / seconds) : 0;
 }
 - (CMTime)minFrameDuration { return [self _finchFirstSource].minFrameDuration; }
-- (BOOL)requiresFrameReordering { return [self _finchFirstSource].requiresFrameReordering; }
-- (BOOL)hasAudioSampleDependencies { return [self _finchFirstSource].hasAudioSampleDependencies; }
+- (BOOL)requiresFrameReordering { return NO; }
+- (BOOL)hasAudioSampleDependencies { return NO; }
 - (CMTime)samplePresentationTimeForTrackTime:(CMTime)trackTime
 {
     AVCompositionTrackSegment *segment = [self segmentForTrackTime:trackTime];
     if (!segment || segment.empty)
         return kCMTimeInvalid;
-    CMTime sourceTime = map_time(trackTime, segment.timeMapping.target, segment.timeMapping.source);
+    CMTime sourceTime = CMTimeMapTimeFromRangeToRange(trackTime, segment.timeMapping.target, segment.timeMapping.source);
     AVAssetTrack *source = [self _finchSourceForSegment:segment];
     return source ? [source samplePresentationTimeForTrackTime:sourceTime] : sourceTime;
 }
@@ -510,175 +501,100 @@ format_description_from_data(NSString *key, NSCoder *coder)
     _finchSources = [NSMapTable strongToStrongObjectsMapTable];
 }
 
-- (void)_finchInsertSegment:(AVCompositionTrackSegment *)segment sourceTrack:(AVAssetTrack *)sourceTrack
+- (void)_finchReplaceSegmentAtIndex:(NSUInteger)index with:(NSArray<AVCompositionTrackSegment *> *)pieces
 {
-    NSUInteger index = 0;
-    while (index < _finchSegments.count &&
-           CMTimeCompare(_finchSegments[index].timeMapping.target.start, segment.timeMapping.target.start) < 0)
-        index++;
-    [_finchSegments insertObject:segment atIndex:index];
-    if (sourceTrack)
-        [_finchSources setObject:sourceTrack forKey:segment];
+    AVAssetTrack *source = [_finchSources objectForKey:_finchSegments[index]];
+    [_finchSources removeObjectForKey:_finchSegments[index]];
+    [_finchSegments replaceObjectsInRange:NSMakeRange(index, 1) withObjectsFromArray:pieces];
+    if (source)
+        for (AVCompositionTrackSegment *piece in pieces)
+            [_finchSources setObject:source forKey:piece];
 }
 
-- (void)_finchInsertDuration:(CMTime)duration atTime:(CMTime)time
+/* The index of the first segment from a time on; the segment that the time is in is cut in two. */
+- (NSUInteger)_finchCutAtTime:(CMTime)time
 {
-    if (!CMTIME_IS_VALID(duration) || CMTimeCompare(duration, kCMTimeZero) <= 0)
-        return;
-    CMTime end = CMTimeAdd(time, duration);
-    NSMutableArray *shifted = [NSMutableArray array];
-    NSMapTable *sources = [NSMapTable strongToStrongObjectsMapTable];
-    for (AVCompositionTrackSegment *segment in _finchSegments) {
-        CMTimeRange target = segment.timeMapping.target;
-        CMTime segmentEnd = CMTimeRangeGetEnd(target);
-        AVAssetTrack *source = [_finchSources objectForKey:segment];
-        if (CMTimeCompare(segmentEnd, time) <= 0) {
-            [shifted addObject:segment];
-            if (source)
-                [sources setObject:source forKey:segment];
-        } else if (CMTimeCompare(target.start, time) >= 0) {
-            CMTimeRange newTarget = CMTimeRangeMake(CMTimeAdd(target.start, duration), target.duration);
-            AVCompositionTrackSegment *copy = piece_mapped(segment, target, newTarget);
-            if (copy) {
-                [shifted addObject:copy];
-                if (source)
-                    [sources setObject:source forKey:copy];
-            }
-        } else {
-            CMTimeRange leftRange = CMTimeRangeFromTimeToTime(target.start, time);
-            CMTimeRange rightRange = CMTimeRangeMake(end, CMTimeSubtract(segmentEnd, time));
-            AVCompositionTrackSegment *left = piece(segment, leftRange);
-            AVCompositionTrackSegment *right = piece_mapped(segment, CMTimeRangeFromTimeToTime(time, segmentEnd), rightRange);
-            if (left) {
-                [shifted addObject:left];
-                if (source)
-                    [sources setObject:source forKey:left];
-            }
-            if (right) {
-                [shifted addObject:right];
-                if (source)
-                    [sources setObject:source forKey:right];
-            }
+    for (NSUInteger i = 0; i < _finchSegments.count; i++) {
+        AVCompositionTrackSegment *segment = _finchSegments[i];
+        CMTimeRange target = segment.timeMapping.target, source = segment.timeMapping.source;
+        if (CMTimeCompare(target.start, time) >= 0)
+            return i;
+        CMTime end = CMTimeRangeGetEnd(target);
+        if (CMTimeCompare(end, time) <= 0)
+            continue;
+        CMTimeRange before = CMTimeRangeFromTimeToTime(target.start, time), after = CMTimeRangeFromTimeToTime(time, end);
+        CMTimeRange first = source, second = source;
+        if (!segment.empty) {
+            CMTime at = CMTimeMapTimeFromRangeToRange(time, target, source);
+            first = CMTimeRangeFromTimeToTime(source.start, at);
+            second = CMTimeRangeFromTimeToTime(at, CMTimeRangeGetEnd(source));
         }
+        [self _finchReplaceSegmentAtIndex:i with:@[ retimed(segment, first, before), retimed(segment, second, after) ]];
+        return i + 1;
     }
-    _finchSegments = shifted;
-    _finchSources = sources;
+    return _finchSegments.count;
+}
+
+/* Segments one after the other again after an edit, and gaps next to each other made one. */
+- (void)_finchJoinSegments
+{
+    CMTime at = kCMTimeZero;
+    for (NSUInteger i = 0; i < _finchSegments.count; i++) {
+        AVCompositionTrackSegment *segment = _finchSegments[i];
+        CMTimeRange target = segment.timeMapping.target;
+        CMTime duration = target.duration;
+        while (segment.empty && i + 1 < _finchSegments.count && _finchSegments[i + 1].empty) {
+            duration = CMTimeAdd(duration, _finchSegments[i + 1].timeMapping.target.duration);
+            [_finchSegments removeObjectAtIndex:i + 1];
+        }
+        if (CMTimeCompare(target.start, at) != 0 || CMTimeCompare(target.duration, duration) != 0)
+            [self _finchReplaceSegmentAtIndex:i with:@[ retimed(segment, segment.timeMapping.source, CMTimeRangeMake(at, duration)) ]];
+        at = CMTimeRangeGetEnd(_finchSegments[i].timeMapping.target);
+    }
+}
+
+- (void)_finchInsertSegment:(AVCompositionTrackSegment *)segment sourceTrack:(AVAssetTrack *)sourceTrack
+{
+    CMTime time = segment.timeMapping.target.start, end = _finchSegments.count ? CMTimeRangeGetEnd(self.timeRange) : kCMTimeZero;
+    if (CMTimeCompare(end, time) < 0)
+        [_finchSegments addObject:[[AVCompositionTrackSegment alloc] initWithTimeRange:CMTimeRangeFromTimeToTime(end, time)]];
+    [_finchSegments insertObject:segment atIndex:[self _finchCutAtTime:time]];
+    if (sourceTrack)
+        [_finchSources setObject:sourceTrack forKey:segment];
+    [self _finchJoinSegments];
 }
 
 - (void)_finchInsertEmptyRange:(CMTimeRange)range
 {
-    [self _finchInsertDuration:range.duration atTime:range.start];
-    AVCompositionTrackSegment *empty = [[AVCompositionTrackSegment alloc] initWithTimeRange:range];
-    if (empty)
-        [self _finchInsertSegment:empty sourceTrack:nil];
+    [self _finchInsertSegment:[[AVCompositionTrackSegment alloc] initWithTimeRange:range] sourceTrack:nil];
 }
 
 - (void)_finchRemoveRange:(CMTimeRange)range
 {
-    CMTime removeEnd = CMTimeRangeGetEnd(range);
-    NSMutableArray *result = [NSMutableArray array];
-    NSMapTable *sources = [NSMapTable strongToStrongObjectsMapTable];
-    for (AVCompositionTrackSegment *segment in _finchSegments) {
-        CMTimeRange target = segment.timeMapping.target;
-        CMTime end = CMTimeRangeGetEnd(target);
-        AVAssetTrack *source = [_finchSources objectForKey:segment];
-        if (CMTimeCompare(end, range.start) <= 0) {
-            [result addObject:segment];
-            if (source)
-                [sources setObject:source forKey:segment];
-        } else if (CMTimeCompare(target.start, removeEnd) >= 0) {
-            CMTimeRange shifted = CMTimeRangeMake(CMTimeSubtract(target.start, range.duration), target.duration);
-            AVCompositionTrackSegment *copy = piece_mapped(segment, target, shifted);
-            if (copy) {
-                [result addObject:copy];
-                if (source)
-                    [sources setObject:source forKey:copy];
-            }
-        } else {
-            if (CMTimeCompare(target.start, range.start) < 0) {
-                AVCompositionTrackSegment *left = piece(segment, CMTimeRangeFromTimeToTime(target.start, range.start));
-                if (left) {
-                    [result addObject:left];
-                    if (source)
-                        [sources setObject:source forKey:left];
-                }
-            }
-            if (CMTimeCompare(end, removeEnd) > 0) {
-                CMTimeRange rightRange = CMTimeRangeMake(range.start, CMTimeSubtract(end, removeEnd));
-                CMTimeRange oldRightRange = CMTimeRangeFromTimeToTime(removeEnd, end);
-                AVCompositionTrackSegment *right = piece_mapped(segment, oldRightRange, rightRange);
-                if (right) {
-                    [result addObject:right];
-                    if (source)
-                        [sources setObject:source forKey:right];
-                }
-            }
-        }
-    }
-    _finchSegments = result;
-    _finchSources = sources;
+    NSUInteger first = [self _finchCutAtTime:range.start], end = [self _finchCutAtTime:CMTimeRangeGetEnd(range)];
+    for (NSUInteger i = first; i < end; i++)
+        [_finchSources removeObjectForKey:_finchSegments[i]];
+    [_finchSegments removeObjectsInRange:NSMakeRange(first, end - first)];
+    [self _finchJoinSegments];
 }
 
 - (void)_finchScaleRange:(CMTimeRange)range toDuration:(CMTime)newDuration
 {
-    if (!CMTIMERANGE_IS_VALID(range) || !CMTIME_IS_VALID(newDuration) ||
-        CMTimeCompare(range.duration, kCMTimeZero) <= 0)
+    if (!CMTIMERANGE_IS_VALID(range) || !CMTIME_IS_NUMERIC(newDuration) || CMTimeCompare(range.duration, kCMTimeZero) <= 0)
         return;
-    CMTime rangeEnd = CMTimeRangeGetEnd(range);
-    CMTime delta = CMTimeSubtract(newDuration, range.duration);
-    NSMutableArray *result = [NSMutableArray array];
-    NSMapTable *sources = [NSMapTable strongToStrongObjectsMapTable];
-    for (AVCompositionTrackSegment *segment in _finchSegments) {
-        CMTimeRange target = segment.timeMapping.target;
-        CMTime end = CMTimeRangeGetEnd(target);
-        AVAssetTrack *source = [_finchSources objectForKey:segment];
-        if (CMTimeCompare(end, range.start) <= 0) {
-            [result addObject:segment];
-            if (source)
-                [sources setObject:source forKey:segment];
-            continue;
-        }
-        if (CMTimeCompare(target.start, rangeEnd) >= 0) {
-            AVCompositionTrackSegment *copy = piece_mapped(segment, target, CMTimeRangeMake(CMTimeAdd(target.start, delta), target.duration));
-            if (copy) {
-                [result addObject:copy];
-                if (source)
-                    [sources setObject:source forKey:copy];
-            }
-            continue;
-        }
-        CMTime middleStart = CMTimeCompare(target.start, range.start) < 0 ? range.start : target.start;
-        CMTime middleEnd = CMTimeCompare(end, rangeEnd) > 0 ? rangeEnd : end;
-        if (CMTimeCompare(target.start, middleStart) < 0) {
-            AVCompositionTrackSegment *left = piece(segment, CMTimeRangeFromTimeToTime(target.start, middleStart));
-            if (left) {
-                [result addObject:left];
-                if (source)
-                    [sources setObject:source forKey:left];
-            }
-        }
-        CMTime scaledStart = map_time(middleStart, range, CMTimeRangeMake(range.start, newDuration));
-        CMTime scaledEnd = map_time(middleEnd, range, CMTimeRangeMake(range.start, newDuration));
-        CMTimeRange oldMiddleRange = CMTimeRangeFromTimeToTime(middleStart, middleEnd);
-        AVCompositionTrackSegment *middle = piece_mapped(segment, oldMiddleRange, CMTimeRangeFromTimeToTime(scaledStart, scaledEnd));
-        if (middle) {
-            [result addObject:middle];
-            if (source)
-                [sources setObject:source forKey:middle];
-        }
-        if (CMTimeCompare(end, middleEnd) > 0) {
-            CMTimeRange oldRightRange = CMTimeRangeFromTimeToTime(middleEnd, end);
-            CMTimeRange rightRange = CMTimeRangeMake(scaledEnd, oldRightRange.duration);
-            AVCompositionTrackSegment *right = piece_mapped(segment, oldRightRange, rightRange);
-            if (right) {
-                [result addObject:right];
-                if (source)
-                    [sources setObject:source forKey:right];
-            }
-        }
+    if (CMTimeCompare(newDuration, kCMTimeZero) <= 0) {
+        [self _finchRemoveRange:range];
+        return;
     }
-    _finchSegments = result;
-    _finchSources = sources;
+    NSUInteger first = [self _finchCutAtTime:range.start], end = [self _finchCutAtTime:CMTimeRangeGetEnd(range)];
+    for (NSUInteger i = first; i < end; i++) {
+        AVCompositionTrackSegment *segment = _finchSegments[i];
+        CMTimeRange target = segment.timeMapping.target;
+        CMTime duration = CMTimeRangeEqual(target, range) ? newDuration
+                                                        : CMTimeMultiplyByFloat64(target.duration, CMTimeGetSeconds(newDuration) / CMTimeGetSeconds(range.duration));
+        [self _finchReplaceSegmentAtIndex:i with:@[ retimed(segment, segment.timeMapping.source, CMTimeRangeMake(target.start, duration)) ]];
+    }
+    [self _finchJoinSegments];
 }
 
 - (BOOL)_finchInsertTrack:(AVAssetTrack *)track timeRange:(CMTimeRange)timeRange atTime:(CMTime)time error:(NSError **)error
@@ -686,27 +602,35 @@ format_description_from_data(NSString *key, NSCoder *coder)
     if (!track || !CMTIMERANGE_IS_VALID(timeRange) || CMTimeCompare(timeRange.duration, kCMTimeZero) <= 0)
         return set_error(error, AVErrorInvalidCompositionTrackSegmentDuration);
     if (!CMTIME_IS_VALID(time))
-        time = CMTimeRangeGetEnd(self.timeRange);
+        time = _finchSegments.count ? CMTimeRangeGetEnd(self.timeRange) : kCMTimeZero;
     if (CMTimeCompare(time, kCMTimeZero) < 0)
         return set_error(error, AVErrorInvalidCompositionTrackSegmentSourceStartTime);
+    if ([track isKindOfClass:AVCompositionTrack.class]) {
+        /* a composition's track brings its own sources */
+        AVCompositionTrack *other = (AVCompositionTrack *)track;
+        CMTime at = time;
+        for (AVCompositionTrackSegment *segment in other.segments) {
+            CMTimeRange target = segment.timeMapping.target, piece = intersection(target, timeRange);
+            if (!CMTIMERANGE_IS_VALID(piece))
+                continue;
+            CMTimeRange source = segment.timeMapping.source;
+            if (!segment.empty && !CMTimeRangeEqual(piece, target))
+                source = CMTimeRangeFromTimeToTime(CMTimeMapTimeFromRangeToRange(piece.start, target, source),
+                                                   CMTimeMapTimeFromRangeToRange(CMTimeRangeGetEnd(piece), target, source));
+            CMTimeRange placed = CMTimeRangeMake(at, piece.duration);
+            [self _finchInsertSegment:retimed(segment, source, placed)
+                          sourceTrack:segment.empty ? nil : [other _finchSourceForSegment:segment]];
+            at = CMTimeRangeGetEnd(placed);
+        }
+        if (error)
+            *error = nil;
+        return YES;
+    }
     NSURL *URL = [track.asset isKindOfClass:[AVURLAsset class]] ? [(AVURLAsset *)track.asset URL] : nil;
     if (!URL)
         return set_error(error, AVErrorNoSourceTrack);
-    CMTimeRange sourceRange = intersection(timeRange, track.timeRange);
-    if (!CMTIMERANGE_IS_VALID(sourceRange))
-        return set_error(error, AVErrorNoSourceTrack);
-    [self _finchInsertDuration:sourceRange.duration atTime:time];
-    CMTime currentEnd = CMTimeRangeGetEnd(self.timeRange);
-    if (CMTimeCompare(currentEnd, time) < 0) {
-        CMTimeRange gap = CMTimeRangeFromTimeToTime(currentEnd, time);
-        AVCompositionTrackSegment *empty = [[AVCompositionTrackSegment alloc] initWithTimeRange:gap];
-        if (empty)
-            [self _finchInsertSegment:empty sourceTrack:nil];
-    }
-    CMTime targetTime = CMTimeAdd(time, CMTimeSubtract(sourceRange.start, timeRange.start));
-    CMTimeRange targetRange = CMTimeRangeMake(targetTime, sourceRange.duration);
-    AVCompositionTrackSegment *segment = [[AVCompositionTrackSegment alloc] initWithURL:URL trackID:track.trackID
-                                                                         sourceTimeRange:sourceRange targetTimeRange:targetRange];
+    AVCompositionTrackSegment *segment = [[AVCompositionTrackSegment alloc] initWithURL:URL trackID:track.trackID sourceTimeRange:timeRange
+                                                                        targetTimeRange:CMTimeRangeMake(time, timeRange.duration)];
     if (!segment)
         return set_error(error, AVErrorInvalidCompositionTrackSegmentSourceDuration);
     [self _finchInsertSegment:segment sourceTrack:track];
@@ -739,7 +663,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
     if (timeRanges.count != tracks.count)
         return set_error(error, AVErrorInvalidCompositionTrackSegmentDuration);
     if (!CMTIME_IS_VALID(startTime))
-        startTime = CMTimeRangeGetEnd(self.timeRange);
+        startTime = _finchSegments.count ? CMTimeRangeGetEnd(self.timeRange) : kCMTimeZero;
     CMTime offset = kCMTimeZero;
     for (NSUInteger i = 0; i < timeRanges.count; i++) {
         CMTimeRange range = timeRanges[i].CMTimeRangeValue;
@@ -822,7 +746,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
 {
     [super replaceFormatDescription:originalFormatDescription withFormatDescription:replacementFormatDescription];
 }
-@dynamic naturalTimeScale, languageCode, extendedLanguageTag, preferredTransform, preferredVolume, segments;
+@dynamic enabled, naturalTimeScale, languageCode, extendedLanguageTag, preferredTransform, preferredVolume, segments;
 @end
 
 @implementation AVComposition {
@@ -856,7 +780,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
 {
     CMTime end = kCMTimeZero;
     for (AVCompositionTrack *track in _finchTracks)
-        if (CMTimeCompare(CMTimeRangeGetEnd(track.timeRange), end) > 0)
+        if (track.segments.count && CMTimeCompare(CMTimeRangeGetEnd(track.timeRange), end) > 0)
             end = CMTimeRangeGetEnd(track.timeRange);
     return end;
 }
@@ -913,7 +837,7 @@ format_description_from_data(NSString *key, NSCoder *coder)
     if (!track)
         return nil;
     for (AVMutableCompositionTrack *candidate in _finchTracks)
-        if ([candidate.mediaType isEqualToString:track.mediaType] && candidate.segments.count == 0)
+        if ([candidate _finchTakesTrack:track])
             return candidate;
     return [self addMutableTrackWithMediaType:track.mediaType preferredTrackID:kCMPersistentTrackID_Invalid];
 }
@@ -922,45 +846,42 @@ format_description_from_data(NSString *key, NSCoder *coder)
     if (!asset || !CMTIMERANGE_IS_VALID(timeRange) || CMTimeCompare(timeRange.duration, kCMTimeZero) <= 0 ||
         !CMTIME_IS_VALID(startTime) || CMTimeCompare(startTime, kCMTimeZero) < 0)
         return set_error(error, AVErrorInvalidCompositionTrackSegmentDuration);
-    if (!CMTIME_IS_VALID(self.duration))
-        return set_error(error, AVErrorInvalidCompositionTrackSegmentDuration);
-    for (AVMutableCompositionTrack *track in _finchTracks)
-        [track _finchInsertDuration:timeRange.duration atTime:startTime];
-
+    NSMutableSet<AVCompositionTrack *> *used = [NSMutableSet set];
     for (AVAssetTrack *source in asset.tracks) {
         CMTimeRange available = intersection(timeRange, source.timeRange);
         if (!CMTIMERANGE_IS_VALID(available))
             continue;
-        AVMutableCompositionTrack *target = [self addMutableTrackWithMediaType:source.mediaType preferredTrackID:kCMPersistentTrackID_Invalid];
-        if (!target)
-            return set_error(error, AVErrorInvalidCompositionTrackSegmentDuration);
-        target.naturalTimeScale = source.naturalTimeScale;
-        target.languageCode = source.languageCode;
-        target.extendedLanguageTag = source.extendedLanguageTag;
-        target.preferredTransform = source.preferredTransform;
-        target.preferredVolume = source.preferredVolume;
-        CMTime targetStart = CMTimeAdd(startTime, CMTimeSubtract(available.start, timeRange.start));
-        if (CMTimeCompare(targetStart, kCMTimeZero) > 0) {
-            CMTimeRange gap = CMTimeRangeMake(kCMTimeZero, targetStart);
-            AVCompositionTrackSegment *empty = [[AVCompositionTrackSegment alloc] initWithTimeRange:gap];
-            [target _finchInsertSegment:empty sourceTrack:nil];
+        AVMutableCompositionTrack *target = nil;
+        for (AVMutableCompositionTrack *candidate in _finchTracks)
+            if (![used containsObject:candidate] && [candidate _finchTakesTrack:source]) {
+                target = candidate;
+                break;
+            }
+        if (!target) {
+            target = [self addMutableTrackWithMediaType:source.mediaType preferredTrackID:kCMPersistentTrackID_Invalid];
+            target.naturalTimeScale = source.naturalTimeScale;
+            target.languageCode = source.languageCode;
+            target.extendedLanguageTag = source.extendedLanguageTag;
+            target.preferredTransform = source.preferredTransform;
+            target.preferredVolume = source.preferredVolume;
         }
-        NSURL *URL = [source.asset isKindOfClass:[AVURLAsset class]] ? [(AVURLAsset *)source.asset URL] : nil;
-        if (!URL)
-            return set_error(error, AVErrorNoSourceTrack);
-        CMTimeRange targetRange = CMTimeRangeMake(targetStart, available.duration);
-        AVCompositionTrackSegment *segment = [[AVCompositionTrackSegment alloc] initWithURL:URL trackID:source.trackID
-                                                                             sourceTimeRange:available targetTimeRange:targetRange];
-        if (!segment)
-            return set_error(error, AVErrorInvalidCompositionTrackSegmentSourceDuration);
-        [target _finchInsertSegment:segment sourceTrack:source];
-        CMTime tailStart = CMTimeRangeGetEnd(targetRange);
-        CMTime tailEnd = CMTimeAdd(startTime, timeRange.duration);
-        if (CMTimeCompare(tailEnd, tailStart) > 0) {
-            AVCompositionTrackSegment *empty = [[AVCompositionTrackSegment alloc] initWithTimeRange:CMTimeRangeFromTimeToTime(tailStart, tailEnd)];
-            [target _finchInsertSegment:empty sourceTrack:nil];
+        [used addObject:target];
+        CMTime lead = CMTimeSubtract(available.start, timeRange.start), rest = CMTimeSubtract(timeRange.duration, available.duration);
+        BOOL last = !CMTIMERANGE_IS_VALID(target.timeRange) || CMTimeCompare(CMTimeRangeGetEnd(target.timeRange), startTime) <= 0;
+        if (![target _finchInsertTrack:source timeRange:available atTime:CMTimeAdd(startTime, lead) error:error])
+            return NO;
+        if (!last) {        /* what was after the time moves by the whole range */
+            if (CMTimeCompare(lead, kCMTimeZero) > 0)
+                [target _finchInsertEmptyRange:CMTimeRangeMake(startTime, lead)];
+            rest = CMTimeSubtract(rest, lead);
+            if (CMTimeCompare(rest, kCMTimeZero) > 0)
+                [target _finchInsertEmptyRange:CMTimeRangeMake(CMTimeAdd(startTime, CMTimeAdd(lead, available.duration)), rest)];
         }
     }
+    for (AVMutableCompositionTrack *track in _finchTracks)
+        if (![used containsObject:track] && CMTIMERANGE_IS_VALID(track.timeRange) &&
+            CMTimeCompare(CMTimeRangeGetEnd(track.timeRange), startTime) > 0)
+            [track _finchInsertEmptyRange:CMTimeRangeMake(startTime, timeRange.duration)];
     if (error)
         *error = nil;
     return YES;

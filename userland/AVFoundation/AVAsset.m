@@ -69,6 +69,7 @@ asset_keys(void)
 @interface AVAssetTrack ()
 - (instancetype)initWithFinchTrack:(AVFTrack *)track movie:(AVFMovie *)movie asset:(AVAsset *)asset;
 - (AVFTrack *)_finchTrack;
+- (AVFMovie *)_finchTrackMovie;
 @end
 
 @interface AVAssetTrackGroup (FinchTrackGroup)
@@ -135,6 +136,7 @@ asset_keys(void)
 - (id)copyWithZone:(NSZone *)zone { return self; }
 
 - (AVFTrack *)_finchTrack { return _ftrack; }
+- (AVFMovie *)_finchTrackMovie { return _fmovie; }
 - (AVAsset *)asset { return _fasset; }
 - (CMPersistentTrackID)trackID { return (CMPersistentTrackID)_ftrack->trackID; }
 
@@ -242,7 +244,7 @@ asset_keys(void)
             s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, kCMTimeInvalid), target}
                                                             empty:YES];
         } else {
-            CMTime d = CMTimeConvertScale(target.duration, (int32_t)_ftrack->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero);
+            CMTime d = e.rate > 0 && e.rate != 1 ? CMTimeMultiplyByFloat64(target.duration, e.rate) : target.duration;
             s = [[AVAssetTrackSegment alloc]
                 initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(CMTimeMake(e.mediaTime, (int32_t)_ftrack->timescale), d), target}
                                empty:NO];

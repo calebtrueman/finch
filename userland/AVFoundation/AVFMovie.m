@@ -461,6 +461,12 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime)
                 t->samples[s - 1].sync = true;
         }
     }
+    Span sdtp;
+    if (find_box(stbl, 'sdtp', &sdtp) && sdtp.n >= 4 + count) {
+        t->hasDependencies = YES;
+        for (size_t i = 0; i < count; i++)
+            t->samples[i].dependency = sdtp.p[4 + i];
+    }
 }
 
 static AVFTrack *
