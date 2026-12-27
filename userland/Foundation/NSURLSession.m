@@ -1049,6 +1049,16 @@ mime_for_extension(NSString *ext)
 }
 
 static NSInteger conn_server_trust(Connection *c, NSURL *url);
+
+/* (an address isn't a server's name: RFC 6066, 3) */
+static void
+set_server_name(SSL *ssl, NSString *host)
+{
+    struct in6_addr address;
+    const char *name = [host UTF8String];
+    if (name && inet_pton(AF_INET, name, &address) != 1 && inet_pton(AF_INET6, name, &address) != 1)
+        SSL_set_tlsext_host_name(ssl, name);
+}
 static NSInteger judge_trust(SecTrustRef trust, NSURL *url);
 
 static void
@@ -1235,7 +1245,7 @@ conn_open_offering(Connection *c, NSURL *url, NSArray<FinchRoute *> *routes, NSS
     /* Security evaluates the peer chain after the handshake so a delegate can accept it. */
     SSL_CTX_set_verify(c->ctx, SSL_VERIFY_NONE, NULL);
     c->ssl = SSL_new(c->ctx);
-    SSL_set_tlsext_host_name(c->ssl, [host UTF8String]);
+    set_server_name(c->ssl, host);
     if (http2) {
         static const unsigned char protocols[] = "\x02h2\x08http/1.1";
         SSL_set_alpn_protos(c->ssl, protocols, sizeof protocols - 1);
@@ -4147,7 +4157,7 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
         SSL_CTX_set_min_proto_version(c->ctx, TLS1_2_VERSION);
         SSL_CTX_set_verify(c->ctx, SSL_VERIFY_NONE, NULL);
         c->ssl = SSL_new(c->ctx);
-        SSL_set_tlsext_host_name(c->ssl, [host UTF8String]);
+        set_server_name(c->ssl, host);
         BIO *bio = BIO_new(fd_bio_method());
         BIO_set_data(bio, (void *)(intptr_t)c->fd);
         BIO_set_init(bio, 1);

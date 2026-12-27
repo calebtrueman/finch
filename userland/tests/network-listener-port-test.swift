@@ -7,6 +7,21 @@ import Dispatch
 import Foundation
 import Network
 
+/* An IPv6 socket, on ::1 or everywhere for IPv6 alone. */
+func hold6(_ type: Int32, everywhere: Bool) -> (descriptor: Int32, port: UInt16) {
+    let descriptor = socket(AF_INET6, type, 0)
+    var one: Int32 = 1, address = sockaddr_in6(), length = socklen_t(28)
+    setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &one, 4)
+    address.sin6_len = 28
+    address.sin6_family = sa_family_t(AF_INET6)
+    if !everywhere { address.sin6_addr = in6addr_loopback }
+    withUnsafeMutablePointer(to: &address) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            precondition(bind(descriptor, $0, 28) == 0 && getsockname(descriptor, $0, &length) == 0)
+        }
+    }
+    return (descriptor, UInt16(bigEndian: address.sin6_port))
+}
 func hold(_ type: Int32, everywhere: Bool, sharing: Bool = false) -> (descriptor: Int32, port: UInt16) {
     let descriptor = socket(AF_INET, type, 0)
     precondition(descriptor >= 0)
@@ -74,5 +89,26 @@ for (name, type, parameters) in [("UDP", SOCK_DGRAM, NWParameters.udp), ("TCP", 
             print("    let go: \(then)")
             free.cancel()
         }
+    }
+}
+
+/* A TCP listener that shares its port: with connections that are ending, not with another socket. */
+section("TCP, a port the app chooses and shares")
+let sharing = NWParameters.tcp
+sharing.allowLocalEndpointReuse = true
+for listens in [false, true] {
+    for (name, hold) in [("everywhere", { hold(SOCK_STREAM, everywhere: true) }), ("on 127.0.0.1", { hold(SOCK_STREAM, everywhere: false) }),
+                         ("on 127.0.0.1, which would share", { hold(SOCK_STREAM, everywhere: false, sharing: true) }),
+                         ("on ::1", { hold6(SOCK_STREAM, everywhere: false) }), ("everywhere on IPv6", { hold6(SOCK_STREAM, everywhere: true) })] {
+        let holder = hold()
+        if listens { listen(holder.descriptor, 5) }
+        let port = NWEndpoint.Port(rawValue: holder.port)!
+        let (listener, said) = start(sharing, on: port)
+        print("  \(listens ? "listening" : "held") \(name): \(said)")
+        listener.cancel()
+        close(holder.descriptor)
+        let (free, then) = start(sharing, on: port)
+        print("    let go: \(then)")
+        free.cancel()
     }
 }

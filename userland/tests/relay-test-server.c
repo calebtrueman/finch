@@ -54,6 +54,8 @@ struct Relay {
     volatile int status, noUDP, noH3, noH2;
     /* and what is wrong with an oblivious answer: 1 it isn't sealed right, 2 cut short, 3 of another type */
     volatile int spoils;
+    /* what Proxy-Authorization must be, if anything; else 407 */
+    char authorization[128];
     uint8_t gatewayKey[32];
     EVP_PKEY *gatewaySecret;
     SSL_CTX *ssl2, *ssl3;
@@ -115,6 +117,11 @@ static int tunnel_open(Relay *r, Tunnel *t, const char *version)
     if (!strcmp(t->method, "GET")) say(r, "%s asked GET %s %s", version, t->authority, t->path);
     else say(r, "%s asked %s", version, t->lines);
     if (r->status != 200) return r->status;
+    if (r->authorization[0]) {
+        char wanted[160];
+        snprintf(wanted, sizeof wanted, "proxy-authorization: %s", r->authorization);
+        if (!strstr(t->lines, wanted)) return 407;
+    }
     const char *port = NULL;
     char buffer[16];
     if (!strcmp(t->method, "POST")) return -1; /* (once it's all here) */
@@ -932,6 +939,7 @@ Relay *relay_test_start(void (*sayTo)(void *, const char *), void *sayContext)
 int relay_test_port(Relay *r) { return r->port; }
 /* What it answers: a status (200: it does as asked), or 0 to reset the stream. */
 void relay_test_answer(Relay *r, int status) { r->status = status; }
+void relay_test_authorization(Relay *r, const char *value) { strlcpy(r->authorization, value, sizeof r->authorization); }
 void relay_test_without(Relay *r, int udp, int h3, int h2) { r->noUDP = udp; r->noH3 = h3; r->noH2 = h2; }
 /* The gateway's public key (X25519), and what is wrong with its answers. */
 const uint8_t *relay_test_gateway_key(Relay *r) { return r->gatewayKey; }

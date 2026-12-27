@@ -140,6 +140,7 @@ final class RelayTunnel: ContentTransport {
     let core: ConnectionCore
     let isHTTP3: Bool
     private let hop: ProxyConfiguration.RelayHop
+    private var extra: [String: String]
     private let purpose: RelayPurpose
     private let queue: DispatchQueue
     private let authority: String
@@ -147,6 +148,9 @@ final class RelayTunnel: ContentTransport {
     private(set) var status = 0
     /* The relay itself has said no, so there's no use in asking it another way. */
     private(set) var isRefusal = false
+    /* It said no for want of a password, and takes one as it is (Basic). */
+    private(set) var wantsPassword = false
+    private var offersBasic = false
     private(set) var openedAt: TimeInterval = 0, connectedAt: TimeInterval = 0
 
     private var http: OpaquePointer?
@@ -166,9 +170,11 @@ final class RelayTunnel: ContentTransport {
     private static let mostInFlight = 1 << 20
 
     /* Through `carrier`, the tunnel through the relay before this one, if there is one. */
-    init?(hop: ProxyConfiguration.RelayHop, http3: Bool, purpose: RelayPurpose, carrier: RelayTunnel?, parameters: NWParameters, queue: DispatchQueue) {
+    init?(hop: ProxyConfiguration.RelayHop, http3: Bool, purpose: RelayPurpose, carrier: RelayTunnel?, authorization: String? = nil, parameters: NWParameters, queue: DispatchQueue) {
         guard case let .hostPort(host, port)? = (http3 ? hop.http3Endpoint : hop.http2Endpoint)?.resolved.withHostAndPort else { return nil }
         self.hop = hop
+        extra = hop.headerFields
+        if let authorization { extra["proxy-authorization"] = authorization }
         self.purpose = purpose
         self.queue = queue
         isHTTP3 = http3
@@ -275,7 +281,7 @@ final class RelayTunnel: ContentTransport {
         }
         guard http != nil else { return fail(networkError(ENOMEM)) }
         switch purpose {
-        case .tcp: ask(purpose.fields(relay: authority, extra: hop.headerFields))
+        case .tcp: ask(purpose.fields(relay: authority, extra: extra))
         case .udp: break        /* (whether it can be asked for is in the relay's settings) */
         case .post: settle(nil)
         }
@@ -283,7 +289,7 @@ final class RelayTunnel: ContentTransport {
     }
 
     func post(_ body: Data, to path: String, contentType: String) {
-        ask(RelayPurpose.post(relay: authority, path: path, contentType: contentType, length: body.count, extra: hop.headerFields))
+        ask(RelayPurpose.post(relay: authority, path: path, contentType: contentType, length: body.count, extra: extra))
         write(body)
         writeEnd()
         work()
@@ -325,14 +331,24 @@ final class RelayTunnel: ContentTransport {
             guard purpose.isUDP, !asked else { return }
             /* (as Apple's says it) */
             if value & 1 == 0 { return fail(networkError(isHTTP3 ? ENOTCONN : ECONNRESET), refused: true) }
-            ask(purpose.fields(relay: authority, extra: hop.headerFields))
+            ask(purpose.fields(relay: authority, extra: extra))
         case 2:
             guard status < 200 else { return }
             status = Int(value)
             guard status >= 200 else { return }
             if case .post = purpose { return }
+            if status == 407 { return }         /* (what it asks for comes next) */
             if status >= 300 { return fail(networkError(ECONNREFUSED), refused: true) }
             settle(nil)
+        case 3:
+            guard let field = String(data: data, encoding: .utf8), field.utf8.count >= Int(value), status == 407 else { return }
+            let name = String(decoding: field.utf8.prefix(Int(value)), as: UTF8.self), offer = String(decoding: field.utf8.dropFirst(Int(value)), as: UTF8.self)
+            if name == "proxy-authenticate", ProxyHandshake.offersBasic(offer) { offersBasic = true }
+        case 7:
+            guard status == 407, !isOpen else { return }
+            if case .post = purpose { return }
+            wantsPassword = offersBasic && !extra.keys.contains { $0.lowercased() == "proxy-authorization" }
+            fail(networkError(EAUTH), refused: true)
         case 4:
             guard isOpen else { return }
             guard isDatagram else { return arrived(data) }
@@ -543,6 +559,8 @@ final class RelayTunnel: ContentTransport {
 final class RelayRoute {
     private let hops: [ProxyConfiguration.RelayHop]
     private let purpose: RelayPurpose
+    private let authorization: String?
+    private var asking: Set<Int> = []               /* the hops that asked for the password */
     private let parameters: NWParameters
     private let queue: DispatchQueue
     private var settled: ((Result<[RelayTunnel], NWError>) -> Void)?
@@ -551,8 +569,10 @@ final class RelayRoute {
     private var next = 0
     static let headStart = 1.0
 
-    init(hops: [ProxyConfiguration.RelayHop], purpose: RelayPurpose, parameters: NWParameters, queue: DispatchQueue) {
+    /* The password is for any of the relays that asks for it, as it is a configuration's. */
+    init(hops: [ProxyConfiguration.RelayHop], purpose: RelayPurpose, credential: (username: String, password: String)? = nil, parameters: NWParameters, queue: DispatchQueue) {
         self.hops = hops
+        authorization = credential.map { "Basic " + Data("\($0.username):\($0.password)".utf8).base64EncodedString() }
         self.purpose = purpose
         self.parameters = parameters
         self.queue = queue
@@ -595,12 +615,20 @@ final class RelayRoute {
             }
             purpose = versions[index + 1] ? .udp(host: host, port: port.rawValue) : .tcp(host: host, port: port.rawValue)
         }
-        guard let tunnel = RelayTunnel(hop: hops[index], http3: versions[index], purpose: purpose, carrier: made.last, parameters: parameters, queue: queue) else {
+        guard let tunnel = RelayTunnel(hop: hops[index], http3: versions[index], purpose: purpose, carrier: made.last,
+                                       authorization: asking.contains(index) ? authorization : nil, parameters: parameters, queue: queue) else {
             return failed(plan, networkError(EINVAL), isFinal: true)
         }
         attempts[plan]!.append(tunnel)
         tunnel.open { [weak self, weak tunnel] error in
             guard let self, self.settled != nil, let tunnel, let made = self.attempts[plan] else { return }
+            if tunnel.wantsPassword, self.authorization != nil {
+                /* once more, on connections of its own */
+                Self.close(made)
+                self.asking.insert(index)
+                self.attempts[plan] = []
+                return self.extend(plan)
+            }
             if let error { return self.failed(plan, error, isFinal: tunnel.isRefusal) }
             guard made.count == self.hops.count else { return self.extend(plan) }
             self.attempts[plan] = nil

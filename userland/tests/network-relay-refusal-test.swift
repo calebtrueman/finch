@@ -53,9 +53,22 @@ for versions in [TestRelay.Versions.h3, .h2] {
     through("\(versions), it wants a password", [first], [relays(first.hop(versions))])
     var withPassword = relays(first.hop(versions))
     withPassword.applyCredential(username: "user", password: "secret")
-    /* (which stays here: relays are given what they want in a field) */
-    through("\(versions), it wants a password, and there's one", [first], [withPassword])
+    through("\(versions), it wants a password, and there's a wrong one", [first], [withPassword])
+    first.password("user:other")
+    through("\(versions), the app's own field is what it says", [first], [{
+        var own = relays(first.hop(versions, relayTLS(), ["Proxy-Authorization": "Bearer x"]))
+        own.applyCredential(username: "user", password: "secret")
+        return own
+    }()])
     first.answer(200)
+    first.password("user:secret")
+    through("\(versions), it wants a password, and there's one", [first], [withPassword], fails: false, hello)
+    second.password("user:secret")
+    var both = relays(first.hop(versions), second.hop(versions))
+    both.applyCredential(username: "user", password: "secret")
+    through("\(versions), two that want one", [first, second], [both], fails: false, hello)
+    first.password(nil)
+    second.password(nil)
 }
 through("two, HTTP/3 then HTTP/2", [first, second], [relays(first.hop(.h3), second.hop(.h2))], fails: false, hello)
 through("two, HTTP/2 then HTTP/3", [first, second], [relays(first.hop(.h2), second.hop(.h3))], fails: false, hello)

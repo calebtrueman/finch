@@ -9,7 +9,7 @@
 #include <string.h>
 
 /* What a session says, always during a call to it. */
-enum { RelaySettings = 1, RelayStatus, RelayField, RelayData, RelayEnd, RelayReset };
+enum { RelaySettings = 1, RelayStatus, RelayField, RelayData, RelayEnd, RelayReset, RelayHead };
 enum { RelayExtendedConnect = 1, RelayDatagrams = 2 };
 typedef void (*FinchRelayEvent)(void *context, int event, uint64_t value, const uint8_t *data, size_t length);
 
@@ -87,6 +87,7 @@ static int frame2(nghttp2_session *session, const nghttp2_frame *frame, void *us
     FinchRelaySession *s = user;
     if (frame->hd.type == NGHTTP2_SETTINGS && !(frame->hd.flags & NGHTTP2_FLAG_ACK))
         say(s, RelaySettings, nghttp2_session_get_remote_settings(session, NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL) == 1 ? RelayExtendedConnect : 0, NULL, 0);
+    if (frame->hd.type == NGHTTP2_HEADERS && frame->hd.stream_id == s->stream) say(s, RelayHead, 0, NULL, 0);
     if ((frame->hd.type == NGHTTP2_HEADERS || frame->hd.type == NGHTTP2_DATA) && frame->hd.stream_id == s->stream && frame->hd.flags & NGHTTP2_FLAG_END_STREAM)
         say(s, RelayEnd, 0, NULL, 0);
     return 0;
@@ -127,6 +128,11 @@ static int header3(nghttp3_conn *conn, int64_t id, int32_t token, nghttp3_rcbuf 
 {
     nghttp3_vec n = nghttp3_rcbuf_get_buf(name), v = nghttp3_rcbuf_get_buf(value);
     field(user, n.base, n.len, v.base, v.len);
+    return 0;
+}
+static int head3(nghttp3_conn *conn, int64_t id, int fin, void *user, void *streamUser)
+{
+    say(user, RelayHead, 0, NULL, 0);
     return 0;
 }
 static int data3(nghttp3_conn *conn, int64_t id, const uint8_t *data, size_t length, void *user, void *streamUser)
@@ -189,7 +195,7 @@ FinchRelaySession *finch_relay_create(const int64_t *streams, void *context, Fin
         if (!error) error = nghttp2_submit_settings(s->h2, NGHTTP2_FLAG_NONE, settings, 2);
         if (!error) error = nghttp2_session_set_local_window_size(s->h2, NGHTTP2_FLAG_NONE, 0, 1 << 20);
     } else {
-        static const nghttp3_callbacks callbacks = {.acked_stream_data = acked3, .recv_data = data3, .recv_header = header3, .end_stream = end3,
+        static const nghttp3_callbacks callbacks = {.acked_stream_data = acked3, .recv_data = data3, .recv_header = header3, .end_headers = head3, .end_stream = end3,
                                                     .stop_sending = refused3, .reset_stream = refused3, .recv_settings2 = settings3, .rand = random3};
         nghttp3_settings settings;
         nghttp3_settings_default(&settings);

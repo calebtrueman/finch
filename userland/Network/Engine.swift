@@ -526,6 +526,15 @@ final class ConnectionCore: @unchecked Sendable {
             return parameters.transport == .quic ? beginQUIC(over: .relay(carrier), attempt: attempt) : adopt(carrier)
         }
         routes = isToRelay ? [nil] : ProxyConfiguration.routes(to: endpoint, parameters)[...]
+        guard !isToRelay, routes.count == 1, routes.first! == nil else { return take(routes) }
+        let current = attempt
+        ProxyConfiguration.systemRoutes(to: endpoint, parameters, queue: queue) { [weak self] found in
+            guard let self, self.attempt == current, !self.isStopping else { return }
+            self.take(found[...])
+        }
+    }
+    private func take(_ ways: ArraySlice<ProxyConfiguration?>) {
+        routes = ways
         proxyConfigured = routes.contains { $0 != nil }
         if proxyConfigured { isByName = true }
         takeRoute()
@@ -566,7 +575,7 @@ final class ConnectionCore: @unchecked Sendable {
         case .customIP: return fail(networkError(EOPNOTSUPP))
         }
         resolvedHost = networkHostName(host)
-        let current = attempt, route = RelayRoute(hops: hops, purpose: purpose, parameters: parameters, queue: queue)
+        let current = attempt, route = RelayRoute(hops: hops, purpose: purpose, credential: proxy?.credential.value, parameters: parameters, queue: queue)
         relayRoute = route
         route.open { [weak self] result in
             guard let self, self.attempt == current, !self.isStopping else {
@@ -1094,7 +1103,9 @@ final class ConnectionCore: @unchecked Sendable {
        one, or a ready one, fails. */
     func fail(_ error: NWError, permanently: Bool = false) {
         guard failure == nil, !isStopping else { return }
-        if isAtProxy, !permanently, !routes.isEmpty { return leaveProxy(error, authorizing: false) }
+        /* (a direct way that has others after it: the parameters prefer no proxy) */
+        let isNowhere = proxy == nil && state == .preparing && transport == nil && session == nil
+        if isAtProxy || isNowhere, !permanently, !routes.isEmpty { return leaveProxy(error, authorizing: false) }
         failing(error, permanently: permanently)
         finishFailing(error, permanently: permanently)
     }

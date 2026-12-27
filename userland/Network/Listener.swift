@@ -327,6 +327,12 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             guard let any = numericAddresses(for: .hostPort(host: .ipv4(.any), port: port))?.first else { return EADDRNOTAVAIL }
             failure = bound(claim, any)
             guard failure == 0 else { return failure }
+            /* An app that shares may take a port from connections that are ending, but not from a
+               socket on one of this computer's addresses, which "every address" passes over. */
+            if !isDatagram, parameters.allowLocalEndpointReuse, case let .hostPort(_, own)? = socketEndpoint(claim, peer: false), isHeldSomewhere(own) {
+                if port != .any { return EADDRINUSE }
+                continue
+            }
             guard case let .hostPort(_, claimed)? = socketEndpoint(claim, peer: false),
                   let both = numericAddresses(for: .hostPort(host: host, port: claimed))?.first else { return EADDRNOTAVAIL }
             failure = bound(descriptor, both)
@@ -334,6 +340,24 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             if failure != EADDRINUSE { return failure }
         }
         return failure
+    }
+
+    private func isHeldSomewhere(_ port: NWEndpoint.Port) -> Bool {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return false }
+        defer { freeifaddrs(list) }
+        return sequence(first: list!, next: { $0.pointee.ifa_next }).contains { interface in
+            guard let address = interface.pointee.ifa_addr, [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { return false }
+            let probe = socket(Int32(address.pointee.sa_family), SOCK_STREAM, IPPROTO_TCP)
+            guard probe >= 0 else { return false }
+            defer { Darwin.close(probe) }
+            var one: Int32 = 1, own = sockaddr_storage()
+            _ = setsockopt(probe, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+            memcpy(&own, address, Int(address.pointee.sa_len))
+            /* (the port is at the same place for both) */
+            withUnsafeMutableBytes(of: &own) { $0.storeBytes(of: port.rawValue.bigEndian, toByteOffset: 2, as: UInt16.self) }
+            return withUnsafePointer(to: &own) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(probe, $0, socklen_t(address.pointee.sa_len)) } } != 0 && errno == EADDRINUSE
+        }
     }
 
     private func listenerAddresses() -> [NetworkSocketAddress] {

@@ -129,8 +129,10 @@ already: always, for UDP, when the kernel chooses it, and for UDP and TCP when t
 is bound to every address. IPv4 packets then go to the other. Until 2026-12-27 Finch's listener was "ready"
 there; clients timed out (`finch-network-dtls-test`, now and then), and what they sent went to another
 program. The listener now takes the port on IPv4 first, as a claim, and fails with `EADDRINUSE` if it can't
-(`finch-network-listener-port-test`, as Apple's). One case is left: a TCP listener with
-`allowLocalEndpointReuse` still starts on a port held on 127.0.0.1 alone, where Apple's fails.
+(`finch-network-listener-port-test`, as Apple's). With `allowLocalEndpointReuse` that claim would succeed on
+a port held on one address alone, 127.0.0.1 say, so a TCP listener asks for each of this computer's addresses.
+Different on purpose: right after a connection on the port has ended, a sharing listener starts (that is what
+sharing is for); Apple's fails with `EADDRINUSE` then.
 
 ## Proxies
 
@@ -148,6 +150,15 @@ those cases for Finch alone, and stops if other frameworks are loaded. Finch's c
 What differs from Apple's: an IPv6 address has its brackets in the CONNECT request; an answer that isn't
 HTTP is an error (Apple's hands it to the app as the server's); and what a server sends along with a SOCKS
 proxy's answer is kept.
+
+### The system's proxies
+
+A TCP connection without proxies of its own follows the system's: the HTTPS proxy, by CONNECT, then SOCKS,
+a script's or an automatic configuration's answer, and the exceptions (`_FinchProxyRoutes` in Foundation, the
+same rules as URL loading). `preferNoProxies` tries the direct way first. A proxy that can't be used, or a
+script that can't be fetched, fails the connection: it doesn't go around. This computer's own names and
+addresses never go to a proxy. `finch-network-system-proxy-test` checks this for Finch alone, with settings that a
+library of the test's gives it (`system-proxies.c`): Apple's would need this Mac's settings changed.
 
 ### Relays
 
@@ -169,7 +180,11 @@ compared: a relay that asks for a password (macOS might ask the user), and chain
 which macOS goes around, to DNS. Different on purpose: each connection has its own connection to the relay
 (Apple's keeps an HTTP/3 one for the next); Finch doesn't offer to have QUIC's packets forwarded
 (`proxy-quic-forwarding`), which it can't do; and a field with a name HTTP can't have fails the connection
-(Apple's stops the program). A configuration's credential isn't sent: relays are given a field.
+(Apple's stops the program).
+
+A relay that answers 407 leaves the connection waiting with `EAUTH`. If it offers Basic and the configuration
+has a password, that is sent, once to each relay of the configuration that asks, on a new connection; an app's
+own `Proxy-Authorization` field is left as it is.
 
 ### Oblivious HTTP
 
@@ -254,7 +269,7 @@ once on macOS's framework, where it would change the user's VPN settings.
   (`ssl-server-auth-test`).
   A TLS failure before the connection is ready leaves it waiting, as macOS's.
 - Interface routing rules, expensive or constrained path rules, and multipath are not applied. A connection or listener that requests one of
-  these unsupported rules fails with `EOPNOTSUPP`. Direct sockets do not apply system
+  these unsupported rules fails with `EOPNOTSUPP`. UDP doesn't follow the system's
   proxy settings.
 - Raw Ethernet channels report `EOPNOTSUPP` when started.
 - `NetworkBrowser` and Bonjour listeners of the structured API have not been compared with

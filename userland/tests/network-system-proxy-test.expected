@@ -1,0 +1,156 @@
+== an HTTPS proxy
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== a SOCKS proxy
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp"], resolutions 0
+  proxy: read 05 01 00
+  proxy: read 05 01 00 03 0c 65 78 61 6d 70 6c 65 2e 74 65 73 74 10 92
+  proxy: carried hello
+  proxy: carried the end
+== a SOCKS proxy with a password
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp"], resolutions 0
+  proxy: read 05 02 00 02
+  proxy: read 01 04 75 73 65 72 06 73 65 63 72 65 74
+  proxy: read 05 01 00 03 0c 65 78 61 6d 70 6c 65 2e 74 65 73 74 10 92
+  proxy: carried hello
+  proxy: carried the end
+== a password asked for, which the settings don't have
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 80): Authentication error
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== a proxy that says no isn't gone around
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 57): Socket is not connected
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried the end
+== nor is one that isn't there
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== one without a name is none
+  client: state preparing
+  client: state waiting -65554: NoSuchRecord
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== this computer
+  is still for the endpoint asked for true, by the proxy false
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'socket' complete false
+  client: report: used false, configured false, endpoint false, handshakes ["tcp"], resolutions 0
+== this computer, by name
+  is still for the endpoint asked for true, by the proxy false
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used false, configured false, endpoint false, handshakes ["tcp"], resolutions 1
+== switched off
+  client: state preparing
+  client: state waiting -65554: NoSuchRecord
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== only for http
+  client: state preparing
+  client: state waiting -65554: NoSuchRecord
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== an exception
+  client: state preparing
+  client: state waiting -65554: NoSuchRecord
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== another name's exception
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== a script that names a proxy
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== a script that can't be fetched
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 22): Invalid argument
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== the connection's own proxy goes before it
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  own: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  own: carried hello
+  own: carried the end
+== and is not replaced by it
+  client: state preparing
+  client: state waiting POSIXErrorCode(rawValue: 61): Connection refused
+  client: state cancelled
+  client: sent POSIXErrorCode(rawValue: 89): Operation canceled
+  client: got nil in 'nothing' complete false error POSIXErrorCode(rawValue: 89): Operation canceled
+== no proxy preferred, and there is no way without
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== UDP doesn't go through these
+  ready: true, the proxy was asked: false

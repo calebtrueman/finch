@@ -22,6 +22,7 @@
 #include <netinet/tcp.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <arpa/inet.h>
 #include <openssl/x509v3.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -264,9 +265,18 @@ cfn_conn_start_tls(cfn_conn *c, const char *peer, bool verify, CFStreamError *er
     }
     SSL *ssl = SSL_new(ctx);
     if (peer) {
+        /* (macOS's streams send an address as well, which isn't a server's name: RFC 6066, 3) */
         SSL_set_tlsext_host_name(ssl, peer);
-        if (verify)
-            SSL_set1_host(ssl, peer);
+        /* an address is looked for among the certificate's addresses */
+        struct in6_addr address;
+        bool numeric = inet_pton(AF_INET, peer, &address) == 1 || inet_pton(AF_INET6, peer, &address) == 1;
+        if (verify && !(numeric ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), peer) : SSL_set1_host(ssl, peer))) {
+            SSL_free(ssl);
+            SSL_CTX_free(ctx);
+            err->domain = 3;
+            err->error = -9843; /* errSSLHostNameMismatch */
+            return false;
+        }
     }
     BIO *bio = BIO_new(fd_bio_method());
     BIO_set_data(bio, (void *)(intptr_t)c->fd);

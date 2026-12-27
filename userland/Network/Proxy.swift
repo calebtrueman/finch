@@ -52,6 +52,44 @@ extension ProxyConfiguration {
     }
 }
 
+/* The system's proxies (Foundation's NSURLSessionProxy.m, which works them out for URL loads too). */
+@_silgen_name("_FinchSystemProxySettings") private func systemProxySettings(_ host: NSString) -> NSDictionary?
+@_silgen_name("_FinchProxyRoutes") private func proxyRoutes(_ settings: NSDictionary, _ host: NSString, _ port: Int32) -> NSArray
+
+@available(macOS 14.0, *)
+extension ProxyConfiguration {
+    /* The ways to an endpoint by the system's settings, given on the queue; at once, and just the
+       direct one, if they have no proxy for it. As on macOS only TCP goes through these, and
+       `preferNoProxies` tries them last. Nothing goes around a proxy but by the settings' word. */
+    static func systemRoutes(to endpoint: NWEndpoint, _ parameters: NWParameters, queue: DispatchQueue, _ found: @escaping ([ProxyConfiguration?]) -> Void) {
+        guard case let .hostPort(host, port) = endpoint, parameters.transport == .tcp, parameters.allProxies.isEmpty,
+              let settings = systemProxySettings(networkHostName(host) as NSString) else { return found([nil]) }
+        nonisolated(unsafe) let (settings_, found_) = (settings, found)
+        let name = networkHostName(host), prefersNone = parameters.preferNoProxies
+        /* (a script is fetched and run, and this waits for it) */
+        Thread.detachNewThread {
+            let routes = autoreleasepool { proxyRoutes(settings_, name as NSString, Int32(port.rawValue)).map(configuration) }
+            queue.async {
+                if !prefersNone || !routes.contains(where: { $0 != nil }) { return found_(routes) }
+                found_([nil] + routes.filter { $0 != nil })
+            }
+        }
+    }
+    private static func configuration(_ route: Any) -> ProxyConfiguration? {
+        let route = route as? NSDictionary, kind = route?["kind"] as? String
+        if kind == "direct" { return nil }
+        guard kind == "connect" || kind == "socks", let host = route?["host"] as? String, !host.isEmpty,
+              let port = (route?["port"] as? Int).flatMap(UInt16.init(exactly:)).flatMap(NWEndpoint.Port.init(rawValue:)) else {
+            /* (one that Finch can't use must fail: no relays are no way) */
+            return ProxyConfiguration(relayHops: [])
+        }
+        let server = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: port)
+        var proxy = kind == "socks" ? ProxyConfiguration(socksv5Proxy: server) : ProxyConfiguration(httpCONNECTProxy: server)
+        if let user = route?["user"] as? String { proxy.applyCredential(username: user, password: route?["password"] as? String ?? "") }
+        return proxy
+    }
+}
+
 @available(macOS 14.0, *)
 extension NWParameters {
     var allProxies: [ProxyConfiguration] { proxyConfigurations + (privacyContext?.proxyConfigurations ?? []) }
@@ -140,7 +178,7 @@ struct ProxyHandshake {
             case "transfer-encoding": closes = true
             case "connection", "proxy-connection": if value.lowercased() == "close" { closes = true }
             case "proxy-authenticate":
-                if value.lowercased().split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("basic") }) { offersBasic = true }
+                if Self.offersBasic(value) { offersBasic = true }
             default: break
             }
         }
@@ -154,6 +192,11 @@ struct ProxyHandshake {
         }
         stage = .skipping(length)
         return .more
+    }
+
+    /* Whether a Proxy-Authenticate field has a way that takes the password as it is. */
+    static func offersBasic(_ field: String) -> Bool {
+        field.lowercased().split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("basic") }
     }
 
     /* Past the empty line that ends an HTTP head. */

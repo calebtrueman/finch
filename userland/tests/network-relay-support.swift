@@ -9,6 +9,7 @@ import Security
 @_silgen_name("relay_test_start") private func relayStart(_ say: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void, _ context: UnsafeMutableRawPointer?) -> OpaquePointer?
 @_silgen_name("relay_test_port") private func relayPort(_ relay: OpaquePointer) -> Int32
 @_silgen_name("relay_test_answer") private func relayAnswer(_ relay: OpaquePointer, _ status: Int32)
+@_silgen_name("relay_test_authorization") private func relayAuthorization(_ relay: OpaquePointer, _ value: UnsafePointer<CChar>)
 @_silgen_name("relay_test_without") private func relayWithout(_ relay: OpaquePointer, _ udp: Int32, _ h3: Int32, _ h2: Int32)
 @_silgen_name("relay_test_gateway_key") private func relayGatewayKey(_ relay: OpaquePointer) -> UnsafePointer<UInt8>
 @_silgen_name("relay_test_spoil") private func relaySpoil(_ relay: OpaquePointer, _ how: Int32)
@@ -37,6 +38,8 @@ final class TestRelay: @unchecked Sendable {
     }
     var endpoint: NWEndpoint { .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!) }
     func answer(_ status: Int32) { relayAnswer(relay, status) }
+    /* (a user's name and password; nil for anybody) */
+    func password(_ pair: String?) { relayAuthorization(relay, pair.map { "Basic " + Data($0.utf8).base64EncodedString() } ?? "") }
     func without(udp: Bool = false, h3: Bool = false, h2: Bool = false) { relayWithout(relay, udp ? 1 : 0, h3 ? 1 : 0, h2 ? 1 : 0) }
     func spoil(_ how: Int32) { relaySpoil(relay, how) }
     /* RFC 9458, 3.1: number 1, X25519, HKDF-SHA256 with AES-128-GCM */

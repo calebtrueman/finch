@@ -529,7 +529,7 @@ $(OUT)/finch-quic-engine-test: quic-engine-test.c network-test-identity.c ../Sec
 
 # A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
 # QUIC, in this process and with another that has the system's own frameworks: likewise.
-$(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
+$(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-tls-server-name-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
 	@mkdir -p $(OUT)/network-main/$*
 	cp $*.swift $(OUT)/network-main/$*/main.swift
 	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/$*/network-test-identity.o
@@ -542,6 +542,15 @@ $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test: $(OUT)/fin
 	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/$*/network-test-identity.o
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/$*/main.swift network-proxy-support.swift network-test-support.swift $(OUT)/network-main/$*/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security
 	codesign -f -s - -i org.finch.test.$* $@
+
+all: $(OUT)/finch-tls-server-name-test $(OUT)/finch-network-system-proxy-test
+$(OUT)/finch-network-system-proxy-test: network-system-proxy-test.swift system-proxies.c network-proxy-support.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
+	@mkdir -p $(OUT)/network-main/network-system-proxy-test
+	cp network-system-proxy-test.swift $(OUT)/network-main/network-system-proxy-test/main.swift
+	$(CC) $(CFLAGS) -dynamiclib -install_name @executable_path/libfinch-test-system-proxies.dylib system-proxies.c -o $(OUT)/libfinch-test-system-proxies.dylib -framework SystemConfiguration -framework CoreFoundation
+	$(CC) $(CFLAGS) -I../../build/obj/corecrypto-openssl/include -I../../build/src/openssl/include -c network-test-identity.c -o $(OUT)/network-main/network-system-proxy-test/network-test-identity.o
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/network-system-proxy-test/main.swift network-proxy-support.swift network-test-support.swift $(OUT)/libfinch-test-system-proxies.dylib $(OUT)/network-main/network-system-proxy-test/network-test-identity.o ../../build/obj/corecrypto-openssl/libcrypto.a -framework Network -framework Security -framework SystemConfiguration
+	codesign -f -s - -i org.finch.test.network-system-proxy-test $@
 
 $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test: $(OUT)/finch-%: %.swift urlsession-proxy-support.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
 	@mkdir -p $(OUT)/network-main/$*

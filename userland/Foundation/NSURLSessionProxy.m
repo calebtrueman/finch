@@ -230,6 +230,44 @@ proxy_routes(NSURLSessionConfiguration *configuration, NSURL *url, BOOL raw)
     return [settings count] ? dictionary_routes(settings, url, raw) : @[ route(FinchRouteDirect) ];
 }
 
+/* For Network's connections: the system's settings, if they have any proxy and the host isn't this
+ * computer; and the ways to a host and port by them, as finchRoutesThrough:toHost: has them, with
+ * "impossible" for one that can't be used. The second waits for a script. Both return what the
+ * caller releases, as Swift expects of a function it calls by its name. */
+extern NSDictionary *_FinchSystemProxySettings(NSString *host) __attribute__((visibility("default"), ns_returns_retained));
+extern NSArray<NSDictionary *> *_FinchProxyRoutes(NSDictionary *settings, NSString *host, int port) __attribute__((visibility("default"), ns_returns_retained));
+
+NSDictionary *
+_FinchSystemProxySettings(NSString *host)
+{
+    CFDictionaryRef (*copy)(void) = this_computer(host) ? NULL : cfnetwork("CFNetworkCopySystemProxySettings");
+    NSDictionary *settings = copy ? [(NSDictionary *)copy() autorelease] : nil;
+    for (NSString *kind in @[ @"HTTPSEnable", @"SOCKSEnable", @"ProxyAutoConfigEnable", @"ProxyAutoDiscoveryEnable" ])
+        if ([settings[kind] respondsToSelector:@selector(boolValue)] && [settings[kind] boolValue])
+            return [settings retain];
+    return nil;
+}
+
+NSArray<NSDictionary *> *
+_FinchProxyRoutes(NSDictionary *settings, NSString *host, int port)
+{
+    NSURLComponents *parts = [[NSURLComponents new] autorelease];
+    parts.scheme = @"https"; /* (a connection goes through what https would) */
+    parts.host = [host containsString:@":"] ? [NSString stringWithFormat:@"[%@]", host] : host;
+    parts.port = @(port);
+    NSMutableArray *found = [NSMutableArray new];
+    for (FinchRoute *r in parts.URL ? dictionary_routes(settings, parts.URL, YES) : @[ impossible(NSURLErrorBadURL) ]) {
+        NSMutableDictionary *way = [NSMutableDictionary dictionary];
+        way[@"kind"] = r.kind == FinchRouteDirect ? @"direct" : r.kind == FinchRouteConnect ? @"connect" : r.kind == FinchRouteSOCKS ? @"socks" : @"impossible";
+        way[@"host"] = r.host;
+        way[@"port"] = @(r.port);
+        way[@"user"] = r.user;
+        way[@"password"] = r.password;
+        [found addObject:way];
+    }
+    return found;
+}
+
 /* MARK: - What is said to a proxy */
 
 static BOOL
