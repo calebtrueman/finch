@@ -50,7 +50,7 @@ block-beta
     t4["Libraries"]
     finchlibs["libcups (Apple's),<br/>libcompression,<br/>libsandbox, PAM"]
     applelibs["zlib, libxml2,<br/>OpenPAM, ncurses"]
-    thirdparty["Skia, SQLite,<br/>Mesa, OpenSSL,<br/>open fonts"]
+    thirdparty["Skia, SQLite,<br/>Mesa, LLVM, OpenSSL,<br/>open fonts"]
     space:3
     t3["libSystem"]
     libc["Libc, libdispatch,<br/>dyld"]
@@ -199,7 +199,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |
 | App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF; libhevc in an optional module for HEIC | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
 | App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers and their animations, played in the process, and shown in others (`CAContext`, `CALayerHost`); filters on the CPU, asset catalogs |
-| App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL; Metal has no device yet |
+| App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL 4.5 (llvmpipe, which compiles shaders with LLVM; softpipe where a program may not make code); Metal has no device by default yet |
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit, MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
 | App frameworks | CoreML | Finch, with a reader generated from coremltools 9.0's format descriptions (BSD-3) | Reads, compiles and runs ML Programs, neural networks and the simple model kinds on the CPU; no training, custom layers or MLTensor ([design](design/COREML.md)) |
@@ -216,7 +216,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | Libraries | libcups (CUPS's client library) | Apple open source, cups-522.3 (Apache 2.0) | IPP, destinations and PPD files; there is no print scheduler, so no printers |
 | Libraries | libcompression, libsandbox, libAccessibility (one setting), libpmenergy, libpmsample, pam_unix and Finch's PAM modules, libfinchaccount, libEndpointSecuritySystem | Finch | Sandbox profiles compiled from SBPL |
 | Libraries | zlib, bzip2, libxml2, libxslt, libedit, libresolv, libiconv, ncurses, OpenBSM, OpenPAM | Apple open source | |
-| Libraries | Skia m155, FreeType, HarfBuzz, libpng, libjpeg-turbo, libwebp, SQLite 3.54.0, Mesa 25.0.7, cmark-gfm, lzfse, lz4, brotli, liblzma, tzdata, open fonts | Third-party open source | Fonts in place of Apple's, which can't ship |
+| Libraries | Skia m155, FreeType, HarfBuzz, libpng, libjpeg-turbo, libwebp, SQLite 3.54.0, Mesa 25.0.7, LLVM 20.1.8, cmark-gfm, lzfse, lz4, brotli, liblzma, tzdata, open fonts | Third-party open source | Fonts in place of Apple's, which can't ship |
 | libSystem | Libc, libmalloc, libpthread, libplatform, libdispatch, Libinfo, Libnotify, dyld (with Finch's shared cache) | Apple open source | |
 | libSystem | libxpc, libcorecrypto, libsystem_* (sandbox, trace, secinit, ...) | Finch | |
 | libSystem | libc++, compiler-rt | LLVM | |

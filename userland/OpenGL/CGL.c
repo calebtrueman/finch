@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * CGL, Finch's: pixel formats, renderers and contexts over Mesa's software renderer
- * (OSMesa with softpipe, in Libraries/libGL.dylib). One renderer is offered, the
+ * (OSMesa, in Libraries/libGL.dylib). One renderer is offered, the
  * software one (SOFTWARE_RENDERER, as Apple's software renderer reports
  * itself). A context draws into its own memory buffer, top row first, 8-bit BGRA, sized
  * by its drawable (a view, through AppKit's NSOpenGLContext, which reads the pixels on
@@ -724,4 +724,33 @@ CGLTexImageIOSurface2D(CGLContextObj ctx, GLenum target, GLenum internal_format,
     glPixelStorei(GL_UNPACK_ROW_LENGTH, previousRowLength);
     IOSurfaceUnlock(ioSurface, kIOSurfaceLockReadOnly, NULL);
     return error == GL_NO_ERROR ? kCGLNoError : kCGLBadValue;
+}
+
+/* MARK: - what Libraries/libGL.dylib asks of CGL (Entries.c) */
+
+extern struct {
+    CGLShareGroupObj (*share_group)(void);
+    void (*swap)(void);
+} finch_gl_cgl;
+
+static CGLShareGroupObj
+current_share_group(void)
+{
+    CGLContextObj current = CGLGetCurrentContext();
+    return current ? CGLGetShareGroup(current) : NULL;
+}
+
+static void
+swap_current(void)
+{
+    CGLContextObj current = CGLGetCurrentContext();
+    if (current)
+        CGLFlushDrawable(current);
+}
+
+__attribute__((constructor)) static void
+introduce(void)
+{
+    finch_gl_cgl.share_group = current_share_group;
+    finch_gl_cgl.swap = swap_current;
 }
