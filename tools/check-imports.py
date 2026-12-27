@@ -116,7 +116,8 @@ def check(binary, root=ROOT):
     bundled = {short for short, install in libs.items() if install.startswith("@")}
     imports = collections.defaultdict(list)
     for line in run("dyld_info", "-arch", arch, "-imports", binary).splitlines():
-        m = re.match(r"\s+0x[0-9A-Fa-f]+\s+(\S+)\s+(\[weak-import\]\s+)?\(from ([^)]+)\)", line)
+        # (a binary in the shared cache is listed without addresses)
+        m = re.match(r"\s+(?:0x[0-9A-Fa-f]+\s+)?(\S+)\s+(\[weak-import\]\s+)?\(from ([^)]+)\)", line)
         if m:
             # (an import bound with an addend, as a vtable's address point, is "name+0x10")
             imports[m.group(3)].append((re.sub(r"\+0x[0-9A-Fa-f]+$", "", m.group(1)), bool(m.group(2))))

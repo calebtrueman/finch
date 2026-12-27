@@ -47,6 +47,18 @@ class ImportChecks(unittest.TestCase):
                 with self.assertRaises(checker.InspectionError):
                     checker.run('dyld_info', '-arch', 'arm64e', '-imports', 'image')
 
+    def test_imports_without_addresses_are_counted(self):
+        # As dyld_info lists a binary in the shared cache.
+        def inspection(*args):
+            if args[-2] == '-linked_dylibs':
+                return 'image [arm64e]:\n    -linked_dylibs:\n    weak-link  /usr/lib/libgone.dylib\n'
+            return 'image [arm64e]:\n    -imports:\n      _one  (from libgone)\n      _two [weak-import]  (from libgone)\n'
+        with patch.object(checker, 'run', side_effect=inspection), \
+                patch.object(checker.subprocess, 'run', return_value=result('arm64e')), \
+                patch.object(checker, 'image_path', return_value=None):
+            _, missing, _ = checker.check('image')
+        self.assertEqual(missing, [('libgone', '/usr/lib/libgone.dylib', 2)])
+
     def test_missing_tool_is_not_silently_accepted(self):
         with patch.object(checker.subprocess, 'run', side_effect=FileNotFoundError('dyld_info')):
             with self.assertRaises(FileNotFoundError):
