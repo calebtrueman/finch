@@ -36,10 +36,22 @@ Finch has no render server: the process that owns a layer tree also animates and
 - Layers have their own timing (`speed`, `timeOffset`, `beginTime`), and time converts
   between layers.
 
-Not there, or different: a `CATransition` takes its time and tells its delegate, but the new
-state shows at once; `CADisplayLink` and the clock are run-loop timers, not tied to the
-screen's refresh, and stop while the main thread is busy; `renderInContext:` flattens 3D to its affine part, so
-perspective doesn't show.
+- A `CATransition` starts from a copy of the layer and its sublayers as they showed before the
+  commit that adds it, kept as layers, not as a picture. Fade, move in, push and reveal go as
+  Core Animation's: by the layer's size along its superlayer's axes, past its bounds, the new
+  state fading in during the first half and the old one out during the second.
+- Layers show in perspective (`CAPerspective.m`). A transform or `sublayerTransform` with `m34`
+  puts a layer's plane into its superlayer's by a homography, which CoreGraphics can't draw, so
+  the layer is drawn into a bitmap and looked up from it, nine samples a pixel. Sublayers share
+  a space, a `CATransformLayer`'s with those around it: the nearer cover the farther whatever
+  moved them (`zPosition` or a transform), and layers that cross are cut where they meet.
+  `doubleSided` counts.
+  An app's own `renderInContext:` flattens 3D to its affine part, as Core Animation's does.
+
+Not there, or different: `CADisplayLink` and the clock are run-loop timers, not tied to the
+screen's refresh, and stop while the main thread is busy; a transition's Core Image `filter` has no effect; one on a
+view's own layer changes the layer, not what the view and its subviews draw. The copies of a
+replicator, and layers shown by other processes, have neither perspective nor transitions.
 
 ### Showing another process's layers
 
@@ -97,8 +109,9 @@ screen: what `preservesFlip` does, the fences' one second, and the context's `co
 (surfaces that name no colour space are taken to be in it). `secure`, `level` and
 `inheritsSecurity` are kept but do nothing.
 
-Not there: `CAMetalDisplayLink`, whose updates carry a drawable; SkyLight's `SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a
-window either (`contentsCenter`, shadow paths, perspective, filters) isn't sent.
+Not there: `CAMetalDisplayLink`, whose updates carry a drawable; SkyLight's
+`SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a window either
+(`contentsCenter`, shadow paths, filters) isn't sent, nor are perspective and transitions.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit
 particles. `CAMetalLayer` shows what Metal's software device draws; without a device

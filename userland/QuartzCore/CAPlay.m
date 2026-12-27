@@ -162,7 +162,7 @@ stop(FinchPlaying *p, BOOL finished)
     BOOL running = NO;
     for (FinchPlaying *p in [[playing copy] autorelease]) {
         if (!clock_runs(p->layer)) continue;
-        BOOL shows = ![p->animation isKindOfClass:[CATransition class]];
+        BOOL shows = YES;
         BOOL over = is_over(p);
         if (over) {
             [playing removeObjectIdenticalTo:p];
@@ -356,6 +356,10 @@ commit_layers(void)
         /* (a layer given up during the commit goes after it) */
         NSArray<CALayer *> *layers = [[dirty copy] autorelease];
         [dirty removeAllObjects];
+        /* (what shows before this commit's changes is what a transition starts from) */
+        for (FinchPlaying *p in waiting)
+            if ([p->animation isKindOfClass:[CATransition class]] && [p->layer _finchCommitted])
+                [p->layer _finchFreezeForTransition:(CATransition *)p->animation];
         for (CALayer *l in layers) {
             BOOL shown = is_shown(l);
             [l _finchCommitValues];

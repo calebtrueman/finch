@@ -751,6 +751,11 @@ FinchAnimationApply(CAAnimation *a, CFTimeInterval time, CALayer *layer)
         for (CAAnimation *each in [(CAAnimationGroup *)a animations]) FinchAnimationApply(each, x * duration, layer);
         return;
     }
+    if ([a isKindOfClass:[CATransition class]]) {
+        double start = [(CATransition *)a startProgress], end = [(CATransition *)a endProgress];
+        [layer _finchTransition:(CATransition *)a amount:start + (end - start) * x];
+        return;
+    }
     if (![a isKindOfClass:[CAPropertyAnimation class]]) return;
     CAPropertyAnimation *p = (CAPropertyAnimation *)a;
     NSString *path = [p keyPath];

@@ -107,6 +107,10 @@ set_color(CGColorRef *slot, CGColorRef c)
     FinchTiming _timing, _committedTiming;
     BOOL _autoreverses;
     CAMediaTimingFillMode _fillMode;
+    NSArray<CALayer *> *_shownSublayers; /* the sublayers before they changed since the last commit, or nil */
+    CALayer *_shownMask;
+    CATransition *_transition; /* the one a presentation layer is in, and how far */
+    CGFloat _transitionAmount;
     id _fadeFrom;          /* contents a presentation layer fades from, and how far it is */
     CGFloat _fade;
     struct {
@@ -124,6 +128,7 @@ set_color(CGColorRef *slot, CGColorRef c)
         unsigned allowsGroupOpacity : 1;
         unsigned committed : 1;   /* in a tree that shows, as of the last commit */
         unsigned modified : 1;    /* has presentation modifiers (CAWebKit.m) */
+        unsigned maskChanged : 1; /* (_shownMask is what it was) */
         unsigned ownTiming : 1;   /* plays by the absolute time, not its superlayer's */
         unsigned viewFlipped : 1; /* the layer of a flipped view, which draws it with y down already (AppKit) */
     } _f;
@@ -291,6 +296,9 @@ copy_ivars(Class cls, id from, id to)
     [_shown release];
     [_fillMode release];
     [_fadeFrom release];
+    [_shownSublayers release];
+    [_shownMask release];
+    [_transition release];
     [_sublayers release];
     [_mask release];
     [_contents release];
@@ -952,6 +960,47 @@ between(CALayer *from, CALayer *to)
     _fade = MAX(0, MIN(1, amount));
 }
 
+/* This layer and those in it as they show, for good: a tree of its own that nothing changes. */
+- (CALayer *)_finchFrozenAt:(CFTimeInterval)time
+{
+    CALayer *p = [self _finchPresentationAt:time];
+    [p->_model autorelease];
+    p->_model = nil;
+    p->_superlayer = nil;
+    p->_delegate = nil;
+    p->_f.needsDisplay = p->_f.needsLayout = p->_f.modified = NO;
+    /* (a transition that goes on starts the next one from where it ends) */
+    [p->_transition release], p->_transition = nil;
+    NSMutableArray *inside = [[NSMutableArray alloc] init];
+    for (CALayer *s in _shownSublayers ?: _sublayers) {
+        CALayer *f = [s _finchFrozenAt:time];
+        f->_superlayer = p;
+        [inside addObject:f];
+    }
+    [p->_sublayers release];
+    p->_sublayers = inside;
+    CALayer *mask = _f.maskChanged ? _shownMask : _mask;
+    if (mask) {
+        p->_mask = [[mask _finchFrozenAt:time] retain];
+        p->_mask->_masked = p;
+    }
+    return p;
+}
+
+static const char transition_from_key;
+
+- (void)_finchFreezeForTransition:(CATransition *)transition
+{
+    objc_setAssociatedObject(transition, &transition_from_key, [self _finchFrozenAt:CACurrentMediaTime()], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)_finchTransition:(CATransition *)transition amount:(CGFloat)amount
+{
+    [_transition autorelease];
+    _transition = [transition retain];
+    _transitionAmount = amount;
+}
+
 - (CALayer *)_finchParent { return _superlayer ?: _masked; }
 - (BOOL)_finchCommitted { return _f.committed; }
 - (void)_finchChanged { changed(self); }
@@ -975,6 +1024,9 @@ between(CALayer *from, CALayer *to)
 - (void)_finchCommitValues
 {
     [_shown removeAllObjects];
+    [_shownSublayers release], _shownSublayers = nil;
+    [_shownMask release], _shownMask = nil;
+    _f.maskChanged = NO;
     _committedTiming = _timing;
     /* As on macOS, a surface is in use while a layer shows it: who draws into several by turns
        (Chromium does) asks which of them may be drawn into. */
@@ -1002,6 +1054,12 @@ between(CALayer *from, CALayer *to)
         _shown = [[NSMutableDictionary alloc] init];
     if (!_shown[key] && ![key isEqualToString:@"sublayers"] && ![key isEqualToString:@"mask"])
         _shown[key] = [self valueForKey:key] ?: [NSNull null];
+    if (!_shownSublayers && [key isEqualToString:@"sublayers"])
+        _shownSublayers = _sublayers ? [_sublayers copy] : [[NSArray alloc] init];
+    if (!_f.maskChanged && [key isEqualToString:@"mask"]) {
+        _f.maskChanged = YES;
+        _shownMask = [_mask retain];
+    }
     FinchLayerWillChange(self, key);
 }
 
@@ -1381,6 +1439,309 @@ as_drawn(CALayer *l)
     return [l _finchPresentationAt:drawn_for];
 }
 
+/* From this layer's coordinates to its superlayer's, in space, with the layer moved there; no superlayer: its own. */
+static CATransform3D
+to_parent_moved(CALayer *l, CALayer *parent, CGSize by)
+{
+    if (!parent)
+        return CATransform3DMakeTranslation(by.width, by.height, 0);
+    CGFloat ax = l->_bounds.origin.x + l->_bounds.size.width * l->_anchorPoint.x, ay = l->_bounds.origin.y + l->_bounds.size.height * l->_anchorPoint.y;
+    CATransform3D t = CATransform3DConcat(CATransform3DMakeTranslation(-ax, -ay, -l->_anchorPointZ), l->_transform);
+    t = CATransform3DConcat(t, CATransform3DMakeTranslation(l->_position.x + by.width, l->_position.y + by.height, l->_zPosition));
+    if (parent->_f.geometryFlipped) {
+        CGRect b = parent->_bounds;
+        t = CATransform3DConcat(t, CATransform3DMakeAffineTransform(CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(b) + CGRectGetMaxY(b))));
+    }
+    if (!CATransform3DIsIdentity(parent->_sublayerTransform)) {
+        CGFloat sx = parent->_bounds.origin.x + parent->_bounds.size.width * parent->_anchorPoint.x;
+        CGFloat sy = parent->_bounds.origin.y + parent->_bounds.size.height * parent->_anchorPoint.y;
+        t = CATransform3DConcat(t, CATransform3DMakeTranslation(-sx, -sy, -parent->_anchorPointZ));
+        t = CATransform3DConcat(t, parent->_sublayerTransform);
+        t = CATransform3DConcat(t, CATransform3DMakeTranslation(sx, sy, parent->_anchorPointZ));
+    }
+    return t;
+}
+
+static CATransform3D
+to_parent_in_space(CALayer *l, CALayer *parent)
+{
+    return to_parent_moved(l, parent, CGSizeZero);
+}
+
+/* A box around all a layer draws, in its own coordinates. */
+static CGRect
+extent_of(CALayer *l)
+{
+    CGRect r = l->_bounds;
+    if (l->_f.masksToBounds && !(l->_shadowOpacity > 0))
+        return r;
+    if ([l _finchDrawsOutside])
+        r = CGRectInset(r, -r.size.width, -r.size.height); /* (a shape or a replicator: as much again on each side) */
+    if (!l->_f.masksToBounds)
+        for (CALayer *s in (l->_model ?: l)->_sublayers) {
+            CALayer *d = as_drawn(s);
+            if (!d->_f.hidden)
+                r = CGRectUnion(r, FinchTransformRect(to_parent_in_space(d, l), extent_of(d)));
+        }
+    if (l->_shadowOpacity > 0)
+        r = CGRectUnion(r, CGRectOffset(CGRectInset(r, -3 * l->_shadowRadius, -3 * l->_shadowRadius), l->_shadowOffset.width, l->_shadowOffset.height));
+    return r;
+}
+
+/*
+ * Siblings share a space: what is nearer covers what is farther, and layers that cross are cut where they meet. Each
+ * is a flat piece; one's plane parts the others into those behind it, drawn before, and those in front, drawn after,
+ * and cuts the ones it goes through. Layers in the same plane keep their order.
+ */
+typedef struct {
+    CALayer *layer, *parent;
+    CATransform3D outer, place; /* where the parent's coordinates are, and its own */
+    double plane[4];  /* 0 for the points of its plane, and more on the side the viewer is */
+    int corners;      /* what is left of it once cut, in its own coordinates; 0: all */
+    CGPoint corner[16];
+} Piece;
+
+static void draw_placed(const Piece *piece, CGContextRef cg);
+
+static void
+find_plane(Piece *p)
+{
+    CATransform3D m = p->place;
+    double u[4] = {m.m11, m.m12, m.m13, m.m14}, v[4] = {m.m21, m.m22, m.m23, m.m24}, o[4] = {m.m41, m.m42, m.m43, m.m44}, length = 0;
+    for (int k = 0; k < 4; k++) {
+        int a = (k + 1) % 4, b = (k + 2) % 4, c = (k + 3) % 4;
+        p->plane[k] = (k % 2 ? -1 : 1) * (u[a] * (v[b] * o[c] - v[c] * o[b]) - u[b] * (v[a] * o[c] - v[c] * o[a]) + u[c] * (v[a] * o[b] - v[b] * o[a]));
+        if (k < 3)
+            length += p->plane[k] * p->plane[k];
+    }
+    length = sqrt(length) * (p->plane[2] < 0 ? -1 : 1);
+    if (length != 0)
+        for (int k = 0; k < 4; k++)
+            p->plane[k] /= length;
+}
+
+static double
+side_of(const Piece *p, CGPoint c, const double plane[4])
+{
+    CATransform3D m = p->place;
+    return (c.x * m.m11 + c.y * m.m21 + m.m41) * plane[0] + (c.x * m.m12 + c.y * m.m22 + m.m42) * plane[1] +
+           (c.x * m.m13 + c.y * m.m23 + m.m43) * plane[2] + (c.x * m.m14 + c.y * m.m24 + m.m44) * plane[3];
+}
+
+/* What of a piece is on one side of a plane. */
+static Piece
+cut(const Piece *p, const double plane[4], double sign)
+{
+    Piece out = *p;
+    out.corners = 0;
+    for (int k = 0; k < p->corners; k++) {
+        CGPoint a = p->corner[k], b = p->corner[(k + 1) % p->corners];
+        double x = sign * side_of(p, a, plane), y = sign * side_of(p, b, plane);
+        if (x >= 0 && out.corners < 16)
+            out.corner[out.corners++] = a;
+        if ((x > 0 && y < 0) || (x < 0 && y > 0)) {
+            double t = x / (x - y);
+            if (out.corners < 16)
+                out.corner[out.corners++] = CGPointMake(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+        }
+    }
+    return out;
+}
+
+static void
+draw_apart(const Piece *pieces, NSUInteger count, CGContextRef cg)
+{
+    if (!count)
+        return;
+    const Piece *first = pieces;
+    Piece *behind = malloc(3 * count * sizeof *behind), *before = behind + count, *with = before + count;
+    NSUInteger far = 0, near = 0, same = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        const Piece *p = pieces + i;
+        double least = 0, most = 0;
+        for (int k = 0; k < p->corners; k++) {
+            double d = side_of(p, p->corner[k], first->plane);
+            least = MIN(least, d), most = MAX(most, d);
+        }
+        const double close = 1e-3;
+        if (p == first || (least > -close && most < close)) {
+            with[same++] = *p;
+        } else if (least > -close) {
+            before[near++] = *p;
+        } else if (most < close) {
+            behind[far++] = *p;
+        } else {
+            before[near++] = cut(p, first->plane, 1);
+            behind[far++] = cut(p, first->plane, -1);
+        }
+    }
+    draw_apart(behind, far, cg);
+    for (NSUInteger i = 0; i < same; i++)
+        draw_placed(with + i, cg);
+    draw_apart(before, near, cg);
+    free(behind);
+}
+
+typedef struct { Piece *all; NSUInteger count, room; } Pieces;
+
+/* Layers as pieces. A transform layer has no plane of its own: what is in it shares the space. */
+static void
+gather(NSArray<CALayer *> *layers, CALayer *parent, CATransform3D outer, Pieces *to)
+{
+    for (CALayer *l in layers) {
+        if (l->_f.hidden || l->_opacity <= 0)
+            continue;
+        CATransform3D place = CATransform3DConcat(to_parent_in_space(l, parent), outer);
+        if ([l isKindOfClass:[CATransformLayer class]] && l->_opacity >= 1 && !l->_transition) {
+            NSMutableArray<CALayer *> *inside = [NSMutableArray array];
+            for (CALayer *each in (l->_model ?: l)->_sublayers)
+                [inside addObject:as_drawn(each)];
+            gather(inside, l, place, to);
+            continue;
+        }
+        if (to->count == to->room)
+            to->all = reallocf(to->all, (to->room = MAX(8, 2 * to->room)) * sizeof(Piece));
+        to->all[to->count++] = (Piece){.layer = l, .parent = parent, .outer = outer, .place = place};
+    }
+}
+
+/* (the layers stay as long as the pool that as_drawn's are in) */
+static void
+draw_together(NSArray<CALayer *> *layers, CALayer *parent, CATransform3D outer, CGContextRef cg)
+{
+    Pieces found = {0};
+    gather(layers, parent, outer, &found);
+    Piece *pieces = found.all;
+    NSUInteger used = found.count;
+    BOOL level = YES, sorted = YES; /* (all face the viewer) */
+    double last = -INFINITY;
+    for (NSUInteger i = 0; i < used; i++) {
+        CATransform3D m = pieces[i].place;
+        level &= fabs(m.m13) < 1e-9 && fabs(m.m23) < 1e-9 && fabs(m.m14) < 1e-9 && fabs(m.m24) < 1e-9;
+        double z = m.m43 / m.m44;
+        sorted &= z >= last;
+        last = z;
+    }
+    if (level) {
+        /* (one after another by depth, and in their order at the same) */
+        if (!sorted)
+            mergesort_b(pieces, used, sizeof *pieces, ^int(const void *a, const void *b) {
+                const CATransform3D *m = &((const Piece *)a)->place, *n = &((const Piece *)b)->place;
+                double x = m->m43 / m->m44, y = n->m43 / n->m44;
+                return x < y ? -1 : x > y;
+            });
+        for (NSUInteger i = 0; i < used; i++)
+            draw_placed(pieces + i, cg);
+    } else {
+        for (NSUInteger i = 0; i < used; i++) {
+            CGRect r = extent_of(pieces[i].layer);
+            CGPoint c[] = {{CGRectGetMinX(r), CGRectGetMinY(r)}, {CGRectGetMaxX(r), CGRectGetMinY(r)}, {CGRectGetMaxX(r), CGRectGetMaxY(r)}, {CGRectGetMinX(r), CGRectGetMaxY(r)}};
+            memcpy(pieces[i].corner, c, sizeof c);
+            pieces[i].corners = 4;
+            find_plane(pieces + i);
+        }
+        draw_apart(pieces, used, cg);
+    }
+    free(pieces);
+}
+
+/* A layer in its place, moved and faded, or what a cut left of it. */
+static void
+draw_part(CALayer *s, CALayer *parent, CATransform3D outer, const Piece *piece, CGContextRef cg, CGSize by, CGFloat alpha, CGBlendMode mode)
+{
+    if (!s || alpha <= 0)
+        return;
+    CATransform3D place = CATransform3DConcat(to_parent_moved(s, parent, by), outer);
+    if (!s->_f.doubleSided && FinchTransformShowsBack(place))
+        return;
+    BOOL whole = !piece || !piece->corners;
+    if (!whole && piece->corners == 4) {
+        CGRect r = extent_of(s);
+        whole = CGPointEqualToPoint(piece->corner[0], r.origin) && piece->corner[2].x == CGRectGetMaxX(r) && piece->corner[2].y == CGRectGetMaxY(r);
+    }
+    void (^draw)(CGContextRef) = ^(CGContextRef c) {
+        if (!whole) {
+            CGContextAddLines(c, piece->corner, (size_t)piece->corners);
+            CGContextClosePath(c);
+            CGContextClip(c);
+        }
+        [s _finchRenderInContext:c];
+    };
+    CGContextSaveGState(cg);
+    BOOL group = alpha < 1 || mode != kCGBlendModeNormal;
+    if (group) {
+        CGContextSetAlpha(cg, alpha);
+        CGContextSetBlendMode(cg, mode);
+        CGContextBeginTransparencyLayer(cg, NULL);
+    }
+    if ([s isKindOfClass:[CATransformLayer class]]) {
+        /* (one that fades, or whose tree this is) */
+        NSMutableArray<CALayer *> *inside = [NSMutableArray array];
+        for (CALayer *each in (s->_model ?: s)->_sublayers)
+            [inside addObject:as_drawn(each)];
+        if (!s->_f.hidden && s->_opacity > 0)
+            draw_together(inside, s, place, cg);
+    } else if (FinchTransformIsFlat(place)) {
+        CGContextConcatCTM(cg, FinchTransformFlattened(place));
+        draw(cg);
+    } else {
+        FinchDrawInPerspective(cg, place, extent_of(s), draw);
+    }
+    if (group)
+        CGContextEndTransparencyLayer(cg);
+    CGContextRestoreGState(cg);
+}
+
+/*
+ * That, and what it was before if it is in a transition. As Core Animation's: a fade mixes the two; the others move
+ * one or both by the layer's size, along its superlayer's axes and past its bounds, and fade the new one in during
+ * the first half and the old one out during the second.
+ */
+static void
+draw_placed(const Piece *piece, CGContextRef cg)
+{
+    CALayer *s = piece->layer, *parent = piece->parent;
+    CATransform3D outer = piece->outer;
+    CATransition *t = s->_transition;
+    if (!t) {
+        draw_part(s, parent, outer, piece, cg, CGSizeZero, 1, kCGBlendModeNormal);
+        return;
+    }
+    CALayer *old = objc_getAssociatedObject(t, &transition_from_key);
+    CGFloat p = s->_transitionAmount;
+    CALayer *had = old ? old->_mask : nil;
+    if (old)
+        old->_mask = (s->_model ?: s)->_mask; /* (the mask is of both: what it was before isn't kept) */
+    NSString *type = [t type], *from = [t subtype];
+    BOOL moves = [type isEqualToString:kCATransitionMoveIn], pushes = [type isEqualToString:kCATransitionPush], reveals = [type isEqualToString:kCATransitionReveal];
+    if (!moves && !pushes && !reveals) {
+        CGContextBeginTransparencyLayer(cg, NULL);
+        draw_part(old, parent, outer, NULL, cg, CGSizeZero, 1 - p, kCGBlendModeNormal);
+        draw_part(s, parent, outer, NULL, cg, CGSizeZero, p, kCGBlendModePlusLighter);
+        CGContextEndTransparencyLayer(cg);
+        if (old)
+            old->_mask = had;
+        return;
+    }
+    /* (the way things go; from the left when nothing is said) */
+    CGSize way = CGSizeMake(s->_bounds.size.width, 0);
+    if ([from isEqualToString:kCATransitionFromRight])
+        way.width = -way.width;
+    else if ([from isEqualToString:kCATransitionFromTop])
+        way = CGSizeMake(0, -s->_bounds.size.height);
+    else if ([from isEqualToString:kCATransitionFromBottom])
+        way = CGSizeMake(0, s->_bounds.size.height);
+    CGSize in = reveals ? CGSizeZero : CGSizeMake(way.width * (p - 1), way.height * (p - 1));
+    CGSize out = moves ? CGSizeZero : CGSizeMake(way.width * p, way.height * p);
+    if (reveals)
+        draw_part(s, parent, outer, NULL, cg, in, MIN(1, 2 * p), kCGBlendModeNormal);
+    draw_part(old, parent, outer, NULL, cg, out, MIN(1, 2 - 2 * p), kCGBlendModeNormal);
+    if (!reveals)
+        draw_part(s, parent, outer, NULL, cg, in, MIN(1, 2 * p), kCGBlendModeNormal);
+    if (old)
+        old->_mask = had;
+}
+
 /* Whether a tree is drawn into a space with y down that its layers don't know of. */
 _Thread_local BOOL FinchDrawnMirrored;
 
@@ -1394,7 +1755,8 @@ FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time)
     CGAffineTransform m = CGContextGetCTM(cg);
     FinchDrawnMirrored = (m.a * m.d - m.b * m.c < 0) != layer->_f.viewFlipped;
     drawn_for = time;
-    [as_drawn(layer) _finchRenderInContext:cg];
+    Piece root = {.layer = as_drawn(layer), .outer = CATransform3DIdentity};
+    draw_placed(&root, cg);
     drawn_for = outer;
     FinchDrawnMirrored = outer_mirrored;
 }
@@ -1433,17 +1795,19 @@ FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg)
     NSMutableArray *drawn = [NSMutableArray array];
     for (CALayer *s in (_model ?: self)->_sublayers)
         [drawn addObject:as_drawn(s)];
-    NSArray *ordered = [drawn sortedArrayWithOptions:NSSortStable
-                                          usingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
-                                              return a->_zPosition < b->_zPosition ? NSOrderedAscending
-                                                     : a->_zPosition > b->_zPosition ? NSOrderedDescending
-                                                                                     : NSOrderedSame;
-                                          }];
-    for (CALayer *s in ordered) {
-        CGContextSaveGState(cg);
-        CGContextConcatCTM(cg, to_parent(s, self));
-        [s _finchRenderInContext:cg];
-        CGContextRestoreGState(cg);
+    if (now) {
+        draw_together(drawn, self, CATransform3DIdentity, cg);
+    } else {
+        /* (an app's own -renderInContext: has no space, as Core Animation's) */
+        [drawn sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
+            return a->_zPosition < b->_zPosition ? NSOrderedAscending : a->_zPosition > b->_zPosition ? NSOrderedDescending : NSOrderedSame;
+        }];
+        for (CALayer *s in drawn) {
+            CGContextSaveGState(cg);
+            CGContextConcatCTM(cg, to_parent(s, self));
+            [s _finchRenderInContext:cg];
+            CGContextRestoreGState(cg);
+        }
     }
     drawn_for = now;
 }

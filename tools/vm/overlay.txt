@@ -567,6 +567,7 @@ build/userland/finch-swiftdata-test /usr/local/bin/finch-swiftdata-test
 build/userland/finch-tipkit-test /usr/local/bin/finch-tipkit-test
 build/userland/finch-avaudio-compressed-buffer-test /usr/local/bin/finch-avaudio-compressed-buffer-test
 build/userland/finch-appkit-swift3-test /usr/local/bin/finch-appkit-swift3-test
+build/userland/finch-quartzcore-scene-test /usr/local/bin/finch-quartzcore-scene-test
 build/userland/finch-appkit-small4-test /usr/local/bin/finch-appkit-small4-test
 build/userland/finch-tree-controller-test /usr/local/bin/finch-tree-controller-test
 build/userland/finch-controllers-coredata-test /usr/local/bin/finch-controllers-coredata-test

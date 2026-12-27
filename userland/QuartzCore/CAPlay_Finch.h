@@ -20,6 +20,8 @@ typedef struct {
 - (void)_finchForget:(CAAnimation *)animation key:(NSString *)key;
 - (CALayer *)_finchPresentationAt:(CFTimeInterval)time;
 - (void)_finchCrossfadeFrom:(id)contents amount:(CGFloat)amount;
+- (void)_finchFreezeForTransition:(CATransition *)transition;                        /* keeps what shows now for it */
+- (void)_finchTransition:(CATransition *)transition amount:(CGFloat)amount;    /* (a presentation layer is that far in it) */
 - (void)_finchChanged;
 @end
 
@@ -105,6 +107,13 @@ FINCH_HIDDEN void FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContext
 /* Contents that are surfaces (CASurface.m): an IOSurface, or a pixel buffer's; else NULL. */
 FINCH_HIDDEN IOSurfaceRef FinchContentsSurface(id contents);
 FINCH_HIDDEN CGImageRef FinchSurfaceCreateImage(IOSurfaceRef surface, BOOL opaque, CGColorSpaceRef untagged) CF_RETURNS_RETAINED;
+
+/* A layer's plane in its superlayer's (CAPerspective.m). */
+FINCH_HIDDEN BOOL FinchTransformIsFlat(CATransform3D m);                     /* no perspective: affine */
+FINCH_HIDDEN CGAffineTransform FinchTransformFlattened(CATransform3D m);
+FINCH_HIDDEN BOOL FinchTransformShowsBack(CATransform3D m);
+FINCH_HIDDEN CGRect FinchTransformRect(CATransform3D m, CGRect r);
+FINCH_HIDDEN void FinchDrawInPerspective(CGContextRef cg, CATransform3D m, CGRect extent, void (^draw)(CGContextRef cg));
 
 /* The part of a path between two fractions of its length. */
 FINCH_HIDDEN CGPathRef FinchPathPart(CGPathRef path, double from, double to) CF_RETURNS_RETAINED;
