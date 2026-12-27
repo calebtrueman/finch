@@ -14,7 +14,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-const char SANDBOX_BUILD_ID[] = "Finch sandbox ABI 1";
+/* Names this compiler: WebKit keeps compiled profiles in files and compiles again when it differs, so
+   it changes with the compiled form (fsb_eval.c's). A pointer to a UUID's text, whose length counts. */
+extern const char *const SANDBOX_BUILD_ID;
+const char *const SANDBOX_BUILD_ID = "2CB2E0B1-0EE3-403C-831C-2C1B173F8DFC";
 
 /* libsystem_kernel */
 int __mac_syscall(const char *policy, int call, void *arg);

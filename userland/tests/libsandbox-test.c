@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -24,6 +25,8 @@ int main(void)
         puts(info.dli_fname);
     else puts("(libsandbox image unavailable)");
 
+    const char *const *build = (const char *const *)dlsym(RTLD_DEFAULT, "SANDBOX_BUILD_ID");
+    printf("build id of %zu characters\n", build ? strlen(*build) : 0);
     char *error = NULL;
     int init = sandbox_init("finch-test-invalid-profile", SANDBOX_NAMED, &error);
     int hasError = error != NULL;
