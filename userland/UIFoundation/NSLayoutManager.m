@@ -40,6 +40,7 @@ typedef struct {
     NSRect *_rectArray;
     NSUInteger _rectCapacity;
     NSUInteger _generation; /* bumped whenever the layout is discarded */
+    BOOL _bullets;          /* a password's text */
     BOOL _engine;           /* NSTextLayoutManager's layout (UIFTextKit2.h) */
 }
 @end
@@ -52,6 +53,9 @@ typedef struct {
 @implementation NSLayoutManager
 
 + (BOOL)supportsSecureCoding { return YES; }
+
+/* AppKit's secure text fields: the characters are laid out and drawn as bullets. */
+- (void)_uifSetBullets:(BOOL)bullets { _bullets = bullets; }
 
 - (instancetype)init
 {
@@ -346,7 +350,7 @@ redisplay(NSLayoutManager *self)
             continue;
         UIFLayoutParams p = {MAX(c.size.width - 2 * cl->padding, 0), c.size.height,
                              NSStringDrawingUsesLineFragmentOrigin | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0),
-                             start, YES, !_engine, c.maximumNumberOfLines, c.textView != nil, NO};
+                             start, YES, !_engine, c.maximumNumberOfLines, c.textView != nil, NO, _bullets};
         /* An empty text has the typing font: the end of the text's, or Helvetica 12. */
         NSDictionary *typing = len ? [s attributesAtIndex:len - 1 effectiveRange:NULL] : @{};
         if (!len && [c.textView respondsToSelector:@selector(typingAttributes)])

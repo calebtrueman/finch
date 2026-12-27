@@ -14,6 +14,24 @@ host-side viewer that Finch's compositor streams frames to, with input sent back
 way. The direct IOMobileFramebuffer path is kept as the second backend, because it is
 the one that carries over to bare metal. It needs root in the guest to test.
 
+## Which display
+
+The system's window server and login window start with the system only where there's a display.
+Until there is a framebuffer backend to find one with, the boot-arg `finch_display` names it
+(`userland/WindowServer/system-display.h`, tested by `system-display-test`):
+
+| `finch_display=` | The display |
+|---|---|
+| `headless[,WxH][@SCALE]` | composited and shown nowhere, for tests |
+| `tty:/dev/cu.NAME[,WxH][@SCALE]` | `finch-viewer` at the other end of a serial line |
+
+The size is 1280x800 at 1x unless it says otherwise. Without the boot-arg, or with one that's malformed or
+there twice, both exit at once and the text console is all there is: the console's VM tests boot
+as they always have, as `tools/vm/run.sh` doesn't set it. With a display the text console stays, for
+recovery and for tests; the console user is then the graphical login's, not the text one's.
+`tools/vm/desktop.sh --login` boots to the login window in the viewer. A framebuffer's
+display will need no boot-arg.
+
 ## What the guest has (verified)
 
 Commands run in the guest as `developer` over `tools/vz/ssh`. SIP is on and sudo needs a

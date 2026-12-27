@@ -174,8 +174,9 @@ draws (`userland/tests/app-test.c`).
   images and positions, bezel styles, key equivalents, the factories, radio groups by
   superview and action, the window's default button), `NSTextField`/`NSTextFieldCell`
   (labels and fields, the factories, placeholders, bezels, editing with action on Return
-  and end editing, Tab to the next key view), `NSSecureTextField` (bullets; the field
-  editor still shows the text while editing), `NSSlider`, `NSStepper`,
+  and end editing, Tab to the next key view), `NSSecureTextField` (bullets, while editing too, in a
+  field editor of its own that gives its text to no pasteboard, drag, service or accessibility client and
+  turns secure event input on; `appkit-secure-window-test`), `NSSlider`, `NSStepper`,
   `NSProgressIndicator`, `NSSegmentedControl`, `NSColorWell` (the colour panel followed on October 9),
   `NSImageView`/`NSImageCell`, `NSBox`, `NSLevelIndicator`, and the nib classes
   `NSCustomResource`, `NSButtonImageSource` and `NSSegmentItem`. Each decodes Apple's

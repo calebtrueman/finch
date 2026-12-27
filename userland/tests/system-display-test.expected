@@ -1,0 +1,27 @@
+[] no display
+[-v serial=3] no display
+[finch_display] no display
+[finch_display=] no display
+[finch_display=yes] no display
+[finch_display=headless] headless 1280x800 @1
+[-v finch_display=headless,1440x900 debug=0x8] headless 1440x900 @1
+[finch_display=headless@2] headless 1280x800 @2
+[finch_display=headless,1280x800@2] headless 1280x800 @2
+[finch_display=headless@3] no display
+[finch_display=headless,@2] no display
+[finch_display=headless,1280x] no display
+[finch_display=headless,100x100] no display
+[finch_display=headless,1280x800x2] no display
+[finch_display=headless,99999x800] no display
+[finch_display=tty:/dev/cu.qemuport0] /dev/cu.qemuport0 1280x800 @1
+[finch_display=tty:/dev/cu.qemuport0,1024x768] /dev/cu.qemuport0 1024x768 @1
+[finch_display=tty:/dev/cu.] no display
+[finch_display=tty:/etc/passwd] no display
+[finch_display=tty:/dev/cu.x/../../etc/passwd] no display
+[xfinch_display=headless] no display
+[finch_display=headless finch_display=headless] no display
+[finch_display=headless	x] headless 1280x800 @1
+user 0: started by hand 1, login window 1, 501's session 1
+user 501: started by hand 1, login window 0, 501's session 1
+user 502: started by hand 1, login window 0, 501's session 0
+user -1: started by hand 1, login window 0, 501's session 0

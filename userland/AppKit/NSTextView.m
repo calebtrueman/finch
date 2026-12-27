@@ -44,6 +44,9 @@
  * NSTextViewSharedData, which nibs archive a text view's settings in.
  */
 #import "AppKit_Finch.h"
+
+@interface FinchSecureTextView : NSTextView /* NSSecureTextField.m */
+@end
 #import "NSView_Finch.h"
 #import <objc/runtime.h>
 
@@ -3410,6 +3413,7 @@ text_from_pasteboard(NSTextView *self, NSPasteboard *pboard, NSPasteboardType ty
 @implementation NSWindow (FinchFieldEditor)
 
 static const void *field_editor_key = &field_editor_key;
+static const void *secure_editor_key = &secure_editor_key;
 
 - (NSText *)fieldEditor:(BOOL)createFlag forObject:(id)object
 {
@@ -3419,9 +3423,13 @@ static const void *field_editor_key = &field_editor_key;
         if (fe)
             return fe;
     }
-    NSTextView *fe = objc_getAssociatedObject(self, field_editor_key);
+    /* a password's has an editor of its own, which shows bullets and gives its text to nobody */
+    BOOL secure = [object isKindOfClass:[NSSecureTextField class]] || [object isKindOfClass:[NSSecureTextFieldCell class]] ||
+                  ([object isKindOfClass:[NSControl class]] && [[object cell] isKindOfClass:[NSSecureTextFieldCell class]]);
+    const void *key = secure ? secure_editor_key : field_editor_key;
+    NSTextView *fe = objc_getAssociatedObject(self, key);
     if (!fe && createFlag) {
-        fe = [[NSTextView alloc] initWithFrame:NSZeroRect];
+        fe = [[secure ? [FinchSecureTextView class] : [NSTextView class] alloc] initWithFrame:NSZeroRect];
         [fe setFieldEditor:YES];
         [fe setHorizontallyResizable:NO];
         [fe setVerticallyResizable:YES];
@@ -3429,7 +3437,7 @@ static const void *field_editor_key = &field_editor_key;
         [[fe textContainer] setHeightTracksTextView:NO];
         [[fe textContainer] setSize:NSMakeSize(9000000, 9000000)];
         [[fe textContainer] setLineFragmentPadding:2];
-        objc_setAssociatedObject(self, field_editor_key, fe, OBJC_ASSOCIATION_RETAIN);
+        objc_setAssociatedObject(self, key, fe, OBJC_ASSOCIATION_RETAIN);
         [fe release];
     }
     return fe;
@@ -3437,8 +3445,8 @@ static const void *field_editor_key = &field_editor_key;
 
 - (void)endEditingFor:(id)object
 {
-    NSTextView *fe = objc_getAssociatedObject(self, field_editor_key);
-    if (fe && [self firstResponder] == fe)
+    NSResponder *first = [self firstResponder];
+    if (first && (first == objc_getAssociatedObject(self, field_editor_key) || first == objc_getAssociatedObject(self, secure_editor_key)))
         [self makeFirstResponder:self];
 }
 

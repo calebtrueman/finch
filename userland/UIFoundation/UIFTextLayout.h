@@ -51,6 +51,7 @@ typedef struct {
     NSUInteger maximumLines; /* 0: no limit */
     BOOL inTextView;     /* text without a colour is textColor (a text view's), not black */
     BOOL wrapsForTruncation; /* truncating and clipping modes wrap too, up to the last line that fits */
+    BOOL bullets;        /* a password's: each character is laid out and drawn as a bullet */
 } UIFLayoutParams;
 
 UIF_HIDDEN UIFLayout UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p);

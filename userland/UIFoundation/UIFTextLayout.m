@@ -588,6 +588,10 @@ UIFLayoutString(NSAttributedString *s, NSDictionary *typing, UIFLayoutParams p)
         firstParagraph = NO;
 
         NSAttributedString *para = [ct attributedSubstringFromRange:NSMakeRange(start, end - start)];
+        if (p.bullets && end > start) {
+            NSString *dots = [@"" stringByPaddingToLength:end - start withString:@"\u2022" startingAtIndex:0];
+            para = [[[NSAttributedString alloc] initWithString:dots attributes:[para attributesAtIndex:0 effectiveRange:NULL]] autorelease];
+        }
         CTTypesetterRef ts = para.length ? CTTypesetterCreateWithAttributedString((CFAttributedStringRef)para) : NULL;
         CFIndex pos = (CFIndex)skip, plen = (CFIndex)para.length;
         BOOL firstLine = skip == 0;

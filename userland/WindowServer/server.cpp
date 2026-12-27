@@ -8,6 +8,7 @@
  *
  *   finch-windowserver [--size WxH] [--scale S] [--socket PATH] [--viewer PORT | --viewer-tty PATH | --headless]
  */
+#define __STDC_WANT_LIB_EXT1__ 1 /* memset_s */
 #include "FinchWSProtocol.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
@@ -18,7 +19,10 @@
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkRRect.h"
+#include "system-display.h"
+#include <pthread.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <zlib.h>
 #include "include/core/SkSurface.h"
@@ -60,6 +64,43 @@ logf(const char *fmt, ...)
 
 /* Layer contexts shown by other processes: a thread of its own (contexts.cpp). */
 void contexts_start(const char *socket_path);
+
+/* Who may connect (system-display.h); the contexts' thread asks too. */
+static struct finch_server_access access_now;
+static pthread_mutex_t access_lock = PTHREAD_MUTEX_INITIALIZER;
+
+bool
+server_admits(uid_t uid)
+{
+    pthread_mutex_lock(&access_lock);
+    bool ok = finch_server_admits(&access_now, uid);
+    pthread_mutex_unlock(&access_lock);
+    return ok;
+}
+
+/* Bytes that may be a password's keys are cleared when they're done with. */
+namespace {
+template <class T> struct Wiping {
+    typedef T value_type;
+    Wiping() = default;
+    template <class U> Wiping(const Wiping<U> &) {}
+    T *allocate(size_t n) { return (T *)malloc(n * sizeof(T)); }
+    void deallocate(T *p, size_t n) { memset_s(p, n * sizeof(T), 0, n * sizeof(T)), free(p); }
+    template <class U> bool operator==(const Wiping<U> &) const { return true; }
+};
+typedef std::vector<uint8_t, Wiping<uint8_t>> Bytes;
+}  // namespace
+
+/* The first `n` bytes are done with. */
+static void
+consume(Bytes &b, size_t n)
+{
+    size_t left = b.size() - n;
+    memmove(b.data(), b.data() + n, left);
+    if (n)
+        memset_s(b.data() + left, n, 0, n);
+    b.resize(left);
+}
 
 static double
 now(void)
@@ -139,9 +180,11 @@ struct Window {
 struct Client {
     int fd;
     int32_t pid = 0;
+    uid_t uid = 0;
     std::string name;
     uint32_t id;
-    std::vector<uint8_t> in;
+    Bytes in;
+    bool secure = false;   /* FWS_SECURE_INPUT */
     bool watches = false;  /* FWS_WATCH_WINDOWS */
     uint32_t roles = 0;    /* bits: 1 << FWS_ROLE_* */
 };
@@ -513,7 +556,7 @@ send_all(int fd, const void *buf, size_t len, int pass_fd = -1)
 static void
 send_message(Client *c, uint32_t type, uint32_t serial, uint32_t window, const void *body, size_t size, int pass_fd = -1)
 {
-    std::vector<uint8_t> buf(sizeof(FWSHeader) + size);
+    Bytes buf(sizeof(FWSHeader) + size);
     FWSHeader h = {type, (uint32_t)size, serial, window};
     memcpy(buf.data(), &h, sizeof h);
     if (size)
@@ -721,6 +764,14 @@ down_outside(Window *hit, const FWSEvent &e)
 }
 
 /* Hot keys, by client: a key with its modifiers goes to the client that registered it. */
+/* Whether the keyboard goes to a client that's taking a password. */
+static bool
+secure_input(void)
+{
+    auto key = windows.find(key_window);
+    return key != windows.end() && key->second->owner->secure;
+}
+
 struct HotKey {
     Client *client;
     FWSHotKey key;
@@ -734,6 +785,8 @@ hotkey(const FWSEvent &e)
 {
     if (e.type != FWS_EVENT_KEY_DOWN && e.type != FWS_EVENT_KEY_UP)
         return false;
+    if (secure_input() && !(e.modifiers & (0x100000 | 0x40000)))
+        return false;   /* (a key of a password's) */
     for (const HotKey &h : hotkeys)
         if (h.key.key_code == e.key_code && (e.modifiers & kHotKeyModifiers) == (h.key.modifiers & kHotKeyModifiers)) {
             FWSEvent he = e;
@@ -757,12 +810,14 @@ handle_input(FWSEvent e)
 {
     e.timestamp = now();
     last_input = e.timestamp;
-    if (e.type < 32)
+    bool key = e.type == FWS_EVENT_KEY_DOWN || e.type == FWS_EVENT_KEY_UP;
+    bool unrecorded = key && secure_input();
+    if (e.type < 32 && !unrecorded)
         input_counts[e.type]++;
     if (e.type == FWS_EVENT_KEY_DOWN || e.type == FWS_EVENT_KEY_UP || e.type == FWS_EVENT_FLAGS_CHANGED)
         modifiers_down = e.modifiers & ~(uint64_t)0x20000100; /* the modifiers, not the event's own marks */
-    if ((e.type == FWS_EVENT_KEY_DOWN || e.type == FWS_EVENT_KEY_UP) && e.key_code < 128) {
-        if (e.type == FWS_EVENT_KEY_DOWN)
+    if (key && e.key_code < 128) {
+        if (e.type == FWS_EVENT_KEY_DOWN && !unrecorded)
             keys_down[e.key_code / 8] |= (uint8_t)(1u << (e.key_code % 8));
         else
             keys_down[e.key_code / 8] &= (uint8_t) ~(1u << (e.key_code % 8));
@@ -828,6 +883,23 @@ handle_input(FWSEvent e)
         deliver(windows[key_window], e);
 }
 
+#pragma mark - The session
+
+/* Someone logged in, or out. With the session its clients go: the login window has asked
+   their processes to end, and any that's left has no screen to draw on. (Dropped when this
+   turn's messages are done, as one of them is being handled.) */
+static bool session_ended;
+
+static void
+set_session(bool open, uid_t uid)
+{
+    session_ended |= access_now.session && !open;
+    pthread_mutex_lock(&access_lock);
+    access_now.session = open, access_now.user = uid;
+    pthread_mutex_unlock(&access_lock);
+    logf(open ? "session for user %u" : "session of user %u ended", uid);
+}
+
 #pragma mark - Requests
 
 static void
@@ -840,6 +912,10 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             return;
         const FWSHello *m = (const FWSHello *)body;
         c->pid = m->pid;
+        pid_t pid;
+        socklen_t length = sizeof pid;
+        if (access_now.system && getsockopt(c->fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0)
+            c->pid = pid;   /* (what it says is only its word) */
         c->name.assign(m->name, strnlen(m->name, sizeof m->name));
         FWSDisplayInfo d = display_info(c);
         send_message(c, FWS_REPLY, h.serial, 0, &d, sizeof d);
@@ -990,7 +1066,8 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         break;
     case FWS_CLAIM_ROLE: {
         uint32_t role = want(sizeof(FWSInt)) ? (uint32_t)((const FWSInt *)body)->value : 0;
-        FWSInt got = {role == FWS_ROLE_INSTRUMENT_BAR || role == FWS_ROLE_RAIL};
+        FWSInt got = {role == FWS_ROLE_INSTRUMENT_BAR || role == FWS_ROLE_RAIL ||
+                      (role == FWS_ROLE_LOGIN_WINDOW && (!access_now.system || c->uid == 0))};
         for (Client *o : clients)
             if (o != c && got.value && (o->roles & 1u << role))
                 got.value = 0;
@@ -1002,6 +1079,26 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
     case FWS_SET_INSTRUMENTS:
         if (want(sizeof(FWSInstruments)) && (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR))
             set_instruments(*(const FWSInstruments *)body);
+        break;
+    case FWS_SET_SESSION:
+        if (want(sizeof(FWSSession)) && (c->roles & 1u << FWS_ROLE_LOGIN_WINDOW)) {
+            const FWSSession *s = (const FWSSession *)body;
+            set_session(s->open != 0, s->uid);
+        }
+        break;
+    case FWS_SESSION_REQUEST:
+        if (want(sizeof(FWSInt)) && (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR) && access_now.session) {
+            FWSEvent e = {};
+            e.type = FWS_EVENT_SESSION_REQUEST;
+            e.button = (uint32_t)((const FWSInt *)body)->value;
+            for (Client *o : clients)
+                if (o->roles & 1u << FWS_ROLE_LOGIN_WINDOW)
+                    send_message(o, FWS_EVENT, 0, 0, &e, sizeof e);
+        }
+        break;
+    case FWS_SECURE_INPUT:
+        if (want(sizeof(FWSInt)))
+            c->secure = ((const FWSInt *)body)->value != 0;
         break;
     case FWS_WATCH_WINDOWS:
         if (want(sizeof(FWSInt)))
@@ -1090,6 +1187,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         st.last_event = last_input;
         memcpy(st.counts, input_counts, sizeof st.counts);
         st.active_pid = active_pid;
+        st.flags = (secure_input() ? FWS_INPUT_SECURE : 0) | (access_now.session ? FWS_INPUT_SESSION : 0);
         st.instruments = instruments;
         send_message(c, FWS_REPLY, h.serial, 0, &st, sizeof st, -1);
         break;
@@ -1180,6 +1278,8 @@ drop_client(Client *c)
     windows_changed = true;
     if (c->roles & 1u << FWS_ROLE_INSTRUMENT_BAR)
         set_instruments({0, 0});
+    if ((c->roles & 1u << FWS_ROLE_LOGIN_WINDOW) && access_now.session)
+        set_session(false, access_now.user);
     delete c;
 }
 
@@ -1192,6 +1292,7 @@ read_client(Client *c)
     if (n <= 0)
         return n < 0 && (errno == EINTR || errno == EAGAIN);
     c->in.insert(c->in.end(), buf, buf + n);
+    memset_s(buf, sizeof buf, 0, (size_t)n);
     size_t off = 0;
     while (c->in.size() - off >= sizeof(FWSHeader)) {
         FWSHeader h;
@@ -1203,13 +1304,13 @@ read_client(Client *c)
         handle(c, h, c->in.data() + off + sizeof h);
         off += sizeof h + h.size;
     }
-    c->in.erase(c->in.begin(), c->in.begin() + (long)off);
+    consume(c->in, off);
     return true;
 }
 
 #pragma mark - The viewer backend
 
-static std::vector<uint8_t> viewer_in;
+static Bytes viewer_in;
 
 static void
 viewer_connected(int fd)
@@ -1244,6 +1345,7 @@ read_viewer(void)
         return;
     }
     viewer_in.insert(viewer_in.end(), buf, buf + n);
+    memset_s(buf, sizeof buf, 0, (size_t)n);
     size_t off = 0;
     while (viewer_in.size() - off >= sizeof(FWSViewerHeader)) {
         FWSViewerHeader h;
@@ -1264,10 +1366,11 @@ read_viewer(void)
             FWSEvent e;
             memcpy(&e, viewer_in.data() + off + sizeof h, sizeof e);
             handle_input(e);
+            memset_s(&e, sizeof e, 0, sizeof e);
         }
         off += sizeof h + h.length;
     }
-    viewer_in.erase(viewer_in.begin(), viewer_in.begin() + (long)off);
+    consume(viewer_in, off);
 }
 
 #pragma mark - main
@@ -1278,6 +1381,7 @@ main(int argc, char **argv)
     const char *socket_path = getenv(FWS_SOCKET_ENV) ? getenv(FWS_SOCKET_ENV) : FWS_SOCKET_DEFAULT;
     int viewer_port = FWS_VIEWER_PORT;
     const char *viewer_tty_path = nullptr;
+    static struct finch_display display;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--size") && i + 1 < argc)
             sscanf(argv[++i], "%lfx%lf", &screen_w, &screen_h);
@@ -1291,8 +1395,18 @@ main(int argc, char **argv)
             viewer_tty_path = argv[++i], viewer_port = 0;
         else if (!strcmp(argv[i], "--headless"))
             viewer_port = 0;
+        else if (!strcmp(argv[i], "--system")) {
+            /* the system's own, from launchd: a text console is all there is without a display */
+            if (!finch_system_display(&display))
+                return 0;
+            access_now.system = true;
+            socket_path = FWS_SOCKET_DEFAULT;
+            viewer_port = 0;
+            viewer_tty_path = display.tty[0] ? display.tty : nullptr;
+            screen_w = display.width, screen_h = display.height, scale = display.scale;
+        }
         else {
-            fprintf(stderr, "usage: %s [--size WxH] [--scale S] [--socket PATH] [--viewer PORT | --viewer-tty PATH | --headless]\n",
+            fprintf(stderr, "usage: %s [--size WxH] [--scale S] [--socket PATH] [--viewer PORT | --viewer-tty PATH | --headless] | --system\n",
                     argv[0]);
             return 2;
         }
@@ -1318,7 +1432,9 @@ main(int argc, char **argv)
     }
     snprintf(addr.sun_path, sizeof addr.sun_path, "%s", socket_path);
     unlink(socket_path);
-    if (bind(listen_fd, (struct sockaddr *)&addr, sizeof addr) < 0 || listen(listen_fd, 16) < 0) {
+    /* (every user can reach the system's; who gets in is decided on accepting them) */
+    if (bind(listen_fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
+        (access_now.system && chmod(socket_path, 0666) < 0) || listen(listen_fd, 16) < 0) {
         logf("can't listen on %s: %s", socket_path, strerror(errno));
         return 1;
     }
@@ -1389,9 +1505,17 @@ main(int argc, char **argv)
                 continue;
             if (fds[i].fd == listen_fd) {
                 int fd = accept(listen_fd, nullptr, nullptr);
-                if (fd >= 0) {
+                uid_t uid = (uid_t)-1;
+                gid_t gid;
+                if (fd >= 0 && (getpeereid(fd, &uid, &gid) != 0 || !server_admits(uid))) {
+                    if (access_now.system)
+                        logf("refused a connection from user %u", uid);
+                    close(fd);
+                } else if (fd >= 0) {
+                    fcntl(fd, F_SETFD, FD_CLOEXEC);
                     Client *c = new Client();
                     c->fd = fd;
+                    c->uid = uid;
                     c->id = next_client++;
                     clients.push_back(c);
                 }
@@ -1409,6 +1533,12 @@ main(int argc, char **argv)
                 if (c && !read_client(c))
                     drop_client(c);
             }
+        }
+        if (session_ended) {
+            session_ended = false;
+            for (Client *c : std::vector<Client *>(clients))
+                if (!(c->roles & 1u << FWS_ROLE_LOGIN_WINDOW))
+                    drop_client(c);
         }
         if (windows_changed) {
             /* (once for all that this turn brought) */

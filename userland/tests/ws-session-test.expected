@@ -1,0 +1,28 @@
+login window's place: 1, then for another 0
+bar's place: 1
+no session: flags 0
+  login:
+one that isn't the login window opens a session: flags 0
+the login window does: flags 2
+secure 0: flags 2, keys 03, 4 key presses counted
+  and after: keys 00
+  app: key up
+  watcher: hot key hot key hot key up
+secure 1: flags 3, keys 00, 0 key presses counted
+  and after: keys 00
+  app: key key key up key
+  watcher: hot key hot key up
+another window is key: flags 2
+an app asks to log out
+  login:
+the bar does
+  login: session request
+the session ends: flags 0
+  login:
+  bar: hung up
+  app: hung up
+  watcher: hung up
+another session: flags 2
+its login window goes
+  bar: hung up
+the next one has its place: 1, flags 0

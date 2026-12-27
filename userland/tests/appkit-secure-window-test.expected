@@ -1,0 +1,18 @@
+a plain field: secure input 0
+the password's: secure input 1, plain editor kept 1
+typed: iiii iiii, name robin
+typed: WW.WMMWmé
+the screen is the same: 1
+fewer characters look different: 1
+writes to a pasteboard: 0 0, types 0
+  what's there: nothing
+  copy: 0
+  cut: 0
+  startSpeaking: 0
+  selectAll: 1
+accessibility: editor •••, cell •••••••••, label none
+a word: {0, 3}
+back in the plain field: secure input 0, password abc
+  which types in the clear: x
+again: 1
+the window closed: 0

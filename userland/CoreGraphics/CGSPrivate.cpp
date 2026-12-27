@@ -5,6 +5,7 @@
  * Signatures are Apple's, read from its binaries.
  */
 #include "CGInternal.h"
+#include "../WindowServer/FinchWSProtocol.h"
 #include <stdatomic.h>
 #include <unistd.h>
 
@@ -28,6 +29,8 @@ int32_t CPSGetCurrentProcess(CPSProcessSerNum *psn);
 int32_t CPSStealKeyFocus(CPSProcessSerNum *psn);
 int32_t CPSReleaseKeyFocus(CPSProcessSerNum *psn);
 bool FWSSecureEventInputEnabled(void);
+void FWSSetSecureInput(bool on);
+bool FWSGetInputState(FWSInputState *out);
 bool FWSConnect(void);
 bool FWSConnectionsDenied(void);
 }
@@ -63,23 +66,26 @@ CGSSetWindowClipShape(CGSConnectionID cid, CGSWindowID wid, CFTypeRef region)
 
 static atomic_int secure_input;
 
-/* Secure keyboard entry (Terminal's, password fields'): counted, as Apple's is. The
-   window server doesn't let other processes watch keys yet, so there is nothing more
-   to switch. */
+/* Secure keyboard entry (Terminal's, password fields'): counted, as Apple's is. While it's on
+   and one of this process's windows has the keyboard, the window server keeps the keys from
+   every other process (FWS_INPUT_SECURE). */
 CGError
 CGSSetSecureEventInput(CGSConnectionID cid, bool enabled)
 {
-    if (enabled)
-        atomic_fetch_add(&secure_input, 1);
-    else if (atomic_load(&secure_input) > 0)
-        atomic_fetch_sub(&secure_input, 1);
+    int was = atomic_load(&secure_input);
+    if (!enabled && was == 0)
+        return kCGErrorSuccess;
+    was = enabled ? atomic_fetch_add(&secure_input, 1) : atomic_fetch_sub(&secure_input, 1);
+    if (was == (enabled ? 0 : 1))
+        FWSSetSecureInput(enabled);
     return kCGErrorSuccess;
 }
 
 bool
 FWSSecureEventInputEnabled(void)
 {
-    return atomic_load(&secure_input) > 0;
+    FWSInputState state;
+    return atomic_load(&secure_input) > 0 || (FWSGetInputState(&state) && (state.flags & FWS_INPUT_SECURE));
 }
 
 /* A window's background blur: Finch's window server composites without blur yet. */

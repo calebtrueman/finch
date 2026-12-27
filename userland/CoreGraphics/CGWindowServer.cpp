@@ -4,9 +4,11 @@
  * own FWS* functions, which Finch's AppKit uses for windows and events, and
  * CoreGraphics' public display and window-list API built on them.
  */
+#define __STDC_WANT_LIB_EXT1__ 1 /* memset_s */
 #include "CGInternal.h"
 #include "../WindowServer/FinchWSProtocol.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -157,6 +159,7 @@ receive(int *passed_fd, bool wait = true)
         if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS && passed_fd)
             memcpy(passed_fd, CMSG_DATA(cm), sizeof(int));
     inbox->insert(inbox->end(), buf, buf + n);
+    memset_s(buf, sizeof buf, 0, (size_t)n); /* (keys, perhaps a password's) */
     return true;
 }
 
@@ -206,7 +209,11 @@ drain(uint32_t want, std::vector<uint8_t> *reply)
         }
         off += sizeof h + h.size;
     }
-    inbox->erase(inbox->begin(), inbox->begin() + (long)off);
+    size_t left = inbox->size() - off;
+    memmove(inbox->data(), inbox->data() + off, left);
+    if (off)
+        memset_s(inbox->data() + left, off, 0, off);
+    inbox->resize(left);
     return got;
 }
 
@@ -270,6 +277,15 @@ connect_locked(void)
             close(fd);
         return false;
     }
+    /* A server draws this process's windows and gives it its keys: the system's (root's) or
+       one of this user's own, and not one that another user has put there. */
+    uid_t server;
+    gid_t group;
+    if (getpeereid(fd, &server, &group) != 0 || (server != 0 && server != geteuid())) {
+        close(fd);
+        return false;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
     ws_fd = fd;
@@ -499,6 +515,13 @@ FWSClaimRole(int32_t role)
 /* From the Instrument Bar: the ends of the menu bar it draws, which apps leave to it. */
 FWS_EXPORT void FWSSetInstruments(double left, double right) { FWSInstruments i = {left, right}; simple(FWS_SET_INSTRUMENTS, 0, &i, sizeof i); }
 
+/* From the login window: a session is open for this user, or has ended. */
+FWS_EXPORT void FWSSetSession(uid_t uid, bool open) { FWSSession s = {uid, open}; simple(FWS_SET_SESSION, 0, &s, sizeof s); }
+/* From the Instrument Bar: log out, restart or shut down (FWS_SESSION_*), when the apps have quit. */
+FWS_EXPORT void FWSRequestSession(int32_t request) { FWSInt v = {request}; simple(FWS_SESSION_REQUEST, 0, &v, sizeof v); }
+/* This process is taking a password, or no longer (CGSSetSecureEventInput). */
+FWS_EXPORT void FWSSetSecureInput(bool on) { FWSInt v = {on}; simple(FWS_SECURE_INPUT, 0, &v, sizeof v); }
+
 /* What to do when the window server has gone (the desktop's own processes end with it). */
 static void (*gone_callback)(void);
 FWS_EXPORT void FWSSetServerGoneHandler(void (*callback)(void)) { gone_callback = callback; }
@@ -653,6 +676,7 @@ FWSNextEvent(FWSEvent *out, bool wait)
             drain(0, NULL);
             if (!pending->empty()) {
                 *out = pending->front();
+                memset_s(&pending->front(), sizeof(FWSEvent), 0, sizeof(FWSEvent));
                 pending->pop_front();
                 got = true;
                 break;

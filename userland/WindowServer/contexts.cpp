@@ -29,6 +29,7 @@
 #include <vector>
 
 void contexts_start(const char *socket_path);
+bool server_admits(uid_t uid);
 
 static const double kFenceTimeout = 1;
 static const size_t kMaxContexts = 4096, kMaxSubscriptions = 4096, kMaxSurfaces = 65536; /* of one process */
@@ -336,10 +337,10 @@ owns(Client *c, uint32_t context)
 
 /* A message; what of its rights and memory it keeps, it takes out of it. */
 static void
-handle(FRSMessage &m)
+handle(FRSMessage &m, uid_t uid)
 {
     if (m.head.msgh_id == FRS_HELLO) {
-        if (m.head.msgh_local_port != service || !MACH_PORT_VALID(m.port.name))
+        if (m.head.msgh_local_port != service || !MACH_PORT_VALID(m.port.name) || !server_admits(uid))
             return;
         Client *c = new Client();
         c->connection = new_port();
@@ -509,6 +510,16 @@ patience(void)
     return until == INFINITY ? 0 : (mach_msg_timeout_t)std::max(1.0, until * 1000 + 1);
 }
 
+static const mach_msg_option_t kTrailer = MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
+
+/* The effective user of a message's sender: the kernel's word, after the message. */
+static uid_t
+sender(const FRSReceived &r)
+{
+    const mach_msg_audit_trailer_t *t = (const mach_msg_audit_trailer_t *)((const char *)&r + round_msg(r.m.head.msgh_size));
+    return t->msgh_trailer_size >= sizeof *t ? t->msgh_audit.val[1] : (uid_t)-1;
+}
+
 static void *
 serve(void *)
 {
@@ -516,7 +527,7 @@ serve(void *)
     for (;;) {
         FRSReceived r;
         mach_msg_timeout_t wait = patience();
-        kern_return_t kr = mach_msg(&r.m.head, MACH_RCV_MSG | (wait ? MACH_RCV_TIMEOUT : 0), 0, sizeof r, everything, wait, MACH_PORT_NULL);
+        kern_return_t kr = mach_msg(&r.m.head, MACH_RCV_MSG | kTrailer | (wait ? MACH_RCV_TIMEOUT : 0), 0, sizeof r, everything, wait, MACH_PORT_NULL);
         if (kr == KERN_SUCCESS && r.m.head.msgh_id == MACH_NOTIFY_NO_SENDERS) {
             /* (only the kernel's: a client could send one like it, but only about itself or its own fence) */
             mach_port_t p = r.m.head.msgh_local_port;
@@ -527,7 +538,7 @@ serve(void *)
                 pass_fence(p);
         } else if (kr == KERN_SUCCESS) {
             if (FRSValid(&r.m))
-                handle(r.m);
+                handle(r.m, sender(r));
         }
         if (kr == KERN_SUCCESS)
             mach_msg_destroy(&r.m.head); /* what wasn't kept */

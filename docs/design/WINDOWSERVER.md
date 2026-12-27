@@ -41,6 +41,32 @@ ID (`contexts.cpp`). They need Mach ports, so the server also has a Mach service
 `com.apple.CARenderServer`, on a thread of its own ([QUARTZCORE.md](QUARTZCORE.md), "Showing
 another process's layers"). A server on another socket has another name for it.
 
+### The system's server
+
+launchd starts one with the system (`org.finch.windowserver`, `finch-windowserver --system`) if there's a
+display for it ([WINDOWSERVER-DISPLAY.md](WINDOWSERVER-DISPLAY.md), "Which display"). It's on the default socket,
+which any user can reach, and it decides who gets in by the peer's uid, the kernel's word
+(`system-display.h`): root always, and the user of the graphical login while there is one. So a
+text login of someone else can't draw on that screen, read its keys or capture it. Layers shown
+between processes follow the same rule. A server started by hand admits whoever
+reaches its socket, as before. A client in turn only talks to a server that belongs to root or
+to its own user, so nobody can put a false one in the default place.
+
+The login window has a role (`FWS_ROLE_LOGIN_WINDOW`; root's only, on the system's server). It says when a
+session begins and ends; at the end, or when the login window goes, every other client's
+connection closes. The Instrument Bar's request to log out, restart or shut down is passed on to it.
+
+### Secure input
+
+A client that's taking a password says so (`CGSSetSecureEventInput`, Carbon's
+`EnableSecureEventInput`; `NSSecureTextField` does while it's edited). While one of its windows has the
+keyboard, the server doesn't record which keys are down or count them, so
+`CGEventSourceKeyState` and the like tell other processes nothing, and a hot key takes a key only
+with Command or Control. `IsSecureEventInputEnabled` is true for everyone then. Unlike macOS's,
+it stops when another app's window is key: a process that forgets to turn it off doesn't
+keep hot keys from the rest. The server and the client library clear the buffers that keys
+went through.
+
 The messages are in `userland/WindowServer/FinchWSProtocol.h`:
 
 - connection: hello (the client's pid and name) and the display's size,

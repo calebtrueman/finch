@@ -43,6 +43,9 @@ enum {
     FWS_SET_GUIDES,        /* FWSGuides follow: lines and zones over the windows while one is dragged (none: gone) */
     FWS_CLAIM_ROLE,        /* FWSInt, a part of the desktop (FWS_ROLE_*): replies an FWSInt, 1 if it's this client's now */
     FWS_SET_INSTRUMENTS,   /* FWSInstruments, from the Instrument Bar: the ends of the menu bar it draws */
+    FWS_SET_SESSION,       /* FWSSession, from the login window: someone has logged in, or out */
+    FWS_SESSION_REQUEST,   /* FWSInt (FWS_SESSION_*), from the Instrument Bar: the login window is asked for it */
+    FWS_SECURE_INPUT,      /* FWSInt: whether this client is taking a password */
     /* server -> client */
     FWS_REPLY = 100,
     FWS_EVENT,
@@ -203,6 +206,8 @@ enum {
     FWS_EVENT_DOWN_OUTSIDE = 1009,
     /* the Instrument Bar came, went or changed its width (FWSInputState has the ends) */
     FWS_EVENT_INSTRUMENTS_CHANGED = 1010,
+    /* to the login window: the user asks to log out, restart or shut down (FWS_SESSION_* in button) */
+    FWS_EVENT_SESSION_REQUEST = 1011,
 };
 
 /* A drag message's phase (FWS_EVENT_DRAG's key_code). */
@@ -240,7 +245,17 @@ typedef struct {
 } FWSGuide;
 
 /* The desktop's own processes: one client has each, until it goes. */
-enum { FWS_ROLE_INSTRUMENT_BAR = 1, FWS_ROLE_RAIL = 2 };
+enum { FWS_ROLE_INSTRUMENT_BAR = 1, FWS_ROLE_RAIL = 2, FWS_ROLE_LOGIN_WINDOW = 3 };
+
+/* FWS_SET_SESSION. When a session ends (or its login window goes), so does every other
+   client's connection. */
+typedef struct {
+    uint32_t uid;
+    uint32_t open;
+} FWSSession;
+
+/* FWS_SESSION_REQUEST */
+enum { FWS_SESSION_LOG_OUT = 1, FWS_SESSION_RESTART = 2, FWS_SESSION_SHUT_DOWN = 3 };
 
 /* FWS_SET_INSTRUMENTS: what the active app leaves of the menu bar at its left and right, points */
 typedef struct {
@@ -261,6 +276,12 @@ typedef struct {
     uint64_t modifiers;
 } FWSHotKey;
 
+/* FWSInputState's flags. While the keyboard goes to a client that's taking a password (its
+   window is key, and it has FWS_SECURE_INPUT on), the server keeps no record of the keys
+   and gives other clients none: they aren't in FWSInputState, and a hot key needs Command or
+   Control. */
+enum { FWS_INPUT_SECURE = 1, FWS_INPUT_SESSION = 2 /* there's a login window to log out to */ };
+
 /* reply to FWS_INPUT_STATE: what the user is holding down, and where the cursor is */
 typedef struct {
     double x, y;              /* the cursor, points, y down from the top of the display */
@@ -270,7 +291,7 @@ typedef struct {
     double last_event;        /* seconds since boot of the last input event */
     uint32_t counts[32];      /* input events seen, by type (FWS_EVENT_*, below 32) */
     int32_t active_pid;       /* the active app, or 0 */
-    uint32_t reserved;
+    uint32_t flags;           /* FWS_INPUT_* */
     FWSInstruments instruments; /* the Instrument Bar's ends of the menu bar; 0 without one */
 } FWSInputState;
 
