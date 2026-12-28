@@ -344,6 +344,28 @@ fragments(NSUInteger samples)
     puts("");
 }
 
+static NSString *const good = @"kernel void k(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i; }\n";
+/* What the compiler goes too deep into, and dies of. */
+static NSString *
+endlesslyDeep(void)
+{
+    return [NSString stringWithFormat:@"kernel void k(device int *o) { o[0] = %@1; }", [@"" stringByPaddingToLength:400000 withString:@"-" startingAtIndex:0]];
+}
+
+/* Whoever asks while the compiler is dying, or was in it when another's program ended it, still gets an answer: only
+   the programs at fault are refused. */
+static void
+crashes(void)
+{
+    NSString *deep = endlesslyDeep();
+    __block _Atomic int well = 0, badly = 0;
+    dispatch_apply(24, DISPATCH_APPLY_AUTO, ^(size_t i) {
+        if ([dev newLibraryWithSource:i % 12 ? good : deep options:nil error:NULL]) well++;
+        else badly++;
+    });
+    printf("2 too deep among 24 at once: %d not compiled, %d compiled\n", badly, well);
+}
+
 /* What must not take the app, or the whole system, along: programs that end the compiler, keep it busy or fill its memory,
    and shaders that never end. Only Finch's software device gets these ("limits"): a real GPU would stop drawing the screen. */
 static void
@@ -362,13 +384,9 @@ limits(void)
         puts("only for Finch's software device");
         return;
     }
-    NSString *good = @"kernel void k(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i; }\n";
-    NSMutableString *deep = [NSMutableString stringWithString:@"kernel void k(device int *o) { o[0] = "];
-    for (int i = 0; i < 400000; i++)
-        [deep appendString:@"-"];
-    [deep appendString:@"1; }"];
-    work("too deep", @"k", deep, nil, nil);
+    work("too deep", @"k", endlesslyDeep(), nil, nil);
     work("after it", @"k", good, nil, nil);
+    crashes();
     NSMutableString *large = [NSMutableString stringWithString:@"#define A0 +1+1+1+1\n"];
     for (int i = 1; i < 40; i++)
         [large appendFormat:@"#define A%d A%d A%d\n", i, i - 1, i - 1];
@@ -795,6 +813,11 @@ main(int argc, char **argv)
         queue = [dev newCommandQueue];
         if (argc > 1 && !strcmp(argv[1], "limits")) {
             limits();
+            return 0;
+        }
+        if (argc > 1 && !strcmp(argv[1], "crashes")) {      /* (a part of the limits, by itself) */
+            if ([dev.name isEqual:@"Finch Software Renderer"]) crashes();
+            else puts("only for Finch's software device");
             return 0;
         }
         pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), edges(), described(), expressions(), fragments(1), fragments(4);

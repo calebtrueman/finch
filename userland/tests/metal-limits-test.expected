@@ -4,6 +4,7 @@ too deep: not compiled
   MTLLibraryErrorDomain 2
 after it: compiled k
   0 1 2 3 4 5 6 7
+2 too deep among 24 at once: 2 not compiled, 22 compiled
 too large: Compilation needs too much memory
 after it: compiled k
   0 1 2 3 4 5 6 7

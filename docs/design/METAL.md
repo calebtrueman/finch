@@ -71,6 +71,10 @@ Apps bring shaders in two forms:
 programs reach it. A program that crashes Clang ends the service and not the app; one that takes over 60 seconds or 3 GB gets an error, and
 the service starts anew. What comes back is a metallib with one module, or Clang's messages.
 
+One process compiles all that an app asks for, so its end interrupts programs that did nothing, and some are sent to it while it's already dying. Each one
+that was interrupted is sent once more, alone, and only after the service has answered an empty message; what ends the service then too was at fault
+itself and is refused. `metal-limits-test` has two such programs among 24 at once.
+
 - **The language.** `Compiler/clang.patch` adds a `Metal` language to Clang's C++: the address spaces and function kinds as keywords, the attributes
   (kept as annotations), vectors of `bool` with a byte an element, conversions between vectors, structures that are copied between
   address spaces, literals that are `float`, function constants, and errors in macOS's words for what Metal leaves out.

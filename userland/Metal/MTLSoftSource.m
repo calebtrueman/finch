@@ -7,6 +7,7 @@
 #import "MTLSoft.h"
 #import "Compiler/wire.h"
 #include <crt_externs.h>
+#include <pthread.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -103,8 +104,24 @@ ask_child(const char *path, NSData *request)
     return reply;
 }
 
-/* What the service answers, or nil when it isn't there, or ended while it was at it: another one
-   is asked then, once (the reason may have been someone else's program). */
+/* One message to the service and what it answers: nil, and what went wrong instead. */
+static NSData *
+send_one(xpc_connection_t service, NSData *request, xpc_object_t *wrong)
+{
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    if (request)
+        xpc_dictionary_set_data(message, FINCH_METAL_REQUEST, request.bytes, request.length);
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(service, message);
+    *wrong = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? nil : reply;
+    size_t length = 0;
+    const void *data = *wrong ? NULL : xpc_dictionary_get_data(reply, FINCH_METAL_REPLY, &length);
+    return data ? [NSData dataWithBytes:data length:length] : nil;
+}
+
+/* What the service answers, or nil when it isn't there or this program ends it. One process compiles all
+   that this app asks for, so when it ends, it isn't known by whose program: some were with it, and some
+   were sent to it when it was already dying. Each of them is sent once more, alone and to a process that
+   answered before, and what ends that one too was at fault itself. */
 static NSData *
 ask(NSData *request)
 {
@@ -113,24 +130,29 @@ ask(NSData *request)
         return ask_child(path, request);
     static xpc_connection_t service;
     static dispatch_once_t once;
+    static pthread_rwlock_t together = PTHREAD_RWLOCK_INITIALIZER;
     dispatch_once(&once, ^{
       service = xpc_connection_create(path ? path : FINCH_METAL_COMPILER_SERVICE, NULL);
       xpc_connection_set_event_handler(service, ^(xpc_object_t event) { (void)event; });
       xpc_connection_resume(service);
     });
-    for (int tries = 0; tries < 2; tries++) {
-        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_data(message, FINCH_METAL_REQUEST, request.bytes, request.length);
-        xpc_object_t reply = xpc_connection_send_message_with_reply_sync(service, message);
-        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
-            size_t length = 0;
-            const void *data = xpc_dictionary_get_data(reply, FINCH_METAL_REPLY, &length);
-            return data ? [NSData dataWithBytes:data length:length] : nil;
-        }
-        if (reply != XPC_ERROR_CONNECTION_INTERRUPTED)
+    xpc_object_t wrong;
+    pthread_rwlock_rdlock(&together);
+    NSData *reply = send_one(service, request, &wrong);
+    pthread_rwlock_unlock(&together);
+    if (wrong != XPC_ERROR_CONNECTION_INTERRUPTED)
+        return reply;
+    pthread_rwlock_wrlock(&together);
+    /* (A message without a request is answered with nothing. It may meet the dying process as well.) */
+    for (int tries = 0; tries < 100; tries++) {
+        send_one(service, nil, &wrong);
+        if (wrong != XPC_ERROR_CONNECTION_INTERRUPTED)
             break;
+        usleep(20000);
     }
-    return nil;
+    reply = wrong ? nil : send_one(service, request, &wrong);
+    pthread_rwlock_unlock(&together);
+    return reply;
 }
 
 @implementation FinchMTLDevice (Source)
