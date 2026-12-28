@@ -386,6 +386,7 @@ build/userland/finch-metal-mac2-test /usr/local/bin/finch-metal-mac2-test
 build/userland/finch-mps-core-test /usr/local/bin/finch-mps-core-test
 build/userland/finch-mps-image-test /usr/local/bin/finch-mps-image-test
 build/userland/finch-mps-image2-test /usr/local/bin/finch-mps-image2-test
+build/userland/finch-mps-matrix-test /usr/local/bin/finch-mps-matrix-test
 build/userland/finch-metal-indirect-test /usr/local/bin/finch-metal-indirect-test
 build/userland/finch-metal-tessellation-test /usr/local/bin/finch-metal-tessellation-test
 userland/tests/metal-limits-test.expected /usr/local/share/finch/metal-limits-test.expected

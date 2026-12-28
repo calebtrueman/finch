@@ -1877,6 +1877,10 @@ all: $(OUT)/finch-mps-image2-test
 $(OUT)/finch-mps-image2-test: mps-image2-test.m mps-image-test.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
+all: $(OUT)/finch-mps-matrix-test
+$(OUT)/finch-mps-matrix-test: mps-matrix-test.m mps-image-test.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-indirect-test
 $(OUT)/finch-metal-indirect-test: metal-indirect-test.m
 	@mkdir -p $(OUT)

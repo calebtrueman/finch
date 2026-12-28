@@ -30,4 +30,20 @@ typedef struct {
     MPS_FLOAT4 scale;        /* source = destination * xy + zw */
     MPS_FLOAT4 least, most, over;    /* histograms: the range, and what counts at all */
 } MPSWork;
+
+/* Where the numbers of a matrix are, counted in numbers. (A vector is one with a number a row.) */
+typedef struct {
+    unsigned at, row, matrix;
+    unsigned kind;           /* 0: 32-bit floats, 1: 16-bit, 2: 16-bit integers, 3: 8-bit */
+} MPSGrid;
+typedef struct {
+    MPSGrid a, b, c;
+    unsigned rows, columns, inner, matrices;
+    unsigned turnA, turnB;   /* transposed */
+    unsigned lower, unit, right, op;
+    unsigned size;           /* bytes of a number that's only moved */
+    float alpha, beta;
+    float low, high, most;   /* random numbers: the range, and the largest there may be */
+    float mean, deviation, from, to;     /* the part of the normal distribution */
+} MPSMatrixWork;
 #endif

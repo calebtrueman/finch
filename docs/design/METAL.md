@@ -374,7 +374,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 |---|---|
 | MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`). Missing: `MPSNDArray` and its relatives |
 | MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`). Missing: `MPSImageConversion`, `MPSImageEDLines` |
-| MPSMatrix | Next |
+| MPSMatrix | All: products with matrices and vectors, copies, LU and Cholesky decompositions, triangular, LU and Cholesky solutions, softmax, its logarithm and gradients, the largest values, Philox and MTGP32 random numbers (`mps-matrix-test`) |
 | MPSNDArray, MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
 
 - Memory of temporary objects belongs to their command buffer (`FinchMPSPool`): what one gives back when its `readCount` reaches 0 serves the next that asks
@@ -392,6 +392,11 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - More of the same: `minPixelThresholdValue` counts (macOS counts all pixels); a normalized histogram's range is that of its clip (macOS's is that of the whole picture); equalization and
   specification work with any range and number of bins (macOS gives something else each time but for 0 to 1 and 256 bins), and a specification finds the first bin with as much below (macOS's is up to 16 of 256 off);
   the guided filter's weights work by channel too. `searchLimitRadius` and `useFastMode` allow less than Finch does: distances are always exact, edges always followed to their end.
+- Matrices: `batchStart` and `batchSize` count for every kernel (macOS's product does the whole batch; its decompositions, solutions and gradients take one matrix; copies with a transposed side are wrong from
+  the second on). Solving with a transposed LU works (macOS's answer isn't one). Any pivot of Cholesky's that isn't positive is told (macOS only tells of the last). A truncated normal distribution ends where
+  it was asked to (macOS's at twice the distance from the mean). Copies of kernels and archives keep what the kernel was made with (macOS's archives leave out sizes, seeds and ranges).
+- `MPSMatrixRandomPhilox` gives macOS's numbers. `MPSMatrixRandomMTGP32` gives others of the same kind: macOS's 16 generators have parameters that aren't published, Finch's the first 16 of their author's table.
+- A decomposition runs in one thread and a solution in one for each right hand side, so large ones are slow.
 - Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
 
 ## Tests
@@ -410,6 +415,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
 - `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.
+- `mps-matrix-test`: the matrix kernels with origins, batches, both kinds of floats; answers are put into what they solve; random numbers one by one (Philox) or by their mean and spread; on Finch also copies and archives of kernels.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# MetalPerformanceShaders: core and image filters so far (docs/design/METAL.md).
+# MetalPerformanceShaders: core, image filters and matrices so far (docs/design/METAL.md).
 #   userland/MetalPerformanceShaders/build.sh -> build/root/System/Library/Frameworks/MetalPerformanceShaders.framework
 set -euo pipefail
 FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,6 +34,10 @@ part() {
 }
 if [[ -x "${COMPILER}" ]]; then
     part MPSImage MPSImageKernel.m MPSImageFilters.m MPSImageHistogram.m MPSImageMore.m
+    part MPSMatrix MPSMatrixKernels.m MPSMatrixRandom.m
+    # (The twister's parameters.)
+    mkdir -p "${FINCH_ROOT}/build/root/usr/share/finch/licenses/mtgp"
+    sed -n '/^\/\*$/,/^ \*\/$/p' "${HERE}/MPSMatrix/MPSTwisters.h" > "${FINCH_ROOT}/build/root/usr/share/finch/licenses/mtgp/LICENSE.txt"
 else
     echo "MetalPerformanceShaders: only its core, as there is no compiler for the kernels (userland/Metal/clang.sh, then userland/Metal/build.sh)"
 fi

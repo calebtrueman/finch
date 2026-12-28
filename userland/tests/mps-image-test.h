@@ -12,7 +12,7 @@ static __unused NSUInteger outW = W, outH = H;
 
 static NSUInteger channels(MTLPixelFormat f) { return f == MTLPixelFormatR32Float || f == MTLPixelFormatR8Unorm ? 1 : f == MTLPixelFormatRG32Float ? 2 : 4; }
 static BOOL bytes(MTLPixelFormat f) { return f == MTLPixelFormatR8Unorm || f == MTLPixelFormatRGBA8Unorm; }
-static id<MTLTexture>
+static __unused id<MTLTexture>
 make(MTLPixelFormat format, NSUInteger w, NSUInteger h, int fill)
 {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
