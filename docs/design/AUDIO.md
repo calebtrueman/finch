@@ -48,6 +48,9 @@ the same timeline: a sample time, the host time it happened at, and the length o
 - The safety offset is 512 frames. A program that is late gets a hole, not a stall, and
   hears `kAudioDeviceProcessorOverload`, also for a cycle that began in time and took too long.
   The server never waits for a program.
+- A program that takes sound in and gives none (an aggregate of a tap, say, with its output streams
+  turned off) can be late without loss: its cycles go on where they were as long as the input ring
+  holds what was heard, and wait for the server when that is behind.
 - The IO thread lets others at the device between two cycles, so that one whose cycles are all
   late can still be stopped.
 - A program can write anything in its ring. The server keeps its own copy of each layout and

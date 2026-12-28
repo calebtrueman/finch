@@ -106,12 +106,21 @@ static const AudioObjectPropertyAddress kDefault = {kAudioHardwarePropertyDefaul
     return found;
 }
 
+- (void)setPrograms:(NSArray<NSNumber *> *)programs allBut:(BOOL)allBut
+{
+    [_programs autorelease];
+    _programs = [programs copy];
+    _allBut = allBut;
+    [self _follow];
+}
+
 - (void)_follow
 {
     NSArray *now = [self _processes];
-    if (!_tap || [now isEqual:_description.processes])
+    if (!_tap || ([now isEqual:_description.processes] && [_description isExclusive] == _allBut))
         return;
     _description.processes = now;
+    [_description setExclusive:_allBut];
     AudioObjectPropertyAddress a = {kAudioTapPropertyDescription, kAudioObjectPropertyScopeGlobal, 0};
     CATapDescription *d = _description;
     AudioObjectSetPropertyData(_tap, &a, 0, NULL, sizeof d, &d);
@@ -140,12 +149,14 @@ take(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioS
     _given = frames.bytes;
     _givenFrames = (UInt32)(frames.length / 8);
     float out[2 * 4096];
-    for (;;) {
+    while (_converter && _handler) { /* (the handler may have had enough) */
+        void (^handler)(const float *, UInt32, uint64_t) = [[_handler retain] autorelease];
         AudioBufferList list = {1, {{_channels, sizeof out, out}}};
         UInt32 n = 4096;
         OSStatus e = AudioConverterFillComplexBuffer(_converter, take, self, &n, &list, NULL);
         if (n)
-            _handler(out, n, host);
+            handler(out, n, host);
+        host += (uint64_t)(n / _rate * AudioGetHostClockFrequency());
         if (e || !n)
             break;
     }
@@ -190,6 +201,8 @@ take(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioS
     dispatch_queue_t queue = _queue;
     __block SCFinchSound *sound = self;
     AudioObjectID aggregate = _aggregate;
+    double rate = in.mSampleRate;
+    __block double next = -1;
     if (AudioDeviceCreateIOProcIDWithBlock(&_proc, _aggregate, NULL, ^(const AudioTimeStamp *now, const AudioBufferList *input,
             const AudioTimeStamp *when, AudioBufferList *output, const AudioTimeStamp *outputTime) {
             /* (the tap's stream comes after the device's own, if that has any) */
@@ -199,8 +212,16 @@ take(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioS
             if (!b->mData || b->mNumberChannels != 2)
                 return;
             @autoreleasepool {
-                NSData *frames = [NSData dataWithBytes:b->mData length:b->mDataByteSize];
+                NSMutableData *frames = [NSMutableData data];
                 uint64_t host = when->mHostTime;
+                /* (what a system that couldn't keep up never got to hear is silence, not time left out) */
+                double lost = when->mSampleTime - next;
+                if (next >= 0 && lost > 0 && lost < rate * 60) {
+                    frames.length = (NSUInteger)lost * 8;
+                    host -= (uint64_t)(lost / rate * AudioGetHostClockFrequency());
+                }
+                next = when->mSampleTime + b->mDataByteSize / 8;
+                [frames appendBytes:b->mData length:b->mDataByteSize];
                 [sound retain];
                 dispatch_async(queue, ^{
                     if (sound->_aggregate == aggregate)
@@ -208,7 +229,22 @@ take(AudioConverterRef converter, UInt32 *packets, AudioBufferList *data, AudioS
                     [sound release];
                 });
             }
-        }) || AudioDeviceStart(_aggregate, _proc)) {
+        })) {
+        [self _close];
+        return NO;
+    }
+    /* (it plays nothing: one that only listens may be late) */
+    AudioHardwareIOProcStreamUsage *usage = NULL;
+    a = (AudioObjectPropertyAddress){kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeOutput, 0};
+    if (!AudioObjectGetPropertyDataSize(_aggregate, &a, 0, NULL, &size) && (usage = calloc(1, size))) {
+        usage->mIOProc = (void *)_proc;
+        if (!AudioObjectGetPropertyData(_aggregate, &a, 0, NULL, &size, usage)) {
+            memset(usage->mStreamIsOn, 0, usage->mNumberStreams * sizeof(UInt32));
+            AudioObjectSetPropertyData(_aggregate, &a, 0, NULL, size, usage);
+        }
+        free(usage);
+    }
+    if (AudioDeviceStart(_aggregate, _proc)) {
         [self _close];
         return NO;
     }

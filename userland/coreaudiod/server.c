@@ -506,6 +506,8 @@ start_io(Client *client, Device *d, uint32_t directions)
     c->others = others;
     c->draining = false;
     c->output = (directions & 1) && c->outs;
+    if (!c->input) /* (what it had was another time's) */
+        atomic_store(&c->shared->inWritten, 0);
     c->input = (directions & 2) && c->ins;
     if (!c->output && !c->input)
         c->output = true; /* (started for its clock alone) */

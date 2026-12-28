@@ -234,6 +234,13 @@ directions(const Engine *e)
     return used;
 }
 
+/* Whether what runs only takes sound in. That can be done late: what was heard stays in the ring for a while. */
+static bool
+listens(const Engine *e)
+{
+    return e->ins && e->shared && directions(e) == 2;
+}
+
 static OSStatus
 connect_device(Engine *e)
 {
@@ -352,7 +359,7 @@ cycle(Engine *e, const Timeline *t, double start)
     }
     if (e->muted || atomic_load(&HALProcessSilent))
         memset(e->mix, 0, samples * sizeof(float));
-    if (e->outs && e->shared)
+    if (e->outs && e->shared && !listens(e))
         give_output(e, t->seed, (int64_t)outAt, frames);
 }
 
@@ -419,6 +426,15 @@ io_thread(void *arg)
                 continue;
             }
             double late = sample_at(&t, now) - next;
+            if (late <= FINCH_AUDIO_RING / 2 && listens(e)) {
+                /* nothing is lost, whether this thread or the server is behind */
+                if (atomic_load_explicit(&e->shared->inWritten, memory_order_acquire) < (int64_t)(next - e->shared->safetyIn)) {
+                    pthread_mutex_unlock(&e->lock);
+                    mach_wait_until(now + (uint64_t)(second * 0.002));
+                    continue;
+                }
+                late = 0;
+            }
             if (late > e->frames) { /* (its sound would come after it was due) */
                 next += ceil(late);
                 changed(e, kAudioDeviceProcessorOverload);

@@ -61,7 +61,7 @@
     id<SCRecordingOutputDelegate> _delegate; /* not retained */
     AVAssetWriter *_writer;
     AVAssetWriterInput *_video, *_audio;
-    CMTime _start, _reached;
+    CMTime _start, _reached, _shown; /* _shown: when the last picture came */
     BOOL _began, _ended;
 }
 
@@ -70,7 +70,7 @@
     if ((self = [super init])) {
         _config = [configuration retain];
         _delegate = delegate;
-        _start = _reached = kCMTimeInvalid;
+        _start = _reached = _shown = kCMTimeInvalid;
     }
     return self;
 }
@@ -178,12 +178,17 @@
     if (!_began && (type != SCStreamOutputTypeScreen || ![self _finchBeginAt:time with:c]))
         return;
     AVAssetWriterInput *input = type == SCStreamOutputTypeScreen ? _video : type == SCStreamOutputTypeAudio ? _audio : nil;
-    if (!input || !input.readyForMoreMediaData)
+    if (!input)
         return;
+    /* (nothing is left out: what comes meanwhile waits on the stream's queue) */
+    while (!input.readyForMoreMediaData && _writer.status == AVAssetWriterStatusWriting)
+        usleep(1000);
     if (![input appendSampleBuffer:sample]) {
         [self _finchFail:_writer.error];
         return;
     }
+    if (type == SCStreamOutputTypeScreen)
+        _shown = time;
     CMTime end = type == SCStreamOutputTypeAudio ? CMTimeAdd(time, CMSampleBufferGetDuration(sample)) : time;
     @synchronized(self) {
         _reached = CMTimeMaximum(_reached, end);
@@ -202,7 +207,7 @@
     [_video markAsFinished];
     [_audio markAsFinished];
     @synchronized(self) {
-        _reached = CMTimeMaximum(_reached, time);
+        _reached = CMTimeMaximum(_shown, time); /* (sound comes in pieces, the last of which may go on) */
     }
     [_writer endSessionAtSourceTime:_reached];
     [_writer finishWritingWithCompletionHandler:^{

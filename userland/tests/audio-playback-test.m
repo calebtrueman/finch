@@ -20,6 +20,7 @@
 static int failures;
 static NSMutableString *lines; /* of the part that is being done */
 static int failed;             /* and how many of its checks */
+static const char *program;
 static _Atomic int overloads;
 
 static void
@@ -621,6 +622,72 @@ renderer(NSURL *aac, BOOL linear)
 }
 @end
 
+/* Runs a program, and doesn't wait for it. */
+static pid_t
+run_program(const char *path, const char *a, const char *b)
+{
+    pid_t pid = 0;
+    posix_spawn(&pid, path, NULL, NULL, (char *const[]){(char *)path, (char *)a, (char *)b, NULL}, environ);
+    return pid;
+}
+
+/* Another program plays, and this one, which captures it, doesn't run at all for a while in the middle: the sound comes
+   later then, and is whole. */
+static void
+late_capture(NSURL *wave)
+{
+    Listener *l = [Listener new];
+    l.left = [NSMutableData data];
+    l.next = kCMTimeInvalid;
+    SCStreamConfiguration *c = [SCStreamConfiguration new];
+    c.width = c.height = 16;
+    c.capturesAudio = YES;
+    SCStream *stream = [[SCStream alloc] initWithFilter:[SCContentFilter new] configuration:c delegate:nil];
+    [stream addStreamOutput:l type:SCStreamOutputTypeAudio sampleHandlerQueue:dispatch_get_main_queue() error:NULL];
+    tell_server(3); /* (hearing other programs takes the user's leave) */
+    __block BOOL started = NO, stopped = NO;
+    [stream startCaptureWithCompletionHandler:^(NSError *e) { started = YES; }];
+    run_until(5, ^{ return started; });
+    run_for(0.2);
+    pid_t player = run_program(program, "play", wave.path.UTF8String);
+    run_until(10, ^{
+        const float *q = l.left.bytes;
+        size_t n = l.left.length / 4;
+        return (BOOL)(n > 4800 && fabsf(q[n - 1]) + fabsf(q[n - 7]) + fabsf(q[n - 29]) > 0.1);
+    });
+    char stop[128];
+    snprintf(stop, sizeof stop, "kill -STOP %d; sleep 0.15; kill -CONT %d", getpid(), getpid());
+    pid_t stopper = run_program("/bin/sh", "-c", stop);
+    run_for(1.2);
+    waitpid(stopper, NULL, 0);
+    [stream stopCaptureWithCompletionHandler:^(NSError *e) { stopped = YES; }];
+    run_until(10, ^{ return stopped; });
+    waitpid(player, NULL, 0);
+    size_t from, to, frames = l.left.length / 4;
+    const float *q = l.left.bytes;
+    sounding(q, frames, 1, &from, &to);
+    double level = to > from ? tone(q + from, to - from, 1, 0, 300, 48000) : 0, seconds = (double)(to - from) / 48000;
+    size_t gap = to > from ? longest_gap(q, from, to, 1) : 0;
+    BOOL ok = !l.broken && about(level, 0.5, 0.03) && about(seconds, 0.7, 0.05) && gap < 32;
+    check(ok, @"  and all of it, also when it couldn't listen for a while");
+    if (!ok)
+        say(@"  %.3f for %.3f s, a gap of %zu, broken %d\n", level, seconds, gap, l.broken);
+    heard(300);
+}
+
+/* (what the program does that late_capture runs) */
+static int
+play(const char *path)
+{
+    audio_need_finch();
+    if (!getenv("FINCH_AUDIO_SERVICE"))
+        return 1;
+    AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:@(path)] error:NULL];
+    [p play];
+    run_for(1);
+    return 0;
+}
+
 /* A capture's sound is what programs play: here this one's, with and without itself. */
 static void
 capture(NSURL *wave, BOOL without)
@@ -680,6 +747,9 @@ int
 main(int argc, char **argv)
 {
     @autoreleasepool {
+        if (argc > 2 && !strcmp(argv[1], "play"))
+            return play(argv[2]);
+        program = argv[0];
         const char *only = argc > 1 ? argv[1] : "";
         audio_server_start();
         AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
@@ -717,6 +787,8 @@ main(int argc, char **argv)
         if (PART("capture"))
             for (int without = 0; without < 2; without++)
                 part(^{ capture(wave, without); });
+        if (PART("capture"))
+            part(^{ late_capture(wave); });
         [NSFileManager.defaultManager removeItemAtURL:wave error:NULL];
         [NSFileManager.defaultManager removeItemAtURL:aac error:NULL];
         printf("%d failures\n", failures);

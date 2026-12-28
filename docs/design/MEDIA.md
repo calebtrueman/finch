@@ -574,6 +574,11 @@ A stream's sound comes in macOS's format (960 float frames a buffer, a buffer pe
 tap of the programs that the filter takes in (`SCSound.m`), by application, with the stream's own
 program left out if asked. Without an audio device it is silence. Asking for the microphone fails with "failed to start microphone".
 
+Sound isn't lost when the system can't keep up: a program that only listens takes what it missed from
+the ring when it gets to run again (up to a third of a second), and what nobody heard is silence of the
+same length, so time stamps always follow one another. A recording waits for the sound that was heard
+before its end, at most five seconds, and the rest is silence.
+
 `appkit-screenrecord-test` records a window of a headless server and reads the movie back. Its
 colours are checked against numbers from Core Graphics on macOS; the captures themselves can't be
 compared with Apple's, which asks the user for the screen. The 960 frames are from what's known of

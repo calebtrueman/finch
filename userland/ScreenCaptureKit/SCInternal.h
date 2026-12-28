@@ -25,6 +25,8 @@ dispatch_queue_t SCFinchQueue(void);
 @interface SCFinchSound : NSObject
 - (instancetype)initWithPrograms:(NSArray<NSNumber *> *)programs allBut:(BOOL)allBut rate:(double)rate channels:(UInt32)channels
                            queue:(dispatch_queue_t)queue handler:(void (^)(const float *frames, UInt32 count, uint64_t host))handler;
+/* Other programs from now on, without a gap. (On the queue.) */
+- (void)setPrograms:(NSArray<NSNumber *> *)programs allBut:(BOOL)allBut;
 - (void)invalidate; /* on the queue, before the last release */
 @end
 

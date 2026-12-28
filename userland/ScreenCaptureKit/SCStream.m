@@ -187,6 +187,9 @@
     NSData *_last;
     CMSampleBufferRef _shown;       /* the last frame handed out */
     SCRecordingOutput *_recording;
+    SCRecordingOutput *_ending;     /* one that is over, but for the sound that is on its way */
+    CMTime _end;
+    void (^_afterwards)(void);      /* what waits for that */
     dispatch_source_t _sound;
     CMTime _soundStart;
     int64_t _soundFrames;
@@ -225,6 +228,8 @@
     if (_shown)
         CFRelease(_shown);
     [_recording release];
+    [_ending release];
+    [_afterwards release];
     [_filter release];
     [_config release];
     [_outputs release];
@@ -270,9 +275,10 @@
         _filter = [contentFilter retain];
         [_last release];
         _last = nil;
-        if (_heard) { /* (other programs) */
-            [self _finchStopSound];
-            [self _finchStartSound];
+        if (_heard) {
+            BOOL allBut;
+            NSArray *programs = [self _finchHeardPrograms:&allBut];
+            [_heard setPrograms:programs allBut:allBut];
         }
         if (done)
             dispatch_async(SCFinchQueue(), ^{
@@ -286,21 +292,22 @@
     SCStreamConfiguration *copy = [[streamConfig copy] autorelease];
     void (^done)(NSError *) = [[completionHandler copy] autorelease];
     dispatch_async(_queue, ^{
-        [self _finchEndRecording];
-        [_config autorelease];
-        _config = [copy retain];
-        [_last release];
-        _last = nil;
-        NSError *error = nil;
-        if (_running) {
-            [self _finchSetTimer];
-            [self _finchStopSound];
-            error = [self _finchStartSound];
-        }
-        if (done)
-            dispatch_async(SCFinchQueue(), ^{
-                done(error);
-            });
+        [self _finchEndRecordingThen:^{
+            [_config autorelease];
+            _config = [copy retain];
+            [_last release];
+            _last = nil;
+            NSError *error = nil;
+            if (_running) {
+                [self _finchSetTimer];
+                [self _finchStopSound];
+                error = [self _finchStartSound];
+            }
+            if (done)
+                dispatch_async(SCFinchQueue(), ^{
+                    done(error);
+                });
+        }];
     });
 }
 
@@ -383,6 +390,10 @@ rect_dict(CGRect r)
 - (void)_finchHandOut:(CMSampleBufferRef)sb ofType:(SCStreamOutputType)type
 {
     [_recording _finchAppend:sb ofType:type with:_config];
+    if (type == SCStreamOutputTypeAudio)
+        [_ending _finchAppend:sb ofType:type with:_config];
+    if (!_running)
+        return;
     NSArray *outputs;
     @synchronized(self) {
         outputs = [[_outputs copy] autorelease];
@@ -457,16 +468,46 @@ enum { kSoundFrames = 960 };
     CMTime at = CMClockMakeHostTimeFromSystemUnits(host);
     double behind = CMTimeGetSeconds(CMTimeSubtract(at, CMTimeAdd(_soundStart,
         CMTimeMake(_soundFrames + (int64_t)(_pending.length / each), (int32_t)_config.sampleRate))));
-    if (!CMTIME_IS_VALID(_soundStart) || fabs(behind) > 0.05) { /* (the first, or after another device took over) */
+    if (!CMTIME_IS_VALID(_soundStart) || fabs(behind) > 60) {
         _soundStart = at;
         _soundFrames = 0;
         _pending.length = 0;
+    } else if (behind > 0.05) { /* (another device took over: time goes on, and none is heard twice) */
+        [_pending increaseLengthBy:(NSUInteger)(behind * _config.sampleRate) * each];
+    } else if (behind < -0.05) {
+        UInt32 twice = MIN(count, (UInt32)(-behind * _config.sampleRate));
+        frames += twice * _config.channelCount;
+        count -= twice;
     }
     [_pending appendBytes:frames length:count * each];
+    [self _finchGiveWholeBuffers];
+    if (_ending && CMTimeCompare([self _finchSoundReached], _end) >= 0)
+        [self _finchEndNow];
+}
+
+- (CMTime)_finchSoundReached { return CMTimeAdd(_soundStart, CMTimeMake(_soundFrames, (int32_t)_config.sampleRate)); }
+
+- (void)_finchGiveWholeBuffers
+{
+    size_t each = _config.channelCount * 4;
     size_t whole = kSoundFrames * each, done = 0;
     for (; done + whole <= _pending.length; done += whole)
         [self _finchSoundBuffer:(const float *)((const char *)_pending.bytes + done)];
     [_pending replaceBytesInRange:NSMakeRange(0, done) withBytes:NULL length:0];
+}
+
+/* The programs a stream hears, or (allBut) those it doesn't. */
+- (NSArray *)_finchHeardPrograms:(BOOL *)allBut
+{
+    NSArray *programs = [_filter _finchPrograms:allBut];
+    if (!_config.excludesCurrentProcessAudio)
+        return programs;
+    NSMutableArray *others = [[programs mutableCopy] autorelease];
+    NSNumber *us = @(getpid());
+    [others removeObject:us];
+    if (*allBut)
+        [others addObject:us];
+    return others;
 }
 
 - (NSError *)_finchStartSound
@@ -479,15 +520,7 @@ enum { kSoundFrames = 960 };
     if ((rate != 8000 && rate != 16000 && rate != 24000 && rate != 48000) || _config.channelCount < 1 || _config.channelCount > 2)
         return SCFinchError(SCStreamErrorInvalidParameter, @"The sound's sample rate or channel count is not one that's captured");
     BOOL allBut;
-    NSArray *programs = [_filter _finchPrograms:&allBut];
-    if (_config.excludesCurrentProcessAudio) {
-        NSMutableArray *others = [[programs mutableCopy] autorelease];
-        NSNumber *us = @(getpid());
-        [others removeObject:us];
-        if (allBut)
-            [others addObject:us];
-        programs = others;
-    }
+    NSArray *programs = [self _finchHeardPrograms:&allBut];
     _soundStart = kCMTimeInvalid;
     _soundFrames = 0;
     [_pending release];
@@ -528,6 +561,7 @@ enum { kSoundFrames = 960 };
 {
     void (^done)(NSError *) = [[completionHandler copy] autorelease];
     dispatch_async(_queue, ^{
+        [self _finchEndNow];
         NSError *error = nil;
         OSType f = _config.pixelFormat;
         if (_running)
@@ -569,8 +603,9 @@ enum { kSoundFrames = 960 };
             error = SCFinchError(SCStreamErrorAttemptToStopStreamState, @"The stream is not running");
         } else {
             _running = NO;
-            [self _finchEndRecording];
-            [self _finchStopSound];
+            [self _finchEndRecordingThen:^{
+                [self _finchStopSound];
+            }];
             dispatch_source_cancel(_timer);
             dispatch_release(_timer);
             _timer = NULL;
@@ -584,14 +619,44 @@ enum { kSoundFrames = 960 };
 
 /* (a movie that has begun ends now, with the sound there is until now, however long that takes to write;
    one that never got a frame says so) */
-- (void)_finchEndRecording
+- (void)_finchEndRecordingThen:(void (^)(void))afterwards
 {
     CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
+    [self _finchEndNow];
     if (_sound)
         [self _finchSoundUntil:now];
-    [_recording _finchEndAt:now];
-    [_recording release];
+    _ending = _recording;
     _recording = nil;
+    _end = now;
+    _afterwards = [afterwards copy];
+    if (!_heard || !_ending) {
+        [self _finchEndNow];
+        return;
+    }
+    /* What was heard until now comes a little later, and much later from a system that can't keep up. (A device that is
+       gone gives nothing more.) */
+    SCRecordingOutput *ending = _ending;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), _queue, ^{
+        if (_ending == ending)
+            [self _finchEndNow];
+    });
+}
+
+- (void)_finchEndNow
+{
+    SCRecordingOutput *ending = _ending;
+    void (^afterwards)(void) = _afterwards;
+    if (_heard && ending && CMTIME_IS_VALID(_soundStart) && CMTimeCompare([self _finchSoundReached], _end) < 0) {
+        [_pending increaseLengthBy:(NSUInteger)(CMTimeGetSeconds(CMTimeSubtract(_end, [self _finchSoundReached])) * _config.sampleRate + kSoundFrames) * _config.channelCount * 4];
+        [self _finchGiveWholeBuffers];
+    }
+    _ending = nil;
+    _afterwards = nil;
+    [ending _finchEndAt:_end];
+    [ending release];
+    if (afterwards)
+        afterwards();
+    [afterwards release];
 }
 
 - (BOOL)addRecordingOutput:(SCRecordingOutput *)recordingOutput error:(NSError **)error
@@ -630,7 +695,7 @@ enum { kSoundFrames = 960 };
     dispatch_sync(_queue, ^{
         found = recordingOutput && recordingOutput == _recording;
         if (found)
-            [self _finchEndRecording];
+            [self _finchEndRecordingThen:nil];
     });
     if (!found && error)
         *error = SCFinchError(SCStreamErrorInvalidParameter, @"The recording output was not added");

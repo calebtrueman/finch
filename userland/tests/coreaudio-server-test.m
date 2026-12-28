@@ -12,7 +12,6 @@
 #include <mach/mach.h>
 #include <stdatomic.h>
 #include "audioserver.h"
-#include "../coreaudiod/FinchAudioProtocol.h"
 
 static int failures;
 static void
@@ -224,36 +223,6 @@ other_program(const char *path, double frequency, double amplitude, double secon
     pid_t pid = 0;
     posix_spawn(&pid, path, NULL, NULL, args, environ);
     return pid;
-}
-
-static void
-tell_server(uint32_t what)
-{
-    /* (a request only a private server takes: FinchAudioTest) */
-    extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
-    static mach_port_t mine;
-    mach_port_t reply = MACH_PORT_NULL;
-    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply);
-    for (int i = mine ? 1 : 0; i < 2; i++) {
-        mach_port_t to = mine;
-        if (!i)
-            bootstrap_look_up(bootstrap_port, audio_service, &to);
-        static union { FinchAudioRequest q; FinchAudioReply r; uint8_t room[FINCH_AUDIO_BYTES + 1024]; } m;
-        memset(&m, 0, sizeof m);
-#define q m.q
-        q.header = (mach_msg_header_t){MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, MACH_MSGH_BITS_COMPLEX),
-                                       offsetof(FinchAudioRequest, bytes), to, reply, 0, FINCH_AUDIO_MESSAGE};
-        q.body.msgh_descriptor_count = 1;
-        q.port.type = MACH_MSG_PORT_DESCRIPTOR;
-        q.port.disposition = MACH_MSG_TYPE_COPY_SEND;
-        q.op = i ? FinchAudioTest : FinchAudioConnect;
-        q.selector = what;
-        mach_msg(&q.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT, q.header.msgh_size, sizeof m, reply, 2000, MACH_PORT_NULL);
-        if (!i)
-            mine = m.r.port.name;
-#undef q
-    }
-    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
 }
 
 static void plug(BOOL in) { tell_server(in); }

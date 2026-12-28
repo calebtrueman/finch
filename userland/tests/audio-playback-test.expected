@@ -43,4 +43,5 @@ ok:   and AAC ones
 ok:   700 Hz at half its volume
 ok: ScreenCaptureKit records what programs play
 ok:   but not itself, if it asks
+ok:   and all of it, also when it couldn't listen for a while
 0 failures

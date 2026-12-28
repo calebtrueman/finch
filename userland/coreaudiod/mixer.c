@@ -249,6 +249,15 @@ fill_inputs(Device *d, int64_t at, float *heard)
     }
 }
 
+/* What listens finds silence where nothing was heard, not what the rings had the last time round. */
+static void
+forget_inputs(Device *d)
+{
+    for (Context *c = contexts; c; c = c->next)
+        if (c->input && c->ins && c->device->main == d)
+            memset((char *)c->shared + c->inOffset, 0, (size_t)FINCH_AUDIO_RING * c->ins * sizeof(float));
+}
+
 static bool
 uses(const Context *c, const Device *d)
 {
@@ -335,8 +344,10 @@ device_thread(void *arg)
             update_clock(d);
             /* (far behind, as after sleep: what's past is lost) */
             double late = (double)(now - due) / d->clock.ticks;
-            if (late > FINCH_AUDIO_RING / 2)
+            if (late > FINCH_AUDIO_RING / 2) {
                 next += (int64_t)late / BLOCK * BLOCK;
+                forget_inputs(d);
+            }
             if (d->driver->outChannels)
                 mix_output(d, next, mix);
             if (next >= 2 * BLOCK)
