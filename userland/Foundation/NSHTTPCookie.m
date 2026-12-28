@@ -12,6 +12,12 @@
  */
 #import <Foundation/Foundation.h>
 
+BOOL _FinchHostIsPublicSuffix(NSString *host); /* NSPublicSuffix.m */
+
+@interface NSString (FinchCookieHosts)
+- (BOOL)_web_looksLikeIPAddress; /* NSURLPrivate.m */
+@end
+
 NSHTTPCookiePropertyKey const NSHTTPCookieName = @"Name";
 NSHTTPCookiePropertyKey const NSHTTPCookieValue = @"Value";
 NSHTTPCookiePropertyKey const NSHTTPCookieOriginURL = @"OriginURL";
@@ -236,6 +242,23 @@ default_path(NSURL *url)
     return last.location == 0 ? @"/" : [p substringToIndex:last.location];
 }
 
+/* The domain of a cookie that has one: with a dot before it, which means the domain and what's under it. A host that is an
+   address or a name people register domains under (github.io) can only mean itself. */
+static NSString *
+attribute_domain(NSString *domain, NSString *host)
+{
+    domain = [domain lowercaseString];
+    if ([domain hasPrefix:@"."])
+        domain = [domain substringFromIndex:1];
+    if ([domain hasSuffix:@"."])
+        domain = [domain substringToIndex:[domain length] - 1];
+    if (![domain length])
+        return @"";
+    if ([domain isEqualToString:host] && ([host _web_looksLikeIPAddress] || _FinchHostIsPublicSuffix(host)))
+        return host;
+    return [@"." stringByAppendingString:domain];
+}
+
 /* One cookie, as a Set-Cookie header (or document.cookie) writes it. */
 + (NSHTTPCookie *)_cookieForSetCookieString:(NSString *)string forURL:(NSURL *)url partition:(NSString *)partition
 {
@@ -267,10 +290,9 @@ default_path(NSURL *url)
                 NSString *v = e2.location == NSNotFound ? @"" : [attr substringFromIndex:NSMaxRange(e2)];
                 k = [k stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
                 if ([k caseInsensitiveCompare:@"domain"] == NSOrderedSame && [v length]) {
-                    /* a leading dot means the domain and its subdomains, as does any Domain attribute */
-                    p[NSHTTPCookieDomain] = [v hasPrefix:@"."] ? [v lowercaseString] : [@"." stringByAppendingString:[v lowercaseString]];
-                } else if ([k caseInsensitiveCompare:@"path"] == NSOrderedSame && [v hasPrefix:@"/"]) {
-                    p[NSHTTPCookiePath] = v;
+                    p[NSHTTPCookieDomain] = attribute_domain(v, p[NSHTTPCookieDomain]);
+                } else if ([k caseInsensitiveCompare:@"path"] == NSOrderedSame && [v length]) {
+                    p[NSHTTPCookiePath] = v; /* (one without a slash is kept, and matches nothing, as on macOS) */
                 } else if ([k caseInsensitiveCompare:@"expires"] == NSOrderedSame) {
                     NSDate *d = http_date(v);
                     if (d)
@@ -290,7 +312,8 @@ default_path(NSURL *url)
                 }
             }
             NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:p];
-            if (c)
+            /* (a secure cookie doesn't come over a connection that isn't) */
+            if (c && (!c.secure || [[URL scheme] caseInsensitiveCompare:@"https"] == NSOrderedSame))
                 [cookies addObject:c];
         }
     }
@@ -487,7 +510,7 @@ static NSHTTPCookieStorage *replaced_storage;
 
 - (void)setCookie:(NSHTTPCookie *)cookie
 {
-    if (!cookie || _policy == NSHTTPCookieAcceptPolicyNever)
+    if (![cookie.domain length] || _policy == NSHTTPCookieAcceptPolicyNever)
         return;
     @synchronized(self) {
         [_cookies removeObject:cookie];
@@ -583,14 +606,14 @@ static NSHTTPCookieStorage *replaced_storage;
     [self _changed];
 }
 
-/* RFC 6265's domain and path matches. */
+/* RFC 6265's domain and path matches. No cookie is for all that is registered under a public suffix. */
 static BOOL
 domain_matches(NSString *host, NSString *domain)
 {
     host = [host lowercaseString];
     if ([domain hasPrefix:@"."]) {
         NSString *bare = [domain substringFromIndex:1];
-        return [host isEqualToString:bare] || [host hasSuffix:domain];
+        return ([host isEqualToString:bare] || ([host hasSuffix:domain] && ![host _web_looksLikeIPAddress])) && !_FinchHostIsPublicSuffix(bare);
     }
     return [host isEqualToString:domain];
 }
@@ -627,12 +650,30 @@ path_matches(NSString *path, NSString *cookiePath)
     return out;
 }
 
+/* Whether a host may set the cookie: for itself or a domain it is in, but not for all that is registered under a public
+   suffix; and what the prefixes of a cookie's name promise (RFC 6265bis) has to be so. */
+static BOOL
+may_set(NSString *host, NSHTTPCookie *c)
+{
+    NSString *domain = c.domain;
+    if (!domain_matches(host, domain))
+        return NO;
+    if ([c.name hasPrefix:@"__Secure-"])
+        return c.secure;
+    if ([c.name hasPrefix:@"__Host-"])
+        return c.secure && [c.path isEqualToString:@"/"] && ![domain hasPrefix:@"."];
+    return YES;
+}
+
 - (void)setCookies:(NSArray<NSHTTPCookie *> *)cookies forURL:(NSURL *)URL mainDocumentURL:(NSURL *)mainDocumentURL
 {
     if (_policy == NSHTTPCookieAcceptPolicyNever)
         return;
+    NSString *host = [URL host];
     NSString *main = [[mainDocumentURL host] lowercaseString];
     for (NSHTTPCookie *c in cookies) {
+        if (host && !may_set(host, c))
+            continue;
         /* only from the main document's domain: a cookie for another site is refused */
         if (_policy == NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain && main && !domain_matches(main, c.domain) &&
             !domain_matches(c.domain.length && [c.domain hasPrefix:@"."] ? [c.domain substringFromIndex:1] : c.domain, [@"." stringByAppendingString:main]))

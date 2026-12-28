@@ -277,6 +277,11 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
   needing their codes, path completion leaving the match array alone, and an object
   that KVO observes describing itself under its own class.
 
+**Cookies (2026-12-28).** A site sets cookies only for itself and the domains it is in, as on macOS; before this date
+Finch's storage kept those for any domain, so one site could set another's. None is kept for a public suffix
+(`com`, `github.io`) or sent for one, secure cookies come only over HTTPS, and the `__Host-` and `__Secure-`
+prefixes are held to their promise. `cookie-rules-test` compares 165 cases with macOS.
+
 ### The Swift overlays
 
 `userland/swift/overlays.sh` builds the Darwin overlay libraries after the
