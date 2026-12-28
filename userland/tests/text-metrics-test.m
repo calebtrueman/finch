@@ -499,5 +499,22 @@ int main(void)
     labels();
     fields();
     widths();
+    /* A glyph's outline: the points that TrueType leaves out lie halfway between two others, on half units too. */
+    CTFontRef outlined = CTFontCreateWithName(CFSTR("LiberationSans"), 10, NULL);
+    for (const char *each = "adg&"; *each; each++) {
+        UniChar c = (UniChar)*each;
+        CGGlyph glyph = 0;
+        CTFontGetGlyphsForCharacters(outlined, &c, &glyph, 1);
+        CGPathRef path = CTFontCreatePathForGlyph(outlined, glyph, NULL);
+        printf("outline of %c:", c);
+        CGPathApplyWithBlock(path, ^(const CGPathElement *e) {
+            static const int counts[] = { 1, 1, 2, 3, 0 };
+            printf(" %d", e->type);
+            for (int i = 0; i < counts[e->type]; i++) printf(" %.4f,%.4f", e->points[i].x, e->points[i].y);
+        });
+        puts("");
+        CGPathRelease(path);
+    }
+    CFRelease(outlined);
     return 0;
 }

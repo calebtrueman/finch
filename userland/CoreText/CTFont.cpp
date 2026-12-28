@@ -1137,7 +1137,7 @@ CTFontCreatePathForGlyph(CTFontRef f, CGGlyph glyph, const CGAffineTransform *ma
         pthread_mutex_unlock(&ft_lock);
         return NULL;
     }
-    double s = scale(f);
+    double s = scale(f) / 2;
     Decompose d = {};
     d.path = CGPathCreateMutable();
     d.t = CGAffineTransformConcat(CGAffineTransformMakeScale(s, s), f->matrix);
@@ -1171,7 +1171,7 @@ CTFontCreatePathForGlyph(CTFontRef f, CGGlyph glyph, const CGAffineTransform *ma
             CGPathAddCurveToPoint(d->path, &d->t, c1->x, c1->y, c2->x, c2->y, to->x, to->y);
             return 0;
         },
-        0, 0,
+        1, 0,      /* in half units: the points that TrueType leaves out lie halfway between two others */
     };
     FT_Outline_Decompose(&face->glyph->outline, &funcs, &d);
     d.close();

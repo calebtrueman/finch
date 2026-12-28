@@ -472,27 +472,29 @@ CGFontCopyGlyphOutline(CGFontRef f, CGGlyph glyph)
         return NULL;
     }
     CGMutablePathRef path = CGPathCreateMutable();
+    /* In half units: the points that TrueType leaves out lie halfway between two others. */
+    static const CGAffineTransform halves = { 0.5, 0, 0, 0.5, 0, 0 };
     FT_Outline_Funcs funcs = {
         [](const FT_Vector *to, void *u) -> int {
             CGMutablePathRef p = (CGMutablePathRef)u;
             if (!CGPathIsEmpty(p))
                 CGPathCloseSubpath(p);
-            CGPathMoveToPoint(p, NULL, to->x, to->y);
+            CGPathMoveToPoint(p, &halves, to->x, to->y);
             return 0;
         },
         [](const FT_Vector *to, void *u) -> int {
-            CGPathAddLineToPoint((CGMutablePathRef)u, NULL, to->x, to->y);
+            CGPathAddLineToPoint((CGMutablePathRef)u, &halves, to->x, to->y);
             return 0;
         },
         [](const FT_Vector *c, const FT_Vector *to, void *u) -> int {
-            CGPathAddQuadCurveToPoint((CGMutablePathRef)u, NULL, c->x, c->y, to->x, to->y);
+            CGPathAddQuadCurveToPoint((CGMutablePathRef)u, &halves, c->x, c->y, to->x, to->y);
             return 0;
         },
         [](const FT_Vector *c1, const FT_Vector *c2, const FT_Vector *to, void *u) -> int {
-            CGPathAddCurveToPoint((CGMutablePathRef)u, NULL, c1->x, c1->y, c2->x, c2->y, to->x, to->y);
+            CGPathAddCurveToPoint((CGMutablePathRef)u, &halves, c1->x, c1->y, c2->x, c2->y, to->x, to->y);
             return 0;
         },
-        0, 0,
+        1, 0,
     };
     FT_Outline_Decompose(&face->glyph->outline, &funcs, path);
     if (!CGPathIsEmpty(path))
