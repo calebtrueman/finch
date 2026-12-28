@@ -6,14 +6,6 @@
 - (void)dealloc { soft_program_free(_program); }
 @end
 
-@interface FinchMTLComputePipelineState : NSObject <MTLComputePipelineState> {
-@public
-    FinchMTLProgram *_program;
-    SoftStageIn _stageIn;
-    BOOL _hasStageIn;
-}
-@end
-
 @implementation FinchMTLComputePipelineState {
     NSString *_label;
     NSUInteger _most;
@@ -65,6 +57,13 @@
     NSArray *bindings = FinchMTLBindings(f, p);
     [_reflection setValue:bindings forKey:@"bindings"];
     [_reflection setValue:bindings forKey:@"arguments"];
+    if (_indirect && !FinchMTLOnlyBuffers(bindings)) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorCompileFailure, @"Compute function cannot be used with indirect command buffers");
+        return nil;
+    }
+    if (_indirect)
+        _handle = soft_handle_new(SOFT_HANDLE_COMPUTE_PIPELINE, (__bridge const void *)self);
     return self;
 }
 - (id<MTLDevice>)device { return FinchMTLDevice.shared; }
@@ -75,7 +74,8 @@
 - (NSUInteger)staticThreadgroupMemoryLength { return (soft_program_threadgroup_bytes(_program->_program) + 15) & ~15ul; }
 - (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)size { return 0; }
 - (BOOL)supportIndirectCommandBuffers { return _indirect; }
-- (MTLResourceID)gpuResourceID { return (MTLResourceID){0}; }
+- (MTLResourceID)gpuResourceID { return (MTLResourceID){_handle}; }
+- (void)dealloc { soft_handle_free(_handle); }
 - (MTLShaderValidation)shaderValidation { return MTLShaderValidationDefault; }
 - (MTLSize)requiredThreadsPerThreadgroup { return _required; }
 - (MTLComputePipelineReflection *)reflection { return _reflection; }
@@ -252,6 +252,48 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
 {
     uint32_t v[6] = {(uint32_t)r.origin.x, (uint32_t)r.origin.y, (uint32_t)r.origin.z, (uint32_t)r.size.width, (uint32_t)r.size.height, (uint32_t)r.size.depth};
     memcpy(_region, v, sizeof v);
+}
+
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
+{
+    [self execute:commands range:^{ return range; }];
+}
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+    [self execute:commands range:FinchMTLRangeIn(_buffer, buffer, offset)];
+}
+- (void)execute:(id<MTLIndirectCommandBuffer>)commands range:(NSRange (^)(void))range
+{
+    FinchMTLCommands *all = (FinchMTLCommands *)commands;
+    if (!all || !range)
+        return;
+    const SoftArguments *set = [_buffer copyBytes:&_set length:sizeof _set];
+    FinchMTLComputePipelineState *own = _pipeline;
+    [_buffer keep:all];
+    __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
+    [_buffer encode:^{
+      NSRange r = NSIntersectionRange(range(), NSMakeRange(0, all->_commands.count));
+      for (NSUInteger i = r.location; i < NSMaxRange(r); i++) {
+          SoftCommand *c = soft_command(&all->_commands, i);
+          FinchMTLComputePipelineState *p = all->_inheritsPipeline ? own : (__bridge FinchMTLComputePipelineState *)soft_handle_get(c->pipeline, SOFT_HANDLE_COMPUTE_PIPELINE);
+          if (!p || (c->kind != SOFT_COMMAND_THREADGROUPS && c->kind != SOFT_COMMAND_THREADS))
+              continue;
+          SoftArguments a = {};
+          if (all->_inheritsBuffers)
+              a = *set;
+          else
+              FinchMTLSetCommandBuffers(&a, soft_command_buffers(c), all->_commands.buffers);
+          for (uint32_t k = 0; k < all->_commands.threadgroups; k++)
+              if (soft_command_threadgroups(&all->_commands, c)[k])
+                  a.threadgroup[k] = soft_command_threadgroups(&all->_commands, c)[k];
+          SoftGrid g = {.stage_in = p->_hasStageIn ? &p->_stageIn : NULL};
+          memcpy(g.origin, c->region, sizeof c->region);
+          for (int k = 0; k < 3; k++)
+              g.group[k] = c->group[k], g.threads[k] = c->grid[k] * (c->kind == SOFT_COMMAND_THREADGROUPS ? c->group[k] : 1);
+          if (!soft_dispatch(p->_program->_program, &a, &g))
+              return [buffer failTimedOut];
+      }
+    }];
 }
 
 /* Work out the grid when the buffer runs: it may be in a buffer that's written until then. */

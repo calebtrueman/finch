@@ -476,6 +476,28 @@ unfinished(void)
 
 @implementation FinchMTLBlitEncoder
 
+- (void)resetCommandsInBuffer:(id<MTLIndirectCommandBuffer>)buffer withRange:(NSRange)range
+{
+    [_buffer keep:buffer];
+    [_buffer encode:^{ [buffer resetWithRange:range]; }];
+}
+- (void)copyIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)source sourceRange:(NSRange)range destination:(id<MTLIndirectCommandBuffer>)destination
+                 destinationIndex:(NSUInteger)index
+{
+    [_buffer keep:source], [_buffer keep:destination];
+    [_buffer encode:^{
+      const SoftCommands *from = &((FinchMTLCommands *)source)->_commands, *to = &((FinchMTLCommands *)destination)->_commands;
+      NSRange r = NSIntersectionRange(range, NSMakeRange(0, from->count));
+      BOOL back = from == to && index > r.location;
+      for (NSUInteger i = 0; i < r.length; i++) {
+          NSUInteger k = back ? r.length - 1 - i : i;
+          soft_command_copy(from, r.location + k, to, index + k);
+      }
+    }];
+}
+/* (There's nothing to gain.) */
+- (void)optimizeIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)buffer withRange:(NSRange)range {}
+
 - (void)synchronizeResource:(id<MTLResource>)resource {}
 - (void)synchronizeTexture:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {}
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture {}

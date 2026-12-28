@@ -62,7 +62,7 @@ Apps bring shaders in two forms:
 4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader. **Done.** Core Image's Metal
    side isn't begun: `imageWithMTLTexture:` and `render:toMTLTexture:` are missing, a texture `CIRenderDestination`
    can't be made, and a context made with a device draws on the CPU.
-5. Compressed textures: **done**. MSL source: **works**, but for what's listed below. Indirect command buffers; then the device becomes the default.
+5. Compressed textures: **done**. MSL source: **works**, but for what's listed below. Indirect command buffers: **done**, for draws without tessellation and for dispatches. Tessellation is next; then the device can become the default.
 
 ## Shader source
 
@@ -102,6 +102,7 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 | `Compiler/main.cpp` | The service, and its limits on time and memory |
 | `MTLSoftCompute.m` | Compute pipelines and the compute encoder |
 | `MTLSoftRender.m` | Render pipelines, passes, the render encoder and the parallel one |
+| `MTLSoftIndirect.m`, `Soft/commands.cpp` | Indirect command buffers: as the CPU encodes them, and as shaders do |
 | `Soft/draw.cpp` | Drawing: vertices, clipping, which pixels, tests, blending, resolves |
 | `Soft/bitcode.cpp` | The AIR reader: LLVM bitcode into types, values, blocks and metadata |
 | `Soft/program.cpp` | A function into the interpreter's program: control flow, registers, `air.*` functions |
@@ -138,6 +139,9 @@ the service starts anew. What comes back is a metallib with one module, or Clang
   shown, and the others' handlers get no time.
 - `MTKView` tells its layer the drawable size when it draws, not before, and an app's own size grows with the view, both as on macOS.
   AppKit redraws a layer-backed view when a frame arrives; the view doesn't take that for a wish for another frame.
+- An indirect command is a record of numbers, addresses and handles in memory shaders can't reach by a pointer. A shader names it by its buffer's
+  handle and its index. The encoders read the records when the command buffer runs, so what a kernel wrote just before counts. Like macOS's,
+  an indirect command buffer doesn't hold on to what its commands use; a pipeline that's gone by then isn't run.
 - What the device can't do, it says: the `supports...` flags are off, and what makes such an object
   answers nil with an `MTLDeviceError`.
 
@@ -203,9 +207,10 @@ A pipeline with one of these fails to be made, with an error that names it. Of t
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
-- Tessellation, vertex amplification, and commands encoded ahead (indirect command buffers)
+- Tessellation (also in indirect commands) and vertex amplification
 - `bfloat`; bicubic filtering; 64-bit texture atomics
-- Commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
+- In indirect commands, macOS 26's ways to say how to draw (`setCullMode:` and the like): they end in an exception, `APINotSupported`, as on the M4
+- Log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
 ## Whether it should be the default
@@ -227,7 +232,7 @@ device with all ten cores 11-16, 9-10, 8.5-10 and 6.5-6.8. It uses many times th
 What it can give that they lack is WebGL, WebGPU and the programs that need Metal and have nothing else.
 
 **Families.** Each stands for a list of things (Apple's feature tables, 2022, which still have the Common families) that must all work, with a test for each,
-before the device claims it. **Common1 is claimed** (2026-12-28):
+before the device claims it. **Common1 is claimed** (2026-12-27):
 
 | Common1 has | Test |
 |---|---|
@@ -241,7 +246,7 @@ before the device claims it. **Common1 is claimed** (2026-12-28):
 
 What others still need:
 
-- Common2: tessellation, and commands encoded ahead (for drawing and compute). Common3: raster order groups and
+- Common2: tessellation. Common3: raster order groups and
   multisampled layers, among others.
 - Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
 
@@ -315,6 +320,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-common-test`: what the family Common1 has and no other test looks at (table above).
+- `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,

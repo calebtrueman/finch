@@ -78,9 +78,17 @@ bool
 isTexture(QualType t)
 {
     const RecordDecl *r = t->getAsRecordDecl();
-    return r && (r->getName().starts_with("texture") || r->getName().starts_with("depth")) && library(t, r->getName());
+    return r && (r->getName().starts_with("texture") || r->getName().starts_with("depth")) && r->getName() != "depth_stencil_state" && library(t, r->getName());
 }
 bool isSampler(QualType t) { return library(t, "sampler"); }
+// The rest of what a device's objects are to a shader: AIR has the name with "air." before it.
+bool
+isObject(QualType t)
+{
+    for (const char *n : {"command_buffer", "render_pipeline_state", "compute_pipeline_state", "depth_stencil_state"})
+        if (library(t, n)) return true;
+    return false;
+}
 bool isInterpolant(QualType t) { return library(t, "interpolant"); }
 // The N of an array<T, N>, or a T[N], and T.
 bool
@@ -131,6 +139,7 @@ typeName(QualType t, ASTContext &c)
     if (t->isPointerType() || t->isReferenceType()) return typeName(t->getPointeeType(), c);
     if (isTexture(t)) return t->getAsRecordDecl()->getName().str() + "<" + typeName(templateArgument(t, 0)->getAsType(), c) + ", " + accesses[textureAccess(t)] + ">";
     if (isSampler(t)) return "sampler";
+    if (isObject(t)) return t->getAsRecordDecl()->getName().str();
     if (library(t, "array"))
         return "array<" + typeName(templateArgument(t, 0)->getAsType(), c) + ", " + std::to_string(templateArgument(t, 1)->getAsIntegral().getZExtValue()) + ">";
     if (library(t, "packed_vec")) return "packed_" + typeName(templateArgument(t, 0)->getAsType(), c) + std::to_string(templateArgument(t, 1)->getAsIntegral().getZExtValue());
@@ -145,7 +154,7 @@ typeName(QualType t, ASTContext &c)
 bool
 isStructure(QualType t)
 {
-    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !isInterpolant(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
+    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !isObject(t) && !isInterpolant(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
 }
 
 struct Leaf {
@@ -175,7 +184,7 @@ holdsArguments(QualType t, ASTContext &c, int depth = 0)
     QualType element;
     uint64_t n;
     if (isArray(t, element, n, c)) return holdsArguments(element, c, depth + 1);
-    if (t->isPointerType() || t->isReferenceType() || isTexture(t) || isSampler(t)) return true;
+    if (t->isPointerType() || t->isReferenceType() || isTexture(t) || isSampler(t) || isObject(t)) return true;
     if (!isStructure(t)) return false;
     for (auto *f : t->getAsRecordDecl()->fields())
         if (attribute(f, "msl.id") || holdsArguments(f->getType(), c, depth + 1)) return true;
@@ -444,7 +453,7 @@ Builder::resource(QualType t, int64_t location, int64_t count, List &words)
     QualType element = t;
     uint64_t k;
     isArray(t, element, k, c);
-    words.push_back(n.s(isTexture(element) ? "air.texture" : "air.sampler"));
+    words.push_back(n.s(isTexture(element) ? "air.texture" : isSampler(element) ? "air.sampler" : "air." + typeName(element, c)));
     words.push_back(n.s("air.location_index")), words.push_back(n.i(location)), words.push_back(n.i(count));
     if (isTexture(element)) words.push_back(n.s(std::string("air.") + accesses[textureAccess(element)]));
 }
@@ -515,7 +524,7 @@ Builder::members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &
             all.push_back(n.i(id)), id += (int64_t)elements;
             continue;
         }
-        if (isTexture(held) || isSampler(held)) resource(held, id, (int64_t)elements, words);
+        if (isTexture(held) || isSampler(held) || isObject(held)) resource(held, id, (int64_t)elements, words);
         else if (held->isPointerType() || held->isReferenceType()) buffer(held->getPointeeType(), held->isReferenceType(), id, words);
         else words.push_back(n.s("air.indirect_constant")), words.push_back(n.s("air.location_index")), words.push_back(n.i(id)), words.push_back(n.i(1));
         named(words, element, f);

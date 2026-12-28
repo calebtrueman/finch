@@ -94,6 +94,15 @@ soft_memory_remove(const void *start)
         ranges.erase(r);
 }
 
+uint64_t
+soft_memory_left(uint64_t address)
+{
+    auto &[memory_lock, ranges] = memory();
+    std::shared_lock lock(memory_lock);
+    auto r = std::upper_bound(ranges.begin(), ranges.end(), address, [](uint64_t a, auto &b) { return a < b.start; });
+    return r != ranges.begin() && address < (--r)->end ? r->end - address : 0;
+}
+
 std::vector<SoftRange>
 soft_memory_ranges()
 {

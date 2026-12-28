@@ -100,7 +100,7 @@ typedef struct {
 
 /* Handles, for textures, samplers and other objects: what an argument buffer stores
    and gpuResourceID answers. Never 0; one that isn't live is nothing (NULL). */
-enum { SOFT_HANDLE_TEXTURE = 1, SOFT_HANDLE_SAMPLER = 2, SOFT_HANDLE_DEPTH_STENCIL = 3 };
+enum { SOFT_HANDLE_TEXTURE = 1, SOFT_HANDLE_SAMPLER, SOFT_HANDLE_DEPTH_STENCIL, SOFT_HANDLE_COMMANDS, SOFT_HANDLE_RENDER_PIPELINE, SOFT_HANDLE_COMPUTE_PIPELINE };
 uint64_t soft_handle_new(int kind, const void *object);
 void soft_handle_free(uint64_t handle);
 const void *soft_handle_get(uint64_t handle, int kind);
@@ -118,6 +118,8 @@ typedef struct {
    GPU addresses). Outside of it, reads give 0 and writes do nothing. */
 void soft_memory_add(const void *start, size_t length);
 void soft_memory_remove(const void *start);
+/* How many bytes they may reach from an address on. */
+uint64_t soft_memory_left(uint64_t address);
 
 /* --- shaders (bitcode.cpp, program.cpp) --- */
 
@@ -229,6 +231,31 @@ bool soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const S
 void soft_clear(const SoftTarget *target, uint32_t width, uint32_t height, uint32_t layers, const SoftTexel *value);
 /* One sample from several: the mean for colours; for depth and stencil, sample 0, the least or the most (MTLMultisampleDepthResolveFilter). */
 void soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter);
+
+/* --- commands encoded ahead, by the CPU or by shaders (commands.cpp) --- */
+
+enum { SOFT_COMMAND_NONE, SOFT_COMMAND_DRAW, SOFT_COMMAND_DRAW_INDEXED, SOFT_COMMAND_THREADGROUPS, SOFT_COMMAND_THREADS };
+/* All zeros: nothing's done. After it lie the buffers it sets (a vertex function's or a kernel's, then a fragment
+   function's), then lengths of threadgroup memory. */
+typedef struct {
+    uint8_t kind, primitive, index_bytes;
+    uint32_t count, start, instances, base_instance;
+    int32_t base_vertex;
+    uint32_t grid[3], group[3], region[6];               /* (the grid in threadgroups or threads, by the kind) */
+    uint64_t pipeline;                                   /* a handle */
+    uint64_t indices;                                    /* an address */
+} SoftCommand;
+typedef struct { uint64_t address; uint32_t stride; } SoftCommandBinding;       /* (~0: the layout's) */
+typedef struct {
+    uint8_t *base;
+    uint32_t count, stride;                              /* commands, and bytes for each */
+    uint32_t buffers, fragments, threadgroups;           /* how many each can set */
+} SoftCommands;
+static inline SoftCommand *soft_command(const SoftCommands *c, uint64_t i) { return (SoftCommand *)(c->base + i * c->stride); }
+static inline SoftCommandBinding *soft_command_buffers(SoftCommand *c) { return (SoftCommandBinding *)(c + 1); }
+static inline uint32_t *soft_command_threadgroups(const SoftCommands *all, SoftCommand *c) { return (uint32_t *)(soft_command_buffers(c) + all->buffers + all->fragments); }
+void soft_command_reset(const SoftCommands *commands, uint64_t i);
+void soft_command_copy(const SoftCommands *from, uint64_t i, const SoftCommands *to, uint64_t j);
 
 #ifdef __cplusplus
 }

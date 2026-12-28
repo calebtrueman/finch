@@ -487,7 +487,6 @@ struct sampler {
     template <typename... A, typename = enable_if_t<(sizeof...(A) > 0) && !(is_same<A, sampler>::value || ...)>> constexpr sampler(A... a) thread : __v(0) { __sampler_state s; (s.set(a), ...); __v = s.word(); }
 };
 constant __sampler_t *__sampler_of(ulong v) __AIR("finch.sampler") __PURE;
-METAL_FUNC bool is_null_sampler(sampler s) { return s.__v == 0; }
 ''')
 text = '\n'.join(out)
 # (what samplerFrom in ../Soft/program.cpp reads: 0 a border (or zero), 1 the edge, 2 repeats, 3 mirrors)
@@ -803,6 +802,69 @@ for s in ('thread', 'device', 'threadgroup'):
     for op in ('++', '--'):
         w(f'template <typename T> METAL_FUNC constexpr {s} uniform<T> &operator{op}({s} uniform<T> &a) {{ {op}a.__v; return a; }} template <typename T> METAL_FUNC constexpr uniform<T> operator{op}({s} uniform<T> &a, int) {{ return uniform<T>(a.__v{op}, __said()); }}')
 
+# --- commands encoded ahead ---
+OBJECTS = ('command_buffer', 'render_pipeline_state', 'compute_pipeline_state', 'depth_stencil_state')
+w('''enum class primitive_type { point, line, line_strip, triangle, triangle_strip };
+enum class cull_mode { none, front, back };
+enum class winding { clockwise, counterclockwise };
+enum class triangle_fill_mode { fill, lines };
+enum class depth_clip_mode { clip, clamp };''')
+for o in OBJECTS:
+    w(f'struct __{o}_t; struct {o} {{ device __{o}_t *__p;' + (' METAL_INTERNAL size_t size() const thread; METAL_INTERNAL size_t size() const device; METAL_INTERNAL size_t size() const constant;' if o == 'command_buffer' else '') + ' };')
+B = 'device __command_buffer_t *, uint'
+w('uint __size(device __command_buffer_t *) __AIR("air.get_size_command_buffer") __PURE;')
+for s in ('thread', 'device', 'constant'):
+    w(f'METAL_INTERNAL size_t command_buffer::size() const {s} {{ return __size(__p); }}')
+def verb(name, air, types):
+    w(f'void __{name}({B}{"".join(", " + t for t in types)}) __AIR("air.{air}");')
+for kind in ('render', 'compute'):
+    c = f'{kind}_command'
+    verb(f'reset_{kind}', f'reset_{c}', [])
+    verb(f'copy_{kind}', f'copy_{c}', B.split(', '))
+    verb(f'pipeline_{kind}', f'set_pipeline_state_{c}', [f'device __{kind}_pipeline_state_t *'])
+    verb(f'set_barrier_{kind}', f'set_barrier_{c}', []), verb(f'clear_barrier_{kind}', f'clear_barrier_{c}', [])
+    w(f'''struct {c} {{
+    explicit METAL_INTERNAL {c}(command_buffer b, uint i) thread : __b(b.__p), __i(i) {{}}
+    METAL_INTERNAL void reset() thread {{ __reset_{kind}(__b, __i); }}
+    METAL_INTERNAL void copy_command({c} o) thread {{ __copy_{kind}(__b, __i, o.__b, o.__i); }}
+    METAL_INTERNAL void set_{kind}_pipeline_state({kind}_pipeline_state p) thread {{ __pipeline_{kind}(__b, __i, p.__p); }}
+    METAL_INTERNAL void set_barrier() thread {{ __set_barrier_{kind}(__b, __i); }}
+    METAL_INTERNAL void clear_barrier() thread {{ __clear_barrier_{kind}(__b, __i); }}''')
+    late = []
+    for stage in (('vertex', 'fragment') if kind == 'render' else ('kernel',)):
+        for space, p in (('device', 'p1i8'), ('constant', 'p2i8')):
+            strides = ['ulong'] if stage != 'fragment' else []
+            late.append((f'set_{stage}_buffer', f'set_{stage}_buffer_{c}.{p}', [f'const {space} void *'] + strides + ['uint']))
+            w(f'    METAL_INTERNAL void set_{stage}_buffer(const {space} void *p, uint i) thread {{ __set_{stage}_buffer(__b, __i, p, {"~0ul, " if strides else ""}i); }}')
+            if strides:
+                w(f'    METAL_INTERNAL void set_{stage}_buffer(const {space} void *p, size_t stride, uint i) thread {{ __set_{stage}_buffer(__b, __i, p, stride, i); }}')
+    if kind == 'render':
+        late.append(('draw_primitives', f'draw_primitives_{c}', ['uint'] * 5))
+        w('    METAL_INTERNAL void draw_primitives(primitive_type t, uint start, uint count, uint instances, uint base = 0) thread { __draw_primitives(__b, __i, uint(t), start, count, instances, base); }')
+        for space, p in (('device', 'p1'), ('constant', 'p2')):
+            for t, bits in (('ushort', 'i16'), ('uint', 'i32')):
+                late.append(('draw_indexed_primitives', f'draw_indexed_primitives_{c}.{p}{bits}', ['uint', 'uint', f'const {space} {t} *', 'uint', 'uint', 'uint']))
+                w(f'    METAL_INTERNAL void draw_indexed_primitives(primitive_type t, uint count, const {space} {t} *indices, uint instances, uint base_vertex = 0, uint base = 0) thread {{ __draw_indexed_primitives(__b, __i, uint(t), count, indices, instances, base_vertex, base); }}')
+        for name, t in (('cull_mode', 'metal::cull_mode'), ('front_facing_winding', 'winding'), ('triangle_fill_mode', 'metal::triangle_fill_mode'), ('depth_clip_mode', 'metal::depth_clip_mode')):
+            late.append((f'set_{name}', f'set_{name}_{c}', ['uint']))
+            w(f'    METAL_INTERNAL void set_{name}({t} v) thread {{ __set_{name}(__b, __i, uint(v)); }}')
+        late.append(('set_depth_bias', f'set_depth_bias_{c}', ['float'] * 3)), late.append(('set_depth_stencil_state', f'set_depth_stencil_state_{c}', ['device __depth_stencil_state_t *']))
+        w('''    METAL_INTERNAL void set_depth_bias(float bias, float slope, float clamp) thread { __set_depth_bias(__b, __i, bias, slope, clamp); }
+    METAL_INTERNAL void set_depth_stencil_state(depth_stencil_state s) thread { __set_depth_stencil_state(__b, __i, s.__p); }''')
+    else:
+        for name, a, b in (('concurrent_dispatch_threadgroups', 'groups', 'group'), ('concurrent_dispatch_threads', 'threads', 'group'), ('set_stage_in_region', 'origin', 'size')):
+            late.append((name, f'{name}_{c}', ['uint3', 'uint3']))
+            w(f'    METAL_INTERNAL void {name}(uint3 {a}, uint3 {b}) thread {{ __{name}(__b, __i, {a}, {b}); }}')
+        late.append(('set_threadgroup_memory_length', f'set_threadgroup_memory_length_{c}', ['uint', 'uint']))
+        w('    METAL_INTERNAL void set_threadgroup_memory_length(uint length, uint i) thread { __set_threadgroup_memory_length(__b, __i, length, i); }')
+    w('private:\n    device __command_buffer_t *__b;\n    uint __i;\n};')
+    # (what the members call has to come before them)
+    at = max(i for i, line in enumerate(out) if line.startswith(f'struct {c} {{'))
+    text = []
+    for name, air, types in late:
+        text.append(f'void __{name}({B}{"".join(", " + t for t in types)}) __AIR("air.{air}");')
+    out.insert(at, '\n'.join(text))
+
 # --- packed numbers ---
 PACK = [('unorm4x8', 'unorm4x8', 4, 'uint', 'i32'), ('snorm4x8', 'snorm4x8', 4, 'uint', 'i32'), ('unorm2x16', 'unorm2x16', 2, 'uint', 'i32'), ('snorm2x16', 'snorm2x16', 2, 'uint', 'i32'),
         ('unorm10a2', 'unorm.rgb10a2', 4, 'uint', 'i32'), ('unorm565', 'unorm.rgb565', 3, 'ushort', 'i16')]
@@ -828,7 +890,7 @@ def main():
             packed_vector quadgroup raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
             visible_function_table'''.split():
         # (what isn't there yet has no header: asking whether it's there gets the right answer)
-        if name in ('command_buffer', 'imageblocks', 'mesh', 'raytracing', 'tensor', 'visible_function_table'):
+        if name in ('imageblocks', 'mesh', 'raytracing', 'tensor', 'visible_function_table'):
             continue
         with open(f'{where}/metal_{name}', 'w') as f:
             f.write(guard)

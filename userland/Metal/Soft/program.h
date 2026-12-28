@@ -174,6 +174,7 @@ Handler groupHandler(const std::string &name, Element e, bool quad);
 Handler atomicHandler(const std::string &name, Element e);
 Handler packHandler(const std::string &name, bool pack, Element e);
 Handler textureHandler(const TextureOp &op);
+Handler commandHandler(const std::string &name, size_t operands, int64_t &verb);
 Handler loadHandler(uint32_t size), storeHandler(uint32_t size);
 Handler moveHandler(uint32_t size);                          // for the running threads only
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,

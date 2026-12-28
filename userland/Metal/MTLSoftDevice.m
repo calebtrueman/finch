@@ -290,9 +290,4 @@ FinchMTLUnsupported(NSString *what)
 - (id<MTLTexture>)newSharedTextureWithDescriptor:(MTLTextureDescriptor *)d { return nil; }
 - (id<MTLTexture>)newSharedTextureWithHandle:(MTLSharedTextureHandle *)handle { return nil; }
 - (id<MTLRasterizationRateMap>)newRasterizationRateMapWithDescriptor:(MTLRasterizationRateMapDescriptor *)d { return nil; }
-- (id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)d
-                                                       maxCommandCount:(NSUInteger)count options:(MTLResourceOptions)options
-{
-    return nil;
-}
 @end

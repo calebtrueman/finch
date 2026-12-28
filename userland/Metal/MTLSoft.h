@@ -152,6 +152,38 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
 - (SoftProgram *)newProgram:(NSError **)error;
 @end
 
+@interface FinchMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
+@public
+    SoftPipeline *_pipeline;
+    NSUInteger _samples;
+    uint64_t _handle;            /* 0 unless commands encoded ahead may use it */
+}
+@end
+@interface FinchMTLComputePipelineState : NSObject <MTLComputePipelineState> {
+@public
+    FinchMTLProgram *_program;
+    SoftStageIn _stageIn;
+    BOOL _hasStageIn;
+    uint64_t _handle;
+}
+@end
+
+/* --- commands encoded ahead (MTLSoftIndirect.m) --- */
+
+@interface FinchMTLCommands : FinchMTLResource <MTLIndirectCommandBuffer> {
+@public
+    SoftCommands _commands;
+    uint64_t _handle;
+    /* what comes from the encoder that runs them */
+    BOOL _inheritsPipeline, _inheritsBuffers;
+}
+@end
+void FinchMTLSetCommandBuffers(SoftArguments *to, const SoftCommandBinding *from, unsigned count);
+/* Reads which commands to run from a buffer, when it's called; nil where there's no room for that in it. */
+NSRange (^FinchMTLRangeIn(FinchMTLCommandBuffer *owner, id<MTLBuffer> buffer, NSUInteger offset))(void);
+/* Whether a function takes neither textures nor samplers: then such commands may run it. */
+BOOL FinchMTLOnlyBuffers(NSArray *bindings);
+
 /* A library from what a .metallib file has. */
 id<MTLLibrary> FinchMTLLibraryNew(NSData *data, NSError **error);
 

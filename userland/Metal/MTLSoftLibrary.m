@@ -30,6 +30,11 @@ data_type(NSString *name)
 {
     if ([name hasPrefix:@"array<"])
         name = [name substringFromIndex:6];
+    static const struct { const char *name; MTLDataType type; } objects[] = {{"command_buffer", MTLDataTypeIndirectCommandBuffer}, {"render_pipeline_state", MTLDataTypeRenderPipeline},
+        {"compute_pipeline_state", MTLDataTypeComputePipeline}, {"depth_stencil_state", MTLDataTypeDepthStencilState}};
+    for (size_t i = 0; i < sizeof objects / sizeof *objects; i++)
+        if ([name hasPrefix:@(objects[i].name)])
+            return objects[i].type;
     if ([name hasPrefix:@"texture"] || [name hasPrefix:@"depth"])
         return MTLDataTypeTexture;
     if ([name hasPrefix:@"sampler"])
@@ -49,6 +54,22 @@ type_size(MTLDataType type, BOOL align)
         if (data_types[i].type == (int)type)
             return align ? data_types[i].align : data_types[i].size;
     return 0;
+}
+
+/* One letter for what an argument buffer holds. */
+static char
+type_kind(MTLDataType type)
+{
+    switch (type) {
+    case MTLDataTypePointer: return 'b';
+    case MTLDataTypeTexture: return 't';
+    case MTLDataTypeSampler: return 's';
+    case MTLDataTypeIndirectCommandBuffer: return 'i';
+    case MTLDataTypeRenderPipeline: return 'r';
+    case MTLDataTypeComputePipeline: return 'k';
+    case MTLDataTypeDepthStencilState: return 'd';
+    default: return 'c';
+    }
 }
 
 static MTLTextureType
@@ -231,7 +252,7 @@ struct_type(const SoftMeta *info, unsigned base)
             [a setValue:@(MTLDataTypeArray) forKey:@"dataType"];
             [a setValue:@(element) forKey:@"elementType"];
             [a setValue:@(length) forKey:@"arrayLength"];
-            [a setValue:@(element == MTLDataTypeTexture || element == MTLDataTypeSampler ? 0 : size) forKey:@"stride"];
+            [a setValue:@(strchr("tsirkd", type_kind(element)) ? 0 : size) forKey:@"stride"];
             [a setValue:@(*p.kind ? 1 : 0) forKey:@"argumentIndexStride"];
             if (element == MTLDataTypeStruct) a.elementStructType = inner;
             if (element == MTLDataTypeTexture) a.elementTextureReferenceType = inner;
@@ -337,8 +358,18 @@ FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
 
 /* --- argument encoders --- */
 
-typedef struct { unsigned index, count, offset, stride; char kind; const SoftMeta *inner; } Slot;    /* b, t, s or c (a constant) */
+typedef struct { unsigned index, count, offset, stride; char kind; const SoftMeta *inner; } Slot;    /* b, t, s, i (commands), r, k, d (pipelines, depth and stencil) or c (a constant) */
 
+static char
+slot_kind(const char *kind)
+{
+    static const struct { const char *name; char kind; } kinds[] = {{"air.buffer", 'b'}, {"air.indirect_buffer", 'b'}, {"air.texture", 't'}, {"air.sampler", 's'},
+        {"air.command_buffer", 'i'}, {"air.render_pipeline_state", 'r'}, {"air.compute_pipeline_state", 'k'}, {"air.depth_stencil_state", 'd'}};
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
+        if (!strcmp(kinds[i].name, kind))
+            return kinds[i].kind;
+    return 'c';
+}
 @interface FinchMTLArgumentEncoder : NSObject <MTLArgumentEncoder>
 @end
 @implementation FinchMTLArgumentEncoder {
@@ -372,10 +403,10 @@ typedef struct { unsigned index, count, offset, stride; char kind; const SoftMet
             continue;
         }
         Parameter p = parameter(node);
-        BOOL pointer = !strcmp(p.kind, "air.buffer") || !strcmp(p.kind, "air.indirect_buffer");
+        char kind = slot_kind(p.kind);
         unsigned count = length ? length : MAX(p.count, 1u);
         Slot s = {base + p.location, count, from + offset, length ? size : size / count,
-                  pointer ? 'b' : !strcmp(p.kind, "air.texture") ? 't' : !strcmp(p.kind, "air.sampler") ? 's' : 'c', pointer ? p.structure : NULL};
+                  kind, kind == 'b' ? p.structure : NULL};
         [_slots appendBytes:&s length:sizeof s];
     }
 }
@@ -398,9 +429,9 @@ typedef struct { unsigned index, count, offset, stride; char kind; const SoftMet
         return a.index < b.index ? NSOrderedAscending : a.index > b.index ? NSOrderedDescending : NSOrderedSame;
     }];
     for (MTLArgumentDescriptor *a in arguments) {
-        BOOL constant = a.dataType != MTLDataTypeTexture && a.dataType != MTLDataTypeSampler && a.dataType != MTLDataTypePointer;
+        char kind = type_kind(a.dataType);
         unsigned size = 8, align = 8;
-        if (constant) {
+        if (kind == 'c') {
             size = type_size(a.dataType, NO), align = type_size(a.dataType, YES);
             if (!size)
                 return nil;
@@ -408,7 +439,7 @@ typedef struct { unsigned index, count, offset, stride; char kind; const SoftMet
         }
         unsigned count = (unsigned)MAX(a.arrayLength, 1u);
         _length = (_length + align - 1) / align * align;
-        Slot s = {(unsigned)a.index, count, (unsigned)_length, size, a.dataType == MTLDataTypeTexture ? 't' : a.dataType == MTLDataTypeSampler ? 's' : constant ? 'c' : 'b', NULL};
+        Slot s = {(unsigned)a.index, count, (unsigned)_length, size, kind, NULL};
         [_slots appendBytes:&s length:sizeof s];
         _length += (NSUInteger)size * count;
         _alignment = MAX(_alignment, align);
@@ -457,6 +488,24 @@ typedef struct { unsigned index, count, offset, stride; char kind; const SoftMet
 {
     for (NSUInteger i = 0; i < range.length; i++)
         [self setSamplerState:samplers[i] atIndex:range.location + i];
+}
+- (void)setIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)buffer atIndex:(NSUInteger)index { [self set:buffer.gpuResourceID._impl at:index kind:'i']; }
+- (void)setIndirectCommandBuffers:(const id<MTLIndirectCommandBuffer>[])buffers withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setIndirectCommandBuffer:buffers[i] atIndex:range.location + i];
+}
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipeline atIndex:(NSUInteger)index { [self set:pipeline.gpuResourceID._impl at:index kind:'r']; }
+- (void)setRenderPipelineStates:(const id<MTLRenderPipelineState>[])pipelines withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setRenderPipelineState:pipelines[i] atIndex:range.location + i];
+}
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)pipeline atIndex:(NSUInteger)index { [self set:pipeline.gpuResourceID._impl at:index kind:'k']; }
+- (void)setComputePipelineStates:(const id<MTLComputePipelineState>[])pipelines withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setComputePipelineState:pipelines[i] atIndex:range.location + i];
 }
 - (void *)constantDataAtIndex:(NSUInteger)index { return [self at:index kind:'c' slot:NULL]; }
 - (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index

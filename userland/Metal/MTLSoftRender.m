@@ -4,13 +4,6 @@
 
 /* --- pipelines --- */
 
-@interface FinchMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
-@public
-    SoftPipeline *_pipeline;
-    NSUInteger _samples;
-}
-@end
-
 @implementation FinchMTLRenderPipelineState {
     NSString *_label;
     FinchMTLProgram *_vertex, *_fragment;
@@ -57,6 +50,8 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
         wrong = @"no vertex function was given";
     else if (d.tessellationPartitionMode == MTLTessellationPartitionModePow2 && ((FinchMTLFunction *)d.vertexFunction).patchType != MTLPatchTypeNone)
         wrong = @"tessellation isn't supported";
+    else if (!d.rasterizationEnabled && soft_meta_count(soft_meta_at(((FinchMTLFunction *)d.vertexFunction)->_node, 1)))
+        wrong = @"RasterizationEnabled is false but the vertex shader's return type is not void";
     else if (d.maxVertexAmplificationCount > 1)
         wrong = @"vertex amplification isn't supported";
     if (wrong) {
@@ -100,9 +95,21 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     NSArray *fragment = _fragment ? FinchMTLBindings((FinchMTLFunction *)d.fragmentFunction, _fragment->_program) : @[];
     [_reflection setValue:vertex forKey:@"vertexBindings"], [_reflection setValue:vertex forKey:@"vertexArguments"];
     [_reflection setValue:fragment forKey:@"fragmentBindings"], [_reflection setValue:fragment forKey:@"fragmentArguments"];
+    if (_indirect && !(FinchMTLOnlyBuffers(vertex) && FinchMTLOnlyBuffers(fragment))) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorCompileFailure,
+                                   [NSString stringWithFormat:@"%@ shader cannot be used with indirect command buffers", FinchMTLOnlyBuffers(vertex) ? @"Fragment" : @"Vertex"]);
+        return nil;
+    }
+    if (_indirect)
+        _handle = soft_handle_new(SOFT_HANDLE_RENDER_PIPELINE, (__bridge const void *)self);
     return self;
 }
-- (void)dealloc { soft_pipeline_free(_pipeline); }
+- (void)dealloc
+{
+    soft_handle_free(_handle);
+    soft_pipeline_free(_pipeline);
+}
 - (id<MTLDevice>)device { return FinchMTLDevice.shared; }
 - (NSString *)label { return _label; }
 - (NSUInteger)allocatedSize { return 0; }
@@ -120,7 +127,7 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
 - (MTLSize)requiredThreadsPerObjectThreadgroup { return MTLSizeMake(0, 0, 0); }
 - (MTLSize)requiredThreadsPerMeshThreadgroup { return MTLSizeMake(0, 0, 0); }
 - (BOOL)supportIndirectCommandBuffers { return _indirect; }
-- (MTLResourceID)gpuResourceID { return (MTLResourceID){0}; }
+- (MTLResourceID)gpuResourceID { return (MTLResourceID){_handle}; }
 - (MTLShaderValidation)shaderValidation { return MTLShaderValidationDefault; }
 - (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function stage:(MTLRenderStages)stage { return nil; }
 - (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return nil; }
@@ -589,6 +596,51 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
             memcpy(&a, b->_base + offset, sizeof a);
             c->start = a.indexStart, c->count = a.indexCount, c->instances = a.instanceCount, c->base_vertex = a.baseVertex, c->base_instance = a.baseInstance;
           }];
+}
+
+/* What was encoded ahead. */
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
+{
+    [self execute:commands range:^{ return range; }];
+}
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+    [self execute:commands range:FinchMTLRangeIn(_buffer, buffer, offset)];
+}
+- (void)execute:(id<MTLIndirectCommandBuffer>)commands range:(NSRange (^)(void))range
+{
+    FinchMTLCommands *all = (FinchMTLCommands *)commands;
+    if (!all || !range)
+        return;
+    const SoftArguments *vertex = _vertexCopy = _vertexCopy ?: [_buffer copyBytes:&_vertexSet length:sizeof _vertexSet];
+    const SoftArguments *fragment = _fragmentCopy = _fragmentCopy ?: [_buffer copyBytes:&_fragmentSet length:sizeof _fragmentSet];
+    const SoftDrawState *state = _stateCopy = _stateCopy ?: [_buffer copyBytes:&_state length:sizeof _state];
+    FinchMTLRenderPipelineState *own = _pipeline;
+    const SoftTargets *targets = _pass->_targets;
+    __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
+    [_buffer keep:all];
+    [_work addObject:^{
+      const SoftCommands *list = &all->_commands;
+      NSRange r = NSIntersectionRange(range(), NSMakeRange(0, list->count));
+      for (NSUInteger i = r.location; i < NSMaxRange(r); i++) {
+          SoftCommand *c = soft_command(list, i);
+          FinchMTLRenderPipelineState *p = all->_inheritsPipeline ? own : (__bridge FinchMTLRenderPipelineState *)soft_handle_get(c->pipeline, SOFT_HANDLE_RENDER_PIPELINE);
+          if (!p || (c->kind != SOFT_COMMAND_DRAW && c->kind != SOFT_COMMAND_DRAW_INDEXED))
+              continue;
+          SoftArguments v = {}, f = {};
+          if (!all->_inheritsBuffers) {
+              FinchMTLSetCommandBuffers(&v, soft_command_buffers(c), list->buffers);
+              FinchMTLSetCommandBuffers(&f, soft_command_buffers(c) + list->buffers, list->fragments);
+          }
+          SoftDrawCall d = {.primitive = c->primitive, .count = c->count, .instances = c->instances, .start = c->start, .base_instance = c->base_instance};
+          if (c->kind == SOFT_COMMAND_DRAW_INDEXED) {
+              d.index_bytes = c->index_bytes, d.indices = (const uint8_t *)c->indices, d.start = 0, d.base_vertex = c->base_vertex;
+              d.count = (uint32_t)MIN(d.count, soft_memory_left(c->indices) / c->index_bytes);
+          }
+          if (!soft_draw(p->_pipeline, targets, state, all->_inheritsBuffers ? vertex : &v, all->_inheritsBuffers ? fragment : &f, &d))
+              return [buffer failTimedOut];
+      }
+    }];
 }
 
 /* (Draws run one after another, with all of memory there.) */

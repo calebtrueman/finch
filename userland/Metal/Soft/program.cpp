@@ -506,10 +506,21 @@ private:
 
     // --- memory ---
 
+    // (vectors of single bits lie in memory packed: the optimiser makes them of bytes. Metal's own bools are bytes)
+    static bool isPacked(const Type *t) { return t->kind == Type::Vector && t->elements[0]->kind == Type::Int && t->elements[0]->bits == 1; }
+
     Refs load(const Type *t, const Refs &pointer)
     {
         Refs r;
         Place p = place(pointer);
+        if (isPacked(t)) {
+            if (t->count % 8) throw Error("a vector of bits isn't whole bytes");
+            Low *made;
+            uint32_t bytes = (uint32_t)t->count / 8;
+            r = result(loadHandler(1), I8, bytes, bytes, p, Nowhere, Nowhere, &made);
+            made->i.aux = program.caches++;
+            return reinterpreted(r, t);
+        }
         for (auto &l : leaves(t)) {
             Low *made;
             Refs x = result(loadHandler(elementSizes[l.element]), l.element, l.count, l.count, p, Nowhere, Nowhere, &made);
@@ -521,6 +532,7 @@ private:
     void store(const Type *t, const Refs &pointer, const Refs &v)
     {
         size_t at = 0;
+        if (isPacked(t)) throw Error("vectors of bits can't be stored");
         Place p = place(pointer);
         program.writes = true;
         for (auto &l : leaves(t)) {
@@ -1050,6 +1062,19 @@ Lower::call(const Value *v)
         Refs r = result(interpolateAt, to, n, (uint32_t)n * Lanes, pa, pb, Nowhere, &l);
         l->i.imm = where == "center" ? 'c' : where == "centroid" ? 'd' : where == "sample" ? 's' : 'o';
         l->i.imm2 = (name.find("no_perspective") != std::string::npos) | (to == F16) << 1;
+        return r;
+    }
+    if (name.ends_with("_render_command") || name.ends_with("_compute_command") || name.ends_with("_command_buffer")) {
+        int64_t verb = 0;
+        Handler h = commandHandler(name, count, verb);
+        if (!h) throw unsupported(full);
+        std::vector<Place> list;
+        for (size_t i = 0; i < count; i++) list.push_back(place(argument(i)));
+        Refs r;
+        if (v->type->kind != Type::Void) r = result(h, I32, 1, Lanes, Nowhere, Nowhere, Nowhere, &l);
+        else l = &emit(h, Nowhere, Lanes, {}), program.writes = true;
+        l->list = std::move(list);
+        l->i.imm = verb, l->i.imm2 = words.back() == "p1i16" || words.back() == "p2i16" ? 2 : 4;
         return r;
     }
     if (name.find("texture_") != std::string::npos || name.find("depth_") != std::string::npos) return texture(full, v);

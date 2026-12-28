@@ -90,9 +90,9 @@ single apps.
   - [ ] Swift Charts
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
-  - [x] Metal's first GPU family, Common1
-  - [ ] Metal: tessellation and indirect command buffers, for the family Common2; then Mac2, which
-        browsers need for WebGL and WebGPU
+  - [x] Metal's first GPU family, Common1, and indirect command buffers
+  - [ ] Metal: tessellation, for the family Common2; then Mac2, which browsers need for WebGL and
+        WebGPU
   - [ ] Metal fast enough to be on by default; Metal Performance Shaders
   - [x] SpriteKit with physics, particles and tile maps
   - [x] SpriteKit's scene files and packed atlases
