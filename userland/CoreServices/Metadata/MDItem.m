@@ -8,31 +8,13 @@
  * extended attributes, as a download's origin is). Attributes only an importer
  * would provide (titles, authors, ...) are absent. MDItemRef is a CF type.
  */
-#import <Foundation/Foundation.h>
-#include "../CarbonCore/CarbonCore_Finch.h"
+#import "Metadata_Finch.h"
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
+#include <xpc/xpc.h>
 
 #include "MDConstants.inc"
-
-/* CF's runtime class interface (CFRuntime.h, private to CF). */
-typedef struct {
-    CFIndex version;
-    const char *className;
-    void (*init)(CFTypeRef);
-    CFTypeRef (*copy)(CFAllocatorRef, CFTypeRef);
-    void (*finalize)(CFTypeRef);
-    Boolean (*equal)(CFTypeRef, CFTypeRef);
-    CFHashCode (*hash)(CFTypeRef);
-    CFStringRef (*copyFormattingDesc)(CFTypeRef, CFDictionaryRef);
-    CFStringRef (*copyDebugDesc)(CFTypeRef);
-    void (*reclaim)(CFTypeRef);
-    uint32_t (*refcount)(intptr_t, CFTypeRef);
-    uintptr_t requiredAlignment;
-} FinchCFRuntimeClass;
-extern CFTypeID _CFRuntimeRegisterClass(const FinchCFRuntimeClass *cls);
-extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID typeID, CFIndex extraBytes, unsigned char *category);
 
 struct __MDItem {
     uintptr_t isa;
@@ -371,6 +353,20 @@ MDItemsCopyAttributes(CFArrayRef items, CFArrayRef attrNames)
         CFRelease(row);
     }
     return out;
+}
+
+/* Finch keeps no files of what an item's text is: for each item the answer that there is none. */
+void
+MDItemGetCacheFileDescriptors(CFArrayRef items, void (^completion)(CFArrayRef))
+{
+    CFMutableArrayRef none = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0; items && i < CFArrayGetCount(items); i++) {
+        xpc_object_t null = xpc_null_create();
+        CFArrayAppendValue(none, null);
+        xpc_release(null);
+    }
+    completion(none);
+    CFRelease(none);
 }
 
 #pragma mark - SPI apps call (nothing to record without an index)

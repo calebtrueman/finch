@@ -1,0 +1,73 @@
+== expressions
+kMDItemFSName == 'apple.txt': apple.txt
+kMDItemFSName == 'APPLE.TXT': 
+kMDItemFSName == 'APPLE.TXT'c: apple.txt
+kMDItemFSName == '*.txt': Apple Pie.txt apple.txt myBestNote.txt star*.txt
+kMDItemFSName == 'a*'c: Apple Pie.txt apple.txt
+kMDItemFSName == '*pie*'c: Apple Pie.txt
+kMDItemFSName == 'beta*': 
+kMDItemFSName == 'beta*'d: béta.dat
+kMDItemFSName == 'BETA.dat'cd: béta.dat
+kMDItemFSName == 'star\*.txt': star*.txt
+kMDItemFSName == 'Pie*'cw: Apple Pie.txt
+kMDItemFSName == 'Best*'w: myBestNote.txt
+kMDItemFSName == 'est*'w: 
+kMDItemFSName != '*.txt': béta.dat deep er file9 file10 Thing.app
+!(kMDItemFSName == '*.txt'): béta.dat deep er file9 file10 Thing.app
+kMDItemFSSize > 100: Apple Pie.txt béta.dat
+kMDItemFSSize >= 200 && kMDItemFSSize < 3000: Apple Pie.txt
+InRange(kMDItemFSSize, 1, 10): apple.txt file9 file10
+kMDItemFSSize == 1 || kMDItemFSSize == 2: file9 file10
+kMDItemContentTypeTree == 'public.text': Apple Pie.txt apple.txt myBestNote.txt star*.txt
+kMDItemContentType == com.apple.application-bundle: Thing.app
+kMDItemFSContentChangeDate > $time.now(-600): Apple Pie.txt apple.txt béta.dat deep er file9 file10 myBestNote.txt star*.txt Thing.app
+kMDItemFSContentChangeDate > $time.now(600): 
+kMDItemFSCreationDate >= $time.today(-1) && kMDItemFSSize == 3000: béta.dat
+kMDItemFSCreationDate < $time.iso(2020-01-01T00:00:00Z): 
+kMDItemTitle != 'x' && kMDItemFSName == 'file*': file9 file10
+kMDItemTitle == '*': 
+* == 'file9': file9
+false: 
+true && kMDItemFSName == 'file9': file9
+== order
+Apple Pie.txt apple.txt béta.dat file9 file10 myBestNote.txt star*.txt
+star*.txt myBestNote.txt file10 file9 béta.dat apple.txt Apple Pie.txt
+file9 file10 apple.txt béta.dat star*.txt Apple Pie.txt myBestNote.txt
+myBestNote.txt Apple Pie.txt star*.txt béta.dat apple.txt file10 file9
+== values
+apple.txt at 1, not there -1
+size 10, kind not asked for
+sizes 0 1 2 10 50 200 3000
+of size 10: 1, of text: 4
+== within
+subset file9 file10
+items file9
+at most two: 2
+own results mine:file9, mine:file10, second at 1
+== updates
+started 1
+  kMDQueryProgressNotification
+  kMDQueryDidFinishNotification
+Apple Pie.txt apple.txt myBestNote.txt star*.txt
+  update: added [new.txt] removed [], now Apple Pie.txt apple.txt myBestNote.txt new.txt star*.txt
+  update: added [] removed [(gone)], now Apple Pie.txt apple.txt new.txt star*.txt
+held back: Apple Pie.txt apple.txt (gone) star*.txt
+  update: added [] removed [(gone)], now Apple Pie.txt apple.txt star*.txt
+stopped: Apple Pie.txt apple.txt star*.txt
+== a queue
+started 1
+  kMDQueryProgressNotification
+  kMDQueryDidFinishNotification
+file9 file10
+== labels
+made 1, the same again 1, kept in the test's folder 1
+Important, test.kind, Private
+renamed 1 to Urgent; read-only 0
+by uuid 1, by name 1, kinds test.kind
+set 1, on it 1
+  kMDQueryProgressNotification
+  kMDQueryDidFinishNotification
+labelled: file9
+removed 1, on it 0, again 0
+deleted 1, kind test.kind, again 0
+cache files: 2

@@ -123,8 +123,8 @@ attributes_of(struct stat *st)
     NSMutableArray *_prefixes;          /* relative path of each level */
     NSString *_current;
     NSDictionary *_currentAttributes;
-    BOOL _skipDescendants, _skipHidden, _noRecursion, _urls;
-    NSURL *_rootURL;
+    BOOL _skipDescendants, _skipHidden, _skipPackages, _noRecursion, _urls, _postOrder, _isPost;
+    NSURL *_rootURL;                    /* what relative URLs are relative to; nil for whole ones */
 }
 @end
 
@@ -166,15 +166,44 @@ entries(NSString *dir)
     [super dealloc];
 }
 
+/* Go to an item of the folder, and what's returned for it. */
+- (id)visit:(NSString *)relative postOrder:(BOOL)postOrder
+{
+    struct stat st;
+    NSString *full = [_root stringByAppendingPathComponent:relative];
+    [relative retain];
+    [_currentAttributes release];
+    _currentAttributes = lstat([full fileSystemRepresentation], &st) == 0 ? [attributes_of(&st) retain] : nil;
+    [_current release];
+    _current = relative;
+    _isPost = postOrder;
+    if (!_urls)
+        return relative;
+    BOOL directory = [self atDirectory];
+    return _rootURL ? [NSURL fileURLWithPath:relative isDirectory:directory relativeToURL:_rootURL] : [NSURL fileURLWithPath:full isDirectory:directory];
+}
+
+- (BOOL)atDirectory { return [[_currentAttributes objectForKey:NSFileType] isEqualToString:NSFileTypeDirectory]; }
+
+- (BOOL)atPackage
+{
+    NSNumber *package = nil;
+    NSURL *url = [NSURL fileURLWithPath:[_root stringByAppendingPathComponent:_current] isDirectory:YES];
+    return [url getResourceValue:&package forKey:NSURLIsPackageKey error:NULL] && [package boolValue];
+}
+
 - (id)nextObject
 {
     /* Descend into the last directory returned, unless told not to. */
-    if (_current && !_skipDescendants && !_noRecursion &&
-        [[_currentAttributes objectForKey:NSFileType] isEqualToString:NSFileTypeDirectory]) {
-        NSArray *names = entries([_root stringByAppendingPathComponent:_current]);
+    if (_current && !_isPost && [self atDirectory]) {
+        BOOL descend = !_skipDescendants && !_noRecursion && !(_skipPackages && [self atPackage]);
+        NSArray *names = descend ? entries([_root stringByAppendingPathComponent:_current]) : nil;
         if (names) {
             [_stack addObject:[[names mutableCopy] autorelease]];
             [_prefixes addObject:_current];
+        } else if (_postOrder) {
+            _skipDescendants = NO;
+            return [self visit:_current postOrder:YES];
         }
     }
     _skipDescendants = NO;
@@ -185,24 +214,18 @@ entries(NSString *dir)
             _current = nil;
             return nil;
         }
+        NSString *prefix = [[[_prefixes lastObject] retain] autorelease];
         if ([level count] == 0) {
             [_stack removeLastObject];
             [_prefixes removeLastObject];
+            if (_postOrder && [_stack count])
+                return [self visit:prefix postOrder:YES];
             continue;
         }
         NSString *name = [[[level objectAtIndex:0] retain] autorelease];
         [level removeObjectAtIndex:0];
         if (_skipHidden && [name hasPrefix:@"."]) continue;
-        NSString *prefix = [_prefixes lastObject];
-        NSString *rel = [prefix length] ? [prefix stringByAppendingPathComponent:name] : name;
-        struct stat st;
-        NSString *full = [_root stringByAppendingPathComponent:rel];
-        [_currentAttributes release];
-        _currentAttributes = lstat([full fileSystemRepresentation], &st) == 0 ? [attributes_of(&st) retain] : nil;
-        [_current release];
-        _current = [rel retain];
-        if (_urls) return [NSURL fileURLWithPath:full isDirectory:[[_currentAttributes objectForKey:NSFileType] isEqualToString:NSFileTypeDirectory]];
-        return rel;
+        return [self visit:[prefix length] ? [prefix stringByAppendingPathComponent:name] : name postOrder:NO];
     }
 }
 
@@ -229,7 +252,7 @@ entries(NSString *dir)
 - (NSUInteger)level { return [_stack count]; }
 - (void)skipDescendents { _skipDescendants = YES; }
 - (void)skipDescendants { _skipDescendants = YES; }
-- (BOOL)isEnumeratingDirectoryPostOrder { return NO; }
+- (BOOL)isEnumeratingDirectoryPostOrder { return _isPost; }
 
 @end
 
@@ -320,6 +343,10 @@ entries(NSString *dir)
     e->_urls = YES;
     e->_skipHidden = (mask & NSDirectoryEnumerationSkipsHiddenFiles) != 0;
     e->_noRecursion = (mask & NSDirectoryEnumerationSkipsSubdirectoryDescendants) != 0;
+    e->_skipPackages = (mask & NSDirectoryEnumerationSkipsPackageDescendants) != 0;
+    e->_postOrder = (mask & NSDirectoryEnumerationIncludesDirectoriesPostOrder) != 0;
+    if (mask & NSDirectoryEnumerationProducesRelativePathURLs)
+        e->_rootURL = [[NSURL fileURLWithPath:[url path] isDirectory:YES] retain];
     return (NSDirectoryEnumerator *)e;
 }
 

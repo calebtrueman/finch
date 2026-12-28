@@ -105,7 +105,7 @@ EOF
 build CarbonCore 1383.2.1 1 com.apple.CoreServices.CarbonCore 1333 1333 English -licucore
 build OSServices 1141.1 1 com.apple.CoreServices.OSServices 1141.1 1141.1 English "$(sub CarbonCore)" -framework SystemConfiguration
 build FSEvents 1413.100.6 1 com.apple.CoreServices.FSEvents 1413.100.6 1413.100.6 English
-build Metadata 2418.4.13 1 com.apple.Metadata 26.4 2418.4.13.404 English "$(sub CarbonCore)" -framework Foundation -lobjc
+build Metadata 2418.4.13 1 com.apple.Metadata 26.4 2418.4.13.404 English "$(sub CarbonCore)" "$(sub FSEvents)" -framework Foundation -lobjc
 build LaunchServices 1141.1 1 com.apple.LaunchServices 1141.1 1141.1 en \
     "$(sub CarbonCore)" "$(sub Metadata)" -framework Foundation -framework UniformTypeIdentifiers -lobjc
 # (HIToolbox links to it for its _FinchAE* calls, which the umbrella's SDK stub doesn't have)

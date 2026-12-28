@@ -159,3 +159,24 @@ ever made; calls on one say `paramErr`, macOS's answer for a channel that
 isn't there. `finch-speech-synthesis-test` compares this and the constants
 with Apple's without making a sound. What works only with a voice (speaking,
 phonemes, dictionaries, properties) is open until there is an engine.
+
+Metadata has no index either, so `MDQuery` walks what it's to search
+(`MDQuery.m`) and asks each item for the attributes in the expression
+(`MDExpression.m`): exact, but a search of the whole computer takes as long as
+reading its folders. Hidden files and the insides of packages are left out.
+Live updates watch the folders that were walked, 512 at most; as Finch's
+FSEvents tells of folders only, a file whose contents alone change is noticed
+with the next change beside it. `kMDItemTextContent` finds nothing, and there
+is no relevance. `MDSchema` has the public attributes with macOS's types and
+names, no descriptions, and its lists for a type of content follow the groups
+of Apple's documentation, not macOS's own lists. `MDLabel` keeps private
+labels in `~/Library/Metadata/Labels.plist`, has none from label bundles, and
+its notifications stay in the process.
+
+`finch-metadata-query-test` compares with Apple's what works without an index:
+which strings are expressions, a query's own state, an empty search, the
+schema, and labels where there are none. What a search finds, updates and new
+labels are in `finch-metadata-query-finch-test`, whose expected output is
+written from Apple's documentation and **unconfirmed**: the Mac it was written
+on had no working Spotlight index. To confirm it, run the test's search part
+on a Mac with one.

@@ -2030,6 +2030,21 @@ all: $(OUT)/finch-speech-synthesis-test
 $(OUT)/finch-speech-synthesis-test: speech-synthesis-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -o $@ $<
 
+# MDQuery, MDSchema and MDLabel without an index (diff Apple's and Finch's).
+all: $(OUT)/finch-metadata-query-test
+$(OUT)/finch-metadata-query-test: metadata-query-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -framework CoreServices -o $@ $<
+
+# What MDQuery finds, updates and labels (Finch only: metadata-query-finch-test.expected).
+all: $(OUT)/finch-metadata-query-finch-test
+$(OUT)/finch-metadata-query-finch-test: metadata-query-finch-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -framework CoreServices -o $@ $<
+
+# -enumeratorAtURL:'s options (diff Apple's and Finch's).
+all: $(OUT)/finch-directory-enumerator-test
+$(OUT)/finch-directory-enumerator-test: directory-enumerator-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -o $@ $<
+
 # Collation keys: how they compare, beside the texts themselves (diff Apple's and Finch's).
 all: $(OUT)/finch-collation-keys-test
 $(OUT)/finch-collation-keys-test: collation-keys-test.c
