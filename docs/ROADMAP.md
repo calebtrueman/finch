@@ -5,7 +5,7 @@ with nothing of Apple's closed in it. The way there is to have a whole system th
 from early on, and to replace its closed parts one at a time, using the originals to know
 what correct behaviour is.
 
-**As of 2026-12-27.** This page is the plan and the present state. It's updated with every
+**As of 2026-12-28.** This page is the plan and the present state. It's updated with every
 batch of work that lands, and `tools/check-docs.py` checks its figures. What was done when,
 with the test that showed it, up to October is in [ROADMAP-LOG.md](ROADMAP-LOG.md), and after that in the
 commits. [STACK.md](STACK.md) shows what the system is made of.
@@ -113,7 +113,8 @@ single apps.
 - [x] The 19 apps whose imports are all there start in the VM
 - [x] Scripted tasks for Calculator, TextEdit, Stickies, Script Editor, Terminal, Grapher, Digital
       Color Meter, Console, Magnifier and ColorSync Utility
-- [ ] Electron apps: windows free of tearing (fixed; to be confirmed in the VM), then VS Code and Chrome
+- [x] An Electron app's window, drawn whole and free of tearing in the VM
+- [ ] Electron apps that end when asked to quit; then VS Code and Chrome
 - [ ] Recorded tasks for every app of the [1.0 set](APPS.md#the-10-app-set): open, edit, save, reopen, copy, print
 
 ### Desktop ([Fieldwork](design/FIELDWORK.md))
