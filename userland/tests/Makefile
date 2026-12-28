@@ -1888,6 +1888,11 @@ $(OUT)/finch-avwriter-sound-test: avwriter-sound-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
 
+all: $(OUT)/finch-avfragment-test
+$(OUT)/finch-avfragment-test: avfragment-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreMedia -framework Foundation -framework UniformTypeIdentifiers
+
 all: $(OUT)/finch-avsoundfile-test
 $(OUT)/finch-avsoundfile-test: avsoundfile-test.m avsoundfile.h audiocodec-he.h
 	@mkdir -p $(OUT)

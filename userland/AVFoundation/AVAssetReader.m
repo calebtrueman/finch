@@ -47,7 +47,7 @@ marker(CMTime pts, CFStringRef key, CFTypeRef value)
 {
     CMSampleTimingInfo t = {kCMTimeZero, pts, kCMTimeInvalid};
     CMSampleBufferRef sb = NULL;
-    CMSampleBufferCreate(NULL, NULL, true, NULL, NULL, NULL, 0, 1, &t, 0, NULL, &sb);
+    CMSampleBufferCreate(NULL, NULL, true, NULL, NULL, NULL, 0, CMTIME_IS_VALID(pts), &t, 0, NULL, &sb);
     if (sb && key)
         CMSetAttachment(sb, key, value, kCMAttachmentMode_ShouldPropagate);
     return sb;
@@ -204,6 +204,14 @@ media_time(AVFTrack *t, int64_t value)
     AVFTrack *stored = segments.count == 1 ? segments[0]->track : nil;
     if (stored && stored->readsWhole && ![_ftrack isKindOfClass:AVCompositionTrack.class])
         segments[0]->source = segments[0]->target = CMTimeRangeMake(kCMTimeZero, media_time(stored, (int64_t)stored->mediaDuration));
+    AVFSegment *last = segments.lastObject;
+    if (last && last->track && (last->track->skipped || last->track->hidden) && ![_ftrack isKindOfClass:AVCompositionTrack.class]) {
+        /* (what's read is what the edit says) */
+        CMTime more = media_time(last->track, last->track->hidden);
+        last->source.start = CMTimeAdd(last->source.start, media_time(last->track, last->track->skipped));
+        last->source.duration = CMTimeAdd(last->source.duration, more);
+        last->target.duration = CMTimeAdd(last->target.duration, more);
+    }
     _segments = AVFSegmentsInRange(segments, range);
     if (_settings && !_video)
         [self _finchSetUpConverter];
@@ -213,6 +221,9 @@ media_time(AVFTrack *t, int64_t value)
 - (CMTime)_finchEnd
 {
     CMTime end = CMTimeRangeGetEnd(_ftrack.timeRange);
+    AVFSegment *last = _wholeAsset ? _segments.lastObject : nil;
+    if (last && last->track && last->track->hidden)
+        end = CMTimeRangeGetEnd(last->target);
     if (!CMTIME_IS_POSITIVE_INFINITY(_range.duration) && CMTimeCompare(CMTimeRangeGetEnd(_range), end) < 0)
         end = CMTimeRangeGetEnd(_range);
     return end;
@@ -265,6 +276,13 @@ displayed(AVFSegment *s, const AVFSample *sample)
            CMTimeCompare(media_time(s->track, pts + sample->duration), s->source.start) > 0;
 }
 
+/* A file that is cut short is read up to where it ends. */
+- (void)_finchStopShort
+{
+    _segment = _segments.count;
+    _ended = YES;
+}
+
 /* The samples to read for a segment: those it shows, and what they are decoded from. */
 - (void)_finchFindSamplesOf:(AVFSegment *)s
 {
@@ -295,6 +313,10 @@ displayed(AVFSegment *s, const AVFSample *sample)
     if (!shown && disposable)
         return;
     CMBlockBufferRef block = block_of(AVFDataOfSample(t, &s, s.size, segment->data), s.offset, s.size);
+    if (!block && !s.file) {
+        [self _finchStopShort];
+        return;
+    }
     CMTime pts = media_time(t, s.decodeTime + s.compositionOffset);
     CMSampleTimingInfo timing = {media_time(t, s.duration), pts, _reorders || t->hasDependencies ? media_time(t, s.decodeTime) : kCMTimeInvalid};
     size_t size = s.size;
@@ -358,6 +380,8 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     AVFTrack *t = segment->track;
     size_t first = 0, end = t->sampleCount;
     CMTime stop = CMTimeRangeGetEnd(segment->source);
+    if (t->implied) /* (the file's length counted it) */
+        stop = CMTimeAdd(stop, media_time(t, t->implied));
     while (first + 1 < end && CMTimeCompare(media_time(t, AVFSampleAt(t, first).decodeTime + AVFSampleAt(t, first).duration), segment->source.start) <= 0)
         first++;
     while (end > first + 1 && CMTimeCompare(media_time(t, AVFSampleAt(t, end - 1).decodeTime), stop) >= 0)
@@ -366,12 +390,20 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
         end = t->sampleCount; /* (what follows the sound is cut off, not left out) */
     CMFormatDescriptionRef format = description_of(t, AVFSampleAt(t, first).description);
     FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
-    BOOL refreshes = codec == kAudioFormatMPEG4AAC || codec == kAudioFormatOpus || codec == kAudioFormatMPEGLayer3;
+    BOOL low = codec == kAudioFormatMPEG4AAC_LD || codec == kAudioFormatMPEG4AAC_ELD;
+    BOOL refreshes = low || codec == kAudioFormatMPEG4AAC || codec == kAudioFormatOpus || codec == kAudioFormatMPEGLayer3;
     const AudioStreamBasicDescription *fullest = refreshes ? AVFFullestFormat(format) : NULL;
     int refresh = fullest && (fullest->mFormatID == kAudioFormatMPEG4AAC_HE || fullest->mFormatID == kAudioFormatMPEG4AAC_HE_V2) ? 3 : 1;
+    if (t->rolls)
+        refresh = t->rolls;
     if (refreshes) {
         /* from the start of the media, when that is where the edit starts too */
-        int64_t priming = t->editCount && t->edits[0].mediaTime > 0 ? t->edits[0].mediaTime : 0;
+        size_t edit = t->editCount > 1 && t->edits[0].mediaTime < 0; /* (after an empty one) */
+        int64_t priming = t->editCount && t->edits[edit].mediaTime > 0 ? t->edits[edit].mediaTime : 0;
+        if (!t->gapless && !t->soundFile && AVFAACPriming(codec))
+            priming = MIN(priming, AVFAACPriming(codec));
+        if (t->skipped) /* (with all of the packets that it's in) */
+            priming = (priming + 1023) / 1024 * 1024 - 1;
         if (CMTimeCompare(segment->source.start, media_time(t, priming)) <= 0)
             first = 0;
         else
@@ -382,8 +414,24 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
         size_t n = 1, bytes = head.size;
         for (AVFSample next; at + n < end; bytes += next.size, n++) {
             next = AVFSampleAt(t, at + n);
-            if (next.description != head.description || full_batch(t, &head, &next))
+            if (next.description != head.description || (!t->soundFile && next.offset != head.offset + bytes) || next.file != head.file || full_batch(t, &head, &next))
                 break;
+        }
+        BOOL cut = NO;
+        for (size_t i = 0; i < n && !cut; i++) {
+            const AVFSample s = AVFSampleAt(t, at + i);
+            if (!s.file && !AVFDataOfSample(t, &s, s.size, segment->data)) {
+                n = i, end = at + i;
+                cut = YES;
+                [self _finchStopShort];
+            }
+        }
+        if (cut && !n)
+            return;
+        if (cut) {
+            bytes = 0;
+            for (size_t i = 0; i < n; i++)
+                bytes += AVFSampleAt(t, at + i).size;
         }
         CMBlockBufferRef block = NULL;
         if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, &block) != noErr)
@@ -402,8 +450,17 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
         CMTime over = media_time(t, AVFSampleAt(t, at + n - 1).decodeTime + AVFSampleAt(t, at + n - 1).duration);
         CMSampleBufferRef buffer = NULL;
         format = description_of(t, AVFSampleAt(t, at).description);
-        CMSampleTimingInfo timing = {media_time(t, AVFSampleAt(t, at).duration), pts, pts};
-        CMSampleBufferCreateReady(NULL, block, format, (CMItemCount)n, 1, &timing, (CMItemCount)n, sizes.bytes, &buffer);
+        /* (one time for all, unless some last longer than others) */
+        NSMutableData *times = [NSMutableData dataWithLength:n * sizeof(CMSampleTimingInfo)];
+        CMSampleTimingInfo *timing = times.mutableBytes;
+        BOOL alike = YES;
+        for (size_t i = 0; i < n; i++) {
+            AVFSample s = AVFSampleAt(t, at + i);
+            timing[i].duration = media_time(t, s.duration);
+            timing[i].presentationTimeStamp = timing[i].decodeTimeStamp = media_time(t, s.decodeTime);
+            alike &= s.duration == head.duration;
+        }
+        CMSampleBufferCreateReady(NULL, block, format, (CMItemCount)n, alike ? 1 : (CMItemCount)n, timing, (CMItemCount)n, sizes.bytes, &buffer);
         CFRelease(block);
         if (!buffer)
             return;
@@ -418,7 +475,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
             CFNumberRef packetsToRefresh = CFNumberCreate(NULL, kCFNumberIntType, &refresh);
             CMSetAttachment(buffer, kCMSampleBufferAttachmentKey_GradualDecoderRefresh, packetsToRefresh, kCMAttachmentMode_ShouldPropagate);
             CFRelease(packetsToRefresh);
-            CMSetAttachment(buffer, CFSTR("IsGradualDecoderRefreshAuthoritative"), t->hasRollGroups ? kCFBooleanTrue : kCFBooleanFalse,
+            CMSetAttachment(buffer, CFSTR("IsGradualDecoderRefreshAuthoritative"), t->rolls ? kCFBooleanTrue : kCFBooleanFalse,
                             kCMAttachmentMode_ShouldPropagate);
         }
         if (_queuedAny && at == first) {
@@ -548,6 +605,11 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     CMSampleBufferRef empty = marker(end, kCMSampleBufferAttachmentKey_EmptyMedia, kCFBooleanTrue);
     if (_video || !_wholeAsset)
         [self _finchSetAttachment:kCMSampleBufferAttachmentKey_PermanentEmptyMedia on:empty];
+    if (whole && whole->implied) { /* (at the end of the media itself) */
+        [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:CMTimeRangeGetEnd(_segments[0]->source)];
+        CFRelease(empty);
+        return YES;
+    }
     [_queue addObject:(__bridge_transfer id)empty];
     if (whole && whole->gapless)
         [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:media_time(whole, (int64_t)whole->mediaDuration)];

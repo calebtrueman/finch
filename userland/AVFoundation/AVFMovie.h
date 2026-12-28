@@ -90,12 +90,16 @@ typedef struct {
     NSMutableArray<NSData *> *oldSamples; /* outgrown, and maybe still being read */
     uint64_t totalBytes;
     BOOL hasDependencies;  /* the samples' dependencies are in the file */
-    BOOL hasRollGroups;    /* and how many packets its decoder needs to start */
+    int rolls;             /* and how many packets its decoder needs to start; 0: it isn't */
     BOOL soundFile, readsWhole, endsEmpty; /* of a sound file (AVFSoundFile.m): reading isn't cut to the edit; ends in an empty marker */
     float dataRate;        /* what a stream's first frame says; else 0 */
     BOOL gapless;          /* its edit is iTunes' note of the frames an encoder added */
+    uint32_t implied;      /* or what an AAC encoder is known to add: this many frames */
+    int64_t skipped, hidden; /* an edit counted from after those is read this much later, and is this much longer, than it's said to be */
     AVFEdit *edits;
     size_t editCount;
+    CMTime grown;          /* how long the last edit (or the track, without any) lasts with the movie's fragments; else invalid */
+    CMTime grownMedia;     /* and the same in the media's scale */
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
     NSMutableArray<NSString *> *trackAssociationTypes;
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *trackReferences;
@@ -119,7 +123,12 @@ typedef struct {
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
     BOOL soundFile;        /* not a movie: a file of sound (AVFSoundFile.m) */
     BOOL precise;          /* and its times are exact */
+    BOOL takesFragments;   /* it says there may be some ('mvex') */
+    uint32_t fragments;    /* and how many were read */
+    CMTime grown;          /* how long it lasts with them; else invalid */
+    CMTime durationHint;   /* what it says it will last ('mehd'); else invalid */
 }
+- (CMTime)lasts;
 /* Read from the file's bytes; nil, with *error, if they aren't a movie. */
 + (instancetype)movieWithData:(NSData *)data error:(NSError **)error;
 /* From a file, whose references to others may be relative to it. */
@@ -129,6 +138,8 @@ typedef struct {
 @interface AVFMovie (SoundFile)
 + (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url precise:(BOOL)precise error:(NSError **)error;
 @end
+/* What an AAC encoder adds before the sound: 0 for a format that isn't AAC. */
+uint32_t AVFAACPriming(FourCharCode format);
 /* Whether files with an extension are read as sound files (whatever they hold). */
 BOOL AVFIsSoundFileExtension(NSString *extension);
 

@@ -93,8 +93,23 @@ read_audio_specific_config(const UInt8 *p, size_t n, AudioStreamBasicDescription
 {
     if (n < 2)
         return;
-    uint32_t bits = get16(p);
-    uint32_t object = bits >> 11, freqIndex = (bits >> 7) & 0xF, channels = (bits >> 3) & 0xF;
+    uint64_t bits = 0; /* the first eight bytes */
+    for (size_t i = 0; i < 8; i++)
+        bits = bits << 8 | (i < n ? p[i] : 0);
+    uint32_t object = (uint32_t)(bits >> 59);
+    bits <<= 5;
+    if (object == 31) {
+        object = 32 + (uint32_t)(bits >> 58);
+        bits <<= 6;
+    }
+    uint32_t freqIndex = (uint32_t)(bits >> 60);
+    bits <<= 4;
+    if (freqIndex == 15) {
+        a->mSampleRate = (double)(bits >> 40);
+        bits <<= 24;
+    }
+    uint32_t channels = (uint32_t)(bits >> 60);
+    bits <<= 4;
     static const double rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
     if (freqIndex < 13)
         a->mSampleRate = rates[freqIndex];
@@ -110,7 +125,8 @@ read_audio_specific_config(const UInt8 *p, size_t n, AudioStreamBasicDescription
     if (channels)
         a->mChannelsPerFrame = channels;
     *channelConfig = channels;
-    a->mFramesPerPacket = (bits & 0x4) ? 960 : 1024;
+    bool shorter = bits >> 63, low = object == 23 || object == 39;
+    a->mFramesPerPacket = shorter ? (low ? 480 : 960) : low ? 512 : 1024;
 }
 
 /* An MPEG-4 descriptor's length (one to four bytes, seven bits each). */

@@ -5,7 +5,8 @@
  * 'ftyp', 'moov' with 'mvhd', each 'trak' ('tkhd', 'edts'/'elst', 'mdia' with 'mdhd',
  * 'hdlr' and the sample table: 'stsd', 'stts', 'ctts', 'stss', 'stsc', 'stsz'/'stz2',
  * 'stco'/'co64'), 'udta' and 'meta' ('keys' and 'ilst', in QuickTime's and iTunes'
- * forms). Sample descriptions become CoreMedia format descriptions; QuickTime's legacy
+ * forms), and the fragments after it ('mvex', and each 'moof' with its 'traf's and
+ * 'trun's). Sample descriptions become CoreMedia format descriptions; QuickTime's legacy
  * constant-bit-rate audio tables (a "sample" per frame) are read as frames of the
  * description's size. Sizes of 1 (64-bit) and 0 (to the end) are honoured; anything
  * malformed ends the box it's in.
@@ -548,6 +549,17 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime, const uint16_t *files,
     }
 }
 
+/* How many packets before one its decoder starts with ('sgpd' of 'roll'). */
+static void
+read_roll(AVFTrack *t, Span group)
+{
+    size_t entries = group.n >= 1 && group.p[0] ? 16 : 12;
+    if (group.n < entries + 2 || be32(group.p + 4) != 'roll' || !be32(group.p + entries - 4) || t->rolls)
+        return;
+    int distance = (int16_t)be16(group.p + entries);
+    t->rolls = distance < 0 ? -distance : 1;
+}
+
 static AVFTrack *
 read_track(Span trak, bool quickTime, NSURL *url)
 {
@@ -687,8 +699,8 @@ read_track(Span trak, bool quickTime, NSURL *url)
                 Span groups = stbl, group;
                 uint32_t kind;
                 while (next_box(&groups, &kind, &group))
-                    if (kind == 'sgpd' && group.n >= 8 && be32(group.p + 4) == 'roll')
-                        t->hasRollGroups = YES;
+                    if (kind == 'sgpd')
+                        read_roll(t, group);
                 read_sample_table(t, stbl, quickTime, files.bytes, fileCount);
             }
         }
@@ -706,6 +718,305 @@ read_track(Span trak, bool quickTime, NSURL *url)
     if (find_box(trak, 'udta', &udta))
         read_udta(udta, t->userData);
     return t;
+}
+
+#pragma mark - Fragments
+
+typedef struct {
+    uint32_t trackID, description, duration, size, flags;
+} FragmentDefaults;
+
+/* Samples a fragment adds to a track, from *at on (which moves on past them); false: it's malformed. */
+static bool
+read_run(AVFTrack *t, Span trun, const FragmentDefaults *defaults, uint64_t base, uint64_t *at)
+{
+    if (trun.n < 8)
+        return false;
+    uint32_t flags = be32(trun.p) & 0xFFFFFF, count = be32(trun.p + 4), first = defaults->flags;
+    const uint8_t *p = trun.p + 8, *end = trun.p + trun.n;
+    size_t row = 4 * (!!(flags & 0x100) + !!(flags & 0x200) + !!(flags & 0x400) + !!(flags & 0x800));
+    if ((size_t)(end - p) < 4u * (!!(flags & 1) + !!(flags & 4)))
+        return false;
+    if (flags & 1)
+        *at = base + (uint64_t)(int64_t)(int32_t)be32(p), p += 4;
+    if (flags & 4)
+        first = be32(p), p += 4;
+    if ((row && count > (size_t)(end - p) / row) || t->sampleCount + count > UINT32_MAX)
+        return false;
+    if (!count)
+        return true;
+    /* (a run that says nothing of its samples could claim any number of them) */
+    if (!row && count > 1u << 24)
+        return false;
+    if (t->sampleCount + count > t->sampleRoom) {
+        size_t room = MAX(t->sampleCount + count, t->sampleRoom * 2);
+        AVFSample *more = realloc(t->samples, room * sizeof *more);
+        if (!more)
+            return false;
+        t->samples = more, t->sampleRoom = room;
+    }
+    AVFSample *s = t->samples + t->sampleCount;
+    uint32_t chunk = t->sampleCount ? s[-1].chunkIndex + 1 : 1;
+    int64_t time = (int64_t)t->mediaDuration;
+    uint64_t from = *at;
+    for (uint32_t i = 0; i < count; i++) {
+        s[i] = (AVFSample){.offset = *at, .size = defaults->size, .duration = defaults->duration, .decodeTime = time,
+                           .description = defaults->description - 1, .chunkOffset = from, .chunkIndex = chunk, .chunkSampleIndex = i,
+                           .chunkSampleCount = count, .chunkHasUniformSampleSizes = !(flags & 0x200)};
+        uint32_t sampleFlags = i ? defaults->flags : first;
+        if (flags & 0x100)
+            s[i].duration = be32(p), p += 4;
+        if (flags & 0x200)
+            s[i].size = be32(p), p += 4;
+        if (flags & 0x400)
+            sampleFlags = be32(p), p += 4;
+        if (flags & 0x800)
+            s[i].compositionOffset = (int32_t)be32(p), p += 4;
+        s[i].sync = !(sampleFlags & 0x10000);
+        s[i].dependency = (uint8_t)(sampleFlags >> 20);
+        t->hasDependencies |= s[i].dependency != 0;
+        time += s[i].duration;
+        *at += s[i].size;
+        t->totalBytes += s[i].size;
+    }
+    for (uint32_t i = 0; i < count; i++)
+        s[i].chunkLength = *at - from;
+    t->sampleCount += count;
+    t->mediaDuration = (uint64_t)time;
+    return true;
+}
+
+/* A movie fragment, whose box is at an offset in the file. */
+static bool
+read_fragment(AVFMovie *m, Span moof, uint64_t offset, const FragmentDefaults *defaults, size_t count, uint32_t *sequence)
+{
+    Span mfhd, traf;
+    if (!find_box(moof, 'mfhd', &mfhd) || mfhd.n < 8)
+        return false;
+    /* one that doesn't follow the last belongs to something else */
+    uint32_t number = be32(mfhd.p + 4);
+    if (m->fragments && number != *sequence + 1)
+        return false;
+    /* nothing of it counts if a track isn't in the movie */
+    uint32_t type;
+    for (Span s = moof; next_box(&s, &type, &traf);) {
+        Span tfhd;
+        size_t k = 0;
+        if (type != 'traf')
+            continue;
+        if (!find_box(traf, 'tfhd', &tfhd) || tfhd.n < 8)
+            return false;
+        while (k < count && defaults[k].trackID != be32(tfhd.p + 4))
+            k++;
+        if (k == count)
+            return false;
+    }
+    uint64_t end = offset; /* of the data of the 'traf' before */
+    for (Span s = moof; next_box(&s, &type, &traf);) {
+        Span tfhd, run;
+        if (type != 'traf')
+            continue;
+        find_box(traf, 'tfhd', &tfhd);
+        uint32_t flags = be32(tfhd.p) & 0xFFFFFF, trackID = be32(tfhd.p + 4);
+        FragmentDefaults d = {0};
+        for (size_t k = 0; k < count; k++)
+            if (defaults[k].trackID == trackID)
+                d = defaults[k];
+        AVFTrack *t = nil;
+        for (AVFTrack *each in m->tracks)
+            if (each->trackID == trackID)
+                t = each;
+        const uint8_t *p = tfhd.p + 8;
+        if (tfhd.n < 8 + 8u * !!(flags & 1) + 4u * (!!(flags & 2) + !!(flags & 8) + !!(flags & 0x10) + !!(flags & 0x20)))
+            return false;
+        uint64_t base = flags & 0x20000 ? offset : end;
+        if (flags & 1)
+            base = be64(p), p += 8;
+        if (flags & 2)
+            d.description = be32(p), p += 4;
+        if (flags & 8)
+            d.duration = be32(p), p += 4;
+        if (flags & 0x10)
+            d.size = be32(p), p += 4;
+        if (flags & 0x20)
+            d.flags = be32(p), p += 4;
+        if (!t || !d.description || d.description > t->formatDescriptions.count)
+            return false;
+        Span group;
+        if (find_box(traf, 'sgpd', &group))
+            read_roll(t, group);
+        uint64_t at = base;
+        for (Span rest = traf; next_box(&rest, &type, &run);)
+            if (type == 'trun' && !read_run(t, run, &d, base, &at))
+                return false;
+        end = at;
+    }
+    *sequence = number;
+    m->fragments++;
+    return true;
+}
+
+/* false: it doesn't say what the fragments of a track take for granted. */
+static bool
+read_fragments(AVFMovie *m, Span moov, NSData *data)
+{
+    Span mvex, body;
+    uint32_t type, sequence = 0;
+    if (!find_box(moov, 'mvex', &mvex))
+        return true;
+    m->takesFragments = YES;
+    Span mehd;
+    if (find_box(mvex, 'mehd', &mehd) && mehd.n >= 8 && m->timescale)
+        m->durationHint = CMTimeMake(mehd.p[0] == 1 && mehd.n >= 12 ? (int64_t)be64(mehd.p + 4) : be32(mehd.p + 4), (int32_t)m->timescale);
+    size_t count = 0;
+    FragmentDefaults *defaults = calloc(m->tracks.count + 1, sizeof *defaults);
+    for (Span s = mvex; next_box(&s, &type, &body);)
+        if (type == 'trex' && body.n >= 24 && count < m->tracks.count)
+            defaults[count++] = (FragmentDefaults){be32(body.p + 4), be32(body.p + 8), be32(body.p + 12), be32(body.p + 16), be32(body.p + 20)};
+    if (count < m->tracks.count) {
+        free(defaults);
+        return false;
+    }
+    Span file = {data.bytes, data.length};
+    const uint8_t *start = file.p;
+    bool found = false;
+    /* (samples that a broken movie or one that is being written doesn't have yet stay out of reach) */
+    while (next_box(&file, &type, &body)) {
+        const uint8_t *box = body.p - 8;
+        if (type == 'moov' && found)
+            break;
+        found |= type == 'moov';
+        if (type == 'moof' && found && !read_fragment(m, body, (uint64_t)(box - start), defaults, count, &sequence))
+            break;
+    }
+    free(defaults);
+    if (!m->fragments)
+        return true;
+    CMTime longest = kCMTimeZero;
+    for (AVFTrack *t in m->tracks) {
+        /* (pictures out of order may be shown after the last that is decoded would be) */
+        int64_t ends = (int64_t)t->mediaDuration;
+        for (size_t i = t->sampleCount; t->samples && i-- > 0 && i + 64 > t->sampleCount;)
+            ends = MAX(ends, t->samples[i].decodeTime + t->samples[i].compositionOffset + (int64_t)t->samples[i].duration);
+        CMTime lasts = kCMTimeZero;
+        int32_t scale = (int32_t)(t->timescale ?: 600);
+        if (!t->editCount) {
+            t->grown = lasts = CMTimeMake(ends, scale);
+        } else {
+            AVFEdit *last = &t->edits[t->editCount - 1];
+            for (size_t i = 0; i + 1 < t->editCount; i++)
+                lasts = CMTimeAdd(lasts, CMTimeMake(t->edits[i].duration, (int32_t)m->timescale));
+            CMTime whole = CMTimeMake(ends - last->mediaTime, scale), before = CMTimeMake(last->duration, (int32_t)m->timescale);
+            if (last->mediaTime >= 0 && last->rate == 1 && CMTimeCompare(whole, before) > 0) {
+                /* what comes after the part in the movie is added to it, in a scale that fits both */
+                t->grown = last->duration ? CMTimeAdd(before, CMTimeSubtract(whole, before)) : whole;
+                t->grownMedia = whole;
+                last->duration = CMTimeConvertScale(whole, (int32_t)m->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+                lasts = CMTimeAdd(lasts, t->grown);
+            } else {
+                lasts = CMTimeAdd(lasts, before);
+            }
+        }
+        t->duration = (uint64_t)CMTimeConvertScale(lasts, (int32_t)m->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+        m->duration = MAX(m->duration, t->duration);
+        if (t->editCount) /* (edits are in the movie's scale) */
+            lasts = CMTimeMake((int64_t)t->duration, (int32_t)m->timescale);
+        if (CMTimeCompare(lasts, longest) > 0)
+            longest = lasts;
+    }
+    m->grown = longest;
+    return true;
+}
+
+uint32_t
+AVFAACPriming(FourCharCode format)
+{
+    switch (format) {
+    case kAudioFormatMPEG4AAC: case kAudioFormatMPEG4AAC_HE: case kAudioFormatMPEG4AAC_HE_V2:
+        return 2112;
+    case kAudioFormatMPEG4AAC_LD:
+        return 512;
+    case kAudioFormatMPEG4AAC_ELD:
+        return 256;
+    }
+    return 0;
+}
+
+/* AAC starts with what its encoder needed, also where no edit says so. */
+static uint32_t
+implied_priming(AVFTrack *t)
+{
+    if (t->handler != 'soun' || t->editCount || !t->formatDescriptions.count)
+        return 0;
+    return AVFAACPriming(CMFormatDescriptionGetMediaSubType((__bridge CMFormatDescriptionRef)t->formatDescriptions[0]));
+}
+
+/* Nor does an edit that comes without a roll group: it counts from after that. Yet what Apple's say of it is that it starts
+   there at the earliest, and that it's as much shorter as it said it started before. */
+static bool
+skip_before_edit(AVFMovie *m, AVFTrack *t)
+{
+    if (t->handler != 'soun' || !t->editCount || t->rolls || t->gapless || !t->formatDescriptions.count || !m->timescale || !t->timescale)
+        return false;
+    AVFEdit *last = &t->edits[t->editCount - 1];
+    int64_t priming = AVFAACPriming(CMFormatDescriptionGetMediaSubType((__bridge CMFormatDescriptionRef)t->formatDescriptions[0]));
+    if (!priming || last->mediaTime < 0 || last->rate != 1)
+        return false;
+    int64_t shown = MAX(last->mediaTime, priming);
+    t->hidden = shown - last->mediaTime;
+    t->skipped = last->mediaTime + priming - shown;
+    last->mediaTime = shown;
+    if (!t->hidden)
+        return false;
+    CMTime less = CMTimeMake(t->hidden, (int32_t)t->timescale);
+    CMTime lasts = CMTimeSubtract(CMTIME_IS_VALID(t->grown) ? t->grown : CMTimeMake(last->duration, (int32_t)m->timescale), less);
+    if (CMTimeCompare(lasts, kCMTimeZero) < 0)
+        lasts = kCMTimeZero;
+    t->grown = lasts;
+    t->grownMedia = CMTIME_IS_VALID(t->grownMedia) ? CMTimeSubtract(t->grownMedia, less) : lasts;
+    int64_t before = (int64_t)t->duration - last->duration;
+    last->duration = CMTimeConvertScale(lasts, (int32_t)m->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    t->duration = (uint64_t)(before + last->duration);
+    return true;
+}
+
+static void
+skip_priming(AVFMovie *m)
+{
+    bool any = false;
+    for (AVFTrack *t in m->tracks) {
+        any |= skip_before_edit(m, t);
+        uint32_t priming = implied_priming(t);
+        if (!priming || !m->timescale || !t->timescale || t->mediaDuration <= priming)
+            continue;
+        uint64_t before = priming * (uint64_t)m->timescale / t->timescale;
+        uint64_t lasts = t->duration > before ? t->duration - before : 0;
+        t->edits = calloc(1, sizeof *t->edits);
+        t->edits[0] = (AVFEdit){(int64_t)lasts, priming, 1};
+        t->editCount = 1;
+        t->gapless = YES;
+        t->implied = priming;
+        t->duration = lasts;
+        if (CMTIME_IS_VALID(t->grown))
+            t->grown = CMTimeSubtract(t->grown, CMTimeMake(priming, (int32_t)t->timescale));
+        any = true;
+    }
+    if (!any)
+        return;
+    m->duration = 0;
+    CMTime longest = kCMTimeZero;
+    for (AVFTrack *t in m->tracks) {
+        m->duration = MAX(m->duration, t->duration);
+        CMTime lasts = CMTimeMake((int64_t)t->duration, (int32_t)m->timescale);
+        if (CMTIME_IS_VALID(t->grown)) {
+            lasts = t->grown;
+            for (size_t i = 0; i + 1 < t->editCount; i++)
+                lasts = CMTimeAdd(lasts, CMTimeMake(t->edits[i].duration, (int32_t)m->timescale));
+        }
+        if (CMTimeCompare(lasts, longest) > 0)
+            longest = lasts;
+    }
+    m->grown = longest;
 }
 
 /* iTunes' note of the frames an encoder put before and after the sound, for files without an edit that says so. */
@@ -734,6 +1045,8 @@ read_gapless(AVFMovie *m, AVFTrack *t)
 }
 
 @implementation AVFMovie
+
+- (CMTime)lasts { return CMTIME_IS_VALID(grown) ? grown : CMTimeMake((int64_t)duration, (int32_t)(timescale ? timescale : 600)); }
 
 + (instancetype)movieWithData:(NSData *)data error:(NSError **)error { return [self movieWithData:data URL:nil error:error]; }
 
@@ -806,6 +1119,12 @@ read_gapless(AVFMovie *m, AVFTrack *t)
         read_meta(meta, m->metadata);
     if (m->tracks.count == 1)
         read_gapless(m, m->tracks[0]);
+    if (!read_fragments(m, moov, data)) {
+        if (error)
+            *error = not_a_movie();
+        return nil;
+    }
+    skip_priming(m);
     (void)fixed0230;
     return m;
 }

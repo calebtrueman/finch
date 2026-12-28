@@ -339,7 +339,7 @@ so the first packet is looked into; one channel is then taken to be parametric s
 (`audiocodec-he-test`). After a seek the replicated half may differ from Apple's, as noise does.
 
 Open: encoding HE-AAC; xHE-AAC; more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
-encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3 and
+encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; AC-3 and
 iLBC; tags in the info dictionary; `ExtAudioFileWriteAsync`.
 
 ## 2026-12-27: sound files as assets
@@ -403,7 +403,7 @@ pictures keep the colours they were given, where macOS moves them a little; the 
 an M4A exported again stay.
 
 Open: the HEVC and ProRes presets (they aren't listed as compatible; asked for, they fail with
-"encoder not found"), the animation tool in exports, AMR files from the writer, fragmented movies.
+"encoder not found"), the animation tool in exports, AMR files from the writer.
 
 ### Sound files from the writer
 
@@ -421,6 +421,26 @@ grow past 4 GB, and audio that isn't page-aligned. `avwriter-sound-test` and `au
 Different on purpose: a CAF file of coded sound says how much of it is lead-in and tail, where macOS's
 packet table counts that as sound; six channels nobody laid out go to stereo as the first two, where
 macOS puts them all on the left. Open: AMR, HE-AAC encoding.
+
+### Movies in fragments
+
+Movies whose samples are in `moof` boxes are read (`AVFMovie.m`) as macOS reads them: fragments count
+until one is out of order, names a track that isn't there or comes after a second `moov`; a movie with
+`mvex` but no defaults for a track isn't a movie. A track lasts as long as its fragments make it, and
+one with sound says so after what its encoder added. `AVFragmentedAsset`, `AVFragmentedMovie`, their
+tracks and their minders (`AVFragmentedAsset.m`) look at the file again at an interval and post what
+changed. AAC without a roll group counts its edits from after the 2112 frames an encoder adds.
+
+`AVAssetWriter` writes them (`AVFFragments.m`). With a `movieFragmentInterval` the file is a movie from
+the first interval on, and in the end one movie without fragments. A writer made for a content type gives
+its delegate segments, for HTTP Live Streaming or as CMAF, at an interval (its encoder starts a segment
+with a key frame) or when flushed, with reports of what's in them. Stored pictures come out in the same
+bytes as on macOS; `avfragment-test` compares that, the reports, the reading, the minders and every
+refusal.
+
+Different on purpose: a minded asset's tracks take on the new length, where macOS's keep the old one
+until they're asked for again. How sound is divided into chunks beside pictures is Finch's own. Stored
+AAC in an M4A has an edit list, where macOS writes iTunes' note of the frames before and after.
 
 ## 2026-12-27: Movies that are edited
 
@@ -440,8 +460,7 @@ goes into it, where macOS uses a track that isn't shown; a movie made from data 
 can't be referred to (macOS says yes and then reads nothing); copying without storage gives an error
 with its NO; sound is copied to the sample, not by the quarter of a second.
 
-Open: samples and codecs that MPEG-4 can't hold aren't converted; fragmented movies
-(`AVFragmentedMovie`) aren't minded.
+Open: samples and codecs that MPEG-4 can't hold aren't converted.
 
 ## 2026-12-27: ScreenCaptureKit records
 

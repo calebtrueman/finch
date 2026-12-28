@@ -13,16 +13,22 @@
  *     otherwise), at the size the settings ask for; audio as linear PCM, AAC, Apple Lossless or
  *     FLAC by AudioToolbox; inputs without settings write the samples they're given as they are,
  *     and follow the edits and trims an asset reader's stored samples come with.
- *   - The movie's timescale is the largest of its media's, 600 at least (or movieTimeScale);
+ *   - The movie's timescale is 600, or the largest of the sound it encodes (or movieTimeScale);
  *     video media has 600, audio its sample rate. Media starts at its first sample; when that
  *     plays, after an encoder's priming and in the session's time, is the edit list's. A video
  *     sample lasts until the next; the last until the session's end (or as long as the one
  *     before). About a second of a track goes into the file at a time.
+ *     (half a second where there are several).
+ *   - With a movie fragment interval, the movie so far is in the file after the first, and what comes
+ *     after that is added a fragment at a time (AVFFragments.m); in the end it's one movie again.
+ *     A writer made for a content type gives its delegate segments instead, for HTTP Live Streaming.
  *   - WAVE, AIFF, AIFC and CAF files are AudioToolbox's (AVFSoundOutput.m).
  * HEVC and ProRes have no encoder: settings that ask for them can't be applied. AMR isn't written.
  */
 #import "AVFBoxes.h"
 #import "AVFInternal.h"
+#import "AVFMovie.h"
+#import "AVFWriting.h"
 #import "AVFTimeline.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreVideo/CoreVideo.h>
@@ -30,17 +36,6 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #pragma mark - Inputs
-
-typedef struct {
-    uint64_t offset;         /* in the chunk until that is written, then in the file */
-    uint32_t size, count;    /* count > 1: a run of frames of the same size (PCM) */
-    int64_t pts, dts;        /* media timescale */
-    uint32_t duration;       /* per sample; 0: until the next */
-    uint32_t chunk;
-    uint32_t description;    /* which of the track's, from 0 */
-    BOOL sync;
-    uint8_t dependency;      /* as in 'sdtp'; 0: not known */
-} AVFWrittenSample;
 
 /* A piece of a track: media from source on, played from target on, for a duration (invalid: as long as the media). */
 @interface AVFWrittenEdit : NSObject {
@@ -69,6 +64,24 @@ typedef struct {
 - (NSData *)_finchTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
                     sessionEnd:(CMTime)end quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences
                      duration:(int64_t *)durationOut;
+- (NSData *)_finchEmptyTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale
+                   trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences edit:(int64_t)edit;
+- (NSData *)_finchTakenTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
+                         quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences
+                          duration:(int64_t *)durationOut;
+- (void)_finchPutChunkOf:(AVFFragmentTrack *)part from:(size_t)first at:(uint64_t)offset;
+- (void)_finchForgetSamples;
+- (size_t)_finchPending;
+- (BOOL)_finchWaits;
+- (size_t)_finchPendingBefore:(CMTime)time;
+- (size_t)_finchPendingUntilSyncAt:(CMTime)time shownAt:(CMTime *)shown;
+- (CMTime)_finchStart;
+- (int64_t)_finchFirstPictureOffset;
+- (int64_t)_finchFirstOffset;
+- (NSArray<NSArray *> *)_finchTake:(size_t)count part:(AVFFragmentTrack *)part sessionEnd:(CMTime)end;
+- (AVFFragmentDefaults)_finchDefaults;
+- (int64_t)_finchShift;
+- (BOOL)_finchHasFormat;
 @end
 
 @interface AVAssetWriter ()
@@ -77,10 +90,21 @@ typedef struct {
 - (AVFSoundOutput *)_finchSoundOutputWithFormat:(CMFormatDescriptionRef)format;
 - (BOOL)_finchSoundFile;
 - (BOOL)_finchQuickTime;
+- (BOOL)_finchFragments;
+- (BOOL)_finchSampleAdded;
+- (BOOL)_finchInterleaves;
+- (BOOL)_finchStartsSegmentAt:(CMTime)time after:(CMTime)before;
 - (int16_t)_finchAlternateGroupForInput:(AVAssetWriterInput *)input;
 - (NSDictionary<NSString *, NSArray<NSNumber *> *> *)_finchTrackReferencesForInput:(AVAssetWriterInput *)input
                                                                           trackIDs:(NSDictionary<NSValue *, NSNumber *> *)trackIDs;
 @end
+
+static NSArray<AVFileType> *
+writer_types(void)
+{
+    return @[ AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP,
+              AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat ];
+}
 
 static uint32_t
 codec_of(NSDictionary *settings)
@@ -316,7 +340,10 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
 
     NSMutableData *_samples;            /* AVFWrittenSample */
     NSMutableData *_chunk;              /* samples not in the file yet: about a second of them */
-    size_t _chunkFirst;
+    size_t _chunkFirst;                 /* (in fragments: the first sample that isn't in one, whose data starts the chunk) */
+    BOOL _rolls;                        /* packets that need the one before them, and say so */
+    CMTime _lastPicture;
+    int64_t _shift;                     /* what the movie's table adds to when pictures are shown */
     uint32_t _chunks;
     int64_t _chunkStart;
     int64_t _audioAt;                   /* audio written, media timescale */
@@ -324,7 +351,7 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
 
     NSMutableArray<AVFWrittenEdit *> *_edits;
     int64_t _base, _next;               /* where the piece of stored media being written starts, and where the next can */
-    CMTime _pieceTime, _pieceDecodeTime;
+    CMTime _pieceTime, _pieceDecodeTime, _decodeStart;
     BOOL _newPiece;
     CMTime _audioOut, _audioMedia;      /* where the last stored audio ended */
 
@@ -379,7 +406,7 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
         _descriptions = [NSMutableArray array];
         _edits = [NSMutableArray array];
         _fassociations = [NSMutableDictionary dictionary];
-        _audioOut = _audioMedia = kCMTimeInvalid;
+        _audioOut = _audioMedia = _lastPicture = _decodeStart = kCMTimeInvalid;
         _newPiece = YES;
     }
     return self;
@@ -411,7 +438,19 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
 - (BOOL)expectsMediaDataInRealTime { return _realTime; }
 - (void)setExpectsMediaDataInRealTime:(BOOL)flag { _realTime = flag; }
 - (CMTimeScale)mediaTimeScale { return _timescale; }
-- (void)setMediaTimeScale:(CMTimeScale)mediaTimeScale { _timescale = mediaTimeScale; }
+- (void)setMediaTimeScale:(CMTimeScale)mediaTimeScale
+{
+    if (_fwriter && _fwriter.status != AVAssetWriterStatusUnknown)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriterInput setMediaTimeScale:] Cannot call method when status is %ld", (long)_fwriter.status];
+    if (mediaTimeScale < 0)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriterInput setMediaTimeScale:] invalid parameter not satisfying: mediaTimeScale >= 0"];
+    if (mediaTimeScale && self._finchAudio)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriterInput setMediaTimeScale:] Cannot set a non-default media time scale on an asset writer input "
+                           @"with media type AVMediaTypeAudio"];
+    _timescale = mediaTimeScale;
+}
 - (CGAffineTransform)transform { return _transform; }
 - (void)setTransform:(CGAffineTransform)transform { _transform = transform; }
 - (float)preferredVolume { return _volume; }
@@ -452,6 +491,9 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     [self willChangeValueForKey:@"readyForMoreMediaData"];
     _finished = YES;
     [self didChangeValueForKey:@"readyForMoreMediaData"];
+    AVAssetWriter *w = _fwriter;
+    if (w._finchFragments && w.status == AVAssetWriterStatusWriting) /* (nothing waits for it any more) */
+        [self _finchFlush] && [w _finchSampleAdded];
 }
 
 - (void)requestMediaDataWhenReadyOnQueue:(dispatch_queue_t)queue usingBlock:(void (^)(void))block
@@ -545,9 +587,12 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     return llround(CMTimeGetSeconds(t) / speed * [self _finchTimescale]);
 }
 
+/* A second of a track is stored together; half of one where there are several. */
+- (int64_t)_finchChunkLength { return MAX([self _finchTimescale] / (_fwriter._finchInterleaves ? 2 : 1), 1); }
+
 - (BOOL)_finchWriteChunk
 {
-    if (!_chunk.length)
+    if (!_chunk.length || _fwriter._finchFragments)
         return YES;
     AVAssetWriter *w = _fwriter;
     uint64_t at = 0;
@@ -573,7 +618,16 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
             [self _finchFail:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil])];
         return sound && !status;
     }
-    int64_t second = [self _finchTimescale];
+    if (_fwriter._finchFragments) {
+        @synchronized(_fwriter) {
+            s.offset = _chunk.length;
+            s.description = _description;
+            [_chunk appendBytes:bytes length:length];
+            [_samples appendBytes:&s length:sizeof s];
+        }
+        return [_fwriter _finchSampleAdded];
+    }
+    int64_t second = [self _finchChunkLength];
     const AVFWrittenSample *last = _samples.length ? (const AVFWrittenSample *)_samples.bytes + _samples.length / sizeof s - 1 : NULL;
     BOOL full = self._finchAudio ? s.dts + (int64_t)s.duration * s.count - _chunkStart > second : s.dts - _chunkStart >= second;
     if (_chunk.length && (full || (last && last->description != _description)) && ![self _finchWriteChunk])
@@ -612,7 +666,9 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     edit->source = source;
     edit->duration = kCMTimeInvalid;
     edit->rate = 1;
-    [_edits addObject:edit];
+    @synchronized(_fwriter) {
+        [_edits addObject:edit];
+    }
     return edit;
 }
 
@@ -742,8 +798,11 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     } else {
         OSStatus status = _encoder ? noErr : [self _finchSetUpEncoder];
         __block BOOL written = YES;
+        /* (a segment starts with a picture that needs no other) */
+        NSDictionary *options = [_fwriter _finchStartsSegmentAt:pts after:_lastPicture] ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES} : nil;
+        _lastPicture = pts;
         if (!status)
-            status = VTCompressionSessionEncodeFrameWithOutputHandler(_encoder, scaled, pts, kCMTimeInvalid, NULL, NULL,
+            status = VTCompressionSessionEncodeFrameWithOutputHandler(_encoder, scaled, pts, kCMTimeInvalid, (__bridge CFDictionaryRef)options, NULL,
                                                                       ^(OSStatus result, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
                 written = !result && (!sample || [self _finchAppendEncoded:sample]);
             });
@@ -955,6 +1014,7 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
             return [self _finchFail:AVFError(AVErrorEncodeFailed, [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil])];
         if (!packets)
             break;
+        _rolls = _outFormat.mFormatID == kAudioFormatMPEG4AAC;
         AVFWrittenSample s = {.pts = _audioAt, .dts = _audioAt, .sync = YES, .count = 1};
         if (pcm) {
             s.size = _outFormat.mBytesPerFrame, s.count = packets, s.duration = 1;
@@ -1091,6 +1151,29 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
     }
 }
 
+/* The first of sound's packets says whether they need the one before. In a file, AAC that says nothing of what its encoder
+   added gets as much before it: its first packet, over again. */
+- (BOOL)_finchStartStoredAudio:(CMSampleBufferRef)sample packets:(const AudioStreamPacketDescription *)packets size:(size_t)size
+{
+    if (!_written || CMFormatDescriptionGetMediaSubType(_written) != kAudioFormatMPEG4AAC)
+        return YES;
+    CFTypeRef refresh = CMGetAttachment(sample, CFSTR("IsGradualDecoderRefreshAuthoritative"), NULL);
+    _rolls = refresh && CFEqual(refresh, kCFBooleanTrue);
+    if (_rolls || !_fwriter.outputURL || CMGetAttachment(sample, kCMSampleBufferAttachmentKey_TrimDurationAtStart, NULL))
+        return YES;
+    NSData *data = bytes_of(sample);
+    size_t from = packets ? (size_t)packets[0].mStartOffset : 0, length = packets ? packets[0].mDataByteSize : size;
+    if (!length || from + length > data.length)
+        return YES;
+    for (uint32_t k = 0; k < (AVFAACPriming(kAudioFormatMPEG4AAC) + 1023) / 1024; k++) {
+        AVFWrittenSample s = {.count = 1, .size = (uint32_t)length, .sync = YES, .duration = 1024, .pts = _audioAt, .dts = _audioAt};
+        _audioAt += s.duration;
+        if (![self _finchWrite:(const uint8_t *)data.bytes + from length:length sample:s])
+            return NO;
+    }
+    return YES;
+}
+
 - (BOOL)_finchAppendStored:(CMSampleBufferRef)sample
 {
     CMItemCount n = CMSampleBufferGetNumSamples(sample);
@@ -1108,6 +1191,8 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
     size_t packetBytes = 0;
     if (audio) {
         CMSampleBufferGetAudioStreamPacketDescriptionsPtr(sample, &packets, &packetBytes);
+        if (!_stored && ![self _finchStartStoredAudio:sample packets:packets size:size[0]])
+            return NO;
         [self _finchFollowStoredAudio:sample at:_audioAt];
     }
     const AudioStreamBasicDescription *a = audio && _written ? CMAudioFormatDescriptionGetStreamBasicDescription(_written) : NULL;
@@ -1144,15 +1229,19 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
                 _newPiece = NO;
                 _base = _next;
                 AVFWrittenEdit *edit = _edits.lastObject;
-                if (!edit || CMTIME_IS_VALID(edit->duration))
-                    edit = [self _finchEditAt:pts source:_base];
-                else
-                    edit->source = _base + [self _finchMediaTime:_pieceTime at:speed] - [self _finchMediaTime:pts at:speed];
+                if (!edit || CMTIME_IS_VALID(edit->duration)) {
+                    CMTime out = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+                    edit = [self _finchEditAt:CMTIME_IS_NUMERIC(out) && !speeds ? out : pts source:0];
+                    _pieceTime = pts;
+                }
+                /* (media starts where its first picture is decoded) */
+                edit->source = _base + [self _finchMediaTime:_pieceTime at:speed] - [self _finchMediaTime:dts at:speed];
                 edit->rate = 1;
-                _pieceTime = pts;
                 _pieceDecodeTime = dts;
+                if (!CMTIME_IS_VALID(_decodeStart))
+                    _decodeStart = dts;
             }
-            s.pts = _base + [self _finchMediaTime:pts at:speed] - [self _finchMediaTime:_pieceTime at:speed];
+            s.pts = _base + [self _finchMediaTime:pts at:speed] - [self _finchMediaTime:_pieceDecodeTime at:speed];
             s.dts = _base + [self _finchMediaTime:dts at:speed] - [self _finchMediaTime:_pieceDecodeTime at:speed];
             if (CMTIME_IS_NUMERIC(timing.duration) && timing.duration.value > 0)
                 s.duration = (uint32_t)[self _finchMediaTime:timing.duration at:speed];
@@ -1217,14 +1306,180 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
     return [sound closeWithPriming:[self _finchPriming] frames:_framesIn * _outFormat.mSampleRate / MAX(_inFormat.mSampleRate, 1)];
 }
 
-#pragma mark The track
+#pragma mark Fragments
 
-- (NSData *)_finchSampleTableQuickTime:(BOOL)quickTime durations:(const uint32_t *)durations shift:(int64_t)shift mediaEnd:(int64_t)mediaEnd
+/* When a time in the media is, in the movie. */
+- (CMTime)_finchTimeOf:(int64_t)media
+{
+    AVFWrittenEdit *edit = _edits.firstObject;
+    for (AVFWrittenEdit *each in _edits)
+        if (each->source <= media)
+            edit = each;
+    CMTimeScale scale = [self _finchTimescale];
+    if (!edit)
+        return CMTimeMake(media, scale);
+    CMTime past = CMTimeMake(media - edit->source, scale);
+    return CMTimeAdd(edit->target, edit->rate == 1 ? past : CMTimeMultiplyByFloat64(past, 1 / edit->rate));
+}
+
+- (const AVFWrittenSample *)_finchPendingSamples { return (const AVFWrittenSample *)_samples.bytes + _chunkFirst; }
+- (size_t)_finchPending { return _samples.length / sizeof(AVFWrittenSample) - _chunkFirst; }
+- (BOOL)_finchWaits { return !_finished; }
+- (BOOL)_finchHasFormat { return _written || _hint; }
+- (int64_t)_finchShift { return _shift; }
+
+/* The first that something is heard (or seen) of. */
+- (AVFWrittenEdit *)_finchFirstEdit
+{
+    for (AVFWrittenEdit *edit in _edits)
+        if (!edit->empty && (!CMTIME_IS_NUMERIC(edit->duration) || edit->duration.value > 0))
+            return edit;
+    return _edits.firstObject;
+}
+
+/* When a sample counts as being, for where a fragment ends: pictures in the order they're decoded in, and in segments
+   sound as if its encoder had added nothing before it. */
+- (CMTime)_finchTimeOfSample:(const AVFWrittenSample *)s
+{
+    CMTimeScale scale = [self _finchTimescale];
+    const AVFWrittenSample *first = _samples.bytes;
+    AVFWrittenEdit *plays = [self _finchFirstEdit];
+    if (self._finchAudio)
+        return plays ? CMTimeAdd(plays->target, CMTimeMake(s->dts - (_fwriter.outputURL ? plays->source : 0), scale)) : CMTimeMake(s->dts, scale);
+    /* (what the first was said to be decoded at, which needn't fit where it's shown) */
+    return CMTimeAdd(CMTIME_IS_NUMERIC(_decodeStart) ? _decodeStart : [self _finchTimeOf:first->pts], CMTimeMake(s->dts - first->dts, scale));
+}
+
+/* How many samples come before a time; NSNotFound: there may be more yet. */
+- (size_t)_finchPendingBefore:(CMTime)time
+{
+    const AVFWrittenSample *s = [self _finchPendingSamples];
+    size_t n = [self _finchPending];
+    for (size_t i = 0; i < n; i++)
+        if (CMTimeCompare([self _finchTimeOfSample:&s[i]], time) >= 0)
+            return i;
+    return NSNotFound;
+}
+
+/* The same, up to the first picture from a time on that needs no other. */
+- (size_t)_finchPendingUntilSyncAt:(CMTime)time shownAt:(CMTime *)shown
+{
+    const AVFWrittenSample *s = [self _finchPendingSamples];
+    size_t n = [self _finchPending];
+    for (size_t i = 1; i < n; i++)
+        if (s[i].sync && CMTimeCompare(*shown = [self _finchTimeOf:s[i].pts], time) >= 0)
+            return i;
+    return NSNotFound;
+}
+
+/* When the first sample is decoded, which may be before the movie starts. */
+- (CMTime)_finchStart
+{
+    const AVFWrittenSample *s = _samples.bytes;
+    return CMTimeSubtract([self _finchTimeOf:s->pts], CMTimeMake(s->pts - s->dts, [self _finchTimescale]));
+}
+
+/* How long after that it's shown (or heard). */
+- (int64_t)_finchFirstPictureOffset
+{
+    const AVFWrittenSample *s = _samples.bytes;
+    return s->pts - s->dts;
+}
+
+- (int64_t)_finchFirstOffset
+{
+    const AVFWrittenSample *s = _samples.bytes;
+    AVFWrittenEdit *plays = [self _finchFirstEdit];
+    return s->pts - s->dts + (plays ? plays->source - s->pts : 0);
+}
+
+- (AVFFragmentDefaults)_finchDefaults
 {
     const AVFWrittenSample *s = _samples.bytes;
     size_t n = _samples.length / sizeof *s;
+    return (AVFFragmentDefaults){n > 1 && s[1].dts > s[0].dts && !self._finchAudio ? (uint32_t)(s[1].dts - s[0].dts) : s[0].duration, s[0].size,
+                                 AVFFragmentFlags(&s[n > 1])};
+}
+
+/* The next samples, for a fragment: what it says of them, and their chunks (when each starts, its data and where it
+   starts in the samples). They count as written from then on. */
+- (NSArray<NSArray *> *)_finchTake:(size_t)count part:(AVFFragmentTrack *)part sessionEnd:(CMTime)end
+{
+    AVFWrittenSample *s = (AVFWrittenSample *)_samples.mutableBytes + _chunkFirst;
+    size_t n = [self _finchPending];
     BOOL audio = self._finchAudio;
-    /* stsd */
+    int64_t length = [self _finchChunkLength];
+    NSMutableArray *chunks = [NSMutableArray array];
+    size_t taken = count < n ? s[count].offset : _chunk.length;
+    for (size_t i = 0, first = 0; i < count; i++) {
+        /* (a chunk has one description) */
+        BOOL full = audio ? s[i].dts + (int64_t)s[i].duration * s[i].count - s[first].dts > length : s[i].dts - s[first].dts >= length;
+        if (i > first && (full || s[i].description != s[first].description)) {
+            first = i;
+            _chunks++;
+        }
+        s[i].chunk = _chunks;
+        size_t to = i + 1 < n ? s[i + 1].offset : _chunk.length, from = s[first].offset;
+        NSArray *chunk = @[ [NSValue valueWithCMTime:[self _finchTimeOfSample:&s[first]]], [_chunk subdataWithRange:NSMakeRange(from, to - from)], @(first) ];
+        if (i == first)
+            [chunks addObject:chunk];
+        else
+            chunks[chunks.count - 1] = chunk;
+    }
+    _chunks++;
+    NSMutableData *out = [NSMutableData dataWithBytes:s length:count * sizeof *s];
+    AVFWrittenSample *o = out.mutableBytes;
+    for (size_t i = 0; i < count && !audio; i++) {
+        int64_t lasts = o[i].duration;
+        if (i + 1 < n)
+            lasts = s[i + 1].dts - s[i].dts;
+        else if (!lasts && CMTIME_IS_NUMERIC(end))
+            lasts = [self _finchMediaTime:CMTimeSubtract(end, [self _finchTimeOf:s[i].pts])];
+        o[i].duration = (uint32_t)(lasts > 0 ? lasts : i ? o[i - 1].duration : [self _finchTimescale] / 15);
+    }
+    part->samples = out;
+    part->audio = audio;
+    part->mediaType = _ftype;
+    part->timescale = [self _finchTimescale];
+    part->rolls = _rolls;
+    if (count) {
+        CMTime start = CMTimeSubtract([self _finchTimeOf:s->pts], CMTimeMake(s->pts - s->dts, part->timescale));
+        part->start = CMTimeConvertScale(start, part->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    }
+    _chunkFirst += count;
+    [_chunk replaceBytesInRange:NSMakeRange(0, taken) withBytes:NULL length:0];
+    for (size_t i = count; i < n; i++)
+        s[i].offset -= taken;
+    return chunks;
+}
+
+/* Where a chunk of them went: the samples from one on, until another chunk's. */
+- (void)_finchPutChunkOf:(AVFFragmentTrack *)part from:(size_t)first at:(uint64_t)offset
+{
+    AVFWrittenSample *o = part->samples.length ? (AVFWrittenSample *)((NSMutableData *)part->samples).mutableBytes : NULL;
+    size_t count = part->samples.length / sizeof *o;
+    AVFWrittenSample *s = (AVFWrittenSample *)_samples.mutableBytes + _chunkFirst - count;
+    uint64_t was = o[first].offset;
+    for (size_t i = first; i < count && o[i].chunk == o[first].chunk; i++) {
+        o[i].offset = o[i].offset - was + offset;
+        s[i].offset = o[i].offset;
+    }
+}
+
+/* (segments that were given away need nothing kept of them but the first sample, that times are counted from) */
+- (void)_finchForgetSamples
+{
+    if (_chunkFirst < 2)
+        return;
+    [_samples replaceBytesInRange:NSMakeRange(sizeof(AVFWrittenSample), (_chunkFirst - 1) * sizeof(AVFWrittenSample)) withBytes:NULL length:0];
+    _chunkFirst = 1;
+}
+
+#pragma mark The track
+
+/* 'stsd', and whether its samples are frames of one size. */
+- (NSData *)_finchDescriptionsQuickTime:(BOOL)quickTime uniform:(BOOL *)uniformOut
+{
     const AudioStreamBasicDescription *format = NULL;
     NSMutableData *entries = [NSMutableData data];
     uint32_t entryCount = 0;
@@ -1266,12 +1521,22 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
         entryCount++;
         CFRelease(bb);
     }
-    NSData *stsd = full_box('stsd', 0, ^(NSMutableData *d) {
+    if (uniformOut)
+        *uniformOut = uniform;
+    return full_box('stsd', 0, ^(NSMutableData *d) {
         w32(d, entryCount);
         [d appendData:entries];
     });
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:stsd];
-    if (format && format->mFormatID == kAudioFormatMPEG4AAC) {
+}
+
+- (NSData *)_finchSampleTableQuickTime:(BOOL)quickTime durations:(const uint32_t *)durations shift:(int64_t)shift mediaEnd:(int64_t)mediaEnd
+{
+    const AVFWrittenSample *s = _samples.bytes;
+    size_t n = _samples.length / sizeof *s;
+    BOOL audio = self._finchAudio, uniform = NO;
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:quickTime uniform:&uniform]];
+    const AudioStreamBasicDescription *format = audio && _written ? CMAudioFormatDescriptionGetStreamBasicDescription(_written) : NULL;
+    if (format && _rolls) {
         /* every packet needs the one before it */
         uint32_t packets = 0;
         while (packets < n && s[packets].description == s[0].description)
@@ -1308,19 +1573,19 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
     };
     [parts addObject:runs('stts', ^(size_t i) { return durations[i]; })];
     BOOL allSync = YES, reordered = NO, dependencies = NO;
-    int64_t least = 0, most = 0;
+    int64_t least = 0, most = 0, first = INT64_MAX;
     for (size_t i = 0; i < n; i++) {
         int64_t offset = s[i].pts + shift - s[i].dts;
         allSync &= s[i].sync;
         reordered |= s[i].pts != s[i].dts;
         dependencies |= s[i].dependency != 0;
-        least = MIN(least, offset), most = MAX(most, offset);
+        least = MIN(least, offset), most = MAX(most, offset), first = MIN(first, s[i].pts);
     }
     if (reordered) {
         [parts addObject:runs('ctts', ^(size_t i) { return (uint32_t)(int32_t)(s[i].pts + shift - s[i].dts); })];
         if (quickTime)
             [parts addObject:full_box('cslg', 0, ^(NSMutableData *d) {
-                w32(d, (uint32_t)-least), w32(d, (uint32_t)(int32_t)least), w32(d, (uint32_t)most), w32(d, 0), w32(d, (uint32_t)mediaEnd);
+                w32(d, (uint32_t)-least), w32(d, (uint32_t)(int32_t)least), w32(d, (uint32_t)most), w32(d, (uint32_t)first), w32(d, (uint32_t)mediaEnd);
             })];
     }
     if (!audio && !allSync)
@@ -1400,7 +1665,7 @@ by_time(const void *a, const void *b)
     size_t n = _samples.length / sizeof *s;
     if (!n)
         return nil;
-    BOOL audio = self._finchAudio, video = [_ftype isEqualToString:AVMediaTypeVideo];
+    BOOL audio = self._finchAudio;
     CMTimeScale ts = [self _finchTimescale];
     if (!CMTIME_IS_NUMERIC(start))
         start = kCMTimeZero;
@@ -1444,13 +1709,17 @@ by_time(const void *a, const void *b)
     }
     if (quickTime)
         shift = 0;      /* (its composition offsets are signed) */
+    _shift = shift;
     /* the edits, in the session */
     NSMutableData *list = [NSMutableData data];
     __block uint32_t entries = 0;
-    int64_t (^movieTime)(CMTime) = ^(CMTime t) {
-        return CMTimeConvertScale(CMTimeSubtract(t, start), (int32_t)movieTimescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    int64_t (^ticks)(CMTime) = ^(CMTime length) {
+        return CMTimeConvertScale(length, (int32_t)movieTimescale, kCMTimeRoundingMethod_RoundTowardZero).value;
     };
-    int64_t at = 0, began = 0;
+    int64_t at = 0;
+    CMTime reached = start, began = start;
+    /* (without a roll group what the encoder added at the start is left out before edits are applied) */
+    int64_t implied = audio && !_rolls && _written ? AVFAACPriming(CMFormatDescriptionGetMediaSubType(_written)) : 0;
     AVFWrittenEdit *before = nil;       /* the entry before, while more can go on from it */
     CMTime ended = kCMTimeInvalid;
     uint32_t rate = 0, first = 0;
@@ -1466,34 +1735,81 @@ by_time(const void *a, const void *b)
             source += [self _finchMediaTime:CMTimeMultiplyByFloat64(CMTimeSubtract(start, from), edit->rate)];
             from = start;
         }
-        int64_t a = movieTime(from), b = movieTime(to);
-        if (b <= a)
+        if (CMTimeCompare(to, from) <= 0)
             continue;
-        if (a > at) {
-            w32(list, (uint32_t)(a - at)), w32(list, UINT32_MAX), w32(list, 0x10000);
+        int64_t gap = ticks(CMTimeSubtract(from, reached));
+        if (gap > 0) {
+            w32(list, (uint32_t)gap), w32(list, UINT32_MAX), w32(list, 0x10000);
             entries++;
+            at += gap;
         }
         CMTime media = CMTimeMake(source, ts);
-        if (before && a == at && before->rate == edit->rate && CMTimeCompare(media, ended) == 0) {
+        if (before && gap <= 0 && before->rate == edit->rate && CMTimeCompare(media, ended) == 0) {
             /* the media goes on too: one entry */
             list.length -= 12;
             entries--;
-            a = began;
+            at -= ticks(CMTimeSubtract(reached, began));
         } else {
-            first = (uint32_t)(source + shift);
+            began = from;
+            first = (uint32_t)(MAX(source - implied, 0) + shift);
             rate = (uint32_t)lround(edit->rate * 65536);
         }
-        w32(list, (uint32_t)(b - a)), w32(list, first), w32(list, rate);
+        int64_t lasts = ticks(CMTimeSubtract(to, began));
+        w32(list, (uint32_t)lasts), w32(list, first), w32(list, rate);
         entries++;
         before = edit;
-        began = a;
+        reached = to;
         ended = CMTimeAdd(media, edit->rate == 1 ? CMTimeSubtract(to, from) : CMTimeMultiplyByFloat64(CMTimeSubtract(to, from), edit->rate));
-        at = b;
+        at += lasts;
     }
-    int64_t trackDuration = at;
-    *durationOut = trackDuration;
+    *durationOut = at;
     NSData *stbl = [self _finchSampleTableQuickTime:quickTime durations:durations shift:shift mediaEnd:mediaEnd];
     free(durations);
+    NSData *elst = full_box('elst', 0, ^(NSMutableData *d) {
+        w32(d, entries);
+        [d appendData:list];
+    });
+    return [self _finchTrackWithID:trackID alternateGroup:alternateGroup quickTime:quickTime trackReferences:trackReferences
+                          duration:at mediaDuration:mediaDuration edits:elst table:stbl];
+}
+
+/* The track with only the samples that were taken for the file. */
+- (NSData *)_finchTakenTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale sessionStart:(CMTime)start
+                         quickTime:(BOOL)quickTime trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences
+                          duration:(int64_t *)durationOut
+{
+    NSMutableData *all = _samples;
+    _samples = [NSMutableData dataWithBytes:all.bytes length:_chunkFirst * sizeof(AVFWrittenSample)];
+    NSData *track = [self _finchTrackWithID:trackID alternateGroup:alternateGroup movieTimescale:movieTimescale sessionStart:start
+                                 sessionEnd:kCMTimeInvalid quickTime:quickTime trackReferences:trackReferences duration:durationOut];
+    _samples = all;
+    return track;
+}
+
+/* A track whose samples are all in fragments; edit: where in the media it begins (0: it has none). */
+- (NSData *)_finchEmptyTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup movieTimescale:(uint32_t)movieTimescale
+                   trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences edit:(int64_t)edit
+{
+    if (!_descriptions.count && _hint)
+        [self _finchSetWritten:_hint];
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:NO uniform:NULL]];
+    for (NSNumber *kind in @[ @((uint32_t)'stts'), @((uint32_t)'stsc'), @((uint32_t)'stsz'), @((uint32_t)'stco') ])
+        [parts addObject:full_box(kind.unsignedIntValue, 0, ^(NSMutableData *d) {
+            w32(d, 0);
+            if (kind.unsignedIntValue == 'stsz')
+                w32(d, 0);
+        })];
+    NSData *elst = edit <= 0 ? nil : full_box('elst', 0, ^(NSMutableData *d) { w32(d, 1), w32(d, 0), w32(d, (uint32_t)edit), w32(d, 0x10000); });
+    return [self _finchTrackWithID:trackID alternateGroup:alternateGroup quickTime:NO trackReferences:trackReferences duration:0 mediaDuration:0
+                             edits:elst table:boxes('stbl', parts)];
+}
+
+- (NSData *)_finchTrackWithID:(uint32_t)trackID alternateGroup:(int16_t)alternateGroup quickTime:(BOOL)quickTime
+              trackReferences:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)trackReferences duration:(int64_t)trackDuration
+                mediaDuration:(int64_t)mediaDuration edits:(NSData *)elst table:(NSData *)stbl
+{
+    BOOL audio = self._finchAudio, video = [_ftype isEqualToString:AVMediaTypeVideo];
+    CMTimeScale ts = [self _finchTimescale];
     uint32_t flags = (quickTime ? 0xE : 0) | (_fenabled ? 1 : 0);
     CMVideoDimensions dim = video && _written ? CMVideoFormatDescriptionGetDimensions(_written) : (CMVideoDimensions){0, 0};
     NSData *tkhd = full_box('tkhd', flags, ^(NSMutableData *d) {
@@ -1506,10 +1822,6 @@ by_time(const void *a, const void *b)
         w16(d, (uint32_t)lround(self->_volume * 256)), w16(d, 0);
         matrix(d, self->_transform);
         w32(d, (uint32_t)dim.width << 16), w32(d, (uint32_t)dim.height << 16);
-    });
-    NSData *elst = full_box('elst', 0, ^(NSMutableData *d) {
-        w32(d, entries);
-        [d appendData:list];
     });
     NSData *mdhd = full_box('mdhd', 0, ^(NSMutableData *d) {
         uint32_t now = (uint32_t)([[NSDate date] timeIntervalSince1970] + 2082844800.0);
@@ -1545,7 +1857,9 @@ by_time(const void *a, const void *b)
             })];
         [trak addObject:boxes('tapt', sizes)];
     }
-    [trak addObjectsFromArray:@[ boxes('edts', @[ elst ]), mdia ]];
+    if (elst)
+        [trak addObject:boxes('edts', @[ elst ])];
+    [trak addObject:mdia];
     NSMutableArray *references = [NSMutableArray array];
     [trackReferences enumerateKeysAndObjectsUsingBlock:^(NSString *type, NSArray<NSNumber *> *ids, BOOL *stop) {
         if (type.length != 4 || !ids.count)
@@ -1675,6 +1989,16 @@ by_time(const void *a, const void *b)
 
 #pragma mark - The writer
 
+/* What is set before writing starts. */
+#define SETTABLE                                                                                                                    \
+    if (_fstatus != AVAssetWriterStatusUnknown)                                                                                     \
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter %@] Cannot call method when status is %ld", \
+                           NSStringFromSelector(_cmd), (long)_fstatus]
+#define SATISFYING(condition, words)                                                                                                \
+    if (!(condition))                                                                                                               \
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriter %@] invalid parameter not satisfying: %s",        \
+                           NSStringFromSelector(_cmd), words]
+
 @implementation AVAssetWriter {
     NSURL *_furl;
     AVFileType _ffileType;
@@ -1683,13 +2007,25 @@ by_time(const void *a, const void *b)
     AVAssetWriterStatus _fstatus;
     NSError *_ferror;
     NSArray *_fmetadata;
-    CMTime _fstart, _fend, _fmovieFragmentInterval, _foverallDurationHint;
+    CMTime _fstart, _fend, _fmovieFragmentInterval, _foverallDurationHint, _finitialFragmentInterval, _fsegmentInterval, _fsegmentStart;
+    NSInteger _fsequence;
+    BOOL _fcombinable;
+    AVFileTypeProfile _fprofile;
+    __weak id<AVAssetWriterDelegate> _fdelegate;
     CMTimeScale _fmovieTimeScale;
     BOOL _foptimize;
     FILE *_ffile;
     uint64_t _fmdatStart, _fat;
     NSURL *_fdirectory;
     AVFSoundOutput *_fsound;
+
+    int64_t _cuts;              /* fragments (or segments) so far */
+    uint64_t _headStart;        /* the first 'mdat', which in the end holds everything */
+    int64_t _segmentAt;         /* which interval the next segment ends after */
+    NSMutableDictionary<NSValue *, NSNumber *> *_ftrackIDs; /* once there's a movie to say them in */
+    uint32_t _fmovieScale;
+    CMTime _earliest;           /* segments' times are counted from here, when it's before 0 */
+    dispatch_queue_t _deliveries;
 }
 
 + (instancetype)assetWriterWithURL:(NSURL *)outputURL fileType:(AVFileType)outputFileType error:(NSError **)outError
@@ -1699,8 +2035,7 @@ by_time(const void *a, const void *b)
 
 - (instancetype)initWithURL:(NSURL *)outputURL fileType:(AVFileType)outputFileType error:(NSError **)outError
 {
-    NSArray *types = @[ AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP,
-                        AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat ];
+    NSArray *types = writer_types();
     if (![types containsObject:outputFileType])
         [NSException raise:NSInvalidArgumentException
                     format:@"*** -[AVAssetWriter initWithURL:fileType:error:] Invalid file type UTI.  Available file types are: %@",
@@ -1710,24 +2045,33 @@ by_time(const void *a, const void *b)
         _ffileType = [outputFileType copy];
         _finputs = [NSMutableArray array];
         _finputGroups = [NSMutableArray array];
-        _fstart = kCMTimeInvalid;
-        _fend = kCMTimeInvalid;
-        _fmovieFragmentInterval = kCMTimeInvalid;
-        _foverallDurationHint = kCMTimeInvalid;
+        [self _finchSetDefaults];
     }
     return self;
 }
 
+- (void)_finchSetDefaults
+{
+    _fstart = _fend = _fmovieFragmentInterval = _foverallDurationHint = kCMTimeInvalid;
+    _finitialFragmentInterval = _fsegmentInterval = _fsegmentStart = kCMTimeInvalid;
+    _fsequence = 1;
+}
+
 - (instancetype)initWithContentType:(UTType *)outputContentType
 {
+    if (!outputContentType)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriter initWithContentType:] invalid parameter not satisfying: outputContentType != nil"];
+    if (![writer_types() containsObject:outputContentType.identifier])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriter initWithContentType:] Invalid file type UTI.  Available file types are: %@",
+                           [writer_types() componentsJoinedByString:@", "]];
     if ((self = [super init])) {
         _ffileType = [outputContentType.identifier copy];
         _finputs = [NSMutableArray array];
         _finputGroups = [NSMutableArray array];
-        _fstart = kCMTimeInvalid;
-        _fend = kCMTimeInvalid;
-        _fmovieFragmentInterval = kCMTimeInvalid;
-        _foverallDurationHint = kCMTimeInvalid;
+        _deliveries = dispatch_queue_create("com.apple.avfoundation.assetwriter.segments", DISPATCH_QUEUE_SERIAL);
+        [self _finchSetDefaults];
     }
     return self;
 }
@@ -1744,17 +2088,57 @@ by_time(const void *a, const void *b)
 - (NSError *)error { return _ferror; }
 - (NSArray<AVAssetWriterInput *> *)inputs { return [_finputs copy]; }
 - (NSArray<AVMetadataItem *> *)metadata { return _fmetadata ?: @[]; }
-- (void)setMetadata:(NSArray<AVMetadataItem *> *)metadata { _fmetadata = [metadata copy]; }
+- (void)setMetadata:(NSArray<AVMetadataItem *> *)metadata { SETTABLE; _fmetadata = [metadata copy]; }
 - (BOOL)shouldOptimizeForNetworkUse { return _foptimize; }
-- (void)setShouldOptimizeForNetworkUse:(BOOL)flag { _foptimize = flag; }
+- (void)setShouldOptimizeForNetworkUse:(BOOL)flag { SETTABLE; _foptimize = flag; }
 - (CMTimeScale)movieTimeScale { return _fmovieTimeScale; }
-- (void)setMovieTimeScale:(CMTimeScale)movieTimeScale { _fmovieTimeScale = movieTimeScale; }
+- (void)setMovieTimeScale:(CMTimeScale)movieTimeScale
+{
+    SETTABLE;
+    SATISFYING(movieTimeScale >= 0, "movieTimeScale >= 0");
+    _fmovieTimeScale = movieTimeScale;
+}
 - (CMTime)movieFragmentInterval { return _fmovieFragmentInterval; }
-- (void)setMovieFragmentInterval:(CMTime)interval { _fmovieFragmentInterval = interval; }
+- (void)setMovieFragmentInterval:(CMTime)interval
+{
+    SETTABLE;
+    SATISFYING(!CMTIME_IS_VALID(interval) || CMTimeCompare(interval, kCMTimeZero) >= 0, "CMTIME_COMPARE_INLINE(interval, >=, kCMTimeZero)");
+    _fmovieFragmentInterval = interval;
+}
+- (CMTime)initialMovieFragmentInterval { return _finitialFragmentInterval; }
+- (void)setInitialMovieFragmentInterval:(CMTime)interval
+{
+    SETTABLE;
+    SATISFYING(!CMTIME_IS_VALID(interval) || CMTimeCompare(interval, kCMTimeZero) >= 0, "CMTIME_COMPARE_INLINE(interval, >=, kCMTimeZero)");
+    _finitialFragmentInterval = interval;
+}
+- (NSInteger)initialMovieFragmentSequenceNumber { return _fsequence; }
+- (void)setInitialMovieFragmentSequenceNumber:(NSInteger)sequenceNumber
+{
+    SETTABLE;
+    SATISFYING(0 < sequenceNumber, "0 < sequenceNumber");
+    _fsequence = sequenceNumber;
+}
+- (BOOL)producesCombinableFragments { return _fcombinable; }
+- (void)setProducesCombinableFragments:(BOOL)combinable { SETTABLE; _fcombinable = combinable; }
+- (CMTime)preferredOutputSegmentInterval { return _fsegmentInterval; }
+- (void)setPreferredOutputSegmentInterval:(CMTime)interval { SETTABLE; _fsegmentInterval = interval; }
+- (CMTime)initialSegmentStartTime { return _fsegmentStart; }
+- (void)setInitialSegmentStartTime:(CMTime)time { SETTABLE; _fsegmentStart = time; }
+- (AVFileTypeProfile)outputFileTypeProfile { return _fprofile; }
+- (void)setOutputFileTypeProfile:(AVFileTypeProfile)profile { SETTABLE; _fprofile = [profile copy]; }
+- (id<AVAssetWriterDelegate>)delegate { return _fdelegate; }
+- (void)setDelegate:(id<AVAssetWriterDelegate>)delegate { SETTABLE; _fdelegate = delegate; }
 - (CMTime)overallDurationHint { return _foverallDurationHint; }
-- (void)setOverallDurationHint:(CMTime)hint { _foverallDurationHint = hint; }
+- (void)setOverallDurationHint:(CMTime)hint
+{
+    SETTABLE;
+    SATISFYING(!CMTIME_IS_VALID(hint) || (CMTIME_IS_NUMERIC(hint) && CMTimeCompare(hint, kCMTimeZero) >= 0),
+               "(CMTIME_IS_NUMERIC(hint) && CMTIME_COMPARE_INLINE(hint, >=, kCMTimeZero)) || CMTIME_IS_INVALID(hint)");
+    _foverallDurationHint = hint;
+}
 - (NSURL *)directoryForTemporaryFiles { return _fdirectory; }
-- (void)setDirectoryForTemporaryFiles:(NSURL *)directory { _fdirectory = [directory copy]; }
+- (void)setDirectoryForTemporaryFiles:(NSURL *)directory { SETTABLE; _fdirectory = [directory copy]; }
 
 - (NSArray<AVMediaType> *)availableMediaTypes
 {
@@ -1790,6 +2174,10 @@ by_time(const void *a, const void *b)
 {
     if (_fstatus != AVAssetWriterStatusUnknown)
         [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter addInput:] Cannot call method when status is %ld", (long)_fstatus];
+    if (input && !input.outputSettings && !input.sourceFormatHint && !self._finchQuickTime && !self._finchSoundFile)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriter addInput:] In order to perform passthrough to file type %@, please provide a format hint in "
+                           @"the AVAssetWriterInput initializer", _ffileType];
     if (input && ![_finputs containsObject:input]) {
         [_finputs addObject:input];
         [input _finchAttachWriter:self];
@@ -1876,10 +2264,66 @@ by_time(const void *a, const void *b)
     [self didChangeValueForKey:@"status"];
 }
 
+/* Why it can't start as it's set up. */
+- (NSString *)_finchMisconfigured
+{
+    BOOL delegate = self._finchDelivers, whole = CMTIME_IS_INDEFINITE(_fsegmentInterval);
+    NSArray *profiles = @[ AVFileTypeProfileMPEG4AppleHLS, AVFileTypeProfileMPEG4CMAFCompliant ];
+    if (_furl) {
+        if (delegate)
+            return @"The outputURL and the delegate method to output segment data cannot be specified at same time. Only one of them must be specified.";
+        return ![profiles containsObject:_fprofile ?: @""] ? nil
+            : [NSString stringWithFormat:@"AVAssetWriter supports file type profile %@ if the delegate method to output segment data is implemented. "
+                                         @"Please use -initWithContentType: initializer and implement -assetWriter:didOutputSegmentData:segmentType:"
+                                         @"segmentReport: or -assetWriter:didOutputSegmentData:segmentType: delegate method.", _fprofile];
+    }
+    if (!delegate)
+        return @"Neither the outputURL nor the delegate method to output segment data is specified. One of them must be specified.";
+    if (![_ffileType isEqualToString:AVFileTypeMPEG4])
+        return [NSString stringWithFormat:@"AVAssetWriter does not supports file type %@ if the delegate method to output segment data is implemented.",
+                                          _ffileType];
+    if (![profiles containsObject:_fprofile ?: @""])
+        return @"The value of the outputFileTypeProfile property must be file type profile AppleHLS or CMAFCompliant to output segment data.";
+    if (!whole && !(CMTIME_IS_NUMERIC(_fsegmentInterval) && _fsegmentInterval.value > 0))
+        return @"The value of the preferredOutputSegmentInterval property must be kCMTimeIndefinite or a positive numeric time to output segment data.";
+    if (!whole && !CMTIME_IS_NUMERIC(_fsegmentStart))
+        return @"The value of the initialSegmentStartTime property must be a numeric time to output segment data.";
+    int video = 0, audio = 0, stored = 0;
+    for (AVAssetWriterInput *input in _finputs) {
+        video += [input.mediaType isEqualToString:AVMediaTypeVideo];
+        audio += [input.mediaType isEqualToString:AVMediaTypeAudio];
+        stored += !input.outputSettings;
+    }
+    if ([_fprofile isEqualToString:AVFileTypeProfileMPEG4CMAFCompliant] ? _finputs.count > 1 : video > 1 || audio > 1)
+        return [NSString stringWithFormat:@"More than one %@track is not allowed for file type profile %@.",
+                                          ![_fprofile isEqualToString:AVFileTypeProfileMPEG4AppleHLS] ? @"" : video > 1 ? @"video " : @"audio ", _fprofile];
+    if (whole && stored < (int)_finputs.count)
+        return [NSString stringWithFormat:@"If the value of the preferredOutputSegmentInterval property is kCMTimeIndefinite, AVAssetWriter only supports "
+                                          @"pssthrough for file type profile %@. Please specify nil for all AVAssetWriterInput's output settings.", _fprofile];
+    if (!whole && stored && _finputs.count > 1)
+        return [NSString stringWithFormat:@"If the value of the preferredOutputSegmentInterval property is a positive numeric time, AVAssetWriter does not "
+                                          @"support passthrough of video track and audio track at same time for file type profile %@. Please specify a non-nil "
+                                          @"output settings dictionary for both AVAssetWriterInput. Otherwise, please add one of them.", _fprofile];
+    return nil;
+}
+
 - (BOOL)startWriting
 {
     if (_fstatus != AVAssetWriterStatusUnknown)
         [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter startWriting] Cannot call method when status is %ld", (long)_fstatus];
+    NSString *misconfigured = self._finchMisconfigured;
+    if (misconfigured) {
+        [self _finchFailWithError:[NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorIncorrectlyConfigured userInfo:@{
+            NSLocalizedDescriptionKey : @"Cannot start file writing",
+            NSLocalizedFailureReasonErrorKey : @"The file writing cannot be performed for this configuration.",
+            NSDebugDescriptionErrorKey : misconfigured
+        }]];
+        return NO;
+    }
+    if (!_furl) {
+        [self _finchBegin];
+        return YES;
+    }
     if ([[NSFileManager defaultManager] fileExistsAtPath:_furl.path]) {
         [self _finchFailWithError:AVFError(AVErrorFileAlreadyExists, nil)];
         return NO;
@@ -1911,13 +2355,13 @@ by_time(const void *a, const void *b)
         else if (audio)
             w32(ftyp, 'M4A '), w32(ftyp, 0), w32(ftyp, 'M4A '), w32(ftyp, 'isom'), w32(ftyp, 'mp42');
         else if ([_ffileType isEqualToString:AVFileTypeAppleM4V])
-            w32(ftyp, 'M4V '), w32(ftyp, 1), w32(ftyp, 'isom'), w32(ftyp, 'M4V '), w32(ftyp, 'mp42');
+            w32(ftyp, 'M4V '), w32(ftyp, 1), w32(ftyp, 'M4V '), w32(ftyp, 'M4A '), w32(ftyp, 'isom'), w32(ftyp, 'mp42');
         else
             w32(ftyp, 'mp42'), w32(ftyp, 1), w32(ftyp, 'isom'), w32(ftyp, 'mp41'), w32(ftyp, 'mp42');
     }
     [head appendData:box('ftyp', ftyp)];
     w32(head, 8), w32(head, 'wide');
-    _fmdatStart = head.length;
+    _fmdatStart = _headStart = head.length;
     w32(head, 8), w32(head, 'mdat');
     fwrite(head.bytes, 1, head.length, _ffile);
     _fat = head.length;
@@ -1955,7 +2399,8 @@ by_time(const void *a, const void *b)
     for (AVAssetWriterInput *input in _finputs)
         if (![input _finchFlush]) {
             [self _finchFailWithError:AVFError(AVErrorUnknown, nil)];
-            fclose(_ffile);
+            if (_ffile)
+                fclose(_ffile);
             _ffile = NULL;
             return;
         }
@@ -1972,40 +2417,82 @@ by_time(const void *a, const void *b)
         [self didChangeValueForKey:@"status"];
         return;
     }
-    BOOL qt = [self _finchQuickTime];
-    uint32_t movieTimescale = 600;
+    if (self._finchFragments && ![self _finchFinishFragments])
+        return;
+    if (_furl) {
+        NSData *moov = [self _finchMovieSoFar:NO];
+        if (_fstatus == AVAssetWriterStatusFailed) { /* (a format this type of file has no description for) */
+            fclose(_ffile);
+            _ffile = NULL;
+            return;
+        }
+        fwrite(moov.bytes, 1, moov.length, _ffile);
+        [self _finchCloseMediaDataAt:_headStart];
+        fclose(_ffile);
+        _ffile = NULL;
+    }
+    [self willChangeValueForKey:@"status"];
+    _fstatus = AVAssetWriterStatusCompleted;
+    [self didChangeValueForKey:@"status"];
+}
+
+/* Which track an input's is: the ones that had samples when it was first asked, then the others. */
+- (NSNumber *)_finchTrackIDOf:(AVAssetWriterInput *)input { return _ftrackIDs[[NSValue valueWithNonretainedObject:input]]; }
+
+- (void)_finchNumberTracks
+{
+    if (!_ftrackIDs)
+        _ftrackIDs = [NSMutableDictionary dictionary];
     for (AVAssetWriterInput *input in _finputs)
-        if ([input _finchHasSamples])
-            movieTimescale = MAX(movieTimescale, (uint32_t)[input _finchTimescale]);
+        if (([input _finchHasSamples] || (!_furl && [input _finchHasFormat])) && ![self _finchTrackIDOf:input])
+            _ftrackIDs[[NSValue valueWithNonretainedObject:input]] = @(_ftrackIDs.count + 1);
+    if (_fmovieScale)
+        return;
+    _fmovieScale = 600;
+    for (AVAssetWriterInput *input in _finputs)
+        if ([self _finchTrackIDOf:input])
+            _fmovieScale = MAX(_fmovieScale, input.outputSettings ? (uint32_t)[input _finchTimescale] : 600);
     if (_fmovieTimeScale)
-        movieTimescale = (uint32_t)_fmovieTimeScale;
-    NSMutableArray *traks = [NSMutableArray array];
+        _fmovieScale = (uint32_t)_fmovieTimeScale;
+}
+
+/* 'moov' for the samples there are; goesOn: with more of them to come in fragments. */
+- (NSData *)_finchMovieSoFar:(BOOL)goesOn
+{
+    BOOL qt = [self _finchQuickTime], segments = !_furl, cmaf = [_fprofile isEqualToString:AVFileTypeProfileMPEG4CMAFCompliant];
+    [self _finchNumberTracks];
+    uint32_t movieTimescale = _fmovieScale;
+    NSMutableArray *traks = [NSMutableArray array], *extends = [NSMutableArray array];
     int64_t movieDuration = 0;
-    NSMutableDictionary<NSValue *, NSNumber *> *trackIDs = [NSMutableDictionary dictionary];
-    uint32_t nextTrackID = 1;
-    for (AVAssetWriterInput *input in _finputs)
-        if ([input _finchHasSamples])
-            trackIDs[[NSValue valueWithNonretainedObject:input]] = @(nextTrackID++);
+    NSDictionary *trackIDs = _ftrackIDs;
+    if (goesOn && CMTIME_IS_NUMERIC(_foverallDurationHint))
+        [extends addObject:full_box('mehd', 0, ^(NSMutableData *d) {
+            w32(d, (uint32_t)CMTimeConvertScale(self->_foverallDurationHint, (int32_t)movieTimescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value);
+        })];
     for (AVAssetWriterInput *i in _finputs) {
-        NSNumber *number = trackIDs[[NSValue valueWithNonretainedObject:i]];
+        NSNumber *number = [self _finchTrackIDOf:i];
         if (!number)
             continue;
         int64_t d = 0;
+        AVFFragmentDefaults usual = segments ? (AVFFragmentDefaults){0} : [i _finchDefaults];
+        if (goesOn)
+            [extends addObject:full_box('trex', 0, ^(NSMutableData *b) {
+                w32(b, number.unsignedIntValue), w32(b, 1), w32(b, usual.duration), w32(b, usual.size), w32(b, usual.flags);
+            })];
         NSDictionary *references = [self _finchTrackReferencesForInput:i trackIDs:trackIDs];
-        NSData *t = [i _finchTrackWithID:number.unsignedIntValue alternateGroup:[self _finchAlternateGroupForInput:i]
-            movieTimescale:movieTimescale sessionStart:_fstart sessionEnd:_fend quickTime:qt
-            trackReferences:references duration:&d];
+        int16_t group = [self _finchAlternateGroupForInput:i];
+        NSData *t = segments ? [i _finchEmptyTrackWithID:number.unsignedIntValue alternateGroup:group movieTimescale:movieTimescale
+                                         trackReferences:references edit:cmaf && i._finchAudio && [i _finchHasSamples] ? [i _finchFirstOffset] : 0]
+                  : goesOn   ? [i _finchTakenTrackWithID:number.unsignedIntValue alternateGroup:group movieTimescale:movieTimescale sessionStart:_fstart
+                                               quickTime:qt trackReferences:references duration:&d]
+                             : [i _finchTrackWithID:number.unsignedIntValue alternateGroup:group movieTimescale:movieTimescale sessionStart:_fstart
+                                         sessionEnd:_fend quickTime:qt trackReferences:references duration:&d];
         if (t) {
             [traks addObject:t];
             movieDuration = MAX(movieDuration, d);
         }
     }
-    if (_fstatus == AVAssetWriterStatusFailed) { /* (a format this type of file has no description for) */
-        fclose(_ffile);
-        _ffile = NULL;
-        return;
-    }
-    uint32_t trackID = nextTrackID;
+    uint32_t trackID = (uint32_t)trackIDs.count + 1;
     NSData *mvhd = full_box('mvhd', 0, ^(NSMutableData *d) {
         uint32_t now = (uint32_t)([[NSDate date] timeIntervalSince1970] + 2082844800.0);
         w32(d, now), w32(d, now);
@@ -2019,27 +2506,282 @@ by_time(const void *a, const void *b)
     });
     NSMutableArray *moovParts = [NSMutableArray arrayWithObject:mvhd];
     [moovParts addObjectsFromArray:traks];
+    if (extends.count)
+        [moovParts addObject:boxes('mvex', extends)];
     [moovParts addObjectsFromArray:AVFMetadataBoxes([self metadata])];
-    NSData *moov = boxes('moov', moovParts);
-    uint64_t mdatSize = _fat - _fmdatStart;
-    fwrite(moov.bytes, 1, moov.length, _ffile);
-    if (mdatSize > UINT32_MAX) {
-        /* (the 'wide' before 'mdat' becomes its 64-bit size) */
-        fseeko(_ffile, (off_t)_fmdatStart - 8, SEEK_SET);
-        NSMutableData *h = [NSMutableData data];
-        w32(h, 1), w32(h, 'mdat'), w64(h, mdatSize + 8);
-        fwrite(h.bytes, 1, h.length, _ffile);
+    return boxes('moov', moovParts);
+}
+
+/* The media data up to where it was written to is one box: 'wide' and 'mdat', or 'mdat' with a 64-bit size in both's place
+   (in MPEG-4 always). */
+- (void)_finchCloseMediaDataAt:(uint64_t)start
+{
+    uint64_t size = _fat - start;
+    NSMutableData *h = [NSMutableData data];
+    if (size > UINT32_MAX || !self._finchQuickTime)
+        w32(h, 1), w32(h, 'mdat'), w64(h, size + 8);
+    else
+        w32(h, 8), w32(h, 'wide'), w32(h, (uint32_t)size), w32(h, 'mdat');
+    fseeko(_ffile, (off_t)start - 8, SEEK_SET);
+    fwrite(h.bytes, 1, h.length, _ffile);
+    fseeko(_ffile, 0, SEEK_END);
+}
+
+#pragma mark Fragments and segments
+
+- (BOOL)_finchDelivers
+{
+    id delegate = _fdelegate;
+    return [delegate respondsToSelector:@selector(assetWriter:didOutputSegmentData:segmentType:segmentReport:)] ||
+           [delegate respondsToSelector:@selector(assetWriter:didOutputSegmentData:segmentType:)];
+}
+
+- (BOOL)_finchInterleaves { return _finputs.count > 1; }
+
+- (BOOL)_finchFragments
+{
+    return !_furl || (CMTIME_IS_NUMERIC(_fmovieFragmentInterval) && _fmovieFragmentInterval.value > 0 && !self._finchSoundFile);
+}
+
+/* Which segment a time is in. */
+- (int64_t)_finchIntervalOf:(CMTime)time
+{
+    return (int64_t)floor(CMTimeGetSeconds(CMTimeSubtract(time, _fsegmentStart)) / CMTimeGetSeconds(_fsegmentInterval) + 1e-9);
+}
+
+- (BOOL)_finchStartsSegmentAt:(CMTime)time after:(CMTime)before
+{
+    if (_furl || !CMTIME_IS_NUMERIC(_fsegmentInterval) || !CMTIME_IS_NUMERIC(before))
+        return NO;
+    int64_t now = [self _finchIntervalOf:time];
+    return now > 0 && now > [self _finchIntervalOf:before];
+}
+
+/* How many samples of each input go in the next fragment, once there's enough of all of them; nil: not yet. all: there won't be more. */
+- (NSArray<NSNumber *> *)_finchNextCut:(BOOL)all
+{
+    if (!_furl && CMTIME_IS_INDEFINITE(_fsegmentInterval))
+        return nil;
+    CMTime end;
+    if (_furl) {
+        CMTime first = CMTIME_IS_NUMERIC(_finitialFragmentInterval) && _finitialFragmentInterval.value > 0 ? _finitialFragmentInterval
+                                                                                                           : _fmovieFragmentInterval;
+        end = CMTimeAdd(CMTimeAdd(CMTIME_IS_NUMERIC(_fstart) ? _fstart : kCMTimeZero, first), CMTimeMultiply(_fmovieFragmentInterval, (int32_t)_cuts));
     } else {
-        fseeko(_ffile, (off_t)_fmdatStart, SEEK_SET);
-        NSMutableData *h = [NSMutableData data];
-        w32(h, (uint32_t)mdatSize);
-        fwrite(h.bytes, 1, h.length, _ffile);
+        end = CMTimeAdd(_fsegmentStart, CMTimeMultiply(_fsegmentInterval, (int32_t)(_segmentAt + 1)));
     }
-    fclose(_ffile);
-    _ffile = NULL;
-    [self willChangeValueForKey:@"status"];
-    _fstatus = AVAssetWriterStatusCompleted;
-    [self didChangeValueForKey:@"status"];
+    NSMutableArray *counts = [NSMutableArray array];
+    AVAssetWriterInput *leader = nil;
+    size_t led = 0;
+    if (!_furl) /* a segment ends where a picture can start another */
+        for (AVAssetWriterInput *input in _finputs)
+            if (!leader && [input.mediaType isEqualToString:AVMediaTypeVideo]) {
+                CMTime shown = end;
+                led = [input _finchPendingUntilSyncAt:end shownAt:&shown];
+                if (led == NSNotFound && input._finchWaits && !all)
+                    return nil;
+                leader = input;
+                if (led != NSNotFound)
+                    end = shown;
+            }
+    BOOL any = NO, waits = NO, far = NO;
+    CMTime later = CMTimeAdd(end, CMTimeMultiply(_furl ? _fmovieFragmentInterval : _fsegmentInterval, 2));
+    for (AVAssetWriterInput *input in _finputs) {
+        size_t n = input == leader ? led : [input _finchPendingBefore:end];
+        any |= n != NSNotFound;
+        waits |= n == NSNotFound && input._finchWaits && !all;
+        far |= [input _finchPendingBefore:later] != NSNotFound;
+        [counts addObject:@(n == NSNotFound ? [input _finchPending] : n)];
+    }
+    /* (what's written doesn't wait for ever for an input nobody gives anything) */
+    return any && (!waits || (_furl && far)) ? counts : nil;
+}
+
+- (BOOL)_finchSampleAdded
+{
+    @synchronized(self) {
+        for (NSArray *counts; _fstatus == AVAssetWriterStatusWriting && (counts = [self _finchNextCut:NO]);)
+            if (![self _finchCut:counts last:NO])
+                return NO;
+        return _fstatus == AVAssetWriterStatusWriting;
+    }
+}
+
+- (BOOL)_finchFinishFragments
+{
+    @synchronized(self) {
+        for (NSArray *counts; (counts = [self _finchNextCut:YES]);)
+            if (![self _finchCut:counts last:NO])
+                return NO;
+        NSMutableArray *rest = [NSMutableArray array];
+        for (AVAssetWriterInput *input in _finputs)
+            [rest addObject:@([input _finchPending])];
+        if (![self _finchCut:rest last:YES])
+            return NO;
+    }
+    if (_deliveries)
+        dispatch_sync(_deliveries, ^{});
+    return YES;
+}
+
+- (void)flushSegment
+{
+    if (!self._finchDelivers)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriter flushSegment] -flushSegment can be called only if the delegate method to output segment data is implemented."];
+    if (!CMTIME_IS_INDEFINITE(_fsegmentInterval))
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriter flushSegment] -flushSegment can be called only if the value of the preferredOutputSegmentInterval "
+                           @"property is kCMTimeIndefinite."];
+    if (_fstatus != AVAssetWriterStatusWriting)
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter flushSegment] Cannot call method when status is %ld", (long)_fstatus];
+    @synchronized(self) {
+        NSMutableArray *counts = [NSMutableArray array];
+        for (AVAssetWriterInput *input in _finputs)
+            [counts addObject:@([input _finchPending])];
+        [self _finchCut:counts last:NO];
+    }
+}
+
+/* The samples up to here go out: into the file, or to the delegate. last: there won't be more, and a file will have a whole movie. */
+- (BOOL)_finchCut:(NSArray<NSNumber *> *)counts last:(BOOL)last
+{
+    size_t all = 0;
+    for (NSNumber *n in counts)
+        all += n.unsignedLongValue;
+    if (!all) {
+        _cuts += _furl && _cuts; /* (an interval with nothing in it) */
+        _segmentAt++;
+        return YES;
+    }
+    BOOL first = !_cuts;
+    [self _finchNumberTracks];
+    if (!_furl && first) {
+        _earliest = kCMTimeZero;
+        for (AVAssetWriterInput *input in _finputs)
+            if ([input _finchHasSamples] && ![_fprofile isEqualToString:AVFileTypeProfileMPEG4CMAFCompliant])
+                _earliest = CMTimeMinimum(_earliest, [input _finchStart]);
+        NSMutableData *brands = [NSMutableData data], *start = [NSMutableData data];
+        w32(brands, 'iso5'), w32(brands, 1), w32(brands, 'isom'), w32(brands, 'iso5'), w32(brands, 'hlsf');
+        if ([_fprofile isEqualToString:AVFileTypeProfileMPEG4CMAFCompliant])
+            w32(brands, 'cmfc');
+        [start appendData:box('ftyp', brands)];
+        [start appendData:[self _finchMovieSoFar:YES]];
+        if (_fstatus == AVAssetWriterStatusFailed)
+            return NO;
+        [self _finchDeliver:start type:AVAssetSegmentTypeInitialization report:nil];
+    }
+    /* the inputs' chunks, one after another by when they start */
+    NSMutableArray<AVFFragmentTrack *> *parts = [NSMutableArray array];
+    NSMutableArray<AVAssetWriterInput *> *inputs = [NSMutableArray array];
+    NSMutableArray<NSArray *> *chunks = [NSMutableArray array];
+    for (NSUInteger k = 0; k < _finputs.count; k++) {
+        if (!counts[k].unsignedLongValue)
+            continue;
+        AVAssetWriterInput *input = _finputs[k];
+        AVFFragmentTrack *part = [AVFFragmentTrack new];
+        for (NSArray *chunk in [input _finchTake:counts[k].unsignedLongValue part:part sessionEnd:last ? _fend : kCMTimeInvalid])
+            [chunks addObject:[chunk arrayByAddingObject:@(parts.count)]];
+        part->trackID = [self _finchTrackIDOf:input].unsignedIntValue;
+        [parts addObject:part];
+        [inputs addObject:input];
+    }
+    [chunks sortWithOptions:NSSortStable usingComparator:^(NSArray *a, NSArray *b) {
+        return (NSComparisonResult)CMTimeCompare([a[0] CMTimeValue], [b[0] CMTimeValue]);
+    }];
+    if (_furl) {
+        if (!first) {
+            NSMutableData *h = [NSMutableData data];
+            w32(h, 8), w32(h, 'wide');
+            fwrite(h.bytes, 1, 8, _ffile);
+            h.length = 0;
+            w32(h, 8), w32(h, 'mdat');
+            fwrite(h.bytes, 1, 8, _ffile);
+            _fmdatStart = _fat + 8;
+            _fat += 16;
+        }
+        for (NSArray *chunk in chunks) {
+            uint64_t at = 0;
+            if (![self _finchWriteBytes:[chunk[1] bytes] length:[chunk[1] length] offset:&at])
+                return NO;
+            NSUInteger part = [chunk[3] unsignedIntegerValue];
+            [inputs[part] _finchPutChunkOf:parts[part] from:[chunk[2] unsignedLongValue] at:at];
+        }
+        [self _finchCloseMediaDataAt:_fmdatStart];
+        NSData *header;
+        if (first) {
+            header = [self _finchMovieSoFar:YES];
+        } else {
+            for (NSUInteger k = 0; k < parts.count; k++) {
+                parts[k]->defaults = [inputs[k] _finchDefaults];
+                [self _finchShift:parts[k] by:self._finchQuickTime ? 0 : [inputs[k] _finchShift]];
+            }
+            header = AVFFragmentForFile((uint32_t)(_fsequence + _cuts - 1), parts, self._finchQuickTime);
+        }
+        uint64_t at = 0;
+        if (_fstatus == AVAssetWriterStatusFailed || ![self _finchWriteBytes:header.bytes length:header.length offset:&at])
+            return NO;
+        fflush(_ffile);
+    } else {
+        for (AVFFragmentTrack *part in parts)
+            if ([part->mediaType isEqualToString:AVMediaTypeVideo] && !((const AVFWrittenSample *)part->samples.bytes)->sync) {
+                [self _finchFailWithError:[NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorSegmentStartedWithNonSyncSample userInfo:@{
+                    NSLocalizedDescriptionKey : @"File writing Stopped",
+                    NSLocalizedFailureReasonErrorKey : @"Segment is not allowed to start with a non-sync sample.",
+                    NSDebugDescriptionErrorKey : @"Media writing - segment is not allowed to star with a non-sync sample.",
+                    NSUnderlyingErrorKey : [NSError errorWithDomain:NSOSStatusErrorDomain code:-17543 userInfo:nil]
+                }]];
+                return NO;
+            }
+        NSMutableData *data = [NSMutableData data];
+        for (NSArray *chunk in chunks) {
+            NSUInteger part = [chunk[3] unsignedIntegerValue];
+            [inputs[part] _finchPutChunkOf:parts[part] from:[chunk[2] unsignedLongValue] at:data.length];
+            [data appendData:chunk[1]];
+        }
+        BOOL cmaf = [_fprofile isEqualToString:AVFileTypeProfileMPEG4CMAFCompliant];
+        for (AVFFragmentTrack *part in parts) {
+            CMTime start = CMTimeSubtract(CMTimeMake(part->start, part->timescale), _earliest);
+            if (cmaf) {
+                /* (the first picture of the movie is decoded when it's shown; sound has an edit that takes its start away) */
+                AVAssetWriterInput *input = inputs[[parts indexOfObject:part]];
+                int64_t ahead = part->audio ? [input _finchFirstOffset] : [input _finchFirstPictureOffset];
+                if (!part->audio)
+                    [self _finchShift:part by:-ahead];
+                start = CMTimeAdd(start, CMTimeMake(ahead, part->timescale));
+            }
+            part->start = MAX(CMTimeConvertScale(start, part->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value, 0);
+        }
+        NSMutableData *segment = [AVFFragmentForSegment((uint32_t)(_fsequence + _cuts), parts, _fcombinable) mutableCopy];
+        AVAssetSegmentReport *report = AVFSegmentReport(parts, segment.length + 8);
+        [segment appendData:box('mdat', data)];
+        [self _finchDeliver:segment type:AVAssetSegmentTypeSeparable report:report];
+        for (AVAssetWriterInput *input in inputs) {
+            [input _finchForgetSamples];
+        }
+    }
+    _cuts++;
+    _segmentAt++;
+    return YES;
+}
+
+/* (as the movie's own table has them) */
+- (void)_finchShift:(AVFFragmentTrack *)part by:(int64_t)shift
+{
+    AVFWrittenSample *s = ((NSMutableData *)part->samples).mutableBytes;
+    for (size_t i = 0; i < part->samples.length / sizeof *s; i++)
+        s[i].pts += shift;
+}
+
+- (void)_finchDeliver:(NSData *)data type:(AVAssetSegmentType)type report:(AVAssetSegmentReport *)report
+{
+    dispatch_async(_deliveries, ^{
+        id<AVAssetWriterDelegate> delegate = self->_fdelegate;
+        if ([delegate respondsToSelector:@selector(assetWriter:didOutputSegmentData:segmentType:segmentReport:)])
+            [delegate assetWriter:self didOutputSegmentData:data segmentType:type segmentReport:report];
+        else if ([delegate respondsToSelector:@selector(assetWriter:didOutputSegmentData:segmentType:)])
+            [delegate assetWriter:self didOutputSegmentData:data segmentType:type];
+    });
 }
 
 - (void)finishWritingWithCompletionHandler:(void (^)(void))handler
@@ -2071,7 +2813,5 @@ by_time(const void *a, const void *b)
     _fstatus = AVAssetWriterStatusCancelled;
     [self didChangeValueForKey:@"status"];
 }
-
-- (void)flushSegment {}
 
 @end

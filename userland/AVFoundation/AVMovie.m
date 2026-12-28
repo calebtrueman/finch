@@ -103,12 +103,23 @@
     [self _finchTakeMovie:movie];
 }
 
-- (void)_finchTakeMovie:(AVFMovie *)movie
+- (void)_finchTakeMovie:(AVFMovie *)movie { [self _finchTakeMovie:movie keeping:NO]; }
+
+- (void)_finchTakeMovie:(AVFMovie *)movie keeping:(BOOL)keeping
 {
+    NSArray<AVMovieTrack *> *old = _fmovieTracks;
+    NSMutableArray *tracks = [NSMutableArray arrayWithCapacity:movie->tracks.count];
+    for (AVFTrack *track in movie->tracks) {
+        AVMovieTrack *kept = nil;
+        if (keeping)
+            for (AVMovieTrack *t in old)
+                if ([t _finchTrack]->trackID == track->trackID)
+                    kept = t;
+        [kept _finchTakeTrack:track movie:movie];
+        [tracks addObject:kept ?: [[[self.class _finchTrackClass] alloc] initWithFinchTrack:track movie:movie asset:self]];
+    }
     _fparsedMovie = movie;
-    _fmovieTracks = [NSMutableArray arrayWithCapacity:movie->tracks.count];
-    for (AVFTrack *track in movie->tracks)
-        [_fmovieTracks addObject:[[[self.class _finchTrackClass] alloc] initWithFinchTrack:track movie:movie asset:self]];
+    _fmovieTracks = tracks;
 }
 
 + (Class)_finchTrackClass { return AVMovieTrack.class; }
@@ -149,7 +160,7 @@
 
 - (CMTime)duration
 {
-    return _fparsedMovie && _fparsedMovie->timescale ? CMTimeMake((int64_t)_fparsedMovie->duration, (int32_t)_fparsedMovie->timescale) : kCMTimeZero;
+    return _fparsedMovie && _fparsedMovie->timescale ? [_fparsedMovie lasts] : kCMTimeZero;
 }
 - (float)preferredRate { return _fparsedMovie ? (float)_fparsedMovie->rate : 1.0f; }
 - (float)preferredVolume { return _fparsedMovie ? _fparsedMovie->volume : 1.0f; }
@@ -160,8 +171,11 @@
 - (BOOL)isExportable { return self.isPlayable; }
 - (BOOL)isComposable { return self.isPlayable; }
 - (BOOL)hasProtectedContent { return NO; }
-- (BOOL)canContainMovieFragments { return NO; }
-- (BOOL)containsMovieFragments { return NO; }
+- (BOOL)canContainFragments { return _fparsedMovie && _fparsedMovie->takesFragments; }
+- (BOOL)containsFragments { return _fparsedMovie && _fparsedMovie->fragments; }
+- (BOOL)canContainMovieFragments { return self.canContainFragments; }
+- (BOOL)containsMovieFragments { return self.containsFragments; }
+- (CMTime)overallDurationHint { return _fparsedMovie ? _fparsedMovie->durationHint : kCMTimeInvalid; }
 - (AVMediaDataStorage *)defaultMediaDataStorage { return nil; }
 - (BOOL)isCompatibleWithFileType:(AVFileType)fileType
 {

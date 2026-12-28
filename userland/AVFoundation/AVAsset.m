@@ -140,6 +140,7 @@ asset_keys(void)
 - (id)copyWithZone:(NSZone *)zone { return self; }
 
 - (AVFTrack *)_finchTrack { return _ftrack; }
+- (void)_finchTakeTrack:(AVFTrack *)track movie:(AVFMovie *)movie { _ftrack = track, _fmovie = movie; }
 - (AVFMovie *)_finchTrackMovie { return _fmovie; }
 - (AVAsset *)asset { return _fasset; }
 - (CMPersistentTrackID)trackID { return (CMPersistentTrackID)_ftrack->trackID; }
@@ -193,6 +194,11 @@ asset_keys(void)
 {
     uint32_t ts = _fmovie->timescale ? _fmovie->timescale : 600;
     int64_t total = 0;
+    if (CMTIME_IS_VALID(_ftrack->grown)) {
+        for (size_t i = 0; i + 1 < _ftrack->editCount; i++)
+            total += _ftrack->edits[i].duration;
+        return CMTimeRangeMake(kCMTimeZero, total ? CMTimeAdd(CMTimeMake(total, (int32_t)ts), _ftrack->grown) : _ftrack->grown);
+    }
     if (_ftrack->editCount) {
         for (size_t i = 0; i < _ftrack->editCount; i++)
             total += _ftrack->edits[i].duration;
@@ -245,14 +251,18 @@ asset_keys(void)
     BOOL made = _ftrack->soundFile || _ftrack->gapless; /* (not a movie's edit) */
     for (size_t i = 0; i < _ftrack->editCount; i++) {
         AVFEdit e = _ftrack->edits[i];
-        CMTimeRange target = CMTimeRangeMake(made ? kCMTimeZero : CMTimeMake(at, (int32_t)ts), CMTimeMake(e.duration, (int32_t)ts));
+        CMTimeRange target = CMTimeRangeMake(made ? kCMTimeZero : CMTimeMake(at, (int32_t)ts),
+                                             CMTIME_IS_VALID(_ftrack->grown) && i + 1 == _ftrack->editCount ? _ftrack->grown
+                                                                                                          : CMTimeMake(e.duration, (int32_t)ts));
         AVAssetTrackSegment *s;
         if (e.mediaTime < 0) {
             s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, target.duration), target}
                                                             empty:YES];
         } else {
             double played = e.duration * e.rate;
-            CMTime d = e.rate <= 0 || e.rate == 1 ? target.duration
+            BOOL grown = CMTIME_IS_VALID(_ftrack->grownMedia) && i + 1 == _ftrack->editCount;
+            CMTime d = grown ? _ftrack->grownMedia
+                : e.rate <= 0 || e.rate == 1 ? target.duration
                 : fabs(played - round(played)) < 1e-6 * MAX(1, played) ? CMTimeMake(llround(played), (int32_t)ts)
                 : CMTimeMultiplyByFloat64(target.duration, e.rate);
             s = [[AVAssetTrackSegment alloc]
@@ -410,7 +420,10 @@ asset_keys(void)
 
 @implementation AVAsset
 
-+ (instancetype)assetWithURL:(NSURL *)URL { return [AVURLAsset URLAssetWithURL:URL options:nil]; }
++ (instancetype)assetWithURL:(NSURL *)URL
+{
+    return [([self isSubclassOfClass:AVURLAsset.class] ? self : AVURLAsset.class) URLAssetWithURL:URL options:nil];
+}
 
 - (CMTime)duration { return kCMTimeZero; }
 - (NSArray<AVAssetTrack *> *)tracks { return @[]; }
@@ -691,6 +704,32 @@ format_of_key_space(NSString *space)
 - (AVAssetCache *)assetCache { return nil; }
 - (BOOL)mayRequireContentKeysForMediaDataProcessing { return NO; }
 
++ (Class)_finchTrackClass { return AVAssetTrack.class; }
+- (BOOL)_finchHasRead
+{
+    @synchronized(self) {
+        return _read && _movie;
+    }
+}
+
+/* The file has changed: the tracks it had take what it holds now. */
+- (void)_finchReplaceMovie:(AVFMovie *)movie
+{
+    @synchronized(self) {
+        NSMutableArray *tracks = [NSMutableArray array];
+        for (AVFTrack *t in movie->tracks) {
+            AVAssetTrack *kept = nil;
+            for (AVAssetTrack *track in _tracks)
+                if ([track _finchTrack]->trackID == t->trackID)
+                    kept = track;
+            [kept _finchTakeTrack:t movie:movie];
+            [tracks addObject:kept ?: [[[self.class _finchTrackClass] alloc] initWithFinchTrack:t movie:movie asset:self]];
+        }
+        _movie = movie;
+        _tracks = tracks;
+    }
+}
+
 /* Read the file, once. */
 - (void)_finchRead
 {
@@ -720,7 +759,7 @@ format_of_key_space(NSString *space)
         }
         NSMutableArray *tracks = [NSMutableArray array];
         for (AVFTrack *t in _movie->tracks)
-            [tracks addObject:[[AVAssetTrack alloc] initWithFinchTrack:t movie:_movie asset:self]];
+            [tracks addObject:[[[self.class _finchTrackClass] alloc] initWithFinchTrack:t movie:_movie asset:self]];
         _tracks = tracks;
         NSMutableArray *items = [NSMutableArray array];
         for (AVFMetadataEntry *e in _movie->userData)
@@ -762,7 +801,21 @@ format_of_key_space(NSString *space)
 
 - (CMTime)overallDurationHint
 {
-    return AVFIsSoundFileExtension(_URL.pathExtension) ? kCMTimeZero : kCMTimeInvalid;
+    [self _finchAsked:@"overallDurationHint" keeping:nil];
+    AVFMovie *m = [self _finchMovie];
+    return m && !m->soundFile ? m->durationHint : AVFIsSoundFileExtension(_URL.pathExtension) || !m ? kCMTimeZero : kCMTimeInvalid;
+}
+- (BOOL)canContainFragments
+{
+    [self _finchAsked:@"canContainFragments" keeping:nil];
+    AVFMovie *m = [self _finchMovie];
+    return m && m->takesFragments;
+}
+- (BOOL)containsFragments
+{
+    [self _finchAsked:@"containsFragments" keeping:nil];
+    AVFMovie *m = [self _finchMovie];
+    return m && m->fragments;
 }
 
 - (NSArray<AVAssetVariant *> *)variants { return @[]; }
@@ -793,7 +846,7 @@ format_of_key_space(NSString *space)
 {
     [self _finchAsked:@"duration" keeping:nil];
     AVFMovie *m = [self _finchMovie];
-    return m && m->timescale ? CMTimeMake((int64_t)m->duration, (int32_t)m->timescale) : kCMTimeZero;
+    return m && m->timescale ? [m lasts] : kCMTimeZero;
 }
 
 - (NSArray<AVAssetTrack *> *)tracks

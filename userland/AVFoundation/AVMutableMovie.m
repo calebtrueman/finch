@@ -414,6 +414,8 @@ AVFCopyMovie(AVFMovie *m, BOOL metadata)
     c->nextTrackID = m->nextTrackID;
     c->timescale = m->timescale;
     c->duration = m->duration;
+    c->grown = m->grown, c->durationHint = m->durationHint;
+    c->takesFragments = m->takesFragments, c->fragments = m->fragments;
     c->creationTime = m->creationTime;
     c->rate = m->rate;
     c->volume = m->volume;
@@ -429,6 +431,7 @@ AVFCopyMovie(AVFMovie *m, BOOL metadata)
         n->timescale = t->timescale;
         n->mediaDuration = t->mediaDuration;
         n->duration = t->duration;
+        n->grown = t->grown, n->grownMedia = t->grownMedia;
         n->layer = t->layer, n->alternateGroup = t->alternateGroup;
         n->volume = t->volume;
         n->matrix = t->matrix;
@@ -609,7 +612,9 @@ stored_track(AVAssetTrack *track)
 {
     AVFMovie *m = [self _finchMovie];
     m->duration = 0;
+    m->grown = kCMTimeInvalid;
     for (AVFTrack *t in m->tracks) {
+        t->grown = t->grownMedia = kCMTimeInvalid;
         t->duration = (uint64_t)edits_end(t);
         m->duration = MAX(m->duration, t->duration);
     }

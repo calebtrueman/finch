@@ -77,7 +77,7 @@ typedef struct {
     uint32_t chromaFormat, bitDepthLuma, bitDepthChroma;
     bool frameMbsOnly;
     uint32_t sarWidth, sarHeight;
-    bool hasRange, fullRange;
+    bool hasVui, hasRange, fullRange;
     bool hasColour;
     uint32_t primaries, transfer, matrix;
     bool hasChromaLoc;
@@ -95,6 +95,7 @@ static const uint16_t sar_table[17][2] = {{0, 0},    {1, 1},   {12, 11}, {10, 11
 static void
 vui_common(Bits *b, SPS *s)
 {
+    s->hasVui = true;
     if (u(b, 1)) { /* aspect_ratio_info_present_flag */
         uint32_t idc = u(b, 8);
         if (idc == 255) {
@@ -338,7 +339,8 @@ extensions_for(const SPS *s, bool hevc, CFDictionaryRef given)
 {
     CFMutableDictionaryRef ext = given ? CFDictionaryCreateMutableCopy(NULL, 0, given)
                                        : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    set_number(ext, kCMFormatDescriptionExtension_FieldCount, s->frameMbsOnly ? 1 : 2);
+    if (s->frameMbsOnly) /* (pictures that may be fields don't say that they are) */
+        set_number(ext, kCMFormatDescriptionExtension_FieldCount, 1);
     if (s->chromaFormat == 1) {
         CFStringRef top = s->hasChromaLoc ? chroma_location(s->chromaLocTop) : kCVImageBufferChromaLocation_Left;
         CFStringRef bottom = s->hasChromaLoc ? chroma_location(s->chromaLocBottom) : kCVImageBufferChromaLocation_Left;
@@ -368,8 +370,8 @@ extensions_for(const SPS *s, bool hevc, CFDictionaryRef given)
     if (hevc) {
         set_number(ext, kCMFormatDescriptionExtension_BitsPerComponent, (int)s->bitDepthLuma);
         CFDictionarySetValue(ext, kCMFormatDescriptionExtension_FullRangeVideo, s->fullRange ? kCFBooleanTrue : kCFBooleanFalse);
-    } else if (s->hasRange && s->fullRange)
-        CFDictionarySetValue(ext, kCMFormatDescriptionExtension_FullRangeVideo, kCFBooleanTrue);
+    } else if (s->hasVui)
+        CFDictionarySetValue(ext, kCMFormatDescriptionExtension_FullRangeVideo, s->hasRange && s->fullRange ? kCFBooleanTrue : kCFBooleanFalse);
     return ext;
 }
 

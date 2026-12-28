@@ -6,6 +6,7 @@
 @interface AVAssetTrack (AVMovieFinch)
 - (AVFTrack *)_finchTrack;
 - (AVFMovie *)_finchTrackMovie;
+- (void)_finchTakeTrack:(AVFTrack *)track movie:(AVFMovie *)movie;
 - (instancetype)initWithFinchTrack:(AVFTrack *)track movie:(AVFMovie *)movie asset:(AVAsset *)asset;
 @end
 
@@ -15,6 +16,8 @@
 - (AVFMovie *)_finchMovie;
 - (void)_finchSetData:(NSData *)data;
 - (void)_finchTakeMovie:(AVFMovie *)movie;
+/* keeping: its tracks stay the ones they are, and take what the new one holds. */
+- (void)_finchTakeMovie:(AVFMovie *)movie keeping:(BOOL)keeping;
 - (NSError *)_finchError;
 - (NSMutableArray *)_finchTracks;
 @end
