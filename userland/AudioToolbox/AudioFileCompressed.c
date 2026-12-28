@@ -232,6 +232,7 @@ caf_front(AudioFileID f, Buf *o, bool packets)
                 put_be32(o, at[k]);
         }
     }
+    FinchPutInfoChunk(f, o);
     if (packets)
         caf_packets(f, o);
 }
@@ -503,6 +504,7 @@ mpeg4_movie(AudioFileID f, Buf *o)
             put(o, " 00000000", 9);
         end_box(o, at);
         end_box(o, item);
+        FinchPutItems(f, o);
         end_box(o, ilst);
         end_box(o, meta);
         end_box(o, udta);
@@ -735,6 +737,22 @@ read_note(Span moov, AudioFilePacketTableInfo *info)
     return false;
 }
 
+/* iTunes' items that say what the file is. */
+static void
+read_items(AudioFileID f, Span moov)
+{
+    Span udta, meta, ilst, item, in;
+    if (!find_box(moov, 'udta', &udta) || !find_box(udta, 'meta', &meta) || length(meta) < 4)
+        return;
+    meta.p += 4;
+    if (!find_box(meta, 'ilst', &ilst))
+        return;
+    uint32_t type;
+    while ((type = next_box(&ilst, &item)))
+        if (find_box(item, 'data', &in) && length(in) >= 8)
+            FinchTellItem(f, type, be32(in.p), in.p + 8, length(in) - 8);
+}
+
 OSStatus
 mpeg4_parse(AudioFileID f)
 {
@@ -791,6 +809,7 @@ mpeg4_parse(AudioFileID f)
         AudioFilePacketTableInfo info;
         Span edts, elst;
         SInt64 total = f->packetCount * f->format.mFramesPerPacket;
+        read_items(f, moov);
         if (read_note(moov, &info)) {
             f->packetInfo = info;
         } else {
@@ -912,7 +931,7 @@ crc8(const UInt8 *p, UInt32 n)
 static UInt32
 flac_frame_at(const UInt8 *p, UInt32 n, UInt64 *number, bool *samples)
 {
-    if (n < 16 || p[0] != 0xff || (p[1] & 0xfe) != 0xf8 || !(p[2] >> 4) || (p[2] & 15) == 15 || p[3] >> 4 > 10 || p[3] & 1)
+    if (n < 6 || p[0] != 0xff || (p[1] & 0xfe) != 0xf8 || !(p[2] >> 4) || (p[2] & 15) == 15 || p[3] >> 4 > 10 || p[3] & 1)
         return 0;
     UInt32 at = 5, lead = p[4], more = 0;
     while (lead & 0x80 >> more && more < 8)
@@ -921,7 +940,7 @@ flac_frame_at(const UInt8 *p, UInt32 n, UInt64 *number, bool *samples)
         return 0;
     UInt64 v = more ? lead & (0x7fu >> more) : lead;
     for (UInt32 i = 1; i < more; i++) {
-        if ((p[at] & 0xc0) != 0x80)
+        if (at >= n || (p[at] & 0xc0) != 0x80)
             return 0;
         v = v << 6 | (p[at++] & 0x3f);
     }
@@ -952,15 +971,16 @@ scan_packets(AudioFileID f, SInt64 size, bool last)
         bool begun = look(w, at, 16, &p) >= 16 && flac_frame_at(p, 16, &number, &samples);
         while (begun) {
             UInt32 n = look(w, search, 16, &p);
-            if (n < 16)
+            if (n < 16 && (!last || n < 6)) /* (the last frame may be shorter than the longest header) */
                 break;
-            const UInt8 *mark = memchr(p, 0xff, n - 15);
+            const UInt32 starts = n < 16 ? n - 5 : n - 15;
+            const UInt8 *mark = memchr(p, 0xff, starts);
             if (!mark) {
-                search += n - 15;
+                search += starts;
                 continue;
             }
             search += mark - p;
-            if (flac_frame_at(mark, 16, &next, &kind) && kind == samples && (samples ? next > number && next - number <= 65536 : next == number + 1)) {
+            if (flac_frame_at(mark, (UInt32)(p + n - mark), &next, &kind) && kind == samples && (samples ? next > number && next - number <= 65536 : next == number + 1)) {
                 add_packet(f, at - f->dataOffset, (UInt32)(search - at), 0);
                 at = search, number = next;
             }
@@ -1201,9 +1221,10 @@ flac_parse(AudioFileID f)
             f->packetInfo.mNumberValidFrames = (SInt64)(s[13] & 15) << 32 | be32(s + 14);
             have = f->format.mSampleRate > 0 && f->format.mFramesPerPacket;
         } else if (type == 4 && size >= 4 && look(w, at, 8, &p) >= 8) {
-            UInt32 n = le32(p + 4);
-            if (n <= size - 4 && n < 1024 && look(w, at, 8 + n, &p) >= 8 + n && n)
-                f->encoder = CFStringCreateWithBytes(NULL, p + 8, n, kCFStringEncodingUTF8, false);
+            UInt8 *comments = size < 1 << 24 ? malloc(size) : NULL;
+            if (comments && read_exact(f, at + 4, size, comments))
+                FinchTellComments(f, comments, size);
+            free(comments);
             UInt32 there = look(w, at, size < 4096 ? size + 4 : 4096, &p);
             there = there < size + 4 ? there : size + 4;
             const char *told = memmem(p, there, "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=", 34), *stop = (const char *)p + there;
@@ -1214,6 +1235,8 @@ flac_parse(AudioFileID f)
                     number[i++] = *told++;
                 mask = (uint32_t)strtoul(number, NULL, 0);
             }
+        } else if (type == 6 && size > 32 && !f->artwork) {
+            FinchReadPicture(f, at + 4, size);
         }
         at += 4 + size;
     }
@@ -1254,6 +1277,10 @@ mpeg_parse(AudioFileID f)
     MPEGHeader h = {0};
     for (SInt64 tag; (tag = id3_size(w, at));)
         at += tag;
+    if (id3_size(w, 0))
+        FinchReadID3Tag(f, 0, (UInt32)id3_size(w, 0));
+    else if (w->size >= 128 && look(w, w->size - 128, 3, &p) >= 3 && !memcmp(p, "TAG", 3))
+        FinchReadID3Tag(f, w->size - 128, 128);
     for (stop = at + 4096; at < stop; at++)
         if (look(w, at, 4, &p) < 4 || mpeg_header(p, &h))
             break;

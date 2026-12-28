@@ -309,6 +309,10 @@ wave_parse(AudioFileID f)
             f->headerDataSizeAt = at + 4;
             haveData = true;
         }
+        else if (!memcmp(c, "id3 ", 4) || !memcmp(c, "ID3 ", 4))
+            FinchReadID3Tag(f, at + 8, len);
+        else if (!memcmp(c, "LIST", 4))
+            FinchReadTextChunk(f, c, at + 8, len);
         SInt64 body = !memcmp(c, "data", 4) ? f->dataSize : len; /* (which may be longer than 32 bits say) */
         at += 8 + body + (body & 1);
         if (haveData && haveFormat && at > size)
@@ -553,6 +557,10 @@ aiff_parse(AudioFileID f)
                 f->dataSize = size - f->dataOffset;
             f->headerDataSizeAt = at + 4;
             haveData = true;
+        } else if (!memcmp(c, "ID3 ", 4)) {
+            FinchReadID3Tag(f, at + 8, len);
+        } else if (!memcmp(c, "NAME", 4) || !memcmp(c, "AUTH", 4) || !memcmp(c, "ANNO", 4) || !memcmp(c, "(c) ", 4)) {
+            FinchReadTextChunk(f, c, at + 8, len);
         }
         at += 8 + (SInt64)len + (len & 1);
     }
@@ -607,6 +615,7 @@ caf_header(AudioFileID f, Buf *o)
         put_be64(o, (uint64_t)CFDataGetLength(f->cookie));
         put(o, CFDataGetBytePtr(f->cookie), (size_t)CFDataGetLength(f->cookie));
     }
+    FinchPutInfoChunk(f, o);
     size_t data = (o->n + 12 + 16 + FINCH_AUDIO_FILE_ALIGN - 1) / FINCH_AUDIO_FILE_ALIGN * FINCH_AUDIO_FILE_ALIGN;
     if (!f->unaligned) {
         put(o, "free", 4);
@@ -894,6 +903,8 @@ dispose(AudioFileID f)
         CFRelease(f->info);
     if (f->encoder)
         CFRelease(f->encoder);
+    if (f->artwork)
+        CFRelease(f->artwork);
     free(f);
 }
 
@@ -1902,6 +1913,8 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, &item, sizeof item);
     }
     case kAudioFilePropertyInfoDictionary: {
+        if (writable)
+            *writable = f->type == kAudioFileCAFType;
         if (!out) {
             *size = sizeof(CFDictionaryRef);
             return noErr;
@@ -1922,6 +1935,36 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         *size = sizeof(CFDictionaryRef);
         return noErr;
     }
+    case kAudioFilePropertyID3Tag: {
+        if (f->type != kAudioFileMP3Type)
+            return kAudioFileUnsupportedPropertyError;
+        if (!out) {
+            *size = f->tagSize;
+            return noErr;
+        }
+        if (!f->tagSize)
+            return kAudioFileUnspecifiedError;
+        if (*size < f->tagSize)
+            return kAudioFileBadPropertySizeError;
+        *size = f->tagSize;
+        return read_exact(f, f->tagOffset, f->tagSize, out) ? noErr : kAudioFileUnspecifiedError;
+    }
+    case kAudioFilePropertyID3TagOffset:
+        if (f->type != kAudioFileMP3Type && f->type != kAudioFileFLACType && f->type != kAudioFileWAVEType && f->type != kAudioFileAIFFType && f->type != kAudioFileAIFCType)
+            return kAudioFileUnsupportedPropertyError;
+        if (out && f->type != kAudioFileMP3Type && !f->tagged)
+            return kAudioFileUnsupportedPropertyError;
+        return give(out, size, &f->tagOffset, sizeof f->tagOffset);
+    case kAudioFilePropertyAlbumArtwork:
+        if (!is_mpeg4_type(f->type) && f->type != kAudioFileFLACType)
+            return kAudioFileUnsupportedPropertyError;
+        if (out && *size < sizeof f->artwork)
+            return kAudioFileBadPropertySizeError;
+        if (out && !f->artwork && f->type != kAudioFileFLACType)
+            return kAudioFileInvalidChunkError;
+        if (out && f->artwork)
+            CFRetain(f->artwork);
+        return give(out, size, &f->artwork, sizeof f->artwork);
     case kAudioFilePropertyDataFormatName: {
         if (!out) {
             *size = sizeof(CFStringRef);
@@ -2096,6 +2139,35 @@ AudioFileSetProperty(AudioFileID inAudioFile, AudioFilePropertyID inPropertyID, 
             return noErr;
         }
         return f->dataSize ? noErr : rewrite_header(f);
+    case kAudioFilePropertyInfoDictionary:
+    case kAudioFilePropertyAlbumArtwork: {
+        const bool info = inPropertyID == kAudioFilePropertyInfoDictionary;
+        if (!is_mpeg4_type(f->type) && (f->type != kAudioFileCAFType || !info))
+            return kAudioFileUnsupportedPropertyError;
+        if (inDataSize < sizeof(CFTypeRef))
+            return kAudioFileBadPropertySizeError;
+        CFTypeRef given = *(const CFTypeRef *)inPropertyData;
+        if (!given || CFGetTypeID(given) != (info ? CFDictionaryGetTypeID() : CFDataGetTypeID()))
+            return kAudio_ParamError;
+        if (!f->writable)
+            return kAudioFilePermissionsError;
+        if (f->type != kAudioFileCAFType && !f->creating)
+            return kAudioFileOperationNotSupportedError;
+        if (info) {
+            if (f->info)
+                CFRelease(f->info);
+            f->info = CFDictionaryCreateMutableCopy(NULL, 0, given);
+        } else {
+            if (f->artwork)
+                CFRelease(f->artwork);
+            f->artwork = CFDataCreateCopy(NULL, given);
+        }
+        if (f->creating && !f->format.mBytesPerPacket) {
+            f->dirty = true; /* (written at the end) */
+            return noErr;
+        }
+        return f->dataSize || !f->creating ? FinchRewriteInfoChunk(f) : rewrite_header(f);
+    }
     case kAudioFilePropertyPacketTableInfo:
         if ((f->format.mBytesPerPacket && !(coded_alike(f) && f->type == kAudioFileCAFType)) || f->framed)
             return kAudioFileUnsupportedPropertyError;

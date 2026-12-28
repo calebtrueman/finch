@@ -45,6 +45,10 @@ struct OpaqueAudioFileID {
     UInt32 packetUpperBound, headerSize, bitRate;
     SInt64 scanned; /* how far a framed file's packets have been found */
     CFStringRef encoder;
+    SInt64 tagOffset; /* an ID3 tag's (AudioFileTags.c's) */
+    UInt32 tagSize;
+    bool tagged;
+    CFDataRef artwork;
     struct FinchOgg *ogg; /* (AudioFileOgg.c's: its packets' bytes aren't together in the file) */
 };
 
@@ -263,6 +267,20 @@ bool is_partial(AudioFileID f); /* whether more of the file is to come (an Audio
 bool is_mpeg4_type(AudioFileTypeID type);
 SInt64 total_frames(AudioFileID f);
 bool add_packet(AudioFileID f, SInt64 offset, UInt32 size, UInt32 frames);
+
+/* --- what files say of themselves (AudioFileTags.c) --- */
+
+UInt32 FinchID3TagSize(const UInt8 *p, size_t n); /* 0 for something else */
+CFDictionaryRef FinchID3CopyDictionary(const UInt8 *p, size_t n);
+void FinchID3Tell(CFMutableDictionaryRef info, const UInt8 *p, size_t n);
+void FinchReadID3Tag(AudioFileID f, SInt64 at, UInt32 size);
+void FinchReadTextChunk(AudioFileID f, const UInt8 *name, SInt64 at, UInt32 size);
+void FinchTellItem(AudioFileID f, UInt32 name, UInt32 kind, const UInt8 *p, size_t n);
+void FinchTellComments(AudioFileID f, const UInt8 *p, size_t n);
+void FinchReadPicture(AudioFileID f, SInt64 at, UInt32 size);
+void FinchPutInfoChunk(AudioFileID f, Buf *o);
+OSStatus FinchRewriteInfoChunk(AudioFileID f);
+void FinchPutItems(AudioFileID f, Buf *o);
 
 /* --- Ogg (AudioFileOgg.c) --- */
 

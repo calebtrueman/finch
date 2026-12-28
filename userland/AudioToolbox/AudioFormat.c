@@ -7,6 +7,7 @@
  * answers are made here. Linear PCM's names and fields are worked out, as Apple's are.
  */
 #include "AudioCodecs.h"
+#include "AudioFileInternal.h"
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -641,6 +642,26 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
         }
         *size = bytes;
         return noErr;
+    }
+    case kAudioFormatProperty_ID3TagSize: {
+        if (specifierSize < 10)
+            return kAudioFormatBadSpecifierSizeError;
+        UInt32 tag = FinchID3TagSize(specifier, specifierSize);
+        if (!tag)
+            return kAudioFormatUnspecifiedError;
+        GIVE(tag);
+    }
+    case kAudioFormatProperty_ID3TagToDictionary: {
+        if (specifierSize < 10)
+            return kAudioFormatBadSpecifierSizeError;
+        if (!out) {
+            *size = sizeof(CFDictionaryRef);
+            return noErr;
+        }
+        CFDictionaryRef tag = FinchID3CopyDictionary(specifier, specifierSize);
+        if (!tag)
+            return kAudioFormatUnspecifiedError;
+        GIVE(tag);
     }
     case kAudioFormatProperty_AvailableEncodeSampleRates: {
         /* (as on macOS: one range of nothing for formats that take any rate) */

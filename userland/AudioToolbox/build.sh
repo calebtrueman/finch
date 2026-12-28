@@ -22,7 +22,7 @@ CFLAGS="-I${SRC}/flac/include -DFLAC__NO_DLL -I${SRC}/opus/include -I${SRC}/libo
     "${FINCH_ROOT}/userland/AudioToolbox/AudioConverter.c" \
     "${FINCH_ROOT}/userland/AudioToolbox/AudioConverterCodec.c" "${FINCH_ROOT}/userland/AudioToolbox/AudioCodecs.cpp" \
     "${FINCH_ROOT}/userland/AudioToolbox/AACConfig.c" "${FINCH_ROOT}/userland/AudioToolbox/AACDecoder.c" "${FINCH_ROOT}/userland/AudioToolbox/AACReplication.c" "${FINCH_ROOT}/userland/AudioToolbox/AudioFileCompressed.c" \
-    "${FINCH_ROOT}/userland/AudioToolbox/AudioFileOgg.c" \
+    "${FINCH_ROOT}/userland/AudioToolbox/AudioFileOgg.c" "${FINCH_ROOT}/userland/AudioToolbox/AudioFileTags.c" \
     "${FINCH_ROOT}/userland/AudioToolbox/ExtendedAudioFile.c" "${FINCH_ROOT}/userland/AudioToolbox/AudioUnit.c" \
     "${FINCH_ROOT}/userland/AudioToolbox/AudioOutputUnit.c" \
     "${FINCH_ROOT}/userland/AudioToolbox/AudioQueue.c" "${FINCH_ROOT}/userland/AudioToolbox/AudioUnitEffects.c" \

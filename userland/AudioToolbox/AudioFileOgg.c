@@ -72,60 +72,13 @@ ogg_dispose(AudioFileID f)
 
 /* --- comments --- */
 
-/* What the info dictionary calls them. */
-static CFStringRef
-info_key(const char *name, size_t n)
-{
-    static const struct {
-        const char *name;
-        CFStringRef key;
-    } names[] = {
-        {"TITLE", CFSTR(kAFInfoDictionary_Title)},           {"ARTIST", CFSTR(kAFInfoDictionary_Artist)},
-        {"ALBUM", CFSTR(kAFInfoDictionary_Album)},           {"COMPOSER", CFSTR(kAFInfoDictionary_Composer)},
-        {"GENRE", CFSTR(kAFInfoDictionary_Genre)},           {"DATE", CFSTR(kAFInfoDictionary_RecordedDate)},
-        {"COPYRIGHT", CFSTR(kAFInfoDictionary_Copyright)},   {"ISRC", CFSTR(kAFInfoDictionary_ISRC)},
-        {"TRACKNUMBER", CFSTR(kAFInfoDictionary_TrackNumber)},
-    };
-    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
-        if (strlen(names[i].name) == n && !strncasecmp(names[i].name, name, n))
-            return names[i].key;
-    return NULL;
-}
-
-/* Who wrote the file, then a count and that many of "NAME=value", each after its length. */
+/* The stream's comments, kept as they are too. */
 static void
 read_comments(AudioFileID f, const UInt8 *p, size_t n)
 {
-    if (n < 8)
-        return;
-    if (!f->ogg->comments.n)
+    if (n >= 8 && !f->ogg->comments.n)
         put(&f->ogg->comments, p, n);
-    size_t at = 4, vendor = le32(p);
-    if (vendor > n - 8)
-        return;
-    if (vendor && !f->encoder)
-        f->encoder = CFStringCreateWithBytes(NULL, p + 4, (CFIndex)vendor, kCFStringEncodingUTF8, false);
-    at += vendor;
-    UInt32 count = le32(p + at);
-    at += 4;
-    for (UInt32 i = 0; i < count && n - at >= 4; i++) {
-        size_t size = le32(p + at);
-        at += 4;
-        if (size > n - at)
-            return;
-        const char *text = (const char *)p + at, *equals = memchr(text, '=', size);
-        CFStringRef key = equals ? info_key(text, (size_t)(equals - text)) : NULL;
-        at += size;
-        if (!key)
-            continue;
-        CFStringRef value = CFStringCreateWithBytes(NULL, (const UInt8 *)equals + 1, (const char *)p + at - equals - 1, kCFStringEncodingUTF8, false);
-        if (!value)
-            continue;
-        if (!f->info)
-            f->info = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        CFDictionarySetValue(f->info, key, value);
-        CFRelease(value);
-    }
+    FinchTellComments(f, p, n);
 }
 
 /* --- the codecs' headers --- */

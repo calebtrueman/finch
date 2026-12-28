@@ -341,7 +341,19 @@ so the first packet is looked into; one channel is then taken to be parametric s
 
 Open: encoding HE-AAC; xHE-AAC; more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
 encoding at 88.2 and 96 kHz; Opus, MP3 and PCM inside MPEG-4; AC-3 and
-iLBC; tags in the info dictionary; `ExtAudioFileWriteAsync`.
+iLBC; `ExtAudioFileWriteAsync`.
+
+### What files say of themselves
+
+`userland/AudioToolbox/AudioFileTags.c` reads ID3 tags (1, 2.2, 2.3, 2.4) in MP3 files and in
+WAVE's and AIFF's chunks, RIFF's INFO lists, AIFF's text chunks, FLAC's comments and picture
+and iTunes' items. They fill the info dictionary, `kAudioFilePropertyID3Tag`, its offset and
+the album artwork; `kAudioFormatProperty_ID3TagToDictionary` and `…ID3TagSize` read a tag in
+memory. The info dictionary can be set in CAF files (also ones that exist, when there is room
+before the sound) and in M4A and M4B files while they are made, there with artwork.
+
+Different on purpose: a tag's frames with a group or a length of their own are read right
+(macOS takes those bytes for text). `audiofile-tags-test` (884 lines) compares the rest.
 
 ## 2026-12-27: Ogg files
 
