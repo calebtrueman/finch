@@ -4,7 +4,7 @@
  * interface: AAC Low Complexity (decoded by AACDecoder.c, encoded by vo-aacenc), High-Efficiency AAC
  * (decoded only, AACReplication.c), Apple
  * Lossless (Apple's open release), FLAC and Opus (Xiph's libraries), and MPEG-1/2 audio
- * layers I to III, decoding only (minimp3), and IMA 4:1 ADPCM, written here. What the packets hold, the priming frames, the
+ * layers I to III, decoding only (minimp3), Vorbis, decoding only (libvorbis), and IMA 4:1 ADPCM, written here. What the packets hold, the priming frames, the
  * default rates and the magic cookies are Apple's converters' (macOS 26.4,
  * audiocodec-test.c). AAC-LD/ELD, xHE-AAC, AC-3 and iLBC have no codec here.
  */
@@ -20,6 +20,7 @@ extern "C" {
 #include <FLAC/stream_decoder.h>
 #include <FLAC/stream_encoder.h>
 #include <opus.h>
+#include <vorbis/codec.h>
 #include <deque>
 #include <math.h>
 #include <new>
@@ -768,7 +769,8 @@ opus_rate(double rate)
 }
 
 /* Apple's decoder keeps back the stream's first 2.5 milliseconds, part of the encoder's
-   priming: a caller counting its 312 leading frames from Apple's finds the sound there. */
+   priming: a caller counting its 312 leading frames from Apple's finds the sound there. After a
+   reset it gives everything. */
 struct OpusDecode : FinchCodec {
     OpusDecoder *decoder = NULL;
     UInt32 hold = 0;
@@ -791,7 +793,7 @@ struct OpusDecode : FinchCodec {
     OSStatus reset() override
     {
         opus_decoder_ctl(decoder, OPUS_RESET_STATE);
-        hold = (UInt32)(format.mSampleRate / 400);
+        hold = 0;
         return noErr;
     }
     OSStatus decode(const UInt8 *packet, UInt32 size, UInt32 *frames) override
@@ -806,7 +808,98 @@ struct OpusDecode : FinchCodec {
         memmove(out.data(), out.data() + (size_t)drop * pcm.mBytesPerFrame, (size_t)*frames * pcm.mBytesPerFrame);
         return noErr;
     }
-    UInt32 maximumPacket() override { return 1504 * format.mChannelsPerFrame; }
+    UInt32 maximumPacket() override { return 3008; }
+};
+
+#pragma mark - Vorbis
+
+struct VorbisDecode : FinchCodec {
+    vorbis_info info;
+    vorbis_comment comment;
+    vorbis_dsp_state state;
+    vorbis_block block;
+    bool open = false;
+
+    void close()
+    {
+        if (open) {
+            vorbis_block_clear(&block);
+            vorbis_dsp_clear(&state);
+            vorbis_comment_clear(&comment);
+            vorbis_info_clear(&info);
+        }
+        open = false;
+    }
+    bool start()
+    {
+        setPCM(32, true);
+        return true;
+    }
+    ~VorbisDecode() override { close(); }
+    OSStatus reset() override
+    {
+        if (open)
+            vorbis_synthesis_restart(&state);
+        return noErr;
+    }
+    /* the count of headers but one, the sizes of all but the last (each as 255s and a rest), the three headers */
+    OSStatus setCookie(const UInt8 *cookie, UInt32 size) override
+    {
+        UInt32 sizes[3] = {}, at = 1;
+        if (size < 1 || cookie[0] != 2)
+            return BadProperty;
+        for (int i = 0; i < 2; i++) {
+            UInt8 b;
+            do {
+                if (at >= size)
+                    return BadProperty;
+                sizes[i] += b = cookie[at++];
+            } while (b == 255);
+        }
+        if ((UInt64)sizes[0] + sizes[1] > size - at)
+            return BadProperty;
+        sizes[2] = size - at - sizes[0] - sizes[1];
+        close();
+        vorbis_info_init(&info);
+        vorbis_comment_init(&comment);
+        bool good = true;
+        for (int i = 0; good && i < 3; at += sizes[i++]) {
+            ogg_packet packet = {};
+            packet.packet = const_cast<UInt8 *>(cookie + at), packet.bytes = (long)sizes[i], packet.b_o_s = !i, packet.packetno = i;
+            good = !vorbis_synthesis_headerin(&info, &comment, &packet);
+        }
+        if (!good || info.channels != (int)format.mChannelsPerFrame || vorbis_synthesis_init(&state, &info)) {
+            vorbis_comment_clear(&comment);
+            vorbis_info_clear(&info);
+            return BadProperty;
+        }
+        vorbis_block_init(&state, &block);
+        open = true;
+        return noErr;
+    }
+    /* (the first packet gives nothing yet: each overlaps the one before; without its headers nothing can be told) */
+    OSStatus decode(const UInt8 *packet, UInt32 size, UInt32 *frames) override
+    {
+        if (!open)
+            return noErr;
+        ogg_packet given = {};
+        given.packet = const_cast<UInt8 *>(packet), given.bytes = (long)size;
+        if (vorbis_synthesis(&block, &given) || vorbis_synthesis_blockin(&state, &block))
+            return noErr;
+        float **from;
+        int got = vorbis_synthesis_pcmout(&state, &from);
+        if (got <= 0)
+            return noErr;
+        UInt32 channels = format.mChannelsPerFrame;
+        float *into = (float *)room((UInt32)got);
+        for (int i = 0; i < got; i++)
+            for (UInt32 k = 0; k < channels; k++)
+                into[(UInt32)i * channels + k] = from[k][i];
+        vorbis_synthesis_read(&state, got);
+        *frames = (UInt32)got;
+        return noErr;
+    }
+    UInt32 maximumPacket() override { return 4096; }
 };
 
 struct OpusEncode : FinchCodec {
@@ -1146,6 +1239,7 @@ FinchCodecSupports(UInt32 id, bool encoding)
     case kAudioFormatOpus: return true;
     case kAudioFormatMPEG4AAC_HE:
     case kAudioFormatMPEG4AAC_HE_V2:
+    case kFinchAudioFormatVorbis:
     case kAudioFormatMPEGLayer1:
     case kAudioFormatMPEGLayer2:
     case kAudioFormatMPEGLayer3: return !encoding;
@@ -1185,7 +1279,7 @@ FinchCodecComplete(AudioStreamBasicDescription *a, bool encoding)
     case kAudioFormatMPEGLayer2: usual = 1152; break;
     case kAudioFormatMPEGLayer3: usual = a->mSampleRate < 32000 ? 576 : 1152; break;
     }
-    if (!a->mFramesPerPacket)
+    if (!a->mFramesPerPacket) /* (Vorbis's vary) */
         a->mFramesPerPacket = usual;
     a->mBytesPerPacket = a->mFormatID == kAudioFormatAppleIMA4 ? 34 * a->mChannelsPerFrame : 0;
     a->mBytesPerFrame = a->mBitsPerChannel = 0;
@@ -1220,6 +1314,7 @@ FinchCodecCreate(const AudioStreamBasicDescription *given, bool encoding, FinchC
     case kAudioFormatFLAC: codec = encoding ? begin<FLACEncode>(&format) : begin<FLACDecode>(&format); break;
     case kAudioFormatOpus: codec = encoding ? begin<OpusEncode>(&format) : begin<OpusDecode>(&format); break;
     case kAudioFormatAppleIMA4: codec = encoding ? begin<IMAEncode>(&format) : begin<IMADecode>(&format); break;
+    case kFinchAudioFormatVorbis: codec = begin<VorbisDecode>(&format); break;
     default: codec = begin<MPEGDecode>(&format); break;
     }
     *result = codec;

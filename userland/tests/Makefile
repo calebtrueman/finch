@@ -1980,6 +1980,11 @@ $(OUT)/finch-audiofile-layout-test: audiofile-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
 
+all: $(OUT)/finch-ogg-test
+$(OUT)/finch-ogg-test: ogg-test.m ogg-samples.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AVFAudio -framework AudioToolbox -framework CoreMedia -framework Foundation
+
 all: $(OUT)/finch-avwriter-sound-test
 $(OUT)/finch-avwriter-sound-test: avwriter-sound-test.m
 	@mkdir -p $(OUT)

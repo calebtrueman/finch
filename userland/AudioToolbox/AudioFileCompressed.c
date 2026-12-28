@@ -11,6 +11,7 @@
 #include "AACDecoder.h"
 #include "AudioCodecs.h"
 #include "AudioFileInternal.h"
+#include <ctype.h>
 
 bool
 is_mpeg4_type(AudioFileTypeID type)
@@ -32,6 +33,7 @@ compressed_type_takes(AudioFileTypeID type, const AudioStreamBasicDescription *a
     case kAudioFileAAC_ADTSType: return id == kAudioFormatMPEG4AAC;
     case kAudioFileFLACType: return id == kAudioFormatFLAC;
     case kAudioFileAIFCType: return id == kAudioFormatAppleIMA4;
+    case kFinchAudioFileOggType: return id == kAudioFormatOpus || id == kAudioFormatFLAC || id == kFinchAudioFormatVorbis; /* (read only) */
     case kAudioFileCAFType: return true;
     default: return false;
     }
@@ -57,7 +59,7 @@ packet_byte(AudioFileID f, SInt64 packet)
     return f->packetCount ? f->packets[f->packetCount - 1].mStartOffset + f->packets[f->packetCount - 1].mDataByteSize : 0;
 }
 
-static bool
+bool
 add_packet(AudioFileID f, SInt64 offset, UInt32 size, UInt32 frames)
 {
     if (f->packetCount == f->packetCapacity) {
@@ -92,6 +94,11 @@ read_varying_packets(AudioFileID f, SInt64 start, UInt32 *packets, UInt32 *bytes
     *bytes = (UInt32)used;
     if (!out || !n)
         return noErr;
+    if (f->ogg) {
+        UInt32 got;
+        OSStatus e = ogg_read(f, p[0].mStartOffset, (UInt32)used, out, &got);
+        return e ? e : got == used ? noErr : kAudioFileInvalidFileError;
+    }
     if (f->framed)
         return read_exact(f, f->dataOffset + p[0].mStartOffset, (UInt32)used, out) ? noErr : kAudioFileInvalidFileError;
     UInt8 *to = out;
@@ -1012,6 +1019,8 @@ compressed_sniff(AudioFileID f)
         UInt32 head, size;
         if (n >= 4 && !memcmp(p, "fLaC", 4)) {
             type = kAudioFileFLACType;
+        } else if (n >= 4 && !memcmp(p, "OggS", 4)) {
+            type = kFinchAudioFileOggType;
         } else if (n >= 7 && adts_header_at(p, &head, &size)) {
             if ((at + size >= w->size && !is_partial(f)) || (look(w, at + size, 7, &p) >= 7 && adts_header_at(p, &head, &size)))
                 type = kAudioFileAAC_ADTSType;
@@ -1148,6 +1157,16 @@ flac_sizes(AudioFileID f)
     free(o.b);
 }
 
+/* The order FLAC's channels, eight at most, have when nothing says another. */
+AudioChannelLayoutTag
+flac_layout(UInt32 channels)
+{
+    static const AudioChannelLayoutTag usual[9] = {0, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_MPEG_3_0_A,
+        kAudioChannelLayoutTag_WAVE_4_0_B, kAudioChannelLayoutTag_MPEG_5_0_A, kAudioChannelLayoutTag_MPEG_5_1_A, kAudioChannelLayoutTag_WAVE_6_1,
+        kAudioChannelLayoutTag_WAVE_7_1};
+    return usual[channels];
+}
+
 OSStatus
 flac_parse(AudioFileID f)
 {
@@ -1157,7 +1176,8 @@ flac_parse(AudioFileID f)
     w->f = f, w->size = raw_size(f);
     const UInt8 *p;
     SInt64 at = 0;
-    bool have = false, last = false, masked = false;
+    bool have = false, last = false;
+    uint32_t mask = 0;
     for (SInt64 tag; (tag = id3_size(w, at));)
         at += tag;
     at += 4;
@@ -1185,7 +1205,15 @@ flac_parse(AudioFileID f)
             if (n <= size - 4 && n < 1024 && look(w, at, 8 + n, &p) >= 8 + n && n)
                 f->encoder = CFStringCreateWithBytes(NULL, p + 8, n, kCFStringEncodingUTF8, false);
             UInt32 there = look(w, at, size < 4096 ? size + 4 : 4096, &p);
-            masked = memmem(p, there < size + 4 ? there : size + 4, "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=", 34) != NULL;
+            there = there < size + 4 ? there : size + 4;
+            const char *told = memmem(p, there, "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=", 34), *stop = (const char *)p + there;
+            if (told) {
+                char number[12] = "";
+                told += 34;
+                for (size_t i = 0; i < sizeof number - 1 && told < stop && isalnum((unsigned char)*told);)
+                    number[i++] = *told++;
+                mask = (uint32_t)strtoul(number, NULL, 0);
+            }
         }
         at += 4 + size;
     }
@@ -1195,10 +1223,13 @@ flac_parse(AudioFileID f)
         return kAudioFileInvalidFileError;
     UInt32 channels = f->format.mChannelsPerFrame;
     /* (a layout of the file's own has room for a description, one that is only supposed hasn't) */
-    f->layoutSize = masked ? sizeof(AudioChannelLayout) : offsetof(AudioChannelLayout, mChannelDescriptions);
-    f->layout = calloc(1, sizeof(AudioChannelLayout));
-    f->layout->mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : channels == 2 ? kAudioChannelLayoutTag_Stereo
-                                   : (kAudioChannelLayoutTag_Unknown | channels);
+    if (mask)
+        layout_from_mask(f, mask);
+    if (!f->layout) {
+        f->layoutSize = offsetof(AudioChannelLayout, mChannelDescriptions);
+        f->layout = calloc(1, sizeof(AudioChannelLayout));
+        f->layout->mChannelLayoutTag = flac_layout(channels);
+    }
     f->dataOffset = f->scanned = at;
     scan_packets(f, size, !is_partial(f));
     SInt64 all = total_frames(f);

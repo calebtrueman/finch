@@ -38,6 +38,17 @@ load(void)
             CFDictionarySetValue(maps[m].into, CFDictionaryGetValue(d, maps[m].key), d);
         }
     }
+    /* (Vorbis isn't among the formats the headers name, which the tables were made from) */
+    const void *keys[] = {CFSTR("name"), CFSTR("vbr")}, *values[] = {CFSTR("Vorbis"), NULL};
+    int one = 1;
+    long long vorbis = kFinchAudioFormatVorbis;
+    CFNumberRef varies = CFNumberCreate(NULL, kCFNumberIntType, &one), id = CFNumberCreate(NULL, kCFNumberLongLongType, &vorbis);
+    values[1] = varies;
+    CFDictionaryRef d = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(formatsByID, id, d);
+    CFRelease(d);
+    CFRelease(id);
+    CFRelease(varies);
 }
 
 static CFDictionaryRef
@@ -619,10 +630,10 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
     }
     case kAudioFormatProperty_DecodeFormatIDs:
     case kAudioFormatProperty_EncodeFormatIDs: {
-        /* (what Finch has: linear PCM, the G.711 laws and AudioCodecs.cpp's; the last three only to decode) */
+        /* (what Finch has: linear PCM, the G.711 laws and AudioCodecs.cpp's; the last four only to decode) */
         static const UInt32 have[] = {kAudioFormatMPEG4AAC, kAudioFormatAppleLossless, kAudioFormatALaw, kAudioFormatFLAC, kAudioFormatAppleIMA4,
-                                      kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw, kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3};
-        UInt32 bytes = property == kAudioFormatProperty_DecodeFormatIDs ? sizeof have : sizeof have - 3 * sizeof have[0];
+                                      kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw, kFinchAudioFormatVorbis, kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3};
+        UInt32 bytes = property == kAudioFormatProperty_DecodeFormatIDs ? sizeof have : sizeof have - 4 * sizeof have[0];
         if (out) {
             if (*size < bytes)
                 return kAudioFormatBadPropertySizeError;

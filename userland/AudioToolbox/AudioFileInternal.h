@@ -16,6 +16,8 @@
 
 #define FINCH_AUDIO_FILE_ALIGN 4096
 
+enum { kFinchAudioFileOggType = 'Oggf' }; /* (macOS has it without a name in the headers) */
+
 struct OpaqueAudioFileID {
     AudioFileTypeID type;
     int fd;
@@ -43,6 +45,7 @@ struct OpaqueAudioFileID {
     UInt32 packetUpperBound, headerSize, bitRate;
     SInt64 scanned; /* how far a framed file's packets have been found */
     CFStringRef encoder;
+    struct FinchOgg *ogg; /* (AudioFileOgg.c's: its packets' bytes aren't together in the file) */
 };
 
 /* --- the bytes underneath --- */
@@ -232,6 +235,8 @@ get_be_double(const UInt8 *p)
     return v;
 }
 
+bool layout_from_mask(AudioFileID f, uint32_t mask); /* a WAVE channel mask's (AudioFile.c) */
+
 /* --- compressed audio (AudioFileCompressed.c) --- */
 
 bool compressed_type_takes(AudioFileTypeID type, const AudioStreamBasicDescription *a);
@@ -243,6 +248,7 @@ OSStatus adts_parse(AudioFileID f);
 void adts_header(AudioFileID f, Buf *o);
 void framed_sizes(AudioFileID f);
 OSStatus flac_parse(AudioFileID f);
+AudioChannelLayoutTag flac_layout(UInt32 channels);
 void flac_header(AudioFileID f, Buf *o);
 void flac_sizes(AudioFileID f);
 OSStatus mpeg_parse(AudioFileID f);
@@ -256,5 +262,18 @@ OSStatus write_varying_packets(AudioFileID f, UInt32 bytes, const AudioStreamPac
 bool is_partial(AudioFileID f); /* whether more of the file is to come (an AudioFileStream's) */
 bool is_mpeg4_type(AudioFileTypeID type);
 SInt64 total_frames(AudioFileID f);
+bool add_packet(AudioFileID f, SInt64 offset, UInt32 size, UInt32 frames);
+
+/* --- Ogg (AudioFileOgg.c) --- */
+
+OSStatus ogg_parse(AudioFileID f);
+void ogg_scan(AudioFileID f, SInt64 size);
+void ogg_dispose(AudioFileID f);
+OSStatus ogg_read(AudioFileID f, SInt64 at, UInt32 size, void *out, UInt32 *got);
+UInt32 ogg_packets_together(AudioFileID f, SInt64 packet);
+Float64 ogg_duration(AudioFileID f);
+SInt64 ogg_first_page(AudioFileID f);
+SInt64 varying_frame(AudioFileID f, SInt64 packet);
+bool varying_packet(AudioFileID f, SInt64 frame, SInt64 *packet, SInt64 *start);
 
 #endif

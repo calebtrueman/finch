@@ -7,7 +7,8 @@
  *   - An encoder asks for a packet's frames at a time; no frames and no error ends the
  *     stream, and the last packets follow. An error from the callback leaves what was given
  *     in place, and is returned with what was made.
- *   - A decoder asks for one packet at a time, and gives every frame a packet holds: the
+ *   - A decoder asks for one packet at a time (more may be given: they are used before it
+ *     asks again), and gives every frame a packet holds: the
  *     priming frames are the caller's to drop, unless kAudioConverterPrimeInfo is set. No
  *     packets and no error ends its stream too, until it's reset.
  */
@@ -27,8 +28,10 @@ struct CodedConverter {
     /* decoding */
     const UInt8 *ready;
     UInt32 readyFrames;
-    const UInt8 *spare; /* packets given beyond the one asked for, of a format whose packets are alike */
-    UInt32 sparePackets;
+    /* packets given beyond the one asked for: where the next is, or, of a format whose packets vary, the bytes all are in */
+    const UInt8 *spare;
+    UInt32 sparePackets, spareBytes;
+    const AudioStreamPacketDescription *spareDescribed;
     AudioConverterComplexInputDataProc callback;
     void *user;
     AudioConverterPrimeInfo trim;
@@ -209,9 +212,10 @@ supply_decoded(AudioConverterRef inner, UInt32 *packets, AudioBufferList *data, 
         UInt32 count = 1, alike = c->coded.mBytesPerPacket;
         OSStatus status = noErr;
         const void *pcm;
-        if (c->sparePackets)
-            list.mBuffers[0].mData = (void *)c->spare, list.mBuffers[0].mDataByteSize = alike;
-        else
+        if (c->sparePackets) {
+            list.mBuffers[0].mData = (void *)c->spare, list.mBuffers[0].mDataByteSize = alike ? alike * c->sparePackets : c->spareBytes;
+            described = (AudioStreamPacketDescription *)c->spareDescribed, count = c->sparePackets;
+        } else
             status = c->callback(c->owner, &count, &list, &described, c->user);
         if (status || !count) {
             c->ended = !status;
@@ -228,10 +232,13 @@ supply_decoded(AudioConverterRef inner, UInt32 *packets, AudioBufferList *data, 
         if (alike) {
             if (!bytes || size / alike < count)
                 return kAudioConverterErr_InvalidInputSize;
-            c->sparePackets = c->sparePackets ? c->sparePackets - 1 : count - 1;
+            c->sparePackets = count - 1;
             c->spare = bytes + alike;
             size = alike, count = 1;
         } else if (described) {
+            c->sparePackets = count - 1;
+            c->spare = bytes, c->spareBytes = size, c->spareDescribed = described + 1;
+            count = 1;
             if (described->mStartOffset < 0 || described->mStartOffset + described->mDataByteSize > size)
                 return kAudioConverterErr_InvalidInputSize;
             bytes += described->mStartOffset;
@@ -289,8 +296,13 @@ usual_layout(CodedConverter *c)
     static const AudioChannelLayoutTag tags[9] = {0, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_AAC_3_0,
         kAudioChannelLayoutTag_AAC_4_0, kAudioChannelLayoutTag_AAC_5_0, kAudioChannelLayoutTag_AAC_5_1, kAudioChannelLayoutTag_AAC_6_1,
         kAudioChannelLayoutTag_AAC_7_1};
+    static const AudioChannelLayoutTag vorbis[9] = {0, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_Ogg_3_0,
+        kAudioChannelLayoutTag_Ogg_4_0, kAudioChannelLayoutTag_Ogg_5_0, kAudioChannelLayoutTag_Ogg_5_1, kAudioChannelLayoutTag_Ogg_6_1,
+        kAudioChannelLayoutTag_Ogg_7_1};
     if (c->layoutTag)
         return c->layoutTag;
+    if (c->coded.mFormatID == kFinchAudioFormatVorbis && c->coded.mChannelsPerFrame <= 8)
+        return vorbis[c->coded.mChannelsPerFrame];
     return c->coded.mChannelsPerFrame <= 8 ? tags[c->coded.mChannelsPerFrame] : 0;
 }
 

@@ -17,6 +17,9 @@
 
 /* (AudioToolbox's, for this) */
 extern AudioStreamPacketDescription *FinchAudioFileCopyPackets(AudioFileID file, SInt64 *count);
+extern CFDataRef FinchAudioFileCopyOggComments(AudioFileID file, SInt64 *soundAt);
+
+enum { OggType = 'Oggf' };
 
 AVFSample
 AVFSampleAt(const AVFTrack *t, size_t i)
@@ -224,7 +227,33 @@ le32(const uint8_t *p)
     return (uint32_t)p[3] << 24 | (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
 }
 
-/* FLAC's block of comments: who wrote the file, then "NAME=value". */
+/* The comments of FLAC and Ogg files: who wrote the file, then "NAME=value". */
+static void
+read_comments(const uint8_t *p, const uint8_t *stop, NSMutableArray<AVFMetadataEntry *> *out)
+{
+    NSUInteger count = 0;
+    for (NSUInteger i = 0; stop - p >= 4 && i <= count; i++) {
+        uint32_t length = le32(p);
+        p += 4;
+        if (length > (size_t)(stop - p))
+            return;
+        NSString *text = [[NSString alloc] initWithBytes:p length:length encoding:NSUTF8StringEncoding];
+        p += length;
+        NSRange equals = [text rangeOfString:@"="];
+        if (!i) {
+            if (text)
+                [out addObject:entry_of(@"vorb", @"VENDOR", text)];
+            if (stop - p < 4)
+                return;
+            count = le32(p);
+            p += 4;
+        } else if (text && equals.location != NSNotFound) {
+            [out addObject:entry_of(@"vorb", [text substringToIndex:equals.location].uppercaseString, [text substringFromIndex:NSMaxRange(equals)])];
+        }
+    }
+}
+
+/* FLAC's block of them. */
 static void
 read_flac_comments(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
 {
@@ -238,27 +267,7 @@ read_flac_comments(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
         if (size > (size_t)(end - p))
             return;
         if ((head >> 24 & 127) == 4) {
-            const uint8_t *stop = p + size;
-            NSUInteger count = 0;
-            for (NSUInteger i = 0; stop - p >= 4 && i <= count; i++) {
-                uint32_t length = le32(p);
-                p += 4;
-                if (length > (size_t)(stop - p))
-                    return;
-                NSString *text = [[NSString alloc] initWithBytes:p length:length encoding:NSUTF8StringEncoding];
-                p += length;
-                NSRange equals = [text rangeOfString:@"="];
-                if (!i) {
-                    if (text)
-                        [out addObject:entry_of(@"vorb", @"VENDOR", text)];
-                    if (stop - p < 4)
-                        return;
-                    count = le32(p);
-                    p += 4;
-                } else if (text && equals.location != NSNotFound) {
-                    [out addObject:entry_of(@"vorb", [text substringToIndex:equals.location].uppercaseString, [text substringFromIndex:NSMaxRange(equals)])];
-                }
-            }
+            read_comments(p, p + size, out);
             return;
         }
         p += size;
@@ -298,7 +307,8 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     UInt32 size = sizeof format;
     if (status == noErr)
         status = AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &size, &format);
-    if (status != noErr || format.mSampleRate < 1 || format.mSampleRate > INT32_MAX || !format.mFramesPerPacket) {
+    if (status != noErr || format.mSampleRate < 1 || format.mSampleRate > INT32_MAX ||
+        (!format.mFramesPerPacket && format.mFormatID != kAudioFormatOpus && format.mFormatID != 'vorb')) {
         if (file)
             AudioFileClose(file);
         /* (nothing of a kind that is searched for in the bytes; or nothing at all) */
@@ -366,6 +376,22 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     SInt64 count = 0, start = 0;
     size = sizeof start;
     AudioFileGetProperty(file, kAudioFilePropertyDataOffset, &size, &start);
+    SInt64 soundAt = 0;
+    NSData *comments = CFBridgingRelease(FinchAudioFileCopyOggComments(file, &soundAt));
+    if (type == OggType) { /* (packets go on from page to page: they are read from the sound's bytes, put together) */
+        UInt64 bytes = 0;
+        size = sizeof bytes;
+        AudioFileGetProperty(file, kAudioFilePropertyAudioDataByteCount, &size, &bytes);
+        NSMutableData *sound = [NSMutableData dataWithLength:bytes];
+        for (UInt64 at = 0; at < bytes;) {
+            UInt32 n = (UInt32)MIN(bytes - at, 1u << 30);
+            if (AudioFileReadBytes(file, false, (SInt64)at, &n, (uint8_t *)sound.mutableBytes + at) != noErr || !n)
+                break;
+            at += n;
+        }
+        m->data = sound;
+        t->url = nil;
+    }
     AudioStreamPacketDescription *packets = FinchAudioFileCopyPackets(file, &count);
     if (packets) {
         t->samples = calloc((size_t)count, sizeof *t->samples);
@@ -401,7 +427,12 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     if (mpeg)
         said = NO; /* (LAME's note of the priming isn't heeded) */
     int64_t priming = 0, frames = (int64_t)t->mediaDuration;
-    if (said && m->precise) {
+    if (type == OggType && said && !m->precise) {
+        t->validStart = MAX(valid.mPrimingFrames, 0);
+        t->validFrames = MIN(valid.mNumberValidFrames, frames - t->validStart);
+        if (format.mFramesPerPacket)
+            frames = t->validFrames;
+    } else if (said && m->precise) {
         priming = MAX(valid.mPrimingFrames, 0);
         frames = MIN(valid.mNumberValidFrames, frames - priming);
     } else if (type == kAudioFileAAC_ADTSType && frames > 2112) {
@@ -412,13 +443,23 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     t->endsEmpty = said && m->precise;
     t->readsWhole = !m->precise;
     m->duration = m->precise ? (uint64_t)frames : t->mediaDuration;
+    if (type == OggType && !m->precise && !format.mFramesPerPacket) {
+        /* guessed: as many packets as fit in the file, as big and as long as they are on average */
+        double each = t->sampleCount ? (double)m->data.length / (double)t->sampleCount : 0, seconds = 0;
+        if (each > 0)
+            seconds = (double)t->mediaDuration / (double)t->sampleCount / t->timescale * floor((double)(data.length - (uint64_t)soundAt) / each);
+        m->duration = (uint64_t)(seconds * t->timescale);
+        frames = (int64_t)m->duration;
+    }
     t->duration = (uint64_t)frames;
     t->edits = calloc(1, sizeof *t->edits);
     t->edits[0] = (AVFEdit){frames, priming, 1};
     t->editCount = frames > 0;
     [m->tracks addObject:t];
 
-    if (type == kAudioFileFLACType) {
+    if (type == OggType) {
+        read_comments(comments.bytes, (const uint8_t *)comments.bytes + comments.length, m->metadata);
+    } else if (type == kAudioFileFLACType) {
         read_flac_comments(data, m->metadata);
     } else {
         read_id3(data, m->metadata);

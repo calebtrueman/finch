@@ -878,24 +878,7 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
 {
     if (channels == _inFormat.mChannelsPerFrame)
         return;
-    size_t size = 0;
-    const AudioChannelLayout *from = CMAudioFormatDescriptionGetChannelLayout(source, &size);
-    NSData *given = _fsettings[AVChannelLayoutKey];
-    AudioChannelLayout usual[2] = {{0}, {0}};
-    UInt32 counts[2] = {_inFormat.mChannelsPerFrame, channels};
-    const AudioChannelLayout *pair[2] = {size ? from : NULL, given.length ? given.bytes : NULL};
-    for (int i = 0; i < 2; i++)
-        if (!pair[i]) {
-            if (counts[i] > 2)
-                return; /* (nobody said which channels these are) */
-            usual[i].mChannelLayoutTag = counts[i] == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo;
-            pair[i] = &usual[i];
-        }
-    UInt32 bytes = counts[0] * counts[1] * 4;
-    NSMutableData *mix = [NSMutableData dataWithLength:bytes];
-    if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof pair, pair, &bytes, mix.mutableBytes))
-        return;
-    _mix = mix;
+    _mix = AVFMixMatrix(source, _inFormat.mChannelsPerFrame, _fsettings[AVChannelLayoutKey], channels);
 }
 
 - (OSStatus)_finchSetUpConverter:(const AudioStreamBasicDescription *)in from:(CMFormatDescriptionRef)source

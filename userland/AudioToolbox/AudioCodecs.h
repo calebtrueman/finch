@@ -12,6 +12,8 @@ extern "C" {
 
 typedef struct FinchCodec FinchCodec;
 
+enum { kFinchAudioFormatVorbis = 'vorb' }; /* (macOS has it without a name in the headers) */
+
 /* Whether a compressed format can be decoded, or encoded, here. */
 bool FinchCodecSupports(UInt32 formatID, bool encoding);
 /* The rest of a compressed format, from its ID, rate, channels and flags; false if there is no such stream. */

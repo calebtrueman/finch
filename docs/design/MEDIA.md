@@ -317,8 +317,9 @@ device-independent values and bogus-device error paths.
 | AAC Low Complexity | yes | 1 or 2 channels, to 48 kHz and 160 kbit/s a channel | M4A, M4B, MP4, 3GP, 3G2, ADTS, CAF |
 | High-Efficiency AAC, versions 1 and 2 | yes | no (macOS does) | the same |
 | Apple Lossless | yes | yes | M4A, M4B, MP4, CAF |
-| FLAC | yes | 1 or 2 channels | FLAC, MP4, CAF |
-| Opus | yes | yes | CAF |
+| FLAC | yes | 1 or 2 channels | FLAC, MP4, CAF; Ogg, read only |
+| Opus | yes | yes | CAF; Ogg, read only |
+| Vorbis | yes, to 8 channels | no (nor does macOS) | Ogg, read only |
 | MPEG layers 1 to 3 | yes | no (nor does macOS) | read only |
 | IMA 4:1 | yes | yes, both to the bit | AIFC, CAF |
 
@@ -339,8 +340,33 @@ so the first packet is looked into; one channel is then taken to be parametric s
 (`audiocodec-he-test`). After a seek the replicated half may differ from Apple's, as noise does.
 
 Open: encoding HE-AAC; xHE-AAC; more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
-encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; AC-3 and
+encoding at 88.2 and 96 kHz; Opus, MP3 and PCM inside MPEG-4; AC-3 and
 iLBC; tags in the info dictionary; `ExtAudioFileWriteAsync`.
+
+## 2026-12-27: Ogg files
+
+macOS 26.4 opens Ogg files of Vorbis, Opus (mapping family 0: one or two channels) and FLAC, so Finch reads those
+three and no others, everywhere: `AudioFile` and `AudioFileStream` (type `Oggf`), `ExtAudioFile`, `AudioConverter`
+(format `vorb`), `AVAudioFile`, `AVURLAsset` and `AVAssetReader`. The reader of pages is Finch's
+(`AudioFileOgg.c`); libvorbis decodes. The sound's bytes are its packets laid end to end; a packet has its own
+length in frames. Titles, artists and the like come from the comments. Only the first stream of a file is read, and
+pages' checksums aren't checked, as on macOS. `ogg-test` compares it all, with samples made for it.
+
+A decoder's input callback may give several packets at once, in every format; before, only packets of one size
+could come so. Sound of more than two channels is read as PCM by `AVAssetReader`, and mixed to two or one by its
+layout, as on macOS. FLAC files of more than two channels say which they are. An Opus decoder that was reset gives all of its
+first packet.
+
+Different on purpose, as macOS falls short of the files:
+
+- macOS leaves out the first 128 frames that count of a Vorbis file, and its seeks land some 900 frames off.
+- Of FLAC in Ogg whose header gives no length macOS reads the first page only; Finch reads it all.
+- A file that ends in the middle of a page has no sound on macOS; here it has the packets that are whole.
+- macOS says Ogg files can be written, and then can't write a packet; Finch refuses to make one.
+- One comment without a `=` makes macOS drop all of them. Its byte positions count pages' headers from the second
+  page on, though the size of the sound doesn't.
+- The guessed length of a Vorbis file may be a frame off macOS's. A stream tells its largest packet and bit rate,
+  where macOS says 0, and doesn't send two properties that no header names.
 
 ## 2026-12-27: sound files as assets
 
@@ -355,7 +381,7 @@ with all its formats and decoded as the fullest. A property that was asked for i
 `AudioFile` keeps channel layouts in AIFF and AIFC files, reads CAF's info strings, and answers every
 global property for the types it has (`audiofile-ima-test`).
 
-Different on purpose: macOS doesn't say where a stream's packets are in the file, Finch does. Open: Ogg,
+Different on purpose: macOS doesn't say where a stream's packets are in the file, Finch does. Open:
 AC-3 and AMR files; a movie under an unknown extension opens here and fails on macOS.
 
 ## 2026-12-27: compositions that play

@@ -202,8 +202,13 @@ media_time(AVFTrack *t, int64_t value)
     _wholeAsset = CMTIME_IS_POSITIVE_INFINITY(range.duration) || CMTimeCompare(CMTimeRangeGetEnd(range), reader.asset.duration) >= 0;
     NSArray<AVFSegment *> *segments = AVFSegmentsOfTrack(_ftrack);
     AVFTrack *stored = segments.count == 1 ? segments[0]->track : nil;
-    if (stored && stored->readsWhole && ![_ftrack isKindOfClass:AVCompositionTrack.class])
+    if (stored && stored->readsWhole && ![_ftrack isKindOfClass:AVCompositionTrack.class]) {
         segments[0]->source = segments[0]->target = CMTimeRangeMake(kCMTimeZero, media_time(stored, (int64_t)stored->mediaDuration));
+        if (stored->validFrames && _settings) {
+            segments[0]->source = CMTimeRangeMake(media_time(stored, stored->validStart), media_time(stored, stored->validFrames));
+            segments[0]->target.duration = segments[0]->source.duration;
+        }
+    }
     AVFSegment *last = segments.lastObject;
     if (last && last->track && (last->track->skipped || last->track->hidden) && ![_ftrack isKindOfClass:AVCompositionTrack.class]) {
         /* (what's read is what the edit says) */
@@ -391,7 +396,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     CMFormatDescriptionRef format = description_of(t, AVFSampleAt(t, first).description);
     FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
     BOOL low = codec == kAudioFormatMPEG4AAC_LD || codec == kAudioFormatMPEG4AAC_ELD;
-    BOOL refreshes = low || codec == kAudioFormatMPEG4AAC || codec == kAudioFormatOpus || codec == kAudioFormatMPEGLayer3;
+    BOOL refreshes = low || codec == kAudioFormatMPEG4AAC || codec == kAudioFormatOpus || codec == kAudioFormatMPEGLayer3 || codec == 'vorb';
     const AudioStreamBasicDescription *fullest = refreshes ? AVFFullestFormat(format) : NULL;
     int refresh = fullest && (fullest->mFormatID == kAudioFormatMPEG4AAC_HE || fullest->mFormatID == kAudioFormatMPEG4AAC_HE_V2) ? 3 : 1;
     if (t->rolls)
@@ -724,9 +729,10 @@ black_picture(CGSize size, OSType format)
         _outFormat.mFormatFlags = (_outFormat.mFormatFlags & ~kAudioFormatFlagIsSignedInteger) | (in->mFormatFlags & kAudioFormatFlagIsSignedInteger);
     /* sound stored in frames and played as it is keeps all its bits: no floats in between */
     if (_segments.count == 1 && only && in->mFormatID == kAudioFormatLinearPCM && in->mSampleRate == _outFormat.mSampleRate &&
-        only->track->timescale == in->mSampleRate && only.speed == 1 && CMTimeCompare(only->source.start, only->target.start) == 0 &&
+        only->track->timescale == in->mSampleRate &&
+        (in->mChannelsPerFrame <= 2 || in->mChannelsPerFrame == _outFormat.mChannelsPerFrame) && only.speed == 1 && CMTimeCompare(only->source.start, only->target.start) == 0 &&
         AudioConverterNew(in, &_outFormat, &_converter) == noErr) {
-        _outDesc = AVFCreatePCMDescription(&_outFormat);
+        _outDesc = AVFCreatePCMDescription(&_outFormat, (__bridge CMAudioFormatDescriptionRef)only->track->formatDescriptions[0]);
         int32_t scale = (int32_t)only->track->timescale;
         _audioFrame = CMTimeConvertScale(only->source.start, scale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
         _audioEnd = CMTimeConvertScale(CMTimeRangeGetEnd(only->source), scale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
@@ -738,6 +744,7 @@ black_picture(CGSize size, OSType format)
     if (_converter)
         AudioConverterDispose(_converter);
     _converter = NULL;
+    _outDesc = AVFCreatePCMDescription(&_outFormat, only ? (__bridge CMAudioFormatDescriptionRef)only->track->formatDescriptions[0] : NULL);
     _sound = [[AVFAudioTimeline alloc] initWithSegments:_segments range:_range rate:_outFormat.mSampleRate channels:_outFormat.mChannelsPerFrame
                                               algorithm:_pitchAlgorithm];
     _frames = [NSMutableData dataWithLength:8192 * 4 * _outFormat.mChannelsPerFrame];

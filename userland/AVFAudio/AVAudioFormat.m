@@ -400,6 +400,9 @@ valid_format(const AudioStreamBasicDescription *asbd, AVAudioChannelLayout *layo
             UInt32 depth = d->mFormatFlags <= 4 ? d->mFormatFlags : 0;
             what = [NSString stringWithFormat:@"%@ from %s source bit depth, %u frames/packet", head, depths[depth],
                              (unsigned)d->mFramesPerPacket];
+        } else if (d->mFormatID == kAudioFormatFLAC && d->mFormatFlags && d->mFormatFlags <= 4) {
+            static const int depths[] = {0, 16, 20, 24, 32};
+            what = [NSString stringWithFormat:@"%@ from %d-bit source, %u frames/packet", head, depths[d->mFormatFlags], (unsigned)d->mFramesPerPacket];
         } else
             what = [NSString stringWithFormat:@"%@ %u bits/channel, %u bytes/packet, %u frames/packet, %u bytes/frame", head,
                              (unsigned)d->mBitsPerChannel, (unsigned)d->mBytesPerPacket, (unsigned)d->mFramesPerPacket,

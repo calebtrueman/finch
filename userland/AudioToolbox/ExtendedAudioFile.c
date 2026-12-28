@@ -71,7 +71,8 @@ usable_file_format(const AudioStreamBasicDescription *a)
 static bool
 usable_coded_format(const AudioStreamBasicDescription *a)
 {
-    return (!a->mBytesPerPacket || a->mFramesPerPacket > 1) && a->mFramesPerPacket && a->mSampleRate > 0 && a->mChannelsPerFrame &&
+    bool varies = a->mFormatID == kFinchAudioFormatVorbis || a->mFormatID == kAudioFormatOpus; /* (each packet's own) */
+    return (!a->mBytesPerPacket || a->mFramesPerPacket > 1) && (a->mFramesPerPacket || varies) && a->mSampleRate > 0 && a->mChannelsPerFrame &&
            (FinchCodecSupports(a->mFormatID, false) || FinchCodecSupports(a->mFormatID, true));
 }
 
@@ -166,7 +167,8 @@ new_extended_file(AudioFileID file, bool writing, bool owns, ExtAudioFileRef *re
             SInt64 times = f->fullest ? 2 : 1;
             f->priming = info.mPrimingFrames * times;
             f->validFrames = info.mNumberValidFrames * times;
-        } else {
+        }
+        if (!f->validFrames) { /* (not told, as by an Ogg FLAC stream made on the way) */
             size = sizeof packets;
             AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &size, &packets);
             f->validFrames = (SInt64)packets * f->fileFormat.mFramesPerPacket;
@@ -620,23 +622,44 @@ static OSStatus
 coded_seek(ExtAudioFileRef f, SInt64 frame)
 {
     SInt64 per = f->fileFormat.mFramesPerPacket, raw = frame + f->priming, early = 0;
-    SInt64 held = f->fileFormat.mFormatID == kAudioFormatOpus ? (SInt64)(f->fileFormat.mSampleRate / 400) : 0; /* (AudioCodecs.cpp) */
     switch (f->fileFormat.mFormatID) {
     case kAudioFormatMPEG4AAC: early = 1; break;
     case kAudioFormatMPEG4AAC_HE:
     case kAudioFormatMPEG4AAC_HE_V2: early = 2; break;
-    case kAudioFormatOpus: early = (SInt64)(f->fileFormat.mSampleRate * 0.08) / per + 1; break;
+    case kAudioFormatOpus: early = per ? (SInt64)(f->fileFormat.mSampleRate * 0.08) / per + 1 : 0; break;
     case kAudioFormatMPEGLayer1:
     case kAudioFormatMPEGLayer2: early = 1; break;
     case kAudioFormatMPEGLayer3: early = 10; break; /* (its packets may use bits from many before them) */
     }
-    SInt64 first = raw / per > early ? raw / per - early : 0;
+    SInt64 first, start;
+    if (per) {
+        first = raw / per > early ? raw / per - early : 0;
+        start = first * per;
+    } else {
+        /* each packet has frames of its own: from the one so much before */
+        bool opus = f->fileFormat.mFormatID == kAudioFormatOpus;
+        AudioFramePacketTranslation t = {.mFrame = opus ? raw - (SInt64)(f->fileFormat.mSampleRate * 0.08) : raw};
+        UInt32 size = sizeof t;
+        if (t.mFrame < 0)
+            t.mFrame = 0;
+        if (AudioFileGetProperty(f->file, kAudioFilePropertyFrameToPacket, &size, &t)) {
+            UInt64 packets = 0; /* (past the end) */
+            size = sizeof packets;
+            AudioFileGetProperty(f->file, kAudioFilePropertyAudioDataPacketCount, &size, &packets);
+            t.mPacket = (SInt64)packets;
+        }
+        first = opus || !t.mPacket ? t.mPacket : t.mPacket - 1;
+        /* (a decoder gives nothing for the first Vorbis packet it gets) */
+        t.mPacket = first + !opus, size = sizeof t;
+        AudioFileGetProperty(f->file, kAudioFilePropertyPacketToFrame, &size, &t);
+        start = t.mFrame;
+    }
     f->position = f->seekPosition = frame;
     f->clientFramesSinceSeek = 0;
     f->filePacket = first;
     if (f->converter) {
         AudioConverterReset(f->converter);
-        SInt64 skip = raw - first * per - held;
+        SInt64 skip = raw - start;
         FinchConverterSetRange(f->converter, skip > 0 ? skip : 0, f->validFrames - frame);
     }
     return noErr;
@@ -1003,15 +1026,21 @@ layout_property(ExtAudioFileRef f, ExtAudioFilePropertyID property, UInt32 *size
     if (!layout && property == kExtAudioFileProperty_FileChannelLayout) {
         AudioChannelLayout plain = {0};
         UInt32 have = 0, id = f->fileFormat.mFormatID;
-        if (!f->fullest && !AudioFileGetPropertyInfo(f->file, kAudioFilePropertyChannelLayout, &have, NULL) && have > offsetof(AudioChannelLayout, mChannelDescriptions))
+        AudioFileTypeID type = 0;
+        UInt32 room = sizeof type;
+        AudioFileGetProperty(f->file, kAudioFilePropertyFileFormat, &room, &type);
+        if (!f->fullest && type != 'Oggf' && !AudioFileGetPropertyInfo(f->file, kAudioFilePropertyChannelLayout, &have, NULL) && have > offsetof(AudioChannelLayout, mChannelDescriptions))
             return AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, size, data);
         have = offsetof(AudioChannelLayout, mChannelDescriptions);
-        UInt32 room = have;
+        AudioChannelLayout whole = {0};
+        room = sizeof whole;
         /* (a file that says nothing has an empty one, but AAC and Apple Lossless have an order of their own) */
-        if (AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, &room, &plain) || f->fullest)
+        if (AudioFileGetProperty(f->file, kAudioFilePropertyChannelLayout, &room, &whole) || f->fullest)
             plain.mChannelLayoutTag = id != kAudioFormatMPEG4AAC && id != kAudioFormatAppleLossless && !f->fullest ? 0
                                       : f->fileFormat.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
                                       : f->fileFormat.mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo : 0;
+        else
+            plain = whole;
         return copy_property(data, size, &plain, have);
     }
     if (!layout)

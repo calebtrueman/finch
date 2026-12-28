@@ -208,7 +208,7 @@ wave_sizes(AudioFileID f)
 
 /* A WAVE channel mask as a layout, as Apple's reads it: the one it stands for, or a bitmap, or
    the channels described where a bitmap has them in another order. */
-static bool
+bool
 layout_from_mask(AudioFileID f, uint32_t mask)
 {
     UInt32 n = 0, channels = f->format.mChannelsPerFrame;
@@ -849,6 +849,7 @@ static const Handler handlers[] = {
     {kAudioFile3GP2Type, mpeg4_parse, mpeg4_header, mpeg4_sizes}, {kAudioFileAAC_ADTSType, adts_parse, adts_header, framed_sizes},
     {kAudioFileFLACType, flac_parse, flac_header, flac_sizes}, {kAudioFileMP3Type, mpeg_parse, NULL, NULL},
     {kAudioFileMP2Type, mpeg_parse, NULL, NULL}, {kAudioFileMP1Type, mpeg_parse, NULL, NULL},
+    {kFinchAudioFileOggType, ogg_parse, NULL, NULL},
 };
 
 static const Handler *
@@ -884,6 +885,7 @@ dispose(AudioFileID f)
 {
     if (f->fd >= 0)
         close(f->fd);
+    ogg_dispose(f);
     free(f->layout);
     free(f->packets);
     if (f->cookie)
@@ -1219,12 +1221,41 @@ stream_notify_property(struct OpaqueAudioFileStreamID *stream, AudioFileStreamPr
     }
 }
 
+/* An Ogg file's packets, those that end in the same page together. */
+static OSStatus
+stream_deliver_ogg(struct OpaqueAudioFileStreamID *stream, SInt64 size)
+{
+    AudioFileID f = stream->file;
+    ogg_scan(f, size);
+    for (UInt32 n; (n = ogg_packets_together(f, stream->deliveredPackets)); stream->deliveredPackets += n) {
+        const AudioStreamPacketDescription *p = f->packets + stream->deliveredPackets;
+        SInt64 start = p[0].mStartOffset;
+        UInt32 bytes = (UInt32)(p[n - 1].mStartOffset + p[n - 1].mDataByteSize - start), got = 0;
+        AudioStreamPacketDescription *described = malloc(n * sizeof *described);
+        UInt8 *data = malloc(bytes ? bytes : 1);
+        OSStatus e = described && data ? ogg_read(f, start, bytes, data, &got) : kAudio_MemFullError;
+        for (UInt32 i = 0; !e && i < n; i++) {
+            described[i] = p[i];
+            described[i].mStartOffset -= start;
+        }
+        if (!e)
+            stream->packetsListener(stream->client, bytes, n, data, described);
+        free(described);
+        free(data);
+        if (e)
+            return e;
+    }
+    return noErr;
+}
+
 /* The packets that have come whole, those next to one another together. */
 static OSStatus
 stream_deliver_varying(struct OpaqueAudioFileStreamID *stream)
 {
     AudioFileID f = stream->file;
     SInt64 size = CFDataGetLength(stream->bytes);
+    if (f->ogg)
+        return stream_deliver_ogg(stream, size);
     if (f->framed || f->type == kAudioFileFLACType)
         scan_packets(f, size, stream->finished);
     while (stream->deliveredPackets < f->packetCount) {
@@ -1348,13 +1379,15 @@ AudioFileStreamParseBytes(AudioFileStreamID stream, UInt32 byteSize, const void 
         };
         static const AudioFileStreamPropertyID adts[] = {'ffmt', 'mgic', 'flst', 'dfmt', 'doff', 'redy', 0}, mpeg[] = {'pnfo', 'ffmt', 'dfmt', 'doff', 'redy', 0},
             mpeg4[] = {'ffmt', 'dfmt', 'mgic', 'flst', 'bcnt', 'pcnt', 'psze', 'doff', 'pnfo', 'redy', 0},
-            caf[] = {'ffmt', 'dfmt', 'mgic', 'cmap', 'pnfo', 'psze', 'bcnt', 'doff', 'redy', 0}, flac[] = {'ffmt', 'dfmt', 'pcnt', 'mgic', 'doff', 'cmap', 'psze', 'redy', 0};
+            caf[] = {'ffmt', 'dfmt', 'mgic', 'cmap', 'pnfo', 'psze', 'bcnt', 'doff', 'redy', 0}, flac[] = {'ffmt', 'dfmt', 'pcnt', 'mgic', 'doff', 'cmap', 'psze', 'redy', 0},
+            ogg[] = {'ffmt', 'dfmt', 'mgic', 'flst', 'cmap', 'doff', 'redy', 0}, oggFLAC[] = {'ffmt', 'dfmt', 'mgic', 'flst', 'cmap', 'doff', 'pcnt', 'pnfo', 'redy', 0};
         AudioFileTypeID type = stream->file->type;
         if (!stream->file->format.mBytesPerPacket) {
             const AudioFileStreamPropertyID *list = type == kAudioFileAAC_ADTSType ? adts : is_mpeg4_type(type) ? mpeg4 : type == kAudioFileCAFType ? caf
-                                                    : type == kAudioFileFLACType ? flac : stream->file->havePacketInfo ? mpeg : mpeg + 1;
+                                                    : type == kAudioFileFLACType ? flac
+                                                    : stream->file->ogg ? (stream->file->format.mFramesPerPacket ? oggFLAC : ogg) : stream->file->havePacketInfo ? mpeg : mpeg + 1;
             for (; *list; list++)
-                if (*list != 'flst' || stream->file->format.mFormatID == kAudioFormatMPEG4AAC)
+                if (*list != 'flst' || stream->file->format.mFormatID == kAudioFormatMPEG4AAC || stream->file->ogg)
                     stream_notify_property(stream, *list);
         } else {
             for (size_t i = 0; i < sizeof(properties) / sizeof(properties[0]); i++)
@@ -1389,8 +1422,11 @@ stream_map_property(AudioFileStreamPropertyID property, AudioFilePropertyID *map
 static bool
 stream_unknown(struct OpaqueAudioFileStreamID *stream, AudioFileStreamPropertyID property)
 {
-    bool flac = stream->file->type == kAudioFileFLACType;
-    return (stream->file->framed || flac) && (property == kAudioFileStreamProperty_AudioDataByteCount ||
+    AudioFileID f = stream->file;
+    bool flac = f->type == kAudioFileFLACType || (f->ogg && f->format.mFramesPerPacket);
+    if (f->ogg && !flac && property == kAudioFileStreamProperty_PacketTableInfo)
+        return true;
+    return (f->framed || flac || f->ogg) && (property == kAudioFileStreamProperty_AudioDataByteCount ||
                                               (property == kAudioFileStreamProperty_AudioDataPacketCount && !flac));
 }
 
@@ -1471,6 +1507,11 @@ AudioFileStreamSeek(AudioFileStreamID stream, SInt64 packetOffset, SInt64 *outBy
         if (!f->packetCount)
             return kAudioFileStreamError_InvalidPacketOffset;
         SInt64 end = packet_byte(f, f->packetCount);
+        if (f->ogg) { /* (only guessed, by how big packets are) */
+            *ioFlags = kAudioFileStreamSeekFlag_OffsetIsEstimated;
+            *outByteOffset = (SInt64)((Float64)end / (Float64)f->packetCount * (Float64)packetOffset);
+            return noErr;
+        }
         *ioFlags = packetOffset < f->packetCount ? 0 : kAudioFileStreamSeekFlag_OffsetIsEstimated;
         *outByteOffset = packetOffset < f->packetCount ? f->packets[packetOffset].mStartOffset - f->headerSize
                                                       : end + (packetOffset - f->packetCount) * end / f->packetCount;
@@ -1534,7 +1575,8 @@ AudioFileReadBytes(AudioFileID inAudioFile, Boolean inUseCache, SInt64 inStartin
     if ((SInt64)want > inAudioFile->dataSize - inStartingByte)
         want = (UInt32)(inAudioFile->dataSize - inStartingByte);
     UInt32 asked = *ioNumBytes, got = 0;
-    OSStatus e = raw_read(inAudioFile, inAudioFile->dataOffset + inStartingByte, want, outBuffer, &got);
+    OSStatus e = inAudioFile->ogg ? ogg_read(inAudioFile, inStartingByte, want, outBuffer, &got)
+                                  : raw_read(inAudioFile, inAudioFile->dataOffset + inStartingByte, want, outBuffer, &got);
     *ioNumBytes = got;
     if (e)
         return e;
@@ -1612,7 +1654,8 @@ AudioFileReadPacketData(AudioFileID inAudioFile, Boolean inUseCache, UInt32 *ioN
     return noErr;
 }
 
-/* Where packets whose sizes vary are in the file, for AVFoundation; the caller frees them. NULL when all are of one size. */
+/* Where packets whose sizes vary are in the file, for AVFoundation; the caller frees them. NULL when all are of one size.
+   (An Ogg file's packets needn't be in one piece: theirs are places among the bytes AudioFileReadBytes gives.) */
 AudioStreamPacketDescription *FinchAudioFileCopyPackets(AudioFileID f, SInt64 *count);
 
 AudioStreamPacketDescription *
@@ -1626,7 +1669,8 @@ FinchAudioFileCopyPackets(AudioFileID f, SInt64 *count)
         return NULL;
     for (SInt64 i = 0; i < f->packetCount; i++) {
         all[i] = f->packets[i];
-        all[i].mStartOffset += f->dataOffset;
+        if (!f->ogg)
+            all[i].mStartOffset += f->dataOffset;
     }
     return all;
 }
@@ -1744,15 +1788,19 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, &f->type, sizeof f->type);
     case kAudioFilePropertyDataFormat:
         if (writable)
-            *writable = f->writable && !f->dataSize;
+            *writable = (f->writable && !f->dataSize) || f->ogg; /* (so macOS says) */
         return give(out, size, &f->format, sizeof f->format);
     case kAudioFilePropertyAudioDataByteCount: {
+        if (writable)
+            *writable = f->ogg != NULL;
         UInt64 v = (UInt64)f->dataSize;
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyAudioDataPacketCount: {
+        if (writable)
+            *writable = f->ogg != NULL;
         UInt64 v = (UInt64)packet_count(f);
-        if (f->type == kAudioFileFLACType && is_partial(f)) /* (the stream's start says) */
+        if ((f->type == kAudioFileFLACType || f->ogg) && f->format.mFramesPerPacket && is_partial(f)) /* (the stream's start says) */
             v = ((UInt64)f->packetInfo.mNumberValidFrames + f->format.mFramesPerPacket - 1) / f->format.mFramesPerPacket;
         return give(out, size, &v, sizeof v);
     }
@@ -1764,7 +1812,7 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyDataOffset: {
-        SInt64 v = f->dataOffset;
+        SInt64 v = f->ogg && is_partial(f) ? ogg_first_page(f) : f->dataOffset;
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyIsOptimized: {
@@ -1806,7 +1854,7 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
                                                    : (Float64)total_frames(f);
         if (f->havePacketInfo && !f->framed)
             frames = (Float64)f->packetInfo.mNumberValidFrames;
-        Float64 v = f->format.mSampleRate > 0 ? frames / f->format.mSampleRate : 0;
+        Float64 v = f->ogg ? ogg_duration(f) : f->format.mSampleRate > 0 ? frames / f->format.mSampleRate : 0;
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyBitRate: {
@@ -1814,13 +1862,19 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         SInt64 frames = f->format.mBytesPerPacket ? 0 : f->packetCount * f->format.mFramesPerPacket;
         if (frames > 0)
             v = f->bitRate ? f->bitRate : (UInt32)((Float64)f->dataSize * 8 * f->format.mSampleRate / (Float64)frames);
+        if (f->ogg)
+            v = ogg_duration(f) > 0 ? (UInt32)((Float64)f->dataSize * 8 / ogg_duration(f)) : 0;
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertySourceBitDepth: {
         SInt32 v = (SInt32)f->format.mBitsPerChannel;
         if (is_float(&f->format))
             v = -v;
-        if (f->framed || (coded_alike(f) && f->type == kAudioFileAIFCType))
+        if (f->ogg && !out) { /* (macOS tells its size, but has none) */
+            *size = sizeof v;
+            return noErr;
+        }
+        if (f->framed || f->ogg || (coded_alike(f) && f->type == kAudioFileAIFCType))
             return kAudioFileUnsupportedPropertyError;
         if (f->format.mFormatID == kAudioFormatAppleLossless || f->format.mFormatID == kAudioFormatFLAC) {
             static const SInt32 depths[5] = {0, 16, 20, 24, 32};
@@ -1930,6 +1984,19 @@ AudioFileGetProperty(AudioFileID inAudioFile, AudioFilePropertyID inPropertyID, 
             if (*ioDataSize < sizeof(AudioFramePacketTranslation))
                 return kAudioFileBadPropertySizeError;
             AudioFramePacketTranslation *t = outPropertyData;
+            if (inAudioFile->ogg && !inAudioFile->format.mFramesPerPacket) { /* (each packet's own) */
+                SInt64 start = 0;
+                if (inPropertyID == kAudioFilePropertyPacketToFrame) {
+                    if (t->mPacket > inAudioFile->packetCount)
+                        return kAudioFileEndOfFileError;
+                    t->mFrame = varying_frame(inAudioFile, t->mPacket);
+                } else if (varying_packet(inAudioFile, t->mFrame, &t->mPacket, &start)) {
+                    t->mFrameOffsetInPacket = (UInt32)(t->mFrame - start);
+                } else {
+                    return kAudioFileInvalidPacketOffsetError;
+                }
+                return noErr;
+            }
             if (inPropertyID == kAudioFilePropertyPacketToFrame)
                 t->mFrame = t->mPacket * fpp;
             else {
@@ -2074,6 +2141,7 @@ static const char *const gpp_extensions[] = {"3gp", "3gpp"};
 static const char *const gpp2_extensions[] = {"3g2", "3gp2"};
 static const char *const adts_extensions[] = {"aac", "adts"};
 static const char *const flac_extensions[] = {"flac"};
+static const char *const ogg_extensions[] = {"opus", "ogg", "oga"};
 static const char *const mp1_extensions[] = {"mp1", "mpeg", "mpa", "m1a", "m2a"};
 static const char *const mp2_extensions[] = {"mp2", "mpeg", "mpa", "m1a", "m2a"};
 static const char *const mp3_extensions[] = {"mp3", "mpeg", "mpa", "m1a", "m2a"};
@@ -2107,6 +2175,10 @@ static const struct FileTypeInfo file_types[] = {
      {"org.xiph.flac"},
      {"audio/flac"},
      {'flac'}},
+    {kFinchAudioFileOggType, "Ogg", ogg_extensions, 3,
+     {"org.xiph.ogg-audio"},
+     {"audio/ogg"},
+     {'OggA', 'OggS'}},
     {kAudioFileMP1Type, "MPEG Layer 1", mp1_extensions, 5,
      {"public.mp1"},
      {"audio/mpeg", "audio/x-mpeg", "audio/mpg", "audio/x-mpg", "audio/mpa"},
@@ -2144,9 +2216,9 @@ static const struct FileTypeInfo file_types[] = {
 static const AudioFileTypeID supported_file_types[] = {
     kAudioFileWAVEType, kAudioFileAIFFType, kAudioFileAIFCType, kAudioFileCAFType, kAudioFileNextType, kAudioFile3GP2Type,
     kAudioFile3GPType, kAudioFileAAC_ADTSType, kAudioFileFLACType, kAudioFileM4AType, kAudioFileM4BType, kAudioFileMPEG4Type,
-    kAudioFileMP1Type, kAudioFileMP2Type, kAudioFileMP3Type
+    kAudioFileMP1Type, kAudioFileMP2Type, kAudioFileMP3Type, kFinchAudioFileOggType
 };
-enum { ReadOnlyTypes = 3 }; /* (the last ones) */
+enum { ReadOnlyTypes = 4 }; /* (the last ones) */
 
 static const struct FileTypeInfo *
 file_type_info(AudioFileTypeID type)
@@ -2208,9 +2280,13 @@ type_formats(AudioFileTypeID type, UInt32 ids[24])
     static const UInt32 usual[] = {kAudioFormatLinearPCM, kAudioFormatULaw, kAudioFormatALaw, kAudioFormatAppleIMA4};
     static const UInt32 sorted[] = {kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3, kAudioFormatMPEG4AAC,
         kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2, kAudioFormatAppleLossless, kAudioFormatALaw, kAudioFormatFLAC,
-        kAudioFormatAppleIMA4, kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw};
+        kAudioFormatAppleIMA4, kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw, kFinchAudioFormatVorbis};
     bool plain = type == kAudioFileWAVEType || type == kAudioFileAIFFType || type == kAudioFileAIFCType || type == kAudioFileNextType;
     UInt32 n = 0;
+    if (type == kFinchAudioFileOggType) {
+        ids[0] = kAudioFormatOpus, ids[1] = kAudioFormatFLAC, ids[2] = kFinchAudioFormatVorbis;
+        return 3;
+    }
     for (size_t i = 0; i < (plain ? sizeof usual : sizeof sorted) / 4; i++) {
         UInt32 id = plain ? usual[i] : sorted[i];
         AudioStreamBasicDescription a = {.mFormatID = id};
@@ -2248,8 +2324,10 @@ type_descriptions(AudioFileTypeID type, UInt32 id, AudioStreamBasicDescription l
             a.mFramesPerPacket = 64;
         else if (framed)
             a.mFramesPerPacket = 1024, a.mChannelsPerFrame = 1;
-        else if (type == kAudioFileFLACType)
+        else if (type == kAudioFileFLACType || (type == kFinchAudioFileOggType && id == kAudioFormatFLAC))
             a.mFramesPerPacket = 4608;
+        else if (type == kFinchAudioFileOggType && id == kAudioFormatOpus)
+            a.mSampleRate = 8000, a.mFramesPerPacket = 20, a.mChannelsPerFrame = 1;
         list[0] = a;
         return 1;
     }
@@ -2280,7 +2358,7 @@ static UInt32
 types_named(int kind, CFStringRef name, OSType code, AudioFileTypeID types[24])
 {
     static const AudioFileTypeID sorted[] = {kAudioFile3GP2Type, kAudioFile3GPType, kAudioFileAIFCType, kAudioFileAIFFType,
-        kAudioFileMP1Type, kAudioFileMP2Type, kAudioFileMP3Type, kAudioFileNextType, kAudioFileWAVEType, kAudioFileAAC_ADTSType,
+        kAudioFileMP1Type, kAudioFileMP2Type, kAudioFileMP3Type, kAudioFileNextType, kFinchAudioFileOggType, kAudioFileWAVEType, kAudioFileAAC_ADTSType,
         kAudioFileCAFType, kAudioFileFLACType, kAudioFileM4AType, kAudioFileM4BType, kAudioFileMPEG4Type};
     UInt32 count = 0;
     char wanted[256] = "";

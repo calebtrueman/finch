@@ -532,6 +532,7 @@ AVFTimeInTrack(AVAssetTrack *track, CMTime time)
 - (instancetype)initWithTrack:(AVFTrack *)track data:(NSData *)data;
 @property (readonly) double rate;
 @property (readonly) UInt32 channels;
+@property (readonly) CMAudioFormatDescriptionRef format;
 - (void)read:(float *)out from:(int64_t)frame count:(UInt32)count;
 @end
 
@@ -573,6 +574,8 @@ AVFTimeInTrack(AVAssetTrack *track, CMTime time)
     if (_converter)
         AudioConverterDispose(_converter);
 }
+
+- (CMAudioFormatDescriptionRef)format { return (__bridge CMAudioFormatDescriptionRef)_track->formatDescriptions.firstObject; }
 
 - (int64_t)frameOfSample:(size_t)sample
 {
@@ -660,6 +663,7 @@ supply_packets(AudioConverterRef converter, UInt32 *count, AudioBufferList *io, 
     switch (_format.mFormatID) {
     case kAudioFormatMPEG4AAC: case kAudioFormatMPEG4AAC_HE: case kAudioFormatMPEG4AAC_HE_V2: case kAudioFormatMPEGLayer3: return 2;
     case kAudioFormatOpus: return 4;
+    case 'vorb': return 1;
     default: return 0;
     }
 }
@@ -688,8 +692,8 @@ supply_packets(AudioConverterRef converter, UInt32 *count, AudioBufferList *io, 
         _nextSample = sample;
         _held.length = 0;
         _heldStart = heldEnd = [self frameOfSample:sample];
-        if (_format.mFormatID == kAudioFormatOpus)
-            _heldStart = heldEnd += (int64_t)(_rate / 400); /* (its decoder leaves out its first 2.5 milliseconds) */
+        if (_format.mFormatID == 'vorb' && sample + 1 < _track->sampleCount)
+            _heldStart = heldEnd = [self frameOfSample:sample + 1]; /* (Vorbis's decoder gives nothing for the first packet) */
     }
     while (heldEnd < frame + count) {
         /* keep a little of what went before: time stretching looks back */
@@ -734,9 +738,10 @@ enum { kGrain = 2048, kHop = kGrain / 2, kSearch = 512 };
     double _start, _speed;
     int64_t _at;                /* frames read from the source, or made by the stretcher */
     BOOL _stretches;
-    UInt32 _in;
+    UInt32 _in, _mixed;         /* the source's channels, and those they are mixed to: the same, without a mix */
+    NSData *_mix;
     AudioConverterRef _converter;
-    NSMutableData *_scratch;
+    NSMutableData *_scratch, *_mixing;
     /* the stretcher: grains of the source laid over each other at half their length */
     int64_t _grain;
     double _previous;           /* where the last grain came from */
@@ -749,7 +754,9 @@ enum { kGrain = 2048, kHop = kGrain / 2, kSearch = 512 };
 {
     if ((self = [super init])) {
         _source = source;
-        _in = source.channels;
+        _in = _mixed = source.channels;
+        if (_in > 2 && channels <= 2 && (_mix = AVFMixMatrix(source.format, _in, nil, channels)))
+            _mixed = channels;
         _start = round(CMTimeGetSeconds(segment->source.start) * source.rate);
         _speed = segment.speed;
         double fromRate = source.rate;
@@ -759,9 +766,9 @@ enum { kGrain = 2048, kHop = kGrain / 2, kSearch = 512 };
             else
                 _stretches = YES;
         }
-        if (fromRate != rate || _in != channels) {
+        if (fromRate != rate || _mixed != channels) {
             AudioStreamBasicDescription from = {fromRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-                                                4 * _in, 1, 4 * _in, _in, 32, 0};
+                                                4 * _mixed, 1, 4 * _mixed, _mixed, 32, 0};
             AudioStreamBasicDescription to = {rate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
                                               4 * channels, 1, 4 * channels, channels, 32, 0};
             if (AudioConverterNew(&from, &to, &_converter) != noErr)
@@ -830,6 +837,27 @@ enum { kGrain = 2048, kHop = kGrain / 2, kSearch = 512 };
 
 - (void)pull:(float *)out count:(UInt32)count
 {
+    if (!_mix) {
+        [self pullUnmixed:out count:count];
+        return;
+    }
+    if (!_mixing)
+        _mixing = [NSMutableData data];
+    _mixing.length = (size_t)count * 4 * _in;
+    float *from = _mixing.mutableBytes;
+    [self pullUnmixed:from count:count];
+    const float *gains = _mix.bytes;
+    for (UInt32 i = 0; i < count; i++, from += _in)
+        for (UInt32 o = 0; o < _mixed; o++) {
+            float sum = 0;
+            for (UInt32 k = 0; k < _in; k++)
+                sum += from[k] * gains[k * _mixed + o];
+            *out++ = sum;
+        }
+}
+
+- (void)pullUnmixed:(float *)out count:(UInt32)count
+{
     if (!_stretches) {
         [_source read:out from:(int64_t)_start + _at count:count];
         _at += count;
@@ -853,11 +881,11 @@ supply_piece(AudioConverterRef converter, UInt32 *count, AudioBufferList *io, Au
     (void)converter; (void)descriptions;
     AVFAudioPiece *self = (__bridge AVFAudioPiece *)info;
     UInt32 n = MIN(*count, 8192u);
-    self->_scratch.length = n * 4 * self->_in;
+    self->_scratch.length = n * 4 * self->_mixed;
     [self pull:self->_scratch.mutableBytes count:n];
     io->mBuffers[0].mData = self->_scratch.mutableBytes;
-    io->mBuffers[0].mDataByteSize = n * 4 * self->_in;
-    io->mBuffers[0].mNumberChannels = self->_in;
+    io->mBuffers[0].mDataByteSize = n * 4 * self->_mixed;
+    io->mBuffers[0].mNumberChannels = self->_mixed;
     *count = n;
     return noErr;
 }
@@ -1003,13 +1031,42 @@ AVFLinearPCMFormat(NSDictionary *settings, double rate, UInt32 channels)
     return out;
 }
 
+NSData *
+AVFMixMatrix(CMAudioFormatDescriptionRef source, UInt32 from, NSData *layout, UInt32 to)
+{
+    size_t size = 0;
+    const AudioChannelLayout *stored = source ? CMAudioFormatDescriptionGetChannelLayout(source, &size) : NULL;
+    AudioChannelLayout usual[2] = {{0}, {0}};
+    UInt32 counts[2] = {from, to}, bytes = from * to * 4;
+    const AudioChannelLayout *pair[2] = {size ? stored : NULL, layout.length ? layout.bytes : NULL};
+    for (int i = 0; i < 2; i++)
+        if (!pair[i]) {
+            if (counts[i] > 2)
+                return nil; /* (nobody said which channels these are) */
+            usual[i].mChannelLayoutTag = counts[i] == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo;
+            pair[i] = &usual[i];
+        }
+    NSMutableData *mix = [NSMutableData dataWithLength:bytes];
+    return AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof pair, pair, &bytes, mix.mutableBytes) == noErr ? mix : nil;
+}
+
 CMAudioFormatDescriptionRef
-AVFCreatePCMDescription(const AudioStreamBasicDescription *format)
+AVFCreatePCMDescription(const AudioStreamBasicDescription *format, CMAudioFormatDescriptionRef source)
 {
     CMAudioFormatDescriptionRef description = NULL;
-    AudioChannelLayout layout = {.mChannelLayoutTag = format->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo};
-    CMAudioFormatDescriptionCreate(NULL, format, format->mChannelsPerFrame <= 2 ? offsetof(AudioChannelLayout, mChannelDescriptions) : 0, &layout, 0, NULL,
-                                   NULL, &description);
+    AudioChannelLayout usual = {.mChannelLayoutTag = format->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo};
+    const AudioChannelLayout *layout = &usual;
+    size_t size = offsetof(AudioChannelLayout, mChannelDescriptions);
+    const AudioStreamBasicDescription *from = source ? CMAudioFormatDescriptionGetStreamBasicDescription(source) : NULL;
+    size_t own = 0;
+    const AudioChannelLayout *sources = from && from->mChannelsPerFrame == format->mChannelsPerFrame ? CMAudioFormatDescriptionGetChannelLayout(source, &own) : NULL;
+    if (own >= sizeof usual || format->mChannelsPerFrame > 2) {
+        layout = sources, size = own;
+        /* (with room for a description, though a tag needs none) */
+        if (layout && size < sizeof usual)
+            usual = (AudioChannelLayout){.mChannelLayoutTag = layout->mChannelLayoutTag, .mChannelBitmap = layout->mChannelBitmap}, layout = &usual, size = sizeof usual;
+    }
+    CMAudioFormatDescriptionCreate(NULL, format, layout ? size : 0, layout, 0, NULL, NULL, &description);
     return description;
 }
 
@@ -1021,7 +1078,7 @@ AVFCreatePCMSampleBuffer(const float *frames, UInt32 count, const AudioStreamBas
     AudioStreamBasicDescription from = {format->mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
                                         4 * channels, 1, 4 * channels, channels, 32, 0};
     if (!*description)
-        *description = AVFCreatePCMDescription(format);
+        *description = AVFCreatePCMDescription(format, NULL);
     BOOL same = !memcmp(&from, format, sizeof from);
     if (!same && !*converter && AudioConverterNew(&from, format, converter) != noErr)
         return NULL;
