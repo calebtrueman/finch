@@ -294,6 +294,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
+| SceneKit | Finch | 3D scenes as objects: nodes, geometry, text, materials, lights, cameras, archives, and actions on a renderer's clock; nothing is drawn, simulated or loaded from files yet ([design](design/SCENEKIT.md)) |
 | PDFKit, QuickLook, Symbols | Finch | PDF viewing, forms and search; previews; symbol effects ([design](design/PDFKIT.md)) |
 | Accessibility, libAccessibility, libScreenReader, AXCoreUtilities, HIServices | Finch | The accessibility API and the user's display options; no screen reader |
 
@@ -333,6 +334,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | AppIntents, _AppIntents_AppKit, _AppIntents_SwiftUI, Intents, RelevanceKit, ExtensionFoundation, WidgetKit | Finch | Apps describe and run their own actions; an app can be an extension, not host one ([design](design/APPINTENTS.md)) |
 | DataDetection, DataDetectorsCore | Finch | Links, dates, addresses, phone numbers, money, flights and parcels in text |
 | Contacts, ContactsUI, CoreSpotlight, LinkPresentation, CloudKit, StoreKit, GameKit ([design](design/GAMEKIT.md)), UserNotifications, CoreLocation, SafariServices | Finch | Local data where there is any; otherwise as a Mac without the service ([design](design/CONTACTS-SEARCH-LINKS.md)) |
+| _StoreKit_SwiftUI | Finch | The store's SwiftUI views; there is no store, so nothing is bought and the views say so ([design](design/STOREKIT.md)) |
 | MetricKit | Finch | Payloads and their archives; nothing is measured yet, so apps hear nothing ([design](design/SMALL-FRAMEWORKS.md)) |
 | CoreBluetooth, IOBluetooth, IOBluetoothUI, GameController, ForceFeedback, DiskArbitration | Finch | Answer as a Mac without the devices; disks mount |
 | IOKit, IOHIDLib | Apple's source | |
