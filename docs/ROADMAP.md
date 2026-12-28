@@ -92,10 +92,12 @@ single apps.
   - [ ] Metal fast enough to be on by default: shaders compiled through LLVM
   - [ ] Tessellation, indirect command buffers, Metal Performance Shaders
   - [x] SpriteKit with physics, particles and tile maps
-  - [ ] SpriteKit's scene files and shaders; SceneKit
+  - [x] SpriteKit's scene files
+  - [ ] SpriteKit's packed atlases, shaders and Swift overlay; SceneKit
 - **Media**
   - [x] Playing, editing, exporting and recording; an audio server
-  - [ ] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4; Ogg
+  - [x] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4
+  - [ ] Ogg, ID3 tags
   - [ ] Captions, content keys, asset downloads
 - **Network**
   - [x] TCP to QUIC, HTTP/3, proxies and relays
