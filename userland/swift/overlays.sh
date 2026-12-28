@@ -17,6 +17,7 @@
 #                with the Runtime Library Exception; removed from Swift after
 #                5.4): swift-5.4-RELEASE and swift-5.2.5-RELEASE, compiled from
 #                the checkouts or adapted in userland/swift/overlays/<Module>/.
+#   SpriteKit    swift-5.2.5's, with two checks added.
 #   os           Finch's files in overlays/os: the historical os_log and
 #                os_signpost (swift-5.2.5) and its C helpers, the logging API
 #                adapted from swift-6.3.1's open prototype (stdlib/private/
@@ -259,6 +260,14 @@ overlay CoreLocation 53 1 "${HERE}"/CoreLocation/*.swift "${FINCH_LINK[@]}" -fra
 overlay VideoToolbox 3305.24.5 1 "${HERE}"/VideoToolbox/*.swift "${FINCH_LINK[@]}" -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework Metal -framework Foundation
 
 overlay Intents 12 1 "${HERE}"/Intents/*.swift "${OLD52}/stdlib/public/Darwin/Intents/NSStringIntents.swift" "${FINCH_LINK[@]}" -framework Intents -framework Foundation
+
+# --- SpriteKit (swift-5.2.5): colours, warps from arrays and quick looks. Replacing a grid's points by
+# too few stops here with a message; Apple's reads on past the end of the array.
+gyb "${OLD52}/stdlib/public/Darwin/SpriteKit/SpriteKitQuickLooks.swift.gyb" "${OBJ}/gyb/SpriteKitQuickLooks.swift"
+sed -E 's/^    return self\.__replacing(Source|Dest)Positions\((source|destination)\)/    precondition(\2.count >= vertexCount, "Too few positions.")\
+&/' "${OLD52}/stdlib/public/Darwin/SpriteKit/SpriteKit.swift" > "${OBJ}/gyb/SpriteKit.swift"
+overlay SpriteKit 1.2 1 "${OBJ}/gyb/SpriteKit.swift" "${OBJ}/gyb/SpriteKitQuickLooks.swift" \
+    "${FINCH_LINK[@]}" -framework SpriteKit -framework AppKit -framework Foundation
 
 overlay QuickLookUI 1018.5.5 1 "${HERE}"/QuickLookUI/*.swift "${FINCH_LINK[@]}" -framework QuickLookUI -framework PDFKit -framework Foundation
 

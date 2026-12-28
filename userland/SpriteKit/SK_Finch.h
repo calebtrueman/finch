@@ -84,6 +84,7 @@ static inline NSString *SKRectText(CGRect r) { return [NSString stringWithFormat
 	BOOL _turned;
 }
 + (instancetype)_missing;
+- (NSData *)_copyImageData;
 - (instancetype)_initWithPixels:(_SKPixels *)pixels size:(CGSize)size;
 - (_SKPixels *)_pixels;
 @end
@@ -91,6 +92,18 @@ static inline NSString *SKRectText(CGRect r) { return [NSString stringWithFormat
 /* A picture of a sprite atlas in the app's asset catalog, and one of the app's .atlasc atlases, by its name alone. */
 SKTexture *SKCatalogTexture(NSString *name);
 SKTexture *SKPackedTexture(NSString *name);
+
+/* --- warps --- */
+
+/* Both in units of what is warped: a corner of a triangle, and what is seen there. */
+typedef struct { vector_float2 from, to; } SKMeshPoint;
+
+@interface SKWarpGeometryGrid ()
+- (NSData *)_meshWithLevels:(NSInteger)levels;
+- (CGRect)_bounds; /* of where it goes */
+- (SKWarpGeometryGrid *)_to:(SKWarpGeometryGrid *)other at:(float)t;
+- (BOOL)_fits:(SKWarpGeometryGrid *)other;
+@end
 
 /* --- what is drawn --- */
 
@@ -114,6 +127,8 @@ typedef NS_ENUM(int, SKDrawKind) { SKDrawQuad, SKDrawPicture, SKDrawGroup };
 	/* pictures: drawn by a node with Core Graphics, in the drawing's points */
 	CGRect bounds;
 	void (^draw)(CGContextRef context);
+	NSData *mesh;                /* triangles (SKMeshPoint) to draw instead of the whole; for groups,
+	                              * of the unit square that `transform` puts into the drawing */
 	/* groups: drawn on their own, then as one */
 	SKDrawing *group, *mask;
 	BOOL invertMask;

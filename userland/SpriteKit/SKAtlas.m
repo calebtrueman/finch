@@ -304,6 +304,12 @@ SKTexture *SKPackedTexture(NSString *name)
 	return t ?: [SKTexture _missing];
 }
 
+- (NSData *)_copyImageData
+{
+	NSString *name = self.textureNames.firstObject;
+	return name ? [[self textureNamed:name] _copyImageData] : nil;
+}
+
 /* (what an atlas has is read with it) */
 - (void)preloadWithCompletionHandler:(void (^)(void))handler
 {

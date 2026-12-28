@@ -16,7 +16,8 @@ built in parts. The first part has what a game needs to show and move things:
 - **Scenes** (`SKScene.m`): the frame's steps and the delegate, scale modes, `SKView` with
   mouse and key events, `textureFromNode:`, and `SKRenderer`'s `updateAtTime:`.
 - **Constraints and transitions** (`SKConstraint.m`), **textures** and mutable ones
-  (`SKTexture.m`), and **atlases** (`SKAtlas.m`).
+  (`SKTexture.m`), **atlases** (`SKAtlas.m`) and
+  **warps** (`SKWarp.m`).
 - **Physics** (`SKPhysics.mm`, `SKField.m`, `SKOutline.cpp`): bodies, joints, contacts, the
   world and asking it what is where, fields, regions, and the actions on them.
 - **Particles** (`SKParticles.m`): `SKKeyframeSequence` and `SKEmitterNode`.
@@ -173,9 +174,26 @@ when it is taken from another part.
 - What the list says is checked: an entry that reaches past its sheet or picture is left out, and
   sheets are only looked for in the atlas's own folder.
 
+## Warps
+
+A grid says for each corner of its cells where in the picture it is and where it goes, both in units of
+the whole. A cell is cut into 2^`subdivisionLevels` parts each way, evenly between its four corners, and
+each part into two triangles along the line from its lower left to its upper right. `SKRaster.m` draws
+those, with corners rounded to 256ths of a pixel, so that a pixel on a common edge is drawn once. More
+than six levels aren't used: the parts are smaller than pixels by then.
+
+A warped sprite's frame is where its corners go, and `centerRect` doesn't count. An effect node draws
+its children first and warps that picture, whose size is what the children cover; its own frame doesn't
+change.
+
+## Swift
+
+`libswiftSpriteKit.dylib` is Swift's own overlay from 5.2.5 (`userland/swift/overlays.sh`), with all 16
+of the symbols that macOS's has: `SKColor`, warps from arrays, quick looks.
+
 ## Compared with macOS
 
-Eleven tests run on Apple's framework and on Finch's, and their output is the same:
+Thirteen tests run on Apple's framework and on Finch's, and their output is the same:
 `spritekit-node-test` (tree, search, geometry, hits,
 labels' frames), `spritekit-action-test` (where 70
 or so actions take a node, step by step), `spritekit-render-test` (pixels of textures made
@@ -185,8 +203,9 @@ archives), `spritekit-joint-test` (each joint over a second), `spritekit-field-t
 field, regions, actions on bodies), `spritekit-emitter-test` (sequences, particles' places, sizes
 and colours, targets, fields on them, archives), `spritekit-tilemap-test` (settings, where tiles
 are, what the rules make of changes, pictures, archives), `spritekit-files-test` (nodes, custom
-classes, actions and tile sets from an app's `.sks` files) and `spritekit-atlas-test` (pictures from
-both kinds of atlas, turned and cut ones, parts, filters, archives). Places and speeds are compared to a hundredth of a point,
+classes, actions and tile sets from an app's `.sks` files), `spritekit-atlas-test` (pictures from
+both kinds of atlas, turned and cut ones, parts, filters, archives), `spritekit-warp-test` (grids, what
+is seen where, actions, archives) and `spritekit-swift-test` (the overlay). Places and speeds are compared to a hundredth of a point,
 joints to a tenth. `spritekit-view-test` checks frames in a window with Finch's only. Archives use
 macOS's keys: a scene archived by either framework was read by the other with equal values.
 
@@ -214,6 +233,8 @@ Differences on purpose:
   name. Apple's changes the kept one from a URL, and shortens the other kind twice.
 - `nodeWithFileNamed:` gives nil for a file of something else. Apple's gives the dictionary or list.
 - A map that was drawn takes a new `colorBlendFactor` at once. Apple's went on with the old one.
+- A copied node has its warp. Apple's has none.
+- In Swift, replacing a grid's points by too few stops with a message. Apple's reads past the array's end.
 - macOS keeps textures by name once an atlas was read, so what a name alone finds, and what it is then
   called, can change with what was asked for before. Here it is always the order above.
 - The `frame` of an emitter whose particles are in another node is where they are. Apple's takes
@@ -242,7 +263,7 @@ example), and one from a texture is cut into other pieces (its area is within 2%
 These are left out, not stubbed, so an app that links their classes doesn't start:
 
 - drawing of bodies and fields for debugging (`showsPhysics`, `showsFields`)
-- `SKTransformNode`, lights and normal maps, warps
+- `SKTransformNode`, lights and normal maps
 - custom shaders, uniforms and attributes
 - sound and video nodes, `playSoundFileNamed:`, the scene's audio engine and listener
 - 3D nodes, which need SceneKit
@@ -250,7 +271,7 @@ These are left out, not stubbed, so an app that links their classes doesn't star
 - sheets for atlases made at run time (`atlasWithDictionary:` keeps the pictures apart), and pixel
   formats of mutable textures other than 8-bit RGBA
 - `SKRenderer`'s drawing into a Metal pass
-- accessibility of nodes, `SKReferenceNode`, and the Swift overlay
+- accessibility of nodes, and `SKReferenceNode`
 
 Properties of what is missing (`shader`, `normalTexture` and so on) have no accessors, so an
 app that uses one stops there with an unrecognized selector.

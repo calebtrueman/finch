@@ -95,6 +95,67 @@ static void inBands(int from, int to, size_t width, void (^rows)(int from, int t
 	dispatch_apply(bands, DISPATCH_APPLY_AUTO, ^(size_t i) { rows(from + (int)(count * i / bands), from + (int)(count * (i + 1) / bands)); });
 }
 
+/* The colour of a texture at a place in its pixels. */
+static inline simd_float4 seen(const _SKPixels *texture, double tx, double ty, BOOL linear)
+{
+	if (!linear) return texel(texture, (int)floor(tx), (int)floor(ty));
+	tx -= 0.5, ty -= 0.5;
+	double fx = floor(tx), fy = floor(ty);
+	int ix = (int)fx, iy = (int)fy;
+	float ax = tx - fx, ay = ty - fy;
+	return simd_mix(simd_mix(texel(texture, ix, iy), texel(texture, ix + 1, iy), (simd_float4)ax), simd_mix(texel(texture, ix, iy + 1), texel(texture, ix + 1, iy + 1), (simd_float4)ax), (simd_float4)ay);
+}
+
+/* The triangles of a mesh, in rows from `from` up to `to`. `m` puts them into the target's pixels, `s` what
+ * they show into the source's. A pixel on the line between two belongs to one of them: corners are
+ * rounded to 256ths of a pixel, so that sums are exact. */
+static void triangles(NSData *mesh, CGAffineTransform m, CGAffineTransform s, _SKPixels *source, BOOL linear, simd_float4 color, SKBlendMode mode, _SKPixels *target, int from, int to)
+{
+	const SKMeshPoint *p = mesh.bytes;
+	for (size_t left = mesh.length / sizeof *p; left >= 3; left -= 3, p += 3) {
+		int64_t x[3], y[3];
+		CGPoint q[3];
+		BOOL good = YES;
+		for (int i = 0; i < 3; i++) {
+			CGPoint at = CGPointApplyAffineTransform(CGPointMake(p[i].to.x, p[i].to.y), m);
+			q[i] = CGPointApplyAffineTransform(CGPointMake(p[i].from.x, p[i].from.y), s);
+			good = good && fabs(at.x) < 1e6 && fabs(at.y) < 1e6 && fabs(q[i].x) < 1e8 && fabs(q[i].y) < 1e8;
+			if (good) x[i] = llround(at.x * 256), y[i] = llround(at.y * 256);
+		}
+		if (!good) continue;
+		int64_t area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+		if (area == 0) continue;
+		if (area < 0) {
+			int64_t v = x[1]; x[1] = x[2]; x[2] = v;
+			v = y[1]; y[1] = y[2]; y[2] = v;
+			CGPoint w = q[1]; q[1] = q[2]; q[2] = w;
+			area = -area;
+		}
+		int x0 = (int)MAX(0, MIN(MIN(x[0], x[1]), x[2]) >> 8), x1 = (int)MIN(target->width - 1, MAX(MAX(x[0], x[1]), x[2]) >> 8);
+		int y0 = (int)MAX(from, MIN(MIN(y[0], y[1]), y[2]) >> 8), y1 = (int)MIN(to - 1, MAX(MAX(y[0], y[1]), y[2]) >> 8);
+		for (int py = y0; py <= y1; py++) {
+			uint8_t *out = target->data + ((size_t)py * target->width + x0) * 4;
+			for (int px = x0; px <= x1; px++, out += 4) {
+				int64_t cx = (int64_t)px * 256 + 128, cy = (int64_t)py * 256 + 128, e[3];
+				BOOL in = YES;
+				for (int i = 0; i < 3 && in; i++) {
+					int a = (i + 1) % 3, b = (i + 2) % 3;
+					int64_t dx = x[b] - x[a], dy = y[b] - y[a];
+					e[i] = dx * (cy - y[a]) - dy * (cx - x[a]);
+					in = e[i] > 0 || (e[i] == 0 && (dy < 0 || (dy == 0 && dx > 0)));
+				}
+				if (!in) continue;
+				simd_float4 c = color;
+				if (source) {
+					double k0 = (double)e[0] / area, k1 = (double)e[1] / area, k2 = 1 - k0 - k1;
+					c *= seen(source, k0 * q[0].x + k1 * q[1].x + k2 * q[2].x, k0 * q[0].y + k1 * q[1].y + k2 * q[2].y, linear);
+				}
+				store(out, blended(cut(c), load(out), mode));
+			}
+		}
+	}
+}
+
 /* The rows of a quad from `from` up to `to`. */
 static void quad(SKDrawItem *item, _SKPixels *texture, _SKPixels *target, CGAffineTransform t, int from, int to)
 {
@@ -104,7 +165,7 @@ static void quad(SKDrawItem *item, _SKPixels *texture, _SKPixels *target, CGAffi
 	CGRect box = CGRectApplyAffineTransform(CGRectMake(0, 0, 1, 1), m);
 	int x0 = (int)MAX(0, floor(CGRectGetMinX(box))), x1 = (int)MIN(target->width, ceil(CGRectGetMaxX(box)));
 	int y0 = (int)MAX(from, floor(CGRectGetMinY(box))), y1 = (int)MIN(to, ceil(CGRectGetMaxY(box)));
-	if (x0 >= x1 || y0 >= y1) return;
+	if (item->mesh == nil && (x0 >= x1 || y0 >= y1)) return;
 	CGAffineTransform back = CGAffineTransformInvert(m);
 	BOOL turned = fabs(m.b) + fabs(m.c) > 1e-3 && fabs(m.a) + fabs(m.d) > 1e-3;
 	/* pixels in a unit of u and v, for the edges of what is turned */
@@ -116,6 +177,12 @@ static void quad(SKDrawItem *item, _SKPixels *texture, _SKPixels *target, CGAffi
 	simd_float4 color = simd_make_float4(c.r * c.a, c.g * c.a, c.b * c.a, c.a) * a;
 	CGRect part = item->part;
 	SKBlendMode mode = item->blend;
+	if (item->mesh) {
+		CGAffineTransform s = CGAffineTransformIdentity;
+		if (texture) s = CGAffineTransformMake(part.size.width * texture->width, 0, 0, -part.size.height * texture->height, part.origin.x * texture->width, (1 - part.origin.y) * texture->height);
+		triangles(item->mesh, m, s, texture, linear, color, mode, target, from, to);
+		return;
+	}
 	uint8_t *data = target->data;
 	size_t width = target->width;
 	for (int y = y0; y < y1; y++) {
@@ -133,15 +200,7 @@ static void quad(SKDrawItem *item, _SKPixels *texture, _SKPixels *target, CGAffi
 			simd_float4 s = color;
 			if (texture) {
 				double tx = (part.origin.x + u * part.size.width) * texture->width, ty = (1 - part.origin.y - v * part.size.height) * texture->height;
-				if (linear) {
-					tx -= 0.5, ty -= 0.5;
-					double fx = floor(tx), fy = floor(ty);
-					int ix = (int)fx, iy = (int)fy;
-					float ax = tx - fx, ay = ty - fy;
-					s *= simd_mix(simd_mix(texel(texture, ix, iy), texel(texture, ix + 1, iy), (simd_float4)ax), simd_mix(texel(texture, ix, iy + 1), texel(texture, ix + 1, iy + 1), (simd_float4)ax), (simd_float4)ay);
-				} else {
-					s *= texel(texture, (int)floor(tx), (int)floor(ty));
-				}
+				s *= seen(texture, tx, ty, linear);
 			}
 			simd_float4 d = load(p), r = blended(cut(s), d, mode);
 			store(p, cover < 1 ? d + (r - d) * cover : r);
@@ -212,6 +271,20 @@ static _SKPixels *filtered(_SKPixels *in, CIFilter *filter)
 static void group(SKDrawItem *item, _SKPixels *target, CGAffineTransform t)
 {
 	int x, y, w, h;
+	if (item->mesh) {
+		/* all of it, seen or not: a warp may bring any part into view */
+		CGRect r = CGRectIntegral(CGRectInset(CGRectApplyAffineTransform(item->bounds, t), -1, -1));
+		if (!(r.size.width <= 16384 && r.size.height <= 16384)) return;
+		_SKPixels *own = [_SKPixels pixelsWithWidth:(int)r.size.width height:(int)r.size.height];
+		if (own == nil) return;
+		CGAffineTransform move = CGAffineTransformMakeTranslation(-r.origin.x, -r.origin.y);
+		[item->group renderInto:own transform:CGAffineTransformConcat(t, move)];
+		if (item->filter) own = filtered(own, item->filter);
+		CGAffineTransform m = CGAffineTransformConcat(item->transform, t);
+		simd_float4 color = (simd_float4)simd_clamp(item->alpha, 0.0f, 1.0f);
+		triangles(item->mesh, m, CGAffineTransformConcat(m, move), own, YES, color, item->blend, target, 0, target->height);
+		return;
+	}
 	/* (a filter may draw outside of what it gets) */
 	if (item->filter) x = y = 0, w = target->width, h = target->height;
 	else if (!covered(item->bounds, t, target, 1, &x, &y, &w, &h)) return;

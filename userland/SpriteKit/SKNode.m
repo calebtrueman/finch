@@ -484,6 +484,8 @@ static CGRect told(CGRect r) { return CGRectMake(thousandths(r.origin.x), thousa
 	return all;
 }
 
+- (NSData *)_copyImageData { return [[[[SKView alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)] textureFromNode:self] _copyImageData]; }
+
 - (CGRect)calculateAccumulatedFrame
 {
 	CGRect r = [self _coveredBy:CGAffineTransformIdentity];

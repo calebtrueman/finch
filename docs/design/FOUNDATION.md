@@ -282,7 +282,7 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
 `userland/swift/overlays.sh` builds the Darwin overlay libraries after the
 runtime and Foundation. ObjectiveC and Dispatch use the pinned objc4 and
 libdispatch sources. CoreFoundation, IOKit, simd and Darwin use the pinned
-Swift 5.4 and 5.2.5 open sources plus Finch's additions. Finch supplies XPC,
+Swift 5.4 and 5.2.5 open sources plus Finch's additions, and SpriteKit uses 5.2.5's. Finch supplies XPC,
 UniformTypeIdentifiers, OSLog, QuartzCore, CoreImage, CoreMIDI, CoreAudio, CoreMedia,
 Metal and Compression overlays (the last four on the 5.2.5 sources), CoreLocation,
 VideoToolbox, Intents (its strings on 5.2.5) and QuickLookUI, and the

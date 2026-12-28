@@ -213,11 +213,27 @@ static _SKPixels *missing(void)
 	return [self _textureWithData:data size:size row:row flipped:NO];
 }
 
-/* Of the whole picture or sheet, whichever part this is. */
-- (instancetype)textureByApplyingCIFilter:(CIFilter *)filter
+/* The whole picture or sheet, whichever part this is. */
+- (SKTexture *)_whole
 {
 	SKTexture *whole = [SKTexture textureWithRect:CGRectMake(0, 0, 1, 1) inTexture:self];
-	whole->_pixels = CGRectIsEmpty(_shown) ? [self _pixels] : whole->_pixels;
+	if (CGRectIsEmpty(_shown)) whole->_pixels = [self _pixels];
+	return whole;
+}
+
+/* For quick looks (the Swift overlay asks for it by this name). */
+- (NSData *)_copyImageData
+{
+	CGImageRef image = [[self _whole] CGImage];
+	if (image == NULL) return nil;
+	NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+	CGImageRelease(image);
+	return rep.TIFFRepresentation;
+}
+
+- (instancetype)textureByApplyingCIFilter:(CIFilter *)filter
+{
+	SKTexture *whole = [self _whole];
 	CGImageRef image = [whole CGImage];
 	if (image == NULL) return self;
 	CIImage *in = [CIImage imageWithCGImage:image];

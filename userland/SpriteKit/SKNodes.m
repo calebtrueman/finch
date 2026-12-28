@@ -43,8 +43,8 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 /* --- sprites --- */
 
 @implementation SKSpriteNode
-@dynamic shader, attributeValues, warpGeometry, subdivisionLevels, lightingBitMask, shadowCastBitMask, shadowedBitMask, normalTexture;
-@synthesize texture = _texture, centerRect = _centerRect, colorBlendFactor = _colorBlendFactor, blendMode = _blendMode, anchorPoint = _anchorPoint;
+@dynamic shader, attributeValues, lightingBitMask, shadowCastBitMask, shadowedBitMask, normalTexture;
+@synthesize texture = _texture, centerRect = _centerRect, colorBlendFactor = _colorBlendFactor, blendMode = _blendMode, anchorPoint = _anchorPoint, warpGeometry = _warpGeometry, subdivisionLevels = _subdivisionLevels;
 
 + (instancetype)spriteNodeWithTexture:(SKTexture *)texture { return [[self alloc] initWithTexture:texture]; }
 + (instancetype)spriteNodeWithImageNamed:(NSString *)name { return [[self alloc] initWithImageNamed:name]; }
@@ -55,6 +55,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 {
 	_centerRect = CGRectMake(0, 0, 1, 1);
 	_anchorPoint = CGPointMake(0.5, 0.5);
+	_subdivisionLevels = 2;
 }
 
 - (instancetype)init
@@ -89,12 +90,16 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 	[c encodeObject:[NSValue valueWithRect:_centerRect] forKey:@"_centerRect"];
 	[c encodeObject:[NSValue valueWithPoint:_anchorPoint] forKey:@"_anchorPoint"];
 	[c encodeObject:[NSValue valueWithRect:NSMakeRect(0, 0, _base.width, _base.height)] forKey:@"_bounds"];
+	[c encodeObject:_warpGeometry forKey:@"_warpGeometry"];
+	[c encodeObject:@(_subdivisionLevels) forKey:@"_subdivisionLevels"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)c
 {
 	if ((self = [super initWithCoder:c])) {
 		[self _defaults];
+		_warpGeometry = [c decodeObjectOfClass:SKWarpGeometryGrid.class forKey:@"_warpGeometry"];
+		_subdivisionLevels = SKDecodeNumber(c, @"_subdivisionLevels", 2);
 		_rgba = SKDecodeRGBA(c, @"_baseColor", (SKRGBA){ 1, 1, 1, 1 });
 		_colorBlendFactor = SKDecodeNumber(c, @"_colorMix", 0);
 		_blendMode = SKDecodeNumber(c, @"_blendMode", 0);
@@ -112,6 +117,8 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 	_texture = n->_texture;
 	_rgba = n->_rgba;
 	_base = n->_base;
+	_warpGeometry = [n->_warpGeometry copy];
+	_subdivisionLevels = n->_subdivisionLevels;
 	_centerRect = n->_centerRect;
 	_colorBlendFactor = n->_colorBlendFactor;
 	_blendMode = n->_blendMode;
@@ -121,6 +128,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 - (NSColor *)color { return SKColorFromRGBA(_rgba); }
 - (void)setColor:(NSColor *)color { _rgba = SKRGBAFromColor(color); }
 - (void)_setRGBA:(SKRGBA)rgba { _rgba = rgba; }
+- (void)setSubdivisionLevels:(NSInteger)levels { _subdivisionLevels = (uint32_t)levels; } /* (as macOS keeps it) */
 - (void)setColorBlendFactor:(CGFloat)f { _colorBlendFactor = clamp01(f); }
 - (void)setAnchorPoint:(CGPoint)p { _anchorPoint = CGPointMake((float)p.x, (float)p.y); }
 - (CGSize)size { return CGSizeMake(_base.width * fabsf(_scale.x), _base.height * fabsf(_scale.y)); }
@@ -134,7 +142,12 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 
 - (CGRect)_content
 {
-	return CGRectStandardize(CGRectMake(-_anchorPoint.x * _base.width, -_anchorPoint.y * _base.height, _base.width, _base.height));
+	CGRect r = CGRectMake(-_anchorPoint.x * _base.width, -_anchorPoint.y * _base.height, _base.width, _base.height);
+	if (_warpGeometry) {
+		CGRect w = [(SKWarpGeometryGrid *)_warpGeometry _bounds];
+		r = CGRectMake(r.origin.x + w.origin.x * r.size.width, r.origin.y + w.origin.y * r.size.height, w.size.width * r.size.width, w.size.height * r.size.height);
+	}
+	return CGRectStandardize(r);
 }
 
 - (BOOL)isEqualToNode:(SKSpriteNode *)n
@@ -151,7 +164,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 	if (c.a <= 0 && _blendMode == SKBlendModeAlpha) return;
 	double xs[4] = { 0, 0, 1, 1 }, ys[4] = { 0, 0, 1, 1 }, us[4] = { 0, 0, 1, 1 }, vs[4] = { 0, 0, 1, 1 };
 	int columns = 1, rows = 1;
-	if (_texture && !CGRectEqualToRect(_centerRect, CGRectMake(0, 0, 1, 1))) {
+	if (_texture && _warpGeometry == nil && !CGRectEqualToRect(_centerRect, CGRectMake(0, 0, 1, 1))) {
 		/* nine parts: the outer ones keep the size they have in the texture, in the parent's points */
 		CGSize natural = _texture.size;
 		double w = fabs(_base.width * _scale.x), h = fabs(_base.height * _scale.y);
@@ -168,6 +181,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 	}
 	if (columns == 1) xs[1] = ys[1] = us[1] = vs[1] = 1;
 	CGRect whole = _texture ? _texture->_rect : CGRectZero;
+	NSData *mesh = [(SKWarpGeometryGrid *)_warpGeometry _meshWithLevels:_subdivisionLevels];
 	for (int j = 0; j < rows; j++)
 		for (int i = 0; i < columns; i++) {
 			double w = xs[i + 1] - xs[i], h = ys[j + 1] - ys[j];
@@ -180,6 +194,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 			item->color = c;
 			item->alpha = alpha;
 			item->blend = _blendMode;
+			item->mesh = mesh;
 		}
 }
 
@@ -658,12 +673,16 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 /* --- effects and crops --- */
 
 @implementation SKEffectNode
-@dynamic shader, attributeValues, warpGeometry, subdivisionLevels;
+@dynamic shader, attributeValues;
+@synthesize warpGeometry = _warpGeometry, subdivisionLevels = _subdivisionLevels;
 @synthesize filter = _filter, shouldCenterFilter = _shouldCenterFilter, shouldEnableEffects = _shouldEnableEffects, shouldRasterize = _shouldRasterize, blendMode = _blendMode;
 
 - (instancetype)init
 {
-	if ((self = [super init])) _shouldEnableEffects = _shouldCenterFilter = YES;
+	if ((self = [super init])) {
+		_shouldEnableEffects = _shouldCenterFilter = YES;
+		_subdivisionLevels = 2;
+	}
 	return self;
 }
 
@@ -674,6 +693,8 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 	[c encodeObject:@(_shouldCenterFilter) forKey:@"_shouldCenterFilter"];
 	[c encodeObject:@(_shouldEnableEffects) forKey:@"_shouldEnableEffects"];
 	[c encodeObject:@(_shouldRasterize) forKey:@"_shouldRasterize"];
+	[c encodeObject:_warpGeometry forKey:@"_warpGeometry"];
+	[c encodeObject:@(_subdivisionLevels) forKey:@"_subdivisionLevels"];
 	[c encodeObject:@(_blendMode) forKey:@"_blendMode"];
 }
 
@@ -684,6 +705,8 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 		_shouldCenterFilter = SKDecodeNumber(c, @"_shouldCenterFilter", 1) != 0;
 		_shouldEnableEffects = SKDecodeNumber(c, @"_shouldEnableEffects", 1) != 0;
 		_shouldRasterize = SKDecodeNumber(c, @"_shouldRasterize", 0) != 0;
+		_warpGeometry = [c decodeObjectOfClass:SKWarpGeometryGrid.class forKey:@"_warpGeometry"];
+		_subdivisionLevels = SKDecodeNumber(c, @"_subdivisionLevels", 2);
 		_blendMode = SKDecodeNumber(c, @"_blendMode", 0);
 	}
 	return self;
@@ -696,9 +719,12 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 	_shouldCenterFilter = n->_shouldCenterFilter;
 	_shouldEnableEffects = n->_shouldEnableEffects;
 	_shouldRasterize = n->_shouldRasterize;
+	_warpGeometry = [n->_warpGeometry copy];
+	_subdivisionLevels = n->_subdivisionLevels;
 	_blendMode = n->_blendMode;
 }
 
+- (void)setSubdivisionLevels:(NSInteger)levels { _subdivisionLevels = (uint32_t)levels; } /* (as macOS keeps it) */
 - (BOOL)_drawsChildren { return _shouldEnableEffects; }
 
 - (void)_addTo:(SKDrawing *)drawing transform:(CGAffineTransform)t alpha:(float)alpha z:(double)z
@@ -709,9 +735,16 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 	item->group->scale = drawing->scale;
 	for (SKNode *child in _children) [item->group addNode:child transform:t alpha:1 z:0];
 	item->bounds = CGRectNull;
+	CGRect all = CGRectNull;
 	for (SKNode *child in _children) {
 		CGRect r = [child calculateAccumulatedFrame];
-		if (!CGRectIsEmpty(r)) item->bounds = CGRectUnion(item->bounds, CGRectApplyAffineTransform(r, t));
+		if (CGRectIsEmpty(r)) continue;
+		all = CGRectUnion(all, r);
+		item->bounds = CGRectUnion(item->bounds, CGRectApplyAffineTransform(r, t));
+	}
+	if (_warpGeometry && !CGRectIsEmpty(all)) {
+		item->mesh = [(SKWarpGeometryGrid *)_warpGeometry _meshWithLevels:_subdivisionLevels];
+		item->transform = CGAffineTransformConcat(CGAffineTransformMake(all.size.width, 0, 0, all.size.height, all.origin.x, all.origin.y), t);
 	}
 	item->alpha = alpha;
 	item->blend = _blendMode;
