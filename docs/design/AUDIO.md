@@ -81,6 +81,14 @@ sub-devices in order, then those of its taps. A tap is a mix of chosen programs'
 device's volume, and can mute those programs on the device. A tap can also be read after
 the sound was due, so it holds exactly what was played.
 
+## Files
+
+A player node's files are read before they are heard (`AVAudioReadAhead.m`), on a queue of the
+player's own: a second or so of the next four stretches, in rings the IO thread empties without
+waiting for a disk or a decoder. Scheduling and `play` wait for the first piece, so that playing
+begins with sound. When reading falls behind there is silence, and then the rest: nothing is left
+out. With manual rendering the file is read while rendering, so that the result is always the same.
+
 ## Privacy
 
 Input devices ask TCC for the microphone, and are silent without it. A tap hears other programs,

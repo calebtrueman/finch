@@ -22,6 +22,8 @@ ok:   700 Hz
 ok: the engine's output node has the device's rate
 ok: AVAudioEngine plays a file to its end
 ok:   300 Hz at half its volume
+ok: a file that is slow to read plays in thirteen pieces
+ok:   300 Hz, unbroken
 ok: AVAudioPlayer plays, and its time goes on
 ok: it says when it has finished
 ok:   700 Hz at 0.6, on the left

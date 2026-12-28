@@ -14,6 +14,7 @@
  * pulls it at the output's rate and the audio goes nowhere: players, taps and completion
  * handlers run as they would.
  */
+#import "AVAudioReadAhead.h"
 #import "AVAudioNodeInternal.h"
 #import <Block.h>
 #include <dispatch/dispatch.h>
@@ -634,9 +635,7 @@ completion_queue(void)
 @interface FinchScheduled : NSObject {
 @public
     AVAudioPCMBuffer *buffer;
-    AVAudioFile *file;
-    AVAudioFramePosition fileStart;
-    AVAudioFrameCount fileFrames;
+    FinchFileStretch *stretch;
     AVAudioFramePosition when; /* (player sample time it starts at, or -1: after what's before it) */
     AVAudioPlayerNodeBufferOptions options;
     AVAudioPlayerNodeCompletionCallbackType callbackType;
@@ -649,7 +648,7 @@ completion_queue(void)
 @implementation FinchScheduled
 - (AVAudioFrameCount)frames
 {
-    return buffer ? buffer.frameLength : fileFrames;
+    return buffer ? buffer.frameLength : stretch->frames;
 }
 /* (handlers are called on another thread, as Apple's are, not from inside the render) */
 - (void)complete
@@ -659,6 +658,7 @@ completion_queue(void)
 /* (one that waits for the sound to be heard is called when it has been) */
 - (void)completeAt:(uint64_t)host
 {
+    [stretch finish];
     AVAudioNodeCompletionHandler h = handler;
     AVAudioPlayerNodeCompletionHandler t = typedHandler;
     AVAudioPlayerNodeCompletionCallbackType type = callbackType;
@@ -686,7 +686,7 @@ completion_queue(void)
     if (typedHandler)
         Block_release(typedHandler);
     [buffer release];
-    [file release];
+    [stretch release];
     [super dealloc];
 }
 @end
@@ -697,7 +697,7 @@ completion_queue(void)
     AVAudioFramePosition _startNodeTime; /* (node time when player time was 0; -1 until the first render) */
     AVAudioFramePosition _playerTime, _cursor;
     uint64_t _startHost; /* (when it is to start, if it was told by the host's clock) */
-    AVAudioPCMBuffer *_fileChunk;
+    FinchFileReader *_files;
 }
 
 - (instancetype)init
@@ -713,7 +713,7 @@ completion_queue(void)
 - (void)dealloc
 {
     [_queue release];
-    [_fileChunk release];
+    [_files release];
     [super dealloc];
 }
 
@@ -722,6 +722,21 @@ MIXING_ACCESSORS
 - (BOOL)isPlaying
 {
     return _playing;
+}
+
+/* What is rendered by hand has its files read as it goes, and is the same every time. */
+- (BOOL)_readsAhead { return _files && !_engine.isInManualRenderingMode; }
+
+- (FinchFileStretch *)_stretchOf:(AVAudioFile *)file from:(AVAudioFramePosition)start frames:(AVAudioFrameCount)frames
+{
+    finch_lock(_engine);
+    if (!_files)
+        _files = [FinchFileReader new];
+    finch_unlock(_engine);
+    FinchFileStretch *s = [_files stretchOf:file from:start frames:frames];
+    if (self._readsAhead)
+        [_files prepare];
+    return s;
 }
 
 - (void)_schedule:(FinchScheduled *)s at:(AVAudioTime *)when
@@ -777,9 +792,7 @@ MIXING_ACCESSORS
                  atTime:(AVAudioTime *)when completionHandler:(AVAudioNodeCompletionHandler)completionHandler
 {
     FinchScheduled *s = [[FinchScheduled new] autorelease];
-    s->file = [file retain];
-    s->fileStart = startFrame;
-    s->fileFrames = numberFrames;
+    s->stretch = [[self _stretchOf:file from:startFrame frames:numberFrames] retain];
     s->handler = completionHandler ? Block_copy(completionHandler) : NULL;
     [self _schedule:s at:when];
 }
@@ -789,9 +802,7 @@ MIXING_ACCESSORS
       completionHandler:(AVAudioPlayerNodeCompletionHandler)completionHandler
 {
     FinchScheduled *s = [[FinchScheduled new] autorelease];
-    s->file = [file retain];
-    s->fileStart = startFrame;
-    s->fileFrames = numberFrames;
+    s->stretch = [[self _stretchOf:file from:startFrame frames:numberFrames] retain];
     s->callbackType = callbackType;
     s->typedHandler = completionHandler ? Block_copy(completionHandler) : NULL;
     [self _schedule:s at:when];
@@ -820,6 +831,8 @@ MIXING_ACCESSORS
 
 - (void)playAtTime:(AVAudioTime *)when
 {
+    if (self._readsAhead)
+        [_files prepare];
     AVAudioEngine *engine = _engine;
     finch_lock(engine);
     if (!_playing) {
@@ -873,25 +886,16 @@ MIXING_ACCESSORS
         [AVAudioTime timeWithSampleTime:sample atRate:nodeTime.sampleRate];
 }
 
-/* Copies count frames of s, from its frame at, into out at offset. */
-- (void)_copy:(FinchScheduled *)s from:(AVAudioFrameCount)at count:(AVAudioFrameCount)count into:(AVAudioPCMBuffer *)out offset:(AVAudioFrameCount)offset
+/* Copies count frames of s, from its frame at, into out at offset. How many it had: a file may be read too slowly. */
+- (AVAudioFrameCount)_copy:(FinchScheduled *)s from:(AVAudioFrameCount)at count:(AVAudioFrameCount)count into:(AVAudioPCMBuffer *)out offset:(AVAudioFrameCount)offset
 {
+    if (s->stretch)
+        return [s->stretch copy:count from:at into:out offset:offset wait:_engine.isInManualRenderingMode];
     AVAudioPCMBuffer *src = s->buffer;
-    AVAudioFrameCount srcAt = at;
-    if (s->file) {
-        if (!_fileChunk || _fileChunk.frameCapacity < count || ![_fileChunk.format isEqual:s->file.processingFormat]) {
-            [_fileChunk release];
-            _fileChunk = [[AVAudioPCMBuffer alloc] initWithPCMFormat:s->file.processingFormat frameCapacity:count > 4096 ? count : 4096];
-        }
-        s->file.framePosition = s->fileStart + at;
-        [s->file readIntoBuffer:_fileChunk frameCount:count error:nil];
-        src = _fileChunk;
-        srcAt = 0;
-        count = count < _fileChunk.frameLength ? count : _fileChunk.frameLength;
-    }
     AVAudioChannelCount channels = out.format.channelCount < src.format.channelCount ? out.format.channelCount : src.format.channelCount;
     for (AVAudioChannelCount c = 0; c < channels; c++)
-        memcpy(out.floatChannelData[c] + offset, src.floatChannelData[c] + srcAt, count * sizeof(float));
+        memcpy(out.floatChannelData[c] + offset, src.floatChannelData[c] + at, count * sizeof(float));
+    return count;
 }
 
 - (OSStatus)_render:(AVAudioPCMBuffer *)out bus:(AVAudioNodeBus)bus at:(AVAudioFramePosition)time
@@ -913,6 +917,7 @@ MIXING_ACCESSORS
     }
     AVAudioFrameCount offset = first < 0 ? (AVAudioFrameCount)-first : 0;
     AVAudioFramePosition now = first + offset;
+    BOOL wants = NO;
     while (offset < frames && _queue.count) {
         FinchScheduled *s = _queue[0];
         AVAudioFramePosition start = s->when >= 0 ? s->when : _cursor;
@@ -926,11 +931,14 @@ MIXING_ACCESSORS
             now += gap;
         }
         AVAudioFrameCount total = s.frames, left = total - s->done, n = frames - offset < left ? frames - offset : left;
-        if (n)
-            [self _copy:s from:s->done count:n into:out offset:offset];
-        s->done += n;
-        offset += n;
-        now += n;
+        AVAudioFrameCount had = n ? [self _copy:s from:s->done count:n into:out offset:offset] : 0;
+        if (s->stretch)
+            wants |= s->stretch->wants, s->stretch->wants = NO;
+        s->done += had;
+        offset += had;
+        now += had;
+        if (had < n) /* (silence until there is more: nothing is left out) */
+            break;
         if (s->done >= total) {
             if (s->options & AVAudioPlayerNodeBufferLoops) {
                 s->done = 0;
@@ -944,10 +952,13 @@ MIXING_ACCESSORS
             [[s retain] autorelease];
             [_queue removeObjectAtIndex:0];
             uint64_t host = finch_cycle_host(_engine);
+            wants |= s->stretch != nil;
             [s completeAt:host ? host + (uint64_t)host_ticks(offset / out.format.sampleRate) : 0];
         }
     }
     _playerTime = first + frames;
+    if (wants && self._readsAhead)
+        [_files wake];
     return noErr;
 }
 

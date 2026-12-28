@@ -454,6 +454,41 @@ engine(NSURL *url)
     heard_is(@"  300 Hz at half its volume", 300, 0.25, 0.25, 0.7);
 }
 
+/* A file on a disk that takes its time: longer for a read than the device has for a cycle. */
+@interface SlowFile : AVAudioFile
+@end
+@implementation SlowFile
+- (BOOL)readIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)frames error:(NSError **)error
+{
+    usleep(25000);
+    return [super readIntoBuffer:buffer frameCount:frames error:error];
+}
+@end
+
+static void
+slow_file(NSURL *url)
+{
+    AVAudioEngine *engine = [AVAudioEngine new];
+    AVAudioPlayerNode *node = [AVAudioPlayerNode new];
+    SlowFile *file = [[SlowFile alloc] initForReading:url error:NULL];
+    [engine attachNode:node];
+    [engine connect:node to:engine.mainMixerNode format:file.processingFormat];
+    /* (300 Hz is 147 frames, so that the pieces fit) */
+    AVAudioFrameCount first = 147 * 450, each = 147 * 15;
+    __block _Atomic int done = 0;
+    AVAudioPlayerNodeCompletionHandler count = ^(AVAudioPlayerNodeCompletionCallbackType t) { done++; };
+    [node scheduleSegment:file startingFrame:0 frameCount:first atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:count];
+    for (AVAudioFrameCount i = 0; i < 12; i++)
+        [node scheduleSegment:file startingFrame:first + i * each frameCount:each atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:count];
+    BOOL ok = [engine startAndReturnError:NULL];
+    [node play];
+    BOOL ended = run_until(6, ^{ return (BOOL)(done == 13); });
+    run_for(0.1);
+    [engine stop];
+    check(ok && ended, @"a file that is slow to read plays in thirteen pieces");
+    heard_is(@"  300 Hz, unbroken", 300, 0.5, 0.5, 2.1);
+}
+
 @interface Ended : NSObject <AVAudioPlayerDelegate, NSSoundDelegate>
 @property BOOL done;
 @end
@@ -662,8 +697,12 @@ main(int argc, char **argv)
             part(^{ queues(); });
         if (PART("aac"))
             part(^{ compressed_queue(aac); });
-        if (PART("engine"))
+        if (PART("engine")) {
             part(^{ engine(wave); });
+            NSURL *slow = write_tone(@"finch-playback-slow.wav", kAudioFormatLinearPCM, 300, 2.2);
+            part(^{ slow_file(slow); });
+            [NSFileManager.defaultManager removeItemAtURL:slow error:NULL];
+        }
         if (PART("players")) {
             part(^{ audio_player(aac); });
             part(^{ sound(wave); });
