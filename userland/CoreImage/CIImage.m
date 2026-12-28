@@ -426,7 +426,8 @@ CONSTANT_IMAGE(clearImage, clearColor)
 
 /* --- what an image is --- */
 
-- (CGRect)extent { return _extent; }
+/* What's inside may end between pixels; what's said is the pixels it touches. */
+- (CGRect)extent { return CGRectIsInfinite(_extent) || CGRectIsNull(_extent) ? _extent : CGRectIntegral(_extent); }
 - (BOOL)_finchIsEncodedSource { return _encodedSource; }
 - (BOOL)_finchIsNearest { return _nearest; }
 - (NSDictionary *)properties { return _properties ?: @{}; }
@@ -808,7 +809,7 @@ ci_write(CIImage *image, void *data, size_t rowBytes, CGRect r, CIFormat format,
             BOOL clamp = format != kCIFormatRGBAf && format != kCIFormatRGBAh && format != kCIFormatAf &&
                          format != kCIFormatLf && format != kCIFormatRf;
             for (int i = 0; i < 3; i++) {
-                float v = p[3] > 0 ? p[i] / p[3] : 0;
+                float v = p[3] > 0 ? p[i] / p[3] : space ? 0 : p[i]; /* light without alpha is only written unmatched */
                 c[i] = linear ? v : ci_srgb_from_linear(v);
                 if (clamp)
                     c[i] = clamp01(c[i]);
@@ -818,7 +819,7 @@ ci_write(CIImage *image, void *data, size_t rowBytes, CGRect r, CIFormat format,
                 c[0] = c[1] = c[2] = linear ? l : ci_srgb_from_linear(l);
             }
             /* premultiplied in the output encoding */
-            float pr = c[0] * a, pg = c[1] * a, pb = c[2] * a;
+            float by = a > 0 || space ? a : 1, pr = c[0] * by, pg = c[1] * by, pb = c[2] * by;
             if (format == kCIFormatRGBA8 || format == kCIFormatBGRA8 || format == kCIFormatARGB8 || format == kCIFormatABGR8 ||
                 format == kCIFormatRGBX8 || format == kCIFormatXRGB8 || format == kCIFormatBGRX8 || format == kCIFormatXBGR8) {
                 uint8_t v[4] = {to8(pr), to8(pg), to8(pb), to8(a)};

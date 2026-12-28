@@ -1755,7 +1755,7 @@ $(OUT)/finch-coreimage-test: coreimage-test.m
 all: $(OUT)/finch-coreimage-filters-test
 $(OUT)/finch-coreimage-filters-test: coreimage-filters-test.m coreimage-filters-cases.inc coreimage-filters-test.inc
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $< -framework CoreImage -framework CoreText -framework CoreGraphics -framework Foundation
 
 # Quartz Event Services: events and sources as values (diff host and VM runs).
 $(OUT)/finch-cgevent-test: cgevent-test.c

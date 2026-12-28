@@ -11,6 +11,7 @@
  *   finch-coreimage-filters-test --dump DIR    each case's pixels, as floats
  */
 #import <CoreImage/CoreImage.h>
+#import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 
@@ -18,7 +19,7 @@ enum { COLUMNS = 8, ROWS = 8 };
 
 typedef struct {
 	const char *name;    /* the filter, a space, and what tells the case from the filter's others */
-	const char *inputs;  /* key=value, ... : V vector, C color, S string, D data, A, B, M, P, R, W, X images, or a number */
+	const char *inputs;  /* key=value, ... : V vector, C color, S string, H styled string, D data, A, B, M, P, R, W, X images, or a number */
 	int tolerance;       /* 0: 3 of 255 */
 	double linear;       /* not 0: values times this, without the sRGB curve (for filters that make data) */
 } Case;
@@ -109,6 +110,8 @@ value(NSString *s)
 		return [CIColor colorWithString:rest];
 	case 'S':
 		return rest;
+	case 'H':
+		return [[NSAttributedString alloc] initWithString:rest attributes:@{ (id)kCTFontAttributeName: CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 20, NULL)) }];
 	case 'D':
 		return [rest dataUsingEncoding:NSUTF8StringEncoding];
 	case 'T': {
