@@ -446,5 +446,4 @@ compared with Apple's, which asks the user for the screen. The 960 frames are fr
 macOS, not measured here.
 
 Open: sound of real programs, HEVC and HDR recording (HEVC isn't among the codecs offered), windows
-brighter than white, idle frames. Finch's Core Graphics doesn't yet put SDR white at 203 cd/m2 when it
-converts to PQ and HLG spaces.
+brighter than white, idle frames.

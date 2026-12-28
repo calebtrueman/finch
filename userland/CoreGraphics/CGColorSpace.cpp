@@ -178,14 +178,26 @@ transfer_for(Trc t)
     case T_SRGB: return {CG_TF_PARAM, 2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045, 0, 0};
     case T_G18: return {CG_TF_PARAM, 1.8, 1, 0, 0, 0, 0, 0};
     case T_ADOBE: return {CG_TF_PARAM, 2.2, 1, 0, 0, 0, 0, 0};
-    case T_709: return {CG_TF_PARAM, 1 / 0.45, 1 / 1.099, 0.099 / 1.099, 1 / 4.5, 0.081, 0, 0};
-    case T_2020: return {CG_TF_PARAM, 1 / 0.45, 1 / 1.0993, 0.0993 / 1.0993, 1 / 4.5, 0.08145, 0, 0};
+    case T_709: /* (a display's curve, BT.1886, though the profile has the camera's: see profile_transfer) */
+    case T_2020: return {CG_TF_PARAM, 2.4, 1, 0, 0, 0, 0, 0};
     case T_ROMM: return {CG_TF_PARAM, 1.8, 1, 0, 1 / 16.0, 1 / 512.0, 0, 0};
     case T_DCI: return {CG_TF_PARAM, 2.6, 1, 0, 0, 0, 0, 0};
-    case T_CM709: return {CG_TF_PARAM, 1.961, 1, 0, 0, 0, 0, 0};
+    case T_CM709: return {CG_TF_PARAM, 1.961, 1, 0, 1 / 16.0, 0.0558, 0, 0};
     case T_PQ: return {CG_TF_PQ, 1, 1, 0, 0, 0, 0, 0};
     case T_HLG: return {CG_TF_HLG, 1, 1, 0, 0, 0, 0, 0};
     default: return {CG_TF_PARAM, 1, 1, 0, 0, 0, 0, 0};
+    }
+}
+
+/* What a named space's profile has for its curve. */
+static CGTransferFn
+profile_transfer(Trc t)
+{
+    switch (t) {
+    case T_709: return {CG_TF_PARAM, 1 / 0.45, 1 / 1.099, 0.099 / 1.099, 1 / 4.5, 0.081, 0, 0};
+    case T_2020: return {CG_TF_PARAM, 1 / 0.45, 1 / 1.0993, 0.0993 / 1.0993, 1 / 4.5, 0.08145, 0, 0};
+    case T_CM709: return {CG_TF_PARAM, 1.961, 1, 0, 0, 0, 0, 0};
+    default: return transfer_for(t);
     }
 }
 
@@ -905,7 +917,7 @@ match_named(const struct CGColorSpace *cs)
             if (!ok)
                 continue;
         }
-        CGTransferFn t = transfer_for(e.trc);
+        CGTransferFn t = profile_transfer(e.trc);
         bool ok = true;
         for (double x : xs)
             for (int ch = 0; ch < (int)cs->n && ok; ch++)
@@ -1212,18 +1224,19 @@ build_icc(CGColorSpaceRef cs)
     tags.push_back({"desc", tag_mluc(desc)});
     tags.push_back({"cprt", tag_mluc("No copyright, use freely")});
     tags.push_back({"wtpt", tag_xyz(D50[0], D50[1], D50[2])});
+    auto curve = [&](int c) { return cs->named ? profile_transfer(named_spaces[cs->named - 1].trc) : cs->trc[c]; };
     switch (cs->kind) {
     case CG_SPACE_MATRIX:
         if (cs->model == kCGColorSpaceModelMonochrome) {
             space = "GRAY";
-            tags.push_back({"kTRC", tag_curve(cs->trc[0])});
+            tags.push_back({"kTRC", tag_curve(curve(0))});
         } else {
             space = "RGB ";
             const char *xyz[3] = {"rXYZ", "gXYZ", "bXYZ"}, *trc[3] = {"rTRC", "gTRC", "bTRC"};
             for (int c = 0; c < 3; c++)
                 tags.push_back({xyz[c], tag_xyz(cs->toXYZ[c], cs->toXYZ[3 + c], cs->toXYZ[6 + c])});
             for (int c = 0; c < 3; c++)
-                tags.push_back({trc[c], tag_curve(cs->trc[c])});
+                tags.push_back({trc[c], tag_curve(curve(c))});
         }
         break;
     case CG_SPACE_LAB:
@@ -1386,6 +1399,88 @@ cmyk_to_rgb(const CGFloat *in, CGFloat rgb[3])
         rgb[i] = (1 - fmin(1, in[i])) * (1 - fmin(1, in[3]));
 }
 
+#pragma mark - Light against reference white
+
+/* Light is measured against reference white (203 nits, BT.2408), which is SDR's white: PQ and HLG
+   are taken to and from it, HLG through its system gamma of 1.2 at 1000 nits. */
+static const double kReferenceWhite = 203;
+static const double kXYZToRec2020[9] = {1.6472324, -0.3936125, -0.2359668, -0.6826173, 1.6476124, 0.0128103, 0.0296815, -0.0629493, 1.2538858};
+
+/* What HLG's system gamma goes by: midway between a colour's luminance and its brightest component. */
+static double
+hlg_level(const double xyz[3])
+{
+    double c[3];
+    mat_mul(kXYZToRec2020, xyz, c);
+    double luminance = 0.2627 * c[0] + 0.6780 * c[1] + 0.0593 * c[2];
+    return fmax(0, (luminance + fmax(c[0], fmax(c[1], c[2]))) / 2);
+}
+
+static double
+light_of(const CGTransferFn &t, const double xyz[3])
+{
+    return t.kind == CG_TF_PQ ? 10000 / kReferenceWhite : t.kind == CG_TF_HLG ? 1000 / kReferenceWhite * pow(hlg_level(xyz), 0.2) : 1;
+}
+
+static double
+signal_of(const CGTransferFn &t, const double xyz[3])
+{
+    if (t.kind == CG_TF_PQ)
+        return kReferenceWhite / 10000;
+    if (t.kind != CG_TF_HLG)
+        return 1;
+    double y = hlg_level(xyz) * kReferenceWhite / 1000;
+    return y > 0 ? kReferenceWhite / 1000 * pow(y, 1 / 1.2 - 1) : 0;
+}
+
+/* Reference white tone mapping: what light of `x` (a colour's brightest component) is multiplied by to
+   go from a headroom to a lower one. White is lowered by as much as the two need, a power curve lies
+   below it and a quadratic Bezier goes from there to the peak, smoothly (measured on macOS; SMPTE
+   ST 2094-50's operator is near it). */
+double
+CGToneMapGain(double x, double from, double to)
+{
+    if (x <= 0 || from <= to)
+        return 1;
+    double need = fmin(1, fmax(0, fmin(log2(from), 3) / 3 - 0.6 * (to - 1)));
+    double white = 1 - 0.65 * need, slope = 1 - 0.1 * need;
+    if (x <= 1)
+        return white * pow(x, slope - 1);
+    if (x >= from)
+        return to / x;
+    double ym = 0.35 * white + 0.65 * to, xm = 1 + (ym - white) / (white * slope);
+    double a = 1 - 2 * xm + from, b = 2 * (xm - 1), c = 1 - x;
+    double t = fabs(a) < 1e-9 ? -c / b : (sqrt(fmax(0, b * b - 4 * a * c)) - b) / (2 * a);
+    return ((1 - t) * (1 - t) * white + 2 * t * (1 - t) * ym + t * t * to) / x;
+}
+
+/* PQ's or HLG's light for a space that isn't extended: the latter's system gamma goes by luminance alone
+   then. For one that ends at white it is mapped to end there, as from a peak of 1000 nits. */
+static void
+limited_light(CGColorSpaceRef src, bool to_white, double xyz[3])
+{
+    double k = 10000 / kReferenceWhite, c[3];
+    if (src->trc[0].kind == CG_TF_HLG)
+        k = 1000 / kReferenceWhite * pow(fmax(0, xyz[1]), 0.2);
+    for (int i = 0; i < 3; i++)
+        xyz[i] *= k;
+    if (!to_white)
+        return;
+    mat_mul(kXYZToRec2020, xyz, c);
+    k = CGToneMapGain(fmax(c[0], fmax(c[1], c[2])), CG_SDR_PEAK, 1);
+    for (int i = 0; i < 3; i++)
+        xyz[i] *= k;
+}
+
+static void
+to_linear_xyz(CGColorSpaceRef cs, const CGFloat *in, double xyz[3])
+{
+    double lin[3];
+    for (int i = 0; i < 3; i++)
+        lin[i] = tf_eval(cs->trc[i], in[i], cs->extended);
+    mat_mul(cs->toXYZ, lin, xyz);
+}
+
 void
 CGColorSpaceToXYZ(CGColorSpaceRef cs, const CGFloat *in, double xyz[3])
 {
@@ -1412,10 +1507,10 @@ CGColorSpaceToXYZ(CGColorSpaceRef cs, const CGFloat *in, double xyz[3])
             for (int i = 0; i < 3; i++)
                 xyz[i] = y * D50[i];
         } else {
-            double lin[3];
+            to_linear_xyz(cs, in, xyz);
+            double k = light_of(cs->trc[0], xyz);
             for (int i = 0; i < 3; i++)
-                lin[i] = tf_eval(cs->trc[i], in[i], cs->extended);
-            mat_mul(cs->toXYZ, lin, xyz);
+                xyz[i] *= k;
         }
         return;
     case CG_SPACE_LAB: {
@@ -1494,10 +1589,10 @@ CGColorSpaceFromXYZ(CGColorSpaceRef cs, const double xyz[3], CGFloat *out)
         if (cs->model == kCGColorSpaceModelMonochrome) {
             out[0] = clamp_unless(cs->extended, tf_inv(cs->trc[0], xyz[1], cs->extended));
         } else {
-            double lin[3];
+            double lin[3], k = signal_of(cs->trc[0], xyz);
             mat_mul(cs->fromXYZ, xyz, lin);
             for (int i = 0; i < 3; i++) {
-                double l = cs->extended ? lin[i] : fmin(1, fmax(0, lin[i]));
+                double l = cs->extended ? lin[i] : fmin(1, fmax(0, lin[i] * k));
                 out[i] = clamp_unless(cs->extended, tf_inv(cs->trc[i], l, cs->extended));
             }
         }
@@ -1550,6 +1645,12 @@ CGColorSpaceFromXYZ(CGColorSpaceRef cs, const double xyz[3], CGFloat *out)
     }
 }
 
+bool
+CGColorSpaceMapsToWhite(CGColorSpaceRef src, CGColorSpaceRef dst)
+{
+    return CGColorSpaceIsHDR(src) && dst && !CGColorSpaceIsHDR(dst) && !dst->extended && dst->kind != CG_SPACE_XYZ;
+}
+
 void
 CGColorSpaceConvertComponents(CGColorSpaceRef src, const CGFloat *in, CGColorSpaceRef dst, CGFloat *out)
 {
@@ -1559,6 +1660,11 @@ CGColorSpaceConvertComponents(CGColorSpaceRef src, const CGFloat *in, CGColorSpa
         return;
     }
     double xyz[3];
-    CGColorSpaceToXYZ(src, in, xyz);
+    if (CGColorSpaceIsHDR(src) && !dst->extended && !(is_hlg(src) && is_hlg(dst))) {
+        to_linear_xyz(src, in, xyz);
+        limited_light(src, CGColorSpaceMapsToWhite(src, dst), xyz);
+    } else {
+        CGColorSpaceToXYZ(src, in, xyz);
+    }
     CGColorSpaceFromXYZ(dst, xyz, out);
 }

@@ -87,7 +87,7 @@ all: $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-
 
 all: $(OUT)/finch-appkit-containers2-render-test $(OUT)/finch-appkit-controls2-render-test $(OUT)/finch-appkit-color-browser-render-test
 all: $(OUT)/finch-console-policy-test
-all: $(OUT)/finch-cg-api-test $(OUT)/finch-cg-private-test $(OUT)/finch-cg-region-test $(OUT)/finch-coreservices-option-keys-test
+all: $(OUT)/finch-cg-api-test $(OUT)/finch-cg-hdr-test $(OUT)/finch-cg-private-test $(OUT)/finch-cg-region-test $(OUT)/finch-coreservices-option-keys-test
 all: $(OUT)/finch-cfxml-test
 all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
@@ -792,6 +792,10 @@ $(OUT)/finch-cg-overlay-test: cg-overlay-test.swift
 $(OUT)/finch-cg-api-test: cg-api-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CoreGraphics
+
+$(OUT)/finch-cg-hdr-test: cg-hdr-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreGraphics -framework CoreFoundation
 
 $(OUT)/finch-cg-private-test: cg-private-test.c
 	@mkdir -p $(OUT)

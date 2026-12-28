@@ -810,6 +810,14 @@ sk_blend(CGBlendMode m)
     }
 }
 
+/* Skia takes a paint's colour through light, where HLG's black would be divided by itself. */
+static void
+keep_from_zero(CGColorSpaceRef space, CGFloat *v)
+{
+    if (CGColorSpaceIsHLGBased(space) && v[0] == 0 && v[1] == 0 && v[2] == 0)
+        v[0] = v[1] = v[2] = 1e-5;
+}
+
 /* A colour's components in the context's drawing space, plus alpha. */
 CG_PRIVATE SkColor4f
 CGContextColor(CGContextRef c, CGColorRef color)
@@ -820,6 +828,7 @@ CGContextColor(CGContextRef c, CGColorRef color)
         CGAdaptiveContextNoteColor(c, color->space, CGColorGetAlpha(color), fmaxf(1, CGColorGetContentHeadroom(color)));
     CGFloat out[CG_COLOR_MAX_COMPONENTS];
     CGColorSpaceConvertComponents(color->space, color->comps, c->draw_space, out);
+    keep_from_zero(c->draw_space, out);
     CGFloat a = color->comps[color->n - 1];
     if (CGColorSpaceGetModel(c->draw_space) == kCGColorSpaceModelMonochrome)
         return SkColor4f{(float)out[0], (float)out[0], (float)out[0], (float)a};
@@ -836,6 +845,7 @@ CGContextConvertComponents(CGContextRef c, CGColorSpaceRef space, const CGFloat 
         CGAdaptiveContextNoteColor(c, space, v[n], 1);
     CGFloat out[CG_COLOR_MAX_COMPONENTS];
     CGColorSpaceConvertComponents(space, v, c->draw_space, out);
+    keep_from_zero(c->draw_space, out);
     if (CGColorSpaceGetModel(c->draw_space) == kCGColorSpaceModelMonochrome)
         return SkColor4f{(float)out[0], (float)out[0], (float)out[0], (float)v[n]};
     return SkColor4f{(float)out[0], (float)out[1], (float)out[2], (float)v[n]};
@@ -1532,31 +1542,15 @@ CGContextDrawSkImage(CGContextRef c, CGRect rect, CGImageRef image, sk_sp<SkImag
     }
 }
 
-void
-CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image)
-{
-    if (!c || !image)
-        return;
-    CGContextDrawSkImage(c, CGRectStandardize(rect), image, CGImageGetSkImage(image), false);
-}
-
-void
-CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
-{
-    if (!c || !image)
-        return;
-    CGContextDrawSkImage(c, CGRectStandardize(rect), image, CGImageGetSkImage(image), true);
-}
-
 /* The image with its light mapped from its own headroom down to the target's, in extended linear
    sRGB. NULL when that conversion isn't possible. */
 static CGImageRef
-tone_mapped(CGImageRef image, float target, CGToneMapping method, CFDictionaryRef options)
+tone_mapped(CGImageRef image, float headroom, float target, CGToneMapping method, CFDictionaryRef options)
 {
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
     CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
     CGColorConversionInfoRef map =
-        CGColorConversionInfoCreateForToneMapping(linear, CGImageGetContentHeadroom(image), linear, target, method, options, NULL);
+        CGColorConversionInfoCreateForToneMapping(linear, headroom, linear, target, method, options, NULL);
     CGBitmapInfo info = (CGBitmapInfo)((uint32_t)kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Little);
     CGContextRef from = map ? CGBitmapContextCreate(NULL, w, h, 32, w * 16, linear, info) : NULL;
     CGContextRef to = map ? CGBitmapContextCreate(NULL, w, h, 32, w * 16, linear, info) : NULL;
@@ -1573,6 +1567,33 @@ tone_mapped(CGImageRef image, float target, CGToneMapping method, CFDictionaryRe
         CFRelease(map);
     CGColorSpaceRelease(linear);
     return mapped;
+}
+
+/* As the context takes it: PQ and HLG mapped to end at white where the context does. */
+static void
+draw_image(CGContextRef c, CGRect rect, CGImageRef image, bool tiled)
+{
+    if (!c || !image)
+        return;
+    CGImageRef mapped = !c->delegate && c->draw_space && !image->is_mask && image->space && CGColorSpaceMapsToWhite(image->space, c->draw_space)
+                            ? tone_mapped(image, CG_SDR_PEAK, 1, kCGToneMappingReferenceWhiteBased, NULL)
+                            : NULL;
+    if (mapped)
+        image = mapped;
+    CGContextDrawSkImage(c, CGRectStandardize(rect), image, CGImageGetSkImage(image), tiled);
+    CGImageRelease(mapped);
+}
+
+void
+CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image)
+{
+    draw_image(c, rect, image, false);
+}
+
+void
+CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
+{
+    draw_image(c, rect, image, true);
 }
 
 /* Which methods apply to which image and context is Apple's, as observed; when one doesn't, nothing is
@@ -1601,7 +1622,7 @@ CGContextDrawImageApplyingToneMapping(CGContextRef c, CGRect r, CGImageRef image
                 return false; /* no headroom asked for: nothing to map to */
             target = 1;
         }
-        CGImageRef mapped = tone_mapped(image, target, method, options);
+        CGImageRef mapped = tone_mapped(image, headroom, target, method, options);
         if (!mapped)
             return false;
         CGContextDrawImage(c, r, mapped);
@@ -1619,7 +1640,7 @@ CGContextDrawImageApplyingToneMapping(CGContextRef c, CGRect r, CGImageRef image
     default:
         return false;
     }
-    CGContextDrawImage(c, r, image);
+    CGContextDrawSkImage(c, CGRectStandardize(r), image, CGImageGetSkImage(image), false);
     return true;
 }
 

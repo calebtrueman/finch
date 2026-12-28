@@ -54,9 +54,14 @@ struct CGColorSpace {
 /* Convert components (without alpha) between spaces: colorimetric, D50. */
 CG_PRIVATE void CGColorSpaceConvertComponents(CGColorSpaceRef src, const CGFloat *in, CGColorSpaceRef dst,
                                               CGFloat *out);
-/* Linear XYZ (D50) of components, and back (clamped unless the space is extended). */
+/* Linear XYZ (D50) of components, with SDR's white at 1, and back (clamped unless the space is extended). */
 CG_PRIVATE void CGColorSpaceToXYZ(CGColorSpaceRef cs, const CGFloat *in, double xyz[3]);
 CG_PRIVATE void CGColorSpaceFromXYZ(CGColorSpaceRef cs, const double xyz[3], CGFloat *out);
+/* Whether light above white is brought below it on the way: from PQ or HLG to a space that ends at white. */
+CG_PRIVATE bool CGColorSpaceMapsToWhite(CGColorSpaceRef src, CGColorSpaceRef dst);
+#define CG_SDR_PEAK (1000 / 203.0) /* the headroom that is mapped from then */
+/* What light with a brightest component of `x`, against white, is multiplied by from one headroom to a lower. */
+CG_PRIVATE double CGToneMapGain(double x, double from, double to);
 /* The space a colour lands in when matched to `cs` (device spaces resolve to sRGB / Gray Gamma 2.2). */
 CG_PRIVATE CGColorSpaceRef CGColorSpaceResolveDevice(CGColorSpaceRef cs);
 /* "<CGColorSpace 0x...> (...)" */

@@ -543,14 +543,20 @@ The tests follow Foundation's:
   - **HDR.** Headroom, light-level statistics, adaptive contexts and tone-mapping
     conversions. `CGContextDrawImageApplyingToneMapping` maps with the reference-white
     method, draws unmapped with the ITU and "none" methods, and fails where Apple's does.
-    Differences: the curve is Skia's, up to about 10% of a channel from Apple's in places
-    (0.050 for Apple's 0.060; 0.818 for 0.893); EXR gamma fails where Apple's accepts it, and
-    reference white into a PQ context fails too; an ordinary draw of an HDR image clips
-    rather than maps. Apple's mapped draws came out blank from command line tools, so
-    Finch's mapped pixels haven't been compared.
-  - **Colour conversion.** Within 1 in 255 for the RGB conversions compared, but PQ to
-    sRGB without tone mapping differs by more (182 for Apple's 175). Finch also converts
-    between RGB and gray or CMYK data in cases Apple's refuses.
+    SDR's white is 203 nits in PQ (0.58) and HLG (0.75), for colours, fills and images. Going the
+    other way, a space that ends at white gets HDR mapped to it from 1000 nits by the reference
+    white curve (`CGToneMapGain`: a power below white, a quadratic Bezier above; within 0.002 of
+    Apple's from 1000 nits, 0.008 from 10,000), and an extended space gets the light itself.
+    `cg-hdr-test` compares all this. Differences: EXR gamma fails where Apple's accepts it, and
+    reference white into a PQ context fails too; the ITU method clips where Apple's bends near
+    white; HLG drawn with either of the last two methods is brighter than Apple's; saturated colours drawn
+    (not matched) into HLG are up to 0.03 brighter, as Skia's system gamma goes by luminance.
+  - **Colour conversion.** Within 1 in 255 for the RGB conversions compared. BT.709 and BT.2020
+    decode by a display's 2.4, as Apple's do, though their profiles carry the camera's curve.
+    Finch also converts between RGB and gray or CMYK data in cases Apple's refuses. Some
+    of Apple's results contradict one another and aren't followed: PQ to BT.709 or BT.2020 makes white
+    0.11, those two (extended BT.2020 for PQ) to HLG make it 0.86, HLG to HLG with other primaries darkens, a PQ
+    space to another PQ space dims past white, and `CGColorConversionInfo` takes HLG to SDR by a third curve.
   - `cg-api-test` and `cg-overlay-test` compare all this with Apple's, using only displays
     that don't exist; `ws-test` checks the display calls on Finch's window server.
 - 2026-12-26: ImageIO writes GIFs, still and animated (`IIOGIF.cpp`): one

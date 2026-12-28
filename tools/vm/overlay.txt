@@ -639,6 +639,7 @@ build/userland/finch-do-test /usr/local/bin/finch-do-test
 build/userland/finch-appkit-classes-test /usr/local/bin/finch-appkit-classes-test
 build/userland/finch-cg-overlay-test /usr/local/bin/finch-cg-overlay-test
 build/userland/finch-cg-api-test /usr/local/bin/finch-cg-api-test
+build/userland/finch-cg-hdr-test /usr/local/bin/finch-cg-hdr-test
 build/userland/finch-cg-private-test /usr/local/bin/finch-cg-private-test
 build/userland/finch-cg-region-test /usr/local/bin/finch-cg-region-test
 build/userland/finch-foundation-overlay-test /usr/local/bin/finch-foundation-overlay-test

@@ -4,15 +4,11 @@
  * buffers of pixels), CGConvertColorDataWithFormat, and what an HDR image's pixels say
  * about its headroom and average light level.
  *
- * Light is measured against reference white (203 nits, BT.2408), as Apple's does here: PQ
- * and HLG are taken to and from it, HLG through its system gamma of 1.2 at 1000 nits.
- * Tone mapping uses the reference white tone mapping operator of SMPTE ST 2094-50, as
- * Skia has it; Apple's curve is near it but not the same.
+ * Light is measured against reference white (CGColorSpace.cpp), as Apple's does here.
  */
 #include "CGColorSpaceInternal.h"
 #include "CGImageInternal.h"
 #include "CGPixels.h"
-#include "src/codec/SkHdrAgtmPriv.h"
 #include <CoreGraphics/CGConvertColorDataWithFormat.h>
 #include <math.h>
 #include <stdarg.h>
@@ -21,54 +17,14 @@
 
 static const double kReferenceWhite = 203;
 
-/* Linear Rec. 2020 (D65, adapted to the D50 of CG's XYZ), and back. */
+/* To linear Rec. 2020 (D65, adapted to the D50 of CG's XYZ). */
 static const double kXYZToRec2020[9] = {1.6472324, -0.3936125, -0.2359668, -0.6826173, 1.6476124, 0.0128103, 0.0296815, -0.0629493, 1.2538858};
-static const double kRec2020ToXYZ[9] = {0.6734802, 0.1656712, 0.1250486, 0.2790426, 0.6753445, 0.0456129, -0.0019335, 0.0299828, 0.7968506};
 
 static void
 multiply(const double m[9], const double v[3], double out[3])
 {
     for (int i = 0; i < 3; i++)
         out[i] = m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2];
-}
-
-/* What HLG's system gamma goes by: midway between a colour's luminance and its brightest component. */
-static double
-hlg_level(const double xyz[3])
-{
-    double c[3];
-    multiply(kXYZToRec2020, xyz, c);
-    double luminance = 0.2627 * c[0] + 0.6780 * c[1] + 0.0593 * c[2];
-    return fmax(0, (luminance + fmax(c[0], fmax(c[1], c[2]))) / 2);
-}
-
-#pragma mark - Light against reference white
-
-static void
-to_light(CGColorSpaceRef cs, const CGFloat *in, double xyz[3])
-{
-    CGColorSpaceToXYZ(cs, in, xyz);
-    double k = 1;
-    if (CGColorSpaceIsPQBased(cs))
-        k = 10000 / kReferenceWhite;
-    else if (CGColorSpaceIsHLGBased(cs))
-        k = 1000 / kReferenceWhite * pow(hlg_level(xyz), 0.2);
-    for (int i = 0; i < 3; i++)
-        xyz[i] *= k;
-}
-
-static void
-from_light(CGColorSpaceRef cs, const double xyz[3], CGFloat *out)
-{
-    double k = 1;
-    if (CGColorSpaceIsPQBased(cs))
-        k = kReferenceWhite / 10000;
-    else if (CGColorSpaceIsHLGBased(cs)) {
-        double y = hlg_level(xyz) * kReferenceWhite / 1000;
-        k = y > 0 ? kReferenceWhite / 1000 * pow(y, 1 / 1.2 - 1) : 0;
-    }
-    double scaled[3] = {xyz[0] * k, xyz[1] * k, xyz[2] * k};
-    CGColorSpaceFromXYZ(cs, scaled, out);
 }
 
 #pragma mark - The conversion
@@ -82,8 +38,7 @@ struct Step {
 struct CGColorConversionInfo {
     CGRuntimeBase base;
     std::vector<Step> *steps;
-    skhdr::AdaptiveGlobalToneMap::HeadroomAdaptiveToneMap *tone_map;
-    float target;               /* the tone map's, in stops */
+    float source, target;       /* the headrooms of a tone map, or 0 */
     CFDictionaryRef options;
 };
 
@@ -94,7 +49,6 @@ info_finalize(CFTypeRef cf)
     for (Step &s : *i->steps)
         CGColorSpaceRelease(s.space);
     delete i->steps;
-    delete i->tone_map;
     if (i->options)
         CFRelease(i->options);
 }
@@ -103,9 +57,7 @@ static Boolean
 info_equal(CFTypeRef a, CFTypeRef b)
 {
     const CGColorConversionInfo *x = (const CGColorConversionInfo *)a, *y = (const CGColorConversionInfo *)b;
-    if (x->steps->size() != y->steps->size() || !x->tone_map != !y->tone_map || x->target != y->target)
-        return false;
-    if (x->tone_map && x->tone_map->fBaselineHdrHeadroom != y->tone_map->fBaselineHdrHeadroom)
+    if (x->steps->size() != y->steps->size() || x->source != y->source || x->target != y->target)
         return false;
     if (x->options != y->options && !(x->options && y->options && CFEqual(x->options, y->options)))
         return false;
@@ -305,10 +257,8 @@ CGColorConversionInfoCreateForToneMapping(CGColorSpaceRef from, float source_hea
         (CGColorConversionInfo *)CGTypeCreateInstance(CGColorConversionInfoGetTypeID(), sizeof(CGColorConversionInfo));
     info->steps = new std::vector<Step>{{CGColorSpaceRetain(from), false}, {CGColorSpaceRetain(to), true}};
     info->options = options ? CFDictionaryCreateCopy(NULL, options) : NULL;
-    info->tone_map = new skhdr::AdaptiveGlobalToneMap::HeadroomAdaptiveToneMap();
-    info->tone_map->fBaselineHdrHeadroom = log2f(source);
-    skhdr::AgtmHelpers::PopulateUsingRwtmo(*info->tone_map);
-    info->target = log2f(target);
+    info->source = source;
+    info->target = target;
     return info;
 }
 
@@ -316,7 +266,7 @@ static void
 convert(const CGColorConversionInfo *info, const CGFloat *in, CGFloat *out)
 {
     const std::vector<Step> &steps = *info->steps;
-    if (steps.size() == 2 && !steps[0].out && steps[1].out && !info->tone_map && !CGColorSpaceIsHDR(steps[0].space) &&
+    if (steps.size() == 2 && !steps[0].out && steps[1].out && !info->source && !CGColorSpaceIsHDR(steps[0].space) &&
         !CGColorSpaceIsHDR(steps[1].space)) {
         CGColorSpaceConvertComponents(steps[0].space, in, steps[1].space, out);
         return;
@@ -330,19 +280,18 @@ convert(const CGColorConversionInfo *info, const CGFloat *in, CGFloat *out)
         if (s.out) {
             if (!connected)
                 light[0] = v[0], light[1] = v[1], light[2] = v[2];
-            from_light(s.space, light, v);
+            CGColorSpaceFromXYZ(s.space, light, v);
             connected = false;
             continue;
         }
-        to_light(s.space, v, light);
+        CGColorSpaceToXYZ(s.space, v, light);
         connected = true;
-        if (info->tone_map) {
+        if (info->source) {
             double rgb[3];
             multiply(kXYZToRec2020, light, rgb);
-            SkColor4f c = {(float)rgb[0], (float)rgb[1], (float)rgb[2], 1};
-            skhdr::AgtmHelpers::ApplyGain(*info->tone_map, SkSpan<SkColor4f>(&c, 1), info->target);
-            double mapped[3] = {c.fR, c.fG, c.fB};
-            multiply(kRec2020ToXYZ, mapped, light);
+            double gain = CGToneMapGain(fmax(rgb[0], fmax(rgb[1], rgb[2])), info->source, info->target);
+            for (double &l : light)
+                l *= gain;
         }
     }
     if (connected)
@@ -510,7 +459,7 @@ light_levels(CGImageRef im, float *headroom, float *average)
             }
             if (v[0] != last[0] || v[1] != last[1] || v[2] != last[2]) {
                 double xyz[3], rgb[3];
-                to_light(im->space, v, xyz);
+                CGColorSpaceToXYZ(im->space, v, xyz);
                 multiply(kXYZToRec2020, xyz, rgb);
                 level = fmax(0, fmax(rgb[0], fmax(rgb[1], rgb[2])));
                 last[0] = v[0], last[1] = v[1], last[2] = v[2];
