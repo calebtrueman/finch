@@ -166,14 +166,22 @@ picture's own encoding (it mixes sRGB values), a general kernel in linear light.
 
 - `CIGeometryFilters.m`: distortions, tiles, perspective, bicubic and maximum scaling.
 - `CIStylizeFilters.m`: halftones.
+- `CITransitionFilters.m`, `CIGeneratorFilters.m`: transitions; shapes, gradients, suns, noise, text, distances.
+- `CIBarcodeFilters.m`, `CIBarcodeCodes.c`: QR, Aztec, PDF417 and Code 128 codes from messages or from
+  descriptors, written from the ISO standards. What the standards leave open (when to change character sets,
+  which mask and which shape to take) is macOS's, found by reading its codes back.
 - `CIFilterTable.m`: colour, compositing, blurs, gradients and the rest.
 
 `coreimage-filters-test` applies each filter to the same small pictures and holds extents and pixels against the
 ones measured on macOS 26.4 (`coreimage-filters-test.inc`, made with `--record`), within 3 of 255 but where the
-case says otherwise; `coreimage-test` compares the classes, contexts and typed properties.
+case says otherwise; `coreimage-test` compares the classes, contexts and typed properties. `coreimage-barcode-test` prints a checksum of every module of some 900 codes, and
+the descriptors' behaviour, and is the same on both. Data Matrix descriptors are kept but not drawn, as on macOS.
 
 Different from macOS: `CICircularWrap` uses an exact arctangent where macOS's is a polynomial (up to 15 of 255
-along edges), and `attributes` has no `CIAttributeDescription`.
+along edges); text images have macOS's extents but Finch's glyphs; PDF417 codes never get more than the 928
+codewords a symbol can count (macOS makes unreadable ones when many rows are asked for); a few Aztec messages
+of nothing but punctuation and digits take another way through the character sets, of the same length to a bit;
+and `attributes` has no `CIAttributeDescription`.
 
 ## API coverage and app imports
 

@@ -120,49 +120,6 @@ static void makeShiftedPair(CGImageRef *sourceOut, CGImageRef *shiftedOut)
 
 static CGImageRef makeQRCodeImage(void)
 {
-    // Core Image on Finch lacks CIQRCodeGenerator, so use the same fixed test pattern there.
-    static const char *const rows[] = {
-        ".......................",
-        ".#######....#..#######.",
-        ".#.....#.#...#.#.....#.",
-        ".#.###.#....##.#.###.#.",
-        ".#.###.#..##...#.###.#.",
-        ".#.###.#.##.##.#.###.#.",
-        ".#.....#..#.#..#.....#.",
-        ".#######.#.#.#.#######.",
-        "..........##...........",
-        ".#.#.#.#..##.#...#..#..",
-        ".#.#.#..#...#.#.#.##...",
-        ".#..#..#.#..#.###..###.",
-        "...####..##.###.###..#.",
-        ".#####.#..#.#.###......",
-        ".........#.#...#...###.",
-        ".#######...#.#...#.....",
-        ".#.....#..#....#..####.",
-        ".#.###.#.#.#.#.#.#.#.#.",
-        ".#.###.#..#.#.#.#.###..",
-        ".#.###.#.##.#.###..#.#.",
-        ".#.....#....###.###.##.",
-        ".#######.#..#.###..#.#.",
-        "......................."
-    };
-    if (![CIFilter filterWithName:@"CIQRCodeGenerator"]) {
-        const size_t width = 160, height = 160, moduleSize = 5, originX = 27, originY = 18;
-        uint8_t *pixels = malloc(width * height);
-        if (!pixels) return NULL;
-        memset(pixels, 255, width * height);
-        for (size_t row = 0; row < sizeof(rows) / sizeof(rows[0]); row++) {
-            for (size_t column = 0; column < 23; column++) {
-                if (rows[row][column] != '#') continue;
-                for (size_t y = 0; y < moduleSize; y++)
-                    memset(pixels + (originY + (22 - row) * moduleSize + y) * width + originX + column * moduleSize,
-                           0, moduleSize);
-            }
-        }
-        CGImageRef image = makeGrayImage(width, height, pixels);
-        free(pixels);
-        return image;
-    }
     CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
     [filter setValue:[NSData dataWithBytes:"FINCH" length:5] forKey:@"inputMessage"];
     [filter setValue:@"M" forKey:@"inputCorrectionLevel"];

@@ -2742,3 +2742,9 @@ $(OUT)/finch-wkwebview-test: wkwebview-test.m http2-test-server.c ../Foundation/
 	    ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework AppKit -framework WebKit \
 	    -framework AVFoundation -framework CoreMedia -framework CoreVideo
 	codesign -f -s - $@ 2>/dev/null
+
+# Core Image's barcode filters, module by module (diff host and VM runs).
+all: $(OUT)/finch-coreimage-barcode-test
+$(OUT)/finch-coreimage-barcode-test: coreimage-barcode-test.m coreimage-barcode-cases.inc coreimage-barcode-descriptors.inc
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation

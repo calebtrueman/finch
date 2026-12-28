@@ -41,9 +41,7 @@ rectangle, QR payload decoding, empty contours, a line-only horizon image, trans
 registration, two-frame sequence tracking, and an invalid revision. It prints values rounded
 to three decimals. The host comparison allows at most 0.015 normalized units and 0.03
 confidence for rectangle results, and 0.005 for QR bounds and confidence. It compares every
-other output exactly. Finch's Core Image does not yet include `CIQRCodeGenerator`, so the
-test uses its fixed `FINCH` QR pattern when that filter is missing; Apple's run uses the
-filter directly.
+other output exactly. Its QR code is `CIQRCodeGenerator`'s on both.
 
 The app sweep no longer lists Vision as a missing framework. Before this framework was
 added, Vision blocked 13 checked apps; some of those apps still need other frameworks.

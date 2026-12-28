@@ -362,6 +362,7 @@ build/userland/finch-appkit-values-test /usr/local/bin/finch-appkit-values-test
 build/userland/finch-hiservices-test /usr/local/bin/finch-hiservices-test
 build/userland/finch-scripting-test /usr/local/bin/finch-scripting-test
 build/userland/finch-coreimage-test /usr/local/bin/finch-coreimage-test
+build/userland/finch-coreimage-barcode-test /usr/local/bin/finch-coreimage-barcode-test
 build/userland/finch-coreimage-filters-test /usr/local/bin/finch-coreimage-filters-test
 build/userland/finch-cgevent-test /usr/local/bin/finch-cgevent-test
 build/userland/finch-keylayout-test /usr/local/bin/finch-keylayout-test

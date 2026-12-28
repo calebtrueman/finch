@@ -168,7 +168,7 @@ static unsigned VNReadQRFormat(const uint8_t matrix[177][177], int size)
                         {5,8},{4,8},{3,8},{2,8},{1,8},{0,8}};
     unsigned firstBits = 0, secondBits = 0;
     for (int i = 0; i < 15; i++)
-        firstBits |= matrix[first[i][0]][first[i][1]] << i;
+        firstBits |= (unsigned)matrix[first[i][0]][first[i][1]] << (14 - i);
     int bit = 0;
     for (int column = size - 1; column >= size - 8; column--)
         secondBits |= matrix[8][column] << bit++;
@@ -209,12 +209,6 @@ static NSData *VNDecodeSimpleQR(const VNGrayImage *image, VNComponent bounds)
             matrix[row][column] = VNIsDark(image, x, y, 128);
         }
     }
-    uint8_t rotated[177][177] = {{0}};
-    for (int row = 0; row < size; row++) {
-        for (int column = 0; column < size; column++)
-            rotated[size - row - 1][column] = matrix[row][column];
-    }
-    memcpy(matrix, rotated, sizeof(matrix));
     unsigned format = VNReadQRFormat(matrix, size);
     if (format == UINT_MAX) return nil;
     int level = (format >> 3) & 3, mask = format & 7;

@@ -506,24 +506,6 @@ BLEND(hardMix) BLEND(darkerColor) BLEND(lighterColor)
 - (NSString *)type { return CIFeatureTypeText; }
 @end
 
-/* --- barcode descriptors --- */
-
-@implementation CIBarcodeDescriptor
-+ (BOOL)supportsSecureCoding { return YES; }
-- (void)encodeWithCoder:(NSCoder *)coder {}
-- (instancetype)initWithCoder:(NSCoder *)coder { return [self init]; }
-- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
-@end
-
-@implementation CIQRCodeDescriptor
-@end
-@implementation CIAztecCodeDescriptor
-@end
-@implementation CIPDF417CodeDescriptor
-@end
-@implementation CIDataMatrixCodeDescriptor
-@end
-
 /* --- plug-ins: Image Units are executable code Finch doesn't load yet --- */
 
 @implementation CIPlugIn
