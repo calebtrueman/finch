@@ -9,7 +9,7 @@ INSIDE=/System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A
 VERSION=129.4.6
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 export OBJC_ARC=1
-export CFLAGS="-F${SDK}${INSIDE}/Frameworks -I${HERE}/MPSCore"
+export CFLAGS="-F${SDK}${INSIDE}/Frameworks -I${HERE}/MPSCore -I${FINCH_ROOT}/userland/CoreGraphics"
 
 "${FINCH_ROOT}/tools/build-small-framework.sh" "${INSIDE}/Frameworks/MPSCore.framework/Versions/A/MPSCore" "${VERSION}" 1 com.apple.MetalPerformanceShaders.MPSCore 1.0 \
     "${HERE}"/MPSCore/{MPSKernel,MPSImage,MPSMatrix,MPSState}.m -- -framework Metal -framework Foundation
@@ -26,14 +26,14 @@ mkdir -p "${KERNELS}"
 part() {
     local name="$1"
     shift
-    { cat "${HERE}/MPSCore/MPSKernels.h"; grep -v '#include "MPSKernels.h"' "${HERE}/${name}/${name}.metal"; } > "${KERNELS}/${name}.metal"
+    { cat "${HERE}/MPSCore/MPSKernels.h" "${FINCH_ROOT}/userland/CoreGraphics/CGFinchConversionSteps.h"; grep -v '#include "\(MPSKernels\|CGFinchConversionSteps\).h"' "${HERE}/${name}/${name}.metal"; } > "${KERNELS}/${name}.metal"
     "${COMPILER}" "${KERNELS}/${name}.metal" -o "${KERNELS}/${name}.metallib"
     "${FINCH_ROOT}/tools/build-small-framework.sh" "${INSIDE}/Frameworks/${name}.framework/Versions/A/${name}" "${VERSION}" 1 "com.apple.MetalPerformanceShaders.${name}" 1.0 \
-        "${@/#/${HERE}/${name}/}" -- -framework Metal -framework Foundation "${CORE}" -Wl,-sectcreate,__TEXT,__metallib,"${KERNELS}/${name}.metallib"
+        "${@/#/${HERE}/${name}/}" -- -framework Metal -framework Foundation -framework CoreGraphics "${CORE}" -Wl,-sectcreate,__TEXT,__metallib,"${KERNELS}/${name}.metallib"
     PARTS+=(-Wl,-reexport_library,"${WHOLE}/Frameworks/${name}.framework/Versions/A/${name}")
 }
 if [[ -x "${COMPILER}" ]]; then
-    part MPSImage MPSImageKernel.m MPSImageFilters.m MPSImageHistogram.m MPSImageMore.m
+    part MPSImage MPSImageKernel.m MPSImageFilters.m MPSImageHistogram.m MPSImageMore.m MPSImageConversion.m
     part MPSMatrix MPSMatrixKernels.m MPSMatrixRandom.m
     # (The twister's parameters.)
     mkdir -p "${FINCH_ROOT}/build/root/usr/share/finch/licenses/mtgp"

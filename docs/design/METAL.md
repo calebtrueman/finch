@@ -373,7 +373,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 | Part | State |
 |---|---|
 | MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`). Missing: `MPSNDArray` and its relatives |
-| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`). Missing: `MPSImageConversion`, `MPSImageEDLines` |
+| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`); conversions between colour spaces, kinds of alpha and formats (`mps-conversion-test`). Missing: `MPSImageEDLines` |
 | MPSMatrix | All: products with matrices and vectors, copies, LU and Cholesky decompositions, triangular, LU and Cholesky solutions, softmax, its logarithm and gradients, the largest values, Philox and MTGP32 random numbers (`mps-matrix-test`) |
 | MPSNDArray, MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
 
@@ -395,6 +395,10 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - Matrices: `batchStart` and `batchSize` count for every kernel (macOS's product does the whole batch; its decompositions, solutions and gradients take one matrix; copies with a transposed side are wrong from
   the second on). Solving with a transposed LU works (macOS's answer isn't one). Any pivot of Cholesky's that isn't positive is told (macOS only tells of the last). A truncated normal distribution ends where
   it was asked to (macOS's at twice the distance from the mean). Copies of kernels and archives keep what the kernel was made with (macOS's archives leave out sizes, seeds and ranges).
+- `MPSImageConversion` does on the device what CoreGraphics' `CGColorConversionInfo` does: it asks it for the conversion's curves and matrices through a private
+  entry ([COREGRAPHICS.md](COREGRAPHICS.md)). A profile with tables has none, and the initializer gives nil. Generic CMYK has no press profile. HLG's tone map is up
+  to 1% off macOS's in saturated blues. Archives with a conversion have a form of Finch's own; macOS's isn't read. A copy converts as its original does (macOS's
+  copy gives wrong colours).
 - `MPSMatrixRandomPhilox` gives macOS's numbers. `MPSMatrixRandomMTGP32` gives others of the same kind: macOS's 16 generators have parameters that aren't published, Finch's the first 16 of their author's table.
 - A decomposition runs in one thread and a solution in one for each right hand side, so large ones are slow.
 - Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
@@ -415,6 +419,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
 - `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.
+- `mps-conversion-test`: conversions between colour spaces, alpha and formats, archives and copies.
 - `mps-matrix-test`: the matrix kernels with origins, batches, both kinds of floats; answers are put into what they solve; random numbers one by one (Philox) or by their mean and spread; on Finch also copies and archives of kernels.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.

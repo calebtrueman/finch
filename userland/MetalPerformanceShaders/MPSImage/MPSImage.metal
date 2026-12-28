@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 using namespace metal;
 #include "MPSKernels.h"
+#include "CGFinchConversionSteps.h"
 
 typedef texture2d<float, access::read> From;
 typedef texture2d<float, access::write> To;
@@ -421,4 +422,142 @@ kernel void fromRow(To to [[texture(0)]], constant MPSWork &w [[buffer(0)]], con
         v[c - w.op] = w.b ? float(halves[k]) : row[k];
     }
     to.write(v, i);
+}
+
+/* --- colours --- */
+
+static float3 times(constant float *m, float3 v) { return float3(dot(float3(m[0], m[1], m[2]), v), dot(float3(m[3], m[4], m[5]), v), dot(float3(m[6], m[7], m[8]), v)); }
+static float3 wide(float3 xyz)      /* linear Rec. 2020 */
+{
+    return float3(dot(float3(1.6472324, -0.3936125, -0.2359668), xyz), dot(float3(-0.6826173, 1.6476124, 0.0128103), xyz), dot(float3(0.0296815, -0.0629493, 1.2538858), xyz));
+}
+static float brightest(float3 c) { return max(c.x, max(c.y, c.z)); }
+static float luminance(float3 xyz) { return dot(wide(xyz), float3(0.2627, 0.6780, 0.0593)); }
+static float pq(float y) { float p = pow(max(y, 0.f), 0.1593017578125f); return pow((0.8359375f + 18.8515625f * p) / (1 + 18.6875f * p), 78.84375f); }
+static float fromPQ(float x) { float p = pow(max(x, 0.f), 1 / 78.84375f); return pow(max(p - 0.8359375f, 0.f) / (18.8515625f - 18.6875f * p), 1 / 0.1593017578125f); }
+/* What HLG's system gamma goes by. */
+static float middling(float3 xyz, float3 own) { return max(0.f, (luminance(xyz) + brightest(own)) / 2); }
+/* PQ's and HLG's light against white of 203 nits, from the linear signal: by CGColorSpaceToXYZByRule. */
+static float light(constant CGFinchConversionStep &s, float3 xyz, float3 own)
+{
+    bool hlg = s.curve == CGFinchCurveHLG;
+    if (s.light != CGFinchLightToWhite) return !hlg ? 10000 / 203.f : 1000 / 203.f * pow(s.light ? max(0.f, xyz.y) : middling(xyz, own), 0.2f);
+    if (hlg) {
+        float l = middling(xyz, own);
+        return l > 0 ? pow(l, -0.0580705f) : 0;       /* 1.2 * 1.111 ^ log2(203 / 1000) - 1 */
+    }
+    float peak = pq(0.1f), most = pq(0.0203f) / peak, knee = 1.5f * most - 0.5f, y = max(0.f, luminance(xyz)), e = min(1.f, pq(y) / peak);
+    if (e <= knee) return 10000 / 203.f;
+    float t = (e - knee) / (1 - knee), t2 = t * t, t3 = t2 * t;
+    e = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * (1 - knee) + (3 * t2 - 2 * t3) * most;
+    return 10000 / 203.f * fromPQ(e * peak) / y;
+}
+/* What light is multiplied by to go from one headroom to a lower one: CGToneMapGain's. */
+static float gain(float x, float from, float to)
+{
+    if (x <= 0 || from <= to) return 1;
+    float need = clamp(min(log2(from), 3.f) / 3 - 0.6f * (to - 1), 0.f, 1.f), white = 1 - 0.65f * need, slope = 1 - 0.1f * need;
+    if (x <= 1) return white * pow(x, slope - 1);
+    if (x >= from) return to / x;
+    float ym = 0.35f * white + 0.65f * to, xm = 1 + (ym - white) / (white * slope), a = 1 - 2 * xm + from, b = 2 * (xm - 1), c = 1 - x;
+    float t = abs(a) < 1e-6f ? -c / b : (sqrt(max(0.f, b * b - 4 * a * c)) - b) / (2 * a);
+    return ((1 - t) * (1 - t) * white + 2 * t * (1 - t) * ym + t * t * to) / x;
+}
+/* The curves of CoreGraphics' colour spaces, and back; below 0 mirrored in extended spaces. */
+static float linear(constant CGFinchConversionStep &s, int channel, float x)
+{
+    constant float *t = s.curves[channel];
+    if (s.curve == CGFinchCurvePQ) return fromPQ(x);
+    if (s.curve == CGFinchCurveHLG) return x <= 0.5f ? x * x / 3 : (exp((x - 0.55991073f) / 0.17883277f) + 0.28466892f) / 12;
+    float v = abs(x);
+    if (!s.extended && x < 0) v = x;
+    float y = v >= t[4] ? pow(max(t[1] * v + t[2], 0.f), t[0]) + t[5] : t[3] * v + t[6];
+    return v == x ? y : -y;
+}
+static float coded(constant CGFinchConversionStep &s, int channel, float y)
+{
+    constant float *t = s.curves[channel];
+    if (s.curve == CGFinchCurvePQ) return pq(y);
+    if (s.curve == CGFinchCurveHLG) return y <= 1 / 12.f ? sqrt(3 * max(y, 0.f)) : 0.17883277f * log(12 * y - 0.28466892f) + 0.55991073f;
+    float v = s.extended ? abs(y) : y, border = t[4] > 0 ? pow(t[1] * t[4] + t[2], t[0]) + t[5] : t[6];
+    float x = v >= border || t[3] == 0 ? (pow(max(v - t[5], 0.f), 1 / t[0]) - t[2]) / t[1] : (v - t[6]) / t[3];
+    return v == y ? x : -x;
+}
+constant float D50[3] = {0.9642, 1, 0.8249};
+
+static float3 lightOf(constant CGFinchConversionStep &s, float4 v)
+{
+    if (!s.extended && s.kind != CGFinchStepXYZ && s.kind != CGFinchStepLab) v = saturate(v);
+    switch (s.kind) {
+    case CGFinchStepXYZ: return v.xyz;
+    case CGFinchStepGray: return linear(s, 0, v.x) * float3(D50[0], D50[1], D50[2]);
+    case CGFinchStepLab: {
+        float y = (v.x * 100 + 16) / 116;
+        float3 f = float3(y + (v.y - 0.5f) * 255 / 500, y, y - (v.z - 0.5f) * 255 / 200);
+        f = select(3 * (6 / 29.f) * (6 / 29.f) * (f - 4 / 29.f), f * f * f, f > 6 / 29.f);
+        return times(s.matrix, f * float3(s.white[0], s.white[1], s.white[2]));
+    }
+    case CGFinchStepCMYK: v.xyz = (1 - v.xyz) * (1 - v.w); break;
+    default: break;
+    }
+    float3 own = float3(linear(s, 0, v.x), linear(s, 1, v.y), linear(s, 2, v.z)), xyz = times(s.matrix, own);
+    return s.curve == CGFinchCurveParametric ? xyz : xyz * light(s, xyz, own);
+}
+static float4 colourOf(constant CGFinchConversionStep &s, float3 xyz)
+{
+    switch (s.kind) {
+    case CGFinchStepXYZ: return float4(xyz, 1);
+    case CGFinchStepGray: {
+        float g = coded(s, 0, xyz.y);
+        return float4(s.extended ? g : saturate(g), 0, 0, 1);
+    }
+    case CGFinchStepLab: {
+        float3 t = times(s.matrix, xyz) / float3(s.white[0], s.white[1], s.white[2]);
+        t = select((24389 / 27.f * t + 16) / 116, pow(max(t, 0.f), 1 / 3.f), t > 216 / 24389.f);
+        return float4(saturate(float3((116 * t.y - 16) / 100, 500 * (t.x - t.y) / 255 + 0.5f, 200 * (t.y - t.z) / 255 + 0.5f)), 1);
+    }
+    default: break;
+    }
+    float by = 1;
+    float3 c = times(s.matrix, xyz);
+    if (s.curve == CGFinchCurvePQ) by = 203 / 10000.f;
+    if (s.curve == CGFinchCurveHLG) {
+        float y = middling(xyz, c) * 203 / 1000;
+        by = y > 0 ? 203 / 1000.f * pow(y, 1 / 1.2f - 1) : 0;
+    }
+    if (!s.extended) c = saturate(c * by);
+    c = float3(coded(s, 0, c.x), coded(s, 1, c.y), coded(s, 2, c.z));
+    if (!s.extended) c = saturate(c);
+    if (s.kind != CGFinchStepCMYK) return float4(c, 1);
+    float k = 1 - brightest(c);
+    return float4(k >= 1 ? float3(0) : (1 - c - k) / (1 - k), k);
+}
+
+/* op and radius: MPSAlphaType of the source and the destination; radius2: how many steps; a and b: headrooms, or 0;
+   gray: what's behind, in the source's space. Colours are flattened there, and converted without alpha. */
+kernel void conversion(From from [[texture(0)]], To to [[texture(1)]], constant MPSWork &w [[buffer(0)]], constant CGFinchConversionStep *steps [[buffer(1)]], uint2 i [[thread_position_in_grid]])
+{
+    float4 p = look(from, w.first.offset + int2(i), w.first);
+    bool cmyk = w.radius2 && !steps[0].out && steps[0].kind == CGFinchStepCMYK, inks = w.radius2 && steps[w.radius2 - 1].out && steps[w.radius2 - 1].kind == CGFinchStepCMYK;
+    float alpha = w.op == 1 || cmyk ? 1 : p.w;
+    if (!cmyk) {
+        if (w.radius == 1) p.xyz = p.xyz * (w.op == 0 ? alpha : 1) + w.gray.xyz * (1 - alpha), alpha = 1;
+        else if (w.op == 2) p.xyz = alpha > 0 ? p.xyz / alpha : 0;
+    }
+    if (w.radius2) {
+        float3 lit = p.xyz;
+        float4 v = p;
+        bool connected = steps[0].out;
+        for (int k = 0; k < w.radius2; k++) {
+            if (steps[k].out) {
+                v = colourOf(steps[k], connected ? lit : v.xyz), connected = false;
+                continue;
+            }
+            lit = lightOf(steps[k], v), connected = true;
+            if (w.a > 0) lit *= gain(brightest(wide(lit)), w.a, w.b);
+        }
+        p = connected ? float4(lit, 1) : v;
+    }
+    if (inks) to.write(p, i + w.origin);
+    else to.write(float4(p.xyz * (w.radius == 2 ? alpha : 1), alpha), i + w.origin);
 }
