@@ -166,7 +166,7 @@ if {$phase eq "first"} {
         timeout { fail "Shut Down did not reach finch-init" }
     }
 } else {
-    command re restart
+    command resta restart
     expect {
         "rebooting" {}
         eof { fail "VM exited before finch-init's restart" }
