@@ -46,3 +46,13 @@ NSArray<AVMediaSelection *> *AVFMediaSelectionsForAsset(AVAsset *asset);
 
 /* Apply an AVAudioMix's volumes for a track to interleaved float frames from a time on. */
 void AVFAudioMixApply(AVAudioMix *mix, CMPersistentTrackID trackID, float *frames, size_t count, UInt32 channels, double rate, CMTime time);
+/* Sound files AVAssetWriter writes that aren't movies (AVFSoundOutput.m). */
+BOOL AVFIsSoundOutputType(AVFileType type);
+BOOL AVFSoundOutputTakesFormat(AVFileType type, const AudioStreamBasicDescription *format);
+BOOL AVFSoundOutputTakesSettings(AVFileType type, NSDictionary *settings);
+@interface AVFSoundOutput : NSObject
+- (OSStatus)openURL:(NSURL *)url type:(AVFileType)type format:(CMAudioFormatDescriptionRef)format;
+- (OSStatus)writeBytes:(const void *)bytes length:(size_t)length frames:(uint32_t)frames count:(uint32_t)count;
+- (OSStatus)closeWithPriming:(int64_t)priming frames:(int64_t)frames;
+@end
+

@@ -279,7 +279,7 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
         if (file)
             AudioFileClose(file);
         /* (nothing of a kind that is searched for in the bytes; or nothing at all) */
-        if (status == kAudioFileUnsupportedFileTypeError && (data.length < 12 || !exact_extension(url.pathExtension)))
+        if ((status == kAudioFileUnsupportedFileTypeError || status == kAudioFileUnspecifiedError) && (data.length < 12 || !exact_extension(url.pathExtension)))
             status = -12873;
         if (error)
             *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status ?: -12848 userInfo:nil];

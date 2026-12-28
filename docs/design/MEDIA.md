@@ -403,8 +403,24 @@ pictures keep the colours they were given, where macOS moves them a little; the 
 an M4A exported again stay.
 
 Open: the HEVC and ProRes presets (they aren't listed as compatible; asked for, they fail with
-"encoder not found"), the animation tool in exports, Opus in the writer, WAVE, AIFF, CAF and AMR files
-from the writer, fragmented movies.
+"encoder not found"), the animation tool in exports, AMR files from the writer, fragmented movies.
+
+### Sound files from the writer
+
+`AVAssetWriter` writes WAVE, AIFF (as AIFC, which is what macOS puts in one), AIFC and CAF
+(`AVFSoundOutput.m`, over AudioToolbox): one track, whose buffers are joined end to end whatever their
+times, without metadata. The files are macOS's to the byte for PCM and the telephone laws. IMA 4:1, Opus, FLAC and the
+laws also go into QuickTime files, Opus into MPEG-4 (with its `dOps` box, read back too). What each kind of
+file takes, applied or as it comes, is macOS's list for the codecs Finch encodes.
+
+More channels than were asked for are mixed, not dropped, by AudioFormat's `MatrixMixMap`, which now
+exists; ambisonic layouts have their channels. `AudioFile` keeps the layouts a WAVE mask can say and
+refuses the others, reads masks into the layouts macOS reads, writes `in24` and `in32`, RF64 files that
+grow past 4 GB, and audio that isn't page-aligned. `avwriter-sound-test` and `audiofile-layout-test` compare it.
+
+Different on purpose: a CAF file of coded sound says how much of it is lead-in and tail, where macOS's
+packet table counts that as sound; six channels nobody laid out go to stereo as the first two, where
+macOS puts them all on the left. Open: AMR, HE-AAC encoding.
 
 ## 2026-12-27: Movies that are edited
 

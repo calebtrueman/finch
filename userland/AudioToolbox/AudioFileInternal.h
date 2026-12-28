@@ -25,6 +25,7 @@ struct OpaqueAudioFileID {
     AudioFile_GetSizeProc getSize;
     AudioFile_SetSizeProc setSize;
     bool writable, creating, deferSizes, dirty, packetsWritten;
+    bool unaligned; /* no filler before the audio */
     AudioStreamBasicDescription format;
     SInt64 dataOffset, dataSize;
     SInt64 headerDataSizeAt; /* (where the data chunk's size is, to rewrite it) */

@@ -282,6 +282,85 @@ number_of_channels(const AudioChannelLayout *l)
 /* --- the properties --- */
 
 /* What a property gives: its size, and (when out isn't NULL) the value written there. */
+/* How a channel goes into a layout, as Apple's mixes them: itself if the layout has it, or the
+   first of these places it does have. */
+enum { L = kAudioChannelLabel_Left, R, C, LFE, Ls, Rs, Lc, Rc, Cs, Lsd, Rsd, Ts, Vhl, Vhc, Vhr,
+       Rls = kAudioChannelLabel_RearSurroundLeft, Rrs, Lw, Rw,
+       Mono = kAudioChannelLabel_Mono, Ltm = kAudioChannelLabel_LeftTopMiddle, Rtm = kAudioChannelLabel_RightTopMiddle,
+       Ltr = kAudioChannelLabel_LeftTopRear, Rtr = kAudioChannelLabel_RightTopRear };
+#define HALF 0.70710678f /* (of the power) */
+static const struct Place {
+    AudioChannelLabel from, to, other; /* (other: a second channel it's shared with, or 0) */
+    Float32 gain, otherGain;
+} mix_places[] = {
+    {L, Mono, 0, HALF, 0}, {R, Mono, 0, HALF, 0}, {C, Mono, 0, 1, 0}, {C, L, R, HALF, HALF}, {Mono, C, 0, 1, 0}, {Mono, L, R, HALF, HALF},
+    {Ls, Cs, 0, HALF, 0}, {Ls, L, 0, HALF, 0}, {Ls, Mono, 0, 0.5f, 0}, {Rs, Cs, 0, HALF, 0}, {Rs, R, 0, HALF, 0}, {Rs, Mono, 0, 0.5f, 0},
+    {Rls, Ls, 0, HALF, 0}, {Rls, Cs, 0, HALF, 0}, {Rls, L, 0, HALF, 0}, {Rrs, Rs, 0, HALF, 0}, {Rrs, Cs, 0, HALF, 0}, {Rrs, R, 0, HALF, 0},
+    {Lc, L, C, HALF, HALF}, {Lc, L, R, 0.8660254f, 0.5f}, {Rc, R, C, HALF, HALF}, {Rc, L, R, 0.5f, 0.8660254f},
+    {Cs, Rls, Rrs, HALF, HALF}, {Cs, Ls, Rs, HALF, HALF}, {Cs, L, R, HALF, HALF},
+    {Ts, Cs, 0, 1, 0}, {Ts, Rls, Rrs, HALF, HALF}, {Ts, Ls, Rs, HALF, HALF}, {Ts, L, R, HALF, HALF},
+    {Lsd, Ltr, 0, 1, 0}, {Lsd, Rls, 0, HALF, 0}, {Lsd, Ls, 0, HALF, 0}, {Lsd, L, 0, HALF, 0},
+    {Rsd, Rtr, 0, 1, 0}, {Rsd, Rrs, 0, HALF, 0}, {Rsd, Rs, 0, HALF, 0}, {Rsd, R, 0, HALF, 0},
+    {Ltr, Rls, 0, HALF, 0}, {Ltr, Ls, 0, HALF, 0}, {Ltr, L, 0, HALF, 0}, {Rtr, Rrs, 0, HALF, 0}, {Rtr, Rs, 0, HALF, 0}, {Rtr, R, 0, HALF, 0},
+    {Vhl, L, 0, HALF, 0}, {Vhr, R, 0, HALF, 0}, {Vhc, Vhl, Vhr, HALF, HALF}, {Vhc, L, R, HALF, HALF}, {Lw, L, 0, HALF, 0}, {Rw, R, 0, HALF, 0},
+    {Ltm, Vhl, Ltr, HALF, HALF}, {Ltm, Ls, 0, HALF, 0}, {Ltm, L, 0, HALF, 0}, {Rtm, Vhr, Rtr, HALF, HALF}, {Rtm, Rs, 0, HALF, 0}, {Rtm, R, 0, HALF, 0},
+};
+
+/* Left and right by any name. */
+static AudioChannelLabel
+mix_label(AudioChannelLabel l)
+{
+    switch (l) {
+    case kAudioChannelLabel_LeftTotal:
+    case kAudioChannelLabel_BinauralLeft:
+    case kAudioChannelLabel_HeadphonesLeft: return L;
+    case kAudioChannelLabel_RightTotal:
+    case kAudioChannelLabel_BinauralRight:
+    case kAudioChannelLabel_HeadphonesRight: return R;
+    default: return l;
+    }
+}
+
+static bool
+mix_channel(AudioChannelLabel label, const AudioChannelLabel *to, UInt32 count, Float32 *row)
+{
+    if (label == kAudioChannelLabel_Ambisonic_W) { /* (the sound without its direction) */
+        for (UInt32 o = 0; o < count; o++)
+            row[o] = 0.5f;
+        return true;
+    }
+    UInt32 at = 0;
+    while (at < count && to[at] != label)
+        at++;
+    if (at < count && label != kAudioChannelLabel_Unknown && label != kAudioChannelLabel_Unused) {
+        row[at] = 1;
+        return true;
+    }
+    bool known = label == LFE || label == kAudioChannelLabel_LFE2 || label == kAudioChannelLabel_TopBackLeft || label == kAudioChannelLabel_TopBackRight;
+    for (size_t i = 0; i < sizeof mix_places / sizeof *mix_places; i++) {
+        const struct Place *p = &mix_places[i];
+        if (p->from != label)
+            continue;
+        known = true;
+        UInt32 a = 0, b = 0;
+        while (a < count && to[a] != p->to)
+            a++;
+        while (p->other && b < count && to[b] != p->other)
+            b++;
+        if (a == count || b == count)
+            continue;
+        row[a] = p->gain;
+        if (p->other)
+            row[b] = p->otherGain;
+        return true;
+    }
+    for (UInt32 o = 0; known && o < count; o++) /* (everything else but the low end goes into one speaker alike) */
+        if (to[o] == Mono && label != LFE && label != kAudioChannelLabel_LFE2 && label != kAudioChannelLabel_TopBackLeft && label != kAudioChannelLabel_TopBackRight)
+            row[o] = HALF;
+    return known;
+}
+#undef HALF
+
 static OSStatus
 answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifier, UInt32 *size, void *out)
 {
@@ -420,6 +499,27 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
                 return noErr;
             }
         }
+        AudioChannelLayoutTag kind = tag & 0xffff0000;
+        if (kind == kAudioChannelLayoutTag_HOA_ACN_SN3D || kind == kAudioChannelLayoutTag_HOA_ACN_N3D) {
+            /* (ambisonics: a whole order's channels, (n + 1) squared of them) */
+            UInt32 n = tag & 0xffff, order = 0, need = (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + n * sizeof(AudioChannelDescription));
+            while (order * order < n)
+                order++;
+            if (out) {
+                if (*size < need)
+                    return kAudioFormatBadPropertySizeError;
+                if (order * order != n)
+                    return '!fmt';
+                memset(out, 0, need);
+                AudioChannelLayout *l = out;
+                l->mChannelLayoutTag = tag;
+                l->mNumberChannelDescriptions = n;
+                for (UInt32 i = 0; i < n; i++)
+                    l->mChannelDescriptions[i].mChannelLabel = (kind == kAudioChannelLayoutTag_HOA_ACN_N3D ? kAudioChannelLabel_HOA_N3D : kAudioChannelLabel_HOA_SN3D) | i;
+            }
+            *size = need;
+            return noErr;
+        }
         if (!entry(&layoutsByTag, tag) && (tag & 0xffff0000) != kAudioChannelLayoutTag_DiscreteInOrder &&
             (tag & 0xffff0000) != kAudioChannelLayoutTag_Unknown)
             return kAudioFormatUnknownFormatError;
@@ -473,6 +573,27 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
             return kAudioFormatBadSpecifierSizeError;
         if (out)
             *size = 0;
+        return noErr;
+    }
+    case kAudioFormatProperty_MatrixMixMap: {
+        if (!specifier || specifierSize < 2 * sizeof(AudioChannelLayout *))
+            return '!spc';
+        const AudioChannelLayout *const *pair = specifier;
+        AudioChannelLabel in[64], outLabels[64];
+        UInt32 ni = labels_of(pair[0], in, 64), no = labels_of(pair[1], outLabels, 64), need = ni * no * (UInt32)sizeof(Float32);
+        if (out) {
+            if (*size != need)
+                return kAudioFormatBadPropertySizeError;
+            memset(out, 0, need);
+            for (UInt32 i = 0; i < ni; i++)
+                in[i] = mix_label(in[i]);
+            for (UInt32 o = 0; o < no; o++)
+                outLabels[o] = mix_label(outLabels[o]);
+            for (UInt32 i = 0; i < ni; i++)
+                if (!mix_channel(in[i], outLabels, no, (Float32 *)out + i * no))
+                    return kAudioFormatUnsupportedDataFormatError;
+        }
+        *size = need;
         return noErr;
     }
     case kAudioFormatProperty_ChannelMap: {

@@ -182,6 +182,7 @@ typedef struct {
     size_t layoutSize;
     FourCharCode original; /* 'frma' */
     int littleEndian;      /* 'enda': -1 if absent */
+    bool badOpus;          /* a 'dOps' that says more channels than it places */
 } Parsed;
 
 static void
@@ -239,7 +240,7 @@ lossless_depth(uint32_t bits)
 }
 
 /* Apple Lossless's cookie as QuickTime keeps it: 'frma', 'alac' and a terminator. */
-enum { kALACConfig = 24, kALACCookie = 56, kFLACCookie = 50 };
+enum { kALACConfig = 24, kALACCookie = 56, kFLACCookie = 50, kOpusHead = 19, kOpusPreSkip = 312 };
 static void
 make_alac_cookie(UInt8 out[kALACCookie], const UInt8 *config)
 {
@@ -321,7 +322,11 @@ read_atoms(Parsed *r, const UInt8 *p, size_t n, bool iso, bool inWave)
         uint32_t type = get32(p + at + 4);
         const UInt8 *body = p + at + 8;
         size_t len = size - 8;
-        if (type == 'wave' && !iso && !inWave)
+        if (type == 'wave' && r->asbd.mFormatID == kAudioFormatOpus && !iso) { /* (its cookie as it is) */
+            set_cookie(r, body, len);
+            if (r->asbd.mChannelsPerFrame <= 2)
+                set_layout_tag(r, r->asbd.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo);
+        } else if (type == 'wave' && !iso && !inWave)
             read_atoms(r, body, len, iso, true);
         else if (type == 'frma' && len >= 4)
             r->original = get32(body);
@@ -342,6 +347,17 @@ read_atoms(Parsed *r, const UInt8 *p, size_t n, bool iso, bool inWave)
             AudioChannelLayoutTag tag = lossless_layout(true, r->asbd.mChannelsPerFrame);
             if (tag)
                 set_layout_tag(r, tag);
+        } else if (type == 'dOps' && iso && len >= kOpusHead - 8) {
+            /* (the same fields as an Ogg stream's header, which is the cookie, but big-endian) */
+            UInt8 head[kOpusHead] = {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, body[1], body[3], body[2],
+                                     body[7], body[6], body[5], body[4], body[9], body[8], body[10]};
+            r->badOpus = !body[1] || (body[1] > 2 && !body[10]);
+            r->asbd.mFormatID = kAudioFormatOpus;
+            r->asbd.mSampleRate = 48000; /* (what it decodes at; the box has the source's) */
+            r->asbd.mChannelsPerFrame = body[1];
+            set_cookie(r, head, sizeof head);
+            if (body[1] == 1 || body[1] == 2)
+                set_layout_tag(r, body[1] == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo);
         } else if (type == 'chan' && !iso)
             read_chan(r, body, len);
         else if (type == 'chnl' && iso && len >= 8) {
@@ -491,6 +507,11 @@ CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(CFAllocatorRef a
         a->mFramesPerPacket = 64, a->mBytesPerPacket = 34 * a->mChannelsPerFrame;
     if (!iso && !r.cookie && (codec == 'alac' || codec == 'flac') && !a->mFramesPerPacket)
         a->mFramesPerPacket = codec == 'alac' ? 4096 : 4608;
+    if (r.badOpus) {
+        free(r.cookie);
+        free(r.layout);
+        return 'what';
+    }
     /* (an MPEG-4 file's lossless sound can't be decoded without its box) */
     if (iso && !r.cookie && (codec == 'alac' || codec == 'fLaC')) {
         free(r.layout);
@@ -688,6 +709,8 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
         } else if (flac) {
             codec = 'fLaC';
         } else if (a->mFormatID == kAudioFormatOpus) {
+            if (a->mChannelsPerFrame > 2)
+                return (OSStatus)'fmt?'; /* kAudioFormatUnsupportedDataFormatError */
             codec = 'Opus';
         } else if (a->mFormatID == kAudioFormatAC3) {
             codec = 'ac-3';
@@ -711,6 +734,16 @@ CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(CFAllocatorRe
             put(&o, config - 12, 12 + kALACConfig);
         } else if (flac && cookieSize) {
             put(&o, cookie, cookieSize);
+        } else if (codec == 'Opus' && cookie && cookieSize) {
+            const UInt8 *c = cookie;
+            uint32_t rate = (uint32_t)a->mSampleRate;
+            UInt8 dOps[kOpusHead - 8] = {0, (UInt8)a->mChannelsPerFrame, kOpusPreSkip >> 8, kOpusPreSkip & 0xff,
+                                         (UInt8)(rate >> 24), (UInt8)(rate >> 16), (UInt8)(rate >> 8), (UInt8)rate};
+            if (cookieSize >= kOpusHead && !memcmp(c, "OpusHead", 8)) {
+                const UInt8 own[kOpusHead - 8] = {0, c[9], c[11], c[10], c[15], c[14], c[13], c[12], c[17], c[16], c[18]};
+                memcpy(dOps, own, sizeof own);
+            }
+            put_box(&o, 'dOps', dOps, sizeof dOps);
         }
     } else if (v2_flavor(flavor) ||
                (!pcm && !telephone && (a->mSampleRate >= 65536 || a->mChannelsPerFrame > 2 || ((alac || flac) && a->mFormatFlags > 1)))) {

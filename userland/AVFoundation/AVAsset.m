@@ -26,6 +26,8 @@ AVFError(NSInteger code, NSError *underlying)
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     if (underlying)
         info[NSUnderlyingErrorKey] = underlying;
+    if (code == AVErrorUnknown && [underlying.domain isEqualToString:NSOSStatusErrorDomain])
+        info[NSLocalizedFailureReasonErrorKey] = [NSString stringWithFormat:@"An unknown error occurred (%ld)", (long)underlying.code];
     info[NSLocalizedDescriptionKey] = code == AVErrorUnknown ? @"The operation could not be completed" : @"Cannot Open";
     return [NSError errorWithDomain:AVFoundationErrorDomain code:code userInfo:info];
 }

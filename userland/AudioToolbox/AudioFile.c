@@ -38,13 +38,16 @@ type_takes(AudioFileTypeID type, const AudioStreamBasicDescription *a)
         return compressed_type_takes(type, a);
     switch (type) {
     case kAudioFileWAVEType:
-        return law || (pcm(a) && !big_endian(a) && !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved));
+    case kAudioFileRF64Type:
+        return law || (pcm(a) && !big_endian(a) && !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved) &&
+                       (a->mBitsPerChannel != 8 || !(a->mFormatFlags & kAudioFormatFlagIsSignedInteger)));
     case kAudioFileAIFFType:
         return pcm(a) && !is_float(a) && (big_endian(a) || a->mBitsPerChannel <= 8) && (a->mFormatFlags & kAudioFormatFlagIsSignedInteger);
     case kAudioFileAIFCType:
-        return law || (pcm(a) && !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved));
+        return law || (pcm(a) && !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved) &&
+                       (big_endian(a) || a->mBitsPerChannel <= 8));
     case kAudioFileCAFType:
-        return !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved);
+        return !(a->mFormatFlags & kAudioFormatFlagIsNonInterleaved) && (!pcm(a) || is_float(a) || a->mFormatFlags & kAudioFormatFlagIsSignedInteger);
     case kAudioFileNextType:
         return law || (pcm(a) && (big_endian(a) || a->mBitsPerChannel <= 8) && (a->mFormatFlags & kAudioFormatFlagIsSignedInteger || is_float(a)));
     }
@@ -63,57 +66,84 @@ wave_tag(const AudioStreamBasicDescription *a)
     return is_float(a) ? 3 : 1;
 }
 
-/* The WAVE channel mask for a layout (Apple's uses the side speakers for Ls and Rs). */
-static uint32_t
-wave_mask(const AudioChannelLayout *l, UInt32 channels)
+/* A WAVE file's channel mask has these speakers, a bit each. Core Audio's own bitmaps have Ls and
+   Rs where the mask has the rear pair, which is what most layouts with four or more mean. */
+static const AudioChannelLabel wave_speakers[18] = {
+    kAudioChannelLabel_Left,          kAudioChannelLabel_Right,              kAudioChannelLabel_Center,
+    kAudioChannelLabel_LFEScreen,     kAudioChannelLabel_RearSurroundLeft,   kAudioChannelLabel_RearSurroundRight,
+    kAudioChannelLabel_LeftCenter,    kAudioChannelLabel_RightCenter,        kAudioChannelLabel_CenterSurround,
+    kAudioChannelLabel_LeftSurround,  kAudioChannelLabel_RightSurround,      kAudioChannelLabel_TopCenterSurround,
+    kAudioChannelLabel_VerticalHeightLeft, kAudioChannelLabel_VerticalHeightCenter, kAudioChannelLabel_VerticalHeightRight,
+    kAudioChannelLabel_TopBackLeft,   kAudioChannelLabel_TopBackCenter,      kAudioChannelLabel_TopBackRight};
+enum { RearPair = 0x30, SidePair = 0x600, MiddleSpeakers = 0xfc0 };
+
+/* The layouts a mask stands for by itself. */
+static const struct {
+    uint32_t mask;
+    AudioChannelLayoutTag tag;
+} wave_layouts[] = {
+    {0x4, kAudioChannelLayoutTag_Mono},          {0x3, kAudioChannelLayoutTag_Stereo},       {0x7, kAudioChannelLayoutTag_MPEG_3_0_A},
+    {0x107, kAudioChannelLayoutTag_MPEG_4_0_A},  {0x607, kAudioChannelLayoutTag_MPEG_5_0_A}, {0x60f, kAudioChannelLayoutTag_MPEG_5_1_A},
+    {0x103, kAudioChannelLayoutTag_ITU_2_1},     {0x603, kAudioChannelLayoutTag_ITU_2_2},    {0xb, kAudioChannelLayoutTag_DVD_4},
+    {0x10b, kAudioChannelLayoutTag_DVD_5},       {0x60b, kAudioChannelLayoutTag_DVD_6},      {0xf, kAudioChannelLayoutTag_DVD_10},
+    {0x10f, kAudioChannelLayoutTag_DVD_11},      {0x33, kAudioChannelLayoutTag_WAVE_4_0_B},  {0x37, kAudioChannelLayoutTag_WAVE_5_0_B},
+    {0x3f, kAudioChannelLayoutTag_WAVE_5_1_B},   {0x70f, kAudioChannelLayoutTag_WAVE_6_1},   {0x63f, kAudioChannelLayoutTag_WAVE_7_1},
+};
+
+/* The mask for a layout, as Apple's decides it. */
+static OSStatus
+wave_mask(const AudioChannelLayout *l, UInt32 channels, uint32_t *mask)
 {
-    UInt32 n = 0;
-    AudioChannelLayout *full = NULL;
-    AudioChannelLabel labels[32];
-    if (l->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions) {
-        n = l->mNumberChannelDescriptions < 32 ? l->mNumberChannelDescriptions : 32;
-        for (UInt32 i = 0; i < n; i++)
-            labels[i] = l->mChannelDescriptions[i].mChannelLabel;
-    } else {
-        UInt32 size = 0;
-        AudioChannelLayoutTag tag = l->mChannelLayoutTag;
-        if (!AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, 4, &tag, &size) && size) {
-            full = malloc(size);
-            if (!AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, 4, &tag, &size, full)) {
-                n = full->mNumberChannelDescriptions < 32 ? full->mNumberChannelDescriptions : 32;
-                for (UInt32 i = 0; i < n; i++)
-                    labels[i] = full->mChannelDescriptions[i].mChannelLabel;
-            }
-            free(full);
+    UInt32 n = 0, bitmap = 0, size = sizeof bitmap;
+    AudioChannelLayoutTag tag = l->mChannelLayoutTag;
+    *mask = 0;
+    if (tag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+        if (l->mNumberChannelDescriptions != channels)
+            return kAudio_ParamError;
+        for (UInt32 i = 0; i < l->mNumberChannelDescriptions; i++) {
+            while (n < 18 && wave_speakers[n] != l->mChannelDescriptions[i].mChannelLabel)
+                n++; /* (in the mask's order) */
+            if (n == 18)
+                return '!fmt';
+            *mask |= 1u << n++;
         }
+        return noErr;
     }
-    static const struct {
-        AudioChannelLabel label;
-        uint32_t bit;
-    } bits[] = {{kAudioChannelLabel_Left, 0x1},          {kAudioChannelLabel_Right, 0x2},          {kAudioChannelLabel_Center, 0x4},
-                {kAudioChannelLabel_LFEScreen, 0x8},     {kAudioChannelLabel_RearSurroundLeft, 0x10}, {kAudioChannelLabel_RearSurroundRight, 0x20},
-                {kAudioChannelLabel_LeftCenter, 0x40},   {kAudioChannelLabel_RightCenter, 0x80},   {kAudioChannelLabel_CenterSurround, 0x100},
-                {kAudioChannelLabel_LeftSurround, 0x200}, {kAudioChannelLabel_RightSurround, 0x400}, {kAudioChannelLabel_TopCenterSurround, 0x800},
-                {kAudioChannelLabel_VerticalHeightLeft, 0x1000}, {kAudioChannelLabel_VerticalHeightCenter, 0x2000},
-                {kAudioChannelLabel_VerticalHeightRight, 0x4000}, {kAudioChannelLabel_TopBackLeft, 0x8000},
-                {kAudioChannelLabel_TopBackCenter, 0x10000}, {kAudioChannelLabel_TopBackRight, 0x20000}};
-    uint32_t mask = 0;
-    for (UInt32 i = 0; i < n; i++)
-        for (size_t k = 0; k < sizeof bits / sizeof bits[0]; k++)
-            if (bits[k].label == labels[i])
-                mask |= bits[k].bit;
-    (void)channels;
-    return mask;
+    if (tag == kAudioChannelLayoutTag_UseChannelBitmap) {
+        bitmap = l->mChannelBitmap;
+        if ((UInt32)__builtin_popcount(bitmap) != channels)
+            return kAudio_ParamError;
+    } else {
+        if (AudioChannelLayoutTag_GetNumberOfChannels(tag) != channels)
+            return kAudio_ParamError;
+        for (size_t i = 0; i < sizeof wave_layouts / sizeof *wave_layouts; i++)
+            if (tag == wave_layouts[i].tag) {
+                *mask = wave_layouts[i].mask;
+                return noErr;
+            }
+        if (AudioFormatGetProperty(kAudioFormatProperty_BitmapForLayoutTag, sizeof tag, &tag, &size, &bitmap))
+            return kAudioFileUnsupportedDataFormatError;
+    }
+    *mask = (bitmap & RearPair) && !(bitmap & MiddleSpeakers) ? (bitmap & ~(uint32_t)RearPair) | SidePair : bitmap;
+    return noErr;
 }
+
+enum { DS64Size = 28 };
 
 static void
 wave_header(AudioFileID f, Buf *o)
 {
     const AudioStreamBasicDescription *a = &f->format;
     bool extensible = f->layout != NULL;
+    uint32_t mask = 0;
     put(o, "RIFF", 4);
     put_le32(o, 0);
     put(o, "WAVE", 4);
+    if (f->type == kAudioFileRF64Type) { /* (room for the sizes, should they need 64 bits) */
+        put(o, "JUNK", 4);
+        put_le32(o, DS64Size);
+        put_zeros(o, DS64Size);
+    }
     put(o, "fmt ", 4);
     put_le32(o, extensible ? 40 : 16);
     put_le16(o, extensible ? 0xfffe : wave_tag(a));
@@ -125,7 +155,8 @@ wave_header(AudioFileID f, Buf *o)
     if (extensible) {
         put_le16(o, 22);
         put_le16(o, a->mBitsPerChannel);
-        put_le32(o, wave_mask(f->layout, a->mChannelsPerFrame));
+        wave_mask(f->layout, a->mChannelsPerFrame, &mask);
+        put_le32(o, mask);
         /* (the subformat: the format tag in the GUID xxxxxxxx-0000-0010-8000-00aa00389b71) */
         put_le32(o, wave_tag(a));
         static const UInt8 guid[12] = {0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71};
@@ -133,9 +164,11 @@ wave_header(AudioFileID f, Buf *o)
     }
     /* (the filler, so the data starts at the next 4096) */
     size_t data = (o->n + 16 + FINCH_AUDIO_FILE_ALIGN - 1) / FINCH_AUDIO_FILE_ALIGN * FINCH_AUDIO_FILE_ALIGN;
-    put(o, "FLLR", 4);
-    put_le32(o, (uint32_t)(data - o->n - 12));
-    put_zeros(o, data - o->n - 8);
+    if (!f->unaligned) {
+        put(o, "FLLR", 4);
+        put_le32(o, (uint32_t)(data - o->n - 12));
+        put_zeros(o, data - o->n - 8);
+    }
     put(o, "data", 4);
     f->headerDataSizeAt = (SInt64)o->n;
     put_le32(o, 0);
@@ -146,7 +179,26 @@ static void
 wave_sizes(AudioFileID f)
 {
     Buf o = {0};
-    put_le32(&o, (uint32_t)(f->dataOffset + f->dataSize - 8));
+    uint64_t whole = (uint64_t)(f->dataOffset + f->dataSize - 8);
+    if (f->type == kAudioFileRF64Type && whole > UINT32_MAX) {
+        put(&o, "RF64", 4);
+        put_le32(&o, UINT32_MAX);
+        put(&o, "WAVEds64", 8);
+        put_le32(&o, DS64Size);
+        uint64_t sizes[3] = {whole, (uint64_t)f->dataSize, (uint64_t)f->dataSize / (f->format.mBytesPerFrame ? f->format.mBytesPerFrame : 1)};
+        for (int i = 0; i < 3; i++) {
+            put_le32(&o, (uint32_t)sizes[i]);
+            put_le32(&o, (uint32_t)(sizes[i] >> 32));
+        }
+        put_le32(&o, 0);
+        raw_write(f, 0, (UInt32)o.n, o.b);
+        o.n = 0;
+        put_le32(&o, UINT32_MAX);
+        raw_write(f, f->headerDataSizeAt, 4, o.b);
+        free(o.b);
+        return;
+    }
+    put_le32(&o, (uint32_t)whole);
     raw_write(f, 4, 4, o.b);
     o.n = 0;
     put_le32(&o, (uint32_t)f->dataSize);
@@ -154,53 +206,41 @@ wave_sizes(AudioFileID f)
     free(o.b);
 }
 
-/* A WAVE channel mask as a layout: the tag whose channels are the mask's, in order, as
-   Apple's reads it (the side speakers are Ls and Rs); or the channels described. */
-static void
+/* A WAVE channel mask as a layout, as Apple's reads it: the one it stands for, or a bitmap, or
+   the channels described where a bitmap has them in another order. */
+static bool
 layout_from_mask(AudioFileID f, uint32_t mask)
 {
-    static const AudioChannelLabel order[18] = {
-        kAudioChannelLabel_Left,          kAudioChannelLabel_Right,              kAudioChannelLabel_Center,
-        kAudioChannelLabel_LFEScreen,     kAudioChannelLabel_RearSurroundLeft,   kAudioChannelLabel_RearSurroundRight,
-        kAudioChannelLabel_LeftCenter,    kAudioChannelLabel_RightCenter,        kAudioChannelLabel_CenterSurround,
-        kAudioChannelLabel_LeftSurround,  kAudioChannelLabel_RightSurround,      kAudioChannelLabel_TopCenterSurround,
-        kAudioChannelLabel_VerticalHeightLeft, kAudioChannelLabel_VerticalHeightCenter, kAudioChannelLabel_VerticalHeightRight,
-        kAudioChannelLabel_TopBackLeft,   kAudioChannelLabel_TopBackCenter,      kAudioChannelLabel_TopBackRight};
-    AudioChannelLabel labels[18];
-    UInt32 n = 0;
-    for (int bit = 0; bit < 18; bit++)
-        if (mask & (1u << bit))
-            labels[n++] = order[bit];
-    /* (the layouts for that many channels, for one with these channels in this order) */
-    UInt32 size = 0;
-    if (!AudioFormatGetPropertyInfo(kAudioFormatProperty_TagsForNumberOfChannels, 4, &n, &size) && size) {
-        AudioChannelLayoutTag *tags = malloc(size);
-        AudioFormatGetProperty(kAudioFormatProperty_TagsForNumberOfChannels, 4, &n, &size, tags);
-        for (UInt32 i = 0; i < size / 4; i++) {
-            UInt32 full = 0;
-            if (AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, 4, &tags[i], &full) || !full)
-                continue;
-            AudioChannelLayout *l = malloc(full);
-            bool same = !AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, 4, &tags[i], &full, l) && l->mNumberChannelDescriptions == n;
-            for (UInt32 k = 0; same && k < n; k++)
-                same = l->mChannelDescriptions[k].mChannelLabel == labels[k];
-            free(l);
-            if (same) {
-                f->layoutSize = sizeof(AudioChannelLayout);
-                f->layout = calloc(1, f->layoutSize);
-                f->layout->mChannelLayoutTag = tags[i];
-                free(tags);
-                return;
-            }
+    UInt32 n = 0, channels = f->format.mChannelsPerFrame;
+    uint32_t used = 0;
+    AudioChannelLabel *labels = calloc(channels ? channels : 1, sizeof *labels);
+    for (int bit = 0; bit < 18 && n < channels; bit++)
+        if (mask & (1u << bit)) {
+            labels[n++] = wave_speakers[bit];
+            used |= 1u << bit;
         }
-        free(tags);
+    if (!n) {
+        free(labels);
+        return !(mask >> 18);
     }
-    f->layoutSize = (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + sizeof(AudioChannelDescription) * (n ? n : 1));
+    AudioChannelLayoutTag tag = kAudioChannelLayoutTag_UseChannelDescriptions;
+    for (size_t i = 0; n == channels && i < sizeof wave_layouts / sizeof *wave_layouts; i++)
+        if (wave_layouts[i].mask == used)
+            tag = wave_layouts[i].tag;
+    if (!tag && n == channels && !(used & RearPair) && !(used & SidePair && used & 0x1c0)) /* (the side pair comes first in a bitmap) */
+        tag = kAudioChannelLayoutTag_UseChannelBitmap;
+    f->layoutSize = tag ? sizeof(AudioChannelLayout) : (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + sizeof(AudioChannelDescription) * channels);
     f->layout = calloc(1, f->layoutSize);
-    f->layout->mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions;
-    f->layout->mNumberChannelDescriptions = n;
-    for (UInt32 i = 0; i < n; i++)
-        f->layout->mChannelDescriptions[i].mChannelLabel = labels[i];
+    f->layout->mChannelLayoutTag = tag;
+    if (tag == kAudioChannelLayoutTag_UseChannelBitmap)
+        f->layout->mChannelBitmap = (used & ~(uint32_t)SidePair) | (used & SidePair) >> 5;
+    if (!tag) {
+        f->layout->mNumberChannelDescriptions = channels;
+        for (UInt32 i = 0; i < channels; i++)
+            f->layout->mChannelDescriptions[i].mChannelLabel = labels[i];
+    }
+    free(labels);
+    return true;
 }
 
 static OSStatus
@@ -239,8 +279,8 @@ wave_parse(AudioFileID f)
                     a->mFormatFlags |= kAudioFormatFlagIsAlignedHigh;
                     a->mBitsPerChannel = valid;
                 }
-                if (mask)
-                    layout_from_mask(f, mask);
+                if (mask && !layout_from_mask(f, mask))
+                    return kAudioFileUnsupportedDataFormatError;
             }
             a->mFramesPerPacket = 1;
             a->mBytesPerPacket = a->mBytesPerFrame;
@@ -269,7 +309,8 @@ wave_parse(AudioFileID f)
             f->headerDataSizeAt = at + 4;
             haveData = true;
         }
-        at += 8 + len + (len & 1);
+        SInt64 body = !memcmp(c, "data", 4) ? f->dataSize : len; /* (which may be longer than 32 bits say) */
+        at += 8 + body + (body & 1);
         if (haveData && haveFormat && at > size)
             break;
     }
@@ -290,7 +331,9 @@ aifc_compression(const AudioStreamBasicDescription *a)
     if (is_float(a))
         return a->mBitsPerChannel == 64 ? 'fl64' : 'fl32';
     if (a->mBitsPerChannel <= 8)
-        return 'raw ';
+        return a->mFormatFlags & kAudioFormatFlagIsSignedInteger ? 'NONE' : 'raw ';
+    if (a->mBitsPerChannel == 24 || a->mBitsPerChannel == 32)
+        return a->mBitsPerChannel == 24 ? 'in24' : 'in32';
     return big_endian(a) ? 'twos' : 'sowt';
 }
 
@@ -300,6 +343,8 @@ aifc_name(const AudioStreamBasicDescription *a)
 {
     CFStringRef name = NULL;
     UInt32 size = sizeof name;
+    if (a->mFormatID == kAudioFormatULaw || a->mFormatID == kAudioFormatALaw)
+        return a->mFormatID == kAudioFormatULaw ? CFSTR("\u03bc-Law 2:1") : CFSTR("A-Law 2:1");
     if (AudioFormatGetProperty(kAudioFormatProperty_FormatName, sizeof *a, a, &size, &name) || !name)
         return CFSTR("");
     CFStringRef tail = CFStringCreateWithFormat(NULL, NULL, CFSTR(", %u channels"), (unsigned)a->mChannelsPerFrame);
@@ -378,7 +423,7 @@ aiff_header(AudioFileID f, Buf *o)
     char name[256] = {0};
     if (aifc) {
         CFStringRef n = aifc_name(a);
-        CFStringGetCString(n, name, sizeof name, kCFStringEncodingMacRoman);
+        CFStringGetCString(n, name, sizeof name, kCFStringEncodingUTF8);
         CFRelease(n);
     }
     size_t nameLength = strlen(name), pstring = 1 + nameLength + ((1 + nameLength) & 1);
@@ -402,9 +447,11 @@ aiff_header(AudioFileID f, Buf *o)
         put_layout(f, o);
     }
     size_t data = (o->n + 8 + 16 + FINCH_AUDIO_FILE_ALIGN - 1) / FINCH_AUDIO_FILE_ALIGN * FINCH_AUDIO_FILE_ALIGN;
-    put(o, "FLLR", 4);
-    put_be32(o, (uint32_t)(data - o->n - 4 - 16));
-    put_zeros(o, data - o->n - 16);
+    if (!f->unaligned) {
+        put(o, "FLLR", 4);
+        put_be32(o, (uint32_t)(data - o->n - 4 - 16));
+        put_zeros(o, data - o->n - 16);
+    }
     put(o, "SSND", 4);
     f->headerDataSizeAt = (SInt64)o->n;
     put_be32(o, 8);
@@ -427,6 +474,8 @@ aiff_sizes(AudioFileID f)
     put_be32(&o, f->format.mBytesPerPacket ? (uint32_t)(f->dataSize / f->format.mBytesPerPacket) : 0);
     /* (COMM's frame count: after the channel count, its chunk just after FORM's, or FVER's) */
     raw_write(f, f->type == kAudioFileAIFCType ? 12 + 12 + 8 + 2 : 12 + 8 + 2, 4, o.b);
+    if (f->dataSize & 1) /* (chunks are of whole words) */
+        raw_write(f, f->dataOffset + f->dataSize, 1, "");
     free(o.b);
 }
 
@@ -460,10 +509,15 @@ aiff_parse(AudioFileID f)
             switch (comp) {
             case 'NONE':
             case 'twos':
-                a->mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked | (bytes > 1 ? kAudioFormatFlagIsBigEndian : 0);
+                a->mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked | kAudioFormatFlagIsBigEndian;
+                break;
+            case 'in24':
+            case 'in32':
+                a->mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked | kAudioFormatFlagIsBigEndian;
+                bytes = comp == 'in24' ? 3 : 4, a->mBitsPerChannel = bytes * 8;
                 break;
             case 'sowt': a->mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked; break;
-            case 'raw ': a->mFormatFlags = kAudioFormatFlagIsPacked; break;
+            case 'raw ': a->mFormatFlags = kAudioFormatFlagIsPacked | kAudioFormatFlagIsBigEndian; break;
             case 'fl32':
             case 'FL32':
                 a->mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsBigEndian;
@@ -500,7 +554,7 @@ aiff_parse(AudioFileID f)
             f->headerDataSizeAt = at + 4;
             haveData = true;
         }
-        at += 8 + len + (len & 1);
+        at += 8 + (SInt64)len + (len & 1);
     }
     return haveFormat && haveData ? noErr : kAudioFileInvalidFileError;
 }
@@ -554,9 +608,11 @@ caf_header(AudioFileID f, Buf *o)
         put(o, CFDataGetBytePtr(f->cookie), (size_t)CFDataGetLength(f->cookie));
     }
     size_t data = (o->n + 12 + 16 + FINCH_AUDIO_FILE_ALIGN - 1) / FINCH_AUDIO_FILE_ALIGN * FINCH_AUDIO_FILE_ALIGN;
-    put(o, "free", 4);
-    put_be64(o, (uint64_t)(data - o->n - 8 - 16));
-    put_zeros(o, data - o->n - 16);
+    if (!f->unaligned) {
+        put(o, "free", 4);
+        put_be64(o, (uint64_t)(data - o->n - 8 - 16));
+        put_zeros(o, data - o->n - 16);
+    }
     put(o, "data", 4);
     f->headerDataSizeAt = (SInt64)o->n;
     put_be64(o, UINT64_MAX); /* (up to the file's end, until there is some) */
@@ -608,8 +664,6 @@ caf_parse(AudioFileID f)
             a->mBitsPerChannel = be32(d + 28);
             if (pcm(a)) {
                 a->mFormatFlags = ((flags & 1) ? kAudioFormatFlagIsFloat : kAudioFormatFlagIsSignedInteger) | ((flags & 2) ? 0 : kAudioFormatFlagIsBigEndian);
-                if (a->mBitsPerChannel <= 8 && !(flags & 1))
-                    a->mFormatFlags &= ~kAudioFormatFlagIsBigEndian;
                 if (a->mBytesPerPacket == a->mChannelsPerFrame * ((a->mBitsPerChannel + 7) / 8))
                     a->mFormatFlags |= kAudioFormatFlagIsPacked;
                 a->mBytesPerFrame = a->mBytesPerPacket;
@@ -789,7 +843,7 @@ typedef struct {
 static const Handler handlers[] = {
     {kAudioFileWAVEType, wave_parse, wave_header, wave_sizes}, {kAudioFileAIFFType, aiff_parse, aiff_header, aiff_sizes},
     {kAudioFileAIFCType, aiff_parse, aiff_header, aiff_sizes}, {kAudioFileCAFType, caf_parse, caf_header, caf_sizes},
-    {kAudioFileNextType, next_parse, next_header, next_sizes},
+    {kAudioFileRF64Type, wave_parse, wave_header, wave_sizes}, {kAudioFileNextType, next_parse, next_header, next_sizes},
     {kAudioFileM4AType, mpeg4_parse, mpeg4_header, mpeg4_sizes}, {kAudioFileMPEG4Type, mpeg4_parse, mpeg4_header, mpeg4_sizes},
     {kAudioFileM4BType, mpeg4_parse, mpeg4_header, mpeg4_sizes}, {kAudioFile3GPType, mpeg4_parse, mpeg4_header, mpeg4_sizes},
     {kAudioFile3GP2Type, mpeg4_parse, mpeg4_header, mpeg4_sizes}, {kAudioFileAAC_ADTSType, adts_parse, adts_header, framed_sizes},
@@ -864,7 +918,8 @@ open_parsed(AudioFileID f, AudioFileTypeID hint)
 {
     AudioFileTypeID type = sniff(f);
     if (!type)
-        return hint ? kAudioFileInvalidFileError : kAudioFileUnsupportedFileTypeError;
+        return !raw_size(f) ? kAudioFileUnspecifiedError : hint && hint != kAudioFileWAVEType && hint != kAudioFileCAFType ? kAudioFileInvalidFileError
+                                                                                                                          : kAudioFileUnsupportedFileTypeError;
     f->type = type == kAudioFileRF64Type ? kAudioFileWAVEType : type;
     const Handler *h = handler_for(f->type);
     OSStatus e = h->parse(f);
@@ -940,6 +995,7 @@ AudioFileCreateWithURL(CFURLRef inFileRef, AudioFileTypeID inFileType, const Aud
         return errno == EEXIST ? kAudioFilePermissionsError : kAudioFilePermissionsError;
     AudioFileID f = new_file();
     f->fd = fd;
+    f->unaligned = inFlags & kAudioFileFlags_DontPageAlignAudioData;
     OSStatus e = start_writing(f, inFileType, inFormat);
     if (e) {
         dispose(f);
@@ -1492,7 +1548,7 @@ AudioFileWriteBytes(AudioFileID inAudioFile, Boolean inUseCache, SInt64 inStarti
         return kAudio_ParamError;
     if (!inAudioFile->writable)
         return kAudioFilePermissionsError;
-    if (inStartingByte < 0 || inStartingByte > inAudioFile->dataSize)
+    if (inStartingByte < 0) /* (past the end leaves a gap) */
         return kAudioFileInvalidPacketOffsetError;
     OSStatus e = raw_write(inAudioFile, inAudioFile->dataOffset + inStartingByte, *ioNumBytes, inBuffer);
     if (e) {
@@ -1729,9 +1785,11 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, CFDataGetBytePtr(f->cookie), (UInt32)CFDataGetLength(f->cookie));
     case kAudioFilePropertyChannelLayout:
         if (writable)
-            *writable = f->writable;
-        if (!f->layout)
-            return kAudioFileBadPropertySizeError; /* (what Apple's answers for a file without one) */
+            *writable = f->writable && f->type != kAudioFileNextType;
+        if (!f->layout && !out)
+            *size = 0;
+        if (!f->layout) /* (what Apple's answers for a file without one) */
+            return !out ? kAudioFileBadPropertySizeError : f->type == kAudioFileNextType ? kAudioFileUnsupportedPropertyError : kAudioFileInvalidChunkError;
         return give(out, size, f->layout, f->layoutSize);
     case kAudioFilePropertyPacketTableInfo:
         if (f->type == kAudioFileCAFType && f->format.mBytesPerPacket && !f->havePacketInfo) {
@@ -1940,7 +1998,15 @@ AudioFileSetProperty(AudioFileID inAudioFile, AudioFilePropertyID inPropertyID, 
         if (!f->writable)
             return kAudioFilePermissionsError;
         if (inDataSize < offsetof(AudioChannelLayout, mChannelDescriptions))
-            return kAudioFileBadPropertySizeError;
+            return f->type == kAudioFileWAVEType || f->type == kAudioFileRF64Type ? '!spc' : kAudioFileBadPropertySizeError;
+        if (f->type == kAudioFileNextType)
+            return kAudioFileUnsupportedPropertyError;
+        if (f->type == kAudioFileWAVEType || f->type == kAudioFileRF64Type) {
+            uint32_t mask;
+            OSStatus e = wave_mask(inPropertyData, f->format.mChannelsPerFrame, &mask);
+            if (e)
+                return e;
+        }
         free(f->layout);
         f->layout = malloc(inDataSize < sizeof(AudioChannelLayout) ? sizeof(AudioChannelLayout) : inDataSize);
         memset(f->layout, 0, sizeof(AudioChannelLayout));

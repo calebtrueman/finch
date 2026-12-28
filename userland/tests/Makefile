@@ -1878,6 +1878,16 @@ $(OUT)/finch-audiofile-ima-test: audiofile-ima-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
 
+all: $(OUT)/finch-audiofile-layout-test
+$(OUT)/finch-audiofile-layout-test: audiofile-layout-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
+
+all: $(OUT)/finch-avwriter-sound-test
+$(OUT)/finch-avwriter-sound-test: avwriter-sound-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
+
 all: $(OUT)/finch-avsoundfile-test
 $(OUT)/finch-avsoundfile-test: avsoundfile-test.m avsoundfile.h audiocodec-he.h
 	@mkdir -p $(OUT)
