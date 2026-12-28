@@ -279,7 +279,7 @@ compositors(AVAsset *x)
     [reader startReading];
     CMSampleBufferRef sample;
     for (int i = 0; (sample = [output copyNextSampleBuffer]); i++) {
-        if (i < 3)
+        if (!i)
             printf(" %s:%d\n", time_text(CMSampleBufferGetPresentationTimeStamp(sample)), picture_at(CMSampleBufferGetImageBuffer(sample), 80, 60));
         CFRelease(sample);
     }
