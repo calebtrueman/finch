@@ -198,6 +198,8 @@ typedef struct { const SoftTexture *texture; uint32_t level, slice, plane; } Sof
 typedef struct {
     SoftTarget colors[8], depth, stencil;
     uint32_t width, height, layers, samples;
+    bool placed;                 /* samples are where the app wants them: */
+    uint8_t places[4][2];        /* in sixteenths of a pixel */
 } SoftTargets;
 
 typedef struct { uint8_t compare, fail, depth_fail, pass; uint32_t read, write; } SoftStencil;   /* MTLCompareFunction, MTLStencilOperation */

@@ -573,6 +573,14 @@ Drawing::place(Shape &s, const Corner *c, size_t n, const Primitive &q) const
     return s.left < s.right && s.top < s.bottom;
 }
 
+// How values go along a line: by the longer way alone.
+static void
+along(Shape &s, float dx, float dy)
+{
+    if (fabsf(dy) > fabsf(dx)) s.l1x = 0, s.l1y = 1 / dy;
+    else s.l1x = 1 / dx, s.l1y = 0;
+}
+
 void
 Drawing::polygon(const Corner *c, size_t n, const Primitive &q, std::vector<Shape> &to) const
 {
@@ -624,9 +632,9 @@ Drawing::polygon(const Corner *c, size_t n, const Primitive &q, std::vector<Shap
                 const float from[2] = {(float)x[a] / 256, (float)y[a] / 256}, end[2] = {(float)x[b] / 256, (float)y[b] / 256};
                 // (values go along the side: it's a line from its own first corner)
                 for (int j = 0; j < 3; j++) t.w[j] = s.w[(i + j) % 3], memcpy(t.share[j], s.share[(i + j) % 3], sizeof t.share[j]);
-                float dx = end[0] - from[0], dy = end[1] - from[1], length = dx * dx + dy * dy;
-                if (length == 0) continue;
-                t.clipped = true, t.x = from[0], t.y = from[1], t.l1x = dx / length, t.l1y = dy / length, t.l2x = t.l2y = 0;
+                float dx = end[0] - from[0], dy = end[1] - from[1];
+                if (dx == 0 && dy == 0) continue;
+                t.clipped = true, t.x = from[0], t.y = from[1], t.l2x = t.l2y = 0, along(t, dx, dy);
                 t.z = z[a] + (s.z - z[0]), t.dz1 = z[b] - z[a], t.dz2 = 0;
                 stroke(t, from, end);
                 t.left = std::max(t.left, (int32_t)(std::min(x[a], x[b]) >> 8) - 1), t.right = std::min(t.right, (int32_t)(std::max(x[a], x[b]) >> 8) + 2);
@@ -667,9 +675,9 @@ Drawing::line(const Corner *c, const Primitive &q, std::vector<Shape> &to) const
     s.w[2] = s.w[0];
     s.clipped = c[0].share[0] != 1 || c[1].share[1] != 1;
     s.level = s.w[0] == s.w[1], s.front = true;
-    float dx = at[1][0] - at[0][0], dy = at[1][1] - at[0][1], length = dx * dx + dy * dy;
-    if (length == 0) return;
-    s.x = at[0][0], s.y = at[0][1], s.l1x = dx / length, s.l1y = dy / length;
+    float dx = at[1][0] - at[0][0], dy = at[1][1] - at[0][1];
+    if (dx == 0 && dy == 0) return;
+    s.x = at[0][0], s.y = at[0][1], along(s, dx, dy);
     s.z = z[0], s.dz1 = z[1] - z[0];
     s.left = std::max(s.left, (int32_t)floorf(fminf(at[0][0], at[1][0])) - 1), s.right = std::min(s.right, (int32_t)floorf(fmaxf(at[0][0], at[1][0])) + 2);
     s.top = std::max(s.top, (int32_t)floorf(fminf(at[0][1], at[1][1])) - 1), s.bottom = std::min(s.bottom, (int32_t)floorf(fmaxf(at[0][1], at[1][1])) + 2);
@@ -726,7 +734,10 @@ struct Tile : Pixels {
         samples = from.targets.samples, Pixels::places = places;
         static const uint8_t standard[7][2] = {{8, 8}, {12, 12}, {4, 4}, {6, 2}, {14, 6}, {2, 10}, {10, 14}};
         for (uint32_t i = 0; i < samples && i < 4; i++)
-            for (int k = 0; k < 2; k++) offsets[i][k] = standard[samples - 1 + i][k] * 16, places[i][k] = standard[samples - 1 + i][k] / 16.f;
+            for (int k = 0; k < 2; k++) {
+                uint8_t at = d.targets.placed ? d.targets.places[i][k] : standard[samples - 1 + i][k];
+                offsets[i][k] = at * 16, places[i][k] = at / 16.f;
+            }
         depth = d.targets.depth.texture, stencil = d.targets.stencil.texture;
         stencilAt = stencil && stencil->format->bytes == 8 ? 4 : 0;
         tests = (depth && (state.depth_stencil.compare != 7 || state.depth_stencil.write)) || (stencil && state.depth_stencil.stencils);

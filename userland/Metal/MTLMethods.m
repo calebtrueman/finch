@@ -136,6 +136,22 @@ static const void *kPositions = &kPositions;
 static void
 set_positions(id object, const MTLSamplePosition *positions, NSUInteger count)
 {
+    const char *wrong = NULL;
+    char text[160];
+    if (count && count != 2 && count != 4 && count != 8)
+        snprintf(text, sizeof text, "count (%lu) is not a supported sample count for custom positions.", (unsigned long)count), wrong = text;
+    else if (count && !positions)
+        snprintf(text, sizeof text, "Non-zero count (%lu) provided with a NULL positions parameter.", (unsigned long)count), wrong = text;
+    for (NSUInteger i = 0; i < count && !wrong; i++)
+        for (int k = 0; k < 2 && !wrong; k++) {
+            float v = k ? positions[i].y : positions[i].x;
+            if (!(v >= 0 && v < 1))
+                snprintf(text, sizeof text, "Provided sample position %c-coordinate (%f) at index %lu is not within the range [0,1).", "xy"[k], v, (unsigned long)i), wrong = text;
+        }
+    if (wrong) {
+        fprintf(stderr, "setSamplePositions:count:: failed assertion `%s'\n", wrong);
+        abort();
+    }
     objc_setAssociatedObject(object, kPositions,
                              positions && count ? [NSData dataWithBytes:positions length:count * sizeof *positions] : nil,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -146,8 +162,13 @@ get_positions(id object, MTLSamplePosition *positions, NSUInteger count)
 {
     NSData *d = objc_getAssociatedObject(object, kPositions);
     NSUInteger have = d.length / sizeof(MTLSamplePosition);
-    if (positions)
-        memcpy(positions, d.bytes, MIN(count, have) * sizeof *positions);
+    if (count && count != have) {
+        fprintf(stderr, "getSamplePositions:count:: failed assertion `Non-zero count (%lu) does not match the number of programmed custom sample positions (%lu).'\n",
+                (unsigned long)count, (unsigned long)have);
+        abort();
+    }
+    if (positions && count)
+        memcpy(positions, d.bytes, have * sizeof *positions);
     return have;
 }
 

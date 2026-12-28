@@ -334,7 +334,7 @@ fragments(NSUInteger samples)
 static void
 limits(void)
 {
-    /* No family but those whose every feature is there: tessellation, indirect command buffers and sample positions aren't. */
+    /* No family but those whose every feature is there: tessellation and indirect command buffers aren't. */
     static const int families[] = {1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 2001, 2002, 3001, 3002, 3003, 4001, 4002, 5001, 5002};
     printf("families:");
     for (unsigned i = 0; i < sizeof families / sizeof *families; i++)

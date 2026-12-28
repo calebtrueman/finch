@@ -143,7 +143,8 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 
 ## Where it differs from the M4's device on purpose
 
-- Its name, limits and allocation sizes are its own, and it claims no GPU family yet.
+- Its name, limits and allocation sizes are its own, and Common1 is the only GPU family it claims.
+- A sample position from 31/32 on is taken as 15/16. The M4 rounds it to a whole pixel, which its position register can't hold: the sample lands at 0, and the next one's place changes too.
 - What a linear filter makes of a texture between its texels can differ from the M4's by about 1/8000 for formats of 8 bits, 1/4000 at most.
   At the texels, and for formats of 32 bits, it's the same.
 - A vector of `bool` can't be added to another; macOS's compiler takes `bv + bv`.
@@ -202,7 +203,7 @@ A pipeline with one of these fails to be made, with an error that names it. Of t
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
-- Tessellation, vertex amplification, custom sample positions, and commands encoded ahead (indirect command buffers)
+- Tessellation, vertex amplification, and commands encoded ahead (indirect command buffers)
 - `bfloat`; bicubic filtering; 64-bit texture atomics
 - Commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
@@ -225,9 +226,22 @@ took 0.4-0.6 ms for the textured page (a copy), 13-16 for the ten layers, 3.6-5.
 device with all ten cores 11-16, 9-10, 8.5-10 and 6.5-6.8. It uses many times the processor time for the same picture.
 What it can give that they lack is WebGL, WebGPU and the programs that need Metal and have nothing else.
 
-**Families.** Each stands for a list of things that must all work, so the device claims none. What they still need:
+**Families.** Each stands for a list of things (Apple's feature tables, 2022, which still have the Common families) that must all work, with a test for each,
+before the device claims it. **Common1 is claimed** (2026-12-28):
 
-- Common1: custom sample positions. Common2: tessellation, and commands encoded ahead (for drawing and compute). Common3: raster order groups and
+| Common1 has | Test |
+|---|---|
+| MetalKit | `metalkit-test`, `metal-layer-test` |
+| 10-bit wide color, 16-bit depth, stencil views, two colors blended from one function, copies between multisample textures | `metal-render-test`, `metal-device-test`, `metal-common-test` |
+| Textures in buffers, heaps | `metal-device-test`, `metal-compute-test` |
+| Anisotropic filters, coordinates of 16 bits, store actions said late, uniform values | `metal-common-test` |
+| Limits on a sampler's levels, function constants, bits extracted, inserted and reversed | `metal-compute-test` |
+| SIMD-group barriers | `metal-source-test` |
+| Sample positions of the app's own | `metal-common-test` |
+
+What others still need:
+
+- Common2: tessellation, and commands encoded ahead (for drawing and compute). Common3: raster order groups and
   multisampled layers, among others.
 - Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
 
@@ -300,6 +314,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
+- `metal-common-test`: what the family Common1 has and no other test looks at (table above).
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,

@@ -775,6 +775,34 @@ for t, a in REALS:
 w('''float2 __sample_position(uint, int) __AIR("air.get_sample_position.v2f32") __PURE; uint __num_samples(int) __AIR("air.get_num_samples.i32") __PURE;
 METAL_FUNC float2 get_sample_position(uint i) { return __sample_position(i, 0); } METAL_FUNC uint get_num_samples() { return __num_samples(0); }''')
 
+# --- uniform values ---
+# What's the same for all threads. A number the compiler knows is; other values have to be said to be.
+KNOWN = '__attribute__((enable_if(__builtin_constant_p({0}), "not known to be uniform")))'
+w('struct __said {};\ntemplate <typename T, typename = enable_if_t<!is_class<T>::value>> struct uniform {\n    T __v;\n    constexpr uniform() thread = default;')
+w(f'''    constexpr METAL_INTERNAL uniform(T v, __said) thread : __v(v) {{}}
+    template <typename U = T, typename = enable_if_t<is_arithmetic<U>::value>> constexpr METAL_INTERNAL uniform(U v) thread {KNOWN.format('v')} : __v(v) {{}}
+    template <typename U> constexpr METAL_INTERNAL uniform(uniform<U> o) thread : __v(T(o.__v)) {{}}''')
+for s in SPACES:
+    w(f'    constexpr METAL_INTERNAL operator T() const {s} {{ return __v; }}')
+w('''};
+template <typename T> struct is_uniform : false_type {}; template <typename T> struct is_uniform<uniform<T>> : true_type {};
+template <typename T> constexpr constant bool is_uniform_v = is_uniform<T>::value;
+template <typename T> METAL_FUNC constexpr uniform<T> make_uniform(T v) { return uniform<T>(v, __said()); }
+template <typename T> METAL_FUNC constexpr uniform<T> make_uniform(uniform<T> v) { return v; }''')
+for op in ('+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '==', '!=', '<', '>', '<=', '>=', '&&', '||'):
+    kind = f'uniform<decltype(declval<T>() {op} declval<U>())>'
+    w(f'''template <typename T, typename U> METAL_FUNC constexpr {kind} operator{op}(uniform<T> a, uniform<U> b) {{ return make_uniform(a.__v {op} b.__v); }}
+template <typename T, typename U, typename = enable_if_t<is_arithmetic<U>::value>> METAL_FUNC constexpr {kind} operator{op}(uniform<T> a, U b) {KNOWN.format('b')} {{ return make_uniform(a.__v {op} b); }}
+template <typename T, typename U, typename = enable_if_t<is_arithmetic<T>::value>> METAL_FUNC constexpr {kind} operator{op}(T a, uniform<U> b) {KNOWN.format('a')} {{ return make_uniform(a {op} b.__v); }}''')
+for op in ('+', '-', '~', '!'):
+    w(f'template <typename T> METAL_FUNC constexpr uniform<decltype({op}declval<T>())> operator{op}(uniform<T> a) {{ return make_uniform({op}a.__v); }}')
+for s in ('thread', 'device', 'threadgroup'):
+    for op in ('+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'):
+        w(f'template <typename T, typename U> METAL_FUNC constexpr {s} uniform<T> &operator{op}=({s} uniform<T> &a, U b) {{ a.__v = uniform<T>(uniform<T>(a.__v, __said()) {op} uniform<U>(b)).__v; return a; }}'.replace('U b)', 'uniform<U> b)').replace('uniform<U>(b)', 'b'))
+        w(f'template <typename T, typename U, typename = enable_if_t<is_arithmetic<U>::value>> METAL_FUNC constexpr {s} uniform<T> &operator{op}=({s} uniform<T> &a, U b) {KNOWN.format("b")} {{ a.__v = T(a.__v {op} b); return a; }}')
+    for op in ('++', '--'):
+        w(f'template <typename T> METAL_FUNC constexpr {s} uniform<T> &operator{op}({s} uniform<T> &a) {{ {op}a.__v; return a; }} template <typename T> METAL_FUNC constexpr uniform<T> operator{op}({s} uniform<T> &a, int) {{ return uniform<T>(a.__v{op}, __said()); }}')
+
 # --- packed numbers ---
 PACK = [('unorm4x8', 'unorm4x8', 4, 'uint', 'i32'), ('snorm4x8', 'snorm4x8', 4, 'uint', 'i32'), ('unorm2x16', 'unorm2x16', 2, 'uint', 'i32'), ('snorm2x16', 'snorm2x16', 2, 'uint', 'i32'),
         ('unorm10a2', 'unorm.rgb10a2', 4, 'uint', 'i32'), ('unorm565', 'unorm.rgb565', 3, 'ushort', 'i16')]
@@ -800,7 +828,7 @@ def main():
             packed_vector quadgroup raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
             visible_function_table'''.split():
         # (what isn't there yet has no header: asking whether it's there gets the right answer)
-        if name in ('command_buffer', 'imageblocks', 'mesh', 'raytracing', 'tensor', 'uniform', 'visible_function_table'):
+        if name in ('command_buffer', 'imageblocks', 'mesh', 'raytracing', 'tensor', 'visible_function_table'):
             continue
         with open(f'{where}/metal_{name}', 'w') as f:
             f.write(guard)

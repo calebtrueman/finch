@@ -248,6 +248,14 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
         t.width = MIN(t.width, (uint32_t)d.renderTargetWidth), t.height = MIN(t.height, (uint32_t)d.renderTargetHeight);
     if (t.width == ~0u)
         t.width = t.height = 0;
+    MTLSamplePosition places[4];
+    if (t.samples > 1 && t.samples <= 4 && [d getSamplePositions:NULL count:0] == t.samples) {
+        [d getSamplePositions:places count:t.samples];
+        t.placed = true;
+        for (unsigned i = 0; i < t.samples; i++)
+            for (int k = 0; k < 2; k++)
+                t.places[i][k] = (uint8_t)MAX(0, MIN(15, floorf((k ? places[i].y : places[i].x) * 16 + .5f)));
+    }
     _targets = [b copyBytes:&t length:sizeof t];
     _visible = (FinchMTLBuffer *)d.visibilityResultBuffer;
     _accumulates = d.visibilityResultType == MTLVisibilityResultTypeAccumulate;

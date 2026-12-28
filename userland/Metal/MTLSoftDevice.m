@@ -139,7 +139,8 @@ FinchMTLUnsupported(NSString *what)
 - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)format { return 16; }
 
 /* What needs shaders comes with them; until then, no family's features are all there. */
-- (BOOL)supportsFamily:(MTLGPUFamily)family { return NO; }
+/* A family stands for a list of things. Only those are here for which each thing works and has a test (docs/design/METAL.md). */
+- (BOOL)supportsFamily:(MTLGPUFamily)family { return family == MTLGPUFamilyCommon1; }
 - (BOOL)supportsFeatureSet:(MTLFeatureSet)set { return NO; }
 - (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
 - (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
@@ -148,7 +149,7 @@ FinchMTLUnsupported(NSString *what)
 - (BOOL)supportsPullModelInterpolation { return YES; }
 - (BOOL)areBarycentricCoordsSupported { return YES; }
 - (BOOL)supportsShaderBarycentricCoordinates { return YES; }
-- (BOOL)areProgrammableSamplePositionsSupported { return NO; }
+- (BOOL)areProgrammableSamplePositionsSupported { return YES; }
 - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)count { return NO; }
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
 - (BOOL)supportsCounterSampling:(MTLCounterSamplingPoint)point { return NO; }

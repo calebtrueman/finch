@@ -1754,6 +1754,11 @@ $(OUT)/finch-metal-claims-test: metal-claims-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
+all: $(OUT)/finch-metal-common-test
+$(OUT)/finch-metal-common-test: metal-common-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+
 # In an app with Metal's compiler service (userland/Metal/build.sh makes it) under another name than
 # Apple's, for tools/host-tests.sh. In the VM the framework's own service answers.
 METAL_SOURCE := $(OUT)/apps/MetalSource.app/Contents
