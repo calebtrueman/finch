@@ -41,10 +41,12 @@ Finch has no render server: the process that owns a layer tree also animates and
   Core Animation's: by the layer's size along its superlayer's axes, past its bounds, the new
   state fading in during the first half and the old one out during the second.
 - One on a view's own layer takes what the view and its subviews draw with it. Windows draw
-  views, not a tree of their layers, so what they were is a picture out of the window, taken
-  when the transition is added (`FinchCALayerPicture`), and AppKit draws them as they are now
-  where `FinchCADrawTransition` says. The picture has what is behind the view in it, where
-  Core Animation moves only the view. A view's `-animator` does this for `replaceSubview:with:`
+  views, not a tree of their layers, so what they were is a picture, made when the transition
+  is added (`FinchCALayerPicture`), and AppKit draws them as they are now where
+  `FinchCADrawTransition` says. The view draws the picture itself if nothing has changed since
+  the window was drawn. If something has, the picture is out of the window, without the pixels
+  that are the same with the view left out: what is behind it stays, as Core Animation's does,
+  but for a trace in the view's translucent parts and smooth edges. A view's `-animator` does this for `replaceSubview:with:`
   and `removeFromSuperview` when the view has an animation for `subviews`, as macOS does (its
   headers promise more: adding a subview shows no transition there either).
 - A replicator's copies are in space with each other, and in the space around it with

@@ -17,6 +17,7 @@
 @interface NSWindow (Finch)
 - (void)_finchInvalidateRect:(NSRect)rectInWindow;
 - (CGContextRef)_finchCGContext;
+- (NSRect)_finchDirtyRect; /* what is to be drawn again */
 - (void)_finchFlushDrawing;
 - (void)_finchResetFirstResponder;
 @end

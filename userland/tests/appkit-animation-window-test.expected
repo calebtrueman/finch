@@ -35,18 +35,20 @@ push fromLeft: old 1600 points at 130 100, 1.00; then 0; new 1600 at 90 100, 0.5
 push fromTop: old 1600 points at 120 90, 1.00; then 0; new 1600 at 120 130, 0.50; then 1600 at 120 100
 moveIn fromLeft: old 1600 points at 120 100, 1.00; then 0; new 1600 at 90 100, 0.50; then 1600 at 120 100
 moveIn fromTop: old 1600 points at 120 100, 1.00; then 0; new 1600 at 120 130, 0.50; then 1600 at 120 100
-reveal fromLeft: old 1600 points at 130 100, 1.00; then 0; new 400 at 104 100, 0.50; then 1600 at 120 100
-reveal fromTop: old 1600 points at 120 90, 1.00; then 0; new 400 at 120 114, 0.50; then 1600 at 120 100
+reveal fromLeft: old 1600 points at 130 100, 1.00; then 0; new 1600 at 120 100, 0.50; then 1600 at 120 100
+reveal fromTop: old 1600 points at 120 90, 1.00; then 0; new 1600 at 120 100, 0.50; then 1600 at 120 100
 fade fromLeft: old 1600 points at 120 100, 0.75; then 0; new 1600 at 120 100, 0.25; then 1600 at 120 100
 fade fromTop: old 1600 points at 120 100, 0.75; then 0; new 1600 at 120 100, 0.25; then 1600 at 120 100
 push fromLeft flipped: old 1600 points at 130 100, 1.00; then 0; new 1600 at 90 100, 0.50; then 1600 at 120 100
 push fromTop flipped: old 1600 points at 120 110, 1.00; then 0; new 1600 at 120 70, 0.50; then 1600 at 120 100
 moveIn fromLeft flipped: old 1600 points at 120 100, 1.00; then 0; new 1600 at 90 100, 0.50; then 1600 at 120 100
 moveIn fromTop flipped: old 1600 points at 120 100, 1.00; then 0; new 1600 at 120 70, 0.50; then 1600 at 120 100
-reveal fromLeft flipped: old 1600 points at 130 100, 1.00; then 0; new 400 at 104 100, 0.50; then 1600 at 120 100
-reveal fromTop flipped: old 1600 points at 120 110, 1.00; then 0; new 400 at 120 84, 0.50; then 1600 at 120 100
+reveal fromLeft flipped: old 1600 points at 130 100, 1.00; then 0; new 1600 at 120 100, 0.50; then 1600 at 120 100
+reveal fromTop flipped: old 1600 points at 120 110, 1.00; then 0; new 1600 at 120 100, 0.50; then 1600 at 120 100
 fade fromLeft flipped: old 1600 points at 120 100, 0.75; then 0; new 1600 at 120 100, 0.25; then 1600 at 120 100
 fade fromTop flipped: old 1600 points at 120 100, 0.75; then 0; new 1600 at 120 100, 0.25; then 1600 at 120 100
+over red: 700, on the way 750, then 800
+over red, added after: 700, on the way 750, then 800
 removed at once 1
 pushed out: goes one way 1, passes through values between 1
 then: 0 points, keys 0

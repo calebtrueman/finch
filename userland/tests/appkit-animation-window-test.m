@@ -139,6 +139,16 @@ static int drawings;
 }
 @end
 
+@interface BlueView : NSView
+@end
+@implementation BlueView
+- (void)drawRect:(NSRect)rect
+{
+    [[NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1] set];
+    NSRectFill(self.bounds);
+}
+@end
+
 @interface Flipped : NSView
 @end
 @implementation Flipped
@@ -186,6 +196,33 @@ view_transitions(void)
                 printf("; then %.0f at %.0f %.0f\n", r.count, r.x, r.y);
                 [above removeFromSuperview];
             }
+    /* what is behind the view stays: 20 of 40 points red there, and the old view's 10 x 10 blue ones move over the edge */
+    for (int after = 0; after < 2; after++) {
+        NSView *behind = [[RedView alloc] initWithFrame:NSMakeRect(100, 80, 20, 40)], *holder = [[NSView alloc] initWithFrame:NSMakeRect(100, 80, 40, 40)];
+        NSView *old = [[BlueView alloc] initWithFrame:NSMakeRect(5, 5, 10, 10)], *new = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)];
+        holder.wantsLayer = YES;
+        [holder addSubview:old];
+        [window.contentView addSubview:behind];
+        [window.contentView addSubview:holder];
+        pump(0.1);
+        printf("over red%s: %.0f", after ? ", added after" : "", red().count);
+        CATransition *t = [CATransition animation];
+        t.type = kCATransitionPush, t.subtype = kCATransitionFromLeft, t.duration = 1, t.speed = 0, t.timeOffset = 0.25;
+        t.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        if (after)
+            [holder replaceSubview:old with:new];
+        [holder.layer addAnimation:t forKey:nil];
+        if (!after)
+            [holder replaceSubview:old with:new];
+        pump(0.1);
+        printf(", on the way %.0f", red().count);
+        [holder.layer removeAllAnimations];
+        pump(0.1);
+        printf(", then %.0f\n", red().count);
+        [behind removeFromSuperview];
+        [holder removeFromSuperview];
+        pump(0.1);
+    }
     /* one that plays */
     NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(100, 80, 40, 40)], *red_one = [[RedView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)];
     holder.wantsLayer = YES;

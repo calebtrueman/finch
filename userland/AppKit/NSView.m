@@ -1636,33 +1636,93 @@ render_layer(NSView *view, CGContextRef cg, NSRect r, CGAffineTransform base)
 
 /*
  * A view whose own layer is in a transition (an app's, or -animator's for its subviews). Windows draw views, so what the
- * view and its subviews showed is a picture out of the window, taken when the transition is added, and what they are
- * now is drawn as ever; QuartzCore says how far each is moved and faded.
+ * view and its subviews showed is a picture, made when the transition is added, and what they are now is drawn as ever;
+ * QuartzCore says how far each is moved and faded.
+ *
+ * If nothing has changed since the window was drawn, the view draws the picture. If something has, that is too late: the
+ * picture is out of the window then, without what shows there with the view left out. (Where the view is translucent,
+ * and at its smooth edges, what is behind it stays in.)
  */
+static void draw_view_changed(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base);
+
 static char in_transition_key;
+static NSView *left_out;  /* not drawn */
+static BOOL picturing;    /* the drawing isn't the window's: what needs display still does */
 
 static CGImageRef
 layer_picture(CALayer *layer, CGRect *place)
 {
-    NSView *view = objc_getAssociatedObject(layer, &layer_owner_key);
+    NSView *view = objc_getAssociatedObject(layer, &layer_owner_key), *top = view;
     NSWindow *window = [view window];
-    if ([view layer] != layer || ![window isVisible] || [view isHiddenOrHasHiddenAncestor])
+    if (![NSThread isMainThread] || picturing || [view layer] != layer || ![window isVisible] || [view isHiddenOrHasHiddenAncestor])
         return NULL;
     CGContextRef cg = [window _finchCGContext];
     CGImageRef all = cg ? CGBitmapContextCreateImage(cg) : NULL;
     if (!all)
         return NULL;
-    CGFloat scale = [window backingScaleFactor];
+    CGFloat scale = [window backingScaleFactor], height = CGImageGetHeight(all);
     NSRect r = [view convertRect:[view visibleRect] toView:nil];
     CGRect pixels = CGRectIntegral(CGRectMake(r.origin.x * scale, r.origin.y * scale, r.size.width * scale, r.size.height * scale));
-    CGFloat height = CGImageGetHeight(all);
     pixels = CGRectIntersection(pixels, CGRectMake(0, 0, CGImageGetWidth(all), height));
-    CGImageRef part = CGRectIsEmpty(pixels) ? NULL
-                                            : CGImageCreateWithImageInRect(all, CGRectMake(pixels.origin.x, height - CGRectGetMaxY(pixels),
-                                                                                           pixels.size.width, pixels.size.height));
-    CGImageRelease(all);
+    size_t w = CGRectIsEmpty(pixels) ? 0 : (size_t)pixels.size.width, h = w ? (size_t)pixels.size.height : 0;
+    CGContextRef drawn = w ? CGBitmapContextCreate(NULL, w, h, CGBitmapContextGetBitsPerComponent(cg), 0, CGBitmapContextGetColorSpace(cg),
+                                                   CGBitmapContextGetBitmapInfo(cg))
+                           : NULL;
+    if (!drawn) {
+        CGImageRelease(all);
+        return NULL;
+    }
     *place = CGRectMake(pixels.origin.x / scale, pixels.origin.y / scale, pixels.size.width / scale, pixels.size.height / scale);
-    return part;
+    while ([top superview])
+        top = [top superview];
+    BOOL same = !NSIntersectsRect([window _finchDirtyRect], r) && !objc_getAssociatedObject(view, &in_transition_key);
+
+    CGContextScaleCTM(drawn, scale, scale);
+    CGContextTranslateCTM(drawn, -place->origin.x, -place->origin.y);
+    NSRect area = NSRectFromCGRect(*place);
+    picturing = YES;
+    left_out = same ? nil : view;
+    @try {
+        if (same)
+            draw_view_changed(view, drawn, [view convertRect:area fromView:nil], FinchViewToBase(view));
+        else
+            FinchViewDrawTree(top, drawn, area, NO);
+    } @finally {
+        picturing = NO;
+        left_out = nil;
+    }
+    CGImageRef picture = CGBitmapContextCreateImage(drawn);
+    if (!same && picture) {
+        /* (what is behind, and then what was shown over it: of that, only what differs) */
+        CGImageRef part = CGImageCreateWithImageInRect(all, CGRectMake(pixels.origin.x, height - CGRectGetMaxY(pixels), w, h));
+        CGImageRef behind = picture;
+        picture = NULL;
+        if (part && CGBitmapContextGetBitsPerPixel(drawn) == 32) {
+            CFDataRef under = CGDataProviderCopyData(CGImageGetDataProvider(behind));
+            CGContextSetBlendMode(drawn, kCGBlendModeCopy);
+            CGContextDrawImage(drawn, *place, part);
+            CGContextFlush(drawn);
+            size_t row = CGBitmapContextGetBytesPerRow(drawn), its = CGImageGetBytesPerRow(behind);
+            char *over = CGBitmapContextGetData(drawn);
+            for (size_t y = 0; under && over && y < h; y++) {
+                uint32_t *now = (uint32_t *)(void *)(over + y * row);
+                const uint32_t *before = (const uint32_t *)(const void *)(CFDataGetBytePtr(under) + y * its);
+                for (size_t x = 0; x < w; x++)
+                    if (now[x] == before[x])
+                        now[x] = 0;
+            }
+            if (under)
+                CFRelease(under);
+            picture = CGBitmapContextCreateImage(drawn);
+        } else {
+            picture = CGImageRetain(part);
+        }
+        CGImageRelease(behind);
+        CGImageRelease(part);
+    }
+    CGContextRelease(drawn);
+    CGImageRelease(all);
+    return picture;
 }
 
 /* What a view draws in, on the way: what comes in and goes out does so past its bounds. */
@@ -1674,8 +1734,6 @@ transition_changed(NSView *view)
     if (above)
         [above setNeedsDisplayInRect:NSInsetRect(f, -f.size.width, -f.size.height)];
 }
-
-static void draw_view_changed(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base);
 
 static BOOL
 draw_view_in_transition(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
@@ -1824,6 +1882,8 @@ static struct {
 static void
 draw_view(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
+    if (view == left_out)
+        return;
     static IMP own;
     SEL pass = @selector(_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:);
     if (!own)
@@ -1966,7 +2026,8 @@ draw_view_itself(NSView *view, CGContextRef cg, NSRect asked, NSRect shown, BOOL
         [NSGraphicsContext restoreGraphicsState];
         CGContextRestoreGState(cg);
     }
-    [view setNeedsDisplay:NO];
+    if (!picturing)
+        [view setNeedsDisplay:NO];
     render_layer(view, cg, shown, own);
 }
 

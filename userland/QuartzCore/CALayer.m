@@ -2232,14 +2232,8 @@ default_action(CALayer *l, NSString *key)
     CAAnimation *copy = [[anim copy] autorelease];
     if (![copy duration])
         [copy setDuration:[CATransaction animationDuration]];
-    FinchLayerLock();
-    CAAnimation *old = [[_animations[key] retain] autorelease];
-    if (old)
-        [_animationKeys removeObject:key];
-    [_animationKeys addObject:key];
-    _animations[key] = copy;
     if ([copy isKindOfClass:[CATransition class]] && !_superlayer && FinchCALayerPicture) {
-        /* (what the view showed last, before the changes that are about to show) */
+        /* (what the view showed last, before the changes that are about to show; the app's views may draw it, so not behind the lock) */
         CGRect place = CGRectZero;
         CGImageRef picture = FinchCALayerPicture(self, &place);
         if (picture)
