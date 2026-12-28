@@ -297,6 +297,67 @@ buffers(void)
     CVPixelBufferRelease(out);
 }
 
+/* Observers of a filter's inputs, and what a subclass says of its own. */
+@interface Watcher : NSObject
+@end
+@implementation Watcher
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    if ([path isEqualToString:@"outputImage"]) /* how often differs with what else changes */
+        return;
+    printf("  %s %s -> %s\n", path.UTF8String, [change[NSKeyValueChangeOldKey] description].UTF8String,
+           [change[NSKeyValueChangeNewKey] description].UTF8String);
+}
+@end
+
+@interface OwnFilter : CIFilter {
+    CIImage *inputImage;
+    NSNumber *inputSpeedRGB;
+}
+@property float inputLevel;
+@property(strong) CIVector *inputPlace;
+@end
+@implementation OwnFilter
++ (NSDictionary *)customAttributes
+{
+    return @{
+        kCIAttributeFilterDisplayName : @"Own",
+        @"inputLevel" : @{kCIAttributeDefault : @3, kCIAttributeMin : @1},
+        @"inputPlace" : @{kCIAttributeDisplayName : @"Where"},
+    };
+}
+- (CIImage *)outputImage { return nil; }
+@end
+
+static void
+observed(void)
+{
+    Watcher *watcher = [Watcher new];
+    CIFilter<CIColorControls> *f = [CIFilter colorControlsFilter];
+    for (NSString *key in @[ @"inputSaturation", @"inputContrast", @"contrast", @"outputImage" ])
+        [f addObserver:watcher forKeyPath:key options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew context:NULL];
+    [f setValue:@1.5 forKey:@"inputSaturation"];
+    [f setValue:@1.5 forKey:@"inputSaturation"];
+    [f setValue:@3 forKey:@"inputContrast"];
+    f.contrast = 2;
+    [f setValue:nil forKey:@"inputSaturation"];
+    for (NSString *key in @[ @"inputSaturation", @"inputContrast", @"contrast", @"outputImage" ])
+        [f removeObserver:watcher forKeyPath:key];
+
+    NSDictionary *about = [[OwnFilter new] attributes];
+    for (NSString *key in [about.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        id value = about[key];
+        if (![value isKindOfClass:[NSDictionary class]]) {
+            printf("  %s %s\n", key.UTF8String, [value isKindOfClass:[NSArray class]] ? "a list" : [value description].UTF8String);
+            continue;
+        }
+        printf("  %s:", key.UTF8String);
+        for (NSString *k in [[value allKeys] sortedArrayUsingSelector:@selector(compare:)])
+            printf(" %s=%s", k.UTF8String, [value[k] description].UTF8String);
+        printf("\n");
+    }
+}
+
 int
 main(void)
 {
@@ -482,6 +543,10 @@ main(void)
 
         printf("== pixel buffers\n");
         buffers();
+    }
+    @autoreleasepool {
+        printf("== observing and describing\n");
+        observed();
     }
     return 0;
 }

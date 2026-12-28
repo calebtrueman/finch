@@ -46,6 +46,8 @@ protocol_for_filter_name(NSString *name)
     return builtin_protocol(name);
 }
 
+static const CIFilterInput *input_named(const CIFilterDescription *d, NSString *key);
+
 @implementation CIFilter {
     NSMutableDictionary *_values;
     const CIFilterDescription *_desc;
@@ -205,16 +207,12 @@ class_for(NSString *name)
 - (BOOL)isEnabled { return _enabled; }
 - (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
 
-- (NSArray<NSString *> *)inputKeys
+/* A subclass's inputs: its input... properties and ivars. */
+static NSArray<NSString *> *
+inputs_of_class(Class whose)
 {
     NSMutableArray *keys = [NSMutableArray array];
-    if (_desc) {
-        for (size_t i = 0; i < sizeof _desc->inputs / sizeof _desc->inputs[0] && _desc->inputs[i].key; i++)
-            [keys addObject:@(_desc->inputs[i].key)];
-        return keys;
-    }
-    /* a subclass: its input... properties */
-    for (Class c = [self class]; c && c != [CIFilter class]; c = class_getSuperclass(c)) {
+    for (Class c = whose; c && c != [CIFilter class]; c = class_getSuperclass(c)) {
         unsigned n = 0;
         objc_property_t *props = class_copyPropertyList(c, &n);
         for (unsigned i = 0; i < n; i++) {
@@ -232,6 +230,48 @@ class_for(NSString *name)
         free(ivars);
     }
     return keys;
+}
+
+/* The class of a subclass's input, by its property's or ivar's type; numbers are NSNumbers. */
+static NSString *
+input_class(Class whose, NSString *key)
+{
+    NSString *type = nil;
+    objc_property_t property = class_getProperty(whose, key.UTF8String);
+    if (property) {
+        char *t = property_copyAttributeValue(property, "T");
+        type = t ? @(t) : nil;
+        free(t);
+    } else {
+        Ivar ivar = class_getInstanceVariable(whose, key.UTF8String);
+        type = ivar && ivar_getTypeEncoding(ivar) ? @(ivar_getTypeEncoding(ivar)) : nil;
+    }
+    if ([type hasPrefix:@"@\""] && type.length > 3)
+        return [type substringWithRange:NSMakeRange(2, type.length - 3)];
+    return type.length == 1 && ![type isEqualToString:@"@"] ? @"NSNumber" : nil;
+}
+
+/* The built-in filter a class is of; key-value observing makes a subclass of its own. */
+static const CIFilterDescription *
+description_of_class(Class c)
+{
+    for (; c && c != [CIFilter class]; c = class_getSuperclass(c)) {
+        const CIFilterDescription *d = ci_filter_description(@(class_getName(c)));
+        if (d)
+            return d;
+    }
+    return NULL;
+}
+
+- (NSArray<NSString *> *)inputKeys
+{
+    if (_desc) {
+        NSMutableArray *keys = [NSMutableArray array];
+        for (size_t i = 0; i < sizeof _desc->inputs / sizeof _desc->inputs[0] && _desc->inputs[i].key; i++)
+            [keys addObject:@(_desc->inputs[i].key)];
+        return keys;
+    }
+    return inputs_of_class([self class]);
 }
 
 - (NSArray<NSString *> *)outputKeys
@@ -273,20 +313,45 @@ default_value(const CIFilterInput *in)
     for (size_t i = 0; i < sizeof _desc->inputs / sizeof _desc->inputs[0] && _desc->inputs[i].key; i++) {
         id v = default_value(&_desc->inputs[i]);
         NSString *key = @(_desc->inputs[i].key);
-        if (v)
-            _values[key] = v;
-        else
-            [_values removeObjectForKey:key];
+        [self take:v forInput:key];
     }
+}
+
+/* An input's new value; whoever observes it or outputImage hears of it. */
+- (void)take:(id)value forInput:(NSString *)key
+{
+    [self willChangeValueForKey:key];
+    [self willChangeValueForKey:kCIOutputImageKey];
+    if (value)
+        _values[key] = value;
+    else
+        [_values removeObjectForKey:key];
+    [self didChangeValueForKey:kCIOutputImageKey];
+    [self didChangeValueForKey:key];
+}
+
+/* What take:forInput: tells about, setValue:forKey: need not. */
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
+{
+    const CIFilterDescription *d = description_of_class(self);
+    if (d && input_named(d, key))
+        return NO;
+    return [super automaticallyNotifiesObserversForKey:key];
+}
+
+/* A subclass's picture is made of its inputs. */
++ (NSSet<NSString *> *)keyPathsForValuesAffectingValueForKey:(NSString *)key
+{
+    NSSet *paths = [super keyPathsForValuesAffectingValueForKey:key];
+    if ([key isEqualToString:kCIOutputImageKey] && !description_of_class(self))
+        paths = [paths setByAddingObjectsFromArray:inputs_of_class(self)];
+    return paths;
 }
 
 - (void)setValue:(id)value forKey:(NSString *)key
 {
     if (_desc && input_named(_desc, key)) {
-        if (value)
-            _values[key] = value;
-        else
-            [_values removeObjectForKey:key];
+        [self take:value forInput:key];
         return;
     }
     if (!_desc && [key hasPrefix:@"input"]) {
@@ -341,14 +406,30 @@ default_value(const CIFilterInput *in)
 {
     NSMutableDictionary *a = [NSMutableDictionary dictionary];
     a[kCIAttributeFilterName] = _name ?: @"";
-    if (!_desc)
-        return [[self class] respondsToSelector:@selector(customAttributes)]
-                   ? ({
-                         NSMutableDictionary *m = [[[(id)[self class] customAttributes] mutableCopy] autorelease];
-                         m[kCIAttributeFilterName] = _name;
-                         m;
-                     })
-                   : a;
+    if (!_desc) {
+        /* a subclass: what its inputs are, and what it says of itself */
+        a[kCIAttributeFilterDisplayName] = a[kCIAttributeFilterName];
+        a[kCIAttributeFilterCategories] = @[];
+        for (NSString *key in [self inputKeys]) {
+            NSMutableDictionary *d = [NSMutableDictionary dictionary];
+            NSString *cls = input_class([self class], key);
+            d[kCIAttributeClass] = cls;
+            d[kCIAttributeDisplayName] = [key substringFromIndex:5];
+            if ([cls isEqualToString:@"CIImage"])
+                d[kCIAttributeType] = kCIAttributeTypeImage;
+            a[key] = d;
+        }
+        if ([[self class] respondsToSelector:@selector(customAttributes)]) {
+            NSDictionary *own = [(id)[self class] customAttributes];
+            for (NSString *key in own) {
+                if ([a[key] isKindOfClass:[NSMutableDictionary class]] && [own[key] isKindOfClass:[NSDictionary class]])
+                    [a[key] addEntriesFromDictionary:own[key]];
+                else if (![key isEqualToString:kCIAttributeFilterName])
+                    a[key] = own[key];
+            }
+        }
+        return a;
+    }
     a[kCIAttributeFilterDisplayName] = @(_desc->displayName);
     NSMutableArray *cats = [NSMutableArray array];
     for (int i = 0; i < 10 && _desc->categories[i]; i++)
@@ -702,8 +783,7 @@ set_colorspace(CIFilter *self, SEL _cmd, CGColorSpaceRef value)
 /* A filter's typed accessors, added to its class the first time they're called. */
 + (BOOL)resolveInstanceMethod:(SEL)sel
 {
-    NSString *name = NSStringFromClass(self);
-    const CIFilterDescription *d = ci_filter_description(name);
+    const CIFilterDescription *d = description_of_class(self);
     if (d) {
         BOOL setter;
         NSString *prop = property_from_selector(sel, &setter);
@@ -711,7 +791,7 @@ set_colorspace(CIFilter *self, SEL _cmd, CGColorSpaceRef value)
         if (!in && setter && prop.length > 1)
             in = input_for_property(d, [[[prop substringToIndex:1] uppercaseString] stringByAppendingString:[prop substringFromIndex:1]]);
         if (in) {
-            Protocol *protocol = protocol_for_filter_name(name);
+            Protocol *protocol = protocol_for_filter_name(@(d->name));
             objc_property_t property = property_in_protocol(protocol, prop.UTF8String);
             char *type = property ? property_copyAttributeValue(property, "T") : NULL;
             int k = property_kind(type);
