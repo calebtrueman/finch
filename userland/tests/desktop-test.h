@@ -39,15 +39,14 @@ click(double x, double y)
     post(FWS_EVENT_LEFT_UP, x, y);
 }
 
+/* Waits for something to be so: long, as an emulated system on a busy host is slow. */
 static BOOL
 until(BOOL (^done)(void))
 {
-    for (int i = 0; i < 300; i++) {
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:90]; end.timeIntervalSinceNow > 0; usleep(20000))
         if (done())
             return YES;
-        usleep(20000);
-    }
-    return NO;
+    return done();
 }
 
 /* The window of a process (0: any) that a block picks, while it's on the screen. */
@@ -149,8 +148,7 @@ start_desktop(const char *server_path)
     char *args[] = {(char *)server_path, "--headless", "--size", "800x600", "--scale", "2", NULL};
     if (posix_spawn(&server, server_path, NULL, NULL, args, environ))
         exit(1);
-    for (int i = 0; i < 200 && !FWSConnect(); i++)
-        usleep(20000);
+    until(^BOOL { return FWSConnect(); });
     FWSSetCursorVisible(false);
     return server;
 }

@@ -13,6 +13,7 @@
 #include "../../account-tools/account_tools.h"
 
 void FWSSetNight(bool on); /* (userland/CoreGraphics) */
+CGError CGSSetSecureEventInput(int connection, bool enabled);
 
 enum { kStrip = 24, kSheet = 380, kPad = 28, kPerson = 44, kSeen = 6 };
 
@@ -181,9 +182,16 @@ fill(NSRect r)
 - (id)accessibilityValue { return _time; }
 @end
 
+/* What is typed while a password is checked waits for the answer. */
 @interface ScreenWindow : NSWindow
+@property (copy) BOOL (^held)(NSEvent *event);
 @end
 @implementation ScreenWindow
+- (void)sendEvent:(NSEvent *)event
+{
+    if (event.type != NSEventTypeKeyDown || !_held(event))
+        [super sendEvent:event];
+}
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
@@ -212,6 +220,7 @@ fill(NSRect r)
     NSDateFormatter *_clock;
     NSTimer *_tick;
     dispatch_queue_t _work; /* checks and the first account, one at a time */
+    NSMutableArray<NSEvent *> *_held;
     BOOL _busy, _accountTyped, _computerTyped, _capsLock;
     NSString *_said;
 }
@@ -223,6 +232,7 @@ fill(NSRect r)
         _work = dispatch_queue_create("org.finch.loginwindow.work", DISPATCH_QUEUE_SERIAL);
         _looking = dispatch_queue_create("org.finch.loginwindow.look", DISPATCH_QUEUE_SERIAL);
         _looks = [NSMutableDictionary dictionary];
+        _held = [NSMutableArray array];
     }
     return self;
 }
@@ -231,6 +241,8 @@ fill(NSRect r)
 {
     NSRect screen = [[NSScreen mainScreen] frame];
     _window = [[ScreenWindow alloc] initWithContentRect:screen styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    __weak LoginScreen *me = self;
+    _window.held = ^(NSEvent *event) { return [me hold:event]; };
     _window.title = _system->unlocking ? @"Lock" : @"Login Window";
     _window.releasedWhenClosed = NO;
     _window.opaque = NO;
@@ -430,8 +442,13 @@ fill(NSRect r)
 - (void)look:(double)wait
 {
     NSString *name = _list ? _people[_list.chosen][@"name"] : nil;
-    if (!name || !_system->look)
+    if (!_system->look)
         return;
+    if (!name) { /* (not that of whoever was passed on the way here) */
+        if (_list)
+            [self wear:-1];
+        return;
+    }
     if (_looks[name])
         return [self wear:_looks[name].intValue];
     const struct login_system *system = _system;
@@ -485,9 +502,32 @@ fill(NSRect r)
     [self look:0];
 }
 
+/* (in the order typed: a key that comes before the held ones are dealt with waits behind them) */
+- (BOOL)hold:(NSEvent *)event
+{
+    if (!_busy && !_held.count)
+        return NO;
+    [_held addObject:event];
+    return YES;
+}
+
+- (void)typeHeld
+{
+    while (!_busy && _held.count) {
+        NSArray<NSEvent *> *typed = [_held copy];
+        [_held removeAllObjects];
+        for (NSEvent *event in typed)
+            [_window sendEvent:event]; /* (held again, if one before it was a Return) */
+    }
+}
+
 - (void)setBusy:(BOOL)busy
 {
     _busy = busy;
+    /* what's typed meanwhile is likely a password too */
+    CGSSetSecureEventInput(0, busy || [[_window firstResponder] isKindOfClass:[SecretField class]]);
+    if (!busy)
+        dispatch_async(dispatch_get_main_queue(), ^{ [self typeHeld]; }); /* (once the keyboard is where it belongs) */
     _password.enabled = _again.enabled = _list.enabled = !busy;
     _go.enabled = _restart.enabled = _shutDown.enabled = _who.enabled = !busy;
     for (NSTextField *f in _full ? @[ _full, _account, _computer ] : @[])
@@ -527,6 +567,7 @@ fill(NSRect r)
         dispatch_async(dispatch_get_main_queue(), ^{
             [password clear];
             if (answer == LOGIN_YES) {
+                [self->_held removeAllObjects];
                 [self->_window orderOut:nil];
                 system->begin(name);
                 free(name);

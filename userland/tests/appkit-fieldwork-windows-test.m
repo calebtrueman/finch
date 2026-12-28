@@ -21,6 +21,7 @@ bool FWSConnect(void);
 void FWSPostEvent(const FWSEvent *e);
 CGImageRef FWSCopyScreenImage(void);
 void FWSSetCursorVisible(bool v);
+bool FWSGetInputState(FWSInputState *st);
 
 static NSString *folder;
 static NSMutableArray<dispatch_block_t> *steps;
@@ -37,12 +38,22 @@ show(const char *what, NSWindow *w)
    takes to get to it (in an emulated guest that can be more than a double click's half second). */
 static double event_time;
 
+/* Once the server has answered, what it was sent before is dealt with, and the event it made of that is
+   here: the application has it before the next step, however slow the two are. */
+static void
+arrived(void)
+{
+    FWSInputState st;
+    FWSGetInputState(&st);
+}
+
 /* A pointer event at a point of the screen, y up as AppKit has it. */
 static void
 post(uint32_t type, double x, double y, uint64_t modifiers)
 {
     FWSEvent e = {.type = type, .screen_x = x, .screen_y = 600 - y, .modifiers = modifiers, .timestamp = event_time};
     FWSPostEvent(&e);
+    arrived();
 }
 
 static void
@@ -146,7 +157,7 @@ main(int argc, char **argv)
     char *sargs[] = {argv[1], "--headless", "--size", "800x600", "--scale", "2", NULL};
     if (posix_spawn(&server, argv[1], NULL, NULL, sargs, environ))
         return 1;
-    for (int i = 0; i < 200 && !FWSConnect(); i++)
+    for (int i = 0; i < 6000 && !FWSConnect(); i++)
         usleep(20000);
     @autoreleasepool {
         folder = argc > 2 ? @(argv[2]) : nil;
@@ -205,6 +216,7 @@ main(int argc, char **argv)
         step(^{
           FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 53, .length = 1, .characters = {0x1b}, .unmodified = {0x1b}};
           FWSPostEvent(&e);
+          arrived();
         });
         step(^{ post(FWS_EVENT_LEFT_UP, x - 100, y - 90, 0); });
         step(^{ show("escaped", a); });

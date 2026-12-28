@@ -334,7 +334,7 @@ main(int argc, char **argv)
     printf("  its place: %d\n", claim(lid, FWS_ROLE_LOCK));
     uint32_t cover = painted(lid, (FWSRect){0, 0, 800, 600}, 0, 0xff00ff00);
     request(lid, FWS_MAKE_KEY, cover, NULL, 0);
-    state(lid);
+    heard("lock, of what was typed before it was there", lid);
     /* the app tries to get in front, take the keyboard and see */
     FWSInt high = {2000}, me = {1003};
     request(app, FWS_SET_LEVEL, red, &high, sizeof high);
@@ -364,6 +364,7 @@ main(int argc, char **argv)
     clear(bar);
     request(login, FWS_UNLOCK, 0, NULL, 0);
     printf("  the login window does: flags %u\n", state(login).flags);
+    heard("app, of what was typed when there was no lock", app);
     FWSInputState after = state(app);
     printf("  the app is active %d, its window shows: %06x\n", after.active_pid == 1003, pixel(login, false, 480, 380));
     clear(app);

@@ -203,7 +203,13 @@ time, where the Instrument Bar will have them. In the middle is one sheet of sla
 - **Restart** and **Shut Down**.
 
 The screen is in the chosen person's own appearance, Day or Night, and the desktop under it too. A
-process that has become that person reads the setting, so root opens no file of theirs.
+process that has become that person reads the setting, so root opens no file of theirs. For "Other User…"
+it's the system's own.
+
+What is typed isn't lost to a slow system. Keys pressed while a password is checked wait for the answer
+(after a refusal they're typed in the emptied field, after a login they're forgotten), and those pressed
+at a locked screen before the lock has a window wait in the window server for it. Both count as a password,
+so no other app sees them.
 
 Everything can be reached with Tab, whatever the keyboard settings say, and what has the
 keyboard has an accent ring. A system with no account yet has the first account's form

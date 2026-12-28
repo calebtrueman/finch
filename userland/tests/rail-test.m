@@ -76,11 +76,12 @@ rail_window(FWSWindowInfo *out)
     return find(^BOOL(const FWSWindowInfo *w) { return w->pid == rail && w->frame.width == 48; }, out);
 }
 
+/* The name shown, once it's at `want` (0: once there's none). */
 static void
-show_label(const char *when)
+show_label(const char *when, double want)
 {
-    FWSWindowInfo w;
-    usleep(250000);
+    __block FWSWindowInfo w;
+    until(^BOOL { return label(&w) ? w.frame.y + w.frame.height / 2 == want : !want; });
     if (label(&w))
         printf("%s: a name beside the Rail at %g, centred on %g\n", when, w.frame.x, w.frame.y + w.frame.height / 2);
     else
@@ -135,19 +136,19 @@ main(int argc, char **argv)
 
         printf("-- names\n");
         post(FWS_EVENT_MOUSE_MOVED, 24, item(0, 2));
-        show_label("on One");
+        show_label("on One", item(0, 2));
         picture(@"2026-12-27-fieldwork-rail-hover.png");
         post(FWS_EVENT_MOUSE_MOVED, 24, item(1, 2));
-        show_label("on Three");
+        show_label("on Three", item(1, 2));
         post(FWS_EVENT_MOUSE_MOVED, 24, item(2, 2));
-        show_label("on Two");
+        show_label("on Two", item(2, 2));
         post(FWS_EVENT_MOUSE_MOVED, 24, 44);
-        show_label("on the mark");
+        show_label("on the mark", 46);
         post(FWS_EVENT_MOUSE_MOVED, 24, 400);
-        show_label("on nothing");
+        show_label("on nothing", 0);
         post(FWS_EVENT_MOUSE_MOVED, 24, item(0, 2));
         post(FWS_EVENT_MOUSE_MOVED, 500, 400);
-        show_label("off the Rail");
+        show_label("off the Rail", 0);
 
         printf("-- clicks\n");
         click(24, 400);
@@ -186,7 +187,7 @@ main(int argc, char **argv)
         wait_pins(@"Two One Gone", "Three dragged away");
         drag(24, item(0, 2), 300, 300, nil);
         wait_pins(@"One Gone", "Two dragged away");
-        show_label("afterwards");
+        show_label("afterwards", 0);
 
         printf("-- full screen\n");
         FWSWindowInfo w = {0};
@@ -213,7 +214,7 @@ main(int argc, char **argv)
         waitpid(p2, NULL, 0);
         usleep(400000);
         post(FWS_EVENT_MOUSE_MOVED, 24, item(1, 1));
-        show_label("where Two was");
+        show_label("where Two was", 0);
         kill(p1, SIGTERM);
         waitpid(p1, NULL, 0);
         usleep(400000);

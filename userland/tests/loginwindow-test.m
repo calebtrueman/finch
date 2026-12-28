@@ -107,12 +107,16 @@ screen(int people, const char *file)
 static NSString *file;
 static NSUInteger read_already;
 
-/* What the screen has asked of the system since the last time, once there is something. */
+/* What the screen has asked of the system since the last time, once a line begins with `last`. */
 static void
-asked(const char *when)
+asked(const char *when, NSString *last)
 {
-    until(^BOOL { return [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL].length > read_already; });
-    usleep(100000);
+    until(^BOOL {
+      NSString *all = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+      NSRange line = all.length > read_already ? [[@"\n" stringByAppendingString:[all substringFromIndex:read_already]]
+                                                     rangeOfString:[@"\n" stringByAppendingString:last]] : NSMakeRange(NSNotFound, 0);
+      return line.location != NSNotFound && [all hasSuffix:@"\n"];
+    });
     NSString *now = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL] ?: @"";
     printf("%s: %s", when, now.length > read_already ? [now substringFromIndex:read_already].UTF8String : "nothing\n");
     read_already = now.length;
@@ -145,28 +149,40 @@ secure(void)
     return FWSGetInputState(&st) && (st.flags & FWS_INPUT_SECURE);
 }
 
+/* The screen below the strip, whose clock goes on. */
 static NSData *
-pixels(void)
+pixels(size_t *row)
 {
-    usleep(400000);
     CGImageRef im = FWSCopyScreenImage();
+    size_t bytes = CGImageGetBytesPerRow(im);
     NSData *d = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(im)));
     CGImageRelease(im);
-    return d;
+    if (row)
+        *row = bytes;
+    return [d subdataWithRange:NSMakeRange(48 * bytes, d.length - 48 * bytes)];
 }
 
-/* Whether what the server draws, and the sheet over it, are Night's. */
+/* Whether what the server draws, and the sheet over it, are Night's, once they're as they should be. */
 static void
-night(const char *when)
+night(const char *when, BOOL want)
 {
-    usleep(400000);
-    CGImageRef im = FWSCopyScreenImage();
-    NSData *d = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(im)));
-    const uint8_t *p = d.bytes;
-    size_t row = CGImageGetBytesPerRow(im);
-    printf("%s: the desktop is %s, the sheet %s\n", when, p[1190 * row + 40] < 128 ? "Night's" : "Day's",
-           p[600 * row + (420 + 20) * 4] < 128 ? "Night's" : "Day's");
-    CGImageRelease(im);
+    __block BOOL desk = NO, sheet = NO;
+    until(^BOOL {
+      size_t row;
+      NSData *d = pixels(&row);
+      const uint8_t *p = d.bytes;
+      desk = p[(1190 - 48) * row + 40] < 128, sheet = p[(600 - 48) * row + (420 + 20) * 4] < 128;
+      return desk == want && sheet == want;
+    });
+    printf("%s: the desktop is %s, the sheet %s\n", when, desk ? "Night's" : "Day's", sheet ? "Night's" : "Day's");
+}
+
+/* Whether secure input is on, once it's as it should be. */
+static BOOL
+secure_is(BOOL want)
+{
+    until(^BOOL { return secure() == want; });
+    return secure();
 }
 
 static pid_t
@@ -200,51 +216,70 @@ main(int argc, char **argv)
         pid_t login = start_screen(3);
         picture(@"login.png");
         enter();
+        /* the field with nothing in it, then with eight characters: seven don't look like that */
+        NSData *none = pixels(NULL);
         type(@"iiiiiiii");
-        NSData *thin = pixels();
+        key(51, 0x7f, 0);
+        __block NSData *last = none;
+        NSData * (^settled)(NSData *) = ^(NSData *not) { /* (and stays that for half a second) */
+          __block int same = 0;
+          until(^BOOL {
+            usleep(80000);
+            NSData *now = pixels(NULL);
+            same = [now isEqual:last] && ![now isEqual:not] ? same + 1 : 0;
+            last = now;
+            return same == 5;
+          });
+          return last;
+        };
+        NSData *seven = settled(none);
+        type(@"i");
+        NSData *thin = settled(seven);
         key(53, 0x1b, 0);
+        settled(thin);
         type(@"WWWWWWWW");
-        printf("two passwords of a length look the same: %d\n", [pixels() isEqual:thin]);
+        printf("two passwords of a length look the same: %d\n", until(^BOOL { return [pixels(NULL) isEqual:thin]; }));
         picture(@"login-typed.png");
         enter();
-        asked("a wrong password");
+        asked("a wrong password", @"check");
+        secure_is(YES);
         usleep(400000);
         picture(@"login-refused.png");
-        printf("after it: secure input %d\n", secure());
+        printf("after it: secure input %d\n", secure_is(YES));
         type(@"correct horse batterie");
         key(51, 0x7f, 0), key(51, 0x7f, 0);
         type(@"y");
         key(125, 0xF701, 0); /* down: another person, and nothing of what was typed for the first */
         type(@"éx");
         enter();
-        asked("the second person, with what was typed for them only");
+        asked("the second person, with what was typed for them only", @"check");
         usleep(400000);
         type(@(kRight));
         enter();
-        asked("an account that can't log in");
+        asked("an account that can't log in", @"check");
         usleep(400000);
         picture(@"login-closed.png");
-        night("the second person");
+        night("the second person", YES);
         key(125, 0xF701, 0), key(125, 0xF701, 0); /* down twice: someone who isn't listed */
-        night("someone else, after a person of Day");
+        night("someone else, after a person of Day", NO);
         type(@"heron");
         tab();
         type(@"wrong again");
-        printf("the other account's password: secure input %d\n", secure());
+        printf("the other account's password: secure input %d\n", secure_is(YES));
         enter();
-        asked("an account that isn't listed");
+        asked("an account that isn't listed", @"check");
         usleep(400000);
         picture(@"login-other.png");
         key(48, 0x19, NSEventModifierFlagShift); /* back to the name, and up to the people */
         key(126, 0xF700, 0), key(126, 0xF700, 0);
         usleep(200000);
-        printf("a listed person again: secure input %d\n", secure());
+        printf("a listed person again: secure input %d\n", secure_is(YES));
         tab(), tab();
         usleep(200000);
-        printf("the keyboard is a button's: secure input %d\n", secure());
+        printf("the keyboard is a button's: secure input %d\n", secure_is(NO));
         picture(@"login-focus.png");
         key(49, ' ', 0);
-        asked("its button, by the keyboard");
+        asked("its button, by the keyboard", @"restart");
         usleep(400000);
         picture(@"login-power.png");
         tab();                        /* Shut Down, then the people */
@@ -255,7 +290,7 @@ main(int argc, char **argv)
         tab();
         type(@(kRight));
         enter();
-        asked("the first person, chosen with the keyboard");
+        asked("the first person, chosen with the keyboard", @"begin");
         int status = 0;
         waitpid(login, &status, 0);
         printf("the login window is done: %d, windows left %d\n", WIFEXITED(status) && !WEXITSTATUS(status),
@@ -265,16 +300,15 @@ main(int argc, char **argv)
         picture(@"lock.png");
         type(@"no");
         enter();
-        asked("the lock, a wrong password");
-        usleep(400000);
+        asked("the lock, a wrong password", @"check");
         key(53, 0x1b, 0);
         key(12, 'q', NSEventModifierFlagCommand);
         key(13, 'w', NSEventModifierFlagCommand);
         usleep(300000);
-        printf("Escape, Command-Q and Command-W: it's still there %d\n", waitpid(login, NULL, WNOHANG) == 0 && secure());
+        printf("Escape, Command-Q and Command-W: it's still there %d\n", waitpid(login, NULL, WNOHANG) == 0 && secure_is(YES));
         type(@(kRight));
         enter();
-        asked("the right one");
+        asked("the right one", @"begin");
         waitpid(login, &status, 0);
 
         login = 0;
@@ -288,7 +322,7 @@ main(int argc, char **argv)
         type(@"Robin Example");
         tab(), tab();
         type(@"short");
-        printf("in the password's field: secure input %d\n", secure());
+        printf("in the password's field: secure input %d\n", secure_is(YES));
         enter();
         usleep(500000);
         picture(@"first-short.png");
@@ -304,12 +338,15 @@ main(int argc, char **argv)
         usleep(300000);
         picture(@"first-filled.png");
         enter();
-        asked("the first account");
+        asked("the first account", @"create");
         usleep(600000);
         picture(@"first-made.png");
+        type(@"no, this is it:");
+        enter();
+        /* typed on while it's being checked: for the field, once it's refused */
         type(@(kRight));
         enter();
-        asked("its login");
+        asked("its login, typed on while a wrong one was checked", @"begin");
         waitpid(login, &status, 0);
 
         kill(server, SIGTERM);

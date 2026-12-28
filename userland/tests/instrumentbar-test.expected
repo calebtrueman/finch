@@ -42,7 +42,8 @@ OK: One is active
 One doesn't answer: 1
 asked of the login window: 0
 it quits after all: 1
-Tab, Space and the fourth: it asks 1
+Tab and Space: its menu 1, Escape: gone 1, the launcher is there 1
+Space and the fourth: it asks 1
 One quits: 1, asked of the login window: 2
 -- the keyboard's ways
 One again: One is active

@@ -22,5 +22,6 @@ begin robin
 no account yet: the form shows 1
 in the password's field: secure input 1
 the first account: create "Robin Example" as robinexample on "Robin Example’s Finch", the password right
-its login: check robinexample: 21 bytes, right
+its login, typed on while a wrong one was checked: check robinexample: 15 bytes, wrong
+check robinexample: 21 bytes, right
 begin robinexample

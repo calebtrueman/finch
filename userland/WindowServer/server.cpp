@@ -28,6 +28,7 @@
 #include "include/core/SkSurface.h"
 #include <algorithm>
 #include <arpa/inet.h>
+#include <deque>
 #include <errno.h>
 #include <stdarg.h>
 #include <fcntl.h>
@@ -856,6 +857,26 @@ static uint8_t keys_down[16];
 static double last_input;
 static uint32_t input_counts[32];
 
+/* What is typed at a locked screen before the lock has a window to take it: that window's, once it's
+   key, and nobody's if the lock ends first. */
+static std::deque<FWSEvent> held_keys;
+
+static void
+forget_held_keys(void)
+{
+    for (FWSEvent &e : held_keys)
+        memset_s(&e, sizeof e, 0, sizeof e);
+    held_keys.clear();
+}
+
+static void
+hold_key(FWSEvent e)
+{
+    if (held_keys.size() < 512)
+        held_keys.push_back(e);
+    memset_s(&e, sizeof e, 0, sizeof e);
+}
+
 static void
 handle_input(FWSEvent e)
 {
@@ -936,6 +957,8 @@ handle_input(FWSEvent e)
     }
     if (key_window && windows.count(key_window))
         deliver(windows[key_window], e);
+    else if (locked && e.type != FWS_EVENT_FLAGS_CHANGED)
+        hold_key(e);
 }
 
 #pragma mark - The session
@@ -997,6 +1020,7 @@ set_locked(bool on)
         locked = true;
     } else {
         locked = false;
+        forget_held_keys();
         capture_window = 0, buttons_down = 0;
         key_window = windows.count(key_unlocked) ? key_unlocked : 0;
         bool there = false;
@@ -1176,6 +1200,9 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             /* (as on macOS, a nonactivating panel takes the keyboard and leaves the app active) */
             if (!(w->flags & FWS_WINDOW_NONACTIVATING))
                 set_active(c->pid);
+            for (const FWSEvent &e : held_keys)
+                deliver(w, e);
+            forget_held_keys();
         }
         break;
     case FWS_ACTIVATE_APP:

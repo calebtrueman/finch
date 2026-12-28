@@ -18,6 +18,8 @@
 #import <IOKit/ps/IOPSKeys.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <SystemConfiguration/SystemConfiguration.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
 
 @interface Typed : NSView
 @end
@@ -33,6 +35,7 @@
 @end
 
 bool FWSClaimRole(int32_t role);
+size_t FWSListClients(int32_t *pids, size_t room);
 void FWSSetSession(uid_t uid, bool open);
 void FWSUnlock(void);
 void FWSSetEventHandler(void (*callback)(const FWSEvent *e, void *info), void *info);
@@ -141,6 +144,22 @@ status_of(pid_t p)
     return WIFEXITED(st) ? WEXITSTATUS(st) : -2;
 }
 
+/* How long the bar waits for an app that is asked to quit, from its next start: a minute, or when the test
+   has one that won't answer, less. */
+static pid_t
+start_bar(pid_t had, NSString *path, double patience)
+{
+    if (had) {
+        kill(had, SIGKILL);
+        waitpid(had, NULL, 0);
+    }
+    NSString *file = [home stringByAppendingPathComponent:@"Library/Preferences/org.finch.InstrumentBar.plist"];
+    [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ], @"QuitTimeout" : @(patience)} writeToFile:file atomically:YES];
+    pid_t bar = start(path);
+    until(^BOOL { return window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
+    return bar;
+}
+
 /* The menu bar's window of an app, once it's as wide as it should be. */
 static void
 show_menus(pid_t pid, BOOL whole, const char *when)
@@ -170,11 +189,17 @@ login_window_event(const FWSEvent *e, void *info)
 static int
 request_after(double seconds)
 {
-    for (int i = 0; i < seconds * 50 && !requested; i++)
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds]; !requested && end.timeIntervalSinceNow > 0;)
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
     int r = requested;
     requested = 0;
     return r;
+}
+
+static BOOL
+window_of_alert(pid_t bar, FWSWindowInfo *out)
+{
+    return find(^BOOL(const FWSWindowInfo *w) { return w->pid == bar && w->level != NSMainMenuWindowLevel - 1 && w->level < NSPopUpMenuWindowLevel; }, out);
 }
 
 /* The bar's question or answer, once it's the window with the keyboard. */
@@ -184,7 +209,7 @@ alert_shown(pid_t bar)
     BOOL ok = until(^BOOL {
       FWSInputState st;
       return FWSGetInputState(&st) && st.active_pid == bar &&
-             find(^BOOL(const FWSWindowInfo *w) { return w->pid == bar && w->level != NSMainMenuWindowLevel - 1 && w->level < NSPopUpMenuWindowLevel; }, NULL);
+             window_of_alert(bar, NULL);
     });
     usleep(400000);
     return ok;
@@ -231,18 +256,25 @@ main(int argc, char **argv)
         pid_t events = 0;
         if (posix_spawn(&events, argv[4], NULL, NULL, ae, environ))
             return 1;
+        /* (launchd has its name there before any app; an app that looks for it too early gets no events) */
+        const char *name = service;
+        until(^BOOL {
+          mach_port_t port = MACH_PORT_NULL;
+          BOOL there = bootstrap_look_up(bootstrap_port, name, &port) == KERN_SUCCESS;
+          if (there)
+              mach_port_deallocate(mach_task_self(), port);
+          return there;
+        });
         NSString *one = make_app(@"One"), *two = make_app(@"Two");
         make_app(@"Three");
         NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences"];
-        [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ], @"QuitTimeout" : @3}
-            writeToFile:[prefs stringByAppendingPathComponent:@"org.finch.InstrumentBar.plist"] atomically:YES];
         [@{@"Pinned" : @[ one, two ]} writeToFile:[prefs stringByAppendingPathComponent:@"org.finch.Rail.plist"] atomically:YES];
 
         printf("-- the bar\n");
         pid_t p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
         shown(@"One");
         show_menus(p1, YES, "no bar yet");
-        pid_t bar = start(bar_path);
+        pid_t bar = start_bar(0, bar_path, 60);
         show_menus(p1, NO, "the bar came");
         __block FWSWindowInfo w = {0};
         BOOL there = until(^BOOL { return find(^BOOL(const FWSWindowInfo *x) { return !strcmp(x->title, "Instrument Bar"); }, &w); });
@@ -399,46 +431,55 @@ main(int argc, char **argv)
         wait_active(@"One", "OK");
         [NSFileManager.defaultManager removeItemAtPath:refusal error:NULL];
 
+        bar = start_bar(bar, bar_path, 3);
         kill(p1, SIGSTOP);
         log_out();
-        sleep(3);
+        /* (the question is the one alert, this the other) */
+        until(^BOOL { return !window_of_alert(bar, NULL); });
         printf("One doesn't answer: %d\n", alert_shown(bar));
         picture(@"2026-12-27-fieldwork-logout-silent.png");
         printf("asked of the login window: %d\n", request_after(1));
         kill(p1, SIGCONT); /* (and now it does) */
         printf("it quits after all: %d\n", ended(p1));
         key("\r", 36);
-        usleep(500000);
+        bar = start_bar(bar, bar_path, 60);
 
         p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
         shown(@"One");
+        until(^BOOL { return [active() isEqualToString:@"One"]; });
         click(30, 12);
         until(^BOOL { return launcher(); });
         key("\t", 48);
         usleep(200000);
         picture(@"2026-12-27-fieldwork-logout-focus.png");
         key(" ", 49);
-        usleep(600000);
+        BOOL (^its_menu)(void) = ^BOOL {
+          return find(^BOOL(const FWSWindowInfo *x) { return x->pid == bar && x->level == NSPopUpMenuWindowLevel && strcmp(x->title, "Launcher"); }, NULL);
+        };
+        BOOL opened = until(its_menu);
+        usleep(300000);
         picture(@"2026-12-27-fieldwork-logout-menu.png");
-        for (int i = 0; i < 4; i++) {
-            FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = 125, .length = 1, .characters = {NSDownArrowFunctionKey},
-                          .unmodified = {NSDownArrowFunctionKey}};
-            FWSPostEvent(&e);
-            e.type = FWS_EVENT_KEY_UP;
-            FWSPostEvent(&e);
-            usleep(50000);
+        key("\x1b", 53);
+        printf("Tab and Space: its menu %d, Escape: gone %d, the launcher is there %d\n", opened, until(^BOOL { return !its_menu(); }), launcher());
+        /* all at once: what's typed before the menu is there is the menu's */
+        FWSEvent typed[6] = {{.key_code = 49, .characters = {' '}, .unmodified = {' '}},
+                             {.key_code = 125, .characters = {NSDownArrowFunctionKey}, .unmodified = {NSDownArrowFunctionKey}}};
+        typed[2] = typed[3] = typed[4] = typed[1];
+        typed[5] = (FWSEvent){.key_code = 36, .characters = {'\r'}, .unmodified = {'\r'}};
+        for (int i = 0; i < 6; i++) {
+            typed[i].length = 1;
+            typed[i].type = FWS_EVENT_KEY_DOWN;
+            FWSPostEvent(&typed[i]);
+            typed[i].type = FWS_EVENT_KEY_UP;
+            FWSPostEvent(&typed[i]);
         }
+        printf("Space and the fourth: it asks %d\n", alert_shown(bar));
         key("\r", 36);
-        printf("Tab, Space and the fourth: it asks %d\n", alert_shown(bar));
-        key("\r", 36);
-        printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(10));
+        printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(120));
 
         printf("-- the keyboard's ways\n");
         /* (a real session is there before its bar) */
-        kill(bar, SIGKILL);
-        waitpid(bar, NULL, 0);
-        bar = start(bar_path);
-        until(^BOOL { return window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
+        bar = start_bar(bar, bar_path, 60);
         usleep(500000);
         p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
         shown(@"One");
@@ -451,7 +492,7 @@ main(int argc, char **argv)
         };
         FWSInputState now;
         q(NSEventModifierFlagCommand | NSEventModifierFlagControl);
-        printf("Control-Command-Q: asked of the login window: %d, locked %d\n", request_after(5),
+        printf("Control-Command-Q: asked of the login window: %d, locked %d\n", request_after(120),
                FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
         usleep(300000);
         picture(@"2026-12-27-fieldwork-lock-covered.png");
@@ -467,7 +508,7 @@ main(int argc, char **argv)
         idle(0);
         printf("left alone, set to never: asked of the login window: %d\n", request_after(9));
         idle(2);
-        printf("set to two seconds: asked of the login window: %d, locked %d\n", request_after(15),
+        printf("set to two seconds: asked of the login window: %d, locked %d\n", request_after(120),
                FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
         idle(0);
         FWSUnlock();
@@ -477,10 +518,18 @@ main(int argc, char **argv)
         key("\x1b", 53);
         wait_active(@"One", "Escape");
         pid_t quiet = start([make_app(@"Quiet") stringByAppendingPathComponent:@"Contents/MacOS/Quiet"]);
-        sleep(2);
+        /* it's an app of the session once the window server knows it */
+        until(^BOOL {
+          int32_t clients[256];
+          size_t n = FWSListClients(clients, 256);
+          for (size_t i = 0; i < MIN(n, 256); i++)
+              if (clients[i] == quiet)
+                  return YES;
+          return NO;
+        });
         printf("Quiet has no window: %d, and runs: %d\n", !find(^BOOL(const FWSWindowInfo *x) { return x->pid == quiet; }, NULL), runs(quiet));
         q(NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
-        printf("with Option: One quits %d, Quiet %d, asked of the login window: %d\n", ended(p1), ended(quiet), request_after(10));
+        printf("with Option: One quits %d, Quiet %d, asked of the login window: %d\n", ended(p1), ended(quiet), request_after(120));
 
         FWSSetSession(getuid(), false);
         printf("the session ends, the bar with %d, the Rail with %d\n", status_of(bar), status_of(rail));

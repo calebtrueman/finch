@@ -28,6 +28,7 @@ the lock
   app:
   watcher:
   its place: 1
+  lock, of what was typed before it was there: key key
   the screen: 00ff00, and what a capture gets of the app's window ff0000, of the lock 000000
   a click: the lock 1
   lock: key
@@ -37,6 +38,7 @@ the lock
   app:
   another has its place: 1
   the login window does: flags 3
+  app, of what was typed when there was no lock:
   the app is active 1, its window shows: ff0000
   app: key
 an app asks to log out
