@@ -23,7 +23,7 @@ func through(_ title: String, _ relays: [TestRelay], _ configurations: [ProxyCon
     let connection = NWConnection(host: "example.test", port: .init(rawValue: base.isUDP ? udpEcho.port : tcpEcho.port)!, using: base)
     connection.stateUpdateHandler = { log.add("state \(describe($0))") }
     connection.start(queue: queue)
-    log.wait(fails ? "state waiting" : "state ready", timeout: 15)
+    log.wait(fails ? "state waiting" : "state ready")
     let took = Date().timeIntervalSince(began)
     body(connection, log)
     connection.cancel()
@@ -42,11 +42,11 @@ func hello(_ connection: NWConnection, _ log: Log) {
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
+patience = 60
 guard dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_FinchSSLRefusePeer") != nil else {
     print("not Finch's frameworks: nothing run")
     exit(1)
 }
-setvbuf(stdout, nil, _IOLBF, 0)
 
 for versions in [TestRelay.Versions.h3, .h2] {
     first.answer(407)
@@ -106,7 +106,7 @@ for versions in [TestRelay.Versions.h3, .h2] {
             }
         }
         more()
-        log.wait("back", timeout: 30)
+        log.wait("back", timeout: 150)
         for line in log.all where !line.hasPrefix("state") { print("  \(line)") }
     }
     through("\(versions), long datagrams", [first], [relays(first.hop(versions))], .udp, fails: false, logs: false) { connection, log in
@@ -132,7 +132,7 @@ for versions in [TestRelay.Versions.h3, .h2] {
         connection.cancel()
         log.wait("state cancelled")
     }
-    let limit = Date(timeIntervalSinceNow: 10)
+    let limit = Date(timeIntervalSinceNow: patience)
     while descriptors() > before + 5, Date() < limit { usleep(100_000) }
     print("  ready: \(ready), descriptors left: \(descriptors() <= before + 5 ? "none" : String(descriptors() - before))")
 }

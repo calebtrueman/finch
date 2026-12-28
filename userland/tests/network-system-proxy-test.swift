@@ -9,6 +9,7 @@ import Network
 @_silgen_name("test_system_proxies") func systemProxies(_ settings: CFDictionary?)
 
 setvbuf(stdout, nil, _IOLBF, 0)
+patience = 60
 guard dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_FinchSSLRefusePeer") != nil else {
     print("not Finch's frameworks: nothing run")
     exit(1)
@@ -74,12 +75,19 @@ parameters.preferNoProxies = true
 a = proxy([accepted])
 one("no proxy preferred, and there is no way without", https(a), [a], parameters: parameters)
 
-section("UDP doesn't go through these")
-let log = Log("client"), connection = NWConnection(host: "192.0.2.1", port: 9, using: .udp)
+/* (an address that there's a way to on a computer without a network too, and that isn't one of those
+   that never go through a proxy, as TCP shows) */
+let reachable = NWEndpoint.Host.ipv6(IPv6Address("::ffff:127.0.0.1")!)
+a = proxy([accepted])
+one("TCP to an address goes through these", https(a), [a], host: reachable, port: 9)
+section("UDP to it doesn't")
+let log = Log("client"), connection = NWConnection(host: reachable, port: 9, using: .udp)
 a = proxy([accepted])
 systemProxies(https(a) as CFDictionary)
 connection.stateUpdateHandler = { log.add("state \(describe($0))") }
 connection.start(queue: queue)
 log.wait("state ready")
-print("  ready: \(log.all.contains("state ready")), the proxy was asked: \(!a.log.all.isEmpty)")
 connection.cancel()
+log.wait("state cancelled")
+log.dump()
+print("  the proxy was asked: \(!a.log.all.isEmpty)")

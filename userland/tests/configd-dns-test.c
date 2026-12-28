@@ -2,9 +2,48 @@
 /*
  * The DNS configuration configd serves, from files of this test's own, read
  * back as dns_configuration_copy() reads it (the pinned configd's code).
- * Nothing here depends on the network this computer is on.
+ * Nothing here depends on the network this computer is on: its addresses but
+ * loopback's are the test's too.
  */
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <stdio.h>
+#include <string.h>
+
+/* This computer's loopback addresses, and an interface with those the test says. */
+static enum { NoNetwork = 0, IPv4 = 1, IPv6 = 2 } network = IPv4 | IPv6;
+static struct ifaddrs *real, entries[32];
+static int test_getifaddrs(struct ifaddrs **all)
+{
+	static struct sockaddr_in v4 = { .sin_len = sizeof(v4), .sin_family = AF_INET, .sin_addr.s_addr = 0x010200c0 };
+	static struct sockaddr_in6 v6 = { .sin6_len = sizeof(v6), .sin6_family = AF_INET6, .sin6_addr.s6_addr = { 0x20, 1, 0xd, 0xb8, [15] = 1 } };
+	static struct sockaddr_in6 local = { .sin6_len = sizeof(local), .sin6_family = AF_INET6, .sin6_addr.s6_addr = { 0xfe, 0x80, [15] = 1 } };
+	int count = 0;
+	if (getifaddrs(&real) != 0)
+		return -1;
+	for (struct ifaddrs *i = real; i && count < 28; i = i->ifa_next)
+		if (i->ifa_flags & IFF_LOOPBACK)
+			entries[count++] = *i;
+	/* (one that is always there, and is no way to anywhere) */
+	entries[count++] = (struct ifaddrs){ .ifa_name = "test0", .ifa_flags = IFF_UP, .ifa_addr = (struct sockaddr *)&local };
+	if (network & IPv4)
+		entries[count++] = (struct ifaddrs){ .ifa_name = "test0", .ifa_flags = IFF_UP, .ifa_addr = (struct sockaddr *)&v4 };
+	if (network & IPv6)
+		entries[count++] = (struct ifaddrs){ .ifa_name = "test0", .ifa_flags = IFF_UP, .ifa_addr = (struct sockaddr *)&v6 };
+	for (int i = 0; i < count; i++)
+		entries[i].ifa_next = i + 1 < count ? &entries[i + 1] : NULL;
+	*all = entries;
+	return 0;
+}
+static void test_freeifaddrs(struct ifaddrs *all)
+{
+	(void)all;
+	freeifaddrs(real);
+}
+#define getifaddrs test_getifaddrs
+#define freeifaddrs test_freeifaddrs
+
 static char fixtureFile[1024], fixtureFolder[1024];
 #define DNS_RESOLV_CONF fixtureFile
 #define DNS_RESOLVER_FOLDER fixtureFolder
@@ -29,7 +68,7 @@ static void show(const char *kind, dns_resolver_t *r)
 	printf("%s: domain %s, order %u, timeout %u, port %u, options %s, id %s\n", kind, r->domain ? r->domain : "none",
 	    r->search_order, r->timeout, r->port, r->options ? r->options : "none", r->cid ? r->cid : "none");
 	if (r->options && strcmp(r->options, "mdns") == 0)
-		return; /* (whose flags are the network's) */
+		printf("  flags %x\n", r->flags);
 	for (int i = 0; i < r->n_nameserver; i++) {
 		char text[INET6_ADDRSTRLEN];
 		struct sockaddr *sa = r->nameserver[i];
@@ -120,6 +159,12 @@ static void test_services(void)
 	service(CFSTR("F-bad-servers"), "not-an-address", "lo0", "x.test", NULL, 0);
 	CFDictionarySetValue(services, CFSTR("G-not-a-dictionary"), CFSTR("text"));
 	dump("services");
+	/* what this computer has no address for isn't asked, but of a server on it */
+	network = IPv4;
+	dump("services, with IPv4 alone");
+	network = NoNetwork;
+	dump("services, without a network");
+	network = IPv4 | IPv6;
 	configd_dns_services = NULL;
 }
 

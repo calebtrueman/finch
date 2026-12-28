@@ -152,5 +152,19 @@
   proxy: read CONNECT example.test:4242 HTTP/1.1|Host: example.test:4242|Proxy-Connection: keep-alive|Connection: keep-alive||
   proxy: carried hello
   proxy: carried the end
-== UDP doesn't go through these
-  ready: true, the proxy was asked: false
+== TCP to an address goes through these
+  is still for the endpoint asked for true, by the proxy true
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  client: sent hello
+  client: got 'hello' in 'endpoint_flow' complete false
+  client: report: used true, configured true, endpoint true, handshakes ["tcp", "http_connect"], resolutions 0
+  proxy: read CONNECT [::ffff:127.0.0.1]:9 HTTP/1.1|Host: [::ffff:127.0.0.1]:9|Proxy-Connection: keep-alive|Connection: keep-alive||
+  proxy: carried hello
+  proxy: carried the end
+== UDP to it doesn't
+  client: state preparing
+  client: state ready
+  client: state cancelled
+  the proxy was asked: false

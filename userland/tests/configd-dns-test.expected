@@ -2,11 +2,17 @@
 version 20170629, generation 7
 resolver: domain none, order 200000, timeout 0, port 0, options none, id Default: 0
 resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 6
 resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 6
 resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 6
 resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 6
 resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 6
 resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 6
 == resolv.conf
 version 20170629, generation 7
 resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 timeout:3, id Default: 0
@@ -19,11 +25,17 @@ resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 
   sort 192.168.1.0 255.255.255.0
   flags 6, reach 30002, interface none
 resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 6
 resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 6
 resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 6
 resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 6
 resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 6
 resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 6
 == no services
 version 20170629, generation 7
 resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 timeout:3, id Default: 0
@@ -36,11 +48,17 @@ resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 
   sort 192.168.1.0 255.255.255.0
   flags 6, reach 30002, interface none
 resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 6
 resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 6
 resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 6
 resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 6
 resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 6
 resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 6
 == services
 version 20170629, generation 7
 resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 timeout:3, id Default: 0
@@ -67,11 +85,101 @@ resolver: domain none, order 100001, timeout 0, port 0, options none, id Supplem
   server 127.0.0.3 port 0 length 16
   flags 4006, reach 20002, interface none
 resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 6
 resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 6
 resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 6
 resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 6
 resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 6
 resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 6
+scoped: domain none, order 0, timeout 0, port 0, options none, id Scoped: lo0 0
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  search corp.test
+  flags 1006, reach 20002, interface lo0
+== services, with IPv4 alone
+version 20170629, generation 7
+resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 timeout:3, id Default: 0
+  server 127.0.0.1 port 0 length 16
+  server ::1 port 0 length 28
+  server 127.0.0.1 port 5353 length 16
+  search a.test
+  search b.test
+  sort 10.0.0.0 255.0.0.0
+  sort 192.168.1.0 255.255.255.0
+  flags 6, reach 30002, interface none
+resolver: domain corp.test, order 7, timeout 0, port 0, options none, id Supplemental: A-VPN 0
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  flags 4006, reach 20002, interface lo0
+resolver: domain lab.test, order 100001, timeout 0, port 0, options none, id Supplemental: A-VPN 1
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  flags 4006, reach 20002, interface lo0
+resolver: domain none, order 100000, timeout 0, port 0, options none, id Supplemental: B-everything 0
+  server 127.0.0.3 port 0 length 16
+  flags 4002, reach 20002, interface none
+resolver: domain none, order 100001, timeout 0, port 0, options none, id Supplemental: B-everything 1
+  server 127.0.0.3 port 0 length 16
+  flags 4002, reach 20002, interface none
+resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 2
+resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 2
+resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 2
+resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 2
+resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 2
+resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 2
+scoped: domain none, order 0, timeout 0, port 0, options none, id Scoped: lo0 0
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  search corp.test
+  flags 1006, reach 20002, interface lo0
+== services, without a network
+version 20170629, generation 7
+resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 timeout:3, id Default: 0
+  server 127.0.0.1 port 0 length 16
+  server ::1 port 0 length 28
+  server 127.0.0.1 port 5353 length 16
+  search a.test
+  search b.test
+  sort 10.0.0.0 255.0.0.0
+  sort 192.168.1.0 255.255.255.0
+  flags 6, reach 30002, interface none
+resolver: domain corp.test, order 7, timeout 0, port 0, options none, id Supplemental: A-VPN 0
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  flags 4006, reach 20002, interface lo0
+resolver: domain lab.test, order 100001, timeout 0, port 0, options none, id Supplemental: A-VPN 1
+  server 127.0.0.2 port 0 length 16
+  server ::1 port 0 length 28
+  flags 4006, reach 20002, interface lo0
+resolver: domain none, order 100000, timeout 0, port 0, options none, id Supplemental: B-everything 0
+  server 127.0.0.3 port 0 length 16
+  flags 4000, reach 20002, interface none
+resolver: domain none, order 100001, timeout 0, port 0, options none, id Supplemental: B-everything 1
+  server 127.0.0.3 port 0 length 16
+  flags 4000, reach 20002, interface none
+resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 0
+resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 0
+resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 0
+resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 0
+resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 0
+resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 0
 scoped: domain none, order 0, timeout 0, port 0, options none, id Scoped: lo0 0
   server 127.0.0.2 port 0 length 16
   server ::1 port 0 length 28
@@ -89,11 +197,17 @@ resolver: domain example.test, order 200000, timeout 0, port 0, options ndots:2 
   sort 192.168.1.0 255.255.255.0
   flags 6, reach 30002, interface none
 resolver: domain local, order 300000, timeout 5, port 0, options mdns, id Multicast DNS: 0
+  flags 6
 resolver: domain 254.169.in-addr.arpa, order 300200, timeout 5, port 0, options mdns, id Multicast DNS: 1
+  flags 6
 resolver: domain 8.e.f.ip6.arpa, order 300400, timeout 5, port 0, options mdns, id Multicast DNS: 2
+  flags 6
 resolver: domain 9.e.f.ip6.arpa, order 300600, timeout 5, port 0, options mdns, id Multicast DNS: 3
+  flags 6
 resolver: domain a.e.f.ip6.arpa, order 300800, timeout 5, port 0, options mdns, id Multicast DNS: 4
+  flags 6
 resolver: domain b.e.f.ip6.arpa, order 301000, timeout 5, port 0, options mdns, id Multicast DNS: 5
+  flags 6
 resolver: domain numbers, order 0, timeout 0, port 0, options none, id none
   server 127.0.0.1 port 0 length 16
   flags 6, reach 30002, interface none
