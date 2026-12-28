@@ -1,5 +1,5 @@
 families: 3001
-missing: raster order groups 1, sample positions 0, amplification 1, counters 1, rate maps 1, dynamic libraries 1 1, ray tracing 1 1, function pointers 1 1, sparse 1
+missing: raster order groups 0, sample positions 0, amplification 1, counters 1, rate maps 1, dynamic libraries 1 1, ray tracing 1 1, function pointers 1 1, sparse 1
 too deep: not compiled 
   MTLLibraryErrorDomain 2
 after it: compiled k

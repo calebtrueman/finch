@@ -160,6 +160,8 @@ VTGetDefaultColorAttributesWithHints(OSType codec, CFStringRef space, size_t wid
     };
     int small = codec == 'jpeg' || codec == 'JPEG' || (width && height && width <= 704 && height <= 576);
     CFStringRef primaries = small ? kCVImageBufferColorPrimaries_SMPTE_C : kCVImageBufferColorPrimaries_ITU_R_709_2;
+    if (small && codec != 'jpeg' && codec != 'JPEG' && width == 704 && height == 576)
+        primaries = kCVImageBufferColorPrimaries_EBU_3213; /* (PAL, at just that size) */
     CFStringRef transfer = kCVImageBufferTransferFunction_ITU_R_709_2;
     CFStringRef matrix = small ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2;
     if (space && codec != 'jpeg' && codec != 'JPEG')
