@@ -470,9 +470,14 @@ main(int argc, char **argv)
     bool stoppedByTest = ended == 0;
     if (stoppedByTest) {
         kill(app, SIGTERM);
-        do {
-            ended = waitpid(app, &status, 0);
-        } while (ended < 0 && errno == EINTR);
+        for (int i = 0; i < 1200 && (ended = waitpid(app, &status, WNOHANG)) == 0; i++)
+            usleep(100000);
+        if (ended == 0) {
+            fprintf(stderr, "the app was asked to end, and hadn't in two minutes\n");
+            kill(app, SIGKILL);
+            while ((ended = waitpid(app, &status, 0)) < 0 && errno == EINTR)
+                ;
+        }
     }
     if (ended < 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0) ||
         (WIFSIGNALED(status) && !(stoppedByTest && WTERMSIG(status) == SIGTERM))) {
