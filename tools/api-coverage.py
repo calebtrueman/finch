@@ -885,7 +885,8 @@ def nm_exports(binary):
     result = command(["nm", "-gU", "-arch", "arm64e", str(binary)])
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip())
-    return {line.split()[-1] for line in result.stdout.splitlines() if line.split()}
+    # (a symbol exported again from another library reads "I _name (indirect for _name)")
+    return {line.partition(" (indirect for ")[0].split()[-1] for line in result.stdout.splitlines() if line.split()}
 
 
 _REEXPORTED_EXPORTS = {}
