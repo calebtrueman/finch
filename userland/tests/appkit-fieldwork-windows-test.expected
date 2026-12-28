@@ -26,6 +26,8 @@ again: 150,150 300x200
 zoomed 0
 zoomed 1
 zoomed and back: 150,150 300x200
+-- a window made key before the news of another app's turn is heard
+the app is active 1, the window key 1
 -- full screen
 will enter full screen
 did enter full screen

@@ -365,6 +365,11 @@ set_current(NSApplication *app, NSEvent *e)
 - (void)_finchServerEvent:(const FWSEvent *)e
 {
     if (e->type == FWS_EVENT_APP_ACTIVATED || e->type == FWS_EVENT_APP_DEACTIVATED) {
+        /* Late news: since then a window of this app was made key, which made it the active one again.
+           (Taken as said, that window would stop being key here and stay so, deaf to the keyboard.) */
+        FWSInputState now;
+        if (e->type == FWS_EVENT_APP_DEACTIVATED && FWSGetInputState(&now) && now.active_pid == getpid())
+            return;
         [self _finchSetActive:e->type == FWS_EVENT_APP_ACTIVATED];
         /* brought forward by the Rail or another app: as on macOS, its key window is key again */
         if (e->type == FWS_EVENT_APP_ACTIVATED && e->button)

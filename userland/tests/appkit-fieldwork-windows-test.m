@@ -21,6 +21,8 @@ bool FWSConnect(void);
 void FWSPostEvent(const FWSEvent *e);
 CGImageRef FWSCopyScreenImage(void);
 void FWSSetCursorVisible(bool v);
+void FWSActivateApplication(int32_t pid);
+size_t FWSListClients(int32_t *pids, size_t room);
 bool FWSGetInputState(FWSInputState *st);
 
 static NSString *folder;
@@ -147,6 +149,11 @@ main(int argc, char **argv)
 {
     if (argc < 2)
         return 2;
+    if (!strcmp(argv[1], "other")) { /* another process that the window server knows */
+        FWSConnect();
+        pause();
+        return 0;
+    }
     setenv("FINCH_THEME", "Fieldwork", 1);
     event_time = NSProcessInfo.processInfo.systemUptime;
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -261,6 +268,25 @@ main(int argc, char **argv)
         printf("zoomed %d\n", a.isZoomed);
         [a zoom:nil];
         show("zoomed and back", a);
+
+        printf("-- a window made key before the news of another app's turn is heard\n");
+        [b makeKeyWindow];
+        step(^{ arrived(); });
+        run_steps();
+        pid_t other = 0;
+        char *oargs[] = {argv[0], "other", NULL};
+        posix_spawn(&other, argv[0], NULL, NULL, oargs, environ);
+        int32_t clients[8];
+        for (int i = 0; i < 3000 && FWSListClients(clients, 8) < 2; i++)
+            usleep(20000);
+        FWSActivateApplication(other);
+        [a makeKeyWindow];
+        step(^{ arrived(); });
+        step(^{ printf("the app is active %d, the window key %d\n", NSApp.isActive, a.isKeyWindow); });
+        run_steps();
+
+        kill(other, SIGTERM);
+        waitpid(other, NULL, 0);
 
         printf("-- full screen\n");
         [a toggleFullScreen:nil];
