@@ -195,6 +195,8 @@ build/userland/finch-instrumentbar-powerless /usr/local/bin/finch-instrumentbar-
 userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected
 build/userland/finch-filemanager-test /usr/local/bin/finch-filemanager-test
 userland/tests/filemanager-test.expected /usr/local/share/finch/filemanager-test.expected
+build/userland/finch-files-desktop-test /usr/local/bin/finch-files-desktop-test
+userland/tests/files-desktop-test.expected /usr/local/share/finch/files-desktop-test.expected
 build/userland/finch-rail-test /usr/local/bin/finch-rail-test
 userland/tests/rail-test.expected /usr/local/share/finch/rail-test.expected
 build/userland/nib-test.nib /usr/local/share/finch/nib-test.nib
@@ -488,6 +490,7 @@ userland/trustd/com.apple.trustd.plist /System/Library/Finch/LaunchDaemons/com.a
 userland/trustd/com.apple.trustd.sb /System/Library/Sandbox/Profiles/com.apple.trustd.sb
 build/userland/finch-trustd-test /usr/local/bin/finch-trustd-test
 userland/shell/Rail/org.finch.rail.plist /System/Library/Finch/LaunchAgents/org.finch.rail.plist
+userland/shell/Files/org.finch.files.plist /System/Library/Finch/LaunchAgents/org.finch.files.plist
 userland/shell/InstrumentBar/org.finch.instrumentbar.plist /System/Library/Finch/LaunchAgents/org.finch.instrumentbar.plist
 userland/WindowServer/org.finch.windowserver.plist /System/Library/Finch/LaunchDaemons/org.finch.windowserver.plist
 userland/shell/LoginWindow/org.finch.loginwindow.plist /System/Library/Finch/LaunchDaemons/org.finch.loginwindow.plist

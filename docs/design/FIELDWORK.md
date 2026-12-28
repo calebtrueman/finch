@@ -256,7 +256,8 @@ input is on (`WINDOWSERVER.md`, "Secure input").
 ## Files
 
 The file manager is **Files** (`userland/shell/Files`, `org.finch.Files`), an ordinary AppKit app that
-uses only what any app could. It opens with one window on the user's home; the Rail has it first.
+uses only what any app could. It starts with the session (`org.finch.files`, a launchd agent), as it draws what is
+on the desktop, and can't be quit; from the Rail, where it's first, it opens a window on the user's home.
 
 ```
 +--------------------------------------------------------------+
@@ -276,18 +277,28 @@ uses only what any app could. It opens with one window on the user's home; the R
 
 - **One window, one folder.** Opening a folder goes into it; back, forward and up retrace the way.
   With Command down it opens in a window of its own.
+- **The desktop** is the folder `~/Desktop`, shown below all windows without a frame. Its items stand in a grid of cells,
+  from the top right down. One that is dragged elsewhere stays there, by its name; what is new takes the
+  first free cell. Arrange By puts all in order once. All that can be done in a window can be done here, but folders open in a
+  window. When the desktop has the keyboard, the accent line is on its upper edge, as on a window's.
+  Volumes aren't on it: they are among the places.
 - **Tabs** are a row under the title bar, in every app: cards of one width, the one that is shown joined to
   what is below it, with the accent on its top edge. A plus after them makes another. Command-T,
   Control-Tab and Command-W are as on macOS. A window with one folder has no row.
 - **Go to Folder** (Shift-Command-G) takes a path from `/`, `~` or the folder shown. Tab completes it, and
   the folders it could go on to are listed as one types. A path to a file selects the file.
 - **Places** are Home and the usual folders in it, Applications, the volumes, and the Trash. What is
-  dropped on a place goes there.
+  dropped on a place goes there. A tag is among them once it has been given; it shows what has it, below Home, and
+  what is dropped on it gets it, and stays where it is. Its menu takes it away from there, not from the items.
+- **Volumes** that can leave have an Eject button beside their name (also Command-E, and in the menu). Windows
+  on one go Home when it's ejected. One that is in use stays, and Files says so; it never forces.
+- **One Trash.** Each volume keeps its own, where macOS has it (`.Trashes/UID`), so that throwing away is quick and
+  what is on a disk stays on it. The Trash shows them together, and empties them together.
 - **The foot** says where one is, each folder on the way a button and a place to drop things, and
   counts what is shown and what is selected, in the technical face.
 - **Two views**: a list, sorted by any column, and icons, with previews of pictures and documents.
   Names are shown whole, with their extensions; an app's is without.
-- **Nothing is lost.** Moving, copying, renaming, making a folder and putting in the Trash can all
+- **Nothing is lost.** Moving, copying, renaming, tagging, making a folder and putting in the Trash can all
   be undone. An item that is replaced goes to the Trash rather than away. Only emptying the Trash is
   final, and it asks. What is in the Trash remembers where it was (Put Back, or Command-Backspace there).
 - **Dragging** moves within a volume and copies to another; Option copies, Command moves, as on macOS.
@@ -493,14 +504,18 @@ without touching the compatibility stack.
   Trash, undo, searching by name, Get Info, Quick Look, and showing files for other apps. For it AppKit's icons of files are
   drawn in Fieldwork's colours (`IconServices/FinchIconArt.h`), a unified toolbar holds the window's
   controls and title in one band, and tables and collections select and drag several items as on
-  macOS. Open: searching inside files, ejecting a
-  volume, items on the desktop itself, a Trash per volume; the icons are the same by day and night.
+  macOS. Open: searching inside files; the icons are the same by day and night.
 - 2026-12-28: Files has tabs, tags and Go to Folder, chooses the default app, answers to Finder's name and
   clears away what a killed copy left (`filemanager-test`). For it AppKit draws a window's tabs, in every app
   that has them; menus go to an item whose title is typed; key equivalents with Control and no Command work.
   Open: dragging tabs to another place or window; a menu's own tab commands, which macOS adds to every app's
-  Window menu; undoing a tag; colours for tags of one's own; a place for each tag; Finder's scripting
+  Window menu; colours for tags of one's own; Finder's scripting
   dictionary beyond `activate`, `open` and `reveal`.
+- 2026-12-28: Files shows the desktop's items, ejects volumes, has a Trash per volume, undoes tags and has them among
+  the places (`files-desktop-test`, with a volume of the test's own). For it Foundation knows each volume's Trash and unmounts
+  through the disk service, and `NSWorkspace` tells of volumes that come and go (`FOUNDATION.md`, `APPKIT.md`).
+  Open: the desktop is on the main screen only; no stacks or widgets; no renaming, erasing or formatting of volumes;
+  servers aren't among the places before they are mounted.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;

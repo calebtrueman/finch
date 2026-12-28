@@ -9,7 +9,7 @@ APP="${FINCH_ROOT}/build/root/System/Applications/Files.app"
 OBJ="${FINCH_ROOT}/build/obj/Files"
 rm -rf "${APP}" "${OBJ}" && mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "${OBJ}/Files.iconset"
 xcrun -sdk macosx clang -arch arm64e -mmacosx-version-min=26.0 -O2 -fobjc-arc -Wall -Wextra -Werror \
-    -Wno-unused-parameter -Wno-deprecated-declarations -o "${APP}/Contents/MacOS/Files" "${HERE}"/{main,Browser,Parts,Item,Work,Info,Ask}.m \
+    -Wno-unused-parameter -Wno-deprecated-declarations -o "${APP}/Contents/MacOS/Files" "${HERE}"/{main,Browser,Parts,Item,Work,Info,Ask,Desktop}.m \
     -framework Cocoa -framework Carbon -framework QuickLookUI -framework QuickLookThumbnailing -framework UniformTypeIdentifiers
 xcrun -sdk macosx clang -O1 -Wall -Wextra -Werror -o "${OBJ}/mkicon" "${HERE}/mkicon.c" -framework CoreGraphics -framework ImageIO -framework CoreFoundation
 "${OBJ}/mkicon" "${OBJ}/Files.iconset"

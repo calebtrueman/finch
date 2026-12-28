@@ -24,6 +24,13 @@
     c.to = to;
     return c;
 }
++ (instancetype)tagsOf:(NSURL *)item from:(NSArray<NSString *> *)was to:(NSArray<NSString *> *)is
+{
+    Change *c = [self from:item to:item];
+    c.was = was;
+    c.is = is;
+    return c;
+}
 @end
 
 static BOOL
@@ -108,7 +115,11 @@ put_back_place(NSURL *item)
     if (n <= 0)
         return nil;
     path[n] = 0;
-    return path[0] == '/' ? [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil] : nil;
+    /* (on another volume it's the way from its root, as that may be mounted elsewhere the next time) */
+    NSURL *root = path[0] == '/' ? nil : volume_of(item);
+    if (path[0] != '/')
+        return root ? [root URLByAppendingPathComponent:@(path) isDirectory:NO] : nil;
+    return [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
 }
 
 Change *
@@ -351,6 +362,13 @@ work_queue(void)
         return nil;
     }
     const char *path = item.fileSystemRepresentation;
+    if (!same_file(there.URLByDeletingLastPathComponent, trash_folder())) {
+        char real[PATH_MAX];
+        const char *root = volume_of(there).fileSystemRepresentation;
+        NSURL *in = item.URLByDeletingLastPathComponent;
+        if (root && realpath(in.fileSystemRepresentation, real) && !strncmp(real, root, strlen(root)) && (!real[strlen(root)] || real[strlen(root)] == '/'))
+            path = [[@(real + strlen(root)) stringByAppendingPathComponent:item.lastPathComponent] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]].fileSystemRepresentation;
+    }
     if (!link) /* (if it won't be written on, it can't be put back, but is there) */
         setxattr(there.fileSystemRepresentation, PUT_BACK, path, strlen(path), 0, XATTR_NOFOLLOW);
     [_did addObject:[Change from:item to:there]];
@@ -360,6 +378,17 @@ work_queue(void)
 - (void)doOne:(Change *)c
 {
     NSURL *from = c.from;
+    if (c.is) {
+        NSError *e = nil;
+        NSArray *had = tags_of(from);
+        if (!exists(from))
+            [self fail:ENOENT item:from text:[NSString stringWithFormat:@"“%@” isn’t there any more.", shown_name(from)]];
+        else if (!set_tags(from, c.is, &e))
+            [_failed addObject:failure(EACCES, from, [NSString stringWithFormat:@"“%@” can’t be tagged. %@", shown_name(from), e.localizedFailureReason ?: @""])];
+        else if (![had isEqualToArray:c.is])
+            [_did addObject:[Change tagsOf:from from:had to:c.is]];
+        return;
+    }
     if (!exists(from)) {
         [self fail:ENOENT item:from text:[NSString stringWithFormat:@"“%@” isn’t there any more.", shown_name(from)]];
         return;
@@ -573,7 +602,7 @@ copy_callback(int what, int stage, copyfile_state_t state, const char *from, con
     [from removeLastObject];
     NSMutableArray *moves = [NSMutableArray array];
     for (Change *c in _turning.changes.reverseObjectEnumerator)
-        [moves addObject:[Change from:c.to to:c.from]]; /* (what was made goes to the Trash) */
+        [moves addObject:c.is ? [Change tagsOf:c.to from:c.is to:c.was] : [Change from:c.to to:c.from]]; /* (what was made goes to the Trash) */
     return [Work moves:moves];
 }
 

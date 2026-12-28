@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Files is there for as long as a graphical login lasts, as what is on the desktop is its. It opens no window
+     by itself. After a crash it starts again. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.finch.files</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/System/Applications/Files.app/Contents/MacOS/Files</string>
+		<string>--desktop</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+</dict>
+</plist>

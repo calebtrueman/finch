@@ -59,7 +59,9 @@ drop_operation(id<NSDraggingInfo> info, NSURL *folder)
 
 @interface Place : NSObject
 @property (copy) NSString *name, *symbol;
-@property (copy) NSURL *url; /* nil: a heading */
+@property (copy) NSURL *url; /* nil: a heading, or a tag */
+@property (copy) NSString *tag;
+@property BOOL leaves;       /* a volume that can be ejected */
 @end
 @implementation Place
 @end
@@ -91,11 +93,25 @@ all_places(void)
     [a addObject:place(@"Trash", trash_folder(), @"trash")];
     [a addObject:place(@"Volumes", nil, nil)];
     [a addObject:place(shown_name([NSURL fileURLWithPath:@"/"]), [NSURL fileURLWithPath:@"/" isDirectory:YES], @"rectangle.bottomthird.inset")];
-    for (NSURL *u in [fm mountedVolumeURLsIncludingResourceValuesForKeys:nil options:NSVolumeEnumerationSkipHiddenVolumes])
-        if ([u.path hasPrefix:@"/Volumes/"])
-            [a addObject:place(shown_name(u), u, @"rectangle.bottomthird.inset")];
+    for (NSURL *u in volumes()) {
+        [a addObject:place(shown_name(u), u, @"rectangle.bottomthird.inset")];
+        ((Place *)a.lastObject).leaves = YES;
+    }
+    NSArray *tags = given_tags();
+    if (tags.count)
+        [a addObject:place(@"Tags", nil, nil)];
+    for (NSString *t in tags) {
+        [a addObject:place(t, nil, nil)];
+        ((Place *)a.lastObject).tag = t;
+    }
     return a;
 }
+
+@interface EjectButton : NSButton
+@property (strong) NSURL *representedObject;
+@end
+@implementation EjectButton
+@end
 
 #pragma mark - Browser
 
@@ -109,6 +125,7 @@ all_places(void)
 /* (NSWindow has an undo of its own, which would be asked before its controller) */
 @interface RootView : NSView
 @property (weak) Browser *browser;
+@property BOOL clear;
 @end
 @implementation RootView
 - (void)undo:(id)sender { [self.browser undo:sender]; }
@@ -116,6 +133,8 @@ all_places(void)
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return [self.browser validateMenuItem:item]; }
 - (void)drawRect:(NSRect)dirty
 {
+    if (self.clear)
+        return;
     [NSColor.windowBackgroundColor setFill];
     NSRectFill(dirty);
 }
@@ -144,6 +163,7 @@ enum { FOOT = 28, WORK = 34 };
     /* listing */
     NSUInteger _listing;              /* the listing now wanted; others' results are dropped */
     dispatch_source_t _watch;
+    NSArray<dispatch_source_t> *_watchToo; /* the volumes' Trashes, shown with the user's */
     BOOL _changing;                   /* a reload is on its way */
     NSArray<NSURL *> *_wanted;        /* to be selected once they're listed */
     BOOL _renames;                    /* and renamed */
@@ -154,6 +174,71 @@ enum { FOOT = 28, WORK = 34 };
     NSURL *_edited;
     BOOL _stale;
     NSMutableArray<Work *> *_works;
+    /* what is on the desktop: no frame, no list, and folders open in windows */
+    BOOL _desktop;
+    DesktopLayout *_cells;
+    NSPanel *_workPanel;
+}
+
++ (void)showDesktop
+{
+    static Browser *desktop;
+    if (!desktop)
+        desktop = [[self alloc] initDesktop];
+    [desktop.window orderFront:nil];
+}
+
+- (instancetype)initDesktop
+{
+    if (!(self = [super initWithWindow:desktop_window()]))
+        return nil;
+    _desktop = _icons = YES;
+    _back = [NSMutableArray array];
+    _forward = [NSMutableArray array];
+    _works = [NSMutableArray array];
+    _items = @[];
+    self.shouldCascadeWindows = NO;
+    self.window.delegate = self;
+    NSRect r = self.window.contentView.bounds;
+    r.size.height -= 2; /* (the active one's line) */
+    RootView *root = [[RootView alloc] initWithFrame:r];
+    root.browser = self;
+    root.clear = YES;
+    root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self.window.contentView addSubview:root];
+    _cells = [DesktopLayout new];
+    _grid = [self gridWithLayout:_cells frame:root.bounds];
+    _grid.backgroundColors = @[ NSColor.clearColor ];
+    _grid.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [_grid setAccessibilityLabel:@"Desktop"];
+    [root addSubview:_grid];
+    self.window.initialFirstResponder = _grid;
+    [self.window makeFirstResponder:_grid];
+    _folder = [[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES] URLByAppendingPathComponent:@"Desktop" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:_folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    [self watch];
+    [self reload];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:TagsChanged object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
+    return self;
+}
+
+- (void)screenChanged:(NSNotification *)n
+{
+    [self.window setFrame:NSScreen.mainScreen.visibleFrame display:YES];
+    [_cells invalidateLayout];
+}
+
+/* (a question can't hang on the desktop) */
+- (void)show:(NSAlert *)a then:(void (^)(NSModalResponse))then
+{
+    if (self.window.visible && !_desktop) {
+        [a beginSheetModalForWindow:self.window completionHandler:then];
+        return;
+    }
+    NSModalResponse r = [a runModal];
+    if (then)
+        then(r);
 }
 
 - (NSURL *)folder { return _folder; }
@@ -251,6 +336,10 @@ enum { FOOT = 28, WORK = 34 };
 - (void)volumesChanged:(NSNotification *)n
 {
     [self arrangePlaces];
+    if (![NSFileManager.defaultManager fileExistsAtPath:_folder.path]) /* (it was on one that has gone) */
+        [self goTo:[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]];
+    else if (same_file(_folder, trash_folder()))
+        [self watch], [self changed];
     clear_unfinished(); /* (there may be some on a volume that has come) */
 }
 
@@ -267,7 +356,8 @@ enum { FOOT = 28, WORK = 34 };
 
 - (void)windowDidBecomeKey:(NSNotification *)n
 {
-    [self arrangePlaces];
+    if (!_desktop)
+        [self arrangePlaces];
     [self changed];
 }
 
@@ -282,6 +372,23 @@ enum { FOOT = 28, WORK = 34 };
     c.resizingMask = [key isEqualToString:@"name"] ? NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask : NSTableColumnUserResizingMask;
     c.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:key ascending:up];
     return c;
+}
+
+- (FileGrid *)gridWithLayout:(NSCollectionViewLayout *)layout frame:(NSRect)frame
+{
+    FileGrid *g = [[FileGrid alloc] initWithFrame:frame];
+    g.keys = self;
+    g.collectionViewLayout = layout;
+    g.selectable = YES;
+    g.allowsMultipleSelection = YES;
+    [g registerClass:GridItem.class forItemWithIdentifier:@"item"];
+    g.dataSource = self;
+    g.delegate = self;
+    [g setAccessibilityLabel:@"Files"];
+    [g registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    [g setDraggingSourceOperationMask:NSDragOperationEvery forLocal:YES];
+    [g setDraggingSourceOperationMask:NSDragOperationCopy | NSDragOperationMove | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationDelete forLocal:NO];
+    return g;
 }
 
 - (void)makeViews
@@ -312,6 +419,8 @@ enum { FOOT = 28, WORK = 34 };
     _sidebar.floatsGroupRows = NO;
     [_sidebar setAccessibilityLabel:@"Places"];
     [_sidebar registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    __weak Browser *this = self;
+    _sidebar.menuOfRow = ^NSMenu *(NSInteger row) { return [this menuOfPlace:row]; };
     [split addSubview:[[FocusFrame alloc] initWithFrame:NSMakeRect(0, 0, 160, NSHeight(r)) list:_sidebar]];
 
     _main = [[NSView alloc] initWithFrame:NSMakeRect(161, 0, NSWidth(r) - 161, NSHeight(r))];
@@ -355,20 +464,8 @@ enum { FOOT = 28, WORK = 34 };
     flow.minimumInteritemSpacing = 4;
     flow.minimumLineSpacing = 4;
     flow.sectionInset = NSEdgeInsetsMake(10, 10, 10, 10);
-    _grid = [[FileGrid alloc] initWithFrame:lists];
-    _grid.keys = self;
-    _grid.collectionViewLayout = flow;
-    _grid.selectable = YES;
-    _grid.allowsMultipleSelection = YES;
+    _grid = [self gridWithLayout:flow frame:lists];
     _grid.backgroundColors = @[ _table.backgroundColor ];
-    [_grid registerClass:GridItem.class forItemWithIdentifier:@"item"];
-    _grid.dataSource = self;
-    _grid.delegate = self;
-    [_grid setAccessibilityLabel:@"Files"];
-    [_grid registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
-    [_grid setDraggingSourceOperationMask:NSDragOperationEvery forLocal:YES];
-    [_grid setDraggingSourceOperationMask:NSDragOperationCopy | NSDragOperationMove | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationDelete
-                                 forLocal:NO];
     _gridFrame = [[FocusFrame alloc] initWithFrame:lists list:_grid];
     for (NSView *v in @[ _tableFrame, _gridFrame ]) {
         v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -517,6 +614,12 @@ symbol(NSString *name, NSString *says)
 
 - (void)sortBy:(NSMenuItem *)item
 {
+    if (_desktop) { /* put in order once; from there on each stays where it is */
+        [NSUserDefaults.standardUserDefaults setObject:item.representedObject forKey:@"DesktopSortBy"];
+        [self showItems:[self sorted:_items] selecting:self.selectedURLs];
+        [_cells arrange];
+        return;
+    }
     NSSortDescriptor *s = [_table tableColumnWithIdentifier:item.representedObject].sortDescriptorPrototype;
     if (s)
         _table.sortDescriptors = @[ s ];
@@ -527,6 +630,8 @@ symbol(NSString *name, NSString *says)
 - (void)goTo:(NSURL *)folder
 {
     [self endRenaming];
+    if (_desktop) /* (the desktop's folder is always the desktop) */
+        folder = _folder;
     _folder = [folder copy];
     _search.stringValue = @"";
     self.window.title = same_file(folder, trash_folder())                                                    ? @"Trash"
@@ -544,6 +649,10 @@ symbol(NSString *name, NSString *says)
 
 - (void)go:(NSURL *)folder
 {
+    if (_desktop) {
+        [Browser show:folder];
+        return;
+    }
     if ([folder.path isEqualToString:_folder.path]) {
         if (_search.stringValue.length) {
             _search.stringValue = @"";
@@ -594,6 +703,10 @@ symbol(NSString *name, NSString *says)
 
 - (void)goToFolder:(id)sender
 {
+    if (_desktop) {
+        [[Browser open:[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]] goToFolder:sender];
+        return;
+    }
     ask_for_folder(self.window, _folder, ^(NSURL *place) {
         if ([FileItem itemWithURL:place].folder) {
             [self go:place];
@@ -617,13 +730,13 @@ symbol(NSString *name, NSString *says)
     [b.window makeKeyAndOrderFront:nil];
 }
 
-- (void)newWindowForTab:(id)sender { [self addTab:_folder]; }
+- (void)newWindowForTab:(id)sender { _desktop ? (void)[Browser open:[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]] : [self addTab:_folder]; }
 
 - (void)openInTab:(id)sender
 {
     for (FileItem *i in self.selected)
         if (i.folder)
-            [self addTab:i.url];
+            _desktop ? (void)[Browser open:i.url] : [self addTab:i.url];
 }
 
 #pragma mark Watching
@@ -633,6 +746,9 @@ symbol(NSString *name, NSString *says)
     if (_watch)
         dispatch_source_cancel(_watch);
     _watch = nil;
+    for (dispatch_source_t s in _watchToo)
+        dispatch_source_cancel(s);
+    _watchToo = nil;
 }
 
 - (void)watch
@@ -653,6 +769,20 @@ symbol(NSString *name, NSString *says)
     dispatch_source_set_cancel_handler(s, ^{ close(fd); });
     dispatch_resume(s);
     _watch = s;
+    if (!same_file(_folder, trash_folder()))
+        return;
+    NSMutableArray *more = [NSMutableArray array];
+    for (NSURL *t in trash_folders()) {
+        int f = same_file(t, _folder) ? -1 : open(t.fileSystemRepresentation, O_EVTONLY);
+        if (f < 0)
+            continue;
+        dispatch_source_t w = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)f, DISPATCH_VNODE_WRITE, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(w, ^{ [me changed]; });
+        dispatch_source_set_cancel_handler(w, ^{ close(f); });
+        dispatch_resume(w);
+        [more addObject:w];
+    }
+    _watchToo = more;
 }
 
 /* The folder has another place or name now, or is gone. */
@@ -744,6 +874,10 @@ symbol(NSString *name, NSString *says)
 - (NSArray *)sorted:(NSArray<FileItem *> *)items
 {
     NSSortDescriptor *d = _table.sortDescriptors.firstObject;
+    if (_desktop) {
+        NSString *by = [NSUserDefaults.standardUserDefaults stringForKey:@"DesktopSortBy"] ?: @"name";
+        d = [NSSortDescriptor sortDescriptorWithKey:by ascending:![@[ @"modified", @"size" ] containsObject:by]];
+    }
     NSString *key = d.key ?: @"name";
     NSInteger way = !d || d.ascending ? 1 : -1;
     return [items sortedArrayUsingComparator:^NSComparisonResult(FileItem *a, FileItem *b) {
@@ -797,11 +931,14 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
             [selection addIndex:n];
     }];
     _selecting = YES;
+    if (_desktop)
+        _cells.names = [items valueForKeyPath:@"url.lastPathComponent"];
     if (_icons)
         [_grid reloadData];
     else
         [_table reloadData];
     _selecting = NO;
+    [self showPlace];
     [self selectIndexes:selection scroll:wanted != nil || urls != nil];
     _empty.stringValue = items.count                 ? @""
                          : _trouble                  ? [NSString stringWithFormat:@"“%@” can’t be opened. %@", shown_name(_folder), _trouble.localizedFailureReason ?: @""]
@@ -827,7 +964,7 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
         NSMutableSet *paths = [NSMutableSet set];
         [indexes enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { [paths addObject:[NSIndexPath indexPathForItem:(NSInteger)i inSection:0]]; }];
         _grid.selectionIndexPaths = paths;
-        if (scroll && paths.count) {
+        if (scroll && paths.count && !_desktop) {
             [_grid layoutSubtreeIfNeeded];
             [_grid scrollToItemsAtIndexPaths:paths scrollPosition:NSCollectionViewScrollPositionNearestHorizontalEdge];
         }
@@ -868,7 +1005,7 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
 - (void)arrangePlaces
 {
     NSArray *places = all_places();
-    if ([[places valueForKey:@"name"] isEqualToArray:[_places valueForKey:@"name"] ?: @[]])
+    if ([[places valueForKey:@"name"] isEqualToArray:[_places valueForKey:@"name"] ?: @[]] && [[places valueForKey:@"url"] isEqualToArray:[_places valueForKey:@"url"]])
         return;
     _places = places;
     _selecting = YES;
@@ -879,7 +1016,18 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
 
 - (void)showPlace
 {
-    NSUInteger row = [_places indexOfObjectPassingTest:^BOOL(Place *p, NSUInteger i, BOOL *stop) { return p.url && same_file(p.url, self->_folder); }];
+    NSString *text = _search.stringValue;
+    NSUInteger row = [_places indexOfObjectPassingTest:^BOOL(Place *p, NSUInteger i, BOOL *stop) {
+        return p.tag ? [text caseInsensitiveCompare:[@"tag:" stringByAppendingString:p.tag]] == NSOrderedSame : p.url && same_file(p.url, self->_folder);
+    }];
+    if (row != NSNotFound && !_places[row].tag && [text.lowercaseString hasPrefix:@"tag:"]) { /* the tag's row comes before the folder's */
+        NSUInteger of = [_places indexOfObjectPassingTest:^BOOL(Place *p, NSUInteger i, BOOL *stop) {
+            return p.tag && [text caseInsensitiveCompare:[@"tag:" stringByAppendingString:p.tag]] == NSOrderedSame;
+        }];
+        row = of == NSNotFound ? row : of;
+    }
+    if (row != NSNotFound && _sidebar.selectedRow == (NSInteger)row)
+        return;
     _selecting = YES;
     if (row == NSNotFound)
         [_sidebar deselectAll:nil];
@@ -891,8 +1039,8 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
 #pragma mark Tables
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return (NSInteger)(t == _sidebar ? _places.count : _items.count); }
-- (BOOL)tableView:(NSTableView *)t isGroupRow:(NSInteger)row { return t == _sidebar && !_places[(NSUInteger)row].url; }
-- (BOOL)tableView:(NSTableView *)t shouldSelectRow:(NSInteger)row { return t != _sidebar || _places[(NSUInteger)row].url; }
+- (BOOL)tableView:(NSTableView *)t isGroupRow:(NSInteger)row { return t == _sidebar && !_places[(NSUInteger)row].symbol && !_places[(NSUInteger)row].tag; }
+- (BOOL)tableView:(NSTableView *)t shouldSelectRow:(NSInteger)row { return t != _sidebar || ![self tableView:t isGroupRow:row]; }
 - (CGFloat)tableView:(NSTableView *)t heightOfRow:(NSInteger)row { return t == _sidebar ? 26 : 24; }
 
 - (NSString *)tableView:(NSTableView *)t typeSelectStringForTableColumn:(NSTableColumn *)c row:(NSInteger)row
@@ -929,11 +1077,17 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
 {
     if (t == _sidebar) {
         Place *p = _places[(NSUInteger)row];
-        NSTableCellView *v = cell(t, p.url ? @"place" : @"heading", 140, 26, p.url != nil);
-        v.textField.stringValue = p.url ? p.name : p.name.uppercaseString;
-        if (p.url) {
+        BOOL real = p.url || p.tag;
+        NSTableCellView *v = cell(t, p.leaves ? @"volume" : real ? @"place" : @"heading", 140, 26, real);
+        v.textField.stringValue = real ? p.name : p.name.uppercaseString;
+        if (p.tag) {
+            v.imageView.image = tag_dots(@[ p.tag ]);
+            v.imageView.contentTintColor = nil;
+        } else if (p.url) {
             v.imageView.image = symbol(p.symbol, nil);
             v.imageView.contentTintColor = NSColor.secondaryLabelColor;
+            if (p.leaves)
+                [self putEjectOn:v of:p];
         } else {
             v.textField.font = technical_font(10);
             v.textField.textColor = NSColor.secondaryLabelColor;
@@ -967,8 +1121,128 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
         return;
     }
     NSInteger row = _sidebar.selectedRow;
-    if (row >= 0 && _places[(NSUInteger)row].url)
-        [self go:_places[(NSUInteger)row].url];
+    if (row < 0)
+        return;
+    Place *p = _places[(NSUInteger)row];
+    if (p.tag)
+        [self goToTag:p.tag];
+    else if (p.url)
+        [self go:p.url];
+}
+
+/* All that has a tag: a search from the home down. */
+- (void)goToTag:(NSString *)tag
+{
+    NSURL *home = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+    if (!same_file(home, _folder)) {
+        [_back addObject:_folder];
+        [_forward removeAllObjects];
+        [self goTo:home];
+    }
+    _search.stringValue = [@"tag:" stringByAppendingString:tag];
+    [self reload];
+}
+
+- (NSMenu *)menuOfPlace:(NSInteger)row
+{
+    Place *p = row >= 0 && row < (NSInteger)_places.count ? _places[(NSUInteger)row] : nil;
+    if (!p.url && !p.tag)
+        return nil;
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+    void (^add)(NSString *, SEL, id) = ^(NSString *title, SEL action, id what) {
+        NSMenuItem *i = [m addItemWithTitle:title action:action keyEquivalent:@""];
+        i.target = self;
+        i.representedObject = what;
+    };
+    if (p.tag) {
+        add(@"Remove from Places", @selector(forgetTag:), p.tag);
+        return m;
+    }
+    add(@"Open in New Tab", @selector(openPlaceInTab:), p.url);
+    add(@"Open in New Window", @selector(openPlaceApart:), p.url);
+    if (p.leaves)
+        add([NSString stringWithFormat:@"Eject “%@”", p.name], @selector(ejectVolume:), p.url);
+    if (same_file(p.url, trash_folder()))
+        add(@"Empty Trash…", @selector(emptyTrash:), nil);
+    return m;
+}
+
+- (void)openPlaceInTab:(NSMenuItem *)i { [self addTab:i.representedObject]; }
+- (void)openPlaceApart:(NSMenuItem *)i { [Browser open:i.representedObject]; }
+- (void)forgetTag:(NSMenuItem *)i
+{
+    forget_tag(i.representedObject); /* (what has it keeps it) */
+    for (Browser *b in browsers)
+        [b arrangePlaces];
+}
+
+#pragma mark Volumes
+
+- (void)putEjectOn:(NSTableCellView *)v of:(Place *)p
+{
+    EjectButton *b = nil;
+    for (NSView *x in v.subviews)
+        if ([x isKindOfClass:EjectButton.class])
+            b = (EjectButton *)x;
+    if (!b) {
+        b = [[EjectButton alloc] initWithFrame:NSMakeRect(NSWidth(v.bounds) - 22, 3, 20, 20)];
+        b.autoresizingMask = NSViewMinXMargin;
+        b.bordered = NO;
+        b.contentTintColor = NSColor.secondaryLabelColor;
+        b.target = self;
+        b.action = @selector(ejectVolume:);
+        [v addSubview:b];
+        NSRect f = v.textField.frame;
+        f.size.width -= 24;
+        v.textField.frame = f;
+    }
+    b.image = symbol(@"eject", [NSString stringWithFormat:@"Eject “%@”", p.name]);
+    b.toolTip = [NSString stringWithFormat:@"Eject “%@”", p.name];
+    [b setAccessibilityLabel:b.toolTip];
+    b.representedObject = p.url;
+}
+
+/* The volume chosen in the list, or the one that is shown. */
+- (NSURL *)volumeHere
+{
+    NSArray<FileItem *> *s = self.selected;
+    NSURL *v = s.count == 1 && is_volume(s[0].url) ? s[0].url : volume_of(_folder);
+    return v && is_volume(v) ? v : nil;
+}
+
+- (void)ejectHere:(id)sender
+{
+    NSURL *v = [self volumeHere];
+    if (v)
+        [self eject:v];
+}
+
+- (void)ejectVolume:(id)sender { [self eject:[sender representedObject]]; }
+
+- (void)eject:(NSURL *)volume
+{
+    NSString *name = shown_name(volume);
+    /* (a copy to or from it is seen to by the kernel: it's busy) */
+    for (Browser *b in browsers.copy)
+        if (same_file(volume_of(b->_folder), volume))
+            [b goTo:[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]];
+    if (QLPreviewPanel.sharedPreviewPanelExists)
+        [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
+    [NSFileManager.defaultManager unmountVolumeAtURL:volume options:NSFileManagerUnmountAllPartitionsAndEjectDisk | NSFileManagerUnmountWithoutUI
+                                   completionHandler:^(NSError *e) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (Browser *b in browsers)
+                [b arrangePlaces];
+            if (!e)
+                return;
+            pid_t pid = [e.userInfo[NSFileManagerUnmountDissentingProcessIdentifierErrorKey] intValue];
+            NSString *who = pid ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid].localizedName : nil;
+            [self say:[NSString stringWithFormat:@"“%@” can’t be ejected.", name]
+                 more:who                                       ? [NSString stringWithFormat:@"“%@” is using it.", who]
+                      : e.code == NSFileManagerUnmountBusyError ? @"Something on it is still open."
+                                                                : e.localizedFailureReason ?: e.localizedDescription];
+        });
+    }];
 }
 
 - (void)tableView:(NSTableView *)t sortDescriptorsDidChange:(NSArray *)old
@@ -998,8 +1272,13 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
 {
     row = [t rowAtPoint:[t convertPoint:info.draggingLocation fromView:nil]];
     if (t == _sidebar) {
-        if (row < 0 || !_places[(NSUInteger)row].url)
+        if (row < 0 || [self tableView:t isGroupRow:row])
             return NSDragOperationNone;
+        if (_places[(NSUInteger)row].tag) { /* they are given it, and stay where they are */
+            [t setDropRow:row dropOperation:NSTableViewDropOn];
+            NSDragOperation may = info.draggingSourceOperationMask;
+            return !files_on(info.draggingPasteboard).count ? NSDragOperationNone : may & NSDragOperationGeneric ? NSDragOperationGeneric : may & NSDragOperationCopy;
+        }
         [t setDropRow:row dropOperation:NSTableViewDropOn];
         return drop_operation(info, _places[(NSUInteger)row].url);
     }
@@ -1013,6 +1292,14 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
 
 - (BOOL)tableView:(NSTableView *)t acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)op
 {
+    NSString *tag = t == _sidebar ? _places[(NSUInteger)row].tag : nil;
+    if (tag) {
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSURL *u in files_on(info.draggingPasteboard))
+            [items addObject:[FileItem itemWithURL:u]];
+        [self setTags:^NSArray *(FileItem *i) { return has_tag(i.tags, tag) ? i.tags : [i.tags arrayByAddingObject:tag]; } of:items];
+        return YES;
+    }
     return [self drop:info into:t == _sidebar ? _places[(NSUInteger)row].url : [self folderAt:row]];
 }
 
@@ -1037,6 +1324,11 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
                 proposedIndexPath:(NSIndexPath *__autoreleasing *)path dropOperation:(NSCollectionViewDropOperation *)op
 {
     NSIndexPath *at = [c indexPathForItemAtPoint:[c convertPoint:info.draggingLocation fromView:nil]];
+    if ([self stays:info at:at]) {
+        *op = NSCollectionViewDropOn;
+        *path = [NSIndexPath indexPathForItem:(NSInteger)_items.count inSection:0];
+        return info.draggingSourceOperationMask & NSDragOperationMove ? NSDragOperationMove : NSDragOperationGeneric;
+    }
     NSURL *to = [self folderAt:at ? at.item : -1];
     *op = NSCollectionViewDropOn;
     *path = to == _folder ? [NSIndexPath indexPathForItem:(NSInteger)_items.count inSection:0] : at;
@@ -1046,7 +1338,20 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
 - (BOOL)collectionView:(NSCollectionView *)c acceptDrop:(id<NSDraggingInfo>)info indexPath:(NSIndexPath *)path
          dropOperation:(NSCollectionViewDropOperation)op
 {
+    NSPoint p = [c convertPoint:info.draggingLocation fromView:nil];
+    if ([self stays:info at:[c indexPathForItemAtPoint:p]]) {
+        [_cells move:self.selectedIndexes held:_grid.held to:p];
+        return YES;
+    }
     return [self drop:info into:[self folderAt:path.item]];
+}
+
+/* On the desktop, its own items dropped beside the others only stand elsewhere then. */
+- (BOOL)stays:(id<NSDraggingInfo>)info at:(NSIndexPath *)at
+{
+    if (!_desktop || info.draggingSource != _grid || !(info.draggingSourceOperationMask & (NSDragOperationMove | NSDragOperationGeneric)))
+        return NO;
+    return !at || !_items[(NSUInteger)at.item].folder || [self.selectedIndexes containsIndex:(NSUInteger)at.item];
 }
 
 #pragma mark Doing things
@@ -1056,10 +1361,7 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
     NSAlert *a = [NSAlert new];
     a.messageText = what;
     a.informativeText = more ?: @"";
-    if (self.window.visible)
-        [a beginSheetModalForWindow:self.window completionHandler:nil];
-    else
-        [a runModal];
+    [self show:a then:nil];
 }
 
 /* Starts work, shows it when it takes a while, and says what didn't go. */
@@ -1092,6 +1394,23 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
 {
     Work *w = _works.firstObject;
     BOOL show = w != nil;
+    if (_desktop) {
+        if (show && !_workPanel) {
+            _workPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 520, WORK) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+            _workPanel.title = @"Desktop";
+            _workPanel.releasedWhenClosed = NO;
+            _workLine = [[WorkLine alloc] initWithFrame:NSMakeRect(0, 0, 520, WORK)];
+            _workPanel.contentView = _workLine;
+            [_workPanel center];
+        }
+        _workLine.work = w;
+        [_workLine refresh];
+        if (show && !_workPanel.visible)
+            [_workPanel orderFront:nil];
+        else if (!show)
+            [_workPanel orderOut:nil];
+        return;
+    }
     _workLine.work = w;
     if (show)
         [_workLine refresh];
@@ -1124,10 +1443,7 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
         NSInteger i = r - NSAlertFirstButtonReturn;
         reply(i >= 0 && i < 4 ? choices[i] : WorkStop, a.suppressionButton.state == NSControlStateValueOn);
     };
-    if (self.window.visible)
-        [a beginSheetModalForWindow:self.window completionHandler:answer];
-    else
-        answer([a runModal]);
+    [self show:a then:answer];
 }
 
 static NSString *
@@ -1169,6 +1485,8 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
         [self run:work then:^(Work *w) {
             [History.shared settle:w];
             self->_wanted = w.results.count ? w.results : nil;
+            if (w.done.firstObject.is)
+                [self tagged];
             [self changed];
         }];
 }
@@ -1251,14 +1569,13 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
 
 - (void)emptyTrash:(id)sender
 {
-    NSURL *trash = trash_folder();
-    NSArray *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:trash includingPropertiesForKeys:nil options:0 error:NULL];
+    NSArray *items = trash_items();
     NSAlert *a = [NSAlert new];
     a.messageText = [NSString stringWithFormat:@"Empty the Trash? It has %lu item%s in it.", (unsigned long)items.count, items.count == 1 ? "" : "s"];
     a.informativeText = @"They will be gone for good: this can’t be undone.";
     [a addButtonWithTitle:@"Empty Trash"].hasDestructiveAction = YES;
     [a addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
-    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+    [self show:a then:^(NSModalResponse r) {
         if (r != NSAlertFirstButtonReturn)
             return;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1289,7 +1606,7 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
 {
     NSArray<FileItem *> *items = self.selected;
     BOOL apart = NSEvent.modifierFlags & NSEventModifierFlagCommand && ![sender isKindOfClass:NSMenuItem.class];
-    if (items.count == 1 && items[0].folder && !apart) {
+    if (items.count == 1 && items[0].folder && !apart && !_desktop) {
         [self go:items[0].url];
         return;
     }
@@ -1336,24 +1653,41 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
     p.directoryURL = [NSURL fileURLWithPath:@"/Applications" isDirectory:YES];
     p.allowedContentTypes = @[ UTTypeApplicationBundle ];
     p.prompt = @"Open";
-    [p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+    void (^chosen)(NSModalResponse) = ^(NSModalResponse r) {
         if (r == NSModalResponseOK && p.URL)
             for (NSURL *u in files)
                 [self openFile:u with:p.URL];
-    }];
+    };
+    if (_desktop)
+        chosen([p runModal]);
+    else
+        [p beginSheetModalForWindow:self.window completionHandler:chosen];
 }
 
 #pragma mark Tags
 
 - (void)setTags:(NSArray<NSString *> * (^)(FileItem *))tags of:(NSArray<FileItem *> *)items
 {
-    NSError *e = nil;
-    for (FileItem *i in items)
-        if (!set_tags(i.url, tags(i), &e)) {
-            [self say:[NSString stringWithFormat:@"“%@” can’t be tagged.", i.name] more:e.localizedFailureReason ?: e.localizedDescription];
-            break;
-        }
-    [self reload];
+    NSMutableArray *changes = [NSMutableArray array];
+    for (FileItem *i in items) {
+        NSArray *is = tags(i);
+        if (![is isEqualToArray:i.tags])
+            [changes addObject:[Change tagsOf:i.url from:i.tags to:is]];
+    }
+    if (changes.count)
+        [self run:[Work moves:changes] then:^(Work *w) {
+            [History.shared did:@"Tags" changes:w.done];
+            [self tagged];
+        }];
+}
+
+- (void)tagged
+{
+    [NSNotificationCenter.defaultCenter postNotificationName:TagsChanged object:nil];
+    for (Browser *b in browsers)
+        [b arrangePlaces];
+    if (!_desktop)
+        [self reload];
 }
 
 /* Given to all that are selected, or, when all have it, taken from them. */
@@ -1378,6 +1712,10 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
     NSArray<FileItem *> *items = self.selected;
     if (!items.count)
         return;
+    if (_desktop) {
+        [self infoSelected:sender];
+        return;
+    }
     NSMutableArray *shared = [NSMutableArray array]; /* what all have; what only some have stays with them */
     for (NSString *t in items[0].tags) {
         BOOL all = YES;
@@ -1429,7 +1767,8 @@ fill_tag_menu(NSMenu *m)
     if (_icons) {
         NSIndexPath *p = [NSIndexPath indexPathForItem:(NSInteger)i inSection:0];
         [_grid layoutSubtreeIfNeeded];
-        [_grid scrollToItemsAtIndexPaths:[NSSet setWithObject:p] scrollPosition:NSCollectionViewScrollPositionNearestHorizontalEdge];
+        if (!_desktop)
+            [_grid scrollToItemsAtIndexPaths:[NSSet setWithObject:p] scrollPosition:NSCollectionViewScrollPositionNearestHorizontalEdge];
         f = ((GridItem *)[_grid itemAtIndexPath:p]).nameField;
     } else {
         [_table scrollRowToVisible:(NSInteger)i];
@@ -1510,6 +1849,7 @@ fill_tag_menu(NSMenu *m)
         Change *c = rename_item(item, name, &e);
         if (c) {
             [History.shared did:@"Rename" changes:@[ c ]];
+            [_cells renamed:c.from.lastPathComponent to:c.to.lastPathComponent];
             _wanted = @[ c.to ];
             _stale = YES;
         } else {
@@ -1596,6 +1936,12 @@ fill_tag_menu(NSMenu *m)
         } else {
             add(@"New Folder", @selector(newFolder:));
             add(@"Paste", @selector(paste:));
+            if (_desktop) {
+                NSMenu *sort = [[NSMenu alloc] initWithTitle:@"Arrange By"];
+                for (NSArray *s in @[ @[ @"Name", @"name" ], @[ @"Modified", @"modified" ], @[ @"Size", @"size" ], @[ @"Kind", @"kind" ] ])
+                    [sort addItemWithTitle:s[0] action:@selector(sortBy:) keyEquivalent:@""].representedObject = s[1];
+                [m addItemWithTitle:@"Arrange By" action:nil keyEquivalent:@""].submenu = sort;
+            }
         }
         add(@"Get Info", @selector(infoSelected:));
         return m;
@@ -1603,8 +1949,10 @@ fill_tag_menu(NSMenu *m)
     add(@"Open", @selector(openSelected:));
     FileItem *one = self.selectedIndexes.count == 1 ? self.selected[0] : nil;
     if (one.folder) {
-        add(@"Open in New Tab", @selector(openInTab:));
-        add(@"Open in New Window", @selector(openApart:));
+        if (!_desktop) {
+            add(@"Open in New Tab", @selector(openInTab:));
+            add(@"Open in New Window", @selector(openApart:));
+        }
     } else if (one) {
         NSMenu *with = [self openWithMenu];
         if (with.numberOfItems)
@@ -1634,12 +1982,19 @@ fill_tag_menu(NSMenu *m)
         item.title = name ? [NSString stringWithFormat:@"%@ %@", verb, name] : verb;
         return name != nil;
     }
+    if (_desktop && (a == @selector(viewAsIcons:) || a == @selector(viewAsList:) || a == @selector(goUp:) || a == @selector(findFiles:) || a == @selector(toggleHidden:)))
+        return NO;
+    if (a == @selector(ejectHere:)) {
+        NSURL *v = [self volumeHere];
+        item.title = v ? [NSString stringWithFormat:@"Eject “%@”", shown_name(v)] : @"Eject";
+        return v != nil;
+    }
     if (a == @selector(viewAsIcons:) || a == @selector(viewAsList:))
         item.state = _icons == (a == @selector(viewAsIcons:)) ? NSControlStateValueOn : NSControlStateValueOff;
     if (a == @selector(toggleHidden:))
         item.state = _hidden ? NSControlStateValueOn : NSControlStateValueOff;
     if (a == @selector(sortBy:))
-        item.state = [_table.sortDescriptors.firstObject.key isEqualToString:item.representedObject] ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = !_desktop && [_table.sortDescriptors.firstObject.key isEqualToString:item.representedObject] ? NSControlStateValueOn : NSControlStateValueOff;
     if (a == @selector(toggleTag:)) {
         NSUInteger have = 0;
         for (FileItem *i in s)
@@ -1663,7 +2018,7 @@ fill_tag_menu(NSMenu *m)
     if (a == @selector(putBack:))
         return s.count && put_back_place(s[0].url) != nil;
     if (a == @selector(emptyTrash:))
-        return [NSFileManager.defaultManager contentsOfDirectoryAtPath:trash_folder().path error:NULL].count > 0;
+        return trash_items().count > 0;
     if (a == @selector(openApart:) || a == @selector(openInTab:))
         return [[s valueForKey:@"folder"] containsObject:@YES];
     if (a == @selector(openSelected:) || a == @selector(openWith:) || a == @selector(openWithOther:) || a == @selector(toggleTag:) || a == @selector(editTags:) || a == @selector(copy:) || a == @selector(duplicateSelected:) || a == @selector(previewSelected:))

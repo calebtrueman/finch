@@ -1,0 +1,19 @@
+-- on the desktop
+a double click opens a folder in a window: 1
+Return renames: 1
+dragged elsewhere it's still there: 1, and stands there: 1
+a new folder: 1
+dropped on a folder: 1
+undone: 1
+dropped from a window: 1 1
+-- a volume
+one comes: 1
+it's among the places, and is shown: 1
+what is thrown away stays on it: 1, and isn't at home: 1
+the Trash shows it, and puts it back: 1 1
+one in use can't be ejected: 1 1
+then its button does: 1, and its window is at home: 1
+-- tags as places
+a tag is given: 1, undone: 1, redone: 1
+a file dropped on the tag has it: 1, and stays: 1
+the tag shows all that have it: 1 1

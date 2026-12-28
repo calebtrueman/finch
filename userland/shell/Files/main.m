@@ -51,8 +51,7 @@ key(unichar c)
     item(m, @"Hide Files", @selector(hide:), @"h", 0);
     item(m, @"Hide Others", @selector(hideOtherApplications:), @"h", option);
     item(m, @"Show All", @selector(unhideAllApplications:), @"", 0);
-    [m addItem:NSMenuItem.separatorItem];
-    item(m, @"Quit Files", @selector(terminate:), @"q", 0);
+    /* (it doesn't quit by itself: what is on the desktop is its) */
 
     m = menu(bar, @"File");
     item(m, @"New Window", @selector(newWindow:), @"n", 0);
@@ -74,6 +73,7 @@ key(unichar c)
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Move to Trash", @selector(trashSelected:), key(NSBackspaceCharacter), 0);
     item(m, @"Put Back", @selector(putBack:), @"", 0);
+    item(m, @"Eject", @selector(ejectHere:), @"e", 0);
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Search This Folder", @selector(findFiles:), @"f", 0);
 
@@ -137,6 +137,7 @@ key(unichar c)
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:self andSelector:@selector(reveal:reply:)
                                                        forEventClass:kAEMiscStandards andEventID:what.unsignedIntValue];
     clear_unfinished();
+    [Browser showDesktop];
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)m { fill_tag_menu(m); } /* (there may be a new one) */
@@ -189,7 +190,14 @@ has_window(void)
     [Browser open:[b isKindOfClass:Browser.class] ? ((Browser *)b).folder : home()];
 }
 
-- (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)app { return !has_window(); }
+/* With the session it starts for the desktop alone (org.finch.files.plist). */
+- (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)app
+{
+    static BOOL started;
+    BOOL quietly = !started && [NSProcessInfo.processInfo.arguments containsObject:@"--desktop"];
+    started = YES;
+    return !quietly && !has_window();
+}
 - (BOOL)applicationOpenUntitledFile:(NSApplication *)app
 {
     [Browser open:home()];

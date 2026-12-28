@@ -174,12 +174,17 @@ same_app(NSURL *a, NSURL *b)
     NSArray *tags = tags_in(_tags.stringValue);
     if (n.object != _tags || [tags isEqualToArray:tags_of(_item)])
         return;
-    NSError *e = nil;
-    if (!set_tags(_item, tags, &e)) {
-        NSBeep();
-        _tags.stringValue = [tags_of(_item) componentsJoinedByString:@", "];
-    }
-    [NSNotificationCenter.defaultCenter postNotificationName:TagsChanged object:nil];
+    Work *w = [Work moves:@[ [Change tagsOf:_item from:tags_of(_item) to:tags] ]];
+    __weak Work *work = w;
+    w.finished = ^{
+        [History.shared did:@"Tags" changes:work.done];
+        if (work.errors.count) {
+            NSBeep();
+            self->_tags.stringValue = [tags_of(self->_item) componentsJoinedByString:@", "];
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:TagsChanged object:nil];
+    };
+    [w start];
 }
 
 - (void)fill

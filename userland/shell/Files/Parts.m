@@ -74,6 +74,7 @@ focus_changed(NSView *list)
 @end
 
 @implementation PlaceTable
+- (NSMenu *)menuForEvent:(NSEvent *)e { return self.menuOfRow ? self.menuOfRow([self rowAtPoint:[self convertPoint:e.locationInWindow fromView:nil]]) : nil; }
 - (void)keyDown:(NSEvent *)e
 {
     if (!tab_key(self, e))
@@ -97,7 +98,9 @@ focus_changed(NSView *list)
 }
 - (void)mouseDown:(NSEvent *)e
 {
-    if (e.clickCount == 2 && [self indexPathForItemAtPoint:[self convertPoint:e.locationInWindow fromView:nil]])
+    NSIndexPath *at = [self indexPathForItemAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+    _held = at ? at.item : -1;
+    if (e.clickCount == 2 && at)
         [self.keys openSelected:nil];
     else
         [super mouseDown:e];

@@ -9,6 +9,7 @@
  *   Parts.m   the window's parts: lists that take keys, the path, the line for work
  *   Info.m    Get Info
  *   Ask.m     Go to Folder, and typing tags
+ *   Desktop.m the window of what is on the desktop, and where it stands
  */
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -47,12 +48,19 @@ NSArray<NSString *> *tags_of(NSURL *url);
 BOOL set_tags(NSURL *url, NSArray<NSString *> *tags, NSError **error);
 BOOL has_tag(NSArray<NSString *> *tags, NSString *tag);
 NSArray<NSString *> *known_tags(void);                   /* the seven, and others that have been given */
+NSArray<NSString *> *given_tags(void);                   /* those among the places */
+void forget_tag(NSString *tag);                          /* it isn't among them until it's given again */
 NSImage *tag_dots(NSArray<NSString *> *tags);           /* a dot for each, three at most; nil without any */
 
 extern NSNotificationName const TagsChanged;             /* by another window */
 
 NSURL *trash_folder(void);
+NSArray<NSURL *> *trash_folders(void);                   /* that, and the volumes' */
+NSArray<NSURL *> *trash_items(void);                     /* all that is in them */
 BOOL is_in_trash(NSURL *url);
+NSArray<NSURL *> *volumes(void);
+BOOL is_volume(NSURL *url);
+NSURL *volume_of(NSURL *url);
 BOOL same_file(NSURL *a, NSURL *b);
 
 #pragma mark Work.m
@@ -63,7 +71,9 @@ typedef NS_ENUM(NSInteger, WorkChoice) { WorkReplace, WorkKeepBoth, WorkSkip, Wo
 /* Something that has been done: what is at `to` was at `from` (nil: it was made). */
 @interface Change : NSObject
 @property (copy) NSURL *from, *to;
+@property (copy) NSArray<NSString *> *was, *is;   /* only its tags are others: these before, those now */
 + (instancetype)from:(NSURL *)from to:(NSURL *)to;
++ (instancetype)tagsOf:(NSURL *)item from:(NSArray<NSString *> *)was to:(NSArray<NSString *> *)is;
 @end
 
 @interface Work : NSObject
@@ -125,6 +135,7 @@ NSURL *put_back_place(NSURL *item);
 
 @interface FileGrid : NSCollectionView
 @property (weak) id<FileKeys> keys;
+@property (readonly) NSInteger held;    /* the item the mouse was last pressed on, or -1 */
 @end
 
 /* A name with its icon, and its tags after it. */
@@ -133,6 +144,7 @@ NSURL *put_back_place(NSURL *item);
 @end
 
 @interface PlaceTable : NSTableView
+@property (copy) NSMenu *(^menuOfRow)(NSInteger row);
 @end
 
 /* Around a list: the ring that says it has the keyboard. */
@@ -166,6 +178,7 @@ NSTextField *plain_label(NSString *text);
 + (Browser *)open:(NSURL *)folder;                        /* a new window */
 + (void)reveal:(NSArray<NSURL *> *)items;
 + (void)show:(NSURL *)folder;                             /* the window on it, or a new one */
++ (void)showDesktop;                                      /* what is on the desktop, below all windows */
 @property (readonly) NSURL *folder;
 - (void)go:(NSURL *)folder;
 - (void)goToFolder:(id)sender;
@@ -176,6 +189,17 @@ void fill_tag_menu(NSMenu *menu);
 
 /* What dragging or pasting files onto a folder would do, and doing it. */
 NSDragOperation drop_operation(id<NSDraggingInfo> info, NSURL *folder);
+
+#pragma mark Desktop.m
+
+NSWindow *desktop_window(void);
+
+@interface DesktopLayout : NSCollectionViewLayout
+@property (nonatomic, copy) NSArray<NSString *> *names;   /* of the items, in order */
+- (void)move:(NSIndexSet *)items held:(NSInteger)held to:(NSPoint)point;
+- (void)renamed:(NSString *)from to:(NSString *)to;
+- (void)arrange;                                          /* all in order again, from the top right */
+@end
 
 #pragma mark Info.m
 
