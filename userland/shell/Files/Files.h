@@ -25,6 +25,7 @@
 @property (readonly) long long size;      /* -1: a folder's or package's, which isn't counted */
 @property (readonly) NSDate *modified;
 @property (readonly) NSString *where;     /* the folder it's in */
+@property BOOL inText;                    /* a search found it by its text, not its name */
 @property (readonly) NSImage *icon;
 @property (readonly) NSArray<NSString *> *tags;
 + (instancetype)itemWithURL:(NSURL *)url;
@@ -38,7 +39,8 @@ NSString *shown_date(NSDate *date);
 
 /* What a folder holds; hidden files too if asked. */
 NSArray<FileItem *> *items_in(NSURL *folder, BOOL hidden, NSError **error);
-/* Files below a folder whose names have a text in them, or that have it as a tag, some at a time, until `more` says no. */
+/* Files below a folder whose names have a text in them, or that have it as a tag, and then those with it in their own
+   text, some at a time, until `more` says no. (It's also asked with none, to know whether to go on.) */
 void search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileItem *> *found, BOOL done));
 /* A folder's files counted: called some of the way too, until it says no. */
 void count_in(NSURL *folder, BOOL (^counted)(long long bytes, long files, BOOL done));

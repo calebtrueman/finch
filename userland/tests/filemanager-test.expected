@@ -33,6 +33,8 @@ then it's empty: 1
 -- looking
 a file two folders down is found, and duplicated where it is: 1
 Get Info: 1 plan.txt Info
+-- words in a file
+a file is found by what it says, and duplicated where it is: 1
 -- for other apps
 a file is revealed: its folder is shown 1, and it is what's selected: 1
 a file that isn't there: 0

@@ -315,6 +315,57 @@ items_in(NSURL *folder, BOOL hidden, NSError **error)
     return items;
 }
 
+enum { SHORTEST_IN_TEXT = 3 }; /* fewer letters are in nearly every text */
+
+static NSString *
+real_path(NSURL *u)
+{
+    char real[PATH_MAX];
+    return realpath(u.path.fileSystemRepresentation, real) ? @(real) : u.path;
+}
+
+/* Files with words that begin with the text in what they say, but not those in `named`. No: it's no longer wanted. */
+static BOOL
+search_texts(NSURL *folder, NSString *text, NSSet *named, BOOL (^more)(NSArray<FileItem *> *, BOOL))
+{
+    NSMutableString *words = [text mutableCopy];
+    for (NSString *c in @[ @"\\", @"\"", @"*" ])
+        [words replaceOccurrencesOfString:c withString:[@"\\" stringByAppendingString:c] options:0 range:NSMakeRange(0, words.length)];
+    MDQueryRef q = MDQueryCreate(NULL, (__bridge CFStringRef)[NSString stringWithFormat:@"kMDItemTextContent == \"%@*\"cd", words], NULL, NULL);
+    if (!q)
+        return YES;
+    MDQuerySetSearchScope(q, (__bridge CFArrayRef) @[ folder ], 0);
+    MDQueryBatchingParams batch = {1, 100, 100, 200, 100, 200};
+    MDQuerySetBatchingParameters(q, batch);
+    dispatch_queue_t queue = dispatch_queue_create("org.finch.files.search", NULL);
+    MDQuerySetDispatchQueue(q, queue);
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    id done = [NSNotificationCenter.defaultCenter addObserverForName:(__bridge id)kMDQueryDidFinishNotification object:(__bridge id)q queue:nil
+                                                          usingBlock:^(NSNotification *n) { dispatch_semaphore_signal(finished); }];
+    __block CFIndex taken = 0;
+    BOOL wanted = YES, last = !MDQueryExecute(q, 0);
+    while (wanted && !last) {
+        last = dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC)) == 0;
+        NSMutableArray *found = [NSMutableArray array];
+        dispatch_sync(queue, ^{ /* (unsorted, so what comes is at the end) */
+            for (; taken < MDQueryGetResultCount(q); taken++) {
+                NSString *path = CFBridgingRelease(MDItemCopyAttribute((MDItemRef)MDQueryGetResultAtIndex(q, taken), kMDItemPath));
+                if (!path || [named containsObject:path])
+                    continue;
+                FileItem *i = [FileItem itemWithURL:[NSURL fileURLWithPath:path]];
+                i.inText = YES;
+                [found addObject:i];
+            }
+        });
+        wanted = more(found, NO);
+    }
+    MDQueryStop(q);
+    [NSNotificationCenter.defaultCenter removeObserver:done];
+    dispatch_sync(queue, ^{});
+    CFRelease(q);
+    return wanted;
+}
+
 void
 search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileItem *> *, BOOL))
 {
@@ -325,13 +376,16 @@ search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileI
     NSMutableArray *found = [NSMutableArray array];
     NSTimeInterval told = NSProcessInfo.processInfo.systemUptime;
     NSUInteger seen = 0;
+    NSMutableSet *named = [NSMutableSet set];
     for (;;) {
         @autoreleasepool {
             NSURL *u = e.nextObject;
             if (!u)
                 break;
-            if (tag ? has_tag(tags_of(u), tag) : [shown_name(u) rangeOfString:text options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].length || has_tag(tags_of(u), text))
+            if (tag ? has_tag(tags_of(u), tag) : [shown_name(u) rangeOfString:text options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].length || has_tag(tags_of(u), text)) {
                 [found addObject:[FileItem itemWithURL:u]];
+                [named addObject:real_path(u)];
+            }
             if (++seen % 64 == 0 && NSProcessInfo.processInfo.systemUptime - told > 0.15) {
                 if (!more([found copy], NO))
                     return;
@@ -339,6 +393,13 @@ search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileI
                 told = NSProcessInfo.processInfo.systemUptime;
             }
         }
+    }
+    if (!tag && text.length >= SHORTEST_IN_TEXT) {
+        if (!more([found copy], NO))
+            return;
+        [found removeAllObjects];
+        if (!search_texts(folder, text, named, more))
+            return;
     }
     more(found, YES);
 }

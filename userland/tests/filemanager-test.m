@@ -181,6 +181,24 @@ main(int argc, char **argv)
         settle();
         ESCAPE;
 
+        printf("-- words in a file\n");
+        write_file(@"Drawings/upstairs.html", @"<p>The <b>mezz</b>anine &amp; the stairs</p>");
+        press(4, 'h', CMD | SHIFT);
+        shown(@"Home");
+        press(3, 'f', CMD);
+        type("mezza");
+        settle();
+        picture(@"2026-12-28-fieldwork-files-search-text.png");
+        RETURN;
+        settle();
+        press(2, 'd', CMD);
+        printf("a file is found by what it says, and duplicated where it is: %d\n", comes(@"Drawings/upstairs copy.html"));
+        settle();
+        [fm removeItemAtPath:at(@"Drawings/upstairs copy.html") error:NULL];
+        [fm removeItemAtPath:at(@"Drawings/upstairs.html") error:NULL];
+        ESCAPE;
+        settle();
+
         printf("-- for other apps\n");
         [ws activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:at(@"Letters/first.txt")] ]];
         printf("a file is revealed: its folder is shown %d", shown(@"Letters"));

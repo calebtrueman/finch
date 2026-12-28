@@ -310,7 +310,9 @@ on the desktop, and can't be quit; from the Rail, where it's first, it opens a w
   locked while someone works on it). A name that
   is taken is asked about: Replace, Keep Both, Skip or Stop, for this one or for all.
 - **Searching** looks for names in the folder and all below it, as one types, and shows where
-  each was found. Escape goes back to the folder.
+  each was found. From three letters on it then looks into the files, for words that begin with what is typed; those come after
+  the names, and the list says "in its text" beside where they are. In a small window the kind makes room for that. Hidden files are searched by name only. Escape goes
+  back to the folder.
 - **Tags** are macOS's own, on the item itself, so both systems see the same. Seven names have a colour and are a
   dot after the name; others are a ring. A tooltip names them, as colour alone doesn't say enough. They
   are given from the menu or typed, and a search for a tag's whole name finds what has it.
@@ -506,7 +508,7 @@ without touching the compatibility stack.
   Trash, undo, searching by name, Get Info, Quick Look, and showing files for other apps. For it AppKit's icons of files are
   drawn in Fieldwork's colours (`IconServices/FinchIconArt.h`), a unified toolbar holds the window's
   controls and title in one band, and tables and collections select and drag several items as on
-  macOS. Open: searching inside files; the icons are the same by day and night.
+  macOS. Open: the icons are the same by day and night.
 - 2026-12-28: Files has tabs, tags and Go to Folder, chooses the default app, answers to Finder's name and
   clears away what a killed copy left (`filemanager-test`). For it AppKit draws a window's tabs, in every app
   that has them; menus go to an item whose title is typed; key equivalents with Control and no Command work.
@@ -517,6 +519,8 @@ without touching the compatibility stack.
   through the disk service, and `NSWorkspace` tells of volumes that come and go (`FOUNDATION.md`, `APPKIT.md`).
   Open: the desktop is on the main screen only; no stacks or widgets; no renaming, erasing or formatting of volumes;
   servers aren't among the places before they are mounted.
+- 2026-12-28: Files searches inside files, over Finch's Metadata (`CORESERVICES.md`, `coreservices-query-test`, `filemanager-test`).
+  Open: there is no index, so a large folder takes as long as reading it; the words found aren't shown.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;

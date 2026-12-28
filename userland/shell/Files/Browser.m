@@ -434,7 +434,7 @@ enum { FOOT = 28, WORK = 34 };
     [_table addTableColumn:[self column:@"modified" title:@"Modified" width:130 ascending:NO]];
     [_table addTableColumn:[self column:@"size" title:@"Size" width:70 ascending:NO]];
     [_table addTableColumn:[self column:@"kind" title:@"Kind" width:120 ascending:YES]];
-    _whereColumn = [self column:@"where" title:@"Where" width:110 ascending:YES];
+    _whereColumn = [self column:@"where" title:@"Where" width:150 ascending:YES];
     _whereColumn.hidden = YES;
     [_table addTableColumn:_whereColumn];
     [_table tableColumnWithIdentifier:@"size"].headerCell.alignment = NSTextAlignmentRight;
@@ -820,6 +820,8 @@ symbol(NSString *name, NSString *says)
     BOOL hidden = _hidden;
     NSString *text = [_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     _whereColumn.hidden = !text.length;
+    /* (in a small window the name needs the room more than the kind, which its icon shows) */
+    [_table tableColumnWithIdentifier:@"kind"].hidden = text.length && NSWidth(_tableFrame.frame) < 680;
     if (text.length) {
         [self find:text listing:mine];
         return;
@@ -1108,7 +1110,7 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
     BOOL size = [key isEqualToString:@"size"];
     v.textField.textColor = NSColor.secondaryLabelColor;
     v.textField.alignment = size ? NSTextAlignmentRight : NSTextAlignmentLeft;
-    v.textField.stringValue = (size ? shown_size(i.size) : [key isEqualToString:@"modified"] ? shown_date(i.modified) : [key isEqualToString:@"kind"] ? i.kind : i.where) ?: @"";
+    v.textField.stringValue = (size ? shown_size(i.size) : [key isEqualToString:@"modified"] ? shown_date(i.modified) : [key isEqualToString:@"kind"] ? i.kind : i.inText ? [NSString stringWithFormat:@"%@, in its text", i.where] : i.where) ?: @"";
     return v;
 }
 
