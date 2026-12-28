@@ -14,6 +14,7 @@
 #import "FinchAppleEvents.h"
 #import "NSMenu_Finch.h"
 #import "NSStoryboard_Finch.h"
+#import "FinchPanels.h"
 #include <dlfcn.h>
 
 id NSApp = nil;
@@ -1364,7 +1365,11 @@ resolve_target(NSApplication *self, SEL action, id target)
 - (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename {}
 - (void)removeWindowsItem:(NSWindow *)win {}
 - (void)updateWindowsItem:(NSWindow *)win {}
-- (NSImage *)applicationIconImage { return _icon; }
+/* One the app set, or its bundle's. */
+- (NSImage *)applicationIconImage
+{
+    return _icon ?: FinchMainBundleIcon();
+}
 - (void)setApplicationIconImage:(NSImage *)image { [_icon autorelease]; _icon = [image retain]; }
 - (NSDockTile *)dockTile { return FinchApplicationDockTile(self); }
 - (void)orderFrontStandardAboutPanel:(id)sender {}

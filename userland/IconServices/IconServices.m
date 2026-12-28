@@ -9,8 +9,8 @@
  *
  * Where icons come from: an app's own icon file (CFBundleIconFile, an .icns read by
  * ImageIO) or its asset catalog's icon (CFBundleIconName, through CoreUI); anything else
- * gets Finch's generic icons (application, document, folder, volume), drawn here in the
- * same art as AppKit's (NSWorkspace.m). Images are made at the descriptor's pixel size
+ * gets Finch's generic icons (application, document, folder, volume), in the art
+ * AppKit has too (FinchIconArt.h). Images are made at the descriptor's pixel size
  * from the nearest larger representation and kept per icon.
  */
 #import <CoreGraphics/CoreGraphics.h>
@@ -19,6 +19,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <dlfcn.h>
+#include "FinchIconArt.h"
 #import <objc/message.h>
 
 #define IS_EXPORT __attribute__((visibility("default")))
@@ -305,91 +306,18 @@ bitmap(size_t w, size_t h)
     return c;
 }
 
-static void
-fill_round(CGContextRef c, CGRect r, CGFloat radius, CGFloat red, CGFloat green, CGFloat blue)
-{
-    CGPathRef p = CGPathCreateWithRoundedRect(r, MIN(radius, r.size.width / 2), MIN(radius, r.size.height / 2), NULL);
-    CGContextSetRGBFillColor(c, red, green, blue, 1);
-    CGContextAddPath(c, p);
-    CGContextFillPath(c);
-    CGPathRelease(p);
-}
-
 typedef enum { GenericApplication, GenericDocument, GenericFolder, GenericVolume, GenericTransparent } Generic;
 
-/* Finch's generic icons, as AppKit draws them (NSWorkspace.m's draw_icon), in a square. */
+/* Finch's generic icons, the ones AppKit has, in a square. */
 static void
 draw_generic(CGContextRef c, Generic kind, CGFloat x, CGFloat y, CGFloat s)
 {
-    switch (kind) {
-    case GenericApplication: {
-        CGRect tile = CGRectMake(x + s * 0.09, y + s * 0.09, s * 0.82, s * 0.82);
-        CGPathRef p = CGPathCreateWithRoundedRect(tile, s * 0.19, s * 0.19, NULL);
-        CGContextSaveGState(c);
-        CGContextAddPath(c, p);
-        CGContextClip(c);
-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGFloat comps[] = {0.36, 0.66, 1.0, 1, 0.0, 0.40, 0.88, 1};
-        CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
-        CGContextDrawLinearGradient(c, g, CGPointMake(0, CGRectGetMaxY(tile)), CGPointMake(0, tile.origin.y), 0);
-        CGGradientRelease(g);
-        CGColorSpaceRelease(cs);
-        CGContextRestoreGState(c);
-        CGPathRelease(p);
-        CGRect win = CGRectMake(x + s * 0.25, y + s * 0.28, s * 0.50, s * 0.42);
-        fill_round(c, win, s * 0.05, 1, 1, 1);
-        fill_round(c, CGRectMake(win.origin.x, CGRectGetMaxY(win) - s * 0.09, win.size.width, s * 0.09), s * 0.04, 0.80, 0.88, 1.0);
-        CGContextSetRGBFillColor(c, 0.0, 0.40, 0.88, 1);
-        CGContextFillRect(c, CGRectMake(win.origin.x + s * 0.07, win.origin.y + s * 0.20, s * 0.30, s * 0.035));
-        CGContextFillRect(c, CGRectMake(win.origin.x + s * 0.07, win.origin.y + s * 0.12, s * 0.22, s * 0.035));
-        break;
-    }
-    case GenericFolder:
-        fill_round(c, CGRectMake(x + s * 0.08, y + s * 0.62, s * 0.36, s * 0.14), s * 0.04, 0.42, 0.68, 0.95);
-        fill_round(c, CGRectMake(x + s * 0.08, y + s * 0.16, s * 0.84, s * 0.54), s * 0.06, 0.42, 0.68, 0.95);
-        fill_round(c, CGRectMake(x + s * 0.08, y + s * 0.16, s * 0.84, s * 0.48), s * 0.06, 0.55, 0.78, 0.99);
-        break;
-    case GenericDocument: {
-        CGFloat l = x + s * 0.20, r = x + s * 0.80, t = y + s * 0.92, b = y + s * 0.08, fold = s * 0.18, lw = MAX(1, s / 64);
-        CGMutablePathRef p = CGPathCreateMutable();
-        CGPathMoveToPoint(p, NULL, l, b);
-        CGPathAddLineToPoint(p, NULL, r, b);
-        CGPathAddLineToPoint(p, NULL, r, t - fold);
-        CGPathAddLineToPoint(p, NULL, r - fold, t);
-        CGPathAddLineToPoint(p, NULL, l, t);
-        CGPathCloseSubpath(p);
-        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
-        CGContextAddPath(c, p);
-        CGContextFillPath(c);
-        CGContextSetRGBStrokeColor(c, 0.70, 0.72, 0.76, 1);
-        CGContextSetLineWidth(c, lw);
-        CGContextAddPath(c, p);
-        CGContextStrokePath(c);
-        CGPathRelease(p);
-        CGMutablePathRef f = CGPathCreateMutable();
-        CGPathMoveToPoint(f, NULL, r - fold, t);
-        CGPathAddLineToPoint(f, NULL, r - fold, t - fold);
-        CGPathAddLineToPoint(f, NULL, r, t - fold);
-        CGPathCloseSubpath(f);
-        CGContextSetRGBFillColor(c, 0.86, 0.87, 0.90, 1);
-        CGContextAddPath(c, f);
-        CGContextFillPath(c);
-        CGContextAddPath(c, f);
-        CGContextStrokePath(c);
-        CGPathRelease(f);
-        CGContextSetRGBFillColor(c, 0.78, 0.80, 0.84, 1);
-        for (int i = 0; i < 5; i++)
-            CGContextFillRect(c, CGRectMake(l + s * 0.10, b + s * (0.18 + 0.11 * i), s * (i == 4 ? 0.25 : 0.40), MAX(1, s * 0.03)));
-        break;
-    }
-    case GenericVolume:
-        fill_round(c, CGRectMake(x + s * 0.08, y + s * 0.28, s * 0.84, s * 0.44), s * 0.08, 0.62, 0.65, 0.70);
-        fill_round(c, CGRectMake(x + s * 0.08, y + s * 0.28, s * 0.84, s * 0.20), s * 0.08, 0.50, 0.53, 0.58);
-        fill_round(c, CGRectMake(x + s * 0.74, y + s * 0.34, s * 0.08, s * 0.08), s * 0.04, 0.30, 0.85, 0.40);
-        break;
-    case GenericTransparent:
-        break;
-    }
+    static const FinchArt art[] = {
+        [GenericApplication] = FinchArtApplication, [GenericDocument] = FinchArtDocument,
+        [GenericFolder] = FinchArtFolder, [GenericVolume] = FinchArtVolume,
+    };
+    if (kind != GenericTransparent)
+        FinchDrawIconArt(c, art[kind], CGRectMake(x, y, s, s));
 }
 
 /* The representation of an image source nearest above a pixel size (else the largest). */

@@ -17,6 +17,7 @@
  */
 #import "FinchAppleEvents.h"
 #import "FinchPanels.h"
+#include "IconServices/FinchIconArt.h"
 
 static void watch_display_options(void);
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -163,58 +164,16 @@ draw_icon(FinchIconKind kind, NSRect b)
 {
     CGFloat s = b.size.width, x = b.origin.x, y = b.origin.y;
     switch (kind) {
-    case FinchIconApplication: {
-        /* a rounded tile in the accent blue, a white window on it */
-        NSRect tile = NSMakeRect(x + s * 0.09, y + s * 0.09, s * 0.82, s * 0.82);
-        NSGradient *g = [[NSGradient alloc] initWithStartingColor:rgb(0.36, 0.66, 1.0) endingColor:rgb(0.0, 0.40, 0.88)];
-        [g drawInBezierPath:[NSBezierPath bezierPathWithRoundedRect:tile xRadius:s * 0.19 yRadius:s * 0.19] angle:-90];
-        [g release];
-        NSRect win = NSMakeRect(x + s * 0.25, y + s * 0.28, s * 0.50, s * 0.42);
-        fill_round_rect(win, s * 0.05, [NSColor whiteColor]);
-        fill_round_rect(NSMakeRect(win.origin.x, NSMaxY(win) - s * 0.09, win.size.width, s * 0.09), s * 0.04,
-                        rgb(0.80, 0.88, 1.0));
-        [rgb(0.0, 0.40, 0.88) setFill];
-        NSRectFill(NSMakeRect(win.origin.x + s * 0.07, win.origin.y + s * 0.20, s * 0.30, s * 0.035));
-        NSRectFill(NSMakeRect(win.origin.x + s * 0.07, win.origin.y + s * 0.12, s * 0.22, s * 0.035));
-        break;
-    }
+    case FinchIconApplication:
     case FinchIconFolder:
-        fill_round_rect(NSMakeRect(x + s * 0.08, y + s * 0.62, s * 0.36, s * 0.14), s * 0.04, rgb(0.42, 0.68, 0.95));
-        fill_round_rect(NSMakeRect(x + s * 0.08, y + s * 0.16, s * 0.84, s * 0.54), s * 0.06, rgb(0.42, 0.68, 0.95));
-        fill_round_rect(NSMakeRect(x + s * 0.08, y + s * 0.16, s * 0.84, s * 0.48), s * 0.06, rgb(0.55, 0.78, 0.99));
-        break;
-    case FinchIconDocument: {
-        CGFloat l = x + s * 0.20, r = x + s * 0.80, t = y + s * 0.92, bt = y + s * 0.08, fold = s * 0.18;
-        NSBezierPath *p = [NSBezierPath bezierPath];
-        [p moveToPoint:NSMakePoint(l, bt)];
-        [p lineToPoint:NSMakePoint(r, bt)];
-        [p lineToPoint:NSMakePoint(r, t - fold)];
-        [p lineToPoint:NSMakePoint(r - fold, t)];
-        [p lineToPoint:NSMakePoint(l, t)];
-        [p closePath];
-        [[NSColor whiteColor] setFill];
-        [p fill];
-        [rgb(0.70, 0.72, 0.76) setStroke];
-        [p setLineWidth:MAX(1, s / 64)];
-        [p stroke];
-        NSBezierPath *f = [NSBezierPath bezierPath];
-        [f moveToPoint:NSMakePoint(r - fold, t)];
-        [f lineToPoint:NSMakePoint(r - fold, t - fold)];
-        [f lineToPoint:NSMakePoint(r, t - fold)];
-        [f closePath];
-        [rgb(0.86, 0.87, 0.90) setFill];
-        [f fill];
-        [f setLineWidth:MAX(1, s / 64)];
-        [f stroke];
-        [rgb(0.78, 0.80, 0.84) setFill];
-        for (int i = 0; i < 5; i++)
-            NSRectFill(NSMakeRect(l + s * 0.10, bt + s * (0.18 + 0.11 * i), s * (i == 4 ? 0.25 : 0.40), MAX(1, s * 0.03)));
-        break;
-    }
+    case FinchIconDocument:
     case FinchIconVolume:
-        fill_round_rect(NSMakeRect(x + s * 0.08, y + s * 0.28, s * 0.84, s * 0.44), s * 0.08, rgb(0.62, 0.65, 0.70));
-        fill_round_rect(NSMakeRect(x + s * 0.08, y + s * 0.28, s * 0.84, s * 0.20), s * 0.08, rgb(0.50, 0.53, 0.58));
-        fill_round_rect(NSMakeRect(x + s * 0.74, y + s * 0.34, s * 0.08, s * 0.08), s * 0.04, rgb(0.30, 0.85, 0.40));
+        FinchDrawIconArt([[NSGraphicsContext currentContext] CGContext],
+                         kind == FinchIconApplication ? FinchArtApplication
+                         : kind == FinchIconFolder    ? FinchArtFolder
+                         : kind == FinchIconVolume    ? FinchArtVolume
+                                                      : FinchArtDocument,
+                         b);
         break;
     case FinchIconCaution: {
         NSBezierPath *p = [NSBezierPath bezierPath];
@@ -293,6 +252,20 @@ app_info(NSURL *app)
     if (!d)
         d = [NSDictionary dictionaryWithContentsOfURL:[app URLByAppendingPathComponent:@"Info.plist"]];
     return d;
+}
+
+/* The icon file of the app that runs, or nil. */
+NSImage *
+FinchMainBundleIcon(void)
+{
+    static NSImage *icon;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSBundle *b = [NSBundle mainBundle];
+        NSImage *i = [[b bundlePath] hasSuffix:@".app"] ? bundle_icon([b bundleURL], [b infoDictionary]) : nil;
+        icon = i ? [sized(i, 128) retain] : nil;
+    });
+    return icon;
 }
 
 static NSURL *

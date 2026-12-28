@@ -20,6 +20,9 @@ typedef NS_ENUM(NSInteger, FinchIconKind) {
 /* A new image of the generic icon, `size` points square. */
 FINCH_PRIVATE NSImage *FinchIconImage(FinchIconKind kind, CGFloat size);
 
+/* What the app's bundle has for an icon, or nil. */
+FINCH_PRIVATE NSImage *FinchMainBundleIcon(void);
+
 /* The app's icon: NSApp's, the bundle's, or Finch's generic one. */
 FINCH_PRIVATE NSImage *FinchApplicationIcon(void);
 

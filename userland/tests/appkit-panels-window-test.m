@@ -309,7 +309,8 @@ alerts(void)
                                                center_of(cancel).y));
             has_ink("cancel title", cancel);
             NSRect wf = w.frame;
-            sample("icon", NSMakePoint(wf.origin.x + 20 + 32, NSMaxY([w contentRectForFrameRect:wf]) - 20 - 32));
+            /* (on a line of the generic app's sheet: the same in every theme, and not the panel's colour) */
+            sample("icon", NSMakePoint(wf.origin.x + 20 + 19, NSMaxY([w contentRectForFrameRect:wf]) - 20 - 31));
             sample("panel background", NSMakePoint(NSMaxX(wf) - 10, NSMidY(wf)));
             click_screen(center_of(cancel));
         },
