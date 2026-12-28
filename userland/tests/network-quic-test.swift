@@ -298,16 +298,23 @@ func groups(_ title: String, port: NWEndpoint.Port?) {
 
     /* many streams at once, each with data of its own */
     let count = 100, done = DispatchSemaphore(value: 0), lock = NSLock()
-    var right = 0, identifiers = Set<UInt64>()
+    var right = 0, identifiers = Set<UInt64>(), streams: [NWConnection] = [], unfinished: [Int: Int] = [:], came = 0
     for index in 0..<count {
         let stream = NWConnection(from: group)!, content = Data((0..<20_000 + index).map { UInt8(truncatingIfNeeded: $0 &* (index + 3)) })
         kept.add(stream)
+        streams.append(stream)
+        lock.withLock { unfinished[index] = 0 }
         var received = Data()
         func next() {
             stream.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
                 received.append(data ?? Data())
+                lock.withLock {
+                    unfinished[index] = received.count
+                    came += data?.count ?? 0
+                }
                 if !isComplete && error == nil { return next() }
                 lock.withLock {
+                    unfinished[index] = nil
                     if received == content && error == nil { right += 1 }
                     if let id = quic(stream)?.streamIdentifier { identifiers.insert(id) }
                 }
@@ -319,9 +326,24 @@ func groups(_ title: String, port: NWEndpoint.Port?) {
         stream.start(queue: queue)
         stream.send(content: content, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
     }
-    for _ in 0..<count { _ = done.wait(timeout: .now() + 20) }
+    /* (they take turns, so on a slow machine they all end late, and together: only when nothing
+       has come for a minute is one lost) */
+    let began = ProcessInfo.processInfo.systemUptime
+    var ended = 0, before = -1
+    while ended < count {
+        if done.wait(timeout: .now() + 60) == .success { ended += 1; continue }
+        let now = lock.withLock { came }
+        if now == before { break }
+        before = now
+    }
+    let took = ProcessInfo.processInfo.systemUptime - began
+    if took > 20 { fputs("\(title): the streams took \(Int(took)) seconds\n", stderr) }
     section(title)
-    print("  \(right) of \(count) streams echoed, \(identifiers.count) identifiers from \(identifiers.min() ?? 0) by fours \(identifiers.allSatisfy { $0 % 4 == 0 })")
+    let lost = lock.withLock { unfinished }.sorted { $0.key < $1.key }
+    for (index, length) in lost { print("  lost: stream \(quic(streams[index])?.streamIdentifier ?? 0), \(name(streams[index].state)), with \(length) of \(20_000 + index) bytes") }
+    lock.withLock {
+        print("  \(right) of \(count) streams echoed, \(identifiers.count) identifiers from \(identifiers.min() ?? 0) by fours \(identifiers.allSatisfy { $0 % 4 == 0 })")
+    }
 
     if listener != nil {
         /* the server opens a stream, and ends it with an error */
