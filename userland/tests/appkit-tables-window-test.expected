@@ -44,3 +44,7 @@ collection items 6
 click item 1: collection selected 1
 item 1 selected 1 selection 1
 click between items: collection deselected 1
+shown: drawn 1, then with no change: table 0 header 0 row 0
+row selected: drawn 1, then with no change: table 0 header 0 row 0
+column made wider: drawn 1, then with no change: table 0 header 0 row 0
+reloaded: drawn 1, then with no change: table 0 header 0 row 0

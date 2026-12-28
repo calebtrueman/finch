@@ -84,6 +84,7 @@ typedef struct {
     BOOL _rowsUniform; /* all rows rowHeight tall: tops by arithmetic */
     CGFloat _rowTop, _rowPitch;
     CGFloat _tiledWidth; /* the width the table last tiled to */
+    NSSize _tiledContent; /* its columns' width and rows' height then */
     NSMutableIndexSet *_selRows, *_selCols;
     NSInteger _lastRow, _lastCol;
     NSArray *_sortDescriptors;
@@ -1106,12 +1107,9 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
 
 #pragma mark - Layout of the table itself
 
-- (void)tile
+/* The columns' and rows' size, and the table's own: at least what its clip view shows. */
+- (NSSize)_finchTiledSizeForContent:(NSSize)size
 {
-    if (_tv.tiling)
-        return;
-    _tv.tiling = YES;
-    NSSize size = NSMakeSize([self _finchColumnsWidth], [self _finchRowsHeight]);
     NSClipView *clip = (NSClipView *)[self superview];
     if ([clip isKindOfClass:[NSClipView class]]) {
         NSRect b = [clip bounds];
@@ -1119,6 +1117,16 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
         size.width = MAX(size.width, NSWidth(b) - in.left - in.right);
         size.height = MAX(size.height, NSHeight(b) - in.top - in.bottom);
     }
+    return size;
+}
+
+- (void)tile
+{
+    if (_tv.tiling)
+        return;
+    _tv.tiling = YES;
+    _tiledContent = NSMakeSize([self _finchColumnsWidth], [self _finchRowsHeight]);
+    NSSize size = [self _finchTiledSizeForContent:_tiledContent];
     if (!NSEqualSizes(size, [self frame].size)) {
         [super setFrameSize:size];
         [self _finchInvalidateRowGeometry];
@@ -1909,7 +1917,15 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     _tv.realizing = YES;
     /* row heights (group rows) are worked out again as views are made */
     [self _finchInvalidateRowGeometry];
-    [self tile];
+    /* tiling draws the table and its header again. This runs before each drawing, so only when
+       something has another size: else each drawing would ask for the next one */
+    NSSize content = NSMakeSize([self _finchColumnsWidth], [self _finchRowsHeight]);
+    NSSize size = [self _finchTiledSizeForContent:content];
+    if (!NSEqualSizes(content, _tiledContent) || !NSEqualSizes(size, [self frame].size) ||
+        (_headerView && NSWidth([_headerView frame]) != size.width))
+        [self tile];
+    else
+        [self _finchLayoutRowViews];
     NSInteger n = [self numberOfRows];
     NSRange vis = [self rowsInRect:NSIntersectionRect([self visibleRect], [self bounds])];
     for (NSNumber *k in [[_rowViews allKeys] sortedArrayUsingSelector:@selector(compare:)]) {

@@ -252,11 +252,14 @@ update_interiors(NSTableRowView *self)
 - (void)setBackgroundStyle:(NSBackgroundStyle)style
 {
     _backgroundStyle = style;
-    for (NSView *v in [self subviews])
-        if ([v isKindOfClass:[NSControl class]] && [[(NSControl *)v cell] respondsToSelector:@selector(setBackgroundStyle:)]) {
-            [[(NSControl *)v cell] setBackgroundStyle:style];
-            [v setNeedsDisplay:YES];
-        }
+    for (NSView *v in [self subviews]) {
+        id cell = [v isKindOfClass:[NSControl class]] ? [(NSControl *)v cell] : nil;
+        /* (tables say it again on each layout: a redraw only if it's another, or it would never end) */
+        if (![cell respondsToSelector:@selector(setBackgroundStyle:)] || [cell backgroundStyle] == style)
+            continue;
+        [cell setBackgroundStyle:style];
+        [v setNeedsDisplay:YES];
+    }
 }
 
 - (NSTableViewRowSizeStyle)rowSizeStyle { return _rowSizeStyle; }

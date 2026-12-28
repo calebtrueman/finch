@@ -198,6 +198,46 @@ node(NSString *name, NSArray *children)
 }
 @end
 
+/* Drawing passes over a table, its header and one row's view. */
+static int drawn_table, drawn_header, drawn_row;
+
+@interface CountedTable : NSTableView
+@end
+@implementation CountedTable
+- (void)drawRect:(NSRect)r
+{
+    drawn_table++;
+    [super drawRect:r];
+}
+@end
+@interface CountedHeader : NSTableHeaderView
+@end
+@implementation CountedHeader
+- (void)drawRect:(NSRect)r
+{
+    drawn_header++;
+    [super drawRect:r];
+}
+@end
+@interface CountedRow : NSTableRowView
+@end
+@implementation CountedRow
+- (void)drawRect:(NSRect)r
+{
+    drawn_row++;
+    [super drawRect:r];
+}
+@end
+
+@interface CountedViews : Views
+@end
+@implementation CountedViews
+- (NSTableRowView *)tableView:(NSTableView *)t rowViewForRow:(NSInteger)r
+{
+    return r == 1 ? [CountedRow new] : nil;
+}
+@end
+
 #pragma mark - The screen and events
 
 static void
@@ -601,6 +641,50 @@ main(int argc, char **argv)
         if (png2) {
             setenv("FINCH_TWT_PNG", png2, 1);
             save_png();
+        }
+
+        /* a view-based table is drawn when something changes, and then left alone */
+        NSWindow *still = [[NSWindow alloc] initWithContentRect:NSMakeRect(150, 150, 300, 200)
+                                                      styleMask:NSWindowStyleMaskTitled
+                                                        backing:NSBackingStoreBuffered defer:YES];
+        still.releasedWhenClosed = NO;
+        NSScrollView *sv5 = [[NSScrollView alloc] initWithFrame:still.contentView.bounds];
+        CountedTable *ct = [[CountedTable alloc] initWithFrame:sv5.bounds];
+        ct.headerView = [[CountedHeader alloc] initWithFrame:NSMakeRect(0, 0, 300, 28)];
+        for (NSString *name in @[ @"one", @"two" ]) {
+            NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:name];
+            c.title = name;
+            c.width = 100;
+            [ct addTableColumn:c];
+        }
+        CountedViews *counted = [CountedViews new];
+        ct.dataSource = counted;
+        ct.delegate = counted;
+        sv5.documentView = ct;
+        [still.contentView addSubview:sv5];
+        [still makeKeyAndOrderFront:nil];
+        [still makeFirstResponder:ct];
+        for (int change = 0; change < 4; change++) {
+            static const char *const what[] = {"shown", "row selected", "column made wider", "reloaded"};
+            drawn_table = drawn_header = drawn_row = 0;
+            if (change == 1)
+                [ct selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+            else if (change == 2)
+                ct.tableColumns[0].width = 130;
+            else if (change == 3)
+                [ct reloadData];
+            /* (until a quarter of a second passes without drawing, five seconds at most) */
+            int before = -1;
+            for (int i = 0; i < 20 && before != drawn_table + drawn_header + drawn_row; i++) {
+                before = drawn_table + drawn_header + drawn_row;
+                pump(0.25);
+            }
+            BOOL drew = change == 0 ? drawn_table && drawn_header && drawn_row : drawn_table || drawn_row;
+            drawn_table = drawn_header = drawn_row = 0;
+            for (int i = 0; i < 10; i++)
+                pump(0.1);
+            printf("%s: drawn %d, then with no change: table %d header %d row %d\n", what[change], drew, drawn_table,
+                   drawn_header, drawn_row);
         }
 
         kill(pid, SIGTERM);
