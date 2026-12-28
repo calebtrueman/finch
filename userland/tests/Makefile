@@ -942,6 +942,12 @@ $(OUT)/finch-ws-test: ws-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO -framework IOSurface
 
+# No picture of the screen has parts of two frames of a window (Finch-only).
+all: $(OUT)/finch-ws-tear-test
+$(OUT)/finch-ws-tear-test: ws-tear-test.c ../WindowServer/FinchWSProtocol.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation
+
 # AppKit's core without a screen: responders, events, views, windows, actions (diff Apple's run and Finch's).
 $(OUT)/finch-appkit-core-test: appkit-core-test.m
 	@mkdir -p $(OUT)

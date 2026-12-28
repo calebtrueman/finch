@@ -137,6 +137,8 @@ build/userland/finch-ctfonts-test /usr/local/bin/finch-ctfonts-test
 build/userland/finch-font-replacements-test /usr/local/bin/finch-font-replacements-test
 userland/tests/ctfonts-expected.txt /usr/local/share/finch/ctfonts-expected.txt
 build/userland/finch-ws-test /usr/local/bin/finch-ws-test
+build/userland/finch-ws-tear-test /usr/local/bin/finch-ws-tear-test
+userland/tests/ws-tear-test.expected /usr/local/share/finch/ws-tear-test.expected
 build/userland/finch-appkit-core-test /usr/local/bin/finch-appkit-core-test
 build/userland/finch-appkit-window-test /usr/local/bin/finch-appkit-window-test
 build/userland/finch-nib-test /usr/local/bin/finch-nib-test

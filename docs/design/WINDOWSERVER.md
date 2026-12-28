@@ -30,9 +30,14 @@ serial) and a body; requests that need an answer get a reply with the same
 serial. Window backing stores are shared memory: the server creates each
 one and passes its file descriptor to the client (`SCM_RIGHTS`), which maps
 it. The client draws into a private back buffer of the same size with a
-CGBitmapContext, and a flush copies that to the shared surface before telling
-the server, so the server, which composites whenever anything changes on screen,
-never shows a half-drawn frame. The same transport works on
+CGBitmapContext, and a flush copies that to the shared memory before telling
+the server. The server composites whenever anything changes on screen, so the
+shared memory has two frames and two words that say which is the last whole one
+and which the server is reading: the client writes only to the other, and waits
+only when it is a whole frame ahead of the screen (at most a second, should the
+server have stopped). When the server finds a frame whose flush it hasn't read yet,
+it draws all of the window. So no picture has parts of two frames
+(`userland/tests/ws-tear-test.c`). The same transport works on
 the host, in the Tier 1 and Tier 2 VMs, and on bare metal, and needs no
 launchd registration while Finch is developed on macOS.
 

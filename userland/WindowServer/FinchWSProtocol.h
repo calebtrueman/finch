@@ -101,7 +101,8 @@ typedef struct {
     uint32_t flags;
 } FWSWindowSpec;
 
-/* reply to FWS_CREATE_WINDOW, or to FWS_SET_FRAME with a new size; one fd is passed */
+/* reply to FWS_CREATE_WINDOW, or to FWS_SET_FRAME with a new size; one fd is passed (a window's
+   memory is laid out as below: length is all of it) */
 typedef struct {
     uint32_t window;
     uint32_t pixel_width, pixel_height;
@@ -150,10 +151,70 @@ typedef struct {
 
 /* FWS_SET_TITLE: UTF-8 follows */
 
-/* FWS_FLUSH: the damaged area, in points relative to the window (empty: all) */
+/* FWS_FLUSH: the damaged area, in points relative to the window (empty: all), and the frame
+   that was put there */
 typedef struct {
     FWSRect rect;
+    uint32_t frame;
 } FWSFlush;
+
+/*
+ * A window's shared memory: two frames of bytes_per_row * pixel_height, then FWSFrames. The
+ * client puts frame n in the half n & 1 and then says that n is the last; the server says which
+ * half it is reading. So neither reads or writes what the other is at, and a client that is
+ * ahead of the screen by a whole frame waits. (Memory that is new has frame 0, which is clear.)
+ */
+typedef struct {
+    uint32_t last;      /* the client's: the last whole frame */
+    uint32_t reading;   /* the server's: 1 + the half it reads, 0: none */
+} FWSFrames;
+
+static inline uint64_t
+FWSWindowMemory(uint32_t bytes_per_row, uint32_t pixel_height)
+{
+    return 2 * (uint64_t)bytes_per_row * pixel_height + sizeof(FWSFrames);
+}
+
+static inline FWSFrames *
+FWSWindowFrames(void *memory, uint32_t bytes_per_row, uint32_t pixel_height)
+{
+    return (FWSFrames *)(void *)((uint8_t *)memory + 2 * (uint64_t)bytes_per_row * pixel_height);
+}
+
+/* The server's: takes the last frame to read, and returns it. */
+static inline uint32_t
+FWSFrameTake(FWSFrames *f)
+{
+    uint32_t n = __atomic_load_n(&f->last, __ATOMIC_SEQ_CST);
+    /* (what became the last meanwhile may have been written over; a client can't keep the server here) */
+    for (int i = 0; i < 100; i++) {
+        __atomic_store_n(&f->reading, (n & 1) + 1, __ATOMIC_SEQ_CST);
+        uint32_t last = __atomic_load_n(&f->last, __ATOMIC_SEQ_CST);
+        if (last == n)
+            break;
+        n = last;
+    }
+    return n;
+}
+
+static inline void
+FWSFrameLeave(FWSFrames *f)
+{
+    __atomic_store_n(&f->reading, 0, __ATOMIC_SEQ_CST);
+}
+
+/* The client's: whether the frame after the last can be written, and that it has been. */
+static inline int
+FWSFrameFree(FWSFrames *f, uint32_t next)
+{
+    return __atomic_load_n(&f->reading, __ATOMIC_SEQ_CST) != (next & 1) + 1;
+}
+
+static inline void
+FWSFrameDone(FWSFrames *f, uint32_t next)
+{
+    __atomic_store_n(&f->last, next, __ATOMIC_SEQ_CST);
+}
 
 /* FWS_SET_CURSOR */
 enum { FWS_CURSOR_ARROW, FWS_CURSOR_IBEAM, FWS_CURSOR_POINTING_HAND, FWS_CURSOR_RESIZE_LEFT_RIGHT,

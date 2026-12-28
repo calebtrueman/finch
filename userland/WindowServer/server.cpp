@@ -143,8 +143,7 @@ shm_create(size_t length)
         s.ptr = nullptr;
         return s;
     }
-    memset(s.ptr, 0, length);
-    s.length = length;
+    s.length = length; /* (new memory is clear) */
     return s;
 }
 
@@ -173,8 +172,12 @@ struct Window {
     bool ordered = false;
     uint64_t order = 0;  /* higher is nearer the front within a level */
     std::string title;
-    Shm buffer;
+    Shm buffer;          /* two frames, and which is whose (FWSFrames) */
     uint32_t pw = 0, ph = 0, bpr = 0;
+    uint32_t told = 0;   /* the last frame the client's flushes told of */
+    uint32_t taken = 0;  /* the frame being drawn from, between take_frame and leave_frame */
+
+    FWSFrames *frames() const { return FWSWindowFrames(buffer.ptr, bpr, ph); }
 };
 
 struct Client {
@@ -398,8 +401,23 @@ in_reach(const Window *w)
     return !locked || is_lock(w->owner);
 }
 
-/* A window at its place on the screen (pixels), with its shadow unless asked not to;
-   only if it reaches the region (pixels) that's being drawn. */
+/* A window's last frame is the server's to read until it leaves it. */
+static void
+take_frame(Window *w)
+{
+    if (w->buffer.ptr)
+        w->taken = FWSFrameTake(w->frames());
+}
+
+static void
+leave_frame(Window *w)
+{
+    if (w->buffer.ptr)
+        FWSFrameLeave(w->frames());
+}
+
+/* A window (its frame taken) at its place on the screen (pixels), with its shadow unless asked
+   not to; only if it reaches the region (pixels) that's being drawn. */
 static void
 draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
 {
@@ -433,7 +451,7 @@ draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
     }
     SkImageInfo info = SkImageInfo::Make((int)w->pw, (int)w->ph, kBGRA_8888_SkColorType,
                                          (w->flags & FWS_WINDOW_OPAQUE) ? kOpaque_SkAlphaType : kPremul_SkAlphaType);
-    sk_sp<SkImage> img = SkImages::RasterFromPixmap(SkPixmap(info, w->buffer.ptr, w->bpr), nullptr, nullptr);
+    sk_sp<SkImage> img = SkImages::RasterFromPixmap(SkPixmap(info, (uint8_t *)w->buffer.ptr + (size_t)(w->taken & 1) * w->bpr * w->ph, w->bpr), nullptr, nullptr);
     SkPaint wp;
     wp.setAlphaf((float)w->alpha);
     if (shaped) {
@@ -497,13 +515,23 @@ composite(void)
 {
     if (damage.isEmpty())
         return;
+    std::vector<Window *> shown = stacking();
+    for (Window *w : shown) {
+        take_frame(w);
+        /* a frame whose flush is still to be read: what it changed isn't known, and part of it
+           would show next to the last one's */
+        if (w->buffer.ptr && w->taken != w->told)
+            damage_points(w->frame);
+    }
     SkCanvas *c = surface->getCanvas();
     c->save();
     c->clipRect(SkRect::Make(damage));
     draw_desktop(c);
-    for (Window *w : stacking())
+    for (Window *w : shown) {
         if (in_reach(w))
             draw_window(c, w, damage);
+        leave_frame(w);
+    }
     if (!locked)
         draw_guides(c);
     draw_cursor(c);
@@ -609,12 +637,12 @@ allocate_buffer(Window *w)
     uint32_t pw = (uint32_t)std::max(1.0, ceil(w->frame.width * scale));
     uint32_t ph = (uint32_t)std::max(1.0, ceil(w->frame.height * scale));
     uint32_t bpr = (pw * 4 + 63) & ~63u;
-    Shm s = shm_create((size_t)bpr * ph);
+    Shm s = shm_create((size_t)FWSWindowMemory(bpr, ph));
     if (!s.ptr)
         return false;
     shm_free(w->buffer);
     w->buffer = s;
-    w->pw = pw, w->ph = ph, w->bpr = bpr;
+    w->pw = pw, w->ph = ph, w->bpr = bpr, w->told = 0;
     return true;
 }
 
@@ -1101,14 +1129,16 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             w->title.assign((const char *)body, h.size);
         break;
     case FWS_FLUSH:
-        if (Window *w = find_window(c, h.window); w && w->ordered) {
+        if (Window *w = find_window(c, h.window); w) {
             FWSRect r = w->frame;
             if (want(sizeof(FWSFlush))) {
                 const FWSRect &d = ((const FWSFlush *)body)->rect;
+                w->told = ((const FWSFlush *)body)->frame;
                 if (d.width > 0 && d.height > 0)
                     r = {w->frame.x + d.x, w->frame.y + d.y, d.width, d.height};
             }
-            damage_points(r);
+            if (w->ordered)
+                damage_points(r);
         }
         break;
     case FWS_SET_CURSOR:
@@ -1338,8 +1368,11 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             for (Window *w : stacking()) {
                 bool in = std::find(listed.begin(), listed.end(), w->id) != listed.end();
                 /* (locked, a process sees its own windows, and never the lock) */
-                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE) && (!locked || w->owner == c))
+                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE) && (!locked || w->owner == c)) {
+                    take_frame(w);
                     draw_window(canvas.get(), w, area, cap.options & FWS_CAPTURE_SHADOWS);
+                    leave_frame(w);
+                }
             }
             if (cap.options & FWS_CAPTURE_CURSOR)
                 draw_cursor(canvas.get());

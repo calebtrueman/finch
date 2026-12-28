@@ -193,11 +193,11 @@ painted(int fd, FWSRect r, int level, uint32_t colour)
     int shared;
     memcpy(&shared, CMSG_DATA(CMSG_FIRSTHDR(&m)), sizeof shared);
     uint32_t *p = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, shared, 0);
-    for (size_t i = 0; p != MAP_FAILED && i < b.length / 4; i++)
+    for (size_t i = 0; p != MAP_FAILED && i < (size_t)b.bytes_per_row / 4 * b.pixel_height; i++)
         p[i] = colour;
     close(shared);
     FWSOrder order = {FWS_ORDER_ABOVE, 0};
-    FWSFlush flush = {{0, 0, r.width, r.height}};
+    FWSFlush flush = {{0, 0, r.width, r.height}, 0};
     request(fd, FWS_ORDER, b.window, &order, sizeof order);
     request(fd, FWS_FLUSH, b.window, &flush, sizeof flush);
     state(fd);

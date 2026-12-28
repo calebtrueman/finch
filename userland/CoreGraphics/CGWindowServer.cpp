@@ -29,9 +29,9 @@
 #define FWS_EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace {
-/* A window's pixels: the shared surface the server composites, and the back buffer the
-   app draws into, copied to the surface when the window is flushed (so the server never
-   shows a half-drawn frame). */
+/* A window's pixels: the memory shared with the server, which has two frames, and the back
+   buffer the app draws into, copied to the frame the server isn't at when the window is
+   flushed (so the server never shows a half-drawn frame, or parts of two). */
 struct Mapping {
     void *ptr;
     size_t length;
@@ -340,13 +340,19 @@ map_buffer(const FWSBuffer &b, int fd)
     }
     if (fd < 0)
         return;
+    if (b.length != FWSWindowMemory(b.bytes_per_row, b.pixel_height)) {
+        close(fd);
+        return;
+    }
     void *p = mmap(NULL, (size_t)b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (p == MAP_FAILED)
         return;
-    void *back = malloc((size_t)b.length);
-    if (back)
-        memcpy(back, p, (size_t)b.length);
+    void *back = calloc(b.pixel_height, b.bytes_per_row);   /* (as the window is: clear) */
+    if (!back) {
+        munmap(p, (size_t)b.length);
+        return;
+    }
     (*buffers)[b.window] = {p, (size_t)b.length, b.pixel_width, b.pixel_height, b.bytes_per_row, back};
 }
 
@@ -384,7 +390,7 @@ FWSWindowBuffer(uint32_t window, uint32_t *pixel_width, uint32_t *pixel_height, 
     if (buffers) {
         auto it = buffers->find(window);
         if (it != buffers->end()) {
-            p = it->second.back ? it->second.back : it->second.ptr;
+            p = it->second.back;
             if (pixel_width)
                 *pixel_width = it->second.pw;
             if (pixel_height)
@@ -462,18 +468,28 @@ FWS_EXPORT void FWSSetWindowLevel(uint32_t w, int32_t level) { FWSInt v = {level
 FWS_EXPORT void FWSSetWindowAlpha(uint32_t w, double alpha) { FWSDouble v = {alpha}; simple(FWS_SET_ALPHA, w, &v, sizeof v); }
 FWS_EXPORT void FWSSetWindowFlags(uint32_t w, uint32_t flags) { FWSInt v = {(int32_t)flags}; simple(FWS_SET_FLAGS, w, &v, sizeof v); }
 FWS_EXPORT void FWSSetWindowTitle(uint32_t w, const char *t) { simple(FWS_SET_TITLE, w, t, t ? strlen(t) : 0); }
-/* Show what's been drawn: the back buffer to the shared surface, then the server told. */
+/* Show what's been drawn: the back buffer to the frame the server isn't at, then the server
+   told. Whoever flushes twice while the server draws the screen once waits for it. */
 FWS_EXPORT void
 FWSFlushWindow(uint32_t w, FWSRect r)
 {
     pthread_mutex_lock(&lock);
+    FWSFlush f = {r, 0};
     if (buffers) {
         auto it = buffers->find(w);
-        if (it != buffers->end() && it->second.back)
-            memcpy(it->second.ptr, it->second.back, it->second.length);
+        if (it != buffers->end()) {
+            const Mapping &m = it->second;
+            FWSFrames *frames = FWSWindowFrames(m.ptr, m.bpr, m.ph);
+            size_t size = (size_t)m.bpr * m.ph;
+            f.frame = frames->last + 1;
+            /* (a server that doesn't get on for a second shows nothing whole anyway) */
+            for (int i = 0; i < 5000 && !FWSFrameFree(frames, f.frame); i++)
+                usleep(200);
+            memcpy((uint8_t *)m.ptr + (f.frame & 1) * size, m.back, size);
+            FWSFrameDone(frames, f.frame);
+        }
     }
     pthread_mutex_unlock(&lock);
-    FWSFlush f = {r};
     simple(FWS_FLUSH, w, &f, sizeof f);
 }
 FWS_EXPORT void FWSMakeKeyWindow(uint32_t w) { simple(FWS_MAKE_KEY, w, NULL, 0); }
