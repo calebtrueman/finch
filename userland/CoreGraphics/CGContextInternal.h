@@ -65,6 +65,7 @@ struct CGContext {
     /* Skia */
     sk_sp<SkSurface> *surface;
     SkCanvas *canvas;
+    struct CGRingLayer *ring_layer; /* the innermost transparency layer with a focus ring (`canvas` records it), or NULL */
     SkBitmap *work;               /* drawing buffer when Skia can't draw the client's layout */
     sk_sp<SkColorSpace> *skspace;
     CGColorSpaceRef draw_space;   /* the space paint colours are converted to */

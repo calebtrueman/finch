@@ -185,6 +185,27 @@ styles(void)
     CFRelease(c);
     CFRelease(s);
 
+    /* one ring around all that a transparency layer has, with the drawing and without it */
+    for (int ordering = 0; ordering < 3; ordering++) {
+        ring = (FocusRingStyle){0, 0, ordering, 0.5, 2, 0.1, CGRectZero, -1};
+        s = CGStyleCreateFocusRingWithColor(&ring, red);
+        c = bitmap();
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, 4, 0);
+        CGContextSetStyle(c, s);
+        CGContextBeginTransparencyLayer(c, NULL);
+        CGContextSetRGBFillColor(c, 0, 0, 1, 1);
+        CGContextFillRect(c, CGRectMake(16, 20, 14, 24));
+        CGContextTranslateCTM(c, 10, 0);
+        CGContextFillRect(c, CGRectMake(18, 26, 12, 12));
+        CGContextEndTransparencyLayer(c);
+        CGContextRestoreGState(c);
+        CGContextFillRect(c, CGRectMake(2, 2, 4, 4)); /* (nothing around this) */
+        show("focus ring around a layer", 64);
+        CFRelease(c);
+        CFRelease(s);
+    }
+
     s = CGStyleCreateGaussianBlur(&(BlurStyle){1, 4});
     printf("blur: type %d, radius %.2f, colour %d\n", CGStyleGetType(s), ((const BlurStyle *)CGStyleGetData(s))->radius,
            CGStyleGetColor(s) != NULL);

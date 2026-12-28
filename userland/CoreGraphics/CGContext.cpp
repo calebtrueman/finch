@@ -72,6 +72,8 @@ gstate_retain(CGGState &g)
         CFRetain(g.tone_mapping.options);
 }
 
+static void delete_ring_layers(struct CGContext *c);
+
 static void
 context_finalize(CFTypeRef cf)
 {
@@ -91,6 +93,7 @@ context_finalize(CFTypeRef cf)
         CGAdaptiveContextFinalize(c);
     if (c->delegate)
         CFRelease(c->delegate);
+    delete_ring_layers(c);
     delete c->surface;
     delete c->filter;
     delete c->work;
@@ -938,6 +941,47 @@ style_paint(CGStyleRef style, SkPaint &paint, float scale)
     return false;
 }
 
+/* A drawing and the focus ring of the current style around it (`paint`: how a layer goes on, or NULL). */
+static void
+draw_with_ring(CGContextRef c, sk_sp<SkPicture> drawing, const SkIRect &bounds, const SkPaint *paint)
+{
+    CGGState &g = CGContextState(c);
+    CGStyleRef style = g.style;
+    SkColor4f color = style->color ? CGContextColor(c, style->color) : SkColor4f{0, 0, 0, 1};
+    sk_sp<SkImage> ring = CGStyleMakeFocusRing(style, drawing.get(), bounds, CGContextBaseScale(c), color, c->skspace ? *c->skspace : nullptr);
+    c->canvas->save();
+    c->canvas->resetMatrix();
+    if (style->ring.ordering == CG_RING_ABOVE)
+        c->canvas->drawPicture(drawing, nullptr, paint);
+    if (ring) {
+        SkPaint rp;
+        rp.setAlphaf((float)g.alpha);
+        c->canvas->drawImage(ring, (float)bounds.left(), (float)bounds.top(), SkSamplingOptions(), &rp);
+    }
+    if (style->ring.ordering == CG_RING_BELOW)
+        c->canvas->drawPicture(drawing, nullptr, paint);
+    c->canvas->restore();
+}
+
+/* A transparency layer that gets a focus ring: recorded, to find the shape of all that is drawn in it. */
+struct CGRingLayer {
+    SkPictureRecorder recorder;
+    SkCanvas *drawn_on;
+    SkPaint paint;
+    size_t depth; /* of the graphics state it is in */
+    CGRingLayer *under;
+};
+
+/* (those never ended) */
+static void
+delete_ring_layers(struct CGContext *c)
+{
+    while (CGRingLayer *layer = c->ring_layer) {
+        c->ring_layer = layer->under;
+        delete layer;
+    }
+}
+
 namespace {
 struct Op {
     CGContextRef c;
@@ -1008,23 +1052,7 @@ struct Op {
     {
         if (drawn_on) {
             c->canvas = drawn_on;
-            sk_sp<SkPicture> drawing = recorder.finishRecordingAsPicture();
-            CGGState &g = CGContextState(c);
-            CGStyleRef style = g.style;
-            SkColor4f color = style->color ? CGContextColor(c, style->color) : SkColor4f{0, 0, 0, 1};
-            sk_sp<SkImage> ring = CGStyleMakeFocusRing(style, drawing.get(), bounds, CGContextBaseScale(c), color, c->skspace ? *c->skspace : nullptr);
-            c->canvas->save();
-            c->canvas->resetMatrix();
-            if (style->ring.ordering == CG_RING_ABOVE)
-                c->canvas->drawPicture(drawing);
-            if (ring) {
-                SkPaint rp;
-                rp.setAlphaf((float)g.alpha);
-                c->canvas->drawImage(ring, (float)bounds.left(), (float)bounds.top(), SkSamplingOptions(), &rp);
-            }
-            if (style->ring.ordering == CG_RING_BELOW)
-                c->canvas->drawPicture(drawing);
-            c->canvas->restore();
+            draw_with_ring(c, recorder.finishRecordingAsPicture(), bounds, nullptr);
         }
         if (layer) {
             c->canvas->restore();
@@ -1680,8 +1708,14 @@ CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect rect, CFDictionar
     if (copy.style)
         CFRelease(copy.style);
     copy.style = NULL;
-    c->stack->push_back(copy);
-    if (c->canvas) {
+    bool ringed = c->canvas && !c->pdf && g.style && g.style->type == CG_STYLE_FOCUS_RING;
+    c->stack->push_back(copy); /* (`g` is gone with it) */
+    if (ringed) {
+        CGRingLayer *layer = new CGRingLayer{{}, c->canvas, lp, c->stack->size(), c->ring_layer};
+        c->ring_layer = layer;
+        c->canvas = layer->recorder.beginRecording(SkRect::MakeWH((float)c->width, (float)c->height));
+        c->canvas->setMatrix(layer->drawn_on->getLocalToDevice());
+    } else if (c->canvas) {
         c->canvas->save();
         c->canvas->resetMatrix();
         if (CGRectIsNull(rect) || CGRectIsInfinite(rect)) {
@@ -1710,11 +1744,19 @@ CGContextEndTransparencyLayer(CGContextRef c)
         CGContextRestoreGState(c);
     if (!CGContextState(c).layer)
         return;
+    size_t depth = c->stack->size();
     gstate_release(CGContextState(c));
     c->stack->pop_back();
     if (c->delegate)
         CGContextDelegateEndLayer(c);
-    if (c->canvas) {
+    if (CGRingLayer *layer = c->ring_layer; layer && layer->depth == depth) {
+        c->canvas = layer->drawn_on;
+        c->ring_layer = layer->under;
+        SkIRect bounds = c->canvas->getDeviceClipBounds();
+        if (!bounds.isEmpty())
+            draw_with_ring(c, layer->recorder.finishRecordingAsPicture(), bounds, &layer->paint);
+        delete layer;
+    } else if (c->canvas) {
         c->canvas->restore();  /* the layer */
         c->canvas->restore();
     }
