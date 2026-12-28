@@ -30,6 +30,7 @@
     BOOL _precise, _inverted;
     NSEventPhase _phase, _momentumPhase;
     NSString *_characters, *_unmodified;
+    BOOL _typed; /* from the window server, not made by the app */
     BOOL _repeat;
     unsigned short _keyCode;
     short _subtype;
@@ -621,6 +622,12 @@ modifiers_from_cg(uint64_t flags)
     return (NSEventModifierFlags)flags;
 }
 
+BOOL
+FinchEventIsTyped(NSEvent *event)
+{
+    return event->_typed;
+}
+
 NSEvent *
 FinchEventFromServer(const FWSEvent *e, NSWindow *window)
 {
@@ -648,6 +655,7 @@ FinchEventFromServer(const FWSEvent *e, NSWindow *window)
         ev = [NSEvent keyEventWithType:type location:loc modifierFlags:flags timestamp:e->timestamp
                           windowNumber:number context:nil characters:chars charactersIgnoringModifiers:unmod
                              isARepeat:e->is_repeat != 0 keyCode:(unsigned short)e->key_code];
+        ev->_typed = YES;
         break;
     }
     case NSEventTypeScrollWheel: {

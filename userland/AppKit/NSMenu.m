@@ -548,9 +548,12 @@ matches(NSMenuItem *item, NSString *chars, NSEventModifierFlags flags)
     [self update];
     NSString *chars = [event charactersIgnoringModifiers];
     NSEventModifierFlags flags = [event modifierFlags];
+    /* An item's NSBackspaceCharacter is the Delete key, whose events say 0x7f (as documented; Apple's
+       doesn't match events an app made itself). */
+    NSString *erase = FinchEventIsTyped(event) && [event keyCode] == 51 ? @"\b" : nil;
     NSArray *items = [[_items copy] autorelease];
     for (NSMenuItem *i in items) {
-        if (matches(i, chars, flags)) {
+        if (matches(i, chars, flags) || (erase && matches(i, erase, flags))) {
             [self _finchSendActionForItem:i];
             return YES;
         }
@@ -561,12 +564,38 @@ matches(NSMenuItem *item, NSString *chars, NSEventModifierFlags flags)
     return NO;
 }
 
+/* The item with a typed key and just its modifiers, Shift among them: where Shift doesn't change the
+   key's character (Delete, Return, the arrows), it is all that tells two items apart. */
+static NSMenuItem *
+exact_item(NSMenu *menu, NSString *chars, NSString *erase, NSEventModifierFlags flags)
+{
+    for (NSMenuItem *i in menu->_items) {
+        NSString *key = [i keyEquivalent];
+        BOOL shift = ([i keyEquivalentModifierMask] & NSEventModifierFlagShift) || ![key isEqualToString:[key lowercaseString]];
+        if ((matches(i, chars, flags) || (erase && matches(i, erase, flags))) && shift == ((flags & NSEventModifierFlagShift) != 0))
+            return i;
+        NSMenuItem *in = [i submenu] ? exact_item([i submenu], chars, erase, flags) : nil;
+        if (in)
+            return in;
+    }
+    return nil;
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent *)event
 {
     if ([event type] != NSEventTypeKeyDown)
         return NO;
     if (delegates_pass(self, event))
         return YES;
+    if (FinchEventIsTyped(event)) {
+        NSMenuItem *i = [[exact_item(self, [event charactersIgnoringModifiers], [event keyCode] == 51 ? @"\b" : nil, [event modifierFlags]) retain] autorelease];
+        NSMenu *menu = [i menu];
+        [menu update];
+        if (menu && [i menu] == menu) {
+            [menu _finchSendActionForItem:i];
+            return YES;
+        }
+    }
     return [self _finchKeyEquivalent:event];
 }
 

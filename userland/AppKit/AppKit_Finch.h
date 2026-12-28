@@ -50,6 +50,7 @@ __END_DECLS
 FINCH_PRIVATE void FinchInterpretKeyEvent(NSResponder *responder, NSEvent *event);
 
 /* NSEvent (NSEvent.m) */
+FINCH_PRIVATE BOOL FinchEventIsTyped(NSEvent *event); /* from the window server, not made by the app */
 FINCH_PRIVATE NSEvent *FinchEventFromServer(const FWSEvent *e, NSWindow *window);
 FINCH_PRIVATE NSPoint FinchEventScreenLocation(NSEvent *event);
 FINCH_PRIVATE void FinchEventNoteModifiers(NSEventModifierFlags flags, NSPoint mouse, NSUInteger buttons);
