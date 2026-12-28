@@ -238,19 +238,26 @@ enum { FOOT = 28, WORK = 34 };
         [w setFrameTopLeftPoint:NSMakePoint(NSMinX(f) + 24, NSMaxY(f) - 24)];
     }
     [w setFrameAutosaveName:@"Files"];
+    w.tabbingIdentifier = @"Files";
     [self arrangePlaces];
     [self goTo:folder];
     [self focusList];
     for (NSNotificationName n in @[ NSWorkspaceDidMountNotification, NSWorkspaceDidUnmountNotification, NSWorkspaceDidRenameVolumeNotification ])
         [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(volumesChanged:) name:n object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:TagsChanged object:nil];
     return self;
 }
 
-- (void)volumesChanged:(NSNotification *)n { [self arrangePlaces]; }
+- (void)volumesChanged:(NSNotification *)n
+{
+    [self arrangePlaces];
+    clear_unfinished(); /* (there may be some on a volume that has come) */
+}
 
 - (void)windowWillClose:(NSNotification *)n
 {
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self unwatch];
     _listing++;
     if (QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.dataSource == self)
@@ -585,6 +592,42 @@ symbol(NSString *name, NSString *says)
     [NSFileManager.defaultManager fileExistsAtPath:u.path] ? [self go:u] : NSBeep();
 }
 
+- (void)goToFolder:(id)sender
+{
+    ask_for_folder(self.window, _folder, ^(NSURL *place) {
+        if ([FileItem itemWithURL:place].folder) {
+            [self go:place];
+            [self focusList];
+            return;
+        }
+        [self go:place.URLByDeletingLastPathComponent];
+        if (!self->_hidden && [place.lastPathComponent hasPrefix:@"."])
+            self->_hidden = YES;
+        [self select:@[ place ]];
+    });
+}
+
+#pragma mark Tabs
+
+- (void)addTab:(NSURL *)folder
+{
+    Browser *b = [[Browser alloc] initWithFolder:folder];
+    [browsers addObject:b];
+    [(self.window.tabbedWindows.lastObject ?: self.window) addTabbedWindow:b.window ordered:NSWindowAbove];
+    [b.window makeKeyAndOrderFront:nil];
+}
+
+- (void)newWindowForTab:(id)sender { [self addTab:_folder]; }
+
+- (void)openInTab:(id)sender
+{
+    for (FileItem *i in self.selected)
+        if (i.folder)
+            [self addTab:i.url];
+}
+
+#pragma mark Watching
+
 - (void)unwatch
 {
     if (_watch)
@@ -729,7 +772,7 @@ same_items(NSArray<FileItem *> *a, NSArray<FileItem *> *b)
         return NO;
     for (NSUInteger i = 0; i < a.count; i++)
         if (a[i].size != b[i].size || ![a[i].name isEqualToString:b[i].name] || ![a[i].url.path isEqualToString:b[i].url.path] ||
-            ![a[i].kind isEqualToString:b[i].kind] || (a[i].modified != b[i].modified && ![a[i].modified isEqual:b[i].modified]))
+            ![a[i].kind isEqualToString:b[i].kind] || ![a[i].tags isEqualToArray:b[i].tags] || (a[i].modified != b[i].modified && ![a[i].modified isEqual:b[i].modified]))
             return NO;
     return YES;
 }
@@ -863,7 +906,7 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
     NSTableCellView *v = [t makeViewWithIdentifier:key owner:nil];
     if (v)
         return v;
-    v = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    v = [[[key isEqualToString:@"name"] ? NameCell.class : NSTableCellView.class alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
     v.identifier = key;
     CGFloat x = 0;
     if (picture) {
@@ -905,6 +948,7 @@ cell(NSTableView *t, NSString *key, CGFloat width, CGFloat height, BOOL picture)
         v.imageView.image = i.icon;
         v.textField.stringValue = i.name;
         v.textField.toolTip = i.name;
+        ((NameCell *)v).tags = i.tags;
         return v;
     }
     BOOL size = [key isEqualToString:@"size"];
@@ -1285,6 +1329,87 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
         [self openFile:u with:item.representedObject];
 }
 
+- (void)openWithOther:(id)sender
+{
+    NSArray<NSURL *> *files = self.selectedURLs;
+    NSOpenPanel *p = [NSOpenPanel openPanel];
+    p.directoryURL = [NSURL fileURLWithPath:@"/Applications" isDirectory:YES];
+    p.allowedContentTypes = @[ UTTypeApplicationBundle ];
+    p.prompt = @"Open";
+    [p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        if (r == NSModalResponseOK && p.URL)
+            for (NSURL *u in files)
+                [self openFile:u with:p.URL];
+    }];
+}
+
+#pragma mark Tags
+
+- (void)setTags:(NSArray<NSString *> * (^)(FileItem *))tags of:(NSArray<FileItem *> *)items
+{
+    NSError *e = nil;
+    for (FileItem *i in items)
+        if (!set_tags(i.url, tags(i), &e)) {
+            [self say:[NSString stringWithFormat:@"“%@” can’t be tagged.", i.name] more:e.localizedFailureReason ?: e.localizedDescription];
+            break;
+        }
+    [self reload];
+}
+
+/* Given to all that are selected, or, when all have it, taken from them. */
+- (void)toggleTag:(NSMenuItem *)item
+{
+    NSString *tag = item.representedObject;
+    NSArray<FileItem *> *items = self.selected;
+    BOOL all = item.state == NSControlStateValueOn;
+    [self setTags:^NSArray *(FileItem *i) {
+        NSMutableArray *tags = [NSMutableArray array];
+        for (NSString *t in i.tags)
+            if ([t localizedCaseInsensitiveCompare:tag] != NSOrderedSame)
+                [tags addObject:t];
+        if (!all)
+            [tags addObject:tag];
+        return tags;
+    } of:items];
+}
+
+- (void)editTags:(id)sender
+{
+    NSArray<FileItem *> *items = self.selected;
+    if (!items.count)
+        return;
+    NSMutableArray *shared = [NSMutableArray array]; /* what all have; what only some have stays with them */
+    for (NSString *t in items[0].tags) {
+        BOOL all = YES;
+        for (FileItem *i in items)
+            all &= has_tag(i.tags, t);
+        if (all)
+            [shared addObject:t];
+    }
+    ask_for_tags(self.window, shared, ^(NSArray<NSString *> *typed) {
+        [self setTags:^NSArray *(FileItem *i) {
+            NSMutableArray *tags = [typed mutableCopy];
+            for (NSString *t in i.tags)
+                if (!has_tag(shared, t) && !has_tag(tags, t))
+                    [tags addObject:t];
+            return tags;
+        } of:items];
+    });
+}
+
+void
+fill_tag_menu(NSMenu *m)
+{
+    [m removeAllItems];
+    for (NSString *t in known_tags()) {
+        NSMenuItem *i = [m addItemWithTitle:t action:@selector(toggleTag:) keyEquivalent:@""];
+        i.representedObject = t;
+        i.image = tag_dots(@[ t ]);
+    }
+    [m addItem:NSMenuItem.separatorItem];
+    [m addItemWithTitle:@"Edit Tags…" action:@selector(editTags:) keyEquivalent:@""];
+}
+
 - (void)infoSelected:(id)sender
 {
     NSArray<NSURL *> *urls = self.selectedURLs;
@@ -1448,6 +1573,9 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
         icon.size = NSMakeSize(16, 16);
         i.image = icon;
     }
+    if (m.numberOfItems)
+        [m addItem:NSMenuItem.separatorItem];
+    [m addItemWithTitle:@"Other App…" action:@selector(openWithOther:) keyEquivalent:@""];
     return m;
 }
 
@@ -1475,6 +1603,7 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
     add(@"Open", @selector(openSelected:));
     FileItem *one = self.selectedIndexes.count == 1 ? self.selected[0] : nil;
     if (one.folder) {
+        add(@"Open in New Tab", @selector(openInTab:));
         add(@"Open in New Window", @selector(openApart:));
     } else if (one) {
         NSMenu *with = [self openWithMenu];
@@ -1487,6 +1616,9 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
     add(@"Rename", @selector(renameSelected:));
     add(@"Duplicate", @selector(duplicateSelected:));
     add(@"Copy", @selector(copy:));
+    NSMenu *tags = [[NSMenu alloc] initWithTitle:@"Tags"];
+    fill_tag_menu(tags);
+    [m addItemWithTitle:@"Tags" action:nil keyEquivalent:@""].submenu = tags;
     [m addItem:NSMenuItem.separatorItem];
     add(trash ? @"Put Back" : @"Move to Trash", trash ? @selector(putBack:) : @selector(trashSelected:));
     return m;
@@ -1508,6 +1640,12 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
         item.state = _hidden ? NSControlStateValueOn : NSControlStateValueOff;
     if (a == @selector(sortBy:))
         item.state = [_table.sortDescriptors.firstObject.key isEqualToString:item.representedObject] ? NSControlStateValueOn : NSControlStateValueOff;
+    if (a == @selector(toggleTag:)) {
+        NSUInteger have = 0;
+        for (FileItem *i in s)
+            have += has_tag(i.tags, item.representedObject);
+        item.state = !have ? NSControlStateValueOff : have == s.count ? NSControlStateValueOn : NSControlStateValueMixed;
+    }
     if (a == @selector(goBack:))
         return _back.count > 0;
     if (a == @selector(goForward:))
@@ -1526,9 +1664,9 @@ of_what(NSString *verb, NSArray<NSURL *> *items)
         return s.count && put_back_place(s[0].url) != nil;
     if (a == @selector(emptyTrash:))
         return [NSFileManager.defaultManager contentsOfDirectoryAtPath:trash_folder().path error:NULL].count > 0;
-    if (a == @selector(openApart:))
+    if (a == @selector(openApart:) || a == @selector(openInTab:))
         return [[s valueForKey:@"folder"] containsObject:@YES];
-    if (a == @selector(openSelected:) || a == @selector(openWith:) || a == @selector(copy:) || a == @selector(duplicateSelected:) || a == @selector(previewSelected:))
+    if (a == @selector(openSelected:) || a == @selector(openWith:) || a == @selector(openWithOther:) || a == @selector(toggleTag:) || a == @selector(editTags:) || a == @selector(copy:) || a == @selector(duplicateSelected:) || a == @selector(previewSelected:))
         return s.count > 0;
     return YES;
 }

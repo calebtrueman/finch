@@ -3,7 +3,7 @@
 #import "Files.h"
 #import <Carbon/Carbon.h>
 
-@interface FilesApp : NSObject <NSApplicationDelegate>
+@interface FilesApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
 
 @implementation FilesApp
@@ -56,15 +56,21 @@ key(unichar c)
 
     m = menu(bar, @"File");
     item(m, @"New Window", @selector(newWindow:), @"n", 0);
+    item(m, @"New Tab", @selector(newWindowForTab:), @"t", 0);
     item(m, @"New Folder", @selector(newFolder:), @"n", shift);
     item(m, @"Open", @selector(openSelected:), @"o", 0);
     item(m, @"Open in New Window", @selector(openApart:), @"o", option);
-    item(m, @"Close Window", @selector(performClose:), @"w", 0);
+    item(m, @"Open in New Tab", @selector(openInTab:), @"o", control);
+    item(m, @"Close", @selector(performClose:), @"w", 0);
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Get Info", @selector(infoSelected:), @"i", 0);
     item(m, @"Rename", @selector(renameSelected:), @"", 0);
     item(m, @"Duplicate", @selector(duplicateSelected:), @"d", 0);
     item(m, @"Quick Look", @selector(previewSelected:), @"y", 0);
+    NSMenu *tags = [[NSMenu alloc] initWithTitle:@"Tags"];
+    tags.delegate = self;
+    fill_tag_menu(tags);
+    item(m, @"Tags", nil, @"", 0).submenu = tags;
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Move to Trash", @selector(trashSelected:), key(NSBackspaceCharacter), 0);
     item(m, @"Put Back", @selector(putBack:), @"", 0);
@@ -90,6 +96,8 @@ key(unichar c)
         item(sort, s[0], @selector(sortBy:), @"", 0).representedObject = s[1];
     item(m, @"Sort By", nil, @"", 0).submenu = sort;
     item(m, @"Hidden Files", @selector(toggleHidden:), @">", shift);
+    [m addItem:NSMenuItem.separatorItem];
+    item(m, @"Tab Bar", @selector(toggleTabBar:), @"t", shift);
 
     m = menu(bar, @"Go");
     item(m, @"Back", @selector(goBack:), @"[", 0);
@@ -105,9 +113,17 @@ key(unichar c)
         item(m, p[0], @selector(goToPlace:), p[2], [p[3] unsignedIntegerValue]).representedObject = [NSURL fileURLWithPath:path isDirectory:YES];
     }
 
+    [m addItem:NSMenuItem.separatorItem];
+    item(m, @"Go to Folder…", @selector(goToFolder:), @"g", shift);
+
     m = menu(bar, @"Window");
     item(m, @"Minimize", @selector(performMiniaturize:), @"m", 0);
     item(m, @"Zoom", @selector(performZoom:), @"", 0);
+    [m addItem:NSMenuItem.separatorItem];
+    item(m, @"Previous Tab", @selector(selectPreviousTab:), @"\t", 0).keyEquivalentModifierMask = control | shift;
+    item(m, @"Next Tab", @selector(selectNextTab:), @"\t", 0).keyEquivalentModifierMask = control;
+    item(m, @"Move Tab to New Window", @selector(moveTabToNewWindow:), @"", 0);
+    item(m, @"Merge All Windows", @selector(mergeAllWindows:), @"", 0);
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Bring All to Front", @selector(arrangeInFront:), @"", 0);
     NSApp.windowsMenu = m;
@@ -117,9 +133,13 @@ key(unichar c)
 - (void)applicationWillFinishLaunching:(NSNotification *)n
 {
     [self makeMenus];
-    [NSAppleEventManager.sharedAppleEventManager setEventHandler:self andSelector:@selector(reveal:reply:)
-                                                   forEventClass:kAEMiscStandards andEventID:kAEMakeObjectsVisible];
+    for (NSNumber *what in @[ @(kAEMakeObjectsVisible), @(kAESelect) ])
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:self andSelector:@selector(reveal:reply:)
+                                                       forEventClass:kAEMiscStandards andEventID:what.unsignedIntValue];
+    clear_unfinished();
 }
+
+- (void)menuNeedsUpdate:(NSMenu *)m { fill_tag_menu(m); } /* (there may be a new one) */
 
 /* What Finder is sent to show where files are. */
 - (void)reveal:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
@@ -136,6 +156,8 @@ key(unichar c)
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+/* Folders are shown. A document, which an app gives to what it takes for Finder, is opened in its own app,
+   or, without one, shown where it is. */
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls
 {
     NSMutableArray *others = [NSMutableArray array];
@@ -143,6 +165,8 @@ key(unichar c)
         BOOL directory = NO;
         if (u.isFileURL && [NSFileManager.defaultManager fileExistsAtPath:u.path isDirectory:&directory] && directory)
             [Browser show:u];
+        else if (u.isFileURL && [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:u])
+            [NSWorkspace.sharedWorkspace openURL:u];
         else if (u.isFileURL)
             [others addObject:u];
     }
@@ -181,6 +205,8 @@ has_window(void)
 
 /* With no window there's still what is about the app as a whole. */
 - (void)goToPlace:(NSMenuItem *)i { [Browser show:i.representedObject]; }
+- (void)goToFolder:(id)sender { [[Browser open:home()] goToFolder:sender]; }
+- (void)newWindowForTab:(id)sender { [Browser open:home()]; }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
 

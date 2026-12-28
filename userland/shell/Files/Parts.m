@@ -149,6 +149,35 @@ focus_changed(NSView *list)
 
 @end
 
+#pragma mark - A name in the list
+
+@implementation NameCell {
+    NSImageView *_dots;
+}
+
+- (void)setTags:(NSArray<NSString *> *)tags
+{
+    _tags = tags;
+    if (!_dots && tags.count) {
+        _dots = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        _dots.imageScaling = NSImageScaleNone;
+        _dots.autoresizingMask = NSViewMinXMargin;
+        [_dots unregisterDraggedTypes];
+        [self addSubview:_dots];
+    }
+    NSImage *i = tag_dots(tags);
+    _dots.image = i;
+    _dots.toolTip = [tags componentsJoinedByString:@", "];
+    [_dots setAccessibilityLabel:i.accessibilityDescription];
+    CGFloat w = NSWidth(self.bounds), room = i ? i.size.width + 6 : 0, x = NSMinX(self.textField.frame);
+    _dots.frame = NSMakeRect(w - i.size.width, 7, i.size.width, 10);
+    NSRect f = self.textField.frame;
+    f.size.width = MAX(0, w - x - room);
+    self.textField.frame = f;
+}
+
+@end
+
 #pragma mark - An item among the icons
 
 @interface GridItemView : NSView
@@ -156,7 +185,7 @@ focus_changed(NSView *list)
 @end
 
 @implementation GridItem {
-    NSImageView *_picture;
+    NSImageView *_picture, *_dots;
 }
 
 - (void)loadView
@@ -173,8 +202,12 @@ focus_changed(NSView *list)
     _nameField.maximumNumberOfLines = 2;
     _nameField.selectable = NO;
     _nameField.cell.truncatesLastVisibleLine = YES;
-    [v addSubview:_picture];
-    [v addSubview:_nameField];
+    _dots = [[NSImageView alloc] initWithFrame:NSMakeRect(82, 98, 28, 10)];
+    _dots.imageAlignment = NSImageAlignRight;
+    _dots.imageScaling = NSImageScaleNone;
+    [_dots unregisterDraggedTypes];
+    for (NSView *p in @[ _picture, _nameField, _dots ])
+        [v addSubview:p];
     self.view = v;
     self.textField = _nameField;
     self.imageView = _picture;
@@ -192,6 +225,9 @@ focus_changed(NSView *list)
     _nameField.stringValue = item.name;
     _picture.image = item.icon;
     _nameField.toolTip = item.name;
+    _dots.image = tag_dots(item.tags);
+    _dots.toolTip = [item.tags componentsJoinedByString:@", "];
+    [_dots setAccessibilityLabel:_dots.image.accessibilityDescription];
     [self preview];
 }
 

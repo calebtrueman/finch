@@ -276,6 +276,11 @@ uses only what any app could. It opens with one window on the user's home; the R
 
 - **One window, one folder.** Opening a folder goes into it; back, forward and up retrace the way.
   With Command down it opens in a window of its own.
+- **Tabs** are a row under the title bar, in every app: cards of one width, the one that is shown joined to
+  what is below it, with the accent on its top edge. A plus after them makes another. Command-T,
+  Control-Tab and Command-W are as on macOS. A window with one folder has no row.
+- **Go to Folder** (Shift-Command-G) takes a path from `/`, `~` or the folder shown. Tab completes it, and
+  the folders it could go on to are listed as one types. A path to a file selects the file.
 - **Places** are Home and the usual folders in it, Applications, the volumes, and the Trash. What is
   dropped on a place goes there.
 - **The foot** says where one is, each folder on the way a button and a place to drop things, and
@@ -287,12 +292,17 @@ uses only what any app could. It opens with one window on the user's home; the R
   final, and it asks. What is in the Trash remembers where it was (Put Back, or Command-Backspace there).
 - **Dragging** moves within a volume and copies to another; Option copies, Command moves, as on macOS.
 - **Work that takes time** (a copy, a move to another volume) is one line above the foot: what, how far, and
-  a button that stops it. The window stays usable. A stopped copy leaves no half of a file behind. A name that
+  a button that stops it. The window stays usable. A stopped copy leaves no half of a file behind; one that ended with
+  the app is cleared away when Files next starts, or when its volume comes back (each is noted, and the note
+  locked while someone works on it). A name that
   is taken is asked about: Replace, Keep Both, Skip or Stop, for this one or for all.
 - **Searching** looks for names in the folder and all below it, as one types, and shows where
   each was found. Escape goes back to the folder.
+- **Tags** are macOS's own, on the item itself, so both systems see the same. Seven names have a colour and are a
+  dot after the name; others are a ring. A tooltip names them, as colour alone doesn't say enough. They
+  are given from the menu or typed, and a search for a tag's whole name finds what has it.
 - **Get Info** is a small window per item: kind, size (a folder's is counted), where, dates, owner,
-  permissions, what opens it.
+  permissions, tags, and what opens it, which can be chosen there for this one or for all like it.
 - **Quick Look** (Space) follows the selection.
 - **The keyboard does everything**: Return renames and Command-Down opens, as on macOS, whose other
   shortcuts it keeps. Tab goes from the places to the items, and what has the keyboard has an accent ring.
@@ -300,7 +310,9 @@ uses only what any app could. It opens with one window on the user's home; the R
 Other apps reach it by what macOS has for that: `NSWorkspace`'s `openURL:` of a folder and
 `selectFile:inFileViewerRootedAtPath:` / `activateFileViewerSelectingURLs:`, and `open -R`. Files is the
 default app for folders, and hears of items to reveal by the Apple event Finder has for it
-(`misc`/`mvis`). The global default `NSFileViewer` names another file viewer, as on macOS.
+(`misc`/`mvis`; `misc`/`slct` too). The global default `NSFileViewer` names another file viewer, as on macOS.
+Whichever it is, Launch Services, Apple events, `NSRunningApplication` and scripts find it as `com.apple.finder` and
+as "Finder", since that is what apps ask for. A document that Files is sent to open is opened in its own app.
 
 ## Workbenches
 
@@ -481,10 +493,14 @@ without touching the compatibility stack.
   Trash, undo, searching by name, Get Info, Quick Look, and showing files for other apps. For it AppKit's icons of files are
   drawn in Fieldwork's colours (`IconServices/FinchIconArt.h`), a unified toolbar holds the window's
   controls and title in one band, and tables and collections select and drag several items as on
-  macOS. Open: searching inside files, tags, tabs, Go to Folder, choosing the default app, ejecting a
-  volume, items on the desktop itself, a Trash per volume; what a copy leaves when Files is killed in
-  the middle of it; apps that ask for `com.apple.finder` by name don't find Files; the icons are the same by day
-  and night.
+  macOS. Open: searching inside files, ejecting a
+  volume, items on the desktop itself, a Trash per volume; the icons are the same by day and night.
+- 2026-12-28: Files has tabs, tags and Go to Folder, chooses the default app, answers to Finder's name and
+  clears away what a killed copy left (`filemanager-test`). For it AppKit draws a window's tabs, in every app
+  that has them; menus go to an item whose title is typed; key equivalents with Control and no Command work.
+  Open: dragging tabs to another place or window; a menu's own tab commands, which macOS adds to every app's
+  Window menu; undoing a tag; colours for tags of one's own; a place for each tag; Finder's scripting
+  dictionary beyond `activate`, `open` and `reveal`.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;

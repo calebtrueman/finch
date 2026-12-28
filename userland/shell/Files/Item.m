@@ -54,6 +54,86 @@ shown_date(NSDate *date)
     return [far stringFromDate:date];
 }
 
+#pragma mark Tags
+
+NSArray<NSString *> *
+tags_of(NSURL *url)
+{
+    NSArray *tags = nil;
+    [[NSURL fileURLWithPath:url.path] getResourceValue:&tags forKey:NSURLTagNamesKey error:NULL]; /* (not what the URL remembers) */
+    return tags ?: @[];
+}
+
+NSNotificationName const TagsChanged = @"TagsChanged";
+
+BOOL
+has_tag(NSArray<NSString *> *tags, NSString *tag)
+{
+    for (NSString *t in tags)
+        if ([t localizedCaseInsensitiveCompare:tag] == NSOrderedSame)
+            return YES;
+    return NO;
+}
+
+static NSArray<NSString *> *
+coloured(void)
+{
+    return @[ @"Red", @"Orange", @"Yellow", @"Green", @"Blue", @"Purple", @"Gray" ];
+}
+
+NSArray<NSString *> *
+known_tags(void)
+{
+    NSMutableArray *all = [coloured() mutableCopy];
+    for (NSString *t in [NSUserDefaults.standardUserDefaults stringArrayForKey:@"Tags"])
+        if (!has_tag(all, t))
+            [all addObject:t];
+    return all;
+}
+
+BOOL
+set_tags(NSURL *url, NSArray<NSString *> *tags, NSError **error)
+{
+    if (![url setResourceValue:tags forKey:NSURLTagNamesKey error:error])
+        return NO;
+    NSArray *known = known_tags();
+    NSMutableArray *others = [[known subarrayWithRange:NSMakeRange(7, known.count - 7)] mutableCopy];
+    NSUInteger had = others.count;
+    for (NSString *t in tags)
+        if (!has_tag(known, t) && !has_tag(others, t))
+            [others addObject:t];
+    if (others.count > had)
+        [NSUserDefaults.standardUserDefaults setObject:others.count > 40 ? [others subarrayWithRange:NSMakeRange(others.count - 40, 40)] : others forKey:@"Tags"];
+    return YES;
+}
+
+/* A dot in the tag's colour; a ring for one that has none. */
+NSImage *
+tag_dots(NSArray<NSString *> *tags)
+{
+    NSUInteger n = MIN(tags.count, 3);
+    if (!n)
+        return nil;
+    NSImage *i = [NSImage imageWithSize:NSMakeSize(10 + 7 * (n - 1), 10) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSArray *colours = @[ NSColor.systemRedColor, NSColor.systemOrangeColor, NSColor.systemYellowColor, NSColor.systemGreenColor,
+                              NSColor.systemBlueColor, NSColor.systemPurpleColor, NSColor.systemGrayColor ];
+        for (NSUInteger k = n; k-- > 0;) {
+            NSUInteger c = [coloured() indexOfObjectPassingTest:^BOOL(NSString *s, NSUInteger x, BOOL *stop) { return [s caseInsensitiveCompare:tags[k]] == NSOrderedSame; }];
+            NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1 + 7 * k, 1, 8, 8)];
+            [c == NSNotFound ? NSColor.controlBackgroundColor : colours[c] setFill];
+            [dot fill];
+            [c == NSNotFound ? NSColor.secondaryLabelColor : [NSColor.labelColor colorWithAlphaComponent:0.35] setStroke];
+            dot.lineWidth = 1;
+            [dot stroke];
+        }
+        return YES;
+    }];
+    i.accessibilityDescription = [@"Tags: " stringByAppendingString:[tags componentsJoinedByString:@", "]];
+    return i;
+}
+
+#pragma mark Places
+
 NSURL *
 trash_folder(void)
 {
@@ -105,6 +185,7 @@ item_keys(void)
     i->_kind = link ? @"Link" : v[NSURLLocalizedTypeDescriptionKey] ?: directory ? @"Folder" : @"Document";
     i->_size = directory || !v[NSURLFileSizeKey] ? -1 : [v[NSURLFileSizeKey] longLongValue];
     i->_modified = v[NSURLContentModificationDateKey];
+    i->_tags = tags_of(url);
     return i;
 }
 
@@ -149,7 +230,7 @@ search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileI
             NSURL *u = e.nextObject;
             if (!u)
                 break;
-            if ([shown_name(u) rangeOfString:text options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].length)
+            if ([shown_name(u) rangeOfString:text options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].length || has_tag(tags_of(u), text))
                 [found addObject:[FileItem itemWithURL:u]];
             if (++seen % 64 == 0 && NSProcessInfo.processInfo.systemUptime - told > 0.15) {
                 if (!more([found copy], NO))

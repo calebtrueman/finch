@@ -8,6 +8,7 @@
  *   Browser.m a window on a folder
  *   Parts.m   the window's parts: lists that take keys, the path, the line for work
  *   Info.m    Get Info
+ *   Ask.m     Go to Folder, and typing tags
  */
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -24,6 +25,7 @@
 @property (readonly) NSDate *modified;
 @property (readonly) NSString *where;     /* the folder it's in */
 @property (readonly) NSImage *icon;
+@property (readonly) NSArray<NSString *> *tags;
 + (instancetype)itemWithURL:(NSURL *)url;
 @end
 
@@ -35,10 +37,19 @@ NSString *shown_date(NSDate *date);
 
 /* What a folder holds; hidden files too if asked. */
 NSArray<FileItem *> *items_in(NSURL *folder, BOOL hidden, NSError **error);
-/* Files below a folder whose names have a text in them, some at a time, until `more` says no. */
+/* Files below a folder whose names have a text in them, or that have it as a tag, some at a time, until `more` says no. */
 void search_in(NSURL *folder, NSString *text, BOOL hidden, BOOL (^more)(NSArray<FileItem *> *found, BOOL done));
 /* A folder's files counted: called some of the way too, until it says no. */
 void count_in(NSURL *folder, BOOL (^counted)(long long bytes, long files, BOOL done));
+
+/* Tags are names on an item, as macOS keeps them; seven have a colour. */
+NSArray<NSString *> *tags_of(NSURL *url);
+BOOL set_tags(NSURL *url, NSArray<NSString *> *tags, NSError **error);
+BOOL has_tag(NSArray<NSString *> *tags, NSString *tag);
+NSArray<NSString *> *known_tags(void);                   /* the seven, and others that have been given */
+NSImage *tag_dots(NSArray<NSString *> *tags);           /* a dot for each, three at most; nil without any */
+
+extern NSNotificationName const TagsChanged;             /* by another window */
 
 NSURL *trash_folder(void);
 BOOL is_in_trash(NSURL *url);
@@ -77,6 +88,9 @@ typedef NS_ENUM(NSInteger, WorkChoice) { WorkReplace, WorkKeepBoth, WorkSkip, Wo
 - (void)stop;
 @end
 
+/* What copies that were cut short, with the app, have left is taken away. */
+void clear_unfinished(void);
+
 /* Renames, or gives the error; for a change that is over at once. */
 Change *rename_item(NSURL *item, NSString *shownName, NSError **error);
 /* A new folder with a name nothing has. */
@@ -111,6 +125,11 @@ NSURL *put_back_place(NSURL *item);
 
 @interface FileGrid : NSCollectionView
 @property (weak) id<FileKeys> keys;
+@end
+
+/* A name with its icon, and its tags after it. */
+@interface NameCell : NSTableCellView
+@property (nonatomic) NSArray<NSString *> *tags;
 @end
 
 @interface PlaceTable : NSTableView
@@ -149,7 +168,11 @@ NSTextField *plain_label(NSString *text);
 + (void)show:(NSURL *)folder;                             /* the window on it, or a new one */
 @property (readonly) NSURL *folder;
 - (void)go:(NSURL *)folder;
+- (void)goToFolder:(id)sender;
 @end
+
+/* The tags there are, each to be given or taken by -toggleTag:. */
+void fill_tag_menu(NSMenu *menu);
 
 /* What dragging or pasting files onto a folder would do, and doing it. */
 NSDragOperation drop_operation(id<NSDraggingInfo> info, NSURL *folder);
@@ -157,3 +180,11 @@ NSDragOperation drop_operation(id<NSDraggingInfo> info, NSURL *folder);
 #pragma mark Info.m
 
 void show_info(NSURL *item);
+
+#pragma mark Ask.m
+
+/* A path as it's typed: from / or ~, or from a folder. nil: nothing */
+NSURL *place_named(NSString *text, NSURL *from);
+void ask_for_folder(NSWindow *window, NSURL *from, void (^go)(NSURL *place));
+NSArray<NSString *> *tags_in(NSString *text);
+void ask_for_tags(NSWindow *window, NSArray<NSString *> *now, void (^done)(NSArray<NSString *> *tags));

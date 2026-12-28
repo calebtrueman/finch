@@ -10,6 +10,7 @@
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 
 static NSString *docs, *picture_of_drag;
 enum { HEADER = 28 };
@@ -20,7 +21,8 @@ enum { HEADER = 28 };
 @implementation Opener
 - (void)application:(NSApplication *)a openURLs:(NSArray<NSURL *> *)urls
 {
-    [[[urls valueForKey:@"lastPathComponent"] componentsJoinedByString:@" "]
+    NSString *names = [[urls valueForKey:@"lastPathComponent"] componentsJoinedByString:@" "], *me = NSBundle.mainBundle.bundlePath.lastPathComponent;
+    [([me isEqualToString:@"Reader.app"] ? names : [NSString stringWithFormat:@"%@ in %@", names, me])
         writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"opened"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 @end
@@ -165,6 +167,67 @@ drag(NSPoint a, NSPoint b, NSUInteger flags)
     usleep(300000);
 }
 
+/* An event for Finder, as apps send it: by its identifier. */
+static BOOL
+tell_finder(AEEventClass kind, AEEventID what, NSArray<NSString *> *paths)
+{
+    NSAppleEventDescriptor *to = [NSAppleEventDescriptor descriptorWithBundleIdentifier:@"com.apple.finder"], *list = [NSAppleEventDescriptor listDescriptor];
+    NSAppleEventDescriptor *e = [NSAppleEventDescriptor appleEventWithEventClass:kind eventID:what targetDescriptor:to returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    for (NSString *p in paths)
+        [list insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:[NSURL fileURLWithPath:p]] atIndex:0];
+    if (paths)
+        [e setParamDescriptor:list forKeyword:keyDirectObject];
+    NSError *error = nil;
+    [e sendEventWithOptions:NSAppleEventSendWaitForReply timeout:10 error:&error];
+    if (error)
+        printf("(%s) ", error.description.UTF8String);
+    return !error;
+}
+
+static NSString *
+script(NSString *text)
+{
+    NSDictionary *error = nil;
+    [[[NSAppleScript alloc] initWithSource:text] executeAndReturnError:&error];
+    return error ? [NSString stringWithFormat:@"%@", error[NSAppleScriptErrorMessage]] : @"done";
+}
+
+static NSString *
+tags(NSString *path)
+{
+    NSArray *t = nil;
+    [[NSURL fileURLWithPath:at(path)] getResourceValue:&t forKey:NSURLTagNamesKey error:NULL];
+    return [t componentsJoinedByString:@", "] ?: @"none";
+}
+
+static BOOL
+tagged(NSString *path, NSString *with)
+{
+    return until(^BOOL { return [tags(path) isEqualToString:with]; });
+}
+
+/* What an app wrote it was asked to open. */
+static NSString *
+opened_since(void (^what)(void))
+{
+    NSString *path = [home stringByAppendingPathComponent:@"opened"];
+    unlink(path.fileSystemRepresentation);
+    what();
+    until(^BOOL { return access(path.fileSystemRepresentation, R_OK) == 0; });
+    return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] ?: @"nothing";
+}
+
+static int
+windows(void)
+{
+    __block int n = 0;
+    find(^BOOL(const FWSWindowInfo *x) {
+        n += x->title[0] && x->frame.width > 400 && x->level == 0;
+        return NO;
+    }, NULL);
+    return n;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -205,6 +268,13 @@ main(int argc, char **argv)
         plist[@"CFBundleDocumentTypes"] = @[ @{@"CFBundleTypeExtensions" : @[ @"finchnote" ], @"CFBundleTypeRole" : @"Editor", @"LSHandlerRank" : @"Owner"} ];
         [plist writeToFile:info atomically:YES];
         [fm moveItemAtPath:reader toPath:[apps stringByAppendingPathComponent:@"Reader.app"] error:NULL];
+
+        NSString *writer = make_app(@"Writer");
+        info = [writer stringByAppendingPathComponent:@"Contents/Info.plist"];
+        plist = [NSMutableDictionary dictionaryWithContentsOfFile:info];
+        plist[@"CFBundleDocumentTypes"] = @[ @{@"CFBundleTypeExtensions" : @[ @"finchnote" ], @"CFBundleTypeRole" : @"Editor", @"LSHandlerRank" : @"Alternate"} ];
+        [plist writeToFile:info atomically:YES];
+        [fm moveItemAtPath:writer toPath:[apps stringByAppendingPathComponent:@"Writer.app"] error:NULL];
 
         if (getenv("FINCH_TEST_NIGHT")) { /* (for pictures) */
             NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences"];
@@ -442,6 +512,186 @@ main(int argc, char **argv)
         picture(@"2026-12-27-fieldwork-files-quicklook.png");
         press(49, ' ', 0);
         printf("and again closes it: %d\n", closed(@"agenda.txt"));
+        settle();
+
+        printf("-- asked for as Finder\n");
+        NSURL *finder = [ws URLForApplicationWithBundleIdentifier:@"com.apple.finder"];
+        printf("its identifier: %s, its name: %s\n", finder.lastPathComponent.UTF8String, [ws fullPathForApplication:@"Finder"].lastPathComponent.UTF8String);
+        if (![finder.path containsString:home.lastPathComponent]) /* (never the Mac's own) */
+            return 1;
+        printf("it is running: %lu\n", (unsigned long)[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].count);
+        printf("reveal: %d", tell_finder(kAEMiscStandards, kAEMakeObjectsVisible, @[ at(@"Letters/first.txt") ]));
+        printf(" %d", shown(@"Letters"));
+        settle();
+        press(2, 'd', CMD);
+        printf(", and it is what's selected: %d\n", comes(@"Letters/first copy 2.txt"));
+        settle();
+        printf("select: %d", tell_finder(kAEMiscStandards, kAESelect, @[ at(@"Drawings/plan.txt") ]));
+        printf(" %d", shown(@"Drawings"));
+        settle();
+        press(2, 'd', CMD);
+        printf(", and it is what's selected: %d\n", comes(@"Drawings/plan copy 2.txt"));
+        settle();
+        printf("open, a folder: %d", tell_finder(kCoreEventClass, kAEOpenDocuments, @[ [home stringByAppendingPathComponent:@"Pictures"] ]));
+        printf(" %d\n", shown(@"Pictures"));
+        settle();
+        printf("open, a document: %s\n", opened_since(^{ tell_finder(kCoreEventClass, kAEOpenDocuments, @[ at(@"minutes.finchnote") ]); }).UTF8String);
+        [[NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.desktoptest.Reader"].firstObject activateWithOptions:0];
+        wait_active(@"Reader", "then");
+        printf("activate: %d\n", tell_finder(kAEMiscStandards, kAEActivate, nil));
+        wait_active(@"Files", "then");
+        printf("a script: %s", script([NSString stringWithFormat:@"tell application \"Finder\"\nactivate\nreveal POSIX file \"%@\"\nend tell", at(@"Archive/beta.txt")]).UTF8String);
+        printf(" %d\n", shown(@"Archive"));
+        settle();
+
+        printf("-- going to a folder by its path\n");
+        press(5, 'g', CMD | SHIFT);
+        printf("a path is asked for: %d\n", asks());
+        type("~/Doc");
+        press(48, '\t', 0);
+        type("le");
+        usleep(200000);
+        picture(@"2026-12-28-fieldwork-files-go-to.png");
+        press(48, '\t', 0);
+        RETURN;
+        printf("completed with Tab: %d\n", shown(@"Letters"));
+        settle();
+        press(5, 'g', CMD | SHIFT);
+        asks();
+        type("nowhere");
+        RETURN;
+        settle();
+        picture(@"2026-12-28-fieldwork-files-go-to-nothing.png");
+        printf("one that isn't there leaves it open: %d", asks());
+        for (int i = 0; i < 7; i++)
+            press(51, 0x7f, 0);
+        type("../Drawings/plan.txt");
+        RETURN;
+        printf(", and one from here to a file: %d", shown(@"Drawings"));
+        settle();
+        press(2, 'd', CMD);
+        printf(", which is selected: %d\n", comes(@"Drawings/plan copy 3.txt"));
+        settle();
+
+        printf("-- tabs\n");
+        for (int i = 0; i < 20 && windows(); i++) {
+            press(13, 'w', CMD);
+            settle();
+        }
+        [ws openURL:[NSURL fileURLWithPath:docs isDirectory:YES]];
+        shown(@"Documents");
+        settle();
+        press(17, 't', CMD);
+        settle();
+        printf("a new tab, and still one window: %d\n", windows());
+        press(4, 'h', CMD | SHIFT);
+        printf("it goes its own way: %d\n", shown(@"Home"));
+        settle();
+        picture(@"2026-12-28-fieldwork-files-tabs.png");
+        press(48, '\t', NSEventModifierFlagControl);
+        printf("Control-Tab: %d", shown(@"Documents"));
+        press(48, 0x19, NSEventModifierFlagControl | SHIFT);
+        printf(", and with Shift: %d\n", shown(@"Home"));
+        settle();
+        w = window(@"Home");
+        click(w.frame.x + 120, w.frame.y + 52 + 14);
+        printf("a click on a tab: %d\n", shown(@"Documents"));
+        settle();
+        click(w.frame.x + 220 + 220 + 14, w.frame.y + 52 + 14);
+        settle();
+        picture(@"2026-12-28-fieldwork-files-tabs-three.png");
+        press(2, 'd', CMD | SHIFT);
+        printf("a third by the plus: %d", shown(@"Desktop"));
+        press(48, 0x19, NSEventModifierFlagControl | SHIFT);
+        printf(", after the second: %d", shown(@"Home"));
+        settle();
+        press(13, 'w', CMD);
+        settle();
+        printf(", which closes: %d", shown(@"Desktop"));
+        press(13, 'w', CMD);
+        printf(" %d, one window: %d\n", shown(@"Documents"), windows());
+        settle();
+        picture(@"2026-12-28-fieldwork-files-tabs-closed.png");
+
+        printf("-- tags\n");
+        [ws selectFile:at(@"agenda.txt") inFileViewerRootedAtPath:@""];
+        shown(@"Documents");
+        settle();
+        w = window(@"Documents");
+        p = row(w, 0);
+        void (^menu)(const char *) = ^(const char *name) {
+            post(FWS_EVENT_RIGHT_DOWN, p.x, p.y);
+            post(FWS_EVENT_RIGHT_UP, p.x, p.y);
+            usleep(400000);
+            type("tags");
+            press(124, NSRightArrowFunctionKey, 0);
+            usleep(300000);
+            type(name);
+        };
+        menu("red");
+        picture(@"2026-12-28-fieldwork-files-tag-menu.png");
+        RETURN;
+        printf("a tag from the menu: %d", tagged(@"agenda.txt", @"Red"));
+        settle();
+        menu("edit");
+        RETURN;
+        printf(", and typed: %d", asks());
+        type(", gre");
+        press(48, '\t', 0);
+        RETURN;
+        settle();
+        printf(" %s\n", tags(@"agenda.txt").UTF8String);
+        picture(@"2026-12-28-fieldwork-files-tags.png");
+        menu("red");
+        RETURN;
+        settle();
+        printf("the same again takes it away: %s\n", tags(@"agenda.txt").UTF8String);
+
+        printf("-- the app that opens a file\n");
+        [ws selectFile:at(@"minutes.finchnote") inFileViewerRootedAtPath:@""];
+        settle();
+        press(34, 'i', CMD);
+        shown(@"minutes.finchnote Info");
+        settle();
+        picture(@"2026-12-28-fieldwork-files-info.png");
+        write_file(@"other.finchnote", @"another");
+        w = window(@"minutes.finchnote Info");
+        /* the pop-up is the sixth row; the button for all is under it */
+        click(w.frame.x + 210, w.frame.y + 32 + 92 + 5 * 22 + 15);
+        usleep(300000);
+        DOWN;
+        RETURN;
+        settle();
+        BOOL (^noted)(void) = ^BOOL { return getxattr(at(@"minutes.finchnote").fileSystemRepresentation, "com.apple.LaunchServices.OpenWith", NULL, 0, 0, 0) > 0; };
+        printf("chosen for this one: %d\n", until(noted));
+        NSURL *one = [NSURL fileURLWithPath:at(@"minutes.finchnote")], *other = [NSURL fileURLWithPath:at(@"other.finchnote")];
+        printf("%s\n", opened_since(^{ [ws openURL:one]; }).UTF8String);
+        printf("%s\n", opened_since(^{ [ws openURL:other]; }).UTF8String);
+        [ws selectFile:at(@"minutes.finchnote") inFileViewerRootedAtPath:@""];
+        wait_active(@"Files", "then");
+        settle();
+        press(34, 'i', CMD);
+        settle();
+        click(w.frame.x + 210, w.frame.y + 32 + 92 + 6 * 22 + 23);
+        printf("for all like it: %d\n", until(^BOOL { return !noted(); }));
+        printf("%s\n", opened_since(^{ [ws openURL:one]; }).UTF8String);
+        printf("%s\n", opened_since(^{ [ws openURL:other]; }).UTF8String);
+
+        printf("-- a copy cut short with the app\n");
+        [ws selectFile:at(@"film.data") inFileViewerRootedAtPath:@""];
+        wait_active(@"Files", "then");
+        settle();
+        press(2, 'd', CMD);
+        printf("a copy grows: %d", until(half));
+        usleep(300000);
+        for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.Files"])
+            if ([a.bundleURL.path containsString:home.lastPathComponent])
+                kill(a.processIdentifier, SIGKILL);
+        closed(@"Documents");
+        printf(", and is still there when Files is killed: %d\n", half());
+        [ws openURL:[NSURL fileURLWithPath:docs isDirectory:YES]];
+        shown(@"Documents");
+        printf("the next Files clears it away: %d, and leaves the original: %d\n", until(^BOOL { return !half(); }), there(@"film.data"));
         settle();
 
         printf("-- icons\n");

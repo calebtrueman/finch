@@ -47,5 +47,41 @@ in it Command-Backspace puts back: 1 1
 dropped on a place: 1 1
 Space looks into a file: 1
 and again closes it: 1
+-- asked for as Finder
+its identifier: Files.app, its name: Files.app
+it is running: 1
+reveal: 1 1, and it is what's selected: 1
+select: 1 1, and it is what's selected: 1
+open, a folder: 1 1
+open, a document: minutes.finchnote
+then: Reader is active
+activate: 1
+then: Files is active
+a script: done 1
+-- going to a folder by its path
+a path is asked for: 1
+completed with Tab: 1
+one that isn't there leaves it open: 1, and one from here to a file: 1, which is selected: 1
+-- tabs
+a new tab, and still one window: 1
+it goes its own way: 1
+Control-Tab: 1, and with Shift: 1
+a click on a tab: 1
+a third by the plus: 1, after the second: 1, which closes: 1 1, one window: 1
+-- tags
+a tag from the menu: 1, and typed: 1 Red, Green
+the same again takes it away: Green
+-- the app that opens a file
+chosen for this one: 1
+minutes.finchnote in Writer.app
+other.finchnote
+then: Files is active
+for all like it: 1
+minutes.finchnote in Writer.app
+other.finchnote in Writer.app
+-- a copy cut short with the app
+then: Files is active
+a copy grows: 1, and is still there when Files is killed: 1
+the next Files clears it away: 1, and leaves the original: 1
 -- icons
 the arrow keys choose, and Command-Down opens: 1

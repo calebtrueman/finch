@@ -6,6 +6,7 @@
  */
 #import "Files.h"
 #include <copyfile.h>
+#include <fcntl.h>
 #include <fts.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
@@ -137,6 +138,67 @@ new_folder(NSURL *in, NSError **error)
     if (![NSFileManager.defaultManager createDirectoryAtURL:u withIntermediateDirectories:NO attributes:nil error:error])
         return nil;
     return [Change from:nil to:u];
+}
+
+#pragma mark - Copies that are cut short
+
+/*
+ * The hidden name a copy grows under is noted, in a file of that name that says where, and that is locked
+ * for as long as someone works on it. A note without a lock is a copy whose app is gone.
+ */
+#define GROWING @".Files-"
+
+static NSURL *
+notes(void)
+{
+    NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    return [caches URLByAppendingPathComponent:@"org.finch.Files/Unfinished" isDirectory:YES];
+}
+
+static int
+note(NSURL *growing)
+{
+    NSURL *in = notes();
+    [NSFileManager.defaultManager createDirectoryAtURL:in withIntermediateDirectories:YES attributes:nil error:NULL];
+    int fd = open([in URLByAppendingPathComponent:growing.lastPathComponent].fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY | O_EXLOCK | O_CLOEXEC, 0600);
+    const char *path = growing.fileSystemRepresentation;
+    if (fd >= 0)
+        write(fd, path, strlen(path));
+    return fd; /* (without a note the copy is made all the same) */
+}
+
+static void
+note_over(int fd, NSURL *growing)
+{
+    if (fd < 0)
+        return;
+    if (!exists(growing)) /* (one that wouldn't go is tried again another time) */
+        unlink([notes() URLByAppendingPathComponent:growing.lastPathComponent].fileSystemRepresentation);
+    close(fd);
+}
+
+void
+clear_unfinished(void)
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        for (NSURL *n in [NSFileManager.defaultManager contentsOfDirectoryAtURL:notes() includingPropertiesForKeys:nil options:0 error:NULL]) {
+            NSString *name = n.lastPathComponent;
+            int fd = [name hasPrefix:GROWING] ? open(n.fileSystemRepresentation, O_RDONLY | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) : -1;
+            if (fd < 0)
+                continue; /* it is being worked on */
+            char path[PATH_MAX];
+            ssize_t length = read(fd, path, sizeof path - 1);
+            path[MAX(length, 0)] = 0;
+            NSURL *left = path[0] == '/' ? [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil] : nil;
+            BOOL ours = left && [left.lastPathComponent isEqualToString:name];
+            if (ours && exists(left))
+                [NSFileManager.defaultManager removeItemAtURL:left error:NULL];
+            /* (what is on a volume that isn't here now waits for it) */
+            if (!ours || (exists(left.URLByDeletingLastPathComponent) && !exists(left)))
+                unlink(n.fileSystemRepresentation);
+            close(fd);
+        }
+    });
 }
 
 #pragma mark - Work
@@ -352,11 +414,14 @@ work_queue(void)
     struct stat a, b;
     BOOL together = lstat(from.fileSystemRepresentation, &a) == 0 && stat(folder.fileSystemRepresentation, &b) == 0 && a.st_dev == b.st_dev;
     NSURL *whole = from;
+    int noted = -1;
     if (_kind == WorkCopy || !together) {
-        whole = [folder URLByAppendingPathComponent:[@".Files-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        whole = [folder URLByAppendingPathComponent:[GROWING stringByAppendingString:NSUUID.UUID.UUIDString]];
+        noted = note(whole);
         int e = [self copy:from to:whole];
         if (e) {
             [NSFileManager.defaultManager removeItemAtURL:whole error:NULL];
+            note_over(noted, whole);
             if (!self.stopped)
                 [self fail:e item:from text:nil];
             return;
@@ -366,6 +431,7 @@ work_queue(void)
     if (replaced && ![self trash:replaced]) {
         if (whole != from)
             [NSFileManager.defaultManager removeItemAtURL:whole error:NULL];
+        note_over(noted, whole);
         return;
     }
     int e = rename_only(whole, to);
@@ -377,8 +443,10 @@ work_queue(void)
         [self fail:e item:from text:nil];
         if (whole != from)
             [NSFileManager.defaultManager removeItemAtURL:whole error:NULL];
+        note_over(noted, whole);
         return;
     }
+    note_over(noted, whole);
     removexattr(to.fileSystemRepresentation, PUT_BACK, XATTR_NOFOLLOW);
     [_now addObject:to];
     if (_kind == WorkCopy) {
