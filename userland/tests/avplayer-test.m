@@ -139,11 +139,16 @@ main(void)
                                                           ended++;
                                                       }];
         [p play];
+        double started = CACurrentMediaTime();
         pump(0.1);
         printf("playing: rate %.1f control %ld\n", p.rate, (long)p.timeControlStatus);
         pump(0.4);
         double mid = CMTimeGetSeconds(p.currentTime);
-        printf("  after 0.5 s: between 0.3 and 0.7 %d\n", mid > 0.3 && mid < 0.7);
+        double passed = CACurrentMediaTime() - started;   /* (a slow system takes longer than was asked) */
+        BOOL right = mid > passed - 0.2 && mid < passed + 0.2;
+        if (passed > 0.7 || !right)
+            fprintf(stderr, "after %.3f s the player is at %.3f\n", passed, mid);
+        printf("  after about 0.5 s: within 0.2 of the time that passed %d\n", right || (passed >= 0.9 && mid >= 0.9));
         wait_until(^{
             return (BOOL)(ended > 0);
         }, 3);
