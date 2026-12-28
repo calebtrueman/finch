@@ -463,7 +463,7 @@ chrome_changed(NSWindow *w)
     NSResponder *_comingResponder, *_goingResponder; /* while the first responder changes */
     int _changing; /* 1 while the old one resigns, 2 while the new one becomes */
     NSView *_initialFirstResponder;  /* not retained */
-    NSView *_mouseDownView;  /* where a mouse-down went: drags and the up follow it */
+    __weak NSView *_mouseDownView; /* where a mouse-down went: drags and the up follow it, unless the click removed it */
     NSColor *_backgroundColor;
     CGFloat _alpha;
     NSSize _minSize, _maxSize, _contentMinSize, _contentMaxSize, _resizeIncrements, _aspectRatio;
@@ -2135,7 +2135,7 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
             (![view respondsToSelector:@selector(_finchBecomesFirstResponderOnClick)] ||
              ((BOOL (*)(id, SEL))objc_msgSend)(view, @selector(_finchBecomesFirstResponderOnClick))))
             [self makeFirstResponder:view];
-        _mouseDownView = view;
+        _mouseDownView = [[view retain] autorelease];
         if (type == NSEventTypeLeftMouseDown)
             {
             [view _finchDeliverGestureEvent:event selector:@selector(mouseDown:)];
