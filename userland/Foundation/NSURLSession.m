@@ -1381,6 +1381,7 @@ typedef struct {
     void (^current)(NSURLRequest *request); /* what the task loads now */
     NSDictionary *(^site)(void); /* for which site's sake, by the cookies' SameSite rules; nil: not said */
     NSString *(^partition)(void);
+    NSString *(^sessionAuthorization)(void); /* the Authorization among the session's own headers */
     void (^trusted)(SecTrustRef trust, NSString *origin); /* a server's certificates were accepted */
     SecTrustRef (^trust)(NSString *origin); /* the last accepted for it, or NULL */
     NSArray<NSHTTPCookie *> *(^cookies)(NSArray<NSHTTPCookie *> *set); /* those of a response that are kept, perhaps changed */
@@ -2808,6 +2809,17 @@ handshake_end(Handshake *h)
     h->held = NO;
 }
 
+/* Whether two URLs are of one server: scheme, host and port. */
+static BOOL
+same_server(NSURL *a, NSURL *b)
+{
+    NSString *scheme = [[a scheme] lowercaseString];
+    int usual = [scheme isEqualToString:@"https"] ? 443 : 80;
+    return [scheme isEqualToString:[[b scheme] lowercaseString]] && [a host] && [b host] &&
+           [[a host] caseInsensitiveCompare:[b host]] == NSOrderedSame &&
+           ([a port] ? [[a port] intValue] : usual) == ([b port] ? [[b port] intValue] : usual);
+}
+
 /* Load a request, following up to 16 redirects (the delegate may stop one) and answering
    Basic, Digest and NTLM password challenges: the delegate's credential, or by default the
    URL's user and password, then the protection space's default credential in the session's
@@ -2894,7 +2906,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         NSInteger code = 0;
         /* (a storage session's, when the request was given one: CFNetwork's _CFURLRequestSetStorageSession) */
         NSHTTPCookieStorage *jar = [r HTTPShouldHandleCookies] ? [r _finchPropertyForKey:@"_FinchCookieStorage"] ?: cookie_store() : nil;
-        if (jar && ![r valueForHTTPHeaderField:@"Cookie"]) {
+        NSString *ownCookie = [r valueForHTTPHeaderField:@"Cookie"];
+        if (jar && !ownCookie) {
             NSDictionary *site = hooks && hooks->site ? hooks->site() : nil;
             __block NSArray *cookies = nil;
             if (site)
@@ -2940,7 +2953,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         if (strict && ![[r _finchPropertyForKey:@"_Finch_preventHSTSStorage"] boolValue])
             [current_hsts _finchTakeHeader:strict forURL:[r URL]];
         /* (a redirect's next request gets its own cookies) */
-        [r setValue:nil forHTTPHeaderField:@"Cookie"];
+        if (!ownCookie)
+            [r setValue:nil forHTTPHeaderField:@"Cookie"];
         /* The server's half of the sign-in: the answer goes back on the same connection. Closed
            instead, the sign-in starts again, twice. */
         if (signingIn == 1 && !code && [resp statusCode] == 401) {
@@ -3033,7 +3047,9 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                                  sender:sender] autorelease];
             NSURLCredential *credential = nil;
             NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
-            if (hooks && hooks->challenge)
+            /* (one in the URL is used without asking) */
+            BOOL named = failures == 0 && [u user];
+            if (hooks && hooks->challenge && !named)
                 disposition = hooks->challenge(challenge, &credential);
             if (disposition == NSURLSessionAuthChallengeCancelAuthenticationChallenge) {
                 *outError = url_error(NSURLErrorCancelled, u, @"cancelled");
@@ -3041,7 +3057,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
             }
             if (disposition != NSURLSessionAuthChallengeUseCredential) {
                 credential = nil;
-                if (failures == 0 && [u user])
+                if (named)
                     credential = [NSURLCredential credentialWithUser:[[u user] stringByRemovingPercentEncoding]
                                                             password:[[u password] stringByRemovingPercentEncoding] ?: @""
                                                          persistence:NSURLCredentialPersistenceForSession];
@@ -3085,16 +3101,40 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
             else
                 [store setCredential:used forProtectionSpace:usedSpace];
         }
-        if ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && loc) {
+        if ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && [loc length]) {
             NSMutableURLRequest *next = [[r mutableCopy] autorelease];
             [next setURL:[[NSURL URLWithString:loc relativeToURL:[r URL]] absoluteURL]];
             if (s == 303 || ((s == 301 || s == 302) && [[r HTTPMethod] isEqualToString:@"POST"])) {
                 [next setHTTPMethod:@"GET"];
                 [next setHTTPBody:nil];
+                [next setValue:nil forHTTPHeaderField:@"Content-Type"];
+                [next setValue:nil forHTTPHeaderField:@"Content-Length"];
             }
-            /* (the next host gets no password meant for this one) */
-            if (![[[next URL] host] isEqualToString:[[r URL] host]])
-                [next setValue:nil forHTTPHeaderField:@"Authorization"];
+            /* No server leads to files. */
+            if ([[next URL] isFileURL]) {
+                *outError = url_error(NSURLErrorNoPermissionsToReadFile, [next URL], nil);
+                return nil;
+            }
+            /* What was meant for this server isn't for another, and a password starts over: only one that is kept
+               goes along to the same server. (The session's own headers go to the same server too. macOS sends
+               those, and the request's own Cookie, to every other as well.) */
+            BOOL same = same_server([r URL], [next URL]);
+            NSString *kept = same && used && failures && [[r valueForHTTPHeaderField:@"Authorization"] hasPrefix:@"Basic "] &&
+                                     [used persistence] != NSURLCredentialPersistenceNone
+                                 ? [r valueForHTTPHeaderField:@"Authorization"]
+                                 : same && hooks && hooks->sessionAuthorization ? hooks->sessionAuthorization() : nil;
+            NSURL *left = [r URL];
+            [next setValue:nil forHTTPHeaderField:@"Authorization"];
+            [next setValue:nil forHTTPHeaderField:@"Proxy-Authorization"];
+            if (!same) {
+                [next setValue:nil forHTTPHeaderField:@"Cookie"];
+                [next setValue:nil forHTTPHeaderField:@"Origin"];
+            }
+            used = nil;
+            usedSpace = nil;
+            failures = 0;
+            signingIn = 0;
+            declined = NO;
             NSURLRequest *chosen = next;
             if (hooks && hooks->redirect)
                 chosen = hooks->redirect(resp, next);
@@ -3102,7 +3142,13 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 r = [[chosen mutableCopy] autorelease];
                 if (hooks && hooks->current)
                     hooks->current(chosen);
+                /* (the delegate isn't shown it, and may have chosen another server) */
+                if (kept && ![r valueForHTTPHeaderField:@"Authorization"] && same_server(left, [r URL]))
+                    [r setValue:kept forHTTPHeaderField:@"Authorization"];
                 [current_metrics_collector recordRedirect];
+                NSString *to = [[[r URL] scheme] lowercaseString];
+                if (![to isEqualToString:@"http"] && ![to isEqualToString:@"https"])
+                    return load(r, outResponse, outError); /* (data: and about:, or an error) */
                 continue;
             }
         }
@@ -3738,6 +3784,13 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     h->cookies = [[^NSArray *(NSArray *set) {
       NSArray *(^transform)(NSArray *) = [self _cookieTransformCallback];
       return transform ? transform(set) ?: @[] : set;
+    } copy] autorelease];
+    h->sessionAuthorization = [[^NSString *{
+        NSDictionary *own = [(self->_adopted ?: self->_session.configuration) HTTPAdditionalHeaders];
+        for (NSString *k in own)
+            if ([k caseInsensitiveCompare:@"Authorization"] == NSOrderedSame)
+                return [own[k] description];
+        return nil;
     } copy] autorelease];
     if (_siteForCookies || _topLevel) {
         h->site = [[^NSDictionary *{

@@ -280,7 +280,14 @@ GNUstep is LGPL and isn't copied (`docs/LICENSING.md`).
 **Cookies (2026-12-28).** A site sets cookies only for itself and the domains it is in, as on macOS; before this date
 Finch's storage kept those for any domain, so one site could set another's. None is kept for a public suffix
 (`com`, `github.io`) or sent for one, secure cookies come only over HTTPS, and the `__Host-` and `__Secure-`
-prefixes are held to their promise. `cookie-rules-test` compares 165 cases with macOS.
+prefixes are held to their promise. `cookie-rules-test` compares 164 cases with macOS.
+
+**Redirects (2026-12-28).** A redirect's request starts without a password: the `Authorization` an app gave the request
+stays behind, and a password is asked for again, as on macOS, unless it is one kept for the session and the server
+(scheme, host and port) is the same. Before this date both went along to another port of the same host, and from HTTPS
+to HTTP. A server can't lead to a `file:` URL. Finch is stricter than macOS in one thing: macOS sends the session's own
+`Authorization` and a request's own `Cookie` header to whatever server a redirect names, Finch only to the same one.
+`urlsession-redirects-test` compares the rest, and fails if Finch sends those.
 
 ### The Swift overlays
 

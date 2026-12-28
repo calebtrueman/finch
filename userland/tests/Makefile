@@ -509,6 +509,12 @@ $(OUT)/finch-swift-overlay-test: swift-overlay-test.swift
 
 # NSURLSession over HTTP/2 against a server of its own, compared with Apple's.
 CRYPTO := ../../build/obj/corecrypto-openssl
+all: $(OUT)/finch-urlsession-redirects-test
+$(OUT)/finch-urlsession-redirects-test: urlsession-redirects-test.m $(OUT)/finch-urlsession-http2-test
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -I$(CRYPTO)/include -I../../build/src/openssl/include -o $@ urlsession-redirects-test.m \
+	    $(OUT)/http2-test-server.o ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework Foundation
+	codesign -f -s - $@ 2>/dev/null
+
 $(OUT)/finch-urlsession-http2-test: urlsession-http2-test.m http2-test-server.c ../Foundation/nghttp2.sh $(CRYPTO)/libssl.a
 	@mkdir -p $(OUT)
 	../Foundation/nghttp2.sh
