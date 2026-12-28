@@ -99,9 +99,15 @@ extension NSView {
 }
 
 extension NSWindow {
-    /// Gives the keyboard to the content's default, as the window opens with nothing having it.
-    func _finchFocusDefaultIfNone() {
-        if firstResponder == nil || firstResponder === self { _finchFocusDefault() }
+    /// Gives the keyboard to the content's default, as the window opens with nothing having it, or only
+    /// the first field (`shown`), which a window focuses by itself when it is shown.
+    func _finchFocusDefault(insteadOf shown: NSResponder?) {
+        if firstResponder == nil || firstResponder === self {
+            _finchFocusDefault()
+        } else if let shown, firstResponder === shown,
+            let marker = contentView?._finchFirst(where: { $0 is _FinchDefaultFocus.Marker }) as? _FinchDefaultFocus.Marker {
+            marker.action()
+        }
     }
 
     /// To the first default focus, else the first text field, else the first focusable view.

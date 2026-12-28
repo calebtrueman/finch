@@ -1,6 +1,6 @@
 window "Search": shown 300x166
 window "Main": shown 401x292
-  window "" at 971,0 53x24 level 25
+  window "" at 972,0 52x24 level 25
   window "" at 0,0 1024x24 level 24
   window "Search" at 450,34 300x166 level 0
   window "Main" at 0,24 401x292 level 0
@@ -17,7 +17,7 @@ delete [2]
 names: ["Ada", "Cy", "Bo"]
 selected: Bo
 stars: 2
-  window "" 53x24 level 25
+  window "" 52x24 level 25
   window "" 1024x24 level 24
   window "" 420x146 level 8
   window "Main" 401x292 level 0

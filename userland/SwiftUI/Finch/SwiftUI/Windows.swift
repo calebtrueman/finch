@@ -127,10 +127,12 @@ enum _FinchWindows {
             }
             window.layoutIfNeeded()
         }
+        let focusedByContent = windowVC.window.map { $0.firstResponder != nil && $0.firstResponder !== $0 } ?? false
         windowVC.showWindow(nil)
         if let window = windowVC.window {
+            let focusedAsShown = focusedByContent ? nil : window.firstResponder
             dumpWindowSizing("post-show", hostingVC: hostingVC, window: window, preferred: initialSize, fitting: window.frame.size)
-            DispatchQueue.main.async { window._finchFocusDefaultIfNone() }
+            DispatchQueue.main.async { window._finchFocusDefault(insteadOf: focusedAsShown) }
             // what the first renders tell the content (the title bar's height, read from the
             // window) can change its size: measured again over the next two turns
             dumpViewSize("restored a saved frame: \(restored)", window.frame.size)
