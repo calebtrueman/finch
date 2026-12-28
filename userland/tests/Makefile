@@ -1407,6 +1407,8 @@ all: $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test
 $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test: $(OUT)/finch-%: %.m
 all: $(OUT)/finch-urlsession-addresses-test
 $(OUT)/finch-urlsession-addresses-test: urlsession-addresses-test.m
+all: $(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test $(OUT)/finch-urlcache-files-test
+$(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test $(OUT)/finch-urlcache-files-test: $(OUT)/finch-%: %.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 	codesign -f -s - $@ 2>/dev/null

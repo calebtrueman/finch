@@ -296,6 +296,34 @@ second after the last or once that has failed, and takes the first that connects
 for a dead one to give up. When none answers in the request's time the error is `NSURLErrorTimedOut`, as on macOS.
 `urlsession-addresses-test` compares both. Sockets of `CFStream` and HTTP/3 still try one address after another.
 
+**Cookies between sites, and HSTS (2026-12-28).** A page loaded without TLS can't replace, remove or shadow a secure
+cookie, whatever its path. A cross-site request that isn't a plain read goes without lax cookies, also as the page's own
+load, and what a page embeds from another site sets no lax or strict ones. `urlsession-privacy-test` compares these with
+macOS. One difference stays: macOS forgets a `Strict-Transport-Security` header when the URL's host has a capital
+letter, Finch heeds it.
+
+**The HTTP cache (2026-12-28).** `NSURLCache.m` follows RFC 9111 as a private cache, for each hop of a load, and is
+compared with macOS by `urlsession-privacy-test`: what `no-store` (in the answer or the request) forbids isn't kept,
+`Vary` and the request's partition (`_kCFURLCachePartitionKey`, which WebKit sets) are part of what an entry answers,
+stale entries and those with `no-cache` or `must-revalidate` are asked about with their `ETag` and `Last-Modified`, a 304's
+headers replace the kept ones except those about the body, and the delegate's `willCacheResponse` decides. Answers marked
+`private` and those to requests with a password are kept, as on macOS: a server that gives different users different
+answers has to say `Vary` or `no-store`. A kept answer doesn't set its cookies again. Parts (`Range`, 206) go to the
+server and aren't kept.
+
+- *Files.* An entry is a file named by the SHA-256 of its URL and partition: a mark, the SHA-256 of the rest, and a
+  secure archive. A file that was changed, cut short, or belongs to another URL is thrown away. Only its owner can read
+  it. The digest finds damage; it isn't proof against someone who can write to the folder.
+- *Several processes.* Each file is written beside its place and moved there, so a reader finds an old or a new one,
+  whole. A process doesn't hear that another removed an entry it has in memory: it uses that until it is stale.
+- *The earlier format.* Files from before this date (`<16 digits>.cache`) may hold `no-store` answers. They are deleted
+  unread the first time a cache looks into its folder; a cache that is never used again keeps them.
+- *Stricter than macOS.* After a POST macOS answers the next GET with the POST's answer, and it keeps an entry whose 304
+  says `no-store`, and asks the server under `returnCacheDataDontLoad` when `Vary` rules out what is kept. Finch does
+  none of these, and forgets an entry after a PUT too. `urlcache-files-test` checks them.
+- *Not there.* Downloads don't use the cache, `stale-while-revalidate` and `stale-if-error` are ignored, and a custom
+  protocol's answers are kept without asking the delegate.
+
 ### The Swift overlays
 
 `userland/swift/overlays.sh` builds the Darwin overlay libraries after the

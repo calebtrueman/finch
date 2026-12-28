@@ -25,6 +25,7 @@ static int port;
 static _Atomic int answers;
 static NSString *extra; /* the next answers' headers */
 static int status = 200;
+static NSString *renewed; /* the headers of a 304, if other than extra */
 static NSMutableArray *asked;
 
 static void
@@ -55,8 +56,12 @@ serve(void)
                 NSString *body = [NSString stringWithFormat:@"%d", ++answers], *out;
                 if ([head hasPrefix:@"GET /go "])
                     out = [NSString stringWithFormat:@"HTTP/1.1 302 Go\r\nLocation: http://localhost:%d/end\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", port];
+                else if ([head hasPrefix:@"GET /moved"])
+                    out = [NSString stringWithFormat:@"HTTP/1.1 %@ Go\r\nLocation: /to\r\n%@Content-Length: 0\r\nConnection: close\r\n\r\n", [head substringWithRange:NSMakeRange(10, 3)], extra];
+                else if ([head hasPrefix:@"GET /part"] && [head rangeOfString:@"Range: "].length)
+                    out = [NSString stringWithFormat:@"HTTP/1.1 206 Part\r\nContent-Range: bytes 0-3/10\r\n%@Content-Length: 4\r\nConnection: close\r\n\r\npart", extra];
                 else if (conditional)
-                    out = [NSString stringWithFormat:@"HTTP/1.1 304 Same\r\n%@Connection: close\r\n\r\n", extra];
+                    out = [NSString stringWithFormat:@"HTTP/1.1 304 Same\r\n%@Connection: close\r\n\r\n", renewed ?: extra];
                 else
                     out = [NSString stringWithFormat:@"HTTP/1.1 %d Said\r\nContent-Type: text/plain\r\n%@Content-Length: %lu\r\nConnection: close\r\n\r\n%@", status, extra, body.length,
                                                      [head hasPrefix:@"HEAD"] ? @"" : body];
@@ -124,6 +129,76 @@ dated(int seconds, NSString *headers)
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)e { dispatch_semaphore_signal(done); }
 @end
 
+static NSURLSession *
+session_with(NSURLCache *cache)
+{
+    NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    c.URLCache = cache;
+    c.connectionProxyDictionary = @{};
+    return [NSURLSession sessionWithConfiguration:c];
+}
+
+/* a kept answer's cookies, what a 304 changes of it, and parts */
+static void
+renewing(NSURL *folder)
+{
+    __block NSHTTPURLResponse *got;
+    NSString *(^get)(NSURLSession *, NSString *, NSDictionary *) = ^(NSURLSession *session, NSString *path, NSDictionary *said) {
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block NSString *body;
+        [[session dataTaskWithRequest:request(path, said) completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+            body = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+            got = (NSHTTPURLResponse *)r;
+            dispatch_semaphore_signal(done);
+        }] resume];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        usleep(100000);
+        return body;
+    };
+    for (NSString *headers in @[ @"Cache-Control: max-age=600\r\nSet-Cookie: a=1\r\n", @"Cache-Control: max-age=0\r\nETag: \"a\"\r\nSet-Cookie: a=1\r\n" ]) {
+        NSURLSession *session = session_with([[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:folder]);
+        NSHTTPCookieStorage *jar = session.configuration.HTTPCookieStorage;
+        extra = headers;
+        answers = 0;
+        get(session, @"/c", @{});
+        NSUInteger first = jar.cookies.count;
+        for (NSHTTPCookie *k in jar.cookies)
+            [jar deleteCookie:k];
+        get(session, @"/c", @{});
+        printf("  a kept answer's cookie: set %lu, then forgotten and loaded again, asked %d: set %lu, in the response %d\n", first, answers, jar.cookies.count, [got valueForHTTPHeaderField:@"Set-Cookie"] != nil);
+        [session invalidateAndCancel];
+    }
+    extra = @"Cache-Control: max-age=0\r\nETag: \"a\"\r\nX-Old: 1\r\nX-Both: 1\r\n";
+    for (NSString *headers in @[ @"X-Both: 2\r\nX-New: 2\r\n", @"Cache-Control: max-age=600\r\nx-both: 2\r\n", @"ETag: \"b\"\r\nContent-Type: text/html\r\nContent-Length: 99\r\n" ]) {
+        NSURLCache *cache = [[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:folder];
+        NSURLSession *session = session_with(cache);
+        renewed = headers;
+        answers = 0;
+        get(session, @"/r", @{});
+        for (int i = 0; i < 2; i++) {
+            NSString *body = get(session, @"/r", @{});
+            NSHTTPURLResponse *kept = (NSHTTPURLResponse *)[cache cachedResponseForRequest:request(@"/r", @{})].response;
+            printf("  a 304 with %s: %s, status %ld, asked %d", [[headers stringByReplacingOccurrencesOfString:@"\r\n" withString:@"; "] UTF8String], body.UTF8String, got.statusCode, answers);
+            for (NSHTTPURLResponse *r in kept ? @[ got, kept ] : @[ got ])
+                printf(" | %s %s %s, tag %s, %s, %s, %s", [r valueForHTTPHeaderField:@"X-Old"].UTF8String, [r valueForHTTPHeaderField:@"X-Both"].UTF8String, [r valueForHTTPHeaderField:@"X-New"].UTF8String,
+                       [r valueForHTTPHeaderField:@"ETag"].UTF8String, r.MIMEType.UTF8String, [r valueForHTTPHeaderField:@"Content-Length"].UTF8String, [r valueForHTTPHeaderField:@"Cache-Control"].UTF8String);
+            puts("");
+        }
+        [session invalidateAndCancel];
+    }
+    renewed = nil;
+    extra = @"Cache-Control: max-age=600\r\nETag: \"a\"\r\n";
+    NSURLSession *session = session_with([[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:folder]);
+    answers = 0;
+    printf("  parts:");
+    for (NSDictionary *said in @[ @{ @"Range" : @"bytes=0-3" }, @{}, @{}, @{ @"Range" : @"bytes=0-3" }, @{ @"Range" : @"bytes=0-3", @"If-Range" : @"\"a\"" }, @{} ]) {
+        NSString *body = get(session, @"/part", said);
+        printf(" %s %ld (%d)", body.UTF8String, got.statusCode, answers);
+    }
+    puts("");
+    [session invalidateAndCancel];
+}
+
 /* what a delegate decides, the policies, the statuses, and a response from an archive */
 static void
 keeping(NSURL *folder)
@@ -183,6 +258,38 @@ keeping(NSURL *folder)
         [session invalidateAndCancel];
     }
     status = 200;
+    /* redirects: what is kept under which URL, and which hops are asked again */
+    for (NSString *kind in @[ @"301", @"302", @"308" ])
+        for (NSString *headers in @[ @"Cache-Control: max-age=600\r\n", @"", @"Cache-Control: no-store\r\n" ]) {
+            NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+            c.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:[folder URLByAppendingPathComponent:[NSString stringWithFormat:@"k%d", n++]]];
+            c.connectionProxyDictionary = @{};
+            NSURLSession *session = [NSURLSession sessionWithConfiguration:c];
+            extra = headers;
+            answers = 0;
+            NSString *path = [@"/moved" stringByAppendingString:kind];
+            NSString *one = load(session, request(path, @{}), nil);
+            usleep(100000);
+            BOOL first = [c.URLCache cachedResponseForRequest:request(path, @{})] != nil, last = [c.URLCache cachedResponseForRequest:request(@"/to", @{})] != nil;
+            NSString *two = load(session, request(path, @{}), nil);
+            printf("  %s, %s: %s then %s, asked %d, kept the redirect %d and the page %d\n", kind.UTF8String, [headers componentsSeparatedByString:@"\r"][0].UTF8String, one.UTF8String, two.UTF8String, answers, first, last);
+            [session invalidateAndCancel];
+        }
+    /* a policy that prefers the cache, and a request for which what is kept isn't */
+    for (int policy = 2; policy < 3; policy++) {
+        NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        c.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:[folder URLByAppendingPathComponent:[NSString stringWithFormat:@"k%d", n++]]];
+        c.connectionProxyDictionary = @{};
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:c];
+        extra = @"Cache-Control: max-age=600\r\nVary: X-Who\r\n";
+        answers = 0;
+        load(session, request(@"/v", @{ @"X-Who" : @"a" }), nil);
+        usleep(100000);
+        NSMutableURLRequest *r = request(@"/v", @{ @"X-Who" : @"b" });
+        r.cachePolicy = (NSURLRequestCachePolicy)policy;
+        printf("  policy %d, for another: %s\n", policy, load(session, r, nil).UTF8String);
+        [session invalidateAndCancel];
+    }
     NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"http://a.test/"] statusCode:404 HTTPVersion:@"HTTP/1.1" headerFields:@{ @"Content-Type" : @"text/html; charset=utf-8", @"X-A" : @"b" }];
     NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:r requiringSecureCoding:YES error:NULL];
     NSHTTPURLResponse *again = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSHTTPURLResponse class] fromData:archive error:NULL];
@@ -222,8 +329,6 @@ caches(void)
         @[ @"another partition", @"Cache-Control: max-age=600\r\n", @{ @"partition" : @"a.test" }, @{ @"partition" : @"b.test" } ],
         @[ @"a partition, then none", @"Cache-Control: max-age=600\r\n", @{ @"partition" : @"a.test" }, @{} ],
         @[ @"none, then a partition", @"Cache-Control: max-age=600\r\n", @{}, @{ @"partition" : @"a.test" } ],
-        @[ @"a form", @"Cache-Control: max-age=600\r\n", @{ @"method" : @"POST" }, @{} ],
-        @[ @"a form twice", @"Cache-Control: max-age=600\r\n", @{ @"method" : @"POST" }, @{ @"method" : @"POST" } ],
         @[ @"HEAD", @"Cache-Control: max-age=600\r\n", @{ @"method" : @"HEAD" }, @{} ],
         @[ @"asked not to be kept", @"Cache-Control: max-age=600\r\n", @{ @"Cache-Control" : @"no-store" }, @{} ],
         @[ @"asked not older than nothing", @"Cache-Control: max-age=600\r\n", @{}, @{ @"Cache-Control" : @"max-age=0" } ],
@@ -260,21 +365,8 @@ caches(void)
             printf("  %s, %s: %s then %s, asked %d times, kept %d, for the second %d\n", [row[0] UTF8String], disk ? "disk" : "memory", one.UTF8String, two.UTF8String, answers, kept != nil, seen != nil);
             [session invalidateAndCancel];
         }
-    /* a write to the same URL */
-    for (NSString *method in @[ @"POST", @"PUT", @"DELETE" ]) {
-        NSURLCache *cache = [[NSURLCache alloc] initWithMemoryCapacity:1 << 22 diskCapacity:0 directoryURL:[folder URLByAppendingPathComponent:method]];
-        NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-        c.URLCache = cache;
-        c.connectionProxyDictionary = @{};
-        NSURLSession *session = [NSURLSession sessionWithConfiguration:c];
-        extra = @"Cache-Control: max-age=600\r\n";
-        answers = 0;
-        NSString *one = load(session, request(@"/w", @{}), nil), *two = load(session, request(@"/w", @{ @"method" : method }), nil);
-        usleep(100000);
-        printf("  GET, %s, GET: %s %s %s\n", method.UTF8String, one.UTF8String, two.UTF8String, load(session, request(@"/w", @{}), nil).UTF8String);
-        [session invalidateAndCancel];
-    }
     keeping(folder);
+    renewing([folder URLByAppendingPathComponent:@"renewing"]);
     [[NSFileManager defaultManager] removeItemAtURL:folder error:NULL];
 }
 

@@ -3,20 +3,29 @@
  * NSURLCache and NSCachedURLResponse, and NSURLProtocol with its client, and the path a
  * session's task loads by through them (NSURLSession.m calls _FinchURLLoad).
  *
- * The cache keeps responses by URL, as Apple's does (the method and headers don't enter
- * into it), in memory and, unless a response is memory-only, on disk under its
- * directory as archives. Capacities are honoured by dropping the oldest entries.
+ * The cache keeps responses by URL and, when the request names one, by partition: what one site's
+ * pages loaded isn't told to another's. It keeps them in memory and, unless a response is memory-only,
+ * on disk under its directory, a file each. Capacities are honoured by dropping the oldest entries.
+ * docs/design/FOUNDATION.md says how a file is laid out, and what several processes may do at once.
  *
- * A task's request goes first to the cache, by its cache policy: a fresh HTTP response
- * (max-age or Expires) answers a request that uses the protocol's policy, any cached
- * response answers one that prefers the cache, and a request that may only use the
- * cache fails with NSURLErrorResourceUnavailable when nothing's there. Otherwise it goes
- * to the first protocol class (the configuration's, then those registered) that takes
- * it, run to completion, its redirects followed; failing that, to Finch's own loading.
- * A custom protocol is always asked (it keeps its own cache), as with Apple's. What's
- * loaded is stored when it is a GET's successful response and its policy allows.
+ * HTTP's own caching (RFC 9111) is asked for each request of a load, redirects included, by
+ * NSURLSession.m: _FinchCacheLook says whether a kept response answers, has to be asked about
+ * (If-None-Match, If-Modified-Since), or doesn't count; _FinchCacheKeep keeps a new one;
+ * _FinchCacheRenewed joins a 304 with what it speaks of. This is a private cache: an answer marked
+ * private, or to a request with a password, is kept, as on macOS.
+ *
+ * A request goes first to the first protocol class (the configuration's, then those registered)
+ * that takes it, run to completion, its redirects followed; failing that, to Finch's own loading.
+ * A custom protocol is always asked (it keeps its own cache), as with Apple's, unless the policy
+ * prefers the cache.
  */
 #import <Foundation/Foundation.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <dirent.h>
+#include <math.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <xlocale.h>
 
 /* --- request properties (kept on NSURLRequest, NSURLSession.m) --- */
 
@@ -26,6 +35,11 @@
 - (void)_finchRemovePropertyForKey:(NSString *)key;
 @end
 
+@interface NSURLResponse (Finch)
+- (void)_finchSetMIMEType:(NSString *)type;
+- (void)_finchSetExpectedContentLength:(long long)length;
+@end
+
 /* --- NSCachedURLResponse --- */
 
 @implementation NSCachedURLResponse {
@@ -33,6 +47,9 @@
     NSData *_data;
     NSDictionary *_userInfo;
     NSURLCacheStoragePolicy _policy;
+@public
+    NSDate *_kept;       /* when the cache took it */
+    NSDictionary *_vary; /* the request's headers that its Vary names, in small letters */
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
@@ -59,6 +76,8 @@
     [_response release];
     [_data release];
     [_userInfo release];
+    [_kept release];
+    [_vary release];
     [super dealloc];
 }
 
@@ -95,6 +114,8 @@
     NSURL *_directory;
     NSMutableDictionary<NSString *, NSCachedURLResponse *> *_memory;
     NSMutableArray<NSString *> *_order; /* (oldest first) */
+    BOOL _swept;           /* the directory was looked at */
+    NSUInteger _diskUsed;  /* at least what this process wrote since; the directory is counted when it's too much */
 }
 
 static NSURLCache *shared_cache;
@@ -162,7 +183,45 @@ static NSURLCache *shared_cache;
 static NSString *
 cache_key(NSURLRequest *request)
 {
-    return request.URL.absoluteString;
+    NSString *url = request.URL.absoluteString;
+    NSRange fragment = [url rangeOfString:@"#"];
+    if (fragment.length)
+        url = [url substringToIndex:fragment.location];
+    NSString *partition = [request _finchPropertyForKey:@"_kCFURLCachePartitionKey"];
+    /* (no URL has a line's end in it) */
+    return url && [partition isKindOfClass:[NSString class]] && partition.length ? [NSString stringWithFormat:@"%@\n%@", url, partition] : url;
+}
+
+/* A header's directives: name, or name=value, perhaps quoted, between commas. Nil: not there; empty: without a value. */
+static NSString *
+directive(NSString *header, NSString *name)
+{
+    for (NSString *part in [header componentsSeparatedByString:@","]) {
+        NSRange equals = [part rangeOfString:@"="];
+        NSCharacterSet *space = [NSCharacterSet whitespaceCharacterSet];
+        NSString *said = [equals.length ? [part substringToIndex:equals.location] : part stringByTrimmingCharactersInSet:space];
+        if ([said caseInsensitiveCompare:name] == NSOrderedSame)
+            return equals.length ? [[part substringFromIndex:NSMaxRange(equals)]
+                                       stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \t\""]] : @"";
+    }
+    return nil;
+}
+
+/* The request's headers a response's answer depends on. Nil when no request will do ("*"). */
+static NSDictionary *
+varying(NSURLResponse *response, NSURLRequest *request)
+{
+    NSMutableDictionary *said = [NSMutableDictionary dictionary];
+    if (![response isKindOfClass:[NSHTTPURLResponse class]])
+        return said;
+    for (NSString *part in [[(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Vary"] componentsSeparatedByString:@","]) {
+        NSString *name = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].lowercaseString;
+        if ([name isEqualToString:@"*"])
+            return nil;
+        if (name.length)
+            said[name] = [request valueForHTTPHeaderField:name] ?: @"";
+    }
+    return said;
 }
 
 static NSUInteger
@@ -181,26 +240,163 @@ cost(NSCachedURLResponse *r)
     }
 }
 
-/* An entry's file: a hash of its key in the directory. */
+/* An entry's file: MAGIC, the SHA-256 of the rest, and an archive of the key and the response. */
+static const char MAGIC[16] = "FinchURLCache 2";
+enum { ENTRY_HEAD = sizeof MAGIC + CC_SHA256_DIGEST_LENGTH };
+
+static BOOL
+hexadecimal(NSString *name, NSUInteger length)
+{
+    return name.length == length && ![name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].length;
+}
+
+/* The folder's entries, and what a process that ended while writing left behind. */
+- (NSArray<NSString *> *)_entries
+{
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory.path error:NULL])
+        if (([f.pathExtension isEqualToString:@"entry"] && hexadecimal(f.stringByDeletingPathExtension, 64)) || [f hasPrefix:@".entry."])
+            [found addObject:[_directory.path stringByAppendingPathComponent:f]];
+    return found;
+}
+
 - (NSString *)_fileFor:(NSString *)key
 {
-    if (!_directory || !key)
+    if (!_directory || !_diskCapacity || !key)
         return nil;
-    unsigned long long h = 1469598103934665603ULL;
-    for (const char *p = key.UTF8String; *p; p++)
-        h = (h ^ (unsigned char)*p) * 1099511628211ULL;
-    return [_directory.path stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx.cache", h]];
+    @synchronized(self) {
+        /* Files of the format before this one may hold what was never to be kept: they go unread. */
+        if (!_swept)
+            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory.path error:NULL])
+                if ([f.pathExtension isEqualToString:@"cache"] && hexadecimal(f.stringByDeletingPathExtension, 16))
+                    unlink([_directory.path stringByAppendingPathComponent:f].fileSystemRepresentation);
+        if (!_swept)
+            _diskUsed = [self currentDiskUsage];
+        _swept = YES;
+    }
+    NSData *name = [key dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(name.bytes, (CC_LONG)name.length, digest);
+    char hex[2 * sizeof digest + 1];
+    for (size_t i = 0; i < sizeof digest; i++)
+        snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    return [_directory.path stringByAppendingPathComponent:[NSString stringWithFormat:@"%s.entry", hex]];
 }
 
 - (NSUInteger)currentDiskUsage
 {
-    if (!_directory)
-        return 0;
     NSUInteger n = 0;
-    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory.path error:NULL])
-        n += (NSUInteger)[[[NSFileManager defaultManager] attributesOfItemAtPath:[_directory.path stringByAppendingPathComponent:f]
-                                                                            error:NULL] fileSize];
+    struct stat st;
+    if (_directory)
+        for (NSString *f in [self _entries])
+            if (!lstat(f.fileSystemRepresentation, &st))
+                n += (NSUInteger)st.st_size;
     return n;
+}
+
+/* Drops the oldest files until a tenth is free, once more is used than allowed. Other processes may be writing to the
+   folder, or doing the same: a file that is gone is as good as dropped. */
+- (void)_trimDisk
+{
+    NSMutableArray *files = [NSMutableArray array];
+    NSUInteger used = 0;
+    time_t now = time(NULL);
+    for (NSString *f in [self _entries]) {
+        struct stat st;
+        if (lstat(f.fileSystemRepresentation, &st))
+            continue;
+        if ([f.lastPathComponent hasPrefix:@".entry."]) {
+            if (st.st_mtime < now - 3600)
+                unlink(f.fileSystemRepresentation);
+            continue;
+        }
+        used += (NSUInteger)st.st_size;
+        [files addObject:@[ @(st.st_mtimespec.tv_sec + st.st_mtimespec.tv_nsec / 1e9), f, @(st.st_size) ]];
+    }
+    [files sortUsingComparator:^(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }];
+    for (NSArray *f in files) {
+        if (used <= _diskCapacity - _diskCapacity / 10)
+            break;
+        unlink([f[1] fileSystemRepresentation]);
+        used -= [f[2] unsignedIntegerValue];
+    }
+    _diskUsed = used;
+}
+
+/* Written beside its place and moved there: whoever reads finds the old file or the new one, whole. */
+- (void)_write:(NSCachedURLResponse *)r key:(NSString *)key to:(NSString *)file
+{
+    NSKeyedArchiver *a = [[[NSKeyedArchiver alloc] initRequiringSecureCoding:YES] autorelease];
+    @try {
+        [a encodeObject:key forKey:@"key"];
+        [a encodeObject:r forKey:NSKeyedArchiveRootObjectKey];
+        [a encodeObject:r->_kept forKey:@"kept"];
+        [a encodeObject:r->_vary forKey:@"vary"];
+        [a finishEncoding];
+    } @catch (NSException *e) { /* (something of the app's that can't be archived) */
+        return;
+    }
+    NSData *body = a.encodedData;
+    if (!body.length || body.length + ENTRY_HEAD > _diskCapacity)
+        return;
+    NSMutableData *all = [NSMutableData dataWithBytes:MAGIC length:sizeof MAGIC];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(body.bytes, (CC_LONG)body.length, digest);
+    [all appendBytes:digest length:sizeof digest];
+    [all appendData:body];
+    [[NSFileManager defaultManager] createDirectoryAtPath:_directory.path withIntermediateDirectories:YES
+                                               attributes:@{NSFilePosixPermissions : @0700} error:NULL];
+    char *beside = strdup([_directory.path stringByAppendingPathComponent:@".entry.XXXXXXXX"].fileSystemRepresentation);
+    int fd = mkstemp(beside); /* (its owner's alone) */
+    if (fd >= 0) {
+        const char *p = all.bytes;
+        size_t left = all.length;
+        for (ssize_t w; left && (w = write(fd, p, left)) > 0; p += w)
+            left -= (size_t)w;
+        close(fd);
+        if (left || rename(beside, file.fileSystemRepresentation))
+            unlink(beside);
+    }
+    free(beside);
+    @synchronized(self) {
+        _diskUsed += all.length;
+        if (_diskUsed > _diskCapacity)
+            [self _trimDisk];
+    }
+}
+
+/* What a file holds for the key. One that was changed, cut short or is of another format goes. */
+- (NSCachedURLResponse *)_read:(NSString *)file key:(NSString *)key
+{
+    NSData *all = [NSData dataWithContentsOfFile:file];
+    if (!all)
+        return nil;
+    NSCachedURLResponse *r = nil;
+    const uint8_t *p = all.bytes;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    if (all.length > ENTRY_HEAD && !memcmp(p, MAGIC, sizeof MAGIC)) {
+        CC_SHA256(p + ENTRY_HEAD, (CC_LONG)(all.length - ENTRY_HEAD), digest);
+        if (!memcmp(p + sizeof MAGIC, digest, sizeof digest)) {
+            NSKeyedUnarchiver *u = [[[NSKeyedUnarchiver alloc] initForReadingFromData:[all subdataWithRange:NSMakeRange(ENTRY_HEAD, all.length - ENTRY_HEAD)]
+                                                                                 error:NULL] autorelease];
+            u.decodingFailurePolicy = NSDecodingFailurePolicySetErrorAndReturn;
+            @try {
+                NSString *stored = [u decodeObjectOfClass:[NSString class] forKey:@"key"];
+                r = [stored isEqualToString:key] ? [u decodeObjectOfClass:[NSCachedURLResponse class] forKey:NSKeyedArchiveRootObjectKey] : nil;
+                if (r) {
+                    r->_kept = [[u decodeObjectOfClass:[NSDate class] forKey:@"kept"] retain];
+                    r->_vary = [[u decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSString class], nil] forKey:@"vary"] copy];
+                }
+            } @catch (NSException *e) {
+                r = nil;
+            }
+        }
+    }
+    if (!r.response || !r.data || !r->_kept) {
+        unlink(file.fileSystemRepresentation);
+        return nil;
+    }
+    return r;
 }
 
 /* Drops the oldest entries until memory use fits. */
@@ -228,14 +424,7 @@ cost(NSCachedURLResponse *r)
             return [[r retain] autorelease];
     }
     NSString *file = [self _fileFor:key];
-    NSData *archived = file ? [NSData dataWithContentsOfFile:file] : nil;
-    if (!archived)
-        return nil;
-    NSKeyedUnarchiver *u = [[[NSKeyedUnarchiver alloc] initForReadingFromData:archived error:NULL] autorelease];
-    u.requiresSecureCoding = NO;
-    NSCachedURLResponse *r = [u decodeObjectForKey:NSKeyedArchiveRootObjectKey];
-    NSString *stored = [u decodeObjectForKey:@"key"];
-    return [r isKindOfClass:[NSCachedURLResponse class]] && [stored isEqualToString:key] ? r : nil;
+    return file ? [self _read:file key:key] : nil;
 }
 
 - (void)storeCachedResponse:(NSCachedURLResponse *)cachedResponse forRequest:(NSURLRequest *)request
@@ -243,23 +432,25 @@ cost(NSCachedURLResponse *r)
     NSString *key = cache_key(request);
     if (!key || !cachedResponse || cachedResponse.storagePolicy == NSURLCacheStorageNotAllowed)
         return;
-    if (cost(cachedResponse) <= _memoryCapacity) {
-        @synchronized(self) {
-            [_order removeObject:key];
+    NSCachedURLResponse *entry = [[[NSCachedURLResponse alloc] initWithResponse:cachedResponse.response data:cachedResponse.data
+                                                                       userInfo:cachedResponse.userInfo
+                                                                  storagePolicy:cachedResponse.storagePolicy] autorelease];
+    entry->_kept = [NSDate new];
+    entry->_vary = [varying(entry.response, request) copy];
+    @synchronized(self) {
+        [_memory removeObjectForKey:key];
+        [_order removeObject:key];
+        if (cost(entry) <= _memoryCapacity) {
             [_order addObject:key];
-            _memory[key] = cachedResponse;
+            _memory[key] = entry;
             [self _trim];
         }
     }
     NSString *file = [self _fileFor:key];
-    if (file && cachedResponse.storagePolicy == NSURLCacheStorageAllowed && cachedResponse.data.length < _diskCapacity) {
-        NSKeyedArchiver *a = [[[NSKeyedArchiver alloc] initRequiringSecureCoding:NO] autorelease];
-        [a encodeObject:cachedResponse forKey:NSKeyedArchiveRootObjectKey];
-        [a encodeObject:key forKey:@"key"];
-        [a finishEncoding];
-        [[NSFileManager defaultManager] createDirectoryAtPath:_directory.path withIntermediateDirectories:YES attributes:nil error:NULL];
-        [a.encodedData writeToFile:file atomically:YES];
-    }
+    if (file)
+        unlink(file.fileSystemRepresentation);
+    if (file && entry.storagePolicy == NSURLCacheStorageAllowed && entry.data.length < _diskCapacity)
+        [self _write:entry key:key to:file];
 }
 
 - (void)removeCachedResponseForRequest:(NSURLRequest *)request
@@ -283,14 +474,24 @@ cost(NSCachedURLResponse *r)
         [_order removeAllObjects];
     }
     if (_directory)
-        for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory.path error:NULL])
-            if ([f.pathExtension isEqualToString:@"cache"])
-                [[NSFileManager defaultManager] removeItemAtPath:[_directory.path stringByAppendingPathComponent:f] error:NULL];
+        for (NSString *f in [self _entries])
+            unlink(f.fileSystemRepresentation);
 }
 
 - (void)removeCachedResponsesSinceDate:(NSDate *)date
 {
-    [self removeAllCachedResponses]; /* (entries keep no dates yet; everything goes) */
+    @synchronized(self) {
+        for (NSString *key in _memory.allKeys)
+            if ([_memory[key]->_kept compare:date] != NSOrderedAscending) {
+                [_memory removeObjectForKey:key];
+                [_order removeObject:key];
+            }
+    }
+    struct stat st;
+    if (_directory)
+        for (NSString *f in [self _entries])
+            if (!lstat(f.fileSystemRepresentation, &st) && st.st_mtimespec.tv_sec + st.st_mtimespec.tv_nsec / 1e9 >= date.timeIntervalSince1970)
+                unlink(f.fileSystemRepresentation);
 }
 
 - (void)storeCachedResponse:(NSCachedURLResponse *)cachedResponse forDataTask:(NSURLSessionDataTask *)dataTask
@@ -532,29 +733,174 @@ load_error(NSInteger code, NSURL *url)
                            userInfo:url ? @{NSURLErrorFailingURLErrorKey : url, NSURLErrorFailingURLStringErrorKey : url.absoluteString} : nil];
 }
 
-/* Whether a cached HTTP response is still fresh by its max-age or Expires. */
-static BOOL
-fresh(NSCachedURLResponse *cached)
+#pragma mark - HTTP's rules
+
+/* A date in any of HTTP's three ways of writing one; NAN for anything else. */
+static double
+http_date(NSString *said)
 {
-    NSHTTPURLResponse *r = (NSHTTPURLResponse *)cached.response;
-    if (![r isKindOfClass:[NSHTTPURLResponse class]])
-        return NO;
-    NSString *control = [r valueForHTTPHeaderField:@"Cache-Control"].lowercaseString;
-    if ([control containsString:@"no-cache"] || [control containsString:@"no-store"])
-        return NO;
-    NSDate *stored = cached.userInfo[@"FinchStoredDate"];
-    NSRange age = [control rangeOfString:@"max-age="];
-    if (age.location != NSNotFound && stored)
-        return [[NSDate date] timeIntervalSinceDate:stored] < [[control substringFromIndex:NSMaxRange(age)] doubleValue];
-    NSString *expires = [r valueForHTTPHeaderField:@"Expires"];
-    if (expires) {
-        NSDateFormatter *f = [[NSDateFormatter new] autorelease];
-        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        f.dateFormat = @"EEE, dd MMM yyyy HH:mm:ss zzz";
-        NSDate *d = [f dateFromString:expires];
-        return d && [d timeIntervalSinceNow] > 0;
+    const char *s = said.UTF8String;
+    if (!s)
+        return NAN;
+    for (int i = 0; i < 3; i++) {
+        struct tm tm = {0};
+        const char *end = strptime_l(s, (const char *[]){"%a, %d %b %Y %H:%M:%S GMT", "%a, %d-%b-%y %H:%M:%S GMT", "%a %b %d %H:%M:%S %Y"}[i], &tm, NULL);
+        if (end && !*end)
+            return (double)timegm(&tm);
     }
-    return NO;
+    return NAN;
+}
+
+static double
+seconds(NSString *value)
+{
+    BOOL number = value.length && ![value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet].length;
+    return number ? value.doubleValue : 0; /* (what can't be read is over) */
+}
+
+static BOOL
+moved_for_good(NSHTTPURLResponse *r)
+{
+    return r.statusCode == 301 || r.statusCode == 308;
+}
+
+/* How long a response stays fresh from when it was made: what it says, or a tenth of the time since it last changed. */
+static double
+lifetime(NSHTTPURLResponse *r, double made)
+{
+    NSString *control = [r valueForHTTPHeaderField:@"Cache-Control"], *age = directive(control, @"max-age"), *said;
+    if (age)
+        return seconds(age);
+    if ((said = [r valueForHTTPHeaderField:@"Expires"])) {
+        double end = http_date(said);
+        return isnan(end) ? 0 : end - made;
+    }
+    if (moved_for_good(r))
+        return INFINITY;
+    double changed = http_date([r valueForHTTPHeaderField:@"Last-Modified"]);
+    return isnan(changed) || changed > made ? 0 : (made - changed) / 10;
+}
+
+/* How old it is: by the caches it came through, by the server's clock, and since it is here. */
+static double
+age_now(NSCachedURLResponse *entry, double *made)
+{
+    NSHTTPURLResponse *r = (NSHTTPURLResponse *)entry.response;
+    double kept = entry->_kept.timeIntervalSince1970, date = http_date([r valueForHTTPHeaderField:@"Date"]);
+    *made = isnan(date) ? kept : date;
+    double before = MAX(seconds([r valueForHTTPHeaderField:@"Age"]), isnan(date) ? 0 : kept - date);
+    /* (a clock set back makes nothing younger) */
+    return MAX(0, before) + MAX(0, [NSDate date].timeIntervalSince1970 - kept);
+}
+
+typedef NS_ENUM(int, FinchCacheUse) { FinchCacheNothing, FinchCacheAnswers, FinchCacheAsk, FinchCacheMissing };
+FinchCacheUse _FinchCacheLook(NSURLCache *cache, NSURLRequest *request, NSURLRequestCachePolicy policy, NSCachedURLResponse **found, NSDictionary **validators);
+void _FinchCacheKeep(NSURLCache *cache, NSURLRequest *request, NSHTTPURLResponse *response, NSData *body, NSCachedURLResponse *(^ask)(NSCachedURLResponse *));
+NSCachedURLResponse *_FinchCacheRenewed(NSURLCache *cache, NSURLRequest *request, NSCachedURLResponse *entry, NSHTTPURLResponse *said);
+
+/* What is kept for a request, and its use: it answers, or the server is asked whether it still does (validators: what to
+   ask with, empty when the request brought its own that speak of the same). Missing: the policy allows nothing else. */
+FinchCacheUse
+_FinchCacheLook(NSURLCache *cache, NSURLRequest *request, NSURLRequestCachePolicy policy, NSCachedURLResponse **found, NSDictionary **validators)
+{
+    *found = nil;
+    *validators = nil;
+    FinchCacheUse nothing = policy == NSURLRequestReturnCacheDataDontLoad ? FinchCacheMissing : FinchCacheNothing;
+    /* (a part is the server's to give) */
+    if (![request.HTTPMethod isEqualToString:@"GET"] || [request valueForHTTPHeaderField:@"Range"] ||
+        policy == NSURLRequestReloadIgnoringLocalCacheData || policy == NSURLRequestReloadIgnoringLocalAndRemoteCacheData)
+        return nothing;
+    NSCachedURLResponse *entry = [cache cachedResponseForRequest:request];
+    NSHTTPURLResponse *r = (NSHTTPURLResponse *)entry.response;
+    if (![r isKindOfClass:[NSHTTPURLResponse class]] || !entry->_kept || !entry->_vary || ![varying(r, request) isEqual:entry->_vary])
+        return nothing;
+    if (moved_for_good(r) && ![r valueForHTTPHeaderField:@"Location"])
+        return nothing;
+    *found = entry;
+    if (policy == NSURLRequestReturnCacheDataElseLoad || policy == NSURLRequestReturnCacheDataDontLoad)
+        return FinchCacheAnswers;
+    NSString *asked = [request valueForHTTPHeaderField:@"Cache-Control"], *atMost = directive(asked, @"max-age");
+    double made, age = age_now(entry, &made);
+    /* (macOS asks each time about one that must be asked about once stale: so does Finch) */
+    NSString *control = [r valueForHTTPHeaderField:@"Cache-Control"];
+    if (policy != NSURLRequestReloadRevalidatingCacheData && !directive(control, @"no-cache") && !directive(control, @"must-revalidate") &&
+        !directive(asked, @"no-cache") && !directive(asked, @"no-store") && (!atMost || age < seconds(atMost)) && age < lifetime(r, made))
+        return FinchCacheAnswers;
+    NSString *tag = [r valueForHTTPHeaderField:@"ETag"], *changed = [r valueForHTTPHeaderField:@"Last-Modified"];
+    NSString *itsTag = [request valueForHTTPHeaderField:@"If-None-Match"], *itsDate = [request valueForHTTPHeaderField:@"If-Modified-Since"];
+    if (itsTag || itsDate || [request valueForHTTPHeaderField:@"If-Match"] || [request valueForHTTPHeaderField:@"If-Unmodified-Since"]) {
+        BOOL same = itsTag ? [itsTag isEqualToString:tag] : itsDate && [itsDate isEqualToString:changed];
+        *validators = @{};
+        if (same)
+            return FinchCacheAsk;
+        *found = nil;
+        return FinchCacheNothing;
+    }
+    if (!tag && !changed) {
+        *found = nil;
+        return FinchCacheNothing;
+    }
+    NSMutableDictionary *with = [NSMutableDictionary dictionary];
+    if (tag)
+        with[@"If-None-Match"] = tag;
+    if (changed)
+        with[@"If-Modified-Since"] = changed;
+    *validators = with;
+    return FinchCacheAsk;
+}
+
+/* Keeps a response, whole, if it may be; an older one for the same request goes in any case, unless the server only
+   failed. ask: what the task's delegate makes of it. A request that changes something takes with it what was kept. */
+void
+_FinchCacheKeep(NSURLCache *cache, NSURLRequest *request, NSHTTPURLResponse *response, NSData *body, NSCachedURLResponse *(^ask)(NSCachedURLResponse *))
+{
+    NSInteger s = response.statusCode;
+    if (![request.HTTPMethod isEqualToString:@"GET"]) {
+        if (s < 400 && ![@[ @"HEAD", @"OPTIONS", @"TRACE" ] containsObject:request.HTTPMethod])
+            [cache removeCachedResponseForRequest:request];
+        return;
+    }
+    if ([request valueForHTTPHeaderField:@"Range"] || s == 206 || s == 304 || s == 401 || s == 407 || s >= 500)
+        return;
+    BOOL may = (s == 200 || s == 203 || s == 404 || s == 410 || moved_for_good(response)) && body &&
+               !directive([response valueForHTTPHeaderField:@"Cache-Control"], @"no-store") &&
+               !directive([request valueForHTTPHeaderField:@"Cache-Control"], @"no-store");
+    NSCachedURLResponse *entry = may ? [[[NSCachedURLResponse alloc] initWithResponse:response data:body] autorelease] : nil;
+    if (entry && ask)
+        entry = ask(entry);
+    if (entry && entry.storagePolicy != NSURLCacheStorageNotAllowed)
+        [cache storeCachedResponse:entry forRequest:request];
+    else
+        [cache removeCachedResponseForRequest:request];
+}
+
+/* A 304 says that what is kept still counts: with the 304's headers in place of the same ones, but for those that speak
+   of a body, it is kept anew. */
+NSCachedURLResponse *
+_FinchCacheRenewed(NSURLCache *cache, NSURLRequest *request, NSCachedURLResponse *entry, NSHTTPURLResponse *said)
+{
+    NSHTTPURLResponse *old = (NSHTTPURLResponse *)entry.response;
+    NSMutableDictionary *fields = [[old.allHeaderFields mutableCopy] autorelease];
+    [fields removeObjectForKey:@"Age"];
+    for (NSString *name in said.allHeaderFields) {
+        if ([@[ @"content-length", @"content-encoding", @"content-type", @"content-range", @"transfer-encoding", @"connection", @"keep-alive" ]
+                containsObject:name.lowercaseString])
+            continue;
+        for (NSString *had in fields.allKeys)
+            if ([had caseInsensitiveCompare:name] == NSOrderedSame)
+                [fields removeObjectForKey:had];
+        fields[name] = said.allHeaderFields[name];
+    }
+    NSHTTPURLResponse *r = [[[NSHTTPURLResponse alloc] initWithURL:old.URL statusCode:old.statusCode HTTPVersion:@"HTTP/1.1" headerFields:fields] autorelease];
+    [r _finchSetMIMEType:old.MIMEType];
+    [r _finchSetExpectedContentLength:old.expectedContentLength];
+    NSCachedURLResponse *renewed = [[[NSCachedURLResponse alloc] initWithResponse:r data:entry.data userInfo:entry.userInfo
+                                                                    storagePolicy:entry.storagePolicy] autorelease];
+    if (directive([r valueForHTTPHeaderField:@"Cache-Control"], @"no-store") || directive([request valueForHTTPHeaderField:@"Cache-Control"], @"no-store"))
+        [cache removeCachedResponseForRequest:request];
+    else
+        [cache storeCachedResponse:renewed forRequest:request];
+    return renewed;
 }
 
 static Class
@@ -583,9 +929,12 @@ _FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, 
     NSURLRequestCachePolicy cachePolicy = request.cachePolicy;
     if (cachePolicy == NSURLRequestUseProtocolCachePolicy && configuration.requestCachePolicy != NSURLRequestUseProtocolCachePolicy)
         cachePolicy = configuration.requestCachePolicy;
-    BOOL get = [request.HTTPMethod isEqualToString:@"GET"];
-    NSCachedURLResponse *cached = cache && get ? [cache cachedResponseForRequest:request] : nil;
     BOOL custom = protocol_for(classes, request) != Nil;
+    /* (Finch's own loading asks the cache itself) */
+    if (!custom && [@[ @"http", @"https" ] containsObject:request.URL.scheme.lowercaseString ?: @""])
+        return plain(request, outResponse, outError);
+    BOOL get = [request.HTTPMethod isEqualToString:@"GET"], loadedPlain = NO;
+    NSCachedURLResponse *cached = cache && get ? [cache cachedResponseForRequest:request] : nil;
     switch (cachePolicy) {
     case NSURLRequestReturnCacheDataDontLoad:
         if (cached) {
@@ -596,15 +945,6 @@ _FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, 
         return nil;
     case NSURLRequestReturnCacheDataElseLoad:
         if (cached) {
-            *outResponse = cached.response;
-            return cached.data;
-        }
-        break;
-    case NSURLRequestUseProtocolCachePolicy:
-        /* (HTTP's own caching, so for http and https alone) */
-        if (cached && !custom && fresh(cached) &&
-            ([request.URL.scheme caseInsensitiveCompare:@"http"] == NSOrderedSame ||
-                [request.URL.scheme caseInsensitiveCompare:@"https"] == NSOrderedSame)) {
             *outResponse = cached.response;
             return cached.data;
         }
@@ -620,6 +960,7 @@ _FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, 
         Class c = protocol_for(classes, current);
         if (!c) {
             result = plain(current, outResponse, outError);
+            loadedPlain = YES;
             break;
         }
         NSURLRequest *canonical = [c canonicalRequestForRequest:current] ?: current;
@@ -650,11 +991,9 @@ _FinchURLLoad(NSURLSessionConfiguration *configuration, NSURLSessionTask *task, 
     }
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)*outResponse;
     BOOL ok = ![http isKindOfClass:[NSHTTPURLResponse class]] || http.statusCode == 200;
-    if (cache && get && result && *outResponse && ok && storage != NSURLCacheStorageNotAllowed &&
+    if (cache && !loadedPlain && get && result && *outResponse && ok && storage != NSURLCacheStorageNotAllowed &&
         cachePolicy != NSURLRequestReloadIgnoringLocalAndRemoteCacheData) {
-        NSCachedURLResponse *entry = [[[NSCachedURLResponse alloc] initWithResponse:*outResponse data:result
-                                                                           userInfo:@{@"FinchStoredDate" : [NSDate date]}
-                                                                      storagePolicy:storage] autorelease];
+        NSCachedURLResponse *entry = [[[NSCachedURLResponse alloc] initWithResponse:*outResponse data:result userInfo:nil storagePolicy:storage] autorelease];
         [cache storeCachedResponse:entry forRequest:request];
     }
     return result;

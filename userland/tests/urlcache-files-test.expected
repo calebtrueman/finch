@@ -1,0 +1,16 @@
+at first: nothing
+the folder after a look: 0123456789abcdef.txt notes.cache
+made: folder 700, file 600; read by another cache: first
+a byte changed: all noticed 1, all thrown away 1
+cut short: all noticed 1
+another URL's file in its place: nothing
+partitions: one's, nothing, nothing; a fragment: whole
+all removed: 0 files
+within its size: 1, the first nothing, the last kept 1
+4 processes in one folder: 0 read something wrong; unfinished files left: 0
+GET, POST, GET: answer 1, answer 2, answer 3
+GET, PUT, GET: answer 1, answer 2, answer 3
+GET, DELETE, GET: answer 1, answer 2, answer 3
+a 304 that says no-store: answer 1, then kept 0
+only from the cache, where another's is kept: error -1008, asked 1
+no-store after one that was kept: 1 file more, then 0

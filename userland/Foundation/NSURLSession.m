@@ -548,6 +548,23 @@ extensions_for_mime(NSString *type)
     [super dealloc];
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    [super encodeWithCoder:coder];
+    [coder encodeInteger:_status forKey:@"statusCode"];
+    [coder encodeObject:_fields forKey:@"allHeaderFields"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    if ((self = [super initWithCoder:coder])) {
+        _status = [coder decodeIntegerForKey:@"statusCode"];
+        _fields = [[coder decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSString class], nil] forKey:@"allHeaderFields"] copy]
+                      ?: [NSDictionary new];
+    }
+    return self;
+}
+
 - (NSInteger)statusCode { return _status; }
 
 /* A Content-Disposition filename, if the server gave one. */
@@ -1455,6 +1472,7 @@ typedef struct {
     NSArray<NSHTTPCookie *> *(^cookies)(NSArray<NSHTTPCookie *> *set); /* those of a response that are kept, perhaps changed */
     NSURLSessionAuthChallengeDisposition (^challenge)(NSURLAuthenticationChallenge *challenge, NSURLCredential **credential);
     BOOL (^response)(NSURLResponse *response); /* NO: cancel the task */
+    NSCachedURLResponse *(^keep)(NSCachedURLResponse *proposed); /* what the cache keeps; nil: nothing */
     void (^data)(NSData *data);
     BOOL delivered;
     Download *download; /* set once the data task has become a download: its body's file */
@@ -1469,6 +1487,15 @@ static __thread _NSHTTPAlternativeServicesStorage *current_alternatives;
 static __thread BOOL current_no_http3; /* not _allowsHTTP3 */
 static __thread NSSet *current_suppressed; /* _suppressedAutoAddedHTTPHeaders */
 static __thread NSURLSessionConfiguration *current_configuration; /* (for its proxies) */
+static __thread NSURLCache *current_cache; /* a load's, unless it goes into a file */
+static __thread NSURLRequestCachePolicy current_cache_policy;
+static __thread BOOL current_asks; /* whether what the cache has still counts: a 304 is load()'s */
+
+/* HTTP's caching (NSURLCache.m) */
+typedef NS_ENUM(int, FinchCacheUse) { FinchCacheNothing, FinchCacheAnswers, FinchCacheAsk, FinchCacheMissing };
+FinchCacheUse _FinchCacheLook(NSURLCache *cache, NSURLRequest *request, NSURLRequestCachePolicy policy, NSCachedURLResponse **found, NSDictionary **validators);
+void _FinchCacheKeep(NSURLCache *cache, NSURLRequest *request, NSHTTPURLResponse *response, NSData *body, NSCachedURLResponse *(^ask)(NSCachedURLResponse *));
+NSCachedURLResponse *_FinchCacheRenewed(NSURLCache *cache, NSURLRequest *request, NSCachedURLResponse *entry, NSHTTPURLResponse *said);
 
 /* A load's dealings with proxies that want a password. */
 static __thread struct {
@@ -1516,7 +1543,7 @@ static BOOL
 answered_by_load(NSHTTPURLResponse *r)
 {
     NSInteger s = [r statusCode];
-    return ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && [r valueForHTTPHeaderField:@"Location"]) ||
+    return (s == 304 && current_asks) || ((s == 301 || s == 302 || s == 303 || s == 307 || s == 308) && [r valueForHTTPHeaderField:@"Location"]) ||
            ((s == 401 || (s == 407 && current_proxy.forwarded && http_authentication_parameters(r, @"NTLM") == nil)) &&
             (http_authentication_parameters(r, @"NTLM") || http_authentication_parameters(r, @"Digest") || http_authentication_parameters(r, @"Basic")));
 }
@@ -3006,7 +3033,40 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
             sent = hello;
         }
         current_handshake = signingIn ? &handshake : NULL;
-        NSData *d = load_http_once(sent, [r URL], &resp, &code, setCookies);
+        /* What is kept may answer, or be asked about. (A Vary may name the cookies: they are in the request by now.) */
+        NSURLCache *cache = signingIn || (current_transfer && current_transfer->connectOnly) ? nil : current_cache;
+        NSCachedURLResponse *kept = nil;
+        NSDictionary *validators = nil;
+        FinchCacheUse use = cache ? _FinchCacheLook(cache, r, current_cache_policy, &kept, &validators) : FinchCacheNothing;
+        if (use == FinchCacheMissing) {
+            current_handshake = NULL;
+            current_transaction_metrics = nil;
+            *outError = url_error(NSURLErrorResourceUnavailable, [r URL], nil);
+            return nil;
+        }
+        if (use == FinchCacheAsk && [validators count]) {
+            NSMutableURLRequest *asking = [[r mutableCopy] autorelease];
+            for (NSString *name in validators)
+                [asking setValue:validators[name] forHTTPHeaderField:name];
+            sent = asking;
+        }
+        NSData *d = nil;
+        if (use == FinchCacheAnswers) {
+            [metrics _finchSetResourceFetchType:NSURLSessionTaskMetricsResourceFetchTypeLocalCache];
+            resp = (NSHTTPURLResponse *)[kept response];
+            d = [kept data];
+        } else {
+            current_asks = use == FinchCacheAsk;
+            d = load_http_once(sent, [r URL], &resp, &code, setCookies);
+            current_asks = NO;
+            if (use == FinchCacheAsk && !code && [resp statusCode] == 304) {
+                kept = _FinchCacheRenewed(cache, r, kept, resp);
+                resp = (NSHTTPURLResponse *)[kept response];
+                d = [kept data];
+            } else if (cache && !code && !(hooks && hooks->download)) {
+                _FinchCacheKeep(cache, r, resp, d, hooks ? hooks->keep : nil);
+            }
+        }
         if (current_transfer && current_transfer->connectOnly) {
             current_handshake = NULL;
             current_transaction_metrics = nil;
@@ -3029,7 +3089,7 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
                 else
                     [jar setCookies:said forURL:[r URL] mainDocumentURL:document];
             }
-        NSString *strict = code || [[[r URL] scheme] caseInsensitiveCompare:@"https"] ? nil : [resp valueForHTTPHeaderField:@"Strict-Transport-Security"];
+        NSString *strict = code || use == FinchCacheAnswers || [[[r URL] scheme] caseInsensitiveCompare:@"https"] ? nil : [resp valueForHTTPHeaderField:@"Strict-Transport-Security"];
         if (strict && ![[r _finchPropertyForKey:@"_Finch_preventHSTSStorage"] boolValue])
             [current_hsts _finchTakeHeader:strict forURL:[r URL]];
         /* (a redirect's next request gets its own cookies) */
@@ -3254,7 +3314,12 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
 static NSData *
 load_to_keep(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
 {
+    /* (a storage session's, when the request was given one) */
+    current_cache = [[request _finchPropertyForKey:@"_FinchURLCache"] ?: [current_configuration URLCache] retain];
+    current_cache_policy = [request cachePolicy] != NSURLRequestUseProtocolCachePolicy ? [request cachePolicy] : [current_configuration requestCachePolicy];
     NSData *body = load(request, outResponse, outError);
+    [current_cache release];
+    current_cache = nil;
     return current_hooks && current_hooks->download ? nil : body;
 }
 
@@ -3973,6 +4038,18 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           h->download = [self _finchBecomeDownload];
       return disposition != NSURLSessionResponseCancel;
     } copy] autorelease];
+    if ([d respondsToSelector:@selector(URLSession:dataTask:willCacheResponse:completionHandler:)])
+        h->keep = [[^NSCachedURLResponse *(NSCachedURLResponse *proposed) {
+          __block NSCachedURLResponse *chosen = nil;
+          on_delegate_queue(session, ^(dispatch_semaphore_t done) {
+            [(id<NSURLSessionDataDelegate>)d URLSession:session dataTask:(NSURLSessionDataTask *)self willCacheResponse:proposed
+                                      completionHandler:^(NSCachedURLResponse *answer) {
+                                        chosen = [answer retain];
+                                        dispatch_semaphore_signal(done);
+                                      }];
+          });
+          return [chosen autorelease];
+        } copy] autorelease];
     BOOL takes = [d respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)];
     h->data = [[^(NSData *data) {
       if (h->download) { /* (a body from the cache, whole) */
