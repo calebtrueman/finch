@@ -560,31 +560,42 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     private func acceptDatagrams(_ fd: Int32) {
         var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            var peer = sockaddr_storage()
-            var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
-            let count = withUnsafeMutablePointer(to: &peer) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
+        func next(_ fd: Int32) -> (data: Data, peer: sockaddr_storage)? {
+            while true {
+                var peer = sockaddr_storage()
+                var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+                let count = withUnsafeMutablePointer(to: &peer) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
+                }
+                if count >= 0 { return (Data(buffer.prefix(count)), peer) }
+                if errno != EINTR && errno != ECONNREFUSED { return nil }
             }
-            if count < 0 {
-                if errno == EINTR { continue }
-                return
-            }
+        }
+        /* Anybody's that came to a new connection's socket. */
+        var strays: [(data: Data, peer: sockaddr_storage)] = []
+        while let (data, peer) = strays.isEmpty ? next(fd) : strays.removeFirst() {
             guard let endpoint = networkEndpoint(for: peer), !parameters.acceptLocalOnly || isOnLocalLink(peer) else { continue }
-            let data = Data(buffer.prefix(count))
             if let core = lock.withLock({ peers[endpoint]?.core }), core.state != .cancelled {
                 core.inject(data)
                 continue
             }
             guard takeFromLimit() else { return }
             guard let descriptor = connectedSocket(to: endpoint) else { continue }
-            let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy(), acceptedSocket: descriptor, firstDatagrams: [data])
+            /* Between its bind and its connect the socket was as much the port's as the listener's,
+               so what's in it already may be from others, whose connections must have it. */
+            var own = [data]
+            /* (a peer that never stops sending doesn't keep the others waiting) */
+            for _ in 0 ..< 1024 {
+                guard let early = next(descriptor) else { break }
+                if networkEndpoint(for: early.peer) == endpoint { own.append(early.data) } else { strays.append(early) }
+            }
+            let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy(), acceptedSocket: descriptor, firstDatagrams: own)
             lock.withLock {
                 if peers.count >= 256 { peers = peers.filter { $0.value.core != nil } }
                 peers[endpoint] = WeakConnection(core: core)
             }
             deliver(core)
-            if lock.withLock({ acceptSuspended }) { return }
+            if strays.isEmpty, lock.withLock({ acceptSuspended }) { return }
         }
     }
 

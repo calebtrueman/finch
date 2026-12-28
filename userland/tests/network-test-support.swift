@@ -14,6 +14,10 @@ func printLoadedImage() {
     print("Network loaded: \(found ? String(cString: info.dli_fname) : "unknown")")
 }
 
+/// How long to wait for what must come: some tests know what doesn't by its not coming, and the
+/// others set this to a minute, as an emulated computer may be a few hundred times slower than a Mac.
+nonisolated(unsafe) var patience: TimeInterval = 5
+
 /// Lines from one party, in the order they happened; `wait` blocks until one appears.
 final class Log: @unchecked Sendable {
     private let condition = NSCondition()
@@ -29,7 +33,7 @@ final class Log: @unchecked Sendable {
         condition.unlock()
     }
     @discardableResult
-    func wait(_ prefix: String, count: Int = 1, timeout: TimeInterval = 5) -> Bool {
+    func wait(_ prefix: String, count: Int = 1, timeout: TimeInterval = patience) -> Bool {
         let limit = Date(timeIntervalSinceNow: timeout)
         condition.lock()
         defer { condition.unlock() }

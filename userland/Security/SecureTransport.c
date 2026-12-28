@@ -23,11 +23,26 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 SEC_HIDDEN X509 *_SecCertificateGetX509(SecCertificateRef c);
 SEC_HIDDEN EVP_PKEY *_SecKeyGetEVP(SecKeyRef k);
+
+/* Certificates being judged on another thread, which has one of the two references. */
+typedef struct {
+	_Atomic int references;
+	_Atomic bool done;
+	OSStatus status;
+} Judgement;
+
+static void
+release_judgement(Judgement *j)
+{
+	if (j && atomic_fetch_sub(&j->references, 1) == 1)
+		free(j);
+}
 
 struct SSLContext {
 	CFRuntimeBase base;
@@ -66,6 +81,7 @@ struct SSLContext {
 	bool judged;               /* the server's certificates, during the handshake */
 	OSStatus verdict;
 	bool quic, answered;       /* QUIC: the client's own judge has accepted the server */
+	Judgement *judgement;      /* under way, or done (judge_peer_later) */
 };
 
 /* (the SSL's app data is the QUIC transport's when there is one) */
@@ -91,6 +107,7 @@ context_free(CFTypeRef o)
 	free(c->peerName);
 	free(c->enabled);
 	free(c->peerID);
+	release_judgement(c->judgement);
 	if (c->certificates)
 		CFRelease(c->certificates);
 	if (c->alpn)
@@ -1176,20 +1193,27 @@ select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength,
 
 /* --- the connection --- */
 
-/* The peer's certificates judged as Secure Transport judges them. */
-static OSStatus
-judge_peer(struct SSLContext *c)
+/* What of the peer's is to be judged as Secure Transport judges it; NULL if the status is known already. */
+static SecTrustRef
+trust_to_judge(struct SSLContext *c, OSStatus *status)
 {
+	*status = noErr;
 	if (!c->verify || c->allowAnyRoot)
-		return noErr;
+		return NULL;
 	/* (the key both have says who they are) */
 	if (c->preSharedKeys && is_psk(SSL_get_current_cipher(c->ssl)))
-		return noErr;
+		return NULL;
 	if (c->side == kSSLServerSide && c->clientAuth == kNeverAuthenticate)
-		return noErr;
+		return NULL;
 	SecTrustRef trust = make_trust(c);
-	if (!trust)
-		return c->side == kSSLServerSide && c->clientAuth != kAlwaysAuthenticate ? noErr : errSSLXCertChainInvalid;
+	if (!trust && !(c->side == kSSLServerSide && c->clientAuth != kAlwaysAuthenticate))
+		*status = errSSLXCertChainInvalid;
+	return trust;
+}
+
+static OSStatus
+judge(SecTrustRef trust, bool allowExpired)
+{
 	CFErrorRef error = NULL;
 	bool ok = SecTrustEvaluateWithError(trust, &error);
 	OSStatus st = noErr;
@@ -1199,13 +1223,50 @@ judge_peer(struct SSLContext *c)
 		     : code == errSecHostNameMismatch ? errSSLHostNameMismatch
 		     : code == errSecNotTrusted       ? errSSLUnknownRootCert
 		                                      : errSSLXCertChainInvalid;
-		if (st == errSSLCertExpired && c->allowExpired)
+		if (st == errSSLCertExpired && allowExpired)
 			st = noErr;
 	}
 	if (error)
 		CFRelease(error);
 	CFRelease(trust);
 	return st;
+}
+
+/* The peer's certificates judged; false if that isn't done yet. For a caller that mustn't wait (one
+ * with a resume block) another thread does it, as macOS's trustd does, and then has it call again. */
+static bool
+judge_peer(struct SSLContext *c, OSStatus *status)
+{
+	if (c->judgement) {
+		if (!atomic_load(&c->judgement->done))
+			return false;
+		*status = c->judgement->status;
+		return true;
+	}
+	SecTrustRef trust = trust_to_judge(c, status);
+	if (!trust)
+		return true;
+	bool allowExpired = c->allowExpired;
+	/* (QUIC's handshake waits for the app's judge alone) */
+	void (^resume)(void) = c->quic ? NULL : _FinchSecProtocolCopyResumeHandler((SSLContextRef)c);
+	Judgement *j = resume ? calloc(1, sizeof(*j)) : NULL;
+	if (!j) {
+		if (resume)
+			Block_release(resume);
+		*status = judge(trust, allowExpired);
+		return true;
+	}
+	j->references = 2;
+	j->status = errSSLXCertChainInvalid;
+	c->judgement = j;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		j->status = judge(trust, allowExpired);
+		atomic_store(&j->done, true);
+		release_judgement(j);
+		resume();
+		Block_release(resume);
+	});
+	return false;
 }
 
 /* OpenSSL has the peer's certificates. A client that is to judge them itself gets them now: the
@@ -1229,7 +1290,8 @@ verify_peer(X509_STORE_CTX *store, void *info)
 			c->authReported = true;
 		return SSL_set_retry_verify(c->ssl);
 	}
-	c->verdict = judge_peer(c);
+	if (!judge_peer(c, &c->verdict))
+		return SSL_set_retry_verify(c->ssl);
 	c->judged = true;
 	if (!c->verdict)
 		return 1;
@@ -1471,6 +1533,8 @@ SSLHandshake(SSLContextRef context)
 		int r = SSL_do_handshake(c->ssl);
 		if (r != 1) {
 			if (SSL_get_error(c->ssl, r) == SSL_ERROR_WANT_RETRY_VERIFY) {
+				if (c->judgement)
+					return errSSLWouldBlock;
 				c->authReported = true;
 				return errSSLPeerAuthCompleted;
 			}
@@ -1494,9 +1558,14 @@ SSLHandshake(SSLContextRef context)
 		c->authReported = true;
 		return errSSLPeerAuthCompleted;
 	}
-	if (!asked && !c->judged && (st = judge_peer(c))) {
-		c->state = kSSLAborted;
-		return st;
+	if (!asked && !c->judged) {
+		if (!judge_peer(c, &st))
+			return errSSLWouldBlock;
+		c->judged = true;
+		if (st) {
+			c->state = kSSLAborted;
+			return st;
+		}
 	}
 	c->state = kSSLConnected;
 	return noErr;

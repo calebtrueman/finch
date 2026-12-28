@@ -437,6 +437,13 @@ SEC_API void _FinchSecProtocolSetResumeHandler(SSLContextRef context, void (^res
 	objc_setAssociatedObject((id)context, &resumeAssociation, (id)resume, OBJC_ASSOCIATION_COPY);
 }
 
+/* (NULL, or a copy that's the caller's) */
+SEC_HIDDEN void (^_FinchSecProtocolCopyResumeHandler(SSLContextRef context))(void)
+{
+	void (^resume)(void) = (void (^)(void))objc_getAssociatedObject((id)context, &resumeAssociation);
+	return resume ? Block_copy(resume) : NULL;
+}
+
 /* An identity and its intermediates as SSLSetCertificate takes them. */
 static CFArrayRef copyCertificates(sec_identity_t selected)
 {

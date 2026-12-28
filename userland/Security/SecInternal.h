@@ -72,9 +72,10 @@ SEC_API Boolean _FinchSecProtocolOptionsVerifyPeerAsync(sec_protocol_options_t o
 	sec_protocol_metadata_t metadata, SSLContextRef context, void (^decided)(Boolean accepted));
 /* A server's own options, after Apply: whether clients must, may or needn't authenticate. */
 SEC_API OSStatus _FinchSecProtocolOptionsApplyServer(sec_protocol_options_t options, SSLContextRef context);
-/* With a resume block, choosing a client identity doesn't block: SSLHandshake returns
- * errSSLWouldBlock and the block says when to call it again. */
+/* With a resume block, choosing a client identity and judging the peer's certificates don't block:
+ * SSLHandshake returns errSSLWouldBlock and the block says when to call it again. */
 SEC_API void _FinchSecProtocolSetResumeHandler(SSLContextRef context, void (^resume)(void));
+SEC_HIDDEN void (^_FinchSecProtocolCopyResumeHandler(SSLContextRef context))(void);
 SEC_API OSStatus _FinchSSLEndWriting(SSLContextRef context);
 SEC_API sec_protocol_metadata_t _FinchSecProtocolMetadataCreate(void);
 SEC_API OSStatus _FinchSecProtocolMetadataPopulate(sec_protocol_metadata_t metadata,

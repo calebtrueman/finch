@@ -1355,7 +1355,7 @@ class TLSLayer: ProtocolLayer {
     private var input = Data()
     private var inputEnded = false
     fileprivate var endDelivered = false
-    private var isDeciding = false
+    fileprivate private(set) var isDeciding = false
     fileprivate var isFinished = false
 
     init(core: ConnectionCore, options: NWProtocolTLS.Options, serverName: String? = nil) throws {
@@ -1524,7 +1524,8 @@ final class DTLSLayer: TLSLayer {
         timer?.cancel()
         timer = nil
         var seconds = 0.0
-        guard !isReady, !isFinished, tlsTimeout(context, &seconds) else { return }
+        /* (while the app judges, the handshake goes no further, whatever the time) */
+        guard !isReady, !isDeciding, !isFinished, tlsTimeout(context, &seconds) else { return }
         let timer = DispatchSource.makeTimerSource(queue: core.queue)
         timer.schedule(deadline: .now() + max(seconds, 0.001))
         timer.setEventHandler { [weak self] in

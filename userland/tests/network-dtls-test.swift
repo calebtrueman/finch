@@ -121,7 +121,7 @@ func talk(_ connection: NWConnection, _ log: Log, fails: Bool, _ then: (NWConnec
         log.wait("state cancelled")
         return
     }
-    log.wait("state ready", timeout: 12)
+    log.wait("state ready")
     connection.send(content: Data("hello".utf8), completion: .contentProcessed { log.add("sent \($0.map(\.debugDescription) ?? "hello")") })
     log.wait("got 'hello'")
     then(connection, log)
@@ -249,12 +249,46 @@ func preSharedKeys() {
     let connection = NWConnection(host: "127.0.0.1", port: listener.port!, using: parameters(key("other", "me")))
     watch(connection, asked)
     connection.start(queue: queue)
+    served.wait("state preparing")
     usleep(500_000)
     connection.cancel()
     asked.wait("state cancelled")
     asked.dump()
     served.dump()
     listener.cancel()
+}
+
+/// The system judges certificates while a connection goes on: what the app says then is done.
+/// (Finch's reads its trust settings for that, here from a pipe that nobody has written to yet;
+/// macOS's takes no notice of it and has refused by then.)
+func cancelledWhileJudged() {
+    for udp in [true, false] {
+        section("cancelled while the certificate is judged, \(udp ? "DTLS" : "TLS")")
+        var root = Array("/tmp/finch-network-dtls.XXXXXX".utf8CString)
+        guard mkdtemp(&root) != nil else { return print("  no folder") }
+        let folder = String(cString: root), pipe = folder + "/Library/Security/Trust Settings/Admin.plist"
+        try? FileManager.default.createDirectory(atPath: (pipe as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        mkfifo(pipe, 0o600)
+        setenv("FINCH_TRUST_SETTINGS_ROOT", folder, 1)
+        let served = Log("server"), asked = Log("client")
+        let listener = listen(parameters(own, udp: udp)) { watch($0, served) }
+        let connection = NWConnection(host: "127.0.0.1", port: listener.port!, using: parameters({ _ in }, udp: udp))
+        watch(connection, asked)
+        connection.start(queue: queue)
+        served.wait("state preparing")
+        usleep(500_000)
+        connection.cancel()
+        print("  cancelled: \(asked.wait("state cancelled")), was ready: \(asked.all.contains { $0.hasPrefix("state ready") })")
+        /* (whoever reads it goes on) */
+        for _ in 0..<20 {
+            let end = open(pipe, O_WRONLY | O_NONBLOCK)
+            if end >= 0 { close(end) }
+            usleep(10_000)
+        }
+        unsetenv("FINCH_TRUST_SETTINGS_ROOT")
+        try? FileManager.default.removeItem(atPath: folder)
+        listener.cancel()
+    }
 }
 
 func losses() {
@@ -294,9 +328,27 @@ func many() {
         connection.send(content: Data("number \(index)".utf8), completion: .idempotent)
         return connection
     }
-    print("  all answered: \(asked.wait("right", count: 50, timeout: 20)), taken: \(served.wait("got", count: 50))")
+    print("  all answered: \(asked.wait("right", count: 50, timeout: 2 * patience)), taken: \(served.wait("got", count: 50))")
     connections.forEach { $0.cancel() }
     listener.cancel()
+
+    /* Without DTLS nothing is sent again, so each one's first datagram has to reach its own connection. */
+    section("many at once, plain")
+    let heard = Log("server"), told = Log("clients")
+    let plain = listen(.udp) { connection in
+        kept.add(connection)
+        connection.receiveMessage { data, _, _, _ in connection.send(content: data, completion: .idempotent); heard.add("got") }
+    }
+    let peers = (0..<100).map { index in
+        let connection = NWConnection(host: "127.0.0.1", port: plain.port!, using: .udp)
+        connection.receiveMessage { data, _, _, _ in told.add(data == Data("number \(index)".utf8) ? "right" : "wrong") }
+        connection.start(queue: queue)
+        connection.send(content: Data("number \(index)".utf8), completion: .idempotent)
+        return connection
+    }
+    print("  all answered: \(told.wait("right", count: 100)), wrongly: \(told.all.filter { $0 == "wrong" }.count)")
+    peers.forEach { $0.cancel() }
+    plain.cancel()
 }
 
 func cAPI() {
@@ -308,8 +360,12 @@ func cAPI() {
     nw_connection_set_queue(connection, queue)
     nw_connection_set_state_changed_handler(connection) { state, _ in log.add("state \(state.rawValue)") }
     nw_connection_start(connection)
-    log.wait("state 3")
-    let metadata = nw_connection_copy_protocol_metadata(connection, nw_protocol_copy_tls_definition())!
+    guard log.wait("state 3"), let metadata = nw_connection_copy_protocol_metadata(connection, nw_protocol_copy_tls_definition()) else {
+        print("  not ready, or without TLS's metadata")
+        nw_connection_cancel(connection)
+        listener.cancel()
+        return log.dump()
+    }
     print("  is TLS \(nw_protocol_metadata_is_tls(metadata)) version \(String(sec_protocol_metadata_get_negotiated_tls_protocol_version(nw_tls_copy_sec_protocol_metadata(metadata)).rawValue, radix: 16))")
     nw_connection_receive_message(connection) { data, _, isComplete, _ in log.add("got \(text(bytes(data))) complete \(isComplete)") }
     nw_connection_send(connection, dispatchData("from C"), nw_content_context_create("one"), true) { log.add("sent \($0 == nil)") }
@@ -411,7 +467,8 @@ func interoperation() {
     section("as the client of another process")
     let (process, input, output) = launch(["serve"])
     let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
-    clients(line.split(whereSeparator: \.isWhitespace).map { NWEndpoint.Port(String($0))! })
+    let ports = line.split(whereSeparator: \.isWhitespace).compactMap { NWEndpoint.Port(String($0)) }
+    if ports.count == 3 { clients(ports) } else { print("  it has no ports: \(line)") }
     input.fileHandleForWriting.write(Data("done\n".utf8))
     process.waitUntilExit()
 
@@ -425,6 +482,7 @@ func interoperation() {
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
+patience = 60
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--peer" {
     if CommandLine.arguments[2] == "serve" {
         let listeners = servers(Log("server"))
@@ -438,6 +496,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--peer" {
 printLoadedImage()
 messages()
 refusals()
+cancelledWhileJudged()
 preSharedKeys()
 losses()
 many()
