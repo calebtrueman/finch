@@ -19,13 +19,13 @@ frameworks into the image.
   `NSAppleEventDescriptor`, `NSAppleEventManager` and `NSUserActivity`, as Apple
   does. LaunchServices re-exports the activity symbols that Apple exposes there.
 - CarbonCore covers the filesystem, resource and type helpers in the comparison
-  test. Basic metadata comes from local files. The other child frameworks supply
+  test. Metadata comes from the files themselves. The other child frameworks supply
   the tested file-event, shared-list and operating-system helpers.
 
 ## Current limits
 
-User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries are basic
-filesystem queries. DictionaryServices and SearchKit are not implemented.
+User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries
+walk the folders, for want of an index. DictionaryServices and SearchKit are not implemented.
 Some private CoreServices helpers remain.
 
 ## Apple events between processes
@@ -119,8 +119,7 @@ text-encoding conversion, Metadata queries, and DictionaryServices. The saved
 before-scan report did not include direct `CoreServices.framework` imports, so it
 does not give a comparable starting count for this framework.
 
-DictionaryServices and Metadata need Finch's own dictionaries, search index and
-query service. The code-signing and LaunchServices helpers need private system
+DictionaryServices needs Finch's own dictionaries. The code-signing and LaunchServices helpers need private system
 services Finch does not have. The five LaunchServices open-option key strings now
 match Apple's in the focused comparison, but that does not supply those services.
 
@@ -180,3 +179,17 @@ labels are in `finch-metadata-query-finch-test`, whose expected output is
 written from Apple's documentation and **unconfirmed**: the Mac it was written
 on had no working Spotlight index. To confirm it, run the test's search part
 on a Mac with one.
+
+`CarbonCore/FileOperations.c` copies, moves, trashes and replaces files and
+folders: at once, or on a thread with progress told on a run loop. A copy is
+made under a name of its own beside its destination, so what it replaces stays
+until it is whole. A folder copied into itself is copied once, where macOS
+copies the copy too. Progress counts what was copied; macOS's numbers differ by
+a few bytes and calls. `CarbonCore/Volumes.c` says what volumes are from the
+kernel and mounts, unmounts and ejects local ones through DiskArbitration.
+Servers can't be mounted (`errFSOperationNotSupported`), as Finch has no
+network file systems, so there is no mount information to give either. APFS
+can't be searched by catalog, on macOS or here. `finch-file-operations-test`
+compares all but the Trash and the mounting with Apple's;
+`finch-file-trash-finch-test` checks the Trash on Finch. Nothing has mounted or
+ejected a disk through these calls yet.

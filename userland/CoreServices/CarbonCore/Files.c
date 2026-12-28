@@ -720,6 +720,7 @@ static struct fork {
     SInt64 mark;
     FSRef ref;
     int kind;
+    UInt8 flags; /* kioFCB flags, as their high byte */
 } forks[MAX_FORKS];
 static pthread_mutex_t forks_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -742,7 +743,7 @@ FSOpenFork(const FSRef *ref, UniCharCount forkNameLength, const UniChar *forkNam
     if (kind < 0)
         return errFSForkNotFound;
     bool write = (permissions & 3) == fsWrPerm || (permissions & 3) == fsRdWrPerm || permissions == fsCurPerm ||
-                 (permissions & 3) == fsRdWrShPerm;
+                 permissions == fsRdWrShPerm;
     if (kind == 1) {
         snprintf(fpath, sizeof fpath, "%s/..namedfork/rsrc", path);
         if (!write && getxattr(path, XATTR_RESOURCEFORK_NAME, NULL, 0, 0, 0) <= 0)
@@ -764,10 +765,68 @@ FSOpenFork(const FSRef *ref, UniCharCount forkNameLength, const UniChar *forkNam
         close(fd);
         return tmfoErr;
     }
-    forks[i] = (struct fork){fd, 0, *ref, kind};
+    /* (large files, and a clump size of its own, as macOS has it) */
+    bool writes = (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY;
+    forks[i] = (struct fork){fd, 0, *ref, kind, 0x48 | (writes ? 1 : 0) | (kind ? 2 : 0) | (permissions == fsRdWrShPerm ? 0x10 : 0)};
     pthread_mutex_unlock(&forks_lock);
     if (forkRefNum)
         *forkRefNum = (FSIORefNum)(FORK_BASE + i);
+    return noErr;
+}
+
+OSErr
+FSGetForkCBInfo(FSIORefNum desired, FSVolumeRefNum volume, short *iterator, FSIORefNum *actual, FSForkInfo *info, FSRef *ref, HFSUniStr255 *name)
+{
+    int at = desired - FORK_BASE;
+    if (!desired) {
+        if (!iterator)
+            return errFSBadBuffer;
+        for (at = *iterator; at < MAX_FORKS; at++) {
+            FSCatalogInfo about;
+            if (forks[at].fd > 0 && (!volume || (!FSGetCatalogInfo(&forks[at].ref, kFSCatInfoVolume, &about, NULL, NULL, NULL) && about.volume == volume)))
+                break;
+        }
+        if (at >= MAX_FORKS)
+            return errFSNoMoreItems;
+        *iterator = (short)(at + 1);
+    }
+    pthread_mutex_lock(&forks_lock);
+    struct fork *found = fork_of((FSIORefNum)(FORK_BASE + at));
+    struct fork fork = found ? *found : (struct fork){0};
+    pthread_mutex_unlock(&forks_lock);
+    struct stat st;
+    if (!found || fstat(fork.fd, &st))
+        return fnOpnErr;
+    if (actual)
+        *actual = (FSIORefNum)(FORK_BASE + at);
+    if (info) {
+        FSCatalogInfo about = {0};
+        FSGetCatalogInfo(&fork.ref, kFSCatInfoVolume | kFSCatInfoNodeID, &about, NULL, NULL, NULL);
+        *info = (FSForkInfo){.flags = (FSForkInfoFlags)fork.flags, .permissions = fork.flags & 1 ? fsRdWrPerm : fsRdPerm, .volume = about.volume,
+                             .nodeID = about.nodeID, .currentPosition = (UInt64)fork.mark, .logicalEOF = (UInt64)st.st_size,
+                             .physicalEOF = ((UInt64)st.st_size + st.st_blksize - 1) / st.st_blksize * st.st_blksize};
+    }
+    if (ref)
+        *ref = fork.ref;
+    if (name)
+        *name = fork.kind ? rsrc_fork : data_fork;
+    return noErr;
+}
+
+OSStatus
+FSCreateFileAndOpenForkUnicode(const FSRef *parent, UniCharCount length, const UniChar *name, FSCatalogInfoBitmap which, const FSCatalogInfo *info,
+                               UniCharCount forkLength, const UniChar *fork, SInt8 permissions, FSIORefNum *refNum, FSRef *made)
+{
+    FSRef file;
+    OSErr error = FSCreateFileUnicode(parent, length, name, which, info, &file, NULL);
+    if (error)
+        return error;
+    if ((error = FSOpenFork(&file, forkLength, fork, permissions, refNum))) {
+        FSDeleteObject(&file);
+        return error;
+    }
+    if (made)
+        *made = file;
     return noErr;
 }
 
@@ -842,6 +901,7 @@ FSWriteFork(FSIORefNum forkRefNum, UInt16 positionMode, SInt64 positionOffset, B
     if (n < 0)
         return errno == EBADF ? wrPermErr : _FinchErrnoToOSErr(errno);
     f->mark = at + n;
+    f->flags |= 0x80; /* modified */
     if (actualCount)
         *actualCount = n;
     return noErr;
@@ -1211,11 +1271,25 @@ FSUnmountVolumeSync(FSVolumeRefNum vRefNum, OptionBits flags, pid_t *dissenter)
     return nsvErr;
 }
 
-OSStatus
-FSEjectVolumeSync(FSVolumeRefNum vRefNum, OptionBits flags, pid_t *dissenter)
+FINCH_HIDDEN OSErr _FinchVolumeMount(FSVolumeRefNum volume, struct statfs *mount);
+FINCH_HIDDEN FSVolumeRefNum _FinchVolumeRefNum(const struct statfs *mount);
+
+/* The mount that a volume is; nsvErr if there is none. */
+OSErr
+_FinchVolumeMount(FSVolumeRefNum volume, struct statfs *mount)
 {
-    return FSUnmountVolumeSync(vRefNum, flags, dissenter);
+    struct statfs *mounts;
+    int count = getmntinfo_r_np(&mounts, MNT_NOWAIT);
+    OSErr error = nsvErr;
+    for (int i = 0; i < count && error; i++)
+        if (volume_refnum(&mounts[i].f_fsid) == volume)
+            *mount = mounts[i], error = noErr;
+    if (count > 0)
+        free(mounts);
+    return error;
 }
+
+FSVolumeRefNum _FinchVolumeRefNum(const struct statfs *mount) { return volume_refnum(&mount->f_fsid); }
 
 OSStatus
 FSCopyURLForVolume(FSVolumeRefNum vRefNum, CFURLRef *url)
@@ -1242,6 +1316,9 @@ home(void)
     struct passwd *pw = getpwuid(getuid());
     return pw ? pw->pw_dir : "/";
 }
+
+FINCH_HIDDEN const char *_FinchHome(void);
+const char *_FinchHome(void) { return home(); }
 
 /* Where a folder type lives under a domain's Library (or, for some, the domain's top). */
 static const struct {

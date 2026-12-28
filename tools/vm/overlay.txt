@@ -589,10 +589,13 @@ build/userland/finch-daemon-test /usr/local/bin/finch-daemon-test
 build/userland/finch-appleevents-test /usr/local/bin/finch-appleevents-test
 build/userland/finch-appleevents-build-test /usr/local/bin/finch-appleevents-build-test
 build/userland/finch-collation-keys-test /usr/local/bin/finch-collation-keys-test
+build/userland/finch-file-operations-test /usr/local/bin/finch-file-operations-test
 build/userland/finch-metadata-query-test /usr/local/bin/finch-metadata-query-test
 build/userland/finch-metadata-query-finch-test /usr/local/bin/finch-metadata-query-finch-test
 build/userland/finch-directory-enumerator-test /usr/local/bin/finch-directory-enumerator-test
 userland/tests/metadata-query-finch-test.expected /usr/local/share/finch/metadata-query-finch-test.expected
+build/userland/finch-file-trash-finch-test /usr/local/bin/finch-file-trash-finch-test
+userland/tests/file-trash-finch-test.expected /usr/local/share/finch/file-trash-finch-test.expected
 build/userland/finch-speech-synthesis-test /usr/local/bin/finch-speech-synthesis-test
 build/userland/finch-appleevents-finch-test /usr/local/bin/finch-appleevents-finch-test
 userland/tests/appleevents-finch-test.expected /usr/local/share/finch/appleevents-finch-test.expected

@@ -1,0 +1,8 @@
+trashed: 0 /.Trash/a.txt, gone 1
+trashed: 0 /.Trash/a 2.txt, gone 1
+trashed: 0 /.Trash/a 3.txt, gone 1
+nothing there: -43
+a folder: 0 /.Trash/folder, whole 1
+start: 0
+later: 0 /.Trash/b
+cleaned up 1

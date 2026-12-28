@@ -2035,6 +2035,11 @@ all: $(OUT)/finch-metadata-query-test
 $(OUT)/finch-metadata-query-test: metadata-query-test.m
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -framework CoreServices -o $@ $<
 
+# What goes to the Trash (Finch only: file-trash-finch-test.expected).
+all: $(OUT)/finch-file-trash-finch-test
+$(OUT)/finch-file-trash-finch-test: file-trash-finch-test.c
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework CoreServices -o $@ $<
+
 # What MDQuery finds, updates and labels (Finch only: metadata-query-finch-test.expected).
 all: $(OUT)/finch-metadata-query-finch-test
 $(OUT)/finch-metadata-query-finch-test: metadata-query-finch-test.m
@@ -2044,6 +2049,11 @@ $(OUT)/finch-metadata-query-finch-test: metadata-query-finch-test.m
 all: $(OUT)/finch-directory-enumerator-test
 $(OUT)/finch-directory-enumerator-test: directory-enumerator-test.m
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -o $@ $<
+
+# FSCopyObjectSync and its family, FSFileOperation, FSReplaceObject, volumes, open forks (diff Apple's and Finch's).
+all: $(OUT)/finch-file-operations-test
+$(OUT)/finch-file-operations-test: file-operations-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework Foundation -framework CoreServices -o $@ $<
 
 # Collation keys: how they compare, beside the texts themselves (diff Apple's and Finch's).
 all: $(OUT)/finch-collation-keys-test

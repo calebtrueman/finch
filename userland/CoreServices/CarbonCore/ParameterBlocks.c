@@ -305,4 +305,58 @@ PBCreateFileAndOpenForkUnicodeAsync(FSRefForkIOParam *pb)
         schedule_pb_work((ParmBlkPtr)pb, create_file_and_open_work);
 }
 
+static OSStatus
+copy_file(FSRefParam *pb)
+{
+    if (!pb || !pb->ref || !pb->parentRef)
+        return paramErr;
+    CFStringRef name = pb->nameLength ? CFStringCreateWithCharacters(NULL, pb->name, (CFIndex)pb->nameLength) : NULL;
+    OSStatus error = FSCopyObjectSync(pb->ref, pb->parentRef, name, pb->newRef, kFSFileOperationDefaultOptions);
+    if (name)
+        CFRelease(name);
+    return error;
+}
+
+OSStatus
+PBFSCopyFileSync(FSRefParam *pb)
+{
+    OSStatus error = copy_file(pb);
+    if (pb)
+        pb->ioResult = (OSErr)error;
+    return error;
+}
+
+static void
+copy_file_work(void *context)
+{
+    (void)PBFSCopyFileSync(context);
+}
+
+OSStatus
+PBFSCopyFileAsync(FSRefParam *pb)
+{
+    if (!pb)
+        return paramErr;
+    schedule_pb_work((ParmBlkPtr)pb, copy_file_work);
+    return noErr;
+}
+
+static OSErr
+fork_info(FSForkCBInfoParam *pb)
+{
+    short next = (short)pb->iterator;
+    FSIORefNum found = 0;
+    OSErr error = FSGetForkCBInfo(pb->desiredRefNum, pb->volumeRefNum, &next, &found, pb->forkInfo, pb->ref, pb->forkName);
+    pb->iterator = next;
+    if (!error)
+        pb->actualRefNum = (FSVolumeRefNum)found;
+    return error;
+}
+
+DEFINE_PB_PAIR(PBGetForkCBInfo, FSForkCBInfoParam, fork_info(pb))
+DEFINE_PB_PAIR(PBSetVolumeInfo, FSVolumeInfoParam, FSSetVolumeInfo(pb->ioVRefNum, pb->whichInfo, pb->volumeInfo))
+DEFINE_PB_PAIR(PBCatalogSearch, FSCatalogBulkParam,
+               FSCatalogSearch(pb->iterator, pb->searchParams, pb->maximumItems, &pb->actualItems, &pb->containerChanged,
+                               pb->whichInfo, pb->catalogInfo, pb->refs, pb->specs, pb->names))
+
 #undef DEFINE_PB_PAIR
