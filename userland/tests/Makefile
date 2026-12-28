@@ -205,7 +205,7 @@ $(OUT)/finch-vmisc-test: vmisc-test.c
 # VideoToolbox's software encode/decode, pixel transfer and rotation against Apple's.
 $(OUT)/finch-videotoolbox-test: videotoolbox-test.c videotoolbox-bframes.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
+	$(CC) $(CFLAGS) -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreFoundation
 
 all: $(OUT)/finch-cloudkit-test $(OUT)/finch-cloudkit-unavailable-test $(OUT)/finch-coredata-test
 all: $(OUT)/finch-text-metrics-test
@@ -1766,7 +1766,6 @@ $(OUT)/finch-cfnetwork-test: cfnetwork-test.c
 $(OUT)/finch-coreimage-test: coreimage-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreImage -framework CoreVideo -framework IOSurface -framework CoreGraphics -framework Foundation
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation
 # Each Core Image filter's picture, held against the ones measured on macOS (--record makes the .inc).
 all: $(OUT)/finch-coreimage-filters-test
 $(OUT)/finch-coreimage-filters-test: coreimage-filters-test.m coreimage-filters-cases.inc coreimage-filters-test.inc
