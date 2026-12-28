@@ -37,6 +37,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/sysctl.h>
+#include <sys/param.h>
 #include <unistd.h>
 
 #define CONFIGD_SERVICE "com.apple.SystemConfiguration.configd"
@@ -555,6 +556,7 @@ typedef struct Store {
 	bool subscriptionLockInitialized;
 	bool needsResubscribe;
 	uint64_t subscriptionEpoch;
+	bool resubscribing;           /* a worker is at it, or waits to try again */
 	bool watching;
 	struct Store *nextWatcher;
 	struct Store *nextStore;
@@ -625,6 +627,27 @@ static xpc_object_t storeSendRequest(Store *store, xpc_object_t request, int *st
 	return reply;
 }
 
+/* Try to restore a store's watch after a pause, and again, less and less often, until it succeeds or nobody else
+ * has the store. (Takes the caller's reference to it.) A failed request interrupts the connection once more: without
+ * the pause, and with a worker for each interruption, a service that is gone kept every process that watches busy. */
+static void resubscribeAfter(Store *store, unsigned seconds)
+{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)seconds * (int64_t)NSEC_PER_SEC),
+	    dispatch_get_global_queue(0, 0), ^{
+		(void)resendStoreSubscription(store);
+		pthread_mutex_lock(&storeLock);
+		bool again = store->needsResubscribe && store->watchedKeys && store->watchedPatterns &&
+		    CFGetRetainCount(store) > 1;
+		if (!again)
+			store->resubscribing = false;
+		pthread_mutex_unlock(&storeLock);
+		if (again)
+			resubscribeAfter(store, seconds ? MIN(seconds * 2, 60) : 1);
+		else
+			CFRelease(store);
+	});
+}
+
 /* The service forgets each client's watch when it exits. Keep the client's
  * last watch and restore it on a worker queue after reconnecting. The XPC
  * event queue cannot make a synchronous request to its own connection. */
@@ -635,16 +658,15 @@ static void markStoreSubscriptionStale(Store *store)
 	if (store->watchedKeys && store->watchedPatterns) {
 		store->needsResubscribe = true;
 		store->subscriptionEpoch++;
-		CFRetain(store);
-		schedule = true;
+		schedule = !store->resubscribing;
+		if (schedule) {
+			store->resubscribing = true;
+			CFRetain(store);
+		}
 	}
 	pthread_mutex_unlock(&storeLock);
-	if (schedule) {
-		dispatch_async(dispatch_get_global_queue(0, 0), ^{
-			(void)resendStoreSubscription(store);
-			CFRelease(store);
-		});
-	}
+	if (schedule)
+		resubscribeAfter(store, 0);
 }
 
 static void storeConnectionEvent(xpc_connection_t connection, xpc_object_t event)

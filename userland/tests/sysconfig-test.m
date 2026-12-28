@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static NSString *
@@ -687,6 +688,24 @@ virtualInterfaces(void)
     unlink(path.fileSystemRepresentation);
 }
 
+/* A store that watches costs nothing while nothing changes, also when its service can't be reached (as Finch's can't
+   on a Mac, whose configd doesn't know its requests). */
+static void
+quiet(void)
+{
+    printf("== quiet\n");
+    SCDynamicStoreRef s = SCDynamicStoreCreate(NULL, CFSTR("finch-sysconfig-test"), NULL, NULL);
+    dispatch_queue_t queue = dispatch_queue_create("quiet", DISPATCH_QUEUE_SERIAL);
+    SCDynamicStoreSetNotificationKeys(s, (__bridge CFArrayRef)@[ @"State:/Network/Finch/Nothing" ], NULL);
+    SCDynamicStoreSetDispatchQueue(s, queue);
+    clock_t start = clock();
+    sleep(3);
+    double used = (double)(clock() - start) / CLOCKS_PER_SEC;
+    printf("watching for 3 seconds takes %s\n", used < 0.5 ? "no time" : "the processor's time");
+    SCDynamicStoreSetDispatchQueue(s, NULL);
+    CFRelease(s);
+}
+
 int
 main(void)
 {
@@ -703,6 +722,7 @@ main(void)
         preferences();
         interfaces();
         virtualInterfaces();
+        quiet();
     }
     printf("== done\n");
     return 0;
