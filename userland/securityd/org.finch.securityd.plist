@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-<!-- Finch's per-user owner for encrypted keychain files and unlocked keys. -->
+<!-- Finch's per-user owner for encrypted keychain files and unlocked keys,
+     for a login at the text console as much as a graphical one. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -9,6 +10,11 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/libexec/securityd</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<array>
+		<string>Aqua</string>
+		<string>Background</string>
 	</array>
 	<key>MachServices</key>
 	<dict>
