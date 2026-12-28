@@ -310,18 +310,18 @@ samples_of(const AVFTrack *t, int64_t from, int64_t to, size_t *first, size_t *e
 {
     size_t a = SIZE_MAX, b = 0;
     for (size_t i = 0; i < t->sampleCount; i++) {
-        int64_t shown = t->samples[i].decodeTime + t->samples[i].compositionOffset;
-        if (shown < to && shown + (int64_t)t->samples[i].duration > from) {
+        int64_t shown = AVFSampleAt(t, i).decodeTime + AVFSampleAt(t, i).compositionOffset;
+        if (shown < to && shown + (int64_t)AVFSampleAt(t, i).duration > from) {
             a = MIN(a, i);
             b = i + 1;
         }
     }
     if (a == SIZE_MAX)
         a = b = 0;
-    while (a < b && a && !t->samples[a].sync)
+    while (a < b && a && !AVFSampleAt(t, a).sync)
         a--;
-    const AudioStreamBasicDescription *f = t->handler == 'soun' && a < b && t->samples[a].description < t->formatDescriptions.count ?
-        CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)t->formatDescriptions[t->samples[a].description]) : NULL;
+    const AudioStreamBasicDescription *f = t->handler == 'soun' && a < b && AVFSampleAt(t, a).description < t->formatDescriptions.count ?
+        CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)t->formatDescriptions[AVFSampleAt(t, a).description]) : NULL;
     if (a && f && f->mFormatID != kAudioFormatLinearPCM && f->mFramesPerPacket != 1)
         a--; /* (a decoder needs the packet before) */
     *first = a, *end = b;
@@ -353,14 +353,14 @@ plan_insertion(AVMutableMovieTrack *owner, uint32_t movieScale, AVAssetTrack *so
             if (first < end) {
                 if (!t->timescale)
                     t->timescale = from->timescale;
-                int64_t base = (int64_t)t->mediaDuration + p->duration, zero = from->samples[first].decodeTime;
+                int64_t base = (int64_t)t->mediaDuration + p->duration, zero = AVFSampleAt(from, first).decodeTime;
                 e.mediaTime = MAX(0, base + rescaled(start - zero, t->timescale, from->timescale));
                 e.rate = [s speed];
                 uint32_t number = (uint32_t)p->tracks.count;
                 [p->tracks addObject:from];
                 [p->data addObject:s->data ?: NSData.data];
                 for (size_t i = first; i < end; i++) {
-                    AVFSample x = from->samples[i];
+                    AVFSample x = AVFSampleAt(from, i);
                     int64_t a = rescaled(x.decodeTime - zero, t->timescale, from->timescale);
                     int64_t b = rescaled(x.decodeTime - zero + x.duration, t->timescale, from->timescale);
                     x.decodeTime = base + a;

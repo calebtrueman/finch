@@ -7,6 +7,7 @@
  * AVMetadataTables.m), a value and how to read it as a string, number, date or data.
  */
 #import "AVFInternal.h"
+#include <ctype.h>
 
 /* Key spaces whose identifiers have another prefix. */
 static NSString *
@@ -14,6 +15,8 @@ prefix_for_key_space(NSString *keySpace)
 {
     if ([keySpace isEqualToString:AVMetadataKeySpaceID3])
         return @"id3";
+    if ([keySpace isEqualToString:AVMetadataKeySpaceCommon])
+        return @"common";
     return keySpace;
 }
 
@@ -22,6 +25,8 @@ key_space_for_prefix(NSString *prefix)
 {
     if ([prefix isEqualToString:@"id3"])
         return AVMetadataKeySpaceID3;
+    if ([prefix isEqualToString:@"common"])
+        return AVMetadataKeySpaceCommon;
     return prefix;
 }
 
@@ -30,6 +35,39 @@ code_key_space(NSString *keySpace)
 {
     return [keySpace isEqualToString:AVMetadataKeySpaceQuickTimeUserData] || [keySpace isEqualToString:AVMetadataKeySpaceISOUserData] ||
            [keySpace isEqualToString:AVMetadataKeySpaceiTunes] || [keySpace isEqualToString:AVMetadataKeySpaceID3];
+}
+
+/* What isn't at home in a URL's path as %XX, in Mac Roman. */
+static NSString *
+escaped(NSString *text)
+{
+    NSData *bytes = [text dataUsingEncoding:NSMacOSRomanStringEncoding] ?: [text dataUsingEncoding:NSUTF8StringEncoding];
+    const uint8_t *b = bytes.bytes;
+    NSMutableString *out = [NSMutableString string];
+    for (NSUInteger i = 0; i < bytes.length; i++)
+        if (b[i] < 128 && (isalnum(b[i]) || (b[i] && strchr("-._~!$&'()*+,;=:@?", b[i]))))
+            [out appendFormat:@"%c", b[i]];
+        else
+            [out appendFormat:@"%%%02X", b[i]];
+    return out;
+}
+
+static NSString *
+unescaped(NSString *text)
+{
+    NSMutableData *bytes = [NSMutableData data];
+    const char *p = text.UTF8String;
+    while (p && *p) {
+        char two[3] = {0};
+        uint8_t b = (uint8_t)*p++;
+        if (b == '%' && isxdigit((uint8_t)p[0]) && isxdigit((uint8_t)p[1])) {
+            memcpy(two, p, 2);
+            b = (uint8_t)strtoul(two, NULL, 16);
+            p += 2;
+        }
+        [bytes appendBytes:&b length:1];
+    }
+    return [[NSString alloc] initWithData:bytes encoding:NSMacOSRomanStringEncoding] ?: text;
 }
 
 static FourCharCode
@@ -51,6 +89,8 @@ AVFCommonKeyFor(id key, NSString *keySpace)
 {
     if (!key || !keySpace)
         return nil;
+    if ([keySpace isEqualToString:AVMetadataKeySpaceCommon])
+        return [key description];
     BOOL codes = code_key_space(keySpace);
     FourCharCode code = codes ? code_of(key) : 0;
     const char *ks = keySpace.UTF8String;
@@ -68,7 +108,7 @@ AVFCommonKeyFor(id key, NSString *keySpace)
 NSArray<AVMetadataItem *> *
 AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
 {
-    /* (Apple's order; contributors aren't among the common metadata) */
+    /* (Apple's order; contributors aren't among the common metadata, nor are FLAC's comments) */
     NSArray *order = @[
         AVMetadataCommonKeyTitle, AVMetadataCommonKeyCreator, AVMetadataCommonKeySubject, AVMetadataCommonKeyDescription,
         AVMetadataCommonKeyPublisher, AVMetadataCommonKeyCreationDate, AVMetadataCommonKeyLastModifiedDate,
@@ -80,7 +120,7 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
     NSMutableArray *out = [NSMutableArray array];
     for (NSString *ck in order)
         for (AVMetadataItem *m in items)
-            if ([m.commonKey isEqualToString:ck]) {
+            if ([m.commonKey isEqualToString:ck] && ![m.keySpace isEqualToString:@"vorb"]) {
                 [out addObject:m];
                 break;
             }
@@ -114,6 +154,7 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
     m->_key = entry->key;
     m->_value = entry->value;
     m->_dataType = entry->dataType;
+    m->_extraAttributes = entry->extra ?: @{};
     m->_identifier = [AVMetadataItem identifierForKey:entry->key keySpace:entry->keySpace];
     if (entry->language)
         m->_locale = [NSLocale localeWithLocaleIdentifier:entry->language];
@@ -246,8 +287,8 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
         if (e->stringKey ? [[key description] isEqualToString:@(e->stringKey)] : (code_key_space(keySpace) && code_of(key) == e->codeKey))
             return @(e->identifier);
     }
-    NSString *k = code_key_space(keySpace) ? AVFKeyString(code_of(key)) : [key description];
-    return [NSString stringWithFormat:@"%@/%@", prefix_for_key_space(keySpace), k];
+    NSString *k = code_key_space(keySpace) ? AVFKeyString(code_of(key)) : escaped([key description]);
+    return [NSString stringWithFormat:@"%@/%@", escaped(prefix_for_key_space(keySpace)), k];
 }
 
 + (AVMetadataKeySpace)keySpaceForIdentifier:(AVMetadataIdentifier)identifier
@@ -272,7 +313,7 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
     NSString *keySpace = key_space_for_prefix([identifier substringToIndex:slash.location]);
     NSString *k = [identifier substringFromIndex:NSMaxRange(slash)];
     if (!code_key_space(keySpace))
-        return k;
+        return unescaped(k);
     /* %XX escapes back to bytes, then the code */
     NSMutableData *bytes = [NSMutableData data];
     for (NSUInteger i = 0; i < k.length;) {

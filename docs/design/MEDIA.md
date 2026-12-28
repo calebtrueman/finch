@@ -318,6 +318,7 @@ device-independent values and bogus-device error paths.
 | FLAC | yes | 1 or 2 channels | FLAC, MP4, CAF |
 | Opus | yes | yes | CAF |
 | MPEG layers 1 to 3 | yes | no (nor does macOS) | read only |
+| IMA 4:1 | yes | yes, both to the bit | AIFC, CAF |
 
 Encoder delay, packet tables, magic cookies, priming, bit-rate lists and the order in which
 `AudioFileStream` announces properties are Apple's; `audiocodec-test` and `avaudio-codec-test`
@@ -336,8 +337,24 @@ so the first packet is looked into; one channel is then taken to be parametric s
 (`audiocodec-he-test`). After a seek the replicated half may differ from Apple's, as noise does.
 
 Open: encoding HE-AAC; xHE-AAC; more than two channels in AAC encoding; mono AAC above 160 kbit/s; AAC
-encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3, iLBC
-and IMA 4:1; tags in the info dictionary; `ExtAudioFileWriteAsync`.
+encoding at 88.2 and 96 kHz; Ogg; Opus, MP3 and PCM inside MPEG-4; fragmented MPEG-4; AC-3 and
+iLBC; tags in the info dictionary; `ExtAudioFileWriteAsync`.
+
+## 2026-12-27: sound files as assets
+
+`AVURLAsset` opens WAVE, AIFF, AIFC, CAF, NeXT/Sun, MP3, FLAC and ADTS files (`AVFSoundFile.m`, over
+AudioToolbox), chosen by the extension with the kind told from the bytes, as on macOS: one track whose
+samples are the packets in the file, exact durations or not (`AVURLAssetPreferPreciseDurationAndTimingKey`),
+ID3 tags, FLAC's comments or AudioToolbox's facts as metadata, and stored reading in the same batches with
+the same markers. iTunes' note of the priming is kept in M4A files, and High-Efficiency AAC is described
+with all its formats and decoded as the fullest. A property that was asked for is loaded from then on
+(`statusOfValueForKey:error:`). `avsoundfile-test` compares all of it.
+
+`AudioFile` keeps channel layouts in AIFF and AIFC files, reads CAF's info strings, and answers every
+global property for the types it has (`audiofile-ima-test`).
+
+Different on purpose: macOS doesn't say where a stream's packets are in the file, Finch does. Open: Ogg,
+AC-3 and AMR files; a movie under an unknown extension opens here and fails on macOS.
 
 ## 2026-12-27: compositions that play
 

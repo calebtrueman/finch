@@ -21,7 +21,7 @@ AVFTimeForSample(AVFTrack *track, NSUInteger index, BOOL presentation)
 {
     if (!track || index >= track->sampleCount || !track->timescale)
         return kCMTimeInvalid;
-    AVFSample sample = track->samples[index];
+    AVFSample sample = AVFSampleAt(track, index);
     CMTime time = CMTimeMake(sample.decodeTime, (int32_t)track->timescale);
     if (presentation && sample.compositionOffset)
         time = CMTimeAdd(time, CMTimeMake(sample.compositionOffset, (int32_t)track->timescale));
@@ -165,7 +165,7 @@ AVFPresentationOrder(AVFTrack *track)
 - (CMTime)decodeTimeStamp { return [self _finchTimeForIndex:_finchIndex presentation:NO]; }
 - (CMTime)currentSampleDuration
 {
-    return _finchTrack->timescale ? CMTimeMake(_finchTrack->samples[_finchIndex].duration, (int32_t)_finchTrack->timescale) : kCMTimeInvalid;
+    return _finchTrack->timescale ? CMTimeMake(AVFSampleAt(_finchTrack, _finchIndex).duration, (int32_t)_finchTrack->timescale) : kCMTimeInvalid;
 }
 
 - (NSComparisonResult)comparePositionInDecodeOrderWithPositionOfCursor:(AVSampleCursor *)cursor
@@ -195,7 +195,7 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (CMFormatDescriptionRef)copyCurrentSampleFormatDescription
 {
-    AVFSample sample = _finchTrack->samples[_finchIndex];
+    AVFSample sample = AVFSampleAt(_finchTrack, _finchIndex);
     if (sample.description >= _finchTrack->formatDescriptions.count)
         return NULL;
     return (CMFormatDescriptionRef)CFRetain((__bridge CFTypeRef)_finchTrack->formatDescriptions[sample.description]);
@@ -203,7 +203,7 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (AVSampleCursorSyncInfo)currentSampleSyncInfo
 {
-    AVSampleCursorSyncInfo value = { _finchTrack->samples[_finchIndex].sync, NO, NO };
+    AVSampleCursorSyncInfo value = { AVFSampleAt(_finchTrack, _finchIndex).sync, NO, NO };
     return value;
 }
 
@@ -217,7 +217,7 @@ AVFPresentationOrder(AVFTrack *track)
 - (AVSampleCursorAudioDependencyInfo)currentSampleAudioDependencyInfo
 {
     AVSampleCursorAudioDependencyInfo value = { NO, 0 };
-    AVFSample sample = _finchTrack->samples[_finchIndex];
+    AVFSample sample = AVFSampleAt(_finchTrack, _finchIndex);
     if (_finchTrack->handler == 'soun' && sample.description < _finchTrack->formatDescriptions.count) {
         CMAudioFormatDescriptionRef format = (__bridge CMAudioFormatDescriptionRef)_finchTrack->formatDescriptions[sample.description];
         const AudioStreamBasicDescription *asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format);
@@ -231,7 +231,7 @@ AVFPresentationOrder(AVFTrack *track)
 {
     NSInteger count = 0;
     for (NSInteger i = (NSInteger)_finchIndex - 1; i >= 0; i--) {
-        if (_finchTrack->samples[i].sync)
+        if (AVFSampleAt(_finchTrack, i).sync)
             return count;
         count++;
     }
@@ -240,7 +240,7 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (NSURL *)currentChunkStorageURL
 {
-    uint16_t file = _finchTrack->samples[_finchIndex].file;
+    uint16_t file = AVFSampleAt(_finchTrack, _finchIndex).file;
     if (file)
         return file <= _finchTrack->files.count ? _finchTrack->files[file - 1u]->url : nil;
     AVAsset *asset = _finchOwner.asset;
@@ -249,7 +249,7 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (AVSampleCursorStorageRange)currentChunkStorageRange
 {
-    AVFSample sample = _finchTrack->samples[_finchIndex];
+    AVFSample sample = AVFSampleAt(_finchTrack, _finchIndex);
     if (sample.chunkLength > INT64_MAX || sample.chunkOffset > INT64_MAX)
         return (AVSampleCursorStorageRange){ -1, -1 };
     return (AVSampleCursorStorageRange){ (int64_t)sample.chunkOffset, (int64_t)sample.chunkLength };
@@ -257,14 +257,14 @@ AVFPresentationOrder(AVFTrack *track)
 
 - (AVSampleCursorChunkInfo)currentChunkInfo
 {
-    AVFSample current = _finchTrack->samples[_finchIndex];
+    AVFSample current = AVFSampleAt(_finchTrack, _finchIndex);
     NSUInteger first = _finchIndex - MIN(_finchIndex, current.chunkSampleIndex);
     NSUInteger count = current.chunkSampleCount ?: 1;
     if (first + count > _finchTrack->sampleCount)
         count = _finchTrack->sampleCount - first;
     BOOL uniformSizes = current.chunkHasUniformSampleSizes, uniformDurations = YES, uniformFormats = YES;
     for (NSUInteger i = first + 1; i < first + count; i++) {
-        AVFSample sample = _finchTrack->samples[i];
+        AVFSample sample = AVFSampleAt(_finchTrack, i);
         uniformSizes &= sample.size == current.size;
         uniformDurations &= sample.duration == current.duration;
         uniformFormats &= sample.description == current.description;
@@ -272,11 +272,11 @@ AVFPresentationOrder(AVFTrack *track)
     return (AVSampleCursorChunkInfo){ (int64_t)count, uniformSizes, uniformDurations, uniformFormats };
 }
 
-- (int64_t)currentSampleIndexInChunk { return _finchTrack->samples[_finchIndex].chunkSampleIndex; }
+- (int64_t)currentSampleIndexInChunk { return AVFSampleAt(_finchTrack, _finchIndex).chunkSampleIndex; }
 
 - (AVSampleCursorStorageRange)currentSampleStorageRange
 {
-    AVFSample sample = _finchTrack->samples[_finchIndex];
+    AVFSample sample = AVFSampleAt(_finchTrack, _finchIndex);
     if (sample.offset > INT64_MAX)
         return (AVSampleCursorStorageRange){ -1, -1 };
     return (AVSampleCursorStorageRange){ (int64_t)sample.offset, sample.size };

@@ -149,7 +149,7 @@
         return NULL;
     }
     AVFMovie *movie = [(AVURLAsset *)_finchAsset _finchMovie];
-    AVFSample source = track->samples[index];
+    AVFSample source = AVFSampleAt(track, index);
     NSData *file = movie ? AVFDataOfSample(track, &source, source.size, movie->data) : nil;
     if (!file ||
         source.description >= track->formatDescriptions.count || !track->timescale) {

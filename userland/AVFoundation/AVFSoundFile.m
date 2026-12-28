@@ -1,0 +1,409 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * Sound files that aren't movies (WAVE, AIFF, CAF, NeXT/Sun, MPEG layers 1 to 3, ADTS, FLAC and
+ * whatever else AudioToolbox opens) as an asset of one track, whose samples are the packets where
+ * they lie in the file. As on macOS the file's extension chooses this reader, and the bytes say
+ * which kind it is.
+ *
+ * Streams of packets that tell nothing of their length (MPEG, ADTS, FLAC by its extension) are only
+ * exact when asked for with AVURLAssetPreferPreciseDurationAndTimingKey: else the duration is all of
+ * their packets', which Finch counts and macOS may guess from the first ones.
+ *
+ * Metadata: ID3 tags, FLAC's comments, and else what AudioToolbox says of the file.
+ */
+#import "AVFMovie.h"
+#import "AVFInternal.h"
+#include <AudioToolbox/AudioToolbox.h>
+
+/* (AudioToolbox's, for this) */
+extern AudioStreamPacketDescription *FinchAudioFileCopyPackets(AudioFileID file, SInt64 *count);
+
+AVFSample
+AVFSampleAt(const AVFTrack *t, size_t i)
+{
+    if (t->samples)
+        return t->samples[i];
+    const AVFRun *r = &t->run;
+    size_t chunk = i / r->perChunk, first = chunk * r->perChunk, count = MIN((size_t)r->perChunk, t->sampleCount - first);
+    return (AVFSample){.offset = r->offset + (uint64_t)i * r->size, .size = r->size, .duration = r->duration, .decodeTime = (int64_t)i * r->duration,
+                       .chunkOffset = r->offset + (uint64_t)first * r->size, .chunkLength = (uint64_t)count * r->size,
+                       .chunkIndex = (uint32_t)chunk + 1, .chunkSampleIndex = (uint32_t)(i - first), .chunkSampleCount = (uint32_t)count,
+                       .chunkHasUniformSampleSizes = true, .sync = true};
+}
+
+BOOL
+AVFIsSoundFileExtension(NSString *extension)
+{
+    return [@[ @"wav", @"aif", @"aiff", @"aifc", @"caf", @"au", @"w64", @"aa", @"mp1", @"mp2", @"mp3", @"mpa", @"aac", @"adts", @"ac3", @"ec3", @"eac3",
+               @"flac", @"amr", @"awb", @"loas", @"latm", @"ogg", @"oga", @"opus" ] containsObject:extension.lowercaseString];
+}
+
+/* Extensions whose files are exact as they are. */
+static BOOL
+exact_extension(NSString *extension)
+{
+    return [@[ @"wav", @"aif", @"aiff", @"aifc", @"caf", @"au", @"w64", @"aa" ] containsObject:extension.lowercaseString];
+}
+
+#pragma mark - Metadata
+
+static AVFMetadataEntry *
+entry_of(NSString *space, NSString *key, id value)
+{
+    AVFMetadataEntry *e = [AVFMetadataEntry new];
+    e->keySpace = space;
+    e->key = key;
+    e->value = value;
+    return e;
+}
+
+static uint32_t
+be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static uint32_t
+sevens(const uint8_t *p)
+{
+    return (uint32_t)(p[0] & 127) << 21 | (uint32_t)(p[1] & 127) << 14 | (uint32_t)(p[2] & 127) << 7 | (p[3] & 127);
+}
+
+/* A string in one of ID3's encodings, up to its zero (or the end); *p goes on after it. */
+static NSString *
+id3_text(int encoding, const uint8_t **p, const uint8_t *end)
+{
+    const uint8_t *start = *p, *at = start;
+    BOOL wide = encoding == 1 || encoding == 2;
+    if (wide) {
+        while (at + 1 < end && (at[0] || at[1]))
+            at += 2;
+        *p = MIN(at + 2, end);
+    } else {
+        while (at < end && *at)
+            at++;
+        *p = MIN(at + 1, end);
+    }
+    NSStringEncoding e = encoding == 0 ? NSISOLatin1StringEncoding : encoding == 1 ? NSUTF16StringEncoding
+                       : encoding == 2 ? NSUTF16BigEndianStringEncoding : NSUTF8StringEncoding;
+    return [[NSString alloc] initWithBytes:start length:(NSUInteger)(at - start) encoding:e] ?: @"";
+}
+
+static NSString *
+picture_kind(uint8_t kind)
+{
+    static const char *const names[] = {"Other", "32x32 pixels 'file icon' (PNG only)", "Other file icon", "Cover (front)", "Cover (back)", "Leaflet page",
+                                        "Media (e.g. label side of CD)", "Lead artist/lead performer/soloist", "Artist/performer", "Conductor",
+                                        "Band/Orchestra", "Composer", "Lyricist/text writer", "Recording Location", "During recording",
+                                        "During performance", "Movie/video screen capture", "A bright coloured fish", "Illustration",
+                                        "Band/artist logotype", "Publisher/Studio logotype"};
+    return kind < sizeof names / sizeof *names ? @(names[kind]) : @"Other";
+}
+
+/* "(17)" and "17" are numbers in ID3's list of genres. */
+static NSString *
+genre(NSString *text)
+{
+    static NSArray *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = [@"Blues,Classic Rock,Country,Dance,Disco,Funk,Grunge,Hip-Hop,Jazz,Metal,New Age,Oldies,Other,Pop,R&B,Rap,Reggae,Rock,Techno,"
+                 @"Industrial,Alternative,Ska,Death Metal,Pranks,Soundtrack,Euro-Techno,Ambient,Trip-Hop,Vocal,Jazz+Funk,Fusion,Trance,Classical,"
+                 @"Instrumental,Acid,House,Game,Sound Clip,Gospel,Noise,AlternRock,Bass,Soul,Punk,Space,Meditative,Instrumental Pop,"
+                 @"Instrumental Rock,Ethnic,Gothic,Darkwave,Techno-Industrial,Electronic,Pop-Folk,Eurodance,Dream,Southern Rock,Comedy,Cult,"
+                 @"Gangsta,Top 40,Christian Rap,Pop/Funk,Jungle,Native American,Cabaret,New Wave,Psychadelic,Rave,Showtunes,Trailer,Lo-Fi,Tribal,"
+                 @"Acid Punk,Acid Jazz,Polka,Retro,Musical,Rock & Roll,Hard Rock" componentsSeparatedByString:@","];
+    });
+    NSString *digits = text;
+    if ([text hasPrefix:@"("] && [text hasSuffix:@")"])
+        digits = [text substringWithRange:NSMakeRange(1, text.length - 2)];
+    if (digits.length && digits.length < 4 && [digits rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound &&
+        (NSUInteger)digits.integerValue < names.count)
+        return names[(NSUInteger)digits.integerValue];
+    return text;
+}
+
+/* An ID3v2 tag's frames: texts, comments and lyrics, links and pictures; others as their bytes. */
+static void
+read_id3(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
+{
+    const uint8_t *b = data.bytes;
+    if (data.length < 10 || memcmp(b, "ID3", 3) || b[3] < 2 || b[3] > 4 || b[5] & 0x80) /* (nor tags with all their zeros marked) */
+        return;
+    int version = b[3];
+    const uint8_t *p = b + 10, *end = p + MIN(sevens(b + 6), data.length - 10);
+    if (version > 2 && b[5] & 0x40 && end - p >= 4)
+        p += MIN((size_t)(end - p), version == 3 ? be32(p) + 4 : sevens(p));
+    size_t head = version == 2 ? 6 : 10;
+    static const char *const olds[][2] = {{"TT2", "TIT2"}, {"TP1", "TPE1"}, {"TP2", "TPE2"}, {"TAL", "TALB"}, {"TYE", "TYER"}, {"TRK", "TRCK"},
+                                          {"TPA", "TPOS"}, {"TCO", "TCON"}, {"TCM", "TCOM"}, {"COM", "COMM"}, {"PIC", "APIC"}, {"TEN", "TENC"},
+                                          {"TSS", "TSSE"}, {"TBP", "TBPM"}, {"TCR", "TCOP"}, {"ULT", "USLT"}, {"TXX", "TXXX"}, {"WXX", "WXXX"},
+                                          {"TT1", "TIT1"}, {"TT3", "TIT3"}, {"TLE", "TLEN"}, {"TLA", "TLAN"}, {"TPB", "TPUB"}, {"TCP", "TCMP"}};
+    while ((size_t)(end - p) > head && *p) {
+        char key[5] = {0};
+        memcpy(key, p, version == 2 ? 3 : 4);
+        size_t size = version == 2 ? (size_t)p[3] << 16 | (size_t)p[4] << 8 | p[5] : version == 3 ? be32(p + 4) : sevens(p + 4);
+        uint8_t flags = version == 2 ? 0 : p[9];
+        p += head;
+        if (size > (size_t)(end - p))
+            break;
+        const uint8_t *f = p, *stop = p + size;
+        p = stop;
+        if (version == 2)
+            for (size_t i = 0; i < sizeof olds / sizeof *olds; i++)
+                if (!strcmp(key, olds[i][0]))
+                    strcpy(key, olds[i][1]);
+        if (!size || (version > 2 && flags & (version == 3 ? 0xC0 : 0x0C))) /* (compressed or encrypted) */
+            continue;
+        if (version == 4 && flags & 1 && size > 4)
+            f += 4;
+        NSString *name = [[NSString alloc] initWithCString:key encoding:NSISOLatin1StringEncoding];
+        AVFMetadataEntry *e = entry_of(AVMetadataKeySpaceID3, name, nil);
+        int encoding = *f;
+        if (!strcmp(key, "TXXX") || !strcmp(key, "WXXX")) {
+            f++;
+            e->extra = @{AVMetadataExtraAttributeInfoKey : id3_text(encoding, &f, stop)};
+            e->value = id3_text(key[0] == 'W' ? 0 : encoding, &f, stop);
+        } else if (key[0] == 'T') {
+            f++;
+            NSString *text = id3_text(encoding, &f, stop);
+            e->value = !strcmp(key, "TCON") ? genre(text) : text;
+        } else if (key[0] == 'W') {
+            e->value = id3_text(0, &f, stop);
+        } else if ((!strcmp(key, "COMM") || !strcmp(key, "USLT")) && size > 4) {
+            char language[4] = {(char)f[1], (char)f[2], (char)f[3], 0};
+            f += 4;
+            e->extra = @{AVMetadataExtraAttributeInfoKey : id3_text(encoding, &f, stop)};
+            e->value = id3_text(encoding, &f, stop);
+            NSString *code = [[NSString alloc] initWithCString:language encoding:NSASCIIStringEncoding];
+            e->language = code.length == 3 && ![code isEqualToString:@"XXX"] ? [NSLocale canonicalLanguageIdentifierFromString:code] : nil;
+        } else if (!strcmp(key, "APIC")) {
+            f++;
+            NSString *kind;
+            if (version == 2) {
+                NSString *three = stop - f > 3 ? [[NSString alloc] initWithBytes:f length:3 encoding:NSASCIIStringEncoding] : nil;
+                kind = [three isEqualToString:@"PNG"] ? @"image/png" : @"image/jpeg";
+                f = MIN(f + 3, stop);
+            } else {
+                kind = id3_text(0, &f, stop);
+            }
+            if (f >= stop)
+                continue;
+            NSString *role = picture_kind(*f++), *info = id3_text(encoding, &f, stop);
+            e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
+            e->dataType = [kind hasSuffix:@"png"] ? (__bridge NSString *)kCMMetadataBaseDataType_PNG : (__bridge NSString *)kCMMetadataBaseDataType_JPEG;
+            e->extra = @{@"dataType" : kind, @"dataTypeNamespace" : @"org.iana.media-type", AVMetadataExtraAttributeInfoKey : info, @"pictureType" : role};
+        } else {
+            e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
+        }
+        if (e->value)
+            [out addObject:e];
+    }
+}
+
+static uint32_t
+le32(const uint8_t *p)
+{
+    return (uint32_t)p[3] << 24 | (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
+}
+
+/* FLAC's block of comments: who wrote the file, then "NAME=value". */
+static void
+read_flac_comments(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
+{
+    const uint8_t *p = data.bytes, *end = p + data.length;
+    if (data.length < 8 || memcmp(p, "fLaC", 4))
+        return;
+    p += 4;
+    while (end - p >= 4) {
+        uint32_t head = be32(p), size = head & 0xFFFFFF;
+        p += 4;
+        if (size > (size_t)(end - p))
+            return;
+        if ((head >> 24 & 127) == 4) {
+            const uint8_t *stop = p + size;
+            NSUInteger count = 0;
+            for (NSUInteger i = 0; stop - p >= 4 && i <= count; i++) {
+                uint32_t length = le32(p);
+                p += 4;
+                if (length > (size_t)(stop - p))
+                    return;
+                NSString *text = [[NSString alloc] initWithBytes:p length:length encoding:NSUTF8StringEncoding];
+                p += length;
+                NSRange equals = [text rangeOfString:@"="];
+                if (!i) {
+                    if (text)
+                        [out addObject:entry_of(@"vorb", @"VENDOR", text)];
+                    if (stop - p < 4)
+                        return;
+                    count = le32(p);
+                    p += 4;
+                } else if (text && equals.location != NSNotFound) {
+                    [out addObject:entry_of(@"vorb", [text substringToIndex:equals.location].uppercaseString, [text substringFromIndex:NSMaxRange(equals)])];
+                }
+            }
+            return;
+        }
+        p += size;
+        if (head >> 31)
+            return;
+    }
+}
+
+/* What AudioToolbox says of a file. */
+static void
+read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
+{
+    CFDictionaryRef found = NULL;
+    UInt32 size = sizeof found;
+    if (AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &found) != noErr || !found)
+        return;
+    NSDictionary *all = CFBridgingRelease(found);
+    for (NSString *key in [all.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        [out addObject:entry_of(@"caaf", [@"info-" stringByAppendingString:key], all[key])];
+}
+
+#pragma mark - The file
+
+@implementation AVFMovie (SoundFile)
+
++ (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url precise:(BOOL)precise error:(NSError **)error
+{
+    AudioFileID file = NULL;
+    OSStatus status = AudioFileOpenURL((__bridge CFURLRef)url, kAudioFileReadPermission, 0, &file);
+    AudioStreamBasicDescription format = {0};
+    UInt32 size = sizeof format;
+    if (status == noErr)
+        status = AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &size, &format);
+    if (status != noErr || format.mSampleRate < 1 || format.mSampleRate > INT32_MAX || !format.mFramesPerPacket) {
+        if (file)
+            AudioFileClose(file);
+        /* (nothing of a kind that is searched for in the bytes; or nothing at all) */
+        if (status == kAudioFileUnsupportedFileTypeError && (data.length < 12 || !exact_extension(url.pathExtension)))
+            status = -12873;
+        if (error)
+            *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status ?: -12848 userInfo:nil];
+        return nil;
+    }
+    AVFMovie *m = [AVFMovie new];
+    m->data = data;
+    m->soundFile = YES;
+    m->precise = precise || exact_extension(url.pathExtension);
+    m->rate = 1;
+    m->volume = 1;
+    m->matrix = CGAffineTransformIdentity;
+    m->tracks = [NSMutableArray array];
+    m->userData = [NSMutableArray array];
+    m->metadata = [NSMutableArray array];
+    m->timescale = (uint32_t)format.mSampleRate;
+
+    AVFTrack *t = [AVFTrack new];
+    t->trackID = 1;
+    t->handler = 'soun';
+    t->flags = 1;
+    t->volume = 1;
+    t->matrix = CGAffineTransformIdentity;
+    t->selfContained = YES;
+    t->formatDescriptions = [NSMutableArray array];
+    t->storedDescriptions = [NSMutableArray array];
+    t->files = [NSMutableArray array];
+    t->userData = [NSMutableArray array];
+    t->metadata = [NSMutableArray array];
+    t->trackAssociationTypes = [NSMutableArray array];
+    t->trackReferences = [NSMutableDictionary dictionary];
+    t->url = url;
+    t->timescale = m->timescale;
+
+    AudioFileTypeID type = 0;
+    size = sizeof type;
+    AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &size, &type);
+    UInt32 cookieSize = 0, layoutSize = 0, writable;
+    NSMutableData *cookie = nil, *layout = nil;
+    if (AudioFileGetPropertyInfo(file, kAudioFilePropertyMagicCookieData, &cookieSize, &writable) == noErr && cookieSize) {
+        cookie = [NSMutableData dataWithLength:cookieSize];
+        if (AudioFileGetProperty(file, kAudioFilePropertyMagicCookieData, &cookieSize, cookie.mutableBytes) != noErr)
+            cookie = nil;
+    }
+    if (AudioFileGetPropertyInfo(file, kAudioFilePropertyChannelLayout, &layoutSize, &writable) == noErr && layoutSize) {
+        layout = [NSMutableData dataWithLength:MAX(layoutSize, sizeof(AudioChannelLayout))];
+        if (AudioFileGetProperty(file, kAudioFilePropertyChannelLayout, &layoutSize, layout.mutableBytes) != noErr)
+            layout = nil;
+        else if ((type == kAudioFileAAC_ADTSType || (type == kAudioFileFLACType && layoutSize < sizeof(AudioChannelLayout))) && !m->precise)
+            layout = nil;
+        else if (type == kAudioFileCAFType && ((const AudioChannelLayout *)layout.bytes)->mChannelLayoutTag != kAudioChannelLayoutTag_UseChannelDescriptions)
+            layoutSize = MIN(layoutSize, (UInt32)offsetof(AudioChannelLayout, mChannelDescriptions));
+    }
+    CMAudioFormatDescriptionRef description = NULL;
+    CMAudioFormatDescriptionCreate(NULL, &format, layout ? layoutSize : 0, layout.bytes, cookie.length, cookie.bytes, NULL, &description);
+    if (description)
+        [t->formatDescriptions addObject:CFBridgingRelease(description)];
+    [t->storedDescriptions addObject:NSNull.null];
+
+    /* where the packets are */
+    SInt64 count = 0, start = 0;
+    size = sizeof start;
+    AudioFileGetProperty(file, kAudioFilePropertyDataOffset, &size, &start);
+    AudioStreamPacketDescription *packets = FinchAudioFileCopyPackets(file, &count);
+    if (packets) {
+        t->samples = calloc((size_t)count, sizeof *t->samples);
+        int64_t time = 0;
+        for (SInt64 i = 0; i < count; i++) {
+            UInt32 frames = packets[i].mVariableFramesInPacket ?: format.mFramesPerPacket;
+            uint64_t at = (uint64_t)packets[i].mStartOffset;
+            t->samples[i] = (AVFSample){.offset = at, .size = packets[i].mDataByteSize, .duration = frames, .decodeTime = time, .chunkOffset = at,
+                                        .chunkLength = packets[i].mDataByteSize, .chunkIndex = (uint32_t)i + 1, .chunkSampleCount = 1,
+                                        .chunkHasUniformSampleSizes = true, .sync = true};
+            time += frames;
+        }
+        t->mediaDuration = (uint64_t)time;
+        free(packets);
+    } else if (count > 0) {
+        t->run = (AVFRun){.offset = (uint64_t)start, .size = format.mBytesPerPacket, .duration = format.mFramesPerPacket,
+                          .perChunk = MAX(1u, (uint32_t)(format.mSampleRate / 2 / format.mFramesPerPacket))};
+        t->mediaDuration = (uint64_t)count * format.mFramesPerPacket;
+    }
+    t->sampleCount = (size_t)MAX(count, 0);
+
+    /* what of them is the sound */
+    AudioFilePacketTableInfo valid = {0};
+    size = sizeof valid;
+    BOOL said = AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &size, &valid) == noErr && valid.mNumberValidFrames > 0;
+    BOOL mpeg = type == kAudioFileMP1Type || type == kAudioFileMP2Type || type == kAudioFileMP3Type;
+    if (mpeg && said && !m->precise && t->mediaDuration) { /* (its first frame tells the size of the stream) */
+        uint64_t bytes = 0;
+        for (size_t i = 0; i < t->sampleCount; i++)
+            bytes += t->samples[i].size;
+        t->dataRate = (float)((double)bytes * 8 * t->timescale / (double)t->mediaDuration);
+    }
+    if (mpeg)
+        said = NO; /* (LAME's note of the priming isn't heeded) */
+    int64_t priming = 0, frames = (int64_t)t->mediaDuration;
+    if (said && m->precise) {
+        priming = MAX(valid.mPrimingFrames, 0);
+        frames = MIN(valid.mNumberValidFrames, frames - priming);
+    } else if (type == kAudioFileAAC_ADTSType && frames > 2112) {
+        priming = 2112; /* (as Apple's encoder delays its sound) */
+        frames -= priming;
+    }
+    t->soundFile = YES;
+    t->endsEmpty = said && m->precise;
+    t->readsWhole = !m->precise;
+    m->duration = m->precise ? (uint64_t)frames : t->mediaDuration;
+    t->duration = (uint64_t)frames;
+    t->edits = calloc(1, sizeof *t->edits);
+    t->edits[0] = (AVFEdit){frames, priming, 1};
+    t->editCount = frames > 0;
+    [m->tracks addObject:t];
+
+    if (type == kAudioFileFLACType) {
+        read_flac_comments(data, m->metadata);
+    } else {
+        read_id3(data, m->metadata);
+        if (!m->metadata.count && m->precise)
+            read_info(file, m->metadata);
+    }
+    AudioFileClose(file);
+    return m;
+}
+
+@end

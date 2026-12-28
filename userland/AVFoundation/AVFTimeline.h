@@ -65,8 +65,14 @@ CMTime AVFTimeInTrack(AVAssetTrack *track, CMTime time);
 
 /* The first stored sound's format in a track, or NULL. */
 const AudioStreamBasicDescription *AVFAudioFormatOfTrack(AVAssetTrack *track);
+/* The fullest format a description's sound can be decoded as. */
+const AudioStreamBasicDescription *AVFFullestFormat(CMAudioFormatDescriptionRef format);
+/* Output settings that don't say what the samples are, with the source's own: linear PCM's or Apple Lossless's, and else floats. */
+NSDictionary *AVFPCMSettingsForSource(NSDictionary *settings, const AudioStreamBasicDescription *source);
 /* Linear PCM as output settings ask for it, over a source's rate and channels. */
 AudioStreamBasicDescription AVFLinearPCMFormat(NSDictionary *settings, double rate, UInt32 channels);
+/* PCM's description, with the usual layout of one or two channels, as Apple's readers give it. */
+CMAudioFormatDescriptionRef AVFCreatePCMDescription(const AudioStreamBasicDescription *format);
 /* A sample buffer of float frames in a linear PCM format; the format description is made once. */
 CMSampleBufferRef AVFCreatePCMSampleBuffer(const float *frames, UInt32 count, const AudioStreamBasicDescription *format,
                                            CMAudioFormatDescriptionRef *description, AudioConverterRef *converter, CMTime time) CF_RETURNS_RETAINED;

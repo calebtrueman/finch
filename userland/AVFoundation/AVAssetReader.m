@@ -125,6 +125,12 @@ block_of(NSData *file, uint64_t offset, size_t size)
 
 @end
 
+static CMTime
+media_time(AVFTrack *t, int64_t value)
+{
+    return CMTimeMake(value, (int32_t)t->timescale);
+}
+
 @implementation AVAssetReaderTrackOutput {
     AVAssetTrack *_ftrack;
     NSDictionary *_settings;
@@ -143,7 +149,8 @@ block_of(NSData *file, uint64_t offset, size_t size)
     AudioConverterRef _converter;
     AudioStreamBasicDescription _outFormat;
     CMAudioFormatDescriptionRef _outDesc;
-    int64_t _audioFrame, _audioEnd;
+    int64_t _audioFrame, _audioEnd, _batchStart;
+    BOOL _asStored;                         /* the samples come out as they are, no more at a time than when stored */
     NSMutableData *_frames;
 }
 
@@ -154,6 +161,11 @@ block_of(NSData *file, uint64_t offset, size_t size)
 
 - (instancetype)initWithTrack:(AVAssetTrack *)track outputSettings:(NSDictionary<NSString *, id> *)outputSettings
 {
+    if ([track.mediaType isEqualToString:AVMediaTypeAudio] && [outputSettings[AVFormatIDKey] unsignedIntValue] == kAudioFormatLinearPCM &&
+        !outputSettings[AVLinearPCMIsFloatKey] != !outputSettings[AVLinearPCMBitDepthKey])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[%@ %@] If one of AVLinearPCMIsFloatKey and AVLinearPCMBitDepthKey is specified, both must be specified",
+                           NSStringFromClass(self.class), NSStringFromSelector(_cmd)];
     if ((self = [super init])) {
         _ftrack = track;
         _settings = [outputSettings copy];
@@ -188,7 +200,11 @@ block_of(NSData *file, uint64_t offset, size_t size)
     _video = [_ftrack.mediaType isEqualToString:AVMediaTypeVideo];
     _range = range;
     _wholeAsset = CMTIME_IS_POSITIVE_INFINITY(range.duration) || CMTimeCompare(CMTimeRangeGetEnd(range), reader.asset.duration) >= 0;
-    _segments = AVFSegmentsInRange(AVFSegmentsOfTrack(_ftrack), range);
+    NSArray<AVFSegment *> *segments = AVFSegmentsOfTrack(_ftrack);
+    AVFTrack *stored = segments.count == 1 ? segments[0]->track : nil;
+    if (stored && stored->readsWhole && ![_ftrack isKindOfClass:AVCompositionTrack.class])
+        segments[0]->source = segments[0]->target = CMTimeRangeMake(kCMTimeZero, media_time(stored, (int64_t)stored->mediaDuration));
+    _segments = AVFSegmentsInRange(segments, range);
     if (_settings && !_video)
         [self _finchSetUpConverter];
 }
@@ -227,12 +243,6 @@ description_of(AVFTrack *t, uint32_t index)
     return all.count ? (__bridge CMFormatDescriptionRef)all[index < all.count ? index : 0] : NULL;
 }
 
-static CMTime
-media_time(AVFTrack *t, int64_t value)
-{
-    return CMTimeMake(value, (int32_t)t->timescale);
-}
-
 static void
 set_time(CMSampleBufferRef buffer, CFStringRef key, CMTime time)
 {
@@ -263,22 +273,23 @@ displayed(AVFSegment *s, const AVFSample *sample)
     _reorders = NO;
     BOOL any = NO;
     for (size_t i = 0; i < t->sampleCount; i++) {
-        _reorders = _reorders || t->samples[i].compositionOffset;
-        if (displayed(s, &t->samples[i])) {
+        AVFSample sample = AVFSampleAt(t, i);
+        _reorders = _reorders || sample.compositionOffset;
+        if (displayed(s, &sample)) {
             if (!any)
                 _next = i;
             any = YES;
             _last = i + 1;
         }
     }
-    while (any && _next && !t->samples[_next].sync)
+    while (any && _next && !AVFSampleAt(t, _next).sync)
         _next--;
 }
 
 - (void)_finchQueueStoredVideo:(AVFSegment *)segment
 {
     AVFTrack *t = segment->track;
-    AVFSample s = t->samples[_next++];
+    AVFSample s = AVFSampleAt(t, _next++);
     BOOL shown = displayed(segment, &s);
     BOOL disposable = (s.dependency & 0x0C) == 0x08;
     if (!shown && disposable)
@@ -333,49 +344,65 @@ displayed(AVFSegment *s, const AVFSample *sample)
     _queuedAny = YES;
 }
 
-/* Packets of compressed sound: a segment's in one buffer, with one more to start the decoder on, and what to cut. */
+/* Whether sound read together is enough before a sample: two seconds, and in a movie the rest of a chunk. */
+static BOOL
+full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
+{
+    int64_t frames = next->decodeTime - first->decodeTime, enough = 2 * (int64_t)t->timescale;
+    return t->soundFile ? frames > enough : frames >= enough && (!next->chunkSampleIndex || !next->chunkSampleCount);
+}
+
+/* Packets of compressed sound: a segment's in a few buffers, with one more to start the decoder on, and what to cut. */
 - (void)_finchQueueStoredPackets:(AVFSegment *)segment
 {
     AVFTrack *t = segment->track;
     size_t first = 0, end = t->sampleCount;
     CMTime stop = CMTimeRangeGetEnd(segment->source);
-    while (first + 1 < end && CMTimeCompare(media_time(t, t->samples[first].decodeTime + t->samples[first].duration), segment->source.start) <= 0)
+    while (first + 1 < end && CMTimeCompare(media_time(t, AVFSampleAt(t, first).decodeTime + AVFSampleAt(t, first).duration), segment->source.start) <= 0)
         first++;
-    while (end > first + 1 && CMTimeCompare(media_time(t, t->samples[end - 1].decodeTime), stop) >= 0)
+    while (end > first + 1 && CMTimeCompare(media_time(t, AVFSampleAt(t, end - 1).decodeTime), stop) >= 0)
         end--;
-    CMFormatDescriptionRef format = description_of(t, t->samples[first].description);
+    if (t->gapless && _wholeAsset && _segment + 1 == _segments.count)
+        end = t->sampleCount; /* (what follows the sound is cut off, not left out) */
+    CMFormatDescriptionRef format = description_of(t, AVFSampleAt(t, first).description);
     FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
     BOOL refreshes = codec == kAudioFormatMPEG4AAC || codec == kAudioFormatOpus || codec == kAudioFormatMPEGLayer3;
+    const AudioStreamBasicDescription *fullest = refreshes ? AVFFullestFormat(format) : NULL;
+    int refresh = fullest && (fullest->mFormatID == kAudioFormatMPEG4AAC_HE || fullest->mFormatID == kAudioFormatMPEG4AAC_HE_V2) ? 3 : 1;
     if (refreshes) {
         /* from the start of the media, when that is where the edit starts too */
         int64_t priming = t->editCount && t->edits[0].mediaTime > 0 ? t->edits[0].mediaTime : 0;
         if (CMTimeCompare(segment->source.start, media_time(t, priming)) <= 0)
             first = 0;
-        else if (first)
-            first--;
+        else
+            first -= MIN(first, (size_t)refresh);
     }
     for (size_t at = first; at < end;) {
-        size_t n = 1, bytes = t->samples[at].size;
-        while (at + n < end && t->samples[at + n].description == t->samples[at].description)
-            bytes += t->samples[at + n++].size;
+        AVFSample head = AVFSampleAt(t, at);
+        size_t n = 1, bytes = head.size;
+        for (AVFSample next; at + n < end; bytes += next.size, n++) {
+            next = AVFSampleAt(t, at + n);
+            if (next.description != head.description || full_batch(t, &head, &next))
+                break;
+        }
         CMBlockBufferRef block = NULL;
         if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, &block) != noErr)
             return;
         size_t offset = 0;
         NSMutableData *sizes = [NSMutableData dataWithLength:n * sizeof(size_t)];
         for (size_t i = 0; i < n; i++) {
-            const AVFSample *s = &t->samples[at + i];
+            const AVFSample stored = AVFSampleAt(t, at + i), *s = &stored;
             NSData *file = AVFDataOfSample(t, s, s->size, segment->data);
             if (file)
                 CMBlockBufferReplaceDataBytes((const uint8_t *)file.bytes + s->offset, block, offset, s->size);
             ((size_t *)sizes.mutableBytes)[i] = s->size;
             offset += s->size;
         }
-        CMTime pts = media_time(t, t->samples[at].decodeTime);
-        CMTime over = media_time(t, t->samples[at + n - 1].decodeTime + t->samples[at + n - 1].duration);
+        CMTime pts = media_time(t, AVFSampleAt(t, at).decodeTime);
+        CMTime over = media_time(t, AVFSampleAt(t, at + n - 1).decodeTime + AVFSampleAt(t, at + n - 1).duration);
         CMSampleBufferRef buffer = NULL;
-        format = description_of(t, t->samples[at].description);
-        CMSampleTimingInfo timing = {media_time(t, t->samples[at].duration), pts, pts};
+        format = description_of(t, AVFSampleAt(t, at).description);
+        CMSampleTimingInfo timing = {media_time(t, AVFSampleAt(t, at).duration), pts, pts};
         CMSampleBufferCreateReady(NULL, block, format, (CMItemCount)n, 1, &timing, (CMItemCount)n, sizes.bytes, &buffer);
         CFRelease(block);
         if (!buffer)
@@ -388,11 +415,11 @@ displayed(AVFSegment *s, const AVFSample *sample)
             set_time(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtEnd,
                      CMTimeConvertScale(after, (int32_t)t->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero));
         if (refreshes) {
-            int one = 1;
-            CFNumberRef packetsToRefresh = CFNumberCreate(NULL, kCFNumberIntType, &one);
+            CFNumberRef packetsToRefresh = CFNumberCreate(NULL, kCFNumberIntType, &refresh);
             CMSetAttachment(buffer, kCMSampleBufferAttachmentKey_GradualDecoderRefresh, packetsToRefresh, kCMAttachmentMode_ShouldPropagate);
             CFRelease(packetsToRefresh);
-            [self _finchSetAttachment:CFSTR("IsGradualDecoderRefreshAuthoritative") on:buffer];
+            CMSetAttachment(buffer, CFSTR("IsGradualDecoderRefreshAuthoritative"), t->hasRollGroups ? kCFBooleanTrue : kCFBooleanFalse,
+                            kCMAttachmentMode_ShouldPropagate);
         }
         if (_queuedAny && at == first) {
             [self _finchSetAttachment:kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding on:buffer];
@@ -413,12 +440,12 @@ displayed(AVFSegment *s, const AVFSample *sample)
 - (void)_finchQueueStoredFrames:(AVFSegment *)segment
 {
     AVFTrack *t = segment->track;
-    AVFSample s0 = t->samples[_next];
+    AVFSample s0 = AVFSampleAt(t, _next);
     size_t n = 0;
     uint64_t bytes = 0;
     while (_next + n < _last) {
-        const AVFSample *s = &t->samples[_next + n];
-        if (s->offset != s0.offset + bytes || s->description != s0.description || s->file != s0.file)
+        const AVFSample stored = AVFSampleAt(t, _next + n), *s = &stored;
+        if (s->offset != s0.offset + bytes || s->description != s0.description || s->file != s0.file || (n && full_batch(t, &s0, s)))
             break;
         bytes += s->size;
         n++;
@@ -478,12 +505,12 @@ displayed(AVFSegment *s, const AVFSample *sample)
             } else {
                 /* whole samples only */
                 _next = _last = 0;
-                while (_next < t->sampleCount && CMTimeCompare(media_time(t, sound ? t->samples[_next].decodeTime
-                                                                                   : t->samples[_next].decodeTime + t->samples[_next].duration - 1),
+                while (_next < t->sampleCount && CMTimeCompare(media_time(t, sound ? AVFSampleAt(t, _next).decodeTime
+                                                                                   : AVFSampleAt(t, _next).decodeTime + AVFSampleAt(t, _next).duration - 1),
                                                                s->source.start) < 0)
                     _next++;
                 _last = _next;
-                while (_last < t->sampleCount && CMTimeCompare(media_time(t, t->samples[_last].decodeTime), CMTimeRangeGetEnd(s->source)) < 0)
+                while (_last < t->sampleCount && CMTimeCompare(media_time(t, AVFSampleAt(t, _last).decodeTime), CMTimeRangeGetEnd(s->source)) < 0)
                     _last++;
             }
         }
@@ -507,6 +534,9 @@ displayed(AVFSegment *s, const AVFSample *sample)
     if (_ended)
         return NO;
     _ended = YES;
+    AVFTrack *whole = _segments.count == 1 && _wholeAsset ? _segments[0]->track : nil;
+    if (whole && whole->soundFile && !whole->endsEmpty)
+        return NO;
     CMTime end = [self _finchEnd];
     if (_video) {
         NSDictionary *note = @{
@@ -519,6 +549,8 @@ displayed(AVFSegment *s, const AVFSample *sample)
     if (_video || !_wholeAsset)
         [self _finchSetAttachment:kCMSampleBufferAttachmentKey_PermanentEmptyMedia on:empty];
     [_queue addObject:(__bridge_transfer id)empty];
+    if (whole && whole->gapless)
+        [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:media_time(whole, (int64_t)whole->mediaDuration)];
     return YES;
 }
 
@@ -617,7 +649,7 @@ black_picture(CGSize size, OSType format)
     AVFSegment *only = nil;
     for (AVFSegment *s in _segments)
         if (!s->empty && s->track->formatDescriptions.count) {
-            in = CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)s->track->formatDescriptions[0]);
+            in = AVFFullestFormat((__bridge CMAudioFormatDescriptionRef)s->track->formatDescriptions[0]);
             only = s;
             break;
         }
@@ -625,16 +657,20 @@ black_picture(CGSize size, OSType format)
         in = AVFAudioFormatOfTrack(_ftrack);
     if (!in || in->mSampleRate <= 0 || !in->mChannelsPerFrame)
         return;
-    _outFormat = AVFLinearPCMFormat(_settings, in->mSampleRate, in->mChannelsPerFrame);
+    _outFormat = AVFLinearPCMFormat(AVFPCMSettingsForSource(_settings, in), in->mSampleRate, in->mChannelsPerFrame);
+    if (in->mFormatID == kAudioFormatLinearPCM && in->mBitsPerChannel == 8 && !_settings[AVLinearPCMBitDepthKey])
+        _outFormat.mFormatFlags = (_outFormat.mFormatFlags & ~kAudioFormatFlagIsSignedInteger) | (in->mFormatFlags & kAudioFormatFlagIsSignedInteger);
     /* sound stored in frames and played as it is keeps all its bits: no floats in between */
     if (_segments.count == 1 && only && in->mFormatID == kAudioFormatLinearPCM && in->mSampleRate == _outFormat.mSampleRate &&
         only->track->timescale == in->mSampleRate && only.speed == 1 && CMTimeCompare(only->source.start, only->target.start) == 0 &&
         AudioConverterNew(in, &_outFormat, &_converter) == noErr) {
-        CMAudioFormatDescriptionCreate(NULL, &_outFormat, 0, NULL, 0, NULL, NULL, &_outDesc);
+        _outDesc = AVFCreatePCMDescription(&_outFormat);
         int32_t scale = (int32_t)only->track->timescale;
         _audioFrame = CMTimeConvertScale(only->source.start, scale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
         _audioEnd = CMTimeConvertScale(CMTimeRangeGetEnd(only->source), scale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
         _audioEnd = MIN(_audioEnd, (int64_t)only->track->sampleCount);
+        _batchStart = _audioFrame;
+        _asStored = !memcmp(in, &_outFormat, sizeof *in);
         return;
     }
     if (_converter)
@@ -688,7 +724,15 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
     UInt32 frames = (UInt32)MIN((int64_t)8192, _audioEnd - _audioFrame);
     NSMutableData *src = [NSMutableData dataWithCapacity:frames * in->mBytesPerFrame];
     for (UInt32 i = 0; i < frames; i++) {
-        AVFSample s = t->samples[_audioFrame + i];
+        AVFSample s = AVFSampleAt(t, (size_t)_audioFrame + i);
+        if (_asStored) {
+            AVFSample head = AVFSampleAt(t, (size_t)_batchStart);
+            if (_audioFrame + i > _batchStart && full_batch(t, &head, &s)) {
+                _batchStart = _audioFrame + i;
+                frames = i;
+                break;
+            }
+        }
         NSData *file = AVFDataOfSample(t, &s, s.size, own);
         if (!file)
             break;
@@ -782,12 +826,12 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
     int64_t target = CMTimeConvertScale(firstTime, (int32_t)_t->timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
     size_t first = 0;
     for (; first < _t->sampleCount; first++) {
-        AVFSample sample = _t->samples[first];
+        AVFSample sample = AVFSampleAt(_t, first);
         int64_t time = CMTIME_IS_VALID(dts) ? sample.decodeTime : sample.decodeTime + sample.compositionOffset;
         if (time == target)
             break;
     }
-    if (first == _t->sampleCount || _t->samples[first].offset > INT64_MAX) {
+    if (first == _t->sampleCount || AVFSampleAt(_t, first).offset > INT64_MAX) {
         CFRelease(stored);
         [_reader performSelector:@selector(_finchFailWithError:) withObject:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
         return NO;
@@ -803,10 +847,10 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
         return NO;
     }
     if (timingCount == 1)
-        timings[0].decodeTimeStamp = CMTimeMake(_t->samples[first].decodeTime, (int32_t)_t->timescale);
+        timings[0].decodeTimeStamp = CMTimeMake(AVFSampleAt(_t, first).decodeTime, (int32_t)_t->timescale);
     else if (timingCount == sampleCount)
         for (CMItemCount i = 0; i < timingCount && first + (size_t)i < _t->sampleCount; i++)
-            timings[i].decodeTimeStamp = CMTimeMake(_t->samples[first + (size_t)i].decodeTime, (int32_t)_t->timescale);
+            timings[i].decodeTimeStamp = CMTimeMake(AVFSampleAt(_t, first + (size_t)i).decodeTime, (int32_t)_t->timescale);
 
     size_t size = CMSampleBufferGetSampleSize(stored, 0);
     CMSampleBufferRef sampleReference = NULL;
@@ -818,12 +862,12 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
         [_reader performSelector:@selector(_finchFailWithError:) withObject:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
         return NO;
     }
-    uint16_t other = _t->samples[first].file;
+    uint16_t other = AVFSampleAt(_t, first).file;
     if (other && other <= _t->files.count && _t->files[other - 1u]->url)
         url = _t->files[other - 1u]->url;
     CMSetAttachment(sampleReference, kCMSampleBufferAttachmentKey_SampleReferenceURL, (__bridge CFURLRef)url,
                     kCMAttachmentMode_ShouldPropagate);
-    NSNumber *offset = @(_t->samples[first].offset);
+    NSNumber *offset = @(AVFSampleAt(_t, first).offset);
     CMSetAttachment(sampleReference, kCMSampleBufferAttachmentKey_SampleReferenceByteOffset, (__bridge CFNumberRef)offset,
                     kCMAttachmentMode_ShouldPropagate);
     CFRelease(stored);

@@ -175,7 +175,7 @@ asset_keys(void)
 - (BOOL)requiresFrameReordering
 {
     for (size_t i = 0; i < _ftrack->sampleCount; i++)
-        if (_ftrack->samples[i].compositionOffset)
+        if (AVFSampleAt(_ftrack, i).compositionOffset)
             return YES;
     return NO;
 }
@@ -208,11 +208,13 @@ asset_keys(void)
 - (float)nominalFrameRate
 {
     double secs = [self _finchMediaSeconds];
-    return secs > 0 ? (float)(_ftrack->sampleCount / secs) : 0;
+    return secs > 0 && !_ftrack->soundFile ? (float)(_ftrack->sampleCount / secs) : 0;
 }
 
 - (float)estimatedDataRate
 {
+    if (_ftrack->dataRate > 0)
+        return _ftrack->dataRate;
     double secs = [self _finchMediaSeconds];
     return secs > 0 ? (float)(_ftrack->totalBytes * 8 / secs) : 0;
 }
@@ -223,8 +225,8 @@ asset_keys(void)
         return kCMTimeInvalid;
     uint32_t m = UINT32_MAX;
     for (size_t i = 0; i < _ftrack->sampleCount; i++)
-        if (_ftrack->samples[i].duration && _ftrack->samples[i].duration < m)
-            m = _ftrack->samples[i].duration;
+        if (AVFSampleAt(_ftrack, i).duration && AVFSampleAt(_ftrack, i).duration < m)
+            m = AVFSampleAt(_ftrack, i).duration;
     return m == UINT32_MAX ? kCMTimeInvalid : CMTimeMake(m, (int32_t)_ftrack->timescale);
 }
 
@@ -238,9 +240,10 @@ asset_keys(void)
         return out;
     }
     int64_t at = 0;
+    BOOL made = _ftrack->soundFile || _ftrack->gapless; /* (not a movie's edit) */
     for (size_t i = 0; i < _ftrack->editCount; i++) {
         AVFEdit e = _ftrack->edits[i];
-        CMTimeRange target = CMTimeRangeMake(CMTimeMake(at, (int32_t)ts), CMTimeMake(e.duration, (int32_t)ts));
+        CMTimeRange target = CMTimeRangeMake(made ? kCMTimeZero : CMTimeMake(at, (int32_t)ts), CMTimeMake(e.duration, (int32_t)ts));
         AVAssetTrackSegment *s;
         if (e.mediaTime < 0) {
             s = [[AVAssetTrackSegment alloc] initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(kCMTimeInvalid, target.duration), target}
@@ -251,7 +254,7 @@ asset_keys(void)
                 : fabs(played - round(played)) < 1e-6 * MAX(1, played) ? CMTimeMake(llround(played), (int32_t)ts)
                 : CMTimeMultiplyByFloat64(target.duration, e.rate);
             s = [[AVAssetTrackSegment alloc]
-                initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(CMTimeMake(e.mediaTime, (int32_t)_ftrack->timescale), d), target}
+                initWithFinchMapping:(CMTimeMapping){CMTimeRangeMake(made && !e.mediaTime ? kCMTimeZero : CMTimeMake(e.mediaTime, (int32_t)_ftrack->timescale), d), target}
                                empty:NO];
         }
         [out addObject:s];
@@ -603,6 +606,16 @@ asset_keys(void)
 
 @end
 
+static NSString *
+format_of_key_space(NSString *space)
+{
+    return [space isEqualToString:AVMetadataKeySpaceQuickTimeMetadata] ? AVMetadataFormatQuickTimeMetadata
+         : [space isEqualToString:AVMetadataKeySpaceID3]               ? AVMetadataFormatID3Metadata
+         : [@[ AVMetadataKeySpaceiTunes, @"itlk" ] containsObject:space] ? AVMetadataFormatiTunesMetadata
+         : [space isEqualToString:@"vorb"]                             ? @"org.xiph.vorbis-comment"
+                                                                       : AVMetadataFormatUnknown;
+}
+
 @implementation AVURLAsset {
     NSURL *_URL;
     NSDictionary *_options;
@@ -686,15 +699,19 @@ asset_keys(void)
         NSError *ioError = nil;
         NSData *data = _URL.isFileURL ? [NSData dataWithContentsOfURL:_URL options:NSDataReadingMappedIfSafe error:&ioError] : nil;
         if (!data) {
+            if (AVFIsSoundFileExtension(_URL.pathExtension) && [ioError.domain isEqualToString:NSCocoaErrorDomain] && ioError.code == NSFileReadNoSuchFileError)
+                ioError = [NSError errorWithDomain:NSOSStatusErrorDomain code:-17913 userInfo:nil];
             _error = AVFError(AVErrorUnknown, ioError ?: [NSError errorWithDomain:NSOSStatusErrorDomain code:-12935 userInfo:nil]);
             _tracks = @[];
             _metadata = @[];
             return;
         }
         NSError *parseError = nil;
-        _movie = [AVFMovie movieWithData:data URL:_URL error:&parseError];
+        BOOL sound = AVFIsSoundFileExtension(_URL.pathExtension);
+        _movie = sound ? [AVFMovie movieWithSoundFile:data URL:_URL precise:[_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] error:&parseError]
+                       : [AVFMovie movieWithData:data URL:_URL error:&parseError];
         if (!_movie) {
-            _error = AVFError(-11829, parseError);
+            _error = AVFError(!sound ? -11829 : parseError.code == -12873 ? AVErrorFailedToLoadMediaData : AVErrorUnknown, parseError);
             _tracks = @[];
             _metadata = @[];
             return;
@@ -724,6 +741,28 @@ asset_keys(void)
     return _error;
 }
 
+/* A property that was asked for is loaded from then on; one worked out from others loads only itself. */
+- (void)_finchAsked:(NSString *)key keeping:(NSSet *)before
+{
+    @synchronized(self) {
+        if (before)
+            [_loadedKeys setSet:before];
+        [_loadedKeys addObject:key];
+    }
+}
+
+- (NSSet *)_finchLoadedKeys
+{
+    @synchronized(self) {
+        return [_loadedKeys copy];
+    }
+}
+
+- (CMTime)overallDurationHint
+{
+    return AVFIsSoundFileExtension(_URL.pathExtension) ? kCMTimeZero : kCMTimeInvalid;
+}
+
 - (NSArray<AVAssetVariant *> *)variants { return @[]; }
 
 - (AVAssetTrack *)compatibleTrackForCompositionTrack:(AVCompositionTrack *)compositionTrack
@@ -750,19 +789,21 @@ asset_keys(void)
 
 - (CMTime)duration
 {
+    [self _finchAsked:@"duration" keeping:nil];
     AVFMovie *m = [self _finchMovie];
     return m && m->timescale ? CMTimeMake((int64_t)m->duration, (int32_t)m->timescale) : kCMTimeZero;
 }
 
 - (NSArray<AVAssetTrack *> *)tracks
 {
+    [self _finchAsked:@"tracks" keeping:nil];
     [self _finchRead];
     return _tracks;
 }
 
-- (float)preferredRate { AVFMovie *m = [self _finchMovie]; return m ? (float)m->rate : 1; }
-- (float)preferredVolume { AVFMovie *m = [self _finchMovie]; return m ? m->volume : 1; }
-- (CGAffineTransform)preferredTransform { AVFMovie *m = [self _finchMovie]; return m ? m->matrix : CGAffineTransformIdentity; }
+- (float)preferredRate { [self _finchAsked:@"preferredRate" keeping:nil]; AVFMovie *m = [self _finchMovie]; return m ? (float)m->rate : 1; }
+- (float)preferredVolume { [self _finchAsked:@"preferredVolume" keeping:nil]; AVFMovie *m = [self _finchMovie]; return m ? m->volume : 1; }
+- (CGAffineTransform)preferredTransform { [self _finchAsked:@"preferredTransform" keeping:nil]; AVFMovie *m = [self _finchMovie]; return m ? m->matrix : CGAffineTransformIdentity; }
 
 - (CGSize)naturalSize
 {
@@ -774,11 +815,14 @@ asset_keys(void)
 
 - (BOOL)providesPreciseDurationAndTiming
 {
-    return [_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] || [self _finchMovie] != nil;
+    [self _finchAsked:@"providesPreciseDurationAndTiming" keeping:nil];
+    AVFMovie *movie = [self _finchMovie];
+    return movie && movie->soundFile ? movie->precise : [_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] || movie != nil;
 }
 
-- (BOOL)_finchUsable
+- (BOOL)_finchUsable:(NSString *)key
 {
+    [self _finchAsked:key keeping:nil];
     [self _finchRead];
     for (AVAssetTrack *t in _tracks)
         if (t.playable)
@@ -786,27 +830,48 @@ asset_keys(void)
     return NO;
 }
 
-- (BOOL)isPlayable { return [self _finchUsable]; }
-- (BOOL)isReadable { return [self _finchUsable]; }
-- (BOOL)isExportable { return [self _finchUsable]; }
-- (BOOL)isComposable { return [self _finchUsable]; }
-- (BOOL)isCompatibleWithAirPlayVideo { return [self _finchUsable]; }
-- (BOOL)isCompatibleWithSavedPhotosAlbum { return [self _finchUsable]; }
+- (BOOL)isPlayable { return [self _finchUsable:@"playable"]; }
+- (BOOL)isReadable { return [self _finchUsable:@"readable"]; }
+- (BOOL)isExportable { return [self _finchUsable:@"exportable"]; }
+- (BOOL)isComposable { return [self _finchUsable:@"composable"]; }
+- (BOOL)isCompatibleWithAirPlayVideo { return [self _finchUsable:@"compatibleWithAirPlayVideo"]; }
+- (BOOL)isCompatibleWithSavedPhotosAlbum { return [self _finchUsable:@"compatibleWithSavedPhotosAlbum"]; }
 
 - (NSArray<AVMetadataItem *> *)metadata
 {
+    [self _finchAsked:@"metadata" keeping:nil];
+    [self _finchAsked:@"availableMetadataFormats" keeping:nil];
     [self _finchRead];
     return _metadata;
 }
 
+- (NSArray<AVMetadataItem *> *)commonMetadata
+{
+    NSSet *before = [self _finchLoadedKeys];
+    NSArray *items = [super commonMetadata];
+    [self _finchAsked:@"commonMetadata" keeping:before];
+    return items;
+}
+
+- (NSString *)lyrics
+{
+    NSSet *before = [self _finchLoadedKeys];
+    [self _finchRead];
+    NSString *words = [super lyrics];
+    [self _finchAsked:@"lyrics" keeping:before];
+    return words;
+}
+
 - (NSArray<AVMetadataFormat> *)availableMetadataFormats
 {
+    [self _finchAsked:@"metadata" keeping:nil];
+    [self _finchAsked:@"availableMetadataFormats" keeping:nil];
     [self _finchRead];
     NSMutableArray *formats = [NSMutableArray array];
-    if ([_movie->userData count])
+    if (_movie && _movie->userData.count)
         [formats addObject:AVMetadataFormatQuickTimeUserData];
-    for (AVFMetadataEntry *e in _movie->metadata) {
-        NSString *f = [e->keySpace isEqualToString:@"mdta"] ? AVMetadataFormatQuickTimeMetadata : AVMetadataFormatiTunesMetadata;
+    for (AVFMetadataEntry *e in _movie ? _movie->metadata : nil) {
+        NSString *f = format_of_key_space(e->keySpace);
         if (![formats containsObject:f])
             [formats addObject:f];
     }
@@ -817,19 +882,27 @@ asset_keys(void)
 {
     NSString *space = [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? AVMetadataKeySpaceQuickTimeUserData
                       : [format isEqualToString:AVMetadataFormatQuickTimeMetadata] ? AVMetadataKeySpaceQuickTimeMetadata
-                      : [format isEqualToString:AVMetadataFormatiTunesMetadata]    ? AVMetadataKeySpaceiTunes
                                                                                     : nil;
     NSMutableArray *out = [NSMutableArray array];
     for (AVMetadataItem *m in [self metadata])
-        if ([m.keySpace isEqualToString:space])
+        if (space ? [m.keySpace isEqualToString:space] : ![m.keySpace isEqualToString:AVMetadataKeySpaceQuickTimeUserData] &&
+                                                             [format_of_key_space(m.keySpace) isEqualToString:format])
             [out addObject:m];
     return out;
 }
 
 - (AVMetadataItem *)creationDate
 {
+    NSSet *before = [self _finchLoadedKeys];
+    AVMetadataItem *date = [self _finchCreationDate];
+    [self _finchAsked:@"creationDate" keeping:before];
+    return date;
+}
+
+- (AVMetadataItem *)_finchCreationDate
+{
     AVFMovie *m = [self _finchMovie];
-    if (!m)
+    if (!m || m->soundFile)
         return nil;
     for (AVMetadataItem *item in [self commonMetadata])
         if ([item.commonKey isEqualToString:AVMetadataCommonKeyCreationDate]) {
@@ -856,7 +929,7 @@ asset_keys(void)
         if (![_loadedKeys containsObject:key])
             return AVKeyValueStatusUnknown;
     }
-    if (_error && [asset_keys() containsObject:key]) {
+    if (_error && [asset_keys() containsObject:key] && ![key isEqualToString:@"playable"]) { /* (that is known: it isn't) */
         if (outError)
             *outError = _error;
         return AVKeyValueStatusFailed;

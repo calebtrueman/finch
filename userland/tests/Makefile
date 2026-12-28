@@ -1806,6 +1806,16 @@ $(OUT)/finch-audiocodec-test: audiocodec-test.c audiocodec-mp3.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework AudioToolbox -framework CoreFoundation
 
+all: $(OUT)/finch-audiofile-ima-test
+$(OUT)/finch-audiofile-ima-test: audiofile-ima-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
+
+all: $(OUT)/finch-avsoundfile-test
+$(OUT)/finch-avsoundfile-test: avsoundfile-test.m avsoundfile.h audiocodec-he.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
+
 all: $(OUT)/finch-audiocodec-he-test
 $(OUT)/finch-audiocodec-he-test: audiocodec-he-test.c audiocodec-he.h
 	@mkdir -p $(OUT)

@@ -147,6 +147,14 @@ read_matrix(const uint8_t *m)
 /* Macintosh language codes, as QuickTime's user data and old 'mdhd's give them. */
 static NSString *packed_language(uint32_t v);
 
+/* The text of a part ('mean' or 'name') of an iTunes item with a name of its own. */
+static NSString *
+freeform_part(Span item, uint32_t type)
+{
+    Span part;
+    return find_box(item, type, &part) && part.n > 4 ? [[NSString alloc] initWithBytes:part.p + 4 length:part.n - 4 encoding:NSUTF8StringEncoding] : nil;
+}
+
 static NSString *
 mac_language(uint32_t code)
 {
@@ -354,6 +362,13 @@ read_meta(Span m, NSMutableArray<AVFMetadataEntry *> *out)
             } else {
                 e->keySpace = @"itsk";
                 e->key = @((int32_t)type);
+                NSString *mean = freeform_part(item, 'mean'), *name = freeform_part(item, 'name');
+                if (type == '----' && mean && name) { /* (one with a name of its own) */
+                    e->keySpace = @"itlk";
+                    e->key = [NSString stringWithFormat:@"%@.%@", mean, name];
+                }
+                if (data.n >= 4)
+                    e->extra = @{@"dataType" : @(be32(data.p) & 0xFFFFFF), @"dataTypeNamespace" : @"com.apple.itunes"};
             }
             if (e->value)
                 [out addObject:e];
@@ -625,6 +640,8 @@ read_track(Span trak, bool quickTime, NSURL *url)
                 t->mediaDuration = be32(mdhd.p + 16);
                 t->language = packed_language(be16(mdhd.p + 20));
             }
+            if (!quickTime && !be16(mdhd.p + (mdhd.p[0] == 1 && mdhd.n >= 36 ? 32 : 20)))
+                t->language = @"und"; /* (0 is English only where Macintosh codes are) */
         }
         if (find_box(mdia, 'hdlr', &hdlr) && hdlr.n >= 12)
             t->handler = be32(hdlr.p + 8);
@@ -666,8 +683,14 @@ read_track(Span trak, bool quickTime, NSURL *url)
                     if (kind == 'gmhd' || kind == 'nmhd' || kind == 'sthd' || kind == 'hmhd')
                         t->mediaHeader = [NSData dataWithBytes:body.p - 8 length:body.n + 8];
             }
-            if (find_box(minf, 'stbl', &stbl))
+            if (find_box(minf, 'stbl', &stbl)) {
+                Span groups = stbl, group;
+                uint32_t kind;
+                while (next_box(&groups, &kind, &group))
+                    if (kind == 'sgpd' && group.n >= 8 && be32(group.p + 4) == 'roll')
+                        t->hasRollGroups = YES;
                 read_sample_table(t, stbl, quickTime, files.bytes, fileCount);
+            }
         }
     }
     Span tapt, aperture, tmeta;
@@ -683,6 +706,31 @@ read_track(Span trak, bool quickTime, NSURL *url)
     if (find_box(trak, 'udta', &udta))
         read_udta(udta, t->userData);
     return t;
+}
+
+/* iTunes' note of the frames an encoder put before and after the sound, for files without an edit that says so. */
+static void
+read_gapless(AVFMovie *m, AVFTrack *t)
+{
+    if (t->handler != 'soun' || t->editCount || !t->timescale || !m->timescale)
+        return;
+    for (AVFMetadataEntry *e in m->metadata) {
+        unsigned zero, priming, remainder;
+        unsigned long long valid;
+        if (![e->key isEqual:@"com.apple.iTunes.iTunSMPB"] || ![e->value isKindOfClass:NSString.class])
+            continue;
+        if (sscanf([e->value UTF8String], " %x %x %x %llx", &zero, &priming, &remainder, &valid) != 4 || !valid ||
+            priming > t->mediaDuration || valid > t->mediaDuration - priming)
+            return;
+        uint64_t lasts = (uint64_t)llround((double)valid * m->timescale / t->timescale);
+        free(t->edits);
+        t->edits = calloc(1, sizeof *t->edits);
+        t->edits[0] = (AVFEdit){(int64_t)lasts, priming, 1};
+        t->editCount = 1;
+        t->gapless = YES;
+        t->duration = m->duration = lasts;
+        return;
+    }
 }
 
 @implementation AVFMovie
@@ -756,6 +804,8 @@ read_track(Span trak, bool quickTime, NSURL *url)
     }
     if (find_box(moov, 'meta', &meta))
         read_meta(meta, m->metadata);
+    if (m->tracks.count == 1)
+        read_gapless(m, m->tracks[0]);
     (void)fixed0230;
     return m;
 }

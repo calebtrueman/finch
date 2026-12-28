@@ -27,6 +27,12 @@ typedef struct {
     uint16_t file;         /* 0: the movie's own data; else 1 + the index in the track's files */
 } AVFSample;
 
+/* Samples all alike, one after another (a sound file's frames): too many to list. */
+typedef struct {
+    uint64_t offset;
+    uint32_t size, duration, perChunk;
+} AVFRun;
+
 /* Another file that a track's samples are in. */
 @interface AVFMediaFile : NSObject {
 @public
@@ -53,6 +59,7 @@ typedef struct {
     id value;              /* NSString, NSData, NSNumber */
     NSString *dataType;    /* a CoreMedia metadata base data type, or nil */
     NSString *language;    /* an ISO 639 code or locale identifier, or nil */
+    NSDictionary *extra;   /* its extra attributes, or nil */
 }
 @end
 
@@ -75,13 +82,18 @@ typedef struct {
     NSURL *url;            /* where the movie's own data is, or nil */
     NSMutableArray<AVFMediaFile *> *files;
     CGSize cleanAperture, productionAperture, encodedPixels; /* 'tapt', or zero */
-    AVFSample *samples;
+    AVFSample *samples;    /* NULL in a track of a run: AVFSampleAt reads both */
+    AVFRun run;
     size_t sampleCount;
     size_t sampleRoom;     /* (a movie that is edited: how many fit) */
     uint32_t lastChunk;
     NSMutableArray<NSData *> *oldSamples; /* outgrown, and maybe still being read */
     uint64_t totalBytes;
     BOOL hasDependencies;  /* the samples' dependencies are in the file */
+    BOOL hasRollGroups;    /* and how many packets its decoder needs to start */
+    BOOL soundFile, readsWhole, endsEmpty; /* of a sound file (AVFSoundFile.m): reading isn't cut to the edit; ends in an empty marker */
+    float dataRate;        /* what a stream's first frame says; else 0 */
+    BOOL gapless;          /* its edit is iTunes' note of the frames an encoder added */
     AVFEdit *edits;
     size_t editCount;
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
@@ -105,12 +117,22 @@ typedef struct {
     CGAffineTransform matrix;
     NSMutableArray<AVFTrack *> *tracks;
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
+    BOOL soundFile;        /* not a movie: a file of sound (AVFSoundFile.m) */
+    BOOL precise;          /* and its times are exact */
 }
 /* Read from the file's bytes; nil, with *error, if they aren't a movie. */
 + (instancetype)movieWithData:(NSData *)data error:(NSError **)error;
 /* From a file, whose references to others may be relative to it. */
 + (instancetype)movieWithData:(NSData *)data URL:(NSURL *)url error:(NSError **)error;
 @end
+
+@interface AVFMovie (SoundFile)
++ (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url precise:(BOOL)precise error:(NSError **)error;
+@end
+/* Whether files with an extension are read as sound files (whatever they hold). */
+BOOL AVFIsSoundFileExtension(NSString *extension);
+
+AVFSample AVFSampleAt(const AVFTrack *track, size_t index);
 
 /* A 'ftyp' and 'moov' for a movie (AVFMovieHeader.m), for a file at a URL (nil: for none, so that
    everything is a reference). ISO movies can't refer to other files. nil: it can't be written. */
