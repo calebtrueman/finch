@@ -680,7 +680,9 @@ badge_size(NSItemBadge *badge)
 
 #pragma mark - FinchToolbarView
 
-@implementation FinchToolbarView
+@implementation FinchToolbarView {
+    NSRect _titleRect;  /* the window's title, in a unified toolbar */
+}
 
 - (BOOL)isFlipped { return YES; }
 
@@ -712,6 +714,15 @@ natural_width(NSToolbarItem *i)
     return MAX(w, 32);
 }
 
+static NSDictionary *
+window_title_attributes(BOOL key)
+{
+    NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [p setLineBreakMode:NSLineBreakByTruncatingTail];
+    return @{NSFontAttributeName : [NSFont titleBarFontOfSize:0], NSParagraphStyleAttributeName : p,
+             NSForegroundColorAttributeName : key ? [NSColor labelColor] : [NSColor secondaryLabelColor]};
+}
+
 - (void)layout
 {
     /* the engine's frames first, then the items' places over them: placed after, the engine
@@ -727,7 +738,16 @@ natural_width(NSToolbarItem *i)
     }
     CGFloat spare = MAX(0, [self bounds].size.width - 16 - fixed);
     CGFloat x = 8;
+    /* the window's title, when the toolbar shares its band: as wide as it needs, or as there's room for */
+    NSString *title = [[self window] _finchToolbarTitle];
+    CGFloat titleWidth = [title length] ? MIN(spare, ceil([title sizeWithAttributes:window_title_attributes(YES)].width) + 16) : 0;
+    _titleRect = NSZeroRect;
+    spare -= titleWidth;
     for (NSToolbarItem *i in items) {
+        if (titleWidth && NSIsEmptyRect(_titleRect) && ![i isNavigational]) {
+            _titleRect = NSMakeRect(x, floor([self bounds].size.height / 2) - 9, titleWidth, 18);
+            x += titleWidth;
+        }
         CGFloat w = natural_width(i);
         if ([[i itemIdentifier] isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] && flexible)
             w = floor(spare / flexible);
@@ -764,6 +784,8 @@ natural_width(NSToolbarItem *i)
         }
         x += w + 8;
     }
+    if (titleWidth && NSIsEmptyRect(_titleRect))
+        _titleRect = NSMakeRect(x, floor([self bounds].size.height / 2) - 9, titleWidth, 18);
     NSArray *subviews = [[self subviews] copy];
     for (NSView *subview in subviews) {
         if (![subview isKindOfClass:[FinchToolbarBadgeView class]])
@@ -779,6 +801,9 @@ natural_width(NSToolbarItem *i)
 - (void)drawRect:(NSRect)dirty
 {
     [self layout];
+    if (!NSIsEmptyRect(_titleRect))
+        [[[self window] _finchToolbarTitle] drawInRect:NSInsetRect(_titleRect, 4, 0)
+                                        withAttributes:window_title_attributes([[self window] isKeyWindow])];
     for (NSToolbarItem *i in [_toolbar visibleItems]) {
         if (is_space(i) || [i view])
             continue;

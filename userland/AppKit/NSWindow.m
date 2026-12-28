@@ -96,6 +96,15 @@ visible_chrome_height(NSWindow *w)
     return with_toolbar(w, bar_height([w styleMask]));
 }
 
+/* The height the window controls are in the middle of: the title bar's, or the whole band a
+   unified toolbar shares with them. */
+static CGFloat
+controls_height(NSWindow *w)
+{
+    CGFloat t = bar_height([w styleMask]);
+    return t && unified_toolbar(w) ? visible_chrome_height(w) : t;
+}
+
 static CFMutableArrayRef all_windows;  /* not retaining; in creation order */
 
 #pragma mark - The frame view
@@ -287,7 +296,7 @@ edited_in_title(NSWindow *w)
             CGContextFillRect(cg, CGRectMake(0, NSMaxY(b) - mark, b.size.width, mark));
         }
         if (!bare)
-            draw_fieldwork_controls(cg, b, t, key, enabled, _pressed, [w isDocumentEdited] && !edited_in_title(w));
+            draw_fieldwork_controls(cg, b, controls_height(w), key, enabled, _pressed, [w isDocumentEdited] && !edited_in_title(w));
     } else {
         if (![w titlebarAppearsTransparent]) {
             CGContextSetRGBFillColor(cg, key ? 0.965 : 0.945, key ? 0.965 : 0.945, key ? 0.965 : 0.945, 1);
@@ -297,14 +306,15 @@ edited_in_title(NSWindow *w)
         }
         static const CGFloat colours[3][3] = {{0.93, 0.33, 0.30}, {0.96, 0.73, 0.22}, {0.30, 0.76, 0.33}};
         for (int i = 0; i < 3 && !bare; i++) {
-            NSRect r = button_rect(i, b, t);
+            NSRect r = button_rect(i, b, controls_height(w));
             if (enabled[i] && key)
                 fill_circle(cg, r, colours[i][0], colours[i][1], colours[i][2], _pressed == i ? 0.8 : 1);
             else
                 fill_circle(cg, r, 0.82, 0.82, 0.82, 1);
         }
     }
-    NSString *title = [w titleVisibility] == NSWindowTitleHidden ? nil : [w title];
+    /* (a unified toolbar has the title among its items: NSToolbar.m) */
+    NSString *title = [w titleVisibility] == NSWindowTitleHidden || unified_toolbar(w) ? nil : [w title];
     if ([title length]) {
         id font = [(id)FINCH_CLASS(NSFont) respondsToSelector:@selector(titleBarFontOfSize:)]
                       ? [(id)FINCH_CLASS(NSFont) titleBarFontOfSize:0]
@@ -343,6 +353,7 @@ edited_in_title(NSWindow *w)
     CGFloat t = bar_height([w styleMask]);
     if (t == 0)
         return -1;
+    t = controls_height(w);
     for (int i = 0; i < 3; i++)
         if (NSPointInRect(p, NSInsetRect(button_rect(i, [self bounds], t), -2, -2)))
             return i;
@@ -1145,6 +1156,17 @@ check_chrome(NSWindow *w, NSRect *last)
         [_frameView setNeedsDisplayInRect:NSMakeRect(0, _frame.size.height - bar_height(_style),
                                                      _frame.size.width, bar_height(_style))];
     [_titlebarView setNeedsDisplay:YES];
+    if (unified_toolbar(self))
+        [[_toolbar _finchView] setNeedsLayout:YES];
+    [_toolbar _finchChanged];
+}
+
+/* What a unified toolbar shows of the title, after the items that navigate; nil: nothing. */
+- (NSString *)_finchToolbarTitle
+{
+    if (!unified_toolbar(self) || [self titleVisibility] == NSWindowTitleHidden || !bar_height(_style))
+        return nil;
+    return edited_in_title(self) ? [[self title] stringByAppendingString:@" \u2014 Edited"] : [self title];
 }
 
 - (NSString *)subtitle { return @""; }

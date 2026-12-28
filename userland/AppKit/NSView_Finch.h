@@ -23,6 +23,7 @@
 
 @interface NSWindow (FinchToolbar)
 - (void)_finchToolbarChanged;
+- (NSString *)_finchToolbarTitle; /* what a unified toolbar shows of the title, or nil */
 @end
 
 @interface NSToolbar (Finch)
