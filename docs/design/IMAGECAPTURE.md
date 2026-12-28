@@ -59,8 +59,27 @@ after Cocoa.
   "No Devices" placeholder (Apple's is a source-list table). The camera and
   scanner views keep their properties with Apple's defaults, including the
   private ones Image Capture sets (`setAux*Control:`, the scan-panel options).
-  They draw an empty list and nothing respectively. The image browser, image
-  view, picture taker, slideshow and filter UI come later.
+  They draw an empty list and nothing respectively.
+
+## ImageKit's other views
+
+One file each in `userland/Quartz/ImageKit`, whose heads list the differences and what is open.
+
+- `IKImageView`: zoom, fit, turns and flips, panning, selection and cropping (with undo), files dropped, copied and
+  pasted, overlay layers. The annotation tool is only a mode; the elliptic and lasso selections give rectangles, as
+  on macOS. `crop:` crashes on macOS in a view that was never shown; here it crops.
+- `IKImageBrowserView` with `IKImageBrowserCell`: the grid with macOS's metrics, cell styles, groups that fold,
+  selection by mouse and keys, reordering and dropping, Quick Look, bindings, thumbnails read in the background.
+  Films and Quartz compositions show their icon. The layers a cell gives are drawn into the view: animations in them
+  don't run.
+- `IKFilterUIView` and `-[CIFilter viewForUIConfiguration:excludedKeys:]`: a control for each input, bound to the
+  filter, at macOS's places. `IKFilterBrowserPanel` and its view choose a filter; collections of the user's own are
+  left out.
+- `IKImageEditPanel`, `IKSlideshow` and `IKPictureTaker`: macOS's defaults, options and calls, with Finch's own
+  controls. The picture taker can't take pictures: there is no camera yet.
+
+`finch-imagekit-views-test` prints positions, states and events in all of them, the same on Apple's and Finch's. It
+never runs the slide show or the picture taker, which would take the screen and ask for the camera.
 
 ## Testing
 
@@ -103,7 +122,6 @@ remains unverified; the VM result above covers the framework comparison test.
 
 Real cameras and scanners still need device modules and an agent. Without
 them, browsing stays empty, and import and scan requests cannot succeed.
-ImageKit's general image browser, image view, picture taker, slideshow and
-filter UI remain unfinished. AppKit also lacks Apple's unified toolbar style
+AppKit also lacks Apple's unified toolbar style
 with the title and items in one row. See `docs/design/APPKIT.md` for the window
 and toolbar details.

@@ -13,9 +13,8 @@
 # for that framework.
 #
 # ImageKit (ImageKit/): the device views Image Capture is built from
-# (IKDeviceBrowserView, IKCameraDeviceView, IKScannerDeviceView) and every
-# ImageKit string constant. The image browser, image view, picture taker,
-# slideshow and filter UI classes come later.
+# (IKDeviceBrowserView, IKCameraDeviceView, IKScannerDeviceView), the image view and browser,
+# the filter views, slide show, picture taker and edit panel, and every string constant.
 #
 # Linked as Apple ships them: Versions/A, Quartz and ImageKit current and
 # compatibility version 1.
@@ -43,8 +42,9 @@ LDFLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -dynamicl
 
 log "compiling ImageKit"
 rm -rf "${OBJ}" && mkdir -p "${OBJ}"
+# (the headers have __weak instance variables, and most of ImageKit is deprecated)
 for f in "${HERE}"/ImageKit/*.m; do
-    "${CC}" "${CFLAGS[@]}" -c "$f" -o "${OBJ}/$(basename "${f%.m}").o"
+    "${CC}" "${CFLAGS[@]}" -fobjc-weak -Wno-deprecated-declarations -c "$f" -o "${OBJ}/$(basename "${f%.m}").o"
 done
 
 log "linking ImageKit"
@@ -54,6 +54,7 @@ mkdir -p "${IK}/Versions/A"
     -install_name /System/Library/Frameworks/Quartz.framework/Versions/A/Frameworks/ImageKit.framework/Versions/A/ImageKit \
     -current_version 1 -compatibility_version 1 "${OBJ}"/*.o -o "${IK}/Versions/A/ImageKit" \
     -framework AppKit -framework Foundation -framework CoreFoundation -framework CoreGraphics \
+    -framework QuartzCore -framework CoreImage -framework QuickLookUI -framework PDFKit \
     -framework ImageCaptureCore -framework ImageIO -framework UniformTypeIdentifiers -lobjc
 ln -sfn A "${IK}/Versions/Current"
 ln -sfn Versions/Current/ImageKit "${IK}/ImageKit"

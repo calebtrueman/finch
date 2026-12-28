@@ -1342,6 +1342,11 @@ $(OUT)/finch-imagekit-test: imagekit-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework Quartz -framework ImageCaptureCore -framework ICADevices
 
+# ImageKit's views and panels (diff Apple's run and Finch's but the first line).
+$(OUT)/finch-imagekit-views-test: imagekit-views-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework Quartz -framework CoreImage -framework ImageIO
+
 # NSSplitView and NSTabView (diff Apple's run and Finch's).
 $(OUT)/finch-appkit-containers-test: appkit-containers-test.m
 	@mkdir -p $(OUT)
