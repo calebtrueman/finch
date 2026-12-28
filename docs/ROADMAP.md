@@ -111,7 +111,7 @@ single apps.
   - [ ] A trust service, so that ordinary sites load
   - [ ] Downloads, media and printing in pages; WebGL and WebRTC
 - **Not started, by how much apps want them:** MapKit, EventKit, Photos, StoreKit's
-  larger part, MetricKit, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
+  larger part, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
   MusicKit, Create ML, Matter.
 
 ### Apps

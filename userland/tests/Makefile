@@ -1400,6 +1400,11 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
+all: $(OUT)/finch-metrickit-test
+$(OUT)/finch-metrickit-test: metrickit-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework Foundation -framework MetricKit
+
 # (gamekit-test loads GameKit itself, once it is sealed)
 all: $(OUT)/finch-gamekit-test $(OUT)/finch-gamekit-signedout-test
 $(OUT)/finch-gamekit-test: gamekit-test.m

@@ -2,7 +2,7 @@
 
 These images cover app imports that Finch previously could not load at all. Each build uses declarations from the macOS SDK at compile time. Finch does not ship those headers or Apple's binaries.
 
-The API coverage tool finds 1,107 of 1,832 items across the eight images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
+The API coverage tool finds 1,107 of 1,832 items across the first eight images. That count records names and selectors found in the images; the host comparisons below check behavior for the cases they exercise.
 
 | Image | Present | Main behavior checked |
 |---|---:|---|
@@ -13,6 +13,7 @@ The API coverage tool finds 1,107 of 1,832 items across the eight images. That c
 | CryptoTokenKit | 154 / 221 | BER, Simple, and Compact TLV records, token values, and PIN formatting |
 | WidgetKit | 99 / 272 | Timeline values, rendering modes, no-host results, and push info |
 | Symbols | 272 / 276 | Every effect, transition and option: contents, equality, archives, and both languages' forms |
+| MetricKit | all public classes and functions | Payloads and diagnostics read from archives: values, dictionaries, JSON, their own archives; launch tasks; no payloads |
 | DataDetection | 123 / 123 | Everything but payment identifiers: places, contents, labels |
 
 ## MediaPlayer
@@ -65,8 +66,14 @@ Open: payment identifiers are never found; days and months are read in English o
 
 It differs from Apple's where `NSDataDetector` does. Of phone numbers it misses seven-digit ones, many international ones ("+44 20 7946 0958") and runs of more than ten digits, and drops the "1-" before a number and an extension after it. The other way round, Apple's finds no phone numbers when only phone numbers, email addresses and links are asked for; Finch's does. A link ending in brackets loses its closing one. The kinds Apple keeps private (invitations, sign-in codes, identity numbers) are left out.
 
+## MetricKit
+
+Every payload, metric and diagnostic class holds what macOS's does, comes out of macOS's archives and writes the same ones, and tells itself as the same dictionary and JSON, down to the rounding and the odd cases (a histogram with an empty bucket in it is read as having none). `userland/MetricKit/MXPayloads.m` says in one table what each class holds and under which key.
+
+Finch measures nothing for apps, so there is nothing to report: `MXMetricManager` takes subscribers, never calls them, and has no past payloads. Launch tasks can be started, with macOS's limits and errors, but finishing one answers with an internal failure, as on macOS in a program whose launch isn't measured. macOS's "too late" is never answered. Signposts made with `mxSignpost` and the C macros are logged like others, without the resource use macOS adds to them.
+
 ## Tests
 
-`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, `widgetkit-test`, `symbol-effects-test`, `symbol-effects-swift-test` and `data-detection-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
+`tools/host-tests.sh` compares `media-player-test`, `media-accessibility-test`, `corebluetooth-test`, `libsandbox-test`, `cryptotokenkit-test`, `widgetkit-test`, `symbol-effects-test`, `symbol-effects-swift-test`, `metrickit-test` and `data-detection-test` with Apple's output. Finch-only tests check unsupported Bluetooth state and the empty token/slot state.
 
 The app sweep now finds no missing `libsandbox` or CryptoTokenKit imports. It still finds five apps looking for the separate iOS support copy of MediaPlayer and eight looking for the iOS support copy of WidgetKit; this build provides the regular macOS framework images. It also finds missing MediaPlayer symbols in Music (413 imports), MediaAccessibility symbols in Preview (2), and CoreBluetooth symbols in Find My and VoiceOver Utility (7 total).

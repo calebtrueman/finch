@@ -331,6 +331,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | AppIntents, _AppIntents_AppKit, _AppIntents_SwiftUI, Intents, RelevanceKit, ExtensionFoundation, WidgetKit | Finch | Apps describe and run their own actions; an app can be an extension, not host one ([design](design/APPINTENTS.md)) |
 | DataDetection, DataDetectorsCore | Finch | Links, dates, addresses, phone numbers, money, flights and parcels in text |
 | Contacts, ContactsUI, CoreSpotlight, LinkPresentation, CloudKit, StoreKit, GameKit ([design](design/GAMEKIT.md)), UserNotifications, CoreLocation, SafariServices | Finch | Local data where there is any; otherwise as a Mac without the service ([design](design/CONTACTS-SEARCH-LINKS.md)) |
+| MetricKit | Finch | Payloads and their archives; nothing is measured yet, so apps hear nothing ([design](design/SMALL-FRAMEWORKS.md)) |
 | CoreBluetooth, IOBluetooth, IOBluetoothUI, GameController, ForceFeedback, DiskArbitration | Finch | Answer as a Mac without the devices; disks mount |
 | IOKit, IOHIDLib | Apple's source | |
 | Small private frameworks that Apple's apps link: SmallPrivate, OnBoardingKit, Calculate, CalculateUI, ConsoleKit, OSAnalytics, CoreAnalytics, AOSKit, CoreSymbolication, MagnifierSupport, MobileAsset, FeatureFlags, RecapPerformanceTesting | Finch | Only what those apps call ([design](design/SMALL-FRAMEWORKS.md)) |
