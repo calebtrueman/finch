@@ -398,7 +398,7 @@ struct _FinchColorWell: NSViewRepresentable {
     var changed: (NSColor) -> Void
 
     func makeNSView(context: Context) -> NSColorWell {
-        let well = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 23))
+        let well = NSColorWell(frame: NSRect(x: 0, y: 0, width: 48, height: 24))
         well.target = context.coordinator
         well.action = #selector(Coordinator.changed(_:))
         return well
@@ -408,6 +408,8 @@ struct _FinchColorWell: NSViewRepresentable {
         context.coordinator.parent = self
         if well.color != color { well.color = color }
         well.supportsAlpha = supportsOpacity
+        let size = _finchControlSize(context.environment.controlSize)
+        if well.controlSize != size { well.controlSize = size }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -424,7 +426,6 @@ public struct ColorPicker<Label>: View where Label: View {
     var color: Binding<NSColor>
     var supportsOpacity: Bool
     var label: Label
-    @Environment(\.buttonSizing) private var sizing
 
     public init(selection: Binding<Color>, supportsOpacity: Bool = true, @ViewBuilder label: () -> Label) {
         color = Binding(get: { NSColor(selection.wrappedValue) }, set: { selection.wrappedValue = Color(nsColor: $0) })
@@ -443,7 +444,7 @@ public struct ColorPicker<Label>: View where Label: View {
     public var body: some View {
         _FinchLabeled(label) {
             _FinchColorWell(color: color.wrappedValue, supportsOpacity: supportsOpacity) { color.wrappedValue = $0 }
-                .frame(minWidth: 44, idealWidth: 44, maxWidth: sizing.isFlexible ? .infinity : 44, minHeight: 23, maxHeight: 23)
+                .modifier(_FinchControlSize(least: nil))
                 .alignmentGuide(.firstTextBaseline) { $0.height }
         }
     }

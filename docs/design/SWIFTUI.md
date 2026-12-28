@@ -247,7 +247,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     layer helper and style renderer had no paint path.
   - Lazy stacks (as the stacks they're lazy about) and lazy grids (a Layout sizing tracks
     as Apple's: fixed, then flexible and adaptive sharing the rest), GridItem and
-    PinnedScrollableViews. Every view is made; headers aren't pinned yet.
+    PinnedScrollableViews. Every view is made; a lazy stack's headers aren't pinned yet (a list's are).
   - `mask` (_MaskEffect, _MaskAlignmentEffect): the mask view is laid out in the content's
     frame and its display list masks the content's. Finch's AppKit now draws a view's mask
     view (and QuartzCore a layer's mask) as a destination-in layer, which they kept but
@@ -523,7 +523,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - Lists (`List.swift`): rows, insets, headers, footers, the lines between them and the column of
     icons are where Apple's are. A row's top inset is its bottom one too, and what is asked for
     the bottom changes nothing; the section separator modifiers change nothing. Both are so on
-    macOS. Headers aren't pinned, and the line under a pinned one isn't there.
+    macOS.
   - `formInsets`, `buttonSizing` and its older form, `interactiveDismissDisabled` (Escape leaves the
     sheet), and `scrollEdgeEffectStyle` with its modifiers: a hard edge has its background and line,
     a soft one isn't blurred. With a bar at the bottom only, Apple's scroll geometry has no
@@ -541,3 +541,20 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     content and world tracking, with `pose3D` and `selectionRay`; `LimitedAvailabilityConfiguration`;
     the private `SwiftUIGlue` classes. The coverage tool also counts CoreTransferable's and
     DeveloperToolsSupport's types as missing here, which are in those frameworks and re-exported.
+- 2026-12-28, control sizes, a list's headers and drops (`swiftui-forms-test`, `swiftui-list-test`):
+  - Control groups, segmented pickers, date pickers and colour wells have Apple's sizes at each
+    control size, from AppKit's own controls. Open, by up to 5 points: a mini or small segment with a
+    symbol in it, a mini one beside a much wider one, a mini date picker's label, and a control
+    group around a view that isn't a label.
+  - A header stays at the top of an inset, plain or bordered list while its section scrolls under it,
+    with the line under it, until the next one pushes it out. Headers and footers are in the middle
+    of at least 20 points with 4 over and under them (19 and none in a sidebar).
+  - A drop is before a row in its first quarter and after it in the rest, as in a table view. A header
+    or a row that takes no drops stands for the place before the row under it; the margin over the
+    first row and the space under the last are the end of the last collection. Not followed: in an
+    inset list with several sections Apple refuses drops between two sections and takes some over
+    the first header for the last section.
+  - What a control makes for each thing it is given has an id of a private type, so that a scroll
+    view's reader looking for a number finds the app's view.
+  - An enum's payload that isn't at the start of its type was compared at twice its offset
+    (Compute's layout descriptors), which read past it: lists crashed now and then.

@@ -235,7 +235,7 @@ struct _FinchPages: View {
     var body: some View {
         ZStack {
             page(root, top: pages.isEmpty)
-            ForEach(pages.indices, id: \.self) { index in
+            ForEach(pages.indices, id: \._finchPlace) { index in
                 page(pages[index], top: index == pages.count - 1)
             }
         }

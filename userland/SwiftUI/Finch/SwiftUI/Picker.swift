@@ -104,7 +104,7 @@ struct _FinchPickerOptions: View {
         case .radioGroup, .inline:
             let layout = isHorizontal ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             layout {
-                ForEach(items.indices, id: \.self) { index in
+                ForEach(items.indices, id: \._finchPlace) { index in
                     _FinchRadioButton(item: items[index], isOn: index == selectedIndex, select: { select(index) })
                         .fixedSize()
                 }

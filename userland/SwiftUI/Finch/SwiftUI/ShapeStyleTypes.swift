@@ -53,7 +53,6 @@ public struct SelectionShapeStyle: ShapeStyle {
 }
 
 @available(macOS 14.0, *)
-@frozen
 public struct WindowBackgroundShapeStyle: ShapeStyle {
     public init() {}
 

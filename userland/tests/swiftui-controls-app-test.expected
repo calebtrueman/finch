@@ -16,9 +16,9 @@ typing at 1
 tab: 3
 rows: ["a+", "b", "c"]
 row: b
-rows: ["c", "a+", "b"]
-row: a
-rows: ["c", "b"]
+rows: ["a+", "c", "b"]
+row: c
+rows: ["a+", "b"]
 tab: 4
 outline: true false
 outline: true true

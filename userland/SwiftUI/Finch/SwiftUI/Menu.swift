@@ -363,6 +363,7 @@ public struct Menu<Label, Content>: View where Label: View, Content: View {
     var label: Label
     var content: Content
     var primaryAction: (() -> Void)?
+    @Environment(\._finchMenuIsSegment) private var isSegment
 
     nonisolated init(label: Label, content: Content, primaryAction: (() -> Void)?) {
         self.label = label
@@ -405,9 +406,14 @@ public struct Menu<Label, Content>: View where Label: View, Content: View {
     @MainActor
     @preconcurrency
     public var body: some View {
-        _FinchMenuButton(title: _finchOptionTitles(label).first ?? nil, items: _finchMenuItemsOf(content),
-                         primaryAction: primaryAction)
-            .modifier(_FinchControlSize())
+        let title = _finchOptionTitles(label).first ?? nil, items = _finchMenuItemsOf(content)
+        if isSegment {
+            _FinchMenuSegment(title: title)
+                .overlay(_FinchMenuButton(title: nil, items: items, primaryAction: primaryAction, isBare: true))
+        } else {
+            _FinchMenuButton(title: title, items: items, primaryAction: primaryAction)
+                .modifier(_FinchControlSize())
+        }
     }
 }
 
@@ -427,6 +433,8 @@ struct _FinchMenuButton: NSViewRepresentable {
     var title: Text?
     var items: [_FinchMenuItem]
     var primaryAction: (() -> Void)?
+    /// Whether nothing of the button is seen: the view under it is.
+    var isBare = false
     @Environment(\._finchMenuStyleBordered) private var bordered
 
     func makeNSView(context: Context) -> NSPopUpButton {
@@ -440,9 +448,9 @@ struct _FinchMenuButton: NSViewRepresentable {
         menu.insertItem(NSMenuItem(title: title?._resolveText(in: context.environment) ?? "", action: nil, keyEquivalent: ""),
                         at: 0)
         button.menu = menu
-        button.isBordered = bordered
+        button.isBordered = bordered && !isBare
         // a hidden menu indicator: no arrow
-        let arrow: NSPopUpButton.ArrowPosition = context.environment.menuIndicatorVisibility == .hidden ? .noArrow : .arrowAtBottom
+        let arrow: NSPopUpButton.ArrowPosition = context.environment.menuIndicatorVisibility == .hidden || isBare ? .noArrow : .arrowAtBottom
         if let cell = button.cell as? NSPopUpButtonCell, cell.arrowPosition != arrow { cell.arrowPosition = arrow }
     }
 }

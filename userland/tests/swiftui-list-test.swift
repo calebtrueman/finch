@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Lists: where each style has its rows, headers and footers, with the insets rows ask for; the
 // lines between rows, their colours and which are hidden; the backgrounds; the scroll view's edges
-// under bars.
+// under bars; headers that stay at the top while their sections scroll; where what is dropped on a
+// list goes.
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor var frames: [String: CGRect] = [:]
+/// The windows of what is measured, which nothing else holds.
+@MainActor var windows: [NSWindow] = []
 
 extension View {
     /// Notes where the view is.
@@ -26,6 +30,7 @@ extension View {
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: .aqua)
     window.contentView = view
+    windows.append(window)
     for _ in 0..<4 {
         view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
@@ -155,6 +160,106 @@ extension View {
     }
 }
 
+/// Where headers are when rows are scrolled to: the one whose section is at the top stays there,
+/// until the next one takes over.
+@MainActor func pinned() {
+    var scroll: ((Int, UnitPoint) -> Void)?
+    func headers(_ name: String, _ style: some ListStyle) {
+        let view = host(ScrollViewReader { proxy in
+            let _ = scroll = { proxy.scrollTo($0, anchor: $1) }
+            List {
+                ForEach(0..<3) { i in
+                    Section { ForEach((0..<6).map { 100 + i * 10 + $0 }, id: \.self) { _ in Text("row") } } header: { [Color.red, .green, .blue][i].frame(width: 60, height: 12) }
+                }
+            }.listStyle(style)
+        }, width: 200, height: 160)
+        for (row, anchor) in [(0, UnitPoint.top), (2, .top), (3, .top), (4, .top), (5, .top), (12, .top), (10, .top), (25, .bottom), (0, .top)] {
+            scroll?(100 + row, anchor)
+            for _ in 0..<5 {
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+            }
+            let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / view.bounds.width
+            var found: [String] = [], last = ""
+            for y in 0..<160 {
+                let color = image.colorAt(x: Int(40 * scale), y: Int((CGFloat(y) + 0.5) * scale))?.usingColorSpace(.deviceRGB)
+                let parts = [color?.redComponent ?? 0, color?.greenComponent ?? 0, color?.blueComponent ?? 0]
+                let name = parts.max()! - parts.min()! < 0.25 ? "" : ["red", "green", "blue"][parts.firstIndex(of: parts.max()!)!]
+                if name != last, name != "" { found.append("\(name) at \(y)") }
+                last = name
+            }
+            print("  \(name) row \(row):", found)
+        }
+    }
+    headers("inset", .inset)
+    headers("plain", .plain)
+}
+
+final class Drag: NSObject, NSDraggingInfo {
+    let board = NSPasteboard(name: .init("org.finch.swiftui-list-test")), window: NSWindow?
+    var place = NSPoint.zero
+    init(_ window: NSWindow?) {
+        self.window = window
+        board.clearContents()
+        board.setString("x", forType: .string)
+    }
+    var draggingDestinationWindow: NSWindow? { window }
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .move, .generic] }
+    var draggingLocation: NSPoint { place }
+    var draggedImageLocation: NSPoint { place }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { board }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any], using: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+/// Drops text at every point down a list and tells where each place begins: a row's first quarter is
+/// before it; over the first row and under the last is after the last, where the style has a margin.
+@MainActor func drops() {
+    var got = ""
+    func target(_ view: NSView, _ point: NSPoint) -> NSView? {
+        guard !view.isHidden, let above = view.superview, view.frame.contains(above.convert(point, from: nil)) else { return nil }
+        for sub in view.subviews.reversed() { if let found = target(sub, point) { return found } }
+        return view.registeredDraggedTypes.isEmpty ? nil : view
+    }
+    func drop(_ name: String, _ content: some View) {
+        let view = host(content, width: 200, height: 120)
+        var last = "", places: [String] = []
+        for y in 2..<118 {
+            got = "none"
+            let drag = Drag(view.window)
+            drag.place = NSPoint(x: 80, y: 120 - Double(y) - 0.5)
+            if let target = target(view, drag.place) {
+                if target.draggingEntered(drag).union(target.draggingUpdated(drag)).isEmpty {
+                    target.draggingExited(drag)
+                } else {
+                    if target.prepareForDragOperation(drag), target.performDragOperation(drag) { target.concludeDragOperation(drag) }
+                    for _ in 0..<2 { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
+                }
+            }
+            if got != last { places.append("\(y): \(got)") }
+            last = got
+        }
+        print("  \(name)", places)
+    }
+    let rows = ForEach(0..<2, id: \.self) { Text("row \($0)") }.onInsert(of: [.plainText]) { index, providers in got = "\(index)" }
+    drop("inset", List { rows }.listStyle(.inset))
+    drop("plain", List { rows }.listStyle(.plain))
+    drop("bordered", List { rows }.listStyle(.bordered))
+    drop("sidebar", List { rows }.listStyle(.sidebar))
+    drop("after another row", List { Text("t"); rows }.listStyle(.inset))
+}
+
 MainActor.assumeIsolated {
     _ = NSApplication.shared
     printImage()
@@ -166,4 +271,8 @@ MainActor.assumeIsolated {
     backgrounds()
     print("scroll views under bars")
     bars()
+    print("headers that stay")
+    pinned()
+    print("drops")
+    drops()
 }

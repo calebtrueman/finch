@@ -310,7 +310,7 @@ private struct _FinchGroupedForm: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(sections.indices, id: \.self) { index in
+                ForEach(sections.indices, id: \._finchPlace) { index in
                     section(sections[index]).padding(.top, index == 0 ? 0 : space(before: index))
                 }
             }

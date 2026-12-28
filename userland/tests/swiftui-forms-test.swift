@@ -2,7 +2,7 @@
 // Forms: where the rows, headers, footers and actions of a grouped form's sections are, and the
 // columns of a form of columns; labels and contents of several views; buttons that are one line, or as
 // wide as they may be; the sections of a view with their actions; the properties of scroll target
-// behaviours.
+// behaviours; the sizes of controls at each control size.
 import AppKit
 import SwiftUI
 
@@ -192,6 +192,34 @@ struct Asked: ScrollTargetBehavior {
     }
 }
 
+@MainActor func controlSizes() {
+    /// (words are as wide as their font makes them: only the height is told then)
+    func each(_ name: String, hasWords: Bool = false, _ content: some View) {
+        let sizes = [ControlSize.mini, .small, .regular, .large, .extraLarge].map { size in
+            let fitting = NSHostingView(rootView: content.controlSize(size).fixedSize()).fittingSize
+            return hasWords ? String(format: "%.1f", fitting.height) : String(format: "%.1f x %.1f", fitting.width, fitting.height)
+        }
+        print("  \(name):", sizes.joined(separator: ", "))
+    }
+    each("one button", ControlGroup { Button("a") {} })
+    each("two buttons", ControlGroup { Button("a") {}; Button("b") {} })
+    each("three buttons", ControlGroup { Button("a") {}; Button("b") {}; Button("c") {} })
+    each("words", hasWords: true, ControlGroup { Button("First") {}; Button("Second") {} })
+    each("symbols", ControlGroup { Button {} label: { Image(systemName: "plus") }; Button {} label: { Image(systemName: "minus") } })
+    each("with a label", ControlGroup("Label") { Button("a") {}; Button("b") {} })
+    each("toggles", ControlGroup { Toggle("a", isOn: .constant(true)); Toggle("b", isOn: .constant(false)) })
+    for labels in [["a"], ["a", "b"], ["a", "b", "c"], ["First", "Second"], ["i", "Something"]] {
+        each("segments \(labels)", hasWords: labels.contains { $0.count > 1 }, Picker("p", selection: .constant("")) { ForEach(labels, id: \.self) { Text($0).tag($0) } }.pickerStyle(.segmented).labelsHidden())
+    }
+    let date = Binding.constant(Date(timeIntervalSince1970: 0))
+    each("date", hasWords: true, DatePicker("d", selection: date, displayedComponents: .date).labelsHidden())
+    each("time", hasWords: true, DatePicker("d", selection: date, displayedComponents: .hourAndMinute).labelsHidden())
+    each("date and time", hasWords: true, DatePicker("d", selection: date).labelsHidden())
+    each("date field", hasWords: true, DatePicker("d", selection: date).labelsHidden().datePickerStyle(.field))
+    each("calendar", DatePicker("d", selection: date).labelsHidden().datePickerStyle(.graphical))
+    each("colour", ColorPicker("c", selection: .constant(.red)).labelsHidden())
+}
+
 MainActor.assumeIsolated {
     _ = NSApplication.shared
     printImage()
@@ -209,4 +237,6 @@ MainActor.assumeIsolated {
     print("scroll target properties")
     _ = host(ScrollView { Color.red.frame(height: 900) }.scrollTargetBehavior(Asked()))
     _ = host(ScrollView(.horizontal) { Color.red.frame(width: 900) }.scrollTargetBehavior(Asked()))
+    print("control sizes")
+    controlSizes()
 }

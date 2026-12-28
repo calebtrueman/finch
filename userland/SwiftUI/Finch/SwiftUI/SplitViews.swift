@@ -65,7 +65,7 @@ struct _FinchSplitPanes<Content: View>: View {
     var body: some View {
         Group(subviews: content) { panes in
             _FinchSplitLayout(axis: axis, lengths: lengths, measured: measured) {
-                ForEach(panes.indices, id: \.self) { index in
+                ForEach(panes.indices, id: \._finchPlace) { index in
                     // as shown: the layout is also asked about sizes the window doesn't have
                     panes[index].onGeometryChange(for: CGFloat.self, of: { axis == .horizontal ? $0.size.width : $0.size.height }) {
                         measured.now[index] = $0

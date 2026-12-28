@@ -263,6 +263,7 @@ private struct _FinchNativeDatePicker: NSViewRepresentable {
     func updateNSView(_ picker: NSDatePicker, context: Context) {
         context.coordinator.parent = self
         picker.datePickerMode = .single
+        _finchSetSize(of: picker, context.environment.controlSize)
         picker.datePickerStyle = switch style {
         case .field: .textField
         case .stepperField: .textFieldAndStepper

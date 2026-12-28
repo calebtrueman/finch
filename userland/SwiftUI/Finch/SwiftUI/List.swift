@@ -174,6 +174,8 @@ struct _FinchListRows<Value: Hashable>: View {
     var selection: _FinchListSelection<Value>
     @State private var keys = _FinchListKeys.Anchor()
     @State private var hasFocus = false
+    /// Where the sections' headers are in the content, by their places in it.
+    @State private var headerTops: [Int: CGFloat] = [:]
     @Environment(\._finchListStyle) private var listStyle
     @Environment(\._finchAlternatesRows) private var alternatesRows
     @Environment(\.defaultMinListRowHeight) private var minRowHeight
@@ -191,9 +193,9 @@ struct _FinchListRows<Value: Hashable>: View {
 
     var body: some View {
         let metrics = metrics, parts = children.map { _FinchSectionPart($0) }
-        let lastRow = parts.lastIndex(of: .row)
+        let lastRow = parts.lastIndex(of: .row), pinsHeaders = style.kind != .sidebar
         _FinchClipScroll(content: VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(children.enumerated()), id: \.offset) { index, child in
+            ForEach(Array(children.enumerated()), id: \.offset._finchPlace) { index, child in
                 switch parts[index] {
                 case .header:
                     let after = index == 0 && style.kind != .sidebar ? metrics.margin : 0
@@ -201,18 +203,24 @@ struct _FinchListRows<Value: Hashable>: View {
                                        least: index == 0 ? metrics.margin : metrics.headerlessGap) {
                         _FinchListEdge(gap: index == 0 ? 0 : metrics.sectionGap, headerlessGap: index == 0 ? metrics.margin : metrics.headerlessGap,
                                        after: after,
-                                       insets: style.kind == .sidebar ? EdgeInsets(top: index == 0 ? 15.5 : 5.5, leading: 14, bottom: 2.5, trailing: 14)
-                                           : EdgeInsets(top: 7, leading: metrics.leading, bottom: 7, trailing: metrics.trailing)) {
+                                       insets: style.kind == .sidebar ? EdgeInsets(top: index == 0 ? 13 : 3, leading: 14, bottom: 0, trailing: 14)
+                                           : EdgeInsets(top: 4, leading: metrics.leading, bottom: 4, trailing: metrics.trailing),
+                                       least: style.kind == .sidebar ? 19 : 20) {
                             child.font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                         }
                         if let separator = separator(index, parts) { separator }
                     }
+                    .modifier(_FinchPinnedHeader(isEnabled: pinsHeaders, index: index, tops: $headerTops, gap: index == 0 ? 0 : metrics.sectionGap,
+                                                 below: after, least: index == 0 ? metrics.margin : metrics.headerlessGap,
+                                                 background: Color(nsColor: .controlBackgroundColor)))
+                    .modifier(_FinchDropBefore(row: dropRow(after: index, parts)))
+                    .zIndex(pinsHeaders ? 1 : 0)
                 case .footer:
                     if style.kind != .sidebar {
                         _FinchSeparatedRow(leading: style.kind == .plain ? 0 : metrics.leading, trailing: metrics.separatorTrailing, below: 0,
                                            isOver: index - 1 == lastRow) {
                             _FinchListEdge(gap: 0, headerlessGap: 0, after: 0,
-                                           insets: EdgeInsets(top: 7, leading: metrics.leading, bottom: 7, trailing: metrics.trailing)) {
+                                           insets: EdgeInsets(top: 4, leading: metrics.leading, bottom: 4, trailing: metrics.trailing), least: 20) {
                                 child.font(.subheadline).foregroundStyle(Color.secondary)
                             }
                             // (the last row's line is over its footer, if that has anything in it)
@@ -221,10 +229,13 @@ struct _FinchListRows<Value: Hashable>: View {
                     }
                 case .row:
                     row(child, index: index, separator: index == lastRow ? nil : separator(index, parts))
+                        .modifier(_FinchDropBefore(row: _FinchEditedRow(child).takesDrops ? nil : dropRow(after: index, parts)))
                 }
             }
         }
-        .padding(.top, parts.first == .header ? 0 : metrics.margin).padding(.bottom, metrics.margin))
+        .padding(.top, parts.first == .header ? 0 : metrics.margin).padding(.bottom, metrics.margin)
+        .coordinateSpace(.named(_FinchPinnedHeader.space)))
+        .background(_FinchDropAtEnd(row: children.lazy.map { _FinchEditedRow($0) }.last { $0.takesDrops }))
         .padding(metrics.border)
         .background(background)
         .overlay(style.kind == .bordered ? Rectangle().strokeBorder(border, lineWidth: metrics.border) : nil)
@@ -235,6 +246,13 @@ struct _FinchListRows<Value: Hashable>: View {
     }
 
     private var border: Color { colorScheme == .dark ? Color.white.opacity(0.3) : Color.black.opacity(0.2) }
+
+    /// The row after a header or a row that takes no drops, if it takes them.
+    private func dropRow(after index: Int, _ parts: [_FinchSectionPart]) -> _FinchEditedRow? {
+        guard parts.indices.contains(index + 1), parts[index + 1] == .row else { return nil }
+        let row = _FinchEditedRow(children[index + 1])
+        return row.takesDrops ? row : nil
+    }
 
     /// Selects the row above or below the selected ones.
     private func moveSelection(_ step: Int) {
@@ -394,6 +412,8 @@ private struct _FinchListEdge: Layout {
     var headerlessGap: CGFloat
     var after: CGFloat
     var insets: EdgeInsets
+    /// The least height between the insets, in the middle of which the content is.
+    var least: CGFloat
 
     private func content(_ width: CGFloat?, _ subviews: Subviews) -> CGSize {
         let width = width.map { max(0, $0 - insets.leading - insets.trailing) }
@@ -406,12 +426,12 @@ private struct _FinchListEdge: Layout {
         let size = content(proposal.width, subviews)
         guard size.height > 0 else { return CGSize(width: proposal.width ?? 0, height: headerlessGap) }
         return CGSize(width: proposal.width ?? size.width + insets.leading + insets.trailing,
-                      height: gap + insets.top + size.height + insets.bottom + after)
+                      height: gap + insets.top + max(least, size.height) + insets.bottom + after)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: CGPoint(x: bounds.minX + insets.leading, y: bounds.minY + gap + insets.top),
-                              proposal: ProposedViewSize(content(bounds.width, subviews)))
+        let size = content(bounds.width, subviews)
+        subviews.first?.place(at: CGPoint(x: bounds.minX + insets.leading, y: bounds.minY + gap + insets.top + max(0, least - size.height) / 2), proposal: ProposedViewSize(size))
     }
 }
 
@@ -440,6 +460,66 @@ private struct _FinchSeparatedRow: Layout {
         let guides = row.dimensions(in: size)
         let start = guides[explicit: .listRowSeparatorLeading] ?? guides[explicit: .leadingText] ?? leading, end = guides[explicit: .listRowSeparatorTrailing] ?? bounds.width - trailing
         subviews[1].place(at: CGPoint(x: bounds.minX + start, y: isOver ? bounds.minY - 1 : bounds.maxY - below - 1), proposal: ProposedViewSize(width: max(0, end - start), height: 1))
+    }
+}
+
+/// Tells the views a control makes for what it is given apart, by their places. An id of its own
+/// type, so that a scroll view's reader looking for a number doesn't find one of them.
+struct _FinchPlace: Hashable { var index: Int }
+
+extension Int {
+    var _finchPlace: _FinchPlace { _FinchPlace(index: self) }
+}
+
+/// A section's header, which stays at the top of the list while its section scrolls under it, over
+/// a background that shows a little of that, with a shadow's line under it.
+private struct _FinchPinnedHeader: ViewModifier {
+    static let space = "org.finch.list-content"
+
+    var isEnabled: Bool
+    var index: Int
+    @Binding var tops: [Int: CGFloat]
+    /// What of its height is over the header itself, and under it.
+    var gap: CGFloat
+    var below: CGFloat
+    /// The height it has without anything in it: it isn't pinned then.
+    var least: CGFloat
+    var background: Color
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            let gap = gap, top = tops[index]
+            // it lets go where the next one takes over
+            let length = top.flatMap { top in tops.filter { $0.key > index }.map(\.value).min().map { $0 - top } } ?? .infinity
+            let pinned: @Sendable (GeometryProxy) -> CGFloat? = { proxy in
+                let y = proxy.frame(in: .scrollView(axis: .vertical)).minY + gap
+                return top != nil && y <= 0 && -y < length ? -y : nil
+            }
+            content
+                .background {
+                    VStack(spacing: 0) {
+                        background.opacity(0.9)
+                        VStack(spacing: 0) {
+                            ForEach([(0.5, 0.004), (1.5, 0.012), (1, 0.027), (0.5, 0.06), (0.5, 0.13)], id: \.1) { height, opacity in
+                                Color.black.opacity(opacity).frame(height: height)
+                            }
+                        }
+                        .background(background.opacity(0.9))
+                    }
+                    .padding(.top, gap).padding(.bottom, below)
+                    .visualEffect { effect, proxy in
+                        effect.opacity((proxy.frame(in: .scrollView(axis: .vertical)).minY + gap) <= 0.01 ? 1 : 0)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .visualEffect { effect, proxy in effect.offset(y: pinned(proxy) ?? 0) }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.space)) }) { frame in
+                    tops[index] = frame.height > least ? frame.minY + gap : nil
+                }
+                .onDisappear { tops[index] = nil }
+        } else {
+            content
+        }
     }
 }
 

@@ -133,6 +133,28 @@ struct _FinchPopUpButton: NSViewRepresentable {
     }
 }
 
+/// AppKit's name for a control size.
+func _finchControlSize(_ size: ControlSize) -> NSControl.ControlSize {
+    switch size {
+    case .mini: return .mini
+    case .small: return .small
+    case .large: return .large
+    case .extraLarge:
+        if #available(macOS 26.0, *) { return .extraLarge }
+        return .large
+    default: return .regular
+    }
+}
+
+/// An AppKit control's size and the font that goes with it.
+@MainActor
+func _finchSetSize(of control: NSControl, _ size: ControlSize) {
+    let size = _finchControlSize(size)
+    guard control.controlSize != size else { return }
+    control.controlSize = size
+    control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
+}
+
 /// A segmented control over NSSegmentedControl, for a segmented picker: a segment for each
 /// option, the selected one selected.
 struct _FinchSegmentedControl: NSViewRepresentable {
@@ -143,11 +165,13 @@ struct _FinchSegmentedControl: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSegmentedControl {
         let control = NSSegmentedControl(labels: [], trackingMode: .selectOne, target: context.coordinator,
                                          action: #selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillEqually
         return control
     }
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.parent = self
+        _finchSetSize(of: control, context.environment.controlSize)
         let titles = items.map { $0.title?._resolveText(in: context.environment) ?? $0.fallback }
         if control.segmentCount != titles.count {
             control.segmentCount = titles.count

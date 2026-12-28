@@ -23,6 +23,42 @@ struct _FinchEditedRow {
         insertion = child[_FinchOnInsertTraitKey.self]
         provider = child[ItemProviderTraitKey.self]
     }
+
+    var takesDrops: Bool { move != nil || insertion != nil }
+}
+
+/// What is over a collection's first row, a header or a row that takes no drops: what is dropped
+/// there goes before the row.
+struct _FinchDropBefore: ViewModifier {
+    var row: _FinchEditedRow?
+    @State private var isAfter: Bool?
+
+    func body(content: Content) -> some View {
+        if let row, row.takesDrops {
+            content
+                .overlay(alignment: .bottom) {
+                    if isAfter != nil { Color.accentColor.frame(height: 2) }
+                }
+                .onDrop(of: [_FinchRowEditing.type] + (row.insertion?.types ?? []),
+                        delegate: _FinchRowDrop(row: row, isAfter: $isAfter, height: .infinity))
+        } else {
+            content
+        }
+    }
+}
+
+/// Behind a list's rows, its margin and what is under them: what is dropped there goes after the
+/// last row that takes drops, as a drop on the whole table does.
+struct _FinchDropAtEnd: View {
+    var row: _FinchEditedRow?
+    @State private var isAfter: Bool?
+
+    var body: some View {
+        if let row {
+            Color.clear.onDrop(of: [_FinchRowEditing.type] + (row.insertion?.types ?? []),
+                               delegate: _FinchRowDrop(row: row, isAfter: $isAfter, height: -.infinity))
+        }
+    }
 }
 
 struct _FinchRowEditing: ViewModifier {
@@ -82,13 +118,16 @@ private struct _FinchRowDrop: DropDelegate {
         return dragged.offset
     }
 
+    /// Only the first quarter of a row is before it, as in a table view.
+    private func goesAfter(_ info: DropInfo) -> Bool { info.location.y >= height / 4 }
+
     func validateDrop(info: DropInfo) -> Bool {
         if info.hasItemsConforming(to: [_FinchRowEditing.type]), moved != nil { return true }
         return row.insertion.map { info.hasItemsConforming(to: $0.types) } ?? false
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        isAfter = info.location.y > height / 2
+        isAfter = goesAfter(info)
         return DropProposal(operation: moved == nil ? .copy : .move)
     }
 
@@ -97,7 +136,7 @@ private struct _FinchRowDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         isAfter = nil
         guard let offset = row.offset else { return false }
-        let destination = info.location.y > height / 2 ? offset + 1 : offset
+        let destination = goesAfter(info) ? offset + 1 : offset
         if info.hasItemsConforming(to: [_FinchRowEditing.type]), let moved {
             _FinchRowEditing.dragged = nil
             // to where it is already: nothing

@@ -1221,7 +1221,7 @@ struct _FinchTableView<Value: Identifiable>: View {
 
     private func header(_ widths: [CGFloat]) -> some View {
         HStack(spacing: Self.spacing) {
-            ForEach(visibleColumns.indices, id: \.self) { index in
+            ForEach(visibleColumns.indices, id: \._finchPlace) { index in
                 let column = visibleColumns[index]
                 cell(index, widths) {
                     HStack(spacing: 4) {
@@ -1258,7 +1258,7 @@ struct _FinchTableView<Value: Identifiable>: View {
                     return true
                 }
                 .contextMenu {
-                    ForEach(visibleColumns.indices, id: \.self) { columnIndex in
+                    ForEach(visibleColumns.indices, id: \._finchPlace) { columnIndex in
                         let item = visibleColumns[columnIndex]
                         if let id = item.customizationID, let columnCustomization {
                             Toggle(isOn: Binding(get: {
@@ -1313,7 +1313,7 @@ struct _FinchTableView<Value: Identifiable>: View {
         let shade = selected ? Color.accentColor :
             appearance.alternatesRowBackgrounds && shown.index % 2 == 1 ? Color.primary.opacity(0.04) : Color.clear
         let content = HStack(spacing: Self.spacing) {
-            ForEach(visibleColumns.indices, id: \.self) { column in
+            ForEach(visibleColumns.indices, id: \._finchPlace) { column in
                 cell(column, widths) {
                     if column == 0, isOutline {
                         HStack(spacing: 0) {

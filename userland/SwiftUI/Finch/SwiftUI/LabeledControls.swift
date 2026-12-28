@@ -71,7 +71,7 @@ struct _FinchLabelTexts<Label: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 0) { views }
             } else {
                 VStack(alignment: .leading, spacing: look == .none ? nil : 2) {
-                    ForEach(views.indices, id: \.self) { index in
+                    ForEach(views.indices, id: \._finchPlace) { index in
                         switch index {
                         // (the control is level with the title)
                         case 0: views[0].alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
