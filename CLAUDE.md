@@ -16,6 +16,9 @@ Hard rules:
   (`tools/vz`) is optional: rebuild it first for risky boot-path or kernel experiments.
   On metal, only touch the boot policy of the Finch container, never the main macOS.
   See `docs/HARDWARE.md`.
-- `docs/STACK.md` holds the Mermaid diagrams of the software stack. Any commit that
-  adds, replaces or removes a component updates them (and the "As of" line) in the
-  same commit. Run `tools/render-stack.sh` to check they render.
+- Documents stay current with the code. Every commit that adds, replaces or removes a
+  component updates `docs/STACK.md` (its flowcharts, tables and "As of" line) in the same
+  commit. Every batch pushed to main also updates `docs/ROADMAP.md` (state, lists, date),
+  and `README.md`, `docs/APPS.md`, `docs/COMPATIBILITY.md` and the design notes where the
+  batch changes what they say. Before pushing, run `tools/check-docs.py` and
+  `tools/render-stack.sh`; both must pass.

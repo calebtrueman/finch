@@ -1,7 +1,8 @@
 # Finch Architecture
 
-Finch is a stack of layers (diagrams of what runs today: `docs/STACK.md`). For each one, this doc lists where the code comes from today
-and what ultimately replaces it.
+Finch is a stack of layers. This page says, for each one, where its code comes from and why
+it's done that way. What runs today, with flowcharts, is in [STACK.md](STACK.md); what comes
+next is in [ROADMAP.md](ROADMAP.md).
 
 | Status | Meaning |
 |---|---|
@@ -14,10 +15,10 @@ and what ultimately replaces it.
 ┌────────────────────────────────────────────────────────────────┐
 │ Apps (unmodified macOS .app bundles)                           │
 ├────────────────────────────────────────────────────────────────┤
-│ Desktop: Finch window server, compositor, Dock/Finder-alikes   │  WRITE
+│ Desktop: Finch window server, login window, Fieldwork shell    │  WRITE
 ├────────────────────────────────────────────────────────────────┤
-│ App frameworks: AppKit, SwiftUI, CoreGraphics, CoreText,       │  WRITE + IMPORT
-│                 CoreAnimation, Metal, AVFoundation …           │
+│ App frameworks: AppKit, SwiftUI, CoreGraphics, CoreText,       │  WRITE + IMPORT + OPEN
+│                 CoreAnimation, Metal, AVFoundation, WebKit …   │
 ├────────────────────────────────────────────────────────────────┤
 │ Foundation layer: CoreFoundation, Foundation, libdispatch,     │  OPEN + WRITE
 │                   libobjc, Swift runtime, Security, ICU …      │
@@ -79,29 +80,31 @@ Most of it is published: `dyld`, `Libc`, `libpthread`, `libmalloc`, `libdispatch
 `objc4`, `Libnotify`, `Libinfo`, `bash`/`zsh`, `file_cmds` and others, all built by Finch
 at pinned tags (`userland/projects.txt`). Where Apple doesn't publish, Finch writes its
 own: `finch-init` (PID 1, in place of the closed launchd), libxpc, `finch-logd`,
-libsystem_trace and the private libSystem pieces. The VM boot check passed on
-2026-10-07 with no closed Apple binaries above the kernel
-(`docs/design/PHASE1-EXIT.md`). Remaining Phase 1 commands and services are tracked
-in the roadmap; that boot result does not complete them.
+libsystem_trace and the private libSystem pieces. Since 2026-10-07 the VM boots with no closed
+Apple binaries above the kernel ([how that's checked](design/PHASE1-EXIT.md)).
 
 ### Frameworks (the other hard part)
 This layer is what makes Finch "compatible with Mac software." Options per framework:
 1. Apple open source (CF from swift-corelibs-foundation, IOKitUser, ICU, WebKit, the
    Swift runtime).
 2. Third-party open libraries underneath Apple's API: Skia, FreeType and HarfBuzz under
-   CoreGraphics and CoreText (`docs/design/COREGRAPHICS.md`), and later Mesa under Metal.
+   CoreGraphics and CoreText ([design](design/COREGRAPHICS.md)), Mesa under OpenGL,
+   OpenSwiftUI for SwiftUI, open codecs under the media frameworks.
 3. Write our own, ABI-compatible with Apple's symbols, class placement and Objective-C
-   class layouts. Foundation is Finch's own (`docs/design/FOUNDATION.md`).
+   class layouts. Foundation, AppKit and most others are Finch's own.
 
 Nothing closed is borrowed, not even temporarily. Each framework is checked against
 Apple's on the host: the same test program runs on Apple's framework and on Finch's,
 and the outputs must match. `tools/check-framework-api.py` measures how much of
 Apple's exported API each Finch framework covers.
 
-Metal is the long pole. The likely route is Metal API → Finch implementation → Mesa
-(asahi / Gallium / NIR) → AGX.
+Metal is the long pole. Finch has a software device, which compiles shaders from source and
+runs them in an interpreter; it's correct before it's fast, and apps get it only on
+request ([design](design/METAL.md)). On the real GPU the likely route is Metal's API over Mesa's
+Asahi driver.
 
 ### Desktop
-WindowServer/SkyLight is private and undocumented. Finch writes its own window server
-and compositor. CoreGraphics' public window/event APIs define the compatibility surface
-that apps actually touch.
+Apple's window server is private and undocumented, so Finch's is its own, with
+CoreGraphics' public window and event APIs as the surface apps touch
+([design](design/WINDOWSERVER.md)). The desktop over it doesn't imitate macOS's: it is
+[Fieldwork](design/FIELDWORK.md), Finch's own design.

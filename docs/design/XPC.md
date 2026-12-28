@@ -1,6 +1,6 @@
 # Finch XPC (libxpc)
 
-**Status:** in progress (Phase 1.4). **Owner code:** `userland/libxpc/` (MIT OR Apache-2.0).
+**Status:** in use by the whole system. **Owner code:** `userland/libxpc/` (MIT OR Apache-2.0).
 
 ## Why
 

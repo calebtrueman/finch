@@ -1,91 +1,176 @@
 # Roadmap
 
-**Strategy: ship of Theseus.** Get a complete system booting early, then replace Apple's
-proprietary parts one by one, using the originals as the reference for correct
-behaviour. Every phase ends with something that boots. Libraries and frameworks are
-built from Apple's open source or written by Finch; Apple's kexts (and, in the Tier 2
-VM, its kernel) stay borrowed from the user's macOS until Phase 3 replaces them.
+Finch is to be a complete operating system for Apple Silicon Macs that runs Mac software,
+with nothing of Apple's closed in it. The way there is to have a whole system that boots
+from early on, and to replace its closed parts one at a time, using the originals to know
+what correct behaviour is.
 
-This page is the plan and the current state. The dated evidence for every finished
-item (which test, which run) is in [ROADMAP-LOG.md](ROADMAP-LOG.md). An item is
-checked when its stated scope is done and tested; follow-on work gets its own item.
-`docs/STACK.md` shows what runs today.
+**As of 2026-12-27.** This page is the plan and the present state. It's updated with every
+batch of work that lands, and `tools/check-docs.py` checks its figures. What was done when,
+with the test that showed it, up to October is in [ROADMAP-LOG.md](ROADMAP-LOG.md), and after that in the
+commits. [STACK.md](STACK.md) shows what the system is made of.
 
-## Where things stand (2026-12-27)
+## The way to 1.0
 
-| Area | State |
-|---|---|
-| Kernel | XNU (`xnu-12377.101.15`) built from source boots Finch in QEMU (Tier 1) and in a VZ guest (Tier 2). Platform drivers are Apple's, loaded from macOS. Bare metal is paused. |
-| Userland | Done for the VMs: Finch's init, libSystem, daemons, login, accounts, sandbox (Finch's SBPL compiler and kernel policy), keychains, authorization, cron, configd, Disk Arbitration, Bonjour. |
-| Frameworks | 71.8% of the macOS 26.4 SDK's 561,500 public API items are present ([COMPATIBILITY.md](COMPATIBILITY.md)), with generated Apple-vs-Finch comparison tests for behaviour. Biggest gaps: Matter, GameKit, RealityKit, CoreHID, Metal Performance Shaders. |
-| Apps | Apple's apps run sandboxed in the VM; the 19 "Ready" apps launch, and 10 have scripted task tests (Calculator, TextEdit, Stickies, Script Editor, Terminal, Grapher, Digital Color Meter, Console, Magnifier, ColorSync Utility). See [APPS.md](APPS.md). |
-| Desktop | Finch's window server and Fieldwork design: themed windows, controls, menus, Night mode, the Instrument Bar and the Rail. Workbenches and window behaviour are open. |
-| Release | Not releasable yet: no installed system on real hardware, no switching of booted system versions, daily-use checks open. |
+```mermaid
+flowchart TB
+    kernel["Finch's kernel<br/>boots in the VMs"]:::done
+    userland["Finch's userland:<br/>services, login,<br/>sandbox, keychains"]:::done
+    first["Windows, drawing,<br/>first Mac apps"]:::done
+    frameworks["Frameworks:<br/>the public Mac API"]:::now
+    apps["Apps: everyday tasks<br/>in the 1.0 set"]:::now
+    desktop["Fieldwork desktop"]:::now
+    updates["Updates and recovery"]:::now
+    volume["Finch on its own<br/>volume on the M4"]:::next
+    boot["Drivers to boot: interrupts,<br/>storage, display, power"]:::next
+    rest["Drivers to use it: input,<br/>sound, Wi-Fi, GPU"]:::next
+    install["Installer that needs<br/>no macOS"]:::next
+    daily["Daily use on the M4"]:::next
+    release["Finch 1.0"]:::goal
+    windows["Windows software"]:::later
+    linux["Linux programs"]:::later
+    phone["iPhone and iPad<br/>(research)"]:::later
 
-## Finch 1.0 release checks
+    kernel --> userland --> first
+    first --> frameworks --> apps --> daily
+    first --> desktop --> daily
+    userland --> updates --> install
+    kernel --> volume --> boot --> rest --> daily
+    boot --> install --> release
+    daily --> release
+    release --> windows
+    release --> linux
+    release --> phone
 
-Passing an import check, building a library or opening an app window does not close
-a user-facing requirement. Each check needs the evidence listed.
+    classDef done fill:#dcfce7,stroke:#15803d,color:#052e12
+    classDef now fill:#fde68a,stroke:#b45309,color:#3b2300
+    classDef next fill:#dbeafe,stroke:#1d4ed8,color:#0b1b3f
+    classDef goal fill:#111827,stroke:#111827,color:#ffffff
+    classDef later fill:#f3f4f6,stroke:#9ca3af,color:#4b5563,stroke-dasharray:4 3
+```
 
-| Check | Evidence needed | State |
+🟩 done in the VMs · 🟨 being worked on · 🟦 next, not started · ⬜ after 1.0
+
+Everything up to now happens in virtual machines. The largest piece of work left is the
+drivers, and that hasn't begun: work on the real M4 is paused while the software above it
+fills in.
+
+## Where things stand
+
+| Part | Today | Still missing |
 |---|---|---|
-| Installation and boot | Install on the dedicated target, boot Finch's kernel and userland, create the first user and log in without a donor macOS. Keep the recovery route. | **Open.** First-user setup and login pass on the persistent VM; no install on hardware. |
-| Stored data | Home files, accounts, passwords and network settings survive two restarts with the same access rules. A RAM disk does not count. | **Partial.** Passes on the persistent VM's data disk; the system image still loads into RAM. |
-| Updates and recovery | Signed updates, switching system versions, rollback keeping user edits, recovery from interruption at each step ([design](design/RELEASE.md#installed-system-design-required-for-10)). | **Partial.** Signed, resumable, staged updates and rollback work on a system folder; switching the booted system is open. |
-| Devices and services | Display, input, sound, network and storage of the target through normal apps; service failure and restart without data loss. | **Partial.** Services, restart and recovery pass in the VM; real devices need Phase 3. |
-| User isolation | One user can't read another's files or change system files; login, locked accounts, keychains, privileged operations. | **Done in the VM.** Sandbox, App Sandbox, keychains, authorization and trust settings pass; to repeat on the installed system. |
-| Applications | Per supported app: recorded tasks with expected results (open, edit, save, reopen, quit). | **Partial.** 10 apps scripted; the pinned set's remaining apps open. |
-| Release contents | Build and check the exact payload, record sources and tools, run the full suites, repeat install and recovery with it. | **Partial.** Payload checks, provenance (`/usr/share/finch/SOURCES.txt`) and full host/VM suites exist; no install to repeat yet. |
+| **Kernel** | XNU built from source boots Finch on an emulated M4, with Finch's own sandbox. | Apple's platform drivers are still borrowed from macOS. |
+| **System** | Services, users, login by text or window, locking, keychains, privileges, networking, logs, cron. Tested through restarts on a data disk. | Printing to printers. The system itself is loaded into memory at each boot. |
+| **Frameworks** | 71.8% of the 561,500 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
+| **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
+| **Web** | Finch's build of WebKit shows pages of local servers in a window. | Ordinary sites, which need root certificates inside WebKit's sandbox. |
+| **Desktop** | Login window, launcher, menus, the Rail, window placement, Day and Night. | File manager, settings, saved workbenches, icons. |
+| **Hardware** | Nothing on the real machine yet. | All of it. |
 
-## Open work for 1.0
+## What's being done
 
-### Install and boot
-- [ ] The isolated Finch APFS container on the M4, with permissive security for it only (paused).
-- [ ] The Finch root image on its own APFS volume (bare metal).
-- [ ] Open drivers, boot path first: AIC and DART; ANS (NVMe); DCP (displays); SMC and PMGR (power, sleep, battery); USB, keyboard, trackpad, audio; Wi-Fi and Bluetooth; AGX with Mesa's asahi driver. Aurora Silicon's M4 device trees and dual-licensed drivers are the first reference ([HARDWARE.md](HARDWARE.md)).
-- [ ] Standalone install with no macOS on the Mac, offline as far as the hardware allows, run from recoveryOS, with a working recovery path.
-- [ ] Switching the booted system version (updates).
-- [ ] POSIX conformance runs, alongside the bare-metal userland.
+Each list is in order: the first open item is the next one.
 
 ### Frameworks
-Measured per framework against the SDK baseline ([COMPATIBILITY.md](COMPATIBILITY.md)).
-- [ ] Accelerate: BNNSGraph's model compiler. Done: vDSP, vMisc, BLAS and LAPACK in every ABI, all of vImage, Quadrature, LinearAlgebra, Sparse BLAS, sparse solvers, BNNS's layers and tensor operations.
-- [ ] Foundation: the rest of the public API, by what apps use.
-- [ ] CoreGraphics, CoreText, ImageIO: tone-mapped drawing by default and with EXR gamma, colour-managed CMYK; writing HEIC and AVIF, depth and gain maps; OpenType-SVG glyphs. Done: AVIF, and HEIC pixels where the optional HEVC module is built (`FINCH_HEVC=1`), GIF writing, XMP and metadata, justification, colour glyphs and font fallback as macOS's.
-- [ ] AppKit: every public class and method, as Apple's answer them. Controllers and their bindings (trees, outlines, browsers, Core Data, documents) are done; symbol effects move whole symbols, as Finch's have no layers; pasteboards detect links, email addresses, phone numbers and numbers, and not yet postal addresses, dates, money, flights or parcels.
-- [ ] QuartzCore: transitions, perspective and a render server. Done: layer animations and AppKit's animators play on the screen, timed and valued as macOS's.
-- [ ] Metal through Mesa: a device (software, then the M4's GPU), and OpenGL core profiles.
-- [ ] SwiftUI (OpenSwiftUI): ABI parity, then the system apps, smallest first.
-- [ ] Networking: QUIC migration and 0-RTT; NetworkExtension beyond VPN settings (what keeps a configuration and carries a tunnel, providers, content filters, DNS settings). Done: Network's Swift and C API with QUIC, DTLS, proxies, MASQUE relays, Oblivious HTTP, WebSocket, framers and structured connections; HTTP/3.
-- [ ] Media: AVFoundation export sessions, compositions, audio mixes, AVMovie; compressed audio conversion; ScreenCaptureKit audio and HDR; screen recording.
-- [ ] Missing frameworks apps import, in [APPS.md](APPS.md)'s blocking order. WebKit is in the system's build: `WebView` and `WKWebView` draw local pages and pages of local HTTP and HTTPS servers, also in a window in the VM. Real sites are next: they need root certificates inside its sandbox ([design](design/WEBKIT.md)).
-- [ ] Cameras and scanners (device modules, with Phase 3 USB).
+
+The aim is every public item of the SDK, behaving as Apple's does, and not a shim for
+single apps.
+
+- **AppKit and QuartzCore**
+  - [x] Controls, text, documents, bindings, panels, printing to PDF
+  - [x] Perspective, transitions, symbol effects, text as wide as Apple's
+  - [ ] HITheme and Appearance, ImageKit's views, the rest of HIToolbox
+  - [ ] Perspective and transitions in layers another process shows
+- **SwiftUI and data**
+  - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
+  - [ ] The sizes of some controls, pinned list headers
+  - [ ] SwiftData and the rest of Core Data
+  - [ ] Swift Charts
+- **Graphics**
+  - [x] Metal's software device: compute, drawing, shaders from source
+  - [ ] Metal fast enough to be on by default: shaders compiled through LLVM
+  - [ ] Tessellation, indirect command buffers, Metal Performance Shaders
+  - [x] SpriteKit with physics and particles
+  - [ ] SpriteKit's tile maps and scene files; SceneKit
+- **Media**
+  - [x] Playing, editing, exporting and recording; an audio server
+  - [ ] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4; Ogg
+  - [ ] Captions, content keys, asset downloads
+- **Network**
+  - [x] TCP to QUIC, HTTP/3, proxies and relays
+  - [ ] QUIC migration and early data
+  - [ ] VPN tunnels and content filters, beyond their settings
+- **Web**
+  - [x] WebKit in the system's build
+  - [ ] A trust service, so that ordinary sites load
+  - [ ] Downloads, media and printing in pages; WebGL and WebRTC
+- **Not started, by how much apps want them:** MapKit, EventKit, Photos, GameKit, StoreKit's
+  larger part, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
+  MusicKit, Create ML, Matter.
 
 ### Apps
-- [ ] Pin the 1.0 app set (Apple's apps and the build Mac's most-used, [APPS.md](APPS.md)) and record what works in each: launch, open and save, clipboard, printing, network and media where used.
-- [ ] Calculator and the other "Ready" apps through every recorded task, not just launch.
 
-### Fieldwork desktop ([design](design/FIELDWORK.md))
-- [x] The remaining controls: buttons, pop-ups, segmented controls, check boxes, sliders.
-- [x] A system process owning the Instrument Bar (network, battery, the launcher).
-- [x] The Rail: hover names, drag to pin, retracting for full-screen apps.
-- [ ] Workbenches: named, persistent, defined in text files.
-- [x] Window behaviour: alignment guides, layout zones, fill the workbench.
-- [ ] Illustrated icons, and the mascot in onboarding, empty states and About.
+- [x] The 19 apps whose imports are all there start in the VM
+- [x] Scripted tasks for Calculator, TextEdit, Stickies, Script Editor, Terminal, Grapher, Digital
+      Color Meter, Console, Magnifier and ColorSync Utility
+- [ ] Electron apps: windows free of tearing (fixed; to be confirmed in the VM), then VS Code and Chrome
+- [ ] Recorded tasks for every app of the [1.0 set](APPS.md#the-10-app-set): open, edit, save, reopen, copy, print
 
-### Daily use
-- [ ] Accessibility, keyboard navigation, sleep and wake, shutdown, storage errors and low-space recovery, on the M4.
+### Desktop ([Fieldwork](design/FIELDWORK.md))
 
-## Phases
+- [x] Every control, the Rail, the Instrument Bar, window zones
+- [x] First account, login, lock, log out, restart and shut down
+- [ ] A file manager
+- [ ] Settings
+- [ ] Workbenches that are named and kept, in text files
+- [ ] Finch's own icons; the mascot in first use and empty states
+
+### System
+
+- [x] Signed, resumable updates with rollback, on a system folder
+- [ ] Switching the version of the system that is booted
+- [ ] A system image that is read from its disk and not held in memory
+- [ ] POSIX conformance runs
+
+### The Mac itself (paused)
+
+Drivers are written from public documentation and code whose licence allows it
+([rules](LICENSING.md#clean-room-rule-for-gpl-drivers)). Aurora Silicon's work on the M4 is
+the first reference ([HARDWARE.md](HARDWARE.md)).
+
+- [ ] Finch's own APFS container on the M4, with reduced security for that one only
+- [ ] To boot: interrupts and memory protection (AIC, DART), storage (ANS), display (DCP),
+      power and battery (SMC, PMGR)
+- [ ] To use: USB, keyboard and trackpad, sound, Wi-Fi and Bluetooth, the GPU with Mesa's driver
+- [ ] Installing from recoveryOS, with no macOS on the Mac and a way back
+
+## What 1.0 has to show
+
+A library that builds, an import that resolves or a window that opens closes none of these.
+
+| Check | What must be seen | State |
+|---|---|---|
+| Install and boot | Installed on the M4, Finch's kernel and userland start, make the first user and log in, with no macOS there. Recovery still works. | **Open.** Passes in the VM; nothing installed on the Mac. |
+| Stored data | Files, accounts, passwords and settings survive two restarts, with the same access rights. | **In part.** Passes in the VM for the data disk. |
+| Updates and recovery | Signed updates; going back a version keeps the user's changes; an interruption at any step can be recovered from ([design](design/RELEASE.md#installed-system-design-required-for-10)). | **In part.** Works on a system folder, not yet on the booted system. |
+| Devices and services | Display, input, sound, network and storage work through ordinary apps; a service can fail and restart without losing data. | **In part.** Services pass in the VM; devices need the drivers. |
+| Separate users | One user can't read another's files or change the system. | **Passes in the VM.** To repeat on the Mac. |
+| Apps | Recorded tasks with their expected results, for each supported app. | **In part.** 10 apps. |
+| Daily use | Accessibility, keyboard use, sleep and wake, a full disk, disk errors, on the M4. | **Open.** |
+| What is released | The very image that ships is built, checked, installed and recovered with, and its sources recorded. | **In part.** Checks and records exist; nothing to install yet. |
+
+## The phases
+
+Other pages speak of phases by number.
 
 | Phase | Goal | State |
 |---|---|---|
-| 0. Our kernel boots | XNU from source boots on the targets | Done in the VMs; the M4's container is paused |
-| 1. Our userland boots | Finch's init, libSystem and daemons to a login | Done in the VMs; bare-metal volume open |
-| 2. Open graphics stack and first app | CF, Foundation, CoreGraphics, the window server, AppKit, unmodified apps | Mostly done; API gaps above |
-| 3. Open drivers | Finch's own drivers for the M4, standalone install | Not started (bare metal paused) |
-| 4. Open frameworks | The rest of the frameworks apps use | In progress; see Frameworks above |
-| 5. Finch 1.0 | Installer, updates, security model, Fieldwork, the release checks | In progress; see the checks above |
-| 6. Windows software | Wine, ARM64 first, then x86-64 through an open translator (FEX or Box64); DXVK and vkd3d on Mesa's Vulkan | After 1.0 |
-| 7. Linux binaries | arm64 Linux programs directly on XNU through a syscall translation layer (as FreeBSD's Linuxulator), not a VM; no Linux kernel code | After 1.0 |
-| Beyond | Finch for iPhone and iPad | Research only: needs a way to run unsigned code at boot |
+| 0 | Finch's kernel boots | Done in the VMs |
+| 1 | Finch's userland boots | Done in the VMs |
+| 2 | Open graphics and the first apps | Done in the VMs, but for the API gaps above |
+| 3 | Open drivers, and an install without macOS | Paused |
+| 4 | Open frameworks | Being worked on |
+| 5 | Finch 1.0 | Being worked on: desktop, updates, the checks above |
+| 6 | Windows software: Wine, first ARM64, then x86-64 through an open translator (FEX or Box64) | After 1.0 |
+| 7 | Linux programs: arm64 ones directly on XNU, with their system calls translated; no virtual machine and no Linux code | After 1.0 |
+| Beyond | iPhone and iPad | Research: needs a way to start unsigned code |

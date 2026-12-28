@@ -10,56 +10,35 @@ built on Darwin/XNU, that aims to run Mac software.</p>
 
 <p align="center"><i>Built in the open. For a more open tomorrow.</i></p>
 
-## Status
+<p align="center">
+  <img src="docs/images/desktop.png" alt="Finch's desktop: the Instrument Bar along the top, the Rail on the left, the launcher open over a window" width="720"><br>
+  <i>Fieldwork, Finch's own desktop, with the launcher open.</i>
+</p>
 
-Work spans Phases 2 and 4 of the [roadmap](docs/ROADMAP.md): the desktop, Mac app
-compatibility and media frameworks. Finch 1.0 is not ready; open hardware drivers,
-a standalone installer, updates and core security services remain unfinished.
-Finch is tested in emulation (an emulated M4 in QEMU) and in a Virtualization.framework
-VM. Bare metal comes after the GUI stack.
+## Where it stands
 
-- **Kernel:** Finch builds XNU (`xnu-12377.101.15`) from source and boots it. Apple's
-  kexts are still borrowed until Phase 3's open drivers replace them.
-- **Userland (running in the VM):** the VM boots to a shell with no closed Apple
-  binaries above the kernel. Finch's own PID 1, `finch-init`, is a launchd-compatible
-  service manager and bootstrap server. dyld, libSystem, a Finch-built dyld shared cache,
-  Finch's ABI-compatible libxpc, os_log via `finch-logd`, PAM logins, about 230
-  commands, zsh and bash all run from source. Cron jobs and local Bonjour discovery
-  now pass VM checks. Remaining service, command and image-ownership work stays
-  listed in Phase 1.
-- **Nothing closed is borrowed** above the kernel (since 2026-10-08). Every library
-  Finch builds links only Finch-built code (`tools/check-closed.py`). Closed pieces are
-  built from Apple's open source or written by Finch as they come up.
-- **Frameworks (Phase 2, in progress):** each is checked by test programs that print the
-  same output against Apple's framework and Finch's where the behavior is
-  deterministic. Independent checks cover Finch's own audio filters and unavailable
-  devices.
-  - CoreFoundation (swift-corelibs-foundation's CF plus Finch's Objective-C bridge),
-    IOKit, OpenDirectory, libcompression and ICU are built from source.
-  - Finch's own **Foundation** (about 130 of Apple's classes, URL resource values,
-    Apple events registration) and **UniformTypeIdentifiers**.
-  - **CoreGraphics** over [Skia](docs/design/COREGRAPHICS.md) (bitmap contexts, paths,
-    images, gradients, patterns, text, PDF writing and reading), **ImageIO** over open
-    codecs, and **CoreText** over HarfBuzz, FreeType and ICU, with open fonts in place of
-    Apple's.
-  - Finch's own **window server** ([design](docs/design/WINDOWSERVER.md)): windows over
-    shared memory, a compositor, input routing, a host viewer.
-  - Finch's own **AppKit** ([design](docs/design/APPKIT.md)) with UIFoundation under it:
-    applications, windows, views, events, drawing, nibs, documents, controls, menus and a
-    menu bar, text views, scrolling, printing to PDF.
-  - **Vision** ([design](docs/design/VISION.md)) runs CPU image requests, with rectangle,
-    small QR, contour, horizon-line, and image-translation support. Requests that need
-    missing ML models return clear errors.
-  - **A Cocoa app runs:** `userland/tests/apps/Hello`, built the usual way (a nib from
-    ibtool, `NSApplicationMain`), puts up its menu bar and window on Finch's window server
-    and answers clicks and typing, on the host (`tools/run-app.sh`) and in the VM.
-- **Further work:** Swift overlays, Auto Layout, bindings, panels and TextKit 2 now have
-  implementations and tests. CoreMedia, CoreVideo, CFNetwork and CoreImage have also
-  grown. These are partial implementations; the [roadmap](docs/ROADMAP.md) records
-  what remains. The current media work starts with AudioToolbox's files and converters.
-- **Before 1.0:** finish the earlier roadmap gaps alongside the desktop. The release
-  checks now cover installation, system services, trust, updates, daily use and a named
-  set of apps.
+**Finch isn't ready to install.** It runs today in virtual machines: an emulated M4 (QEMU), and
+a guest of Apple's Virtualization framework. Running on a real Mac needs open drivers, which
+haven't been started. As of 2026-12-27:
+
+- **It boots and you can log in.** Apple's open-source kernel, built here, starts Finch's own
+  services, a login window and a desktop. Users, passwords, keychains, sandboxed apps and
+  restarts work.
+- **Nothing above the kernel is closed.** Everything is built from open source or written for
+  Finch, and a check ([how](docs/design/PHASE1-EXIT.md)) keeps it so. In the kernel, Apple's
+  hardware drivers are still borrowed from the user's own macOS.
+- **71.8% of the Mac's public API is there**, counted item by item against Apple's SDK
+  ([by framework](docs/COMPATIBILITY.md)). Test programs run on Apple's frameworks and on Finch's
+  and must print the same.
+- **Some Mac apps run unmodified.** 19 of the 65 that come with macOS have all they need and
+  start, among them TextEdit, Calculator, Terminal and Grapher; 10 pass scripted tasks
+  ([which](docs/APPS.md)).
+- **Pages show in WebKit**, built from Apple's source, so far from local servers.
+
+**Being worked on:** the missing frameworks, ordinary web sites, a file manager, Electron apps.
+**After that:** drivers for the M4 and an installer that needs no macOS. The
+[roadmap](docs/ROADMAP.md) has the whole way to 1.0, and the [stack](docs/STACK.md) shows
+how the system fits together.
 
 ## Principles
 
@@ -74,7 +53,7 @@ VM. Bare metal comes after the GUI stack.
    macOS to launch. Source compatibility is a fallback.
 5. **Never redistribute Apple binaries.** During bootstrap, Finch may *load* proprietary
    components from the user's own macOS installation. It never ships them. Every one is
-   a replacement target on the [roadmap](docs/ROADMAP.md).
+   to be replaced ([roadmap](docs/ROADMAP.md)).
 6. **No Apple account features.** iCloud, App Store, iMessage, FaceTime and Apple ID are
    out of scope.
 
@@ -88,47 +67,29 @@ x86-64 translator (FEX-Emu / Box64) instead of Rosetta 2.
 If Finch works on the Mac, the same base (kernel, drivers, frameworks) becomes the
 foundation for an open replacement for iOS on iPhone/iPad hardware.
 
-## Docs
+## Finding your way
 
-- [Architecture](docs/ARCHITECTURE.md): the layer cake and where each piece comes from
-- [Stack](docs/STACK.md): diagrams of what runs on Finch today and how it links
-- [Roadmap](docs/ROADMAP.md): phased milestones with exit criteria
-- [Licensing](docs/LICENSING.md): what we can import, from whom, and how
-- [Hardware](docs/HARDWARE.md): target machines and the dev/test setup
-- [Dev VM](docs/DEV_VM.md): emulated M4 for kernel/userland work
-- [Tier 2 VM](docs/design/TIER2-VZ.md): the Virtualization.framework guest for graphics work
-- [Brand](branding/BRAND.md): logo, colours and usage
-
-Design notes, in `docs/design/`:
-
-- [API compatibility coverage](docs/COMPATIBILITY.md): current coverage of the pinned macOS SDK API
-- [Phase 1 exit](docs/design/PHASE1-EXIT.md): how "no closed binaries above the kernel" is checked
-- [XPC](docs/design/XPC.md): Finch's ABI-compatible libxpc
-- [Services](docs/design/SERVICES.md): finch-init as a launchd-compatible service manager
-- [dyld shared cache](docs/design/DYLD_CACHE.md): a Finch-built cache that makes process launch about 50× faster
-- [Logging](docs/design/LOGD.md): os_log and `log` over libdispatch's firehose
-- [CoreFoundation](docs/design/COREFOUNDATION.md): CF from swift-corelibs, and closed dependencies removed
-- [Foundation](docs/design/FOUNDATION.md): Finch's Foundation and CF's Objective-C half
-- [CoreGraphics](docs/design/COREGRAPHICS.md): CoreGraphics, CoreText and ImageIO over Skia, FreeType and HarfBuzz
-- [Contacts, search and links](docs/design/CONTACTS-SEARCH-LINKS.md): contact cards, a local searchable index and fetched link metadata
-- [AppIntents](docs/design/APPINTENTS.md): how apps describe and run local actions, plus imports still missing
-- [Network](docs/design/NETWORK.md): Network.framework's Swift API over sockets, DNS-SD and Secure Transport
-- [POSIX](docs/design/POSIX.md): the conformance target
-
-## Layout
+| To learn | Read |
+|---|---|
+| What is planned, and how far it is | [Roadmap](docs/ROADMAP.md) |
+| What the system is made of | [Stack](docs/STACK.md), with flowcharts |
+| Why it's built this way | [Architecture](docs/ARCHITECTURE.md) |
+| Which apps work | [Apps](docs/APPS.md) |
+| How much of each framework is there | [API coverage](docs/COMPATIBILITY.md) |
+| How to build it and start it in a VM | [Dev VM](docs/DEV_VM.md) |
+| What code may be used, and how | [Licensing](docs/LICENSING.md) |
+| Everything else, with the design notes | [All documents](docs/README.md) |
 
 ```
-boot/          boot chain: kernel collection tooling (m1n1 integration later)
-kernel/        XNU (vendored from apple-oss-distributions) + Finch patches
-userland/      everything above the kernel: Darwin built from Apple's open source,
-               Finch's own libraries and daemons, and the frameworks
-               (CoreFoundation, Foundation, IOKit, ...), each with its build script
-drivers/       open kexts replacing Apple's closed platform drivers (Phase 3)
-desktop/       Finch's desktop shell (Phase 2; the window server is userland/WindowServer)
-tools/         build system, VM tooling, checks (closed-library, API coverage)
+kernel/        XNU, Apple's open-source kernel, and Finch's sandbox
+userland/      everything above it: libraries, services, frameworks, the desktop,
+               each with its build script, and their tests
+boot/          making the kernel collection that boots
+drivers/       open drivers (to come)
+tools/         the build, the VMs, the checks
 branding/      logo, icons, colours
-third_party/   imported non-Apple projects and their patches (darwin-vm, ...)
-docs/          design docs
+third_party/   other projects and their patches
+docs/          documents
 ```
 
 ## License
