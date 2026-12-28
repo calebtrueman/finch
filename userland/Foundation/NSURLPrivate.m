@@ -344,7 +344,7 @@ cross_site(NSURL *url, NSDictionary *properties)
 
 - (void)_setCookies:(NSArray *)cookies forURL:(NSURL *)url mainDocumentURL:(NSURL *)mainDocumentURL policyProperties:(NSDictionary *)properties
 {
-    BOOL cross = cross_site(url, properties);
+    BOOL cross = cross_site(url, properties) && ![properties[@"_kCFHTTPCookiePolicyPropertyIsTopLevelNavigation"] boolValue];
     NSMutableArray *kept = [NSMutableArray array];
     for (NSHTTPCookie *c in cookies)
         if (!cross || !c.sameSitePolicy)

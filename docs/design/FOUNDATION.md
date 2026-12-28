@@ -287,6 +287,9 @@ stays behind, and a password is asked for again, as on macOS, unless it is one k
 (scheme, host and port) is the same. Before this date both went along to another port of the same host, and from HTTPS
 to HTTP. A server can't lead to a `file:` URL. Finch is stricter than macOS in one thing: macOS sends the session's own
 `Authorization` and a request's own `Cookie` header to whatever server a redirect names, Finch only to the same one.
+This difference is deliberate. An app that sets either and is redirected to another host, port or scheme gets that
+server's 401, or its page for someone not signed in, where it is let in on macOS; it can add the header to the request in
+`URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:`.
 `urlsession-redirects-test` compares the rest, and fails if Finch sends those.
 
 ### The Swift overlays

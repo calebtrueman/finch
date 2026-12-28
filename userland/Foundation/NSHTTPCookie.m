@@ -665,6 +665,19 @@ may_set(NSString *host, NSHTTPCookie *c)
     return YES;
 }
 
+/* Whether a page that came without TLS would replace, remove or shadow a secure cookie: anyone on the way could have
+   written the page. Any path counts, as on macOS. */
+- (BOOL)_finchSecureCookieStandsAgainst:(NSHTTPCookie *)c
+{
+    NSString *(^plain)(NSString *) = ^(NSString *domain) { return [domain hasPrefix:@"."] ? [domain substringFromIndex:1] : domain ?: @""; };
+    for (NSHTTPCookie *had in [self cookies])
+        if (had.secure && [had.name isEqualToString:c.name] &&
+            (domain_matches(plain(had.domain), [@"." stringByAppendingString:plain(c.domain)]) ||
+                domain_matches(plain(c.domain), [@"." stringByAppendingString:plain(had.domain)])))
+            return YES;
+    return NO;
+}
+
 - (void)setCookies:(NSArray<NSHTTPCookie *> *)cookies forURL:(NSURL *)URL mainDocumentURL:(NSURL *)mainDocumentURL
 {
     if (_policy == NSHTTPCookieAcceptPolicyNever)
@@ -673,6 +686,8 @@ may_set(NSString *host, NSHTTPCookie *c)
     NSString *main = [[mainDocumentURL host] lowercaseString];
     for (NSHTTPCookie *c in cookies) {
         if (host && !may_set(host, c))
+            continue;
+        if ([URL.scheme caseInsensitiveCompare:@"http"] == NSOrderedSame && [self _finchSecureCookieStandsAgainst:c])
             continue;
         /* only from the main document's domain: a cookie for another site is refused */
         if (_policy == NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain && main && !domain_matches(main, c.domain) &&

@@ -88,7 +88,7 @@ is_address(NSString *host)
     return [host rangeOfString:@":"].length || ![host rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789."].invertedSet].length;
 }
 
-/* directive *(";" directive), each name [ "=" value ], a value perhaps quoted; the last max-age counts, as in Apple's. */
+/* directive *(";" directive), each name [ "=" value ], a value perhaps quoted; one that says max-age twice counts for nothing. */
 - (void)handleSTSHeader:(NSString *)header forURL:(NSURL *)url
 {
     NSString *host = plain_host(url.host);
@@ -110,7 +110,7 @@ is_address(NSString *host)
         if (value.length > 1 && [value hasPrefix:@"\""] && [value hasSuffix:@"\""])
             value = [value substringWithRange:NSMakeRange(1, value.length - 2)];
         NSCharacterSet *others = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
-        if (!value.length || [value rangeOfCharacterFromSet:others].length)
+        if (!value.length || [value rangeOfCharacterFromSet:others].length || age >= 0)
             return;
         age = value.doubleValue;
     }

@@ -1332,8 +1332,8 @@ $(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -lcompression -lz
 
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
-all: $(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test
-$(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test: $(OUT)/finch-%: %.m
+all: $(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test
+$(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test: $(OUT)/finch-%: %.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 	codesign -f -s - $@ 2>/dev/null

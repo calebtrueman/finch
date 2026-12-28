@@ -2910,6 +2910,12 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         if (jar && !ownCookie) {
             NSDictionary *site = hooks && hooks->site ? hooks->site() : nil;
             __block NSArray *cookies = nil;
+            /* (a form another site sends comes without lax cookies, even as the page's own load) */
+            if (site && ![@[ @"GET", @"HEAD", @"OPTIONS", @"TRACE" ] containsObject:[[r HTTPMethod] uppercaseString]]) {
+                NSMutableDictionary *said = [[site mutableCopy] autorelease];
+                said[@"_kCFHTTPCookiePolicyPropertyIsTopLevelNavigation"] = @NO;
+                site = said;
+            }
             if (site)
                 [jar _getCookiesForURL:[r URL] mainDocumentURL:[r mainDocumentURL] partition:hooks->partition() policyProperties:site
                      completionHandler:^(NSArray *found) { cookies = [found retain]; }];
@@ -2944,11 +2950,17 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         [metrics _finchSetResponse:resp];
         current_transaction_metrics = nil;
         if (jar && !code && !current_cookies_refused)
-            for (NSString *line in setCookies)
-                [jar setCookies:hooks && hooks->cookies ? hooks->cookies([NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]])
-                                                        : [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]]
-                         forURL:[r URL]
-                mainDocumentURL:[r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL]];
+            for (NSString *line in setCookies) {
+                NSArray *said = [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]];
+                if (hooks && hooks->cookies)
+                    said = hooks->cookies(said);
+                NSURL *document = [r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL];
+                NSDictionary *site = hooks && hooks->site ? hooks->site() : nil;
+                if (site)
+                    [jar _setCookies:said forURL:[r URL] mainDocumentURL:document policyProperties:site];
+                else
+                    [jar setCookies:said forURL:[r URL] mainDocumentURL:document];
+            }
         NSString *strict = code || [[[r URL] scheme] caseInsensitiveCompare:@"https"] ? nil : [resp valueForHTTPHeaderField:@"Strict-Transport-Security"];
         if (strict && ![[r _finchPropertyForKey:@"_Finch_preventHSTSStorage"] boolValue])
             [current_hsts _finchTakeHeader:strict forURL:[r URL]];
