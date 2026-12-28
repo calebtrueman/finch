@@ -13,11 +13,20 @@ SKRGBA SKRGBAFromColor(NSColor *color);
 NSColor *SKColorFromRGBA(SKRGBA c);
 
 /* Points, sizes, rects and paths as macOS's archives of nodes have them: values, and the elements of a path. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 CGPoint SKDecodePoint(NSCoder *c, NSString *key, CGPoint otherwise);
 CGSize SKDecodeSize(NSCoder *c, NSString *key, CGSize otherwise);
 CGRect SKDecodeRect(NSCoder *c, NSString *key, CGRect otherwise);
 void SKEncodePath(NSCoder *c, CGPathRef path);
 CGPathRef SKDecodePath(NSCoder *c) CF_RETURNS_RETAINED;
+/* The same with another key, and the points multiplied. */
+void SKEncodePathAs(NSCoder *c, NSString *key, CGPathRef path, double scale);
+CGPathRef SKDecodePathAs(NSCoder *c, NSString *key, double scale) CF_RETURNS_RETAINED;
+#ifdef __cplusplus
+}
+#endif
 
 /* For descriptions. */
 static inline NSString *SKPointText(CGPoint p) { return [NSString stringWithFormat:@"{%g, %g}", p.x, p.y]; }
@@ -111,7 +120,15 @@ typedef struct { float x, y; } SKVec2;
 	NSArray<SKConstraint *> *_constraints;
 	SKReachConstraints *_reachConstraints;
 	double _time; /* of the scene when this was last updated */
+	SKPhysicsBody *_physicsBody;
+	SKVec2 _bodyScale; /* the node's when it got the body: what the body's shape was made for */
 }
+/* The node, with its branch, is in the scene, or no more: its bodies and fields go with it. */
+- (void)_entered:(SKScene *)scene;
+- (void)_left:(SKScene *)scene;
+/* The sum of the angles, and the product of the scales, up to the scene. */
+- (double)_worldAngle;
+- (SKVec2)_worldScale;
 /* From the node's coordinates to its parent's. */
 - (CGAffineTransform)_transform;
 - (CGAffineTransform)_worldTransform;
@@ -149,6 +166,40 @@ typedef struct { float x, y; } SKVec2;
 @interface SKConstraint ()
 - (void)_applyTo:(SKNode *)node;
 @end
+
+/* --- physics, in SKPhysics.mm: metres inside, 150 points in one --- */
+
+#define SK_POINTS_PER_METRE 150.0f
+
+@interface SKPhysicsWorld ()
+- (void)_addBody:(SKPhysicsBody *)body;
+- (void)_removeBody:(SKPhysicsBody *)body;
+- (void)_addField:(SKFieldNode *)field;
+- (void)_removeField:(SKFieldNode *)field;
+- (void)_setBounce:(float)least; /* metres a second: what is slower stays where it falls; 1 otherwise */
+- (void)_step:(double)passed; /* seconds; as many steps of 1/120 as they come to */
+@end
+
+@interface SKPhysicsBody () <NSCopying>
+@property (nonatomic, readwrite, weak, nullable) SKNode *node;
+@end
+
+@interface SKFieldNode ()
+/* Where the field is now, for the forces after. */
+- (void)_place;
+@end
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* What the fields do to a body: the force in newtons, its own weight included; an exclusive field
+ * is alone, even without the weight. Time is the world's. */
+simd_float3 SKFieldsForce(NSArray<SKFieldNode *> *fields, uint32_t mask, simd_float3 at, simd_float3 velocity, float mass, float charge, double time, simd_float3 weight);
+/* The velocity that a velocity field gives; NO if none does. */
+BOOL SKFieldsVelocity(NSArray<SKFieldNode *> *fields, uint32_t mask, simd_float3 at, simd_float3 *velocity);
+#ifdef __cplusplus
+}
+#endif
 
 /* --- actions --- */
 

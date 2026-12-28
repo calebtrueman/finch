@@ -1,0 +1,569 @@
+--- a/Box2D/Collision/b2BroadPhase.cpp
++++ b/Box2D/Collision/b2BroadPhase.cpp
+@@ -21,20 +21,10 @@
+ b2BroadPhase::b2BroadPhase()
+ {
+ 	m_proxyCount = 0;
+-
+-	m_pairCapacity = 16;
+-	m_pairCount = 0;
+-	m_pairBuffer = (b2Pair*)b2Alloc(m_pairCapacity * sizeof(b2Pair));
+-
+-	m_moveCapacity = 16;
+-	m_moveCount = 0;
+-	m_moveBuffer = (int32*)b2Alloc(m_moveCapacity * sizeof(int32));
+ }
+ 
+ b2BroadPhase::~b2BroadPhase()
+ {
+-	b2Free(m_moveBuffer);
+-	b2Free(m_pairBuffer);
+ }
+ 
+ int32 b2BroadPhase::CreateProxy(const b2AABB& aabb, void* userData)
+@@ -68,28 +58,12 @@
+ 
+ void b2BroadPhase::BufferMove(int32 proxyId)
+ {
+-	if (m_moveCount == m_moveCapacity)
+-	{
+-		int32* oldBuffer = m_moveBuffer;
+-		m_moveCapacity *= 2;
+-		m_moveBuffer = (int32*)b2Alloc(m_moveCapacity * sizeof(int32));
+-		memcpy(m_moveBuffer, oldBuffer, m_moveCount * sizeof(int32));
+-		b2Free(oldBuffer);
+-	}
+-
+-	m_moveBuffer[m_moveCount] = proxyId;
+-	++m_moveCount;
++	m_moves.insert(proxyId);
+ }
+ 
+ void b2BroadPhase::UnBufferMove(int32 proxyId)
+ {
+-	for (int32 i = 0; i < m_moveCount; ++i)
+-	{
+-		if (m_moveBuffer[i] == proxyId)
+-		{
+-			m_moveBuffer[i] = e_nullProxy;
+-		}
+-	}
++	m_moves.erase(proxyId);
+ }
+ 
+ // This is called from b2DynamicTree::Query when we are gathering pairs.
+@@ -101,19 +75,7 @@
+ 		return true;
+ 	}
+ 
+-	// Grow the pair buffer as needed.
+-	if (m_pairCount == m_pairCapacity)
+-	{
+-		b2Pair* oldBuffer = m_pairBuffer;
+-		m_pairCapacity *= 2;
+-		m_pairBuffer = (b2Pair*)b2Alloc(m_pairCapacity * sizeof(b2Pair));
+-		memcpy(m_pairBuffer, oldBuffer, m_pairCount * sizeof(b2Pair));
+-		b2Free(oldBuffer);
+-	}
+-
+-	m_pairBuffer[m_pairCount].proxyIdA = b2Min(proxyId, m_queryProxyId);
+-	m_pairBuffer[m_pairCount].proxyIdB = b2Max(proxyId, m_queryProxyId);
+-	++m_pairCount;
++	m_pairs.insert((unsigned long long)b2Min(proxyId, m_queryProxyId) << 32 | (unsigned long long)b2Max(proxyId, m_queryProxyId));
+ 
+ 	return true;
+ }
+--- a/Box2D/Collision/b2BroadPhase.h
++++ b/Box2D/Collision/b2BroadPhase.h
+@@ -23,6 +23,7 @@
+ #include <Box2D/Collision/b2Collision.h>
+ #include <Box2D/Collision/b2DynamicTree.h>
+ #include <algorithm>
++#include <unordered_set>
+ 
+ struct b2Pair
+ {
+@@ -117,33 +118,14 @@
+ 
+ 	int32 m_proxyCount;
+ 
+-	int32* m_moveBuffer;
+-	int32 m_moveCapacity;
+-	int32 m_moveCount;
++	// Finch: sets, not arrays that are sorted: the order of the pairs is the order in which
++	// contacts are made, and so solved. A pair is its smaller proxy above its larger one.
++	std::unordered_set<int32> m_moves;
++	std::unordered_set<unsigned long long> m_pairs;
+ 
+-	b2Pair* m_pairBuffer;
+-	int32 m_pairCapacity;
+-	int32 m_pairCount;
+-
+ 	int32 m_queryProxyId;
+ };
+ 
+-/// This is used to sort pairs.
+-inline bool b2PairLessThan(const b2Pair& pair1, const b2Pair& pair2)
+-{
+-	if (pair1.proxyIdA < pair2.proxyIdA)
+-	{
+-		return true;
+-	}
+-
+-	if (pair1.proxyIdA == pair2.proxyIdA)
+-	{
+-		return pair1.proxyIdB < pair2.proxyIdB;
+-	}
+-
+-	return false;
+-}
+-
+ inline void* b2BroadPhase::GetUserData(int32 proxyId) const
+ {
+ 	return m_tree.GetUserData(proxyId);
+@@ -184,53 +166,27 @@
+ template <typename T>
+ void b2BroadPhase::UpdatePairs(T* callback)
+ {
+-	// Reset pair buffer
+-	m_pairCount = 0;
++	m_pairs.clear();
+ 
+ 	// Perform tree queries for all moving proxies.
+-	for (int32 i = 0; i < m_moveCount; ++i)
++	for (int32 proxyId : m_moves)
+ 	{
+-		m_queryProxyId = m_moveBuffer[i];
+-		if (m_queryProxyId == e_nullProxy)
+-		{
+-			continue;
+-		}
++		m_queryProxyId = proxyId;
+ 
+ 		// We have to query the tree with the fat AABB so that
+ 		// we don't fail to create a pair that may touch later.
+ 		const b2AABB& fatAABB = m_tree.GetFatAABB(m_queryProxyId);
+ 
+-		// Query tree, create pairs and add them pair buffer.
++		// Query tree, create pairs and add them to the set.
+ 		m_tree.Query(this, fatAABB);
+ 	}
+ 
+-	// Reset move buffer
+-	m_moveCount = 0;
++	m_moves.clear();
+ 
+-	// Sort the pair buffer to expose duplicates.
+-	std::sort(m_pairBuffer, m_pairBuffer + m_pairCount, b2PairLessThan);
+-
+ 	// Send the pairs back to the client.
+-	int32 i = 0;
+-	while (i < m_pairCount)
++	for (unsigned long long pair : m_pairs)
+ 	{
+-		b2Pair* primaryPair = m_pairBuffer + i;
+-		void* userDataA = m_tree.GetUserData(primaryPair->proxyIdA);
+-		void* userDataB = m_tree.GetUserData(primaryPair->proxyIdB);
+-
+-		callback->AddPair(userDataA, userDataB);
+-		++i;
+-
+-		// Skip any duplicate pairs.
+-		while (i < m_pairCount)
+-		{
+-			b2Pair* pair = m_pairBuffer + i;
+-			if (pair->proxyIdA != primaryPair->proxyIdA || pair->proxyIdB != primaryPair->proxyIdB)
+-			{
+-				break;
+-			}
+-			++i;
+-		}
++		callback->AddPair(m_tree.GetUserData((int32)(pair >> 32)), m_tree.GetUserData((int32)(pair & 0xffffffff)));
+ 	}
+ 
+ 	// Try to keep the tree balanced.
+--- a/Box2D/Collision/b2CollidePolygon.cpp
++++ b/Box2D/Collision/b2CollidePolygon.cpp
+@@ -19,46 +19,65 @@
+ #include <Box2D/Collision/b2Collision.h>
+ #include <Box2D/Collision/Shapes/b2PolygonShape.h>
+ 
+-// Find the max separation between poly1 and poly2 using edge normals from poly1.
++// Finch: 2.3 tries each edge of poly1. This goes from the edge that faces poly2's middle to its
++// neighbours for as long as they are further apart, and so may end at another edge.
++
++// How far poly2 is in front of an edge of poly1.
++static float32 b2SeparationOfEdge(const b2PolygonShape* poly1, const b2Transform& xf1, int32 edge,
++								 const b2PolygonShape* poly2, const b2Transform& xf2)
++{
++	b2Vec2 normal = b2Mul(xf1.q, poly1->m_normals[edge]);
++	b2Vec2 local = b2MulT(xf2.q, normal);
++	int32 deepest = 0;
++	float32 least = b2_maxFloat;
++	for (int32 i = 0; i < poly2->m_count; ++i)
++	{
++		float32 d = b2Dot(poly2->m_vertices[i], local);
++		if (d < least)
++		{
++			least = d;
++			deepest = i;
++		}
++	}
++	return b2Dot(b2Mul(xf2, poly2->m_vertices[deepest]) - b2Mul(xf1, poly1->m_vertices[edge]), normal);
++}
++
+ static float32 b2FindMaxSeparation(int32* edgeIndex,
+ 								 const b2PolygonShape* poly1, const b2Transform& xf1,
+ 								 const b2PolygonShape* poly2, const b2Transform& xf2)
+ {
+-	int32 count1 = poly1->m_count;
+-	int32 count2 = poly2->m_count;
+-	const b2Vec2* n1s = poly1->m_normals;
+-	const b2Vec2* v1s = poly1->m_vertices;
+-	const b2Vec2* v2s = poly2->m_vertices;
+-	b2Transform xf = b2MulT(xf2, xf1);
+-
+-	int32 bestIndex = 0;
+-	float32 maxSeparation = -b2_maxFloat;
+-	for (int32 i = 0; i < count1; ++i)
++	int32 count = poly1->m_count;
++	b2Vec2 toOther = b2MulT(xf1.q, b2Mul(xf2, poly2->m_centroid) - b2Mul(xf1, poly1->m_centroid));
++	int32 edge = 0;
++	float32 most = -b2_maxFloat;
++	for (int32 i = 0; i < count; ++i)
+ 	{
+-		// Get poly1 normal in frame2.
+-		b2Vec2 n = b2Mul(xf.q, n1s[i]);
+-		b2Vec2 v1 = b2Mul(xf, v1s[i]);
+-
+-		// Find deepest point for normal i.
+-		float32 si = b2_maxFloat;
+-		for (int32 j = 0; j < count2; ++j)
++		float32 d = b2Dot(poly1->m_normals[i], toOther);
++		if (d > most)
+ 		{
+-			float32 sij = b2Dot(n, v2s[j] - v1);
+-			if (sij < si)
+-			{
+-				si = sij;
+-			}
++			most = d;
++			edge = i;
+ 		}
++	}
+ 
+-		if (si > maxSeparation)
++	float32 best = b2SeparationOfEdge(poly1, xf1, edge, poly2, xf2);
++	float32 before = b2SeparationOfEdge(poly1, xf1, (edge + count - 1) % count, poly2, xf2);
++	float32 after = b2SeparationOfEdge(poly1, xf1, (edge + 1) % count, poly2, xf2);
++	int32 way = before > best && before > after ? count - 1 : after > best ? 1 : 0;
++	while (way != 0)
++	{
++		int32 next = (edge + way) % count;
++		float32 s = b2SeparationOfEdge(poly1, xf1, next, poly2, xf2);
++		if (s <= best)
+ 		{
+-			maxSeparation = si;
+-			bestIndex = i;
++			break;
+ 		}
++		edge = next;
++		best = s;
+ 	}
+ 
+-	*edgeIndex = bestIndex;
+-	return maxSeparation;
++	*edgeIndex = edge;
++	return best;
+ }
+ 
+ static void b2FindIncidentEdge(b2ClipVertex c[2],
+@@ -135,9 +154,8 @@
+ 	b2Transform xf1, xf2;
+ 	int32 edge1;					// reference edge
+ 	uint8 flip;
+-	const float32 k_tol = 0.1f * b2_linearSlop;
+-
+-	if (separationB > separationA + k_tol)
++	// Finch: as in versions before 2.3; 0.1f * b2_linearSlop more than A's, in 2.3.
++	if (separationB > 0.98f * separationA + 0.001f)
+ 	{
+ 		poly1 = polyB;
+ 		poly2 = polyA;
+--- a/Box2D/Collision/b2TimeOfImpact.cpp
++++ b/Box2D/Collision/b2TimeOfImpact.cpp
+@@ -455,7 +455,7 @@
+ 
+ 			++pushBackIter;
+ 
+-			if (pushBackIter == b2_maxPolygonVertices)
++			if (pushBackIter == 12 /* Finch: not b2_maxPolygonVertices */)
+ 			{
+ 				break;
+ 			}
+--- a/Box2D/Common/b2Settings.h
++++ b/Box2D/Common/b2Settings.h
+@@ -51,7 +51,7 @@
+ 
+ /// The maximum number of vertices on a convex polygon. You cannot increase
+ /// this too much because b2BlockAllocator has a maximum object size.
+-#define b2_maxPolygonVertices	8
++#define b2_maxPolygonVertices	64 /* Finch: 8 in Box2D */
+ 
+ /// This is used to fatten AABBs in the dynamic tree. This allows proxies
+ /// to move by a small amount without triggering a tree adjustment.
+@@ -65,7 +65,7 @@
+ 
+ /// A small length used as a collision and constraint tolerance. Usually it is
+ /// chosen to be numerically significant, but visually insignificant.
+-#define b2_linearSlop			0.005f
++#define b2_linearSlop			0.0045f
+ 
+ /// A small angle used as a collision and constraint tolerance. Usually it is
+ /// chosen to be numerically significant, but visually insignificant.
+--- a/Box2D/Dynamics/Contacts/b2ContactSolver.cpp
++++ b/Box2D/Dynamics/Contacts/b2ContactSolver.cpp
+@@ -39,6 +39,7 @@
+ 	b2Manifold::Type type;
+ 	float32 radiusA, radiusB;
+ 	int32 pointCount;
++	bool movesA, movesB; /* Finch */
+ };
+ 
+ b2ContactSolver::b2ContactSolver(b2ContactSolverDef* def)
+@@ -80,6 +81,8 @@
+ 		vc->invMassB = bodyB->m_invMass;
+ 		vc->invIA = bodyA->m_invI;
+ 		vc->invIB = bodyB->m_invI;
++		vc->movesA = (fixtureA->GetFilterData().maskBits & fixtureB->GetFilterData().categoryBits) != 0; /* Finch */
++		vc->movesB = (fixtureB->GetFilterData().maskBits & fixtureA->GetFilterData().categoryBits) != 0;
+ 		vc->contactIndex = i;
+ 		vc->pointCount = pointCount;
+ 		vc->K.SetZero();
+@@ -100,6 +103,8 @@
+ 		pc->radiusA = radiusA;
+ 		pc->radiusB = radiusB;
+ 		pc->type = manifold->type;
++		pc->movesA = vc->movesA; /* Finch */
++		pc->movesB = vc->movesB;
+ 
+ 		for (int32 j = 0; j < pointCount; ++j)
+ 		{
+@@ -206,7 +211,7 @@
+ 			// Setup a velocity bias for restitution.
+ 			vcp->velocityBias = 0.0f;
+ 			float32 vRel = b2Dot(vc->normal, vB + b2Cross(wB, vcp->rB) - vA - b2Cross(wA, vcp->rA));
+-			if (vRel < -b2_velocityThreshold)
++			if (vRel < -m_step.velocityThreshold)
+ 			{
+ 				vcp->velocityBias = -vc->restitution * vRel;
+ 			}
+@@ -279,10 +284,8 @@
+ 			vB += mB * P;
+ 		}
+ 
+-		m_velocities[indexA].v = vA;
+-		m_velocities[indexA].w = wA;
+-		m_velocities[indexB].v = vB;
+-		m_velocities[indexB].w = wB;
++		if (vc->movesA) { m_velocities[indexA].v = vA; m_velocities[indexA].w = wA; } /* Finch */
++		if (vc->movesB) { m_velocities[indexB].v = vB; m_velocities[indexB].w = wB; }
+ 	}
+ }
+ 
+@@ -589,10 +592,8 @@
+ 			}
+ 		}
+ 
+-		m_velocities[indexA].v = vA;
+-		m_velocities[indexA].w = wA;
+-		m_velocities[indexB].v = vB;
+-		m_velocities[indexB].w = wB;
++		if (vc->movesA) { m_velocities[indexA].v = vA; m_velocities[indexA].w = wA; } /* Finch */
++		if (vc->movesB) { m_velocities[indexB].v = vB; m_velocities[indexB].w = wB; }
+ 	}
+ }
+ 
+@@ -729,11 +730,8 @@
+ 			aB += iB * b2Cross(rB, P);
+ 		}
+ 
+-		m_positions[indexA].c = cA;
+-		m_positions[indexA].a = aA;
+-
+-		m_positions[indexB].c = cB;
+-		m_positions[indexB].a = aB;
++		if (pc->movesA) { m_positions[indexA].c = cA; m_positions[indexA].a = aA; } /* Finch */
++		if (pc->movesB) { m_positions[indexB].c = cB; m_positions[indexB].a = aB; }
+ 	}
+ 
+ 	// We can't expect minSpeparation >= -b2_linearSlop because we don't
+@@ -820,11 +818,8 @@
+ 			aB += iB * b2Cross(rB, P);
+ 		}
+ 
+-		m_positions[indexA].c = cA;
+-		m_positions[indexA].a = aA;
+-
+-		m_positions[indexB].c = cB;
+-		m_positions[indexB].a = aB;
++		if (pc->movesA) { m_positions[indexA].c = cA; m_positions[indexA].a = aA; } /* Finch */
++		if (pc->movesB) { m_positions[indexB].c = cB; m_positions[indexB].a = aB; }
+ 	}
+ 
+ 	// We can't expect minSpeparation >= -b2_linearSlop because we don't
+--- a/Box2D/Dynamics/Contacts/b2ContactSolver.h
++++ b/Box2D/Dynamics/Contacts/b2ContactSolver.h
+@@ -54,6 +54,7 @@
+ 	float32 tangentSpeed;
+ 	int32 pointCount;
+ 	int32 contactIndex;
++	bool movesA, movesB; /* Finch: a body moves only for the categories in its own mask */
+ };
+ 
+ struct b2ContactSolverDef
+--- a/Box2D/Dynamics/b2Fixture.h
++++ b/Box2D/Dynamics/b2Fixture.h
+@@ -34,16 +34,16 @@
+ 	b2Filter()
+ 	{
+ 		categoryBits = 0x0001;
+-		maskBits = 0xFFFF;
++		maskBits = 0xFFFFFFFF; /* Finch: 32 bits */
+ 		groupIndex = 0;
+ 	}
+ 
+ 	/// The collision category bits. Normally you would just set one bit.
+-	uint16 categoryBits;
++	uint32 categoryBits;
+ 
+ 	/// The collision mask bits. This states the categories that this
+ 	/// shape would accept for collision.
+-	uint16 maskBits;
++	uint32 maskBits;
+ 
+ 	/// Collision groups allow a certain group of objects to never collide (negative)
+ 	/// or always collide (positive). Zero means no collision group. Non-zero group
+--- a/Box2D/Dynamics/b2Island.cpp
++++ b/Box2D/Dynamics/b2Island.cpp
+@@ -203,7 +203,10 @@
+ 		if (b->m_type == b2_dynamicBody)
+ 		{
+ 			// Integrate velocities.
+-			v += h * (b->m_gravityScale * gravity + b->m_invMass * b->m_force);
++			if (b2BodyForces* forces = b->GetWorld()->GetBodyForces()) /* Finch */
++				forces->Integrate(b, b->m_force, h, v);
++			else
++				v += h * (b->m_gravityScale * gravity + b->m_invMass * b->m_force);
+ 			w += h * b->m_invI * b->m_torque;
+ 
+ 			// Apply damping.
+@@ -295,7 +298,7 @@
+ 		}
+ 
+ 		// Integrate
+-		c += h * v;
++		c.Set(fmaf(h, v.x, c.x), fmaf(h, v.y, c.y)); // Finch: rounded once, as macOS does it
+ 		a += h * w;
+ 
+ 		m_positions[i].c = c;
+@@ -493,7 +496,7 @@
+ 		}
+ 
+ 		// Integrate
+-		c += h * v;
++		c.Set(fmaf(h, v.x, c.x), fmaf(h, v.y, c.y)); // Finch: rounded once, as macOS does it
+ 		a += h * w;
+ 
+ 		m_positions[i].c = c;
+--- a/Box2D/Dynamics/b2TimeStep.h
++++ b/Box2D/Dynamics/b2TimeStep.h
+@@ -43,6 +43,7 @@
+ 	int32 velocityIterations;
+ 	int32 positionIterations;
+ 	bool warmStarting;
++	float32 velocityThreshold; // Finch: b2World::SetVelocityThreshold
+ };
+ 
+ /// This is an internal structure.
+--- a/Box2D/Dynamics/b2World.cpp
++++ b/Box2D/Dynamics/b2World.cpp
+@@ -38,6 +38,8 @@
+ {
+ 	m_destructionListener = NULL;
+ 	m_debugDraw = NULL;
++	m_bodyForces = NULL;
++	m_velocityThreshold = b2_velocityThreshold;
+ 
+ 	m_bodyList = NULL;
+ 	m_jointList = NULL;
+@@ -596,7 +598,9 @@
+ 	}
+ 
+ 	// Find TOI events and solve them.
+-	for (;;)
++	// Finch: only two in a step, of the whole world, those of disabled contacts too. What is
++	// left goes on as if nothing were in its way.
++	for (int32 events = 0; events < 2; ++events)
+ 	{
+ 		// Find the first TOI.
+ 		b2Contact* minContact = NULL;
+@@ -860,6 +864,7 @@
+ 		subStep.positionIterations = 20;
+ 		subStep.velocityIterations = step.velocityIterations;
+ 		subStep.warmStarting = false;
++		subStep.velocityThreshold = step.velocityThreshold;
+ 		island.SolveTOI(subStep, bA->m_islandIndex, bB->m_islandIndex);
+ 
+ 		// Reset island flags and synchronize broad-phase proxies.
+@@ -923,6 +928,7 @@
+ 	step.dtRatio = m_inv_dt0 * dt;
+ 
+ 	step.warmStarting = m_warmStarting;
++	step.velocityThreshold = m_velocityThreshold;
+ 	
+ 	// Update contacts. This is where some contacts are destroyed.
+ 	{
+--- a/Box2D/Dynamics/b2World.h
++++ b/Box2D/Dynamics/b2World.h
+@@ -57,6 +57,13 @@
+ 	/// owned by you and must remain in scope. 
+ 	void SetContactFilter(b2ContactFilter* filter);
+ 
++	/// Finch: see b2BodyForces.
++	void SetBodyForces(b2BodyForces* forces) { m_bodyForces = forces; }
++	b2BodyForces* GetBodyForces() const { return m_bodyForces; }
++
++	/// Finch: a contact slower than this doesn't bounce; b2_velocityThreshold otherwise.
++	void SetVelocityThreshold(float32 v) { m_velocityThreshold = v; }
++
+ 	/// Register a contact event listener. The listener is owned by you and must
+ 	/// remain in scope.
+ 	void SetContactListener(b2ContactListener* listener);
+@@ -248,6 +255,8 @@
+ 
+ 	b2DestructionListener* m_destructionListener;
+ 	b2Draw* m_debugDraw;
++	b2BodyForces* m_bodyForces;
++	float32 m_velocityThreshold;
+ 
+ 	// This is used to compute the time step ratio to
+ 	// support a variable time step.
+--- a/Box2D/Dynamics/b2WorldCallbacks.h
++++ b/Box2D/Dynamics/b2WorldCallbacks.h
+@@ -59,6 +59,15 @@
+ 	virtual bool ShouldCollide(b2Fixture* fixtureA, b2Fixture* fixtureB);
+ };
+ 
++/// Finch: what moves a body besides joints and contacts. Called in each step for each awake
++/// dynamic body in place of adding gravity and the body's force, before the damping.
++class b2BodyForces
++{
++public:
++	virtual ~b2BodyForces() {}
++	virtual void Integrate(b2Body* body, const b2Vec2& force, float32 h, b2Vec2& velocity) = 0;
++};
++
+ /// Contact impulses for reporting. Impulses are used instead of forces because
+ /// sub-step forces may approach infinity for rigid body collisions. These
+ /// match up one-to-one with the contact points in b2Manifold.

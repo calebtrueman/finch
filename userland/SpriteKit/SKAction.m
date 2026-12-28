@@ -12,6 +12,8 @@
 @interface SKScale : SKAction { @public float _x, _y, _startX, _startY; BOOL _useX, _useY, _isRelative, _isReversed, _isTargetSizeBased; CGSize _targetSize; } @end
 @interface SKResize : SKAction { @public float _w, _h, _startW, _startH; BOOL _useW, _useH, _isRelative, _isReversed; } @end
 @interface SKFade : SKAction { @public float _target, _back, _start; BOOL _isRelative; } @end
+@interface SKStrength : SKAction { @public float _target, _back, _start; BOOL _isRelative, _isReversed; } @end
+@interface SKFalloff : SKAction { @public float _target, _back; BOOL _isRelative, _isReversed; } @end
 @interface SKSpeed : SKAction { @public float _target, _back, _start; BOOL _isRelative, _isReversed; } @end
 @interface SKHide : SKAction { @public BOOL _hiddenValue; } @end
 @interface SKColorize : SKAction { @public SKRGBA _to, _from; float _mix, _fromMix; BOOL _isMixOnly; } @end
@@ -57,7 +59,7 @@ static float num(NSCoder *c, NSString *key) { return [[c decodeObjectOfClass:NSN
 
 - (void)encodeWithCoder:(NSCoder *)c
 {
-	[c encodeObject:@(_duration) forKey:@"_duration"];
+	[c encodeObject:@((float)_duration) forKey:@"_duration"];
 	[c encodeObject:@(_timingMode) forKey:@"_timingMode"];
 	if (_speed != 1) [c encodeObject:@(_speed) forKey:@"FinchSpeed"];
 }
@@ -208,6 +210,73 @@ static float num(NSCoder *c, NSString *key) { return [[c decodeObjectOfClass:NSN
 }
 + (SKAction *)speedBy:(CGFloat)s duration:(NSTimeInterval)d { return [self _speed:s back:1 / s by:YES duration:d]; }
 + (SKAction *)speedTo:(CGFloat)s duration:(NSTimeInterval)d { return [self _speed:s back:s by:NO duration:d]; }
+
++ (SKAction *)_strength:(float)to back:(float)back by:(BOOL)by duration:(double)d
+{
+	SKStrength *a = [SKStrength _lasting:d];
+	a->_target = to, a->_back = back, a->_isRelative = by;
+	return a;
+}
++ (SKAction *)strengthBy:(float)s duration:(NSTimeInterval)d { return [self _strength:s back:1 / s by:YES duration:d]; }
++ (SKAction *)strengthTo:(float)s duration:(NSTimeInterval)d { return [self _strength:s back:s by:NO duration:d]; }
+
++ (SKAction *)_falloff:(float)to back:(float)back by:(BOOL)by duration:(double)d
+{
+	SKFalloff *a = [SKFalloff _lasting:d];
+	a->_target = to, a->_back = back, a->_isRelative = by;
+	return a;
+}
++ (SKAction *)falloffBy:(float)f duration:(NSTimeInterval)d { return [self _falloff:f back:1 / f by:YES duration:d]; }
++ (SKAction *)falloffTo:(float)f duration:(NSTimeInterval)d { return [self _falloff:f back:f by:NO duration:d]; }
+
+/* What acts on a node's body is a custom action on macOS too: it can't be archived, and its reverse
+ * is itself. How far it got is the block's, so another run begins by taking the last one back, as
+ * macOS's does: an impulse that is repeated comes to nothing every second time. */
++ (SKAction *)_onBody:(void (^)(SKPhysicsBody *body, double part))apply duration:(double)d
+{
+	__block double last = 0;
+	return [self customActionWithDuration:d actionBlock:^(SKNode *node, CGFloat elapsed) {
+		SKPhysicsBody *body = node.physicsBody;
+		if (body == nil || !(d > 0)) return;
+		apply(body, (elapsed - last) / d);
+		last = elapsed;
+	}];
+}
+/* (a force for a time is the impulse that it comes to) */
++ (SKAction *)applyForce:(CGVector)f duration:(NSTimeInterval)d { return [self applyImpulse:CGVectorMake(f.dx * d, f.dy * d) duration:d]; }
++ (SKAction *)applyForce:(CGVector)f atPoint:(CGPoint)p duration:(NSTimeInterval)d { return [self applyImpulse:CGVectorMake(f.dx * d, f.dy * d) atPoint:p duration:d]; }
++ (SKAction *)applyTorque:(CGFloat)t duration:(NSTimeInterval)d { return [self applyAngularImpulse:t * d duration:d]; }
++ (SKAction *)applyImpulse:(CGVector)i duration:(NSTimeInterval)d { return [self _onBody:^(SKPhysicsBody *b, double part) { [b applyImpulse:CGVectorMake(i.dx * part, i.dy * part)]; } duration:d]; }
++ (SKAction *)applyImpulse:(CGVector)i atPoint:(CGPoint)p duration:(NSTimeInterval)d { return [self _onBody:^(SKPhysicsBody *b, double part) { [b applyImpulse:CGVectorMake(i.dx * part, i.dy * part) atPoint:p]; } duration:d]; }
++ (SKAction *)applyAngularImpulse:(CGFloat)i duration:(NSTimeInterval)d { return [self _onBody:^(SKPhysicsBody *b, double part) { [b applyAngularImpulse:i * part]; } duration:d]; }
+
++ (SKAction *)_charge:(float)to by:(BOOL)by duration:(double)d
+{
+	__block double way = by ? to : 0, last = 0;
+	return [self customActionWithDuration:d actionBlock:^(SKNode *node, CGFloat elapsed) {
+		SKPhysicsBody *body = node.physicsBody;
+		if (body == nil || !(d > 0)) return;
+		body.charge += way * (elapsed - last) / d;
+		last = elapsed;
+		if (!by && elapsed == 0) way = to - body.charge;
+	}];
+}
++ (SKAction *)changeChargeBy:(float)q duration:(NSTimeInterval)d { return [self _charge:q by:YES duration:d]; }
++ (SKAction *)changeChargeTo:(float)q duration:(NSTimeInterval)d { return [self _charge:q by:NO duration:d]; }
+
++ (SKAction *)_mass:(float)to by:(BOOL)by duration:(double)d
+{
+	__block double way = by ? to : 0, last = 0;
+	return [self customActionWithDuration:d actionBlock:^(SKNode *node, CGFloat elapsed) {
+		SKPhysicsBody *body = node.physicsBody;
+		if (body == nil || !(d > 0)) return;
+		body.mass = MAX(body.mass + way * (elapsed - last) / d, 1e-5);
+		last = elapsed;
+		if (!by && elapsed == 0) way = to - body.mass;
+	}];
+}
++ (SKAction *)changeMassBy:(float)m duration:(NSTimeInterval)d { return [self _mass:m by:YES duration:d]; }
++ (SKAction *)changeMassTo:(float)m duration:(NSTimeInterval)d { return [self _mass:m by:NO duration:d]; }
 
 + (SKAction *)_hidden:(BOOL)hidden
 {
@@ -604,6 +673,74 @@ static NSArray *copies(NSArray *actions) { return [[NSArray alloc] initWithArray
 }
 - (void)_begin:(SKNode *)n { _start = n.speed; }
 - (void)_apply:(float)t node:(SKNode *)n { n.speed = _isRelative ? n.speed + _start * (_target - 1) * (t - _lastRatio) : _start + (_target - _start) * t; }
+@end
+
+@implementation SKStrength
+- (id)copyWithZone:(NSZone *)z
+{
+	SKStrength *a = [super copyWithZone:z];
+	a->_target = _target, a->_back = _back, a->_isRelative = _isRelative, a->_isReversed = _isReversed;
+	return a;
+}
+- (void)encodeWithCoder:(NSCoder *)c
+{
+	[super encodeWithCoder:c];
+	[c encodeObject:@(_target) forKey:@"_strengthTarget"];
+	[c encodeObject:@(_back) forKey:@"_strengthTargetReversed"];
+	[c encodeObject:@(_isRelative) forKey:@"_isRelative"];
+	[c encodeObject:@(_isReversed) forKey:@"_isReversed"];
+	[c encodeObject:@0 forKey:@"_deltastrength"];
+	[c encodeObject:@0 forKey:@"_lastRatio"];
+}
+- (instancetype)initWithCoder:(NSCoder *)c
+{
+	if ((self = [super initWithCoder:c])) _target = num(c, @"_strengthTarget"), _back = num(c, @"_strengthTargetReversed"), _isRelative = num(c, @"_isRelative") != 0, _isReversed = num(c, @"_isReversed") != 0;
+	return self;
+}
+- (SKAction *)reversedAction
+{
+	SKStrength *a = [self _plainCopy];
+	a->_target = _back, a->_back = _target, a->_isReversed = !_isReversed, a->_duration = 0;
+	return a;
+}
+- (void)_begin:(SKNode *)n { _start = [n isKindOfClass:SKFieldNode.class] ? ((SKFieldNode *)n).strength : 0; }
+- (void)_apply:(float)t node:(SKNode *)n
+{
+	if (![n isKindOfClass:SKFieldNode.class] || (_isReversed && !_isRelative)) return;
+	SKFieldNode *f = (SKFieldNode *)n;
+	f.strength = _isRelative ? f.strength + _start * (_target - 1) * (t - _lastRatio) : _start + (_target - _start) * t;
+}
+@end
+
+/* (on macOS a field's falloff stays as it is, whatever such an action says) */
+@implementation SKFalloff
+- (id)copyWithZone:(NSZone *)z
+{
+	SKFalloff *a = [super copyWithZone:z];
+	a->_target = _target, a->_back = _back, a->_isRelative = _isRelative, a->_isReversed = _isReversed;
+	return a;
+}
+- (void)encodeWithCoder:(NSCoder *)c
+{
+	[super encodeWithCoder:c];
+	[c encodeObject:@(_target) forKey:@"_target"];
+	[c encodeObject:@(_back) forKey:@"_targetReversed"];
+	[c encodeObject:@(_isRelative) forKey:@"_isRelative"];
+	[c encodeObject:@(_isReversed) forKey:@"_isReversed"];
+	[c encodeObject:@0 forKey:@"_deltafalloff"];
+	[c encodeObject:@0 forKey:@"_lastRatio"];
+}
+- (instancetype)initWithCoder:(NSCoder *)c
+{
+	if ((self = [super initWithCoder:c])) _target = num(c, @"_target"), _back = num(c, @"_targetReversed"), _isRelative = num(c, @"_isRelative") != 0, _isReversed = num(c, @"_isReversed") != 0;
+	return self;
+}
+- (SKAction *)reversedAction
+{
+	SKFalloff *a = [self _plainCopy];
+	a->_target = _back, a->_back = _target, a->_isReversed = !_isReversed, a->_duration = 0;
+	return a;
+}
 @end
 
 @implementation SKHide

@@ -19,6 +19,10 @@ nghttp3 v1.20.0 https://github.com/ngtcp2/nghttp3.git
 libhevc v1.8.8 https://github.com/ittiam-systems/libhevc.git
 # Only mlmodel/format (the .proto files that describe Core ML models) is read, to generate CoreML's reader.
 coremltools 9.0 https://github.com/apple/coremltools.git
+# Only Box2D/Box2D, the library, is built, into SpriteKit, with userland/SpriteKit/patches/box2d.patch.
+# (2.3 is the line whose solver, joints and two-sided chains macOS's physics follow; it is under the
+# zlib licence, MIT only since 2.4.)
+box2d v2.3.0 https://github.com/erincatto/box2d.git
 # AudioToolbox's compressed formats (userland/AudioToolbox/codecs.sh). FLAC and Opus are Xiph's; vo-aacenc
 # encodes AAC Low Complexity. alac and minimp3 have no tags, so they are pinned to a commit.
 flac 1.5.0 https://github.com/xiph/flac.git

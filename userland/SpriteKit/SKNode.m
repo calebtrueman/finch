@@ -32,22 +32,25 @@ CGRect SKDecodeRect(NSCoder *c, NSString *key, CGRect otherwise)
 
 static const int pointCounts[] = { 1, 1, 2, 3, 0 };
 
-void SKEncodePath(NSCoder *c, CGPathRef path)
+void SKEncodePathAs(NSCoder *c, NSString *key, CGPathRef path, double scale)
 {
 	NSMutableArray *elements = [NSMutableArray array];
 	if (path)
 		CGPathApplyWithBlock(path, ^(const CGPathElement *e) {
 			NSMutableArray *points = [NSMutableArray array];
-			for (int i = 0; i < pointCounts[e->type]; i++) [points addObject:[NSValue valueWithPoint:e->points[i]]];
+			for (int i = 0; i < pointCounts[e->type]; i++) [points addObject:[NSValue valueWithPoint:NSMakePoint(e->points[i].x * scale, e->points[i].y * scale)]];
 			[elements addObject:[@{ @"type" : @(e->type), @"points" : points } mutableCopy]];
 		});
-	[c encodeObject:path ? elements : nil forKey:@"_cgPath"];
+	[c encodeObject:path ? elements : nil forKey:key];
 }
 
+void SKEncodePath(NSCoder *c, CGPathRef path) { SKEncodePathAs(c, @"_cgPath", path, 1); }
+CGPathRef SKDecodePath(NSCoder *c) { return SKDecodePathAs(c, @"_cgPath", 1); }
+
 /* (an archive may come from anywhere: what isn't a path's element is passed over) */
-CGPathRef SKDecodePath(NSCoder *c)
+CGPathRef SKDecodePathAs(NSCoder *c, NSString *key, double scale)
 {
-	NSArray *elements = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, NSDictionary.class, NSString.class, NSNumber.class, NSValue.class, nil] forKey:@"_cgPath"];
+	NSArray *elements = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, NSDictionary.class, NSString.class, NSNumber.class, NSValue.class, nil] forKey:key];
 	if (![elements isKindOfClass:NSArray.class]) return NULL;
 	CGMutablePathRef path = CGPathCreateMutable();
 	for (NSDictionary *e in elements) {
@@ -59,7 +62,7 @@ CGPathRef SKDecodePath(NSCoder *c)
 		BOOL fine = YES;
 		for (NSUInteger i = 0; i < points.count; i++) {
 			if (![points[i] isKindOfClass:NSValue.class] || strcmp([points[i] objCType], @encode(NSPoint)) != 0) fine = NO;
-			else p[i] = [points[i] pointValue];
+			else p[i] = CGPointMake([points[i] pointValue].x * scale, [points[i] pointValue].y * scale);
 		}
 		if (!fine) continue;
 		switch (type) {
@@ -76,9 +79,9 @@ CGPathRef SKDecodePath(NSCoder *c)
 @implementation _SKRunning
 @end
 
-/* physicsBody comes with the physics: @dynamic, so that nothing seems to work that doesn't. */
+/* (@dynamic: so that nothing seems to work that doesn't) */
 @implementation SKNode
-@dynamic physicsBody, attributeValues;
+@dynamic attributeValues;
 @synthesize userInteractionEnabled = _userInteractionEnabled;
 
 - (instancetype)init
@@ -150,6 +153,7 @@ CGPathRef SKDecodePath(NSCoder *c)
 	[c encodeObject:[NSValue valueWithPoint:NSMakePoint(_position.x, _position.y)] forKey:@"_position"];
 	[c encodeObject:@(_speed) forKey:@"_speed"];
 	[c encodeBool:_userInteractionEnabled forKey:@"_userInteractionEnabled"];
+	[c encodeObject:_physicsBody forKey:@"_PKPhysicsBody"];
 	[c encodeObject:_children forKey:@"_children"];
 	NSMutableArray *actions = [NSMutableArray array];
 	NSMutableDictionary *keyed = [NSMutableDictionary dictionary];
@@ -187,6 +191,7 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 		NSPoint p = SKDecodePoint(c, @"_position", CGPointZero);
 		_position = (SKVec2){ p.x, p.y };
 		_userInteractionEnabled = [c decodeBoolForKey:@"_userInteractionEnabled"];
+		self.physicsBody = [c decodeObjectOfClass:SKPhysicsBody.class forKey:@"_PKPhysicsBody"];
 		for (SKNode *child in [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SKNode.class, nil] forKey:@"_children"])
 			if ([child isKindOfClass:SKNode.class] && child->_parent == nil) [self addChild:child];
 		NSDictionary *keyed = [c decodeObjectOfClasses:[NSSet setWithObjects:NSDictionary.class, NSString.class, SKAction.class, nil] forKey:@"_keyedActions"];
@@ -218,6 +223,8 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 	_userInteractionEnabled = n->_userInteractionEnabled;
 	_constraints = n->_constraints;
 	_reachConstraints = n->_reachConstraints;
+	self.physicsBody = [n->_physicsBody copy];
+	_bodyScale = n->_bodyScale;
 	[self removeAllChildren];
 	for (SKNode *child in n->_children) [self addChild:[child copy]];
 	for (_SKRunning *r in n->_running) [self _run:r->action key:r->key completion:nil];
@@ -282,6 +289,53 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 	if (index < 0 || index > (NSInteger)_children.count) [NSException raise:NSRangeException format:@"-[SKNode insertChild:atIndex:]: index %ld beyond bounds [0 .. %lu]", (long)index, (unsigned long)_children.count];
 	[_children insertObject:node atIndex:index];
 	node->_parent = self;
+	SKScene *scene = self.scene;
+	if (scene) [node _entered:scene];
+}
+
+/* --- the physics --- */
+
+- (SKPhysicsBody *)physicsBody { return _physicsBody; }
+
+- (void)setPhysicsBody:(SKPhysicsBody *)body
+{
+	if (body == _physicsBody) return;
+	SKScene *scene = self.scene;
+	if (_physicsBody) {
+		if (scene) [scene.physicsWorld _removeBody:_physicsBody];
+		if (_physicsBody.node == self) _physicsBody.node = nil;
+	}
+	_physicsBody = body;
+	if (body == nil) return;
+	body.node = self;
+	_bodyScale = _scale;
+	if (scene) [scene.physicsWorld _addBody:body];
+}
+
+- (void)_entered:(SKScene *)scene
+{
+	if (_physicsBody) [scene.physicsWorld _addBody:_physicsBody];
+	for (SKNode *child in _children) [child _entered:scene];
+}
+
+- (void)_left:(SKScene *)scene
+{
+	if (_physicsBody) [scene.physicsWorld _removeBody:_physicsBody];
+	for (SKNode *child in _children) [child _left:scene];
+}
+
+- (double)_worldAngle
+{
+	double a = 0;
+	for (SKNode *n = self; n && ![n isKindOfClass:SKScene.class]; n = n->_parent) a += n->_zRotation;
+	return a;
+}
+
+- (SKVec2)_worldScale
+{
+	SKVec2 s = { 1, 1 };
+	for (SKNode *n = self; n && ![n isKindOfClass:SKScene.class]; n = n->_parent) s.x *= n->_scale.x, s.y *= n->_scale.y;
+	return s;
 }
 
 - (void)dealloc
@@ -293,6 +347,8 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 {
 	SKNode *parent = _parent, *me = self; /* (the parent may hold the last reference) */
 	if (parent == nil) return;
+	SKScene *scene = self.scene;
+	if (scene) [self _left:scene];
 	_parent = nil;
 	[parent->_children removeObjectIdenticalTo:me];
 }

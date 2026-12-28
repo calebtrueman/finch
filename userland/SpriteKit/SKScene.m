@@ -10,9 +10,10 @@ double SKNow(void) { return CACurrentMediaTime(); }
 	SKRGBA _background;
 	double _clock, _last;
 	BOOL _started;
+	SKPhysicsWorld *_world;
 }
-/* What needs the physics, or AVFoundation's engine, comes later. */
-@dynamic physicsWorld, audioEngine, listener;
+/* What needs AVFoundation's engine comes later. */
+@dynamic audioEngine, listener;
 @synthesize scaleMode = _scaleMode, camera = _camera, delegate = _delegate, anchorPoint = _anchorPoint;
 
 - (void)_defaults
@@ -27,6 +28,8 @@ double SKNow(void) { return CACurrentMediaTime(); }
 	if ((self = [super init])) {
 		[self _defaults];
 		_size = size;
+		/* (as on macOS, where a scene from an archive, and a copy, keep the 1) */
+		[self.physicsWorld _setBounce:0.1f];
 		[self didChangeSize:size]; /* (it was that from the start, by what macOS says) */
 		[self sceneDidLoad];
 	}
@@ -47,10 +50,13 @@ double SKNow(void) { return CACurrentMediaTime(); }
 	[c encodeObject:@(_background.a) forKey:@"_backgroundColorA"];
 	[c encodeObject:@(_scaleMode) forKey:@"_scaleMode"];
 	[c encodeObject:self.camera forKey:@"_camera"];
+	[c encodeObject:self.physicsWorld forKey:@"_physicsWorld"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)c
 {
+	/* (first: the nodes that are read next bring their bodies to it) */
+	_world = [c decodeObjectOfClass:SKPhysicsWorld.class forKey:@"_physicsWorld"];
 	if ((self = [super initWithCoder:c])) {
 		_size = SKDecodeRect(c, @"Scene_bounds", CGRectMake(0, 0, 1, 1)).size;
 		_anchorPoint = SKDecodePoint(c, @"_anchorPoint", CGPointZero);
@@ -76,6 +82,14 @@ double SKNow(void) { return CACurrentMediaTime(); }
 	_anchorPoint = n->_anchorPoint;
 	_background = n->_background;
 	_scaleMode = n->_scaleMode;
+	self.physicsWorld.gravity = n.physicsWorld.gravity;
+	self.physicsWorld.speed = n.physicsWorld.speed;
+}
+
+- (SKPhysicsWorld *)physicsWorld
+{
+	if (_world == nil) _world = [[SKPhysicsWorld alloc] init];
+	return _world;
 }
 
 - (CGSize)size { return _size; }
@@ -121,7 +135,8 @@ double SKNow(void) { return CACurrentMediaTime(); }
 	[self _update:_clock speed:1 paused:NO];
 	if ([d respondsToSelector:@selector(didEvaluateActionsForScene:)]) [d didEvaluateActionsForScene:self];
 	else [self didEvaluateActions];
-	/* (the physics go here) */
+	/* (a first frame, or one at the time of the last, counts as a sixtieth) */
+	if (!self.paused) [_world _step:passed > 0x1p-23 ? passed : (double)(1 / 60.0f)];
 	if ([d respondsToSelector:@selector(didSimulatePhysicsForScene:)]) [d didSimulatePhysicsForScene:self];
 	else [self didSimulatePhysics];
 	[self _applyConstraints];

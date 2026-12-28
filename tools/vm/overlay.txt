@@ -88,6 +88,9 @@ build/userland/finch-spritekit-action-test /usr/local/bin/finch-spritekit-action
 build/userland/finch-spritekit-render-test /usr/local/bin/finch-spritekit-render-test
 build/userland/finch-spritekit-scene-test /usr/local/bin/finch-spritekit-scene-test
 build/userland/finch-spritekit-view-test /usr/local/bin/finch-spritekit-view-test
+build/userland/finch-spritekit-physics-test /usr/local/bin/finch-spritekit-physics-test
+build/userland/finch-spritekit-joint-test /usr/local/bin/finch-spritekit-joint-test
+build/userland/finch-spritekit-field-test /usr/local/bin/finch-spritekit-field-test
 build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
 build/userland/finch-networkextension-refusal-test /usr/local/bin/finch-networkextension-refusal-test
 build/userland/finch-network-proxy-auth-test /usr/local/bin/finch-network-proxy-auth-test

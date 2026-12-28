@@ -15,7 +15,7 @@ QuartzCore plays layer animations. Network speaks QUIC and
 DTLS and goes through proxies, and URL loading has HTTP/3. JavaScriptCore is Apple's own, built from its published
 WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `WebView` draws pages in the app; `WKWebView` loads local and HTTP pages on the build Mac and in the VM, and isn't in the system's build yet ([design](design/WEBKIT.md)).
 IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
-ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, SpriteKit has nodes, actions, scenes and a view that draws on the CPU (no physics yet), and Security signs code ad hoc.
+ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, SpriteKit has nodes, actions, scenes and a view that draws on the CPU, with physics on Box2D, and Security signs code ad hoc.
 Apple events go between processes, whose ports finch-appleeventsd hands out.
 A process can show another's layers (`CAContext`, `CALayerHost`), through the window server.
 CoreML reads, compiles and runs models on the CPU.
@@ -137,7 +137,8 @@ flowchart TB
     libhevc["libfinch_hevc, over libhevc<br/>(optional, off by default)"]:::upstream
     nghttp2["nghttp2, nghttp3<br/>(static)"]:::upstream
     network["Network"]:::finch
-    spritekit["SpriteKit<br/>(no physics yet)"]:::finch
+    spritekit["SpriteKit"]:::finch
+    box2d["Box2D<br/>(static)"]:::upstream
     networkextension["NetworkExtension<br/>(settings only)"]:::finch
     ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
@@ -183,6 +184,7 @@ flowchart TB
     spritekit --> qc
     spritekit --> coreimage
     spritekit --> ct
+    spritekit --> box2d
     networkextension --> network
     networkextension --> foundation
     network --> foundation
@@ -217,7 +219,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | SwiftUI, SwiftUICore, Combine | OpenSwiftUI, OpenCombine + Finch | First app draws ([design](design/SWIFTUI.md)) |
 | App frameworks | CoreGraphics, CoreText, ImageIO, ColorSync | Finch over Skia, FreeType, HarfBuzz; dav1d (static) for AVIF; libhevc in an optional module for HEIC | Drawing, PDF, fonts, image codecs, colour profiles ([design](design/COREGRAPHICS.md)) |
 | App frameworks | QuartzCore, CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Layers and their animations, played in the process, and shown in others (`CAContext`, `CALayerHost`); filters on the CPU, asset catalogs |
-| App frameworks | SpriteKit | Finch | Nodes, actions, constraints, scenes, transitions, textures and archives; drawn on the CPU, no physics, particles or tile maps yet ([design](design/SPRITEKIT.md)) |
+| App frameworks | SpriteKit | Finch (Box2D static) | Nodes, actions, physics, constraints, scenes, transitions, textures and archives; drawn on the CPU, no particles or tile maps yet ([design](design/SPRITEKIT.md)) |
 | App frameworks | OpenGL, Metal, MetalKit | Finch over Mesa | Software OpenGL 4.5 (llvmpipe, which compiles shaders with LLVM; softpipe where a program may not make code); Metal's software device copies, computes and draws, reads compressed textures (Mesa's decoders), with shaders in an interpreter of Finch's own, and shader source compiled by a service of its own (Clang 20.1.8 with Metal's language added); its drawables and MetalKit's view reach the window; apps get it only on request ([design](design/METAL.md)) |
 | App frameworks | AVFoundation, AVFAudio, CoreMedia, CoreVideo, IOSurface, CoreAudio, AudioToolbox, AudioUnit, CoreMIDI, VideoToolbox, AVKit (with SwiftUI's `VideoPlayer`), MediaPlayer, ScreenCaptureKit | Finch (OpenH264, libvpx, dav1d static in VideoToolbox; FLAC, Opus, Apple Lossless, minimp3, vo-aacenc and libxaac's tables static in AudioToolbox; HEVC through the optional libhevc module) | Assets, playback, readers and writers, audio files and conversion, software audio units ([media plan](design/MEDIA.md)) |
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
