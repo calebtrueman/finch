@@ -3,6 +3,7 @@
 // writing texels, atomics, and what size they are.
 #include "program.h"
 #include <algorithm>
+#include <arm_neon.h>
 #include <cmath>
 #include <cstring>
 
@@ -258,11 +259,70 @@ as(const SoftTexture &t, const SoftTexel &x, int c)
     else return isReal(t) ? (T)x.f[c] : (T)x.u[c];
 }
 
+// What most sampling is, faster: every thread the same two-dimensional texture of one level and four bytes a texel, and
+// the same sampler, with one filter and no border. The numbers are those of the general way. False: it's something else.
+template <class T> bool
+samplePlain(Wave &w, const TextureOp &op, const uint32_t *list, T *d)
+{
+    constexpr uint32_t None = TextureOp::None;
+    if (op.kind != TextureOp::Sample || op.dimensions != 2 || op.cube || op.slice != None || !w.mask) return false;
+    const uint64_t *textures = (const uint64_t *)(w.regs + list[op.texture]), *samplers = (const uint64_t *)(w.regs + list[op.sampler]);
+    uint32_t one = (uint32_t)__builtin_ctz(w.mask);
+    uint64_t others = 0;
+    for (uint32_t l = 0; l < Lanes; l++) others |= w.mask >> l & 1 ? (textures[l] ^ textures[one]) | (samplers[l] ^ samplers[one]) : 0;
+    if (others) return false;
+    const SoftTexture *t = (const SoftTexture *)soft_handle_get(textures[one], SOFT_HANDLE_TEXTURE);
+    const SoftSampler *s = (const SoftSampler *)soft_handle_get(samplers[one], SOFT_HANDLE_SAMPLER);
+    if (!t || !s || !t->base || t->levels != 1 || t->swizzled || t->type != Type2D || (t->format->format != 70 && t->format->format != 80) || s->min != s->mag ||
+        s->anisotropy > 1 || s->reduction || s->s >= ClampToZero || s->t >= ClampToZero)
+        return false;
+    const SoftLevel &level = t->level[0];
+    const uint8_t *base = soft_texel(t, 0, 0, 0, 0, 0, 0);
+    const uint64_t row = level.row_bytes;
+    const int width = (int)level.width, height = (int)level.height;
+    static const int32_t still[2 * Lanes] = {};
+    const int32_t *offset = op.offset != None ? (const int32_t *)(w.regs + list[op.offset]) : still;
+    const float *u = (const float *)(w.regs + list[op.coord]), *v = u + Lanes, across = s->normalized ? (float)width : 1, down = s->normalized ? (float)height : 1;
+    static const uint8_t orders[2][16] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15}};
+    const uint8x16_t order = vld1q_u8(orders[t->format->format == 80]);
+    const float32x4_t top = vdupq_n_f32(255);
+    for (uint32_t left = w.mask; left; left &= left - 1) {
+        uint32_t l = (uint32_t)__builtin_ctz(left);
+        float x = u[l] * across, y = v[l] * down;
+        float32x4_t out;
+        if (!s->min) {
+            uint32_t bits;
+            memcpy(&bits, base + (uint64_t)address(nearest(y) + offset[Lanes + l], height, s->t) * row + (uint64_t)address(nearest(x) + offset[l], width, s->s) * 4, 4);
+            uint8x16_t raw = vqtbl1q_u8(vreinterpretq_u8_u32(vdupq_n_u32(bits)), order);
+            out = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vget_low_u8(raw))))), top);
+        } else {
+            Position px = between(x), py = between(y);
+            px.at += offset[l], py.at += offset[Lanes + l];
+            const uint8_t *upper = base + (uint64_t)address(py.at, height, s->t) * row, *lower = base + (uint64_t)address(py.at + 1, height, s->t) * row;
+            uint64_t x0 = (uint64_t)address(px.at, width, s->s) * 4, x1 = (uint64_t)address(px.at + 1, width, s->s) * 4;
+            uint32_t bits[4];
+            memcpy(&bits[0], upper + x0, 4), memcpy(&bits[1], upper + x1, 4), memcpy(&bits[2], lower + x0, 4), memcpy(&bits[3], lower + x1, 4);
+            uint8x16_t raw = vqtbl1q_u8(vreinterpretq_u8_u32(vld1q_u32(bits)), order);
+            uint16x8_t a = vmovl_u8(vget_low_u8(raw)), b = vmovl_high_u8(raw);
+            out = vmulq_n_f32(vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(a))), top), (1 - px.part) * (1 - py.part));
+            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(a)), top), px.part * (1 - py.part));
+            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b))), top), (1 - px.part) * py.part);
+            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(b)), top), px.part * py.part);
+        }
+        T to[4];
+        if constexpr (sizeof(T) == 2) vst1_f16((__fp16 *)to, vcvt_f16_f32(out)); else vst1q_f32((float *)to, out);
+        for (uint32_t k = 0; k < op.components; k++) d[k * Lanes + l] = to[k];
+    }
+    return true;
+}
+
 template <class T> void
 doSample(Wave &w, const Instr &i)
 {
     const TextureOp &op = w.program->textures[(size_t)i.imm];
     const uint32_t *list = &w.program->lists[i.aux];
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>)
+        if (samplePlain(w, op, list, w.reg<T>(i.dst))) return;
     auto at = [&](uint32_t k) { return w.regs + list[k]; };
     auto real = [&](uint32_t k, uint32_t l, uint32_t c = 0) { return ((const float *)at(k))[c * Lanes + l]; };
     auto whole = [&](uint32_t k, uint32_t l, uint32_t c = 0) { return ((const int32_t *)at(k))[c * Lanes + l]; };

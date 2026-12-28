@@ -46,7 +46,10 @@ Apps bring shaders in two forms:
    for the GPU driver that comes later. It's slower than compiled code.
 2. **MSL source: Clang**, from the same commit as the LLVM that OpenGL's llvmpipe uses (20.1.8). It runs as a
    service that turns source into AIR, so nothing else depends on it.
-3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Not planned until something needs it.
+3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Measured on a busy 10-core M4 at 2560x1600, in CPU time a
+   frame: a textured page 80-84 ms, ten blended layers of 512x512 64-66 ms, 200 rounded rectangles 62-66 ms, a gradient 48-51 ms; llvmpipe's
+   (LLVM 20.1.8) 37-38, 25-26, 23-25 and 18 ms. The commonest sampling and blending (one level, four bytes a texel, one sample) have ways of
+   their own, `samplePlain` and `outputPlain`, which must give the general way's numbers exactly.
 
 ## Stages
 
