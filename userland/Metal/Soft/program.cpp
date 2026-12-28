@@ -1055,8 +1055,10 @@ Lower::call(const Value *v)
     if (name.find("texture_") != std::string::npos || name.find("depth_") != std::string::npos) return texture(full, v);
     if (name == "simdgroup_matrix_8x8_multiply_accumulate") {
         Refs a = argument(0), b = argument(1), c = argument(2);
-        if (a.size() != 64 || b.size() != 64 || a[0].element != b[0].element || c[0].element != a[0].element) throw unsupported(full);
-        return each(a[0].element == F16 ? matrixMultiply16 : matrixMultiply32, a[0].element, a, &b, &c);
+        auto kind = [&](const Refs &r) { if (r.size() != 64 || (r[0].element != F32 && r[0].element != F16)) throw unsupported(full); return r[0].element == F32; };
+        bool ka = kind(a), kb = kind(b), kc = kind(c);
+        Place pa = place(a), pb = place(b), pc = place(c);
+        return result(matrixMultiply[kc][ka][kb], c[0].element, 64, 64 * Lanes, pa, pb, pc);
     }
     if (starts(name, "simdgroup_matrix_8x8_init_")) {
         Refs a = argument(0);

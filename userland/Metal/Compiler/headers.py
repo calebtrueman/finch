@@ -710,35 +710,41 @@ METAL_FUNC {g}_vote {g}_ballot(bool x) {{ return {g}_vote({g}_vote::vote_t(__{g}
 
 # --- matrices spread over a SIMD group ---
 w('template <typename T, int C, int R> struct simdgroup_matrix;')
-for t, a in REALS:
+for t, a in REALS + [('bfloat', 'bf16')]:
     e = f'{a}'
     m = f'simdgroup_matrix<{t}, 8, 8>'
     w(f'''typedef __attribute__((ext_vector_type(64))) {t} __{t}8x8;
-__{t}8x8 __matrix_filled({t}) __AIR("air.simdgroup_matrix_8x8_init_filled.v64{e}.{e}") __TOGETHER; __{t}8x8 __matrix_diagonal({t}) __AIR("air.simdgroup_matrix_8x8_init_diag.v64{e}.{e}") __TOGETHER;
-__{t}8x8 __matrix_product(__{t}8x8, __{t}8x8, __{t}8x8) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.v64{e}.v64{e}.v64{e}.v64{e}") __TOGETHER;''')
+__{t}8x8 __matrix_filled({t}) __AIR("air.simdgroup_matrix_8x8_init_filled.v64{e}.{e}") __TOGETHER; __{t}8x8 __matrix_diagonal({t}) __AIR("air.simdgroup_matrix_8x8_init_diag.v64{e}.{e}") __TOGETHER;''')
     for s, k in (('device', 1), ('threadgroup', 3), ('constant', 2)):
         w(f'__{t}8x8 __matrix_load(const {s} {t} *, long2, long2, long2) __AIR("air.simdgroup_matrix_8x8_load.v64{e}.p{k}{e}") __TOGETHER;')
         if s != 'constant': w(f'void __matrix_store(__{t}8x8, {s} {t} *, long2, long2, long2) __AIR("air.simdgroup_matrix_8x8_store.v64{e}.p{k}{e}") __TOGETHER;')
-w('''template <typename T> struct __spread; template <> struct __spread<float> { typedef __float8x8 type; }; template <> struct __spread<half> { typedef __half8x8 type; };
+for d, x in REALS + [('bfloat', 'bf16')]:
+    w(' '.join(f'__{d}8x8 __matrix_product(__{a}8x8, __{b}8x8, __{d}8x8) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.v64{x}.v64{y}.v64{z}.v64{x}") __TOGETHER;'
+               for a, y in REALS + [('bfloat', 'bf16')] for b, z in REALS + [('bfloat', 'bf16')]))
+w('''template <typename T> struct __spread; template <> struct __spread<float> { typedef __float8x8 type; }; template <> struct __spread<half> { typedef __half8x8 type; }; template <> struct __spread<bfloat> { typedef __bfloat8x8 type; };
 template <typename T> struct simdgroup_matrix<T, 8, 8> {
     typedef typename __spread<T>::type storage_type; storage_type __m;
     METAL_INTERNAL thread storage_type &thread_elements() thread { return __m; } METAL_INTERNAL const thread storage_type &thread_elements() const thread { return __m; }
     simdgroup_matrix() thread = default;
     explicit METAL_INTERNAL simdgroup_matrix(T d) thread : __m(__matrix_diagonal(d)) {}
 };
-typedef simdgroup_matrix<float, 8, 8> simdgroup_float8x8; typedef simdgroup_matrix<half, 8, 8> simdgroup_half8x8;
+typedef simdgroup_matrix<float, 8, 8> simdgroup_float8x8; typedef simdgroup_matrix<half, 8, 8> simdgroup_half8x8; typedef simdgroup_matrix<bfloat, 8, 8> simdgroup_bfloat8x8;
 template <typename T, int C, int R> simdgroup_matrix<T, C, R> make_filled_simdgroup_matrix(T v);
 template <typename T> METAL_FUNC simdgroup_matrix<T, 8, 8> __matrix_of(typename __spread<T>::type m) { simdgroup_matrix<T, 8, 8> r; r.__m = m; return r; }
 template <> METAL_FUNC simdgroup_float8x8 make_filled_simdgroup_matrix<float, 8, 8>(float v) { return __matrix_of<float>(__matrix_filled(v)); }
 template <> METAL_FUNC simdgroup_half8x8 make_filled_simdgroup_matrix<half, 8, 8>(half v) { return __matrix_of<half>(__matrix_filled(v)); }
+template <> METAL_FUNC simdgroup_bfloat8x8 make_filled_simdgroup_matrix<bfloat, 8, 8>(bfloat v) { return __matrix_of<bfloat>(__matrix_filled(v)); }
 template <typename T> METAL_FUNC simdgroup_matrix<T, 8, 8> operator*(simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b) { return __matrix_of<T>(__matrix_product(a.__m, b.__m, typename __spread<T>::type(0))); }
-template <typename T> METAL_FUNC void simdgroup_multiply(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b) { d.__m = __matrix_product(a.__m, b.__m, typename __spread<T>::type(0)); }
-template <typename T> METAL_FUNC void simdgroup_multiply_accumulate(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<T, 8, 8> a, simdgroup_matrix<T, 8, 8> b, simdgroup_matrix<T, 8, 8> c) { d.__m = __matrix_product(a.__m, b.__m, c.__m); }''')
+template <typename T, typename A, typename B> METAL_FUNC void simdgroup_multiply(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<A, 8, 8> a, simdgroup_matrix<B, 8, 8> b) { d.__m = __matrix_product(a.__m, b.__m, typename __spread<T>::type(0)); }
+template <typename T, typename A, typename B> METAL_FUNC void simdgroup_multiply_accumulate(thread simdgroup_matrix<T, 8, 8> &d, simdgroup_matrix<A, 8, 8> a, simdgroup_matrix<B, 8, 8> b, simdgroup_matrix<T, 8, 8> c) { d.__m = __matrix_product(a.__m, b.__m, c.__m); }''')
 for s in ('device', 'threadgroup', 'constant'):
     how = 'transpose ? long2(8, per_row) : long2(per_row, 8), transpose ? long2(per_row, 1) : long2(1, per_row), transpose ? long2(origin.yx) : long2(origin)'
     w(f'template <typename T> METAL_FUNC void simdgroup_load(thread simdgroup_matrix<T, 8, 8> &d, const {s} T *p, ulong per_row = 8, ulong2 origin = 0, bool transpose = false) {{ d.__m = __matrix_load(p, {how}); }}')
     if s != 'constant':
         w(f'template <typename T> METAL_FUNC void simdgroup_store(simdgroup_matrix<T, 8, 8> d, {s} T *p, ulong per_row = 8, ulong2 origin = 0, bool transpose = false) {{ __matrix_store(d.__m, p, {how}); }}')
+
+# (what's asserted isn't looked at, as on macOS)
+w('#define assert(condition) ((void)0)')
 
 # --- logging: the calls are looked at and make nothing, as on macOS where MTLCompileOptions doesn't ask for it ---
 w('''#if __METAL_VERSION__ >= 320
@@ -793,10 +799,10 @@ def main():
     with open(where + '/metal_stdlib', 'w') as f:
         f.write('\n'.join(out) + '\n')
     for name in '''array assert atomic command_buffer common compute config extended_vector geometric graphics imageblocks integer interpolate limits math matrix mesh numeric pack
-            packed_vector pull_model_interpolation quadgroup raster_order_groups raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
+            packed_vector quadgroup raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
             visible_function_table'''.split():
         # (what isn't there yet has no header: asking whether it's there gets the right answer)
-        if name in ('command_buffer', 'imageblocks', 'interpolate', 'mesh', 'raytracing', 'tensor', 'uniform', 'visible_function_table', 'assert', 'raster_order_groups'):
+        if name in ('command_buffer', 'imageblocks', 'mesh', 'raytracing', 'tensor', 'uniform', 'visible_function_table'):
             continue
         with open(f'{where}/metal_{name}', 'w') as f:
             f.write(guard)

@@ -236,7 +236,7 @@ index 209b2691..3fa8d860 100644
      } else if (const FieldDecl *Field = getAsField(Sub.Entries[I])) {
        if (Field->isMutable() &&
 diff --git a/clang/lib/AST/FormatString.cpp b/clang/lib/AST/FormatString.cpp
-index e892c159..e8edc18d 100644
+index e892c159..1650f6db 100644
 --- a/clang/lib/AST/FormatString.cpp
 +++ b/clang/lib/AST/FormatString.cpp
 @@ -183,7 +183,7 @@ clang::analyze_format_string::ParseVectorModifier(FormatStringHandler &H,
@@ -257,6 +257,15 @@ index e892c159..e8edc18d 100644
          ++I;
          lmKind = LengthModifier::AsShortLong;
        } else {
+@@ -840,7 +840,7 @@ bool FormatSpecifier::hasValidLengthModifier(const TargetInfo &Target,
+     // Handle most integer flags
+     case LengthModifier::AsShort:
+       // Length modifier only applies to FP vectors.
+-      if (LO.OpenCL && CS.isDoubleArg())
++      if ((LO.OpenCL || LO.Metal) && CS.isDoubleArg())
+         return !VectorNumElts.isInvalid();
+ 
+       if (CS.isFixedPointArg())
 @@ -887,7 +887,7 @@ bool FormatSpecifier::hasValidLengthModifier(const TargetInfo &Target,
        }
  
@@ -1019,11 +1028,11 @@ index ff27ef70..32d55a0f 100644
    case tok::kw___local:
    case tok::kw___global:
 diff --git a/clang/lib/Sema/SemaCast.cpp b/clang/lib/Sema/SemaCast.cpp
-index d0d44e88..b5483131 100644
+index d0d44e88..5adad68a 100644
 --- a/clang/lib/Sema/SemaCast.cpp
 +++ b/clang/lib/Sema/SemaCast.cpp
-@@ -3375,10 +3375,36 @@ static void DiagnoseCastQual(Sema &Self, const ExprResult &SrcExpr,
-         << TheOffendingSrcType << TheOffendingDestType << qualifiers;
+@@ -292,6 +292,45 @@ Sema::ActOnCXXNamedCast(SourceLocation OpLoc, tok::TokenKind Kind,
+                            SourceRange(LParenLoc, RParenLoc));
  }
  
 +/// Metal converts between vectors of as many elements by converting each.
@@ -1034,6 +1043,24 @@ index d0d44e88..b5483131 100644
 +  const auto *To = T->getAs<ExtVectorType>();
 +  if (!S.getLangOpts().Metal || !To || E->isTypeDependent())
 +    return E;
++  // (a packed one as the vector it stands for)
++  if (const auto *R = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
++          E->getType()->getAsCXXRecordDecl());
++      R && R->getName() == "packed_vec") {
++    const TemplateArgumentList &Of = R->getTemplateArgs();
++    unsigned N = Of[1].getAsIntegral().getZExtValue();
++    if (N != To->getNumElements() ||
++        S.Context.hasSameType(Of[0].getAsType(), To->getElementType()))
++      return E;
++    ExprResult V = S.PerformImplicitConversion(
++        E, S.Context.getExtVectorType(Of[0].getAsType(), N),
++        AssignmentAction::Casting);
++    if (V.isInvalid()) {
++      Did = true;
++      return ExprError();
++    }
++    E = V.get();
++  }
 +  const auto *From = E->getType()->getAs<ExtVectorType>();
 +  if (!From || From->getNumElements() != To->getNumElements() ||
 +      S.Context.hasSameUnqualifiedType(E->getType(), T))
@@ -1047,6 +1074,26 @@ index d0d44e88..b5483131 100644
 +      LParen, RParen);
 +}
 +
+ ExprResult
+ Sema::BuildCXXNamedCast(SourceLocation OpLoc, tok::TokenKind Kind,
+                         TypeSourceInfo *DestTInfo, Expr *E,
+@@ -364,6 +403,11 @@ Sema::BuildCXXNamedCast(SourceLocation OpLoc, tok::TokenKind Kind,
+                                                       AngleBrackets));
+   }
+   case tok::kw_static_cast: {
++    bool Did;
++    ExprResult Vector = convertMetalVector(*this, DestType, E, OpLoc,
++                                           Parens.getEnd(), Did);
++    if (Did)
++      return Vector;
+     if (!TypeDependent) {
+       Op.CheckStaticCast();
+       if (Op.SrcExpr.isInvalid())
+@@ -3375,10 +3419,16 @@ static void DiagnoseCastQual(Sema &Self, const ExprResult &SrcExpr,
+         << TheOffendingSrcType << TheOffendingDestType << qualifiers;
+ }
+ 
++
  ExprResult Sema::BuildCStyleCastExpr(SourceLocation LPLoc,
                                       TypeSourceInfo *CastTypeInfo,
                                       SourceLocation RPLoc,
@@ -1059,7 +1106,7 @@ index d0d44e88..b5483131 100644
    CastOperation Op(*this, CastTypeInfo->getType(), CastExpr);
    Op.DestRange = CastTypeInfo->getTypeLoc().getSourceRange();
    Op.OpRange = SourceRange(LPLoc, CastExpr->getEndLoc());
-@@ -3407,6 +3433,10 @@ ExprResult Sema::BuildCXXFunctionalCastExpr(TypeSourceInfo *CastTypeInfo,
+@@ -3407,6 +3457,10 @@ ExprResult Sema::BuildCXXFunctionalCastExpr(TypeSourceInfo *CastTypeInfo,
                                              Expr *CastExpr,
                                              SourceLocation RPLoc) {
    assert(LPLoc.isValid() && "List-initialization shouldn't get here.");
@@ -1071,7 +1118,7 @@ index d0d44e88..b5483131 100644
    Op.DestRange = CastTypeInfo->getTypeLoc().getSourceRange();
    Op.OpRange = SourceRange(Op.DestRange.getBegin(), RPLoc);
 diff --git a/clang/lib/Sema/SemaDecl.cpp b/clang/lib/Sema/SemaDecl.cpp
-index 41d5f9f2..8e0449f9 100644
+index 41d5f9f2..b2bb7881 100644
 --- a/clang/lib/Sema/SemaDecl.cpp
 +++ b/clang/lib/Sema/SemaDecl.cpp
 @@ -2173,7 +2173,7 @@ static void CheckPoppedLabel(LabelDecl *L, Sema &S,
@@ -1155,7 +1202,32 @@ index 41d5f9f2..8e0449f9 100644
      Diag(VDecl->getLocation(), diag::err_local_cant_init);
      VDecl->setInvalidDecl();
      return;
-@@ -13990,6 +14025,9 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+@@ -13570,6 +13605,24 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
+     Init = Result.get();
+   }
+ 
++  // A Metal vector is made from scalars and shorter vectors.
++  if (auto *List = dyn_cast<ParenListExpr>(Init);
++      List && getLangOpts().Metal && List->getNumExprs() > 1 &&
++      VDecl->getType()->isExtVectorType()) {
++    ExprResult Made = BuildCXXTypeConstructExpr(
++        Context.getTrivialTypeSourceInfo(VDecl->getType().getUnqualifiedType(),
++                                         List->getBeginLoc()),
++        List->getLParenLoc(),
++        MultiExprArg(List->getExprs(), List->getNumExprs()),
++        List->getRParenLoc(), false);
++    if (!Made.isUsable()) {
++      VDecl->setInvalidDecl();
++      return;
++    }
++    Init = Made.get();
++    DirectInit = false;
++  }
++
+   // Perform the initialization.
+   ParenListExpr *CXXDirectInit = dyn_cast<ParenListExpr>(Init);
+   bool IsParenListInit = false;
+@@ -13990,6 +14043,9 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
      if (!Var->isInvalidDecl() &&
          Var->getType().getAddressSpace() == LangAS::opencl_constant &&
          Var->getStorageClass() != SC_Extern && !Var->getInit()) {
@@ -1165,7 +1237,7 @@ index 41d5f9f2..8e0449f9 100644
        bool HasConstExprDefaultConstructor = false;
        if (CXXRecordDecl *RD = Var->getType()->getAsCXXRecordDecl()) {
          for (auto *Ctor : RD->ctors()) {
-@@ -14184,7 +14222,7 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
+@@ -14184,7 +14240,7 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
      }
      // In OpenCL, we can't initialize objects in the __local address space,
      // even implicitly, so don't synthesize an implicit initializer.

@@ -667,19 +667,22 @@ doDot(Wave &w, const Instr &i)
 // (the first two of its 64), and these threads the ones of these rows and columns.
 inline uint32_t rowOf(uint32_t l) { return (l >> 1 & 1) | (l >> 1 & 2) | (l >> 2 & 4); }
 inline uint32_t columnOf(uint32_t l) { return (l & 1) << 1 | (l >> 1 & 4); }
-template <class T> void                          // a × b + c
+template <class T, class A, class B> void        // a × b + c
 doMatrix(Wave &w, const Instr &i)
 {
     float a[8][8], b[8][8];
-    const T *from = w.reg<T>(i.a), *with = w.reg<T>(i.b), *more = w.reg<T>(i.c);
+    using Sum = std::conditional_t<std::is_same_v<A, T> && std::is_same_v<B, T>, T, float>;
+    const A *from = w.reg<A>(i.a);
+    const B *with = w.reg<B>(i.b);
+    const T *more = w.reg<T>(i.c);
     for (uint32_t l = 0; l < Lanes; l++)
         for (uint32_t e = 0; e < 2; e++) a[rowOf(l)][columnOf(l) + e] = (float)from[e * Lanes + l], b[rowOf(l)][columnOf(l) + e] = (float)with[e * Lanes + l];
     T *d = w.reg<T>(i.dst);
     for (uint32_t l = 0; l < Lanes; l++)
         for (uint32_t e = 0; e < 2; e++) {
-            T sum = more[e * Lanes + l];
-            for (uint32_t k = 0; k < 8; k++) sum += (T)a[rowOf(l)][k] * (T)b[k][columnOf(l) + e];
-            d[e * Lanes + l] = sum;
+            Sum sum = more[e * Lanes + l];
+            for (uint32_t k = 0; k < 8; k++) sum += (Sum)a[rowOf(l)][k] * (Sum)b[k][columnOf(l) + e];
+            d[e * Lanes + l] = (T)sum;
         }
     memset(d + 2 * Lanes, 0, 62 * Lanes * sizeof(T));
 }
@@ -1191,10 +1194,12 @@ Handler moveHandler(uint32_t size) { return size == 1 ? doMove<uint8_t> : size =
 const Handler copyBytes = doCopy, addressOf = doAddress, threadgroupAddress = doThreadgroupAddress, stackAddress = doStackAddress,
               reinterpret = doReinterpret, dotF16 = doDot<half>, dotF32 = doDot<float>, anyOf = doAnyAll<false>, allOf = doAnyAll<true>,
               discard = doDiscard, helperThread = doHelper, copyMemory = doCopyMemory, fillMemory = doFillMemory, signExtend = doSignExtend,
-              matrixMultiply16 = doMatrix<half>, matrixMultiply32 = doMatrix<float>,
+              
               sampleCount = doSampleCount, samplePlace = doSamplePlace, interpolateAt = doInterpolate,
               matrixDiagonal16 = doMatrixDiagonal<half>, matrixDiagonal32 = doMatrixDiagonal<float>,
               matrixLoad16 = doMatrixMemory<half, false>, matrixLoad32 = doMatrixMemory<float, false>, matrixStore16 = doMatrixMemory<half, true>, matrixStore32 = doMatrixMemory<float, true>;
+const Handler matrixMultiply[2][2][2] = {{{doMatrix<half, half, half>, doMatrix<half, half, float>}, {doMatrix<half, float, half>, doMatrix<half, float, float>}},
+                                         {{doMatrix<float, half, half>, doMatrix<float, half, float>}, {doMatrix<float, float, half>, doMatrix<float, float, float>}}};
 const Handler selectBytes[4] = BY_SIZE(doSelect), selectSame[4] = BY_SIZE(doSelectSame), extractDynamic[4] = BY_SIZE(doExtract), insertDynamic[4] = BY_SIZE(doInsert);
 
 }  // namespace air

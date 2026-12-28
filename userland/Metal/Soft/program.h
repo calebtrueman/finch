@@ -177,7 +177,7 @@ Handler textureHandler(const TextureOp &op);
 Handler loadHandler(uint32_t size), storeHandler(uint32_t size);
 Handler moveHandler(uint32_t size);                          // for the running threads only
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,
-    discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply16, matrixMultiply32,
+    discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply[2][2][2] /* what comes out, and what goes in: half, float */,
     sampleCount, samplePlace, interpolateAt, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
 
 }  // namespace air

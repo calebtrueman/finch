@@ -237,6 +237,9 @@ language(void)
          "simdgroup_multiply_accumulate(c, a, b, c); simdgroup_multiply(c, c, d);\nsimdgroup_barrier(mem_flags::mem_threadgroup); simdgroup_store(c, t); threadgroup_barrier(mem_flags::mem_threadgroup); out[i] = uint(t[i * 9]);"},
         {"a SIMD group's elements", "", "", "threadgroup half t[64]; for (uint k = i; k < 64; k += 32) t[k] = k;\nthreadgroup_barrier(mem_flags::mem_threadgroup);\n"
          "simdgroup_half8x8 a, d(3.0h); simdgroup_load(a, t); a.thread_elements()[1] += 100; out[i] = uint(a.thread_elements()[0]) + uint(a.thread_elements()[1]) * 256 + uint(d.thread_elements()[0]) * 65536;"},
+        {"matrices of other numbers", "", "", "threadgroup float t[64]; threadgroup half h[64]; for (uint k = i; k < 64; k += 32) t[k] = k % 7, h[k] = k % 5;\nthreadgroup_barrier(mem_flags::mem_threadgroup);\n"
+         "simdgroup_float8x8 a, c; simdgroup_half8x8 b, d; simdgroup_load(a, t); simdgroup_load(b, h); simdgroup_multiply(c, a, b); simdgroup_multiply_accumulate(d, b, a, b);\n"
+         "out[i] = uint(c.thread_elements()[1]) + uint(d.thread_elements()[0]) * 65536;"},
         {"constants without values", "constant float3x3 none = {};\nconstexpr float3 set() { float3 v = float3(0); v[0] = 4; v.y = 5; v[2] = 6; return v; }\nconstant float3 some = set();\n", "",
          "out[i] = uint(none[1][1]) + uint(some[i % 3]) + uint(transpose(float2x2(1, 2, 3, 4))[0][1]) * 16;"},
         {"constants worked out", "constant float turn = 2.5f + float3x3(2.0f)[1][1];\nconstant uint2 twice = uint2(turn * 100, 3) * 2;\n", "", "out[i] = twice[i % 2];"},
@@ -246,6 +249,9 @@ language(void)
         {"matrices behind pointers", "struct Both { const device float2x3 *from; device float2x3 *to; };\n", "", "Both b = {(const device float2x3 *)(out + 32), (device float2x3 *)out}; if (i == 0) (*b.to) = (*b.from);"},
         {"strings", "", "", "const constant char *a = \"abcdefgh\"; out[i] = a[i] + sizeof(\"xyz\");"},
         {"a string elsewhere", "", "", "const thread char *a = \"abc\"; out[i] = a[i];"},
+        {"casts of vectors", "", "", "float2 f = float2(i + 0.5f, 300.7f); uint2 a = static_cast<uint2>(f); uchar2 b = (uchar2)a; half2 c = static_cast<half2>(a); bool2 d = static_cast<bool2>(f);\n"
+         "uint2 e = static_cast<uint2>(packed_float2(f)), g = uint2(packed_float2(f)); out[i] = a.x + b.y + uint(c.x) * 256 + d.x * 65536 + (e.x + g.x) * 131072;"},
+        {"vectors in templates", "template <typename T> uint g(T t) { uint2 a(t, 3); uint3 b(uint2(t), t); uint4 c = uint4(a, b.xy); uint2 d = {t, t}; return a.y + b.z + c.w + d.x; }\n", "", "out[i] = g(i); assert(i > 100);"},
         {"lambdas", "", "", "auto twice = [&](uint x) { return x * 2 + i; }; out[i] = twice(5);"},
         {"derived structs", "struct A { uint x; }; struct B : A { uint y; };\n", "", "B b; b.x = i; b.y = 2; out[i] = b.x + b.y;"},
         {"logs", "", "", "out[i] = i; os_log_default.log(\"%u %f %v4hli\", i, 1.0f, int4(1)); os_log_default.log_error(\"none\");"},
