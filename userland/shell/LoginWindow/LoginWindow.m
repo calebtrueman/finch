@@ -410,7 +410,8 @@ fill(NSRect r)
         order = [order arrayByAddingObjectsFromArray:@[ _restart, _shutDown ]];
     for (NSUInteger i = 0; i < order.count; i++)
         order[i].nextKeyView = order[(i + 1) % order.count];
-    [_window makeFirstResponder:n ? _password : _full];
+    _window.initialFirstResponder = n ? _password : _full; /* (else the window finds an order of its own) */
+    [_window makeFirstResponder:_window.initialFirstResponder];
     [self say:nil];
 }
 
