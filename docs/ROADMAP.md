@@ -89,8 +89,9 @@ single apps.
   - [ ] Swift Charts
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
-  - [ ] Metal fast enough to be on by default: shaders compiled through LLVM
-  - [ ] Tessellation, indirect command buffers, Metal Performance Shaders
+  - [ ] Metal: sample positions, tessellation and indirect command buffers, so that it can claim a
+        GPU family; browsers need one for WebGL and WebGPU
+  - [ ] Metal fast enough to be on by default; Metal Performance Shaders
   - [x] SpriteKit with physics, particles and tile maps
   - [x] SpriteKit's scene files
   - [ ] SpriteKit's packed atlases, shaders and Swift overlay; SceneKit
