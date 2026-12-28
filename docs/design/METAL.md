@@ -372,10 +372,10 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 
 | Part | State |
 |---|---|
-| MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`). Missing: `MPSNDArray` and its relatives |
+| MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`); arrays, their views, copies and temporaries (`mps-ndarray-test`) |
 | MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`); conversions between colour spaces, kinds of alpha and formats (`mps-conversion-test`). Missing: `MPSImageEDLines` |
 | MPSMatrix | All: products with matrices and vectors, copies, LU and Cholesky decompositions, triangular, LU and Cholesky solutions, softmax, its logarithm and gradients, the largest values, Philox and MTGP32 random numbers (`mps-matrix-test`) |
-| MPSNDArray, MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
+| MPSNDArray (the kernels on arrays), MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
 
 - Memory of temporary objects belongs to their command buffer (`FinchMPSPool`): what one gives back when its `readCount` reaches 0 serves the next that asks
   for the same kind of texture, or for a buffer that is no longer. Heaps aren't used, so the hints about them do nothing.
@@ -399,6 +399,10 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   entry ([COREGRAPHICS.md](COREGRAPHICS.md)). A profile with tables has none, and the initializer gives nil. Generic CMYK has no press profile. HLG's tone map is up
   to 1% off macOS's in saturated blues. Archives with a conversion have a form of Finch's own; macOS's isn't read. A copy converts as its original does (macOS's
   copy gives wrong colours).
+- `MPSNDArray`: a view is an order of the dimensions and a slice of each on the same memory; another shape is one too if there are no gaps, else a copy. Copies
+  convert between 8, 16 and 32 bit integers, half, `bfloat` and `float`; 64 bit integers, normalized and complex numbers are only copied to their own type.
+  As on macOS, a caller's strides begin with the first dimension's (the header leaves that one out), and without any the numbers are as far apart as the array's.
+  Unlike there, a reshaped descriptor's `numberOfDimensions` and `getShape` are the new ones at once.
 - `MPSMatrixRandomPhilox` gives macOS's numbers. `MPSMatrixRandomMTGP32` gives others of the same kind: macOS's 16 generators have parameters that aren't published, Finch's the first 16 of their author's table.
 - A decomposition runs in one thread and a solution in one for each right hand side, so large ones are slow.
 - Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
@@ -420,6 +424,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
 - `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.
 - `mps-conversion-test`: conversions between colour spaces, alpha and formats, archives and copies.
+- `mps-ndarray-test`: arrays: descriptors, layouts, views, copies to and from buffers and images with conversions, temporary arrays.
 - `mps-matrix-test`: the matrix kernels with origins, batches, both kinds of floats; answers are put into what they solve; random numbers one by one (Philox) or by their mean and spread; on Finch also copies and archives of kernels.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.

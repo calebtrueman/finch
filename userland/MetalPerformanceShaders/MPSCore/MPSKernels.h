@@ -46,4 +46,15 @@ typedef struct {
     float low, high, most;   /* random numbers: the range, and the largest there may be */
     float mean, deviation, from, to;     /* the part of the normal distribution */
 } MPSMatrixWork;
+
+/* A copy of an array's numbers. Dimensions come fastest first; strides are bytes and may be negative. A thread is a number: x and y of the first
+   two dimensions, z of all others. For images x and y are a pixel, and the array's dimensions are channels, x, y and the image. */
+enum { MPSNumberInt8, MPSNumberUInt8, MPSNumberInt16, MPSNumberUInt16, MPSNumberInt32, MPSNumberUInt32, MPSNumberFloat16, MPSNumberFloat32, MPSNumberBFloat16, MPSNumberRaw8 };
+typedef struct {
+    unsigned lengths[16];
+    int from[16], to[16];
+    unsigned fromKind, toKind;
+    unsigned dimensions;
+    unsigned x, y, channel, channels, image;      /* images: where they begin, and which of the array's channels a slice has */
+} MPSCopyWork;
 #endif

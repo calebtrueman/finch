@@ -95,10 +95,10 @@ const MTLRegion MPSRectNoClip = {{0, 0, 0}, {(NSUInteger)-1, (NSUInteger)-1, (NS
 void
 FinchMPSWasRead(id object)
 {
-    BOOL temporary = [object isKindOfClass:MPSTemporaryImage.class] || [object isKindOfClass:MPSTemporaryMatrix.class] || [object isKindOfClass:MPSTemporaryVector.class] ||
+    BOOL temporary = [object isKindOfClass:MPSTemporaryImage.class] || [object isKindOfClass:MPSTemporaryMatrix.class] || [object isKindOfClass:MPSTemporaryVector.class] || [object isKindOfClass:NSClassFromString(@"MPSTemporaryNDArray")] ||
         ([object isKindOfClass:MPSState.class] && ((MPSState *)object).isTemporary);
     if (!temporary) return;
-    MPSTemporaryImage *t = object;      /* (all four have it) */
+    MPSTemporaryImage *t = object;      /* (all of them have it) */
     MPSRequire(t.readCount > 0, "a temporary object was read after its readCount had reached 0");
     t.readCount--;
 }

@@ -384,6 +384,7 @@ build/userland/finch-metal-common-test /usr/local/bin/finch-metal-common-test
 build/userland/finch-metal-common3-test /usr/local/bin/finch-metal-common3-test
 build/userland/finch-metal-mac2-test /usr/local/bin/finch-metal-mac2-test
 build/userland/finch-mps-core-test /usr/local/bin/finch-mps-core-test
+build/userland/finch-mps-ndarray-test /usr/local/bin/finch-mps-ndarray-test
 build/userland/finch-mps-image-test /usr/local/bin/finch-mps-image-test
 build/userland/finch-mps-image2-test /usr/local/bin/finch-mps-image2-test
 build/userland/finch-mps-conversion-test /usr/local/bin/finch-mps-conversion-test
