@@ -543,6 +543,7 @@ draw_power(NSPoint c)
 }
 
 - (void)choose:(NSMenuItem *)item { _chosen((int)item.tag); }
+- (void)chooseLayout:(NSMenuItem *)item { session_set_layout(item.representedObject); }
 - (void)lockAfter:(NSMenuItem *)item { session_set_idle(item.tag); }
 
 - (void)showMenu
@@ -568,6 +569,8 @@ draw_power(NSPoint c)
             choice.state = now == m * 60 ? NSControlStateValueOn : NSControlStateValueOff;
         }
         [menu addItemWithTitle:@"Lock After" action:nil keyEquivalent:@""].submenu = after;
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:@"Keyboard" action:nil keyEquivalent:@""].submenu = session_layouts(self, @selector(chooseLayout:));
         [menu addItem:[NSMenuItem separatorItem]];
     }
     _open = YES;

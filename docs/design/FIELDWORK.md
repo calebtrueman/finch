@@ -223,6 +223,14 @@ needs. Nobody is logged in without one unless `autoLoginUser` in
 `/Library/Preferences/com.apple.loginwindow` names them, a file that only root may write; it counts
 once each time the system starts, and leaves the login keychain locked.
 
+**The keyboard's layout** is in the strip, left of the time, by its name: a password is typed blind, so the
+window says what it's typed with. Its menu has every layout Finch has (U.S., British, French, German,
+Spanish, Italian, Swedish, Dvorak), and Tab reaches it last. The one chosen here is the computer's
+(`AppleCurrentKeyboardLayoutInputSourceID` of `com.apple.HIToolbox` in `/Library/Preferences`): the login window
+starts with it, after a logout too, and so does everyone who hasn't chosen their own. In a session it's chosen in the
+launcher's session menu, under Keyboard, and is the user's. At the lock it can be changed for
+that once. Dead keys work in the password's field, which shows nothing of a waiting accent.
+
 **The lock.** Lock Screen (⌃⌘Q, or in the launcher) covers the screen until the user's password is
 given. The window server does the covering, at once and by itself (`WINDOWSERVER.md`, "The lock"); then the login
 window's session process starts another, `loginwindow --lock`, which asks for the password on the same sheet,
@@ -460,9 +468,14 @@ without touching the compatibility stack.
 - 2026-12-27: the lock also comes after 20 minutes without input (`com.apple.screensaver`'s
   `idleTime` in seconds, 0 for never; the session menu's Lock After sets it), unless an app keeps the
   display on, and before the computer sleeps. The session's shortcuts are where the keyboard layout has
-  Q, and follow a change of layout. Open: Finch has only the U.S. layout yet, so no other is
-  tested; the lock before sleep hasn't been seen, as nothing sleeps in the VM or on the host's
-  headless server.
+  Q, and follow a change of layout. `instrumentbar-test` tells the bar that the system will sleep, with
+  power messages of the test's own (`power-messages.c`): the screen is locked before the bar allows it. Open: a real sleep hasn't been
+  seen, as nothing sleeps in the VM.
+- 2026-12-28: keyboard layouts (`userland/KeyLayouts`; `WINDOWSERVER.md`, "The keyboard's layout"), chosen in the
+  login window and in the session menu (`keylayouts-test`, against Apple's `UCKeyTranslate`;
+  `appkit-keyboard-window-test`). A menu over a window above the menus' level opens over it, and has that window's
+  appearance. Open: a layout can't be removed from the list or previewed, the first account's form has no
+  step of its own for it, and there are no input methods.
 - 2026-12-27: Files, first version (`filemanager-test`, in a home of the test's own): both views,
   places, opening, new folders, renaming, moving and copying by drag and by copy and paste, duplicating, the
   Trash, undo, searching by name, Get Info, Quick Look, and showing files for other apps. For it AppKit's icons of files are
@@ -475,7 +488,7 @@ without touching the compatibility stack.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;
-  composed characters (dead keys, input methods) in the password; opening the last session's apps
+  input methods in the password; opening the last session's apps
   again; no switching between users. Unlike macOS: the question has no countdown, so nobody is logged out for not answering;
   apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
   console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's

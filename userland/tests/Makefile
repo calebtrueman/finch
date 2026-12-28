@@ -1038,9 +1038,9 @@ $(OUT)/finch-system-display-test: system-display-test.c ../WindowServer/system-d
 
 # The login window's screen, over a system of the test's own (Finch-only, as above).
 LOGINWINDOW := ../shell/LoginWindow/LoginWindow.m ../shell/LoginWindow/SecretField.m
-$(OUT)/finch-loginwindow-test: loginwindow-test.m desktop-test.h $(LOGINWINDOW) ../shell/LoginWindow/LoginWindow.h ../shell/LoginWindow/SecretField.h
+$(OUT)/finch-loginwindow-test: loginwindow-test.m desktop-test.h $(LOGINWINDOW) ../shell/LoginWindow/LoginWindow.h ../shell/LoginWindow/SecretField.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -I../account-tools -o $@ $< $(LOGINWINDOW) -framework Cocoa -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics ../../build/root/usr/lib/system/libfinchaccount.dylib
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -I../account-tools -o $@ $< $(LOGINWINDOW) ../../build/root/System/Library/Frameworks/AppKit.framework/AppKit -framework Cocoa -framework Carbon -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics ../../build/root/usr/lib/system/libfinchaccount.dylib
 
 # For tools/vm/test-graphical-login.sh: types, clicks and looks in the guest.
 $(OUT)/finch-login-driver: login-driver.c ../WindowServer/FinchWSProtocol.h
@@ -1053,7 +1053,11 @@ $(OUT)/finch-filemanager-test: filemanager-test.m desktop-test.h ../WindowServer
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # The Instrument Bar's process, its launcher, and Reduce Motion (Finch-only, as above).
-$(OUT)/finch-instrumentbar-test: instrumentbar-test.m desktop-test.h
+$(OUT)/finch-power-messages.dylib: power-messages.c ../WindowServer/FinchWSProtocol.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -dynamiclib -install_name /usr/local/bin/finch-power-messages.dylib -o $@ $< -framework IOKit -framework CoreFoundation ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
+$(OUT)/finch-instrumentbar-test: instrumentbar-test.m desktop-test.h $(OUT)/finch-power-messages.dylib ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO -framework IOKit -framework SystemConfiguration ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 

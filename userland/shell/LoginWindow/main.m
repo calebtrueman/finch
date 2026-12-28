@@ -55,6 +55,7 @@ main(int argc, char **argv)
             return 1;
         }
         FWSSetServerGoneHandler(server_gone);
+        login_use_layout();
         char name[64];
         if (login_automatic_user(name, sizeof name))
             login_begin_automatic(name);

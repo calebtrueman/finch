@@ -15,6 +15,7 @@
 
 bool FWSGetInputState(FWSInputState *st);
 void FWSRequestSession(int32_t request);
+void FWSSetKeyLayout(const char *identifier);
 void FWSActivateApplication(pid_t pid);
 size_t FWSListClients(int32_t *pids, size_t room);
 
@@ -147,15 +148,49 @@ power_changed(void *info, io_service_t service, natural_t message, void *argumen
         IOAllowPowerChange(power, (intptr_t)argument);
 }
 
+/* The user's own layout, else the computer's, which the login window has (their preferences fall back to it). */
+static void
+use_layout(void)
+{
+    char identifier[64];
+    id saved = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AppleCurrentKeyboardLayoutInputSourceID"), CFSTR("com.apple.HIToolbox")));
+    if ([saved isKindOfClass:[NSString class]] && [saved getCString:identifier maxLength:sizeof identifier encoding:NSUTF8StringEncoding])
+        FWSSetKeyLayout(identifier);
+}
+
+NSMenu *
+session_layouts(id target, SEL action)
+{
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Keyboard"];
+    NSArray *sources = CFBridgingRelease(TISCreateInputSourceList(NULL, true));
+    for (id source in sources) {
+        TISInputSourceRef s = (__bridge TISInputSourceRef)source;
+        NSMenuItem *i = [menu addItemWithTitle:(__bridge NSString *)TISGetInputSourceProperty(s, kTISPropertyLocalizedName) action:action keyEquivalent:@""];
+        i.target = target;
+        i.representedObject = source;
+        i.state = CFBooleanGetValue(TISGetInputSourceProperty(s, kTISPropertyInputSourceIsSelected)) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return menu;
+}
+
+void
+session_set_layout(id source)
+{
+    TISInputSourceRef s = (__bridge TISInputSourceRef)source;
+    if (TISEnableInputSource(s) != noErr || TISSelectInputSource(s) != noErr)
+        NSBeep();
+}
+
 void
 session_begin(void)
 {
+    use_layout();
     EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
     InstallApplicationEventHandler(NewEventHandlerUPP(key_pressed), 1, &pressed, NULL, NULL);
     register_keys();
-    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged
-                                                                 object:nil queue:[NSOperationQueue mainQueue]
-                                                             usingBlock:^(NSNotification *n) { register_keys(); }];
+    /* (from the window server: whoever changed the layout) */
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSTextInputContextKeyboardSelectionDidChangeNotification object:nil
+                                                       queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { register_keys(); }];
     NSTimer *idle = [NSTimer timerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { look_for_idleness(); }];
     idle.tolerance = 2;
     [[NSRunLoop mainRunLoop] addTimer:idle forMode:NSRunLoopCommonModes];

@@ -17,6 +17,9 @@ NSString *session_title(int request);
    also locks when nobody has touched the computer for a while, and when it sleeps. */
 void session_begin(void);
 
+/* The keyboard layouts there are, the one in use checked; an item's representedObject is for session_set_layout. */
+NSMenu *session_layouts(id target, SEL action);
+void session_set_layout(id source);
 /* After how many seconds without input the screen locks; 0: never. It's com.apple.screensaver's idleTime. */
 NSInteger session_idle(void);
 void session_set_idle(NSInteger seconds);

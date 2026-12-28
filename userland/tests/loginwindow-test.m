@@ -73,6 +73,8 @@ fake_power(bool restart)
     return EBUSY;
 }
 
+static void fake_keep(const char *identifier) { fprintf(said, "the computer's keyboard is %s\n", identifier); }
+
 /* Wren's is Night. (FINCH_TEST_NIGHT, for pictures: everyone's is the process's own.) */
 bool FWSClaimRole(int32_t role);
 static int fake_look(const char *name) { return getenv("FINCH_TEST_NIGHT") ? -1 : !strcmp(name, "wren"); }
@@ -95,7 +97,7 @@ screen(int people, const char *file)
         mark.size = NSMakeSize(mark.size.width / 2, mark.size.height / 2);
         [mark setName:name];
     }
-    static const struct login_system fake = {fake_people, fake_computer, fake_check, fake_begin, fake_create, fake_valid, fake_suggest, fake_power, fake_look, false};
+    static const struct login_system fake = {fake_people, fake_computer, fake_check, fake_begin, fake_create, fake_valid, fake_suggest, fake_power, fake_look, fake_keep, false};
     static const struct login_system fake_lock = {.people = fake_people, .computer = fake_computer, .check = fake_check, .begin = fake_begin,
                                                   .look = fake_look, .unlocking = true};
     login_window_run(lock ? &fake_lock : &fake, NULL);
@@ -137,6 +139,17 @@ type(NSString *s)
 {
     for (NSUInteger i = 0; i < s.length; i++)
         key(0, [s characterAtIndex:i], 0);
+}
+
+/* A key by its code alone: what it types is the layout's. */
+static void
+press(uint32_t code)
+{
+    FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = code, .length = FWS_KEY_BY_LAYOUT};
+    FWSPostEvent(&e);
+    e.type = FWS_EVENT_KEY_UP;
+    FWSPostEvent(&e);
+    usleep(15000);
 }
 
 static void enter(void) { key(36, '\r', 0); }
@@ -282,12 +295,28 @@ main(int argc, char **argv)
         asked("its button, by the keyboard", @"restart");
         usleep(400000);
         picture(@"login-power.png");
-        tab();                        /* Shut Down, then the people */
-        tab();
+        tab(), tab();                 /* Shut Down, then the keyboard in the strip */
+        usleep(300000);
+        picture(@"login-keyboard.png");
+        key(49, ' ', 0);
+        BOOL (^menu)(const FWSWindowInfo *) = ^BOOL(const FWSWindowInfo *w) { return w->level > NSPopUpMenuWindowLevel && w->frame.height < 500; };
+        printf("the keyboard's menu is over the login window: %d\n", until(^BOOL { return find(menu, NULL); }));
+        key(125, 0xF701, 0), key(125, 0xF701, 0);
+        usleep(300000);
+        picture(@"login-keyboard-menu.png");
+        enter();
+        asked("French, by the keyboard", @"the computer's");
+        usleep(300000);
+        picture(@"login-keyboard-french.png");
+        tab();                        /* the people */
         key(126, 0xF700, 0);
         usleep(200000);
         picture(@"login-people.png");
         tab();
+        press(12), press(33), press(14), press(33), press(51); /* a, ê, and an accent that is deleted */
+        enter();
+        asked("a password typed in French, a and an accented e", @"check");
+        usleep(400000);
         type(@(kRight));
         enter();
         asked("the first person, chosen with the keyboard", @"begin");

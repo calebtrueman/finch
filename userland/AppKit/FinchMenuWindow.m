@@ -821,6 +821,11 @@ view_of(FinchMenuWindow *w)
     return (FinchMenuView *)[w contentView];
 }
 
+/* The level of the window a pop-up menu belongs to, when that's above where menus are (the login window's). */
+static NSWindowLevel over_level;
+/* And its appearance, when that isn't the app's. */
+static NSAppearance *over_appearance;
+
 /* Opens a menu with its top left (or a row's top left) at a screen point. */
 - (FinchMenuWindow *)open:(NSMenu *)menu at:(NSPoint)p row:(NSMenuItem *)item minimumWidth:(CGFloat)width
                    fromLeft:(CGFloat)leftEdge
@@ -846,7 +851,8 @@ view_of(FinchMenuWindow *w)
         f.origin.y = NSMaxY(visible) - s.height;
     if (f.origin.y < NSMinY(screen))
         f.origin.y = NSMinY(screen);
-    FinchMenuWindow *w = [[FinchMenuWindow alloc] initWithFrame:f level:NSPopUpMenuWindowLevel opaque:NO];
+    FinchMenuWindow *w = [[FinchMenuWindow alloc] initWithFrame:f level:MAX(NSPopUpMenuWindowLevel, over_level) opaque:NO];
+    [w setAppearance:over_appearance];
     [w setContentView:v];
     [v release];
     if (row >= 0)
@@ -1174,8 +1180,13 @@ FinchMenuPopUp(NSMenu *menu, NSMenuItem *positioningItem, NSPoint screenPoint, N
     if (tracking || !menu || !FWSConnect())
         return nil;
     FinchMenuTracker *t = [[FinchMenuTracker alloc] init];
+    over_level = [[view window] level];
+    over_appearance = [[view effectiveAppearance] retain];
     NSMenuItem *chosen = [[t trackPopUp:menu item:positioningItem at:screenPoint font:font minimumWidth:minimumWidth
                                   event:event] retain];
+    over_level = 0;
+    [over_appearance release];
+    over_appearance = nil;
     [t release];
     if (chosen && sendAction)
         [[chosen menu] _finchSendActionForItem:chosen];

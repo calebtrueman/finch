@@ -12,7 +12,7 @@ xcrun -sdk macosx clang -arch arm64e -mmacosx-version-min=26.0 -O2 -fobjc-arc -W
     -Wno-unused-parameter -Wno-deprecated-declarations -I"${FINCH_ROOT}/userland/account-tools" \
     -idirafter "${FINCH_ROOT}/build/src/OpenPAM/openpam/include" \
     -o "${APP}/Contents/MacOS/loginwindow" "${HERE}"/{main,system,LoginWindow,SecretField}.m \
-    "${FINCH_ROOT}/userland/finch-setup/first_account.c" -framework Cocoa \
+    "${FINCH_ROOT}/userland/finch-setup/first_account.c" -framework Cocoa -framework Carbon \
     -Wl,-F"${ROOT}/System/Library/Frameworks" -framework SystemConfiguration \
     -L"${ROOT}/usr/lib/system" -lfinchaccount -L"${ROOT}/usr/lib" -lpam -lbsm -Wl,-U,_reboot3 -Wl,-U,_xpc_dictionary_set_mach_send \
     "${ROOT}/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"

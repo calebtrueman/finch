@@ -40,6 +40,9 @@ struct login_system {
     int (*power)(bool restart);
     /* A person's own appearance: 1 Night, 0 Day, -1 unknown. Called off the main thread. */
     int (*look)(const char *name);
+    /* The keyboard layout that was chosen here is the computer's from now on: the login window's, and that of
+       everyone who hasn't chosen their own. Null: it's for this once. */
+    void (*keep_layout)(const char *identifier);
     /* It's the lock of a session: the one person is its user, and LOGIN_YES opens it. */
     bool unlocking;
 };
@@ -64,6 +67,8 @@ int login_lock(uid_t uid);
 int login_look(uid_t uid);
 /* Whether the last login window couldn't start a login (asked once). */
 bool login_failed_before(void);
+/* Types with the computer's keyboard layout from now on. */
+void login_use_layout(void);
 /* What a login window that crashed has left running. */
 void login_clean_up(void);
 

@@ -35,6 +35,7 @@
 @end
 
 bool FWSClaimRole(int32_t role);
+void FWSSetKeyLayout(const char *identifier);
 size_t FWSListClients(int32_t *pids, size_t room);
 void FWSSetSession(uid_t uid, bool open);
 void FWSUnlock(void);
@@ -155,7 +156,15 @@ start_bar(pid_t had, NSString *path, double patience)
     }
     NSString *file = [home stringByAppendingPathComponent:@"Library/Preferences/org.finch.InstrumentBar.plist"];
     [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ], @"QuitTimeout" : @(patience)} writeToFile:file atomically:YES];
+    /* (its power messages are the test's: power-messages.c) */
+    char exe[4096], real[4096];
+    uint32_t size = sizeof exe;
+    _NSGetExecutablePath(exe, &size);
+    NSString *power = [[@(realpath(exe, real)) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"finch-power-messages.dylib"];
+    setenv("DYLD_INSERT_LIBRARIES", power.fileSystemRepresentation, 1);
+    setenv("FINCH_TEST_POWER", [home stringByAppendingPathComponent:@"power"].fileSystemRepresentation, 1);
     pid_t bar = start(path);
+    unsetenv("DYLD_INSERT_LIBRARIES");
     until(^BOOL { return window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
     return bar;
 }
@@ -462,18 +471,18 @@ main(int argc, char **argv)
         key("\x1b", 53);
         printf("Tab and Space: its menu %d, Escape: gone %d, the launcher is there %d\n", opened, until(^BOOL { return !its_menu(); }), launcher());
         /* all at once: what's typed before the menu is there is the menu's */
-        FWSEvent typed[6] = {{.key_code = 49, .characters = {' '}, .unmodified = {' '}},
+        FWSEvent typed[7] = {{.key_code = 49, .characters = {' '}, .unmodified = {' '}},
                              {.key_code = 125, .characters = {NSDownArrowFunctionKey}, .unmodified = {NSDownArrowFunctionKey}}};
-        typed[2] = typed[3] = typed[4] = typed[1];
-        typed[5] = (FWSEvent){.key_code = 36, .characters = {'\r'}, .unmodified = {'\r'}};
-        for (int i = 0; i < 6; i++) {
+        typed[2] = typed[3] = typed[4] = typed[5] = typed[1];
+        typed[6] = (FWSEvent){.key_code = 36, .characters = {'\r'}, .unmodified = {'\r'}};
+        for (int i = 0; i < 7; i++) {
             typed[i].length = 1;
             typed[i].type = FWS_EVENT_KEY_DOWN;
             FWSPostEvent(&typed[i]);
             typed[i].type = FWS_EVENT_KEY_UP;
             FWSPostEvent(&typed[i]);
         }
-        printf("Space and the fourth: it asks %d\n", alert_shown(bar));
+        printf("Space and the fifth: it asks %d\n", alert_shown(bar));
         key("\r", 36);
         printf("One quits: %d, asked of the login window: %d\n", ended(p1), request_after(120));
 
@@ -490,7 +499,7 @@ main(int argc, char **argv)
           e.type = FWS_EVENT_KEY_UP;
           FWSPostEvent(&e);
         };
-        FWSInputState now;
+        __block FWSInputState now;
         q(NSEventModifierFlagCommand | NSEventModifierFlagControl);
         printf("Control-Command-Q: asked of the login window: %d, locked %d\n", request_after(120),
                FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
@@ -500,6 +509,56 @@ main(int argc, char **argv)
         printf("locked, the keys do nothing: %d, One runs %d\n", request_after(2), runs(p1));
         FWSUnlock();
         wait_active(@"One", "unlocked");
+        /* the computer goes to sleep, or so the bar is told */
+        kill(bar, SIGUSR2);
+        printf("the system will sleep: asked of the login window: %d, locked %d\n", request_after(120),
+               FWSGetInputState(&now) && (now.flags & FWS_INPUT_LOCKED));
+        __block NSString *said = nil;
+        until(^BOOL {
+          said = [NSString stringWithContentsOfFile:[home stringByAppendingPathComponent:@"power"] encoding:NSUTF8StringEncoding error:NULL];
+          return [said hasSuffix:@"\n"];
+        });
+        printf("%s", said.UTF8String ?: "it never answered\n");
+        picture(@"2026-12-28-fieldwork-lock-sleep.png");
+        FWSUnlock();
+        wait_active(@"One", "unlocked");
+        /* another keyboard layout, from the session's menu: its keys are where that has them */
+        click(30, 12);
+        until(^BOOL { return launcher(); });
+        key("\t", 48);
+        key(" ", 49);
+        until(its_menu);
+        void (^arrow)(uint32_t, unichar) = ^(uint32_t code, unichar c) {
+          FWSEvent e = {.type = FWS_EVENT_KEY_DOWN, .key_code = code, .length = 1, .characters = {c}, .unmodified = {c}};
+          FWSPostEvent(&e);
+          e.type = FWS_EVENT_KEY_UP;
+          FWSPostEvent(&e);
+          usleep(100000);
+        };
+        for (int i = 0; i < 3; i++)
+            arrow(125, NSDownArrowFunctionKey);
+        arrow(124, NSRightArrowFunctionKey);
+        usleep(300000);
+        picture(@"2026-12-28-fieldwork-session-keyboard.png");
+        for (int i = 0; i < 2; i++)
+            arrow(125, NSDownArrowFunctionKey);
+        key("\r", 36);
+        printf("the menu's third layout: %d\n", until(^BOOL { return FWSGetInputState(&now) && !strcmp(now.key_layout, "com.apple.keylayout.French"); }));
+        key("\x1b", 53);
+        until(^BOOL { return !launcher(); });
+        wait_active(@"One", "Escape");
+        sleep(1);
+        q(NSEventModifierFlagCommand | NSEventModifierFlagControl);
+        printf("Control-Command and the key a U.S. keyboard has Q at: %d\n", request_after(1));
+        FWSEvent at_a = {.type = FWS_EVENT_KEY_DOWN, .key_code = 0, .length = FWS_KEY_BY_LAYOUT, .modifiers = NSEventModifierFlagCommand | NSEventModifierFlagControl};
+        FWSPostEvent(&at_a);
+        at_a.type = FWS_EVENT_KEY_UP;
+        FWSPostEvent(&at_a);
+        printf("and the one a French one has it at: %d\n", request_after(120));
+        FWSUnlock();
+        wait_active(@"One", "unlocked");
+        FWSSetKeyLayout("com.apple.keylayout.US");
+        sleep(1);
         /* nobody touches it (the bar reads the setting each time, and looks every five seconds) */
         void (^idle)(int) = ^(int seconds) {
           CFPreferencesSetAppValue(CFSTR("idleTime"), (__bridge CFNumberRef)@(seconds), CFSTR("com.apple.screensaver"));

@@ -55,6 +55,7 @@ bool FWSConnect(void);
 bool FWSClaimRole(int32_t role);
 void FWSSetSession(uid_t uid, bool open);
 void FWSUnlock(void);
+void FWSSetKeyLayout(const char *identifier);
 void FWSSetServerGoneHandler(void (*callback)(void));
 bool FWSSetEventHandler(void (*callback)(const FWSEvent *, void *), void *info);
 
@@ -145,6 +146,33 @@ run_self(char *mode, uid_t uid, int out, pid_t *pid)
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attributes);
     return error;
+}
+
+/* The computer's keyboard layout, where macOS has it: everyone's preferences fall back to it. */
+#define KEYBOARD CFSTR("com.apple.HIToolbox")
+#define LAYOUT CFSTR("AppleCurrentKeyboardLayoutInputSourceID")
+
+static void
+keep_layout(const char *identifier)
+{
+    CFStringRef s = CFStringCreateWithCString(NULL, identifier, kCFStringEncodingUTF8);
+    CFPreferencesSetValue(LAYOUT, s, KEYBOARD, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+    if (!CFPreferencesSynchronize(KEYBOARD, kCFPreferencesAnyUser, kCFPreferencesCurrentHost))
+        os_log_error(logs(), "the keyboard layout couldn't be kept");
+    CFRelease(s);
+}
+
+/* The login window types with the computer's, whatever the session before it had. */
+void
+login_use_layout(void)
+{
+    char identifier[64] = "";
+    CFPropertyListRef v = CFPreferencesCopyValue(LAYOUT, KEYBOARD, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+    if (!v || CFGetTypeID(v) != CFStringGetTypeID() || !CFStringGetCString(v, identifier, sizeof identifier, kCFStringEncodingUTF8))
+        strlcpy(identifier, "com.apple.keylayout.US", sizeof identifier);
+    if (v)
+        CFRelease(v);
+    FWSSetKeyLayout(identifier);
 }
 
 static int
@@ -557,7 +585,7 @@ power(bool restart)
 
 const struct login_system login_real_system = {
     .people = people, .computer = computer, .check = check, .begin = begin, .create = create,
-    .account_name_valid = first_account_name_valid, .suggest_name = first_account_suggest_name, .power = power, .look = look,
+    .account_name_valid = first_account_name_valid, .suggest_name = first_account_suggest_name, .power = power, .look = look, .keep_layout = keep_layout,
 };
 
 #pragma mark - The lock

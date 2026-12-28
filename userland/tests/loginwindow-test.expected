@@ -11,6 +11,9 @@ an account that isn't listed: check heron: 11 bytes, wrong
 a listed person again: secure input 1
 the keyboard is a button's: secure input 0
 its button, by the keyboard: restart
+the keyboard's menu is over the login window: 1
+French, by the keyboard: the computer's keyboard is com.apple.keylayout.French
+a password typed in French, a and an accented e: check robin: 3 bytes, wrong
 the first person, chosen with the keyboard: check robin: 21 bytes, right
 begin robin
 the login window is done: 1, windows left 0

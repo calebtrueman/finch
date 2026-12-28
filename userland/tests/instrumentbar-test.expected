@@ -43,12 +43,20 @@ One doesn't answer: 1
 asked of the login window: 0
 it quits after all: 1
 Tab and Space: its menu 1, Escape: gone 1, the launcher is there 1
-Space and the fourth: it asks 1
+Space and the fifth: it asks 1
 One quits: 1, asked of the login window: 2
 -- the keyboard's ways
 One again: One is active
 Control-Command-Q: asked of the login window: 4, locked 1
 locked, the keys do nothing: 0, One runs 1
+unlocked: One is active
+the system will sleep: asked of the login window: 4, locked 1
+sleep allowed: the right message 1, the screen locked 1
+unlocked: One is active
+the menu's third layout: 1
+Escape: One is active
+Control-Command and the key a U.S. keyboard has Q at: 0
+and the one a French one has it at: 4
 unlocked: One is active
 left alone, set to never: asked of the login window: 0
 set to two seconds: asked of the login window: 4, locked 1

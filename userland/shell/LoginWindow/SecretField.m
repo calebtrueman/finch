@@ -12,10 +12,12 @@
 #include <sys/mman.h>
 
 CGError CGSSetSecureEventInput(int connection, bool enabled);
+NSString *FinchTypeAfterDeadKey(NSEvent *event, uint32_t *dead); /* (AppKit's NSKeyBindings.m) */
 
 @implementation SecretField {
     char _bytes[kSecretMax + 1];
     size_t _length;
+    uint32_t _dead; /* a dead key that waits for its letter */
     NSTextFieldCell *_look;
     BOOL _secure, _capsLock;
 }
@@ -49,6 +51,7 @@ CGError CGSSetSecureEventInput(int connection, bool enabled);
 {
     memset_s(_bytes, sizeof _bytes, 0, sizeof _bytes);
     _length = 0;
+    _dead = 0;
     [self setNeedsDisplay:YES];
 }
 
@@ -114,7 +117,16 @@ CGError CGSSetSecureEventInput(int connection, bool enabled);
 - (void)keyDown:(NSEvent *)event
 {
     [self noteFlags:[event modifierFlags]];
-    NSString *typed = [event characters];
+    /* A dead key types nothing, and then an accented letter; anything that isn't text ends it, and its accent with it. */
+    uint32_t dead = _dead;
+    NSString *combined = FinchTypeAfterDeadKey(event, &dead);
+    BOOL waited = _dead != 0;
+    _dead = combined ? dead : 0;
+    if (combined && ![combined length])
+        return;
+    if (waited && [event keyCode] == 51)
+        return; /* Delete: only the accent goes */
+    NSString *typed = combined ?: [event characters];
     unichar key = [typed length] ? [typed characterAtIndex:0] : 0;
     NSEventModifierFlags held = [event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl);
     switch (key) {

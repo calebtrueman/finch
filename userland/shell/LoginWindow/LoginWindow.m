@@ -10,9 +10,11 @@
  */
 #import "LoginWindow.h"
 #import "SecretField.h"
+#import <Carbon/Carbon.h>
 #include "../../account-tools/account_tools.h"
 
 void FWSSetNight(bool on); /* (userland/CoreGraphics) */
+void FWSSetKeyLayout(const char *identifier);
 CGError CGSSetSecureEventInput(int connection, bool enabled);
 
 enum { kStrip = 24, kSheet = 380, kPad = 28, kPerson = 44, kSeen = 6 };
@@ -134,6 +136,38 @@ fill(NSRect r)
 - (BOOL)acceptsFirstResponder { return [self isEnabled]; }
 @end
 
+/* The keyboard's layout, in the strip: a password is typed blind, so what it's typed with is said. */
+@interface KeyboardButton : NSPopUpButton
+@end
+@implementation KeyboardButton
+- (BOOL)canBecomeKeyView { return [self isEnabled]; }
+- (BOOL)acceptsFirstResponder { return [self isEnabled]; }
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect b = [self bounds];
+    BOOL focused = [[self window] firstResponder] == self;
+    NSColor *ink = [self isEnabled] ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    NSDictionary *a = @{NSFontAttributeName : technical(11, NSFontWeightMedium), NSForegroundColorAttributeName : ink};
+    NSString *title = [self titleOfSelectedItem].uppercaseString;
+    NSSize t = [title sizeWithAttributes:a];
+    CGFloat x = NSMaxX(b) - 14, y = floor(NSMidY(b));
+    [title drawAtPoint:NSMakePoint(x - 8 - ceil(t.width), floor((NSHeight(b) - t.height) / 2)) withAttributes:a];
+    NSBezierPath *arrow = [NSBezierPath bezierPath];
+    CGFloat down = [self isFlipped] ? 1 : -1;
+    [arrow moveToPoint:NSMakePoint(x, y - 1.5 * down)];
+    [arrow lineToPoint:NSMakePoint(x + 3.5, y + 2 * down)];
+    [arrow lineToPoint:NSMakePoint(x + 7, y - 1.5 * down)];
+    [ink setStroke];
+    [arrow stroke];
+    if (focused) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1) xRadius:2 yRadius:2];
+        ring.lineWidth = 2;
+        [[NSColor controlAccentColor] setStroke];
+        [ring stroke];
+    }
+}
+@end
+
 #pragma mark - The sheet and the strip
 
 @interface SheetView : NSView
@@ -217,6 +251,7 @@ fill(NSRect r)
     NSMutableDictionary<NSString *, NSNumber *> *_looks;
     dispatch_queue_t _looking;
     NSButton *_go, *_restart, *_shutDown;
+    KeyboardButton *_keyboard;
     NSDateFormatter *_clock;
     NSTimer *_tick;
     dispatch_queue_t _work; /* checks and the first account, one at a time */
@@ -252,6 +287,14 @@ fill(NSRect r)
     _window.autorecalculatesKeyViewLoop = NO;
     _strip = [[StripView alloc] initWithFrame:NSMakeRect(0, NSHeight(screen) - kStrip, NSWidth(screen), kStrip)];
     [_window.contentView addSubview:_strip];
+    _keyboard = [[KeyboardButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    _keyboard.accessibilityLabel = @"Keyboard";
+    _keyboard.target = self;
+    _keyboard.action = @selector(chooseKeyboard:);
+    [_strip addSubview:_keyboard];
+    [self listKeyboards];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(listKeyboards)
+                                                 name:NSTextInputContextKeyboardSelectionDidChangeNotification object:nil];
     _clock = [NSDateFormatter new];
     _clock.locale = [NSLocale autoupdatingCurrentLocale];
     _clock.dateFormat = [@"EEE d MMM  " stringByAppendingString:[NSDateFormatter dateFormatFromTemplate:@"jmm" options:0 locale:_clock.locale] ?: @"HH:mm"];
@@ -262,11 +305,44 @@ fill(NSRect r)
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (void)listKeyboards
+{
+    NSArray *sources = CFBridgingRelease(TISCreateInputSourceList(NULL, true));
+    [_keyboard removeAllItems];
+    for (id source in sources) {
+        TISInputSourceRef s = (__bridge TISInputSourceRef)source;
+        [_keyboard addItemWithTitle:(__bridge NSString *)TISGetInputSourceProperty(s, kTISPropertyLocalizedName)];
+        NSMenuItem *i = _keyboard.lastItem;
+        i.representedObject = (__bridge NSString *)TISGetInputSourceProperty(s, kTISPropertyInputSourceID);
+        if (CFBooleanGetValue(TISGetInputSourceProperty(s, kTISPropertyInputSourceIsSelected)))
+            [_keyboard selectItem:i];
+    }
+    [self placeKeyboard];
+}
+
+/* Left of the time, as wide as its name. */
+- (void)placeKeyboard
+{
+    NSDictionary *a = @{NSFontAttributeName : technical(11, NSFontWeightMedium)};
+    CGFloat time = ceil([_strip.time sizeWithAttributes:a].width), w = ceil([_keyboard.titleOfSelectedItem.uppercaseString sizeWithAttributes:a].width) + 32;
+    _keyboard.frame = NSMakeRect(NSWidth(_strip.bounds) - 14 - time - 12 - w, 1, w, kStrip - 3);
+    [_strip setNeedsDisplay:YES];
+}
+
+- (void)chooseKeyboard:(id)sender
+{
+    const char *identifier = [_keyboard.selectedItem.representedObject UTF8String];
+    FWSSetKeyLayout(identifier);
+    if (_system->keep_layout)
+        _system->keep_layout(identifier);
+    [self placeKeyboard];
+}
+
 - (void)tick
 {
     NSDate *now = [NSDate date];
     _strip.time = [_clock stringFromDate:now].uppercaseString;
-    [_strip setNeedsDisplay:YES];
+    [self placeKeyboard];
     [_tick invalidate];
     _tick = [NSTimer timerWithTimeInterval:60 - fmod(now.timeIntervalSinceReferenceDate, 60) + 0.02 target:self selector:@selector(tick)
                                   userInfo:nil repeats:NO];
@@ -408,6 +484,7 @@ fill(NSRect r)
     NSArray<NSView *> *order = n ? @[ _list, _who, _password, _go ] : @[ _full, _account, _password, _again, _computer, _go ];
     if (_system->power)
         order = [order arrayByAddingObjectsFromArray:@[ _restart, _shutDown ]];
+    order = [order arrayByAddingObject:_keyboard];
     for (NSUInteger i = 0; i < order.count; i++)
         order[i].nextKeyView = order[(i + 1) % order.count];
     _window.initialFirstResponder = n ? _password : _full; /* (else the window finds an order of its own) */
@@ -530,7 +607,7 @@ fill(NSRect r)
     if (!busy)
         dispatch_async(dispatch_get_main_queue(), ^{ [self typeHeld]; }); /* (once the keyboard is where it belongs) */
     _password.enabled = _again.enabled = _list.enabled = !busy;
-    _go.enabled = _restart.enabled = _shutDown.enabled = _who.enabled = !busy;
+    _keyboard.enabled = _go.enabled = _restart.enabled = _shutDown.enabled = _who.enabled = !busy;
     for (NSTextField *f in _full ? @[ _full, _account, _computer ] : @[])
         f.enabled = !busy;
 }
