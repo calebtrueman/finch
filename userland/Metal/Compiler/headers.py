@@ -770,7 +770,7 @@ for t, a in REALS:
         w(' '.join(f'{v} {op}({v}) __AIR("air.{op}.{s}") __TOGETHER;' for op in ('dfdx', 'dfdy', 'fwidth')))
 
 # --- values between the vertices, where the function wants them ---
-w('struct __interpolant_t; enum class interpolation { perspective, no_perspective }; template <typename T, interpolation P> struct interpolant;')
+w('struct __interpolant_t; namespace interpolation { struct perspective {}; struct no_perspective {}; } template <typename T, typename P> struct interpolant;')
 for t, a in REALS:
     for n in (1, 2, 3, 4):
         v, s = vector(t, n), suffix(a, n)

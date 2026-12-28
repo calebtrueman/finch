@@ -84,7 +84,8 @@ struct Program {
     std::vector<uint32_t> lists;
     std::vector<TextureOp> textures;
     std::vector<Argument> arguments;
-    std::vector<Output> outputs;
+    std::vector<Output> outputs;     // (nothing said of those a function constant leaves out)
+    std::vector<std::unique_ptr<Metadata>> made;
     std::map<const Function *, std::vector<PointMember>> points;     // by the function that answers one
     std::vector<uint8_t> constants;  // the start of each register file
     uint32_t registers = 0;          // bytes in a register file

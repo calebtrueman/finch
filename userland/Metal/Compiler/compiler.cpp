@@ -4,6 +4,7 @@
 #include "compiler.h"
 #include "air.h"
 #include "clang/AST/ASTConsumer.h"
+#include "clang/AST/GlobalDecl.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/FileManager.h"
@@ -31,6 +32,12 @@ namespace {
 class Consumer : public SemaConsumer {
 public:
     Consumer(CodeGenerator &generator, Output &out, bool wantsText) : generator(generator), out(out), wantsText(wantsText) {}
+    // Constants worked out from function constants are made even when only an attribute asks for them, which code generation doesn't see.
+    bool HandleTopLevelDecl(DeclGroupRef group) override
+    {
+        for (const Decl *d : group) constants(d);
+        return true;
+    }
     void HandleTranslationUnit(ASTContext &context) override
     {
         for (const FunctionDecl *f : pipelineFunctions(context))
@@ -52,6 +59,14 @@ public:
     void InitializeSema(Sema &s) override { sema = &s; }
     void ForgetSema() override { sema = nullptr; }
 private:
+    void constants(const Decl *d)
+    {
+        if (auto *s = dyn_cast<NamespaceDecl>(d))
+            for (const Decl *inside : s->decls()) constants(inside);
+        auto *v = dyn_cast<VarDecl>(d);
+        if (!v || v->isInvalidDecl() || !v->hasInit() || !v->getType()->isIntegralOrEnumerationType() || v->getInit()->isValueDependent() || v->hasConstantInitialization()) return;
+        if (generator.GetModule()) generator.GetAddrOfGlobal(GlobalDecl(v), false);
+    }
     // What's only pointed to and never looked into is described too, but C++ makes no class of such a template by itself.
     void complete(QualType t, SourceLocation at)
     {

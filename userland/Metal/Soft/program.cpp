@@ -1198,6 +1198,13 @@ Lower::function(const Function *f, const Metadata *node)
     go(newBlock());
     std::vector<Refs> arguments;
     const Metadata *in = node ? node->at(2) : nullptr;
+    // Whether something is there is a variable that has been worked out by now.
+    auto there = [&](const Metadata *m, size_t at) {
+        const Metadata *c = m->at(at);
+        const Value *g = withoutCasts(c && c->at(0) ? c->at(0)->value : nullptr);
+        auto found = g && g->global ? memory.places.find(g->global) : memory.places.end();
+        return found == memory.places.end() || *(const uint8_t *)found->second;
+    };
     for (size_t i = 0; i < f->arguments.size(); i++) {
         Refs r = reserve(f->arguments[i]->type);
         registers[(size_t)r.at(0).reg].pinned = true;
@@ -1207,13 +1214,6 @@ Lower::function(const Function *f, const Metadata *node)
         const Type *t = f->arguments[i]->type;
         a.array = t->kind == Type::Pointer && t->space == 0;
         a.reg = (uint32_t)r[0].reg, a.components = (uint32_t)r.size(), a.element = r[0].element;
-        // Whether it's there is a variable that has been worked out by now.
-        auto there = [&](const Metadata *m, size_t at) {
-            const Metadata *c = m->at(at);
-            const Value *g = withoutCasts(c && c->at(0) ? c->at(0)->value : nullptr);
-            auto found = g && g->global ? memory.places.find(g->global) : memory.places.end();
-            return found == memory.places.end() || *(const uint8_t *)found->second;
-        };
         if (n) {
             size_t from = 1;
             if (!strcmp(n->text(1), "air.function_constant")) {
@@ -1254,7 +1254,15 @@ Lower::function(const Function *f, const Metadata *node)
             int32_t reg = newRegister((uint32_t)n * Lanes * elementSizes[r[at].element]);
             registers.back().pinned = true;
             copy(code(), {reg, 0}, &r[at], n, false);
-            program.outputs.push_back({out ? out->at(i) : nullptr, (uint32_t)reg, (uint32_t)n, r[at].element});
+            const Metadata *said = out ? out->at(i) : nullptr;
+            if (said && !strcmp(said->text(0), "air.function_constant")) {
+                bool given = there(said, 1);
+                program.made.push_back(std::make_unique<Metadata>(*said));
+                auto &words = program.made.back()->operands;
+                words.erase(words.begin(), words.begin() + 2);
+                said = given ? program.made.back().get() : nullptr;
+            }
+            program.outputs.push_back({said, (uint32_t)reg, (uint32_t)n, r[at].element});
             at += n;
         }
     }

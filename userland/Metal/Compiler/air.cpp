@@ -459,7 +459,8 @@ private:
         std::string name;
         unsigned stage;
         llvm::Function *function;
-        List outputs, extras;
+        std::vector<std::pair<List, const VarDecl *>> outputs;       // (with a function constant each depends on)
+        List extras;
         std::vector<Input> inputs;
     };
     std::vector<Entry> entries;
@@ -730,7 +731,8 @@ Builder::output(Entry &e, const FieldDecl *f, QualType t, int64_t &color)
         }
     }
     named(w, t, f);
-    e.outputs.push_back(n.node(w));
+    auto *when = f ? attribute(f, "msl.function_constant") : nullptr;
+    e.outputs.push_back({w, when ? variable(when) : nullptr});
 }
 
 void
@@ -838,7 +840,7 @@ Builder::wrap(Entry &e)
                 else if (e.stage == 1 && isInterpolant(l.type)) {
                     shown = templateArgument(l.type, 0)->getAsType();
                     one.words = {n.s("air.fragment_input"), n.s(linked(l.field, shown)), n.s("air.interpolation_function"),
-                                 n.s(templateArgument(l.type, 1)->getAsIntegral().getZExtValue() ? "air.no_perspective" : "air.perspective")};
+                                 n.s(templateArgument(l.type, 1)->getAsType()->getAsRecordDecl()->getName() == "no_perspective" ? "air.no_perspective" : "air.perspective")};
                 }
                 else if (e.stage == 1) {
                     one.words = {n.s("air.fragment_input"), n.s(linked(l.field, l.type))};
@@ -1055,6 +1057,7 @@ Builder::run()
     for (auto &k : constants) keep(k.global = global(k.decl));
     for (auto &e : entries) {
         kept.insert(e.function);
+        for (auto &o : e.outputs) if (o.second) keep(global(o.second));
         for (auto &i : e.inputs) {
             if (i.when) keep(global(i.when));
             for (auto &k : i.members) if (k.when) keep(global(k.when));
@@ -1114,7 +1117,14 @@ Builder::run()
             if (e.function->getArg(i.argument)->use_empty()) w.push_back(n.s("air.arg_unused"));
             inputs.push_back(n.node(w));
         }
-        List node{llvm::ConstantAsMetadata::get(e.function), n.node(e.outputs), n.node(inputs)};
+        List outputs;
+        for (auto &[words, when] : e.outputs) {
+            List w;
+            depends(w, when);
+            w.insert(w.end(), words.begin(), words.end());
+            outputs.push_back(n.node(w));
+        }
+        List node{llvm::ConstantAsMetadata::get(e.function), n.node(outputs), n.node(inputs)};
         node.insert(node.end(), e.extras.begin(), e.extras.end());
         m.getOrInsertNamedMetadata(stages[e.stage])->addOperand(n.node(node));
         made.push_back({e.name, e.stage});
