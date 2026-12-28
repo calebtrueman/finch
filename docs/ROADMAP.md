@@ -80,8 +80,9 @@ single apps.
   - [x] Controls, text, documents, bindings, panels, printing to PDF
   - [x] Perspective, transitions, symbol effects, text as wide as Apple's
   - [x] HITheme and Appearance
-  - [ ] ImageKit's views, the rest of HIToolbox
-  - [ ] Perspective and transitions in layers another process shows
+  - [x] ImageKit's views and panels
+  - [ ] The rest of HIToolbox's 64-bit API, CoreImage's missing filters
+  - [x] Perspective and transitions in layers another process shows
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
   - [ ] The sizes of some controls, pinned list headers

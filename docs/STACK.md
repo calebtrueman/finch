@@ -288,7 +288,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Combine | OpenCombine, Finch | [design](design/COMBINE.md) |
 | CoreGraphics, CoreText, ImageIO, ColorSync, ATS | Finch, Skia, FreeType, HarfBuzz, dav1d | Drawing, PDF, fonts, image formats, colour profiles, HDR ([design](design/COREGRAPHICS.md)) |
 | QuartzCore | Finch | Layers, perspective, transitions, animation, and layers shown in another process ([design](design/QUARTZCORE.md)) |
-| CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, asset catalogs ([design](design/ASSETS.md)) |
+| CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, browser, slide show and picture taker, asset catalogs ([design](design/ASSETS.md)) |
 | Metal, MetalKit | Finch, Mesa's texture decoders, Clang 20 | A software device: computes, draws, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
