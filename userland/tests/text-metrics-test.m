@@ -369,6 +369,60 @@ named_fonts(void)
     }
 }
 
+/*
+ * How wide the system's font is, by size and weight. Finch's face isn't Apple's, so what is compared is whether text
+ * is as wide as macOS 26 has it (the numbers here), give or take 1.5%: enough that what fits there fits here.
+ */
+static void widths(void)
+{
+    static const double sizes[] = {9, 11, 13, 17, 20, 24, 28, 34, 48, 96}, weights[] = {-0.6, 0, 0.23, 0.3, 0.4, 0.62};
+    static const double apple[3 * 6][10] = {
+    {190.6, 226.9, 261.6, 327.9, 374.3, 434.2, 504.6, 609.1, 851.9, 1673.5},
+    {196.5, 234.1, 270.1, 339.0, 388.7, 455.3, 530.5, 640.6, 896.2, 1762.3},
+    {200.6, 239.1, 276.1, 346.7, 398.4, 468.6, 546.6, 660.2, 924.0, 1817.7},
+    {203.6, 242.8, 280.4, 352.4, 405.4, 478.3, 558.4, 674.5, 944.1, 1858.0},
+    {207.7, 247.8, 286.3, 360.1, 415.1, 491.6, 574.5, 694.1, 971.8, 1913.4},
+    {218.9, 261.5, 302.5, 381.3, 441.6, 528.0, 618.6, 747.6, 1047.4, 2064.5},
+    {120.9, 144.0, 166.1, 208.3, 238.0, 276.8, 321.9, 388.6, 543.6, 1068.2},
+    {125.2, 149.3, 172.3, 216.4, 248.8, 293.2, 342.2, 413.3, 578.5, 1138.0},
+    {128.4, 153.2, 176.9, 222.3, 256.0, 302.6, 353.5, 427.0, 597.8, 1176.5},
+    {130.7, 156.0, 180.2, 226.7, 261.3, 309.5, 361.7, 436.9, 611.8, 1204.6},
+    {133.9, 159.8, 184.8, 232.7, 268.6, 318.9, 372.9, 450.6, 631.1, 1243.1},
+    {142.5, 170.4, 197.3, 249.0, 288.4, 344.6, 403.6, 487.8, 683.6, 1348.3},
+    {57.1, 68.4, 79.3, 100.4, 117.5, 143.6, 169.3, 204.8, 287.2, 567.4},
+    {58.4, 69.9, 81.1, 102.8, 120.3, 146.9, 173.1, 209.3, 293.7, 580.3},
+    {59.7, 71.6, 83.1, 105.4, 123.3, 150.6, 177.4, 214.6, 301.1, 595.3},
+    {60.7, 72.8, 84.5, 107.2, 125.6, 153.3, 180.6, 218.5, 306.6, 606.1},
+    {62.1, 74.5, 86.5, 109.8, 128.6, 157.0, 185.0, 223.8, 314.1, 621.1},
+    {65.8, 79.1, 91.9, 116.9, 137.0, 167.2, 196.9, 238.2, 334.5, 661.9},
+    };
+    NSArray *texts = @[ @"The quick brown fox jumps over the lazy dog", @"System Settings and Privacy", @"0123456789" ];
+    for (int t = 0; t < 3; t++)
+        for (int w = 0; w < 6; w++)
+            for (int s = 0; s < 10; s++) {
+                NSFont *font = t == 2 ? [NSFont monospacedDigitSystemFontOfSize:sizes[s] weight:weights[w]]
+                                      : [NSFont systemFontOfSize:sizes[s] weight:weights[w]];
+                double wide = [texts[t] sizeWithAttributes:@{ NSFontAttributeName: font }].width, known = apple[t * 6 + w][s];
+                BOOL near = fabs(wide / known - 1) < 0.015;
+                P(@"width of text %d at %g, weight %g: %@", t, sizes[s], weights[w], near ? @"as measured" : [NSString stringWithFormat:@"%g, not %g", wide, known]);
+                if (t < 2) continue;
+                double ones = [@"1111111111" sizeWithAttributes:@{ NSFontAttributeName: font }].width;
+                P(@"  digits of one width: %d", fabs(ones - wide) < 0.01);
+            }
+    /* the tracking is in the font's own advances */
+    for (int s = 0; s < 10; s++) {
+        CTFontRef font = (__bridge CTFontRef)[NSFont systemFontOfSize:sizes[s]];
+        UniChar c = 'n';
+        CGGlyph g;
+        CGSize a;
+        CTFontGetGlyphsForCharacters(font, &c, &g, 1);
+        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &g, &a, 1);
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"nnnn" attributes:@{ NSFontAttributeName: (__bridge NSFont *)font }]);
+        P(@"advances at %g are the line's: %d", sizes[s], fabs(CTLineGetTypographicBounds(line, NULL, NULL, NULL) - 4 * a.width) < 0.01);
+        CFRelease(line);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -444,5 +498,6 @@ int main(void)
     text_styles();
     labels();
     fields();
+    widths();
     return 0;
 }

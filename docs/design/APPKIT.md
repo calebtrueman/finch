@@ -955,8 +955,14 @@ draws (`userland/tests/app-test.c`).
   don't clip what they draw to their bounds in programs linked with the macOS 14 SDK or later,
   but for clip views and table rows. Test: `finch-text-metrics-test`, against Apple's.
   Differences: `drawRect:` is asked only for the part inside the bounds, where Apple's passes
-  the larger rectangle; an empty bezelled field is a point off at 9, 16.5 and 19 to 21 points;
-  a button's height still grows with its font, where Apple's is its control size's.
+  the larger rectangle; an empty bezelled field is a point off at 9, 16.5 and 19 to 21 points.
+- 2026-12-27: buttons are as large as on macOS. A push button's height is its control size's,
+  whatever its font; the flexible, circular and badge bezels go around their text; each bezel
+  has its own room beside the title and between it and an image, tall images are made smaller
+  to fit, and a title without a border has two points on each side. Baselines for layout, the
+  old toolbar styles' alignment insets and pop-up buttons' heights are Apple's too. Test:
+  `finch-appkit-button-metrics-test`, against Apple's. A title with a line break in a push
+  button is measured on two lines cut to one; Apple's joins them at the smaller sizes.
 - 2026-12-27: text fields' suggestions (`NSTextSuggestions.m`: the list under the field, its
   keys and clicks, the completion after what was typed), the spell checker's correction
   indicator, `decodeNXColor`, a layout manager's older `showCGGlyphs:`, CloudKit shares in item

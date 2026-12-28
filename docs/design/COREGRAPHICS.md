@@ -194,22 +194,33 @@ output is compared with `ctfonts-expected.txt` rather than with Apple's.
 `finch-font-replacements-test` checks all nine system weights, the rounded
 design and its bold/size changes, the monospaced system font, and real
 italic/bold fallback faces. It also reads glyph outlines and checks that
-CoreText and CoreGraphics load the same font data and agree on widths.
+CoreText and CoreGraphics load the same font data and agree on widths, but for
+the system font's tracking.
 
 Text laid out in substituted fonts may break lines in different places
 from macOS. The new fonts were compared on this Mac at seven sizes;
 Fragment Mono, XCharter and Pagella matched all tested paragraph breaks.
-For the system font Finch keeps Inter; San Grotesque was also tried. Apple's
-changing letter spacing and optical sizes are not reproduced by these static
-fonts, so text at 20 points and more is up to a tenth wider than San Francisco's.
+For the system font Finch keeps Inter; San Grotesque was also tried.
 Liberation keeps Arial, Times New Roman and Courier New's metrics.
+
+**Tracking.** SF is set looser when small and tighter when large, and macOS has that in the
+font's own advances: `CTFontGetAdvancesForGlyphs`, runs and lines, though not
+`CGFontGetGlyphAdvances`. Finch's faces have one drawing for all sizes and were up to 16%
+wider at 72 points and 3% narrower at 9. `FinchTracking.h` has what each face needs after
+its glyphs at sizes from 3 to 152 points, letters and digits apart, fitted to widths
+measured of macOS 26; CoreText adds it through HarfBuzz's advances. Lines are now within
+about 1.2% of Apple's at the weights in use (Thin and Ultra Light at large sizes 5%).
+The monospaced system font needs none; the serif design's stand-in is about 18%
+narrower than New York and is left so. `monospacedDigitSystemFont` has digits of one
+width, which it didn't.
 
 **Line heights.** Apps lay out by the system font's ascent, descent and leading, so
 a font asked for by one of Apple's system names reports Apple's: SF, SF Mono and SF
 Rounded 1980 and 432 of 2048, New York 1950 and 494, no leading
 (`finch_font_heights` in `FinchFonts.h`; the files stay as they are). They belong to the
-name, not the file: `Inter-Regular`, or Fragment Mono by its own name, keeps its own,
-and `CTFontCopyTable`, the cap and x-heights, the underline and the bounding box are
+name, not the file, but for Inter, Fragment Mono and Open Runde as installed, which are the
+system's by their own names too (`fontName` finds the same font again); one that an app
+brings keeps its own. `CTFontCopyTable`, the cap and x-heights, the underline and the bounding box are
 always the real font's. A text style's font has a leading that makes its line a fixed
 height (body 13 pt: 16; large title 26 pt: 32), two points less or more with the tight
 and loose traits, scaled with the size and kept in every design; the table of styles is

@@ -7,6 +7,7 @@
 #include "CTInternal.h"
 #include "CTRegistry.h"
 #include "../fonts/FinchFonts.h"
+#include "../fonts/FinchTracking.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -167,6 +168,117 @@ static int16_t s16(const uint8_t *p) { return (int16_t)ct_be16(p); }
 
 #pragma mark - Creating
 
+/*
+ * The system font's tracking: macOS sets it looser when small and tighter when large, and each of its fonts'
+ * advances has that in it. Finch's face gets what makes text as wide (userland/fonts/FinchTracking.h).
+ */
+static int
+tracking_after(const struct __CTFont *f, uint32_t glyph, int advance)
+{
+    if (!advance) /* a mark */
+        return 0;
+    for (size_t i = 0; i < f->digits->size(); i++)
+        if ((*f->digits)[i] == glyph)
+            return i < 10 ? f->digit_tracking : f->fixed_tracking;
+    return f->tracking;
+}
+
+/* A face's digits as they are, and those of one width that it has besides. */
+static const std::vector<uint16_t> *
+digits_of(const char *face, hb_font_t *hb)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static std::map<std::string, const std::vector<uint16_t> *> *known = new std::map<std::string, const std::vector<uint16_t> *>;
+    pthread_mutex_lock(&lock);
+    const std::vector<uint16_t> *&digits = (*known)[face];
+    if (!digits) {
+        std::vector<uint16_t> *found = new std::vector<uint16_t>;
+        for (uint32_t fixed = 0; fixed < 2; fixed++) {
+            hb_buffer_t *b = hb_buffer_create();
+            hb_buffer_add_utf8(b, "0123456789", 10, 0, 10);
+            hb_buffer_guess_segment_properties(b);
+            hb_feature_t tnum = {HB_TAG('t', 'n', 'u', 'm'), fixed, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END};
+            hb_shape(hb, b, &tnum, 1);
+            unsigned n;
+            const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(b, &n);
+            for (unsigned i = 0; i < 10; i++)
+                found->push_back(i < n ? (uint16_t)info[i].codepoint : 0);
+            hb_buffer_destroy(b);
+        }
+        digits = found;
+    }
+    pthread_mutex_unlock(&lock);
+    return digits;
+}
+
+static hb_position_t
+tracked_advance(hb_font_t *hb, void *font, hb_codepoint_t glyph, void *)
+{
+    hb_position_t a = hb_font_get_glyph_h_advance(hb_font_get_parent(hb), glyph);
+    return a + tracking_after((const struct __CTFont *)font, glyph, a);
+}
+
+static void
+tracked_advances(hb_font_t *hb, void *font, unsigned count, const hb_codepoint_t *glyphs, unsigned glyph_stride, hb_position_t *advances,
+                 unsigned advance_stride, void *)
+{
+    hb_font_get_glyph_h_advances(hb_font_get_parent(hb), count, glyphs, glyph_stride, advances, advance_stride);
+    for (unsigned i = 0; i < count; i++) {
+        hb_codepoint_t glyph = *(const hb_codepoint_t *)((const char *)glyphs + i * glyph_stride);
+        hb_position_t *a = (hb_position_t *)((char *)advances + i * advance_stride);
+        *a += tracking_after((const struct __CTFont *)font, glyph, *a);
+    }
+}
+
+static void
+track(struct __CTFont *f)
+{
+    if (!f->heights)
+        return;
+    CFStringRef name = CGFontCopyPostScriptName(f->cg);
+    char face[128];
+    bool named = name && CFStringGetCString(name, face, sizeof face, kCFStringEncodingUTF8);
+    if (name)
+        CFRelease(name);
+    if (!named)
+        return;
+    /* (the italics between regular and bold are as the upright faces) */
+    std::string upright = face;
+    const struct FinchTracking *t = NULL;
+    for (int pass = 0; pass < 2 && !t; pass++) {
+        for (const struct FinchTracking &k : finch_tracking)
+            if (upright == k.face)
+                t = &k;
+        size_t italic = upright.rfind("Italic");
+        if (italic != std::string::npos)
+            upright.erase(italic);
+    }
+    if (!t)
+        return;
+    const size_t n = sizeof finch_tracking_sizes / sizeof *finch_tracking_sizes;
+    double at = std::min(std::max((double)f->size, finch_tracking_sizes[0]), finch_tracking_sizes[n - 1]);
+    size_t i = 1;
+    while (i < n - 1 && at > finch_tracking_sizes[i])
+        i++;
+    double part = (at - finch_tracking_sizes[i - 1]) / (finch_tracking_sizes[i] - finch_tracking_sizes[i - 1]);
+    auto units = [&](const short *row) { return (int)lround((row[i - 1] + (row[i] - row[i - 1]) * part) * f->upem / 1e4); };
+    f->tracking = units(t->text);
+    f->digit_tracking = units(t->digits);
+    f->fixed_tracking = units(t->fixed);
+    f->digits = digits_of(face, (hb_font_t *)f->hb);
+    static hb_font_funcs_t *const funcs = [] {
+        hb_font_funcs_t *made = hb_font_funcs_create();
+        hb_font_funcs_set_glyph_h_advance_func(made, tracked_advance, NULL, NULL);
+        hb_font_funcs_set_glyph_h_advances_func(made, tracked_advances, NULL, NULL);
+        hb_font_funcs_make_immutable(made);
+        return made;
+    }();
+    hb_font_t *tracked = hb_font_create_sub_font((hb_font_t *)f->hb);
+    hb_font_set_funcs(tracked, funcs, f, NULL);
+    hb_font_destroy((hb_font_t *)f->hb);
+    f->hb = tracked;
+}
+
 static struct __CTFont *
 font_from_graphics(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix)
 {
@@ -222,6 +334,7 @@ font_from_graphics(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix)
     hb_face_destroy(hface);
     hb_blob_destroy(blob);
     f->hb = hb;
+    track(f);
     return f;
 }
 
@@ -909,6 +1022,15 @@ CTFontGetGlyphsForCharacters(CTFontRef f, const UniChar characters[], CGGlyph gl
     return all;
 }
 
+void
+CTFontGetUnitAdvances(CTFontRef f, const CGGlyph glyphs[], size_t count, int advances[])
+{
+    CGFontGetGlyphAdvances(f->cg, glyphs, count, advances);
+    if (f->digits)
+        for (size_t i = 0; i < count; i++)
+            advances[i] += tracking_after(f, glyphs[i], advances[i]);
+}
+
 double
 CTFontGetAdvancesForGlyphs(CTFontRef f, CTFontOrientation orientation, const CGGlyph glyphs[], CGSize advances[],
                            CFIndex count)
@@ -916,7 +1038,7 @@ CTFontGetAdvancesForGlyphs(CTFontRef f, CTFontOrientation orientation, const CGG
     if (!f || !glyphs)
         return 0;
     std::vector<int> units((size_t)count);
-    CGFontGetGlyphAdvances(f->cg, glyphs, (size_t)count, units.data());
+    CTFontGetUnitAdvances(f, glyphs, (size_t)count, units.data());
     double total = 0, s = scale(f);
     for (CFIndex i = 0; i < count; i++) {
         double a = units[(size_t)i] * s;

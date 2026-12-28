@@ -651,16 +651,7 @@ position_to_flags(NSCellImagePosition p)
     return look;
 }
 
-- (CGFloat)_finchBezelHeight
-{
-    switch ([self controlSize]) {
-    case NSControlSizeSmall: return 19;
-    case NSControlSizeMini: return 16;
-    case NSControlSizeLarge: return 28;
-    case NSControlSizeExtraLarge: return 32;
-    default: return 24;
-    }
-}
+- (CGFloat)_finchBezelHeight { return FinchButtonHeight([self controlSize]); }
 
 /* Push-style bezels sit in a fixed height, centred; square ones fill the frame. */
 - (BOOL)_finchFixedHeightBezel
@@ -691,12 +682,73 @@ position_to_flags(NSCellImagePosition p)
     return r;
 }
 
+/*
+ * What a bezel adds to its contents, as measured of macOS 26: the room around them, by style and control size,
+ * and the height it has whatever is in it (0: as high as its contents). Heights don't grow with the font there:
+ * a large title in a push button is cut.
+ */
+- (NSSize)_finchBezelRoom:(CGFloat *)fixed
+{
+    static const CGFloat flexible[] = {8, 6, 2, 12, 20};
+    NSControlSize cs = [self controlSize];
+    size_t i = (NSUInteger)cs < 5 ? cs : 0;
+    BOOL small = cs == NSControlSizeSmall, mini = cs == NSControlSizeMini;
+    *fixed = 0;
+    switch (_bezelStyle) {
+    case NSBezelStyleCircular:
+        return NSMakeSize(flexible[i], flexible[i]);
+    case NSBezelStyleShadowlessSquare:
+        return NSMakeSize(6, 6);
+    case NSBezelStyleSmallSquare:
+        return NSMakeSize(2, 6);
+    case NSBezelStyleTexturedSquare:
+        *fixed = small ? 19 : 0;
+        return NSMakeSize(small || mini ? 6 : 8, 4);
+    case NSBezelStyleToolbar:
+        *fixed = mini ? 16 : small ? 19 : 23;
+        return NSMakeSize(mini ? 8 : small ? 10 : 12, 5);
+    case NSBezelStyleBadge:
+        return NSMakeSize(8, 4);
+    case NSBezelStyleFlexiblePush:
+    case NSBezelStyleGlass:
+    case 3:
+    case 4:
+        return NSMakeSize(FinchButtonHeight(cs), flexible[i]);
+    default:
+        *fixed = FinchButtonHeight(cs);
+        return NSMakeSize(*fixed, 0);
+    }
+}
+
+/* Whether a title has the text's own room of 2 points at either side, and Helvetica's extra leading: it does where
+ * the button is the old kind. */
+- (BOOL)_finchTitleIsPadded
+{
+    if ([self _finchIsSwitch])
+        return NO;
+    if (![self isBordered])
+        return YES;
+    return _bezelStyle == NSBezelStyleShadowlessSquare || _bezelStyle == NSBezelStyleSmallSquare ||
+           _bezelStyle == NSBezelStyleTexturedSquare || _bezelStyle == NSBezelStyleToolbar;
+}
+
+/* Between an image and the title beside it. */
+- (CGFloat)_finchImageGap
+{
+    if ([self _finchIsSwitch])
+        return [self controlSize] == NSControlSizeSmall || [self controlSize] == NSControlSizeMini ? 4 : 6;
+    return [self isBordered] && (_bezelStyle == NSBezelStyleShadowlessSquare || _bezelStyle == NSBezelStyleSmallSquare ||
+                                 _bezelStyle == NSBezelStyleTexturedSquare) ? 6 : 2;
+}
+
 - (NSRect)drawingRectForBounds:(NSRect)rect
 {
     if (![self isBordered] || [self _finchIsSwitch])
         return rect;
     NSRect r = [self _finchBezelRect:rect];
-    return NSInsetRect(r, 4, 1);
+    CGFloat fixed;
+    CGFloat side = [self _finchBezelRoom:&fixed].width / 2 - (r.origin.x - rect.origin.x);
+    return NSInsetRect(r, MIN(MAX(0, side), r.size.width / 2), MIN(1, r.size.height / 2));
 }
 
 - (NSImage *)_finchShownImage
@@ -728,43 +780,121 @@ position_to_flags(NSCellImagePosition p)
 
 - (NSSize)_finchImageSize
 {
-    if ([self _finchIsSwitch])
-        return NSMakeSize(16, 16);
-    return _image ? [_image size] : NSZeroSize;
+    if ([self _finchIsSwitch]) {
+        static const CGFloat marks[] = {16, 14, 12, 18, 18};
+        CGFloat m = marks[(NSUInteger)[self controlSize] < 5 ? [self controlSize] : 0];
+        return NSMakeSize(m, m);
+    }
+    NSSize is = _image ? [_image size] : NSZeroSize;
+    if (![self isBordered] || (_imageScaling != NSImageScaleProportionallyDown && _imageScaling != NSImageScaleProportionallyUpOrDown))
+        return is;
+    /* in a bezel of one height, a taller image is made smaller */
+    CGFloat fixed;
+    NSSize room = [self _finchBezelRoom:&fixed];
+    if (fixed && _bezelStyle != NSBezelStyleTexturedSquare && is.height > fixed - room.height)
+        is = NSMakeSize(is.width * (fixed - room.height) / is.height, fixed - room.height);
+    return is;
+}
+
+/* What Helvetica and its like get above their lines, which a bezel leaves out. */
+static CGFloat
+extra_leading(NSFont *font)
+{
+    return font && CTFontFinchIsSetSolid((CTFontRef)font) ? round(0.2 * (round([font ascender]) + round(-[font descender]))) : 0;
+}
+
+/* The title's size as this button counts it. */
+- (NSSize)_finchTitleSize
+{
+    NSAttributedString *t = [self attributedTitle];
+    if (![t length])
+        return NSZeroSize;
+    NSSize s = FinchCellTextExactSize(t, 0);
+    if ([self _finchTitleIsPadded]) {
+        s.width += 4;
+        return s;
+    }
+    NSFont *font = [t attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: [self font];
+    CGFloat extra = extra_leading(font);
+    if (extra)
+        s.height -= extra * MAX(1, round(s.height / FinchCellLineHeight(font)));
+    return s;
 }
 
 - (NSSize)cellSizeForBounds:(NSRect)rect
 {
-    NSAttributedString *t = [self attributedTitle];
-    NSSize ts = [t length] ? FinchCellTextSize(t, 0) : NSZeroSize;
+    BOOL bordered = [self isBordered], switchy = [self _finchIsSwitch];
+    if (bordered && !switchy) {
+        CGFloat side = FinchButtonHeight([self controlSize]);
+        if (_bezelStyle == NSBezelStyleHelpButton || _bezelStyle == NSBezelStylePushDisclosure)
+            return NSMakeSize(side, side); /* of its own size, whatever is in it */
+        if (_bezelStyle == NSBezelStyleDisclosure)
+            return NSMakeSize(13, 13);
+    }
+    NSSize ts = [self _finchTitleSize];
     NSCellImagePosition p = [self _finchEffectivePosition];
-    NSSize is = p == NSNoImage ? NSZeroSize : [self _finchImageSize];
+    BOOL pictured = p != NSNoImage && (switchy || _image);
+    NSSize is = pictured ? [self _finchImageSize] : NSZeroSize;
+    CGFloat gap = [self _finchImageGap];
     NSSize s;
-    if (_bezelStyle == NSBezelStyleHelpButton && [self isBordered])
-        return NSMakeSize(24, 24);  /* a round button of its own size, as Apple's */
-    if ([self _finchIsSwitch]) {
-        s = NSMakeSize(is.width + ([t length] ? 4 + ts.width : 0), MAX(16, ts.height));
-        return s;
+    if (!pictured) {
+        s = p == NSImageOnly ? NSZeroSize : ts;
+        if ((p == NSImageLeft || p == NSImageRight) && gap == 6 && s.width > 0)
+            s.width += 4; /* (an image's place is kept, almost, in the old styles) */
     }
-    if (p == NSImageOnly || p == NSImageOverlaps || ![t length])
-        s = p == NSNoImage ? ts : NSMakeSize(MAX(is.width, p == NSImageOverlaps ? ts.width : 0),
-                                             MAX(is.height, p == NSImageOverlaps ? ts.height : 0));
+    else if (p == NSImageOnly || ts.width == 0)
+        s = is;
     else if (p == NSImageLeft || p == NSImageRight)
-        s = NSMakeSize(is.width + 4 + ts.width, MAX(is.height, ts.height));
+        s = NSMakeSize(is.width + gap + ts.width, MAX(is.height, ts.height));
     else if (p == NSImageAbove || p == NSImageBelow)
-        s = NSMakeSize(MAX(is.width, ts.width), is.height + 2 + ts.height);
+        s = NSMakeSize(MAX(is.width, ts.width), is.height + gap + ts.height);
     else
-        s = ts;
-    if ([self isBordered]) {
-        if ([self _finchFixedHeightBezel]) {
-            s.width += [t length] ? 24 : 12;
-            s.height = MAX(s.height + 4, [self _finchBezelHeight]);
-        } else {
-            s.width += 12;
-            s.height += 8;
-        }
+        s = NSMakeSize(MAX(is.width, ts.width), MAX(is.height, ts.height));
+    if (bordered && !switchy) {
+        CGFloat fixed;
+        NSSize room = [self _finchBezelRoom:&fixed];
+        if (s.width == 0 && ![self _finchTitleIsPadded])
+            s = NSMakeSize(10, 10);
+        s.width += room.width;
+        s.height = fixed ?: s.height + room.height;
+        if (_bezelStyle == NSBezelStyleBadge)
+            s.width = MAX(s.width, 18);
+        else if (_bezelStyle == NSBezelStyleTexturedSquare && !fixed)
+            s.height = MAX(s.height, [self controlSize] == NSControlSizeMini ? 16 : 25);
     }
-    return NSMakeSize(ceil(s.width), ceil(s.height));
+    return NSMakeSize(ceil(s.width - 1e-6) + 0.0, ceil(s.height - 1e-6) + 0.0);
+}
+
+/* The title's baseline from the top of the button at its natural height, as layout takes it: a push button's is
+ * where its control size has it, whatever the font. */
+- (CGFloat)_finchBaseline
+{
+    NSControlSize cs = [self controlSize];
+    size_t i = (NSUInteger)cs < 5 ? cs : 0;
+    CGFloat height = [self cellSize].height, title = ceil([self _finchTitleSize].height - 1e-6);
+    NSAttributedString *t = [self attributedTitle];
+    NSFont *font = [t length] ? [t attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
+    font = font ?: [self font];
+    CGFloat low = FinchCellLineHeight(font) - round([font ascender]) - extra_leading(font);
+    if ([self _finchIsSwitch]) {
+        static const CGFloat marked[] = {13, 11, 9, 14, 14};
+        return title < height ? marked[i] : height - low;
+    }
+    CGFloat fixed = 0;
+    if ([self isBordered] && _bezelStyle == NSBezelStyleDisclosure)
+        title = FinchCellLineHeight(font); /* (centred over the triangle, unseen) */
+    else if ([self isBordered])
+        [self _finchBezelRoom:&fixed];
+    if (fixed && _bezelStyle != NSBezelStyleTexturedSquare) {
+        static const CGFloat push[] = {17, 14, 12, 19, 23}, toolbar[] = {15, 12, 10, 15, 15};
+        /* (one of its own size, whatever its title: half a point off the middle) */
+        if (_bezelStyle == NSBezelStyleHelpButton || _bezelStyle == NSBezelStylePushDisclosure)
+            return push[i] + (cs == NSControlSizeMini && _bezelStyle == NSBezelStylePushDisclosure ? 0
+                              : cs == NSControlSizeSmall || cs == NSControlSizeMini                ? 0.5
+                                                                                                   : -0.5);
+        return _bezelStyle == NSBezelStyleToolbar ? toolbar[i] : push[i];
+    }
+    return (height - title) / 2 + title - low;
 }
 
 - (NSRect)imageRectForBounds:(NSRect)rect
@@ -788,11 +918,11 @@ position_to_flags(NSCellImagePosition p)
     NSSize is = [self _finchImageSize];
     switch ([self _finchEffectivePosition]) {
     case NSImageLeft:
-        r.origin.x += is.width + 4;
-        r.size.width -= is.width + 4;
+        r.origin.x += is.width + [self _finchImageGap];
+        r.size.width -= is.width + [self _finchImageGap];
         break;
     case NSImageRight:
-        r.size.width -= is.width + 4;
+        r.size.width -= is.width + [self _finchImageGap];
         break;
     case NSImageOnly:
         return NSZeroRect;
@@ -911,6 +1041,12 @@ position_to_flags(NSCellImagePosition p)
     }
     if (p != NSImageOnly && [title length]) {
         NSRect tr = [self titleRectForBounds:frame];
+        if ([self isBordered] && !switchy && (p == NSNoImage || !image || p == NSImageAbove || p == NSImageBelow)) {
+            /* (a frame made for SF's widths still holds its title) */
+            CGFloat more = MAX(0, NSMinX(tr) - NSMinX(frame) - 5);
+            if ([self alignment] == NSTextAlignmentCenter)
+                tr = NSInsetRect(tr, -more, 0);
+        }
         if (p == NSImageAbove || p == NSImageBelow) {
             NSSize is = [self _finchImageSize];
             BOOL flipped = [controlView isFlipped];

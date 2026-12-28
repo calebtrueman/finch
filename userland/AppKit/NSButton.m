@@ -13,6 +13,10 @@
 - (BOOL)_finchImageHugsTitle;
 @end
 
+@interface NSButtonCell (FinchBaseline)
+- (CGFloat)_finchBaseline;
+@end
+
 @implementation NSButton {
     NSColor *_bezelColor, *_contentTintColor;
     NSImageSymbolConfiguration *_symbolConfiguration;
@@ -266,6 +270,44 @@ key_modifiers(NSEventModifierFlags f)
 - (NSSize)minimumSizeWithPrioritizedCompressionOptions:(NSArray<NSUserInterfaceCompressionOptions *> *)options
 {
     return [self intrinsicContentSize];
+}
+
+/* The old toolbar styles' shadows are outside what layout lines up. */
+- (NSEdgeInsets)alignmentRectInsets
+{
+    if ([self isBordered] && ![[self cell] isKindOfClass:[NSPopUpButtonCell class]]) {
+        NSBezelStyle style = [self bezelStyle];
+        if (style == NSBezelStyleTexturedSquare || style == NSBezelStyleToolbar)
+            return NSEdgeInsetsMake(1, 1, 2, 1);
+        if (style == NSBezelStyleSmallSquare)
+            return NSEdgeInsetsMake(1, 0, 1, 0);
+    }
+    return [super alignmentRectInsets];
+}
+
+- (CGFloat)firstBaselineOffsetFromTop
+{
+    if ([[self cell] isKindOfClass:[NSPopUpButtonCell class]] || ![[self cell] respondsToSelector:@selector(_finchBaseline)])
+        return [super firstBaselineOffsetFromTop];
+    return [(NSButtonCell *)[self cell] _finchBaseline] - [self alignmentRectInsets].top;
+}
+
+- (CGFloat)lastBaselineOffsetFromBottom
+{
+    if ([[self cell] isKindOfClass:[NSPopUpButtonCell class]] || ![[self cell] respondsToSelector:@selector(_finchBaseline)])
+        return [super lastBaselineOffsetFromBottom];
+    return [[self cell] cellSize].height - [(NSButtonCell *)[self cell] _finchBaseline] - [self alignmentRectInsets].bottom;
+}
+
+- (NSSize)intrinsicContentSize
+{
+    NSSize s = [super intrinsicContentSize];
+    NSEdgeInsets in = [self alignmentRectInsets];
+    if (s.width != NSViewNoIntrinsicMetric)
+        s.width -= in.left + in.right;
+    if (s.height != NSViewNoIntrinsicMetric)
+        s.height -= in.top + in.bottom;
+    return s;
 }
 
 - (NSUserInterfaceCompressionOptions *)activeCompressionOptions

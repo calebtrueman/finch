@@ -470,8 +470,10 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
     NSDictionary *a = [self _finchTextAttributes];
     CGFloat w = 0;
     for (NSMenuItem *i in [_menu itemArray])
-        w = MAX(w, ceil([[i title] sizeWithAttributes:a].width));
-    return NSMakeSize(w + 46, 24);
+        w = MAX(w, ceil([[i title] sizeWithAttributes:a].width) + ([i image] ? 20 : 0));
+    static const CGFloat room[] = {48, 40, 32, 56, 70};
+    NSControlSize cs = [self controlSize];
+    return NSMakeSize(w + room[(NSUInteger)cs < 5 ? cs : 0], FinchButtonHeight(cs));
 }
 
 static void

@@ -64,6 +64,8 @@ struct __CTFont {
     int upem;
     CGFloat size;
     const struct FinchFontHeights *heights; /* in place of its own, or NULL */
+    int tracking, digit_tracking, fixed_tracking; /* the system font's at this size, in its units: after text, digits, digits of one width */
+    const std::vector<uint16_t> *digits;          /* the glyphs of those digits: ten of each; NULL: no tracking */
     double line; /* a text style's font: how tall a line is, in ems, which its leading makes up; else 0 */
     CGAffineTransform matrix;
     CTFontDescriptorRef descriptor;
@@ -82,6 +84,8 @@ extern "C" const CFStringRef kCTFontPostScriptNameAttribute, kCTFontCSSWeightAtt
 CT_PRIVATE CTFontDescriptorRef CTFontDescriptorCreateWithGraphicsFont(CGFontRef font, CFDictionaryRef attributes);
 CT_PRIVATE CGFontRef CTFontDescriptorGetGraphicsFont(CTFontDescriptorRef d);
 CT_PRIVATE uint32_t CTFontDescriptorGetStoredOptions(CTFontDescriptorRef d);
+/* Glyphs' advances in the font's units, with the system font's tracking. */
+CT_PRIVATE void CTFontGetUnitAdvances(CTFontRef font, const CGGlyph glyphs[], size_t count, int advances[]);
 /* A font as its descriptor asks, which doesn't keep the descriptor. */
 CT_PRIVATE CTFontRef CTFontCreateFromDescriptor(CTFontDescriptorRef d, CGFloat size, const CGAffineTransform *matrix);
 CT_PRIVATE CTFontRef CTFontCreateFromGraphicsFont(CGFontRef cg, CGFloat size, const CGAffineTransform *matrix);

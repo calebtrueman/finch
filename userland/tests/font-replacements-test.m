@@ -93,8 +93,19 @@ check_named_font(NSString *requested, NSString *expected)
         BOOL advanced = CGFontGetGlyphAdvances(cg, &glyph, 1, &cgAdvance);
         CTFontGetAdvancesForGlyphs(ct, kCTFontOrientationHorizontal, &glyph, &ctAdvance, 1);
         unsigned em = (unsigned)CGFontGetUnitsPerEm(cg);
-        check(mapped && advanced && em > 0 && fabs(ctAdvance.width - (double)cgAdvance * 17 / em) < 1e-6,
-              [requested stringByAppendingString:@": CoreText and CoreGraphics agree on glyph width"]);
+        double tracked = ctAdvance.width - (double)cgAdvance * 17 / em;
+        if ([expected hasPrefix:@"Inter-"] || [expected hasPrefix:@"OpenRunde-"]) {
+            /* the system font's tracking is in CoreText's widths, the same for every letter, as on macOS */
+            letter = 'm';
+            CTFontGetGlyphsForCharacters(ct, &letter, &glyph, 1);
+            CGFontGetGlyphAdvances(cg, &glyph, 1, &cgAdvance);
+            CTFontGetAdvancesForGlyphs(ct, kCTFontOrientationHorizontal, &glyph, &ctAdvance, 1);
+            check(tracked < -0.1 && tracked > -1 && fabs(ctAdvance.width - (double)cgAdvance * 17 / em - tracked) < 1e-6,
+                  [requested stringByAppendingString:@": the same tracking after each glyph"]);
+        } else {
+            check(mapped && advanced && em > 0 && fabs(tracked) < 1e-6,
+                  [requested stringByAppendingString:@": CoreText and CoreGraphics agree on glyph width"]);
+        }
         if (ctHead)
             CFRelease(ctHead);
         if (cgHead)

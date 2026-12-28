@@ -209,6 +209,7 @@ $(OUT)/finch-videotoolbox-test: videotoolbox-test.c videotoolbox-bframes.h
 
 all: $(OUT)/finch-cloudkit-test $(OUT)/finch-cloudkit-unavailable-test $(OUT)/finch-coredata-test
 all: $(OUT)/finch-text-metrics-test
+all: $(OUT)/finch-appkit-button-metrics-test
 all: $(OUT)/finch-pdfkit-test $(OUT)/finch-pdfkit-annotations-test $(OUT)/finch-pdfkit-text-test $(OUT)/finch-pdfkit-view-test $(OUT)/finch-avkit-test
 all: $(OUT)/finch-intents-test
 
@@ -906,6 +907,11 @@ $(OUT)/finch-ct-css-test: ct-css-test.m
 $(OUT)/finch-ct-fonts-test: ct-fonts-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework CoreText -framework CoreGraphics -framework Foundation
+
+# The sizes and baselines of buttons.
+$(OUT)/finch-appkit-button-metrics-test: appkit-button-metrics-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
 # The heights of lines of text in TextKit 1 and 2 and string drawing, and ink bounds.
 $(OUT)/finch-text-metrics-test: text-metrics-test.m

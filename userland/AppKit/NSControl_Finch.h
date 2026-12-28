@@ -98,6 +98,20 @@ FINCH_PRIVATE void FinchDrawCheckbox(NSRect box, NSControlStateValue state, BOOL
 FINCH_PRIVATE void FinchDrawRadio(NSRect box, NSControlStateValue state, BOOL pressed, BOOL enabled);
 /* Text centred vertically in a rect, as a cell draws its title. */
 FINCH_PRIVATE void FinchDrawCellText(NSAttributedString *text, NSRect rect, BOOL flipped);
+/* CoreText's: a font of the old ones with no room between lines (UIFTextLayout.m). */
+extern bool CTFontFinchIsSetSolid(CTFontRef font);
+/* A push or pop-up button's height at a control size. */
+static inline CGFloat
+FinchButtonHeight(NSControlSize size)
+{
+    switch (size) {
+    case NSControlSizeSmall: return 20;
+    case NSControlSizeMini: return 16;
+    case NSControlSizeLarge: return 28;
+    case NSControlSizeExtraLarge: return 36;
+    default: return 24;
+    }
+}
 /* The size of text as a cell draws it (one line when it doesn't wrap). */
 FINCH_PRIVATE NSSize FinchCellTextSize(NSAttributedString *text, CGFloat width);
 /* The same not rounded up to whole points: a text style's line may have a fraction, and labels keep it. */

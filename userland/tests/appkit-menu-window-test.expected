@@ -18,7 +18,7 @@ keys down down return: willOpen File; didClose File; save: from Save
 escape: willOpen File; didClose File
   closed by escape (102,49): 43 58 74
 submenu opened right of the menu 1
-  Doc A highlighted (221,117): 41 112 240
+  Doc A highlighted (220,117): 41 112 240
   Recent still highlighted (80,117): 41 112 240
 submenu: willOpen File; didClose File; docA: from Doc A in Recent
 drag to Paste: pasteIt: from Paste
@@ -38,5 +38,5 @@ pop-up menu:
   Three below it (350,360): 247 247 247
 pop-up: popChanged: selected 2 'Three'
 pop-up selected 2 title 'Three' states 001
-  Window title gone (166,12): 245 245 245
+  Window title gone (165,12): 245 245 245
   no main menu: no bar (780,12): 43 58 74

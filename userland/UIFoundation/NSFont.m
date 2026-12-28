@@ -279,6 +279,16 @@ system_font(NSString *fontName, CGFloat size, NSDictionary *attributes, NSString
     CTFontRef ct = CTFontCreateWithName((CFStringRef)fontName, size, NULL);
     if (!ct)
         return nil;
+    if (attributes[NSFontFeatureSettingsAttribute]) { /* (digits of one width) */
+        CTFontDescriptorRef features =
+            CTFontDescriptorCreateWithAttributes((CFDictionaryRef)@{NSFontFeatureSettingsAttribute : attributes[NSFontFeatureSettingsAttribute]});
+        CTFontRef with = CTFontCreateCopyWithAttributes(ct, size, NULL, features);
+        CFRelease(features);
+        if (with) {
+            CFRelease(ct);
+            ct = with;
+        }
+    }
     extern void CTFontFinchSetTextStyle(CTFontRef font, CFStringRef usage) __attribute__((weak_import));
     if (CTFontFinchSetTextStyle)
         CTFontFinchSetTextStyle(ct, (CFStringRef)attributes[UIFUIUsageAttribute]);

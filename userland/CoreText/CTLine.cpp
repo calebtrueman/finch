@@ -569,7 +569,7 @@ CTRunClusterPen(CTRunRef r, size_t g)
     if (g >= n)
         return n ? (*r->positions)[n - 1].x + (*r->advances)[n - 1].width : 0;
     std::vector<int> nominal(n);
-    CGFontGetGlyphAdvances(r->font->cg, r->glyphs->data(), n, nominal.data());
+    CTFontGetUnitAdvances(r->font, r->glyphs->data(), n, nominal.data());
     return cluster_at(r, g, nominal.data()).pen;
 }
 
@@ -607,7 +607,7 @@ CTLineComputeCarets(struct __CTLine *l)
         if (!count || !r->font)
             continue;
         std::vector<int> nominal(count);
-        CGFontGetGlyphAdvances(r->font->cg, r->glyphs->data(), count, nominal.data());
+        CTFontGetUnitAdvances(r->font, r->glyphs->data(), count, nominal.data());
         UniChar tatweel = 0x640;
         CGGlyph kashida = 0;
         if (r->status & (1 << 3))

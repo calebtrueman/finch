@@ -370,7 +370,11 @@ CTFontRegistryFaceAs(CGFontRef font, const char *asked)
     std::string postscript = utf8(name);
     if (name)
         CFRelease(name);
-    const struct FinchFontHeights *heights = postscript.empty() ? NULL : finch_font_heights(postscript.c_str(), asked);
+    /* (an Inter that an app brought is itself; only the system's stands for SF) */
+    const struct FinchFontHeights *heights = postscript.empty() ? NULL
+                                             : CTFontRegistryIsInstalledFont(font) ? finch_font_heights(postscript.c_str(), asked)
+                                             : asked                               ? finch_apple_font_heights(asked)
+                                                                                   : NULL;
     if (!heights || finch_font_same_heights(heights, CGFontFinchGetHeights(font)))
         return font;
     /* a font of its own, made once: only a handful of faces stand for several fonts */

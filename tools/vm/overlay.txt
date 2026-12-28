@@ -218,6 +218,7 @@ build/src/skia/resources/fonts/sbix.ttf /usr/local/share/finch/test-fonts/sbix.t
 build/src/skia/resources/fonts/planetsbix.ttf /usr/local/share/finch/test-fonts/planetsbix.ttf
 build/userland/finch-uifoundation-test /usr/local/bin/finch-uifoundation-test
 build/userland/finch-text-metrics-test /usr/local/bin/finch-text-metrics-test
+build/userland/finch-appkit-button-metrics-test /usr/local/bin/finch-appkit-button-metrics-test
 build/userland/finch-appkit-draw-test /usr/local/bin/finch-appkit-draw-test
 userland/tests/appkit-draw-reference.bin /usr/local/share/finch/appkit-draw-reference.bin
 userland/tests/uifoundation-reference.bin /usr/local/share/finch/uifoundation-reference.bin

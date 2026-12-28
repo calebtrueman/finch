@@ -865,6 +865,10 @@ test_nib(NSString *dir)
     for (NSView *v in root.subviews)
         for (LC *c in v.constraints)
             out(@"    %@: %@", v.identifier, c);
+    /* (in a font whose stand-in is as wide: what is beside the button goes by its width) */
+    for (NSView *v in root.subviews)
+        if ([v isKindOfClass:[NSButton class]])
+            [(NSButton *)v setFont:[NSFont fontWithName:@"Helvetica" size:13]];
     [root layoutSubtreeIfNeeded];
     describe_tree(root, 0);
     [root setFrameSize:NSMakeSize(500, 360)];
