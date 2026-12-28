@@ -187,6 +187,106 @@ everything(void)
     return root;
 }
 
+/* Layers in perspective, 280 x 180: ones that cross, some turned away, in spaces of their own. */
+static CALayer *
+perspective(void)
+{
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, 280, 180);
+    CATransform3D eye = CATransform3DIdentity;
+    eye.m34 = -1.0 / 300;
+    root.sublayerTransform = eye;
+    CATransform3D m = CATransform3DMakeRotation(.9, 0, 1, 0);
+
+    CALayer *l = box(CGRectMake(20, 100, 70, 60), rgb(1, 0, 0, 1)); /* two that cross */
+    l.transform = m;
+    [root addSublayer:l];
+    l = box(CGRectMake(20, 100, 70, 60), rgb(0, 0, 1, 1));
+    l.transform = CATransform3DMakeRotation(-.9, 0, 1, 0);
+    [root addSublayer:l];
+
+    CATransformLayer *space = [CATransformLayer layer]; /* a turned space with one nearer than the other */
+    space.frame = CGRectMake(110, 100, 60, 60);
+    space.transform = CATransform3DMakeRotation(.7, 1, 0, 0);
+    for (int i = 0; i < 2; i++) {
+        l = box(CGRectMake(10 * i, 10 * i, 40, 40), i ? rgb(0, .6, 0, 1) : rgb(1, .5, 0, 1));
+        l.zPosition = i ? -30 : 30;
+        [space addSublayer:l];
+    }
+    [root addSublayer:space];
+
+    CAShapeLayer *shape = [CAShapeLayer layer]; /* with no bounds */
+    CGPathRef path = CGPathCreateWithEllipseInRect(CGRectMake(0, 0, 60, 50), NULL);
+    shape.path = path;
+    CGPathRelease(path);
+    shape.position = CGPointMake(200, 100);
+    shape.fillColor = rgb(0, .5, .5, 1), shape.strokeColor = rgb(0, 0, 0, 1), shape.lineWidth = 4;
+    shape.transform = m;
+    [root addSublayer:shape];
+
+    for (int i = 0; i < 2; i++) { /* one side only: the second shows its back, and so nothing */
+        l = box(CGRectMake(20 + 40 * i, 20, 30, 50), rgb(.5, 0, .5, 1));
+        l.doubleSided = NO;
+        l.anchorPointZ = 10;
+        l.transform = CATransform3DMakeRotation(i ? M_PI - .4 : .4, 0, 1, 0);
+        [root addSublayer:l];
+    }
+
+    CAReplicatorLayer *r = [CAReplicatorLayer layer]; /* copies that go away and lose their red */
+    r.frame = CGRectMake(120, 20, 50, 50);
+    r.instanceCount = 4;
+    r.preservesDepth = YES;
+    r.instanceTransform = CATransform3DTranslate(CATransform3DMakeRotation(.3, 0, 1, 0), 30, 0, -20);
+    r.instanceRedOffset = -.25f, r.instanceBlueOffset = -.1f;
+    [r addSublayer:box(CGRectMake(0, 0, 25, 50), rgb(1, .8, 1, 1))];
+    [root addSublayer:r];
+    return root;
+}
+
+/* Layers that change in transitions, each held a quarter of the way, and copies each at a time of its own. */
+static CALayer *
+before_change(void)
+{
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, 280, 180);
+    NSArray *types = @[ kCATransitionPush, kCATransitionMoveIn, kCATransitionReveal, kCATransitionFade ];
+    for (NSUInteger i = 0; i < 4; i++) {
+        CALayer *l = box(CGRectMake(15 + 65 * i, 110, 40, 40), rgb(1, 0, 0, 1));
+        l.name = types[i];
+        [l addSublayer:box(CGRectMake(10, 10, 10, 10), rgb(1, 1, 0, 1))];
+        [root addSublayer:l];
+    }
+    CAReplicatorLayer *r = [CAReplicatorLayer layer];
+    r.frame = CGRectMake(20, 20, 200, 60);
+    r.instanceCount = 3, r.instanceDelay = 250000, r.instanceTransform = CATransform3DMakeTranslation(0, 22, 0);
+    r.instanceGreenOffset = -.3f;
+    [r addSublayer:box(CGRectMake(0, 0, 16, 16), rgb(0, 1, 0, 1))];
+    [root addSublayer:r];
+    return root;
+}
+
+static void
+change(CALayer *root)
+{
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CALayer *l in root.sublayers) {
+        if (!l.name) {
+            CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position.x"];
+            a.fromValue = @8, a.toValue = @208, a.duration = 1000000, a.beginTime = CACurrentMediaTime() - 750000;
+            [l.sublayers[0] addAnimation:a forKey:@"go"];
+            continue;
+        }
+        l.backgroundColor = rgb(0, 0, 1, 1);
+        l.sublayers = @[ box(CGRectMake(20, 20, 15, 15), rgb(0, 1, 0, 1)) ];
+        CATransition *t = [CATransition animation];
+        t.type = l.name, t.subtype = kCATransitionFromTop;
+        t.duration = 1, t.speed = 0, t.timeOffset = .25;
+        [l addAnimation:t forKey:nil];
+    }
+    [CATransaction commit];
+}
+
 /* --- the other process --- */
 
 static NSString *
@@ -244,6 +344,12 @@ command(NSString *line)
     NSString *what = w[0];
     if ([what isEqual:@"everything"]) {
         context = new_context(everything());
+    } else if ([what isEqual:@"perspective"]) {
+        context = new_context(perspective());
+    } else if ([what isEqual:@"before"]) {
+        context = new_context(before_change());
+    } else if ([what isEqual:@"change"]) {
+        change(context.layer);
     } else if ([what isEqual:@"many"]) {   /* so many surfaces, each a square of its own colour, 16 to a row */
         CALayer *root = [CALayer layer];
         for (int i = 0; i < w[1].intValue; i++) {
@@ -569,16 +675,19 @@ save(NSData *p, const char *name)
     [png writeToFile:[NSString stringWithFormat:@"%s/%s.png", dir, name] atomically:YES];
 }
 
-/* How many pixels differ by more than rounding. */
+/* How many pixels differ by more than so much. */
 static int
-different(NSData *a, NSData *b)
+differ_by(NSData *a, NSData *b, int more)
 {
     const uint8_t *p = a.bytes, *q = b.bytes;
     int n = 0;
     for (size_t i = 0; i < W * H * 4; i += 4)
-        if (abs(p[i] - q[i]) > 2 || abs(p[i + 1] - q[i + 1]) > 2 || abs(p[i + 2] - q[i + 2]) > 2) n++;
+        if (abs(p[i] - q[i]) > more || abs(p[i + 1] - q[i + 1]) > more || abs(p[i + 2] - q[i + 2]) > more) n++;
     return n;
 }
+
+/* By more than rounding. */
+static int different(NSData *a, NSData *b) { return differ_by(a, b, 2); }
 
 /* A layer that shows a context, in place of what the window shows. */
 static CALayerHost *
@@ -653,6 +762,63 @@ test_showing(void)
     NSData *two = picture();
     save(two, "two");
     printf("twice: %06x %06x\n", at(two, 15, 20 + 15), at(two, 150 + 8, 10 + 8));
+    clear();
+    stop(o);
+}
+
+/* What is drawn in perspective or in a transition here is so from elsewhere. */
+static void
+test_depth(void)
+{
+    NSData *empty = picture();
+    for (int turned = 0; turned < 2; turned++) {
+        /* (the whole of it in perspective once more) */
+        CATransform3D m = CATransform3DIdentity;
+        if (turned) {
+            m.m34 = -1.0 / 500;
+            m = CATransform3DRotate(CATransform3DTranslate(m, 140, 90, 0), .5, 0, 1, 0);
+            m = CATransform3DTranslate(m, -140, -90, 0);
+        }
+        CALayer *around = [CALayer layer];
+        around.sublayers = @[ perspective() ];
+        around.transform = m;
+        window.contentView.layer.sublayers = @[ around ];
+        pump(0.3);
+        NSData *direct = picture();
+        save(direct, turned ? "turned-direct" : "perspective-direct");
+        clear();
+        Other o = start();
+        CALayerHost *h = show(number(ask(o, @"perspective")), CGPointZero);
+        h.transform = m;
+        until(^{ return (BOOL)(different(picture(), empty) > 1000); });
+        pump(0.3);
+        NSData *hosted = picture();
+        save(hosted, turned ? "turned-hosted" : "perspective-hosted");
+        printf("in perspective%s: shows %d, as here %d\n", turned ? ", all turned" : "", different(direct, empty) > 1000,
+               differ_by(hosted, direct, turned ? 32 : 2) == 0); /* (turned, the edges' shades differ: the bitmap begins elsewhere) */
+        clear();
+        stop(o);
+    }
+
+    CALayer *here = before_change();
+    window.contentView.layer.sublayers = @[ here ];
+    pump(0.3);
+    NSData *was = picture();
+    change(here);
+    pump(0.3);
+    NSData *direct = picture();
+    save(direct, "transition-direct");
+    clear();
+    Other o = start();
+    show(number(ask(o, @"before")), CGPointZero);
+    until(^{ return (BOOL)(different(picture(), was) == 0); });
+    printf("before a transition as here: %d\n", different(picture(), was) == 0);
+    ask(o, @"change");
+    until(^{ return (BOOL)(different(picture(), was) > 1000); });
+    pump(0.3);
+    NSData *hosted = picture();
+    save(hosted, "transition-hosted");
+    printf("in it: changed %d, as here %d\n", different(direct, was) > 1000, different(hosted, direct) == 0);
     clear();
     stop(o);
 }
@@ -1071,6 +1237,7 @@ main(int argc, char **argv)
             rate(3840, 2160, 0);
         } else {
             test_showing();
+            test_depth();
             test_transactions();
             test_buffers();
             test_nested();

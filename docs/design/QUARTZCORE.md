@@ -65,7 +65,6 @@ Finch has no render server: the process that owns a layer tree also animates and
 
 Not there, or different: `CADisplayLink` and the clock are run-loop timers, not tied to the
 screen's refresh, and stop while the main thread is busy; a transition's Core Image `filter` has no effect.
-Layers shown by other processes have neither perspective nor transitions.
 
 ### Showing another process's layers
 
@@ -86,7 +85,9 @@ draws IOSurfaces, and the broker between them is a thread of the window server
   `FinchRSProtocol.h` has the messages.
 - **A commit** describes the whole tree as it shows at that moment, a few hundred bytes a
   layer, and carries its surfaces. Animations are worked out in the context's process, whose
-  60 Hz clock commits each step only while somebody shows the context. Contents that are
+  60 Hz clock commits each step only while somebody shows the context. A layer in a transition
+  goes with what it was and how far it is, and the depth of layers, transform layers and
+  replicators goes too, so the host draws both as in the process itself. Contents that are
   IOSurfaces, or pixel buffers with one, go as they are and are never copied; an image is
   copied into a surface once. Shapes, gradients and replicators go as properties, so the host
   draws them at its own scale. Text, OpenGL and other layers that draw themselves are drawn
@@ -125,7 +126,7 @@ screen: what `preservesFlip` does, the fences' one second, and the context's `co
 
 Not there: `CAMetalDisplayLink`, whose updates carry a drawable; SkyLight's
 `SLSGetDisplayLink`; `addFence:`. What Finch's layers don't draw in a window either
-(`contentsCenter`, shadow paths, filters) isn't sent, nor are perspective and transitions.
+(`contentsCenter`, shadow paths, filters) isn't sent.
 
 `CAEmitterLayer` and `CAEmitterCell` keep their settings, but do not emit
 particles. `CAMetalLayer` shows what Metal's software device draws; without a device

@@ -309,11 +309,11 @@ enum {
     kBounds = 1 << 0, kPosition = 1 << 1, kAnchor = 1 << 2, kZPosition = 1 << 3, kTransform = 1 << 4, kSublayerTransform = 1 << 5,
     kOpacity = 1 << 6, kBackground = 1 << 7, kBorder = 1 << 8, kCorners = 1 << 9, kShadow = 1 << 10, kContents = 1 << 11,
     kContentsRect = 1 << 12, kGravity = 1 << 13, kContentsScale = 1 << 14, kFade = 1 << 15, kSwizzle = 1 << 16, kMultiply = 1 << 17,
-    kDrawn = 1 << 18, kMask = 1 << 19, kSublayers = 1 << 20, kKind = 1 << 21,
+    kDrawn = 1 << 18, kMask = 1 << 19, kSublayers = 1 << 20, kKind = 1 << 21, kAnchorZ = 1 << 22, kTransition = 1 << 23,
     /* flags, with nothing after */
-    kHidden = 1 << 24, kMasks = 1 << 25, kFlipped = 1 << 26, kOpaque = 1 << 27, kNearest = 1 << 28,
+    kHidden = 1 << 24, kMasks = 1 << 25, kFlipped = 1 << 26, kOpaque = 1 << 27, kNearest = 1 << 28, kOneSided = 1 << 29,
 };
-enum { kShape = 1, kGradient, kReplicator, kCopies, kHost };
+enum { kShape = 1, kGradient, kReplicator, kCopies, kHost, kSpace };
 enum { kDeepest = 256, kMostLayers = 200000 };
 
 @interface NSObject (FinchContentsImage)
@@ -511,6 +511,7 @@ describe(Writer *w, CALayer *l, int depth)
     else if ([p isKindOfClass:[CAGradientLayer class]]) kind = kGradient;
     else if (replicates && [(CAReplicatorLayer *)p instanceCount] > 1)
         kind = [(CAReplicatorLayer *)p instanceDelay] != 0 && is_playing(l) ? kCopies : kReplicator;
+    else if ([p isKindOfClass:[CATransformLayer class]]) kind = kSpace;
     else if (!replicates && class_getMethodImplementation(object_getClass(p), @selector(_finchDrawContent:)) != plain)
         drawn = drawing_of(w, l, p);
 
@@ -520,7 +521,9 @@ describe(Writer *w, CALayer *l, int depth)
     id contents = p.contents, from = nil;
     CGFloat fade = [p _finchFade:&from];
     IOSurfaceRef surface = contents ? surface_of(w, contents) : NULL, old = from ? surface_of(w, from) : NULL;
-    CALayer *mask = l.mask;
+    CALayer *mask = l.mask, *before = nil;
+    CGFloat gone = 0;
+    CATransition *transition = [p _finchTransitionFrom:&before amount:&gone];
 
     uint32_t fields = 0;
     if (!CGRectEqualToRect(bounds, CGRectZero)) fields |= kBounds;
@@ -545,6 +548,9 @@ describe(Writer *w, CALayer *l, int depth)
     if (mask) fields |= kMask;
     if ([l.sublayers count]) fields |= kSublayers;
     if (kind) fields |= kKind;
+    if (p.anchorPointZ != 0) fields |= kAnchorZ;
+    if (transition) fields |= kTransition;
+    if (!p.doubleSided) fields |= kOneSided;
     if (p.hidden) fields |= kHidden;
     if (p.masksToBounds) fields |= kMasks;
     if (p.geometryFlipped) fields |= kFlipped;
@@ -582,6 +588,16 @@ describe(Writer *w, CALayer *l, int depth)
         [w->data replaceBytesInRange:NSMakeRange(at, sizeof there) withBytes:&there];
     }
     if (fields & kSublayers) describe_sublayers(w, l, depth);
+    if (fields & kAnchorZ) put_number(w, p.anchorPointZ);
+    if (fields & kTransition) {
+        put_string(w, transition.type), put_string(w, transition.subtype ?: @""), put_number(w, gone);
+        /* (what it was, kept since: nothing, if that showed nothing) */
+        NSUInteger at = [w->data length];
+        uint32_t there = 0;
+        put_word(w, 0);
+        there = before && describe(w, before, depth + 1);
+        [w->data replaceBytesInRange:NSMakeRange(at, sizeof there) withBytes:&there];
+    }
     if (!kind)
         return YES;
     put_word(w, kind);
@@ -613,14 +629,15 @@ describe(Writer *w, CALayer *l, int depth)
         for (id c in g.colors) put_color(w, (CGColorRef)c);
         put_word(w, (uint32_t)[g.locations count]);
         for (NSNumber *n in g.locations) put_number(w, [n doubleValue]);
-    } else {
+    } else if (kind != kSpace) {
         CAReplicatorLayer *r = (CAReplicatorLayer *)p;
         CATransform3D step = r.instanceTransform;
         uint32_t copies = (uint32_t)MIN(r.instanceCount, 10000);
         put_word(w, copies);
         put(w, &step, sizeof step);
-        put_number(w, r.instanceColor ? CGColorGetAlpha(r.instanceColor) : 1);
-        put_number(w, r.instanceAlphaOffset);
+        put_color(w, r.instanceColor);
+        put_number(w, r.instanceRedOffset), put_number(w, r.instanceGreenOffset), put_number(w, r.instanceBlueOffset), put_number(w, r.instanceAlphaOffset);
+        put_word(w, r.preservesDepth);
         if (kind == kCopies) {
             /* each copy as it was so long ago */
             CFTimeInterval now = w->time;
@@ -636,14 +653,11 @@ describe(Writer *w, CALayer *l, int depth)
 
 #pragma mark - A tree from its description
 
-/* What a described layer is here: one that may also have a drawing of its own, or a replicator's copies. */
+/* What a described layer is here, if no other kind: one that may also have a drawing of its own. */
 @interface FinchRemoteLayer : CALayer {
 @public
     IOSurfaceRef _drawing;
     CGColorSpaceRef _space;
-    NSArray<CALayer *> *_copies;   /* each with the sublayers of a further instance */
-    CGAffineTransform _step;
-    double _alpha, _alphaStep;
 }
 @end
 @implementation FinchRemoteLayer
@@ -651,38 +665,32 @@ describe(Writer *w, CALayer *l, int depth)
 {
     if (_drawing) CFRelease(_drawing);
     CGColorSpaceRelease(_space);
-    [_copies release];
     [super dealloc];
 }
 - (CGColorSpaceRef)_finchUntaggedSpace { return _space; }
-- (BOOL)_finchDrawsOutside { return _copies != nil; }
 - (void)_finchDrawContent:(CGContextRef)cg
 {
-    if (_drawing) {
-        CGImageRef image = FinchSurfaceCreateImage(_drawing, NO, NULL);
-        CGRect whole = self.bounds;
-        CGContextSaveGState(cg);
-        if (FinchHostFlipped) /* (upright, as it was drawn to be there) */
-            CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(whole) + CGRectGetMaxY(whole)));
-        CGContextDrawImage(cg, whole, image);
-        CGContextRestoreGState(cg);
-        CGImageRelease(image);
-    }
-    CGRect b = self.bounds;
-    CGPoint about = CGPointMake(b.origin.x + b.size.width * self.anchorPoint.x, b.origin.y + b.size.height * self.anchorPoint.y);
-    CGAffineTransform t = CGAffineTransformMakeTranslation(about.x, about.y);
-    double alpha = _alpha;
-    for (CALayer *copy in _copies) {
-        t = CGAffineTransformConcat(_step, t);
-        alpha += _alphaStep;
-        if (alpha <= 0)
-            break;
-        CGContextSaveGState(cg);
-        CGContextConcatCTM(cg, CGAffineTransformTranslate(t, -about.x, -about.y));
-        CGContextSetAlpha(cg, MIN(alpha, 1));
-        [copy _finchDrawSublayers:cg after:0];
-        CGContextRestoreGState(cg);
-    }
+    if (!_drawing)
+        return;
+    CGImageRef image = FinchSurfaceCreateImage(_drawing, NO, NULL);
+    CGRect whole = self.bounds;
+    CGContextSaveGState(cg);
+    if (FinchHostFlipped) /* (upright, as it was drawn to be there) */
+        CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(whole) + CGRectGetMaxY(whole)));
+    CGContextDrawImage(cg, whole, image);
+    CGContextRestoreGState(cg);
+    CGImageRelease(image);
+}
+@end
+
+/* A replicator whose copies are each as they were at their time. */
+@interface FinchRemoteReplicator : CAReplicatorLayer
+@end
+@implementation FinchRemoteReplicator
+- (void)dealloc
+{
+    [self _finchSetCopies:nil];
+    [super dealloc];
 }
 @end
 
@@ -820,12 +828,13 @@ layer_from(Reader *r, int depth)
     CGRect bounds = CGRectZero, part = CGRectMake(0, 0, 1, 1);
     CGPoint position = CGPointZero, anchor = CGPointMake(0.5, 0.5);
     CATransform3D transform = CATransform3DIdentity, sublayer = CATransform3DIdentity;
-    double z = 0, opacity = 1, border = 0, radius = 0, scale = 1, fade = 1, shadow[4] = {0};
+    double z = 0, anchorZ = 0, amount = 0, opacity = 1, border = 0, radius = 0, scale = 1, fade = 1, shadow[4] = {0};
     CGColorRef background = NULL, borderColor = NULL, shadowColor = NULL, multiply = NULL;
     uint32_t corners = 15;
     id contents = nil, old = nil, drawn = nil;
     NSString *gravity = nil, *swizzle = nil;
-    CALayer *mask = nil;
+    CALayer *mask = nil, *before = nil;
+    CATransition *transition = nil;
     NSArray *sublayers = nil;
     if (fields & kBounds) GET_NUMBERS(r, bounds);
     if (fields & kPosition) GET_NUMBERS(r, position);
@@ -850,6 +859,13 @@ layer_from(Reader *r, int depth)
         mask = get_word(r) ? layer_from(r, depth + 1) : [CALayer layer];
     }
     if (fields & kSublayers) sublayers = get_sublayers(r, depth);
+    if (fields & kAnchorZ) anchorZ = get_number(r);
+    if (fields & kTransition) {
+        transition = [CATransition animation];
+        transition.type = get_string(r), transition.subtype = get_string(r);
+        amount = MAX(0, MIN(1, get_number(r)));
+        before = get_word(r) ? layer_from(r, depth + 1) : nil;
+    }
 
     CALayer *l;
     uint32_t kind = fields & kKind ? get_word(r) : 0;
@@ -891,50 +907,41 @@ layer_from(Reader *r, int depth)
         for (uint32_t n = MIN(get_count(r, sizeof(double)), 4096); n; n--) [locations addObject:@(get_number(r))];
         g.locations = [locations count] ? locations : nil;
         l = g;
-    } else if (kind == kReplicator) {
-        CAReplicatorLayer *c = [CAReplicatorLayer layer];
+    } else if (kind == kReplicator || kind == kCopies) {
+        CAReplicatorLayer *c = kind == kCopies ? [FinchRemoteReplicator layer] : [CAReplicatorLayer layer];
         CATransform3D step;
-        c.instanceCount = MIN(get_word(r), 10000);
+        double more[4];
+        uint32_t copies = MIN(get_word(r), 10000);
+        c.instanceCount = copies;
         GET_NUMBERS(r, step);
         c.instanceTransform = step;
-        CGColorRef white = CGColorCreateSRGB(1, 1, 1, get_number(r));
-        c.instanceColor = white;
-        CGColorRelease(white);
-        c.instanceAlphaOffset = (float)get_number(r);
+        c.instanceColor = get_color(r);
+        GET_NUMBERS(r, more);
+        c.instanceRedOffset = (float)more[0], c.instanceGreenOffset = (float)more[1], c.instanceBlueOffset = (float)more[2];
+        c.instanceAlphaOffset = (float)more[3];
+        c.preservesDepth = get_word(r) != 0;
+        if (kind == kCopies) {
+            NSMutableArray *all = [NSMutableArray array];
+            for (uint32_t i = 1; i < copies && !r->bad; i++) [all addObject:get_sublayers(r, depth)];
+            [c _finchSetCopies:all];
+        }
         l = c;
+    } else if (kind == kSpace) {
+        l = [CATransformLayer layer];
     } else {
         FinchRemoteLayer *f = [FinchRemoteLayer layer];
         f->_drawing = (IOSurfaceRef)[drawn retain];
         f->_space = CGColorSpaceRetain(r->space);
         l = f;
-        if (kind == kCopies) {
-            uint32_t copies = MIN(get_word(r), 10000);
-            CATransform3D step;
-            GET_NUMBERS(r, step);
-            f->_step = CATransform3DGetAffineTransform(step);
-            f->_alpha = get_number(r);
-            f->_alphaStep = get_number(r);
-            NSMutableArray *all = [[NSMutableArray alloc] init];
-            for (uint32_t i = 1; i < copies && !r->bad; i++) {
-                /* (a layer that isn't drawn, only its sublayers, in the same place) */
-                CALayer *copy = [CALayer layer];
-                copy.bounds = bounds;
-                copy.anchorPoint = anchor;
-                copy.sublayerTransform = sublayer;
-                copy.geometryFlipped = (fields & kFlipped) != 0;
-                for (CALayer *s in get_sublayers(r, depth)) [copy addSublayer:s];
-                [all addObject:copy];
-            }
-            f->_copies = all;
-        } else if (kind) {
+        if (kind)
             r->bad = YES;
-        }
     }
     if (r->bad)
         return nil;
     l.bounds = bounds;
     l.position = position;
     l.anchorPoint = anchor;
+    l.anchorPointZ = anchorZ;
     l.zPosition = z;
     l.transform = transform;
     l.sublayerTransform = sublayer;
@@ -959,8 +966,10 @@ layer_from(Reader *r, int depth)
     l.masksToBounds = (fields & kMasks) != 0;
     l.geometryFlipped = (fields & kFlipped) != 0;
     l.opaque = (fields & kOpaque) != 0;
+    l.doubleSided = !(fields & kOneSided);
     if (fields & kNearest) l.magnificationFilter = kCAFilterNearest;
     if (mask) l.mask = mask;
+    if (transition) [l _finchTransition:transition from:before amount:amount];
     for (CALayer *s in sublayers) [l addSublayer:s];
     return l;
 }
@@ -1066,6 +1075,25 @@ static _Thread_local Drawing *drawing;
 }
 
 - (BOOL)_finchDrawsOutside { return YES; }
+/* (what it shows, either way up) */
+- (CGRect)_finchExtent
+{
+    CGRect b = self.bounds;
+    for (Drawing *d = drawing; d; d = d->outer)
+        if (d->contextId == _contextId)
+            return b;
+    FinchTree *tree = [self _finchCopyTree];
+    if (tree && tree->root) {
+        Drawing here = {_contextId, drawing};
+        drawing = &here;
+        CGRect r = FinchLayerExtentUnder(tree->root, self);
+        drawing = here.outer;
+        CGRect turned = CGRectMake(r.origin.x, CGRectGetMinY(b) + CGRectGetMaxY(b) - CGRectGetMaxY(r), r.size.width, r.size.height);
+        b = CGRectUnion(b, CGRectUnion(r, turned));
+    }
+    [tree release];
+    return b;
+}
 - (uint32_t)contextId { return _contextId; }
 - (BOOL)inheritsSecurity { return _inheritsSecurity; }
 - (void)setInheritsSecurity:(BOOL)f { _inheritsSecurity = f; }

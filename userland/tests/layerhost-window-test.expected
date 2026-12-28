@@ -4,6 +4,10 @@ the host has no sublayers: 1
 the same in a flipped layer: 1
 keeping the flip, the other way up but its pictures not: 1 ff0000 0000ff
 twice: ff0000 ff7f7f
+in perspective: shows 1, as here 1
+in perspective, all turned: shows 1, as here 1
+before a transition as here: 1
+in it: changed 1, as here 1
 transactions on the main thread: torn 0, changes seen 1
 on another thread: torn 0, changes seen 1
 three buffers in turn: torn 0, changes seen 1, drew many 1

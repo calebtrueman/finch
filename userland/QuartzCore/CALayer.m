@@ -999,6 +999,21 @@ static const char transition_from_key, transition_picture_key;
     objc_setAssociatedObject(transition, &transition_from_key, [self _finchFrozenAt:CACurrentMediaTime()], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+/* What another process's layer changes from: it is in the transition as its description says, and doesn't play here. */
+- (void)_finchTransition:(CATransition *)transition from:(CALayer *)before amount:(CGFloat)amount
+{
+    objc_setAssociatedObject(transition, &transition_from_key, before, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _finchTransition:transition amount:amount];
+}
+
+/* The transition this presentation is in, what it is from and how far. */
+- (CATransition *)_finchTransitionFrom:(CALayer **)before amount:(CGFloat *)amount
+{
+    *before = _transition ? objc_getAssociatedObject(_transition, &transition_from_key) : nil;
+    *amount = _transitionAmount;
+    return _transition;
+}
+
 - (void)_finchTransition:(CATransition *)transition amount:(CGFloat)amount
 {
     [_transition autorelease];
@@ -1501,6 +1516,16 @@ to_parent_moved(CALayer *l, CALayer *parent, CGSize by, const Copy *copy)
     return t;
 }
 
+static const char copies_key;
+
+/* What is in a layer; in the nth copy, if a replicator's differ (another process's, as each was at its time). */
+static NSArray<CALayer *> *
+sublayers_in(CALayer *l, NSInteger n)
+{
+    NSArray<NSArray<CALayer *> *> *copies = n > 0 ? objc_getAssociatedObject(l->_model ?: l, &copies_key) : nil;
+    return n > 0 && n <= (NSInteger)copies.count ? copies[(NSUInteger)n - 1] : (l->_model ?: l)->_sublayers;
+}
+
 /* A box around all a layer draws, in its own coordinates. */
 static CGRect
 extent_of(CALayer *l)
@@ -1509,17 +1534,21 @@ extent_of(CALayer *l)
     if (l->_f.masksToBounds && !(l->_shadowOpacity > 0))
         return r;
     if ([l _finchDrawsOutside])
-        r = CGRectInset(r, -r.size.width, -r.size.height); /* (a shape or a replicator: as much again on each side) */
+        r = CGRectUnion(r, [l _finchExtent]);
     Copy copy;
     BOOL copies = [l isKindOfClass:[CAReplicatorLayer class]];
     CFTimeInterval now = drawn_for;
     for (NSInteger k = 0; !l->_f.masksToBounds && (copies ? find_copy(l, k, &copy) : k < 1); k++) {
         if (copies && now)
             drawn_for = copy.time;
-        for (CALayer *s in (l->_model ?: l)->_sublayers) {
+        for (CALayer *s in sublayers_in(l, copies ? k : 0)) {
             CALayer *d = as_drawn(s);
-            if (!d->_f.hidden)
-                r = CGRectUnion(r, FinchTransformRect(to_parent_moved(d, l, CGSizeZero, copies ? &copy : NULL), extent_of(d)));
+            if (!d->_f.hidden) {
+                CGRect box = extent_of(d);
+                if (d->_transition) /* (what comes in and goes out does so past its bounds) */
+                    box = CGRectUnion(box, CGRectInset(d->_bounds, -d->_bounds.size.width, -d->_bounds.size.height));
+                r = CGRectUnion(r, FinchTransformRect(to_parent_moved(d, l, CGSizeZero, copies ? &copy : NULL), box));
+            }
         }
         drawn_for = now;
     }
@@ -1635,7 +1664,7 @@ shares_space(CALayer *l)
 
 /* A layer's sublayers as pieces. A transform layer has no plane of its own: what is in it shares the space. */
 static void
-gather(CALayer *parent, CATransform3D outer, const Copy *copy, Pieces *to)
+gather(CALayer *parent, CATransform3D outer, const Copy *copy, NSInteger nth, Pieces *to)
 {
     if (!copy && [parent isKindOfClass:[CAReplicatorLayer class]]) {
         CFTimeInterval now = drawn_for;
@@ -1643,18 +1672,18 @@ gather(CALayer *parent, CATransform3D outer, const Copy *copy, Pieces *to)
         for (NSInteger n = 0; find_copy(parent, n, &each); n++) {
             drawn_for = each.time;
             if (each.color[3] > 0)
-                gather(parent, outer, &each, to);
+                gather(parent, outer, &each, n, to);
             drawn_for = now;
         }
         return;
     }
-    for (CALayer *sub in (parent->_model ?: parent)->_sublayers) {
+    for (CALayer *sub in sublayers_in(parent, nth)) {
         CALayer *l = as_drawn(sub);
         if (l->_f.hidden || l->_opacity <= 0)
             continue;
         CATransform3D place = CATransform3DConcat(to_parent_moved(l, parent, CGSizeZero, copy), outer);
         if (shares_space(l) && l->_opacity >= 1 && !l->_transition && !(copy && copy->tinted)) {
-            gather(l, place, NULL, to);
+            gather(l, place, NULL, 0, to);
             continue;
         }
         if (to->count == to->room)
@@ -1668,7 +1697,7 @@ static void
 draw_together(CALayer *parent, CATransform3D outer, CGContextRef cg)
 {
     Pieces found = {0};
-    gather(parent, outer, NULL, &found);
+    gather(parent, outer, NULL, 0, &found);
     Piece *pieces = found.all;
     NSUInteger used = found.count;
     BOOL level = YES, sorted = YES; /* (all face the viewer) */
@@ -1909,10 +1938,25 @@ FinchLayerAsDrawn(CALayer *layer, CFTimeInterval time)
     return p;
 }
 
+/* The box around what a layer draws, where it would be as a sublayer of another. */
+CGRect
+FinchLayerExtentUnder(CALayer *layer, CALayer *parent)
+{
+    return FinchTransformRect(to_parent_moved(layer, parent, CGSizeZero, NULL), extent_of(layer));
+}
+
 /* A layer drawn where it would be as a sublayer of another, which it needn't be. */
 void
 FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg)
 {
+    if (drawn_for) { /* (as the screen shows it: in perspective and in transition, too) */
+        if (layer->_f.hidden || layer->_opacity <= 0)
+            return;
+        Piece piece = {.layer = layer, .parent = parent, .outer = CATransform3DIdentity, .copy = {.time = drawn_for}};
+        piece.place = to_parent_moved(layer, parent, CGSizeZero, NULL);
+        draw_placed(&piece, cg);
+        return;
+    }
     CGContextSaveGState(cg);
     CGContextConcatCTM(cg, to_parent(layer, parent));
     [layer _finchRenderInContext:cg];
@@ -2050,6 +2094,19 @@ stamp(CALayer *layer)
 - (uint64_t)_finchStamp { return _stamp; }
 /* (whether its own drawing may go past its bounds) */
 - (BOOL)_finchDrawsOutside { return NO; }
+- (CGRect)_finchExtent { return _bounds; }
+
+/* The sublayers of a replicator's second copy and further ones, where they aren't the first's. */
+- (void)_finchSetCopies:(NSArray<NSArray<CALayer *> *> *)copies
+{
+    for (NSArray<CALayer *> *old in objc_getAssociatedObject(self, &copies_key))
+        for (CALayer *s in old)
+            s->_superlayer = nil;
+    for (NSArray<CALayer *> *each in copies)
+        for (CALayer *s in each)
+            s->_superlayer = self;
+    objc_setAssociatedObject(self, &copies_key, copies, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (CGFloat)_finchFade:(id *)from { return _fadeFrom && _fade < 1 ? *from = _fadeFrom, _fade : 1; }
 
 - (void)_finchDrawContents:(id)contents in:(CGContextRef)cg
@@ -2189,6 +2246,12 @@ default_action(CALayer *l, NSString *key)
             objc_setAssociatedObject(copy, &transition_picture_key, @[ (id)picture, [NSValue valueWithRect:NSRectFromCGRect(place)] ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         CGImageRelease(picture);
     }
+    FinchLayerLock();
+    CAAnimation *old = [[_animations[key] retain] autorelease];
+    if (old)
+        [_animationKeys removeObject:key];
+    [_animationKeys addObject:key];
+    _animations[key] = copy;
     if (old)
         FinchAnimationRemoved(self, old);
     FinchAnimationAdded(self, copy, key);

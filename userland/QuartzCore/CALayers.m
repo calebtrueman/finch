@@ -60,6 +60,14 @@ set_color(CGColorRef *slot, CGColorRef c)
     NSArray<NSNumber *> *_lineDashPattern;
 }
 - (BOOL)_finchDrawsOutside { return YES; }
+- (CGRect)_finchExtent
+{
+    if (!_path || CGPathIsEmpty(_path))
+        return self.bounds;
+    /* (a mitred corner goes farthest) */
+    CGFloat out = _strokeColor ? _lineWidth / 2 * ([_lineJoin isEqualToString:kCALineJoinMiter] ? MAX(1, _miterLimit) : M_SQRT2) : 0;
+    return CGRectInset(CGPathGetPathBoundingBox(_path), -out, -out);
+}
 
 - (instancetype)init
 {

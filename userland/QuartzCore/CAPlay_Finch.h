@@ -94,11 +94,16 @@ FINCH_HIDDEN BOOL FinchContextsCommit(void);                  /* (whether there 
 FINCH_HIDDEN extern _Thread_local BOOL FinchLayersUnwatched, FinchDrawnMirrored, FinchHostFlipped;
 FINCH_HIDDEN CALayer *FinchLayerAsDrawn(CALayer *layer, CFTimeInterval time);
 FINCH_HIDDEN void FinchLayerDrawUnder(CALayer *layer, CALayer *parent, CGContextRef cg);
+FINCH_HIDDEN CGRect FinchLayerExtentUnder(CALayer *layer, CALayer *parent);
 @interface CALayer (FinchRemote)
 - (CGFloat)_finchFade:(id *)from;              /* how far a change of contents is, and what it's from */
 - (CGColorSpaceRef)_finchUntaggedSpace;        /* the space of surfaces that don't say (NULL: sRGB) */
 - (BOOL)contentsOpaque;
 - (BOOL)_finchDrawsOutside;
+- (CGRect)_finchExtent;                        /* what it draws itself, if outside its bounds */
+- (void)_finchSetCopies:(NSArray<NSArray<CALayer *> *> *)copies;
+- (void)_finchTransition:(CATransition *)transition from:(CALayer *)before amount:(CGFloat)amount;
+- (CATransition *)_finchTransitionFrom:(CALayer **)before amount:(CGFloat *)amount;
 - (uint64_t)_finchStamp;
 - (void)_finchDrawSublayers:(CGContextRef)cg after:(CFTimeInterval)delay;
 - (void)_finchDrawContent:(CGContextRef)cg;
