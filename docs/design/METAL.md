@@ -48,7 +48,7 @@ Apps bring shaders in two forms:
    service that turns source into AIR, so nothing else depends on it.
 3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Measured on a busy 10-core M4 at 2560x1600, in CPU time a
    frame: a textured page 80-84 ms, ten blended layers of 512x512 64-66 ms, 200 rounded rectangles 62-66 ms, a gradient 48-51 ms; llvmpipe's
-   (LLVM 20.1.8) 37-38, 25-26, 23-25 and 18 ms. The commonest sampling and blending (one level, four bytes a texel, one sample) have ways of
+   (LLVM 20.1.8) 37-38, 25-26, 23-25 and 18 ms. The design is below. The commonest sampling and blending (one level, four bytes a texel, one sample) have ways of
    their own, `samplePlain` and `outputPlain`, which must give the general way's numbers exactly.
 
 ## Stages
@@ -144,6 +144,9 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 ## Where it differs from the M4's device on purpose
 
 - Its name, limits and allocation sizes are its own, and it claims no GPU family yet.
+- What a linear filter makes of a texture between its texels can differ from the M4's by about 1/8000 for formats of 8 bits, 1/4000 at most.
+  At the texels, and for formats of 32 bits, it's the same.
+- A vector of `bool` can't be added to another; macOS's compiler takes `bv + bv`.
 - ASTC's HDR formats, PVRTC and packed YUV aren't there: making such a texture answers nil. What macOS stops a program for (compressed 1D, multisample
   and linear textures, 3D ones of ETC2) answers nil, too.
 - Purgeable memory is never taken away.
@@ -176,6 +179,12 @@ The first error is the same for all 29 that both refuse.
 Of the programs both compile, and of every twentieth of Tint's 19,073 test shaders, each function's pipeline is made by both or by
 neither.
 
+Run, not only compiled: 5,022 kernels and fragment functions of those programs, one thread or pixel each on the same inputs (2026-12-27), gave the M4's result to the
+last bit in 4,770 cases (479 of them write nothing that can be seen) and nearly it in 90. In 8 the M4's compiler finds that an argument isn't used and Finch's doesn't. The
+other 154 are programs whose result Metal leaves open: 124 read other threads of a SIMD group that has one, the rest index past an array, leave a function without a result,
+use textures for atomics that weren't made for that, or round a half the other way; and Finch may copy what lies between a matrix's columns of three. Vertex functions'
+own results and several threads at once aren't covered by this; the tests below do that for fewer programs.
+
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
@@ -185,6 +194,89 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - Commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
+## Whether it should be the default
+
+Not yet. "No device" is a state programs know well; a device they can't use, or that's slower than what they do without one, is worse.
+Read in the sources (2026-12-27: Chromium 84d92ed5b64a, ANGLE b96aa2130208, Dawn 799aeec2346f, Skia 0a22edf288f3, WebKit c64d0eecdb57), this is
+what happens without a Metal device:
+
+| Program | Without a device | What it asks of one |
+|---|---|---|
+| Chromium's pages | The GPU process falls back to the software compositor: Skia draws on the CPU. SwiftShader isn't used unless `--enable-unsafe-swiftshader` or `--use-angle=swiftshader` says so. | ANGLE's Metal back end; Graphite ends the process when the device claims none of Apple7-9 and Mac2 |
+| Chromium's WebGL and WebGPU | None | ANGLE: may ask for Mac2 or Apple1. Dawn: takes a device without families for one of the oldest Macs |
+| WebKit's WebGL | None | Mac2 |
+| WebKit's WebGPU | None | Apple4 or Mac2 |
+
+So what the software device has to beat for pages is Skia's (or CoreGraphics') drawing on the CPU, not llvmpipe and not SwiftShader. CoreGraphics, one thread,
+took 0.4-0.6 ms for the textured page (a copy), 13-16 for the ten layers, 3.6-5.2 for the rounded rectangles and 9.1-9.8 for the gradient; the software
+device with all ten cores 11-16, 9-10, 8.5-10 and 6.5-6.8. It uses many times the processor time for the same picture.
+What it can give that they lack is WebGL, WebGPU and the programs that need Metal and have nothing else.
+
+**Families.** Each stands for a list of things that must all work, so the device claims none. What they still need:
+
+- Common1: custom sample positions. Common2: tessellation, and commands encoded ahead (for drawing and compute). Common3: raster order groups and
+  multisampled layers, among others.
+- Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
+
+Of the single queries, those are answered with yes that `metal-claims-test` or another test shows to work: read-write textures of tier 2, argument buffers of tier 2,
+levels asked for in shaders, interpolants, barycentric coordinates. `supportsRaytracing`, `supportsFunctionPointers`, `supportsDynamicLibraries` and the like say no.
+
+It becomes the default when a family can be claimed honestly and one of these holds: the window server or an app that has no other way needs it, or it is faster
+for pages than drawing without it.
+
+## Compiling shaders with LLVM (a design; nothing of it is begun)
+
+**What takes the time.** Shares of the processor time of each scene (samples, 2026-12-27):
+
+| Scene | Sampling | Inputs, blending and storing | The function's own instructions | Coverage |
+|---|---|---|---|---|
+| A textured page | 57% | 32% | under 1% | 6% |
+| Ten blended layers | 46% | 44% | 1% | 5% |
+| Rounded rectangles | - | 62% | 20% | 12% |
+| Gradient | - | 64% | 16% | 10% |
+
+So compiling only the shader's instructions would gain next to nothing for a 2D program. What's compiled has to be the whole way of a quad: inputs, function, texture
+and blending, for the formats and states at hand. That's what llvmpipe does, and with the same LLVM it's 2 to 3 times as fast as the interpreter here (CPU times above).
+That's also what to expect: it would not reach CoreGraphics on a page that is a copy. Compute kernels and long fragment functions gain more; how much
+has to be measured first (step 1).
+
+**What's compiled.** `program.cpp` already turns AIR into blocks in an order that brings threads together again, with registers and constants placed. It gets a second
+back end: where it now chooses a handler for an instruction, it also notes the operation and its types, and `jit.cpp` writes LLVM IR from that list. So both ways
+share the reader, the checks and what's refused, and there's one place where AIR is understood. Compiling the bitcode itself with LLVM's reader was
+the other choice: less to write for arithmetic, but masks, block order, memory checks and all `air.*` functions would exist twice.
+
+- *Width.* The interpreter works on 32 threads. A component of 32 would fill 8 of NEON's 32 registers, so compiled code takes a quad (4 threads, one register)
+  through as much as it can, eight times. Only where threads of a SIMD group see each other (`simd_*`, threadgroup barriers) do all eight meet: the function is cut there,
+  and what lives across the cut goes to the register file. Quads that agree on a branch jump; others go on with a mask, in the interpreter's block order.
+- *Anything rare stays a call.* Compiled code can store its operands in the register file and call the interpreter's handler for one instruction. The
+  first version does that for everything but arithmetic, loads and stores, so it's complete from its first day and gets faster piece by piece.
+- *Memory.* The check of every access stays: the smallest and largest address of a quad against the last range that fitted, inline; the handler otherwise.
+- *Numbers.* The same bits as the interpreter's: no fast-math flags of our own, the same C++ functions for `sin`, `pow` and the rest, the same rounding in filters. The interpreter
+  stays the reference, and any difference is a bug in the compiled code.
+- *Textures and blending.* A pipeline's formats, blending and depth state are known when it's made, so its output code is compiled with it. Textures and
+  samplers are known at the draw: a function has variants by format, filter and address modes, four at most and then the general way by a call.
+
+**When.** A pipeline is usable at once, on the interpreter. After some thousand waves it's compiled on a background thread and swapped between two draws.
+Short-lived programs never load LLVM, and no frame waits for the compiler.
+
+**Where.** A library of its own (`Metal.framework/Versions/A/Libraries/libMetalJIT.dylib`), opened the first time something is to be compiled, with LLVM 20.1.8 inside and none of
+its symbols visible, as `libGL.dylib` has it. `userland/OpenGL/llvm.sh` builds what's needed already (core, ORC or MCJIT, AArch64), so nothing new is imported; both could share one library later.
+
+**Writable code.** As for llvmpipe (`userland/OpenGL/mesa-jit.py`): `MAP_JIT` memory, function addresses signed on the way out and stripped on the way in. A hardened program without the
+`allow-jit` entitlement can't have it, and stays on the interpreter. That's the usual state of apps, so the interpreter's speed matters whatever is built here.
+Compiling in the service instead doesn't help: its result would be unsigned code just the same. Which entitlements the browsers' GPU processes have must be checked before step 2.
+
+**Steps, each of which can end it.**
+
+1. By hand, in C++: the whole way of a quad for two scenes (layers, rounded rectangles) as compiled code would do it. If that isn't at least twice as fast, stop: LLVM won't do better.
+   What it shows may go into `samplePlain` and `outputPlain`, which every program gets.
+2. `jit.cpp` with arithmetic, control flow, loads and stores; handlers for the rest. `metal-compute-test`, `metal-render-test` and the shader corpus on both ways, bit for bit.
+3. Inputs, depth and output code by pipeline state.
+4. Sampling variants.
+5. Compiling in the background, limits on memory and time (a pipeline that takes too long stays interpreted), and the tests of `metal-limits-test` again.
+
+It costs a library of tens of megabytes, a second way to run each instruction to keep right, and memory that can be written and run in programs that allow it.
+
 ## Tests
 
 - `metal-compute-test`: kernels compiled by Apple's compiler, for macOS 26 and for macOS 14 (which call some functions
@@ -192,8 +284,9 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
   buffers, textures, samplers, reflection, errors.
 - `metal-render-test`: drawing off screen, compared pixel by pixel where Metal fixes the result: coverage, culling, clipping, lines,
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
-- `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...). On macOS it runs in an
+- `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
+- `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,
