@@ -497,6 +497,30 @@ with its NO; sound is copied to the sample, not by the quarter of a second.
 
 Open: samples and codecs that MPEG-4 can't hold aren't converted.
 
+## 2026-12-28: reading and writing with Swift's concurrency
+
+`AVAssetImageGenerator.images(for:)`, the readers' providers (samples and metadata, with
+random access) and the writers' receivers (samples, metadata and pixel buffers, with passes)
+are in the Swift overlay, over the Objective-C classes. The file that has them
+(`userland/swift/overlays/AVFoundation/ReadersAndWriters.swift`) is compiled as `AVFoundation`
+over its headers alone, since types nested in Objective-C classes are ambiguous beside the
+SDK's Swift half.
+
+- `supportsRandomAccess` works for every reader output: what is asked for with
+  `resetForReadingTimeRanges:` is read with macOS's marks between and after the ranges, and
+  the reader is done only after `markConfigurationAsFinal`.
+- `performsMultiPassEncodingIfSupported` and the pass calls are there; Finch's encoders do with
+  one pass, so `canPerformMultiplePasses` is NO once writing starts (as for JPEG on macOS;
+  H.264 there takes two).
+- An adaptor's pool gives what its encoder likes best: 420f for JPEG, 420v for H.264.
+
+Differences: `images(for: [])` ends at once (never on macOS); a pixel buffer receiver has a
+pool also when attributes were given; `append` after `cancelWriting` throws (it waits for ever
+there); several ranges at once don't stop the reader now and then. Still open: receivers of
+captions and of tagged pixel buffers.
+
+`avfoundation-async-test` (73 lines) and `avmedia-modes-test` (756) compare both.
+
 ## 2026-12-27: ScreenCaptureKit records
 
 `SCRecordingOutput` writes a stream to MP4 or MOV through `AVAssetWriter`: frames as H.264, sound as

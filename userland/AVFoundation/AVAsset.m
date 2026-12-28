@@ -709,6 +709,8 @@ format_of_key_space(NSString *space)
 }
 
 - (NSURL *)URL { return _URL; }
+/* (only a format reader from outside the system says one) */
+- (NSURL *)sidecarURL { return nil; }
 - (AVAssetResourceLoader *)resourceLoader { return _loader; }
 - (NSURL *)resolvedURL
 {

@@ -72,6 +72,12 @@ block_of(NSData *file, uint64_t offset, size_t size)
     NSMutableArray *_queue;     /* CMSampleBufferRef, prepared */
     __weak AVAssetReader *_reader;
     BOOL _started, _finished, _copies;
+    BOOL _random, _final;       /* ranges can be asked for again; that is over */
+    BOOL _drained, _failing;    /* all that was asked for has been read; what was asked for can't be */
+    BOOL _again, _lastRange;    /* reading what was asked for later; the last range of it */
+    NSMutableArray<NSValue *> *_ranges; /* still to read */
+    BOOL _startedRange;
+    AVFMovie *_startMovie;
 }
 
 - (instancetype)init
@@ -84,10 +90,77 @@ block_of(NSData *file, uint64_t offset, size_t size)
 - (NSString *)mediaType { return nil; }
 - (BOOL)alwaysCopiesSampleData { return _copies; }
 - (void)setAlwaysCopiesSampleData:(BOOL)flag { _copies = flag; }
-- (BOOL)supportsRandomAccess { return NO; }
-- (void)setSupportsRandomAccess:(BOOL)flag {}
-- (void)resetForReadingTimeRanges:(NSArray<NSValue *> *)timeRanges {}
-- (void)markConfigurationAsFinal {}
+- (BOOL)supportsRandomAccess { return _random; }
+- (void)setSupportsRandomAccess:(BOOL)flag
+{
+    if (_started)
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[%@ %@] cannot be called after reading has started", self.class, NSStringFromSelector(_cmd)];
+    _random = flag;
+}
+
+- (void)resetForReadingTimeRanges:(NSArray<NSValue *> *)timeRanges
+{
+    NSString *wrong = nil, *early = nil;
+    if (!timeRanges)
+        wrong = @"invalid parameter not satisfying: timeRanges != nil";
+    CMTime over = kCMTimeNegativeInfinity;
+    for (NSValue *v in timeRanges) {
+        if (wrong)
+            break;
+        if (![v isKindOfClass:NSValue.class])
+            wrong = @"Each entry in timeRanges must be an instance of NSValue";
+        else if (!CMTIME_IS_NUMERIC(v.CMTimeRangeValue.start))
+            wrong = @"Start time of each time range must be numeric - see CMTIME_IS_NUMERIC";
+        else if (CMTimeCompare(v.CMTimeRangeValue.start, over) < 0)
+            wrong = @"Start time of each time range must be greater than or equal to the end time of the previous time range";
+        else
+            over = CMTimeRangeGetEnd(v.CMTimeRangeValue);
+    }
+    if (wrong)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[%@ %@] %@", self.class, NSStringFromSelector(_cmd), wrong];
+    if (!_started)
+        early = @"cannot be called before reading has started";
+    else if (!_drained && _reader.status == AVAssetReaderStatusReading)
+        early = @"cannot be called until all samples have been read (i.e. copyNextSampleBuffer returns NULL)";
+    else if (!_random)
+        early = @"cannot be called without setting supportsRandomAccess to YES";
+    else if (_final)
+        early = @"cannot be called after calling markConfigurationAsFinal";
+    else if (_reader.status == AVAssetReaderStatusFailed)
+        early = @"cannot be called after the asset reader has entered a failure state";
+    if (early)
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[%@ %@] %@", self.class, NSStringFromSelector(_cmd), early];
+    _again = YES;
+    _drained = NO;
+    _failing = !timeRanges.count;
+    _ranges = [timeRanges mutableCopy];
+}
+
+- (void)markConfigurationAsFinal
+{
+    _final = YES;
+    if (_drained)
+        [self _finchFinish];
+}
+
+- (void)_finchFinish
+{
+    _finished = YES;
+    [_reader performSelector:@selector(_finchOutputFinished)];
+}
+
+/* The next range that was asked for; NO after the last. */
+- (BOOL)_finchReadNextRange
+{
+    if (!_ranges.count)
+        return NO;
+    CMTimeRange range = _ranges[0].CMTimeRangeValue;
+    [_ranges removeObjectAtIndex:0];
+    _lastRange = !_ranges.count;
+    [self _finchStartWithReader:_reader movie:_startMovie range:range];
+    return _reader.status == AVAssetReaderStatusReading;
+}
+
 - (BOOL)_finchFinished { return _finished || !_started; }
 - (BOOL)_finchHasStarted { return _started; }
 - (AVAssetReader *)_finchReader { return _reader; }
@@ -100,6 +173,7 @@ block_of(NSData *file, uint64_t offset, size_t size)
 - (void)_finchStartWithReader:(AVAssetReader *)reader movie:(AVFMovie *)movie range:(CMTimeRange)range
 {
     _reader = reader;
+    _startMovie = movie;
     _started = YES;
     _queue = [NSMutableArray array];
 }
@@ -110,14 +184,29 @@ block_of(NSData *file, uint64_t offset, size_t size)
 - (CMSampleBufferRef)copyNextSampleBuffer
 {
     AVAssetReader *r = _reader;
-    if (!_started || _finished || !r || r.status != AVAssetReaderStatusReading)
+    if (!_started || _finished || _drained || !r || r.status != AVAssetReaderStatusReading)
         return NULL;
-    while (![_queue count])
-        if (![self _finchFill]) {
-            _finished = YES;
-            [r performSelector:@selector(_finchOutputFinished)];
-            return NULL;
+    if (_failing) {
+        [r performSelector:@selector(_finchFailWithError:) withObject:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12405 userInfo:nil])];
+        return NULL;
+    }
+    while (![_queue count] || (_again && !_startedRange))
+        if (_again && !_startedRange) {
+            _startedRange = [self _finchReadNextRange];
+            if (!_startedRange)
+                break;
+        } else if (![self _finchFill]) {
+            _startedRange = NO;
+            if (!_again || !_ranges.count)
+                break;
         }
+    if (![_queue count]) {
+        _startedRange = NO;
+        _drained = YES;
+        if (!_random || _final)
+            [self _finchFinish];
+        return NULL;
+    }
     CMSampleBufferRef sb = (__bridge_retained CMSampleBufferRef)_queue[0];
     [_queue removeObjectAtIndex:0];
     return sb;
@@ -150,6 +239,8 @@ media_time(AVFTrack *t, int64_t value)
     AudioStreamBasicDescription _outFormat;
     CMAudioFormatDescriptionRef _outDesc;
     int64_t _audioFrame, _audioEnd, _batchStart;
+    BOOL _nothing;                          /* a range of no length */
+    BOOL _resumes, _resets;                 /* the next sample is the first of the last range, or of any, asked for later */
     BOOL _asStored;                         /* the samples come out as they are, no more at a time than when stored */
     NSMutableData *_frames;
 }
@@ -197,6 +288,16 @@ media_time(AVFTrack *t, int64_t value)
 - (void)_finchStartWithReader:(AVAssetReader *)reader movie:(AVFMovie *)movie range:(CMTimeRange)range
 {
     [super _finchStartWithReader:reader movie:movie range:range];
+    _segment = _next = _last = 0;
+    _phase = 0;
+    _ended = _asStored = NO;
+    _sound = nil;
+    if (_converter)
+        AudioConverterDispose(_converter);
+    _converter = NULL;
+    if (_outDesc)
+        CFRelease(_outDesc);
+    _outDesc = NULL;
     _likeVideo = ![_ftrack.mediaType isEqualToString:AVMediaTypeAudio];
     _video = [_ftrack.mediaType isEqualToString:AVMediaTypeVideo];
     _range = range;
@@ -219,6 +320,14 @@ media_time(AVFTrack *t, int64_t value)
         last->target.duration = CMTimeAdd(last->target.duration, more);
     }
     _segments = AVFSegmentsInRange(segments, range);
+    _nothing = _again && !CMTIME_IS_INDEFINITE(range.duration) && CMTimeCompare(range.duration, kCMTimeZero) == 0;
+    _resets = _again;
+    _resumes = _again && _lastRange;
+    _queuedAny = _again && !_likeVideo;
+    if (_resumes && !_settings && (!_likeVideo || (!_segments.count && !_nothing))) {
+        [self _finchQueueMarker:kCMSampleBufferAttachmentKey_ResumeOutput value:(__bridge CFTypeRef)@0 at:_likeVideo ? range.start : kCMTimeInvalid];
+        _resumes = NO;
+    }
     if (_settings && !_video)
         [self _finchSetUpConverter];
 }
@@ -350,7 +459,10 @@ displayed(AVFSegment *s, const AVFSample *sample)
     }
     if (!_queuedAny)
         [self _finchSetAttachment:kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding on:buffer];
-    if (shown) {
+    if (_resumes)
+        CMSetAttachment(buffer, kCMSampleBufferAttachmentKey_ResumeOutput, (__bridge CFNumberRef)@0, kCMAttachmentMode_ShouldPropagate);
+    _resumes = NO;
+    if (shown && !_again) { /* (what's asked for later is given whole) */
         CMTime before = CMTimeSubtract(segment->source.start, pts);
         CMTime after = CMTimeSubtract(CMTimeAdd(pts, timing.duration), CMTimeRangeGetEnd(segment->source));
         if (CMTimeCompare(before, kCMTimeZero) > 0)
@@ -358,7 +470,7 @@ displayed(AVFSegment *s, const AVFSample *sample)
         if (CMTimeCompare(after, kCMTimeZero) > 0)
             set_time(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, after);
     }
-    CMTime out = output_time(segment, pts);
+    CMTime out = _again && segment.speed == 1 ? CMTimeAdd(pts, CMTimeSubtract(segment->target.start, segment->source.start)) : output_time(segment, pts);
     if (CMTimeCompare(out, pts) != 0)
         CMSampleBufferSetOutputPresentationTimeStamp(buffer, out);
     if (CMTimeCompare(segment->source.duration, segment->target.duration) != 0) {
@@ -523,6 +635,12 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     _next += n;
     if (!buffer)
         return;
+    if (_resets) {
+        [self _finchSetAttachment:kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding on:buffer];
+        if (_afterGap)
+            [self _finchSetAttachment:kCMSampleBufferAttachmentKey_FillDiscontinuitiesWithSilence on:buffer];
+    }
+    _resets = NO;
     double speed = segment.speed;
     if (speed != 1)
         CMSetAttachment(buffer, kCMSampleBufferAttachmentKey_SpeedMultiplier, (__bridge CFNumberRef)@(speed), kCMAttachmentMode_ShouldPropagate);
@@ -597,10 +715,23 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     if (_ended)
         return NO;
     _ended = YES;
+    if (_nothing) {
+        [self _finchQueueMarker:_likeVideo ? CFSTR("EditBoundary") : kCMSampleBufferAttachmentKey_DrainAfterDecoding value:kCFBooleanTrue at:_likeVideo ? _range.start : kCMTimeInvalid];
+        return YES;
+    }
     AVFTrack *whole = _segments.count == 1 && _wholeAsset ? _segments[0]->track : nil;
     if (whole && whole->soundFile && !whole->endsEmpty)
         return NO;
     CMTime end = [self _finchEnd];
+    if (_random && (!_again || _lastRange)) {
+        /* what was asked for has an end only where the track has one; more may be asked for */
+        if (![self _finchGoesPastEnd])
+            return NO;
+        [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:CMTimeMaximum(CMTimeRangeGetEnd(_ftrack.timeRange), _range.start)];
+        _afterGap = YES;
+        return YES;
+    }
+    _afterGap = YES;
     if (_likeVideo) {
         NSDictionary *note = @{
             @"StartPresentationTimesStamp" : (__bridge_transfer NSDictionary *)CMTimeCopyAsDictionary(end, NULL),
@@ -655,6 +786,20 @@ black_picture(CGSize size, OSType format)
     return out;
 }
 
+- (CVPixelBufferRef)_finchCopyBlack CF_RETURNS_RETAINED
+{
+    id format = _settings[(id)kCVPixelBufferPixelFormatTypeKey];
+    if ([format isKindOfClass:NSArray.class])
+        format = [format firstObject];
+    return black_picture(_ftrack.naturalSize, format ? [format unsignedIntValue] : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+}
+
+/* Whether the last of what is read, when more can be asked for, goes on after the track. */
+- (BOOL)_finchGoesPastEnd
+{
+    return _random && (!_again || _lastRange) && !_nothing && CMTimeCompare(CMTimeRangeGetEnd(_range), CMTimeRangeGetEnd(_ftrack.timeRange)) > 0;
+}
+
 - (BOOL)_finchFillDecodedVideo
 {
     while (_segment < _segments.count) {
@@ -662,10 +807,7 @@ black_picture(CGSize size, OSType format)
         CVPixelBufferRef picture = NULL;
         CMTime time = s->target.start;
         if (s->empty) {
-            id format = _settings[(id)kCVPixelBufferPixelFormatTypeKey];
-            if ([format isKindOfClass:NSArray.class])
-                format = [format firstObject];
-            picture = black_picture(_ftrack.naturalSize, format ? [format unsignedIntValue] : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+            picture = [self _finchCopyBlack];
             _segment++;
             if (!picture)
                 continue;
@@ -706,7 +848,14 @@ black_picture(CGSize size, OSType format)
             return YES;
         }
     }
-    return NO;
+    CVPixelBufferRef after = !_ended && [self _finchGoesPastEnd] ? [self _finchCopyBlack] : NULL;
+    _ended = YES;
+    if (!after)
+        return NO;
+    CMSampleBufferRef buffer = picture_buffer(after, CMTimeMaximum(CMTimeRangeGetEnd(_ftrack.timeRange), _range.start));
+    CVPixelBufferRelease(after);
+    [_queue addObject:(__bridge_transfer id)buffer];
+    return YES;
 }
 
 #pragma mark Decoded audio
@@ -1073,6 +1222,7 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
         return;
     }
     _start = range.start;
+    _frame = 0;
     _end = reader.asset.duration;
     if (!CMTIME_IS_POSITIVE_INFINITY(range.duration))
         _end = CMTimeMinimum(_end, CMTimeRangeGetEnd(range));

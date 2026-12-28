@@ -92,6 +92,11 @@ fitted(CGImageRef im, CGSize max, CGAffineTransform transform, BOOL turn)
 
 - (CGImageRef)copyCGImageAtTime:(CMTime)requestedTime actualTime:(CMTime *)actualTime error:(NSError **)outError
 {
+    if (!CMTIME_IS_NUMERIC(requestedTime)) {
+        if (outError)
+            *outError = AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12433 userInfo:nil]);
+        return NULL;
+    }
     @synchronized(self) {
         NSError *error = nil;
         AVAssetTrack *track = _ftrack ?: [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;

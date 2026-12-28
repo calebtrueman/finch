@@ -129,7 +129,7 @@ $(OUT)/finch-contacts-search-links-swift-test: contacts-search-links-swift-test.
 	    -framework CoreSpotlight -framework Foundation
 	codesign -f -s - -i org.finch.test.contacts-search-links-swift $@
 
-all: $(OUT)/finch-avfoundation-overlay-test
+all: $(OUT)/finch-avfoundation-overlay-test $(OUT)/finch-avfoundation-async-test $(OUT)/finch-avmedia-modes-test
 
 # The umbrella's vDSP, vImage, vForce, BLAS and LAPACK calls, compared with Apple's.
 $(OUT)/finch-accelerate-test: accelerate-test.c
@@ -2422,6 +2422,13 @@ $(OUT)/finch-avfoundation-overlay-test: avfoundation-overlay-test.swift avfounda
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -import-objc-header avfoundation-overlay-test.h -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreGraphics -framework ImageIO
 	codesign -f -s - -i org.finch.test.avfoundation-overlay $@
+$(OUT)/finch-avfoundation-async-test: avfoundation-async-test.swift avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -import-objc-header avfoundation-overlay-test.h -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO
+	codesign -f -s - -i org.finch.test.avfoundation-async $@
+$(OUT)/finch-avmedia-modes-test: avmedia-modes-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
 $(OUT)/finch-avreader-test: avreader-test.m avmovie.h avframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo

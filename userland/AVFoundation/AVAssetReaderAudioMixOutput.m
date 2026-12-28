@@ -190,6 +190,7 @@
         return;
     _finchFormat = AVFLinearPCMFormat(_finchAudioSettings ?: @{AVLinearPCMIsFloatKey : @YES}, source->mSampleRate, source->mChannelsPerFrame);
     _finchStart = range.start;
+    _finchPosition = 0;
     _finchSounds = [NSMutableArray array];
     for (AVAssetTrack *track in _finchAudioTracks) {
         AVAudioTimePitchAlgorithm algorithm = _finchPitchAlgorithm;

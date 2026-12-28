@@ -275,14 +275,16 @@ overlay QuickLookUI 1018.5.5 1 "${HERE}"/QuickLookUI/*.swift "${FINCH_LINK[@]}" 
 # source in overlays/AVFoundation is Finch-written and calls Finch's ObjC APIs.
 # (Finch's frameworks are on the link path only: their headerless runtime
 # images would hide the SDK headers the compile imports.)
+# The files that declare types are compiled as AVFoundation itself, over its
+# headers alone: beside the SDK's Swift half their names would be ambiguous.
 if [[ "${ONLY}" == "  " || "${ONLY}" == *" AVFoundation "* ]]; then
-    mkdir -p "${OBJ}/AVFoundation-values"
+    mkdir -p "${OBJ}/AVFoundation-types"
     "${SWIFTC}" "${SWIFTFLAGS[@]}" -emit-object -wmo -module-name AVFoundation -no-verify-emitted-module-interface \
-        "${HERE}/AVFoundation/TimeValues.swift" -o "${OBJ}/AVFoundation-values/TimeValues.o"
+        -import-underlying-module "${HERE}/AVFoundation/TimeValues.swift" "${HERE}/AVFoundation/ReadersAndWriters.swift" -o "${OBJ}/AVFoundation-types/types.o"
 fi
-overlay AVFoundation 2410.24.5.1 1 "${HERE}/AVFoundation/AVFoundation.swift" "${OBJ}/AVFoundation-values/TimeValues.o" \
+overlay AVFoundation 2410.24.5.1 1 "${HERE}/AVFoundation/AVFoundation.swift" "${OBJ}/AVFoundation-types/types.o" \
     -Xlinker -F"${ROOT}/System/Library/Frameworks" -framework AVFoundation -framework Foundation \
-    -framework CoreMedia -framework CoreGraphics "${WEAK_FOUNDATION[@]}"
+    -framework CoreMedia -framework CoreVideo -framework CoreGraphics "${WEAK_FOUNDATION[@]}"
 
 # --- Darwin: libswiftDarwin and the _DarwinFoundation1-3 libraries it
 # re-exports (Apple's SDK splits the C library into those clang modules),

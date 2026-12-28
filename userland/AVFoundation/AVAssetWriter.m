@@ -322,6 +322,11 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     return out;
 }
 
+@implementation AVAssetWriterInputPassDescription
+- (instancetype)_finchInit { return [super init]; }
+- (NSArray<NSValue *> *)sourceTimeRanges { return @[ [NSValue valueWithCMTimeRange:CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity)] ]; }
+@end
+
 /* What the media of a track is called. */
 typedef struct {
     uint32_t media;
@@ -371,6 +376,10 @@ generic_media_header(uint32_t handler, BOOL quickTime)
     return boxes('gmhd', parts);
 }
 
+@interface AVAssetWriterInputPassDescription (Finch)
+- (instancetype)_finchInit;
+@end
+
 @implementation AVAssetWriterInput {
     AVMediaType _ftype;
     NSDictionary *_fsettings;
@@ -403,6 +412,10 @@ generic_media_header(uint32_t handler, BOOL quickTime)
     int64_t _base, _next;               /* where the piece of stored media being written starts, and where the next can */
     CMTime _pieceTime, _pieceDecodeTime, _decodeStart, _lastTime;
     BOOL _newPiece, _outOfOrder;
+    BOOL _asksForPasses, _passed;       /* passed: the one pass over the media is over */
+    AVAssetWriterInputPassDescription *_pass;
+    dispatch_queue_t _passQueue;
+    dispatch_block_t _passBlock;
     CMTime _audioOut, _audioMedia;      /* where the last stored audio ended */
 
     AudioConverterRef _converter, _toFloat;
@@ -484,7 +497,7 @@ generic_media_header(uint32_t handler, BOOL quickTime)
 - (AVMediaType)mediaType { return _ftype; }
 - (NSDictionary *)outputSettings { return _fsettings; }
 - (CMFormatDescriptionRef)sourceFormatHint { return _hint; }
-- (BOOL)isReadyForMoreMediaData { return _ready && !_finished; }
+- (BOOL)isReadyForMoreMediaData { return _ready && !_finished && !_passed; }
 - (BOOL)expectsMediaDataInRealTime { return _realTime; }
 - (void)setExpectsMediaDataInRealTime:(BOOL)flag { _realTime = flag; }
 - (CMTimeScale)mediaTimeScale { return _timescale; }
@@ -513,8 +526,44 @@ generic_media_header(uint32_t handler, BOOL quickTime)
 - (BOOL)marksOutputTrackAsEnabled { return _fenabled; }
 - (NSString *)extendedLanguageTag { return _fextendedLanguageTag; }
 - (void)setExtendedLanguageTag:(NSString *)tag { _fextendedLanguageTag = [tag copy]; }
-- (BOOL)performsMultiPassEncodingIfSupported { return NO; }
-- (BOOL)canPerformMultiplePasses { return NO; }
+
+/* Passes: Finch's encoders do with one, over everything. */
+- (BOOL)performsMultiPassEncodingIfSupported { return _asksForPasses; }
+- (void)setPerformsMultiPassEncodingIfSupported:(BOOL)performs
+{
+    if (_fwriter && _fwriter.status != AVAssetWriterStatusUnknown)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriterInput setPerformsMultiPassEncodingIfSupported:] Cannot call method when status is %ld", (long)_fwriter.status];
+    _asksForPasses = performs;
+}
+/* (as asked for until writing starts, when it is known) */
+- (BOOL)canPerformMultiplePasses { return _asksForPasses && !_pass && !_passed; }
+- (AVAssetWriterInputPassDescription *)currentPassDescription { return _pass; }
+
+- (void)respondToEachPassDescriptionOnQueue:(dispatch_queue_t)queue usingBlock:(dispatch_block_t)block
+{
+    if (!_pass && !_passed)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriterInput respondToEachPassDescriptionOnQueue:usingBlock:] cannot be called before attaching to an instance of AVAssetWriter and "
+                           @"calling -startWriting on this attached asset writer"];
+    _passQueue = queue;
+    _passBlock = [block copy];
+    dispatch_async(queue, _passBlock);
+}
+
+- (void)markCurrentPassAsFinished
+{
+    if (!_pass && !_passed)
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriterInput markCurrentPassAsFinished] Cannot call method when status is 0"];
+    [self willChangeValueForKey:@"readyForMoreMediaData"];
+    [self willChangeValueForKey:@"currentPassDescription"];
+    _passed = YES;
+    _pass = nil;
+    [self didChangeValueForKey:@"currentPassDescription"];
+    [self didChangeValueForKey:@"readyForMoreMediaData"];
+    if (_passBlock)
+        dispatch_async(_passQueue, _passBlock);
+}
 - (BOOL)_finchFinished { return _finished; }
 - (BOOL)_finchOutOfOrder { return _outOfOrder; }
 - (AVAssetWriter *)_finchWriter { return _fwriter; }
@@ -534,6 +583,7 @@ generic_media_header(uint32_t handler, BOOL quickTime)
     _fwriter = writer;
     [self willChangeValueForKey:@"readyForMoreMediaData"];
     _ready = YES;
+    _pass = [[AVAssetWriterInputPassDescription alloc] _finchInit];
     [self didChangeValueForKey:@"readyForMoreMediaData"];
 }
 
@@ -2008,8 +2058,14 @@ by_time(const void *a, const void *b)
 {
     if (!_fpool && _finput.readyForMoreMediaData) {
         NSMutableDictionary *a = [NSMutableDictionary dictionaryWithDictionary:_fattributes ?: @{}];
+        /* (what its encoder likes best, when nothing is said) */
+        NSString *codec = _finput.outputSettings[AVVideoCodecKey];
         if (!a[(id)kCVPixelBufferPixelFormatTypeKey])
-            a[(id)kCVPixelBufferPixelFormatTypeKey] = @(kCVPixelFormatType_32BGRA);
+            a[(id)kCVPixelBufferPixelFormatTypeKey] = @([codec isEqualToString:AVVideoCodecTypeJPEG]  ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                                                        : [codec isEqualToString:AVVideoCodecTypeH264] ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                                                                                                       : kCVPixelFormatType_32BGRA);
+        if (!a[(id)kCVPixelBufferIOSurfacePropertiesKey])
+            a[(id)kCVPixelBufferIOSurfacePropertiesKey] = @{};
         if (!a[(id)kCVPixelBufferWidthKey] && _finput.outputSettings[AVVideoWidthKey])
             a[(id)kCVPixelBufferWidthKey] = _finput.outputSettings[AVVideoWidthKey];
         if (!a[(id)kCVPixelBufferHeightKey] && _finput.outputSettings[AVVideoHeightKey])
