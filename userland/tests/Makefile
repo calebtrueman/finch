@@ -2050,6 +2050,11 @@ all: $(OUT)/finch-directory-enumerator-test
 $(OUT)/finch-directory-enumerator-test: directory-enumerator-test.m
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -o $@ $<
 
+# The Thread Manager's cooperative threads (diff Apple's and Finch's).
+all: $(OUT)/finch-thread-manager-test
+$(OUT)/finch-thread-manager-test: thread-manager-test.c
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreServices
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m

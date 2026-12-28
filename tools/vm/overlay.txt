@@ -591,6 +591,7 @@ build/userland/finch-appleevents-build-test /usr/local/bin/finch-appleevents-bui
 build/userland/finch-collation-keys-test /usr/local/bin/finch-collation-keys-test
 build/userland/finch-file-operations-test /usr/local/bin/finch-file-operations-test
 build/userland/finch-searchkit-test /usr/local/bin/finch-searchkit-test
+build/userland/finch-thread-manager-test /usr/local/bin/finch-thread-manager-test
 build/userland/finch-metadata-query-test /usr/local/bin/finch-metadata-query-test
 build/userland/finch-metadata-query-finch-test /usr/local/bin/finch-metadata-query-finch-test
 build/userland/finch-directory-enumerator-test /usr/local/bin/finch-directory-enumerator-test

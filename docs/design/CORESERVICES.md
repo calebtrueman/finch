@@ -210,3 +210,10 @@ macOS's; `finch-searchkit-test` compares some 930 lines. The differences:
   RTF, Word, OpenDocument). There are no Spotlight importers, so not PDF.
 - Which sentences a summary takes is Finch's own ranking: words that the text
   uses often count, a list of common English words doesn't.
+
+**Threads.** The Thread Manager's threads are pthreads of which one runs at a time, until
+it yields, stops or ends. The order is macOS's: a round goes through the threads as they
+were made and then to the application, a thread asked for with `YieldToThread` takes no
+turn, and a round begins again when the thread whose turn it was has gone. Schedulers,
+switchers, terminators and critical regions are called and obeyed as there
+(`thread-manager-test`). A pool of threads is accepted and makes none in advance.
