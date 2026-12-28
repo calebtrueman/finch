@@ -25,7 +25,7 @@ flowchart TB
     subgraph L6["Apps"]
         direction TB
         macapps["Mac apps,<br/>unmodified"]:::app
-        shell["Fieldwork desktop:<br/>login window, the Rail,<br/>the Instrument Bar"]:::finch
+        shell["Fieldwork desktop:<br/>login window, the Rail,<br/>the Instrument Bar, Files"]:::finch
     end
     subgraph L5["App frameworks"]
         direction TB
@@ -276,6 +276,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Apple's apps: Calculator, TextEdit, Stickies, Terminal, Grapher, Script Editor, Console and more | macOS, for testing | Run sandboxed in the VM on Finch's frameworks ([which ones](APPS.md)) |
 | Window server (finch-windowserver, SkyLight) | Finch, Skia | Windows over shared memory, two frames each so none is torn; pointer, input, window capture; passes layers and surfaces between processes ([design](design/WINDOWSERVER.md)) |
 | Login window (LoginWindow) | Finch | First account, login, lock, log out, restart, shut down ([design](design/FIELDWORK.md#logging-in)) |
+| Files | Finch | The file manager: lists, icons, copying with progress, the Trash, search, Quick Look ([design](design/FIELDWORK.md)) |
 | The Rail, the Instrument Bar (InstrumentBar) | Finch | Running and pinned apps, workbenches; launcher, menus, network, battery, clock ([design](design/FIELDWORK.md)) |
 
 ### Interface and drawing

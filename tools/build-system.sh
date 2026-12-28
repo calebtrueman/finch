@@ -188,6 +188,7 @@ steps=(
     "Cocoa|userland/Cocoa/build.sh"
     # The desktop's own processes (docs/design/FIELDWORK.md)
     "Rail|userland/shell/Rail/build.sh"
+    "Files|userland/shell/Files/build.sh"
     "InstrumentBar|userland/shell/InstrumentBar/build.sh"
     "LoginWindow|userland/shell/LoginWindow/build.sh"
     # OSAnalytics (private): diagnostic reports; ConsoleKit (private): what Console is built on

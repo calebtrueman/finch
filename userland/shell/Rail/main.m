@@ -475,7 +475,7 @@ pinned_paths(void)
     if (pins) /* (none, if the user unpinned them all) */
         return pins;
     NSMutableArray *found = [NSMutableArray array];
-    for (NSString *name in @[ @"Finder", @"TextEdit", @"Terminal", @"Calculator", @"Image Capture", @"Stickies" ])
+    for (NSString *name in @[ @"Files", @"TextEdit", @"Terminal", @"Calculator", @"Image Capture", @"Stickies" ])
         for (NSString *dir in @[ @"/Applications", @"/System/Applications", @"/System/Applications/Utilities",
                                  @"/System/Library/CoreServices" ]) {
             NSString *p = [[dir stringByAppendingPathComponent:name] stringByAppendingPathExtension:@"app"];

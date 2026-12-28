@@ -1,0 +1,51 @@
+-- opening a folder
+a folder is opened: 1
+its window: 1
+then: Files is active
+-- going into folders, and opening files
+a double click goes into the folder: 1
+Command-Up goes back out: 1
+where it came from is selected, and Command-Down goes in again: 1
+Command-[ goes back: 1
+its default app opens a file: minutes.finchnote
+-- renaming
+alpha.txt is agenda.txt: 1, alpha.txt is gone: 1, it says: alpha
+undone: 1 1
+redone: 1 1
+Escape leaves it: 1 1
+a name that is taken: says so 1, and both are as they were: alpha, beta
+-- a new folder, and moving
+a new folder is named at once: 1 1
+beta.txt is dragged into it: 1 1
+undone: 1 1
+with Option it's copied: 1 1
+three are dragged together: 1 1 1
+and are back with one undo: 1 1 1
+-- copying
+a name that is taken is asked about: 1
+both are kept: 1, beta and a newer beta
+a duplicate: 1
+-- the Trash
+Command-Backspace: 1 1
+undone: 1 1
+emptying it is asked about: 1, and Escape empties nothing: 1
+then it's empty: 1
+-- looking
+a file two folders down is found, and duplicated where it is: 1
+Get Info: 1 plan.txt Info
+-- for other apps
+a file is revealed: its folder is shown 1, and it is what's selected: 1
+a file that isn't there: 0
+a folder without a file: 1, its window: 1
+-- work that takes time
+a copy grows under another name: 1 1
+and has its own when it's whole: 1, 134217728 bytes, none left over: 1
+one that is stopped leaves nothing: 1 1
+-- putting back, places, Quick Look
+the Trash is shown: 1
+in it Command-Backspace puts back: 1 1
+dropped on a place: 1 1
+Space looks into a file: 1
+and again closes it: 1
+-- icons
+the arrow keys choose, and Command-Down opens: 1

@@ -245,6 +245,55 @@ then replaces itself with a fresh one (`exec`) that never had it. It writes no c
 logs a refusal with the uid only. While any password field has the keyboard, secure event
 input is on (`WINDOWSERVER.md`, "Secure input").
 
+## Files
+
+The file manager is **Files** (`userland/shell/Files`, `org.finch.Files`), an ordinary AppKit app that
+uses only what any app could. It opens with one window on the user's home; the Rail has it first.
+
+```
++--------------------------------------------------------------+
+| x - +  <  >   Projects                 [icons|list] (search) |
++-----------+--------------------------------------------------+
+| PLACES    |  Name              Modified        Size   Kind   |
+| Home      |  Drawings          Today, 14:02    --     Folder |
+| Documents |  notes.txt         Yesterday       4 KB   Text   |
+| Downloads |                                                  |
+| VOLUMES   |                                                  |
+| Finch     |                                                  |
+| Trash     |                                                  |
++-----------+--------------------------------------------------+
+| Home / Documents / Projects           12 ITEMS   41 GB FREE  |
++--------------------------------------------------------------+
+```
+
+- **One window, one folder.** Opening a folder goes into it; back, forward and up retrace the way.
+  With Command down it opens in a window of its own.
+- **Places** are Home and the usual folders in it, Applications, the volumes, and the Trash. What is
+  dropped on a place goes there.
+- **The foot** says where one is, each folder on the way a button and a place to drop things, and
+  counts what is shown and what is selected, in the technical face.
+- **Two views**: a list, sorted by any column, and icons, with previews of pictures and documents.
+  Names are shown whole, with their extensions; an app's is without.
+- **Nothing is lost.** Moving, copying, renaming, making a folder and putting in the Trash can all
+  be undone. An item that is replaced goes to the Trash rather than away. Only emptying the Trash is
+  final, and it asks. What is in the Trash remembers where it was (Put Back, or Command-Backspace there).
+- **Dragging** moves within a volume and copies to another; Option copies, Command moves, as on macOS.
+- **Work that takes time** (a copy, a move to another volume) is one line above the foot: what, how far, and
+  a button that stops it. The window stays usable. A stopped copy leaves no half of a file behind. A name that
+  is taken is asked about: Replace, Keep Both, Skip or Stop, for this one or for all.
+- **Searching** looks for names in the folder and all below it, as one types, and shows where
+  each was found. Escape goes back to the folder.
+- **Get Info** is a small window per item: kind, size (a folder's is counted), where, dates, owner,
+  permissions, what opens it.
+- **Quick Look** (Space) follows the selection.
+- **The keyboard does everything**: Return renames and Command-Down opens, as on macOS, whose other
+  shortcuts it keeps. Tab goes from the places to the items, and what has the keyboard has an accent ring.
+
+Other apps reach it by what macOS has for that: `NSWorkspace`'s `openURL:` of a folder and
+`selectFile:inFileViewerRootedAtPath:` / `activateFileViewerSelectingURLs:`, and `open -R`. Files is the
+default app for folders, and hears of items to reveal by the Apple event Finder has for it
+(`misc`/`mvis`). The global default `NSFileViewer` names another file viewer, as on macOS.
+
 ## Workbenches
 
 Workbenches are virtual desktops treated as named, persistent environments:
@@ -348,8 +397,9 @@ without touching the compatibility stack.
    mark.
 4. The Instrument Bar (today's menu bar, rebuilt).
 5. The Rail, a shell process.
-6. Workbenches.
-7. Icons and the mascot.
+6. Files, the file manager.
+7. Workbenches.
+8. Icons and the mascot.
 
 ## Status
 
@@ -413,6 +463,15 @@ without touching the compatibility stack.
   Q, and follow a change of layout. Open: Finch has only the U.S. layout yet, so no other is
   tested; the lock before sleep hasn't been seen, as nothing sleeps in the VM or on the host's
   headless server.
+- 2026-12-27: Files, first version (`filemanager-test`, in a home of the test's own): both views,
+  places, opening, new folders, renaming, moving and copying by drag and by copy and paste, duplicating, the
+  Trash, undo, searching by name, Get Info, Quick Look, and showing files for other apps. For it AppKit's icons of files are
+  drawn in Fieldwork's colours (`IconServices/FinchIconArt.h`), a unified toolbar holds the window's
+  controls and title in one band, and tables and collections select and drag several items as on
+  macOS. Open: searching inside files, tags, tabs, Go to Folder, choosing the default app, ejecting a
+  volume, items on the desktop itself, a Trash per volume; what a copy leaves when Files is killed in
+  the middle of it; apps that ask for `com.apple.finder` by name don't find Files; the icons are the same by day
+  and night.
 - 2026-12-27: the login window (`loginwindow-test`, over accounts of the test's own), and with it
   a session of launchd's for the Rail and the bar, `gui/<uid>` (`SERVICES.md`). Open: pictures of
   people; a hint after wrong passwords;

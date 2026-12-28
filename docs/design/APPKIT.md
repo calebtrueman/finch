@@ -528,11 +528,11 @@ draws (`userland/tests/app-test.c`).
   prints the same against Apple's AppKit and Finch's on the
   host and in the VM; `finch-appkit-tables-window-test` clicks, Shift- and Command-clicks, arrows, sorts, resizes,
   edits, expands and selects through the window server and samples the drawing (compare with
-  `appkit-tables-window-test.expected`). Not yet: drag and drop (sources, destinations, gaps, reordering
-  rows and columns by dragging), column autosave, floating group rows, automatic row heights,
+  `appkit-tables-window-test.expected`). Drag and drop followed (`NSTableViewDragging.m`,
+  `NSCollectionViewDragging.m`; December 27 below). Not yet: reordering columns by dragging, column autosave, floating group rows, automatic row heights,
   hidden rows, table animations, Apple's half-point
   rounding of uniformly autoresized columns and of grid items, the grid layout's switch to sideways
-  scrolling when rows overflow, collection view drag and drop and section collapsing.
+  scrolling when rows overflow, and section collapsing.
 - 2026-10-09: full-size content windows (`NSWindowStyleMaskFullSizeContentView`, as Image Capture's):
   the content fills the frame and Finch's title bar and toolbar row are drawn over it by an overlay
   view (`FinchTitlebarView`), honouring `titlebarAppearsTransparent` and `titleVisibility`;
@@ -1002,3 +1002,14 @@ draws (`userland/tests/app-test.c`).
   is looked at, and only its plain text (its file, for the content type); anything else gives
   Apple's error, an empty pasteboard gives nothing, and a number is whatever the text starts
   with. Every pattern is detected (since 2026-12-27; how is in SMALL-FRAMEWORKS.md). Test: `finch-pasteboard-detection-test`, against Apple's.
+- 2026-12-27: what a file manager needs of AppKit (Files, [FIELDWORK.md](FIELDWORK.md)). A press on one of
+  several selected rows or items leaves them selected, so that they can be dragged together, and
+  selects that one alone if they aren't. Collection views have the arrow keys (extending with Shift) and
+  the rubber band. In a drag Option, Control and Command narrow what the source allows, unless it
+  says otherwise. A menu item's Backspace is the typed Delete key, and Shift tells apart items
+  whose key has no upper case. Template images take the colour of the text beside them, and labels
+  and templates in a selected row that of the selection. A unified toolbar holds the window controls
+  and the title in its band. `NSWorkspace` reveals files through Launch Services. The icons are
+  Fieldwork's (`IconServices/FinchIconArt.h`). View-based tables no longer draw for ever: they
+  tile before drawing only when a size has changed (`appkit-tables-window-test` counts). Tests:
+  `finch-filemanager-test` through Files on the window server.

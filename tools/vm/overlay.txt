@@ -169,6 +169,8 @@ userland/tests/system-display-test.expected /usr/local/share/finch/system-displa
 build/userland/finch-login-driver /usr/local/bin/finch-login-driver
 build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
 userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected
+build/userland/finch-filemanager-test /usr/local/bin/finch-filemanager-test
+userland/tests/filemanager-test.expected /usr/local/share/finch/filemanager-test.expected
 build/userland/finch-rail-test /usr/local/bin/finch-rail-test
 userland/tests/rail-test.expected /usr/local/share/finch/rail-test.expected
 build/userland/nib-test.nib /usr/local/share/finch/nib-test.nib

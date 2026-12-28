@@ -35,7 +35,7 @@ haven't been started. As of 2026-12-28:
   ([which](docs/APPS.md)).
 - **Pages show in WebKit**, built from Apple's source, so far from local servers.
 
-**Being worked on:** the missing frameworks, ordinary web sites, a file manager, Electron apps.
+**Being worked on:** the missing frameworks, ordinary web sites, Electron apps.
 **After that:** drivers for the M4 and an installer that needs no macOS. The
 [roadmap](docs/ROADMAP.md) has the whole way to 1.0, and the [stack](docs/STACK.md) shows
 how the system fits together.
