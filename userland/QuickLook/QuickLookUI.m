@@ -343,6 +343,15 @@ static QLPreviewPanel *sharedPanel;
 
 - (void)_close:(id)sender { [self close]; }
 
+/* The panel's keys are its own, whatever in the preview could take the keyboard (a text does). */
+- (void)sendEvent:(NSEvent *)e
+{
+    if (e.type == NSEventTypeKeyDown && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)))
+        [self keyDown:e];
+    else
+        [super sendEvent:e];
+}
+
 - (void)keyDown:(NSEvent *)e
 {
     id d = self.delegate;
