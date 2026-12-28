@@ -24,7 +24,7 @@
 [window server](design/WINDOWSERVER.md) · [its display and input](design/WINDOWSERVER-DISPLAY.md) ·
 [AppKit](design/APPKIT.md) · [SwiftUI](design/SWIFTUI.md) · [Combine](design/COMBINE.md) ·
 [CoreGraphics, CoreText, ImageIO](design/COREGRAPHICS.md) · [QuartzCore](design/QUARTZCORE.md) ·
-[Metal](design/METAL.md) · [OpenGL](design/OPENGL.md) · [SpriteKit](design/SPRITEKIT.md) ·
+[Metal](design/METAL.md) · [OpenGL](design/OPENGL.md) · [SpriteKit](design/SPRITEKIT.md) · [SceneKit](design/SCENEKIT.md) ·
 [PDFKit](design/PDFKIT.md) · [asset catalogs](design/ASSETS.md)
 
 **Media and web:** [media](design/MEDIA.md) · [audio server](design/AUDIO.md) ·

@@ -1,0 +1,49 @@
+# SceneKit
+
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: a design; nothing is built yet.** Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+
+## Parts, in order
+
+Each part ends with tests that run on Apple's framework and on Finch's and are compared.
+
+1. **Scene graph.** Nodes, transforms (matrix, position, Euler angles, quaternion, pivot and which of them wins), hierarchy, categories, cloning, bounding boxes and spheres, conversions, scenes and their attributes, constraints as objects, transactions, archives of all of these.
+2. **Geometry.** Sources and elements, the parametric shapes with macOS's vertices in macOS's order, extruded paths, text, levels of detail, subdivision, morphers and skinners.
+3. **Materials, lights and cameras** as objects: every property, its default, its animation keys, and the camera's projection.
+4. **Animation.** Actions (the SpriteKit ones' machinery, `SKAction`, serves), Core Animation's animations on key paths, `SCNAnimation` and its players, implicit animation in transactions, constraints when they act.
+5. **Files, own formats.** `.scn` (a keyed archive, so parts 1 to 4 give it), `.scnp`, scene catalogs, and `.dae`, read with libxml2.
+6. **Renderer** (below): `SCNRenderer`, `SCNView`, `SCNLayer`, snapshots, hit tests, `SCNProgram`, shader modifiers, techniques, shadows, particles, post effects.
+7. **Physics** (below): bodies, shapes, joints, vehicles, fields, contacts, ray and sweep tests.
+8. **ModelIO bridge** and the Swift overlay. macOS's SceneKit reads `.usdz`, `.obj`, `.stl`, `.ply` and `.abc` through ModelIO, which Finch doesn't have (688 items). It's a framework of its own; until it's there SceneKit says that it can't read those files.
+
+Audio (`SCNAudioSource`, `SCNAudioPlayer`) comes with part 4, over AVFAudio's environment node as far as Finch has it.
+
+## Rendering: Metal, not a second rasterizer
+
+The API is made of Metal. Apps give SceneKit fragments of Metal source (`shaderModifiers`), whole Metal functions (`SCNProgram`, `SCNTechnique`), and draw into its passes (`currentRenderCommandEncoder`, `renderWithViewport:commandBuffer:passDescriptor:`). A renderer without Metal could do none of that, and would have to be thrown away when Finch drives the GPU.
+
+Finch's software Metal device is fast enough for it. Measured on the M4 while other work was running, one triangle over all of 1280×800, a texture and two lights, per frame:
+
+| Fragment function | CPU time | Until done |
+|---|---|---|
+| Blinn, one sample | 76 ms | 13 ms |
+| Blinn, four samples | 124 ms | 27 ms |
+| Physically based with an environment map, one sample | 194 ms | 51 ms |
+| The same, four samples | 243 ms | 54 ms |
+
+A rasterizer of SceneKit's own would beat the interpreter in the plain cases only. Compiling the interpreter's programs (see [METAL.md](METAL.md)) would speed up every app that uses Metal, so that's where time should go.
+
+- **The device.** `MTLCreateSystemDefaultDevice` still answers nil unless the program asks for the software device. SceneKit makes the software device itself, so that scenes show, and its `device` property says so. When the software device becomes the default, that goes.
+- **Shaders.** One Metal source file of Finch's own, for all lighting models. Function constants choose the lighting model, the maps and the lights. It is compiled into a `.metallib` when SceneKit is built, by Finch's own compiler service, so a scene without shader modifiers compiles nothing at run time. With modifiers the source is put together and compiled through `newLibraryWithSource:`, as on macOS.
+- **Quality.** Views start with four samples, as on macOS.
+- **What's compared.** Pixels of small pictures, with a tolerance: macOS's lighting is measured from its pictures, not taken from its shaders. Finch's environment maps are its own, never macOS's.
+- **OpenGL.** `SCNOpenGLShadable` and the OpenGL contexts are deprecated API; the calls are there and draw through Metal, and GLSL modifiers aren't run.
+
+## Physics: Bullet
+
+Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `BulletDynamics` are built, statically and with its symbols hidden, as Box2D is for SpriteKit. macOS's SceneKit has Bullet's data structures in it (`btRigidBodyFloatData` and others), and the API follows Bullet's: a raycast vehicle, cone and twist joints, collision margins, compound and concave shapes. So the same engine should come closest to the same motion. Jolt (MIT) is newer and faster, but its solver and its vehicle would move differently.
+
+## Rules
+
+- Files are untrusted. Archives are read with secure coding and a fixed list of classes. Counts, offsets and strides of a geometry are checked against its data before anything uses them, and a `.dae` can't bring in other files by entity or by a path outside its folder.
+- `javaScriptContext` export is there as JavaScriptCore allows.
+- What isn't there yet is left out and listed, not stubbed.
