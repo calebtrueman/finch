@@ -131,6 +131,8 @@ the service starts anew. What comes back is a metallib with one module, or Clang
   that a quad's diagonals count when the gradients are its own), vertices at the nearest 1/256 of a pixel, lines by the diamond
   rule or, with samples, a pixel wide across their longer way, which
   texel counts twice at a cube's corner, and float texels of fewer bits cut, not rounded.
+- Between the texels of a volume the M4 keeps 16 bits or so; the interpreter works it out in full, so results differ by up to 1.4e-5 (measured), and in
+  volumes of halves sometimes by the last bit.
 - Compressed textures keep their blocks, so copies move bytes. A thread that reads one decodes the whole block and keeps
   the last 64, each with the bytes it came from: when those have changed, it's decoded again.
 - What the M4's texture units keep of a value was measured too: 12 bits of a linear value from sRGB and of an ASTC one, 11 of EAC's, weights in
@@ -249,9 +251,24 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 | SIMD-group barriers | `metal-source-test` |
 | Sample positions of the app's own | `metal-common-test` |
 
+**Common2 isn't claimed**, for one row: MetalPerformanceShaders, a framework Finch doesn't have at all. All else it lists works (2026-12-28):
+
+| Common2 adds | Test |
+|---|---|
+| MetalPerformanceShaders | None: missing |
+| Compressed volume textures | `metal-compressed-test` |
+| Arrays of textures (read, written), arrays of samplers | `metal-common-test` |
+| Cube arrays | `metal-common-test`, `metal-compute-test`, `metal-render-test` |
+| Samplers that compare | `metal-common-test`, `metal-compute-test` |
+| Counting samples, base vertex and instance, buffers written by vertex and fragment functions | `metal-common-test`, `metal-render-test` |
+| Store and resolve at once | `metal-common-test` |
+| Indirect draws and dispatches | `metal-render-test`, `metal-compute-test`, `metal-common-test` |
+| Indirect command buffers | `metal-indirect-test` |
+| Tessellation | `metal-tessellation-test` |
+
 What others still need:
 
-- Common2: a test for each of its other rows (tessellation has its own). Common3: raster order groups and
+- Common3: raster order groups and
   multisampled layers, among others.
 - Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
 
@@ -324,7 +341,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
-- `metal-common-test`: what the family Common1 has and no other test looks at (table above).
+- `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

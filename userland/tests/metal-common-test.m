@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// What Apple's feature table lists for the family Common1 and no other test looks at: sample positions, anisotropic
-// filters, 16-bit coordinates, store actions decided late, copies between multisample textures, uniform values.
+// What Apple's feature table lists for the families Common1 and Common2 and no other test looks at: sample positions, anisotropic
+// filters, 16-bit coordinates, store actions decided late, copies between multisample textures, uniform values; arrays of
+// textures, read and written, and of samplers, all comparisons of all kinds of depth textures, buffers that vertex and fragment
+// functions write, vertices and instances counted from elsewhere.
 // (docs/design/METAL.md says which test has the rest.) On macOS's device and Finch's; the first line differs.
 #import <Metal/Metal.h>
 #import <dlfcn.h>
@@ -313,6 +315,176 @@ late(void)
     }
 }
 
+/* --- Common2 --- */
+
+static NSString *const more =
+    @"#include <metal_stdlib>\nusing namespace metal;\n"
+     // Which of an array of textures a thread reads, or writes, differs from its neighbour's.
+     "kernel void reads(array<texture2d<float>, 8> t [[texture(0)]], array<texture2d_array<uint>, 3> layers [[texture(10)]], array<texturecube_array<float>, 2> cubes [[texture(16)]], array<texture3d<float>, 2> deep [[texture(20)]],\n"
+     "    array<sampler, 6> s [[sampler(2)]], device float4 *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+     "    float2 at = float2(i * 37 % 64, i * 11 % 64) / 48 - 0.2; device float4 *o = out + i * 6; float3 way = float3(at - float2(0.5137, 0.4871), 0.4069 - at.x);\n"
+     "    o[0] = t[i % 8].read(uint2(i / 8 % 8, i % 5)); o[1] = t[i * 5 % 8].sample(s[i % 6], at, level(0)); o[2] = float4(layers[i % 3].read(uint2(i % 8, i / 3 % 8), i % 2));\n"
+     "    o[3] = cubes[i % 2].sample(s[i / 2 % 6], way, i / 3 % 2, level(0)); o[4] = deep[i / 5 % 2].sample(s[i / 7 % 6], float3(at, 0.3), level(0));\n"
+     "    o[5] = float4(t[i % 8].get_width(), t.size(), s.size(), cubes[i % 2].get_array_size()); }\n"
+     "kernel void writes(array<texture2d<float, access::write>, 5> t [[texture(0)]], array<texture2d_array<uint, access::write>, 2> layers [[texture(8)]], uint2 at [[thread_position_in_grid]]) {\n"
+     "    uint i = at.y * 8 + at.x; t[i % 5].write(float4(i, at.x, at.y, 1), at); t[(i + 2) % 5].write(float4(-float(i)), at); layers[i % 2].write(uint4(i * 100), at, i / 2 % 2); }\n"
+     "struct Shown { float4 at [[position]]; float2 uv; uint which [[flat]]; };\n"
+     "vertex Shown tiles(uint i [[vertex_id]], uint n [[instance_id]]) { float2 c = float2(i & 1, i >> 1); Shown v; v.at = float4((float2(n % 4, n / 4) + c) / 2 - 1, 0.5, 1); v.uv = c; v.which = n; return v; }\n"
+     "fragment float4 chooses(Shown v [[stage_in]], array<texture2d<float>, 8> t [[texture(0)]], array<sampler, 6> s [[sampler(0)]]) { return t[v.which % 8].sample(s[v.which % 6], v.uv * 2 - 0.5) + float(v.which); }\n"
+     // Comparisons.
+     "kernel void compares(depth2d<float> a [[texture(0)]], depth2d_array<float> b [[texture(1)]], depthcube<float> c [[texture(2)]], depthcube_array<float> d [[texture(3)]], sampler s [[sampler(0)]],\n"
+     "    device float *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+     "    float2 at = float2(i * 29 % 32, i * 13 % 32) / 32 + 1.0 / 64; float3 way = float3(at - float2(0.4537, 0.4619), at.x - at.y + 0.3071); float r = float(i % 9) / 8 - (i % 3 == 0 ? 0.0 : 0.03); device float *o = out + i * 10;\n"
+     "    o[0] = a.sample_compare(s, at, r); o[1] = a.sample_compare(s, at, r, level(1)); o[2] = b.sample_compare(s, at, i % 2, r); o[3] = c.sample_compare(s, way, r); o[4] = d.sample_compare(s, way, i % 2, r);\n"
+     "    float4 g = a.gather_compare(s, at, r); o[5] = g.x; o[6] = g.y; o[7] = g.z; o[8] = g.w; o[9] = a.sample_compare(s, at, r, int2(1, -1)); }\n"
+     // Buffers that drawing writes.
+     "struct Mark { atomic_uint drawn, sum, seen[64]; };\n"
+     "vertex Shown marks(uint i [[vertex_id]], uint n [[instance_id]], uint first [[base_vertex]], uint base [[base_instance]], device Mark &m [[buffer(0)]], device int4 *each [[buffer(1)]]) {\n"
+     "    each[(n - base) * 6 + (i - first) % 6] = int4(i, n, first, base); atomic_fetch_add_explicit(&m.sum, 0, memory_order_relaxed);\n"
+     "    uint k = i % 3; Shown v; v.at = float4(k == 1 ? 3 : -1, k == 2 ? 3 : -1, 0.5, 1); v.uv = v.at.xy; v.which = n; return v; }\n"
+     "fragment float4 marked(Shown v [[stage_in]], device Mark &m [[buffer(0)]]) { atomic_fetch_add_explicit(&m.drawn, 1, memory_order_relaxed); atomic_fetch_add_explicit(&m.sum, uint(v.at.x) * uint(v.at.y), memory_order_relaxed);\n"
+     "    atomic_fetch_max_explicit(&m.seen[uint(v.at.y) * 8 + uint(v.at.x)], v.which * 1000 + uint(v.at.y) * 8 + uint(v.at.x), memory_order_relaxed); return float4(v.which); }\n";
+
+static void
+print(const float *v, int count, int each)
+{
+    for (int i = 0; i < count; i++) printf("%s%.3f", i % each ? " " : "\n  ", v[i] == 0 ? 0 : v[i]);    // (the M4 filters volumes to 16 bits or so)
+    printf("\n");
+}
+/* A texture with a pattern of its own in each level and slice. */
+static id<MTLTexture>
+patterned(MTLTextureType type, MTLPixelFormat format, NSUInteger size, NSUInteger depth, NSUInteger layers, NSUInteger levels, unsigned seed)
+{
+    MTLTextureDescriptor *d = [MTLTextureDescriptor new];
+    d.textureType = type, d.pixelFormat = format, d.width = d.height = size, d.depth = depth, d.arrayLength = layers, d.mipmapLevelCount = levels;
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, d.storageMode = format == MTLPixelFormatDepth32Float ? MTLStorageModePrivate : MTLStorageModeShared;
+    if (format == MTLPixelFormatDepth32Float) d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+    NSUInteger bytes = format == MTLPixelFormatRGBA32Float ? 16 : format == MTLPixelFormatRGBA32Uint ? 16 : 4;
+    NSUInteger slices = layers * (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray ? 6 : 1);
+    id<MTLCommandBuffer> c = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> e = [c blitCommandEncoder];
+    for (NSUInteger l = 0; l < levels; l++)
+        for (NSUInteger s = 0; s < slices; s++) {
+            NSUInteger w = size >> l, count = w * w * depth;
+            id<MTLBuffer> b = [dev newBufferWithLength:count * bytes options:0];
+            for (NSUInteger i = 0; i < count * (bytes == 4 ? 1 : 4); i++) {
+                unsigned n = (unsigned)(i * 2654435761u + seed * 7919 + s * 104729 + l * 1299709) >> 7 & 1023;
+                if (format == MTLPixelFormatRGBA32Uint) ((uint32_t *)b.contents)[i] = n;
+                else ((float *)b.contents)[i] = (n / 64) / 16.f;
+            }
+            [e copyFromBuffer:b sourceOffset:0 sourceBytesPerRow:w * bytes sourceBytesPerImage:w * w * bytes sourceSize:MTLSizeMake(w, w, depth) toTexture:t destinationSlice:s destinationLevel:l destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
+    [e endEncoding], [c commit], [c waitUntilCompleted];
+    return t;
+}
+static id<MTLSamplerState>
+sampling(int i, MTLCompareFunction compare)
+{
+    static const MTLSamplerAddressMode ways[] = {MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeRepeat, MTLSamplerAddressModeMirrorRepeat, MTLSamplerAddressModeClampToZero};
+    MTLSamplerDescriptor *d = [MTLSamplerDescriptor new];
+    d.minFilter = d.magFilter = i & 1 ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.sAddressMode = ways[i % 4], d.tAddressMode = ways[i / 2 % 4], d.rAddressMode = ways[i % 3], d.mipFilter = MTLSamplerMipFilterNearest, d.compareFunction = compare;
+    return [dev newSamplerStateWithDescriptor:d];
+}
+static void
+several(void)
+{
+    puts("--- arrays of textures and samplers");
+    id<MTLTexture> t[8], layers[3], cubes[2], deep[2];
+    id<MTLSamplerState> s[6];
+    for (unsigned i = 0; i < 8; i++) t[i] = patterned(MTLTextureType2D, MTLPixelFormatRGBA32Float, 8u + (i & 1) * 8, 1, 1, 1, i);
+    for (unsigned i = 0; i < 3; i++) layers[i] = patterned(MTLTextureType2DArray, MTLPixelFormatRGBA32Uint, 8, 1, 2, 1, i + 20);
+    for (unsigned i = 0; i < 2; i++) cubes[i] = patterned(MTLTextureTypeCubeArray, MTLPixelFormatRGBA32Float, 8, 1, 2, 1, i + 30), deep[i] = patterned(MTLTextureType3D, MTLPixelFormatRGBA32Float, 8, 8, 1, 1, i + 40);
+    for (int i = 0; i < 6; i++) s[i] = sampling(i, MTLCompareFunctionNever);
+    id<MTLBuffer> out = [dev newBufferWithLength:128 * 6 * 16 options:0];
+    id<MTLCommandBuffer> c = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+    [e setComputePipelineState:kernel(@"reads")], [e setBuffer:out offset:0 atIndex:0];
+    [e setTextures:t withRange:NSMakeRange(0, 8)], [e setTextures:layers withRange:NSMakeRange(10, 3)], [e setTextures:cubes withRange:NSMakeRange(16, 2)], [e setTextures:deep withRange:NSMakeRange(20, 2)];
+    [e setSamplerStates:s withRange:NSMakeRange(2, 6)];
+    [e dispatchThreads:MTLSizeMake(128, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    [e endEncoding];
+    id<MTLTexture> made[7];
+    for (unsigned i = 0; i < 7; i++) made[i] = patterned(i < 5 ? MTLTextureType2D : MTLTextureType2DArray, i < 5 ? MTLPixelFormatRGBA32Float : MTLPixelFormatRGBA32Uint, 8, 1, i < 5 ? 1 : 2, 1, i + 50);
+    e = [c computeCommandEncoder];
+    [e setComputePipelineState:kernel(@"writes")], [e setTextures:made withRange:NSMakeRange(0, 5)], [e setTextures:made + 5 withRange:NSMakeRange(8, 2)];
+    [e dispatchThreads:MTLSizeMake(8, 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
+    [e endEncoding];
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:32 height:32 mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> to = [dev newTextureWithDescriptor:d];
+    MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor new];
+    p.colorAttachments[0].texture = to, p.colorAttachments[0].loadAction = MTLLoadActionClear, p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> r = [c renderCommandEncoderWithDescriptor:p];
+    [r setRenderPipelineState:pipeline(@"tiles", @"chooses", 1, NO)], [r setFragmentTextures:t withRange:NSMakeRange(0, 8)], [r setFragmentSamplerStates:s withRange:NSMakeRange(0, 6)];
+    [r drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:16];
+    [r endEncoding], [c commit], [c waitUntilCompleted];
+    printf("status %ld", (long)c.status);
+    print(out.contents, 128 * 24, 24);
+    static float texels[32 * 32 * 4];
+    for (int i = 0; i < 7; i++)
+        for (NSUInteger slice = 0; slice < made[i].arrayLength; slice++) {
+            printf("written %d, %lu", i, (unsigned long)slice);
+            [made[i] getBytes:texels bytesPerRow:8 * 16 bytesPerImage:0 fromRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0 slice:slice];
+            if (i < 5) print(texels, 256, 32);
+            else for (int k = 0; k < 64; k++) printf("%s%u", k % 16 ? " " : "\n  ", ((const uint32_t *)texels)[k * 4]);
+            if (i > 4) printf("\n");
+        }
+    [to getBytes:texels bytesPerRow:32 * 16 fromRegion:MTLRegionMake2D(0, 0, 32, 32) mipmapLevel:0];
+    printf("chosen");
+    for (int k = 0; k < 1024; k++) printf("%s%.3f", k % 32 ? " " : "\n  ", texels[k * 4 + k % 4]);
+    printf("\n");
+}
+static void
+comparisons(void)
+{
+    puts("--- comparisons");
+    id<MTLTexture> t[4] = {patterned(MTLTextureType2D, MTLPixelFormatDepth32Float, 8, 1, 1, 2, 60), patterned(MTLTextureType2DArray, MTLPixelFormatDepth32Float, 8, 1, 2, 1, 61),
+                           patterned(MTLTextureTypeCube, MTLPixelFormatDepth32Float, 8, 1, 1, 1, 62), patterned(MTLTextureTypeCubeArray, MTLPixelFormatDepth32Float, 8, 1, 2, 1, 63)};
+    id<MTLComputePipelineState> k = kernel(@"compares");
+    for (int compare = 0; compare < 8; compare++)
+        for (int linear = 0; linear < 2; linear++) {
+            id<MTLBuffer> out = [dev newBufferWithLength:64 * 40 options:0];
+            id<MTLCommandBuffer> c = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+            [e setComputePipelineState:k], [e setBuffer:out offset:0 atIndex:0], [e setTextures:t withRange:NSMakeRange(0, 4)], [e setSamplerState:sampling(linear, (MTLCompareFunction)compare) atIndex:0];
+            [e dispatchThreads:MTLSizeMake(64, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            [e endEncoding], [c commit], [c waitUntilCompleted];
+            printf("%d%s, status %ld", compare, linear ? " between four" : "", (long)c.status);
+            print(out.contents, 640, 20);
+        }
+}
+static void
+marks(void)
+{
+    puts("--- written while drawing");
+    id<MTLRenderPipelineState> p = pipeline(@"marks", @"marked", 1, NO);
+    static const uint16_t indices[] = {9, 9, 0, 1, 2, 3, 4, 5};
+    static const uint32_t said[] = {77, 6, 2, 12, 3, 88, 6, 3, 2, 6, 4};
+    id<MTLBuffer> index = [dev newBufferWithBytes:indices length:sizeof indices options:0], in = [dev newBufferWithBytes:said length:sizeof said options:0];
+    for (int way = 0; way < 5; way++) {
+        id<MTLBuffer> m = [dev newBufferWithLength:264 options:0], each = [dev newBufferWithLength:16 * 18 options:0], seen = [dev newBufferWithLength:16 options:0];
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor new];
+        d.colorAttachments[0].texture = texture(MTLPixelFormatRGBA32Float, 1, MTLTextureUsageRenderTarget), d.colorAttachments[0].loadAction = MTLLoadActionClear, d.visibilityResultBuffer = seen;
+        id<MTLCommandBuffer> c = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:d];
+        [e setRenderPipelineState:p], [e setVertexBuffer:m offset:0 atIndex:0], [e setVertexBuffer:each offset:0 atIndex:1], [e setFragmentBuffer:m offset:0 atIndex:0], [e setVisibilityResultMode:MTLVisibilityResultModeCounting offset:8];
+        if (way == 0) [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+        if (way == 1) [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:6 instanceCount:3 baseInstance:7];
+        if (way == 2) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6 indexType:MTLIndexTypeUInt16 indexBuffer:index indexBufferOffset:4 instanceCount:2 baseVertex:3 baseInstance:1];
+        if (way == 3) [e drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:in indirectBufferOffset:4];
+        if (way == 4) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexType:MTLIndexTypeUInt16 indexBuffer:index indexBufferOffset:0 indirectBuffer:in indirectBufferOffset:24];
+        [e endEncoding], [c commit], [c waitUntilCompleted];
+        const uint32_t *v = m.contents;
+        printf("way %d, status %ld: %u pixels, sum %u, counted %llu\n ", way, (long)c.status, v[0], v[1], ((const uint64_t *)seen.contents)[1]);
+        for (int i = 0; i < 64; i++) printf(" %u", v[2 + i]);
+        printf("\n ");
+        for (int i = 0; i < 18; i++) printf(" (%d %d %d %d)", ((const int *)each.contents)[i * 4], ((const int *)each.contents)[i * 4 + 1], ((const int *)each.contents)[i * 4 + 2], ((const int *)each.contents)[i * 4 + 3]);
+        printf("\n");
+    }
+}
+
 int
 main(void)
 {
@@ -331,6 +503,12 @@ main(void)
         }
         printf("Common1: %d\n", [dev supportsFamily:MTLGPUFamilyCommon1]);
         positions(), slopes(), narrow(), uniforms(), late();
+        shaders = [dev newLibraryWithSource:more options:nil error:&error];
+        if (!shaders) {
+            printf("no library: %s\n", error.localizedDescription.UTF8String);
+            return 1;
+        }
+        several(), comparisons(), marks();
     }
     return 0;
 }
