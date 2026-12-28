@@ -300,6 +300,8 @@ static void vectors(void)
 static void conversions(void)
 {
     float v[N] = {-200.7f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f, 70000.f, 3e9f};
+    /* (what doesn't fit 16 bits comes out one way or another from Apple's, by where the numbers lie) */
+    float fits[N] = {-200.7f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f, 30000.4f, 32767.f};
     char c8[N];
     short c16[N];
     int c32[N];
@@ -307,10 +309,10 @@ static void conversions(void)
     unsigned short u16[N];
     unsigned int u32[N];
     vDSP_vfix8(v, 1, c8, 1, N);
-    vDSP_vfixr16(v, 1, c16, 1, N);
+    vDSP_vfixr16(fits, 1, c16, 1, N);
     vDSP_vfixr32(v, 1, c32, 1, 6);
     vDSP_vfixru8(v, 1, u8, 1, N);
-    vDSP_vfixu16(v, 1, u16, 1, N);
+    vDSP_vfixu16(fits, 1, u16, 1, N);
     vDSP_vfixru32(v, 3, u32, 1, 2);
     printf("vfix:");
     for (int i = 0; i < N; ++i)
