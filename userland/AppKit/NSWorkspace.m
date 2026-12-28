@@ -440,7 +440,9 @@ apps_for_url(NSURL *url, BOOL specific)
         [url getResourceValue:&pkg forKey:NSURLIsApplicationKey error:NULL];
         if ([pkg boolValue])
             return @[];
-        return apps_for_type(type_of_url(url), [url pathExtension], specific);
+        UTType *type = type_of_url(url);
+        /* (a folder isn't of the type its name ends in) */
+        return apps_for_type(type, [type conformsToType:type_named(@"public.folder")] ? nil : [url pathExtension], specific);
     }
     NSMutableArray *a = [NSMutableArray array];
     NSString *scheme = [url scheme];
@@ -1279,30 +1281,28 @@ unsupported(void (^handler)(NSError *))
 
 #pragma mark The file viewer
 
-/* Finch has no Finder: an app that says it opens folders is the file viewer. */
-- (NSURL *)_finchFileViewer
+/* Launch Services' part (LSOpen.m): Finch's Files, or the app the user has instead. */
+static BOOL
+reveal(NSArray *urls)
 {
-    return [apps_for_type(type_named(@"public.folder"), nil, YES) firstObject];
+    static OSStatus (*ls_reveal)(CFArrayRef);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ls_reveal = dlsym(RTLD_DEFAULT, "_FinchLSReveal"); });
+    return ls_reveal && ls_reveal((CFArrayRef)urls) == noErr;
 }
 
 - (BOOL)selectFile:(NSString *)fullPath inFileViewerRootedAtPath:(NSString *)rootFullPath
 {
-    NSURL *viewer = [self _finchFileViewer];
-    if (!viewer)
-        return NO;
-    NSString *target = fullPath.length ? fullPath : rootFullPath;
-    if (!target.length)
-        return NO;
-    return [self _finchLaunchApp:viewer files:@[ [NSURL fileURLWithPath:target] ]
-                   configuration:[NSWorkspaceOpenConfiguration configuration] error:NULL] != nil;
+    /* a file in its folder, or, with no file, a folder's contents */
+    if (fullPath.length)
+        return [[NSFileManager defaultManager] fileExistsAtPath:fullPath] && reveal(@[ [NSURL fileURLWithPath:fullPath] ]);
+    return rootFullPath.length && [self openURL:[NSURL fileURLWithPath:rootFullPath]];
 }
 
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs
 {
-    NSURL *viewer = [self _finchFileViewer];
-    if (viewer && fileURLs.count)
-        [self _finchLaunchApp:viewer files:fileURLs configuration:[NSWorkspaceOpenConfiguration configuration]
-                        error:NULL];
+    if (fileURLs.count)
+        reveal(fileURLs);
 }
 
 - (BOOL)showSearchResultsForQueryString:(NSString *)queryString { return NO; }

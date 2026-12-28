@@ -4,26 +4,37 @@
  *
  *   open [-n] [-g] [-a application | -b bundle-identifier] [file or URL ...]
  *   open [-n] [-g] -a application | -b bundle-identifier --args argument ...
+ *   open -R file ...
  *
  *   -a  the application to open them with: its path or its name
  *   -b  the same, by its bundle identifier
  *   -n  a new instance, even if it's running
  *   -g  don't bring a running application to the front
+ *   -R  show where the files are, in the file viewer
  *
- * macOS's -e, -t, -f, -F, -W, -R, -j, -h, -s, -u, -i, -o and --env aren't here yet.
+ * macOS's -e, -t, -f, -F, -W, -j, -h, -s, -u, -i, -o and --env aren't here yet.
  */
 #import <CoreServices/CoreServices.h>
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
+/* Launch Services' own (LaunchServices/LSOpen.m), not in the SDK's stub. */
+static OSStatus
+reveal(NSArray *urls)
+{
+    OSStatus (*ls_reveal)(CFArrayRef) = (OSStatus (*)(CFArrayRef))dlsym(RTLD_DEFAULT, "_FinchLSReveal");
+    return ls_reveal ? ls_reveal((CFArrayRef)urls) : kLSApplicationNotFoundErr;
+}
+
 static int
 usage(void)
 {
-    fputs("usage: open [-n] [-g] [-a application | -b bundle-identifier] [file or URL ...] [--args argument ...]\n", stderr);
+    fputs("usage: open [-n] [-g] [-a application | -b bundle-identifier] [file or URL ...] [--args argument ...]\n       open -R file ...\n", stderr);
     return 1;
 }
 
@@ -59,6 +70,7 @@ main(int argc, char **argv)
     @autoreleasepool {
         const char *name = NULL, *bundle = NULL;
         LSLaunchFlags flags = kLSLaunchDefaults;
+        BOOL reveals = NO;
         NSMutableArray *items = [NSMutableArray array], *arguments = nil;
         for (int i = 1; i < argc; i++) {
             const char *a = argv[i];
@@ -74,12 +86,20 @@ main(int argc, char **argv)
                 flags |= kLSLaunchNewInstance;
             else if (!strcmp(a, "-g"))
                 flags |= kLSLaunchDontSwitch;
+            else if (!strcmp(a, "-R"))
+                reveals = YES;
             else if (a[0] == '-')
                 return usage();
             else
                 [items addObject:item(a)];
         }
         if ((name && bundle) || (!name && !bundle && (!items.count || arguments)))
+            return usage();
+        if (reveals)
+            for (NSURL *u in items)
+                if (!u.isFileURL)
+                    return usage();
+        if (reveals && (name || bundle || arguments))
             return usage();
         if (arguments && items.count) {
             fputs("open: --args with things to open isn't supported yet\n", stderr);
@@ -99,7 +119,9 @@ main(int argc, char **argv)
             }
         }
         OSStatus e;
-        if (arguments) {
+        if (reveals) {
+            e = reveal(items);
+        } else if (arguments) {
             FSRef ref;
             LSApplicationParameters p = {.flags = flags, .application = &ref, .argv = (CFArrayRef)arguments};
             e = CFURLGetFSRef((CFURLRef)app, &ref) ? LSOpenApplication(&p, NULL) : fnfErr;

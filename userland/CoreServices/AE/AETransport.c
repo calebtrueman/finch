@@ -785,7 +785,8 @@ send_open(pid_t pid, AEEventClass cls, AEEventID eid, const AEDesc *direct, CFSt
  * Sends an app what Launch Services opens it with: the files in one 'odoc' (or to print them,
  * 'pdoc') event and each other URL in a 'GURL' one, or with nothing to open 'oapp' as it's
  * launched and 'rapp' if it runs already. The sandbox extensions for the files go along, and
- * whether the app should come to the front.
+ * whether the app should come to the front. A file viewer that's to show where files are, not open
+ * them, hears Finder's event for it.
  */
 FINCH_EXPORT OSStatus
 _FinchAESendOpen(pid_t pid, CFArrayRef urls, uint32_t flags, CFStringRef extensions)
@@ -816,7 +817,9 @@ _FinchAESendOpen(pid_t pid, CFArrayRef urls, uint32_t flags, CFStringRef extensi
             CFRelease(absolute);
     }
     if (!e && file_count)
-        e = send_open(pid, kCoreEventClass, flags & kFinchAEOpenPrints ? kAEPrintDocuments : kAEOpenDocuments, &files, extensions, activate);
+        e = flags & kFinchAEOpenReveals
+                ? send_open(pid, kAEMiscStandards, kAEMakeObjectsVisible, &files, NULL, activate)
+                : send_open(pid, kCoreEventClass, flags & kFinchAEOpenPrints ? kAEPrintDocuments : kAEOpenDocuments, &files, extensions, activate);
     AEDisposeDesc(&files);
     for (CFIndex i = 0; i < count && !e; i++) {
         CFURLRef url = CFArrayGetValueAtIndex(urls, i), absolute = CFURLCopyAbsoluteURL(url);

@@ -69,7 +69,7 @@ enum {
     kFinchAEActivateAttr = 'FNac',   /* the app is to come to the front */
 };
 /* _FinchAESendOpen's flags */
-enum { kFinchAEOpenLaunches = 1, kFinchAEOpenActivates = 2, kFinchAEOpenPrints = 4 };
+enum { kFinchAEOpenLaunches = 1, kFinchAEOpenActivates = 2, kFinchAEOpenPrints = 4, kFinchAEOpenReveals = 8 };
 
 /* Processes.h (ApplicationServices): the process an event is sent from. */
 #ifndef kCurrentProcess

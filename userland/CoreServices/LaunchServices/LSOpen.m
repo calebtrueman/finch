@@ -171,18 +171,17 @@ _FinchLSSpawn(const char *path, CFArrayRef arguments, CFDictionaryRef environmen
     }
 }
 
-OSStatus
-_LSLaunch(LSFinchApp *app, NSArray<NSURL *> *items, LSLaunchFlags flags, NSDictionary *environment, NSArray *arguments,
-          pid_t *outPID)
+/* (open: AE_Finch.h's flags) */
+static OSStatus
+launch(LSFinchApp *app, NSArray<NSURL *> *items, uint32_t open, BOOL another, NSDictionary *environment, NSArray *arguments,
+       pid_t *outPID)
 {
     if (!app)
         return kLSApplicationNotFoundErr;
     NSString *exe = app.executablePath;
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:exe])
         return kLSNoExecutableErr;
-    uint32_t open = (flags & kLSLaunchDontSwitch ? 0 : 2 /* kFinchAEOpenActivates */) |
-                    (flags & kLSLaunchAndPrint ? 4 /* kFinchAEOpenPrints */ : 0);
-    if (!(flags & kLSLaunchNewInstance)) {
+    if (!another) {
         pid_t running = _LSRunningPIDForApplication(app.path);
         if (running > 0) {
             if (outPID)
@@ -208,6 +207,33 @@ _LSLaunch(LSFinchApp *app, NSArray<NSURL *> *items, LSLaunchFlags flags, NSDicti
     if (outPID)
         *outPID = pid;
     return noErr;
+}
+
+OSStatus
+_LSLaunch(LSFinchApp *app, NSArray<NSURL *> *items, LSLaunchFlags flags, NSDictionary *environment, NSArray *arguments,
+          pid_t *outPID)
+{
+    uint32_t open = (flags & kLSLaunchDontSwitch ? 0 : 2 /* kFinchAEOpenActivates */) |
+                    (flags & kLSLaunchAndPrint ? 4 /* kFinchAEOpenPrints */ : 0);
+    return launch(app, items, open, (flags & kLSLaunchNewInstance) != 0, environment, arguments, outPID);
+}
+
+/*
+ * Shows where files are, in the file viewer: the app the global default NSFileViewer names, or
+ * Finch's Files. Also NSWorkspace's and open's.
+ */
+FINCH_EXPORT OSStatus
+_FinchLSReveal(CFArrayRef items)
+{
+    @autoreleasepool {
+        id chosen = [(id)CFPreferencesCopyAppValue(CFSTR("NSFileViewer"), kCFPreferencesCurrentApplication) autorelease];
+        LSFinchApp *app = [chosen isKindOfClass:[NSString class]] ? [_LSApplicationsWithIdentifier(chosen) firstObject] : nil;
+        if (!app)
+            app = [_LSApplicationsWithIdentifier(@"org.finch.Files") firstObject];
+        if (!app)
+            return kLSApplicationNotFoundErr;
+        return launch(app, (NSArray *)items, 2 | 8 /* kFinchAEOpenActivates, Reveals */, NO, nil, nil, NULL);
+    }
 }
 
 /* What opens a URL: the app itself, its default app, or an error. */
