@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Validates metadata writer inputs; sample-level metadata encoding is not available yet. */
+/* Timed metadata groups to and from the samples of tracks (AVFTimedMetadata.m has their form). */
 #import "AVFInternal.h"
 #import <AVFoundation/AVAssetWriterInput.h>
-#import <AVFoundation/AVError.h>
 #import <objc/runtime.h>
 
 @interface AVAssetWriterInput (FinchMetadataAdaptor)
 - (AVAssetWriter *)_finchWriter;
+- (BOOL)_finchFinished;
 @end
 
 @interface AVAssetWriter (FinchMetadataAdaptor)
-- (void)_finchFailWithError:(NSError *)error;
+- (BOOL)_finchHasSession;
 @end
 
 static const void *AVFMetadataAdaptorKey = &AVFMetadataAdaptorKey;
@@ -26,16 +26,16 @@ static const void *AVFMetadataAdaptorKey = &AVFMetadataAdaptorKey;
 
 - (instancetype)initWithAssetWriterInput:(AVAssetWriterInput *)input
 {
-    if (!input || ![input.mediaType isEqualToString:AVMediaTypeMetadata])
-        [NSException raise:NSInvalidArgumentException format:@"A timed metadata adaptor needs a metadata writer input"];
-    if (!input.sourceFormatHint || CMFormatDescriptionGetMediaSubType(input.sourceFormatHint) != kCMMetadataFormatType_Boxed)
-        [NSException raise:NSInvalidArgumentException format:@"A timed metadata adaptor needs a boxed metadata format hint"];
-    AVAssetWriter *writer = [input _finchWriter];
-    if (writer && writer.status != AVAssetWriterStatusUnknown)
-        [NSException raise:NSInternalInconsistencyException format:@"A timed metadata adaptor cannot be created after writing starts"];
-    NSValue *existing = objc_getAssociatedObject(input, AVFMetadataAdaptorKey);
-    if (existing && existing.nonretainedObjectValue)
-        [NSException raise:NSInvalidArgumentException format:@"The writer input already has a timed metadata adaptor"];
+    NSString *problem = !input ? @"invalid parameter not satisfying: input != nil"
+        : ![input.mediaType isEqualToString:AVMediaTypeMetadata] ? @"invalid parameter not satisfying: [[input mediaType] isEqual:AVMediaTypeMetadata]"
+        : !input.sourceFormatHint ? @"Cannot create a new metadata adaptor with an asset writer that does not carry a source format hint"
+        : [objc_getAssociatedObject(input, AVFMetadataAdaptorKey) nonretainedObjectValue]
+            ? @"Cannot create a new metadata adaptor with an asset writer input that is already attached to a metadata adaptor" : nil;
+    if (problem)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriterInputMetadataAdaptor initWithAssetWriterInput:] %@", problem];
+    if ([input _finchWriter] && [input _finchWriter].status != AVAssetWriterStatusUnknown)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** -[AVAssetWriterInputMetadataAdaptor initWithAssetWriterInput:] Cannot create a new metadata adaptor with an asset writer input that has already started writing"];
     if ((self = [super init])) {
         _finchInput = input;
         objc_setAssociatedObject(input, AVFMetadataAdaptorKey, [NSValue valueWithNonretainedObject:self], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -54,13 +54,78 @@ static const void *AVFMetadataAdaptorKey = &AVFMetadataAdaptorKey;
 
 - (BOOL)appendTimedMetadataGroup:(AVTimedMetadataGroup *)group
 {
+    static NSString *const name = @"*** -[AVAssetWriterInputMetadataAdaptor appendTimedMetadataGroup:]";
     if (!group)
-        [NSException raise:NSInvalidArgumentException format:@"A timed metadata group is required"];
+        [NSException raise:NSInvalidArgumentException format:@"%@ invalid parameter not satisfying: group != nil", name];
+    CMTimeRange range = group.timeRange;
+    if (!CMTIME_IS_NUMERIC(range.start))
+        [NSException raise:NSInvalidArgumentException format:@"%@ invalid parameter not satisfying: CMTIME_IS_NUMERIC([group timeRange].start)", name];
     AVAssetWriter *writer = [_finchInput _finchWriter];
-    if (!writer || writer.status != AVAssetWriterStatusWriting)
-        [NSException raise:NSInternalInconsistencyException format:@"The metadata input must be attached to a writing asset writer"];
-    NSError *error = AVFError(AVErrorOperationNotSupportedForAsset, nil);
-    [writer _finchFailWithError:error];
-    return NO;
+    if (!writer || writer.status == AVAssetWriterStatusUnknown)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"%@ Cannot invoke method before the attached asset writer input has been added to an asset writer and -startWriting has been called on that asset writer", name];
+    if (writer.status != AVAssetWriterStatusWriting || [_finchInput _finchFinished])
+        return NO;
+    if (!_finchInput.readyForMoreMediaData)
+        [NSException raise:NSInternalInconsistencyException format:@"%@ A timed metadata group cannot be appended when readyForMoreMediaData is NO.", name];
+    CMFormatDescriptionRef description = _finchInput.sourceFormatHint;
+    NSString *problem = nil;
+    if (![writer _finchHasSession])
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"%@ Cannot write to file timed metadata group %p: Must start a session (using -[AVAssetWriter startSessionAtSourceTime:) first", name, group];
+    NSData *bytes = AVFTimedMetadataBytes(group, description, &problem);
+    if (!bytes)
+        [NSException raise:NSInvalidArgumentException format:@"%@ Cannot write to file timed metadata group %p: %@", name, group, problem];
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef sample = NULL;
+    size_t size = bytes.length;
+    CMSampleTimingInfo timing = {CMTIME_IS_NUMERIC(range.duration) ? range.duration : kCMTimeInvalid, range.start, kCMTimeInvalid};
+    OSStatus err = CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, kCMBlockBufferAssureMemoryNowFlag, &block);
+    if (!err)
+        err = CMBlockBufferReplaceDataBytes(bytes.bytes, block, 0, size);
+    if (!err)
+        err = CMSampleBufferCreateReady(NULL, block, description, 1, 1, &timing, 1, &size, &sample);
+    BOOL ok = !err && [_finchInput appendSampleBuffer:sample];
+    if (sample)
+        CFRelease(sample);
+    if (block)
+        CFRelease(block);
+    return ok;
+}
+@end
+
+@implementation AVAssetReaderOutputMetadataAdaptor {
+    AVAssetReaderTrackOutput *_finchOutput;
+}
+
++ (instancetype)assetReaderOutputMetadataAdaptorWithAssetReaderTrackOutput:(AVAssetReaderTrackOutput *)trackOutput
+{
+    return [[self alloc] initWithAssetReaderTrackOutput:trackOutput];
+}
+
+- (instancetype)initWithAssetReaderTrackOutput:(AVAssetReaderTrackOutput *)trackOutput
+{
+    NSString *problem = !trackOutput ? @"trackOutput != nil"
+                        : ![trackOutput.mediaType isEqualToString:AVMediaTypeMetadata] ? @"[[trackOutput mediaType] isEqualToString:AVMediaTypeMetadata]" : nil;
+    if (problem)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetReaderOutputMetadataAdaptor initWithAssetReaderTrackOutput:] invalid parameter not satisfying: %@", problem];
+    if ((self = [super init]))
+        _finchOutput = trackOutput;
+    return self;
+}
+
+- (AVAssetReaderTrackOutput *)assetReaderTrackOutput { return _finchOutput; }
+
+- (AVTimedMetadataGroup *)nextTimedMetadataGroup
+{
+    AVTimedMetadataGroup *group = nil;
+    CMSampleBufferRef sample;
+    /* (markers have no group) */
+    while (!group && (sample = [_finchOutput copyNextSampleBuffer])) {
+        group = [[AVTimedMetadataGroup alloc] initWithSampleBuffer:sample];
+        CFRelease(sample);
+    }
+    return group;
 }
 @end

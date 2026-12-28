@@ -407,11 +407,19 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime, const uint16_t *files,
             } else if (t->handler == 'soun') {
                 CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(
                     NULL, s.p, size, quickTime ? NULL : kCMSoundDescriptionFlavor_ISOFamily, &fd);
+            } else if (t->handler == 'meta') {
+                CMMetadataFormatDescriptionCreateFromBigEndianMetadataDescriptionData(NULL, s.p, size, NULL, &fd);
+            } else if (t->handler == 'tmcd' || t->handler == 'tc64') {
+                CMTimeCodeFormatDescriptionCreateFromBigEndianTimeCodeDescriptionData(NULL, s.p, size, NULL, &fd);
+            } else if (t->handler == 'text' || t->handler == 'sbtl') {
+                CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData(NULL, s.p, size, NULL, t->handler == 'text' ? kCMMediaType_Text : kCMMediaType_Subtitle, &fd);
+            } else if (t->handler == 'clcp') {
+                CMClosedCaptionFormatDescriptionCreateFromBigEndianClosedCaptionDescriptionData(NULL, s.p, size, NULL, &fd);
             }
             if (!fd) {
                 CMMediaType mt = t->handler == 'vide' ? kCMMediaType_Video
                                  : t->handler == 'soun' ? kCMMediaType_Audio
-                                 : t->handler == 'tmcd' ? kCMMediaType_TimeCode
+                                 : t->handler == 'tmcd' || t->handler == 'tc64' ? kCMMediaType_TimeCode
                                  : t->handler == 'sbtl' ? kCMMediaType_Subtitle
                                  : t->handler == 'clcp' ? kCMMediaType_ClosedCaption
                                  : t->handler == 'meta' ? kCMMediaType_Metadata

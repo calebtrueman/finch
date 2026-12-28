@@ -419,6 +419,13 @@ exceptions. CoreMedia's sound descriptions cover Apple Lossless, FLAC, Opus and 
 Descriptions of timed metadata ('mebx'), time codes, text (QuickTime's and 3GPP's) and closed
 captions go to and from files' form too (`CMOtherDescriptions.c`, `coremedia-bridge-test`).
 
+Timed metadata, time codes, text, subtitles and closed captions are written as they are given and read
+back (`avtimed-metadata-test`: the files' boxes are the same as macOS's). `AVFTimedMetadata.m` has the
+form of timed metadata: groups go in through `AVAssetWriterInputMetadataAdaptor` and come out through
+`AVAssetReaderOutputMetadataAdaptor` or `initWithSampleBuffer:`, for every base data type. Differences:
+macOS throws an unrecognized selector, or an exception from inside its writer, for some values that
+aren't points, sizes, rectangles or lines, where Finch says the value isn't compatible with the type.
+
 `AVAssetExportSession` has passthrough and the 16 presets that make H.264 and AAC. Compositions,
 video compositions, audio mixes, time ranges, transforms, frame-rate limits, length limits and
 metadata all go in. H.264 and AAC that fit a preset are kept as they are, as macOS keeps them.

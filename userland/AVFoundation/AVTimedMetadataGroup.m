@@ -40,8 +40,6 @@
 - (NSString *)uniqueID { return nil; }
 @end
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wincomplete-implementation"
 @implementation AVTimedMetadataGroup {
     CMTimeRange _finchTimeRange;
 }
@@ -58,6 +56,14 @@
     return self;
 }
 
+- (instancetype)initWithSampleBuffer:(CMSampleBufferRef)sampleBuffer
+{
+    if (!sampleBuffer || !CMSampleBufferGetNumSamples(sampleBuffer))
+        return nil;
+    CMTimeRange range = CMTimeRangeMake(CMSampleBufferGetOutputPresentationTimeStamp(sampleBuffer), CMSampleBufferGetOutputDuration(sampleBuffer));
+    return [self initWithFinchItems:AVFTimedMetadataItems(sampleBuffer, range) timeRange:range];
+}
+
 - (CMTimeRange)timeRange { return _finchTimeRange; }
 - (void)_finchSetTimeRange:(CMTimeRange)timeRange { _finchTimeRange = timeRange; }
 
@@ -65,13 +71,21 @@
 {
     NSMutableArray *specifications = [NSMutableArray arrayWithCapacity:self.items.count];
     for (AVMetadataItem *item in self.items) {
-        if (!item.dataType)
-            [NSException raise:NSInvalidArgumentException format:@"Every metadata item must have a data type"];
+        NSString *type = AVFMetadataTypeOfItem(item), *problem = nil;
         if (!item.identifier)
-            [NSException raise:NSInvalidArgumentException format:@"Every metadata item must have an identifier"];
+            problem = [NSString stringWithFormat:@"Metadata item %p has no identifier.  If the item was given a key and key space, use "
+                                                 @"+[AVMetadataItem identifierForKey:keySpace:] to check whether an identifier can be made from that key and key space", item];
+        else if (!type)
+            problem = [NSString stringWithFormat:@"Metadata item %p has no data type", item];
+        if (problem)
+            [NSException raise:NSInternalInconsistencyException format:@"*** -[AVTimedMetadataGroup copyFormatDescription] Cannot create format description for metadata group %p: %@", self, problem];
+        if (!CMMetadataDataTypeRegistryDataTypeIsRegistered((__bridge CFStringRef)type))
+            [NSException raise:NSInvalidArgumentException
+                        format:@"*** -[AVTimedMetadataGroup copyFormatDescription] Cannot create format description for metadata group %p: Data type \"%@\" does not conform to "
+                               @"any built-in data type.  See CMMetadataDataTypeRegistryRegisterDataType.", self, type];
         NSMutableDictionary *specification = [NSMutableDictionary dictionaryWithObjectsAndKeys:
             item.identifier, (__bridge NSString *)kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier,
-            item.dataType, (__bridge NSString *)kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType, nil];
+            type, (__bridge NSString *)kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType, nil];
         if (item.extendedLanguageTag)
             specification[(__bridge NSString *)kCMMetadataFormatDescriptionMetadataSpecificationKey_ExtendedLanguageTag] = item.extendedLanguageTag;
         [specifications addObject:specification];
@@ -80,6 +94,15 @@
     OSStatus status = CMMetadataFormatDescriptionCreateWithMetadataSpecifications(kCFAllocatorDefault,
         kCMMetadataFormatType_Boxed, (__bridge CFArrayRef)specifications, &description);
     return status == noErr ? description : NULL;
+}
+
+- (NSString *)description
+{
+    CMTimeRange range = _finchTimeRange;
+    NSString *(^told)(CMTime) = ^(CMTime t) {
+        return CMTIME_IS_NUMERIC(t) ? [NSString stringWithFormat:@"{%lld/%d = %.3f}", t.value, t.timescale, CMTimeGetSeconds(t)] : (__bridge_transfer NSString *)CMTimeCopyDescription(NULL, t);
+    };
+    return [NSString stringWithFormat:@"<%@: %p, timeRange={%@, %@}, items=%@>", NSStringFromClass(self.class), self, told(range.start), told(range.duration), self.items];
 }
 
 - (id)copyWithZone:(NSZone *)zone
@@ -93,7 +116,6 @@
     return copy;
 }
 @end
-#pragma clang diagnostic pop
 
 @implementation AVMutableTimedMetadataGroup
 - (void)setItems:(NSArray<AVMetadataItem *> *)items { [self _finchSetItems:items]; }

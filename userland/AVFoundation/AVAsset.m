@@ -154,7 +154,8 @@ asset_keys(void)
     case 'text': return AVMediaTypeText;
     case 'clcp': return AVMediaTypeClosedCaption;
     case 'sbtl': return AVMediaTypeSubtitle;
-    case 'tmcd': return AVMediaTypeTimecode;
+    case 'tmcd':
+    case 'tc64': return AVMediaTypeTimecode;
     case 'meta': return AVMediaTypeMetadata;
     case 'muxx': return AVMediaTypeMuxed;
     default: {
@@ -230,7 +231,11 @@ asset_keys(void)
 
 - (CMTime)minFrameDuration
 {
-    if (_ftrack->handler != 'vide' || !_ftrack->sampleCount)
+    static const uint32_t none[] = {'soun', 'tmcd', 'tc64', 'clcp'};
+    for (size_t i = 0; i < sizeof none / sizeof *none; i++)
+        if (_ftrack->handler == none[i])
+            return kCMTimeInvalid;
+    if (!_ftrack->sampleCount)
         return kCMTimeInvalid;
     uint32_t m = UINT32_MAX;
     for (size_t i = 0; i < _ftrack->sampleCount; i++)

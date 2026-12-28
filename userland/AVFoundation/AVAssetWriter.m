@@ -53,6 +53,7 @@
 - (void)_finchStartWithWriter:(AVAssetWriter *)writer;
 - (void)_finchAttachWriter:(AVAssetWriter *)writer;
 - (BOOL)_finchFinished;
+- (BOOL)_finchOutOfOrder;
 - (AVAssetWriter *)_finchWriter;
 - (BOOL)_finchHasSamples;
 + (BOOL)_finchCanWriteSettings:(NSDictionary *)settings mediaType:(AVMediaType)mediaType fileType:(AVFileType)fileType;
@@ -321,6 +322,55 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
     return out;
 }
 
+/* What the media of a track is called. */
+typedef struct {
+    uint32_t media;
+    __unsafe_unretained NSString *name;
+} AVFMediaKind;
+
+static const AVFMediaKind *
+media_kind(AVMediaType type)
+{
+    static const AVFMediaKind kinds[] = {
+        {'vide', @"Core Media Video"}, {'soun', @"Core Media Audio"}, {'meta', @"Core Media Metadata"}, {'tmcd', @"Core Media Time Code"},
+        {'text', @"Core Media Text"}, {'sbtl', @"Core Media Subtitle"}, {'clcp', @"Core Media Closed Caption"},
+    };
+    const char *name = type.UTF8String;
+    uint32_t media = name && strlen(name) == 4 ? (uint32_t)(uint8_t)name[0] << 24 | (uint32_t)(uint8_t)name[1] << 16 | (uint32_t)(uint8_t)name[2] << 8 | (uint8_t)name[3] : 0;
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
+        if (kinds[i].media == media)
+            return &kinds[i];
+    return kinds;
+}
+
+/* The media header of what is neither pictures nor sound: QuickTime's 'gmhd', where text says how it is placed and time codes
+   how they are drawn; nothing in ISO files. */
+static NSData *
+generic_media_header(uint32_t handler, BOOL quickTime)
+{
+    if (!quickTime)
+        return full_box('nmhd', 0, ^(NSMutableData *d) {});
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:full_box('gmin', 0, ^(NSMutableData *d) {
+        w16(d, 0x40), w16(d, 0x8000), w16(d, 0x8000), w16(d, 0x8000), w32(d, 0);
+    })];
+    if (handler == 'text') {
+        NSMutableData *placed = [NSMutableData data];
+        static const uint32_t matrix[9] = {0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000};
+        for (int i = 0; i < 9; i++)
+            w32(placed, matrix[i]);
+        [parts addObject:box('text', placed)];
+    } else if (handler == 'tmcd' || handler == 'tc64') {
+        [parts addObject:boxes(handler, @[full_box('tcmi', 0, ^(NSMutableData *d) {
+            static const uint16_t look[] = {22, 0, 12, 0, 0, 0, 0, 0xffff, 0xffff, 0xffff}; /* font, face, size, its colour, the ground's */
+            for (size_t i = 0; i < sizeof look / sizeof *look; i++)
+                w16(d, look[i]);
+            w8(d, 7);
+            [d appendBytes:"Courier" length:7];
+        })])];
+    }
+    return boxes('gmhd', parts);
+}
+
 @implementation AVAssetWriterInput {
     AVMediaType _ftype;
     NSDictionary *_fsettings;
@@ -351,8 +401,8 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
 
     NSMutableArray<AVFWrittenEdit *> *_edits;
     int64_t _base, _next;               /* where the piece of stored media being written starts, and where the next can */
-    CMTime _pieceTime, _pieceDecodeTime, _decodeStart;
-    BOOL _newPiece;
+    CMTime _pieceTime, _pieceDecodeTime, _decodeStart, _lastTime;
+    BOOL _newPiece, _outOfOrder;
     CMTime _audioOut, _audioMedia;      /* where the last stored audio ended */
 
     AudioConverterRef _converter, _toFloat;
@@ -406,7 +456,7 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
         _descriptions = [NSMutableArray array];
         _edits = [NSMutableArray array];
         _fassociations = [NSMutableDictionary dictionary];
-        _audioOut = _audioMedia = _lastPicture = _decodeStart = kCMTimeInvalid;
+        _audioOut = _audioMedia = _lastPicture = _decodeStart = _lastTime = kCMTimeInvalid;
         _newPiece = YES;
     }
     return self;
@@ -466,6 +516,7 @@ AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
 - (BOOL)performsMultiPassEncodingIfSupported { return NO; }
 - (BOOL)canPerformMultiplePasses { return NO; }
 - (BOOL)_finchFinished { return _finished; }
+- (BOOL)_finchOutOfOrder { return _outOfOrder; }
 - (AVAssetWriter *)_finchWriter { return _fwriter; }
 - (void)_finchAttachWriter:(AVAssetWriter *)writer { _fwriter = writer; }
 - (BOOL)_finchHasSamples { return _samples.length != 0; }
@@ -1228,6 +1279,10 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
             s.dts = _base + [self _finchMediaTime:dts at:speed] - [self _finchMediaTime:_pieceDecodeTime at:speed];
             if (CMTIME_IS_NUMERIC(timing.duration) && timing.duration.value > 0)
                 s.duration = (uint32_t)[self _finchMediaTime:timing.duration at:speed];
+            /* (what is out of order is found when the file is finished, as Apple's finds it) */
+            if (![_ftype isEqualToString:AVMediaTypeVideo] && CMTIME_IS_VALID(_lastTime) && CMTimeCompare(dts, _lastTime) < 0)
+                _outOfOrder = YES;
+            _lastTime = dts;
             _next = MAX(_next, MAX(s.pts, s.dts) + (int64_t)MAX(s.duration, 1u));
         }
         if (!s.size || from + s.size > data.length || ![self _finchWrite:(const uint8_t *)data.bytes + from length:s.size sample:s])
@@ -1460,20 +1515,17 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
 
 #pragma mark The track
 
-/* 'stsd', and whether its samples are frames of one size. */
-- (NSData *)_finchDescriptionsQuickTime:(BOOL)quickTime uniform:(BOOL *)uniformOut
+/* 'stsd'. */
+- (NSData *)_finchDescriptionsQuickTime:(BOOL)quickTime
 {
     const AudioStreamBasicDescription *format = NULL;
     NSMutableData *entries = [NSMutableData data];
     uint32_t entryCount = 0;
-    BOOL uniform = YES;         /* frames of the same size */
-    uint32_t frameSize = 0;
     for (id each in _descriptions) {
         CMFormatDescriptionRef written = (__bridge CMFormatDescriptionRef)each;
         CMBlockBufferRef bb = NULL;
         CMMediaType mt = CMFormatDescriptionGetMediaType(written);
         if (mt == kCMMediaType_Video) {
-            uniform = NO;
             CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(NULL, written, kCFStringEncodingUTF8,
                                                                               quickTime ? NULL : kCMImageDescriptionFlavor_ISOFamily, &bb);
         } else if (mt == kCMMediaType_Audio) {
@@ -1481,15 +1533,22 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
             BOOL compressed = a && a->mFormatID != kAudioFormatLinearPCM;
             uint32_t each = a ? a->mBytesPerPacket : 0; /* (none where packets vary) */
             format = format ?: a;
-            uniform = uniform && each && (!frameSize || frameSize == each);
-            frameSize = each;
             CMAudioFormatDescriptionCopyAsBigEndianSoundDescriptionBlockBuffer(NULL, written,
                                                                               !quickTime   ? kCMSoundDescriptionFlavor_ISOFamily
                                                                               : compressed && !each ? NULL
                                                                                            : kCMSoundDescriptionFlavor_QuickTimeMovieV2,
                                                                               &bb);
+        } else {
+            if (mt == kCMMediaType_Metadata)
+                CMMetadataFormatDescriptionCopyAsBigEndianMetadataDescriptionBlockBuffer(NULL, written, NULL, &bb);
+            else if (mt == kCMMediaType_TimeCode)
+                CMTimeCodeFormatDescriptionCopyAsBigEndianTimeCodeDescriptionBlockBuffer(NULL, written, NULL, &bb);
+            else if (mt == kCMMediaType_Text || mt == kCMMediaType_Subtitle)
+                CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(NULL, written, NULL, &bb);
+            else if (mt == kCMMediaType_ClosedCaption)
+                CMClosedCaptionFormatDescriptionCopyAsBigEndianClosedCaptionDescriptionBlockBuffer(NULL, written, NULL, &bb);
         }
-        if (!bb && (mt == kCMMediaType_Video || mt == kCMMediaType_Audio))
+        if (!bb)
             [self _finchFail:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:kCMFormatDescriptionBridgeError_IncompatibleFormatDescription userInfo:nil])];
         if (!bb)
             continue;
@@ -1504,8 +1563,6 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
         entryCount++;
         CFRelease(bb);
     }
-    if (uniformOut)
-        *uniformOut = uniform;
     return full_box('stsd', 0, ^(NSMutableData *d) {
         w32(d, entryCount);
         [d appendData:entries];
@@ -1516,8 +1573,8 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
 {
     const AVFWrittenSample *s = _samples.bytes;
     size_t n = _samples.length / sizeof *s;
-    BOOL audio = self._finchAudio, uniform = NO;
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:quickTime uniform:&uniform]];
+    BOOL audio = self._finchAudio;
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:quickTime]];
     const AudioStreamBasicDescription *format = audio && _written ? CMAudioFormatDescriptionGetStreamBasicDescription(_written) : NULL;
     if (format && _rolls) {
         /* every packet needs the one before it */
@@ -1614,8 +1671,11 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
         uint32_t frames = 0;
         for (size_t i = 0; i < n; i++)
             frames += s[i].count;
-        w32(d, uniform ? s[0].size : 0), w32(d, frames);
-        for (size_t i = 0; i < n && !uniform; i++)
+        BOOL same = n > 0;
+        for (size_t i = 1; i < n && same; i++)
+            same = s[i].size == s[0].size;
+        w32(d, same ? s[0].size : 0), w32(d, frames);
+        for (size_t i = 0; i < n && !same; i++)
             for (uint32_t k = 0; k < s[i].count; k++)
                 w32(d, s[i].size);
     })];
@@ -1775,7 +1835,7 @@ by_time(const void *a, const void *b)
 {
     if (!_descriptions.count && _hint)
         [self _finchSetWritten:_hint];
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:NO uniform:NULL]];
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:[self _finchDescriptionsQuickTime:NO]];
     for (NSNumber *kind in @[ @((uint32_t)'stts'), @((uint32_t)'stsc'), @((uint32_t)'stsz'), @((uint32_t)'stco') ])
         [parts addObject:full_box(kind.unsignedIntValue, 0, ^(NSMutableData *d) {
             w32(d, 0);
@@ -1801,7 +1861,8 @@ by_time(const void *a, const void *b)
         w32(d, trackID), w32(d, 0);
         w32(d, (uint32_t)trackDuration);
         w32(d, 0), w32(d, 0);
-        w16(d, 0), w16(d, (uint16_t)alternateGroup);
+        /* (captions are in front) */
+        w16(d, [self->_ftype isEqualToString:AVMediaTypeClosedCaption] ? 0xffff : 0), w16(d, (uint16_t)alternateGroup);
         w16(d, (uint32_t)lround(self->_volume * 256)), w16(d, 0);
         matrix(d, self->_transform);
         w32(d, (uint32_t)dim.width << 16), w32(d, (uint32_t)dim.height << 16);
@@ -1812,7 +1873,11 @@ by_time(const void *a, const void *b)
         w32(d, (uint32_t)ts), w32(d, (uint32_t)mediaDuration);
         w16(d, writer_language_code(self->_language)), w16(d, 0);
     });
-    NSData *mediaHeader = !audio ? full_box('vmhd', 1, ^(NSMutableData *d) {
+    const AVFMediaKind *kind = media_kind(_ftype);
+    FourCharCode format = _written ? CMFormatDescriptionGetMediaSubType(_written) : 0;
+    /* (the media of 64-bit time codes has their name) */
+    uint32_t handler = kind->media == 'tmcd' && (format == kCMTimeCodeFormatType_TimeCode64 || format == kCMTimeCodeFormatType_Counter64) ? 'tc64' : kind->media;
+    NSData *mediaHeader = !audio && !video ? generic_media_header(handler, quickTime) : !audio ? full_box('vmhd', 1, ^(NSMutableData *d) {
         w16(d, quickTime ? 0x40 : 0);
         for (int k = 0; k < 3; k++)
             w16(d, quickTime ? 0x8000 : 0);
@@ -1828,7 +1893,7 @@ by_time(const void *a, const void *b)
         [minf addObject:hdlr_box(YES, 'dhlr', 'alis', @"Core Media Data Handler")];
     [minf addObjectsFromArray:@[ dinf, stbl ]];
     NSData *mdia = boxes('mdia', @[
-        mdhd, hdlr_box(quickTime, 'mhlr', audio ? 'soun' : 'vide', audio ? @"Core Media Audio" : @"Core Media Video"),
+        mdhd, hdlr_box(quickTime, 'mhlr', handler, kind->name),
         boxes('minf', minf)
     ]);
     NSMutableArray *trak = [NSMutableArray arrayWithObject:tkhd];
@@ -2150,7 +2215,22 @@ by_time(const void *a, const void *b)
     }
     return _fstatus == AVAssetWriterStatusUnknown && input && ![_finputs containsObject:input] &&
            (input.outputSettings || input.sourceFormatHint || [self _finchQuickTime]) &&
+           (input.outputSettings || [self _finchTakesStored:input.sourceFormatHint media:input.mediaType]) &&
            [AVAssetWriterInput _finchCanWriteSettings:input.outputSettings mediaType:input.mediaType fileType:_ffileType];
+}
+
+/* Whether a type of file has media other than pictures and sound: QuickTime's all, the others some. */
+- (BOOL)_finchTakesStored:(CMFormatDescriptionRef)format media:(AVMediaType)media
+{
+    if (self._finchQuickTime || [media isEqualToString:AVMediaTypeVideo] || [media isEqualToString:AVMediaTypeAudio])
+        return YES;
+    if ([media isEqualToString:AVMediaTypeTimecode])
+        return NO;
+    if ([_ffileType isEqualToString:AVFileType3GPP]) /* (text, described in full) */
+        return [media isEqualToString:AVMediaTypeText] && format && CMFormatDescriptionGetExtensions(format);
+    if ([media isEqualToString:AVMediaTypeMetadata]) /* (its keys have to be known) */
+        return [_ffileType isEqualToString:AVFileTypeMPEG4] && format && CMFormatDescriptionGetExtension(format, CFSTR("MetadataKeyTable"));
+    return !([_ffileType isEqualToString:AVFileTypeAppleM4A] && format && CMFormatDescriptionGetMediaSubType(format) == 'wvtt');
 }
 
 - (void)addInput:(AVAssetWriterInput *)input
@@ -2161,6 +2241,9 @@ by_time(const void *a, const void *b)
         [NSException raise:NSInvalidArgumentException
                     format:@"*** -[AVAssetWriter addInput:] In order to perform passthrough to file type %@, please provide a format hint in "
                            @"the AVAssetWriterInput initializer", _ffileType];
+    if (input && !input.outputSettings && !self._finchSoundFile && ![self _finchTakesStored:input.sourceFormatHint media:input.mediaType])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVAssetWriter addInput:] AVAssetWriter does not support passthrough for media type %@ to file type %@.", input.mediaType, _ffileType];
     if (input && ![_finputs containsObject:input]) {
         [_finputs addObject:input];
         [input _finchAttachWriter:self];
@@ -2376,12 +2459,13 @@ by_time(const void *a, const void *b)
 
 - (void)startSessionAtSourceTime:(CMTime)startTime { _fstart = startTime; }
 - (void)endSessionAtSourceTime:(CMTime)endTime { _fend = endTime; }
+- (BOOL)_finchHasSession { return CMTIME_IS_VALID(_fstart); }
 
 - (void)_finchFinish
 {
     for (AVAssetWriterInput *input in _finputs)
-        if (![input _finchFlush]) {
-            [self _finchFailWithError:AVFError(AVErrorUnknown, nil)];
+        if (input._finchOutOfOrder || ![input _finchFlush]) {
+            [self _finchFailWithError:AVFError(AVErrorUnknown, input._finchOutOfOrder ? [NSError errorWithDomain:NSOSStatusErrorDomain code:-16364 userInfo:nil] : nil)];
             if (_ffile)
                 fclose(_ffile);
             _ffile = NULL;

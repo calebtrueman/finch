@@ -136,7 +136,7 @@ media_time(AVFTrack *t, int64_t value)
     NSDictionary *_settings;
     AVAudioTimePitchAlgorithm _pitchAlgorithm;
     CMTimeRange _range;
-    BOOL _wholeAsset, _video;
+    BOOL _wholeAsset, _video, _likeVideo; /* (metadata, text and time codes are read as pictures are) */
     NSArray<AVFSegment *> *_segments;       /* the range's */
     NSUInteger _segment;
     int _phase;                             /* within a segment: 0 before it, 1 its samples */
@@ -197,6 +197,7 @@ media_time(AVFTrack *t, int64_t value)
 - (void)_finchStartWithReader:(AVAssetReader *)reader movie:(AVFMovie *)movie range:(CMTimeRange)range
 {
     [super _finchStartWithReader:reader movie:movie range:range];
+    _likeVideo = ![_ftrack.mediaType isEqualToString:AVMediaTypeAudio];
     _video = [_ftrack.mediaType isEqualToString:AVMediaTypeVideo];
     _range = range;
     _wholeAsset = CMTIME_IS_POSITIVE_INFINITY(range.duration) || CMTimeCompare(CMTimeRangeGetEnd(range), reader.asset.duration) >= 0;
@@ -542,7 +543,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     if (_segment < _segments.count) {
         AVFSegment *s = _segments[_segment];
         if (s->empty) {
-            [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:s->target.start];
+            [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:CMTimeCompare(s->target.start, kCMTimeZero) ? s->target.start : kCMTimeZero];
             _afterGap = YES;
             _segment++;
             return YES;
@@ -554,7 +555,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
         BOOL packets = sound && (!sound->mBytesPerPacket || sound->mFramesPerPacket != 1);
         if (_phase == 0) {
             _phase = 1;
-            if (_video) {
+            if (_likeVideo) {
                 CMSampleBufferRef edit = marker(s->source.start, CFSTR("EditBoundary"), kCFBooleanTrue);
                 if (CMTimeCompare(s->source.start, s->target.start) != 0)
                     CMSampleBufferSetOutputPresentationTimeStamp(edit, s->target.start);
@@ -600,7 +601,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
     if (whole && whole->soundFile && !whole->endsEmpty)
         return NO;
     CMTime end = [self _finchEnd];
-    if (_video) {
+    if (_likeVideo) {
         NSDictionary *note = @{
             @"StartPresentationTimesStamp" : (__bridge_transfer NSDictionary *)CMTimeCopyAsDictionary(end, NULL),
             @"EndPresentationTimesStamp" : (__bridge_transfer NSDictionary *)CMTimeCopyAsDictionary(kCMTimePositiveInfinity, NULL)
@@ -608,7 +609,7 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
         [self _finchQueueMarker:kCMSampleBufferAttachmentKey_PostNotificationWhenConsumed value:(__bridge CFTypeRef)note at:kCMTimeInvalid];
     }
     CMSampleBufferRef empty = marker(end, kCMSampleBufferAttachmentKey_EmptyMedia, kCFBooleanTrue);
-    if (_video || !_wholeAsset)
+    if (_likeVideo || !_wholeAsset)
         [self _finchSetAttachment:kCMSampleBufferAttachmentKey_PermanentEmptyMedia on:empty];
     if (whole && whole->implied) { /* (at the end of the media itself) */
         [self _finchQueueMarker:kCMSampleBufferAttachmentKey_EmptyMedia value:kCFBooleanTrue at:CMTimeRangeGetEnd(_segments[0]->source)];

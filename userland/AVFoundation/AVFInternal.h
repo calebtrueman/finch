@@ -56,3 +56,9 @@ BOOL AVFSoundOutputTakesSettings(AVFileType type, NSDictionary *settings);
 - (OSStatus)closeWithPriming:(int64_t)priming frames:(int64_t)frames;
 @end
 
+
+/* Timed metadata as samples have it (AVFTimedMetadata.m): a group's bytes (nil, and what the matter is, when an item doesn't go
+   with the description), a sample's items, and the type an item's value has when it doesn't say. */
+NSData *AVFTimedMetadataBytes(AVTimedMetadataGroup *group, CMFormatDescriptionRef description, NSString **problem);
+NSArray<AVMetadataItem *> *AVFTimedMetadataItems(CMSampleBufferRef sample, CMTimeRange range);
+NSString *AVFMetadataTypeOfItem(AVMetadataItem *item);

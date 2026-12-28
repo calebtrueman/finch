@@ -1985,6 +1985,11 @@ $(OUT)/finch-coremedia-bridge-test: coremedia-bridge-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< -framework CoreMedia -framework CoreFoundation
 
+all: $(OUT)/finch-avtimed-metadata-test
+$(OUT)/finch-avtimed-metadata-test: avtimed-metadata-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreGraphics -framework Foundation
+
 all: $(OUT)/finch-ogg-test
 $(OUT)/finch-ogg-test: ogg-test.m ogg-samples.h
 	@mkdir -p $(OUT)

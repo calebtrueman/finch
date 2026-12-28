@@ -413,6 +413,11 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
 
 - (void)setIdentifier:(AVMetadataIdentifier)identifier
 {
+    NSUInteger slash = identifier ? [identifier rangeOfString:@"/"].location : 1;
+    if (slash == NSNotFound || !slash)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[%@ setIdentifier:] Bad identifier. Identifier should be of the form \"<keySpace>/<key>\". Try using +identifierForKey:keySpace: to "
+                           @"generate an identifier from key and keySpace.", NSStringFromClass(self.class)];
     _identifier = [identifier copy];
     if (identifier) {
         _keySpace = [AVMetadataItem keySpaceForIdentifier:identifier];

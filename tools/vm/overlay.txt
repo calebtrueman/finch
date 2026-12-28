@@ -396,6 +396,7 @@ build/userland/finch-audiocodec-he-test /usr/local/bin/finch-audiocodec-he-test
 build/userland/finch-audiofile-ima-test /usr/local/bin/finch-audiofile-ima-test
 build/userland/finch-audiofile-layout-test /usr/local/bin/finch-audiofile-layout-test
 build/userland/finch-ogg-test /usr/local/bin/finch-ogg-test
+build/userland/finch-avtimed-metadata-test /usr/local/bin/finch-avtimed-metadata-test
 build/userland/finch-audioconverter-test /usr/local/bin/finch-audioconverter-test
 
 # Offline HTTPS chain for Finch root-store checks.

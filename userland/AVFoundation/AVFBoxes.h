@@ -87,7 +87,9 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     return full_box('hdlr', 0, ^(NSMutableData *d) {
         w32(d, quickTime ? component : 0);
         w32(d, subtype);
-        w32(d, quickTime ? 'appl' : 0), w32(d, 0), w32(d, 0);
+        w32(d, quickTime ? 'appl' : 0);
+        /* (media other than pictures and sound have a flag) */
+        w32(d, quickTime && component == 'mhlr' && subtype != 'vide' && subtype != 'soun'), w32(d, 0);
         NSData *n = [name dataUsingEncoding:NSUTF8StringEncoding];
         if (quickTime)
             w8(d, (uint32_t)n.length);
