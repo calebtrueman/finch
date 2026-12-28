@@ -1257,6 +1257,11 @@ symbol_glyphs(void)
         add(@"stop", 13, 13, @"stop", ^(CGFloat w, CGFloat h, BOOL f) {
             shape(f, [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 1.5, w - 3, h - 3) xRadius:2 yRadius:2]);
         });
+        /* up and out: a triangle over a bar */
+        add(@"eject", 15, 13, @"eject", ^(CGFloat w, CGFloat h, BOOL f) {
+            POLY(YES, f, w / 2, h - 1.5, w - 1.5, 6, 1.5, 6);
+            shape(f, [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 1, w - 3, 2.5) xRadius:0.8 yRadius:0.8]);
+        });
         /* a hammer: a head across the top, a handle down and to the left */
         add(@"hammer", 18, 17, @"build", ^(CGFloat w, CGFloat h, BOOL f) {
             POLY(YES, f, w * 0.30, h - 1.5, w * 0.70, h - 1.5, w - 1.5, h - 4.5, w - 1.5, h - 7, w * 0.30, h - 7);

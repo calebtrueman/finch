@@ -1054,6 +1054,10 @@ draws (`userland/tests/app-test.c`).
   default app first and sets one (`setDefaultApplicationAtURL:…`); every app answers Apple's `activate` event.
   Tests: `finch-filemanager-test`.
 
+- 2026-12-28: `NSWorkspace`'s centre tells of volumes that mount, unmount, will unmount and are renamed, and
+  `unmountAndEjectDeviceAtPath:` / `AtURL:error:` work, with macOS's notes and errors (compared on a disk image).
+  Quick Look's panel has its keys (Space, Escape, arrows) also when its preview could take the keyboard.
+
 ## 2026-12-28: the title bar
 
 A titled window has, as Apple's, a container over the content's top with the title bar's view

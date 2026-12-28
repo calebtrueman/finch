@@ -17,6 +17,9 @@
  */
 #import "FinchAppleEvents.h"
 #import "FinchPanels.h"
+#include <fcntl.h>
+#include <sys/mount.h>
+#include <sys/event.h>
 #include "IconServices/FinchIconArt.h"
 
 static void watch_display_options(void);
@@ -886,9 +889,106 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
     return self;
 }
 
+#pragma mark Volumes
+
+/* What there is of the mounted volumes: path, name and which file system it is. */
+static NSDictionary<NSData *, NSArray *> *
+volumes_now(void)
+{
+    NSMutableDictionary *now = [NSMutableDictionary dictionary];
+    struct statfs *m = NULL;
+    int n = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (n <= 0 || !(m = calloc((size_t)n + 4, sizeof *m)))
+        return now;
+    n = getfsstat(m, (n + 4) * (int)sizeof *m, MNT_NOWAIT);
+    for (int i = 0; i < n; i++) {
+        NSURL *u = [NSURL fileURLWithPath:@(m[i].f_mntonname) isDirectory:YES];
+        NSString *name = nil;
+        [u getResourceValue:&name forKey:NSURLVolumeLocalizedNameKey error:NULL];
+        now[[NSData dataWithBytes:&m[i].f_fsid length:sizeof m[i].f_fsid]] = @[ u, name.length ? name : u.lastPathComponent ];
+    }
+    free(m);
+    return now;
+}
+
+static NSDictionary *
+volume_info(NSArray *volume)
+{
+    return @{@"NSDevicePath" : [volume[0] path], NSWorkspaceVolumeURLKey : volume[0], NSWorkspaceVolumeLocalizedNameKey : volume[1]};
+}
+
+static const void *
+will_unmount(const void *disk, void *context)
+{
+    static CFDictionaryRef (*describe)(const void *);
+    if (!describe)
+        describe = dlsym(RTLD_DEFAULT, "DADiskCopyDescription") ?: dlsym(dlopen("/System/Library/Frameworks/DiskArbitration.framework/DiskArbitration", RTLD_LAZY), "DADiskCopyDescription");
+    NSDictionary *about = describe ? [(NSDictionary *)describe(disk) autorelease] : nil;
+    NSURL *path = about[@"DAVolumePath"];
+    if (path) {
+        NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+        NSString *name = about[@"DAVolumeName"] ?: path.lastPathComponent;
+        [ws->_center postNotificationName:NSWorkspaceWillUnmountNotification object:ws userInfo:volume_info(@[ path, name ])];
+    }
+    return NULL; /* (it may go) */
+}
+
+/* The workspace's centre tells of volumes that come and go. The kernel says when the mounts change; that one
+   is about to go is the disk service's to ask. */
+static void
+watch_volumes(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        static NSDictionary *known;
+        known = [volumes_now() retain];
+        int kq = kqueue();
+        struct kevent k;
+        EV_SET(&k, 0, EVFILT_FS, EV_ADD | EV_CLEAR, 0, 0, 0);
+        if (kq < 0 || kevent(kq, &k, 1, NULL, 0, NULL) != 0)
+            return;
+        fcntl(kq, F_SETFD, FD_CLOEXEC);
+        dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)kq, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(s, ^{
+            struct kevent got;
+            struct timespec none = {0, 0};
+            while (kevent(kq, NULL, 0, &got, 1, &none) > 0)
+                ;
+            NSDictionary *before = [known autorelease], *now = volumes_now();
+            known = [now retain];
+            NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+            for (NSData *id in before)
+                if (!now[id])
+                    [ws->_center postNotificationName:NSWorkspaceDidUnmountNotification object:ws userInfo:volume_info(before[id])];
+            for (NSData *id in now) {
+                NSArray *was = before[id], *is = now[id];
+                if (!was) {
+                    [ws->_center postNotificationName:NSWorkspaceDidMountNotification object:ws userInfo:volume_info(is)];
+                } else if (![was isEqualToArray:is]) {
+                    NSMutableDictionary *d = [[volume_info(is) mutableCopy] autorelease];
+                    d[NSWorkspaceVolumeOldURLKey] = was[0];
+                    d[NSWorkspaceVolumeOldLocalizedNameKey] = was[1];
+                    [ws->_center postNotificationName:NSWorkspaceDidRenameVolumeNotification object:ws userInfo:d];
+                }
+            }
+        });
+        dispatch_resume(s);
+        void *h = dlopen("/System/Library/Frameworks/DiskArbitration.framework/DiskArbitration", RTLD_LAZY);
+        const void *(*create)(CFAllocatorRef) = h ? dlsym(h, "DASessionCreate") : NULL;
+        void (*ask)(const void *, CFDictionaryRef, const void *(*)(const void *, void *), void *) = h ? dlsym(h, "DARegisterDiskUnmountApprovalCallback") : NULL;
+        void (*queue)(const void *, dispatch_queue_t) = h ? dlsym(h, "DASessionSetDispatchQueue") : NULL;
+        const void *session = create && ask && queue ? create(NULL) : NULL;
+        if (session) {
+            ask(session, NULL, will_unmount, NULL);
+            queue(session, dispatch_get_main_queue());
+        }
+    });
+}
+
 - (NSNotificationCenter *)notificationCenter
 {
     watch_display_options();
+    watch_volumes();
     return _center;
 }
 
@@ -1515,13 +1615,29 @@ reveal(NSArray *urls)
 }
 
 - (NSArray *)mountedRemovableMedia { return @[]; }
-- (BOOL)unmountAndEjectDeviceAtPath:(NSString *)path { return NO; }
+- (BOOL)unmountAndEjectDeviceAtPath:(NSString *)path { return path && [self unmountAndEjectDeviceAtURL:[NSURL fileURLWithPath:path] error:NULL]; }
 
+/* Waits until the disk is out. The main thread goes on answering the disk service meanwhile, which asks this app too. */
 - (BOOL)unmountAndEjectDeviceAtURL:(NSURL *)url error:(NSError **)error
 {
+    __block NSError *e = nil;
+    __block BOOL over = NO;
+    [[NSFileManager defaultManager] unmountVolumeAtURL:url options:NSFileManagerUnmountAllPartitionsAndEjectDisk | NSFileManagerUnmountWithoutUI
+                                     completionHandler:^(NSError *x) {
+        e = [x retain];
+        __sync_synchronize();
+        over = YES;
+    }];
+    while (!*(volatile BOOL *)&over)
+        if ([NSThread isMainThread])
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
+        else
+            usleep(20000);
+    [e autorelease];
     if (error)
-        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFeatureUnsupportedError userInfo:nil];
-    return NO;
+        *error = [e.domain isEqualToString:NSCocoaErrorDomain] && e.code == NSFileManagerUnmountBusyError
+                     ? [NSError errorWithDomain:NSOSStatusErrorDomain code:-47 /* fBsyErr */ userInfo:nil] : e;
+    return e == nil;
 }
 
 /* Finder's names for copies: "a copy.txt", then "a copy 2.txt"; a name already a copy counts on. */
