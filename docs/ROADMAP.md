@@ -110,8 +110,8 @@ single apps.
   - [x] WebKit in the system's build
   - [ ] A trust service, so that ordinary sites load
   - [ ] Downloads, media and printing in pages; WebGL and WebRTC
-- **Not started, by how much apps want them:** MapKit, EventKit, Photos, GameKit, StoreKit's
-  larger part, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
+- **Not started, by how much apps want them:** MapKit, EventKit, Photos, StoreKit's
+  larger part, MetricKit, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
   MusicKit, Create ML, Matter.
 
 ### Apps

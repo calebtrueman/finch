@@ -100,6 +100,8 @@ build/userland/finch-spritekit-files-test /usr/local/bin/finch-spritekit-files-t
 build/userland/finch-spritekit-atlas-test /usr/local/bin/finch-spritekit-atlas-test
 build/userland/finch-spritekit-warp-test /usr/local/bin/finch-spritekit-warp-test
 build/userland/finch-spritekit-swift-test /usr/local/bin/finch-spritekit-swift-test
+build/userland/finch-gamekit-test /usr/local/bin/finch-gamekit-test
+build/userland/finch-gamekit-signedout-test /usr/local/bin/finch-gamekit-signedout-test
 build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
 build/userland/finch-networkextension-refusal-test /usr/local/bin/finch-networkextension-refusal-test
 build/userland/finch-network-proxy-auth-test /usr/local/bin/finch-network-proxy-auth-test

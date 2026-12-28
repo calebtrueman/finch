@@ -247,6 +247,7 @@ steps=(
     "NetworkExtension|userland/NetworkExtension/build.sh"
     # 2D scenes and games, drawn on the CPU
     "SpriteKit|userland/SpriteKit/build.sh"
+    "GameKit|userland/GameKit/build.sh"
     "CoreWLAN|userland/CoreWLAN/build.sh"
     "IOBluetooth|userland/IOBluetooth/build.sh"
     "IOBluetoothUI|userland/IOBluetoothUI/build.sh"

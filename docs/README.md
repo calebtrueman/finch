@@ -42,7 +42,8 @@
 **What apps ask of the system:** [CoreServices](design/CORESERVICES.md) ·
 [AppIntents](design/APPINTENTS.md) · [Intents](design/INTENTS.md) ·
 [contacts, search and links](design/CONTACTS-SEARCH-LINKS.md) · [CloudKit](design/CLOUDKIT.md) ·
-[GameController](design/GAMECONTROLLER.md) · [small frameworks](design/SMALL-FRAMEWORKS.md)
+[GameController](design/GAMECONTROLLER.md) · [GameKit](design/GAMEKIT.md) ·
+[small frameworks](design/SMALL-FRAMEWORKS.md)
 
 **Under the frameworks:** [services](design/SERVICES.md) · [XPC](design/XPC.md) ·
 [XPC's protocol](design/XPC-protocol.md) · [logging](design/LOGD.md) ·

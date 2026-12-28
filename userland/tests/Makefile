@@ -1400,6 +1400,15 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
+# (gamekit-test loads GameKit itself, once it is sealed)
+all: $(OUT)/finch-gamekit-test $(OUT)/finch-gamekit-signedout-test
+$(OUT)/finch-gamekit-test: gamekit-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AppKit
+$(OUT)/finch-gamekit-signedout-test: gamekit-signedout-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AppKit -framework GameKit
+
 SPRITEKIT_TESTS := $(OUT)/finch-spritekit-node-test $(OUT)/finch-spritekit-action-test $(OUT)/finch-spritekit-render-test $(OUT)/finch-spritekit-scene-test $(OUT)/finch-spritekit-view-test $(OUT)/finch-spritekit-physics-test $(OUT)/finch-spritekit-joint-test $(OUT)/finch-spritekit-field-test $(OUT)/finch-spritekit-emitter-test $(OUT)/finch-spritekit-tilemap-test $(OUT)/finch-spritekit-files-test $(OUT)/finch-spritekit-warp-test
 all: $(SPRITEKIT_TESTS) $(OUT)/finch-spritekit-atlas-test $(OUT)/finch-spritekit-swift-test
 $(OUT)/finch-spritekit-swift-test: spritekit-swift-test.swift
