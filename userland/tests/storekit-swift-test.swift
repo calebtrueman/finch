@@ -8,10 +8,12 @@ import StoreKit
 @_silgen_name("sandbox_init") func sandbox_init(_ profile: UnsafePointer<CChar>, _ flags: UInt64, _ error: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
 
 setvbuf(stdout, nil, _IONBF, 0)
-var info = Dl_info()
-dladdr(unsafeBitCast(SKPayment.self as AnyClass, to: UnsafeRawPointer.self), &info)
-fputs("StoreKit from \(String(cString: info.dli_fname))\n", stderr)
-if String(cString: info.dli_fname).hasPrefix("/System/"), access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) == 0,
+/* (where dladdr finds a class of macOS's shared cache isn't its library; anything not known to be
+   another's counts as macOS's) */
+let image = class_getImageName(SKPayment.self).map { String(cString: $0) } ?? ""
+let isApples = (image.isEmpty || image.hasPrefix("/System/") || image.hasPrefix("/usr/")) && access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) == 0
+fputs("StoreKit from \(image)\n", stderr)
+if isApples,
     sandbox_init("(version 1)(allow default)(deny network*)(deny mach-lookup)(allow mach-lookup (global-name \"com.apple.logd\") (global-name \"com.apple.system.logger\") (global-name \"com.apple.cfprefsd.agent\") (global-name \"com.apple.cfprefsd.daemon\"))(deny file-write* (subpath \"/Users\"))", 0, nil) != 0 {
     print("not sealed")
     exit(1)

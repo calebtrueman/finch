@@ -4,9 +4,11 @@
 import AppKit
 import StoreKit
 
-var info = Dl_info()
-dladdr(unsafeBitCast(SKPayment.self as AnyClass, to: UnsafeRawPointer.self), &info)
-if String(cString: info.dli_fname).hasPrefix("/System/"), access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) == 0 {
+/* (where dladdr finds a class of macOS's shared cache isn't its library; anything not known to be
+   another's counts as macOS's) */
+let image = class_getImageName(SKPayment.self).map { String(cString: $0) } ?? ""
+let isApples = (image.isEmpty || image.hasPrefix("/System/") || image.hasPrefix("/usr/")) && access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) == 0
+if isApples {
     print("macOS's StoreKit isn't asked")
     exit(0)
 }
