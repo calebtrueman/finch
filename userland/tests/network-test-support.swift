@@ -32,6 +32,12 @@ final class Log: @unchecked Sendable {
         condition.broadcast()
         condition.unlock()
     }
+    /// Puts these two lines in this order when they came next to each other the other way round.
+    func settle(_ first: String, before second: String) {
+        condition.lock()
+        defer { condition.unlock() }
+        if let i = lines.firstIndex(of: second), i + 1 < lines.count, lines[i + 1] == first { lines.swapAt(i, i + 1) }
+    }
     @discardableResult
     func wait(_ prefix: String, count: Int = 1, timeout: TimeInterval = patience) -> Bool {
         let limit = Date(timeIntervalSinceNow: timeout)

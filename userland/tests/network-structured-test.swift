@@ -293,7 +293,7 @@ struct Value: Codable, Sendable { var a: Int }
 let holder = NSMutableArray()
 func scripted<P: OneToOneProtocol>(
     _ title: String, @ProtocolStackBuilder<P> _ stack: () -> P, _ peerWork: @escaping @Sendable (PlainSocket, Log) -> Void,
-    _ body: (NetworkConnection<P>, Log) async throws -> Void
+    startsInAnyOrder: Bool = false, _ body: (NetworkConnection<P>, Log) async throws -> Void
 ) async {
     section(title)
     let (l, port) = PlainSocket.listening()
@@ -310,6 +310,7 @@ func scripted<P: OneToOneProtocol>(
     }
     do { try await body(c, log) } catch { log.add("threw \(error)") }
     try? await Task.sleep(nanoseconds: 100_000_000)
+    if startsInAnyOrder { log.settle("state preparing", before: "state ready") }
     peer.dump()
     log.dump()
     l.close()
@@ -322,7 +323,7 @@ func ends() async {
         { s, _ in
             s.write([0, 0, 0, 0, 0, 0, 0, 7] + [UInt8](json))
             eof(s)
-        }
+        }, startsInAnyOrder: true  // (macOS tells "ready" first now and then)
     ) { c, log in
         await attempt(log, "1") {
             let m = try await c.receive()
