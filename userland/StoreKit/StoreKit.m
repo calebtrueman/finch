@@ -6,15 +6,8 @@
  * SKErrorPaymentNotAllowed, and the payment queue holds no transactions. Payments,
  * products and their discounts work as values.
  */
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <StoreKit/StoreKit.h>
-
-@interface NSObject (FinchSKInit)
-- (instancetype)_finchInit __attribute__((objc_method_family(init)));
-@end
-@implementation NSObject (FinchSKInit)
-- (instancetype)_finchInit { return [self init]; }
-@end
 
 static NSError *
 sk_error(NSInteger code)
@@ -70,30 +63,30 @@ sk_error(NSInteger code)
 - (NSDictionary *)receiptProperties { return _finchProperties; }
 @end
 
+/* --- what a store would send: Finch never has any, and an empty one says what macOS's does --- */
+
 @implementation SKProductsResponse
-- (NSArray<SKProduct *> *)products { return @[]; }
-- (NSArray<NSString *> *)invalidProductIdentifiers { return @[]; }
+- (NSArray<SKProduct *> *)products { return nil; }
+- (NSArray<NSString *> *)invalidProductIdentifiers { return nil; }
 @end
 
-/* --- products and payments, as values --- */
-
 @implementation SKProduct
-- (NSString *)localizedDescription { return @""; }
-- (NSString *)localizedTitle { return @""; }
-- (NSDecimalNumber *)price { return [NSDecimalNumber zero]; }
-- (NSLocale *)priceLocale { return [NSLocale currentLocale]; }
-- (NSString *)productIdentifier { return @""; }
+- (NSString *)localizedDescription { return nil; }
+- (NSString *)localizedTitle { return nil; }
+- (NSDecimalNumber *)price { return nil; }
+- (NSLocale *)priceLocale { return nil; }
+- (NSString *)productIdentifier { return nil; }
 - (BOOL)isDownloadable { return NO; }
 - (BOOL)downloadable { return NO; }
 - (BOOL)isFamilyShareable { return NO; }
-- (NSArray<NSNumber *> *)contentLengths { return @[]; }
-- (NSArray<NSNumber *> *)downloadContentLengths { return @[]; }
-- (NSString *)contentVersion { return @""; }
-- (NSString *)downloadContentVersion { return @""; }
+- (NSArray<NSNumber *> *)contentLengths { return nil; }
+- (NSArray<NSNumber *> *)downloadContentLengths { return nil; }
+- (NSString *)contentVersion { return nil; }
+- (NSString *)downloadContentVersion { return nil; }
 - (SKProductSubscriptionPeriod *)subscriptionPeriod { return nil; }
 - (SKProductDiscount *)introductoryPrice { return nil; }
 - (NSString *)subscriptionGroupIdentifier { return nil; }
-- (NSArray<SKProductDiscount *> *)discounts { return @[]; }
+- (NSArray<SKProductDiscount *> *)discounts { return nil; }
 @end
 
 @implementation SKProductSubscriptionPeriod
@@ -102,8 +95,8 @@ sk_error(NSInteger code)
 @end
 
 @implementation SKProductDiscount
-- (NSDecimalNumber *)price { return [NSDecimalNumber zero]; }
-- (NSLocale *)priceLocale { return [NSLocale currentLocale]; }
+- (NSDecimalNumber *)price { return nil; }
+- (NSLocale *)priceLocale { return nil; }
 - (NSString *)identifier { return nil; }
 - (SKProductSubscriptionPeriod *)subscriptionPeriod { return nil; }
 - (NSUInteger)numberOfPeriods { return 0; }
@@ -119,6 +112,10 @@ sk_error(NSInteger code)
 - (instancetype)initWithIdentifier:(NSString *)identifier keyIdentifier:(NSString *)keyIdentifier nonce:(NSUUID *)nonce
                          signature:(NSString *)signature timestamp:(NSNumber *)timestamp
 {
+    if (!identifier || !keyIdentifier || !nonce || !signature || !timestamp) {
+        NSLog(@"Found nil parameter when creating SKPaymentDiscount");
+        return nil;
+    }
     if ((self = [super init])) {
         _identifier = [identifier copy];
         _keyIdentifier = [keyIdentifier copy];
@@ -144,19 +141,17 @@ sk_error(NSInteger code)
     SKPaymentDiscount *_paymentDiscount;
 }
 
-+ (instancetype)paymentWithProduct:(SKProduct *)product
+- (instancetype)init
 {
-    SKPayment *p = [[self alloc] _finchInit];
-    p->_productIdentifier = [product.productIdentifier copy];
-    p->_quantity = 1;
-    return p;
+    if ((self = [super init]))
+        _quantity = 1;
+    return self;
 }
 
-+ (id)paymentWithProductIdentifier:(NSString *)identifier
++ (instancetype)paymentWithProduct:(SKProduct *)product
 {
-    SKPayment *p = [[self alloc] _finchInit];
-    p->_productIdentifier = [identifier copy];
-    p->_quantity = 1;
+    SKPayment *p = [self new];
+    p->_productIdentifier = [product.productIdentifier copy];
     return p;
 }
 
@@ -167,17 +162,35 @@ sk_error(NSInteger code)
 - (BOOL)simulatesAskToBuyInSandbox { return _simulatesAskToBuyInSandbox; }
 - (SKPaymentDiscount *)paymentDiscount { return _paymentDiscount; }
 
-- (id)copyWithZone:(NSZone *)zone { return self; }
-- (id)mutableCopyWithZone:(NSZone *)zone
+- (id)_as:(Class)class
 {
-    SKMutablePayment *m = [SKMutablePayment new];
-    m.productIdentifier = _productIdentifier;
-    m.requestData = _requestData;
-    m.quantity = _quantity;
-    m.applicationUsername = _applicationUsername;
-    m.paymentDiscount = _paymentDiscount;
-    return m;
+    SKPayment *p = [class new];
+    p->_productIdentifier = _productIdentifier;
+    p->_requestData = _requestData;
+    p->_quantity = _quantity;
+    p->_applicationUsername = _applicationUsername;
+    p->_simulatesAskToBuyInSandbox = _simulatesAskToBuyInSandbox;
+    p->_paymentDiscount = _paymentDiscount;
+    return p;
 }
+- (id)copyWithZone:(NSZone *)zone { return [self _as:SKPayment.class]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [self _as:SKMutablePayment.class]; }
+
+static BOOL
+same(id a, id b)
+{
+    return a == b || [a isEqual:b];
+}
+
+- (BOOL)isEqual:(id)object
+{
+    if (object == self) return YES;
+    if (![object isKindOfClass:self.class]) return NO; /* (one way only, as on macOS) */
+    SKPayment *p = object;
+    return same(_productIdentifier, p->_productIdentifier) && same(_requestData, p->_requestData) && _quantity == p->_quantity &&
+           same(_applicationUsername, p->_applicationUsername) && _simulatesAskToBuyInSandbox == p->_simulatesAskToBuyInSandbox;
+}
+- (NSUInteger)hash { return _productIdentifier.hash ^ _requestData.hash ^ (NSUInteger)_quantity ^ _applicationUsername.hash; }
 
 @end
 
@@ -188,19 +201,18 @@ sk_error(NSInteger code)
 - (void)setApplicationUsername:(NSString *)v { _applicationUsername = [v copy]; }
 - (void)setSimulatesAskToBuyInSandbox:(BOOL)v { _simulatesAskToBuyInSandbox = v; }
 - (void)setPaymentDiscount:(SKPaymentDiscount *)v { _paymentDiscount = v; }
-- (id)copyWithZone:(NSZone *)zone { return [super mutableCopyWithZone:zone]; }
 @end
 
 @implementation SKPaymentTransaction {
     SKPayment *_payment;
     NSError *_error;
-    NSString *_identifier;
     NSDate *_date;
 }
 
+/* The only kind there is: a purchase that didn't happen. */
 + (instancetype)_finchFailedTransactionFor:(SKPayment *)payment
 {
-    SKPaymentTransaction *t = [[self alloc] _finchInit];
+    SKPaymentTransaction *t = [self new];
     t->_payment = payment;
     t->_error = sk_error(SKErrorPaymentNotAllowed);
     t->_date = [NSDate date];
@@ -209,23 +221,22 @@ sk_error(NSInteger code)
 
 - (SKPayment *)payment { return _payment; }
 - (NSError *)error { return _error; }
-- (SKPaymentTransactionState)transactionState { return SKPaymentTransactionStateFailed; }
-- (NSString *)transactionIdentifier { return _identifier; }
+- (SKPaymentTransactionState)transactionState { return _error ? SKPaymentTransactionStateFailed : SKPaymentTransactionStatePurchasing; }
+- (NSString *)transactionIdentifier { return nil; }
 - (NSDate *)transactionDate { return _date; }
 - (SKPaymentTransaction *)originalTransaction { return nil; }
-- (NSData *)transactionReceipt { return nil; }
 - (NSArray<SKDownload *> *)downloads { return @[]; }
 @end
 
 @implementation SKDownload
-- (SKDownloadState)state { return SKDownloadStateFailed; }
-- (SKDownloadState)downloadState { return SKDownloadStateFailed; }
-- (NSNumber *)contentLength { return @0; }
+- (SKDownloadState)state { return SKDownloadStateWaiting; }
+- (SKDownloadState)downloadState { return self.state; }
+- (NSNumber *)contentLength { return nil; }
 - (long long)expectedContentLength { return 0; }
-- (NSString *)contentIdentifier { return @""; }
+- (NSString *)contentIdentifier { return nil; }
 - (NSURL *)contentURL { return nil; }
-- (NSString *)contentVersion { return @""; }
-- (NSError *)error { return sk_error(SKErrorPaymentNotAllowed); }
+- (NSString *)contentVersion { return nil; }
+- (NSError *)error { return nil; }
 - (float)progress { return 0; }
 - (NSTimeInterval)timeRemaining { return SKDownloadTimeRemainingUnknown; }
 - (SKPaymentTransaction *)transaction { return nil; }
@@ -313,12 +324,133 @@ sk_error(NSInteger code)
 @end
 
 @implementation SKStorefront
-- (NSString *)countryCode { return @""; }
-- (NSString *)identifier { return @""; }
+- (NSString *)countryCode { return nil; }
+- (NSString *)identifier { return nil; }
 @end
 
 /* Review requests: there's no store to review in. */
 @implementation SKStoreReviewController
 + (void)requestReview {}
-+ (void)requestReviewInScene:(id)windowScene {}
 @end
+
+/* --- the rest of the store, which nobody is signed in to --- */
+
+@implementation SKProductStorePromotionController
++ (instancetype)defaultController
+{
+    static SKProductStorePromotionController *controller;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ controller = [self new]; });
+    return controller;
+}
+
+static void
+off_main(void (^work)(void))
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), work);
+}
+
+- (void)fetchStorePromotionVisibilityForProduct:(SKProduct *)product
+                              completionHandler:(void (^)(SKProductStorePromotionVisibility, NSError *))handler
+{
+    if (handler) off_main(^{ handler(SKProductStorePromotionVisibilityDefault, sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
+- (void)updateStorePromotionVisibility:(SKProductStorePromotionVisibility)visibility forProduct:(SKProduct *)product
+                     completionHandler:(void (^)(NSError *))handler
+{
+    if (handler) off_main(^{ handler(sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
+- (void)fetchStorePromotionOrderWithCompletionHandler:(void (^)(NSArray<SKProduct *> *, NSError *))handler
+{
+    if (handler) off_main(^{ handler(@[], sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
+- (void)updateStorePromotionOrder:(NSArray<SKProduct *> *)order completionHandler:(void (^)(NSError *))handler
+{
+    if (handler) off_main(^{ handler(sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
+@end
+
+/* Apple Music: no access, and asking for it changes nothing. */
+@implementation SKCloudServiceController
+static NSError *
+no_access(void)
+{
+    return [NSError errorWithDomain:SKErrorDomain code:SKErrorCloudServicePermissionDenied
+                           userInfo:@{NSLocalizedDescriptionKey : @"The requesting app does not have the necessary permissions"}];
+}
++ (SKCloudServiceAuthorizationStatus)authorizationStatus { return SKCloudServiceAuthorizationStatusDenied; }
++ (void)requestAuthorization:(void (^)(SKCloudServiceAuthorizationStatus))handler
+{
+    if (handler) off_main(^{ handler(self.authorizationStatus); });
+}
+- (void)requestCapabilitiesWithCompletionHandler:(void (^)(SKCloudServiceCapability, NSError *))handler
+{
+    if (handler) dispatch_async(dispatch_get_main_queue(), ^{ handler(SKCloudServiceCapabilityNone, no_access()); });
+}
+static void
+refuse(void (^handler)(NSString *, NSError *))
+{
+    if (handler) dispatch_async(dispatch_get_main_queue(), ^{ handler(nil, no_access()); });
+}
+- (void)requestStorefrontCountryCodeWithCompletionHandler:(void (^)(NSString *, NSError *))handler { refuse(handler); }
+- (void)requestStorefrontIdentifierWithCompletionHandler:(void (^)(NSString *, NSError *))handler { refuse(handler); }
+- (void)requestUserTokenForDeveloperToken:(NSString *)token completionHandler:(void (^)(NSString *, NSError *))handler { refuse(handler); }
+- (void)requestPersonalizationTokenForClientToken:(NSString *)token withCompletionHandler:(void (^)(NSString *, NSError *))handler
+{
+    refuse(handler);
+}
+@end
+
+/* No subscription to Apple Arcade is ever reported. */
+@implementation SKArcadeService
++ (void)registerArcadeAppWithRandomFromLib:(NSData *)random randomFromLibLength:(uint32_t)length
+                             resultHandler:(void (^)(NSData *, uint32_t, NSData *, uint32_t, NSError *))handler
+{
+    if (handler) off_main(^{ handler(nil, 0, nil, 0, sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
++ (void)arcadeSubscriptionStatusWithNonce:(uint64_t)nonce
+                            resultHandler:(void (^)(NSData *, uint32_t, NSData *, uint32_t, NSError *))handler
+{
+    if (handler) off_main(^{ handler(nil, 0, nil, 0, sk_error(SKErrorCloudServiceNetworkConnectionFailed)); });
+}
++ (void)repairArcadeApp {}
+@end
+
+/* A store page can't be fetched: the sheet says so, and closes. */
+@implementation SKStoreProductViewController {
+    __weak id<SKStoreProductViewControllerDelegate> _delegate;
+}
+- (id<SKStoreProductViewControllerDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<SKStoreProductViewControllerDelegate>)delegate { _delegate = delegate; }
+- (void)loadView
+{
+    NSTextField *says = [NSTextField wrappingLabelWithString:sk_error(SKErrorUnknown).localizedDescription];
+    NSButton *done = [NSButton buttonWithTitle:@"Done" target:self action:@selector(_finchDone:)];
+    done.keyEquivalent = @"\r";
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ says, done ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.spacing = 20;
+    stack.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
+    stack.frame = NSMakeRect(0, 0, 360, 120);
+    self.view = stack;
+}
+- (void)_finchDone:(id)sender
+{
+    id<SKStoreProductViewControllerDelegate> delegate = _delegate;
+    if ([delegate respondsToSelector:@selector(productViewControllerDidFinish:)])
+        [delegate productViewControllerDidFinish:self];
+    else
+        [self dismissController:sender];
+}
+- (void)loadProductWithParameters:(NSDictionary<NSString *, id> *)parameters completionBlock:(void (^)(BOOL, NSError *))block
+{
+    if (block) dispatch_async(dispatch_get_main_queue(), ^{ block(NO, sk_error(SKErrorStoreProductNotAvailable)); });
+}
+@end
+
+/* The status that says the receipt is no good. (macOS fetches another; Finch has none to fetch.) */
+void
+SKTerminateForInvalidReceipt(void)
+{
+    exit(173);
+}

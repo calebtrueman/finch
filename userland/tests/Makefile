@@ -1440,6 +1440,14 @@ $(OUT)/finch-metrickit-test: metrickit-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework Foundation -framework MetricKit
 
+all: $(OUT)/finch-storekit-test $(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test
+$(OUT)/finch-storekit-test: storekit-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AppKit -framework StoreKit
+$(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test: $(OUT)/finch-%: %.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -suppress-warnings -o $@ $<
+
 # (gamekit-test loads GameKit itself, once it is sealed)
 all: $(OUT)/finch-gamekit-test $(OUT)/finch-gamekit-signedout-test
 $(OUT)/finch-gamekit-test: gamekit-test.m
