@@ -73,8 +73,8 @@ Differences from macOS, and what is missing:
 
 - A plain CoreFoundation tool's events are handled by its main run loop. macOS's
   are not unless HIToolbox is loaded.
-- `AESend`'s idle and filter procedures are not called. The
-  `AEBuild` and `AEStream` calls and remote addresses are missing.
+- `AESend`'s idle and filter procedures are not called. Events do not go to
+  other Macs; `AERemoteProcessResolver` finds nobody, as macOS 26's.
 - Restarting `finch-appleeventsd` loses the registrations of running processes.
 - A sandboxed app cannot open other apps, because Launch Services runs inside the
   caller.
@@ -82,6 +82,11 @@ Differences from macOS, and what is missing:
   Services starts still comes to the front when the opener asked it not to.
 - AppleScript's `tell application` can activate, quit, open and open a location.
   Other commands are not sent.
+
+`AE/AEBuild.c` has the calls that make descriptors and events from a format
+(`AEBuildDesc`, `AEBuildAppleEvent`) and piece by piece (`AEStream`).
+`finch-appleevents-build-test` compares what they make, and each mistake's code
+and position, with Apple's.
 
 `finch-appleevents-test` compares flattening, suspension and two-process events
 with Apple's. `finch-appleevents-finch-test` covers the daemon, the Carbon queue

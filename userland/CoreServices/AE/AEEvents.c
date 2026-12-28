@@ -497,3 +497,45 @@ AEDeterminePermissionToAutomateTarget(const AEAddressDesc *target, AEEventClass 
         return paramErr;
     return ae_target_is_self(target) ? noErr : ae_permission(target);
 }
+
+/*
+ * The processes of another Mac. macOS 26 keeps the calls and finds none, whatever the URL: each asks fails with paramErr.
+ */
+struct AERemoteProcessResolver {
+    CFRunLoopTimerRef timer;
+};
+
+AERemoteProcessResolverRef
+AECreateRemoteProcessResolver(CFAllocatorRef allocator, CFURLRef url)
+{
+    return calloc(1, sizeof(struct AERemoteProcessResolver));
+}
+
+void
+AEDisposeRemoteProcessResolver(AERemoteProcessResolverRef resolver)
+{
+    if (resolver && resolver->timer) {
+        CFRunLoopTimerInvalidate(resolver->timer);
+        CFRelease(resolver->timer);
+    }
+    free(resolver);
+}
+
+CFArrayRef
+AERemoteProcessResolverGetProcesses(AERemoteProcessResolverRef resolver, CFStreamError *error)
+{
+    if (error)
+        *error = (CFStreamError){kCFStreamErrorDomainMacOSStatus, paramErr};
+    return NULL;
+}
+
+void
+AERemoteProcessResolverScheduleWithRunLoop(AERemoteProcessResolverRef resolver, CFRunLoopRef loop, CFStringRef mode, AERemoteProcessResolverCallback call,
+                                           const AERemoteProcessResolverContext *context)
+{
+    void *info = context ? context->info : NULL;
+    if (resolver->timer)
+        return;
+    resolver->timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0, 0, 0, ^(CFRunLoopTimerRef timer) { call(resolver, info); });
+    CFRunLoopAddTimer(loop, resolver->timer, mode);
+}

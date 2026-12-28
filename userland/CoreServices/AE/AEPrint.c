@@ -64,6 +64,21 @@ put_quoted(struct buf *b, const char *s, size_t n)
 
 static void print_desc(struct buf *b, const AEDesc *d);
 
+/* An event's parameter that may be ignored; only the first one is shown as such, as on macOS. */
+static bool
+optional(const struct ae_items *attrs, AEKeyword key)
+{
+    const struct ae_item *list = ae_find((struct ae_items *)attrs, keyOptionalKeywordAttr);
+    const struct ae_store *store = list ? ae_store(&list->desc) : NULL;
+    for (long i = 0; store && store->kind == AE_LIST && i < store->items.count; i++) {
+        Size size;
+        const void *had = ae_bytes(&store->items.v[i].desc, &size);
+        if (size == sizeof key && !memcmp(had, &key, sizeof key))
+            return true;
+    }
+    return false;
+}
+
 static void
 print_items(struct buf *b, const struct ae_items *items, bool keys, const struct ae_items *attrs)
 {
@@ -80,6 +95,8 @@ print_items(struct buf *b, const struct ae_items *items, bool keys, const struct
         puts_(b, first ? "" : ", ");
         first = false;
         if (keys) {
+            if (i == 0 && attrs && optional(attrs, items->v[i].key))
+                puts_(b, "~");
             put_code(b, items->v[i].key);
             puts_(b, ":");
         }
@@ -145,9 +162,16 @@ print_desc(struct buf *b, const AEDesc *d)
     case typeSInt16:
         if (n >= 2) { snprintf(tmp, sizeof tmp, "%d", *(const SInt16 *)p); puts_(b, tmp); return; }
         break;
-    case typeSInt32:
-        if (n >= 4) { snprintf(tmp, sizeof tmp, "%d", *(const SInt32 *)p); puts_(b, tmp); return; }
+    case typeUInt16:
+        if (n >= 2) { snprintf(tmp, sizeof tmp, "%u", *(const UInt16 *)p); puts_(b, tmp); return; }
         break;
+    case typeSInt32: { /* a shorter one is what its bytes are */
+        SInt32 v = 0;
+        memcpy(&v, p, (size_t)(n < 4 ? n : 4));
+        snprintf(tmp, sizeof tmp, "%d", v);
+        puts_(b, tmp);
+        return;
+    }
     case typeSInt64:
         if (n >= 8) { snprintf(tmp, sizeof tmp, "%lld", *(const SInt64 *)p); puts_(b, tmp); return; }
         break;

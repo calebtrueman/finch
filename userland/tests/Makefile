@@ -2020,6 +2020,11 @@ all: $(OUT)/finch-appleevents-test
 $(OUT)/finch-appleevents-test: appleevents-test.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -framework Carbon -o $@ $<
 
+# Descriptors and events from formats and streams (diff Apple's and Finch's).
+all: $(OUT)/finch-appleevents-build-test
+$(OUT)/finch-appleevents-build-test: appleevents-build-test.c
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -framework CoreServices -o $@ $<
+
 # Apple events through finch-appleeventsd, and the ones Launch Services sends apps (Finch-only:
 # appleevents-finch-test.expected; guest: tools/vm/test-appleevents.sh).
 all: $(OUT)/finch-appleevents-finch-test
