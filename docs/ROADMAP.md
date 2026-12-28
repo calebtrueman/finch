@@ -79,7 +79,8 @@ single apps.
 - **AppKit and QuartzCore**
   - [x] Controls, text, documents, bindings, panels, printing to PDF
   - [x] Perspective, transitions, symbol effects, text as wide as Apple's
-  - [ ] HITheme and Appearance, ImageKit's views, the rest of HIToolbox
+  - [x] HITheme and Appearance
+  - [ ] ImageKit's views, the rest of HIToolbox
   - [ ] Perspective and transitions in layers another process shows
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways

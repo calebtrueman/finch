@@ -59,6 +59,23 @@ ivars are its own.
   connect controls to values and controllers. Storyboards load their scenes and
   connections. The October 9 entries below describe the supported parts and gaps.
 
+## HITheme, in Carbon
+
+`userland/Carbon/HITheme.m` and `HIThemeDraw.m` have all of `HITheme.h` and `Appearance.h` that a 64-bit process can
+call (macOS 26 still draws with them; so do Qt, wxWidgets and Java programs). What can be measured is macOS's: metrics,
+brushes and text colours, text, and the areas, parts and hits of buttons, tabs, tracks and windows (the numbers are in
+`HIThemeMetrics.h`, made by asking macOS over all sizes from 12 to 60). The controls are drawn by AppKit's cells, found
+when something is first drawn, since HIToolbox is below AppKit; so they look as the rest of the system does.
+`carbon-theme-test` compares it all but the look, of which it only asks whether something is drawn. Different on
+purpose or by neglect:
+
+- The look follows Finch's theme, and is the light one always, as it is on macOS.
+- NULL where macOS crashes gives `paramErr`; a disclosure triangle with a focus ring draws (macOS throws).
+- The round corners of a button's click shape are within a point or two of macOS's.
+- Inactive controls (`kThemeStateInactive`) are drawn as active ones, apart from windows' title bars.
+- The numbers of a pop-up button, list header or textured button smaller than its own arrow or border may differ.
+- Window regions by numbers no header names (9 to 44, but for 32 to 34 and 40) are empty.
+
 ## Testing
 
 As Finch's other frameworks: test programs built against the SDK, run on the

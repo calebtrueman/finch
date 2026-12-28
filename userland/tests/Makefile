@@ -1817,6 +1817,10 @@ all: $(OUT)/finch-hishape-test
 $(OUT)/finch-hishape-test: hishape-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -o $@ $<
 
+all: $(OUT)/finch-carbon-theme-test
+$(OUT)/finch-carbon-theme-test: carbon-theme-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-missing-field-initializers -Wno-unused-parameter -fobjc-arc -framework Carbon -framework AppKit -o $@ $<
+
 all: $(OUT)/finch-daemon-test
 $(OUT)/finch-daemon-test: daemon-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -framework CoreServices -o $@ $<

@@ -326,7 +326,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Network, NetworkExtension, CFNetwork | Finch | TCP, UDP, TLS, QUIC, WebSocket, Bonjour, proxies, relays; VPN settings, but nothing carries a VPN ([design](design/NETWORK.md)) |
 | SystemConfiguration, CoreWLAN, OpenDirectory, ServiceManagement | Finch | Network settings, accounts, login items |
 | AuthenticationServices, LocalAuthentication, LocalAuthenticationEmbeddedUI, Accounts | Finch | Answer as a Mac without Touch ID or online accounts |
-| CoreServices, UniformTypeIdentifiers, Carbon, PrintCore, OpenScripting, OSAKit | Finch | Finding and opening apps, file types, Apple events, AppleScript, printing to PDF ([design](design/CORESERVICES.md)) |
+| CoreServices, UniformTypeIdentifiers, Carbon, PrintCore, OpenScripting, OSAKit | Finch | Finding and opening apps, file types, Apple events, AppleScript, HITheme (drawn with AppKit's cells), printing to PDF ([design](design/CORESERVICES.md)) |
 | AppIntents, _AppIntents_AppKit, _AppIntents_SwiftUI, Intents, RelevanceKit, ExtensionFoundation, WidgetKit | Finch | Apps describe and run their own actions; an app can be an extension, not host one ([design](design/APPINTENTS.md)) |
 | DataDetection, DataDetectorsCore | Finch | Links, dates, addresses, phone numbers, money, flights and parcels in text |
 | Contacts, ContactsUI, CoreSpotlight, LinkPresentation, CloudKit, StoreKit, UserNotifications, CoreLocation, SafariServices | Finch | Local data where there is any; otherwise as a Mac without the service ([design](design/CONTACTS-SEARCH-LINKS.md)) |
