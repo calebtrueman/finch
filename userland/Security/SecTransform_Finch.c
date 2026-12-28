@@ -482,6 +482,11 @@ createWithKind(enum TransformKind kind, CFTypeRef type, CFIndex length, CFTypeRe
 		    kind == TransformEncode ? kSecEncodeTypeAttribute :
 		        kind == TransformDecode ? kSecDecodeTypeAttribute : kSecDigestTypeAttribute,
 		    type);
+	if (kind == TransformSign || kind == TransformVerify) {
+		CFDictionarySetValue(transform->attributes, kSecKeyAttributeName, key);
+		CFDictionarySetValue(transform->attributes, kSecDigestTypeAttribute, kSecDigestSHA1);
+		CFDictionarySetValue(transform->attributes, kSecInputIsAttributeName, kSecInputIsPlainText);
+	}
 	if (kind == TransformDigest) {
 		if (!type) {
 			type = kSecDigestSHA2;
@@ -567,7 +572,7 @@ SecVerifyTransformCreate(SecKeyRef key, CFDataRef signature, CFErrorRef *error)
 	if (!key || CFGetTypeID(key) != SecKeyGetTypeID()) { setError(error, kSecTransformErrorInvalidInput); return NULL; }
 	Transform *transform = (Transform *)createWithKind(TransformVerify, NULL, 0, key, error);
 	if (transform && signature)
-		CFDictionarySetValue(transform->attributes, CFSTR("Signature"), signature);
+		CFDictionarySetValue(transform->attributes, kSecSignatureAttributeName, signature);
 	return (SecTransformRef)transform;
 }
 
@@ -697,6 +702,49 @@ transformInput(Transform *transform, CFTypeRef input, CFErrorRef *error)
 	return (CFDataRef)input;
 }
 
+/* How a signing or verifying transform's attributes ask for its input to be signed. */
+static SecKeyAlgorithm
+signatureAlgorithm(Transform *transform, CFErrorRef *error)
+{
+	SecKeyRef key = (SecKeyRef)transform->retainedKey;
+	CFTypeRef input = CFDictionaryGetValue(transform->attributes, kSecInputIsAttributeName);
+	bool plain = !input || CFEqual(input, kSecInputIsPlainText), raw = input && CFEqual(input, kSecInputIsRaw);
+	if (!plain && !raw && !CFEqual(input, kSecInputIsDigest)) {
+		setError(error, kSecTransformErrorInvalidType);
+		return NULL;
+	}
+	bool ec = SecKeyIsAlgorithmSupported(key, transform->kind == TransformSign ? kSecKeyOperationTypeSign : kSecKeyOperationTypeVerify,
+	    kSecKeyAlgorithmECDSASignatureDigestX962);
+	CFTypeRef type = CFDictionaryGetValue(transform->attributes, kSecDigestTypeAttribute);
+	CFTypeRef length = CFDictionaryGetValue(transform->attributes, kSecDigestLengthAttribute);
+	int bits = 0;
+	if (length && (CFGetTypeID(length) != CFNumberGetTypeID() || !CFNumberGetValue(length, kCFNumberIntType, &bits)))
+		bits = -1;
+	const struct {
+		CFStringRef type;
+		int bits;
+		bool whenZero;
+		SecKeyAlgorithm rsa, rsaDigest, ec;
+	} known[] = {
+		{kSecDigestSHA1, 160, true, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1, kSecKeyAlgorithmECDSASignatureMessageX962SHA1},
+		{kSecDigestMD5, 128, true, kSecKeyAlgorithmRSASignatureMessagePKCS1v15MD5, kSecKeyAlgorithmRSASignatureDigestPKCS1v15MD5, NULL},
+		{kSecDigestSHA2, 512, true, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA512, kSecKeyAlgorithmECDSASignatureMessageX962SHA512},
+		{kSecDigestSHA2, 384, false, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA384, kSecKeyAlgorithmECDSASignatureMessageX962SHA384},
+		{kSecDigestSHA2, 256, false, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256, kSecKeyAlgorithmECDSASignatureMessageX962SHA256},
+		{kSecDigestSHA2, 224, false, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA224, kSecKeyAlgorithmECDSASignatureMessageX962SHA224},
+	};
+	for (size_t i = 0; type && i < sizeof known / sizeof *known; i++) {
+		if (!CFEqual(type, known[i].type) || (bits != known[i].bits && !(bits == 0 && known[i].whenZero)))
+			continue;
+		SecKeyAlgorithm a = ec ? (known[i].ec && !plain ? kSecKeyAlgorithmECDSASignatureDigestX962 : known[i].ec) :
+		    plain ? known[i].rsa : raw ? kSecKeyAlgorithmRSASignatureDigestPKCS1v15Raw : known[i].rsaDigest;
+		if (a)
+			return a;
+	}
+	setError(error, kSecTransformErrorInvalidAlgorithm);
+	return NULL;
+}
+
 static CFTypeRef
 executeOne(Transform *transform, CFTypeRef suppliedInput, CFErrorRef *error)
 {
@@ -791,16 +839,21 @@ executeOne(Transform *transform, CFTypeRef suppliedInput, CFErrorRef *error)
 	}
 	case TransformSign: {
 		SecKeyRef key = (SecKeyRef)transform->retainedKey;
-		SecKeyAlgorithm algorithm = kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1;
+		SecKeyAlgorithm algorithm = signatureAlgorithm(transform, error);
+		if (!algorithm)
+			return NULL;
 		result = SecKeyCreateSignature(key, algorithm, input, error);
 		break;
 	}
 	case TransformVerify: {
 		SecKeyRef key = (SecKeyRef)transform->retainedKey;
-		CFDataRef signature = CFDictionaryGetValue(transform->attributes, CFSTR("Signature"));
+		CFDataRef signature = CFDictionaryGetValue(transform->attributes, kSecSignatureAttributeName);
 		if (!signature) { setError(error, kSecTransformErrorAttributeNotFound); return NULL; }
-		Boolean valid = SecKeyVerifySignature(key, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1,
-		    input, signature, error);
+		SecKeyAlgorithm algorithm = signatureAlgorithm(transform, error);
+		if (!algorithm)
+			return NULL;
+		/* (a signature that doesn't match is an answer, not an error) */
+		Boolean valid = SecKeyVerifySignature(key, algorithm, input, signature, NULL);
 		result = CFRetain(valid ? kCFBooleanTrue : kCFBooleanFalse);
 		break;
 	}

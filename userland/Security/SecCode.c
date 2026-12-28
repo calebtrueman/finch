@@ -1314,6 +1314,27 @@ CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error)
 	return _SecCodeCopyIdentifierForPID(((Task *)task)->pid);
 }
 
+/* (private) The team that signed the task's program, as the kernel has it from the signature. */
+CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error);
+CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error)
+{
+	if (error)
+		*error = NULL;
+	if (!isType(task, SecTaskGetTypeID()))
+		return NULL;
+	struct {
+		uint32_t type, length;   /* big-endian; the length counts these eight bytes */
+		char text[1024];
+	} answer = {0};
+	if (csops(((Task *)task)->pid, 14 /* CS_OPS_TEAMID */, &answer, sizeof answer)) {
+		if (error && errno != ENOENT)
+			*error = CFErrorCreate(NULL, kCFErrorDomainPOSIX, errno, NULL);
+		return NULL;
+	}
+	answer.text[sizeof answer.text - 1] = 0;
+	return CFStringCreateWithCString(NULL, answer.text, kCFStringEncodingUTF8);
+}
+
 CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error)
 {
 	if (error)

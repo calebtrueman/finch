@@ -79,6 +79,7 @@ static CFDataRef pointerData(const void *pointer)
 	return CFDataCreate(NULL, (const UInt8 *)&value, sizeof(value));
 }
 
+static CFDataRef copyData(dispatch_data_t data);
 static void setPointer(sec_protocol_options_t options, CFStringRef key, const void *pointer)
 {
 	CFDataRef data = pointerData(pointer);
@@ -194,6 +195,46 @@ void sec_protocol_options_append_tls_ciphersuite_group(sec_protocol_options_t op
 void sec_protocol_options_add_tls_ciphersuite(sec_protocol_options_t options, SSLCipherSuite ciphersuite)
 {
 	sec_protocol_options_append_tls_ciphersuite(options, (tls_ciphersuite_t)ciphersuite);
+}
+
+/* (the older name of the group: the values are the same) */
+void sec_protocol_options_add_tls_ciphersuite_group(sec_protocol_options_t options, SSLCiphersuiteGroup group)
+{
+	sec_protocol_options_append_tls_ciphersuite_group(options, (tls_ciphersuite_group_t)group);
+}
+
+/* Ask the server for the OCSP response of its certificate, which then counts when it's judged. */
+void sec_protocol_options_set_tls_ocsp_enabled(sec_protocol_options_t options, bool enabled)
+{
+	setBoolean(options, CFSTR("ocsp_enabled"), enabled);
+}
+
+/* These two allow a saving that Finch's connections never make: each does a whole handshake, and
+ * sends nothing before its end. So there is nothing to turn on or off beyond the setting itself. */
+void sec_protocol_options_set_tls_resumption_enabled(sec_protocol_options_t options, bool enabled)
+{
+	setBoolean(options, CFSTR("resumption_enabled"), enabled);
+}
+
+void sec_protocol_options_set_tls_false_start_enabled(sec_protocol_options_t options, bool enabled)
+{
+	setBoolean(options, CFSTR("false_start_enabled"), enabled);
+}
+
+/* (certificate transparency isn't checked by Finch, so its timestamps aren't asked for) */
+void sec_protocol_options_set_tls_sct_enabled(sec_protocol_options_t options, bool enabled)
+{
+	setBoolean(options, CFSTR("sct_enabled"), enabled);
+}
+
+/* (a server's own group, for suites that no connection of these offers or takes, as on macOS) */
+void sec_protocol_options_set_tls_diffie_hellman_parameters(sec_protocol_options_t options, dispatch_data_t params)
+{
+	CFDataRef data = options && params ? copyData(params) : NULL;
+	if (data) {
+		setObject(options, CFSTR("diffie_hellman_parameters"), data);
+		CFRelease(data);
+	}
 }
 
 void sec_protocol_options_set_min_tls_protocol_version(sec_protocol_options_t options, tls_protocol_version_t version)
@@ -620,6 +661,7 @@ SEC_API OSStatus _FinchSecProtocolOptionsApply(sec_protocol_options_t options, S
 			return status;
 	}
 
+	_FinchSSLSetRequestsOCSP(context, booleanForKey(options, CFSTR("ocsp_enabled"), false));
 	bool tickets = booleanForKey(options, CFSTR("tickets_enabled"), false);
 	status = SSLSetSessionTicketsEnabled(context, tickets);
 	if (status != noErr)

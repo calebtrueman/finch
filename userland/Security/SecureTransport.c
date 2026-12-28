@@ -19,6 +19,8 @@
  * and with the QUIC transport in place of the I/O functions.
  */
 #include "SecInternal.h"
+
+#include <objc/runtime.h>
 #include <arpa/inet.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -58,6 +60,8 @@ struct SSLContext {
 	bool options[10];
 	bool authReported, verify, allowAnyRoot, allowExpired;
 	bool dhe;                   /* DHE suites are offered too */
+	bool requestsOCSP;
+	bool certificateRequested;  /* by the server, of a client that has a choice to make */
 	SSLSessionState state;
 	CFArrayRef certificates;   /* identity, then intermediates */
 	SSLAuthenticate clientAuth;
@@ -100,6 +104,9 @@ static void
 context_free(CFTypeRef o)
 {
 	struct SSLContext *c = (struct SSLContext *)o;
+	/* (the identity an app chose for this connection must not be found by the next context at its address:
+	   Finch's CFRelease leaves associated objects behind) */
+	objc_removeAssociatedObjects((id)o);
 	if (c->ssl)
 		SSL_free(c->ssl);
 	if (c->ctx)
@@ -682,6 +689,11 @@ make_trust(struct SSLContext *c)
 	SecTrustCreateWithCertificates(chain, policy, &trust);
 	if (trust && c->anchors)
 		SecTrustSetAnchorCertificates(trust, c->anchors);
+	CFDataRef stapled = trust ? _FinchSSLCopyOCSPResponse((SSLContextRef)c) : NULL;
+	if (stapled) {
+		SecTrustSetOCSPResponse(trust, stapled);
+		CFRelease(stapled);
+	}
 	if (policy)
 		CFRelease(policy);
 	if (host)
@@ -765,6 +777,79 @@ SEC_API OSStatus SSLSetRsaBlinding(SSLContextRef context, Boolean blinding) { CH
 SEC_API OSStatus SSLGetRsaBlinding(SSLContextRef context, Boolean *blinding) { CHECK(context); if (blinding) *blinding = true; return noErr; }
 SEC_API OSStatus SSLSetSessionTicketsEnabled(SSLContextRef context, Boolean enabled) { CHECK(context); CTX(context)->options[kSSLSessionOptionEnableSessionTickets] = enabled; return noErr; }
 SEC_API OSStatus SSLSetError(SSLContextRef context, OSStatus status) { CHECK(context); return noErr; }
+
+void
+_FinchSSLSetRequestsOCSP(SSLContextRef context, Boolean requests)
+{
+	CTX(context)->requestsOCSP = requests;
+}
+
+Boolean
+_FinchSSLCertificateRequested(SSLContextRef context)
+{
+	return CTX(context)->certificateRequested;
+}
+
+CFArrayRef
+_FinchSSLCopyRequestedNames(SSLContextRef context)
+{
+	struct SSLContext *c = CTX(context);
+	const STACK_OF(X509_NAME) *names = c->ssl && c->side == kSSLClientSide ? SSL_get0_peer_CA_list(c->ssl) : NULL;
+	if (!c->ssl)
+		return NULL;
+	/* (an empty list when it named none, or didn't ask: as macOS's) */
+	CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	for (int i = 0; names && i < sk_X509_NAME_num(names); i++) {
+		unsigned char *der = NULL;
+		int n = i2d_X509_NAME(sk_X509_NAME_value(names, i), &der);
+		if (n <= 0)
+			continue;
+		CFDataRef d = CFDataCreate(NULL, der, n);
+		CFArrayAppendValue(all, d);
+		CFRelease(d);
+		OPENSSL_free(der);
+	}
+	return all;
+}
+
+CFArrayRef
+_FinchSSLCopyPeerSignatureAlgorithms(SSLContextRef context)
+{
+	struct SSLContext *c = CTX(context);
+	/* (of use while a certificate is being chosen, and told only then) */
+	int count = c->ssl && !SSL_is_init_finished(c->ssl) ? SSL_get_sigalgs(c->ssl, 0, NULL, NULL, NULL, NULL, NULL) : 0;
+	if (count <= 0)
+		return NULL;
+	CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	for (int i = 0; i < count; i++) {
+		unsigned char signature = 0, hash = 0;
+		SSL_get_sigalgs(c->ssl, i, NULL, NULL, NULL, &signature, &hash);
+		int value = hash << 8 | signature;
+		CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
+		CFArrayAppendValue(all, n);
+		CFRelease(n);
+	}
+	return all;
+}
+
+CFDataRef
+_FinchSSLCopyOCSPResponse(SSLContextRef context)
+{
+	struct SSLContext *c = CTX(context);
+	const unsigned char *bytes = NULL;
+	long n = c->ssl && c->side == kSSLClientSide ? SSL_get_tlsext_status_ocsp_resp(c->ssl, &bytes) : 0;
+	return bytes && n > 0 ? CFDataCreate(NULL, bytes, n) : NULL;
+}
+
+Boolean
+_FinchSSLExportSecret(SSLContextRef context, const char *label, size_t labelLength, const uint8_t *value,
+    size_t valueLength, uint8_t *secret, size_t length)
+{
+	struct SSLContext *c = CTX(context);
+	/* (TLS 1.3's are there as soon as the server's part of the handshake is done) */
+	return c->ssl && (SSL_is_init_finished(c->ssl) || SSL_version(c->ssl) == TLS1_3_VERSION) &&
+	    SSL_export_keying_material(c->ssl, secret, length, label, labelLength, value, valueLength, value != NULL) == 1;
+}
 
 /* --- DTLS --- */
 
@@ -1115,6 +1200,7 @@ client_certificate(SSL *ssl, X509 **certificate, EVP_PKEY **privateKey)
 	struct SSLContext *c = SSL_get_ex_data(ssl, context_index());
 	if (!c || !c->clientIdentityCallback)
 		return 0;
+	c->certificateRequested = true;
 	CFArrayRef certificates = NULL;
 	OSStatus status = c->clientIdentityCallback((SSLContextRef)c, &certificates, c->clientIdentityContext);
 	/* (an identity still being chosen: the handshake stops here until it's called again) */
@@ -1353,6 +1439,8 @@ setup(struct SSLContext *c)
 	if (c->side == kSSLServerSide && c->clientAuth != kNeverAuthenticate)
 		SSL_set_verify_result(c->ssl, X509_V_OK);
 	SSL_set_ex_data(c->ssl, context_index(), c);
+	if (c->requestsOCSP && c->side == kSSLClientSide)
+		SSL_set_tlsext_status_type(c->ssl, TLSEXT_STATUSTYPE_ocsp);
 	if (c->fallbackAttempt)
 		SSL_set_mode(c->ssl, SSL_MODE_SEND_FALLBACK_SCSV);
 	if (datagram)

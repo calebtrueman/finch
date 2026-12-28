@@ -41,6 +41,8 @@ build/userland/finch-crypto-test /usr/local/bin/finch-crypto-test
 build/userland/finch-cf-test /usr/local/bin/finch-cf-test
 build/userland/finch-constants-test /usr/local/bin/finch-constants-test
 build/userland/finch-coreservices-test /usr/local/bin/finch-coreservices-test
+build/userland/finch-security-import-test /usr/local/bin/finch-security-import-test
+build/userland/finch-security-legacy-test /usr/local/bin/finch-security-legacy-test
 build/userland/finch-security-core-test /usr/local/bin/finch-security-core-test
 build/userland/finch-security-roots-test /usr/local/bin/finch-security-roots-test
 build/userland/finch-sysconfig-core-test /usr/local/bin/finch-sysconfig-core-test
@@ -71,6 +73,7 @@ build/userland/finch-network-websocket-test /usr/local/bin/finch-network-websock
 build/userland/finch-network-framer-test /usr/local/bin/finch-network-framer-test
 build/userland/finch-network-structured-test /usr/local/bin/finch-network-structured-test
 build/userland/finch-network-tls-listener-test /usr/local/bin/finch-network-tls-listener-test
+build/userland/finch-network-tls-metadata-test /usr/local/bin/finch-network-tls-metadata-test
 build/userland/finch-network-listener-port-test /usr/local/bin/finch-network-listener-port-test
 build/userland/finch-network-interface-test /usr/local/bin/finch-network-interface-test
 build/userland/finch-network-datagrams-test /usr/local/bin/finch-network-datagrams-test

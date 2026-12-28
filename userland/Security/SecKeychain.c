@@ -2136,7 +2136,12 @@ static void certificateAttributes(CFMutableDictionaryRef item, SecCertificateRef
 static void keyAttributes(CFMutableDictionaryRef item, SecKeyRef k)
 {
 	CFDictionaryRef a = SecKeyCopyAttributes(k);
-	CFDataRef ext = SecKeyCopyExternalRepresentation(k, NULL);
+	CFDataRef ext = _SecKeyCopyRepresentation(k, NULL);
+	SecKeyImportTraits traits = _SecKeyGetImportTraits(k);
+	if (traits.imported) {   /* whether it may be given out again, and how */
+		CFDictionarySetValue(item, kSecAttrIsExtractable, traits.extractable ? kCFBooleanTrue : kCFBooleanFalse);
+		CFDictionarySetValue(item, kSecAttrIsSensitive, traits.sensitive ? kCFBooleanTrue : kCFBooleanFalse);
+	}
 	if (ext) {
 		CFDictionarySetValue(item, kSecValueData, ext);
 		CFRelease(ext);
@@ -2166,6 +2171,21 @@ static SecKeyRef keyFromItem(CFDictionaryRef item)
 	}
 	SecKeyRef k = SecKeyCreateWithData(d, attrs, NULL);
 	CFRelease(attrs);
+	CFTypeRef extractable = CFDictionaryGetValue(item, kSecAttrIsExtractable), sensitive = CFDictionaryGetValue(item, kSecAttrIsSensitive);
+	if (k && extractable && sensitive) {
+		SecKeyImportTraits traits = {true, CFEqual(extractable, kCFBooleanTrue), CFEqual(sensitive, kCFBooleanTrue), true, 0};
+		const struct {CFStringRef key; uint32_t bit;} uses[] = {
+			{kSecAttrCanEncrypt, CSSM_KEYUSE_ENCRYPT}, {kSecAttrCanDecrypt, CSSM_KEYUSE_DECRYPT},
+			{kSecAttrCanDerive, CSSM_KEYUSE_DERIVE}, {kSecAttrCanSign, CSSM_KEYUSE_SIGN},
+			{kSecAttrCanVerify, CSSM_KEYUSE_VERIFY}, {kSecAttrCanWrap, CSSM_KEYUSE_WRAP},
+			{kSecAttrCanUnwrap, CSSM_KEYUSE_UNWRAP}};
+		for (size_t i = 0; i < sizeof uses / sizeof *uses; i++) {
+			CFTypeRef can = CFDictionaryGetValue(item, uses[i].key);
+			if (can && CFEqual(can, kCFBooleanTrue))
+				traits.usage |= uses[i].bit;
+		}
+		_SecKeySetImportTraits(k, traits);
+	}
 	return k;
 }
 
@@ -3517,11 +3537,6 @@ OSStatus SecIdentityCopyPrivateKey(SecIdentityRef identityRef, SecKeyRef *privat
 		return errSecParam;
 	*privateKeyRef = (SecKeyRef)CFRetain(((Identity *)identityRef)->key);
 	return 0;
-}
-
-SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, CFArrayRef validIssuers)
-{
-	return NULL;
 }
 
 OSStatus SecIdentityCopySystemIdentity(CFStringRef domain, SecIdentityRef *idRef, CFStringRef *actualDomain)

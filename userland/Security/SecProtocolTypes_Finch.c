@@ -34,6 +34,10 @@ typedef struct {
 	char *serverName;
 	CFArrayRef peerCertificates;
 	CFArrayRef preSharedKeys;	/* a key, its identity, the next key... */
+	CFArrayRef names, algorithms;	/* of the peer's request for a certificate */
+	bool requested;
+	CFDataRef ocspResponse;
+	SSLContextRef context;		/* for the secrets derived from its own */
 } ProtocolMetadata;
 
 typedef struct ProtocolObjectNode {
@@ -174,8 +178,10 @@ static void metadataFinalize(CFTypeRef object)
 	free(metadata->serverName);
 	if (metadata->peerCertificates)
 		CFRelease(metadata->peerCertificates);
-	if (metadata->preSharedKeys)
-		CFRelease(metadata->preSharedKeys);
+	CFTypeRef others[] = {metadata->preSharedKeys, metadata->names, metadata->algorithms, metadata->ocspResponse, metadata->context};
+	for (size_t i = 0; i < sizeof others / sizeof *others; i++)
+		if (others[i])
+			CFRelease(others[i]);
 }
 
 static CFTypeID metadataTypeID(void)
@@ -263,6 +269,17 @@ OSStatus _FinchSecProtocolMetadataPopulate(sec_protocol_metadata_t object, SSLCo
 	CFArrayRef keys = _FinchSSLGetPreSharedKeys(context);
 	if (keys && !metadata->preSharedKeys)
 		metadata->preSharedKeys = CFRetain(keys);
+	metadata->requested = _FinchSSLCertificateRequested(context);
+	if (metadata->names)
+		CFRelease(metadata->names);
+	metadata->names = _FinchSSLCopyRequestedNames(context);
+	if (metadata->algorithms)
+		CFRelease(metadata->algorithms);
+	metadata->algorithms = _FinchSSLCopyPeerSignatureAlgorithms(context);
+	if (!metadata->ocspResponse)
+		metadata->ocspResponse = _FinchSSLCopyOCSPResponse(context);
+	if (!metadata->context)
+		metadata->context = (SSLContextRef)CFRetain(context);
 	char peerName[1024];
 	const char *name = serverName;
 	if (!name) {
@@ -378,6 +395,95 @@ bool sec_protocol_metadata_access_pre_shared_keys(sec_protocol_metadata_t object
 		dispatch_release(n);
 	}
 	return CFArrayGetCount(metadata->preSharedKeys) > 0;
+}
+
+static dispatch_data_t dispatchData(CFDataRef data)
+{
+	return dispatch_data_create(CFDataGetBytePtr(data), (size_t)CFDataGetLength(data), NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+}
+
+bool sec_protocol_metadata_access_distinguished_names(sec_protocol_metadata_t object,
+	void (^handler)(dispatch_data_t distinguished_name))
+{
+	ProtocolMetadata *metadata = protocolMetadata(object);
+	if (!metadata || !metadata->names || !handler)
+		return false;
+	for (CFIndex i = 0; i < CFArrayGetCount(metadata->names); i++) {
+		dispatch_data_t name = dispatchData((CFDataRef)CFArrayGetValueAtIndex(metadata->names, i));
+		handler(name);
+		dispatch_release(name);
+	}
+	return true;
+}
+
+bool sec_protocol_metadata_access_supported_signature_algorithms(sec_protocol_metadata_t object,
+	void (^handler)(uint16_t signature_algorithm))
+{
+	ProtocolMetadata *metadata = protocolMetadata(object);
+	if (!metadata || !metadata->algorithms || !handler)
+		return false;
+	for (CFIndex i = 0; i < CFArrayGetCount(metadata->algorithms); i++) {
+		int value = 0;
+		CFNumberGetValue((CFNumberRef)CFArrayGetValueAtIndex(metadata->algorithms, i), kCFNumberIntType, &value);
+		handler((uint16_t)value);
+	}
+	return true;
+}
+
+bool sec_protocol_metadata_access_ocsp_response(sec_protocol_metadata_t object, void (^handler)(dispatch_data_t ocsp_data))
+{
+	ProtocolMetadata *metadata = protocolMetadata(object);
+	if (!metadata || !metadata->context || !handler)
+		return false;
+	if (!metadata->ocspResponse)
+		return true;
+	dispatch_data_t response = dispatchData(metadata->ocspResponse);
+	handler(response);
+	dispatch_release(response);
+	return true;
+}
+
+static bool same(CFTypeRef a, CFTypeRef b)
+{
+	return a == b || (a && b && CFEqual(a, b));
+}
+
+bool sec_protocol_metadata_challenge_parameters_are_equal(sec_protocol_metadata_t objectA, sec_protocol_metadata_t objectB)
+{
+	ProtocolMetadata *a = protocolMetadata(objectA), *b = protocolMetadata(objectB);
+	return a && b && a->requested == b->requested && same(a->names, b->names) && same(a->algorithms, b->algorithms);
+}
+
+/* (the public key is the first certificate's) */
+bool sec_protocol_metadata_peers_are_equal(sec_protocol_metadata_t objectA, sec_protocol_metadata_t objectB)
+{
+	ProtocolMetadata *a = protocolMetadata(objectA), *b = protocolMetadata(objectB);
+	return a && b && same(a->names, b->names) && same(a->algorithms, b->algorithms) &&
+	    same(a->peerCertificates, b->peerCertificates) && same(a->ocspResponse, b->ocspResponse);
+}
+
+static dispatch_data_t secretFor(sec_protocol_metadata_t object, size_t label_len, const char *label, size_t context_len,
+	const uint8_t *context, size_t length)
+{
+	ProtocolMetadata *metadata = protocolMetadata(object);
+	uint8_t *bytes = metadata && metadata->context && label && label_len && length ? malloc(length) : NULL;
+	if (!bytes || !_FinchSSLExportSecret(metadata->context, label, label_len, context, context_len, bytes, length)) {
+		free(bytes);
+		return NULL;
+	}
+	return dispatch_data_create(bytes, length, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
+}
+
+dispatch_data_t sec_protocol_metadata_create_secret(sec_protocol_metadata_t object, size_t label_len, const char *label,
+	size_t exporter_length)
+{
+	return secretFor(object, label_len, label, 0, NULL, exporter_length);
+}
+
+dispatch_data_t sec_protocol_metadata_create_secret_with_context(sec_protocol_metadata_t object, size_t label_len,
+	const char *label, size_t context_len, const uint8_t *context, size_t exporter_length)
+{
+	return context && context_len ? secretFor(object, label_len, label, context_len, context, exporter_length) : NULL;
 }
 
 const char *sec_protocol_metadata_get_server_name(sec_protocol_metadata_t object)

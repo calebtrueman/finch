@@ -410,10 +410,8 @@ does not establish secure key storage or a complete authorization system.
 On 2026-10-15, the Security comparison test also checks macOS-style trust
 property arrays and sealed bundle resource checks. `SecCodeValidateFileResource`
 checks the supplied bytes against the signed resource hash and requires the
-resource to be a plain file in the bundle. XPC-message code lookup remains out
-because Finch has no trustworthy way to read the sender's audit token from an
-XPC message. Apple-format trust exceptions and the old CSSM, search, and
-transform APIs remain unsupported; hardware keys and Apple assessment services
+resource to be a plain file in the bundle. Apple-format trust exceptions and the
+old CSSM APIs remain unsupported; hardware keys and Apple assessment services
 also remain unavailable.
 
 ## Signing code (2026-12-27)
@@ -727,10 +725,8 @@ TLS implementation. This work does not add a timestamp service or the old CSSM
 service. A missing CMS timestamp returns Apple's item-not-found error.
 Custom transform registration and setup are tested, but action execution is not
 in the Apple comparison: the Apple test process crashes when that legacy callback
-path runs. The transform comparison covers digest and Base64 actions. The audit
-still reports 249 missing entries, including most CSSM calls, import/export
-helpers, old keychain handles, hardware services, remaining protocol-metadata
-calls, unsupported advanced TLS options, and shared-credential services.
+path runs. What was still missing then is mostly there now: see "The older API"
+(2026-12-28).
 
 SystemConfiguration now exports all 467 public C entries found by the same SDK
 audit, including its bond/VLAN configuration and legacy connection interfaces.
@@ -776,3 +772,44 @@ reorders and damages packets. `quic-engine-test storm 100` tries a hundred such 
 `quic-engine-test fuzz 600`, against a Security built with `FINCH_CFLAGS=-fsanitize=address,undefined`,
 gives both sides damaged and made-up packets. The fuzzer doesn't reach what is only read after a packet
 has been decrypted, since what it damages no longer decrypts.
+
+## 2026-12-28: The older API: import and export, raw signing, transforms, preferences
+
+`SecItemImport`, `SecItemExport` and their `SecKeychainItem` forms (`SecImportExport_Finch.c`) read and write
+X.509, PKCS #7, PKCS #8, PKCS #12, PEM, OpenSSL's and SSH's key files, Netscape certificate sequences and raw
+session keys, with passphrases, told or guessed formats, key usage and the sensitive and extractable
+attributes. Without a keychain everything stays in memory. A key imported as sensitive or not extractable
+doesn't give its data out, also after it has been through a keychain or the keychain service, which carries
+those marks. `kSecKeySecurePassphrase` fails with `errSecInteractionNotAllowed`: Finch has no such dialog.
+`security-import-test` compares 955 lines with macOS's; `security-import-keychain-test`, for Finch only,
+imports into a keychain of its own.
+
+What differs from macOS: Finch also reads AES-encrypted PKCS #8 and PEM keys, EC keys in PKCS #8, encrypted EC
+PEM keys and PKCS #12 with an empty passphrase; it writes PKCS #12 from items without a keychain, which macOS
+refuses; PKCS #7 comes out as DER, not BER; an SSH 1 private key lacks macOS's comment; DSA keys in the
+FIPS 186 form, and DH keys, aren't read; DSA and session keys can't go into a keychain; the usage a key was
+imported with is reported but not enforced.
+
+`SecKeyRawSign` and `SecKeyRawVerify` are there, and signing transforms take RSA and EC keys, digest types and
+lengths and `kSecInputIsAttributeName`. Identities and certificates can be preferred for a name
+(`SecPreferences_Finch.c`): generic passwords laid out as macOS's, except that macOS adds an application's
+identifier to a URL's name and Finch doesn't. `SecPolicyCreateApplePinned` (private) is enforced: marker
+extensions, three certificates, key sizes, and one of Apple's three roots by its hash. Finch has no store of
+those roots, so the chain has to bring its root along. CSSM's errors have their names, and `cssmPerror`,
+`cssmAlgToOid` and `cssmOidToAlg` are there; the rest of CSSM isn't. `security-legacy-test` and
+`security-preferences-test` check these.
+
+`sec_protocol_metadata` now gives a server's request for a certificate, a stapled OCSP response (which also
+counts in the evaluation when `sec_protocol_options_set_tls_ocsp_enabled` asks for it), secrets by RFC 5705,
+and comparisons of peers and challenges. Some options are recorded and otherwise without effect: resumption and
+false start, since every connection makes a whole handshake; certificate-transparency timestamps, in
+`SecTrustSetSignedCertificateTimestamps` too, since no evaluation asks for transparency; and Diffie-Hellman
+parameters. In TLS 1.3 the challenge comes before a secret can be derived; on macOS, after.
+`network-tls-metadata-test` compares both sides of loopback connections. No test yet staples a response.
+
+`SecCodeCreateWithXPCMessage` finds the sender by the message's own audit token, and refuses it if the process
+has ended since. Only its refusals are compared so far, not a real sender.
+
+Still missing from the public API: CSSM and MDS, and the functions that hand out CSSM handles or ACLs; shared
+web credentials; `SecIdentitySetSystemIdentity`; a preference domain's default keychain and search list;
+`SecKeychainAttributeInfoForItemID`; and `sec_protocol_options_set_key_update_block`.

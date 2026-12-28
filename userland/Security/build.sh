@@ -45,6 +45,8 @@ rm -rf "$OBJ" && mkdir -p "$OBJ/hdr/CoreFoundation" "$OBJ/o" "$OBJ/res/en.lproj"
 sed -E 's/#include "(CF[^"]+)"/#include <CoreFoundation\/\1>/' \
     "$FINCH_ROOT/build/src/swift-corelibs-foundation/Sources/CoreFoundation/include/CFRuntime.h" > "$OBJ/hdr/CoreFoundation/CFRuntime.h"
 python3 "$HERE/gen-constants.py" "$SRC" "$SDKH" "$OBJ/SecConstants.c"
+# CSSM's errors go by their names where they have no sentence.
+grep -ohE '\bCSSMERR_[A-Z0-9_]+ *=' "$SDKH/cssmerr.h" | sed -E 's/ *=//;s/.*/{&, "&"},/' > "$OBJ/hdr/cssm-errors.inc"
 perl "$SRC/OSX/lib/generateErrStrings.pl" NO "$OBJ/res" "$OBJ/res/en.lproj/SecErrorMessages.strings" \
     "$SDKH/Authorization.h" "$SDKH/AuthSession.h" "$SDKH/SecureTransport.h" "$SDKH/SecBase.h" \
     "$SDKH/cssmerr.h" "$SDKH/cssmapple.h" "$SDKH/CSCommon.h" \

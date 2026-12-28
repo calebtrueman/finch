@@ -17,6 +17,8 @@
 #include <openssl/pkcs12.h>
 #include <time.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,7 +98,18 @@ CFStringRef _SecCopyErrorString(OSStatus s)
 	CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%d"), (int)s);
 	CFStringRef v = CFDictionaryGetValue(errorStrings, key);
 	CFRelease(key);
-	return v && CFGetTypeID(v) == CFStringGetTypeID() ? CFRetain(v) : NULL;
+	if (v && CFGetTypeID(v) == CFStringGetTypeID())
+		return CFRetain(v);
+	static const struct {
+		OSStatus status;
+		const char *name;
+	} cssm[] = {
+#include "cssm-errors.inc"
+	};
+	for (size_t i = 0; i < sizeof cssm / sizeof *cssm; i++)
+		if (cssm[i].status == s)
+			return CFStringCreateWithCString(NULL, cssm[i].name, kCFStringEncodingASCII);
+	return NULL;
 }
 CFStringRef SecCopyErrorMessageString(OSStatus s, void *reserved)
 {
@@ -134,6 +147,7 @@ typedef struct {
 	bool symmetric;
 	/* Public keys carry different attribute defaults depending on how Security made them. */
 	int attributeSource;
+	SecKeyImportTraits traits;
 } Key;
 enum {KeyAttributesDefault, KeyAttributesPublicCopy, KeyAttributesTrust};
 typedef struct {
@@ -972,12 +986,22 @@ SecKeyRef SecKeyUnwrapSymmetric(CFDataRef *keyToUnwrap, SecKeyRef unwrappingKey,
 }
 CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef ref, CFErrorRef *e)
 {
+	Key *k = (Key *)ref;
+	if (valid(ref, SecKeyGetTypeID()) && k->private && !k->symmetric && k->traits.imported &&
+	    EVP_PKEY_base_id(k->key) != EVP_PKEY_DSA && (k->traits.sensitive || !k->traits.extractable)) {
+		_SecSetError(e, k->traits.extractable ? errSecInvalidKeyAttributeMask : errSecDataNotAvailable, NULL);
+		return NULL;
+	}
+	return _SecKeyCopyRepresentation(ref, e);
+}
+CFDataRef _SecKeyCopyRepresentation(SecKeyRef ref, CFErrorRef *e)
+{
 	if (!valid(ref, SecKeyGetTypeID())) {
 		_SecSetError(e, errSecParam, NULL);
 		return NULL;
 	}
 	Key *k = (Key *)ref;
-	if (k->symmetric) {
+	if (k->symmetric || EVP_PKEY_base_id(k->key) == EVP_PKEY_DSA) {
 		_SecSetError(e, errSecInvalidAlgorithm, NULL);
 		return NULL;
 	}
@@ -1063,6 +1087,9 @@ typedef struct {
 	bool ec;
 	bool encrypt;
 } Algorithm;
+/* (macOS's SDK leaves these two out) */
+const SecKeyAlgorithm kSecKeyAlgorithmRSASignatureMessagePKCS1v15MD5 = CFSTR("algid:sign:RSA:message-PKCS1v15:MD5");
+const SecKeyAlgorithm kSecKeyAlgorithmRSASignatureDigestPKCS1v15MD5 = CFSTR("algid:sign:RSA:digest-PKCS1v15:MD5");
 static bool algorithm(SecKeyAlgorithm a, Algorithm *out)
 {
 	if (!a || CFGetTypeID(a) != CFStringGetTypeID())
@@ -1086,6 +1113,8 @@ static bool algorithm(SecKeyAlgorithm a, Algorithm *out)
 	RSASIG(SHA256, EVP_sha256())
 	RSASIG(SHA384, EVP_sha384())
 	RSASIG(SHA512, EVP_sha512())
+	ALG(kSecKeyAlgorithmRSASignatureMessagePKCS1v15MD5, EVP_md5(), RSA_PKCS1_PADDING, true, false, false)
+	ALG(kSecKeyAlgorithmRSASignatureDigestPKCS1v15MD5, EVP_md5(), RSA_PKCS1_PADDING, false, false, false)
 	ALG(kSecKeyAlgorithmECDSASignatureDigestX962, NULL, 0, false, true, false)
 	ALG(kSecKeyAlgorithmECDSASignatureRFC4754, NULL, 0, false, true, false)
 	ALG(kSecKeyAlgorithmRSAEncryptionPKCS1, NULL, RSA_PKCS1_PADDING, false, false, true)
@@ -1166,15 +1195,21 @@ static CFDataRef signInput(Algorithm a, CFDataRef d)
 		return NULL;
 	CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
 	if (a.padding == RSA_PKCS1_PADDING && a.md) {
-		static const unsigned char sha1[] = {0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03,
+		unsigned char sha1[] = {0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03,
 		    0x02, 0x1a, 0x05, 0x00, 0x04, 0x14};
 		unsigned char prefix[19] = {0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
 		    0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20};
 		int nid = EVP_MD_get_type(a.md);
-		if (nid == NID_sha1)
+		int mdlen = n < 100 ? (int)n : EVP_MD_get_size(a.md);   /* the digest's own length */
+		if (nid == NID_sha1) {
+			sha1[1] = 0x0d + mdlen;
+			sha1[14] = mdlen;
 			CFDataAppendBytes(out, sha1, sizeof(sha1));
-		else {
-			int mdlen = EVP_MD_get_size(a.md);
+		} else if (nid == NID_md5) {
+			unsigned char md5[] = {0x30, 0x10 + mdlen, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7,
+			    0x0d, 0x02, 0x05, 0x05, 0x00, 0x04, mdlen};
+			CFDataAppendBytes(out, md5, sizeof(md5));
+		} else {
 			prefix[1] = 0x11 + mdlen;
 			prefix[14] = nid == NID_sha256 ? 1 : nid == NID_sha384 ? 2 : nid == NID_sha512 ? 3 : 4;
 			prefix[18] = mdlen;
@@ -1232,6 +1267,69 @@ Boolean SecKeyVerifySignature(
 	CFRelease(in);
 	return ok ? true : _SecSetError(e, errSecVerifyFailed, NULL);
 }
+/* The older calls for a digest or raw data, of the algorithm the padding names. An EC key signs
+ * whatever it's given. */
+static SecKeyAlgorithm rawAlgorithm(SecKeyRef ref, SecPadding padding)
+{
+	if (isEC((Key *)ref))
+		return kSecKeyAlgorithmECDSASignatureDigestX962;
+	switch (padding) {
+	case kSecPaddingNone: return kSecKeyAlgorithmRSASignatureRaw;
+	case kSecPaddingPKCS1: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15Raw;
+	case kSecPaddingPKCS1SHA1: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1;
+	case kSecPaddingPKCS1SHA224: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA224;
+	case kSecPaddingPKCS1SHA256: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256;
+	case kSecPaddingPKCS1SHA384: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA384;
+	case kSecPaddingPKCS1SHA512: return kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA512;
+	default: return NULL;
+	}
+}
+/* Raw RSA takes a whole block: shorter data has zeros before it. */
+static CFDataRef rawInput(SecKeyRef ref, SecPadding padding, const uint8_t *data, size_t length)
+{
+	CFMutableDataRef in = CFDataCreateMutable(NULL, 0);
+	size_t block = SecKeyGetBlockSize(ref);
+	if (!isEC((Key *)ref) && padding == kSecPaddingNone && length < block)
+		CFDataSetLength(in, block - length);
+	CFDataAppendBytes(in, data, length);
+	return in;
+}
+OSStatus SecKeyRawSign(SecKeyRef ref, SecPadding padding, const uint8_t *dataToSign, size_t dataToSignLen, uint8_t *sig, size_t *sigLen);
+OSStatus SecKeyRawSign(SecKeyRef ref, SecPadding padding, const uint8_t *dataToSign, size_t dataToSignLen, uint8_t *sig, size_t *sigLen)
+{
+	if (!valid(ref, SecKeyGetTypeID()) || ((Key *)ref)->symmetric || !((Key *)ref)->private || !dataToSign || !sig || !sigLen)
+		return errSecParam;
+	SecKeyAlgorithm a = rawAlgorithm(ref, padding);
+	CFDataRef in = rawInput(ref, padding, dataToSign, dataToSignLen);
+	CFDataRef made = a ? SecKeyCreateSignature(ref, a, in, NULL) : NULL;
+	CFRelease(in);
+	if (!made)
+		return errSecParam;
+	OSStatus status = (size_t)CFDataGetLength(made) > *sigLen ? errSecParam : errSecSuccess;
+	if (!status) {
+		*sigLen = CFDataGetLength(made);
+		memcpy(sig, CFDataGetBytePtr(made), *sigLen);
+	}
+	CFRelease(made);
+	return status;
+}
+OSStatus SecKeyRawVerify(SecKeyRef ref, SecPadding padding, const uint8_t *signedData, size_t signedDataLen, const uint8_t *sig, size_t sigLen);
+OSStatus SecKeyRawVerify(SecKeyRef ref, SecPadding padding, const uint8_t *signedData, size_t signedDataLen, const uint8_t *sig, size_t sigLen)
+{
+	if (!valid(ref, SecKeyGetTypeID()) || ((Key *)ref)->symmetric || !signedData || !sig)
+		return errSecParam;
+	SecKeyAlgorithm a = rawAlgorithm(ref, padding);
+	if (!a || (((Key *)ref)->private && isEC((Key *)ref)))
+		return errSecParam;
+	if (((Key *)ref)->private)
+		return errSSLCrypto;
+	CFDataRef in = rawInput(ref, padding, signedData, signedDataLen);
+	CFDataRef signature = CFDataCreate(NULL, sig, sigLen);
+	Boolean ok = SecKeyVerifySignature(ref, a, in, signature, NULL);
+	CFRelease(in);
+	CFRelease(signature);
+	return ok ? errSecSuccess : errSSLCrypto;
+}
 static CFDataRef keyCrypt(
     SecKeyRef ref, SecKeyAlgorithm alg, CFDataRef data, CFErrorRef *e, bool decrypt)
 {
@@ -1273,6 +1371,17 @@ CFDataRef SecKeyCreateDecryptedData(SecKeyRef k, SecKeyAlgorithm a, CFDataRef d,
 {
 	return keyCrypt(k, a, d, e, true);
 }
+/* What a public key's application label is the hash of. */
+static CFDataRef copyPublicBits(Key *k)
+{
+	if (k->symmetric || EVP_PKEY_base_id(k->key) != EVP_PKEY_DSA)
+		return SecKeyCopyExternalRepresentation((SecKeyRef)k, NULL);
+	unsigned char *out = NULL;
+	int n = i2d_PublicKey(k->key, &out);
+	CFDataRef bits = n > 0 ? CFDataCreate(NULL, out, n) : NULL;
+	OPENSSL_free(out);
+	return bits;
+}
 CFDictionaryRef SecKeyCopyAttributes(SecKeyRef ref)
 {
 	if (!valid(ref, SecKeyGetTypeID()))
@@ -1285,7 +1394,8 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef ref)
 	bool ec = isEC(k), priv = k->private, symmetric = k->symmetric;
 	bool publicCopy = ec && !priv && k->attributeSource == KeyAttributesPublicCopy;
 	if (!symmetric) {
-		CFDictionarySetValue(d, kSecAttrKeyType, ec ? kSecAttrKeyTypeECSECPrimeRandom : kSecAttrKeyTypeRSA);
+		if (EVP_PKEY_base_id(k->key) != EVP_PKEY_DSA)
+			CFDictionarySetValue(d, kSecAttrKeyType, ec ? kSecAttrKeyTypeECSECPrimeRandom : kSecAttrKeyTypeRSA);
 		CFDictionarySetValue(d, kSecAttrKeyClass, priv ? kSecAttrKeyClassPrivate : kSecAttrKeyClassPublic);
 	}
 	CFDictionarySetValue(d, kSecClass, kSecClassKey);
@@ -1307,9 +1417,21 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef ref)
 	CFDictionarySetValue(d, CFSTR("priv"), (priv || !ec || publicCopy) ? kCFBooleanTrue : kCFBooleanFalse);
 	CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
 	CFDictionarySetValue(d, CFSTR("vyrc"), kCFBooleanFalse);
+	if (k->traits.imported) {
+		const struct {CFStringRef key; uint32_t bit;} uses[] = {
+			{kSecAttrCanEncrypt, CSSM_KEYUSE_ENCRYPT}, {kSecAttrCanDecrypt, CSSM_KEYUSE_DECRYPT},
+			{kSecAttrCanDerive, CSSM_KEYUSE_DERIVE}, {kSecAttrCanSign, CSSM_KEYUSE_SIGN},
+			{kSecAttrCanVerify, CSSM_KEYUSE_VERIFY}, {kSecAttrCanWrap, CSSM_KEYUSE_WRAP},
+			{kSecAttrCanUnwrap, CSSM_KEYUSE_UNWRAP}};
+		for (size_t i = 0; i < sizeof uses / sizeof *uses; i++)
+			CFDictionarySetValue(d, uses[i].key, k->traits.usage & uses[i].bit ? kCFBooleanTrue : kCFBooleanFalse);
+		CFDictionarySetValue(d, kSecAttrIsPermanent, k->traits.permanent ? kCFBooleanTrue : kCFBooleanFalse);
+		CFDictionarySetValue(d, kSecAttrIsSensitive, k->traits.sensitive ? kCFBooleanTrue : kCFBooleanFalse);
+		CFDictionarySetValue(d, kSecAttrIsExtractable, k->traits.extractable ? kCFBooleanTrue : kCFBooleanFalse);
+	}
 	/* The application label is the SHA-1 of the public key bits, as Apple's. */
 	SecKeyRef pub = symmetric ? (SecKeyRef)CFRetain(ref) : priv ? SecKeyCopyPublicKey(ref) : (SecKeyRef)CFRetain(ref);
-	CFDataRef bitsData = pub ? SecKeyCopyExternalRepresentation(pub, NULL) : NULL;
+	CFDataRef bitsData = pub ? copyPublicBits((Key *)pub) : NULL;
 	if (bitsData) {
 		unsigned char md[20];
 		unsigned int len = 0;
@@ -1483,9 +1605,34 @@ SecPolicyRef SecPolicyCreateRevocation(CFOptionFlags flags)
 	CFRelease(d);
 	return p;
 }
+/* A policy pinned to Apple's own services (private): the certificate and its issuer each carry an
+ * extension of Apple's, there are exactly three certificates, and the last is one of Apple's roots.
+ * The extensions go with the policy, but aren't among the properties it shows, as on macOS. */
+#define PINNED_INTERMEDIATE CFSTR("FinchPinnedIntermediate")
+#define PINNED_LEAF CFSTR("FinchPinnedLeaf")
+#define PINNED_OID CFSTR("1.2.840.113635.100.1.62")
+SecPolicyRef SecPolicyCreateApplePinned(CFStringRef name, CFStringRef intermediate, CFStringRef leaf);
+SecPolicyRef SecPolicyCreateApplePinned(CFStringRef name, CFStringRef intermediate, CFStringRef leaf)
+{
+	if (!valid(name, CFStringGetTypeID()) || !valid(intermediate, CFStringGetTypeID()) || !valid(leaf, CFStringGetTypeID()))
+		return NULL;
+	const void *keys[] = {PINNED_INTERMEDIATE, PINNED_LEAF}, *values[] = {intermediate, leaf};
+	CFDictionaryRef d = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	SecPolicyRef p = SecPolicyCreateWithProperties(PINNED_OID, d);
+	CFRelease(d);
+	return p;
+}
 CFDictionaryRef SecPolicyCopyProperties(SecPolicyRef p)
 {
-	return valid(p, SecPolicyGetTypeID()) ? CFRetain(((Policy *)p)->properties) : NULL;
+	if (!valid(p, SecPolicyGetTypeID()))
+		return NULL;
+	CFDictionaryRef properties = ((Policy *)p)->properties;
+	if (!CFDictionaryContainsKey(properties, PINNED_LEAF))
+		return CFRetain(properties);
+	CFMutableDictionaryRef shown = CFDictionaryCreateMutableCopy(NULL, 0, properties);
+	CFDictionaryRemoveValue(shown, PINNED_LEAF);
+	CFDictionaryRemoveValue(shown, PINNED_INTERMEDIATE);
+	return shown;
 }
 OSStatus SecPolicyGetOID(SecPolicyRef ref, CSSM_OID *out)
 {
@@ -1755,6 +1902,25 @@ OSStatus SecTrustSetOptions(SecTrustRef ref, SecTrustOptionFlags options)
 	trust->result = kSecTrustResultInvalid;
 	return errSecSuccess;
 }
+/* Timestamps of certificate transparency that came apart from the certificates. No evaluation of Finch's
+ * asks for transparency, so they are neither needed nor judged. */
+OSStatus SecTrustSetSignedCertificateTimestamps(SecTrustRef ref, CFArrayRef timestamps)
+{
+	return valid(ref, SecTrustGetTypeID()) && (!timestamps || valid(timestamps, CFArrayGetTypeID())) ? errSecSuccess : errSecParam;
+}
+/* The older form of SecTrustSetOptions: the flags have the same values. (macOS ignores the action too.) */
+OSStatus SecTrustSetParameters(SecTrustRef ref, CSSM_TP_ACTION action, CFDataRef actionData)
+{
+	CSSM_APPLE_TP_ACTION_DATA data = {CSSM_APPLE_TP_ACTION_VERSION, 0};
+	if (!valid(ref, SecTrustGetTypeID()))
+		return errSecParam;
+	if (actionData) {
+		if (!valid(actionData, CFDataGetTypeID()) || CFDataGetLength(actionData) != sizeof data)
+			return errSecParam;
+		CFDataGetBytes(actionData, CFRangeMake(0, sizeof data), (UInt8 *)&data);
+	}
+	return SecTrustSetOptions(ref, (SecTrustOptionFlags)data.ActionFlags);
+}
 OSStatus SecTrustSetKeychains(SecTrustRef ref, CFTypeRef keychains)
 {
 	/* macOS 10.12 and later ignore this deprecated setting. */
@@ -1872,7 +2038,80 @@ static void setChain(Trust *t, STACK_OF(X509) *chain)
 	}
 	t->chain = a;
 }
-static bool evaluate(Trust *t)
+/* Mozilla's bundle approves HTTPS server roots, not code-signing or mail identities. Keep it out
+ * of those other policy checks. */
+static bool usesWebRoots(Trust *t)
+{
+	bool https = false;
+	for (CFIndex i = 0; i < CFArrayGetCount(t->policies); i++) {
+		CFDictionaryRef props = ((Policy *)CFArrayGetValueAtIndex(t->policies, i))->properties;
+		CFTypeRef oid = CFDictionaryGetValue(props, kSecPolicyOid);
+		if (CFEqual(oid, kSecPolicyAppleSSL)) {
+			if (CFDictionaryGetValue(props, kSecPolicyClient) == kCFBooleanTrue)
+				return false;
+			https = true;
+		} else if (!CFEqual(oid, kSecPolicyAppleX509Basic) && !CFEqual(oid, kSecPolicyAppleRevocation))
+			return false;
+	}
+	return https && !t->anchorsOnly;
+}
+static bool isAppleRoot(X509 *x)
+{
+	/* SHA-256 of Apple Root CA, Apple Root CA - G2 and Apple Root CA - G3 */
+	static const UInt8 roots[][32] = {
+		{0xb0, 0xb1, 0x73, 0x0e, 0xcb, 0xc7, 0xff, 0x45, 0x05, 0x14, 0x2c, 0x49, 0xf1, 0x29, 0x5e, 0x6e,
+		 0xda, 0x6b, 0xca, 0xed, 0x7e, 0x2c, 0x68, 0xc5, 0xbe, 0x91, 0xb5, 0xa1, 0x10, 0x01, 0xf0, 0x24},
+		{0xc2, 0xb9, 0xb0, 0x42, 0xdd, 0x57, 0x83, 0x0e, 0x7d, 0x11, 0x7d, 0xac, 0x55, 0xac, 0x8a, 0xe1,
+		 0x94, 0x07, 0xd3, 0x8e, 0x41, 0xd8, 0x8f, 0x32, 0x15, 0xbc, 0x3a, 0x89, 0x04, 0x44, 0xa0, 0x50},
+		{0x63, 0x34, 0x3a, 0xbf, 0xb8, 0x9a, 0x6a, 0x03, 0xeb, 0xb5, 0x7e, 0x9b, 0x3f, 0x5f, 0xa7, 0xbe,
+		 0x7c, 0x4f, 0x5c, 0x75, 0x6f, 0x30, 0x17, 0xb3, 0xa8, 0xc4, 0x88, 0xc3, 0x65, 0x3e, 0x91, 0x79},
+	};
+	UInt8 digest[EVP_MAX_MD_SIZE];
+	unsigned int length = 0;
+	if (X509_digest(x, EVP_sha256(), digest, &length) != 1 || length != 32)
+		return false;
+	for (size_t i = 0; i < sizeof roots / sizeof *roots; i++)
+		if (!memcmp(roots[i], digest, 32))
+			return true;
+	return false;
+}
+static CFDictionaryRef pinnedProperties(Trust *t)
+{
+	for (CFIndex i = 0; i < CFArrayGetCount(t->policies); i++) {
+		CFDictionaryRef props = ((Policy *)CFArrayGetValueAtIndex(t->policies, i))->properties;
+		if (CFDictionaryContainsKey(props, PINNED_LEAF))
+			return props;
+	}
+	return NULL;
+}
+static bool hasExtension(X509 *x, CFStringRef oid)
+{
+	char text[256];
+	ASN1_OBJECT *object = CFStringGetCString(oid, text, sizeof text, kCFStringEncodingASCII) ? OBJ_txt2obj(text, 1) : NULL;
+	bool found = object && X509_get_ext_by_OBJ(x, object, -1) >= 0;
+	ASN1_OBJECT_free(object);
+	return found;
+}
+static OSStatus checkPinned(CFDictionaryRef pinned, STACK_OF(X509) *chain)
+{
+	int count = chain ? sk_X509_num(chain) : 0;
+	if (!count || !hasExtension(sk_X509_value(chain, 0), CFDictionaryGetValue(pinned, PINNED_LEAF)))
+		return errSecMissingRequiredExtension;
+	if (count > 1 && !hasExtension(sk_X509_value(chain, 1), CFDictionaryGetValue(pinned, PINNED_INTERMEDIATE)))
+		return errSecMissingRequiredExtension;
+	if (!isAppleRoot(sk_X509_value(chain, count - 1)))
+		return errSecInvalidRoot;
+	if (count != 3)
+		return errSecPathLengthConstraintExceeded;
+	for (int i = 0; i < count; i++) {
+		EVP_PKEY *key = X509_get0_pubkey(sk_X509_value(chain, i));
+		int kind = key ? EVP_PKEY_base_id(key) : 0;
+		if (!((kind == EVP_PKEY_RSA && EVP_PKEY_bits(key) >= 2048) || (kind == EVP_PKEY_EC && EVP_PKEY_bits(key) >= 256)))
+			return errSecUnsupportedKeySize;
+	}
+	return errSecSuccess;
+}
+static bool evaluateHere(Trust *t)
 {
 	X509_STORE *s = X509_STORE_new();
 	X509_STORE_CTX *c = X509_STORE_CTX_new();
@@ -1881,23 +2120,9 @@ static bool evaluate(Trust *t)
 	int err = X509_V_ERR_UNSPECIFIED;
 	bool implicitAnchorUsed = false;
 	OSStatus revocationStatus = 0;
-	/* Mozilla's bundle approves HTTPS server roots, not code-signing or mail
-	 * identities. Keep it out of those other policy checks. */
-	bool https = false, serverPolicies = true;
-	for (CFIndex i = 0; i < CFArrayGetCount(t->policies); i++) {
-		CFDictionaryRef props = ((Policy *)CFArrayGetValueAtIndex(t->policies, i))->properties;
-		CFTypeRef oid = CFDictionaryGetValue(props, kSecPolicyOid);
-		if (CFEqual(oid, kSecPolicyAppleSSL)) {
-			if (CFDictionaryGetValue(props, kSecPolicyClient) == kCFBooleanTrue)
-				serverPolicies = false;
-			else
-				https = true;
-		} else if (!CFEqual(oid, kSecPolicyAppleX509Basic) && !CFEqual(oid, kSecPolicyAppleRevocation))
-			serverPolicies = false;
-	}
-	if (ok && https && serverPolicies && !t->anchorsOnly) {
+	if (ok && usesWebRoots(t)) {
 		char path[PATH_MAX];
-		const char *file = finch_ca_bundle((const void *)evaluate, path);
+		const char *file = finch_ca_bundle((const void *)evaluateHere, path);
 		if (!file || X509_STORE_load_file(s, file) != 1)
 			ERR_clear_error(); /* Explicit anchors may still suffice. */
 	}
@@ -1913,6 +2138,15 @@ static bool evaluate(Trust *t)
 		for (CFIndex i = 0; settingsAnchors && i < CFArrayGetCount(settingsAnchors); i++)
 			if (X509_STORE_add_cert(s, ((Certificate *)CFArrayGetValueAtIndex(settingsAnchors, i))->cert) != 1)
 				ERR_clear_error();
+	}
+	/* Finch has no store of Apple's roots (Mozilla's are for HTTPS servers), but knows them: one that
+	   came with the certificates will do for a policy that asks for it. */
+	CFDictionaryRef pinned = pinnedProperties(t);
+	OSStatus pinnedStatus = 0;
+	for (CFIndex i = 1; ok && pinned && !t->anchorsOnly && i < CFArrayGetCount(t->certs); i++) {
+		X509 *candidate = ((Certificate *)CFArrayGetValueAtIndex(t->certs, i))->cert;
+		if (isAppleRoot(candidate) && X509_STORE_add_cert(s, candidate) != 1)
+			ERR_clear_error();
 	}
 	if (ok && (t->options & kSecTrustOptionImplicitAnchors))
 		for (CFIndex i = 0; ok && i < CFArrayGetCount(t->certs); i++) {
@@ -1957,7 +2191,7 @@ static bool evaluate(Trust *t)
 			} else if (CFEqual(oid, kSecPolicyAppleSMIME))
 				X509_VERIFY_PARAM_set_purpose(p, X509_PURPOSE_SMIME_SIGN);
 			else if (!CFEqual(oid, kSecPolicyAppleX509Basic) && !CFEqual(oid, kSecPolicyAppleRevocation) &&
-			    !CFEqual(oid, kSecPolicyAppleCodeSigning)) {
+			    !CFEqual(oid, kSecPolicyAppleCodeSigning) && !CFDictionaryContainsKey(props, PINNED_LEAF)) {
 				ok = 0;
 				err = X509_V_ERR_UNSPECIFIED;
 			}
@@ -1968,12 +2202,15 @@ static bool evaluate(Trust *t)
 		}
 		STACK_OF(X509) *built = X509_STORE_CTX_get1_chain(c);
 		setChain(t, built);
+		if (pinned && (pinnedStatus = checkPinned(pinned, built)) != errSecSuccess)
+			ok = 0;
 		/* A revocation policy: each certificate in the chain, by OCSP or CRL (SecRevocation.c). */
 		for (CFIndex i = 0; ok && built && i < CFArrayGetCount(t->policies); i++) {
 			CFDictionaryRef props = ((Policy *)CFArrayGetValueAtIndex(t->policies, i))->properties;
-			if (!CFEqual(CFDictionaryGetValue(props, kSecPolicyOid), kSecPolicyAppleRevocation))
+			bool pins = CFDictionaryContainsKey(props, PINNED_LEAF);
+			if (!pins && !CFEqual(CFDictionaryGetValue(props, kSecPolicyOid), kSecPolicyAppleRevocation))
 				continue;
-			CFOptionFlags flags = 0;
+			CFOptionFlags flags = pins ? kSecRevocationUseAnyAvailableMethod : 0;
 			CFNumberRef n = CFDictionaryGetValue(props, kSecPolicyRevocationFlags);
 			if (n)
 				CFNumberGetValue(n, kCFNumberCFIndexType, &flags);
@@ -2000,26 +2237,12 @@ static bool evaluate(Trust *t)
 		}
 		OSSL_STACK_OF_X509_free(built);
 	}
-	t->status = ok ? 0 : revocationStatus ? revocationStatus :
+	t->status = ok ? 0 : pinnedStatus ? pinnedStatus : revocationStatus ? revocationStatus :
 	    trustStatus(err == X509_V_OK ? X509_V_ERR_UNSPECIFIED : err);
 	t->result = ok ? (implicitAnchorUsed || settingsAnchorUsed ? kSecTrustResultProceed : kSecTrustResultUnspecified)
 	    : revocationStatus == errSecCertificateRevoked ? kSecTrustResultFatalTrustFailure
 	    : err == X509_V_ERR_CERT_REJECTED && settingsDenied && CFArrayGetCount(settingsDenied) ?
 	      kSecTrustResultDeny : kSecTrustResultRecoverableTrustFailure;
-	if (!ok && t->hasException && t->exceptions &&
-	    CFDataGetLength(t->exceptions) == 40 &&
-	    t->exceptionStatus == t->status) {
-		UInt8 digest[EVP_MAX_MD_SIZE];
-		unsigned int length = 0;
-		X509 *leaf = ((Certificate *)CFArrayGetValueAtIndex(t->certs, 0))->cert;
-		if (X509_digest(leaf, EVP_sha256(), digest, &length) == 1 && length == 32 &&
-		    memcmp(CFDataGetBytePtr(t->exceptions), "FNEX", 4) == 0 &&
-		    memcmp(CFDataGetBytePtr(t->exceptions) + 4, digest, 32) == 0) {
-			ok = 1;
-			t->status = errSecSuccess;
-			t->result = kSecTrustResultProceed;
-		}
-	}
 	if (settingsAnchors)
 		CFRelease(settingsAnchors);
 	if (settingsDenied)
@@ -2028,6 +2251,24 @@ static bool evaluate(Trust *t)
 	X509_STORE_CTX_free(c);
 	X509_STORE_free(s);
 	return ok;
+}
+static bool evaluate(Trust *t)
+{
+	evaluateHere(t);
+	if (t->status != errSecSuccess && t->hasException && t->exceptions &&
+	    CFDataGetLength(t->exceptions) == 40 &&
+	    t->exceptionStatus == t->status) {
+		UInt8 digest[EVP_MAX_MD_SIZE];
+		unsigned int length = 0;
+		X509 *leaf = ((Certificate *)CFArrayGetValueAtIndex(t->certs, 0))->cert;
+		if (X509_digest(leaf, EVP_sha256(), digest, &length) == 1 && length == 32 &&
+		    memcmp(CFDataGetBytePtr(t->exceptions), "FNEX", 4) == 0 &&
+		    memcmp(CFDataGetBytePtr(t->exceptions) + 4, digest, 32) == 0) {
+			t->status = errSecSuccess;
+			t->result = kSecTrustResultProceed;
+		}
+	}
+	return t->status == errSecSuccess;
 }
 bool SecTrustEvaluateWithError(SecTrustRef ref, CFErrorRef *e)
 {
@@ -2280,7 +2521,8 @@ SecTrustRef SecTrustDeserialize(CFDataRef data, CFErrorRef *error)
 		CFMutableArrayRef certs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 		CFMutableArrayRef anchors = anchorData ? CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks) : NULL;
 		CFMutableArrayRef pols = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-		bool ok = valid(certData, CFArrayGetTypeID()) && valid(polProps, CFArrayGetTypeID());
+		bool ok = valid(certData, CFArrayGetTypeID()) && valid(polProps, CFArrayGetTypeID()) &&
+		    (!anchorData || valid(anchorData, CFArrayGetTypeID()));
 		for (int pass = 0; ok && pass < 2; pass++) {
 			CFArrayRef src = pass ? anchorData : certData;
 			CFMutableArrayRef dst = pass ? anchors : certs;
@@ -2295,7 +2537,14 @@ SecTrustRef SecTrustDeserialize(CFDataRef data, CFErrorRef *error)
 		}
 		for (CFIndex i = 0; ok && i < CFArrayGetCount(polProps); i++) {
 			CFDictionaryRef props = CFArrayGetValueAtIndex(polProps, i);
-			ok = valid(props, CFDictionaryGetTypeID()) && CFDictionaryGetValue(props, kSecPolicyOid);
+			/* (trustd reads these from other processes: each value is what evaluation takes it for) */
+			ok = valid(props, CFDictionaryGetTypeID()) && valid(CFDictionaryGetValue(props, kSecPolicyOid), CFStringGetTypeID());
+			struct { CFStringRef key; CFTypeID type; } kinds[] = {{kSecPolicyName, CFStringGetTypeID()},
+			    {kSecPolicyClient, CFBooleanGetTypeID()}, {kSecPolicyRevocationFlags, CFNumberGetTypeID()}};
+			for (size_t k = 0; ok && k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+				CFTypeRef value = CFDictionaryGetValue(props, kinds[k].key);
+				ok = !value || CFGetTypeID(value) == kinds[k].type;
+			}
 			if (ok) {
 				SecPolicyRef p = SecPolicyCreateWithProperties(CFDictionaryGetValue(props, kSecPolicyOid), props);
 				CFArrayAppendValue(pols, p);
@@ -2512,8 +2761,20 @@ CFDataRef SecKeyCopyKeyExchangeResult(SecKeyRef ref, SecKeyAlgorithm alg, SecKey
 }
 
 /* (Secure Transport's: the OpenSSL objects behind a certificate and a key) */
-SEC_HIDDEN X509 *_SecCertificateGetX509(SecCertificateRef c) { return ((Certificate *)c)->cert; }
-SEC_HIDDEN EVP_PKEY *_SecKeyGetEVP(SecKeyRef k) { return ((Key *)k)->key; }
+X509 *_SecCertificateGetX509(SecCertificateRef c) { return ((Certificate *)c)->cert; }
+EVP_PKEY *_SecKeyGetEVP(SecKeyRef k) { return ((Key *)k)->key; }
+SecKeyRef _SecKeyCreateFromEVP(EVP_PKEY *consumed, bool isPrivate) { return wrapKey(consumed, isPrivate); }
+SecKeyRef _SecKeyCreateSymmetricFromEVP(EVP_PKEY *consumed)
+{
+	SecKeyRef key = wrapKey(consumed, true);
+	if (key)
+		((Key *)key)->symmetric = true;
+	return key;
+}
+bool _SecKeyIsPrivate(SecKeyRef k) { return ((Key *)k)->private; }
+bool _SecKeyIsSymmetric(SecKeyRef k) { return ((Key *)k)->symmetric; }
+void _SecKeySetImportTraits(SecKeyRef k, SecKeyImportTraits traits) { ((Key *)k)->traits = traits; }
+SecKeyImportTraits _SecKeyGetImportTraits(SecKeyRef k) { return ((Key *)k)->traits; }
 
 /* PKCS #12 (a .p12 or .pfx): its identity, the certificates with it, and a trust for
    them, as Apple's returns them. They're returned in memory, not added to a keychain. */
@@ -2541,8 +2802,7 @@ SEC_API OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options,
 	char password[1024] = "";
 	if (pass && !CFStringGetCString(pass, password, sizeof password, kCFStringEncodingUTF8))
 		return errSecParam;
-	const unsigned char *p = CFDataGetBytePtr(pkcs12_data);
-	PKCS12 *p12 = d2i_PKCS12(NULL, &p, CFDataGetLength(pkcs12_data));
+	PKCS12 *p12 = _SecPKCS12Decode(pkcs12_data);
 	if (!p12)
 		return errSecDecode;
 	if (PKCS12_mac_present(p12) && !PKCS12_verify_mac(p12, password, -1)) {

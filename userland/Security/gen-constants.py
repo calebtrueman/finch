@@ -37,6 +37,7 @@ for name in sorted(os.listdir(hdrs)):
         m = decl_re.search(stmt + ";")
         if m and "(" not in stmt.split(m.group(1))[1][:2]:
             declared.add(m.group(1))
+            declared.update(re.findall(r",\s*(kSec\w+)", stmt[m.end():]))
 
 values = {}
 pat_decl = re.compile(r'SEC_CONST_DECL\s*\(\s*(k\w+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)')

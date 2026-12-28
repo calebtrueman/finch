@@ -623,3 +623,6 @@ _SSLGetDHEEnabled
 _SecCertificateNotValidBefore
 _SecCertificateNotValidAfter
 _kSecUseSystemKeychainAlways
+_cssmPerror
+_cssmOidToAlg
+_cssmAlgToOid

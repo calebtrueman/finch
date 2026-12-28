@@ -14,6 +14,7 @@
 #define WIRE_PATH CFSTR("path")
 #define WIRE_DATA CFSTR("data")
 #define WIRE_ATTRIBUTES CFSTR("attributes")
+#define WIRE_TRAITS CFSTR("traits")
 #define WIRE_CERTIFICATE CFSTR("certificate")
 #define WIRE_KEY CFSTR("key")
 
@@ -105,15 +106,20 @@ static CFPropertyListRef encode(CFTypeRef value, unsigned depth)
 		return out;
 	}
 	if (type == SecKeyGetTypeID()) {
-		CFErrorRef error = NULL;
-		CFDataRef data = SecKeyCopyExternalRepresentation((SecKeyRef)value, &error);
-		if (error)
-			CFRelease(error);
+		/* (whole, also one that isn't given out: the service keeps it, and the traits go along) */
+		CFDataRef data = _SecKeyCopyRepresentation((SecKeyRef)value, NULL);
 		CFDictionaryRef attributes = SecKeyCopyAttributes((SecKeyRef)value);
 		CFPropertyListRef encodedAttributes = attributes ? encode(attributes, depth + 1) : NULL;
 		CFDictionaryRef out = data && encodedAttributes &&
 		    CFGetTypeID(encodedAttributes) == CFDictionaryGetTypeID() ?
 		    wireObject(CFSTR("key"), data, encodedAttributes) : NULL;
+		SecKeyImportTraits traits = _SecKeyGetImportTraits((SecKeyRef)value);
+		if (out && traits.imported) {
+			int64_t bits = traits.extractable | traits.sensitive << 1 | traits.permanent << 2 | (int64_t)traits.usage << 8;
+			CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &bits);
+			CFDictionarySetValue((CFMutableDictionaryRef)out, WIRE_TRAITS, number);
+			CFRelease(number);
+		}
 		if (attributes)
 			CFRelease(attributes);
 		if (encodedAttributes)
@@ -266,8 +272,12 @@ static CFTypeRef decode(CFPropertyListRef value, bool makeClientProxies, unsigne
 				return identity;
 			}
 			if (CFEqual(marker, CFSTR("key"))) {
-				if (CFDictionaryGetCount(d) != 3 || !payload ||
-				    CFGetTypeID(payload) != CFDataGetTypeID())
+				CFNumberRef traitBits = CFDictionaryGetValue(d, WIRE_TRAITS);
+				int64_t bits = 0;
+				if (CFDictionaryGetCount(d) != (traitBits ? 4 : 3) || !payload ||
+				    CFGetTypeID(payload) != CFDataGetTypeID() ||
+				    (traitBits && (CFGetTypeID(traitBits) != CFNumberGetTypeID() ||
+				        !CFNumberGetValue(traitBits, kCFNumberSInt64Type, &bits))))
 					return NULL;
 				CFPropertyListRef attributes = CFDictionaryGetValue(d, WIRE_ATTRIBUTES);
 				if (!attributes || CFGetTypeID(attributes) != CFDictionaryGetTypeID())
@@ -284,6 +294,8 @@ static CFTypeRef decode(CFPropertyListRef value, bool makeClientProxies, unsigne
 				if (error)
 					CFRelease(error);
 				CFRelease(decodedAttributes);
+				if (key && traitBits)
+					_SecKeySetImportTraits(key, (SecKeyImportTraits){true, bits & 1, bits & 2, bits & 4, (uint32_t)(bits >> 8)});
 				return key;
 			}
 			return NULL;

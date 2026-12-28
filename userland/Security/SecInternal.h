@@ -39,7 +39,34 @@ SEC_HIDDEN CFDataRef _SecCertificateCopyNameDER(SecCertificateRef c, bool issuer
 SEC_HIDDEN CFDataRef _SecCertificateCopyPublicKeySHA1(SecCertificateRef c);
 /* SecTrustSettings.c: the trust settings' anchors and distrusted certificates for these policies. */
 SEC_HIDDEN void _FinchTrustSettingsCopyForPolicies(CFArrayRef policies, CFArrayRef *anchors, CFArrayRef *denied);
+
 SEC_HIDDEN CFDataRef _SecKeyCopyPrivateKeyInfo(SecKeyRef key);
+
+/* The OpenSSL objects behind a certificate and a key, and keys made of them (SecObjects.c). */
+struct evp_pkey_st;
+struct x509_st;
+struct ossl_lib_ctx_st;
+struct PKCS12_st;
+SEC_HIDDEN struct x509_st *_SecCertificateGetX509(SecCertificateRef c);
+SEC_HIDDEN struct evp_pkey_st *_SecKeyGetEVP(SecKeyRef key);
+SEC_HIDDEN SecKeyRef _SecKeyCreateFromEVP(struct evp_pkey_st *consumed, bool isPrivate);
+SEC_HIDDEN SecKeyRef _SecKeyCreateSymmetricFromEVP(struct evp_pkey_st *consumed);
+SEC_HIDDEN bool _SecKeyIsPrivate(SecKeyRef key);
+SEC_HIDDEN bool _SecKeyIsSymmetric(SecKeyRef key);
+SEC_API extern const SecKeyAlgorithm kSecKeyAlgorithmRSASignatureMessagePKCS1v15MD5, kSecKeyAlgorithmRSASignatureDigestPKCS1v15MD5;
+/* What SecItemImport's parameters say about a key: a sensitive one is only given out encrypted,
+ * one that isn't extractable never. The usage is CSSM_KEYUSE_... bits, 0 for any. */
+typedef struct {
+	bool imported, extractable, sensitive, permanent;
+	uint32_t usage;
+} SecKeyImportTraits;
+SEC_HIDDEN void _SecKeySetImportTraits(SecKeyRef key, SecKeyImportTraits traits);
+SEC_HIDDEN SecKeyImportTraits _SecKeyGetImportTraits(SecKeyRef key);
+/* The external representation of any key, for a keychain. */
+SEC_HIDDEN CFDataRef _SecKeyCopyRepresentation(SecKeyRef key, CFErrorRef *error);
+/* SecImportExport_Finch.c: a PKCS #12 file, able to read RC2. */
+SEC_HIDDEN struct ossl_lib_ctx_st *_SecPKCS12Context(void);
+SEC_HIDDEN struct PKCS12_st *_SecPKCS12Decode(CFDataRef data);
 
 /* Keychain (SecKeychain.c) */
 SEC_HIDDEN SecIdentityRef _SecIdentityCreate(SecCertificateRef cert, SecKeyRef key);
@@ -59,6 +86,15 @@ typedef CFDataRef (*FinchSSLPreSharedKeyCallback)(SSLContextRef context, CFDataR
 SEC_HIDDEN OSStatus _FinchSSLSetPreSharedKeys(SSLContextRef context, CFArrayRef keys, CFDataRef hint,
 	FinchSSLPreSharedKeyCallback callback, void *contextInfo);
 SEC_HIDDEN CFArrayRef _FinchSSLGetPreSharedKeys(SSLContextRef context);
+/* What else a peer said, for sec_protocol_metadata: the authorities and signature algorithms of its
+ * request for a certificate, the OCSP response stapled to its own; and RFC 5705's exported secrets. */
+SEC_HIDDEN void _FinchSSLSetRequestsOCSP(SSLContextRef context, Boolean requests);
+SEC_HIDDEN Boolean _FinchSSLCertificateRequested(SSLContextRef context);
+SEC_HIDDEN CFArrayRef _FinchSSLCopyRequestedNames(SSLContextRef context);
+SEC_HIDDEN CFArrayRef _FinchSSLCopyPeerSignatureAlgorithms(SSLContextRef context);
+SEC_HIDDEN CFDataRef _FinchSSLCopyOCSPResponse(SSLContextRef context);
+SEC_HIDDEN Boolean _FinchSSLExportSecret(SSLContextRef context, const char *label, size_t labelLength,
+    const uint8_t *value, size_t valueLength, uint8_t *secret, size_t length);
 SEC_API Boolean _FinchSSLGetTimeout(SSLContextRef context, double *seconds);
 SEC_API void _FinchSSLRefusePeer(SSLContextRef context);
 

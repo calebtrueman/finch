@@ -1,0 +1,26 @@
+ok a keychain
+ok no name
+ok none yet
+ok removing none
+ok set
+ok found
+ok for a use too
+ok below its path
+ok not beside it
+ok not for another host
+ok set again
+ok one item
+    https://www.example.com/shop/|
+    Finch rsa |
+    https://www.example.com/shop/|
+    1768976998|
+ok of its issuer
+ok not of another
+ok a whole domain
+ok for signing alone
+ok no certificate's
+ok a certificate's
+ok the identity's stays
+ok in the keychain already
+ok cleared
+0 failed

@@ -1,0 +1,18 @@
+ok a keychain
+id.p12 named .p12 with a passphrase: 0 12/5 identity certificate(Finch ec)
+ok an identity and the other certificate
+id.p12 named .p12 with a passphrase: -25299 0/0
+ok not twice
+ok found in the keychain
+ok the key has the file's name for it
+ok exported as PKCS #12
+ok read by SecPKCS12Import
+ok with its identity
+ok and both certificates
+ec.p8.pem: 0 3/1 key(class 1 type 73 bits 256 -67738)
+rsa.e8aes.pem with a passphrase: 0 5/1 key(class 1 type 42 bits 2048 -67738)
+ok an EC key in PKCS #8
+ok AES
+rsa.ssh1w as 7/0 with a passphrase: 0 7/1 key(class 1 type 42 bits 2048 -67738)
+ok SSH's encrypted key
+0 failed
