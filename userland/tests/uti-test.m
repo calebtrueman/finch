@@ -7,6 +7,7 @@
  * frameworks and Finch's (DYLD_FRAMEWORK_PATH) and diff.
  */
 #import <Foundation/Foundation.h>
+#include <sys/xattr.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <sys/stat.h>
@@ -124,6 +125,43 @@ resources(NSString *base)
     }
     id v = nil;
     NSError *e = nil;
+    /* tags and labels: what is given, what is told, and what is on the file */
+    NSURL *tagged = [NSURL fileURLWithPath:[base stringByAppendingPathComponent:@"tagged.txt"]];
+    [@"x" writeToURL:tagged atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+    void (^tell)(NSString *) = ^(NSString *what) {
+        NSURL *f = [NSURL fileURLWithPath:tagged.path]; /* (one that remembers nothing) */
+        id names = nil, label = nil, word = nil;
+        NSError *no = nil;
+        BOOL ok = [f getResourceValue:&names forKey:NSURLTagNamesKey error:&no] && [f getResourceValue:&label forKey:NSURLLabelNumberKey error:&no] &&
+                  [f getResourceValue:&word forKey:NSURLLocalizedLabelKey error:&no];
+        char bytes[4096];
+        ssize_t n = getxattr(f.path.fileSystemRepresentation, "com.apple.metadata:_kMDItemUserTags", bytes, sizeof bytes, 0, 0);
+        NSArray *kept = n > 0 ? [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:(NSUInteger)n] options:0 format:NULL error:NULL] : nil;
+        unsigned char info[32] = {0};
+        ssize_t m = getxattr(f.path.fileSystemRepresentation, "com.apple.FinderInfo", info, sizeof info, 0, 0);
+        printf("tags %s: %d [%s] label %s %s, kept %s, info %zd %02x\n", what.UTF8String, ok, names ? [names componentsJoinedByString:@"|"].UTF8String : "nil",
+               [label description].UTF8String, [word description].UTF8String ?: "nil",
+               kept ? [[kept componentsJoinedByString:@"|"] stringByReplacingOccurrencesOfString:@"\n" withString:@"/"].UTF8String : "nil", m, info[9]);
+    };
+    tell(@"none");
+    for (NSArray *set in @[ @[ @"Red" ], @[ @"Work" ], @[ @"Work", @"Green", @"Red" ], @[ @"Red", @"Green" ], @[ @"orange", @"Blue", @"GRAY" ], @[ @"Work\n4" ],
+                            @[ @"Work", @"Work", @"work" ], @[ @"" ], @[ @" a ", @"é" ], @[] ]) {
+        NSError *no = nil;
+        BOOL ok = [tagged setResourceValue:set forKey:NSURLTagNamesKey error:&no];
+        tell([NSString stringWithFormat:@"%@ (%d)", [[set componentsJoinedByString:@","] stringByReplacingOccurrencesOfString:@"\n" withString:@"/"], ok]);
+    }
+    for (int i = 0; i < 9; i++) {
+        BOOL ok = [tagged setResourceValue:@(i) forKey:NSURLLabelNumberKey error:NULL];
+        tell([NSString stringWithFormat:@"label %d (%d)", i, ok]);
+    }
+    [tagged setResourceValue:@[ @"Work", @"Red" ] forKey:NSURLTagNamesKey error:NULL];
+    [tagged setResourceValue:@2 forKey:NSURLLabelNumberKey error:NULL];
+    tell(@"then label 2");
+    [tagged setResourceValue:@0 forKey:NSURLLabelNumberKey error:NULL];
+    tell(@"then label 0");
+    [tagged setResourceValue:nil forKey:NSURLTagNamesKey error:NULL];
+    tell(@"nil");
+    [NSFileManager.defaultManager removeItemAtURL:tagged error:NULL];
     printf("web: %d %s %ld\n", [[NSURL URLWithString:@"http://x/y"] getResourceValue:&v forKey:NSURLNameKey error:&e],
            [v description].UTF8String ?: "nil", (long)e.code);
     NSURL *t = [NSURL fileURLWithPath:[base stringByAppendingPathComponent:@"a.txt"]];

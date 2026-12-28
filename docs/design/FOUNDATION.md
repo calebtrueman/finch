@@ -844,3 +844,6 @@ optional attribute providers; it does not load a missing UI framework.
   told of as on macOS, whose file gets the body from there on, also one from the cache. Resume data is now a keyed
   archive with macOS's keys, which WebKit reads and changes; the older form is still taken. `urlsession-become-test`.
   `NSURLSessionResponseBecomeStream` is still missing.
+- 2026-12-28: a file's tags and label (`NSURLTagNamesKey`, `NSURLLabelNumberKey`, `NSURLLocalizedLabelKey`,
+  `NSURLLabelColorKey`) are read and set as macOS keeps them: the names in the item's
+  `com.apple.metadata:_kMDItemUserTags`, the label's number in its Finder information. `finch-uti-test`.

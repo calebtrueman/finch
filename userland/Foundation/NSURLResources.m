@@ -12,6 +12,7 @@
 #include <sys/attr.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 /* UniformTypeIdentifiers' private lookups (UTFinch.m there). */
@@ -65,6 +66,92 @@ date_of(struct timespec ts)
     return [NSDate dateWithTimeIntervalSince1970:(double)ts.tv_sec + ts.tv_nsec / 1e9];
 }
 
+#pragma mark - Tags and labels
+
+/* A label, one of seven colours, is in the Finder's flags of an item (in com.apple.FinderInfo); its
+   tags are a property list, each a name and, on a line of its own, its colour's number. */
+#define TAGS "com.apple.metadata:_kMDItemUserTags"
+#define FINDER_INFO "com.apple.FinderInfo"
+
+static NSArray<NSString *> *
+label_names(void)
+{
+    return @[ @"None", @"Gray", @"Green", @"Purple", @"Blue", @"Yellow", @"Red", @"Orange" ];
+}
+
+static int
+label_of(const char *path)
+{
+    uint8_t info[32] = {0};
+    return getxattr(path, FINDER_INFO, info, sizeof info, 0, XATTR_NOFOLLOW) >= 10 ? info[9] >> 1 & 7 : 0;
+}
+
+static BOOL
+set_label(const char *path, int label)
+{
+    static const uint8_t none[32];
+    uint8_t info[32] = {0};
+    BOOL had = getxattr(path, FINDER_INFO, info, sizeof info, 0, XATTR_NOFOLLOW) > 0;
+    info[9] = (uint8_t)((info[9] & ~0xe) | label << 1);
+    if (memcmp(info, none, sizeof info) == 0)
+        return !had || removexattr(path, FINDER_INFO, XATTR_NOFOLLOW) == 0;
+    return setxattr(path, FINDER_INFO, info, sizeof info, 0, XATTR_NOFOLLOW) == 0;
+}
+
+/* nil without any. An item with a label only has the tag of its colour. */
+static NSArray<NSString *> *
+tags_of(const char *path)
+{
+    NSMutableArray *tags = [NSMutableArray array];
+    ssize_t n = getxattr(path, TAGS, NULL, 0, 0, XATTR_NOFOLLOW);
+    NSMutableData *d = n > 0 ? [NSMutableData dataWithLength:(NSUInteger)n] : nil;
+    if (d && getxattr(path, TAGS, [d mutableBytes], [d length], 0, XATTR_NOFOLLOW) == n) {
+        id list = [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL];
+        for (NSString *t in [list isKindOfClass:[NSArray class]] ? list : @[]) {
+            NSString *name = [t isKindOfClass:[NSString class]] ? [[t componentsSeparatedByString:@"\n"] objectAtIndex:0] : nil;
+            if ([name length])
+                [tags addObject:name];
+        }
+    }
+    int label = label_of(path);
+    if (![tags count] && label)
+        [tags addObject:[label_names() objectAtIndex:(NSUInteger)label]];
+    return [tags count] ? tags : nil;
+}
+
+/* The label becomes the colour of the last tag that has one, as on macOS. */
+static BOOL
+set_tags(const char *path, NSArray *tags)
+{
+    NSMutableArray *list = [NSMutableArray array];
+    int label = 0;
+    for (NSString *t in tags) {
+        if (![t isKindOfClass:[NSString class]])
+            return NO;
+        NSArray<NSString *> *parts = [t componentsSeparatedByString:@"\n"];
+        int color = 0;
+        for (int i = 1; i < 8 && [parts count] == 1; i++)
+            if ([t caseInsensitiveCompare:[label_names() objectAtIndex:(NSUInteger)i]] == NSOrderedSame)
+                color = i;
+        [list addObject:[NSString stringWithFormat:@"%@\n%d", t, color]];
+        if ([parts count] > 1)
+            color = [[parts objectAtIndex:1] intValue] & 7;
+        if (color)
+            label = color;
+    }
+    NSData *d = [NSPropertyListSerialization dataWithPropertyList:list format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    return setxattr(path, TAGS, [d bytes], [d length], 0, XATTR_NOFOLLOW) == 0 && set_label(path, label);
+}
+
+static NSError *
+posix_failure(NSURL *url)
+{
+    int e = errno;
+    return [NSError errorWithDomain:NSCocoaErrorDomain
+                               code:e == EROFS ? NSFileWriteVolumeReadOnlyError : e == EACCES || e == EPERM ? NSFileWriteNoPermissionError : NSFileWriteUnknownError
+                           userInfo:@{NSURLErrorKey : url, NSUnderlyingErrorKey : [NSError errorWithDomain:NSPOSIXErrorDomain code:e userInfo:nil]}];
+}
+
 @implementation NSURL (NSURLResources)
 
 /* Keys that answer without the file existing: these, and keys this doesn't know. */
@@ -77,7 +164,8 @@ answers_without_file(NSString *key)
                         NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLIsAliasFileKey, NSURLIsVolumeKey,
                         NSURLIsPackageKey, NSURLIsApplicationKey, NSURLHasHiddenExtensionKey, NSURLIsHiddenKey,
                         NSURLIsReadableKey, NSURLIsWritableKey, NSURLIsExecutableKey, NSURLIsUserImmutableKey,
-                        NSURLIsSystemImmutableKey, NSURLIsMountTriggerKey, NSURLLabelNumberKey, NSURLLinkCountKey,
+                        NSURLIsSystemImmutableKey, NSURLIsMountTriggerKey, NSURLLabelNumberKey, NSURLLocalizedLabelKey,
+                        NSURLLabelColorKey, NSURLTagNamesKey, NSURLLinkCountKey,
                         NSURLFileSizeKey, NSURLTotalFileSizeKey, NSURLFileAllocatedSizeKey,
                         NSURLTotalFileAllocatedSizeKey, NSURLFileResourceTypeKey, NSURLParentDirectoryURLKey,
                         NSURLCanonicalPathKey, NSURLCreationDateKey, NSURLContentModificationDateKey,
@@ -234,7 +322,18 @@ value_for_key(NSURL *url, NSString *key, const struct stat *st, BOOL exists)
     if ([key isEqualToString:NSURLIsMountTriggerKey])
         return @NO;
     if ([key isEqualToString:NSURLLabelNumberKey])
-        return @0;
+        return @(label_of([path fileSystemRepresentation]));
+    if ([key isEqualToString:NSURLLocalizedLabelKey]) {
+        int label = label_of([path fileSystemRepresentation]);
+        return label ? [label_names() objectAtIndex:(NSUInteger)label] : nil;
+    }
+    if ([key isEqualToString:NSURLLabelColorKey]) {
+        int label = label_of([path fileSystemRepresentation]);
+        NSArray *colors = label ? [[NSClassFromString(@"NSWorkspace") performSelector:@selector(sharedWorkspace)] performSelector:@selector(fileLabelColors)] : nil;
+        return (NSUInteger)label < [colors count] ? [colors objectAtIndex:(NSUInteger)label] : nil;
+    }
+    if ([key isEqualToString:NSURLTagNamesKey])
+        return tags_of([path fileSystemRepresentation]);
     if ([key isEqualToString:NSURLLinkCountKey])
         return @(dir ? 1 : st->st_nlink);
     if ([key isEqualToString:NSURLFileSecurityKey]) {
@@ -373,7 +472,13 @@ value_for_key(NSURL *url, NSString *key, const struct stat *st, BOOL exists)
         ts[[key isEqualToString:NSURLContentModificationDateKey] ? 1 : 0] = now;
         return utimensat(AT_FDCWD, p, ts, AT_SYMLINK_NOFOLLOW) == 0;
     }
-    /* Names change by moving; the rest (backup exclusion, labels, tags) have nowhere to go yet. */
+    if ([key isEqualToString:NSURLTagNamesKey] || [key isEqualToString:NSURLLabelNumberKey]) {
+        BOOL ok = [key isEqualToString:NSURLTagNamesKey] ? set_tags(p, value) : set_label(p, MAX(0, MIN([value intValue], 7)));
+        if (!ok && error)
+            *error = posix_failure(self);
+        return ok;
+    }
+    /* Names change by moving; the rest (backup exclusion) have nowhere to go yet. */
     if ([key isEqualToString:NSURLNameKey]) {
         NSString *to = [[[self path] stringByDeletingLastPathComponent] stringByAppendingPathComponent:value];
         return rename(p, [to fileSystemRepresentation]) == 0;
