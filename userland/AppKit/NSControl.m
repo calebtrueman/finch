@@ -391,7 +391,8 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
     FinchBindingsControlWillSendAction(self);
     if (!action)
         return NO;
-    return [NSApp sendAction:action to:target from:self];
+    /* (on macOS a program with controls has an application, asked for or not) */
+    return [[NSApplication sharedApplication] sendAction:action to:target from:self];
 }
 
 - (void)performClick:(id)sender
