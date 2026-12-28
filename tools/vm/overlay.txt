@@ -512,6 +512,15 @@ userland/trustd/com.apple.trustd.agent.plist /System/Library/Finch/LaunchAgents/
 userland/trustd/com.apple.trustd.plist /System/Library/Finch/LaunchDaemons/com.apple.trustd.plist
 userland/trustd/com.apple.trustd.sb /System/Library/Sandbox/Profiles/com.apple.trustd.sb
 build/userland/finch-trustd-test /usr/local/bin/finch-trustd-test
+build/userland/finch-trust-chains-test /usr/local/bin/finch-trust-chains-test
+userland/tests/trust-chains/cross.pem /usr/local/share/finch/trust-chains/cross.pem
+userland/tests/trust-chains/cross.site /usr/local/share/finch/trust-chains/cross.site
+userland/tests/trust-chains/ev.pem /usr/local/share/finch/trust-chains/ev.pem
+userland/tests/trust-chains/ev.site /usr/local/share/finch/trust-chains/ev.site
+userland/tests/trust-chains/new.root /usr/local/share/finch/trust-chains/new.root
+userland/tests/trust-chains/old.root /usr/local/share/finch/trust-chains/old.root
+userland/tests/trust-chains/transit.pem /usr/local/share/finch/trust-chains/transit.pem
+userland/tests/trust-chains/transit.site /usr/local/share/finch/trust-chains/transit.site
 userland/shell/Rail/org.finch.rail.plist /System/Library/Finch/LaunchAgents/org.finch.rail.plist
 userland/shell/Files/org.finch.files.plist /System/Library/Finch/LaunchAgents/org.finch.files.plist
 userland/shell/InstrumentBar/org.finch.instrumentbar.plist /System/Library/Finch/LaunchAgents/org.finch.instrumentbar.plist

@@ -49,7 +49,10 @@ the caller's own roots only, is judged in the process. trustd runs in a sandbox 
 nothing and has no network, so a revocation check it does has only the responses it was sent. The
 system's instance runs as `nobody`.
 `tools/vm/test-trustd.sh` compares eight trusts judged inside and outside such a sandbox, sends trustd
-requests that make no sense, and loads an HTTPS page in `WKWebView`. CFNetwork's `CFStream` sockets check
+requests that make no sense, and loads an HTTPS page in `WKWebView`. It also judges the chains in
+`userland/tests/trust-chains` both ways: the shapes large sites send (a root that also comes signed by an older one,
+elliptic curves under RSA, a wildcard among many names), which `trust-chains-test` compares with macOS whole, in
+another order, and with parts missing or changed. CFNetwork's `CFStream` sockets check
 certificates by themselves and still find no roots in such a sandbox.
 
 **Revocation (2026-10-26).** A trust with a revocation policy

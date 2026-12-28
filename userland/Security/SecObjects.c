@@ -1974,9 +1974,8 @@ static OSStatus trustStatus(int err)
 	case X509_V_OK:
 		return 0;
 	case X509_V_ERR_CERT_HAS_EXPIRED:
+	case X509_V_ERR_CERT_NOT_YET_VALID: /* (macOS has the one answer for both) */
 		return errSecCertificateExpired;
-	case X509_V_ERR_CERT_NOT_YET_VALID:
-		return errSecCertificateNotValidYet;
 	case X509_V_ERR_HOSTNAME_MISMATCH:
 	case X509_V_ERR_IP_ADDRESS_MISMATCH:
 		return errSecHostNameMismatch;
@@ -2208,6 +2207,16 @@ static bool evaluateHere(Trust *t)
 			err = X509_STORE_CTX_get_error(c);
 		}
 		STACK_OF(X509) *built = X509_STORE_CTX_get1_chain(c);
+		/* A certificate isn't its issuer's if the signature is wrong: the chain ends there, as macOS's. */
+		for (int i = 0; !ok && built && i + 1 < sk_X509_num(built); i++) {
+			EVP_PKEY *key = X509_get0_pubkey(sk_X509_value(built, i + 1));
+			if (key && X509_verify(sk_X509_value(built, i), key) == 1)
+				continue;
+			ERR_clear_error();
+			while (sk_X509_num(built) > i + 1)
+				X509_free(sk_X509_pop(built));
+			err = X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
+		}
 		setChain(t, built);
 		if (pinned && (pinnedStatus = checkPinned(pinned, built)) != errSecSuccess)
 			ok = 0;
