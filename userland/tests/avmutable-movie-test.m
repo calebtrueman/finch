@@ -184,7 +184,7 @@ main(int argc, char **argv)
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
         BOOL bytes = argc > 1 && !strcmp(argv[1], "bytes");
-        folder = [NSURL fileURLWithPath:[@(getenv("TMPDIR") ?: "/tmp") stringByAppendingPathComponent:[NSString stringWithFormat:@"finch-mutable-%05d", getpid()]]];
+        folder = [NSURL fileURLWithPath:[@"/tmp" stringByAppendingPathComponent:[NSString stringWithFormat:@"finch-mutable-%05d", getpid()]]];
         [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
         Dl_info info;
         dladdr((__bridge void *)AVMutableMovie.class, &info);
