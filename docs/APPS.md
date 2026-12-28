@@ -18,9 +18,8 @@ matching Apple's frameworks, not by tuning Finch to these apps; they're the acce
 tests. Chrome, Discord, Claude and Dialpad carry Chromium (Electron), so they share one
 target. Third-party apps are mostly plain arm64 (Apple's are arm64e); both run on the
 arm64e system images, and `tools/check-imports.py` reads whichever slice an app has. A
-local sweep of /Applications (2026-10-15) finds 6 of 36 apps with every import, the rest
-blocked most by WebKit (17 apps), VideoToolbox (14), Accelerate and MetalKit (13 each),
-CoreData, AuthenticationServices and SecurityInterface (11 each).
+local sweep of /Applications (2026-12-28) finds 21 of 46 apps with every import; what blocks most of
+the rest: Security (10), MetalPerformanceShaders (5), ApplicationServices (4), CoreGraphics (4), CoreServices (4), MetricKit (4).
 
 Having every import is the first gate, not the last: an app that passes still has to be
 run and checked (`docs/ROADMAP.md`, the app milestone).
@@ -51,35 +50,26 @@ the app browser through Spotlight. Siri must be activated before it shows its as
 Time Machine's backup view needs a backup disk. These launches are system surfaces or
 service-driven apps, not document-window apps.
 
-Calculator, TextEdit, Stickies, Script Editor, Terminal, Grapher and Digital Color Meter are
-checked further by
-`tools/vm/test-calculator.sh`, `tools/vm/test-textedit.sh`, `tools/vm/test-stickies.sh`,
-`tools/vm/test-script-editor.sh` (a typed script runs on Finch's AppleScript, is saved
-through the save panel as a .scpt and runs again with osascript),
-`tools/vm/test-terminal.sh` (commands typed at its shell run, and their output is copied
-from the screen), `tools/vm/test-grapher.sh` (a graph made from the template chooser
-with a typed equation is saved as a .gcx and opens again) and
-`tools/vm/test-color-meter.sh` (Digital Color Meter copies the colour under the pointer,
-the window server's own, at two places) `tools/vm/test-console.sh` (Console streams the
-live log, a logger(1) message and os_log ones among it, and copies them) and
-`tools/vm/test-magnifier.sh` (Magnifier shows the menu bar under the pointer magnified,
-and inverted when asked) and `tools/vm/test-colorsync.sh` (ColorSync Utility's Profile
-First Aid verifies the installed profiles; its report is copied). When Terminal started again and restored its last session, a line typed soon after
-used to be lost: Finch's
-CoreGraphics gave each string drawn with a shadow set a page-sized layer, and the
-restored window's frames took long
-enough for the keys to queue behind it. The layer now covers only the glyphs and the
-shadow's reach (2026-10-27), and `test-terminal.sh` checks a restored session. Since 2026-10-26 Apple's apps
-run sandboxed, as on macOS (all 19 still come up): TextEdit opens, saves, autosaves and
-exports to PDF from its container; Stickies keeps its notes there, asks its own XPC
-service where they live, and copies to and pastes from the pasteboard (`pbcopy` and
-`pbpaste` on the other side). Open: in Calculator's scientific mode, SwiftUI's attribute comparison
-(Compute's `compare_existential_values`) sometimes meets an existential whose type field
-isn't metadata (a pointer into an image, with 0x78 where its witness table would be). It
-crashed about one run in three in `test-calculator.sh` (2026-10-26); Finch's Compute patch
-now logs it once and compares such values as unequal, and the test passes. Building CoreFoundation and Foundation from before that day's changes doesn't
-stop it, so it isn't theirs; upstream Compute's newer partial-comparison fix (516a0fd)
-overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
+Ten are checked further, by scripts that use them:
+
+| App | Script in `tools/vm` | What it checks |
+|---|---|---|
+| Calculator | `test-calculator.sh` | sums, the scientific mode |
+| TextEdit | `test-textedit.sh` | opens, saves, autosaves and exports to PDF from its container |
+| Stickies | `test-stickies.sh` | notes in its container, copying to and pasting from the pasteboard |
+| Script Editor | `test-script-editor.sh` | a typed script runs, is saved as a .scpt and runs again with osascript |
+| Terminal | `test-terminal.sh` | commands typed at its shell, their output copied, a restored session |
+| Grapher | `test-grapher.sh` | a graph with a typed equation is saved as a .gcx and opens again |
+| Digital Color Meter | `test-color-meter.sh` | the colour under the pointer, copied at two places |
+| Console | `test-console.sh` | the live log, with logger(1) and os_log messages in it |
+| Magnifier | `test-magnifier.sh` | the menu bar under the pointer, magnified and inverted |
+| ColorSync Utility | `test-colorsync.sh` | Profile First Aid's report on the installed profiles |
+
+Apple's apps run sandboxed, as on macOS (since 2026-10-26).
+
+Open: in Calculator's scientific mode Compute sometimes meets an existential whose type field isn't
+metadata. Finch's patch (`userland/SwiftUI/patches/Compute`) logs it once and compares such values as
+unequal; where the value comes from isn't known.
 
 **As of 2026-12-27:**
 
@@ -89,7 +79,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 |---|---|---|
 | AppKit | 14 | 65 symbols short |
 | UIKit | 14 | no image |
-| SwiftUI | 12 | 72 symbols short |
+| SwiftUI | 12 | 70 symbols short |
 | AppleMediaServices | 11 | no image |
 | AuthKit | 11 | no image |
 | OnBoardingKit | 11 | no image |
@@ -119,7 +109,6 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | StoreKit | 6 | no image |
 | ViewBridge | 6 | no image |
 | _AppIntents_UIKit | 6 | no image |
-| AVFoundation | 5 | 9 symbols short |
 | AVRouting | 5 | no image |
 | AddressBook | 5 | no image |
 | ApplicationServices | 5 | 14 symbols short |
@@ -183,6 +172,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | _MapKit_SwiftUI | 4 | no image |
 | iTunesCloud | 4 | no image |
 | login | 4 | no image |
+| AVFoundation | 3 | 6 symbols short |
 | AVKit | 3 | no image |
 | AccessibilityUtilities | 3 | no image |
 | AggregateDictionary | 3 | no image |
@@ -265,7 +255,7 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | CoreSuggestionsUI | 2 | no image |
 | DiskImages | 2 | no image |
 | DiskManagement | 2 | no image |
-| ExtensionFoundation | 2 | no image |
+| ExtensionFoundation | 2 | 22 symbols short |
 | FTServices | 2 | no image |
 | FaceTimeAuthentication | 2 | no image |
 | FaceTimeDockSupport | 2 | no image |
@@ -741,11 +731,11 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | Disk Utility | APFS, DiskImages, DiskManagement, FindMyDeviceUI, LoginUIKit, MobileObliteration, Restore, StorageKit, apfs_boot_mount, libDiskUnlock.dylib, IASUtilities, LocalAuthenticationRecoveryUI, SecurityInterface (1 symbols) |
 | FaceTime | AddressBookCore, AppSupportUI, CallHistory, CallsAppServices, CallsAppUI, CallsDialer, CallsSearch, CollectionsInternal, CommonUtilities, CommunicationTrust, CommunicationsUI, ContactsUI, ConversationKit, CoreEmoji, CorePhoneNumbers, FaceTimeAuthentication, FaceTimeMac, FaceTimeMacHelperCore, FaceTimeMessageStore, FaceTimeNotificationCore, IDS, IMFoundation, LiveCommunicationKit, PhoneKit, RTTUtilities, ScreenTimeUI, SwiftUI, TelephonyUI, TelephonyUtilities, UIKit, FaceTimeDockSupport, AuthKit, AuthKitUI, AVConference, ContactsAutocomplete, ContactsUICore, CoreTelephony, FrontBoardServices, IMCore, MapsUI, MessageUI, OnBoardingKit, PhoneNumbers, ContactsAutocompleteUI, FaceTimeSettingsUI, FTServices, AccountsUI, DataDetectors, FaceTimeTouchBarSupport, NotificationCenterUI, ToneLibrary, FaceTimeTouchBarProtocols, login, ToneKit, IOKit (7 symbols), CoreGraphics (5 symbols), DataDetectorsCore (2 symbols), QuickLookUI (1 symbols), SkyLight (2 symbols) |
 | FindMy | AppSupportUI, AuthKit, AuthKitUI, BiomeLibrary, BluetoothManager, ContactsUI, CoreDuet, CorePhoneNumbers, FMCore, FMCoreLite, FMCoreUI, FMF, FMFCore, FMIPCore, FindMyBase, FindMyCore, FindMyDevice, FindMyLocate, FindMyMessaging, FindMyUICore, GeoServices, IDS, MapKit, MapsUI, MessageUI, OnBoardingKit, SPOwner, SPShared, SwiftUI, UIKit, _MapKit_SwiftUI, ManagedConfiguration, CoreTelephony, ContactsAutocompleteUI, CoreBluetooth (1 symbols), _LocationEssentials (1 symbols) |
-| Freeform | AppAnalytics, AppSubscriptions, AppleAccount, AppleMediaServices, AppleMediaServicesKitInternal, AppleMediaServicesUIKitInternal, AuthKit, CloudDocs, CloudKitCode, CloudSharing, Coherence, CoreCDPUI, CoreRE, ExtensionFoundation, ExtensionKit, GroupActivities, ImagePlayground, InternalSwiftProtobuf, OSEligibility, PencilKit, PhotosFormats, PhotosUI, RealityFoundation, RealityKit, RunningBoardServices, SharedWithYou, TelephonyUtilities, TranslationUIServices, UniversalAccess, VisionKitCore, _Coherence_CloudKit_Private, iCloudQuotaUI, libusd_ms.dylib, MetalPerformanceShaders, FeedbackService, Photos, _PhotosUI_SwiftUI, AppRemoteAssets, GameplayKit, DeclaredAgeRange, MobileStoreDemoCore, NetworkServiceProxy, RemoteConfiguration, libswiftAppleArchive.dylib, AppIntents (11 symbols), CloudKit (31 symbols), ContactsUI (3 symbols), CoreText (2 symbols), LinkPresentation (4 symbols), Metal (1 symbols), RecapPerformanceTesting (1 symbols), StoreKit (7 symbols), SwiftUI (3 symbols), AVFoundation (1 symbols) |
+| Freeform | AppAnalytics, AppSubscriptions, AppleAccount, AppleMediaServices, AppleMediaServicesKitInternal, AppleMediaServicesUIKitInternal, AuthKit, CloudDocs, CloudKitCode, CloudSharing, Coherence, CoreCDPUI, CoreRE, ExtensionKit, GroupActivities, ImagePlayground, InternalSwiftProtobuf, OSEligibility, PencilKit, PhotosFormats, PhotosUI, RealityFoundation, RealityKit, RunningBoardServices, SharedWithYou, TelephonyUtilities, TranslationUIServices, UniversalAccess, VisionKitCore, _Coherence_CloudKit_Private, iCloudQuotaUI, libusd_ms.dylib, MetalPerformanceShaders, FeedbackService, Photos, _PhotosUI_SwiftUI, AppRemoteAssets, GameplayKit, DeclaredAgeRange, MobileStoreDemoCore, NetworkServiceProxy, RemoteConfiguration, libswiftAppleArchive.dylib, AppIntents (11 symbols), CloudKit (31 symbols), ContactsUI (3 symbols), CoreText (2 symbols), ExtensionFoundation (18 symbols), LinkPresentation (4 symbols), Metal (1 symbols), RecapPerformanceTesting (1 symbols), StoreKit (7 symbols), SwiftUI (3 symbols) |
 | Games | AppState, AppleMediaServices, BaseBoard, GameCenterFoundation, GameServices, GameStoreKit, JetEngine, ShimGameServices, _JetEngine_SwiftUI, SwiftUI (5 symbols) |
 | Home | HMFoundation, Home, HomeAccessoryControlUI, HomeKit, HomeRecommendationEngine, HomeUI, NetAppsUtilities, OnBoardingKit, RecapPerformanceTesting, UIKit, WebKit, WidgetKit, CoreCDP, HomeKitFeatures, CoreCDPUI, SwiftUI, AggregateDictionary, AppSupportUI, AuthKit, AssistantServices, ContactsUI, CoreRecents, HomeUI2, ManagedConfiguration, NetAppsUtilitiesUI, Sharing, MapKit, Intents (2 symbols) |
 | Image Playground | ImagePlayground, ImagePlaygroundInternal, Frameworks, SwiftUI (1 symbols) |
-| Journal | AppAnalytics, AsyncAlgorithmsInternal, Charts, Coherence, CollectionsInternal, CoreEmoji, GenerativeFunctions, GenerativeFunctionsFoundation, GenerativeModels, GenerativeModelsFoundation, GeoServices, GeoToolbox, HealthKit, HelpKit, JournalShared, JournalUI, LinkPresentation, MapKit, MediaPlayer, MobileKeyBag, ModelCatalog, MusicKit, NaturalLanguage, OnBoardingKit, PaperKit, PencilKit, Photos, PhotosFormats, PhotosUI, PhotosUICore, PrintKitUI, PromptKit, RecapPerformanceTesting, Speech, StoreKit, SwiftUI, TipKit, TokenGeneration, TokenGenerationCore, UIKit, UIKitServices, VectorKit, WebKit, WidgetKit, _GeoToolbox_AppIntents, _MapKit_SwiftUI, libswiftMapKit.dylib, libswiftNaturalLanguage.dylib, Frameworks, CharacterPicker, SidecarCore, SidecarUI, AVFoundation (2 symbols), AppIntents (1 symbols), AppKit (2 symbols), CloudKit (18 symbols), CoreSpotlight (1 symbols), libswiftCoreLocation (7 symbols) |
+| Journal | AppAnalytics, AsyncAlgorithmsInternal, Charts, Coherence, CollectionsInternal, CoreEmoji, GenerativeFunctions, GenerativeFunctionsFoundation, GenerativeModels, GenerativeModelsFoundation, GeoServices, GeoToolbox, HealthKit, HelpKit, JournalShared, JournalUI, LinkPresentation, MapKit, MediaPlayer, MobileKeyBag, ModelCatalog, MusicKit, NaturalLanguage, OnBoardingKit, PaperKit, PencilKit, Photos, PhotosFormats, PhotosUI, PhotosUICore, PrintKitUI, PromptKit, RecapPerformanceTesting, Speech, StoreKit, SwiftUI, TipKit, TokenGeneration, TokenGenerationCore, UIKit, UIKitServices, VectorKit, WebKit, WidgetKit, _GeoToolbox_AppIntents, _MapKit_SwiftUI, libswiftMapKit.dylib, libswiftNaturalLanguage.dylib, Frameworks, CharacterPicker, SidecarCore, SidecarUI, AppIntents (1 symbols), AppKit (2 symbols), CloudKit (18 symbols), CoreSpotlight (1 symbols), libswiftCoreLocation (7 symbols) |
 | Mail | AccountsUI, AccountsUISettings, AddressBook, AuthKit, CalendarUIKit, ContactsFoundation, CoreRecents, CoreSuggestions, CoreSuggestionsUI, DFRFoundation, DataDetectors, Email, EmailAddressing, EmailCore, EmailDaemon, EmailFoundation, EventKit, IMAP, Mail, MailCore, MailKit, MailService, MailSupport, MailUI, MarkupUI, NetworkServiceProxy, PassKitCore, PassKitUI, PhotosUI, SearchFoundation, SidecarCore, SocialAppsCore, SpotlightServices, Suggestions, Synapse, TelephonyUtilities, UserNotificationsSettings, iCalendar, AccountsDaemon, AppleAccount, Backup, CalendarUI, ContactsAutocompleteUI, CrashReporterSupport, icloudMCCKit, SymptomDiagnosticReporter, Accounts (1 symbols), AppIntents (28 symbols), AppKit (23 symbols), CloudKit (2 symbols), ContactsUI (3 symbols), CoreSpotlight (1 symbols), DataDetectorsCore (1 symbols), ImageIO (1 symbols), Quartz (1 symbols), UniformTypeIdentifiers (1 symbols), libSystem (1 symbols) |
 | Maps | AppSupportUI, AppleMediaServices, ApplePushService, AssistantServices, BiomeLibrary, Charts, CommunicationsFilter, ContactsUI, CoreDuet, CoreMotion, CoreRecents, CoreRoutine, CoreSuggestions, CoreTelephony, EventKit, FindMyBase, FindMyLocate, FrontBoardServices, GeoAnalytics, GeoServices, GeoServicesCore, GraphicsServices, IDS, IconFoundation, IntentsCore, IntentsUI, LinkPresentation, MapKit, MapsDesign, MapsIntelligence, MapsSuggestions, MapsSupport, MapsSync, MapsUI, Navigation, OnBoardingKit, PassKitCore, PeopleSuggester, Photos, ProtocolBuffer, RecapPerformanceTesting, RunningBoardServices, SAObjects, SafariServices, ShareSheet, SwiftUI, TelephonyUtilities, TipKit, UIKit, VectorKit, VirtualGarage, WeatherKit, WeatherUI, WebKit, WidgetKit, _AppIntents_UIKit, _MapKit_SwiftUI, iCalendar, CarPlay, libCTGreenTeaLogger.dylib, JavaScriptCore, ARKit, libarchive.2.dylib, IdleTimerServices, NanoRegistry, IMCore, Speech, Weather, BackBoardServices, AppleAccount, StoreKit, PersonalizationPortrait, DeviceCheck, AggregateDictionary, QuickLook, MobileCoreServices, Contacts (1 symbols), CoreText (1 symbols), DataDetectorsCore (3 symbols), GSS (1 symbols), IOKit (8 symbols), Intents (3 symbols), _LocationEssentials (1 symbols), libswiftCoreLocation (47 symbols) |
 | Messages | ChatKit, ContactsUI, FTClientServices, FTServices, IDSFoundation, IMCore, IMSharedUtilities, UIKit, BackBoardServices, Photos, Marco, AAAFoundation, AccountsUI, AppleAccount, CharacterPicker, CoreSuggestions, DataDetectors, IMFoundation, ReminderKitUI, ToneKit, ToneLibrary, CommunicationsFilter, CorePhoneNumbers, IMDPersistence, DataDetectorsCore (2 symbols), UIKitMacHelper (1 symbols) |
@@ -766,12 +756,12 @@ overlaps Finch's own patch (`userland/SwiftUI/patches/Compute`).
 | Shortcuts | ContentKit, IntelligencePlatform, SnippetUI, ToolKit, VoiceShortcutClient, WorkflowEditor, WorkflowKit, WorkflowUI, WorkflowUICore, _IconServices_SwiftUI, WorkflowUIServices, ActionKitUI, CardKit, ActionKit, AppKit (2 symbols), LinkPresentation (2 symbols), SwiftUI (7 symbols), libAccessibility (2 symbols) |
 | Stocks | AppAnalytics, NewsAds, NewsArticles, NewsCore, NewsEngagement, NewsFeed, NewsPersonalization, NewsSubscription, NewsUI, ShareSheet, Silex, StocksAnalytics, StocksCore, StocksPersonalization, StocksUI, TeaCharts, TeaDB, TeaFoundation, TeaSettings, TeaSnappy, TeaTemplate, TeaUI, UIKit, WidgetKit, _AppIntents_UIKit, StocksKit, EventKitUI, EventKit, NewsFoundation |
 | System Information | AboutSettings, AppleSystemInfo, CoreDisplay, DeviceRegulatoryInfo, ExpansionSlotSupport, SPSupport, Seeding, SystemDesktopAppearance, AOSUI, AppleAccount, CrashReporterSupport, NewDeviceOutreachMacUI, ViewBridge, PrivateFrameworks |
-| System Settings | AppleSystemInfo, BaseBoard, BiomeLibrary, CoreFollowUpUI, ExtensionFoundation, PreferencePanes, PreferencePanesSupport, Settings, SystemDesktopAppearance, _IconServices_SwiftUI, ViewBridge, AOSUI, CoreFollowUp, DeauthorizationKit, SwiftUI (16 symbols) |
+| System Settings | AppleSystemInfo, BaseBoard, BiomeLibrary, CoreFollowUpUI, PreferencePanes, PreferencePanesSupport, Settings, SystemDesktopAppearance, _IconServices_SwiftUI, ViewBridge, AOSUI, CoreFollowUp, DeauthorizationKit, ExtensionFoundation (4 symbols), SwiftUI (16 symbols) |
 | TV | AMPDesktopUI, AMPDevices, AMPLibrary, AVFoundationCF, AVRouting, AppleMediaServices, ApplePushService, ApplicationFirewall, AskPermission, AuthKit, AuthKitUI, CoreRecognition, CrashReporterSupport, FamilyCircle, MediaRemote, MediaToolbox, PIP, PhotosFormats, RTCReporting, RemoteServiceDiscovery, SymptomDiagnosticReporter, TVLibrary, VideosUI, iTunesCloud, libexpat.1.dylib, iTunesLibrary, InternationalSupport, ClassroomKit, IntlPreferences, CoreUtils, AOSAccounts, AccessibilitySupport, ViewBridge, AVKit (5 symbols), AppKit (3 symbols), AudioToolbox (1 symbols), CFNetwork (31 symbols), Carbon (3 symbols), CoreMedia (9 symbols), CoreServices (4 symbols), Quartz (1 symbols), libAccessibility (3 symbols), libsqlite3 (1 symbols) |
 | Tips | AssistantServices, CrashReporterSupport, HelpData, IntentsCore, PegasusAPI, TipsCore, TipsUI, AppIntents (1 symbols), LinkPresentation (3 symbols), SwiftUI (7 symbols) |
 | VoiceMemos | AppAnalytics, AppSupportUI, AppleMediaServices, AssistantServices, AudioToolboxCore, Cinematic, LinkPresentation, NaturalLanguage, OnBoardingKit, PencilKit, RecapPerformanceTesting, ShareSheet, Speech, StoreKit, SwiftUI, TelephonyUtilities, TipKit, UIAccessibility, UIKit, VoiceMemos, WidgetKit, _AppIntents_UIKit, libswiftNaturalLanguage.dylib, MediaExperience, RunningBoardServices, AccessibilityUtilities, MediaToolbox, FrontBoardServices, NetAppsUtilities, MediaRemote, MediaServices, AppIntents (12 symbols) |
 | VoiceOver Utility | AXAssetLoader, AccessibilitySettingsUI, AccessibilitySharedSupport, AccessibilityUtilities, ScreenReader, CoreBluetoothUI, IconFoundation, MultitouchSupport, ScreenReaderCore, SpeechObjects, TextToSpeech, TranslationUI, UniversalAccess, libAXSafeCategoryBundle.dylib, TextToSpeechVoiceBankingUI, AccessibilitySharedUISupport, AccessibilitySupport, AXCoreUtilities (13 symbols), ApplicationServices (1 symbols), CoreBluetooth (6 symbols), SwiftUI (5 symbols), SystemAdministration (2 symbols), libScreenReader (2 symbols) |
 | Weather | AppAnalytics, AppleMediaServices, BackgroundTaskManagement, Charts, Coherence, CoreSuggestionsUI, GeoServices, MapKit, NewsFeed, NewsKit, OnBoardingKit, RecapPerformanceTesting, SafariServices, SwiftUI, TeaDB, TeaFoundation, TeaSettings, TeaUI, TipKit, UIKit, VFX, WeatherAnalytics, WeatherAppSupport, WeatherCore, WeatherDaemon, WeatherKit, WeatherMaps, WeatherUI, WidgetKit, _AppIntents_UIKit, AppSSOCore, SyncedDefaults, Network (14 symbols), QuartzCore (1 symbols), libAccessibility (1 symbols), AppKit (1 symbols) |
-| iPhone Mirroring | ScreenContinuityServices, ScreenSharingKit, BaseBoard, LocalAuthenticationUI, RemoteTextInput, UniversalDrag, UniversalHID, WiFiPeerToPeer, CoreGraphics (1 symbols), SwiftUI (12 symbols) |
+| iPhone Mirroring | ScreenContinuityServices, ScreenSharingKit, BaseBoard, LocalAuthenticationUI, RemoteTextInput, UniversalDrag, UniversalHID, WiFiPeerToPeer, CoreGraphics (1 symbols), SwiftUI (10 symbols) |
 
 Ready: AirPort Utility, Apps, Bluetooth File Exchange, Calculator, ColorSync Utility, Console, Digital Color Meter, Font Book, Grapher, Image Capture, Magnifier, Mission Control, Screenshot, Script Editor, Siri, Stickies, Terminal, TextEdit, Time Machine.
