@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-#include "appkit-color-browser-test.inc"
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit-color-browser-test.inc"
 int main(int argc, char **argv)
 {
     @autoreleasepool {
