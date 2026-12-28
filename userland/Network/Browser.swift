@@ -443,7 +443,7 @@ final public class NWBrowser: CustomDebugStringConvertible, @unchecked Sendable 
 
     private func beginBrowsing() {
         guard state == .setup, let queue else { return }
-        guard !parameters.hasUnsupportedRoutingPolicy else {
+        guard !parameters.hasUnsupportedRoutingPolicy, !parameters.limitsInterfaces else {
             transition(to: .failed(.posix(POSIXErrorCode(rawValue: EOPNOTSUPP) ?? .EIO)))
             return
         }

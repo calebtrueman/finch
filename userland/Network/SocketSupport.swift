@@ -403,6 +403,37 @@ func socketFamily(for endpoint: NWEndpoint) -> Int32? {
     }
 }
 
+func interfaceTypeName(_ type: NWInterface.InterfaceType) -> String {
+    switch type {
+    case .other: return "other"
+    case .wifi: return "wifi"
+    case .cellular: return "cellular"
+    case .wiredEthernet: return "wired"
+    case .loopback: return "loopback"
+    }
+}
+
+/* The interface the way to an address goes over. (Connecting a datagram socket sends nothing.) */
+func interfaceName(toward address: NetworkSocketAddress) -> String? {
+    let descriptor = socket(address.family, SOCK_DGRAM, 0)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    guard address.withSockaddr({ connect(descriptor, $0, address.length) }) == 0, let local = socketEndpoint(descriptor, peer: false) else { return nil }
+    if case let .hostPort(.ipv4(host), _) = local, host.rawValue.first == 127 { return "lo0" }
+    return NWPath.interfaceName(of: local)
+}
+func interfaceName(toward endpoint: NWEndpoint) -> String? {
+    guard case let .hostPort(host, _) = endpoint, let address = numericAddresses(for: .hostPort(host: host, port: 9))?.first else { return nil }
+    return interfaceName(toward: address)
+}
+
+/* Has a socket send and receive on one interface alone. */
+func limitSocket(_ descriptor: Int32, to interface: NWInterface, family: Int32) -> Bool {
+    var index = UInt32(interface.index)
+    return index != 0 && setsockopt(descriptor, family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP, family == AF_INET6 ? IPV6_BOUND_IF : IP_BOUND_IF,
+                                    &index, socklen_t(MemoryLayout<UInt32>.size)) == 0
+}
+
 func interfaceForIndex(_ index: UInt32) -> NWInterface? {
     var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
     guard if_indextoname(index, &name) != nil else { return nil }

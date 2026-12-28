@@ -351,11 +351,59 @@ public final class NWParameters: CustomDebugStringConvertible, @unchecked Sendab
     }
 
     var hasUnsupportedRoutingPolicy: Bool {
-        requiresApplicationService || requiredInterface != nil || requiredInterfaceType != .other ||
-            !(prohibitedInterfaces ?? []).isEmpty || !(prohibitedInterfaceTypes ?? []).isEmpty ||
-            prohibitExpensivePaths || prohibitConstrainedPaths || includePeerToPeer ||
+        requiresApplicationService || prohibitExpensivePaths || prohibitConstrainedPaths || includePeerToPeer ||
             multipathServiceType != .disabled || expiredDNSBehavior != .systemDefault ||
             requiresDNSSECValidation || privacyContext?.requiresEncryptedResolution == true
+    }
+
+    var limitsInterfaces: Bool {
+        requiredInterface != nil || requiredInterfaceType != .other || !(prohibitedInterfaces ?? []).isEmpty || !(prohibitedInterfaceTypes ?? []).isEmpty
+    }
+    func allows(_ interface: NWInterface) -> Bool { objection(to: interface) == nil }
+    /* Why not an interface, in macOS's words. */
+    private func objection(to interface: NWInterface) -> String? {
+        if let required = requiredInterface, required.name != interface.name { return "Interface '\(required.name)' is required by parameters" }
+        if requiredInterfaceType != .other, requiredInterfaceType != interface.type { return "Interface type \(interfaceTypeName(requiredInterfaceType)) is required by parameters" }
+        if prohibitedInterfaceTypes?.contains(interface.type) == true { return "Interface type '\(interfaceTypeName(interface.type))' is prohibited by parameters" }
+        if prohibitedInterfaces?.contains(where: { $0.name == interface.name }) == true { return "Interface '\(interface.name)'['\(interface.index)'] is prohibited by parameters" }
+        return nil
+    }
+
+    /* The interface to an address, given the one its route has: any, one alone, or none with the
+       path that says why. As on macOS, this computer's own addresses are on lo0 whatever is asked for. */
+    enum InterfaceChoice { case any, only(NWInterface), none(NWPath) }
+    func interface(toward endpoint: NWEndpoint) -> InterfaceChoice {
+        guard limitsInterfaces else { return .any }
+        if case .unix = endpoint.resolved { return .any }
+        let natural = NWPath.toward(endpoint), isLocal = natural.usesInterfaceType(.loopback)
+        func none(_ interface: NWInterface?, scoped: Bool = false) -> InterfaceChoice {
+            guard let interface, let reason = objection(to: interface) else { return .none(NWPath(status: .unsatisfied, remoteEndpoint: endpoint)) }
+            return .none(natural.limited(to: interface, scoped: scoped, objection: reason))
+        }
+        if let required = requiredInterface { return allows(required) ? .only(required) : none(required, scoped: true) }
+        if requiredInterfaceType != .other {
+            guard let first = NWPath.current(requiredType: requiredInterfaceType).availableInterfaces.first(where: allows) else { return none(nil) }
+            return isLocal && requiredInterfaceType != .loopback ? none(natural.availableInterfaces.first) : .only(first)
+        }
+        let first = isLocal ? natural.availableInterfaces.first : interfaceName(toward: endpoint).map { NWInterface(name: $0, type: interfaceType($0)) } ?? natural.availableInterfaces.first
+        guard let first else { return none(nil) }
+        if allows(first) { return isLocal ? .any : .only(first) }
+        if !isLocal, let other = natural.availableInterfaces.first(where: allows) { return .only(other) }
+        return none(first)
+    }
+
+    /* The interface a listener is on; what comes over those it may not use is for `admits`. */
+    var listeningInterface: InterfaceChoice {
+        if let required = requiredInterface { return allows(required) ? .only(required) : .none(NWPath(status: .unsatisfied)) }
+        guard requiredInterfaceType != .other else { return .any }
+        guard let first = NWPath.current(requiredType: requiredInterfaceType).availableInterfaces.first(where: allows) else { return .none(NWPath(status: .unsatisfied)) }
+        return .only(first)
+    }
+    func admits(_ peer: sockaddr_storage) -> Bool {
+        if acceptLocalOnly && !isOnLocalLink(peer) { return false }
+        guard limitsInterfaces, Int32(peer.ss_family) != AF_UNIX else { return true }
+        guard let name = interfaceName(toward: NetworkSocketAddress(storage: peer, length: socklen_t(peer.ss_len))) else { return false }
+        return allows(NWInterface(name: name, type: interfaceType(name)))
     }
 
     public var debugDescription: String {

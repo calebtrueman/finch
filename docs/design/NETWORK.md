@@ -268,9 +268,13 @@ once on macOS's framework, where it would change the user's VPN settings.
   certificate during the handshake, before it finishes or sends a client certificate
   (`ssl-server-auth-test`).
   A TLS failure before the connection is ready leaves it waiting, as macOS's.
-- Interface routing rules, expensive or constrained path rules, and multipath are not applied. A connection or listener that requests one of
-  these unsupported rules fails with `EOPNOTSUPP`. UDP doesn't follow the system's
-  proxy settings.
+- Required and prohibited interfaces, by name or type, hold for connections and listeners
+  (`network-interface-test`): the socket is bound to the interface, and one that has none it may use
+  waits with `ENETDOWN`. A name is still looked up over whichever interface the system's resolvers
+  use. Where macOS refuses a client of a listener that isn't on its interface, Finch's hears nothing,
+  or is let go at once if the interface is prohibited. Browsers and connection groups with such
+  rules, and expensive or constrained path rules and multipath anywhere, fail with `EOPNOTSUPP`.
+  UDP doesn't follow the system's proxy settings.
 - Raw Ethernet channels report `EOPNOTSUPP` when started.
 - `NetworkBrowser` and Bonjour listeners of the structured API have not been compared with
   macOS's, since that would advertise on the local network.

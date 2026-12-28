@@ -67,6 +67,8 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     public enum LinkQuality: Sendable { case unknown, minimal, moderate, good }
     public var linkQuality: LinkQuality { .unknown }
     var isViable = false
+    private(set) var isScoped = false
+    private var objection: String?
 
     private let activeTypes: Set<NWInterface.InterfaceType>
 
@@ -89,10 +91,11 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     }
 
     public var debugDescription: String {
-        guard status != .unsatisfied else { return "unsatisfied (No network route)" }
-        var parts = ["\(status) (Path is \(status))"]
+        guard status != .unsatisfied || objection != nil else { return "unsatisfied (No network route)" }
+        var parts = ["\(status) (\(objection ?? "Path is \(status)"))"]
         if isViable { parts.append("viable") }
         if let first = availableInterfaces.first { parts.append("interface: \(first.name)\(first.type == .wifi ? "[802.11]" : "")") }
+        if isScoped { parts.append("scoped") }
         if supportsIPv4 { parts.append("ipv4") }
         if supportsIPv6 { parts.append("ipv6") }
         if supportsDNS { parts.append("dns") }
@@ -116,10 +119,21 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     static func toward(_ endpoint: NWEndpoint) -> NWPath {
         isLocal(endpoint) ? loopback(local: nil, remote: endpoint) : current(remoteEndpoint: endpoint)
     }
-    static func connected(local: NWEndpoint, remote: NWEndpoint?) -> NWPath {
+    static func connected(local: NWEndpoint, remote: NWEndpoint?, scoped: Bool = false) -> NWPath {
         var path = isLocal(local) || isLocal(remote) ? loopback(local: local, remote: remote)
             : current(localEndpoint: local, remoteEndpoint: remote, only: interfaceName(of: local))
+        path.isScoped = scoped
         path.isViable = true
+        return path
+    }
+    /* This path on one interface, or without the one there is if there's an objection to it. */
+    func limited(to interface: NWInterface, scoped: Bool, objection: String? = nil) -> NWPath {
+        let route = NWPath.current(only: interface.name), isLoopback = interface.type == .loopback
+        var path = NWPath(status: objection == nil ? .satisfied : .unsatisfied, availableInterfaces: [interface],
+                          supportsIPv4: !isLoopback && route.supportsIPv4, supportsIPv6: !isLoopback && route.supportsIPv6, supportsDNS: !isLoopback && route.supportsDNS,
+                          localEndpoint: localEndpoint, remoteEndpoint: remoteEndpoint)
+        path.isScoped = scoped
+        path.objection = objection
         return path
     }
     static func interfaceName(of local: NWEndpoint) -> String? {
@@ -178,11 +192,11 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         }
 
         var interfaces = addresses.compactMap { name, value -> NWInterface? in
-            guard only == nil || only == name, value.up, value.type != .loopback, !prohibitedTypes.contains(value.type),
+            guard only == nil || only == name, value.up, value.type != .loopback || requiredType == .loopback, !prohibitedTypes.contains(value.type),
                   requiredType == nil || requiredType == value.type else { return nil }
             return NWInterface(name: name, type: value.type)
         }.sorted { $0.index == $1.index ? $0.name < $1.name : $0.index < $1.index }
-        if only == nil {
+        if only == nil, requiredType != .loopback {
             let routed = routedInterfaces().compactMap { name in interfaces.first { $0.name == name } }
             if !routed.isEmpty { interfaces = routed }
         }

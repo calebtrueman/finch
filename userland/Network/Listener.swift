@@ -248,6 +248,10 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     private func openListener() {
         var chosenError: Int32 = EADDRNOTAVAIL
+        let interface = parameters.listeningInterface
+        /* (as on macOS it is ready without an interface it may use, but nobody can reach it) */
+        var isReachable = true
+        if case .none = interface { isReachable = false }
         for address in listenerAddresses() {
             let isDatagram = parameters.transport != .tcp
             let protocolType = address.family == AF_UNIX ? 0 : isDatagram ? IPPROTO_UDP : IPPROTO_TCP
@@ -258,8 +262,13 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 var both: Int32 = 0
                 _ = setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &both, socklen_t(MemoryLayout<Int32>.size))
             }
+            if case let .only(interface) = interface, address.family != AF_UNIX, !limitSocket(fd, to: interface, family: address.family) {
+                chosenError = errno
+                Darwin.close(fd)
+                continue
+            }
             let failure = bindListener(fd, to: address, isDatagram: isDatagram)
-            guard failure == 0, isDatagram || listen(fd, SOMAXCONN) == 0 else {
+            guard failure == 0, isDatagram || !isReachable || listen(fd, SOMAXCONN) == 0 else {
                 chosenError = failure != 0 ? failure : errno
                 Darwin.close(fd)
                 /* (somebody has the port: IPv4 alone wouldn't be any better) */
@@ -296,6 +305,11 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             }
             guard accepted else { Darwin.close(fd); return }
             transition(to: .ready)
+            guard isReachable else {
+                /* (a socket that has the port but doesn't listen leaves a TCP client waiting, where macOS refuses it) */
+                if !isDatagram, lock.withLock({ () -> Bool in defer { if descriptor == fd { descriptor = -1 } }; return descriptor == fd }) { Darwin.close(fd) }
+                return
+            }
             if parameters.transport == .quic { beginQUIC(fd) } else { beginAccepting(fd) }
             beginServiceRegistration()
             return
@@ -386,12 +400,12 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     /* All of its connections are on the one socket, which is the port's from now on. */
     private func beginQUIC(_ fd: Int32) {
         guard let options = parameters.transportOptions as? NWProtocolQUIC.Options else { return }
-        let isLocal = parameters.acceptLocalOnly
+        let parameters = parameters
         lock.withLock {
             guard descriptor == fd else { return }
             descriptor = -1
             quicPort = QUICPort(descriptor: fd, options: options,
-                                admits: { [weak self] peer in (!isLocal || isOnLocalLink(peer)) && self?.takeFromLimit() == true },
+                                admits: { [weak self] peer in parameters.admits(peer) && self?.takeFromLimit() == true },
                                 arrived: { [weak self] session in
                                     guard let self, let queue = self.queue else { return session.queue.async { session.close() } }
                                     queue.async { self.deliver(session) }
@@ -505,7 +519,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 if errno == EMFILE || errno == ENFILE { pauseAccepting() }
                 return
             }
-            if parameters.acceptLocalOnly && !isOnLocalLink(peer) {
+            if !parameters.admits(peer) {
                 Darwin.close(accepted)
                 continue
             }
@@ -574,7 +588,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
         /* Anybody's that came to a new connection's socket. */
         var strays: [(data: Data, peer: sockaddr_storage)] = []
         while let (data, peer) = strays.isEmpty ? next(fd) : strays.removeFirst() {
-            guard let endpoint = networkEndpoint(for: peer), !parameters.acceptLocalOnly || isOnLocalLink(peer) else { continue }
+            guard let endpoint = networkEndpoint(for: peer), parameters.admits(peer) else { continue }
             if let core = lock.withLock({ peers[endpoint]?.core }), core.state != .cancelled {
                 core.inject(data)
                 continue

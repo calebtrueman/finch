@@ -289,6 +289,7 @@ final class ConnectionCore: @unchecked Sendable {
     private var keepAlive: ConnectionCore?   // from start until it has ended, as Apple's: an app may let go of it
     private var _abandoned = false
     private var _relayIsTCP: Bool?
+    private var _limitedPath: NWPath?       // (when the parameters say which interfaces may be used)
 
     // On the connection's queue only.
     private var attempt = 0
@@ -354,6 +355,10 @@ final class ConnectionCore: @unchecked Sendable {
         queue = DispatchQueue(label: "com.finch.network.connection")
         isToRelay = false
         quicMetadata = NWProtocolQUIC.Metadata()
+        if let acceptedSocket {
+            _localEndpoint = socketEndpoint(acceptedSocket, peer: false)
+            _remoteEndpoint = endpoint
+        }
         QUICSession.mark(queue)
     }
 
@@ -436,9 +441,14 @@ final class ConnectionCore: @unchecked Sendable {
         return datagramLimit(local: localEndpoint, isTCP: lock.withLock { _relayIsTCP } ?? (parameters.transport == .tcp))
     }
     var path: NWPath? {
-        let (local, remote) = lock.withLock { (_localEndpoint, _remoteEndpoint) }
+        let (local, remote, limited) = lock.withLock { (_localEndpoint, _remoteEndpoint, _limitedPath) }
+        if state == .cancelled { return nil }
+        if let limited, local == nil || limited.status == .unsatisfied { return limited }
         guard let local else { return nil }
-        return state == .cancelled ? nil : NWPath.connected(local: local, remote: remote)
+        /* (one that a listener took is on the interface it came by) */
+        var path = NWPath.connected(local: local, remote: remote, scoped: limited?.isScoped ?? isServer)
+        if isServer, state == .setup { path.isViable = false }
+        return path
     }
 
     /* Calls the app back on its queue, in the order these are made. */
@@ -506,9 +516,15 @@ final class ConnectionCore: @unchecked Sendable {
         bothEnded = false
         failure = nil
         failureReported = false
+        var limited: NWPath?
+        if tunnel == nil, flow == nil, session == nil, acceptedDescriptor == nil, carrier == nil, case let .none(path) = parameters.interface(toward: endpoint) { limited = path }
+        lock.withLock { _limitedPath = limited }
         /* (as Apple's: the path comes first, then the state) */
         notify { [self] in if let handler = pathHandler { handler(path ?? NWPath.toward(endpoint)) } }
+        /* (no interface that may be used: as Apple's says it) */
+        if limited != nil, state == .setup { set(.waiting(networkError(ENETDOWN))) }
         set(.preparing)
+        if limited != nil { return fail(networkError(ENETDOWN)) }
 
         guard !parameters.hasUnsupportedRoutingPolicy else { return fail(networkError(EOPNOTSUPP), permanently: true) }
         if parameters.applicationProtocols.contains(where: { $0 is NWProtocolQUIC.Options }) { return fail(networkError(EPROTONOSUPPORT), permanently: true) }
@@ -716,6 +732,23 @@ final class ConnectionCore: @unchecked Sendable {
         guard descriptor >= 0 else { return tryAddresses(rest, attempt: current, lastError: errno) }
         setSocketNonblocking(descriptor)
         configureSocket(descriptor, parameters: parameters, family: address.family)
+        /* (a name may turn out to be this computer, or a proxy be on another interface than its endpoint) */
+        var isLimited = true
+        switch networkEndpoint(for: address.storage).map(parameters.interface) {
+        case .any?: break
+        case nil: isLimited = !parameters.limitsInterfaces
+        case let .only(interface)?:
+            isLimited = limitSocket(descriptor, to: interface, family: address.family)
+            let isScoped = parameters.requiredInterface != nil || parameters.requiredInterfaceType != .other
+            lock.withLock { _limitedPath = NWPath.toward(endpoint).limited(to: interface, scoped: isScoped) }
+        case let .none(path)?:
+            isLimited = false
+            lock.withLock { _limitedPath = path }
+        }
+        guard isLimited else {
+            Darwin.close(descriptor)
+            return tryAddresses(rest, attempt: current, lastError: ENETDOWN)
+        }
         guard bindLocal(descriptor, family: address.family) else {
             let code = errno
             Darwin.close(descriptor)
@@ -725,7 +758,7 @@ final class ConnectionCore: @unchecked Sendable {
         let code = errno
         /* (a connection that ends up waiting still tells which way it tried) */
         lock.withLock {
-            _localEndpoint = socketEndpoint(descriptor, peer: false)
+            _localEndpoint = result != 0 && code != EINPROGRESS && _limitedPath != nil ? nil : socketEndpoint(descriptor, peer: false)
             _remoteEndpoint = networkEndpoint(for: address.storage) ?? endpoint
         }
         if parameters.transport == .quic {
