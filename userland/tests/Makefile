@@ -2589,6 +2589,13 @@ $(OUT)/finch-swiftdata-test: swiftdata-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $<
 	codesign -f -s - -i org.finch.test.swiftdata $@
+SWIFTDATA_TESTS = swiftdata-schema-test swiftdata-context-test swiftdata-store-test swiftdata-migration-test
+all: $(SWIFTDATA_TESTS:%=$(OUT)/finch-%)
+$(SWIFTDATA_TESTS:%=$(OUT)/finch-%): $(OUT)/finch-%: %.swift
+	@mkdir -p $(OUT)/$*
+	cp $< $(OUT)/$*/main.swift
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $(OUT)/$*/main.swift
+	codesign -f -s - -i org.finch.test.$* $@
 $(OUT)/finch-tipkit-test: tipkit-test.swift
 	@mkdir -p $(OUT)
 	cp tipkit-test.swift $(OUT)/main.swift

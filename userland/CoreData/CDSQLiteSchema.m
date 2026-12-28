@@ -4,6 +4,7 @@
  * and the files of its long data; and bringing a store of another model, or one that an earlier
  * Finch laid out its own way, up to date (a lightweight migration).
  */
+#import <CommonCrypto/CommonDigest.h>
 #import "CDSQLiteStore.h"
 #import <zlib.h>
 
@@ -97,6 +98,20 @@ sqlite3 *CDOpenForReading(NSString *path) {
     return NULL;
 }
 
+/* The hashes of all the entities in one: each name with its hash, by name. */
+static NSString *CDHashesDigest(NSDictionary *hashes) {
+    CC_SHA512_CTX context;
+    CC_SHA512_Init(&context);
+    for (NSString *name in [[hashes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        NSData *text = [name dataUsingEncoding:NSUTF8StringEncoding], *hash = [hashes objectForKey:name];
+        CC_SHA512_Update(&context, [text bytes], (CC_LONG)[text length]);
+        CC_SHA512_Update(&context, [hash bytes], (CC_LONG)[hash length]);
+    }
+    unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA512_Final(digest, &context);
+    return [[NSData dataWithBytes:digest length:sizeof digest] base64EncodedStringWithOptions:0];
+}
+
 NSDictionary *CDModelMetadata(NSManagedObjectModel *model) {
     NSNumber *version = [NSNumber numberWithInt:1526];
     return [NSDictionary dictionaryWithObjectsAndKeys:
@@ -104,6 +119,7 @@ NSDictionary *CDModelMetadata(NSManagedObjectModel *model) {
             version, @"NSPersistenceMaximumFrameworkVersion",
             model.versionChecksum ?: @"", @"NSStoreModelVersionChecksumKey",
             model.entityVersionHashesByName ?: [NSDictionary dictionary], @"NSStoreModelVersionHashes",
+            CDHashesDigest(model.entityVersionHashesByName), @"NSStoreModelVersionHashesDigest",
             [NSNumber numberWithInt:3], @"NSStoreModelVersionHashesVersion",
             [[model.versionIdentifiers allObjects] sortedArrayUsingSelector:@selector(compare:)] ?: [NSArray array], @"NSStoreModelVersionIdentifiers", nil];
 }

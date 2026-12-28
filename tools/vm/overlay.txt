@@ -632,6 +632,10 @@ build/userland/finch-cryptotokenkit-test /usr/local/bin/finch-cryptotokenkit-tes
 build/userland/finch-widgetkit-test /usr/local/bin/finch-widgetkit-test
 build/userland/finch-calculate-test /usr/local/bin/finch-calculate-test
 build/userland/finch-swiftdata-test /usr/local/bin/finch-swiftdata-test
+build/userland/finch-swiftdata-schema-test /usr/local/bin/finch-swiftdata-schema-test
+build/userland/finch-swiftdata-context-test /usr/local/bin/finch-swiftdata-context-test
+build/userland/finch-swiftdata-store-test /usr/local/bin/finch-swiftdata-store-test
+build/userland/finch-swiftdata-migration-test /usr/local/bin/finch-swiftdata-migration-test
 build/userland/finch-tipkit-test /usr/local/bin/finch-tipkit-test
 build/userland/finch-avaudio-compressed-buffer-test /usr/local/bin/finch-avaudio-compressed-buffer-test
 build/userland/finch-appkit-swift3-test /usr/local/bin/finch-appkit-swift3-test

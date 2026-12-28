@@ -97,6 +97,7 @@ enum {
     NSComparisonResult r;
     if (_selectorOrBlock) r = ((NSComparator)_selectorOrBlock)(a, b);
     else if (!a) r = b ? NSOrderedAscending : NSOrderedSame;
+    else if (!b) r = NSOrderedDescending; /* (nothing comes first, and numbers can't be compared with it) */
     else r = ((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(a, _selector, b);
     return [self ascending] ? r : (NSComparisonResult)-r;
 }

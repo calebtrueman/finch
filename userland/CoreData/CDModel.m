@@ -66,7 +66,19 @@ static BOOL CDSame(id a, id b) { return a == b || [a isEqual:b]; }
 - (NSDictionary *)userInfo { return CDGet(self, @"userInfo") ?: [NSDictionary dictionary]; }
 - (void)setUserInfo:(NSDictionary *)value { CDSet(self, @"userInfo", [[value copy] autorelease]); }
 - (BOOL)isIndexed { return [CDGet(self, @"indexed") boolValue]; }
-- (void)setIndexed:(BOOL)value { CDSet(self, @"indexed", [NSNumber numberWithBool:value]); }
+/* (an indexed property has an index of its entity's, with its name) */
+- (void)setIndexed:(BOOL)value {
+    CDSet(self, @"indexed", [NSNumber numberWithBool:value]);
+    NSEntityDescription *entity = self.entity;
+    if (!entity || ![self isKindOfClass:[NSAttributeDescription class]]) return;
+    NSMutableArray *indexes = [NSMutableArray array];
+    for (NSFetchIndexDescription *index in entity.indexes) if (![index.name isEqualToString:self.name]) [indexes addObject:index];
+    if (value) {
+        NSFetchIndexElementDescription *element = [[[NSFetchIndexElementDescription alloc] initWithProperty:self collationType:NSFetchIndexElementTypeBinary] autorelease];
+        [indexes addObject:[[[NSFetchIndexDescription alloc] initWithName:self.name elements:[NSArray arrayWithObject:element]] autorelease]];
+    }
+    entity.indexes = indexes;
+}
 - (BOOL)isIndexedBySpotlight { return [CDGet(self, @"indexedBySpotlight") boolValue]; }
 - (void)setIndexedBySpotlight:(BOOL)value { CDSet(self, @"indexedBySpotlight", [NSNumber numberWithBool:value]); }
 - (BOOL)isStoredInExternalRecord { return [CDGet(self, @"storedInExternalRecord") boolValue]; }
