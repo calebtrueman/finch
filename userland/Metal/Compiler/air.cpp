@@ -182,6 +182,13 @@ holdsArguments(QualType t, ASTContext &c, int depth = 0)
     return false;
 }
 
+// Does reflection describe it member by member? An array<T, N> of data is a structure of one member there.
+bool
+isDescribed(QualType t, ASTContext &c)
+{
+    return isStructure(t) || (library(t, "array") && !holdsArguments(t, c));
+}
+
 // --- what's wrong ---
 
 const char *const stageNames[] = {"vertex", "fragment", "kernel"};
@@ -458,7 +465,7 @@ Builder::buffer(QualType to, bool reference, int64_t location, List &words)
     words.push_back(n.s("air.location_index")), words.push_back(n.i(location)), words.push_back(n.i(1));
     words.push_back(n.s(space == 2 || to.isConstQualified() || element.isConstQualified() ? "air.read" : "air.read_write"));
     words.push_back(n.s("air.address_space")), words.push_back(n.i(space));
-    if (isStructure(element)) words.push_back(n.s("air.struct_type_info")), words.push_back(structure(element, arguments));
+    if (isDescribed(element, c)) words.push_back(n.s("air.struct_type_info")), words.push_back(structure(element, arguments));
     words.push_back(n.s("air.arg_type_size")), words.push_back(n.i(size));
     words.push_back(n.s("air.arg_type_align_size")), words.push_back(n.i(align));
 }
@@ -493,10 +500,10 @@ Builder::members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &
         QualType type = f->getType(), element = type;
         uint64_t count = 0, one = 0, total = 1;
         for (QualType inner; !library(element, "array") && isArray(element, inner, one, c); element = inner) total *= one, count = total;
-        if (isStructure(element)) all.push_back(n.s("air.struct_type_info")), all.push_back(structure(element, arguments));
+        if (isDescribed(element, c)) all.push_back(n.s("air.struct_type_info")), all.push_back(structure(element, arguments));
         all.push_back(n.i((int64_t)(at + l.getFieldOffset(f->getFieldIndex()) / 8)));
         all.push_back(n.i(element->isIncompleteType() ? 0 : c.getTypeSizeInChars(element).getQuantity()));
-        all.push_back(n.i((int64_t)count)), all.push_back(n.s(typeName(element, c))), all.push_back(n.s(f->getName()));
+        all.push_back(n.i((int64_t)count)), all.push_back(n.s(typeName(element, c))), all.push_back(n.s(library(t, "array") ? "__elems" : f->getName()));
         if (!arguments) continue;
         id = number(attribute(f, "msl.id"), 0, id);
         List words{n.i(ordinal++)};

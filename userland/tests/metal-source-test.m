@@ -500,6 +500,87 @@ attributes(void)
             }
 }
 
+/* --- what reflection says of arrays<T, N> --- */
+
+static void
+members(int depth, MTLStructType *s)
+{
+    for (MTLStructMember *m in s.members) {
+        MTLArrayType *a = m.arrayType;
+        MTLPointerType *p = m.pointerType;
+        printf("%*s%s: %lu at %lu", depth * 2, "", m.name.UTF8String, (unsigned long)m.dataType, m.offset);
+        if (a) printf(", %lu of %lu by %lu", a.arrayLength, (unsigned long)a.elementType, a.stride);
+        if (p) printf(", to %lu of %lu bytes", (unsigned long)p.elementType, p.dataSize);
+        puts("");
+        MTLStructType *in = m.structType ?: a.elementStructType ?: p.elementStructType;
+        if (in) members(depth + 1, in);
+    }
+}
+static void
+arrays(void)
+{
+    puts("arrays, reflected");
+    NSError *error = nil;
+    id<MTLLibrary> l = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct In { float2 a; array<half3, 2> h; };\n"
+        "struct S { array<int4, 4> arr; array<array<array<int, 2>, 3>, 4> deep; array<In, 2> in; array<float, 3> c[2]; int last; };\n"
+        "struct T { array<texture2d<float>, 3> t; array<float, 5> f; device array<uint, 2> *p; };\n"
+        "kernel void k(constant S &s [[buffer(0)]], device array<float, 4> *b [[buffer(1)]], constant array<uint, 3> &u [[buffer(2)]], device array<In, 2> &v [[buffer(3)]],\n"
+        "              constant T &t [[buffer(4)]], device array<atomic_uint, 2> *at [[buffer(5)]])\n"
+        "{ b->data()[0] = s.arr[1].x + s.deep[1][2][0] + s.in[1].a.x + s.c[1][2] + u[1] + v[0].a.y + t.f[2] + t.p->data()[0] + t.t[1].read(uint2(0)).x;\n"
+        "  atomic_fetch_add_explicit(&(*at)[1], 1, memory_order_relaxed); }\n" options:nil error:&error];
+    MTLComputePipelineReflection *r = nil;
+    [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@"k"] options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&r error:&error];
+    for (id<MTLBufferBinding> b in [r.bindings sortedArrayUsingComparator:^(id<MTLBinding> x, id<MTLBinding> y) { return [@(x.index) compare:@(y.index)]; }]) {
+        printf(" %s: %lu of %lu bytes, access %lu\n", b.name.UTF8String, (unsigned long)b.bufferDataType, b.bufferDataSize, (unsigned long)b.access);
+        members(1, b.bufferStructType);
+    }
+}
+
+/* --- helper pixels: they take part in what a SIMD group or a quad does together --- */
+
+static void
+helpers(void)
+{
+    id<MTLLibrary> l = library("helpers",
+                               @"#include <metal_stdlib>\nusing namespace metal;\n"
+                                "vertex float4 whole(uint i [[vertex_id]]) { return float4(float2(i & 1, i >> 1) * 4 - 1, 0, 1); }\n"
+                                "fragment void see(float4 at [[position]], device int *out [[buffer(0)]], constant bool &drops [[buffer(1)]]) {\n"
+                                "    if (drops && uint(at.x) % 2 == 0) discard_fragment();\n"
+                                "    int x = at.x, v[12] = {simd_sum(x + 1), simd_max(int(at.y)), simd_prefix_exclusive_sum(1), quad_sum(x + 1), quad_min(x), quad_prefix_inclusive_sum(1),\n"
+                                "        simd_broadcast_first(x), quad_broadcast(x, 1), quad_shuffle(x, 2), simd_all(!simd_is_helper_thread()), simd_any(simd_is_helper_thread()),\n"
+                                "        int(popcount(uint(ulong(simd_active_threads_mask()))))};\n"
+                                "    device int *o = out + ((uint(at.y) & 1) * 2 + (uint(at.x) & 1)) * 12;\n"
+                                "    for (int i = 0; i < 12; i++) o[i] = v[i];\n}\n",
+                               nil);
+    if (!l) return;
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [l newFunctionWithName:@"whole"], d.fragmentFunction = [l newFunctionWithName:@"see"];
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    NSError *error = nil;
+    id<MTLRenderPipelineState> state = [dev newRenderPipelineStateWithDescriptor:d error:&error];
+    if (!state) {
+        printf("no pipeline: %s\n", error.localizedDescription.UTF8String);
+        return;
+    }
+    MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:8 height:8 mipmapped:NO];
+    t.usage = MTLTextureUsageRenderTarget;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+    pass.colorAttachments[0].texture = [dev newTextureWithDescriptor:t], pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    static const MTLScissorRect boxes[] = {{3, 2, 1, 1}, {2, 3, 2, 1}, {2, 2, 2, 2}};
+    for (int i = 0; i < 6; i++) {
+        bool drops = i >= 3;
+        id<MTLBuffer> out = [dev newBufferWithLength:48 * 4 options:0];
+        id<MTLCommandBuffer> c = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:pass];
+        [e setRenderPipelineState:state], [e setFragmentBuffer:out offset:0 atIndex:0], [e setFragmentBytes:&drops length:1 atIndex:1], [e setScissorRect:boxes[i % 3]];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [e endEncoding], [c commit], [c waitUntilCompleted];
+        for (int k = 0; k < 48; k++) printf("%s%d", k % 12 ? " " : " | ", ((const int *)out.contents)[k]);
+        printf(" status %ld\n", (long)c.status);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -514,7 +595,7 @@ main(int argc, char **argv)
             limits();
             return 0;
         }
-        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), fragments(1), fragments(4);
+        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), fragments(1), fragments(4);
     }
     return 0;
 }

@@ -218,7 +218,7 @@ struct_type(const SoftMeta *info, unsigned base)
         }
         BOOL pointer = !strcmp(p.kind, "air.buffer") || !strcmp(p.kind, "air.indirect_buffer");
         MTLDataType element = pointer ? MTLDataTypePointer : structure ? MTLDataTypeStruct : data_type(type);
-        if ([type hasPrefix:@"array<"])
+        if (!structure && !pointer && [type hasPrefix:@"array<"])
             length = p.count, size /= MAX(length, 1u);
         id inner = element_type(element, p, type, structure, index);
         FinchMTLStructMember *m = [[FinchMTLStructMember alloc] init];

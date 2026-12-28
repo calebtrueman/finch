@@ -761,7 +761,7 @@ doReduce(Wave &w, const Instr &i)
 {
     T *d = w.reg<T>(i.dst);
     const T *a = w.reg<T>(i.a);
-    uint32_t m = w.writers();
+    uint32_t m = w.mask;                                     // (helpers count, too)
     for (uint32_t k = 0; k < i.n; k += Lanes)
         for (uint32_t g = 0; g < Lanes; g += G) {
             T sum = (T)Start();
@@ -785,7 +785,7 @@ doShuffle(Wave &w, const Instr &i)
     const uint16_t *b = w.reg<uint16_t>(W == FillUp || W == FillDown ? list[2] : i.b);
     const T *fill = w.reg<T>(i.b);
     const uint16_t *modulo = w.reg<uint16_t>(list[3]);
-    uint32_t m = w.writers();
+    uint32_t m = w.mask;
     for (uint32_t k = 0; k < i.n; k += Lanes)
         for (uint32_t l = 0; l < Lanes; l++) {
             uint32_t g = l / G * G, in = l % G, from = 0;
@@ -818,7 +818,7 @@ template <uint32_t G, int Kind> void             // votes
 doVote(Wave &w, const Instr &i)
 {
     const uint8_t *a = w.reg<uint8_t>(i.a);
-    uint32_t m = w.writers(), yes = Kind < 3 ? bitsOf(a) & m : 0;
+    uint32_t m = w.mask, yes = Kind < 3 ? bitsOf(a) & m : 0;
     for (uint32_t l = 0; l < Lanes; l++) {
         uint32_t on = groupMask<G>(m, l), y = groupMask<G>(yes, l);
         if (Kind == 0) w.reg<uint8_t>(i.dst)[l] = y != 0;
