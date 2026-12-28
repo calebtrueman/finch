@@ -69,6 +69,7 @@ technical(CGFloat size)
 @property (weak) id<RailActions> actions;
 @property NSInteger hovered;
 - (void)hover:(NSInteger)what;
+- (void)showItems:(NSArray<RailItem *> *)items;
 - (NSRect)rectOfItem:(NSUInteger)i;
 - (NSUInteger)firstUnpinned;
 @end
@@ -224,6 +225,20 @@ draw_finch(NSRect box)
         [self setNeedsDisplay:YES];
     }
     [_actions rail:self pointerIsOn:what];
+}
+
+/* Items that come, go or move under a pointer that stays where it is: what's under it now is what it's on. */
+- (void)showItems:(NSArray<RailItem *> *)items
+{
+    BOOL first = !_items;
+    NSString *was = _hovered >= 0 && _hovered < (NSInteger)_items.count ? _items[_hovered].path : nil;
+    self.items = items;
+    if (first || _carried >= 0 || _pressed != kNothing)
+        return;
+    NSInteger what = [self whatIsAt:[self convertPoint:[[self window] mouseLocationOutsideOfEventStream] fromView:nil]];
+    NSString *now = what >= 0 ? items[what].path : nil;
+    if (what != _hovered || (now != was && ![now isEqualToString:was]))
+        [self hover:what];
 }
 
 - (void)mouseEntered:(NSEvent *)event { [self hover:[self whatIsAt:[self pointOf:event]]]; }
@@ -555,9 +570,7 @@ window_counts(BOOL *covered)
         it.name = [[NSFileManager defaultManager] displayNameAtPath:it.path];
     }
     if (changed || !_view.items) {
-        _view.items = items;
-        if (_view.hovered >= (NSInteger)items.count)
-            [_view hover:kNothing];
+        [_view showItems:items];
         [_view setNeedsDisplay:YES];
     }
 }
@@ -740,9 +753,11 @@ floating_panel(NSView *content)
 /* Forward, if it has windows; otherwise opened, which asks a running app for one. */
 - (void)openItem:(RailItem *)it
 {
-    if (it.app)
+    /* (it may have quit since the Rail last looked) */
+    BOOL runs = it.app && !it.app.terminated;
+    if (runs)
         [it.app activateWithOptions:NSApplicationActivateAllWindows];
-    if (!it.app || !it.windows)
+    if (!runs || !it.windows)
         [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:it.path]
                                               configuration:[NSWorkspaceOpenConfiguration configuration]
                                           completionHandler:nil];
