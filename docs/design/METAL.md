@@ -282,9 +282,25 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 | Permuting values in a quad | `metal-common3-test`, `metal-compute-test` |
 | Threadgroups of uneven sizes | `metal-common3-test`, `metal-compute-test` |
 
-What others still need:
+**Mac2 isn't claimed.** ANGLE, which is WebGL in Chromium and WebKit, starts only on a device that claims Mac2 or Apple1, so there is no WebGL until one is claimed.
+What ANGLE uses of Mac2 works (2026-12-28):
 
-- Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
+| ANGLE uses | Test |
+|---|---|
+| Outputs that function constants choose, passes without targets, swizzled views, cubes, interpolants in templates | `metal-mac2-test` |
+| Read-write textures with raster order groups (pixel local storage) | `metal-common3-test` |
+| Store and resolve at once, depth and stencil resolved, stencil values from functions, base vertex and instance | `metal-common-test`, `metal-common3-test` |
+| Threadgroups of uneven sizes | `metal-compute-test` |
+| BC textures | `metal-compressed-test` |
+| Barriers in render passes | None of their own: draws run one after another, so there is nothing to wait for |
+
+ANGLE itself was run on it by hand: macOS's own copy (WebKit's), in a test program in which the device answered yes to Mac2, about 96 pictures from OpenGL ES 3,
+each compared with the M4's. It isn't in the repository, as it needs Apple's library. Nearly all pictures are the same or 1/255 off. The others:
+anisotropic filtering, up to 4/255; directions with x equal to y in cubes, up to 12/255 where rounding decides the texel; and pixels on the line where the M4 cuts
+a triangle, whose function runs there twice with part of the samples each time (`gl_SampleMaskIn`). Chromium and WebKit themselves haven't been run on it.
+
+Of the rest of Mac2, float atomics and cubes that are read and written work too (`metal-mac2-test`). It still lacks MetalPerformanceShaders, mesh functions, ray tracing in
+compute functions and dynamic libraries. MetalFX and device notifications haven't been looked at. Apple7 and up need those and function pointers.
 
 Of the single queries, those are answered with yes that `metal-claims-test` or another test shows to work: read-write textures of tier 2, argument buffers of tier 2,
 levels asked for in shaders, interpolants, barycentric coordinates. `supportsRaytracing`, `supportsFunctionPointers`, `supportsDynamicLibraries` and the like say no.
@@ -357,6 +373,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
+- `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

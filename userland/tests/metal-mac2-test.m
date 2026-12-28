@@ -24,6 +24,12 @@ static NSString *const source =
      "struct I { float4 at [[position]]; interpolant<float2, interpolation::perspective> uv; };\n"
      "template <typename T, typename P> T aside(thread interpolant<T, P> &i, float2 by) { return i.interpolate_at_offset(by + 0.5); }\n"
      "fragment float4 between(I v [[stage_in]]) { return float4(aside(v.uv, float2(0.25, -0.25)), v.uv.interpolate_at_center()); }\n"
+     "fragment float4 numbers(uint n [[primitive_id]], float4 at [[position]]) { return float4(n, at.xy, 1); }\n"
+     "kernel void floats(device atomic_float *a [[buffer(0)]], device float *was [[buffer(1)]], uint i [[thread_position_in_grid]]) {\n"
+     "    atomic_fetch_add_explicit(a + i % 4, float(i) * 0.5f, memory_order_relaxed); atomic_fetch_sub_explicit(a + 4 + i % 4, 0.25f, memory_order_relaxed); float e = 100; \n"
+     "    if (i < 4) { was[i] = atomic_exchange_explicit(a + 8 + i, float(i) + 0.5f, memory_order_relaxed); while (!atomic_compare_exchange_weak_explicit(a + 12 + i, &e, e * 2, memory_order_relaxed, memory_order_relaxed)); was[4 + i] = e; } }\n"
+     "kernel void sides(texturecube<float, access::read_write> t [[texture(0)]], texturecube_array<float, access::write> to [[texture(1)]], uint3 i [[thread_position_in_grid]]) {\n"
+     "    float4 v = t.read(i.xy, i.z); t.write(v * 2 + 1, i.xy, i.z); t.fence(); to.write(t.read(i.xy, i.z) + float4(t.get_width(), to.get_array_size(), 0, 0), i.xy, i.z, 1); }\n"
      "kernel void looks(texturecube<float> t [[texture(0)]], texture2d<float> s [[texture(1)]], device float4 *o [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
      "    constexpr sampler n(filter::nearest), l(filter::linear); const float d[] = {0.703125, 0.7, 0.701}; float3 q = float3(d[i / 8 % 3], d[i / 24 % 3], d[i / 72 % 3]) * select(float3(1), float3(-1), bool3(i & 1, i & 2, i & 4));\n"
      "    o[i * 3] = t.sample(n, q, level(0)); o[i * 3 + 1] = t.sample(l, q, level(0)); o[i * 3 + 2] = s.read(uint2(i % 16, i / 16 % 16)) + s.gather(n, float2(i % 16, i / 16 % 16) / 16, int2(0), component::y); }\n";
@@ -185,6 +191,74 @@ looks(void)
     show("interpolants", to, NO);
 }
 
+static void
+stores(void)
+{
+    puts("--- float atomics, cubes written, numbers of triangles");
+    NSError *error = nil;
+    id<MTLComputePipelineState> floats = [dev newComputePipelineStateWithFunction:[shaders newFunctionWithName:@"floats"] error:&error], sides = [dev newComputePipelineStateWithFunction:[shaders newFunctionWithName:@"sides"] error:&error];
+    if (!floats || !sides) {
+        printf("no pipeline: %s\n", error.localizedDescription.UTF8String);
+        return;
+    }
+    id<MTLBuffer> a = [dev newBufferWithLength:64 options:0], was = [dev newBufferWithLength:32 options:0];
+    for (int i = 0; i < 16; i++) ((float *)a.contents)[i] = (float)i;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float size:4 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    id<MTLTexture> cube = [dev newTextureWithDescriptor:d];
+    d.textureType = MTLTextureTypeCubeArray, d.arrayLength = 2;
+    id<MTLTexture> cubes = [dev newTextureWithDescriptor:d];
+    float v[64];
+    for (NSUInteger f = 0; f < 6; f++) {
+        for (int i = 0; i < 64; i++) v[i] = (float)(f * 64) + i;
+        [cube replaceRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0 slice:f withBytes:v bytesPerRow:64 bytesPerImage:256];
+    }
+    id<MTLTexture> to = texture(MTLPixelFormatRGBA32Float, 1, MTLTextureUsageRenderTarget);
+    run(^(id<MTLCommandBuffer> c) {
+        id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+        [e setComputePipelineState:floats], [e setBuffer:a offset:0 atIndex:0], [e setBuffer:was offset:0 atIndex:1], [e dispatchThreads:MTLSizeMake(256, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [e setComputePipelineState:sides], [e setTexture:cube atIndex:0], [e setTexture:cubes atIndex:1], [e dispatchThreads:MTLSizeMake(4, 4, 6) threadsPerThreadgroup:MTLSizeMake(4, 4, 1)], [e endEncoding];
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+        pass.colorAttachments[0].texture = to, pass.colorAttachments[0].loadAction = MTLLoadActionClear, pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> r = [c renderCommandEncoderWithDescriptor:pass];
+        [r setRenderPipelineState:pipeline(@"numbers", NO, 1, 1, MTLPixelFormatRGBA32Float, 0, 0)];
+        for (NSUInteger i = 0; i < 4; i++) [r setScissorRect:(MTLScissorRect){i * 4, 0, 4, Side}], [r drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3 instanceCount:i + 1];
+        [r endEncoding];
+    });
+    for (int i = 0; i < 16; i++) printf(" %g", ((float *)a.contents)[i]);
+    for (int i = 0; i < 8; i++) printf(" %g", ((float *)was.contents)[i]);
+    printf("\n");
+    for (NSUInteger f = 0; f < 6; f++) {
+        [cubes getBytes:v bytesPerRow:64 bytesPerImage:256 fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0 slice:6 + f];
+        for (int i = 0; i < 64; i++) printf(" %g", v[i]);
+        printf("\n");
+    }
+    show("numbers", to, NO);
+}
+
+static void
+barriers(void)
+{
+    // Dispatches that may run at once, each of which reads what the one before wrote.
+    puts("--- barriers between dispatches");
+    NSError *error = nil;
+    id<MTLComputePipelineState> twice = [dev newComputePipelineStateWithFunction:[shaders newFunctionWithName:@"floats"] error:&error];
+    id<MTLBuffer> a = [dev newBufferWithLength:64 options:0], was = [dev newBufferWithLength:32 options:0];
+    run(^(id<MTLCommandBuffer> c) {
+        id<MTLComputeCommandEncoder> e = [c computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+        [e setComputePipelineState:twice], [e setBuffer:a offset:0 atIndex:0], [e setBuffer:was offset:0 atIndex:1];
+        for (int i = 0; i < 5; i++) {
+            [e dispatchThreads:MTLSizeMake(64, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            if (i & 1) [e memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            else [e memoryBarrierWithResources:(id<MTLResource>[]){a, was} count:2];
+        }
+        [e endEncoding];
+    });
+    for (int i = 0; i < 16; i++) printf(" %g", ((float *)a.contents)[i]);
+    for (int i = 0; i < 8; i++) printf(" %g", ((float *)was.contents)[i]);
+    printf("\n");
+}
+
 int
 main(void)
 {
@@ -201,7 +275,7 @@ main(void)
             printf("no library: %s\n", error.localizedDescription.UTF8String);
             return 1;
         }
-        outputs(), passes(), looks();
+        outputs(), passes(), looks(), stores(), barriers();
     }
     return 0;
 }
