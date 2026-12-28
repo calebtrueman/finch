@@ -410,11 +410,6 @@ extension View {
     nonisolated public func formInsets(_ edges: Edge.Set = .all, _ length: CGFloat) -> some View { self }
 }
 
-@available(OpenSwiftUI_v1_0, *)
-extension View {
-    nonisolated public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View { self }
-}
-
 public struct ControlSizingBehavior_v0: Sendable, Hashable {
     let flexible: Bool
     public static var flexible: ControlSizingBehavior_v0 { .init(flexible: true) }

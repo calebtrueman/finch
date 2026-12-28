@@ -136,7 +136,10 @@ struct _FinchPresenter: NSViewRepresentable {
 
     /// A sheet: no title bar, as on macOS, and key while shown.
     final class SheetWindow: NSPanel {
+        /// What the Escape key does, if the sheet lets it.
+        var dismiss: () -> Void = {}
         override var canBecomeKey: Bool { true }
+        override func cancelOperation(_ sender: Any?) { dismiss() }
     }
 
     final class AnchorView: NSView {
@@ -153,6 +156,10 @@ struct _FinchPresenter: NSViewRepresentable {
         var popover: NSPopover?
         var popoverController: NSHostingController<AnyView>?
         var pending = false
+        /// Whether the content lets the user dismiss it without its controls.
+        var isDismissDisabled = false {
+            didSet { popover?.behavior = isDismissDisabled ? .applicationDefined : .transient }
+        }
 
         var isShowing: Bool { sheet != nil || alert != nil || popover != nil }
 
@@ -163,6 +170,7 @@ struct _FinchPresenter: NSViewRepresentable {
             alert = nil
             popover = nil
             popoverController = nil
+            isDismissDisabled = false
             // after the update that dismissed it, so what they change is shown
             let isPresented = isPresented, onDismiss = onDismiss
             DispatchQueue.main.async {
@@ -203,9 +211,12 @@ struct _FinchPresenter: NSViewRepresentable {
 
     /// The content as presented: the presenter's environment values, and a `dismiss` that
     /// clears the binding.
-    private func hosted(_ content: AnyView, environment: EnvironmentValues, isSheet: Bool = false) -> AnyView {
+    private func hosted(_ content: AnyView, _ coordinator: Coordinator, environment: EnvironmentValues, isSheet: Bool = false) -> AnyView {
         let isPresented = isPresented
         return AnyView(_FinchPresented(content: content)
+            .onPreferenceChange(_FinchDismissDisabledKey.self) { [weak coordinator] isDisabled in
+                MainActor.assumeIsolated { coordinator?.isDismissDisabled = isDisabled }
+            }
             ._finchInheriting(environment)
             .environment(\._finchIsSheet, isSheet)
             .environment(\._finchDismiss, { isPresented.wrappedValue = false }))
@@ -226,10 +237,14 @@ struct _FinchPresenter: NSViewRepresentable {
         }
         switch presentation() {
         case let .sheet(content):
-            let controller = NSHostingController(rootView: hosted(content(), environment: environment, isSheet: true))
+            let controller = NSHostingController(rootView: hosted(content(), coordinator, environment: environment, isSheet: true))
             let size = presentationSize(of: controller, sizing: environment._finchPresentationSizing)
             let sheet = SheetWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
                                     backing: .buffered, defer: false)
+            let isPresented = isPresented
+            sheet.dismiss = { [weak coordinator] in
+                if coordinator?.isDismissDisabled == false { isPresented.wrappedValue = false }
+            }
             sheet.contentViewController = controller
             sheet.setContentSize(size)
             coordinator.sheet = sheet
@@ -240,10 +255,10 @@ struct _FinchPresenter: NSViewRepresentable {
                 }
             }
         case let .popover(content, arrowEdges):
-            let controller = NSHostingController(rootView: hosted(content(), environment: environment))
+            let controller = NSHostingController(rootView: hosted(content(), coordinator, environment: environment))
             let size = presentationSize(of: controller, sizing: environment._finchPresentationSizing)
             let popover = NSPopover()
-            popover.behavior = .transient
+            popover.behavior = coordinator.isDismissDisabled ? .applicationDefined : .transient
             popover.contentViewController = controller
             popover.contentSize = size
             popover.delegate = coordinator
@@ -282,12 +297,12 @@ struct _FinchPresenter: NSViewRepresentable {
         switch presentation() {
         case let .sheet(content):
             if let controller = coordinator.sheetController {
-                controller.rootView = hosted(content(), environment: environment, isSheet: true)
+                controller.rootView = hosted(content(), coordinator, environment: environment, isSheet: true)
                 coordinator.sheet?.setContentSize(presentationSize(of: controller, sizing: environment._finchPresentationSizing))
             }
         case let .popover(content, _):
             if let controller = coordinator.popoverController {
-                controller.rootView = hosted(content(), environment: environment)
+                controller.rootView = hosted(content(), coordinator, environment: environment)
                 coordinator.popover?.contentSize = presentationSize(of: controller, sizing: environment._finchPresentationSizing)
             }
         case .alert:

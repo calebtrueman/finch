@@ -28,6 +28,19 @@ struct _FinchPresentationTraitsKey: PreferenceKey {
     }
 }
 
+/// Whether presented content keeps the user from dismissing it by a click elsewhere or the Escape key.
+struct _FinchDismissDisabledKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+@available(OpenSwiftUI_v1_0, *)
+extension View {
+    nonisolated public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View {
+        transformPreference(_FinchDismissDisabledKey.self) { $0 = $0 || isDisabled }
+    }
+}
+
 /// Presented content on the background it asks for.
 struct _FinchPresented: View {
     var content: AnyView
