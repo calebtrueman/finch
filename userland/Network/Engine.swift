@@ -91,6 +91,11 @@ final class SocketTransport: ContentTransport {
     private var isClosed = false
     private var output: [Output] = []
     private var outputStart = 0
+    /* A listener's connection: who it's with, and what to do with anybody else's datagrams. They
+       can come after connect(2) too, as the kernel looks a datagram's socket up first and puts the
+       datagram in it later, without looking again. */
+    private var peer: (address: sockaddr_storage, endpoint: NWEndpoint)?
+    private var onStranger: ((Data, sockaddr_storage) -> Void)?
 
     init(descriptor: Int32, isDatagram: Bool, queue: DispatchQueue) {
         self.descriptor = descriptor
@@ -117,6 +122,40 @@ final class SocketTransport: ContentTransport {
             handler()
         }
         source.resume()
+    }
+
+    func accept(only endpoint: NWEndpoint, others: @escaping (Data, sockaddr_storage) -> Void) {
+        peer = (sockaddr_storage(), endpoint)
+        onStranger = others
+    }
+
+    /* True for a datagram that isn't the peer's, which its own connection gets. */
+    private func handOver(_ data: UnsafeRawBufferPointer, from sender: inout sockaddr_storage) -> Bool {
+        guard let peer, let onStranger else { return false }
+        var known = peer.address
+        if memcmp(&known, &sender, MemoryLayout<sockaddr_storage>.size) == 0 { return false }
+        if networkEndpoint(for: sender) == peer.endpoint {
+            self.peer?.address = sender
+            return false
+        }
+        onStranger(Data(data), sender)
+        return true
+    }
+
+    private func receive(_ buffer: UnsafeMutableRawBufferPointer, from sender: inout sockaddr_storage) -> Int {
+        while true {
+            var count: Int
+            if onStranger == nil {
+                count = recv(descriptor, buffer.baseAddress, buffer.count, 0)
+            } else {
+                sender = sockaddr_storage()
+                var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+                count = withUnsafeMutablePointer(to: &sender) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(descriptor, buffer.baseAddress, buffer.count, 0, $0, &length) }
+                }
+            }
+            if count >= 0 || errno != EINTR { return count }
+        }
     }
 
     override func startReading() {
@@ -151,9 +190,10 @@ final class SocketTransport: ContentTransport {
         for _ in 0..<4 {
             guard !isClosed, readSource != nil, !readSuspended else { return }
             let more = withUnsafeTemporaryAllocation(byteCount: 65_536, alignment: 16) { buffer -> Bool in
-                var count: Int
-                repeat { count = recv(descriptor, buffer.baseAddress, buffer.count, 0) } while count < 0 && errno == EINTR
+                var sender = sockaddr_storage()
+                let count = receive(buffer, from: &sender)
                 if count > 0 || (count == 0 && isDatagram) {
+                    if handOver(UnsafeRawBufferPointer(rebasing: buffer[..<count]), from: &sender) { return true }
                     receivedBytes += UInt64(count)
                     onRead?(UnsafeRawBufferPointer(rebasing: buffer[..<count]))
                     return isDatagram || count == buffer.count
@@ -236,6 +276,17 @@ final class SocketTransport: ContentTransport {
                 while limit > 0, recv(descriptor, buffer.baseAddress, buffer.count, MSG_DONTWAIT) > 0 { limit -= 1 }
             }
         }
+        if onStranger != nil {
+            withUnsafeTemporaryAllocation(byteCount: 65_536, alignment: 16) { buffer in
+                for _ in 0 ..< 1024 {
+                    var sender = sockaddr_storage()
+                    let count = receive(buffer, from: &sender)
+                    guard count >= 0 else { break }
+                    _ = handOver(UnsafeRawBufferPointer(rebasing: buffer[..<count]), from: &sender)
+                }
+            }
+            onStranger = nil
+        }
         isClosed = true
         onRead = nil
         onEnd = nil
@@ -302,6 +353,8 @@ final class ConnectionCore: @unchecked Sendable {
     private var tunnel: ConnectionCore?      // the QUIC connection to open a stream on, until it's open
     weak var datagramChannel: AnyObject?
     private var acceptedDescriptor: Int32?
+    /* UDP, from a listener: takes what is somebody else's. */
+    private var strangers: ((Data, sockaddr_storage) -> Void)?
     private var nextAddresses: ArraySlice<NetworkSocketAddress>?
     private var firstDatagrams: [Data]
     private var layers: [ProtocolLayer] = []
@@ -346,7 +399,9 @@ final class ConnectionCore: @unchecked Sendable {
     private static let bufferLimit = 512 * 1024
     private static let serial = DispatchQueue(label: "com.finch.network.connection.unused")
 
-    init(endpoint: NWEndpoint, parameters: NWParameters, acceptedSocket: Int32? = nil, firstDatagrams: [Data] = []) {
+    init(endpoint: NWEndpoint, parameters: NWParameters, acceptedSocket: Int32? = nil, firstDatagrams: [Data] = [],
+         strangers: ((Data, sockaddr_storage) -> Void)? = nil) {
+        self.strangers = strangers
         self.endpoint = endpoint
         self.parameters = parameters
         acceptedDescriptor = acceptedSocket
@@ -533,7 +588,9 @@ final class ConnectionCore: @unchecked Sendable {
 
         if let descriptor = acceptedDescriptor {
             acceptedDescriptor = nil
-            adopt(SocketTransport(descriptor: descriptor, isDatagram: parameters.transport == .udp, queue: queue))
+            let socket = SocketTransport(descriptor: descriptor, isDatagram: parameters.transport == .udp, queue: queue)
+            if let strangers { socket.accept(only: endpoint, others: strangers) }
+            adopt(socket)
             return
         }
         if let carrier, case let .hostPort(host, _) = endpoint {

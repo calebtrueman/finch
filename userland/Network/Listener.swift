@@ -92,6 +92,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
     /* NetworkListener's: each QUIC connection as a whole. */
     var sessionHandler: (@Sendable (NWConnection) -> Void)?
     private var acceptSource: DispatchSourceRead?
+    private var acceptQueue: DispatchQueue?
     private var dnsService: UnsafeMutableRawPointer?
     private var dnsReadSource: DispatchSourceRead?
     private var registeredEndpoint: NWEndpoint?
@@ -104,6 +105,9 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
        the peer has one of its own still go to it. */
     private var peers: [NWEndpoint: WeakConnection] = [:]
     private struct WeakConnection { weak var core: ConnectionCore? }
+    /* UDP, on the accept queue: what waits for a descriptor, for which none was left. */
+    private struct Datagram { let data: Data, peer: sockaddr_storage }
+    private var held: [Datagram] = []
 
     public static let InfiniteConnectionLimit = Int.max
 
@@ -391,7 +395,10 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
 
     private func beginAccepting(_ fd: Int32) {
         guard let queue else { return }
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        /* (the app's queue may run several things at once) */
+        let accepting = DispatchQueue(label: "com.finch.network.listener", target: queue)
+        acceptQueue = accepting
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: accepting)
         source.setEventHandler { [weak self] in self?.acceptConnections() }
         acceptSource = source
         source.resume()
@@ -507,7 +514,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             return (descriptor, acceptSource, true)
         }
         guard fd >= 0, canAccept else { return }
-        if parameters.transport == .udp { return acceptDatagrams(fd) }
+        if parameters.transport == .udp { return acceptDatagrams() }
         while true {
             var peer = sockaddr_storage()
             var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
@@ -559,9 +566,9 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
             acceptSuspended = true
             return acceptSource
         }
-        guard let source, let queue else { return }
+        guard let source, let acceptQueue else { return }
         source.suspend()
-        queue.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        acceptQueue.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self else { return }
             let resumes = self.lock.withLock { () -> Bool in
                 guard self.acceptSuspended, self.connectionLimit > 0, self.acceptSource === source else { return false }
@@ -569,55 +576,78 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
                 return true
             }
             if resumes { source.resume() }
+            if !self.held.isEmpty { self.acceptDatagrams() }
         }
     }
 
-    private func acceptDatagrams(_ fd: Int32) {
+    private func acceptDatagrams(_ handed: [Datagram] = []) {
         var buffer = [UInt8](repeating: 0, count: 65_536)
-        func next(_ fd: Int32) -> (data: Data, peer: sockaddr_storage)? {
+        func next(_ fd: Int32) -> Datagram? {
             while true {
                 var peer = sockaddr_storage()
                 var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
                 let count = withUnsafeMutablePointer(to: &peer) { pointer in
                     pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
                 }
-                if count >= 0 { return (Data(buffer.prefix(count)), peer) }
+                if count >= 0 { return Datagram(data: Data(buffer.prefix(count)), peer: peer) }
                 if errno != EINTR && errno != ECONNREFUSED { return nil }
             }
         }
-        /* Anybody's that came to a new connection's socket. */
-        var strays: [(data: Data, peer: sockaddr_storage)] = []
-        while let (data, peer) = strays.isEmpty ? next(fd) : strays.removeFirst() {
-            guard let endpoint = networkEndpoint(for: peer), parameters.admits(peer) else { continue }
+        /* What didn't come from the listener's socket, or did and had to wait. */
+        var others = held + handed
+        held = []
+        while true {
+            let (fd, suspended, limit) = lock.withLock { (self.descriptor, acceptSuspended, connectionLimit) }
+            guard fd >= 0 else { return }
+            var waiting = others.isEmpty ? nil : others.removeFirst()
+            if waiting == nil, !suspended, limit > 0 { waiting = next(fd) }
+            guard let datagram = waiting else { return }
+            guard let endpoint = networkEndpoint(for: datagram.peer), parameters.admits(datagram.peer) else { continue }
             if let core = lock.withLock({ peers[endpoint]?.core }), core.state != .cancelled {
-                core.inject(data)
+                core.inject(datagram.data)
                 continue
             }
-            guard takeFromLimit() else { return }
-            guard let descriptor = connectedSocket(to: endpoint) else { continue }
+            guard limit > 0 else { continue }
+            let descriptor = connectedSocket(to: endpoint)
+            guard descriptor >= 0 else {
+                if descriptor == -EMFILE || descriptor == -ENFILE {
+                    held = Array(([datagram] + others).prefix(1024))
+                    return pauseAccepting()
+                }
+                continue
+            }
+            guard takeFromLimit() else {
+                Darwin.close(descriptor)
+                continue
+            }
             /* Between its bind and its connect the socket was as much the port's as the listener's,
                so what's in it already may be from others, whose connections must have it. */
-            var own = [data]
+            var own = [datagram.data]
             /* (a peer that never stops sending doesn't keep the others waiting) */
             for _ in 0 ..< 1024 {
                 guard let early = next(descriptor) else { break }
-                if networkEndpoint(for: early.peer) == endpoint { own.append(early.data) } else { strays.append(early) }
+                if networkEndpoint(for: early.peer) == endpoint { own.append(early.data) } else { others.append(early) }
             }
-            let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy(), acceptedSocket: descriptor, firstDatagrams: own)
+            let core = ConnectionCore(endpoint: endpoint, parameters: parameters.copy(), acceptedSocket: descriptor, firstDatagrams: own,
+                                      strangers: { [weak self] data, peer in self?.redirect(data, from: peer) })
             lock.withLock {
                 if peers.count >= 256 { peers = peers.filter { $0.value.core != nil } }
                 peers[endpoint] = WeakConnection(core: core)
             }
             deliver(core)
-            if strays.isEmpty, lock.withLock({ acceptSuspended }) { return }
         }
     }
 
-    /* A socket on the listener's port that only the one peer's datagrams reach. */
-    private func connectedSocket(to endpoint: NWEndpoint) -> Int32? {
-        guard let address = numericAddresses(for: endpoint)?.first, let port else { return nil }
+    /* A datagram that a connection's socket got though it isn't from its peer. */
+    private func redirect(_ data: Data, from peer: sockaddr_storage) {
+        acceptQueue?.async { self.acceptDatagrams([Datagram(data: data, peer: peer)]) }
+    }
+
+    /* A socket on the listener's port that only the one peer's datagrams reach, or an error below 0. */
+    private func connectedSocket(to endpoint: NWEndpoint) -> Int32 {
+        guard let address = numericAddresses(for: endpoint)?.first, let port else { return -EADDRNOTAVAIL }
         let descriptor = socket(address.family, SOCK_DGRAM, IPPROTO_UDP)
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else { return -errno }
         setSocketNonblocking(descriptor)
         configureSocket(descriptor, parameters: parameters, family: address.family)
         Self.allowSharing(descriptor)
@@ -627,7 +657,7 @@ final public class NWListener: CustomDebugStringConvertible, @unchecked Sendable
               local.withSockaddr({ bind(descriptor, $0, local.length) }) == 0,
               address.withSockaddr({ Darwin.connect(descriptor, $0, address.length) }) == 0 else {
             Darwin.close(descriptor)
-            return nil
+            return -EADDRNOTAVAIL
         }
         return descriptor
     }

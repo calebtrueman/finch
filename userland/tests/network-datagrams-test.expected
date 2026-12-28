@@ -1,0 +1,12 @@
+== all at once
+  answered: 40 of 40, wrongly: 0, taken: 40
+== others' come late
+  answered: 40 of 40, wrongly: 0, taken: 40
+== others' come later
+  answered: 40 of 40, wrongly: 0, taken: 40
+== others' come late, on a queue that does several things at once
+  answered: 40 of 40, wrongly: 0, taken: 40
+== no descriptors left for a while
+  answered: 20 of 20, wrongly: 0, taken: 20
+== no descriptors left, and others' come late
+  answered: 20 of 20, wrongly: 0, taken: 20

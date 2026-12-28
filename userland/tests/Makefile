@@ -94,7 +94,7 @@ all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
 all: $(OUT)/finch-urlsession-private-test
 all: $(OUT)/finch-urlsession-trust-test
-all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-interface-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-relay-test $(OUT)/finch-network-relay-refusal-test $(OUT)/finch-urlsession-relay-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
+all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-interface-test $(OUT)/finch-network-datagrams-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-relay-test $(OUT)/finch-network-relay-refusal-test $(OUT)/finch-urlsession-relay-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
 all: $(OUT)/finch-urlsession-http2-test $(OUT)/finch-urlsession-http3-test $(OUT)/finch-urlsession-coding-test $(OUT)/finch-urlsession-keepalive-test $(OUT)/finch-defaults-arguments-test $(OUT)/finch-bootstrap-register-test $(OUT)/finch-data-detector-test $(OUT)/finch-content-types-test
 all: $(OUT)/finch-blas-args-test
@@ -536,6 +536,12 @@ $(OUT)/finch-quic-engine-test: quic-engine-test.c network-test-identity.c ../Sec
 
 # A TLS listener, with an identity made by OpenSSL for the run: same output against Apple's and Finch's.
 # QUIC, in this process and with another that has the system's own frameworks: likewise.
+$(OUT)/finch-network-datagrams-test: network-datagrams-test.swift network-test-support.swift network-datagrams-late.c
+	@mkdir -p $(OUT)/network-main/network-datagrams-test
+	cp network-datagrams-test.swift $(OUT)/network-main/network-datagrams-test/main.swift
+	$(CC) $(CFLAGS) -dynamiclib -install_name @executable_path/finch-network-datagrams-late.dylib network-datagrams-late.c -o $(OUT)/finch-network-datagrams-late.dylib
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $(OUT)/network-main/network-datagrams-test/main.swift network-test-support.swift $(OUT)/finch-network-datagrams-late.dylib -framework Network
+
 $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-interface-test $(OUT)/finch-tls-server-name-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test: $(OUT)/finch-%: %.swift network-test-support.swift network-test-identity.c ../../build/obj/corecrypto-openssl/libcrypto.a
 	@mkdir -p $(OUT)/network-main/$*
 	cp $*.swift $(OUT)/network-main/$*/main.swift

@@ -122,6 +122,15 @@ What differs from Apple's:
 A connection to a name goes through a flow, as Apple's: what comes has the context `endpoint_flow`, and
 receives stay pending while the connection waits.
 
+## A UDP listener's connections
+
+Each connection of a UDP listener has a socket of its own, bound to the listener's port and connected to
+its peer. Others' datagrams can get into it: the kernel picks a datagram's socket first and puts the
+datagram in it later, by when that socket may have been connected. So such a connection looks at who sent
+each datagram, and hands others' back to the listener. A new peer's datagram waits in the listener while
+the process has no descriptor for its socket. Different from macOS's, where of forty peers that sent at once
+a quarter or so got no answer. `finch-network-datagrams-test` (Finch only) makes both happen each time.
+
 ## A listener's port
 
 A listener is one IPv6 socket for both families. XNU lets such a socket have a port that an IPv4 socket has

@@ -73,6 +73,8 @@ build/userland/finch-network-structured-test /usr/local/bin/finch-network-struct
 build/userland/finch-network-tls-listener-test /usr/local/bin/finch-network-tls-listener-test
 build/userland/finch-network-listener-port-test /usr/local/bin/finch-network-listener-port-test
 build/userland/finch-network-interface-test /usr/local/bin/finch-network-interface-test
+build/userland/finch-network-datagrams-test /usr/local/bin/finch-network-datagrams-test
+build/userland/finch-network-datagrams-late.dylib /usr/local/bin/finch-network-datagrams-late.dylib
 build/userland/finch-ssl-server-auth-test /usr/local/bin/finch-ssl-server-auth-test
 build/userland/finch-network-quic-test /usr/local/bin/finch-network-quic-test
 build/userland/finch-network-dtls-test /usr/local/bin/finch-network-dtls-test

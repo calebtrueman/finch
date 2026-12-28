@@ -300,6 +300,11 @@ func losses() {
 }
 
 func many() {
+    /* (each of the 150 pairs has two sockets, more than the 256 descriptors a process begins with) */
+    var limit = rlimit()
+    getrlimit(RLIMIT_NOFILE, &limit)
+    limit.rlim_cur = max(limit.rlim_cur, min(limit.rlim_max, 2048))
+    setrlimit(RLIMIT_NOFILE, &limit)
     section("many at once")
     let served = Log("server"), asked = Log("clients")
     let listener = listen(parameters(own)) { connection in
