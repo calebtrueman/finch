@@ -19,7 +19,7 @@ enum { COLUMNS = 8, ROWS = 8 };
 
 typedef struct {
 	const char *name;    /* the filter, a space, and what tells the case from the filter's others */
-	const char *inputs;  /* key=value, ... : V vector, C color, S string, H styled string, D data, A, B, M, P, R, W, X images, or a number */
+	const char *inputs;  /* key=value, ... : V vector, C color, S string, H styled string, D data, J, K colour cubes, A, B, M, O, P, Q, R, W, X images, or a number */
 	int tolerance;       /* 0: 3 of 255 */
 	double linear;       /* not 0: values times this, without the sRGB curve (for filters that make data) */
 } Case;
@@ -89,6 +89,10 @@ picture(unichar which)
 		}, 10, 5);
 	case 'X': /* bands, narrower and taller */
 		return image_sized(48, 72, ^(int x, int y, int *c) { c[0] = 40 + x * 4, c[1] = 230 - y * 2, c[2] = (x / 8 + y / 8) % 2 ? 60 : 200; }, 18, 2);
+	case 'O': /* a picture at the origin, and a small mask that fits it */
+		return [picture('A') imageByApplyingTransform:CGAffineTransformMakeTranslation(-10, -5)];
+	case 'Q':
+		return image_sized(16, 12, ^(int x, int y, int *c) { c[0] = c[1] = c[2] = (x - 5) * (x - 5) + (y - 4) * (y - 4) < 9 ? 250 : 30; }, 0, 0);
 	case 'P': /* a palette, 4 x 1 */
 		return [image(^(int x, int y, int *c) {
 		  static const int p[4][3] = { { 220, 40, 40 }, { 40, 180, 60 }, { 50, 60, 200 }, { 240, 230, 200 } };
@@ -112,6 +116,15 @@ value(NSString *s)
 		return rest;
 	case 'H':
 		return [[NSAttributedString alloc] initWithString:rest attributes:@{ (id)kCTFontAttributeName: CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 20, NULL)) }];
+	case 'K': /* two colour cubes, 2 x 2 x 2 */
+	case 'J': {
+		static const float k[8][4] = { { 0, 0.1f, 0.2f, 1 }, { 0.9f, 0.2f, 0, 1 }, { 0.1f, 0.7f, 0.1f, 1 }, { 1, 0.9f, 0.2f, 1 },
+			                       { 0.2f, 0, 0.8f, 1 }, { 0.8f, 0.1f, 0.9f, 1 }, { 0, 0.8f, 1, 1 },    { 1, 1, 0.9f, 1 } };
+		static float j[8][4];
+		for (int i = 0; i < 8; i++)
+			memcpy(j[7 - i], k[i], sizeof k[i]);
+		return [NSData dataWithBytes:[s characterAtIndex:0] == 'K' ? k : (const float(*)[4])j length:sizeof k];
+	}
 	case 'D':
 		return [rest dataUsingEncoding:NSUTF8StringEncoding];
 	case 'T': {
@@ -126,7 +139,9 @@ value(NSString *s)
 	case 'R':
 	case 'W':
 	case 'X':
+	case 'O':
 	case 'P':
+	case 'Q':
 		return picture([s characterAtIndex:0]);
 	case 'L': { /* line segments, for the mesh */
 		NSMutableArray *a = [NSMutableArray array];

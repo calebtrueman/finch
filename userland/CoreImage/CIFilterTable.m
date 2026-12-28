@@ -355,7 +355,7 @@ static CIImage *
 out_CIMultiplyCompositing(CIFilter *f)
 {
     COMPOSITE_INPUTS;
-    return composite(fg, bg, union_extent(fg, bg), ^(const float *s, const float *d, float *o) {
+    return composite(fg, bg, CGRectIntersection(fg.extent, bg.extent), ^(const float *s, const float *d, float *o) {
       for (int c = 0; c < 4; c++)
           o[c] = s[c] * d[c];
     });
@@ -375,7 +375,7 @@ static CIImage *
 out_CIMinimumCompositing(CIFilter *f)
 {
     COMPOSITE_INPUTS;
-    return composite(fg, bg, union_extent(fg, bg), ^(const float *s, const float *d, float *o) {
+    return composite(fg, bg, CGRectIntersection(fg.extent, bg.extent), ^(const float *s, const float *d, float *o) {
       for (int c = 0; c < 4; c++)
           o[c] = fminf(s[c], d[c]);
     });
@@ -393,8 +393,6 @@ out_CIMaximumCompositing(CIFilter *f)
 
 /* A separable blend mode B(backdrop, source) on unpremultiplied colours, composited as
    the W3C compositing spec does: co = cs(1 - ab) + cb(1 - as) + as ab B(cb, cs). */
-typedef float (^BlendFn)(float cb, float cs);
-
 CIImage *
 blend(CIFilter *f, BlendFn fn)
 {
@@ -682,7 +680,7 @@ out_CIBoxBlur(CIFilter *f)
 }
 
 /* A 2-D kernel given by a weight function over a square of radius n. */
-static CIImage *
+CIImage *
 convolve2d(CIImage *in, int n, float (^weight)(int dx, int dy), CGRect extent)
 {
     size_t side = (size_t)(2 * n + 1);
@@ -718,35 +716,6 @@ convolve2d(CIImage *in, int n, float (^weight)(int dx, int dy), CGRect extent)
 }
 
 static CIImage *
-out_CIDiscBlur(CIFilter *f)
-{
-    IMAGE_OR_NIL(in, kCIInputImageKey);
-    double radius = num(f, kCIInputRadiusKey);
-    int n = (int)ceil(radius);
-    if (n <= 0)
-        return in;
-    CGRect extent = CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, -n, -n);
-    return convolve2d(in, n, ^float(int dx, int dy) { return dx * dx + dy * dy <= radius * radius ? 1 : 0; }, extent);
-}
-
-static CIImage *
-out_CIMotionBlur(CIFilter *f)
-{
-    IMAGE_OR_NIL(in, kCIInputImageKey);
-    double radius = num(f, kCIInputRadiusKey), angle = num(f, kCIInputAngleKey);
-    int n = (int)ceil(radius);
-    if (n <= 0)
-        return in;
-    double cx = cos(angle), sy = sin(angle);
-    CGRect extent = CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, -n, -n);
-    return convolve2d(in, n, ^float(int dx, int dy) {
-      /* within half a pixel of the line through the centre along the angle */
-      double along = dx * cx + dy * sy, across = fabs(-dx * sy + dy * cx);
-      return fabs(along) <= radius && across <= 0.5 ? 1 : 0;
-    }, extent);
-}
-
-static CIImage *
 out_CIUnsharpMask(CIFilter *f)
 {
     IMAGE_OR_NIL(in, kCIInputImageKey);
@@ -768,40 +737,6 @@ out_CIUnsharpMask(CIFilter *f)
     });
 }
 
-static CIImage *
-morphology(CIFilter *f, BOOL maximum)
-{
-    IMAGE_OR_NIL(in, kCIInputImageKey);
-    double radius = num(f, kCIInputRadiusKey);
-    int n = (int)ceil(radius);
-    if (n <= 0)
-        return in;
-    CGRect extent = CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, maximum ? -n : n, maximum ? -n : n);
-    return ci_image(extent, ^CIBuf(CGRect r) {
-      CIBuf src = ci_render(in, CGRectInset(r, -n, -n));
-      CIBuf out = ci_buf_alloc(r);
-      for (size_t y = 0; y < out.h; y++)
-          for (size_t x = 0; x < out.w; x++) {
-              float acc[4];
-              for (int c = 0; c < 4; c++)
-                  acc[c] = maximum ? -INFINITY : INFINITY;
-              for (int j = -n; j <= n; j++)
-                  for (int i = -n; i <= n; i++) {
-                      if (i * i + j * j > radius * radius)
-                          continue;
-                      const float *p = ci_buf_at(src, x + (size_t)(n + i), y + (size_t)(n + j));
-                      for (int c = 0; c < 4; c++)
-                          acc[c] = maximum ? fmaxf(acc[c], p[c]) : fminf(acc[c], p[c]);
-                  }
-              memcpy(ci_buf_at(out, x, y), acc, sizeof acc);
-          }
-      ci_buf_free(src);
-      return out;
-    });
-}
-
-static CIImage *out_CIMorphologyMaximum(CIFilter *f) { return morphology(f, YES); }
-static CIImage *out_CIMorphologyMinimum(CIFilter *f) { return morphology(f, NO); }
 
 /* --- geometry --- */
 
@@ -836,6 +771,16 @@ static void
 lanczos_taps(double center, double s, long *first, int *count, float *w, int max)
 {
     double support = s < 1 ? 3 / s : 3, fs = s < 1 ? s : 1;
+    if (s > 1) { /* four pixels, by polynomials for the curve's middle and its tail */
+        double at = center - 0.5, x = 1 - (at - floor(at));
+        *first = (long)floor(at) - 1, *count = 4;
+        w[0] = (float)(x * x * (x * (x * (-0.2921651 * x + 1.025246) - 0.5242291) - 0.2088514));
+        w[2] = (float)(x * x * (x * (x * (-0.4108684 * x + 0.7828659) + 1.040594) - 2.411892) + 1);
+        x = 1 - x;
+        w[1] = (float)(x * x * (x * (x * (-0.4108684 * x + 0.7828659) + 1.040594) - 2.411892) + 1);
+        w[3] = 1 - w[0] - w[1] - w[2];
+        return;
+    }
     long a = (long)floor(center - support), b = (long)ceil(center + support);
     int n = 0;
     double sum = 0;
@@ -963,34 +908,36 @@ out_CIConstantColorGenerator(CIFilter *f)
     return [c isKindOfClass:[CIColor class]] ? [CIImage imageWithColor:c] : nil;
 }
 
-static CIImage *
-out_CICheckerboardGenerator(CIFilter *f)
+/* How far a wave of squares, w wide, is up at u: its edges as steep as the sharpness says. */
+static float
+square_wave(double u, double w, double sharpness)
 {
-    float c0[4], c1[4];
-    col(f, @"inputColor0", c0);
-    col(f, @"inputColor1", c1);
-    CGPoint center = [vec(f, kCIInputCenterKey) CGPointValue];
-    double w = num(f, kCIInputWidthKey);
-    if (w <= 0)
-        return [CIImage imageWithColor:[f valueForKey:@"inputColor0"]];
-    return generator(^float(double x, double y) {
-      long ix = (long)floor((x - center.x) / w), iy = (long)floor((y - center.y) / w);
-      return ((ix + iy) & 1) ? 1 : 0;
-    }, c0, c1);
+    double steep = 2 / fmax(1 - sharpness, 1e-5), t = u / (2 * w);
+    t -= floor(t);
+    return (float)smooth01((fmin(t, 1 - t) - 0.25) * steep + 0.5);
 }
 
 static CIImage *
-out_CIStripesGenerator(CIFilter *f)
+squares(CIFilter *f, BOOL both)
 {
     float c0[4], c1[4];
     col(f, @"inputColor0", c0);
     col(f, @"inputColor1", c1);
-    CGPoint center = [vec(f, kCIInputCenterKey) CGPointValue];
-    double w = num(f, kCIInputWidthKey);
+    CGPoint center = point(f, kCIInputCenterKey);
+    double w = num(f, kCIInputWidthKey), sharpness = num(f, kCIInputSharpnessKey);
     if (w <= 0)
         return [CIImage imageWithColor:[f valueForKey:@"inputColor0"]];
-    return generator(^float(double x, double y) { return ((long)floor((x - center.x) / w) & 1) ? 0 : 1; }, c0, c1);
+    return generator(^float(double x, double y) {
+      float a = square_wave(x - center.x - w / 2, w, sharpness);
+      if (!both)
+          return 1 - a;
+      float b = square_wave(y - center.y - w / 2, w, sharpness);
+      return a + b - 2 * fminf(a, b);
+    }, c0, c1);
 }
+
+static CIImage *out_CICheckerboardGenerator(CIFilter *f) { return squares(f, YES); }
+static CIImage *out_CIStripesGenerator(CIFilter *f) { return squares(f, NO); }
 
 static CIImage *
 linear_gradient(CIFilter *f, BOOL smooth)
@@ -1036,7 +983,7 @@ out_CIPixellate(CIFilter *f)
     CGPoint center = [vec(f, kCIInputCenterKey) CGPointValue];
     double scale = fmax(1, num(f, kCIInputScaleKey));
     BOOL encoded = [in _finchIsEncodedSource];
-    CGRect extent = CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, -scale / 2, -scale / 2);
+    CGRect extent = CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, -floor(scale / 2), -floor(scale / 2));
     return ci_image(extent, ^CIBuf(CGRect r) {
       /* each cell is the image sampled (bilinearly, in a source's own encoding, as Apple's) at its centre */
       CGRect cells = CGRectIntegral(CGRectInset(r, -scale - 1, -scale - 1));
@@ -1180,136 +1127,15 @@ median_filter(CIImage *in)
 }
 
 static CIImage *
-sharpen_luminance(CIImage *in, double radius, float amount)
-{
-    CIImage *blurred = gaussian(in, radius);
-    return ci_image(in.extent, ^CIBuf(CGRect r) {
-      CIBuf src = ci_render(in, r), blur = ci_render(blurred, r);
-      for (size_t i = 0; i < src.w * src.h; i++) {
-          float *p = src.px + i * 4, *q = blur.px + i * 4;
-          if (p[3] <= 0)
-              continue;
-          float a = p[3], b = q[3];
-          float rgb[3] = {p[0] / a, p[1] / a, p[2] / a};
-          float base[3] = {b > 0 ? q[0] / b : 0, b > 0 ? q[1] / b : 0, b > 0 ? q[2] / b : 0};
-          float delta = luma(rgb) - luma(base);
-          for (int c = 0; c < 3; c++)
-              p[c] = (rgb[c] + amount * delta) * a;
-      }
-      ci_buf_free(blur);
-      return src;
-    });
-}
-
-static CIImage *
-zoom_blur(CIImage *in, CGPoint center, double amount)
-{
-    amount = bounded(amount, 0, 100);
-    return ci_image(in.extent, ^CIBuf(CGRect r) {
-      CIBuf src = ci_render(in, CGRectInset(r, -(int)ceil(amount), -(int)ceil(amount))), out = ci_buf_alloc(r);
-      for (size_t y = 0; y < out.h; y++)
-          for (size_t x = 0; x < out.w; x++) {
-              CGPoint p = CGPointMake(r.origin.x + x + 0.5, r.origin.y + y + 0.5);
-              float *dst = ci_buf_at(out, x, y);
-              for (int s = 0; s < 9; s++) {
-                  double t = (double)s / 8 * amount / 100;
-                  float q[4];
-                  sample_buf(src, p.x + (center.x - p.x) * t, p.y + (center.y - p.y) * t, q);
-                  for (int c = 0; c < 4; c++)
-                      dst[c] += q[c] / 9;
-              }
-          }
-      ci_buf_free(src);
-      return out;
-    });
-}
-
-static CIImage *
-noise_reduce(CIImage *in, float noise, float sharpness)
-{
-    noise = fmaxf(noise, 0.0001f);
-    return ci_image(in.extent, ^CIBuf(CGRect r) {
-      CIBuf src = ci_render(in, CGRectInset(r, -2, -2)), out = ci_buf_alloc(r);
-      for (size_t y = 0; y < out.h; y++)
-          for (size_t x = 0; x < out.w; x++) {
-              const float *center = ci_buf_at(src, x + 2, y + 2);
-              float centerLuma = luma(center), sum[4] = {0, 0, 0, 0}, total = 0;
-              for (int j = -2; j <= 2; j++)
-                  for (int i = -2; i <= 2; i++) {
-                      const float *p = ci_buf_at(src, x + (size_t)(i + 2), y + (size_t)(j + 2));
-                      float d = luma(p) - centerLuma;
-                      float weight = expf(-(i * i + j * j) * fmaxf(sharpness, 0.05f) - d * d / noise);
-                      for (int c = 0; c < 4; c++)
-                          sum[c] += p[c] * weight;
-                      total += weight;
-                  }
-              float *dst = ci_buf_at(out, x, y);
-              for (int c = 0; c < 4; c++)
-                  dst[c] = total > 0 ? sum[c] / total : center[c];
-          }
-      ci_buf_free(src);
-      return out;
-    });
-}
-
-static CIImage *
 out_extra_blur(CIFilter *f)
 {
     IMAGE_OR_NIL(in, kCIInputImageKey);
     NSString *name = f.name;
-    if ([name isEqualToString:@"CIGloom"]) {
-        CIImage *blurred = gaussian(in, num(f, @"inputRadius"));
-        float intensity = (float)num(f, @"inputIntensity");
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf src = ci_render(in, r), glow = ci_render(blurred, r);
-          for (size_t i = 0; i < src.w * src.h; i++) {
-              float *p = src.px + i * 4, *q = glow.px + i * 4;
-              float b = q[3], l = b > 0 ? luma(q) / b : 0;
-              float k = (1 - l) * intensity;
-              for (int c = 0; c < 3; c++)
-                  p[c] *= 1 - k;
-          }
-          ci_buf_free(glow);
-          return src;
-        });
-    }
-    if ([name isEqualToString:@"CISharpenLuminance"])
-        return sharpen_luminance(in, num(f, @"inputRadius"), (float)num(f, @"inputSharpness"));
-    if ([name isEqualToString:@"CIMorphologyGradient"]) {
-        CIImage *hi = morphology(f, YES), *lo = morphology(f, NO);
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf a = ci_render(hi, r), b = ci_render(lo, r);
-          for (size_t i = 0; i < a.w * a.h * 4; i++)
-              a.px[i] = fmaxf(0, a.px[i] - b.px[i]);
-          ci_buf_free(b);
-          return a;
-        });
-    }
     if ([name isEqualToString:@"CIMorphologyRectangleMaximum"] || [name isEqualToString:@"CIMorphologyRectangleMinimum"])
         return morphology_rectangle(in, (int)num(f, @"inputWidth"), (int)num(f, @"inputHeight"),
                                     [name isEqualToString:@"CIMorphologyRectangleMaximum"]);
-    if ([name isEqualToString:@"CIMaskedVariableBlur"]) {
-        CIImage *soft = gaussian(in, num(f, @"inputRadius")), *mask = img(f, @"inputMask");
-        if (!mask)
-            return soft;
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf a = ci_render(in, r), b = ci_render(soft, r), m = ci_render(mask, r);
-          for (size_t i = 0; i < a.w * a.h; i++) {
-              float k = clampf(luma(m.px + i * 4), 0, 1);
-              for (int c = 0; c < 4; c++)
-                  a.px[i * 4 + c] = mixf(a.px[i * 4 + c], b.px[i * 4 + c], k);
-          }
-          ci_buf_free(b);
-          ci_buf_free(m);
-          return a;
-        });
-    }
     if ([name isEqualToString:@"CIMedianFilter"])
         return median_filter(in);
-    if ([name isEqualToString:@"CIZoomBlur"])
-        return zoom_blur(in, [vec(f, @"inputCenter") CGPointValue], num(f, @"inputAmount"));
-    if ([name isEqualToString:@"CINoiseReduction"])
-        return noise_reduce(in, (float)num(f, @"inputNoiseLevel"), (float)num(f, @"inputSharpness"));
     return nil;
 }
 
@@ -1335,7 +1161,13 @@ out_extra_convolution(CIFilter *f)
     int rx = width / 2, ry = height / 2;
     BOOL rgbOnly = [name containsString:@"RGB"];
     float bias = (float)num(f, @"inputBias");
-    CGRect extent = in.extent;
+    BOOL same = bias == 0; /* one in the middle and nothing else changes nothing */
+    for (int i = 0; i < width * height; i++)
+        same = same && [weights valueAtIndex:(size_t)i] == (i == width * height / 2);
+    if (same)
+        return in;
+    /* as far as the weights reach; with a bias there's no end to it */
+    CGRect extent = bias != 0 || CGRectIsInfinite(in.extent) ? CGRectInfinite : CGRectInset(in.extent, -rx, -ry);
     return ci_image(extent, ^CIBuf(CGRect r) {
       CIBuf src = ci_render(in, CGRectInset(r, -rx, -ry)), out = ci_buf_alloc(r);
       for (size_t y = 0; y < out.h; y++)
@@ -1343,11 +1175,11 @@ out_extra_convolution(CIFilter *f)
               float *dst = ci_buf_at(out, x, y);
               int channelCount = rgbOnly ? 3 : 4;
               for (int c = 0; c < channelCount; c++) {
-                  float value = c < 3 ? bias : 0;
+                  float value = bias;
                   for (int j = 0; j < height; j++)
                       for (int i = 0; i < width; i++) {
                           const float *p = ci_buf_at(src, x + (size_t)i, y + (size_t)j);
-                          NSUInteger index = (NSUInteger)(j * width + i);
+                          NSUInteger index = (NSUInteger)((height - 1 - j) * width + i); /* the top row first */
                           value += p[c] * (float)[weights valueAtIndex:index];
                       }
                   dst[c] = value;
@@ -1396,51 +1228,6 @@ hsv_to_rgb(const float *hsv, float *rgb)
         rgb[i] += m;
 }
 
-static float
-tone_curve_value(CIFilter *f, float x)
-{
-    float px[5], py[5];
-    for (int i = 0; i < 5; i++) {
-        CIVector *v = vec(f, [NSString stringWithFormat:@"inputPoint%d", i]);
-        px[i] = v ? (float)[v valueAtIndex:0] : (float)i / 4;
-        py[i] = v ? (float)[v valueAtIndex:1] : (float)i / 4;
-    }
-    int segment = 0;
-    while (segment < 3 && x > px[segment + 1])
-        segment++;
-    float dx = px[segment + 1] - px[segment];
-    float t = dx > 0 ? clampf((x - px[segment]) / dx, 0, 1) : 0;
-    float p0 = py[segment ? segment - 1 : segment], p1 = py[segment],
-          p2 = py[segment + 1], p3 = py[segment < 3 ? segment + 2 : segment + 1];
-    float t2 = t * t, t3 = t2 * t;
-    return 0.5f * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-                   (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
-}
-
-static CIImage *
-edge_map(CIImage *in)
-{
-    return ci_image(in.extent, ^CIBuf(CGRect r) {
-      CIBuf src = ci_render(in, CGRectInset(r, -1, -1)), out = ci_buf_alloc(r);
-      for (size_t y = 0; y < out.h; y++)
-          for (size_t x = 0; x < out.w; x++) {
-              float a = luma(ci_buf_at(src, x, y)), b = luma(ci_buf_at(src, x + 1, y)),
-                    c = luma(ci_buf_at(src, x + 2, y));
-              float d = luma(ci_buf_at(src, x, y + 1)), e = luma(ci_buf_at(src, x + 2, y + 1));
-              float g = luma(ci_buf_at(src, x, y + 2)), h = luma(ci_buf_at(src, x + 1, y + 2)),
-                    j = luma(ci_buf_at(src, x + 2, y + 2));
-              float gx = -a + c - 2 * d + 2 * e - g + j;
-              float gy = -a - 2 * b - c + g + 2 * h + j;
-              float mag = fminf(1, sqrtf(gx * gx + gy * gy) * 0.25f);
-              float *p = ci_buf_at(out, x, y);
-              p[0] = p[1] = p[2] = mag;
-              p[3] = 1;
-          }
-      ci_buf_free(src);
-      return out;
-    });
-}
-
 static CIImage *
 apply_cube(CIImage *in, NSData *data, NSUInteger dimension)
 {
@@ -1482,55 +1269,6 @@ out_extra_color(CIFilter *f)
               p[c] = floorf(clampf(p[c], 0, 1) * (levels - 1) + 0.5f) / (levels - 1);
         });
     }
-    if ([name isEqualToString:@"CIVibrance"]) {
-        float amount = (float)num(f, @"inputAmount");
-        return ci_map(in, in.extent, ^(float *p) {
-          float hsv[3], rgb[3] = {p[0], p[1], p[2]};
-          rgb_to_hsv(rgb, hsv);
-          if (hsv[1] < 1e-6f)
-              return;
-          hsv[1] = clampf(hsv[1] + amount * (1 - hsv[1]) * (1 - fabsf(2 * hsv[2] - 1)), 0, 1);
-          hsv_to_rgb(hsv, p);
-        });
-    }
-    if ([name isEqualToString:@"CIToneCurve"])
-        return ci_map(in, in.extent, ^(float *p) {
-          for (int c = 0; c < 3; c++) {
-              float gamma = sqrtf(fmaxf(p[c], 0));
-              p[c] = tone_curve_value(f, gamma) * tone_curve_value(f, gamma);
-          }
-        });
-    if ([name isEqualToString:@"CITemperatureAndTint"]) {
-        CIVector *neutral = vec(f, @"inputNeutral"), *target = vec(f, @"inputTargetNeutral");
-        float nx = neutral ? (float)[neutral valueAtIndex:0] : 6500, ny = neutral ? (float)[neutral valueAtIndex:1] : 0;
-        float tx = target ? (float)[target valueAtIndex:0] : nx, ty = target ? (float)[target valueAtIndex:1] : ny;
-        float warm = clampf((nx - tx) / 6500, -1, 1), tint = clampf(ty - ny, -1, 1);
-        return ci_map(in, in.extent, ^(float *p) {
-          p[0] *= 1 + warm * 0.18f + tint * 0.05f;
-          p[1] *= 1 - fabsf(tint) * 0.035f;
-          p[2] *= 1 - warm * 0.18f - tint * 0.05f;
-        });
-    }
-    if ([name isEqualToString:@"CIVignette"] || [name isEqualToString:@"CIVignetteEffect"]) {
-        CGPoint center = vec(f, @"inputCenter") ? [vec(f, @"inputCenter") CGPointValue]
-                                                     : CGPointMake(CGRectGetMidX(in.extent), CGRectGetMidY(in.extent));
-        float radius = (float)num(f, @"inputRadius"), amount = (float)num(f, @"inputIntensity");
-        float falloff = [name isEqualToString:@"CIVignetteEffect"] ? fmaxf((float)num(f, @"inputFalloff"), 0.001f) : 0.35f;
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf src = ci_render(in, r);
-          for (size_t y = 0; y < src.h; y++)
-              for (size_t x = 0; x < src.w; x++) {
-                  CGPoint p = CGPointMake(r.origin.x + x + 0.5, r.origin.y + y + 0.5);
-                  float d = (float)(hypot(p.x - center.x, p.y - center.y) / fmax(radius, 1));
-                  float t = clampf((d - 0.65f) / falloff, 0, 1);
-                  t = t * t * (3 - 2 * t) * amount;
-                  float *q = ci_buf_at(src, x, y);
-                  for (int c = 0; c < 3; c++)
-                      q[c] *= 1 - t;
-              }
-          return src;
-        });
-    }
     if ([name isEqualToString:@"CISystemToneMap"]) {
         float headroom = fmaxf((float)num(f, @"inputDisplayHeadroom"), 1);
         return ci_map(in, in.extent, ^(float *p) {
@@ -1538,25 +1276,6 @@ out_extra_color(CIFilter *f)
               float x = fmaxf(p[c], 0);
               p[c] = x / (1 + x * (1 - 1 / headroom));
           }
-        });
-    }
-    if ([name isEqualToString:@"CIColorAbsoluteDifference"]) {
-        CIImage *other = img(f, @"inputImage2");
-        if (!other)
-            return nil;
-        return ci_image(CGRectUnion(in.extent, other.extent), ^CIBuf(CGRect r) {
-          CIBuf a = ci_render(in, r), b = ci_render(other, r);
-          for (size_t i = 0; i < a.w * a.h; i++) {
-              float aa = a.px[i * 4 + 3], ba = b.px[i * 4 + 3];
-              for (int c = 0; c < 3; c++) {
-                  float x = aa > 0 ? a.px[i * 4 + c] / aa : 0;
-                  float y = ba > 0 ? b.px[i * 4 + c] / ba : 0;
-                  a.px[i * 4 + c] = fabsf(x - y);
-              }
-              a.px[i * 4 + 3] = fmaxf(aa, ba);
-          }
-          ci_buf_free(b);
-          return a;
         });
     }
     if ([name isEqualToString:@"CIColorCube"] || [name isEqualToString:@"CIColorCubeWithColorSpace"])
@@ -1578,88 +1297,6 @@ out_extra_color(CIFilter *f)
           ci_buf_free(y);
           ci_buf_free(m);
           return x;
-        });
-    }
-    if ([name isEqualToString:@"CIColorMap"]) {
-        CIImage *gradient = img(f, @"inputGradientImage");
-        if (!gradient)
-            return nil;
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf src = ci_render(in, r), ramp = ci_render(gradient, gradient.extent);
-          double y = CGRectGetMidY(gradient.extent) + 0.5;
-          for (size_t i = 0; i < src.w * src.h; i++) {
-              float a = src.px[i * 4 + 3], t = a > 0 ? clampf(luma(src.px + i * 4) / a, 0, 1) : 0;
-              float q[4];
-              sample_buf(ramp, gradient.extent.origin.x + t * fmax(0, ramp.w - 1) + 0.5, y, q);
-              memcpy(src.px + i * 4, q, sizeof q);
-          }
-          ci_buf_free(ramp);
-          return src;
-        });
-    }
-    if ([name isEqualToString:@"CISpotColor"]) {
-        struct { float center[3][4], replacement[3][4], closeness[3], contrast[3]; } values;
-        for (int i = 0; i < 3; i++) {
-            NSString *suffix = [NSString stringWithFormat:@"%d", i + 1];
-            col_straight(f, [@"inputCenterColor" stringByAppendingString:suffix], values.center[i]);
-            col_straight(f, [@"inputReplacementColor" stringByAppendingString:suffix], values.replacement[i]);
-            values.closeness[i] = (float)num(f, [@"inputCloseness" stringByAppendingString:suffix]);
-            values.contrast[i] = (float)num(f, [@"inputContrast" stringByAppendingString:suffix]);
-        }
-        return ci_map(in, in.extent, ^(float *p) {
-          for (int k = 0; k < 3; k++) {
-              float d = sqrtf((p[0] - values.center[k][0]) * (p[0] - values.center[k][0]) +
-                              (p[1] - values.center[k][1]) * (p[1] - values.center[k][1]) +
-                              (p[2] - values.center[k][2]) * (p[2] - values.center[k][2]));
-              float t = clampf(1 - d / fmaxf(values.closeness[k], 0.001f), 0, 1);
-              t = powf(t, fmaxf(values.contrast[k], 0.01f));
-              for (int c = 0; c < 3; c++)
-                  p[c] = mixf(p[c], values.replacement[k][c], t);
-          }
-        });
-    }
-    if ([name isEqualToString:@"CIEdges"]) {
-        CIImage *edges = edge_map(in);
-        float intensity = (float)num(f, @"inputIntensity");
-        return ci_map(edges, in.extent, ^(float *p) { p[0] *= intensity; p[1] *= intensity; p[2] *= intensity; });
-    }
-    if ([name isEqualToString:@"CIEdgeWork"]) {
-        CIImage *edges = edge_map(in);
-        float radius = (float)num(f, @"inputRadius");
-        edges = gaussian(edges, fmaxf(radius * 0.25f, 0.5f));
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf src = ci_render(in, r), e = ci_render(edges, r);
-          for (size_t i = 0; i < src.w * src.h; i++) {
-              float k = clampf(luma(e.px + i * 4), 0, 1);
-              for (int c = 0; c < 3; c++)
-                  src.px[i * 4 + c] *= 1 - k;
-          }
-          ci_buf_free(e);
-          return src;
-        });
-    }
-    if ([name isEqualToString:@"CISpotLight"]) {
-        CIVector *position = vec(f, @"inputLightPosition"), *pointsAt = vec(f, @"inputLightPointsAt");
-        double lx = position ? [position valueAtIndex:0] : 0, ly = position ? [position valueAtIndex:1] : 0;
-        double tx = pointsAt ? [pointsAt valueAtIndex:0] : 0, ty = pointsAt ? [pointsAt valueAtIndex:1] : 0;
-        float brightness = (float)num(f, @"inputBrightness"), concentration = (float)num(f, @"inputConcentration");
-        struct { float color[4]; } values;
-        col_straight(f, @"inputColor", values.color);
-        return ci_image(in.extent, ^CIBuf(CGRect r) {
-          CIBuf src = ci_render(in, r);
-          double dx = tx - lx, dy = ty - ly, len = hypot(dx, dy) ?: 1;
-          dx /= len; dy /= len;
-          for (size_t y = 0; y < src.h; y++)
-              for (size_t x = 0; x < src.w; x++) {
-                  double px = r.origin.x + x + 0.5 - lx, py = r.origin.y + y + 0.5 - ly;
-                  double plen = hypot(px, py) ?: 1;
-                  float cone = (float)fmax(0, (px * dx + py * dy) / plen);
-                  float light = brightness * powf(cone, fmaxf(concentration, 0.01f)) / (1 + (float)(plen / 100));
-                  float *p = ci_buf_at(src, x, y);
-                  for (int c = 0; c < 3; c++)
-                      p[c] += values.color[c] * light * p[3];
-              }
-          return src;
         });
     }
     return nil;

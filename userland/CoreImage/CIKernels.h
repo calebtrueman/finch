@@ -161,8 +161,16 @@ const uint8_t *ci_noise(void);
 /* --- shared kernels (CIFilterTable.m) --- */
 
 CIImage *convolve(CIImage *in, int n, const float *k, CGRect extent);
+/* A kernel given by a weight function over a square of radius n; the weights are made to add up to 1. */
+CIImage *convolve2d(CIImage *in, int n, float (^weight)(int dx, int dy), CGRect extent);
 CIImage *gaussian(CIImage *in, double sigma);
+/* The mean over a disc: its edge spread over soft pixels, its rim (size of the radius) brighter by ring. */
+CIImage *ci_disc(CIImage *in, float radius, float soft, float size, float ring);
+/* What CINoiseReduction does, and the line drawings start with. */
+CIImage *ci_without_noise(CIImage *in, CGRect extent, double level, double sharpness);
 CIImage *generator(float (^weight)(double x, double y), const float *c0, const float *c1);
+typedef float (^BlendFn)(float cb, float cs); /* the backdrop's, the source's */
+CIImage *blend(CIFilter *f, BlendFn fn);
 void rgb_to_hsv(const float *rgb, float *hsv);
 void hsv_to_rgb(const float *hsv, float *rgb);
 

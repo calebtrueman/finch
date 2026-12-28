@@ -170,7 +170,16 @@ picture's own encoding (it mixes sRGB values), a general kernel in linear light.
 - `CIBarcodeFilters.m`, `CIBarcodeCodes.c`: QR, Aztec, PDF417 and Code 128 codes from messages or from
   descriptors, written from the ISO standards. What the standards leave open (when to change character sets,
   which mask and which shape to take) is macOS's, found by reading its codes back.
-- `CIFilterTable.m`: colour, compositing, blurs, gradients and the rest.
+- `CIColorFilters.m`: tone curves, white balance (Robertson's isotherms and Bradford's adaptation), vibrance,
+  Lab, spot colours, heat and X-ray, photo effects, dither, light and vignettes.
+- `CIReductionFilters.m`: areas made into a pixel, a row or a histogram; k-means, palettes and Otsu's threshold.
+- `CIEdgeFilters.m`: bloom, disc, bokeh, motion, zoom and masked blurs, depth of field; gradients, Canny,
+  outlines, sharpening, noise reduction, crystals and points, height fields and shading, morphology, guided
+  and edge-preserving enlargement.
+- `CIFilterTable.m`: compositing, blend modes, colour matrices and cubes, convolutions, gradients and the rest.
+
+A picture moved, turned or scaled is sampled bilinearly with nothing around it, so its edges are soft unless
+all four are edges of whole pixels; `highQualityDownsample` takes the mean of the pixels that become one.
 
 `coreimage-filters-test` applies each filter to the same small pictures and holds extents and pixels against the
 ones measured on macOS 26.4 (`coreimage-filters-test.inc`, made with `--record`), within 3 of 255 but where the
@@ -181,7 +190,18 @@ Different from macOS: `CICircularWrap` uses an exact arctangent where macOS's is
 along edges); text images have macOS's extents but Finch's glyphs; PDF417 codes never get more than the 928
 codewords a symbol can count (macOS makes unreadable ones when many rows are asked for); a few Aztec messages
 of nothing but punctuation and digits take another way through the character sets, of the same length to a bit;
-and `attributes` has no `CIAttributeDescription`.
+and `attributes` has no `CIAttributeDescription`. The eight photo effects are polynomials fitted to what
+macOS's do to a grid of colours, not its tables: up to 24 of 255 away at the worst colour, 1 to 5 for the
+grey ones and Fade. `CIAreaAlphaWeightedHistogram` counts every pixel of an area away from the origin, where
+macOS leaves rows out. `CIBokehBlur`'s extent is as far as the blur reaches; macOS's is larger for some radii.
+A picture enlarged by a transform ends at its extent, where macOS's fades out one pixel beyond it when more
+than the extent is drawn. `CILineOverlay` and `CIComicEffect` draw nothing beside the picture, where macOS has
+lines in the row and column next to it.
+
+Left out, because they need a trained model or a camera's calibration: `CICoreMLModelFilter`,
+`CIDepthBlurEffect`, `CIDocumentEnhancer`, `CIPersonSegmentation`, `CISaliencyMapFilter` and
+`CICameraCalibrationLensCorrection`. `filterWithName:` gives nil for them. Images can't be made from pixel
+buffers, surfaces or RAW files yet, and bitmaps in float formats without a colour space are taken for sRGB.
 
 ## API coverage and app imports
 

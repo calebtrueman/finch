@@ -8,6 +8,7 @@
  */
 #import "CoreImage_Finch.h"
 #import <CoreVideo/CoreVideo.h>
+#include "CIKernels.h"
 #import <ImageIO/ImageIO.h>
 
 CIBuf
@@ -57,6 +58,7 @@ ci_space_is_linear(CGColorSpaceRef space)
     BOOL _nearest; /* sampled at the nearest pixel, not between them */
     CIImage *_unscaled; /* what this one is scaled and moved from, by _scale: another transform starts there */
     CGAffineTransform _scale;
+    BOOL _mean; /* with the mean of the pixels that become one */
     BOOL _encodedSource; /* sampled in its own (sRGB) encoding, before matching, as Apple's */
 }
 
@@ -511,12 +513,36 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
         }
 }
 
+/* Where to sample for a pixel made of factor of the source's: pairs of them, the mean of the largest power
+   of two that fits mixed with the mean of twice as many. Returns how many samples. */
+static int
+minified(double factor, double *offset, float *weight, int max)
+{
+    if (factor < 2) {
+        offset[0] = 0, weight[0] = 1;
+        return 1;
+    }
+    int n = 1;
+    while (4 * n <= factor && 4 * n <= max)
+        n *= 2;
+    float t = (float)fmin(factor / (2 * n) - 1, 1);
+    int count = t > 0 ? 2 * n : n;
+    for (int i = 0; i < count; i++)
+        offset[i] = 2 * i + 1 - factor / 2, weight[i] = (i < n ? (1 - t) / n : 0) + t / (2 * n);
+    return count;
+}
+
 - (CIImage *)imageByApplyingTransform:(CGAffineTransform)t
+{
+    return [self imageByApplyingTransform:t highQualityDownsample:NO];
+}
+
+- (CIImage *)imageByApplyingTransform:(CGAffineTransform)t highQualityDownsample:(BOOL)mean
 {
     if (CGAffineTransformIsIdentity(t))
         return self;
     if (_unscaled && t.b == 0 && t.c == 0)
-        return [_unscaled imageByApplyingTransform:CGAffineTransformConcat(_scale, t)];
+        return [_unscaled imageByApplyingTransform:CGAffineTransformConcat(_scale, t) highQualityDownsample:mean || _mean];
     CIImage *input = self;
     CGRect extent = CGRectIsInfinite(_extent) ? CGRectInfinite : CGRectApplyAffineTransform(_extent, t);
     /* a whole-pixel translation is a copy */
@@ -534,8 +560,13 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     }
     CGAffineTransform inverse = CGAffineTransformInvert(t);
     BOOL encoded = _encodedSource, nearest = _nearest;
+    double fx = mean ? hypot(inverse.a, inverse.b) : 1, fy = mean ? hypot(inverse.c, inverse.d) : 1;
     CIImage *turned = ci_image(extent, ^CIBuf(CGRect r) {
-      CGRect source = CGRectIntegral(CGRectInset(CGRectApplyAffineTransform(r, inverse), -2, -2));
+      enum { MOST = 64 };
+      double ox[2 * MOST], oy[2 * MOST];
+      float wx[2 * MOST], wy[2 * MOST];
+      int nx = minified(fx, ox, wx, MOST), ny = minified(fy, oy, wy, MOST);
+      CGRect source = CGRectIntegral(CGRectInset(CGRectApplyAffineTransform(r, inverse), -2 - 2 * fx - 2 * fy, -2 - 2 * fx - 2 * fy));
       if (!CGRectIsInfinite(input.extent))
           source = CGRectIntegral(CGRectIntersection(source, input.extent));
       CIBuf in = ci_render(input, source);
@@ -546,33 +577,39 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
                   p[c] = p[3] > 0 ? ci_srgb_from_linear(p[c] / p[3]) * p[3] : 0;
           }
       CIBuf out = ci_buf_alloc(r);
-      /* bilinear, the edges of the source extended (as Apple's samples); the output is
-         limited to the transformed extent by the caller */
-      BOOL edge = !CGRectIsInfinite(input.extent);
-      for (size_t y = 0; y < out.h; y++)
-          for (size_t x = 0; x < out.w; x++) {
-              CGPoint p = CGPointApplyAffineTransform(CGPointMake(r.origin.x + x + 0.5, r.origin.y + y + 0.5), inverse);
-              float *o = ci_buf_at(out, x, y);
-              if (nearest)
-                  p = CGPointMake(floor(p.x) + 0.5, floor(p.y) + 0.5);
-              sample(in, p.x, p.y, o, edge);
-              if (encoded)
-                  for (int c = 0; c < 3; c++)
-                      o[c] = o[3] > 0 ? ci_linear_from_srgb(o[c] / o[3]) * o[3] : 0;
-          }
+      /* bilinear, and nothing around the source: its edges are soft unless they're all pixels' edges */
+      CGRect whole = CGRectApplyAffineTransform(input.extent, t);
+      BOOL hard = !CGRectIsInfinite(input.extent) && ((t.b == 0 && t.c == 0) || (t.a == 0 && t.d == 0)) && CGRectEqualToRect(whole, CGRectIntegral(whole));
+      const double *px = ox, *py = oy;
+      const float *vx = wx, *vy = wy;
+      ci_rows(out.h, ^(size_t y) {
+        for (size_t x = 0; x < out.w; x++) {
+            CGPoint at = CGPointApplyAffineTransform(CGPointMake(r.origin.x + x + 0.5, r.origin.y + y + 0.5), inverse);
+            float *o = ci_buf_at(out, x, y);
+            if (nearest)
+                at = CGPointMake(floor(at.x) + 0.5, floor(at.y) + 0.5);
+            for (int j = 0; j < ny; j++)
+                for (int i = 0; i < nx; i++) {
+                    double u = px[i] / fx, v = py[j] / fy;
+                    float p[4], w = vx[i] * vy[j];
+                    sample(in, at.x + u * inverse.a + v * inverse.c, at.y + u * inverse.b + v * inverse.d, p, hard);
+                    for (int c = 0; c < 4; c++) {
+                        if (encoded && c < 3)
+                            p[c] = p[3] > 0 ? ci_linear_from_srgb(p[c] / p[3]) * p[3] : 0;
+                        o[c] += w * p[c];
+                    }
+                }
+        }
+      });
       ci_buf_free(in);
       return out;
     });
     if (t.b == 0 && t.c == 0) {
         turned->_unscaled = [self retain];
         turned->_scale = t;
+        turned->_mean = mean;
     }
     return turned;
-}
-
-- (CIImage *)imageByApplyingTransform:(CGAffineTransform)matrix highQualityDownsample:(BOOL)highQualityDownsample
-{
-    return [self imageByApplyingTransform:matrix];
 }
 
 /* EXIF orientations 1-8, mapped back to the image's extent. */

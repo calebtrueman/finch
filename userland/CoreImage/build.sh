@@ -16,6 +16,7 @@ CFLAGS="-Wno-incomplete-implementation -Wno-objc-property-implementation -Wno-de
     /System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage 7 1.0.1 com.apple.CoreImage 19.0.0 \
     "${HERE}"/CIConstants.m "${HERE}"/CIColor.m "${HERE}"/CIImage.m "${HERE}"/CIContext.m "${HERE}"/CIFilter.m \
     "${HERE}"/CIFilterTable.m "${HERE}"/CISampling.m "${HERE}"/CIGeometryFilters.m "${HERE}"/CIStylizeFilters.m "${HERE}"/CITransitionFilters.m "${HERE}"/CIGeneratorFilters.m \
+    "${HERE}"/CIColorFilters.m "${HERE}"/CIEdgeFilters.m "${HERE}"/CIReductionFilters.m \
     "${HERE}"/CIBarcodeFilters.m "${HERE}"/CIBarcodeCodes.c \
     "${HERE}"/CIMisc.m "${HERE}"/CIAppKit.m "${HERE}"/CIPixelBuffer.m \
     -- -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework CoreVideo -framework IOSurface -lobjc
