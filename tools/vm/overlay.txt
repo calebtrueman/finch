@@ -677,6 +677,7 @@ userland/tests/swiftui-controls.pixels /usr/local/share/finch/swiftui-controls.p
 build/userland/finch-swiftui-accessibility-test /usr/local/bin/finch-swiftui-accessibility-test
 build/userland/finch-swiftui-tables-test /usr/local/bin/finch-swiftui-tables-test
 build/userland/finch-cf-classes-test /usr/local/bin/finch-cf-classes-test
+build/userland/finch-cf-associated-test /usr/local/bin/finch-cf-associated-test
 build/userland/finch-file-replace-test /usr/local/bin/finch-file-replace-test
 build/userland/finch-do-test /usr/local/bin/finch-do-test
 build/userland/finch-appkit-classes-test /usr/local/bin/finch-appkit-classes-test

@@ -121,7 +121,7 @@ mkdir -p "${OBJ}/o"
 failed=0
 compile() {   # compile <source>: object into ${OBJ}/o, errors into <object>.log
     local o="${OBJ}/o/$(basename "${1%.*}").o"
-    [[ "$o" -nt "$1" && "$o" -nt "${HERE}/finch_prefix.h" && "$o" -nt "${HERE}/CFObjCDispatch_Finch.h" && "$o" -nt "${HERE}/CFObjCMessages_Finch.h" && "$o" -nt "${HERE}/build.sh" ]] && return 0
+    [[ "$o" -nt "$1" && "$o" -nt "${HERE}/finch_prefix.h" && "$o" -nt "${HERE}/CFObjCDispatch_Finch.h" && "$o" -nt "${HERE}/CFObjCMessages_Finch.h" && "$o" -nt "${HERE}/CFObjCClasses_Finch.h" && "$o" -nt "${HERE}/build.sh" ]] && return 0
     case "$1" in
     *.s) "${CC}" -arch arm64e -mmacosx-version-min=26.0 -c "$1" -o "$o" ;;
     *)   "${CC}" -x objective-c "${CFLAGS[@]}" -c "$1" -o "$o" ;;

@@ -1,0 +1,42 @@
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -1575,6 +1575,27 @@
+ 
+ #if DEPLOYMENT_RUNTIME_SWIFT
+ extern void swift_release(void *);
++#endif
++
++#if !DEPLOYMENT_RUNTIME_SWIFT
++// Finch: what the Objective-C runtime keeps about an object outside it (associated objects, weak
++// references) has to go when CF frees the object. The runtime tells the classes that have their own
++// retain and release when there is something (-_noteAssociatedObjects, -_setWeaklyReferenced).
++#define FINCH_ASSOCIATED_BIT    (0x080000ULL)
++#define FINCH_WEAK_BIT          (0x100000ULL)
++extern void objc_removeAssociatedObjects(id object);
++extern void objc_clear_deallocating(id object);
++
++static void __CFFinchNote(CFTypeRef cf, __CFInfoType bit) {
++    __CFInfoType info = atomic_load(&(((CFRuntimeBase *)cf)->_cfinfoa));
++    do {
++        // (constant objects may be in read-only memory, and are never freed)
++        if ((info & bit) || (!(info & RC_CUSTOM_RC_BIT) && 0 == __CFHighRCFromInfo(info))) return;
++    } while (!atomic_compare_exchange_strong(&(((CFRuntimeBase *)cf)->_cfinfoa), &info, info | bit));
++}
++
++CF_PRIVATE void __CFFinchNoteAssociatedObjects(CFTypeRef cf) { __CFFinchNote(cf, FINCH_ASSOCIATED_BIT); }
++CF_PRIVATE void __CFFinchNoteWeakReference(CFTypeRef cf) { __CFFinchNote(cf, FINCH_WEAK_BIT); }
+ #endif
+ 
+ static void _CFRelease(CFTypeRef CF_RELEASES_ARGUMENT cf) {
+@@ -1740,6 +1761,11 @@
+     return;
+ 
+     really_free:;
++    info = atomic_load(&(((CFRuntimeBase *)cf)->_cfinfoa));
++    if (__builtin_expect((info & (FINCH_ASSOCIATED_BIT | FINCH_WEAK_BIT)) != 0, 0)) {
++        if (info & FINCH_ASSOCIATED_BIT) objc_removeAssociatedObjects((id)cf);
++        if (info & FINCH_WEAK_BIT) objc_clear_deallocating((id)cf);
++    }
+     if (__builtin_expect(__CFOASafe, 0)) {
+ 	// do not use CFGetRetainCount() because cf has been freed if it was an allocator
+ 	__CFRecordAllocationEvent(__kCFReleaseEvent, (void *)cf, 0, 0, NULL);

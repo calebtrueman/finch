@@ -75,6 +75,8 @@ CF_EXPORT Boolean __CFStringIsMutable(CFStringRef str);
 - (BOOL)_isDeallocating { return _CFIsDeallocating((CFTypeRef)self); }
 - (BOOL)allowsWeakReference { return !_CFIsDeallocating((CFTypeRef)self); }
 - (BOOL)retainWeakReference { return _CFTryRetain((CFTypeRef)self) != NULL; }
+- (void)_noteAssociatedObjects { __CFFinchNoteAssociatedObjects((CFTypeRef)self); }
+- (void)_setWeaklyReferenced { __CFFinchNoteWeakReference((CFTypeRef)self); }
 
 - (id)description { return [(id)CFCopyDescription((CFTypeRef)self) autorelease]; }
 - (id)debugDescription { return [self description]; }

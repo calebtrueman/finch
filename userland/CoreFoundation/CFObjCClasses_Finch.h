@@ -54,6 +54,10 @@ CF_PRIVATE void __CFFinchRaise(NSString *name, const char *format, ...) __attrib
 #define FINCH_METHOD_FMT "%c[%s %s]"
 #define FINCH_METHOD_ARGS (object_isClass(self) ? '+' : '-'), object_getClassName(self), sel_getName(_cmd)
 
+/* The runtime keeps associated objects or weak references of `cf`, to be cleared when it is freed (CFRuntime.c). */
+CF_PRIVATE void __CFFinchNoteAssociatedObjects(CFTypeRef cf);
+CF_PRIVATE void __CFFinchNoteWeakReference(CFTypeRef cf);
+
 /* The memory methods of a class whose instances are CF objects: CF counts
  * the references and frees the object (as __NSCFType does). */
 #define FINCH_CF_OBJECT_MEMORY \
@@ -64,6 +68,8 @@ CF_PRIVATE void __CFFinchRaise(NSString *name, const char *format, ...) __attrib
     - (BOOL)_isDeallocating { return _CFIsDeallocating((CFTypeRef)self); } \
     - (BOOL)allowsWeakReference { return !_CFIsDeallocating((CFTypeRef)self); } \
     - (BOOL)retainWeakReference { return _CFTryRetain((CFTypeRef)self) != NULL; } \
+    - (void)_noteAssociatedObjects { __CFFinchNoteAssociatedObjects((CFTypeRef)self); } \
+    - (void)_setWeaklyReferenced { __CFFinchNoteWeakReference((CFTypeRef)self); } \
     - (CFTypeID)_cfTypeID { return CFGetTypeID((CFTypeRef)self); } \
     - (void)dealloc { }
 
