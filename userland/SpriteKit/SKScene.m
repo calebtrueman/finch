@@ -121,6 +121,8 @@ double SKNow(void) { return CACurrentMediaTime(); }
 - (void)_setView:(SKView *)view { _skView = view; }
 
 /* A frame. The scene has a clock of its own, which stands still while it is paused. */
+- (double)_time { return _clock; }
+
 - (void)_updateAt:(double)time
 {
 	double passed = _started && !_resetsTime ? MAX(0, time - _last) : 0;

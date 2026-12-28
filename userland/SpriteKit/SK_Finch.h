@@ -122,6 +122,7 @@ typedef struct { float x, y; } SKVec2;
 	double _time; /* of the scene when this was last updated */
 	SKPhysicsBody *_physicsBody;
 	SKVec2 _bodyScale; /* the node's when it got the body: what the body's shape was made for */
+	NSHashTable<SKEmitterNode *> *_emitters; /* whose particles are among this node's children */
 }
 /* The node, with its branch, is in the scene, or no more: its bodies and fields go with it. */
 - (void)_entered:(SKScene *)scene;
@@ -157,6 +158,8 @@ typedef struct { float x, y; } SKVec2;
 }
 - (void)_setView:(SKView *)view;
 - (void)_updateAt:(double)time;
+/* The scene's own clock at its last frame. */
+- (double)_time;
 /* From the scene's coordinates to those of a view of a size, y upwards. */
 - (CGAffineTransform)_transformToSize:(CGSize)size;
 /* Draws the scene, with its background, to fill the pixels. */
@@ -167,6 +170,18 @@ typedef struct { float x, y; } SKVec2;
 - (void)_applyTo:(SKNode *)node;
 @end
 
+/* --- particles --- */
+
+@interface SKKeyframeSequence ()
+/* How many numbers there are: 1, 4 for a colour, or 0 for nothing. */
+- (int)_sample:(float)time into:(float[4])out;
+@end
+
+@interface SKEmitterNode ()
+/* The particles, in the coordinates of the node that they are in. */
+- (void)_addParticlesTo:(SKDrawing *)drawing transform:(CGAffineTransform)transform alpha:(float)alpha z:(double)z;
+@end
+
 /* --- physics, in SKPhysics.mm: metres inside, 150 points in one --- */
 
 #define SK_POINTS_PER_METRE 150.0f
@@ -175,6 +190,7 @@ typedef struct { float x, y; } SKVec2;
 - (void)_addBody:(SKPhysicsBody *)body;
 - (void)_removeBody:(SKPhysicsBody *)body;
 - (void)_addField:(SKFieldNode *)field;
+- (NSArray<SKFieldNode *> *)_fields;
 - (void)_removeField:(SKFieldNode *)field;
 - (void)_setBounce:(float)least; /* metres a second: what is slower stays where it falls; 1 otherwise */
 - (void)_step:(double)passed; /* seconds; as many steps of 1/120 as they come to */

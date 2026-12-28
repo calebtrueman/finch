@@ -1230,6 +1230,7 @@ JOINT(SKPhysicsJointLimit, PKPhysicsJointRope)
 {
 	if ([_fields indexOfObjectIdenticalTo:field] == NSNotFound) [_fields addObject:field];
 }
+- (NSArray<SKFieldNode *> *)_fields { return _fields; }
 - (void)_removeField:(SKFieldNode *)field { [_fields removeObjectIdenticalTo:field]; }
 
 - (void)_make:(SKPhysicsJoint *)j

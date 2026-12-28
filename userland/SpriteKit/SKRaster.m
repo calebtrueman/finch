@@ -34,6 +34,8 @@
 	alpha *= node->_alpha;
 	z += node->_zPosition;
 	[node _addTo:self transform:t alpha:alpha z:z];
+	for (SKEmitterNode *e in node->_emitters)
+		if (e->_parent) [e _addParticlesTo:self transform:t alpha:alpha z:z];
 	if ([node _drawsChildren]) return;
 	for (SKNode *child in node->_children) [self addNode:child transform:t alpha:alpha z:z];
 }

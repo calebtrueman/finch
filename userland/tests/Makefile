@@ -1390,7 +1390,7 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
-SPRITEKIT_TESTS := $(OUT)/finch-spritekit-node-test $(OUT)/finch-spritekit-action-test $(OUT)/finch-spritekit-render-test $(OUT)/finch-spritekit-scene-test $(OUT)/finch-spritekit-view-test $(OUT)/finch-spritekit-physics-test $(OUT)/finch-spritekit-joint-test $(OUT)/finch-spritekit-field-test
+SPRITEKIT_TESTS := $(OUT)/finch-spritekit-node-test $(OUT)/finch-spritekit-action-test $(OUT)/finch-spritekit-render-test $(OUT)/finch-spritekit-scene-test $(OUT)/finch-spritekit-view-test $(OUT)/finch-spritekit-physics-test $(OUT)/finch-spritekit-joint-test $(OUT)/finch-spritekit-field-test $(OUT)/finch-spritekit-emitter-test
 all: $(SPRITEKIT_TESTS)
 $(SPRITEKIT_TESTS): $(OUT)/finch-%: %.m spritekit-physics.h
 	@mkdir -p $(OUT)

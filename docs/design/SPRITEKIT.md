@@ -19,6 +19,7 @@ built in parts. The first part has what a game needs to show and move things:
   folders (`SKTexture.m`).
 - **Physics** (`SKPhysics.mm`, `SKField.m`, `SKOutline.cpp`): bodies, joints, contacts, the
   world and asking it what is where, fields, regions, and the actions on them.
+- **Particles** (`SKParticles.m`): `SKKeyframeSequence` and `SKEmitterNode`.
 
 ## A frame
 
@@ -103,16 +104,36 @@ These look like mistakes, but are what macOS does, so Finch does it too:
 - bodies that came to rest are woken in the next frame, so `resting` is true for one frame
   now and then, and a body that is told to rest in the air falls
 
+## Particles
+
+An emitter keeps its particles in an array, the oldest first, and each frame does three things:
+it moves those there are, adds those that were due since the last frame, each moved on from its
+own birth, and drops those that are over. What macOS does with them, and Finch too:
+
+- The place of a particle is that of its birth in the emitter, or in `targetNode`; its way
+  isn't turned with the emitter then. Those of one frame of an emitter that moved over
+  its target are spread along the way.
+- A sequence replaces the start, range and speed of the same thing, and is asked by the
+  part of its life that a particle has had. Splines are Hermite curves, level at both ends.
+- With a `fieldBitMask`, fields move particles of mass 1 and charge 1 instead of the emitter's
+  own acceleration, even when none reaches them. Velocity fields do nothing.
+- A particle that fades or shrinks to nothing is over, except with a `particleAction`. Those
+  actions change nothing else, and `particleRenderOrder` doesn't either: the newest is on top.
+- `advanceSimulationTime:` leaves the time of the next birth as it was, so that many small
+  advances make no particles and one large one does.
+- Random numbers are `rand()`'s in the same order, so the same seed makes the same particles.
+
 ## Compared with macOS
 
-Seven tests run on Apple's framework and on Finch's, and their output is the same:
+Eight tests run on Apple's framework and on Finch's, and their output is the same:
 `spritekit-node-test` (tree, search, geometry, hits,
 labels' frames), `spritekit-action-test` (where 70
 or so actions take a node, step by step), `spritekit-render-test` (pixels of textures made
 from nodes, all blend modes), `spritekit-scene-test` (callbacks, events, constraints,
 archives), `spritekit-physics-test` (bodies, their paths over time, contacts, questions,
-archives), `spritekit-joint-test` (each joint over a second) and `spritekit-field-test` (each
-field, regions, actions on bodies). Places and speeds are compared to a hundredth of a point,
+archives), `spritekit-joint-test` (each joint over a second), `spritekit-field-test` (each
+field, regions, actions on bodies) and `spritekit-emitter-test` (sequences, particles' places, sizes
+and colours, targets, fields on them, archives). Places and speeds are compared to a hundredth of a point,
 joints to a tenth. `spritekit-view-test` checks frames in a window with Finch's only. Archives use
 macOS's keys: a scene archived by either framework was read by the other with equal values.
 
@@ -128,6 +149,12 @@ Differences on purpose:
 - Joining bodies that aren't in a world waits until they are. Apple's crashes.
 - Changing `speed` or `paused` shifts Apple's running actions by the real clock, even if
   `SKRenderer` is given other times. Finch's go by the times given.
+- Particles go by the scene's clock too, in doubles. Apple's are born by the seconds since the
+  Mac started, as floats: after three weeks their ages come in eighths of a second, and with a
+  renderer whose times are others there are none. A paused emitter stands still and goes on from
+  there; Apple's catches up on part of it.
+- The `frame` of an emitter whose particles are in another node is where they are. Apple's takes
+  the target's coordinates for the emitter's.
 
 Not compared: how transitions and `SKSceneScaleModeAspectFit`'s bars look in a window, and
 the pixels of labels (their place was compared by hand).
@@ -148,7 +175,7 @@ example), and one from a texture is cut into other pieces (its area is within 2%
 These are left out, not stubbed, so an app that links their classes doesn't start:
 
 - drawing of bodies and fields for debugging (`showsPhysics`, `showsFields`)
-- particles (`SKEmitterNode`), tile maps, `SKTransformNode`, lights and normal maps, warps
+- tile maps, `SKTransformNode`, lights and normal maps, warps
 - custom shaders, uniforms and attributes
 - sound and video nodes, `playSoundFileNamed:`, the scene's audio engine and listener
 - 3D nodes, which need SceneKit
@@ -157,8 +184,7 @@ These are left out, not stubbed, so an app that links their classes doesn't star
 - packed atlases (`.atlasc`), atlases made at run time, and pixel formats of mutable textures
   other than 8-bit RGBA
 - `SKRenderer`'s drawing into a Metal pass
-- accessibility of nodes, `SKReferenceNode`, `SKKeyframeSequence`, and the Swift
-  overlay
+- accessibility of nodes, `SKReferenceNode`, and the Swift overlay
 
 Properties of what is missing (`shader`, `normalTexture` and so on) have no accessors, so an
 app that uses one stops there with an unrecognized selector.
