@@ -2025,6 +2025,11 @@ all: $(OUT)/finch-appleevents-build-test
 $(OUT)/finch-appleevents-build-test: appleevents-build-test.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -framework CoreServices -o $@ $<
 
+# The Speech Synthesis Manager without a voice or a sound (diff Apple's and Finch's).
+all: $(OUT)/finch-speech-synthesis-test
+$(OUT)/finch-speech-synthesis-test: speech-synthesis-test.c
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -o $@ $<
+
 # Collation keys: how they compare, beside the texts themselves (diff Apple's and Finch's).
 all: $(OUT)/finch-collation-keys-test
 $(OUT)/finch-collation-keys-test: collation-keys-test.c

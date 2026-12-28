@@ -153,6 +153,7 @@ steps=(
     "PrintCore|userland/PrintCore/build.sh"
     # ATS (font validation keys, libFontRegistry) and FontServices (libFontParser): for font managers
     "ATS|userland/ATS/build.sh"
+    "SpeechSynthesis|userland/SpeechSynthesis/build.sh"
     "SystemAdministration|userland/SystemAdministration/build.sh"
     # IconServices (private): icons for apps, files and types
     "IconServices|userland/IconServices/build.sh"

@@ -151,3 +151,11 @@ on the host; they do not prove that every call works inside the Finch guest.
 without what the options ignore, then as they are. Collation keys compare as
 the texts do; their contents are Finch's own. `finch-collation-keys-test`
 compares every pair of some forty words in seven ways with Apple's.
+
+SpeechSynthesis.framework, under ApplicationServices, has all of its calls but
+no synthesizer: Finch has no speech engine. The voice list is empty, a named
+voice is `voiceNotFound`, the default one `noSynthFound`, and so no channel is
+ever made; calls on one say `paramErr`, macOS's answer for a channel that
+isn't there. `finch-speech-synthesis-test` compares this and the constants
+with Apple's without making a sound. What works only with a voice (speaking,
+phonemes, dictionaries, properties) is open until there is an engine.

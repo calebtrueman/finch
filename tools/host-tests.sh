@@ -104,7 +104,7 @@ COMPARE=(
     "swiftui-accessibility-test|" "swiftui-tables-test|"
     "appkit-misc2-test|" "forward-test|" "runtime-test|"
     # hid-test: the VM runs the last one listed (it has other devices than this Mac).
-    "daemon-test|" "carbon-events-test|" "hitoolbox-test|" "hishape-test|" "carbon-theme-test|" "hid-test|devices" "hid-test|" "appleevents-test|" "appleevents-build-test|" "collation-keys-test|"
+    "daemon-test|" "carbon-events-test|" "hitoolbox-test|" "hishape-test|" "carbon-theme-test|" "hid-test|devices" "hid-test|" "appleevents-test|" "appleevents-build-test|" "collation-keys-test|" "speech-synthesis-test|"
     "iokit-test|" "pdfkit-test|" "pdfkit-annotations-test|" "pdfkit-text-test|" "pdfkit-view-test|" "avkit-test|" "intents-test|" "gamecontroller-test|" "gamepads-test|" "vision-test|" "cloudkit-test|"
     "iokit-test|" "pdfkit-test|" "avkit-test|" "videoplayer-test|" "intents-test|" "gamecontroller-test|" "gamepads-test|" "vision-test|" "cloudkit-test|"
     "coreml-models-test|${B}/coreml-models" "coreml-overlay-test|${B}/coreml-models" "coreml-test|${B}/coreml-models"
