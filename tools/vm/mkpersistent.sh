@@ -114,6 +114,8 @@ ln -s rw/root "${mnt}/private/var/root"
     || die "the VM image's /Library holds files; the data volume's would hide them"
 rm -rf "${mnt}/Library"
 ln -s private/var/rw/Library "${mnt}/Library"
+# hdiutil leaves the link for per-user temporary and cache folders (mkramdisk.sh) out of its copy.
+[[ -L "${mnt}/private/var/folders" ]] || ln -s tmp/folders "${mnt}/private/var/folders"
 python3 "${FINCH_ROOT}/tools/vm/image-owners.py" "${mnt}"
 hdiutil detach "${mnt}" >/dev/null
 rmdir "${mnt}"
