@@ -26,6 +26,7 @@ struct OpaqueAudioFileID {
     AudioFile_WriteProc write;
     AudioFile_GetSizeProc getSize;
     AudioFile_SetSizeProc setSize;
+    bool soundless; /* no chunk with sound: a file of nothing, but a stream's may still come */
     bool writable, creating, deferSizes, dirty, packetsWritten;
     bool unaligned; /* no filler before the audio */
     AudioStreamBasicDescription format;

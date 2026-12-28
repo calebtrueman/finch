@@ -54,7 +54,7 @@ typedef struct {
    iTunes item. */
 @interface AVFMetadataEntry : NSObject {
 @public
-    NSString *keySpace;    /* "udta", "mdta", "itsk" */
+    NSString *keySpace;    /* "udta", "uiso", "mdta", "itsk" */
     id key;                /* NSNumber of the four-character code, or an NSString key */
     id value;              /* NSString, NSData, NSNumber */
     NSString *dataType;    /* a CoreMedia metadata base data type, or nil */
@@ -102,6 +102,8 @@ typedef struct {
     CMTime grown;          /* how long the last edit (or the track, without any) lasts with the movie's fragments; else invalid */
     CMTime grownMedia;     /* and the same in the media's scale */
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
+    BOOL hasUserData;      /* there is a box of user data, perhaps with nothing in it */
+    BOOL unknownSound;     /* described as only QuickTime files may: the track is left out */
     NSMutableArray<NSString *> *trackAssociationTypes;
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *trackReferences;
     BOOL selfContained;
@@ -122,7 +124,9 @@ typedef struct {
     CGAffineTransform matrix;
     NSMutableArray<AVFTrack *> *tracks;
     NSMutableArray<AVFMetadataEntry *> *userData, *metadata;
+    BOOL hasUserData;      /* there is a box of user data, perhaps with nothing in it */
     BOOL soundFile;        /* not a movie: a file of sound (AVFSoundFile.m) */
+    BOOL tagged;           /* which has an ID3 tag */
     BOOL precise;          /* and its times are exact */
     BOOL takesFragments;   /* it says there may be some ('mvex') */
     uint32_t fragments;    /* and how many were read */

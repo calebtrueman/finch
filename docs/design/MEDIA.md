@@ -355,6 +355,14 @@ before the sound) and in M4A and M4B files while they are made, there with artwo
 Different on purpose: a tag's frames with a group or a length of their own are read right
 (macOS takes those bytes for text). `audiofile-tags-test` (884 lines) compares the rest.
 
+AVFoundation tells the same as metadata items: every frame of an ID3 tag, version 2.2's under their
+own names, and what the info dictionary has for other sound files. Movies' user data is read in both
+forms: QuickTime's texts (in the Macintosh encodings that CoreFoundation has) and ISO's and 3GPP's
+(titles, authors, places, years, ratings). iTunes' items come first, then user data, then QuickTime's
+metadata. In an MPEG-4 file a track whose sound is described as only QuickTime does it is left out,
+as on macOS. `avmetadata-files-test` (788 lines) compares it with files made byte by byte. Not read:
+texts in the Japanese, Korean, Chinese, Hebrew and Arabic Macintosh encodings.
+
 ## 2026-12-27: Ogg files
 
 macOS 26.4 opens Ogg files of Vorbis, Opus (mapping family 0: one or two channels) and FLAC, so Finch reads those

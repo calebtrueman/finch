@@ -13,6 +13,7 @@
  */
 #import "AVFMovie.h"
 #import "AVFInternal.h"
+#include "../AudioToolbox/ID3Names.h"
 #include <AudioToolbox/AudioToolbox.h>
 
 /* (AudioToolbox's, for this) */
@@ -104,7 +105,8 @@ id3_text(int encoding, const uint8_t **p, const uint8_t *end)
             at++;
         *p = MIN(at + 1, end);
     }
-    NSStringEncoding e = encoding == 0 ? NSISOLatin1StringEncoding : encoding == 1 ? NSUTF16StringEncoding
+    BOOL marked = at - start >= 2 && ((start[0] == 0xfe && start[1] == 0xff) || (start[0] == 0xff && start[1] == 0xfe));
+    NSStringEncoding e = encoding == 0 ? NSISOLatin1StringEncoding : encoding == 1 ? (marked ? NSUTF16StringEncoding : NSUTF16LittleEndianStringEncoding)
                        : encoding == 2 ? NSUTF16BigEndianStringEncoding : NSUTF8StringEncoding;
     return [[NSString alloc] initWithBytes:start length:(NSUInteger)(at - start) encoding:e] ?: @"";
 }
@@ -112,53 +114,101 @@ id3_text(int encoding, const uint8_t **p, const uint8_t *end)
 static NSString *
 picture_kind(uint8_t kind)
 {
-    static const char *const names[] = {"Other", "32x32 pixels 'file icon' (PNG only)", "Other file icon", "Cover (front)", "Cover (back)", "Leaflet page",
-                                        "Media (e.g. label side of CD)", "Lead artist/lead performer/soloist", "Artist/performer", "Conductor",
-                                        "Band/Orchestra", "Composer", "Lyricist/text writer", "Recording Location", "During recording",
-                                        "During performance", "Movie/video screen capture", "A bright coloured fish", "Illustration",
-                                        "Band/artist logotype", "Publisher/Studio logotype"};
-    return kind < sizeof names / sizeof *names ? @(names[kind]) : @"Other";
+    return @(finch_id3_pictures[kind < sizeof finch_id3_pictures / sizeof *finch_id3_pictures ? kind : 0]);
 }
 
-/* "(17)" and "17" are numbers in ID3's list of genres. */
+/* "(17)" and "(17)Mine" are numbers in ID3's list of genres; other names in brackets are none (nil). */
 static NSString *
 genre(NSString *text)
 {
-    static NSArray *names;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        names = [@"Blues,Classic Rock,Country,Dance,Disco,Funk,Grunge,Hip-Hop,Jazz,Metal,New Age,Oldies,Other,Pop,R&B,Rap,Reggae,Rock,Techno,"
-                 @"Industrial,Alternative,Ska,Death Metal,Pranks,Soundtrack,Euro-Techno,Ambient,Trip-Hop,Vocal,Jazz+Funk,Fusion,Trance,Classical,"
-                 @"Instrumental,Acid,House,Game,Sound Clip,Gospel,Noise,AlternRock,Bass,Soul,Punk,Space,Meditative,Instrumental Pop,"
-                 @"Instrumental Rock,Ethnic,Gothic,Darkwave,Techno-Industrial,Electronic,Pop-Folk,Eurodance,Dream,Southern Rock,Comedy,Cult,"
-                 @"Gangsta,Top 40,Christian Rap,Pop/Funk,Jungle,Native American,Cabaret,New Wave,Psychadelic,Rave,Showtunes,Trailer,Lo-Fi,Tribal,"
-                 @"Acid Punk,Acid Jazz,Polka,Retro,Musical,Rock & Roll,Hard Rock" componentsSeparatedByString:@","];
-    });
-    NSString *digits = text;
-    if ([text hasPrefix:@"("] && [text hasSuffix:@")"])
-        digits = [text substringWithRange:NSMakeRange(1, text.length - 2)];
-    if (digits.length && digits.length < 4 && [digits rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound &&
-        (NSUInteger)digits.integerValue < names.count)
-        return names[(NSUInteger)digits.integerValue];
-    return text;
+    const char *p = text.UTF8String;
+    if (!p || *p != '(')
+        return text;
+    while (*p == '(')
+        p++;
+    unsigned long number = isdigit((unsigned char)*p) ? strtoul(p, NULL, 10) : ULONG_MAX;
+    return number < sizeof finch_id3_genres / sizeof *finch_id3_genres ? @(finch_id3_genres[number]) : nil;
+}
+
+/* The zeros that keep a tag from looking like sound are taken out: 0xFF 0 is 0xFF. */
+static NSData *
+synchronised(const uint8_t *p, size_t n)
+{
+    NSMutableData *out = [NSMutableData dataWithLength:n];
+    uint8_t *o = out.mutableBytes;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        o[k++] = p[i];
+        if (p[i] == 0xff && i + 1 < n && !p[i + 1])
+            i++;
+    }
+    out.length = k;
+    return out;
+}
+
+/* Version 1's 128 bytes. */
+static void
+read_old_id3(const uint8_t *b, NSMutableArray<AVFMetadataEntry *> *out)
+{
+    static const struct {
+        const char *key;
+        uint8_t at, size;
+    } parts[] = {{"TIT2", 3, 30}, {"TPE1", 33, 30}, {"TALB", 63, 30}, {"TYER", 93, 4}, {"COMM", 97, 30}};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        size_t n = 0;
+        while (n < parts[i].size && b[parts[i].at + n])
+            n++;
+        while (n && b[parts[i].at + n - 1] == ' ')
+            n--;
+        if (!n)
+            continue;
+        AVFMetadataEntry *e = entry_of(AVMetadataKeySpaceID3, @(parts[i].key),
+                                       [[NSString alloc] initWithBytes:b + parts[i].at length:n encoding:NSISOLatin1StringEncoding]);
+        if (parts[i].at == 97) {
+            e->extra = @{AVMetadataExtraAttributeInfoKey : @""};
+            e->language = @"en";
+        }
+        [out addObject:e];
+    }
+    if (b[127] < sizeof finch_id3_genres / sizeof *finch_id3_genres)
+        [out addObject:entry_of(AVMetadataKeySpaceID3, @"TCON", @(finch_id3_genres[b[127]]))];
+    if (!b[125] && b[126])
+        [out addObject:entry_of(AVMetadataKeySpaceID3, @"TRCK", [NSString stringWithFormat:@"%d", b[126]])];
+}
+
+/* A frame's name, in version 2.2 of three letters. */
+static BOOL
+is(const char *key, const char *name)
+{
+    static const char *const olds[][2] = {{"TXXX", "TXX"}, {"WXXX", "WXX"}, {"TCON", "TCO"}, {"COMM", "COM"}, {"USLT", "ULT"}, {"APIC", "PIC"}, {"GEOB", "GEO"}};
+    for (size_t i = 0; !key[3] && i < sizeof olds / sizeof *olds; i++)
+        if (!strcmp(name, olds[i][0]))
+            name = olds[i][1];
+    return !strcmp(key, name);
 }
 
 /* An ID3v2 tag's frames: texts, comments and lyrics, links and pictures; others as their bytes. */
-static void
+static BOOL
 read_id3(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
 {
     const uint8_t *b = data.bytes;
-    if (data.length < 10 || memcmp(b, "ID3", 3) || b[3] < 2 || b[3] > 4 || b[5] & 0x80) /* (nor tags with all their zeros marked) */
-        return;
-    int version = b[3];
+    if (data.length == 128 && !memcmp(b, "TAG", 3)) {
+        read_old_id3(b, out);
+        return YES;
+    }
+    if (data.length < 10 || memcmp(b, "ID3", 3) || b[3] < 2)
+        return NO;
+    int version = b[3] > 4 ? 3 : b[3];
     const uint8_t *p = b + 10, *end = p + MIN(sevens(b + 6), data.length - 10);
+    NSData *whole = nil;
+    if (b[5] & 0x80 && version < 4) {
+        whole = synchronised(p, (size_t)(end - p));
+        p = whole.bytes;
+        end = p + whole.length;
+    }
     if (version > 2 && b[5] & 0x40 && end - p >= 4)
         p += MIN((size_t)(end - p), version == 3 ? be32(p) + 4 : sevens(p));
     size_t head = version == 2 ? 6 : 10;
-    static const char *const olds[][2] = {{"TT2", "TIT2"}, {"TP1", "TPE1"}, {"TP2", "TPE2"}, {"TAL", "TALB"}, {"TYE", "TYER"}, {"TRK", "TRCK"},
-                                          {"TPA", "TPOS"}, {"TCO", "TCON"}, {"TCM", "TCOM"}, {"COM", "COMM"}, {"PIC", "APIC"}, {"TEN", "TENC"},
-                                          {"TSS", "TSSE"}, {"TBP", "TBPM"}, {"TCR", "TCOP"}, {"ULT", "USLT"}, {"TXX", "TXXX"}, {"WXX", "WXXX"},
-                                          {"TT1", "TIT1"}, {"TT3", "TIT3"}, {"TLE", "TLEN"}, {"TLA", "TLAN"}, {"TPB", "TPUB"}, {"TCP", "TCMP"}};
     while ((size_t)(end - p) > head && *p) {
         char key[5] = {0};
         memcpy(key, p, version == 2 ? 3 : 4);
@@ -169,40 +219,45 @@ read_id3(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
             break;
         const uint8_t *f = p, *stop = p + size;
         p = stop;
-        if (version == 2)
-            for (size_t i = 0; i < sizeof olds / sizeof *olds; i++)
-                if (!strcmp(key, olds[i][0]))
-                    strcpy(key, olds[i][1]);
         if (!size || (version > 2 && flags & (version == 3 ? 0xC0 : 0x0C))) /* (compressed or encrypted) */
             continue;
-        if (version == 4 && flags & 1 && size > 4)
+        if (version > 2 && flags & (version == 3 ? 0x20 : 0x40) && f < stop) /* (its group) */
+            f++;
+        if (version == 4 && flags & 1 && stop - f > 4)
             f += 4;
+        NSData *part = nil;
+        if (version == 4 && (flags & 2 || b[5] & 0x80)) {
+            part = synchronised(f, (size_t)(stop - f));
+            f = part.bytes;
+            stop = f + part.length;
+        }
+        if (f >= stop)
+            continue;
         NSString *name = [[NSString alloc] initWithCString:key encoding:NSISOLatin1StringEncoding];
         AVFMetadataEntry *e = entry_of(AVMetadataKeySpaceID3, name, nil);
         int encoding = *f;
-        if (!strcmp(key, "TXXX") || !strcmp(key, "WXXX")) {
+        if (is(key, "TXXX") || is(key, "WXXX")) {
             f++;
             e->extra = @{AVMetadataExtraAttributeInfoKey : id3_text(encoding, &f, stop)};
             e->value = id3_text(key[0] == 'W' ? 0 : encoding, &f, stop);
         } else if (key[0] == 'T') {
             f++;
             NSString *text = id3_text(encoding, &f, stop);
-            e->value = !strcmp(key, "TCON") ? genre(text) : text;
+            e->value = is(key, "TCON") && encoding != 1 && encoding != 2 ? genre(text) : text;
         } else if (key[0] == 'W') {
             e->value = id3_text(0, &f, stop);
-        } else if ((!strcmp(key, "COMM") || !strcmp(key, "USLT")) && size > 4) {
+        } else if ((is(key, "COMM") || is(key, "USLT")) && stop - f > 4) {
             char language[4] = {(char)f[1], (char)f[2], (char)f[3], 0};
             f += 4;
             e->extra = @{AVMetadataExtraAttributeInfoKey : id3_text(encoding, &f, stop)};
             e->value = id3_text(encoding, &f, stop);
             NSString *code = [[NSString alloc] initWithCString:language encoding:NSASCIIStringEncoding];
             e->language = code.length == 3 && ![code isEqualToString:@"XXX"] ? [NSLocale canonicalLanguageIdentifierFromString:code] : nil;
-        } else if (!strcmp(key, "APIC")) {
+        } else if (is(key, "APIC")) {
             f++;
             NSString *kind;
             if (version == 2) {
-                NSString *three = stop - f > 3 ? [[NSString alloc] initWithBytes:f length:3 encoding:NSASCIIStringEncoding] : nil;
-                kind = [three isEqualToString:@"PNG"] ? @"image/png" : @"image/jpeg";
+                kind = [[NSString alloc] initWithBytes:f length:(NSUInteger)MIN(3, stop - f) encoding:NSISOLatin1StringEncoding];
                 f = MIN(f + 3, stop);
             } else {
                 kind = id3_text(0, &f, stop);
@@ -211,14 +266,29 @@ read_id3(NSData *data, NSMutableArray<AVFMetadataEntry *> *out)
                 continue;
             NSString *role = picture_kind(*f++), *info = id3_text(encoding, &f, stop);
             e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
-            e->dataType = [kind hasSuffix:@"png"] ? (__bridge NSString *)kCMMetadataBaseDataType_PNG : (__bridge NSString *)kCMMetadataBaseDataType_JPEG;
+            NSString *form = kind.lowercaseString;
+            e->dataType = (__bridge NSString *)([form hasSuffix:@"png"]   ? kCMMetadataBaseDataType_PNG
+                                                : [form hasSuffix:@"gif"] ? kCMMetadataBaseDataType_GIF
+                                                                          : kCMMetadataBaseDataType_JPEG);
             e->extra = @{@"dataType" : kind, @"dataTypeNamespace" : @"org.iana.media-type", AVMetadataExtraAttributeInfoKey : info, @"pictureType" : role};
+        } else if (is(key, "GEOB")) {
+            f++;
+            NSString *kind = id3_text(0, &f, stop), *file = id3_text(encoding, &f, stop), *info = id3_text(encoding, &f, stop);
+            if (f >= stop)
+                continue;
+            e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
+            e->extra = @{@"dataType" : kind, @"dataTypeNamespace" : @"org.iana.media-type", AVMetadataExtraAttributeInfoKey : info, @"name" : file};
+        } else if (!strcmp(key, "PRIV")) {
+            NSString *owner = id3_text(0, &f, stop);
+            e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
+            e->extra = @{AVMetadataExtraAttributeInfoKey : owner};
         } else {
             e->value = [NSData dataWithBytes:f length:(NSUInteger)(stop - f)];
         }
         if (e->value)
             [out addObject:e];
     }
+    return YES;
 }
 
 static uint32_t
@@ -462,8 +532,11 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     } else if (type == kAudioFileFLACType) {
         read_flac_comments(data, m->metadata);
     } else {
-        read_id3(data, m->metadata);
-        if (!m->metadata.count && m->precise)
+        SInt64 tagAt = -1;
+        size = sizeof tagAt;
+        if (AudioFileGetProperty(file, kAudioFilePropertyID3TagOffset, &size, &tagAt) == noErr && tagAt >= 0 && (uint64_t)tagAt < data.length)
+            m->tagged = read_id3([data subdataWithRange:NSMakeRange((NSUInteger)tagAt, data.length - (NSUInteger)tagAt)], m->metadata);
+        if (!m->tagged && m->precise)
             read_info(file, m->metadata);
     }
     AudioFileClose(file);

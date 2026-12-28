@@ -204,48 +204,157 @@ AVFKeyString(FourCharCode key)
 
 #pragma mark - User data and metadata
 
+/* A text whose bytes are UTF-8, or UTF-16 with its byte order mark; *kind is user data's number for which. */
+static NSString *
+unicode_text(const uint8_t *p, size_t n, uint32_t *kind)
+{
+    if (n >= 2 && ((p[0] == 0xFE && p[1] == 0xFF) || (p[0] == 0xFF && p[1] == 0xFE))) {
+        *kind = 3;
+        return [[NSString alloc] initWithBytes:p length:n & ~(size_t)1 encoding:NSUTF16StringEncoding];
+    }
+    *kind = 2;
+    return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
+}
+
+/* The size of a text up to its zero, which must be there: *after is what follows it. */
+static BOOL
+ended_text(const uint8_t *p, size_t n, size_t *size, size_t *after)
+{
+    BOOL wide = n >= 2 && ((p[0] == 0xFE && p[1] == 0xFF) || (p[0] == 0xFF && p[1] == 0xFE));
+    for (size_t i = 0; i + (wide ? 1 : 0) < n; i += wide ? 2 : 1)
+        if (!p[i] && (!wide || !p[i + 1])) {
+            *size = i;
+            *after = i + (wide ? 2 : 1);
+            return YES;
+        }
+    return NO;
+}
+
+/* The Macintosh encoding of a language's texts. */
+static CFStringEncoding
+mac_encoding(uint32_t language)
+{
+    switch (language) {
+    case 11: return kCFStringEncodingMacJapanese;
+    case 19: return kCFStringEncodingMacChineseTrad;
+    case 23: return kCFStringEncodingMacKorean;
+    case 33: return kCFStringEncodingMacChineseSimp;
+    case 12: return kCFStringEncodingMacArabic;
+    case 10: return kCFStringEncodingMacHebrew;
+    case 32: return kCFStringEncodingMacCyrillic;
+    default: return kCFStringEncodingMacRoman;
+    }
+}
+
+static AVFMetadataEntry *
+user_entry(BOOL quickTime, uint32_t type, id value, uint32_t kind)
+{
+    AVFMetadataEntry *e = [AVFMetadataEntry new];
+    e->keySpace = quickTime ? @"udta" : @"uiso";
+    e->key = @((int32_t)type);
+    e->value = value;
+    e->dataType = kind == 0 ? (__bridge NSString *)kCMMetadataBaseDataType_RawData
+                : kind == 2 ? (__bridge NSString *)kCMMetadataBaseDataType_UTF8
+                : kind == 3 ? (__bridge NSString *)kCMMetadataBaseDataType_UTF16
+                            : nil;
+    e->extra = @{@"dataType" : @(kind), @"dataTypeNamespace" : @"com.apple.quicktime.udta"};
+    return e;
+}
+
+/* ISO's and 3GPP's texts: a version and flags, the language, the text and its zero. */
+static AVFMetadataEntry *
+language_text(BOOL quickTime, uint32_t type, Span body)
+{
+    size_t size, after;
+    uint32_t kind;
+    if (body.n < 7 || body.p[body.n - 1] || !ended_text(body.p + 6, body.n - 6, &size, &after))
+        return nil;
+    if (body.p[6] < 0xFE) /* (zeros within it are its own) */
+        size = body.n - 7;
+    uint32_t language = be16(body.p + 4);
+    NSString *text = unicode_text(body.p + 6, size, &kind);
+    if (!text || language < 0x400)
+        return nil;
+    AVFMetadataEntry *e = user_entry(quickTime, type, text, kind);
+    e->language = text_language(language);
+    return e;
+}
+
+/* 3GPP's place: a name, its role, longitude, latitude and altitude, told as ISO 6709 has them. */
+static AVFMetadataEntry *
+place(Span body)
+{
+    size_t size, after;
+    if (body.n < 7 || !ended_text(body.p + 6, body.n - 6, &size, &after) || body.n - 6 - after < 13)
+        return nil;
+    const uint8_t *at = body.p + 6 + after + 1;
+    double where[3];
+    for (int i = 0; i < 3; i++)
+        where[i] = (int32_t)be32(at + i * 4) / 65536.0;
+    AVFMetadataEntry *e = user_entry(NO, 'loci', [NSString stringWithFormat:@"%+08.4f%+09.4f%+08.3f/", where[1], where[0], where[2]], 2);
+    e->language = text_language(be16(body.p + 4));
+    return e;
+}
+
 static void
-read_udta(Span s, NSMutableArray<AVFMetadataEntry *> *out)
+read_udta(Span s, BOOL quickTime, NSMutableArray<AVFMetadataEntry *> *out)
 {
     uint32_t type;
     Span body;
     while (next_box(&s, &type, &body)) {
-        if (type == 'meta')
+        if (type == 'meta' || type == 'free' || type == 'skip' || !body.n)
             continue;
-        if ((type >> 24) == 0xA9) {
+        if (quickTime && (type >> 24) == 0xA9) {
             /* international text: length, language, then the text, perhaps more than once */
             Span t = body;
             while (t.n >= 4) {
-                uint32_t len = be16(t.p), lang = be16(t.p + 2);
+                uint32_t len = be16(t.p), lang = be16(t.p + 2), kind = 1;
                 if (4 + len > t.n)
                     break;
-                AVFMetadataEntry *e = [AVFMetadataEntry new];
-                e->keySpace = @"udta";
-                e->key = @((int32_t)type);
-                e->value = [[NSString alloc] initWithBytes:t.p + 4 length:len encoding:NSUTF8StringEncoding]
-                               ?: [[NSString alloc] initWithBytes:t.p + 4 length:len encoding:NSMacOSRomanStringEncoding];
-                e->language = text_language(lang);
-                e->dataType = lang < 0x400 || lang == 0x7FFF ? nil : (__bridge NSString *)kCMMetadataBaseDataType_UTF8;
-                [out addObject:e];
+                NSString *text = lang < 0x400 || lang == 0x7FFF
+                    ? CFBridgingRelease(CFStringCreateWithBytes(NULL, t.p + 4, (CFIndex)len, mac_encoding(lang), false))
+                    : unicode_text(t.p + 4, len, &kind);
+                if (text) {
+                    AVFMetadataEntry *e = user_entry(YES, type, text, kind);
+                    e->language = text_language(lang);
+                    [out addObject:e];
+                }
                 t.p += 4 + len;
                 t.n -= 4 + len;
             }
-        } else if (type != 'free' && type != 'skip' && type != 'hnti' && type != 'hinf') {
-            AVFMetadataEntry *e = [AVFMetadataEntry new];
-            e->keySpace = @"udta";
-            e->key = @((int32_t)type);
-            e->value = [NSData dataWithBytes:body.p length:body.n];
-            if (type == 'tnam' && body.n >= 6) { /* a full box: the language, then the text and a zero */
-                const char *text = (const char *)body.p + 6;
-                e->value = [[NSString alloc] initWithBytes:text length:strnlen(text, body.n - 6) encoding:NSUTF8StringEncoding] ?: e->value;
-                e->language = text_language(be16(body.p + 4));
-                e->dataType = (__bridge NSString *)kCMMetadataBaseDataType_UTF8;
-            } else if (type == 'tagc' || type == 'name') {
-                e->value = [[NSString alloc] initWithData:e->value encoding:NSUTF8StringEncoding] ?: e->value;
-                e->dataType = (__bridge NSString *)kCMMetadataBaseDataType_RawData;
-            }
-            [out addObject:e];
+            continue;
         }
+        AVFMetadataEntry *e = nil;
+        NSData *raw = [NSData dataWithBytes:body.p length:body.n];
+        if (type == 'tnam') {
+            e = language_text(quickTime, type, body);
+        } else if (type == 'tagc' || (type == 'name' && quickTime) || (type == 'date' && !quickTime)) {
+            NSString *text = [[NSString alloc] initWithBytes:body.p length:body.n encoding:NSUTF8StringEncoding];
+            e = user_entry(quickTime, type, text ?: raw, 0);
+        } else if (quickTime) {
+            e = user_entry(YES, type, raw, 0);
+        } else {
+            switch (type) {
+            case 'titl': case 'auth': case 'cprt': case 'dscp': case 'gnre': case 'perf': case 'coll':
+                e = language_text(NO, type, body);
+                break;
+            case 'loci':
+                e = place(body);
+                break;
+            case 'yrrc':
+                e = body.n == 6 ? user_entry(NO, type, @(be16(body.p + 4)), 0) : nil;
+                break;
+            case 'urat':
+                e = body.n >= 8 ? user_entry(NO, type, @(body.p[7]), 0) : nil;
+                break;
+            case 'thmb': /* (macOS doesn't tell of it) */
+                break;
+            default:
+                e = user_entry(NO, type, raw, 0);
+            }
+        }
+        if (e)
+            [out addObject:e];
     }
 }
 
@@ -368,8 +477,15 @@ read_meta(Span m, NSMutableArray<AVFMetadataEntry *> *out)
                     e->keySpace = @"itlk";
                     e->key = [NSString stringWithFormat:@"%@.%@", mean, name];
                 }
-                if (data.n >= 4)
-                    e->extra = @{@"dataType" : @(be32(data.p) & 0xFFFFFF), @"dataTypeNamespace" : @"com.apple.itunes"};
+                if (data.n >= 4) {
+                    uint32_t kind = be32(data.p) & 0xFFFFFF;
+                    NSMutableDictionary *extra = [@{@"dataType" : @(kind), @"dataTypeNamespace" : @"com.apple.itunes"} mutableCopy];
+                    if (kind == 21 || kind == 22)
+                        extra[@"dataLength"] = @(data.n - 8);
+                    e->extra = extra;
+                }
+                if (data.n <= 8) /* (nothing) */
+                    continue;
             }
             if (e->value)
                 [out addObject:e];
@@ -400,6 +516,11 @@ read_sample_table(AVFTrack *t, Span stbl, bool quickTime, const uint16_t *files,
             if (size < 8 || size > s.n)
                 break;
             FourCharCode codec = be32(s.p + 4);
+            /* (QuickTime's own version of a sound description isn't read in an MPEG-4 file, but for what those may have) */
+            if (t->handler == 'soun' && !quickTime && size >= 18 && be16(s.p + 16) == 2 && codec != 'mp4a' && codec != 'alac') {
+                t->unknownSound = YES;
+                return;
+            }
             CMFormatDescriptionRef fd = NULL;
             if (t->handler == 'vide') {
                 CMVideoFormatDescriptionCreateFromBigEndianImageDescriptionData(
@@ -723,8 +844,10 @@ read_track(Span trak, bool quickTime, NSURL *url)
     }
     if (find_box(trak, 'meta', &tmeta))
         read_meta(tmeta, t->metadata);
-    if (find_box(trak, 'udta', &udta))
-        read_udta(udta, t->userData);
+    if (find_box(trak, 'udta', &udta)) {
+        t->hasUserData = YES;
+        read_udta(udta, quickTime, t->userData);
+    }
     return t;
 }
 
@@ -1114,11 +1237,12 @@ read_gapless(AVFMovie *m, AVFTrack *t)
     while (next_box(&s, &type, &body))
         if (type == 'trak') {
             AVFTrack *t = read_track(body, m->quickTime, url);
-            if (t)
+            if (t && !t->unknownSound)
                 [m->tracks addObject:t];
         }
     if (find_box(moov, 'udta', &udta)) {
-        read_udta(udta, m->userData);
+        m->hasUserData = YES;
+        read_udta(udta, m->quickTime, m->userData);
         Span umeta;
         if (find_box(udta, 'meta', &umeta))
             read_meta(umeta, m->metadata);

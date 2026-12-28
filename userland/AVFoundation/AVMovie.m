@@ -194,39 +194,19 @@
 {
     if (!_fparsedMovie)
         return @[];
-    NSMutableArray *items = [NSMutableArray array];
-    for (AVFMetadataEntry *entry in _fparsedMovie->userData)
-        [items addObject:[AVMetadataItem _finchItemWithEntry:entry]];
-    for (AVFMetadataEntry *entry in _fparsedMovie->metadata)
-        [items addObject:[AVMetadataItem _finchItemWithEntry:entry]];
-    return items;
+    return AVFMetadataItems(_fparsedMovie->metadata, _fparsedMovie->userData);
 }
 
 - (NSArray<AVMetadataFormat> *)availableMetadataFormats
 {
     if (!_fparsedMovie)
         return @[];
-    NSMutableArray *formats = [NSMutableArray array];
-    if (_fparsedMovie->userData.count)
-        [formats addObject:AVMetadataFormatQuickTimeUserData];
-    for (AVFMetadataEntry *entry in _fparsedMovie->metadata) {
-        NSString *format = [entry->keySpace isEqualToString:@"mdta"] ? AVMetadataFormatQuickTimeMetadata : AVMetadataFormatiTunesMetadata;
-        if (![formats containsObject:format])
-            [formats addObject:format];
-    }
-    return formats;
+    return AVFMetadataFormats(_fparsedMovie->hasUserData, _fparsedMovie->quickTime, _fparsedMovie->metadata);
 }
 
 - (NSArray<AVMetadataItem *> *)metadataForFormat:(AVMetadataFormat)format
 {
-    NSString *space = [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? AVMetadataKeySpaceQuickTimeUserData
-                      : [format isEqualToString:AVMetadataFormatQuickTimeMetadata] ? AVMetadataKeySpaceQuickTimeMetadata
-                      : [format isEqualToString:AVMetadataFormatiTunesMetadata] ? AVMetadataKeySpaceiTunes : nil;
-    NSMutableArray *items = [NSMutableArray array];
-    for (AVMetadataItem *item in self.metadata)
-        if ([item.keySpace isEqualToString:space])
-            [items addObject:item];
-    return items;
+    return AVFMetadataOfFormat(self.metadata, format);
 }
 
 - (NSArray<AVMetadataItem *> *)commonMetadata { return AVFCommonMetadata(self.metadata); }

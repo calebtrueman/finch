@@ -197,6 +197,7 @@ const AVFIdentifierInfo AVFIdentifierTable[] = {
     {"id3/TYER", "org.id3", NULL, 1415136594u, NULL},
     {"uiso/ades", "uiso", NULL, 1633969523u, "accessibilityDescription"},
     {"uiso/date", "uiso", NULL, 1684108389u, "creationDate"},
+    {"uiso/tnam", "uiso", NULL, 1953390957u, "title"},
     {"uiso/tagc", "uiso", NULL, 1952540515u, NULL},
     {"itsk/akID", "itsk", NULL, 1634421060u, NULL},
     {"itsk/%A9cak", "itsk", NULL, 2841862507u, NULL},

@@ -2021,6 +2021,11 @@ $(OUT)/finch-avtimed-metadata-test: avtimed-metadata-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreGraphics -framework Foundation
 
+all: $(OUT)/finch-avmetadata-files-test
+$(OUT)/finch-avmetadata-files-test: avmetadata-files-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreGraphics -framework Foundation
+
 all: $(OUT)/finch-ogg-test
 $(OUT)/finch-ogg-test: ogg-test.m ogg-samples.h
 	@mkdir -p $(OUT)

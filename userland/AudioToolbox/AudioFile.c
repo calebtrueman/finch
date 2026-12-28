@@ -318,7 +318,8 @@ wave_parse(AudioFileID f)
         if (haveData && haveFormat && at > size)
             break;
     }
-    return haveFormat && haveData ? noErr : kAudioFileInvalidFileError;
+    f->soundless = haveFormat && !haveData && !f->writable;
+    return haveFormat && (haveData || f->soundless) ? noErr : kAudioFileInvalidFileError;
 }
 
 /* --- AIFF and AIFC --- */
@@ -564,7 +565,8 @@ aiff_parse(AudioFileID f)
         }
         at += 8 + (SInt64)len + (len & 1);
     }
-    return haveFormat && haveData ? noErr : kAudioFileInvalidFileError;
+    f->soundless = haveFormat && !haveData && !f->writable;
+    return haveFormat && (haveData || f->soundless) ? noErr : kAudioFileInvalidFileError;
 }
 
 /* --- CAF --- */
@@ -1210,6 +1212,10 @@ stream_parse_open(struct OpaqueAudioFileStreamID *stream, bool flush)
     AudioFileID file = NULL;
     OSStatus status = AudioFileOpenWithCallbacks(stream, stream_read, NULL, stream_size, NULL,
         stream->typeHint, &file);
+    if (!status && file->soundless) { /* (its sound is still to come) */
+        AudioFileClose(file);
+        status = kAudioFileInvalidFileError;
+    }
     if (!status) {
         stream->file = file;
         return noErr;

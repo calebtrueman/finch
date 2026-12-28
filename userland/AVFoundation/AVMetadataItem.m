@@ -37,6 +37,13 @@ code_key_space(NSString *keySpace)
            [keySpace isEqualToString:AVMetadataKeySpaceiTunes] || [keySpace isEqualToString:AVMetadataKeySpaceID3];
 }
 
+/* A frame's name in ID3 2.2, which no identifier stands for. */
+static BOOL
+old_id3_key(id key, NSString *keySpace)
+{
+    return [keySpace isEqualToString:AVMetadataKeySpaceID3] && [key isKindOfClass:[NSString class]] && [key length] == 3;
+}
+
 /* What isn't at home in a URL's path as %XX, in Mac Roman. */
 static NSString *
 escaped(NSString *text)
@@ -91,6 +98,28 @@ AVFCommonKeyFor(id key, NSString *keySpace)
         return nil;
     if ([keySpace isEqualToString:AVMetadataKeySpaceCommon])
         return [key description];
+    static NSDictionary *info, *olds;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        info = @{
+            @"info-title" : AVMetadataCommonKeyTitle, @"info-artist" : AVMetadataCommonKeyArtist, @"info-album" : AVMetadataCommonKeyAlbumName,
+            @"info-copyright" : AVMetadataCommonKeyCopyrights, @"info-encoding application" : AVMetadataCommonKeySoftware,
+            @"info-author" : AVMetadataCommonKeyAuthor, @"info-description" : AVMetadataCommonKeyDescription,
+            @"info-recorded date" : AVMetadataCommonKeyCreationDate, @"info-ISRC" : AVMetadataCommonKeyIdentifier
+        };
+        olds = @{
+            @"TT2" : AVMetadataCommonKeyTitle, @"TCM" : AVMetadataCommonKeyCreator, @"TT1" : AVMetadataCommonKeySubject,
+            @"TT3" : AVMetadataCommonKeyDescription, @"TPB" : AVMetadataCommonKeyPublisher, @"TOA" : AVMetadataCommonKeyContributor,
+            @"TDA" : AVMetadataCommonKeyCreationDate, @"TCO" : AVMetadataCommonKeyType, @"TFT" : AVMetadataCommonKeyFormat,
+            @"TOF" : AVMetadataCommonKeySource, @"TLA" : AVMetadataCommonKeyLanguage, @"TCR" : AVMetadataCommonKeyCopyrights,
+            @"TAL" : AVMetadataCommonKeyAlbumName, @"TXT" : AVMetadataCommonKeyAuthor, @"TP1" : AVMetadataCommonKeyArtist,
+            @"PIC" : AVMetadataCommonKeyArtwork, @"UFI" : AVMetadataCommonKeyIdentifier
+        };
+    });
+    if ([keySpace isEqualToString:@"caaf"])
+        return info[key];
+    if (old_id3_key(key, keySpace))
+        return olds[key];
     BOOL codes = code_key_space(keySpace);
     FourCharCode code = codes ? code_of(key) : 0;
     const char *ks = keySpace.UTF8String;
@@ -105,25 +134,106 @@ AVFCommonKeyFor(id key, NSString *keySpace)
     return nil;
 }
 
+/* Movies' user data in UTF-16, or with a zero in it, is found but not told among the common metadata. */
+static BOOL
+unusable(AVMetadataItem *m)
+{
+    if (![m.keySpace isEqualToString:AVMetadataKeySpaceISOUserData] && ![m.keySpace isEqualToString:AVMetadataKeySpaceQuickTimeUserData])
+        return NO;
+    return [m.dataType isEqualToString:(__bridge NSString *)kCMMetadataBaseDataType_UTF16] ||
+           ([m.value isKindOfClass:NSString.class] && [(NSString *)m.value rangeOfString:@"\0" options:NSLiteralSearch].length);
+}
+
 NSArray<AVMetadataItem *> *
 AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
 {
-    /* (Apple's order; contributors aren't among the common metadata, nor are FLAC's comments) */
+    /* (Apple's order; contributors are among the common metadata only in ID3 and ISO files, identifiers not in ID3 2.2; what
+     * FLAC's comments and AudioFile's info dictionary say never is) */
     NSArray *order = @[
         AVMetadataCommonKeyTitle, AVMetadataCommonKeyCreator, AVMetadataCommonKeySubject, AVMetadataCommonKeyDescription,
-        AVMetadataCommonKeyPublisher, AVMetadataCommonKeyCreationDate, AVMetadataCommonKeyLastModifiedDate,
-        AVMetadataCommonKeyType, AVMetadataCommonKeyFormat, AVMetadataCommonKeyIdentifier, AVMetadataCommonKeySource,
-        AVMetadataCommonKeyLanguage, AVMetadataCommonKeyRelation, AVMetadataCommonKeyLocation, AVMetadataCommonKeyCopyrights,
-        AVMetadataCommonKeyAlbumName, AVMetadataCommonKeyAuthor, AVMetadataCommonKeyArtist, AVMetadataCommonKeyArtwork,
-        AVMetadataCommonKeyMake, AVMetadataCommonKeyModel, AVMetadataCommonKeySoftware, AVMetadataCommonKeyAccessibilityDescription
+        AVMetadataCommonKeyPublisher, AVMetadataCommonKeyContributor, AVMetadataCommonKeyCreationDate,
+        AVMetadataCommonKeyLastModifiedDate, AVMetadataCommonKeyType, AVMetadataCommonKeyFormat, AVMetadataCommonKeyIdentifier,
+        AVMetadataCommonKeySource, AVMetadataCommonKeyLanguage, AVMetadataCommonKeyRelation, AVMetadataCommonKeyLocation,
+        AVMetadataCommonKeyCopyrights, AVMetadataCommonKeyAlbumName, AVMetadataCommonKeyAuthor, AVMetadataCommonKeyArtist,
+        AVMetadataCommonKeyArtwork, AVMetadataCommonKeyMake, AVMetadataCommonKeyModel, AVMetadataCommonKeySoftware,
+        AVMetadataCommonKeyAccessibilityDescription
     ];
+    NSMutableDictionary<NSString *, AVMetadataItem *> *best = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSNumber *> *ranks = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *formats = [NSMutableDictionary dictionary];
+    NSArray<NSString *> *languages = NSLocale.preferredLanguages;
+    for (AVMetadataItem *m in items) {
+        NSString *common = m.commonKey, *space = m.keySpace;
+        BOOL id3 = [space isEqualToString:AVMetadataKeySpaceID3];
+        if (!common || [space isEqualToString:@"vorb"] || [space isEqualToString:@"caaf"] ||
+            (old_id3_key(m.key, space) && [common isEqualToString:AVMetadataCommonKeyIdentifier]) ||
+            ([common isEqualToString:AVMetadataCommonKeyContributor] && !id3 && ![space isEqualToString:AVMetadataKeySpaceISOUserData]))
+            continue;
+        /* the first in the best of the user's languages, in the first format that has any */
+        NSString *format = AVFMetadataFormatOfKeySpace(space);
+        if (formats[common] && ![formats[common] isEqualToString:format])
+            continue;
+        formats[common] = format;
+        NSUInteger rank = NSNotFound;
+        NSString *language = m.extendedLanguageTag;
+        for (NSUInteger i = 0; language && i < languages.count && rank == NSNotFound; i++)
+            if ([[languages[i] componentsSeparatedByString:@"-"][0] isEqualToString:[language componentsSeparatedByString:@"-"][0]])
+                rank = i;
+        if (!best[common] || rank < ranks[common].unsignedIntegerValue) {
+            best[common] = m;
+            ranks[common] = @(rank);
+        }
+    }
     NSMutableArray *out = [NSMutableArray array];
-    for (NSString *ck in order)
-        for (AVMetadataItem *m in items)
-            if ([m.commonKey isEqualToString:ck] && ![m.keySpace isEqualToString:@"vorb"]) {
-                [out addObject:m];
-                break;
-            }
+    for (NSString *common in order)
+        if (best[common] && !unusable(best[common]))
+            [out addObject:best[common]];
+    return out;
+}
+
+/* The formats of what a movie or a track says of itself, in Apple's order. */
+NSArray<NSString *> *
+AVFMetadataFormats(BOOL hasUserData, BOOL quickTime, NSArray<AVFMetadataEntry *> *metadata)
+{
+    NSMutableSet *formats = [NSMutableSet set];
+    if (hasUserData)
+        [formats addObject:quickTime ? AVMetadataFormatQuickTimeUserData : AVMetadataFormatISOUserData];
+    for (AVFMetadataEntry *e in metadata)
+        [formats addObject:AVFMetadataFormatOfKeySpace(e->keySpace)];
+    return [formats.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
+
+NSString *
+AVFMetadataFormatOfKeySpace(NSString *space)
+{
+    NSString *format = @{
+        AVMetadataKeySpaceQuickTimeUserData : AVMetadataFormatQuickTimeUserData, AVMetadataKeySpaceISOUserData : AVMetadataFormatISOUserData,
+        AVMetadataKeySpaceQuickTimeMetadata : AVMetadataFormatQuickTimeMetadata, AVMetadataKeySpaceID3 : AVMetadataFormatID3Metadata,
+        AVMetadataKeySpaceiTunes : AVMetadataFormatiTunesMetadata, @"itlk" : AVMetadataFormatiTunesMetadata, @"vorb" : @"org.xiph.vorbis-comment"
+    }[space];
+    return format ?: AVMetadataFormatUnknown;
+}
+
+/* iTunes' are in the user data and are told first; QuickTime's metadata comes after it. */
+NSArray<AVMetadataItem *> *
+AVFMetadataItems(NSArray<AVFMetadataEntry *> *metadata, NSArray<AVFMetadataEntry *> *userData)
+{
+    NSMutableArray *out = [NSMutableArray array], *last = [NSMutableArray array];
+    for (AVFMetadataEntry *e in metadata)
+        [[e->keySpace isEqualToString:AVMetadataKeySpaceQuickTimeMetadata] ? last : out addObject:[AVMetadataItem _finchItemWithEntry:e]];
+    for (AVFMetadataEntry *e in userData)
+        [out addObject:[AVMetadataItem _finchItemWithEntry:e]];
+    [out addObjectsFromArray:last];
+    return out;
+}
+
+NSArray<AVMetadataItem *> *
+AVFMetadataOfFormat(NSArray<AVMetadataItem *> *items, NSString *format)
+{
+    NSMutableArray *out = [NSMutableArray array];
+    for (AVMetadataItem *m in items)
+        if ([AVFMetadataFormatOfKeySpace(m.keySpace) isEqualToString:format])
+            [out addObject:m];
     return out;
 }
 
@@ -287,6 +397,8 @@ AVFCommonMetadata(NSArray<AVMetadataItem *> *items)
         if (e->stringKey ? [[key description] isEqualToString:@(e->stringKey)] : (code_key_space(keySpace) && code_of(key) == e->codeKey))
             return @(e->identifier);
     }
+    if (old_id3_key(key, keySpace))
+        return nil;
     NSString *k = code_key_space(keySpace) ? AVFKeyString(code_of(key)) : escaped([key description]);
     return [NSString stringWithFormat:@"%@/%@", escaped(prefix_for_key_space(keySpace)), k];
 }

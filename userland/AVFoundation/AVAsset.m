@@ -128,12 +128,7 @@ asset_keys(void)
         _ftrack = track;
         _fmovie = movie;
         _fasset = asset;
-        NSMutableArray *items = [NSMutableArray array];
-        for (AVFMetadataEntry *e in track->userData)
-            [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
-        for (AVFMetadataEntry *e in track->metadata)
-            [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
-        _fmetadata = items;
+        _fmetadata = AVFMetadataItems(track->metadata, track->userData);
     }
     return self;
 }
@@ -365,22 +360,11 @@ asset_keys(void)
 - (NSArray<AVMetadataItem *> *)commonMetadata { return AVFCommonMetadata([self metadata]); }
 - (NSArray<AVMetadataFormat> *)availableMetadataFormats
 {
-    NSMutableArray *formats = [NSMutableArray array];
-    if (_ftrack->userData.count)
-        [formats addObject:AVMetadataFormatQuickTimeUserData];
-    if (_ftrack->metadata.count)
-        [formats addObject:AVMetadataFormatQuickTimeMetadata];
-    return formats;
+    return AVFMetadataFormats(_ftrack->hasUserData, [self _finchTrackMovie]->quickTime, _ftrack->metadata);
 }
 - (NSArray<AVMetadataItem *> *)metadataForFormat:(AVMetadataFormat)format
 {
-    NSString *space = [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? AVMetadataKeySpaceQuickTimeUserData
-        : [format isEqualToString:AVMetadataFormatQuickTimeMetadata] ? AVMetadataKeySpaceQuickTimeMetadata : nil;
-    NSMutableArray *items = [NSMutableArray array];
-    for (AVMetadataItem *item in [self metadata])
-        if ([item.keySpace isEqualToString:space])
-            [items addObject:item];
-    return items;
+    return AVFMetadataOfFormat([self metadata], format);
 }
 - (NSArray<AVTrackAssociationType> *)availableTrackAssociationTypes { return [_ftrack->trackAssociationTypes copy]; }
 - (NSArray<AVAssetTrack *> *)associatedTracksOfType:(AVTrackAssociationType)trackAssociationType
@@ -627,16 +611,6 @@ asset_keys(void)
 
 @end
 
-static NSString *
-format_of_key_space(NSString *space)
-{
-    return [space isEqualToString:AVMetadataKeySpaceQuickTimeMetadata] ? AVMetadataFormatQuickTimeMetadata
-         : [space isEqualToString:AVMetadataKeySpaceID3]               ? AVMetadataFormatID3Metadata
-         : [@[ AVMetadataKeySpaceiTunes, @"itlk" ] containsObject:space] ? AVMetadataFormatiTunesMetadata
-         : [space isEqualToString:@"vorb"]                             ? @"org.xiph.vorbis-comment"
-                                                                       : AVMetadataFormatUnknown;
-}
-
 @implementation AVURLAsset {
     NSURL *_URL;
     NSDictionary *_options;
@@ -817,12 +791,7 @@ format_of_key_space(NSString *space)
         for (AVFTrack *t in _movie->tracks)
             [tracks addObject:[[[self.class _finchTrackClass] alloc] initWithFinchTrack:t movie:_movie asset:self]];
         _tracks = tracks;
-        NSMutableArray *items = [NSMutableArray array];
-        for (AVFMetadataEntry *e in _movie->userData)
-            [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
-        for (AVFMetadataEntry *e in _movie->metadata)
-            [items addObject:[AVMetadataItem _finchItemWithEntry:e]];
-        _metadata = items;
+        _metadata = _movie ? AVFMetadataItems(_movie->metadata, _movie->userData) : @[];
     }
 }
 
@@ -978,28 +947,14 @@ format_of_key_space(NSString *space)
     [self _finchAsked:@"metadata" keeping:nil];
     [self _finchAsked:@"availableMetadataFormats" keeping:nil];
     [self _finchRead];
-    NSMutableArray *formats = [NSMutableArray array];
-    if (_movie && _movie->userData.count)
-        [formats addObject:AVMetadataFormatQuickTimeUserData];
-    for (AVFMetadataEntry *e in _movie ? _movie->metadata : nil) {
-        NSString *f = format_of_key_space(e->keySpace);
-        if (![formats containsObject:f])
-            [formats addObject:f];
-    }
-    return formats;
+    if (!_movie)
+        return @[];
+    return _movie->tagged ? @[ AVMetadataFormatID3Metadata ] : AVFMetadataFormats(_movie->hasUserData, _movie->quickTime, _movie->metadata);
 }
 
 - (NSArray<AVMetadataItem *> *)metadataForFormat:(AVMetadataFormat)format
 {
-    NSString *space = [format isEqualToString:AVMetadataFormatQuickTimeUserData] ? AVMetadataKeySpaceQuickTimeUserData
-                      : [format isEqualToString:AVMetadataFormatQuickTimeMetadata] ? AVMetadataKeySpaceQuickTimeMetadata
-                                                                                    : nil;
-    NSMutableArray *out = [NSMutableArray array];
-    for (AVMetadataItem *m in [self metadata])
-        if (space ? [m.keySpace isEqualToString:space] : ![m.keySpace isEqualToString:AVMetadataKeySpaceQuickTimeUserData] &&
-                                                             [format_of_key_space(m.keySpace) isEqualToString:format])
-            [out addObject:m];
-    return out;
+    return AVFMetadataOfFormat([self metadata], format);
 }
 
 - (AVMetadataItem *)creationDate

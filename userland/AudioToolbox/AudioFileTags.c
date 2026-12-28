@@ -3,35 +3,11 @@
  * iTunes' items in MPEG-4 files and FLAC's comments, as AudioFile's info dictionary, its ID3 properties and
  * AudioFormat's give them. */
 #include "AudioFileInternal.h"
+#include "ID3Names.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* ID3 version 1's genres, by number, with Winamp's. */
-static const char *const genres[] = {
-    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop",
-    "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno",
-    "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip",
-    "Gospel", "Noise", "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic",
-    "Gothic", "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult",
-    "Gangsta Rap", "Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave",
-    "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock", "Folk",
-    "Folk/Rock", "National Folk", "Swing", "Fast-Fusion", "Bebob", "Latin", "Revival", "Celtic", "Bluegrass", "Avantgarde", "Gothic Rock",
-    "Progressive Rock", "Psychedelic Rock", "Symphonic Rock", "Slow Rock", "Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour",
-    "Speech", "Chanson", "Opera", "Chamber Music", "Sonata", "Symphony", "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam",
-    "Club", "Tango", "Samba", "Folklore", "Ballad", "Power Ballad", "Rythmic Soul", "Freestyle", "Duet", "Punk Rock", "Drum Solo",
-    "A Cappella", "Euro-House", "Dance Hall", "Goa", "Drum & Bass", "Club-House", "Hardcore", "Terror", "Indie", "BritPop", "Negerpunk",
-    "Polsk Punk", "Beat", "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover", "Contemporary Christian", "Christian Rock",
-    "Merengue", "Salsa", "Trash Metal", "Anime", "JPop", "Synthpop",
-};
-
-static const char *const pictures[] = {
-    "Other", "32x32 pixels 'file icon' (PNG only)", "Other file icon", "Cover (front)", "Cover (back)", "Leaflet page",
-    "Media (e.g. lable side of CD)", "Lead artist/lead performer/soloist", "Artist/performer", "Conductor", "Band/Orchestra",
-    "Composer", "Lyricist/text writer", "Recording Location", "During recording", "During performance",
-    "Movie/video screen capture", "A bright coloured fish", "Illustration", "Band/artist logotype", "Publisher/Studio logotype",
-};
 
 static CFStringRef
 string(const char *text)
@@ -42,7 +18,7 @@ string(const char *text)
 static CFStringRef
 genre_named(unsigned long number)
 {
-    return number < sizeof genres / sizeof *genres ? string(genres[number]) : NULL;
+    return number < sizeof finch_id3_genres / sizeof *finch_id3_genres ? string(finch_id3_genres[number]) : NULL;
 }
 
 /* A key gets a value it hasn't got yet, unless it's an empty string. Consumes the value. */
@@ -301,7 +277,7 @@ parts_of(Frame f)
         set(d, CFSTR("MIME"), take_text(&f, 0));
     if ((picture || oldPicture) && f.p < f.end) {
         UInt8 kind = *f.p++;
-        set(d, CFSTR("picturetype"), string(pictures[kind < sizeof pictures / sizeof *pictures ? kind : 0]));
+        set(d, CFSTR("picturetype"), string(finch_id3_pictures[kind < sizeof finch_id3_pictures / sizeof *finch_id3_pictures ? kind : 0]));
     }
     if (file)
         set(d, CFSTR("filename"), take_text(&f, coding));
@@ -573,8 +549,8 @@ FinchPutItems(AudioFileID f, Buf *o)
         if (!value || CFGetTypeID(value) != CFStringGetTypeID() || !CFStringGetCString(value, text, sizeof text, kCFStringEncodingUTF8) || !*text)
             continue;
         if (items[i].name == ITEM_GENRE)
-            for (UInt16 g = 0; g < sizeof genres / sizeof *genres; g++)
-                if (!strcmp(genres[g], text)) {
+            for (UInt16 g = 0; g < sizeof finch_id3_genres / sizeof *finch_id3_genres; g++)
+                if (!strcmp(finch_id3_genres[g], text)) {
                     put_item(o, 'gnre', 0, (UInt8[]){(UInt8)((g + 1) >> 8), (UInt8)(g + 1)}, 2);
                     *text = 0;
                     break;

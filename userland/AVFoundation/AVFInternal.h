@@ -30,6 +30,11 @@ NSString *AVFCommonKeyFor(id key, NSString *keySpace);
 /* The common metadata from a list of items: the first item for each common key, in
    Apple's order of common keys. */
 NSArray<AVMetadataItem *> *AVFCommonMetadata(NSArray<AVMetadataItem *> *items);
+NSArray<NSString *> *AVFMetadataFormats(BOOL hasUserData, BOOL quickTime, NSArray<AVFMetadataEntry *> *metadata);
+NSString *AVFMetadataFormatOfKeySpace(NSString *space);
+/* A movie's or track's items, in macOS's order. */
+NSArray<AVMetadataItem *> *AVFMetadataItems(NSArray<AVFMetadataEntry *> *metadata, NSArray<AVFMetadataEntry *> *userData);
+NSArray<AVMetadataItem *> *AVFMetadataOfFormat(NSArray<AVMetadataItem *> *items, NSString *format);
 
 /* Apply an AVAudioMix's volume ramps to a writable, interleaved linear-PCM sample buffer. */
 BOOL AVFAudioMixProcessSampleBuffer(AVAudioMix *mix, CMPersistentTrackID trackID, CMSampleBufferRef sampleBuffer);
