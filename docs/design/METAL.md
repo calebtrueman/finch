@@ -373,7 +373,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 | Part | State |
 |---|---|
 | MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`); arrays, their views, copies and temporaries (`mps-ndarray-test`) |
-| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`); conversions between colour spaces, kinds of alpha and formats (`mps-conversion-test`). Missing: `MPSImageEDLines` |
+| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, lines, copies to and from matrices (`mps-image2-test`); conversions between colour spaces, kinds of alpha and formats (`mps-conversion-test`) |
 | MPSMatrix | All: products with matrices and vectors, copies, LU and Cholesky decompositions, triangular, LU and Cholesky solutions, softmax, its logarithm and gradients, the largest values, Philox and MTGP32 random numbers (`mps-matrix-test`) |
 | MPSNDArray (the kernels on arrays), MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
 
@@ -403,6 +403,10 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   convert between 8, 16 and 32 bit integers, half, `bfloat` and `float`; 64 bit integers, normalized and complex numbers are only copied to their own type.
   As on macOS, a caller's strides begin with the first dimension's (the header leaves that one out), and without any the numbers are as far apart as the array's.
   Unlike there, a reshaped descriptor's `numberOfDimensions` and `getShape` are the new ones at once.
+- `MPSImageEDLines` is written from its header and from Akinlar and Topal's paper, and its lines aren't macOS's pixel for pixel. Both find the plain lines of the test,
+  with the same threshold (the Sobel gradient of the steepest colour, after the blur). macOS's ends are up to a few pixels off, it repeats some lines, loses others (all
+  that's on some arcs, on a circle with a coarse grid, stretches after a bend), and leaves the clip's origin and three properties of an archive out. Here a
+  `lineErrorThreshold` of 0.05 is one pixel, `mergeLocalityThreshold` is taken by the diagonal, as documented, and lines have the source's coordinates, clipped or not.
 - `MPSMatrixRandomPhilox` gives macOS's numbers. `MPSMatrixRandomMTGP32` gives others of the same kind: macOS's 16 generators have parameters that aren't published, Finch's the first 16 of their author's table.
 - A decomposition runs in one thread and a solution in one for each right hand side, so large ones are slow.
 - Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
@@ -425,7 +429,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   `tools/host-tests.sh` doesn't begin without Finch's frameworks.
 - `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
-- `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.
+- `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, lines known to be there, copies to and from matrices.
 - `mps-conversion-test`: conversions between colour spaces, alpha and formats, archives and copies.
 - `mps-ndarray-test`: arrays: descriptors, layouts, views, copies to and from buffers and images with conversions, temporary arrays.
 - `mps-matrix-test`: the matrix kernels with origins, batches, both kinds of floats; answers are put into what they solve; random numbers one by one (Philox) or by their mean and spread; on Finch also copies and archives of kernels.

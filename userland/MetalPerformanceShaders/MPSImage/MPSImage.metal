@@ -402,6 +402,158 @@ kernel void grayed(From from [[texture(0)]], To to [[texture(1)]], constant MPSW
     to.write(gray(from.read(i), w.gray), i);
 }
 
+/* --- lines: edges are drawn from anchors, then cut into straight parts (Akinlar and Topal, EDLines) ---
+   origin and size: the part of the source; a: the least gradient; b: how far a pixel may be from its line; c: how far apart lines may be and be one, in pixels;
+   radius: the least length; radius2: the distance between the rows, and the columns, that have anchors; op: the most lines */
+
+kernel void held(From from [[texture(0)]], To to [[texture(1)]], constant MPSWork &w [[buffer(0)]], uint2 i [[thread_position_in_grid]]) { to.write(saturate(from.read(i)), i); }
+/* Each pixel's gradient, of the colour in which it's steepest. */
+kernel void slopes(From from [[texture(0)]], constant MPSWork &w [[buffer(0)]], device float2 *slope [[buffer(1)]], device uint *marks [[buffer(2)]], uint2 i [[thread_position_in_grid]])
+{
+    float2x4 g = gradient(from, int2(i));
+    float4 m = size(g);
+    int c = m.y > m.x ? 1 : 0;
+    if (m.z > m[c]) c = 2;
+    slope[i.y * w.size.x + i.x] = float2(g[0][c], g[1][c]), marks[i.y * w.size.x + i.x] = 0;
+}
+
+struct Slopes {
+    device const float2 *all;
+    int2 size;
+    bool has(int2 p) const { return p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y; }
+    float2 at(int2 p) const { return all[p.y * size.x + p.x]; }
+    float steep(int2 p) const { return has(p) ? length(at(p)) : 0; }
+};
+/* From a pixel on, along the edge (it keeps the brighter side on the same hand) to the steepest of the three pixels ahead, or the first of
+   equals: an edge between two rows is always drawn in the same one. Returns how many it went. */
+constant float EQUAL = 1.0001f;     /* (but for their last bits) */
+static int follow(Slopes g, float least, float way, int2 p, device uint *marks, device int2 *chain)
+{
+    for (int n = 0;; n++) {
+        float2 s = g.at(p), t = way * float2(-s.y, s.x);
+        bool across = fabs(t.x) >= fabs(t.y);
+        int2 ahead = across ? int2(t.x < 0 ? -1 : 1, 0) : int2(0, t.y < 0 ? -1 : 1), aside = across ? int2(0, 1) : int2(1, 0), to = p + ahead - aside;
+        for (int k = 0; k <= 1; k++)
+            if (g.steep(p + ahead + k * aside) > g.steep(to) * EQUAL) to = p + ahead + k * aside;
+        if (!(g.steep(to) > least)) return n;
+        /* Where there's an edge already, or right beside, this one ends. */
+        for (int k = -1; k <= 1; k++) {
+            int2 q = to + k * aside;
+            if (g.has(q) && marks[q.y * g.size.x + q.x]) return n;
+        }
+        marks[to.y * g.size.x + to.x] = 1, chain[n] = p = to;
+    }
+}
+/* The line with the least squares of distances from some pixels. Numbers are from the first pixel on, for they are exact longer so. */
+struct Fit {
+    float n = 0;
+    float2 sum = 0;
+    float3 squares = 0;      /* xx, yy, xy */
+    float2 middle, way;
+    void add(float2 p) { n += 1, sum += p, squares += float3(p.x * p.x, p.y * p.y, p.x * p.y); }
+    void solve()
+    {
+        middle = sum / n;
+        float3 v = squares / n - float3(middle.x * middle.x, middle.y * middle.y, middle.x * middle.y);
+        float turn = 0.5f * atan2(2 * v.z, v.x - v.y);
+        way = float2(cos(turn), sin(turn));
+    }
+    float off(float2 p) const { p -= middle; return fabs(p.x * way.y - p.y * way.x); }
+    float2 on(float2 p) const { return middle + way * dot(p - middle, way); }
+};
+static float beside(float2 p, float2 a, float2 b)
+{
+    float2 d = b - a, e = p - a;
+    float l = length(d);
+    return l > 0 ? fabs(e.x * d.y - e.y * d.x) / l : length(e);
+}
+/* Two lines as one, if they are no further apart than that. */
+static bool joined(thread float4 &a, float4 b, float apart)
+{
+    float2 p[4] = {a.xy, a.zw, b.xy, b.zw};
+    int from = 0, to = 1;
+    for (int i = 0; i < 4; i++)
+        for (int j = i + 1; j < 4; j++)
+            if (distance(p[i], p[j]) > distance(p[from], p[to])) from = i, to = j;
+    for (int i = 0; i < 4; i++)
+        if (beside(p[i], p[from], p[to]) > apart) return false;
+    if (distance(p[from], p[to]) > distance(p[0], p[1]) + distance(p[2], p[3]) + 2 + apart) return false;
+    a = float4(p[from], p[to]);
+    return true;
+}
+/* One thread. A chain is a list of an edge's pixels, each beside the next. */
+kernel void findLines(constant MPSWork &w [[buffer(0)]], device const float2 *slope [[buffer(1)]], device uint *marks [[buffer(2)]], device int2 *chain [[buffer(3)]], device uint *found [[buffer(4)]])
+{
+    Slopes g = {slope, int2(w.size)};
+    device ushort *numbers = (device ushort *)(found + 1);
+    int count = 0, few = max(2, int(ceil(w.radius * M_SQRT1_2_F)));
+    for (int y = 0; y < g.size.y; y++)
+        for (int x = 0; x < g.size.x; x++) {
+            int2 p = int2(x, y);
+            if ((x + int(w.origin.x)) % w.radius2 && (y + int(w.origin.y)) % w.radius2) continue;
+            float m = g.steep(p);
+            if (!(m > w.a) || marks[y * g.size.x + x]) continue;
+            int2 d = fabs(g.at(p).x) >= fabs(g.at(p).y) ? int2(1, 0) : int2(0, 1);
+            if (m <= g.steep(p - d) * EQUAL || m * EQUAL < g.steep(p + d)) continue;
+            bool drawn = false;     /* (beside an edge it's that one, of two equally steep rows) */
+            for (int k = 0; k < 9; k++) {
+                int2 q = p + int2(k % 3 - 1, k / 3 - 1);
+                drawn |= g.has(q) && marks[q.y * g.size.x + q.x];
+            }
+            if (drawn) continue;
+            marks[y * g.size.x + x] = 1;
+            int n = follow(g, w.a, -1, p, marks, chain);
+            for (int i = 0; i < n / 2; i++) {
+                int2 t = chain[i];
+                chain[i] = chain[n - 1 - i], chain[n - 1 - i] = t;
+            }
+            chain[n++] = p;
+            n += follow(g, w.a, 1, p, marks, chain + n);
+            /* What ends where it began is cut from the end of its first line on, once around. */
+            bool closed = n > 8 && all(abs(chain[n - 1] - chain[0]) <= 2);
+            for (int s = 0, end = n; s + few <= end;) {
+                Fit f;
+                int e = s;
+                int2 start = chain[s % n];
+                for (; e < s + few; e++) f.add(float2(chain[e % n] - start));
+                f.solve();
+                bool straight = true;
+                for (int i = s; i < e && straight; i++) straight = f.off(float2(chain[i % n] - start)) <= w.b;
+                if (!straight) {
+                    s++;
+                    continue;
+                }
+                for (; e < end && f.off(float2(chain[e % n] - start)) <= w.b; e++) f.add(float2(chain[e % n] - start)), f.solve();
+                if (closed && e < n) {
+                    closed = false, s = e, end = n + e;
+                    continue;
+                }
+                float2 a = f.on(0), b = f.on(float2(chain[(e - 1) % n] - start)), first = float2(start);
+                s = e;
+                if (distance(a, b) < w.radius - 1) continue;      /* (between the middles of its pixels) */
+                float4 line = float4(a + first, b + first);
+                int k = 0;
+                for (; k < count; k++) {
+                    float4 old = float4(numbers[4 * k], numbers[4 * k + 1], numbers[4 * k + 2], numbers[4 * k + 3]) - float4(float2(w.origin), float2(w.origin));
+                    if (w.c > 0 && joined(old, line, w.c)) {
+                        line = old;
+                        break;
+                    }
+                }
+                if (k >= w.op) continue;
+                count = max(count, k + 1);
+                line = clamp(round(line), 0.f, float4(float2(g.size), float2(g.size)) - 1);
+                for (int i = 0; i < 4; i++) numbers[4 * k + i] = ushort(line[i]) + ushort(w.origin[i & 1]);
+            }
+        }
+    *found = count;
+}
+
+kernel void drawn(To to [[texture(0)]], constant MPSWork &w [[buffer(0)]], const device uint *marks [[buffer(1)]], uint2 i [[thread_position_in_grid]])
+{
+    to.write(float4(float3(marks[i.y * w.size.x + i.x]), 1), i + w.origin);
+}
+
 /* --- to and from the rows of a matrix. radius: channels in all, op: the first of these 4; b: 16-bit numbers; c: channels are the last to vary --- */
 
 static uint numberAt(constant MPSWork &w, uint2 i, uint c) { return w.c ? c * w.size.x * w.size.y + i.y * w.size.x + i.x : (i.y * w.size.x + i.x) * w.radius + c; }

@@ -258,6 +258,109 @@ edges(void)
     }
 }
 
+/* --- lines. macOS's ends are a few pixels off, it writes some lines more than once, and loses others; so this says whether lines known to be there are found. --- */
+
+typedef float (^Shade)(int x, int y);
+static float ends[256][4];
+static float away(const float *p, const float *l)      /* from a segment */
+{
+    float dx = l[2] - l[0], dy = l[3] - l[1], t = ((p[0] - l[0]) * dx + (p[1] - l[1]) * dy) / (dx * dx + dy * dy);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return hypotf(p[0] - l[0] - t * dx, p[1] - l[1] - t * dy);
+}
+static unsigned
+find(MPSImageEDLines *k, MTLPixelFormat format, Shade shade, unsigned c, NSUInteger offset, unsigned *drawn)
+{
+    id<MTLTexture> t = filled(format, 128, 96, 1, ^float(NSUInteger x, NSUInteger y, NSUInteger channel) { return channel == c ? shade((int)x, (int)y) : 0.3f; });
+    id<MTLTexture> d = drawn ? make(MTLPixelFormatR8Unorm, 128, 96, 0) : nil;
+    id<MTLBuffer> b = [dev newBufferWithLength:offset + 4 + 256 * 8 options:0];
+    id<MTLCommandBuffer> buffer = [queue commandBuffer];
+    [k encodeToCommandBuffer:buffer sourceTexture:t destinationTexture:d endpointBuffer:b endpointOffset:offset], finish(buffer);
+    unsigned n;
+    memcpy(&n, (char *)b.contents + offset, 4);
+    const unsigned short *u = (const unsigned short *)((const char *)b.contents + offset + 4);
+    for (unsigned i = 0; i < n * 4 && i < 1024; i++) ends[i / 4][i % 4] = u[i];
+    if (drawn) {
+        unsigned char v[96 * 128];
+        [d getBytes:v bytesPerRow:128 fromRegion:MTLRegionMake2D(0, 0, 128, 96) mipmapLevel:0], *drawn = 0;
+        for (int i = 0; i < 96 * 128; i++) *drawn += v[i] == 255;
+    }
+    return n;
+}
+/* Which of the lines were found, near each end and nowhere else, and whether there were others. */
+static void
+judge(const char *what, unsigned n, const float (*real)[4], int count)
+{
+    unsigned strays = 0;
+    printf("%s:", what);
+    for (int i = 0; i < count; i++) {
+        float first[2] = {real[i][0], real[i][1]}, last[2] = {real[i][2], real[i][3]}, a = 1e9f, b = 1e9f;
+        for (unsigned j = 0; j < n; j++) {
+            if (away(ends[j], real[i]) > 3 || away(ends[j] + 2, real[i]) > 3) continue;
+            for (int e = 0; e < 4; e += 2) a = fminf(a, hypotf(ends[j][e] - first[0], ends[j][e + 1] - first[1])), b = fminf(b, hypotf(ends[j][e] - last[0], ends[j][e + 1] - last[1]));
+        }
+        printf(" %s", a <= 6 && b <= 6 ? "found" : a == 1e9f ? "missing" : "in part");
+    }
+    for (unsigned j = 0; j < n; j++) {
+        bool known = false;
+        for (int i = 0; i < count; i++) known |= away(ends[j], real[i]) <= 3 && away(ends[j] + 2, real[i]) <= 3;
+        strays += !known;
+    }
+    printf("%s\n", strays ? ", and others" : "");
+}
+static void
+lines(void)
+{
+    MPSImageEDLines *k = [[MPSImageEDLines alloc] initWithDevice:dev gaussianSigma:2 minLineLength:32 maxLines:128 detailRatio:16 gradientThreshold:0.2f lineErrorThreshold:0.05f mergeLocalityThreshold:0.0025f];
+    printf("--- lines: sigma %g, length %d, lines %lu, ratio %d, gradient %g, error %g, merge %g, clip %lu %lu\n", k.gaussianSigma, k.minLineLength, k.maxLines, k.detailRatio, k.gradientThreshold, k.lineErrorThreshold,
+           k.mergeLocalityThreshold, k.clipRectSource.origin.x, k.clipRectSource.size.width);
+    Shade upright = ^float(int x, int y) { return x < 50 ? 0.2f : 0.8f; }, level = ^float(int x, int y) { return y < 40 ? 0.8f : 0.2f; }, slanted = ^float(int x, int y) { return (float)y >= 20 + (float)x * 0.3f ? 0.8f : 0.2f; };
+    Shade diagonal = ^float(int x, int y) { return x > y ? 0.8f : 0.2f; }, bar = ^float(int x, int y) { return x > 61 && x < 67 ? 0.9f : 0.1f; }, corner = ^float(int x, int y) { return x < 64 && y > 40 ? 0.8f : 0.1f; };
+    unsigned drawn = 0, n;
+    n = find(k, MTLPixelFormatR32Float, upright, 0, 0, &drawn), judge("upright", n, (const float[][4]){{49.5f, 0, 49.5f, 95}}, 1), printf("  drawn %d\n", drawn >= 96);
+    n = find(k, MTLPixelFormatR32Float, level, 0, 32, &drawn), judge("level", n, (const float[][4]){{0, 39.5f, 127, 39.5f}}, 1), printf("  drawn %d\n", drawn >= 128);
+    n = find(k, MTLPixelFormatR32Float, slanted, 0, 0, NULL), judge("slanted", n, (const float[][4]){{0, 20, 127, 58}}, 1);
+    n = find(k, MTLPixelFormatR32Float, diagonal, 0, 0, NULL), judge("diagonal", n, (const float[][4]){{0, 0, 95, 95}}, 1);
+    n = find(k, MTLPixelFormatR32Float, bar, 0, 0, NULL), judge("bar", n, (const float[][4]){{61.5f, 0, 61.5f, 95}, {66.5f, 0, 66.5f, 95}}, 2);
+    n = find(k, MTLPixelFormatR32Float, corner, 0, 0, NULL), judge("corner", n, (const float[][4]){{63.5f, 40, 63.5f, 95}, {0, 40, 63.5f, 40}}, 2);
+    k.minLineLength = 59, n = find(k, MTLPixelFormatR32Float, corner, 0, 0, NULL), judge("the longer", n, (const float[][4]){{0, 40, 63.5f, 40}}, 1);
+    k.minLineLength = 100, n = find(k, MTLPixelFormatR32Float, corner, 0, 0, &drawn), printf("neither: %u, drawn %d\n", n, drawn > 100);
+    k.minLineLength = 32, n = find(k, MTLPixelFormatR32Float, ^float(int x, int y) { return 0.5f; }, 0, 0, &drawn), printf("nothing: %u, drawn %u\n", n, drawn);
+    /* The threshold is of the steepest colour's gradient, after the blur: 1.5 times the step. */
+    for (unsigned c = 0; c < 3; c++)
+        for (int above = 0; above < 2; above++)
+            n = find(k, MTLPixelFormatRGBA32Float, ^float(int x, int y) { return x < 64 ? 0.3f : 0.3f + (above ? 0.145f : 0.12f); }, c, 0, NULL), printf("colour %u, %s: %d\n", c, above ? "above" : "below", n > 0);
+    k.gradientThreshold = 0.4f, n = find(k, MTLPixelFormatR32Float, ^float(int x, int y) { return x < 64 ? 0.3f : 0.54f; }, 0, 0, NULL), printf("a higher threshold: %u\n", n);
+    if (![dev.name isEqual:@"Finch Software Renderer"]) return;
+    /* What macOS loses or has otherwise (docs/design/METAL.md): only what's wrong is printed. */
+#define WRONG(ok) if (!(ok)) printf("WRONG: %s\n", #ok)
+    k = [[MPSImageEDLines alloc] initWithDevice:dev];
+    WRONG(k.gaussianSigma == 2 && k.minLineLength == 32 && k.maxLines == 256 && k.detailRatio == 32);
+    for (int ratio = 1; ratio <= 32; ratio *= 2) {
+        k.detailRatio = (unsigned short)ratio;
+        WRONG(find(k, MTLPixelFormatR32Float, upright, 0, 0, &drawn) == 1 && drawn == 96);
+        WRONG(find(k, MTLPixelFormatR32Float, diagonal, 0, 0, NULL) == 1);
+        WRONG(find(k, MTLPixelFormatR32Float, ^float(int x, int y) { return x >= 32 && x < 96 && y >= 24 && y < 72 ? 0.8f : 0.2f; }, 0, 0, NULL) == 4);
+        float around = 0;
+        for (int i = 0; i < 4; i++) around += hypotf(ends[i][0] - ends[i][2], ends[i][1] - ends[i][3]);
+        WRONG(around > 204 && around < 224);
+        WRONG(find(k, MTLPixelFormatR32Float, ^float(int x, int y) { return (x - 64) * (x - 64) + (y - 48) * (y - 48) < 900 ? 0.8f : 0.2f; }, 0, 0, &drawn) == 0 && drawn > 160);
+    }
+    k.maxLines = 2;
+    WRONG(find(k, MTLPixelFormatR32Float, ^float(int x, int y) { return x >= 32 && x < 96 && y >= 24 && y < 72 ? 0.8f : 0.2f; }, 0, 0, NULL) == 2);
+    k.clipRectSource = MTLRegionMake2D(20, 10, 80, 70);
+    k.label = @"clipped";
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:k requiringSecureCoding:YES error:nil];
+    MPSImageEDLines *same[] = {k, [k copy], [MPSKeyedUnarchiver unarchivedObjectOfClass:MPSImageEDLines.class fromData:data device:dev error:nil]};
+    for (int i = 0; i < 3; i++) {
+        n = find(same[i], MTLPixelFormatR32Float, upright, 0, 0, &drawn);
+        WRONG(n == 1 && drawn == 70 && ends[0][0] == ends[0][2] && (ends[0][0] == 49 || ends[0][0] == 50) && fminf(ends[0][1], ends[0][3]) == 10 && fmaxf(ends[0][1], ends[0][3]) == 79);
+        WRONG(same[i].maxLines == 2 && same[i].detailRatio == 32 && same[i].mergeLocalityThreshold == 0.0025f);
+    }
+    k.clipRectSource = MTLRegionMake2D(200, 10, 80, 70);
+    WRONG(find(k, MTLPixelFormatR32Float, upright, 0, 32, NULL) == 0);
+}
+
 static void
 copies(void)
 {
@@ -318,6 +421,7 @@ main(int argc, char **argv)
         places = 100;
         PART(guided);
         PART(edges);
+        PART(lines);
         PART(copies);
     }
     return 0;

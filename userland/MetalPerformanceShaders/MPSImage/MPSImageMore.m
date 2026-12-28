@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Pyramids, distances, keypoints, the guided filter, Canny's edges, and copies between images and matrices.
+// Pyramids, distances, keypoints, the guided filter, Canny's edges, lines, and copies between images and matrices.
 #import "MPSImageFinch.h"
 
 /* --- pyramids --- */
@@ -316,6 +316,83 @@
     [self run:@"tracked" on:buffer textures:nil work:&w buffers:@[marks, list] sampler:nil threads:MTLSizeMake(parts, 1, 1)];
     [self run:@"marked" on:buffer textures:@[to] work:&w buffers:@[marks]];
     FinchMPSDone(buffer, smooth), FinchMPSDone(buffer, marks), FinchMPSDone(buffer, list);
+}
+@end
+
+/* --- lines --- */
+
+@implementation MPSImageEDLines
+@synthesize clipRectSource = _clipRectSource, gaussianSigma = _gaussianSigma, minLineLength = _minLineLength, maxLines = _maxLines, detailRatio = _detailRatio, gradientThreshold = _gradientThreshold,
+            lineErrorThreshold = _lineErrorThreshold, mergeLocalityThreshold = _mergeLocalityThreshold;
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+{
+    return [self initWithDevice:device gaussianSigma:2 minLineLength:32 maxLines:256 detailRatio:32 gradientThreshold:0.2f lineErrorThreshold:0.05f mergeLocalityThreshold:0.0025f];
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device gaussianSigma:(const float)sigma minLineLength:(const unsigned short)length maxLines:(const NSUInteger)lines detailRatio:(const unsigned short)ratio
+             gradientThreshold:(const float)gradient lineErrorThreshold:(const float)error mergeLocalityThreshold:(const float)merge
+{
+    if ((self = [super initWithDevice:device])) {
+        _gaussianSigma = sigma, _minLineLength = length, _maxLines = lines, _detailRatio = ratio, _gradientThreshold = gradient, _lineErrorThreshold = error, _mergeLocalityThreshold = merge;
+        _clipRectSource = MPSRectNoClip;
+    }
+    return self;
+}
+- (instancetype)initWithCoder:(NSCoder *)c device:(id<MTLDevice>)device
+{
+    if (!(self = [super initWithCoder:c device:device])) return nil;
+    _gaussianSigma = [c decodeFloatForKey:@"MPSGaussianBlur.sigma"], _maxLines = (NSUInteger)[c decodeIntegerForKey:@"MPSImageEDLines.maxLines"];
+    _gradientThreshold = [c decodeFloatForKey:@"MPSImageEDLines.gradientThreshold"], _lineErrorThreshold = [c decodeFloatForKey:@"MPSImageEDLines.lineErrorThreshold"];
+    _clipRectSource = FinchMPSRegionFrom(c, @"MPSImageEDLines.clipRectSource");
+    /* (macOS's archives don't have these: it writes the least length as maxLines.) */
+    BOOL whole = [c containsValueForKey:@"MPSImageEDLines.minLineLength"];
+    _minLineLength = whole ? (unsigned short)[c decodeIntegerForKey:@"MPSImageEDLines.minLineLength"] : (unsigned short)_maxLines, _maxLines = whole ? _maxLines : 256;
+    _detailRatio = whole ? (unsigned short)[c decodeIntegerForKey:@"MPSImageEDLines.detailRatio"] : 32, _mergeLocalityThreshold = whole ? [c decodeFloatForKey:@"MPSImageEDLines.mergeLocalityThreshold"] : 0.0025f;
+    return self;
+}
+- (void)encodeWithCoder:(NSCoder *)c
+{
+    [super encodeWithCoder:c];
+    [c encodeFloat:_gaussianSigma forKey:@"MPSGaussianBlur.sigma"], [c encodeInteger:(NSInteger)_maxLines forKey:@"MPSImageEDLines.maxLines"], [c encodeInteger:_minLineLength forKey:@"MPSImageEDLines.minLineLength"];
+    [c encodeFloat:_gradientThreshold forKey:@"MPSImageEDLines.gradientThreshold"], [c encodeFloat:_lineErrorThreshold forKey:@"MPSImageEDLines.lineErrorThreshold"];
+    [c encodeInteger:_detailRatio forKey:@"MPSImageEDLines.detailRatio"], [c encodeFloat:_mergeLocalityThreshold forKey:@"MPSImageEDLines.mergeLocalityThreshold"];
+    FinchMPSRegionTo(c, @"MPSImageEDLines.clipRectSource", _clipRectSource);
+}
+- (instancetype)copyWithZone:(NSZone *)zone device:(id<MTLDevice>)device
+{
+    MPSImageEDLines *k = [[[self class] allocWithZone:zone] initWithDevice:device ?: self.device gaussianSigma:_gaussianSigma minLineLength:_minLineLength maxLines:_maxLines detailRatio:_detailRatio
+                                                         gradientThreshold:_gradientThreshold lineErrorThreshold:_lineErrorThreshold mergeLocalityThreshold:_mergeLocalityThreshold];
+    k.options = self.options, k.label = self.label, k.clipRectSource = _clipRectSource;
+    return k;
+}
+- (void)encodeToCommandBuffer:(id<MTLCommandBuffer>)buffer sourceTexture:(id<MTLTexture>)from destinationTexture:(id<MTLTexture>)to endpointBuffer:(id<MTLBuffer>)ends endpointOffset:(NSUInteger)offset
+{
+    MPSRequire(buffer && from && ends, "there must be a command buffer, a source and a buffer for the lines");
+    MPSRequire(!(offset & 31), "endpointOffset must be a multiple of 32");
+    MPSRequire(offset <= ends.length && 4 + _maxLines * 8 <= ends.length - offset, "the buffer's %lu bytes don't hold %lu lines from %lu on", ends.length, _maxLines, offset);
+    MTLRegion r = FinchMPSWithin(_clipRectSource, MTLSizeMake(from.width, from.height, 1));
+    NSUInteger pixels = r.size.width * r.size.height;
+    /* A pixel for the usual error, as the algorithm's authors have. */
+    MPSWork w = {.origin = {(unsigned)r.origin.x, (unsigned)r.origin.y}, .size = {(unsigned)r.size.width, (unsigned)r.size.height}, .a = _gradientThreshold, .b = MAX(20 * _lineErrorThreshold, 0.5f),
+                 .c = _mergeLocalityThreshold * hypotf(from.width, from.height), .radius = _minLineLength, .radius2 = MAX(_detailRatio, 1), .op = (int)_maxLines};
+    if (!pixels) {
+        id<MTLBlitCommandEncoder> none = [buffer blitCommandEncoder];
+        [none fillBuffer:ends range:NSMakeRange(offset, 4) value:0], [none endEncoding];
+        return;
+    }
+    MPSWork whole = {.size = {(unsigned)from.width, (unsigned)from.height}};
+    id<MTLTexture> held = FinchMPSBetween(buffer, from.width, from.height), smooth = FinchMPSBetween(buffer, r.size.width, r.size.height);
+    FinchMPSRun(self, buffer, @"held", @[from, held], &whole, nil, nil, MTLSizeMake(from.width, from.height, 1));
+    MPSImageGaussianBlur *blur = [[MPSImageGaussianBlur alloc] initWithDevice:self.device sigma:_gaussianSigma];
+    blur.offset = (MPSOffset){(NSInteger)r.origin.x, (NSInteger)r.origin.y, 0}, blur.edgeMode = MPSImageEdgeModeClamp;
+    [blur encodeToCommandBuffer:buffer sourceTexture:held destinationTexture:smooth], FinchMPSDone(buffer, held);
+    FinchMPSPool *pool = [FinchMPSPool poolOf:buffer];
+    id<MTLBuffer> slopes = [pool bufferOfLength:pixels * 8], marks = [pool bufferOfLength:pixels * 4], chain = [pool bufferOfLength:pixels * 8];
+    FinchMPSRun(self, buffer, @"slopes", @[smooth], &w, @[slopes, marks], nil, MTLSizeMake(r.size.width, r.size.height, 1));
+    FinchMPSRun(self, buffer, @"findLines", @[], &w, @[slopes, marks, chain, [FinchMPSPart of:ends at:offset]], nil, MTLSizeMake(1, 1, 1));
+    if (to) {
+        FinchMPSRun(self, buffer, @"drawn", @[to], &w, @[marks], nil, MTLSizeMake(r.size.width, r.size.height, 1));
+    }
+    FinchMPSDone(buffer, smooth), FinchMPSDone(buffer, slopes), FinchMPSDone(buffer, marks), FinchMPSDone(buffer, chain);
 }
 @end
 
