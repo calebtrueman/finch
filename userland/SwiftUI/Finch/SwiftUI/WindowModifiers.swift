@@ -162,7 +162,7 @@ extension View {
 
 @available(macOS 14.0, *)
 public struct ContainerBackgroundPlacement: Sendable, Hashable {
-    enum Kind { case tabView, navigation, navigationSplitView, window }
+    enum Kind: Hashable { case tabView, navigation, navigationSplitView, window, other(String) }
     var kind: Kind
 
     public static let tabView = ContainerBackgroundPlacement(kind: .tabView)
@@ -170,6 +170,11 @@ public struct ContainerBackgroundPlacement: Sendable, Hashable {
     public static let navigationSplitView = ContainerBackgroundPlacement(kind: .navigationSplitView)
     @available(macOS 15.0, *)
     public static let window = ContainerBackgroundPlacement(kind: .window)
+}
+@available(macOS 14.0, *)
+extension ContainerBackgroundPlacement {
+    /// For the frameworks that add containers of their own (_StoreKit_SwiftUI).
+    public init(_finchContainer name: String) { self.init(kind: .other(name)) }
 }
 
 /// The backgrounds of the containers around a view, by container.

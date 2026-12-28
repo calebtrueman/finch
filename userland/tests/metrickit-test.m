@@ -9,7 +9,7 @@
 #import <MetricKit/MetricKit.h>
 #include <dlfcn.h>
 #include <objc/runtime.h>
-#include <sandbox.h>
+#include "sealed.h"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #pragma clang diagnostic ignored "-Wunguarded-availability"
 
@@ -211,10 +211,8 @@ int main(void)
 	Dl_info info;
 	dladdr((__bridge void *)MXMetricPayload.class, &info);
 	fprintf(stderr, "MetricKit from %s\n", info.dli_fname);
-	char *why = NULL;
 	BOOL finch = strncmp(info.dli_fname, "/System/", 8) != 0 || access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) != 0;
-	if (!finch && sandbox_init("(version 1)(allow default)(deny network*)(deny mach-lookup)(allow mach-lookup (global-name \"com.apple.logd\") (global-name \"com.apple.system.logger\") (global-name \"com.apple.cfprefsd.agent\")"
-		" (global-name \"com.apple.cfprefsd.daemon\"))(deny file-write* (subpath \"/Users\"))", 0, &why) != 0) { printf("not sealed: %s\n", why); return 1; }
+	if (!finch && !finch_seal_and_prove()) { printf("not sealed\n"); return 1; }
 	setenv("TZ", "UTC", 1);
 	made = [NSMutableSet set];
 	@autoreleasepool { told(@"MXMetricPayload", metricPayload()); }

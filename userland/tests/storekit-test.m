@@ -8,7 +8,7 @@
 #import <StoreKit/StoreKit.h>
 #include <dlfcn.h>
 #include <objc/runtime.h>
-#include <sandbox.h>
+#include "sealed.h"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #pragma clang diagnostic ignored "-Wnonnull"
 
@@ -37,9 +37,8 @@ int main(void)
 	Dl_info info;
 	dladdr((__bridge void *)SKPayment.class, &info);
 	fprintf(stderr, "StoreKit from %s\n", info.dli_fname);
-	char *why = NULL;
 	if (!strncmp(info.dli_fname, "/System/", 8) && !access("/System/Library/PrivateFrameworks/SignpostMetrics.framework", F_OK) &&
-		sandbox_init("(version 1)(allow default)(deny network*)(deny mach-lookup)(allow mach-lookup (global-name \"com.apple.logd\") (global-name \"com.apple.system.logger\") (global-name \"com.apple.cfprefsd.agent\") (global-name \"com.apple.cfprefsd.daemon\"))(deny file-write* (subpath \"/Users\"))", 0, &why) != 0) { printf("not sealed: %s\n", why); return 1; }
+		!finch_seal_and_prove()) { printf("not sealed\n"); return 1; }
 	@autoreleasepool {
 	for(int i=-1;i<22;i++){NSError*e=[NSError errorWithDomain:SKErrorDomain code:i userInfo:nil];printf("%d %s | %s | %s\n",i,e.localizedDescription.UTF8String,e.localizedFailureReason.UTF8String,e.localizedRecoverySuggestion.UTF8String);}
 SKProduct*p=[SKProduct new];

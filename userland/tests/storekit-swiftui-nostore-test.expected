@@ -1,0 +1,12 @@
+code ["no store"]
+entitlement ["loading", "none"]
+icon ["placeholder"]
+marketing ["shown"]
+merchandising ["no store"]
+product ["loading", "no store"]
+products ["loading", "no store"]
+refund ["refund failed"]
+sheets ["all put away"]
+status ["loading", "none"]
+style ["loading hidden", "no store hidden"]
+sheets 0, windows shown 0

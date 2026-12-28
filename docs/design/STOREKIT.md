@@ -21,9 +21,21 @@ A `Product`, `Transaction`, `RenewalInfo` or `AppTransaction` comes only from a 
 
 What an app can make itself is macOS's: errors and their texts, names of kinds and offers, subscription periods and how they are written, purchase options (two are equal when their keys are, whatever their values), payments and offers.
 
+## The SwiftUI views
+
+`_StoreKit_SwiftUI` (`userland/_StoreKit_SwiftUI`) is built on that:
+
+- Product tasks go from loading to failure. A subscription's status task gives an empty list, and an entitlement task gives no transaction.
+- Product, store and subscription views show their loading look, then say that the store is unavailable. A placeholder icon and the app's own marketing content still show.
+- Offer codes, refunds, managing subscriptions and merchandising end at once with the error or as cancelled, and their binding goes back to false. No sheet ever opens.
+- Of the store's extra buttons only cancellation, the app's own sign-in and its policies can show.
+- Modifiers that describe a purchase's options are kept but have nothing to act on.
+
 ## Tests
 
-`storekit-test` and `storekit-swift-test` run the same on macOS and on Finch. On macOS they give up the network and nearly all services first. `storekit-nostore-test` is Finch's only: it tries every way of buying, restoring and proving a purchase, and checks that each fails.
+`storekit-test`, `storekit-swift-test` and `storekit-swiftui-test` run the same on macOS and on Finch. `storekit-nostore-test` and `storekit-swiftui-nostore-test` are Finch's only: they try every way of buying, restoring and proving a purchase, and check that each fails.
+
+On macOS a test that could reach a store or an account must first prove that it's sealed (`userland/tests/sealed.h`, also used by the GameKit and MetricKit tests). It gives up the network and nearly all services, then checks that a connection is refused and that the store's, account's and Game Center's services can't be looked up. If any of that fails, it stops before its first call.
 
 ## Open
 

@@ -1518,21 +1518,21 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
 all: $(OUT)/finch-metrickit-test
-$(OUT)/finch-metrickit-test: metrickit-test.m
+$(OUT)/finch-metrickit-test: metrickit-test.m sealed.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework Foundation -framework MetricKit
 
-all: $(OUT)/finch-storekit-test $(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test
-$(OUT)/finch-storekit-test: storekit-test.m
+all: $(OUT)/finch-storekit-test $(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test $(OUT)/finch-storekit-swiftui-test $(OUT)/finch-storekit-swiftui-nostore-test
+$(OUT)/finch-storekit-test: storekit-test.m sealed.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AppKit -framework StoreKit
-$(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test: $(OUT)/finch-%: %.swift
+$(OUT)/finch-storekit-swift-test $(OUT)/finch-storekit-nostore-test $(OUT)/finch-storekit-swiftui-test $(OUT)/finch-storekit-swiftui-nostore-test: $(OUT)/finch-%: %.swift sealed.h
 	@mkdir -p $(OUT)
-	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -suppress-warnings -o $@ $<
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -suppress-warnings -import-objc-header sealed.h -o $@ $<
 
 # (gamekit-test loads GameKit itself, once it is sealed)
 all: $(OUT)/finch-gamekit-test $(OUT)/finch-gamekit-signedout-test
-$(OUT)/finch-gamekit-test: gamekit-test.m
+$(OUT)/finch-gamekit-test: gamekit-test.m sealed.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AppKit
 $(OUT)/finch-gamekit-signedout-test: gamekit-signedout-test.m
@@ -1653,6 +1653,7 @@ clean:
 	rm -rf $(OUT)/apps/Hello.app $(OUT)/apps/FinchXPCTest.app $(OUT)/apps/AssetsTest.app $(OUT)/assets-actool
 	rm -rf $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-filewrapper-rtfd-test $(OUT)/finch-coredata-binary-test $(OUT)/finch-appkit-classes-test $(OUT)/finch-coredata-xml-test $(OUT)/finch-do-test $(OUT)/finch-coredata-hash-test $(OUT)/finch-coredata-classes-test $(OUT)/finch-coredata-migration-test $(OUT)/finch-coredata-stores-test $(OUT)/finch-appkit-edges-test $(OUT)/finch-foundation-edges-test $(OUT)/finch-websocket-test $(OUT)/finch-new-classes-test $(OUT)/finch-file-replace-test $(OUT)/finch-distnotify-test $(OUT)/finch-coresymbolication-test $(OUT)/finch-cf-classes-test $(OUT)/finch-cf-associated-test $(OUT)/finch-imagekit-test $(OUT)/finch-appkit-containers-test $(OUT)/finch-quartzcore-test $(OUT)/finch-calayer-test $(OUT)/finch-cfnotify-test $(OUT)/finch-l10n-test $(OUT)/finch-app-test $(OUT)/finch-uti-test $(OUT)/finch-appkit-controls-test $(OUT)/controls-test.nib $(OUT)/finch-appkit-controls-window-test $(OUT)/finch-appkit-fieldwork-controls-test $(OUT)/finch-appkit-fieldwork-windows-test $(OUT)/finch-appkit-tabs-window-test $(OUT)/finch-rail-test $(OUT)/finch-instrumentbar-test $(OUT)/finch-appkit-popup-menu-test $(OUT)/finch-settings-test $(OUT)/finch-appearance-change-test $(OUT)/finch-filemanager-test $(OUT)/finch-files-desktop-test $(OUT)/finch-ws-input-test $(OUT)/finch-ws-session-test $(OUT)/finch-loginwindow-test $(OUT)/finch-login-driver $(OUT)/finch-appkit-secure-window-test $(OUT)/finch-system-display-test $(OUT)/finch-appkit-menu-test $(OUT)/menu-test.nib $(OUT)/finch-appkit-menu-window-test $(OUT)/finch-appkit-document-test $(OUT)/doc-test.nib $(OUT)/vc-test.nib $(OUT)/finch-nib-test $(OUT)/nib-test.nib $(OUT)/finch-appkit-draw-test $(OUT)/finch-appkit-window-test $(OUT)/finch-appkit-core-test $(OUT)/finch-uifoundation-test $(OUT)/finch-cgpdf-test $(OUT)/finch-ws-test $(OUT)/finch-ct-test $(OUT)/finch-ct-layout-test $(OUT)/finch-ct-fonts-test $(OUT)/finch-imageio-test $(OUT)/finch-xmlparser-test $(OUT)/finch-measurement-test $(OUT)/finch-cg-draw-test $(OUT)/finch-cg-test $(OUT)/finch-documents-test $(OUT)/finch-predicate-test $(OUT)/finch-streams-test $(OUT)/finch-misc-test $(OUT)/finch-collections-test $(OUT)/finch-archive-test $(OUT)/finch-data-test $(OUT)/finch-kvc-test $(OUT)/finch-intl-test $(OUT)/finch-files-test $(OUT)/finch-runtime-test $(OUT)/finch-foundation-test $(OUT)/finch-forward-test $(OUT)/finch-bridge-test $(OUT)/finch-compression-test $(OUT)/finch-pam-test $(OUT)/finch-dlopen $(OUT)/finch-swift-hello $(OUT)/finch-cf-test $(OUT)/finch-socket-test $(OUT)/finch-introspect-test $(OUT)/finch-debuggee $(OUT)/finch-libsystem-test $(OUT)/finch-xpc-service-test $(OUT)/finch-launch-bench $(OUT)/finch-cxx-test $(OUT)/finch-objc-test $(OUT)/finch-crypto-test $(OUT)/finch-log-test $(OUT)/finch-hardened-test $(OUT)/finch-appkit-text-test $(OUT)/appkit-text-test.nib $(OUT)/finch-appkit-text-window-test $(OUT)/finch-textkit2-test $(OUT)/finch-appkit-bindings-test $(OUT)/appkit-bindings-test.nib $(OUT)/finch-appkit-layout-test $(OUT)/layout-test.nib $(OUT)/layout-test.storyboardc $(OUT)/finch-appkit-panels-test $(OUT)/finch-appkit-panels-window-test $(OUT)/finch-swift-overlay-test $(OUT)/finch-network-loopback-test $(OUT)/network-main $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test
 
+	rm -f $(OUT)/finch-storekit-swiftui-test $(OUT)/finch-storekit-swiftui-nostore-test
 	rm -f $(OUT)/finch-quartzcore-renderer-test
 
 .PHONY: all clean

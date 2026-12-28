@@ -256,6 +256,8 @@ steps=(
     "IOBluetoothUI|userland/IOBluetoothUI/build.sh"
     "ScreenCaptureKit|userland/ScreenCaptureKit/build.sh"
     "StoreKit|userland/StoreKit/build.sh"
+    # its views (needs SwiftUI and StoreKit)
+    "_StoreKit_SwiftUI|userland/_StoreKit_SwiftUI/build.sh"
     "Contacts|userland/Contacts/build.sh"
     # Intents value objects and local interaction donations; Siri remains unavailable.
     "Intents|userland/Intents/build.sh"

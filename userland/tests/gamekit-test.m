@@ -7,7 +7,7 @@
  */
 #import <GameKit/GameKit.h>
 #include <dlfcn.h>
-#include <sandbox.h>
+#include "sealed.h"
 #include <objc/runtime.h>
 #include <unistd.h>
 
@@ -229,14 +229,11 @@ static void panels(void)
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	char *why = NULL;
-	const char *quiet = "(version 1)(allow default)(deny network*)(deny mach-lookup)(allow mach-lookup (global-name \"com.apple.logd\") (global-name \"com.apple.system.logger\")"
-		" (global-name \"com.apple.cfprefsd.agent\") (global-name \"com.apple.cfprefsd.daemon\"))(deny file-write* (subpath \"/Users\"))";
 	/* (Finch's has nobody to talk to, and is recognized before it is loaded by where it is) */
 	const char *path = getenv("DYLD_FRAMEWORK_PATH");
 	BOOL finch = access("/System/Library/PrivateFrameworks/GameCenterFoundation.framework", F_OK) != 0;
 	for (NSString *folder in [@(path ?: "") componentsSeparatedByString:@":"]) finch |= access([folder stringByAppendingPathComponent:@"GameKit.framework/GameKit"].fileSystemRepresentation, F_OK) == 0;
-	if (!finch && sandbox_init(quiet, 0, &why) != 0) { printf("not sealed: %s\n", why); return 1; }
+	if (!finch && !finch_seal_and_prove()) { printf("not sealed\n"); return 1; }
 	gameKit = dlopen("/System/Library/Frameworks/GameKit.framework/GameKit", RTLD_NOW);
 	if (!gameKit) { printf("no GameKit: %s\n", dlerror()); return 1; }
 	Dl_info info;

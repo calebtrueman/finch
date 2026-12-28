@@ -108,6 +108,8 @@ build/userland/finch-metrickit-test /usr/local/bin/finch-metrickit-test
 build/userland/finch-storekit-test /usr/local/bin/finch-storekit-test
 build/userland/finch-storekit-swift-test /usr/local/bin/finch-storekit-swift-test
 build/userland/finch-storekit-nostore-test /usr/local/bin/finch-storekit-nostore-test
+build/userland/finch-storekit-swiftui-test /usr/local/bin/finch-storekit-swiftui-test
+build/userland/finch-storekit-swiftui-nostore-test /usr/local/bin/finch-storekit-swiftui-nostore-test
 build/userland/finch-gamekit-test /usr/local/bin/finch-gamekit-test
 build/userland/finch-gamekit-signedout-test /usr/local/bin/finch-gamekit-signedout-test
 build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
