@@ -482,6 +482,7 @@ build/userland/finch-foundation-audit-test /usr/local/bin/finch-foundation-audit
 build/userland/finch-tree-test /usr/local/bin/finch-tree-test
 build/userland/finch-xml-test /usr/local/bin/finch-xml-test
 build/userland/finch-document-more-test /usr/local/bin/finch-document-more-test
+build/userland/finch-print-operation-test /usr/local/bin/finch-print-operation-test
 build/userland/finch-textview-more-test /usr/local/bin/finch-textview-more-test
 build/userland/finch-windowing-more-test /usr/local/bin/finch-windowing-more-test
 build/userland/finch-appkit-drag-window-test /usr/local/bin/finch-appkit-drag-window-test
@@ -727,6 +728,7 @@ build/userland/finch-sysconfig-test /usr/local/bin/finch-sysconfig-test
 build/userland/finch-cryptokit-test /usr/local/bin/finch-cryptokit-test
 build/userland/finch-urlsession-trust-test /usr/local/bin/finch-urlsession-trust-test
 build/userland/finch-urlsession-private-test /usr/local/bin/finch-urlsession-private-test
+build/userland/finch-urlsession-become-test /usr/local/bin/finch-urlsession-become-test
 build/userland/finch-lapack-qz-test /usr/local/bin/finch-lapack-qz-test
 build/userland/finch-cloudkit-unavailable-test /usr/local/bin/finch-cloudkit-unavailable-test
 build/userland/finch-contacts-search-links-fetch-test /usr/local/bin/finch-contacts-search-links-fetch-test

@@ -1013,3 +1013,10 @@ draws (`userland/tests/app-test.c`).
   Fieldwork's (`IconServices/FinchIconArt.h`). View-based tables no longer draw for ever: they
   tile before drawing only when a size has changed (`appkit-tables-window-test` counts). Tests:
   `finch-filemanager-test` through Files on the window server.
+
+## 2026-12-28: print operations
+
+A print operation asks its view for the number of pages once, then for each page's rectangle as it prints it; it prints
+the chosen pages only, and knows its `pageRange`. With `canSpawnSeparateThread` it prints on a thread of its
+own and tells its delegate there, as on macOS: each thread has its own current operation and context. WebKit prints that
+way. `print-operation-test` compares it with macOS's, saving to a file. There are still no printers: the panel saves a PDF.

@@ -196,7 +196,7 @@ FinchCompositeOperation(NSCompositingOperation op)
 
 - (NSDictionary *)attributes { return _attributes; }
 /* The context a print operation draws its pages in (NSPrintInfo.m), while it does. */
-static CGContextRef printing_cg;
+static __thread CGContextRef printing_cg;
 
 void
 FinchGraphicsSetPrintingContext(CGContextRef cg)

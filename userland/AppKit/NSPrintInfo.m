@@ -264,7 +264,7 @@ static CGFloat num(NSPrintInfo *p, NSString *k) { return [p->_dict[k] doubleValu
 
 #pragma mark - NSPrintOperation
 
-static NSPrintOperation *current_operation;
+static __thread NSPrintOperation *current_operation; /* (each thread's own, as Apple's) */
 
 @implementation NSPrintOperation {
     NSView *_view;
@@ -273,9 +273,10 @@ static NSPrintOperation *current_operation;
     NSString *_path;
     NSPrintPanel *_panel;
     NSString *_jobTitle;
-    BOOL _showsPrintPanel, _showsProgressPanel, _pdfOnly;
+    BOOL _showsPrintPanel, _showsProgressPanel, _pdfOnly, _spawns;
     NSRect _insideRect;
     NSInteger _currentPage;
+    NSRange _range; /* all the view's pages, once known */
     NSPrintRenderingQuality _quality;
     NSPrintingPageOrder _pageOrder;
 }
@@ -372,70 +373,82 @@ static NSPrintOperation *current_operation;
 - (void)setShowPanels:(BOOL)flag { _showsPrintPanel = flag; _showsProgressPanel = flag; }
 - (NSPDFPanel *)PDFPanel { return nil; }
 - (void)setPDFPanel:(NSPDFPanel *)p {}
-- (BOOL)canSpawnSeparateThread { return NO; }
-- (void)setCanSpawnSeparateThread:(BOOL)f {}
+- (BOOL)canSpawnSeparateThread { return _spawns; }
+- (void)setCanSpawnSeparateThread:(BOOL)f { _spawns = f; }
 - (NSPrintingPageOrder)pageOrder { return _pageOrder; }
 - (void)setPageOrder:(NSPrintingPageOrder)o { _pageOrder = o; }
 - (NSPrintRenderingQuality)preferredRenderingQuality { return _quality; }
 - (NSInteger)currentPage { return _currentPage; }
-- (NSRange)pageRange { return NSMakeRange(1, NSIntegerMax); }
+- (NSRange)pageRange { return _range.length ? _range : NSMakeRange(1, NSIntegerMax); }
 - (NSGraphicsContext *)context { return [NSGraphicsContext currentContext]; }
 - (NSGraphicsContext *)createContext { return [NSGraphicsContext currentContext]; }
 - (void)destroyContext {}
 - (BOOL)deliverResult { return YES; }
 - (void)cleanUpOperation {}
 
-/* The view's pages: its own (knowsPageRange:/rectForPage:), or its rect cut into page-high strips. */
-static NSArray<NSValue *> *
-pages(NSPrintOperation *op)
+/* How many pages the view has: its own (knowsPageRange:, then rectForPage: gives each), or its rect cut into
+   page-high strips. */
+static NSRange
+page_range(NSPrintOperation *op, BOOL *own)
 {
-    NSMutableArray *rects = [NSMutableArray array];
     NSView *v = op->_view;
     NSRange range;
-    if ([v knowsPageRange:&range]) {
-        for (NSUInteger i = range.location; i < NSMaxRange(range) && i - range.location < 10000; i++)
-            [rects addObject:[NSValue valueWithRect:[v rectForPage:(NSInteger)i]]];
-        return rects;
+    if ((*own = [v knowsPageRange:&range])) {
+        range.length = MIN(range.length, (NSUInteger)10000); /* (of a view that says it has no end) */
+        return range;
     }
-    NSPrintInfo *p = op->_info;
     /* as Apple's: the view as it is now, after knowsPageRange: (a print view, TextEdit's, sizes
        itself to the page there), unless a PDF of a given rect is asked for */
-    NSRect r = op->_pdfOnly ? op->_insideRect : [v bounds];
-    CGFloat pageHeight = [p paperSize].height - [p topMargin] - [p bottomMargin];
-    if (op->_pdfOnly || pageHeight <= 0 || r.size.height <= pageHeight) {
-        [rects addObject:[NSValue valueWithRect:r]];
-        return rects;
-    }
-    for (CGFloat y = 0; y < r.size.height; y += pageHeight) {
-        CGFloat top = [v isFlipped] ? NSMinY(r) + y : NSMaxY(r) - y - pageHeight;
-        [rects addObject:[NSValue valueWithRect:NSMakeRect(NSMinX(r), MAX(top, NSMinY(r)), r.size.width,
-                                                          MIN(pageHeight, r.size.height - y))]];
-    }
-    return rects;
+    NSPrintInfo *p = op->_info;
+    CGFloat height = [v bounds].size.height, page = [p paperSize].height - [p topMargin] - [p bottomMargin];
+    return NSMakeRange(1, op->_pdfOnly || page <= 0 || height <= page ? 1 : (NSUInteger)ceil(height / page));
+}
+
+static NSRect
+page_rect(NSPrintOperation *op, BOOL own, NSUInteger number)
+{
+    NSView *v = op->_view;
+    if (own)
+        return [v rectForPage:(NSInteger)number];
+    if (op->_pdfOnly)
+        return op->_insideRect;
+    NSRect r = [v bounds];
+    NSPrintInfo *p = op->_info;
+    CGFloat height = [p paperSize].height - [p topMargin] - [p bottomMargin];
+    if (height <= 0 || r.size.height <= height)
+        return r;
+    CGFloat y = (CGFloat)(number - 1) * height, top = [v isFlipped] ? NSMinY(r) + y : NSMaxY(r) - y - height;
+    return NSMakeRect(NSMinX(r), MAX(top, NSMinY(r)), r.size.width, MIN(height, r.size.height - y));
 }
 
 static BOOL
 write_pdf(NSPrintOperation *op, NSURL *url, NSMutableData *data)
 {
-    NSArray *rects = pages(op);
+    NSPrintOperation *saved = current_operation;
+    current_operation = op;
+    BOOL own;
+    NSRange all = op->_range = page_range(op, &own), range = all;
     NSPrintInfo *p = op->_info;
+    NSDictionary *chosen = [p dictionary];
+    if (!op->_pdfOnly && chosen[NSPrintAllPages] && ![chosen[NSPrintAllPages] boolValue])
+        range = NSIntersectionRange(all, NSMakeRange([chosen[NSPrintFirstPage] unsignedIntegerValue],
+                                                     (NSUInteger)MAX(0, [chosen[NSPrintLastPage] integerValue] - [chosen[NSPrintFirstPage] integerValue] + 1)));
     CGRect media = op->_pdfOnly ? NSRectToCGRect(NSMakeRect(0, 0, op->_insideRect.size.width, op->_insideRect.size.height))
                                 : CGRectMake(0, 0, [p paperSize].width, [p paperSize].height);
     CGDataConsumerRef consumer = url ? CGDataConsumerCreateWithURL((CFURLRef)url)
                                      : CGDataConsumerCreateWithCFData((CFMutableDataRef)data);
-    if (!consumer)
+    CGContextRef pdf = consumer ? CGPDFContextCreate(consumer, &media, NULL) : NULL;
+    if (consumer)
+        CGDataConsumerRelease(consumer);
+    if (!pdf) {
+        current_operation = saved;
         return NO;
-    CGContextRef pdf = CGPDFContextCreate(consumer, &media, NULL);
-    CGDataConsumerRelease(consumer);
-    if (!pdf)
-        return NO;
-    NSPrintOperation *saved = current_operation;
-    current_operation = op;
+    }
     /* FINCH_TRACE_PRINT=1: what's printed, and on which pages */
     if (getenv("FINCH_TRACE_PRINT")) {
         NSView *v = op->_view;
-        fprintf(stderr, "print: %s %s, %lu page(s) %s\n", class_getName([v class]), NSStringFromRect([v frame]).UTF8String,
-                (unsigned long)[rects count], [[[rects componentsJoinedByString:@" "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] UTF8String]);
+        fprintf(stderr, "print: %s %s, pages %s of %s\n", class_getName([v class]), NSStringFromRect([v frame]).UTF8String,
+                NSStringFromRange(range).UTF8String, NSStringFromRange(all).UTF8String);
         if ([v isKindOfClass:[NSTextView class]])
             fprintf(stderr, "print: text length %lu, layout %s, subviews %lu\n", (unsigned long)[[(NSTextView *)v string] length],
                     [(NSTextView *)v textLayoutManager] ? "TextKit 2" : "TextKit 1", (unsigned long)[[v subviews] count]);
@@ -445,10 +458,9 @@ write_pdf(NSPrintOperation *op, NSURL *url, NSMutableData *data)
     extern void FinchGraphicsSetPrintingContext(CGContextRef cg);
     FinchGraphicsSetPrintingContext(pdf);
     [op->_view beginDocument];
-    NSInteger page = 1;
-    for (NSValue *value in rects) {
-        NSRect r = [value rectValue];
-        op->_currentPage = page++;
+    for (NSUInteger page = range.location; page < NSMaxRange(range); page++) {
+        op->_currentPage = (NSInteger)page;
+        NSRect r = page_rect(op, own, page);
         CGPDFContextBeginPage(pdf, NULL);
         CGContextSaveGState(pdf);
         if (!op->_pdfOnly) {
@@ -492,24 +504,37 @@ write_pdf(NSPrintOperation *op, NSURL *url, NSMutableData *data)
 
 - (BOOL)runOperation
 {
-    if (_pdfOnly)
-        return write_pdf(self, _path ? [NSURL fileURLWithPath:_path] : nil, _pdfData);
-    if ([[_info jobDisposition] isEqualToString:NSPrintSaveJob]) {
-        NSURL *url = [_info dictionary][NSPrintJobSavingURL];
+    BOOL (^print)(void) = [self _finchPrepare];
+    return print && print();
+}
+
+/* The panels, on the main thread, and what then prints, on any; nil when there's nothing to print or nowhere to. */
+- (BOOL (^)(void))_finchPrepare
+{
+    NSURL *url = nil;
+    if (_pdfOnly) {
+        url = _path ? [NSURL fileURLWithPath:_path] : nil;
+    } else if ([[_info jobDisposition] isEqualToString:NSPrintSaveJob]) {
+        url = [_info dictionary][NSPrintJobSavingURL];
         if (!url && [[_info dictionary][NSPrintSavePath] length])
             url = [NSURL fileURLWithPath:[_info dictionary][NSPrintSavePath]];
-        return url && write_pdf(self, url, nil);
+        if (!url)
+            return nil;
+    } else {
+        NSString *title = _jobTitle ?: [[_view window] title] ?: @"";
+        if (_showsPrintPanel && NSApp)
+            url = [self _finchSaveAsPDFTitled:title];
+        else
+            NSLog(@"Finch: no printer to print \"%@\" on", title);
+        if (!url)
+            return nil;
     }
-    NSString *title = _jobTitle ?: [[_view window] title] ?: @"";
-    if (_showsPrintPanel && NSApp)
-        return [self _finchSaveAsPDFTitled:title];
-    NSLog(@"Finch: no printer to print \"%@\" on", title);
-    return NO;
+    return [[^{ return write_pdf(self, url, _pdfOnly ? _pdfData : nil); } copy] autorelease];
 }
 
 /* The print panel, for now: there are no printers, so, as the PDF menu of Apple's offers, the
    job can be saved as a PDF, named after the document, where a save panel says. */
-- (BOOL)_finchSaveAsPDFTitled:(NSString *)title
+- (NSURL *)_finchSaveAsPDFTitled:(NSString *)title
 {
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText:[NSString stringWithFormat:@"Print “%@”", title]];
@@ -517,21 +542,27 @@ write_pdf(NSPrintOperation *op, NSURL *url, NSMutableData *data)
     [alert addButtonWithTitle:@"Save as PDF…"];
     [alert addButtonWithTitle:@"Cancel"];
     if ([alert runModal] != NSAlertFirstButtonReturn)
-        return NO;
+        return nil;
     NSSavePanel *save = [NSSavePanel savePanel];
     NSString *base = [[title stringByDeletingPathExtension] length] ? [title stringByDeletingPathExtension] : @"Untitled";
     [save setNameFieldStringValue:[base stringByAppendingPathExtension:@"pdf"]];
-    if ([save runModal] != NSModalResponseOK || ![save URL])
-        return NO;
-    return write_pdf(self, [save URL], nil);
+    return [save runModal] == NSModalResponseOK ? [save URL] : nil;
 }
 
 - (void)runOperationModalForWindow:(NSWindow *)docWindow delegate:(id)delegate
                     didRunSelector:(SEL)didRunSelector contextInfo:(void *)contextInfo
 {
-    BOOL ok = [self runOperation];
-    if (delegate && didRunSelector)
-        ((void (*)(id, SEL, id, BOOL, void *))objc_msgSend)(delegate, didRunSelector, self, ok, contextInfo);
+    BOOL (^print)(void) = [self _finchPrepare];
+    void (^run)(void) = ^{
+      BOOL ok = print && print();
+      if (delegate && didRunSelector)
+          ((void (*)(id, SEL, id, BOOL, void *))objc_msgSend)(delegate, didRunSelector, self, ok, contextInfo);
+    };
+    /* (as on macOS the delegate hears of it on the thread that printed) */
+    if (_spawns && print)
+        [NSThread detachNewThreadWithBlock:run];
+    else
+        run();
 }
 
 @end

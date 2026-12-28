@@ -825,3 +825,7 @@ optional attribute providers; it does not load a missing UI framework.
   the web's common types only. `NSExtension` finds no extensions, as Finch neither registers
   nor starts them; activation rules written as predicates are evaluated, dictionaries are
   not. `NSExtensionMain` refuses its host's connections. `finch-foundation-private-test`.
+- 2026-12-28: a data task can become a download (`NSURLSessionResponseBecomeDownload`): another task with its number,
+  told of as on macOS, whose file gets the body from there on, also one from the cache. Resume data is now a keyed
+  archive with macOS's keys, which WebKit reads and changes; the older form is still taken. `urlsession-become-test`.
+  `NSURLSessionResponseBecomeStream` is still missing.

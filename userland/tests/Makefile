@@ -92,7 +92,7 @@ all: $(OUT)/finch-cfxml-test
 all: $(OUT)/finch-cf-bundle-arch-test
 all: $(OUT)/finch-cf-preferences-container-test
 all: $(OUT)/finch-appkit-gaps-test
-all: $(OUT)/finch-urlsession-private-test
+all: $(OUT)/finch-urlsession-private-test $(OUT)/finch-urlsession-become-test
 all: $(OUT)/finch-urlsession-trust-test
 all: $(OUT)/finch-network-test $(OUT)/finch-network-loopback-test $(OUT)/finch-network-stress-test $(OUT)/finch-network-tls-listener-test $(OUT)/finch-network-tls-metadata-test $(OUT)/finch-network-listener-port-test $(OUT)/finch-network-interface-test $(OUT)/finch-network-datagrams-test $(OUT)/finch-network-quic-test $(OUT)/finch-network-dtls-test $(OUT)/finch-network-relay-test $(OUT)/finch-network-relay-refusal-test $(OUT)/finch-urlsession-relay-test $(OUT)/finch-network-proxy-test $(OUT)/finch-network-proxy-auth-test $(OUT)/finch-urlsession-proxy-test $(OUT)/finch-urlsession-proxy-auth-test $(OUT)/finch-network-websocket-test $(OUT)/finch-network-framer-test $(OUT)/finch-network-structured-test $(OUT)/finch-network-c-protocols-test
 all: $(OUT)/finch-accelerate-test $(OUT)/finch-vdsp-test $(OUT)/finch-vmisc-test $(OUT)/finch-blas-test $(OUT)/finch-vimage-test $(OUT)/finch-quadrature-test $(OUT)/finch-linearalgebra-test $(OUT)/finch-sparseblas-test $(OUT)/finch-sparse-test
@@ -1302,6 +1302,11 @@ $(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -lcompression -lz
 
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
+$(OUT)/finch-urlsession-become-test: urlsession-become-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
+	codesign -f -s - $@ 2>/dev/null
+
 $(OUT)/finch-urlsession-private-test: urlsession-private-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-result -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework Security
@@ -2020,7 +2025,7 @@ all: $(OUT)/finch-extaudiofile-test $(OUT)/finch-audiounit-test $(OUT)/finch-ava
 all: $(OUT)/finch-avaudio-file-test $(OUT)/finch-avaudio-converter-test $(OUT)/finch-avaudio-engine-test $(OUT)/finch-avaudio-player-test $(OUT)/finch-avaudio-services-test $(OUT)/finch-avaudio-compressed-buffer-test
 all: $(OUT)/finch-avexport-test
 all: $(OUT)/finch-audiounit-effects-test $(OUT)/finch-avaudio-unit-test
-all: $(OUT)/finch-itemprovider-test $(OUT)/finch-formatters2-test $(OUT)/finch-urlcache-test $(OUT)/finch-appkit-small3-test $(OUT)/finch-compositional-test $(OUT)/finch-filepromise-test $(OUT)/finch-appkit-swift2-test $(OUT)/finch-private-calls-test $(OUT)/finch-mobilegestalt-test $(OUT)/finch-utilities-test $(OUT)/finch-foundation-audit-test $(OUT)/finch-tree-test $(OUT)/finch-tree-controller-test $(OUT)/finch-controllers-coredata-test $(OUT)/finch-browser-bindings-test $(OUT)/finch-outline-tree-test $(OUT)/finch-persistent-document-test $(OUT)/finch-appkit-swift3-test $(OUT)/finch-appkit-small4-test $(OUT)/finch-xml-test $(OUT)/finch-document-more-test $(OUT)/finch-textview-more-test $(OUT)/finch-windowing-more-test $(OUT)/finch-appkit-drag-window-test $(OUT)/finch-appkit-drag-apps-test $(OUT)/finch-outline-bindings-test $(OUT)/finch-typeselect-test $(OUT)/finch-screencapturekit-test $(OUT)/finch-appkit-screencapture-test $(OUT)/finch-appkit-compat-test $(OUT)/finch-pdf-image-rep-test $(OUT)/finch-sounddesc-test $(OUT)/finch-avasset-test $(OUT)/finch-avreader-test $(OUT)/finch-avwriter-test $(OUT)/finch-avimage-test $(OUT)/finch-avplayer-test $(OUT)/finch-appkit-avplayer-test $(OUT)/finch-opengl-test $(OUT)/finch-opengl-core-test $(OUT)/finch-appkit-opengl-test $(OUT)/finch-appkit-typedstream-test $(OUT)/finch-system-images-test $(OUT)/finch-quartzfilters-test $(OUT)/finch-printcore-test $(OUT)/finch-symbols-test $(OUT)/finch-symbol-effects-test $(OUT)/finch-symbol-effects-swift-test $(OUT)/finch-appkit-symbol-effects-test $(OUT)/finch-appkit-symbol-motion-test $(OUT)/finch-appkit-symbol-effects-swift-test $(OUT)/finch-data-detection-test $(OUT)/finch-pasteboard-detection-test $(OUT)/finch-quartzcore-scene-test $(OUT)/finch-appkit-suggestions-test $(OUT)/finch-appkit-focus-test $(OUT)/finch-appkit-small5-test
+all: $(OUT)/finch-itemprovider-test $(OUT)/finch-formatters2-test $(OUT)/finch-urlcache-test $(OUT)/finch-appkit-small3-test $(OUT)/finch-compositional-test $(OUT)/finch-filepromise-test $(OUT)/finch-appkit-swift2-test $(OUT)/finch-private-calls-test $(OUT)/finch-mobilegestalt-test $(OUT)/finch-utilities-test $(OUT)/finch-foundation-audit-test $(OUT)/finch-tree-test $(OUT)/finch-tree-controller-test $(OUT)/finch-controllers-coredata-test $(OUT)/finch-browser-bindings-test $(OUT)/finch-outline-tree-test $(OUT)/finch-persistent-document-test $(OUT)/finch-appkit-swift3-test $(OUT)/finch-appkit-small4-test $(OUT)/finch-xml-test $(OUT)/finch-document-more-test $(OUT)/finch-print-operation-test $(OUT)/finch-textview-more-test $(OUT)/finch-windowing-more-test $(OUT)/finch-appkit-drag-window-test $(OUT)/finch-appkit-drag-apps-test $(OUT)/finch-outline-bindings-test $(OUT)/finch-typeselect-test $(OUT)/finch-screencapturekit-test $(OUT)/finch-appkit-screencapture-test $(OUT)/finch-appkit-compat-test $(OUT)/finch-pdf-image-rep-test $(OUT)/finch-sounddesc-test $(OUT)/finch-avasset-test $(OUT)/finch-avreader-test $(OUT)/finch-avwriter-test $(OUT)/finch-avimage-test $(OUT)/finch-avplayer-test $(OUT)/finch-appkit-avplayer-test $(OUT)/finch-opengl-test $(OUT)/finch-opengl-core-test $(OUT)/finch-appkit-opengl-test $(OUT)/finch-appkit-typedstream-test $(OUT)/finch-system-images-test $(OUT)/finch-quartzfilters-test $(OUT)/finch-printcore-test $(OUT)/finch-symbols-test $(OUT)/finch-symbol-effects-test $(OUT)/finch-symbol-effects-swift-test $(OUT)/finch-appkit-symbol-effects-test $(OUT)/finch-appkit-symbol-motion-test $(OUT)/finch-appkit-symbol-effects-swift-test $(OUT)/finch-data-detection-test $(OUT)/finch-pasteboard-detection-test $(OUT)/finch-quartzcore-scene-test $(OUT)/finch-appkit-suggestions-test $(OUT)/finch-appkit-focus-test $(OUT)/finch-appkit-small5-test
 all: $(OUT)/finch-configd-service-test $(OUT)/finch-diskarbitration-session-test
 all: $(OUT)/finch-configd-daemon-test $(OUT)/finch-configd-dns-test $(OUT)/finch-mdnsd-resolvers-test $(OUT)/finch-dns-configuration-test
 all: $(OUT)/finch-configd-contained-service
@@ -2169,6 +2174,10 @@ $(OUT)/finch-windowing-more-test: windowing-more-test.m
 $(OUT)/finch-textview-more-test: textview-more-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AppKit
+$(OUT)/finch-print-operation-test: print-operation-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AppKit
+
 $(OUT)/finch-document-more-test: document-more-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AppKit

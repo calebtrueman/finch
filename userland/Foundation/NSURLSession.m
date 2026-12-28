@@ -1367,6 +1367,8 @@ typedef struct {
     NSHTTPURLResponse *response; /* (retained) the response whose body went into the file */
     void (^progress)(void);
     void (^resumed)(void); /* (a 206 continuing the file) */
+    NSURLSessionTask *task; /* for a data task that became a download: that download, and its file */
+    NSString *path;
 } Download;
 static __thread Download *current_download;
 
@@ -1386,6 +1388,7 @@ typedef struct {
     BOOL (^response)(NSURLResponse *response); /* NO: cancel the task */
     void (^data)(NSData *data);
     BOOL delivered;
+    Download *download; /* set once the data task has become a download: its body's file */
 } Hooks;
 static __thread Hooks *current_hooks;
 static __thread NSURLCredentialStorage *current_credentials;
@@ -1560,6 +1563,33 @@ body_feed(Body *b, const char *p, size_t n)
         else
             b->done = YES, b->state = 3;
     }
+}
+
+/* A response's body goes into the download's file from here on. Returns an NSURLError, or 0. */
+static NSInteger
+download_begin(Download *download, NSHTTPURLResponse *response, Body *b)
+{
+    NSInteger code = [response statusCode];
+    if (download->fd < 0)
+        return NSURLErrorCannotCreateFile;
+    /* a 206 continues the file where the resume data left it; anything else starts it again */
+    NSString *range = [response valueForHTTPHeaderField:@"Content-Range"];
+    long long start = -1;
+    if (code == 206 && !(range && sscanf([range UTF8String], "bytes %lld-", &start) == 1 && start == download->offset && !(start && b->decoder)))
+        return NSURLErrorBadServerResponse;
+    if (code != 206)
+        download->offset = 0;
+    if (ftruncate(download->fd, download->offset) < 0 || lseek(download->fd, download->offset, SEEK_SET) < 0)
+        return NSURLErrorCannotWriteToFile;
+    download->written = download->offset;
+    int64_t whole = !b->decoder ? b->length : b->done ? (int64_t)[b->held length] : -1;
+    download->expected = whole >= 0 ? download->offset + whole : -1;
+    if (download->offset > 0 && download->resumed)
+        download->resumed();
+    [download->response release];
+    download->response = [response retain];
+    b->download = download;
+    return 0;
 }
 
 /* Header names macOS shows capitalized in a response over HTTP/2, where they travel in lower case. */
@@ -2285,30 +2315,15 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
         size_t skipped = line ? (size_t)(line + 1 - first) : 0;
         [*outResponse _finchSetMIMEType:sniffed_type(first + skipped, bodiless ? 0 : [in.rest length] - skipped)];
     }
-    if (!failure && download && code >= 200 && code < 300) {
-        /* a 206 continues the file where the resume data left it; anything else starts it again */
-        NSString *range = [*outResponse valueForHTTPHeaderField:@"Content-Range"];
-        long long start = -1;
-        if (code == 206 && !(range && sscanf([range UTF8String], "bytes %lld-", &start) == 1 && start == download->offset && !(start && rb.decoder)))
-            failure = NSURLErrorBadServerResponse;
-        if (code != 206)
-            download->offset = 0;
-        if (!failure && (ftruncate(download->fd, download->offset) < 0 || lseek(download->fd, download->offset, SEEK_SET) < 0))
-            failure = NSURLErrorCannotWriteToFile;
-        download->written = download->offset;
-        int64_t whole = !rb.decoder ? rb.length : rb.done ? (int64_t)[rb.held length] : -1;
-        download->expected = whole >= 0 ? download->offset + whole : -1;
-        if (!failure && download->offset > 0 && download->resumed)
-            download->resumed();
-        [download->response release];
-        download->response = [*outResponse retain];
-        rb.download = download;
-    }
+    if (!failure && download && (code >= 200 && code < 300 ? YES : !download->offset && !answered_by_load(*outResponse)))
+        failure = download_begin(download, *outResponse, &rb);
     Hooks *hooks = current_hooks;
     if (!failure && !rb.download && hooks && hooks->response && !answered_by_load(*outResponse)) {
         hooks->delivered = YES;
         if (!hooks->response(*outResponse))
             failure = NSURLErrorCancelled;
+        else if (hooks->download)
+            failure = download_begin(hooks->download, *outResponse, &rb);
         else
             rb.hooks = hooks;
     }
@@ -3109,6 +3124,14 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
     return nil;
 }
 
+/* The same with nothing to give, or keep in the cache, once the body went into a download's file. */
+static NSData *
+load_to_keep(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
+{
+    NSData *body = load(request, outResponse, outError);
+    return current_hooks && current_hooks->download ? nil : body;
+}
+
 #pragma mark - NSURLSessionConfiguration
 
 /* What WebKit and others set besides the public settings. _hstsStorage, _alternativeServicesStorage, _allowsHSTSWithUntrustedRootCertificate _allowsHTTP3 and
@@ -3399,9 +3422,19 @@ _FinchURLLoadAsync(void (^block)(void))
 - (void)_finchSetResumeInfo:(NSDictionary *)info;
 - (BOOL)_finchEverResumed;
 - (void)_finchHooks:(Hooks *)h dataDelegate:(BOOL)dataDelegate;
+- (void)_finchReport:(Download *)dl;
+- (void)_finchEndDownload:(Download *)dl to:(NSString *)path request:(NSURLRequest *)request response:(NSURLResponse *)response
+                    error:(NSError *)error transfer:(Transfer *)transfer;
+- (void)_finchFinishQuietly;
 - (void)_finchEnterLoad:(NSURLSessionConfiguration *)configuration hooks:(Hooks *)hooks;
 - (void)_finchLeaveLoad;
 @end
+
+@interface NSURLSession (FinchBecome)
+- (void)_finchReplaceTask:(NSURLSessionTask *)old with:(NSURLSessionTask *)task;
+@end
+
+static id resume_unarchive(NSData *data, Class kind);
 
 /* WebKit's network process hears of an upgrade by HSTS, and may take it back. */
 @protocol FinchSchemeUpgradeDelegate
@@ -3643,7 +3676,7 @@ _FinchURLLoadAsync(void (^block)(void))
           transfer.cancelled = _state == NSURLSessionTaskStateCompleted; /* (cancelled before it began) */
       }
       current_transfer = &transfer;
-      NSData *data = _FinchURLLoad(configuration, self, request, &response, &error, load);
+      NSData *data = _FinchURLLoad(configuration, self, request, &response, &error, load_to_keep);
       current_transfer = NULL;
       @synchronized(self) {
           _transfer = NULL;
@@ -3658,6 +3691,12 @@ _FinchURLLoadAsync(void (^block)(void))
           else
               data = nil, error = url_error(NSURLErrorCancelled, [request URL], @"cancelled");
           hooks.delivered = YES;
+      }
+      if (hooks.download) {
+          Download *dl = hooks.download;
+          [dl->task _finchEndDownload:dl to:dl->path request:request response:response error:error transfer:&transfer];
+          [self release];
+          return;
       }
       id result = hooks.delivered ? nil : data;
       if (data && download) {
@@ -3797,10 +3836,23 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
                                     dispatch_semaphore_signal(done);
                                   }];
       });
+      if (disposition == NSURLSessionResponseBecomeDownload)
+          h->download = [self _finchBecomeDownload];
       return disposition != NSURLSessionResponseCancel;
     } copy] autorelease];
     BOOL takes = [d respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)];
     h->data = [[^(NSData *data) {
+      if (h->download) { /* (a body from the cache, whole) */
+          Download *dl = h->download;
+          const char *p = [data bytes];
+          size_t n = [data length];
+          dl->expected = (int64_t)n;
+          for (ssize_t w; n && (w = write(dl->fd, p, n)) > 0; p += w, n -= (size_t)w)
+              dl->written += w;
+          if (dl->written)
+              dl->progress();
+          return;
+      }
       @synchronized(self) {
           _received += (int64_t)[data length];
       }
@@ -3809,6 +3861,60 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
             [(id<NSURLSessionDataDelegate>)d URLSession:session dataTask:(NSURLSessionDataTask *)self didReceiveData:data];
           }];
     } copy] autorelease];
+}
+
+/* The delegate wants a download instead of this data task: another task with its number, request and response, which
+   has the load from here on. Returns where the body goes; -_finchEndDownload: ends it. */
+- (Download *)_finchBecomeDownload
+{
+    NSURLSession *session = [[_session retain] autorelease];
+    NSURLSessionDownloadTask *task = [[[NSURLSessionDownloadTask alloc] _finchInitWithSession:session request:_original identifier:_identifier
+                                                                                     download:YES completion:nil] autorelease];
+    NSString *path = _downloadPath ?: [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                           [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [[NSUUID UUID] UUIDString]]];
+    /* (an autoreleased buffer: it lasts as long as the load) */
+    Download *dl = [[NSMutableData dataWithLength:sizeof(Download)] mutableBytes];
+    dl->fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    dl->expected = -1;
+    dl->task = task;
+    dl->path = path;
+    NSURLSessionTask *t = task;
+    @synchronized(self) {
+        t->_current = [_current retain];
+        t->_response = [_response retain];
+        t->_expected = _expected;
+        t->_sent = _sent;
+        t->_description = [_description copy];
+        t->_priority = _priority;
+        t->_downloadPath = [_downloadPath copy];
+        t->_adopted = [_adopted retain];
+        [t->_metricsCollector release];
+        t->_metricsCollector = [_metricsCollector retain];
+        t->_bytesPerSecond = _bytesPerSecond;
+        t->_loadsToFile = t->_everResumed = YES;
+        t->_loading = dl;
+        t->_transfer = _transfer;
+        _transfer = NULL;
+    }
+    [t _finchReport:dl];
+    [session _finchReplaceTask:self with:task];
+    /* (as on macOS both are suspended while the delegate hears of it, and the download then goes on by itself) */
+    @synchronized(self) {
+        if (_state == NSURLSessionTaskStateRunning)
+            _state = NSURLSessionTaskStateSuspended;
+    }
+    id d = [session delegate];
+    if ([d respondsToSelector:@selector(URLSession:dataTask:didBecomeDownloadTask:)])
+        on_delegate_queue(session, ^(dispatch_semaphore_t done) {
+          [(id<NSURLSessionDataDelegate>)d URLSession:session dataTask:(NSURLSessionDataTask *)self didBecomeDownloadTask:task];
+          dispatch_semaphore_signal(done);
+        });
+    @synchronized(t) {
+        if (t->_state == NSURLSessionTaskStateSuspended)
+            t->_state = NSURLSessionTaskStateRunning;
+    }
+    [self _finchFinishQuietly];
+    return dl;
 }
 
 /* This thread's session state for a load: the cookies, credentials and delegate hooks. */
@@ -3860,7 +3966,9 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
 - (void)_finchDownload:(NSURLRequest *)request configuration:(NSURLSessionConfiguration *)configuration
 {
     NSDictionary *resume = _resumeInfo;
-    NSString *path = resume[@"NSURLSessionResumeInfoLocalPath"];
+    NSString *path = resume[@"NSURLSessionResumeInfoLocalPath"], *temporary = resume[@"NSURLSessionResumeInfoTempFileName"];
+    if (!path && temporary) /* (a name: never a path that leads elsewhere) */
+        path = [NSTemporaryDirectory() stringByAppendingPathComponent:[temporary lastPathComponent]];
     BOOL named = !path && _downloadPath;
     int64_t offset = [resume[@"NSURLSessionResumeBytesReceived"] longLongValue];
     NSString *validator = resume[@"NSURLSessionResumeEntityTag"] ?: resume[@"NSURLSessionResumeServerDownloadDate"];
@@ -3887,44 +3995,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
             [r setValue:validator forHTTPHeaderField:@"If-Range"];
         request = r;
     }
-    __block Download *dp = &dl;
-    id delegate = [_session delegate];
-    NSURLSession *session = [[_session retain] autorelease];
-    BOOL reports = !_completion && [delegate respondsToSelector:@selector(URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:)];
-    __block atomic_bool pending = NO;
-    __block int64_t reported = offset;
-    dl.progress = ^{
-      @synchronized(self) {
-          _received = dp->written;
-          _expected = dp->expected;
-      }
-      /* (one report waiting on the delegate queue at a time, with all written by then) */
-      if (reports && !atomic_exchange(&pending, YES))
-          [session.delegateQueue addOperationWithBlock:^{
-            atomic_store(&pending, NO);
-            int64_t written, expected;
-            @synchronized(self) {
-                written = _received;
-                expected = _expected;
-            }
-            if (written == reported)
-                return;
-            [(id<NSURLSessionDownloadDelegate>)delegate URLSession:session downloadTask:(NSURLSessionDownloadTask *)self
-                                                      didWriteData:written - reported
-                                                 totalBytesWritten:written
-                                         totalBytesExpectedToWrite:expected];
-            reported = written;
-          }];
-    };
-    if (!_completion && [delegate respondsToSelector:@selector(URLSession:downloadTask:didResumeAtOffset:expectedTotalBytes:)])
-        dl.resumed = ^{
-          int64_t at = dp->offset, total = dp->expected;
-          [session.delegateQueue addOperationWithBlock:^{
-            [(id<NSURLSessionDownloadDelegate>)delegate URLSession:session downloadTask:(NSURLSessionDownloadTask *)self
-                                                 didResumeAtOffset:at
-                                                expectedTotalBytes:total];
-          }];
-        };
+    [self _finchReport:&dl];
     @synchronized(self) {
         _loading = &dl;
         _transfer = &transfer;
@@ -3943,6 +4014,78 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
     current_transaction_metrics = nil;
     current_metrics_collector = nil;
     [self _finchLeaveLoad];
+    [self _finchEndDownload:&dl to:path request:request response:response error:error transfer:&transfer];
+}
+
+/* What the download tells its delegate while its body comes. */
+- (void)_finchReport:(Download *)dl
+{
+    id delegate = [_session delegate];
+    NSURLSession *session = [[_session retain] autorelease];
+    BOOL reports = !_completion && [delegate respondsToSelector:@selector(URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:)];
+    __block atomic_bool pending = NO;
+    __block int64_t reported = dl->offset;
+    dl->progress = [[^{
+      @synchronized(self) {
+          _received = dl->written;
+          _expected = dl->expected;
+      }
+      /* (one report waiting on the delegate queue at a time, with all written by then) */
+      if (reports && !atomic_exchange(&pending, YES))
+          [session.delegateQueue addOperationWithBlock:^{
+            atomic_store(&pending, NO);
+            int64_t written, expected;
+            @synchronized(self) {
+                written = _received;
+                expected = _expected;
+            }
+            if (written == reported)
+                return;
+            [(id<NSURLSessionDownloadDelegate>)delegate URLSession:session downloadTask:(NSURLSessionDownloadTask *)self
+                                                      didWriteData:written - reported
+                                                 totalBytesWritten:written
+                                         totalBytesExpectedToWrite:expected];
+            reported = written;
+          }];
+    } copy] autorelease];
+    if (!_completion && [delegate respondsToSelector:@selector(URLSession:downloadTask:didResumeAtOffset:expectedTotalBytes:)])
+        dl->resumed = [[^{
+          int64_t at = dl->offset, total = dl->expected;
+          [session.delegateQueue addOperationWithBlock:^{
+            [(id<NSURLSessionDownloadDelegate>)delegate URLSession:session downloadTask:(NSURLSessionDownloadTask *)self
+                                                 didResumeAtOffset:at
+                                                expectedTotalBytes:total];
+          }];
+        } copy] autorelease];
+}
+
+/* Resume data, and the requests in it, are keyed archives with this name for the root, as macOS's: WebKit opens them. */
+static NSString *const resume_root = @"NSKeyedArchiveRootObjectKey";
+
+static NSData *
+resume_archive(id object)
+{
+    NSKeyedArchiver *archiver = [[[NSKeyedArchiver alloc] initRequiringSecureCoding:YES] autorelease];
+    [archiver encodeObject:object forKey:resume_root];
+    [archiver finishEncoding];
+    return [archiver encodedData];
+}
+
+static id
+resume_unarchive(NSData *data, Class kind)
+{
+    NSKeyedUnarchiver *u = [data isKindOfClass:[NSData class]] ? [[[NSKeyedUnarchiver alloc] initForReadingFromData:data error:NULL] autorelease] : nil;
+    [u setDecodingFailurePolicy:NSDecodingFailurePolicySetErrorAndReturn];
+    id object = [u decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSData class], [NSURL class],
+                                                               [NSURLRequest class], nil] forKey:resume_root];
+    [u finishDecoding];
+    return [object isKindOfClass:kind] ? object : nil;
+}
+
+/* The load is over: the file, or resume data. */
+- (void)_finchEndDownload:(Download *)dl to:(NSString *)path request:(NSURLRequest *)request response:(NSURLResponse *)response
+                    error:(NSError *)error transfer:(Transfer *)transfer
+{
     void (^handler)(NSData *) = nil;
     BOOL finished;
     @synchronized(self) {
@@ -3950,35 +4093,38 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
         _transfer = NULL;
         handler = [[_resumeHandler retain] autorelease];
         finished = _state == NSURLSessionTaskStateCompleted;
-        _received = dl.written;
-        _expected = dl.expected;
+        _received = dl->written;
+        _expected = dl->expected;
     }
-    close(dl.fd);
-    NSHTTPURLResponse *got = [dl.response autorelease];
+    if (dl->fd >= 0)
+        close(dl->fd);
+    NSHTTPURLResponse *got = [dl->response autorelease];
     NSData *resumeData = nil;
-    if (error || transfer.cancelled) {
+    if (error || transfer->cancelled) {
         NSString *etag = [got valueForHTTPHeaderField:@"ETag"], *date = [got valueForHTTPHeaderField:@"Last-Modified"];
         /* (a decoded file's size isn't a place in what the server sends) */
         BOOL coded = [got valueForHTTPHeaderField:@"Content-Encoding"] != nil;
-        if (got && !coded && dl.written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
+        if (got && !coded && dl->written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
             NSMutableDictionary *info = [NSMutableDictionary dictionary];
-            info[@"NSURLSessionResumeInfoVersion"] = @2;
+            info[@"NSURLSessionResumeInfoVersion"] = @6;
             info[@"NSURLSessionDownloadURL"] = [[_original URL] absoluteString];
-            info[@"NSURLSessionResumeBytesReceived"] = @(dl.written);
-            info[@"NSURLSessionResumeInfoLocalPath"] = path;
-            info[@"NSURLSessionResumeInfoTempFileName"] = [path lastPathComponent];
+            info[@"NSURLSessionResumeBytesReceived"] = @(dl->written);
+            if (_downloadPath)
+                info[@"NSURLSessionResumeInfoLocalPath"] = path;
+            else
+                info[@"NSURLSessionResumeInfoTempFileName"] = [path lastPathComponent];
             if (etag)
                 info[@"NSURLSessionResumeEntityTag"] = etag;
             if (date)
                 info[@"NSURLSessionResumeServerDownloadDate"] = date;
-            if ([_original allHTTPHeaderFields])
-                info[@"NSURLSessionResumeOriginalRequestHeaders"] = [_original allHTTPHeaderFields];
-            resumeData = [NSPropertyListSerialization dataWithPropertyList:info format:NSPropertyListBinaryFormat_v1_0 options:0
-                                                                     error:NULL];
+            info[@"NSURLSessionResumeOriginalRequest"] = resume_archive(_original);
+            info[@"NSURLSessionResumeCurrentRequest"] = resume_archive(_current ?: _original);
+            info[@"NSURLSessionResumeResponse"] = resume_archive(got);
+            resumeData = resume_archive(info);
         } else {
             unlink([path fileSystemRepresentation]);
         }
-        if (transfer.cancelled)
+        if (transfer->cancelled)
             error = url_error(NSURLErrorCancelled, [_original URL], @"cancelled");
         if (resumeData) {
             NSMutableDictionary *userInfo = [[[error userInfo] mutableCopy] autorelease];
@@ -4056,7 +4202,7 @@ on_delegate_queue(NSURLSession *session, void (^block)(dispatch_semaphore_t done
           if ([d respondsToSelector:@selector(URLSession:task:didCompleteWithError:)])
               [(id<NSURLSessionTaskDelegate>)d URLSession:session task:self didCompleteWithError:error];
       }
-      if ([result isKindOfClass:[NSURL class]])
+      if ([result isKindOfClass:[NSURL class]] && !_downloadPath) /* (a file asked for by name stays) */
           [[NSFileManager defaultManager] removeItemAtURL:result error:NULL];
     }];
     [_session release];
@@ -4343,6 +4489,15 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
     return task;
 }
 
+/* A data task's place is another's: the download it became. */
+- (void)_finchReplaceTask:(NSURLSessionTask *)old with:(NSURLSessionTask *)task
+{
+    @synchronized(self) {
+        [_tasks removeObject:old];
+        [_tasks addObject:task];
+    }
+}
+
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
 {
     return [self _finchTask:[NSURLSessionDataTask class] request:request download:NO completion:nil];
@@ -4378,10 +4533,20 @@ _FinchURLTaskStartTLS(NSURLSessionTask *task, Connection *c, NSString *host)
                                        completionHandler:(void (^)(NSURL *, NSURLResponse *, NSError *))completionHandler
 {
     id info = resumeData ? [NSPropertyListSerialization propertyListWithData:resumeData options:0 format:NULL error:NULL] : nil;
+    if ([info isKindOfClass:[NSDictionary class]] && info[@"$archiver"]) {
+        /* (WebKit puts the file's path beside the archive's own keys) */
+        NSString *path = info[@"NSURLSessionResumeInfoLocalPath"];
+        info = [[(NSDictionary *)resume_unarchive(resumeData, [NSDictionary class]) mutableCopy] autorelease];
+        if ([path isKindOfClass:[NSString class]])
+            info[@"NSURLSessionResumeInfoLocalPath"] = path;
+    }
     NSString *url = [info isKindOfClass:[NSDictionary class]] ? info[@"NSURLSessionDownloadURL"] : nil;
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[url isKindOfClass:[NSString class]] ? url : @"finch-invalid-resume-data:"]];
     NSDictionary *headers = [info isKindOfClass:[NSDictionary class]] ? info[@"NSURLSessionResumeOriginalRequestHeaders"] : nil;
-    if ([headers isKindOfClass:[NSDictionary class]])
+    NSURLRequest *original = [info isKindOfClass:[NSDictionary class]] ? resume_unarchive(info[@"NSURLSessionResumeOriginalRequest"], [NSURLRequest class]) : nil;
+    if (original)
+        r = [[original mutableCopy] autorelease];
+    else if ([headers isKindOfClass:[NSDictionary class]])
         [r setAllHTTPHeaderFields:headers];
     NSURLSessionDownloadTask *task = [self _finchTask:[NSURLSessionDownloadTask class] request:r download:YES completion:completionHandler];
     if (url)
