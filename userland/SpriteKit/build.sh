@@ -12,6 +12,6 @@ HERE="${FINCH_ROOT}/userland/SpriteKit"
 export CFLAGS="${CFLAGS:-} -I${HERE} -isystem${FINCH_ROOT}/build/obj/box2d/include -Wno-nullability-completeness -Wno-incomplete-implementation -Wno-objc-property-implementation -Wno-objc-designated-initializers -O2"
 OBJC_ARC=1 "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/SpriteKit.framework/Versions/A/SpriteKit 52.4.1 1 com.apple.SpriteKit 1.0 \
-    "${HERE}/SKNode.m" "${HERE}/SKNodes.m" "${HERE}/SKTexture.m" "${HERE}/SKAction.m" "${HERE}/SKScene.m" "${HERE}/SKRaster.m" "${HERE}/SKConstraint.m" \
+    "${HERE}/SKNode.m" "${HERE}/SKNodes.m" "${HERE}/SKTexture.m" "${HERE}/SKAtlas.m" "${HERE}/SKAction.m" "${HERE}/SKScene.m" "${HERE}/SKRaster.m" "${HERE}/SKConstraint.m" \
     "${HERE}/SKField.m" "${HERE}/SKParticles.m" "${HERE}/SKTiles.m" "${HERE}/SKFiles.m" "${HERE}/SKPhysics.mm" "${HERE}/SKOutline.cpp" \
-    -- "${FINCH_ROOT}/build/obj/box2d/libbox2d.a" -lc++ -framework Foundation -framework CoreFoundation -framework AppKit -framework CoreGraphics -framework CoreText -framework CoreImage -framework QuartzCore -framework ImageIO
+    -- "${FINCH_ROOT}/build/obj/box2d/libbox2d.a" -lc++ -framework Foundation -framework CoreFoundation -framework AppKit -framework CoreGraphics -framework CoreText -framework CoreImage -framework QuartzCore -framework ImageIO -framework CoreUI

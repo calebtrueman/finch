@@ -58,19 +58,39 @@ static inline NSString *SKRectText(CGRect r) { return [NSString stringWithFormat
 - (CGContextRef)createContext CF_RETURNS_RETAINED;
 @end
 
+/* What textures are of, shared by copies, by parts, and by all the pictures of an atlas's sheet:
+ * how it is filtered is a matter of it, and not of the one texture. */
+@interface _SKSource : NSObject {
+@public
+	SKTextureFilteringMode filtering;
+	_SKPixels *pixels; /* a sheet, or a picture found by name; otherwise none */
+	CGSize size;       /* in points */
+	NSString *name;    /* a sheet's file */
+}
+@end
+
 @interface SKTexture () {
 @package
 	_SKPixels *_pixels;
 	CGSize _size;       /* of the whole picture, in points */
 	CGRect _rect;       /* the part of the picture that this is, in units of it */
-	NSString *_imageName, *_atlasName;
+	NSString *_imageName, *_atlasName, *_label;
 	BOOL _isData, _isPart;
-	SKTextureFilteringMode _filteringMode;
+	_SKSource *_source;
 	BOOL _usesMipmaps;
+	/* a picture off a sheet: where it is there, in units of the sheet (empty for other textures) */
+	CGRect _shown;
+	CGPoint _cropOffset, _cropScale;
+	BOOL _turned;
 }
++ (instancetype)_missing;
 - (instancetype)_initWithPixels:(_SKPixels *)pixels size:(CGSize)size;
 - (_SKPixels *)_pixels;
 @end
+
+/* A picture of a sprite atlas in the app's asset catalog, and one of the app's .atlasc atlases, by its name alone. */
+SKTexture *SKCatalogTexture(NSString *name);
+SKTexture *SKPackedTexture(NSString *name);
 
 /* --- what is drawn --- */
 

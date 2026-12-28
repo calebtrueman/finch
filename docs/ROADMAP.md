@@ -93,8 +93,8 @@ single apps.
         GPU family; browsers need one for WebGL and WebGPU
   - [ ] Metal fast enough to be on by default; Metal Performance Shaders
   - [x] SpriteKit with physics, particles and tile maps
-  - [x] SpriteKit's scene files
-  - [ ] SpriteKit's packed atlases, shaders and Swift overlay; SceneKit
+  - [x] SpriteKit's scene files and packed atlases
+  - [ ] SpriteKit's shaders and Swift overlay; SceneKit
 - **Media**
   - [x] Playing, editing, exporting and recording; an audio server
   - [x] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4

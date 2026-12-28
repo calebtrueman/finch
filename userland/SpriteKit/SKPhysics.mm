@@ -454,7 +454,7 @@ static CGPathRef pathOf(const std::vector<SKPoint2> &points)
 	_SKPixels *p = [texture _pixels];
 	if (p == nil || !(size.width > 0 && size.height > 0)) return nil;
 	/* (the part of the picture that the texture is; its rows go down, and the outline's up) */
-	CGRect part = texture.textureRect;
+	CGRect part = texture->_rect;
 	int x = (int)lround(part.origin.x * p->width), w = MAX(1, (int)lround(part.size.width * p->width));
 	int h = MAX(1, (int)lround(part.size.height * p->height)), y = p->height - h - (int)lround(part.origin.y * p->height);
 	std::vector<uint8_t> in((size_t)w * h);

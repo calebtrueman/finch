@@ -1391,7 +1391,10 @@ $(OUT)/finch-networkextension-test $(OUT)/finch-networkextension-refusal-test: $
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation -framework NetworkExtension
 
 SPRITEKIT_TESTS := $(OUT)/finch-spritekit-node-test $(OUT)/finch-spritekit-action-test $(OUT)/finch-spritekit-render-test $(OUT)/finch-spritekit-scene-test $(OUT)/finch-spritekit-view-test $(OUT)/finch-spritekit-physics-test $(OUT)/finch-spritekit-joint-test $(OUT)/finch-spritekit-field-test $(OUT)/finch-spritekit-emitter-test $(OUT)/finch-spritekit-tilemap-test $(OUT)/finch-spritekit-files-test
-all: $(SPRITEKIT_TESTS)
+all: $(SPRITEKIT_TESTS) $(OUT)/finch-spritekit-atlas-test
+# (it carries the catalog that actool makes of assets-test.xcassets)
+$(OUT)/finch-spritekit-atlas-test: spritekit-atlas-test.m $(ASSETS_APP)/MacOS/finch-assets-test
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -sectcreate __DATA __catalog $(OUT)/assets-actool/26.0/Assets.car -framework AppKit -framework CoreImage -framework ImageIO -framework SpriteKit
 $(SPRITEKIT_TESTS): $(OUT)/finch-%: %.m spritekit-physics.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework Metal -framework QuartzCore -framework SpriteKit

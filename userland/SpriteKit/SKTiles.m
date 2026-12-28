@@ -825,7 +825,7 @@ static SKTileDefinition *chosen(NSArray<SKTileDefinition *> *from)
 		place.tx += c.x - _tileSize.width / 2, place.ty += c.y - _tileSize.height / 2;
 		item->transform = CGAffineTransformConcat(place, t);
 		item->texture = texture;
-		item->part = texture.textureRect;
+		item->part = texture->_rect;
 		item->color = color;
 		item->alpha = alpha;
 		item->blend = _blendMode;

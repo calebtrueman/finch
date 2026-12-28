@@ -290,7 +290,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, asset catalogs ([design](design/ASSETS.md)) |
 | Metal, MetalKit | Finch, Mesa's texture decoders, Clang 20 | A software device: computes, draws, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
-| SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files; no shaders yet ([design](design/SPRITEKIT.md)) |
+| SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI); no shaders yet ([design](design/SPRITEKIT.md)) |
 | PDFKit, QuickLook, Symbols | Finch | PDF viewing, forms and search; previews; symbol effects ([design](design/PDFKIT.md)) |
 | Accessibility, libAccessibility, libScreenReader, AXCoreUtilities, HIServices | Finch | The accessibility API and the user's display options; no screen reader |
 

@@ -15,8 +15,8 @@ built in parts. The first part has what a game needs to show and move things:
   and repeats of them, with their easing and their ways back.
 - **Scenes** (`SKScene.m`): the frame's steps and the delegate, scale modes, `SKView` with
   mouse and key events, `textureFromNode:`, and `SKRenderer`'s `updateAtTime:`.
-- **Constraints and transitions** (`SKConstraint.m`), **textures**, mutable ones and atlas
-  folders (`SKTexture.m`).
+- **Constraints and transitions** (`SKConstraint.m`), **textures** and mutable ones
+  (`SKTexture.m`), and **atlases** (`SKAtlas.m`).
 - **Physics** (`SKPhysics.mm`, `SKField.m`, `SKOutline.cpp`): bodies, joints, contacts, the
   world and asking it what is where, fields, regions, and the actions on them.
 - **Particles** (`SKParticles.m`): `SKKeyframeSequence` and `SKEmitterNode`.
@@ -153,9 +153,29 @@ space here, with the same numbers.
 - Actions are found by name in any of the app's files and kept. The editor also puts
   actions into others by name; those are looked for when they first run, and wait if there is none.
 
+## Textures and atlases
+
+Copies, parts and all the pictures of a sheet have one source (`_SKSource`), and `filteringMode`
+is the source's. A part (`textureWithRect:inTexture:`) is always a part of the whole picture, also
+when it is taken from another part.
+
+- **`NAME.atlasc`** is what Xcode makes of a folder `NAME.atlas`: a list, `NAME.plist`, and
+  sheets. The list has for each picture its place on the sheet from the top left, whether it was
+  turned a quarter to the right, its size, and how much was cut off at the left and at the bottom.
+  Pictures for `@2x` have their own sheets and names. The folder itself isn't read, as on macOS.
+- **Sprite atlases of asset catalogs** come from CoreUI, which also puts back the clear edges
+  (`ASSETS.md`). Their sheets are upside down to SpriteKit: a rect counts from the top, and a part
+  of one is seen upside down. That is so on macOS and kept.
+- A picture comes off its sheet when it is asked for, whole and upright, so drawing knows nothing
+  of sheets. `textureRect` tells where it is on the sheet, and a part of it is a part of the sheet.
+- A name alone means a picture in the app's catalog, then a file, then one in any `.atlasc`. Without
+  `@2x`, the one for the screen is taken.
+- What the list says is checked: an entry that reaches past its sheet or picture is left out, and
+  sheets are only looked for in the atlas's own folder.
+
 ## Compared with macOS
 
-Ten tests run on Apple's framework and on Finch's, and their output is the same:
+Eleven tests run on Apple's framework and on Finch's, and their output is the same:
 `spritekit-node-test` (tree, search, geometry, hits,
 labels' frames), `spritekit-action-test` (where 70
 or so actions take a node, step by step), `spritekit-render-test` (pixels of textures made
@@ -164,8 +184,9 @@ archives), `spritekit-physics-test` (bodies, their paths over time, contacts, qu
 archives), `spritekit-joint-test` (each joint over a second), `spritekit-field-test` (each
 field, regions, actions on bodies), `spritekit-emitter-test` (sequences, particles' places, sizes
 and colours, targets, fields on them, archives), `spritekit-tilemap-test` (settings, where tiles
-are, what the rules make of changes, pictures, archives) and `spritekit-files-test` (nodes, custom
-classes, actions and tile sets from an app's `.sks` files). Places and speeds are compared to a hundredth of a point,
+are, what the rules make of changes, pictures, archives), `spritekit-files-test` (nodes, custom
+classes, actions and tile sets from an app's `.sks` files) and `spritekit-atlas-test` (pictures from
+both kinds of atlas, turned and cut ones, parts, filters, archives). Places and speeds are compared to a hundredth of a point,
 joints to a tenth. `spritekit-view-test` checks frames in a window with Finch's only. Archives use
 macOS's keys: a scene archived by either framework was read by the other with equal values.
 
@@ -193,6 +214,8 @@ Differences on purpose:
   name. Apple's changes the kept one from a URL, and shortens the other kind twice.
 - `nodeWithFileNamed:` gives nil for a file of something else. Apple's gives the dictionary or list.
 - A map that was drawn takes a new `colorBlendFactor` at once. Apple's went on with the old one.
+- macOS keeps textures by name once an atlas was read, so what a name alone finds, and what it is then
+  called, can change with what was asked for before. Here it is always the order above.
 - The `frame` of an emitter whose particles are in another node is where they are. Apple's takes
   the target's coordinates for the emitter's.
 
@@ -224,8 +247,8 @@ These are left out, not stubbed, so an app that links their classes doesn't star
 - sound and video nodes, `playSoundFileNamed:`, the scene's audio engine and listener
 - 3D nodes, which need SceneKit
 - reaching (inverse kinematics); `.sks` scenes load only if they use what is here
-- packed atlases (`.atlasc`), atlases made at run time, and pixel formats of mutable textures
-  other than 8-bit RGBA
+- sheets for atlases made at run time (`atlasWithDictionary:` keeps the pictures apart), and pixel
+  formats of mutable textures other than 8-bit RGBA
 - `SKRenderer`'s drawing into a Metal pass
 - accessibility of nodes, `SKReferenceNode`, and the Swift overlay
 

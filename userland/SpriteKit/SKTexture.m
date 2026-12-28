@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Textures, ones that change, and atlases (folders of pictures in the app). */
+/* Textures, and ones that change. (Atlases: SKAtlas.m) */
 #import "SK_Finch.h"
 #import <ImageIO/ImageIO.h>
 
@@ -48,6 +48,14 @@
 }
 @end
 
+@implementation _SKSource
+- (instancetype)init
+{
+	if ((self = [super init])) filtering = SKTextureFilteringLinear;
+	return self;
+}
+@end
+
 @implementation SKTexture
 + (BOOL)supportsSecureCoding { return YES; }
 
@@ -55,7 +63,8 @@
 {
 	if ((self = [super init])) {
 		_rect = CGRectMake(0, 0, 1, 1);
-		_filteringMode = SKTextureFilteringLinear;
+		_source = [_SKSource new];
+		_cropScale = CGPointMake(1, 1);
 	}
 	return self;
 }
@@ -71,7 +80,7 @@
 
 - (_SKPixels *)_pixels { return _pixels; }
 
-/* What macOS shows for a picture that isn't there: white with a red cross, 128 by 128. */
+/* What macOS shows for a picture that isn't there: white with a red cross, 128 by 128 with a clear edge. */
 static _SKPixels *missing(void)
 {
 	static _SKPixels *p;
@@ -80,9 +89,10 @@ static _SKPixels *missing(void)
 		p = [_SKPixels pixelsWithWidth:128 height:128];
 		CGContextRef c = [p createContext];
 		CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+		CGContextClipToRect(c, CGRectMake(2, 2, 124, 124));
 		CGContextFillRect(c, CGRectMake(0, 0, 128, 128));
-		CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
-		CGContextSetLineWidth(c, 12);
+		CGContextSetRGBStrokeColor(c, 0.9, 0.13, 0, 1);
+		CGContextSetLineWidth(c, 17);
 		CGContextMoveToPoint(c, 0, 0);
 		CGContextAddLineToPoint(c, 128, 128);
 		CGContextMoveToPoint(c, 0, 128);
@@ -104,26 +114,45 @@ static _SKPixels *missing(void)
 	_size = image.size;
 }
 
-static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, BOOL *found);
++ (instancetype)_missing
+{
+	SKTexture *t = [[self alloc] _initWithPixels:missing() size:CGSizeMake(128, 128)];
+	t->_imageName = @"MissingResource.png";
+	return t;
+}
 
+/* From the app's asset catalog, then a file in the app, then its packed atlases. */
 + (instancetype)textureWithImageNamed:(NSString *)name
 {
-	SKTexture *t = [[self alloc] init];
+	static NSMapTable<NSString *, _SKSource *> *sources; /* one of each, while it is used */
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ sources = [NSMapTable strongToWeakObjectsMapTable]; });
+	SKTexture *t = SKCatalogTexture(name);
+	if (t) return t;
+	t = [[self alloc] init];
 	t->_imageName = [name copy];
-	NSImage *image = name.length ? ([NSImage imageNamed:name] ?: (name.isAbsolutePath ? [[NSImage alloc] initWithContentsOfFile:name] : nil)) : nil;
-	if (image == nil)
-		/* a picture of an atlas can be asked for by its name alone */
-		for (NSString *path in [NSBundle.mainBundle pathsForResourcesOfType:@"atlas" inDirectory:nil]) {
-			NSString *atlas = path.lastPathComponent.stringByDeletingPathExtension;
-			image = atlasImages(atlas, NULL)[name] ?: atlasImages(atlas, NULL)[[name stringByAppendingPathExtension:@"png"]];
-			if (image) break;
+	@synchronized(sources) {
+		_SKSource *source = name ? [sources objectForKey:name] : nil;
+		if (source) {
+			t->_source = source;
+			t->_pixels = source->pixels;
+			t->_size = source->size;
+			return t;
 		}
-	if (image) [t _loadImage:image];
-	if (t->_pixels == nil) {
-		NSLog(@"SKTexture: Error loading image resource: \"%@\"", name);
-		t->_pixels = missing();
-		t->_size = CGSizeMake(128, 128);
+		NSImage *image = name.length ? ([NSImage imageNamed:name] ?: (name.isAbsolutePath ? [[NSImage alloc] initWithContentsOfFile:name] : nil)) : nil;
+		if (image) [t _loadImage:image];
+		if (t->_pixels) {
+			t->_source->pixels = t->_pixels;
+			t->_source->size = t->_size;
+			[sources setObject:t->_source forKey:name];
+			return t;
+		}
 	}
+	SKTexture *of = SKPackedTexture(name);
+	if (of) return of;
+	NSLog(@"SKTexture: Error loading image resource: \"%@\"", name);
+	t->_pixels = missing();
+	t->_size = CGSizeMake(128, 128);
 	return t;
 }
 
@@ -142,18 +171,21 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 	return t;
 }
 
+/* A part of the whole picture, also when the texture is itself a part of it; and of the whole
+ * sheet, when it is a picture of an atlas. */
 + (instancetype)textureWithRect:(CGRect)rect inTexture:(SKTexture *)texture
 {
 	SKTexture *t = [[self alloc] init];
-	t->_pixels = texture->_pixels;
-	t->_size = texture->_size;
+	BOOL sheet = !CGRectIsEmpty(texture->_shown);
+	t->_pixels = sheet ? texture->_source->pixels : texture->_pixels;
+	t->_size = sheet ? texture->_source->size : texture->_size;
 	t->_imageName = texture->_imageName;
 	t->_atlasName = texture->_atlasName;
+	t->_label = texture->_label ?: (texture->_isData ? @"(null)" : nil);
 	t->_isData = texture->_isData;
 	t->_isPart = YES;
-	t->_filteringMode = texture->_filteringMode;
-	CGRect r = texture->_rect;
-	t->_rect = CGRectMake(r.origin.x + rect.origin.x * r.size.width, r.origin.y + rect.origin.y * r.size.height, rect.size.width * r.size.width, rect.size.height * r.size.height);
+	t->_source = texture->_source;
+	t->_rect = rect;
 	return t;
 }
 
@@ -181,18 +213,22 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 	return [self _textureWithData:data size:size row:row flipped:NO];
 }
 
+/* Of the whole picture or sheet, whichever part this is. */
 - (instancetype)textureByApplyingCIFilter:(CIFilter *)filter
 {
-	CGImageRef image = [self CGImage];
+	SKTexture *whole = [SKTexture textureWithRect:CGRectMake(0, 0, 1, 1) inTexture:self];
+	whole->_pixels = CGRectIsEmpty(_shown) ? [self _pixels] : whole->_pixels;
+	CGImageRef image = [whole CGImage];
 	if (image == NULL) return self;
 	CIImage *in = [CIImage imageWithCGImage:image];
 	CIFilter *f = [filter copy];
 	[f setValue:in forKey:kCIInputImageKey];
 	CIImage *out = f.outputImage;
 	CGImageRef made = out ? [[CIContext context] createCGImage:out fromRect:in.extent] : NULL;
-	SKTexture *t = [[SKTexture alloc] _initWithPixels:[_SKPixels pixelsWithImage:made ?: image] size:self.size];
+	SKTexture *t = [[SKTexture alloc] _initWithPixels:[_SKPixels pixelsWithImage:made ?: image] size:whole.size];
 	t->_isData = YES;
-	t->_filteringMode = _filteringMode;
+	t->_label = [NSString stringWithFormat:@"<%@(%@)>", filter.name, _source->name.lastPathComponent ?: (_isData ? @"(null)" : _imageName)];
+	t->_source->filtering = _source->filtering;
 	CGImageRelease(made);
 	CGImageRelease(image);
 	return t;
@@ -208,24 +244,35 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 	t->_atlasName = _atlasName;
 	t->_isData = _isData;
 	t->_isPart = _isPart;
-	t->_filteringMode = _filteringMode;
+	t->_label = _label;
+	t->_source = _source;
 	t->_usesMipmaps = _usesMipmaps;
+	t->_shown = _shown;
+	t->_cropOffset = _cropOffset;
+	t->_cropScale = _cropScale;
+	t->_turned = _turned;
 	return t;
 }
 
+/* A picture of an atlas is archived as the sheet, where it is on it, and both their names. */
 - (void)encodeWithCoder:(NSCoder *)c
 {
-	[c encodeObject:_isData ? nil : _imageName forKey:@"_imgName"];
+	_SKPixels *p = _source->name ? _source->pixels : CGRectIsEmpty(_shown) ? [self _pixels] : _source->pixels;
+	[c encodeObject:_isData ? nil : _source->name ?: _imageName forKey:@"_imgName"];
 	[c encodeObject:_atlasName forKey:@"_originalAtlasName"];
+	[c encodeObject:_source->name ? _imageName : nil forKey:@"_subTextureName"];
 	[c encodeBool:_isData forKey:@"_isData"];
-	[c encodeInteger:_filteringMode forKey:@"_filteringMode"];
-	[c encodeObject:[NSValue valueWithRect:_rect] forKey:@"_textRect"];
-	[c encodeObject:[NSValue valueWithSize:_size] forKey:@"_size"];
-	[c encodeObject:[NSValue valueWithSize:_pixels ? NSMakeSize(_pixels->width, _pixels->height) : NSZeroSize] forKey:@"_pixelSize"];
-	[c encodeObject:[NSValue valueWithPoint:NSZeroPoint] forKey:@"_cropOffset"];
-	[c encodeObject:[NSValue valueWithPoint:NSMakePoint(1, 1)] forKey:@"_cropScale"];
-	if (_isData && _pixels) {
-		CGImageRef image = [_pixels copyImage];
+	[c encodeBool:_source->name != nil forKey:@"_isPath"];
+	[c encodeBool:_turned forKey:@"_isRotated"];
+	[c encodeBool:!CGRectIsEmpty(_shown) && _source->name == nil forKey:@"_isFlipped"];
+	[c encodeInteger:self.filteringMode forKey:@"_filteringMode"];
+	[c encodeObject:[NSValue valueWithRect:self.textureRect] forKey:@"_textRect"];
+	[c encodeObject:[NSValue valueWithSize:p == _source->pixels && p ? _source->size : _size] forKey:@"_size"];
+	[c encodeObject:[NSValue valueWithSize:p ? NSMakeSize(p->width, p->height) : NSZeroSize] forKey:@"_pixelSize"];
+	[c encodeObject:[NSValue valueWithPoint:_cropOffset] forKey:@"_cropOffset"];
+	[c encodeObject:[NSValue valueWithPoint:_cropScale] forKey:@"_cropScale"];
+	if (_isData && p) {
+		CGImageRef image = [p copyImage];
 		NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
 		CGImageRelease(image);
 		[c encodeObject:rep.TIFFRepresentation forKey:@"_imageData"];
@@ -235,30 +282,45 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 - (instancetype)initWithCoder:(NSCoder *)c
 {
 	if ((self = [self init])) {
-		_imageName = [[c decodeObjectOfClass:NSString.class forKey:@"_imgName"] copy];
-		_atlasName = [[c decodeObjectOfClass:NSString.class forKey:@"_originalAtlasName"] copy];
-		_isData = [c decodeBoolForKey:@"_isData"];
+		NSString *name = [[c decodeObjectOfClass:NSString.class forKey:@"_imgName"] copy];
+		NSString *atlas = [[c decodeObjectOfClass:NSString.class forKey:@"_originalAtlasName"] copy];
+		NSString *sub = [[c decodeObjectOfClass:NSString.class forKey:@"_subTextureName"] copy];
 		NSData *data = [c decodeObjectOfClass:NSData.class forKey:@"_imageData"];
 		NSBitmapImageRep *rep = data ? [NSBitmapImageRep imageRepWithData:data] : nil;
+		SKTexture *t;
 		if (rep.CGImage) {
-			_pixels = [_SKPixels pixelsWithImage:rep.CGImage];
-			_size = SKDecodeSize(c, @"_size", CGSizeMake(_pixels->width, _pixels->height));
-		} else {
-			SKTexture *t = _atlasName && _imageName ? [[SKTextureAtlas atlasNamed:_atlasName] textureNamed:_imageName] : [SKTexture textureWithImageNamed:_imageName ?: @""];
-			_pixels = t->_pixels;
-			_size = t->_size;
-		}
-		if ([c containsValueForKey:@"_filteringMode"]) _filteringMode = [c decodeIntegerForKey:@"_filteringMode"];
-		CGRect r = SKDecodeRect(c, @"_textRect", CGRectZero);
-		if (!CGRectIsEmpty(r)) _rect = r;
+			t = [[SKTexture alloc] _initWithPixels:[_SKPixels pixelsWithImage:rep.CGImage] size:CGSizeZero];
+			t->_size = SKDecodeSize(c, @"_size", CGSizeMake(rep.pixelsWide, rep.pixelsHigh));
+			t->_imageName = name;
+			t->_isData = [c decodeBoolForKey:@"_isData"];
+		} else
+			t = atlas && sub ? [[SKTextureAtlas atlasNamed:atlas] textureNamed:sub] : [SKTexture textureWithImageNamed:name ?: @""];
+		CGRect r = SKDecodeRect(c, @"_textRect", CGRectZero), whole = t.textureRect;
+		BOOL same = fabs(r.origin.x - whole.origin.x) + fabs(r.origin.y - whole.origin.y) + fabs(r.size.width - whole.size.width) + fabs(r.size.height - whole.size.height) < 1e-5;
+		/* (the sheet may have been packed anew since: then it is the picture that counts) */
+		if (!CGRectIsEmpty(r) && !same && sub == nil) t = [SKTexture textureWithRect:r inTexture:t];
+		_pixels = t->_pixels;
+		_size = t->_size;
+		_rect = t->_rect;
+		_imageName = t->_imageName;
+		_atlasName = t->_atlasName;
+		_label = t->_label;
+		_isData = t->_isData;
+		_isPart = t->_isPart;
+		_source = t->_source;
+		_shown = t->_shown;
+		_cropOffset = t->_cropOffset;
+		_cropScale = t->_cropScale;
+		_turned = t->_turned;
+		if ([c containsValueForKey:@"_filteringMode"]) _source->filtering = [c decodeIntegerForKey:@"_filteringMode"];
 	}
 	return self;
 }
 
-- (CGRect)textureRect { return _rect; }
+- (CGRect)textureRect { return CGRectIsEmpty(_shown) ? _rect : _shown; }
 - (CGSize)size { return CGSizeMake(_size.width * _rect.size.width, _size.height * _rect.size.height); }
-- (SKTextureFilteringMode)filteringMode { return _filteringMode; }
-- (void)setFilteringMode:(SKTextureFilteringMode)m { _filteringMode = m; }
+- (SKTextureFilteringMode)filteringMode { return _source->filtering; }
+- (void)setFilteringMode:(SKTextureFilteringMode)m { _source->filtering = m; }
 - (BOOL)usesMipmaps { return _usesMipmaps; }
 - (void)setUsesMipmaps:(BOOL)m { _usesMipmaps = m; }
 
@@ -287,12 +349,9 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 
 - (NSString *)description
 {
-	CGSize s = self.size;
 	_SKPixels *p = [self _pixels];
-	NSString *size = [NSString stringWithFormat:@"(%d x %d)", (int)round((p ? p->width : 0) * _rect.size.width), (int)round((p ? p->height : 0) * _rect.size.height)];
-	if (_isData || _imageName == nil) return [NSString stringWithFormat:@"<%@> '<data>' %@", self.class, size];
-	return [NSString stringWithFormat:@"<%@> '%@' %@", self.class, _imageName, size];
-	(void)s;
+	return [NSString stringWithFormat:@"<%@> '%@' (%d x %d)", self.class, _label ?: (_isData || _imageName == nil ? @"<data>" : _imageName),
+	                                  (int)round((p ? p->width : 0) * _rect.size.width), (int)round((p ? p->height : 0) * _rect.size.height)];
 }
 @end
 
@@ -345,121 +404,4 @@ static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, B
 	}
 	return _pixels;
 }
-@end
-
-/* --- atlases --- */
-
-/* An atlas is a folder NAME.atlas of pictures. (The packed kind that Xcode makes of one, .atlasc, isn't read yet.) */
-static NSMutableDictionary<NSString *, NSImage *> *atlasImages(NSString *name, BOOL *found)
-{
-	static NSCache *cache;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{ cache = [NSCache new]; });
-	NSString *base = [name.pathExtension isEqualToString:@"atlas"] ? name.stringByDeletingPathExtension : name;
-	NSMutableDictionary *images = [cache objectForKey:base ?: @""];
-	if (images == nil) {
-		NSString *folder = base.length ? (base.isAbsolutePath ? [base stringByAppendingPathExtension:@"atlas"] : [NSBundle.mainBundle pathForResource:base ofType:@"atlas"]) : nil;
-		NSArray *files = folder ? [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL] : nil;
-		if (files) images = [NSMutableDictionary dictionary];
-		for (NSString *file in [files sortedArrayUsingSelector:@selector(compare:)]) {
-			/* one name for a picture and its double: x.png and x@2x.png */
-			NSString *stem = file.stringByDeletingPathExtension;
-			BOOL doubled = [stem hasSuffix:@"@2x"];
-			if (doubled) stem = [stem substringToIndex:stem.length - 3];
-			NSImage *image = [[NSImage alloc] initWithContentsOfFile:[folder stringByAppendingPathComponent:file]];
-			if (image == nil) continue;
-			NSString *key = [stem stringByAppendingPathExtension:file.pathExtension];
-			NSImage *there = images[key];
-			if (there) for (NSImageRep *rep in image.representations) [there addRepresentation:rep];
-			else images[key] = image;
-		}
-		if (images) [cache setObject:images forKey:base];
-	}
-	if (found) *found = images != nil;
-	return images;
-}
-
-@implementation SKTextureAtlas {
-	NSString *_name;
-	NSMutableDictionary<NSString *, SKTexture *> *_textures;
-}
-+ (BOOL)supportsSecureCoding { return YES; }
-
-- (instancetype)_initWithName:(NSString *)name
-{
-	if ((self = [super init])) {
-		_name = [name copy];
-		_textures = [NSMutableDictionary dictionary];
-		BOOL found;
-		NSDictionary<NSString *, NSImage *> *images = atlasImages(name, &found);
-		if (!found) NSLog(@"Texture Atlas '%@' cannot be found.", name);
-		for (NSString *key in images) {
-			SKTexture *t = [SKTexture textureWithImage:images[key]];
-			t->_isData = NO;
-			t->_imageName = key;
-			t->_atlasName = _name;
-			_textures[key] = t;
-		}
-	}
-	return self;
-}
-
-+ (instancetype)atlasNamed:(NSString *)name { return [[self alloc] _initWithName:name]; }
-
-+ (instancetype)atlasWithDictionary:(NSDictionary<NSString *, id> *)properties
-{
-	SKTextureAtlas *a = [[self alloc] init];
-	a->_textures = [NSMutableDictionary dictionary];
-	for (NSString *key in properties) {
-		id v = properties[key];
-		SKTexture *t = nil;
-		if ([v isKindOfClass:NSImage.class]) t = [SKTexture textureWithImage:v];
-		else if ([v isKindOfClass:NSString.class] || [v isKindOfClass:NSURL.class]) {
-			NSImage *image = [[NSImage alloc] initWithContentsOfFile:[v isKindOfClass:NSURL.class] ? [v path] : v];
-			if (image) t = [SKTexture textureWithImage:image];
-		}
-		if (t) a->_textures[key] = t;
-	}
-	return a;
-}
-
-- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_name forKey:@"_atlasName"]; }
-- (instancetype)initWithCoder:(NSCoder *)c { return [self _initWithName:[c decodeObjectOfClass:NSString.class forKey:@"_atlasName"]]; }
-
-- (NSArray<NSString *> *)textureNames { return [_textures.allKeys sortedArrayUsingSelector:@selector(compare:)]; }
-
-- (SKTexture *)textureNamed:(NSString *)name
-{
-	SKTexture *t = _textures[name];
-	for (NSString *type in @[ @"png", @"jpg", @"tiff" ])
-		if (t == nil) t = _textures[[name stringByAppendingPathExtension:type]];
-	return t ?: [SKTexture textureWithImageNamed:name];
-}
-
-- (void)preloadWithCompletionHandler:(void (^)(void))handler
-{
-	if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), handler);
-}
-
-+ (void)preloadTextureAtlases:(NSArray<SKTextureAtlas *> *)atlases withCompletionHandler:(void (^)(void))handler
-{
-	if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), handler);
-}
-
-+ (void)preloadTextureAtlasesNamed:(NSArray<NSString *> *)names withCompletionHandler:(void (^)(NSError *, NSArray<SKTextureAtlas *> *))handler
-{
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-		NSMutableArray *found = [NSMutableArray array];
-		NSError *error = nil;
-		for (NSString *name in names) {
-			BOOL there;
-			atlasImages(name, &there);
-			if (there) [found addObject:[SKTextureAtlas atlasNamed:name]];
-			else error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:@{ NSFilePathErrorKey : name }];
-		}
-		if (handler) handler(error, found);
-	});
-}
-
-- (NSString *)description { return [NSString stringWithFormat:@"<%@> '%@' %lu textures", self.class, _name, (unsigned long)_textures.count]; }
 @end

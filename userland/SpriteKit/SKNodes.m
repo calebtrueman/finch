@@ -167,7 +167,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 		}
 	}
 	if (columns == 1) xs[1] = ys[1] = us[1] = vs[1] = 1;
-	CGRect whole = _texture ? _texture.textureRect : CGRectZero;
+	CGRect whole = _texture ? _texture->_rect : CGRectZero;
 	for (int j = 0; j < rows; j++)
 		for (int i = 0; i < columns; i++) {
 			double w = xs[i + 1] - xs[i], h = ys[j + 1] - ys[j];

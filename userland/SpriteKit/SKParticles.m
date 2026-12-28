@@ -474,7 +474,7 @@ static float varied(float middle, float range)
 
 - (void)_addParticlesTo:(SKDrawing *)drawing transform:(CGAffineTransform)t alpha:(float)alpha z:(double)z
 {
-	CGRect part = _particleTexture ? _particleTexture.textureRect : CGRectZero;
+	CGRect part = _particleTexture ? _particleTexture->_rect : CGRectZero;
 	for (NSUInteger i = 0; i < _count; i++) {
 		const Particle *p = _particles + i;
 		float k = simd_clamp(p->blend, 0.0f, 1.0f), a = simd_clamp(p->alpha, 0.0f, 1.0f);
