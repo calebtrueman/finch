@@ -52,8 +52,8 @@ BOOT_FAILED = '### VM exited before the shell started'
 # Each test's time in the guest, below smoke.exp's 300 s for a command: a test that hangs is
 # killed (exit 137) and the rest still run.
 LIMIT = 240
-# (the desktop's waits for each state, on a busy host)
-LIMITS = {'instrumentbar-test': 600}
+# (the desktop's waits for each state, on a busy host; movies encoded as they're recorded; shaders compiled from source)
+LIMITS = {'instrumentbar-test': 600, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200}
 EXCEPTIONS = ROOT / 'tools/vm/vm-test-exceptions.txt'
 # A failed test's output from the VM (NAME.vm, NAME.err) and what it should be (NAME.want)
 OUTPUTS = ROOT / 'build/vm-tests'

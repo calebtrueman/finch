@@ -8,11 +8,14 @@ import DataDetection
 import Foundation
 import ObjectiveC
 
+/// (the VM's console drops some bytes of what isn't ASCII)
+func ascii(_ text: some StringProtocol) -> String { text.unicodeScalars.map { $0.escaped(asASCII: true) }.joined() }
+
 func report(_ text: some StringProtocol, _ types: DataDetector.MatchType = [.link, .emailAddress, .phoneNumber, .paymentIdentifier]) async {
-  print("== \(String(text).debugDescription)")
+  print("== \(ascii(text))")
   for await match in text.dataDetectorMatches(types) {
     let place = match.range.map { r in
-      "\(String(text)[r]) at \(String(text).utf16.distance(from: String(text).startIndex, to: r.lowerBound))"
+      "\(ascii(String(text)[r])) at \(String(text).utf16.distance(from: String(text).startIndex, to: r.lowerBound))"
     } ?? "nowhere"
     print("  \(place), \(match.preferredHighlightStyle)")
     print("    \(match.details)")
@@ -21,6 +24,14 @@ func report(_ text: some StringProtocol, _ types: DataDetector.MatchType = [.lin
 
 @main struct Test {
   static func main() async {
+    // Which money "$" is depends on the region: the same one everywhere.
+    if CommandLine.arguments.count == 1 {
+      let words: [String] = [CommandLine.arguments[0], "-AppleLocale", "en_US"]
+      var arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) }
+      arguments.append(nil)
+      execv(Bundle.main.executablePath!, &arguments)
+      fatalError("not started again")
+    }
     print(String(cString: class_getImageName(DDMatch.self)!))
     typealias T = DataDetector.MatchType
     for (name, type) in [
