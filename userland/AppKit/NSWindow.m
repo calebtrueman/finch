@@ -1859,7 +1859,7 @@ pass_key_on(NSWindow *leaving)
     _w.key = YES;
     FinchApplicationSetKeyWindow(self);
     if (_server)
-        FWSMakeKeyWindow(_server);
+        (FinchRestoringKeyWindow ? FWSMakeKeyWindowAgain : FWSMakeKeyWindow)(_server);
     [self becomeKeyWindow];
 }
 

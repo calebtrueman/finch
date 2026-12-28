@@ -29,7 +29,7 @@ enum {
     FWS_SET_CURSOR,
     FWS_WARP_CURSOR,
     FWS_SET_CURSOR_VISIBLE,
-    FWS_MAKE_KEY,
+    FWS_MAKE_KEY,          /* nothing, or FWSInt 1: key again, as its app was brought forward (FWS_ACTIVATED 2) */
     FWS_WINDOW_LIST,
     FWS_POST_EVENT,
     FWS_SNAPSHOT,       /* the composited screen, for tests: replies an FWSBuffer and its fd */

@@ -310,6 +310,33 @@ main(int argc, char **argv)
     printf("  one from the future, then one now: %u, ", click(login, app, 400, 300, t + 1000));
     printf("%u\n", click(login, app, 400, 300, 0));
 
+    printf("an app brought forward makes its window key again, late\n");
+    FWSWindowSpec panel = {{0, 0, 100, 100}, 101, FWS_WINDOW_NONACTIVATING};
+    request(app, FWS_MAKE_KEY, red, NULL, 0);
+    state(app);
+    request(spy, FWS_CREATE_WINDOW, 0, &panel, sizeof panel);
+    reply(spy, &buffer, sizeof buffer);
+    request(spy, FWS_MAKE_KEY, buffer.window, NULL, 0);
+    state(spy);
+    request(app, FWS_MAKE_KEY, red, &on, sizeof on);
+    state(app), clear(app), clear(spy);
+    press(login, 2, 0, FWS_EVENT_KEY_DOWN);
+    printf("  a panel has the keyboard by now:\n");
+    heard("panel", spy);
+    heard("app", app);
+    request(spy, FWS_DESTROY_WINDOW, buffer.window, NULL, 0);
+    state(spy), clear(app), clear(spy);
+    press(login, 2, 0, FWS_EVENT_KEY_DOWN);
+    printf("  the panel goes:\n");
+    heard("app", app);
+    uint32_t green = painted(spy, (FWSRect){0, 0, 100, 100}, 0, 0xff00ff00);
+    request(spy, FWS_MAKE_KEY, green, NULL, 0);
+    state(spy);
+    request(app, FWS_MAKE_KEY, red, &on, sizeof on);
+    printf("  another app is active by now: it stays so %d\n", state(app).active_pid != 1003);
+    request(spy, FWS_DESTROY_WINDOW, green, NULL, 0);
+    state(spy);
+
     printf("the lock\n");
     FWSInt lock = {FWS_SESSION_LOCK};
     request(app, FWS_MAKE_KEY, red, NULL, 0);

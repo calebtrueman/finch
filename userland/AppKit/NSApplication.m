@@ -56,6 +56,7 @@ static CFRunLoopSourceRef post_source;
 static CFRunLoopObserverRef display_observer;
 static BOOL needs_display;
 static NSWindow *key_window, *main_window;  /* not retained */
+BOOL FinchRestoringKeyWindow;
 
 @interface NSApplication (FinchModal)
 - (void)_finchServerEvent:(const FWSEvent *)e;
@@ -372,8 +373,11 @@ set_current(NSApplication *app, NSEvent *e)
             return;
         [self _finchSetActive:e->type == FWS_EVENT_APP_ACTIVATED];
         /* brought forward by the Rail or another app: as on macOS, its key window is key again */
-        if (e->type == FWS_EVENT_APP_ACTIVATED && e->button)
+        if (e->type == FWS_EVENT_APP_ACTIVATED && e->button) {
+            FinchRestoringKeyWindow = YES;
             [self _finchRestoreKeyWindow];
+            FinchRestoringKeyWindow = NO;
+        }
         return;
     }
     if (e->type == FWS_EVENT_WINDOW_MOVED) {

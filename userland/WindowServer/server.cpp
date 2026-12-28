@@ -1194,6 +1194,17 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
                     active_unlocked = c->pid;
                 break;
             }
+            if (h.size >= sizeof(FWSInt) && ((const FWSInt *)body)->value) {
+                /* An app may get to this late. If another is active by now, or a panel has the keyboard
+                   (the launcher), it isn't taken away from them; after the panel it's this window's. */
+                if (active_pid != c->pid)
+                    break;
+                auto key = windows.find(key_window);
+                if (key != windows.end() && key->second->owner != c && (key->second->flags & FWS_WINDOW_NONACTIVATING)) {
+                    key_before = w->id;
+                    break;
+                }
+            }
             if ((w->flags & FWS_WINDOW_NONACTIVATING) && key_window != w->id)
                 key_before = key_window;
             key_window = w->id;

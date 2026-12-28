@@ -17,6 +17,13 @@ a double click by the events' times
   presses 0.2 s apart that come over 0.5 s apart: 1, 2
   0.7 s apart: 1
   one from the future, then one now: 1, 1
+an app brought forward makes its window key again, late
+  a panel has the keyboard by now:
+  panel: key
+  app:
+  the panel goes:
+  app: key
+  another app is active by now: it stays so 1
 the lock
   the app's window shows: ff0000
   its place before there's a lock: 0

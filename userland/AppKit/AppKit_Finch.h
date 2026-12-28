@@ -31,6 +31,8 @@ void FWSSetWindowFlags(uint32_t window, uint32_t flags);
 void FWSSetWindowTitle(uint32_t window, const char *title);
 void FWSFlushWindow(uint32_t window, FWSRect rect);
 void FWSMakeKeyWindow(uint32_t window);
+void FWSMakeKeyWindowAgain(uint32_t window);
+extern BOOL FinchRestoringKeyWindow; /* (NSApplication.m) */
 void FWSWarpCursor(double x, double y);
 void FWSSetCursorVisible(bool visible);
 void FWSSetCursorShape(int32_t shape);

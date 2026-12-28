@@ -493,6 +493,8 @@ FWSFlushWindow(uint32_t w, FWSRect r)
     simple(FWS_FLUSH, w, &f, sizeof f);
 }
 FWS_EXPORT void FWSMakeKeyWindow(uint32_t w) { simple(FWS_MAKE_KEY, w, NULL, 0); }
+/* The window that was key, as the app has been brought forward; not if someone else has the keyboard by now. */
+FWS_EXPORT void FWSMakeKeyWindowAgain(uint32_t w) { FWSInt v = {1}; simple(FWS_MAKE_KEY, w, &v, sizeof v); }
 FWS_EXPORT void FWSWarpCursor(double x, double y) { FWSPoint p = {x, y}; simple(FWS_WARP_CURSOR, 0, &p, sizeof p); }
 static std::atomic<bool> cursor_shown{true};
 extern "C" CG_PRIVATE bool CGCursorShown(void) { return cursor_shown; }
