@@ -87,6 +87,14 @@ CVPixelBufferRef AVFCopyPixelBuffer(CVPixelBufferRef source, OSType format, size
 /* A BGRA, ARGB or RGBA pixel buffer's pixels as an image, held by the image. */
 CGImageRef AVFCopyImageOfPixelBuffer(CVPixelBufferRef buffer) CF_RETURNS_RETAINED;
 
+/* The layers of a video composition's tool (AVVideoCompositionCoreAnimationTool.m). */
+@interface AVVideoCompositionCoreAnimationTool (FinchCompositor)
+/* Whether its layer is what's shown as a track. */
+- (BOOL)finchIsTrack:(CMPersistentTrackID)trackID;
+/* Its layers at a time, in BGRA: around a composed frame (the frame itself where they are a track), or for NULL alone. */
+- (CVPixelBufferRef)copyFinchLayersAt:(CMTime)time around:(CVPixelBufferRef)frame size:(CGSize)size scale:(CGFloat)scale CF_RETURNS_RETAINED;
+@end
+
 /* The frames of a video composition (AVFCompositor.m). */
 @interface AVFCompositor : NSObject
 - (instancetype)initWithComposition:(AVVideoComposition *)composition tracks:(NSArray<AVAssetTrack *> *)tracks;

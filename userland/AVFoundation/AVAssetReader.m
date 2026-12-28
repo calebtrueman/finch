@@ -1164,7 +1164,7 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
     if (!_videoComposition)
         return YES;
     NSArray<id<AVVideoCompositionInstruction>> *instructions = _videoComposition.instructions;
-    if (!instructions.count)
+    if (!instructions.count || _videoComposition.animationTool)
         return NO;
     CGSize size = _videoComposition.renderSize;
     CGSize sourceSize = _videoTracks[0].naturalSize;

@@ -2741,6 +2741,11 @@ $(OUT)/finch-avfoundation-async-test: avfoundation-async-test.swift avfoundation
 $(OUT)/finch-avmedia-modes-test: avmedia-modes-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
+
+all: $(OUT)/finch-avanimationtool-test
+$(OUT)/finch-avanimationtool-test: avanimationtool-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework Foundation
 $(OUT)/finch-avreader-test: avreader-test.m avmovie.h avframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo

@@ -37,6 +37,10 @@ FINCH_HIDDEN void FinchLayerSetRendered(CALayer *root, BOOL flag);
 /* A tree as it shows at a time; AppKit draws windows' layers with it. */
 extern void FinchCALayerDraw(CALayer *layer, CGContextRef cg, CFTimeInterval time);
 
+/* A tree that is drawn at times of its own, as a video's: it counts as shown, and none of its animations is over. (The
+   tree is kept until then.) */
+extern void FinchCALayerSetOffline(CALayer *root, BOOL flag);
+
 /* A layer's own time at an absolute one, and one layer's in another's. */
 FINCH_HIDDEN CFTimeInterval FinchLayerTime(CALayer *layer, CFTimeInterval absolute, BOOL committed);
 FINCH_HIDDEN CFTimeInterval FinchLayerConvertTime(CFTimeInterval time, CALayer *from, CALayer *to);

@@ -551,8 +551,6 @@ types_of(NSString *preset)
     NSError *error = nil;
     if (needs_other_encoder(_fpreset))
         return AVFError(AVErrorEncoderNotFound, nil);
-    if (_fvideoComposition.animationTool && !self._finchPasses)
-        return AVFError(AVErrorOperationNotSupportedForAsset, nil);
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:_fasset error:&error];
     if (!reader)
         return error ?: AVFError(AVErrorExportFailed, nil);

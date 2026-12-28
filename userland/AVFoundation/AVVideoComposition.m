@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Time ranges and layer settings used by AVFoundation's video compositor. */
+#import "AVFTimeline.h"
 #import "AVFInternal.h"
 #import <AVFoundation/AVVideoComposition.h>
 #import <AVFoundation/AVVideoCompositing.h>
@@ -93,6 +94,8 @@ typedef NS_ENUM(NSUInteger, AVFVideoRampKind) {
 - (void)_finchSetColorYCbCrMatrix:(NSString *)value;
 - (void)_finchSetColorTransferFunction:(NSString *)value;
 - (void)_finchSetHDRPolicy:(AVVideoCompositionPerFrameHDRDisplayMetadataPolicy)value;
+- (void)_finchSetOutputBufferDescription:(NSArray *)value;
+- (void)_finchSetSpatialVideoConfigurations:(NSArray *)value;
 @end
 
 static BOOL
@@ -542,6 +545,7 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     NSArray<NSNumber *> *_finchSourceSampleDataTrackIDs;
     NSString *_finchColorPrimaries, *_finchColorYCbCrMatrix, *_finchColorTransferFunction;
     AVVideoCompositionPerFrameHDRDisplayMetadataPolicy _finchHDRPolicy;
+    NSArray *_finchOutputBuffers, *_finchSpatialVideo;
 }
 + (AVVideoComposition *)videoCompositionWithPropertiesOfAsset:(AVAsset *)asset
 {
@@ -572,8 +576,10 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
 {
     return _finchSourceSampleDataTrackIDs ?: @[];
 }
-- (NSArray *)outputBufferDescription { return nil; }
-- (NSArray *)spatialVideoConfigurations { return @[]; }
+- (NSArray *)outputBufferDescription { return _finchOutputBuffers; }
+- (NSArray<AVSpatialVideoConfiguration *> *)spatialVideoConfigurations { return _finchSpatialVideo ?: @[]; }
+- (void)_finchSetOutputBufferDescription:(NSArray *)value { _finchOutputBuffers = [value copy]; }
+- (void)_finchSetSpatialVideoConfigurations:(NSArray *)value { _finchSpatialVideo = [value copy]; }
 - (NSString *)colorPrimaries { return _finchColorPrimaries; }
 - (NSString *)colorYCbCrMatrix { return _finchColorYCbCrMatrix; }
 - (NSString *)colorTransferFunction { return _finchColorTransferFunction; }
@@ -606,6 +612,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     [copy _finchSetColorYCbCrMatrix:_finchColorYCbCrMatrix];
     [copy _finchSetColorTransferFunction:_finchColorTransferFunction];
     [copy _finchSetHDRPolicy:_finchHDRPolicy];
+    [copy _finchSetOutputBufferDescription:_finchOutputBuffers];
+    [copy _finchSetSpatialVideoConfigurations:_finchSpatialVideo];
     return copy;
 }
 - (id)_finchImmutableCopy
@@ -623,6 +631,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
     [copy _finchSetColorYCbCrMatrix:_finchColorYCbCrMatrix];
     [copy _finchSetColorTransferFunction:_finchColorTransferFunction];
     [copy _finchSetHDRPolicy:_finchHDRPolicy];
+    [copy _finchSetOutputBufferDescription:_finchOutputBuffers];
+    [copy _finchSetSpatialVideoConfigurations:_finchSpatialVideo];
     return copy;
 }
 - (BOOL)isValidForAsset:(AVAsset *)asset timeRange:(CMTimeRange)timeRange validationDelegate:(id<AVVideoCompositionValidationHandling>)delegate
@@ -665,7 +675,7 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
         AVVideoCompositionInstruction *concreteInstruction = (AVVideoCompositionInstruction *)instruction;
         for (AVVideoCompositionLayerInstruction *layer in concreteInstruction.layerInstructions) {
             NSNumber *trackID = @((int32_t)layer.trackID);
-            if (tracks && ![trackIDs containsObject:trackID]) {
+            if (tracks && ![trackIDs containsObject:trackID] && ![_finchAnimationTool finchIsTrack:layer.trackID]) {
                 if ([delegate respondsToSelector:@selector(videoComposition:shouldContinueValidatingAfterFindingInvalidTrackIDInInstruction:layerInstruction:asset:)])
                     [delegate videoComposition:self shouldContinueValidatingAfterFindingInvalidTrackIDInInstruction:instruction layerInstruction:layer asset:tracks.firstObject.asset];
                 return NO;
@@ -721,7 +731,7 @@ played_spans(AVAssetTrack *track)
 }
 
 @implementation AVMutableVideoComposition
-@dynamic customVideoCompositorClass, frameDuration, sourceTrackIDForFrameTiming, renderSize, renderScale, instructions, animationTool;
+@dynamic customVideoCompositorClass, frameDuration, sourceTrackIDForFrameTiming, renderSize, renderScale, instructions, animationTool, outputBufferDescription, spatialVideoConfigurations;
 + (AVMutableVideoComposition *)videoComposition { return [[self alloc] init]; }
 + (AVMutableVideoComposition *)videoCompositionWithPropertiesOfAsset:(AVAsset *)asset
 {
@@ -828,6 +838,8 @@ played_spans(AVAssetTrack *track)
 - (void)setInstructions:(NSArray<id<AVVideoCompositionInstruction>> *)value { [self _finchSetInstructions:value]; }
 - (void)setAnimationTool:(AVVideoCompositionCoreAnimationTool *)value { [self _finchSetAnimationTool:value]; }
 - (void)setSourceSampleDataTrackIDs:(NSArray<NSNumber *> *)value { [self _finchSetSourceSampleDataTrackIDs:value]; }
+- (void)setOutputBufferDescription:(NSArray *)value { [self _finchSetOutputBufferDescription:value]; }
+- (void)setSpatialVideoConfigurations:(NSArray<AVSpatialVideoConfiguration *> *)value { [self _finchSetSpatialVideoConfigurations:value]; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 @end
 

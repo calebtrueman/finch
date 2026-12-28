@@ -369,6 +369,10 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 - (AVVideoComposition *)videoComposition { return _fvideoComposition; }
 - (void)setVideoComposition:(AVVideoComposition *)c
 {
+    if (c.animationTool)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVPlayerItem setVideoComposition:] AVVideoCompositions using AVVideoCompositionCoreAnimationTool cannot be "
+                           @"used with AVPlayerItem. AVVideoCompositionCoreAnimationTool is for offline rendering only."];
     _fvideoComposition = [c copy];
     _fcompositor = c ? [[AVFCompositor alloc] initWithComposition:_fvideoComposition tracks:[_fasset tracksWithMediaType:AVMediaTypeVideo]] : nil;
 }

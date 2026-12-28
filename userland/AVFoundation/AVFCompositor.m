@@ -22,6 +22,8 @@
 
 #pragma mark - What a custom compositor is given
 
+static BOOL same(id a, id b) { return a == b || [a isEqual:b]; }
+
 @interface AVVideoCompositionRenderContext ()
 - (instancetype)initWithFinchComposition:(AVVideoComposition *)composition attributes:(NSDictionary *)attributes;
 @end
@@ -72,7 +74,7 @@
 @interface AVAsynchronousVideoCompositionRequest ()
 - (instancetype)initWithFinchContext:(AVVideoCompositionRenderContext *)context time:(CMTime)time
                          instruction:(id<AVVideoCompositionInstruction>)instruction trackIDs:(NSArray<NSNumber *> *)trackIDs
-                              frames:(NSDictionary<NSNumber *, id> *)frames;
+                              frames:(NSDictionary<NSNumber *, id> *)frames samples:(NSDictionary<NSNumber *, id> *)samples;
 /* Waits for the answer: a frame, an error, or neither when it was cancelled. */
 - (CVPixelBufferRef)_finchCopyAnswer:(NSError **)error CF_RETURNS_RETAINED;
 @end
@@ -85,7 +87,7 @@
     CMTime _finchTime;
     id<AVVideoCompositionInstruction> _finchInstruction;
     NSArray<NSNumber *> *_finchTrackIDs;
-    NSDictionary<NSNumber *, id> *_finchFrames;
+    NSDictionary<NSNumber *, id> *_finchFrames, *_finchSamples;
     dispatch_semaphore_t _finchDone;
     CVPixelBufferRef _finchFrame;
     NSError *_finchError;
@@ -94,7 +96,7 @@
 
 - (instancetype)initWithFinchContext:(AVVideoCompositionRenderContext *)context time:(CMTime)time
                          instruction:(id<AVVideoCompositionInstruction>)instruction trackIDs:(NSArray<NSNumber *> *)trackIDs
-                              frames:(NSDictionary<NSNumber *, id> *)frames
+                              frames:(NSDictionary<NSNumber *, id> *)frames samples:(NSDictionary<NSNumber *, id> *)samples
 {
     if ((self = [super init])) {
         _finchContext = context;
@@ -102,6 +104,7 @@
         _finchInstruction = instruction;
         _finchTrackIDs = [trackIDs copy];
         _finchFrames = [frames copy];
+        _finchSamples = [samples copy];
         _finchDone = dispatch_semaphore_create(0);
     }
     return self;
@@ -109,13 +112,52 @@
 
 - (void)dealloc { CVPixelBufferRelease(_finchFrame); }
 - (id)copyWithZone:(NSZone *)zone { return self; }
-@dynamic sourceSampleDataTrackIDs;
 
 - (AVVideoCompositionRenderContext *)renderContext { return _finchContext; }
 - (CMTime)compositionTime { return _finchTime; }
 - (NSArray<NSNumber *> *)sourceTrackIDs { return _finchTrackIDs; }
 - (id<AVVideoCompositionInstruction>)videoCompositionInstruction { return _finchInstruction; }
 - (CVPixelBufferRef)sourceFrameByTrackID:(CMPersistentTrackID)trackID { return (__bridge CVPixelBufferRef)_finchFrames[@(trackID)]; }
+
+/* (samples of the tracks a composition and its instruction want data of) */
+- (NSArray<NSNumber *> *)sourceSampleDataTrackIDs { return [_finchSamples.allKeys sortedArrayUsingSelector:@selector(compare:)] ?: @[]; }
+- (CMSampleBufferRef)sourceSampleBufferByTrackID:(CMPersistentTrackID)trackID
+{
+    id sample = _finchSamples[@(trackID)];
+    return sample == NSNull.null ? NULL : (__bridge CMSampleBufferRef)sample;
+}
+- (AVTimedMetadataGroup *)sourceTimedMetadataByTrackID:(CMPersistentTrackID)trackID
+{
+    CMSampleBufferRef sample = [self sourceSampleBufferByTrackID:trackID];
+    return sample ? [[AVTimedMetadataGroup alloc] initWithSampleBuffer:sample] : nil;
+}
+
+/* (Finch decodes no video with several layers, whose pictures these would be) */
+- (CMTaggedBufferGroupRef)sourceTaggedBufferGroupByTrackID:(CMPersistentTrackID)trackID { return NULL; }
+- (void)finishWithComposedTaggedBufferGroup:(CMTaggedBufferGroupRef)taggedBufferGroup
+{
+    if (!_finchContext.videoComposition.outputBufferDescription)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[%@ %@] the video composition has no outputBufferDescription", self.class, NSStringFromSelector(_cmd)];
+    [self _finchAnswer:NULL error:AVFError(AVErrorUnknown, nil)];
+}
+
+- (void)attachSpatialVideoConfiguration:(AVSpatialVideoConfiguration *)configuration toPixelBuffer:(CVPixelBufferRef)pixelBuffer
+{
+    AVSpatialVideoConfiguration *given = configuration ?: [AVSpatialVideoConfiguration new];
+    BOOL known = NO;
+    for (AVSpatialVideoConfiguration *c in _finchContext.videoComposition.spatialVideoConfigurations)
+        known |= same(c.horizontalFieldOfView, given.horizontalFieldOfView) && same(c.cameraSystemBaseline, given.cameraSystemBaseline) &&
+                 same(c.disparityAdjustment, given.disparityAdjustment) &&
+                 same(c.cameraCalibrationDataLensCollection, given.cameraCalibrationDataLensCollection);
+    if (!known)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[%@ %@] the configuration is not one of the video composition's", self.class, NSStringFromSelector(_cmd)];
+    NSMutableDictionary *said = [NSMutableDictionary dictionary];
+    said[(id)kCMFormatDescriptionExtension_HorizontalFieldOfView] = given.horizontalFieldOfView;
+    said[(id)kCMFormatDescriptionExtension_StereoCameraBaseline] = given.cameraSystemBaseline;
+    said[(id)kCMFormatDescriptionExtension_HorizontalDisparityAdjustment] = given.disparityAdjustment;
+    said[(id)kCMFormatDescriptionExtension_CameraCalibrationDataLensCollection] = given.cameraCalibrationDataLensCollection;
+    CVBufferSetAttachments(pixelBuffer, (__bridge CFDictionaryRef)said, kCVAttachmentMode_ShouldPropagate);
+}
 
 - (void)_finchAnswer:(CVPixelBufferRef)frame error:(NSError *)error
 {
@@ -409,6 +451,7 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
     NSDictionary *_sourceAttributes;
     id<AVVideoCompositing> _custom;
     AVVideoCompositionRenderContext *_context;
+    NSMutableDictionary<NSNumber *, NSArray *> *_samples;
 }
 
 - (instancetype)initWithComposition:(AVVideoComposition *)composition tracks:(NSArray<AVAssetTrack *> *)tracks
@@ -447,6 +490,8 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
 - (CVPixelBufferRef)copySource:(CMPersistentTrackID)trackID at:(CMTime)time error:(NSError **)error CF_RETURNS_RETAINED
 {
     AVFVideoTimeline *timeline = _timelines[@(trackID)];
+    if ([_composition.animationTool finchIsTrack:trackID])
+        return [_composition.animationTool copyFinchLayersAt:time around:NULL size:_composition.renderSize scale:_composition.renderScale];
     if (!timeline) {
         AVAssetTrack *track = [self track:trackID];
         if (!track)
@@ -454,6 +499,43 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
         timeline = _timelines[@(trackID)] = [[AVFVideoTimeline alloc] initWithTrack:track attributes:_sourceAttributes];
     }
     return [timeline copyPictureAtTime:time shown:NULL error:error];
+}
+
+/* The samples at a time of the tracks that a composition and its instruction both name; none for others. */
+- (NSDictionary<NSNumber *, id> *)samplesFor:(id<AVVideoCompositionInstruction>)instruction at:(CMTime)time
+{
+    if (![instruction respondsToSelector:@selector(requiredSourceSampleDataTrackIDs)])
+        return nil;
+    NSMutableDictionary *samples = [NSMutableDictionary dictionary];
+    for (NSNumber *trackID in instruction.requiredSourceSampleDataTrackIDs) {
+        if (![_composition.sourceSampleDataTrackIDs containsObject:trackID])
+            continue;
+        NSArray *all = _samples[trackID];
+        if (!all) {
+            NSMutableArray *read = [NSMutableArray array];
+            AVAsset *asset = _tracks.firstObject.asset;
+            AVAssetTrack *track = [asset trackWithTrackID:trackID.intValue];
+            AVAssetReader *reader = track ? [AVAssetReader assetReaderWithAsset:asset error:NULL] : nil;
+            AVAssetReaderTrackOutput *output = reader ? [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil] : nil;
+            if (output && [reader canAddOutput:output]) {
+                [reader addOutput:output];
+                CMSampleBufferRef sample;
+                for ([reader startReading]; (sample = [output copyNextSampleBuffer]); CFRelease(sample))
+                    if (CMSampleBufferGetNumSamples(sample))
+                        [read addObject:(__bridge id)sample];
+            }
+            if (!_samples)
+                _samples = [NSMutableDictionary dictionary];
+            _samples[trackID] = all = read;
+        }
+        samples[trackID] = NSNull.null;
+        for (id sample in all) {
+            CMSampleBufferRef s = (__bridge CMSampleBufferRef)sample;
+            if (CMTimeRangeContainsTime(CMTimeRangeMake(CMSampleBufferGetPresentationTimeStamp(s), CMSampleBufferGetDuration(s)), time))
+                samples[trackID] = sample;
+        }
+    }
+    return samples;
 }
 
 - (CVPixelBufferRef)copyCustomFrameAtTime:(CMTime)time instruction:(id<AVVideoCompositionInstruction>)instruction error:(NSError **)error CF_RETURNS_RETAINED
@@ -486,7 +568,8 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
             frames[@(trackID)] = (__bridge_transfer id)frame;
     }
     AVAsynchronousVideoCompositionRequest *request =
-        [[AVAsynchronousVideoCompositionRequest alloc] initWithFinchContext:_context time:time instruction:instruction trackIDs:ids frames:frames];
+        [[AVAsynchronousVideoCompositionRequest alloc] initWithFinchContext:_context time:time instruction:instruction trackIDs:ids frames:frames
+                                                                         samples:[self samplesFor:instruction at:time]];
     [_custom startVideoCompositionRequest:request];
     CVPixelBufferRef answer = [request _finchCopyAnswer:error];
     if (!answer && !*error)
@@ -495,6 +578,19 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
 }
 
 - (CVPixelBufferRef)copyFrameAtTime:(CMTime)time error:(NSError **)outError
+{
+    CVPixelBufferRef frame = [self copyComposedAtTime:time error:outError];
+    AVVideoCompositionCoreAnimationTool *tool = _composition.animationTool;
+    if (!frame || !tool)
+        return frame;
+    CVPixelBufferRef out = [tool copyFinchLayersAt:time around:frame size:_composition.renderSize scale:_composition.renderScale];
+    CVPixelBufferRelease(frame);
+    if (!out && outError)
+        *outError = AVFError(AVErrorOutOfMemory, nil);
+    return out;
+}
+
+- (CVPixelBufferRef)copyComposedAtTime:(CMTime)time error:(NSError **)outError CF_RETURNS_RETAINED
 {
     NSError *failure = nil;
     id<AVVideoCompositionInstruction> instruction = nil;
@@ -516,8 +612,8 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
             *outError = failure;
         return frame;
     }
-    AVVideoCompositionInstruction *drawn = (AVVideoCompositionInstruction *)instruction;
-    NSArray<AVVideoCompositionLayerInstruction *> *layers = [drawn respondsToSelector:@selector(layerInstructions)] ? drawn.layerInstructions : @[];
+    AVVideoCompositionInstruction *plain = (AVVideoCompositionInstruction *)instruction;
+    NSArray<AVVideoCompositionLayerInstruction *> *layers = [plain respondsToSelector:@selector(layerInstructions)] ? plain.layerInstructions : @[];
     CGSize size = self.size;
     size_t width = (size_t)size.width, height = (size_t)size.height;
     CVPixelBufferRef out = NULL;
@@ -534,8 +630,8 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
     CGColorSpaceRelease(space);
     CGContextSetRGBFillColor(c, 0, 0, 0, 1);
     CGContextFillRect(c, CGRectMake(0, 0, width, height));
-    if ([drawn respondsToSelector:@selector(backgroundColor)] && drawn.backgroundColor) {
-        CGContextSetFillColorWithColor(c, drawn.backgroundColor);
+    if ([plain respondsToSelector:@selector(backgroundColor)] && plain.backgroundColor) {
+        CGContextSetFillColorWithColor(c, plain.backgroundColor);
         CGContextFillRect(c, CGRectMake(0, 0, width, height));
     }
     /* from the top left, in the composition's own size */
@@ -548,14 +644,15 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
         CGAffineTransform transform = transform_at(layer, time);
         CGRect crop = crop_at(layer, time);
         AVAssetTrack *track = [self track:layer.trackID];
-        if (!track || opacity <= 0 || CGRectIsEmpty(crop) || fabs(transform.a * transform.d - transform.b * transform.c) < 1e-9)
+        BOOL drawn = [_composition.animationTool finchIsTrack:layer.trackID];
+        if ((!track && !drawn) || opacity <= 0 || CGRectIsEmpty(crop) || fabs(transform.a * transform.d - transform.b * transform.c) < 1e-9)
             continue;
         CVPixelBufferRef frame = [self copySource:layer.trackID at:time error:&failure];
         if (failure)
             break;
         if (!frame)
             continue;
-        CGSize natural = track.naturalSize;
+        CGSize natural = drawn ? _composition.renderSize : track.naturalSize;
         if (natural.width <= 0 || natural.height <= 0)
             natural = CGSizeMake(CVPixelBufferGetWidth(frame), CVPixelBufferGetHeight(frame));
         CGImageRef image = AVFCopyImageOfPixelBuffer(frame);
@@ -569,7 +666,7 @@ crop_at(AVVideoCompositionLayerInstruction *layer, CMTime time)
         CGContextDrawImage(c, CGRectMake(0, 0, natural.width, natural.height), image);
         CGContextRestoreGState(c);
         CGImageRelease(image);
-        if (!tagged) {      /* the pixels are RGB as the source's colours have them */
+        if (!tagged && !drawn) {      /* the pixels are RGB as the source's colours have them */
             CVBufferPropagateAttachments(frame, out);
             CVBufferRemoveAttachment(out, kCVImageBufferChromaLocationTopFieldKey);
             CVBufferRemoveAttachment(out, kCVImageBufferChromaLocationBottomFieldKey);

@@ -44,6 +44,7 @@ static NSMutableArray<FinchPlaying *> *waiting, *playing;   /* added, begun */
 static NSMutableArray *starts, *stops;                      /* animations whose delegates are to be told; stops are {animation, finished} */
 static NSMutableArray<CALayer *> *dirty;
 static CFMutableSetRef rendered;                            /* roots a CARenderer shows, unretained */
+static CFMutableSetRef offline;                             /* those of them with times of their own */
 static NSTimer *ticker;
 
 void
@@ -55,6 +56,25 @@ FinchLayerSetRendered(CALayer *root, BOOL flag)
     else CFSetRemoveValue(rendered, root);
     if (root) FinchLayerNeedsCommit(root);
     FinchLayerUnlock();
+}
+
+__attribute__((visibility("default"))) void
+FinchCALayerSetOffline(CALayer *root, BOOL flag)
+{
+    FinchLayerLock();
+    if (!offline) offline = CFSetCreateMutable(NULL, 0, NULL);
+    if (flag) CFSetAddValue(offline, root);
+    else CFSetRemoveValue(offline, root);
+    FinchLayerUnlock();
+    FinchLayerSetRendered(root, flag);
+}
+
+static BOOL
+is_offline(CALayer *layer)
+{
+    if (!offline || !CFSetGetCount(offline)) return NO;
+    for (CALayer *up; (up = [layer _finchParent]);) layer = up;
+    return CFSetContainsValue(offline, layer);
 }
 
 static BOOL
@@ -161,7 +181,7 @@ stop(FinchPlaying *p, BOOL finished)
     FinchLayerLock();
     BOOL running = NO;
     for (FinchPlaying *p in [[playing copy] autorelease]) {
-        if (!clock_runs(p->layer)) continue;
+        if (!clock_runs(p->layer) || is_offline(p->layer)) continue;
         BOOL shows = YES;
         BOOL over = is_over(p);
         if (over) {
