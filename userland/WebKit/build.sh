@@ -1,27 +1,30 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# WebCore and WebKitLegacy (WebView, in the app's own process), from the same source as
-# JavaScriptCore (docs/design/WEBKIT.md).
+# WebKit.framework, from the same source as JavaScriptCore (docs/design/WEBKIT.md): WebCore, WebKitLegacy (WebView, in
+# the app's own process), and WKWebView with its processes.
 #
 #   userland/JavaScriptCore/build.sh       # first: its products and headers are used
-#   userland/WebKit/build.sh
-#     -> build/root/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/{WebCore,WebKitLegacy}.framework
-#   userland/WebKit/build.sh WebKit        # after the others: WKWebView and its processes; installs nothing
+#   userland/WebKit/build.sh               # everything
+#     -> build/root/System/Library/Frameworks/WebKit.framework
+#   userland/WebKit/build.sh legacy        # only WebCore and WebKitLegacy, installed as the framework's Frameworks
+#   userland/WebKit/build.sh WebKit        # after that: WKWebView and its processes; installs nothing
 #     -> build/obj/WebKit/sym/Production/WebKit.framework
-#   userland/WebKit/build.sh install       # puts those into the framework, for a test image
-#     -> build/root/System/Library/Frameworks/WebKit.framework/Versions/A/{WebKit,XPCServices,Resources}
-#
-# The last two aren't part of the whole system's build yet, on purpose: apps look for WebKit's classes, and its
-# processes have run on macOS's launchd with Finch's frameworks, not on Finch itself.
+#   userland/WebKit/build.sh install       # puts those into the framework
 #
 # WebGL, WebGPU and WebRTC are off, which leaves out ANGLE and libwebrtc, and so are
 # material backgrounds, which use SwiftUI calls that only Apple's SDK has. The patches in
 # patches/ are for that and for Xcode's public SDK. They go on a separate work tree, so
 # JavaScriptCore's source stays as Apple published it. WebCore takes about 30 minutes with
-# four compilers; everything needs about 2 GB.
+# four compilers on a free M4 and three times that on a busy one, WebKit about 35, and they
+# need about 3 GB. The objects are removed at the end (KEEP_OBJECTS=1 keeps them).
 set -euo pipefail
 FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="${FINCH_ROOT}/userland/WebKit"
+if [[ $# -eq 0 ]]; then
+    "${HERE}/build.sh" legacy
+    "${HERE}/build.sh" WebKit
+    exec "${HERE}/build.sh" install
+fi
 REPO="${FINCH_ROOT}/build/src/WebKit"
 SRC="${FINCH_ROOT}/build/obj/WebKit/src"
 OBJ="${FINCH_ROOT}/build/obj/WebKit"
@@ -41,7 +44,14 @@ if [[ ! -d "${SRC}" ]]; then
         /Source/ThirdParty/libwebrtc/Source/third_party/libwebm/ \
         /Source/ThirdParty/libwebrtc/Source/third_party/opus/src/include/
     git -C "${SRC}" checkout -q
+fi
+# The patches, again when they aren't the ones that are in the tree.
+APPLIED="${OBJ}/patches.applied"
+if ! cat "${HERE}"/patches/*.patch | cmp -s - "${APPLIED}"; then
+    rm -f "${APPLIED}"
+    git -C "${SRC}" checkout -q -- .
     git -C "${SRC}" apply "${HERE}"/patches/*.patch
+    cat "${HERE}"/patches/*.patch > "${APPLIED}"
 fi
 
 # WebKit's repository has a header, missing from Apple's release of it, that lets code see
@@ -131,10 +141,11 @@ if [[ "${1:-}" == install ]]; then
         -o -name '*.js' -o -name '*.css' -o -name '*.sb.in' -o -name '*.messages.in' \) \
         -not -path '*/glib/*' -not -path '*/gtk/*' -not -path '*/win/*' -not -path '*/wpe/*' -not -path '*/ios/*' -print0 | sort -z |
         xargs -0 -n 20000 python3 "${FINCH_ROOT}/tools/collect-notices.py" "WebKit" "${NOTICES}/NOTICES-WebKit.txt") | cut -c1-160
+    [[ "${KEEP_OBJECTS:-0}" == 1 ]] || rm -rf "${OBJ:?}/obj"
     echo "==> installed ${to#"${FINCH_ROOT}/"}/WebKit"
     exit 0
 fi
-[[ $# -gt 0 ]] || { INSTALL=1; set -- WebCore WebKitLegacy; }
+[[ "$1" != legacy ]] || { INSTALL=1; set -- WebCore WebKitLegacy; }
 for project in "$@"; do
     echo "==> building ${project}"
     MORE=()

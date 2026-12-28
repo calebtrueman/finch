@@ -114,7 +114,7 @@ steps=(
     "CoreServices|userland/CoreServices/build.sh"
     # JavaScriptCore, from Apple's WebKit (docs/design/WEBKIT.md)
     "JavaScriptCore|userland/JavaScriptCore/build.sh"
-    # WebCore and WebKitLegacy's WebView, from the same source, with the products the line before leaves
+    # WebKit (WebView, WKWebView and its processes), from the same source, with the products the line before leaves
     "WebKit|userland/WebKit/build.sh"
     # CoreSpotlight: a local searchable-item index and query engine over Finch's Metadata layer.
     "CoreSpotlight|userland/CoreSpotlight/build.sh"

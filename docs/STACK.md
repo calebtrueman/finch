@@ -13,7 +13,7 @@ CoreAudio, CoreMedia, CoreMIDI, Metal, Compression, CoreLocation, VideoToolbox, 
 Daemons and tools can show alerts (CFUserNotification), and ImageIO and VideoToolbox read HEIC and HEVC when the optional module is built (`FINCH_HEVC=1`).
 QuartzCore plays layer animations. Network speaks QUIC and
 DTLS and goes through proxies, and URL loading has HTTP/3. JavaScriptCore is Apple's own, built from its published
-WebKit with every tier of its JIT, and so are WebCore and WebKitLegacy, whose `WebView` draws pages in the app; `WKWebView` loads local and HTTP pages on the build Mac and in the VM, and isn't in the system's build yet ([design](design/WEBKIT.md)).
+WebKit with every tier of its JIT, and so is the rest of WebKit: `WebView` draws pages in the app, and `WKWebView` in processes of their own, so far with pages from local servers ([design](design/WEBKIT.md)).
 IOKit has Apple's own HID library for devices, elements, queues and managers (its event system isn't published), and libcups is Apple's CUPS.
 ForceFeedback, CoreHaptics' patterns, CoreMediaIO (no cameras yet) and SafariServices are Finch's, SpriteKit has nodes, actions, scenes and a view that draws on the CPU, with physics on Box2D, and Security signs code ad hoc.
 Apple events go between processes, whose ports finch-appleeventsd hands out.
@@ -38,7 +38,7 @@ block-beta
     accelerate["Accelerate<br/>(vDSP, BLAS,<br/>LAPACK), CoreML"]
     services["CoreServices,<br/>Contacts, PDFKit,<br/>60+ more"]
     space
-    jsc["JavaScriptCore,<br/>WebCore (WebKit's)"]
+    jsc["WebKit,<br/>WebCore,<br/>JavaScriptCore"]
     space:5
     t5["Foundation<br/>layer"]
     foundation["Foundation,<br/>CoreFoundation"]
@@ -143,6 +143,7 @@ flowchart TB
     ngtcp2["ngtcp2<br/>(static)"]:::upstream
     icu["ICU"]:::apple
     jsc["JavaScriptCore,<br/>with WTF and bmalloc"]:::apple
+    webkit["WebKit, and its<br/>page, network and<br/>GPU services"]:::apple
     webcore["WebCore,<br/>WebKitLegacy"]:::apple
     xslt["libxslt"]:::apple
     objc["libobjc"]:::apple
@@ -191,6 +192,8 @@ flowchart TB
     network --> nghttp2
     network --> security --> ngtcp2 --> openssl
     security --> cf
+    webkit --> webcore
+    webkit --> xpc
     webcore --> jsc
     webcore --> appkit
     webcore --> foundation
@@ -225,7 +228,7 @@ Per-framework API coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
 | App frameworks | Accelerate: vecLib (libvDSP, libvMisc, libBLAS, libLAPACK, libQuadrature, libLinearAlgebra, libSparseBLAS, libSparse, libBNNS) and vImage | Finch; LAPACK 3.12 from OpenBLAS's C sources (BSD-3) | All of vDSP, vMisc, BLAS, LAPACK, Quadrature, LinearAlgebra, Sparse BLAS and sparse solvers; all of vImage; BNNS's declared C API, though BNNSGraph can't compile models ([design](design/ACCELERATE.md)) |
 | App frameworks | CoreML | Finch, with a reader generated from coremltools 9.0's format descriptions (BSD-3) | Reads, compiles and runs ML Programs, neural networks and the simple model kinds on the CPU; no training, custom layers or MLTensor ([design](design/COREML.md)) |
 | App frameworks | JavaScriptCore (WTF, bmalloc and libpas inside) and its `jsc` tool | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), unpatched | Interpreter, three compiling tiers, WebAssembly; the C and Objective-C API ([design](design/WEBKIT.md)) |
-| App frameworks | WebCore and WebKitLegacy, inside `WebKit.framework`, which has no library of its own yet | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), one small patch | `WebView` draws pages in the app's process; no WebGL, WebGPU or WebRTC. `WKWebView` and its processes build apart, for test images ([design](design/WEBKIT.md)) |
+| App frameworks | WebKit, with WebCore and WebKitLegacy inside, and its WebContent, Networking and GPU services | Apple open source, WebKit-7624.1.16.11.4 (LGPL 2.1 and BSD), three small patches | `WKWebView` draws pages in processes of their own, in Apple's sandbox profiles; `WebView` in the app's process; no WebGL, WebGPU or WebRTC ([design](design/WEBKIT.md)) |
 | App frameworks | CoreServices, UniformTypeIdentifiers, HIServices, Carbon/HIToolbox, PrintCore, OpenScripting, OSAKit | Finch | App lookup and launch, Apple events within and between processes, AppleScript, printing to PDF |
 | App frameworks | Contacts, ContactsUI, Intents, CoreSpotlight, CloudKit, LinkPresentation, PDFKit, Quick Look, Vision, GameController, ForceFeedback, CoreHaptics, CoreMediaIO, SafariServices, LocalAuthenticationEmbeddedUI, WidgetKit, AppIntents, RelevanceKit, ExtensionFoundation (the extension's side), CoreBluetooth, CryptoTokenKit, MediaAccessibility, UserNotifications, CoreLocation, ServiceManagement, StoreKit, Accounts, SecurityInterface, AuthenticationServices, ImageCaptureCore, Symbols, DataDetection, and more | Finch | Each answers as a Mac without the service or device would; limits in `docs/design/` |
 | Foundation | Foundation, CoreFoundation, CoreAutoLayout | Finch (nghttp2, nghttp3, OpenSSL and cmark-gfm static) | Objective-C, class for class; URL loading over HTTP/1.1, HTTP/2 and HTTP/3 ([design](design/FOUNDATION.md)) |

@@ -3,10 +3,9 @@
 WebKit is the framework that blocks the most apps ([APPS.md](../APPS.md)). Apple publishes
 its source, so Finch builds Apple's: JavaScriptCore, then WebCore and WebKitLegacy, whose
 `WebView` draws a page in the app's own process, and WebKit, whose `WKWebView` draws it in
-others, on Finch's frameworks alone. `WKWebView` has run on the build Mac, under macOS's launchd
-and kernel, not yet on Finch. Until it has, the system's build leaves it out, and
-`WebKit.framework` holds the other two and no library of its own: an app that needs it still
-fails to launch, with dyld naming the missing library.
+others, on Finch's frameworks alone. All of it is in the system's build and works in the VM, with pages from a
+local server and in a window on screen; sites on the internet haven't been tried, and need root certificates in its
+sandbox first ([below](#the-plan)).
 
 ## The source
 
@@ -215,7 +214,7 @@ process; in the image they aren't there.
 ### WKWebView on Finch's frameworks
 
 `wkwebview-test` runs WebKit with its three processes (pages, network, GPU) on the build Mac, once
-with Apple's frameworks and once with Finch's. The 187 lines it prints are the same:
+with Apple's frameworks and once with Finch's. The 217 lines it prints are the same:
 
 - a page from a string and from a file: text, the box of every element, its colours in a snapshot;
 - script and its results, exceptions, `callAsyncJavaScript`, user scripts, message handlers;
@@ -224,20 +223,21 @@ with Apple's frameworks and once with Finch's. The 187 lines it prints are the s
 - clicks, a double click, dragging over text, typing, Tab, the scroll wheel, a link to a fragment;
 - pages of an HTTP server in the test: style sheet, script and image, cookies (also `HttpOnly`), a
   redirect, 404, Basic sign-in, `fetch`, `XMLHttpRequest`, a posted form;
+- pages over TLS from a server in the test with a certificate of its own, over HTTP/2 and HTTP/1.1: refused, and
+  loaded once the navigation delegate accepts it, with `serverTrust` set and several requests at once;
 - the web process killed, then another page.
-
-An HTTPS page from a local server with a certificate of its own was tried by hand, with the same result as
-Apple's: refused, and then loaded once the navigation delegate accepts it, with `serverTrust` set.
 
 It is the same with and without the GPU process. In that run launchd, libxpc, libsandbox and the
 kernel are macOS's.
 
-**In the VM** (2026-12-27) the whole test gives the same 187 lines too, with and without the GPU
-process: there finch-init starts the processes, and Finch's libxpc, sandbox and kernel run them, with
-the JIT on. It needs the kernel's sandbox and JIT memory changes of that day.
+**In the VM** (2026-12-27) the whole test gives the same lines too: there finch-init starts the processes, and
+Finch's libxpc, sandbox and kernel run them, with the JIT on. WebKit's sandbox profiles are enforced as they are. It was also
+run without the GPU process, before the TLS step was added.
 
-In both the window is never shown and events are given to the view directly, so what the window server
-shows, and events from it, haven't been tried. Nor have sites on the internet, in either.
+That test never shows its window and gives events to the view directly. `tools/vm/wkwebview-window.sh` shows a page in a
+window of the VM instead: it clicks, types, moves the pointer and scrolls through the window server, waits for the page
+to tell of each, and takes the screen's picture. When the page is seconds behind, a key can overtake a click: WebKit
+queues them apart, on macOS as well.
 
 A page of gradients, shadows, transforms, filters, a canvas, SVG, a frame and a scrolled box was
 also compared by eye and by pixel: 1.6% of the pixels are off by more than 24 of 255, mostly at the
@@ -259,10 +259,10 @@ What differs or is missing:
 
 ### Building it
 
-`userland/WebKit/build.sh` builds WebCore and WebKitLegacy from the same tag, after
-JavaScriptCore, and installs them where Apple's are, inside `WebKit.framework` (59 MB).
-`build.sh WebKit` builds WebKit and its processes too, and `build.sh install` puts them into the
-framework (24 MB more), signed with the entitlements above. The system's build runs neither. WebGL, WebGPU and
+`userland/WebKit/build.sh`, a step of the system's build, builds WebCore, WebKitLegacy and WebKit with its processes
+from the same tag, after JavaScriptCore, and installs them as `WebKit.framework` (87 MB, 26 of them WebKit and its
+processes), signed with the entitlements above. With four compilers WebCore takes 30 minutes on a free M4, and WebKit with its
+processes 35; on a busy one the whole step took two hours. `build.sh legacy`, `build.sh WebKit` and `build.sh install` do one part each. WebGL, WebGPU and
 WebRTC are off, so ANGLE and libwebrtc aren't built (WebCore compiles 761 objects without them).
 Apple's published tree expects Apple's internal SDK in places. What the public one needed:
 
@@ -287,10 +287,8 @@ follow the theme.
 2. **WebKitLegacy's `WebView` with a local page.** Done, above, and in the VM.
 3. **The process model**: XPC services inside system frameworks, several instances of one,
    and one-shot instances, in finch-init and libxpc. Done, also with WebKit in the VM.
-4. **WebKit's own gaps**, then `WKWebView` with a local page. Done, also in the VM; next in a window.
-5. **The network process** over Finch's CFNetwork, for pages from the web. Done with a local server, also in the VM; next real sites.
-6. **The sandbox profiles** in Finch's kernel: done, but for IOKit extensions. Then media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
+4. **WebKit's own gaps**, then `WKWebView` with a local page. Done, also in the VM and in a window there.
+5. **The network process** over Finch's CFNetwork, for pages from the web. Done with a local server, also in the VM and
+   over TLS. Real sites need the root certificates, whose file the profile refuses: a trustd must give them out, as on macOS.
+6. **The sandbox profiles** in Finch's kernel: done. Then media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
-
-`WebKit.framework` gets its own library in the system's build when a page loads in the VM, not before: apps check for its classes, and
-one that can't load a page would mislead them.
