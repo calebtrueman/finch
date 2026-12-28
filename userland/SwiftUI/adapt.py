@@ -1360,6 +1360,11 @@ extension _FocusableModifier: Sendable {}'''),
         if focusDisabledChanged || !hasValue {
             responder.isFocusDisabled = focusDisabled
         }'''),
+    # a child of a variadic view is made again when it is another child, or its views are gone; it was
+    # when it was the same one, which made it disappear and appear, and lose its state
+    ('SwiftUICore/View/Input/ViewListContent.swift',
+     '        if value.index != placeholder.index || value.id == placeholder.id {\n',
+     '        if value.index != placeholder.index || value.id != placeholder.id || lastSubgraph?.isValid != true {\n'),
     ('SwiftUI/Event/Focus/FocusEffectView.swift',
      '''        let view = _FocusRingView(responder: responder)''',
      '''        let view = FinchFocusKeyView(responder: responder)'''),
