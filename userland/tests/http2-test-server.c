@@ -60,6 +60,8 @@ static int listener = -1;
 static atomic_int connections, refused;
 static int offer_h2;
 static const char *root_file;
+static X509 *test_root; /* with its key, for http2_test_server_leave_out_issuer */
+static EVP_PKEY *test_root_key;
 static const char *_Atomic altSvc;
 
 static int alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength, const unsigned char *in, unsigned int inLength, void *arg)
@@ -355,7 +357,7 @@ static void *listen_loop(void *unused)
     }
 }
 
-static X509 *make_certificate(EVP_PKEY *key, const char *name, X509 *issuer, EVP_PKEY *issuer_key, int authority)
+static X509 *make_certificate(EVP_PKEY *key, const char *name, X509 *issuer, EVP_PKEY *issuer_key, int authority, const char *issuer_at)
 {
     X509 *certificate = X509_new();
     X509_set_version(certificate, 2);
@@ -373,6 +375,11 @@ static X509 *make_certificate(EVP_PKEY *key, const char *name, X509 *issuer, EVP
         X509_add_ext(certificate, extension, -1);
         X509_EXTENSION_free(extension);
     }
+    if (issuer_at) {
+        X509_EXTENSION *extension = X509V3_EXT_conf_nid(NULL, NULL, NID_info_access, issuer_at);
+        X509_add_ext(certificate, extension, -1);
+        X509_EXTENSION_free(extension);
+    }
     if (X509_sign(certificate, issuer_key, EVP_sha256()) <= 0) {
         X509_free(certificate);
         return NULL;
@@ -386,20 +393,40 @@ static int make_context(void)
     if (!key || (root_file && !root_key)) return 0;
     X509 *root = NULL;
     if (root_file) {
-        root = make_certificate(root_key, "Finch Test Web Root", NULL, root_key, 1);
+        root = make_certificate(root_key, "Finch Test Web Root", NULL, root_key, 1, NULL);
         FILE *f = fopen(root_file, "a");
         int written = root && f && PEM_write_X509(f, root);
         if (f && fclose(f)) written = 0;
         if (!written) return 0;
     }
-    X509 *certificate = make_certificate(key, "localhost", root, root ? root_key : key, 0);
+    X509 *certificate = make_certificate(key, "localhost", root, root ? root_key : key, 0, NULL);
     context = SSL_CTX_new(TLS_server_method());
     int ok = certificate && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
     SSL_CTX_set_alpn_select_cb(context, alpn, NULL);
     X509_free(certificate);
-    X509_free(root);
     EVP_PKEY_free(key);
-    EVP_PKEY_free(root_key);
+    test_root = root, test_root_key = root_key;
+    return ok;
+}
+
+/* With a root of its own, once it has started: its certificate now comes from an intermediate one that it doesn't send.
+   That one is written to a file (DER), and the certificate says it's at the address. 0: it couldn't. */
+int http2_test_server_leave_out_issuer(const char *file, const char *address)
+{
+    EVP_PKEY *key = EVP_RSA_gen(2048), *issuer_key = EVP_RSA_gen(2048);
+    if (!key || !issuer_key || !test_root) return 0;
+    char at[256];
+    snprintf(at, sizeof at, "caIssuers;URI:%s", address);
+    X509 *issuer = make_certificate(issuer_key, "Finch Test Web Issuer", test_root, test_root_key, 1, NULL);
+    X509 *certificate = issuer ? make_certificate(key, "localhost", issuer, issuer_key, 0, at) : NULL;
+    FILE *f = fopen(file, "w");
+    int ok = certificate && f && i2d_X509_fp(f, issuer) == 1;
+    if (f && fclose(f)) ok = 0;
+    ok = ok && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
+    X509_free(certificate);
+    X509_free(issuer);
+    EVP_PKEY_free(key);
+    EVP_PKEY_free(issuer_key);
     return ok;
 }
 

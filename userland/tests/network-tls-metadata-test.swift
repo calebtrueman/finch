@@ -2,7 +2,7 @@
 // What sec_protocol_metadata tells of a TLS connection beyond its version: secrets derived on both
 // sides, the server's request for a certificate, and whether two connections have the same peer.
 // Between a listener and connections in this process, with identities made for the run and held in
-// memory. The same output against Apple's frameworks and Finch's (the first line names the image).
+// memory. The same output against Apple's frameworks and Finch's; Apple's process has been seen to trap at its end.
 import Darwin
 import Dispatch
 import Foundation
@@ -86,7 +86,7 @@ func connect(_ local: sec_identity_t, _ version: tls_protocol_version_t, asks: B
     return Pair(client: connection, server: other!, listener: listener)
 }
 
-printLoadedImage()
+setvbuf(stdout, nil, _IOLBF, 0)
 for version in [tls_protocol_version_t.TLSv12, .TLSv13] {
     print("== \(String(version.rawValue, radix: 16))")
     let a = connect(serverIdentity, version, asks: false), b = connect(serverIdentity, version, asks: false)

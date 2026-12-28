@@ -130,6 +130,7 @@ int SecRandomCopyBytes(SecRandomRef random, size_t count, void *bytes)
    or errSecIncompleteCertRevocationCheck). */
 SEC_HIDDEN OSStatus _FinchCheckRevocation(STACK_OF(X509) *chain, CFOptionFlags flags, bool networkAllowed,
     CFArrayRef stapled, time_t when);
+SEC_HIDDEN X509 *_FinchFetchIssuer(X509 *cert);
 
 typedef struct {
 	CFRuntimeBase base;
@@ -1767,6 +1768,17 @@ static CFArrayRef asArray(CFTypeRef o, CFTypeID type)
 			return NULL;
 	return CFArrayCreateCopy(NULL, o);
 }
+/* As on macOS, a trust may use the network by default unless a policy is the basic one or EAP's, for which there may
+ * be no network yet. (SecTrust.h says only TLS's may.) */
+static bool fetchesByDefault(CFArrayRef policies)
+{
+	for (CFIndex i = 0; i < CFArrayGetCount(policies); i++) {
+		CFTypeRef oid = CFDictionaryGetValue(((Policy *)CFArrayGetValueAtIndex(policies, i))->properties, kSecPolicyOid);
+		if (CFEqual(oid, kSecPolicyAppleX509Basic) || CFEqual(oid, kSecPolicyAppleEAP))
+			return false;
+	}
+	return true;
+}
 OSStatus SecTrustCreateWithCertificates(CFTypeRef certs, CFTypeRef policies, SecTrustRef *out)
 {
 	if (!out)
@@ -1784,12 +1796,7 @@ OSStatus SecTrustCreateWithCertificates(CFTypeRef certs, CFTypeRef policies, Sec
 	Trust *t = (Trust *)_SecCreateInstance(SecTrustGetTypeID(), sizeof(*t));
 	t->certs = c;
 	t->policies = p;
-	/* As on macOS, a trust may use the network by default only when it checks revocation. */
-	t->networkFetchDisallowed = true;
-	for (CFIndex i = 0; i < CFArrayGetCount(p); i++)
-		if (CFEqual(CFDictionaryGetValue(((Policy *)CFArrayGetValueAtIndex(p, i))->properties, kSecPolicyOid),
-		    kSecPolicyAppleRevocation))
-			t->networkFetchDisallowed = false;
+	t->networkFetchDisallowed = !fetchesByDefault(p);
 	t->result = kSecTrustResultInvalid;
 	*out = (SecTrustRef)t;
 	return 0;
@@ -2279,11 +2286,38 @@ static bool evaluateInService(Trust *t)
 	CFRelease(certificates);
 	return true;
 }
-static bool evaluate(Trust *t)
+static void evaluateOnce(Trust *t)
 {
 	/* (the user's and administrator's trusted roots count for every policy, not only HTTPS servers') */
 	if (t->anchorsOnly || !rootsRefused() || !evaluateInService(t))
 		evaluateHere(t);
+}
+static bool evaluate(Trust *t)
+{
+	evaluateOnce(t);
+	/* A server that doesn't send its intermediate certificates: they are fetched from where each certificate says
+	   its issuer's is. Here and not in trustd, which has no network. */
+	CFArrayRef given = t->certs;
+	for (int fetched = 0; fetched < 4 && t->status == errSecCreateChainFailed && !t->networkFetchDisallowed &&
+	    t->chain && CFArrayGetCount(t->chain); fetched++) {
+		X509 *last = ((Certificate *)CFArrayGetValueAtIndex(t->chain, CFArrayGetCount(t->chain) - 1))->cert;
+		X509 *issuer = X509_check_issued(last, last) == X509_V_OK ? NULL : _FinchFetchIssuer(last);
+		if (!issuer)
+			break;
+		Certificate *certificate = (Certificate *)_SecCreateInstance(SecCertificateGetTypeID(), sizeof(*certificate));
+		certificate->cert = issuer;
+		CFMutableArrayRef more = CFArrayCreateMutableCopy(NULL, 0, t->certs);
+		CFArrayAppendValue(more, certificate);
+		CFRelease(certificate);
+		if (t->certs != given)
+			CFRelease(t->certs);
+		t->certs = more;
+		evaluateOnce(t);
+	}
+	if (t->certs != given) {
+		CFRelease(t->certs);
+		t->certs = given;
+	}
 	if (t->status != errSecSuccess && t->hasException && t->exceptions &&
 	    CFDataGetLength(t->exceptions) == 40 &&
 	    t->exceptionStatus == t->status) {
@@ -2622,6 +2656,7 @@ OSStatus SecTrustSetPolicies(SecTrustRef ref, CFTypeRef policies)
 	Trust *t = (Trust *)ref;
 	CFRelease(t->policies);
 	t->policies = p;
+	t->networkFetchDisallowed = !fetchesByDefault(p); /* (what was set before is forgotten, as on macOS) */
 	t->result = kSecTrustResultInvalid;
 	return 0;
 }

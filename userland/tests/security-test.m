@@ -417,6 +417,29 @@ trust(void)
     Boolean fetchAllowed = true;
     OSStatus fetchStatus = SecTrustGetNetworkFetchAllowed(self, &fetchAllowed);
     printf("trust network fetch %d/%d\n", (int)fetchStatus, fetchAllowed);
+    /* (each time with new policies: macOS keeps a refusal in the policy objects) */
+    for (int with = 0; with < 6; with++) {
+        NSMutableArray *policies = [NSMutableArray array];
+        if (with == 0 || with == 3 || with == 4)
+            [policies addObject:(__bridge_transfer id)SecPolicyCreateSSL(true, CFSTR("finch.test"))];
+        if (with == 1 || with == 4)
+            [policies addObject:(__bridge_transfer id)SecPolicyCreateRevocation(kSecRevocationUseAnyAvailableMethod)];
+        if (with == 2 || with == 3)
+            [policies addObject:(__bridge_transfer id)SecPolicyCreateBasicX509()];
+        if (with == 5)
+            [policies addObject:(__bridge_transfer id)SecPolicyCreateWithProperties(kSecPolicyAppleSMIME, NULL)];
+        SecTrustRef fetching = NULL;
+        SecTrustCreateWithCertificates(root, (__bridge CFArrayRef)policies, &fetching);
+        Boolean first = 9, refused = 9, again = 9;
+        SecTrustGetNetworkFetchAllowed(fetching, &first);
+        SecTrustSetNetworkFetchAllowed(fetching, !first);
+        SecTrustGetNetworkFetchAllowed(fetching, &refused);
+        id fresh = (__bridge_transfer id)SecPolicyCreateSSL(true, CFSTR("finch.test"));
+        SecTrustSetPolicies(fetching, (__bridge CFTypeRef)fresh);
+        SecTrustGetNetworkFetchAllowed(fetching, &again);
+        printf("fetching by default with policies %d: %d, set %d, new policy %d\n", with, first, refused, again);
+        CFRelease(fetching);
+    }
     SecTrustResultType legacyResult = kSecTrustResultInvalid;
     CFArrayRef legacyChain = NULL;
     OSStatus legacyStatus = SecTrustGetResult(self, &legacyResult, &legacyChain, NULL);

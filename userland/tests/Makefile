@@ -417,6 +417,12 @@ $(OUT)/finch-security-trust-settings-test: security-trust-settings-test.c securi
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework Security -framework CoreFoundation
 
+# (tools/test-issuers.sh)
+all: $(OUT)/finch-security-issuers-test
+$(OUT)/finch-security-issuers-test: security-issuers-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< -framework Security -framework CoreFoundation
+
 $(OUT)/finch-security-import-test: security-import-test.c security-import-test.inc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-nonnull -Wno-missing-field-initializers -o $@ $< -framework Security -framework CoreFoundation
@@ -1399,6 +1405,8 @@ $(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
 all: $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test
 $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test: $(OUT)/finch-%: %.m
+all: $(OUT)/finch-urlsession-addresses-test
+$(OUT)/finch-urlsession-addresses-test: urlsession-addresses-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 	codesign -f -s - $@ 2>/dev/null

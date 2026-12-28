@@ -26,6 +26,7 @@
 int http2_test_server_start(void);
 void http2_test_server_offer(int h2);
 void http2_test_server_add_root(const char *file);
+int http2_test_server_leave_out_issuer(const char *file, const char *address);
 
 @interface WKWebView (Private)
 - (pid_t)_webProcessIdentifier;
@@ -537,6 +538,8 @@ answer(int fd)
         reply(fd, @"200 OK", @"Content-Type: image/png\r\n", [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]);
     } else if ([path isEqualToString:@"/moved"])
         reply(fd, @"302 Found", @"Location: /page\r\n", [NSData data]);
+    else if ([path isEqualToString:@"/issuer.der"])
+        reply(fd, @"200 OK", @"Content-Type: application/pkix-cert\r\n", [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"issuer.der"]]);
     else if ([path isEqualToString:@"/cookies"])
         reply(fd, @"200 OK", html, text([NSString stringWithFormat:@"<p id=p>%@", [[[cookie componentsSeparatedByString:@"; "] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"; "]]));
     else if ([path isEqualToString:@"/form"])
@@ -1007,6 +1010,17 @@ trusted(Page *page)
     tls_page(page, at, @"localhost", @"/hello", YES);
     printf(" not its name\n");
     tls_page(page, at, @"127.0.0.1", @"/hello", NO);
+    printf(" without its issuer's certificate\n");
+    if (!port)
+        serve();
+    if (!http2_test_server_leave_out_issuer([folder stringByAppendingPathComponent:@"issuer.der"].fileSystemRepresentation,
+                                            [NSString stringWithFormat:@"http://127.0.0.1:%d/issuer.der", port].UTF8String))
+        printf("  no such certificate\n");
+    tls_page(page, at, @"localhost", @"/hello", YES);
+    printf(" and nowhere to get it\n");
+    if (!http2_test_server_leave_out_issuer([folder stringByAppendingPathComponent:@"issuer.der"].fileSystemRepresentation, "http://127.0.0.1:9/none"))
+        printf("  no such certificate\n");
+    tls_page(page, at, @"localhost", @"/hello", NO);
 }
 
 int

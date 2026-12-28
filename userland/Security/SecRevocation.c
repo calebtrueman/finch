@@ -14,24 +14,31 @@
  * Fetching uses plain HTTP/1.0, as OCSP and CRLs do (with a small client here:
  * Finch's OpenSSL is built without sockets), bounded in time and size, and is
  * skipped where the trust or the policy disallows the network.
+ *
+ * Also a missing issuer, fetched from the address its certificate gives
+ * (caIssuers in the same extension), as macOS does for servers that don't send
+ * their intermediate certificates.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 #include <openssl/err.h>
 #include <openssl/http.h>
 #include <openssl/ocsp.h>
+#include <openssl/pem.h>
+#include <openssl/pkcs7.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
-#include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "../Foundation/FinchSocketWait.h"
 #include "SecInternal.h"
 
 #define FETCH_TIMEOUT 10	/* seconds a responder or CRL server gets */
@@ -41,6 +48,7 @@ enum { UNKNOWN, GOOD, REVOKED };
 
 SEC_HIDDEN OSStatus _FinchCheckRevocation(STACK_OF(X509) *chain, CFOptionFlags flags, bool networkAllowed,
     CFArrayRef stapled, time_t when);
+SEC_HIDDEN X509 *_FinchFetchIssuer(X509 *cert);
 
 /* ---- fetching (plain HTTP/1.0; Finch's OpenSSL is built without sockets) ---- */
 
@@ -48,7 +56,7 @@ static bool waitFor(int fd, short events, time_t deadline)
 {
     struct pollfd p = { fd, events, 0 };
     int left = (int)(deadline - time(NULL));
-    return left > 0 && poll(&p, 1, left * 1000) == 1 && (p.revents & events);
+    return left > 0 && socket_wait(&p, 1, left * 1000) == 1 && (p.revents & events);
 }
 
 /* GET (no body) or POST a body to an http:// URL: the response body on a 200, else NULL. */
@@ -88,11 +96,13 @@ static BIO *httpFetch(const char *url, const char *contentType, const unsigned c
     if (fd < 0)
         goto done;
     char head[2048];
+    /* (OpenSSL gives an empty query where there is none) */
+    const char *mark = query && *query ? "?" : "", *colon = strcmp(port, "80") ? ":" : "";
     int n = body ? snprintf(head, sizeof(head),
-        "POST %s%s%s HTTP/1.0\r\nHost: %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n\r\n",
-        path, query ? "?" : "", query ? query : "", host, contentType, bodyLength) :
-        snprintf(head, sizeof(head), "GET %s%s%s HTTP/1.0\r\nHost: %s\r\n\r\n", path, query ? "?" : "",
-        query ? query : "", host);
+        "POST %s%s%s HTTP/1.0\r\nHost: %s%s%s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n\r\n",
+        path, mark, *mark ? query : "", host, colon, *colon ? port : "", contentType, bodyLength) :
+        snprintf(head, sizeof(head), "GET %s%s%s HTTP/1.0\r\nHost: %s%s%s\r\n\r\n", path, mark, *mark ? query : "",
+        host, colon, *colon ? port : "");
     if (n <= 0 || (size_t)n >= sizeof(head))
         goto done;
     const unsigned char *parts[2] = { (const unsigned char *)head, body };
@@ -275,4 +285,83 @@ OSStatus _FinchCheckRevocation(STACK_OF(X509) *chain, CFOptionFlags flags, bool 
             return errSecIncompleteCertRevocationCheck;
     }
     return errSecSuccess;
+}
+
+/* ---- missing issuers ---- */
+
+/* What came from an address: a certificate, in DER or PEM, or a PKCS #7 bag of them (.p7c). */
+static X509 *issuerIn(BIO *body, X509 *cert)
+{
+    char *bytes = NULL;
+    long length = BIO_get_mem_data(body, &bytes);
+    const unsigned char *p = (const unsigned char *)bytes;
+    X509 *one = length > 0 ? d2i_X509(NULL, &p, length) : NULL;
+    if (!one) {
+        BIO *again = BIO_new_mem_buf(bytes, (int)length);
+        one = again ? PEM_read_bio_X509(again, NULL, NULL, NULL) : NULL;
+        BIO_free(again);
+    }
+    if (one) {
+        if (X509_check_issued(one, cert) == X509_V_OK)
+            return one;
+        X509_free(one);
+        return NULL;
+    }
+    p = (const unsigned char *)bytes;
+    PKCS7 *bag = length > 0 ? d2i_PKCS7(NULL, &p, length) : NULL;
+    STACK_OF(X509) *all = bag && PKCS7_type_is_signed(bag) && bag->d.sign ? bag->d.sign->cert : NULL;
+    X509 *found = NULL;
+    for (int i = 0; all && i < sk_X509_num(all) && !found; i++)
+        if (X509_check_issued(sk_X509_value(all, i), cert) == X509_V_OK)
+            found = X509_dup(sk_X509_value(all, i));
+    PKCS7_free(bag);
+    return found;
+}
+
+/* The issuer of a certificate, from its caIssuers addresses (http ones only: its signature is what counts), or
+ * NULL. The last few found are kept, as every connection to a server without its intermediate asks again. */
+X509 *_FinchFetchIssuer(X509 *cert)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static X509 *kept[32];
+    static unsigned next;
+    X509 *found = NULL;
+    pthread_mutex_lock(&lock);
+    for (size_t i = 0; i < sizeof kept / sizeof *kept && !found; i++)
+        if (kept[i] && X509_check_issued(kept[i], cert) == X509_V_OK && X509_up_ref(kept[i]))
+            found = kept[i];
+    pthread_mutex_unlock(&lock);
+    if (found)
+        return found;
+    AUTHORITY_INFO_ACCESS *access = X509_get_ext_d2i(cert, NID_info_access, NULL, NULL);
+    int asked = 0;
+    for (int i = 0; access && i < sk_ACCESS_DESCRIPTION_num(access) && !found && asked < 2; i++) {
+        ACCESS_DESCRIPTION *a = sk_ACCESS_DESCRIPTION_value(access, i);
+        if (OBJ_obj2nid(a->method) != NID_ad_ca_issuers || a->location->type != GEN_URI)
+            continue;
+        const ASN1_IA5STRING *uri = a->location->d.uniformResourceIdentifier;
+        char url[1024];
+        int length = ASN1_STRING_length(uri);
+        if (length <= 0 || (size_t)length >= sizeof url || memchr(ASN1_STRING_get0_data(uri), 0, (size_t)length))
+            continue;
+        memcpy(url, ASN1_STRING_get0_data(uri), (size_t)length);
+        url[length] = 0;
+        if (strncasecmp(url, "http://", 7) != 0)
+            continue;
+        asked++;
+        BIO *body = httpFetch(url, NULL, NULL, 0);
+        if (body)
+            found = issuerIn(body, cert);
+        BIO_free(body);
+    }
+    AUTHORITY_INFO_ACCESS_free(access);
+    ERR_clear_error();
+    if (found && X509_up_ref(found)) {
+        pthread_mutex_lock(&lock);
+        X509_free(kept[next]);
+        kept[next] = found;
+        next = (next + 1) % (sizeof kept / sizeof *kept);
+        pthread_mutex_unlock(&lock);
+    }
+    return found;
 }

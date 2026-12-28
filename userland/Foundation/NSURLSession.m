@@ -35,6 +35,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "FinchSocketWait.h"
 #include "NSURLSession_Finch.h"
 #import "NSURLSessionCoding_Finch.h"
 #import "NSURLSessionHTTP1_Finch.h"
@@ -1156,6 +1157,81 @@ record_tls(const Connection *c)
                                            cipherSuite:cipher ? SSL_CIPHER_get_protocol_id(cipher) : 0];
 }
 
+static BOOL load_cancelled(void);
+
+/* A socket connected to one of the addresses, or -1 (*late: because the time was over). As RFC 8305 has it, and macOS
+   does: the two families in turn, the next address a quarter of a second after the last or once that has failed, the
+   earlier ones still being tried, and the first to connect is taken. */
+static int
+connect_any(const struct addrinfo *addresses, NSTimeInterval timeout, BOOL *late)
+{
+    enum { MOST = 16 };
+    const struct addrinfo *order[MOST], *same = addresses, *other = addresses;
+    int count = 0, next = 0, waiting = 0, found = -1;
+    int family = addresses->ai_family;
+    while (count < MOST && (same || other)) {
+        while (same && same->ai_family != family)
+            same = same->ai_next;
+        if (same)
+            order[count++] = same, same = same->ai_next;
+        while (other && other->ai_family == family)
+            other = other->ai_next;
+        if (other && count < MOST)
+            order[count++] = other, other = other->ai_next;
+    }
+    struct pollfd tried[MOST];
+    CFAbsoluteTime (^clock)(void) = ^{ return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; };
+    CFAbsoluteTime end = clock() + (timeout > 0 ? timeout : 60), turn = 0;
+    *late = NO;
+    while (found < 0 && (next < count || waiting)) {
+        CFAbsoluteTime t = clock();
+        if (t >= end || load_cancelled()) {
+            *late = t >= end;
+            break;
+        }
+        if (next < count && (!waiting || t >= turn)) {
+            const struct addrinfo *a = order[next++];
+            int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+            if (fd < 0)
+                continue;
+            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+            if (connect(fd, a->ai_addr, a->ai_addrlen) == 0)
+                found = fd;
+            else if (errno == EINPROGRESS)
+                tried[waiting++] = (struct pollfd){fd, POLLOUT, 0};
+            else
+                close(fd);
+            turn = t + 0.25;
+            continue;
+        }
+        /* (a quarter of a second at most, to see a cancel) */
+        CFAbsoluteTime until = MIN(end, next < count ? turn : t + 0.25);
+        int ready = socket_wait(tried, (unsigned)waiting, (int)ceil((until - t) * 1000));
+        if (ready < 0 && errno != EINTR)
+            break;
+        if (ready <= 0)
+            continue;
+        for (int i = 0; i < waiting && found < 0;) {
+            if (!tried[i].revents) {
+                i++;
+                continue;
+            }
+            int fd = tried[i].fd, error = 0;
+            socklen_t length = sizeof error;
+            tried[i] = tried[--waiting];
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && !error)
+                found = fd;
+            else
+                close(fd);
+        }
+    }
+    while (waiting)
+        close(tried[--waiting].fd);
+    if (found >= 0)
+        fcntl(found, F_SETFL, fcntl(found, F_GETFL) & ~O_NONBLOCK);
+    return found;
+}
+
 /* A socket to a host, or -1 and the NSURLError code. */
 static int
 dial(NSString *host, int port, NSTimeInterval timeout, NSInteger *error)
@@ -1171,24 +1247,16 @@ dial(NSString *host, int port, NSTimeInterval timeout, NSInteger *error)
         return -1;
     [metrics _finchSetDate:metric_now() field:FinchMetricDomainLookupEnd];
     [metrics _finchSetDate:metric_now() field:FinchMetricConnectStart];
-    int fd = -1;
-    for (struct addrinfo *a = res; a && fd < 0; a = a->ai_next) {
-        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (fd < 0)
-            continue;
+    BOOL late = NO;
+    int fd = connect_any(res, timeout, &late);
+    freeaddrinfo(res);
+    if (fd >= 0) {
         socket_timeout(fd, timeout);
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
-        if (connect(fd, a->ai_addr, a->ai_addrlen) == 0)
-            break;
-        close(fd);
-        fd = -1;
     }
-    freeaddrinfo(res);
-    *error = fd < 0 ? NSURLErrorCannotConnectToHost : 0;
+    *error = fd >= 0 ? 0 : late ? NSURLErrorTimedOut : NSURLErrorCannotConnectToHost;
     return fd;
 }
-
-static BOOL load_cancelled(void);
 
 /* What a proxy asks for a password before it opens a tunnel (proxy_tunnel's `answer`). */
 static NSString *proxy_password(NSHTTPURLResponse *response, NSString *type, NSString *method, NSString *uri, NSInteger *error);

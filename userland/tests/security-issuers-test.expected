@@ -1,0 +1,17 @@
+one, no network: trusted 0, error -25318, chain one
+one: trusted 1, error 0, chain one, Issuer first, Issuers Root
+one: trusted 1, error 0, chain one, Issuer first, Issuers Root
+two: trusted 1, error 0, chain two, Issuer deep, Issuer second, Issuers Root
+bag: trusted 1, error 0, chain bag, Issuer bagged, Issuers Root
+pem: trusted 1, error 0, chain pem, Issuer written, Issuers Root
+wrong: trusted 0, error -25318, chain wrong
+missing: trusted 0, error -25318, chain missing
+nowhere: trusted 0, error -25318, chain nowhere
+asked of the server:
+/first.der 200
+/deep.der 200
+/second.der 200
+/bagged.p7c 200
+/written.pem 200
+/first.der 200
+/none.der 404

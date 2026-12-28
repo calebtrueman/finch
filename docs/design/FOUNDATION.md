@@ -291,6 +291,10 @@ This difference is deliberate. An app that sets either and is redirected to anot
 server's 401, or its page for someone not signed in, where it is let in on macOS; it can add the header to the request in
 `URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:`.
 `urlsession-redirects-test` compares the rest, and fails if Finch sends those.
+**Connecting (2026-12-28).** `NSURLSession` tries a host's IPv4 and IPv6 addresses in turn, the next a quarter of a
+second after the last or once that has failed, and takes the first that connects, as macOS does; it no longer waits
+for a dead one to give up. When none answers in the request's time the error is `NSURLErrorTimedOut`, as on macOS.
+`urlsession-addresses-test` compares both. Sockets of `CFStream` and HTTP/3 still try one address after another.
 
 ### The Swift overlays
 

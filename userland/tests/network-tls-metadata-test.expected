@@ -1,0 +1,25 @@
+== 303
+not asking: never asked
+asking: asked: names true 0, algorithms true has PSS true, OCSP true 0, a secret already: false
+secret EXPORTER-Finch []: 32 bytes, the same on both sides true
+secret EXPORTER-Finch [1, 2, 3]: 32 bytes, the same on both sides true
+secret EXPORTER-other []: 32 bytes, the same on both sides true
+the context counts true, the length 77
+no context given: true, no length: true
+another connection's differs true
+the client afterwards: names true 0, algorithms false has PSS false, OCSP true 0
+the same peer: itself true, again true, another false
+the same challenge: itself true, none and one false
+== 304
+not asking: never asked
+asking: asked: names true 0, algorithms true has PSS true, OCSP true 0, a secret already: not compared
+secret EXPORTER-Finch []: 32 bytes, the same on both sides true
+secret EXPORTER-Finch [1, 2, 3]: 32 bytes, the same on both sides true
+secret EXPORTER-other []: 32 bytes, the same on both sides true
+the context counts true, the length 77
+no context given: true, no length: true
+another connection's differs true
+the client afterwards: names true 0, algorithms false has PSS false, OCSP true 0
+the same peer: itself true, again true, another false
+the same challenge: itself true, none and one false
+options: equal true

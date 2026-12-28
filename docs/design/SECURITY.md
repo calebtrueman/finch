@@ -24,8 +24,18 @@ same bundle for HTTPS.
 
 The bundle comes from curl's dated Mozilla export (2026-09-25), checked by
 SHA-256 during the build. The image includes its source record and MPL 2.0
-licence. A refreshed bundle ships as a system update (finch-update); there is
-no automatic certificate download or revocation fetch.
+licence. A refreshed bundle ships as a system update (finch-update).
+
+**Missing intermediate certificates (2026-12-28).** Some servers send their own certificate and not its
+issuer's. When a chain can't be finished, Security fetches the issuer from the `http` address in the last
+certificate (caIssuers in its Authority Information Access), as macOS does: DER, PEM or a PKCS #7 bag, at most
+two addresses for each certificate and four certificates for a chain. What is fetched is only a candidate: the
+chain is judged again from the start. The process that evaluates fetches, not trustd, which has no network. As
+on macOS a trust fetches by default unless one of its policies is the basic X.509 one or EAP's. A process keeps the last 32
+issuers; a failed fetch isn't remembered, and redirects aren't followed.
+`tools/test-issuers.sh` checks it with certificates and a server of its own on the loopback interface.
+Certificate transparency isn't checked: macOS refuses a public site's certificate without its timestamps, and
+Finch accepts it. Revocation is checked only for a trust with a revocation policy.
 
 **trustd (2026-12-27).** A sandbox may refuse a process the bundle and the trust settings, as WebKit's
 profile does for its network process. Security then asks `com.apple.trustd.agent`, or `com.apple.trustd`
@@ -53,8 +63,7 @@ A revoked certificate fails the trust (`errSecCertificateRevoked`,
 `kSecTrustResultFatalTrustFailure`); with no answer it passes unless
 `kSecRevocationRequirePositiveResponse` (`errSecIncompleteCertRevocationCheck`).
 Fetching is plain HTTP, through a small bounded client (Finch's OpenSSL has no
-sockets), and only where `SecTrustSetNetworkFetchAllowed` and the flags allow;
-as on macOS a trust may fetch by default only when it checks revocation.
+sockets), and only where `SecTrustSetNetworkFetchAllowed` and the flags allow.
 `tools/test-revocation.sh` serves OCSP and a CRL for a test-only authority on
 the host and passes 14 checks: good and revoked certificates by OCSP and by CRL,
 positive answers required, the network refused by the trust or the policy, and
