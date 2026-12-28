@@ -400,7 +400,7 @@ entry_for_spec(CFDictionaryRef spec, int localID, OSStatus *error)
     }
     CFTypeRef language = CFDictionaryGetValue(spec, kCMMetadataFormatDescriptionMetadataSpecificationKey_ExtendedLanguageTag);
     if (language)
-        CFDictionarySetValue(d, CFSTR("MetadataKeyExtendedLanguageTag"), language);
+        CFDictionarySetValue(d, CFSTR("MetadataKeyLanguageTag"), language);
     CFTypeRef setup = CFDictionaryGetValue(spec, kCMMetadataFormatDescriptionMetadataSpecificationKey_SetupData);
     if (setup)
         CFDictionarySetValue(d, CFSTR("MetadataKeySetupData"), setup);
@@ -471,7 +471,7 @@ CMMetadataFormatDescriptionCreateWithMetadataSpecifications(CFAllocatorRef alloc
     if (!formatDescriptionOut || !metadataSpecifications)
         return kCMFormatDescriptionError_InvalidParameter;
     *formatDescriptionOut = NULL;
-    if (metadataType != kCMMetadataFormatType_Boxed)
+    if (metadataType != kCMMetadataFormatType_Boxed || !CFArrayGetCount(metadataSpecifications))
         return kCMFormatDescriptionError_InvalidParameter;
     CFMutableDictionaryRef table = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     OSStatus e = noErr;
@@ -509,7 +509,7 @@ CMMetadataFormatDescriptionCreateWithKeys(CFAllocatorRef allocator, CMMetadataFo
     if (!formatDescriptionOut)
         return kCMFormatDescriptionError_InvalidParameter;
     *formatDescriptionOut = NULL;
-    if (metadataType == kCMMetadataFormatType_Boxed && !keys)
+    if (keys ? !CFArrayGetCount(keys) : metadataType == kCMMetadataFormatType_Boxed)
         return kCMFormatDescriptionError_InvalidParameter;
     /* (keys of a namespace and a value as data; others are left out, as Apple's leaves them) */
     CFMutableDictionaryRef table = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);

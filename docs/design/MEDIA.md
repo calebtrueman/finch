@@ -416,6 +416,8 @@ writes MOV, MP4, M4V, M4A and 3GP, with several sample descriptions in a track, 
 media that starts late or is cut by the session, composition offsets, roll groups and sample
 dependencies. Stored samples go through as they are. Settings that macOS refuses raise its
 exceptions. CoreMedia's sound descriptions cover Apple Lossless, FLAC, Opus and AC-3 to the byte.
+Descriptions of timed metadata ('mebx'), time codes, text (QuickTime's and 3GPP's) and closed
+captions go to and from files' form too (`CMOtherDescriptions.c`, `coremedia-bridge-test`).
 
 `AVAssetExportSession` has passthrough and the 16 presets that make H.264 and AAC. Compositions,
 video compositions, audio mixes, time ranges, transforms, frame-rate limits, length limits and

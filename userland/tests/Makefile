@@ -1980,6 +1980,11 @@ $(OUT)/finch-audiofile-layout-test: audiofile-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
 
+all: $(OUT)/finch-coremedia-bridge-test
+$(OUT)/finch-coremedia-bridge-test: coremedia-bridge-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< -framework CoreMedia -framework CoreFoundation
+
 all: $(OUT)/finch-ogg-test
 $(OUT)/finch-ogg-test: ogg-test.m ogg-samples.h
 	@mkdir -p $(OUT)
