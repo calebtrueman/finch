@@ -326,9 +326,48 @@ private:
         if (name == "primitive_id" || name == "sample_id" || name == "sample_mask") return whole && n == 1;
         return true;
     }
-    void parameter(const ParmVarDecl *p, unsigned stage, std::map<StringRef, std::set<int64_t>> &taken)
+    // A structure given as it is, not as [[stage_in]]: each member is what a parameter could be, all resources or all colors.
+    void structured(const ParmVarDecl *p, unsigned stage, std::map<StringRef, std::set<int64_t>> &taken)
+    {
+        std::vector<Leaf> all;
+        leaves(p->getType(), 0, c, all);
+        struct Told { SourceLocation at; const char *what; QualType type; };
+        std::vector<Told> notes;
+        unsigned resources = 0, colors = 0, told = 0;
+        for (auto &l : all) told += attribute(l.field, "msl.color") != nullptr;
+        for (auto &l : all) {
+            QualType element = l.type;
+            uint64_t count;
+            while (isArray(element, element, count, c)) {}
+            auto *color = attribute(l.field, "msl.color");
+            if (isResource(element)) resources++;
+            else if (color && stage != 1) notes.push_back({color->getLocation(), "invalid 'color' attribute for input declaration", {}});
+            else if (stage != 1 || (!color && isGiven(l.field)) || !(l.type->isArithmeticType() || l.type->isVectorType()))
+                notes.push_back({l.field->getBeginLoc(), "type %0 cannot be used in struct of resources/colors", l.type});
+            else if (told && !color) notes.push_back({l.field->getLocation(), "'color' attribute must be made explicit", {}});
+            else colors++;
+        }
+        if (!notes.empty() || (resources && colors)) {
+            say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << p->getType() << stageNames[stage];
+            for (auto &one : notes) {
+                auto note = d.Report(one.at, d.getDiagnosticIDs()->getCustomDiagID(DiagnosticIDs::Note, one.what));
+                if (!one.type.isNull()) note << one.type;
+            }
+            return;
+        }
+        for (auto &l : all) parameter(l.field, stage, taken, colors != 0);
+    }
+    static bool isResource(QualType t) { return t->isPointerType() || t->isReferenceType() || isTexture(t) || isSampler(t); }
+    static bool isGiven(const Decl *f)          // (by an attribute that says what it is)
+    {
+        for (auto *a : f->specific_attrs<AnnotateAttr>())
+            if (StringRef k = a->getAnnotation(); k.consume_front("msl.") && k != "function_constant" && k != "raster_order_group" && k != "id") return true;
+        return false;
+    }
+    void parameter(const DeclaratorDecl *p, unsigned stage, std::map<StringRef, std::set<int64_t>> &taken, bool color = false)
     {
         QualType t = p->getType(), element = t;
+        if (auto *whole = dyn_cast<ParmVarDecl>(p); whole && isStructure(t) && !isGiven(p)) return structured(whole, stage, taken);
         uint64_t count = 1;
         while (isArray(element, element, count, c)) {}
         bool pointer = t->isPointerType() || t->isReferenceType(), known = false;
@@ -336,6 +375,14 @@ private:
             StringRef k = a->getAnnotation();
             if (!k.consume_front("msl.")) continue;
             if (k == "function_constant") continue;
+            if (k == "raster_order_group") {
+                int64_t at = number(a, 0, 0);
+                bool written = isTexture(element) || (pointer && t->getPointeeType().getAddressSpace() == LangAS::opencl_global) || color || attribute(p, "msl.color");
+                if (at < 0 || at > 0xffffffffll) say(a->args_size() ? a->args_begin()[0]->getExprLoc() : a->getLocation(), "'raster_order_group' attribute parameter is out of bounds: must be between 0 and 4294967295");
+                else if (stage != 1 || !written) say(a->getLocation(), "invalid 'raster_order_group' attribute for input declaration in a %0 function") << stageNames[stage];
+                continue;
+            }
+            if (k == "id" && isa<FieldDecl>(p)) continue;
             known = true;
             int limit = k == "buffer" || k == "threadgroup" ? 31 : k == "texture" ? 128 : k == "sampler" ? 16 : 0;
             if (limit) {
@@ -350,7 +397,7 @@ private:
                 if (!constantValue && !taken[k].insert(at).second) say(p->getLocation(), "cannot reserve '%0' resource location at index %1") << k << (int)at;
             } else if (!allowed(k, t)) say(a->getLocation(), "type %0 is not valid for attribute '%1'") << t << k;
         }
-        if (!known && !pointer && !isTexture(element) && !isSampler(element) && !isControlPoints(t)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
+        if (!known && !color && !pointer && !isTexture(element) && !isSampler(element) && !isControlPoints(t)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
     }
     void result(const FunctionDecl *f, unsigned stage)
     {
@@ -468,8 +515,12 @@ private:
     llvm::MDNode *structure(QualType t, bool arguments);
     std::map<std::pair<void *, bool>, llvm::MDNode *> structures;
     void members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &ordinal, List &all);
-    void resource(QualType t, int64_t location, int64_t count, List &words);
-    void buffer(QualType pointee, bool reference, int64_t location, List &words);
+    void resource(QualType t, int64_t location, int64_t count, List &words, const Decl *d);
+    void buffer(QualType pointee, bool reference, int64_t location, List &words, const Decl *d);
+    void ordered(const Decl *d, List &words)
+    {
+        if (auto *a = d ? attribute(d, "msl.raster_order_group") : nullptr) words.push_back(n.s("air.raster_order_group")), words.push_back(n.i(number(a, 0, 0)));
+    }
     void output(Entry &e, const FieldDecl *f, QualType t, int64_t &color);
     void convert();
     void samplers();
@@ -507,24 +558,24 @@ Builder::builtin(const Decl *d, QualType t, unsigned stage, List &words)
             words = {n.s("air.barycentric_coord"), n.s("air.center"), n.s(attribute(d, "msl.center_no_perspective") ? "air.no_perspective" : "air.perspective")};
             return true;
         }
-        if (k == "color" && stage == 1) { words = {n.s("air.render_target"), n.i(number(a, 0, 0))}; return true; }
+        if (k == "color" && stage == 1) { words = {n.s("air.render_target"), n.i(number(a, 0, 0))}, ordered(d, words); return true; }
     }
     return false;
 }
 
 void
-Builder::resource(QualType t, int64_t location, int64_t count, List &words)
+Builder::resource(QualType t, int64_t location, int64_t count, List &words, const Decl *d)
 {
     QualType element = t;
     uint64_t k;
     isArray(t, element, k, c);
     words.push_back(n.s(isTexture(element) ? "air.texture" : isSampler(element) ? "air.sampler" : "air." + typeName(element, c)));
     words.push_back(n.s("air.location_index")), words.push_back(n.i(location)), words.push_back(n.i(count));
-    if (isTexture(element)) words.push_back(n.s(std::string("air.") + accesses[textureAccess(element)]));
+    if (isTexture(element)) words.push_back(n.s(std::string("air.") + accesses[textureAccess(element)])), ordered(d, words);
 }
 
 void
-Builder::buffer(QualType to, bool reference, int64_t location, List &words)
+Builder::buffer(QualType to, bool reference, int64_t location, List &words, const Decl *d)
 {
     int64_t size = to->isIncompleteType() || to->isVoidType() ? 1 : c.getTypeSizeInChars(to).getQuantity();
     int64_t align = to->isIncompleteType() || to->isVoidType() ? 1 : c.getTypeAlignInChars(to).getQuantity();
@@ -538,7 +589,7 @@ Builder::buffer(QualType to, bool reference, int64_t location, List &words)
     if (reference) words.push_back(n.s("air.buffer_size")), words.push_back(n.i(size));
     words.push_back(n.s("air.location_index")), words.push_back(n.i(location)), words.push_back(n.i(1));
     words.push_back(n.s(space == 2 || to.isConstQualified() || element.isConstQualified() ? "air.read" : "air.read_write"));
-    words.push_back(n.s("air.address_space")), words.push_back(n.i(space));
+    words.push_back(n.s("air.address_space")), words.push_back(n.i(space)), ordered(d, words);
     if (isDescribed(element, c)) words.push_back(n.s("air.struct_type_info")), words.push_back(structure(element, arguments));
     words.push_back(n.s("air.arg_type_size")), words.push_back(n.i(size));
     words.push_back(n.s("air.arg_type_align_size")), words.push_back(n.i(align));
@@ -589,8 +640,8 @@ Builder::members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &
             all.push_back(n.i(id)), id += (int64_t)elements;
             continue;
         }
-        if (isTexture(held) || isSampler(held) || isObject(held)) resource(held, id, (int64_t)elements, words);
-        else if (held->isPointerType() || held->isReferenceType()) buffer(held->getPointeeType(), held->isReferenceType(), id, words);
+        if (isTexture(held) || isSampler(held) || isObject(held)) resource(held, id, (int64_t)elements, words, f);
+        else if (held->isPointerType() || held->isReferenceType()) buffer(held->getPointeeType(), held->isReferenceType(), id, words, f);
         else words.push_back(n.s("air.indirect_constant")), words.push_back(n.s("air.location_index")), words.push_back(n.i(id)), words.push_back(n.i(1));
         named(words, element, f);
         all.push_back(n.node(words)), id += (int64_t)elements;
@@ -675,7 +726,7 @@ Builder::output(Entry &e, const FieldDecl *f, QualType t, int64_t &color)
         else if (attribute(d, "msl.stencil")) w = {n.s("air.stencil")};
         else {
             color = number(attribute(d, "msl.color"), 0, color);
-            w = {n.s("air.render_target"), n.i(color++), n.i(number(attribute(d, "msl.index"), 0, 0))};
+            w = {n.s("air.render_target"), n.i(color++), n.i(number(attribute(d, "msl.index"), 0, 0))}, ordered(d, w);
         }
     }
     named(w, t, f);
@@ -692,27 +743,72 @@ Builder::wrap(Entry &e)
 
     // The arguments, and how each gets to the function's own parameters.
     std::vector<llvm::Type *> types;
-    struct Move { unsigned parameter; enum { Whole, Into, Pointer } how; uint64_t offset; QualType type; unsigned argument; };
+    struct Move { unsigned parameter; enum { Whole, Into, Pointer, Copy } how; uint64_t offset; QualType type; unsigned argument; };
     std::vector<Move> moves;
     std::map<StringRef, std::set<int64_t>> taken;
-    for (auto *p : f->parameters())
+    auto given = [&](const Decl *p) {
         for (const char *k : {"msl.buffer", "msl.texture", "msl.sampler", "msl.threadgroup"})
             if (auto *a = attribute(p, k)) taken[k].insert(number(a, 0, 0));
-    auto location = [&](const ParmVarDecl *p, const char *kind, int64_t count) {
+    };
+    auto loose = [&](const ParmVarDecl *p) { return isStructure(p->getType()) && !attribute(p, "msl.stage_in"); };
+    for (auto *p : f->parameters()) {
+        given(p);
+        if (!loose(p)) continue;
+        std::vector<Leaf> all;
+        leaves(p->getType(), 0, c, all);
+        for (auto &l : all) given(l.field);
+    }
+    auto location = [&](const Decl *p, const char *kind, int64_t count) {
         if (auto *a = attribute(p, kind)) return number(a, 0, 0);
         int64_t at = 0;
         while (taken[kind].count(at)) at++;
         for (int64_t i = 0; i < count; i++) taken[kind].insert(at + i);
         return at;
     };
-    for (unsigned i = 0; i < f->getNumParams(); i++) {
-        const ParmVarDecl *p = f->getParamDecl(i);
-        QualType t = p->getType(), element = t;
+    // A parameter, or a member of a structure of resources or colors.
+    auto one = [&](unsigned i, const DeclaratorDecl *p, QualType t, uint64_t offset, bool member, int64_t *color) {
+        QualType element = t;
         Input in;
         in.argument = (unsigned)types.size();
         if (auto *a = attribute(p, "msl.function_constant")) in.when = variable(a);
         uint64_t count = 1;
         bool array = isArray(t, element, count, c);
+        if (isTexture(element) || isSampler(element)) {
+            const char *kind = isTexture(element) ? "msl.texture" : "msl.sampler";
+            resource(t, location(p, kind, (int64_t)count), (int64_t)count, in.words, p);
+            types.push_back(array ? llvm::PointerType::get(x, 0) : valueType(t));
+            moves.push_back({i, !array ? Move::Into : member ? Move::Copy : Move::Pointer, offset, t, in.argument});
+        } else if (t->isPointerType() || t->isReferenceType()) {
+            QualType to = t->getPointeeType();
+            bool group = to.getAddressSpace() == LangAS::opencl_local;
+            if (to.getAddressSpace() == LangAS::Default) {
+                bad(p->getLocation(), "pointer or reference parameters of a function that a pipeline runs must be in the device, constant or threadgroup address space");
+                return false;
+            }
+            buffer(to, t->isReferenceType(), location(p, group ? "msl.threadgroup" : "msl.buffer", 1), in.words, p);
+            types.push_back(llvm::PointerType::get(x, c.getTargetAddressSpace(to.getAddressSpace())));
+            moves.push_back({i, member ? Move::Into : Move::Whole, offset, t, in.argument});
+        } else if (member && e.stage == 1 && (t->isArithmeticType() || t->isVectorType())) {
+            in.words = {n.s("air.render_target"), n.i(number(attribute(p, "msl.color"), 0, *color))}, ++*color, ordered(p, in.words);
+            types.push_back(valueType(t));
+            moves.push_back({i, Move::Into, offset, t, in.argument});
+        } else if (!member && builtin(p, t, e.stage, in.words)) {
+            types.push_back(valueType(t));
+            moves.push_back({i, t->isRecordType() ? Move::Into : Move::Whole, 0, t, in.argument});
+        } else {
+            bad(p->getLocation(), "invalid type '" + typeName(t, c) + "' for input declaration in a " + stageNames[e.stage] + " function");
+            return false;
+        }
+        named(in.words, t, p);
+        e.inputs.push_back(std::move(in));
+        return true;
+    };
+    for (unsigned i = 0; i < f->getNumParams(); i++) {
+        const ParmVarDecl *p = f->getParamDecl(i);
+        QualType t = p->getType();
+        Input in;
+        in.argument = (unsigned)types.size();
+        if (auto *a = attribute(p, "msl.function_constant")) in.when = variable(a);
         if (isControlPoints(t)) {
             describe(in, t);
             types.push_back(valueType(t));
@@ -770,30 +866,15 @@ Builder::wrap(Entry &e)
             }
             continue;
         }
-        if (isTexture(element) || isSampler(element)) {
-            const char *kind = isTexture(element) ? "msl.texture" : "msl.sampler";
-            resource(t, location(p, kind, (int64_t)count), (int64_t)count, in.words);
-            types.push_back(array ? llvm::PointerType::get(x, 0) : valueType(t));
-            moves.push_back({i, array ? Move::Pointer : Move::Into, 0, t, in.argument});
-        } else if (t->isPointerType() || t->isReferenceType()) {
-            QualType to = t->getPointeeType();
-            bool group = to.getAddressSpace() == LangAS::opencl_local;
-            if (to.getAddressSpace() == LangAS::Default) {
-                bad(p->getLocation(), "pointer or reference parameters of a function that a pipeline runs must be in the device, constant or threadgroup address space");
-                return;
-            }
-            buffer(to, t->isReferenceType(), location(p, group ? "msl.threadgroup" : "msl.buffer", 1), in.words);
-            types.push_back(llvm::PointerType::get(x, c.getTargetAddressSpace(to.getAddressSpace())));
-            moves.push_back({i, Move::Whole, 0, t, in.argument});
-        } else if (builtin(p, t, e.stage, in.words)) {
-            types.push_back(valueType(t));
-            moves.push_back({i, t->isRecordType() ? Move::Into : Move::Whole, 0, t, in.argument});
-        } else {
-            bad(p->getLocation(), "invalid type '" + typeName(t, c) + "' for input declaration in a " + stageNames[e.stage] + " function");
-            return;
+        if (loose(p)) {
+            std::vector<Leaf> all;
+            leaves(t, 0, c, all);
+            int64_t color = 0;
+            for (auto &l : all)
+                if (!one(i, l.field, l.type, l.offset, true, &color)) return;
+            continue;
         }
-        named(in.words, t, p);
-        e.inputs.push_back(std::move(in));
+        if (!one(i, p, t, 0, false, nullptr)) return;
     }
 
     // What comes back.
@@ -839,6 +920,8 @@ Builder::wrap(Entry &e)
         llvm::Value *a = wrapper->getArg(v.argument);
         if (v.how == Move::Whole) values[v.parameter] = a;
         else if (v.how == Move::Pointer) places[v.parameter] = a;
+        else if (v.how == Move::Copy)
+            b.CreateMemCpy(b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), places[v.parameter], v.offset), llvm::Align(8), a, llvm::Align(8), (uint64_t)c.getTypeSizeInChars(v.type).getQuantity());
         else {
             if (v.type->isBooleanType()) a = b.CreateZExt(a, b.getInt8Ty());
             if (isSampler(v.type)) a = b.CreatePtrToInt(a, b.getInt64Ty());

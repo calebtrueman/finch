@@ -192,7 +192,20 @@ errors(void)
         {"static", "kernel void k() { static int x; }"},
         {"position's type", "fragment float4 f(uint2 a [[position]]) { return 1; }"},
         {"a texture's place", "kernel void k(device int *a [[texture(0)]]) { }"},
-        {"implicitly narrower", "kernel void k(device int *a [[buffer(0)]]) { a[0] = 3.5; a[1] = b; }"},
+{"a group below 0", "#include <metal_stdlib>\nusing namespace metal;\nfragment void f(device uint *b [[buffer(0), raster_order_group(-1)]]) { b[0] = 1; }"},
+        {"a group for constants", "#include <metal_stdlib>\nusing namespace metal;\nfragment void f(constant uint *b [[buffer(0), raster_order_group(1)]]) { }"},
+        {"a sampler's group", "#include <metal_stdlib>\nusing namespace metal;\nfragment float4 f(sampler b [[sampler(0), raster_order_group(1)]]) { return 1; }"},
+        {"a kernel's group", "#include <metal_stdlib>\nusing namespace metal;\nkernel void f(device uint *b [[buffer(0), raster_order_group(1)]]) { b[0] = 1; }"},
+        {"a vertex's group", "#include <metal_stdlib>\nusing namespace metal;\nvertex void f(device uint *b [[buffer(0), raster_order_group(1)]]) { b[0] = 1; }"},
+        {"a position's group", "#include <metal_stdlib>\nusing namespace metal;\nfragment float4 f(float4 b [[position, raster_order_group(1)]]) { return b; }"},
+        {"groups", "#include <metal_stdlib>\nusing namespace metal;\nstruct A { device uint *p [[raster_order_group(3)]]; };\nstruct O { float4 a [[color(0), raster_order_group(9)]]; };\nfragment O f(constant A &s, device uint *b [[raster_order_group(2)]], array<texture2d<float, access::write>, 3> t [[texture(0), raster_order_group(2)]]) { *s.p = 1; return {1}; }"},
+        {"resources in a structure", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { device uint *b [[buffer(3)]]; texture2d<float> t; sampler s; constant float4 &c; };\nkernel void f(P p, device int *z, uint i [[thread_position_in_grid]]) { p.b[i] = p.t.sample(p.s, p.c.xy, level(0)).x + z[0]; }"},
+        {"a structure of values", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { uint i; float4 c; };\nkernel void f(P p) { }"},
+        {"a structure of some", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { float4 at; float4 c [[color(0)]]; };\nfragment float4 f(P p) { return p.at + p.c; }"},
+        {"a structure of both", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { device uint *b [[buffer(0)]]; float4 c [[color(1)]]; };\nfragment float4 f(P p) { return p.c; }"},
+        {"a vertex's colors", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { float4 c [[color(0)]]; };\nvertex float4 f(P p) { return p.c; }"},
+        {"a structure twice", "#include <metal_stdlib>\nusing namespace metal;\nstruct P { device uint *b [[buffer(0)]]; };\nkernel void f(P p, P q) { }"},
+                {"implicitly narrower", "kernel void k(device int *a [[buffer(0)]]) { a[0] = 3.5; a[1] = b; }"},
     };
     for (size_t i = 0; i < sizeof sources / sizeof *sources; i++)
         library(sources[i][0], @(sources[i][1]), nil);
