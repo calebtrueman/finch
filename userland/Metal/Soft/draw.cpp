@@ -46,6 +46,24 @@ says(const Metadata *m, const char *what)
     return false;
 }
 
+// What follows a word there.
+std::string
+after(const Metadata *m, const char *word)
+{
+    for (size_t i = 0; i + 1 < m->operands.size(); i++)
+        if (!strcmp(m->text(i), word)) return m->text(i + 1);
+    return "";
+}
+
+// Where an argument's kind is said: after a function constant, if it has one.
+size_t
+kindAt(const Metadata *m, const char *kind)
+{
+    size_t at = 1;
+    while (strcmp(m->text(at), kind)) at++;
+    return at;
+}
+
 }  // namespace
 
 bool
@@ -69,6 +87,48 @@ struct SoftPipeline {
     const SoftFormat *formats[8] = {};
     bool late = false, eachSample = false, reads = false;    // tests after the function; it runs once a sample; it reads the targets
 };
+
+namespace {
+
+// How many components a function must answer for a colour attachment.
+uint32_t
+channels(unsigned format)
+{
+    auto in = [&](unsigned a, unsigned b) { return format >= a && format <= b; };
+    if (in(10, 14) || in(20, 26) || in(53, 55)) return 1;
+    if (in(30, 34) || in(60, 65) || in(103, 105)) return 2;
+    if (format == 40 || format == 92 || format == 93 || format == 554 || format == 555) return 3;
+    return 4;
+}
+
+// 'u' and 'i' for unsigned and signed integers, 'f' for the rest, by the name of a type or of a format.
+char
+kindOfType(const std::string &name)
+{
+    if (!name.compare(0, 4, "uint") || !name.compare(0, 6, "ushort") || !name.compare(0, 5, "uchar")) return 'u';
+    return !name.compare(0, 3, "int") || !name.compare(0, 5, "short") || !name.compare(0, 4, "char") ? 'i' : 'f';
+}
+char
+kindOfFormat(const std::string &name)
+{
+    auto ends = [&](const char *with) { return name.size() > 4 && !name.compare(name.size() - 4, 4, with); };
+    return ends("Uint") ? 'u' : ends("Sint") ? 'i' : 'f';
+}
+
+// What a colour attachment can't take from the function, in Metal's words.
+void
+checkColor(const Output &o, unsigned format, const char *(*nameOf)(unsigned))
+{
+    std::string type = after(o.node, "air.arg_type_name"), name = nameOf(format);
+    if (kindOfType(type) != kindOfFormat(name))
+        throw Error("output of type " + type + " is not compatible with a " + name + " color attachment.");
+    if (format == 1 && o.components < 4)
+        throw Error("fragment shader color output requires 4 outputs for pixel format (" + name + ")");
+    if (o.components < channels(format))
+        throw Error("fragment shader color output does not have enough components for the pixel format (" + name + ")");
+}
+
+}  // namespace
 
 SoftPipeline *
 soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
@@ -94,21 +154,39 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
             if (!a.node) continue;
             for (size_t i = 0; i < std::size(vertexNames); i++) {
                 if (strcmp(a.kind, vertexNames[i])) continue;
+                if (i == Attribute && !info->describes_vertices)
+                    throw Error("Vertex function has input attributes but no vertex descriptor was set.");
+                if (says(a.node, "air.arg_unused")) continue;
                 p->vertexInputs.push_back({(VertexInput)i, &a});
                 if (i == Attribute && (a.location >= 31 || !info->attributes[a.location].format))
-                    throw Error("Vertex attribute " + std::to_string(a.location) + " is missing from the vertex descriptor");
+                    throw Error("Vertex attribute " + after(a.node, "air.arg_name") + "(" + std::to_string(a.location) + ") is missing from the vertex descriptor");
             }
         }
         for (int i = 0; i < 8; i++)
             if (info->colors[i].format && (!(p->formats[i] = soft_format(info->colors[i].format)) || p->formats[i]->decode)) throw Error("a color attachment's pixel format isn't supported");
         if (p->fragment) {
+            bool seen = p->fragment->discards || p->fragment->writes || info->alpha_to_coverage;    // whether what it does shows anywhere
+            for (const Output &o : p->fragment->outputs) {
+                const char *kind = o.node ? o.node->text(0) : "";
+                if (strcmp(kind, "air.render_target")) {
+                    seen |= *kind != 0;
+                    continue;
+                }
+                unsigned format = info->colors[o.node->number(1) & 7].format;
+                if (format) checkColor(o, format, info->format_name), seen = true;
+            }
+            for (const Argument &a : p->fragment->arguments)
+                if (a.node && !strcmp(a.kind, "air.render_target") && !info->colors[a.node->number(kindAt(a.node, a.kind) + 1) & 7].format)
+                    throw Error("Shaders reads from a color attachment whose pixel format is MTLPixelFormatInvalid");
+            if (!seen) p->fragment = nullptr;
+        }
+        if (p->fragment) {
             for (const Argument &a : p->fragment->arguments) {
-                if (!a.node) continue;
+                if (!a.node || says(a.node, "air.arg_unused")) continue;
                 for (auto &n : inputNames) {
                     if (strcmp(a.kind, n.name)) continue;
                     Input in{n.kind, Input::Perspective, Input::Center, &a};
-                    size_t at = 1;                           // (where its kind is said: after a function constant, if it has one)
-                    while (strcmp(a.node->text(at), n.name)) at++;
+                    size_t at = kindAt(a.node, n.name);
                     in.way = says(a.node, "air.flat") ? Input::Flat : says(a.node, "air.no_perspective") ? Input::Straight : Input::Perspective;
                     in.place = says(a.node, "air.sample") ? Input::Sample : says(a.node, "air.centroid") ? Input::Centroid : Input::Center;
                     in.pull = in.kind == Input::Value && says(a.node, "air.interpolation_function");

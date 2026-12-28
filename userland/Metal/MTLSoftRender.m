@@ -17,6 +17,21 @@
     BOOL _indirect;
     MTLRenderPipelineReflection *_reflection;
 }
+/* A colour attachment's format as errors name it: on the M4, the one it is drawn as, whose components
+   are in another order (and for RGBA16Uint, one it isn't). */
+static const char *
+format_name(unsigned format)
+{
+    static const struct { MTLPixelFormat format, drawn; } others[] = {
+        {MTLPixelFormatABGR4Unorm, MTLPixelFormatA1BGR5Unorm}, {MTLPixelFormatBGR5A1Unorm, MTLPixelFormatA1BGR5Unorm},
+        {MTLPixelFormatBGRA8Unorm, MTLPixelFormatRGBA8Unorm}, {MTLPixelFormatBGRA8Unorm_sRGB, MTLPixelFormatRGBA8Unorm_sRGB},
+        {MTLPixelFormatBGR10A2Unorm, MTLPixelFormatRGB10A2Unorm}, {MTLPixelFormatRGBA16Uint, MTLPixelFormatRGB10A2Uint},
+        {MTLPixelFormatBGR10_XR_sRGB, MTLPixelFormatBGR10_XR}};
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++)
+        if (others[i].format == format)
+            return MTLPixelFormatGetName(others[i].drawn);
+    return MTLPixelFormatGetName((MTLPixelFormat)format);
+}
 static FinchMTLProgram *
 program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError **error)
 {
@@ -57,6 +72,8 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     _samples = MAX(d.rasterSampleCount, 1u);
     info.samples = (uint8_t)_samples;
     info.alpha_to_coverage = d.alphaToCoverageEnabled, info.alpha_to_one = d.alphaToOneEnabled, info.rasterizes = d.rasterizationEnabled;
+    info.describes_vertices = d.vertexDescriptor != nil;
+    info.format_name = format_name;
     for (unsigned i = 0; i < 31; i++) {
         MTLVertexAttributeDescriptor *a = d.vertexDescriptor.attributes[i];
         MTLVertexBufferLayoutDescriptor *l = d.vertexDescriptor.layouts[i];

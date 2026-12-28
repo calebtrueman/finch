@@ -370,6 +370,60 @@ limits(void)
     }
 }
 
+/* What a pipeline refuses of its functions, by what they declare, and what it lets pass. */
+static void
+pipelines(void)
+{
+    id<MTLLibrary> l = library("pipelines", @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct V { float4 a [[attribute(0)]]; float b [[attribute(1)]]; };\n"
+        "struct O { float4 p [[position]]; float x [[user(x)]]; };\n"
+        "vertex O both(V v [[stage_in]]) { return {v.a + v.b, 1}; }\n"
+        "vertex O one(V v [[stage_in]]) { return {v.a, 1}; }\n"
+        "struct F { float x [[user(x)]]; float y [[user(y)]]; };\n"
+        "fragment float4 usesone(F f [[stage_in]]) { return f.x; }\n"
+        "fragment float4 usesboth(F f [[stage_in]]) { return f.x + f.y; }\n"
+        "struct C { float4 c [[color(1)]]; };\n"
+        "fragment float4 reads(C c [[stage_in]]) { return c.c; }\n"
+        "fragment float4 couldread(C c [[stage_in]]) { return 1; }\n"
+        "struct Two { float4 a [[color(0)]]; float4 b [[color(1)]]; };\n"
+        "fragment Two two() { return {1, 1}; }\n"
+        "fragment void nothing() {}\n"
+        "fragment uint uint1() { return 1; }\nfragment float float1() { return 1; }\nfragment half2 half_2() { return 1; }\n"
+        "fragment float3 float_3() { return 1; }\nfragment half4 half_4() { return 1; }\n"
+        "fragment int4 int_4() { return 1; }\nfragment ushort4 ushort_4() { return 1; }\n", nil);
+    static const char *const vertices[] = {"both", "one"};
+    static const char *const others[] = {"usesone", "usesboth", "reads", "couldread", "two", "nothing"};
+    static const char *const answers[] = {"uint1", "float1", "half_2", "float_3", "half_4", "int_4", "ushort_4"};
+    static const uint16_t some[] = {MTLPixelFormatRGBA8Unorm, MTLPixelFormatRGBA8Uint, MTLPixelFormatR8Unorm, MTLPixelFormatInvalid};
+    static const uint16_t formats[] = {1, 10, 11, 12, 13, 14, 20, 22, 23, 24, 25, 30, 31, 32, 33, 34, 40, 41, 42, 43, 53, 54, 55, 60, 62, 63, 64, 65, 70, 71, 72,
+                                       73, 74, 80, 81, 90, 91, 92, 93, 94, 103, 104, 105, 110, 112, 113, 114, 115, 123, 124, 125, 552, 553, 554, 555};
+    void (^make)(NSString *, const char *, const char *, NSUInteger, int) = ^(NSString *what, const char *v, const char *f, NSUInteger format, int attributes) {
+        MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
+        d.vertexFunction = [l newFunctionWithName:@(v)];
+        d.fragmentFunction = f ? [l newFunctionWithName:@(f)] : nil;
+        d.colorAttachments[0].pixelFormat = (MTLPixelFormat)format;
+        if (!format)
+            d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+        MTLVertexDescriptor *of = [MTLVertexDescriptor vertexDescriptor];
+        for (int i = 0; i < attributes; i++)
+            of.attributes[i].format = i ? MTLVertexFormatFloat : MTLVertexFormatFloat4;
+        of.layouts[0].stride = 16;
+        d.vertexDescriptor = attributes ? of : nil;
+        NSError *error = nil;
+        id<MTLRenderPipelineState> state = [dev newRenderPipelineStateWithDescriptor:d error:&error];
+        printf("  %s: %s%s\n", what.UTF8String, state ? "made" : "", state ? "" : error.localizedDescription.UTF8String);
+    };
+    for (int i = 0; i < 2; i++)
+        for (int n = 0; n < 3; n++)
+            make([NSString stringWithFormat:@"%s, %d attributes", vertices[i], n], vertices[i], NULL, 80, n);
+    for (size_t i = 0; i < 6; i++)
+        for (size_t k = 0; k < 4; k++)
+            make([NSString stringWithFormat:@"%s to %u", others[i], some[k]], "one", others[i], some[k], 2);
+    for (size_t i = 0; i < 7; i++)
+        for (size_t k = 0; k < sizeof formats / sizeof *formats; k++)
+            make([NSString stringWithFormat:@"%s to %u", answers[i], formats[k]], "one", answers[i], formats[k], 2);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -384,7 +438,7 @@ main(int argc, char **argv)
             limits();
             return 0;
         }
-        pair(), options(), constants(), names(), errors(), later(), language(), fragments(1), fragments(4);
+        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), fragments(1), fragments(4);
     }
     return 0;
 }

@@ -176,6 +176,8 @@ typedef struct {
     SoftColor colors[8];
     uint8_t samples;
     bool alpha_to_coverage, alpha_to_one, rasterizes;
+    bool describes_vertices;     /* there is a vertex descriptor */
+    const char *(*format_name)(unsigned format);
 } SoftPipelineInfo;
 typedef struct SoftPipeline SoftPipeline;
 /* The programs must live as long as it does. */
