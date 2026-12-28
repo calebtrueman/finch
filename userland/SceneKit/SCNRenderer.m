@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SceneKit: the renderer. So far its clock: what a frame does before anything is drawn. */
+#import "SCN_Finch.h"
+#import <Metal/Metal.h>
+
+@implementation SCNRenderer { id<MTLDevice> _device; }
+@synthesize scene = _scene, delegate = _delegate, sceneTime = _sceneTime, playing = _playing, loops = _loops, pointOfView = _pointOfView;
+
++ (instancetype)rendererWithDevice:(id<MTLDevice>)device options:(NSDictionary *)options
+{
+    SCNRenderer *r = [[self alloc] init];
+    r->_device = device;
+    return r;
+}
+- (id<MTLDevice>)device { return _device; }
+- (void)updateAtTime:(CFTimeInterval)time
+{
+    SCNScene *scene = _scene;
+    id<SCNSceneRendererDelegate> delegate = _delegate;
+    if ([delegate respondsToSelector:@selector(renderer:updateAtTime:)]) [delegate renderer:self updateAtTime:time];
+    FSCNLock();
+    if (!scene.paused) [scene.rootNode _finchUpdate:time paused:NO];        /* the time of a pause counts afterwards, unlike a node's */
+    FSCNCommitNow();
+    FSCNUnlock();
+    if ([delegate respondsToSelector:@selector(renderer:didApplyAnimationsAtTime:)]) [delegate renderer:self didApplyAnimationsAtTime:time];
+}
+@end

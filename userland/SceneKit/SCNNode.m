@@ -36,6 +36,7 @@ static const FSCNNodeState FSCNNodeStateNew = {
     BOOL _depthPrePass;
     SCNNodeFocusBehavior _focusBehavior;
     NSArray<SCNConstraint *> *_constraints;
+    FSCNActions *_actions;
 }
 @synthesize name = _name, light = _light, camera = _camera, geometry = _geometry, skinner = _skinner, morpher = _morpher;
 @synthesize renderingOrder = _renderingOrder, castsShadow = _castsShadow, movabilityHint = _movabilityHint;
@@ -59,6 +60,34 @@ static const FSCNNodeState FSCNNodeStateNew = {
         _categoryBitMask = 1;
     }
     return self;
+}
+
+/* The node that has the parts that are the same in both. */
+#define MODEL() (_isPresentation ? (_model ?: self) : self)
+
+#pragma mark - Actions
+
+- (void)_finchRun:(SCNAction *)action key:(NSString *)key completion:(void (^)(void))block
+{
+    if (_isPresentation) return;
+    if (!_actions) _actions = [FSCNActions new];
+    [_actions run:action key:key completion:block];
+}
+- (void)runAction:(SCNAction *)action { [self _finchRun:action key:nil completion:nil]; }
+- (void)runAction:(SCNAction *)action completionHandler:(void (^)(void))block { [self _finchRun:action key:nil completion:block]; }
+- (void)runAction:(SCNAction *)action forKey:(NSString *)key { [self _finchRun:action key:key completion:nil]; }
+- (void)runAction:(SCNAction *)action forKey:(NSString *)key completionHandler:(void (^)(void))block { [self _finchRun:action key:key completion:block]; }
+- (BOOL)hasActions { return MODEL()->_actions.count > 0; }
+- (SCNAction *)actionForKey:(NSString *)key { return [MODEL()->_actions actionForKey:key]; }
+- (void)removeActionForKey:(NSString *)key { if (key) [_actions removeKey:key]; }
+- (void)removeAllActions { [_actions removeKey:nil]; }
+- (NSArray<NSString *> *)actionKeys { return MODEL()->_actions.keys ?: @[]; }
+
+- (void)_finchUpdate:(double)time paused:(BOOL)paused
+{
+    paused |= _paused;
+    [_actions updateNode:self time:time paused:paused];
+    for (SCNNode *child in [_children copy]) [child _finchUpdate:time paused:paused];
 }
 
 #pragma mark - What is shown
@@ -93,8 +122,6 @@ static FSCNNodeState State(SCNNode *n)
 
 /* Ends the setter for a presentation node, and has the change shown with the transaction for others. */
 #define CHANGE() do { if (_isPresentation) return; FSCNTouch(self); } while (0)
-/* The node that has the parts that are the same in both. */
-#define MODEL() (_isPresentation ? (_model ?: self) : self)
 
 #define PART(type, getter, setter, ivar) \
     - (type)getter { return MODEL()->ivar; } \

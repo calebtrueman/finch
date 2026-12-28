@@ -63,6 +63,8 @@ static void CommitChanges(FSCNThread *t)
     FSCNUnlock();
 }
 
+void FSCNCommitNow(void) { CommitChanges(Current()); }
+
 static void Finish(FSCNFrame *frame)
 {
     if (frame->completion) dispatch_async(dispatch_get_main_queue(), frame->completion);

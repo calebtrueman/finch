@@ -1551,7 +1551,7 @@ $(SPRITEKIT_TESTS): $(OUT)/finch-%: %.m spritekit-physics.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework Metal -framework QuartzCore -framework SpriteKit
 
-SCENEKIT_TESTS := $(OUT)/finch-scenekit-nodes-test $(OUT)/finch-scenekit-geometry-test $(OUT)/finch-scenekit-shapes-test $(OUT)/finch-scenekit-deform-test $(OUT)/finch-scenekit-materials-test $(OUT)/finch-scenekit-scene-test
+SCENEKIT_TESTS := $(OUT)/finch-scenekit-nodes-test $(OUT)/finch-scenekit-geometry-test $(OUT)/finch-scenekit-shapes-test $(OUT)/finch-scenekit-deform-test $(OUT)/finch-scenekit-materials-test $(OUT)/finch-scenekit-scene-test $(OUT)/finch-scenekit-actions-test
 all: $(SCENEKIT_TESTS)
 $(SCENEKIT_TESTS): $(OUT)/finch-%: %.m scenekit-print.h
 	@mkdir -p $(OUT)

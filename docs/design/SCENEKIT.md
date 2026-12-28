@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, as objects: nothing is drawn, moved or loaded from files yet.** 634 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, which run on a renderer's clock (`updateAtTime:`). Nothing is drawn or loaded from files yet.** About half of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -58,9 +58,10 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 
 What macOS forgets when it copies a light (temperature, shadow map's size, mode and bias, and a few more), a camera (its own projection, the color grading) or a geometry (its program) is forgotten here too.
 
-## Open in parts 1 to 3
+## Open in parts 1 to 4
 
-- Nodes: hit tests, `SCNActionable` and `SCNAnimatable`, particle systems, audio players, `SCNReferenceNode`. They come with their parts.
+- Nodes: hit tests, `SCNAnimatable`, particle systems, audio players, `SCNReferenceNode`. They come with their parts.
+- Actions with a script or a sound.
 - Constraints hold their values and are archived; they act from part 4 on.
 - Scenes can't be loaded or written yet, and have no physics world.
 - `SCNText` truncated in the middle keeps a little less text than on macOS (`CTLineCreateTruncatedLine`).

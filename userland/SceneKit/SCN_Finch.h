@@ -162,3 +162,20 @@ typedef NS_ENUM(NSInteger, FSCNPropertyType) {
 NSColor *FSCNColor(id color);
 simd_float4 FSCNColorSRGB(id color);
 NSColor *FSCNExtendedSRGB(float r, float g, float b);
+
+/* Has what this thread changed shown now. */
+void FSCNCommitNow(void);
+
+/* The actions that run on a node. */
+@interface FSCNActions : NSObject
+@property(nonatomic, readonly) NSUInteger count;
+@property(nonatomic, readonly) NSArray<NSString *> *keys;
+- (void)run:(SCNAction *)action key:(NSString *)key completion:(void (^)(void))block;
+- (SCNAction *)actionForKey:(NSString *)key;
+- (void)removeKey:(NSString *)key;      /* nil: all */
+- (void)updateNode:(SCNNode *)node time:(double)time paused:(BOOL)paused;
+@end
+@interface SCNNode ()
+/* A frame of a renderer's: what moves on this node and below it moves to where it is at that time. */
+- (void)_finchUpdate:(double)time paused:(BOOL)paused;
+@end
