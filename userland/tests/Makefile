@@ -1813,6 +1813,10 @@ all: $(OUT)/finch-carbon-events-test
 $(OUT)/finch-carbon-events-test: carbon-events-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework Carbon -o $@ $<
 
+all: $(OUT)/finch-hishape-test
+$(OUT)/finch-hishape-test: hishape-test.c
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -o $@ $<
+
 all: $(OUT)/finch-daemon-test
 $(OUT)/finch-daemon-test: daemon-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework ApplicationServices -framework CoreServices -o $@ $<

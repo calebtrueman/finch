@@ -522,6 +522,7 @@ build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.
 build/root/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib /System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin/Contents/MacOS/IOHIDLib
 build/userland/finch-iokit-test /usr/local/bin/finch-iokit-test
 build/userland/finch-carbon-events-test /usr/local/bin/finch-carbon-events-test
+build/userland/finch-hishape-test /usr/local/bin/finch-hishape-test
 build/userland/finch-daemon-test /usr/local/bin/finch-daemon-test
 build/userland/finch-appleevents-test /usr/local/bin/finch-appleevents-test
 build/userland/finch-appleevents-finch-test /usr/local/bin/finch-appleevents-finch-test
