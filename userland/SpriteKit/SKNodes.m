@@ -13,7 +13,7 @@ NSColor *SKColorFromRGBA(SKRGBA c) { return [NSColor colorWithDeviceRed:c.r gree
 
 static float clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
-static void encodeRGBA(NSCoder *c, SKRGBA v, NSString *key)
+void SKEncodeRGBA(NSCoder *c, SKRGBA v, NSString *key)
 {
 	[c encodeObject:@(v.r) forKey:[key stringByAppendingString:@"R"]];
 	[c encodeObject:@(v.g) forKey:[key stringByAppendingString:@"G"]];
@@ -21,8 +21,7 @@ static void encodeRGBA(NSCoder *c, SKRGBA v, NSString *key)
 	[c encodeObject:@(v.a) forKey:[key stringByAppendingString:@"A"]];
 }
 
-/* (a number is an object or not, by the key and the version) */
-static double number(NSCoder *c, NSString *key, double otherwise)
+double SKDecodeNumber(NSCoder *c, NSString *key, double otherwise)
 {
 	if (![c containsValueForKey:key]) return otherwise;
 	@try {
@@ -33,14 +32,13 @@ static double number(NSCoder *c, NSString *key, double otherwise)
 	return [c decodeDoubleForKey:key];
 }
 
-static SKRGBA decodeRGBA(NSCoder *c, NSString *key, SKRGBA otherwise)
+SKRGBA SKDecodeRGBA(NSCoder *c, NSString *key, SKRGBA otherwise)
 {
-	return (SKRGBA){ number(c, [key stringByAppendingString:@"R"], otherwise.r), number(c, [key stringByAppendingString:@"G"], otherwise.g),
-		number(c, [key stringByAppendingString:@"B"], otherwise.b), number(c, [key stringByAppendingString:@"A"], otherwise.a) };
+	return (SKRGBA){ SKDecodeNumber(c, [key stringByAppendingString:@"R"], otherwise.r), SKDecodeNumber(c, [key stringByAppendingString:@"G"], otherwise.g),
+		SKDecodeNumber(c, [key stringByAppendingString:@"B"], otherwise.b), SKDecodeNumber(c, [key stringByAppendingString:@"A"], otherwise.a) };
 }
 
-/* What a texture is multiplied by, for a colour mixed in. */
-static SKRGBA mixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g - 1) * f, 1 + (c.b - 1) * f, 1 + (c.a - 1) * f }; }
+SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g - 1) * f, 1 + (c.b - 1) * f, 1 + (c.a - 1) * f }; }
 
 /* --- sprites --- */
 
@@ -84,7 +82,7 @@ static SKRGBA mixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 +
 - (void)encodeWithCoder:(NSCoder *)c
 {
 	[super encodeWithCoder:c];
-	encodeRGBA(c, _rgba, @"_baseColor");
+	SKEncodeRGBA(c, _rgba, @"_baseColor");
 	[c encodeObject:@(_colorBlendFactor) forKey:@"_colorMix"];
 	[c encodeObject:@(_blendMode) forKey:@"_blendMode"];
 	[c encodeObject:_texture forKey:@"_texture"];
@@ -97,9 +95,9 @@ static SKRGBA mixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 +
 {
 	if ((self = [super initWithCoder:c])) {
 		[self _defaults];
-		_rgba = decodeRGBA(c, @"_baseColor", (SKRGBA){ 1, 1, 1, 1 });
-		_colorBlendFactor = number(c, @"_colorMix", 0);
-		_blendMode = number(c, @"_blendMode", 0);
+		_rgba = SKDecodeRGBA(c, @"_baseColor", (SKRGBA){ 1, 1, 1, 1 });
+		_colorBlendFactor = SKDecodeNumber(c, @"_colorMix", 0);
+		_blendMode = SKDecodeNumber(c, @"_blendMode", 0);
 		_texture = [c decodeObjectOfClass:SKTexture.class forKey:@"_texture"];
 		_centerRect = SKDecodeRect(c, @"_centerRect", _centerRect);
 		_anchorPoint = SKDecodePoint(c, @"_anchorPoint", _anchorPoint);
@@ -149,7 +147,7 @@ static SKRGBA mixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 +
 {
 	if (_base.width == 0 || _base.height == 0) return;
 	CGRect r = CGRectMake(-_anchorPoint.x * _base.width, -_anchorPoint.y * _base.height, _base.width, _base.height);
-	SKRGBA c = _texture ? mixed(_rgba, _colorBlendFactor) : _rgba;
+	SKRGBA c = _texture ? SKMixed(_rgba, _colorBlendFactor) : _rgba;
 	if (c.a <= 0 && _blendMode == SKBlendModeAlpha) return;
 	double xs[4] = { 0, 0, 1, 1 }, ys[4] = { 0, 0, 1, 1 }, us[4] = { 0, 0, 1, 1 }, vs[4] = { 0, 0, 1, 1 };
 	int columns = 1, rows = 1;
@@ -274,8 +272,8 @@ static CGRect around(CGSize s) { return CGRectMake(-s.width / 2, -s.height / 2, 
 - (void)encodeWithCoder:(NSCoder *)c
 {
 	[super encodeWithCoder:c];
-	encodeRGBA(c, _stroke, @"_strokeColor");
-	encodeRGBA(c, _fill, @"_fillColor");
+	SKEncodeRGBA(c, _stroke, @"_strokeColor");
+	SKEncodeRGBA(c, _fill, @"_fillColor");
 	[c encodeObject:@(_lineWidth) forKey:@"_lineWidth"];
 	[c encodeObject:@(_glowWidth) forKey:@"_smoothWidth"];
 	[c encodeObject:@(_antialiased) forKey:@"_smoothStroke"];
@@ -290,15 +288,15 @@ static CGRect around(CGSize s) { return CGRectMake(-s.width / 2, -s.height / 2, 
 {
 	if ((self = [super initWithCoder:c])) {
 		[self _defaults];
-		_stroke = decodeRGBA(c, @"_strokeColor", _stroke);
-		_fill = decodeRGBA(c, @"_fillColor", _fill);
-		_lineWidth = number(c, @"_lineWidth", 1);
-		_glowWidth = number(c, @"_smoothWidth", 0);
-		_antialiased = number(c, @"_smoothStroke", 1) != 0;
-		_lineCap = number(c, @"_lineCap", 0);
-		_lineJoin = number(c, @"_lineJoin", kCGLineJoinBevel);
-		_miterLimit = number(c, @"_miterLimit", 0.5);
-		_blendMode = number(c, @"_blendMode", 0);
+		_stroke = SKDecodeRGBA(c, @"_strokeColor", _stroke);
+		_fill = SKDecodeRGBA(c, @"_fillColor", _fill);
+		_lineWidth = SKDecodeNumber(c, @"_lineWidth", 1);
+		_glowWidth = SKDecodeNumber(c, @"_smoothWidth", 0);
+		_antialiased = SKDecodeNumber(c, @"_smoothStroke", 1) != 0;
+		_lineCap = SKDecodeNumber(c, @"_lineCap", 0);
+		_lineJoin = SKDecodeNumber(c, @"_lineJoin", kCGLineJoinBevel);
+		_miterLimit = SKDecodeNumber(c, @"_miterLimit", 0.5);
+		_blendMode = SKDecodeNumber(c, @"_blendMode", 0);
 		_path = SKDecodePath(c);
 	}
 	return self;
@@ -498,16 +496,16 @@ static CGRect around(CGSize s) { return CGRectMake(-s.width / 2, -s.height / 2, 
 		_text = [[c decodeObjectOfClass:NSString.class forKey:@"_text"] copy];
 		_attributedText = [[c decodeObjectOfClass:NSAttributedString.class forKey:@"_attributedText"] copy];
 		_fontName = [[c decodeObjectOfClass:NSString.class forKey:@"_fontName"] copy];
-		_fontSize = number(c, @"_fontSize", 32);
-		_fontRGBA = decodeRGBA(c, @"_fontColor", _fontRGBA);
-		_rgba = decodeRGBA(c, @"_color", _rgba);
-		_colorBlendFactor = number(c, @"_labelColorBlend", 0);
-		_blendMode = number(c, @"_labelBlendMode", 0);
-		_horizontalAlignmentMode = number(c, @"_horizontalAlignmentMode", 0);
-		_verticalAlignmentMode = number(c, @"_verticalAlignmentMode", 0);
-		_numberOfLines = number(c, @"_numberOfLines", 1);
-		_preferredMaxLayoutWidth = number(c, @"_preferredMaxLayoutWidth", 0);
-		_lineBreakMode = number(c, @"_lineBreakMode", NSLineBreakByTruncatingTail);
+		_fontSize = SKDecodeNumber(c, @"_fontSize", 32);
+		_fontRGBA = SKDecodeRGBA(c, @"_fontColor", _fontRGBA);
+		_rgba = SKDecodeRGBA(c, @"_color", _rgba);
+		_colorBlendFactor = SKDecodeNumber(c, @"_labelColorBlend", 0);
+		_blendMode = SKDecodeNumber(c, @"_labelBlendMode", 0);
+		_horizontalAlignmentMode = SKDecodeNumber(c, @"_horizontalAlignmentMode", 0);
+		_verticalAlignmentMode = SKDecodeNumber(c, @"_verticalAlignmentMode", 0);
+		_numberOfLines = SKDecodeNumber(c, @"_numberOfLines", 1);
+		_preferredMaxLayoutWidth = SKDecodeNumber(c, @"_preferredMaxLayoutWidth", 0);
+		_lineBreakMode = SKDecodeNumber(c, @"_lineBreakMode", NSLineBreakByTruncatingTail);
 	}
 	return self;
 }
@@ -569,7 +567,7 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 	} else {
 		NSFont *font = _fontName ? [NSFont fontWithName:_fontName size:_fontSize] : nil;
 		if (font == nil && _fontName) NSLog(@"SKLabelNode: \"%@\" font not found.", _fontName);
-		SKRGBA m = mixed(_rgba, _colorBlendFactor), f = _fontRGBA;
+		SKRGBA m = SKMixed(_rgba, _colorBlendFactor), f = _fontRGBA;
 		NSColor *color = [NSColor colorWithSRGBRed:f.r * m.r green:f.g * m.g blue:f.b * m.b alpha:f.a * m.a];
 		s = [[NSMutableAttributedString alloc] initWithString:_text ?: @"" attributes:@{ NSFontAttributeName : font ?: [NSFont fontWithName:@"Helvetica" size:_fontSize] ?: [NSFont systemFontOfSize:_fontSize], NSForegroundColorAttributeName : color }];
 	}
@@ -683,10 +681,10 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 {
 	if ((self = [super initWithCoder:c])) {
 		_filter = [c decodeObjectOfClass:CIFilter.class forKey:@"_filter"];
-		_shouldCenterFilter = number(c, @"_shouldCenterFilter", 1) != 0;
-		_shouldEnableEffects = number(c, @"_shouldEnableEffects", 1) != 0;
-		_shouldRasterize = number(c, @"_shouldRasterize", 0) != 0;
-		_blendMode = number(c, @"_blendMode", 0);
+		_shouldCenterFilter = SKDecodeNumber(c, @"_shouldCenterFilter", 1) != 0;
+		_shouldEnableEffects = SKDecodeNumber(c, @"_shouldEnableEffects", 1) != 0;
+		_shouldRasterize = SKDecodeNumber(c, @"_shouldRasterize", 0) != 0;
+		_blendMode = SKDecodeNumber(c, @"_blendMode", 0);
 	}
 	return self;
 }

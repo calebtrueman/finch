@@ -193,6 +193,13 @@ static void geometry(void)
 	s.size = CGSizeMake(40, 20);
 	s.anchorPoint = CGPointMake(0, 1);
 	P(@"another anchor %@", rect(s.frame));
+	SKSpriteNode *f = [SKSpriteNode spriteNodeWithColor:NSColor.redColor size:CGSizeMake(43.30126953, 20.12345678)];
+	f.position = CGPointMake(1.23456789, 0.0015);
+	f.zRotation = 0.3;
+	for (int i = 0; i < 2; i++) {
+		CGRect r = i ? [f calculateAccumulatedFrame] : f.frame;
+		P(@"in thousandths: %.9g %.9g %.9g %.9g", r.origin.x, r.origin.y, r.size.width, r.size.height);
+	}
 	SKSpriteNode *t = [SKSpriteNode spriteNodeWithColor:NSColor.blueColor size:CGSizeMake(10, 10)];
 	t.name = @"t";
 	t.position = CGPointMake(50, 5);

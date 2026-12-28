@@ -123,17 +123,35 @@ own birth, and drops those that are over. What macOS does with them, and Finch t
   advances make no particles and one large one does.
 - Random numbers are `rand()`'s in the same order, so the same seed makes the same particles.
 
+## Tile maps
+
+A map keeps one number per tile, as its archives do: the group's place in the set in the high
+half and the definition's in the low half, rows from below. What macOS does, and Finch too:
+
+- A tile that is set is fitted to its neighbours by its group's rules, then the neighbours are
+  looked at, and so on. Beyond the edge a group goes on. On squares, a rule's edges must be as
+  they are and its corners must be there, but others may be; on hexagons all six must be right.
+- If no rule fits the tile that was set, its neighbours become its group's. Any other that no
+  rule fits becomes the default group's, or empty.
+- `fillWithTileGroup:` takes the first rule's tiles without looking at neighbours.
+- Hexagons are regular: the longer side of `tileSize` says how large they are, and the other
+  is changed. The `mapSize` of an odd number of columns (flat) or rows (pointy) is too
+  small, and the anchor point goes by it.
+- Lower tiles are over higher ones. In a row the first is on top on squares and the last on
+  the others; the rows of an isometric map are its diagonals.
+
 ## Compared with macOS
 
-Eight tests run on Apple's framework and on Finch's, and their output is the same:
+Nine tests run on Apple's framework and on Finch's, and their output is the same:
 `spritekit-node-test` (tree, search, geometry, hits,
 labels' frames), `spritekit-action-test` (where 70
 or so actions take a node, step by step), `spritekit-render-test` (pixels of textures made
 from nodes, all blend modes), `spritekit-scene-test` (callbacks, events, constraints,
 archives), `spritekit-physics-test` (bodies, their paths over time, contacts, questions,
 archives), `spritekit-joint-test` (each joint over a second), `spritekit-field-test` (each
-field, regions, actions on bodies) and `spritekit-emitter-test` (sequences, particles' places, sizes
-and colours, targets, fields on them, archives). Places and speeds are compared to a hundredth of a point,
+field, regions, actions on bodies), `spritekit-emitter-test` (sequences, particles' places, sizes
+and colours, targets, fields on them, archives) and `spritekit-tilemap-test` (settings, where tiles
+are, what the rules make of changes, pictures, archives). Places and speeds are compared to a hundredth of a point,
 joints to a tenth. `spritekit-view-test` checks frames in a window with Finch's only. Archives use
 macOS's keys: a scene archived by either framework was read by the other with equal values.
 
@@ -153,8 +171,17 @@ Differences on purpose:
   Mac started, as floats: after three weeks their ages come in eighths of a second, and with a
   renderer whose times are others there are none. A paused emitter stands still and goes on from
   there; Apple's catches up on part of it.
+- A copied tile, group, set or map has all that the original has. Apple's lose names, turns and
+  user data, and a copied set is empty.
+- Animated tiles go by the scene's clock, each picture for `timePerFrame`. Apple's count from the
+  last frame that was drawn, so they are late by a little more each time.
+- A map that was drawn takes a new `colorBlendFactor` at once. Apple's went on with the old one.
 - The `frame` of an emitter whose particles are in another node is where they are. Apple's takes
   the target's coordinates for the emitter's.
+
+Where tiles of several textures lie over each other, macOS's order changes from run to run; the
+tests compare it with one texture. A point exactly on the border of two isometric tiles may
+belong to the other one.
 
 Not compared: how transitions and `SKSceneScaleModeAspectFit`'s bars look in a window, and
 the pixels of labels (their place was compared by hand).
@@ -175,7 +202,7 @@ example), and one from a texture is cut into other pieces (its area is within 2%
 These are left out, not stubbed, so an app that links their classes doesn't start:
 
 - drawing of bodies and fields for debugging (`showsPhysics`, `showsFields`)
-- tile maps, `SKTransformNode`, lights and normal maps, warps
+- `SKTransformNode`, lights and normal maps, warps
 - custom shaders, uniforms and attributes
 - sound and video nodes, `playSoundFileNamed:`, the scene's audio engine and listener
 - 3D nodes, which need SceneKit

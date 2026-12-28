@@ -19,6 +19,13 @@ extern "C" {
 CGPoint SKDecodePoint(NSCoder *c, NSString *key, CGPoint otherwise);
 CGSize SKDecodeSize(NSCoder *c, NSString *key, CGSize otherwise);
 CGRect SKDecodeRect(NSCoder *c, NSString *key, CGRect otherwise);
+/* A number, which is an object or not by the key and the version. */
+double SKDecodeNumber(NSCoder *c, NSString *key, double otherwise);
+/* Four numbers whose keys end in R, G, B and A. */
+void SKEncodeRGBA(NSCoder *c, SKRGBA v, NSString *key);
+SKRGBA SKDecodeRGBA(NSCoder *c, NSString *key, SKRGBA otherwise);
+/* What a texture is multiplied by, for a colour mixed in. */
+SKRGBA SKMixed(SKRGBA c, float f);
 void SKEncodePath(NSCoder *c, CGPathRef path);
 CGPathRef SKDecodePath(NSCoder *c) CF_RETURNS_RETAINED;
 /* The same with another key, and the points multiplied. */
@@ -180,6 +187,22 @@ typedef struct { float x, y; } SKVec2;
 @interface SKEmitterNode ()
 /* The particles, in the coordinates of the node that they are in. */
 - (void)_addParticlesTo:(SKDrawing *)drawing transform:(CGAffineTransform)transform alpha:(float)alpha z:(double)z;
+@end
+
+/* --- tiles --- */
+
+@interface SKTileDefinition ()
+- (SKTexture *)_textureAt:(double)time;
+- (CGAffineTransform)_unit;
+@end
+
+@interface SKTileGroup ()
+- (BOOL)_isPlain;
+- (NSArray<SKTileDefinition *> *)_definitionsBeside:(NSUInteger)mask type:(SKTileSetType)type;
+@end
+
+@interface SKTileSet ()
+- (NSArray<SKTileDefinition *> *)_definitions;
 @end
 
 /* --- physics, in SKPhysics.mm: metres inside, 150 points in one --- */

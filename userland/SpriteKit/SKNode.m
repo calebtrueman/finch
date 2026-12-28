@@ -455,10 +455,14 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 
 - (CGRect)_content { return CGRectNull; }
 
+/* Frames are told in whole thousandths, as floats. */
+static double thousandths(double v) { return rintf((float)v * 1000) / 1000; }
+static CGRect told(CGRect r) { return CGRectMake(thousandths(r.origin.x), thousandths(r.origin.y), thousandths(r.size.width), thousandths(r.size.height)); }
+
 - (CGRect)frame
 {
 	CGRect r = [self _content];
-	return CGRectIsNull(r) ? (CGRect){ self.position, { 0, 0 } } : CGRectApplyAffineTransform(r, [self _transform]);
+	return told(CGRectIsNull(r) ? (CGRect){ self.position, { 0, 0 } } : CGRectApplyAffineTransform(r, [self _transform]));
 }
 
 /* (what has no size doesn't count) */
@@ -474,7 +478,7 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 - (CGRect)calculateAccumulatedFrame
 {
 	CGRect r = [self _coveredBy:CGAffineTransformIdentity];
-	return CGRectIsNull(r) ? (CGRect){ self.position, { 0, 0 } } : r;
+	return told(CGRectIsNull(r) ? (CGRect){ self.position, { 0, 0 } } : r);
 }
 
 - (CGPoint)convertPoint:(CGPoint)point fromNode:(SKNode *)node

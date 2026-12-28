@@ -90,8 +90,8 @@ single apps.
   - [x] Metal's software device: compute, drawing, shaders from source
   - [ ] Metal fast enough to be on by default: shaders compiled through LLVM
   - [ ] Tessellation, indirect command buffers, Metal Performance Shaders
-  - [x] SpriteKit with physics and particles
-  - [ ] SpriteKit's tile maps and scene files; SceneKit
+  - [x] SpriteKit with physics, particles and tile maps
+  - [ ] SpriteKit's scene files and shaders; SceneKit
 - **Media**
   - [x] Playing, editing, exporting and recording; an audio server
   - [ ] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4; Ogg
