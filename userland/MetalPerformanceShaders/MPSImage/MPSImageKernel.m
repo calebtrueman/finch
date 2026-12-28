@@ -17,6 +17,12 @@ kernels(void)
     return all;
 }
 
+void
+FinchMPSRun(MPSKernel *k, id<MTLCommandBuffer> buffer, NSString *name, NSArray *textures, const MPSWork *w, NSArray *buffers, id<MTLSamplerState> sampler, MTLSize threads)
+{
+    [kernels() run:name on:buffer label:k.label ?: NSStringFromClass(k.class) textures:textures work:w length:sizeof *w buffers:buffers sampler:sampler threads:threads];
+}
+
 /* --- shared --- */
 
 NSUInteger
@@ -78,10 +84,10 @@ FinchMPSWithin(MTLRegion clip, MTLSize size)
     for (int i = 0; i < 3; i++) at[i] = MIN(at[i], whole[i]), n[i] = MIN(n[i], whole[i] - at[i]);
     return MTLRegionMake3D(at[0], at[1], at[2], n[0], n[1], n[2]);
 }
-static id<MTLTexture>
-slice(id<MTLTexture> t, NSUInteger i)
+id<MTLTexture>
+FinchMPSSlice(id<MTLTexture> t, NSUInteger i, NSUInteger level)
 {
-    return t.textureType == MTLTextureType2D ? t : [t newTextureViewWithPixelFormat:t.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(0, 1) slices:NSMakeRange(i, 1)];
+    return t.textureType == MTLTextureType2D && t.mipmapLevelCount == 1 ? t : [t newTextureViewWithPixelFormat:t.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(level, 1) slices:NSMakeRange(i, 1)];
 }
 static MPSRegion
 regionFor(MPSOffset offset, MTLRegion clip, MTLSize size, MPSOffset reach)
@@ -149,9 +155,9 @@ check(MPSKernel *k, id<MTLCommandBuffer> buffer, id<MTLTexture> from, id<MTLText
     for (NSUInteger i = 0; i < r.size.depth; i++) {
         NSInteger z = _offset.z + (NSInteger)i;
         if (z < 0 || z >= (NSInteger)from.arrayLength) break;
-        id<MTLTexture> one = slice(from, (NSUInteger)z);
+        id<MTLTexture> one = FinchMPSSlice(from, (NSUInteger)z, 0);
         w.first = FinchMPSLook(one, _offset, _edgeMode);
-        [self filter:buffer from:one to:slice(to, r.origin.z + i) work:w];
+        [self filter:buffer from:one to:FinchMPSSlice(to, r.origin.z + i, 0) work:w];
     }
 }
 - (void)encodeToCommandBuffer:(id<MTLCommandBuffer>)buffer sourceImage:(MPSImage *)from destinationImage:(MPSImage *)to
@@ -169,7 +175,7 @@ check(MPSKernel *k, id<MTLCommandBuffer> buffer, id<MTLTexture> from, id<MTLText
 
 - (void)run:(NSString *)name on:(id<MTLCommandBuffer>)buffer textures:(NSArray *)textures work:(const MPSWork *)w buffers:(NSArray *)buffers sampler:(id<MTLSamplerState>)s threads:(MTLSize)threads
 {
-    [kernels() run:name on:buffer label:self.label ?: NSStringFromClass(self.class) textures:textures work:w length:sizeof *w buffers:buffers sampler:s threads:threads];
+    FinchMPSRun(self, buffer, name, textures, w, buffers, s, threads);
 }
 - (void)run:(NSString *)name on:(id<MTLCommandBuffer>)buffer textures:(NSArray *)textures work:(const MPSWork *)w buffers:(NSArray *)buffers
 {
@@ -240,9 +246,9 @@ check(MPSKernel *k, id<MTLCommandBuffer> buffer, id<MTLTexture> from, id<MTLText
     for (NSUInteger i = 0; i < r.size.depth; i++) {
         NSInteger y = _primaryOffset.z + (NSInteger)i, z = _secondaryOffset.z + (NSInteger)i;
         if (y < 0 || z < 0 || y >= (NSInteger)first.arrayLength || z >= (NSInteger)second.arrayLength) break;
-        id<MTLTexture> a = slice(first, (NSUInteger)y), b = slice(second, (NSUInteger)z);
+        id<MTLTexture> a = FinchMPSSlice(first, (NSUInteger)y, 0), b = FinchMPSSlice(second, (NSUInteger)z, 0);
         w.first = FinchMPSLook(a, _primaryOffset, _primaryEdgeMode), w.second = FinchMPSLook(b, _secondaryOffset, _secondaryEdgeMode);
-        [self filter:buffer from:a and:b to:slice(to, r.origin.z + i) work:w];
+        [self filter:buffer from:a and:b to:FinchMPSSlice(to, r.origin.z + i, 0) work:w];
     }
 }
 - (void)encodeToCommandBuffer:(id<MTLCommandBuffer>)buffer primaryImage:(MPSImage *)first secondaryImage:(MPSImage *)second destinationImage:(MPSImage *)to
@@ -312,7 +318,7 @@ check(MPSKernel *k, id<MTLCommandBuffer> buffer, id<MTLTexture> from, id<MTLText
 {
     w.op = _operation, w.a = _primaryScale, w.b = _secondaryScale, w.c = _bias, w.low = _minimumValue, w.high = _maximumValue;
     w.step = (simd_uint2){(unsigned)_primaryStrideInPixels.width, (unsigned)_primaryStrideInPixels.height}, w.step2 = (simd_uint2){(unsigned)_secondaryStrideInPixels.width, (unsigned)_secondaryStrideInPixels.height};
-    [kernels() run:@"arithmetic" on:buffer label:self.label ?: NSStringFromClass(self.class) textures:@[first, second, to] work:&w length:sizeof w buffers:nil sampler:nil threads:MTLSizeMake(w.size.x, w.size.y, 1)];
+    FinchMPSRun(self, buffer, @"arithmetic", @[first, second, to], &w, nil, nil, MTLSizeMake(w.size.x, w.size.y, 1));
 }
 @end
 #define ARITHMETIC(Name, n) \

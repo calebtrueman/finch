@@ -19,6 +19,10 @@
 - (void)twice:(NSString *)name on:(id<MTLCommandBuffer>)buffer from:(id<MTLTexture>)from to:(id<MTLTexture>)to work:(MPSWork)w rows:(NSArray *)rows columns:(NSArray *)columns;
 @end
 
+/* Runs one of the kernels of MPSImage.metal. */
+void FinchMPSRun(MPSKernel *k, id<MTLCommandBuffer> buffer, NSString *name, NSArray *textures, const MPSWork *w, NSArray *buffers, id<MTLSamplerState> sampler, MTLSize threads);
+/* One picture of a texture, as a 2D texture. */
+id<MTLTexture> FinchMPSSlice(id<MTLTexture> t, NSUInteger slice, NSUInteger level);
 MPSLook FinchMPSLook(id<MTLTexture> t, MPSOffset offset, MPSImageEdgeMode mode);
 NSUInteger FinchMPSChannels(MTLPixelFormat format);
 /* A temporary texture of 32-bit floats on the command buffer; give it back when all that reads it is encoded. */

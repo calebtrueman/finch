@@ -33,7 +33,7 @@ part() {
     PARTS+=(-Wl,-reexport_library,"${WHOLE}/Frameworks/${name}.framework/Versions/A/${name}")
 }
 if [[ -x "${COMPILER}" ]]; then
-    part MPSImage MPSImageKernel.m MPSImageFilters.m
+    part MPSImage MPSImageKernel.m MPSImageFilters.m MPSImageHistogram.m MPSImageMore.m
 else
     echo "MetalPerformanceShaders: only its core, as there is no compiler for the kernels (userland/Metal/clang.sh, then userland/Metal/build.sh)"
 fi

@@ -373,7 +373,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 | Part | State |
 |---|---|
 | MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`). Missing: `MPSNDArray` and its relatives |
-| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`). Missing: histograms, pyramids, Canny and what looks for lines and points, the guided filter, distance transform, conversion, copies to and from matrices |
+| MPSImage | Bases for one and two sources, arithmetic, thresholds, area minimum and maximum, dilate and erode, convolution, Laplacian, box, tent, Gaussian, Sobel, median, transpose, integrals, statistics, reductions, bilinear and Lanczos scaling (`mps-image-test`); histograms, equalization and specification, pyramids, distance transform, keypoints, the guided filter, Canny's edges, copies to and from matrices (`mps-image2-test`). Missing: `MPSImageConversion`, `MPSImageEDLines` |
 | MPSMatrix | Next |
 | MPSNDArray, MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
 
@@ -389,6 +389,9 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   Its offset counts for nothing on either.
 - A Gaussian's weights are the function's own (over each pixel, or at its middle when sigma is below 1); macOS's are put together from smaller filters. The two agree within 0.01 in a picture of values from 0 to 1;
   `sourceRegionForDestinationSize:` says how far Finch's looks, 4 sigma.
+- More of the same: `minPixelThresholdValue` counts (macOS counts all pixels); a normalized histogram's range is that of its clip (macOS's is that of the whole picture); equalization and
+  specification work with any range and number of bins (macOS gives something else each time but for 0 to 1 and 256 bins), and a specification finds the first bin with as much below (macOS's is up to 16 of 256 off);
+  the guided filter's weights work by channel too. `searchLimitRadius` and `useFastMode` allow less than Finch does: distances are always exact, edges always followed to their end.
 - Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
 
 ## Tests
@@ -406,6 +409,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.
 - `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
+- `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

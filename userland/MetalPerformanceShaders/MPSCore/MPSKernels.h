@@ -28,5 +28,6 @@ typedef struct {
     float a, b, c, low, high;
     MPS_FLOAT4 gray;
     MPS_FLOAT4 scale;        /* source = destination * xy + zw */
+    MPS_FLOAT4 least, most, over;    /* histograms: the range, and what counts at all */
 } MPSWork;
 #endif

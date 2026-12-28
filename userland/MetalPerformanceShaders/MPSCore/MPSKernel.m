@@ -105,6 +105,15 @@ FinchMPSWasRead(id object)
 
 /* --- kernels --- */
 
+@implementation FinchMPSPart
++ (FinchMPSPart *)of:(id<MTLBuffer>)buffer at:(NSUInteger)offset
+{
+    FinchMPSPart *p = [FinchMPSPart new];
+    p->_buffer = buffer, p->_offset = offset;
+    return p;
+}
+@end
+
 @implementation FinchMPSKernels {
     dispatch_data_t _bytes;
     NSMapTable<id<MTLDevice>, NSMutableDictionary<NSString *, id> *> *_made;       /* the pipelines, and the library under "" */
@@ -143,7 +152,8 @@ FinchMPSWasRead(id object)
     [e setBytes:work length:length atIndex:0];
     for (NSUInteger i = 0; i < buffers.count; i++) {
         NSData *d = buffers[i];
-        if (![d isKindOfClass:NSData.class]) [e setBuffer:(id<MTLBuffer>)d offset:0 atIndex:i + 1];
+        if ([d isKindOfClass:FinchMPSPart.class]) [e setBuffer:((FinchMPSPart *)d).buffer offset:((FinchMPSPart *)d).offset atIndex:i + 1];
+        else if (![d isKindOfClass:NSData.class]) [e setBuffer:(id<MTLBuffer>)d offset:0 atIndex:i + 1];
         else if (d.length <= 4096) [e setBytes:d.bytes length:d.length atIndex:i + 1];
         else [e setBuffer:[buffer.device newBufferWithBytes:d.bytes length:d.length options:MTLResourceStorageModeShared] offset:0 atIndex:i + 1];
     }
