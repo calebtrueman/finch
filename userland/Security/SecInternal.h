@@ -39,7 +39,9 @@ SEC_HIDDEN CFDataRef _SecCertificateCopyNameDER(SecCertificateRef c, bool issuer
 SEC_HIDDEN CFDataRef _SecCertificateCopyPublicKeySHA1(SecCertificateRef c);
 /* SecTrustSettings.c: the trust settings' anchors and distrusted certificates for these policies. */
 SEC_HIDDEN void _FinchTrustSettingsCopyForPolicies(CFArrayRef policies, CFArrayRef *anchors, CFArrayRef *denied);
-
+/* SecTrustService.c: the trust as trustd evaluates it; false if it doesn't answer. */
+SEC_HIDDEN bool _FinchTrustServiceEvaluate(SecTrustRef trust, SecTrustOptionFlags options, CFArrayRef responses,
+	OSStatus *status, CFIndex *result, CFArrayRef *chain);
 SEC_HIDDEN CFDataRef _SecKeyCopyPrivateKeyInfo(SecKeyRef key);
 
 /* The OpenSSL objects behind a certificate and a key, and keys made of them (SecObjects.c). */

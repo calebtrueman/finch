@@ -2252,9 +2252,38 @@ static bool evaluateHere(Trust *t)
 	X509_STORE_free(s);
 	return ok;
 }
+/* Does this process's sandbox refuse the system's roots? (Never so in a build that is tested on macOS,
+ * whose roots are its own: trustd there is Apple's.) */
+static bool rootsRefused(void)
+{
+	char path[PATH_MAX];
+	const char *file = finch_ca_bundle((const void *)rootsRefused, path);
+	if (!file || file == path)
+		return false;
+	int fd = open(file, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return errno == EPERM;
+	close(fd);
+	return false;
+}
+static bool evaluateInService(Trust *t)
+{
+	CFArrayRef certificates = NULL;
+	if (!_FinchTrustServiceEvaluate((SecTrustRef)t, t->options, t->ocspResponses, &t->status, &t->result, &certificates))
+		return false;
+	STACK_OF(X509) *chain = sk_X509_new_null();
+	for (CFIndex i = 0; chain && i < CFArrayGetCount(certificates); i++)
+		sk_X509_push(chain, ((Certificate *)CFArrayGetValueAtIndex(certificates, i))->cert);
+	setChain(t, chain);
+	sk_X509_free(chain);
+	CFRelease(certificates);
+	return true;
+}
 static bool evaluate(Trust *t)
 {
-	evaluateHere(t);
+	/* (the user's and administrator's trusted roots count for every policy, not only HTTPS servers') */
+	if (t->anchorsOnly || !rootsRefused() || !evaluateInService(t))
+		evaluateHere(t);
 	if (t->status != errSecSuccess && t->hasException && t->exceptions &&
 	    CFDataGetLength(t->exceptions) == 40 &&
 	    t->exceptionStatus == t->status) {

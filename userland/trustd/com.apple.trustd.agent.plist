@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Trust evaluation for a user's processes whose sandbox refuses the system's roots, started when one asks. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.apple.trustd.agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/trustd</string>
+		<string>--agent</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.trustd.agent</key>
+		<true/>
+	</dict>
+	<key>LimitLoadToSessionType</key>
+	<array>
+		<string>Aqua</string>
+		<string>Background</string>
+	</array>
+</dict>
+</plist>

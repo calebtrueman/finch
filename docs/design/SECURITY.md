@@ -27,6 +27,21 @@ SHA-256 during the build. The image includes its source record and MPL 2.0
 licence. A refreshed bundle ships as a system update (finch-update); there is
 no automatic certificate download or revocation fetch.
 
+**trustd (2026-12-27).** A sandbox may refuse a process the bundle and the trust settings, as WebKit's
+profile does for its network process. Security then asks `com.apple.trustd.agent`, or `com.apple.trustd`
+when it runs as root: the names macOS's profiles allow. Finch's trustd (`userland/trustd`) loads the trust
+the process sends (`SecTrustSerialize`'s data with the options and stapled OCSP responses), evaluates it
+with the same Security code and replies with the status, the result and the chain. Exceptions are applied
+by the client, and nothing else of macOS's protocol is spoken: only Security knows it, and
+`userland/Security/SecTrustService.h` describes it. Security asks only when the sandbox refuses the file (`EPERM`) and
+the trust may use the system's roots, those of the trust settings among them; a missing file, or a trust with
+the caller's own roots only, is judged in the process. trustd runs in a sandbox of its own: it reads the bundle and the trust settings, writes
+nothing and has no network, so a revocation check it does has only the responses it was sent. The
+system's instance runs as `nobody`.
+`tools/vm/test-trustd.sh` compares eight trusts judged inside and outside such a sandbox, sends trustd
+requests that make no sense, and loads an HTTPS page in `WKWebView`. CFNetwork's `CFStream` sockets check
+certificates by themselves and still find no roots in such a sandbox.
+
 **Revocation (2026-10-26).** A trust with a revocation policy
 (`SecPolicyCreateRevocation`) checks each certificate of the built chain but
 its anchor (`userland/Security/SecRevocation.c`): by OCSP, first any response

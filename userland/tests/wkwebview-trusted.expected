@@ -1,0 +1,22 @@
+trusted
+ not trusted yet
+  decide: type -1, main frame 1, yes
+  started
+  failed: NSURLErrorDomain -1202
+  asked about the certificate 1, secure only 0, trust 0
+ its name
+  decide: type -1, main frame 1, yes
+  started
+  response 200 text/plain, shown 1
+  committed
+  finished
+  asked about the certificate 1, secure only 1, trust 1
+  hello over http/2
+  h2, secure true
+  fetched 200 3000000, 200 18, 404 13, 204 0
+ not its name
+  decide: type -1, main frame 1, yes
+  started
+  failed: NSURLErrorDomain -1202
+  asked about the certificate 1, secure only 0, trust 0
+done

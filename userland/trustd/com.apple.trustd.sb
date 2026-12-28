@@ -1,0 +1,19 @@
+;;; SPDX-License-Identifier: MIT OR Apache-2.0
+;;;
+;;; trustd's own sandbox (trustd.c): the system's roots, and the trust settings of the user it runs as.
+;;; No network and no writing: it reads certificates that sandboxed processes were sent.
+
+(version 1)
+(deny default)
+(import "system.sb")
+
+(allow mach-bootstrap)
+(allow syscall*)
+(allow mach-register
+       (global-name "com.apple.trustd")
+       (global-name "com.apple.trustd.agent"))
+(allow file-read*
+       (literal "/private/etc/ssl/cert.pem")
+       (subpath (string-append (param "LIBRARY") "/Security/Trust Settings"))
+       (subpath (string-append (param "HOME") "/Library/Security/Trust Settings")))
+(allow file-read-metadata)

@@ -108,7 +108,7 @@ with the domain's port as their bootstrap port.
 what an agent without the key is. So `launchctl bootstrap user/<uid>` refuses such an
 agent. One that names both loads once, in `user/<uid>`, where the graphical login's
 processes find its services too. (macOS loads it in each.) Finch's own agents that a text
-login or a daemon needs as well name both: distnoted, usernotificationcenter, securityagent
+login or a daemon needs as well name both: distnoted, trustd, usernotificationcenter, securityagent
 and openandsavepanel. `launchctl bootstrap gui/<uid>` can still put one there by
 name. `LoginWindow`, `StandardIO` and `System` agents aren't loaded.
 `launchctl managername` reports `Aqua` in a graphical login and `Background` in

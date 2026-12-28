@@ -33,6 +33,9 @@ userland/LaunchDaemons/com.apple.authd.plist /System/Library/Finch/LaunchDaemons
 userland/openandsavepanel/org.finch.openandsavepanel.plist /System/Library/Finch/LaunchAgents/org.finch.openandsavepanel.plist
 userland/openandsavepanel/org.finch.openandsavepanel.root.plist /System/Library/Finch/LaunchDaemons/org.finch.openandsavepanel.root.plist
 userland/distnoted/org.finch.distnoted.plist /System/Library/Finch/LaunchAgents/org.finch.distnoted.plist
+userland/trustd/com.apple.trustd.agent.plist /System/Library/Finch/LaunchAgents/com.apple.trustd.agent.plist
+userland/trustd/com.apple.trustd.plist /System/Library/Finch/LaunchDaemons/com.apple.trustd.plist
+userland/trustd/com.apple.trustd.sb /System/Library/Sandbox/Profiles/com.apple.trustd.sb
 userland/distnoted/org.finch.distnoted.root.plist /System/Library/Finch/LaunchDaemons/org.finch.distnoted.root.plist
 userland/securityagent/org.finch.securityagent.plist /System/Library/Finch/LaunchAgents/org.finch.securityagent.plist
 userland/usernotificationcenter/org.finch.usernotificationcenter.plist /System/Library/Finch/LaunchAgents/org.finch.usernotificationcenter.plist

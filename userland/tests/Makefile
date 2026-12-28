@@ -2727,6 +2727,13 @@ $(OUT)/finch-appkit-flipped-layer-test: appkit-flipped-layer-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework QuartzCore
 
+# trustd, in the VM (tools/vm/test-trustd.sh)
+all: $(OUT)/finch-trustd-test
+$(OUT)/finch-trustd-test: trustd-test.c ../Security/SecTrustService.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -DOS_OBJECT_USE_OBJC=0 -o $@ $< -framework Security -framework CoreFoundation
+	codesign -f -s - $@ 2>/dev/null
+
 $(OUT)/finch-wkwebview-window-test: wkwebview-window-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework WebKit

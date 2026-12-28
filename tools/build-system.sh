@@ -335,6 +335,8 @@ steps=(
     "openandsavepanel|make -s -C userland/openandsavepanel"
     # finch-distnoted: distributed notifications between processes
     "distnoted|make -s -C userland/distnoted"
+    # trustd: certificates judged for processes whose sandbox refuses the system's roots
+    "trustd|make -s -C userland/trustd"
     # finch-securityagent: authorization's password dialog
     "securityagent|make -s -C userland/securityagent"
     # finch-usernotificationcenter: CFUserNotification's alerts

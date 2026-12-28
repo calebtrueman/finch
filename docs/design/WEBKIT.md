@@ -4,8 +4,7 @@ WebKit is the framework that blocks the most apps ([APPS.md](../APPS.md)). Apple
 its source, so Finch builds Apple's: JavaScriptCore, then WebCore and WebKitLegacy, whose
 `WebView` draws a page in the app's own process, and WebKit, whose `WKWebView` draws it in
 others, on Finch's frameworks alone. All of it is in the system's build and works in the VM, with pages from a
-local server and in a window on screen; sites on the internet haven't been tried, and need root certificates in its
-sandbox first ([below](#the-plan)).
+local server and in a window on screen; sites on the internet haven't been tried ([below](#the-plan)).
 
 ## The source
 
@@ -267,6 +266,16 @@ What differs or is missing:
   media (FairPlay keys, camera formats, AirPlay), form fields in PDFs and
   turning captured video.
 
+### What its sandbox refuses
+
+These are refusals that Apple's profiles mean, so nothing is missing for them:
+
+- distributed notifications, in the page, network and GPU processes (the app's process gets them, by the names macOS's
+  profiles allow);
+- the user directory's service (`com.apple.system.opendirectoryd.libinfo`) in the page and GPU processes, unless WebKit
+  hands them an extension for it. The network process may use it;
+- the root certificates' file, in the network process: trustd judges for it.
+
 ### Building it
 
 `userland/WebKit/build.sh`, a step of the system's build, builds WebCore, WebKitLegacy and WebKit with its processes
@@ -299,6 +308,7 @@ follow the theme.
    and one-shot instances, in finch-init and libxpc. Done, also with WebKit in the VM.
 4. **WebKit's own gaps**, then `WKWebView` with a local page. Done, also in the VM and in a window there.
 5. **The network process** over Finch's CFNetwork, for pages from the web. Done with a local server, also in the VM and
-   over TLS. Real sites need the root certificates, whose file the profile refuses: a trustd must give them out, as on macOS.
+   over TLS, with a certificate the app accepts or one under a root the system trusts. The profile refuses the network
+   process the roots, as on macOS, and trustd judges for it ([SECURITY.md](SECURITY.md)).
 6. **The sandbox profiles** in Finch's kernel: done. Then media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
