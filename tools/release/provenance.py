@@ -77,6 +77,8 @@ def checkout(name):
 EXTRA_PATCHES = {
     'dyld': ['tools/dsc/patches'],
     'xnu': ['kernel/patches'],
+    'IOKitUser': ['userland/IOKit/patches'],
+    'IOHIDFamily': ['userland/IOKit/hidlib/patches'],
 }
 # Third-party build tools that edit a checkout (pinned submodules): the files
 # their scripts and patches name may change; their patches needn't all apply
