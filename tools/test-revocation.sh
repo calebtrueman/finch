@@ -27,7 +27,8 @@ openssl ocsp -issuer "${fixture}/root.pem" -cert "${fixture}/revoked.pem" -url h
 make -s -C userland/tests ../../build/userland/finch-security-revocation-test
 R=build/root/System/Library
 mkdir -p "${work}/lib"
-ln -s "${root}/build/root/usr/lib/system/libfinchaccount.dylib" "${work}/lib/"
+ln -s "${root}/build/root/usr/lib/system/libfinchaccount.dylib" "${root}/${R}/Frameworks/OpenGL.framework/Versions/A/Libraries/"*.dylib \
+    "${work}/lib/"
 DYLD_FRAMEWORK_PATH="${R}/Frameworks:${R}/PrivateFrameworks" DYLD_LIBRARY_PATH="${work}/lib" \
     build/userland/finch-security-revocation-test "${fixture}" "${work}/stapled.der" > "${work}/out" || true
 cat "${work}/out"
