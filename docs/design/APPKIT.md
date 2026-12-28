@@ -1044,6 +1044,15 @@ draws (`userland/tests/app-test.c`).
   `NSWindow` answer the dragging destination's methods themselves, as on macOS (no operation,
   prepared, not performed); a drag session only goes to a destination that has an implementation of
   its own.
+- 2026-12-28: windows with tabs show them: a row under the title bar (`FinchTabBar` in `NSWindowTabbing.m`) with
+  a close button on the tab under the pointer, a plus when something answers `newWindowForTab:`, a menu, and
+  accessibility; `toggleTabBar:` shows it for one window. Not yet: dragging tabs, and the tab commands
+  macOS adds to an app's Window menu. Key equivalents with Control and no Command work (Control-Tab). A letter typed in
+  an open menu goes to the item whose title begins so. A field chosen again while it is edited keeps editing, and
+  Return in a field without an action presses the window's default button. A table or collection that
+  outlives its clip view stops watching it (it could crash). `NSWorkspace` answers for Finder with the file viewer, puts a chosen
+  default app first and sets one (`setDefaultApplicationAtURL:…`); every app answers Apple's `activate` event.
+  Tests: `finch-filemanager-test`.
 
 ## 2026-12-28: the title bar
 

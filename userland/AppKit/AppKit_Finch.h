@@ -66,6 +66,10 @@ FINCH_PRIVATE void FinchApplicationWindowOrderedOut(NSWindow *window);
 FINCH_PRIVATE NSDockTile *FinchApplicationDockTile(NSApplication *app);
 /* A window that is closing leaves its tab group (NSWindowTabbing.m). */
 FINCH_PRIVATE void FinchWindowTabWillClose(NSWindow *window);
+FINCH_PRIVATE void FinchWindowTabWillOrderIn(NSWindow *window);
+FINCH_PRIVATE void FinchWindowTabTitleChanged(NSWindow *window);
+enum { FinchTabBarHeight = 28 };
+FINCH_PRIVATE NSView *FinchWindowTabBar(NSWindow *window); /* the row of its tabs, or nil */
 FINCH_PRIVATE void FinchApplicationSetKeyWindow(NSWindow *window);
 FINCH_PRIVATE void FinchApplicationSetMainWindow(NSWindow *window);
 FINCH_PRIVATE NSEvent *FinchEventApplyLocalMonitors(NSEvent *event);
@@ -77,6 +81,7 @@ FINCH_PRIVATE NSWindow *FinchWindowForNumber(NSInteger number);
 enum { FinchEventSubtypeLiveResize = 0x4652 };
 @interface NSWindow (FinchDesktop)
 - (void)_finchPointerLeft;           /* the pointer is over another app's window now (NSWindow.m) */
+- (void)_finchTabBarChanged;
 - (void)_finchTitlebarDoubleClicked; /* (FinchWindowPlacement.m) */
 - (uint32_t)_finchServerNumber;
 - (void)_finchTellResizing;          /* what the window server lets the user drag (FinchWindowResizing.m) */

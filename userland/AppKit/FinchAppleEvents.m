@@ -12,6 +12,7 @@
  * An app's own handler, if it installed one first, stays. Launch Services says in an
  * attribute of its events whether the app is to come to the front.
  */
+#import "AppKit_Finch.h"
 #import "FinchAppleEvents.h"
 #include <dlfcn.h>
 
@@ -55,6 +56,7 @@ file_urls(NSAppleEventDescriptor *event)
         {kCoreEventClass, kAEOpenDocuments, "_finchHandleOpenDocuments:reply:"},
         {kCoreEventClass, kAEPrintDocuments, "_finchHandlePrintDocuments:reply:"},
         {kCoreEventClass, kAEQuitApplication, "_finchHandleQuit:reply:"},
+        {kAEMiscStandards, kAEActivate, "_finchHandleActivate:reply:"},
         {kInternetEventClass, kAEGetURL, "_finchHandleGetURL:reply:"},
     };
     for (size_t i = 0; i < sizeof events / sizeof *events; i++) {
@@ -193,6 +195,13 @@ activate_if_asked(NSAppleEventDescriptor *event)
     } else {
         set_error(reply, errAEEventNotHandled);
     }
+}
+
+/* A script's "activate". */
+- (void)_finchHandleActivate:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
+{
+    FWSActivateApplication(getpid()); /* (its windows come forward with it) */
+    [self activateIgnoringOtherApps:YES];
 }
 
 - (void)_finchHandleQuit:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply

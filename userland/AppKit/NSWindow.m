@@ -104,17 +104,24 @@ accessories_height(NSWindow *w)
     return h;
 }
 
+/* The row of the window's tabs, under all of them (NSWindowTabbing.m). */
+static CGFloat
+tabs_height(NSWindow *w)
+{
+    return bar_height([w styleMask]) && FinchWindowTabBar(w) ? FinchTabBarHeight : 0;
+}
+
 static CGFloat
 visible_chrome_height(NSWindow *w)
 {
-    return bars_height(w) + accessories_height(w);
+    return bars_height(w) + accessories_height(w) + tabs_height(w);
 }
 
 static CGFloat
 chrome_height(NSWindow *w)
 {
     CGFloat t = titlebar_height([w styleMask]);
-    return t ? with_toolbar(w, t) + accessories_height(w) : 0;
+    return t ? with_toolbar(w, t) + accessories_height(w) + tabs_height(w) : 0;
 }
 
 /* The height the window controls are in the middle of: the title bar's, or the whole band a
@@ -1376,6 +1383,7 @@ check_chrome(NSWindow *w, NSRect *last)
     if (unified_toolbar(self))
         [[_toolbar _finchView] setNeedsLayout:YES];
     [_toolbar _finchChanged];
+    FinchWindowTabTitleChanged(self);
 }
 
 /* What a unified toolbar shows of the title, after the items that navigate; nil: nothing. */
@@ -1660,9 +1668,10 @@ check_chrome(NSWindow *w, NSRect *last)
     BOOL shown = t && [_toolbar isVisible];
     if (before < 0)
         before = !titlebar_height(_style) ? 0
-                 : shown ? t
-                 : (_toolbarStyle == NSWindowToolbarStyleUnified || _toolbarStyle == NSWindowToolbarStyleUnifiedCompact)
-                     ? MAX(t, UNIFIED_BAND) : t + FinchToolbarHeight;
+                 : accessories_height(self) + tabs_height(self) +
+                       (shown ? t
+                        : (_toolbarStyle == NSWindowToolbarStyleUnified || _toolbarStyle == NSWindowToolbarStyleUnifiedCompact)
+                            ? MAX(t, UNIFIED_BAND) : t + FinchToolbarHeight);
     CGFloat after = chrome_height(self);
     if (after != before) {
         NSRect f = _frame;
@@ -1685,11 +1694,32 @@ check_chrome(NSWindow *w, NSRect *last)
         [row removeFromSuperview];
     }
     [self _finchUpdateTitlebarView];
+    [self _finchPlaceTabBar];
     [_contentView setFrame:[self _contentFrameInFrameView]];
     [_frameView setNeedsDisplay:YES];
 }
 
-/* The title bar's view, as tall as the title bar, toolbar and accessories, under the toolbar's row. */
+/* The tabs' row is there or gone: the window stays as large as it is and its content gives way. */
+- (void)_finchTabBarChanged
+{
+    [self _finchUpdateTitlebarView];
+    [self _finchPlaceTabBar];
+    [_contentView setFrame:[self _contentFrameInFrameView]];
+    [_frameView setNeedsDisplay:YES];
+    chrome_changed(self);
+}
+
+- (void)_finchPlaceTabBar
+{
+    NSView *bar = FinchWindowTabBar(self);
+    if (!bar || !bar_height(_style))
+        return;
+    [bar setFrame:NSMakeRect(0, _frame.size.height - visible_chrome_height(self), _frame.size.width, FinchTabBarHeight)];
+    [bar setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
+    [_frameView addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+}
+
+/* The title bar's view, as tall as the title bar, toolbar, accessories and tabs, under the toolbar's row. */
 - (void)_finchUpdateTitlebarView
 {
     if (!bar_height(_style)) {
@@ -2191,6 +2221,7 @@ check_chrome(NSWindow *w, NSRect *last)
         [self _finchOcclusionMayHaveChanged];
         return;
     }
+    FinchWindowTabWillOrderIn(self);
     if (![self _finchServerWindow]) {
         _w.visible = YES;  /* no window server: keep the state, for tests */
         [self _finchFindKeyViews];

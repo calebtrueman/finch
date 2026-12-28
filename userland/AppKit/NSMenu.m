@@ -537,6 +537,8 @@ static BOOL
 matches(NSMenuItem *item, NSString *chars, NSEventModifierFlags flags)
 {
     NSString *key = [item keyEquivalent];
+    if ([chars isEqualToString:@"\x19"] && [key isEqualToString:@"\t"]) /* (what Tab gives with Shift) */
+        chars = key;
     return ![item isSeparatorItem] && [key length] && [key isEqualToString:chars] &&
            ([item keyEquivalentModifierMask] & KE_COMPARED) == (flags & KE_COMPARED);
 }

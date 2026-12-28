@@ -321,6 +321,13 @@ apps_with_identifier(NSString *identifier)
     NSMutableArray *a = [NSMutableArray array];
     if (!identifier.length)
         return a;
+    if ([identifier caseInsensitiveCompare:@"com.apple.finder"] == NSOrderedSame) {
+        /* the file viewer, whichever it is: Launch Services knows */
+        static CFArrayRef (*find)(CFStringRef, CFErrorRef *);
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ find = dlsym(RTLD_DEFAULT, "LSCopyApplicationURLsForBundleIdentifier"); });
+        return find ? [(NSArray *)find((CFStringRef)identifier, NULL) autorelease] ?: a : a;
+    }
     NSBundle *main = [NSBundle mainBundle];
     if ([[main bundleIdentifier] caseInsensitiveCompare:identifier] == NSOrderedSame &&
         [[[main bundlePath] pathExtension] isEqualToString:@"app"])
@@ -425,6 +432,42 @@ apps_for_url(NSURL *url, BOOL specific)
         if (app_handles_scheme(app_info(u), scheme))
             [a addObject:u];
     return a;
+}
+
+/* `apps` with the one the user has chosen, if any, first: Launch Services' (LSInfo.m) has that. */
+static NSArray<NSURL *> *
+chosen_first(NSArray<NSURL *> *apps, CFURLRef chosen)
+{
+    NSURL *first = [(NSURL *)chosen autorelease];
+    if (!first)
+        return apps;
+    NSString *path = [[first URLByResolvingSymlinksInPath] path];
+    NSMutableArray *a = [NSMutableArray arrayWithObject:first];
+    for (NSURL *u in apps) {
+        if ([[[u URLByResolvingSymlinksInPath] path] isEqualToString:path])
+            [a replaceObjectAtIndex:0 withObject:u];
+        else
+            [a addObject:u];
+    }
+    return a;
+}
+
+static NSArray<NSURL *> *
+default_first_for_url(NSArray<NSURL *> *apps, NSURL *url)
+{
+    static CFURLRef (*find)(CFURLRef, uint32_t, CFErrorRef *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ find = dlsym(RTLD_DEFAULT, "LSCopyDefaultApplicationURLForURL"); });
+    return find && url ? chosen_first(apps, find((CFURLRef)url, UINT32_MAX /* kLSRolesAll */, NULL)) : apps;
+}
+
+static NSArray<NSURL *> *
+default_first_for_type(NSArray<NSURL *> *apps, UTType *type)
+{
+    static CFURLRef (*find)(CFStringRef, uint32_t, CFErrorRef *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ find = dlsym(RTLD_DEFAULT, "LSCopyDefaultApplicationURLForContentType"); });
+    return find && type ? chosen_first(apps, find((CFStringRef)[type identifier], UINT32_MAX, NULL)) : apps;
 }
 
 static NSError *
@@ -596,6 +639,14 @@ static NSMutableDictionary *launched;  /* pid -> NSRunningApplication, for apps 
 + (NSArray<NSRunningApplication *> *)runningApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier
 {
     NSMutableArray *a = [NSMutableArray array];
+    if ([bundleIdentifier caseInsensitiveCompare:@"com.apple.finder"] == NSOrderedSame) {
+        /* the file viewer, whatever its own identifier is */
+        NSURL *viewer = [[apps_with_identifier(bundleIdentifier) firstObject] URLByResolvingSymlinksInPath];
+        for (NSRunningApplication *r in viewer ? [self _finchAll] : @[])
+            if ([[[r bundleURL] URLByResolvingSymlinksInPath] isEqual:viewer])
+                [a addObject:r];
+        return a;
+    }
     for (NSRunningApplication *r in [self _finchAll])
         if (r->_bundleIdentifier && [r->_bundleIdentifier caseInsensitiveCompare:bundleIdentifier] == NSOrderedSame)
             [a addObject:r];
@@ -1151,44 +1202,50 @@ config_from(NSDictionary *d, NSWorkspaceLaunchOptions options)
     return apps_with_identifier(bundleIdentifier);
 }
 
-- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return [apps_for_url(url, YES) firstObject]; }
-- (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url { return apps_for_url(url, NO); }
-- (NSURL *)URLForApplicationToOpenContentType:(UTType *)contentType { return [apps_for_type(contentType, nil, YES) firstObject]; }
-- (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)contentType { return apps_for_type(contentType, nil, NO); }
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return [default_first_for_url(apps_for_url(url, YES), url) firstObject]; }
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url { return default_first_for_url(apps_for_url(url, NO), url); }
+- (NSURL *)URLForApplicationToOpenContentType:(UTType *)contentType { return [default_first_for_type(apps_for_type(contentType, nil, YES), contentType) firstObject]; }
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)contentType { return default_first_for_type(apps_for_type(contentType, nil, NO), contentType); }
 
+/* Launch Services keeps it: for one item on the item itself, for a type or a scheme in the user's settings. */
 static void
-unsupported(void (^handler)(NSError *))
+set_default(NSURL *app, NSURL *item, NSString *type, NSString *scheme, void (^handler)(NSError *))
 {
-    if (handler) {
-        handler = [[handler copy] autorelease];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            handler([NSError errorWithDomain:NSCocoaErrorDomain code:NSFeatureUnsupportedError userInfo:nil]);
-        });
-    }
+    static int (*set)(CFURLRef, CFURLRef, CFStringRef, CFStringRef);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = dlsym(RTLD_DEFAULT, "_FinchLSSetDefaultApplication"); });
+    int e = !set || !(item || type || scheme) ? -50 /* paramErr */ : set((CFURLRef)app, (CFURLRef)item, (CFStringRef)type, (CFStringRef)scheme);
+    if (!handler)
+        return;
+    NSError *error = nil;
+    if (e)
+        error = [NSError errorWithDomain:e > 0 ? NSPOSIXErrorDomain : NSOSStatusErrorDomain code:e userInfo:item ? @{NSURLErrorKey : item} : nil];
+    handler = [[handler copy] autorelease];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ handler(error); });
 }
 
 - (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentTypeOfFileAtURL:(NSURL *)url
                  completionHandler:(void (^)(NSError *))completionHandler
 {
-    unsupported(completionHandler);
+    set_default(applicationURL, nil, [type_of_url(url) identifier], nil, completionHandler);
 }
 
 - (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenURLsWithScheme:(NSString *)urlScheme
                  completionHandler:(void (^)(NSError *))completionHandler
 {
-    unsupported(completionHandler);
+    set_default(applicationURL, nil, nil, urlScheme, completionHandler);
 }
 
 - (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenFileAtURL:(NSURL *)url
                  completionHandler:(void (^)(NSError *))completionHandler
 {
-    unsupported(completionHandler);
+    set_default(applicationURL, url, nil, nil, completionHandler);
 }
 
 - (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentType:(UTType *)contentType
                  completionHandler:(void (^)(NSError *))completionHandler
 {
-    unsupported(completionHandler);
+    set_default(applicationURL, nil, [contentType identifier], nil, completionHandler);
 }
 
 - (NSString *)fullPathForApplication:(NSString *)appName
@@ -1199,6 +1256,8 @@ unsupported(void (^handler)(NSError *))
         return [[NSFileManager defaultManager] fileExistsAtPath:appName] ? appName : nil;
     NSString *want = [[appName pathExtension] isEqualToString:@"app"] ? appName
                                                                        : [appName stringByAppendingPathExtension:@"app"];
+    if ([want caseInsensitiveCompare:@"Finder.app"] == NSOrderedSame)
+        return [[self URLForApplicationWithBundleIdentifier:@"com.apple.finder"] path];
     for (NSURL *u in all_apps())
         if ([[u lastPathComponent] caseInsensitiveCompare:want] == NSOrderedSame)
             return [u path];

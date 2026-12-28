@@ -585,7 +585,7 @@ take_matching(NSEventMask mask, BOOL dequeue)
     NSEventType type = [event type];
     switch (type) {
     case NSEventTypeKeyDown:
-        if (([event modifierFlags] & NSEventModifierFlagCommand)) {
+        if ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
             if ([[self keyWindow] performKeyEquivalent:event])
                 return;
             if ([_mainMenu performKeyEquivalent:event])
