@@ -2445,7 +2445,8 @@ load_http_once(NSURLRequest *request, NSURL *url, NSHTTPURLResponse **outRespons
     if (current_transaction_metrics) {
         int64_t decodedBytes = rb.download ? MAX((int64_t)0, rb.download->written - rb.download->offset) : (int64_t)[rb.memory length];
         [current_transaction_metrics _finchSetResponseHeaderBytes:in.bytes bodyBytes:responseBodyWireBytes decodedBytes:decodedBytes];
-        if (rb.done || (!rb.chunked && rb.length == 0))
+        /* (a body may end with its stream or connection, rather than by its length) */
+        if (rb.done || (!failure && !rb.failed && !rb.chunked && rb.length <= 0))
             [current_transaction_metrics _finchSetDate:metric_now() field:FinchMetricResponseEnd];
     }
     transfer_use(transfer, -1, NULL);
