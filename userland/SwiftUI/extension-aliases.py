@@ -3,12 +3,15 @@
 """The alias list (ld -alias_list) giving SwiftUI's extensions of SwiftUICore's structs, enums
 and classes Apple's names as well as the Swift compiler's.
     extension-aliases.py OBJECT... > aliases.txt
+    extension-aliases.py --core OBJECT... > core-aliases.txt
 SwiftUICore's types are named in SwiftUI's module (@_originallyDefinedIn). For a member SwiftUI
 adds to one (EnvironmentValues.dismiss), Swift mangles the extension context in
 (_$s7SwiftUI17EnvironmentValuesVAAE7dismiss...), Apple's SwiftUI mostly leaves it out
 (_$s7SwiftUI17EnvironmentValuesV7dismiss...), and apps import that name. Both are exported.
 Protocol extensions (View, Scene) keep the context in Apple's names too. Types within types
 (Text.LineStyle) are treated alike.
+With --core it's the other way round, for the few extensions in SwiftUICore itself whose members
+Apple's names have the context in: those that never were SwiftUI's (CORE).
 """
 import re
 import subprocess
@@ -38,11 +41,20 @@ def identifier_end(name, i):
             return i
 
 
+CORE = re.compile(r"""_\$s7SwiftUI(10EdgeInsetsV(?=5round|7rounded|12approximates)
+    |4TextV(?=_6format(AcA14TimeDataSource|\w*10Foundation0E5Style\w*16AttributedString))
+    |18LocalizedStringKeyV0D13InterpolationV(?=06appendF0_6formatyAA14TimeDataSource))""", re.X)
+
+core = sys.argv[1] == '--core'
 names = set()
-for obj in sys.argv[1:]:
+for obj in sys.argv[1 + core:]:
     out = subprocess.run(['nm', '-gUj', obj], capture_output=True, text=True).stdout
     names.update(out.split())
 for name in sorted(names):
+    if core:
+        if match := CORE.match(name):
+            print(name, match[0] + 'AAE' + name[match.end():])
+        continue
     if not name.startswith(PREFIX):
         continue
     end = identifier_end(name, len(PREFIX))

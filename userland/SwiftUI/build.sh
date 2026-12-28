@@ -126,11 +126,12 @@ core=(); while IFS= read -r o; do core+=("$o"); done < <(objs SwiftUICore COpenS
 # it's linked once with those left open, and again below with an upward link to SwiftUI, so
 # that loading either alone brings the other.
 link_core() {
-    link SwiftUICore 7.4.26 "${core[@]}" "${PKG}/stubs.o" "${PKG}/demangle.o" -- -Wl,-not_for_dyld_shared_cache "$@" \
+    link SwiftUICore 7.4.26 "${core[@]}" "${PKG}/stubs.o" "${PKG}/demangle.o" -- -Wl,-alias_list,"${PKG}/core-aliases.txt" -Wl,-not_for_dyld_shared_cache "$@" \
         -lz -framework AppKit -framework QuartzCore -framework CoreText \
         -framework Combine -framework CoreGraphics -framework Foundation -lc++ \
         -Wl,-reexport_framework,CoreTransferable -Wl,-reexport_framework,DeveloperToolsSupport
 }
+python3 "${HERE}/extension-aliases.py" --core "${core[@]}" > "${PKG}/core-aliases.txt"
 link_core -Wl,-U,'_$s7SwiftUI5SceneMp' -Wl,-U,'_$s7SwiftUI8CommandsMp'
 ui=(); while IFS= read -r o; do ui+=("$o"); done < <(objs SwiftUI)
 # Apple's names for SwiftUI's extensions of SwiftUICore's types, as well (extension-aliases.py)
@@ -138,7 +139,11 @@ python3 "${HERE}/extension-aliases.py" "${ui[@]}" > "${PKG}/extension-aliases.tx
 link SwiftUI 7.4.26 "${ui[@]}" "${PKG}/stubs.o" -- -Wl,-reexport_framework,SwiftUICore -Wl,-alias_list,"${PKG}/extension-aliases.txt" \
     -framework AppKit -framework QuartzCore \
     -framework Combine -framework Foundation
-link_core -Wl,-upward_framework,SwiftUI
+# What Apple has in SwiftUICore and Finch in SwiftUI (canvases, image renderers, content shapes, ...)
+# is found in SwiftUICore too.
+nm -gUj "${FWS}/SwiftUI.framework/SwiftUI" | grep -E '^_\$s7SwiftUI(6CanvasV|13ImageRendererC|4ViewPAAE12contentShape_.*6eoFill|14GeometryEffectPAAE15ignoredByLayout|22_IgnoredByLayoutEffect|5ColorV_6bundle)' \
+    > "${PKG}/core-reexports.txt"
+link_core -Wl,-upward_framework,SwiftUI -Wl,-reexported_symbols_list,"${PKG}/core-reexports.txt"
 
 # Notices for the open code linked in.
 NOTICES="${ROOT}/usr/share/finch/licenses"

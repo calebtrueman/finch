@@ -174,3 +174,11 @@ extension ShapeStyle {
     @inlinable
     public func opacity(_ opacity: Double) -> some ShapeStyle { _OpacityShapeStyle(style: self, opacity: Float(opacity)) }
 }
+
+extension CGPoint {
+    /// Whether a coordinate is negative.
+    @inlinable package var isNegative: Bool { x < 0 || y < 0 }
+
+    /// The point, with 0 for a negative coordinate.
+    @inlinable package var flushingNegatives: CGPoint { CGPoint(x: max(x, 0), y: max(y, 0)) }
+}
