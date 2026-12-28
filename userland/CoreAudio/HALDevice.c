@@ -41,6 +41,7 @@ typedef struct Engine {
     struct Engine *next;
     AudioObjectID device;
     pthread_mutex_t lock;  /* held through a cycle, so that a stopped IOProc has returned */
+    int wanting; /* threads that wait for it */
     pthread_t caller;      /* the thread an IOProc is being called on */
     bool calling;
     Proc *procs;
@@ -94,13 +95,21 @@ engine_of(AudioObjectID device, bool make)
     return e;
 }
 
+static void
+lock(Engine *e)
+{
+    __atomic_add_fetch(&e->wanting, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_lock(&e->lock);
+    __atomic_sub_fetch(&e->wanting, 1, __ATOMIC_ACQ_REL);
+}
+
 /* (An IOProc may stop or change its own device: it's in the lock already.) */
 static bool
 enter(Engine *e)
 {
     if (__atomic_load_n(&e->calling, __ATOMIC_ACQUIRE) && pthread_equal(e->caller, pthread_self()))
         return false;
-    pthread_mutex_lock(&e->lock);
+    lock(e);
     return true;
 }
 
@@ -414,9 +423,17 @@ io_thread(void *arg)
                 next += ceil(late);
                 changed(e, kAudioDeviceProcessorOverload);
             }
+            uint32_t frames = e->frames;
             cycle(e, &t, next);
-            next += e->frames;
+            /* (it took so long that the device had passed where its sound begins) */
+            if (late <= frames && e->shared && e->outs && sample_at(&t, mach_absolute_time()) > next + frames + e->shared->safetyOut)
+                changed(e, kAudioDeviceProcessorOverload);
+            next += frames;
             pthread_mutex_unlock(&e->lock);
+            /* A mutex goes to whoever asks first: when each cycle is late, this thread would always be the first, and
+             * one that wants to stop the device would wait for ever. */
+            for (int n = 0; n < 100 && __atomic_load_n(&e->wanting, __ATOMIC_ACQUIRE); n++)
+                usleep(50);
         }
     }
     return NULL;
@@ -805,7 +822,7 @@ HALDeviceChanged(AudioObjectID device, AudioObjectPropertySelector selector)
     Engine *e = engine_of(device, false);
     if (!e || (selector != kAudioDevicePropertyStreams && selector != kAudioDevicePropertyDeviceIsAlive))
         return;
-    pthread_mutex_lock(&e->lock);
+    lock(e);
     if (e->active)
         e->reopen = true; /* (a device that's gone can't be opened, and the thread stops) */
     else
@@ -820,7 +837,7 @@ HALServerDied(void)
     Engine *all = engines;
     pthread_mutex_unlock(&engines_lock);
     for (Engine *e = all; e; e = e->next) {
-        pthread_mutex_lock(&e->lock);
+        lock(e);
         if (e->active)
             e->reopen = true;
         else

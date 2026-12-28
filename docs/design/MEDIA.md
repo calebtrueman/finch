@@ -48,7 +48,9 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
 - AudioToolbox: format properties and audio files (WAVE, AIFF/AIFC, CAF and
   NeXT/Sun). `AudioConverter` handles packed and unpacked integer PCM, float
   PCM, both byte orders, planar channels, channel maps and G.711 A-law/mu-law.
-  Callback conversion can change sample rates with Finch's own filter. Output
+  Callback conversion can change sample rates with Finch's own filter. It asks for
+  the input of a whole request at once (4096 frames at most, as macOS's does), and filters are kept
+  for the next converter between the same rates, so that none is worked out in a device's cycle. Output
   is stable across callback chunk sizes and resets; filtering passes DC, tone
   and alias-rejection checks. Its samples are not bit-for-bit copies of Apple's
   filter, and fractional-duration output may differ by one frame.

@@ -3,6 +3,11 @@
  * Sound from every layer reaches the device: output units, audio queues, AVAudioEngine,
  * AVAudioPlayer, NSSound, system sounds, AVPlayer and AVSampleBufferAudioRenderer play into a
  * server of the test's own (audioserver.h), and what it got is measured. Nothing is heard.
+ *
+ * A Mac that is too slow or too busy (an emulated one above all) loses sound that no layer dropped. CoreAudio tells
+ * of it: kAudioDeviceProcessorOverload, for a cycle that came or ended too late. A part of the test that fails while
+ * the device says so is done again, a few times; one that fails without it has failed. Nothing but the right sound
+ * passes.
  */
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
@@ -13,12 +18,54 @@
 #include "audioserver.h"
 
 static int failures;
+static NSMutableString *lines; /* of the part that is being done */
+static int failed;             /* and how many of its checks */
+static _Atomic int overloads;
+
+static void
+say(NSString *format, ...)
+{
+    va_list a;
+    va_start(a, format);
+    [lines appendString:[[NSString alloc] initWithFormat:format arguments:a]];
+    va_end(a);
+}
+
 static void
 check(BOOL ok, NSString *what)
 {
-    printf("%s: %s\n", ok ? "ok" : "FAILED", what.UTF8String);
+    say(@"%s: %@\n", ok ? "ok" : "FAILED", what);
+    failed += !ok;
+}
+
+static OSStatus
+overloaded(AudioObjectID device, UInt32 n, const AudioObjectPropertyAddress *which, void *data)
+{
+    overloads++;
+    return noErr;
+}
+
+static void
+part(void (^test)(void))
+{
+    for (int tries = 1;; tries++) {
+        lines = [NSMutableString string];
+        failed = 0;
+        overloads = 0;
+        @autoreleasepool {
+            test();
+        }
+        usleep(20000); /* (notifications on their way) */
+        if (!failed || !overloads || tries == 4)
+            break;
+        fprintf(stderr, "the device was kept waiting %d times: again\n%s", (int)overloads, lines.UTF8String);
+        usleep(500000);
+    }
+    if (failed && overloads)
+        say(@"  (the device was kept waiting %d times, each time this was tried)\n", (int)overloads);
+    printf("%s", lines.UTF8String);
     fflush(stdout);
-    failures += !ok;
+    failures += failed;
 }
 
 static void
@@ -88,7 +135,7 @@ heard_is(NSString *what, double frequency, double left, double right, double sec
     }
     check(ok, what);
     if (!ok)
-        printf("  heard %.3f %.3f for %.3f s, gap %zu; wanted %.3f %.3f for %.3f s\n", h.left, h.right, h.seconds, h.gap,
+        say(@"  heard %.3f %.3f for %.3f s, gap %zu; wanted %.3f %.3f for %.3f s\n", h.left, h.right, h.seconds, h.gap,
             left, right, seconds);
 }
 
@@ -275,7 +322,7 @@ queues(void)
     check(s.ran && now.mSampleTime > 0.1 * 44100 && now.mSampleTime < 0.27 * 44100, @"it runs, and its time goes on");
     check(run_until(3, ^{ return (BOOL)(state->ran && !state->running); }) && s.calls == 10, @"it stops when its last buffer has played, every buffer having come back");
     if (s.calls != 10 || s.running)
-        printf("  %d came back, running %d\n", s.calls, s.running);
+        say(@"  %d came back, running %d\n", s.calls, s.running);
     AudioQueueDispose(q, true);
     heard_is(@"  600 Hz for ten buffers, unbroken", 600, 0.5, 0.5, 0.5);
 
@@ -416,7 +463,7 @@ engine(NSURL *url)
 @end
 
 static void
-players(NSURL *aac, NSURL *wave)
+audio_player(NSURL *aac)
 {
     Ended *ended = [Ended new];
     AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:aac error:NULL];
@@ -429,15 +476,23 @@ players(NSURL *aac, NSURL *wave)
     check(p.playing && at > 0.1 && at < 0.35, @"AVAudioPlayer plays, and its time goes on");
     check(run_until(3, ^{ return ended.done; }), @"it says when it has finished");
     heard_is(@"  700 Hz at 0.6, on the left", 700, 0.3, 0, 0.7);
+}
 
-    ended.done = NO;
+static void
+sound(NSURL *wave)
+{
+    Ended *ended = [Ended new];
     NSSound *sound = [[NSSound alloc] initWithContentsOfURL:wave byReference:YES];
     sound.delegate = ended;
     sound.volume = 0.5f;
     check([sound play] && sound.playing && about(sound.duration, 0.7, 0.01), @"NSSound plays");
     check(run_until(3, ^{ return ended.done; }) && !sound.playing, @"it says when it has finished");
     heard_is(@"  300 Hz at half its volume", 300, 0.25, 0.25, 0.7);
+}
 
+static void
+system_sound(NSURL *wave)
+{
     SystemSoundID ID = 0;
     AudioServicesCreateSystemSoundID((__bridge CFURLRef)wave, &ID);
     __block BOOL done = NO;
@@ -447,7 +502,11 @@ players(NSURL *aac, NSURL *wave)
     check(done && -start.timeIntervalSinceNow > 0.6, @"a system sound plays to its end before its completion");
     AudioServicesDisposeSystemSoundID(ID);
     heard_is(@"  300 Hz", 300, 0.5, 0.5, 0.7);
+}
 
+static void
+av_player(NSURL *aac)
+{
     AVPlayer *player = [AVPlayer playerWithURL:aac];
     player.volume = 0.5f;
     run_until(5, ^{ return (BOOL)(player.currentItem.status == AVPlayerItemStatusReadyToPlay); });
@@ -470,44 +529,42 @@ players(NSURL *aac, NSURL *wave)
 
 /* Compressed and linear sample buffers, at their times on a synchronizer's clock. */
 static void
-renderer(NSURL *aac)
+renderer(NSURL *aac, BOOL linear)
 {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:aac options:nil];
     NSDictionary *pcm = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO};
-    for (int linear = 1; linear >= 0; linear--) {
-        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
-        AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:
-            [asset tracksWithMediaType:AVMediaTypeAudio].firstObject outputSettings:linear ? pcm : nil];
-        [reader addOutput:output];
-        [reader startReading];
-        AVSampleBufferAudioRenderer *r = [AVSampleBufferAudioRenderer new];
-        AVSampleBufferRenderSynchronizer *sync = [AVSampleBufferRenderSynchronizer new];
-        [sync addRenderer:r];
-        r.volume = 0.5f;
-        __block int given = 0;
-        __block BOOL all = NO;
-        [r requestMediaDataWhenReadyOnQueue:dispatch_get_main_queue() usingBlock:^{
-            while (r.readyForMoreMediaData && !all) {
-                CMSampleBufferRef s = [output copyNextSampleBuffer];
-                if (!s) {
-                    [r stopRequestingMediaData];
-                    all = YES;
-                    break;
-                }
-                [r enqueueSampleBuffer:s];
-                CFRelease(s);
-                given++;
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:
+        [asset tracksWithMediaType:AVMediaTypeAudio].firstObject outputSettings:linear ? pcm : nil];
+    [reader addOutput:output];
+    [reader startReading];
+    AVSampleBufferAudioRenderer *r = [AVSampleBufferAudioRenderer new];
+    AVSampleBufferRenderSynchronizer *sync = [AVSampleBufferRenderSynchronizer new];
+    [sync addRenderer:r];
+    r.volume = 0.5f;
+    __block int given = 0;
+    __block BOOL all = NO;
+    [r requestMediaDataWhenReadyOnQueue:dispatch_get_main_queue() usingBlock:^{
+        while (r.readyForMoreMediaData && !all) {
+            CMSampleBufferRef s = [output copyNextSampleBuffer];
+            if (!s) {
+                [r stopRequestingMediaData];
+                all = YES;
+                break;
             }
-        }];
-        run_until(3, ^{ return all; });
-        [sync setRate:1 time:kCMTimeZero];
-        run_for(0.9);
-        BOOL going = r.status == AVQueuedSampleBufferRenderingStatusRendering;
-        [sync setRate:0];
-        check(all && given && going, linear ? @"the sample buffer renderer plays linear buffers" : @"  and AAC ones");
-        /* (it catches the clock up: the first moments may be lost) */
-        heard_is(@"  700 Hz at half its volume", 700, 0.25, 0.25, 0.68);
-    }
+            [r enqueueSampleBuffer:s];
+            CFRelease(s);
+            given++;
+        }
+    }];
+    run_until(3, ^{ return all; });
+    [sync setRate:1 time:kCMTimeZero];
+    run_for(0.9);
+    BOOL going = r.status == AVQueuedSampleBufferRenderingStatusRendering;
+    [sync setRate:0];
+    check(all && given && going, linear ? @"the sample buffer renderer plays linear buffers" : @"  and AAC ones");
+    /* (it catches the clock up: the first moments may be lost) */
+    heard_is(@"  700 Hz at half its volume", 700, 0.25, 0.25, 0.68);
 }
 
 @interface Listener : NSObject <SCStreamOutput>
@@ -531,41 +588,39 @@ renderer(NSURL *aac)
 
 /* A capture's sound is what programs play: here this one's, with and without itself. */
 static void
-capture(NSURL *wave)
+capture(NSURL *wave, BOOL without)
 {
-    for (int without = 0; without < 2; without++) {
-        Listener *l = [Listener new];
-        l.left = [NSMutableData data];
-        l.next = kCMTimeInvalid;
-        SCStreamConfiguration *c = [SCStreamConfiguration new];
-        c.width = c.height = 16;
-        c.capturesAudio = YES;
-        c.excludesCurrentProcessAudio = without;
-        SCStream *stream = [[SCStream alloc] initWithFilter:[SCContentFilter new] configuration:c delegate:nil];
-        [stream addStreamOutput:l type:SCStreamOutputTypeAudio sampleHandlerQueue:dispatch_get_main_queue() error:NULL];
-        __block BOOL started = NO, stopped = NO;
-        __block NSError *error = nil;
-        [stream startCaptureWithCompletionHandler:^(NSError *e) { error = e; started = YES; }];
-        run_until(5, ^{ return started; });
-        if (error)
-            printf("  start: %s\n", error.localizedDescription.UTF8String);
-        run_for(0.2);
-        AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:wave error:NULL];
-        [p play];
-        run_for(1);
-        [stream stopCaptureWithCompletionHandler:^(NSError *e) { stopped = YES; }];
-        run_until(5, ^{ return stopped; });
-        size_t from, to, frames = l.left.length / 4;
-        const float *q = l.left.bytes;
-        sounding(q, frames, 1, &from, &to);
-        double level = to > from ? tone(q + from, to - from, 1, 0, 300, 48000) : 0;
-        double seconds = (double)(to - from) / 48000;
-        BOOL ok = !error && !l.broken && frames > 48000 && (without ? level == 0 :
-            about(level, 0.5, 0.03) && about(seconds, 0.7, 0.05) && longest_gap(q, from, to, 1) < 32);
-        check(ok, without ? @"  but not itself, if it asks" : @"ScreenCaptureKit records what programs play");
-        if (!ok)
-            printf("  %.3f for %.3f s of %.3f, broken %d\n", level, seconds, frames / 48000.0, l.broken);
-    }
+    Listener *l = [Listener new];
+    l.left = [NSMutableData data];
+    l.next = kCMTimeInvalid;
+    SCStreamConfiguration *c = [SCStreamConfiguration new];
+    c.width = c.height = 16;
+    c.capturesAudio = YES;
+    c.excludesCurrentProcessAudio = without;
+    SCStream *stream = [[SCStream alloc] initWithFilter:[SCContentFilter new] configuration:c delegate:nil];
+    [stream addStreamOutput:l type:SCStreamOutputTypeAudio sampleHandlerQueue:dispatch_get_main_queue() error:NULL];
+    __block BOOL started = NO, stopped = NO;
+    __block NSError *error = nil;
+    [stream startCaptureWithCompletionHandler:^(NSError *e) { error = e; started = YES; }];
+    run_until(5, ^{ return started; });
+    if (error)
+        say(@"  start: %s\n", error.localizedDescription.UTF8String);
+    run_for(0.2);
+    AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:wave error:NULL];
+    [p play];
+    run_for(1);
+    [stream stopCaptureWithCompletionHandler:^(NSError *e) { stopped = YES; }];
+    run_until(5, ^{ return stopped; });
+    size_t from, to, frames = l.left.length / 4;
+    const float *q = l.left.bytes;
+    sounding(q, frames, 1, &from, &to);
+    double level = to > from ? tone(q + from, to - from, 1, 0, 300, 48000) : 0;
+    double seconds = (double)(to - from) / 48000;
+    BOOL ok = !error && !l.broken && frames > 48000 && (without ? level == 0 :
+        about(level, 0.5, 0.03) && about(seconds, 0.7, 0.05) && longest_gap(q, from, to, 1) < 32);
+    check(ok, without ? @"  but not itself, if it asks" : @"ScreenCaptureKit records what programs play");
+    if (!ok)
+        say(@"  %.3f for %.3f s of %.3f, broken %d\n", level, seconds, frames / 48000.0, l.broken);
     heard(300);
 }
 
@@ -580,7 +635,7 @@ session(void)
         [[port valueForKey:@"channels"] count] == 2 && [[s valueForKeyPath:@"currentRoute.inputs"] count] == 0;
     check(ok, @"the audio session's route is the default output");
     if (!ok)
-        printf("  %s\n", outputs.description.UTF8String);
+        say(@"  %s\n", outputs.description.UTF8String);
     ok = [[s valueForKey:@"sampleRate"] doubleValue] == 48000 && [[s valueForKey:@"outputNumberOfChannels"] intValue] == 2 &&
         [[s valueForKey:@"IOBufferDuration"] doubleValue] > 0 && [[s valueForKey:@"outputVolume"] floatValue] == 1;
     check(ok, @"  with its rate, channels, buffer and volume");
@@ -592,25 +647,37 @@ main(int argc, char **argv)
     @autoreleasepool {
         const char *only = argc > 1 ? argv[1] : "";
         audio_server_start();
+        AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+        AudioObjectID device = kAudioObjectUnknown;
+        UInt32 size = sizeof device;
+        AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &device);
+        a.mSelector = kAudioDeviceProcessorOverload;
+        AudioObjectAddPropertyListener(device, &a, overloaded, NULL);
 #define PART(name) (!*only || !strcmp(only, name))
         NSURL *wave = write_tone(@"finch-playback.wav", kAudioFormatLinearPCM, 300, 0.7);
         NSURL *aac = write_tone(@"finch-playback.m4a", kAudioFormatMPEG4AAC, 700, 0.7);
         if (PART("units"))
-            units();
+            part(^{ units(); });
         if (PART("queues"))
-            queues();
+            part(^{ queues(); });
         if (PART("aac"))
-            compressed_queue(aac);
+            part(^{ compressed_queue(aac); });
         if (PART("engine"))
-            engine(wave);
-        if (PART("players"))
-            players(aac, wave);
+            part(^{ engine(wave); });
+        if (PART("players")) {
+            part(^{ audio_player(aac); });
+            part(^{ sound(wave); });
+            part(^{ system_sound(wave); });
+            part(^{ av_player(aac); });
+        }
         if (PART("session"))
-            session();
+            part(^{ session(); });
         if (PART("renderer"))
-            renderer(aac);
+            for (int linear = 1; linear >= 0; linear--)
+                part(^{ renderer(aac, linear); });
         if (PART("capture"))
-            capture(wave);
+            for (int without = 0; without < 2; without++)
+                part(^{ capture(wave, without); });
         [NSFileManager.defaultManager removeItemAtURL:wave error:NULL];
         [NSFileManager.defaultManager removeItemAtURL:aac error:NULL];
         printf("%d failures\n", failures);

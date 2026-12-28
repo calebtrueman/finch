@@ -46,7 +46,10 @@ the same timeline: a sample time, the host time it happened at, and the length o
 - The server's thread for the device wakes every 256 frames, adds up all rings for the next
   256, applies volume and mute with a ramp, and hands the result to the driver.
 - The safety offset is 512 frames. A program that is late gets a hole, not a stall, and
-  hears `kAudioDeviceProcessorOverload`. The server never waits for a program.
+  hears `kAudioDeviceProcessorOverload`, also for a cycle that began in time and took too long.
+  The server never waits for a program.
+- The IO thread lets others at the device between two cycles, so that one whose cycles are all
+  late can still be stopped.
 - A program can write anything in its ring. The server keeps its own copy of each layout and
   masks every position, so that a bad one is only bad sound.
 - When nothing plays, neither side wakes.
@@ -100,3 +103,7 @@ system sounds, AVPlayer, the sample buffer renderer and a screen capture, and me
 under a private name, and checks what reached the file. Nothing is played and macOS's audio server
 isn't involved. For the same reason, what Finch's devices answer is written from the SDK's headers
 and isn't compared with a Mac's devices.
+
+A part of the playback test that fails while the device reports overloads is tried again, up to four
+times: a slow or busy machine (an emulated one) loses sound that no layer dropped. A failure without
+an overload counts at once, and nothing but the right sound passes.

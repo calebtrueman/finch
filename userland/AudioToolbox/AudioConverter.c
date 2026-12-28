@@ -20,9 +20,9 @@ struct OpaqueAudioConverter {
     Boolean hasDitherDepth, unbuffered;
     Float64 initialPhase;
     UInt32 srcRadius, srcTaps;
-    Float64 *srcFilter;
+    const Float64 *srcFilter; /* a row of weights for each phase */
     Boolean sharedSrcFilter;
-    Float64 *srcSamples;
+    Float64 *srcSamples; /* SRC_QUEUE_FRAMES for each channel */
     Float64 *ditherError;
     UInt32 srcFrames;
     UInt64 srcBaseFrame, srcTotalFrames, srcOutputFrame;
@@ -32,12 +32,20 @@ struct OpaqueAudioConverter {
 };
 
 #define SRC_PHASES 1024
-#define SRC_QUEUE_FRAMES 384
-#define SRC_CALLBACK_FRAMES 256
 #define SRC_MAX_RADIUS 64
+#define SRC_CALLBACK_FRAMES 4096 /* the most asked for at once, as macOS's */
+#define SRC_QUEUE_FRAMES (SRC_CALLBACK_FRAMES + 4 * SRC_MAX_RADIUS)
 
-static pthread_mutex_t prepared_filter_lock = PTHREAD_MUTEX_INITIALIZER;
-static Float64 *prepared_44k1_to_48k_filter;
+/* Filters that were worked out are kept for the next converter between the same rates: a program may make one where
+ * it has no time to wait, as in a device's callback. */
+#define SRC_KEPT_FILTERS 8
+typedef struct {
+    UInt32 radius;
+    Float64 cutoff;
+    const Float64 *weights;
+} KeptFilter;
+static pthread_mutex_t kept_filters_lock = PTHREAD_MUTEX_INITIALIZER;
+static KeptFilter kept_filters[SRC_KEPT_FILTERS];
 static OSStatus prepare_common_filter(void);
 
 void
@@ -116,34 +124,48 @@ sinc(Float64 x)
     return sin(M_PI * x) / (M_PI * x);
 }
 
+static const Float64 *
+kept_filter(UInt32 radius, Float64 cutoff)
+{
+    const Float64 *found = NULL;
+    pthread_mutex_lock(&kept_filters_lock);
+    for (int i = 0; i < SRC_KEPT_FILTERS && !found; i++)
+        if (kept_filters[i].weights && kept_filters[i].radius == radius && kept_filters[i].cutoff == cutoff)
+            found = kept_filters[i].weights;
+    pthread_mutex_unlock(&kept_filters_lock);
+    return found;
+}
+
+/* Whether it's kept from now on; else it's the converter's own. */
+static bool
+keep_filter(UInt32 radius, Float64 cutoff, const Float64 *weights)
+{
+    bool kept = false;
+    pthread_mutex_lock(&kept_filters_lock);
+    for (int i = 0; i < SRC_KEPT_FILTERS && !kept; i++) {
+        if (!kept_filters[i].weights) {
+            kept_filters[i] = (KeptFilter){radius, cutoff, weights};
+            kept = true;
+        } else if (kept_filters[i].radius == radius && kept_filters[i].cutoff == cutoff) {
+            break; /* (another thread was first) */
+        }
+    }
+    pthread_mutex_unlock(&kept_filters_lock);
+    return kept;
+}
+
 static OSStatus
 build_src_filter(AudioConverterRef c)
 {
     if (c->input.mSampleRate == c->output.mSampleRate ||
         c->complexity == kAudioConverterSampleRateConverterComplexity_Linear) {
         if (!c->sharedSrcFilter)
-            free(c->srcFilter);
+            free((void *)c->srcFilter);
         c->srcFilter = NULL;
         c->sharedSrcFilter = false;
         c->srcRadius = 1;
         c->srcTaps = 2;
         return noErr;
-    }
-    if (c->input.mSampleRate == 44100.0 && c->output.mSampleRate == 48000.0 &&
-        c->complexity == kAudioConverterSampleRateConverterComplexity_Normal &&
-        c->quality == kAudioConverterQuality_Medium) {
-        pthread_mutex_lock(&prepared_filter_lock);
-        Float64 *prepared = prepared_44k1_to_48k_filter;
-        pthread_mutex_unlock(&prepared_filter_lock);
-        if (prepared) {
-            if (!c->sharedSrcFilter)
-                free(c->srcFilter);
-            c->srcFilter = prepared;
-            c->sharedSrcFilter = true;
-            c->srcRadius = 32;
-            c->srcTaps = 64;
-            return noErr;
-        }
     }
     UInt32 radius = c->complexity == kAudioConverterSampleRateConverterComplexity_Mastering ? SRC_MAX_RADIUS :
         c->quality >= kAudioConverterQuality_Max ? SRC_MAX_RADIUS :
@@ -151,13 +173,21 @@ build_src_filter(AudioConverterRef c)
         c->quality >= kAudioConverterQuality_Medium ? 32 :
         c->quality >= kAudioConverterQuality_Low ? 24 : 16;
     UInt32 taps = radius * 2;
-    if ((uint64_t)(SRC_PHASES + 1) * taps > SIZE_MAX / sizeof(Float64))
-        return -108;
+    Float64 ratio = c->output.mSampleRate / c->input.mSampleRate;
+    Float64 cutoff = 0.475 * fmin(1.0, ratio);
+    const Float64 *kept = kept_filter(radius, cutoff);
+    if (kept) {
+        if (!c->sharedSrcFilter)
+            free((void *)c->srcFilter);
+        c->srcFilter = kept;
+        c->sharedSrcFilter = true;
+        c->srcRadius = radius;
+        c->srcTaps = taps;
+        return noErr;
+    }
     Float64 *filter = malloc((size_t)(SRC_PHASES + 1) * taps * sizeof(*filter));
     if (!filter)
         return -108;
-    Float64 ratio = c->output.mSampleRate / c->input.mSampleRate;
-    Float64 cutoff = 0.475 * fmin(1.0, ratio);
     for (UInt32 phase = 0; phase <= SRC_PHASES; phase++) {
         Float64 fraction = (Float64)phase / SRC_PHASES;
         Float64 sum = 0;
@@ -177,9 +207,9 @@ build_src_filter(AudioConverterRef c)
                 filter[(size_t)phase * taps + tap] /= sum;
     }
     if (!c->sharedSrcFilter)
-        free(c->srcFilter);
+        free((void *)c->srcFilter);
     c->srcFilter = filter;
-    c->sharedSrcFilter = false;
+    c->sharedSrcFilter = keep_filter(radius, cutoff, filter);
     c->srcRadius = radius;
     c->srcTaps = taps;
     return noErr;
@@ -188,35 +218,15 @@ build_src_filter(AudioConverterRef c)
 static OSStatus
 prepare_common_filter(void)
 {
-    pthread_mutex_lock(&prepared_filter_lock);
-    Boolean alreadyPrepared = prepared_44k1_to_48k_filter != NULL;
-    pthread_mutex_unlock(&prepared_filter_lock);
-    if (alreadyPrepared)
-        return noErr;
-
     AudioStreamBasicDescription input = {44100.0, kAudioFormatLinearPCM,
         kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
     AudioStreamBasicDescription output = input;
     output.mSampleRate = 48000.0;
     AudioConverterRef converter = NULL;
     OSStatus status = AudioConverterNew(&input, &output, &converter);
-    if (status)
-        return status;
-
-    Float64 *filter = converter->srcFilter;
-    converter->srcFilter = NULL;
-    AudioConverterDispose(converter);
-    if (!filter)
-        return kAudioConverterErr_FormatNotSupported;
-
-    pthread_mutex_lock(&prepared_filter_lock);
-    if (!prepared_44k1_to_48k_filter) {
-        prepared_44k1_to_48k_filter = filter;
-        filter = NULL;
-    }
-    pthread_mutex_unlock(&prepared_filter_lock);
-    free(filter);
-    return noErr;
+    if (!status)
+        AudioConverterDispose(converter);
+    return status;
 }
 
 OSStatus
@@ -327,7 +337,7 @@ AudioConverterDispose(AudioConverterRef c)
     free(c->outputList);
     free(c->srcSamples);
     if (!c->sharedSrcFilter)
-        free(c->srcFilter);
+        free((void *)c->srcFilter);
     free(c->ditherError);
     free(c->map);
     free(c);
@@ -745,7 +755,7 @@ src_sample(AudioConverterRef c, SInt64 frame, UInt32 channel)
     UInt64 offset = (UInt64)frame - c->srcBaseFrame;
     if (offset >= c->srcFrames)
         return 0;
-    return c->srcSamples[(size_t)offset * c->input.mChannelsPerFrame + channel];
+    return c->srcSamples[(size_t)channel * SRC_QUEUE_FRAMES + offset];
 }
 
 static void
@@ -757,18 +767,19 @@ src_compact_to(AudioConverterRef c, UInt64 first)
     if (drop > c->srcFrames)
         drop = c->srcFrames;
     c->srcFrames -= (UInt32)drop;
-    if (c->srcFrames)
-        memmove(c->srcSamples, c->srcSamples + (size_t)drop * c->input.mChannelsPerFrame,
-            (size_t)c->srcFrames * c->input.mChannelsPerFrame * sizeof(*c->srcSamples));
+    for (UInt32 channel = 0; c->srcFrames && drop && channel < c->input.mChannelsPerFrame; channel++) {
+        Float64 *samples = c->srcSamples + (size_t)channel * SRC_QUEUE_FRAMES;
+        memmove(samples, samples + drop, c->srcFrames * sizeof(*samples));
+    }
     c->srcBaseFrame += drop;
     if (!c->srcFrames && c->srcBaseFrame < first)
         c->srcBaseFrame = first;
 }
 
 static bool
-src_position(AudioConverterRef c, UInt64 *center, Float64 *fraction)
+src_position(AudioConverterRef c, UInt64 output, UInt64 *center, Float64 *fraction)
 {
-    long double position = c->initialPhase + (long double)c->srcOutputFrame *
+    long double position = c->initialPhase + (long double)output *
         c->input.mSampleRate / c->output.mSampleRate;
     if (!isfinite((double)position) || position < 0 || position > (long double)INT64_MAX - SRC_MAX_RADIUS)
         return false;
@@ -791,7 +802,7 @@ src_append(AudioConverterRef c, UInt32 frames)
 {
     UInt64 center;
     Float64 fraction;
-    if (!src_position(c, &center, &fraction))
+    if (!src_position(c, c->srcOutputFrame, &center, &fraction))
         return kAudioConverterErr_InvalidInputSize;
     (void)fraction;
     UInt64 first = center > c->srcRadius ? center - c->srcRadius : 0;
@@ -810,7 +821,7 @@ src_append(AudioConverterRef c, UInt32 frames)
             const UInt8 *data = c->inputList->mBuffers[planar(&c->input) ? channel : 0].mData;
             data += (size_t)frame * c->input.mBytesPerFrame +
                 (planar(&c->input) ? 0 : channel * sample_bytes(&c->input));
-            c->srcSamples[(size_t)c->srcFrames * c->input.mChannelsPerFrame + channel] =
+            c->srcSamples[(size_t)channel * SRC_QUEUE_FRAMES + c->srcFrames] =
                 read_sample(&c->input, data);
         }
         c->srcFrames++;
@@ -818,11 +829,43 @@ src_append(AudioConverterRef c, UInt32 frames)
     return noErr;
 }
 
+/* (Four at a time: there are a multiple of 16 taps.) */
+typedef Float64 Four __attribute__((ext_vector_type(4), aligned(8)));
+
+static Float64
+weighed(const Float64 *samples, const Float64 *weights, UInt32 taps)
+{
+    Four a = 0, b = 0;
+    for (UInt32 tap = 0; tap < taps; tap += 8) {
+        a += *(const Four *)(samples + tap) * *(const Four *)(weights + tap);
+        b += *(const Four *)(samples + tap + 4) * *(const Four *)(weights + tap + 4);
+    }
+    a += b;
+    return (a.x + a.y) + (a.z + a.w);
+}
+
+/* A phase's weights, between two rows of the filter. */
+static void
+blended(Float64 *weights, const Float64 *first, UInt32 taps, Float64 blend)
+{
+    const Float64 *second = first + taps;
+    for (UInt32 tap = 0; tap < taps; tap += 4) {
+        Four a = *(const Four *)(first + tap), b = *(const Four *)(second + tap);
+        *(Four *)(weights + tap) = a + (b - a) * (Four)blend;
+    }
+}
+
 static void
 src_output_frame(AudioConverterRef c, AudioBufferList *output, UInt32 frame, UInt64 center, Float64 fraction)
 {
     UInt32 phase = (UInt32)(fraction * SRC_PHASES);
     Float64 blend = fraction * SRC_PHASES - phase;
+    Float64 weights[2 * SRC_MAX_RADIUS];
+    UInt64 start = center + 1 - c->srcRadius; /* the first tap's frame */
+    bool whole = center + 1 >= c->srcRadius && start >= c->srcBaseFrame &&
+        start - c->srcBaseFrame + c->srcTaps <= c->srcFrames && start + c->srcTaps <= c->srcTotalFrames;
+    if (c->srcFilter)
+        blended(weights, c->srcFilter + (size_t)phase * c->srcTaps, c->srcTaps, blend);
     for (UInt32 channel = 0; channel < c->output.mChannelsPerFrame; channel++) {
         Float64 sample = 0;
         SInt32 from = c->map[channel];
@@ -831,13 +874,13 @@ src_output_frame(AudioConverterRef c, AudioBufferList *output, UInt32 frame, UIn
                 Float64 a = src_sample(c, (SInt64)center, (UInt32)from);
                 Float64 b = src_sample(c, (SInt64)center + 1, (UInt32)from);
                 sample = a + (b - a) * fraction;
-            } else {
+            } else if (whole) { /* (each row's weights come to 1) */
+                sample = weighed(c->srcSamples + (size_t)from * SRC_QUEUE_FRAMES + (start - c->srcBaseFrame), weights, c->srcTaps);
+            } else { /* at the sound's start and end: of what there is */
                 Float64 weightSum = 0;
-                const Float64 *first = c->srcFilter + (size_t)phase * c->srcTaps;
-                const Float64 *second = first + c->srcTaps;
                 for (UInt32 tap = 0; tap < c->srcTaps; tap++) {
                     SInt64 index = (SInt64)center + (SInt64)tap - (SInt64)c->srcRadius + 1;
-                    Float64 weight = first[tap] + (second[tap] - first[tap]) * blend;
+                    Float64 weight = weights[tap];
                     if (index >= 0 && (UInt64)index < c->srcTotalFrames &&
                         (UInt64)index >= c->srcBaseFrame && (UInt64)index - c->srcBaseFrame < c->srcFrames) {
                         sample += src_sample(c, index, (UInt32)from) * weight;
@@ -864,7 +907,7 @@ fill_src(AudioConverterRef c, AudioConverterComplexInputDataProc callback, void 
     while (done < requested) {
         UInt64 center;
         Float64 fraction;
-        if (!src_position(c, &center, &fraction)) {
+        if (!src_position(c, c->srcOutputFrame, &center, &fraction)) {
             status = kAudioConverterErr_InvalidInputSize;
             break;
         }
@@ -875,16 +918,18 @@ fill_src(AudioConverterRef c, AudioConverterComplexInputDataProc callback, void 
             src_output_frame(c, output, done, center, fraction);
             done++;
             c->srcOutputFrame++;
-            UInt64 nextCenter;
-            Float64 nextFraction;
-            if (src_position(c, &nextCenter, &nextFraction))
-                src_compact_to(c, nextCenter > c->srcRadius ? nextCenter - c->srcRadius : 0);
             continue;
         }
         c->inputList->mNumberBuffers = planar(&c->input) ? c->input.mChannelsPerFrame : 1;
         for (UInt32 i = 0; i < c->inputList->mNumberBuffers; i++)
             c->inputList->mBuffers[i] = (AudioBuffer){planar(&c->input) ? 1 : c->input.mChannelsPerFrame, 0, NULL};
-        UInt64 needed = center + c->srcRadius + 1 - c->srcTotalFrames;
+        /* All that the rest of the output needs, at once: what gives it may do much for each call. */
+        UInt64 last;
+        if (!src_position(c, c->srcOutputFrame + (requested - done) - 1, &last, &fraction)) {
+            status = kAudioConverterErr_InvalidInputSize;
+            break;
+        }
+        UInt64 needed = last + c->srcRadius + 1 - c->srcTotalFrames;
         UInt32 frames = needed > SRC_CALLBACK_FRAMES ? SRC_CALLBACK_FRAMES : (UInt32)needed;
         UInt32 requestedFrames = frames;
         AudioStreamPacketDescription *inputDescriptions = NULL;

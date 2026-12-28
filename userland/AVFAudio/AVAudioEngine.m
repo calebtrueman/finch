@@ -435,6 +435,17 @@ rate_input(AudioConverterRef c, UInt32 *packets, AudioBufferList *data, AudioStr
     return noErr;
 }
 
+/* AudioToolbox works out what converts between two rates the first time, and keeps it: that is done here, not where
+ * the device waits for the first cycle. */
+static void
+prepare_rates(AVAudioFormat *in, AVAudioFormat *out)
+{
+    AudioConverterRef c = NULL;
+    if (in && out && in.sampleRate != out.sampleRate &&
+        !AudioConverterNew(in.streamDescription, standard(out.sampleRate, in.channelCount).streamDescription, &c))
+        AudioConverterDispose(c);
+}
+
 @implementation AVAudioMixerNode {
     float _outputVolume;
     NSMutableDictionary *_stages; /* bus -> FinchRateStage */
@@ -491,6 +502,14 @@ MIXING_ACCESSORS
 - (void)reset
 {
     [_stages removeAllObjects];
+}
+
+- (void)_prepareRates
+{
+    AVAudioFormat *out = [self outputFormatForBus:0];
+    for (AVAudioNodeBus b = 0; b < 64; b++)
+        if (_in[b].source)
+            prepare_rates(_in[b].format, out);
 }
 
 /* One input, in its own format, brought to the output's rate. */
@@ -1192,6 +1211,10 @@ MIXING_ACCESSORS
 
 /* --- the engine --- */
 
+@interface AVAudioMixerNode (FinchRates)
+- (void)_prepareRates;
+@end
+
 @interface AVAudioEngine () {
 @public
     NSMutableSet *_nodes;
@@ -1433,6 +1456,9 @@ device_changed(void *data, AudioUnit unit, AudioUnitPropertyID property, AudioUn
     AVAudioFormat *f = format ? format : [sourceNode outputFormatForBus:sourceBus];
     if (sourceNode == _mixer || [sourceNode isKindOfClass:[AVAudioOutputNode class]])
         f = format ? format : [self _outputFormat];
+    for (AVAudioConnectionPoint *p in destNodes)
+        if (_running && [p.node isKindOfClass:[AVAudioMixerNode class]])
+            prepare_rates(f, [p.node outputFormatForBus:0]);
     finch_lock(self);
     sourceNode->_outFormats[@(sourceBus)] = f;
     [self disconnectNodeOutput:sourceNode bus:sourceBus];
@@ -1606,6 +1632,9 @@ device_changed(void *data, AudioUnit unit, AudioUnitPropertyID property, AudioUn
     if (!_manual && !_mixer && !_output->_in[0].source && ![self _hasSinks]) {
         /* (nothing to render: Apple's starts all the same) */
     }
+    for (AVAudioNode *n in _nodes)
+        if ([n isKindOfClass:[AVAudioMixerNode class]])
+            [(AVAudioMixerNode *)n _prepareRates];
     _running = YES;
     OSStatus status = noErr;
     if (!_manual && [self _startUnit:&status]) {
