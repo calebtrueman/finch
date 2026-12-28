@@ -8,7 +8,9 @@
 static void Encode3(NSCoder *c, NSString *key, simd_float3 v) { FSCNEncodeFloats(c, key, (const float *)&v, 3); }
 static void Decode3(NSCoder *c, NSString *key, simd_float3 *v) { FSCNDecodeFloats(c, key, (float *)v, 3); }
 
-@implementation SCNConstraint
+@implementation SCNConstraint { FSCNAnimations *_animations; }
+FSCN_ANIMATABLE
+- (id)_finchShownCopy { return [self copy]; }
 @synthesize enabled = _enabled, influenceFactor = _influenceFactor, incremental = _incremental;
 - (instancetype)init
 {

@@ -63,13 +63,18 @@ simd_float4 FSCNColorSRGB(id color)
 }
 NSColor *FSCNExtendedSRGB(float r, float g, float b)
 {
-    CGFloat parts[4] = { r, g, b, 1 };
+    return FSCNExtendedSRGBA(simd_make_float4(r, g, b, 1));
+}
+NSColor *FSCNExtendedSRGBA(simd_float4 color)
+{
+    CGFloat parts[4] = { color.x, color.y, color.z, color.w };
     return [NSColor colorWithColorSpace:NSColorSpace.extendedSRGBColorSpace components:parts count:4];
 }
 
 #pragma mark - Material properties
 
 @implementation SCNMaterialProperty {
+    FSCNAnimations *_animations;
     __weak id _parent;
     BOOL _hasTransform;
     SCNMatrix4 _transform;
@@ -81,6 +86,8 @@ static const FSCNField propertyFields[] = {
     { "intensity", NULL, 'f' }, { "minificationFilter", NULL, 'i' }, { "magnificationFilter", NULL, 'i' }, { "mipFilter", NULL, 'i' },
     { "wrapS", NULL, 'i' }, { "wrapT", NULL, 'i' }, { "mappingChannel", NULL, 'i' }, { "maxAnisotropy", NULL, 'f' },
 };
+FSCN_ANIMATABLE
+- (id)_finchShownCopy { return [self _finchCopyFor:_parent]; }
 + (instancetype)materialPropertyWithContents:(id)contents
 {
     SCNMaterialProperty *p = [[self alloc] initFinchFor:nil type:FSCNOwnProperty];
@@ -337,7 +344,9 @@ static const FSCNField programFields[] = {
     NSMutableDictionary<NSString *, SCNMaterialProperty *> *_properties;
     SCNShadableHelper *_shadable;
     NSMutableDictionary<NSString *, id> *_attributes;
+    FSCNAnimations *_animations;
 }
+FSCN_ANIMATABLE
 @synthesize name = _name, shininess = _shininess, transparency = _transparency, lightingModelName = _lightingModelName, litPerPixel = _litPerPixel, doubleSided = _doubleSided;
 @synthesize fillMode = _fillMode, cullMode = _cullMode, transparencyMode = _transparencyMode, locksAmbientWithDiffuse = _locksAmbientWithDiffuse;
 @synthesize writesToDepthBuffer = _writesToDepthBuffer, colorBufferWriteMask = _colorBufferWriteMask, readsFromDepthBuffer = _readsFromDepthBuffer;
@@ -406,6 +415,7 @@ FSCN_SHADABLE
 - (id)valueForUndefinedKey:(NSString *)key { return _attributes[key]; }
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
 {
+    FSCNWillChange(self, key);
     if (!_attributes) _attributes = [NSMutableDictionary new];
     _attributes[key] = value;
 }
@@ -421,6 +431,32 @@ FSCN_SHADABLE
     m->_shadable = [_shadable _finchCopyFor:m];
     m->_attributes = [_attributes mutableCopy];
     return m;
+}
+- (id)_finchShownCopy { return [self copy]; }
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused
+{
+    @synchronized (_properties) {
+        for (NSString *name in _properties) [update collect:_properties[name] paused:paused];
+    }
+    for (NSString *name in _attributes) if ([_attributes[name] isKindOfClass:SCNMaterialProperty.class]) [update collect:_attributes[name] paused:paused];
+}
+- (void)_finchCompose
+{
+    @synchronized (_properties) {
+        for (NSString *name in _properties) {
+            SCNMaterialProperty *p = FSCNPresented(_properties[name]);
+            if (p == _properties[name]) continue;
+            if (!_animations->shown) _animations->shown = [self copy];
+            ((SCNMaterial *)_animations->shown)->_properties[name] = p;
+        }
+    }
+    for (NSString *name in _attributes) {
+        if (![_attributes[name] isKindOfClass:SCNMaterialProperty.class]) continue;
+        id p = FSCNPresented(_attributes[name]);
+        if (p == _attributes[name]) continue;
+        if (!_animations->shown) _animations->shown = [self copy];
+        ((SCNMaterial *)_animations->shown)->_attributes[name] = p;
+    }
 }
 - (NSString *)description
 {

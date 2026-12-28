@@ -162,9 +162,124 @@ typedef NS_ENUM(NSInteger, FSCNPropertyType) {
 NSColor *FSCNColor(id color);
 simd_float4 FSCNColorSRGB(id color);
 NSColor *FSCNExtendedSRGB(float r, float g, float b);
+NSColor *FSCNExtendedSRGBA(simd_float4 color);
 
 /* Has what this thread changed shown now. */
 void FSCNCommitNow(void);
+
+/*
+ * Animations. An object that can be animated has an FSCNAnimations once a renderer has seen it or an
+ * animation was added. A frame collects these objects, has each animation write its value into a copy of the
+ * object's (`shown`), and then puts the copies together. The app's object keeps its own values.
+ */
+@class FSCNAnimations, FSCNFrameUpdate, FSCNPlaying;
+@protocol FSCNAnimated <SCNAnimatable>
+- (FSCNAnimations *)_finchAnimations:(BOOL)create;
+/* Everything of the object, for values to be written into. */
+- (id)_finchShownCopy;
+@optional
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused;        /* the objects in it that can be animated, too */
+- (void)_finchCompose;                                                      /* after they all have their values */
+@end
+@interface FSCNAnimations : NSObject {
+@public
+    id shown;               /* what the frame made of the object; nil if that's the object itself */
+    BOOL seen;              /* a renderer has it: from now on changes can be animated */
+    FSCNFrameUpdate *__unsafe_unretained update;
+}
+@property(nonatomic, readonly) NSArray<NSString *> *keys;
+@property(nonatomic, readonly) BOOL changing;       /* a transaction's changes are on their way */
+- (void)add:(SCNAnimationPlayer *)player key:(NSString *)key;
+- (void)remove:(NSString *)key over:(double)duration;       /* nil: all */
+- (SCNAnimationPlayer *)playerForKey:(NSString *)key;
+- (void)copyTo:(FSCNAnimations *)other;
+@end
+@interface FSCNFrameUpdate : NSObject {
+@public
+    double time, sceneTime;
+}
+- (void)add:(id<FSCNAnimated>)object paused:(BOOL)paused;
+/* Collects an object with what is in it. */
+- (void)collect:(id<FSCNAnimated>)object paused:(BOOL)paused;
+- (void)run;
+@end
+/* What shows of an object: the object itself, unless something moves in it. */
+id FSCNPresented(id<FSCNAnimated> object);
+/* Before a property is changed: in a transaction that takes time, the change will. */
+void FSCNWillChange(id<FSCNAnimated> object, NSString *key);
+/* The transaction's changes begin to move. */
+void FSCNBegin(NSArray<FSCNPlaying *> *changes);
+/* What this thread changes meanwhile is a frame's doing, which isn't animated again. */
+int FSCNQuiet(int depth);        /* the depth that is still quiet; gives the one before, -1 for none */
+int FSCNDepth(void);
+/* The transaction that is open on this thread; what is animated in it holds its waiter until it has ended. */
+BOOL FSCNOpenTransaction(double *duration, CAMediaTimingFunction *__strong *timing, int *depth);
+id FSCNWaiter(void);
+void FSCNPend(FSCNPlaying *change);
+/* The methods of SCNAnimatable, for a class with an instance variable _animations. */
+#define FSCN_ANIMATABLE \
+    - (FSCNAnimations *)_finchAnimations:(BOOL)create { if (!_animations && create) _animations = [FSCNAnimations new]; return _animations; } \
+    FSCN_ANIMATABLE_METHODS
+#define FSCN_ANIMATABLE_METHODS \
+    - (void)addAnimation:(id<SCNAnimation>)animation forKey:(NSString *)key \
+    { \
+        SCNAnimation *a = [(id)animation isKindOfClass:CAAnimation.class] ? [SCNAnimation animationWithCAAnimation:(CAAnimation *)animation] : (SCNAnimation *)animation; \
+        if (!a) return; \
+        SCNAnimationPlayer *p = [SCNAnimationPlayer animationPlayerWithAnimation:a]; \
+        p.paused = NO; \
+        [self addAnimationPlayer:p forKey:key]; \
+    } \
+    - (void)addAnimationPlayer:(SCNAnimationPlayer *)player forKey:(NSString *)key { if (player) [[self _finchAnimations:YES] add:player key:key]; } \
+    - (void)removeAllAnimations { [[self _finchAnimations:NO] remove:nil over:0]; } \
+    - (void)removeAllAnimationsWithBlendOutDuration:(CGFloat)duration { [[self _finchAnimations:NO] remove:nil over:duration]; } \
+    - (void)removeAnimationForKey:(NSString *)key { if (key) [[self _finchAnimations:NO] remove:key over:0]; } \
+    - (void)removeAnimationForKey:(NSString *)key blendOutDuration:(CGFloat)duration { if (key) [[self _finchAnimations:NO] remove:key over:duration]; } \
+    - (void)removeAnimationForKey:(NSString *)key fadeOutDuration:(CGFloat)duration { [self removeAnimationForKey:key blendOutDuration:duration]; } \
+    - (NSArray<NSString *> *)animationKeys { return [self _finchAnimations:NO].keys ?: @[]; } \
+    - (SCNAnimationPlayer *)animationPlayerForKey:(NSString *)key { return [[self _finchAnimations:NO] playerForKey:key]; } \
+    - (CAAnimation *)animationForKey:(NSString *)key { return [[self animationPlayerForKey:key].animation _finchCAAnimation]; } \
+    - (void)pauseAnimationForKey:(NSString *)key { [self animationPlayerForKey:key].paused = YES; } \
+    - (void)resumeAnimationForKey:(NSString *)key { [self animationPlayerForKey:key].paused = NO; } \
+    - (void)setSpeed:(CGFloat)speed forAnimationKey:(NSString *)key { [self animationPlayerForKey:key].speed = speed; } \
+    - (BOOL)isAnimationForKeyPaused:(NSString *)key { return [self animationPlayerForKey:key].paused; }
+
+@interface SCNTimingFunction ()
+- (CAMediaTimingFunction *)_finchFunction;
+@end
+@interface SCNAnimationEvent ()
+@property(nonatomic, readonly) CGFloat _finchTime;
+@property(nonatomic, readonly) SCNAnimationEventBlock _finchBlock;
+@end
+@interface SCNAnimation ()
+@property(nonatomic, readonly) NSUInteger _finchVersion;        /* counts the changes */
+- (CAAnimation *)_finchValues;                                  /* the one it was made of */
+- (CAAnimation *)_finchCAAnimation;                             /* a new one, with what is set now */
+@end
+@interface SCNAnimationPlayer () <FSCNAnimated> {
+@public
+    /* where it is */
+    BOOL _paused, _begun, _rested, _ended, _leaving;
+    double _last, _elapsed, _leaveDuration, _leaveElapsed;
+    double _progress;       /* and where it was, for the events */
+    long _cycle;
+}
+@end
+@interface SCNNode () <FSCNAnimated>
+@end
+@interface SCNGeometry () <FSCNAnimated>
+@end
+@interface SCNMaterial () <FSCNAnimated>
+@end
+@interface SCNMaterialProperty () <FSCNAnimated>
+@end
+@interface SCNLight () <FSCNAnimated>
+@end
+@interface SCNCamera () <FSCNAnimated>
+@end
+@interface SCNMorpher () <FSCNAnimated>
+@end
+@interface SCNConstraint () <FSCNAnimated>
+@end
 
 /* The actions that run on a node. */
 @interface FSCNActions : NSObject
@@ -178,4 +293,8 @@ void FSCNCommitNow(void);
 @interface SCNNode ()
 /* A frame of a renderer's: what moves on this node and below it moves to where it is at that time. */
 - (void)_finchUpdate:(double)time paused:(BOOL)paused;
+@end
+@interface SCNScene ()
+/* What the scene itself has that can be animated. */
+- (void)_finchCollect:(FSCNFrameUpdate *)update;
 @end

@@ -24,7 +24,9 @@ static const FSCNNodeState FSCNNodeStateNew = {
 };
 
 @implementation SCNNode {
-    FSCNNodeState _own, _shown;
+    FSCNNodeState _own, _committed, _shown;     /* the app's, what the last transaction left, and that with what moves */
+    BOOL _moved;                                /* the last two differ */
+    FSCNAnimations *_animations;
     NSMutableArray<SCNNode *> *_children;
     __weak SCNNode *_parent;
     SCNNode *_presentation;             /* a node's, made when it is asked for */
@@ -54,7 +56,7 @@ static const FSCNNodeState FSCNNodeStateNew = {
 - (instancetype)init
 {
     if ((self = [super init])) {
-        _own = _shown = FSCNNodeStateNew;
+        _own = _committed = _shown = FSCNNodeStateNew;
         _children = [NSMutableArray new];
         _castsShadow = YES;
         _categoryBitMask = 1;
@@ -90,9 +92,50 @@ static const FSCNNodeState FSCNNodeStateNew = {
     for (SCNNode *child in [_children copy]) [child _finchUpdate:time paused:paused];
 }
 
+#pragma mark - Animations
+
+- (FSCNAnimations *)_finchAnimations:(BOOL)create
+{
+    if (_isPresentation) return [_model _finchAnimations:create];
+    if (!_animations && create) _animations = [FSCNAnimations new];
+    return _animations;
+}
+FSCN_ANIMATABLE_METHODS
+/* A node to write the values into: only what a presentation node has of its own is taken from it. */
+- (id)_finchShownCopy
+{
+    SCNNode *n = [[SCNNode alloc] init];
+    n->_own = _committed;
+    n->_attributes = [_attributes mutableCopy];
+    return n;
+}
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused
+{
+    paused |= _paused;
+    if (_moved) _shown = _committed;
+    _moved = NO;
+    for (id part in @[ _light ?: (id)NSNull.null, _camera ?: (id)NSNull.null, _geometry ?: (id)NSNull.null, _morpher ?: (id)NSNull.null ])
+        if (part != NSNull.null) [update collect:part paused:paused];
+    for (SCNConstraint *each in _constraints) [update collect:each paused:paused];
+    if (paused) [update add:self paused:YES];     /* (before anyone says it goes on) */
+    for (SCNNode *child in [_children copy]) [update collect:child paused:paused];
+}
+- (void)_finchCompose
+{
+    SCNNode *work = _animations->shown;
+    _animations->shown = nil;
+    if (!work) return;
+    _shown = work->_own;
+    _moved = YES;
+}
+
 #pragma mark - What is shown
 
-- (void)_finchCommit { _shown = _own; }
+- (void)_finchCommit
+{
+    _committed = _own;
+    if (!_moved && !_animations.changing) _shown = _own;        /* else with the next frame */
+}
 
 /* A node that shows another: what is set on it stays without effect, as on macOS. */
 - (SCNNode *)presentationNode
@@ -123,15 +166,21 @@ static FSCNNodeState State(SCNNode *n)
 /* Ends the setter for a presentation node, and has the change shown with the transaction for others. */
 #define CHANGE() do { if (_isPresentation) return; FSCNTouch(self); } while (0)
 
+#define CHANGES(key) do { CHANGE(); FSCNWillChange(self, key); } while (0)
+
 #define PART(type, getter, setter, ivar) \
     - (type)getter { return MODEL()->ivar; } \
     - (void)setter:(type)value { CHANGE(); ivar = value; }
+/* The same for what can be animated itself: a presentation node has what shows of it. */
+#define MOVING(type, getter, setter, ivar) \
+    - (type)getter { return !_isPresentation ? ivar : _model->ivar ? FSCNPresented(_model->ivar) : nil; } \
+    - (void)setter:(type)value { CHANGE(); ivar = value; }
 
-PART(SCNLight *, light, setLight, _light)
-PART(SCNCamera *, camera, setCamera, _camera)
-PART(SCNGeometry *, geometry, setGeometry, _geometry)
+MOVING(SCNLight *, light, setLight, _light)
+MOVING(SCNCamera *, camera, setCamera, _camera)
+MOVING(SCNGeometry *, geometry, setGeometry, _geometry)
+MOVING(SCNMorpher *, morpher, setMorpher, _morpher)
 PART(SCNSkinner *, skinner, setSkinner, _skinner)
-PART(SCNMorpher *, morpher, setMorpher, _morpher)
 PART(NSInteger, renderingOrder, setRenderingOrder, _renderingOrder)
 PART(BOOL, castsShadow, setCastsShadow, _castsShadow)
 PART(SCNMovabilityHint, movabilityHint, setMovabilityHint, _movabilityHint)
@@ -150,9 +199,9 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
 - (void)setConstraints:(NSArray<SCNConstraint *> *)constraints { CHANGE(); _constraints = [constraints copy]; }
 
 - (BOOL)isHidden { return State(self).hidden; }
-- (void)setHidden:(BOOL)hidden { CHANGE(); _own.hidden = hidden; }
+- (void)setHidden:(BOOL)hidden { CHANGES(@"hidden"); _own.hidden = hidden; }
 - (CGFloat)opacity { return State(self).opacity; }
-- (void)setOpacity:(CGFloat)opacity { CHANGE(); _own.opacity = (float)fmin(fmax(opacity, 0), 1); }
+- (void)setOpacity:(CGFloat)opacity { CHANGES(@"opacity"); _own.opacity = (float)fmin(fmax(opacity, 0), 1); }
 
 #pragma mark - The transform
 
@@ -161,23 +210,23 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
     FSCNNodeState s = State(self);
     return FSCNTransformMatrix(&s.transform);
 }
-- (void)setSimdTransform:(simd_float4x4)m { CHANGE(); FSCNTransformSetMatrix(&_own.transform, m); }
+- (void)setSimdTransform:(simd_float4x4)m { CHANGES(@"transform"); FSCNTransformSetMatrix(&_own.transform, m); }
 - (SCNMatrix4)transform { return SCNMatrix4FromMat4(self.simdTransform); }
 - (void)setTransform:(SCNMatrix4)m { self.simdTransform = SCNMatrix4ToMat4(m); }
 
 - (simd_float3)simdPosition { return State(self).transform.position; }
-- (void)setSimdPosition:(simd_float3)p { CHANGE(); _own.transform.position = p; _own.transform.hasMatrix = NO; }
+- (void)setSimdPosition:(simd_float3)p { CHANGES(@"position"); _own.transform.position = p; _own.transform.hasMatrix = NO; }
 - (SCNVector3)position { return V3(self.simdPosition); }
 - (void)setPosition:(SCNVector3)p { self.simdPosition = F3(p); }
 
 - (simd_float3)simdScale { return State(self).transform.scale; }
-- (void)setSimdScale:(simd_float3)s { CHANGE(); _own.transform.scale = s; _own.transform.hasMatrix = NO; }
+- (void)setSimdScale:(simd_float3)s { CHANGES(@"scale"); _own.transform.scale = s; _own.transform.hasMatrix = NO; }
 - (SCNVector3)scale { return V3(self.simdScale); }
 - (void)setScale:(SCNVector3)s { self.simdScale = F3(s); }
 
 - (void)_finchSetRotation:(simd_float4)r kind:(FSCNRotationKind)kind
 {
-    CHANGE();
+    CHANGES((@[ @"orientation", @"eulerAngles", @"rotation" ][kind]));
     _own.transform.rotation = r;
     _own.transform.kind = kind;
     _own.transform.hasMatrix = NO;
@@ -210,7 +259,7 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
 - (simd_float4x4)simdPivot { return State(self).pivot; }
 - (void)setSimdPivot:(simd_float4x4)m
 {
-    CHANGE();
+    CHANGES(@"pivot");
     _own.pivot = m;
     _own.hasPivot = !simd_equal(m, matrix_identity_float4x4);
 }
@@ -418,7 +467,7 @@ static BOOL Visit(SCNNode *node, void (NS_NOESCAPE ^block)(SCNNode *, BOOL *))
 - (id)copyWithZone:(NSZone *)zone
 {
     SCNNode *c = [[self.class alloc] init], *from = MODEL();
-    c->_own = c->_shown = State(self);
+    c->_own = c->_committed = c->_shown = State(self);
     c->_name = from->_name;
     c->_light = from->_light;
     c->_camera = from->_camera;
@@ -437,6 +486,7 @@ static BOOL Visit(SCNNode *node, void (NS_NOESCAPE ^block)(SCNNode *, BOOL *))
     c->_focusBehavior = from->_focusBehavior;
     c->_depthPrePass = from->_depthPrePass;
     c->_attributes = [from->_attributes mutableCopy];
+    if (from->_animations.keys.count) [from->_animations copyTo:[c _finchAnimations:YES]];
     return c;
 }
 - (instancetype)clone
@@ -659,7 +709,7 @@ static void Join(simd_float3 *c, float *r, simd_float3 c2, float r2)
         for (SCNNode *n in children) if ([n isKindOfClass:SCNNode.class]) [self addChildNode:n];
     NSDictionary *attributes = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"clientAttributes"];
     if ([attributes isKindOfClass:NSDictionary.class]) _attributes = [attributes mutableCopy];
-    _shown = _own;
+    _shown = _committed = _own;
     return self;
 }
 @end

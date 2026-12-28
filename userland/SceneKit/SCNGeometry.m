@@ -348,8 +348,10 @@ int64_t FSCNElementIndex(SCNGeometryElement *e, NSInteger position)
     float _radius;
     NSMutableDictionary<NSString *, id> *_attributes;
     SCNShadableHelper *_shadable;
+    FSCNAnimations *_animations;
 }
 FSCN_SHADABLE
+FSCN_ANIMATABLE
 @synthesize name = _name, levelsOfDetail = _levelsOfDetail, tessellator = _tessellator, subdivisionLevel = _subdivisionLevel;
 @synthesize wantsAdaptiveSubdivision = _wantsAdaptiveSubdivision, edgeCreasesElement = _edgeCreasesElement, edgeCreasesSource = _edgeCreasesSource;
 
@@ -484,6 +486,7 @@ FSCN_SHADABLE
 - (id)valueForUndefinedKey:(NSString *)key { return _attributes[key]; }
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
 {
+    FSCNWillChange(self, key);
     if (!_attributes) _attributes = [NSMutableDictionary new];
     _attributes[key] = value;
 }
@@ -515,6 +518,31 @@ FSCN_SHADABLE
 {
     for (NSString *key in [[self.class _finchNumbers] arrayByAddingObjectsFromArray:[self.class _finchCounts]]) [to setValue:[self valueForKey:key] forKey:key];
     return (id)to;
+}
+
+/* The mesh goes with it: it's only made again if one of the numbers that make it moves. */
+- (id)_finchShownCopy
+{
+    [self _finchShape];
+    SCNGeometry *g = [self copy];
+    g->_shadable = [_shadable _finchCopyFor:g];
+    g->_sources = _sources;
+    g->_elements = _elements;
+    g->_shaped = YES;
+    return g;
+}
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused
+{
+    for (SCNMaterial *m in _materials) [update collect:m paused:paused];
+}
+- (void)_finchCompose
+{
+    for (NSUInteger i = 0; i < _materials.count; i++) {
+        SCNMaterial *m = FSCNPresented(_materials[i]);
+        if (m == _materials[i]) continue;
+        if (!_animations->shown) _animations->shown = [self _finchShownCopy];
+        ((SCNGeometry *)_animations->shown)->_materials[i] = m;
+    }
 }
 
 /* A shape says its numbers. */

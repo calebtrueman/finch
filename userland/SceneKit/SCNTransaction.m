@@ -3,6 +3,16 @@
 #import "SCN_Finch.h"
 #include <pthread.h>
 
+/* Everything that a transaction waits for holds this; the last one to let go has it completed. */
+@interface FSCNEnd : NSObject {
+@public
+    void (^completion)(void);
+}
+@end
+@implementation FSCNEnd
+- (void)dealloc { if (completion) dispatch_async(dispatch_get_main_queue(), completion); }
+@end
+
 @interface FSCNFrame : NSObject {
 @public
     CFTimeInterval duration;
@@ -10,6 +20,7 @@
     BOOL disabled;
     void (^completion)(void);
     NSMutableDictionary *values;
+    FSCNEnd *end;                               /* if something is animated in it */
 }
 @end
 @implementation FSCNFrame
@@ -20,7 +31,9 @@
     NSMutableArray<FSCNFrame *> *frames;        /* those that begin opened */
     FSCNFrame *implicit;
     NSMutableSet<id<FSCNCommitting>> *changed;
+    NSMutableArray<FSCNPlaying *> *moving;      /* changes that begin to move with the commit */
     BOOL waiting;                               /* the run loop has been asked to commit */
+    int quiet;                                  /* only what is changed in a transaction deeper than this is animated */
 }
 @end
 @implementation FSCNThread
@@ -40,6 +53,8 @@ static FSCNThread *Current(void)
         t = [FSCNThread new];
         t->frames = [NSMutableArray new];
         t->changed = [[NSMutableSet alloc] init];
+        t->moving = [NSMutableArray new];
+        t->quiet = -1;
         thread[key] = t;
     }
     return t;
@@ -60,6 +75,10 @@ static void CommitChanges(FSCNThread *t)
         t->changed = [[NSMutableSet alloc] init];
         for (id<FSCNCommitting> o in changed) [o _finchCommit];
     }
+    if (t->moving.count) {
+        FSCNBegin(t->moving);
+        [t->moving removeAllObjects];
+    }
     FSCNUnlock();
 }
 
@@ -67,8 +86,42 @@ void FSCNCommitNow(void) { CommitChanges(Current()); }
 
 static void Finish(FSCNFrame *frame)
 {
-    if (frame->completion) dispatch_async(dispatch_get_main_queue(), frame->completion);
+    if (!frame->end) frame->end = [FSCNEnd new];
+    frame->end->completion = frame->completion;
+    frame->end = nil;
 }
+
+BOOL FSCNOpenTransaction(double *duration, CAMediaTimingFunction *__strong *timing, int *depth)
+{
+    FSCNThread *t = Current();
+    FSCNFrame *frame = Frame(t);
+    *depth = (int)t->frames.count;
+    if (*depth <= t->quiet || frame->disabled || !(frame->duration > 0)) return NO;
+    *duration = frame->duration;
+    *timing = frame->timing;
+    return YES;
+}
+id FSCNWaiter(void)
+{
+    FSCNThread *t = Current();
+    if ((int)t->frames.count <= t->quiet) return nil;
+    FSCNFrame *frame = Frame(t);
+    if (!frame->end) frame->end = [FSCNEnd new];
+    return frame->end;
+}
+void FSCNPend(FSCNPlaying *change)
+{
+    [Current()->moving addObject:change];
+    FSCNTouch(nil);     /* there is something to commit */
+}
+int FSCNQuiet(int depth)
+{
+    FSCNThread *t = Current();
+    int was = t->quiet;
+    t->quiet = depth;
+    return was;
+}
+int FSCNDepth(void) { return (int)Current()->frames.count; }
 
 static void EndImplicit(FSCNThread *t)
 {
@@ -81,7 +134,7 @@ static void EndImplicit(FSCNThread *t)
 void FSCNTouch(id<FSCNCommitting> object)
 {
     FSCNThread *t = Current();
-    [t->changed addObject:object];
+    if (object) [t->changed addObject:object];
     if (t->waiting) return;
     t->waiting = YES;
     CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 1900000,

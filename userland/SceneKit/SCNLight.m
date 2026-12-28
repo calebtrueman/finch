@@ -11,7 +11,8 @@ SCNLightType const SCNLightTypeIES = @"ies";
 SCNLightType const SCNLightTypeProbe = @"probe";
 SCNLightType const SCNLightTypeArea = @"area";
 
-@implementation SCNLight { SCNMaterialProperty *_gobo, *_probeEnvironment; }
+@implementation SCNLight { SCNMaterialProperty *_gobo, *_probeEnvironment; FSCNAnimations *_animations; }
+FSCN_ANIMATABLE
 @synthesize type = _type, color = _color, temperature = _temperature, intensity = _intensity, name = _name, castsShadow = _castsShadow, shadowColor = _shadowColor;
 @synthesize shadowRadius = _shadowRadius, shadowMapSize = _shadowMapSize, shadowSampleCount = _shadowSampleCount, shadowMode = _shadowMode, shadowBias = _shadowBias;
 @synthesize automaticallyAdjustsShadowProjection = _automaticallyAdjustsShadowProjection, maximumShadowDistance = _maximumShadowDistance;
@@ -90,6 +91,35 @@ static const FSCNField lightFields[] = {
     l->_gobo = [_gobo _finchCopyFor:l];
     l->_probeEnvironment = [_probeEnvironment _finchCopyFor:l];
     return l;
+}
+/* Unlike the app's copies this one is whole. */
+- (id)_finchShownCopy
+{
+    SCNLight *l = [self copy];
+    l->_temperature = _temperature;
+    l->_shadowBias = _shadowBias;
+    l->_shadowCascadeSplittingFactor = _shadowCascadeSplittingFactor;
+    l->_forcesBackFaceCasters = _forcesBackFaceCasters;
+    l->_sampleDistributedShadowMaps = _sampleDistributedShadowMaps;
+    l->_shadowMapSize = _shadowMapSize;
+    l->_shadowMode = _shadowMode;
+    l->_parallaxExtentsFactor = _parallaxExtentsFactor;
+    l->_parallaxCenterOffset = _parallaxCenterOffset;
+    return l;
+}
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused
+{
+    [update collect:_gobo paused:paused];
+    [update collect:_probeEnvironment paused:paused];
+}
+- (void)_finchCompose
+{
+    SCNMaterialProperty *gobo = _gobo ? FSCNPresented(_gobo) : nil, *environment = _probeEnvironment ? FSCNPresented(_probeEnvironment) : nil;
+    if (gobo == _gobo && environment == _probeEnvironment) return;
+    if (!_animations->shown) _animations->shown = [self _finchShownCopy];
+    SCNLight *l = _animations->shown;
+    l->_gobo = gobo;
+    l->_probeEnvironment = environment;
 }
 - (NSString *)description
 {
@@ -192,7 +222,9 @@ static void Decode3(NSCoder *c, NSString *name, simd_float3 *v)
     BOOL _hasProjection;
     SCNMatrix4 _projection;
     SCNMaterialProperty *_colorGrading;
+    FSCNAnimations *_animations;
 }
+FSCN_ANIMATABLE
 @synthesize name = _name, projectionDirection = _projectionDirection, sensorHeight = _sensorHeight, zNear = _zNear, zFar = _zFar, automaticallyAdjustsZRange = _automaticallyAdjustsZRange;
 @synthesize usesOrthographicProjection = _usesOrthographicProjection, orthographicScale = _orthographicScale, wantsDepthOfField = _wantsDepthOfField, focusDistance = _focusDistance;
 @synthesize focalBlurSampleCount = _focalBlurSampleCount, fStop = _fStop, apertureBladeCount = _apertureBladeCount, motionBlurIntensity = _motionBlurIntensity;
@@ -295,6 +327,21 @@ PROJECTS(double, setOrthographicScale, _orthographicScale)
     k->_fieldOfView = _fieldOfView;
     /* A projection of the app's own and the color grading stay behind, as on macOS. */
     return k;
+}
+- (id)_finchShownCopy
+{
+    SCNCamera *k = [self copy];
+    k->_hasProjection = _hasProjection;
+    k->_projection = _projection;
+    k->_colorGrading = _colorGrading;
+    return k;
+}
+- (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused { [update collect:_colorGrading paused:paused]; }
+- (void)_finchCompose
+{
+    if (!_colorGrading || FSCNPresented(_colorGrading) == _colorGrading) return;
+    if (!_animations->shown) _animations->shown = [self _finchShownCopy];
+    ((SCNCamera *)_animations->shown)->_colorGrading = FSCNPresented(_colorGrading);
 }
 - (NSString *)description
 {

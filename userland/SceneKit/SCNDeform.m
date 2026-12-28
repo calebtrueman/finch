@@ -4,7 +4,10 @@
 
 @implementation SCNMorpher {
     NSMutableArray<NSNumber *> *_weights;
+    FSCNAnimations *_animations;
 }
+FSCN_ANIMATABLE
+- (id)_finchShownCopy { return [self copy]; }
 @synthesize targets = _targets, calculationMode = _calculationMode, unifiesNormals = _unifiesNormals;
 - (instancetype)init
 {
@@ -22,11 +25,17 @@
 - (NSArray<NSNumber *> *)weights { return [_weights copy]; }
 - (void)setWeights:(NSArray<NSNumber *> *)weights
 {
+    for (NSUInteger i = 0; i < _weights.count; i++) FSCNWillChange(self, [NSString stringWithFormat:@"weights[%lu]", (unsigned long)i]);
     [_weights removeAllObjects];
     for (NSNumber *w in weights) [_weights addObject:@(w.floatValue)];
     [self _finchFill];
 }
-- (void)setWeight:(CGFloat)weight forTargetAtIndex:(NSUInteger)index { if (index < _weights.count) _weights[index] = @((float)weight); }
+- (void)setWeight:(CGFloat)weight forTargetAtIndex:(NSUInteger)index 
+{
+    if (index >= _weights.count) return;
+    FSCNWillChange(self, [NSString stringWithFormat:@"weights[%lu]", (unsigned long)index]);
+    _weights[index] = @((float)weight);
+}
 - (CGFloat)weightForTargetAtIndex:(NSUInteger)index { return index < _weights.count ? _weights[index].floatValue : 0; }
 - (NSUInteger)_finchIndex:(NSString *)name { return [self.targets indexOfObjectPassingTest:^BOOL(SCNGeometry *g, NSUInteger i, BOOL *stop) { return [g.name isEqualToString:name]; }]; }
 - (void)setWeight:(CGFloat)weight forTargetNamed:(NSString *)name { [self setWeight:weight forTargetAtIndex:[self _finchIndex:name]]; }

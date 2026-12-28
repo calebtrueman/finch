@@ -54,6 +54,12 @@ static const size_t sceneFieldCount = sizeof sceneFields / sizeof *sceneFields;
     } else _own[key] = attribute;
 }
 
+- (void)_finchCollect:(FSCNFrameUpdate *)update
+{
+    [update collect:_background paused:_paused];
+    [update collect:_lightingEnvironment paused:_paused];
+}
+
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {

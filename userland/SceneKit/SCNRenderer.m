@@ -19,8 +19,17 @@
     id<SCNSceneRendererDelegate> delegate = _delegate;
     if ([delegate respondsToSelector:@selector(renderer:updateAtTime:)]) [delegate renderer:self updateAtTime:time];
     FSCNLock();
+    int quiet = FSCNQuiet(FSCNDepth());
     if (!scene.paused) [scene.rootNode _finchUpdate:time paused:NO];        /* the time of a pause counts afterwards, unlike a node's */
     FSCNCommitNow();
+    FSCNFrameUpdate *update = [FSCNFrameUpdate new];
+    update->time = time;
+    update->sceneTime = _sceneTime;
+    [scene _finchCollect:update];
+    [update collect:scene.rootNode paused:NO];
+    [update run];
+    FSCNQuiet(quiet);
+    FSCNCommitNow();        /* what blocks and finished animations changed */
     FSCNUnlock();
     if ([delegate respondsToSelector:@selector(renderer:didApplyAnimationsAtTime:)]) [delegate renderer:self didApplyAnimationsAtTime:time];
 }
