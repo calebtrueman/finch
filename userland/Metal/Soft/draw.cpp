@@ -23,7 +23,7 @@ enum { AtPosition = 0, AtSize = 4, AtLayer = 5, AtViewport = 6, AtClip = 8, AtVa
 struct Varying { const Output *from; uint32_t at; };
 
 struct Input {
-    enum Kind { Value, Position, FrontFacing, PointCoord, SampleID, SampleMask, PrimitiveID, Barycentric, Target, Layer, Viewport, Zero } kind;
+    enum Kind { Value, Position, FrontFacing, PointCoord, SampleID, SampleMask, PrimitiveID, Barycentric, Target, Layer, Viewport, Lane, LaneInQuad, LaneCount, Zero } kind;
     enum Way { Perspective, Straight, Flat } way = Perspective;
     enum Place { Center, Centroid, Sample } place = Center;
     const Argument *to = nullptr;
@@ -35,9 +35,18 @@ const struct { const char *name; Input::Kind kind; } inputNames[] = {
     {"air.fragment_input", Input::Value}, {"air.position", Input::Position}, {"air.front_facing", Input::FrontFacing}, {"air.point_coord", Input::PointCoord},
     {"air.sample_id", Input::SampleID}, {"air.sample_mask_in", Input::SampleMask}, {"air.primitive_id", Input::PrimitiveID},
     {"air.barycentric_coord", Input::Barycentric}, {"air.render_target", Input::Target}, {"air.render_target_array_index", Input::Layer},
-    {"air.viewport_array_index", Input::Viewport}, {"air.amplification_id", Input::Zero}};
+    {"air.viewport_array_index", Input::Viewport}, {"air.amplification_id", Input::Zero},
+    {"air.thread_index_in_simdgroup", Input::Lane}, {"air.thread_index_in_quadgroup", Input::LaneInQuad}, {"air.threads_per_simdgroup", Input::LaneCount},
+    {"air.thread_execution_width", Input::LaneCount}};
 const char *const vertexNames[] = {"air.vertex_id", "air.instance_id", "air.base_vertex", "air.base_instance", "air.vertex_input", "air.amplification_id", "air.amplification_count"};
 enum VertexInput { VertexID, InstanceID, BaseVertex, BaseInstance, Attribute, AmplificationID, AmplificationCount };
+
+// What isn't given by the stage but set by the app.
+bool
+isBound(const char *kind)
+{
+    return !strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") || !strcmp(kind, "air.texture") || !strcmp(kind, "air.sampler");
+}
 
 // What follows a word there.
 std::string
@@ -184,8 +193,10 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
         if (p->fragment) {
             for (const Argument &a : p->fragment->arguments) {
                 if (!a.node || says(a.node, "air.arg_unused")) continue;
+                bool known = isBound(a.kind);
                 for (auto &n : inputNames) {
                     if (strcmp(a.kind, n.name)) continue;
+                    known = true;
                     Input in{n.kind, Input::Perspective, Input::Center, &a};
                     size_t at = kindAt(a.node, n.name);
                     in.way = says(a.node, "air.flat") ? Input::Flat : says(a.node, "air.no_perspective") ? Input::Straight : Input::Perspective;
@@ -207,6 +218,7 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
                     if (in.kind == Input::SampleID || (in.place == Input::Sample && in.way != Input::Flat)) p->eachSample = info->samples > 1;
                     p->inputs.push_back(in);
                 }
+                if (!known) throw Error(std::string("fragment functions that take ") + a.kind + " aren't supported");
             }
             for (const Output &o : p->fragment->outputs) {
                 const char *kind = o.node ? o.node->text(0) : "";
@@ -1014,6 +1026,9 @@ Tile::shade(uint32_t only, int sample)
                 case Input::PrimitiveID: v = q.s->id; break;
                 case Input::Layer: v = q.s->layer; break;
                 case Input::Viewport: v = q.s->viewport; break;
+                case Input::Lane: v = l; break;
+                case Input::LaneInQuad: v = l & 3; break;
+                case Input::LaneCount: v = Lanes; break;
                 default: break;
                 }
                 put(w, a, 0, l, v);

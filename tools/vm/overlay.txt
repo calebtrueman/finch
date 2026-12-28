@@ -356,6 +356,7 @@ build/userland/finch-metal-device-test /usr/local/bin/finch-metal-device-test
 build/userland/finch-metal-compute-test /usr/local/bin/finch-metal-compute-test
 build/userland/finch-metal-render-test /usr/local/bin/finch-metal-render-test
 build/userland/finch-metal-source-test /usr/local/bin/finch-metal-source-test
+build/userland/finch-metal-claims-test /usr/local/bin/finch-metal-claims-test
 userland/tests/metal-limits-test.expected /usr/local/share/finch/metal-limits-test.expected
 build/userland/finch-metal-compressed-test /usr/local/bin/finch-metal-compressed-test
 build/userland/finch-metal-layer-test /usr/local/bin/finch-metal-layer-test

@@ -141,13 +141,13 @@ FinchMTLUnsupported(NSString *what)
 /* What needs shaders comes with them; until then, no family's features are all there. */
 - (BOOL)supportsFamily:(MTLGPUFamily)family { return NO; }
 - (BOOL)supportsFeatureSet:(MTLFeatureSet)set { return NO; }
-- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTierNone; }
-- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
+- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
 - (BOOL)areRasterOrderGroupsSupported { return NO; }
-- (BOOL)supportsQueryTextureLOD { return NO; }
-- (BOOL)supportsPullModelInterpolation { return NO; }
-- (BOOL)areBarycentricCoordsSupported { return NO; }
-- (BOOL)supportsShaderBarycentricCoordinates { return NO; }
+- (BOOL)supportsQueryTextureLOD { return YES; }
+- (BOOL)supportsPullModelInterpolation { return YES; }
+- (BOOL)areBarycentricCoordsSupported { return YES; }
+- (BOOL)supportsShaderBarycentricCoordinates { return YES; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)count { return NO; }
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }

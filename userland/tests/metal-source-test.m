@@ -334,6 +334,15 @@ fragments(NSUInteger samples)
 static void
 limits(void)
 {
+    /* No family but those whose every feature is there: tessellation, indirect command buffers and sample positions aren't. */
+    static const int families[] = {1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 2001, 2002, 3001, 3002, 3003, 4001, 4002, 5001, 5002};
+    printf("families:");
+    for (unsigned i = 0; i < sizeof families / sizeof *families; i++)
+        if ([dev supportsFamily:(MTLGPUFamily)families[i]]) printf(" %d", families[i]);
+    printf("\nmissing: raster order groups %d, sample positions %d, amplification %d, counters %d, rate maps %d, dynamic libraries %d %d, ray tracing %d %d, function pointers %d %d, sparse %d\n",
+           !dev.areRasterOrderGroupsSupported, !dev.areProgrammableSamplePositionsSupported, ![dev supportsVertexAmplificationCount:2], ![dev supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary],
+           ![dev supportsRasterizationRateMapWithLayerCount:1], !dev.supportsDynamicLibraries, !dev.supportsRenderDynamicLibraries, !dev.supportsRaytracing, !dev.supportsRaytracingFromRender,
+           !dev.supportsFunctionPointers, !dev.supportsFunctionPointersFromRender, !dev.sparseTileSizeInBytes);
     if (![dev.name isEqual:@"Finch Software Renderer"]) {
         puts("only for Finch's software device");
         return;
@@ -581,6 +590,127 @@ helpers(void)
     }
 }
 
+// What Metal's text leaves open or says in passing, and programs come to rely on.
+static void
+edges(void)
+{
+    id<MTLLibrary> l = library("edges",
+                               @"#include <metal_stdlib>\nusing namespace metal;\n"
+                                "kernel void divide(device int *o [[buffer(0)]], constant int *v [[buffer(1)]], uint i [[thread_position_in_grid]]) {\n"
+                                "    int x = v[i % 8], y = v[i / 8]; uint ux = x, uy = y; device int *r = o + i * 12;\n"
+                                "    r[0] = x / y, r[1] = x % y, r[2] = ux / uy, r[3] = ux % uy, r[4] = short(x) / short(y), r[5] = short(x) % short(y);\n"
+                                "    r[6] = ushort(x) / ushort(y), r[7] = ushort(x) % ushort(y), r[8] = char(x) / char(y), r[9] = int(long(x) / long(y));\n"
+                                "    r[10] = int(ulong(ux) % ulong(uy)), r[11] = (int4(x) / int4(y, 1, y, 2)).z;\n}\n"
+                                "kernel void between(device float3x3 &m [[buffer(0)]], constant float3x3 &a [[buffer(1)]], device half3x3 &h [[buffer(2)]], device float2x3 &t [[buffer(3)]]) {\n"
+                                "    m = (a * 2.0f + a) / -3.0f - a, h = half3x3(half3(a[0]), half3(a[1]), half3(a[2])), t = float2x3(a[0], a[1]), t[1] = a[2];\n}\n"
+                                "kernel void compared(device float *o [[buffer(0)]], constant int4 *v [[buffer(1)]]) {\n"
+                                "    o[0] = (v[0] > v[1]).y, o[1] = half((v[0] < v[1]).x), o[2] = (v[0] == v[1]).w ? 1 : 0, o[3] = (v[0].xyz >= v[1].xyz).z, o[4] = (v[0] > v[1]).x;\n}\n"
+                                "kernel void far(device float4 *o [[buffer(0)]], constant float *v [[buffer(1)]], texture2d<float> t [[texture(0)]], array<sampler, 4> s [[sampler(0)]],\n"
+                                "    uint i [[thread_position_in_grid]]) { for (int k = 0; k < 4; k++) o[i * 8 + k] = t.sample(s[k], float2(v[i], 0.3)), o[i * 8 + k + 4] = t.sample(s[k], float2(0.3, v[i])); }\n"
+                                "kernel void compares(device float4 *o [[buffer(0)]], depth2d<float> t [[texture(0)]], sampler s [[sampler(0)]], uint i [[thread_position_in_grid]]) {\n"
+                                "    float2 p = float2((i + 0.5) / 16, 0.35); o[i * 2] = t.sample_compare(s, p, 0.4), o[i * 2 + 1] = t.gather_compare(s, p, 0.4); }\n"
+                                "kernel void halves(device half4 *o [[buffer(0)]], texture2d<half> t [[texture(0)]], sampler s [[sampler(1)]], uint i [[thread_position_in_grid]]) {\n"
+                                "    float2 p = float2((i + 0.5) / 16, 0.03125); o[i * 2] = t.sample(s, p), o[i * 2 + 1] = t.read(uint2(i, 0)); }\n"
+                                "kernel void sums(device uint *o [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+                                "    o[i * 4] = as_type<ushort>(simd_prefix_exclusive_sum(1.0h)), o[i * 4 + 1] = as_type<uint>(simd_sum(-0.0f)), o[i * 4 + 2] = as_type<uint>(quad_prefix_exclusive_sum(1.0f));\n"
+                                "    o[i * 4 + 3] = simd_prefix_exclusive_sum(1); }\n"
+                                "kernel void untouched(device array<uint, 8> *a [[buffer(0)]], const device array<float2, 3> *b [[buffer(1)]]) {}\n"
+                                "vertex float4 whole(uint i [[vertex_id]]) { return float4(float2(i & 1, i >> 1) * 4 - 1, 0, 1); }\n"
+                                "fragment float4 lanes(uint a [[thread_index_in_simdgroup]], uint b [[threads_per_simdgroup]], uint c [[thread_index_in_quadgroup]]) { return float4(a % 4, b, c, 1); }\n",
+                               nil);
+    if (!l) return;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:16 height:16 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+    float texels[16 * 16 * 4];
+    for (int i = 0; i < 16 * 16 * 4; i++) texels[i] = (i * 7919 % 1000) / 1000.f + 1e-5f * (i % 7);
+    [t replaceRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0 withBytes:texels bytesPerRow:256];
+    id<MTLSamplerState> samplers[4];
+    for (int i = 0; i < 4; i++) {
+        MTLSamplerDescriptor *s = [MTLSamplerDescriptor new];
+        s.sAddressMode = s.tAddressMode = i < 2 ? MTLSamplerAddressModeClampToEdge : i == 2 ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeMirrorRepeat;
+        s.minFilter = s.magFilter = i ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest, s.compareFunction = MTLCompareFunctionLessEqual;
+        samplers[i] = [dev newSamplerStateWithDescriptor:s];
+    }
+    static const int numbers[8] = {7, -7, 0, 1, -1, INT_MIN, 100000, 3}, pairs[8] = {1, 9, 3, 4, 2, 4, 3, 4};
+    static const float columns[12] = {1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0}, places[8] = {NAN, INFINITY, -INFINITY, 1e9, -1e9, 3e4, 1e20, -3.3e3};
+    static const struct { const char *name; const void *in; int bytes, threads, words, each; char as; } runs[] = {
+        {"divide", numbers, 32, 64, 768, 12, 'd'}, {"between", columns, 48, 1, 12, 4, 'x'}, {"compared", pairs, 32, 1, 5, 5, 'f'}, {"far", places, 32, 8, 256, 32, 'f'},
+        {"compares", NULL, 0, 8, 64, 8, 'f'}, {"halves", NULL, 0, 16, 64, 8, 'x'}, {"sums", NULL, 0, 4, 16, 4, 'x'}};
+    for (size_t k = 0; k < sizeof runs / sizeof *runs; k++) {
+        NSError *error = nil;
+        id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@(runs[k].name)] error:&error];
+        if (!state) {
+            printf("%s: %s\n", runs[k].name, error.localizedDescription.UTF8String);
+            continue;
+        }
+        id<MTLBuffer> out = [dev newBufferWithLength:4096 options:0], more = [dev newBufferWithLength:256 options:0];
+        memset(out.contents, 0x77, 4096), memset(more.contents, 0x77, 256);
+        id<MTLCommandBuffer> c = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+        [e setComputePipelineState:state], [e setBuffer:out offset:0 atIndex:0], [e setBuffer:more offset:0 atIndex:2], [e setBuffer:more offset:128 atIndex:3], [e setTexture:t atIndex:0];
+        [e setSamplerStates:samplers withRange:NSMakeRange(0, 4)];
+        if (runs[k].in) [e setBytes:runs[k].in length:runs[k].bytes atIndex:1];
+        [e dispatchThreads:MTLSizeMake(runs[k].threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(runs[k].threads, 32), 1, 1)];
+        [e endEncoding], [c commit], [c waitUntilCompleted];
+        printf("%s, status %ld", runs[k].name, (long)c.status);
+        for (int i = 0; i < runs[k].words; i++) {
+            printf("%s", i % runs[k].each ? " " : "\n  ");
+            if (runs[k].as == 'd') printf("%d", ((const int *)out.contents)[i]);
+            else if (runs[k].as == 'x') printf("%08x", ((const unsigned *)out.contents)[i]);
+            else printf("%.3f", ((const float *)out.contents)[i]);
+        }
+        if (k == 1) for (int i = 0; i < 64; i++) printf("%s%08x", i % 8 ? " " : "\n  ", ((const unsigned *)more.contents)[i]);
+        printf("\n");
+    }
+    MTLComputePipelineReflection *r = nil;
+    [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@"untouched"] options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&r error:nil];
+    for (id<MTLBufferBinding> b in r.bindings) printf("%s: %lu bytes, aligned to %lu, used %d\n", b.name.UTF8String, b.bufferDataSize, b.bufferAlignment, b.used);
+    MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+    p.vertexFunction = [l newFunctionWithName:@"whole"], p.fragmentFunction = [l newFunctionWithName:@"lanes"], p.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> state = [dev newRenderPipelineStateWithDescriptor:p error:nil];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+    pass.colorAttachments[0].texture = t, pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    id<MTLCommandBuffer> c = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:pass];
+    if (state) [e setRenderPipelineState:state], [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [e endEncoding], [c commit], [c waitUntilCompleted];
+    [t getBytes:texels bytesPerRow:256 fromRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0];
+    printf("lanes");
+    for (int i = 0; i < 32; i++) printf("%s(%g %g %g)", i % 8 ? " " : "\n  ", texels[i * 4], texels[i * 4 + 1], texels[i * 4 + 2]);
+    printf("\n");
+}
+
+// Which of the types go with which.
+static void
+expressions(void)
+{
+    static const char *const all[] = {
+        "m*2", "2*m", "m/2", "m*u", "m*2.0h", "m*1.0f", "m*true", "h*2.0f", "h*2", "h*2.0h", "m*p", "p*m", "m*hv", "hv*m", "m*iv", "m*bv", "h*v", "m*v.xyz",
+        "m*p.xyz", "m*h", "m+h", "m-h", "m==h", "m*m.columns[0]", "float3x3(h)*v", "m*s.f", "m*s.p", "s.p*m", "(m*=2)[0]", "(m*=2.0f)[0]", "(m*=2.0h)[0]",
+        "(m/=2.0f)[0]", "(v*=m)", "(m*=m)[0]", "m*float3(1)", "m*{1,2,3}", "+m", "m*v[0]", "m*uint3(1)", "s.f*m", "m*as_type<float>(u)", "v*2", "v*2.0h", "hv*2.0f",
+        "hv*v", "v+iv", "p+v", "p*2", "p+hv", "v==iv", "iv*2.0f", "iv+uv", "iv*u", "uv*2", "uv+1", "p*p", "dot(p,v)", "dot(v,hv)", "cross(p,v)", "mix(v,p,0.5)",
+        "max(v,0)", "max(v,hv)", "clamp(v,0,1)", "clamp(v,0.0h,1.0h)", "pow(v,2)", "pow(v,2.0f)", "min(u,1)", "max(iv,uv)", "select(v,hv,bv)", "step(0,v)",
+        "step(0.5,v)", "smoothstep(0,1,v)", "saturate(p)", "length(p)", "normalize(p)", "distance(p,v)", "fract(u)", "abs(u)", "sqrt(2)", "sqrt(u)", "max(1,2.0f)",
+        "max(u,2.0f)", "max(2.0f,2.0h)", "clamp(u,0,5)", "clamp(1.0f,0,1)", "mix(1.0f,2.0f,1)", "mix(1,2,0.5f)", "fma(v,v,1)", "fmod(v,2)", "sign(u)", "floor(u)",
+        "reflect(p,v)", "refract(v,v,1)", "faceforward(v,p,v)", "0;m*=m", "0;m*=2", "0;m/=2", "0;m*=transpose(m)", "0;float2x3 a(1);a*=m",
+        "0;float2x3 a(1);a*=float2x2(1)", "0;float2x2 a(1);a*=a", "0;v*=m", "0;p*=m", "0;m+=m", "0;m-=m", "0;p*=2", "0;p*=2.0f", "0;p+=1", "0;p+=v", "2*p", "p*2.0f",
+        "p*2.0h", "p+1", "p/2", "p-1", "p*u", "p==2", "p>1", "p<2.0f", "p*iv.x", "-p", "-m", "m == m", "m != m", "determinant(m)", "transpose(h) * hv", "packed_int3(iv)*2", "packed_int3(iv)*2.0f", "packed_int3(iv)*u",
+        "packed_int3(iv)%2", "packed_int3(iv)<<1", "v*uv", "v+hv", "v<iv", "iv==uv", "iv&uv", "iv<<uv", "iv+short3(iv)", "bv&&bv", "bv&(iv>0)", "iv+bv", "v*bv",
+        "bv?v:hv", "bv?v:v", "bv?v:iv", "bv?1.0f:v", "bv?iv:uv", "0;v+=iv", "0;iv+=uv", "0;v=iv", "0;iv=v", "0;v=hv", "0;hv=v", "0;uv=iv", "float3(iv)+v", "iv+1.5f",
+        "iv+1u", "uv+-1", "hv*v.x", "hv*u", "hv*1", "u+iv", "char3(iv)+1", "char3(iv)+300", "char3(iv)+u", "uchar3(uv)*2.5f", "~iv", "!iv", "!v", "!bv", "iv||bv",
+        "v&&v", "p&&p", "iv>>1", "iv>>1u", "v%2", "v.xy+iv.xy", "v.xy+p.xy", "p.xy*2", "p.x*2", "p[0]*2", "float4(p,1)", "float4(p*2,1)", "float2(p.xy)", "v=p*3",
+        "m[0]+p", "m[0]*2", "m[0]+iv"
+    };
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
+        NSString *source = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\nstruct S { float f; packed_float3 p; };\n"
+                                                       "kernel void k(constant float3x3 &M [[buffer(1)]], constant half3x3 &H [[buffer(2)]], constant S &s [[buffer(3)]]) {\n"
+                                                       "    float3x3 m = M; half3x3 h = H; packed_float3 p = s.p; float3 v = p; half3 hv = half3(v); int3 iv = int3(v); uint3 uv = uint3(v);\n"
+                                                       "    bool3 bv = v > 0; uint u = uv.x; auto r = %s; }\n", all[i]];
+        printf("%s: %s\n", all[i], [dev newLibraryWithSource:source options:nil error:nil] ? "compiled" : "refused");
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -595,7 +725,7 @@ main(int argc, char **argv)
             limits();
             return 0;
         }
-        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), fragments(1), fragments(4);
+        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), edges(), expressions(), fragments(1), fragments(4);
     }
     return 0;
 }

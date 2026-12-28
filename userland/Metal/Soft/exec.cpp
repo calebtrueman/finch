@@ -184,10 +184,11 @@ intBinary(uint32_t code)
     case 0: return bin<U, U, U, [](U a, U b) { return (U)(a + b); }>;
     case 1: return bin<U, U, U, [](U a, U b) { return (U)(a - b); }>;
     case 2: return bin<U, U, U, [](U a, U b) { return (U)((uint64_t)a * b); }>;
-    case 3: return bin<U, U, U, [](U a, U b) { return (U)(b ? a / b : 0); }>;
-    case 4: return bin<S, S, S, [](S a, S b) { return (S)(b == 0 ? 0 : b == -1 ? (S)(0 - (U)a) : a / b); }>;
-    case 5: return bin<U, U, U, [](U a, U b) { return (U)(b ? a % b : 0); }>;
-    case 6: return bin<S, S, S, [](S a, S b) { return (S)(b == 0 || b == -1 ? 0 : a % b); }>;
+    // (Metal leaves what's divided by 0 open; these are the M4's answers)
+    case 3: return bin<U, U, U, [](U a, U b) { return (U)(b ? a / b : a && sizeof(T) < 8 ? ~(U)0 : 0); }>;
+    case 4: return bin<S, S, S, [](S a, S b) { return (S)(b == 0 ? (sizeof(T) < 8 ? (a < 0) - (a > 0) : 0) : b == -1 ? (S)(0 - (U)a) : a / b); }>;
+    case 5: return bin<U, U, U, [](U a, U b) { return (U)(b ? a % b : a); }>;
+    case 6: return bin<S, S, S, [](S a, S b) { return (S)(b == 0 ? a : b == -1 ? 0 : a % b); }>;
     case 7: return bin<U, U, U, [](U a, U b) { return (U)(a << (b & bits)); }>;
     case 8: return bin<U, U, U, [](U a, U b) { return (U)(a >> (b & bits)); }>;
     case 9: return bin<S, S, U, [](S a, U b) { return (S)(a >> (b & bits)); }>;
@@ -839,7 +840,7 @@ groupOf(const std::string &op)
     constexpr auto times = [](T a, T b) { return a * b; };
     constexpr auto least = [](T a, T b) { return b < a ? b : a; };
     constexpr auto most = [](T a, T b) { return b > a ? b : a; };
-    constexpr auto zero = [] { return 0; };
+    constexpr auto zero = [] { return std::is_integral_v<T> ? 0 : -0.0; };       // (what added to anything leaves it as it is)
     constexpr auto one = [] { return 1; };
     constexpr auto top = [] { return std::is_integral_v<T> ? std::numeric_limits<T>::max() : (T)INFINITY; };
     constexpr auto bottom = [] { return std::is_integral_v<T> ? std::numeric_limits<T>::min() : (T)-INFINITY; };

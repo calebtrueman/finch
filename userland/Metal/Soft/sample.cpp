@@ -15,12 +15,26 @@ using half = _Float16;
 enum { ClampToEdge, MirrorClampToEdge, Repeat, MirrorRepeat, ClampToZero, ClampToBorder };
 enum { Type1D, Type1DArray, Type2D, Type2DArray, Type2DMS, TypeCube, TypeCubeArray, Type3D, Type2DMSArray, TypeBuffer };
 
+// Of 32 bits: read as halves, what a filter makes of them loses the bits that don't fit.
+inline bool isLong(unsigned f) { return f == 55 || f == 105 || f == 125; }
+inline float
+cut(float v)
+{
+    half h = (half)v;
+    uint16_t bits;
+    memcpy(&bits, &h, 2);
+    if (fabsf((float)h) > fabsf(v)) bits--;
+    memcpy(&h, &bits, 2);
+    return (float)h;
+}
 // Formats of floats no longer than a half: what a filter makes of them is one, too.
 inline bool
 keepsHalves(unsigned f)
 {
     return f == 25 || f == 65 || f == 92 || f == 93 || f == 115 || f == 150 || f == 151;
 }
+// (a color's texture that's compared as if it were of depths is only sampled)
+inline bool ofDepth(const SoftTexture &t) { return t.format->kind == SOFT_KIND_DEPTH || t.format->kind == SOFT_KIND_DEPTH_STENCIL; }
 inline bool isReal(const SoftTexture &t) { return t.format->kind != SOFT_KIND_UINT && t.format->kind != SOFT_KIND_SINT && t.format->kind != SOFT_KIND_STENCIL; }
 
 void
@@ -44,7 +58,7 @@ texel(const SoftTexture &t, uint32_t level, uint32_t slice, uint32_t x, uint32_t
 }
 
 // Where a coordinate that may lie outside goes; -1 is the border.
-inline int
+[[gnu::always_inline]] inline int
 address(int x, int size, uint8_t mode)
 {
     if (x >= 0 && x < size) return x;
@@ -156,17 +170,21 @@ tap(const Sampling &q, uint32_t level, int x, int y, int z, SoftTexel &to)
 
 // Texels' places to 1/256, as the GPU has them.
 struct Position { int at; float part; };
-inline Position
-between(float x)
+[[gnu::always_inline]] inline Position
+between(float x, uint8_t mode)
 {
-    if (!(fabsf(x) < 1e9f)) return {0, 0};
+    if (!(fabsf(x) < 1e9f)) {
+        // Infinitely far, or nowhere, which is after the end; what repeats has nothing left after the point there.
+        if (mode != Repeat && mode != MirrorRepeat) return {x < 0 ? -(1 << 24) : 1 << 24, 0};
+        x = 0;
+    }
     int i = (int)floorf((x - .5f) * 256 + .5f);
     return {i >> 8, (float)(i & 255) / 256};
 }
-inline int
-nearest(float x)
+[[gnu::always_inline]] inline int
+nearest(float x, uint8_t mode)
 {
-    return fabsf(x) < 1e9f ? (int)floorf(x) : 0;
+    return fabsf(x) < 1e9f ? (int)floorf(x) : mode == Repeat || mode == MirrorRepeat ? 0 : x < 0 ? -(1 << 24) : 1 << 24;
 }
 
 void
@@ -177,10 +195,10 @@ filtered(const Sampling &q, uint32_t level, const float c[3], bool linear, SoftT
     if (q.s.normalized || q.cube) x *= (float)l.width, y *= (float)l.height, z *= (float)l.depth;
     bool flat = l.depth == 1 && q.t.type != Type3D, line = q.t.type == Type1D || q.t.type == Type1DArray;
     if (!linear || !isReal(q.t)) {
-        tap(q, level, nearest(x) + q.offset[0], line ? 0 : nearest(y) + q.offset[1], flat ? 0 : nearest(z) + q.offset[2], to);
+        tap(q, level, nearest(x, q.s.s) + q.offset[0], line ? 0 : nearest(y, q.s.t) + q.offset[1], flat ? 0 : nearest(z, q.s.r) + q.offset[2], to);
         return;
     }
-    Position px = between(x), py = line ? Position{0, 0} : between(y), pz = flat ? Position{0, 0} : between(z);
+    Position px = between(x, q.s.s), py = line ? Position{0, 0} : between(y, q.s.t), pz = flat ? Position{0, 0} : between(z, q.s.r);
     px.at += q.offset[0];
     if (!line) py.at += q.offset[1];
     if (!flat) pz.at += q.offset[2];
@@ -224,6 +242,14 @@ across(float a, float b)
     float most = fmaxf(a, b), least = fminf(a, b);
     return least * 2 <= most ? most + least * (3 / 16.f) : most * (49 / 64.f) + least * (21 / 32.f);
 }
+// (and across three: a quarter of the least one more)
+float
+across(float a, float b, float c)
+{
+    a = fabsf(a), b = fabsf(b), c = fabsf(c);
+    float least = fminf(a, fminf(b, c)), most = fmaxf(a, fmaxf(b, c));
+    return across(most, fmaxf(fminf(a, b), fminf(fmaxf(a, b), c))) + least * .25f;
+}
 
 // (implicit: these are a quad's own differences, whose diagonals count too)
 Detail
@@ -237,6 +263,7 @@ detail(const SoftTexture &t, const SoftSampler &s, const float dx[3], const floa
     }
     x = sqrtf(x), y = sqrtf(y);
     if (dimensions == 2) x = across(dx[0] * n[0], dx[1] * n[1]), y = across(dy[0] * n[0], dy[1] * n[1]);
+    if (dimensions == 3) x = across(dx[0] * n[0], dx[1] * n[1], dx[2] * n[2]), y = across(dy[0] * n[0], dy[1] * n[1], dy[2] * n[2]);
     float major = fmaxf(x, y), minor = fminf(x, y);
     Detail d;
     if (s.anisotropy > 1 && major > 0) {
@@ -248,6 +275,9 @@ detail(const SoftTexture &t, const SoftSampler &s, const float dx[3], const floa
     }
     else if (implicit && dimensions == 2)
         major = fmaxf(major, fmaxf(across((dx[0] + dy[0]) * n[0], (dx[1] + dy[1]) * n[1]), across((dx[0] - dy[0]) * n[0], (dx[1] - dy[1]) * n[1])) * (11 / 16.f));
+    else if (implicit && dimensions == 3)
+        major = fmaxf(major, fmaxf(across((dx[0] + dy[0]) * n[0], (dx[1] + dy[1]) * n[1], (dx[2] + dy[2]) * n[2]),
+                                   across((dx[0] - dy[0]) * n[0], (dx[1] - dy[1]) * n[1], (dx[2] - dy[2]) * n[2])) * (11 / 16.f));
     d.lod = level(major);
     return d;
 }
@@ -292,11 +322,11 @@ samplePlain(Wave &w, const TextureOp &op, const uint32_t *list, T *d)
         float32x4_t out;
         if (!s->min) {
             uint32_t bits;
-            memcpy(&bits, base + (uint64_t)address(nearest(y) + offset[Lanes + l], height, s->t) * row + (uint64_t)address(nearest(x) + offset[l], width, s->s) * 4, 4);
+            memcpy(&bits, base + (uint64_t)address(nearest(y, s->t) + offset[Lanes + l], height, s->t) * row + (uint64_t)address(nearest(x, s->s) + offset[l], width, s->s) * 4, 4);
             uint8x16_t raw = vqtbl1q_u8(vreinterpretq_u8_u32(vdupq_n_u32(bits)), order);
             out = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vget_low_u8(raw))))), top);
         } else {
-            Position px = between(x), py = between(y);
+            Position px = between(x, s->s), py = between(y, s->t);
             px.at += offset[l], py.at += offset[Lanes + l];
             const uint8_t *upper = base + (uint64_t)address(py.at, height, s->t) * row, *lower = base + (uint64_t)address(py.at + 1, height, s->t) * row;
             uint64_t x0 = (uint64_t)address(px.at, width, s->s) * 4, x1 = (uint64_t)address(px.at + 1, width, s->s) * 4;
@@ -404,13 +434,13 @@ doSample(Wave &w, const Instr &i)
             lod = fminf(fmaxf(lod, s->lod_min), s->lod_max);
             if (op.minLod != TextureOp::None) lod = fmaxf(lod, real(op.minLod, l));
 
-            Sampling q{*t, *s, slice, op.cube, op.kind == TextureOp::Compare || op.kind == TextureOp::GatherCompare,
+            Sampling q{*t, *s, slice, op.cube, (op.kind == TextureOp::Compare || op.kind == TextureOp::GatherCompare) && ofDepth(*t),
                        op.reference != TextureOp::None ? real(op.reference, l) : 0, offset};
             if (op.cube) c[0] = side[0], c[1] = side[1], c[2] = 0;
             if (gather) {
                 float x = c[0], y = c[1];
                 if (s->normalized || op.cube) x *= (float)t->level[0].width, y *= (float)t->level[0].height;
-                int px = between(x).at + offset[0], py = between(y).at + offset[1];
+                int px = between(x, s->s).at + offset[0], py = between(y, s->t).at + offset[1];
                 int which = op.component != TextureOp::None ? whole(op.component, l) & 3 : 0;
                 static const int dx[4] = {0, 1, 1, 0}, dy[4] = {1, 1, 0, 0};
                 for (int k = 0; k < 4; k++) {
@@ -445,6 +475,7 @@ doSample(Wave &w, const Instr &i)
                 }
                 if (detailed.taps > 1 && isReal(*t)) memcpy(out.f, sum, sizeof sum);
                 if (keepsHalves(t->format->format)) for (float &f : out.f) f = (float)(half)f;
+                if (std::is_same_v<T, half> && isLong(t->format->format)) for (float &f : out.f) f = cut(f);
             }
             for (uint32_t k = 0; k < op.components; k++) d[k * Lanes + l] = as<T>(*t, out, (int)k);
         } else
