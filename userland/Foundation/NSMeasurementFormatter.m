@@ -63,7 +63,7 @@ enum {
     NSMeasurementFormatterUnitOptions _unitOptions;
     NSFormattingUnitStyle _unitStyle;
     UAMeasureFormat *_formatter;
-    NSString *_formatterKey;   /* what _formatter was made from */
+    NSNumberFormatter *_usedNumberFormatter;   /* as it was when _formatter was made */
     NSLocale *_locale;
     NSString *_usageOverride;
     BOOL _hasUsageOverride;
@@ -167,7 +167,7 @@ usage_for(int spec)
 - (void)dealloc
 {
     if (_formatter) uameasfmt_close(_formatter);
-    [_formatterKey release];
+    [_usedNumberFormatter release];
     [_numberFormatter release];
     [_locale release];
     [_usageOverride release];
@@ -180,7 +180,7 @@ usage_for(int spec)
     c->_unitOptions = _unitOptions;
     c->_unitStyle = _unitStyle;
     c->_locale = [_locale copy];
-    c->_numberFormatter = [_numberFormatter copy];
+    c->_numberFormatter = [_usedNumberFormatter ? _usedNumberFormatter : _numberFormatter copy];
     c->_usageOverride = [_usageOverride copy];
     c->_hasUsageOverride = _hasUsageOverride;
     c->_allowsMultipleUnits = _allowsMultipleUnits;
@@ -190,7 +190,7 @@ usage_for(int spec)
 - (NSMeasurementFormatterUnitOptions)unitOptions { return _unitOptions; }
 - (void)setUnitOptions:(NSMeasurementFormatterUnitOptions)o { _unitOptions = o; }
 - (NSFormattingUnitStyle)unitStyle { return _unitStyle; }
-- (void)setUnitStyle:(NSFormattingUnitStyle)s { _unitStyle = s; }
+- (void)setUnitStyle:(NSFormattingUnitStyle)s { _unitStyle = s; [self _forgetFormat]; }
 - (NSLocale *)locale { return _locale ? _locale : [NSLocale currentLocale]; }
 - (NSString *)usageOverride { return _usageOverride; }
 - (void)setUsageOverride:(NSString *)usage
@@ -209,11 +209,22 @@ usage_for(int spec)
     NSLocale *o = _locale;
     _locale = [locale copy];
     [o release];
-    [_numberFormatter setLocale:[self locale]];
+    /* (the numbers start again as the new locale writes them) */
+    [_numberFormatter release];
+    _numberFormatter = nil;
+    [self _forgetFormat];
 }
 
-/* A copy, as Apple's: changing it doesn't change the formatter. */
-- (NSNumberFormatter *)numberFormatter { return [[[self _numberFormatter] copy] autorelease]; }
+/* The formatter's own: changes to it count until something has been formatted, and then only
+ * once the style, the locale or the number formatter is set again, as on macOS. */
+- (NSNumberFormatter *)numberFormatter { return [self _numberFormatter]; }
+- (void)_forgetFormat
+{
+    if (_formatter) uameasfmt_close(_formatter);
+    _formatter = NULL;
+    [_usedNumberFormatter release];
+    _usedNumberFormatter = nil;
+}
 
 - (NSNumberFormatter *)_numberFormatter
 {
@@ -227,24 +238,21 @@ usage_for(int spec)
 
 - (void)setNumberFormatter:(NSNumberFormatter *)nf
 {
+    if (nf && nf == _numberFormatter) return;
     NSNumberFormatter *o = _numberFormatter;
     _numberFormatter = [nf copy];
     [o release];
+    [self _forgetFormat];
 }
 
-/* The ICU measure format for the current settings, made again when they
- * change. */
+/* The ICU measure format for the settings, made when it is first needed. */
 - (UAMeasureFormat *)_measureFormat
 {
+    if (_formatter) return _formatter;
     NSNumberFormatter *nf = [self _numberFormatter];
     NSString *pattern = (NSString *)CFNumberFormatterGetFormat([nf _finchFormatter]);
-    NSString *key = [NSString stringWithFormat:@"%@|%@|%@|%lu|%ld", [[self locale] localeIdentifier], [[nf locale] localeIdentifier],
-        pattern, (unsigned long)[nf roundingMode], (long)_unitStyle];
-    if (_formatter && [key isEqualToString:_formatterKey]) return _formatter;
-    if (_formatter) uameasfmt_close(_formatter);
-    _formatter = NULL;
-    [_formatterKey release];
-    _formatterKey = [key retain];
+    [_usedNumberFormatter release];
+    _usedNumberFormatter = [nf copy];
 
     UErrorCode err = 0;
     NSUInteger n = [pattern length];
@@ -698,8 +706,8 @@ energy_unit_for_specifier(NSInteger specifier)
 - (NSNumberFormatter *)numberFormatter { return [_formatter numberFormatter]; }
 - (void)setNumberFormatter:(NSNumberFormatter *)numberFormatter
 {
-    _formatter.numberFormatter = numberFormatter;
     _formatter.locale = numberFormatter ? numberFormatter.locale : [NSLocale currentLocale];
+    _formatter.numberFormatter = numberFormatter;
 }
 - (NSFormattingUnitStyle)unitStyle { return _formatter.unitStyle; }
 - (void)setUnitStyle:(NSFormattingUnitStyle)style { _formatter.unitStyle = style; }
@@ -776,8 +784,8 @@ energy_unit_for_specifier(NSInteger specifier)
 - (NSNumberFormatter *)numberFormatter { return [_formatter numberFormatter]; }
 - (void)setNumberFormatter:(NSNumberFormatter *)numberFormatter
 {
-    _formatter.numberFormatter = numberFormatter;
     _formatter.locale = numberFormatter ? numberFormatter.locale : [NSLocale currentLocale];
+    _formatter.numberFormatter = numberFormatter;
 }
 - (NSFormattingUnitStyle)unitStyle { return _formatter.unitStyle; }
 - (void)setUnitStyle:(NSFormattingUnitStyle)style { _formatter.unitStyle = style; }
@@ -848,8 +856,8 @@ energy_unit_for_specifier(NSInteger specifier)
 - (NSNumberFormatter *)numberFormatter { return [_formatter numberFormatter]; }
 - (void)setNumberFormatter:(NSNumberFormatter *)numberFormatter
 {
-    _formatter.numberFormatter = numberFormatter;
     _formatter.locale = numberFormatter ? numberFormatter.locale : [NSLocale currentLocale];
+    _formatter.numberFormatter = numberFormatter;
 }
 - (NSFormattingUnitStyle)unitStyle { return _formatter.unitStyle; }
 - (void)setUnitStyle:(NSFormattingUnitStyle)style { _formatter.unitStyle = style; }

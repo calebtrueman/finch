@@ -9,6 +9,7 @@
  */
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <objc/runtime.h>
 #include <regex.h>
 
 static const char *
@@ -264,6 +265,44 @@ formatter(void)
             [f stringFromMeasurement:M(v.doubleValue, NSUnitLength.feet)].UTF8String, [f stringFromMeasurement:M(v.doubleValue, NSUnitInformationStorage.kibibytes)].UTF8String);
 }
 
+/* When a change to the number formatter counts: before the first text, or once a style is set. */
+static void
+formatter_changes(void)
+{
+    NSMeasurement *m = M(1234.567, NSUnitDuration.seconds);
+    NSLocale *us = [NSLocale localeWithLocaleIdentifier:@"en_US"], *de = [NSLocale localeWithLocaleIdentifier:@"de_DE"];
+    NSMeasurementFormatter *(^fresh)(void) = ^{
+        NSMeasurementFormatter *f = [NSMeasurementFormatter new];
+        f.locale = us;
+        f.unitOptions = NSMeasurementFormatterUnitOptionsProvidedUnit;
+        return f;
+    };
+    NSMeasurementFormatter *f = fresh();
+#define SHOW(what) printf("%s: %s, %lu digits\n", what, [f stringFromMeasurement:m].UTF8String, (unsigned long)f.numberFormatter.maximumFractionDigits)
+    f.numberFormatter.maximumFractionDigits = 0;
+    SHOW("changed before a text");
+    f.numberFormatter.maximumFractionDigits = 1;
+    SHOW("after it");
+    f.unitStyle = NSFormattingUnitStyleShort;
+    SHOW("then a style");
+    f.locale = de;
+    SHOW("then a locale");
+    f = fresh();
+    (void)[f stringFromMeasurement:m];
+    f.numberFormatter.maximumFractionDigits = 0;
+    printf("copied: %s\n", [[f copy] stringFromMeasurement:m].UTF8String);
+    f.numberFormatter = f.numberFormatter;
+    SHOW("set to its own");
+    for (Class class in @[ NSLengthFormatter.class, NSMassFormatter.class, NSEnergyFormatter.class ]) {
+        id other = [class new];
+        [other numberFormatter].locale = us;
+        [other numberFormatter].maximumFractionDigits = 0;
+        printf("%s: %s", class_getName(class), [other stringFromValue:3.25 unit:11].UTF8String);
+        [other numberFormatter].maximumFractionDigits = 1;
+        printf(", %s\n", [other stringFromValue:3.25 unit:11].UTF8String);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -278,6 +317,7 @@ main(int argc, char **argv)
         measurements();
         coding();
         formatter();
+        formatter_changes();
     }
     return 0;
 }
