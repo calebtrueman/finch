@@ -330,7 +330,7 @@ filtering_composition(AVAsset *asset, AVFFilterHandler handler)
 + (AVVideoComposition *)videoCompositionWithAsset:(AVAsset *)asset
                      applyingCIFiltersWithHandler:(void (^)(AVAsynchronousCIImageFilteringRequest *))applier
 {
-    return filtering_composition(asset, applier);
+    return [filtering_composition(asset, applier) copy];
 }
 
 + (void)videoCompositionWithAsset:(AVAsset *)asset
@@ -338,7 +338,7 @@ filtering_composition(AVAsset *asset, AVFFilterHandler handler)
                 completionHandler:(void (^)(AVVideoComposition *, NSError *))completionHandler
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-        completionHandler(filtering_composition(asset, applier), nil);
+        completionHandler([filtering_composition(asset, applier) copy], nil);
     });
 }
 

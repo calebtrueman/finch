@@ -17,6 +17,8 @@ extern const size_t AVFIdentifierTableCount;
 /* How long a frame of a track lasts by its nominal rate, in 90000ths, as video compositions made for an asset have it. */
 CMTime AVFFrameDurationOfTrack(AVAssetTrack *track);
 NSError *AVFError(NSInteger code, NSError *underlying);
+/* What a file couldn't be written for (an errno), as macOS says it; `making`, when it couldn't be made. */
+NSError *AVFFileError(int code, BOOL making);
 
 /* The common key a key in a key space has, as Apple's gives it (or nil). */
 NSString *AVFCommonKeyFor(id key, NSString *keySpace);

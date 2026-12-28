@@ -212,6 +212,8 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
+    if (![self isKindOfClass:[AVMutableAudioMixInputParameters class]])
+        return self;
     AVAudioMixInputParameters *copy = [[AVAudioMixInputParameters alloc] initWithFinchTrackID:_finchTrackID];
     [copy _finchSetAudioTimePitchAlgorithm:_finchPitchAlgorithm];
     [copy _finchSetAudioTapProcessor:_finchTapProcessor];

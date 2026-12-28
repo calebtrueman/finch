@@ -756,6 +756,7 @@ build/userland/finch-persistent-document-test /usr/local/bin/finch-persistent-do
 build/userland/finch-avexport-test /usr/local/bin/finch-avexport-test
 build/userland/finch-avfoundation-overlay-test /usr/local/bin/finch-avfoundation-overlay-test
 build/userland/finch-avfoundation-async-test /usr/local/bin/finch-avfoundation-async-test
+build/userland/finch-avcomposition-overlay-test /usr/local/bin/finch-avcomposition-overlay-test
 build/userland/finch-avmedia-modes-test /usr/local/bin/finch-avmedia-modes-test
 build/userland/finch-avanimationtool-test /usr/local/bin/finch-avanimationtool-test
 build/userland/finch-typedstream-test /usr/local/bin/finch-typedstream-test

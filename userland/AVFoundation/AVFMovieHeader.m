@@ -435,12 +435,22 @@ put(int fd, const void *bytes, size_t length, off_t at)
     return YES;
 }
 
-static NSError *
-file_error(void)
+NSError *
+AVFFileError(int e, BOOL making)
 {
-    int e = errno;
-    return AVFError(e == ENOSPC || e == EDQUOT ? AVErrorDiskFull : AVErrorUnknown, [NSError errorWithDomain:NSPOSIXErrorDomain code:e userInfo:nil]);
+    if (e == EPERM || e == EACCES || e == EROFS)
+        return [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteNoPermissionError
+                               userInfo:@{NSUnderlyingErrorKey : [NSError errorWithDomain:NSOSStatusErrorDomain code:-12204 userInfo:nil]}];
+    if (e == ENOSPC || e == EDQUOT)
+        return AVFError(AVErrorDiskFull, [NSError errorWithDomain:NSPOSIXErrorDomain code:e userInfo:nil]);
+    if (making)
+        return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotCreateFile
+                               userInfo:@{NSUnderlyingErrorKey : [NSError errorWithDomain:NSOSStatusErrorDomain code:-12143 userInfo:nil]}];
+    int status = e == ENOTDIR ? -17911 : e == ENAMETOOLONG ? -17912 : e == ENOENT ? -17913 : e == ELOOP ? -17914 : 0;
+    return AVFError(AVErrorUnknown, [NSError errorWithDomain:status ? NSOSStatusErrorDomain : NSPOSIXErrorDomain code:status ?: e userInfo:nil]);
 }
+
+static NSError *file_error(void) { return AVFFileError(errno, NO); }
 
 BOOL
 AVFWriteMovieHeader(NSData *header, NSURL *url, BOOL alone, NSError **error)

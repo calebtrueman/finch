@@ -558,6 +558,7 @@ stored_track(AVAssetTrack *track)
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers" /* (AVMovie's is initWithFinchMovie:) */
+- (instancetype)init { return [self initWithSettingsFromMovie:nil options:nil error:NULL]; }
 - (instancetype)initWithSettingsFromMovie:(AVMovie *)movie options:(NSDictionary<NSString *, id> *)options error:(NSError **)outError
 {
     AVFMovie *m = [AVFMovie new];
@@ -873,7 +874,7 @@ stored_track(AVAssetTrack *track)
                 uint64_t offset = 0;
                 ok = ok && [w write:bytes.bytes length:bytes.length offset:&offset];
                 if (!ok)
-                    error = AVFError(errno == ENOSPC ? AVErrorDiskFull : AVErrorUnknown, [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil]);
+                    error = AVFFileError(errno, NO);
                 for (size_t j = first; j < i; j++) {
                     s[j].offset = offset;
                     s[j].chunkIndex = chunk[k];

@@ -198,50 +198,23 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
                 return YES;
     return NO;
 }
+/* The ramp at a time, or the next one. A value that is only set lasts until the next ramp, or for ever. */
 - (BOOL)_finchGetRampForTime:(CMTime)time kind:(AVFVideoRampKind)kind start:(NSValue **)start end:(NSValue **)end range:(CMTimeRange *)timeRange
 {
     if (!CMTIME_IS_NUMERIC(time)) return NO;
     NSArray<AVFVideoRamp *> *ramps = [self _finchMutableRampsOfKind:kind];
     for (NSUInteger index = 0; index < ramps.count; index++) {
-        AVFVideoRamp *ramp = ramps[index];
+        AVFVideoRamp *ramp = ramps[index], *next = index + 1 < ramps.count ? ramps[index + 1] : nil;
         CMTimeRange range = ramp.timeRange;
-        CMTime endTime = CMTimeRangeGetEnd(range);
-        if (CMTimeCompare(range.duration, kCMTimeZero) > 0 && CMTimeCompare(time, range.start) >= 0 && CMTimeCompare(time, endTime) < 0) {
-            if (start) *start = ramp.startValue;
-            if (end) *end = ramp.endValue;
-            if (timeRange) *timeRange = range;
-            return YES;
-        }
-        if (CMTimeCompare(time, range.start) < 0) {
-            if (index > 0) {
-                AVFVideoRamp *previous = ramps[index - 1];
-                if (CMTimeCompare(previous.timeRange.duration, kCMTimeZero) == 0) {
-                    if (start) *start = previous.endValue;
-                    if (end) *end = previous.endValue;
-                    if (timeRange) *timeRange = CMTimeRangeFromTimeToTime(previous.timeRange.start, range.start);
-                    return YES;
-                }
-            }
-            if (start) *start = ramp.startValue;
-            if (end) *end = ramp.endValue;
-            if (timeRange) *timeRange = range;
-            return YES;
-        }
-        if (CMTimeCompare(range.duration, kCMTimeZero) == 0 && CMTimeCompare(time, range.start) >= 0) {
-            AVFVideoRamp *next = index + 1 < ramps.count ? ramps[index + 1] : nil;
-            if (next && CMTimeCompare(time, next.timeRange.start) < 0) {
-                if (start) *start = ramp.endValue;
-                if (end) *end = ramp.endValue;
-                if (timeRange) *timeRange = CMTimeRangeFromTimeToTime(range.start, next.timeRange.start);
-                return YES;
-            }
-            if (CMTimeCompare(time, range.start) == 0) {
-                if (start) *start = ramp.startValue;
-                if (end) *end = ramp.endValue;
-                if (timeRange) *timeRange = range;
-                return YES;
-            }
-        }
+        BOOL set = CMTimeCompare(range.duration, kCMTimeZero) == 0;
+        /* (set again at the same time) */
+        if (set && next && CMTimeCompare(next.timeRange.start, range.start) == 0) continue;
+        if (set) range = next ? CMTimeRangeFromTimeToTime(range.start, next.timeRange.start) : CMTimeRangeMake(range.start, kCMTimePositiveInfinity);
+        if (CMTimeCompare(time, CMTimeRangeGetEnd(range)) >= 0) continue;
+        if (start) *start = set ? ramp.endValue : ramp.startValue;
+        if (end) *end = ramp.endValue;
+        if (timeRange) *timeRange = range;
+        return YES;
     }
     return NO;
 }
@@ -306,6 +279,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
 }
 - (id)copyWithZone:(NSZone *)zone
 {
+    if (![self isKindOfClass:[AVMutableVideoCompositionLayerInstruction class]])
+        return self;
     AVVideoCompositionLayerInstruction *copy = [[AVVideoCompositionLayerInstruction allocWithZone:zone] initWithFinchTrackID:_finchTrackID];
     [copy _finchSetRamps:_finchTransformRamps kind:AVFVideoRampTransform];
     [copy _finchSetRamps:_finchOpacityRamps kind:AVFVideoRampOpacity];
@@ -436,7 +411,7 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
             [value getValue:&existing];
             if (existing == trackID) { found = YES; break; }
         }
-        if (!found) [ids addObject:[NSValue valueWithBytes:&trackID objCType:@encode(CMPersistentTrackID)]];
+        if (!found) [ids addObject:@(trackID)];
     }
     return ids;
 }
@@ -452,6 +427,8 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
 }
 - (id)copyWithZone:(NSZone *)zone
 {
+    if (![self isKindOfClass:[AVMutableVideoCompositionInstruction class]])
+        return self;
     AVVideoCompositionInstruction *copy = [[AVVideoCompositionInstruction allocWithZone:zone] init];
     [copy _finchSetTimeRange:_finchTimeRange];
     [copy _finchSetBackgroundColor:_finchBackgroundColor];
@@ -596,45 +573,28 @@ AVFVideoRangesOverlap(CMTimeRange a, CMTimeRange b)
 - (void)_finchSetColorYCbCrMatrix:(NSString *)value { _finchColorYCbCrMatrix = [value copy]; }
 - (void)_finchSetColorTransferFunction:(NSString *)value { _finchColorTransferFunction = [value copy]; }
 - (void)_finchSetHDRPolicy:(AVVideoCompositionPerFrameHDRDisplayMetadataPolicy)value { _finchHDRPolicy = [value copy]; }
+static id
+copied(AVVideoComposition *copy, AVVideoComposition *from)
+{
+    [copy _finchSetFrameDuration:from->_finchFrameDuration];
+    [copy _finchSetSourceTrackIDForFrameTiming:from->_finchSourceTrackIDForFrameTiming];
+    [copy _finchSetRenderSize:from->_finchRenderSize];
+    [copy _finchSetRenderScale:from->_finchRenderScale];
+    [copy _finchSetInstructions:from->_finchInstructions];
+    [copy _finchSetAnimationTool:from->_finchAnimationTool];
+    [copy _finchSetCustomVideoCompositorClass:from->_finchCustomCompositorClass];
+    [copy _finchSetSourceSampleDataTrackIDs:from->_finchSourceSampleDataTrackIDs];
+    [copy _finchSetColorPrimaries:from->_finchColorPrimaries];
+    [copy _finchSetColorYCbCrMatrix:from->_finchColorYCbCrMatrix];
+    [copy _finchSetColorTransferFunction:from->_finchColorTransferFunction];
+    [copy _finchSetHDRPolicy:from->_finchHDRPolicy];
+    [copy _finchSetOutputBufferDescription:from->_finchOutputBuffers];
+    [copy _finchSetSpatialVideoConfigurations:from->_finchSpatialVideo];
+    return copy;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (id)mutableCopyWithZone:(NSZone *)zone
-{
-    AVMutableVideoComposition *copy = [[AVMutableVideoComposition allocWithZone:zone] init];
-    [copy _finchSetFrameDuration:_finchFrameDuration];
-    [copy _finchSetSourceTrackIDForFrameTiming:_finchSourceTrackIDForFrameTiming];
-    [copy _finchSetRenderSize:_finchRenderSize];
-    [copy _finchSetRenderScale:_finchRenderScale];
-    [copy _finchSetInstructions:_finchInstructions];
-    [copy _finchSetAnimationTool:_finchAnimationTool];
-    [copy _finchSetCustomVideoCompositorClass:_finchCustomCompositorClass];
-    [copy _finchSetSourceSampleDataTrackIDs:_finchSourceSampleDataTrackIDs];
-    [copy _finchSetColorPrimaries:_finchColorPrimaries];
-    [copy _finchSetColorYCbCrMatrix:_finchColorYCbCrMatrix];
-    [copy _finchSetColorTransferFunction:_finchColorTransferFunction];
-    [copy _finchSetHDRPolicy:_finchHDRPolicy];
-    [copy _finchSetOutputBufferDescription:_finchOutputBuffers];
-    [copy _finchSetSpatialVideoConfigurations:_finchSpatialVideo];
-    return copy;
-}
-- (id)_finchImmutableCopy
-{
-    AVVideoComposition *copy = [[AVVideoComposition alloc] init];
-    [copy _finchSetFrameDuration:_finchFrameDuration];
-    [copy _finchSetSourceTrackIDForFrameTiming:_finchSourceTrackIDForFrameTiming];
-    [copy _finchSetRenderSize:_finchRenderSize];
-    [copy _finchSetRenderScale:_finchRenderScale];
-    [copy _finchSetInstructions:_finchInstructions];
-    [copy _finchSetAnimationTool:_finchAnimationTool];
-    [copy _finchSetCustomVideoCompositorClass:_finchCustomCompositorClass];
-    [copy _finchSetSourceSampleDataTrackIDs:_finchSourceSampleDataTrackIDs];
-    [copy _finchSetColorPrimaries:_finchColorPrimaries];
-    [copy _finchSetColorYCbCrMatrix:_finchColorYCbCrMatrix];
-    [copy _finchSetColorTransferFunction:_finchColorTransferFunction];
-    [copy _finchSetHDRPolicy:_finchHDRPolicy];
-    [copy _finchSetOutputBufferDescription:_finchOutputBuffers];
-    [copy _finchSetSpatialVideoConfigurations:_finchSpatialVideo];
-    return copy;
-}
+- (id)mutableCopyWithZone:(NSZone *)zone { return copied([[AVMutableVideoComposition allocWithZone:zone] init], self); }
+- (id)_finchImmutableCopy { return copied([[AVVideoComposition alloc] init], self); }
 - (BOOL)isValidForAsset:(AVAsset *)asset timeRange:(CMTimeRange)timeRange validationDelegate:(id<AVVideoCompositionValidationHandling>)delegate
 {
     return [self isValidForTracks:asset.tracks assetDuration:asset ? asset.duration : kCMTimeInvalid timeRange:timeRange validationDelegate:delegate];
@@ -806,6 +766,9 @@ played_spans(AVAssetTrack *track)
     composition.instructions = instructions;
     composition.renderSize = hasBounds ? CGSizeMake(ceil(maxX - minX), ceil(maxY - minY)) : CGSizeZero;
     composition.frameDuration = CMTIME_IS_NUMERIC(frameDuration) ? frameDuration : CMTimeMake(1, 30);
+    /* (a single track's frames are the composition's) */
+    if (tracks.count == 1)
+        composition.sourceTrackIDForFrameTiming = tracks[0].trackID;
     return composition;
 }
 + (AVMutableVideoComposition *)videoCompositionWithPropertiesOfAsset:(AVAsset *)asset prototypeInstruction:(AVVideoCompositionInstruction *)prototypeInstruction
@@ -840,7 +803,7 @@ played_spans(AVAssetTrack *track)
 - (void)setSourceSampleDataTrackIDs:(NSArray<NSNumber *> *)value { [self _finchSetSourceSampleDataTrackIDs:value]; }
 - (void)setOutputBufferDescription:(NSArray *)value { [self _finchSetOutputBufferDescription:value]; }
 - (void)setSpatialVideoConfigurations:(NSArray<AVSpatialVideoConfiguration *> *)value { [self _finchSetSpatialVideoConfigurations:value]; }
-- (id)copyWithZone:(NSZone *)zone { return self; }
+- (id)copyWithZone:(NSZone *)zone { return [self _finchImmutableCopy]; }
 @end
 
 @implementation AVMutableVideoComposition (AVMutableVideoCompositionColorimetery)

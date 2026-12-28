@@ -280,7 +280,8 @@ overlay QuickLookUI 1018.5.5 1 "${HERE}"/QuickLookUI/*.swift "${FINCH_LINK[@]}" 
 if [[ "${ONLY}" == "  " || "${ONLY}" == *" AVFoundation "* ]]; then
     mkdir -p "${OBJ}/AVFoundation-types"
     "${SWIFTC}" "${SWIFTFLAGS[@]}" -emit-object -wmo -module-name AVFoundation -no-verify-emitted-module-interface \
-        -import-underlying-module "${HERE}/AVFoundation/TimeValues.swift" "${HERE}/AVFoundation/ReadersAndWriters.swift" -o "${OBJ}/AVFoundation-types/types.o"
+        -import-underlying-module "${HERE}/AVFoundation/TimeValues.swift" "${HERE}/AVFoundation/ReadersAndWriters.swift" \
+        "${HERE}/AVFoundation/Compositions.swift" "${HERE}/AVFoundation/Additions.swift" -o "${OBJ}/AVFoundation-types/types.o"
 fi
 overlay AVFoundation 2410.24.5.1 1 "${HERE}/AVFoundation/AVFoundation.swift" "${OBJ}/AVFoundation-types/types.o" \
     -Xlinker -F"${ROOT}/System/Library/Frameworks" -framework AVFoundation -framework Foundation \

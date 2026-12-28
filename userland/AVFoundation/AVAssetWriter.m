@@ -725,6 +725,20 @@ generic_media_header(uint32_t handler, BOOL quickTime)
     CGImageRef im = AVFCopyImageOfPixelBuffer(pb);
     if (!im)
         return [self _finchFail:AVFError(AVErrorEncodeFailed, nil)];
+    /* A codec without alpha takes the colours as they are. */
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(im);
+    if (alpha != kCGImageAlphaNone && alpha != kCGImageAlphaNoneSkipFirst && alpha != kCGImageAlphaNoneSkipLast) {
+        BOOL front = alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaFirst;
+        CGImageRef whole = CGImageCreate(CGImageGetWidth(im), CGImageGetHeight(im), CGImageGetBitsPerComponent(im), CGImageGetBitsPerPixel(im),
+                                         CGImageGetBytesPerRow(im), CGImageGetColorSpace(im),
+                                         (CGImageGetBitmapInfo(im) & ~(CGBitmapInfo)kCGBitmapAlphaInfoMask) |
+                                             (CGBitmapInfo)(front ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaNoneSkipLast),
+                                         CGImageGetDataProvider(im), NULL, false, kCGRenderingIntentDefault);
+        CGImageRelease(im);
+        im = whole;
+        if (!im)
+            return [self _finchFail:AVFError(AVErrorEncodeFailed, nil)];
+    }
     NSMutableData *jpeg = [NSMutableData data];
     CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
     CGImageDestinationAddImage(dst, im, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @(quality)});
@@ -2405,7 +2419,7 @@ by_time(const void *a, const void *b)
     }
     _ffile = fopen(_furl.fileSystemRepresentation, "w+b");
     if (!_ffile) {
-        [self _finchFailWithError:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil])];
+        [self _finchFailWithError:AVFFileError(errno, YES)];
         return NO;
     }
     if (self._finchSoundFile) {

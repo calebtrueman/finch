@@ -109,6 +109,15 @@ extension AVPartialAsyncProperty where Root: AVMutableMovie {
 extension AVPartialAsyncProperty where Root: AVURLAsset {
     public static var tracks: AVAsyncProperty<Root, [AVAssetTrack]> { property("tracks") { $0.tracks } }
     public static var variants: AVAsyncProperty<Root, [AVAssetVariant]> { property("variants") { $0.variants } }
+    public static var sidecarURL: AVAsyncProperty<Root, URL?> { property("sidecarURL") { $0.value(forKey: "sidecarURL") as? URL } }
+}
+
+extension AVPartialAsyncProperty where Root: AVFragmentedAsset {
+    public static var tracks: AVAsyncProperty<Root, [AVFragmentedAssetTrack]> { property("tracks") { $0.tracks } }
+}
+
+extension AVPartialAsyncProperty where Root: AVFragmentedMovie {
+    public static var tracks: AVAsyncProperty<Root, [AVFragmentedMovieTrack]> { property("tracks") { $0.tracks } }
 }
 
 public extension AVAssetVariant {

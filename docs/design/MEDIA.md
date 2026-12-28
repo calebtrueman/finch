@@ -638,6 +638,39 @@ layers.
 `avstreamparser-test` and `avrender-sync-test` compare with macOS. `avvideo-renderer-test` runs on Finch only, against
 answers from the SDK's headers: macOS gives the picture only of a layer in a visible window.
 
+## 2026-12-28: video compositions, their layers and their Swift values
+
+`AVVideoCompositionCoreAnimationTool` puts the composed frames in Core Animation layers, or is a track of
+its own. Its layers aren't shown anywhere: QuartzCore draws them at the video's time
+(`FinchCALayerSetOffline`), so animations don't end because the clock passed them. Readers, image
+generators and exports take a tool; an `AVPlayerItem` refuses one, as on macOS. Custom compositors get
+the sample buffers and timed metadata of the tracks that the composition and its instruction name.
+
+The Swift side is in `userland/swift/overlays/AVFoundation/Compositions.swift` (the `Configuration`s of
+compositions, instructions, layers and tools, ramps as values, `init(applyingFiltersTo:applier:)`,
+spatial configurations, what a compositor is asked and gives) and `Additions.swift`
+(`AVAssetExportSession.states`, `AVMutableMovieTrack.append`, players' read-only frames, tags for video
+outputs, formats and rates of variants).
+
+- A value that is only set in a layer instruction lasts until the next ramp, or for ever.
+- `[AVMutableVideoComposition copy]` is an `AVVideoComposition` that later changes don't reach.
+- `[AVMutableMovie new]` is an empty movie.
+- JPEG video takes colours as they are, whatever the alpha of the picture.
+- A file that can't be made gives `NSURLErrorCannotCreateFile`, one that isn't allowed Cocoa's 513.
+
+Differences: an image generator gives the compositor's own error (macOS sometimes says that there is no
+image); a spatial configuration is attached to a pixel buffer under the names of the format
+description's extensions (macOS keeps an identifier of its own); an export's progress moves in smaller steps.
+
+Open: tagged buffers, since there is no MV-HEVC encoder or decoder: a composition that gives them fails
+as it does on macOS with a plain output, and `TaggedPixelBufferGroupReceiver` and
+`AVAssetWriterInputTaggedPixelBufferGroupAdaptor` are missing. So are the classes behind the rest of the
+Swift overlay: `AVMetricEvent`, `AVPlayerItemIntegratedTimeline`, `AVPlayerInterstitialEvent`,
+`AVPlayerVideoOutput`, `AVVideoOutputSpecification`, `AVSampleBufferVideoRenderer`, `AVRenderedCaptionImage`,
+`AVAnnotation`, `AVDepthData`, `AVCaptureDevice.Format` and the capture controls.
+
+`avanimationtool-test` (86 lines) and `avcomposition-overlay-test` compare both.
+
 ## 2026-12-28: captions written and read
 
 `AVAssetWriterInputCaptionAdaptor` and `AVAssetReaderOutputCaptionAdaptor` are there, and what Swift
