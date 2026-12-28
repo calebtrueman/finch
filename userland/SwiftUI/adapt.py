@@ -1085,15 +1085,31 @@ extension _SymbolEffect {
         accessibilityValue = slider.accessibilityValue''', '''        label = SliderStyleLabel()
         accessibilityValue = slider.accessibilityValue
         _finchExtras = slider._finchExtras'''),
-    # a click that activates the window counts where a view says so (WindowInteractions.swift),
-    # and a hosting view made by a nib's subclass
-    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''    deinit {
-        updateRemovedState()''', '''    /// For a subclass from a nib, which knows its root view.
-    public convenience init?(coder: NSCoder, rootView: Content) {
-        self.init(rootView: rootView)
+    # a hosting view made by a nib's subclass: designated, as subclasses inherit it
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''        super.init(frame: .zero)
+        appendViewGraphFeatures()
+''', '''        super.init(frame: .zero)
+        _finchFinishInit()
     }
 
-    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    /// For a subclass from a nib, which knows its root view.
+    public init?(coder: NSCoder, rootView: Content) {
+        self._rootView = rootView
+        Update.begin()
+        self.viewGraph = ViewGraph(
+            rootViewType: ModifiedContent<Content, HitTestBindingModifier>.self
+        )
+        super.init(coder: coder)
+        _finchFinishInit()
+    }
+
+    /// What there is to do once the view is there; it ends the update that making it began.
+    private func _finchFinishInit() {
+        appendViewGraphFeatures()
+'''),
+    # a click that activates the window counts where a view says so (WindowInteractions.swift)
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift', '''    deinit {
+        updateRemovedState()''', '''    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         event.flatMap { _FinchActivationView.answer(in: self, at: $0.locationInWindow) } ?? super.acceptsFirstMouse(for: event)
     }
 
@@ -1365,6 +1381,23 @@ extension _FocusableModifier: Sendable {}'''),
     ('SwiftUICore/View/Input/ViewListContent.swift',
      '        if value.index != placeholder.index || value.id == placeholder.id {\n',
      '        if value.index != placeholder.index || value.id != placeholder.id || lastSubgraph?.isValid != true {\n'),
+    # another root view for the next image, at once (Finch/SwiftUI/ImageRenderer.swift)
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '    package func updateRootView() {\n',
+     '''    final func _finchReplaceRootView(_ view: Content) {
+        _rootView = view
+        updateRootView()
+    }
+
+    package func updateRootView() {
+'''),
+    # and no frames of its own after it was drawn
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '                    if startAsyncRendering() {\n',
+     '                    if _finchDrawsFrames, startAsyncRendering() {\n'),
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '    private var _rootView: Content\n',
+     '    private var _rootView: Content\n\n    final var _finchDrawsFrames = true\n'),
     ('SwiftUI/Event/Focus/FocusEffectView.swift',
      '''        let view = _FocusRingView(responder: responder)''',
      '''        let view = FinchFocusKeyView(responder: responder)'''),

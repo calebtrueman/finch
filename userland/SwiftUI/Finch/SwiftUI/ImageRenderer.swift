@@ -4,6 +4,7 @@
 
 public import AppKit
 public import Combine
+public import Observation
 public import SwiftUICore
 
 @available(macOS 13.0, *)
@@ -14,23 +15,23 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
     public let objectWillChange = PassthroughSubject<Void, Never>()
 
     public var content: Content {
-        didSet { objectWillChange.send() }
+        didSet { changed() }
     }
 
     public var proposedSize = ProposedViewSize.unspecified {
-        didSet { objectWillChange.send() }
+        didSet { changed() }
     }
 
     public var scale: CGFloat = 1 {
-        didSet { objectWillChange.send() }
+        didSet { changed() }
     }
 
     public var isOpaque = false {
-        didSet { objectWillChange.send() }
+        didSet { changed() }
     }
 
     public var colorMode: ColorRenderingMode = .nonLinear {
-        didSet { objectWillChange.send() }
+        didSet { changed() }
     }
 
     private var dynamicRange: Any?
@@ -40,16 +41,61 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
         get { dynamicRange as? Image.DynamicRange }
         set {
             dynamicRange = newValue
-            objectWillChange.send()
+            changed()
         }
     }
 
+    @usableFromInline
+    final var observationEnabled = false
+
+    /// Whether what reads `cgImage` is told, by observation, that the image isn't as it was.
+    @available(macOS 14.2, *)
+    @_alwaysEmitIntoClient
+    public var isObservationEnabled: Bool {
+        get { observationEnabled }
+        set { observationEnabled = newValue }
+    }
+
+    // (an ObservationRegistrar, for macOS 14 on)
+    private let registrar: Any?
+    /// The view last rendered, whose content's state and dependencies live on.
+    private var hostingView: Host?
+
     public init(content: Content) {
         self.content = content
+        if #available(macOS 14.0, *) { registrar = ObservationRegistrar() } else { registrar = nil }
+    }
+
+    /// The image would be another now.
+    private func changed() {
+        // (told once until the next image)
+        hostingView?.changed = nil
+        objectWillChange.send()
+        if #available(macOS 14.0, *), observationEnabled, let registrar = registrar as? ObservationRegistrar {
+            registrar.withMutation(of: self, keyPath: \.cgImage) {}
+        }
     }
 
     public var cgImage: CGImage? {
-        makeBitmap(scale: scale)
+        if #available(macOS 14.0, *), observationEnabled, let registrar = registrar as? ObservationRegistrar {
+            registrar.access(self, keyPath: \.cgImage)
+        }
+        return makeBitmap(scale: scale)
+    }
+
+    /// Hosts the content, and says when something it depends on changed after it was rendered.
+    private final class Host: NSHostingView<AnyView> {
+        var changed: (() -> Void)?
+
+        override var needsLayout: Bool {
+            get { super.needsLayout }
+            set {
+                super.needsLayout = newValue
+                guard newValue, let changed else { return }
+                self.changed = nil
+                DispatchQueue.main.async(execute: changed)
+            }
+        }
     }
 
     @available(macOS 13.0, *)
@@ -85,7 +131,12 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
             root = AnyView(content)
         }
 
-        let hostingView = NSHostingView(rootView: root._finchWithoutDisplayOptions())
+        let rootView = AnyView(root._finchWithoutDisplayOptions())
+        let hostingView = hostingView ?? Host(rootView: rootView)
+        hostingView.changed = nil
+        hostingView._finchDrawsFrames = false
+        if self.hostingView == nil { self.hostingView = hostingView } else { hostingView._finchReplaceRootView(rootView) }
+        defer { hostingView.changed = { [weak self] in self?.changed() } }
         hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
         let size = CGSize(width: max(0, proposedSize.width ?? fittingSize.width),
@@ -127,3 +178,6 @@ public final class ImageRenderer<Content>: ObservableObject where Content: View 
         return context.makeImage()
     }
 }
+
+@available(macOS 14.0, *)
+extension ImageRenderer: Observable {}
