@@ -20,6 +20,7 @@
         unsigned continuous : 1;
         unsigned supportsAlpha : 1;
     } _cw;
+    NSControlSize _controlSize; /* (a well has no cell to keep it) */
 }
 
 static NSMutableArray *active_wells; /* not retained */
@@ -142,7 +143,25 @@ well_defaults(NSColorWell *self)
 - (void)setSupportsAlpha:(BOOL)f { _cw.supportsAlpha = f; }
 - (CGFloat)maximumLinearExposure { return _maximumLinearExposure; }
 - (void)setMaximumLinearExposure:(CGFloat)v { _maximumLinearExposure = v; }
-- (NSSize)intrinsicContentSize { return NSMakeSize(48, 24); }
+- (NSControlSize)controlSize { return _controlSize; }
+- (void)setControlSize:(NSControlSize)size
+{
+    if (_controlSize == size) return;
+    _controlSize = size;
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay:YES];
+}
+
+- (NSSize)intrinsicContentSize
+{
+    switch ([self controlSize]) {
+    case NSControlSizeMini: return NSMakeSize(32, 16);
+    case NSControlSizeSmall: return NSMakeSize(40, 20);
+    case NSControlSizeLarge: return NSMakeSize(56, 28);
+    case NSControlSizeExtraLarge: return NSMakeSize(72, 36);
+    default: return NSMakeSize(48, 24);
+    }
+}
 - (void)sizeToFit { [self setFrameSize:[self intrinsicContentSize]]; }
 
 #pragma mark Activation

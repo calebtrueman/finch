@@ -388,8 +388,14 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     case NSControlSizeSmall: return 20;
     case NSControlSizeMini: return 16;
     case NSControlSizeLarge: return 28;
+    case NSControlSizeExtraLarge: return 36;
     default: return 24;
     }
+}
+
+- (BOOL)_finchFillsEqually
+{
+    return [_items count] > 1 && _distribution == NSSegmentDistributionFillEqually;
 }
 
 - (NSDictionary *)_finchLabelAttributes:(NSInteger)s selected:(BOOL)selected
@@ -411,20 +417,28 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     };
 }
 
-/* A segment's natural width: its set width, or its contents plus padding. */
+/* A segment's natural width: its set width, or its contents plus padding, no narrower than high.
+   The line after each segment but the last is counted apart. */
 - (CGFloat)_finchNaturalWidth:(NSInteger)s
 {
     NSSegmentItem *i = [self _item:s];
     if (i.width > 0)
         return i.width;
-    CGFloat w = 0;
+    CGFloat text, image, w = 0; /* the room on each side of them */
+    switch ([self controlSize]) {
+    case NSControlSizeMini: text = 7, image = 1; break;
+    case NSControlSizeSmall: text = 9, image = 3; break;
+    case NSControlSizeLarge: text = 12, image = 6; break;
+    case NSControlSizeExtraLarge: text = 16, image = 10; break;
+    default: text = 10, image = 4; break;
+    }
     if (i.image)
-        w += [i.image size].width;
+        w += [i.image size].width + 2 * image;
     if ([i.label length]) {
         NSSize ts = [i.label sizeWithAttributes:[self _finchLabelAttributes:s selected:NO]];
-        w += (w > 0 ? 4 : 0) + ceil(ts.width);
+        w = (i.image ? [i.image size].width + 2 : 0) + ceil(ts.width) + 2 * text;
     }
-    return MAX(w + 16, 24);
+    return MAX(w, [self _finchHeight]);
 }
 
 - (NSArray<NSValue *> *)_finchSegmentRects:(NSRect)frame
@@ -437,7 +451,8 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     NSInteger autos = 0;
     CGFloat widths[n];
     for (NSInteger s = 0; s < n; s++) {
-        widths[s] = [self _finchNaturalWidth:s];
+        /* (with the line after it) */
+        widths[s] = [self _finchFillsEqually] ? frame.size.width / n : [self _finchNaturalWidth:s] + (s < n - 1);
         total += widths[s];
         if (_items[s].width <= 0)
             autos++;
@@ -469,10 +484,15 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
 
 - (NSSize)cellSizeForBounds:(NSRect)rect
 {
-    CGFloat w = 0;
-    for (NSInteger s = 0; s < (NSInteger)[_items count]; s++)
-        w += [self _finchNaturalWidth:s];
-    return NSMakeSize(ceil(w) + 2, [self _finchHeight]);
+    CGFloat w = 0, widest = 0;
+    NSInteger n = (NSInteger)[_items count];
+    for (NSInteger s = 0; s < n; s++) {
+        CGFloat width = [self _finchNaturalWidth:s];
+        w += width;
+        widest = MAX(widest, width);
+    }
+    w = [self _finchFillsEqually] ? n * (widest + 1) : w + MAX(0, n - 1);
+    return NSMakeSize(ceil(w), [self _finchHeight]);
 }
 
 #pragma mark Tracking

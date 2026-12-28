@@ -1013,6 +1013,11 @@ draws (`userland/tests/app-test.c`).
   Fieldwork's (`IconServices/FinchIconArt.h`). View-based tables no longer draw for ever: they
   tile before drawing only when a size has changed (`appkit-tables-window-test` counts). Tests:
   `finch-filemanager-test` through Files on the window server.
+- 2026-12-28: segmented controls, date pickers and colour wells have macOS's sizes at each control
+  size, extra large included (`swiftui-forms-test` compares them inside SwiftUI's). `NSView` and
+  `NSWindow` answer the dragging destination's methods themselves, as on macOS (no operation,
+  prepared, not performed); a drag session only goes to a destination that has an implementation of
+  its own.
 
 ## 2026-12-28: print operations
 

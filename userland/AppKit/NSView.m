@@ -2170,6 +2170,14 @@ static char dragged_types_key;
     return objc_getAssociatedObject(self, &dragged_types_key) ?: @[];
 }
 
+/* What a destination answers unless it says otherwise: nothing is taken. */
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return NSDragOperationNone; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { return NSDragOperationNone; }
+- (void)draggingExited:(id<NSDraggingInfo>)info {}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info { return YES; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info { return NO; }
+- (void)concludeDragOperation:(id<NSDraggingInfo>)info {}
+
 @end
 
 @implementation NSWindow (FinchDraggedTypes)
@@ -2192,6 +2200,16 @@ static char dragged_types_key;
 {
     return objc_getAssociatedObject(self, &dragged_types_key) ?: @[];
 }
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return NSDragOperationNone; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { return NSDragOperationNone; }
+- (void)draggingExited:(id<NSDraggingInfo>)info {}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info { return YES; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info { return NO; }
+- (void)concludeDragOperation:(id<NSDraggingInfo>)info {}
+- (void)draggingEnded:(id<NSDraggingInfo>)info {}
+- (BOOL)wantsPeriodicDraggingUpdates { return YES; }
+- (void)updateDraggingItemsForDrag:(id<NSDraggingInfo>)info {}
 
 @end
 

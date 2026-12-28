@@ -149,6 +149,17 @@ extern void _FinchCoreDragSetCurrent(void *drag, void (*setter)(void *drag, CGIm
 
 #pragma mark Destinations
 
+/* Whether a destination has the method itself: what every view and window has takes nothing, and
+   one that leaves out -draggingUpdated: keeps to what it said when the drag came in. */
+static BOOL
+answers(id destination, SEL method)
+{
+    if (![destination respondsToSelector:method])
+        return NO;
+    Class base = [destination isKindOfClass:[NSView class]] ? [NSView class] : [destination isKindOfClass:[NSWindow class]] ? [NSWindow class] : Nil;
+    return !base || [destination methodForSelector:method] != [base instanceMethodForSelector:method];
+}
+
 /* The deepest view under the point (in the window) registered for one of the types, by where
    the views are: -hitTest: says who gets clicks, which a drop target may leave to others. */
 static NSView *
@@ -425,7 +436,7 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
         pid_t owner = getpid();
         uint32_t under = window_at(screen, shown ? @[ @([shown windowNumber]) ] : @[], &owner);
         if (owner != getpid() && under) {
-            if ([current respondsToSelector:@selector(draggingExited:)])
+            if (answers(current, @selector(draggingExited:)))
                 [current draggingExited:info];
             current = nil;
             outside = [self _finchMask:[self _finchSourceMaskLocal:NO] withModifiers:[e modifierFlags]];
@@ -449,15 +460,15 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
         id dest = destination_at(screen, shown, types, &window);
         info->_destinationWindow = window;
         if (dest != current) {
-            if ([current respondsToSelector:@selector(draggingExited:)])
+            if (answers(current, @selector(draggingExited:)))
                 [current draggingExited:info];
             current = dest;
             op = NSDragOperationNone;
-            if ([current respondsToSelector:@selector(draggingEntered:)])
+            if (answers(current, @selector(draggingEntered:)))
                 op = choose([current draggingEntered:info], mask);
-            else if ([current respondsToSelector:@selector(performDragOperation:)])
+            else if (answers(current, @selector(performDragOperation:)))
                 op = choose(NSDragOperationEvery, mask);
-        } else if (current && [current respondsToSelector:@selector(draggingUpdated:)])
+        } else if (current && answers(current, @selector(draggingUpdated:)))
             op = choose([current draggingUpdated:info], mask);
         set_drag_cursor(current ? op : NSDragOperationNone);
         if ([e type] == NSEventTypeLeftMouseUp)
@@ -472,15 +483,15 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
             send_drag(external, FWS_DRAG_EXIT, screen, outside, _sequence);
         send_drag(external, FWS_DRAG_END, screen, outside, _sequence);
     } else if (!cancelled && current && op != NSDragOperationNone) {
-        BOOL prepared = ![current respondsToSelector:@selector(prepareForDragOperation:)] || [current prepareForDragOperation:info];
-        done = prepared && [current respondsToSelector:@selector(performDragOperation:)] && [current performDragOperation:info];
-        if (done && [current respondsToSelector:@selector(concludeDragOperation:)])
+        BOOL prepared = !answers(current, @selector(prepareForDragOperation:)) || [current prepareForDragOperation:info];
+        done = prepared && answers(current, @selector(performDragOperation:)) && [current performDragOperation:info];
+        if (done && answers(current, @selector(concludeDragOperation:)))
             [current concludeDragOperation:info];
-    } else if (current && [current respondsToSelector:@selector(draggingExited:)])
+    } else if (current && answers(current, @selector(draggingExited:)))
         [current draggingExited:info];
     if (!done)
         op = NSDragOperationNone;
-    if ([current respondsToSelector:@selector(draggingEnded:)])
+    if (answers(current, @selector(draggingEnded:)))
         [current draggingEnded:info];
     _FinchCoreDragSetCurrent(NULL, NULL);
     [[NSCursor arrowCursor] set];
@@ -720,39 +731,39 @@ FinchDragMessage(const FWSEvent *e)
         NSWindow *found = nil;
         id dest = w ? destination_in(w, screen, types, &found) : nil;
         if (dest != current) {
-            if ([current respondsToSelector:@selector(draggingExited:)])
+            if (answers(current, @selector(draggingExited:)))
                 [current draggingExited:info];
             current = dest;
             if (current)
                 incoming_targets[seq] = current;
             else
                 [incoming_targets removeObjectForKey:seq];
-            if ([current respondsToSelector:@selector(draggingEntered:)])
+            if (answers(current, @selector(draggingEntered:)))
                 op = choose([current draggingEntered:info], info->_sourceMask);
-            else if ([current respondsToSelector:@selector(performDragOperation:)])
+            else if (answers(current, @selector(performDragOperation:)))
                 op = choose(NSDragOperationEvery, info->_sourceMask);
-        } else if ([current respondsToSelector:@selector(draggingUpdated:)])
+        } else if (answers(current, @selector(draggingUpdated:)))
             op = choose([current draggingUpdated:info], info->_sourceMask);
         else if (current)
             op = choose(NSDragOperationEvery, info->_sourceMask);
         break;
     }
     case FWS_DRAG_EXIT:
-        if ([current respondsToSelector:@selector(draggingExited:)])
+        if (answers(current, @selector(draggingExited:)))
             [current draggingExited:info];
         [incoming_targets removeObjectForKey:seq];
         break;
     case FWS_DRAG_DROP:
         if (current) {
-            BOOL prepared = ![current respondsToSelector:@selector(prepareForDragOperation:)] || [current prepareForDragOperation:info];
-            BOOL done = prepared && [current respondsToSelector:@selector(performDragOperation:)] && [current performDragOperation:info];
-            if (done && [current respondsToSelector:@selector(concludeDragOperation:)])
+            BOOL prepared = !answers(current, @selector(prepareForDragOperation:)) || [current prepareForDragOperation:info];
+            BOOL done = prepared && answers(current, @selector(performDragOperation:)) && [current performDragOperation:info];
+            if (done && answers(current, @selector(concludeDragOperation:)))
                 [current concludeDragOperation:info];
             op = done ? choose(NSDragOperationEvery, info->_sourceMask) : NSDragOperationNone;
         }
         break;
     case FWS_DRAG_END:
-        if ([current respondsToSelector:@selector(draggingEnded:)])
+        if (answers(current, @selector(draggingEnded:)))
             [current draggingEnded:info];
         [incoming_targets removeObjectForKey:seq];
         [incoming_infos removeObjectForKey:seq];

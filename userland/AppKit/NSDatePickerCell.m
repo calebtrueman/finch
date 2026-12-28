@@ -147,9 +147,41 @@
 - (NSSize)cellSizeForBounds:(NSRect)r
 {
     if (_style == NSDatePickerStyleClockAndCalendar) return NSMakeSize((_elements & 0xe0) ? ((_elements & 0xe) ? 276 : 196) : 80, 148);
-    CGFloat height = [self controlSize] == NSControlSizeSmall ? 22 : [self controlSize] == NSControlSizeMini ? 19 : 26;
-    NSSize text = [[self _finchDisplayString] sizeWithAttributes:@{NSFontAttributeName:[self font] ?: [NSFont systemFontOfSize:13]}];
-    return NSMakeSize(text.width + (_style == NSDatePickerStyleTextFieldAndStepper ? 30 : 12), height);
+    NSFont *font = [self font] ?: [NSFont systemFontOfSize:13];
+    /* the text, its digits all as wide as a 0, and two of them where there is one now */
+    NSString *string = [self _finchDisplayString];
+    NSDictionary *attributes = @{NSFontAttributeName : font};
+    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
+    NSMutableString *zeros = [NSMutableString string];
+    NSUInteger run = 0;
+    for (NSUInteger i = 0; i <= [string length]; i++) {
+        BOOL digit = i < [string length] && [digits characterIsMember:[string characterAtIndex:i]];
+        if (!digit && run == 1) [zeros appendString:@"0"];
+        run = digit ? run + 1 : 0;
+        if (i < [string length]) [zeros appendString:digit ? @"0" : [string substringWithRange:NSMakeRange(i, 1)]];
+    }
+    CGFloat width = [zeros sizeWithAttributes:attributes].width + 6;
+    CGFloat height = [font pointSize] >= 13 ? 21 : [font pointSize] >= 11 ? 19 : 16;
+    if (_style == NSDatePickerStyleTextFieldAndStepper) {
+        switch ([self controlSize]) {
+        case NSControlSizeMini: width += 13; height = MAX(height, 20); break;
+        case NSControlSizeSmall: width += 17; height = 22; break;
+        case NSControlSizeLarge: width += 23; height = 30; break;
+        case NSControlSizeExtraLarge: width += 30; height = 38; break;
+        default: width += 20; height = 26; break;
+        }
+    }
+    return NSMakeSize(width, height);
+}
+/* What of the cell's size the control doesn't take: the stepper's shadow. */
+- (NSSize)_finchStepperInset
+{
+    if (_style != NSDatePickerStyleTextFieldAndStepper) return NSZeroSize;
+    switch ([self controlSize]) {
+    case NSControlSizeMini: return NSMakeSize(2, 0);
+    case NSControlSizeSmall: return NSMakeSize(2, 2);
+    default: return NSMakeSize(3, 4);
+    }
 }
 - (NSRect)drawingRectForBounds:(NSRect)r { return [self isBezeled] || [self isBordered] ? NSInsetRect(r, 3, 3) : r; }
 - (NSRect)titleRectForBounds:(NSRect)r { return [self drawingRectForBounds:r]; }

@@ -5,6 +5,7 @@
 @interface NSDatePickerCell (FinchDatePicker)
 - (NSCalendar *)_finchCalendar;
 - (void)_finchSetUserDate:(NSDate *)date interval:(NSTimeInterval)interval;
+- (NSSize)_finchStepperInset;
 @end
 
 @interface NSDatePicker (FinchCalendarOverlay)
@@ -238,7 +239,8 @@
 {
     NSSize size = [[self cell] cellSize];
     if ([self datePickerStyle] != NSDatePickerStyleClockAndCalendar) {
-        size.width = ceil(size.width); size.height -= [self datePickerStyle] == NSDatePickerStyleTextField ? 5 : 4;
+        NSSize inset = [(NSDatePickerCell *)[self cell] _finchStepperInset];
+        size.width = ceil(2 * (size.width - inset.width)) / 2; size.height -= inset.height;
     }
     return size;
 }
