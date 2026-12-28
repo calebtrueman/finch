@@ -33,7 +33,7 @@ public struct CheckboxToggleStyle: ToggleStyle {
         }, set: { configuration.isOn = $0 != .off })
         return HStack(spacing: 6) {
             _FinchCheckbox(state: state).fixedSize()
-            _FinchControlLabel(label: configuration.label)
+            _FinchLabelTexts(label: _FinchControlLabel(label: configuration.label))
         }
     }
 }

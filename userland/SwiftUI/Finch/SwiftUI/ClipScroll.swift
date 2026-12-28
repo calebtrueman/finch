@@ -24,6 +24,8 @@ struct _FinchClipScroll<Content: View>: View {
     @State private var offset: CGPoint = .zero
     @State private var contentSize: CGSize = .zero
     @State private var viewport: CGSize = .zero
+    /// The safe area's insets around, which the content scrolls through: under a bar.
+    @State private var safeAreaInsets = EdgeInsets()
     @State private var target = _FinchClipScrollTarget()
     @State private var scrollTargetFrames: [AnyHashable: CGRect] = [:]
     @State private var appliedDefaultAnchor = false
@@ -40,6 +42,7 @@ struct _FinchClipScroll<Content: View>: View {
     @Environment(\._finchDefaultScrollAnchors) private var defaultScrollAnchors
     @Environment(\._finchScrollClipDisabled) private var scrollClipDisabled
     @Environment(\._finchScrollTargetBehavior) private var scrollTargetBehavior
+    @Environment(\._finchScrollEdges) private var edges
     @Environment(\.self) private var environment
     @Environment(\.horizontalScrollBounceBehavior) private var horizontalBounce
     @Environment(\.verticalScrollBounceBehavior) private var verticalBounce
@@ -67,9 +70,21 @@ struct _FinchClipScroll<Content: View>: View {
                        y: _finchDisplayedOffset(offset.y, limit: limit.y, bounces: bouncing.contains(.vertical)))
     }
 
+    /// How far the content shows beyond the viewport: through the safe area's insets, along the
+    /// scrolling axes.
+    private var extent: EdgeInsets {
+        EdgeInsets(top: axes.contains(.vertical) ? safeAreaInsets.top : 0, leading: axes.contains(.horizontal) ? safeAreaInsets.leading : 0,
+                   bottom: axes.contains(.vertical) ? safeAreaInsets.bottom : 0,
+                   trailing: axes.contains(.horizontal) ? safeAreaInsets.trailing : 0)
+    }
+
     private var scrollGeometry: ScrollGeometry {
-        ScrollGeometry(contentOffset: displayedOffset, contentSize: contentSize, contentInsets: .zero,
-                       containerSize: viewport)
+        let offset = displayedOffset, extent = extent
+        return ScrollGeometry(contentOffset: CGPoint(x: offset.x - extent.leading, y: offset.y - extent.top),
+                              contentSize: contentSize, contentInsets: extent, containerSize: viewport,
+                              visibleRect: CGRect(x: offset.x - extent.leading, y: offset.y - extent.top,
+                                                  width: viewport.width + extent.leading + extent.trailing,
+                                                  height: viewport.height + extent.top + extent.bottom))
     }
 
     var body: some View {
@@ -140,7 +155,7 @@ struct _FinchClipScroll<Content: View>: View {
                 let moved = lastPositionOffset.map { $0 != geometry.contentOffset } ?? false
                 lastPositionOffset = geometry.contentOffset
                 if moved, let scrollPosition {
-                    updateUserPosition(scrollPosition, geometry: geometry)
+                    updateUserPosition(scrollPosition)
                 }
             }
             .offset(x: -shown.x, y: -shown.y)
@@ -158,6 +173,7 @@ struct _FinchClipScroll<Content: View>: View {
                 if let position = scrollPosition?.wrappedValue { apply(position, anchor: scrollPositionAnchor) }
                 reportTargets()
             }
+            .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { safeAreaInsets = $0 }
             .modifier(_FinchScrollSpaces(axes: axes, visible: viewport.width > 0 && viewport.height > 0 ? viewport : nil,
                                          margins: margins))
             .onAppear {
@@ -168,9 +184,19 @@ struct _FinchClipScroll<Content: View>: View {
             if clipDisabled {
                 scrolledContent
             } else {
-                scrolledContent.clipped()
+                scrolledContent.clipShape(_FinchExtendedRectangle(insets: extent))
             }
         }
+            .overlay(alignment: .top) {
+                if extent.top > 0, shown.y > 0 {
+                    _FinchScrollEdgeEffect(edge: .top, edges: edges).frame(height: extent.top).offset(y: -extent.top)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if extent.bottom > 0, shown.y < limit.y {
+                    _FinchScrollEdgeEffect(edge: .bottom, edges: edges).frame(height: extent.bottom).offset(y: extent.bottom)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if showsIndicators, limit.y > 0, viewport.height > 0 {
                     // the vertical scroller's knob: the visible part of the content, where it is
@@ -298,11 +324,11 @@ struct _FinchClipScroll<Content: View>: View {
         }
     }
 
-    private func updateUserPosition(_ position: Binding<ScrollPosition>, geometry: ScrollGeometry) {
+    private func updateUserPosition(_ position: Binding<ScrollPosition>) {
         guard !scrollTargetFrames.isEmpty else { return }
         let vertical = axes.contains(.vertical)
-        let offset = vertical ? geometry.contentOffset.y : geometry.contentOffset.x
-        let extent = vertical ? geometry.containerSize.height : geometry.containerSize.width
+        let offset = vertical ? displayedOffset.y : displayedOffset.x
+        let extent = vertical ? viewport.height : viewport.width
         let target = scrollTargetFrames
             .filter { entry in
                 let start = vertical ? entry.value.minY : entry.value.minX
@@ -320,6 +346,68 @@ struct _FinchClipScroll<Content: View>: View {
         guard value != position.wrappedValue else { return }
         position.wrappedValue = value
         appliedPosition = value
+    }
+}
+
+/// A rectangle larger than its frame.
+private struct _FinchExtendedRectangle: Shape {
+    var insets: EdgeInsets
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX - insets.leading, y: rect.minY - insets.top, width: rect.width + insets.leading + insets.trailing,
+                    height: rect.height + insets.top + insets.bottom))
+    }
+}
+
+/// What tells a bar from the content that scrolls under it: at the top the background over the
+/// content and a line, or, if the style is soft and at the bottom, content that fades away.
+private struct _FinchScrollEdgeEffect: View {
+    var edge: VerticalEdge
+    var edges: _FinchScrollEdges
+
+    var body: some View {
+        if let kind = edges.effect(at: edge) {
+            let background = Color(nsColor: .windowBackgroundColor)
+            Group {
+                if kind == .hard {
+                    background.opacity(0.9).overlay(alignment: edge == .top ? .bottom : .top) {
+                        Color(nsColor: .separatorColor).frame(height: 1)
+                    }
+                } else {
+                    LinearGradient(colors: [background, background.opacity(0)], startPoint: edge == .top ? .top : .bottom,
+                                   endPoint: edge == .top ? .bottom : .top)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// How scroll views draw the edges their content scrolls under.
+struct _FinchScrollEdges {
+    var styles: [VerticalEdge: ScrollEdgeEffectStyle.Kind] = [:]
+    var hidden: Edge.Set = []
+    /// The edges with a bar (safeAreaBar).
+    var bars: Edge.Set = []
+
+    func effect(at edge: VerticalEdge) -> ScrollEdgeEffectStyle.Kind? {
+        let set: Edge.Set = edge == .top ? .top : .bottom
+        // (as Apple's: under anything at the top, at the bottom only under a bar)
+        guard hidden.isDisjoint(with: set), edge == .top || bars.contains(set) else { return nil }
+        let style = styles[edge] ?? .automatic
+        return style == .automatic ? edge == .top ? .hard : .soft : style
+    }
+}
+
+private struct _FinchScrollEdgesKey: EnvironmentKey {
+    static var defaultValue: _FinchScrollEdges { .init() }
+}
+
+extension EnvironmentValues {
+    var _finchScrollEdges: _FinchScrollEdges {
+        get { self[_FinchScrollEdgesKey.self] }
+        set { self[_FinchScrollEdgesKey.self] = newValue }
     }
 }
 

@@ -407,7 +407,7 @@ public struct Menu<Label, Content>: View where Label: View, Content: View {
     public var body: some View {
         _FinchMenuButton(title: _finchOptionTitles(label).first ?? nil, items: _finchMenuItemsOf(content),
                          primaryAction: primaryAction)
-            .fixedSize()
+            .modifier(_FinchControlSize())
     }
 }
 

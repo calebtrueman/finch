@@ -1423,6 +1423,25 @@ extension _FocusableModifier: Sendable {}'''),
     ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
      '    private var _rootView: Content\n',
      '    private var _rootView: Content\n\n    final var _finchDrawsFrames = true\n'),
+    # labels in lists have a column of icons (Finch/SwiftUI/List.swift)
+    ('SwiftUI/View/Label/FallbackLabelStyle.swift', '''            Label(configuration)
+                .labelStyle(.titleAndIcon)
+        }
+    }
+}
+
+// MARK: - ResolvedFallbackLabel''', '''            _FinchListLabel(configuration: configuration)
+        }
+    }
+}
+
+// MARK: - ResolvedFallbackLabel'''),
+    # where text begins, for the lines of a list (Finch/SwiftUI/List.swift)
+    ('SwiftUICore/View/Text/Text/Text+StringDrawingContext.swift', '''            if k == VerticalAlignment.lastTextBaseline.key {
+''', '''            if k == HorizontalAlignment.leadingText.key {
+                return 0
+            } else if k == VerticalAlignment.lastTextBaseline.key {
+'''),
     # the commands of the views around a focusable one (Finch/SwiftUI/Commands+Responder.swift)
     ('SwiftUI/Event/Focus/Focusable.swift', '''    var keyPressHandlers: [KeyPress.Handler] = []
 ''', '''    var keyPressHandlers: [KeyPress.Handler] = []
@@ -1771,7 +1790,8 @@ extension _FocusableModifier: Sendable {}'''),
      '        case let .custom(custom):\n            custom._finchAccessibilityControl {\n                $0.role = .progressIndicator\n                if case let .absolute(fraction?, _) = custom.value {\n                    $0.value = AccessibilityValueStorage(AccessibilityProgressValue(percent: fraction))\n                }\n            }\n'),
     ('SwiftUI/View/Control/Link/Link.swift',
      '            label\n        }\n    }\n',
-     '            label\n        }\n        .accessibilityAddTraits(.isLink)\n    }\n'),
+     '            label\n        }\n        // (without a bezel by itself)\n        .environment(\\._finchIsLink, true)\n'
+     '        .accessibilityAddTraits(.isLink)\n    }\n'),
     ('SwiftUICore/View/Text/Accessibility/NSAttributedString+Accessibility.swift',
      '            _openSwiftUIUnimplementedFailure()\n',
      '            return text.resolveString(in: environment, with: .includeAccessibility, idiom: idiom)\n'),

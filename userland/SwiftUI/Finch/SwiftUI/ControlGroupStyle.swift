@@ -45,6 +45,15 @@ extension View {
     }
 }
 
+/// A group no narrower than its controls, and as wide as there is room for if the sizing says so.
+private struct _FinchGroupSize: ViewModifier {
+    @Environment(\.buttonSizing) private var sizing
+
+    func body(content: Content) -> some View {
+        content.fixedSize(horizontal: !sizing.isFlexible, vertical: true)
+    }
+}
+
 @available(OpenSwiftUI_v3_0, *)
 @MainActor @preconcurrency
 public struct AutomaticControlGroupStyle: ControlGroupStyle {
@@ -57,7 +66,7 @@ public struct AutomaticControlGroupStyle: ControlGroupStyle {
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
-            .fixedSize()
+            .modifier(_FinchGroupSize())
     }
 }
 

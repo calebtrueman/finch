@@ -84,7 +84,7 @@ COMPARE=(
     "swiftui-effects-test|userland/tests/swiftui-effects.pixels" "swiftui-canvas-test|userland/tests/swiftui-canvas.pixels" "swiftui-styles-test|userland/tests/swiftui-styles.pixels" "swiftui-keyframes-test|userland/tests/swiftui-keyframes.pixels"
     "swiftui-values-test|userland/tests/swiftui-values.pixels" "swiftui-containers-test|userland/tests/swiftui-containers.pixels"
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
-    "swiftui-stress-test|" "swiftui-hosting-test|" "swiftui-forms-test|"
+    "swiftui-stress-test|" "swiftui-hosting-test|" "swiftui-forms-test|" "swiftui-list-test|"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"
     "swiftui-pieces-test|userland/tests/swiftui-pieces.pixels"
     "swiftui-text-test|userland/tests/swiftui-text.pixels" "swiftui-coredata-test|"
@@ -478,7 +478,7 @@ if want swiftui-controls-app-test; then
         "${B}/apps/Controls.app/Contents/MacOS/Controls" window:Bar window:Side wait:3000 output click:33,262 wait:500 output \
         window:Bar click:200,12 wait:200 click:206,129 wait:300 output click:150,174 wait:300 output click:130,212 wait:400 output \
         type:Z wait:200 output click:165,48 wait:500 click:12,78 wait:300 output type:X wait:300 output \
-        click:222,48 wait:500 output click:21,82 wait:300 output click:200,106 wait:300 output drag:200,130,200,76 wait:500 output \
+        click:222,48 wait:500 output click:21,82 wait:300 output click:200,106 wait:300 output drag:200,132,200,82 wait:500 output \
         click:200,106 wait:200 key:51,127 wait:300 output click:285,48 wait:300 output click:195,79 wait:300 output \
         click:177,79 wait:600 click:187,113 wait:300 output > "${TMP}/finch" 2> "${TMP}/finch.err"
     finch_status=$?

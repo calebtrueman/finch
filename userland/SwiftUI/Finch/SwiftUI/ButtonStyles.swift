@@ -249,6 +249,49 @@ struct _FinchBezel: NSViewRepresentable {
     }
 }
 
+/// A button's label as wide as the button's sizing says. Texts in a bezel are one line, cut short
+/// if there is no room; those without one are as many lines as it takes.
+struct _FinchButtonLabelSize: ViewModifier {
+    var isBordered = false
+    @Environment(\.buttonSizing) private var sizing
+
+    func body(content: Content) -> some View {
+        content.lineLimit(isBordered ? 1 : nil).frame(maxWidth: sizing.isFlexible ? .infinity : nil)
+    }
+}
+
+/// A control of AppKit's as wide as it is by itself, or as there is room for if that is less, and
+/// all of it if the sizing of buttons says so.
+struct _FinchControlSize: ViewModifier {
+    /// What it isn't narrower than (its own width if nil).
+    var least: CGFloat? = 30
+    @Environment(\.buttonSizing) private var sizing
+
+    func body(content: Content) -> some View {
+        Sized(least: least, isFlexible: sizing.isFlexible) { content }
+    }
+
+    private struct Sized: Layout {
+        var least: CGFloat?
+        var isFlexible: Bool
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let own = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+            guard let width = proposal.width else { return own }
+            return CGSize(width: max(least ?? own.width, isFlexible ? width : min(width, own.width)), height: own.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
+
+        func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+                               cache: inout ()) -> CGFloat? {
+            subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+        }
+    }
+}
+
 /// The room around a bordered button's label, by its control size, as Apple's.
 struct _FinchButtonPadding: ViewModifier {
     @Environment(\.controlSize) private var controlSize
@@ -261,7 +304,7 @@ struct _FinchButtonPadding: ViewModifier {
         case .extraLarge: (18, 10)
         default: (12, 4)
         }
-        content.padding(.horizontal, across).padding(.vertical, along)
+        content.modifier(_FinchButtonLabelSize(isBordered: true)).padding(.horizontal, across).padding(.vertical, along)
     }
 }
 
@@ -298,10 +341,14 @@ struct _FinchBorderedButtonStyle: ButtonStyle {
 
 /// A button without a bezel: its label, dimmed while pressed.
 struct _FinchUnborderedButtonStyle: ButtonStyle {
-    var isLink: Bool
+    var isLink = false
+    /// Whether the button can be as wide as there is room for.
+    var isSized = true
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        Group {
+            if isSized { configuration.label.modifier(_FinchButtonLabelSize()) } else { configuration.label }
+        }
             .foregroundStyle(isLink ? Color.accentColor : Color.primary)
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
@@ -310,12 +357,37 @@ struct _FinchUnborderedButtonStyle: ButtonStyle {
 
 // MARK: - The system styles
 
+private struct _FinchIsLinkKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// For the button of a `Link`, which has no bezel by itself.
+    var _finchIsLink: Bool {
+        get { self[_FinchIsLinkKey.self] }
+        set { self[_FinchIsLinkKey.self] = newValue }
+    }
+}
+
+private struct _FinchDefaultButton: View {
+    var configuration: PrimitiveButtonStyleConfiguration
+    @Environment(\._finchIsLink) private var isLink
+
+    var body: some View {
+        if isLink {
+            _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: true), configuration: configuration)
+        } else {
+            _FinchButtonStyleHost(style: _FinchBorderedButtonStyle(isProminent: false), configuration: configuration)
+        }
+    }
+}
+
 @available(OpenSwiftUI_v1_0, *)
 public struct DefaultButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchBorderedButtonStyle(isProminent: false), configuration: configuration)
+        _FinchDefaultButton(configuration: configuration)
     }
 }
 
@@ -342,7 +414,7 @@ public struct BorderlessButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: false), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration)
     }
 }
 
@@ -351,7 +423,7 @@ public struct PlainButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: false), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isSized: false), configuration: configuration)
     }
 }
 
@@ -370,7 +442,7 @@ public struct AccessoryBarButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: false), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration)
     }
 }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Forms: where the rows, headers, footers and actions of a grouped form's sections are, and the
-// columns of a form of columns; the sections of a view with their actions; the properties of
-// scroll target behaviours.
+// columns of a form of columns; labels and contents of several views; buttons that are one line, or as
+// wide as they may be; the sections of a view with their actions; the properties of scroll target
+// behaviours.
 import AppKit
 import SwiftUI
 
@@ -114,6 +115,49 @@ extension View {
     print("  pickers and steppers don't", ["picker", "stepper"].allSatisfy { frames[$0]!.maxX < 390 })
 }
 
+/// Labels of several views: a title and what is under it, or a line in a form of columns.
+@MainActor func severalViews() {
+    let content = Group {
+        LabeledContent { box("value") } label: { box("title"); box("subtitle", height: 10) }
+        LabeledContent { box("first"); box("second") } label: { box("one", width: 50); box("two", height: 10); box("three", height: 8) }
+    }
+    show("by themselves", height: 200, VStack(alignment: .leading, spacing: 0) { content })
+    show("in a grouped form", width: 300, height: 200, Form { content }.formStyle(.grouped))
+    show("in a form of columns", width: 300, height: 200, Form { content }.formStyle(.columns))
+}
+
+@MainActor func buttons() {
+    // (texts are not as wide on both: only what depends on more than that is printed)
+    func size(_ name: String, width: CGFloat, _ content: some View) -> CGRect {
+        _ = host(content.at("control").frame(width: width, alignment: .leading), width: 400)
+        return frames["control"] ?? .zero
+    }
+    let title = "A button with a title that is longer than its place"
+    func line(_ name: String, _ content: (String) -> some View) {
+        let short = size(name, width: 100, content("A")), long = size(name, width: 100, content(title))
+        print("  \(name): one line \(short.height == long.height), as wide as its place \(long.width == 100)")
+    }
+    line("bordered") { Button($0) {}.buttonStyle(.bordered) }
+    line("prominent") { Button($0) {}.buttonStyle(.borderedProminent) }
+    line("bordered, in lines") { Button($0) {}.buttonStyle(.bordered).lineLimit(3) }
+    line("borderless") { Button($0) {}.buttonStyle(.borderless) }
+    line("plain") { Button($0) {}.buttonStyle(.plain) }
+    line("in a grouped form") { name in Form { Button(name) {}.at("control") }.formStyle(.grouped) }
+    func fills(_ name: String, _ content: some View) {
+        print("  \(name):", [ButtonSizing.automatic, .fitted, .flexible].map { size(name, width: 300, content.buttonSizing($0)).width == 300 })
+    }
+    fills("bordered", Button("A") {}.buttonStyle(.bordered))
+    fills("borderless", Button("A") {}.buttonStyle(.borderless))
+    fills("plain", Button("A") {}.buttonStyle(.plain))
+    fills("link", Link("A", destination: URL(string: "https://example.com")!))
+    fills("menu", Menu("A") { Text("a") })
+    fills("picker", Picker("A", selection: .constant(1)) { Text("a").tag(1) }.labelsHidden())
+    fills("segments", Picker("A", selection: .constant(1)) { Text("a").tag(1); Text("b").tag(2) }.pickerStyle(.segmented).labelsHidden())
+    fills("toggle", Toggle("A", isOn: .constant(true)).toggleStyle(.button))
+    fills("checkbox", Toggle("A", isOn: .constant(true)).toggleStyle(.checkbox))
+    fills("colour", ColorPicker("A", selection: .constant(.red)).labelsHidden())
+}
+
 @MainActor func sections() {
     let content = Group {
         Section { box("a") } header: { box("a header") }.sectionActions { box("a 1"); box("a 2") }
@@ -156,6 +200,10 @@ MainActor.assumeIsolated {
     print("forms of columns")
     columns()
     labels()
+    print("labels of several views")
+    severalViews()
+    print("buttons")
+    buttons()
     print("sections")
     sections()
     print("scroll target properties")

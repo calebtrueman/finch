@@ -5,8 +5,7 @@
 // window groups, scene placement and closing; navigation split view styles, inspectors,
 // list item tints, alternating row backgrounds, scroll edge effects, deletion and command
 // handlers, slider marks, printing hosting views, and smaller values. Where Finch has
-// nothing to change for a modifier yet (scroll edge effects, form insets, autocorrection),
-// the content is shown as it is.
+// nothing to change for a modifier yet (autocorrection), the content is shown as it is.
 
 public import AppKit
 public import Foundation
@@ -364,7 +363,21 @@ public struct AlternatingRowBackgroundBehavior: Hashable, Sendable {
 
 @available(OpenSwiftUI_v5_0, *)
 extension View {
-    nonisolated public func alternatingRowBackgrounds(_ behavior: AlternatingRowBackgroundBehavior = .enabled) -> some View { self }
+    nonisolated public func alternatingRowBackgrounds(_ behavior: AlternatingRowBackgroundBehavior = .enabled) -> some View {
+        environment(\._finchAlternatesRows, behavior.enabled)
+    }
+}
+
+private struct _FinchAlternatesRowsKey: EnvironmentKey {
+    static var defaultValue: Bool? { nil }
+}
+
+extension EnvironmentValues {
+    /// Whether the rows of lists and tables alternate in shade, if not as their style says.
+    var _finchAlternatesRows: Bool? {
+        get { self[_FinchAlternatesRowsKey.self] }
+        set { self[_FinchAlternatesRowsKey.self] = newValue }
+    }
 }
 
 // MARK: - Scrolling
@@ -380,9 +393,22 @@ public struct ScrollEdgeEffectStyle: Hashable, Sendable {
 
 @available(OpenSwiftUI_v7_0, *)
 extension View {
-    nonisolated public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { self }
-    nonisolated public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View { self }
-    nonisolated public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View { self }
+    nonisolated public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View {
+        transformEnvironment(\._finchScrollEdges) {
+            if edges.contains(.top) { $0.styles[.top] = style?.kind }
+            if edges.contains(.bottom) { $0.styles[.bottom] = style?.kind }
+        }
+    }
+
+    nonisolated public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View {
+        transformEnvironment(\._finchScrollEdges) {
+            if hidden { $0.hidden.formUnion(edges) } else { $0.hidden.subtract(edges) }
+        }
+    }
+
+    nonisolated public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View {
+        scrollEdgeEffectHidden(disabled, for: edges)
+    }
 }
 
 @available(OpenSwiftUI_v4_0, *)
@@ -407,18 +433,33 @@ extension ScrollViewProxy {
 
 @available(OpenSwiftUI_v7_0, *)
 extension View {
-    nonisolated public func formInsets(_ edges: Edge.Set = .all, _ length: CGFloat) -> some View { self }
+    /// How far a form's content is from its edges, in place of the style's own distances (a grouped
+    /// form's; a form of columns has none).
+    nonisolated public func formInsets(_ edges: Edge.Set = .all, _ length: CGFloat) -> some View {
+        formInsets(edges, EdgeInsets(top: length, leading: length, bottom: length, trailing: length))
+    }
+
+    nonisolated public func formInsets(_ edges: Edge.Set = .all, _ insets: EdgeInsets) -> some View {
+        // (instead of what is asked further out, for other edges too)
+        environment(\._finchFormInsets, _FinchFormInsets(edges, insets))
+    }
 }
 
-public struct ControlSizingBehavior_v0: Sendable, Hashable {
-    let flexible: Bool
-    public static var flexible: ControlSizingBehavior_v0 { .init(flexible: true) }
-    public static var fitted: ControlSizingBehavior_v0 { .init(flexible: false) }
-    public static var automatic: ControlSizingBehavior_v0 { .init(flexible: false) }
+/// How wide controls are, as system apps said it before `buttonSizing(_:)`.
+public struct ControlSizingBehavior_v0: Sendable, Equatable {
+    enum Kind { case automatic, ideal, rigid, flexible }
+    let kind: Kind
+
+    public static var automatic: ControlSizingBehavior_v0 { .init(kind: .automatic) }
+    public static var ideal: ControlSizingBehavior_v0 { .init(kind: .ideal) }
+    public static var rigid: ControlSizingBehavior_v0 { .init(kind: .rigid) }
+    public static var flexible: ControlSizingBehavior_v0 { .init(kind: .flexible) }
 }
 
 extension View {
-    nonisolated public func _controlSizingBehavior(_ behavior: ControlSizingBehavior_v0) -> some View { self }
+    nonisolated public func _controlSizingBehavior(_ behavior: ControlSizingBehavior_v0) -> some View {
+        buttonSizing(behavior == .flexible ? .flexible : .automatic)
+    }
 }
 
 // MARK: - Gestures
@@ -468,7 +509,6 @@ extension Gesture {
 
 // MARK: - Alignment
 
-@available(OpenSwiftUI_v7_0, *)
 extension VerticalAlignment {
     /// The center of the capitals in the first line of text.
     public static let firstTextLineCenter = VerticalAlignment._firstTextLineCenter

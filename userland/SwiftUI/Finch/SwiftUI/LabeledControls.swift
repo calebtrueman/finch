@@ -38,13 +38,14 @@ struct _FinchLabeled<Label: View, Content: View>: View {
 
     var body: some View {
         // (what is in the row is not a row itself)
-        let content = content.environment(\._finchLabelLook, look == .grouped || look == .groupedValue ? .groupedValue : .none)
+        let content = HStack(spacing: look == .columns ? 0 : look == .grouped ? 10 : nil) { self.content }
+            .environment(\._finchLabelLook, look == .grouped || look == .groupedValue ? .groupedValue : .none)
         if visibility == .hidden {
             content
         } else {
-            HStack(alignment: look == .none || look == .list ? .center : .firstTextBaseline, spacing: 8) {
+            HStack(alignment: look == .none ? .center : .firstTextBaseline, spacing: 8) {
                 // (what is left is the content's)
-                VStack(alignment: .leading, spacing: 0) { label }.environment(\._finchLabelLook, .none)
+                _FinchLabelTexts(label: label, look: look).environment(\._finchLabelLook, .none)
                     .layoutPriority(1)
                     .alignmentGuide(._finchFormContent) { $0.width + 8 }
                 if look == .grouped || look == .list { Spacer(minLength: 0) }
@@ -52,6 +53,34 @@ struct _FinchLabeled<Label: View, Content: View>: View {
             }
             // (a grouped form is so wide by itself, for a settings window)
             .frame(idealWidth: look == .grouped ? 430 : nil, maxWidth: look == .grouped ? .infinity : nil)
+        }
+    }
+}
+
+/// A label of one view or several: a title with smaller texts under it; in a form of columns, all in
+/// its line.
+struct _FinchLabelTexts<Label: View>: View {
+    var label: Label
+    var look = _FinchLabelLook.none
+
+    var body: some View {
+        Group(subviews: label) { views in
+            if views.count < 2 {
+                views
+            } else if look == .columns {
+                HStack(alignment: .firstTextBaseline, spacing: 0) { views }
+            } else {
+                VStack(alignment: .leading, spacing: look == .none ? nil : 2) {
+                    ForEach(views.indices, id: \.self) { index in
+                        switch index {
+                        // (the control is level with the title)
+                        case 0: views[0].alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
+                        case 1: views[1].font(.subheadline).foregroundStyle(.secondary)
+                        default: views[index].font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
         }
     }
 }

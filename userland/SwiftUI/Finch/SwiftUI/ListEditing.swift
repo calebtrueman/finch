@@ -110,11 +110,13 @@ private struct _FinchRowDrop: DropDelegate {
     }
 }
 
-/// The view that has the keyboard for a list whose row was clicked: arrows move the selection,
-/// and Delete is the Delete command.
+/// The view that has the keyboard for a list whose row was clicked: arrows move the selection, and
+/// other keys are the commands of the views around.
 struct _FinchListKeys: NSViewRepresentable {
     var keys: Anchor
     var move: (Int) -> Void
+    /// Whether the list has the keyboard, in the key window: its selection is brighter then.
+    var hasFocus: Binding<Bool>
 
     final class Anchor {
         weak var view: NSView?
@@ -130,11 +132,36 @@ struct _FinchListKeys: NSViewRepresentable {
         override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
         override func moveUp(_ sender: Any?) { move(-1) }
         override func moveDown(_ sender: Any?) { move(1) }
-        override func deleteBackward(_ sender: Any?) { delete() }
-        override func deleteForward(_ sender: Any?) { delete() }
 
-        private func delete() {
-            if !NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: self) { NSSound.beep() }
+        var focusChanged: (Bool) -> Void = { _ in }
+        private var observers: [NSObjectProtocol] = []
+
+        private func update(_ isFirst: Bool? = nil) {
+            let hasFocus = (isFirst ?? (window?.firstResponder === self)) && window?.isKeyWindow == true
+            // after the update this may be part of
+            DispatchQueue.main.async { [weak self] in self?.focusChanged(hasFocus) }
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            update(true)
+            return true
+        }
+
+        override func resignFirstResponder() -> Bool {
+            update(false)
+            return true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = window.map { window in
+                [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+                    NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.update() }
+                    }
+                }
+            } ?? []
         }
 
         override func doCommand(by selector: Selector) {
@@ -147,5 +174,7 @@ struct _FinchListKeys: NSViewRepresentable {
     func updateNSView(_ view: KeyView, context: Context) {
         keys.view = view
         view.move = move
+        let hasFocus = hasFocus
+        view.focusChanged = { if hasFocus.wrappedValue != $0 { hasFocus.wrappedValue = $0 } }
     }
 }

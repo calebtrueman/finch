@@ -98,9 +98,9 @@ struct _FinchPickerOptions: View {
     var body: some View {
         switch style {
         case .menu:
-            _FinchPopUpButton(items: items, selectedIndex: selectedIndex, select: select).fixedSize()
+            _FinchPopUpButton(items: items, selectedIndex: selectedIndex, select: select).modifier(_FinchControlSize())
         case .segmented:
-            _FinchSegmentedControl(items: items, selectedIndex: selectedIndex, select: select).fixedSize()
+            _FinchSegmentedControl(items: items, selectedIndex: selectedIndex, select: select).modifier(_FinchControlSize(least: nil))
         case .radioGroup, .inline:
             let layout = isHorizontal ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             layout {

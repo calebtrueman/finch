@@ -85,7 +85,8 @@ extension View {
     /// A bar along an edge of the safe area: the view inset by it, the bar in the inset.
     nonisolated public func safeAreaBar(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil,
                                         @ViewBuilder content: () -> some View) -> some View {
-        safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
+        transformEnvironment(\._finchScrollEdges) { $0.bars.insert(edge == .top ? .top : .bottom) }
+            .safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
     }
 
     nonisolated public func safeAreaBar(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil,
@@ -94,7 +95,7 @@ extension View {
     }
 
     nonisolated public func scrollEdgeEffectDisabled(_ disabled: Bool) -> some View {
-        self
+        scrollEdgeEffectDisabled(disabled, for: .all)
     }
 }
 

@@ -33,9 +33,8 @@ private final class _FinchScrollGeometryChange<Value: Equatable> {
 
     func report(_ geometry: ScrollGeometry) {
         let next = transform(geometry)
-        if hasPrevious, let previous, previous != next {
-            action(previous, next)
-        }
+        // (the first is told as a change from itself)
+        if !hasPrevious || previous != next { action(previous ?? next, next) }
         previous = next
         hasPrevious = true
     }

@@ -133,44 +133,108 @@ struct _FinchListRoot<Value: Hashable>: _VariadicView_UnaryViewRoot {
     }
 }
 
-/// The rows as the list style in force draws them: inset (rounded selections, inset from
-/// the edges, the default), plain (edge to edge), sidebar (on the sidebar's background) or
-/// bordered (in a border), alternating row backgrounds when the style asks.
+/// The distances of a list style.
+struct _FinchListMetrics {
+    /// From the list's edges to its rows' content.
+    var leading: CGFloat = 16, trailing: CGFloat = 16
+    /// Above the first row and under the last.
+    var margin: CGFloat = 10
+    /// Between sections, with a header and without one.
+    var sectionGap: CGFloat = 20, headerlessGap: CGFloat = 20
+    /// The selected rows' backgrounds, from the edges, and their corners.
+    var selectionInset: CGFloat = 10, selectionRadius: CGFloat = 8
+    /// Around the list, for its border.
+    var border: CGFloat = 0
+    var hasSeparators = true
+    /// The separators' end, from the edge.
+    var separatorTrailing: CGFloat = 16
+
+    init(_ style: _FinchListStyleAppearance) {
+        switch style.kind {
+        case .inset: break
+        case .plain:
+            (leading, trailing, margin, sectionGap, headerlessGap) = (8, 9, 0, 0, 0)
+            (selectionInset, selectionRadius, separatorTrailing) = (0, 0, 0)
+        case .bordered:
+            (leading, trailing, margin, border) = (6, 6, 0, 1)
+            (selectionInset, selectionRadius, separatorTrailing) = (0, 0, 6)
+        case .sidebar:
+            (sectionGap, headerlessGap, selectionRadius, hasSeparators) = (10, 13, 10, false)
+        }
+        if style.alternatesRowBackgrounds { hasSeparators = false }
+    }
+}
+
+/// The rows as the list style in force draws them: inset (rounded selections, inset from the
+/// edges, the default), plain (edge to edge), sidebar (on the sidebar's background, higher rows) or
+/// bordered (in a border); with separators between rows, or alternating backgrounds if the style
+/// asks for them.
 struct _FinchListRows<Value: Hashable>: View {
     var children: _VariadicView.Children
     var selection: _FinchListSelection<Value>
     @State private var keys = _FinchListKeys.Anchor()
-    @Environment(\._finchListStyle) private var style
+    @State private var hasFocus = false
+    @Environment(\._finchListStyle) private var listStyle
+    @Environment(\._finchAlternatesRows) private var alternatesRows
     @Environment(\.defaultMinListRowHeight) private var minRowHeight
     @Environment(\.sidebarRowSize) private var sidebarRowSize
     @Environment(\._finchScrollContentBackground) private var contentBackground
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var style: _FinchListStyleAppearance {
+        var style = listStyle
+        if let alternatesRows { style.alternatesRowBackgrounds = alternatesRows }
+        return style
+    }
+
+    private var metrics: _FinchListMetrics { _FinchListMetrics(style) }
 
     var body: some View {
-        let inset: CGFloat = style.kind == .plain ? 0 : 6
-        let radius: CGFloat = style.kind == .plain ? 0 : 5
+        let metrics = metrics, parts = children.map { _FinchSectionPart($0) }
+        let lastRow = parts.lastIndex(of: .row)
         _FinchClipScroll(content: VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(children.enumerated()), id: \.offset) { index, child in
-                switch _FinchSectionPart(child) {
+                switch parts[index] {
                 case .header:
-                    child.font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8 + inset).padding(.top, index == 0 ? 2 : 10).padding(.bottom, 2)
+                    let after = index == 0 && style.kind != .sidebar ? metrics.margin : 0
+                    _FinchSeparatedRow(leading: style.kind == .plain ? 0 : metrics.leading, trailing: metrics.separatorTrailing, below: after,
+                                       least: index == 0 ? metrics.margin : metrics.headerlessGap) {
+                        _FinchListEdge(gap: index == 0 ? 0 : metrics.sectionGap, headerlessGap: index == 0 ? metrics.margin : metrics.headerlessGap,
+                                       after: after,
+                                       insets: style.kind == .sidebar ? EdgeInsets(top: index == 0 ? 15.5 : 5.5, leading: 14, bottom: 2.5, trailing: 14)
+                                           : EdgeInsets(top: 7, leading: metrics.leading, bottom: 7, trailing: metrics.trailing)) {
+                            child.font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                        }
+                        if let separator = separator(index, parts) { separator }
+                    }
                 case .footer:
-                    child.font(.footnote).foregroundStyle(Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8 + inset).padding(.vertical, 2)
+                    if style.kind != .sidebar {
+                        _FinchSeparatedRow(leading: style.kind == .plain ? 0 : metrics.leading, trailing: metrics.separatorTrailing, below: 0,
+                                           isOver: index - 1 == lastRow) {
+                            _FinchListEdge(gap: 0, headerlessGap: 0, after: 0,
+                                           insets: EdgeInsets(top: 7, leading: metrics.leading, bottom: 7, trailing: metrics.trailing)) {
+                                child.font(.subheadline).foregroundStyle(Color.secondary)
+                            }
+                            // (the last row's line is over its footer, if that has anything in it)
+                            if let separator = separator(index - 1 == lastRow ? index - 1 : index, parts) { separator }
+                        }
+                    }
                 case .row:
-                    row(child, index: index, inset: inset, radius: radius)
+                    row(child, index: index, separator: index == lastRow ? nil : separator(index, parts))
                 }
             }
         }
-        .padding(.vertical, style.kind == .plain ? 0 : 6))
+        .padding(.top, parts.first == .header ? 0 : metrics.margin).padding(.bottom, metrics.margin))
+        .padding(metrics.border)
         .background(background)
-        .overlay(style.kind == .bordered ? Rectangle().stroke(Color(nsColor: .separatorColor)) : nil)
-        .clipped()
-        .onDeleteCommand(perform: deletion)
-        .background(_FinchListKeys(keys: keys, move: moveSelection))
+        .overlay(style.kind == .bordered ? Rectangle().strokeBorder(border, lineWidth: metrics.border) : nil)
+        .background(_FinchListKeys(keys: keys, move: moveSelection, hasFocus: $hasFocus))
+        .modifier(_FinchListDeletion(deletion: deletion))
+        // (a list has no size of its own)
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 0, idealHeight: 0, maxHeight: .infinity)
     }
+
+    private var border: Color { colorScheme == .dark ? Color.white.opacity(0.3) : Color.black.opacity(0.2) }
 
     /// Selects the row above or below the selected ones.
     private func moveSelection(_ step: Int) {
@@ -195,66 +259,258 @@ struct _FinchListRows<Value: Hashable>: View {
         }
     }
 
+    private func isSelected(_ child: _VariadicView.Children.Element?) -> Bool {
+        child.flatMap { _finchTag(of: $0, as: Value.self) }.map(selection.isSelected) ?? false
+    }
+
+    /// The colour of the line under a row, a header or a footer: none beside a selected row, or
+    /// where a row hides it.
+    private func separator(_ index: Int, _ parts: [_FinchSectionPart]) -> Color? {
+        let own = children[index][_FinchListSeparatorsTraitKey.self]
+        let next = parts.indices.contains(index + 1) && parts[index + 1] == .row ? children[index + 1] : nil
+        let under = next?[_FinchListSeparatorsTraitKey.self]
+        let asked = [parts[index] == .row ? own.bottom : .automatic, under?.top ?? .automatic]
+        guard !asked.contains(.hidden), metrics.hasSeparators || asked.contains(.visible),
+              !isSelected(children[index]), !isSelected(next) else { return nil }
+        return (parts[index] == .row ? own.bottomTint : nil) ?? under?.topTint ?? Color(nsColor: .separatorColor)
+    }
+
     @ViewBuilder
-    private func row(_ child: _VariadicView.Children.Element, index: Int, inset: CGFloat, radius: CGFloat) -> some View {
-                let value = _finchTag(of: child, as: Value.self)
-                let selected = value.map(selection.isSelected) ?? false
-                let selectionSnapshot = _FinchListSelectionSnapshot(
-                    typeID: ObjectIdentifier(Value.self),
-                    values: { selection.selectedValues().map(AnyHashable.init) },
-                    rowValue: value.map(AnyHashable.init),
-                    selectRow: { row in
-                        if let value = row.base as? Value { selection.selectForContextMenu(value) }
-                    })
-                let alternate = style.alternatesRowBackgrounds && index % 2 == 1
-                let insets = child[ListRowInsetsTraitKey.self]
-                let badge = child[_FinchBadgeTraitKey.self]
-                let rowBackground = child[ListRowBackgroundTraitKey.self]
-                HStack(spacing: 8) {
-                    child.environment(\._finchLabelLook, .list).frame(maxWidth: badge == nil ? nil : .infinity, alignment: .leading)
-                    if let badge { _FinchBadgeView(badge: badge) }
+    private func row(_ child: _VariadicView.Children.Element, index: Int, separator: Color?) -> some View {
+        let metrics = metrics
+        let value = _finchTag(of: child, as: Value.self)
+        let selected = value.map(selection.isSelected) ?? false
+        let selectionSnapshot = _FinchListSelectionSnapshot(
+            typeID: ObjectIdentifier(Value.self),
+            values: { selection.selectedValues().map(AnyHashable.init) },
+            rowValue: value.map(AnyHashable.init),
+            selectRow: { row in
+                if let value = row.base as? Value { selection.selectForContextMenu(value) }
+            })
+        let alternate = style.alternatesRowBackgrounds && index % 2 == 1
+        let insets = child[_FinchListRowInsetsTraitKey.self].resolved(child[ListRowInsetsTraitKey.self])
+        let badge = child[_FinchBadgeTraitKey.self]
+        let rowBackground = child[ListRowBackgroundTraitKey.self]
+        let shape = RoundedRectangle(cornerRadius: metrics.selectionRadius, style: .continuous)
+        _FinchSeparatedRow(leading: style.kind == .plain ? 0 : metrics.leading, trailing: metrics.separatorTrailing) {
+            HStack(spacing: 8) {
+                child.environment(\._finchLabelLook, .list)
+                    .environment(\._finchListLabelLook, labelLook)
+                    .frame(maxWidth: badge == nil ? nil : .infinity, alignment: .leading)
+                if let badge { _FinchBadgeView(badge: badge) }
+            }
+            .modifier(_FinchListRowFont(font: rowFont))
+            .foregroundStyle(selected && hasFocus ? Color.white : Color.primary)
+            .padding(insets)
+            .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
+            .padding(.leading, metrics.leading).padding(.trailing, metrics.trailing)
+            if let separator { separator }
+        }
+        .background {
+            ZStack {
+                if let rowBackground, !selected { rowBackground }
+                if selected {
+                    shape.fill(Color(nsColor: hasFocus ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor))
+                        .padding(.horizontal, metrics.selectionInset)
+                } else if alternate, rowBackground == nil {
+                    shape.fill(Color.primary.opacity(0.04)).padding(.horizontal, metrics.selectionInset)
                 }
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
-                    .padding(insets ?? EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                    .background(
-                        ZStack {
-                            if let rowBackground, !selected { rowBackground }
-                            RoundedRectangle(cornerRadius: radius)
-                                .fill(selected ? Color.accentColor
-                                               : alternate && rowBackground == nil ? Color.primary.opacity(0.04) : Color.clear)
-                        }
-                    )
-                    .padding(.horizontal, inset)
-                    .contentShape(Rectangle())
-                    .modifier(_FinchRowEditing(row: _FinchEditedRow(child)))
-                    .environment(\._finchListSelectionSnapshot, selectionSnapshot)
-                    .onTapGesture {
-                        if let value, child[IsSelectionEnabledTraitKey.self] { selection.select(value) }
-                        keys.focus()
-                    }
-                    // for a ScrollViewReader: where the row is, by its id
-                    .modifier(_FinchScrollTargetModifier(id: child._finchExplicitID ?? AnyHashable(child.id)))
+            }
+        }
+        .contentShape(Rectangle())
+        .modifier(_FinchRowEditing(row: _FinchEditedRow(child)))
+        .environment(\._finchListSelectionSnapshot, selectionSnapshot)
+        .onTapGesture {
+            if let value, child[IsSelectionEnabledTraitKey.self] { selection.select(value) }
+            keys.focus()
+        }
+        // for a ScrollViewReader: where the row is, by its id
+        .modifier(_FinchScrollTargetModifier(id: child._finchExplicitID ?? AnyHashable(child.id)))
     }
 
     private var background: Color {
         if contentBackground == .hidden { return Color.clear }
         return switch style.kind {
-        case .plain: Color.clear
-        case .sidebar: Color(nsColor: .underPageBackgroundColor)
-        case .inset, .bordered: Color(nsColor: .controlBackgroundColor)
+        case .sidebar: Color(nsColor: .windowBackgroundColor)
+        case .plain, .inset, .bordered: Color(nsColor: .controlBackgroundColor)
         }
     }
 
     private var rowMinimumHeight: CGFloat {
         guard style.kind == .sidebar else { return minRowHeight }
         let sidebarHeight: CGFloat = switch sidebarRowSize {
-        case .small: 17
-        case .medium: 22
-        case .large: 30
+        case .small: 24
+        case .medium: 32
+        case .large: 40
         }
         return max(minRowHeight, sidebarHeight)
     }
+
+    private var rowFont: Font? {
+        guard style.kind == .sidebar else { return nil }
+        return switch sidebarRowSize {
+        case .small: .subheadline
+        case .medium: nil
+        case .large: .title3
+        }
+    }
+
+    private var labelLook: _FinchListLabelLook {
+        guard style.kind == .sidebar else { return .init(iconWidth: 16, spacing: 6) }
+        return switch sidebarRowSize {
+        case .small: .init(iconWidth: 22, spacing: 4)
+        case .medium: .init(iconWidth: 26, spacing: 4)
+        case .large: .init(iconWidth: 28, spacing: 4)
+        }
+    }
+}
+
+/// The Delete command of a list with selected rows that can be deleted.
+private struct _FinchListDeletion: ViewModifier {
+    var deletion: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        let deletion = deletion
+        content.transformEnvironment(\._finchCommands) { commands in
+            if let deletion {
+                commands.append(_FinchCommand(selectors: [#selector(NSText.delete(_:)), #selector(NSResponder.deleteBackward(_:)),
+                                                          #selector(NSResponder.deleteForward(_:))], action: { _ in deletion() }))
+            }
+        }
+    }
+}
+
+private struct _FinchListRowFont: ViewModifier {
+    var font: Font?
+
+    func body(content: Content) -> some View {
+        content.transformEnvironment(\.font) { if let font { $0 = font } }
+    }
+}
+
+/// A section's header or footer, or, if it is empty, the gap before the section.
+private struct _FinchListEdge: Layout {
+    var gap: CGFloat
+    var headerlessGap: CGFloat
+    var after: CGFloat
+    var insets: EdgeInsets
+
+    private func content(_ width: CGFloat?, _ subviews: Subviews) -> CGSize {
+        let width = width.map { max(0, $0 - insets.leading - insets.trailing) }
+        // (nothing takes no height if there is none, and has a size of its own otherwise)
+        guard let view = subviews.first, view.sizeThatFits(ProposedViewSize(width: width, height: 0)).height > 0 else { return .zero }
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = content(proposal.width, subviews)
+        guard size.height > 0 else { return CGSize(width: proposal.width ?? 0, height: headerlessGap) }
+        return CGSize(width: proposal.width ?? size.width + insets.leading + insets.trailing,
+                      height: gap + insets.top + size.height + insets.bottom + after)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX + insets.leading, y: bounds.minY + gap + insets.top),
+                              proposal: ProposedViewSize(content(bounds.width, subviews)))
+    }
+}
+
+/// A row with the line under it, from its text (or where a guide says, or, without text, from where
+/// rows begin) to the row's end.
+private struct _FinchSeparatedRow: Layout {
+    var leading: CGFloat
+    var trailing: CGFloat
+    /// The space that belongs to the row but is under its line.
+    var below: CGFloat = 0
+    /// Whether the line is the one over the row.
+    var isOver = false
+    /// The height that a header or footer without anything in it has: there's no line then.
+    var least: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let row = subviews.first else { return }
+        let size = ProposedViewSize(bounds.size)
+        row.place(at: bounds.origin, proposal: size)
+        guard subviews.count > 1 else { return }
+        guard bounds.height > least else { return subviews[1].place(at: bounds.origin, proposal: .zero) }
+        let guides = row.dimensions(in: size)
+        let start = guides[explicit: .listRowSeparatorLeading] ?? guides[explicit: .leadingText] ?? leading, end = guides[explicit: .listRowSeparatorTrailing] ?? bounds.width - trailing
+        subviews[1].place(at: CGPoint(x: bounds.minX + start, y: isOver ? bounds.minY - 1 : bounds.maxY - below - 1), proposal: ProposedViewSize(width: max(0, end - start), height: 1))
+    }
+}
+
+// MARK: - Labels in rows
+
+/// The width of the icons' column in a list's rows, and the space after it.
+struct _FinchListLabelLook: Equatable {
+    var iconWidth: CGFloat
+    var spacing: CGFloat
+}
+
+private struct _FinchListLabelLookKey: EnvironmentKey {
+    static var defaultValue: _FinchListLabelLook? { nil }
+}
+
+extension EnvironmentValues {
+    var _finchListLabelLook: _FinchListLabelLook? {
+        get { self[_FinchListLabelLookKey.self] }
+        set { self[_FinchListLabelLookKey.self] = newValue }
+    }
+}
+
+/// A label without a style of its own: in a list's row, its icon in the middle of the icons' column.
+/// (One view of its row: as several, its body would be made in the environment around the row.)
+struct _FinchListLabel: UnaryView {
+    @Environment(\._finchListLabelLook) private var look
+    let configuration: LabelStyleConfiguration
+
+    var body: some View {
+        if let look {
+            HStack(alignment: ._firstTextLineCenter, spacing: look.spacing) {
+                configuration.icon.frame(width: look.iconWidth)
+                configuration.title.multilineTextAlignment(.leading)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            }
+        } else {
+            Label(configuration).labelStyle(.titleAndIcon)
+        }
+    }
+}
+
+// MARK: - What rows say
+
+/// The insets a row asks for, an edge without one being as the list has it. As in Apple's lists on
+/// macOS, the top inset is the bottom one too, and what is asked for the bottom changes nothing.
+struct _FinchListRowInsets {
+    var edges: Edge.Set = []
+    var insets = EdgeInsets()
+
+    func resolved(_ all: EdgeInsets?) -> EdgeInsets {
+        var result = all ?? EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+        if edges.contains(.top) { result.top = insets.top }
+        if edges.contains(.leading) { result.leading = insets.leading }
+        result.bottom = result.top
+        if edges.contains(.trailing) { result.trailing = insets.trailing }
+        return result
+    }
+}
+
+struct _FinchListRowInsetsTraitKey: _ViewTraitKey {
+    static var defaultValue: _FinchListRowInsets { .init() }
+}
+
+/// Whether the lines over and under a row are shown, and their colours.
+struct _FinchListSeparators {
+    var top = Visibility.automatic, bottom = Visibility.automatic
+    var topTint: Color?, bottomTint: Color?
+}
+
+struct _FinchListSeparatorsTraitKey: _ViewTraitKey {
+    static var defaultValue: _FinchListSeparators { .init() }
 }
 
 // MARK: - Rows from data

@@ -424,6 +424,7 @@ public struct ColorPicker<Label>: View where Label: View {
     var color: Binding<NSColor>
     var supportsOpacity: Bool
     var label: Label
+    @Environment(\.buttonSizing) private var sizing
 
     public init(selection: Binding<Color>, supportsOpacity: Bool = true, @ViewBuilder label: () -> Label) {
         color = Binding(get: { NSColor(selection.wrappedValue) }, set: { selection.wrappedValue = Color(nsColor: $0) })
@@ -442,7 +443,7 @@ public struct ColorPicker<Label>: View where Label: View {
     public var body: some View {
         _FinchLabeled(label) {
             _FinchColorWell(color: color.wrappedValue, supportsOpacity: supportsOpacity) { color.wrappedValue = $0 }
-                .frame(width: 44, height: 23)
+                .frame(minWidth: 44, idealWidth: 44, maxWidth: sizing.isFlexible ? .infinity : 44, minHeight: 23, maxHeight: 23)
                 .alignmentGuide(.firstTextBaseline) { $0.height }
         }
     }

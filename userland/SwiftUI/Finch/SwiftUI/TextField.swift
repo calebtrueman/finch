@@ -119,7 +119,7 @@ struct _FinchStyledTextField<Label: View>: View {
                 .environment(\._finchTextFieldStyles, Array(styles.dropLast()))
                 .viewAlias(_TextFieldStyleLabel.self) { label }
         } else {
-            _FinchTextField(model: model, border: styles.last?.border ?? border)
+            _FinchTextField(model: model, border: styles.last?.border ?? border).alignmentGuide(.leadingText) { $0[.leading] }
         }
     }
 }

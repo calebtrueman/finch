@@ -208,7 +208,32 @@ private struct _FinchFormStylesKey: EnvironmentKey {
     static var defaultValue: [_FinchAnyFormStyle] { [] }
 }
 
+/// The distances asked for with `formInsets`, an edge without one being as the style has it.
+struct _FinchFormInsets {
+    var top: CGFloat?, leading: CGFloat?, bottom: CGFloat?, trailing: CGFloat?
+
+    init(_ edges: Edge.Set = [], _ insets: EdgeInsets = .init()) {
+        if edges.contains(.top) { top = insets.top }
+        if edges.contains(.leading) { leading = insets.leading }
+        if edges.contains(.bottom) { bottom = insets.bottom }
+        if edges.contains(.trailing) { trailing = insets.trailing }
+    }
+
+    func resolved(_ all: CGFloat) -> EdgeInsets {
+        EdgeInsets(top: top ?? all, leading: leading ?? all, bottom: bottom ?? all, trailing: trailing ?? all)
+    }
+}
+
+private struct _FinchFormInsetsKey: EnvironmentKey {
+    static var defaultValue: _FinchFormInsets { .init() }
+}
+
 extension EnvironmentValues {
+    var _finchFormInsets: _FinchFormInsets {
+        get { self[_FinchFormInsetsKey.self] }
+        set { self[_FinchFormInsetsKey.self] = newValue }
+    }
+
     /// The form styles in force, innermost last.
     var _finchFormStyles: [_FinchAnyFormStyle] {
         get { self[_FinchFormStylesKey.self] }
@@ -275,6 +300,9 @@ private struct _FinchGroupedForm: View {
     @Environment(\._finchScrollContentBackground) private var contentBackground
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\._finchFormInsets) private var insets
+    /// The boxes of a form in a wide window are no wider.
+    private static let widest: CGFloat = 704
 
     private var background: Color { colorScheme == .dark ? Color(white: 0.157) : .white }
     private var tint: Color { colorScheme == .dark ? .white : .black }
@@ -286,7 +314,9 @@ private struct _FinchGroupedForm: View {
                     section(sections[index]).padding(.top, index == 0 ? 0 : space(before: index))
                 }
             }
-            .padding(20)
+            .frame(maxWidth: Self.widest)
+            .padding(insets.resolved(20))
+            .frame(maxWidth: .infinity)
             .environment(\._finchLabelLook, .grouped)
         }
         .background(contentBackground == .hidden ? nil : background)

@@ -133,23 +133,36 @@ extension View {
 
     @available(OpenSwiftUI_v6_0, *)
     nonisolated public func listRowInsets(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View {
-        let insets = length.map { length in
-            EdgeInsets(top: edges.contains(.top) ? length : 0, leading: edges.contains(.leading) ? length : 0,
-                       bottom: edges.contains(.bottom) ? length : 0, trailing: edges.contains(.trailing) ? length : 0)
+        transformTrait(_FinchListRowInsetsTraitKey.self) { row in
+            row.edges.subtract(edges)
+            guard let length else { return }
+            row.edges.formUnion(edges)
+            if edges.contains(.top) { row.insets.top = length }
+            if edges.contains(.leading) { row.insets.leading = length }
+            if edges.contains(.bottom) { row.insets.bottom = length }
+            if edges.contains(.trailing) { row.insets.trailing = length }
         }
-        return _trait(ListRowInsetsTraitKey.self, insets)
     }
 
+    /// Whether there is a line between the row and those beside it.
     @available(OpenSwiftUI_v3_0, *)
     nonisolated public func listRowSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View {
-        modifier(EmptyModifier())
+        transformTrait(_FinchListSeparatorsTraitKey.self) {
+            if edges.contains(.top) { $0.top = visibility }
+            if edges.contains(.bottom) { $0.bottom = visibility }
+        }
     }
 
     @available(OpenSwiftUI_v3_0, *)
     nonisolated public func listRowSeparatorTint(_ color: Color?, edges: VerticalEdge.Set = .all) -> some View {
-        modifier(EmptyModifier())
+        transformTrait(_FinchListSeparatorsTraitKey.self) {
+            if edges.contains(.top) { $0.topTint = color }
+            if edges.contains(.bottom) { $0.bottomTint = color }
+        }
     }
 
+    // Section separators are the business of other platforms' list styles: macOS's draw none, and
+    // these change nothing there, on Apple's either.
     @available(OpenSwiftUI_v3_0, *)
     nonisolated public func listSectionSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View {
         modifier(EmptyModifier())
