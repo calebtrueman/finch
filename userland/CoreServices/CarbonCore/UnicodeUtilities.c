@@ -70,8 +70,9 @@ UCKeyTranslate(const UCKeyboardLayout *keyLayoutPtr, UInt16 virtualKeyCode, UInt
     const UCKeyboardTypeHeader *h = type_header(keyLayoutPtr, keyboardType);
     if (!h)
         return paramErr;
-    /* (a key up is answered as Apple's is: what the key shows, as for kUCKeyActionDisplay) */
-    Boolean display = keyAction == kUCKeyActionDisplay || keyAction == kUCKeyActionUp;
+    /* As Apple's: a key that goes up answers with what its press typed, and ends the dead key; one that repeats takes
+       no notice of a dead key before it; and what a key shows is with the dead key, but never its accent. */
+    Boolean up = keyAction == kUCKeyActionUp, repeat = keyAction == kUCKeyActionAutoKey, shown = keyAction == kUCKeyActionDisplay;
     const UCKeyModifiersToTableNum *mods = at(keyLayoutPtr, h->keyModifiersToTableNumOffset);
     const UCKeyToCharTableIndex *tables = at(keyLayoutPtr, h->keyToCharTableIndexOffset);
     if (!mods || !tables)
@@ -82,9 +83,9 @@ UCKeyTranslate(const UCKeyboardLayout *keyLayoutPtr, UInt16 virtualKeyCode, UInt
         return noErr;
     const UCKeyOutput *row = at(keyLayoutPtr, tables->keyToCharTableOffsets[table]);
     UCKeyOutput out = row[virtualKeyCode];
-    Boolean noDead = (keyTranslateOptions & (1 << kUCKeyTranslateNoDeadKeysBit)) || display;
+    Boolean noDead = (keyTranslateOptions & (1 << kUCKeyTranslateNoDeadKeysBit)) != 0;
     /* the pending state is the low 16 bits (the high ones remember the last combination) */
-    UInt32 state = display ? 0 : *deadKeyState & 0xFFFF;
+    UInt32 state = repeat ? 0 : *deadKeyState & 0xFFFF;
 
     if ((out & kUCKeyOutputTestForIndexMask) == kUCKeyOutputStateIndexMask) {
         const UCKeyStateRecordsIndex *records = at(keyLayoutPtr, h->keyStateRecordsIndexOffset);
@@ -99,7 +100,7 @@ UCKeyTranslate(const UCKeyboardLayout *keyLayoutPtr, UInt16 virtualKeyCode, UInt
                 for (UInt16 i = 0; i < r->stateEntryCount; i++)
                     if (e[i].curState == state) {
                         emit(keyLayoutPtr, h, e[i].charData, unicodeString, maxStringLength, actualStringLength);
-                        *deadKeyState = state << 16; /* as Apple's: the combination just made */
+                        *deadKeyState = up ? 0 : shown ? 0x80000000 : state << 16; /* as Apple's: the combination just made */
                         return noErr;
                     }
             } else if (r->stateEntryFormat == kUCKeyStateEntryRangeFormat) {
@@ -108,40 +109,39 @@ UCKeyTranslate(const UCKeyboardLayout *keyLayoutPtr, UInt16 virtualKeyCode, UInt
                     if (state >= e[i].curStateStart && state <= (UInt32)e[i].curStateStart + e[i].curStateRange) {
                         UInt32 delta = (state - e[i].curStateStart) * e[i].deltaMultiplier;
                         if (e[i].nextState) {
-                            *deadKeyState = e[i].nextState + delta;
+                            *deadKeyState = up ? 0 : e[i].nextState + delta;
                             return noErr;
                         }
                         emit(keyLayoutPtr, h, (UInt16)(e[i].charData + delta), unicodeString, maxStringLength, actualStringLength);
-                        *deadKeyState = state << 16;
+                        *deadKeyState = up ? 0 : shown ? 0x80000000 : state << 16;
                         return noErr;
                     }
             }
             /* no entry: the pending state's terminator, then the key afresh */
-            emit(keyLayoutPtr, h, terminator(keyLayoutPtr, h, state), unicodeString, maxStringLength, actualStringLength);
-            state = 0;
+            if (!shown)
+                emit(keyLayoutPtr, h, terminator(keyLayoutPtr, h, state), unicodeString, maxStringLength, actualStringLength);
         }
         if (r->stateZeroNextState) {
-            if (noDead) {
-                /* shown, or dead keys off: the accent itself */
+            if (!state && (noDead || up || shown)) {
+                /* going up or shown, or dead keys off: the accent itself */
                 UInt16 c = r->stateZeroCharData != 0xFFFF ? r->stateZeroCharData : terminator(keyLayoutPtr, h, r->stateZeroNextState);
                 emit(keyLayoutPtr, h, c, unicodeString, maxStringLength, actualStringLength);
-                /* shown, the dead state is still reported, as Apple's does */
-                *deadKeyState = display ? r->stateZeroNextState : 0;
-                return noErr;
             }
-            *deadKeyState = r->stateZeroNextState;
+            /* (shown, the dead state is still reported) */
+            if (!repeat || !noDead)
+                *deadKeyState = up || noDead ? 0 : r->stateZeroNextState;
             return noErr;
         }
         emit(keyLayoutPtr, h, r->stateZeroCharData, unicodeString, maxStringLength, actualStringLength);
-        if (!display)
+        if (!repeat || !noDead)
             *deadKeyState = 0;
         return noErr;
     }
     /* a plain output; a pending dead key types its terminator first */
-    if (state)
+    if (state && !shown)
         emit(keyLayoutPtr, h, terminator(keyLayoutPtr, h, state), unicodeString, maxStringLength, actualStringLength);
     emit(keyLayoutPtr, h, out, unicodeString, maxStringLength, actualStringLength);
-    if (!display)
+    if (!repeat)
         *deadKeyState = 0;
     return noErr;
 }
