@@ -2,18 +2,17 @@
 
 SDK baseline: macOS SDK 26.4 (arm64e).
 
-This report compares public C declarations and SDK export lists, Objective-C classes, methods and properties, and Swift declarations from the SDK interfaces. It follows public TAPI re-exports, checks C symbols and Swift API declarations against Finch's built Swift modules where they exist, and checks Swift symbols otherwise. It asks Finch's loaded classes whether they answer the listed selectors. A library's re-exported symbols and classes (libSystem's, for one) are read from the Finch images it re-exports, on disk, since loading Finch's libSystem into the host process is not possible. These checks show API presence; they do not prove matching behavior. Public framework bundles, including nested subframeworks, and public dylib stubs under usr/lib, including its subfolders, are included. PrivateFrameworks and underscore-named framework bundles are excluded.
+This report compares public C declarations and SDK export lists, Objective-C classes, methods and properties, and Swift declarations from the SDK interfaces. It follows public TAPI re-exports, checks C symbols and Swift API declarations against Finch's built Swift modules where they exist, and checks Swift symbols otherwise. It asks Finch's loaded classes whether they answer the listed selectors. A library's re-exported symbols and classes (libSystem's, for one) are read from the Finch images it re-exports, on disk, since loading Finch's libSystem into the host process is not possible. These checks show API presence; they do not prove matching behavior. Public framework bundles, including nested subframeworks, and public dylib stubs under usr/lib, including its subfolders, are included. PrivateFrameworks and underscore-named framework bundles are excluded. A stub that is another name for a listed framework's library is counted once, with that framework, and what the Swift compiler itself adds to imported C types is not counted.
 
 Behavior-verified counts come from item IDs in build/compat-results/*.json. Generated comparison records count only when the item's run matches the saved SDK, test code, and Finch image for this report, the Finch image was loaded during the run, and both sides produced output. Standalone verified IDs without item records are kept as history but are not counted. These checks cover the recorded safe inputs, not every input an API can accept. Constant checks also merge into the framework files. The full name-by-name report is kept in build/api-coverage.json.
 
-Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or dylibs).
+Overall: **71.8%** (403,076 of 561,500 API items across 807 parsed frameworks or dylibs).
 
-8 frameworks or dylibs had a parse or load issue and are left out of the overall percentage. 86 parsed successfully but had no public macOS API items.
+7 frameworks or dylibs had a parse or load issue and are left out of the overall percentage. 85 parsed successfully but had no public macOS API items.
 
 | Framework or dylib | API items | Present | Missing | Coverage | Behavior verified | Status |
 |---|---:|---:|---:|---:|---:|---|
 | Accelerate | 13,547 | 13,147 | 400 | 97.0% | 0/13547 | complete |
-| Accelerate/vecLib | 12,956 | 12,556 | 400 | 96.9% | 0/12956 | complete |
 | Accelerate/vecLib/libBNNS | 269 | 165 | 104 | 61.3% | 0/269 | complete |
 | Accelerate/vecLib/libLinearAlgebra | 42 | 42 | 0 | 100.0% | 0/42 | complete |
 | Accelerate/vecLib/libQuadrature | 1 | 1 | 0 | 100.0% | 0/1 | complete |
@@ -29,50 +28,45 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | AddressBook | 975 | 0 | 975 | 0.0% | 0/975 | complete |
 | AdServices | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | AdSupport | 3 | 0 | 3 | 0.0% | 0/3 | complete |
-| AppIntents | 4,043 | 858 | 3,185 | 21.2% | 0/4043 | complete |
-| AppKit | 18,588 | 17,066 | 1,522 | 91.8% | 2257/18588 | complete |
+| AppIntents | 4,043 | 3,970 | 73 | 98.2% | 0/4043 | complete |
+| AppKit | 29,308 | 26,940 | 2,368 | 91.9% | 2257/29308 | complete |
 | AppleConvergedTransport | 14 | 0 | 14 | 0.0% | 0/14 | complete |
 | AppleScriptKit | 96 | 0 | 96 | 0.0% | 0/96 | complete |
 | AppleScriptObjC | 1 | 0 | 1 | 0.0% | 0/1 | complete |
-| ApplicationServices | 6,898 | 5,934 | 964 | 86.0% | 0/6898 | complete |
+| ApplicationServices | 6,898 | 5,941 | 957 | 86.1% | 0/6898 | complete |
 | ApplicationServices/ATS | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | ApplicationServices/ATSUI | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| ApplicationServices/ColorSync | 205 | 205 | 0 | 100.0% | 0/205 | complete |
 | ApplicationServices/ColorSyncLegacy | 120 | 0 | 120 | 0.0% | 0/120 | complete |
-| ApplicationServices/CoreGraphics | 1,176 | 1,176 | 0 | 100.0% | 0/1176 | complete |
-| ApplicationServices/CoreText | 382 | 382 | 0 | 100.0% | 0/382 | complete |
 | ApplicationServices/HIServices | 198 | 102 | 96 | 51.5% | 25/198 | complete |
-| ApplicationServices/ImageIO | 808 | 808 | 0 | 100.0% | 0/808 | complete |
 | ApplicationServices/PrintCore | 150 | 119 | 31 | 79.3% | 0/150 | complete |
 | ApplicationServices/QD | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | ApplicationServices/SpeechSynthesis | 119 | 0 | 119 | 0.0% | 0/119 | complete |
 | AppTrackingTransparency | 6 | 0 | 6 | 0.0% | 0/6 | complete |
 | ARKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | AudioAccessoryKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| AudioToolbox | 374 | 317 | 57 | 84.8% | 0/374 | complete |
+| AudioToolbox | 347 | 317 | 30 | 91.4% | 0/347 | complete |
 | AudioUnit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | AudioVideoBridging | 627 | 0 | 627 | 0.0% | 0/627 | complete |
-| AuthenticationServices | 1,223 | 504 | 719 | 41.2% | 33/1223 | complete |
-| AutomaticAssessmentConfiguration | 38 | 0 | 38 | 0.0% | 0/38 | complete |
+| AuthenticationServices | 1,203 | 484 | 719 | 40.2% | 33/1203 | complete |
+| AutomaticAssessmentConfiguration | 28 | 0 | 28 | 0.0% | 0/28 | complete |
 | AutomaticAssessmentConfiguration/AACClient | 3 | 0 | 3 | incomplete | 0/3 | incomplete |
 | AutomaticAssessmentConfiguration/AACDependencies | 2 | 0 | 2 | 0.0% | 0/2 | complete |
 | Automator | 187 | 0 | 187 | 0.0% | 0/187 | complete |
 | AVFAudio | 670 | 646 | 24 | 96.4% | 84/670 | complete |
-| AVFoundation | 2,681 | 2,452 | 229 | 91.5% | 0/2681 | complete |
-| AVFoundation/AVFAudio | 670 | 638 | 32 | 95.2% | 0/670 | complete |
+| AVFoundation | 2,681 | 2,454 | 227 | 91.5% | 0/2681 | complete |
 | AVKit | 136 | 82 | 54 | 60.3% | 0/136 | complete |
 | AVRouting | 47 | 0 | 47 | 0.0% | 0/47 | complete |
-| BackgroundAssets | 1,174 | 0 | 1,174 | 0.0% | 0/1174 | complete |
+| BackgroundAssets | 1,380 | 0 | 1,380 | 0.0% | 0/1380 | complete |
 | BackgroundTasks | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | BrowserEngineCore | 3 | 0 | 3 | 0.0% | 0/3 | complete |
 | BrowserEngineKit | 334 | 0 | 334 | 0.0% | 0/334 | complete |
 | BusinessChat | 9 | 0 | 9 | 0.0% | 0/9 | complete |
 | CalendarStore | 129 | 0 | 129 | 0.0% | 0/129 | complete |
 | CallKit | 99 | 0 | 99 | 0.0% | 0/99 | complete |
-| Carbon | 7,367 | 6,133 | 1,234 | 83.2% | 0/7367 | complete |
+| Carbon | 7,367 | 6,145 | 1,222 | 83.4% | 0/7367 | complete |
 | Carbon/CommonPanels | 43 | 0 | 43 | 0.0% | 0/43 | complete |
 | Carbon/Help | 6 | 0 | 6 | 0.0% | 0/6 | complete |
-| Carbon/HIToolbox | 261 | 130 | 131 | 49.8% | 44/261 | complete |
+| Carbon/HIToolbox | 261 | 135 | 126 | 51.7% | 44/261 | complete |
 | Carbon/ImageCapture | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | Carbon/Ink | 22 | 0 | 22 | 0.0% | 0/22 | complete |
 | Carbon/OpenScripting | 69 | 69 | 0 | 100.0% | 0/69 | complete |
@@ -81,16 +75,16 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | CarKey | 102 | 0 | 102 | 0.0% | 0/102 | complete |
 | CFNetwork | 268 | 258 | 10 | 96.3% | 132/268 | complete |
 | Charts | 840 | 0 | 840 | 0.0% | 0/840 | complete |
-| Cinematic | 284 | 0 | 284 | 0.0% | 0/284 | complete |
+| Cinematic | 279 | 0 | 279 | 0.0% | 0/279 | complete |
 | ClassKit | 176 | 0 | 176 | 0.0% | 0/176 | complete |
 | ClassKitUI | 20 | 0 | 20 | 0.0% | 0/20 | complete |
-| CloudKit | 1,208 | 864 | 344 | 71.5% | 0/1208 | complete |
-| Cocoa | 19,546 | 17,620 | 1,926 | 90.1% | 0/19546 | complete |
+| CloudKit | 1,203 | 863 | 340 | 71.7% | 0/1203 | complete |
+| Cocoa | 30,267 | 27,495 | 2,772 | 90.8% | 0/30267 | complete |
 | Collaboration | 48 | 0 | 48 | 0.0% | 0/48 | complete |
 | ColorSync | 205 | 205 | 0 | 100.0% | 150/205 | complete |
 | Combine | 1,299 | 1,292 | 7 | 99.5% | 0/1299 | complete |
-| CompositorServices | 115 | 0 | 115 | 0.0% | 0/115 | complete |
-| Contacts | 830 | 554 | 276 | 66.7% | 309/830 | complete |
+| CompositorServices | 114 | 0 | 114 | 0.0% | 0/114 | complete |
+| Contacts | 825 | 554 | 271 | 67.2% | 309/825 | complete |
 | ContactsUI | 62 | 8 | 54 | incomplete | 0/62 | incomplete |
 | CoreAudio | 67 | 50 | 17 | 74.6% | 0/67 | complete |
 | CoreAudioKit | 54 | 0 | 54 | 0.0% | 0/54 | complete |
@@ -100,18 +94,18 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | CoreDisplay | 495 | 0 | 495 | 0.0% | 0/495 | complete |
 | CoreFoundation | 1,614 | 1,614 | 0 | 100.0% | 371/1614 | complete |
 | CoreGraphics | 1,176 | 1,176 | 0 | 100.0% | 130/1176 | complete |
-| CoreHaptics | 127 | 0 | 127 | 0.0% | 0/127 | complete |
+| CoreHaptics | 127 | 90 | 37 | 70.9% | 0/127 | complete |
 | CoreHID | 3,214 | 0 | 3,214 | 0.0% | 0/3214 | complete |
-| CoreImage | 1,899 | 1,668 | 231 | 87.8% | 269/1899 | complete |
+| CoreImage | 1,899 | 1,674 | 225 | 88.2% | 269/1899 | complete |
 | CoreLocation | 259 | 149 | 110 | 57.5% | 3/259 | complete |
 | CoreMedia | 739 | 718 | 21 | 97.2% | 372/739 | complete |
-| CoreMediaIO | 168 | 0 | 168 | 0.0% | 0/168 | complete |
+| CoreMediaIO | 168 | 167 | 1 | 99.4% | 0/168 | complete |
 | CoreMIDI | 319 | 246 | 73 | 77.1% | 67/319 | complete |
 | CoreMIDIServer | 319 | 0 | 319 | 0.0% | 0/319 | complete |
-| CoreML | 900 | 0 | 900 | 0.0% | 0/900 | complete |
+| CoreML | 895 | 541 | 354 | 60.4% | 0/895 | complete |
 | CoreMotion | 222 | 0 | 222 | 0.0% | 0/222 | complete |
-| CoreServices | 3,740 | 3,246 | 494 | 86.8% | 0/3740 | complete |
-| CoreServices/AE | 136 | 100 | 36 | 73.5% | 4/136 | complete |
+| CoreServices | 3,740 | 3,253 | 487 | 87.0% | 0/3740 | complete |
+| CoreServices/AE | 136 | 107 | 29 | 78.7% | 4/136 | complete |
 | CoreServices/CarbonCore | 847 | 676 | 171 | 79.8% | 11/847 | complete |
 | CoreServices/DictionaryServices | 2 | 0 | 2 | 0.0% | 0/2 | complete |
 | CoreServices/FSEvents | 22 | 22 | 0 | 100.0% | 0/22 | complete |
@@ -120,7 +114,7 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | CoreServices/OSServices | 166 | 90 | 76 | 54.2% | 33/166 | complete |
 | CoreServices/SearchKit | 79 | 0 | 79 | 0.0% | 0/79 | complete |
 | CoreServices/SharedFileList | 42 | 37 | 5 | 88.1% | 15/42 | complete |
-| CoreSpotlight | 455 | 344 | 111 | 75.6% | 15/455 | complete |
+| CoreSpotlight | 445 | 334 | 111 | 75.1% | 15/445 | complete |
 | CoreTelephony | 264 | 0 | 264 | 0.0% | 0/264 | complete |
 | CoreText | 382 | 382 | 0 | 100.0% | 127/382 | complete |
 | CoreTransferable | 93 | 93 | 0 | 100.0% | 1/93 | complete |
@@ -129,13 +123,13 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | CreateML | 1,798 | 0 | 1,798 | 0.0% | 0/1798 | complete |
 | CreateMLComponents | 2,258 | 0 | 2,258 | 0.0% | 0/2258 | complete |
 | CryptoKit | 727 | 673 | 54 | 92.6% | 0/727 | complete |
-| CryptoTokenKit | 221 | 164 | 57 | 74.2% | 0/221 | complete |
+| CryptoTokenKit | 216 | 162 | 54 | 75.0% | 0/216 | complete |
 | DataDetection | 123 | 123 | 0 | 100.0% | 0/123 | complete |
 | DeclaredAgeRange | 50 | 0 | 50 | 0.0% | 0/50 | complete |
 | DeveloperToolsSupport | 56 | 56 | 0 | 100.0% | 0/56 | complete |
 | DeviceActivity | 10 | 0 | 10 | 0.0% | 0/10 | complete |
 | DeviceCheck | 14 | 0 | 14 | 0.0% | 0/14 | complete |
-| DeviceDiscoveryExtension | 51 | 0 | 51 | 0.0% | 0/51 | complete |
+| DeviceDiscoveryExtension | 46 | 0 | 46 | 0.0% | 0/46 | complete |
 | DirectoryService | 96 | 0 | 96 | 0.0% | 0/96 | complete |
 | DiscRecording | 1,267 | 0 | 1,267 | 0.0% | 0/1267 | complete |
 | DiscRecordingUI | 81 | 0 | 81 | 0.0% | 0/81 | complete |
@@ -143,24 +137,24 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | DockKit | 217 | 0 | 217 | 0.0% | 0/217 | complete |
 | DriverKit | 161 | 0 | 161 | 0.0% | 0/161 | complete |
 | DVDPlayback | 114 | 0 | 114 | 0.0% | 0/114 | complete |
-| EventKit | 351 | 0 | 351 | 0.0% | 0/351 | complete |
+| EventKit | 346 | 0 | 346 | 0.0% | 0/346 | complete |
 | ExceptionHandling | 14 | 0 | 14 | 0.0% | 0/14 | complete |
 | ExecutionPolicy | 8 | 0 | 8 | 0.0% | 0/8 | complete |
 | ExtensionFoundation | 111 | 0 | 111 | 0.0% | 0/111 | complete |
 | ExtensionKit | 151 | 0 | 151 | 0.0% | 0/151 | complete |
 | ExternalAccessory | 47 | 0 | 47 | 0.0% | 0/47 | complete |
 | FamilyControls | 14 | 0 | 14 | 0.0% | 0/14 | complete |
-| FileProvider | 394 | 0 | 394 | 0.0% | 0/394 | complete |
+| FileProvider | 389 | 0 | 389 | 0.0% | 0/389 | complete |
 | FileProviderUI | 13 | 0 | 13 | 0.0% | 0/13 | complete |
 | FinanceKit | 45 | 0 | 45 | 0.0% | 0/45 | complete |
 | FinanceKitUI | 11 | 0 | 11 | 0.0% | 0/11 | complete |
 | FinderSync | 25 | 0 | 25 | 0.0% | 0/25 | complete |
-| ForceFeedback | 20 | 0 | 20 | 0.0% | 0/20 | complete |
-| Foundation | 13,636 | 13,540 | 96 | 99.3% | 946/13636 | complete |
+| ForceFeedback | 20 | 20 | 0 | 100.0% | 0/20 | complete |
+| Foundation | 13,636 | 13,541 | 95 | 99.3% | 946/13636 | complete |
 | FoundationModels | 442 | 0 | 442 | 0.0% | 0/442 | complete |
-| FSKit | 317 | 0 | 317 | 0.0% | 0/317 | complete |
-| GameController | 907 | 550 | 357 | 60.6% | 0/907 | complete |
-| GameKit | 4,585 | 0 | 4,585 | 0.0% | 0/4585 | complete |
+| FSKit | 312 | 0 | 312 | 0.0% | 0/312 | complete |
+| GameController | 907 | 554 | 353 | 61.1% | 0/907 | complete |
+| GameKit | 4,575 | 0 | 4,575 | 0.0% | 0/4575 | complete |
 | GameplayKit | 448 | 0 | 448 | 0.0% | 0/448 | complete |
 | GameSave | 51 | 0 | 51 | 0.0% | 0/51 | complete |
 | GeoToolbox | 24 | 0 | 24 | 0.0% | 0/24 | complete |
@@ -168,7 +162,7 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | GLUT | 127 | 0 | 127 | 0.0% | 0/127 | complete |
 | GroupActivities | 196 | 0 | 196 | 0.0% | 0/196 | complete |
 | GSS | 82 | 48 | 34 | 58.5% | 0/82 | complete |
-| HealthKit | 1,770 | 0 | 1,770 | 0.0% | 0/1770 | complete |
+| HealthKit | 1,765 | 0 | 1,765 | 0.0% | 0/1765 | complete |
 | Hypervisor | 89 | 0 | 89 | 0.0% | 0/89 | complete |
 | i18n/libBIG5 | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | i18n/libDECHanyu | 0 | 0 | 0 | 0.0% | 0/0 | empty |
@@ -283,7 +277,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libcmark-gfm | 223 | 0 | 223 | 0.0% | 0/223 | complete |
 | libcmph | 32 | 0 | 32 | 0.0% | 0/32 | complete |
 | libcodedirectory | 39 | 0 | 39 | 0.0% | 0/39 | complete |
-| libcom_err | 776 | 0 | 776 | 0.0% | 0/776 | complete |
 | libcommonCrypto | 245 | 245 | 0 | 100.0% | 0/245 | complete |
 | libcompiler_rt | 6 | 6 | 0 | 100.0% | 0/6 | complete |
 | libcompression | 54 | 7 | 47 | 13.0% | 0/54 | complete |
@@ -316,7 +309,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libcurl.4 | 93 | 0 | 93 | 0.0% | 0/93 | complete |
 | libcurses | 764 | 764 | 0 | 100.0% | 0/764 | complete |
 | libdbm | 7,267 | 6,594 | 673 | 90.7% | 0/7267 | complete |
-| libdes425 | 776 | 0 | 776 | 0.0% | 0/776 | complete |
 | libDHCPServer | 18 | 0 | 18 | 0.0% | 0/18 | complete |
 | libDHCPServer.A | 18 | 0 | 18 | 0.0% | 0/18 | complete |
 | libDiagnosticMessagesClient | 12 | 12 | 0 | 100.0% | 0/12 | complete |
@@ -342,7 +334,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libexpat.1 | 71 | 0 | 71 | 0.0% | 0/71 | complete |
 | libexslt | 17 | 17 | 0 | 100.0% | 0/17 | complete |
 | libexslt.0 | 17 | 17 | 0 | 100.0% | 0/17 | complete |
-| libextension | 2,916 | 2,668 | 248 | 91.5% | 0/2916 | complete |
 | libf77lapack | 9,998 | 9,990 | 8 | 99.9% | 0/9998 | complete |
 | libfakelink | 12 | 0 | 12 | 0.0% | 0/12 | complete |
 | libFDR | 293 | 0 | 293 | 0.0% | 0/293 | complete |
@@ -356,7 +347,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libgcc_s.1 | 7,267 | 6,594 | 673 | 90.7% | 0/7267 | complete |
 | libgermantok | 1 | 0 | 1 | 0.0% | 0/1 | complete |
 | libgmalloc | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| libgssapi_krb5 | 776 | 0 | 776 | 0.0% | 0/776 | complete |
 | libheimdal-asn1 | 124 | 0 | 124 | 0.0% | 0/124 | complete |
 | libheimdalasn1 | 2 | 0 | 2 | 0.0% | 0/2 | complete |
 | libhunspell-1.2 | 31 | 0 | 31 | 0.0% | 0/31 | complete |
@@ -387,22 +377,14 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libipconfig | 33 | 0 | 33 | 0.0% | 0/33 | complete |
 | libipsec | 5 | 0 | 5 | 0.0% | 0/5 | complete |
 | libipsec.A | 5 | 0 | 5 | 0.0% | 0/5 | complete |
-| libk5crypto | 776 | 0 | 776 | 0.0% | 0/776 | complete |
 | libKernelCollectionBuilder | 14 | 0 | 14 | 0.0% | 0/14 | complete |
 | libkeymgr | 2 | 2 | 0 | 100.0% | 0/2 | complete |
-| libkrb4 | 776 | 0 | 776 | 0.0% | 0/776 | complete |
-| libkrb5 | 776 | 0 | 776 | 0.0% | 0/776 | complete |
-| libkrb524 | 776 | 0 | 776 | 0.0% | 0/776 | complete |
-| libkrb5support | 776 | 0 | 776 | 0.0% | 0/776 | complete |
 | libktrace | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libkxld | 13 | 0 | 13 | 0.0% | 0/13 | complete |
 | liblangid | 14 | 0 | 14 | 0.0% | 0/14 | complete |
 | liblapack | 9,998 | 9,990 | 8 | 99.9% | 0/9998 | complete |
 | liblaunch | 83 | 0 | 83 | 0.0% | 0/83 | complete |
 | libLaunchServicesSupport | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| liblber | 294 | 0 | 294 | 0.0% | 0/294 | complete |
-| libldap | 294 | 0 | 294 | 0.0% | 0/294 | complete |
-| libldap_r | 294 | 0 | 294 | 0.0% | 0/294 | complete |
 | libLeaksAtExit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libLogRedirect | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | liblzma | 107 | 107 | 0 | 100.0% | 0/107 | complete |
@@ -444,7 +426,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libnetsnmpmibs.25 | 806 | 0 | 806 | 0.0% | 0/806 | complete |
 | libnetsnmptrapd | 40 | 0 | 40 | 0.0% | 0/40 | complete |
 | libnetsnmptrapd.25 | 40 | 0 | 40 | 0.0% | 0/40 | complete |
-| libnetwork | 4,649 | 452 | 4,197 | 9.7% | 0/4649 | complete |
 | libnetworkextension | 97 | 0 | 97 | 0.0% | 0/97 | complete |
 | libNFC_Comet | 231 | 0 | 231 | 0.0% | 0/231 | complete |
 | libNFC_HAL | 135 | 0 | 135 | 0.0% | 0/135 | complete |
@@ -475,8 +456,8 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libpcreposix | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | libpcreposix.0 | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | libperfcheck | 55 | 0 | 55 | 0.0% | 0/55 | complete |
-| libpmenergy | 7 | 0 | 7 | 0.0% | 0/7 | complete |
-| libpmsample | 22 | 0 | 22 | 0.0% | 0/22 | complete |
+| libpmenergy | 7 | 7 | 0 | 100.0% | 0/7 | complete |
+| libpmsample | 22 | 6 | 16 | 27.3% | 0/22 | complete |
 | libPN548_API | 115 | 0 | 115 | 0.0% | 0/115 | complete |
 | libpoll | 7,267 | 6,594 | 673 | 90.7% | 0/7267 | complete |
 | libPPM | 2 | 0 | 2 | 0.0% | 0/2 | complete |
@@ -552,8 +533,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libsystem_trial | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libsystemstats | 67 | 0 | 67 | 0.0% | 0/67 | complete |
 | libtailspin | 214 | 0 | 214 | 0.0% | 0/214 | complete |
-| libtcl | 812 | 0 | 812 | 0.0% | 0/812 | complete |
-| libtcl8.5 | 812 | 0 | 812 | 0.0% | 0/812 | complete |
 | libTelephonyCapabilities | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | libTelephonyDebugDynamic | 3 | 0 | 3 | 0.0% | 0/3 | complete |
 | libTelephonyIOKitDynamic | 25 | 0 | 25 | 0.0% | 0/25 | complete |
@@ -562,8 +541,6 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libThaiTokenizer | 7 | 0 | 7 | 0.0% | 0/7 | complete |
 | libtidy | 297 | 0 | 297 | 0.0% | 0/297 | complete |
 | libtidy.A | 297 | 0 | 297 | 0.0% | 0/297 | complete |
-| libtk | 585 | 0 | 585 | 0.0% | 0/585 | complete |
-| libtk8.5 | 585 | 0 | 585 | 0.0% | 0/585 | complete |
 | libTLE | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | libtzupdate | 1 | 0 | 1 | 0.0% | 0/1 | complete |
 | libunc | 2 | 0 | 2 | 0.0% | 0/2 | complete |
@@ -594,14 +571,14 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | libz.1.2.5 | 81 | 81 | 0 | 100.0% | 0/81 | complete |
 | libz.1.2.8 | 81 | 81 | 0 | 100.0% | 0/81 | complete |
 | LightweightCodeRequirements | 238 | 0 | 238 | 0.0% | 0/238 | complete |
-| LinkPresentation | 150 | 19 | 131 | 12.7% | 1/150 | complete |
+| LinkPresentation | 145 | 19 | 126 | 13.1% | 1/145 | complete |
 | LiveCommunicationKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| LocalAuthentication | 127 | 72 | 55 | 56.7% | 2/127 | complete |
+| LocalAuthentication | 122 | 72 | 50 | 59.0% | 2/122 | complete |
 | LocalAuthentication/DaemonUtils | 26 | 0 | 26 | 0.0% | 0/26 | complete |
 | LocalAuthentication/MechanismBase | 21 | 0 | 21 | 0.0% | 0/21 | complete |
 | LocalAuthentication/ModuleBase | 9 | 0 | 9 | 0.0% | 0/9 | complete |
 | LocalAuthentication/SharedUtils | 22 | 0 | 22 | 0.0% | 0/22 | complete |
-| LocalAuthenticationEmbeddedUI | 9 | 0 | 9 | 0.0% | 0/9 | complete |
+| LocalAuthenticationEmbeddedUI | 9 | 6 | 3 | 66.7% | 0/9 | complete |
 | log/liblog_AppStoreDaemon | 4 | 0 | 4 | 0.0% | 0/4 | complete |
 | log/liblog_coreacc | 17 | 0 | 17 | 0.0% | 0/17 | complete |
 | log/liblog_geo | 2 | 0 | 2 | 0.0% | 0/2 | complete |
@@ -623,12 +600,12 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | Matter | 18,058 | 0 | 18,058 | 0.0% | 0/18058 | complete |
 | MatterSupport | 138 | 0 | 138 | 0.0% | 0/138 | complete |
 | MediaAccessibility | 53 | 41 | 12 | 77.4% | 0/53 | complete |
-| MediaExtension | 210 | 0 | 210 | 0.0% | 0/210 | complete |
+| MediaExtension | 205 | 0 | 205 | 0.0% | 0/205 | complete |
 | MediaLibrary | 187 | 0 | 187 | 0.0% | 0/187 | complete |
-| MediaPlayer | 635 | 292 | 343 | 46.0% | 0/635 | complete |
+| MediaPlayer | 630 | 292 | 338 | 46.3% | 0/630 | complete |
 | MediaToolbox | 30 | 0 | 30 | 0.0% | 0/30 | complete |
 | Message | 2 | 0 | 2 | 0.0% | 0/2 | complete |
-| Metal | 1,901 | 867 | 1,034 | 45.6% | 37/1901 | complete |
+| Metal | 1,901 | 1,409 | 492 | 74.1% | 37/1901 | complete |
 | MetalFX | 232 | 0 | 232 | 0.0% | 0/232 | complete |
 | MetalKit | 99 | 87 | 12 | 87.9% | 17/99 | complete |
 | MetalPerformancePrimitives | 0 | 0 | 0 | 0.0% | 0/0 | empty |
@@ -651,15 +628,15 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | NaturalLanguage | 247 | 0 | 247 | 0.0% | 0/247 | complete |
 | NearbyInteraction | 73 | 0 | 73 | 0.0% | 0/73 | complete |
 | NetFS | 5 | 0 | 5 | 0.0% | 0/5 | complete |
-| Network | 1,921 | 1,775 | 146 | 92.4% | 4/1921 | complete |
-| NetworkExtension | 5,292 | 0 | 5,292 | 0.0% | 0/5292 | complete |
+| Network | 1,802 | 1,747 | 55 | 96.9% | 4/1802 | complete |
+| NetworkExtension | 2,331 | 1,480 | 851 | 63.5% | 0/2331 | complete |
 | NotificationCenter | 38 | 0 | 38 | 0.0% | 0/38 | complete |
 | OpenAL | 98 | 0 | 98 | 0.0% | 0/98 | complete |
 | OpenCL | 142 | 0 | 142 | 0.0% | 0/142 | complete |
 | OpenDirectory | 629 | 573 | 56 | 91.1% | 395/629 | complete |
 | OpenDirectory/CFOpenDirectory | 463 | 404 | 59 | 87.3% | 387/463 | complete |
-| OpenGL | 1,408 | 1,179 | 229 | 83.7% | 0/1408 | complete |
-| OpenGL/libGL | 1,278 | 1,104 | 174 | 86.4% | 0/1278 | complete |
+| OpenGL | 1,408 | 1,293 | 115 | 91.8% | 0/1408 | complete |
+| OpenGL/libGL | 1,278 | 1,218 | 60 | 95.3% | 0/1278 | complete |
 | OpenGL/libGLU | 80 | 24 | 56 | 30.0% | 0/80 | complete |
 | OSAKit | 170 | 99 | 71 | 58.2% | 19/170 | complete |
 | OSLog | 20 | 0 | 20 | 0.0% | 0/20 | complete |
@@ -667,36 +644,34 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | ParavirtualizedGraphics | 64 | 0 | 64 | 0.0% | 0/64 | complete |
 | PassKit | 424 | 0 | 424 | 0.0% | 0/424 | complete |
 | PCSC | 62 | 0 | 62 | 0.0% | 0/62 | complete |
-| PDFKit | 562 | 391 | 171 | 69.6% | 0/562 | complete |
+| PDFKit | 562 | 551 | 11 | 98.0% | 0/562 | complete |
 | PencilKit | 286 | 0 | 286 | 0.0% | 0/286 | complete |
 | PermissionKit | 109 | 0 | 109 | 0.0% | 0/109 | complete |
 | PHASE | 360 | 0 | 360 | 0.0% | 0/360 | complete |
-| Photos | 613 | 0 | 613 | 0.0% | 0/613 | complete |
+| Photos | 608 | 0 | 608 | 0.0% | 0/608 | complete |
 | PhotosUI | 268 | 0 | 268 | 0.0% | 0/268 | complete |
 | PreferencePanes | 50 | 0 | 50 | 0.0% | 0/50 | complete |
 | ProximityReaderStub | 2 | 0 | 2 | 0.0% | 0/2 | complete |
 | PushKit | 21 | 0 | 21 | 0.0% | 0/21 | complete |
 | PushToTalk | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | QTKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| Quartz | 5,322 | 3,456 | 1,866 | 64.9% | 0/5322 | complete |
+| Quartz | 5,322 | 4,162 | 1,160 | 78.2% | 0/5322 | complete |
 | Quartz/ImageKit | 378 | 290 | 88 | 76.7% | 86/378 | complete |
-| Quartz/PDFKit | 562 | 371 | 191 | 66.0% | 0/562 | complete |
 | Quartz/QuartzComposer | 747 | 0 | 747 | 0.0% | 0/747 | complete |
 | Quartz/QuartzFilters | 33 | 29 | 4 | 87.9% | 8/33 | complete |
-| Quartz/QuickLookUI | 189 | 68 | 121 | 36.0% | 0/189 | complete |
-| QuartzCore | 3,413 | 2,569 | 844 | 75.3% | 556/3413 | complete |
-| QuickLook | 74 | 19 | 55 | 25.7% | 18/74 | complete |
-| QuickLookThumbnailing | 60 | 26 | 34 | 43.3% | 1/60 | complete |
-| QuickLookUI | 189 | 71 | 118 | 37.6% | 0/189 | complete |
+| QuartzCore | 3,413 | 3,070 | 343 | 90.0% | 556/3413 | complete |
+| QuickLook | 74 | 29 | 45 | 39.2% | 18/74 | complete |
+| QuickLookThumbnailing | 55 | 26 | 29 | 47.3% | 1/55 | complete |
+| QuickLookUI | 189 | 81 | 108 | 42.9% | 0/189 | complete |
 | RealityFoundation | 4,295 | 0 | 4,295 | 0.0% | 0/4295 | complete |
 | RealityKit | 4,501 | 0 | 4,501 | 0.0% | 0/4501 | complete |
 | RelevanceKit | 46 | 0 | 46 | 0.0% | 0/46 | complete |
 | ReplayKit | 105 | 0 | 105 | 0.0% | 0/105 | complete |
 | Ruby | 948 | 0 | 948 | 0.0% | 0/948 | complete |
-| SafariServices | 77 | 0 | 77 | 0.0% | 0/77 | complete |
+| SafariServices | 77 | 74 | 3 | 96.1% | 0/77 | complete |
 | SafetyKit | 32 | 0 | 32 | 0.0% | 0/32 | complete |
 | SceneKit | 1,093 | 0 | 1,093 | 0.0% | 0/1093 | complete |
-| ScreenCaptureKit | 212 | 166 | 46 | 78.3% | 10/212 | complete |
+| ScreenCaptureKit | 207 | 166 | 41 | 80.2% | 10/207 | complete |
 | ScreenSaver | 35 | 0 | 35 | 0.0% | 0/35 | complete |
 | ScreenTime | 26 | 0 | 26 | 0.0% | 0/26 | complete |
 | ScriptingBridge | 37 | 0 | 37 | 0.0% | 0/37 | complete |
@@ -705,19 +680,19 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | SecurityInterface | 2,022 | 1,686 | 336 | 83.4% | 4/2022 | complete |
 | SecurityUI | 13 | 0 | 13 | 0.0% | 0/13 | complete |
 | SensitiveContentAnalysis | 28 | 0 | 28 | 0.0% | 0/28 | complete |
-| SensorKit | 15 | 0 | 15 | 0.0% | 0/15 | complete |
+| SensorKit | 12 | 0 | 12 | 0.0% | 0/12 | complete |
 | ServiceManagement | 21 | 21 | 0 | 100.0% | 6/21 | complete |
 | SharedWithYou | 154 | 0 | 154 | 0.0% | 0/154 | complete |
 | SharedWithYouCore | 71 | 0 | 71 | 0.0% | 0/71 | complete |
-| ShazamKit | 185 | 0 | 185 | 0.0% | 0/185 | complete |
+| ShazamKit | 180 | 0 | 180 | 0.0% | 0/180 | complete |
 | Social | 78 | 0 | 78 | 0.0% | 0/78 | complete |
-| SoundAnalysis | 103 | 0 | 103 | 0.0% | 0/103 | complete |
-| Speech | 503 | 0 | 503 | 0.0% | 0/503 | complete |
-| SpriteKit | 812 | 0 | 812 | 0.0% | 0/812 | complete |
+| SoundAnalysis | 98 | 0 | 98 | 0.0% | 0/98 | complete |
+| Speech | 498 | 0 | 498 | 0.0% | 0/498 | complete |
+| SpriteKit | 812 | 683 | 129 | 84.1% | 0/812 | complete |
 | ssh-keychain | 5 | 0 | 5 | 0.0% | 0/5 | complete |
 | StickerFoundation | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | StickerKit | 14 | 0 | 14 | 0.0% | 0/14 | complete |
-| StoreKit | 823 | 128 | 695 | 15.6% | 15/823 | complete |
+| StoreKit | 818 | 128 | 690 | 15.6% | 15/818 | complete |
 | swift/libswift_Builtin_float | 15 | 15 | 0 | 100.0% | 0/15 | complete |
 | swift/libswift_Concurrency | 499 | 499 | 0 | 100.0% | 0/499 | complete |
 | swift/libswift_DarwinFoundation1 | 77 | 77 | 0 | 100.0% | 0/77 | complete |
@@ -732,15 +707,14 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | swift/libswift_time | 9 | 9 | 0 | 100.0% | 0/9 | complete |
 | swift/libswift_Volatile | 10 | 10 | 0 | 100.0% | 0/10 | complete |
 | swift/libswiftAccelerate | 2,357 | 0 | 2,357 | 0.0% | 0/2357 | complete |
-| swift/libswiftAppKit | 18,588 | 15,313 | 3,275 | 82.4% | 0/18588 | complete |
+| swift/libswiftAppKit | 29,308 | 25,402 | 3,906 | 86.7% | 0/29308 | complete |
 | swift/libswiftAppleArchive | 300 | 0 | 300 | 0.0% | 0/300 | complete |
 | swift/libswiftARKit | 75 | 0 | 75 | 0.0% | 0/75 | complete |
 | swift/libswiftAVFoundation | 1,031 | 526 | 505 | 51.0% | 0/1031 | complete |
 | swift/libswiftCallKit | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| swift/libswiftCloudKit | 997 | 114 | 883 | 11.4% | 0/997 | complete |
 | swift/libswiftCompatibilitySpan | 461 | 461 | 0 | 100.0% | 0/461 | complete |
 | swift/libswiftCompression | 28 | 28 | 0 | 100.0% | 0/28 | complete |
-| swift/libswiftContacts | 830 | 554 | 276 | 66.7% | 0/830 | complete |
+| swift/libswiftContacts | 825 | 554 | 271 | 67.2% | 0/825 | complete |
 | swift/libswiftCore | 4,847 | 4,847 | 0 | 100.0% | 0/4847 | complete |
 | swift/libswiftCoreAudio | 281 | 281 | 0 | 100.0% | 0/281 | complete |
 | swift/libswiftCoreData | 959 | 682 | 277 | 71.1% | 0/959 | complete |
@@ -751,9 +725,8 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | swift/libswiftCoreMedia | 1,203 | 1,203 | 0 | 100.0% | 0/1203 | complete |
 | swift/libswiftCoreMediaIO | 11 | 0 | 11 | 0.0% | 0/11 | complete |
 | swift/libswiftCoreMIDI | 113 | 113 | 0 | 100.0% | 0/113 | complete |
-| swift/libswiftCoreML | 900 | 0 | 900 | 0.0% | 0/900 | complete |
-| swift/libswiftCreateML | 0 | 0 | 0 | 0.0% | 0/0 | empty |
-| swift/libswiftCryptoTokenKit | 221 | 154 | 67 | 69.7% | 0/221 | complete |
+| swift/libswiftCoreML | 895 | 524 | 371 | 58.5% | 0/895 | complete |
+| swift/libswiftCryptoTokenKit | 216 | 152 | 64 | 70.4% | 0/216 | complete |
 | swift/libswiftDarwin | 229 | 229 | 0 | 100.0% | 0/229 | complete |
 | swift/libswiftDataDetection | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswiftDemangle | 5 | 0 | 5 | 0.0% | 0/5 | complete |
@@ -761,31 +734,27 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | swift/libswiftDistributed | 111 | 111 | 0 | 100.0% | 0/111 | complete |
 | swift/libswiftExtensionFoundation | 111 | 0 | 111 | 0.0% | 0/111 | complete |
 | swift/libswiftExtensionKit | 151 | 0 | 151 | 0.0% | 0/151 | complete |
-| swift/libswiftFileProvider | 394 | 0 | 394 | 0.0% | 0/394 | complete |
-| swift/libswiftFoundation | 2,916 | 2,668 | 248 | 91.5% | 0/2916 | complete |
+| swift/libswiftFileProvider | 389 | 0 | 389 | 0.0% | 0/389 | complete |
+| swift/libswiftFoundation | 13,636 | 12,753 | 883 | 93.5% | 0/13636 | complete |
 | swift/libswiftGameplayKit | 6 | 0 | 6 | 0.0% | 0/6 | complete |
 | swift/libswiftGLKit | 7 | 0 | 7 | 0.0% | 0/7 | complete |
-| swift/libswiftHealthKit | 1,770 | 0 | 1,770 | 0.0% | 0/1770 | complete |
-| swift/libswiftIdentityLookup | 27 | 0 | 27 | 0.0% | 0/27 | complete |
+| swift/libswiftHealthKit | 1,765 | 0 | 1,765 | 0.0% | 0/1765 | complete |
 | swift/libswiftIntents | 21 | 21 | 0 | 100.0% | 0/21 | complete |
 | swift/libswiftIOKit | 52 | 52 | 0 | 100.0% | 0/52 | complete |
 | swift/libswiftMapKit | 9 | 0 | 9 | 0.0% | 0/9 | complete |
 | swift/libswiftMetal | 142 | 142 | 0 | 100.0% | 0/142 | complete |
 | swift/libswiftMetalKit | 3 | 0 | 3 | 0.0% | 0/3 | complete |
-| swift/libswiftMetricKit | 42 | 0 | 42 | 0.0% | 0/42 | complete |
 | swift/libswiftMLCompute | 70 | 0 | 70 | 0.0% | 0/70 | complete |
 | swift/libswiftModelIO | 51 | 0 | 51 | 0.0% | 0/51 | complete |
 | swift/libswiftNaturalLanguage | 25 | 0 | 25 | 0.0% | 0/25 | complete |
 | swift/libswiftNearbyInteraction | 73 | 0 | 73 | 0.0% | 0/73 | complete |
-| swift/libswiftNetwork | 4,649 | 452 | 4,197 | 9.7% | 0/4649 | complete |
 | swift/libswiftObjectiveC | 27 | 27 | 0 | 100.0% | 0/27 | complete |
 | swift/libswiftObservation | 22 | 22 | 0 | 100.0% | 0/22 | complete |
 | swift/libswiftOpenCL | 1 | 0 | 1 | 0.0% | 0/1 | complete |
 | swift/libswiftos | 217 | 217 | 0 | 100.0% | 0/217 | complete |
 | swift/libswiftOSLog | 9 | 9 | 0 | 100.0% | 0/9 | complete |
 | swift/libswiftPassKit | 26 | 0 | 26 | 0.0% | 0/26 | complete |
-| swift/libswiftPencilKit | 153 | 0 | 153 | 0.0% | 0/153 | complete |
-| swift/libswiftPhotos | 613 | 0 | 613 | 0.0% | 0/613 | complete |
+| swift/libswiftPhotos | 608 | 0 | 608 | 0.0% | 0/608 | complete |
 | swift/libswiftPhotosUI | 268 | 0 | 268 | 0.0% | 0/268 | complete |
 | swift/libswiftQuartzCore | 3 | 3 | 0 | 100.0% | 0/3 | complete |
 | swift/libswiftQuickLookUI | 4 | 4 | 0 | 100.0% | 0/4 | complete |
@@ -794,27 +763,23 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | swift/libswiftRuntime | 105 | 105 | 0 | 100.0% | 0/105 | complete |
 | swift/libswiftSafariServices | 1 | 0 | 1 | 0.0% | 0/1 | complete |
 | swift/libswiftSceneKit | 27 | 0 | 27 | 0.0% | 0/27 | complete |
-| swift/libswiftShazamKit | 134 | 0 | 134 | 0.0% | 0/134 | complete |
 | swift/libswiftsimd | 1,359 | 1,359 | 0 | 100.0% | 0/1359 | complete |
-| swift/libswiftSoundAnalysis | 103 | 0 | 103 | 0.0% | 0/103 | complete |
-| swift/libswiftSoundAnalysis_Private | 103 | 0 | 103 | 0.0% | 0/103 | complete |
 | swift/libswiftSpatial | 1,149 | 0 | 1,149 | 0.0% | 0/1149 | complete |
-| swift/libswiftSpeech | 503 | 0 | 503 | 0.0% | 0/503 | complete |
+| swift/libswiftSpeech | 498 | 0 | 498 | 0.0% | 0/498 | complete |
 | swift/libswiftSpriteKit | 7 | 0 | 7 | 0.0% | 0/7 | complete |
 | swift/libswiftSwiftOnoneSupport | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | swift/libswiftSynchronization | 33 | 33 | 0 | 100.0% | 0/33 | complete |
 | swift/libswiftsys_time | 9 | 9 | 0 | 100.0% | 0/9 | complete |
 | swift/libswiftSystem | 148 | 148 | 0 | 100.0% | 0/148 | complete |
-| swift/libswiftSystem_Foundation | 2,916 | 2,668 | 248 | 91.5% | 0/2916 | complete |
+| swift/libswiftSystem_Foundation | 13,636 | 12,753 | 883 | 93.5% | 0/13636 | complete |
 | swift/libswiftUniformTypeIdentifiers | 190 | 190 | 0 | 100.0% | 0/190 | complete |
 | swift/libswiftunistd | 4 | 4 | 0 | 100.0% | 0/4 | complete |
 | swift/libswiftVideoToolbox | 108 | 108 | 0 | 100.0% | 0/108 | complete |
-| swift/libswiftVirtualization | 111 | 0 | 111 | 0.0% | 0/111 | complete |
 | swift/libswiftVision | 2,674 | 603 | 2,071 | 22.6% | 0/2674 | complete |
 | swift/libswiftXPC | 211 | 211 | 0 | 100.0% | 0/211 | complete |
 | SwiftData | 630 | 227 | 403 | 36.0% | 0/630 | complete |
-| SwiftUI | 8,816 | 5,921 | 2,895 | 67.2% | 0/8816 | complete |
-| SwiftUICore | 3,803 | 2,420 | 1,383 | incomplete | 0/3803 | incomplete |
+| SwiftUI | 8,816 | 8,540 | 276 | 96.9% | 0/8816 | complete |
+| SwiftUICore | 3,803 | 3,715 | 88 | 97.7% | 0/3803 | complete |
 | Symbols | 276 | 272 | 4 | 98.6% | 0/276 | complete |
 | SyncServices | 280 | 0 | 280 | 0.0% | 0/280 | complete |
 | System | 7,267 | 6,568 | 699 | incomplete | 0/7267 | incomplete |
@@ -849,15 +814,15 @@ Overall: **64.9%** (357,498 of 550,554 API items across 841 parsed frameworks or
 | UserNotificationsUI | 12 | 0 | 12 | 0.0% | 0/12 | complete |
 | vecLib | 12,956 | 12,556 | 400 | 96.9% | 0/12956 | complete |
 | VideoDecodeAcceleration | 8 | 0 | 8 | 0.0% | 0/8 | complete |
-| VideoSubscriberAccount | 214 | 0 | 214 | 0.0% | 0/214 | complete |
+| VideoSubscriberAccount | 209 | 0 | 209 | 0.0% | 0/209 | complete |
 | VideoToolbox | 578 | 576 | 2 | 99.7% | 323/578 | complete |
-| Virtualization | 402 | 0 | 402 | 0.0% | 0/402 | complete |
+| Virtualization | 397 | 0 | 397 | 0.0% | 0/397 | complete |
 | Vision | 2,674 | 603 | 2,071 | 22.6% | 51/2674 | complete |
 | VisionKit | 116 | 0 | 116 | 0.0% | 0/116 | complete |
 | vmnet | 55 | 0 | 55 | 0.0% | 0/55 | complete |
 | WeatherKit | 623 | 0 | 623 | 0.0% | 0/623 | complete |
-| WebKit | 2,908 | 0 | 2,908 | 0.0% | 0/2908 | complete |
-| WebKit/WebKitLegacy | 271 | 110 | 161 | incomplete | 0/271 | incomplete |
+| WebKit | 2,903 | 871 | 2,032 | incomplete | 0/2903 | incomplete |
+| WebKit/WebKitLegacy | 271 | 271 | 0 | 100.0% | 0/271 | complete |
 | WidgetKit | 272 | 85 | 187 | 31.2% | 0/272 | complete |
 | WiFiAware | 0 | 0 | 0 | 0.0% | 0/0 | empty |
 | WorkoutKit | 240 | 0 | 240 | 0.0% | 0/240 | complete |
@@ -869,23 +834,21 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | Framework or dylib | API items missing |
 |---|---:|
 | Matter | 18,058 |
-| NetworkExtension | 5,292 |
-| GameKit | 4,585 |
+| GameKit | 4,575 |
 | RealityKit | 4,501 |
 | RealityFoundation | 4,295 |
 | CoreHID | 3,214 |
-| WebKit | 2,908 |
 | MetalPerformanceShaders | 2,675 |
 | swift/libswiftAccelerate | 2,357 |
 | CreateMLComponents | 2,258 |
 | CreateML | 1,798 |
-| HealthKit | 1,770 |
-| swift/libswiftHealthKit | 1,770 |
+| HealthKit | 1,765 |
+| swift/libswiftHealthKit | 1,765 |
 | libcoreroutine | 1,631 |
 | MetalPerformanceShaders/MPSNeuralNetwork | 1,541 |
+| BackgroundAssets | 1,380 |
 | MusicKit | 1,370 |
 | DiscRecording | 1,267 |
-| BackgroundAssets | 1,174 |
 | swift/libswiftSpatial | 1,149 |
 | SceneKit | 1,093 |
 | libcorecrypto_trace | 1,092 |
@@ -896,24 +859,11 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libruby | 948 |
 | libruby.2.6 | 948 |
 | Ruby | 948 |
-| CoreML | 900 |
-| swift/libswiftCoreML | 900 |
 | Charts | 840 |
 | TabularData | 815 |
-| libtcl | 812 |
-| libtcl8.5 | 812 |
-| SpriteKit | 812 |
 | libnetsnmpmibs | 806 |
 | libnetsnmpmibs.25 | 806 |
 | MapKit | 782 |
-| libcom_err | 776 |
-| libdes425 | 776 |
-| libgssapi_krb5 | 776 |
-| libk5crypto | 776 |
-| libkrb4 | 776 |
-| libkrb5 | 776 |
-| libkrb524 | 776 |
-| libkrb5support | 776 |
 | libauthinstall | 753 |
 | Quartz/QuartzComposer | 747 |
 | ModelIO | 680 |
@@ -923,18 +873,16 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libnetsnmpagent.25 | 629 |
 | AudioVideoBridging | 627 |
 | WeatherKit | 623 |
-| Photos | 613 |
-| swift/libswiftPhotos | 613 |
+| Photos | 608 |
+| swift/libswiftPhotos | 608 |
 | libramrod | 598 |
 | libodmodule | 590 |
 | Tcl | 587 |
-| libtk | 585 |
-| libtk8.5 | 585 |
 | MLCompute | 573 |
 | libapr-1 | 510 |
 | libapr-1.0 | 510 |
-| Speech | 503 |
-| swift/libswiftSpeech | 503 |
+| Speech | 498 |
+| swift/libswiftSpeech | 498 |
 | CoreDisplay | 495 |
 | libamsupport | 493 |
 | GameplayKit | 448 |
@@ -944,33 +892,30 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libarchive.2 | 425 |
 | PassKit | 424 |
 | Kerberos | 418 |
-| Virtualization | 402 |
-| FileProvider | 394 |
-| swift/libswiftFileProvider | 394 |
+| Virtualization | 397 |
+| FileProvider | 389 |
+| swift/libswiftFileProvider | 389 |
 | PHASE | 360 |
-| EventKit | 351 |
+| EventKit | 346 |
 | MetalPerformanceShaders/MPSNDArray | 340 |
 | BrowserEngineKit | 334 |
 | introspection/libdispatch | 321 |
 | CoreMIDIServer | 319 |
-| FSKit | 317 |
+| FSKit | 312 |
 | ImmersiveMediaSupport | 310 |
 | swift/libswiftAppleArchive | 300 |
 | libaxis | 298 |
 | libtidy | 297 |
 | libtidy.A | 297 |
-| liblber | 294 |
-| libldap | 294 |
-| libldap_r | 294 |
 | libFDR | 293 |
 | libFDR_osx | 293 |
 | libaprutil-1 | 292 |
 | libaprutil-1.0 | 292 |
 | InputMethodKit | 289 |
 | PencilKit | 286 |
-| Cinematic | 284 |
 | libmecabra | 281 |
 | SyncServices | 280 |
+| Cinematic | 279 |
 | PhotosUI | 268 |
 | swift/libswiftPhotosUI | 268 |
 | CoreTelephony | 264 |
@@ -988,10 +933,10 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libmdns | 218 |
 | DockKit | 217 |
 | libtailspin | 214 |
-| VideoSubscriberAccount | 214 |
-| MediaExtension | 210 |
+| VideoSubscriberAccount | 209 |
 | libxar | 205 |
 | libxar.1 | 205 |
+| MediaExtension | 205 |
 | IOUSBHost | 204 |
 | libpcap | 200 |
 | libpcap.A | 200 |
@@ -1000,11 +945,10 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | MetricKit | 189 |
 | Automator | 187 |
 | MediaLibrary | 187 |
-| ShazamKit | 185 |
 | GLKit | 183 |
 | libapple_nghttp2 | 182 |
+| ShazamKit | 180 |
 | ClassKit | 176 |
-| CoreMediaIO | 168 |
 | DriverKit | 161 |
 | libcryptex | 161 |
 | PaperKit | 160 |
@@ -1013,7 +957,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libiodbc.2.1.18 | 154 |
 | libmis | 154 |
 | SharedWithYou | 154 |
-| swift/libswiftPencilKit | 153 |
 | introspection/libsystem_pthread | 152 |
 | libCRFSuite | 152 |
 | libCRFSuite0.12 | 152 |
@@ -1027,9 +970,7 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | MetalPerformanceShaders/MPSRayIntersector | 136 |
 | libNFC_HAL | 135 |
 | MailKit | 135 |
-| swift/libswiftShazamKit | 134 |
 | CalendarStore | 129 |
-| CoreHaptics | 127 |
 | GLUT | 127 |
 | libIOAccessoryManager | 127 |
 | libheimdal-asn1 | 124 |
@@ -1038,25 +979,22 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | ApplicationServices/SpeechSynthesis | 119 |
 | libmorphun | 118 |
 | VisionKit | 116 |
-| CompositorServices | 115 |
 | libPN548_API | 115 |
+| CompositorServices | 114 |
 | DVDPlayback | 114 |
 | ExtensionFoundation | 111 |
 | swift/libswiftExtensionFoundation | 111 |
-| swift/libswiftVirtualization | 111 |
 | PermissionKit | 109 |
 | MetalPerformanceShaders/MPSMatrix | 106 |
 | ImagePlayground | 105 |
 | libbootpolicy | 105 |
 | ReplayKit | 105 |
-| SoundAnalysis | 103 |
-| swift/libswiftSoundAnalysis | 103 |
-| swift/libswiftSoundAnalysis_Private | 103 |
 | CarKey | 102 |
 | InstantMessage | 101 |
 | CallKit | 99 |
 | libdns_services | 99 |
 | OpenAL | 98 |
+| SoundAnalysis | 98 |
 | updaters/libT200Updater | 98 |
 | libnetworkextension | 97 |
 | AppleScriptKit | 96 |
@@ -1078,7 +1016,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | Social | 78 |
 | libimage4 | 77 |
 | libimg4 | 77 |
-| SafariServices | 77 |
 | libcsfde | 75 |
 | libParallelCompression | 75 |
 | swift/libswiftARKit | 75 |
@@ -1126,7 +1063,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libiodbcinst | 52 |
 | libiodbcinst.2 | 52 |
 | libiodbcinst.2.1.18 | 52 |
-| DeviceDiscoveryExtension | 51 |
 | GameSave | 51 |
 | swift/libswiftModelIO | 51 |
 | DeclaredAgeRange | 50 |
@@ -1135,11 +1071,11 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | Collaboration | 48 |
 | AVRouting | 47 |
 | ExternalAccessory | 47 |
+| DeviceDiscoveryExtension | 46 |
 | RelevanceKit | 46 |
 | FinanceKit | 45 |
 | Carbon/CommonPanels | 43 |
 | Carbon/SpeechRecognition | 42 |
-| swift/libswiftMetricKit | 42 |
 | IdentityLookup | 41 |
 | libnetsnmptrapd | 40 |
 | libnetsnmptrapd.25 | 40 |
@@ -1147,7 +1083,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libAudioIssueDetector | 39 |
 | libcodedirectory | 39 |
 | libffi | 39 |
-| AutomaticAssessmentConfiguration | 38 |
 | NotificationCenter | 38 |
 | SystemExtensions | 38 |
 | log/liblog_mdnsresponder | 37 |
@@ -1169,9 +1104,9 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | LatentSemanticMapping | 30 |
 | MediaToolbox | 30 |
 | libAudioToolboxUtility | 29 |
+| AutomaticAssessmentConfiguration | 28 |
 | MetalPerformanceShaders/MPSHost | 28 |
 | SensitiveContentAnalysis | 28 |
-| swift/libswiftIdentityLookup | 27 |
 | swift/libswiftSceneKit | 27 |
 | Carbon/SecurityHI | 26 |
 | LocalAuthentication/DaemonUtils | 26 |
@@ -1186,14 +1121,12 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | ThreadNetwork | 23 |
 | Carbon/Ink | 22 |
 | libapp_launch_measurement | 22 |
-| libpmsample | 22 |
 | LocalAuthentication/SharedUtils | 22 |
 | libMemoryResourceException | 21 |
 | libsysdiagnose | 21 |
 | LocalAuthentication/MechanismBase | 21 |
 | PushKit | 21 |
 | ClassKitUI | 20 |
-| ForceFeedback | 20 |
 | OSLog | 20 |
 | libate | 19 |
 | libauditd | 18 |
@@ -1207,7 +1140,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libpanel | 15 |
 | libpanel.5.4 | 15 |
 | libSoftwareUpdateSSO | 15 |
-| SensorKit | 15 |
 | AppleConvergedTransport | 14 |
 | DeviceCheck | 14 |
 | ExceptionHandling | 14 |
@@ -1226,6 +1158,7 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libfakelink | 12 |
 | libhvf | 12 |
 | libxcselect | 12 |
+| SensorKit | 12 |
 | updaters/libAppleTconUARPUpdater | 12 |
 | UserNotificationsUI | 12 |
 | ActivityKit | 11 |
@@ -1246,7 +1179,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | libUSBCfwflasher | 9 |
 | libXARSigner | 9 |
 | LocalAuthentication/ModuleBase | 9 |
-| LocalAuthenticationEmbeddedUI | 9 |
 | swift/libswiftMapKit | 9 |
 | ExecutionPolicy | 8 |
 | libChineseTokenizer | 8 |
@@ -1256,7 +1188,6 @@ These SDK frameworks or dylibs have no Finch image. The size column is the numbe
 | updaters/libSEUpdater | 8 |
 | VideoDecodeAcceleration | 8 |
 | libBootCacheLib | 7 |
-| libpmenergy | 7 |
 | librealtime_safety | 7 |
 | libThaiTokenizer | 7 |
 | MetalPerformanceShaders/MPSBenchmarkLoop | 7 |
@@ -1344,18 +1275,18 @@ Priority score is missing API items multiplied by the number of apps app-sweep.p
 
 | Framework or dylib | Missing API items | Apps blocked | Score |
 |---|---:|---:|---:|
-| WebKit | 2,908 | 38 | 110,504 |
-| SwiftUI | 2,895 | 26 | 75,270 |
-| AppIntents | 3,185 | 16 | 50,960 |
-| AppKit | 1,522 | 15 | 22,830 |
+| AppKit | 2,368 | 15 | 35,520 |
 | MetalPerformanceShaders | 2,675 | 8 | 21,400 |
-| Carbon | 1,234 | 14 | 17,276 |
 | MetalPerformanceShaders/MPSNeuralNetwork | 1,541 | 8 | 12,328 |
-| Quartz | 1,866 | 6 | 11,196 |
-| CoreML | 900 | 12 | 10,800 |
+| WebKit | 2,032 | 6 | 12,192 |
 | RealityKit | 4,501 | 2 | 9,002 |
-| ApplicationServices | 964 | 9 | 8,676 |
+| ApplicationServices | 957 | 9 | 8,613 |
 | RealityFoundation | 4,295 | 2 | 8,590 |
 | MapKit | 782 | 10 | 7,820 |
 | SceneKit | 1,093 | 6 | 6,558 |
-| CoreServices | 494 | 11 | 5,434 |
+| Carbon | 1,222 | 5 | 6,110 |
+| Quartz | 1,160 | 5 | 5,800 |
+| CoreServices | 487 | 11 | 5,357 |
+| Charts | 840 | 6 | 5,040 |
+| AddressBook | 975 | 5 | 4,875 |
+| StoreKit | 690 | 7 | 4,830 |
