@@ -1174,6 +1174,8 @@ int main(void) {
         for (int k = 1; k < 17; k++)
             through(k, k == 4 || k == 9 || k == 10 || k >= 12 ? @"fade" : @"push", k < 4 ? @"fromTop" : @"fromLeft");
         through(0, @"push", nil);
+        through(1, @"reveal", @"fromTop");
+        through(1, @"reveal", @"fromLeft");
     }
     return 0;
 }

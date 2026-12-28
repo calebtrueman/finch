@@ -7,7 +7,8 @@
  * angle, a check box for a boolean, a colour well, an image well, fields for a vector and for a transform. Data and
  * strings have no control. The rows' heights are macOS's for the three sizes; the widths in them follow the font.
  *
- * Different: a transform's rows go down from Scale to Offset, where macOS has them the other way round.
+ * A transform's angles are in degrees in their fields and in radians in their sliders, its rows from Scale at the
+ * bottom up to Offset. Different: they end at the view's right edge, where macOS's go past it.
  *
  * Everything is bound through an NSObjectController whose content is the filter. A filter that has
  * provideViewForUIConfiguration:excludedKeys: (IKFilterCustomUIProvider) makes its own view.
@@ -123,6 +124,12 @@ static const Look kLooks[] = {
 /* Its tags: for a vector the value's place, for a transform one of these. */
 enum { kScale = 100, kStretch, kRotate, kSkew, kOffsetX, kOffsetY };
 
+/* A slider turns by radians, the field beside it shows degrees. */
+static double unitOf(NSControl *control)
+{
+    return (control.tag == kRotate || control.tag == kSkew) && [control isKindOfClass:NSTextField.class] ? 180 / M_PI : 1;
+}
+
 /* transform = stretch and scale, then skew, turn and move. */
 static void take(NSAffineTransformStruct t, double part[6])
 {
@@ -132,7 +139,9 @@ static void take(NSAffineTransformStruct t, double part[6])
     part[1] = sy ? sx / sy : 1;
     part[2] = angle < -1e-12 ? angle + 2 * M_PI : fabs(angle);
     part[3] = sy ? atan(shear / sy) : 0;
-    if (part[3] < -1e-12)
+    if (fabs(part[3]) < 1e-12)
+        part[3] = 0;
+    else if (part[3] < 0)
         part[3] += 2 * M_PI;
     part[4] = t.tX;
     part[5] = t.tY;
@@ -161,7 +170,7 @@ static NSAffineTransformStruct join(const double part[6])
     if (tag >= kScale) {
         double part[6];
         take(value ? [value transformStruct] : [NSAffineTransform transform].transformStruct, part);
-        part[tag - kScale] = sender.doubleValue;
+        part[tag - kScale] = sender.doubleValue / unitOf(sender);
         NSAffineTransform *made = [NSAffineTransform transform];
         made.transformStruct = join(part);
         [_filter setValue:made forKey:_key];
@@ -176,7 +185,7 @@ static NSAffineTransformStruct join(const double part[6])
     }
     for (NSControl *other in sender.superview.subviews) /* the field beside a slider */
         if (other != sender && [other isKindOfClass:NSControl.class] && other.tag == tag && other.action == _cmd)
-            other.doubleValue = [self valueOf:tag];
+            other.doubleValue = [self valueOf:tag] * unitOf(other);
 }
 
 @end
@@ -261,7 +270,7 @@ static CGFloat partsRow(IKFinchPartsView *box, IKFinchParts *parts, NSString *ti
     value.tag = tag;
     value.target = parts;
     value.action = @selector(changed:);
-    value.doubleValue = [parts valueOf:tag];
+    value.doubleValue = [parts valueOf:tag] * unitOf(value);
     [box addSubview:value];
     return x + width;
 }
@@ -354,13 +363,13 @@ static CGFloat partsRow(IKFinchPartsView *box, IKFinchParts *parts, NSString *ti
                 }
                 row = (count + 1) / 2 * look->vector;
             } else {
-                CGFloat indent = 62;
-                partsRow(box, parts, @"Scale", kScale, 0, 0, look, indent, NO);
-                partsRow(box, parts, @"Stretch", kStretch, 0, look->vector, look, indent, NO);
-                partsRow(box, parts, @"Rotate", kRotate, 0, 2 * look->vector, look, indent, YES);
-                partsRow(box, parts, @"Skew", kSkew, 0, 3 * look->vector, look, indent, YES);
-                CGFloat x = partsRow(box, parts, @"Offset X", kOffsetX, 0, 4 * look->vector, look, indent, NO);
-                across = partsRow(box, parts, @"Y", kOffsetY, x + 5, 4 * look->vector, look, 15, NO);
+                CGFloat indent = 62, up = 5; /* (from the top of the box) */
+                CGFloat x = partsRow(box, parts, @"Offset X", kOffsetX, 0, up, look, indent, NO);
+                across = partsRow(box, parts, @"Y", kOffsetY, x + 5, up, look, 15, NO);
+                partsRow(box, parts, @"Skew", kSkew, 0, up += look->vector, look, indent, YES);
+                partsRow(box, parts, @"Rotate", kRotate, 0, up += look->vector, look, indent, YES);
+                partsRow(box, parts, @"Stretch", kStretch, 0, up += look->vector, look, indent, NO);
+                partsRow(box, parts, @"Scale", kScale, 0, up += look->vector, look, indent, NO);
                 row = 5 * look->vector;
             }
             box.frame = NSMakeRect(width - across, y, across, row + 5);

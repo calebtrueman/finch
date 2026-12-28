@@ -40,6 +40,8 @@ Finch has no render server: the process that owns a layer tree also animates and
   commit that adds it, kept as layers, not as a picture. Fade, move in, push and reveal go as
   Core Animation's: by the layer's size along its superlayer's axes, past its bounds, the new
   state fading in during the first half and the old one out during the second.
+  `quartzcore-scene-test` draws each type on its way, in flipped layers too, with Core Animation's own
+  renderer; the lines of `appkit-animation-window-test.expected` (a Finch window) say the same.
 - One on a view's own layer takes what the view and its subviews draw with it. Windows draw
   views, not a tree of their layers, so what they were is a picture, made when the transition
   is added (`FinchCALayerPicture`), and AppKit draws them as they are now where

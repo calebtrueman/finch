@@ -21,6 +21,8 @@
  * Different: in a scroll view, the view grows with the zoomed image, so that the scroll view scrolls it (macOS's
  * keeps its size and scrolls layers inside it); zoomImageToRect: shows the rectangle in a view without a scroll view
  * too; points convert as the image is drawn when its DPI differ across and down (macOS's leave that out);
+ * a fitted image stays centred when the view changes its size or the image is turned by a quarter (macOS measures it
+ * in the wrong space then: it slides up and to the right, often out of the view, where nothing is drawn);
  * imageCorrection holds before the view was ever shown; crop: works on a view that has not been drawn (macOS's
  * crashes). The annotation tool is only a mode: nothing is drawn with it.
  */
