@@ -166,10 +166,12 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 
 ## What shaders can't use yet
 
-In source, besides what's below: matrices of `bfloat` for SIMD groups, `bias()` in a `constexpr sampler`, raster order groups
+In source, besides what's below: `bias()` in a `constexpr sampler`, raster order groups
 (accepted and not kept to), and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
-accepts 1,753 and Finch's 1,665 of those (2026-12-27); the other 88 are tessellation, mesh functions and ray tracing, but for two.
+accepts 1,753 and Finch's 1,667 of those (2026-12-27); the other 86 are tessellation, mesh functions and ray tracing.
 The first error is the same for all 29 that both refuse.
+Of the programs both compile, and of every twentieth of Tint's 19,073 test shaders, each function's pipeline is made by both or by
+neither.
 
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
@@ -177,7 +179,7 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
 - Tessellation, vertex amplification, custom sample positions, and commands encoded ahead (indirect command buffers)
 - `bfloat`; bicubic filtering; 64-bit texture atomics
-- Stage-in for kernels; commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
+- Commands encoded by shaders; log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
 ## Tests

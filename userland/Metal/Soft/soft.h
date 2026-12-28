@@ -150,20 +150,30 @@ unsigned soft_program_max_threads(const SoftProgram *program);    /* 0: it doesn
 
 /* --- compute (dispatch.cpp) --- */
 
+/* Where attributes come from: vertex functions' and kernels'. */
+typedef struct { uint8_t format; uint8_t buffer; uint32_t offset; } SoftAttribute;       /* MTLVertexFormat, MTLAttributeFormat; 0: not there */
+typedef struct { uint32_t stride, step, rate; } SoftLayout;                              /* MTLVertexStepFunction, MTLStepFunction */
+typedef struct {
+    SoftAttribute attributes[31];
+    SoftLayout layouts[31];
+    uint8_t index_bytes, index_buffer;
+} SoftStageIn;
+
 #define SOFT_WAVE 32                 /* threads that run together: a SIMD group */
 typedef struct {
     uint32_t threads[3];         /* in the whole grid */
     uint32_t group[3];           /* in a threadgroup; those at the grid's end may have fewer */
     uint32_t origin[3], size[3]; /* the stage-in region */
+    const SoftStageIn *stage_in; /* or NULL */
 } SoftGrid;
+/* What's wrong when a kernel gets its attributes from there (NULL: from nowhere): false, and it's said. */
+bool soft_program_check_stage_in(const SoftProgram *program, const SoftStageIn *in, char *error, size_t error_size);
 /* Runs a kernel over a grid, on all CPUs; returns when it's done. */
 /* False: it ran for too long, and was stopped. */
 bool soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
 
 /* --- drawing (draw.cpp) --- */
 
-typedef struct { uint8_t format; uint8_t buffer; uint32_t offset; } SoftAttribute;       /* MTLVertexFormat; 0: not there */
-typedef struct { uint32_t stride, step, rate; } SoftLayout;                              /* MTLVertexStepFunction */
 typedef struct {
     uint16_t format;             /* MTLPixelFormat, 0: no attachment */
     bool blends;

@@ -408,13 +408,13 @@ pipelines(void)
         for (int i = 0; i < attributes; i++)
             of.attributes[i].format = i ? MTLVertexFormatFloat : MTLVertexFormatFloat4;
         of.layouts[0].stride = 16;
-        d.vertexDescriptor = attributes ? of : nil;
+        d.vertexDescriptor = attributes >= 0 ? of : nil;
         NSError *error = nil;
         id<MTLRenderPipelineState> state = [dev newRenderPipelineStateWithDescriptor:d error:&error];
         printf("  %s: %s%s\n", what.UTF8String, state ? "made" : "", state ? "" : error.localizedDescription.UTF8String);
     };
     for (int i = 0; i < 2; i++)
-        for (int n = 0; n < 3; n++)
+        for (int n = -1; n < 3; n++)
             make([NSString stringWithFormat:@"%s, %d attributes", vertices[i], n], vertices[i], NULL, 80, n);
     for (size_t i = 0; i < 6; i++)
         for (size_t k = 0; k < 4; k++)
@@ -422,6 +422,82 @@ pipelines(void)
     for (size_t i = 0; i < 7; i++)
         for (size_t k = 0; k < sizeof formats / sizeof *formats; k++)
             make([NSString stringWithFormat:@"%s to %u", answers[i], formats[k]], "one", answers[i], formats[k], 2);
+}
+
+/* Kernels' attributes, and the region they are of. */
+static void
+attributes(void)
+{
+    id<MTLLibrary> l = library("attributes", @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct A { float4 a [[attribute(0)]]; float b [[attribute(1)]]; };\n"
+        "kernel void region(device uint *o [[buffer(0)]], uint3 s [[grid_size]], uint3 g [[grid_origin]], uint3 p [[thread_position_in_grid]]) {\n"
+        "    if (all(p == 0)) { o[0] = s.x; o[1] = s.y; o[2] = s.z; o[3] = g.x; o[4] = g.y; o[5] = g.z; }\n}\n"
+        "kernel void both(A a [[stage_in]], device float *o [[buffer(0)]], uint2 i [[thread_position_in_grid]]) { o[i.x + 4 * i.y] = a.a.x + a.a.w * 1000 + a.b; }\n"
+        "kernel void unused(A a [[stage_in]], device float *o [[buffer(0)]], uint2 i [[thread_position_in_grid]]) { o[i.x + 4 * i.y] = 1; }\n", nil);
+    id<MTLBuffer> out = [dev newBufferWithLength:256 options:0], from = [dev newBufferWithLength:4096 options:0], order = [dev newBufferWithLength:64 options:0];
+    for (int i = 0; i < 1024; i++)
+        ((float *)from.contents)[i] = (float)i;
+    for (int i = 0; i < 16; i++)
+        ((uint16_t *)order.contents)[i] = (uint16_t)(i * 5 % 8);
+    MTLSize group = MTLSizeMake(3, 2, 1);
+    for (int groups = 0; groups < 2; groups++)
+        for (int set = 0; set < 2; set++) {
+            id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@"region"] error:NULL];
+            id<MTLCommandBuffer> c = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+            [e setComputePipelineState:state], [e setBuffer:out offset:0 atIndex:0];
+            if (set)
+                [e setStageInRegion:MTLRegionMake3D(3, 4, 5, 6, 7, 8)];
+            if (groups)
+                [e dispatchThreadgroups:MTLSizeMake(2, 2, 1) threadsPerThreadgroup:group];
+            else
+                [e dispatchThreads:MTLSizeMake(5, 3, 2) threadsPerThreadgroup:group];
+            [e endEncoding], [c commit], [c waitUntilCompleted];
+            const uint32_t *o = out.contents;
+            printf("  %s, %s region: %u %u %u at %u %u %u\n", groups ? "threadgroups" : "threads", set ? "a" : "no", o[0], o[1], o[2], o[3], o[4], o[5]);
+        }
+    for (NSString *name in @[@"region", @"both", @"unused"]) {
+        id<MTLFunction> f = [l newFunctionWithName:name];
+        for (MTLAttribute *a in f.stageInputAttributes)
+            printf("  %s has %s %lu %lu %d\n", name.UTF8String, a.name.UTF8String, (unsigned long)a.attributeIndex, (unsigned long)a.attributeType, a.active);
+        NSError *error = nil;
+        id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:f error:&error];
+        printf("  %s without a descriptor: %s\n", name.UTF8String, state ? "made" : error.localizedDescription.UTF8String);
+    }
+    for (NSString *name in @[@"both", @"unused"])
+        for (int step = 0; step < 7; step++) /* the last two lack one attribute, and both */
+            for (int set = 0; set < 2; set++) {
+                static const MTLStepFunction steps[] = {MTLStepFunctionConstant, MTLStepFunctionThreadPositionInGridX, MTLStepFunctionThreadPositionInGridY,
+                                                        MTLStepFunctionThreadPositionInGridXIndexed, MTLStepFunctionThreadPositionInGridYIndexed, MTLStepFunctionThreadPositionInGridX, MTLStepFunctionThreadPositionInGridX};
+                MTLComputePipelineDescriptor *d = [[MTLComputePipelineDescriptor alloc] init];
+                MTLStageInputOutputDescriptor *in = [MTLStageInputOutputDescriptor stageInputOutputDescriptor];
+                d.computeFunction = [l newFunctionWithName:name];
+                if (step < 6)
+                    in.attributes[0].format = MTLAttributeFormatFloat3, in.attributes[0].bufferIndex = 1;
+                if (step < 5)
+                    in.attributes[1].format = MTLAttributeFormatFloat, in.attributes[1].bufferIndex = 1, in.attributes[1].offset = 16;
+                in.layouts[1].stride = 32, in.layouts[1].stepFunction = steps[step], in.layouts[1].stepRate = step ? 1 : 0;
+                in.indexBufferIndex = 2, in.indexType = MTLIndexTypeUInt16;
+                d.stageInputDescriptor = in;
+                NSError *error = nil;
+                id<MTLComputePipelineState> state = [dev newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&error];
+                printf("  %s, step %d%s:", name.UTF8String, step, set ? ", a region" : "");
+                if (!state) {
+                    printf(" %s\n", error.localizedDescription.UTF8String);
+                    continue;
+                }
+                memset(out.contents, 0, 256);
+                id<MTLCommandBuffer> c = [queue commandBuffer];
+                id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+                [e setComputePipelineState:state], [e setBuffer:out offset:0 atIndex:0], [e setBuffer:from offset:0 atIndex:1], [e setBuffer:order offset:0 atIndex:2];
+                if (set)
+                    [e setStageInRegion:MTLRegionMake2D(2, 1, 4, 4)];
+                [e dispatchThreads:MTLSizeMake(4, 3, 1) threadsPerThreadgroup:group];
+                [e endEncoding], [c commit], [c waitUntilCompleted];
+                for (int i = 0; i < 12; i++)
+                    printf(" %g", ((float *)out.contents)[i]);
+                printf("\n");
+            }
 }
 
 int
@@ -438,7 +514,7 @@ main(int argc, char **argv)
             limits();
             return 0;
         }
-        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), fragments(1), fragments(4);
+        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), fragments(1), fragments(4);
     }
     return 0;
 }

@@ -9,6 +9,8 @@
 @interface FinchMTLComputePipelineState : NSObject <MTLComputePipelineState> {
 @public
     FinchMTLProgram *_program;
+    SoftStageIn _stageIn;
+    BOOL _hasStageIn;
 }
 @end
 
@@ -35,6 +37,24 @@
         return nil;
     _program = [[FinchMTLProgram alloc] init];
     _program->_program = p;
+    if (d.stageInputDescriptor) {
+        for (unsigned i = 0; i < 31; i++) {
+            MTLAttributeDescriptor *a = d.stageInputDescriptor.attributes[i];
+            MTLBufferLayoutDescriptor *l = d.stageInputDescriptor.layouts[i];
+            _hasStageIn |= a.format != MTLAttributeFormatInvalid;   /* (one that says nothing is none) */
+            if (a.bufferIndex < 31)
+                _stageIn.attributes[i] = (SoftAttribute){(uint8_t)a.format, (uint8_t)a.bufferIndex, (uint32_t)a.offset};
+            _stageIn.layouts[i] = (SoftLayout){(uint32_t)l.stride, (uint32_t)l.stepFunction, (uint32_t)l.stepRate};
+        }
+        _stageIn.index_bytes = d.stageInputDescriptor.indexType == MTLIndexTypeUInt32 ? 4 : 2;
+        _stageIn.index_buffer = (uint8_t)MIN(d.stageInputDescriptor.indexBufferIndex, 30u);
+    }
+    char what[256] = "";
+    if (!soft_program_check_stage_in(p, _hasStageIn ? &_stageIn : NULL, what, sizeof what)) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @(what));
+        return nil;
+    }
     _label = [d.label copy];
     _required = d.requiredThreadsPerThreadgroup;
     _indirect = d.supportIndirectCommandBuffers;
@@ -240,14 +260,15 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
     if (!_pipeline)
         return;
     const SoftArguments *a = [_buffer copyBytes:&_set length:sizeof _set];
-    FinchMTLProgram *program = _pipeline->_program;
+    FinchMTLComputePipelineState *pipeline = _pipeline;
     SoftGrid base = {};
     memcpy(base.origin, _region, sizeof _region);
+    base.stage_in = pipeline->_hasStageIn ? &pipeline->_stageIn : NULL;
     __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer encode:^{
       SoftGrid g = base;
       fill(&g);
-      if (!soft_dispatch(program->_program, a, &g))
+      if (!soft_dispatch(pipeline->_program->_program, a, &g))
           [buffer failTimedOut];
     }];
 }

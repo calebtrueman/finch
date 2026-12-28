@@ -614,7 +614,7 @@ Builder::wrap(Entry &e)
                     }
                 } else {
                     next = number(attribute(l.field, "msl.attribute"), 0, next);
-                    one.words = {n.s("air.vertex_input"), n.s("air.location_index"), n.i(next++), n.i(1)};
+                    one.words = {n.s(e.stage == 2 ? "air.stage_in" : "air.vertex_input"), n.s("air.location_index"), n.i(next++), n.i(1)};
                 }
                 named(one.words, shown, l.field);
                 moves.push_back({i, Move::Into, l.offset, l.type, one.argument});

@@ -38,14 +38,6 @@ const struct { const char *name; Input::Kind kind; } inputNames[] = {
 const char *const vertexNames[] = {"air.vertex_id", "air.instance_id", "air.base_vertex", "air.base_instance", "air.vertex_input", "air.amplification_id", "air.amplification_count"};
 enum VertexInput { VertexID, InstanceID, BaseVertex, BaseInstance, Attribute, AmplificationID, AmplificationCount };
 
-bool
-says(const Metadata *m, const char *what)
-{
-    for (size_t i = 0; i < m->operands.size(); i++)
-        if (!strcmp(m->text(i), what)) return true;
-    return false;
-}
-
 // What follows a word there.
 std::string
 after(const Metadata *m, const char *word)
@@ -65,6 +57,14 @@ kindAt(const Metadata *m, const char *kind)
 }
 
 }  // namespace
+
+bool
+air::says(const Metadata *m, const char *what)
+{
+    for (size_t i = 0; i < m->operands.size(); i++)
+        if (!strcmp(m->text(i), what)) return true;
+    return false;
+}
 
 bool
 air::drawingInput(const char *kind)
@@ -296,6 +296,22 @@ put(Wave &w, const Argument &a, uint32_t c, uint32_t lane, const SoftTexel &v, u
 }
 void put(Wave &w, const Argument &a, uint32_t c, uint32_t lane, uint32_t v) { SoftTexel t; t.u[0] = v; put(w, a, c, lane, t, 0, a.element != F32 && a.element != F16); }
 
+}  // namespace
+
+void
+air::fetch(Wave &w, RangeCache &c, const Argument &a, uint32_t lane, uint8_t format, uint64_t place, bool there)
+{
+    static const uint8_t nothing[16] = {};
+    VertexFormat f = vertexFormat(format);
+    uint64_t end = place + (uint64_t)f.bytes * f.count;
+    there = there && ((place >= c.start && end <= c.end) || w.find(c, place, end));
+    SoftTexel t;
+    bool real = readAttribute(f, there ? (const uint8_t *)place : nothing, t);
+    for (uint32_t k = 0; k < a.components && k < 4; k++) put(w, a, k, lane, t, k, real);
+}
+
+namespace {
+
 // Component c of an output: a float's bits, or an integer.
 uint32_t
 get(const Wave &w, const Output &o, uint32_t c, uint32_t lane)
@@ -383,18 +399,11 @@ Drawing::shade()
                 }
                 const SoftAttribute &from = p.info.attributes[a->location];
                 const SoftLayout &layout = p.info.layouts[from.buffer];
-                VertexFormat f = vertexFormat(from.format);
                 uint64_t base = vertexArguments.buffers[from.buffer], stride = vertexArguments.strides[from.buffer] == ~0u ? layout.stride : vertexArguments.strides[from.buffer];
                 for (uint32_t l = 0; l < lanes; l++) {
                     uint64_t which = layout.step == 0 ? 0 : layout.step == 1 ? v[l].index
                                    : call.base_instance + (layout.rate ? (v[l].instance - call.base_instance) / layout.rate : 0);
-                    uint64_t place = base + from.offset + which * stride, end = place + (uint64_t)f.bytes * f.count;
-                    static const uint8_t nothing[16] = {};
-                    RangeCache &c = caches[a->location];
-                    bool there = base && ((place >= c.start && end <= c.end) || w.find(c, place, end));
-                    SoftTexel t;
-                    bool real = readAttribute(f, there ? (const uint8_t *)place : nothing, t);
-                    for (uint32_t k = 0; k < a->components && k < 4; k++) put(w, *a, k, l, t, k, real);
+                    fetch(w, caches[a->location], *a, l, from.format, base + from.offset + which * stride, base);
                 }
             }
             w.begin(lanes == Lanes ? AllLanes : (1u << lanes) - 1);

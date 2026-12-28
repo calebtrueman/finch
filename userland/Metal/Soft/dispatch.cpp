@@ -87,7 +87,7 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
         for (const Argument &a : p->program->arguments) {
             if (!a.node) continue;
             bool known = std::any_of(std::begin(resources), std::end(resources), [&](const char *r) { return !strcmp(a.kind, r); });
-            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind) && !drawingInput(a.kind))
+            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind) && !drawingInput(a.kind) && strcmp(a.kind, "air.stage_in"))
                 throw Error(std::string("parameters of the kind ") + a.kind + " aren't supported");
         }
         return p.release();
@@ -95,6 +95,19 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
         say(error, size, e.what());
         return nullptr;
     }
+}
+
+bool
+soft_program_check_stage_in(const SoftProgram *p, const SoftStageIn *in, char *error, size_t size)
+{
+    for (const Argument &a : p->program->arguments) {
+        if (!a.node || strcmp(a.kind, "air.stage_in") || says(a.node, "air.arg_unused")) continue;
+        if (in && a.location < 31 && in->attributes[a.location].format) continue;
+        say(error, size, in ? ("Vertex attribute " + std::to_string(a.location) + " is not defined in the vertex descriptor.").c_str()
+                            : "Function requires stage_in attributes but no descriptor was set.");
+        return false;
+    }
+    return true;
 }
 void soft_program_free(SoftProgram *p) { delete p; }
 bool soft_program_has_argument(const SoftProgram *p, unsigned i) { return i < p->program->arguments.size() && p->program->arguments[i].node; }
@@ -109,7 +122,7 @@ static const char *const kernelInputs[] = {
     "air.thread_index_in_simdgroup", "air.thread_index_in_quadgroup", "air.simdgroup_index_in_threadgroup", "air.quadgroup_index_in_threadgroup",
     "air.threads_per_grid", "air.threadgroups_per_grid", "air.threads_per_threadgroup", "air.dispatch_threads_per_threadgroup",
     "air.simdgroups_per_threadgroup", "air.dispatch_simdgroups_per_threadgroup", "air.quadgroups_per_threadgroup",
-    "air.dispatch_quadgroups_per_threadgroup", "air.threads_per_simdgroup", "air.thread_execution_width", "air.stage_in_grid_origin", "air.stage_in_grid_size"};
+    "air.dispatch_quadgroups_per_threadgroup", "air.threads_per_simdgroup", "air.thread_execution_width", "air.grid_origin", "air.grid_size"};
 enum { PositionInGrid, PositionInGroup, IndexInGroup, GroupPosition, IndexInWave, IndexInQuad, WaveIndex, QuadIndex, FirstUniform };
 
 int
@@ -181,6 +194,30 @@ inParallel(size_t count, const std::function<void(const std::function<bool(size_
 
 }  // namespace air
 
+// The attributes of a wave's threads, which are at these places in the grid.
+static void
+stageIn(Wave &w, const SoftArguments &from, const SoftGrid &grid, std::vector<RangeCache> &caches, uint32_t lanes, const uint32_t (*at)[3])
+{
+    const SoftStageIn &in = *grid.stage_in;
+    for (const Argument &a : w.program->arguments) {
+        if (!a.node || strcmp(a.kind, "air.stage_in") || a.location >= 31 || !in.attributes[a.location].format) continue;
+        const SoftAttribute &attribute = in.attributes[a.location];
+        const SoftLayout &layout = in.layouts[attribute.buffer];
+        uint64_t base = from.buffers[attribute.buffer], stride = from.strides[attribute.buffer] == ~0u ? layout.stride : from.strides[attribute.buffer];
+        enum { AtX = 5, AtY, AtXIndexed, AtYIndexed };       // (MTLStepFunction)
+        for (uint32_t l = 0; l < lanes; l++) {
+            uint32_t axis = layout.step == AtY || layout.step == AtYIndexed, which = layout.step < AtX ? 0 : at[l][axis];
+            if (layout.step >= AtXIndexed) {
+                uint64_t place = from.buffers[in.index_buffer] + (uint64_t)which * in.index_bytes;
+                which = 0;
+                if (from.buffers[in.index_buffer] && w.find(caches[31], place, place + in.index_bytes)) memcpy(&which, (const void *)place, in.index_bytes);
+            }
+            if (layout.step >= AtX) which += grid.origin[axis];
+            fetch(w, caches[a.location], a, l, attribute.format, base + attribute.offset + which * stride, base);
+        }
+    }
+}
+
 bool
 soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid)
 {
@@ -199,6 +236,7 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
 
     inParallel(count, [&](const std::function<bool(size_t &)> &next) {
         std::vector<uint64_t> memory(bytes / 8 + 2);
+        std::vector<RangeCache> caches(32, RangeCache{1, 0});
         std::vector<Wave> waves(p.barriers ? (size + Lanes - 1) / Lanes : 1);
         for (Wave &w : waves) {
             w.threadgroup = (uint8_t *)(((uintptr_t)memory.data() + 15) & ~(uintptr_t)15), w.threadgroupSize = bytes;
@@ -246,6 +284,14 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
                         if (a.element == I32) memcpy(w.reg<uint32_t>(a.reg) + c * Lanes, v, sizeof v);
                         else for (uint32_t l = 0; l < Lanes; l++) w.reg<uint16_t>(a.reg)[c * Lanes + l] = (uint16_t)v[l];
                     }
+                }
+                if (grid->stage_in) {
+                    uint32_t places[Lanes][3];
+                    for (uint32_t l = 0; l < lanes; l++) {
+                        uint32_t i = first + l, in[3] = {i % here[0], i / here[0] % here[1], i / here[0] / here[1]};
+                        for (int c = 0; c < 3; c++) places[l][c] = at[c] * grid->group[c] + in[c];
+                    }
+                    stageIn(w, *arguments, *grid, caches, lanes, places);
                 }
                 w.begin(lanes == Lanes ? AllLanes : (1u << lanes) - 1);
             };

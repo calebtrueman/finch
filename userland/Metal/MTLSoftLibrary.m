@@ -510,7 +510,7 @@ typedef struct { unsigned index, count, offset, stride; char kind; const SoftMet
     const SoftMeta *in = soft_meta_at(_node, 2);
     for (unsigned i = 0; i < soft_meta_count(in); i++) {
         Parameter p = parameter(soft_meta_at(in, i));
-        if (strcmp(p.kind, "air.vertex_input"))
+        if (strcmp(p.kind, "air.vertex_input") && strcmp(p.kind, "air.stage_in"))
             continue;
         id a = [[class alloc] init];
         [a setValue:@(p.name) forKey:@"name"];
