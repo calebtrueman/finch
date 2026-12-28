@@ -258,36 +258,21 @@ func preSharedKeys() {
     listener.cancel()
 }
 
-/// The system judges certificates while a connection goes on: what the app says then is done.
-/// (Finch's reads its trust settings for that, here from a pipe that nobody has written to yet;
-/// macOS's takes no notice of it and has refused by then.)
 func cancelledWhileJudged() {
     for udp in [true, false] {
         section("cancelled while the certificate is judged, \(udp ? "DTLS" : "TLS")")
-        var root = Array("/tmp/finch-network-dtls.XXXXXX".utf8CString)
-        guard mkdtemp(&root) != nil else { return print("  no folder") }
-        let folder = String(cString: root), pipe = folder + "/Library/Security/Trust Settings/Admin.plist"
-        try? FileManager.default.createDirectory(atPath: (pipe as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        mkfifo(pipe, 0o600)
-        setenv("FINCH_TRUST_SETTINGS_ROOT", folder, 1)
-        let served = Log("server"), asked = Log("client")
-        let listener = listen(parameters(own, udp: udp)) { watch($0, served) }
-        let connection = NWConnection(host: "127.0.0.1", port: listener.port!, using: parameters({ _ in }, udp: udp))
-        watch(connection, asked)
-        connection.start(queue: queue)
-        served.wait("state preparing")
-        usleep(500_000)
-        connection.cancel()
-        print("  cancelled: \(asked.wait("state cancelled")), was ready: \(asked.all.contains { $0.hasPrefix("state ready") })")
-        /* (whoever reads it goes on) */
-        for _ in 0..<20 {
-            let end = open(pipe, O_WRONLY | O_NONBLOCK)
-            if end >= 0 { close(end) }
-            usleep(10_000)
+        whileJudged {
+            let served = Log("server"), asked = Log("client")
+            let listener = listen(parameters(own, udp: udp)) { watch($0, served) }
+            let connection = NWConnection(host: "127.0.0.1", port: listener.port!, using: parameters({ _ in }, udp: udp))
+            watch(connection, asked)
+            connection.start(queue: queue)
+            served.wait("state preparing")
+            usleep(500_000)
+            connection.cancel()
+            print("  cancelled: \(asked.wait("state cancelled")), was ready: \(asked.all.contains { $0.hasPrefix("state ready") })")
+            listener.cancel()
         }
-        unsetenv("FINCH_TRUST_SETTINGS_ROOT")
-        try? FileManager.default.removeItem(atPath: folder)
-        listener.cancel()
     }
 }
 

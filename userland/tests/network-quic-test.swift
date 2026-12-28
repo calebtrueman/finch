@@ -180,6 +180,8 @@ func refusals() {
     func identify(_ options: NWProtocolQUIC.Options) { sec_protocol_options_set_local_identity(options.securityProtocolOptions, local) }
     attempt("the client's certificate is accepted", server: options(server: true) { judge($0, true) }, client: options(server: false, identify), clientEnds: "state ready", serverEnds: "state ready")
     attempt("the client's certificate is refused", server: options(server: true) { judge($0, false) }, client: options(server: false, identify), clientEnds: "state failed")
+    attempt("the client's certificate is refused by the system", server: options(server: true) { sec_protocol_options_set_peer_authentication_required($0.securityProtocolOptions, true) },
+            client: options(server: false, identify), clientEnds: "state failed")
     attempt("the client gives no certificate", server: options(server: true) { judge($0, true) }, client: options(server: false), clientEnds: "state failed")
 
     let port: NWEndpoint.Port = {
@@ -193,6 +195,29 @@ func refusals() {
     client.wait("state waiting")
     show("nobody listens", client)
     connection.cancel()
+}
+
+func cancelledWhileJudged() {
+    for byServer in [false, true] {
+        whileJudged {
+            let server = Server(), client = Log("client")
+            let listener = listen(options(server: true) { if byServer { sec_protocol_options_set_peer_authentication_required($0.securityProtocolOptions, true) } }, connection: server.accept)
+            let connection = connect(listener.port!, options(server: false, accept: byServer ? true : nil) { sec_protocol_options_set_local_identity($0.securityProtocolOptions, local) })
+            watch(connection, client)
+            pause(0.5)
+            connection.cancel()
+            let cancelled = client.wait("state cancelled")
+            section("cancelled while the \(byServer ? "client" : "server")'s certificate is judged")
+            print("  cancelled: \(cancelled), the server's app heard of a stream: \(server.streams.contains { !$0.all.isEmpty })")
+            /* the listener goes on with others meanwhile */
+            let other = Log("client"), another = connect(listener.port!, options(server: false))
+            watch(another, other)
+            let end = byServer ? "state failed" : "state ready"     // (it has no certificate to give)
+            print("  another's end is \(end): \(other.wait(end))")
+            another.cancel()
+            listener.cancel()
+        }
+    }
 }
 
 func resets() {
@@ -565,6 +590,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--peer" { peer(
 printLoadedImage()
 single("one stream", port: nil)
 refusals()
+cancelledWhileJudged()
 resets()
 groups("a group", port: nil)
 oneWay("a group of one-way streams", port: nil)

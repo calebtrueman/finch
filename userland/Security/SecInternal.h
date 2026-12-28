@@ -86,6 +86,7 @@ struct ssl_st;
 SEC_HIDDEN struct ssl_st *_SecTransportStartQUIC(SSLContextRef context, OSStatus *status);
 SEC_HIDDEN void _SecTransportAcceptPeer(SSLContextRef context);
 SEC_HIDDEN OSStatus _SecTransportVerdict(SSLContextRef context);
+SEC_HIDDEN bool _SecTransportIsJudging(SSLContextRef context);
 
 /* Apple's SPI (SecKeychainPriv.h): a keychain's password changed, old to new. */
 OSStatus SecKeychainChangePassword(SecKeychainRef keychain, UInt32 oldPasswordLength, const void *oldPassword,

@@ -62,6 +62,27 @@ final class Log: @unchecked Sendable {
     }
 }
 
+/// The system judges certificates while a connection goes on: what the app does then is done.
+/// (Finch's reads its trust settings for that, here from a pipe that nobody writes to until `body`
+/// has returned; macOS's takes no notice of it and has refused by then.)
+func whileJudged(_ body: () -> Void) {
+    var root = Array("/tmp/finch-network-judged.XXXXXX".utf8CString)
+    guard mkdtemp(&root) != nil else { return print("  no folder") }
+    let folder = String(cString: root), pipe = folder + "/Library/Security/Trust Settings/Admin.plist"
+    try? FileManager.default.createDirectory(atPath: (pipe as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    mkfifo(pipe, 0o600)
+    setenv("FINCH_TRUST_SETTINGS_ROOT", folder, 1)
+    body()
+    /* (whoever reads it goes on) */
+    for _ in 0..<20 {
+        let end = open(pipe, O_WRONLY | O_NONBLOCK)
+        if end >= 0 { close(end) }
+        usleep(10_000)
+    }
+    unsetenv("FINCH_TRUST_SETTINGS_ROOT")
+    try? FileManager.default.removeItem(atPath: folder)
+}
+
 func section(_ title: String) { print("== \(title)") }
 
 func text(_ data: Data?) -> String {

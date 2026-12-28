@@ -1247,8 +1247,7 @@ judge_peer(struct SSLContext *c, OSStatus *status)
 	if (!trust)
 		return true;
 	bool allowExpired = c->allowExpired;
-	/* (QUIC's handshake waits for the app's judge alone) */
-	void (^resume)(void) = c->quic ? NULL : _FinchSecProtocolCopyResumeHandler((SSLContextRef)c);
+	void (^resume)(void) = _FinchSecProtocolCopyResumeHandler((SSLContextRef)c);
 	Judgement *j = resume ? calloc(1, sizeof(*j)) : NULL;
 	if (!j) {
 		if (resume)
@@ -1454,6 +1453,14 @@ void _SecTransportAcceptPeer(SSLContextRef context) { CTX(context)->answered = t
 
 /* What was wrong with the peer's certificates, if they were judged here. */
 OSStatus _SecTransportVerdict(SSLContextRef context) { return CTX(context)->verdict; }
+
+/* Another thread is judging them (judge_peer), and will have the handshake go on. */
+bool
+_SecTransportIsJudging(SSLContextRef context)
+{
+	struct SSLContext *c = CTX(context);
+	return c->judgement && !c->judged;
+}
 
 /* The app's judge has refused the server's certificates: the next SSLHandshake says so and fails. */
 SEC_API void _FinchSSLRefusePeer(SSLContextRef context) { CTX(context)->refused = true; }

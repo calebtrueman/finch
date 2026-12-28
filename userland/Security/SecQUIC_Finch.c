@@ -72,6 +72,7 @@ struct FinchQUIC {
 	Event *eventFirst, *eventLast, *given;
 
 	bool offersALPN, connected, judging, held, hasMore;
+	bool settling;		/* the handshake is done, and the system still judges the peer */
 	size_t burst;
 
 	bool closed, closeUnsent;
@@ -118,6 +119,8 @@ _FinchQUICNextEvent(FinchQUICRef q, FinchQUICEvent *event)
 	if (!q->eventFirst || q->held)
 		return false;
 	Event *e = q->eventFirst;
+	if (q->settling && e->event.type != kFinchQUICNewID && e->event.type != kFinchQUICRetiredID)
+		return false;
 	q->eventFirst = e->next;
 	if (!q->eventFirst)
 		q->eventLast = NULL;
@@ -233,7 +236,8 @@ recv_crypto_data(ngtcp2_conn *conn, ngtcp2_encryption_level level, uint64_t offs
 	ERR_clear_error();
 	int r = ngtcp2_crypto_recv_crypto_data_cb(conn, length ? level : q->level, offset, data, length, info);
 	if (r && SSL_want_retry_verify(q->ssl)) {
-		if (!q->judging) {
+		/* (when the system judges, the resume block says when to go on) */
+		if (!q->judging && !_SecTransportIsJudging(q->context)) {
 			q->judging = true;
 			add_event(q, kFinchQUICVerify, -1, 0, 0, NULL, 0);
 		}
@@ -255,6 +259,9 @@ static int
 settle_handshake(FinchQUICRef q)
 {
 	OSStatus status = SSLHandshake(q->context);
+	q->settling = status == errSSLWouldBlock;
+	if (q->settling)
+		return 0;
 	if (status == errSSLPeerAuthCompleted) {
 		q->judging = true;
 		add_event(q, kFinchQUICVerify, -1, 0, 0, NULL, 0);
@@ -795,7 +802,7 @@ end(FinchQUICRef q, uint64_t how, uint64_t code, const void *reason, size_t leng
 	if (q->closed)
 		return;
 	q->closed = true;
-	q->judging = q->held = false;
+	q->judging = q->held = q->settling = false;
 	if (!q->connected) {
 		/* (whatever a peer that was never accepted has sent isn't the app's to hear) */
 		Event **at = &q->eventFirst;
@@ -907,7 +914,7 @@ _FinchQUICResume(FinchQUICRef q)
 	if (q->closed)
 		return;
 	ERR_clear_error();
-	int r = ngtcp2_conn_continue_handshake(q->conn, now());
+	int r = q->settling ? settle_handshake(q) : ngtcp2_conn_continue_handshake(q->conn, now());
 	if (r)
 		fail(q, r);
 }
