@@ -98,5 +98,9 @@ SleepQRemove(SleepQRecPtr record)
     pthread_mutex_unlock(&lock);
 }
 
+#undef NewSleepQUPP
+#undef DisposeSleepQUPP
 #undef InvokeSleepQUPP
+SleepQUPP NewSleepQUPP(SleepQProcPtr procedure) { return procedure; }
+void DisposeSleepQUPP(SleepQUPP upp) { (void)upp; }
 long InvokeSleepQUPP(long message, SleepQRecPtr record, SleepQUPP upp) { return upp(message, record); }

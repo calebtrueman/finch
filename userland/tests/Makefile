@@ -2060,6 +2060,15 @@ all: $(OUT)/finch-carboncore-small-test
 $(OUT)/finch-carboncore-small-test: carboncore-small-test.m
 	$(CC) $(CFLAGS) -fpascal-strings -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -framework Foundation -framework CoreServices -o $@ $<
 
+# IconRefs and icon families (diff Apple's and Finch's; the second is Finch's alone, .expected).
+all: $(OUT)/finch-iconref-test
+$(OUT)/finch-iconref-test: iconref-test.m
+	$(CC) $(CFLAGS) -fpascal-strings -Wno-deprecated-declarations -Wno-sign-compare -framework AppKit -framework Carbon -o $@ $<
+
+all: $(OUT)/finch-iconref-finch-test
+$(OUT)/finch-iconref-finch-test: iconref-finch-test.m
+	$(CC) $(CFLAGS) -fpascal-strings -Wno-deprecated-declarations -Wno-sign-compare -framework AppKit -framework Carbon -o $@ $<
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m

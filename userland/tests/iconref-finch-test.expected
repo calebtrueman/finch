@@ -1,0 +1,21 @@
+register 0 0 -50
+find 0 same 1
+one 0: x 8-31 y 8-31 colour 32 0 0 32
+again 0
+one 0: x 16-23 y 16-23 colour 0 0 32 32
+the first 0: x 8-31 y 8-31 colour 32 0 0 32
+unregister 0 -2581
+a file's 0 0: x 8-31 y 8-31 colour 32 0 0 32
+override 0 -50
+one as two 0: x 16-23 y 16-23 colour 0 0 32 32
+back 0
+one 0: x 8-31 y 8-31 colour 32 0 0 32
+both 0: x 8-31 y 8-31 colour 0 0 32 32
+released, but kept by both: 1 1
+both 0: x 8-31 y 8-31 colour 0 0 32 32
+gone: 0 0
+top 0: x 6-17 y 0-29 colour 32 0 0 32
+bottom 0: x 6-17 y 10-39 colour 32 0 0 32
+to a family 0 and back 0
+the same 0: x 8-31 y 8-31 colour 32 0 0 32
+small 0: x 6-17 y 22-33 colour 32 0 0 32

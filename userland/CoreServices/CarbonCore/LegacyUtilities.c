@@ -139,6 +139,9 @@ SInt16 LMGetApFontID(void) { return application_font; }
 void LMSetApFontID(SInt16 value) { application_font = value; }
 SInt16 LMGetBootDrive(void) { return boot_drive; }
 void LMSetBootDrive(SInt16 value) { boot_drive = value; }
+static SInt16 system_font = 0;
+SInt16 LMGetSysFontFam(void) { return system_font; }
+void LMSetSysFontFam(SInt16 value) { system_font = value; }
 SInt16 LMGetSysFontSize(void) { return system_font_size; }
 void LMSetSysFontSize(SInt16 value) { system_font_size = value; }
 SInt16 LMGetSysMap(void) { return system_map; }

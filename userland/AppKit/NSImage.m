@@ -193,6 +193,21 @@ names(void)
     return named_images;
 }
 
+/* An IconRef that a drawing block keeps. */
+@interface FinchIconRefHolder : NSObject {
+  @public
+    IconRef icon;
+}
+@end
+
+@implementation FinchIconRefHolder
+- (void)dealloc
+{
+    ReleaseIconRef(icon);
+    [super dealloc];
+}
+@end
+
 @implementation NSImage {
     NSSize _size;
     BOOL _sizeSet;
@@ -336,10 +351,23 @@ image_file_on_pasteboard(NSPasteboard *pasteboard)
     return self;
 }
 
+/* (drawn when it's asked for, from the icon's picture nearest in size) */
 - (instancetype)initWithIconRef:(IconRef)iconRef
 {
-    [self release];
-    return nil;
+    NSSize size = NSMakeSize(32, 32);
+    if (!(self = [self initWithSize:size]) || AcquireIconRef(iconRef)) {
+        [self release];
+        return nil;
+    }
+    FinchIconRefHolder *holder = [[[FinchIconRefHolder alloc] init] autorelease];
+    holder->icon = iconRef;
+    NSCustomImageRep *rep = [[NSCustomImageRep alloc] initWithSize:size flipped:NO drawingHandler:^BOOL(NSRect r) {
+        CGContextRef context = [NSGraphicsContext currentContext].CGContext;
+        return PlotIconRefInContext(context, &r, kAlignNone, kTransformNone, NULL, kPlotIconRefNormalFlags, holder->icon) == noErr;
+    }];
+    [self addRepresentation:rep];
+    [rep release];
+    return self;
 }
 
 /* An image drawn by a block on demand (private; the block draws into the destination rect). */

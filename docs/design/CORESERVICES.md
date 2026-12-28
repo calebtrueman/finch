@@ -235,3 +235,19 @@ What differs, or does nothing:
   1,536 pairs. `InstallExceptionHandler` and `AddFolderDescriptor` change nothing, there
   or here.
 - Never run: `SleepQInstall` on a computer that goes to sleep, and `LaunchApplication`.
+
+**Icons.** LaunchServices has the IconRefs (`LaunchServices/Icons.m`): of a type, an item,
+an icon family or two icons on each other. HIServices draws them and makes and reads icon
+families (`HIServices/Icons.m`), with IconServices' pictures. `iconref-test` compares both
+with macOS; `iconref-finch-test` has what isn't tried on a Mac (registering) and what
+differs. ImageIO also reads the older 24-bit pictures in an icon file (`is32`, `il32`,
+`ih32`, `it32` with their masks), but not those with a palette or one bit.
+
+- `OverrideIconRef` does what the header says; macOS 26 takes the call and draws the icon
+  as before. A composite is its two icons on each other, which macOS places oddly.
+- An icon aligned to the top or bottom touches the edge; on macOS it stops 2 of 40 points
+  before it.
+- `GetIconFamilyData` of an element that's missing is `noIconDataAvailableErr`; macOS makes
+  one up. A mask comes back as it was put in, which it doesn't on macOS.
+- `HIShapeCreateWithQDRgn` and `HIShapeGetAsQDRgn` are left out: Finch has no QuickDraw
+  regions.

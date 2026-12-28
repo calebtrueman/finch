@@ -4,9 +4,11 @@
  * entries. As Apple's ImageIO reads them, each entry Finch can decode is an
  * image, largest first: PNG entries (ic07-ic14, icp4-icp6, the @2x types at
  * 144 dpi) through the PNG decoder, and the run-length-encoded ARGB entries
- * (ic04, ic05). Each image's properties name its type
+ * (ic04, ic05), and the 24-bit entries of old icons (is32, il32, ih32, it32)
+ * with the mask that comes with each. Each image's properties name its type
  * (kCGImagePropertyICNSIndexSelector); the file's list them under
- * {FileContents}. JPEG 2000 and the old pre-10.7 entries are left out.
+ * {FileContents}. JPEG 2000 and the entries with one colour or a palette (ICN#, icl8 and
+ * the like) are left out.
  */
 #include "ImageIOInternal.h"
 
@@ -19,19 +21,22 @@ struct Kind {
     char type[5];
     size_t pixels;
     int dpi;
+    char mask[5]; /* a 24-bit entry's alpha is an entry of its own */
 };
 
 const Kind kinds[] = {
     {"icp4", 16, 72},   {"icp5", 32, 72},   {"icp6", 64, 72},   {"ic07", 128, 72}, {"ic08", 256, 72},
     {"ic09", 512, 72},  {"ic10", 1024, 144}, {"ic11", 32, 144},  {"ic12", 64, 144}, {"ic13", 256, 144},
     {"ic14", 512, 144}, {"ic04", 16, 72},   {"ic05", 32, 72},
+    {"is32", 16, 72, "s8mk"}, {"il32", 32, 72, "l8mk"}, {"ih32", 48, 72, "h8mk"}, {"it32", 128, 72, "t8mk"},
 };
 
 struct Icon {
     char type[5];
     size_t pixels, offset, size;
     int dpi;
-    bool png;
+    bool png, old;
+    size_t mask, mask_size;
 };
 
 const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
@@ -83,6 +88,49 @@ decode_argb(const uint8_t *d, size_t n, size_t w, IIOPixels &out)
     return true;
 }
 
+/* 24-bit entries: red, green and blue, encoded like the above, or four bytes a pixel as they are. The
+ * biggest begins with four bytes that say nothing. Without its mask nothing shows, as on macOS. */
+bool
+decode_old(const uint8_t *d, size_t n, const uint8_t *mask, size_t mask_size, size_t w, IIOPixels &out)
+{
+    size_t total = w * w;
+    std::vector<uint8_t> ch(3 * total);
+    if (n == 4 * total) {
+        for (size_t k = 0; k < total; k++)
+            for (size_t c = 0; c < 3; c++)
+                ch[c * total + k] = d[4 * k + 1 + c];
+    } else if (n == 3 * total) {
+        for (size_t k = 0; k < total; k++)
+            for (size_t c = 0; c < 3; c++)
+                ch[c * total + k] = d[3 * k + c];
+    } else {
+        size_t i = w == 128 ? 4 : 0, o = 0;
+        while (o < ch.size() && i < n) {
+            uint8_t c = d[i++];
+            size_t run = c < 0x80 ? (size_t)c + 1 : (size_t)c - 0x80 + 3;
+            run = std::min(run, ch.size() - o);
+            if (c < 0x80) {
+                run = std::min(run, n - i);
+                memcpy(&ch[o], d + i, run);
+                i += run;
+            } else if (i < n) {
+                memset(&ch[o], d[i++], run);
+            }
+            o += run;
+        }
+    }
+    out.alloc(w, w, 8, 32);
+    out.info = kCGImageAlphaLast | kCGBitmapByteOrder32Big;
+    out.set_space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+    for (size_t k = 0; k < total; k++) {
+        uint8_t *px = &out.data[k * 4];
+        for (size_t c = 0; c < 3; c++)
+            px[c] = ch[c * total + k];
+        px[3] = k < mask_size ? mask[k] : 0;
+    }
+    return true;
+}
+
 CFStringRef
 cf(const char *s)
 {
@@ -109,7 +157,16 @@ struct ICNSCodec : IIOCodec {
                     memcpy(ic.type, k.type, 5);
                     ic.pixels = k.pixels, ic.dpi = k.dpi, ic.offset = off + 8, ic.size = len - 8;
                     ic.png = ic.size >= 8 && !memcmp(p + ic.offset, png_sig, 8);
-                    if (ic.png || !memcmp(p + ic.offset, "ARGB", 4))
+                    ic.old = k.mask[0], ic.mask = ic.mask_size = 0;
+                    for (size_t at = 8; ic.old && at + 8 <= end;) {
+                        size_t size = be32(p + at + 4);
+                        if (size < 8 || at + size > n)
+                            break;
+                        if (!memcmp(p + at, k.mask, 4))
+                            ic.mask = at + 8, ic.mask_size = size - 8;
+                        at += size;
+                    }
+                    if (ic.png || ic.old || (ic.size >= 4 && !memcmp(p + ic.offset, "ARGB", 4)))
                         icons.push_back(ic);
                 }
             off += len;
@@ -170,6 +227,8 @@ struct ICNSCodec : IIOCodec {
             return false;
         if (ic.png)
             return IIOPNGDecode(p + ic.offset, ic.size, out);
+        if (ic.old)
+            return decode_old(p + ic.offset, ic.size, p + ic.mask, ic.mask_size, ic.pixels, out);
         return decode_argb(p + ic.offset, ic.size, ic.pixels, out);
     }
 };

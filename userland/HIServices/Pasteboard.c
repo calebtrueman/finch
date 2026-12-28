@@ -448,14 +448,6 @@ PasteboardCopyPasteLocation(PasteboardRef p, CFURLRef *outPasteLocation)
     return *outPasteLocation ? noErr : noPasteboardPromiseKeeperErr;
 }
 
-/* Icons: an IconRef has no image yet, so there's nothing to draw. */
-OSStatus
-PlotIconRefInContext(CGContextRef inContext, const CGRect *inRect, IconAlignmentType inAlign, IconTransformType inTransform,
-                     const RGBColor *inLabelColor, PlotIconRefFlags inFlags, IconRef inIconRef)
-{
-    return inContext && inRect && inIconRef ? noErr : paramErr;
-}
-
 /* --- the drag in progress --- */
 
 /* AppKit runs drags. It says here which one the pointer is on and how to change its image. */

@@ -403,7 +403,10 @@ IconRef
 LSSharedFileListItemCopyIconRef(LSSharedFileListItemRef inItem)
 {
     IconRef icon = NULL;
-    GetIconRef(kOnSystemDisk, kSystemIconsCreator, kGenericDocumentIcon, &icon);
+    CFURLRef url = inItem ? ((struct __LSSharedFileListItem *)inItem)->url : NULL;
+    FSRef item;
+    if (!url || !CFURLGetFSRef(url, &item) || GetIconRefFromFileInfo(&item, 0, NULL, kFSCatInfoNone, NULL, kIconServicesNormalUsageFlag, &icon, NULL))
+        GetIconRef(kOnSystemDisk, kSystemIconsCreator, kGenericDocumentIcon, &icon);
     return icon;
 }
 
