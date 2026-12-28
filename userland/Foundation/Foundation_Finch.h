@@ -68,6 +68,10 @@ NSUInteger FinchRegexReplace(NSMutableString *string, NSString *pattern, NSStrin
 __attribute__((visibility("hidden")))
 NSDimension *FinchUnitForSpecifier(NSInteger specifier);
 
+/* NSCoderValueNotFoundError for a key of an archive (NSCoder.m). */
+__attribute__((visibility("hidden")))
+NSError *_FinchNoValueError(NSString *key);
+
 /* Objects that are never freed implement -dealloc without calling super. */
 #define FINCH_NO_SUPER_DEALLOC \
     _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wobjc-missing-super-calls\"") \

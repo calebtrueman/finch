@@ -239,9 +239,8 @@ inline_value(id object, Class cls)
         [chain addObject:c == cls ? name : [self codedNameForClass:c]];
     }
     NSArray *fallbacks = [cls classFallbacksForKeyedArchiver];
-    if (fallbacks) [chain addObjectsFromArray:fallbacks];
     NSUInteger n = [_objects count];
-    [_objects addObject:@{ @"$classname": name, @"$classes": chain }];
+    [_objects addObject:[fallbacks count] ? @{ @"$classname": name, @"$classes": chain, @"$classhints": fallbacks } : @{ @"$classname": name, @"$classes": chain }];
     [_classUIDs setObject:@(n) forKey:name];
     return n;
 }
@@ -576,7 +575,7 @@ decode_root(NSData *data, NSSet *classes, BOOL secure, NSError **error)
     [u finishDecoding];
     /* (as Apple's: a failure anywhere inside fails the whole) */
     if ([u error]) o = nil;
-    if (error) *error = o ? nil : [u error];
+    if (error) *error = o ? nil : [u error] ? [u error] : _FinchNoValueError(NSKeyedArchiveRootObjectKey);
     return o;
 }
 
@@ -609,7 +608,7 @@ decode_root(NSData *data, NSSet *classes, BOOL secure, NSError **error)
     NSArray *a = [u decodeArrayOfObjectsOfClasses:classes forKey:NSKeyedArchiveRootObjectKey];
     [u finishDecoding];
     if ([u error]) a = nil;
-    if (error) *error = a ? nil : [u error];
+    if (error) *error = a ? nil : [u error] ? [u error] : _FinchNoValueError(NSKeyedArchiveRootObjectKey);
     return a;
 }
 
@@ -625,7 +624,7 @@ decode_root(NSData *data, NSSet *classes, BOOL secure, NSError **error)
     if (!u) { if (error) *error = e; return nil; }
     NSDictionary *d = [u decodeDictionaryWithKeysOfClasses:keyClasses objectsOfClasses:valueClasses forKey:NSKeyedArchiveRootObjectKey];
     [u finishDecoding];
-    if (error) *error = d ? nil : [u error];
+    if (error) *error = d ? nil : [u error] ? [u error] : _FinchNoValueError(NSKeyedArchiveRootObjectKey);
     return d;
 }
 
@@ -735,22 +734,31 @@ class_label(Class cls)
     return NO;
 }
 
-/* The class an archived class description names: this unarchiver's map,
- * the global map, the class itself, then its $classes in order. */
+- (Class)classNamed:(NSString *)name
+{
+    if (![name isKindOfClass:[NSString class]]) return Nil;
+    Class c = [self classForClassName:name];
+    if (!c) c = [NSKeyedUnarchiver classForClassName:name];
+    return c ? c : NSClassFromString(name);
+}
+
+/* The class an archived class description names: this unarchiver's map, the
+ * global map, the class itself; then those it was archived with for readers
+ * that lack it, then the delegate's. macOS stops there. Finch takes the
+ * nearest superclass then, as it hasn't all of macOS's private classes. */
 - (Class)classForDescription:(NSDictionary *)desc
 {
     NSString *name = [desc objectForKey:@"$classname"];
-    NSArray *names = [desc objectForKey:@"$classes"];
+    NSArray *names = [desc objectForKey:@"$classes"], *hints = [desc objectForKey:@"$classhints"];
     if (![names isKindOfClass:[NSArray class]]) names = name ? @[ name ] : @[];
-    for (NSString *n in names) {
-        Class c = [self classForClassName:n];
-        if (!c) c = [NSKeyedUnarchiver classForClassName:n];
-        if (!c) c = NSClassFromString(n);
-        if (c) return c;
-    }
-    if (_delegate && [_delegate respondsToSelector:@selector(unarchiver:cannotDecodeObjectOfClassName:originalClasses:)])
-        return [_delegate unarchiver:self cannotDecodeObjectOfClassName:name originalClasses:names];
-    return Nil;
+    Class c = [self classNamed:name];
+    if (!c && [hints isKindOfClass:[NSArray class]])
+        for (NSString *n in hints) if ((c = [self classNamed:n])) break;
+    if (!c && _delegate && [_delegate respondsToSelector:@selector(unarchiver:cannotDecodeObjectOfClassName:originalClasses:)])
+        c = [_delegate unarchiver:self cannotDecodeObjectOfClassName:name originalClasses:names];
+    if (!c)
+        for (NSString *n in names) if ((c = [self classNamed:n])) break;
+    return c == [NSObject class] && ![name isEqual:@"NSObject"] ? Nil : c;
 }
 
 /* The object a value in a dictionary stands for: a reference, or a plist

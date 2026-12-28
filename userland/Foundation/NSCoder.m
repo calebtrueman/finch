@@ -155,6 +155,14 @@
     return b && n >= length ? b : NULL;
 }
 
+/* What isn't there, or is nil there, is an error for what an archive was made for. */
+NSError *
+_FinchNoValueError(NSString *key)
+{
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderValueNotFoundError
+        userInfo:@{ NSDebugDescriptionErrorKey: [NSString stringWithFormat:@"requested key: '%@'", key] }];
+}
+
 - (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error
 {
     return [self decodeTopLevelObjectOfClasses:nil forKey:key error:error];
@@ -189,7 +197,7 @@
     if (error) *error = nil;
     @try {
         id o = classes ? [self decodeObjectOfClasses:classes forKey:key] : [self decodeObjectForKey:key];
-        if (!o && error) *error = [self error];
+        if (!o && error) *error = [self error] ? [self error] : _FinchNoValueError(key);
         return o;
     } @catch (NSException *e) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError

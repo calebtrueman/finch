@@ -214,6 +214,49 @@ roundtrip(const char *label, id o)
     printf("roundtrip %s: equal %d class %s | %s\n", label, [back isEqual:o], class_getName([back classForCoder]), shown(back));
 }
 
+/* For a class that isn't there: a class it names for readers that lack it, or the delegate's. */
+@interface Stand : NSObject <NSSecureCoding> @end
+@implementation Stand
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)c { }
+- (instancetype)initWithCoder:(NSCoder *)c { return [super init]; }
+@end
+@interface StandIn : Stand @end
+@implementation StandIn
++ (NSArray<NSString *> *)classFallbacksForKeyedArchiver { return @[@"NotHereEither", @"Stand"]; }
+@end
+@interface Suggests : NSObject <NSKeyedUnarchiverDelegate> @end
+@implementation Suggests
+- (Class)unarchiver:(NSKeyedUnarchiver *)u cannotDecodeObjectOfClassName:(NSString *)name originalClasses:(NSArray<NSString *> *)names
+{
+    printf("asked for %s of %s\n", name.UTF8String, [names componentsJoinedByString:@" "].UTF8String);
+    return [Stand class];
+}
+@end
+
+static void
+missing_classes(void)
+{
+    for (int i = 0; i < 2; i++) {
+        NSData *d = [NSKeyedArchiver archivedDataWithRootObject:i ? [StandIn new] : [Stand new] requiringSecureCoding:YES error:NULL];
+        NSMutableDictionary *pl = [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListMutableContainers format:NULL error:NULL];
+        for (NSMutableDictionary *o in pl[@"$objects"])
+            if ([o isKindOfClass:[NSDictionary class]] && o[@"$classname"]) {
+                printf("hints %s\n", [o[@"$classhints"] componentsJoinedByString:@" "].UTF8String);
+                o[@"$classname"] = @"NotHere";
+                o[@"$classes"] = @[@"NotHere", @"NSObject"];
+            }
+        d = [NSPropertyListSerialization dataWithPropertyList:pl format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        for (int asks = 0; asks < 2; asks++) {
+            NSKeyedUnarchiver *u = [[NSKeyedUnarchiver alloc] initForReadingFromData:d error:NULL];
+            Suggests *s = asks ? [Suggests new] : nil;
+            u.delegate = s;
+            id o = [u decodeObjectOfClass:[Stand class] forKey:NSKeyedArchiveRootObjectKey];
+            printf("a class that isn't there: %s error %ld\n", o ? class_getName([o class]) : "nil", (long)u.error.code);
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -305,6 +348,16 @@ main(int argc, char **argv)
         bad = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSDictionary class] fromData:strings error:&err];
         printf("secure wrong class: %s error %ld\n", oneline(bad), (long)err.code);
         printf("array of strings: %s\n", oneline([NSKeyedUnarchiver unarchivedArrayOfObjectsOfClass:[NSString class] fromData:strings error:&err]));
+        missing_classes();
+        NSData *nothing = [NSKeyedArchiver archivedDataWithRootObject:(id _Nonnull)nil requiringSecureCoding:YES error:NULL];
+        for (int i = 0; i < 4; i++) {
+            err = nil;
+            id none = i == 0 ? [NSKeyedUnarchiver unarchivedObjectOfClass:[NSString class] fromData:nothing error:&err]
+                : i == 1 ? [NSKeyedUnarchiver unarchivedArrayOfObjectsOfClass:[NSString class] fromData:nothing error:&err]
+                : i == 2 ? [NSKeyedUnarchiver unarchivedDictionaryWithKeysOfClass:[NSString class] objectsOfClass:[NSString class] fromData:nothing error:&err]
+                : [[[NSKeyedUnarchiver alloc] initForReadingFromData:strings error:NULL] decodeTopLevelObjectOfClass:[NSString class] forKey:@"absent" error:&err];
+            printf("nothing there: %s error %ld %s\n", none ? "object" : "nil", (long)err.code, [err.userInfo[NSDebugDescriptionErrorKey] UTF8String]);
+        }
         NSData *insecure = [NSKeyedArchiver archivedDataWithRootObject:[Everything new] requiringSecureCoding:YES error:&err];
         printf("secure archive of NSCoding-only: %s error %ld\n", insecure ? "data" : "nil", (long)err.code);
         bad = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSArray class] fromData:[@"junk" dataUsingEncoding:NSUTF8StringEncoding] error:&err];
