@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: a design; nothing is built yet.** Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, as objects: nothing is drawn, moved or loaded from files yet.** 634 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -47,3 +47,21 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 - Files are untrusted. Archives are read with secure coding and a fixed list of classes. Counts, offsets and strides of a geometry are checked against its data before anything uses them, and a `.dae` can't bring in other files by entity or by a path outside its folder.
 - `javaScriptContext` export is there as JavaScriptCore allows.
 - What isn't there yet is left out and listed, not stubbed.
+
+## Where Finch differs from macOS on purpose
+
+- An element's point size is still there after an archive is read; macOS loses it.
+- A flattened clone puts nested nodes where they were; macOS forgets the transform of the nodes between.
+- An archive with an `SCNIKConstraint` can be read; on macOS that never returns.
+- A node told to look exactly backwards makes half a turn; macOS gives it a quaternion of zeros.
+- Chamfered text has no triangle folded over where an outline is narrow; macOS makes one now and then.
+
+What macOS forgets when it copies a light (temperature, shadow map's size, mode and bias, and a few more), a camera (its own projection, the color grading) or a geometry (its program) is forgotten here too.
+
+## Open in parts 1 to 3
+
+- Nodes: hit tests, `SCNActionable` and `SCNAnimatable`, particle systems, audio players, `SCNReferenceNode`. They come with their parts.
+- Constraints hold their values and are archived; they act from part 4 on.
+- Scenes can't be loaded or written yet, and have no physics world.
+- `SCNText` truncated in the middle keeps a little less text than on macOS (`CTLineCreateTruncatedLine`).
+- An ambient light probe has no `sphericalHarmonicsCoefficients` until there's a renderer to light it.

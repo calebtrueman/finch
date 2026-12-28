@@ -249,6 +249,8 @@ steps=(
     "NetworkExtension|userland/NetworkExtension/build.sh"
     # 2D scenes and games, drawn on the CPU
     "SpriteKit|userland/SpriteKit/build.sh"
+    # 3D scenes (the objects so far; docs/design/SCENEKIT.md)
+    "SceneKit|userland/SceneKit/build.sh"
     "GameKit|userland/GameKit/build.sh"
     "MetricKit|userland/MetricKit/build.sh"
     "CoreWLAN|userland/CoreWLAN/build.sh"
