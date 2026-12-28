@@ -1151,13 +1151,9 @@ def objc_responses(spec, items, binary, build_root):
         result = command([str(RESPONDER), str(binary)], input="\n".join(lines) + "\n", env=env)
         return read_responses(runtime_items, item_queries, result)
     system = build_root / "System/Library"
-    env["DYLD_FRAMEWORK_PATH"] = ":".join(str(p) for p in (
-        system / "Frameworks", system / "PrivateFrameworks",
-        system / "Frameworks/Quartz.framework/Frameworks",
-        system / "Frameworks/CoreServices.framework/Versions/A/Frameworks",
-        system / "Frameworks/ApplicationServices.framework/Versions/A/Frameworks",
-        system / "Frameworks/Carbon.framework/Versions/A/Frameworks",
-        system / "Frameworks/Accelerate.framework/Versions/A/Frameworks"))
+    env["DYLD_FRAMEWORK_PATH"] = ":".join(str(p) for p in framework_folders(system))
+    # (what the process answers from an image that isn't Finch's is told apart by this)
+    env["FINCH_ROOT"] = str(build_root)
     with tempfile.TemporaryDirectory() as standalone:
         # Finch's standalone libraries, alone on the library path, as tools/host-tests.sh
         # has them (all of usr/lib would swap in Finch's libSystem as well).
@@ -1172,15 +1168,63 @@ def objc_responses(spec, items, binary, build_root):
         ) if path.is_dir())
         env["FINCH_THEME"] = "Classic"
         result = command([str(RESPONDER), str(binary)], input="\n".join(lines) + "\n", env=env)
-    return read_responses(runtime_items, item_queries, result)
+    return read_responses(runtime_items, item_queries, result, build_root)
 
 
-def read_responses(runtime_items, item_queries, result):
+def framework_folders(system):
+    """The folders Finch's frameworks are in, with those inside of other frameworks.
+
+    dyld looks for a framework by its own name in each folder. One that isn't listed is taken from
+    the host instead: Finch's MetalPerformanceShaders would be asked with Apple's MPSCore inside."""
+    folders = [system / "Frameworks", system / "PrivateFrameworks"]
+    for folder in folders:       # (it grows)
+        for path in sorted(folder.glob("*.framework")):
+            for inner in (path / "Versions/A/Frameworks", path / "Frameworks"):
+                if inner.is_dir() and not any(same.exists() and same.samefile(inner) for same in folders):
+                    folders.append(inner)
+    return folders
+
+
+_IMAGE_EXPORTS = {}
+
+
+def finch_has(line, images, build_root):
+    """Whether Finch has what one of Apple's images in the process answered for.
+
+    Finch's own libSystem and others of usr/lib can't be loaded into a host process. If Finch
+    builds that image, its classes and symbols are looked up in it, on disk; for a method the image
+    has to do."""
+    for image in images:
+        own = build_root / image.lstrip("/")
+        if not image.startswith("/") or not own.is_file():
+            continue
+        kind, _, name = line.partition(" ")
+        if kind not in ("@class", "@symbol"):
+            return True
+        wanted = {"_OBJC_CLASS_$_" + name} if kind == "@class" else {name, "_" + name}
+        if str(own) not in _IMAGE_EXPORTS:
+            try:
+                _IMAGE_EXPORTS[str(own)] = nm_exports(own) | reexported_exports(own, build_root)
+            except RuntimeError:
+                _IMAGE_EXPORTS[str(own)] = set()
+        if wanted & _IMAGE_EXPORTS[str(own)]:
+            return True
+    return False
+
+
+def read_responses(runtime_items, item_queries, result, build_root=None):
     if result.returncode:
         return {item["id"]: False for item in runtime_items}, \
             (result.stderr or result.stdout).strip()[-1400:] or f"the responder exited with status {result.returncode}"
     # (a method of a class that isn't there is answered with "(no class)" after the query)
-    missing = {line.strip().removesuffix(" (no class)") for line in result.stdout.splitlines() if line.strip()}
+    missing, elsewhere = set(), {}
+    for line in result.stdout.splitlines():
+        if line.startswith("@from "):
+            image, _, query = line[len("@from "):].partition("\t")
+            elsewhere.setdefault(query.strip(), []).append(image)
+        elif line.strip():
+            missing.add(line.strip().removesuffix(" (no class)"))
+    missing |= {query for query, images in elsewhere.items() if not finch_has(query, images, build_root)}
     answers = {}
     for item in runtime_items:
         queries = item_queries.get(item["id"], [])
@@ -1561,6 +1605,7 @@ def main(argv=None):
     ap.add_argument("--refresh", action="store_true", help="rebuild SDK API caches")
     ap.add_argument("--build-root", type=Path, default=BUILD_ROOT)
     args = ap.parse_args(argv)
+    args.build_root = args.build_root.absolute()
 
     try:
         sdk = Path(output(["xcrun", "--show-sdk-path"]))

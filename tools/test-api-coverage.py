@@ -248,6 +248,54 @@ API_UNAVAILABLE_END
         self.assertIsNone(error)
         self.assertEqual(answers, {"lost": False, "half": False, "whole": True})
 
+    def test_frameworks_inside_of_others_are_on_the_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            system = Path(folder)
+            inner = system / "Frameworks/Whole.framework/Versions/A/Frameworks"
+            (inner / "Part.framework/Versions/A/Frameworks").mkdir(parents=True)
+            (system / "Frameworks/Whole.framework/Frameworks").symlink_to("Versions/A/Frameworks")
+            (system / "PrivateFrameworks/Flat.framework/Frameworks").mkdir(parents=True)
+            self.assertEqual(coverage.framework_folders(system), [
+                system / "Frameworks", system / "PrivateFrameworks", inner,
+                system / "PrivateFrameworks/Flat.framework/Frameworks", inner / "Part.framework/Versions/A/Frameworks"])
+
+    def test_what_only_apples_libraries_have_is_missing(self):
+        names = ("Ours", "Apples", "Moved")
+        items = [{"id": name, "check": {"type": "class"}} for name in names]
+        queries = {name: [f"@class {name}"] for name in names}
+        moved = "/usr/lib/libmoved.dylib"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "usr/lib").mkdir(parents=True)
+            (root / moved[1:]).write_text("")
+            result = subprocess.CompletedProcess([], 0, stderr="", stdout=(
+                f"@from /System/Library/Frameworks/Part\t@class Apples\n@from {moved}\t@class Moved\n"))
+            with patch.object(coverage, "nm_exports", return_value={"_OBJC_CLASS_$_Moved"}), \
+                    patch.object(coverage, "reexported_exports", return_value=set()):
+                answers, error = coverage.read_responses(items, queries, result, root)
+                self.assertFalse(coverage.finch_has("@class Other", [moved], root))
+                self.assertTrue(coverage.finch_has("Moved -run", [moved], root))
+        self.assertIsNone(error)
+        self.assertEqual(answers, {"Ours": True, "Apples": False, "Moved": True})
+
+    def test_the_responder_says_where_an_answer_is_from(self):
+        lines = ["@class NSObject", "NSObject -init", "@symbol objc_retain", "@protocol NSObject",
+                 "@protocol-method NSObject -hash", "@protocol-property NSObject +hash", "@class NoSuchThing"]
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder) / "responds"
+            with patch.object(coverage, "RESPONDER", tool):
+                coverage.compile_responder()
+            def ask(root):
+                result = subprocess.run([str(tool), "/usr/lib/libobjc.A.dylib"], input="\n".join(lines) + "\n",
+                                        text=True, capture_output=True, check=True,
+                                        env={"FINCH_ROOT": root} if root else {})
+                return [line.strip() for line in result.stdout.splitlines()]
+            self.assertEqual(ask(None), ["@protocol-property NSObject +hash", "@class NoSuchThing"])
+            told = ask(folder)
+        self.assertEqual([line for line in told if not line.startswith("@from ")], lines[5:])
+        self.assertEqual({line.split("\t")[1] for line in told if line.startswith("@from ")}, set(lines[:5]))
+        self.assertIn("@from /usr/lib/libobjc.A.dylib\t@class NSObject", told)
+
     def test_swift_libraries_take_the_interface_beside_them(self):
         with tempfile.TemporaryDirectory() as folder:
             swift = Path(folder) / "usr/lib/swift"
