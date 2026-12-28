@@ -172,6 +172,8 @@ static const void *AVFCaptionAdaptorKey = &AVFCaptionAdaptorKey;
     AVAssetReaderTrackOutput *_finchOutput;
     NSArray<AVCaptionGroup *> *_groups; /* a whole track of closed captions: how long one lasts is found further on */
     NSUInteger _next;
+    CMFormatDescriptionRef _styled;
+    NSDictionary *_styles;
     __weak id<AVAssetReaderCaptionValidationHandling> _delegate;
 }
 - (id<AVAssetReaderCaptionValidationHandling>)validationDelegate { return _delegate; }
@@ -204,6 +206,28 @@ bytes_of(CMSampleBufferRef sample)
     return bytes.length && CMBlockBufferCopyDataBytes(block, 0, bytes.length, bytes.mutableBytes) ? nil : bytes;
 }
 
+/* (the header, in the format's vttC box, holds the style sheets) */
+- (NSDictionary *)_finchStylesOf:(CMFormatDescriptionRef)format
+{
+    if (!_styled || !CMFormatDescriptionEqual(_styled, format)) {
+        if (_styled)
+            CFRelease(_styled);
+        _styled = (CMFormatDescriptionRef)CFRetain(format);
+        NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+        id header = atoms[@"vttC"];
+        if ([header isKindOfClass:[NSArray class]])
+            header = [header firstObject];
+        _styles = AVFWebVTTStyles([header isKindOfClass:[NSData class]] ? [[NSString alloc] initWithData:header encoding:NSUTF8StringEncoding] : nil);
+    }
+    return _styles;
+}
+
+- (void)dealloc
+{
+    if (_styled)
+        CFRelease(_styled);
+}
+
 - (AVCaptionGroup *)nextCaptionGroup
 {
     CMSampleBufferRef sample;
@@ -226,7 +250,7 @@ bytes_of(CMSampleBufferRef sample)
         NSData *bytes = CMSampleBufferGetNumSamples(sample) ? bytes_of(sample) : nil;
         BOOL failed = NO;
         if (bytes.length && format && CMFormatDescriptionGetMediaSubType(format) == kCMSubtitleFormatType_WebVTT)
-            group = AVFWebVTTGroup(bytes, CMTimeRangeMake(CMSampleBufferGetOutputPresentationTimeStamp(sample), CMSampleBufferGetDuration(sample)), _finchOutput.track.timeRange.start, &failed);
+            group = AVFWebVTTGroup(bytes, [self _finchStylesOf:format], CMTimeRangeMake(CMSampleBufferGetOutputPresentationTimeStamp(sample), CMSampleBufferGetDuration(sample)), _finchOutput.track.timeRange.start, &failed);
         CFRelease(sample);
         if (failed)
             [_finchOutput._finchReader _finchFailWithError:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12891 userInfo:nil])];

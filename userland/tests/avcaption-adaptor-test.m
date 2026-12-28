@@ -503,6 +503,8 @@ cue(NSString *identifier, NSString *settings, NSString *payload)
     return box("vttc", joined(parts));
 }
 
+static NSString *header = @"WEBVTT";
+
 /* Samples of a second each. */
 static void
 read_cues(NSString *name, NSArray<NSData *> *samples)
@@ -511,7 +513,7 @@ read_cues(NSString *name, NSArray<NSData *> *samples)
         printf("== WebVTT %s\n", name.UTF8String);
         NSURL *url = new_file(@"v.mp4");
         CMFormatDescriptionRef format = NULL;
-        NSDictionary *atoms = @{@"SampleDescriptionExtensionAtoms" : @{@"vttC" : [@"WEBVTT" dataUsingEncoding:NSUTF8StringEncoding]}};
+        NSDictionary *atoms = @{@"SampleDescriptionExtensionAtoms" : @{@"vttC" : [header dataUsingEncoding:NSUTF8StringEncoding]}};
         CMFormatDescriptionCreate(NULL, kCMMediaType_Text, kCMSubtitleFormatType_WebVTT, (__bridge CFDictionaryRef)atoms, &format);
         AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:NULL];
         AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeText outputSettings:nil sourceFormatHint:format];
@@ -569,6 +571,265 @@ test_webvtt(void)
     read_cues(@"one twice", @[ cue(@"1", nil, @"abc"), cue(@"1", nil, @"abc"), nothing ]);
     read_cues(@"overlapping", @[ cue(@"1", nil, @"abc"), joined(@[ cue(@"1", nil, @"abc"), cue(@"2", nil, @"def") ]), cue(@"2", nil, @"def"), nothing ]);
     read_cues(@"an empty sample", @[ cue(nil, nil, @"a"), NSData.data, cue(nil, nil, @"b") ]);
+}
+
+/* Style sheets in the file's header, and a cue's text: what each character looks like. (macOS doesn't take
+ * lines that end in CR LF, nor beige for what it is.) */
+static NSString *const sheets[][2] = {
+    {@"::cue { color: red; }", @"ab<b>c</b>"},
+    {@"::cue{color:red}", @"ab"},
+    {@"::cue { color: #0f0 }", @"ab"},
+    {@"::cue { color: #00ff7f }", @"ab"},
+    {@"::cue { color: #00ff7f80 }", @"ab"},
+    {@"::cue { color: rgb(255,0,127) }", @"ab"},
+    {@"::cue { color: rgba(255,0,0,0.5) }", @"ab"},
+    {@"::cue { color: rgb(100%,0%,50%) }", @"ab"},
+    {@"::cue { color: hsl(120,100%,50%) }", @"ab"},
+    {@"::cue { color: papayawhip }", @"ab"},
+    {@"::cue { color: green }", @"ab"},
+    {@"::cue { color: RED }", @"ab"},
+    {@"::cue { COLOR: red }", @"ab"},
+    {@"::cue { color: transparent }", @"ab"},
+    {@"::cue { background-color: blue }", @"ab"},
+    {@"::cue { background: blue }", @"ab"},
+    {@"::cue { background: url(x) blue }", @"ab"},
+    {@"::cue { font-weight: bold }", @"ab"},
+    {@"::cue { font-weight: 700 }", @"ab"},
+    {@"::cue { font-weight: 600 }", @"ab"},
+    {@"::cue { font-weight: normal }", @"<b>ab</b>"},
+    {@"::cue { font-style: italic }", @"ab"},
+    {@"::cue { font-style: oblique }", @"ab"},
+    {@"::cue { text-decoration: underline }", @"ab"},
+    {@"::cue { text-decoration: line-through }", @"ab"},
+    {@"::cue { text-decoration-line: underline }", @"ab"},
+    {@"::cue { font: italic bold 12px serif }", @"ab"},
+    {@"::cue { color: red !important; color: blue }", @"ab"},
+    {@"::cue { color: red; color: blue }", @"ab"},
+    {@"::cue { color: red } ::cue { color: blue }", @"ab"},
+    {@"::cue { color: red }\n::cue { background-color: blue }", @"ab"},
+    {@"::cue { color: red;; background-color: blue }", @"ab"},
+    {@"::cue { bogus; color: red }", @"ab"},
+    {@"::cue { bogus: 1; color: red }", @"ab"},
+    {@"::cue { color: bogus }", @"ab"},
+    {@"/* c */ ::cue { /* d */ color: red /* e */ }", @"ab"},
+    {@"::cue(b) { color: red }", @"a<b>b</b>c"},
+    {@"::cue(i) { color: red }", @"a<i>b</i>c"},
+    {@"::cue(u) { color: red }", @"a<u>b</u>c"},
+    {@"::cue(c) { color: red }", @"a<c>b</c>c"},
+    {@"::cue(v) { color: red }", @"a<v Fred>b</v>c"},
+    {@"::cue(v[voice=\"Fred\"]) { color: red }", @"a<v Fred>b</v>c<v Joe>d</v>"},
+    {@"::cue(v[voice=Fred]) { color: red }", @"a<v Fred>b</v>c"},
+    {@"::cue([voice=\"Fred\"]) { color: red }", @"a<v Fred>b</v>c"},
+    {@"::cue(lang) { color: red }", @"a<lang en>b</lang>c"},
+    {@"::cue([lang=\"en\"]) { color: red }", @"a<lang en>b</lang>c"},
+    {@"::cue(:lang(en)) { color: red }", @"a<lang en>b</lang>c"},
+    {@"::cue(ruby) { color: red }", @"a<ruby>b<rt>x</rt></ruby>c"},
+    {@"::cue(rt) { color: red }", @"a<ruby>b<rt>x</rt></ruby>c"},
+    {@"::cue(.x) { color: red }", @"a<c.x>b</c>c<b.x>d</b>"},
+    {@"::cue(c.x) { color: red }", @"a<c.x>b</c>c<b.x>d</b>"},
+    {@"::cue(.x.y) { color: red }", @"a<c.x>b</c>c<b.y.x>d</b>"},
+    {@"::cue(#one) { color: red }", @"ab"},
+    {@"::cue(#two) { color: red }", @"ab"},
+    {@"::cue(b, i) { color: red }", @"a<b>b</b>c<i>d</i>"},
+    {@"::cue(b), ::cue(i) { color: red }", @"a<b>b</b>c<i>d</i>"},
+    {@"::cue(b i) { color: red }", @"a<b>b<i>d</i></b>c<i>e</i>"},
+    {@"::cue(b > i) { color: red }", @"a<b>b<i>d</i></b>c<i>e</i>"},
+    {@"::cue(*) { color: red }", @"a<b>b</b>c"},
+    {@"::cue(B) { color: red }", @"a<b>b</b>c"},
+    {@"::cue( b ) { color: red }", @"a<b>b</b>c"},
+    {@"::cue() { color: red }", @"a<b>b</b>c"},
+    {@"::cue(b) { color: red } ::cue(.x) { color: blue }", @"<b.x>ab</b>"},
+    {@"::cue(.x) { color: blue } ::cue(b) { color: red }", @"<b.x>ab</b>"},
+    {@"::cue(b) { color: red } ::cue(i) { color: blue }", @"<b>a<i>b</i></b><i>c<b>d</b></i>"},
+    {@"::cue(b) { font-weight: normal }", @"a<b>b</b>"},
+    {@"::cue(b) { font-style: italic }", @"a<b>b</b>"},
+    {@"::cue(.red) { color: blue }", @"a<c.red>b</c>"},
+    {@"::cue { color: blue }", @"a<c.red>b</c>"},
+    {@"::cue(c) { color: blue }", @"a<c.red>b</c>"},
+    {@"video::cue { color: red }", @"ab"},
+    {@"*::cue { color: red }", @"ab"},
+    {@"p { color: red }", @"ab"},
+    {@"::cue-region { color: red }", @"ab"},
+    {@"::cue(b)::x { color: red }", @"<b>ab</b>"},
+    {@"@import \"x\"; ::cue { color: red }", @"ab"},
+    {@"::cue { color: red", @"ab"},
+    {@"::cue { text-align: left }", @"ab"},
+    {@"::cue { opacity: 0.5 }", @"ab"},
+    {@"::cue { visibility: hidden }", @"ab"},
+    {@"::cue { line-height: 2; white-space: pre }", @"ab"},
+    {@"::cue { text-shadow: 1px 1px red; outline: 1px red }", @"ab"},
+    {@"::cue { text-combine-upright: all }", @"ab"},
+    {@"::cue { font-size: 200%; font-family: serif }", @"ab"},
+    {@"WEBVTT\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red }\n\nSTYLE\n::cue(b) { color: blue }\n", @"a<b>b</b>"},
+    {@"WEBVTT\n\nSTYLE\n\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nNOTE x\n\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT - title\nx: y\n\nSTYLE \n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE x\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nstyle\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nREGION\nid:a\n\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue {\n color: red;\n background-color: rgba(0,0,0,0.5);\n}\n::cue(b) {\n color: blue;\n}\n", @"a<b>b</b>"},
+    {@"::cue { color: red !important }", @"ab"},
+    {@"::cue(b) { background-color: blue }", @"a<b>b</b>"},
+    {@"::cue(b) { background: blue }", @"a<b>b</b>"},
+    {@"::cue(.x) { background-color: rgba(0,0,255,0.5) }", @"a<c.x>b</c>"},
+    {@"::cue(.x) { background-color: lime; color: red }", @"a<c.x>b</c>"},
+    {@"::cue(.bg_red) { background-color: lime }", @"a<c.bg_red>b</c>"},
+    {@"::cue(b) { color: red } ::cue(b) { color: blue; font-style: italic }", @"a<b>b</b>"},
+    {@"::cue(b) { color: red }\n::cue(b) { font-style: italic }", @"a<b>b</b>"},
+    {@"::cue { font-weight: normal }", @"ab"},
+    {@"::cue { font-style: normal }", @"ab<i>c</i>"},
+    {@"::cue { font-weight: bolder }", @"ab"},
+    {@"::cue { font-weight: lighter }", @"ab"},
+    {@"::cue { font-weight: BOLD }", @"ab"},
+    {@"::cue(i) { font-style: normal }", @"ab<i>c</i>"},
+    {@"::cue(u) { text-decoration: none }", @"ab<u>c</u>"},
+    {@"::cue { text-decoration: none }", @"ab"},
+    {@"::cue { text-decoration: overline }", @"ab"},
+    {@"::cue { text-decoration: underline overline }", @"ab"},
+    {@"::cue(b) { text-decoration: underline }", @"a<b>b</b>"},
+    {@"::cue(b) { color: red }", @"<b>a<c.lime>b</c></b><c.lime>c<b>d</b></c>"},
+    {@"::cue(.x) { color: red }", @"<b>a<c.x>b</c></b><c.x>c<b>d</b></c>"},
+    {@"::cue(.x) { color: red } ::cue(b) { color: blue }", @"<b>a<c.x>b</c></b><c.x>c<b>d</b></c>"},
+    {@"::cue(.x) { color: red } ::cue(.y) { color: blue }", @"<c.x.y>a</c><c.y.x>b</c><c.x><c.y>c</c></c>"},
+    {@"::cue(.X) { color: red }", @"<c.x>a</c>"},
+    {@"::cue(:lang(en)) { color: red }", @"a<lang en-US>b</lang>c<lang fr>d</lang>"},
+    {@"::cue(:lang(en-US)) { color: red }", @"a<lang en-US>b</lang>c<lang en>d</lang>"},
+    {@"::cue(:lang(EN)) { color: red }", @"a<lang en>b</lang>c"},
+    {@"::cue(:lang(\"en\")) { color: red }", @"a<lang en>b</lang>c"},
+    {@"::cue(:past) { color: red }", @"a<00:00:01.000>b"},
+    {@"::cue(:future) { color: red }", @"a<00:00:01.000>b"},
+    {@"::cue(v) { color: red }", @"a<v.loud Fred>b</v>c<v>d</v>"},
+    {@"::cue(.loud) { color: red }", @"a<v.loud Fred>b</v>c"},
+    {@"::cue(.x) { color: red }", @"a<i.x>b</i><u.x>c</u><lang.x en>d</lang><v.x F>e</v>"},
+    {@"::cue(b){color:red}", @"a<b.z>b</b>"},
+    {@"::cue { color:red } junk ::cue(b) { color: blue }", @"a<b>b</b>"},
+    {@"junk ::cue { color:red }", @"a"},
+    {@"::cue { color:red }}  ::cue(b) { color: blue }", @"a<b>b</b>"},
+    {@"::cue { color: { red } } ::cue(b) { color: blue }", @"a<b>b</b>"},
+    {@"::cue { color red; font-style: italic }", @"ab"},
+    {@"::cue { font-style: italic; color red }", @"ab"},
+    {@"::cue { font-style: italic; color red; font-weight: bold }", @"ab"},
+    {@"::cue { : red; font-style: italic }", @"ab"},
+    {@"::cue { color: ; font-style: italic }", @"ab"},
+    {@"::cue { color: rgb( 255 , 0 , 0 ) }", @"ab"},
+    {@"::cue { color: rgb(255 0 0) }", @"ab"},
+    {@"::cue { color: rgb(300,-1,0) }", @"ab"},
+    {@"::cue { color: rgb(255,0,0,0.5) }", @"ab"},
+    {@"::cue { color: rgba(255,0,0) }", @"ab"},
+    {@"::cue { color: rgba(255,0,0,50%) }", @"ab"},
+    {@"::cue { color: rgba(255,0,0,2) }", @"ab"},
+    {@"::cue { color: RGB(255,0,0) }", @"ab"},
+    {@"::cue { color: rgb(1.5,2.7,100) }", @"ab"},
+    {@"::cue { color: #00FF7F }", @"ab"},
+    {@"::cue { color: #00ff7 }", @"ab"},
+    {@"::cue { color: #00ff7g }", @"ab"},
+    {@"::cue { color: 00ff7f }", @"ab"},
+    {@"::cue { color: \"red\" }", @"ab"},
+    {@"::cue { color: red blue }", @"ab"},
+    {@"::cue { color: grey }", @"ab"},
+    {@"::cue { color: gray }", @"ab"},
+    {@"::cue { color: rebeccapurple }", @"ab"},
+    {@"::cue { color: orange }", @"ab"},
+    {@"::cue { color: currentcolor }", @"ab"},
+    {@"::cue\n{\ncolor\n:\nred\n}", @"ab"},
+    {@"::cue /* x */ { color: red }", @"ab"},
+    {@"::cue { color: /* x */ red }", @"ab"},
+    {@"::cue(/**/b) { color: red }", @"<b>ab</b>"},
+    {@":cue { color: red }", @"ab"},
+    {@"::CUE { color: red }", @"ab"},
+    {@"::cue (b) { color: red }", @"<b>ab</b>"},
+    {@":: cue { color: red }", @"ab"},
+    {@"WEBVTT\n\n STYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\t\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nNOTE\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nREGION\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red;\n\nfont-style: italic }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red }\n\nSTYLE\n::cue { color: blue; font-style: italic }\n", @"ab"},
+    {@"WEBVTT STYLE\n::cue { color: red }\n", @"ab"},
+    {@"STYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nx\n00:00.000 --> 00:01.000\nabc\n\nSTYLE\n::cue { color: red }\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red } -->\n", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red }", @"ab"},
+    {@"WEBVTT\n\nSTYLE\n::cue { color: red }::cue(b) { color:blue }::cue(i){color:lime}", @"a<b>b</b><i>c</i>"},
+    {@"::cue( b) { color: red }", @"<b>ab</b>"},
+    {@"::cue(b ) { color: red }", @"<b>ab</b>"},
+    {@"::cue { color red } ::cue(b) { color: blue }", @"a<b>b</b>"},
+    {@"::cue(.x) { color: blue }", @"<b.red>a</b><v.red F>b</v><lang.bg_red en>c</lang><i.x>d</i>"},
+    {@"::cue(.x) { color: blue }", @"<c.x.red>a</c><c.red.x>b</c>"},
+    {@"::cue { color: rgb( 1 , 2 , 3 ) }", @"a"},
+    {@"::cue { color: rgb (1,2,3) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,.5) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,1) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,1.0) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,0) }", @"a"},
+    {@"::cue { color: rgba( 1 , 2 , 3 , 0.25 ) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,-0.5) }", @"a"},
+    {@"::cue { color: rgba(1,2,3,1e-1) }", @"a"},
+    {@"::cue { color: rgb(1,2,) }", @"a"},
+    {@"::cue { color: rgb(1,2,3 }", @"a"},
+    {@"::cue { color: rgb(+1,02,3) }", @"a"},
+    {@"::cue { color: #123456 ; }", @"a"},
+    {@"::cue { color: # 123456 }", @"a"},
+    {@"::cue { font-weight : bold }", @"a"},
+    {@"::cue { font-weight: \"bold\" }", @"a"},
+    {@"::cue { color: red; color: bogus }", @"a"},
+    {@"::cue(b) { color: bogus }::cue(b) { color: red }", @"<b>a</b>"},
+    {@"::cue{}::cue(b){color:red}", @"<b>a</b>"},
+    {@"::cue(.a-b_1) { color: red }", @"<c.a-b_1>a</c>"},
+    {@"::cue(.é) { color: red }", @"<c.é>a</c>"},
+    {@"::cue(.) { color: red }", @"<c>a</c>"},
+    {@"::cue(c) { color: red }", @"<c>a</c>"},
+    {@"::cue(:lang()) { color: red }", @"<lang>a</lang>"},
+    {@"::cue(:lang( en )) { color: red }", @"<lang en>a</lang>"},
+    {@"::cue(.x) { font-weight: bold; font-style: italic; text-decoration: underline }", @"<c.x>a</c>b"},
+    {@"::cue(.x) { font-weight: normal }", @"<b><c.x>b</c></b>"},
+    {@"::cue(b) { text-combine-upright: digits 2 }", @"a<b>12</b>"},
+    {@"::cue { text-combine-upright: digits }", @"12"},
+    {@"::cue { text-decoration: UNDERLINE }", @"a"},
+    {@"::cue { color: red; } /* x", @"a"},
+    {@"::cue { /* ; color: red */ font-style: italic }", @"a"},
+    {@"/* ::cue { color: red } */ ::cue { font-style: italic }", @"a"},
+    {@"::cue { color: re/**/d }", @"a"},
+    {@"::cue { color: red } <!-- x --> ::cue(b) { color: blue }", @"<b>a</b>"},
+    {@"::cue { color: red\\;blue }", @"a"},
+    {@"::cue { font-family: \"a;b\"; color: red }", @"a"},
+    {@"::cue { font-family: \"a}b\"; color: red }", @"a"},
+    {@"::cue { a: b: c; color: red }", @"a"},
+    {@"::cue { color: { red }; font-style: italic }", @"a"},
+    {@"WEBVTT\n\nSTYLE\t\n::cue{color:red}\n", @"ab"},
+    {@"::cue{}", @"a<lang.red en>b</lang><i.red>c</i><u.red>d</u><ruby.red>e<rt>f</rt></ruby><lang.bg_red en>g</lang><b.bg_red>h</b><v.bg_red x>i</v><i.bg_red>j</i><x.red>k</x>"},
+    {@"::cue(){color:red}", @"a<b>b</b>c<c>d</c><c.>e</c><c.x>f</c><lang>g</lang><lang en>h</lang>"},
+};
+static const char named[] =
+    "aliceblue antiquewhite aqua aquamarine azure bisque black blanchedalmond blue blueviolet brown burlywood cadetblue "
+    "chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen "
+    "darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue "
+    "darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick "
+    "floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink "
+    "indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan "
+    "lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray "
+    "lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid "
+    "mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream "
+    "mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+    "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue "
+    "saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen "
+    "steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen";
+
+static void
+test_styles(void)
+{
+    for (size_t i = 0; i < sizeof sheets / sizeof *sheets; i++) {
+        NSString *sheet = sheets[i][0];
+        header = [sheet hasPrefix:@"WEBVTT"] || [sheet hasPrefix:@"STYLE"] ? sheet : [NSString stringWithFormat:@"WEBVTT\n\nSTYLE\n%@\n", sheet];
+        read_cues([NSString stringWithFormat:@"%@ | %@", sheet, sheets[i][1]], @[ cue(@"one", nil, sheets[i][1]) ]);
+    }
+    for (NSString *name in [@(named) componentsSeparatedByString:@" "]) {
+        header = [NSString stringWithFormat:@"WEBVTT\n\nSTYLE\n::cue { color: %@ }\n", name];
+        read_cues(name, @[ cue(nil, nil, @"a") ]);
+    }
+    header = @"WEBVTT";
 }
 
 #pragma mark What is refused
@@ -643,6 +904,7 @@ main(void)
         test_files();
         test_reading();
         test_webvtt();
+        test_styles();
         [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];
     }
     return 0;

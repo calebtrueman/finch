@@ -27,8 +27,9 @@ enum { AVFCaptionFrame = 1001, AVFCaptionScale = 30000 };
 - (NSArray<AVCaptionGroup *> *)groupsFrom:(CMTime)start to:(CMTime)end;
 @end
 
-/* The caption groups of a WebVTT sample. */
-AVCaptionGroup *AVFWebVTTGroup(NSData *sample, CMTimeRange range, CMTime start, BOOL *failed);
+/* The caption groups of a WebVTT sample, with the styles of its file's header. */
+NSDictionary *AVFWebVTTStyles(NSString *header);
+AVCaptionGroup *AVFWebVTTGroup(NSData *sample, NSDictionary *styles, CMTimeRange range, CMTime start, BOOL *failed);
 
 /* A Scenarist file: the movie it is read as, and the line for a run of data. */
 @interface AVFMovie (Scenarist)

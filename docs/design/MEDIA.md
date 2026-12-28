@@ -683,15 +683,19 @@ has around them: caption receivers and providers, and the looks of a caption at 
 - **Reading** takes every kind of code into groups, from movies and from Scenarist files, which open
   as assets with a track for each channel.
 - **WebVTT** samples (`AVFWebVTT.m`) are read with their settings, tags, colour classes, ruby and entities.
+- **Style sheets** in the header of a WebVTT file (`STYLE`, in the format description's `vttC` box) apply as on
+  macOS: `color`, `font-weight`, `font-style`, `text-decoration` and `text-combine-upright`, for `::cue`, one of
+  the tags `b`, `i`, `u` and `v`, `:lang()` or one class of `<c>`. Of several rules for the same, the first that says
+  something counts. Backgrounds, `rgb()` in percent, short hexadecimal colours and other selectors do nothing.
 - `AVCaption`, `AVCaptionRegion` and `AVCaptionGroup` refuse what macOS's do, with its words. A look
   for characters beyond the text is ignored whole.
 - Tracks that are neither sound nor pictures take the timescale of their first sample, 600 at least.
 
 Differences: a caption followed by a group that touches it is written with the group (macOS loses
 both); vertical WebVTT has a writing mode (macOS raises when it is asked). A movie whose closed
-captions are cut by the session at the start has another `nominalFrameRate`. Open: `STYLE` blocks of
-WebVTT (macOS applies `::cue` colours), writing iTunes Timed Text, and WebVTT from captions (macOS
+captions are cut by the session at the start has another `nominalFrameRate`. Style sheets with CR LF at the
+end of lines are taken too, and `beige` is beige (macOS's has almost no blue). Open: writing iTunes Timed Text, and WebVTT from captions (macOS
 fails to write that too).
 
-`avcaption-adaptor-test` (4785 lines) compares both, with 154 Scenarist files; the Swift side is in
+`avcaption-adaptor-test` (7615 lines) compares both, with 154 Scenarist files; the Swift side is in
 `avfoundation-async-test` and `avfoundation-overlay-test`.

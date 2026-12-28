@@ -516,6 +516,39 @@ is_text(CMMediaType media)
     return media == kCMMediaType_Text || media == kCMMediaType_Subtitle;
 }
 
+static CFComparisonResult
+in_order(const void *a, const void *b, void *context)
+{
+    (void)context;
+    return CFStringCompare(a, b, 0);
+}
+
+/* The boxes at the end of an entry, by name. */
+static void
+put_atoms(Out *o, CFDictionaryRef atoms)
+{
+    CFIndex n = atoms ? CFDictionaryGetCount(atoms) : 0;
+    const void **keys = calloc((size_t)n + 1, sizeof *keys);
+    if (n)
+        CFDictionaryGetKeysAndValues(atoms, keys, NULL);
+    CFMutableArrayRef sorted = CFArrayCreateMutable(NULL, 0, NULL);
+    for (CFIndex i = 0; i < n; i++)
+        CFArrayAppendValue(sorted, keys[i]);
+    CFArraySortValues(sorted, CFRangeMake(0, n), in_order, NULL);
+    for (CFIndex i = 0; i < n; i++) {
+        CFStringRef key = CFArrayGetValueAtIndex(sorted, i);
+        CFDataRef data = typed(CFDictionaryGetValue(atoms, key), CFDataGetTypeID());
+        UInt8 type[5];
+        if (!data || !CFStringGetCString(key, (char *)type, sizeof type, kCFStringEncodingMacRoman) || strlen((char *)type) != 4)
+            continue;
+        size_t box = begin(o, get32(type));
+        put(o, CFDataGetBytePtr(data), (size_t)CFDataGetLength(data));
+        end(o, box);
+    }
+    CFRelease(sorted);
+    free(keys);
+}
+
 OSStatus
 CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(CFAllocatorRef allocator, CMTextFormatDescriptionRef textFormatDescription,
                                                                  CMTextDescriptionFlavor flavor, CMBlockBufferRef *blockBufferOut)
@@ -527,6 +560,9 @@ CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(CFAllocatorRef 
     if (!is_text(CMFormatDescriptionGetMediaType(textFormatDescription)))
         return NotOurs;
     FourCharCode format = CMFormatDescriptionGetMediaSubType(textFormatDescription);
+    OSStatus missing = CMFormatDescriptionGetExtensions(textFormatDescription) ? kCMFormatDescriptionBridgeError_InvalidFormatDescription : NotOurs;
+    if (format != kCMTextFormatType_QTText && format != kCMTextFormatType_3GText && format != kCMSubtitleFormatType_WebVTT)
+        return missing;
     size_t count;
     const struct Field *fields = fields_of(format, &count);
     CFDictionaryRef style = typed(CMFormatDescriptionGetExtension(textFormatDescription, kCMTextFormatDescriptionExtension_DefaultStyle), CFDictionaryGetTypeID());
@@ -550,7 +586,7 @@ CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(CFAllocatorRef 
             value = CFDictionaryGetValue(from, *f->key);
         int64_t v = 0;
         if (!whole(value, &v))
-            e = NotOurs;
+            e = missing;
         put_int(&o, v, f->bytes);
     }
     if (format == kCMTextFormatType_QTText) {
@@ -581,6 +617,8 @@ CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(CFAllocatorRef 
             free(keys);
         }
     }
+    if (format != kCMTextFormatType_QTText)
+        put_atoms(&o, typed(CMFormatDescriptionGetExtension(textFormatDescription, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms), CFDictionaryGetTypeID()));
     end(&o, entry);
     return give(allocator, &o, e, blockBufferOut);
 }
@@ -624,6 +662,8 @@ read_text(CFAllocatorRef allocator, const uint8_t *data, size_t size, CMMediaTyp
         return kCMFormatDescriptionBridgeError_InvalidParameter;
     *out = NULL;
     FourCharCode format = size < Header ? 0 : get32(data + 4);
+    if (size >= Header && format != kCMTextFormatType_QTText && format != kCMTextFormatType_3GText && format != kCMSubtitleFormatType_WebVTT)
+        return format == 'stpp' ? Bad : kCMFormatDescriptionBridgeError_UnsupportedSampleDescriptionFlavor;
     size_t count, at = Header;
     const struct Field *fields = fields_of(format, &count);
     if (size < Header + fields_size(format))
@@ -643,14 +683,21 @@ read_text(CFAllocatorRef allocator, const uint8_t *data, size_t size, CMMediaTyp
             e = Bad;
         else
             set(extensions, kCMTextFormatDescriptionExtension_DefaultFontName, CFStringCreateWithBytes(NULL, data + at + 1, data[at], kCFStringEncodingMacRoman, false));
-    } else if (format == kCMTextFormatType_3GText) {
+    } else {
         const UInt8 *p = data + at, *b;
         uint32_t type;
         size_t n;
         bool bad = false; /* (fonts that don't fit are left out) */
         while (next_box(&p, data + size, &type, &b, &n, &bad))
-            if (type == 'ftab')
+            if (type == 'ftab' && format == kCMTextFormatType_3GText)
                 set(extensions, kCMTextFormatDescriptionExtension_FontTable, read_fonts(b, n));
+            else if (type && n) {
+                CFMutableDictionaryRef atoms = inner(extensions, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+                CFStringRef key = CFStringCreateWithBytes(NULL, (UInt8[]){type >> 24, type >> 16 & 255, type >> 8 & 255, type & 255}, 4, kCFStringEncodingMacRoman, false);
+                if (!CFDictionaryContainsKey(atoms, key)) /* (the first of a kind) */
+                    set(atoms, key, CFDataCreate(NULL, b, (CFIndex)n));
+                CFRelease(key);
+            }
     }
     if (!e)
         e = CMFormatDescriptionCreate(allocator, media, format, extensions, out);

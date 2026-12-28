@@ -324,6 +324,32 @@ main(void)
     f = NULL;
     CMFormatDescriptionCreate(NULL, kCMMediaType_Subtitle, 'wvtt', NULL, &f);
     there(&text, f, "WebVTT");
+    /* (boxes after the entry, and kinds of text that aren't known) */
+#define ENTRY(size, type) "\0\0\0" size type "\0\0\0\0\0\0\0\1"
+    static const struct { const char *name, *data; size_t size; } entries[] = {
+        {"WebVTT's header", ENTRY("\x2f", "wvtt") "\0\0\0\x0evttCWEBVTT" "\0\0\0\x09vlabx" "\0\0\0\x08zzzz", 47},
+        {"two headers", ENTRY("\x22", "wvtt") "\0\0\0\x09vttCa" "\0\0\0\x09vttCb", 34},
+        {"a box too long", ENTRY("\x21", "wvtt") "\0\0\0\x09vttCa" "\0\0\0\x40zzzz", 33},
+        {"not a box", ENTRY("\x12", "wvtt") "ab", 18},
+        {"another kind", ENTRY("\x19", "sbtt") "\0\0\0\x09vttCa", 25},
+    };
+    for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
+        f = NULL;
+        s = CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData(NULL, (const uint8_t *)entries[i].data, entries[i].size, NULL, kCMMediaType_Text, &f);
+        printf("%s: %d ", entries[i].name, (int)s);
+        if (f)
+            print_extensions(f);
+        printf("\n");
+        if (f)
+            CFRelease(f);
+    }
+    f = NULL;
+    CMFormatDescriptionCreate(NULL, kCMMediaType_Text, 'wvtt', D(CFSTR("SampleDescriptionExtensionAtoms"),
+        D(CFSTR("vttC"), CFDataCreate(NULL, (const UInt8 *)"WEBVTT", 6))), &f);
+    there(&text, f, "WebVTT with its header");
+    f = NULL;
+    CMFormatDescriptionCreate(NULL, kCMMediaType_Text, 'zzzz', NULL, &f);
+    there(&text, f, "unknown text");
 
     /* captions */
     static const FourCharCode captions[] = {kCMClosedCaptionFormatType_CEA608, kCMClosedCaptionFormatType_CEA708, kCMClosedCaptionFormatType_ATSC, 'zzzz'};
