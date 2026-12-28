@@ -21,6 +21,7 @@
 #include <netinet/in.h>
 #include <nghttp2/nghttp2.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -58,6 +59,7 @@ static SSL_CTX *context;
 static int listener = -1;
 static atomic_int connections, refused;
 static int offer_h2;
+static const char *root_file;
 static const char *_Atomic altSvc;
 
 static int alpn(SSL *ssl, const unsigned char **out, unsigned char *outLength, const unsigned char *in, unsigned int inLength, void *arg)
@@ -353,34 +355,56 @@ static void *listen_loop(void *unused)
     }
 }
 
-static int make_context(void)
+static X509 *make_certificate(EVP_PKEY *key, const char *name, X509 *issuer, EVP_PKEY *issuer_key, int authority)
 {
-    EVP_PKEY *key = EVP_RSA_gen(2048);
     X509 *certificate = X509_new();
-    if (!key || !certificate) return 0;
     X509_set_version(certificate, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(certificate), 1);
+    ASN1_INTEGER_set(X509_get_serialNumber(certificate), issuer ? 2 : 1);
     X509_gmtime_adj(X509_getm_notBefore(certificate), -60);
     X509_gmtime_adj(X509_getm_notAfter(certificate), 3600);
     X509_set_pubkey(certificate, key);
-    X509_NAME *name = X509_get_subject_name(certificate);
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const unsigned char *)"localhost", -1, -1, 0);
-    X509_set_issuer_name(certificate, name);
-    const struct { int nid; const char *value; } extensions[] = {
-        {NID_subject_alt_name, "DNS:localhost"}, {NID_basic_constraints, "critical,CA:FALSE"}, {NID_ext_key_usage, "serverAuth"}};
-    for (int i = 0; i < 3; ++i) {
-        X509_EXTENSION *extension = X509V3_EXT_conf_nid(NULL, NULL, extensions[i].nid, extensions[i].value);
+    X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate), "CN", MBSTRING_ASC, (const unsigned char *)name, -1, -1, 0);
+    X509_set_issuer_name(certificate, X509_get_subject_name(issuer ? issuer : certificate));
+    const struct { int nid; const char *value; } server[] = {
+        {NID_subject_alt_name, "DNS:localhost"}, {NID_basic_constraints, "critical,CA:FALSE"}, {NID_ext_key_usage, "serverAuth"}},
+        root[] = {{NID_basic_constraints, "critical,CA:TRUE"}, {NID_key_usage, "critical,keyCertSign"}};
+    for (int i = 0; i < (authority ? 2 : 3); ++i) {
+        X509_EXTENSION *extension = X509V3_EXT_conf_nid(NULL, NULL, authority ? root[i].nid : server[i].nid, authority ? root[i].value : server[i].value);
         X509_add_ext(certificate, extension, -1);
         X509_EXTENSION_free(extension);
     }
+    if (X509_sign(certificate, issuer_key, EVP_sha256()) <= 0) {
+        X509_free(certificate);
+        return NULL;
+    }
+    return certificate;
+}
+
+static int make_context(void)
+{
+    EVP_PKEY *key = EVP_RSA_gen(2048), *root_key = root_file ? EVP_RSA_gen(2048) : NULL;
+    if (!key || (root_file && !root_key)) return 0;
+    X509 *root = NULL;
+    if (root_file) {
+        root = make_certificate(root_key, "Finch Test Web Root", NULL, root_key, 1);
+        FILE *f = fopen(root_file, "a");
+        int written = root && f && PEM_write_X509(f, root);
+        if (f && fclose(f)) written = 0;
+        if (!written) return 0;
+    }
+    X509 *certificate = make_certificate(key, "localhost", root, root ? root_key : key, 0);
     context = SSL_CTX_new(TLS_server_method());
-    int ok = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(context, certificate) == 1 &&
-             SSL_CTX_use_PrivateKey(context, key) == 1;
+    int ok = certificate && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
     SSL_CTX_set_alpn_select_cb(context, alpn, NULL);
     X509_free(certificate);
+    X509_free(root);
     EVP_PKEY_free(key);
+    EVP_PKEY_free(root_key);
     return ok;
 }
+
+/* Before the server starts: its certificate comes from a root of its own, which is added to this file (PEM). */
+void http2_test_server_add_root(const char *file) { root_file = file; }
 
 /* The port, or -1. */
 int http2_test_server_start(void)

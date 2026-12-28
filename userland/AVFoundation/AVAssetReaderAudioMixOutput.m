@@ -6,6 +6,11 @@
  */
 #import "AVFTimeline.h"
 #import <AVFoundation/AVAssetReaderOutput.h>
+#include "../MediaToolbox/MTAudioProcessingTapInternal.h"
+
+/* Frames a tap is asked for at a time, and at most (macOS's numbers). */
+#define TAP_FRAMES 512
+#define TAP_MOST 4096
 
 @interface AVAssetReaderOutput (FinchAudioMixOutput)
 - (void)_finchStartWithReader:(AVAssetReader *)reader movie:(AVFMovie *)movie range:(CMTimeRange)range;
@@ -91,8 +96,74 @@
     _finchPitchAlgorithm = [algorithm copy];
 }
 
+/* The tap a track's sound goes through, if any. */
+- (MTAudioProcessingTapRef)_finchTapOfTrack:(AVAssetTrack *)track
+{
+    for (AVAudioMixInputParameters *p in _finchAudioMix.inputParameters)
+        if (p.trackID == track.trackID)
+            return p.audioTapProcessor;
+    return NULL;
+}
+
+- (void)_finchLetGoOfTaps
+{
+    for (AVAudioMixInputParameters *p in _finchAudioMix.inputParameters)
+        if (p.audioTapProcessor)
+            _MTFinchTapUnprepare(p.audioTapProcessor, (__bridge void *)self);
+}
+
+/* A track's next frames as its tap makes them of what the track has: a tap may take more or fewer. */
+- (UInt32)_finchRead:(AVFAudioTimeline *)sound through:(MTAudioProcessingTapRef)tap into:(float *)frames max:(UInt32)max at:(CMTime)time
+{
+    const UInt32 channels = _finchFormat.mChannelsPerFrame;
+    const int32_t rate = (int32_t)_finchFormat.mSampleRate;
+    NSMutableData *space = [NSMutableData dataWithLength:(TAP_MOST + 2 * TAP_FRAMES) * 4 * channels];
+    float *taken = space.mutableBytes, *ahead = taken + TAP_MOST * channels, *made = ahead + TAP_FRAMES * channels;
+    float *split[channels];
+    for (UInt32 c = 0; c < channels; c++)
+        split[c] = made + c * TAP_FRAMES;
+    UInt32 done = 0;
+    __block int64_t used = 0;
+    while (done < max) {
+        /* (read ahead, to ask for no more than there is) */
+        __block UInt32 left = [sound read:ahead max:MIN(max - done, TAP_FRAMES) stopsAtGaps:NO];
+        __block const float *next = ahead;
+        if (!left)
+            break;
+        CMItemCount got = _MTFinchTapProcess(tap, (__bridge void *)self, left, split, ^CMItemCount(CMItemCount count, float *const *out, CMTime *start) {
+            *start = CMTimeAdd(time, CMTimeMake(used, rate));
+            CMItemCount given = 0;
+            while (given < count) {
+                if (!left) {
+                    left = [sound read:taken max:(UInt32)MIN(count - given, TAP_MOST) stopsAtGaps:NO];
+                    next = taken;
+                    if (!left)
+                        break;
+                }
+                UInt32 n = (UInt32)MIN((CMItemCount)left, count - given);
+                for (UInt32 i = 0; i < n; i++)
+                    for (UInt32 c = 0; c < channels; c++)
+                        out[c][given + i] = next[i * channels + c];
+                next += n * channels;
+                left -= n;
+                given += n;
+            }
+            used += given;
+            return given;
+        });
+        if (!got)
+            break;
+        for (CMItemCount i = 0; i < got; i++)
+            for (UInt32 c = 0; c < channels; c++)
+                frames[(done + i) * channels + c] = split[c][i];
+        done += got;
+    }
+    return done;
+}
+
 - (void)dealloc
 {
+    [self _finchLetGoOfTaps];
     if (_finchDescription)
         CFRelease(_finchDescription);
     if (_finchConverter)
@@ -130,6 +201,11 @@
     }
     _finchMixed = [NSMutableData dataWithLength:8192 * 4 * _finchFormat.mChannelsPerFrame];
     _finchOne = [NSMutableData dataWithLength:_finchMixed.length];
+    for (AVAssetTrack *track in _finchAudioTracks) {
+        MTAudioProcessingTapRef tap = [self _finchTapOfTrack:track];
+        if (tap)
+            _MTFinchTapPrepare(tap, (__bridge void *)self, TAP_MOST, _finchFormat.mSampleRate, _finchFormat.mChannelsPerFrame);
+    }
 }
 
 - (BOOL)_finchFill
@@ -144,14 +220,18 @@
     memset(mixed, 0, _finchMixed.length);
     for (NSUInteger i = 0; i < _finchSounds.count; i++) {
         /* (a track alone gives what it has where a gap starts) */
-        UInt32 count = [_finchSounds[i] read:one max:8192 stopsAtGaps:_finchSounds.count == 1];
+        MTAudioProcessingTapRef tap = [self _finchTapOfTrack:_finchAudioTracks[i]];
+        UInt32 count = tap ? [self _finchRead:_finchSounds[i] through:tap into:one max:8192 at:time]
+                           : [_finchSounds[i] read:one max:8192 stopsAtGaps:_finchSounds.count == 1];
         AVFAudioMixApply(_finchAudioMix, _finchAudioTracks[i].trackID, one, count, channels, rate, time);
         for (UInt32 k = 0; k < count * channels; k++)
             mixed[k] += one[k];
         most = MAX(most, count);
     }
-    if (!most)
+    if (!most) {
+        [self _finchLetGoOfTaps];
         return NO;
+    }
     _finchPosition += most;
     CMSampleBufferRef buffer = AVFCreatePCMSampleBuffer(mixed, most, &_finchFormat, &_finchDescription, &_finchConverter, time);
     if (!buffer) {

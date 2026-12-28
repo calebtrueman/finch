@@ -26,6 +26,7 @@
 /* (the initialisers chain as Apple's headers allow, not as they mark them) */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 #import <CoreVideo/CoreVideo.h>
+#import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVPlayerMediaSelectionCriteria.h>
 #import <AVFoundation/AVMediaSelectionGroup.h>
@@ -36,6 +37,9 @@
 - (NSError *)_finchError;
 @end
 
+/* (CoreMedia's, not in its header) */
+OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRef timebase, CMTimebaseRef *readOnlyTimebaseOut);
+
 @interface AVAssetTrack (FinchPlayback)
 - (AVFTrack *)_finchTrack;
 @end
@@ -43,6 +47,12 @@
 @interface AVPlayerItem ()
 - (void)_finchAttachPlayer:(AVPlayer *)player;
 - (void)_finchSetTime:(CMTime)time;
+/* The time is sought, and what is to be done when its outputs' delegates have heard of that. */
+- (void)_finchJumpToTime:(CMTime)time then:(dispatch_block_t)then;
+- (BOOL)_finchIsRunning;
+/* Its timebase runs at a rate from a time, starting at a host time (seconds). */
+- (void)_finchRunFrom:(CMTime)time atHost:(double)host rate:(double)rate;
+- (CMTime)_finchPictureTimeAfter:(CMTime)time;
 /* The frame on screen at a time (the last one past the end), and the time it started. */
 - (CVPixelBufferRef)_finchCopyPictureAtTime:(CMTime)time shown:(CMTime *)shown CF_RETURNS_RETAINED;
 @end
@@ -54,6 +64,7 @@
 
 @interface AVPlayerItemOutput ()
 - (void)_finchItemTimeMoved;
+- (void)_finchItemTimeWillJump;
 @end
 
 @interface AVPlayer (FinchMediaSelection)
@@ -146,6 +157,13 @@
     NSTimeInterval _fbufferDuration;
     double _fpeakBitRate;
     CGSize _fmaxResolution;
+    CMTimebaseRef _fclock, _ftimebase; /* the time played, and what others see of it */
+}
+
+- (void)dealloc
+{
+    if (_ftimebase) CFRelease(_ftimebase);
+    if (_fclock) CFRelease(_fclock);
 }
 
 + (instancetype)playerItemWithURL:(NSURL *)URL { return [[self alloc] initWithURL:URL]; }
@@ -171,6 +189,8 @@
         _fpreferredCustomSchemes = @[];
         _fselectedLanguages = [NSMutableDictionary dictionary];
         _fselectedPresentationSettings = [NSMutableDictionary dictionary];
+        if (CMTimebaseCreateWithSourceClock(NULL, CMClockGetHostTimeClock(), &_fclock) == noErr)
+            CMTimebaseCreateReadOnlyTimebase(NULL, _fclock, &_ftimebase);
         __weak AVPlayerItem *weakSelf = self;
         [asset loadValuesAsynchronouslyForKeys:@[ @"tracks", @"duration", @"playable" ] completionHandler:^{
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -192,6 +212,10 @@
     if (s == AVKeyValueStatusLoaded)
         for (AVAssetTrack *t in _fasset.tracks)
             [tracks addObject:[[AVPlayerItemTrack alloc] initWithFinchAssetTrack:t]];
+    NSArray *follow = @[ @"hasEnabledAudio", @"hasEnabledVideo", @"loadedTimeRanges", @"seekableTimeRanges", @"canPlayFastForward", @"canPlayFastReverse",
+                         @"playbackLikelyToKeepUp", @"playbackBufferFull" ];
+    for (NSString *key in follow)
+        [self willChangeValueForKey:key];
     [self willChangeValueForKey:@"tracks"];
     [self willChangeValueForKey:@"duration"];
     [self willChangeValueForKey:@"presentationSize"];
@@ -202,6 +226,8 @@
     [self didChangeValueForKey:@"presentationSize"];
     [self didChangeValueForKey:@"duration"];
     [self didChangeValueForKey:@"tracks"];
+    for (NSString *key in follow.reverseObjectEnumerator)
+        [self didChangeValueForKey:key];
     [self willChangeValueForKey:@"status"];
     if (s == AVKeyValueStatusLoaded && _fasset.playable) {
         _fstatus = AVPlayerItemStatusReadyToPlay;
@@ -234,9 +260,27 @@
 
 - (AVPlayerItemStatus)status { return _fstatus; }
 - (NSError *)error { return _ferror; }
+/* (for WebKit) */
+- (BOOL)_finchHasEnabled:(AVMediaType)type
+{
+    for (AVPlayerItemTrack *t in _ftracks)
+        if (t.enabled && [t.assetTrack.mediaType isEqualToString:type])
+            return YES;
+    return NO;
+}
+- (BOOL)hasEnabledAudio { return [self _finchHasEnabled:AVMediaTypeAudio]; }
+- (BOOL)hasEnabledVideo { return [self _finchHasEnabled:AVMediaTypeVideo]; }
+/* (a live stream's; there are none) */
+- (NSTimeInterval)seekableTimeRangesLastModifiedTime { return 0; }
+- (NSTimeInterval)liveUpdateInterval { return 0; }
 - (NSArray<AVPlayerItemTrack *> *)tracks { return _ftracks; }
 - (NSArray<NSString *> *)automaticallyLoadedAssetKeys { return @[]; }
-- (CMTime)duration { return _floaded && _fstatus == AVPlayerItemStatusReadyToPlay ? _fasset.duration : kCMTimeIndefinite; }
+/* (known as soon as the asset knows it, before the item is ready) */
+- (CMTime)duration
+{
+    return _fstatus != AVPlayerItemStatusFailed && [_fasset statusOfValueForKey:@"duration" error:NULL] == AVKeyValueStatusLoaded ? _fasset.duration
+                                                                                                                                 : kCMTimeIndefinite;
+}
 
 - (CGSize)presentationSize
 {
@@ -260,11 +304,43 @@
 
 - (NSDate *)currentDate { return nil; }
 - (CMTime)_finchStoredTime { return _ftime; }
+- (CMTimebaseRef)timebase { return _ftimebase; }
+- (BOOL)_finchIsRunning { return _fclock && CMTimebaseGetRate(_fclock) != 0; }
+- (void)_finchRunFrom:(CMTime)time atHost:(double)host rate:(double)rate
+{
+    if (_fclock)
+        CMTimebaseSetRateAndAnchorTime(_fclock, rate, time, CMTimeMakeWithSeconds(host, 1000000000));
+}
 - (void)_finchSetTime:(CMTime)time
 {
     _ftime = time;
+    if (_fclock && CMTimebaseGetRate(_fclock) == 0)
+        CMTimebaseSetTime(_fclock, time);
     for (AVPlayerItemOutput *o in _foutputs)
         [o _finchItemTimeMoved];
+}
+- (void)_finchJumpToTime:(CMTime)time then:(dispatch_block_t)then
+{
+    if (CMTimeCompare(time, _ftime) != 0) {
+        for (AVPlayerItemOutput *o in _foutputs)
+            [o _finchItemTimeWillJump];
+        [self _finchSetTime:time];
+    }
+    if (!then)
+        return;
+    dispatch_group_t told = dispatch_group_create();
+    for (AVPlayerItemOutput *o in _foutputs) {
+        dispatch_queue_t queue = [o isKindOfClass:AVPlayerItemVideoOutput.class] ? ((AVPlayerItemVideoOutput *)o).delegateQueue : nil;
+        if (!queue)
+            continue;
+        dispatch_group_enter(told); /* (it is told of the jump, asks for more, and is told of that) */
+        dispatch_async(queue, ^{
+            dispatch_async(queue, ^{
+                dispatch_group_leave(told);
+            });
+        });
+    }
+    dispatch_group_notify(told, dispatch_get_main_queue(), then);
 }
 - (void)_finchAttachPlayer:(AVPlayer *)player { _fplayer = player; }
 
@@ -279,8 +355,8 @@
 - (BOOL)canPlayFastReverse { return _floaded; }
 - (BOOL)canStepForward { return _floaded; }
 - (BOOL)canStepBackward { return _floaded; }
-- (BOOL)isPlaybackLikelyToKeepUp { return _fstatus == AVPlayerItemStatusReadyToPlay; }
-- (BOOL)isPlaybackBufferFull { return _fstatus == AVPlayerItemStatusReadyToPlay; }
+- (BOOL)isPlaybackLikelyToKeepUp { return _floaded && _ftracks.count && _fstatus != AVPlayerItemStatusFailed; }
+- (BOOL)isPlaybackBufferFull { return _floaded && _ftracks.count && _fstatus != AVPlayerItemStatusFailed; }
 - (BOOL)isPlaybackBufferEmpty { return NO; }
 - (NSTimeInterval)preferredForwardBufferDuration { return _fbufferDuration; }
 - (void)setPreferredForwardBufferDuration:(NSTimeInterval)d { _fbufferDuration = d; }
@@ -443,10 +519,17 @@
     if (output && ![_foutputs containsObject:output]) {
         [_foutputs addObject:output];
         [output setValue:self forKey:@"_finchItem"];
+        [output _finchItemTimeMoved]; /* (what it was asked for before it had an item) */
     }
 }
 
-- (void)removeOutput:(AVPlayerItemOutput *)output { [_foutputs removeObject:output]; }
+- (void)removeOutput:(AVPlayerItemOutput *)output
+{
+    if ([_foutputs containsObject:output]) {
+        [_foutputs removeObject:output];
+        [output setValue:nil forKey:@"_finchItem"];
+    }
+}
 
 - (void)seekToTime:(CMTime)time completionHandler:(void (^)(BOOL))completionHandler
 {
@@ -460,13 +543,7 @@
         [p seekToTime:time toleranceBefore:before toleranceAfter:after completionHandler:handler];
         return;
     }
-    [self _finchSetTime:time];
-    if (handler) {
-        void (^h)(BOOL) = [handler copy];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            h(YES);
-        });
-    }
+    [self _finchJumpToTime:time then:handler ? ^{ handler(YES); } : nil];
 }
 
 - (void)seekToTime:(CMTime)time { [self seekToTime:time completionHandler:nil]; }
@@ -488,7 +565,32 @@
     [self seekToTime:CMTimeAdd(self.currentTime, step) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:nil];
 }
 
+/* (the layer asks on the main thread, and an output on whatever thread its owner likes) */
 - (CVPixelBufferRef)_finchCopyPictureAtTime:(CMTime)time shown:(CMTime *)shown
+{
+    @synchronized(_foutputs) {
+        return [self _finchPictureAtTime:time shown:shown];
+    }
+}
+
+/* When the picture after the one on screen at a time comes up, or invalid. */
+- (CMTime)_finchPictureTimeAfter:(CMTime)time
+{
+    AVAssetTrack *track = [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!track)
+        return kCMTimeInvalid;
+    if (_fcompositor) {
+        CMTime step = _fvideoComposition.frameDuration, next = CMTimeAdd(time, step);
+        return CMTIME_IS_NUMERIC(step) && step.value > 0 && CMTimeCompare(next, CMTimeRangeGetEnd(track.timeRange)) < 0 ? next : kCMTimeInvalid;
+    }
+    @synchronized(_foutputs) {
+        if (!_ftimeline)
+            _ftimeline = [[AVFVideoTimeline alloc] initWithTrack:track attributes:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+        return [_ftimeline timeAfter:time];
+    }
+}
+
+- (CVPixelBufferRef)_finchPictureAtTime:(CMTime)time shown:(CMTime *)shown CF_RETURNS_RETAINED
 {
     AVAssetTrack *track = [_fasset tracksWithMediaType:AVMediaTypeVideo].firstObject;
     if (!track || CMTimeCompare(track.timeRange.duration, kCMTimeZero) <= 0)
@@ -520,7 +622,9 @@
     BOOL _fsuppresses;
 }
 - (void)set_finchItem:(AVPlayerItem *)item { _fitem = item; }
+- (AVPlayerItem *)_finchItem { return _fitem; }
 - (void)_finchItemTimeMoved {}
+- (void)_finchItemTimeWillJump {}
 - (BOOL)suppressesPlayerRendering { return _fsuppresses; }
 - (void)setSuppressesPlayerRendering:(BOOL)flag { _fsuppresses = flag; }
 - (CMTime)itemTimeForHostTime:(CFTimeInterval)hostTimeInSeconds
@@ -543,16 +647,20 @@
 @implementation AVPlayerItemVideoOutput {
     NSDictionary *_fattributes;
     BOOL _fmoved;
-    CMTime _flast;
+    CMTime _flast, _fseen;
     BOOL _fcopiedAny;
+    CMTime _fearliest;           /* the next that -earliestAvailablePixelBufferItemTime gives, or invalid: the one on screen */
+    BOOL _fwaiting;              /* the delegate is to hear of the next change */
     __weak id<AVPlayerItemOutputPullDelegate> _fdelegate;
     dispatch_queue_t _fdelegateQueue;
 }
 
 - (instancetype)initWithPixelBufferAttributes:(NSDictionary<NSString *, id> *)pixelBufferAttributes
 {
-    if ((self = [super init]))
+    if ((self = [super init])) {
         _fattributes = [pixelBufferAttributes copy];
+        _fseen = _fearliest = kCMTimeInvalid;
+    }
     return self;
 }
 
@@ -561,7 +669,78 @@
     return [self initWithPixelBufferAttributes:outputSettings];
 }
 
-- (void)_finchItemTimeMoved { _fmoved = YES; }
+- (void)_finchItemTimeMoved
+{
+    CMTime now = [_fitem _finchStoredTime];
+    BOOL jumped = CMTIME_IS_VALID(_fseen) && (CMTimeCompare(now, _fseen) < 0 || CMTimeGetSeconds(CMTimeSubtract(now, _fseen)) > 1), waiting;
+    @synchronized(self) {
+        _fmoved = YES;
+        _fseen = now;
+        if (jumped)
+            _fearliest = kCMTimeInvalid;
+        waiting = _fwaiting;
+        _fwaiting = NO;
+    }
+    if (jumped)
+        [self _finchTell:@selector(outputSequenceWasFlushed:)];
+    if (waiting)
+        [self _finchTell:@selector(outputMediaDataWillChange:)];
+}
+
+- (void)_finchItemTimeWillJump
+{
+    @synchronized(self) {
+        _fseen = kCMTimePositiveInfinity;
+    }
+}
+
+- (void)_finchTell:(SEL)what
+{
+    id<AVPlayerItemOutputPullDelegate> d = _fdelegate;
+    if ([d respondsToSelector:what])
+        dispatch_async(_fdelegateQueue ?: dispatch_get_main_queue(), ^{
+            ((void (*)(id, SEL, id))objc_msgSend)(d, what, self);
+        });
+}
+
+/* (for WebKit) The time of the first picture that hasn't been copied: the one on screen, or while playing one
+   that comes up within half a second; invalid when there is none. */
+- (CMTime)earliestAvailablePixelBufferItemTime
+{
+    AVPlayerItem *item = _fitem;
+    if (item.status != AVPlayerItemStatusReadyToPlay)
+        return kCMTimeInvalid;
+    CMTime now = item.currentTime, next;
+    @synchronized(self) {
+        next = _fearliest;
+    }
+    if (CMTIME_IS_VALID(next) && CMTimeCompare(next, now) < 0) { /* (those that were missed are over) */
+        CMTime after = [item _finchPictureTimeAfter:next];
+        if (CMTIME_IS_VALID(after) && CMTimeCompare(after, now) <= 0)
+            next = kCMTimeInvalid;
+    }
+    if (!CMTIME_IS_VALID(next)) {
+        CVPixelBufferRef picture = [item _finchCopyPictureAtTime:now shown:&next];
+        if (!picture)
+            return kCMTimeInvalid;
+        CVPixelBufferRelease(picture);
+        @synchronized(self) {
+            _fearliest = next;
+        }
+    }
+    double ahead = [item _finchIsRunning] ? 0.5 : 0;
+    return CMTIME_IS_NUMERIC(next) && CMTimeGetSeconds(CMTimeSubtract(next, now)) <= ahead ? next : kCMTimeInvalid;
+}
+
+- (void)requestNotificationOfMediaDataChangeAsSoonAsPossible
+{
+    if (CMTIME_IS_VALID([self earliestAvailablePixelBufferItemTime]))
+        [self _finchTell:@selector(outputMediaDataWillChange:)];
+    else
+        @synchronized(self) {
+            _fwaiting = YES;
+        }
+}
 - (id<AVPlayerItemOutputPullDelegate>)delegate { return _fdelegate; }
 - (dispatch_queue_t)delegateQueue { return _fdelegateQueue; }
 - (void)setDelegate:(id<AVPlayerItemOutputPullDelegate>)delegate queue:(dispatch_queue_t)queue
@@ -595,7 +774,7 @@
 - (CVPixelBufferRef)copyPixelBufferForItemTime:(CMTime)itemTime itemTimeForDisplay:(CMTime *)outItemTimeForDisplay
 {
     AVPlayerItem *item = _fitem;
-    if (!item || !_fmoved)
+    if (!item || !(_fmoved || CMTIME_IS_VALID(_fearliest)))
         return NULL;
     CMTime shown;
     CVPixelBufferRef picture = [item _finchCopyPictureAtTime:itemTime shown:&shown];
@@ -612,6 +791,16 @@
         return NULL;
     _flast = shown;
     _fcopiedAny = YES;
+    BOOL expected;
+    @synchronized(self) {
+        expected = CMTIME_IS_VALID(_fearliest) && CMTimeCompare(shown, _fearliest) >= 0;
+    }
+    if (expected) {
+        CMTime after = [item _finchPictureTimeAfter:shown];
+        @synchronized(self) {
+            _fearliest = CMTIME_IS_VALID(after) ? after : kCMTimePositiveInfinity;
+        }
+    }
     if (outItemTimeForDisplay)
         *outItemTimeForDisplay = itemTime;
     return pb;
@@ -650,9 +839,12 @@
     double _fanchorHost;   /* host seconds then */
     double _fstartHost;    /* when it was asked to start, or 0 */
     AVFPlayerSound *_fsound;
-    NSString *_foutputDevice;
+    NSString *_foutputDevice, *_fvideoRange;
+    BOOL _fsuppressesSound;
+    NSInteger _fconservation;
 }
 
++ (BOOL)automaticallyNotifiesObserversOfRate { return NO; } /* (-setRate: tells them) */
 + (instancetype)playerWithURL:(NSURL *)URL { return [[self alloc] initWithURL:URL]; }
 + (instancetype)playerWithPlayerItem:(AVPlayerItem *)item { return [[self alloc] initWithPlayerItem:item]; }
 - (instancetype)init { return [self initWithPlayerItem:nil]; }
@@ -756,6 +948,22 @@ host_seconds(void)
     _fappliesMediaSelectionCriteriaAutomatically = flag;
 }
 + (BOOL)eligibleForHDRPlayback { return NO; }
+/* (for WebKit) Which range to play in: Finch plays the standard one whatever is asked for. */
+- (NSString *)videoRangeOverride { return _fvideoRange; }
+- (void)setVideoRangeOverride:(NSString *)range { _fvideoRange = [range copy]; }
+/* (for WebKit) How much to let go of while paused: Finch has nothing buffered to let go of. */
+- (NSInteger)resourceConservationLevelWhilePaused { return _fconservation; }
+- (void)setResourceConservationLevelWhilePaused:(NSInteger)level { _fconservation = level; }
+/* Nothing is played, or decoded, of the sound: unlike a volume of zero. */
+- (BOOL)_suppressesAudioRendering { return _fsuppressesSound; }
+- (void)_setSuppressesAudioRendering:(BOOL)suppresses
+{
+    if (suppresses == _fsuppressesSound)
+        return;
+    _fsuppressesSound = suppresses;
+    if (_ftimer)
+        [self _finchStartSound];
+}
 /* (for WebKit) The best range to play for displays: standard, as Finch plays no other; nil without displays. */
 + (NSString *)preferredVideoRangeForDisplays:(NSArray<NSNumber *> *)displays { return displays.count ? AVVideoRangeSDR : nil; }
 
@@ -839,6 +1047,8 @@ host_seconds(void)
 - (NSArray<AVAssetTrack *> *)_finchSoundTracks
 {
     NSMutableArray<AVAssetTrack *> *tracks = [NSMutableArray array];
+    if (_fsuppressesSound)
+        return tracks;
     for (AVPlayerItemTrack *t in _fitem.tracks)
         if (t.enabled && [t.assetTrack.mediaType isEqualToString:AVMediaTypeAudio])
             [tracks addObject:t.assetTrack];
@@ -897,6 +1107,8 @@ host_seconds(void)
     else if (_frate > 0 && [self _finchSoundTracks].count && AVFHasSoundDevice(_foutputDevice))
         _fanchorHost += 0.05; /* (its sound is got ready first, so that none of it is lost) */
     _fstartHost = 0;
+    [_fitem _finchRunFrom:_fanchorTime atHost:_fanchorHost rate:_frate];
+    [self _finchTellTime:_fanchorTime];
     [self _finchStartSound];
     __weak AVPlayer *weakSelf = self;
     _ftimer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
@@ -918,7 +1130,22 @@ host_seconds(void)
     [_ftimer invalidate];
     _ftimer = nil;
     [self _finchStopSound];
+    [_fitem _finchRunFrom:now atHost:host_seconds() rate:0];
     [_fitem _finchSetTime:now];
+}
+
+/* Periodic observers are also told when time jumps, starts or stops. */
+- (void)_finchTellTime:(CMTime)time
+{
+    for (AVFTimeObserver *o in [_fobservers copy]) {
+        void (^block)(CMTime) = o->periodic;
+        if (!block)
+            continue;
+        o->lastFired = CMTimeGetSeconds(time);
+        dispatch_async(o->queue, ^{
+            block(time);
+        });
+    }
 }
 
 - (void)_finchFireObserversFrom:(double)from to:(double)to
@@ -926,7 +1153,7 @@ host_seconds(void)
     for (AVFTimeObserver *o in [_fobservers copy]) {
         if (o->periodic) {
             double step = CMTimeGetSeconds(o->interval);
-            if (step > 0 && to - o->lastFired >= step - 1e-6) {
+            if (step > 0 && fabs(to - o->lastFired) >= step - 1e-6) {
                 o->lastFired = to;
                 CMTime t = CMTimeMakeWithSeconds(to, 600);
                 void (^b)(CMTime) = o->periodic;
@@ -969,7 +1196,10 @@ host_seconds(void)
     [_ftimer invalidate];
     _ftimer = nil;
     [self _finchStopSound];
-    [item _finchSetTime:item.duration];
+    CMTime end = item.duration;
+    [item _finchRunFrom:end atHost:host_seconds() rate:0];
+    [item _finchSetTime:end];
+    [self _finchTellTime:end];
     [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
     [self _finchItemEnded:item];
 }
@@ -989,12 +1219,15 @@ host_seconds(void)
 {
     if (rate == _frate)
         return;
+    BOOL playing = _ftimer != nil;
     [self _finchStopClock];
     [self willChangeValueForKey:@"rate"];
     _frate = rate;
     [self didChangeValueForKey:@"rate"];
     if (rate == 0) {
         [self _finchSetControl:AVPlayerTimeControlStatusPaused];
+        if (playing)
+            [self _finchTellTime:[_fitem _finchStoredTime]];
         return;
     }
     CMTime d = _fitem.duration;
@@ -1059,14 +1292,20 @@ host_seconds(void)
         t = d;
     if (CMTimeCompare(t, kCMTimeZero) < 0)
         t = kCMTimeZero;
-    [_fitem _finchSetTime:t];
-    if (playing)
+    BOOL jumps = _fitem && CMTimeCompare(t, [_fitem _finchStoredTime]) != 0;
+    dispatch_block_t then = handler ? ^{ handler(YES); } : nil;
+    if (_fitem)
+        [_fitem _finchJumpToTime:t then:nil];
+    if (jumps && !playing) /* (after the outputs' delegates, so that these forget no picture of the new time) */
+        [self _finchTellTime:t];
+    if (_fitem)
+        [_fitem _finchJumpToTime:t then:then];
+    else if (then)
+        dispatch_async(dispatch_get_main_queue(), then);
+    if (playing) {
         [self _finchStartClock];
-    if (handler) {
-        void (^h)(BOOL) = [handler copy];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            h(YES);
-        });
+        if (jumps && !_ftimer) /* (it was sought to the end) */
+            [self _finchTellTime:t];
     }
 }
 
@@ -1078,6 +1317,8 @@ host_seconds(void)
     o->periodic = [block copy];
     o->lastFired = CMTimeGetSeconds([self currentTime]);
     [_fobservers addObject:o];
+    if (!_ftimer)
+        return o;
     CMTime now = [self currentTime];
     void (^b)(CMTime) = o->periodic;
     dispatch_async(o->queue, ^{
@@ -1314,6 +1555,8 @@ host_seconds(void)
 }
 
 - (BOOL)isReadyForDisplay { return _fready; }
+/* (for WebKit; pictures that came late or not at all aren't counted) */
+- (id)videoPerformanceMetrics { return nil; }
 - (NSDictionary *)pixelBufferAttributes { return _fattributes; }
 - (void)setPixelBufferAttributes:(NSDictionary *)attributes { _fattributes = [attributes copy]; }
 

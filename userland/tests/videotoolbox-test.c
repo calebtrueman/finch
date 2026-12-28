@@ -540,6 +540,29 @@ print_mean(const char *name, uint64_t sum, uint64_t pixels)
            (unsigned long long)(hundredths % 100));
 }
 
+/* What a picture's colours are taken for when nothing says (WebKit asks). */
+OSStatus VTGetDefaultColorAttributesWithHints(OSType, CFStringRef, size_t, size_t, CFStringRef *, CFStringRef *, CFStringRef *);
+
+static void
+default_colours_test(void)
+{
+    const struct { OSType codec; CFStringRef space; size_t width, height; } cases[] = {
+        {'avc1', NULL, 0, 0}, {'avc1', NULL, 160, 0}, {'avc1', NULL, 704, 576}, {'avc1', NULL, 705, 576}, {'avc1', NULL, 704, 577},
+        {'avc1', NULL, 1920, 1080}, {'jpeg', NULL, 1920, 1080}, {'JPEG', kCGColorSpaceDisplayP3, 1920, 1080},
+        {'hvc1', kCGColorSpaceSRGB, 160, 96}, {'hvc1', kCGColorSpaceDisplayP3, 1920, 1080}, {'hvc1', kCGColorSpaceDisplayP3_PQ, 1920, 1080},
+        {'hvc1', kCGColorSpaceDisplayP3_HLG, 1920, 1080}, {'hvc1', kCGColorSpaceITUR_709, 160, 96}, {'hvc1', kCGColorSpaceITUR_2020, 160, 96},
+        {'hvc1', kCGColorSpaceITUR_2100_PQ, 160, 96}, {'hvc1', kCGColorSpaceITUR_2100_HLG, 160, 96}, {'hvc1', kCGColorSpaceLinearSRGB, 160, 96},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        CFStringRef out[3] = {0};
+        char text[3][64] = {{0}};
+        OSStatus status = VTGetDefaultColorAttributesWithHints(cases[i].codec, cases[i].space, cases[i].width, cases[i].height, &out[0], &out[1], &out[2]);
+        for (int k = 0; k < 3; k++)
+            if (out[k]) CFStringGetCString(out[k], text[k], sizeof text[k], kCFStringEncodingUTF8);
+        printf("default colours %zu: %d %s %s %s\n", i, (int)status, text[0], text[1], text[2]);
+    }
+}
+
 int
 main(void)
 {
@@ -555,6 +578,7 @@ main(void)
     Boolean codecOkay = encode_and_decode_test(&stats, &sessionPropertyOkay);
     b_frame_test();
     matrix_test();
+    default_colours_test();
     printf("encoder property queries %d\n", propertiesOkay);
     printf("session property readback %d\n", sessionPropertyOkay);
     printf("pixel transfer exact %d\n", transferOkay);

@@ -135,3 +135,42 @@ const CFStringRef kVTExtensionProperties_ExtensionNameKey = CFSTR("MediaExtensio
 const CFStringRef kVTExtensionProperties_ContainingBundleNameKey = CFSTR("MediaExtensionContainingBundleName");
 const CFStringRef kVTExtensionProperties_ExtensionURLKey = CFSTR("MediaExtensionURL");
 const CFStringRef kVTExtensionProperties_ContainingBundleURLKey = CFSTR("MediaExtensionContainingBundleURL");
+
+/*
+ * (SPI, WebKit's) What to take a picture's colours for when nothing says: the named colour
+ * space's, else standard definition's for a small picture and high definition's for the rest,
+ * or for one of unknown size. JPEG is always taken for standard definition.
+ */
+__attribute__((visibility("default"))) OSStatus VTGetDefaultColorAttributesWithHints(OSType codec, CFStringRef space, size_t width, size_t height, CFStringRef *primariesOut,
+                                                        CFStringRef *transferOut, CFStringRef *matrixOut);
+
+OSStatus
+VTGetDefaultColorAttributesWithHints(OSType codec, CFStringRef space, size_t width, size_t height, CFStringRef *primariesOut,
+                                     CFStringRef *transferOut, CFStringRef *matrixOut)
+{
+    const struct { CFStringRef space, primaries, transfer, matrix; } named[] = {
+        {kCGColorSpaceSRGB, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_601_4},
+        {kCGColorSpaceDisplayP3, kCVImageBufferColorPrimaries_P3_D65, kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_601_4},
+        {kCGColorSpaceDisplayP3_PQ, kCVImageBufferColorPrimaries_P3_D65, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferYCbCrMatrix_ITU_R_709_2},
+        {kCGColorSpaceDisplayP3_HLG, kCVImageBufferColorPrimaries_P3_D65, kCVImageBufferTransferFunction_ITU_R_2100_HLG, kCVImageBufferYCbCrMatrix_ITU_R_709_2},
+        {kCGColorSpaceITUR_709, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_709_2},
+        {kCGColorSpaceITUR_2020, kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_ITU_R_2020, kCVImageBufferYCbCrMatrix_ITU_R_2020},
+        {kCGColorSpaceITUR_2100_PQ, kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferYCbCrMatrix_ITU_R_2020},
+        {kCGColorSpaceITUR_2100_HLG, kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_ITU_R_2100_HLG, kCVImageBufferYCbCrMatrix_ITU_R_2020},
+    };
+    int small = codec == 'jpeg' || codec == 'JPEG' || (width && height && width <= 704 && height <= 576);
+    CFStringRef primaries = small ? kCVImageBufferColorPrimaries_SMPTE_C : kCVImageBufferColorPrimaries_ITU_R_709_2;
+    CFStringRef transfer = kCVImageBufferTransferFunction_ITU_R_709_2;
+    CFStringRef matrix = small ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2;
+    if (space && codec != 'jpeg' && codec != 'JPEG')
+        for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
+            if (CFEqual(space, named[i].space)) {
+                primaries = named[i].primaries;
+                transfer = named[i].transfer;
+                matrix = named[i].matrix;
+            }
+    if (primariesOut) *primariesOut = primaries;
+    if (transferOut) *transferOut = transfer;
+    if (matrixOut) *matrixOut = matrix;
+    return noErr;
+}

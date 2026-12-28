@@ -48,6 +48,8 @@ NSArray<AVFSegment *> *AVFSegmentsInRange(NSArray<AVFSegment *> *segments, CMTim
 - (instancetype)initWithTrack:(AVAssetTrack *)track attributes:(NSDictionary *)attributes;
 /* The picture on screen at a time; NULL without an error in a gap. shown is the picture's own time in the track. */
 - (CVPixelBufferRef)copyPictureAtTime:(CMTime)time shown:(CMTime *)shown error:(NSError **)error CF_RETURNS_RETAINED;
+/* When the next picture after the one on screen at a time starts, or invalid. */
+- (CMTime)timeAfter:(CMTime)time;
 @end
 
 /* A time within a track: the time itself, 0 before it, and just before its end from there on. */

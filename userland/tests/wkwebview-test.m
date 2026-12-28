@@ -6,12 +6,15 @@
  * is never shown and nothing is kept (the data store is in memory).
  *
  *   finch-wkwebview-test [step...]    all of them without arguments:
- *       string file script colors messages scheme history dialogs snapshots input http tls crash
+ *       string file script colors messages scheme history dialogs snapshots input http tls downloads files find print media crash
+ *   finch-wkwebview-test trusted      in the VM only (tools/vm/test-trustd.sh): the administrator trusts the
+ *                                     server's root, so its pages load with nobody accepting them
  *
  * FINCH_WEBVIEW_OFF=key,key turns WebKit features off, by the names of its preferences, to draw without the GPU
  * process: UseGPUProcessForDOMRenderingEnabled,UseGPUProcessForCanvasRenderingEnabled,UseGPUProcessForMediaEnabled
  */
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <WebKit/WebKit.h>
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -22,6 +25,7 @@
 /* http2-test-server.c: TLS with a certificate of its own, HTTP/2 or 1.1 */
 int http2_test_server_start(void);
 void http2_test_server_offer(int h2);
+void http2_test_server_add_root(const char *file);
 
 @interface WKWebView (Private)
 - (pid_t)_webProcessIdentifier;
@@ -45,8 +49,13 @@ spin(double seconds, BOOL (^done)(void))
     return done();
 }
 
-@interface Page : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKUIDelegate>
-@property int finished, ended;
+@interface Page : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKUIDelegate, WKDownloadDelegate>
+@property int finished, ended, saved;
+@property long refused; /* error 102s, not printed when quietRefusal */
+@property BOOL quietRefusal;
+@property NSWindow *window;
+@property (copy) NSArray<NSURL *> *chosen; /* what a file picker answers */
+@property (strong) NSData *resume;
 @property BOOL askedToTrust, quiet, trusts; /* trusts: accept a server's certificate, whatever it is */
 @end
 
@@ -56,7 +65,7 @@ spin(double seconds, BOOL (^done)(void))
     BOOL refuse = [a.request.URL.fragment isEqualToString:@"refused"];
     if (!self.quiet)
         printf("  decide: type %ld, main frame %d, %s\n", (long)a.navigationType, a.targetFrame.mainFrame, refuse ? "no" : "yes");
-    decide(refuse ? WKNavigationActionPolicyCancel : WKNavigationActionPolicyAllow);
+    decide(refuse ? WKNavigationActionPolicyCancel : a.shouldPerformDownload ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyAllow);
 }
 - (void)webView:(WKWebView *)v didStartProvisionalNavigation:(WKNavigation *)n { if (!self.quiet) printf("  started\n"); }
 - (void)webView:(WKWebView *)v didCommitNavigation:(WKNavigation *)n { if (!self.quiet) printf("  committed\n"); }
@@ -68,7 +77,11 @@ spin(double seconds, BOOL (^done)(void))
 }
 - (void)failed:(NSError *)e
 {
-    printf("  failed: %s %ld\n", e.domain.UTF8String, (long)e.code);
+    /* (a load that turned into a download: the web process says so while the network process asks where to) */
+    if ([e.domain isEqualToString:@"WebKitErrorDomain"] && e.code == 102 && self.quietRefusal)
+        self.refused++;
+    else
+        printf("  failed: %s %ld\n", e.domain.UTF8String, (long)e.code);
     self.finished++;
 }
 - (void)webView:(WKWebView *)v didFailProvisionalNavigation:(WKNavigation *)n withError:(NSError *)e { [self failed:e]; }
@@ -123,9 +136,44 @@ spin(double seconds, BOOL (^done)(void))
 - (void)webView:(WKWebView *)v didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)n { printf("  redirected\n"); }
 - (void)webView:(WKWebView *)v decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))decide
 {
-    if ([r.response isKindOfClass:[NSHTTPURLResponse class]])
-        printf("  response %ld %s, shown %d\n", (long)((NSHTTPURLResponse *)r.response).statusCode, r.response.MIMEType.UTF8String, r.canShowMIMEType);
-    decide(WKNavigationResponsePolicyAllow);
+    NSHTTPURLResponse *http = [r.response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)r.response : nil;
+    if (http)
+        printf("  response %ld %s, shown %d\n", (long)http.statusCode, http.MIMEType.UTF8String, r.canShowMIMEType);
+    decide([http.allHeaderFields[@"Content-Disposition"] hasPrefix:@"attachment"] || !r.canShowMIMEType
+               ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyAllow);
+}
+- (void)webView:(WKWebView *)v navigationAction:(WKNavigationAction *)a didBecomeDownload:(WKDownload *)d
+{
+    printf("  a link became a download\n");
+    d.delegate = self;
+}
+- (void)webView:(WKWebView *)v navigationResponse:(WKNavigationResponse *)r didBecomeDownload:(WKDownload *)d
+{
+    printf("  a response became a download\n");
+    d.delegate = self;
+}
+- (void)download:(WKDownload *)d decideDestinationUsingResponse:(NSURLResponse *)r suggestedFilename:(NSString *)name
+        completionHandler:(void (^)(NSURL *))answer
+{
+    printf("  save \"%s\", %s, %lld bytes\n", name.UTF8String, r.MIMEType.UTF8String, r.expectedContentLength);
+    answer([NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]]);
+}
+- (void)downloadDidFinish:(WKDownload *)d
+{
+    printf("  saved, %lld of %lld\n", d.progress.completedUnitCount, d.progress.totalUnitCount);
+    self.saved++;
+}
+- (void)download:(WKDownload *)d didFailWithError:(NSError *)e resumeData:(NSData *)data
+{
+    printf("  not saved: %s %ld, may go on %d\n", e.domain.UTF8String, (long)e.code, data != nil);
+    self.resume = data;
+    self.saved++;
+}
+- (void)webView:(WKWebView *)v runOpenPanelWithParameters:(WKOpenPanelParameters *)o initiatedByFrame:(WKFrameInfo *)f
+        completionHandler:(void (^)(NSArray<NSURL *> *))answer
+{
+    printf("  choose files: several %d, folders %d\n", o.allowsMultipleSelection, o.allowsDirectories);
+    answer(self.chosen);
 }
 - (void)webView:(WKWebView *)v didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)c
         completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer
@@ -499,7 +547,41 @@ answer(int fd)
         reply(fd, @"200 OK", html, text(@"<p id=p>signed in"));
     else if ([path isEqualToString:@"/json"])
         reply(fd, @"200 OK", @"Content-Type: application/json\r\nX-Said: yes\r\n", text(@"{\"a\": [1, 2]}"));
-    else
+    else if ([path isEqualToString:@"/saved"])
+        reply(fd, @"200 OK", @"Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a file.bin\"\r\n", text(@"what was saved"));
+    else if ([path isEqualToString:@"/slow"]) { /* half, then the rest once asked for it */
+        NSMutableData *all = [NSMutableData dataWithLength:200000];
+        memset(all.mutableBytes, 'x', all.length);
+        NSString *range = header(head, @"Range");
+        long from = range ? [[range componentsSeparatedByString:@"="][1] integerValue] : 0;
+        NSString *kind = @"Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"one\"\r\nLast-Modified: Thu, 01 Jan 2026 00:00:00 GMT\r\n";
+        if (range)
+            reply(fd, @"206 Partial Content", [kind stringByAppendingFormat:@"Content-Range: bytes %ld-199999/200000\r\n", from],
+                  [all subdataWithRange:NSMakeRange((NSUInteger)from, 200000 - (NSUInteger)from)]);
+        else {
+            NSData *start = text([NSString stringWithFormat:@"HTTP/1.1 200 OK\r\n%@Content-Length: 200000\r\n\r\n", kind]);
+            write(fd, start.bytes, start.length);
+            write(fd, all.bytes, 100000);
+            read(fd, buffer, 1); /* until the client goes */
+            return NO;
+        }
+    } else if ([path isEqualToString:@"/upload"])
+        reply(fd, @"200 OK", html, text([NSString stringWithFormat:@"<p id=p>%d parts, a file's text %d, its name %d, its type %d",
+            (int)[body componentsSeparatedByString:@"Content-Disposition: form-data"].count - 1, [body containsString:@"\r\n\r\nin the first\r\n"],
+            [body containsString:@"filename=\"first.txt\""], [body containsString:@"Content-Type: text/plain"]]));
+    else if ([path hasPrefix:@"/media/"]) {
+        NSData *all = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:path.lastPathComponent]];
+        NSString *range = header(head, @"Range"), *kind = [path hasSuffix:@".wav"] ? @"audio/wav" : @"video/mp4";
+        kind = [NSString stringWithFormat:@"Content-Type: %@\r\nAccept-Ranges: bytes\r\n", kind];
+        NSArray *ends = [[range componentsSeparatedByString:@"="].lastObject componentsSeparatedByString:@"-"];
+        NSUInteger from = (NSUInteger)[ends[0] integerValue], to = [ends.lastObject length] ? (NSUInteger)[ends.lastObject integerValue] : all.length - 1;
+        to = MIN(to, all.length - 1);
+        if (range && from <= to)
+            reply(fd, @"206 Partial Content", [kind stringByAppendingFormat:@"Content-Range: bytes %lu-%lu/%lu\r\n", from, to, all.length],
+                  [all subdataWithRange:NSMakeRange(from, to - from + 1)]);
+        else
+            reply(fd, @"200 OK", kind, all);
+    } else
         reply(fd, @"404 Not Found", html, text(@"<p id=p>not here"));
     return YES;
 }
@@ -617,6 +699,316 @@ tls(Page *page)
     page.trusts = NO;
 }
 
+static void
+saved(Page *page, NSString *name)
+{
+    if (!spin(60, ^{ return (BOOL)(page.saved > 0); }))
+        printf("  no end of the download\n");
+    page.saved = 0;
+    NSData *d = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:name]];
+    printf("  %s: %ld bytes, %s\n", name.UTF8String, d ? (long)d.length : -1L,
+           d.length < 50 ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding].UTF8String : "many");
+}
+
+static void
+downloads(Page *page)
+{
+    if (!port)
+        serve();
+    WKWebView *v = make(page);
+    load(v, page, @"/page");
+    printf(" a response to keep\n");
+    page.quietRefusal = YES;
+    page.finished = 0;
+    [v loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d/saved", port]]]];
+    saved(page, @"a file.bin");
+    spin(15, ^{ return (BOOL)(page.refused > 0); });
+    printf("  the navigation was refused %ld time\n", page.refused);
+    printf(" a link that says so\n");
+    say(v, @"document.body.insertAdjacentHTML('beforeend', '<a id=a download=\"named.json\" href=/json>json</a>'), setTimeout(() => document.getElementById('a').click(), 300), 1");
+    saved(page, @"named.json");
+    printf(" made by the page\n");
+    say(v, @"let a = document.createElement('a'); a.download = 'made.txt'; a.href = URL.createObjectURL(new Blob(['from a blob'], {type: 'text/plain'})); setTimeout(() => a.click(), 300), 1");
+    saved(page, @"made.txt");
+    printf(" by the app\n");
+    [v startDownloadUsingRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d/json", port]]]
+               completionHandler:^(WKDownload *d) { d.delegate = page; }];
+    saved(page, @"json.json");
+    printf(" stopped half way, and gone on with\n");
+    __block WKDownload *slow;
+    [v startDownloadUsingRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d/slow", port]]]
+               completionHandler:^(WKDownload *d) { d.delegate = page; slow = d; }];
+    spin(30, ^{ return (BOOL)(slow.progress.completedUnitCount >= 100000); });
+    printf("  %lld of %lld\n", slow.progress.completedUnitCount, slow.progress.totalUnitCount);
+    __block BOOL done = NO;
+    [slow cancel:^(NSData *data) { page.resume = data; done = YES; }];
+    spin(15, ^{ return done; });
+    printf("  may go on %d\n", page.resume != nil);
+    page.saved = 0;
+    if (page.resume) {
+        [v resumeDownloadFromResumeData:page.resume completionHandler:^(WKDownload *d) { d.delegate = page; }];
+        saved(page, @"slow");
+    }
+}
+
+/* a view in a window that is never shown, for clicks */
+static WKWebView *
+windowed(Page *page, NSString *path, NSString *source)
+{
+    ends = 0;
+    page.finished = 0;
+    WKWebView *v = make(page);
+    [v setFrame:NSMakeRect(0, 0, 400, 300)];
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:NO];
+    w.releasedWhenClosed = NO;
+    page.window = w; /* (a view doesn't keep its window) */
+    [w.contentView addSubview:v];
+    [w makeFirstResponder:v];
+    if (!port)
+        serve();
+    [v loadHTMLString:source baseURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d%@", port, path]]];
+    wait_for(page, 1);
+    return v;
+}
+
+static void
+files(Page *page)
+{
+    NSURL *first = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"first.txt"]], *second = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"second.png"]];
+    [@"in the first" writeToURL:first atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"12345" writeToURL:second atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    page.quiet = YES;
+    WKWebView *v = windowed(page, @"/", @"<!DOCTYPE html><meta charset=utf-8><form method=post enctype=multipart/form-data action=/upload><p><input id=one name=one type=file></p>"
+        "<p><input id=many name=many type=file multiple></p></form><script>for (let i of document.querySelectorAll('input')) {"
+        "i.onchange = () => i.did = 'changed'; i.addEventListener('cancel', () => i.did = 'cancelled') }"
+        "async function told(id) { let i = document.getElementById(id), s = []; for (let f of i.files) s.push(f.name + ' ' + f.type + ' ' + f.size + ' ' + (await f.text()).slice(0, 5));"
+        "return i.did + ': ' + s.join(', ') }</script>");
+    NSString *const ids[] = {@"one", @"one", @"many"};
+    NSArray *const answers[] = {@[], @[ first ], @[ first, second ]};
+    for (int i = 0; i < 3; i++) {
+        NSString *name = ids[i];
+        page.chosen = i ? answers[i] : nil;
+        click(v, name, 1);
+        __block BOOL done = NO;
+        spin(5, ^{ return (BOOL)![script(v, [NSString stringWithFormat:@"String(document.getElementById('%@').did)", name]) isEqual:@"undefined"]; });
+        [v callAsyncJavaScript:@"let t = await told(id); delete document.getElementById(id).did; return t" arguments:@{ @"id" : name } inFrame:nil
+                inContentWorld:WKContentWorld.pageWorld completionHandler:^(id r, NSError *e) { printf("  %s\n", [r ?: e description].UTF8String); done = YES; }];
+        spin(15, ^{ return done; });
+    }
+    page.finished = 0;
+    say(v, @"document.forms[0].submit(), 1");
+    wait_for(page, 1);
+    say(v, @"document.getElementById('p').textContent");
+    page.quiet = NO;
+}
+
+static void
+find(Page *page)
+{
+    page.finished = 0;
+    page.quiet = YES;
+    WKWebView *v = make(page);
+    [v loadHTMLString:@"<!DOCTYPE html><p id=a>Red green red</p><p id=b>blue <b>r</b>ed, caf\u00e9 \u05e9\u05dc\u05d5\u05dd</p><p style='display: none'>hidden</p>" baseURL:nil];
+    wait_for(page, 1);
+    const struct { __unsafe_unretained NSString *text; BOOL back, cased, wraps; } looks[] = {
+        {@"red", 0, 0, 1}, {@"red", 0, 0, 1}, {@"red", 0, 0, 1}, {@"red", 0, 0, 1}, {@"red", 1, 0, 1}, {@"Red", 0, 1, 0}, {@"blue", 0, 0, 0},
+        {@"Red", 0, 1, 0}, {@"cafe", 0, 0, 1}, {@"\u05e9\u05dc\u05d5\u05dd", 0, 0, 1}, {@"hidden", 0, 0, 1}, {@"purple", 0, 0, 1}};
+    for (size_t i = 0; i < sizeof looks / sizeof *looks; i++) {
+        WKFindConfiguration *c = [WKFindConfiguration new];
+        c.backwards = looks[i].back;
+        c.caseSensitive = looks[i].cased;
+        c.wraps = looks[i].wraps;
+        __block BOOL done = NO, found = NO;
+        [v findString:looks[i].text withConfiguration:c completionHandler:^(WKFindResult *r) { found = r.matchFound; done = YES; }];
+        spin(15, ^{ return done; });
+        printf("  \"%s\"%s%s%s: %d, ", looks[i].text.UTF8String, looks[i].back ? " back" : "", looks[i].cased ? " cased" : "", looks[i].wraps ? " round" : "", found);
+        say(v, @"var g = getSelection(), n = g.rangeCount ? g.getRangeAt(0) : null; n ? JSON.stringify(g.toString()) + ' in ' + "
+               "(n.startContainer.nodeType == 3 ? n.startContainer.parentElement : n.startContainer).closest('p')?.id + ' at ' + n.startOffset : 'no selection'");
+    }
+    page.quiet = NO;
+}
+
+/* the pages of a PDF, and which of four parts of the first are dark */
+static void
+pages(NSData *data)
+{
+    CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGPDFDocumentRef pdf = data ? CGPDFDocumentCreateWithProvider(from) : NULL;
+    size_t n = pdf ? CGPDFDocumentGetNumberOfPages(pdf) : 0;
+    printf("  %zu pages\n", n);
+    for (size_t i = 1; i <= n && i <= 3; i++) {
+        CGPDFPageRef one = CGPDFDocumentGetPage(pdf, i);
+        CGRect box = CGPDFPageGetBoxRect(one, kCGPDFMediaBox);
+        size_t w = 60, h = 80;
+        unsigned char pixels[60 * 80];
+        memset(pixels, 255, sizeof pixels);
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        CGContextRef c = CGBitmapContextCreate(pixels, w, h, 8, w, gray, (CGBitmapInfo)kCGImageAlphaNone);
+        CGContextSetGrayFillColor(c, 1, 1);
+        CGContextFillRect(c, CGRectMake(0, 0, w, h));
+        CGContextScaleCTM(c, w / box.size.width, h / box.size.height);
+        CGContextTranslateCTM(c, -box.origin.x, -box.origin.y);
+        CGContextDrawPDFPage(c, one);
+        CGContextRelease(c);
+        CGColorSpaceRelease(gray);
+        printf("  page %zu, %gx%g:\n", i, box.size.width, box.size.height);
+        for (size_t y = 0; y < h; y += 10) {
+            printf("    ");
+            for (size_t x = 0; x < w; x += 10) {
+                int sum = 0;
+                for (size_t k = 0; k < 100; k++)
+                    sum += pixels[(y + k / 10) * w + x + k % 10];
+                printf("%c", sum < 6000 ? '#' : sum < 20000 ? '+' : '.');
+            }
+            printf("\n");
+        }
+    }
+    CGPDFDocumentRelease(pdf);
+    CGDataProviderRelease(from);
+}
+
+@interface Printed : NSObject
+@property int result;
+@end
+@implementation Printed
+- (void)printOperation:(NSPrintOperation *)o ran:(BOOL)ok info:(void *)info { self.result = ok ? 1 : -1; }
+@end
+
+static void
+print(Page *page)
+{
+    page.quiet = YES;
+    WKWebView *v = windowed(page, @"/", @"<!DOCTYPE html><style>@media print { .screen { display: none } } @page { margin: 0 } body { margin: 0 }"
+        "div { break-inside: avoid; print-color-adjust: exact }</style>"
+        "<div class=screen style='height: 200px; background: red'></div><div style='height: 300px; background: black'></div>"
+        "<div style='break-before: page; margin-left: 50%; height: 200px; background: black'></div>");
+    printf(" as a PDF\n");
+    __block BOOL done = NO;
+    [v createPDFWithConfiguration:nil completionHandler:^(NSData *d, NSError *e) {
+        if (e)
+            printf("  %s\n", e.description.UTF8String);
+        pages(d);
+        done = YES;
+    }];
+    if (!spin(30, ^{ return done; }))
+        printf("  no PDF\n");
+    printf(" printed to a file\n");
+    NSURL *file = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"printed.pdf"]];
+    NSPrintInfo *info = [[NSPrintInfo alloc] initWithDictionary:@{ NSPrintJobDisposition : NSPrintSaveJob, NSPrintJobSavingURL : file }];
+    info.paperSize = NSMakeSize(600, 800);
+    info.leftMargin = info.rightMargin = info.topMargin = info.bottomMargin = 0;
+    NSPrintOperation *o = [v printOperationWithPrintInfo:info];
+    o.showsPrintPanel = o.showsProgressPanel = NO;
+    o.view.frame = NSMakeRect(0, 0, 600, 800);
+    Printed *told = [Printed new];
+    [o runOperationModalForWindow:v.window delegate:told didRunSelector:@selector(printOperation:ran:info:) contextInfo:NULL];
+    spin(60, ^{ return (BOOL)(told.result != 0); });
+    printf("  ran %d\n", told.result);
+    pages([NSData dataWithContentsOfURL:file]);
+    page.quiet = NO;
+}
+
+/* two seconds of silence at 8000 Hz */
+static void
+write_sound(void)
+{
+    const uint32_t head[] = {'FFIR', 36 + 32000, 'EVAW', ' tmf', 16, 1 << 16 | 1, 8000, 16000, 16 << 16 | 2, 'atad', 32000};
+    NSMutableData *d = [NSMutableData dataWithBytes:head length:sizeof head];
+    [d increaseLengthBy:32000];
+    [d writeToFile:[folder stringByAppendingPathComponent:@"two.wav"] atomically:YES];
+}
+
+/* two seconds of video, red and then blue, 160 by 90 */
+static BOOL
+write_video(void)
+{
+    NSURL *to = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"two.mp4"]];
+    AVAssetWriter *w = [AVAssetWriter assetWriterWithURL:to fileType:AVFileTypeMPEG4 error:NULL];
+    AVAssetWriterInput *in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+        outputSettings:@{ AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @160, AVVideoHeightKey : @96 }];
+    AVAssetWriterInputPixelBufferAdaptor *frames = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
+        sourcePixelBufferAttributes:@{ (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA) }];
+    w.shouldOptimizeForNetworkUse = YES;
+    [w addInput:in];
+    [w startWriting];
+    [w startSessionAtSourceTime:kCMTimeZero];
+    for (int i = 0; i < 20; i++) {
+        spin(10, ^{ return in.readyForMoreMediaData; });
+        CVPixelBufferRef frame = NULL;
+        CVPixelBufferCreate(NULL, 160, 96, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)@{ (id)kCVPixelBufferIOSurfacePropertiesKey : @{} }, &frame);
+        CVPixelBufferLockBaseAddress(frame, 0);
+        for (size_t y = 0; y < 96; y++) {
+            uint32_t *row = (uint32_t *)((char *)CVPixelBufferGetBaseAddress(frame) + y * CVPixelBufferGetBytesPerRow(frame));
+            for (size_t x = 0; x < 160; x++)
+                row[x] = i < 10 ? 0xffff0000 : 0xff0000ff;
+        }
+        CVPixelBufferUnlockBaseAddress(frame, 0);
+        [frames appendPixelBuffer:frame withPresentationTime:CMTimeMake(i, 10)];
+        CVPixelBufferRelease(frame);
+    }
+    [in markAsFinished];
+    [w endSessionAtSourceTime:CMTimeMake(2, 1)];
+    __block BOOL done = NO;
+    [w finishWritingWithCompletionHandler:^{ done = YES; }];
+    spin(20, ^{ return done; });
+    return w.status == AVAssetWriterStatusCompleted;
+}
+
+static void
+media(Page *page)
+{
+    page.quiet = YES;
+    write_sound();
+    printf("  a video was made: %d\n", write_video());
+    WKWebView *v = windowed(page, @"/", @"<!DOCTYPE html><body style='margin: 0'><video id=video width=160 height=96 muted playsinline></video><audio id=audio></audio><script>"
+        "function until(e, name) { return new Promise((yes, no) => { e.addEventListener(name, yes, {once: true}); e.addEventListener('error', () => no(new Error("
+        "'error ' + e.error?.code + ' waiting for ' + name)), {once: true}); setTimeout(() => no(new Error('no ' + name + ', ready ' + e.readyState + ', network ' + e.networkState)), 20000) }) }"
+        "async function open(e, src) { e.src = src; e.load(); await until(e, 'loadeddata'); return e.duration.toFixed(1) + ' s, ' + e.videoWidth + 'x' + e.videoHeight }"
+        "function middle(e) { let c = document.createElement('canvas'); c.width = 160; c.height = 96; let x = c.getContext('2d'); x.drawImage(e, 0, 0);"
+        "let d = x.getImageData(80, 48, 1, 1).data; return d[0] > 150 && d[2] < 100 ? 'red' : d[2] > 150 && d[0] < 100 ? 'blue' : [...d].join() }"
+        "async function seek(e, t) { let w = until(e, 'seeked'); e.currentTime = t; await w; return e.currentTime.toFixed(1) }"
+        "async function play(e) { let w = until(e, 'ended'); await e.play(); let p = e.paused; await w; return 'paused ' + p + ', then ended ' + e.ended + ' at ' + e.currentTime.toFixed(1) }"
+        "</script>");
+    say(v, @"['video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"', 'audio/mpeg', 'audio/wav', 'video/nothing'].map(t => t.split(';')[0] + ' ' + (document.createElement('video').canPlayType(t) || 'no')).join(', ')");
+    for (NSString *s in @[ @"await open(audio, '/media/two.wav')", @"await seek(audio, 1.5)", @"(audio.volume = 0, await play(audio))", @"await open(video, '/media/two.mp4')",
+                           @"middle(video)", @"await seek(video, 1.5) + ' ' + middle(video)", @"await seek(video, .5) + ' ' + middle(video)", @"await play(video)",
+                           @"await open(document.createElement('video'), '/media/none.mp4')" ]) {
+        __block BOOL done = NO;
+        printf("  %s: ", s.UTF8String);
+        [v callAsyncJavaScript:[@"return " stringByAppendingString:s] arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+             completionHandler:^(id r, NSError *e) { printf("%s\n", [r ?: e.userInfo[@"WKJavaScriptExceptionMessage"] ?: e description].UTF8String); done = YES; }];
+        if (!spin(60, ^{ return done; }))
+            printf("no answer\n");
+    }
+    page.quiet = NO;
+}
+
+static void
+trusted(Page *page)
+{
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/System/Library/Finch"]) {
+        printf(" not on macOS: it changes whom the computer trusts\n");
+        return;
+    }
+    NSString *root = [folder stringByAppendingPathComponent:@"root.pem"];
+    http2_test_server_add_root(root.fileSystemRepresentation);
+    int at = http2_test_server_start();
+    printf(" not trusted yet\n");
+    tls_page(page, at, @"localhost", @"/hello", NO);
+    NSTask *security = [NSTask launchedTaskWithLaunchPath:@"/usr/bin/security" arguments:@[ @"add-trusted-cert", @"-d", @"-r", @"trustRoot", root ]];
+    [security waitUntilExit];
+    if (at < 0 || security.terminationStatus) {
+        printf(" can't trust the server's root\n");
+        return;
+    }
+    page.trusts = NO;
+    printf(" its name\n");
+    tls_page(page, at, @"localhost", @"/hello", YES);
+    printf(" not its name\n");
+    tls_page(page, at, @"127.0.0.1", @"/hello", NO);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -731,6 +1123,20 @@ main(int argc, char **argv)
             http(page);
         if (wanted(@"tls"))
             tls(page);
+        if (wanted(@"downloads"))
+            downloads(page);
+        if (wanted(@"files"))
+            files(page);
+        if (wanted(@"find"))
+            find(page);
+        if (wanted(@"print"))
+            print(page);
+        if (wanted(@"media"))
+            media(page);
+        if ([steps containsObject:@"trusted"]) {
+            printf("trusted\n");
+            trusted(page);
+        }
         if (wanted(@"crash")) {
             page.finished = page.ended = 0;
             pid_t web = v._webProcessIdentifier; /* this view's own, never another program's */

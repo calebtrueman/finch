@@ -274,6 +274,8 @@ steps=(
     "CoreML|userland/CoreML/build.sh"
     "Vision|userland/Vision/build.sh"
     "VideoToolbox|userland/VideoToolbox/build.sh"
+    # Audio processing taps and the names of formats
+    "MediaToolbox|userland/MediaToolbox/build.sh"
     "AVFAudio|userland/AVFAudio/build.sh"
     "AVFoundation|userland/AVFoundation/build.sh"
     # CoreHaptics: patterns and AHAP files; no Mac has the hardware to play them

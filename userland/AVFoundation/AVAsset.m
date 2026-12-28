@@ -16,6 +16,7 @@
  *     with -11829; unknown keys load (as Apple's, which logs them).
  */
 #import "AVFInternal.h"
+#import "AVFResourceLoading.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <float.h>
 #include <math.h>
@@ -640,6 +641,9 @@ format_of_key_space(NSString *space)
     NSMutableSet *_loadedKeys;
     BOOL _read;
     dispatch_queue_t _queue;
+    AVAssetResourceLoader *_loader; /* and what it brought, when the URL isn't a file's */
+    AVFLoaded *_loaded;
+    NSMutableSet *_loadingKeys, *_cancelledKeys;
 }
 
 + (instancetype)URLAssetWithURL:(NSURL *)URL options:(NSDictionary<NSString *, id> *)options
@@ -654,6 +658,9 @@ format_of_key_space(NSString *space)
         _options = [options copy];
         _loadedKeys = [NSMutableSet set];
         _queue = dispatch_queue_create("com.apple.avfoundation.asset", DISPATCH_QUEUE_SERIAL);
+        _loadingKeys = [NSMutableSet set];
+        _cancelledKeys = [NSMutableSet set];
+        _loader = [[AVAssetResourceLoader alloc] initWithFinchAsset:self options:_options];
     }
     return self;
 }
@@ -689,18 +696,47 @@ format_of_key_space(NSString *space)
     return types;
 }
 
-+ (BOOL)isPlayableExtendedMIMEType:(NSString *)extendedMIMEType
++ (BOOL)isPlayableExtendedMIMEType:(NSString *)extendedMIMEType { return AVFCanPlayExtendedType(extendedMIMEType); }
+/* (for WebKit; the one option is about the codecs of playlists, which Finch doesn't play) */
++ (BOOL)isPlayableExtendedMIMEType:(NSString *)extendedMIMEType options:(NSDictionary *)options
 {
-    NSString *base = [[extendedMIMEType componentsSeparatedByString:@";"] firstObject];
-    base = [base stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    for (NSString *t in [self audiovisualMIMETypes])
-        if ([t caseInsensitiveCompare:base] == NSOrderedSame)
-            return YES;
-    return NO;
+    return AVFCanPlayExtendedType(extendedMIMEType);
 }
 
 - (NSURL *)URL { return _URL; }
-- (AVAssetResourceLoader *)resourceLoader { return nil; }
+- (AVAssetResourceLoader *)resourceLoader { return _loader; }
+- (NSURL *)resolvedURL
+{
+    @synchronized(self) {
+        return _loaded->resolved ?: _URL;
+    }
+}
+
+/* Have what isn't in a file, before it is read. NO: that was given up. (Never with the asset locked: this waits.) */
+- (void)_finchFetch:(void (^)(BOOL))handler
+{
+    if (_URL.isFileURL) {
+        handler(YES);
+        return;
+    }
+    [_loader _finchLoad:^(AVFLoaded *loaded) {
+        @synchronized(self) {
+            if (loaded)
+                self->_loaded = loaded;
+        }
+        handler(loaded != nil);
+    }];
+}
+
+- (void)cancelLoading
+{
+    @synchronized(self) {
+        [_cancelledKeys unionSet:_loadingKeys];
+        [_loadingKeys removeAllObjects];
+    }
+    [_loader _finchCancel];
+}
+
 - (AVAssetCache *)assetCache { return nil; }
 - (BOOL)mayRequireContentKeysForMediaDataProcessing { return NO; }
 
@@ -733,23 +769,36 @@ format_of_key_space(NSString *space)
 /* Read the file, once. */
 - (void)_finchRead
 {
+    BOOL have;
+    @synchronized(self) {
+        have = _read || _loaded || _URL.isFileURL;
+    }
+    if (!have) {
+        dispatch_semaphore_t fetched = dispatch_semaphore_create(0);
+        [self _finchFetch:^(BOOL done) { dispatch_semaphore_signal(fetched); }];
+        dispatch_semaphore_wait(fetched, DISPATCH_TIME_FOREVER);
+    }
     @synchronized(self) {
         if (_read)
             return;
+        if (!_URL.isFileURL && !_loaded) /* (given up: it may be asked for again) */
+            return;
         _read = YES;
         NSError *ioError = nil;
-        NSData *data = _URL.isFileURL ? [NSData dataWithContentsOfURL:_URL options:NSDataReadingMappedIfSafe error:&ioError] : nil;
+        NSData *data = _loaded ? _loaded->data : _URL.isFileURL ? [NSData dataWithContentsOfURL:_URL options:NSDataReadingMappedIfSafe error:&ioError] : nil;
         if (!data) {
             if (AVFIsSoundFileExtension(_URL.pathExtension) && [ioError.domain isEqualToString:NSCocoaErrorDomain] && ioError.code == NSFileReadNoSuchFileError)
                 ioError = [NSError errorWithDomain:NSOSStatusErrorDomain code:-17913 userInfo:nil];
-            _error = AVFError(AVErrorUnknown, ioError ?: [NSError errorWithDomain:NSOSStatusErrorDomain code:-12935 userInfo:nil]);
+            _error = _loaded && _loaded->error ? _loaded->error : AVFError(AVErrorUnknown, ioError ?: [NSError errorWithDomain:NSOSStatusErrorDomain code:-12935 userInfo:nil]);
             _tracks = @[];
             _metadata = @[];
             return;
         }
         NSError *parseError = nil;
-        BOOL sound = AVFIsSoundFileExtension(_URL.pathExtension);
-        _movie = sound ? [AVFMovie movieWithSoundFile:data URL:_URL precise:[_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] error:&parseError]
+        /* (what a server says it is comes before what it is called) */
+        NSString *extension = (_loaded ? AVFExtensionForMediaType(_loaded->type) : nil) ?: _URL.pathExtension;
+        BOOL sound = AVFIsSoundFileExtension(extension);
+        _movie = sound ? [AVFMovie movieWithSoundFile:data URL:_URL extension:extension precise:[_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] error:&parseError]
                        : [AVFMovie movieWithData:data URL:_URL error:&parseError];
         if (!_movie) {
             _error = AVFError(!sound ? -11829 : parseError.code == -12873 ? AVErrorFailedToLoadMediaData : AVErrorUnknown, parseError);
@@ -981,10 +1030,13 @@ format_of_key_space(NSString *space)
 - (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError
 {
     @synchronized(self) {
+        if ([_loadingKeys containsObject:key])
+            return AVKeyValueStatusLoading;
         if (![_loadedKeys containsObject:key])
-            return AVKeyValueStatusUnknown;
+            return [_cancelledKeys containsObject:key] ? AVKeyValueStatusCancelled : AVKeyValueStatusUnknown;
     }
-    if (_error && [asset_keys() containsObject:key] && ![key isEqualToString:@"playable"]) { /* (that is known: it isn't) */
+    BOOL fetched = !_loaded || !_loaded->error;
+    if (_error && [asset_keys() containsObject:key] && !(fetched && [key isEqualToString:@"playable"])) { /* (that is known: it isn't) */
         if (outError)
             *outError = _error;
         return AVKeyValueStatusFailed;
@@ -995,14 +1047,36 @@ format_of_key_space(NSString *space)
 - (void)loadValuesAsynchronouslyForKeys:(NSArray<NSString *> *)keys completionHandler:(void (^)(void))handler
 {
     void (^done)(void) = [handler copy];
-    dispatch_async(_queue, ^{
-        [self _finchRead];
+    if (!_URL.isFileURL) {
+        BOOL given_up = !!keys.count;
         @synchronized(self) {
-            [self->_loadedKeys addObjectsFromArray:keys];
+            for (NSString *key in keys) {
+                BOOL cancelled = [_cancelledKeys containsObject:key];
+                given_up &= cancelled;
+                if (!_loaded && ![_loadedKeys containsObject:key] && !cancelled)
+                    [_loadingKeys addObject:key];
+            }
         }
-        if (done)
-            done();
-    });
+        if (given_up) { /* (a value that was cancelled isn't loaded again) */
+            if (done)
+                dispatch_async(_queue, done);
+            return;
+        }
+    }
+    [self _finchFetch:^(BOOL fetched) {
+        dispatch_async(self->_queue, ^{
+            if (fetched)
+                [self _finchRead];
+            @synchronized(self) {
+                for (NSString *key in keys)
+                    [self->_loadingKeys removeObject:key];
+                if (fetched)
+                    [self->_loadedKeys addObjectsFromArray:keys];
+            }
+            if (done)
+                done();
+        });
+    }];
 }
 
 - (NSString *)description

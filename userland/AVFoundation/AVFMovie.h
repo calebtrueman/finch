@@ -137,6 +137,8 @@ typedef struct {
 
 @interface AVFMovie (SoundFile)
 + (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url precise:(BOOL)precise error:(NSError **)error;
+/* One that isn't in a file: its bytes, and the extension its kind of file has. */
++ (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url extension:(NSString *)extension precise:(BOOL)precise error:(NSError **)error;
 @end
 /* What an AAC encoder adds before the sound: 0 for a format that isn't AAC. */
 uint32_t AVFAACPriming(FourCharCode format);

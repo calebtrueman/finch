@@ -5,6 +5,8 @@
  * system derives for extensions it has no declaration for.
  */
 #import "AVFInternal.h"
+#import "AVFResourceLoading.h"
+#import <VideoToolbox/VideoToolbox.h>
 
 NSArray<NSString *> *
 AVFAudiovisualTypes(void)
@@ -191,4 +193,87 @@ AVFAudiovisualMIMETypes(void)
         @"video/x-mpg",
         @"video/x-msvideo",
     ];
+}
+
+#pragma mark - What can be played
+
+static BOOL
+decodes_audio(AudioFormatID format)
+{
+    static NSData *formats;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UInt32 size = 0;
+        if (AudioFormatGetPropertyInfo(kAudioFormatProperty_DecodeFormatIDs, 0, NULL, &size) != noErr)
+            return;
+        NSMutableData *d = [NSMutableData dataWithLength:size];
+        if (AudioFormatGetProperty(kAudioFormatProperty_DecodeFormatIDs, 0, NULL, &size, d.mutableBytes) == noErr)
+            formats = d;
+    });
+    const AudioFormatID *f = formats.bytes;
+    for (NSUInteger i = 0; i < formats.length / sizeof *f; i++)
+        if (f[i] == format)
+            return YES;
+    return NO;
+}
+
+/* A codec of RFC 6381, in a file of movies' kind. Those are left out that Finch has no decoder for. */
+static BOOL
+plays_codec(NSString *codec)
+{
+    NSArray<NSString *> *parts = [codec componentsSeparatedByString:@"."];
+    NSString *name = parts[0];
+    if ([name isEqualToString:@"avc1"] || [name isEqualToString:@"av01"])
+        return YES;
+    if ([name isEqualToString:@"hvc1"])
+        return VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
+    if ([name isEqualToString:@"mp4a"]) {
+        if (parts.count == 2)
+            return [parts[1] isEqualToString:@"67"] && decodes_audio(kAudioFormatMPEG4AAC);
+        if (parts.count != 3 || ![parts[1] isEqualToString:@"40"])
+            return NO;
+        switch (parts[2].intValue) {
+        case 2: return decodes_audio(kAudioFormatMPEG4AAC);
+        case 5: return decodes_audio(kAudioFormatMPEG4AAC_HE);
+        case 29: return decodes_audio(kAudioFormatMPEG4AAC_HE_V2);
+        }
+        return NO;
+    }
+    return [name isEqualToString:@"alac"] ? decodes_audio(kAudioFormatAppleLossless)
+         : [name isEqualToString:@"fLaC"] ? decodes_audio(kAudioFormatFLAC)
+         : [name isEqualToString:@"Opus"] ? decodes_audio(kAudioFormatOpus)
+         : [name isEqualToString:@"ac-3"] ? decodes_audio(kAudioFormatAC3)
+         : [name isEqualToString:@"ec-3"] ? decodes_audio(kAudioFormatEnhancedAC3)
+                                          : NO;
+}
+
+BOOL
+AVFCanPlayExtendedType(NSString *extended)
+{
+    NSArray<NSString *> *parts = [extended componentsSeparatedByString:@";"];
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceCharacterSet;
+    NSString *type = [parts.firstObject stringByTrimmingCharactersInSet:spaces].lowercaseString;
+    NSString *kind = AVFExtensionForMediaType(type);
+    if (!kind) /* (no playlists, transport streams or MPEG-1 and -2) */
+        return NO;
+    NSString *codecs = nil;
+    for (NSString *part in [parts subarrayWithRange:NSMakeRange(1, parts.count - 1)]) {
+        NSString *p = [part stringByTrimmingCharactersInSet:spaces];
+        if (![p.lowercaseString hasPrefix:@"codecs="])
+            return NO;
+        codecs = [[p substringFromIndex:7] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\""]];
+    }
+    if (!codecs.length)
+        return YES;
+    for (NSString *part in [codecs componentsSeparatedByString:@","]) {
+        NSString *codec = [part stringByTrimmingCharactersInSet:spaces];
+        BOOL plays = !kind.length                      ? plays_codec(codec)
+                     : [kind isEqualToString:@"wav"]   ? [codec isEqualToString:@"1"]
+                     : [kind isEqualToString:@"mp3"]   ? [codec isEqualToString:@"mp3"]
+                     : [kind isEqualToString:@"ogg"]   ? ([codec isEqualToString:@"opus"] && decodes_audio(kAudioFormatOpus)) || ([codec isEqualToString:@"flac"] && decodes_audio(kAudioFormatFLAC))
+                                                       : NO;
+        if (!plays)
+            return NO;
+    }
+    return YES;
 }

@@ -484,3 +484,31 @@ macOS, not measured here.
 
 Open: sound of real programs, HEVC and HDR recording (HEVC isn't among the codecs offered), windows
 brighter than white, idle frames.
+
+## 2026-12-28: media for WebKit
+
+What WebKit's `<video>` and `<audio>` ask of AVFoundation:
+
+- **Assets that aren't files.** `AVURLAsset` takes HTTP URLs, and other schemes through `AVAssetResourceLoader`'s
+  delegate, asked as macOS asks it: two bytes with the content's information, then the rest. The session a client
+  sets on the loader (WebKit's) is used for the requests. A server without ranges, a missing file and bytes that aren't
+  media fail with macOS's errors. A cancelled value stays cancelled, and the delegate isn't told, as measured on macOS.
+- **Which types play.** `+isPlayableExtendedMIMEType:` answers for the codecs Finch decodes, so it says no where
+  macOS says yes: HEVC, HE-AAC, AC-3, E-AC-3, MPEG-4 Part 2, ProRes, Vorbis, AMR, playlists and transport streams.
+- **Outputs.** `AVPlayerItemVideoOutput` tells its delegate of new pictures and of jumps in time, and
+  the item has a `timebase` others can read.
+- **Audio processing taps.** `MediaToolbox.framework` (`userland/MediaToolbox`) has `MTAudioProcessingTap` and the
+  names of media types and codecs. `AVAssetReaderAudioMixOutput` and the player run taps before or after the
+  volume. `MTRegisterProfessionalVideoWorkflowFormatReaders` is missing: Finch has no such readers.
+- **VideoToolbox** has `VTPixelBufferConformer`, private, which WebKit uses to have pictures in one format.
+
+`avloading-test` compares loaders, HTTP, types, taps and names with macOS's. The media step of `wkwebview-test` plays
+through WebKit.
+
+What differs or is missing: an asset is held in memory whole and nothing plays before all of it has come; no HTTP live
+streams, WebM or stream parser (so no media source extensions); a seek takes effect at once, where macOS answers later;
+an item loads before it is given to a player; at the end, observers hear of the last time after the rate is 0, not
+before; a player without a sound device doesn't run its taps, and one that has a device restarts them on a seek and
+feeds them 48 kHz. A dropped connection gives macOS's error without the same error beneath it. FairPlay keys, AirPlay,
+picture in picture and coordinated playback are missing. `AVPlayerItemLegibleOutput` and the metadata
+output are untested.

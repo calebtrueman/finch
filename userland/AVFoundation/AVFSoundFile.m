@@ -38,6 +38,23 @@ AVFIsSoundFileExtension(NSString *extension)
                @"flac", @"amr", @"awb", @"loas", @"latm", @"ogg", @"oga", @"opus" ] containsObject:extension.lowercaseString];
 }
 
+/* (the data outlives the file that reads it) */
+static OSStatus
+read_data(void *data, SInt64 position, UInt32 count, void *buffer, UInt32 *got)
+{
+    NSData *d = (__bridge NSData *)data;
+    *got = position < 0 || (UInt64)position >= d.length ? 0 : (UInt32)MIN((UInt64)count, d.length - (UInt64)position);
+    if (*got)
+        memcpy(buffer, (const char *)d.bytes + position, *got);
+    return noErr;
+}
+
+static SInt64
+size_of_data(void *data)
+{
+    return (SInt64)((__bridge NSData *)data).length;
+}
+
 /* Extensions whose files are exact as they are. */
 static BOOL
 exact_extension(NSString *extension)
@@ -269,8 +286,14 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
 
 + (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url precise:(BOOL)precise error:(NSError **)error
 {
+    return [self movieWithSoundFile:data URL:url extension:url.pathExtension precise:precise error:error];
+}
+
++ (instancetype)movieWithSoundFile:(NSData *)data URL:(NSURL *)url extension:(NSString *)extension precise:(BOOL)precise error:(NSError **)error
+{
     AudioFileID file = NULL;
-    OSStatus status = AudioFileOpenURL((__bridge CFURLRef)url, kAudioFileReadPermission, 0, &file);
+    OSStatus status = url.isFileURL ? AudioFileOpenURL((__bridge CFURLRef)url, kAudioFileReadPermission, 0, &file)
+                                    : AudioFileOpenWithCallbacks((__bridge void *)data, read_data, NULL, size_of_data, NULL, 0, &file);
     AudioStreamBasicDescription format = {0};
     UInt32 size = sizeof format;
     if (status == noErr)
@@ -279,7 +302,7 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
         if (file)
             AudioFileClose(file);
         /* (nothing of a kind that is searched for in the bytes; or nothing at all) */
-        if ((status == kAudioFileUnsupportedFileTypeError || status == kAudioFileUnspecifiedError) && (data.length < 12 || !exact_extension(url.pathExtension)))
+        if ((status == kAudioFileUnsupportedFileTypeError || status == kAudioFileUnspecifiedError) && (data.length < 12 || !exact_extension(extension)))
             status = -12873;
         if (error)
             *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status ?: -12848 userInfo:nil];
@@ -288,7 +311,7 @@ read_info(AudioFileID file, NSMutableArray<AVFMetadataEntry *> *out)
     AVFMovie *m = [AVFMovie new];
     m->data = data;
     m->soundFile = YES;
-    m->precise = precise || exact_extension(url.pathExtension);
+    m->precise = precise || exact_extension(extension);
     m->rate = 1;
     m->volume = 1;
     m->matrix = CGAffineTransformIdentity;

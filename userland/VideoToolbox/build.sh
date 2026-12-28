@@ -90,7 +90,7 @@ OBJC_ARC=1 CFLAGS="-fvisibility=hidden -I${OPENH264}/codec/api/wels -I${VPX} -I$
     1.0.0 1.0.0 com.apple.VideoToolbox 1.0.0 \
     "${HERE}/VTConstants.c" "${HERE}/VTSession.c" "${HERE}/VTPixelSessions.c" \
     "${HERE}/VTCodecs.c" "${HERE}/VTDecompression.c" "${HERE}/VTCompression.c" "${HERE}/VTH264.cpp" "${HERE}/VTHEVC.c" \
-    "${HERE}/VTStorage.c" "${HERE}/VTUnavailable.c" "${HERE}/VTFrameProcessor.m" \
+    "${HERE}/VTPixelBufferConformer.c" "${HERE}/VTStorage.c" "${HERE}/VTUnavailable.c" "${HERE}/VTFrameProcessor.m" \
     -- "${OPENH264_LIB}" "${VPX_LIB}" "${DAV1D_LIB}" -lc++ -lm \
     -framework CoreFoundation -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation \
     -Wl,-exported_symbols_list,"${HERE}/exports.txt"

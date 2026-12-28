@@ -456,6 +456,36 @@ presentation_at(const AVFTrack *track, size_t index)
 
 - (void)dealloc { CVPixelBufferRelease(_last); }
 
+- (AVFVideoSource *)sourceOf:(AVFSegment *)s
+{
+    AVFVideoSource *source = [_sources objectForKey:s->track];
+    if (!source) {
+        source = [[AVFVideoSource alloc] initWithTrack:s->track data:s->data attributes:_attributes];
+        [_sources setObject:source forKey:s->track];
+    }
+    return source;
+}
+
+- (CMTime)timeAfter:(CMTime)time
+{
+    BOOL here = NO;
+    for (AVFSegment *s in _segments) {
+        if (here && !s->empty)
+            return s->target.start;
+        if (!CMTimeRangeContainsTime(s->target, time))
+            continue;
+        here = YES;
+        if (s->empty || !s->track->sampleCount)
+            continue;
+        AVFVideoSource *source = [self sourceOf:s];
+        size_t next = [source indexAtTime:[s mediaTimeOf:time]] + 1;
+        CMTime start = next < source.count ? [s trackTimeOf:[source timeAtIndex:next]] : kCMTimeInvalid;
+        if (CMTIME_IS_VALID(start) && CMTimeRangeContainsTime(s->target, start) && CMTimeCompare(start, time) > 0)
+            return start;
+    }
+    return kCMTimeInvalid;
+}
+
 - (CVPixelBufferRef)copyPictureAtTime:(CMTime)time shown:(CMTime *)shown error:(NSError **)error
 {
     if (error)
@@ -465,11 +495,7 @@ presentation_at(const AVFTrack *track, size_t index)
             continue;
         if (s->empty || !s->track->sampleCount)
             return NULL;
-        AVFVideoSource *source = [_sources objectForKey:s->track];
-        if (!source) {
-            source = [[AVFVideoSource alloc] initWithTrack:s->track data:s->data attributes:_attributes];
-            [_sources setObject:source forKey:s->track];
-        }
+        AVFVideoSource *source = [self sourceOf:s];
         size_t index = [source indexAtTime:[s mediaTimeOf:time]];
         if (shown)
             *shown = [s trackTimeOf:[source timeAtIndex:index]];

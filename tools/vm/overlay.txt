@@ -502,6 +502,7 @@ build/userland/finch-avreader-test /usr/local/bin/finch-avreader-test
 build/userland/finch-avwriter-test /usr/local/bin/finch-avwriter-test
 build/userland/finch-avimage-test /usr/local/bin/finch-avimage-test
 build/userland/finch-avplayer-test /usr/local/bin/finch-avplayer-test
+build/userland/finch-avloading-test /usr/local/bin/finch-avloading-test
 build/userland/finch-appkit-avplayer-test /usr/local/bin/finch-appkit-avplayer-test
 build/userland/finch-opengl-test /usr/local/bin/finch-opengl-test
 build/userland/finch-opengl-core-test /usr/local/bin/finch-opengl-core-test

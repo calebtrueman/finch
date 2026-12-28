@@ -214,7 +214,7 @@ process; in the image they aren't there.
 ### WKWebView on Finch's frameworks
 
 `wkwebview-test` runs WebKit with its three processes (pages, network, GPU) on the build Mac, once
-with Apple's frameworks and once with Finch's. The 217 lines it prints are the same:
+with Apple's frameworks and once with Finch's. What it prints is the same:
 
 - a page from a string and from a file: text, the box of every element, its colours in a snapshot;
 - script and its results, exceptions, `callAsyncJavaScript`, user scripts, message handlers;
@@ -225,6 +225,13 @@ with Apple's frameworks and once with Finch's. The 217 lines it prints are the s
   redirect, 404, Basic sign-in, `fetch`, `XMLHttpRequest`, a posted form;
 - pages over TLS from a server in the test with a certificate of its own, over HTTP/2 and HTTP/1.1: refused, and
   loaded once the navigation delegate accepts it, with `serverTrust` set and several requests at once;
+- downloads: a response kept as a file, a link with `download`, a blob, one the app starts, and one cancelled half
+  way and resumed;
+- the file picker's delegate (cancelled, one file, several), what a page reads of the files, and their upload;
+- finding text: forwards, backwards, by case, round the end, across elements, and text that isn't there;
+- a page as a PDF, and one printed to a file with its print styles and page breaks;
+- a WAV sound and an H.264 video from a server: opened, sought, played to the end, pictures drawn to a canvas, and
+  `canPlayType`;
 - the web process killed, then another page.
 
 It is the same with and without the GPU process. In that run launchd, libxpc, libsandbox and the
@@ -249,12 +256,15 @@ What differs or is missing:
 - a page that names no colours is black on white in every theme, as in Safari. A dark page
   (`color-scheme: dark`) has the values of Finch's Night theme, not macOS's dark ones;
 - a text field is 155 points wide where Apple's is 156, by the system font's digits;
-- not tried: downloads, uploads, WebSocket, service workers, storage kept on disk, media, printing, PDF, full
-  screen, drag and drop, input methods, the inspector, web extensions;
+- media plays what Finch's AVFoundation does ([MEDIA.md](MEDIA.md)): H.264, AAC, ALAC, MP3, FLAC and PCM, and not HEVC,
+  Dolby's sound, WebM, HTTP live streams or media source extensions. A sound or film is fetched whole before it plays;
+- the print panel offers a PDF only, as elsewhere in Finch;
+- not tried: WebSocket, service workers, storage kept on disk, PDFs as pages, full screen, drag and drop, input
+  methods, the inspector, web extensions;
 - accessibility doesn't cross processes, there is no push and no passkeys, and WebGL, WebGPU, WebRTC and
   3D models are off;
 - these stop the process that uses them, as WebKit insists on classes and functions Finch lacks: parts of
-  media (FairPlay keys, captions as an output, camera formats, AirPlay), form fields in PDFs and
+  media (FairPlay keys, camera formats, AirPlay), form fields in PDFs and
   turning captured video.
 
 ### Building it

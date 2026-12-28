@@ -2390,6 +2390,10 @@ $(OUT)/finch-avwriter-test: avwriter-test.m avmovie.h avframes.h
 $(OUT)/finch-avimage-test: avimage-test.m avmovie.h avframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics
+all: $(OUT)/finch-avloading-test
+$(OUT)/finch-avloading-test: avloading-test.m avmovie.h avframes.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework MediaToolbox
 $(OUT)/finch-avplayer-test: avplayer-test.m avmovie.h avframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore -framework AppKit
@@ -2642,5 +2646,6 @@ $(OUT)/finch-wkwebview-test: wkwebview-test.m http2-test-server.c ../Foundation/
 	$(CC) $(CFLAGS) -Wno-unused-parameter -DNGHTTP2_STATICLIB -I../../build/obj/nghttp2/include -I$(CRYPTO)/include \
 	    -I../../build/src/openssl/include -c http2-test-server.c -o $(OUT)/wkwebview/http2-test-server.o
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(OUT)/wkwebview/http2-test-server.o \
-	    ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework AppKit -framework WebKit
+	    ../../build/obj/nghttp2/libnghttp2.a $(CRYPTO)/libssl.a $(CRYPTO)/libcrypto.a -framework AppKit -framework WebKit \
+	    -framework AVFoundation -framework CoreMedia -framework CoreVideo
 	codesign -f -s - $@ 2>/dev/null
