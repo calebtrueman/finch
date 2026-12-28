@@ -365,6 +365,24 @@ Compiling in the service instead doesn't help: its result would be unsigned code
 
 It costs a library of tens of megabytes, a second way to run each instruction to keep right, and memory that can be written and run in programs that allow it.
 
+## MetalPerformanceShaders
+
+`userland/MetalPerformanceShaders`, laid out as macOS's: the frameworks inside it hold the classes. What isn't there yet has no class at all, and
+`MPSSupportsMTLDevice` says no until the whole works, so that programs that ask do without.
+
+| Part | State |
+|---|---|
+| MPSCore | Kernels' base, images, matrices, vectors, states, command buffers, the unarchiver (`mps-core-test`). Missing: `MPSNDArray` and its relatives |
+| MPSImage, MPSMatrix | Next |
+| MPSNDArray, MPSNeuralNetwork, MPSRayIntersector, MPSFunctions, MPSBenchmarkLoop | None |
+
+- Memory of temporary objects belongs to their command buffer (`FinchMPSPool`): what one gives back when its `readCount` reaches 0 serves the next that asks
+  for the same kind of texture, or for a buffer that is no longer. Heaps aren't used, so the hints about them do nothing.
+- Misuse ends the program with a message, as on macOS; the words are Finch's.
+- `temporaryImageWithCommandBuffer:textureDescriptor:featureChannels:` gives the width and number of images the documentation says. macOS 26.4's divides the width by the
+  slices of an image, and counts slices as images.
+- Reading two channels of a part of an image into rows whose length isn't a multiple of a pixel's gives zeros for the second row on the M4; Finch gives the texels.
+
 ## Tests
 
 - `metal-compute-test`: kernels compiled by Apple's compiler, for macOS 26 and for macOS 14 (which call some functions
@@ -378,6 +396,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.
+- `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

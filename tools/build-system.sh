@@ -264,6 +264,7 @@ steps=(
     "Accounts|userland/Accounts/build.sh"
     "Metal|userland/Metal/build.sh"
     "MetalKit|userland/MetalKit/build.sh"
+    "MetalPerformanceShaders|userland/MetalPerformanceShaders/build.sh"
     "IOSurface|userland/IOSurface/build.sh"
     "GSS|userland/GSS/build.sh"
     "CoreMedia|userland/CoreMedia/build.sh"
