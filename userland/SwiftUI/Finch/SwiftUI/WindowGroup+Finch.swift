@@ -52,5 +52,9 @@ extension WindowGroup {
         self.title = title
         self.id = id
         self.content = .lazy(lazyContent)
+        if let presented = Content.self as? any _FinchPresentedContent.Type {
+            presentationDataType = presented.dataType
+            decoder = { presented.decode($0) }
+        }
     }
 }

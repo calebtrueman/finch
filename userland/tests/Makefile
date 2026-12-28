@@ -1180,6 +1180,12 @@ $(OUT)/apps/Desktop.app/Contents/MacOS/Desktop: swiftui-desktop-app.swift
 	@mkdir -p $(@D)
 	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
 
+# Another: windows by their values, sheets and Escape, a drag's source, kept tabs, and anchors.
+all: $(OUT)/apps/Windows.app/Contents/MacOS/Windows
+$(OUT)/apps/Windows.app/Contents/MacOS/Windows: swiftui-windows-app.swift
+	@mkdir -p $(@D)
+	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
+
 # Another: tabs, text selections, editable lists and outlines.
 all: $(OUT)/apps/Controls.app/Contents/MacOS/Controls
 $(OUT)/apps/Controls.app/Contents/MacOS/Controls: swiftui-controls-app.swift

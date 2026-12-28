@@ -1392,6 +1392,10 @@ extension _FocusableModifier: Sendable {}'''),
         if focusDisabledChanged || !hasValue {
             responder.isFocusDisabled = focusDisabled
         }'''),
+    # a window that its content resizes keeps its anchor's place (Finch/SwiftUI/WindowInteractions.swift)
+    ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
+     '                window.setContentSize(CGSize(width: width, height: height))\n',
+     '                window._finchResize(toContent: CGSize(width: width, height: height))\n'),
     # an AppKit view has the environment there is now, and not the one it was made in: commands
     # (Finch/SwiftUI/Commands+Responder.swift) are found by it
     ('SwiftUI/Integration/Representable/Platform/PlatformViewHost.swift',

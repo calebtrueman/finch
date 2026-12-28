@@ -138,11 +138,11 @@ public struct PresentedWindowContent<Data, Content>: View where Data: Decodable,
     }
 
     nonisolated public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        AnyView._makeView(view: _GraphValue(Child(view: view.value)), inputs: inputs)
+        AnyView._makeView(view: _GraphValue(Child(view: view.value, environment: inputs.environment)), inputs: inputs)
     }
 
     nonisolated public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        AnyView._makeViewList(view: _GraphValue(Child(view: view.value)), inputs: inputs)
+        AnyView._makeViewList(view: _GraphValue(Child(view: view.value, environment: inputs.base.environment)), inputs: inputs)
     }
 
     nonisolated public static func _viewListCount(inputs: _ViewListCountInputs) -> Int? { nil }
@@ -150,11 +150,63 @@ public struct PresentedWindowContent<Data, Content>: View where Data: Decodable,
     public typealias Body = Never
     public var body: Never { fatalError("\(Self.self) has no body") }
 
-    /// The content for a window opened without a value.
+    /// The content for its window's value.
     private struct Child: Rule {
         @Attribute var view: PresentedWindowContent
-        var value: AnyView { AnyView(view.content(.constant(nil))) }
+        @Attribute var environment: EnvironmentValues
+
+        var value: AnyView {
+            let window = environment._finchWindowValue
+            return AnyView(view.content(Binding(get: { window?.box.value?.base as? Data },
+                                                set: { window?.box.value = $0.map(AnyHashable.init) })))
+        }
     }
+}
+
+/// The value a window shows, which its content can change.
+final class _FinchWindowValueBox {
+    var value: AnyHashable? {
+        didSet { if value != oldValue { didChange() } }
+    }
+    /// Shows the content anew.
+    var didChange: () -> Void = {}
+
+    init(_ value: AnyHashable?) { self.value = value }
+}
+
+/// A window's value as it was when its content was last made.
+struct _FinchWindowValue: Equatable {
+    var box: _FinchWindowValueBox
+    var value: AnyHashable?
+
+    init(_ box: _FinchWindowValueBox) {
+        self.box = box
+        value = box.value
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.box === b.box && a.value == b.value }
+}
+
+private struct _FinchWindowValueKey: EnvironmentKey {
+    static var defaultValue: _FinchWindowValue? { nil }
+}
+
+extension EnvironmentValues {
+    var _finchWindowValue: _FinchWindowValue? {
+        get { self[_FinchWindowValueKey.self] }
+        set { self[_FinchWindowValueKey.self] = newValue }
+    }
+}
+
+/// Content for windows that show values of a type.
+protocol _FinchPresentedContent {
+    static var dataType: Any.Type { get }
+    static func decode(_ data: Foundation.Data) -> AnyHashable?
+}
+
+extension PresentedWindowContent: _FinchPresentedContent {
+    static var dataType: Any.Type { Data.self }
+    static func decode(_ data: Foundation.Data) -> AnyHashable? { (try? JSONDecoder().decode(Data.self, from: data)).map(AnyHashable.init) }
 }
 
 @available(*, unavailable) extension PresentedWindowContent: Sendable {}
@@ -431,7 +483,6 @@ extension ScrollViewProxy {
 
 // MARK: - Forms and controls
 
-@available(OpenSwiftUI_v7_0, *)
 extension View {
     /// How far a form's content is from its edges, in place of the style's own distances (a grouped
     /// form's; a form of columns has none).
@@ -509,6 +560,7 @@ extension Gesture {
 
 // MARK: - Alignment
 
+@available(OpenSwiftUI_v7_0, *)
 extension VerticalAlignment {
     /// The center of the capitals in the first line of text.
     public static let firstTextLineCenter = VerticalAlignment._firstTextLineCenter

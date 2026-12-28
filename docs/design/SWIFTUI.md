@@ -254,9 +254,8 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     didn't use before.
   - `onSubmit` (a text field runs the submit actions around it when Return commits it),
     `submitScope`, SubmitLabel; list rows' backgrounds and insets (row traits), the minimum
-    row height, `scrollContentBackground`, `menuIndicator`. Row and section separators and
-    `textSelection` change nothing yet: macOS lists draw no separators, and Finch's text
-    can't be selected.
+    row height, `scrollContentBackground`, `menuIndicator`. `textSelection` changes nothing
+    yet: Finch's text can't be selected.
   - DragGesture: built from upstream's gesture parts (a spatial event listener in a
     coordinate space, under a gesture state that tracks the start, distance and velocity).
     finch-app-test has a `drag:` step.
@@ -271,7 +270,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - Window scenes, openWindow and dismissWindow: the app opens its first window scene's
     window as it launches; openWindow(id:) opens a window for the scene with that id after
     the current update, sized to its content and centered (a Window scene's is brought to the
-    front if open). windowResizability and defaultSize change nothing yet.
+    front if open).
   - LongPressGesture and onLongPressGesture, timed by the events' own timestamps (the
     graph's time doesn't move between events nothing was drawn between). `pressing` isn't
     told yet. finch-app-test has a `hold:` step.
@@ -457,11 +456,10 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - Smaller pieces: slider ticks, button border shapes, context menus as values,
     `NSHostingMenu`, sheets of hosting windows, line intersections of shapes, text input
     suggestions, spatial events, AppKit gesture recognizers, custom detents.
-  - Kept but without effect: navigation transitions, shared toolbar backgrounds, window resize
-    anchors, background extension, section index labels, presented window styles, toolbar
-    customization by the person, menu dismissal, writing tools, `scrollInputBehavior`,
-    `scrollEdgeEffectHidden`, materials' active appearance. Background tasks never run, and
-    glass doesn't join shapes.
+  - Kept but without effect: navigation transitions, shared toolbar backgrounds, background
+    extension, section index labels, presented window styles, toolbar customization by the
+    person, menu dismissal, writing tools, `scrollInputBehavior`, materials' active appearance.
+    Background tasks never run, and glass doesn't join shapes.
   - SwiftUI has 8,412 of 8,816 public items and SwiftUICore 3,643 of 3,803. An item present
     isn't an item checked: the spatial events, AppKit gesture recognizers, custom detents,
     hosted sheets and suggestion panels are built but have no test.
@@ -515,9 +513,31 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     previews); `NSHostingSceneRepresentation`.
   - `NSHostingView` tells AppKit its first and last lines of text, validates menu commands for
     what has the keyboard in it, and is the source of its content's drags.
-  - Not as Apple's: a command (`onCommand`, `onDeleteCommand`) sent without a menu runs without
-    the keyboard being in the view; `onExitCommand` and `onMoveCommand` hear keys, not
-    `cancelOperation:` and `moveUp:`; buttons wider than a grouped form overflow it. Speech
-    announcements' queueing is a priority chosen from the documentation, not measured.
-  - Still without effect: `interactiveDismissDisabled`, `formInsets`, `scrollEdgeEffectDisabled`,
-    and the value of `openWindow(value:)`.
+  - Speech announcements' queueing is a priority chosen from the documentation, not measured.
+- 2026-12-27, commands, lists and windows, compared with Apple's by `swiftui-hosting-test`,
+  `swiftui-forms-test` and `swiftui-list-test`; `swiftui-windows-app-test` drives an app's windows
+  on the headless server, with Finch's frameworks only:
+  - Commands (`Commands+Responder.swift`): `onCommand`, `onDeleteCommand`, `onExitCommand`,
+    `onMoveCommand` and the pasteboard's are answered where the keyboard is, by the selectors
+    AppKit sends (`cancelOperation:`, `moveUp:`...).
+  - Lists (`List.swift`): rows, insets, headers, footers, the lines between them and the column of
+    icons are where Apple's are. A row's top inset is its bottom one too, and what is asked for
+    the bottom changes nothing; the section separator modifiers change nothing. Both are so on
+    macOS. Headers aren't pinned, and the line under a pinned one isn't there.
+  - `formInsets`, `buttonSizing` and its older form, `interactiveDismissDisabled` (Escape leaves the
+    sheet), and `scrollEdgeEffectStyle` with its modifiers: a hard edge has its background and line,
+    a soft one isn't blurred. With a bar at the bottom only, Apple's scroll geometry has no
+    insets; Finch's has the bar's.
+  - A window group finds, opens and closes its windows by their values. A window that its content
+    makes smaller keeps its top leading corner, or its `windowResizeAnchor`; Apple's was measured
+    in windows never shown, where the corner is the same and an anchor changes nothing, and the
+    anchor's effect is from the documentation.
+  - `ImageRenderer` tells who observes its image, once `isObservationEnabled`, and its publisher
+    of changes in what the content read.
+  - A child of a variadic view (a tab's page) was made again whenever its parent was laid out, so it
+    lost its state and appeared twice (OpenSwiftUI compared the ids the wrong way round).
+  - `contentToolbar(for:)` can't be called on macOS: no `ContentToolbarPlacement` is available there.
+  - Not there: the Touch Bar; widgets and control widgets; immersive spaces, their styles, compositor
+    content and world tracking, with `pose3D` and `selectionRay`; `LimitedAvailabilityConfiguration`;
+    the private `SwiftUIGlue` classes. The coverage tool also counts CoreTransferable's and
+    DeveloperToolsSupport's types as missing here, which are in those frameworks and re-exported.

@@ -47,9 +47,13 @@ extension View {
         background(LiveResizeObserver(action: action))
     }
 
-    /// (Finch's windows keep their top leading corner as they change size, whatever the anchor.)
+    /// The point of the window that stays where it is as the content changes the window's size; its
+    /// top leading corner otherwise. (Only in the windows of scenes: in an app's own window with a
+    /// hosting view it's always the corner, as with Apple's.)
     @available(macOS 26.0, *)
-    nonisolated public func windowResizeAnchor(_ anchor: UnitPoint?) -> some View { self }
+    nonisolated public func windowResizeAnchor(_ anchor: UnitPoint?) -> some View {
+        _finchWindow { $0._finchResizeAnchor = anchor }
+    }
 
     // Windows opened from a view get their scene's style.
     @available(macOS 11.0, *)
@@ -68,6 +72,23 @@ extension View {
     @MainActor
     @preconcurrency
     public func backgroundExtensionEffect(isEnabled: Bool) -> some View { self }
+}
+
+@MainActor private var _finchResizeAnchors = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()
+
+extension NSWindow {
+    var _finchResizeAnchor: UnitPoint? {
+        get { _finchResizeAnchors.object(forKey: self).map { UnitPoint(x: $0.pointValue.x, y: $0.pointValue.y) } }
+        set { _finchResizeAnchors.setObject(newValue.map { NSValue(point: NSPoint(x: $0.x, y: $0.y)) }, forKey: self) }
+    }
+
+    /// Gives the window the size its content needs now, around its anchor.
+    func _finchResize(toContent size: CGSize) {
+        let anchor = (_FinchWindows.isScene(self) ? _finchResizeAnchor : nil) ?? .topLeading, old = frame
+        var new = frameRect(forContentRect: CGRect(origin: .zero, size: size))
+        new.origin = CGPoint(x: old.minX + (old.width - new.width) * anchor.x, y: old.minY + (old.height - new.height) * (1 - anchor.y))
+        setFrame(new, display: true)
+    }
 }
 
 /// An unseen AppKit view that is told of its window's live resizing.

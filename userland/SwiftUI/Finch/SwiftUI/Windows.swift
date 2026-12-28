@@ -18,10 +18,13 @@ import SwiftUICore
 enum _FinchWindows {
     /// The open windows' controllers, and the scene each shows.
     private static var open: [OpenWindow] = []
+    /// Whether a window is one of the scenes'.
+    static func isScene(_ window: NSWindow) -> Bool { open.contains { $0.controller.window === window } }
 
     private struct OpenWindow {
         var id: SceneID
         var controller: NSWindowController
+        var value: _FinchWindowValueBox
         /// The scene as shown, and what shows it anew.
         var version: DisplayList.Version
         var update: (SceneList.Item) -> Void
@@ -60,17 +63,19 @@ enum _FinchWindows {
 
     /// Opens a window for a scene, with the scene's content or a document's.
     @discardableResult
-    static func open(_ item: SceneList.Item, undoManager documentUndoManager: UndoManager? = nil,
+    static func open(_ item: SceneList.Item, value: AnyHashable? = nil, undoManager documentUndoManager: UndoManager? = nil,
                      content documentContent: (() -> AnyView)? = nil) -> NSWindowController {
         Update.begin()
         defer { Update.end() }
         // made before the window, as the content reads it first
         let undoManager = documentUndoManager ?? UndoManager()
+        let value = _FinchWindowValueBox(value)
         // The scene stores app values, including environment objects, separately from its view.
         func content(_ item: SceneList.Item) -> some View {
             (documentContent?() ?? item.value.view)
                 ._finchContainer(.window)
                 .environment(\._finchUndoManager, undoManager)
+                .environment(\._finchWindowValue, _FinchWindowValue(value))
                 ._finchInheriting(item.environment, colorScheme: false)
                 .rootEnvironment()
         }
@@ -160,7 +165,11 @@ enum _FinchWindows {
         // and again: showing the window titles it after its controller
         windowVC.window?.title = title
         open.removeAll { $0.controller.window?.isVisible != true }
-        open.append(OpenWindow(id: item.id, controller: windowVC, version: item.version) { hostingVC.rootView = content($0) })
+        open.append(OpenWindow(id: item.id, controller: windowVC, value: value, version: item.version) { hostingVC.rootView = content($0) })
+        value.didChange = { [weak hostingVC] in
+            // (after the update or action that changed it)
+            DispatchQueue.main.async { if let hostingVC { hostingVC.rootView = content(items.first { $0.id == item.id } ?? item) } }
+        }
         return windowVC
     }
 
@@ -191,9 +200,9 @@ enum _FinchWindows {
             return NSSize(width: clamp(size.width, least.width, most.width, visibleFrame.width),
                           height: clamp(size.height, least.height, most.height, visibleFrame.height))
         }
-        let width = clamp(ideal.width.isFinite ? ideal.width : 900, least.width, most.width, visibleFrame.width)
+        let width = clamp(ideal.width.isFinite && ideal.width > 0 ? ideal.width : 900, least.width, most.width, visibleFrame.width)
         let fitted = host.sizeThatFits(_ProposedSize(width: width, height: nil))
-        let height = clamp(fitted.height.isFinite ? fitted.height : 450, least.height, most.height, visibleFrame.height)
+        let height = clamp(fitted.height.isFinite && fitted.height > 0 ? fitted.height : 450, least.height, most.height, visibleFrame.height)
         if shouldDumpViewSizing {
             dumpViewSize("ideal", ideal)
             dumpViewSize("least", least)
@@ -275,31 +284,34 @@ enum _FinchWindows {
         return open(item)
     }
 
-    /// Opens a window for the scene with an id (or brings a Window scene's to the front), after
-    /// the update the request came in (an action), as a new window's graph can't be made in it.
-    static func open(id: String) {
-        DispatchQueue.main.async { openNow(id: id) }
+    /// Opens a window for the scene with an id, or for the first group that shows values of the
+    /// value's type; or brings the window there is to the front, a Window scene's or one that shows
+    /// that value. After the update the request came in (an action), as a new window's graph can't be
+    /// made in it.
+    static func open(id: String?, value: AnyHashable? = nil) {
+        DispatchQueue.main.async { openNow(id: id, value: value) }
     }
 
-    private static func openNow(id: String) {
-        guard let item = items.first(where: { $0.id == .string(id) }), !_FinchDocuments.isGroup(item) else { return }
-        if singleWindowIDs.contains(id),
-           let existing = open.first(where: { $0.id == .string(id) && $0.controller.window?.isVisible == true }) {
+    private static func openNow(id: String?, value: AnyHashable?) {
+        guard let item = items.first(where: { shows($0, id: id, value: value) }) else {
+            let what = [id.map { "with the id \"\($0)\"" }, value.map { "for values of the type \(type(of: $0.base))" }].compactMap { $0 }
+            return NSLog("%@", "SwiftUI: there is no scene \(what.joined(separator: " ")) to open a window of")
+        }
+        let isSingle = if case let .string(name) = item.id { singleWindowIDs.contains(name) } else { false }
+        if isSingle || value != nil, let existing = open.first(where: {
+            $0.id == item.id && (isSingle || $0.value.value == value) && $0.controller.window?.isVisible == true
+        }) {
             existing.controller.window?.makeKeyAndOrderFront(nil)
             return
         }
-        open(item)
+        open(item, value: value)
     }
 
-    /// Opens a window for the first window group.
-    static func openFirstGroup() {
-        DispatchQueue.main.async { openFirstGroupNow() }
-    }
-
-    private static func openFirstGroupNow() {
-        if let item = items.first(where: { if case .windowGroup = $0.value { !_FinchDocuments.isGroup($0) } else { false } }) {
-            open(item)
-        }
+    private static func shows(_ item: SceneList.Item, id: String?, value: AnyHashable?) -> Bool {
+        guard !_FinchDocuments.isGroup(item), id == nil || item.id == .string(id!) else { return false }
+        guard let value else { return true }
+        guard case let .windowGroup(configuration) = item.value, let type = configuration.presentationDataType else { return false }
+        return type == Swift.type(of: value.base)
     }
 
     /// Shows the scenes as they are now in the windows open, after the app's state changed.
@@ -316,11 +328,10 @@ enum _FinchWindows {
         open.contains { $0.id == .string(id) && $0.controller.window?.isVisible == true }
     }
 
-    static func close(id: String?) {
-        if let id {
-            for entry in open where entry.id == .string(id) { entry.controller.window?.performClose(nil) }
-        } else {
-            NSApp.keyWindow?.performClose(nil)
+    static func close(id: String?, value: AnyHashable? = nil) {
+        guard id != nil || value != nil else { return NSApp.keyWindow?.performClose(nil) ?? () }
+        for entry in open where (id == nil || entry.id == .string(id!)) && (value == nil || entry.value.value == value) {
+            entry.controller.window?.performClose(nil)
         }
     }
 }
@@ -385,11 +396,11 @@ public struct OpenWindowAction {
     }
 
     public func callAsFunction<D>(value: D) where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.openFirstGroup()
+        _FinchWindows.open(id: nil, value: value)
     }
 
     public func callAsFunction<D>(id: String, value: D) where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.open(id: id)
+        _FinchWindows.open(id: id, value: value)
     }
 
     @available(OpenSwiftUI_v6_0, *)
@@ -400,13 +411,13 @@ public struct OpenWindowAction {
     @available(OpenSwiftUI_v6_0, *)
     public func callAsFunction<D>(value: D, sharingBehavior: SharingBehavior) async throws
         where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.openFirstGroup()
+        _FinchWindows.open(id: nil, value: value)
     }
 
     @available(OpenSwiftUI_v6_0, *)
     public func callAsFunction<D>(id: String, value: D, sharingBehavior: SharingBehavior) async throws
         where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.open(id: id)
+        _FinchWindows.open(id: id, value: value)
     }
 }
 
@@ -423,11 +434,11 @@ public struct DismissWindowAction {
     }
 
     public func callAsFunction<D>(value: D) where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.close(id: nil)
+        _FinchWindows.close(id: nil, value: value)
     }
 
     public func callAsFunction<D>(id: String, value: D) where D: Decodable, D: Encodable, D: Hashable {
-        _FinchWindows.close(id: id)
+        _FinchWindows.close(id: id, value: value)
     }
 }
 

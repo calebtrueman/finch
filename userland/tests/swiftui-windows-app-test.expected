@@ -1,0 +1,66 @@
+window "Main": shown 200x272
+window "Tabs": shown 400x282
+window "Drags": shown 200x132
+window "Anchored": shown 250x152
+window "Shrinking": shown 250x152
+window "Anchored": shown 250x152
+  window "" at 0,0 1024x24 level 24
+  window "Anchored" at 487,676 150x92 level 0
+  window "Shrinking" at 774,616 150x92 level 0
+  window "Tabs" at 624,24 400x282 level 0
+  window "Drags" at 0,636 200x132 level 0
+  window "Main" at 0,24 200x272 level 0
+home: automatic
+window "Drags": shown 200x132
+drag: initial
+drag: active
+over the target: true
+over the target: false
+drag: ended with operation copy
+drag: completed data transfer
+dropped: ["dragged"]
+window "Tabs": shown 400x282
+home becomes: hidden
+inner, home: hidden
+window "Main": shown 200x272
+sheet, held: false
+asking: true
+asking: false
+sheet gone
+sheet, held: true
+asking: true
+window "Main": shown 200x272
+window "Tabs": shown 400x282
+inner, home: hidden
+window "Main": shown 200x272
+window "Number 1": shown 220x92
+number: 1
+window "Main": shown 200x272
+  window "" 1024x24 level 24
+  window "Number 1" 220x92 level 0
+  window "Main" 200x272 level 0
+  window "Anchored" 250x152 level 0
+  window "Shrinking" 250x152 level 0
+  window "Tabs" 400x282 level 0
+  window "Drags" 200x132 level 0
+window "Main": shown 200x272
+window "Number 2": shown 220x92
+window "Number 12": shown 220x92
+number: 2
+number from 2 to 12
+window "Main": shown 200x272
+window "Words*": shown 180x82
+word: word
+window "Main": shown 200x272
+window "Number none": shown 220x92
+number: none
+window "Main": shown 200x272
+  window "" 1024x24 level 24
+  window "Main" 200x272 level 0
+  window "Number none" 220x92 level 0
+  window "Words" 180x82 level 0
+  window "Number 12" 220x92 level 0
+  window "Anchored" 250x152 level 0
+  window "Shrinking" 250x152 level 0
+  window "Tabs" 400x282 level 0
+  window "Drags" 200x132 level 0

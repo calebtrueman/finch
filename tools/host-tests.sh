@@ -131,6 +131,7 @@ for selected in "$@"; do
         [[ "appkit-${name}-test" == "${selected}" ]] && known=1
     done
     case "${selected}" in contacts-store-test|metal-devices-test|metal-limits-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-tables-app-test|swiftui-gestures-test|swiftui-document-app-test) known=1 ;; esac
+    case "${selected}" in contacts-store-test|metal-devices-test|hello-test|swiftui-desktop-test|swiftui-controls-app-test|swiftui-windows-app-test|swiftui-tables-app-test|swiftui-gestures-test|swiftui-document-app-test) known=1 ;; esac
     if [[ "${known}" -eq 0 ]]; then
         echo "unknown test: ${selected}" >&2
         exit 1
@@ -488,6 +489,36 @@ if want swiftui-controls-app-test; then
     else
         report swiftui-controls-app-test "DIFFERS from expected"
         diff "${TMP}/finch" userland/tests/swiftui-controls-app-test.expected | head -40
+        count_fail
+    fi
+fi
+
+if want swiftui-windows-app-test; then
+    # (Finch-only: windows by their values, sheets and Escape, a drag's source, the edges a window
+    # keeps, and what a scene keeps from one launch to the next, in a home of its own)
+    mkdir -p "${TMP}/windows-home"
+    windows_app() {
+        CFFIXED_USER_HOME="${TMP}/windows-home" DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" \
+            "${B}/finch-app-test" "${SERVER}" "${B}/apps/Windows.app/Contents/MacOS/Windows" "$@"
+    }
+    windows_app window:Main window:Tabs window:Drags window:Anchored window:Shrinking wait:1500 \
+        click:125,92 wait:600 window:Anchored click:125,92 wait:600 frames output \
+        window:Drags click:50,80 wait:300 drag:50,80,150,80 wait:900 output window:Tabs click:35,262 wait:800 output \
+        window:Main click:100,167 wait:600 click:100,197 wait:800 output key:53,27 wait:800 output \
+        click:100,227 wait:900 output key:53,27 wait:800 output > "${TMP}/raw" 2> "${TMP}/finch.err" &&
+    windows_app window:Main window:Tabs wait:1500 output \
+        window:Main click:100,47 "window:Number 1" wait:500 output window:Main click:100,47 wait:600 output windows \
+        window:Main click:100,77 "window:Number 2" wait:500 click:110,62 "window:Number 12" wait:400 output \
+        window:Main click:100,107 "window:Words*" wait:400 output window:Main click:100,137 "window:Number none" wait:400 output \
+        window:Main click:100,167 wait:700 windows output >> "${TMP}/raw" 2>> "${TMP}/finch.err"
+    finch_status=$?
+    grep -v '^finch-windowserver' "${TMP}/raw" > "${TMP}/finch"
+    if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-windows-app-test.expected > /dev/null; then
+        report swiftui-windows-app-test "ok (expected)"
+        count_pass
+    else
+        report swiftui-windows-app-test "DIFFERS from expected"
+        diff "${TMP}/finch" userland/tests/swiftui-windows-app-test.expected | head -40
         count_fail
     fi
 fi
