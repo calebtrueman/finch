@@ -76,6 +76,7 @@ void ci_write(CIImage *image, void *data, size_t rowBytes, CGRect r, CIFormat fo
 - (instancetype)_finchInitWithExtent:(CGRect)extent render:(CIRenderBlock)render;
 - (CIBuf)_finchRender:(CGRect)r;
 - (BOOL)_finchIsEncodedSource;
+- (BOOL)_finchIsNearest;
 @end
 
 /* The filters: CIFilterTable.m. */
@@ -99,7 +100,8 @@ typedef struct CIFilterDescription {
     const char *availableMac, *availableIOS;
     CIFilterInput inputs[20];
     CIImage *(*output)(CIFilter *filter);
-    const char *outputs[3]; /* when not just outputImage */
+    const char *outputs[8]; /* when not just outputImage */
+    id (*other)(CIFilter *filter, NSString *key); /* the values of those others */
 } CIFilterDescription;
 
 const CIFilterDescription *ci_filter_description(NSString *name);

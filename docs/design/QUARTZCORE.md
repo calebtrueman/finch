@@ -151,23 +151,29 @@ Metal command-queue paths aren't there yet. The OpenGL
 layer stores asynchronous and extended-range settings, but does not schedule
 asynchronous drawing or produce extended-range pixels.
 
-## CoreImage typed filters
+## Core Image's filters
 
-Finch's CoreImage filters render pixels on the CPU. Its typed built-ins use the
-SDK's filter protocols for filters Finch implements. The SDK factory methods
-resolve to the same filter registry, and typed properties read and write the
-same input values as `valueForKey:`. Property types come from the protocol
-metadata, including properties inherited from parent protocols.
-Factory methods still return only filters in Finch's registry. `CIBloom`,
-`CIColorThresholdOtsu`, `CICannyEdgeDetector`, `CILineOverlay`, `CIXRay`,
-`CIThermal` and the photo-effect presets stay unregistered because the current
-pixel code did not match Apple's behavior.
+Finch's Core Image renders on the CPU, in Apple's working space (linear sRGB, premultiplied, in floats). A
+filter is a line of `CIFilterSpecs.inc` (its name, categories, inputs with their classes, defaults and ranges,
+as the filter's published `attributes` give them) and a function that makes the output from the inputs.
+The SDK's factory methods (`CIFilter.gaussianBlurFilter`) and typed properties go through the same registry
+and the same input values as `valueForKey:`; the properties' types come from the SDK's protocols.
 
-The comparison tests cover scalar, point, rectangle, transform, object, vector
-and color-space properties. They also compare output pixels for color
-posterize, vibrance, rectangle morphology, an identity color cube and an
-identity convolution. `CIContext.offlineGPUCount` returns zero because Finch's
-CoreImage renderer cannot use an offline GPU.
+`CISampling.m` has what the kernels are written with: `ci_warp` (each output pixel says where in the input it
+comes from), `ci_kernel` (samples of several images), `ci_combine` (the images' pixels at the same place) and
+`ci_generate` (a function of the position). They follow a detail of macOS's: a warp samples a picture in the
+picture's own encoding (it mixes sRGB values), a general kernel in linear light.
+
+- `CIGeometryFilters.m`: distortions, tiles, perspective, bicubic and maximum scaling.
+- `CIStylizeFilters.m`: halftones.
+- `CIFilterTable.m`: colour, compositing, blurs, gradients and the rest.
+
+`coreimage-filters-test` applies each filter to the same small pictures and holds extents and pixels against the
+ones measured on macOS 26.4 (`coreimage-filters-test.inc`, made with `--record`), within 3 of 255 but where the
+case says otherwise; `coreimage-test` compares the classes, contexts and typed properties.
+
+Different from macOS: `CICircularWrap` uses an exact arctangent where macOS's is a polynomial (up to 15 of 255
+along edges), and `attributes` has no `CIAttributeDescription`.
 
 ## API coverage and app imports
 

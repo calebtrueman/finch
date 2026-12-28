@@ -85,10 +85,14 @@ value_from_string(const char *s)
     }
     case 'A': { /* NSAffineTransform, as Apple's CIAffineTransform takes */
         NSAffineTransform *t = [NSAffineTransform transform];
+        if (s[1]) /* a scale */
+            [t scaleBy:atof(s + 1)];
         return t;
     }
     case 'S':
         return rest;
+    case 'B':
+        return [[[NSData alloc] initWithBase64EncodedString:rest options:0] autorelease];
     case 'D': { /* the public 2 x 2 x 2 identity cube used by CIColorCube */
         float cube[2 * 2 * 2 * 4];
         size_t at = 0;
@@ -278,7 +282,7 @@ description_of_class(Class c)
 {
     if (_desc && _desc->outputs[0]) {
         NSMutableArray *keys = [NSMutableArray array];
-        for (int i = 0; i < 3 && _desc->outputs[i]; i++)
+        for (int i = 0; i < 8 && _desc->outputs[i]; i++)
             [keys addObject:@(_desc->outputs[i])];
         return keys;
     }
@@ -375,6 +379,10 @@ default_value(const CIFilterInput *in)
         return [self outputImage];
     if (_desc && input_named(_desc, key))
         return _values[key];
+    if (_desc && _desc->other && [key hasPrefix:@"output"])
+        for (int i = 0; i < 8 && _desc->outputs[i]; i++)
+            if ([key isEqualToString:@(_desc->outputs[i])])
+                return _desc->other(self, key);
     if (!_desc && [key hasPrefix:@"input"]) {
         @try {
             return [super valueForKey:key];

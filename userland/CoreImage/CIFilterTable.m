@@ -5,98 +5,7 @@
  * (CIFilterSpecs.inc); the kernels are Finch's own: color adjustments, Porter-Duff
  * compositing and the W3C blend modes, blurs, geometry, generators and reductions.
  */
-#import "CoreImage_Finch.h"
-
-/* --- reading inputs --- */
-
-static double
-num(CIFilter *f, NSString *key)
-{
-    return [[f valueForKey:key] doubleValue];
-}
-
-static CIImage *
-img(CIFilter *f, NSString *key)
-{
-    id v = [f valueForKey:key];
-    return [v isKindOfClass:[CIImage class]] ? v : nil;
-}
-
-static CIVector *
-vec(CIFilter *f, NSString *key)
-{
-    id v = [f valueForKey:key];
-    return [v isKindOfClass:[CIVector class]] ? v : nil;
-}
-
-static void
-col(CIFilter *f, NSString *key, float *out)
-{
-    id v = [f valueForKey:key];
-    if ([v isKindOfClass:[CIColor class]])
-        [(CIColor *)v _finchWorkingComponents:out];
-    else
-        out[0] = out[1] = out[2] = out[3] = 0;
-}
-
-/* Unpremultiplied, in the working space. */
-static void
-col_straight(CIFilter *f, NSString *key, float *out)
-{
-    col(f, key, out);
-    if (out[3] > 0)
-        for (int i = 0; i < 3; i++)
-            out[i] /= out[3];
-}
-
-static CGAffineTransform
-transform(CIFilter *f, NSString *key)
-{
-    id v = [f valueForKey:key];
-    CGAffineTransform t = CGAffineTransformIdentity;
-    if ([v isKindOfClass:[NSAffineTransform class]]) {
-        NSAffineTransformStruct s = [v transformStruct];
-        t = CGAffineTransformMake(s.m11, s.m12, s.m21, s.m22, s.tX, s.tY);
-    } else if ([v isKindOfClass:[NSValue class]]) {
-        [v getValue:&t];
-    }
-    return t;
-}
-
-static CGRect
-rect_input(CIVector *v)
-{
-    CGRect r = [v CGRectValue];
-    /* Apple's "infinite" default, as its vector rounds it */
-    if (r.size.width > 1e307 || r.size.height > 1e307)
-        return CGRectInfinite;
-    return r;
-}
-
-static const float kLuma[3] = {0.2125f, 0.7154f, 0.0721f};
-
-static inline float
-luma(const float *p)
-{
-    return p[0] * kLuma[0] + p[1] * kLuma[1] + p[2] * kLuma[2];
-}
-
-static inline float
-mixf(float a, float b, float t)
-{
-    return a + (b - a) * t;
-}
-
-static inline float
-clampf(float v, float lo, float hi)
-{
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-#define IMAGE_OR_NIL(var, key)                                                                                  \
-    CIImage *var = img(f, key);                                                                                 \
-    if (!var)                                                                                                   \
-        return nil;
+#import "CIKernels.h"
 
 /* --- color adjustment --- */
 
@@ -373,7 +282,7 @@ out_CIMaskToAlpha(CIFilter *f)
 typedef void (^CompositeFn)(const float *s, const float *d, float *o);
 
 /* fg over bg, pixel by pixel, on premultiplied values. */
-static CIImage *
+CIImage *
 composite(CIImage *fg, CIImage *bg, CGRect extent, CompositeFn fn)
 {
     CompositeFn op = [[fn copy] autorelease];
@@ -486,7 +395,7 @@ out_CIMaximumCompositing(CIFilter *f)
    the W3C compositing spec does: co = cs(1 - ab) + cb(1 - as) + as ab B(cb, cs). */
 typedef float (^BlendFn)(float cb, float cs);
 
-static CIImage *
+CIImage *
 blend(CIFilter *f, BlendFn fn)
 {
     COMPOSITE_INPUTS;
@@ -684,7 +593,7 @@ static CIImage *out_CIBlendWithRedMask(CIFilter *f) { return mask_blend(f, 0); }
 /* --- blurs --- */
 
 /* A separable convolution with a symmetric kernel of radius n (weights k[0..n]). */
-static CIImage *
+CIImage *
 convolve(CIImage *in, int n, const float *k, CGRect extent)
 {
     float *w = malloc(((size_t)n + 1) * sizeof(float));
@@ -724,7 +633,7 @@ convolve(CIImage *in, int n, const float *k, CGRect extent)
     });
 }
 
-static CIImage *
+CIImage *
 gaussian(CIImage *in, double sigma)
 {
     if (sigma <= 0)
@@ -1025,7 +934,7 @@ out_CIAffineClamp(CIFilter *f)
 
 /* --- generators --- */
 
-static CIImage *
+CIImage *
 generator(float (^weight)(double x, double y), const float *c0, const float *c1)
 {
     struct {
@@ -1202,26 +1111,6 @@ area(CIFilter *f, AreaOp op)
 static CIImage *out_CIAreaAverage(CIFilter *f) { return area(f, AREA_AVERAGE); }
 static CIImage *out_CIAreaMaximum(CIFilter *f) { return area(f, AREA_MAXIMUM); }
 static CIImage *out_CIAreaMinimum(CIFilter *f) { return area(f, AREA_MINIMUM); }
-
-/* Sample a rendered buffer at CoreImage pixel coordinates, with transparent edges. */
-static void
-sample_buf(CIBuf b, double x, double y, float *out)
-{
-    double fx = x - b.r.origin.x - 0.5, fy = y - b.r.origin.y - 0.5;
-    long x0 = (long)floor(fx), y0 = (long)floor(fy);
-    float tx = (float)(fx - x0), ty = (float)(fy - y0);
-    out[0] = out[1] = out[2] = out[3] = 0;
-    for (int j = 0; j < 2; j++)
-        for (int i = 0; i < 2; i++) {
-            long sx = x0 + i, sy = y0 + j;
-            if (sx < 0 || sy < 0 || sx >= (long)b.w || sy >= (long)b.h)
-                continue;
-            float weight = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
-            const float *p = ci_buf_at(b, (size_t)sx, (size_t)sy);
-            for (int c = 0; c < 4; c++)
-                out[c] += p[c] * weight;
-        }
-}
 
 static double
 bounded(double v, double lo, double hi)
@@ -1471,7 +1360,7 @@ out_extra_convolution(CIFilter *f)
     });
 }
 
-static void
+void
 rgb_to_hsv(const float *rgb, float *hsv)
 {
     float lo = fminf(rgb[0], fminf(rgb[1], rgb[2]));
@@ -1490,7 +1379,7 @@ rgb_to_hsv(const float *rgb, float *hsv)
     hsv[0] /= 6;
 }
 
-static void
+void
 hsv_to_rgb(const float *hsv, float *rgb)
 {
     float h = hsv[0] - floorf(hsv[0]), s = clampf(hsv[1], 0, 1), v = hsv[2];
@@ -1842,6 +1731,7 @@ ci_blend_named(NSString *name, CIImage *fg, CIImage *bg)
 
 /* --- the table --- */
 
+#pragma clang diagnostic ignored "-Wmissing-field-initializers" /* most have no other outputs */
 static const CIFilterDescription filters[] = {
 #include "CIFilterSpecs.inc"
 };

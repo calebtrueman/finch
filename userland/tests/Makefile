@@ -1750,6 +1750,12 @@ $(OUT)/finch-cfnetwork-test: cfnetwork-test.c
 $(OUT)/finch-coreimage-test: coreimage-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreImage -framework CoreVideo -framework IOSurface -framework CoreGraphics -framework Foundation
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation
+# Each Core Image filter's picture, held against the ones measured on macOS (--record makes the .inc).
+all: $(OUT)/finch-coreimage-filters-test
+$(OUT)/finch-coreimage-filters-test: coreimage-filters-test.m coreimage-filters-cases.inc coreimage-filters-test.inc
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation
 
 # Quartz Event Services: events and sources as values (diff host and VM runs).
 $(OUT)/finch-cgevent-test: cgevent-test.c

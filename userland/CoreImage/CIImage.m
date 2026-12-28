@@ -54,6 +54,7 @@ ci_space_is_linear(CGColorSpaceRef space)
     CVPixelBufferRef _pixelBuffer; /* or for -pixelBuffer */
     CGColorSpaceRef _space;
     BOOL _opaque;
+    BOOL _nearest; /* sampled at the nearest pixel, not between them */
     BOOL _encodedSource; /* sampled in its own (sRGB) encoding, before matching, as Apple's */
 }
 
@@ -424,6 +425,7 @@ CONSTANT_IMAGE(clearImage, clearColor)
 
 - (CGRect)extent { return _extent; }
 - (BOOL)_finchIsEncodedSource { return _encodedSource; }
+- (BOOL)_finchIsNearest { return _nearest; }
 - (NSDictionary *)properties { return _properties ?: @{}; }
 - (NSURL *)url { return _url; }
 - (CGColorSpaceRef)colorSpace { return _space; }
@@ -514,14 +516,18 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     /* a whole-pixel translation is a copy */
     if (t.a == 1 && t.b == 0 && t.c == 0 && t.d == 1 && t.tx == floor(t.tx) && t.ty == floor(t.ty)) {
         double tx = t.tx, ty = t.ty;
-        return ci_image(extent, ^CIBuf(CGRect r) {
+        CIImage *moved = ci_image(extent, ^CIBuf(CGRect r) {
           CIBuf b = ci_render(input, CGRectOffset(r, -tx, -ty));
           b.r = r;
           return b;
         });
+        moved->_encodedSource = _encodedSource;
+        moved->_nearest = _nearest;
+        moved->_opaque = _opaque;
+        return moved;
     }
     CGAffineTransform inverse = CGAffineTransformInvert(t);
-    BOOL encoded = _encodedSource;
+    BOOL encoded = _encodedSource, nearest = _nearest;
     return ci_image(extent, ^CIBuf(CGRect r) {
       CGRect source = CGRectIntegral(CGRectInset(CGRectApplyAffineTransform(r, inverse), -2, -2));
       if (!CGRectIsInfinite(input.extent))
@@ -541,6 +547,8 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
           for (size_t x = 0; x < out.w; x++) {
               CGPoint p = CGPointApplyAffineTransform(CGPointMake(r.origin.x + x + 0.5, r.origin.y + y + 0.5), inverse);
               float *o = ci_buf_at(out, x, y);
+              if (nearest)
+                  p = CGPointMake(floor(p.x) + 0.5, floor(p.y) + 0.5);
               sample(in, p.x, p.y, o, edge);
               if (encoded)
                   for (int c = 0; c < 3; c++)
@@ -618,6 +626,8 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
       return b;
     });
     out->_opaque = _opaque;
+    out->_encodedSource = _encodedSource;
+    out->_nearest = _nearest;
     return out;
 }
 
@@ -627,7 +637,7 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     CGRect area = CGRectIntegral(CGRectIntersection(rect, _extent));
     if (CGRectIsEmpty(area))
         return [CIImage emptyImage];
-    return ci_image(CGRectInfinite, ^CIBuf(CGRect r) {
+    CIImage *clamped = ci_image(CGRectInfinite, ^CIBuf(CGRect r) {
       CIBuf in = ci_render(input, area);
       CIBuf out = ci_buf_alloc(r);
       for (size_t y = 0; y < out.h; y++)
@@ -640,6 +650,10 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
       ci_buf_free(in);
       return out;
     });
+    clamped->_encodedSource = _encodedSource;
+    clamped->_nearest = _nearest;
+    clamped->_opaque = _opaque;
+    return clamped;
 }
 
 - (CIImage *)imageByClampingToExtent
@@ -728,8 +742,20 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     return copy;
 }
 
-- (CIImage *)imageBySamplingLinear { return self; }
-- (CIImage *)imageBySamplingNearest { return self; }
+- (CIImage *)_finchSampledNearest:(BOOL)nearest
+{
+    if (_nearest == nearest)
+        return self;
+    CIImage *input = self;
+    CIImage *same = ci_image(_extent, ^CIBuf(CGRect r) { return ci_render(input, r); });
+    same->_nearest = nearest;
+    same->_encodedSource = _encodedSource;
+    same->_opaque = _opaque;
+    return same;
+}
+
+- (CIImage *)imageBySamplingLinear { return [self _finchSampledNearest:NO]; }
+- (CIImage *)imageBySamplingNearest { return [self _finchSampledNearest:YES]; }
 - (CIImage *)imageByInsertingIntermediate { return self; }
 - (CIImage *)imageByInsertingIntermediate:(BOOL)cache { return self; }
 
