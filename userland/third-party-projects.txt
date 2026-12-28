@@ -26,6 +26,6 @@ opus v1.6.1 https://github.com/xiph/opus.git
 vo-aacenc v0.1.3 https://github.com/mstorsjo/vo-aacenc.git
 alac c38887c5c5e64a4b31108733bd79ca9b2496d987 https://github.com/macosforge/alac.git
 minimp3 43ca0d8b20ff6a03c69de11f355364fc290c0cb7 https://github.com/lieff/minimp3.git
-# Only tables are read, at build time: spectral band replication's and parametric stereo's Huffman codes and filters
-# (tools/audiotoolbox/gen-sbr-tables.py), for Finch's own HE-AAC decoder.
+# Only three files of tables are built (userland/AudioToolbox/codecs.sh): spectral band replication's and parametric
+# stereo's Huffman codes and filters, for Finch's own HE-AAC decoder.
 libxaac v0.1.9 https://github.com/ittiam-systems/libxaac.git

@@ -27,6 +27,8 @@ struct CodedConverter {
     /* decoding */
     const UInt8 *ready;
     UInt32 readyFrames;
+    const UInt8 *spare; /* packets given beyond the one asked for, of a format whose packets are alike */
+    UInt32 sparePackets;
     AudioConverterComplexInputDataProc callback;
     void *user;
     AudioConverterPrimeInfo trim;
@@ -109,7 +111,7 @@ OSStatus
 CodedConverterReset(CodedConverter *c)
 {
     c->ended = false;
-    c->readyFrames = 0;
+    c->readyFrames = c->sparePackets = 0;
     c->toDrop = c->trim.leadingFrames;
     c->toKeep = -1;
     AudioConverterReset(c->inner);
@@ -167,7 +169,8 @@ encode(CodedConverter *c, UInt32 *packets, AudioBufferList *output, AudioStreamP
         }
     }
     /* (formats whose packets vary have the next description cleared at the end) */
-    if (descriptions && c->ended && made < wanted && c->coded.mFormatID != kAudioFormatMPEG4AAC && c->coded.mFormatID != kAudioFormatOpus)
+    if (descriptions && c->ended && made < wanted && !c->coded.mBytesPerPacket && c->coded.mFormatID != kAudioFormatMPEG4AAC &&
+        c->coded.mFormatID != kAudioFormatOpus)
         descriptions[made] = (AudioStreamPacketDescription){0, 0, 0};
     *packets = made;
     output->mBuffers[0].mDataByteSize = used;
@@ -203,9 +206,13 @@ supply_decoded(AudioConverterRef inner, UInt32 *packets, AudioBufferList *data, 
         }
         AudioBufferList list = {1, {{c->coded.mChannelsPerFrame, 0, NULL}}};
         AudioStreamPacketDescription *described = NULL;
-        UInt32 count = 1;
-        OSStatus status = c->callback(c->owner, &count, &list, &described, c->user);
+        UInt32 count = 1, alike = c->coded.mBytesPerPacket;
+        OSStatus status = noErr;
         const void *pcm;
+        if (c->sparePackets)
+            list.mBuffers[0].mData = (void *)c->spare, list.mBuffers[0].mDataByteSize = alike;
+        else
+            status = c->callback(c->owner, &count, &list, &described, c->user);
         if (status || !count) {
             c->ended = !status;
             if (c->ended && !FinchCodecDecode(c->codec, NULL, 0, &pcm, &c->readyFrames) && c->readyFrames) {
@@ -218,7 +225,13 @@ supply_decoded(AudioConverterRef inner, UInt32 *packets, AudioBufferList *data, 
         }
         const UInt8 *bytes = list.mBuffers[0].mData;
         UInt32 size = list.mBuffers[0].mDataByteSize;
-        if (described) {
+        if (alike) {
+            if (!bytes || size / alike < count)
+                return kAudioConverterErr_InvalidInputSize;
+            c->sparePackets = c->sparePackets ? c->sparePackets - 1 : count - 1;
+            c->spare = bytes + alike;
+            size = alike, count = 1;
+        } else if (described) {
             if (described->mStartOffset < 0 || described->mStartOffset + described->mDataByteSize > size)
                 return kAudioConverterErr_InvalidInputSize;
             bytes += described->mStartOffset;
@@ -297,6 +310,7 @@ CodedConverterGetPropertyInfo(CodedConverter *c, AudioConverterPropertyID proper
     Boolean write = false;
     bool rated = c->encoding && FinchCodecBitRateRange(c->codec, &low, &high);
     bool lossless = c->coded.mFormatID == kAudioFormatAppleLossless || c->coded.mFormatID == kAudioFormatFLAC;
+    bool ima = c->coded.mFormatID == kAudioFormatAppleIMA4;
     switch (property) {
     case kAudioConverterPropertyMinimumInputBufferSize:
     case kAudioConverterPropertyMaximumInputPacketSize:
@@ -308,6 +322,10 @@ CodedConverterGetPropertyInfo(CodedConverter *c, AudioConverterPropertyID proper
     case kAudioConverterPrimeInfo: n = sizeof(AudioConverterPrimeInfo), write = !c->encoding; break;
     case kAudioConverterCompressionMagicCookie: {
         UInt8 cookie[256];
+        if (c->encoding && ima) { /* (there, and empty) */
+            n = 0, write = true;
+            break;
+        }
         if (!c->encoding || !(n = FinchCodecCopyCookie(c->codec, cookie)))
             return kAudioConverterErr_PropertyNotSupported;
         write = true;
@@ -325,13 +343,15 @@ CodedConverterGetPropertyInfo(CodedConverter *c, AudioConverterPropertyID proper
         AudioValueRange list[64];
         if (!c->encoding)
             return kAudioConverterErr_PropertyNotSupported;
+        if (ima && property == kAudioConverterApplicableEncodeSampleRates)
+            return kAudioCodecUnknownPropertyError;
         OSStatus status = rate_list(c, property, list, &n);
         if (status)
             return status;
         break;
     }
     case kAudioConverterCodecQuality:
-        if (!c->encoding)
+        if (!c->encoding || ima)
             return kAudioCodecUnknownPropertyError;
         write = true;
         break;
@@ -371,6 +391,8 @@ CodedConverterGetProperty(CodedConverter *c, AudioConverterPropertyID property, 
 {
     UInt32 need = 0;
     bool buffers = property == kAudioConverterPropertyCalculateInputBufferSize || property == kAudioConverterPropertyCalculateOutputBufferSize;
+    if (buffers && c->coded.mFormatID == kAudioFormatAppleIMA4)
+        return kAudioConverterErr_PropertyNotSupported;
     if (buffers) {
         /* bytes on one side for bytes on the other, whole packets at a time */
         if (*size < sizeof(UInt32))
@@ -448,6 +470,8 @@ CodedConverterGetProperty(CodedConverter *c, AudioConverterPropertyID property, 
     case kAudioConverterAvailableEncodeChannelLayoutTags: {
         const AudioChannelLayoutTag *tags;
         layout_tags(c, &tags);
+        if (c->coded.mFormatID == kAudioFormatAppleIMA4)
+            tags += c->coded.mChannelsPerFrame - 1, need = sizeof *tags; /* (only the one for its channels) */
         from = tags;
         break;
     }

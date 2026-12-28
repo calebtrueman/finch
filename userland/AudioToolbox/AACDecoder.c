@@ -10,6 +10,7 @@
  * AACReplication.c makes the rest of the sound from; without it such a stream plays its
  * core. The Main and SSR profiles and coupling channels are not here.
  */
+#include "AACBits.h"
 #include "AACReplication.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -29,30 +30,6 @@ extern const short sfBandTabShort[76], sfBandTabLong[325];
 
 enum { ONLY_LONG, LONG_START, EIGHT_SHORT, LONG_STOP };
 enum { NOISE = 13, INTENSITY_OUT = 14, INTENSITY_IN = 15 };
-
-static const double rates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-
-#pragma mark - Bits
-
-typedef struct {
-    const uint8_t *p;
-    size_t bits, at;
-    bool over;
-} Bits;
-
-static uint32_t
-get(Bits *b, unsigned n)
-{
-    uint32_t v = 0;
-    if (b->at + n > b->bits) {
-        b->over = true;
-        b->at = b->bits;
-        return 0;
-    }
-    for (; n; n--, b->at++)
-        v = v << 1 | (b->p[b->at >> 3] >> (7 - (b->at & 7)) & 1);
-    return v;
-}
 
 #pragma mark - Tables
 
@@ -281,109 +258,6 @@ struct AACDecoder {
     unsigned width[AAC_MAX_CHANNELS]; /* the channels each was made for */
     float (*core)[AAC_FRAME]; /* the channels at the lower rate */
 };
-
-int
-AACRateIndex(double rate)
-{
-    for (int i = 0; i < 13; i++)
-        if (rates[i] == rate)
-            return i;
-    return -1;
-}
-
-bool
-AACMakeConfig(double rate, unsigned channels, uint8_t out[2])
-{
-    int index = AACRateIndex(rate);
-    if (index < 0 || !channels || channels > 8 || channels == 7)
-        return false;
-    unsigned config = channels == 8 ? 7 : channels;
-    out[0] = (uint8_t)(2 << 3 | index >> 1);
-    out[1] = (uint8_t)((index & 1) << 7 | config << 3);
-    return true;
-}
-
-/* A program config element; its channel count. */
-static unsigned
-program_config(Bits *b)
-{
-    get(b, 4 + 2 + 4);
-    unsigned front = get(b, 4), side = get(b, 4), back = get(b, 4), lfe = get(b, 2), data = get(b, 3), coupling = get(b, 4);
-    if (get(b, 1))
-        get(b, 4);
-    if (get(b, 1))
-        get(b, 4);
-    if (get(b, 1))
-        get(b, 3);
-    unsigned channels = lfe;
-    for (unsigned i = 0; i < front + side + back; i++) {
-        channels += get(b, 1) ? 2 : 1;
-        get(b, 4);
-    }
-    get(b, lfe * 4 > 32 ? 32 : lfe * 4);
-    for (unsigned i = 0; i < data; i++)
-        get(b, 4);
-    for (unsigned i = 0; i < coupling; i++)
-        get(b, 5);
-    b->at = (b->at + 7) & ~(size_t)7;
-    if (b->at > b->bits)
-        b->over = true;
-    unsigned comment = get(b, 8);
-    for (unsigned i = 0; i < comment; i++)
-        get(b, 8);
-    return channels;
-}
-
-static double
-read_rate(Bits *b)
-{
-    unsigned index = get(b, 4);
-    return index == 15 ? get(b, 24) : index < 13 ? rates[index] : 0;
-}
-
-bool
-AACParseConfig(const uint8_t *bytes, size_t size, AACConfig *config)
-{
-    Bits b = {bytes, size * 8, 0, false};
-    memset(config, 0, sizeof *config);
-    config->objectType = get(&b, 5);
-    if (config->objectType == 31)
-        config->objectType = 32 + get(&b, 6);
-    config->rateIndex = get(&b, 4);
-    if (config->rateIndex == 15) {
-        config->sampleRate = get(&b, 24);
-        int index = AACRateIndex(config->sampleRate);
-        config->rateIndex = index < 0 ? 15 : (unsigned)index;
-    } else if (config->rateIndex < 13) {
-        config->sampleRate = rates[config->rateIndex];
-    }
-    config->channelConfig = get(&b, 4);
-    if (config->objectType == 5 || config->objectType == 29) { /* High Efficiency, said first */
-        config->replicates = true;
-        config->parametric = config->objectType == 29;
-        config->fullRate = read_rate(&b);
-        config->objectType = get(&b, 5);
-    }
-    config->channels = config->channelConfig == 7 ? 8 : config->channelConfig;
-    bool shortFrames = get(&b, 1);
-    if (get(&b, 1))
-        get(&b, 14);
-    get(&b, 1);
-    if (config->objectType == 2 && !config->channelConfig)
-        config->channels = program_config(&b);
-    if (shortFrames)
-        config->objectType = 0;
-    if (b.over || !(config->sampleRate > 0))
-        return false;
-    /* High Efficiency said after the core's description, for decoders that don't know it */
-    if (!config->replicates && b.bits - b.at >= 16 && get(&b, 11) == 0x2b7 && get(&b, 5) == 5 && get(&b, 1)) {
-        config->replicates = true;
-        config->fullRate = read_rate(&b);
-        if (b.bits - b.at >= 12 && get(&b, 11) == 0x548)
-            config->parametric = get(&b, 1);
-    }
-    return true;
-}
 
 AACDecoder *
 AACDecoderCreate(const AACConfig *config)
@@ -879,7 +753,7 @@ AACDecoderDecode(AACDecoder *d, const uint8_t *packet, size_t size, float *out)
             break;
         }
         case 5:
-            program_config(&b);
+            AACReadProgramConfig(&b);
             break;
         case 6: { /* fill, where band replication travels */
             unsigned count = get(&b, 4);

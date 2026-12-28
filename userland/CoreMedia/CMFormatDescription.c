@@ -7,6 +7,7 @@
  * the class after the media type.
  */
 #include "CMInternal.h"
+#include "../AudioToolbox/AACConfig.h"
 #include <CoreAudioTypes/CoreAudioTypes.h>
 #include <CoreVideo/CoreVideo.h>
 #include <stdatomic.h>
@@ -636,10 +637,21 @@ CMAudioFormatDescriptionCreate(CFAllocatorRef allocator, const AudioStreamBasicD
         tag = asbd->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
               : asbd->mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo
                                              : kAudioChannelLayoutTag_Unknown;
-    d->audio.list = calloc(1, sizeof(AudioFormatListItem));
-    d->audio.list->mASBD = *asbd;
-    d->audio.list->mChannelLayoutTag = tag;
-    d->audio.listSize = sizeof(AudioFormatListItem);
+    /* what High-Efficiency AAC can also be decoded as, but for what's fuller than the format said */
+    AudioFormatListItem all[3];
+    UInt32 count = 0, first = 0;
+    if (d->audio.cookie && (asbd->mFormatID == kAudioFormatMPEG4AAC || asbd->mFormatID == kAudioFormatMPEG4AAC_HE ||
+                            asbd->mFormatID == kAudioFormatMPEG4AAC_HE_V2))
+        count = FinchAACListFormats(magicCookie, (UInt32)magicCookieSize, all);
+    if (count > 2 && asbd->mFormatID == kAudioFormatMPEG4AAC_HE)
+        first = 1;
+    if (count < 2 && (asbd->mFormatID == kAudioFormatMPEG4AAC || !count)) {
+        all[0] = (AudioFormatListItem){*asbd, tag};
+        count = 1;
+    }
+    d->audio.listSize = (count - first) * sizeof(AudioFormatListItem);
+    d->audio.list = malloc(d->audio.listSize);
+    memcpy(d->audio.list, all + first, d->audio.listSize);
     *formatDescriptionOut = d;
     return noErr;
 }

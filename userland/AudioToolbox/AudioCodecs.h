@@ -4,6 +4,8 @@
 #define FINCH_AUDIO_CODECS_H
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdbool.h>
+#include "AACConfig.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -46,11 +48,8 @@ OSStatus FinchCodecSetQuality(FinchCodec *codec, UInt32 quality);
 UInt32 FinchCodecListBitRates(FinchCodec *codec, AudioValueRange *out, UInt32 most);
 UInt32 FinchCodecListSampleRates(FinchCodec *codec, AudioValueRange *out, UInt32 most);
 
-/* AAC's magic cookie (an elementary stream descriptor) around an AudioSpecificConfig, and back. */
+/* AAC's magic cookie (an elementary stream descriptor) around an AudioSpecificConfig (AACConfig.h reads them). */
 UInt32 FinchAACMakeCookie(const UInt8 *config, UInt32 configSize, UInt32 maximumPacket, UInt32 peakRate, UInt32 rate, UInt8 out[256]);
-const UInt8 *FinchAACFindConfig(const void *cookie, UInt32 size, UInt32 *configSize);
-/* The formats AAC with such a cookie can be decoded as, the fullest first and its Low Complexity core last; how many. */
-UInt32 FinchAACListFormats(const void *cookie, UInt32 size, AudioFormatListItem list[3]);
 
 #ifdef __cplusplus
 }

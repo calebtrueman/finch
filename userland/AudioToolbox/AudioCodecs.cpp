@@ -4,7 +4,7 @@
  * interface: AAC Low Complexity (decoded by AACDecoder.c, encoded by vo-aacenc), High-Efficiency AAC
  * (decoded only, AACReplication.c), Apple
  * Lossless (Apple's open release), FLAC and Opus (Xiph's libraries), and MPEG-1/2 audio
- * layers I to III, decoding only (minimp3). What the packets hold, the priming frames, the
+ * layers I to III, decoding only (minimp3), and IMA 4:1 ADPCM, written here. What the packets hold, the priming frames, the
  * default rates and the magic cookies are Apple's converters' (macOS 26.4,
  * audiocodec-test.c). AAC-LD/ELD, xHE-AAC, AC-3 and iLBC have no codec here.
  */
@@ -152,76 +152,6 @@ FinchAACMakeCookie(const UInt8 *config, UInt32 configSize, UInt32 maximumPacket,
     p = descriptor(p, 6, 1);
     *p++ = 2;
     return (UInt32)(p - out);
-}
-
-const UInt8 *
-FinchAACFindConfig(const void *cookie, UInt32 size, UInt32 *configSize)
-{
-    const UInt8 *p = (const UInt8 *)cookie, *end = p + size;
-    if (size >= 12 && !memcmp(p + 4, "esds", 4))
-        p += 12;
-    if (p == end || *p != 3) {
-        *configSize = (UInt32)(end - p);
-        return p; /* the bare configuration */
-    }
-    while (end - p >= 2) {
-        UInt8 tag = *p++;
-        UInt32 length = 0;
-        for (int i = 0; i < 4 && p < end; i++) {
-            UInt8 b = *p++;
-            length = length << 7 | (b & 0x7f);
-            if (!(b & 0x80))
-                break;
-        }
-        if (length > (UInt32)(end - p))
-            return NULL;
-        if (tag == 5) {
-            *configSize = length;
-            return p;
-        }
-        if (tag == 3) {
-            if (end - p < 3)
-                return NULL;
-            UInt8 flags = p[2];
-            p += 3;
-            if (flags & 0x80)
-                p += 2;
-            if (flags & 0x40 && p < end)
-                p += 1 + *p;
-            if (flags & 0x20)
-                p += 2;
-            if (p > end)
-                return NULL;
-        } else if (tag == 4) {
-            if (length < 13)
-                return NULL;
-            p += 13;
-        } else {
-            p += length;
-        }
-    }
-    return NULL;
-}
-
-UInt32
-FinchAACListFormats(const void *cookie, UInt32 size, AudioFormatListItem list[3])
-{
-    UInt32 n = 0, count = 0;
-    const UInt8 *bytes = FinchAACFindConfig(cookie, size, &n);
-    AACConfig config;
-    if (!bytes || !AACParseConfig(bytes, n, &config) || config.objectType != 2 || !config.channels)
-        return 0;
-    auto add = [&](UInt32 format, double rate, UInt32 channels) {
-        list[count].mASBD = {rate, format, 0, 0, format == kAudioFormatMPEG4AAC ? 1024u : 2048u, 0, channels, 0, 0};
-        list[count++].mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : channels == 2 ? kAudioChannelLayoutTag_Stereo
-                                                                                      : (kAudioChannelLayoutTag_Unknown | channels);
-    };
-    if (config.replicates && config.parametric && config.channels == 1)
-        add(kAudioFormatMPEG4AAC_HE_V2, config.fullRate, 2);
-    if (config.replicates)
-        add(kAudioFormatMPEG4AAC_HE, config.fullRate, config.channels);
-    add(kAudioFormatMPEG4AAC, config.sampleRate, config.channels);
-    return count;
 }
 
 /* Low Complexity, or High Efficiency: the format's rate is then twice the core's, and in version 2
@@ -1062,6 +992,147 @@ struct MPEGDecode : FinchCodec {
     UInt32 maximumPacket() override { return 4096 * format.mChannelsPerFrame; }
 };
 
+#pragma mark - IMA 4:1
+
+/*
+ * A packet is 34 bytes for each channel in turn: the predictor's upper nine bits and the step's
+ * index, then 64 four-bit differences, the lower half of a byte first. What a header leaves out
+ * of the predictor is taken from the packet before, when the two fit together.
+ */
+static const SInt16 ima_steps[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166,
+    1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845,
+    8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+
+struct IMAState {
+    int value = 0, index = 0;
+
+    void apply(UInt32 code)
+    {
+        static const int moves[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+        int step = ima_steps[index], change = step >> 3;
+        if (code & 4)
+            change += step;
+        if (code & 2)
+            change += step >> 1;
+        if (code & 1)
+            change += step >> 2;
+        value += code & 8 ? -change : change;
+        value = value > 32767 ? 32767 : value < -32768 ? -32768 : value;
+        index += moves[code & 7];
+        index = index < 0 ? 0 : index > 88 ? 88 : index;
+    }
+    UInt32 choose(int sample) const
+    {
+        int step = ima_steps[index], off = sample - value;
+        UInt32 code = off < 0 ? 8 : 0;
+        off = off < 0 ? -off : off;
+        if (off >= step)
+            code |= 4, off -= step;
+        if (off >= step >> 1)
+            code |= 2, off -= step >> 1;
+        if (off >= step >> 2)
+            code |= 1;
+        return code;
+    }
+};
+
+struct IMACodec : FinchCodec {
+    enum { Frames = 64, Bytes = 34 };
+    IMAState states[2];
+
+    bool start()
+    {
+        UInt32 channels = format.mChannelsPerFrame;
+        if (channels > 2)
+            return false;
+        pcm = {format.mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2 * channels, 1,
+               2 * channels, channels, 16, 0};
+        return true;
+    }
+    OSStatus reset() override
+    {
+        states[0] = states[1] = IMAState();
+        prime.trailingFrames = 0;
+        packets.clear();
+        return noErr;
+    }
+    UInt32 maximumPacket() override { return Bytes * format.mChannelsPerFrame; }
+};
+
+struct IMADecode : IMACodec {
+    OSStatus decode(const UInt8 *packet, UInt32 size, UInt32 *frames) override
+    {
+        UInt32 channels = format.mChannelsPerFrame;
+        if (size < maximumPacket())
+            return BadData;
+        SInt16 *to = (SInt16 *)room(Frames);
+        for (UInt32 c = 0; c < channels; c++, packet += Bytes) {
+            IMAState &s = states[c];
+            int value = (SInt16)(packet[0] << 8 | (packet[1] & 0x80)), index = packet[1] & 0x7f;
+            index = index > 88 ? 88 : index;
+            if (index != s.index || abs(value - s.value) > 0x7f)
+                s.value = value, s.index = index;
+            for (UInt32 i = 0; i < Frames; i++) {
+                s.apply(packet[2 + i / 2] >> (i & 1 ? 4 : 0) & 15);
+                to[i * channels + c] = (SInt16)s.value;
+            }
+        }
+        *frames = Frames;
+        return noErr;
+    }
+};
+
+struct IMAEncode : IMACodec {
+    std::vector<SInt16> held; /* less than a packet, until more comes */
+
+    void write(const SInt16 *from)
+    {
+        UInt32 channels = format.mChannelsPerFrame;
+        Packet p;
+        p.frames = 0;
+        for (UInt32 c = 0; c < channels; c++) {
+            IMAState &s = states[c];
+            p.bytes.push_back((UInt8)(s.value >> 8));
+            p.bytes.push_back((UInt8)((s.value & 0x80) | s.index));
+            for (UInt32 i = 0, low = 0; i < Frames; i++) {
+                UInt32 code = s.choose(from[i * channels + c]);
+                s.apply(code);
+                if (i & 1)
+                    p.bytes.push_back((UInt8)(low | code << 4));
+                low = code;
+            }
+        }
+        packets.push_back(p);
+    }
+    OSStatus encode(const void *data, UInt32 frames) override
+    {
+        const SInt16 *from = (const SInt16 *)data;
+        size_t whole = Frames * format.mChannelsPerFrame, at = 0;
+        held.insert(held.end(), from, from + frames * format.mChannelsPerFrame);
+        for (; held.size() - at >= whole; at += whole)
+            write(&held[at]);
+        held.erase(held.begin(), held.begin() + (long)at);
+        return noErr;
+    }
+    OSStatus finish() override
+    {
+        if (held.empty())
+            return noErr;
+        prime.trailingFrames = Frames - (UInt32)held.size() / format.mChannelsPerFrame;
+        held.resize(Frames * format.mChannelsPerFrame);
+        write(held.data());
+        held.clear();
+        return noErr;
+    }
+    OSStatus reset() override
+    {
+        held.clear();
+        return IMACodec::reset();
+    }
+};
+
 #pragma mark - The interface
 
 bool
@@ -1071,6 +1142,7 @@ FinchCodecSupports(UInt32 id, bool encoding)
     case kAudioFormatMPEG4AAC:
     case kAudioFormatAppleLossless:
     case kAudioFormatFLAC:
+    case kAudioFormatAppleIMA4:
     case kAudioFormatOpus: return true;
     case kAudioFormatMPEG4AAC_HE:
     case kAudioFormatMPEG4AAC_HE_V2:
@@ -1103,6 +1175,11 @@ FinchCodecComplete(AudioStreamBasicDescription *a, bool encoding)
         break;
     case kAudioFormatAppleLossless: usual = 4096; break;
     case kAudioFormatFLAC: usual = 4608; break;
+    case kAudioFormatAppleIMA4:
+        usual = 64;
+        if (a->mChannelsPerFrame > 2 || (a->mFramesPerPacket && a->mFramesPerPacket != usual))
+            return false;
+        break;
     case kAudioFormatOpus: usual = (UInt32)(a->mSampleRate / 400); break;
     case kAudioFormatMPEGLayer1: usual = 384; break;
     case kAudioFormatMPEGLayer2: usual = 1152; break;
@@ -1110,7 +1187,8 @@ FinchCodecComplete(AudioStreamBasicDescription *a, bool encoding)
     }
     if (!a->mFramesPerPacket)
         a->mFramesPerPacket = usual;
-    a->mBytesPerPacket = a->mBytesPerFrame = a->mBitsPerChannel = 0;
+    a->mBytesPerPacket = a->mFormatID == kAudioFormatAppleIMA4 ? 34 * a->mChannelsPerFrame : 0;
+    a->mBytesPerFrame = a->mBitsPerChannel = 0;
     return a->mFramesPerPacket <= 1 << 16;
 }
 
@@ -1141,6 +1219,7 @@ FinchCodecCreate(const AudioStreamBasicDescription *given, bool encoding, FinchC
     case kAudioFormatAppleLossless: codec = encoding ? begin<ALACEncode>(&format) : begin<ALACDecode>(&format); break;
     case kAudioFormatFLAC: codec = encoding ? begin<FLACEncode>(&format) : begin<FLACDecode>(&format); break;
     case kAudioFormatOpus: codec = encoding ? begin<OpusEncode>(&format) : begin<OpusDecode>(&format); break;
+    case kAudioFormatAppleIMA4: codec = encoding ? begin<IMAEncode>(&format) : begin<IMADecode>(&format); break;
     default: codec = begin<MPEGDecode>(&format); break;
     }
     *result = codec;
@@ -1208,6 +1287,10 @@ FinchCodecListSampleRates(FinchCodec *c, AudioValueRange *list, UInt32 most)
     static const double aac[] = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000}, opus[] = {8000, 12000, 16000, 24000, 48000};
     bool isOpus = c->format.mFormatID == kAudioFormatOpus;
     UInt32 low, high, n = 0;
+    if (c->format.mFormatID == kAudioFormatAppleIMA4 && most) { /* (any) */
+        list[0] = {0, 0};
+        return 1;
+    }
     if (!c->rateRange(&low, &high))
         return 0;
     for (UInt32 i = 0; i < (isOpus ? 5 : 9) && n < most; i++, n++)

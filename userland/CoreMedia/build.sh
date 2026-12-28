@@ -17,6 +17,7 @@ SOURCES=()
 for f in CMConstants.m CMTime.c CMBlockBuffer.c CMFormatDescription.c CMSampleBuffer.c CMAttachment.c CMNotificationCenter.c CMSync.c CMQueues.c CMParameterSets.c CMMetadata.c CMMetadataTypes.c CMTag.c CMSampleDescriptions.c CMSoundDescriptions.c; do
     [ -f "${HERE}/${f}" ] && SOURCES+=("${HERE}/${f}")
 done
+SOURCES+=("${FINCH_ROOT}/userland/AudioToolbox/AACConfig.c")
 OBJC_ARC=1 CFLAGS="-Wno-deprecated-declarations -fblocks" \
     "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia 3305.24.5 1 com.apple.CoreMedia 1.0 \

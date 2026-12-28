@@ -499,8 +499,8 @@ answer(AudioFormatPropertyID property, UInt32 specifierSize, const void *specifi
     case kAudioFormatProperty_DecodeFormatIDs:
     case kAudioFormatProperty_EncodeFormatIDs: {
         /* (what Finch has: linear PCM, the G.711 laws and AudioCodecs.cpp's; the last three only to decode) */
-        static const UInt32 have[] = {kAudioFormatMPEG4AAC, kAudioFormatAppleLossless, kAudioFormatALaw, kAudioFormatFLAC, kAudioFormatLinearPCM,
-                                      kAudioFormatOpus, kAudioFormatULaw, kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3};
+        static const UInt32 have[] = {kAudioFormatMPEG4AAC, kAudioFormatAppleLossless, kAudioFormatALaw, kAudioFormatFLAC, kAudioFormatAppleIMA4,
+                                      kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw, kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3};
         UInt32 bytes = property == kAudioFormatProperty_DecodeFormatIDs ? sizeof have : sizeof have - 3 * sizeof have[0];
         if (out) {
             if (*size < bytes)

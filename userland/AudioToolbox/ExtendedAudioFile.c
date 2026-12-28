@@ -71,7 +71,7 @@ usable_file_format(const AudioStreamBasicDescription *a)
 static bool
 usable_coded_format(const AudioStreamBasicDescription *a)
 {
-    return !a->mBytesPerPacket && a->mFramesPerPacket && a->mSampleRate > 0 && a->mChannelsPerFrame &&
+    return (!a->mBytesPerPacket || a->mFramesPerPacket > 1) && a->mFramesPerPacket && a->mSampleRate > 0 && a->mChannelsPerFrame &&
            (FinchCodecSupports(a->mFormatID, false) || FinchCodecSupports(a->mFormatID, true));
 }
 
@@ -234,6 +234,11 @@ ExtAudioFileCreateWithURL(CFURLRef inURL, AudioFileTypeID inFileType, const Audi
     OSStatus e = AudioFileCreateWithURL(inURL, inFileType, inStreamDesc, (AudioFileFlags)inFlags, &file);
     if (e)
         return e;
+    if (!inChannelLayout && inStreamDesc->mFramesPerPacket > 1 && inStreamDesc->mBytesPerPacket) {
+        AudioChannelLayout usual = {.mChannelLayoutTag = inStreamDesc->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
+                                                                                             : kAudioChannelLayoutTag_Stereo};
+        AudioFileSetProperty(file, kAudioFilePropertyChannelLayout, offsetof(AudioChannelLayout, mChannelDescriptions), &usual);
+    }
     if (inChannelLayout) {
         UInt32 size = offsetof(AudioChannelLayout, mChannelDescriptions);
         if (inChannelLayout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions)
@@ -723,7 +728,8 @@ coded_write(ExtAudioFileRef f, UInt32 frames, const AudioBufferList *data, bool 
         e = AudioConverterFillComplexBuffer(f->converter, coded_pending, f, &n, &list, described);
         if (n) {
             UInt32 wrote = n;
-            OSStatus failed = AudioFileWritePackets(f->file, false, list.mBuffers[0].mDataByteSize, described, f->filePacket, &wrote, f->packetBuffer);
+            OSStatus failed = AudioFileWritePackets(f->file, false, list.mBuffers[0].mDataByteSize,
+                                                    f->fileFormat.mBytesPerPacket ? NULL : described, f->filePacket, &wrote, f->packetBuffer);
             f->filePacket += wrote;
             f->position = f->filePacket * f->fileFormat.mFramesPerPacket;
             if (failed)

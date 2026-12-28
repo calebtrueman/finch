@@ -31,6 +31,7 @@ compressed_type_takes(AudioFileTypeID type, const AudioStreamBasicDescription *a
     case kAudioFile3GP2Type:
     case kAudioFileAAC_ADTSType: return id == kAudioFormatMPEG4AAC;
     case kAudioFileFLACType: return id == kAudioFormatFLAC;
+    case kAudioFileAIFCType: return id == kAudioFormatAppleIMA4;
     case kAudioFileCAFType: return true;
     default: return false;
     }
@@ -176,7 +177,7 @@ caf_packets(AudioFileID f, Buf *o)
     }
     put(o, "pakt", 4);
     put_be64(o, 24 + table.n);
-    put_be64(o, (uint64_t)f->packetCount);
+    put_be64(o, (uint64_t)f->packetCount); /* (none are listed if they're all alike) */
     put_be64(o, (uint64_t)info.mNumberValidFrames);
     put_be32(o, (uint32_t)info.mPrimingFrames);
     put_be32(o, (uint32_t)info.mRemainderFrames);
@@ -197,7 +198,7 @@ caf_front(AudioFileID f, Buf *o, bool packets)
     put_be_double(o, a->mSampleRate);
     put_be32(o, a->mFormatID);
     put_be32(o, a->mFormatFlags);
-    put_be32(o, 0);
+    put_be32(o, a->mBytesPerPacket);
     put_be32(o, a->mFramesPerPacket);
     put_be32(o, a->mChannelsPerFrame);
     put_be32(o, a->mBitsPerChannel);
@@ -206,7 +207,7 @@ caf_front(AudioFileID f, Buf *o, bool packets)
         put_be64(o, (uint64_t)CFDataGetLength(f->cookie));
         put(o, CFDataGetBytePtr(f->cookie), (size_t)CFDataGetLength(f->cookie));
     }
-    AudioChannelLayoutTag tag = a->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : a->mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo : 0;
+    AudioChannelLayoutTag tag = a->mBytesPerPacket ? 0 : a->mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : a->mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo : 0;
     if (f->layout || tag) {
         UInt32 n = f->layout && f->layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions ? f->layout->mNumberChannelDescriptions : 0;
         put(o, "chan", 4);
@@ -240,7 +241,7 @@ caf_fill(AudioFileID f, Buf *o, uint64_t size)
     put(o, "data", 4);
     f->headerDataSizeAt = (SInt64)o->n;
     put_be64(o, size + 4);
-    put_be32(o, 0);
+    put_be32(o, size ? 1 : 0); /* (edited once) */
 }
 
 void
@@ -1156,7 +1157,7 @@ flac_parse(AudioFileID f)
     w->f = f, w->size = raw_size(f);
     const UInt8 *p;
     SInt64 at = 0;
-    bool have = false, last = false;
+    bool have = false, last = false, masked = false;
     for (SInt64 tag; (tag = id3_size(w, at));)
         at += tag;
     at += 4;
@@ -1183,6 +1184,8 @@ flac_parse(AudioFileID f)
             UInt32 n = le32(p + 4);
             if (n <= size - 4 && n < 1024 && look(w, at, 8 + n, &p) >= 8 + n && n)
                 f->encoder = CFStringCreateWithBytes(NULL, p + 8, n, kCFStringEncodingUTF8, false);
+            UInt32 there = look(w, at, size < 4096 ? size + 4 : 4096, &p);
+            masked = memmem(p, there < size + 4 ? there : size + 4, "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=", 34) != NULL;
         }
         at += 4 + size;
     }
@@ -1191,8 +1194,9 @@ flac_parse(AudioFileID f)
     if (!have || !last)
         return kAudioFileInvalidFileError;
     UInt32 channels = f->format.mChannelsPerFrame;
-    f->layoutSize = sizeof(AudioChannelLayout);
-    f->layout = calloc(1, f->layoutSize);
+    /* (a layout of the file's own has room for a description, one that is only supposed hasn't) */
+    f->layoutSize = masked ? sizeof(AudioChannelLayout) : offsetof(AudioChannelLayout, mChannelDescriptions);
+    f->layout = calloc(1, sizeof(AudioChannelLayout));
     f->layout->mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : channels == 2 ? kAudioChannelLayoutTag_Stereo
                                    : (kAudioChannelLayoutTag_Unknown | channels);
     f->dataOffset = f->scanned = at;

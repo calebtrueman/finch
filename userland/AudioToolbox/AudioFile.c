@@ -285,6 +285,8 @@ aifc_compression(const AudioStreamBasicDescription *a)
         return 'ulaw';
     if (a->mFormatID == kAudioFormatALaw)
         return 'alaw';
+    if (a->mFormatID == kAudioFormatAppleIMA4)
+        return 'ima4';
     if (is_float(a))
         return a->mBitsPerChannel == 64 ? 'fl64' : 'fl32';
     if (a->mBitsPerChannel <= 8)
@@ -308,6 +310,56 @@ aifc_name(const AudioStreamBasicDescription *a)
     CFStringRef cut = CFStringCreateWithSubstring(NULL, name, CFRangeMake(0, at.location));
     CFRelease(name);
     return cut;
+}
+
+/* A layout as files keep it: as long as it was given, with room for descriptions or without. */
+static uint32_t
+layout_bytes(AudioFileID f)
+{
+    return 12 + 20 * ((f->layoutSize - (uint32_t)offsetof(AudioChannelLayout, mChannelDescriptions)) / sizeof(AudioChannelDescription));
+}
+
+static void
+put_layout(AudioFileID f, Buf *o)
+{
+    put_be32(o, f->layout->mChannelLayoutTag);
+    put_be32(o, f->layout->mChannelBitmap);
+    put_be32(o, f->layout->mNumberChannelDescriptions);
+    for (UInt32 i = 0; i < (layout_bytes(f) - 12) / 20; i++) {
+        const AudioChannelDescription *d = &f->layout->mChannelDescriptions[i];
+        uint32_t at[3];
+        memcpy(at, d->mCoordinates, 12);
+        put_be32(o, d->mChannelLabel);
+        put_be32(o, d->mChannelFlags);
+        for (int k = 0; k < 3; k++)
+            put_be32(o, at[k]);
+    }
+}
+
+static void
+parse_layout(AudioFileID f, SInt64 at, SInt64 length)
+{
+    UInt8 *d = length < 1 << 20 ? malloc((size_t)length) : NULL;
+    if (d && !f->layout && read_exact(f, at, (UInt32)length, d)) {
+        UInt32 n = be32(d + 8), room = (UInt32)(length - 12) / 20;
+        if (n > room)
+            n = room;
+        f->layoutSize = (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + sizeof(AudioChannelDescription) * (n ? n : length > 12));
+        f->layout = calloc(1, f->layoutSize < sizeof(AudioChannelLayout) ? sizeof(AudioChannelLayout) : f->layoutSize);
+        f->layout->mChannelLayoutTag = be32(d);
+        f->layout->mChannelBitmap = be32(d + 4);
+        f->layout->mNumberChannelDescriptions = n;
+        for (UInt32 i = 0; i < n; i++) {
+            const UInt8 *p = d + 12 + 20 * i;
+            f->layout->mChannelDescriptions[i].mChannelLabel = be32(p);
+            f->layout->mChannelDescriptions[i].mChannelFlags = be32(p + 4);
+            for (int k = 0; k < 3; k++) {
+                uint32_t bits = be32(p + 8 + 4 * k);
+                memcpy(&f->layout->mChannelDescriptions[i].mCoordinates[k], &bits, 4);
+            }
+        }
+    }
+    free(d);
 }
 
 static void
@@ -344,6 +396,11 @@ aiff_header(AudioFileID f, Buf *o)
         if ((1 + nameLength) & 1)
             put_zeros(o, 1);
     }
+    if (f->layout) {
+        put(o, "CHAN", 4);
+        put_be32(o, layout_bytes(f));
+        put_layout(f, o);
+    }
     size_t data = (o->n + 8 + 16 + FINCH_AUDIO_FILE_ALIGN - 1) / FINCH_AUDIO_FILE_ALIGN * FINCH_AUDIO_FILE_ALIGN;
     put(o, "FLLR", 4);
     put_be32(o, (uint32_t)(data - o->n - 4 - 16));
@@ -366,7 +423,8 @@ aiff_sizes(AudioFileID f)
     put_be32(&o, (uint32_t)(f->dataSize + 8));
     raw_write(f, f->headerDataSizeAt, 4, o.b);
     o.n = 0;
-    put_be32(&o, f->format.mBytesPerFrame ? (uint32_t)(f->dataSize / f->format.mBytesPerFrame) : 0);
+    /* (packets, for a format whose packets are several frames) */
+    put_be32(&o, f->format.mBytesPerPacket ? (uint32_t)(f->dataSize / f->format.mBytesPerPacket) : 0);
     /* (COMM's frame count: after the channel count, its chunk just after FORM's, or FVER's) */
     raw_write(f, f->type == kAudioFileAIFCType ? 12 + 12 + 8 + 2 : 12 + 8 + 2, 4, o.b);
     free(o.b);
@@ -420,10 +478,17 @@ aiff_parse(AudioFileID f)
             case 'ULAW': a->mFormatID = kAudioFormatULaw, a->mFormatFlags = 0, a->mBitsPerChannel = 8, bytes = 1; break;
             case 'alaw':
             case 'ALAW': a->mFormatID = kAudioFormatALaw, a->mFormatFlags = 0, a->mBitsPerChannel = 8, bytes = 1; break;
+            case 'ima4':
+                a->mFormatID = kAudioFormatAppleIMA4, a->mBitsPerChannel = 0;
+                a->mFramesPerPacket = 64, bytes = 34;
+                break;
             default: return kAudioFileUnsupportedDataFormatError;
             }
-            a->mBytesPerFrame = a->mBytesPerPacket = bytes * a->mChannelsPerFrame;
+            a->mBytesPerPacket = bytes * a->mChannelsPerFrame;
+            a->mBytesPerFrame = a->mFramesPerPacket == 1 ? a->mBytesPerPacket : 0;
             haveFormat = true;
+        } else if (!memcmp(c, "CHAN", 4) && len >= 12) {
+            parse_layout(f, at + 8, len);
         } else if (!memcmp(c, "SSND", 4) && len >= 8) {
             UInt8 s[8];
             if (!read_exact(f, at + 8, 8, s))
@@ -441,6 +506,13 @@ aiff_parse(AudioFileID f)
 }
 
 /* --- CAF --- */
+
+/* Whether the file's packets are coded, but all of one size: IMA 4:1's. */
+static bool
+coded_alike(AudioFileID f)
+{
+    return f->format.mBytesPerPacket && f->format.mFramesPerPacket > 1;
+}
 
 static uint32_t
 caf_flags(const AudioStreamBasicDescription *a)
@@ -472,25 +544,9 @@ caf_header(AudioFileID f, Buf *o)
     put_be32(o, a->mChannelsPerFrame);
     put_be32(o, a->mBitsPerChannel);
     if (f->layout) {
-        /* (a layout as Apple's writes it: at least one description's room) */
-        UInt32 n = f->layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions ? f->layout->mNumberChannelDescriptions : 0;
         put(o, "chan", 4);
-        put_be64(o, 12 + 20 * (n ? n : 1));
-        put_be32(o, f->layout->mChannelLayoutTag);
-        put_be32(o, f->layout->mChannelBitmap);
-        put_be32(o, n);
-        if (!n)
-            put_zeros(o, 20);
-        for (UInt32 i = 0; i < n; i++) {
-            const AudioChannelDescription *d = &f->layout->mChannelDescriptions[i];
-            put_be32(o, d->mChannelLabel);
-            put_be32(o, d->mChannelFlags);
-            for (int k = 0; k < 3; k++) {
-                uint32_t bits;
-                memcpy(&bits, &d->mCoordinates[k], 4);
-                put_be32(o, bits);
-            }
-        }
+        put_be64(o, layout_bytes(f));
+        put_layout(f, o);
     }
     if (f->cookie) {
         put(o, "kuki", 4);
@@ -503,7 +559,7 @@ caf_header(AudioFileID f, Buf *o)
     put_zeros(o, data - o->n - 16);
     put(o, "data", 4);
     f->headerDataSizeAt = (SInt64)o->n;
-    put_be64(o, 4);
+    put_be64(o, UINT64_MAX); /* (up to the file's end, until there is some) */
     put_be32(o, 0);
     f->dataOffset = (SInt64)o->n;
 }
@@ -511,13 +567,16 @@ caf_header(AudioFileID f, Buf *o)
 static void
 caf_sizes(AudioFileID f)
 {
-    if (!f->format.mBytesPerPacket) {
+    if (!f->format.mBytesPerPacket || (coded_alike(f) && f->havePacketInfo)) {
         caf_compressed_sizes(f);
         return;
     }
+    if (!f->dataSize)
+        return;
     Buf o = {0};
     put_be64(&o, (uint64_t)(f->dataSize + 4));
-    raw_write(f, f->headerDataSizeAt, 8, o.b);
+    put_be32(&o, 1);
+    raw_write(f, f->headerDataSizeAt, f->packetsWritten ? 12 : 8, o.b); /* (one edit, if it was by packets) */
     free(o.b);
 }
 
@@ -560,29 +619,31 @@ caf_parse(AudioFileID f)
             }
             haveFormat = true;
         } else if (!memcmp(c, "chan", 4) && len >= 12) {
-            UInt8 *d = malloc((size_t)len);
-            if (read_exact(f, body, (UInt32)len, d)) {
-                UInt32 n = be32(d + 8);
-                f->layoutSize = (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + sizeof(AudioChannelDescription) * (n ? n : len > 12));
-                f->layout = calloc(1, f->layoutSize < sizeof(AudioChannelLayout) ? sizeof(AudioChannelLayout) : f->layoutSize);
-                f->layout->mChannelLayoutTag = be32(d);
-                f->layout->mChannelBitmap = be32(d + 4);
-                f->layout->mNumberChannelDescriptions = n;
-                for (UInt32 i = 0; i < n && 12 + 20 * (i + 1) <= len; i++) {
-                    const UInt8 *p = d + 12 + 20 * i;
-                    f->layout->mChannelDescriptions[i].mChannelLabel = be32(p);
-                    f->layout->mChannelDescriptions[i].mChannelFlags = be32(p + 4);
-                    for (int k = 0; k < 3; k++) {
-                        uint32_t bits = be32(p + 8 + 4 * k);
-                        memcpy(&f->layout->mChannelDescriptions[i].mCoordinates[k], &bits, 4);
-                    }
-                }
-            }
-            free(d);
+            parse_layout(f, body, len);
         } else if (!memcmp(c, "kuki", 4) && len > 0) {
             UInt8 *d = malloc((size_t)len);
             if (read_exact(f, body, (UInt32)len, d))
                 f->cookie = CFDataCreate(NULL, d, (CFIndex)len);
+            free(d);
+        } else if (!memcmp(c, "info", 4) && len > 4 && len < 1 << 20 && !f->info) {
+            char *d = calloc(1, (size_t)len + 1);
+            if (read_exact(f, body, (UInt32)len, d)) { /* (a count, then keys and values, each ended by a zero) */
+                f->info = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                const char *p = d + 4, *end = d + len;
+                for (UInt32 n = be32((UInt8 *)d); n && p < end; n--) {
+                    CFStringRef key = CFStringCreateWithCString(NULL, p, kCFStringEncodingUTF8);
+                    p += strlen(p) + 1;
+                    CFStringRef value = p < end ? CFStringCreateWithCString(NULL, p, kCFStringEncodingUTF8) : NULL;
+                    if (value)
+                        p += strlen(p) + 1;
+                    if (key && value)
+                        CFDictionarySetValue(f->info, key, value);
+                    if (key)
+                        CFRelease(key);
+                    if (value)
+                        CFRelease(value);
+                }
+            }
             free(d);
         } else if (!memcmp(c, "pakt", 4) && len >= 24) {
             UInt8 *d = malloc((size_t)len);
@@ -1495,6 +1556,25 @@ AudioFileReadPacketData(AudioFileID inAudioFile, Boolean inUseCache, UInt32 *ioN
     return noErr;
 }
 
+/* Where packets whose sizes vary are in the file, for AVFoundation; the caller frees them. NULL when all are of one size. */
+AudioStreamPacketDescription *FinchAudioFileCopyPackets(AudioFileID f, SInt64 *count);
+
+AudioStreamPacketDescription *
+FinchAudioFileCopyPackets(AudioFileID f, SInt64 *count)
+{
+    *count = f ? packet_count(f) : 0;
+    if (!f || f->format.mBytesPerPacket || !f->packetCount)
+        return NULL;
+    AudioStreamPacketDescription *all = malloc((size_t)f->packetCount * sizeof *all);
+    if (!all)
+        return NULL;
+    for (SInt64 i = 0; i < f->packetCount; i++) {
+        all[i] = f->packets[i];
+        all[i].mStartOffset += f->dataOffset;
+    }
+    return all;
+}
+
 OSStatus
 AudioFileReadPackets(AudioFileID inAudioFile, Boolean inUseCache, UInt32 *outNumBytes, AudioStreamPacketDescription *outPacketDescriptions,
                      SInt64 inStartingPacket, UInt32 *ioNumPackets, void *outBuffer)
@@ -1523,6 +1603,7 @@ AudioFileWritePackets(AudioFileID inAudioFile, Boolean inUseCache, UInt32 inNumB
     UInt32 bytes = *ioNumPackets * b;
     if (bytes > inNumBytes)
         bytes = inNumBytes / b * b;
+    f->packetsWritten = true;
     OSStatus e = AudioFileWriteBytes(f, inUseCache, inStartingPacket * b, &bytes, inBuffer);
     *ioNumPackets = e ? 0 : bytes / b;
     return e;
@@ -1589,7 +1670,7 @@ give(void *out, UInt32 *size, const void *value, UInt32 valueSize)
     return noErr;
 }
 
-/* How many decimals, of three, a duration needs: Apple's leaves zeros at the end off compressed files' alone. */
+/* How many decimals, of three, a duration needs: Apple's leaves zeros at the end off. */
 static int
 decimals(Float64 seconds)
 {
@@ -1653,7 +1734,11 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
             return kAudioFileBadPropertySizeError; /* (what Apple's answers for a file without one) */
         return give(out, size, f->layout, f->layoutSize);
     case kAudioFilePropertyPacketTableInfo:
-        if (f->format.mBytesPerPacket || f->type == kAudioFileAAC_ADTSType)
+        if (f->type == kAudioFileCAFType && f->format.mBytesPerPacket && !f->havePacketInfo) {
+            AudioFilePacketTableInfo all = {packet_count(f) * f->format.mFramesPerPacket, 0, 0};
+            return give(out, size, &all, sizeof all);
+        }
+        if ((f->format.mBytesPerPacket && f->type != kAudioFileCAFType) || f->type == kAudioFileAAC_ADTSType)
             return kAudioFileUnsupportedPropertyError;
         if (f->framed && !f->havePacketInfo)
             return kAudioFileInvalidChunkError;
@@ -1667,7 +1752,7 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         return give(out, size, &v, sizeof v);
     }
     case kAudioFilePropertyBitRate: {
-        UInt32 v = (UInt32)(f->format.mSampleRate * f->format.mBytesPerFrame * 8);
+        UInt32 v = f->format.mFramesPerPacket ? (UInt32)(f->format.mSampleRate * f->format.mBytesPerPacket * 8 / f->format.mFramesPerPacket) : 0;
         SInt64 frames = f->format.mBytesPerPacket ? 0 : f->packetCount * f->format.mFramesPerPacket;
         if (frames > 0)
             v = f->bitRate ? f->bitRate : (UInt32)((Float64)f->dataSize * 8 * f->format.mSampleRate / (Float64)frames);
@@ -1677,7 +1762,7 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         SInt32 v = (SInt32)f->format.mBitsPerChannel;
         if (is_float(&f->format))
             v = -v;
-        if (f->framed)
+        if (f->framed || (coded_alike(f) && f->type == kAudioFileAIFCType))
             return kAudioFileUnsupportedPropertyError;
         if (f->format.mFormatID == kAudioFormatAppleLossless || f->format.mFormatID == kAudioFormatFLAC) {
             static const SInt32 depths[5] = {0, 16, 20, 24, 32};
@@ -1698,6 +1783,7 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
             return give(out, size, all, count * (UInt32)sizeof *all);
         }
         AudioFormatListItem item = {f->format, f->layout ? f->layout->mChannelLayoutTag
+                                               : coded_alike(f) ? (kAudioChannelLayoutTag_Unknown | f->format.mChannelsPerFrame)
                                                : f->format.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono
                                                : f->format.mChannelsPerFrame == 2 ? kAudioChannelLayoutTag_Stereo
                                                                                   : (kAudioChannelLayoutTag_Unknown | f->format.mChannelsPerFrame)};
@@ -1710,11 +1796,12 @@ property(AudioFileID f, AudioFilePropertyID p, UInt32 *size, void *out, UInt32 *
         }
         if (*size < sizeof(CFDictionaryRef))
             return kAudioFileBadPropertySizeError;
-        CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFMutableDictionaryRef d = f->info ? CFDictionaryCreateMutableCopy(NULL, 0, f->info)
+                                           : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         Float64 seconds = 0;
         UInt32 s = sizeof seconds;
         property(f, kAudioFilePropertyEstimatedDuration, &s, &seconds, NULL);
-        CFStringRef dur = CFStringCreateWithFormat(NULL, NULL, CFSTR("%.*f"), f->format.mBytesPerPacket ? 3 : decimals(seconds), seconds);
+        CFStringRef dur = CFStringCreateWithFormat(NULL, NULL, CFSTR("%.*f"), decimals(seconds), seconds);
         CFDictionarySetValue(d, CFSTR(kAFInfoDictionary_ApproximateDurationInSeconds), dur);
         CFRelease(dur);
         if (f->encoder)
@@ -1877,7 +1964,7 @@ AudioFileSetProperty(AudioFileID inAudioFile, AudioFilePropertyID inPropertyID, 
         }
         return f->dataSize ? noErr : rewrite_header(f);
     case kAudioFilePropertyPacketTableInfo:
-        if (f->format.mBytesPerPacket || f->framed)
+        if ((f->format.mBytesPerPacket && !(coded_alike(f) && f->type == kAudioFileCAFType)) || f->framed)
             return kAudioFileUnsupportedPropertyError;
         if (!f->writable)
             return kAudioFilePermissionsError;
@@ -1904,6 +1991,8 @@ struct FileTypeInfo {
     const char *name;
     const char *const *extensions;
     size_t extensionCount;
+    const char *types[3], *mimes[9]; /* uniform types and MIME types */
+    OSType codes[6];                 /* the classic Mac's file types */
 };
 
 static const char *const wave_extensions[] = {"wav"};
@@ -1924,21 +2013,66 @@ static const char *const mp2_extensions[] = {"mp2", "mpeg", "mpa", "m1a", "m2a"}
 static const char *const mp3_extensions[] = {"mp3", "mpeg", "mpa", "m1a", "m2a"};
 
 static const struct FileTypeInfo file_types[] = {
-    {kAudioFileM4AType, "Apple MPEG-4 Audio", m4a_extensions, 2},
-    {kAudioFileM4BType, "Apple MPEG-4 AudioBooks", m4b_extensions, 1},
-    {kAudioFileMPEG4Type, "MPEG-4 Audio", mp4_extensions, 2},
-    {kAudioFile3GPType, "3GP Audio", gpp_extensions, 2},
-    {kAudioFile3GP2Type, "3GPP-2 Audio", gpp2_extensions, 2},
-    {kAudioFileAAC_ADTSType, "AAC ADTS", adts_extensions, 2},
-    {kAudioFileFLACType, "FLAC", flac_extensions, 1},
-    {kAudioFileMP1Type, "MPEG Layer 1", mp1_extensions, 5},
-    {kAudioFileMP2Type, "MPEG Layer 2", mp2_extensions, 5},
-    {kAudioFileMP3Type, "MPEG Layer 3", mp3_extensions, 5},
-    {kAudioFileAIFFType, "AIFF", aiff_extensions, sizeof aiff_extensions / sizeof aiff_extensions[0]},
-    {kAudioFileAIFCType, "AIFC", aifc_extensions, sizeof aifc_extensions / sizeof aifc_extensions[0]},
-    {kAudioFileWAVEType, "WAVE", wave_extensions, sizeof wave_extensions / sizeof wave_extensions[0]},
-    {kAudioFileCAFType, "CAF", caf_extensions, sizeof caf_extensions / sizeof caf_extensions[0]},
-    {kAudioFileNextType, "NeXT/Sun", next_extensions, sizeof next_extensions / sizeof next_extensions[0]},
+    {kAudioFileM4AType, "Apple MPEG-4 Audio", m4a_extensions, 2,
+     {"public.mpeg-4-audio", "com.apple.m4a-audio", "com.apple.mpeg-4-ringtone"},
+     {"audio/x-m4a", "audio/x-m4r"},
+     {'M4A '}},
+    {kAudioFileM4BType, "Apple MPEG-4 AudioBooks", m4b_extensions, 1,
+     {"public.mpeg-4-audiobooks"},
+     {"audio/x-m4b"},
+     {'M4B '}},
+    {kAudioFileMPEG4Type, "MPEG-4 Audio", mp4_extensions, 2,
+     {"public.mpeg-4"},
+     {"audio/mp4"},
+     {'mpg4'}},
+    {kAudioFile3GPType, "3GP Audio", gpp_extensions, 2,
+     {"public.3gpp"},
+     {"audio/3gpp"},
+     {'3gpp'}},
+    {kAudioFile3GP2Type, "3GPP-2 Audio", gpp2_extensions, 2,
+     {"public.3gpp2"},
+     {"audio/3gpp2"},
+     {'3gp2'}},
+    {kAudioFileAAC_ADTSType, "AAC ADTS", adts_extensions, 2,
+     {"public.aac-audio"},
+     {"audio/aac", "audio/x-aac"},
+     {'aac '}},
+    {kAudioFileFLACType, "FLAC", flac_extensions, 1,
+     {"org.xiph.flac"},
+     {"audio/flac"},
+     {'flac'}},
+    {kAudioFileMP1Type, "MPEG Layer 1", mp1_extensions, 5,
+     {"public.mp1"},
+     {"audio/mpeg", "audio/x-mpeg", "audio/mpg", "audio/x-mpg", "audio/mpa"},
+     {'Mp1 ', 'MPG1'}},
+    {kAudioFileMP2Type, "MPEG Layer 2", mp2_extensions, 5,
+     {"public.mp2"},
+     {"audio/mpeg", "audio/x-mpeg", "audio/mpg", "audio/x-mpg", "audio/mpa"},
+     {'Mp2 ', 'MPG2'}},
+    {kAudioFileMP3Type, "MPEG Layer 3", mp3_extensions, 5,
+     {"public.mp3"},
+     {"audio/mp3", "audio/x-mp3", "audio/x-mpeg3", "audio/x-mpeg", "audio/mpeg", "audio/mpeg3", "audio/mpg", "audio/x-mpg", "audio/mpa"},
+     {'Mp3 ', 'MPG3', 'mp3!', 'MP3!', 'mpg3', 'MP3 '}},
+    {kAudioFileAIFFType, "AIFF", aiff_extensions, sizeof aiff_extensions / sizeof aiff_extensions[0],
+     {"public.aiff-audio"},
+     {"audio/aiff", "audio/x-aiff"},
+     {'AIFF'}},
+    {kAudioFileAIFCType, "AIFC", aifc_extensions, sizeof aifc_extensions / sizeof aifc_extensions[0],
+     {"public.aifc-audio"},
+     {"audio/aiff", "audio/x-aiff"},
+     {'AIFC'}},
+    {kAudioFileWAVEType, "WAVE", wave_extensions, sizeof wave_extensions / sizeof wave_extensions[0],
+     {"com.microsoft.waveform-audio"},
+     {"audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave"},
+     {'WAVE', '.WAV', 'RIFF'}},
+    {kAudioFileCAFType, "CAF", caf_extensions, sizeof caf_extensions / sizeof caf_extensions[0],
+     {"com.apple.coreaudio-format"},
+     {"audio/x-caf"},
+     {0}},
+    {kAudioFileNextType, "NeXT/Sun", next_extensions, sizeof next_extensions / sizeof next_extensions[0],
+     {"public.au-audio", "public.ulaw-audio"},
+     {"audio/basic", "audio/au", "audio/snd"},
+     {'NxTs', 'NeXT', 'NxTS'}},
 };
 
 static const AudioFileTypeID supported_file_types[] = {
@@ -1966,103 +2100,262 @@ global_type_specifier(UInt32 specifierSize, const void *specifier, AudioFileType
     return file_type_info(*type) ? noErr : kAudioFileUnsupportedFileTypeError;
 }
 
-static CFArrayRef
-copy_type_extensions(const struct FileTypeInfo *info)
+enum { Extensions, UniformTypes, MIMETypes };
+
+/* The names of one kind a type of file goes by; the count. */
+static size_t
+type_names(const struct FileTypeInfo *info, int kind, const char *const **names)
 {
-    CFStringRef values[5];
-    const void *items[5];
-    if (info->extensionCount > sizeof values / sizeof values[0])
-        return NULL;
-    for (size_t i = 0; i < info->extensionCount; i++) {
-        values[i] = CFStringCreateWithCString(NULL, info->extensions[i], kCFStringEncodingUTF8);
-        if (!values[i]) {
-            while (i)
-                CFRelease(values[--i]);
-            return NULL;
-        }
-        items[i] = values[i];
-    }
-    CFArrayRef result = CFArrayCreate(NULL, items, info->extensionCount, &kCFTypeArrayCallBacks);
-    for (size_t i = 0; i < info->extensionCount; i++)
-        CFRelease(values[i]);
-    return result;
+    size_t n = 0, most = kind == UniformTypes ? sizeof info->types / sizeof *info->types : sizeof info->mimes / sizeof *info->mimes;
+    *names = kind == Extensions ? info->extensions : kind == UniformTypes ? info->types : info->mimes;
+    if (kind == Extensions)
+        return info->extensionCount;
+    while (n < most && (*names)[n])
+        n++;
+    return n;
 }
 
-OSStatus
-AudioFileGetGlobalInfoSize(AudioFilePropertyID inPropertyID, UInt32 inSpecifierSize,
-    void *inSpecifier, UInt32 *outDataSize)
+/* The names of one kind, of a type or of all of them. */
+static CFArrayRef
+copy_names(const struct FileTypeInfo *info, int kind)
 {
-    if (!outDataSize)
-        return kAudio_ParamError;
-    switch (inPropertyID) {
+    CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (size_t t = 0; t < sizeof file_types / sizeof file_types[0]; t++) {
+        const char *const *names;
+        if (info && info != &file_types[t])
+            continue;
+        size_t n = type_names(&file_types[t], kind, &names);
+        for (size_t i = 0; i < n; i++) {
+            CFStringRef name = CFStringCreateWithCString(NULL, names[i], kCFStringEncodingUTF8);
+            if (!CFArrayContainsValue(all, CFRangeMake(0, CFArrayGetCount(all)), name))
+                CFArrayAppendValue(all, name);
+            CFRelease(name);
+        }
+    }
+    return all;
+}
+
+/* The formats a type of file holds, among those there is something here to do with. */
+static UInt32
+type_formats(AudioFileTypeID type, UInt32 ids[24])
+{
+    static const UInt32 usual[] = {kAudioFormatLinearPCM, kAudioFormatULaw, kAudioFormatALaw, kAudioFormatAppleIMA4};
+    static const UInt32 sorted[] = {kAudioFormatMPEGLayer1, kAudioFormatMPEGLayer2, kAudioFormatMPEGLayer3, kAudioFormatMPEG4AAC,
+        kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2, kAudioFormatAppleLossless, kAudioFormatALaw, kAudioFormatFLAC,
+        kAudioFormatAppleIMA4, kAudioFormatLinearPCM, kAudioFormatOpus, kAudioFormatULaw};
+    bool plain = type == kAudioFileWAVEType || type == kAudioFileAIFFType || type == kAudioFileAIFCType || type == kAudioFileNextType;
+    UInt32 n = 0;
+    for (size_t i = 0; i < (plain ? sizeof usual : sizeof sorted) / 4; i++) {
+        UInt32 id = plain ? usual[i] : sorted[i];
+        AudioStreamBasicDescription a = {.mFormatID = id};
+        bool law = id == kAudioFormatULaw || id == kAudioFormatALaw, holds;
+        if (type == kAudioFileMP1Type || type == kAudioFileMP2Type || type == kAudioFileMP3Type)
+            holds = id == (type == kAudioFileMP1Type ? kAudioFormatMPEGLayer1 : type == kAudioFileMP2Type ? kAudioFormatMPEGLayer2 : kAudioFormatMPEGLayer3);
+        else if (type == kAudioFileCAFType)
+            holds = true;
+        else if (id == kAudioFormatLinearPCM || law)
+            holds = plain && (!law || type != kAudioFileAIFFType);
+        else
+            holds = compressed_type_takes(type, &a);
+        if (holds)
+            ids[n++] = id;
+    }
+    return n;
+}
+
+/* The descriptions of a format in a type of file, what may vary left at 0. */
+static UInt32
+type_descriptions(AudioFileTypeID type, UInt32 id, AudioStreamBasicDescription list[16])
+{
+    enum { Big = kAudioFormatFlagIsBigEndian, Whole = kAudioFormatFlagIsSignedInteger, Real = kAudioFormatFlagIsFloat, Packed = kAudioFormatFlagIsPacked };
+    UInt32 ids[24], count = type_formats(type, ids), n = 0;
+    bool held = false, framed = type == kAudioFileAAC_ADTSType;
+    for (UInt32 i = 0; i < count; i++)
+        held |= ids[i] == id;
+    if (!held)
+        return 0;
+    if (id != kAudioFormatLinearPCM) {
+        AudioStreamBasicDescription a = {.mFormatID = id};
+        if ((id == kAudioFormatULaw || id == kAudioFormatALaw) && type != kAudioFileCAFType)
+            a.mFramesPerPacket = 1, a.mBitsPerChannel = 8;
+        else if (id == kAudioFormatAppleIMA4 && type != kAudioFileCAFType)
+            a.mFramesPerPacket = 64;
+        else if (framed)
+            a.mFramesPerPacket = 1024, a.mChannelsPerFrame = 1;
+        else if (type == kAudioFileFLACType)
+            a.mFramesPerPacket = 4608;
+        list[0] = a;
+        return 1;
+    }
+#define ADD(flags, bits) list[n++] = (AudioStreamBasicDescription){0, id, flags, 0, 1, 0, 0, bits, 0}
+    if (type == kAudioFileWAVEType)
+        ADD(Packed, 8);
+    for (int order = 0; order < 2; order++) {
+        UInt32 big = order ? 0 : Big;
+        if (big ? type == kAudioFileWAVEType : type != kAudioFileWAVEType && type != kAudioFileCAFType)
+            continue;
+        if (big)
+            ADD(Big | Whole | Packed, 8);
+        for (UInt32 bits = 16; bits <= 32; bits += 8)
+            ADD(big | Whole | Packed, bits);
+        if (type != kAudioFileAIFFType) {
+            ADD(big | Real | Packed, 32);
+            ADD(big | Real | Packed, 64);
+        }
+    }
+    if (type == kAudioFileAIFCType)
+        ADD(Big | Packed, 8);
+#undef ADD
+    return n;
+}
+
+/* The types that go by a name; or by a classic file type. */
+static UInt32
+types_named(int kind, CFStringRef name, OSType code, AudioFileTypeID types[24])
+{
+    static const AudioFileTypeID sorted[] = {kAudioFile3GP2Type, kAudioFile3GPType, kAudioFileAIFCType, kAudioFileAIFFType,
+        kAudioFileMP1Type, kAudioFileMP2Type, kAudioFileMP3Type, kAudioFileNextType, kAudioFileWAVEType, kAudioFileAAC_ADTSType,
+        kAudioFileCAFType, kAudioFileFLACType, kAudioFileM4AType, kAudioFileM4BType, kAudioFileMPEG4Type};
+    UInt32 count = 0;
+    char wanted[256] = "";
+    if (name)
+        CFStringGetCString(name, wanted, sizeof wanted, kCFStringEncodingUTF8);
+    for (size_t i = 0; i < sizeof sorted / sizeof *sorted; i++) {
+        const struct FileTypeInfo *info = file_type_info(sorted[i]);
+        const char *const *names;
+        size_t n = name ? type_names(info, kind, &names) : sizeof info->codes / sizeof *info->codes;
+        for (size_t k = 0; k < n; k++)
+            if (name ? !strcmp(names[k], wanted) : code && info->codes[k] == code) {
+                types[count++] = sorted[i];
+                break;
+            }
+    }
+    return count;
+}
+
+/* A global property's value: bytes, or an object to hand over. */
+static OSStatus
+global_info(AudioFilePropertyID p, UInt32 specifierSize, const void *specifier, void *value, UInt32 *size, CFTypeRef *object)
+{
+    AudioFileTypeID type = 0;
+    OSStatus status;
+    *object = NULL;
+    switch (p) {
     case kAudioFileGlobalInfo_ReadableTypes:
     case kAudioFileGlobalInfo_WritableTypes:
-        if (inSpecifierSize || inSpecifier)
+    case kAudioFileGlobalInfo_AllExtensions:
+    case kAudioFileGlobalInfo_AllUTIs:
+    case kAudioFileGlobalInfo_AllMIMETypes:
+    case kAudioFileGlobalInfo_AllHFSTypeCodes:
+        if (specifierSize || specifier)
             return kAudio_ParamError;
-        *outDataSize = sizeof supported_file_types - (inPropertyID == kAudioFileGlobalInfo_WritableTypes ? ReadOnlyTypes * sizeof(AudioFileTypeID) : 0);
-        return noErr;
-    case kAudioFileGlobalInfo_FileTypeName: {
-        AudioFileTypeID type;
-        OSStatus status = global_type_specifier(inSpecifierSize, inSpecifier, &type);
-        if (status)
+        break;
+    case kAudioFileGlobalInfo_FileTypeName:
+    case kAudioFileGlobalInfo_AvailableFormatIDs:
+    case kAudioFileGlobalInfo_ExtensionsForType:
+    case kAudioFileGlobalInfo_UTIsForType:
+    case kAudioFileGlobalInfo_MIMETypesForType:
+    case kAudioFileGlobalInfo_HFSTypeCodesForType:
+        if ((status = global_type_specifier(specifierSize, specifier, &type)))
             return status;
-        *outDataSize = sizeof(CFStringRef);
-        return noErr;
+        break;
+    case kAudioFileGlobalInfo_AvailableStreamDescriptionsForFormat:
+        if (!specifier || specifierSize != sizeof(AudioFileTypeAndFormatID))
+            return kAudio_ParamError;
+        break;
+    case kAudioFileGlobalInfo_TypesForExtension:
+    case kAudioFileGlobalInfo_TypesForUTI:
+    case kAudioFileGlobalInfo_TypesForMIMEType:
+        if (!specifier || specifierSize != sizeof(CFStringRef) || !*(const CFStringRef *)specifier)
+            return kAudio_ParamError;
+        break;
+    case kAudioFileGlobalInfo_TypesForHFSTypeCode:
+        if (!specifier || specifierSize != sizeof(OSType))
+            return kAudio_ParamError;
+        break;
+    default: return kAudioFileUnsupportedPropertyError;
     }
-    case kAudioFileGlobalInfo_ExtensionsForType: {
-        AudioFileTypeID type;
-        OSStatus status = global_type_specifier(inSpecifierSize, inSpecifier, &type);
-        if (status)
-            return status;
-        *outDataSize = sizeof(CFArrayRef);
-        return noErr;
+    const struct FileTypeInfo *info = type ? file_type_info(type) : NULL;
+    *size = sizeof(CFTypeRef);
+    switch (p) {
+    case kAudioFileGlobalInfo_ReadableTypes:
+    case kAudioFileGlobalInfo_WritableTypes:
+        *size = sizeof supported_file_types - (p == kAudioFileGlobalInfo_WritableTypes ? ReadOnlyTypes * sizeof(AudioFileTypeID) : 0);
+        memcpy(value, supported_file_types, *size);
+        break;
+    case kAudioFileGlobalInfo_FileTypeName: *object = CFStringCreateWithCString(NULL, info->name, kCFStringEncodingUTF8); break;
+    case kAudioFileGlobalInfo_AllExtensions:
+    case kAudioFileGlobalInfo_ExtensionsForType: *object = copy_names(info, Extensions); break;
+    case kAudioFileGlobalInfo_AllUTIs:
+    case kAudioFileGlobalInfo_UTIsForType: *object = copy_names(info, UniformTypes); break;
+    case kAudioFileGlobalInfo_AllMIMETypes:
+    case kAudioFileGlobalInfo_MIMETypesForType: *object = copy_names(info, MIMETypes); break;
+    case kAudioFileGlobalInfo_AllHFSTypeCodes:
+    case kAudioFileGlobalInfo_HFSTypeCodesForType: {
+        OSType *codes = value;
+        UInt32 n = 0;
+        for (size_t t = 0; t < sizeof file_types / sizeof file_types[0]; t++)
+            for (size_t i = 0; i < 6 && file_types[t].codes[i] && (!info || info == &file_types[t]); i++) {
+                UInt32 k = 0;
+                while (k < n && codes[k] != file_types[t].codes[i])
+                    k++;
+                if (k == n)
+                    codes[n++] = file_types[t].codes[i];
+            }
+        *size = n * sizeof *codes;
+        break;
     }
+    case kAudioFileGlobalInfo_AvailableFormatIDs: *size = type_formats(type, value) * (UInt32)sizeof(UInt32); break;
+    case kAudioFileGlobalInfo_AvailableStreamDescriptionsForFormat: {
+        const AudioFileTypeAndFormatID *asked = specifier;
+        if (!file_type_info(asked->mFileType))
+            return kAudioFileUnsupportedFileTypeError;
+        UInt32 n = type_descriptions(asked->mFileType, asked->mFormatID, value);
+        /* (no PCM in MPEG-4 audio, but that's no error) */
+        if (!n && !(asked->mFormatID == kAudioFormatLinearPCM && is_mpeg4_type(asked->mFileType) && asked->mFileType != kAudioFileMPEG4Type))
+            return kAudioFileUnsupportedDataFormatError;
+        *size = n * (UInt32)sizeof(AudioStreamBasicDescription);
+        break;
+    }
+    case kAudioFileGlobalInfo_TypesForHFSTypeCode: *size = types_named(0, NULL, *(const OSType *)specifier, value) * (UInt32)sizeof(AudioFileTypeID); break;
     default:
-        return kAudioFileUnsupportedPropertyError;
+        *size = types_named(p == kAudioFileGlobalInfo_TypesForExtension ? Extensions : p == kAudioFileGlobalInfo_TypesForUTI ? UniformTypes : MIMETypes,
+                            *(const CFStringRef *)specifier, 0, value) * (UInt32)sizeof(AudioFileTypeID);
+        break;
     }
+    return noErr;
 }
 
 OSStatus
-AudioFileGetGlobalInfo(AudioFilePropertyID inPropertyID, UInt32 inSpecifierSize,
-    void *inSpecifier, UInt32 *ioDataSize, void *outPropertyData)
+AudioFileGetGlobalInfoSize(AudioFilePropertyID inPropertyID, UInt32 inSpecifierSize, void *inSpecifier, UInt32 *outDataSize)
 {
+    UInt8 value[1024];
+    CFTypeRef object;
+    if (!outDataSize)
+        return kAudio_ParamError;
+    OSStatus status = global_info(inPropertyID, inSpecifierSize, inSpecifier, value, outDataSize, &object);
+    if (object)
+        CFRelease(object);
+    return status;
+}
+
+OSStatus
+AudioFileGetGlobalInfo(AudioFilePropertyID inPropertyID, UInt32 inSpecifierSize, void *inSpecifier, UInt32 *ioDataSize, void *outPropertyData)
+{
+    UInt8 value[1024];
+    CFTypeRef object;
+    UInt32 size = 0;
     if (!ioDataSize || !outPropertyData)
         return kAudio_ParamError;
-    if (inPropertyID == kAudioFileGlobalInfo_ReadableTypes ||
-        inPropertyID == kAudioFileGlobalInfo_WritableTypes) {
-        if (inSpecifierSize || inSpecifier)
-            return kAudio_ParamError;
-        return give(outPropertyData, ioDataSize, supported_file_types, (UInt32)(sizeof supported_file_types -
-            (inPropertyID == kAudioFileGlobalInfo_WritableTypes ? ReadOnlyTypes * sizeof(AudioFileTypeID) : 0)));
-    }
-    AudioFileTypeID type;
-    OSStatus status = global_type_specifier(inSpecifierSize, inSpecifier, &type);
+    OSStatus status = global_info(inPropertyID, inSpecifierSize, inSpecifier, value, &size, &object);
     if (status)
         return status;
-    const struct FileTypeInfo *info = file_type_info(type);
-    if (inPropertyID == kAudioFileGlobalInfo_FileTypeName) {
-        CFStringRef name = CFStringCreateWithCString(NULL, info->name, kCFStringEncodingUTF8);
-        if (!name)
-            return kAudioFileUnspecifiedError;
-        if (*ioDataSize < sizeof name) {
-            CFRelease(name);
-            return kAudioFileBadPropertySizeError;
-        }
-        *(CFStringRef *)outPropertyData = name;
-        *ioDataSize = sizeof name;
-        return noErr;
+    if (*ioDataSize < size) {
+        if (object)
+            CFRelease(object);
+        return kAudioFileBadPropertySizeError;
     }
-    if (inPropertyID == kAudioFileGlobalInfo_ExtensionsForType) {
-        CFArrayRef extensions = copy_type_extensions(info);
-        if (!extensions)
-            return kAudioFileUnspecifiedError;
-        if (*ioDataSize < sizeof extensions) {
-            CFRelease(extensions);
-            return kAudioFileBadPropertySizeError;
-        }
-        *(CFArrayRef *)outPropertyData = extensions;
-        *ioDataSize = sizeof extensions;
-        return noErr;
-    }
-    return kAudioFileUnsupportedPropertyError;
+    memcpy(outPropertyData, object ? (const void *)&object : value, size);
+    *ioDataSize = size;
+    return noErr;
 }

@@ -101,9 +101,9 @@ read_audio_specific_config(const UInt8 *p, size_t n, AudioStreamBasicDescription
     switch (object) {
     case 1:
     case 2: a->mFormatID = kAudioFormatMPEG4AAC; break;
-    case 5: a->mFormatID = kAudioFormatMPEG4AAC_HE; break;
+    case 5: /* (High Efficiency, by its core: the fuller formats are in the description's list) */
+    case 29: a->mFormatID = kAudioFormatMPEG4AAC; break;
     case 23: a->mFormatID = kAudioFormatMPEG4AAC_LD; break;
-    case 29: a->mFormatID = kAudioFormatMPEG4AAC_HE_V2; break;
     case 39: a->mFormatID = kAudioFormatMPEG4AAC_ELD; break;
     default: break;
     }
