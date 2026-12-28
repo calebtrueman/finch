@@ -250,6 +250,7 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
                 else if (!strcmp(kind, "air.sample_mask")) p->mask = &o;
                 else if (*kind) throw Error(std::string("fragment functions that answer ") + kind + " aren't supported");
             }
+            if (p->depth && !info->has_depth) throw Error("depthAttachmentPixelFormat is not valid and shader writes to depth");
             std::set<const Metadata *> looked;
             for (const Argument &a : p->fragment->arguments) p->reads = p->reads || ordered(a.node, looked);
             p->late = !p->fragment->earlyFragmentTests && (p->fragment->discards || p->fragment->writes || p->depth || p->stencil || p->mask || info->alpha_to_coverage);

@@ -1849,6 +1849,10 @@ all: $(OUT)/finch-metal-common3-test
 $(OUT)/finch-metal-common3-test: metal-common3-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+all: $(OUT)/finch-metal-mac2-test
+$(OUT)/finch-metal-mac2-test: metal-mac2-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-indirect-test
 $(OUT)/finch-metal-indirect-test: metal-indirect-test.m
 	@mkdir -p $(OUT)

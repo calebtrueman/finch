@@ -65,6 +65,7 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     _samples = MAX(d.rasterSampleCount, 1u);
     info.samples = (uint8_t)_samples;
     info.alpha_to_coverage = d.alphaToCoverageEnabled, info.alpha_to_one = d.alphaToOneEnabled, info.rasterizes = d.rasterizationEnabled;
+    info.has_depth = d.depthAttachmentPixelFormat != MTLPixelFormatInvalid;
     info.describes_vertices = d.vertexDescriptor != nil;
     info.format_name = format_name;
     info.patch = (uint8_t)d.vertexFunction.patchType;

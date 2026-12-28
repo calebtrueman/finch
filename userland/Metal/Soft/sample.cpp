@@ -195,6 +195,8 @@ filtered(const Sampling &q, uint32_t level, const float c[3], bool linear, SoftT
     if (q.s.normalized || q.cube) x *= (float)l.width, y *= (float)l.height, z *= (float)l.depth;
     bool flat = l.depth == 1 && q.t.type != Type3D, line = q.t.type == Type1D || q.t.type == Type1DArray;
     if (!linear || !isReal(q.t)) {
+        // (a direction right at a cube's edge stays on its face)
+        if (q.cube) x = fminf(x, (float)l.width - .5f), y = fminf(y, (float)l.height - .5f);
         tap(q, level, nearest(x, q.s.s) + q.offset[0], line ? 0 : nearest(y, q.s.t) + q.offset[1], flat ? 0 : nearest(z, q.s.r) + q.offset[2], to);
         return;
     }

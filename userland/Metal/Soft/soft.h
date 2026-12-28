@@ -187,7 +187,7 @@ typedef struct {
     SoftLayout layouts[31];
     SoftColor colors[8];
     uint8_t samples;
-    bool alpha_to_coverage, alpha_to_one, rasterizes;
+    bool alpha_to_coverage, alpha_to_one, rasterizes, has_depth;    /* has_depth: a depth attachment */
     bool describes_vertices;     /* there is a vertex descriptor */
     uint8_t patch;               /* MTLPatchType: 0 has none, and nothing of the rest */
     uint8_t partition, max_factor, factor_step, output_winding;      /* MTLTessellationPartitionMode, MTLTessellationFactorStepFunction, MTLWinding */
