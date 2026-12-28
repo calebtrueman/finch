@@ -24,6 +24,10 @@ double SKDecodeNumber(NSCoder *c, NSString *key, double otherwise);
 /* Four numbers whose keys end in R, G, B and A. */
 void SKEncodeRGBA(NSCoder *c, SKRGBA v, NSString *key);
 SKRGBA SKDecodeRGBA(NSCoder *c, NSString *key, SKRGBA otherwise);
+/* The class that an archived node was given in Xcode's editor, if it is another of that kind. */
+Class SKCustomClass(NSCoder *c, Class own);
+/* An unarchiver that finds the app's classes. */
+NSKeyedUnarchiver *SKReader(NSData *data);
 /* What a texture is multiplied by, for a colour mixed in. */
 SKRGBA SKMixed(SKRGBA c, float f);
 void SKEncodePath(NSCoder *c, CGPathRef path);
@@ -260,6 +264,7 @@ BOOL SKFieldsVelocity(NSArray<SKFieldNode *> *fields, uint32_t mask, simd_float3
 - (float)_ease:(float)ratio;
 /* macOS doesn't tell when one of these is done. */
 - (BOOL)_endsSilently;
+- (NSArray<SKAction *> *)_inner;
 @end
 
 @interface _SKRunning : NSObject {

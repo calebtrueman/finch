@@ -201,7 +201,7 @@ double SKNow(void) { return CACurrentMediaTime(); }
 
 - (NSString *)description
 {
-	return [NSString stringWithFormat:@"<%@> name:'%@' frame:%@ anchor:%@", self.class, _name, SKRectText(self.frame), SKPointText(_anchorPoint)];
+	return [NSString stringWithFormat:@"<SKScene> name:'%@' frame:%@ anchor:%@", _name, SKRectText(self.frame), SKPointText(_anchorPoint)];
 }
 @end
 

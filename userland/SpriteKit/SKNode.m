@@ -100,7 +100,7 @@ CGPathRef SKDecodePathAs(NSCoder *c, NSString *key, double scale)
 {
 	NSData *data = [self _dataOfFileNamed:filename];
 	if (data == nil) return nil;
-	NSKeyedUnarchiver *u = [[NSKeyedUnarchiver alloc] initForReadingFromData:data error:NULL];
+	NSKeyedUnarchiver *u = SKReader(data);
 	u.requiresSecureCoding = NO;
 	/* an archived scene can be read as the class it is asked of */
 	if (self != SKNode.class) [u setClass:self forClassName:[self isSubclassOfClass:SKScene.class] ? @"SKScene" : @"SKNode"];
@@ -116,7 +116,13 @@ CGPathRef SKDecodePathAs(NSCoder *c, NSString *key, double scale)
 		if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:@{ NSFilePathErrorKey : filename ?: @"" }];
 		return nil;
 	}
-	return [NSKeyedUnarchiver unarchivedObjectOfClasses:[classes setByAddingObject:self] fromData:data error:error];
+	NSKeyedUnarchiver *u = SKReader(data);
+	if (self != SKNode.class) [u setClass:self forClassName:[self isSubclassOfClass:SKScene.class] ? @"SKScene" : @"SKNode"];
+	id node = [u decodeTopLevelObjectOfClasses:[classes setByAddingObject:self] forKey:NSKeyedArchiveRootObjectKey error:error];
+	[u finishDecoding];
+	if (u.error == nil && [node isKindOfClass:SKNode.class]) return node;
+	if (error && *error == nil) *error = u.error;
+	return nil;
 }
 
 + (NSData *)_dataOfFileNamed:(NSString *)name
@@ -145,7 +151,8 @@ CGPathRef SKDecodePathAs(NSCoder *c, NSString *key, double scale)
 	[c encodeObject:@(_scale.x) forKey:@"_xScale"];
 	[c encodeObject:@(_scale.y) forKey:@"_yScale"];
 	[c encodeObject:@(_alpha) forKey:@"_opacity"];
-	[c encodeObject:@(_paused) forKey:@"_paused"];
+	[c encodeObject:@(_paused) forKey:@"_paused"]; /* for older versions, */
+	[c encodeObject:@(_paused) forKey:@"_skcPaused"]; /* and what is read */
 	[c encodeObject:@(_hidden) forKey:@"_hidden"];
 	[c encodeObject:_userData forKey:@"_userData"];
 	[c encodeObject:_constraints forKey:@"_constraints"];
@@ -174,6 +181,8 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 
 - (instancetype)initWithCoder:(NSCoder *)c
 {
+	Class custom = SKCustomClass(c, self.class);
+	if (custom) return (id)[[custom alloc] initWithCoder:c];
 	if ((self = [super init])) {
 		_children = [NSMutableArray array];
 		_name = [[c decodeObjectOfClass:NSString.class forKey:@"_name"] copy];
@@ -181,7 +190,7 @@ static float number(NSCoder *c, NSString *key, float otherwise)
 		_zRotation = number(c, @"_zRotation", 0);
 		_scale = (SKVec2){ number(c, @"_xScale", 1), number(c, @"_yScale", 1) };
 		_alpha = number(c, @"_opacity", 1);
-		_paused = number(c, @"_paused", 0) != 0;
+		_paused = number(c, @"_skcPaused", 0) != 0;
 		_hidden = number(c, @"_hidden", 0) != 0;
 		_speed = number(c, @"_speed", 1);
 		NSSet *plain = [NSSet setWithObjects:NSDictionary.class, NSArray.class, NSString.class, NSNumber.class, NSData.class, NSDate.class, NSValue.class, NSColor.class, nil];

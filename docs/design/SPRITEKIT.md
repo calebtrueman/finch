@@ -140,9 +140,22 @@ half and the definition's in the low half, rows from below. What macOS does, and
 - Lower tiles are over higher ones. In a row the first is on top on squares and the last on
   the others; the rows of an isometric map are its diagonals.
 
+## Files
+
+`.sks` files are archives of a node, of a list of tile sets, or of a dictionary of actions
+(`SKFiles.m`). The 47 that come with Xcode and macOS were read with both frameworks: nodes and
+actions were the same, except that a label's `fontColor` is in sRGB on macOS and in the device's
+space here, with the same numbers.
+
+- A node's class can be set in the editor. The archive still says `SKSpriteNode` and has the
+  other name in `_info`; the node is then made as that class, if it is a subclass.
+- `_paused` is there for older versions; `_skcPaused` is what counts.
+- Actions are found by name in any of the app's files and kept. The editor also puts
+  actions into others by name; those are looked for when they first run, and wait if there is none.
+
 ## Compared with macOS
 
-Nine tests run on Apple's framework and on Finch's, and their output is the same:
+Ten tests run on Apple's framework and on Finch's, and their output is the same:
 `spritekit-node-test` (tree, search, geometry, hits,
 labels' frames), `spritekit-action-test` (where 70
 or so actions take a node, step by step), `spritekit-render-test` (pixels of textures made
@@ -150,8 +163,9 @@ from nodes, all blend modes), `spritekit-scene-test` (callbacks, events, constra
 archives), `spritekit-physics-test` (bodies, their paths over time, contacts, questions,
 archives), `spritekit-joint-test` (each joint over a second), `spritekit-field-test` (each
 field, regions, actions on bodies), `spritekit-emitter-test` (sequences, particles' places, sizes
-and colours, targets, fields on them, archives) and `spritekit-tilemap-test` (settings, where tiles
-are, what the rules make of changes, pictures, archives). Places and speeds are compared to a hundredth of a point,
+and colours, targets, fields on them, archives), `spritekit-tilemap-test` (settings, where tiles
+are, what the rules make of changes, pictures, archives) and `spritekit-files-test` (nodes, custom
+classes, actions and tile sets from an app's `.sks` files). Places and speeds are compared to a hundredth of a point,
 joints to a tenth. `spritekit-view-test` checks frames in a window with Finch's only. Archives use
 macOS's keys: a scene archived by either framework was read by the other with equal values.
 
@@ -175,6 +189,9 @@ Differences on purpose:
   user data, and a copied set is empty.
 - Animated tiles go by the scene's clock, each picture for `timePerFrame`. Apple's count from the
   last frame that was drawn, so they are late by a little more each time.
+- `actionNamed:duration:` changes a copy, also for one from a URL and for an action that is another's
+  name. Apple's changes the kept one from a URL, and shortens the other kind twice.
+- `nodeWithFileNamed:` gives nil for a file of something else. Apple's gives the dictionary or list.
 - A map that was drawn takes a new `colorBlendFactor` at once. Apple's went on with the old one.
 - The `frame` of an emitter whose particles are in another node is where they are. Apple's takes
   the target's coordinates for the emitter's.
@@ -206,8 +223,7 @@ These are left out, not stubbed, so an app that links their classes doesn't star
 - custom shaders, uniforms and attributes
 - sound and video nodes, `playSoundFileNamed:`, the scene's audio engine and listener
 - 3D nodes, which need SceneKit
-- reaching (inverse kinematics) and actions by name from `.sks` files; `.sks` scenes load
-  only if they use what is here
+- reaching (inverse kinematics); `.sks` scenes load only if they use what is here
 - packed atlases (`.atlasc`), atlases made at run time, and pixel formats of mutable textures
   other than 8-bit RGBA
 - `SKRenderer`'s drawing into a Metal pass

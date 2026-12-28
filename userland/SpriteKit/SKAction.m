@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Actions. The classes and the names of their values are those in macOS's archives. An action that
- * runs is a copy, which keeps where it is. What isn't here yet: sounds, reaching (inverse
- * kinematics), named actions of .sks files, and what works on lights, fields, bodies and audio.
+ * runs is a copy, which keeps where it is. Those with names are in
+ * SKFiles.m. What isn't here yet: sounds, reaching (inverse kinematics), and what works on lights
+ * and audio.
  */
 #import "SK_Finch.h"
 
@@ -111,6 +112,7 @@ static float num(NSCoder *c, NSString *key) { return [[c decodeObjectOfClass:NSN
 - (void)_apply:(float)ratio node:(SKNode *)node { }
 - (double)_length { return _duration; }
 - (BOOL)_endsSilently { return NO; }
+- (NSArray<SKAction *> *)_inner { return nil; }
 
 - (double)_step:(double)time node:(SKNode *)node
 {
@@ -1099,6 +1101,7 @@ static NSArray *decoded(NSCoder *c)
 	if ((self = [super initWithCoder:c])) _actions = decoded(c);
 	return self;
 }
+- (NSArray<SKAction *> *)_inner { return _actions; }
 - (SKAction *)reversedAction { return [SKAction sequence:reversed(_actions, YES)]; }
 - (void)_restart
 {
@@ -1136,6 +1139,7 @@ static NSArray *decoded(NSCoder *c)
 	if ((self = [super initWithCoder:c])) _actions = decoded(c);
 	return self;
 }
+- (NSArray<SKAction *> *)_inner { return _actions; }
 - (SKAction *)reversedAction { return [SKAction group:reversed(_actions, NO)]; }
 - (void)_restart
 {
@@ -1183,6 +1187,7 @@ static NSArray *decoded(NSCoder *c)
 	}
 	return self;
 }
+- (NSArray<SKAction *> *)_inner { return _action ? @[ _action ] : nil; }
 - (SKAction *)reversedAction
 {
 	SKAction *back = [_action reversedAction];

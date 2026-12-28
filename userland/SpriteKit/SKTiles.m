@@ -262,7 +262,13 @@ static NSArray *objects(NSCoder *c, NSString *key, Class class)
 	}
 	return nil;
 }
-+ (instancetype)tileSetFromURL:(NSURL *)url { return url.isFileURL ? [self _setsInFile:url.path].firstObject : nil; }
+/* (a file with one; those that Xcode makes have a list, which macOS doesn't take here either) */
++ (instancetype)tileSetFromURL:(NSURL *)url
+{
+	NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+	id set = data ? [NSKeyedUnarchiver unarchivedObjectOfClass:SKTileSet.class fromData:data error:NULL] : nil;
+	return [set isKindOfClass:SKTileSet.class] ? set : nil;
+}
 
 - (void)encodeWithCoder:(NSCoder *)c
 {

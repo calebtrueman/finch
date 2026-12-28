@@ -96,6 +96,7 @@ build/userland/finch-spritekit-joint-test /usr/local/bin/finch-spritekit-joint-t
 build/userland/finch-spritekit-field-test /usr/local/bin/finch-spritekit-field-test
 build/userland/finch-spritekit-emitter-test /usr/local/bin/finch-spritekit-emitter-test
 build/userland/finch-spritekit-tilemap-test /usr/local/bin/finch-spritekit-tilemap-test
+build/userland/finch-spritekit-files-test /usr/local/bin/finch-spritekit-files-test
 build/userland/finch-networkextension-test /usr/local/bin/finch-networkextension-test
 build/userland/finch-networkextension-refusal-test /usr/local/bin/finch-networkextension-refusal-test
 build/userland/finch-network-proxy-auth-test /usr/local/bin/finch-network-proxy-auth-test

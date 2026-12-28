@@ -607,6 +607,6 @@ static float varied(float middle, float range)
 
 - (NSString *)description
 {
-	return [NSString stringWithFormat:@"<%@> name:'%@' particleTexture:%@ position:%@ accumulatedFrame:%@", self.class, _name, _particleTexture, SKPointText(self.position), SKRectText([self calculateAccumulatedFrame])];
+	return [NSString stringWithFormat:@"<SKEmitterNode> name:'%@' particleTexture:%@ position:%@ accumulatedFrame:%@", _name, _particleTexture, SKPointText(self.position), SKRectText([self calculateAccumulatedFrame])];
 }
 @end

@@ -186,7 +186,7 @@ SKRGBA SKMixed(SKRGBA c, float f) { return (SKRGBA){ 1 + (c.r - 1) * f, 1 + (c.g
 - (NSString *)description
 {
 	CGSize s = self.size;
-	return [NSString stringWithFormat:@"<%@> name:'%@' texture:[%@] position:%@ scale:{%.2f, %.2f} size:%@ anchor:%@ rotation:%.2f", self.class, _name, _texture ? _texture.description : @"'nil'",
+	return [NSString stringWithFormat:@"<SKSpriteNode> name:'%@' texture:[%@] position:%@ scale:{%.2f, %.2f} size:%@ anchor:%@ rotation:%.2f", _name, _texture ? _texture.description : @"'nil'",
 	    SKPointText(self.position), _scale.x, _scale.y, SKPointText(CGPointMake(s.width, s.height)), SKPointText(_anchorPoint), _zRotation];
 }
 @end
@@ -414,7 +414,7 @@ static CGRect around(CGSize s) { return CGRectMake(-s.width / 2, -s.height / 2, 
 	};
 }
 
-- (NSString *)description { return [NSString stringWithFormat:@"<%@> name:'%@' accumulatedFrame:%@", self.class, _name, SKRectText([self calculateAccumulatedFrame])]; }
+- (NSString *)description { return [NSString stringWithFormat:@"<SKShapeNode> name:'%@' accumulatedFrame:%@", _name, SKRectText([self calculateAccumulatedFrame])]; }
 @end
 
 /* --- labels --- */
@@ -651,7 +651,7 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 
 - (NSString *)description
 {
-	return [NSString stringWithFormat:@"<%@> name:'%@' text:'%@' fontName:'%@' position:%@", self.class, _name, _attributedText.string ?: _text, _fontName, SKPointText(self.position)];
+	return [NSString stringWithFormat:@"<SKLabelNode> name:'%@' text:'%@' fontName:'%@' position:%@", _name, _attributedText.string ?: _text, _fontName, SKPointText(self.position)];
 }
 @end
 
@@ -720,7 +720,7 @@ static CTFrameRef copyFrame(NSAttributedString *text, CGRect r)
 
 - (NSString *)description
 {
-	return [NSString stringWithFormat:@"<%@> name:'%@' shouldEnableEffects:'%@' filter:'%@' position:%@ accumulatedFrame:%@", self.class, _name, _shouldEnableEffects ? @"YES" : @"NO", _filter ? _filter.name : @"nil",
+	return [NSString stringWithFormat:@"<SKEffectNode> name:'%@' shouldEnableEffects:'%@' filter:'%@' position:%@ accumulatedFrame:%@", _name, _shouldEnableEffects ? @"YES" : @"NO", _filter ? _filter.name : @"nil",
 	    SKPointText(self.position), SKRectText([self calculateAccumulatedFrame])];
 }
 @end
