@@ -1869,6 +1869,10 @@ all: $(OUT)/finch-mps-core-test
 $(OUT)/finch-mps-core-test: mps-core-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
+all: $(OUT)/finch-mps-image-test
+$(OUT)/finch-mps-image-test: mps-image-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-indirect-test
 $(OUT)/finch-metal-indirect-test: metal-indirect-test.m
 	@mkdir -p $(OUT)

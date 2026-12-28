@@ -27,3 +27,11 @@ __attribute__((visibility("default"))) @interface FinchMPSPool : NSObject
 /* After a kernel was encoded that reads it. */
 __attribute__((visibility("default"))) void FinchMPSWasRead(id imageOrMatrix);
 __attribute__((visibility("default"))) id<MTLDevice> FinchMPSDeviceOf(NSCoder *coder);
+
+/* A framework's own kernels, from the library that was compiled into it. */
+__attribute__((visibility("default"))) @interface FinchMPSKernels : NSObject
+- (instancetype)initWithBytes:(const void *)bytes length:(size_t)length;
+/* Runs one, `threads` times: with the textures, then the work and the buffers as bytes or objects (id<MTLBuffer>, NSData). */
+- (void)run:(NSString *)name on:(id<MTLCommandBuffer>)buffer label:(NSString *)label textures:(NSArray<id<MTLTexture>> *)textures work:(const void *)work length:(size_t)length buffers:(NSArray *)buffers
+    sampler:(id<MTLSamplerState>)sampler threads:(MTLSize)threads;
+@end

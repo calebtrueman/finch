@@ -105,6 +105,55 @@ FinchMPSWasRead(id object)
 
 /* --- kernels --- */
 
+@implementation FinchMPSKernels {
+    dispatch_data_t _bytes;
+    NSMapTable<id<MTLDevice>, NSMutableDictionary<NSString *, id> *> *_made;       /* the pipelines, and the library under "" */
+}
+- (instancetype)initWithBytes:(const void *)bytes length:(size_t)length
+{
+    if ((self = [super init])) {
+        _bytes = dispatch_data_create(bytes, length, NULL, ^{});
+        _made = [NSMapTable strongToStrongObjectsMapTable];
+    }
+    return self;
+}
+- (id<MTLComputePipelineState>)pipeline:(NSString *)name on:(id<MTLDevice>)device
+{
+    @synchronized(self) {
+        NSMutableDictionary *of = [_made objectForKey:device];
+        if (!of) [_made setObject:of = [NSMutableDictionary new] forKey:device];
+        id<MTLComputePipelineState> p = of[name];
+        if (p) return p;
+        NSError *error = nil;
+        id<MTLLibrary> l = of[@""] ?: [device newLibraryWithData:_bytes error:&error];
+        if (l) of[@""] = l, p = [device newComputePipelineStateWithFunction:[l newFunctionWithName:name] error:&error];
+        MPSRequire(p, "the kernel %s can't run on this device: %s", name.UTF8String, error.localizedDescription.UTF8String);
+        return of[name] = p;
+    }
+}
+- (void)run:(NSString *)name on:(id<MTLCommandBuffer>)buffer label:(NSString *)label textures:(NSArray<id<MTLTexture>> *)textures work:(const void *)work length:(size_t)length buffers:(NSArray *)buffers
+    sampler:(id<MTLSamplerState>)sampler threads:(MTLSize)threads
+{
+    if (!threads.width || !threads.height || !threads.depth) return;
+    id<MTLComputePipelineState> p = [self pipeline:name on:buffer.device];
+    id<MTLComputeCommandEncoder> e = [buffer computeCommandEncoder];
+    e.label = label;
+    [e setComputePipelineState:p];
+    for (NSUInteger i = 0; i < textures.count; i++) [e setTexture:textures[i] atIndex:i];
+    [e setBytes:work length:length atIndex:0];
+    for (NSUInteger i = 0; i < buffers.count; i++) {
+        NSData *d = buffers[i];
+        if (![d isKindOfClass:NSData.class]) [e setBuffer:(id<MTLBuffer>)d offset:0 atIndex:i + 1];
+        else if (d.length <= 4096) [e setBytes:d.bytes length:d.length atIndex:i + 1];
+        else [e setBuffer:[buffer.device newBufferWithBytes:d.bytes length:d.length options:MTLResourceStorageModeShared] offset:0 atIndex:i + 1];
+    }
+    if (sampler) [e setSamplerState:sampler atIndex:0];
+    NSUInteger w = p.threadExecutionWidth, h = MAX(p.maxTotalThreadsPerThreadgroup / w, 1u);
+    [e dispatchThreads:threads threadsPerThreadgroup:MTLSizeMake(w, threads.height > 1 ? MIN(h, 8u) : 1, 1)];
+    [e endEncoding];
+}
+@end
+
 id<MTLDevice>
 FinchMPSDeviceOf(NSCoder *coder)
 {

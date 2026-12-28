@@ -8,6 +8,7 @@
 //   MTLCompilerService --pipe        one after another from the standard input (the host's tests):
 //                                    a length (32 bits) and that many bytes, both ways
 //   MTLCompilerService FILE [-v]     compiles a file; -v shows what comes out
+//   MTLCompilerService FILE -o LIBRARY    makes a .metallib of it, with safe math (for Finch's own frameworks)
 #include "compiler.h"
 #include "wire.h"
 #include <Block.h>
@@ -235,7 +236,14 @@ main(int argc, char **argv)
     }
     if (argc > 1) {
         msl::Options o;
-        msl::Output out = msl::compile(contents(argv[1]), o, headers, argc > 2);
+        bool keeps = argc == 4 && !strcmp(argv[2], "-o");
+        if (keeps) o.math = 0;                       // infinities and what isn't a number count
+        msl::Output out = msl::compile(contents(argv[1]), o, headers, argc > 2 && !keeps);
+        if (keeps && out.compiled) {
+            std::string library = msl::library(out);
+            FILE *f = fopen(argv[3], "w");
+            if (!f || fwrite(library.data(), 1, library.size(), f) != library.size() || fclose(f)) return 1;
+        }
         fputs(out.messages.c_str(), stderr), fputs(out.text.c_str(), stdout);
         return !out.compiled;
     }
