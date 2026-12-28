@@ -28,6 +28,15 @@ progress_and_formatters(void)
  NSDateComponentsFormatter *dcf=[NSDateComponentsFormatter new]; dcf.calendar=[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; dcf.calendar.locale=[NSLocale localeWithLocaleIdentifier:@"en_US"];
  for (NSNumber *u in @[@(NSDateComponentsFormatterUnitsStylePositional), @(NSDateComponentsFormatterUnitsStyleAbbreviated), @(NSDateComponentsFormatterUnitsStyleShort), @(NSDateComponentsFormatterUnitsStyleFull), @(NSDateComponentsFormatterUnitsStyleSpellOut), @(NSDateComponentsFormatterUnitsStyleBrief)]) { dcf.unitsStyle=u.integerValue; printf("dcf %s | %s\n", [dcf stringFromTimeInterval:3725].UTF8String, [dcf stringFromTimeInterval:90061].UTF8String); }
  dcf.unitsStyle=NSDateComponentsFormatterUnitsStylePositional; dcf.allowedUnits=NSCalendarUnitMinute|NSCalendarUnitSecond; dcf.zeroFormattingBehavior=NSDateComponentsFormatterZeroFormattingBehaviorPad; printf("mm:ss %s\n", [dcf stringFromTimeInterval:65].UTF8String);
+ /* by the calendar, between two dates, and which zeros are shown */
+ NSDateComponentsFormatter *by=[NSDateComponentsFormatter new]; by.calendar=[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; by.calendar.timeZone=[NSTimeZone timeZoneForSecondsFromGMT:0]; by.calendar.locale=[NSLocale localeWithLocaleIdentifier:@"en_US"];
+ NSDate *start=[NSDate dateWithTimeIntervalSince1970:1700000000];
+ for (NSNumber *months in @[@12, @2, @-6, @36]) for (NSNumber *more in @[@0, @266400, @3661]) for (NSNumber *zeros in @[@0, @1, @2, @4, @8, @14, @65536]) {
+  NSDate *end=[[by.calendar dateByAddingUnit:NSCalendarUnitMonth value:months.integerValue toDate:start options:0] dateByAddingTimeInterval:more.doubleValue]; by.zeroFormattingBehavior=zeros.unsignedIntegerValue;
+  printf("%s months + %s, zeros %s:", months.description.UTF8String, more.description.UTF8String, zeros.description.UTF8String);
+  for (NSNumber *style in @[@1, @2, @3, @4, @5]) { by.unitsStyle=style.integerValue; by.allowedUnits=style.integerValue==3 ? NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitWeekOfMonth|NSCalendarUnitDay|NSCalendarUnitHour : NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitMinute;
+   by.maximumUnitCount=0; printf(" %s |", [by stringFromDate:start toDate:end].UTF8String); by.maximumUnitCount=months.integerValue<0 ? 0 : 2; printf(" %s |", [by stringFromDate:start toDate:end].UTF8String); }
+  by.maximumUnitCount=0; NSDateComponents *c=[NSDateComponents new]; c.month=months.integerValue; c.second=more.integerValue; printf(" %s | %s\n", [by stringFromDateComponents:c].UTF8String, [by stringFromTimeInterval:[end timeIntervalSinceDate:start]].UTF8String); }
  NSArray *a=@[@"a",@"b",@"c",@"d"], *b=@[@"a",@"c",@"x",@"d",@"e"]; NSOrderedCollectionDifference *diff=[b differenceFromArray:a];
  for (NSOrderedCollectionChange *ch in diff) printf("change %ld %s %lu %lu\n", (long)ch.changeType, [ch.object description].UTF8String, (unsigned long)ch.index, (unsigned long)ch.associatedIndex);
  printf("applied %s hasChanges %d\n", [[a arrayByApplyingDifference:diff] componentsJoinedByString:@","].UTF8String, diff.hasChanges);

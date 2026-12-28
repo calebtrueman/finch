@@ -649,18 +649,17 @@ iso_options_format(NSISO8601DateFormatOptions options)
 
 typedef struct {
     NSCalendarUnit unit;
-    double seconds;
-    const char *full, *fulls, *shortName, *abbreviated, *brief;
+    const char *full, *fulls, *shortName, *shortNames, *abbreviated;
 } Unit;
 
 static const Unit units[] = {
-    { NSCalendarUnitYear, 31536000, "year", "years", "yr", "y", "yr" },
-    { NSCalendarUnitMonth, 2592000, "month", "months", "mth", "mo", "mth" },
-    { NSCalendarUnitWeekOfMonth, 604800, "week", "weeks", "wk", "w", "wk" },
-    { NSCalendarUnitDay, 86400, "day", "days", "day", "d", "day" },
-    { NSCalendarUnitHour, 3600, "hour", "hours", "hr", "h", "hr" },
-    { NSCalendarUnitMinute, 60, "minute", "minutes", "min", "m", "min" },
-    { NSCalendarUnitSecond, 1, "second", "seconds", "sec", "s", "sec" },
+    { NSCalendarUnitYear, "year", "years", "yr", "yrs", "y" },
+    { NSCalendarUnitMonth, "month", "months", "mth", "mths", "mo" },
+    { NSCalendarUnitWeekOfMonth, "week", "weeks", "wk", "wks", "w" },
+    { NSCalendarUnitDay, "day", "days", "day", "days", "d" },
+    { NSCalendarUnitHour, "hour", "hours", "hr", "hr", "h" },
+    { NSCalendarUnitMinute, "minute", "minutes", "min", "min", "m" },
+    { NSCalendarUnitSecond, "second", "seconds", "sec", "sec", "s" },
 };
 
 static NSString *
@@ -672,26 +671,72 @@ spelled(long n)
     return [f stringFromNumber:@(n)];
 }
 
+static NSString *
+grouped(long n)
+{
+    NSNumberFormatter *f = [[[NSNumberFormatter alloc] init] autorelease];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    f.numberStyle = NSNumberFormatterDecimalStyle;
+    return [f stringFromNumber:@(n)];
+}
+
+/* An interval is counted from the reference date, by the calendar, as on macOS. */
 - (NSString *)stringFromTimeInterval:(NSTimeInterval)ti
 {
-    NSCalendarUnit allowed = _fUnits ? _fUnits : (NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitWeekOfMonth | NSCalendarUnitDay |
-                                                 NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond);
-    if (!_fUnits) allowed &= ~(NSCalendarUnitWeekOfMonth | NSCalendarUnitMonth | NSCalendarUnitYear);
-    /* (whole seconds, toward zero, as Apple's) */
-    BOOL negative = trunc(ti) < 0;
-    double left = fabs(trunc(ti));
+    if (!isfinite(ti)) return nil;
+    NSDate *from = _fReference ? _fReference : [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    return [self stringFromDate:from toDate:[from dateByAddingTimeInterval:trunc(ti)]]; /* (whole seconds, toward zero) */
+}
+
+/* Whether what is left, `value` of unit `i` after unit `above`, makes one more of that. */
+static BOOL
+rounds_up(int i, int above, long value)
+{
+    switch (units[i].unit) {
+    case NSCalendarUnitMonth: return value > 6;
+    case NSCalendarUnitWeekOfMonth: return units[above].unit == NSCalendarUnitMonth && value > 2;
+    case NSCalendarUnitDay: return value > (units[above].unit == NSCalendarUnitYear ? 182 : units[above].unit == NSCalendarUnitMonth ? 14 : 3);
+    case NSCalendarUnitHour: return value > 11;
+    default: return value > 29;
+    }
+}
+
+- (NSString *)stringFromDate:(NSDate *)startDate toDate:(NSDate *)endDate
+{
+    NSCalendarUnit allowed = _fUnits ? _fUnits : (NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond);
+    NSCalendar *calendar = _fCalendar ? _fCalendar : [NSCalendar currentCalendar];
+    NSDateComponents *between = [calendar components:allowed fromDate:startDate toDate:endDate options:0];
+    BOOL negative = [endDate timeIntervalSinceDate:startDate] <= -1;
     long values[7] = { 0 };
-    for (int i = 0; i < 7; i++) {
-        if (!(allowed & units[i].unit)) continue;
-        values[i] = (long)floor(left / units[i].seconds);
-        left -= (double)values[i] * units[i].seconds;
+    for (int i = 0; i < 7; i++)
+        if (allowed & units[i].unit) values[i] = labs([between valueForComponent:units[i].unit]);
+    int stop = 7; /* the first unit there is no room for */
+    if (_fMaxUnits) {
+        /* The last unit there is room for is rounded, and may carry into the ones above. */
+        int last = -1, next = -1;
+        NSInteger count = 0;
+        for (int i = 0; i < 7 && next < 0; i++) {
+            if (!(allowed & units[i].unit)) continue;
+            if (count == _fMaxUnits) next = i;
+            else if (values[i] && ++count == _fMaxUnits) last = i;
+        }
+        BOOL up = next >= 0 && !negative && rounds_up(next, last, values[next]);
+        if (up || (next >= 0 && _fStyle == NSDateComponentsFormatterUnitsStylePositional)) stop = next;
+        if (up) {
+            NSDateComponents *rounded = [[[NSDateComponents alloc] init] autorelease];
+            for (int i = 0; i <= last; i++)
+                if (allowed & units[i].unit) [rounded setValue:values[i] + (i == last) forComponent:units[i].unit];
+            between = [calendar components:allowed fromDate:startDate toDate:[calendar dateByAddingComponents:rounded toDate:startDate options:0] options:0];
+            for (int i = 0; i < 7; i++)
+                values[i] = (allowed & units[i].unit) ? [between valueForComponent:units[i].unit] : 0;
+        }
     }
     BOOL pad = (_fZero & NSDateComponentsFormatterZeroFormattingBehaviorPad) != 0;
     if (_fStyle == NSDateComponentsFormatterUnitsStylePositional) {
         /* h:mm:ss, with days as "1d" ahead, as Apple's. */
         NSMutableString *s = [NSMutableString string];
         int first = -1;
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < stop; i++) {
             if (!(allowed & units[i].unit) || units[i].unit < NSCalendarUnitHour) continue;
             if (first < 0 && !values[i] && !pad && units[i].unit != NSCalendarUnitMinute) continue;
             [s appendFormat:first < 0 ? (pad ? @"%02ld" : @"%ld") : @":%02ld", values[i]];
@@ -703,49 +748,52 @@ spelled(long n)
     }
     NSMutableArray *parts = [NSMutableArray array];
     NSInteger shown = 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < stop; i++) {
         if (!(allowed & units[i].unit)) continue;
-        if (!values[i] && !pad) continue;
-        if (_fMaxUnits && shown >= _fMaxUnits) break;
+        if (!values[i]) {
+            BOOL before = NO, after = NO, last = YES;
+            for (int k = 0; k < 7; k++) {
+                if (values[k]) { if (k < i) before = YES; else after = YES; }
+                if (k > i && (allowed & units[k].unit)) last = NO;
+            }
+            /* (dropping the middle ones drops all but the last unit, as on macOS) */
+            if ((_fZero & NSDateComponentsFormatterZeroFormattingBehaviorDefault) ||
+                (!before && (_fZero & NSDateComponentsFormatterZeroFormattingBehaviorDropLeading)) ||
+                (!last && (_fZero & NSDateComponentsFormatterZeroFormattingBehaviorDropMiddle)) ||
+                (!after && (_fZero & NSDateComponentsFormatterZeroFormattingBehaviorDropTrailing))) continue;
+        }
+        if (_fMaxUnits && shown >= _fMaxUnits && values[i]) break; /* (zeros don't count) */
         long v = values[i];
+        if (![parts count] && !v) negative = NO; /* (the sign goes with the first number) */
         switch (_fStyle) {
-        case NSDateComponentsFormatterUnitsStyleAbbreviated: [parts addObject:[NSString stringWithFormat:@"%ld%s", v, units[i].abbreviated]]; break;
-        case NSDateComponentsFormatterUnitsStyleShort: [parts addObject:[NSString stringWithFormat:@"%ld %s", v, units[i].shortName]]; break;
-        case NSDateComponentsFormatterUnitsStyleBrief: [parts addObject:[NSString stringWithFormat:@"%ld%s", v, units[i].brief]]; break;
+        case NSDateComponentsFormatterUnitsStyleAbbreviated: [parts addObject:[NSString stringWithFormat:@"%@%s", grouped(v), units[i].abbreviated]]; break;
+        case NSDateComponentsFormatterUnitsStyleShort: [parts addObject:[NSString stringWithFormat:@"%@ %s", grouped(v), v == 1 ? units[i].shortName : units[i].shortNames]]; break;
+        case NSDateComponentsFormatterUnitsStyleBrief: [parts addObject:[NSString stringWithFormat:@"%@%s", grouped(v), v == 1 ? units[i].shortName : units[i].shortNames]]; break;
         case NSDateComponentsFormatterUnitsStyleSpellOut:
             [parts addObject:[NSString stringWithFormat:@"%@ %s", spelled(v), v == 1 ? units[i].full : units[i].fulls]];
             break;
-        default: [parts addObject:[NSString stringWithFormat:@"%ld %s", v, v == 1 ? units[i].full : units[i].fulls]]; break;
+        default: [parts addObject:[NSString stringWithFormat:@"%@ %s", grouped(v), v == 1 ? units[i].full : units[i].fulls]]; break;
         }
-        shown++;
+        if (v) shown++;
     }
     if (![parts count]) {
         int smallest = 6;
         for (int i = 6; i >= 0; i--) if (allowed & units[i].unit) { smallest = i; break; }
         if (_fStyle == NSDateComponentsFormatterUnitsStyleAbbreviated) return [NSString stringWithFormat:@"0%s", units[smallest].abbreviated];
-        return [NSString stringWithFormat:@"0 %s", _fStyle == NSDateComponentsFormatterUnitsStyleShort ? units[smallest].shortName : units[smallest].fulls];
+        return [NSString stringWithFormat:@"0 %s", _fStyle == NSDateComponentsFormatterUnitsStyleShort ? units[smallest].shortNames : units[smallest].fulls];
     }
     NSString *sep = (_fStyle == NSDateComponentsFormatterUnitsStyleAbbreviated || _fStyle == NSDateComponentsFormatterUnitsStyleBrief) ? @" " : @", ";
     NSString *s = [parts componentsJoinedByString:sep];
     if (_fApprox) s = [@"About " stringByAppendingString:s];
     if (_fRemaining) s = [s stringByAppendingString:@" remaining"];
-    return negative ? [@"-" stringByAppendingString:s] : s;
-}
-
-- (NSString *)stringFromDate:(NSDate *)startDate toDate:(NSDate *)endDate
-{
-    return [self stringFromTimeInterval:[endDate timeIntervalSinceDate:startDate]];
+    return negative ? [_fStyle == NSDateComponentsFormatterUnitsStyleSpellOut ? @"minus " : @"-" stringByAppendingString:s] : s;
 }
 
 - (NSString *)stringFromDateComponents:(NSDateComponents *)c
 {
-    NSTimeInterval t = 0;
-    if (c.day != NSDateComponentUndefined) t += c.day * 86400.0;
-    if (c.hour != NSDateComponentUndefined) t += c.hour * 3600.0;
-    if (c.minute != NSDateComponentUndefined) t += c.minute * 60.0;
-    if (c.second != NSDateComponentUndefined) t += (double)c.second;
-    if (c.weekOfMonth != NSDateComponentUndefined) t += c.weekOfMonth * 604800.0;
-    return [self stringFromTimeInterval:t];
+    NSDate *from = _fReference ? _fReference : [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    NSCalendar *calendar = _fCalendar ? _fCalendar : [NSCalendar currentCalendar];
+    return [self stringFromDate:from toDate:[calendar dateByAddingComponents:c toDate:from options:0]];
 }
 
 + (NSString *)localizedStringFromDateComponents:(NSDateComponents *)components unitsStyle:(NSDateComponentsFormatterUnitsStyle)unitsStyle

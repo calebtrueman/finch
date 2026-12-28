@@ -83,9 +83,9 @@ extension Date {
             var unitsStyle: DateComponentsFormatter.UnitsStyle {
                 switch option {
                 case .wide: return .full
-                case .abbreviated: return .abbreviated
-                case .condensedAbbreviated: return .short
-                case .narrow: return .brief
+                case .abbreviated: return .short
+                case .condensedAbbreviated: return .brief
+                case .narrow: return .abbreviated
                 case .spellOut: return .spellOut
                 }
             }
