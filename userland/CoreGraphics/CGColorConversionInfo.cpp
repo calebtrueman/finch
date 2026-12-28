@@ -7,6 +7,7 @@
  * Light is measured against reference white (CGColorSpace.cpp), as Apple's does here.
  */
 #include "CGColorSpaceInternal.h"
+#include "CGFinchConversionSteps.h"
 #include "CGImageInternal.h"
 #include "CGPixels.h"
 #include <CoreGraphics/CGConvertColorDataWithFormat.h>
@@ -262,29 +263,40 @@ CGColorConversionInfoCreateForToneMapping(CGColorSpaceRef from, float source_hea
     return info;
 }
 
+/* The space that light goes to from step `i`, or NULL if it stays light. */
+static CGColorSpaceRef
+next_space(const std::vector<Step> &steps, size_t i)
+{
+    return i + 1 < steps.size() && steps[i + 1].out ? steps[i + 1].space : NULL;
+}
+
+/* Spaces that aren't extended have nothing outside of 0...1. `coded`: Lab's components are L/100, a/255 + 0.5 and b/255 + 0.5. */
 static void
-convert(const CGColorConversionInfo *info, const CGFloat *in, CGFloat *out)
+convert(const CGColorConversionInfo *info, const CGFloat *in, CGFloat *out, bool coded)
 {
     const std::vector<Step> &steps = *info->steps;
-    if (steps.size() == 2 && !steps[0].out && steps[1].out && !info->source && !CGColorSpaceIsHDR(steps[0].space) &&
-        !CGColorSpaceIsHDR(steps[1].space)) {
-        CGColorSpaceConvertComponents(steps[0].space, in, steps[1].space, out);
-        return;
-    }
     CGFloat v[CG_MAX_COMPONENTS] = {0};
     for (size_t i = 0; i < steps[0].space->n; i++)
         v[i] = in[i];
     double light[3] = {in[0], in[1], in[2]};
     bool connected = steps[0].out;
-    for (const Step &s : steps) {
-        if (s.out) {
+    for (size_t i = 0; i < steps.size(); i++) {
+        CGColorSpaceRef space = steps[i].space;
+        if (steps[i].out) {
             if (!connected)
                 light[0] = v[0], light[1] = v[1], light[2] = v[2];
-            CGColorSpaceFromXYZ(s.space, light, v);
+            CGColorSpaceFromXYZ(space, light, v);
+            if (space->kind == CG_SPACE_LAB && coded)
+                v[0] /= 100, v[1] = v[1] / 255 + 0.5, v[2] = v[2] / 255 + 0.5;
             connected = false;
             continue;
         }
-        CGColorSpaceToXYZ(s.space, v, light);
+        if (space->kind == CG_SPACE_LAB && coded)
+            v[0] *= 100, v[1] = (v[1] - 0.5) * 255, v[2] = (v[2] - 0.5) * 255;
+        else if (space->kind != CG_SPACE_LAB && space->kind != CG_SPACE_XYZ && !space->extended)
+            for (size_t k = 0; k < space->n; k++)
+                v[k] = fmin(1, fmax(0, v[k]));
+        CGColorSpaceToXYZByRule(space, v, CGColorSpaceLightRule(space, next_space(steps, i), info->source > 0), light);
         connected = true;
         if (info->source) {
             double rgb[3];
@@ -299,6 +311,58 @@ convert(const CGColorConversionInfo *info, const CGFloat *in, CGFloat *out)
     else
         for (size_t i = 0; i < steps.back().space->n; i++)
             out[i] = v[i];
+}
+
+/* What convert() does, told as data. */
+size_t
+CGColorConversionInfoFinchGetSteps(CGColorConversionInfoRef info, CGFinchConversionStep *steps, size_t most, float headrooms[2])
+{
+    size_t n = 0;
+    for (size_t i = 0; i < info->steps->size(); i++) {
+        const Step &s = (*info->steps)[i];
+        CGColorSpaceRef cs = CGColorSpaceRetain(s.space);
+        CGFinchConversionStep to = {};
+        double m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        to.out = s.out;
+        if (!s.out)
+            to.light = CGColorSpaceLightRule(cs, next_space(*info->steps, i), info->source > 0);
+        switch (cs->kind) {
+        case CG_SPACE_XYZ: to.kind = CGFinchStepXYZ; break;
+        case CG_SPACE_LAB:
+            to.kind = CGFinchStepLab;
+            CGColorSpaceWhiteToD50(cs->white, s.out, m);
+            for (int k = 0; k < 3; k++)
+                to.white[k] = (float)cs->white[k];
+            break;
+        case CG_SPACE_CMYK:
+            to.kind = CGFinchStepCMYK;
+            CGColorSpaceRelease(cs);
+            cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            break;
+        case CG_SPACE_MATRIX: to.kind = cs->model == kCGColorSpaceModelMonochrome ? CGFinchStepGray : CGFinchStepRGB; break;
+        default: CGColorSpaceRelease(cs); return 0;
+        }
+        if (cs->kind == CG_SPACE_MATRIX) {
+            to.extended = cs->extended;
+            to.curve = cs->trc[0].kind == CG_TF_PQ ? CGFinchCurvePQ : cs->trc[0].kind == CG_TF_HLG ? CGFinchCurveHLG : CGFinchCurveParametric;
+            for (int c = 0; c < 3; c++) {
+                const CGTransferFn &t = cs->trc[to.kind == CGFinchStepGray ? 0 : c];
+                const double all[7] = {t.g, t.a, t.b, t.c, t.d, t.e, t.f};
+                for (int k = 0; k < 7; k++)
+                    to.curves[c][k] = (float)all[k];
+            }
+            if (to.kind != CGFinchStepGray)
+                memcpy(m, s.out ? cs->fromXYZ : cs->toXYZ, sizeof m);
+        }
+        for (int k = 0; k < 9; k++)
+            to.matrix[k] = (float)m[k];
+        if (n < most)
+            steps[n] = to;
+        n++;
+        CGColorSpaceRelease(cs);
+    }
+    headrooms[0] = info->source, headrooms[1] = info->target;
+    return n;
 }
 
 #pragma mark - Buffers of pixels
@@ -389,7 +453,7 @@ CGColorConversionInfoConvertData(CGColorConversionInfoRef info, size_t width, si
         !make_buffer(&src, (void *)src_data, width, first.out ? 3 : first.space->n, src_format.bitsPerComponent, src_format.bitsPerPixel,
                      src_format.bytesPerRow, src_format.bitmapInfo, NULL))
         return false;
-    convert_buffers(width, height, dst, src, 0, false, false, [info](const CGFloat *in, CGFloat *out) { convert(info, in, out); });
+    convert_buffers(width, height, dst, src, 0, false, false, [info](const CGFloat *in, CGFloat *out) { convert(info, in, out, true); });
     return true;
 }
 
@@ -419,7 +483,7 @@ CGConvertColorDataWithFormat(size_t width, size_t height, void *dst_data, CGColo
     bool copy = same && !src_format.decode && !dst_format.decode;
     convert_buffers(width, height, dst, src, 1, true, copy, [=](const CGFloat *in, CGFloat *out) {
         if (info)
-            convert(info, in, out);
+            convert(info, in, out, false);
         else if (same)
             memcpy(out, in, n * sizeof(CGFloat));
         else

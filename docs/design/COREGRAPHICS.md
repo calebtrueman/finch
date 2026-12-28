@@ -279,6 +279,30 @@ skcms. Gaps: no Generic CMYK or Web Safe Colors named profiles, no device links
 Results agree with Apple's to about 1/1000 in floats and usually exactly in 8 bits;
 `finch-colorsync-test` compares them.
 
+## Conversions of whole buffers
+
+`CGColorConversionInfo` converts by steps, each from a space into light (XYZ under
+D50, SDR's white at 1) or out of it. Its rules differ from those for a colour that is
+drawn or matched, as on macOS (`cg-hdr-test`):
+
+- PQ and HLG end at white where the space does (sRGB, Display P3), and HLG for HLG of
+  other primaries: PQ through BT.2390's EETF from 1000 to 203 nits, by luminance; HLG
+  with BT.2390's system gamma for 203 nits. Extended spaces get the light as it is,
+  PQ gets HLG's by luminance alone.
+- Floats outside of 0...1 are clamped on the way in unless the space is extended.
+- Lab's components are L/100, a/255 + 0.5 and b/255 + 0.5.
+  (`CGConvertColorDataWithFormat` has them as they are.)
+
+Known differences: conversions into Lab of light beyond white, Lab or XYZ to PQ,
+and extended Rec. 2020 to PQ, HLG or Lab; tone maps into PQ, HLG and extended spaces;
+generic CMYK (no press profile).
+
+`CGColorConversionInfoFinchGetSteps` (`CGFinchConversionSteps.h`) is a private entry
+of Finch's own. It hands out those steps as curves and matrices, for
+MetalPerformanceShaders' `MPSImageConversion`, whose kernel does the same on the GPU.
+Nothing else is to use it without need: `CGColorConversionInfoConvertData` is the way
+to convert. Profiles with tables have no such steps, and it answers 0 for them.
+
 ## Testing
 
 The tests follow Foundation's:

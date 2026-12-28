@@ -87,6 +87,25 @@ tone(float from, float to)
     CGColorSpaceRelease(s);
 }
 
+/* A conversion of whole buffers has rules of its own: PQ and HLG end at white as BT.2390 says where the space does, floats
+   beyond what isn't extended are clamped, and Lab is 0...1. */
+static void
+buffers(const char *what, CFStringRef from, CFStringRef to)
+{
+    CGColorSpaceRef a = CGColorSpaceCreateWithName(from), b = CGColorSpaceCreateWithName(to);
+    CGColorConversionInfoRef info = CGColorConversionInfoCreate(a, b);
+    const float in[8][4] = {{.25f, .25f, .25f, 1}, {.5f, .5f, .5f, 1}, {.6f, .6f, .6f, 1}, {.7f, .6f, .4f, 1}, {.2f, .2f, .65f, 1}, {.5f, .3f, .1f, 1}, {1.1f, 1.1f, 1.1f, 1}, {-.25f, .5f, .5f, 1}};
+    float out[8][4] = {{0}};
+    CGColorBufferFormat f = {0, (CGBitmapInfo)((uint32_t)kCGImageAlphaLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Little), 32, 128, sizeof in};
+    printf("buffer, %s %d:", what, CGColorConversionInfoConvertData(info, 8, 1, out, f, in, f, NULL));
+    for (int i = 0; i < 8; i++)
+        printf(" %.2f,%.2f,%.2f", out[i][0] + 0.f, out[i][1] + 0.f, out[i][2] + 0.f);
+    puts("");
+    CFRelease(info);
+    CGColorSpaceRelease(a);
+    CGColorSpaceRelease(b);
+}
+
 int
 main(void)
 {
@@ -126,5 +145,15 @@ main(void)
     tone(1000 / 203.f, 1);
     tone(1000 / 203.f, 2);
     tone(10000 / 203.f, 1);
+
+    buffers("PQ to sRGB", kCGColorSpaceITUR_2100_PQ, kCGColorSpaceSRGB);
+    buffers("PQ to P3", kCGColorSpaceITUR_2100_PQ, kCGColorSpaceDisplayP3);
+    buffers("PQ to linear", kCGColorSpaceITUR_2100_PQ, kCGColorSpaceExtendedLinearSRGB);
+    buffers("HLG to sRGB", kCGColorSpaceITUR_2100_HLG, kCGColorSpaceSRGB);
+    buffers("HLG to linear", kCGColorSpaceITUR_2100_HLG, kCGColorSpaceExtendedLinearSRGB);
+    buffers("HLG to P3 HLG", kCGColorSpaceITUR_2100_HLG, kCGColorSpaceDisplayP3_HLG);
+    buffers("P3 to extended sRGB", kCGColorSpaceDisplayP3, kCGColorSpaceExtendedSRGB);
+    buffers("Lab to sRGB", kCGColorSpaceGenericLab, kCGColorSpaceSRGB);
+    buffers("sRGB to Lab", kCGColorSpaceSRGB, kCGColorSpaceGenericLab);
     return 0;
 }

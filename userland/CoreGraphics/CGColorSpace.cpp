@@ -313,6 +313,15 @@ bradford_to_d50(const double white[3], double out[9])
     mat_mul3(Binv, t, out);
 }
 
+void
+CGColorSpaceWhiteToD50(const double white[3], bool back, double out[9])
+{
+    double there[9];
+    bradford_to_d50(white, there);
+    if (!back || !mat_inv(there, out))
+        memcpy(out, there, sizeof there);
+}
+
 #pragma mark - CF type
 
 static void
@@ -1406,30 +1415,39 @@ cmyk_to_rgb(const CGFloat *in, CGFloat rgb[3])
 static const double kReferenceWhite = 203;
 static const double kXYZToRec2020[9] = {1.6472324, -0.3936125, -0.2359668, -0.6826173, 1.6476124, 0.0128103, 0.0296815, -0.0629493, 1.2538858};
 
-/* What HLG's system gamma goes by: midway between a colour's luminance and its brightest component. */
 static double
-hlg_level(const double xyz[3])
+luminance_of(const double xyz[3])
 {
     double c[3];
     mat_mul(kXYZToRec2020, xyz, c);
-    double luminance = 0.2627 * c[0] + 0.6780 * c[1] + 0.0593 * c[2];
-    return fmax(0, (luminance + fmax(c[0], fmax(c[1], c[2]))) / 2);
+    return 0.2627 * c[0] + 0.6780 * c[1] + 0.0593 * c[2];
+}
+
+/* What HLG's system gamma goes by: midway between a colour's luminance and its brightest component in the space. */
+static double
+hlg_level(CGColorSpaceRef cs, const double xyz[3])
+{
+    double c[3];
+    mat_mul(cs->fromXYZ, xyz, c);
+    return fmax(0, (luminance_of(xyz) + fmax(c[0], fmax(c[1], c[2]))) / 2);
 }
 
 static double
-light_of(const CGTransferFn &t, const double xyz[3])
+light_of(CGColorSpaceRef cs, const double xyz[3])
 {
-    return t.kind == CG_TF_PQ ? 10000 / kReferenceWhite : t.kind == CG_TF_HLG ? 1000 / kReferenceWhite * pow(hlg_level(xyz), 0.2) : 1;
+    int kind = cs->trc[0].kind;
+    return kind == CG_TF_PQ ? 10000 / kReferenceWhite : kind == CG_TF_HLG ? 1000 / kReferenceWhite * pow(hlg_level(cs, xyz), 0.2) : 1;
 }
 
 static double
-signal_of(const CGTransferFn &t, const double xyz[3])
+signal_of(CGColorSpaceRef cs, const double xyz[3])
 {
-    if (t.kind == CG_TF_PQ)
+    int kind = cs->trc[0].kind;
+    if (kind == CG_TF_PQ)
         return kReferenceWhite / 10000;
-    if (t.kind != CG_TF_HLG)
+    if (kind != CG_TF_HLG)
         return 1;
-    double y = hlg_level(xyz) * kReferenceWhite / 1000;
+    double y = hlg_level(cs, xyz) * kReferenceWhite / 1000;
     return y > 0 ? kReferenceWhite / 1000 * pow(y, 1 / 1.2 - 1) : 0;
 }
 
@@ -1508,7 +1526,7 @@ CGColorSpaceToXYZ(CGColorSpaceRef cs, const CGFloat *in, double xyz[3])
                 xyz[i] = y * D50[i];
         } else {
             to_linear_xyz(cs, in, xyz);
-            double k = light_of(cs->trc[0], xyz);
+            double k = light_of(cs, xyz);
             for (int i = 0; i < 3; i++)
                 xyz[i] *= k;
         }
@@ -1589,7 +1607,7 @@ CGColorSpaceFromXYZ(CGColorSpaceRef cs, const double xyz[3], CGFloat *out)
         if (cs->model == kCGColorSpaceModelMonochrome) {
             out[0] = clamp_unless(cs->extended, tf_inv(cs->trc[0], xyz[1], cs->extended));
         } else {
-            double lin[3], k = signal_of(cs->trc[0], xyz);
+            double lin[3], k = signal_of(cs, xyz);
             mat_mul(cs->fromXYZ, xyz, lin);
             for (int i = 0; i < 3; i++) {
                 double l = cs->extended ? lin[i] : fmin(1, fmax(0, lin[i] * k));
@@ -1649,6 +1667,49 @@ bool
 CGColorSpaceMapsToWhite(CGColorSpaceRef src, CGColorSpaceRef dst)
 {
     return CGColorSpaceIsHDR(src) && dst && !CGColorSpaceIsHDR(dst) && !dst->extended && dst->kind != CG_SPACE_XYZ;
+}
+
+CGLightRule
+CGColorSpaceLightRule(CGColorSpaceRef src, CGColorSpaceRef dst, bool mapped)
+{
+    if (!CGColorSpaceIsHDR(src) || !dst || dst->extended)
+        return CG_LIGHT_AS_IS;
+    if (mapped || dst->kind == CG_SPACE_XYZ || (CGColorSpaceIsHDR(dst) && !(is_hlg(src) && is_hlg(dst))))
+        return CG_LIGHT_BY_LUMINANCE;
+    return CG_LIGHT_TO_WHITE;
+}
+
+/* BT.2390's: PQ's light from a peak of 1000 nits to one of 203 (its EETF, a Hermite spline from a knee on, by luminance),
+   and HLG with the system gamma for that peak. */
+void
+CGColorSpaceToXYZByRule(CGColorSpaceRef cs, const CGFloat *in, CGLightRule rule, double xyz[3])
+{
+    if (rule == CG_LIGHT_AS_IS) {
+        CGColorSpaceToXYZ(cs, in, xyz);
+        return;
+    }
+    to_linear_xyz(cs, in, xyz);
+    if (rule == CG_LIGHT_BY_LUMINANCE) {
+        limited_light(cs, false, xyz);
+        return;
+    }
+    double k;
+    if (cs->trc[0].kind == CG_TF_HLG) {
+        double level = hlg_level(cs, xyz);
+        k = level > 0 ? pow(level, 1.2 * pow(1.111, log2(kReferenceWhite / 1000)) - 1) : 0;
+    } else {
+        const double peak = tf_inv1(cs->trc[0], 0.1), most = tf_inv1(cs->trc[0], kReferenceWhite / 10000) / peak, knee = 1.5 * most - 0.5;
+        double y = fmax(0, luminance_of(xyz)), e = fmin(1, tf_inv1(cs->trc[0], y) / peak);
+        if (e > knee) {
+            double t = (e - knee) / (1 - knee), t2 = t * t, t3 = t2 * t;
+            e = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * (1 - knee) + (3 * t2 - 2 * t3) * most;
+            k = 10000 / kReferenceWhite * tf_eval1(cs->trc[0], e * peak) / y;
+        } else {
+            k = 10000 / kReferenceWhite;
+        }
+    }
+    for (int i = 0; i < 3; i++)
+        xyz[i] *= k;
 }
 
 void
