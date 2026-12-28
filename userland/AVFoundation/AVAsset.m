@@ -16,6 +16,7 @@
  *     with -11829; unknown keys load (as Apple's, which logs them).
  */
 #import "AVFInternal.h"
+#import "AVFClosedCaptions.h"
 #import "AVFResourceLoading.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <float.h>
@@ -780,6 +781,7 @@ asset_keys(void)
         NSString *extension = (_loaded ? AVFExtensionForMediaType(_loaded->type) : nil) ?: _URL.pathExtension;
         BOOL sound = AVFIsSoundFileExtension(extension);
         _movie = sound ? [AVFMovie movieWithSoundFile:data URL:_URL extension:extension precise:[_options[AVURLAssetPreferPreciseDurationAndTimingKey] boolValue] error:&parseError]
+                : [AVFMovie isScenarist:data] ? [AVFMovie movieWithScenarist:data URL:_URL]
                        : [AVFMovie movieWithData:data URL:_URL error:&parseError];
         if (!_movie) {
             _error = AVFError(!sound ? -11829 : parseError.code == -12873 ? AVErrorFailedToLoadMediaData : AVErrorUnknown, parseError);

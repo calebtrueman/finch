@@ -680,6 +680,18 @@ full_batch(const AVFTrack *t, const AVFSample *first, const AVFSample *next)
                 [_queue addObject:(__bridge_transfer id)edit];
                 [self _finchFindSamplesOf:s];
                 _queuedAny = NO;
+                CMTime first = _next < _last ? CMTimeSubtract(media_time(t, AVFSampleAt(t, _next).decodeTime), s->source.start) : kCMTimeZero;
+                if (t->soundFile && first.value > 0) { /* (captions of a file of their own say how long there are none) */
+                    CMSampleTimingInfo none = {first, CMTimeCompare(s->source.start, kCMTimeZero) ? s->source.start : kCMTimeZero, kCMTimeInvalid};
+                    CMSampleBufferRef gap = NULL;
+                    CMSampleBufferCreate(NULL, NULL, true, NULL, NULL, NULL, 0, 1, &none, 0, NULL, &gap);
+                    if (gap) {
+                        CMSetAttachment(gap, kCMSampleBufferAttachmentKey_EmptyMedia, kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate);
+                        [self _finchSetAttachment:kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding on:gap];
+                        [_queue addObject:(__bridge_transfer id)gap];
+                        _queuedAny = YES;
+                    }
+                }
             } else if (packets) {
                 _next = 0;
                 _last = t->sampleCount ? 1 : 0;

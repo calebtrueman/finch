@@ -387,3 +387,39 @@ extension AVError {
     public var persistentTrackID: CMPersistentTrackID? { userInfo[AVErrorPersistentTrackIDKey] as? CMPersistentTrackID }
     public var fileType: AVFileType? { userInfo[AVErrorFileTypeKey] as? AVFileType }
 }
+
+// MARK: - Captions
+
+public extension AVCaption {
+    /// How the text is at a place, and how far around it.
+    private func at<Value>(_ index: String.Index, _ look: (Int, NSRangePointer) -> Value) -> (Value, Range<String.Index>) {
+        var range = NSRange()
+        let value = look(index.utf16Offset(in: text), &range)
+        return (value, Range(range, in: text) ?? text.startIndex..<text.endIndex)
+    }
+
+    @nonobjc func textColor(at index: String.Index) -> (CGColor?, Range<String.Index>) { at(index) { __textColor(at: $0, range: $1) } }
+    @nonobjc func backgroundColor(at index: String.Index) -> (CGColor?, Range<String.Index>) { at(index) { __backgroundColor(at: $0, range: $1) } }
+    @nonobjc func fontWeight(at index: String.Index) -> (FontWeight, Range<String.Index>) { at(index) { __fontWeight(at: $0, range: $1) } }
+    @nonobjc func fontStyle(at index: String.Index) -> (FontStyle, Range<String.Index>) { at(index) { __fontStyle(at: $0, range: $1) } }
+    @nonobjc func decoration(at index: String.Index) -> (Decoration, Range<String.Index>) { at(index) { __decoration(at: $0, range: $1) } }
+    @nonobjc func textCombine(at index: String.Index) -> (TextCombine, Range<String.Index>) { at(index) { __textCombine(at: $0, range: $1) } }
+    @nonobjc func ruby(at index: String.Index) -> (Ruby?, Range<String.Index>) { at(index) { __ruby(at: $0, range: $1) } }
+}
+
+public extension AVMutableCaption {
+    @nonobjc func setTextColor(_ textColor: CGColor, in range: NSRange) { __setTextColor(textColor, in: range) }
+    @nonobjc func setBackgroundColor(_ backgroundColor: CGColor, in range: NSRange) { __setBackgroundColor(backgroundColor, in: range) }
+    @nonobjc func setFontWeight(_ fontWeight: AVCaption.FontWeight, in range: NSRange) { __setFontWeight(fontWeight, in: range) }
+    @nonobjc func setFontStyle(_ fontStyle: AVCaption.FontStyle, in range: NSRange) { __setFontStyle(fontStyle, in: range) }
+    @nonobjc func setDecoration(_ decoration: AVCaption.Decoration, in range: NSRange) { __setDecoration(decoration, in: range) }
+    @nonobjc func setTextCombine(_ textCombine: AVCaption.TextCombine, in range: NSRange) { __setTextCombine(textCombine, in: range) }
+    @nonobjc func setRuby(_ rubyText: AVCaption.Ruby, in range: NSRange) { __setRuby(rubyText, in: range) }
+    @nonobjc func removeTextColor(in range: NSRange) { __removeTextColor(in: range) }
+    @nonobjc func removeBackgroundColor(in range: NSRange) { __removeBackgroundColor(in: range) }
+    @nonobjc func removeFontWeight(in range: NSRange) { __removeFontWeight(in: range) }
+    @nonobjc func removeFontStyle(in range: NSRange) { __removeFontStyle(in: range) }
+    @nonobjc func removeDecoration(in range: NSRange) { __removeDecoration(in: range) }
+    @nonobjc func removeTextCombine(in range: NSRange) { __removeTextCombine(in: range) }
+    @nonobjc func removeRuby(in range: NSRange) { __removeRuby(in: range) }
+}

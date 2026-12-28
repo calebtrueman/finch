@@ -28,6 +28,7 @@
 #import "AVFInternal.h"
 #import "AVFMovie.h"
 #import "AVFWriting.h"
+#import "AVFClosedCaptions.h"
 #import "AVFTimeline.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreVideo/CoreVideo.h>
@@ -89,6 +90,8 @@
 - (void)_finchFailWithError:(NSError *)error;
 - (AVFSoundOutput *)_finchSoundOutputWithFormat:(CMFormatDescriptionRef)format;
 - (BOOL)_finchSoundFile;
+- (BOOL)_finchScenarist;
+- (BOOL)_finchWriteScenarist:(NSData *)sample at:(CMTime)time;
 - (BOOL)_finchQuickTime;
 - (BOOL)_finchFragments;
 - (BOOL)_finchSampleAdded;
@@ -103,7 +106,7 @@ static NSArray<AVFileType> *
 writer_types(void)
 {
     return @[ AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP,
-              AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat ];
+              AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeSCC ];
 }
 
 static uint32_t
@@ -299,6 +302,7 @@ generic_media_header(uint32_t handler, BOOL quickTime)
 @end
 
 @implementation AVAssetWriterInput {
+    dispatch_block_t _ending;
     AVMediaType _ftype;
     NSDictionary *_fsettings;
     CMFormatDescriptionRef _hint, _written;     /* _written: the first of _descriptions */
@@ -328,6 +332,7 @@ generic_media_header(uint32_t handler, BOOL quickTime)
 
     NSMutableArray<AVFWrittenEdit *> *_edits;
     int64_t _base, _next;               /* where the piece of stored media being written starts, and where the next can */
+    CMTimeScale _givenScale; /* of the first sample's time, of what is neither sound nor pictures */
     CMTime _pieceTime, _pieceDecodeTime, _decodeStart, _lastTime;
     BOOL _newPiece, _outOfOrder;
     BOOL _asksForPasses, _passed;       /* passed: the one pass over the media is over */
@@ -505,8 +510,19 @@ generic_media_header(uint32_t handler, BOOL quickTime)
     [self didChangeValueForKey:@"readyForMoreMediaData"];
 }
 
+/* What an adaptor has yet to append is, before the end. */
+- (void)_finchWhenEnding:(dispatch_block_t)block { _ending = [block copy]; }
+- (void)_finchEnd
+{
+    dispatch_block_t ending = _ending;
+    _ending = nil;
+    if (ending && _fwriter.status == AVAssetWriterStatusWriting && !_finished)
+        ending();
+}
+
 - (void)markAsFinished
 {
+    [self _finchEnd];
     [self willChangeValueForKey:@"readyForMoreMediaData"];
     _finished = YES;
     [self didChangeValueForKey:@"readyForMoreMediaData"];
@@ -589,7 +605,7 @@ generic_media_header(uint32_t handler, BOOL quickTime)
         }
         return rate > 0 ? (CMTimeScale)rate : 44100;
     }
-    return 600;
+    return MAX(_givenScale, 600);
 }
 
 - (BOOL)_finchAudio { return [_ftype isEqualToString:AVMediaTypeAudio]; }
@@ -1179,8 +1195,12 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
 - (BOOL)_finchAppendStored:(CMSampleBufferRef)sample
 {
     CMItemCount n = CMSampleBufferGetNumSamples(sample);
+    if (!_givenScale && !self._finchAudio && ![_ftype isEqualToString:AVMediaTypeVideo])
+        _givenScale = MAX(CMSampleBufferGetPresentationTimeStamp(sample).timescale, 600);
     [self _finchSetWritten:CMSampleBufferGetFormatDescription(sample)];
     NSData *data = bytes_of(sample);
+    if (_fwriter._finchScenarist)
+        return [_fwriter _finchWriteScenarist:data at:CMSampleBufferGetPresentationTimeStamp(sample)];
     CMItemCount sizeCount = 0, timeCount = 0;
     CMSampleBufferGetSampleSizeArray(sample, 0, NULL, &sizeCount);
     CMSampleBufferGetSampleTimingInfoArray(sample, 0, NULL, &timeCount);
@@ -1254,7 +1274,7 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
             _next = MAX(_next, MAX(s.pts, s.dts) + (int64_t)MAX(s.duration, 1u));
         }
         if (!s.size || from + s.size > data.length || ![self _finchWrite:(const uint8_t *)data.bytes + from length:s.size sample:s])
-            return s.size ? NO : [self _finchFail:AVFError(AVErrorUnknown, nil)];
+            return s.size ? NO : [self _finchFail:AVFError(AVErrorUnknown, [_ftype isEqualToString:AVMediaTypeText] ? [NSError errorWithDomain:NSOSStatusErrorDomain code:-17612 userInfo:nil] : nil)];
         at += bytes;
     }
     return YES;
@@ -1293,6 +1313,7 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
 {
     if (_flushed)
         return YES;
+    [self _finchEnd];
     _flushed = YES;
     if (_encoder)
         VTCompressionSessionCompleteFrames(_encoder, kCMTimeInvalid);
@@ -2167,6 +2188,8 @@ by_time(const void *a, const void *b)
 {
     if (self._finchSoundFile)
         return @[ AVMediaTypeAudio ];
+    if (self._finchScenarist)
+        return @[ AVMediaTypeClosedCaption ];
     return @[
         AVMediaTypeSubtitle, AVMediaTypeHaptic, AVMediaTypeMetadata, AVMediaTypeText, AVMediaTypeAudio, AVMediaTypeAuxiliaryPicture,
         AVMediaTypeClosedCaption, AVMediaTypeTimecode, @"scen", AVMediaTypeVideo
@@ -2197,6 +2220,8 @@ by_time(const void *a, const void *b)
 /* Whether a type of file has media other than pictures and sound: QuickTime's all, the others some. */
 - (BOOL)_finchTakesStored:(CMFormatDescriptionRef)format media:(AVMediaType)media
 {
+    if (self._finchScenarist)
+        return [media isEqualToString:AVMediaTypeClosedCaption] && format && CMFormatDescriptionGetMediaSubType(format) == kCMClosedCaptionFormatType_CEA608;
     if (self._finchQuickTime || [media isEqualToString:AVMediaTypeVideo] || [media isEqualToString:AVMediaTypeAudio])
         return YES;
     if ([media isEqualToString:AVMediaTypeTimecode])
@@ -2292,7 +2317,16 @@ by_time(const void *a, const void *b)
 
 - (BOOL)_finchQuickTime
 {
-    return ![@[ AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP ] containsObject:_ffileType];
+    return ![@[ AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP, AVFileTypeSCC ] containsObject:_ffileType];
+}
+
+- (BOOL)_finchScenarist { return [_ffileType isEqualToString:AVFileTypeSCC]; }
+- (BOOL)_finchWriteScenarist:(NSData *)sample at:(CMTime)time
+{
+    int64_t frame = llround(CMTimeGetSeconds(time) * AVFCaptionScale / AVFCaptionFrame);
+    NSData *line = [[(_fat ? @"" : AVFScenaristHeader) stringByAppendingString:AVFScenaristLine(frame, sample)] dataUsingEncoding:NSASCIIStringEncoding];
+    uint64_t at;
+    return [self _finchWriteBytes:line.bytes length:line.length offset:&at];
 }
 
 - (void)_finchFailWithError:(NSError *)error
@@ -2384,6 +2418,10 @@ by_time(const void *a, const void *b)
         [self _finchBegin];
         return YES;
     }
+    if (self._finchScenarist) {
+        [self _finchBegin];
+        return YES;
+    }
     NSMutableData *head = [NSMutableData data];
     BOOL qt = [self _finchQuickTime];
     NSMutableData *ftyp = [NSMutableData data];
@@ -2461,7 +2499,10 @@ by_time(const void *a, const void *b)
     }
     if (self._finchFragments && ![self _finchFinishFragments])
         return;
-    if (_furl) {
+    if (self._finchScenarist) {
+        fclose(_ffile);
+        _ffile = NULL;
+    } else if (_furl) {
         NSData *moov = [self _finchMovieSoFar:NO];
         if (_fstatus == AVAssetWriterStatusFailed) { /* (a format this type of file has no description for) */
             fclose(_ffile);
@@ -2582,7 +2623,7 @@ by_time(const void *a, const void *b)
 
 - (BOOL)_finchFragments
 {
-    return !_furl || (CMTIME_IS_NUMERIC(_fmovieFragmentInterval) && _fmovieFragmentInterval.value > 0 && !self._finchSoundFile);
+    return !_furl || (CMTIME_IS_NUMERIC(_fmovieFragmentInterval) && _fmovieFragmentInterval.value > 0 && !self._finchSoundFile && !self._finchScenarist);
 }
 
 /* Which segment a time is in. */

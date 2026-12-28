@@ -148,13 +148,21 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 
 @end
 
+static const AVCaptionPoint NowhereOrigin = {{0, AVCaptionUnitsTypeCells}, {0, AVCaptionUnitsTypeCells}};
+static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0, AVCaptionUnitsTypeCells}};
+
 @implementation AVMutableCaptionRegion
 
-- (instancetype)init { return [self initWithFinchIdentifier:nil origin:(AVCaptionPoint){0} size:(AVCaptionSize){0} scroll:AVCaptionRegionScrollNone alignment:AVCaptionRegionDisplayAlignmentBefore writingMode:AVCaptionRegionWritingModeLeftToRightAndTopToBottom]; }
-- (instancetype)initWithIdentifier:(NSString *)identifier { return [self initWithFinchIdentifier:identifier origin:(AVCaptionPoint){0} size:(AVCaptionSize){0} scroll:AVCaptionRegionScrollNone alignment:AVCaptionRegionDisplayAlignmentBefore writingMode:AVCaptionRegionWritingModeLeftToRightAndTopToBottom]; }
+- (instancetype)init { return [self initWithFinchIdentifier:nil origin:NowhereOrigin size:NowhereSize scroll:AVCaptionRegionScrollNone alignment:AVCaptionRegionDisplayAlignmentBefore writingMode:AVCaptionRegionWritingModeLeftToRightAndTopToBottom]; }
+- (instancetype)initWithIdentifier:(NSString *)identifier { return [self initWithFinchIdentifier:identifier origin:NowhereOrigin size:NowhereSize scroll:AVCaptionRegionScrollNone alignment:AVCaptionRegionDisplayAlignmentBefore writingMode:AVCaptionRegionWritingModeLeftToRightAndTopToBottom]; }
 - (void)setOrigin:(AVCaptionPoint)value { [self _finchSetOrigin:value]; }
 - (void)setSize:(AVCaptionSize)value { [self _finchSetSize:value]; }
-- (void)setScroll:(AVCaptionRegionScroll)value { [self _finchSetScroll:value]; }
+- (void)setScroll:(AVCaptionRegionScroll)value
+{
+    if (value != AVCaptionRegionScrollNone && value != AVCaptionRegionScrollRollUp)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaptionRegion _setScroll:] scroll must be one of the values defined in AVCaptionRegionScroll."];
+    [self _finchSetScroll:value];
+}
 - (void)setDisplayAlignment:(AVCaptionRegionDisplayAlignment)value { [self _finchSetAlignment:value]; }
 - (void)setWritingMode:(AVCaptionRegionWritingMode)value { [self _finchSetWritingMode:value]; }
 
@@ -252,8 +260,11 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 + (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithText:(NSString *)text timeRange:(CMTimeRange)timeRange
 {
+    if (!text || !CMTIME_IS_NUMERIC(timeRange.start) || !CMTIME_IS_NUMERIC(timeRange.duration))
+        [NSException raise:NSInvalidArgumentException format:@"*** -[%@ initWithText:timeRange:] invalid parameter not satisfying: %@", self.class,
+                           text ? @"CMTIME_IS_NUMERIC(timeRange.start) && CMTIME_IS_NUMERIC(timeRange.duration)" : @"text != nil"];
     if ((self = [super init]))
-        [self _finchConfigureWithAttributedText:[[NSAttributedString alloc] initWithString:text ?: @""] timeRange:timeRange region:nil alignment:AVCaptionTextAlignmentCenter animation:AVCaptionAnimationNone];
+        [self _finchConfigureWithAttributedText:[[NSAttributedString alloc] initWithString:text ?: @""] timeRange:timeRange region:nil alignment:AVCaptionTextAlignmentStart animation:AVCaptionAnimationNone];
     return self;
 }
 - (void)_finchConfigureWithAttributedText:(NSAttributedString *)text timeRange:(CMTimeRange)timeRange region:(AVCaptionRegion *)region alignment:(AVCaptionTextAlignment)alignment animation:(AVCaptionAnimation)animation
@@ -272,7 +283,7 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 - (NSMutableAttributedString *)_finchAttributedText { return _finchContent; }
 - (void)_finchSetAttributedText:(NSAttributedString *)text { _finchContent = [text mutableCopy] ?: [[NSMutableAttributedString alloc] initWithString:@""]; }
 - (void)_finchSetRegion:(AVCaptionRegion *)region { _finchRegion = [region copy]; }
-- (void)_finchSetAlignment:(AVCaptionTextAlignment)alignment { if (alignment > AVCaptionTextAlignmentRight) [NSException raise:NSInvalidArgumentException format:@"Invalid caption alignment"]; _finchTextAlignment = alignment; }
+- (void)_finchSetAlignment:(AVCaptionTextAlignment)alignment { if (alignment > AVCaptionTextAlignmentRight) [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption _setTextAlignment:] textAlignment is not one of the supported value."]; _finchTextAlignment = alignment; }
 - (void)_finchSetAnimation:(AVCaptionAnimation)animation { _finchAnimation = animation; }
 - (void)_finchSetTimeRange:(CMTimeRange)timeRange { _finchTimeRange = timeRange; }
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -288,8 +299,8 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
     NSAttributedString *content = [coder decodeObjectOfClass:[NSAttributedString class] forKey:@"content"] ?: [[NSAttributedString alloc] initWithString:@""];
     NSValue *time = [coder decodeObjectOfClass:[NSValue class] forKey:@"timeRange"];
     AVCaptionRegion *region = [coder decodeObjectOfClass:[AVCaptionRegion class] forKey:@"region"];
-    if ((self = [self initWithText:content.string timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeInvalid]))
-        [self _finchConfigureWithAttributedText:content timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeInvalid region:region alignment:[coder decodeIntegerForKey:@"alignment"] animation:[coder decodeIntegerForKey:@"animation"]];
+    if ((self = [self initWithText:content.string timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeZero]))
+        [self _finchConfigureWithAttributedText:content timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeZero region:region alignment:[coder decodeIntegerForKey:@"alignment"] animation:[coder decodeIntegerForKey:@"animation"]];
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone
@@ -331,26 +342,62 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 @end
 
 @implementation AVMutableCaption
-- (void)setText:(NSString *)text { [self _finchSetAttributedText:[[NSAttributedString alloc] initWithString:text ?: @""]]; }
-- (void)setTimeRange:(CMTimeRange)range { [self _finchSetTimeRange:range]; }
-- (void)setRegion:(AVCaptionRegion *)region { [self _finchSetRegion:region]; }
+- (void)setText:(NSString *)text
+{
+    if (!text)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption setText:] invalid parameter not satisfying: text != nil"];
+    [self _finchSetAttributedText:[[NSAttributedString alloc] initWithString:text]];
+}
+- (void)setTimeRange:(CMTimeRange)range
+{
+    if (!CMTIME_IS_NUMERIC(range.start) || !CMTIME_IS_NUMERIC(range.duration))
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption setTimeRange:] invalid parameter not satisfying: CMTIME_IS_NUMERIC(timeRange.%@)",
+                           CMTIME_IS_NUMERIC(range.start) ? @"duration" : @"start"];
+    [self _finchSetTimeRange:range];
+}
+/* Places in cells are on a screen of 32 by 15, and only text that rolls up has more rows than one. */
+- (void)setRegion:(AVCaptionRegion *)region
+{
+    if (!region)
+        return;
+    AVCaptionPoint origin = region.origin;
+    AVCaptionSize size = region.size;
+    BOOL nowhere = !origin.x.value && !origin.y.value && !size.height.value && size.width.units == AVCaptionUnitsTypeUnspecified && size.height.units == AVCaptionUnitsTypeCells;
+    if (origin.x.units == AVCaptionUnitsTypeCells && !nowhere) {
+        NSString *problem = size.height.units == AVCaptionUnitsTypeCells && !size.height.value ? @"[height numberOfCells] != 0"
+            : size.height.value > 1 && region.scroll != AVCaptionRegionScrollRollUp ? @"scroll == AVCaptionRegionScrollRollUp"
+            : origin.x.value < 1 ? @"[position cellX] >= 1" : origin.x.value > 32 ? @"[position cellX] <= 32"
+            : origin.y.value < 1 ? @"[position cellY] >= 1" : origin.y.value > 15 ? @"[position cellY] <= 15" : nil;
+        if (problem)
+            [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption setRegion:] invalid parameter not satisfying: %@", problem];
+    }
+    [self _finchSetRegion:region];
+    if ([region isEqual:AVCaptionRegion.appleITTTopRegion] || [region isEqual:AVCaptionRegion.appleITTBottomRegion])
+        [self _finchSetAlignment:AVCaptionTextAlignmentCenter]; /* (as iTT's styles for them are) */
+}
 - (void)setTextAlignment:(AVCaptionTextAlignment)alignment { [self _finchSetAlignment:alignment]; }
 - (void)setAnimation:(AVCaptionAnimation)animation { [self _finchSetAnimation:animation]; }
 - (void)_finchSetAttribute:(NSString *)key value:(id)value range:(NSRange)range
 {
     if (range.location > self.text.length || range.length > self.text.length - range.location)
-        [NSException raise:NSRangeException format:@"Caption style range is outside the text"];
+        return; /* (as macOS has it) */
     if (range.length) [[self _finchAttributedText] addAttribute:key value:value range:range];
 }
 - (void)_finchRemoveAttribute:(NSString *)key range:(NSRange)range
 {
     if (range.location > self.text.length || range.length > self.text.length - range.location)
-        [NSException raise:NSRangeException format:@"Caption style range is outside the text"];
+        return; /* (as macOS has it) */
     if (range.length) [[self _finchAttributedText] removeAttribute:key range:range];
 }
 - (void)setTextColor:(CGColorRef)color inRange:(NSRange)range { if (color) [self _finchSetAttribute:AVFCaptionTextColorKey value:(__bridge id)color range:range]; }
 - (void)setBackgroundColor:(CGColorRef)color inRange:(NSRange)range { if (color) [self _finchSetAttribute:AVFCaptionBackgroundColorKey value:(__bridge id)color range:range]; }
-- (void)setFontWeight:(AVCaptionFontWeight)value inRange:(NSRange)range { [self _finchSetAttribute:AVFCaptionFontWeightKey value:@(value) range:range]; }
+- (void)setFontWeight:(AVCaptionFontWeight)value inRange:(NSRange)range
+{
+    if (value != AVCaptionFontWeightNormal && value != AVCaptionFontWeightBold)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -[AVMutableCaption setFontWeight:inRange:] invalid parameter not satisfying: fontWeight == AVCaptionFontWeightNormal || fontWeight == AVCaptionFontWeightBold"];
+    [self _finchSetAttribute:AVFCaptionFontWeightKey value:@(value) range:range];
+}
 - (void)setFontStyle:(AVCaptionFontStyle)value inRange:(NSRange)range { [self _finchSetAttribute:AVFCaptionFontStyleKey value:@(value) range:range]; }
 - (void)setDecoration:(AVCaptionDecoration)value inRange:(NSRange)range { [self _finchSetAttribute:AVFCaptionDecorationKey value:@(value) range:range]; }
 - (void)setTextCombine:(AVCaptionTextCombine)value inRange:(NSRange)range { [self _finchSetAttribute:AVFCaptionTextCombineKey value:@(value) range:range]; }
@@ -384,11 +431,14 @@ AVCaptionSize AVCaptionSizeMake(AVCaptionDimension width, AVCaptionDimension hei
 
 - (instancetype)initWithCaptions:(NSArray<AVCaption *> *)captions timeRange:(CMTimeRange)timeRange
 {
-    if (!CMTIME_IS_NUMERIC(timeRange.start) || !CMTIME_IS_NUMERIC(timeRange.duration) || CMTimeCompare(timeRange.duration, kCMTimeZero) < 0)
-        [NSException raise:NSInvalidArgumentException format:@"Invalid caption group time range"];
-    for (AVCaption *caption in captions)
-        if (![caption isKindOfClass:[AVCaption class]] || !CMTimeRangeContainsTimeRange(timeRange, caption.timeRange))
-            [NSException raise:NSInvalidArgumentException format:@"Caption is outside the caption group time range"];
+    static NSString *const name = @"*** -[AVCaptionGroup initWithCaptions:timeRange:]";
+    if (!captions)
+        [NSException raise:NSInvalidArgumentException format:@"%@ invalid parameter not satisfying: captions != nil", name];
+    if (!CMTIMERANGE_IS_VALID(timeRange))
+        [NSException raise:NSInvalidArgumentException format:@"%@ invalid parameter not satisfying: CMTIMERANGE_IS_VALID(timeRange)", name];
+    for (AVCaption *caption in captions) /* (captions are there for all of a group's time, and maybe longer) */
+        if (!CMTimeRangeEqual(timeRange, CMTimeRangeGetIntersection(timeRange, caption.timeRange)))
+            [NSException raise:NSInvalidArgumentException format:@"%@ invalid parameter not satisfying: CMTimeRangeEqual( timeRange, intersection )", name];
     if ((self = [super init])) {
         _finchCaptions = [captions copy] ?: @[];
         _finchTimeRange = timeRange;
@@ -398,7 +448,9 @@ AVCaptionSize AVCaptionSizeMake(AVCaptionDimension width, AVCaptionDimension hei
 
 - (instancetype)initWithTimeRange:(CMTimeRange)timeRange
 {
-    return [self initWithCaptions:@[] timeRange:timeRange];
+    if (!CMTIMERANGE_IS_VALID(timeRange))
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVCaptionGroup initWithTimeRange:] invalid parameter not satisfying: CMTIMERANGE_IS_VALID(timeRange)"];
+    return [self initWithFinchCaptions:@[] timeRange:timeRange];
 }
 
 - (CMTimeRange)timeRange { return _finchTimeRange; }

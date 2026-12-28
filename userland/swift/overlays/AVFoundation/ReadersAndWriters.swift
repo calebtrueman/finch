@@ -107,6 +107,15 @@ public extension AVAssetReaderOutput {
 
 extension CMReadySampleBuffer: AVAssetReaderOutput.SupportedPayload where Content == CMSampleBuffer.DynamicContent {}
 extension AVTimedMetadataGroup: AVAssetReaderOutput.SupportedPayload {}
+extension AVCaptionGroup: AVAssetReaderOutput.SupportedPayload {}
+extension AVCaptionGroup: @unchecked Swift.Sendable {}
+
+public extension AVAssetReaderOutput.Provider where Payload == AVCaptionGroup {
+    /// Those that start with the group; the others were in the one before.
+    func captionsNotPresentInPreviousGroups(in captionGroup: AVCaptionGroup) -> [AVCaption] {
+        captionGroup.captions.filter { $0.timeRange.start == captionGroup.timeRange.start }
+    }
+}
 
 public extension AVAssetReader {
     /// Starts reading, or says why it can't.
@@ -136,6 +145,12 @@ public extension AVAssetReader {
         return provider(output) { adaptor.nextTimedMetadataGroup() }
     }
 
+    private func captions(_ output: AVAssetReaderTrackOutput, _ delegate: (any AVAssetReaderCaptionValidationHandling)?) -> AVAssetReaderOutput.Provider<AVCaptionGroup> {
+        let adaptor = AVAssetReaderOutputCaptionAdaptor(assetReaderTrackOutput: output)
+        adaptor.validationDelegate = delegate
+        return provider(output) { adaptor.nextCaptionGroup() }
+    }
+
     func outputProvider(for output: AVAssetReaderOutput) -> sending AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>> {
         nonisolated(unsafe) let made = samples(output)
         return made
@@ -157,6 +172,19 @@ public extension AVAssetReader {
         -> sending (AVAssetReaderOutput.Provider<AVTimedMetadataGroup>, AVAssetReaderOutput.RandomAccessController) {
         output.supportsRandomAccess = true
         nonisolated(unsafe) let made = (metadata(output), AVAssetReaderOutput.RandomAccessController(output))
+        return made
+    }
+
+    func outputCaptionProvider(for output: AVAssetReaderTrackOutput, validationDelegate: (any AVAssetReaderCaptionValidationHandling)? = nil)
+        -> sending AVAssetReaderOutput.Provider<AVCaptionGroup> {
+        nonisolated(unsafe) let made = captions(output, validationDelegate)
+        return made
+    }
+
+    func outputCaptionProviderWithRandomAccess(for output: AVAssetReaderTrackOutput, validationDelegate: (any AVAssetReaderCaptionValidationHandling)? = nil)
+        -> sending (AVAssetReaderOutput.Provider<AVCaptionGroup>, AVAssetReaderOutput.RandomAccessController) {
+        output.supportsRandomAccess = true
+        nonisolated(unsafe) let made = (captions(output, validationDelegate), AVAssetReaderOutput.RandomAccessController(output))
         return made
     }
 }
@@ -218,6 +246,25 @@ public extension AVAssetWriterInput {
         }
         public func appendImmediately(_ timedMetadataGroup: AVTimedMetadataGroup) throws -> Bool {
             try fed.immediately { adaptor.append(timedMetadataGroup) }
+        }
+        public func finish() { fed.finish() }
+    }
+
+    class CaptionReceiver {
+        private let fed: Fed, adaptor: AVAssetWriterInputCaptionAdaptor
+        init(_ fed: Fed, _ adaptor: AVAssetWriterInputCaptionAdaptor) { (self.fed, self.adaptor) = (fed, adaptor) }
+
+        nonisolated(nonsending) public func append(_ caption: AVCaption) async throws {
+            try await fed.whenReady { adaptor.append(caption) }
+        }
+        nonisolated(nonsending) public func append(_ captionGroup: AVCaptionGroup) async throws {
+            try await fed.whenReady { adaptor.append(captionGroup) }
+        }
+        public func appendImmediately(_ caption: AVCaption) throws -> Bool {
+            try fed.immediately { adaptor.append(caption) }
+        }
+        public func appendImmediately(_ captionGroup: AVCaptionGroup) throws -> Bool {
+            try fed.immediately { adaptor.append(captionGroup) }
         }
         public func finish() { fed.finish() }
     }
@@ -295,6 +342,11 @@ public extension AVAssetWriter {
         return .init(Fed(input, self), adaptor)
     }
 
+    private func captions(_ input: AVAssetWriterInput) -> AVAssetWriterInput.CaptionReceiver {
+        let adaptor = AVAssetWriterInputCaptionAdaptor(assetWriterInput: input)
+        return .init(Fed(input, self), adaptor)
+    }
+
     private func pixels(_ input: AVAssetWriterInput, _ attributes: CVPixelBufferCreationAttributes?) -> AVAssetWriterInput.PixelBufferReceiver {
         let given = attributes.map { CVPixelBufferAttributes($0).rawAttributes as [String: Any] }
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: given)
@@ -320,6 +372,17 @@ public extension AVAssetWriter {
     func inputMetadataReceiverRequestingMultiPass(for input: AVAssetWriterInput)
         -> sending (AVAssetWriterInput.MetadataReceiver, AVAssetWriterInput.MultiPassController) {
         nonisolated(unsafe) let made = (metadata(input), passes(input))
+        return made
+    }
+
+    func inputCaptionReceiver(for input: AVAssetWriterInput) -> sending AVAssetWriterInput.CaptionReceiver {
+        nonisolated(unsafe) let made = captions(input)
+        return made
+    }
+
+    func inputCaptionReceiverRequestingMultiPass(for input: AVAssetWriterInput)
+        -> sending (AVAssetWriterInput.CaptionReceiver, AVAssetWriterInput.MultiPassController) {
+        nonisolated(unsafe) let made = (captions(input), passes(input))
         return made
     }
 

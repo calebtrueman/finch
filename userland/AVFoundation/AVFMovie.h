@@ -92,7 +92,7 @@ typedef struct {
     BOOL hasDependencies;  /* the samples' dependencies are in the file */
     int rolls;             /* and how many packets its decoder needs to start; 0: it isn't */
     int64_t validStart, validFrames; /* of an Ogg file read whole: what its decoded sound is still cut to */
-    BOOL soundFile, readsWhole, endsEmpty; /* of a sound file (AVFSoundFile.m): reading isn't cut to the edit; ends in an empty marker */
+    BOOL soundFile, readsWhole, endsEmpty; /* of a sound file (AVFSoundFile.m) or Scenarist's: reading isn't cut to the edit; ends in an empty marker */
     float dataRate;        /* what a stream's first frame says; else 0 */
     BOOL gapless;          /* its edit is iTunes' note of the frames an encoder added */
     uint32_t implied;      /* or what an AAC encoder is known to add: this many frames */

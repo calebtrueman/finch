@@ -555,9 +555,9 @@ SDK's Swift half.
 Differences: `images(for: [])` ends at once (never on macOS); a pixel buffer receiver has a
 pool also when attributes were given; `append` after `cancelWriting` throws (it waits for ever
 there); several ranges at once don't stop the reader now and then. Still open: receivers of
-captions and of tagged pixel buffers.
+tagged pixel buffers.
 
-`avfoundation-async-test` (73 lines) and `avmedia-modes-test` (756) compare both.
+`avfoundation-async-test` (88 lines) and `avmedia-modes-test` (756) compare both.
 
 ## 2026-12-27: ScreenCaptureKit records
 
@@ -632,3 +632,28 @@ layers.
 
 `avstreamparser-test` and `avrender-sync-test` compare with macOS. `avvideo-renderer-test` runs on Finch only, against
 answers from the SDK's headers: macOS gives the picture only of a layer in a visible window.
+
+## 2026-12-28: captions written and read
+
+`AVAssetWriterInputCaptionAdaptor` and `AVAssetReaderOutputCaptionAdaptor` are there, and what Swift
+has around them: caption receivers and providers, and the looks of a caption at a `String.Index`.
+
+- **Closed captions** (`AVFClosedCaptions.m`, CEA-608) are written into QuickTime movies and
+  Scenarist's files (`AVFileTypeSCC`), each code on the frame macOS puts it on: captions that pop on
+  are loaded just before they show (or while there is room before the last one goes), rolled and
+  painted ones start on their frame, colours, italics, underlines, backgrounds and places as codes.
+- **Reading** takes every kind of code into groups, from movies and from Scenarist files, which open
+  as assets with a track for each channel.
+- **WebVTT** samples (`AVFWebVTT.m`) are read with their settings, tags, colour classes, ruby and entities.
+- `AVCaption`, `AVCaptionRegion` and `AVCaptionGroup` refuse what macOS's do, with its words. A look
+  for characters beyond the text is ignored whole.
+- Tracks that are neither sound nor pictures take the timescale of their first sample, 600 at least.
+
+Differences: a caption followed by a group that touches it is written with the group (macOS loses
+both); vertical WebVTT has a writing mode (macOS raises when it is asked). A movie whose closed
+captions are cut by the session at the start has another `nominalFrameRate`. Open: `STYLE` blocks of
+WebVTT (macOS applies `::cue` colours), writing iTunes Timed Text, and WebVTT from captions (macOS
+fails to write that too).
+
+`avcaption-adaptor-test` (4785 lines) compares both, with 154 Scenarist files; the Swift side is in
+`avfoundation-async-test` and `avfoundation-overlay-test`.

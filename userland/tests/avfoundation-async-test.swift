@@ -50,6 +50,7 @@ func tell(_ url: URL) async throws {
         try await read(asset, tracks, dir)
         try await write(asset, tracks, dir)
         try await metadata(asset, tracks, dir)
+        try await captions(dir)
     }
 
     static func read(_ asset: AVURLAsset, _ tracks: [AVAssetTrack], _ dir: URL) async throws {
@@ -236,4 +237,39 @@ func tell(_ url: URL) async throws {
             print("  status", reader.status.rawValue)
         }
     }
+
+    static func captions(_ dir: URL) async throws {
+        print("== captions")
+        func show(_ g: AVCaptionGroup, _ fresh: [AVCaption]) {
+            print("  group", t(g.timeRange.start), t(g.timeRange.duration), g.captions.map(\.text), fresh.map(\.text))
+        }
+        func at(_ s: Int64, _ d: Int64) -> CMTimeRange { CMTimeRange(start: CMTime(value: s, timescale: 1), duration: CMTime(value: d, timescale: 1)) }
+        for (name, type, groups) in [("c.mov", AVFileType.mov, false), ("c.scc", .SCC, true)] {
+            let url = dir.appendingPathComponent(name)
+            let w = try AVAssetWriter(outputURL: url, fileType: type)
+            let input = AVAssetWriterInput(mediaType: .closedCaption, outputSettings: nil,
+                                           sourceFormatHint: try CMFormatDescription(mediaType: .closedCaption, mediaSubType: .closedCaption608Shim))
+            let r = w.inputCaptionReceiver(for: input)
+            try w.start(); w.startSession(atSourceTime: .zero)
+            if groups {
+                try await r.append(AVCaptionGroup(captions: [AVCaption("one", timeRange: at(1, 1))], timeRange: at(1, 1)))
+                print("immediately", try await soon { try r.appendImmediately(AVCaptionGroup(captions: [AVCaption("two", timeRange: at(2, 1))], timeRange: at(2, 1))) })
+            } else {
+                try await r.append(AVCaption("one", timeRange: at(1, 1)))
+                print("immediately", try await soon { try r.appendImmediately(AVCaption("two", timeRange: at(2, 1))) })
+            }
+            r.finish()
+            await w.finishWriting()
+            print("status", w.status.rawValue, w.error.map(e) ?? "")
+            let a = AVURLAsset(url: url), reader = try AVAssetReader(asset: a)
+            let p = reader.outputCaptionProvider(for: AVAssetReaderTrackOutput(track: try await a.load(.tracks)[0], outputSettings: nil))
+            try reader.start()
+            while let g = try await p.next() { show(g, p.captionsNotPresentInPreviousGroups(in: g)) }
+            print("  status", reader.status.rawValue)
+        }
+    }
+}
+
+private extension CMFormatDescription.MediaSubType {
+    static let closedCaption608Shim = CMFormatDescription.MediaSubType(rawValue: kCMClosedCaptionFormatType_CEA608)
 }

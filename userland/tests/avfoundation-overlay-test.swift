@@ -80,6 +80,36 @@ struct AVFoundationOverlayTest {
             AVErrorMediaTypeKey: AVMediaType.audio.rawValue as NSString, AVErrorPersistentTrackIDKey: NSNumber(value: 3 as Int32), AVErrorFileTypeKey: AVFileType.mov.rawValue as NSString]))
         print("error: \(told.fileSize ?? -1) \(told.mediaType?.rawValue ?? "nil") \(told.persistentTrackID ?? -1) \(told.fileType?.rawValue ?? "nil")")
 
+        let caption = AVMutableCaption("a\u{1F600}bcd", timeRange: CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)))
+        func looks(_ what: String) {
+            print("caption \(what):")
+            for i in caption.text.indices {
+                let (color, back, weight) = (caption.textColor(at: i), caption.backgroundColor(at: i), caption.fontWeight(at: i))
+                let (style, line, combine, ruby) = (caption.fontStyle(at: i), caption.decoration(at: i), caption.textCombine(at: i), caption.ruby(at: i))
+                print("  \(caption.text[i]) \(color.0?.components ?? []) \(caption.text[color.1]) \(back.0?.components ?? []) \(caption.text[back.1]) \(weight.0.rawValue) \(caption.text[weight.1])",
+                      "\(style.0.rawValue) \(caption.text[style.1]) \(line.0.rawValue) \(caption.text[line.1]) \(combine.0.rawValue) \(caption.text[combine.1]) \(ruby.0?.text ?? "nil") \(caption.text[ruby.1])")
+            }
+        }
+        let some = NSRange(location: 1, length: 3)
+        looks("plain")
+        caption.setTextColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), in: some)
+        caption.setBackgroundColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5), in: some)
+        caption.setFontWeight(.bold, in: some)
+        caption.setFontStyle(.italic, in: some)
+        caption.setDecoration(.underline, in: some)
+        caption.setTextCombine(.all, in: some)
+        caption.setRuby(AVCaption.Ruby(text: "r"), in: some)
+        looks("styled")
+        let rest = NSRange(location: 3, length: 3)
+        caption.removeTextColor(in: rest)
+        caption.removeBackgroundColor(in: rest)
+        caption.removeFontWeight(in: rest)
+        caption.removeFontStyle(in: rest)
+        caption.removeDecoration(in: rest)
+        caption.removeTextCombine(in: rest)
+        caption.removeRuby(in: rest)
+        looks("less styled")
+
         let generator = AVAssetImageGenerator(asset: asset)
         let result = try await generator.image(at: CMTime(value: 0, timescale: 6))
         print("image: \(result.image.width)x\(result.image.height) actual=\(result.actualTime.value)/\(result.actualTime.timescale)")
