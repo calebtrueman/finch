@@ -440,11 +440,11 @@ enum { kSoundFrames = 960 };
     return YES;
 }
 
-/* The buffers due by now where there is no device: silence. */
-- (void)_finchSound
+/* The buffers due by a time where there is no device: silence. */
+- (void)_finchSoundUntil:(CMTime)time
 {
     int32_t rate = (int32_t)_config.sampleRate;
-    CMTime now = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), _soundStart);
+    CMTime now = CMTimeSubtract(time, _soundStart);
     while (CMTimeCompare(CMTimeMake(_soundFrames + kSoundFrames, rate), now) <= 0)
         if (![self _finchSoundBuffer:NULL])
             return;
@@ -503,7 +503,7 @@ enum { kSoundFrames = 960 };
     _sound = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
     dispatch_source_set_event_handler(_sound, ^{
         @autoreleasepool {
-            [self _finchSound];
+            [self _finchSoundUntil:CMClockGetTime(CMClockGetHostTimeClock())];
         }
     });
     uint64_t each = (uint64_t)kSoundFrames * NSEC_PER_SEC / (uint64_t)rate;
@@ -519,7 +519,6 @@ enum { kSoundFrames = 960 };
     _heard = nil;
     if (!_sound)
         return;
-    [self _finchSound];
     dispatch_source_cancel(_sound);
     dispatch_release(_sound);
     _sound = NULL;
@@ -570,8 +569,8 @@ enum { kSoundFrames = 960 };
             error = SCFinchError(SCStreamErrorAttemptToStopStreamState, @"The stream is not running");
         } else {
             _running = NO;
-            [self _finchStopSound];
             [self _finchEndRecording];
+            [self _finchStopSound];
             dispatch_source_cancel(_timer);
             dispatch_release(_timer);
             _timer = NULL;
@@ -583,10 +582,14 @@ enum { kSoundFrames = 960 };
     });
 }
 
-/* (a movie that has begun ends now; one that never got a frame says so) */
+/* (a movie that has begun ends now, with the sound there is until now, however long that takes to write;
+   one that never got a frame says so) */
 - (void)_finchEndRecording
 {
-    [_recording _finchEndAt:CMClockGetTime(CMClockGetHostTimeClock())];
+    CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
+    if (_sound)
+        [self _finchSoundUntil:now];
+    [_recording _finchEndAt:now];
     [_recording release];
     _recording = nil;
 }

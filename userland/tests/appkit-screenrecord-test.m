@@ -68,11 +68,18 @@ pump(double seconds)
     }
 }
 
+/* (long: an emulated system on a busy host is slow) */
 static void
 wait_for(BOOL (^done)(void))
 {
-    for (int i = 0; i < 1000 && !done(); i++)
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:60]; !done() && end.timeIntervalSinceNow > 0;)
         pump(0.01);
+}
+
+static double
+host_time(void)
+{
+    return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
 }
 
 static NSInteger
@@ -99,6 +106,23 @@ movie_url(void)
     NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"finch-rec-%d-%d.mp4", getpid(), n++]]];
     [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     return url;
+}
+
+static const char *
+colour_in(CMSampleBufferRef sample)
+{
+    CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sample);
+    if (!pb)
+        return NULL;
+    CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *p = (const uint8_t *)CVPixelBufferGetBaseAddress(pb) + CVPixelBufferGetHeight(pb) * 3 / 5 * CVPixelBufferGetBytesPerRow(pb) +
+                       CVPixelBufferGetWidth(pb) / 2 * 4;
+    const char *name = p[2] > 200 && p[1] < 60 && p[0] < 60   ? " red"
+                       : p[2] < 60 && p[1] < 60 && p[0] > 200 ? " blue"
+                       : p[2] < 60 && p[1] > 200 && p[0] < 60 ? " green"
+                                                              : " another";
+    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    return name;
 }
 
 /* A movie's tracks, and the colours it shows one after the other. */
@@ -130,16 +154,8 @@ print_movie(NSURL *url)
     const char *last = "";
     printf("  shows");
     while ((sample = [output copyNextSampleBuffer])) {
-        CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sample);
-        if (pb) {
-            CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-            const uint8_t *p = (const uint8_t *)CVPixelBufferGetBaseAddress(pb) + CVPixelBufferGetHeight(pb) * 3 / 5 * CVPixelBufferGetBytesPerRow(pb) +
-                               CVPixelBufferGetWidth(pb) / 2 * 4;
-            const char *name = p[2] > 200 && p[1] < 60 && p[0] < 60   ? " red"
-                               : p[2] < 60 && p[1] < 60 && p[0] > 200 ? " blue"
-                               : p[2] < 60 && p[1] > 200 && p[0] < 60 ? " green"
-                                                                      : " another";
-            CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+        const char *name = colour_in(sample);
+        if (name) {
             if (strcmp(name, last))
                 printf("%s", name);
             last = name;
@@ -282,12 +298,19 @@ stream_config(void)
     return c;
 }
 
+/* A colour for a while, and until the stream has seen it. */
 static void
-show(Fill *fill, NSColor *color)
+show(Fill *fill, NSColor *color, Heard *heard, const char *name)
 {
     fill.color = color;
     fill.needsDisplay = YES;
     pump(0.4);
+    wait_for(^BOOL {
+        @synchronized(heard) {
+            const char *seen = heard.pictures.count ? colour_in((__bridge CMSampleBufferRef)heard.pictures.lastObject) : NULL;
+            return seen && !strcmp(seen, name);
+        }
+    });
 }
 
 int
@@ -309,7 +332,7 @@ main(int argc, char **argv)
             return 1;
         }
         BOOL connected = NO;
-        for (int i = 0; i < 100 && !(connected = FWSConnect()); i++)
+        for (int i = 0; i < 3000 && !(connected = FWSConnect()); i++)
             usleep(20000);
         if (!connected) {
             /* (never another server's screen) */
@@ -348,8 +371,10 @@ main(int argc, char **argv)
         SCStreamConfiguration *c = stream_config();
         c.capturesAudio = YES;
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:c delegate:nil];
-        [stream addStreamOutput:heard type:SCStreamOutputTypeScreen sampleHandlerQueue:nil error:nil];
-        [stream addStreamOutput:heard type:SCStreamOutputTypeAudio sampleHandlerQueue:nil error:nil];
+        /* (one queue, so in order: without any, the buffers come on a concurrent one) */
+        dispatch_queue_t in_order = dispatch_queue_create("heard", DISPATCH_QUEUE_SERIAL);
+        [stream addStreamOutput:heard type:SCStreamOutputTypeScreen sampleHandlerQueue:in_order error:nil];
+        [stream addStreamOutput:heard type:SCStreamOutputTypeAudio sampleHandlerQueue:in_order error:nil];
         SCRecordingOutputConfiguration *rc = [SCRecordingOutputConfiguration new];
         NSURL *first = rc.outputURL = movie_url();
         SCRecordingOutput *recording = [[SCRecordingOutput alloc] initWithConfiguration:rc delegate:heard];
@@ -357,20 +382,25 @@ main(int argc, char **argv)
         printf("recording added %d", [stream addRecordingOutput:recording error:&error]);
         printf(", a second %d", [stream addRecordingOutput:[[SCRecordingOutput alloc] initWithConfiguration:rc delegate:heard] error:&error]);
         printf(" %ld\n", (long)error.code);
-        NSDate *from = NSDate.date;
         printf("started %ld\n", (long)run(stream, YES));
-        pump(0.4);
-        show(fill, NSColor.blueColor);
+        show(fill, NSColor.redColor, heard, " red");
+        show(fill, NSColor.blueColor, heard, " blue");
+        wait_for(^BOOL { return heard.started && CMTimeGetSeconds(recording.recordedDuration) > 0.3; });
         printf("so far: started %d, has a length %d\n", heard.started, CMTimeGetSeconds(recording.recordedDuration) > 0.3);
-        show(fill, NSColor.greenColor);
+        show(fill, NSColor.greenColor, heard, " green");
+        /* the movie is from the first picture to the stop, which is somewhere between these two */
+        double before = host_time();
         printf("stopped %ld\n", (long)run(stream, NO));
-        double took = -from.timeIntervalSinceNow;
+        double after = host_time();
         wait_for(^BOOL { return heard.finished || heard.failure; });
         printf("finished %d, failure %ld, has a size %d\n", heard.finished, (long)heard.failure.code, recording.recordedFileSize > 1000);
         double length = print_movie(first);
-        printf("  as long as it took %d\n", fabs(length - took) < 0.3);
-        if (fabs(length - took) >= 0.3)
-            printf("  (%.3f, not %.3f)\n", length, took);
+        double began = heard.pictures.count
+            ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp((__bridge CMSampleBufferRef)heard.pictures.firstObject)) : 0;
+        BOOL right = length > before - began - 0.05 && length < after - began + 0.05;
+        printf("  as long as it took %d\n", right);
+        if (!right)
+            printf("  (%.3f, not %.3f to %.3f)\n", length, before - began, after - began);
 
         /* the sound that came along */
         BOOL whole = YES, silent = YES;
@@ -396,16 +426,25 @@ main(int argc, char **argv)
         /* added to a stream that runs, of a window that doesn't change; and taken away */
         heard = [Heard new];
         stream = [[SCStream alloc] initWithFilter:filter configuration:stream_config() delegate:nil];
+        Heard *seen = [Heard new];
+        [stream addStreamOutput:seen type:SCStreamOutputTypeScreen sampleHandlerQueue:nil error:nil];
         run(stream, YES);
+        wait_for(^BOOL { return seen.pictures.count > 0; });
         pump(0.3);
         NSURL *second = rc.outputURL = movie_url();
         recording = [[SCRecordingOutput alloc] initWithConfiguration:rc delegate:heard];
-        printf("added while running %d\n", [stream addRecordingOutput:recording error:nil]);
+        double times[4] = {host_time()};
+        BOOL added = [stream addRecordingOutput:recording error:nil];
+        times[1] = host_time();
+        printf("added while running %d\n", added);
         pump(0.5);
-        printf("removed %d, again %d\n", [stream removeRecordingOutput:recording error:nil], [stream removeRecordingOutput:recording error:nil]);
+        times[2] = host_time();
+        BOOL removed = [stream removeRecordingOutput:recording error:nil];
+        times[3] = host_time();
+        printf("removed %d, again %d\n", removed, [stream removeRecordingOutput:recording error:nil]);
         wait_for(^BOOL { return heard.finished || heard.failure; });
         length = print_movie(second);
-        printf("  finished %d, half a second %d\n", heard.finished, fabs(length - 0.5) < 0.2);
+        printf("  finished %d, as long as it was there %d\n", heard.finished, length > times[2] - times[1] - 0.05 && length < times[3] - times[0] + 0.05);
         /* over a movie that's there */
         heard = [Heard new];
         recording = [[SCRecordingOutput alloc] initWithConfiguration:rc delegate:heard];
@@ -427,7 +466,7 @@ main(int argc, char **argv)
         heard = [Heard new];
         [stream addStreamOutput:heard type:SCStreamOutputTypeScreen sampleHandlerQueue:nil error:nil];
         printf("HDR stream %ld", (long)run(stream, YES));
-        pump(0.3);
+        wait_for(^BOOL { return heard.pictures.count > 0; });
         run(stream, NO);
         CVPixelBufferRef pb = heard.pictures.count ? CMSampleBufferGetImageBuffer((__bridge CMSampleBufferRef)heard.pictures.firstObject) : NULL;
         printf(", 10-bit 4:4:4 %d\n", pb && CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_444YpCbCr10BiPlanarFullRange);
