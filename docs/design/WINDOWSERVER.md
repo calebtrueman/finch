@@ -112,6 +112,25 @@ The messages are in `userland/WindowServer/FinchWSProtocol.h`:
   key codes), characters, click count and timestamp; window moved; app
   activated; display changed.
 
+## The keyboard's layout
+
+The server has the session's keyboard layout (`FWS_SET_KEY_LAYOUT`; `FWSInputState.key_layout` says which,
+and every client hears `FWS_EVENT_KEY_LAYOUT_CHANGED`) and gives the keys of the keyboard their
+characters by it, whatever the viewer's host made of them. A key that is posted without
+characters (`FWS_KEY_BY_LAYOUT`, a `CGEventPost` with no string of its own) gets them the same way; one that has
+its own keeps them. Return, the arrows and the function keys are the same in every layout and are
+left as they come. While the screen is locked only root's processes may change the layout.
+
+The layouts are tables in `userland/KeyLayouts`, compiled into what uses them: the server, CoreGraphics
+(`CGEventCreateKeyboardEvent`), AppKit (dead keys) and HIToolbox (Text Input Sources, with 'uchr' data made from
+the tables). `ask.c` writes them by asking a Mac's `UCKeyTranslate` what each key types; no layout file is
+read or copied. A dead key arrives as a key without characters. AppKit shows its accent as marked text
+in a text view until the next key, and types what the two make; Delete takes the accent back, and a
+command leaves it typed. `TISSelectInputSource` and `NSTextInputContext` choose the layout, and
+keep the choice in `com.apple.HIToolbox` as macOS does. Unlike Apple's U.S. layout, Finch's combines an acute accent
+with the J of Caps Lock as with Shift's. Only keyboard type 40's (ANSI's) table is there; the ISO keyboards'
+types gave the same characters.
+
 ## Coordinates and buffers
 
 Window frames are in CG's global display coordinates: the origin at the main

@@ -1,0 +1,36 @@
+at first: U.S., 1 enabled of 8
+one that isn't enabled can't be selected: 1
+the top row: "qwerty"
+Option-E is a dead key: "", ignoring modifiers "e"
+it waits: "´", marked {0, 1}
+then E: "é"
+an accent and a J, which are two characters: "éJ́"
+French: enabled 0, selected 0, now French
+the app was told 1 time, its context has com.apple.keylayout.French of com.apple.keylayout.US com.apple.keylayout.French
+the same keys, and two digits plain and with Shift: "Azerty&é12m"
+the circumflex key: "", ignoring modifiers "^"
+it waits: "^", marked {0, 1}
+then E: "ê"
+a diaeresis, and a capital I: "êÏ"
+a circumflex and a Q, which don't combine: "êÏ^q"
+a circumflex twice: "^^", marked {1, 1}
+and the space bar: "^^"
+a circumflex that is deleted: "e"
+one that an arrow key ends: "ee^"
+another view, where nothing waits: "e"
+then accents without marked text: "eê^<insertNewline:>"
+a password field shows nothing of a dead key: marked 0, ""
+and has its letter: 1
+Command with the A key: 1
+and where a U.S. keyboard has it: 1
+a Quartz key event is the layout's: 1 0061
+posted with Shift, and with a character of its own: "AΩ"
+German: enabled 0, selected 0, now German
+Z, Y, umlaut, sharp S, an acute E and the at sign: "zyüßé@"
+Spanish-ISO: enabled 0, selected 0, now Spanish
+Dvorak: enabled 0, selected 0, now Dvorak
+the top row: "',.pyf"
+chosen by the context: U.S.
+enabled now: 5
+the current one disabled: 0, now French
+saved: com.apple.keylayout.French, enabled French, German, Spanish - ISO, Dvorak

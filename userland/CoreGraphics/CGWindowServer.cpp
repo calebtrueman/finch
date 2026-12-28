@@ -643,6 +643,18 @@ FWSGetInputState(FWSInputState *out)
     return ok;
 }
 
+/* The keyboard layout the session types with, by its identifier; false without a window server. */
+FWS_EXPORT bool
+FWSCopyKeyLayout(char identifier[64])
+{
+    FWSInputState st;
+    if (!FWSGetInputState(&st))
+        return false;
+    strlcpy(identifier, st.key_layout, 64);
+    return true;
+}
+FWS_EXPORT void FWSSetKeyLayout(const char *identifier) { simple(FWS_SET_KEY_LAYOUT, 0, identifier, strlen(identifier)); }
+
 /* An image of a buffer the server sent (premultiplied BGRA). */
 static CGImageRef
 image_of_reply(const std::vector<uint8_t> &reply, int fd)

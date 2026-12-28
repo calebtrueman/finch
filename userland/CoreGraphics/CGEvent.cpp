@@ -12,6 +12,7 @@
 #include "../WindowServer/FinchWSProtocol.h"
 #include <CoreGraphics/CGEvent.h>
 #include <CoreGraphics/CGEventSource.h>
+#include "../KeyLayouts/KeyLayouts.c"
 #include <math.h>
 #include <stdarg.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 extern "C" {
 void FWSPostEvent(const FWSEvent *e);
 bool FWSNextEvent(FWSEvent *out, bool wait);
+bool FWSCopyKeyLayout(char identifier[64]);
 bool FWSGetInputState(FWSInputState *out);
 bool FWSGetDisplayInfo(FWSDisplayInfo *out);
 CGImageRef FWSCopyScreenImage(void);
@@ -50,6 +52,7 @@ struct CGEventObj {
     double fields[kFields];
     UniChar text[20];
     UniCharCount textLength;
+    bool ownText; /* given to it, not the keyboard layout's */
     CGEventSourceStateID state;
 };
 
@@ -238,45 +241,24 @@ CGEventCreateCopy(CGEventRef event)
     return (CGEventRef)e;
 }
 
-/* The U.S. layout: a virtual key's character, and with Shift. */
-static const struct {
-    uint8_t key;
-    char plain, shifted;
-} us_layout[] = {
-    {0, 'a', 'A'},   {1, 's', 'S'},   {2, 'd', 'D'},   {3, 'f', 'F'},   {4, 'h', 'H'},   {5, 'g', 'G'},
-    {6, 'z', 'Z'},   {7, 'x', 'X'},   {8, 'c', 'C'},   {9, 'v', 'V'},   {11, 'b', 'B'},  {12, 'q', 'Q'},
-    {13, 'w', 'W'},  {14, 'e', 'E'},  {15, 'r', 'R'},  {16, 'y', 'Y'},  {17, 't', 'T'},  {18, '1', '!'},
-    {19, '2', '@'},  {20, '3', '#'},  {21, '4', '$'},  {22, '6', '^'},  {23, '5', '%'},  {24, '=', '+'},
-    {25, '9', '('},  {26, '7', '&'},  {27, '-', '_'},  {28, '8', '*'},  {29, '0', ')'},  {30, ']', '}'},
-    {31, 'o', 'O'},  {32, 'u', 'U'},  {33, '[', '{'},  {34, 'i', 'I'},  {35, 'p', 'P'},  {36, '\r', '\r'},
-    {37, 'l', 'L'},  {38, 'j', 'J'},  {39, '\'', '"'}, {40, 'k', 'K'},  {41, ';', ':'},  {42, '\\', '|'},
-    {43, ',', '<'},  {44, '/', '?'},  {45, 'n', 'N'},  {46, 'm', 'M'},  {47, '.', '>'},  {48, '\t', '\t'},
-    {49, ' ', ' '},  {50, '`', '~'},  {51, 0x08, 0x08}, {53, 0x1b, 0x1b}, {76, 3, 3},
-    /* the keypad */
-    {65, '.', '.'},  {67, '*', '*'},  {69, '+', '+'},  {71, 0x1b, 0x1b}, {75, '/', '/'}, {78, '-', '-'},
-    {81, '=', '='},  {82, '0', '0'},  {83, '1', '1'},  {84, '2', '2'},  {85, '3', '3'},  {86, '4', '4'},
-    {87, '5', '5'},  {88, '6', '6'},  {89, '7', '7'},  {91, '8', '8'},  {92, '9', '9'},
-};
-
+/* What a key types: by the session's keyboard layout (the U.S. one without a window server), and in every layout
+   the same for the keys that type control characters. A dead key types nothing. */
 static void
 key_text(CGEventObj *e, CGKeyCode key)
 {
-    bool shift = (e->flags & kCGEventFlagMaskShift) != 0;
-    bool caps = (e->flags & kCGEventFlagMaskAlphaShift) != 0;
-    for (size_t i = 0; i < sizeof us_layout / sizeof *us_layout; i++)
-        if (us_layout[i].key == key) {
-            char c = shift ? us_layout[i].shifted : us_layout[i].plain;
-            if (caps && c >= 'a' && c <= 'z')
-                c = (char)(c - 32);
-            e->text[0] = (UniChar)(unsigned char)c;
-            e->textLength = 1;
-            return;
-        }
+    if (FinchKeyTypes(key)) {
+        char identifier[64];
+        const FinchKeyLayout *layout = FWSCopyKeyLayout(identifier) ? FinchKeyLayoutNamed(identifier) : nullptr;
+        uint32_t dead = 0;
+        e->textLength = (UniCharCount)FinchKeyLayoutType(layout ? layout : FinchKeyLayoutAt(0), key, FinchKeyModifiers(e->flags), &dead, e->text);
+        return;
+    }
     /* function, navigation and arrow keys: the control characters a key event carries */
     static const struct {
         uint8_t key;
         UniChar ch;
-    } special[] = {{123, 0x1c}, {124, 0x1d}, {125, 0x1f}, {126, 0x1e}, {115, 0x01}, {119, 0x04}, {116, 0x0b},
+    } special[] = {{36, '\r'}, {48, '\t'}, {51, 0x08}, {53, 0x1b}, {71, 0x1b}, {76, 3},
+                   {123, 0x1c}, {124, 0x1d}, {125, 0x1f}, {126, 0x1e}, {115, 0x01}, {119, 0x04}, {116, 0x0b},
                    {121, 0x0c}, {117, 0x7f}, {114, 0x05}, {122, 0x10}, {120, 0x10}, {99, 0x10},  {118, 0x10},
                    {96, 0x10},  {97, 0x10},  {98, 0x10},  {100, 0x10}, {101, 0x10}, {109, 0x10}, {103, 0x10},
                    {111, 0x10}, {105, 0x10}, {107, 0x10}, {113, 0x10}, {106, 0x10}, {64, 0x10},  {79, 0x10},
@@ -504,6 +486,7 @@ CGEventKeyboardSetUnicodeString(CGEventRef e, UniCharCount length, const UniChar
     if (unicodeString)
         memcpy(EV(e)->text, unicodeString, n * sizeof(UniChar));
     EV(e)->textLength = unicodeString ? n : 0;
+    EV(e)->ownText = true;
 }
 
 extern "C" void
@@ -565,6 +548,9 @@ post(CGEventRef event)
     if (e->type == kCGEventKeyDown || e->type == kCGEventKeyUp) {
         key_text(&plain, (CGKeyCode)e->fields[kCGKeyboardEventKeycode]);
         memcpy(f.unmodified, plain.text, (plain.textLength < 8 ? plain.textLength : 8) * sizeof(UniChar));
+        /* (by its flags as they are now, which are often set after the event is made) */
+        if (!e->ownText && FinchKeyTypes(f.key_code))
+            f.length = FWS_KEY_BY_LAYOUT;
     }
     FWSPostEvent(&f);
 }
@@ -594,6 +580,7 @@ CGEventCreateNextEvent(int connection)
         e->fields[kCGKeyboardEventAutorepeat] = f.is_repeat;
         e->textLength = f.length < 8 ? f.length : 8;
         memcpy(e->text, f.characters, e->textLength * sizeof(UniChar));
+        e->ownText = true;
     } else if (f.type == FWS_EVENT_SCROLL) {
         e->fields[kCGScrollWheelEventIsContinuous] = 1;
         e->fields[kCGScrollWheelEventPointDeltaAxis1] = f.delta_y;

@@ -2847,6 +2847,7 @@ start_blinking(NSTextView *self)
     /* (a control is told that its field editor is done even when nothing was typed) */
     if (!end_editing(self, NSTextMovementOther, _t.fieldEditor && !_t.ending))
         return NO;
+    [self unmarkText]; /* (what was being composed is the text's now) */
     stop_blinking(self);
     [self setNeedsDisplay:YES];
     return YES;

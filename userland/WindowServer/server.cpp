@@ -10,6 +10,7 @@
  */
 #define __STDC_WANT_LIB_EXT1__ 1 /* memset_s */
 #include "FinchWSProtocol.h"
+#include "../KeyLayouts/KeyLayouts.c"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkBlurTypes.h"
@@ -877,9 +878,41 @@ hold_key(FWSEvent e)
     memset_s(&e, sizeof e, 0, sizeof e);
 }
 
+/* The session's keyboard layout (userland/KeyLayouts). */
+static const FinchKeyLayout *key_layout = FinchKeyLayoutAt(0);
+
+static void
+set_key_layout(const FinchKeyLayout *layout)
+{
+    if (!layout || layout == key_layout)
+        return;
+    key_layout = layout;
+    FWSEvent e = {};
+    e.type = FWS_EVENT_KEY_LAYOUT_CHANGED;
+    for (Client *c : clients)
+        send_message(c, FWS_EVENT, 0, 0, &e, sizeof e);
+}
+
+/* A key of the keyboard types what the layout says. (Return, the arrows and the like type the same in all.) */
+static void
+type_by_layout(FWSEvent &e)
+{
+    if ((e.type != FWS_EVENT_KEY_DOWN && e.type != FWS_EVENT_KEY_UP) || !FinchKeyTypes(e.key_code))
+        return;
+    uint32_t dead = 0;
+    e.length = (uint32_t)FinchKeyLayoutType(key_layout, e.key_code, FinchKeyModifiers(e.modifiers), &dead, e.characters);
+    /* without the modifiers but Shift; a dead key is its accent there */
+    memset(e.unmodified, 0, sizeof e.unmodified);
+    FinchKeyLayoutType(key_layout, e.key_code, FinchKeyModifiers(e.modifiers & 0x20000), nullptr, e.unmodified);
+}
+
 static void
 handle_input(FWSEvent e)
 {
+    if (e.length == FWS_KEY_BY_LAYOUT) {
+        e.length = 0;
+        type_by_layout(e);
+    }
     /* The event's own time, from where it was made (FWSPostEvent, read_viewer), so that a server
        that gets to it late still sees a double click; never one still to come. */
     double at = now();
@@ -1266,6 +1299,11 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             damage_all();
         }
         break;
+    case FWS_SET_KEY_LAYOUT:
+        /* (as for posting events: not while someone is asked for their password) */
+        if (!(locked && access_now.system && c->uid != 0))
+            set_key_layout(FinchKeyLayoutNamed(std::string((const char *)body, h.size).c_str()));
+        break;
     case FWS_LIST_CLIENTS: {
         std::vector<int32_t> pids;
         for (Client *o : clients)
@@ -1368,6 +1406,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         st.flags = (secure_input() ? FWS_INPUT_SECURE : 0) | (access_now.session ? FWS_INPUT_SESSION : 0) |
                    (locked ? FWS_INPUT_LOCKED : 0);
         st.instruments = instruments;
+        strlcpy(st.key_layout, key_layout->identifier, sizeof st.key_layout);
         send_message(c, FWS_REPLY, h.serial, 0, &st, sizeof st, -1);
         break;
     }
@@ -1567,6 +1606,7 @@ read_viewer(void)
             FWSEvent e;
             memcpy(&e, viewer_in.data() + off + sizeof h, sizeof e);
             e.timestamp = viewer_time(e.timestamp);
+            type_by_layout(e);
             handle_input(e);
             memset_s(&e, sizeof e, 0, sizeof e);
         }

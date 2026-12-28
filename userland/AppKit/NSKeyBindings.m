@@ -13,6 +13,7 @@
  * else inserts its characters.
  */
 #import "AppKit_Finch.h"
+#include "../KeyLayouts/KeyLayouts.c"
 
 /* Keys: a character, or \uF7xx for the function keys (NSUpArrowFunctionKey ...). */
 static const char *const standard[][2] = {
@@ -149,10 +150,106 @@ table(void)
     return t;
 }
 
+extern bool FWSCopyKeyLayout(char identifier[64]);
+extern bool FWSSecureEventInputEnabled(void);
+
+/* What a key press types after the dead key *dead (0: none), by the keyboard's layout; *dead is then the dead
+   key it is itself, or 0. nil: it's not a key that types, or it types something of its own (an event
+   that was made with characters), and *dead is as it was. (The login window's password field asks this too.) */
+__attribute__((visibility("default"))) NSString *
+FinchTypeAfterDeadKey(NSEvent *event, uint32_t *dead)
+{
+    unsigned key = [event keyCode], mods = FinchKeyModifiers([event modifierFlags]);
+    char identifier[64];
+    if (([event modifierFlags] & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) || !FinchKeyTypes(key) || (!*dead && [[event characters] length]) ||
+        !FWSCopyKeyLayout(identifier))
+        return nil;
+    const FinchKeyLayout *layout = FinchKeyLayoutNamed(identifier);
+    if (!layout)
+        return nil;
+    uint16_t out[2];
+    uint32_t alone = 0;
+    int n = FinchKeyLayoutType(layout, key, mods, &alone, out);
+    if (![[event characters] isEqualToString:[NSString stringWithCharacters:out length:(NSUInteger)n]])
+        return nil;
+    n = FinchKeyLayoutType(layout, key, mods, dead, out);
+    return [NSString stringWithCharacters:out length:(NSUInteger)n];
+}
+
+/* The accent a dead key shows while it waits. */
+static NSString *
+accent_of(uint32_t dead)
+{
+    char identifier[64];
+    const FinchKeyLayout *layout = FWSCopyKeyLayout(identifier) ? FinchKeyLayoutNamed(identifier) : NULL;
+    return layout && dead && dead <= layout->state_count ? [NSString stringWithCharacters:&layout->alone[dead - 1] length:1] : nil;
+}
+
+/* The dead key that waits for the next one, and where: it's marked text there, but in a view that doesn't
+   take any and in a password field, where nothing says which accent it is. */
+static uint32_t waiting;
+static __unsafe_unretained NSResponder *waits_in; /* (compared, not used, until it's the one typed in) */
+static BOOL waits_marked;
+
+static void
+type_text(NSResponder *responder, NSString *text)
+{
+    /* a text input client takes text with its replacement range, as Apple's sends it */
+    if ([responder conformsToProtocol:@protocol(NSTextInputClient)] &&
+        [responder respondsToSelector:@selector(insertText:replacementRange:)])
+        [(id<NSTextInputClient>)responder insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
+    else
+        [responder insertText:text];
+}
+
+static void
+wait_with(uint32_t dead, NSResponder *responder)
+{
+    waiting = dead;
+    waits_in = responder;
+    waits_marked = [responder conformsToProtocol:@protocol(NSTextInputClient)] && !FWSSecureEventInputEnabled() &&
+                   ![responder isKindOfClass:NSClassFromString(@"FinchSecureTextView")];
+    if (waits_marked)
+        [(id<NSTextInputClient>)responder setMarkedText:accent_of(dead) selectedRange:NSMakeRange(1, 0)
+                                       replacementRange:NSMakeRange(NSNotFound, 0)];
+}
+
+/* A key with a dead key before it. Whether that was all there's to do. */
+static BOOL
+type_after_waiting(NSResponder *responder, NSEvent *event)
+{
+    uint32_t dead = waiting;
+    BOOL here = waits_in == responder && (!waits_marked || [(id<NSTextInputClient>)responder hasMarkedText]);
+    waiting = 0;
+    waits_in = nil;
+    if (!here) /* (a click has ended it, or it was in another field) */
+        return NO;
+    NSString *accent = accent_of(dead);
+    if ([event keyCode] == 51 && !([event modifierFlags] & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) {
+        /* Delete: the accent goes */
+        if (waits_marked)
+            [(id<NSTextInputClient>)responder setMarkedText:@"" selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        return YES;
+    }
+    NSString *text = FinchTypeAfterDeadKey(event, &dead);
+    if (!text) { /* a command, or text from elsewhere: after the accent */
+        if (accent)
+            type_text(responder, accent);
+        return NO;
+    }
+    if ([text length])
+        type_text(responder, text);
+    if (dead)
+        wait_with(dead, responder);
+    return YES;
+}
+
 void
 FinchInterpretKeyEvent(NSResponder *responder, NSEvent *event)
 {
     if ([event type] != NSEventTypeKeyDown)
+        return;
+    if (waiting && type_after_waiting(responder, event))
         return;
     NSEventModifierFlags mods = [event modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagControl |
                                                          NSEventModifierFlagOption | NSEventModifierFlagCommand);
@@ -181,12 +278,11 @@ FinchInterpretKeyEvent(NSResponder *responder, NSEvent *event)
         return;
     }
     NSString *text = [event characters];
-    if (![text length])
+    if (![text length]) {
+        uint32_t dead = 0;
+        if (FinchTypeAfterDeadKey(event, &dead) && dead)
+            wait_with(dead, responder);
         return;
-    /* a text input client takes text with its replacement range, as Apple's sends it */
-    if ([responder conformsToProtocol:@protocol(NSTextInputClient)] &&
-        [responder respondsToSelector:@selector(insertText:replacementRange:)])
-        [(id<NSTextInputClient>)responder insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
-    else
-        [responder insertText:text];
+    }
+    type_text(responder, text);
 }

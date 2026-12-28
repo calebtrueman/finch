@@ -408,6 +408,11 @@ set_current(NSApplication *app, NSEvent *e)
                                                           userInfo:@{@"locked" : @(e->button != 0)}];
         return;
     }
+    if (e->type == FWS_EVENT_KEY_LAYOUT_CHANGED) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSTextInputContextKeyboardSelectionDidChangeNotification
+                                                            object:[NSTextInputContext currentInputContext]];
+        return;
+    }
     if (e->type == FWS_EVENT_DRAG || e->type == FWS_EVENT_DRAG_REPLY) {
         /* a drag from another app over one of ours, or another app's answer to ours */
         extern void FinchDragMessage(const FWSEvent *e); /* (NSDraggingSession.m) */

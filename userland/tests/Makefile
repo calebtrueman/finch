@@ -83,7 +83,7 @@ $(OUT)/finch-widgetkit-test: widgetkit-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -o $@ $< -framework WidgetKit
 
-all: $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-filewrapper-rtfd-test $(OUT)/finch-coredata-binary-test $(OUT)/finch-appkit-classes-test $(OUT)/finch-coredata-xml-test $(OUT)/finch-do-test $(OUT)/finch-coredata-hash-test $(OUT)/finch-coredata-classes-test $(OUT)/finch-coredata-migration-test $(OUT)/finch-coredata-stores-test $(OUT)/finch-appkit-edges-test $(OUT)/finch-foundation-edges-test $(OUT)/finch-websocket-test $(OUT)/finch-new-classes-test $(OUT)/finch-file-replace-test $(OUT)/finch-distnotify-test $(OUT)/finch-coresymbolication-test $(OUT)/finch-cf-classes-test $(OUT)/finch-cf-associated-test $(OUT)/finch-appkit-containers2-test $(OUT)/finch-appkit-misc2-test $(OUT)/finch-swift-runtime-test $(OUT)/finch-coreservices-test $(OUT)/finch-security-core-test $(OUT)/finch-security-roots-test $(OUT)/finch-sysconfig-core-test $(OUT)/finch-appkit-gestures-test $(OUT)/finch-appkit-controls2-test $(OUT)/finch-libsystem-test $(OUT)/finch-xpc-service-test $(OUT)/finch-launch-bench $(OUT)/finch-cxx-test $(OUT)/finch-objc-test $(OUT)/finch-crypto-test $(OUT)/finch-log-test $(OUT)/finch-hardened-test $(OUT)/finch-debuggee $(OUT)/finch-introspect-test $(OUT)/finch-socket-test $(OUT)/finch-cf-test $(OUT)/finch-swift-hello $(OUT)/finch-dlopen $(OUT)/finch-pam-test $(OUT)/finch-compression-test $(OUT)/finch-bridge-test $(OUT)/finch-forward-test $(OUT)/finch-foundation-test $(OUT)/finch-runtime-test $(OUT)/finch-files-test $(OUT)/finch-intl-test $(OUT)/finch-kvc-test $(OUT)/finch-data-test $(OUT)/finch-archive-test $(OUT)/finch-collections-test $(OUT)/finch-misc-test $(OUT)/finch-streams-test $(OUT)/finch-predicate-test $(OUT)/finch-documents-test $(OUT)/finch-cg-test $(OUT)/finch-cg-overlay-test $(OUT)/finch-foundation-overlay-test $(OUT)/finch-cg-draw-test $(OUT)/finch-ct-test $(OUT)/finch-ct-layout-test $(OUT)/finch-ct-fonts-test $(OUT)/finch-ctfonts-test $(OUT)/finch-font-replacements-test $(OUT)/finch-ws-test $(OUT)/finch-appkit-core-test $(OUT)/finch-appkit-window-test $(OUT)/finch-nib-test $(OUT)/finch-appkit-document-test $(OUT)/finch-uti-test $(OUT)/finch-quartzcore-test $(OUT)/finch-calayer-test $(OUT)/finch-cfnotify-test $(OUT)/finch-l10n-test $(OUT)/finch-appkit-containers-test $(OUT)/finch-app-test $(OUT)/apps/Hello.app/Contents/MacOS/Hello $(OUT)/finch-measurement-test $(OUT)/finch-xmlparser-test $(OUT)/finch-imageio-test $(OUT)/finch-cgpdf-test $(OUT)/finch-uifoundation-test $(OUT)/finch-appkit-draw-test $(OUT)/finch-appkit-menu-test $(OUT)/finch-appkit-menu-window-test $(OUT)/finch-appkit-controls-test $(OUT)/finch-appkit-controls-window-test $(OUT)/finch-appkit-fieldwork-controls-test $(OUT)/finch-appkit-fieldwork-windows-test $(OUT)/finch-rail-test $(OUT)/finch-instrumentbar-test $(OUT)/finch-filemanager-test $(OUT)/finch-ws-input-test $(OUT)/finch-ws-session-test $(OUT)/finch-loginwindow-test $(OUT)/finch-login-driver $(OUT)/finch-appkit-secure-window-test $(OUT)/finch-system-display-test $(OUT)/finch-appkit-text-test $(OUT)/finch-appkit-text-window-test $(OUT)/finch-textkit2-test $(OUT)/finch-appkit-bindings-test $(OUT)/finch-appkit-layout-test $(OUT)/finch-appkit-panels-test $(OUT)/finch-appkit-panels-window-test $(OUT)/apps/FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test $(OUT)/finch-imagekit-test $(OUT)/apps/AssetsTest.app/Contents/MacOS/finch-assets-test $(OUT)/finch-appkit-tables-test $(OUT)/finch-appkit-tables-window-test $(OUT)/finch-swift-overlay-test $(OUT)/finch-rtf-test $(OUT)/finch-filecoordinator-test $(OUT)/finch-textfinder-test $(OUT)/finch-ruler-test $(OUT)/finch-textblock-test $(OUT)/finch-combine-test $(OUT)/finch-cftokenizer-test $(OUT)/finch-urlsession-test $(OUT)/finch-security-test $(OUT)/finch-sysconfig-test $(OUT)/finch-typedstream-test $(OUT)/finch-tiff-test $(OUT)/finch-colorsync-test $(OUT)/finch-colorsync-devices-test $(OUT)/finch-iconservices-test $(OUT)/finch-smallprivate-test $(OUT)/finch-quicklook-test $(OUT)/finch-exports-test $(OUT)/finch-cookies-test $(OUT)/finch-foundation-more-test $(OUT)/finch-appkit-values-test $(OUT)/finch-hiservices-test $(OUT)/finch-scripting-test $(OUT)/finch-cfnetwork-test $(OUT)/finch-coreimage-test $(OUT)/finch-cgevent-test $(OUT)/finch-keylayout-test $(OUT)/finch-appkit-statusbar-test $(OUT)/finch-contacts-test $(OUT)/finch-accounts-test $(OUT)/finch-metal-test $(OUT)/finch-iosurface-test $(OUT)/finch-gss-test $(OUT)/finch-cfurl-test $(OUT)/finch-pasteboard-test $(OUT)/finch-coremedia-test $(OUT)/finch-corevideo-test $(OUT)/finch-audiotoolbox-test $(OUT)/finch-audioconverter-test $(OUT)/finch-applescript-test $(OUT)/finch-fileversion-test $(OUT)/finch-textformats-test $(OUT)/finch-worddoc-test $(OUT)/finch-security-import-keychain-test $(OUT)/finch-security-preferences-test
+all: $(OUT)/finch-network-c-test $(OUT)/finch-pasteboard-rich-test $(OUT)/finch-filewrapper-rtfd-test $(OUT)/finch-coredata-binary-test $(OUT)/finch-appkit-classes-test $(OUT)/finch-coredata-xml-test $(OUT)/finch-do-test $(OUT)/finch-coredata-hash-test $(OUT)/finch-coredata-classes-test $(OUT)/finch-coredata-migration-test $(OUT)/finch-coredata-stores-test $(OUT)/finch-appkit-edges-test $(OUT)/finch-foundation-edges-test $(OUT)/finch-websocket-test $(OUT)/finch-new-classes-test $(OUT)/finch-file-replace-test $(OUT)/finch-distnotify-test $(OUT)/finch-coresymbolication-test $(OUT)/finch-cf-classes-test $(OUT)/finch-cf-associated-test $(OUT)/finch-appkit-containers2-test $(OUT)/finch-appkit-misc2-test $(OUT)/finch-swift-runtime-test $(OUT)/finch-coreservices-test $(OUT)/finch-security-core-test $(OUT)/finch-security-roots-test $(OUT)/finch-sysconfig-core-test $(OUT)/finch-appkit-gestures-test $(OUT)/finch-appkit-controls2-test $(OUT)/finch-libsystem-test $(OUT)/finch-xpc-service-test $(OUT)/finch-launch-bench $(OUT)/finch-cxx-test $(OUT)/finch-objc-test $(OUT)/finch-crypto-test $(OUT)/finch-log-test $(OUT)/finch-hardened-test $(OUT)/finch-debuggee $(OUT)/finch-introspect-test $(OUT)/finch-socket-test $(OUT)/finch-cf-test $(OUT)/finch-swift-hello $(OUT)/finch-dlopen $(OUT)/finch-pam-test $(OUT)/finch-compression-test $(OUT)/finch-bridge-test $(OUT)/finch-forward-test $(OUT)/finch-foundation-test $(OUT)/finch-runtime-test $(OUT)/finch-files-test $(OUT)/finch-intl-test $(OUT)/finch-kvc-test $(OUT)/finch-data-test $(OUT)/finch-archive-test $(OUT)/finch-collections-test $(OUT)/finch-misc-test $(OUT)/finch-streams-test $(OUT)/finch-predicate-test $(OUT)/finch-documents-test $(OUT)/finch-cg-test $(OUT)/finch-cg-overlay-test $(OUT)/finch-foundation-overlay-test $(OUT)/finch-cg-draw-test $(OUT)/finch-ct-test $(OUT)/finch-ct-layout-test $(OUT)/finch-ct-fonts-test $(OUT)/finch-ctfonts-test $(OUT)/finch-font-replacements-test $(OUT)/finch-ws-test $(OUT)/finch-appkit-core-test $(OUT)/finch-appkit-window-test $(OUT)/finch-nib-test $(OUT)/finch-appkit-document-test $(OUT)/finch-uti-test $(OUT)/finch-quartzcore-test $(OUT)/finch-calayer-test $(OUT)/finch-cfnotify-test $(OUT)/finch-l10n-test $(OUT)/finch-appkit-containers-test $(OUT)/finch-app-test $(OUT)/apps/Hello.app/Contents/MacOS/Hello $(OUT)/finch-measurement-test $(OUT)/finch-xmlparser-test $(OUT)/finch-imageio-test $(OUT)/finch-cgpdf-test $(OUT)/finch-uifoundation-test $(OUT)/finch-appkit-draw-test $(OUT)/finch-appkit-menu-test $(OUT)/finch-appkit-menu-window-test $(OUT)/finch-appkit-controls-test $(OUT)/finch-appkit-controls-window-test $(OUT)/finch-appkit-fieldwork-controls-test $(OUT)/finch-appkit-fieldwork-windows-test $(OUT)/finch-rail-test $(OUT)/finch-instrumentbar-test $(OUT)/finch-filemanager-test $(OUT)/finch-ws-input-test $(OUT)/finch-ws-session-test $(OUT)/finch-loginwindow-test $(OUT)/finch-login-driver $(OUT)/finch-appkit-secure-window-test $(OUT)/finch-system-display-test $(OUT)/finch-appkit-text-test $(OUT)/finch-appkit-text-window-test $(OUT)/finch-textkit2-test $(OUT)/finch-appkit-bindings-test $(OUT)/finch-appkit-layout-test $(OUT)/finch-appkit-panels-test $(OUT)/finch-appkit-panels-window-test $(OUT)/apps/FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test $(OUT)/finch-imagekit-test $(OUT)/apps/AssetsTest.app/Contents/MacOS/finch-assets-test $(OUT)/finch-appkit-tables-test $(OUT)/finch-appkit-tables-window-test $(OUT)/finch-swift-overlay-test $(OUT)/finch-rtf-test $(OUT)/finch-filecoordinator-test $(OUT)/finch-textfinder-test $(OUT)/finch-ruler-test $(OUT)/finch-textblock-test $(OUT)/finch-combine-test $(OUT)/finch-cftokenizer-test $(OUT)/finch-urlsession-test $(OUT)/finch-security-test $(OUT)/finch-sysconfig-test $(OUT)/finch-typedstream-test $(OUT)/finch-tiff-test $(OUT)/finch-colorsync-test $(OUT)/finch-colorsync-devices-test $(OUT)/finch-iconservices-test $(OUT)/finch-smallprivate-test $(OUT)/finch-quicklook-test $(OUT)/finch-exports-test $(OUT)/finch-cookies-test $(OUT)/finch-foundation-more-test $(OUT)/finch-appkit-values-test $(OUT)/finch-hiservices-test $(OUT)/finch-scripting-test $(OUT)/finch-cfnetwork-test $(OUT)/finch-coreimage-test $(OUT)/finch-cgevent-test $(OUT)/finch-keylayout-test $(OUT)/finch-appkit-statusbar-test $(OUT)/finch-contacts-test $(OUT)/finch-accounts-test $(OUT)/finch-metal-test $(OUT)/finch-iosurface-test $(OUT)/finch-gss-test $(OUT)/finch-cfurl-test $(OUT)/finch-pasteboard-test $(OUT)/finch-coremedia-test $(OUT)/finch-corevideo-test $(OUT)/finch-audiotoolbox-test $(OUT)/finch-audioconverter-test $(OUT)/finch-applescript-test $(OUT)/finch-fileversion-test $(OUT)/finch-textformats-test $(OUT)/finch-worddoc-test $(OUT)/finch-security-import-keychain-test $(OUT)/finch-security-preferences-test $(OUT)/finch-keylayouts-test
 
 all: $(OUT)/finch-appkit-containers2-render-test $(OUT)/finch-appkit-controls2-render-test $(OUT)/finch-appkit-color-browser-render-test
 all: $(OUT)/finch-console-policy-test
@@ -448,7 +448,7 @@ $(OUT)/finch-appkit-controls2-render-test: appkit-controls2-render-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
-$(OUT)/finch-appkit-containers2-render-test: appkit-containers2-render-test.m
+$(OUT)/finch-appkit-containers2-render-test: appkit-containers2-render-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -761,7 +761,7 @@ $(OUT)/finch-ca-animation-test: ca-animation-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework QuartzCore -framework AppKit -framework OpenGL
 
-$(OUT)/finch-appkit-animation-window-test: appkit-animation-window-test.m
+$(OUT)/finch-appkit-animation-window-test: appkit-animation-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -773,7 +773,7 @@ $(OUT)/finch-surface-sharing-test: surface-sharing-test.m
 
 # A process's layers in another's window (Finch-only).
 all: $(OUT)/finch-layerhost-window-test
-$(OUT)/finch-layerhost-window-test: layerhost-window-test.m ../WindowServer/FinchRSProtocol.h
+$(OUT)/finch-layerhost-window-test: layerhost-window-test.m ../WindowServer/FinchRSProtocol.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo -lsandbox ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -784,7 +784,7 @@ $(OUT)/finch-metal-window-test: metal-window-test.m $(OUT)/metal-render-test.met
 		-framework MetalKit -framework Metal -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 all: $(OUT)/finch-appkit-notices-window-test
-$(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN)
+$(OUT)/finch-appkit-notices-window-test: appkit-notices-window-test.m usernotification-stand-in.h ../usernotificationcenter/usernotificationcenter.m $(STAND_IN) ../WindowServer/FinchWSProtocol.h
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< $(STAND_IN) -framework AppKit -lbsm ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 $(OUT)/finch-cf-usernotification-test: cf-usernotification-test.m usernotification-stand-in.h $(STAND_IN)
@@ -974,7 +974,7 @@ $(OUT)/finch-font-replacements-test: font-replacements-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework AppKit -framework CoreText -framework CoreGraphics
 
 # The window server and CoreGraphics' client for it (Finch-only: compare with ws-test.expected).
-$(OUT)/finch-ws-test: ws-test.c
+$(OUT)/finch-ws-test: ws-test.c ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO -framework IOSurface
 
@@ -990,7 +990,7 @@ $(OUT)/finch-appkit-core-test: appkit-core-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
 # AppKit on the window server, end to end (Finch-only: compare with appkit-window-test.expected).
-$(OUT)/finch-appkit-window-test: appkit-window-test.m
+$(OUT)/finch-appkit-window-test: appkit-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1003,7 +1003,7 @@ $(OUT)/finch-appkit-controls-test: appkit-controls-test.m controls-test.xib
 
 # Controls on the window server: clicks, keys, editing, drawing (Finch-only: compare with
 # appkit-controls-window-test.expected).
-$(OUT)/finch-appkit-controls-window-test: appkit-controls-window-test.m
+$(OUT)/finch-appkit-controls-window-test: appkit-controls-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1014,17 +1014,17 @@ $(OUT)/finch-appkit-fieldwork-controls-test: appkit-fieldwork-controls-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
 # Placing windows in Fieldwork: guides, zones, filling the workbench, full screen (Finch-only, as above).
-$(OUT)/finch-appkit-fieldwork-windows-test: appkit-fieldwork-windows-test.m
+$(OUT)/finch-appkit-fieldwork-windows-test: appkit-fieldwork-windows-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # The Rail (userland/shell/Rail): names, clicks, pinning, retracting (Finch-only, as above).
-$(OUT)/finch-rail-test: rail-test.m desktop-test.h
+$(OUT)/finch-rail-test: rail-test.m desktop-test.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # Every click arrives, in order, while the client is busy with the server (Finch-only).
-$(OUT)/finch-ws-input-test: ws-input-test.c
+$(OUT)/finch-ws-input-test: ws-input-test.c ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< -framework CoreFoundation ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1048,7 +1048,7 @@ $(OUT)/finch-login-driver: login-driver.c ../WindowServer/FinchWSProtocol.h
 	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # Files, the file manager (userland/shell/Files), by what is on the disk afterwards (Finch-only, as above).
-$(OUT)/finch-filemanager-test: filemanager-test.m desktop-test.h
+$(OUT)/finch-filemanager-test: filemanager-test.m desktop-test.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1066,14 +1066,18 @@ $(OUT)/finch-appkit-text-test: appkit-text-test.m appkit-text-test.xib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework CoreText
 
 # A text view in a scroll view on the window server (Finch-only: compare with appkit-text-window-test.expected).
-$(OUT)/finch-appkit-text-window-test: appkit-text-window-test.m
+$(OUT)/finch-appkit-text-window-test: appkit-text-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework CoreText ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # A password typed into a secure text field (Finch-only: compare with appkit-secure-window-test.expected).
-$(OUT)/finch-appkit-secure-window-test: appkit-secure-window-test.m
+$(OUT)/finch-appkit-secure-window-test: appkit-secure-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+
+$(OUT)/finch-appkit-keyboard-window-test: appkit-keyboard-window-test.m desktop-test.h ../WindowServer/FinchWSProtocol.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework Cocoa -framework Carbon -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # Alerts, open and save panels, the workspace without a screen (diff Apple's run and Finch's but the
 # first line; on the host, Finch's with DYLD_FRAMEWORK_PATH and FINCH_FONT_DIRS).
@@ -1100,7 +1104,7 @@ $(OUT)/finch-appkit-layer-surface-test: appkit-layer-surface-test.m
 
 # Alerts, sheets, open and save panels and launching on the window server (Finch-only: compare with
 # appkit-panels-window-test.expected).
-$(OUT)/finch-appkit-panels-window-test: appkit-panels-window-test.m
+$(OUT)/finch-appkit-panels-window-test: appkit-panels-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework UniformTypeIdentifiers -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1114,7 +1118,7 @@ $(OUT)/finch-appkit-tables-test: appkit-tables-test.m appkit-tables-test.xib
 
 # Tables, outlines and collection views on the window server: clicks, keys, sorting, resizing, editing,
 # drawing (Finch-only: compare with appkit-tables-window-test.expected).
-$(OUT)/finch-appkit-tables-window-test: appkit-tables-window-test.m
+$(OUT)/finch-appkit-tables-window-test: appkit-tables-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1154,7 +1158,7 @@ $(OUT)/finch-appkit-menu-test: appkit-menu-test.m menu-test.xib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit
 
 # The menu bar, menus, context menus on the window server (Finch-only: compare with appkit-menu-window-test.expected).
-$(OUT)/finch-appkit-menu-window-test: appkit-menu-window-test.m
+$(OUT)/finch-appkit-menu-window-test: appkit-menu-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1200,7 +1204,7 @@ $(OUT)/finch-watch: watch.c crashwatch.c crashwatch.h debugger-vm.entitlements
 	$(CC) $(CFLAGS) -o $@ watch.c crashwatch.c
 	codesign -f -s - --entitlements debugger-vm.entitlements $@
 
-$(OUT)/finch-app-test: app-test.c crashwatch.c crashwatch.h debugger.entitlements debugger-vm.entitlements
+$(OUT)/finch-app-test: app-test.c crashwatch.c crashwatch.h debugger.entitlements debugger-vm.entitlements ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ app-test.c crashwatch.c ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics -framework CoreFoundation -framework ImageIO
 	codesign -f -s - --entitlements debugger.entitlements $@
@@ -1775,8 +1779,12 @@ $(OUT)/finch-keylayout-test: keylayout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Carbon -framework CoreFoundation
 
+$(OUT)/finch-keylayouts-test: keylayouts-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Carbon -framework CoreFoundation
+
 # Status items, Carbon hot keys and posted Quartz events, on a headless window server (Finch-only).
-$(OUT)/finch-appkit-statusbar-test: appkit-statusbar-test.m
+$(OUT)/finch-appkit-statusbar-test: appkit-statusbar-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AppKit -framework Carbon ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -2095,13 +2103,13 @@ $(OUT)/finch-settings-notify-test: settings-notify-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< -framework SystemConfiguration -framework CoreFoundation
 # Guest-only, on the persistent VM: authorization's password dialog (finch-securityagent).
-$(OUT)/finch-authorization-dialog-test: authorization-dialog-test.m ../account-tools/account_tools.h ../../build/root/usr/lib/system/libfinchaccount.dylib
+$(OUT)/finch-authorization-dialog-test: authorization-dialog-test.m ../account-tools/account_tools.h ../../build/root/usr/lib/system/libfinchaccount.dylib ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -I../account-tools -o $@ $< -framework AppKit -framework Security \
 	    -L../../build/root/usr/lib/system -lfinchaccount -Wl,-U,_FWSConnect -Wl,-U,_FWSPostEvent -Wl,-U,_FWSCopyWindowList
 # Guest-only, on the persistent VM: a sandboxed app's panels through the panel service;
 # the same program, signed for the sandbox, is the app.
-$(OUT)/finch-openpanel-test: openpanel-test.m ../account-tools/account_tools.h app-sandbox-fixture/openpanel.entitlements ../../build/root/usr/lib/system/libfinchaccount.dylib
+$(OUT)/finch-openpanel-test: openpanel-test.m ../account-tools/account_tools.h app-sandbox-fixture/openpanel.entitlements ../../build/root/usr/lib/system/libfinchaccount.dylib ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -I../account-tools -o $@ $< -framework AppKit -L../../build/root/usr/lib/system -lfinchaccount \
 	    -Wl,-U,_FWSConnect -Wl,-U,_FWSPostEvent -Wl,-U,_FWSCopyWindowList
@@ -2208,16 +2216,17 @@ $(OUT)/finch-appkit-swift3-test: appkit-swift3-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -Xfrontend -disable-autolink-library -Xfrontend swiftMetal -Xfrontend -disable-autolink-library -Xfrontend swiftSpatial -o $@ $<
 	codesign -f -s - -i org.finch.test.appkit-swift3 $@
-$(OUT)/finch-appkit-drag-apps-test: appkit-drag-apps-test.m
+$(OUT)/finch-appkit-drag-apps-test: appkit-drag-apps-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
-$(OUT)/finch-appkit-screencapture-test: appkit-screencapture-test.m
+$(OUT)/finch-appkit-screencapture-test: appkit-screencapture-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-appkit-screenrecord-test: appkit-screenrecord-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ScreenCaptureKit -framework AVFoundation -framework QuartzCore -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-appkit-drag-window-test: appkit-drag-window-test.m
+$(OUT)/finch-appkit-drag-window-test: appkit-drag-window-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-windowing-more-test: windowing-more-test.m
@@ -2276,7 +2285,7 @@ $(OUT)/finch-symbol-effects-swift-test: symbol-effects-swift-test.swift
 $(OUT)/finch-appkit-symbol-effects-test: appkit-symbol-effects-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework Symbols
-$(OUT)/finch-appkit-symbol-motion-test: appkit-symbol-motion-test.m
+$(OUT)/finch-appkit-symbol-motion-test: appkit-symbol-motion-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework Symbols -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-appkit-symbol-effects-swift-test: appkit-symbol-effects-swift-test.swift
@@ -2456,7 +2465,7 @@ $(OUT)/finch-avloading-test: avloading-test.m avmovie.h avframes.h
 $(OUT)/finch-avplayer-test: avplayer-test.m avmovie.h avframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore -framework AppKit
-$(OUT)/finch-appkit-avplayer-test: appkit-avplayer-test.m avmovie.h avframes.h
+$(OUT)/finch-appkit-avplayer-test: appkit-avplayer-test.m avmovie.h avframes.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -o $@ $< -framework AppKit -framework AVFoundation -framework CoreMedia ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-opengl-test: opengl-test.c
@@ -2467,6 +2476,7 @@ $(OUT)/finch-opengl-core-test: opengl-core-test.c jit.entitlements
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework OpenGL
 	codesign -f -s - --entitlements jit.entitlements $@
 $(OUT)/finch-appkit-opengl-test: appkit-opengl-test.m
+$(OUT)/finch-appkit-opengl-test: appkit-opengl-test.m ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework OpenGL -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 $(OUT)/finch-tree-controller-test: tree-controller-test.m controller-support.h

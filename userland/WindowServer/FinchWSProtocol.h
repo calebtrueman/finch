@@ -48,6 +48,7 @@ enum {
     FWS_SECURE_INPUT,      /* FWSInt: whether this client is taking a password */
     FWS_UNLOCK,            /* from the login window: the screen is the session's again (FWS_SESSION_LOCK) */
     FWS_SET_NIGHT,         /* FWSInt, from the desktop's own processes: Day or Night, for what the server draws */
+    FWS_SET_KEY_LAYOUT,    /* a keyboard layout's identifier, UTF-8: what the keyboard's keys type from now on */
     FWS_LIST_CLIENTS,      /* replies the clients' pids (int32_t), in the order they connected */
     /* server -> client */
     FWS_REPLY = 100,
@@ -274,7 +275,13 @@ enum {
     FWS_EVENT_SESSION_REQUEST = 1011,
     /* to the Instrument Bar: the screen has been locked (button 1) or unlocked (0) */
     FWS_EVENT_SCREEN_LOCKED = 1012,
+    /* the keyboard has another layout (FWSInputState has which) */
+    FWS_EVENT_KEY_LAYOUT_CHANGED = 1013,
 };
+
+/* A key's `length` when it's posted without characters: the server gives it those of the keyboard's
+   layout, as it does the keys of the keyboard itself (which types a dead key as no character). */
+#define FWS_KEY_BY_LAYOUT 0xFFFFFFFFu
 
 /* A drag message's phase (FWS_EVENT_DRAG's key_code). */
 enum { FWS_DRAG_ENTER = 1, FWS_DRAG_UPDATE = 2, FWS_DRAG_EXIT = 3, FWS_DRAG_DROP = 4, FWS_DRAG_END = 5 };
@@ -363,6 +370,7 @@ typedef struct {
     int32_t active_pid;       /* the active app, or 0 */
     uint32_t flags;           /* FWS_INPUT_* */
     FWSInstruments instruments; /* the Instrument Bar's ends of the menu bar; 0 without one */
+    char key_layout[64];      /* the keyboard layout's identifier (com.apple.keylayout.US) */
 } FWSInputState;
 
 /* The viewer backend's stream (TCP): frames out, input in. */

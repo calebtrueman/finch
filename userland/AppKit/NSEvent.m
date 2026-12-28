@@ -649,7 +649,8 @@ FinchEventFromServer(const FWSEvent *e, NSWindow *window)
         NSUInteger un = 0;
         while (un < 8 && e->unmodified[un])
             un++;
-        NSString *unmod = e->length ? [NSString stringWithCharacters:e->unmodified length:MIN(un, e->length)] : @"";
+        /* (a dead key has no characters, but the ones without its modifiers) */
+        NSString *unmod = [NSString stringWithCharacters:e->unmodified length:e->length ? MIN(un, e->length) : un];
         if (type == NSEventTypeFlagsChanged)
             chars = unmod = @"";
         ev = [NSEvent keyEventWithType:type location:loc modifierFlags:flags timestamp:e->timestamp

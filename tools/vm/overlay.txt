@@ -171,6 +171,8 @@ build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-appkit-secure-window-test /usr/local/bin/finch-appkit-secure-window-test
 userland/tests/appkit-secure-window-test.expected /usr/local/share/finch/appkit-secure-window-test.expected
+build/userland/finch-appkit-keyboard-window-test /usr/local/bin/finch-appkit-keyboard-window-test
+userland/tests/appkit-keyboard-window-test.expected /usr/local/share/finch/appkit-keyboard-window-test.expected
 build/userland/finch-loginwindow-test /usr/local/bin/finch-loginwindow-test
 userland/tests/loginwindow-test.expected /usr/local/share/finch/loginwindow-test.expected
 build/userland/finch-ws-session-test /usr/local/bin/finch-ws-session-test
@@ -362,6 +364,7 @@ build/userland/finch-coreimage-test /usr/local/bin/finch-coreimage-test
 build/userland/finch-coreimage-filters-test /usr/local/bin/finch-coreimage-filters-test
 build/userland/finch-cgevent-test /usr/local/bin/finch-cgevent-test
 build/userland/finch-keylayout-test /usr/local/bin/finch-keylayout-test
+build/userland/finch-keylayouts-test /usr/local/bin/finch-keylayouts-test
 build/userland/finch-appkit-statusbar-test /usr/local/bin/finch-appkit-statusbar-test
 build/userland/finch-contacts-test /usr/local/bin/finch-contacts-test
 build/userland/finch-contacts-search-links-test /usr/local/bin/finch-contacts-search-links-test

@@ -52,4 +52,9 @@ void FinchApplicationActivate(void);
 /* Quartz's modifier flags as Carbon's. */
 UInt32 FinchCarbonModifiers(CGEventFlags flags);
 
+/* The keyboard layout the session types with (TextInputSources.c), and one as 'uchr' data (TSM.c). */
+#include "../KeyLayouts/KeyLayouts.h"
+const FinchKeyLayout *FinchCurrentKeyLayout(void) __attribute__((visibility("hidden")));
+CFDataRef FinchCopyKeyLayoutData(const FinchKeyLayout *layout) __attribute__((visibility("hidden")));
+
 #endif
