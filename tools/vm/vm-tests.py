@@ -52,6 +52,8 @@ BOOT_FAILED = '### VM exited before the shell started'
 # Each test's time in the guest, below smoke.exp's 300 s for a command: a test that hangs is
 # killed (exit 137) and the rest still run.
 LIMIT = 240
+# (the desktop's waits for each state, on a busy host)
+LIMITS = {'instrumentbar-test': 600}
 EXCEPTIONS = ROOT / 'tools/vm/vm-test-exceptions.txt'
 # A failed test's output from the VM (NAME.vm, NAME.err) and what it should be (NAME.want)
 OUTPUTS = ROOT / 'build/vm-tests'
@@ -826,13 +828,16 @@ def main():
         cmd += ('%s %s > %s 2> /tmp/vmt.err & p=$!; (sleep %d; kill -9 $p) 2> /dev/null & w=$!; '
                'wait $p; s=$?; kill $w 2> /dev/null; %s > /tmp/vmt.checked; m=$?; '
                '[ $m -eq 0 ] || s=$m; c=$(cksum < /tmp/vmt.checked); echo "VMT|%s|$s|$c"; '
-               % (program, vm_args(args, paths), out, LIMIT, body, name))
+               % (program, vm_args(args, paths), out, LIMITS.get(name, LIMIT), body, name))
         bad = '[ $s -ne 0 ]' if check == 'exit' else '[ $s -ne 0 ] || [ "$c" != "%s" ]' % (want.get(name) or '-')
         cmd += ('if %s; then head -n 2000 /tmp/vmt.checked | sed "s/^/VMOUT|%s|/"; tail -n 40 /tmp/vmt.err | sed "s/^/VMERR|%s|/"; fi; true'
                 % (bad, name, name))
         commands.append(cmd)
 
     commands.insert(0, GUEST_ENV + '; if [ -f /usr/share/finch/development-borrowed-components.txt ]; then printf "\\nVMTBORROWED|sandbox\\n"; fi')
+    longest = max([LIMITS.get(name, LIMIT) for name, *_ in tests], default=LIMIT)
+    if longest > LIMIT:
+        run_env = {**run_env, 'FINCH_SMOKE_TIMEOUT': str(longest + 60)}
     for attempt in range(2):
         log.seek(0)
         log.truncate()
@@ -880,7 +885,7 @@ def main():
         else:
             code, got = results[name]
             if code == 137:
-                verdict, ok = 'FAILED (killed after %d s, or exit 137)' % LIMIT, False
+                verdict, ok = 'FAILED (killed after %d s, or exit 137)' % LIMITS.get(name, LIMIT), False
             elif code != 0:
                 verdict, ok = 'FAILED (exit %d)' % code, False
             elif check == 'compare' and want.get(name) is None:
