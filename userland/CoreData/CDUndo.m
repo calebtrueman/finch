@@ -109,6 +109,8 @@ static void CDPutBack(NSManagedObjectContext *context, NSManagedObject *object) 
     CDSet(object, @"context", [NSValue valueWithNonretainedObject:context]);
     CDSet(object, @"deleted", [NSNumber numberWithBool:NO]);
     if (CDGet(object, @"deletionSaved")) { // its row is gone: a new object with the same values
+        CDSet(object, @"values", [[CDGet(object, @"deletionSaved") mutableCopy] autorelease]);
+        CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
         CDSet(object, @"deletionSaved", nil);
         CDSet(object, @"committedValues", nil);
         CDSet(object, @"objectID", CDMakeObjectID(object.entity, nil, 0, YES));

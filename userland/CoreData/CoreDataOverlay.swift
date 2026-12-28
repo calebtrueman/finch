@@ -75,7 +75,7 @@ private func _finchSetWillMigrateHandler(
 
 @available(macOS 12.0, *)
 extension NSPersistentStore {
-    @frozen public struct StoreType: RawRepresentable, Hashable {
+    public struct StoreType: RawRepresentable, Hashable {
         public var rawValue: String
 
         public init(rawValue: String) {
@@ -149,7 +149,7 @@ extension CocoaError.Code {
 
 @available(macOS 12.0, *)
 extension NSManagedObjectContext {
-    @frozen public enum ScheduledTaskType: Hashable {
+    public enum ScheduledTaskType: Hashable {
         case immediate
         case enqueued
     }

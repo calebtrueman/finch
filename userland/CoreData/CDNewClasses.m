@@ -38,12 +38,16 @@
 }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
-    if (self) self.derivationExpression = [coder decodeObjectForKey:@"NSDerivationExpression"];
+    if (self) {
+        self.derivationExpression = CDDecode(coder, @"NSDerivationExpression");
+        CDSet(self, @"filteringPredicate", CDDecode(coder, @"NSFilteringPredicate"));
+    }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     [coder encodeObject:self.derivationExpression forKey:@"NSDerivationExpression"];
+    [coder encodeObject:CDGet(self, @"filteringPredicate") forKey:@"NSFilteringPredicate"];
 }
 @end
 
@@ -95,12 +99,12 @@ static void CDFlattenElements(NSArray *elements, NSMutableArray *into) {
 }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
-    if (self) self.elements = [coder decodeObjectForKey:@"NSCompositeElements"];
+    if (self) self.elements = CDDecode(coder, @"NSCompositeElements");
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
-    [coder encodeObject:self.elements forKey:@"NSCompositeElements"];
+    [coder encodeObject:[NSMutableArray arrayWithArray:self.elements] forKey:@"NSCompositeElements"];
 }
 @end
 
@@ -146,8 +150,8 @@ static void CDFlattenElements(NSArray *elements, NSMutableArray *into) {
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self initWithExpressionType:NSFetchRequestExpressionType];
     if (self) {
-        CDSet(self, @"request", [coder decodeObjectForKey:@"NSFRExpression"]);
-        CDSet(self, @"context", [coder decodeObjectForKey:@"NSMOCExpression"]);
+        CDSet(self, @"request", CDDecode(coder, @"NSFRExpression"));
+        CDSet(self, @"context", CDDecode(coder, @"NSMOCExpression"));
         CDSet(self, @"countOnly", [NSNumber numberWithBool:[coder decodeBoolForKey:@"NSCountOnlyFlag"]]);
     }
     return self;

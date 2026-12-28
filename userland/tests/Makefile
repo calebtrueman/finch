@@ -270,6 +270,22 @@ $(OUT)/finch-coredata-entities-test: coredata-entities-test.swift
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $< -framework CoreData
 	codesign -f -s - -i org.finch.test.coredata-entities $@
 
+# SQLite stores with every kind of property and history, read by the other CoreData; conflicts.
+all: $(OUT)/finch-coredata-sqlite-test $(OUT)/finch-coredata-conflicts-test
+$(OUT)/finch-coredata-sqlite-test: coredata-sqlite-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreData -framework Foundation -lsqlite3
+
+$(OUT)/finch-coredata-conflicts-test: coredata-conflicts-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreData -framework Foundation
+
+all: $(OUT)/finch-coredata-overlay-test
+$(OUT)/finch-coredata-overlay-test: coredata-overlay-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -module-name overlaytest -o $@ $< -framework CoreData
+	codesign -f -s - -i org.finch.test.coredata-overlay $@
+
 # Compiled-model loading, fetches and SQLite stores shared with Apple's CoreData.
 $(OUT)/finch-coredata-test: coredata-test.swift $(OUT)/CoreDataTest.momd
 	@mkdir -p $(OUT)

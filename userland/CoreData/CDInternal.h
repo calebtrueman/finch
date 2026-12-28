@@ -18,14 +18,22 @@ static inline NSMutableDictionary *CDState(id object) {
 }
 
 static inline id CDGet(id object, NSString *key) {
+    if (!object) return nil;
     id value = [CDState(object) objectForKey:key];
     return value == [NSNull null] ? nil : value;
 }
 
 static inline void CDSet(id object, NSString *key, id value) {
+    if (!object) return;
     if (value) [CDState(object) setObject:value forKey:key];
     else [CDState(object) removeObjectForKey:key];
 }
+
+/* What a model's archive has under a key: any of the classes that models are made of. */
+id CDDecode(NSCoder *coder, NSString *key);
+
+/* A dictionary that keeps the order of its keys. */
+NSDictionary *CDKnownKeys(NSArray *keys, NSArray *values);
 
 static inline NSError *CDError(NSInteger code, NSString *description) {
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code

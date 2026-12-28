@@ -135,24 +135,56 @@
     copy.affectedStores = self.affectedStores;
     return copy;
 }
++ (BOOL)supportsSecureCoding { return YES; }
 - (id)initWithCoder:(NSCoder *)coder {
-    self = [self initWithEntityName:[coder decodeObjectForKey:@"NSEntityName"]];
+    id entity = CDDecode(coder, @"NSEntity");
+    self = [entity isKindOfClass:[NSString class]] ? [self initWithEntityName:entity] : [self init];
     if (self) {
-        self.predicate = [coder decodeObjectForKey:@"NSPredicate"];
-        self.sortDescriptors = [coder decodeObjectForKey:@"NSSortDescriptors"];
+        if ([entity isKindOfClass:[NSEntityDescription class]]) self.entity = entity;
+        self.predicate = CDDecode(coder, @"NSPredicate");
+        self.sortDescriptors = CDDecode(coder, @"NSSortDescriptors");
         self.fetchLimit = (NSUInteger)[coder decodeIntegerForKey:@"NSFetchLimit"];
-        self.resultType = (NSFetchRequestResultType)[coder decodeIntegerForKey:@"NSFetchRequestResultType"];
-        self.includesSubentities = [coder decodeBoolForKey:@"NSIncludesSubentities"];
+        self.fetchOffset = (NSUInteger)[coder decodeIntegerForKey:@"NSFetchOffset"];
+        self.fetchBatchSize = (NSUInteger)[coder decodeIntegerForKey:@"NSBatchSize"];
+        self.resultType = (NSFetchRequestResultType)[coder decodeIntegerForKey:@"NSResultType"];
+        self.relationshipKeyPathsForPrefetching = CDDecode(coder, @"NSRelationshipKeyPathsForPrefetching");
+        NSArray *properties = CDDecode(coder, @"NSValuesToFetch"), *groups = CDDecode(coder, @"NSValuesToGroupBy");
+        if (properties) self.propertiesToFetch = properties;
+        if (groups) self.propertiesToGroupBy = groups;
+        self.havingPredicate = CDDecode(coder, @"NSHavingPredicate");
+        [self.predicate allowEvaluation];
+        [self.havingPredicate allowEvaluation];
+        if ([coder decodeBoolForKey:@"NSHasFetchRequestFlags"]) {
+            int flags = [coder decodeIntForKey:@"NSFetchRequestFlags"];
+            self.returnsDistinctResults = (flags & 1) != 0;
+            self.includesSubentities = (flags & 2) != 0;
+            self.includesPropertyValues = (flags & 4) != 0;
+            self.returnsObjectsAsFaults = (flags & 8) != 0;
+            self.includesPendingChanges = (flags & 16) != 0;
+            self.shouldRefreshRefetchedObjects = (flags & 32) != 0;
+        }
     }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeObject:self.entityName forKey:@"NSEntityName"];
+    id entity = CDGet(self, @"entity") ?: self.entityName;
+    [coder encodeObject:entity forKey:@"NSEntity"];
     [coder encodeObject:self.predicate forKey:@"NSPredicate"];
     [coder encodeObject:self.sortDescriptors forKey:@"NSSortDescriptors"];
     [coder encodeInteger:self.fetchLimit forKey:@"NSFetchLimit"];
-    [coder encodeInteger:self.resultType forKey:@"NSFetchRequestResultType"];
-    [coder encodeBool:self.includesSubentities forKey:@"NSIncludesSubentities"];
+    [coder encodeInteger:self.fetchOffset forKey:@"NSFetchOffset"];
+    [coder encodeInteger:self.fetchBatchSize forKey:@"NSBatchSize"];
+    [coder encodeInteger:self.resultType forKey:@"NSResultType"];
+    [coder encodeInteger:0 forKey:@"NSAllocationType"];
+    [coder encodeObject:self.relationshipKeyPathsForPrefetching forKey:@"NSRelationshipKeyPathsForPrefetching"];
+    [coder encodeObject:self.propertiesToFetch forKey:@"NSValuesToFetch"];
+    [coder encodeObject:self.propertiesToGroupBy forKey:@"NSValuesToGroupBy"];
+    [coder encodeObject:self.havingPredicate forKey:@"NSHavingPredicate"];
+    [coder encodeBool:YES forKey:@"NSHasFetchRequestFlags"];
+    /* results that aren't objects can't be faults or have what isn't saved */
+    BOOL objects = self.resultType == NSManagedObjectResultType, dictionaries = self.resultType == NSDictionaryResultType;
+    [coder encodeInt:(self.returnsDistinctResults ? 1 : 0) | (self.includesSubentities ? 2 : 0) | (self.includesPropertyValues && (objects || dictionaries) ? 4 : 0) |
+        (self.returnsObjectsAsFaults ? 8 : 0) | (self.includesPendingChanges && !dictionaries ? 16 : 0) | (self.shouldRefreshRefetchedObjects ? 32 : 0) forKey:@"NSFetchRequestFlags"];
 }
 @end
 

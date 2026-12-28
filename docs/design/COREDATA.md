@@ -52,7 +52,6 @@ The CloudKit container keeps its stores local, as Core Data does without an
 iCloud account: record lookups return nothing and event requests return no
 events.
 
-The store format covers the `Z_METADATA`, `Z_PRIMARYKEY`, and entity tables.
 Comparison tests (`coredata-test`, `coredata-stores-test`,
 `coredata-classes-test`, `coredata-migration-test`, `coredata-hash-test`) prove these paths match
 macOS; they do not prove every CoreData option or every store schema used by
@@ -91,11 +90,6 @@ store's objects to a new store of any file type; contexts follow it through the
 coordinator's stores-changed notification, keeping their unsaved changes
 (`persistent-document-test`).
 
-Several parts remain unsupported. Migrations that change an attribute's type,
-many-to-many relationship storage, persistent history, CloudKit mirroring,
-and Core Spotlight indexing return an error or report that they are
-unavailable.
-
 Build the dependency and framework with:
 
 ```sh
@@ -120,3 +114,53 @@ delegate, with Apple's. The controller fetches again at each change of its conte
 difference, so the order of moves and updates may differ from Apple's; there are no caches.
 A request's limit and offset are for the first fetch only, as on macOS: afterwards what changes
 and matches joins the objects, wherever it falls.
+
+## 2026-12-28, the SQLite store, history and conflicts
+
+The SQLite store is laid out as macOS's is, so each system opens the other's stores with everything
+in them (`coredata-sqlite-test` writes one with every kind of property on both and reads it on both).
+
+- `CDSQLiteMap.m` turns a model into tables: an entity and its subentities share one, columns are
+  named and ordered as Apple's are, a to-one relationship to an entity with subentities has a column
+  for the entity, ordered relationships have a `Z_FOK_` column with places from 2048 in steps of
+  1024, many-to-many relationships have a `Z_<n><NAME>` table (one that is its own inverse has a row
+  for each end), and composites have a column for each element. A to-many relationship without an
+  inverse has its column in the other entity's table, so its targets count as changed too.
+- `CDSQLiteStore.m` reads and writes rows, keeps long data in `.<store>_SUPPORT/_EXTERNAL_DATA` from
+  128 KiB, and settles unique values by the context's merge policy.
+- `CDSQLiteSchema.m` makes and migrates the tables, takes over stores earlier versions of Finch
+  wrote, and keeps the model in the store (`Z_MODELCACHE`), where
+  `cachedModelForPersistentStoreAtURL:` finds it.
+- `CDHistory.m` keeps the persistent history: transactions, changes with their properties and
+  tombstones, requests by token, date, transaction or predicate, deletion, expired tokens (134301)
+  and the remote-change notice.
+
+A save looks at the version of each row it changes or deletes. When another context or process has
+changed or deleted the row since, the merge policy settles it, or the save fails with
+`NSManagedObjectMergeError` and its conflicts. Merging another context's save and refreshing with
+changes kept read the row again, with its version. After a saved deletion the object has left its
+context (`coredata-conflicts-test` has these under every policy).
+
+Models archive in Apple's format in both directions. A subentity has its own copies of what it
+inherits. `CoreDataErrors_Generated.swift` is written from the SDK by `tools/gen-coredata-errors.py`;
+`coredata-overlay-test` checks every code, the overlay's types and calls, and history requests.
+The overlay's types are resilient where Apple's are: a frozen one is passed another way, and an app
+that used it would crash.
+
+Open:
+
+- The table of a many-to-many relationship is named after one of its sides, and its bit in a
+  history change has a place, both by an order of Apple's that isn't known. Finch reads the names in
+  a store that is there and uses its own order in a new one. The objects are right either way, but
+  which many-to-many relationship of several a change in the *other* system's history names can be
+  wrong.
+- The target of a to-one relationship without an inverse isn't counted as changed.
+- A model in use can still be changed: macOS raises "Can't modify an immutable model."
+- A fetch reads the objects it finds again unless they have changes; on macOS those already read
+  keep their values until they are refreshed.
+- A conflict with another process is told with the store's values as the cached ones; macOS has the
+  coordinator's as well.
+- `NSStoreModelVersionHashesDigest` isn't in the metadata, the deprecated `indexed` makes no index
+  description, and archived `NSKeyPathExpression`s lack a superclass in their list.
+- Spotlight indexing and CloudKit mirroring, and the private classes for them and for stores over
+  XPC, are missing.

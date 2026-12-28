@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-#import "CDInternal.h"
+#import "CDSQLiteStore.h"
 
 void CDPerformBlock(NSManagedObjectContext *context, void (^block)(void)) {
     [context performBlock:block];
@@ -7,6 +7,14 @@ void CDPerformBlock(NSManagedObjectContext *context, void (^block)(void)) {
 
 void CDPerformBlockAndWait(NSManagedObjectContext *context, void (^block)(void)) {
     [context performBlockAndWait:block];
+}
+
+void CDCoordinatorPerformBlock(NSPersistentStoreCoordinator *coordinator, void (^block)(void)) {
+    [coordinator performBlock:block];
+}
+
+void CDCoordinatorPerformBlockAndWait(NSPersistentStoreCoordinator *coordinator, void (^block)(void)) {
+    [coordinator performBlockAndWait:block];
 }
 
 NSError *CDCountForFetchRequest(NSManagedObjectContext *context, NSFetchRequest *request, NSUInteger *result) {
@@ -142,43 +150,14 @@ NSError *CDDestroyPersistentStore(NSPersistentStoreCoordinator *coordinator, NSU
            [self resolveConstraintConflicts:constraints error:error];
 }
 - (BOOL)resolveOptimisticLockingVersionConflicts:(NSArray<NSMergeConflict *> *)conflicts error:(NSError **)error {
-    if (self.mergeType == NSErrorMergePolicyType && conflicts.count)
-        return CDReturnError(error, CDError(134050, @"The save conflicted with a newer version in the store."));
-    for (NSMergeConflict *conflict in conflicts) {
-        NSManagedObject *object = conflict.sourceObject;
-        if (!object) continue;
-        NSDictionary *memory = conflict.objectSnapshot ?: [NSDictionary dictionary];
-        NSDictionary *base = conflict.cachedSnapshot ?: [NSDictionary dictionary];
-        NSDictionary *store = conflict.persistedSnapshot ?: base;
-        NSMutableDictionary *merged = [NSMutableDictionary dictionaryWithDictionary:memory];
-        if (self.mergeType == NSRollbackMergePolicyType) [merged setDictionary:store];
-        else if (self.mergeType == NSOverwriteMergePolicyType) { /* Keep the entire in-memory snapshot. */ }
-        else {
-            NSMutableSet *keys = [NSMutableSet setWithArray:[base allKeys]];
-            [keys addObjectsFromArray:[store allKeys]];
-            [keys addObjectsFromArray:[memory allKeys]];
-            for (NSString *key in keys) {
-                id before = [base objectForKey:key] ?: [NSNull null];
-                id database = [store objectForKey:key] ?: [NSNull null];
-                id current = [memory objectForKey:key] ?: [NSNull null];
-                BOOL memoryChanged = ![current isEqual:before];
-                BOOL storeChanged = ![database isEqual:before];
-                if (self.mergeType == NSMergeByPropertyStoreTrumpMergePolicyType && storeChanged) {
-                    if (database == [NSNull null]) [merged removeObjectForKey:key]; else merged[key] = database;
-                } else if (!memoryChanged && storeChanged) {
-                    if (database == [NSNull null]) [merged removeObjectForKey:key]; else merged[key] = database;
-                }
-            }
-        }
-        CDSet(object, @"committedValues", [store mutableCopy]);
-        for (NSString *key in object.entity.propertiesByName) {
-            id value = [merged objectForKey:key];
-            CDObjectSetValue(object, value == [NSNull null] ? nil : value, key, NO);
-        }
-        [CDGet(object, @"changedValues") removeAllObjects];
-        NSManagedObjectContext *context = object.managedObjectContext;
-        if (object.isUpdated) [CDGet(context, @"updatedObjects") addObject:object];
+    if (!conflicts.count) return YES;
+    if (self.mergeType == NSErrorMergePolicyType) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectMergeError
+                                            userInfo:@{ NSPersistentStoreSaveConflictsErrorKey : conflicts, @"NSExceptionOmitCallstacks" : @YES }];
+        return NO;
     }
+    for (NSMergeConflict *conflict in conflicts)
+        CDResolveVersion(conflict.sourceObject, self.mergeType, conflict.persistedSnapshot ?: conflict.cachedSnapshot, conflict.newVersionNumber);
     return YES;
 }
 - (BOOL)resolveConstraintConflicts:(NSArray<NSConstraintConflict *> *)conflicts error:(NSError **)error {
@@ -406,9 +385,8 @@ static NSExpression *CDSourceFetchExpression(NSString *entityName) {
     }
 
     sqlite3 *source = NULL, *destination = NULL;
-    if (sqlite3_open_v2([sourceURL fileSystemRepresentation], &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+    if (!(source = CDOpenForReading([sourceURL path]))) {
         NSError *failure = CDError(134030, @"The source SQLite store could not be opened.");
-        if (source) sqlite3_close(source);
         return CDReturnError(error, failure);
     }
     if (sqlite3_open_v2([destinationURL fileSystemRepresentation], &destination, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
@@ -671,20 +649,27 @@ void CDSetDidMigrateHandler(NSCustomMigrationStage *stage, CDMigrationStageHandl
 @end
 
 @implementation NSPersistentHistoryChange
-+ (NSEntityDescription *)entityDescriptionWithContext:(NSManagedObjectContext *)context { (void)context; return nil; }
++ (NSEntityDescription *)entityDescriptionWithContext:(NSManagedObjectContext *)context { return context ? CDHistoryEntity(YES) : nil; }
 + (NSEntityDescription *)entityDescription { return nil; }
 + (NSFetchRequest *)fetchRequest { return nil; }
 - (int64_t)changeID { return [CDGet(self, @"changeID") longLongValue]; }
 - (NSManagedObjectID *)changedObjectID { return CDGet(self, @"changedObjectID"); }
 - (NSPersistentHistoryChangeType)changeType { return [CDGet(self, @"changeType") integerValue]; }
 - (NSDictionary *)tombstone { return CDGet(self, @"tombstone"); }
-- (NSPersistentHistoryTransaction *)transaction { return CDGet(self, @"transaction"); }
+- (NSPersistentHistoryTransaction *)transaction { return [CDGet(self, @"transaction") nonretainedObjectValue]; }
 - (NSSet *)updatedProperties { return CDGet(self, @"updatedProperties"); }
+- (NSString *)description {
+    static NSString * const kinds[3] = { @"Insert", @"Update", @"Delete" };
+    NSMutableArray *names = self.updatedProperties ? [NSMutableArray array] : nil;
+    for (NSPropertyDescription *property in self.updatedProperties) [names addObject:property.name];
+    return [NSString stringWithFormat:@"<NSPersistentHistoryChange: %lld %@ %@ %lld %@ %@>", (long long)self.changeID, self.changedObjectID,
+            kinds[MIN(self.changeType, 2)], (long long)self.transaction.transactionNumber, names ? [names componentsJoinedByString:@", "] : @"(null)", self.tombstone];
+}
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
 @end
 
 @implementation NSPersistentHistoryTransaction
-+ (NSEntityDescription *)entityDescriptionWithContext:(NSManagedObjectContext *)context { (void)context; return nil; }
++ (NSEntityDescription *)entityDescriptionWithContext:(NSManagedObjectContext *)context { return context ? CDHistoryEntity(NO) : nil; }
 + (NSEntityDescription *)entityDescription { return nil; }
 + (NSFetchRequest *)fetchRequest { return nil; }
 - (NSDate *)timestamp { return CDGet(self, @"timestamp") ?: [NSDate dateWithTimeIntervalSince1970:0]; }
@@ -697,11 +682,18 @@ void CDSetDidMigrateHandler(NSCustomMigrationStage *stage, CDMigrationStageHandl
 - (NSString *)author { return CDGet(self, @"author"); }
 - (NSPersistentHistoryToken *)token { return CDGet(self, @"token") ?: [[[NSPersistentHistoryToken alloc] init] autorelease]; }
 - (NSNotification *)objectIDNotification {
-    NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
-                          [NSSet set], NSInsertedObjectsKey,
-                          [NSSet set], NSUpdatedObjectsKey,
-                          [NSSet set], NSDeletedObjectsKey, nil];
-    return [NSNotification notificationWithName:NSManagedObjectContextDidSaveObjectIDsNotification object:self userInfo:info];
+    NSString *keys[3] = { NSInsertedObjectIDsKey, NSUpdatedObjectIDsKey, NSDeletedObjectIDsKey };
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    for (NSPersistentHistoryChange *change in self.changes) {
+        NSString *key = keys[MIN(change.changeType, 2)];
+        if (![info objectForKey:key]) [info setObject:[NSMutableSet set] forKey:key];
+        [[info objectForKey:key] addObject:change.changedObjectID];
+    }
+    return [NSNotification notificationWithName:NSManagedObjectContextDidSaveObjectIDsNotification object:nil userInfo:info];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<NSPersistentHistoryTransaction: %lld, %@, %@, %@, %@, %@, %@>", (long long)self.transactionNumber, self.timestamp,
+            self.bundleID, self.processID, self.contextName, self.author, self.changes];
 }
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
 @end

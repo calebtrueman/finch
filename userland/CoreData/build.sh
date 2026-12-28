@@ -19,10 +19,17 @@ done
 FINCH_OBJC_FLAGS="-Wno-deprecated-declarations" \
     "${FINCH_ROOT}/tools/build-swift-framework.sh" CoreData 1526 \
     "${HERE}/CoreDataOverlay.swift" \
+    "${HERE}/CoreDataOverlayMore.swift" \
+    "${HERE}/CoreDataErrors_Generated.swift" \
     "${HERE}/CDConstants.m" \
     "${HERE}/CDModel.m" \
     "${HERE}/CDRequest.m" \
     "${HERE}/CDStore.m" \
+    "${HERE}/CDKnownKeys.m" \
+    "${HERE}/CDSQLiteMap.m" \
+    "${HERE}/CDSQLiteSchema.m" \
+    "${HERE}/CDSQLiteStore.m" \
+    "${HERE}/CDHistory.m" \
     "${HERE}/CDCustomStore.m" \
     "${HERE}/CDMigration.m" \
     "${HERE}/CDNewClasses.m" \
@@ -33,4 +40,4 @@ FINCH_OBJC_FLAGS="-Wno-deprecated-declarations" \
     "${HERE}/CDContainer.m" \
     "${HERE}/CDFetchedResultsController.m" \
     "${HERE}/CDExtensions.m" \
-    -- -framework Foundation -framework CoreFoundation -framework Combine "${SQLITE}"
+    -- -framework Foundation -framework CoreFoundation -framework Combine "${SQLITE}" "${ROOT}/usr/lib/libz.1.dylib"

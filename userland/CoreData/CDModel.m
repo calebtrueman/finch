@@ -15,6 +15,17 @@ static NSData *CDDigestData(CC_SHA256_CTX *context) {
     return [NSData dataWithBytes:digest length:sizeof(digest)];
 }
 
+id CDDecode(NSCoder *coder, NSString *key) {
+    static NSSet *classes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        classes = [[NSSet alloc] initWithObjects:[NSManagedObjectModel class], [NSEntityDescription class], [NSPropertyDescription class], [NSFetchIndexDescription class],
+                   [NSFetchIndexElementDescription class], [NSFetchRequest class], [NSDictionary class], [NSArray class], [NSSet class], [NSString class], [NSNumber class],
+                   [NSDate class], [NSData class], [NSUUID class], [NSURL class], [NSNull class], [NSPredicate class], [NSExpression class], [NSSortDescriptor class], nil];
+    });
+    return coder.requiresSecureCoding ? [coder decodeObjectOfClasses:classes forKey:key] : [coder decodeObjectForKey:key];
+}
+
 static NSInteger CDCompareNames(id a, id b, void *context) {
     (void)context;
     return [[a name] compare:[b name]];
@@ -40,7 +51,10 @@ static NSURL *CDResolveModelURL(NSURL *url) {
     return url;
 }
 
+static BOOL CDSame(id a, id b) { return a == b || [a isEqual:b]; }
+
 @implementation NSPropertyDescription
++ (BOOL)supportsSecureCoding { return YES; }
 
 - (NSString *)name { return CDGet(self, @"name"); }
 - (void)setName:(NSString *)name { CDSet(self, @"name", [name copy]); }
@@ -79,7 +93,6 @@ static NSURL *CDResolveModelURL(NSURL *url) {
     CDDigestString(&context, self.versionHashModifier);
     return CDDigestData(&context);
 }
-static BOOL CDSame(id a, id b) { return a == b || [a isEqual:b]; }
 static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (NSString *)description {
     return [NSString stringWithFormat:@"(<%@: %p>), name %@, isOptional %d, isTransient %d, entity %@, renamingIdentifier %@, validation predicates %@, warnings %@, versionHashModifier %@\n userInfo %@",
@@ -113,31 +126,49 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self init];
     if (self) {
-        [self setName:[coder decodeObjectForKey:@"NSPropertyName"] ?: [coder decodeObjectForKey:@"NSName"]];
+        [self setName:CDDecode(coder, @"NSPropertyName") ?: CDDecode(coder, @"NSName")];
         [self setOptional:[coder decodeBoolForKey:@"NSIsOptional"]];
         [self setTransient:[coder decodeBoolForKey:@"NSIsTransient"]];
         [self setIndexed:[coder decodeBoolForKey:@"NSIsIndexed"]];
-        [self setIndexedBySpotlight:[coder decodeBoolForKey:@"NSIsIndexedBySpotlight"]];
-        [self setUserInfo:[coder decodeObjectForKey:@"NSUserInfo"]];
-        [self setRenamingIdentifier:[coder decodeObjectForKey:@"NSRenamingIdentifier"]];
-        [self setVersionHashModifier:[coder decodeObjectForKey:@"NSVersionHashModifier"]];
+        [self setIndexedBySpotlight:[coder decodeBoolForKey:@"NSIndexedBySpotlight"]];
+        [self setStoredInExternalRecord:[coder decodeBoolForKey:@"NSStoredInExternalRecord"]];
+        [self setUserInfo:CDDecode(coder, @"NSUserInfo")];
+        [self setRenamingIdentifier:CDDecode(coder, @"NSRenamingIdentifier")];
+        [self setVersionHashModifier:CDDecode(coder, @"NSVersionHashModifier")];
+        NSArray *predicates = CDDecode(coder, @"NSValidationPredicates"), *warnings = CDDecode(coder, @"NSValidationWarnings");
+        for (NSPredicate *predicate in predicates) [predicate allowEvaluation];
+        if (predicates.count && predicates.count == warnings.count) [self setValidationPredicates:predicates withValidationWarnings:warnings];
     }
     return self;
 }
+/* What there is to read is told ahead, a bit for each. */
 - (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeObject:self.name forKey:@"NSPropertyName"];
-    [coder encodeBool:self.optional forKey:@"NSIsOptional"];
-    [coder encodeBool:self.transient forKey:@"NSIsTransient"];
-    [coder encodeObject:self.userInfo forKey:@"NSUserInfo"];
+    BOOL ordered = [self isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)self isOrdered];
+    BOOL encrypted = [self isKindOfClass:[NSAttributeDescription class]] && [(NSAttributeDescription *)self allowsCloudEncryption];
+    BOOL derived = [self isKindOfClass:[NSDerivedAttributeDescription class]];
+    struct { BOOL set; int bit; NSString *key; } flags[] = {
+        { self.optional, 0x2, @"NSIsOptional" }, { derived, 0x4, @"NSIsReadOnly" }, { self.transient, 0x8, @"NSIsTransient" },
+        { self.indexedBySpotlight, 0x100, @"NSIndexedBySpotlight" }, { self.storedInExternalRecord, 0x200, @"NSStoredInExternalRecord" },
+        { ordered, 0x400, @"NSIsOrdered" }, { encrypted, 0x800, @"NSAllowsCloudEncryption" } };
+    int bits = 1;
+    for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++)
+        if (flags[i].set) { bits |= flags[i].bit; [coder encodeBool:YES forKey:flags[i].key]; }
+    if (self.indexed) [coder encodeBool:YES forKey:@"NSIsIndexed"];
     [coder encodeObject:self.renamingIdentifier forKey:@"NSRenamingIdentifier"];
-    [coder encodeObject:self.versionHashModifier forKey:@"NSVersionHashModifier"];
+    [coder encodeObject:self.name forKey:@"NSPropertyName"];
+    [coder encodeConditionalObject:self.entity forKey:@"NSEntity"];
+    if (self.validationPredicates.count) [coder encodeObject:self.validationPredicates forKey:@"NSValidationPredicates"]; else bits |= 0x10;
+    if (self.validationWarnings.count) [coder encodeObject:self.validationWarnings forKey:@"NSValidationWarnings"]; else bits |= 0x20;
+    if (self.userInfo.count) [coder encodeObject:self.userInfo forKey:@"NSUserInfo"]; else bits |= 0x40;
+    if (self.versionHashModifier) [coder encodeObject:self.versionHashModifier forKey:@"NSVersionHashModifier"]; else bits |= 0x80;
+    [coder encodeInt:bits forKey:@"_P"];
 }
 @end
 
 @implementation NSAttributeDescription
 - (NSAttributeType)attributeType { return [CDGet(self, @"attributeType") unsignedIntegerValue]; }
 - (void)setAttributeType:(NSAttributeType)value {
-    if (value == NSUndefinedAttributeType && !self.isTransient)
+    if (value == NSUndefinedAttributeType && !self.isTransient && self.attributeType != value)
         [NSException raise:NSInvalidArgumentException format:@"Can't set attribute type to undefined for non-transient attribute."];
     if (value == NSObjectIDAttributeType)
         [NSException raise:NSInvalidArgumentException format:@"'NSObjectIDAttributeType' is only supported for use with 'NSExpressionDescription'."];
@@ -209,17 +240,21 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
     if (self) {
-        [self setAttributeType:(NSAttributeType)[coder decodeIntegerForKey:@"NSAttributeType"]];
-        [self setAttributeValueClassName:[coder decodeObjectForKey:@"NSAttributeValueClassName"]];
-        [self setDefaultValue:[coder decodeObjectForKey:@"NSDefaultValue"]];
-        [self setValueTransformerName:[coder decodeObjectForKey:@"NSValueTransformerName"]];
-        [self setAllowsExternalBinaryDataStorage:[coder decodeBoolForKey:@"NSAllowsExternalBinaryDataStorage"]];
+        CDSet(self, @"attributeType", [NSNumber numberWithInteger:[coder decodeIntegerForKey:@"NSAttributeType"]]);
+        [self setAttributeValueClassName:CDDecode(coder, @"NSAttributeValueClassName")];
+        [self setDefaultValue:CDDecode(coder, @"NSDefaultValue")];
+        [self setValueTransformerName:CDDecode(coder, @"NSValueTransformerName")];
+        int flags = [coder decodeIntForKey:@"NSFlagsKey"];
+        if (flags & 4) self.allowsExternalBinaryDataStorage = YES;
+        if (flags & 16) self.preservesValueInHistoryOnDeletion = YES;
+        if ([coder decodeBoolForKey:@"NSAllowsCloudEncryption"]) self.allowsCloudEncryption = YES;
     }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     [coder encodeInteger:self.attributeType forKey:@"NSAttributeType"];
+    [coder encodeInt:(self.allowsExternalBinaryDataStorage ? 4 : 0) | (self.preservesValueInHistoryOnDeletion ? 16 : 0) forKey:@"NSFlagsKey"];
     [coder encodeObject:self.attributeValueClassName forKey:@"NSAttributeValueClassName"];
     [coder encodeObject:self.defaultValue forKey:@"NSDefaultValue"];
     [coder encodeObject:self.valueTransformerName forKey:@"NSValueTransformerName"];
@@ -249,6 +284,15 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
            self.maxCount == relationship.maxCount && self.deleteRule == relationship.deleteRule && self.isOrdered == relationship.isOrdered;
 }
 - (NSUInteger)hash { return [super hash]; }
+/* (where it leads isn't copied: the copy belongs to no model yet) */
+- (id)copyWithZone:(NSZone *)zone {
+    NSRelationshipDescription *copy = [super copyWithZone:zone];
+    copy.minCount = self.minCount;
+    copy.maxCount = self.maxCount;
+    copy.deleteRule = self.deleteRule;
+    copy.ordered = self.isOrdered;
+    return copy;
+}
 - (void)setDeleteRule:(NSDeleteRule)value { CDSet(self, @"deleteRule", [NSNumber numberWithUnsignedInteger:value]); }
 - (BOOL)isToMany { return self.maxCount == 0 || self.maxCount > 1; }
 - (BOOL)isOrdered { return [CDGet(self, @"ordered") boolValue]; }
@@ -271,14 +315,14 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
     if (self) {
-        [self setDestinationEntity:[coder decodeObjectForKey:@"NSDestinationEntity"]];
-        [self setInverseRelationship:[coder decodeObjectForKey:@"NSInverseRelationship"]];
+        [self setDestinationEntity:CDDecode(coder, @"NSDestinationEntity")];
+        [self setInverseRelationship:CDDecode(coder, @"NSInverseRelationship")];
         [self setMinCount:(NSUInteger)[coder decodeIntegerForKey:@"NSMinCount"]];
         [self setMaxCount:(NSUInteger)[coder decodeIntegerForKey:@"NSMaxCount"]];
         [self setDeleteRule:(NSDeleteRule)[coder decodeIntegerForKey:@"NSDeleteRule"]];
-        [self setOrdered:[coder decodeBoolForKey:@"NSOrdered"]];
-        CDSet(self, @"destinationName", [coder decodeObjectForKey:@"_NSDestinationEntityName"]);
-        CDSet(self, @"inverseName", [coder decodeObjectForKey:@"_NSInverseRelationshipName"]);
+        [self setOrdered:[coder decodeBoolForKey:@"NSIsOrdered"]];
+        CDSet(self, @"destinationName", CDDecode(coder, @"_NSDestinationEntityName"));
+        CDSet(self, @"inverseName", CDDecode(coder, @"_NSInverseRelationshipName"));
     }
     return self;
 }
@@ -289,7 +333,8 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
     [coder encodeInteger:self.minCount forKey:@"NSMinCount"];
     [coder encodeInteger:self.maxCount forKey:@"NSMaxCount"];
     [coder encodeInteger:self.deleteRule forKey:@"NSDeleteRule"];
-    [coder encodeBool:self.ordered forKey:@"NSOrdered"];
+    [coder encodeObject:self.destinationEntity.name forKey:@"_NSDestinationEntityName"];
+    [coder encodeObject:self.inverseRelationship.name forKey:@"_NSInverseRelationshipName"];
 }
 @end
 
@@ -309,6 +354,7 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 @end
 
 @implementation NSFetchIndexDescription
++ (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithName:(NSString *)name elements:(NSArray *)elements {
     self = [self init];
     if (self) { self.name = name; self.elements = elements ?: [NSArray array]; }
@@ -317,25 +363,43 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (NSString *)name { return CDGet(self, @"name"); }
 - (void)setName:(NSString *)value { CDSet(self, @"name", [value copy]); }
 - (NSArray *)elements { return CDGet(self, @"elements") ?: [NSArray array]; }
-- (void)setElements:(NSArray *)value { CDSet(self, @"elements", [value copy]); }
+- (void)setElements:(NSArray *)value {
+    CDSet(self, @"elements", [[value copy] autorelease]);
+    for (id element in value) CDSet(element, @"indexDescription", self);
+}
 - (NSEntityDescription *)entity { return CDGet(self, @"entity"); }
 - (NSPredicate *)partialIndexPredicate { return CDGet(self, @"partialIndexPredicate"); }
 - (void)setPartialIndexPredicate:(NSPredicate *)value { CDSet(self, @"partialIndexPredicate", [value copy]); }
 - (id)copyWithZone:(NSZone *)zone {
-    return [[[self class] allocWithZone:zone] initWithName:self.name elements:self.elements];
+    NSFetchIndexDescription *copy = [[[self class] allocWithZone:zone] initWithName:self.name elements:self.elements];
+    copy.partialIndexPredicate = self.partialIndexPredicate;
+    return copy;
 }
+- (BOOL)isEqual:(id)other {
+    return other == self || ([other isKindOfClass:[NSFetchIndexDescription class]] && CDSame(self.name, [other name]) && CDSame(self.elements, [other elements]) &&
+                             CDSame(self.partialIndexPredicate, [other partialIndexPredicate]));
+}
+- (NSUInteger)hash { return [self.name hash]; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self init];
-    if (self) { self.name = [coder decodeObjectForKey:@"NSIndexName"]; self.elements = [coder decodeObjectForKey:@"NSIndexElements"]; }
+    if (self) { 
+        self.name = CDDecode(coder, @"NSIndexName");
+        self.elements = CDDecode(coder, @"NSIndexElements");
+        self.partialIndexPredicate = CDDecode(coder, @"NSPartialIndexPredicate");
+        for (id element in self.elements) CDSet(element, @"indexDescription", self);
+    }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.name forKey:@"NSIndexName"];
     [coder encodeObject:self.elements forKey:@"NSIndexElements"];
+    [coder encodeObject:self.partialIndexPredicate forKey:@"NSPartialIndexPredicate"];
+    [coder encodeConditionalObject:self.entity forKey:@"NSEntity"];
 }
 @end
 
 @implementation NSFetchIndexElementDescription
++ (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithProperty:(NSPropertyDescription *)property collationType:(NSFetchIndexElementType)type {
     if (!property.name.length) {
         [self release];
@@ -345,8 +409,15 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
     if (self) { CDSet(self, @"property", property); self.collationType = type; }
     return self;
 }
-- (NSPropertyDescription *)property { return CDGet(self, @"property"); }
-- (NSString *)propertyName { return self.property.name ?: CDGet(self, @"propertyName"); }
+- (NSPropertyDescription *)property {
+    return CDGet(self, @"property") ?: [self.indexDescription.entity.propertiesByName objectForKey:CDGet(self, @"propertyName") ?: @""];
+}
+- (NSString *)propertyName { return [CDGet(self, @"property") name] ?: CDGet(self, @"propertyName"); }
+- (BOOL)isEqual:(id)other {
+    return other == self || ([other isKindOfClass:[NSFetchIndexElementDescription class]] && CDSame(self.propertyName, [other propertyName]) &&
+                             self.collationType == [(NSFetchIndexElementDescription *)other collationType] && self.isAscending == [other isAscending]);
+}
+- (NSUInteger)hash { return [self.propertyName hash]; }
 - (NSFetchIndexElementType)collationType { return [CDGet(self, @"collationType") unsignedIntegerValue]; }
 - (void)setCollationType:(NSFetchIndexElementType)value {
     if (value == NSFetchIndexElementTypeRTree && [self.property isKindOfClass:[NSAttributeDescription class]]) {
@@ -367,15 +438,15 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self init];
     if (self) {
-        CDSet(self, @"property", [coder decodeObjectForKey:@"NSProperty"]);
-        CDSet(self, @"propertyName", [coder decodeObjectForKey:@"NSPropertyName"]);
-        [self setCollationType:(NSFetchIndexElementType)[coder decodeIntegerForKey:@"NSFetchIndexElementType"]];
+        CDSet(self, @"property", CDDecode(coder, @"NSProperty"));
+        CDSet(self, @"propertyName", CDDecode(coder, @"NSPropertyName"));
+        CDSet(self, @"collationType", [NSNumber numberWithInteger:[coder decodeIntegerForKey:@"NSFetchIndexElementType"]]);
         [self setAscending:[coder decodeBoolForKey:@"NSAscending"]];
     }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeObject:self.property forKey:@"NSProperty"];
+    [coder encodeConditionalObject:self.indexDescription forKey:@"NSFetchIndexDescription"];
     [coder encodeObject:self.propertyName forKey:@"NSPropertyName"];
     [coder encodeInteger:self.collationType forKey:@"NSFetchIndexElementType"];
     [coder encodeBool:self.ascending forKey:@"NSAscending"];
@@ -383,6 +454,7 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 @end
 
 @implementation NSEntityDescription
++ (BOOL)supportsSecureCoding { return YES; }
 + (NSEntityDescription *)entityForName:(NSString *)name inManagedObjectContext:(NSManagedObjectContext *)context {
     NSManagedObjectContext *owner = context;
     while (owner && !owner.persistentStoreCoordinator) owner = owner.parentContext;
@@ -404,18 +476,45 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (void)setSuperentity:(NSEntityDescription *)value { CDSet(self, @"superentity", value); }
 - (NSArray *)subentities { return CDGet(self, @"subentities") ?: [NSArray array]; }
 - (void)setSubentities:(NSArray *)value {
+    for (NSEntityDescription *entity in self.subentities)
+        if (entity.superentity == self && [value indexOfObjectIdenticalTo:entity] == NSNotFound) CDSet(entity, @"superentity", nil);
     CDSet(self, @"subentities", [[value copy] autorelease]);
-    for (NSEntityDescription *entity in value) CDSet(entity, @"superentity", self);
+    for (NSEntityDescription *entity in value) { CDSet(entity, @"superentity", self); (void)entity.properties; }
 }
-// A subentity's properties are its own followed by those it inherits.
+static BOOL CDInUse(NSEntityDescription *entity) { return [CDGet(CDGet(entity, @"managedObjectModel"), @"inUse") boolValue]; }
+// A subentity's properties are its own followed by its copies of those it inherits, whose entity
+// it is. A copy is made once for each of the parent's.
 - (NSArray *)properties {
     NSArray *own = CDGet(self, @"properties") ?: [NSArray array];
     NSEntityDescription *parent = self.superentity;
     if (!parent || parent == self) return own;
+    BOOL used = CDInUse(self);
+    NSArray *kept = used ? CDGet(self, @"allProperties") : nil;
+    if (kept) return kept;
     NSMutableArray *all = [NSMutableArray arrayWithArray:own];
     NSSet *names = [NSSet setWithArray:[own valueForKey:@"name"]];
-    for (NSPropertyDescription *property in parent.properties)
-        if (![names containsObject:property.name]) [all addObject:property];
+    NSMutableDictionary *copies = CDGet(self, @"inherited");
+    if (!copies) { copies = [NSMutableDictionary dictionary]; CDSet(self, @"inherited", copies); }
+    for (NSPropertyDescription *property in parent.properties) {
+        if (!property.name || [names containsObject:property.name]) continue;
+        NSPropertyDescription *copy = [copies objectForKey:property.name];
+        if (!copy || CDGet(copy, @"copyOf") != property) {
+            copy = [[property copy] autorelease];
+            CDSet(copy, @"copyOf", property);
+            CDSet(copy, @"entity", self);
+            if ([copy isKindOfClass:[NSFetchedPropertyDescription class]]) CDSet(copy, @"fetchRequest", [(NSFetchedPropertyDescription *)property fetchRequest]);
+            if ([copy isKindOfClass:[NSCompositeAttributeDescription class]])
+                for (NSPropertyDescription *element in [(NSCompositeAttributeDescription *)copy elements]) CDSet(element, @"entity", self);
+            [copies setObject:copy forKey:property.name];
+        }
+        if ([copy isKindOfClass:[NSRelationshipDescription class]]) {
+            /* where it leads may be told later */
+            CDSet(copy, @"destinationEntity", [(NSRelationshipDescription *)property destinationEntity]);
+            CDSet(copy, @"inverseRelationship", [(NSRelationshipDescription *)property inverseRelationship]);
+        }
+        [all addObject:copy];
+    }
+    if (used) CDSet(self, @"allProperties", all);
     return all;
 }
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained [])buffer count:(NSUInteger)length {
@@ -433,23 +532,36 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
         if ([property isKindOfClass:[NSCompositeAttributeDescription class]])
             for (NSPropertyDescription *element in [(NSCompositeAttributeDescription *)property elements]) CDSet(element, @"entity", self);
     }
+    for (NSEntityDescription *entity in self.subentities) (void)entity.properties;
     [properties release];
 }
 - (NSDictionary *)propertiesByName {
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    BOOL used = CDInUse(self);
+    NSMutableDictionary *map = used ? CDGet(self, @"kept.propertiesByName") : nil;
+    if (map) return map;
+    map = [NSMutableDictionary dictionary];
     for (NSPropertyDescription *property in self.properties) if (property.name) [map setObject:property forKey:property.name];
+    if (used) CDSet(self, @"kept.propertiesByName", map);
     return map;
 }
 - (NSDictionary *)attributesByName {
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    BOOL used = CDInUse(self);
+    NSMutableDictionary *map = used ? CDGet(self, @"kept.attributesByName") : nil;
+    if (map) return map;
+    map = [NSMutableDictionary dictionary];
     for (NSPropertyDescription *property in self.properties)
         if ([property isKindOfClass:[NSAttributeDescription class]] && property.name) [map setObject:property forKey:property.name];
+    if (used) CDSet(self, @"kept.attributesByName", map);
     return map;
 }
 - (NSDictionary *)relationshipsByName {
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    BOOL used = CDInUse(self);
+    NSMutableDictionary *map = used ? CDGet(self, @"kept.relationshipsByName") : nil;
+    if (map) return map;
+    map = [NSMutableDictionary dictionary];
     for (NSPropertyDescription *property in self.properties)
         if ([property isKindOfClass:[NSRelationshipDescription class]] && property.name) [map setObject:property forKey:property.name];
+    if (used) CDSet(self, @"kept.relationshipsByName", map);
     return map;
 }
 - (NSDictionary *)subentitiesByName {
@@ -479,10 +591,21 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (NSString *)renamingIdentifier { return CDGet(self, @"renamingIdentifier") ?: self.name; }
 - (void)setRenamingIdentifier:(NSString *)value { CDSet(self, @"renamingIdentifier", [value copy]); }
 - (NSArray *)indexes { return CDGet(self, @"indexes") ?: [NSArray array]; }
-- (void)setIndexes:(NSArray *)value { CDSet(self, @"indexes", [value copy]); }
+- (void)setIndexes:(NSArray *)value {
+    CDSet(self, @"indexes", [[value copy] autorelease]);
+    for (NSFetchIndexDescription *index in value) CDSet(index, @"entity", self);
+}
 - (NSArray *)compoundIndexes { return CDGet(self, @"compoundIndexes") ?: [NSArray array]; }
 - (void)setCompoundIndexes:(NSArray *)value { CDSet(self, @"compoundIndexes", [value copy]); }
-- (NSArray *)uniquenessConstraints { return CDGet(self, @"uniquenessConstraints") ?: [NSArray array]; }
+// (a subentity's are its parent's too)
+- (NSArray *)uniquenessConstraints {
+    NSArray *own = CDGet(self, @"uniquenessConstraints") ?: [NSArray array];
+    NSEntityDescription *parent = self.superentity;
+    if (!parent || parent == self) return own;
+    NSMutableArray *all = [NSMutableArray arrayWithArray:own];
+    for (NSArray *constraint in parent.uniquenessConstraints) if (![all containsObject:constraint]) [all addObject:constraint];
+    return all;
+}
 - (void)setUniquenessConstraints:(NSArray *)value { CDSet(self, @"uniquenessConstraints", [value copy]); }
 - (NSExpression *)coreSpotlightDisplayNameExpression { return CDGet(self, @"coreSpotlightDisplayNameExpression"); }
 - (void)setCoreSpotlightDisplayNameExpression:(NSExpression *)value { CDSet(self, @"coreSpotlightDisplayNameExpression", value); }
@@ -508,7 +631,9 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
     }
     CDDigestString(&context, self.versionHashModifier);
     NSMutableArray *constraints = [NSMutableArray array];
-    for (NSArray *constraint in self.uniquenessConstraints) {
+    NSArray *inherited = self.superentity.uniquenessConstraints;
+    for (NSArray *constraint in CDGet(self, @"uniquenessConstraints")) {
+        if ([inherited containsObject:constraint]) continue;
         NSMutableArray *names = [NSMutableArray array];
         for (id item in constraint) [names addObject:[item isKindOfClass:[NSString class]] ? item : [item name]];
         [constraints addObject:[names componentsJoinedByString:@"."]];
@@ -522,37 +647,73 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
     copy.name = self.name;
     copy.managedObjectClassName = self.managedObjectClassName;
     copy.abstract = self.abstract;
-    copy.properties = self.properties;
+    copy.properties = [[[NSArray alloc] initWithArray:self.properties copyItems:YES] autorelease];
+    copy.subentities = [[[NSArray alloc] initWithArray:self.subentities copyItems:YES] autorelease];
     copy.userInfo = self.userInfo;
     copy.versionHashModifier = self.versionHashModifier;
     copy.renamingIdentifier = CDGet(self, @"renamingIdentifier");
+    copy.indexes = [[[NSArray alloc] initWithArray:self.indexes copyItems:YES] autorelease];
+    copy.uniquenessConstraints = self.uniquenessConstraints;
     return copy;
 }
+static NSSet *CDNamesOfEntities(NSArray *entities) { return [NSSet setWithArray:[entities valueForKey:@"name"]]; }
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSEntityDescription class]]) return NO;
+    NSEntityDescription *entity = other;
+    return CDSame(self.name, entity.name) && CDSame(self.managedObjectClassName, entity.managedObjectClassName) && self.isAbstract == entity.isAbstract &&
+           CDSame(self.userInfo, entity.userInfo) && CDSame(self.versionHashModifier, entity.versionHashModifier) && CDSame(self.renamingIdentifier, entity.renamingIdentifier) &&
+           CDSame(self.superentity.name, entity.superentity.name) && [CDNamesOfEntities(self.subentities) isEqual:CDNamesOfEntities(entity.subentities)] &&
+           CDSame(self.propertiesByName, entity.propertiesByName) && CDSame(self.uniquenessConstraints, entity.uniquenessConstraints) && CDSame(self.indexes, entity.indexes);
+}
+- (NSUInteger)hash { return [self.name hash]; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self init];
     if (self) {
-        self.name = [coder decodeObjectForKey:@"NSEntityName"];
-        self.managedObjectClassName = [coder decodeObjectForKey:@"NSClassNameForEntity"];
-        id properties = [coder decodeObjectForKey:@"NSProperties"];
+        self.name = CDDecode(coder, @"NSEntityName");
+        self.abstract = [coder decodeBoolForKey:@"NSIsAbstract"];
+        self.managedObjectClassName = CDDecode(coder, @"NSClassNameForEntity");
+        id properties = CDDecode(coder, @"NSProperties");
         self.properties = [properties isKindOfClass:[NSDictionary class]] ? [properties allValues] : properties;
-        id subentities = [coder decodeObjectForKey:@"NSSubentities"];
+        id subentities = CDDecode(coder, @"NSSubentities");
         self.subentities = [subentities isKindOfClass:[NSDictionary class]] ? [subentities allValues] : subentities;
-        self.superentity = [coder decodeObjectForKey:@"NSSuperentity"];
-        self.userInfo = [coder decodeObjectForKey:@"NSUserInfo"];
-        self.versionHashModifier = [coder decodeObjectForKey:@"NSVersionHashModifier"];
-        self.renamingIdentifier = [coder decodeObjectForKey:@"NSRenamingIdentifier"];
-        self.compoundIndexes = [coder decodeObjectForKey:@"NSCompoundIndexes"];
-        self.indexes = [coder decodeObjectForKey:@"NSFetchIndexDescriptions"];
+        self.superentity = CDDecode(coder, @"NSSuperentity");
+        self.userInfo = CDDecode(coder, @"NSUserInfo");
+        self.versionHashModifier = CDDecode(coder, @"NSVersionHashModifier");
+        self.renamingIdentifier = CDDecode(coder, @"NSRenamingIdentifier");
+        self.compoundIndexes = CDDecode(coder, @"NSCompoundIndexes");
+        self.uniquenessConstraints = CDDecode(coder, @"NSUniqueTuples");
+        self.indexes = CDDecode(coder, @"NSFetchIndexDescriptions");
     }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.name forKey:@"NSEntityName"];
-    [coder encodeObject:self.managedObjectClassName forKey:@"NSClassNameForEntity"];
+    NSString *className = CDGet(self, @"managedObjectClassName");
+    [coder encodeObject:[className isEqualToString:@"NSManagedObject"] ? nil : className forKey:@"NSClassNameForEntity"];
+    if (self.isAbstract) [coder encodeBool:YES forKey:@"NSIsAbstract"];
+    [coder encodeObject:self.renamingIdentifier forKey:@"NSRenamingIdentifier"];
+    [coder encodeConditionalObject:self.managedObjectModel forKey:@"NSManagedObjectModel"];
+    /* (what the parent has too can only be told there) */
+    NSMutableArray *unique = [NSMutableArray array];
+    for (NSArray *constraint in CDGet(self, @"uniquenessConstraints")) if (![self.superentity.uniquenessConstraints containsObject:constraint]) [unique addObject:constraint];
+    if (self.indexes.count || unique.count || self.compoundIndexes.count)
+        [coder encodeObject:[NSMutableArray arrayWithArray:self.compoundIndexes] forKey:@"NSCompoundIndexes"];
+    if (self.indexes.count) [coder encodeObject:[NSMutableArray arrayWithArray:self.indexes] forKey:@"NSFetchIndexDescriptions"];
+    if (unique.count) {
+        NSMutableArray *tuples = [NSMutableArray array];
+        for (NSArray *constraint in unique) {
+            NSMutableArray *names = [NSMutableArray array];
+            for (id item in constraint) [names addObject:[item isKindOfClass:[NSString class]] ? item : [item name]];
+            [tuples addObject:names];
+        }
+        [coder encodeObject:tuples forKey:@"NSUniqueTuples"];
+    }
     NSMutableDictionary *own = [NSMutableDictionary dictionary];
-    for (NSPropertyDescription *property in CDGet(self, @"properties")) if (property.name) [own setObject:property forKey:property.name];
+    /* in a model that is in use a subentity has what it inherits too */
+    for (NSPropertyDescription *property in [CDGet(self.managedObjectModel, @"inUse") boolValue] ? self.properties : CDGet(self, @"properties")) if (property.name) [own setObject:property forKey:property.name];
     [coder encodeObject:own forKey:@"NSProperties"];
-    if (self.subentities.count) [coder encodeObject:self.subentitiesByName forKey:@"NSSubentities"];
+    [coder encodeObject:self.subentitiesByName forKey:@"NSSubentities"];
     [coder encodeObject:self.superentity forKey:@"NSSuperentity"];
     [coder encodeObject:self.userInfo forKey:@"NSUserInfo"];
     [coder encodeObject:self.versionHashModifier forKey:@"NSVersionHashModifier"];
@@ -560,6 +721,7 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 @end
 
 @implementation NSManagedObjectModel
++ (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)init {
     self = [super init];
     if (self) { CDSet(self, @"entities", [NSArray array]); CDSet(self, @"versionIdentifiers", [NSSet set]); }
@@ -653,7 +815,54 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 }
 - (id)copyWithZone:(NSZone *)zone {
     NSManagedObjectModel *copy = [[[self class] allocWithZone:zone] init];
-    copy.entities = self.entities;
+    NSArray *entities = self.entities;
+    NSMutableArray *copies = [NSMutableArray array];
+    NSMutableDictionary *byName = [NSMutableDictionary dictionary];
+    for (NSEntityDescription *entity in entities) {
+        NSEntityDescription *made = [[entity copy] autorelease];
+        made.subentities = [NSArray array];
+        NSMutableArray *own = [NSMutableArray array];
+        for (NSPropertyDescription *property in CDGet(entity, @"properties")) [own addObject:[[property copy] autorelease]];
+        made.properties = own;
+        CDSet(made, @"uniquenessConstraints", CDGet(entity, @"uniquenessConstraints"));
+        [copies addObject:made];
+        if (entity.name) [byName setObject:made forKey:entity.name];
+    }
+    /* what led from entity to entity does so among the copies */
+    for (NSUInteger i = 0; i < entities.count; i++) {
+        NSEntityDescription *entity = [entities objectAtIndex:i], *made = [copies objectAtIndex:i];
+        NSMutableArray *subentities = [NSMutableArray array];
+        for (NSEntityDescription *each in entity.subentities) if ([byName objectForKey:each.name]) [subentities addObject:[byName objectForKey:each.name]];
+        made.subentities = subentities;
+        NSArray *was = CDGet(entity, @"properties"), *is = CDGet(made, @"properties");
+        for (NSUInteger j = 0; j < was.count; j++) {
+            if ([[was objectAtIndex:j] isKindOfClass:[NSFetchedPropertyDescription class]]) {
+                NSFetchRequest *request = [[[[was objectAtIndex:j] fetchRequest] copy] autorelease];
+                if (request.entityName && [byName objectForKey:request.entityName]) request.entity = [byName objectForKey:request.entityName];
+                CDSet([is objectAtIndex:j], @"fetchRequest", request);
+            }
+            if (![[was objectAtIndex:j] isKindOfClass:[NSRelationshipDescription class]]) continue;
+            NSRelationshipDescription *from = [was objectAtIndex:j], *to = [is objectAtIndex:j];
+            NSEntityDescription *destination = [byName objectForKey:from.destinationEntity.name ?: @""];
+            to.destinationEntity = destination;
+            NSRelationshipDescription *inverse = nil;
+            for (NSEntityDescription *each = destination; each && !inverse; each = each.superentity)
+                for (NSPropertyDescription *property in CDGet(each, @"properties"))
+                    if (from.inverseRelationship && [property.name isEqualToString:from.inverseRelationship.name]) inverse = (NSRelationshipDescription *)property;
+            to.inverseRelationship = inverse;
+        }
+    }
+    copy.entities = copies;
+    for (NSString *name in self.configurations) {
+        NSMutableArray *members = [NSMutableArray array];
+        for (NSEntityDescription *entity in [self entitiesForConfiguration:name]) if ([byName objectForKey:entity.name]) [members addObject:[byName objectForKey:entity.name]];
+        [copy setEntities:members forConfiguration:name];
+    }
+    for (NSString *name in self.fetchRequestTemplatesByName) {
+        NSFetchRequest *request = [[[self fetchRequestTemplateForName:name] copy] autorelease];
+        if (request.entityName && [byName objectForKey:request.entityName]) request.entity = [byName objectForKey:request.entityName];
+        [copy setFetchRequestTemplate:request forName:name];
+    }
     copy.versionIdentifiers = self.versionIdentifiers;
     copy.localizationDictionary = self.localizationDictionary;
     return copy;
@@ -661,19 +870,38 @@ static NSString *CDYesNo(BOOL value) { return value ? @"YES" : @"NO"; }
 - (id)initWithCoder:(NSCoder *)coder {
     self = [self init];
     if (self) {
-        id entities = [coder decodeObjectForKey:@"NSEntities"];
-        self.entities = [entities isKindOfClass:[NSDictionary class]] ? [entities allValues] : entities;
-        self.versionIdentifiers = [coder decodeObjectForKey:@"NSVersionIdentifiers"] ?: [NSSet set];
-        id templates = [coder decodeObjectForKey:@"NSFetchRequestTemplates"];
+        id entities = CDDecode(coder, @"NSEntities");
+        entities = [[entities isKindOfClass:[NSDictionary class]] ? [entities allValues] : entities sortedArrayUsingFunction:CDCompareNames context:NULL];
+        /* a model that was used has what a subentity inherits among its own */
+        for (NSEntityDescription *entity in entities) {
+            NSDictionary *inherited = entity.superentity.propertiesByName;
+            NSMutableArray *own = [NSMutableArray array];
+            for (NSPropertyDescription *property in CDGet(entity, @"properties")) if (![inherited objectForKey:property.name]) [own addObject:property];
+            if (inherited) entity.properties = own;
+        }
+        self.entities = entities;
+        NSDictionary *configurations = CDDecode(coder, @"NSConfigurations");
+        for (NSString *name in configurations) [self setEntities:[[[configurations objectForKey:name] allObjects] sortedArrayUsingFunction:CDCompareNames context:NULL] forConfiguration:name];
+        self.versionIdentifiers = CDDecode(coder, @"NSVersionIdentifiers") ?: [NSSet set];
+        id templates = CDDecode(coder, @"NSFetchRequestTemplates");
         if ([templates isKindOfClass:[NSDictionary class]]) CDSet(self, @"templates", templates);
     }
     return self;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeObject:self.entities forKey:@"NSEntities"];
+    NSArray *entities = [self.entities sortedArrayUsingFunction:CDCompareNames context:NULL];
+    [coder encodeObject:[CDGet(self, @"inUse") boolValue] ? CDKnownKeys([entities valueForKey:@"name"], entities) : self.entitiesByName forKey:@"NSEntities"];
     [coder encodeObject:self.versionIdentifiers forKey:@"NSVersionIdentifiers"];
-    [coder encodeObject:self.fetchRequestTemplatesByName forKey:@"NSFetchRequestTemplates"];
+    [coder encodeObject:self.fetchRequestTemplatesByName.count ? self.fetchRequestTemplatesByName : nil forKey:@"NSFetchRequestTemplates"];
+    NSMutableDictionary *configurations = [NSMutableDictionary dictionary];
+    for (NSString *name in self.configurations) [configurations setObject:[NSSet setWithArray:[self entitiesForConfiguration:name]] forKey:name];
+    if (configurations.count) [coder encodeObject:configurations forKey:@"NSConfigurations"];
 }
+- (BOOL)isEqual:(id)other {
+    return other == self || ([other isKindOfClass:[NSManagedObjectModel class]] && CDSame(self.entitiesByName, [other entitiesByName]) &&
+                             CDSame(self.fetchRequestTemplatesByName, [other fetchRequestTemplatesByName]) && CDSame(self.localizationDictionary, [other localizationDictionary]));
+}
+- (NSUInteger)hash { return [CDNamesOfEntities(self.entities) hash]; }
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id *)buffer count:(NSUInteger)len {
     return [self.entities countByEnumeratingWithState:state objects:buffer count:len];
 }

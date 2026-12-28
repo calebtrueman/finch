@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-#import "CDInternal.h"
+#import "CDSQLiteStore.h"
 
 static NSString *CDObjectKey(NSManagedObjectID *objectID) {
     return [[objectID URIRepresentation] absoluteString];
@@ -65,6 +65,7 @@ void CDNoteChange(NSManagedObjectContext *context, NSString *key, NSManagedObjec
 }
 
 void CDObjectSetValue(NSManagedObject *object, id value, NSString *key, BOOL markChanged) {
+    if (markChanged && object.isFault) CDFireFault(object, NULL); // (or its row's values would replace this one)
     NSMutableDictionary *values = CDGet(object, @"values");
     if (!values) { values = [NSMutableDictionary dictionary]; CDSet(object, @"values", values); }
     if (markChanged) CDUndoNoteObject(object.managedObjectContext, object, YES);
@@ -283,7 +284,7 @@ void CDRegisterModelClasses(NSManagedObjectModel *model) {
             if (!name.length || [name isEqualToString:@"NSManagedObject"]) continue;
             NSHashTable *table = [classes objectForKey:name];
             if (!table) {
-                table = [NSHashTable weakObjectsHashTable];
+                table = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
                 [classes setObject:table forKey:name];
             }
             [table addObject:entity];
@@ -638,6 +639,8 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     CDSet(object, @"inserted", [NSNumber numberWithBool:YES]);
     CDSet(object, @"deleted", [NSNumber numberWithBool:NO]);
     CDSet(object, @"updated", [NSNumber numberWithBool:NO]);
+    static long insertions; /* new objects are told apart by when they were made */
+    CDSet(object, @"insertion", [NSNumber numberWithLong:__atomic_add_fetch(&insertions, 1, __ATOMIC_RELAXED)]);
     [CDGet(self, @"insertedObjects") addObject:object];
     [CDGet(self, @"registeredObjects") setObject:object forKey:CDObjectKey(object.objectID)];
     CDNoteChange(self, NSInsertedObjectsKey, object);
@@ -820,8 +823,10 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
 - (void)refreshObject:(NSManagedObject *)object mergeChanges:(BOOL)flag {
     if (!object || object.managedObjectContext != self) return;
     if (flag) {
-        NSManagedObject *fresh = [self existingObjectWithID:object.objectID error:NULL];
-        if (fresh && fresh != object) CDSet(object, @"values", [[CDGet(fresh, @"values") mutableCopy] autorelease]);
+        if (object.isFault || CDReloadObject(object)) {
+            CDNoteChange(self, NSRefreshedObjectsKey, object);
+            return;
+        }
     } else {
         CDSet(object, @"values", [[object committedValuesForKeys:nil] mutableCopy]);
         [object willTurnIntoFault];
@@ -854,7 +859,10 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
         for (id value in [info objectForKey:key]) {
             NSManagedObjectID *objectID = [value isKindOfClass:[NSManagedObject class]] ? [value objectID] : value;
             NSManagedObject *object = [self objectRegisteredForID:objectID];
-            if (object && [value isKindOfClass:[NSManagedObject class]]) {
+            if (object && !object.isFault && CDReloadObject(object)) {
+                [object awakeFromSnapshotEvents:NSSnapshotEventRefresh];
+                CDNoteChange(self, NSRefreshedObjectsKey, object);
+            } else if (object && !object.isFault && [value isKindOfClass:[NSManagedObject class]]) {
                 CDSet(object, @"values", [[CDGet(value, @"values") mutableCopy] autorelease]);
                 [object awakeFromSnapshotEvents:NSSnapshotEventRefresh];
                 CDNoteChange(self, NSRefreshedObjectsKey, object);
@@ -878,14 +886,12 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     for (NSManagedObject *object in objects) {
         if (!object.objectID.isTemporaryID) continue;
         NSPersistentStore *store = object.objectID.persistentStore ?: [stores firstObject];
-        if (!CDIsCustomStore(store))
-            return CDReturnError(error, CDError(134190, @"Permanent IDs are assigned when the SQLite transaction commits."));
         NSValue *key = [NSValue valueWithNonretainedObject:store];
         if (![byStore objectForKey:key]) [byStore setObject:[NSMutableArray array] forKey:key];
         [[byStore objectForKey:key] addObject:object];
     }
     for (NSValue *key in byStore)
-        if (!CDObtainCustomIDs([key nonretainedObjectValue], [byStore objectForKey:key], error)) return NO;
+        if (!(CDIsCustomStore([key nonretainedObjectValue]) ? CDObtainCustomIDs : CDObtainSQLiteIDs)([key nonretainedObjectValue], [byStore objectForKey:key], error)) return NO;
     return YES;
 }
 - (id)initWithCoder:(NSCoder *)coder { (void)coder; return [self initWithConcurrencyType:NSMainQueueConcurrencyType]; }
