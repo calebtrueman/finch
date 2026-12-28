@@ -874,6 +874,16 @@ Builder::run()
 
 }  // namespace
 
+std::vector<const FunctionDecl *>
+pipelineFunctions(ASTContext &c)
+{
+    std::vector<std::pair<const FunctionDecl *, unsigned>> all;
+    functions(c.getTranslationUnitDecl(), all);
+    std::vector<const FunctionDecl *> found;
+    for (auto &[f, stage] : all) found.push_back(f);
+    return found;
+}
+
 void checkFunctions(ASTContext &context) { Check(context).run(); }
 
 std::vector<Function>

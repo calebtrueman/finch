@@ -14,22 +14,27 @@
 #include "clang/Frontend/MultiplexConsumer.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaConsumer.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
+#include <set>
 
 using namespace clang;
 
 namespace msl {
 namespace {
 
-class Consumer : public ASTConsumer {
+class Consumer : public SemaConsumer {
 public:
     Consumer(CodeGenerator &generator, Output &out, bool wantsText) : generator(generator), out(out), wantsText(wantsText) {}
     void HandleTranslationUnit(ASTContext &context) override
     {
+        for (const FunctionDecl *f : pipelineFunctions(context))
+            for (const ParmVarDecl *p : f->parameters()) complete(p->getType(), p->getLocation());
         checkFunctions(context);
         if (context.getDiagnostics().hasErrorOccurred() || !generator.GetModule()) return;
         out.functions = makeAIR(context, generator);
@@ -44,7 +49,20 @@ public:
         s.flush();
         out.compiled = true;
     }
+    void InitializeSema(Sema &s) override { sema = &s; }
+    void ForgetSema() override { sema = nullptr; }
 private:
+    // What's only pointed to and never looked into is described too, but C++ makes no class of such a template by itself.
+    void complete(QualType t, SourceLocation at)
+    {
+        while (t->isPointerType() || t->isReferenceType() || t->isArrayType())
+            t = t->isArrayType() ? QualType(t->getArrayElementTypeNoTypeQual(), 0) : t->getPointeeType();
+        const CXXRecordDecl *r = t->getAsCXXRecordDecl();
+        if (!r || !sema || !seen.insert(t.getCanonicalType().getUnqualifiedType().getAsOpaquePtr()).second || !sema->isCompleteType(at, t)) return;
+        for (const FieldDecl *f : t->getAsCXXRecordDecl()->fields()) complete(f->getType(), at);
+    }
+    Sema *sema = nullptr;
+    std::set<void *> seen;
     CodeGenerator &generator;
     Output &out;
     bool wantsText;
@@ -122,6 +140,7 @@ compile(const std::string &source, const Options &options, const Headers &header
     ProcessWarningOptions(ci.getDiagnostics(), ci.getDiagnosticOpts(), *files);
     LangOptions &l = ci.getLangOpts();
     l.Metal = l.Half = l.NativeHalfType = l.NativeHalfArgsAndReturns = l.SinglePrecisionConstants = l.PreserveVec3Type = l.Bool = 1;
+    l.setLaxVectorConversions(LangOptions::LaxVectorConversionKind::None);
     l.CharIsSigned = 1, l.Exceptions = 0, l.CXXExceptions = 1;     // (their words are refused where they're read)
     ci.getCodeGenOpts().OptimizationLevel = 2;
     ci.getCodeGenOpts().setDebugInfo(llvm::codegenoptions::NoDebugInfo);

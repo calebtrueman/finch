@@ -361,17 +361,15 @@ for s in SPACES:
     if s != 'constant': w(f'    constexpr METAL_INTERNAL {s} vec<T, R> &operator[](int i) {s} {{ return columns[i]; }}')
     w(f'    constexpr METAL_INTERNAL const {s} vec<T, R> &operator[](int i) const {s} {{ return columns[i]; }}')
 w('''};
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator+(matrix<T, C, R> a, matrix<T, C, R> b) { for (int i = 0; i < C; i++) a.columns[i] += b.columns[i]; return a; }
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator-(matrix<T, C, R> a, matrix<T, C, R> b) { for (int i = 0; i < C; i++) a.columns[i] -= b.columns[i]; return a; }
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator-(matrix<T, C, R> a) { for (int i = 0; i < C; i++) a.columns[i] = -a.columns[i]; return a; }
-template <typename T, int C, int R> METAL_FUNC constexpr bool operator==(matrix<T, C, R> a, matrix<T, C, R> b) { bool same = true; for (int i = 0; i < C; i++) same = same && all(a.columns[i] == b.columns[i]); return same; }
-template <typename T, int C, int R> METAL_FUNC constexpr bool operator!=(matrix<T, C, R> a, matrix<T, C, R> b) { return !(a == b); }
+// (results are made anew: what lies between columns of three isn't to be written)
+template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator+(matrix<T, C, R> a, matrix<T, C, R> b) { matrix<T, C, R> r; for (int i = 0; i < C; i++) r.columns[i] = a.columns[i] + b.columns[i]; return r; }
+template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator-(matrix<T, C, R> a, matrix<T, C, R> b) { matrix<T, C, R> r; for (int i = 0; i < C; i++) r.columns[i] = a.columns[i] - b.columns[i]; return r; }
 template <typename T> struct __same { typedef T type; };
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator*(matrix<T, C, R> m, typename __same<T>::type x) { for (int i = 0; i < C; i++) m.columns[i] *= x; return m; }
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator*(typename __same<T>::type x, matrix<T, C, R> m) { for (int i = 0; i < C; i++) m.columns[i] *= x; return m; }
-template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator/(matrix<T, C, R> m, typename __same<T>::type x) { for (int i = 0; i < C; i++) m.columns[i] /= x; return m; }
-template <typename T, int C, int R> METAL_FUNC constexpr vec<T, R> operator*(matrix<T, C, R> m, typename __same<vec<T, C>>::type v) { vec<T, R> r = m.columns[0] * v[0]; for (int i = 1; i < C; i++) r += m.columns[i] * v[i]; return r; }
-template <typename T, int C, int R> METAL_FUNC vec<T, C> operator*(typename __same<vec<T, R>>::type v, matrix<T, C, R> m) { vec<T, C> r = 0; for (int i = 0; i < C; i++) r[i] = dot(v, m.columns[i]); return r; }
+template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator*(matrix<T, C, R> m, T x) { matrix<T, C, R> r; for (int i = 0; i < C; i++) r.columns[i] = m.columns[i] * x; return r; }
+template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator*(T x, matrix<T, C, R> m) { matrix<T, C, R> r; for (int i = 0; i < C; i++) r.columns[i] = m.columns[i] * x; return r; }
+template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, C, R> operator/(matrix<T, C, R> m, T x) { matrix<T, C, R> r; for (int i = 0; i < C; i++) r.columns[i] = m.columns[i] / x; return r; }
+template <typename T, int C, int R> METAL_FUNC constexpr vec<T, R> operator*(matrix<T, C, R> m, vec<T, C> v) { vec<T, R> r = m.columns[0] * v[0]; for (int i = 1; i < C; i++) r += m.columns[i] * v[i]; return r; }
+template <typename T, int C, int R> METAL_FUNC vec<T, C> operator*(vec<T, R> v, matrix<T, C, R> m) { vec<T, C> r = 0; for (int i = 0; i < C; i++) r[i] = dot(v, m.columns[i]); return r; }
 template <typename T, int C, int R, int K> METAL_FUNC constexpr matrix<T, K, R> operator*(matrix<T, C, R> a, matrix<T, K, C> b) { matrix<T, K, R> r; for (int i = 0; i < K; i++) r.columns[i] = a * b.columns[i]; return r; }
 template <typename T, int C, int R> METAL_FUNC constexpr matrix<T, R, C> transpose(matrix<T, C, R> m) { matrix<T, R, C> r; for (int i = 0; i < R; i++) for (int j = 0; j < C; j++) r.columns[i][j] = m.columns[j][i]; return r; }
 template <typename T> METAL_FUNC constexpr T determinant(matrix<T, 2, 2> m) { return m.columns[0].x * m.columns[1].y - m.columns[0].y * m.columns[1].x; }
@@ -386,8 +384,8 @@ template <typename T> METAL_FUNC constexpr T determinant(matrix<T, 4, 4> m)
 for s in ('thread', 'device', 'threadgroup'):
     w(f'''template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator+=({s} matrix<T, C, R> &a, matrix<T, C, R> b) {{ a = matrix<T, C, R>(a) + b; return a; }}
 template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator-=({s} matrix<T, C, R> &a, matrix<T, C, R> b) {{ a = matrix<T, C, R>(a) - b; return a; }}
-template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator*=({s} matrix<T, C, R> &a, matrix<T, C, C> b) {{ a = matrix<T, C, R>(a) * b; return a; }}
-template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator*=({s} matrix<T, C, R> &a, typename __same<T>::type b) {{ a = matrix<T, C, R>(a) * b; return a; }}''')
+template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator*=({s} matrix<T, C, R> &a, typename __same<T>::type b) {{ a = matrix<T, C, R>(a) * b; return a; }}
+template <typename T, int C, int R> METAL_FUNC {s} matrix<T, C, R> &operator/=({s} matrix<T, C, R> &a, typename __same<T>::type b) {{ a = matrix<T, C, R>(a) / b; return a; }}''')
 
     if s != 'constant': w(f'template <typename T, int C, int R> METAL_FUNC {s} vec<T, C> &operator*=({s} vec<T, R> &a, matrix<T, C, R> b) {{ a = vec<T, R>(a) * b; return a; }}')
 

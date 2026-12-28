@@ -129,6 +129,15 @@ begin(std::string request, void (^done)(std::string))
     pthread_attr_destroy(&a);
 }
 
+// Ends the process as soon as what it said has been sent, so that few come in between and are sent away.
+dispatch_group_t sending;
+void
+leave()
+{
+    dispatch_group_wait(sending, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+    _exit(1);
+}
+
 // What can't be stopped takes the process with it: whoever asked hears why, and others ask again.
 void *
 watch(void *)
@@ -148,7 +157,7 @@ watch(void *)
             put(reply, "messages"), put(reply, late ? "Compilation took too long" : "Compilation needs too much memory");
             w->done(reply), any = true;
         }
-        if (any) sleep(1), _exit(1);
+        if (any) leave();
     }
 }
 
@@ -180,7 +189,9 @@ connected(xpc_connection_t peer)
       xpc_transaction_begin();
       begin(std::string((const char *)data, length), ^(std::string s) {
         xpc_dictionary_set_data(reply, FINCH_METAL_REPLY, s.data(), s.size());
+        dispatch_group_enter(sending);
         xpc_connection_send_message(peer, reply);
+        xpc_connection_send_barrier(peer, ^{ dispatch_group_leave(sending); });
         xpc_release(reply), xpc_release(peer);
         xpc_transaction_end();
       });
@@ -193,6 +204,7 @@ connected(xpc_connection_t peer)
 int
 main(int argc, char **argv)
 {
+    sending = dispatch_group_create();
     // The library's files are in the bundle: Contents/Resources/include, or next to the program.
     char path[4096], real[4096];
     uint32_t size = sizeof path;
