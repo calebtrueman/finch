@@ -259,6 +259,40 @@ main(void)
 
         render();
 
+        /* -renderInContext: goes by the order of the sublayers, not by depth, and has a replicator's copies in one colour */
+        for (int k = 0; k < 4; k++) {
+            CALayer *r = k & 1 ? [CAReplicatorLayer layer] : [CALayer layer];
+            r.frame = CGRectMake(0, 0, 40, 4);
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            for (int i = 0; i < 3; i++) {
+                CALayer *c = [CALayer layer];
+                c.frame = CGRectMake(i, 0, 6, 4);
+                CGFloat of[4] = {i == 0, i == 1, i == 2, 1};
+                CGColorRef color = CGColorCreate(space, of);
+                c.backgroundColor = color;
+                CGColorRelease(color);
+                c.zPosition = -i;
+                [r addSublayer:c];
+            }
+            if (k & 1) {
+                CAReplicatorLayer *copier = (CAReplicatorLayer *)r;
+                copier.instanceCount = k == 1 ? 3 : 0;
+                copier.instanceTransform = CATransform3DMakeTranslation(10, 0, 0);
+                copier.instanceAlphaOffset = -.4;
+            }
+            uint8_t px[40 * 4 * 4] = {0};
+            CGContextRef cg = CGBitmapContextCreate(px, 40, 4, 8, 160, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            [r renderInContext:cg];
+            printf("rendered %d: ", k);
+            for (int x = 0; x < 40; x++) {
+                uint8_t *p = px + 4 * (2 * 40 + x);
+                putchar(!p[3] ? '.' : p[0] > 200 ? 'r' : p[1] > 200 ? 'g' : p[2] > 200 ? 'b' : '?');
+            }
+            putchar('\n');
+            CGContextRelease(cg);
+            CGColorSpaceRelease(space);
+        }
+
         /* the animation's end and the completion block come on the main queue */
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
         printf("keys after %s\n", [[[l animationKeys] componentsJoinedByString:@","] UTF8String]);

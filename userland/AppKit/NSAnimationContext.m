@@ -390,6 +390,28 @@ destination(id target, NSString *key)
     } else if (view && (sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:))) {
         [inv getArgument:d atIndex:2];
         animate(target, sel == @selector(setFrameSize:) ? @"frameSize" : @"boundsSize", [NSValue valueWithSize:NSMakeSize(d[0], d[1])]);
+    } else if (view && (sel == @selector(replaceSubview:with:) || sel == @selector(removeFromSuperview))) {
+        /* a transition of the view whose subviews change, if it has one for them (none does by itself) */
+        NSView *changes = sel == @selector(removeFromSuperview) ? [target superview] : target;
+        id animation = [changes animationForKey:@"subviews"];
+        if ([animation isKindOfClass:[CATransition class]] && [[NSAnimationContext currentContext] duration] > 0 && FinchViewIsSetUp(changes) &&
+            FinchViewNeedsLayer(changes)) {
+            CATransition *t = [[animation copy] autorelease];
+            if (![t duration])
+                [t setDuration:[[NSAnimationContext currentContext] duration]];
+            [[changes layer] addAnimation:t forKey:kCATransition];
+        }
+        [inv invokeWithTarget:target];
+    } else if (window && sel == @selector(setContentView:)) {
+        /* as Apple's: nothing between two views can be shown, so one with an animation is there once it is over */
+        id animation = [target animationForKey:@"contentView"];
+        double takes = [animation isKindOfClass:[CAAnimation class]] ? [(CAAnimation *)animation duration] ?: [[NSAnimationContext currentContext] duration] : 0;
+        __unsafe_unretained NSView *content = nil;
+        [inv getArgument:&content atIndex:2];
+        if (takes > 0 && [[NSAnimationContext currentContext] duration] > 0)
+            [target performSelector:@selector(setContentView:) withObject:content afterDelay:takes inModes:@[ NSRunLoopCommonModes ]];
+        else
+            [target setContentView:content];
     } else if (window && sel == @selector(setAlphaValue:)) {
         [inv getArgument:d atIndex:2];
         animate(target, @"alphaValue", @(d[0]));
@@ -413,7 +435,7 @@ destination(id target, NSString *key)
 - (id)forwardingTargetForSelector:(SEL)sel
 {
     static const char *const ours[] = {"setFrame:", "setFrame:display:", "setFrame:display:animate:", "setBounds:", "setFrameOrigin:", "setFrameSize:",
-        "setBoundsOrigin:", "setBoundsSize:", "setAlphaValue:", "setHidden:", "setConstant:", "frame", "bounds", "constant", "alphaValue"};
+        "setBoundsOrigin:", "setBoundsSize:", "setAlphaValue:", "setHidden:", "replaceSubview:with:", "removeFromSuperview", "setContentView:", "setConstant:", "frame", "bounds", "constant", "alphaValue"};
     for (size_t i = 0; i < sizeof ours / sizeof *ours; i++)
         if (!strcmp(sel_getName(sel), ours[i])) return nil;   /* (to -forwardInvocation:) */
     return _target;

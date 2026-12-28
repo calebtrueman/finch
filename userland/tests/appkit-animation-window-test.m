@@ -139,6 +139,85 @@ static int drawings;
 }
 @end
 
+@interface Flipped : NSView
+@end
+@implementation Flipped
+- (BOOL)isFlipped { return YES; }
+@end
+
+/*
+ * Transitions of a view's own layer: they take what the view and its subviews draw with them. Each is held a quarter
+ * of the way: a push has moved 10 of 40 points then, with the new view half faded in.
+ */
+static void
+view_transitions(void)
+{
+    for (int flipped = 0; flipped < 2; flipped++)
+        for (NSString *type in @[ kCATransitionPush, kCATransitionMoveIn, kCATransitionReveal, kCATransitionFade ])
+            for (NSString *from in @[ kCATransitionFromLeft, kCATransitionFromTop ]) {
+                NSView *above = [[(flipped ? [Flipped class] : [NSView class]) alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+                NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(100, 80, 40, 40)];
+                NSView *old = [[RedView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)], *new = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)];
+                holder.wantsLayer = YES;
+                [holder addSubview:old];
+                [above addSubview:holder];
+                [window.contentView addSubview:above];
+                pump(0.1);
+                CATransition *t = [CATransition animation];
+                t.type = type, t.subtype = from, t.duration = 1, t.speed = 0, t.timeOffset = 0.25;
+                t.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+                holder.animations = @{@"subviews" : t};
+                [holder.animator replaceSubview:old with:new];
+                pump(0.1);
+                Red r = red();
+                printf("%s %s%s: old %.0f points at %.0f %.0f, %.2f", type.UTF8String, from.UTF8String, flipped ? " flipped" : "", r.count, r.x, r.y, r.level);
+                [holder.layer removeAllAnimations];
+                pump(0.1);
+                printf("; then %.0f", red().count);
+                /* and by the app's own, added after the change */
+                [holder replaceSubview:new with:old];
+                [holder.layer addAnimation:t forKey:nil];
+                pump(0.1);
+                r = red();
+                printf("; new %.0f at %.0f %.0f, %.2f", r.count, r.x, r.y, r.level);
+                [holder.layer removeAllAnimations];
+                pump(0.1);
+                r = red();
+                printf("; then %.0f at %.0f %.0f\n", r.count, r.x, r.y);
+                [above removeFromSuperview];
+            }
+    /* one that plays */
+    NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(100, 80, 40, 40)], *red_one = [[RedView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)];
+    holder.wantsLayer = YES;
+    [holder addSubview:red_one];
+    [window.contentView addSubview:holder];
+    pump(0.1);
+    CATransition *t = [CATransition animation];
+    t.type = kCATransitionPush, t.subtype = kCATransitionFromRight, t.duration = 1 * slow;
+    holder.animations = @{@"subviews" : t};
+    [red_one.animator removeFromSuperview];
+    printf("removed at once %d\n", !red_one.superview);
+    NSMutableArray *shown = [NSMutableArray array];
+    for (NSArray<NSNumber *> *each in watch(1.2 * slow))
+        if (each[0].doubleValue > 0) [shown addObject:each];
+    report("pushed out", shown, 1, NO);
+    until(^{ return (BOOL)(holder.layer.animationKeys.count == 0); });
+    printf("then: %.0f points, keys %lu\n", red().count, holder.layer.animationKeys.count);
+    [holder removeFromSuperview];
+
+    /* a window's content, with an animation: there once that is over, as on macOS */
+    NSView *was = window.contentView, *next = [[RedView alloc] initWithFrame:was.frame];
+    [window.animator setContentView:next];
+    printf("content: at once %d", window.contentView == next);
+    [window setContentView:was];
+    t.duration = 0.5;
+    window.animations = @{@"contentView" : t};
+    [window.animator setContentView:next];
+    printf(", with an animation %d", window.contentView == next);
+    until(^{ return (BOOL)(window.contentView == next); });
+    printf(", later %d\n", window.contentView == next);
+}
+
 static void
 tests(void)
 {
@@ -286,6 +365,8 @@ tests(void)
     until(^{ return done; });
     printf("handler ran %d\n", done);
     printf("then: %.0f points\n", red().count);
+    [v removeFromSuperview];
+    view_transitions();
 }
 
 int

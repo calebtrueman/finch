@@ -4,7 +4,7 @@
  * transform and emitter layers, the emitter cell, and the constraint layout
  * manager. Defaults are Core Animation's. The shape, gradient and text
  * layers draw (through CoreGraphics and CoreText) in CALayer's render pass;
- * the replicator draws its copies; the emitter keeps its cells but emits
+ * the replicator says what its copies are; the emitter keeps its cells but emits
  * nothing, as there's no animation clock yet.
  */
 #import <CoreText/CoreText.h>
@@ -422,24 +422,7 @@ SCALAR_PROP(float, instanceGreenOffset, setInstanceGreenOffset, _dg)
 SCALAR_PROP(float, instanceBlueOffset, setInstanceBlueOffset, _db)
 SCALAR_PROP(float, instanceAlphaOffset, setInstanceAlphaOffset, _da)
 
-/* The sublayers again for each further instance, each through one more instance transform. */
-- (void)_finchDrawContent:(CGContextRef)cg
-{
-    CGAffineTransform step = CATransform3DGetAffineTransform(_instanceTransform);
-    CGAffineTransform t = CGAffineTransformIdentity;
-    for (NSInteger i = 1; i < _instanceCount; i++) {
-        t = CGAffineTransformConcat(step, t);
-        float alpha = (float)CGColorGetAlpha(_instanceColor) + _da * (float)i;
-        if (alpha <= 0)
-            break;
-        CGContextSaveGState(cg);
-        CGContextConcatCTM(cg, t);
-        CGContextSetAlpha(cg, MIN(alpha, 1));
-        [self _finchDrawSublayers:cg after:_instanceDelay * (double)i];
-        CGContextRestoreGState(cg);
-    }
-}
-
+/* (its copies are drawn with its sublayers: CALayer.m) */
 @end
 
 #pragma mark CAScrollLayer, CATiledLayer, CATransformLayer

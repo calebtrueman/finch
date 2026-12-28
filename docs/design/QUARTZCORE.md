@@ -40,6 +40,21 @@ Finch has no render server: the process that owns a layer tree also animates and
   commit that adds it, kept as layers, not as a picture. Fade, move in, push and reveal go as
   Core Animation's: by the layer's size along its superlayer's axes, past its bounds, the new
   state fading in during the first half and the old one out during the second.
+- One on a view's own layer takes what the view and its subviews draw with it. Windows draw
+  views, not a tree of their layers, so what they were is a picture out of the window, taken
+  when the transition is added (`FinchCALayerPicture`), and AppKit draws them as they are now
+  where `FinchCADrawTransition` says. The picture has what is behind the view in it, where
+  Core Animation moves only the view. A view's `-animator` does this for `replaceSubview:with:`
+  and `removeFromSuperview` when the view has an animation for `subviews`, as macOS does (its
+  headers promise more: adding a subview shows no transition there either).
+- A replicator's copies are in space with each other, and in the space around it with
+  `preservesDepth`: turned about its anchor point, sorted by depth, later ones above, and
+  multiplied by its colour and offsets.
+- `-renderInContext:` has no space, as on macOS: sublayers in their order, whatever their
+  `zPosition`, and a replicator's copies without colours. A superlayer's `geometryFlipped`
+  turns over what its `sublayerTransform` gives, not what goes into it.
+- Tests: `finch-quartzcore-scene-test` (29 replicators against macOS's own pictures),
+  `finch-calayer-test`, `finch-appkit-animation-window-test`.
 - Layers show in perspective (`CAPerspective.m`). A transform or `sublayerTransform` with `m34`
   puts a layer's plane into its superlayer's by a homography, which CoreGraphics can't draw, so
   the layer is drawn into a bitmap and looked up from it, nine samples a pixel. Sublayers share
@@ -49,9 +64,8 @@ Finch has no render server: the process that owns a layer tree also animates and
   An app's own `renderInContext:` flattens 3D to its affine part, as Core Animation's does.
 
 Not there, or different: `CADisplayLink` and the clock are run-loop timers, not tied to the
-screen's refresh, and stop while the main thread is busy; a transition's Core Image `filter` has no effect; one on a
-view's own layer changes the layer, not what the view and its subviews draw. The copies of a
-replicator, and layers shown by other processes, have neither perspective nor transitions.
+screen's refresh, and stop while the main thread is busy; a transition's Core Image `filter` has no effect.
+Layers shown by other processes have neither perspective nor transitions.
 
 ### Showing another process's layers
 

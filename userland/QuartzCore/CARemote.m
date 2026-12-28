@@ -660,15 +660,17 @@ describe(Writer *w, CALayer *l, int depth)
 {
     if (_drawing) {
         CGImageRef image = FinchSurfaceCreateImage(_drawing, NO, NULL);
-        CGRect b = self.bounds;
+        CGRect whole = self.bounds;
         CGContextSaveGState(cg);
         if (FinchHostFlipped) /* (upright, as it was drawn to be there) */
-            CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(b) + CGRectGetMaxY(b)));
-        CGContextDrawImage(cg, b, image);
+            CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, 0, -1, 0, CGRectGetMinY(whole) + CGRectGetMaxY(whole)));
+        CGContextDrawImage(cg, whole, image);
         CGContextRestoreGState(cg);
         CGImageRelease(image);
     }
-    CGAffineTransform t = CGAffineTransformIdentity;
+    CGRect b = self.bounds;
+    CGPoint about = CGPointMake(b.origin.x + b.size.width * self.anchorPoint.x, b.origin.y + b.size.height * self.anchorPoint.y);
+    CGAffineTransform t = CGAffineTransformMakeTranslation(about.x, about.y);
     double alpha = _alpha;
     for (CALayer *copy in _copies) {
         t = CGAffineTransformConcat(_step, t);
@@ -676,7 +678,7 @@ describe(Writer *w, CALayer *l, int depth)
         if (alpha <= 0)
             break;
         CGContextSaveGState(cg);
-        CGContextConcatCTM(cg, t);
+        CGContextConcatCTM(cg, CGAffineTransformTranslate(t, -about.x, -about.y));
         CGContextSetAlpha(cg, MIN(alpha, 1));
         [copy _finchDrawSublayers:cg after:0];
         CGContextRestoreGState(cg);

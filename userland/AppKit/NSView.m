@@ -212,6 +212,20 @@ FinchViewIsSetUp(NSView *view)
     return [view window] && view->_windowTurn != turns;
 }
 
+/* Gives a view in a layer-backed tree the layer of its own that it has on macOS; NO outside one. */
+BOOL
+FinchViewNeedsLayer(NSView *view)
+{
+    if ([view layer])
+        return YES;
+    for (NSView *v = [view superview]; v; v = [v superview])
+        if ([v wantsLayer]) {
+            [view setWantsLayer:YES];
+            return [view layer] != nil;
+        }
+    return NO;
+}
+
 - (void)_finchSetWindow:(NSWindow *)window
 {
     if (_window == window)
@@ -1620,6 +1634,73 @@ render_layer(NSView *view, CGContextRef cg, NSRect r, CGAffineTransform base)
     CGContextRestoreGState(cg);
 }
 
+/*
+ * A view whose own layer is in a transition (an app's, or -animator's for its subviews). Windows draw views, so what the
+ * view and its subviews showed is a picture out of the window, taken when the transition is added, and what they are
+ * now is drawn as ever; QuartzCore says how far each is moved and faded.
+ */
+static char in_transition_key;
+
+static CGImageRef
+layer_picture(CALayer *layer, CGRect *place)
+{
+    NSView *view = objc_getAssociatedObject(layer, &layer_owner_key);
+    NSWindow *window = [view window];
+    if ([view layer] != layer || ![window isVisible] || [view isHiddenOrHasHiddenAncestor])
+        return NULL;
+    CGContextRef cg = [window _finchCGContext];
+    CGImageRef all = cg ? CGBitmapContextCreateImage(cg) : NULL;
+    if (!all)
+        return NULL;
+    CGFloat scale = [window backingScaleFactor];
+    NSRect r = [view convertRect:[view visibleRect] toView:nil];
+    CGRect pixels = CGRectIntegral(CGRectMake(r.origin.x * scale, r.origin.y * scale, r.size.width * scale, r.size.height * scale));
+    CGFloat height = CGImageGetHeight(all);
+    pixels = CGRectIntersection(pixels, CGRectMake(0, 0, CGImageGetWidth(all), height));
+    CGImageRef part = CGRectIsEmpty(pixels) ? NULL
+                                            : CGImageCreateWithImageInRect(all, CGRectMake(pixels.origin.x, height - CGRectGetMaxY(pixels),
+                                                                                           pixels.size.width, pixels.size.height));
+    CGImageRelease(all);
+    *place = CGRectMake(pixels.origin.x / scale, pixels.origin.y / scale, pixels.size.width / scale, pixels.size.height / scale);
+    return part;
+}
+
+/* What a view draws in, on the way: what comes in and goes out does so past its bounds. */
+static void
+transition_changed(NSView *view)
+{
+    NSRect f = [view frame];
+    NSView *above = [view superview];
+    if (above)
+        [above setNeedsDisplayInRect:NSInsetRect(f, -f.size.width, -f.size.height)];
+}
+
+static void draw_view_changed(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base);
+
+static BOOL
+draw_view_in_transition(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
+{
+    extern BOOL FinchCADrawTransition(CALayer *, CGContextRef, CFTimeInterval, void (^)(CGImageRef, CGRect, CGSize), void (^)(CGSize))
+        __attribute__((weak_import));
+    if (![view layer] || !FinchCADrawTransition)
+        return NO;
+    /* (the way it goes is along the superview's axes) */
+    CGFloat up = [view superview] && [[view superview] isFlipped] ? -1 : 1, own = [view isFlipped] ? -1 : 1;
+    CGAffineTransform window = CGAffineTransformConcat(CGAffineTransformInvert(FinchViewToBase(view)), base);
+    BOOL did = FinchCADrawTransition([view layer], cg, CACurrentMediaTime(),
+        ^(CGImageRef picture, CGRect place, CGSize by) {
+            CGContextConcatCTM(cg, window);
+            CGContextDrawImage(cg, CGRectOffset(place, by.width, by.height * up), picture);
+        },
+        ^(CGSize by) {
+            CGSize d = CGSizeMake(by.width, by.height * up * own);
+            draw_view_changed(view, cg, NSOffsetRect(rect, -d.width, -d.height), CGAffineTransformTranslate(base, d.width, d.height));
+        });
+    if (did != (objc_getAssociatedObject(view, &in_transition_key) != nil))
+        objc_setAssociatedObject(view, &in_transition_key, did ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return did;
+}
+
 /* A layer changed: the view whose layer it is (or is under) is redisplayed. */
 static void
 layer_changed(CALayer *layer)
@@ -1636,6 +1717,8 @@ layer_changed(CALayer *layer)
             [(id)owner _finchLayerChanged];
         else
             [owner setNeedsDisplayInRect:[owner bounds]];
+        if (objc_getAssociatedObject(owner, &in_transition_key) || [root animationForKey:kCATransition])
+            transition_changed(owner);
     } else if (getenv("FINCH_TRACE_DISPLAY"))
         fprintf(stderr, "display: layer %p changed outside a view's tree (root %p, owner %p)\n", layer, root, owner);
 }
@@ -1657,6 +1740,9 @@ FinchViewInstallLayerHook(void)
     extern void (*FinchCALayerDidChange)(CALayer *) __attribute__((weak_import));
     if (&FinchCALayerDidChange && !FinchCALayerDidChange)
         FinchCALayerDidChange = layer_changed;
+    extern CGImageRef (*FinchCALayerPicture)(CALayer *, CGRect *) __attribute__((weak_import));
+    if (&FinchCALayerPicture && !FinchCALayerPicture)
+        FinchCALayerPicture = layer_picture;
 }
 
 /* An OpenGL context's last flushed frame for a view (NSOpenGL.m), or NULL. */
@@ -1784,10 +1870,17 @@ extern CGFloat FinchCAFiltersOutset(NSArray *filters) __attribute__((weak_import
 
 static char content_filters_key, background_filters_key, compositing_filter_key, shadow_key;
 
+static void
+draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
+{
+    if (!draw_view_in_transition(view, cg, rect, base))
+        draw_view_changed(view, cg, rect, base);
+}
+
 /* A view and its subviews: as one picture, when the view has content filters, a compositing
    filter or a shadow. */
 static void
-draw_view_now(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
+draw_view_changed(NSView *view, CGContextRef cg, NSRect rect, CGAffineTransform base)
 {
     NSArray *filters = objc_getAssociatedObject(view, &content_filters_key);
     id compositing = objc_getAssociatedObject(view, &compositing_filter_key);
