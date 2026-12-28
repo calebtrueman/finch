@@ -90,6 +90,9 @@ isObject(QualType t)
     return false;
 }
 bool isInterpolant(QualType t) { return library(t, "interpolant"); }
+bool isControlPoints(QualType t) { return library(t, "patch_control_point"); }
+// The patches a vertex function is for: "triangle", "quad" or nothing.
+std::string patchOf(const FunctionDecl *f) { return text(attribute(f, "msl.patch"), 0); }
 // The N of an array<T, N>, or a T[N], and T.
 bool
 isArray(QualType t, QualType &element, uint64_t &count, ASTContext &c)
@@ -143,6 +146,7 @@ typeName(QualType t, ASTContext &c)
     if (library(t, "array"))
         return "array<" + typeName(templateArgument(t, 0)->getAsType(), c) + ", " + std::to_string(templateArgument(t, 1)->getAsIntegral().getZExtValue()) + ">";
     if (library(t, "packed_vec")) return "packed_" + typeName(templateArgument(t, 0)->getAsType(), c) + std::to_string(templateArgument(t, 1)->getAsIntegral().getZExtValue());
+    if (isControlPoints(t)) return "patch_control_point<" + typeName(templateArgument(t, 0)->getAsType(), c) + ">";
     if (library(t, "matrix"))
         return typeName(templateArgument(t, 0)->getAsType(), c) + std::to_string(templateArgument(t, 1)->getAsIntegral().getZExtValue()) + "x" + std::to_string(templateArgument(t, 2)->getAsIntegral().getZExtValue());
     if (auto *e = t->getAs<EnumType>()) return typeName(e->getDecl()->getIntegerType(), c);
@@ -154,7 +158,7 @@ typeName(QualType t, ASTContext &c)
 bool
 isStructure(QualType t)
 {
-    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !isObject(t) && !isInterpolant(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
+    return t->isRecordType() && !isTexture(t) && !isSampler(t) && !isObject(t) && !isInterpolant(t) && !isControlPoints(t) && !library(t, "array") && !library(t, "packed_vec") && !library(t, "matrix");
 }
 
 struct Leaf {
@@ -242,14 +246,61 @@ public:
                 continue;
             }
             result(f, stage);
+            patches(f, stage);
             std::map<StringRef, std::set<int64_t>> taken;
-            for (auto *p : f->parameters()) parameter(p, stage, taken);
+            for (auto *p : f->parameters()) {
+                patchParameter(p, f, stage);
+                parameter(p, stage, taken);
+            }
         }
     }
 private:
     ASTContext &c;
     DiagnosticsEngine &d;
     template <unsigned N> DiagnosticBuilder say(SourceLocation at, const char (&what)[N]) { return d.Report(at, d.getCustomDiagID(DiagnosticsEngine::Error, what)); }
+
+    // Tessellation: the function's own attribute, then what only functions of patches may take, or can't.
+    void patches(const FunctionDecl *f, unsigned stage)
+    {
+        auto *a = attribute(f, "msl.patch");
+        if (!a) return;
+        std::string kind = text(a, 0);
+        int64_t points = number(a, 1, 0);
+        if (kind.empty()) say(a->getLocation(), "'patch' attribute takes at least 1 argument");
+        else if (kind != "quad" && kind != "triangle") say(a->args_begin()[0]->getExprLoc(), "'patch' attribute argument not supported: %0") << kind;
+        else if (points < 0 || points > 32) say(a->args_begin()[1]->getExprLoc(), "'patch' attribute parameter is out of bounds: must be between 0 and 32");
+        else if (stage) say(f->getLocation(), "'patch' attribute only applies to vertex functions");
+    }
+    void patchParameter(const ParmVarDecl *p, const FunctionDecl *f, unsigned stage)
+    {
+        std::string kind = patchOf(f), in = kind.empty() ? std::string(stageNames[stage]) : "post-tessellation vertex";
+        QualType t = p->getType();
+        for (const char *k : {"patch_id", "position_in_patch", "vertex_id", "base_vertex"}) {
+            auto *a = attribute(p, (std::string("msl.") + k).c_str());
+            if (a && kind.empty() == (k[0] == 'p')) say(a->getLocation(), "invalid '%0' attribute for input declaration in a %1 function") << k << in;
+        }
+        if (attribute(p, "msl.position_in_patch") && !kind.empty())
+            if (auto *v = t->getAs<clang::VectorType>(); v && v->getElementType()->isSpecificBuiltinType(BuiltinType::Float) && v->getNumElements() != (kind == "quad" ? 2 : 3))
+                say(p->getBeginLoc(), "input declaration with attribute 'position_in_patch' has incompatible type for patch '%0'") << kind;
+        bool given = attribute(p, "msl.stage_in");
+        std::vector<QualType> points;
+        if (isControlPoints(t)) points.push_back(t);
+        if (given && isStructure(t)) {
+            std::vector<Leaf> all;
+            leaves(t, 0, c, all);
+            for (auto &l : all) if (isControlPoints(l.type)) points.push_back(l.type);
+        }
+        if (points.empty()) return;
+        if (kind.empty()) { say(p->getBeginLoc(), "invalid type %0 of input declaration with attribute 'stage_in' in a %1 function") << t << in; return; }
+        for (QualType one : points) {
+            QualType of = templateArgument(one, 0)->getAsType();
+            std::vector<Leaf> all;
+            if (isStructure(of)) leaves(of, 0, c, all);
+            bool fits = !all.empty();
+            for (auto &l : all) fits = fits && attribute(l.field, "msl.attribute") && (l.type->isArithmeticType() || l.type->isVectorType());
+            if (!fits) say(p->getBeginLoc(), "implicit instantiation of undefined template 'metal::patch_control_point<%0>'") << typeName(of, c);
+        }
+    }
 
     // What a value from the device may be: numbers of these kinds, and as many of them.
     static bool allowed(StringRef name, QualType t)
@@ -260,13 +311,14 @@ private:
         bool index = t->isSpecificBuiltinType(BuiltinType::UInt) || t->isSpecificBuiltinType(BuiltinType::UShort), whole = t->isSpecificBuiltinType(BuiltinType::UInt);
         bool real = t->isSpecificBuiltinType(BuiltinType::Float), half = t->isSpecificBuiltinType(BuiltinType::Half);
         if (name == "position") return real && n == 4;
+        if (name == "position_in_patch") return real && (n == 2 || n == 3);
         if (name == "point_coord") return (real || half) && n == 2;
         if (name == "point_size") return (real || half) && n == 1;
         if (name == "front_facing") return t->isBooleanType() && n == 1;
         if (name == "barycentric_coord") return (real || half) && n <= 3;
         static const std::set<StringRef> positions = {"thread_position_in_grid", "thread_position_in_threadgroup", "threadgroup_position_in_grid", "threads_per_grid", "threads_per_threadgroup",
             "threadgroups_per_grid", "dispatch_threads_per_threadgroup", "grid_origin", "grid_size", "stage_in_grid_origin", "stage_in_grid_size"};
-        static const std::set<StringRef> indexes = {"vertex_id", "instance_id", "base_vertex", "base_instance", "viewport_array_index", "render_target_array_index", "amplification_count", "amplification_id",
+        static const std::set<StringRef> indexes = {"vertex_id", "instance_id", "base_vertex", "base_instance", "viewport_array_index", "render_target_array_index", "amplification_count", "amplification_id", "patch_id",
             "thread_index_in_threadgroup", "thread_index_in_simdgroup", "thread_index_in_quadgroup", "simdgroup_index_in_threadgroup", "quadgroup_index_in_threadgroup", "simdgroups_per_threadgroup",
             "quadgroups_per_threadgroup", "threads_per_simdgroup", "thread_execution_width", "dispatch_simdgroups_per_threadgroup", "dispatch_quadgroups_per_threadgroup"};
         if (positions.count(name)) return index && n <= 3;
@@ -298,13 +350,13 @@ private:
                 if (!constantValue && !taken[k].insert(at).second) say(p->getLocation(), "cannot reserve '%0' resource location at index %1") << k << (int)at;
             } else if (!allowed(k, t)) say(a->getLocation(), "type %0 is not valid for attribute '%1'") << t << k;
         }
-        if (!known && !pointer && !isTexture(element) && !isSampler(element)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
+        if (!known && !pointer && !isTexture(element) && !isSampler(element) && !isControlPoints(t)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
     }
     void result(const FunctionDecl *f, unsigned stage)
     {
         QualType t = f->getReturnType();
         SourceLocation at = f->getReturnTypeSourceRange().getBegin();
-        auto wrong = [&] { say(at, "invalid return type %0 for %1 function") << t << stageNames[stage]; };
+        auto wrong = [&] { say(at, "invalid return type %0 for %1 function") << t << (patchOf(f).empty() ? stageNames[stage] : "post-tessellation vertex"); };
         if (t->isVoidType()) return;
         if (stage == 2 || t->isPointerType() || t->isReferenceType()) return wrong();
         if (!isStructure(t)) {
@@ -339,6 +391,8 @@ using List = std::vector<llvm::Metadata *>;
 struct Input {
     List words;                                  // all but the argument's number
     const VarDecl *when = nullptr;               // a function constant it depends on
+    std::string points;                          // of control points: the function that gives one, and what's in it
+    std::vector<Input> members;
     unsigned argument;
 };
 
@@ -376,6 +430,7 @@ private:
         if (t->isBooleanType()) return llvm::Type::getInt1Ty(x);
         if (isTexture(t) || isInterpolant(t)) return llvm::PointerType::get(x, 1);
         if (isSampler(t)) return llvm::PointerType::get(x, 2);
+        if (isControlPoints(t)) return llvm::PointerType::get(x, 0);
         return memoryType(t);
     }
     llvm::GlobalVariable *global(const VarDecl *v)
@@ -396,6 +451,16 @@ private:
         mangler->mangleCXXRTTIName(t.getCanonicalType().getUnqualifiedType(), o);
         return "generated(" + std::to_string(f->getName().size()) + f->getName().str() + s.str().substr(4).str() + ")";
     }
+
+    std::string pointFunction(QualType of)
+    {
+        llvm::SmallString<64> s;
+        llvm::raw_svector_ostream o(s);
+        mangler->mangleCXXRTTIName(of.getCanonicalType().getUnqualifiedType(), o);
+        return "_Z" + s.str().substr(4).str() + ".MTL_CONTROL_POINT_FN";
+    }
+    void controlPoints();
+    void describe(Input &in, QualType points);
 
     void find(const DeclContext *in);
     void wrap(Entry &e);
@@ -427,7 +492,7 @@ Builder::builtin(const Decl *d, QualType t, unsigned stage, List &words)
     (void)t;
     static const std::set<StringRef> plain = {
         "vertex_id", "instance_id", "base_vertex", "base_instance", "front_facing", "primitive_id", "sample_id", "point_coord", "viewport_array_index", "render_target_array_index",
-        "amplification_count", "amplification_id", "thread_position_in_grid", "thread_position_in_threadgroup", "thread_index_in_threadgroup", "threadgroup_position_in_grid",
+        "amplification_count", "amplification_id", "patch_id", "position_in_patch", "thread_position_in_grid", "thread_position_in_threadgroup", "thread_index_in_threadgroup", "threadgroup_position_in_grid",
         "threads_per_grid", "threads_per_threadgroup", "threadgroups_per_grid", "dispatch_threads_per_threadgroup", "grid_origin", "grid_size", "stage_in_grid_origin", "stage_in_grid_size",
         "thread_index_in_simdgroup", "thread_index_in_quadgroup", "simdgroup_index_in_threadgroup", "quadgroup_index_in_threadgroup", "simdgroups_per_threadgroup",
         "quadgroups_per_threadgroup", "threads_per_simdgroup", "dispatch_simdgroups_per_threadgroup", "dispatch_quadgroups_per_threadgroup"};
@@ -532,6 +597,58 @@ Builder::members(QualType t, uint64_t at, bool arguments, int64_t &id, int64_t &
     }
 }
 
+// What the library asks for a control point with becomes a call of the function the device gives them by.
+void
+Builder::controlPoints()
+{
+    auto &names = c.Idents;
+    for (auto *space : c.getTranslationUnitDecl()->lookup(&names.get("metal"))) {
+        auto *s = dyn_cast<NamespaceDecl>(space);
+        if (!s) continue;
+        for (auto *d : s->lookup(&names.get("__control_point"))) {
+            auto *t = dyn_cast<FunctionTemplateDecl>(d);
+            if (!t) continue;
+            for (auto *f : t->specializations()) {
+                auto *made = dyn_cast<llvm::Function>(g.GetAddrOfGlobal(GlobalDecl(f), false)->stripPointerCasts());
+                if (!made || !made->isDeclaration()) continue;
+                QualType of = f->getParamDecl(0)->getType()->getPointeeType();
+                std::vector<Leaf> all;
+                leaves(of, 0, c, all);
+                std::vector<llvm::Type *> types;
+                for (auto &l : all) types.push_back(memoryType(l.type));
+                auto *pointer = llvm::PointerType::get(x, 0);
+                auto to = m.getOrInsertFunction(pointFunction(of), llvm::FunctionType::get(llvm::StructType::get(x, types), {llvm::Type::getInt32Ty(x), pointer}, false));
+                auto *given = cast<llvm::Function>(to.getCallee());
+                given->setOnlyReadsMemory(), given->setDoesNotThrow(), given->setWillReturn();
+                llvm::IRBuilder<> b(llvm::BasicBlock::Create(x, "", made));
+                auto *point = b.CreateCall(to, {made->getArg(1), made->getArg(2)});
+                for (unsigned i = 0; i < all.size(); i++)
+                    b.CreateAlignedStore(b.CreateExtractValue(point, i), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), made->getArg(0), all[i].offset),
+                                         llvm::commonAlignment(c.getTypeAlignInChars(of).getAsAlign(), all[i].offset));
+                b.CreateRetVoid();
+            }
+        }
+    }
+}
+void
+Builder::describe(Input &in, QualType points)
+{
+    QualType of = templateArgument(points, 0)->getAsType();
+    std::vector<Leaf> all;
+    leaves(of, 0, c, all);
+    in.points = pointFunction(of);
+    int64_t next = 0;
+    for (auto &l : all) {
+        Input one;
+        one.argument = 0;
+        if (auto *a = attribute(l.field, "msl.function_constant")) one.when = variable(a);
+        next = number(attribute(l.field, "msl.attribute"), 0, next);
+        one.words = {n.s("air.location_index"), n.i(next++), n.i(1)};
+        named(one.words, l.type, l.field);
+        in.members.push_back(std::move(one));
+    }
+}
+
 // What a function gives back, for the next stage or a texture.
 void
 Builder::output(Entry &e, const FieldDecl *f, QualType t, int64_t &color)
@@ -596,6 +713,13 @@ Builder::wrap(Entry &e)
         if (auto *a = attribute(p, "msl.function_constant")) in.when = variable(a);
         uint64_t count = 1;
         bool array = isArray(t, element, count, c);
+        if (isControlPoints(t)) {
+            describe(in, t);
+            types.push_back(valueType(t));
+            moves.push_back({i, Move::Into, 0, t, in.argument});
+            e.inputs.push_back(std::move(in));
+            continue;
+        }
         if (attribute(p, "msl.stage_in")) {
             if (!isStructure(t)) { bad(p->getLocation(), "type '" + typeName(t, c) + "' is not valid for attribute 'stage_in'"); return; }
             std::vector<Leaf> all;
@@ -607,6 +731,13 @@ Builder::wrap(Entry &e)
                 one.argument = (unsigned)types.size();
                 if (auto *a = attribute(l.field, "msl.function_constant")) one.when = variable(a);
                 QualType shown = l.type;
+                if (isControlPoints(l.type)) {
+                    describe(one, l.type);
+                    moves.push_back({i, Move::Into, l.offset, l.type, one.argument});
+                    types.push_back(valueType(l.type));
+                    e.inputs.push_back(std::move(one));
+                    continue;
+                }
                 if (builtin(l.field, l.type, e.stage, one.words)) {}
                 else if (e.stage == 1 && isInterpolant(l.type)) {
                     shown = templateArgument(l.type, 0)->getAsType();
@@ -630,7 +761,7 @@ Builder::wrap(Entry &e)
                     }
                 } else {
                     next = number(attribute(l.field, "msl.attribute"), 0, next);
-                    one.words = {n.s(e.stage == 2 ? "air.stage_in" : "air.vertex_input"), n.s("air.location_index"), n.i(next++), n.i(1)};
+                    one.words = {n.s(e.stage == 2 ? "air.stage_in" : patchOf(f).empty() ? "air.vertex_input" : "air.patch_input"), n.s("air.location_index"), n.i(next++), n.i(1)};
                 }
                 named(one.words, shown, l.field);
                 moves.push_back({i, Move::Into, l.offset, l.type, one.argument});
@@ -745,6 +876,11 @@ Builder::wrap(Entry &e)
     }
     e.function = wrapper;
 
+    if (auto *a = attribute(f, "msl.patch")) {
+        List w{n.s("air.patch"), n.s(text(a, 0))};
+        if (a->args_size() > 1) w.push_back(n.s("air.patch_control_point")), w.push_back(n.i(number(a, 1, 0)));
+        e.extras.push_back(n.node(w));
+    }
     if (attribute(f, "msl.early_fragment_tests")) e.extras.push_back(n.s("early_fragment_tests"));
     if (auto *a = attribute(f, "msl.max_total_threads_per_threadgroup")) e.extras.push_back(n.node({n.s("air.max_work_group_size"), n.i(number(a, 0, 0))}));
 }
@@ -824,6 +960,7 @@ Builder::run()
     functions(c.getTranslationUnitDecl(), all);
     for (auto &[f, stage] : all) entries.push_back({f, nameOf(f), stage, nullptr, {}, {}, {}});
     for (auto &e : entries) wrap(e);
+    controlPoints();
     if (c.getDiagnostics().hasErrorOccurred()) return {};
 
     std::set<llvm::GlobalValue *> kept;
@@ -835,8 +972,10 @@ Builder::run()
     for (auto &k : constants) keep(k.global = global(k.decl));
     for (auto &e : entries) {
         kept.insert(e.function);
-        for (auto &i : e.inputs)
+        for (auto &i : e.inputs) {
             if (i.when) keep(global(i.when));
+            for (auto &k : i.members) if (k.when) keep(global(k.when));
+        }
     }
     for (auto &g : m.globals())
         if (!kept.count(&g) && !g.isDeclaration() && !g.getName().starts_with("llvm.")) g.setLinkage(llvm::GlobalValue::InternalLinkage);
@@ -863,9 +1002,31 @@ Builder::run()
     static const char *stages[] = {"air.vertex", "air.fragment", "air.kernel"};
     for (auto &e : entries) {
         List inputs;
+        auto depends = [&](List &w, const VarDecl *when) {
+            if (when) w.push_back(n.s("air.function_constant")), w.push_back(n.node({llvm::ConstantAsMetadata::get(global(when)), n.s(typeName(when->getType(), c)), n.s(when->getName())}));
+        };
         for (auto &i : e.inputs) {
             List w{n.i(i.argument)};
-            if (i.when) w.push_back(n.s("air.function_constant")), w.push_back(n.node({llvm::ConstantAsMetadata::get(global(i.when)), n.s(typeName(i.when->getType(), c)), n.s(i.when->getName())}));
+            depends(w, i.when);
+            if (!i.points.empty()) {
+                // (which members it asks for: what it takes out of the function's answers)
+                auto *f = m.getFunction(i.points);
+                std::set<unsigned> used;
+                if (f)
+                    for (auto *u : f->users())
+                        if (auto *call = dyn_cast<llvm::CallInst>(u); call && call->getFunction() == e.function && call->getArgOperand(1) == e.function->getArg(i.argument))
+                            for (auto *v : call->users())
+                                if (auto *out = dyn_cast<llvm::ExtractValueInst>(v)) used.insert(out->getIndices()[0]);
+                w.push_back(n.s("air.patch_control_point_input"));
+                w.push_back(n.node({n.s("air.patch_control_point_function"), f ? llvm::ConstantAsMetadata::get(f) : nullptr}));
+                for (unsigned k = 0; k < i.members.size(); k++) {
+                    List one;
+                    depends(one, i.members[k].when);
+                    one.insert(one.end(), i.members[k].words.begin(), i.members[k].words.end());
+                    if (!used.count(k)) one.push_back(n.s("air.arg_unused"));
+                    w.push_back(n.node(one));
+                }
+            }
             w.insert(w.end(), i.words.begin(), i.words.end());
             if (e.function->getArg(i.argument)->use_empty()) w.push_back(n.s("air.arg_unused"));
             inputs.push_back(n.node(w));

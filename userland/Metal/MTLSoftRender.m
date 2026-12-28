@@ -48,8 +48,6 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     NSString *wrong = nil;
     if (!d.vertexFunction)
         wrong = @"no vertex function was given";
-    else if (d.tessellationPartitionMode == MTLTessellationPartitionModePow2 && ((FinchMTLFunction *)d.vertexFunction).patchType != MTLPatchTypeNone)
-        wrong = @"tessellation isn't supported";
     else if (!d.rasterizationEnabled && soft_meta_count(soft_meta_at(((FinchMTLFunction *)d.vertexFunction)->_node, 1)))
         wrong = @"RasterizationEnabled is false but the vertex shader's return type is not void";
     else if (d.maxVertexAmplificationCount > 1)
@@ -69,6 +67,10 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     info.alpha_to_coverage = d.alphaToCoverageEnabled, info.alpha_to_one = d.alphaToOneEnabled, info.rasterizes = d.rasterizationEnabled;
     info.describes_vertices = d.vertexDescriptor != nil;
     info.format_name = format_name;
+    info.patch = (uint8_t)d.vertexFunction.patchType;
+    info.partition = (uint8_t)d.tessellationPartitionMode, info.max_factor = (uint8_t)d.maxTessellationFactor, info.factor_step = (uint8_t)d.tessellationFactorStepFunction;
+    info.output_winding = (uint8_t)d.tessellationOutputWindingOrder, info.scales_factors = d.tessellationFactorScaleEnabled;
+    info.point_index_bytes = d.tessellationControlPointIndexType == MTLTessellationControlPointIndexTypeUInt16 ? 2 : 4;
     for (unsigned i = 0; i < 31; i++) {
         MTLVertexAttributeDescriptor *a = d.vertexDescriptor.attributes[i];
         MTLVertexBufferLayoutDescriptor *l = d.vertexDescriptor.layouts[i];
@@ -91,7 +93,14 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
     _label = [d.label copy];
     _indirect = d.supportIndirectCommandBuffers;
     _reflection = [[MTLRenderPipelineReflection alloc] init];
-    NSArray *vertex = FinchMTLBindings((FinchMTLFunction *)d.vertexFunction, _vertex->_program);
+    uint8_t from[31];
+    NSUInteger strides[31];
+    for (unsigned i = 0; i < 31; i++) {
+        MTLVertexAttributeDescriptor *a = d.vertexDescriptor.attributes[i];
+        from[i] = d.vertexDescriptor && a.format != MTLVertexFormatInvalid ? (uint8_t)MIN(a.bufferIndex, 31u) : 31, strides[i] = d.vertexDescriptor.layouts[i].stride;
+    }
+    NSArray *vertex = [FinchMTLFetchedBindings(d.vertexFunction, @"vertexBuffer", from, strides)
+        arrayByAddingObjectsFromArray:FinchMTLBindings((FinchMTLFunction *)d.vertexFunction, _vertex->_program)];
     NSArray *fragment = _fragment ? FinchMTLBindings((FinchMTLFunction *)d.fragmentFunction, _fragment->_program) : @[];
     [_reflection setValue:vertex forKey:@"vertexBindings"], [_reflection setValue:vertex forKey:@"vertexArguments"];
     [_reflection setValue:fragment forKey:@"fragmentBindings"], [_reflection setValue:fragment forKey:@"fragmentArguments"];
@@ -336,6 +345,9 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
     const SoftArguments *_vertexCopy, *_fragmentCopy;
     const SoftDrawState *_stateCopy;
     FinchMTLRenderPipelineState *_pipeline;
+    uint64_t _factors;                                       /* of patches */
+    uint32_t _factorStride;
+    float _factorScale;
 }
 - (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer pass:(FinchMTLRenderPass *)pass
 {
@@ -349,6 +361,7 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
     memcpy(_state.viewports[0], view, sizeof view), memcpy(_state.scissors[0], cut, sizeof cut);
     _state.viewport_count = _state.scissor_count = 1;
     _state.depth_stencil.compare = MTLCompareFunctionAlways;
+    _factorScale = 1;
     return self;
 }
 - (void)endEncoding
@@ -598,6 +611,70 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
           }];
 }
 
+/* Patches. */
+- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset instanceStride:(NSUInteger)stride
+{
+    _factors = buffer ? buffer.gpuAddress + offset : 0, _factorStride = (uint32_t)stride;
+    [_buffer keep:buffer];
+}
+- (void)setTessellationFactorScale:(float)scale { _factorScale = scale; }
+- (void)drawPatches:(NSUInteger)points indices:(id<MTLBuffer>)indices offset:(NSUInteger)offset points:(id<MTLBuffer>)pointIndices offset:(NSUInteger)pointOffset
+               call:(void (^)(SoftDrawCall *call))fill
+{
+    uint64_t factors = _factors, patches = indices ? indices.gpuAddress + offset : 0, which = pointIndices ? pointIndices.gpuAddress + pointOffset : 0;
+    uint32_t stride = _factorStride;
+    float scale = _factorScale;
+    [_buffer keep:indices], [_buffer keep:pointIndices];
+    [self draw:MTLPrimitiveTypeTriangle indexed:nil offset:0 type:0
+          call:^(SoftDrawCall *c) {
+            c->factors = factors, c->factor_stride = stride, c->factor_scale = scale, c->patch_indices = patches, c->point_indices = which, c->points = (uint32_t)points;
+            fill(c);
+          }];
+}
+static void (^patches(NSUInteger start, NSUInteger count, NSUInteger instances, NSUInteger base))(SoftDrawCall *)
+{
+    return ^(SoftDrawCall *c) { c->start = (uint32_t)start, c->count = (uint32_t)count, c->instances = (uint32_t)instances, c->base_instance = (uint32_t)base; };
+}
+- (void (^)(SoftDrawCall *))patchesIn:(id<MTLBuffer>)buffer offset:(NSUInteger)offset
+{
+    FinchMTLBuffer *b = (FinchMTLBuffer *)buffer;
+    if (!b || offset + sizeof(MTLDrawPatchIndirectArguments) > b->_size)
+        return nil;
+    [_buffer keep:b];
+    return ^(SoftDrawCall *c) {
+      MTLDrawPatchIndirectArguments a;
+      memcpy(&a, b->_base + offset, sizeof a);
+      c->start = a.patchStart, c->count = a.patchCount, c->instances = a.instanceCount, c->base_instance = a.baseInstance;
+    };
+}
+- (void)drawPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+      instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base
+{
+    [self drawPatches:points indices:indices offset:offset points:nil offset:0 call:patches(start, count, instances, base)];
+}
+- (void)drawPatches:(NSUInteger)points patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+     indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)at
+{
+    void (^call)(SoftDrawCall *) = [self patchesIn:buffer offset:at];
+    if (call)
+        [self drawPatches:points indices:indices offset:offset points:nil offset:0 call:call];
+}
+- (void)drawIndexedPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+    patchIndexBufferOffset:(NSUInteger)offset controlPointIndexBuffer:(id<MTLBuffer>)pointIndices controlPointIndexBufferOffset:(NSUInteger)pointOffset
+             instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base
+{
+    if (pointIndices)
+        [self drawPatches:points indices:indices offset:offset points:pointIndices offset:pointOffset call:patches(start, count, instances, base)];
+}
+- (void)drawIndexedPatches:(NSUInteger)points patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+    controlPointIndexBuffer:(id<MTLBuffer>)pointIndices controlPointIndexBufferOffset:(NSUInteger)pointOffset
+             indirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)at
+{
+    void (^call)(SoftDrawCall *) = [self patchesIn:buffer offset:at];
+    if (call && pointIndices)
+        [self drawPatches:points indices:indices offset:offset points:pointIndices offset:pointOffset call:call];
+}
+
 /* What was encoded ahead. */
 - (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
 {
@@ -625,7 +702,8 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
       for (NSUInteger i = r.location; i < NSMaxRange(r); i++) {
           SoftCommand *c = soft_command(list, i);
           FinchMTLRenderPipelineState *p = all->_inheritsPipeline ? own : (__bridge FinchMTLRenderPipelineState *)soft_handle_get(c->pipeline, SOFT_HANDLE_RENDER_PIPELINE);
-          if (!p || (c->kind != SOFT_COMMAND_DRAW && c->kind != SOFT_COMMAND_DRAW_INDEXED))
+          BOOL patches = c->kind == SOFT_COMMAND_DRAW_PATCHES || c->kind == SOFT_COMMAND_DRAW_INDEXED_PATCHES;
+          if (!p || (c->kind != SOFT_COMMAND_DRAW && c->kind != SOFT_COMMAND_DRAW_INDEXED && !patches))
               continue;
           SoftArguments v = {}, f = {};
           if (!all->_inheritsBuffers) {
@@ -636,6 +714,10 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
           if (c->kind == SOFT_COMMAND_DRAW_INDEXED) {
               d.index_bytes = c->index_bytes, d.indices = (const uint8_t *)c->indices, d.start = 0, d.base_vertex = c->base_vertex;
               d.count = (uint32_t)MIN(d.count, soft_memory_left(c->indices) / c->index_bytes);
+          }
+          if (patches) {
+              d.factors = c->factors, d.factor_stride = c->factor_stride, d.factor_scale = c->factor_scale, d.points = c->points;
+              d.patch_indices = c->patch_indices, d.point_indices = c->indices;
           }
           if (!soft_draw(p->_pipeline, targets, state, all->_inheritsBuffers ? vertex : &v, all->_inheritsBuffers ? fragment : &f, &d))
               return [buffer failTimedOut];

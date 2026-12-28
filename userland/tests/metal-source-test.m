@@ -681,6 +681,63 @@ edges(void)
     printf("\n");
 }
 
+// The buffers that attributes come from, among a pipeline's bindings.
+static void
+bound(const char *what, NSArray *bindings)
+{
+    printf("%s\n", what);
+    for (id<MTLBufferBinding> b in bindings) {
+        MTLPointerType *p = b.bufferPointerType;
+        printf("  %s: type %ld at %lu, used %d, argument %d, access %lu, %lu bytes of %lu, aligned to %lu; to %lu, access %lu, %lu bytes, aligned to %lu, struct %d, array %d; %lu of them\n", b.name.UTF8String, (long)b.type, b.index, b.used, b.argument,
+               (unsigned long)b.access, b.bufferDataSize, (unsigned long)b.bufferDataType, b.bufferAlignment, (unsigned long)p.elementType, (unsigned long)p.access, p.dataSize, p.alignment, p.elementStructType != nil, p.elementArrayType != nil,
+               ((MTLArgument *)b).arrayLength);
+    }
+}
+static void
+described(void)
+{
+    puts("--- descriptors' buffers");
+    NSError *error = nil;
+    id<MTLLibrary> l = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal; struct P { float2 a [[attribute(0)]]; float4 b [[attribute(1)]]; uint c [[attribute(2)]]; };\n"
+                                                  "vertex void some(P p [[stage_in]], device float &s [[buffer(4)]]) { s = p.a.x; }\n"
+                                                  "vertex void all(P p [[stage_in]], device float4 &s [[buffer(4)]]) { s = p.a.xyxy + p.b + p.c; }\n"
+                                                  "vertex void none(P p [[stage_in]], device uint &s [[buffer(4)]], uint i [[vertex_id]]) { s = i; }\n"
+                                                  "vertex void nothing(device uint &s [[buffer(4)]], uint i [[vertex_id]]) { s = i; }\n"
+                                                  "kernel void kernels(P p [[stage_in]], device float &s [[buffer(4)]]) { s = p.b.x; }"
+                                         options:nil error:&error];
+    if (!l) {
+        printf("%s\n", error.localizedDescription.UTF8String);
+        return;
+    }
+    static const uint8_t from[3][3] = {{0, 0, 0}, {3, 2, 1}, {9, 9, 2}};
+    for (int k = 0; k < 3; k++) {
+        for (NSString *name in @[@"some", @"all", @"none", @"nothing"]) {
+            MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = [l newFunctionWithName:name], d.rasterizationEnabled = NO;
+            MTLVertexDescriptor *v = [MTLVertexDescriptor vertexDescriptor];
+            for (int i = 0; i < 3; i++) {
+                v.attributes[i].format = i == 0 ? MTLVertexFormatFloat2 : i == 1 ? MTLVertexFormatFloat4 : MTLVertexFormatUInt, v.attributes[i].offset = i * 16, v.attributes[i].bufferIndex = from[k][i];
+                v.layouts[from[k][i]].stride = 48 + from[k][i] * 16;
+            }
+            d.vertexDescriptor = v;
+            MTLRenderPipelineReflection *r = nil;
+            [dev newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&r error:nil];
+            bound(name.UTF8String, r.vertexBindings);
+        }
+        MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new];
+        d.computeFunction = [l newFunctionWithName:@"kernels"];
+        MTLStageInputOutputDescriptor *v = [MTLStageInputOutputDescriptor stageInputOutputDescriptor];
+        for (int i = 0; i < 3; i++) {
+            v.attributes[i].format = i == 0 ? MTLAttributeFormatFloat2 : i == 1 ? MTLAttributeFormatFloat4 : MTLAttributeFormatUInt, v.attributes[i].offset = i * 16, v.attributes[i].bufferIndex = from[k][i];
+            v.layouts[from[k][i]].stride = 48, v.layouts[from[k][i]].stepFunction = MTLStepFunctionThreadPositionInGridX;
+        }
+        d.stageInputDescriptor = v;
+        MTLComputePipelineReflection *r = nil;
+        [dev newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&r error:nil];
+        bound("kernels", r.bindings);
+    }
+}
+
 // Which of the types go with which.
 static void
 expressions(void)
@@ -725,7 +782,7 @@ main(int argc, char **argv)
             limits();
             return 0;
         }
-        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), edges(), expressions(), fragments(1), fragments(4);
+        pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), edges(), described(), expressions(), fragments(1), fragments(4);
     }
     return 0;
 }

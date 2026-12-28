@@ -82,6 +82,32 @@ FinchMTLOnlyBuffers(NSArray *bindings)
     _c->indices = indices ? indices.gpuAddress + offset : 0, _c->index_bytes = indexType == MTLIndexTypeUInt16 ? 2 : 4;
     _c->count = (uint32_t)count, _c->instances = (uint32_t)instances, _c->base_vertex = (int32_t)baseVertex, _c->base_instance = (uint32_t)base;
 }
+- (void)drawPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+                     instanceCount:(NSUInteger)instances
+                      baseInstance:(NSUInteger)base
+          tessellationFactorBuffer:(id<MTLBuffer>)factors
+    tessellationFactorBufferOffset:(NSUInteger)factorOffset
+    tessellationFactorBufferInstanceStride:(NSUInteger)stride
+{
+    _c->kind = SOFT_COMMAND_DRAW_PATCHES, _c->indices = 0;
+    _c->points = (uint32_t)points, _c->start = (uint32_t)start, _c->count = (uint32_t)count, _c->instances = (uint32_t)instances, _c->base_instance = (uint32_t)base;
+    _c->patch_indices = indices ? indices.gpuAddress + offset : 0;
+    _c->factors = factors ? factors.gpuAddress + factorOffset : 0, _c->factor_stride = (uint32_t)stride, _c->factor_scale = 1;
+}
+- (void)drawIndexedPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+            patchIndexBufferOffset:(NSUInteger)offset
+           controlPointIndexBuffer:(id<MTLBuffer>)pointIndices
+     controlPointIndexBufferOffset:(NSUInteger)pointOffset
+                     instanceCount:(NSUInteger)instances
+                      baseInstance:(NSUInteger)base
+          tessellationFactorBuffer:(id<MTLBuffer>)factors
+    tessellationFactorBufferOffset:(NSUInteger)factorOffset
+    tessellationFactorBufferInstanceStride:(NSUInteger)stride
+{
+    [self drawPatches:points patchStart:start patchCount:count patchIndexBuffer:indices patchIndexBufferOffset:offset instanceCount:instances baseInstance:base
+        tessellationFactorBuffer:factors tessellationFactorBufferOffset:factorOffset tessellationFactorBufferInstanceStride:stride];
+    _c->kind = SOFT_COMMAND_DRAW_INDEXED_PATCHES, _c->indices = pointIndices ? pointIndices.gpuAddress + pointOffset : 0;
+}
 /* What macOS 26 lets commands say of how to draw is for later GPUs: the M4's do this too. */
 static void __attribute__((noreturn))
 not_supported(void)

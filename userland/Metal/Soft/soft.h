@@ -189,6 +189,10 @@ typedef struct {
     uint8_t samples;
     bool alpha_to_coverage, alpha_to_one, rasterizes;
     bool describes_vertices;     /* there is a vertex descriptor */
+    uint8_t patch;               /* MTLPatchType: 0 has none, and nothing of the rest */
+    uint8_t partition, max_factor, factor_step, output_winding;      /* MTLTessellationPartitionMode, MTLTessellationFactorStepFunction, MTLWinding */
+    uint8_t point_index_bytes;   /* of indices of control points */
+    bool scales_factors;
     const char *(*format_name)(unsigned format);
 } SoftPipelineInfo;
 typedef struct SoftPipeline SoftPipeline;
@@ -224,6 +228,10 @@ typedef struct {
     const uint8_t *indices;
     uint32_t count, instances, start, base_instance;
     int32_t base_vertex;
+    /* Of patches (start and count are of those): addresses, of indices 0 for none. */
+    uint64_t factors, patch_indices, point_indices;
+    uint32_t factor_stride, points;                      /* bytes from an instance's to the next's; control points a patch */
+    float factor_scale;
 } SoftDrawCall;
 bool soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex,
                const SoftArguments *fragment, const SoftDrawCall *call);
@@ -234,7 +242,8 @@ void soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, 
 
 /* --- commands encoded ahead, by the CPU or by shaders (commands.cpp) --- */
 
-enum { SOFT_COMMAND_NONE, SOFT_COMMAND_DRAW, SOFT_COMMAND_DRAW_INDEXED, SOFT_COMMAND_THREADGROUPS, SOFT_COMMAND_THREADS };
+enum { SOFT_COMMAND_NONE, SOFT_COMMAND_DRAW, SOFT_COMMAND_DRAW_INDEXED, SOFT_COMMAND_DRAW_PATCHES, SOFT_COMMAND_DRAW_INDEXED_PATCHES,
+       SOFT_COMMAND_THREADGROUPS, SOFT_COMMAND_THREADS };
 /* All zeros: nothing's done. After it lie the buffers it sets (a vertex function's or a kernel's, then a fragment
    function's), then lengths of threadgroup memory. */
 typedef struct {
@@ -243,7 +252,10 @@ typedef struct {
     int32_t base_vertex;
     uint32_t grid[3], group[3], region[6];               /* (the grid in threadgroups or threads, by the kind) */
     uint64_t pipeline;                                   /* a handle */
-    uint64_t indices;                                    /* an address */
+    uint64_t indices;                                    /* an address: of vertices, or of control points */
+    uint64_t factors, patch_indices;                     /* (of patches, as SoftDrawCall has them) */
+    uint32_t factor_stride, points;
+    float factor_scale;
 } SoftCommand;
 typedef struct { uint64_t address; uint32_t stride; } SoftCommandBinding;       /* (~0: the layout's) */
 typedef struct {

@@ -189,3 +189,4 @@ id<MTLLibrary> FinchMTLLibraryNew(NSData *data, NSError **error);
 
 /* The buffers, textures and samplers a function takes (with a program: those its constants leave). */
 NSArray *FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program);
+NSArray *FinchMTLFetchedBindings(id<MTLFunction> function, NSString *name, const uint8_t from[31], const NSUInteger strides[31]);

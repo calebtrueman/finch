@@ -438,7 +438,15 @@ for s in SPACES:
 template <typename T, size_t N> METAL_FUNC constexpr array_ref<{s} T> make_array_ref(const {s} T (&a)[N]) {{ return array_ref<{s} T>(a, N); }}
 template <typename T> METAL_FUNC constexpr array_ref<{s} T> make_array_ref(const {s} T *a, size_t n) {{ return array_ref<{s} T>(a, n); }}''')
 w('''struct MTLQuadTessellationFactorsHalf { half edgeTessellationFactor[4]; half insideTessellationFactor[2]; };
-struct MTLTriangleTessellationFactorsHalf { half edgeTessellationFactor[3]; half insideTessellationFactor; };''')
+struct MTLTriangleTessellationFactorsHalf { half edgeTessellationFactor[3]; half insideTessellationFactor; };
+struct __patch_control_point_t; ushort __patch_points() __AIR("air.get_num_patch_control_points") __PURE;
+template <typename T> void __control_point(thread T &, uint, const thread __patch_control_point_t *);
+template <typename T> struct patch_control_point {
+    METAL_INTERNAL T operator[](size_t i) const thread { T v; __control_point(v, uint(i), __p); return v; }
+    METAL_INTERNAL size_t size() const thread { return __patch_points(); }
+private:
+    const thread __patch_control_point_t *__p;
+};''')
 
 # --- samplers ---
 w('''
@@ -845,6 +853,17 @@ for kind in ('render', 'compute'):
             for t, bits in (('ushort', 'i16'), ('uint', 'i32')):
                 late.append(('draw_indexed_primitives', f'draw_indexed_primitives_{c}.{p}{bits}', ['uint', 'uint', f'const {space} {t} *', 'uint', 'uint', 'uint']))
                 w(f'    METAL_INTERNAL void draw_indexed_primitives(primitive_type t, uint count, const {space} {t} *indices, uint instances, uint base_vertex = 0, uint base = 0) thread {{ __draw_indexed_primitives(__b, __i, uint(t), count, indices, instances, base_vertex, base); }}')
+        for space, p in (('device', 'p1'), ('constant', 'p2')):
+            for given, f in (('device', 'p1i8'), ('constant', 'p2i8')):
+                late.append(('draw_patches', f'draw_patches_{c}.{p}i32.{f}', ['uint', 'uint', 'uint', f'const {space} uint *', 'uint', 'uint', f'const {given} void *', 'uint', 'float']))
+                for t in ('Quad', 'Triangle'):
+                    factors = f'const {given} MTL{t}TessellationFactorsHalf *factors, uint instance_stride = 0, float scale = 1'
+                    w(f'    METAL_INTERNAL void draw_patches(uint points, uint start, uint count, const {space} uint *patches, uint instances, uint base, {factors}) thread {{ __draw_patches(__b, __i, points, start, count, patches, instances, base, (const {given} void *)factors, instance_stride, scale); }}')
+                for of, i in (('device', 'p1i8'), ('constant', 'p2i8')):
+                    late.append(('draw_indexed_patches', f'draw_indexed_patches_{c}.{p}i32.{i}.{f}', ['uint', 'uint', 'uint', f'const {space} uint *', f'const {of} void *', 'uint', 'uint', f'const {given} void *', 'uint', 'float']))
+                    for t in ('Quad', 'Triangle'):
+                        factors = f'const {given} MTL{t}TessellationFactorsHalf *factors, uint instance_stride = 0, float scale = 1'
+                        w(f'    METAL_INTERNAL void draw_indexed_patches(uint points, uint start, uint count, const {space} uint *patches, const {of} void *indices, uint instances, uint base, {factors}) thread {{ __draw_indexed_patches(__b, __i, points, start, count, patches, indices, instances, base, (const {given} void *)factors, instance_stride, scale); }}')
         for name, t in (('cull_mode', 'metal::cull_mode'), ('front_facing_winding', 'winding'), ('triangle_fill_mode', 'metal::triangle_fill_mode'), ('depth_clip_mode', 'metal::depth_clip_mode')):
             late.append((f'set_{name}', f'set_{name}_{c}', ['uint']))
             w(f'    METAL_INTERNAL void set_{name}({t} v) thread {{ __set_{name}(__b, __i, uint(v)); }}')

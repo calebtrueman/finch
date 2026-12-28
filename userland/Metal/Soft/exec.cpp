@@ -756,6 +756,18 @@ doInterpolate(Wave &w, const Instr &i)
     else memcpy(w.regs + i.dst, v, i.n * 4);
 }
 
+// A control point's member: imm says which attribute, imm2 what its elements are.
+void
+doControlPoint(Wave &w, const Instr &i)
+{
+    if (w.patches) w.patches->point(w, i);
+}
+void
+doControlPoints(Wave &w, const Instr &i)
+{
+    for (uint32_t l = 0; l < Lanes; l++) w.reg<uint16_t>(i.dst)[l] = (uint16_t)(w.patches ? w.patches->points : 0);
+}
+
 // All of a group's threads taken together, or those before each. G threads are a group.
 template <class T, uint32_t G, auto F, auto Start, int Kind> void
 doReduce(Wave &w, const Instr &i)
@@ -1196,7 +1208,7 @@ const Handler copyBytes = doCopy, addressOf = doAddress, threadgroupAddress = do
               reinterpret = doReinterpret, dotF16 = doDot<half>, dotF32 = doDot<float>, anyOf = doAnyAll<false>, allOf = doAnyAll<true>,
               discard = doDiscard, helperThread = doHelper, copyMemory = doCopyMemory, fillMemory = doFillMemory, signExtend = doSignExtend,
               
-              sampleCount = doSampleCount, samplePlace = doSamplePlace, interpolateAt = doInterpolate,
+              sampleCount = doSampleCount, samplePlace = doSamplePlace, interpolateAt = doInterpolate, controlPoint = doControlPoint, controlPoints = doControlPoints,
               matrixDiagonal16 = doMatrixDiagonal<half>, matrixDiagonal32 = doMatrixDiagonal<float>,
               matrixLoad16 = doMatrixMemory<half, false>, matrixLoad32 = doMatrixMemory<float, false>, matrixStore16 = doMatrixMemory<half, true>, matrixStore32 = doMatrixMemory<float, true>;
 const Handler matrixMultiply[2][2][2] = {{{doMatrix<half, half, half>, doMatrix<half, half, float>}, {doMatrix<half, float, half>, doMatrix<half, float, float>}},

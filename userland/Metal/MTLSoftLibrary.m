@@ -144,14 +144,13 @@ typedef struct {
 } Parameter;
 
 static Parameter
-parameter(const SoftMeta *node)
+said(const SoftMeta *node, unsigned i)
 {
     Parameter p = {.kind = "", .count = 1, .type = "", .name = "", .access = MTLBindingAccessReadOnly};
-    unsigned i = 1;
-    if (!strcmp(soft_meta_text(node, 1), "air.function_constant"))
-        i = 3, p.conditional = YES;
+    if (!strcmp(soft_meta_text(node, i), "air.function_constant"))
+        i += 2, p.conditional = YES;
     p.kind = soft_meta_text(node, i);
-    for (i++; i < soft_meta_count(node); i++) {
+    for (i += *p.kind && strcmp(p.kind, "air.location_index"); i < soft_meta_count(node); i++) {
         const char *k = soft_meta_text(node, i);
         if (!strcmp(k, "air.location_index"))
             p.location = (unsigned)soft_meta_number(node, i + 1), p.count = (unsigned)soft_meta_number(node, i + 2), i += 2;
@@ -176,6 +175,8 @@ parameter(const SoftMeta *node)
     }
     return p;
 }
+
+static Parameter parameter(const SoftMeta *node) { return said(node, 1); }
 
 static MTLStructType *struct_type(const SoftMeta *info, unsigned base);
 
@@ -287,6 +288,11 @@ struct_type(const SoftMeta *info, unsigned base)
 @implementation FinchMTLBufferBinding
 @dynamic type;
 @end
+@interface FinchMTLFetchedBinding : FinchMTLBufferBinding
+@end
+@implementation FinchMTLFetchedBinding
+- (BOOL)isArgument { return NO; }
+@end
 @interface FinchMTLThreadgroupBinding : FinchMTLBinding <MTLThreadgroupBinding>
 @end
 @implementation FinchMTLThreadgroupBinding
@@ -341,7 +347,6 @@ FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
             [b setValue:@(MTLArgumentTypeTexture) forKey:@"type"];
             [b setValue:@(texture_type(type)) forKey:@"textureType"];
             [b setValue:@(texel_type(type)) forKey:@"textureDataType"];
-            [b setValue:@(p.count) forKey:@"arrayLength"];
         } else if (!strcmp(p.kind, "air.sampler")) {
             b = [[FinchMTLSamplerBinding alloc] init];
             [b setValue:@(MTLArgumentTypeSampler) forKey:@"type"];
@@ -351,6 +356,44 @@ FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
         [b setValue:@(p.location) forKey:@"index"];
         [b setValue:@(p.access) forKey:@"access"];
         [b setValue:@(!p.unused) forKey:@"active"];
+        [b setValue:@(MAX(p.count, 1u)) forKey:@"arrayLength"];
+        [all addObject:b];
+    }
+    return all;
+}
+
+/* The buffers a descriptor has attributes come from: they're bindings too, before the function's own. (None of a patch function's says
+   that it's used.) */
+NSArray *
+FinchMTLFetchedBindings(id<MTLFunction> function, NSString *name, const uint8_t from[31], const NSUInteger strides[31])
+{
+    NSMutableArray *all = [NSMutableArray array];
+    uint32_t set = 0, used = 0;
+    for (unsigned i = 0; i < 31; i++)
+        if (from[i] < 31)
+            set |= 1u << from[i];
+    if (function.patchType == MTLPatchTypeNone)
+        for (MTLAttribute *a in function.stageInputAttributes)
+            if (a.active && a.attributeIndex < 31 && from[a.attributeIndex] < 31)
+                used |= 1u << from[a.attributeIndex];
+    for (unsigned i = 0; i < 31; i++) {
+        if (!(set >> i & 1))
+            continue;
+        Parameter p = {.kind = "", .count = 1, .align = 4, .access = MTLBindingAccessReadOnly};
+        FinchMTLPointerType *pointer = element_type(MTLDataTypePointer, p, @"", NULL, 0);
+        [pointer setValue:@(MTLDataTypeStruct) forKey:@"elementType"];
+        [pointer setValue:@(strides[i]) forKey:@"dataSize"];
+        FinchMTLBinding *b = [[FinchMTLFetchedBinding alloc] init];
+        [b setValue:[NSString stringWithFormat:@"%@.%lu", name, (unsigned long)all.count] forKey:@"name"];
+        [b setValue:@(MTLArgumentTypeBuffer) forKey:@"type"];
+        [b setValue:@(i) forKey:@"index"];
+        [b setValue:@(MTLBindingAccessReadOnly) forKey:@"access"];
+        [b setValue:@((BOOL)(used >> i & 1)) forKey:@"active"];
+        [b setValue:@1 forKey:@"arrayLength"];
+        [b setValue:@4 forKey:@"bufferAlignment"];
+        [b setValue:@(strides[i]) forKey:@"bufferDataSize"];
+        [b setValue:@(MTLDataTypeStruct) forKey:@"bufferDataType"];
+        [b setValue:pointer forKey:@"bufferPointerType"];
         [all addObject:b];
     }
     return all;
@@ -548,8 +591,24 @@ slot_kind(const char *kind)
 - (NSString *)name { return _name; }
 - (MTLFunctionType)functionType { return _type; }
 - (MTLFunctionOptions)options { return MTLFunctionOptionNone; }
-- (MTLPatchType)patchType { return MTLPatchTypeNone; }
-- (NSInteger)patchControlPointCount { return -1; }
+/* What it says of the patches it's for, if it is. */
+- (const SoftMeta *)patchNode
+{
+    for (unsigned i = 3; i < soft_meta_count(_node); i++)
+        if (!strcmp(soft_meta_text(soft_meta_at(_node, i), 0), "air.patch"))
+            return soft_meta_at(_node, i);
+    return NULL;
+}
+- (MTLPatchType)patchType
+{
+    const char *kind = soft_meta_text(self.patchNode, 1);
+    return !strcmp(kind, "triangle") ? MTLPatchTypeTriangle : !strcmp(kind, "quad") ? MTLPatchTypeQuad : MTLPatchTypeNone;
+}
+- (NSInteger)patchControlPointCount
+{
+    const SoftMeta *n = self.patchNode;
+    return !strcmp(soft_meta_text(n, 2), "air.patch_control_point") ? soft_meta_number(n, 3) : -1;
+}
 - (NSString *)description { return [NSString stringWithFormat:@"<%@: %p> name = %@", self.class, self, _name]; }
 
 /* The parameters that come from the stage before: what the vertex descriptor gives. */
@@ -557,16 +616,28 @@ slot_kind(const char *kind)
 {
     NSMutableArray *all = [NSMutableArray array];
     const SoftMeta *in = soft_meta_at(_node, 2);
-    for (unsigned i = 0; i < soft_meta_count(in); i++) {
-        Parameter p = parameter(soft_meta_at(in, i));
-        if (strcmp(p.kind, "air.vertex_input") && strcmp(p.kind, "air.stage_in"))
-            continue;
+    void (^add)(Parameter, BOOL, BOOL) = ^(Parameter p, BOOL patch, BOOL point) {
         id a = [[class alloc] init];
         [a setValue:@(p.name) forKey:@"name"];
         [a setValue:@(p.location) forKey:@"attributeIndex"];
         [a setValue:@(data_type(@(p.type))) forKey:@"attributeType"];
-        [a setValue:@(!p.unused) forKey:@"active"];
+        [a setValue:@(point || !p.unused) forKey:@"active"];
+        [a setValue:@(patch) forKey:@"patchData"], [a setValue:@(point) forKey:@"patchControlPointData"];
         [all addObject:a];
+    };
+    for (unsigned i = 0; i < soft_meta_count(in); i++) {
+        const SoftMeta *node = soft_meta_at(in, i);
+        Parameter p = parameter(node);
+        BOOL patch = !strcmp(p.kind, "air.patch_input");
+        if (!strcmp(p.kind, "air.patch_control_point_input")) {
+            /* (a node for each member, after the function that gives them) */
+            for (unsigned k = 0; k < soft_meta_count(node); k++) {
+                const SoftMeta *member = soft_meta_at(node, k);
+                if (soft_meta_count(member) && strcmp(soft_meta_text(member, 0), "air.patch_control_point_function"))
+                    add(said(member, 0), NO, YES);     /* (which always say they're used) */
+            }
+        } else if (patch || !strcmp(p.kind, "air.vertex_input") || !strcmp(p.kind, "air.stage_in"))
+            add(p, patch, NO);
     }
     return all.count ? all : nil;
 }

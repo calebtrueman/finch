@@ -54,7 +54,13 @@
     if (d.maxTotalThreadsPerThreadgroup)
         _most = MIN(_most, d.maxTotalThreadsPerThreadgroup);
     _reflection = [[MTLComputePipelineReflection alloc] init];
-    NSArray *bindings = FinchMTLBindings(f, p);
+    uint8_t from[31];
+    NSUInteger strides[31];
+    for (unsigned i = 0; i < 31; i++) {
+        MTLAttributeDescriptor *a = d.stageInputDescriptor.attributes[i];
+        from[i] = d.stageInputDescriptor && a.format != MTLAttributeFormatInvalid ? (uint8_t)MIN(a.bufferIndex, 31u) : 31, strides[i] = d.stageInputDescriptor.layouts[i].stride;
+    }
+    NSArray *bindings = [FinchMTLFetchedBindings(f, @"stageInBuffer", from, strides) arrayByAddingObjectsFromArray:FinchMTLBindings(f, p)];
     [_reflection setValue:bindings forKey:@"bindings"];
     [_reflection setValue:bindings forKey:@"arguments"];
     if (_indirect && !FinchMTLOnlyBuffers(bindings)) {

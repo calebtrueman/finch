@@ -53,6 +53,8 @@ struct Argument {
     Element element = I32;
     bool array = false;              // of textures or samplers
 };
+// What a control point has, of a structure's that a vertex function of patches takes.
+struct PointMember { const Metadata *node; uint32_t location; bool there; };
 struct Output {
     const Metadata *node;
     uint32_t reg = 0, components = 0;
@@ -83,6 +85,7 @@ struct Program {
     std::vector<TextureOp> textures;
     std::vector<Argument> arguments;
     std::vector<Output> outputs;
+    std::map<const Function *, std::vector<PointMember>> points;     // by the function that answers one
     std::vector<uint8_t> constants;  // the start of each register file
     uint32_t registers = 0;          // bytes in a register file
     uint32_t caches = 0;
@@ -128,6 +131,14 @@ protected:
     ~Pixels() = default;
 };
 
+// What a wave of a patch's vertices can ask: a member of a control point, or how many points there are.
+struct Patches {
+    virtual void point(Wave &w, const Instr &i) = 0;
+    uint32_t points = 0;
+protected:
+    ~Patches() = default;
+};
+
 struct Wave {
     const Program *program;
     const Shared *shared;
@@ -136,6 +147,7 @@ struct Wave {
     uint32_t live = 0;               // the threads there are
     uint32_t helpers = 0;            // of those, the ones that write nothing
     Pixels *pixels = nullptr;
+    Patches *patches = nullptr;
     bool quads = false;              // threads are in quads, and derivatives make sense
     uint8_t *stack = nullptr, *threadgroup = nullptr;
     uint64_t threadgroupSize = 0;
@@ -179,6 +191,6 @@ Handler loadHandler(uint32_t size), storeHandler(uint32_t size);
 Handler moveHandler(uint32_t size);                          // for the running threads only
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,
     discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply[2][2][2] /* what comes out, and what goes in: half, float */,
-    sampleCount, samplePlace, interpolateAt, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
+    sampleCount, samplePlace, interpolateAt, controlPoint, controlPoints, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
 
 }  // namespace air

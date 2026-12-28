@@ -73,6 +73,14 @@ encode(Wave &w, const Instr &i)
             c->kind = SOFT_COMMAND_DRAW_INDEXED, c->primitive = (uint8_t)word(2), c->count = word(3), c->indices = wide(4), c->index_bytes = (uint8_t)i.imm2;
             c->instances = word(5), c->base_vertex = (int32_t)word(6), c->base_instance = word(7);
             break;
+        case DrawPatches: case DrawIndexedPatches: {
+            int k = i.imm == DrawIndexedPatches;             // (one more, the control points' indices)
+            c->kind = k ? SOFT_COMMAND_DRAW_INDEXED_PATCHES : SOFT_COMMAND_DRAW_PATCHES, c->points = word(2), c->start = word(3), c->count = word(4), c->patch_indices = wide(5);
+            c->indices = k ? wide(6) : 0, c->instances = word(6 + k), c->base_instance = word(7 + k), c->factors = wide(8 + k), c->factor_stride = word(9 + k);
+            uint32_t scale = word(10 + k);
+            memcpy(&c->factor_scale, &scale, 4);
+            break;
+        }
         case Groups: case Threads:
             c->kind = i.imm == Groups ? SOFT_COMMAND_THREADGROUPS : SOFT_COMMAND_THREADS;
             for (uint32_t k = 0; k < 3; k++) c->grid[k] = word(2, k), c->group[k] = word(3, k);
@@ -89,8 +97,7 @@ Handler
 commandHandler(const std::string &name, size_t operands, int64_t &verb)
 {
     for (auto &v : verbs)
-        // (patches: with tessellation)
-        if (name == v.name && operands == v.operands && v.verb != DrawPatches && v.verb != DrawIndexedPatches) return verb = v.verb, encode;
+        if (name == v.name && operands == v.operands) return verb = v.verb, encode;
     return nullptr;
 }
 

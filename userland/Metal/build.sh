@@ -19,7 +19,7 @@ OBJC_ARC=1 CFLAGS="-O3 -Wno-incomplete-implementation -Wno-protocol -Wno-objc-de
 # The notices of what's Mesa's: each file's first comment.
 NOTICES="${FINCH_ROOT}/build/root/usr/share/finch/licenses/Metal"
 mkdir -p "${NOTICES}"
-for f in astc bptc etc2; do
+for f in astc bptc etc2 tessellator; do
     sed '/\*\//q' "${HERE}/Soft/mesa/${f}.h" > "${NOTICES}/mesa-${f}.txt"
 done
 

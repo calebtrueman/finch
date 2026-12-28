@@ -62,7 +62,7 @@ Apps bring shaders in two forms:
 4. `CAMetalLayer` drawables that reach the window, then MetalKit's view and texture loader. **Done.** Core Image's Metal
    side isn't begun: `imageWithMTLTexture:` and `render:toMTLTexture:` are missing, a texture `CIRenderDestination`
    can't be made, and a context made with a device draws on the CPU.
-5. Compressed textures: **done**. MSL source: **works**, but for what's listed below. Indirect command buffers: **done**, for draws without tessellation and for dispatches. Tessellation is next; then the device can become the default.
+5. Compressed textures: **done**. MSL source: **works**, but for what's listed below. Indirect command buffers and tessellation: **done**. Whether the device becomes the default is a question of its own (below).
 
 ## Shader source
 
@@ -104,6 +104,7 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 | `MTLSoftRender.m` | Render pipelines, passes, the render encoder and the parallel one |
 | `MTLSoftIndirect.m`, `Soft/commands.cpp` | Indirect command buffers: as the CPU encodes them, and as shaders do |
 | `Soft/draw.cpp` | Drawing: vertices, clipping, which pixels, tests, blending, resolves |
+| `Soft/tessellate.cpp`, `Soft/mesa/tessellator.h` | Patches into triangles: Direct3D 11's reference tessellator (Microsoft's, from Mesa) |
 | `Soft/bitcode.cpp` | The AIR reader: LLVM bitcode into types, values, blocks and metadata |
 | `Soft/program.cpp` | A function into the interpreter's program: control flow, registers, `air.*` functions |
 | `Soft/exec.cpp`, `Soft/sample.cpp` | The interpreter: numbers, memory, atomics, SIMD groups; sampling and texels |
@@ -116,6 +117,10 @@ the service starts anew. What comes back is a metallib with one module, or Clang
   were enqueued, on its own thread; fences and residency sets therefore have nothing to wait for.
 - A wave is 32 threads. Those that go different ways take turns, block by block, and meet again as
   soon as they can. At a threadgroup barrier a wave stops until the others in its group are there.
+- Patches become triangles by the reference that Direct3D 11's tessellators follow; the places are the M4's to the last bit (1,016 sets of factors).
+  The scale is rounded to a half, its product with a factor isn't. Which corner each triangle begins with and the order they're drawn in aren't the reference's;
+  they were worked out from the M4 (432 sets of factors, all the same). In patches of more than about a thousand triangles the M4 draws
+  the inside in blocks; Finch doesn't, so there triangles of one patch that cover each other may be drawn in another order. Metal promises none.
 - A draw runs its vertices 32 at a time, each index once a batch, then cuts, places and sorts primitives into tiles of
   64×64 pixels. Each CPU takes a tile and draws its primitives in order: quads of pixels, 8 to a wave,
   go through the fragment function, and what comes out is tested, blended and stored. Tests come before the function
@@ -179,7 +184,7 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 
 In source, besides what's below: `bias()` in a `constexpr sampler`, raster order groups
 (accepted and not kept to), and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
-accepts 1,753 and Finch's 1,667 of those (2026-12-27); the other 86 are tessellation, mesh functions and ray tracing.
+accepts 1,753 and Finch's 1,667 of those (2026-12-27); the other 86 were tessellation (since done), mesh functions and ray tracing.
 The first error is the same for all 29 that both refuse.
 Of the programs both compile, and of every twentieth of Tint's 19,073 test shaders, each function's pipeline is made by both or by
 neither.
@@ -207,7 +212,7 @@ A pipeline with one of these fails to be made, with an error that names it. Of t
 frameworks that need no function constants, 5,012 compile, and of the 1,729 vertex and fragment functions 1,476 (2026-12-27, macOS 26.4).
 
 - Visible and intersection function tables, ray tracing, and mesh, object and tile functions; imageblocks
-- Tessellation (also in indirect commands) and vertex amplification
+- Vertex amplification
 - `bfloat`; bicubic filtering; 64-bit texture atomics
 - In indirect commands, macOS 26's ways to say how to draw (`setCullMode:` and the like): they end in an exception, `APINotSupported`, as on the M4
 - Log states (what shaders log is dropped, as on macOS without one)
@@ -246,7 +251,7 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 
 What others still need:
 
-- Common2: tessellation. Common3: raster order groups and
+- Common2: a test for each of its other rows (tessellation has its own). Common3: raster order groups and
   multisampled layers, among others.
 - Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
 
@@ -321,6 +326,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-common-test`: what the family Common1 has and no other test looks at (table above).
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
+- `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.
 - `metal-compute-test source`, `metal-render-test source`: those two tests' shaders, compiled from source while they run.
 - `metal-layer-test`: the layer's state, sizes, formats, spaces, drawables and presenting, the view's passes, sizes and when it draws,

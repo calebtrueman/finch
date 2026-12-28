@@ -4,6 +4,7 @@
 // their order become quads of pixels, quads go through the fragment function 8 at a time, and what
 // comes out is tested, blended and stored.
 #include "stages.h"
+#include "tessellate.h"
 #include <algorithm>
 #include <arm_neon.h>
 #include <atomic>
@@ -38,8 +39,9 @@ const struct { const char *name; Input::Kind kind; } inputNames[] = {
     {"air.viewport_array_index", Input::Viewport}, {"air.amplification_id", Input::Zero},
     {"air.thread_index_in_simdgroup", Input::Lane}, {"air.thread_index_in_quadgroup", Input::LaneInQuad}, {"air.threads_per_simdgroup", Input::LaneCount},
     {"air.thread_execution_width", Input::LaneCount}};
-const char *const vertexNames[] = {"air.vertex_id", "air.instance_id", "air.base_vertex", "air.base_instance", "air.vertex_input", "air.amplification_id", "air.amplification_count"};
-enum VertexInput { VertexID, InstanceID, BaseVertex, BaseInstance, Attribute, AmplificationID, AmplificationCount };
+const char *const vertexNames[] = {"air.vertex_id", "air.instance_id", "air.base_vertex", "air.base_instance", "air.vertex_input", "air.amplification_id", "air.amplification_count",
+    "air.patch_id", "air.position_in_patch", "air.patch_input", "air.patch_control_point_input"};
+enum VertexInput { VertexID, InstanceID, BaseVertex, BaseInstance, Attribute, AmplificationID, AmplificationCount, PatchID, PlaceInPatch, PatchAttribute, ControlPoints };
 
 // What isn't given by the stage but set by the app.
 bool
@@ -164,12 +166,21 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
             if (!a.node) continue;
             for (size_t i = 0; i < std::size(vertexNames); i++) {
                 if (strcmp(a.kind, vertexNames[i])) continue;
-                if (i == Attribute && !info->describes_vertices)
+                bool attributes = i == Attribute || i == PatchAttribute || i == ControlPoints;
+                if (attributes && !info->describes_vertices)
                     throw Error("Vertex function has input attributes but no vertex descriptor was set.");
                 if (says(a.node, "air.arg_unused")) continue;
+                auto described = [&](const Metadata *m, uint32_t location) {
+                    if (location >= 31 || !info->attributes[location].format)
+                        throw Error("Vertex attribute " + after(m, "air.arg_name") + "(" + std::to_string(location) + ") is missing from the vertex descriptor");
+                };
+                if (i == ControlPoints) {                    // (the function asks for those itself)
+                    for (auto &[f, members] : p->vertex->points)
+                        for (auto &m : members) if (m.there && !says(m.node, "air.arg_unused")) described(m.node, m.location);
+                    continue;
+                }
+                if (attributes) described(a.node, a.location);
                 p->vertexInputs.push_back({(VertexInput)i, &a});
-                if (i == Attribute && (a.location >= 31 || !info->attributes[a.location].format))
-                    throw Error("Vertex attribute " + after(a.node, "air.arg_name") + "(" + std::to_string(a.location) + ") is missing from the vertex descriptor");
             }
         }
         for (int i = 0; i < 8; i++)
@@ -372,6 +383,7 @@ struct Drawing {
     const SoftDrawCall &call;
     Shared vertexShared, fragmentShared;
     std::vector<Vertex> vertices = {};
+    std::vector<Tessellated::Place> places = {};             // of a patch's vertices, in it; their index is the patch
     std::vector<Primitive> primitives = {};
     std::vector<uint32_t> records = {};
     std::vector<Shape> shapes = {};
@@ -387,6 +399,48 @@ struct Drawing {
     bool place(Shape &s, const Corner *c, size_t n, const Primitive &p) const;
     void flush();
     void run();
+    void runPatches();
+
+    // Where an attribute is that's for a vertex, a patch, a control point or an instance.
+    uint64_t attribute(uint32_t location, uint32_t index, uint32_t instance, uint8_t &format, bool &there) const
+    {
+        const SoftAttribute &from = p.info.attributes[location];
+        const SoftLayout &layout = p.info.layouts[from.buffer];
+        uint64_t base = vertexArguments.buffers[from.buffer], stride = vertexArguments.strides[from.buffer] == ~0u ? layout.stride : vertexArguments.strides[from.buffer];
+        // (step functions: constant, a vertex, an instance, a patch, a control point)
+        uint64_t which = layout.step == 0 ? 0 : layout.step == 2 ? call.base_instance + (layout.rate ? (instance - call.base_instance) / layout.rate : 0) : index;
+        format = from.format, there = base;
+        return base + from.offset + which * stride;
+    }
+};
+
+struct ControlPointsOf : Patches {
+    const Drawing &d;
+    const Vertex *v = nullptr;
+    uint32_t lanes = 0;
+    std::vector<RangeCache> caches;
+    RangeCache indices{1, 0};
+    ControlPointsOf(const Drawing &d) : d(d), caches(31, RangeCache{1, 0}) { points = d.call.points; }
+    void point(Wave &w, const Instr &i) override
+    {
+        Argument to{"", nullptr};
+        to.reg = i.dst, to.components = i.n / Lanes, to.element = (Element)i.imm2;
+        uint32_t which[Lanes];
+        memcpy(which, w.regs + i.a, sizeof which);           // (what comes out may lie where that is)
+        for (uint32_t left = w.mask; left; left &= left - 1) {
+            uint32_t l = (uint32_t)__builtin_ctz(left), size = d.p.info.point_index_bytes, index = v[l].index * points + which[l];
+            if (which[l] >= points) index = v[l].index * points;                // (there are no more)
+            if (d.call.point_indices) {
+                uint64_t at = d.call.point_indices + (uint64_t)index * size;
+                index = 0;
+                if ((at >= indices.start && at + size <= indices.end) || w.find(indices, at, at + size)) memcpy(&index, (const void *)at, size);
+            }
+            uint8_t format;
+            bool there;
+            uint64_t at = d.attribute((uint32_t)i.imm, index, v[l].instance, format, there);
+            fetch(w, caches[(size_t)i.imm], to, l, format, at, there);
+        }
+    }
 };
 
 void
@@ -399,24 +453,33 @@ Drawing::shade()
         w.prepare(&vertexShared);
         bind(w, bound, nullptr);
         std::vector<RangeCache> caches(31, RangeCache{1, 0});
+        ControlPointsOf points(*this);
+        if (p.info.patch) w.patches = &points;
         size_t at;
         while (!vertexShared.stopped && next(at)) {
             const Vertex *v = &vertices[at * Lanes];
             uint32_t lanes = (uint32_t)std::min<size_t>(vertices.size() - at * Lanes, Lanes);
+            points.v = v;
             for (auto &[kind, a] : p.vertexInputs) {
-                if (kind != Attribute) {
+                if (kind == PlaceInPatch) {
+                    for (uint32_t l = 0; l < lanes; l++) {
+                        Tessellated::Place q = places[at * Lanes + l];
+                        SoftTexel t = {{q.u, q.v, 1 - q.u - q.v, 0}};
+                        for (uint32_t c = 0; c < a->components; c++) put(w, *a, c, l, t, c, true);
+                    }
+                    continue;
+                }
+                if (kind != Attribute && kind != PatchAttribute) {
                     for (uint32_t l = 0; l < lanes; l++)
-                        put(w, *a, 0, l, kind == VertexID ? v[l].index : kind == InstanceID ? v[l].instance : kind == BaseVertex ? (call.index_bytes ? (uint32_t)call.base_vertex : call.start)
+                        put(w, *a, 0, l, kind == VertexID || kind == PatchID ? v[l].index : kind == InstanceID ? v[l].instance : kind == BaseVertex ? (call.index_bytes ? (uint32_t)call.base_vertex : call.start)
                                          : kind == BaseInstance ? call.base_instance : kind == AmplificationCount);
                     continue;
                 }
-                const SoftAttribute &from = p.info.attributes[a->location];
-                const SoftLayout &layout = p.info.layouts[from.buffer];
-                uint64_t base = vertexArguments.buffers[from.buffer], stride = vertexArguments.strides[from.buffer] == ~0u ? layout.stride : vertexArguments.strides[from.buffer];
                 for (uint32_t l = 0; l < lanes; l++) {
-                    uint64_t which = layout.step == 0 ? 0 : layout.step == 1 ? v[l].index
-                                   : call.base_instance + (layout.rate ? (v[l].instance - call.base_instance) / layout.rate : 0);
-                    fetch(w, caches[a->location], *a, l, from.format, base + from.offset + which * stride, base);
+                    uint8_t format;
+                    bool there;
+                    uint64_t from = attribute(a->location, v[l].index, v[l].instance, format, there);
+                    fetch(w, caches[a->location], *a, l, format, from, there);
                 }
             }
             w.begin(lanes == Lanes ? AllLanes : (1u << lanes) - 1);
@@ -1309,10 +1372,11 @@ Tile::thin(const Shape &s, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
             float middle = (float)(i + k) + .5f;
             float across = s.from[o] + (middle - a) * slope;
             at[k] = (int32_t)ceilf(across) - 1;              // (between two, the one before)
-            // It has the pixels whose diamond (what's within half a pixel of the middle, both ways together) it leaves.
+            // It has the pixels whose diamond (what's within half a pixel of the middle, both ways together) it leaves, but not one
+            // that it only touches the corner of as it begins.
             float off = across - ((float)at[k] + .5f), way = b > a ? 1 : -1, tilt = fabsf(slope), far = (.5f + fabsf(off)) / (1 + tilt), near = .5f - fabsf(off);
             float leaves = middle + way * (off * slope * way > 0 ? near / (1 + tilt) : tilt < 1 ? fminf(far, near / (1 - tilt)) : far);
-            if ((leaves - a) * way < 0 || (b - leaves) * way < 0) at[k] = INT32_MIN;
+            if ((leaves - a) * way < 0 || (leaves == a && off == 0) || (b - leaves) * way < 0) at[k] = INT32_MIN;
             if (at[k] == INT32_MIN || i + k < std::max(start, low) || i + k >= std::min(end, high) || at[k] < otherLow || at[k] >= otherHigh) at[k] = INT32_MIN;
         }
         for (int k = 0; k < 2; k++) {
@@ -1373,14 +1437,57 @@ Drawing::flush()
             visible += tile.visible;
         });
     }
-    vertices.clear(), primitives.clear();
+    vertices.clear(), primitives.clear(), places.clear();
+}
+
+constexpr size_t MostVertices = 1 << 15;                     // at a time
+
+// Patches: each becomes the triangles its factors ask for.
+void
+Drawing::runPatches()
+{
+    Tessellator tessellator(p.info, call.factor_scale);
+    // Memory the app has given, or nothing where there's none.
+    struct Reader {
+        uint64_t start = 1, end = 0;
+        const uint8_t *at(uint64_t from, uint64_t n)
+        {
+            if (from >= start && from + n <= end) return (const uint8_t *)from;
+            start = from, end = from + soft_memory_left(from);
+            return from && from + n <= end ? (const uint8_t *)from : nullptr;
+        }
+    } factors, indices;
+    size_t bytes = factorBytes(p.info);
+    uint8_t step = p.info.factor_step;                       // for all; a patch; an instance; both
+    for (uint32_t n = 0; n < call.instances; n++)
+        for (uint32_t i = 0; i < call.count; i++) {
+            uint32_t which = call.start + i, id = which;
+            if (call.patch_indices) {
+                const uint8_t *from = indices.at(call.patch_indices + (uint64_t)which * 4, 4);
+                if (from) memcpy(&id, from, 4); else id = 0;
+            }
+            uint64_t from = call.factors + (step == 2 || step == 3 ? (uint64_t)(call.base_instance + n) * call.factor_stride : 0) + (step == 1 || step == 3 ? which * bytes : 0);
+            const uint8_t *f = factors.at(from, bytes);
+            if (!f) continue;
+            const Tessellated &t = tessellator.patch(f);
+            uint32_t first = (uint32_t)vertices.size();
+            if (!p.info.rasterizes) {
+                for (auto &q : t.triangles)
+                    for (uint32_t v : q) vertices.push_back({id, call.base_instance + n}), places.push_back(t.places[v]);
+            } else {
+                for (auto &v : t.places) vertices.push_back({id, call.base_instance + n}), places.push_back(v);
+                for (auto &q : t.triangles) primitives.push_back({{first + q[0], first + q[1], first + q[2]}, which});     // (primitive_id counts patches)
+            }
+            if (vertices.size() >= MostVertices || primitives.size() >= MostVertices) flush();
+        }
+    flush();
 }
 
 // Which vertices make up which primitives.
 void
 Drawing::run()
 {
-    constexpr size_t MostVertices = 1 << 15;
+    if (p.info.patch) return runPatches();
     auto indexAt = [&](uint32_t i, bool &restart) -> uint32_t {
         if (!call.index_bytes) return call.start + i;
         uint32_t v = 0;
@@ -1469,7 +1576,7 @@ soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDr
     Drawing d{*pipeline, *targets, *state, *vertex, fragment, *call, Shared(pipeline->vertex), Shared(pipeline->fragment ? pipeline->fragment : pipeline->vertex)};
     d.vertexShared.arguments = {(uint64_t)vertex, (uint64_t)(vertex + 1)};
     d.fragmentShared.arguments = {(uint64_t)fragment, (uint64_t)(fragment + 1)};
-    d.points = call->primitive == 0, d.lines = call->primitive == 1 || call->primitive == 2;
+    d.points = !pipeline->info.patch && call->primitive == 0, d.lines = !pipeline->info.patch && (call->primitive == 1 || call->primitive == 2);
     d.clipCount = pipeline->clip ? std::min(pipeline->clip->components, 8u) : 0;
     d.run();
     if (state->visible) *state->visible += d.visible;

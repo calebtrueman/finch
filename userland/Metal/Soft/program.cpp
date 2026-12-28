@@ -997,6 +997,24 @@ Lower::call(const Value *v)
         Refs m = each(mathHandler("frexp", el, 1), el, x), e = each(mathHandler("exponent", el, 1), I32, x);
         store(t, p, e);
         return m;
+    } else if (auto p = program.points.find(f); p != program.points.end()) {
+        // (its members one by one)
+        Place which = place(argument(0));
+        Refs all;
+        for (size_t i = 0; i < v->type->elements.size(); i++) {
+            const Type *t = v->type->elements[i];
+            if (i >= p->second.size() || !p->second[i].there) {
+                Refs none = zeros(t);
+                all.insert(all.end(), none.begin(), none.end());
+                continue;
+            }
+            size_t n = components(t);
+            Element e = elementOf(t->kind == Type::Vector ? t->elements[0] : t);
+            Refs r = result(controlPoint, e, n, (uint32_t)n * Lanes, which, Nowhere, Nowhere, &l);
+            l->i.imm = p->second[i].location, l->i.imm2 = e;
+            all.insert(all.end(), r.begin(), r.end());
+        }
+        return all;
     } else if (!starts(full, "air."))
         throw unsupported(full);
 
@@ -1050,6 +1068,7 @@ Lower::call(const Value *v)
         store(o[0]->type, argument(1), argument(0));
         return {};
     }
+    if (name == "get_num_patch_control_points") return result(controlPoints, I16, 1, Lanes);
     if (name == "get_num_samples") return result(sampleCount, I32, 1, Lanes);
     if (name == "get_sample_position") return result(samplePlace, F32, 2, Lanes, place(argument(0)));
     if (starts(name, "interpolate_")) {
@@ -1188,17 +1207,33 @@ Lower::function(const Function *f, const Metadata *node)
         const Type *t = f->arguments[i]->type;
         a.array = t->kind == Type::Pointer && t->space == 0;
         a.reg = (uint32_t)r[0].reg, a.components = (uint32_t)r.size(), a.element = r[0].element;
+        // Whether it's there is a variable that has been worked out by now.
+        auto there = [&](const Metadata *m, size_t at) {
+            const Metadata *c = m->at(at);
+            const Value *g = withoutCasts(c && c->at(0) ? c->at(0)->value : nullptr);
+            auto found = g && g->global ? memory.places.find(g->global) : memory.places.end();
+            return found == memory.places.end() || *(const uint8_t *)found->second;
+        };
         if (n) {
             size_t from = 1;
             if (!strcmp(n->text(1), "air.function_constant")) {
-                // Whether it's there is a variable that has been worked out by now.
                 from = 3;
-                const Metadata *c = n->at(2);
-                const Value *g = withoutCasts(c && c->at(0) ? c->at(0)->value : nullptr);
-                auto at = g && g->global ? memory.places.find(g->global) : memory.places.end();
-                if (at != memory.places.end() && !*(const uint8_t *)at->second) a.node = nullptr;
+                if (!there(n, 2)) a.node = nullptr;
             }
             a.kind = n->text(from);
+            if (!strcmp(a.kind, "air.patch_control_point_input")) {
+                const Metadata *said = n->at(from + 1);
+                const Value *g = withoutCasts(said && said->at(1) ? said->at(1)->value : nullptr);
+                auto &members = program.points[g ? g->function : nullptr];
+                members.clear();
+                for (size_t k = from + 2; k < n->operands.size(); k++) {
+                    const Metadata *m = n->at(k);
+                    if (!m || m->kind != Metadata::Node) continue;
+                    bool depends = !strcmp(m->text(0), "air.function_constant");
+                    members.push_back({m, (uint32_t)m->number(depends ? 3 : 1), !depends || there(m, 1)});
+                }
+                if (!g) program.points.erase(nullptr);       // (it's never asked for one)
+            }
             for (size_t k = from; k < n->operands.size(); k++) {
                 if (!strcmp(n->text(k), "air.location_index")) a.location = (uint32_t)n->number(k + 1), a.count = (uint32_t)n->number(k + 2);
                 if (!strcmp(n->text(k), "air.address_space")) a.space = (uint32_t)n->number(k + 1);
