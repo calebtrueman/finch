@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // MPSNDArray: descriptors, layouts in memory, views (orders, slices, other shapes and types, strides), copies to and from buffers and
 // images with conversions, bytes read and written, temporary arrays. On macOS's device and Finch's; the first line differs.
+#import "metal-device.h"
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 
 static id<MTLDevice> dev;
@@ -281,8 +282,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice(), queue = [dev newCommandQueue];
+        dev = TEST_DEVICE(), queue = [dev newCommandQueue];
         printf("device %s\n", dev.name.UTF8String);
         out = [dev newBufferWithLength:4096 options:0];
         descriptors(), arrays(), views(), copies(), images(), temporaries();

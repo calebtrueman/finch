@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Tessellation: where a patch's vertices are, its triangles, what vertex functions get from control points and patches, and patches
 // drawn directly, by buffers and by commands encoded ahead. On macOS's device and Finch's; the first line differs. Every index stays inside its buffer.
+#import "metal-device.h"
 #import <Metal/Metal.h>
 
 static id<MTLDevice> dev;
@@ -405,8 +406,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         printf("device: %s\n", dev.name.UTF8String);
         queue = [dev newCommandQueue];
         NSError *error = nil;

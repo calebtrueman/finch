@@ -2,6 +2,7 @@
 // What Mac2 has beyond Common3 that ANGLE, and with it WebGL, uses: outputs that function constants choose, passes that draw into nothing,
 // barriers between draws, swizzled views, directions at a cube's edges, several outputs of one index, interpolants by template.
 // On macOS's device and Finch's; the first line differs.
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <dlfcn.h>
 
@@ -263,8 +264,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);

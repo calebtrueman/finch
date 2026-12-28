@@ -4,6 +4,7 @@
  * drawables and presenting, MTKView's passes and when it draws, and MTKTextureLoader's textures.
  * On Finch it asks for the software device.
  */
+#import "metal-device.h"
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #import <IOSurface/IOSurface.h>
@@ -375,9 +376,8 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
         setvbuf(stdout, NULL, _IOLBF, 0);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info info[2] = {{0}, {0}};
         dladdr((__bridge const void *)CAMetalLayer.class, &info[0]), dladdr((__bridge const void *)MTKView.class, &info[1]);
         printf("%s, %s, %s\n", dev.name.UTF8String, info[0].dli_fname, info[1].dli_fname);

@@ -7,6 +7,7 @@
  *
  *   finch-metal-window-test [path to finch-windowserver]
  */
+#import "metal-device.h"
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -189,7 +190,7 @@ main(int argc, char **argv)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
+        dev = TEST_DEVICE_FOR("in Finch's window server");
         const char *server = argc > 1 ? argv[1] : "/usr/libexec/finch-windowserver";
         char sock[64];
         snprintf(sock, sizeof sock, "/tmp/finch-metal.%d", getpid());
@@ -214,7 +215,6 @@ main(int argc, char **argv)
         [window orderFrontRegardless];
         pump(0.3);
 
-        dev = MTLCreateSystemDefaultDevice();
         queue = [dev newCommandQueue];
         unsigned long size = 0;
         const uint8_t *data = getsectiondata(&_mh_execute_header, "__DATA", "__metallib", &size);

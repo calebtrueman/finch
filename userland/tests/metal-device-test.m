@@ -5,6 +5,7 @@
  * heaps, queues and the order things run in, blits, mipmaps, events, residency sets.
  * Off screen; what differs between any two GPUs (names, limits, sizes) isn't printed.
  */
+#import "metal-device.h"
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 #include <dlfcn.h>
@@ -353,10 +354,9 @@ main(void)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
         Dl_info info = {0};
         dladdr((const void *)MTLCreateSystemDefaultDevice, &info);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         printf("%s: %s\n", info.dli_fname, dev.name.UTF8String);
         if (!dev)
             return 1;

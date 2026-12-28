@@ -4,6 +4,7 @@
  * (as a sum of their bits, so they must be the same to the last one), levels, filters, cubes, arrays,
  * 3D, copies, and views. On Finch it asks for the software device.
  */
+#import "metal-device.h"
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <dlfcn.h>
@@ -192,9 +193,8 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
         setvbuf(stdout, NULL, _IOLBF, 0);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info info = {0};
         dladdr((const void *)MTLCreateSystemDefaultDevice, &info);
         printf("%s in %s\n", dev.name.UTF8String, info.dli_fname);

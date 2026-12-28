@@ -2,6 +2,7 @@
 // MetalPerformanceShaders' core: which devices, images and their descriptors, bytes read and written in both layouts, batches,
 // temporary images, matrices, vectors and states, command buffers, kernels' copies and archives.
 // On macOS's device and Finch's; the first line differs.
+#import "metal-device.h"
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dlfcn.h>
 
@@ -315,8 +316,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MPSSupportsMTLDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);

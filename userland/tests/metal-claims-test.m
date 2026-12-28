@@ -2,6 +2,7 @@
 // What a Metal device says it can do, next to it being done: each query an app may ask before it uses
 // something, then what that something gives. The same on macOS's and Finch's, or the device mustn't say so.
 // (What Finch's says no to is in metal-limits-test.)
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <dlfcn.h>
 
@@ -172,8 +173,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);

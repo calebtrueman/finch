@@ -28,6 +28,18 @@ FW="${FINCH_TRIAL:+${FINCH_TRIAL}:}${R}/Frameworks:${IOS_R}/Frameworks:${R}/Priv
 FW="${FW}:${R}/Frameworks/CoreServices.framework/Versions/A/Frameworks:${R}/Frameworks/ApplicationServices.framework/Versions/A/Frameworks"
 FW="${FW}:${R}/Frameworks/Carbon.framework/Versions/A/Frameworks"
 FW="${FW}:${R}/Frameworks/OpenDirectory.framework/Versions/A/Frameworks:${R}/Frameworks/Accelerate.framework/Versions/A/Frameworks:${R}/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks"
+# Without Finch's own frameworks the Mac's would load, and be compared with themselves.
+if [[ -n "${FINCH_TRIAL:-}" && ! -d "${FINCH_TRIAL}" ]] || [[ -z "$(ls -A "${R}/Frameworks" 2>/dev/null)" ]]; then
+    echo "host-tests: no frameworks in ${FINCH_TRIAL:-${R}/Frameworks}: build them first" >&2
+    exit 1
+fi
+# finch_has NAME: whether the frameworks a Metal test needs are built. (On the Mac's GPU nothing runs but what userland/tests/metal-device.h lists.)
+finch_has() {
+    case "$1" in
+    mps-*) [[ -f "${R}/Frameworks/Metal.framework/Versions/A/Metal" && -f "${R}/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders" ]] ;;
+    metal-*) [[ -f "${R}/Frameworks/Metal.framework/Versions/A/Metal" ]] ;;
+    esac
+}
 SERVER=build/root/usr/libexec/finch-windowserver
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
@@ -244,6 +256,7 @@ for entry in "${COMPARE[@]}"; do
         export FINCH_METAL_COMPILER="${FINCH_ROOT}/${B}/metal-compiler/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService"
         [[ -x "${FINCH_METAL_COMPILER}" ]] || bin=""
     fi
+    finch_has "${name}" || bin=""
     if [[ ! -x "${bin}" || ( "${name}" == wkwebview-*test && -z "${WEBKIT}" ) ]]; then
         report "${name}" "not built"
         skip=$((skip + 1))
@@ -408,6 +421,7 @@ for entry in "${FINCH_ONLY[@]}"; do
     want "${name}" || continue
     bin="${B}/finch-${name}"
     expected="userland/tests/${name}.expected"
+    finch_has "${name}" || bin=""
     if [[ ! -x "${bin}" || ! -f "${expected}" ]]; then
         report "${name}" "not built"
         skip=$((skip + 1))
@@ -446,7 +460,8 @@ fi
 
 if want metal-limits-test; then
     # (Finch-only: shaders that never end, and sources that end the compiler, are nothing to give to this Mac's GPU)
-    FINCH_METAL_COMPILER=org.finch.test.metalcompiler DYLD_FRAMEWORK_PATH="${FW}" "${B}/apps/MetalSource.app/Contents/MacOS/finch-metal-source-test" limits > "${TMP}/raw" 2> "${TMP}/finch.err"
+    finch_has metal-limits-test &&
+        FINCH_METAL_COMPILER=org.finch.test.metalcompiler DYLD_FRAMEWORK_PATH="${FW}" "${B}/apps/MetalSource.app/Contents/MacOS/finch-metal-source-test" limits > "${TMP}/raw" 2> "${TMP}/finch.err"
     finch_status=$?
     tail -n +2 "${TMP}/raw" > "${TMP}/finch"
     if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/metal-limits-test.expected > /dev/null; then
@@ -461,7 +476,7 @@ fi
 
 if want metal-devices-test; then
     # (Finch-only: no GPU is driven yet, so there are no devices)
-    DYLD_FRAMEWORK_PATH="${FW}" "${B}/finch-metal-test" devices > "${TMP}/raw" 2> "${TMP}/finch.err"
+    finch_has metal-devices-test && DYLD_FRAMEWORK_PATH="${FW}" "${B}/finch-metal-test" devices > "${TMP}/raw" 2> "${TMP}/finch.err"
     finch_status=$?
     tail -n +2 "${TMP}/raw" > "${TMP}/finch"
     if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/metal-devices-test.expected > /dev/null; then

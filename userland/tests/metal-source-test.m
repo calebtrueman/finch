@@ -5,6 +5,7 @@
  * out, what compile options change, and how errors are worded (programs read those: a line, a
  * column and a message).
  */
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #include <dlfcn.h>
 
@@ -380,10 +381,6 @@ limits(void)
            !dev.areRasterOrderGroupsSupported, !dev.areProgrammableSamplePositionsSupported, ![dev supportsVertexAmplificationCount:2], ![dev supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary],
            ![dev supportsRasterizationRateMapWithLayerCount:1], !dev.supportsDynamicLibraries, !dev.supportsRenderDynamicLibraries, !dev.supportsRaytracing, !dev.supportsRaytracingFromRender,
            !dev.supportsFunctionPointers, !dev.supportsFunctionPointersFromRender, !dev.sparseTileSizeInBytes);
-    if (![dev.name isEqual:@"Finch Software Renderer"]) {
-        puts("only for Finch's software device");
-        return;
-    }
     work("too deep", @"k", endlesslyDeep(), nil, nil);
     work("after it", @"k", good, nil, nil);
     crashes();
@@ -805,8 +802,7 @@ int
 main(int argc, char **argv)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = argc > 1 ? TEST_DEVICE_FOR(argv[1]) : TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);
@@ -816,8 +812,7 @@ main(int argc, char **argv)
             return 0;
         }
         if (argc > 1 && !strcmp(argv[1], "crashes")) {      /* (a part of the limits, by itself) */
-            if ([dev.name isEqual:@"Finch Software Renderer"]) crashes();
-            else puts("only for Finch's software device");
+            crashes();
             return 0;
         }
         pair(), options(), constants(), names(), errors(), later(), language(), pipelines(), attributes(), arrays(), helpers(), edges(), described(), expressions(), fragments(1), fragments(4);

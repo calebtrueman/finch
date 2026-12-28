@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What the tests of MetalPerformanceShaders' image filters share: small pictures, and what an archive holds.
+#import "metal-device.h"
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
@@ -78,12 +79,13 @@ archive(MPSKernel *k)
 }
 /* The device, and which library this is. */
 static void
-begin(void)
+beginAs(const char *file)
 {
     setenv("FINCH_METAL_SOFTWARE", "1", 1);
-    dev = MTLCreateSystemDefaultDevice();
+    dev = testDevice(file, NULL);
     Dl_info where = {};
     dladdr((void *)MPSSupportsMTLDevice, &where);
     printf("%s %s\n", dev.name.UTF8String, where.dli_fname);
     queue = [dev newCommandQueue];
 }
+#define begin() beginAs(__FILE_NAME__)

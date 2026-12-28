@@ -6,6 +6,7 @@
  * constants, argument buffers, textures and samplers, and what reflection says of them.
  * What the GPU only gets right to a few digits is checked here against the C library's.
  */
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #include <dlfcn.h>
 #include <mach-o/getsect.h>
@@ -498,9 +499,8 @@ int
 main(int argc, char **argv)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
         setvbuf(stdout, NULL, _IOLBF, 0);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info info = {0};
         dladdr((const void *)MTLCreateSystemDefaultDevice, &info);
         printf("%s in %s\n", dev.name.UTF8String, info.dli_fname);

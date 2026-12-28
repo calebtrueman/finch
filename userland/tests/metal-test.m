@@ -5,6 +5,7 @@
  * and buffer arrays, copies and equality, resets, rasterization rates, the capture
  * manager. (Devices aren't compared: Finch has none yet; with "devices" it prints them.)
  */
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 
@@ -50,8 +51,9 @@ main(int argc, char **argv)
         setvbuf(stdout, NULL, _IOLBF, 0);
         printf("%s\n", [[NSBundle bundleForClass:[MTLTextureDescriptor class]] executablePath].UTF8String);
         if (argc > 1 && !strcmp(argv[1], "devices")) {
+            id<MTLDevice> first = testDevice(__FILE_NAME__, "devices");      /* (not the software device) */
             NSArray *all = MTLCopyAllDevices();
-            printf("default %s, devices %lu\n", [MTLCreateSystemDefaultDevice() name].UTF8String, (unsigned long)all.count);
+            printf("default %s, devices %lu\n", first.name.UTF8String, (unsigned long)all.count);
             id<NSObject> observer = nil;
             NSArray *watched = MTLCopyAllDevicesWithObserver(&observer, ^(id<MTLDevice> d, MTLDeviceNotificationName n) {});
             printf("with observer %lu, observer %d\n", (unsigned long)watched.count, observer != nil);

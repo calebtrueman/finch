@@ -785,7 +785,7 @@ $(OUT)/finch-layerhost-window-test: layerhost-window-test.m ../WindowServer/Finc
 
 # Metal's drawings on a window server's screen (Finch-only).
 all: $(OUT)/finch-metal-window-test
-$(OUT)/finch-metal-window-test: metal-window-test.m $(OUT)/metal-render-test.metallib ../WindowServer/FinchRSProtocol.h
+$(OUT)/finch-metal-window-test: metal-window-test.m metal-device.h $(OUT)/metal-render-test.metallib ../WindowServer/FinchRSProtocol.h
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib \
 		-framework MetalKit -framework Metal -framework AppKit -framework QuartzCore ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
@@ -1821,13 +1821,13 @@ $(OUT)/finch-accounts-test: accounts-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Accounts -framework Foundation
 
 # Metal: descriptors as values (diff host and VM runs); with "devices", the devices.
-$(OUT)/finch-metal-test: metal-test.m
+$(OUT)/finch-metal-test: metal-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
 # Metal's software device without shaders: memory, queues, blits (diff host and VM runs).
 all: $(OUT)/finch-metal-device-test
-$(OUT)/finch-metal-device-test: metal-device-test.m
+$(OUT)/finch-metal-device-test: metal-device-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework IOSurface -framework Foundation
 
@@ -1840,61 +1840,61 @@ $(OUT)/%-old.metallib: %.metal
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -o $@ $<
 all: $(OUT)/finch-metal-compute-test
-$(OUT)/finch-metal-compute-test: metal-compute-test.m $(OUT)/metal-compute-test.metallib $(OUT)/metal-compute-test-old.metallib metal-compute-test.metal
+$(OUT)/finch-metal-compute-test: metal-compute-test.m metal-device.h $(OUT)/metal-compute-test.metallib $(OUT)/metal-compute-test-old.metallib metal-compute-test.metal
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __source metal-compute-test.metal -sectcreate __DATA __metallib $(OUT)/metal-compute-test.metallib -sectcreate __DATA __oldlib $(OUT)/metal-compute-test-old.metallib -framework Metal -framework Foundation
 
 all: $(OUT)/finch-metal-source-test
-$(OUT)/finch-metal-source-test: metal-source-test.m
+$(OUT)/finch-metal-source-test: metal-source-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
 all: $(OUT)/finch-metal-claims-test
-$(OUT)/finch-metal-claims-test: metal-claims-test.m
+$(OUT)/finch-metal-claims-test: metal-claims-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
 all: $(OUT)/finch-metal-common-test
-$(OUT)/finch-metal-common-test: metal-common-test.m
+$(OUT)/finch-metal-common-test: metal-common-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-common3-test
-$(OUT)/finch-metal-common3-test: metal-common3-test.m
+$(OUT)/finch-metal-common3-test: metal-common3-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-mac2-test
-$(OUT)/finch-metal-mac2-test: metal-mac2-test.m
+$(OUT)/finch-metal-mac2-test: metal-mac2-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-mps-ndarray-test
-$(OUT)/finch-mps-ndarray-test: mps-ndarray-test.m
+$(OUT)/finch-mps-ndarray-test: mps-ndarray-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-mps-core-test
-$(OUT)/finch-mps-core-test: mps-core-test.m
+$(OUT)/finch-mps-core-test: mps-core-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-mps-image-test
-$(OUT)/finch-mps-image-test: mps-image-test.m mps-image-test.h
+$(OUT)/finch-mps-image-test: mps-image-test.m metal-device.h mps-image-test.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-mps-image2-test
-$(OUT)/finch-mps-image2-test: mps-image2-test.m mps-image-test.h
+$(OUT)/finch-mps-image2-test: mps-image2-test.m metal-device.h mps-image-test.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-mps-conversion-test
-$(OUT)/finch-mps-conversion-test: mps-conversion-test.m mps-image-test.h
+$(OUT)/finch-mps-conversion-test: mps-conversion-test.m metal-device.h mps-image-test.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation -framework CoreGraphics
 all: $(OUT)/finch-mps-matrix-test
-$(OUT)/finch-mps-matrix-test: mps-matrix-test.m mps-image-test.h
+$(OUT)/finch-mps-matrix-test: mps-matrix-test.m metal-device.h mps-image-test.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalPerformanceShaders -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-indirect-test
-$(OUT)/finch-metal-indirect-test: metal-indirect-test.m
+$(OUT)/finch-metal-indirect-test: metal-indirect-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-tessellation-test
-$(OUT)/finch-metal-tessellation-test: metal-tessellation-test.m
+$(OUT)/finch-metal-tessellation-test: metal-tessellation-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 
@@ -1918,18 +1918,18 @@ $(METAL_SOURCE)/MacOS/finch-metal-source-test: $(OUT)/finch-metal-source-test $(
 	codesign -f -s - $(METAL_SOURCE)/..
 
 all: $(OUT)/finch-metal-render-test
-$(OUT)/finch-metal-render-test: metal-render-test.m $(OUT)/metal-render-test.metallib metal-render-test.metal
+$(OUT)/finch-metal-render-test: metal-render-test.m metal-device.h $(OUT)/metal-render-test.metallib metal-render-test.metal
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __source metal-render-test.metal -sectcreate __DATA __metallib $(OUT)/metal-render-test.metallib -framework Metal -framework Foundation
 
 $(OUT)/metal-compressed-test.metallib: metal-compressed-test.metal
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx metal -o $@ $<
 all: $(OUT)/finch-metal-compressed-test
-$(OUT)/finch-metal-compressed-test: metal-compressed-test.m $(OUT)/metal-compressed-test.metallib
+$(OUT)/finch-metal-compressed-test: metal-compressed-test.m metal-device.h $(OUT)/metal-compressed-test.metallib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -sectcreate __DATA __metallib $(OUT)/metal-compressed-test.metallib -framework Metal -framework Foundation
 
 all: $(OUT)/finch-metal-layer-test
-$(OUT)/finch-metal-layer-test: metal-layer-test.m
+$(OUT)/finch-metal-layer-test: metal-layer-test.m metal-device.h
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework MetalKit -framework Metal -framework QuartzCore \
 		-framework AppKit -framework ImageIO -framework CoreGraphics -framework IOSurface -framework Foundation
 

@@ -3,6 +3,7 @@
 // multisample textures, depth and stencil resolved by filter, stencil values from fragment functions, textures read and
 // written by every kind of function, what quads share, threadgroups of uneven sizes. (docs/design/METAL.md says which test
 // has the rest.) On macOS's device and Finch's; the first line differs.
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <dlfcn.h>
 
@@ -352,8 +353,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);

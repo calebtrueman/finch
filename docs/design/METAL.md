@@ -420,6 +420,9 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.
+- `userland/tests/metal-device.h` gives every test its device. This Mac's own GPU, and Apple's compiler, only get the programs listed there, which are compared
+  and harmless; anything else, or any of them started with `DYLD_FRAMEWORK_PATH` set to a folder without Finch's Metal or to nothing, ends at once.
+  `tools/host-tests.sh` doesn't begin without Finch's frameworks.
 - `mps-core-test`: MetalPerformanceShaders' core: properties, bytes in both layouts, temporary objects, archives.
 - `mps-image-test`: the image filters: properties, archives, source regions, and what each makes of small pictures with offsets, clips, edges, formats, slices and in place. Gaussians and Lanczos are held against the function itself, on both.
 - `mps-image2-test`: histograms, pyramids and back, distances, keypoints, the guided filter, edges as pictures, copies to and from matrices.

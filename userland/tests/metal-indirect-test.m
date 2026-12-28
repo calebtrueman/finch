@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Indirect command buffers: draws and dispatches encoded ahead by the CPU and by kernels, then run, reset and copied.
 // On macOS's device and Finch's; the first line differs. Each command that runs has all it needs, or was reset.
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <dlfcn.h>
 
@@ -385,8 +386,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((const void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);

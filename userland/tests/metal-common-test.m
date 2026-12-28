@@ -4,6 +4,7 @@
 // textures, read and written, and of samplers, all comparisons of all kinds of depth textures, buffers that vertex and fragment
 // functions write, vertices and instances counted from elsewhere.
 // (docs/design/METAL.md says which test has the rest.) On macOS's device and Finch's; the first line differs.
+#import "metal-device.h"
 #import <Metal/Metal.h>
 #import <dlfcn.h>
 
@@ -489,8 +490,7 @@ int
 main(void)
 {
     @autoreleasepool {
-        setenv("FINCH_METAL_SOFTWARE", "1", 1);
-        dev = MTLCreateSystemDefaultDevice();
+        dev = TEST_DEVICE();
         Dl_info where = {};
         dladdr((void *)MTLCreateSystemDefaultDevice, &where);
         printf("%s %s\n", dev.name.UTF8String, where.dli_fname);
