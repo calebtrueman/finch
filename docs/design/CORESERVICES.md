@@ -144,3 +144,10 @@ Apple's frameworks. `FSDetermineIfRefIsEnclosedByFolder` returns Apple's current
 `errFSBadFSRef` result on this macOS version. The retired Power Manager calls
 return the same zero values as Apple's current implementation. These checks run
 on the host; they do not prove that every call works inside the Finch guest.
+
+## The rest of the public headers
+
+`CarbonCore/Collation.c` has the collators, over ICU: texts are compared
+without what the options ignore, then as they are. Collation keys compare as
+the texts do; their contents are Finch's own. `finch-collation-keys-test`
+compares every pair of some forty words in seven ways with Apple's.

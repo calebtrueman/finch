@@ -47,7 +47,8 @@ mkdir -p "${OBJ}" "${FW}/Versions/A/Frameworks"
 mkdir -p "${OBJ}/headers/CoreFoundation"
 sed -E 's|#include "(CF[A-Za-z]+\.h)"|#include <CoreFoundation/\1>|' \
     "${CFINC}/CFRuntime.h" > "${OBJ}/headers/CoreFoundation/CFRuntime.h"
-CFLAGS+=(-I"${OBJ}/headers")
+ICU="${FINCH_ROOT}/build/src/ICU/icu/icu4c/source" # (collation, which the SDK has no headers of)
+CFLAGS+=(-I"${OBJ}/headers" -idirafter "${ICU}/common" -idirafter "${ICU}/i18n" -DU_DISABLE_RENAMING=1)
 
 sub() { echo "${FW}/Versions/A/Frameworks/$1.framework/Versions/A/$1"; }
 
