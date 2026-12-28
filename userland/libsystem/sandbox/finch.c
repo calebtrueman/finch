@@ -89,6 +89,10 @@ finch_sandbox_check(int64_t pid, uint32_t pidversion, const char *operation, uin
 	}
 	int saved_errno = errno;
 	if (__sandbox_ms("FinchSandbox", FINCH_SANDBOX_CALL_QUERY, &req) != 0) {
+		if (errno == ESRCH) {	/* a process that is gone may do nothing: not an error, as on macOS */
+			errno = saved_errno;
+			return 1;
+		}
 		if (errno != ENOPOLICY)
 			return -1;
 		errno = saved_errno;	/* not registered: the caller asks Apple's */

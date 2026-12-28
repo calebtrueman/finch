@@ -39,6 +39,9 @@
 #include <sys/reboot.h>
 #include <sys/codesign.h>
 #include <sys/un.h>
+#include <sys/sys_domain.h>
+#include <sys/kern_control.h>
+#include <sys/kern_control_private.h>
 #include <sys/syscall.h>
 #include <sys/filio.h>
 #include <sys/ttycom.h>
@@ -735,6 +738,7 @@ finch_sandbox_proc_check_syscall_unix(struct proc *proc, int scnum)
 
 /* ---- queries ---- */
 
+/* Any process may ask about any other, as on macOS (WebKit's ask about the app they work for). */
 static int
 finch_sandbox_find_target(proc_t caller, int32_t pid, uint32_t pidversion, proc_t *target)
 {
@@ -747,10 +751,6 @@ finch_sandbox_find_target(proc_t caller, int32_t pid, uint32_t pidversion, proc_
 	}
 	if (pid < 0) {
 		return ESRCH;
-	}
-	/* Only root may ask about another process. */
-	if (!kauth_cred_issuser(kauth_cred_get())) {
-		return EPERM;
 	}
 	if (pidversion == 0) {
 		/* sandbox_check(pid, ...): the process with that pid now */
@@ -807,7 +807,7 @@ finch_sandbox_check_request(proc_t caller, user_addr_t arg)
 		return ESRCH;
 	}
 	if (request.target_pid != proc_pid(caller) && request.target_pidversion == 0) {
-		return kauth_cred_issuser(kauth_cred_get()) ? ESRCH : EPERM;
+		return ESRCH;
 	}
 	error = finch_sandbox_find_target(caller, request.target_pid,
 	    request.target_pidversion, &target);
@@ -2174,6 +2174,7 @@ finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int address_field,
 	struct sockaddr_storage bound;
 	char local[32];
 	char buf[64];
+	char control[MAX_KCTL_NAME];
 
 	if (finch_sb_profile_of(label) == NULL) {
 		return 0;
@@ -2194,6 +2195,12 @@ finch_sb_check_socket(kauth_cred_t cred, uint32_t op, int address_field,
 	fsb_request_init(&r, op);
 	if (addr != NULL && ip) {
 		fsb_request_string(&r, address_field, buf, finch_sb_ip_name(addr, family, buf, sizeof(buf)));
+	}
+	/* (a kernel control is named by an id that differs from boot to boot: profiles have its name) */
+	if (addr != NULL && domain == PF_SYSTEM && addr->sa_family == AF_SYSTEM &&
+	    addr->sa_len >= sizeof(struct sockaddr_ctl) &&
+	    ctl_name_by_id(((struct sockaddr_ctl *)(void *)addr)->sc_id, control, sizeof(control)) == 0) {
+		fsb_request_string(&r, FSB_F_CONTROL_NAME, control, strnlen(control, sizeof(control)));
 	}
 	fsb_request_number(&r, FSB_F_SOCKET_DOMAIN, (uint64_t)family);
 	fsb_request_number(&r, FSB_F_SOCKET_TYPE, (uint64_t)type);

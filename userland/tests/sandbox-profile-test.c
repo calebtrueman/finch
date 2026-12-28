@@ -20,6 +20,8 @@
 #include <IOKit/IOKitLib.h>
 #include <sys/acl.h>
 #include <sys/ioctl.h>
+#include <sys/kern_control.h>
+#include <sys/sys_domain.h>
 #include <termios.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -541,6 +543,125 @@ version1_unfiltered(void)
 	CHECK(syscall(SYS_getppid) == getppid(), "version 1 leaves system calls alone");
 }
 
+/* What the caller, whoever it is, hears about processes that aren't its own. */
+static pid_t boxed, gone;
+
+static void
+ask_about_others(void)
+{
+	CHECK(sandbox_check(getppid(), NULL, 0) == 0, "the parent isn't sandboxed");
+	CHECK(sandbox_check(1, NULL, 0) == 0, "nor is launchd");
+	CHECK(sandbox_check(1, "network-outbound", 0) == 0, "which may use the network");
+	CHECK(sandbox_check(boxed, NULL, 0) == 1, "the sandboxed process is");
+	CHECK(sandbox_check(boxed, "file-read-data", SANDBOX_FILTER_PATH, DIR "/secret") == 1, "and can't read one file");
+	CHECK(sandbox_check(boxed, "file-read-data", SANDBOX_FILTER_PATH, DIR "/public") == 0, "but can read the other");
+	errno = 0;
+	CHECK(sandbox_check(gone, NULL, 0) == 1 && errno == 0, "a process that is gone counts as sandboxed, without an error");
+	CHECK(sandbox_check(gone, "file-read-data", 0) == 1 && errno == 0, "and may do nothing");
+}
+
+static void
+ask_as_user(void)
+{
+	CHECK(setgid(20) == 0 && setuid(501) == 0, "an ordinary user asks");
+	ask_about_others();
+}
+
+static void
+ask_from_sandbox(void)
+{
+	if (apply("(version 1)(allow default)(deny network*)") != 0) {
+		failures++;
+		return;
+	}
+	ask_as_user();
+}
+
+static void
+other_processes(void)
+{
+	int ready[2], hold[2];
+	char c;
+
+	gone = fork();
+	if (gone == 0) {
+		_exit(0);
+	}
+	waitpid(gone, NULL, 0);
+	if (pipe(ready) != 0 || pipe(hold) != 0) {
+		failures++;
+		return;
+	}
+	boxed = fork();
+	if (boxed == 0) {
+		close(ready[0]);
+		close(hold[1]);
+		c = apply("(version 1)(allow default)(deny file-read-data (literal \"" DIR "/secret\"))") == 0;
+		write(ready[1], &c, 1);
+		read(hold[0], &c, 1);	/* until the parent closes it */
+		_exit(0);
+	}
+	close(ready[1]);
+	close(hold[0]);
+	c = 0;
+	CHECK(read(ready[0], &c, 1) == 1 && c, "a process is sandboxed to ask about");
+	in_child("asking as root", ask_about_others);
+	in_child("asking as a user", ask_as_user);
+	in_child("asking from a sandbox", ask_from_sandbox);
+	close(ready[0]);
+	close(hold[1]);
+	waitpid(boxed, NULL, 0);
+}
+
+/* The errno of connecting to a kernel control, 0 when it connects, -1 when there is none to try. */
+static int
+control_connect(const char *name)
+{
+	struct ctl_info info = { 0 };
+	int s = socket(PF_SYSTEM, SOCK_DGRAM, SYSPROTO_CONTROL), r = -1;
+
+	strlcpy(info.ctl_name, name, sizeof(info.ctl_name));
+	if (s >= 0 && ioctl(s, CTLIOCGINFO, &info) == 0) {
+		struct sockaddr_ctl a = { .sc_len = sizeof(a), .sc_family = AF_SYSTEM,
+			.ss_sysaddr = AF_SYS_CONTROL, .sc_id = info.ctl_id };
+		r = connect(s, (struct sockaddr *)&a, sizeof(a)) == 0 ? 0 : errno;
+	}
+	close(s);
+	return r;
+}
+
+static void
+control_allowed(void)
+{
+	if (apply("(version 1)(allow default)(deny network-outbound)"
+	          "(allow network-outbound (control-name \"com.apple.netsrc\"))") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(control_connect("com.apple.netsrc") == 0, "the kernel control that is named connects");
+}
+
+static void
+control_other(void)
+{
+	if (apply("(version 1)(allow default)(deny network-outbound)"
+	          "(allow network-outbound (control-name \"com.apple.other\"))") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(control_connect("com.apple.netsrc") == EPERM, "another doesn't");
+}
+
+static void
+control_denied(void)
+{
+	if (apply("(version 1)(allow default)(deny network-outbound (control-name \"com.apple.netsrc\"))") != 0) {
+		failures++;
+		return;
+	}
+	CHECK(control_connect("com.apple.netsrc") == EPERM, "one can be refused by name");
+}
+
 int
 main(void)
 {
@@ -572,6 +693,11 @@ main(void)
 	in_child("addresses", addresses);
 	in_child("access lists", access_lists);
 	in_child("version 1", version1_unfiltered);
+	other_processes();
+	CHECK(control_connect("com.apple.netsrc") == 0, "a kernel control connects");
+	in_child("kernel control allowed", control_allowed);
+	in_child("kernel control not named", control_other);
+	in_child("kernel control denied", control_denied);
 
 	unlink(DIR "/secret");
 	unlink(DIR "/public");

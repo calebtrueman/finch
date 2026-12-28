@@ -156,7 +156,9 @@ Finch has its own sandbox, end to end, in place of macOS's closed one:
   `sandbox_init` family drives them as macOS's does. `sandbox_check` and its
   relatives ask FinchSandbox (call 0x103), and fall back to Apple's policy
   only where FinchSandbox isn't registered, which keeps the host comparison
-  tests meaningful. finch-init's bootstrap server refuses a lookup the caller's
+  tests meaningful. Any process may ask about any other, and one that is gone
+  counts as sandboxed, as on macOS (until 2026-12-28 only root could ask, which
+  kept WebKit's processes from starting for other users). finch-init's bootstrap server refuses a lookup the caller's
   profile denies (`mach-lookup`, BOOTSTRAP_NOT_PRIVILEGED).
 - **Profiles.** Finch ships its own `system.sb` (`userland/sandbox-profiles`),
   which notifyd's open-source profile imports. notifyd now starts under its
