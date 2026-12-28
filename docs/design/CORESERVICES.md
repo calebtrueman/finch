@@ -73,9 +73,8 @@ Differences from macOS, and what is missing:
 
 - A plain CoreFoundation tool's events are handled by its main run loop. macOS's
   are not unless HIToolbox is loaded.
-- `AESend`'s idle and filter procedures are not called. `AEInteractWithUser`,
-  `AEResetTimer`, the `AEBuild` and `AEStream` calls and remote addresses are
-  missing.
+- `AESend`'s idle and filter procedures are not called. The
+  `AEBuild` and `AEStream` calls and remote addresses are missing.
 - Restarting `finch-appleeventsd` loses the registrations of running processes.
 - A sandboxed app cannot open other apps, because Launch Services runs inside the
   caller.

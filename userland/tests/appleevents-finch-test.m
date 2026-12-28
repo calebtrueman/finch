@@ -83,6 +83,13 @@ heard(int lines)
 		_exit(0);
 	} else if (v == 5) {
 		sleep(2);
+	} else if (v == 7) { /* (not compared with macOS, whose sender can wait for ever once the timer is reset) */
+		int errors = 0;
+		for (int i = 0; i < 3; i++) {
+			usleep(300000);
+			errors += AEResetTimer(reply.aeDesc) != noErr;
+		}
+		say(@"tool: asked for time three times, errors %d", errors);
 	}
 	if (reply.descriptorType == typeAppleEvent)
 		[reply setParamDescriptor:[NSAppleEventDescriptor descriptorWithInt32:v * 10] forKeyword:keyDirectObject];
@@ -301,6 +308,8 @@ tools(const char *self)
 	heard(1);
 	queued(target);
 	permission("the tool", target);
+	ask("asks for time", target, 7, NSAppleEventSendWaitForReply, 0.5);
+	heard(2);
 	ask("too slow", target, 5, NSAppleEventSendWaitForReply, 0.5);
 	heard(1);
 	ask("dies", target, 4, NSAppleEventSendWaitForReply, 5);

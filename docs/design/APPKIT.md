@@ -87,7 +87,8 @@ themselves; the UI mode is AppKit's presentation options. `hitoolbox-test` compa
 
 - A delegate that is both before and after an object is called once on each side; macOS's `CallNextEventHandler` goes
   round for ever.
-- `AEResetTimer` can be called more than once for an event (macOS's sender then waits for ever).
+- `AEResetTimer` works each time it's called; on macOS 26 the sender can wait for ever once it has been, so
+  `appleevents-finch-test` tests it on Finch only.
 - `AEInteractWithUser` doesn't ask for attention in the Dock while it waits, nor show the notification it's given.
 - `DebugPrintEvent` names the keyboard's and the mouse's events; the others are printed by class and number.
 - A Carbon menu is never being tracked, and AppKit's text isn't a document of the Text Services Manager's:

@@ -19,6 +19,9 @@ queued: 0, reply now 0
   | tool: 6, main thread 1, from its parent 1, same user 1, reply wanted 1
   | carbon: handler the reply
 the tool: may automate 0
+asks for time: reply 70, error 0
+  | tool: 7, main thread 1, from its parent 1, same user 1, reply wanted 1
+  | tool: asked for time three times, errors 0
 too slow: reply 0, error -1712
   | tool: 5, main thread 1, from its parent 1, same user 1, reply wanted 1
 dies: reply 0, error -609
