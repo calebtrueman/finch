@@ -189,6 +189,14 @@ select_in_matrix(NSMatrix *matrix, NSIndexSet *rows)
 }
 - (void)_finchDefaults
 {
+    /* As on macOS a browser has no cell of its own: its target and action are the control's. */
+    SEL action = self.action;
+    id target = action ? self.target : nil;
+    self.cell = nil;
+    if (action) {
+        self.target = target;
+        self.action = action;
+    }
     _columns = [[NSMutableArray alloc] init];
     _prototype = [[NSBrowserCell alloc] initTextCell:@""];
     _separator = [@"/" copy];
