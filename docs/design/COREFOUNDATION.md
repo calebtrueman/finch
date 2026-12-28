@@ -120,7 +120,8 @@ declares but does not implement:
 - The distributed center goes through `finch-distnoted` (`userland/distnoted`,
   a per-user agent with a root instance): observers' filters are registered with
   it and posts sent to it, and it hands each notification to every process
-  observing it, the poster included. They're delivered on the main queue, with
+  observing it, the poster included. Its Mach services have macOS's names, `com.apple.distributed_notifications@Uv3`
+  for users and `@1v3` and `@0v3` for the system, which sandbox profiles allow or refuse. They're delivered on the main queue, with
   the object (a string, matched by value) and the user info (a property list).
   A process that can't reach the service delivers within itself the same way.
   `finch-distnotify-test --cross` passes in the VM (2026-10-27).

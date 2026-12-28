@@ -20,6 +20,7 @@
 #include "CFInternal.h"
 #include "CFRuntime_Internal.h"
 
+#include <dlfcn.h>
 #include <CoreFoundation/CFNotificationCenter.h>
 #import <objc/NSObject.h>
 #include <dispatch/dispatch.h>
@@ -127,7 +128,8 @@ ns_default_center(void)
 
 #pragma mark The distributed service
 
-#define DISTNOTED "org.finch.distnoted"
+/* macOS's names: the user's instance, and the system's */
+static const char *const distnoted[] = {"com.apple.distributed_notifications@Uv3", "com.apple.distributed_notifications@1v3"};
 
 static xpc_connection_t dist_connection;   /* NULL: no service, deliver in-process */
 static int64_t dist_next_id;
@@ -191,18 +193,32 @@ dist_receive(xpc_object_t event)
     });
 }
 
+/* A build tested on macOS, from a folder of its own, mustn't talk to macOS's distnoted, which has the same names. */
+static bool
+installed(void)
+{
+    Dl_info info;
+    return dladdr((const void *)installed, &info) && info.dli_fname && !strncmp(info.dli_fname, "/System/Library/", 16);
+}
+
 /* The connection to finch-distnoted, if the process can reach one. */
 static xpc_connection_t
 dist_service(void)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        mach_port_t port = MACH_PORT_NULL;
-        if (bootstrap_look_up(bootstrap_port, DISTNOTED, &port) != KERN_SUCCESS || port == MACH_PORT_NULL)
+        if (!installed())
             return;
+        mach_port_t port = MACH_PORT_NULL;
+        const char *service = distnoted[0];
+        if (bootstrap_look_up(bootstrap_port, service, &port) != KERN_SUCCESS || port == MACH_PORT_NULL) {
+            service = distnoted[1];
+            if (bootstrap_look_up(bootstrap_port, service, &port) != KERN_SUCCESS || port == MACH_PORT_NULL)
+                return;
+        }
         mach_port_deallocate(mach_task_self(), port);
         dispatch_queue_t q = dispatch_queue_create("com.apple.CFNotificationCenter.distributed", DISPATCH_QUEUE_SERIAL);
-        dist_connection = xpc_connection_create_mach_service(DISTNOTED, q, 0);
+        dist_connection = xpc_connection_create_mach_service(service, q, 0);
         xpc_connection_set_event_handler(dist_connection, ^(xpc_object_t event) { dist_receive(event); });
         xpc_connection_resume(dist_connection);
     });

@@ -12,7 +12,7 @@
 	</array>
 	<key>MachServices</key>
 	<dict>
-		<key>org.finch.distnoted</key>
+		<key>com.apple.distributed_notifications@Uv3</key>
 		<true/>
 	</dict>
 	<key>LimitLoadToSessionType</key>

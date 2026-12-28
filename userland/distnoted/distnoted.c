@@ -2,8 +2,8 @@
 /*
  * finch-distnoted: distributed notifications between a user's processes (macOS's
  * distnoted, whose protocol is private; Finch's CoreFoundation is the only client).
- * A per-user agent, Mach service org.finch.distnoted, with a root instance in the
- * system domain for root's processes.
+ * A per-user agent, and with "daemon" the system's instance for root's processes. The Mach
+ * services have macOS's names, which sandbox profiles allow or refuse.
  *
  * Each client connection says what it observes and posts:
  *
@@ -21,7 +21,9 @@
 #include <string.h>
 #include <xpc/xpc.h>
 
-#define SERVICE "org.finch.distnoted"
+#define USER_SERVICE "com.apple.distributed_notifications@Uv3"
+#define SYSTEM_SERVICE "com.apple.distributed_notifications@1v3"
+#define SYSTEM_SERVICE_0 "com.apple.distributed_notifications@0v3"
 
 struct filter {
     int64_t id;
@@ -155,15 +157,26 @@ accept_client(xpc_connection_t connection)
     xpc_connection_resume(connection);
 }
 
-int
-main(void)
+static void
+listen_as(const char *service)
 {
-    queue = dispatch_queue_create("org.finch.distnoted", DISPATCH_QUEUE_SERIAL);
-    xpc_connection_t listener = xpc_connection_create_mach_service(SERVICE, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+    xpc_connection_t listener = xpc_connection_create_mach_service(service, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
     xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
         if (xpc_get_type(peer) == XPC_TYPE_CONNECTION)
             accept_client((xpc_connection_t)peer);
     });
     xpc_connection_resume(listener);
+}
+
+int
+main(int argc, char **argv)
+{
+    queue = dispatch_queue_create("org.finch.distnoted", DISPATCH_QUEUE_SERIAL);
+    if (argc > 1 && !strcmp(argv[1], "daemon")) {
+        listen_as(SYSTEM_SERVICE);
+        listen_as(SYSTEM_SERVICE_0);
+    } else {
+        listen_as(USER_SERVICE);
+    }
     dispatch_main();
 }

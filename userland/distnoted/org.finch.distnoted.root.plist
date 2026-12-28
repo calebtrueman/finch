@@ -9,10 +9,13 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/libexec/finch-distnoted</string>
+		<string>daemon</string>
 	</array>
 	<key>MachServices</key>
 	<dict>
-		<key>org.finch.distnoted</key>
+		<key>com.apple.distributed_notifications@0v3</key>
+		<true/>
+		<key>com.apple.distributed_notifications@1v3</key>
 		<true/>
 	</dict>
 </dict>
