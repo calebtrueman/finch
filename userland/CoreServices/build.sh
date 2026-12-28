@@ -13,6 +13,7 @@
 #   LaunchServices  the UTType C API, the application database, opening, LSApplicationWorkspace & co.
 #   AE              Apple event descriptors, coercion, dispatch, sending between processes, the Object
 #                   Support Library
+#   SearchKit       indexes of texts, searches in them, summaries
 #   SharedFileList  LSSharedFileList (recent items) kept in the user's defaults
 #
 # Each exports only what Apple's does (its SDK .tbd), plus Finch's own
@@ -110,13 +111,14 @@ build LaunchServices 1141.1 1 com.apple.LaunchServices 1141.1 1141.1 en \
     "$(sub CarbonCore)" "$(sub Metadata)" -framework Foundation -framework UniformTypeIdentifiers -lobjc
 # (HIToolbox links to it for its _FinchAE* calls, which the umbrella's SDK stub doesn't have)
 build AE 944 1 com.apple.AE 944 944 English "$(sub CarbonCore)" "$(sub LaunchServices)" -Wl,-allowable_client,HIToolbox
+build SearchKit 417.5 1 com.apple.SearchKit 1.4.2 1.4.2 en "$(sub LaunchServices)" -framework Foundation -lobjc
 build SharedFileList 225 1 com.apple.coreservices.SharedFileList 225 225 English \
     "$(sub CarbonCore)" "$(sub LaunchServices)" -framework Foundation -lobjc
 
 log "CoreServices"
 # (as Apple's, it re-exports CFNetwork, which comes first: userland/CFNetwork/build.sh)
 [[ -f "${FWS}/CFNetwork.framework/CFNetwork" ]] || { echo "build CFNetwork first: userland/CFNetwork/build.sh" >&2; exit 1; }
-SUBS=(FSEvents CarbonCore Metadata OSServices AE LaunchServices SharedFileList)
+SUBS=(FSEvents CarbonCore Metadata OSServices SearchKit AE LaunchServices SharedFileList)
 echo 'const double CoreServicesVersionNumber = 1226.0;' > "${OBJ}/version.c"
 "${CC}" -arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -dynamiclib \
     -install_name /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \

@@ -2050,6 +2050,11 @@ all: $(OUT)/finch-directory-enumerator-test
 $(OUT)/finch-directory-enumerator-test: directory-enumerator-test.m
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -o $@ $<
 
+# SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
+all: $(OUT)/finch-searchkit-test
+$(OUT)/finch-searchkit-test: searchkit-test.m
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations -framework Foundation -framework CoreServices -o $@ $<
+
 # FSCopyObjectSync and its family, FSFileOperation, FSReplaceObject, volumes, open forks (diff Apple's and Finch's).
 all: $(OUT)/finch-file-operations-test
 $(OUT)/finch-file-operations-test: file-operations-test.m

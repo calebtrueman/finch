@@ -25,7 +25,7 @@ frameworks into the image.
 ## Current limits
 
 User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries
-walk the folders, for want of an index. DictionaryServices and SearchKit are not implemented.
+walk the folders, for want of an index. DictionaryServices is not implemented.
 Some private CoreServices helpers remain.
 
 ## Apple events between processes
@@ -193,3 +193,20 @@ can't be searched by catalog, on macOS or here. `finch-file-operations-test`
 compares all but the Trash and the mounting with Apple's;
 `finch-file-trash-finch-test` checks the Trash on Finch. Nothing has mounted or
 ejected a disk through these calls yet.
+
+SearchKit.framework (`userland/CoreServices/SearchKit`) has the documents,
+the indexes, the analysis of texts, the queries, the old search groups and the
+summaries. Terms and their numbers, query grammar and scores come out as
+macOS's; `finch-searchkit-test` compares some 930 lines. The differences:
+
+- An index is a property list of Finch's own, kept whole in memory and written
+  whole by a flush. macOS's index files can't be opened, nor Finch's there.
+- Phrases of three words and more have scores of Finch's own, and results come
+  in the order of their numbers, where macOS gives them in none.
+- An accent that's a character of its own stays in its word; macOS ends the
+  word there. Japanese is divided by ICU's dictionary, not macOS's.
+- `SKIndexSetMaximumBytesBeforeFlush` is obeyed; macOS ignores it.
+- `SKIndexAddDocument` reads plain text and what AppKit's readers do (HTML,
+  RTF, Word, OpenDocument). There are no Spotlight importers, so not PDF.
+- Which sentences a summary takes is Finch's own ranking: words that the text
+  uses often count, a list of common English words doesn't.
