@@ -32,6 +32,10 @@ RESPONDER_SOURCE = ROOT / "tools/api-audit/responds.m"
 RESPONDER = ROOT / "build/tools/api-coverage-responds"
 CACHE_SCHEMA = 6
 OBJC_FILTER_SCHEMA = 1
+OBJC_ITEMS_SCHEMA = 1   # what objc_items reads; a cache with another gets only those read again
+# An availability or attribute macro in a declaration, with its arguments: API_AVAILABLE(macos(10.10), ios(8.0)).
+DECLARATION_MACRO = re.compile(
+    r"\b(?:NS_|API_|__|FOUNDATION_|CF_|DEPRECATED|APPKIT_)\w*(?:\((?:[^()]|\([^()]*\))*\))?")
 INTERFACE_NAME = "arm64e-apple-macos.swiftinterface"
 _RUNTIME_IDENTITY_UNSET = object()
 TARGET = "arm64e-apple-macosx"
@@ -214,9 +218,7 @@ def objc_items(framework):
                         unavailable_here or
                         unavailable_on_macos(context) or is_spi(context)):
                     continue
-                signature = re.sub(
-                    r"\b(?:NS_|API_|__|FOUNDATION_|CF_|DEPRECATED|APPKIT_)\w*"
-                    r"(\([^()]*(\([^()]*\))*[^()]*\))?", "", match.group(3))
+                signature = DECLARATION_MACRO.sub("", match.group(3))
                 selector = objc_selector(signature)
                 if not selector:
                     continue
@@ -233,9 +235,7 @@ def objc_items(framework):
                         unavailable_here or
                         unavailable_on_macos(context) or is_spi(context)):
                     continue
-                declaration = re.sub(
-                    r"\b(?:NS_|API_|__|FOUNDATION_|CF_|DEPRECATED|APPKIT_)\w*"
-                    r"(\([^()]*(\([^()]*\))*[^()]*\))?", "", match.group(3)).strip()
+                declaration = DECLARATION_MACRO.sub("", match.group(3)).strip()
                 name_match = re.search(r"([A-Za-z_]\w*)\s*$", declaration)
                 if not name_match:
                     continue
@@ -564,6 +564,23 @@ def prepare_sdk_modules(specs):
         spec["sdk_swift_include"] = stage_module_files(root, spec, files)
 
 
+def add_exported_classes(items, exports, excluded):
+    for class_name in exports["classes"]:
+        if not class_name.startswith("_") and class_name not in excluded:
+            add_item(items, "objc-class:" + class_name, "objc class", class_name,
+                     {"type": "class", "name": class_name})
+
+
+def refresh_objc_items(spec, data):
+    """Read a cached framework's Objective-C headers again, and nothing else of it."""
+    items = {item["id"]: item for item in data["items"] if not item["id"].startswith("objc-")}
+    declarations, _, excluded = objc_items(spec["sdk_path"])
+    items.update((item["id"], item) for item in declarations)
+    if spec.get("tbd"):
+        add_exported_classes(items, spec.get("tbd_data") or tbd_exports(spec["tbd"]), excluded)
+    data["items"] = list(items.values())
+
+
 def parse_sdk_api(spec, ctx, force=False):
     name = spec.get("module", spec["name"])
     cached = cache_name(spec["id"])
@@ -574,6 +591,11 @@ def parse_sdk_api(spec, ctx, force=False):
         try:
             data = json.loads(cached.read_text())
             if data.get("fingerprint") == fingerprint and spec["name"] != "DriverKit":
+                if data.get("objc_schema") != OBJC_ITEMS_SCHEMA:
+                    if "public Objective-C headers" in data["sources"]:
+                        refresh_objc_items(spec, data)
+                    data["objc_schema"] = OBJC_ITEMS_SCHEMA
+                    cached.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
                 if spec["kind"] == "dylib":
                     filtered = [error for error in data["errors"]
                                 if error != "TAPI lists Swift exports, but no SDK Swift module or interface was found"]
@@ -628,12 +650,7 @@ def parse_sdk_api(spec, ctx, force=False):
                          {"type": "symbol", "symbol": symbol})
 
     if exports is not None:
-        for class_name in exports["classes"]:
-            if class_name.startswith("_") or class_name in excluded_objc_classes:
-                continue
-            item_id = "objc-class:" + class_name
-            add_item(items, item_id, "objc class", class_name,
-                     {"type": "class", "name": class_name})
+        add_exported_classes(items, exports, excluded_objc_classes)
 
     if spec.get("swift_interfaces") or spec.get("swift_binary"):
         interface = (spec["swift_interfaces"][0] if spec.get("swift_interfaces")
@@ -668,7 +685,7 @@ def parse_sdk_api(spec, ctx, force=False):
 
     if not sources:
         errors.append("no public headers, Swift interface, or export list was found")
-    data = {"fingerprint": fingerprint, "items": list(items.values()), "errors": errors, "sources": sources}
+    data = {"fingerprint": fingerprint, "objc_schema": OBJC_ITEMS_SCHEMA, "items": list(items.values()), "errors": errors, "sources": sources}
     cached.parent.mkdir(parents=True, exist_ok=True)
     cached.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
     return data["items"], errors, sources
@@ -1161,14 +1178,16 @@ def read_responses(runtime_items, item_queries, result):
     if result.returncode:
         return {item["id"]: False for item in runtime_items}, \
             (result.stderr or result.stdout).strip()[-1400:] or f"the responder exited with status {result.returncode}"
-    missing = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    # (a method of a class that isn't there is answered with "(no class)" after the query)
+    missing = {line.strip().removesuffix(" (no class)") for line in result.stdout.splitlines() if line.strip()}
     answers = {}
     for item in runtime_items:
         queries = item_queries.get(item["id"], [])
         check = item["check"]
         if check["type"] == "swift" and check.get("kind") in ("TypeAlias", "AssociatedType"):
             answers[item["id"]] = True
-        elif check["type"] == "swift" and check.get("kind") == "Var" and check.get("accessors"):
+        elif (check["type"] == "property" or
+              check["type"] == "swift" and check.get("kind") == "Var" and check.get("accessors")):
             # All public accessors matter for a writable property.
             answers[item["id"]] = bool(queries) and all(query not in missing for query in queries)
         else:

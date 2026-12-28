@@ -4,6 +4,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -225,6 +226,27 @@ API_UNAVAILABLE_END
         self.assertNotIn("objc-class:SPIThing", by_id)
         self.assertNotIn("objc-class-method:SPIThing:-spiMethod", by_id)
         self.assertEqual(excluded_classes, {"HiddenThing", "SPIThing"})
+
+    def test_objc_properties_keep_their_names_beside_availability_macros(self):
+        with tempfile.TemporaryDirectory() as folder:
+            headers = Path(folder) / "Headers"
+            headers.mkdir()
+            (headers / "Thing.h").write_text(
+                "@interface Thing : NSObject\n"
+                "@property (nonatomic) int glow API_AVAILABLE(ios(8.0), tvos(9.0), macos(10.10));\n"
+                "- (void)run API_AVAILABLE(ios(8.0), macos(10.10));\n@end\n")
+            by_id = {item["id"]: item for item in coverage.objc_items(Path(folder))[0]}
+        self.assertEqual(by_id["objc-class-property:Thing:glow"]["check"]["setter"], "-setGlow:")
+        self.assertIn("objc-class-method:Thing:-run", by_id)
+
+    def test_members_of_missing_classes_and_half_properties_are_missing(self):
+        items = [{"id": name, "check": {"type": kind}} for name, kind in
+                 (("lost", "method"), ("half", "property"), ("whole", "property"))]
+        queries = {"lost": ["Lost -run"], "half": ["Thing -glow", "Thing -setGlow:"], "whole": ["Thing -name"]}
+        result = subprocess.CompletedProcess([], 0, stdout="Lost -run (no class)\nThing -setGlow:\n", stderr="")
+        answers, error = coverage.read_responses(items, queries, result)
+        self.assertIsNone(error)
+        self.assertEqual(answers, {"lost": False, "half": False, "whole": True})
 
     def test_swift_libraries_take_the_interface_beside_them(self):
         with tempfile.TemporaryDirectory() as folder:
