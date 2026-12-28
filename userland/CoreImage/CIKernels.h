@@ -154,6 +154,10 @@ CIImage *ci_combine(NSArray<CIImage *> *images, CGRect extent, void (^pixel)(dou
 /* Each pixel a function of samples of the images, no further than reach from it (INFINITY: anywhere). */
 CIImage *ci_kernel(NSArray<CIImage *> *images, CGRect extent, double reach, void (^pixel)(double x, double y, const CISamples *s, float *out));
 
+/* Noise as macOS's: CI_NOISE squared pixels, RGBA, the top row first (CITransitionFilters.m). */
+enum { CI_NOISE = 256 };
+const uint8_t *ci_noise(void);
+
 /* --- shared kernels (CIFilterTable.m) --- */
 
 CIImage *convolve(CIImage *in, int n, const float *k, CGRect extent);

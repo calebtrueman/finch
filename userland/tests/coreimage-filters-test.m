@@ -18,7 +18,7 @@ enum { COLUMNS = 8, ROWS = 8 };
 
 typedef struct {
 	const char *name;    /* the filter, a space, and what tells the case from the filter's others */
-	const char *inputs;  /* key=value, ... : V vector, C color, S string, D data, A, B, M, W, T images, or a number */
+	const char *inputs;  /* key=value, ... : V vector, C color, S string, D data, A, B, M, P, R, W, X images, or a number */
 	int tolerance;       /* 0: 3 of 255 */
 	double linear;       /* not 0: values times this, without the sRGB curve (for filters that make data) */
 } Case;
@@ -38,23 +38,29 @@ static const struct {
 enum { W = 64, H = 48 };
 
 static CIImage *
-image(void (^pixel)(int x, int y, int *rgba), double dx, double dy)
+image_sized(int w, int h, void (^pixel)(int x, int y, int *rgba), double dx, double dy)
 {
-	uint8_t *b = calloc(W * H, 4);
-	for (int y = 0; y < H; y++)
-		for (int x = 0; x < W; x++) {
+	uint8_t *b = calloc(w * h, 4);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
 			int c[4] = { 0, 0, 0, 255 };
 			pixel(x, y, c);
 			for (int i = 0; i < 4; i++)
-				b[(y * W + x) * 4 + i] = (uint8_t)(c[i] < 0 ? 0 : c[i] > 255 ? 255 : c[i]);
+				b[(y * w + x) * 4 + i] = (uint8_t)(c[i] < 0 ? 0 : c[i] > 255 ? 255 : c[i]);
 		}
 	CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	CIImage *made = [CIImage imageWithBitmapData:[NSData dataWithBytesNoCopy:b length:W * H * 4] bytesPerRow:W * 4
-	                                        size:CGSizeMake(W, H)
+	CIImage *made = [CIImage imageWithBitmapData:[NSData dataWithBytesNoCopy:b length:w * h * 4] bytesPerRow:w * 4
+	                                        size:CGSizeMake(w, h)
 	                                      format:kCIFormatRGBA8
 	                                  colorSpace:srgb];
 	CGColorSpaceRelease(srgb);
 	return [made imageByApplyingTransform:CGAffineTransformMakeTranslation(dx, dy)];
+}
+
+static CIImage *
+image(void (^pixel)(int x, int y, int *rgba), double dx, double dy)
+{
+	return image_sized(W, H, pixel, dx, dy);
 }
 
 static CIImage *
@@ -80,6 +86,8 @@ picture(unichar which)
 		  c[3] = x < 32 ? 255 : 128;
 		  c[0] = (x * 4) * c[3] / 255, c[1] = (y * 5) * c[3] / 255, c[2] = 128 * c[3] / 255;
 		}, 10, 5);
+	case 'X': /* bands, narrower and taller */
+		return image_sized(48, 72, ^(int x, int y, int *c) { c[0] = 40 + x * 4, c[1] = 230 - y * 2, c[2] = (x / 8 + y / 8) % 2 ? 60 : 200; }, 18, 2);
 	case 'P': /* a palette, 4 x 1 */
 		return [image(^(int x, int y, int *c) {
 		  static const int p[4][3] = { { 220, 40, 40 }, { 40, 180, 60 }, { 50, 60, 200 }, { 240, 230, 200 } };
@@ -114,6 +122,7 @@ value(NSString *s)
 	case 'M':
 	case 'R':
 	case 'W':
+	case 'X':
 	case 'P':
 		return picture([s characterAtIndex:0]);
 	case 'L': { /* line segments, for the mesh */

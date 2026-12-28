@@ -55,6 +55,8 @@ ci_space_is_linear(CGColorSpaceRef space)
     CGColorSpaceRef _space;
     BOOL _opaque;
     BOOL _nearest; /* sampled at the nearest pixel, not between them */
+    CIImage *_unscaled; /* what this one is scaled and moved from, by _scale: another transform starts there */
+    CGAffineTransform _scale;
     BOOL _encodedSource; /* sampled in its own (sRGB) encoding, before matching, as Apple's */
 }
 
@@ -72,6 +74,7 @@ ci_space_is_linear(CGColorSpaceRef space)
 - (void)dealloc
 {
     [_render release];
+    [_unscaled release];
     [_properties release];
     [_url release];
     CGImageRelease(_cgImage);
@@ -511,6 +514,8 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
 {
     if (CGAffineTransformIsIdentity(t))
         return self;
+    if (_unscaled && t.b == 0 && t.c == 0)
+        return [_unscaled imageByApplyingTransform:CGAffineTransformConcat(_scale, t)];
     CIImage *input = self;
     CGRect extent = CGRectIsInfinite(_extent) ? CGRectInfinite : CGRectApplyAffineTransform(_extent, t);
     /* a whole-pixel translation is a copy */
@@ -528,7 +533,7 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
     }
     CGAffineTransform inverse = CGAffineTransformInvert(t);
     BOOL encoded = _encodedSource, nearest = _nearest;
-    return ci_image(extent, ^CIBuf(CGRect r) {
+    CIImage *turned = ci_image(extent, ^CIBuf(CGRect r) {
       CGRect source = CGRectIntegral(CGRectInset(CGRectApplyAffineTransform(r, inverse), -2, -2));
       if (!CGRectIsInfinite(input.extent))
           source = CGRectIntegral(CGRectIntersection(source, input.extent));
@@ -557,6 +562,11 @@ sample(CIBuf b, double x, double y, float *out, BOOL clamp)
       ci_buf_free(in);
       return out;
     });
+    if (t.b == 0 && t.c == 0) {
+        turned->_unscaled = [self retain];
+        turned->_scale = t;
+    }
+    return turned;
 }
 
 - (CIImage *)imageByApplyingTransform:(CGAffineTransform)matrix highQualityDownsample:(BOOL)highQualityDownsample
