@@ -18,6 +18,9 @@ frameworks into the image.
   this process and in others (below). Foundation owns
   `NSAppleEventDescriptor`, `NSAppleEventManager` and `NSUserActivity`, as Apple
   does. LaunchServices re-exports the activity symbols that Apple exposes there.
+- `com.apple.finder`, or an app named Finder, is the file viewer: the one the `NSFileViewer` default names, or Finch's Files.
+  The app chosen for one item (its `com.apple.LaunchServices.OpenWith` attribute, as on macOS) comes before the one
+  chosen for its type (`LSHandlers`), which is read again each time as another app may have changed it.
 - CarbonCore covers the filesystem, resource and type helpers in the comparison
   test. Metadata comes from the files themselves. The other child frameworks supply
   the tested file-event, shared-list and operating-system helpers.

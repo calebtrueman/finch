@@ -22,6 +22,7 @@
  * order.
  */
 #import "LaunchServices_Finch.h"
+#include <sys/xattr.h>
 #include <pthread.h>
 #include <sys/stat.h>
 
@@ -254,12 +255,33 @@ _LSApplicationAtPath(NSString *path)
     return a;
 }
 
+/*
+ * The file viewer: the app the global default NSFileViewer names, or Finch's Files. Apps know it as
+ * Finder, by that name and by its identifier, whatever it is.
+ */
+BOOL
+_LSIsFinder(NSString *bundleID)
+{
+    return [bundleID caseInsensitiveCompare:@"com.apple.finder"] == NSOrderedSame;
+}
+
+LSFinchApp *
+_LSFileViewer(void)
+{
+    id chosen = [(id)CFPreferencesCopyAppValue(CFSTR("NSFileViewer"), kCFPreferencesCurrentApplication) autorelease];
+    LSFinchApp *app = [chosen isKindOfClass:[NSString class]] && !_LSIsFinder(chosen) ? [_LSApplicationsWithIdentifier(chosen) firstObject] : nil;
+    return app ?: [_LSApplicationsWithIdentifier(@"org.finch.Files") firstObject];
+}
+
 NSArray<LSFinchApp *> *
 _LSApplicationsWithIdentifier(NSString *bundleID)
 {
     NSMutableArray *a = [NSMutableArray array];
     if (!bundleID.length)
         return a;
+    LSFinchApp *viewer = _LSIsFinder(bundleID) ? _LSFileViewer() : nil;
+    if (viewer)
+        return @[ viewer ];
     for (LSFinchApp *app in _LSApplications())
         if (app.bundleIdentifier && [app.bundleIdentifier caseInsensitiveCompare:bundleID] == NSOrderedSame)
             [a addObject:app];
@@ -423,6 +445,7 @@ _LSApplicationsForScheme(NSString *scheme, LSRolesMask roles)
 NSString *
 _LSHandler(NSString *key, NSString *value)
 {
+    [defaults() synchronize]; /* (another app may have chosen since) */
     for (NSDictionary *h in [defaults() arrayForKey:@"LSHandlers"])
         if ([h isKindOfClass:[NSDictionary class]] && [h[key] isKindOfClass:[NSString class]] &&
             [h[key] caseInsensitiveCompare:value] == NSOrderedSame) {
@@ -444,6 +467,44 @@ _LSSetHandler(NSString *key, NSString *value, NSString *bundleID)
         [list addObject:@{key : value, @"LSHandlerRoleAll" : bundleID}];
     [defaults() setObject:list forKey:@"LSHandlers"];
     [defaults() synchronize];
+}
+
+/*
+ * The app chosen for one item, whatever its type's is: on the item itself, where macOS keeps it, as a
+ * property list with the app's identifier and path.
+ */
+#define OPEN_WITH "com.apple.LaunchServices.OpenWith"
+
+LSFinchApp *
+_LSApplicationChosenForItem(NSString *path)
+{
+    const char *p = path.fileSystemRepresentation;
+    uint8_t bytes[4096];
+    ssize_t n = p ? getxattr(p, OPEN_WITH, bytes, sizeof bytes, 0, 0) : -1;
+    if (n <= 0)
+        return nil;
+    NSDictionary *d = [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:(NSUInteger)n] options:0 format:NULL error:NULL];
+    if (![d isKindOfClass:[NSDictionary class]])
+        return nil;
+    id app = d[@"path"], bundleID = d[@"bundleidentifier"];
+    LSFinchApp *a = [app isKindOfClass:[NSString class]] && _LSIsApplicationBundle(app) ? _LSApplicationAtPath(app) : nil;
+    if (a && (![bundleID isKindOfClass:[NSString class]] || [a.bundleIdentifier caseInsensitiveCompare:bundleID] == NSOrderedSame))
+        return a;
+    return [bundleID isKindOfClass:[NSString class]] ? [_LSApplicationsWithIdentifier(bundleID) firstObject] : nil;
+}
+
+/* 0, or an errno. Without an app the item is opened as others of its type again. */
+int
+_LSChooseApplicationForItem(NSString *path, LSFinchApp *app)
+{
+    const char *p = path.fileSystemRepresentation;
+    if (!app)
+        return removexattr(p, OPEN_WITH, 0) && errno != ENOATTR ? errno : 0;
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:app.path, @"path", @0, @"version", nil];
+    if (app.bundleIdentifier)
+        d[@"bundleidentifier"] = app.bundleIdentifier;
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    return setxattr(p, OPEN_WITH, data.bytes, data.length, 0, 0) ? errno : 0;
 }
 
 LSFinchApp *

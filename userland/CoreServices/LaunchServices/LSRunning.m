@@ -59,6 +59,9 @@ FINCH_EXPORT pid_t
 _FinchLSPIDForBundleIdentifier(CFStringRef bundleID)
 {
     @autoreleasepool {
+        LSFinchApp *viewer = _LSIsFinder((NSString *)bundleID) ? _LSFileViewer() : nil;
+        if (viewer)
+            return _LSRunningPIDForApplication(viewer.path);
         for (NSNumber *pid in _LSRunningApplicationPIDs()) {
             NSString *app = _LSBundlePathForPID(pid.intValue);
             NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];

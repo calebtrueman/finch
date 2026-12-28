@@ -17,6 +17,10 @@
 NSArray<LSFinchApp *> *_LSApplications(void) FINCH_HIDDEN;
 LSFinchApp *_LSApplicationAtPath(NSString *path) FINCH_HIDDEN;  /* in the database or not */
 NSArray<LSFinchApp *> *_LSApplicationsWithIdentifier(NSString *bundleID) FINCH_HIDDEN;
+BOOL _LSIsFinder(NSString *bundleID) FINCH_HIDDEN;
+LSFinchApp *_LSFileViewer(void) FINCH_HIDDEN;
+LSFinchApp *_LSApplicationChosenForItem(NSString *path) FINCH_HIDDEN;
+int _LSChooseApplicationForItem(NSString *path, LSFinchApp *app) FINCH_HIDDEN;
 /* Apps that open a file of a type (or extension), best first; generic claims ("*", public.data...) only if allowed. */
 NSArray<LSFinchApp *> *_LSApplicationsForType(NSString *uti, NSString *ext, LSRolesMask roles, BOOL generic) FINCH_HIDDEN;
 NSArray<LSFinchApp *> *_LSApplicationsForScheme(NSString *scheme, LSRolesMask roles) FINCH_HIDDEN;

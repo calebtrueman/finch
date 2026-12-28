@@ -217,6 +217,7 @@ lex(NSString *s)
     NSArray<ASToken *> *toks;
     NSUInteger pos;
     NSString *src;
+    int fileViewer; /* in how many tell blocks of the file viewer's, whose words count there */
 }
 @end
 
@@ -509,12 +510,18 @@ init_tables(void)
     if ([self accept:@"tell"]) {
         ASNode *n = [ASNode kind:@"tell"];
         n.args[@"target"] = [self parseExpr];
+        ASToken *app = toks[pos - 1];
+        NSString *name = app->type == T_STR ? app->text.lowercaseString : @"";
+        int viewer = [name isEqualToString:@"finder"] || [name isEqualToString:@"com.apple.finder"];
+        fileViewer += viewer;
         if ([self accept:@"to"]) {
             n.args[@"body"] = [self parseSimpleStatementAsBlock];
+            fileViewer -= viewer;
             return n;
         }
         [self endOfStatement];
         n.args[@"body"] = [self parseBlock];
+        fileViewer -= viewer;
         [self expectEnd:@"tell"];
         [self endOfStatement];
         return n;
@@ -1196,6 +1203,8 @@ init_tables(void)
             n.args[@"container"] = [self parseReference];
             return n;
         }
+        if (fileViewer && [self accept:@"reveal"])
+            return [self parseCommand:@"reveal"];
         /* commands, longest phrase first */
         NSString *cmd = nil;
         for (NSString *c in [commands.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {

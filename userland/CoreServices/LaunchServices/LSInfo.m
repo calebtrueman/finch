@@ -74,7 +74,7 @@ apps_for_url(CFURLRef url, LSRolesMask roles, BOOL generic, BOOL defaultOnly)
             return @[];
         NSString *ext = dir && !pkg ? nil : [path pathExtension];
         if (defaultOnly) {
-            LSFinchApp *a = _LSDefaultApplicationForType(type, ext, roles);
+            LSFinchApp *a = _LSApplicationChosenForItem(path) ?: _LSDefaultApplicationForType(type, ext, roles);
             return a ? @[ a ] : @[];
         }
         return _LSApplicationsForType(type, ext, roles, generic);
@@ -293,6 +293,25 @@ _LSSetWeakBindingURLForType(OSType type, OSType creator, CFStringRef extension, 
         OSStatus err = LSSetDefaultRoleHandlerForContentType(uti, roles, (CFStringRef)a.bundleIdentifier);
         CFRelease(uti);
         return err;
+    }
+}
+
+/* For NSWorkspace: the app that opens one item, or (without an item) all of a type. An OSStatus or an errno. */
+FINCH_EXPORT int _FinchLSSetDefaultApplication(CFURLRef appURL, CFURLRef item, CFStringRef type, CFStringRef scheme);
+int
+_FinchLSSetDefaultApplication(CFURLRef appURL, CFURLRef item, CFStringRef type, CFStringRef scheme)
+{
+    @autoreleasepool {
+        NSString *path = path_of(appURL);
+        LSFinchApp *a = path && _LSIsApplicationBundle(path) ? _LSApplicationAtPath(path) : nil;
+        if (!a)
+            return kLSApplicationNotFoundErr;
+        if (item)
+            return _LSChooseApplicationForItem(path_of(item), a);
+        if (!a.bundleIdentifier)
+            return kLSApplicationNotFoundErr;
+        return scheme ? LSSetDefaultHandlerForURLScheme(scheme, (CFStringRef)a.bundleIdentifier)
+                      : LSSetDefaultRoleHandlerForContentType(type, kLSRolesAll, (CFStringRef)a.bundleIdentifier);
     }
 }
 
@@ -568,6 +587,15 @@ OSStatus
 LSFindApplicationForInfo(OSType inCreator, CFStringRef inBundleID, CFStringRef inName, FSRef *outAppRef, CFURLRef *outAppURL)
 {
     @autoreleasepool {
+        /* (by its name, its identifier or its creator, 'MACS') */
+        NSString *name = [(NSString *)inName stringByDeletingPathExtension];
+        LSFinchApp *viewer = (!inBundleID || _LSIsFinder((NSString *)inBundleID)) && (!name || [name caseInsensitiveCompare:@"Finder"] == NSOrderedSame) &&
+                                     (inCreator == kLSUnknownCreator || inCreator == 'MACS') && (inBundleID || inName || inCreator == 'MACS')
+                                 ? _LSFileViewer() : nil;
+        if (viewer) {
+            give(viewer, outAppRef, outAppURL);
+            return noErr;
+        }
         for (LSFinchApp *a in _LSApplications()) {
             if (inBundleID && !(a.bundleIdentifier && [a.bundleIdentifier caseInsensitiveCompare:(NSString *)inBundleID] == NSOrderedSame))
                 continue;

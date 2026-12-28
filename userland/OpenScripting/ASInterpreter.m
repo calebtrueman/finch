@@ -971,6 +971,11 @@ contains(id container, id x)
 - (NSURL *)appURL:(ASApplication *)app
 {
     id ws = [[self appKit:@"NSWorkspace"] performSelector:@selector(sharedWorkspace)];
+    if ([app.name caseInsensitiveCompare:@"Finder"] == NSOrderedSame) { /* the file viewer, whatever its name */
+        NSURL *viewer = [ws performSelector:@selector(URLForApplicationWithBundleIdentifier:) withObject:@"com.apple.finder"];
+        if (viewer)
+            return viewer;
+    }
     for (NSString *dir in @[ @"/Applications", @"/System/Applications", @"/System/Applications/Utilities", @"/Applications/Utilities",
                              [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"], @"/System/Library/CoreServices" ]) {
         NSString *p = [[dir stringByAppendingPathComponent:app.name] stringByAppendingPathExtension:@"app"];
@@ -1027,10 +1032,18 @@ contains(id container, id x)
             ((BOOL(*)(id, SEL))objc_msgSend)(r, sel_registerName("terminate"));
         return nil;
     }
-    if ([cmd isEqualToString:@"open"]) {
+    if ([cmd isEqualToString:@"open"] || [cmd isEqualToString:@"reveal"]) {
         NSMutableArray *urls = [NSMutableArray array];
         for (id x in ASListValue(direct))
             [urls addObject:[NSURL fileURLWithPath:[x isKindOfClass:[ASFile class]] ? ((ASFile *)x).path : ASText(x)]];
+        if ([cmd isEqualToString:@"reveal"]) {
+            /* the file viewer's own word */
+            NSString *viewer = [[ws performSelector:@selector(URLForApplicationWithBundleIdentifier:) withObject:@"com.apple.finder"] path];
+            if (![viewer isEqualToString:[self appURL:app].path])
+                @throw err(-1708, @"%@ got an error: %@ doesn’t understand the “reveal” message.", ASDisplay(app), ASDisplay(direct));
+            [ws performSelector:@selector(activateFileViewerSelectingURLs:) withObject:urls];
+            return nil;
+        }
         ((void (*)(id, SEL, id, id, id, id))objc_msgSend)(ws, sel_registerName("openURLs:withApplicationAtURL:configuration:completionHandler:"),
                                                        urls, [self appURL:app], [[self appKit:@"NSWorkspaceOpenConfiguration"] new], nil);
         return nil;
@@ -1048,7 +1061,7 @@ contains(id container, id x)
     NSString *c = n.name;
     id target = self.implicitTarget;
     if ([target isKindOfClass:[ASApplication class]] &&
-        [@[ @"activate", @"quit", @"launch", @"run", @"open" ] containsObject:c])
+        [@[ @"activate", @"quit", @"launch", @"run", @"open", @"reveal" ] containsObject:c])
         return [self appCommand:c app:target direct:[self direct:n]];
     if ([@[ @"activate", @"quit", @"launch" ] containsObject:c]) {
         id d = [self direct:n];

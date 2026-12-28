@@ -226,10 +226,7 @@ FINCH_EXPORT OSStatus
 _FinchLSReveal(CFArrayRef items)
 {
     @autoreleasepool {
-        id chosen = [(id)CFPreferencesCopyAppValue(CFSTR("NSFileViewer"), kCFPreferencesCurrentApplication) autorelease];
-        LSFinchApp *app = [chosen isKindOfClass:[NSString class]] ? [_LSApplicationsWithIdentifier(chosen) firstObject] : nil;
-        if (!app)
-            app = [_LSApplicationsWithIdentifier(@"org.finch.Files") firstObject];
+        LSFinchApp *app = _LSFileViewer();
         if (!app)
             return kLSApplicationNotFoundErr;
         return launch(app, (NSArray *)items, 2 | 8 /* kFinchAEOpenActivates, Reveals */, NO, nil, nil, NULL);
@@ -252,7 +249,7 @@ handler_for(NSURL *url, LSRolesMask roles, LSFinchApp **out, BOOL *isApp)
         }
         BOOL dir = NO, pkg = NO;
         NSString *type = _LSTypeOfItem(path, &dir, &pkg);
-        *out = _LSDefaultApplicationForType(type, dir && !pkg ? nil : [path pathExtension], roles);
+        *out = _LSApplicationChosenForItem(path) ?: _LSDefaultApplicationForType(type, dir && !pkg ? nil : [path pathExtension], roles);
         return *out ? noErr : kLSApplicationNotFoundErr;
     }
     *out = url.scheme ? _LSDefaultApplicationForScheme(url.scheme, roles) : nil;
