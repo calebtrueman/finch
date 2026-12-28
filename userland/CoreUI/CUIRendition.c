@@ -318,6 +318,36 @@ cui_csi_link(const cui_csi *c, cui_key *key, uint32_t frame[4], unsigned *layout
 	return true;
 }
 
+/* 1011, 0, the size (width, height), the rest's frame (x, y, width, height) */
+bool
+cui_csi_crop(const cui_csi *c, uint32_t size[2], uint32_t rect[4])
+{
+	uint32_t l;
+	const uint8_t *p = cui_csi_tlv(c, CUI_TLV_CROP, &l);
+	if (!p || l < 32)
+		return false;
+	size[0] = rd32(p + 8), size[1] = rd32(p + 12);
+	for (int i = 0; i < 4; i++)
+		rect[i] = rd32(p + 16 + 4 * i);
+	return size[0] <= 1 << 16 && size[1] <= 1 << 16 && rect[2] <= size[0] && rect[3] <= size[1] && rect[0] <= size[0] - rect[2] && rect[1] <= size[1] - rect[3];
+}
+
+/* The number of names, 0, then each name's length and bytes */
+bool
+cui_csi_next_name(const cui_csi *c, uint32_t *at, const char **name, uint32_t *len)
+{
+	uint32_t l, o = *at ? *at : 8;
+	const uint8_t *p = cui_csi_tlv(c, CUI_TLV_NAMES, &l);
+	if (!p || l < 12 || o > l - 4)
+		return false;
+	*len = rd32(p + o);
+	if (*len > l - 4 - o)
+		return false;
+	*name = (const char *)p + o + 4;
+	*at = o + 4 + *len;
+	return true;
+}
+
 unsigned
 cui_csi_image_layout(const cui_csi *c)
 {

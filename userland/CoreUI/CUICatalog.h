@@ -12,7 +12,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class CUINamedImage, CUINamedColor, CUINamedData, CUINamedVectorImage, CUINamedLookup;
+@class CUINamedImage, CUINamedImageAtlas, CUINamedColor, CUINamedData, CUINamedVectorImage, CUINamedLookup;
 
 @interface CUICatalog : NSObject
 + (nullable instancetype)defaultUICatalogForBundle:(nullable NSBundle *)bundle;
@@ -42,6 +42,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable CUINamedImage *)imageWithName:(NSString *)name scaleFactor:(CGFloat)scale displayGamut:(NSInteger)gamut
                           layoutDirection:(NSInteger)direction appearanceName:(nullable NSString *)appearance
                                    locale:(nullable NSLocale *)locale;
+
+/* a sprite atlas, or nil for any other name */
+- (nullable CUINamedImageAtlas *)namedImageAtlasWithName:(NSString *)name scaleFactor:(CGFloat)scale;
+- (nullable CUINamedImageAtlas *)namedImageAtlasWithName:(NSString *)name scaleFactor:(CGFloat)scale displayGamut:(NSUInteger)gamut;
 
 - (nullable CUINamedColor *)colorWithName:(NSString *)name displayGamut:(NSInteger)gamut;
 - (nullable CUINamedColor *)colorWithName:(NSString *)name displayGamut:(NSInteger)gamut appearanceName:(nullable NSString *)appearance;
@@ -93,8 +97,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL hasSliceInformation;
 @property (readonly) BOOL hasAlignmentInformation;
 @property (readonly) BOOL isAlphaCropped;
+/* Finch's: the sheet of the sprite atlas that the image is in, and where, in pixels from the bottom left; or none */
+- (nullable CGImageRef)_finchSpriteSheet:(CGRect *)frame CF_RETURNS_NOT_RETAINED;
+@property (readonly) CGRect alphaCroppedRect;  /* in pixels, from the top left */
 @property (readonly) BOOL isStructured;
 - (nullable CGImageRef)createImageFromPDFRenditionWithScale:(CGFloat)scale CF_RETURNS_RETAINED;
+@end
+
+@interface CUINamedImageAtlas : CUINamedLookup
+@property (readonly) NSArray<NSString *> *imageNames;
+- (nullable CUINamedImage *)imageWithName:(NSString *)name;
 @end
 
 @interface CUINamedColor : CUINamedLookup

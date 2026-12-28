@@ -126,6 +126,8 @@ enum {
 	CUI_TLV_EXIF = 1006,
 	CUI_TLV_ROWBYTES = 1007,
 	CUI_TLV_LINK = 1010,
+	CUI_TLV_CROP = 1011,
+	CUI_TLV_NAMES = 1013,
 };
 
 #define CUI_FOURCC(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
@@ -162,6 +164,10 @@ uint8_t *cui_csi_raw_data(const cui_csi *c, size_t *len);
 bool cui_csi_color(const cui_csi *c, unsigned *space, double *comps, unsigned *ncomps, char *sysname, size_t sysname_len);
 /* an internal link ('INLK'): the atlas key's attributes and the frame in it */
 bool cui_csi_link(const cui_csi *c, cui_key *key, uint32_t frame[4], unsigned *layout);
+/* for an image without its clear edges: its whole size, and where the rest is, from the top left */
+bool cui_csi_crop(const cui_csi *c, uint32_t size[2], uint32_t rect[4]);
+/* the names in a sprite atlas's list; *at begins as 0, and false is the end */
+bool cui_csi_next_name(const cui_csi *c, uint32_t *at, const char **name, uint32_t *len);
 /* the image layout a bitmap rendition had before packing (the CSI's own when not linked) */
 unsigned cui_csi_image_layout(const cui_csi *c);
 

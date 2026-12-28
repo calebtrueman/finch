@@ -149,6 +149,14 @@ frame (x, y, width, height) with the origin at the atlas's **bottom left**, the
 image's own layout (u16), a key length (u32) and the atlas's key as
 `{u16 attribute, u16 value}` pairs (the others 0).
 
+A sprite atlas (`.spriteatlas`) has a name of its own. Under its identifier are its
+sheets (`ZZZZExplicitlyPackedAsset-...`, whose keys have the identifier, unlike the
+automatic ones) and a layout-1005 rendition whose TLV 1013 lists the images: a u32
+count, 0, then each name's u32 length and bytes. Its images lose their clear edges:
+TLV 1011 is 1011, 0, the whole size (width, height) and the frame of what is left
+(x, y, width, height), from the **top left**. `image` puts the edges back;
+`croppedImage` is what is stored.
+
 ## Deepmap2
 
 A deepmap2 stream starts with 12 bytes: `"dmp2"`, encoding, a flag (1),
@@ -225,13 +233,13 @@ BGRA (premultiplied first, 32-bit little-endian), as Apple's does.
 
 - `finch-assets-test` (`userland/tests/assets-test.m`) runs as
   `AssetsTest.app`, with actool's catalogs of `assets-test.xcassets` for macOS
-  26, 10.9 and 10.11 (deepmap2 in default, palette and gray forms, atlases,
+  26, 10.9 and 10.11 (deepmap2 in default, palette and gray forms, atlases, a sprite atlas,
   RLE, zip, uncompressed and LZFSE bitmaps), a nib using a named colour and
   image, and a second bundle. It prints CoreUI's view (every rendition's
   pixels, colours by appearance and gamut, data, lookup fallbacks, the PDF)
   and AppKit's (colours per appearance, archiving, the nib, images drawn at 1x
-  and 2x in light and dark, data assets). Its 487 lines match Apple's on the
-  host, all but the first, and the VM prints the same checksum.
+  and 2x in light and dark, data assets). Its 524 lines match Apple's on the
+  host, all but the first.
 - Against Apple's CoreUI directly, every image (pixel digests), colour and
   data lookup of the 65 catalogs in `/System/Applications` and 171 framework
   and appearance catalogs matched: about 30,500 images and 6,500 colours.

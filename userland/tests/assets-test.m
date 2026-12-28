@@ -26,6 +26,7 @@
 #include <dlfcn.h>
 
 /* CoreUI's API, as declared by Apple's private framework (the subset used here). */
+@class CUINamedImageAtlas;
 @interface CUICatalog : NSObject
 - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
 - (instancetype)initWithName:(NSString *)name fromBundle:(NSBundle *)bundle error:(NSError **)error;
@@ -39,6 +40,7 @@
      appearanceName:(NSString *)appearance;
 - (id)colorWithName:(NSString *)name displayGamut:(NSInteger)gamut deviceIdiom:(NSInteger)idiom appearanceName:(NSString *)appearance;
 - (id)colorWithName:(NSString *)name displayGamut:(NSInteger)gamut;
+- (CUINamedImageAtlas *)namedImageAtlasWithName:(NSString *)name scaleFactor:(CGFloat)scale;
 - (id)dataWithName:(NSString *)name;
 - (id)namedVectorImageWithName:(NSString *)name scaleFactor:(CGFloat)scale displayGamut:(NSInteger)gamut
                layoutDirection:(NSInteger)dir appearanceName:(NSString *)appearance;
@@ -63,6 +65,13 @@
 @property (readonly) NSInteger imageType;
 @property (readonly) double opacity;
 @property (readonly) int exifOrientation;
+@property (readonly) CGImageRef croppedImage;
+@property (readonly) BOOL isAlphaCropped;
+@property (readonly) CGRect alphaCroppedRect;
+@end
+
+@interface CUINamedImageAtlas : CUINamedLookup
+@property (readonly) NSArray *imageNames;
 @end
 
 @interface CUINamedColor : CUINamedLookup
@@ -171,6 +180,18 @@ test_coreui_catalog(NSString *title, CUICatalog *cat)
         if (d)
             out(@"  %@ data: %@ %lu bytes %@", n, d.utiType, (unsigned long)d.data.length, digest(d.data.bytes, d.data.length));
     }
+    /* sprite atlases: their names, and the images without their clear edges */
+    for (NSString *n in @[ @"Sprites", @"Leaf", @"Missing" ]) {
+        CUINamedImageAtlas *atlas = [cat namedImageAtlasWithName:n scaleFactor:2];
+        out(@"  atlas %@: %s @%gx %@", n, atlas ? class_getName([atlas class]) : "nil", atlas.scale,
+            [[atlas.imageNames sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]);
+    }
+    for (NSString *n in @[ @"Leaf", @"Stem", @"Dot" ])
+        for (NSNumber *s in @[ @1, @2 ]) {
+            CUINamedImage *i = [cat imageWithName:n scaleFactor:s.doubleValue];
+            out(@"  cropped %@ @%@: %d %@ %zux%zu", n, s, i.isAlphaCropped, NSStringFromRect(i.alphaCroppedRect), CGImageGetWidth(i.croppedImage),
+                CGImageGetHeight(i.croppedImage));
+        }
     /* lookups: scales past what's there, appearances the catalog lacks or doesn't list */
     for (NSString *n in @[ @"Dot", @"Glyph", @"Gradient", @"Shape", @"Notes", @"Missing" ])
         for (NSString *a in @[ @"", @"NSAppearanceNameAqua", @"NSAppearanceNameDarkAqua", @"Bogus" ])

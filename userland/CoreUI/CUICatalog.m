@@ -174,6 +174,10 @@ best_rendition(cui_store *s, const cui_facet *f, const query *q, want_kind kind,
 
 /* MARK: - CUICatalog */
 
+@interface CUINamedImageAtlas ()
+- (void)_setScale:(CGFloat)scale gamut:(NSInteger)gamut;
+@end
+
 @implementation CUICatalog
 
 + (BOOL)isValidAssetStorageWithURL:(NSURL *)url
@@ -318,8 +322,8 @@ lookup_class(const cui_csi *c)
         return [CUINamedColor class];
     if (c->layout == CUI_LAYOUT_DATA)
         return [CUINamedData class];
-    if (is_bitmap_layout(c->layout) || c->layout == CUI_LAYOUT_VECTOR)
-        return [CUINamedImage class];
+    if (is_bitmap_layout(c->layout) || c->layout == CUI_LAYOUT_VECTOR || c->layout == CUI_LAYOUT_PACKED_IMAGE)
+        return [CUINamedImage class];  /* a sprite atlas's sheets are images of its name */
     return [CUINamedLookup class];
 }
 
@@ -422,6 +426,28 @@ make_query(double scale, long idiom, long gamut, long direction, uint16_t appear
 - (CUINamedImage *)imageWithName:(NSString *)name scaleFactor:(CGFloat)scale deviceIdiom:(NSInteger)idiom
 {
     return [self imageWithName:name scaleFactor:scale deviceIdiom:idiom appearanceName:nil];
+}
+
+- (CUINamedImageAtlas *)namedImageAtlasWithName:(NSString *)name scaleFactor:(CGFloat)scale displayGamut:(NSUInteger)gamut
+{
+    const cui_facet *f = [self _facet:name];
+    size_t first, n = f ? cui_store_renditions_for_identifier(_store, f->attrs.v[CUI_ATTR_IDENTIFIER], &first) : 0;
+    for (size_t i = 0; i < n; i++) {
+        const cui_rendition *r = &_store->rends[first + i];
+        cui_csi c;
+        uint32_t l;
+        if (!cui_csi_parse(r->csi, r->len, &c) || c.layout != CUI_LAYOUT_NAME_LIST || !cui_csi_tlv(&c, CUI_TLV_NAMES, &l))
+            continue;
+        CUINamedImageAtlas *a = [[[CUINamedImageAtlas alloc] _initWithName:name catalog:self rendition:r csi:&c] autorelease];
+        [a _setScale:scale > 0 ? scale : 1 gamut:(NSInteger)gamut];
+        return a;
+    }
+    return nil;
+}
+
+- (CUINamedImageAtlas *)namedImageAtlasWithName:(NSString *)name scaleFactor:(CGFloat)scale
+{
+    return [self namedImageAtlasWithName:name scaleFactor:scale displayGamut:0];
 }
 
 - (CUINamedColor *)colorWithName:(NSString *)name displayGamut:(NSInteger)gamut deviceIdiom:(NSInteger)idiom appearanceName:(NSString *)appearance
@@ -720,17 +746,19 @@ rasterize_pdf(CGPDFDocumentRef doc, CGFloat scale, CGSize target)
 @end
 
 @implementation CUINamedImage {
-    CGImageRef _image;
+    CGImageRef _image, _whole;
     BOOL _tried;
 }
 
 - (void)dealloc
 {
     CGImageRelease(_image);
+    CGImageRelease(_whole);
     [super dealloc];
 }
 
-- (CGImageRef)image
+/* As stored: images of sprite atlases are without their clear edges. */
+- (CGImageRef)croppedImage
 {
     @synchronized(self) {
         if (!_tried) {
@@ -756,7 +784,38 @@ rasterize_pdf(CGPDFDocumentRef doc, CGFloat scale, CGSize target)
     return _image;
 }
 
-- (CGImageRef)croppedImage { return [self image]; }
+- (CGImageRef)image
+{
+    CGImageRef cropped = [self croppedImage];
+    uint32_t whole[2], r[4];
+    if (!cropped || !cui_csi_crop(&_csi, whole, r))
+        return cropped;
+    @synchronized(self) {
+        if (!_whole) {
+            CGColorSpaceRef space = CGImageGetColorSpace(cropped);
+            CGColorSpaceRef rgb = space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(space) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef ctx = CGBitmapContextCreate(NULL, whole[0], whole[1], 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(rgb);
+            if (ctx) {
+                CGContextDrawImage(ctx, CGRectMake(r[0], (CGFloat)whole[1] - r[1] - r[3], r[2], r[3]), cropped);
+                _whole = CGBitmapContextCreateImage(ctx);
+                CGContextRelease(ctx);
+            }
+        }
+    }
+    return _whole;
+}
+
+- (CGImageRef)_finchSpriteSheet:(CGRect *)frame
+{
+    cui_key key;
+    uint32_t f[4];
+    /* (the sheets that actool makes of ordinary images have no identifier) */
+    if (_csi.layout != CUI_LAYOUT_INTERNAL_LINK || !cui_csi_link(&_csi, &key, f, NULL) || !key.v[CUI_ATTR_IDENTIFIER])
+        return NULL;
+    *frame = CGRectMake(f[0], f[1], f[2], f[3]);
+    return [_catalog _atlasImageForKey:&key];
+}
 
 - (CGImageRef)createImageFromPDFRenditionWithScale:(CGFloat)scale
 {
@@ -769,6 +828,9 @@ rasterize_pdf(CGPDFDocumentRef doc, CGFloat scale, CGSize target)
 - (CGSize)size
 {
     CGFloat s = [self scale];
+    uint32_t whole[2], r[4];
+    if (cui_csi_crop(&_csi, whole, r))
+        return CGSizeMake(whole[0] / s, whole[1] / s);
     if (_csi.layout == CUI_LAYOUT_VECTOR && (!_csi.width || !_csi.height)) {
         CGPDFDocumentRef doc = create_pdf(&_csi);
         CGPDFPageRef page = doc ? CGPDFDocumentGetPage(doc, 1) : NULL;
@@ -798,7 +860,12 @@ rasterize_pdf(CGPDFDocumentRef doc, CGFloat scale, CGSize target)
 - (BOOL)isFlippable { return [self _attr:CUI_ATTR_DIRECTION] != 0; }
 - (BOOL)hasSliceInformation { return NO; }
 - (BOOL)hasAlignmentInformation { return NO; }
-- (BOOL)isAlphaCropped { return NO; }
+- (BOOL)isAlphaCropped { return !CGRectIsEmpty([self alphaCroppedRect]); }
+- (CGRect)alphaCroppedRect
+{
+    uint32_t whole[2], r[4];
+    return cui_csi_crop(&_csi, whole, r) ? CGRectMake(r[0], r[1], r[2], r[3]) : CGRectZero;
+}
 - (BOOL)isStructured { return NO; }
 
 - (double)opacity
@@ -825,6 +892,36 @@ rasterize_pdf(CGPDFDocumentRef doc, CGFloat scale, CGSize target)
     return p && l >= 4 ? (int)(p[0] | p[1] << 8) : 1;
 }
 
+@end
+
+@implementation CUINamedImageAtlas {
+    CGFloat _atlasScale;
+    NSInteger _atlasGamut;
+}
+
+- (void)_setScale:(CGFloat)scale gamut:(NSInteger)gamut { _atlasScale = scale, _atlasGamut = gamut; }
+
+- (CGFloat)scale { return _atlasScale; }
+
+- (NSArray<NSString *> *)imageNames
+{
+    NSMutableArray *a = [NSMutableArray array];
+    const char *p;
+    uint32_t at = 0, len;
+    while (cui_csi_next_name(&_csi, &at, &p, &len)) {
+        NSString *n = [[[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding] autorelease];
+        if (n)
+            [a addObject:n];
+    }
+    return a;
+}
+
+- (CUINamedImage *)imageWithName:(NSString *)name
+{
+    if (![[self imageNames] containsObject:name])
+        return nil;
+    return [_catalog imageWithName:name scaleFactor:_atlasScale displayGamut:_atlasGamut layoutDirection:0];
+}
 @end
 
 @implementation CUINamedColor {
