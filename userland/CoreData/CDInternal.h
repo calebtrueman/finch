@@ -46,6 +46,16 @@ static inline BOOL CDReturnError(NSError **error, NSError *value) {
     return NO;
 }
 
+/* A predicate with the context's own objects for those that it names (CDPredicate.m). */
+NSPredicate *CDPredicateForContext(NSPredicate *predicate, NSManagedObjectContext *context);
+/* Whether what a context would save is right, by the model (CDValidation.m). */
+BOOL CDValidateValue(NSManagedObject *object, id *value, NSString *key, NSError **error);
+BOOL CDValidateObject(NSManagedObject *object, NSError **error);
+BOOL CDValidateDelete(NSManagedObject *object, NSError **error);
+BOOL CDValidateContext(NSManagedObjectContext *context, NSError **error);
+/* Raises for a value of a kind that a property doesn't have. */
+void CDCheckValueClass(NSPropertyDescription *property, id value);
+
 NSManagedObject *CDNewObject(NSEntityDescription *entity, NSManagedObjectContext *context);
 NSManagedObject *CDRegisterFetchedObject(NSManagedObjectContext *context, NSEntityDescription *entity, NSPersistentStore *store, NSInteger primaryKey);
 void CDRegisterModelClasses(NSManagedObjectModel *model);

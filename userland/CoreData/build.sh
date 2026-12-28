@@ -25,6 +25,8 @@ FINCH_OBJC_FLAGS="-Wno-deprecated-declarations" \
     "${HERE}/CDModel.m" \
     "${HERE}/CDRequest.m" \
     "${HERE}/CDStore.m" \
+    "${HERE}/CDPredicate.m" \
+    "${HERE}/CDValidation.m" \
     "${HERE}/CDKnownKeys.m" \
     "${HERE}/CDSQLiteMap.m" \
     "${HERE}/CDSQLiteSchema.m" \

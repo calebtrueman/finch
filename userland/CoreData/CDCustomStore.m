@@ -289,6 +289,7 @@ NSArray *CDCustomStoreFetch(NSManagedObjectContext *context, NSPersistentStore *
         }
         return objects;
     }
+    NSPredicate *predicate = CDPredicateForContext(request.predicate, context);
     for (NSAtomicStoreCacheNode *node in [(NSAtomicStore *)store cacheNodes]) {
         if (!CDEntityMatches(node.objectID.entity, entity, request.includesSubentities)) continue;
         NSManagedObject *object = CDRegisterCustomObject(context, node.objectID);
@@ -297,7 +298,7 @@ NSArray *CDCustomStoreFetch(NSManagedObjectContext *context, NSPersistentStore *
         CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
         CDApplyCustomValues(object, node, NO, preserveChanges);
         if (wasFault) [object awakeFromFetch];
-        if (!request.predicate || [request.predicate evaluateWithObject:object]) [objects addObject:object];
+        if (!predicate || [predicate evaluateWithObject:object]) [objects addObject:object];
     }
     return objects;
 }

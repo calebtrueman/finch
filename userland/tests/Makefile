@@ -271,12 +271,12 @@ $(OUT)/finch-coredata-entities-test: coredata-entities-test.swift
 	codesign -f -s - -i org.finch.test.coredata-entities $@
 
 # SQLite stores with every kind of property and history, read by the other CoreData; conflicts.
-all: $(OUT)/finch-coredata-sqlite-test $(OUT)/finch-coredata-conflicts-test
+all: $(OUT)/finch-coredata-sqlite-test $(OUT)/finch-coredata-conflicts-test $(OUT)/finch-coredata-validation-test $(OUT)/finch-coredata-objects-test
 $(OUT)/finch-coredata-sqlite-test: coredata-sqlite-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreData -framework Foundation -lsqlite3
 
-$(OUT)/finch-coredata-conflicts-test: coredata-conflicts-test.m
+$(OUT)/finch-coredata-conflicts-test $(OUT)/finch-coredata-validation-test $(OUT)/finch-coredata-objects-test: $(OUT)/finch-%: %.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreData -framework Foundation
 

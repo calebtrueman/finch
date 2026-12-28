@@ -164,8 +164,11 @@ static void CDInverseAdd(NSManagedObject *other, NSRelationshipDescription *inve
 
 static void CDObjectSetter(NSManagedObject *object, SEL selector, id value) {
     NSString *key = CDKeyForSetter(selector);
+    CDCheckValueClass([object.entity.propertiesByName objectForKey:key], value);
     NSRelationshipDescription *relationship = [object.entity.relationshipsByName objectForKey:key];
     NSRelationshipDescription *inverse = relationship.inverseRelationship;
+    /* (nothing is an empty set: without one it would be asked of the store again) */
+    if (!value && relationship.isToMany) value = relationship.isOrdered ? (id)[NSOrderedSet orderedSet] : (id)[NSSet set];
     if (!inverse || !object.managedObjectContext) { CDSetWithNotice(object, value, key); return; }
     id old = CDObjectValue(object, key);
     if (!relationship.isToMany) {
@@ -415,40 +418,13 @@ static NSEntityDescription *CDAccessorEntity(Class cls) {
 }
 - (NSDictionary *)changedValues { return CDGet(self, @"changedValues") ?: [NSDictionary dictionary]; }
 - (NSDictionary *)changedValuesForCurrentEvent { return self.changedValues; }
+// (a class's own validateKey:error: is asked after the model)
 - (BOOL)validateValue:(id *)value forKey:(NSString *)key error:(NSError **)error {
-    NSPropertyDescription *property = [self.entity.propertiesByName objectForKey:key];
-    if (!property) return [super validateValue:value forKey:key error:error];
-    if (*value == [NSNull null]) *value = nil;
-    if (!*value && !property.optional && !property.isTransient) {
-        if (error) *error = CDError(1570, [NSString stringWithFormat:@"%@ is required on %@", key, self.entity.name]);
-        return NO;
-    }
-    if (*value && [property isKindOfClass:[NSAttributeDescription class]]) {
-        NSAttributeType type = [(NSAttributeDescription *)property attributeType];
-        if (type == NSStringAttributeType && ![*value isKindOfClass:[NSString class]]) {
-            if (error) *error = CDError(1600, [NSString stringWithFormat:@"%@ must be a string", key]);
-            return NO;
-        }
-        if ((type == NSBinaryDataAttributeType) && ![*value isKindOfClass:[NSData class]]) {
-            if (error) *error = CDError(1600, [NSString stringWithFormat:@"%@ must be data", key]);
-            return NO;
-        }
-        if (type == NSDateAttributeType && ![*value isKindOfClass:[NSDate class]]) {
-            if (error) *error = CDError(1600, [NSString stringWithFormat:@"%@ must be a date", key]);
-            return NO;
-        }
-    }
-    return YES;
+    return CDValidateValue(self, value, key, error) && [super validateValue:value forKey:key error:error];
 }
-- (BOOL)validateForInsert:(NSError **)error {
-    for (NSString *key in self.entity.propertiesByName) {
-        id value = [self primitiveValueForKey:key];
-        if (![self validateValue:&value forKey:key error:error]) return NO;
-    }
-    return YES;
-}
-- (BOOL)validateForUpdate:(NSError **)error { return [self validateForInsert:error]; }
-- (BOOL)validateForDelete:(NSError **)error { (void)error; return YES; }
+- (BOOL)validateForInsert:(NSError **)error { return CDValidateObject(self, error); }
+- (BOOL)validateForUpdate:(NSError **)error { return CDValidateObject(self, error); }
+- (BOOL)validateForDelete:(NSError **)error { return CDValidateDelete(self, error); }
 - (void)willAccessValueForKey:(NSString *)key { (void)key; }
 - (void)didAccessValueForKey:(NSString *)key { (void)key; }
 - (void)willChangeValueForKey:(NSString *)key {
@@ -712,8 +688,9 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     if (!persisted) return nil;
     NSMutableArray *result = [NSMutableArray arrayWithArray:persisted];
     if (request.includesPendingChanges) {
+        NSPredicate *predicate = CDPredicateForContext(request.predicate, self);
         for (NSManagedObject *object in self.insertedObjects)
-            if (CDIsEntityOf(object.entity, request.entityName, request.includesSubentities) && ![result containsObject:object] && (!request.predicate || [request.predicate evaluateWithObject:object])) [result addObject:object];
+            if (CDIsEntityOf(object.entity, request.entityName, request.includesSubentities) && ![result containsObject:object] && (!predicate || [predicate evaluateWithObject:object])) [result addObject:object];
         for (NSManagedObject *object in self.deletedObjects) [result removeObject:object];
     }
     if (request.sortDescriptors.count) [result sortUsingDescriptors:request.sortDescriptors];
@@ -747,12 +724,12 @@ static BOOL CDIsEntityOf(NSEntityDescription *entity, NSString *name, BOOL suben
     return [self.persistentStoreCoordinator executeRequest:request withContext:self error:error];
 }
 - (BOOL)save:(NSError **)error {
-    for (NSManagedObject *object in self.insertedObjects) if (![object validateForInsert:error]) return NO;
-    for (NSManagedObject *object in self.updatedObjects) if (![object validateForUpdate:error]) return NO;
-    for (NSManagedObject *object in self.deletedObjects) if (![object validateForDelete:error]) return NO;
+    [self processPendingChanges];
     for (NSManagedObject *object in self.insertedObjects) [object willSave];
     for (NSManagedObject *object in self.updatedObjects) [object willSave];
+    for (NSManagedObject *object in self.deletedObjects) [object willSave];
     [self processPendingChanges];
+    if (!CDValidateContext(self, error)) return NO;
     if (self.parentContext) {
         NSManagedObjectContext *parent = self.parentContext;
         for (NSManagedObject *object in self.insertedObjects) {

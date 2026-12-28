@@ -140,6 +140,30 @@ static void CDTellStoresChanged(NSPersistentStoreCoordinator *coordinator, NSStr
                                                       userInfo:[NSDictionary dictionaryWithObject:value forKey:key]];
 }
 
+/* Changes what a request finds, in the store alone: the context isn't told, and what it has isn't
+   saved with it. The identifiers of what was changed. */
+static NSArray *CDBatch(NSPersistentStoreCoordinator *coordinator, NSManagedObjectContext *context, NSFetchRequest *fetch, NSError **error,
+                        void (^change)(NSManagedObject *object, NSManagedObjectContext *own)) {
+    NSManagedObjectContext *own = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType] autorelease];
+    own.persistentStoreCoordinator = coordinator;
+    own.transactionAuthor = context.transactionAuthor;
+    own.name = context.name;
+    NSMutableArray *ids = [NSMutableArray array];
+    __block NSError *problem = nil;
+    __block BOOL ok = NO;
+    [own performBlockAndWait:^{
+        NSError *failure = nil;
+        NSArray *objects = [own executeFetchRequest:fetch error:&failure];
+        for (NSManagedObject *object in objects) { [ids addObject:object.objectID]; change(object, own); }
+        ok = objects && (!objects.count || [own save:&failure]);
+        if (!ok) problem = [failure retain];
+    }];
+    [problem autorelease];
+    if (ok) return ids;
+    if (error) *error = problem;
+    return nil;
+}
+
 @implementation NSPersistentStoreCoordinator
 - (instancetype)init {
     NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
@@ -244,36 +268,33 @@ static void CDTellStoresChanged(NSPersistentStoreCoordinator *coordinator, NSStr
         return CDExecuteCloudKitEventRequest((NSPersistentCloudKitContainerEventRequest *)request);
     if ([request isKindOfClass:[NSBatchDeleteRequest class]]) {
         NSBatchDeleteRequest *deleteRequest = (NSBatchDeleteRequest *)request;
-        NSArray *objects = [context executeFetchRequest:deleteRequest.fetchRequest error:error];
-        if (!objects) return nil;
-        NSMutableArray *ids = [NSMutableArray array];
-        for (NSManagedObject *object in objects) { [ids addObject:object.objectID]; [context deleteObject:object]; }
-        if (![context save:error]) return nil;
+        NSFetchRequest *fetch = [[deleteRequest.fetchRequest copy] autorelease];
+        fetch.resultType = NSManagedObjectResultType;
+        NSArray *ids = CDBatch(self, context, fetch, error, ^(NSManagedObject *object, NSManagedObjectContext *own) { [own deleteObject:object]; });
+        if (!ids) return nil;
         NSBatchDeleteResult *result = [[[NSBatchDeleteResult alloc] init] autorelease];
         CDSet(result, @"resultType", [NSNumber numberWithUnsignedInteger:deleteRequest.resultType]);
-        CDSet(result, @"result", deleteRequest.resultType == NSBatchDeleteResultTypeObjectIDs ? ids : [NSNumber numberWithUnsignedInteger:objects.count]);
+        CDSet(result, @"result", deleteRequest.resultType == NSBatchDeleteResultTypeStatusOnly ? (id)[NSNumber numberWithBool:YES] : deleteRequest.resultType == NSBatchDeleteResultTypeObjectIDs ? (id)ids : [NSNumber numberWithUnsignedInteger:ids.count]);
         return result;
     }
     if ([request isKindOfClass:[NSBatchUpdateRequest class]]) {
         NSBatchUpdateRequest *update = (NSBatchUpdateRequest *)request;
         NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:update.entityName];
         fetch.predicate = update.predicate;
-        NSArray *objects = [context executeFetchRequest:fetch error:error];
-        if (!objects) return nil;
-        NSMutableArray *ids = [NSMutableArray array];
-        for (NSManagedObject *object in objects) {
-            [ids addObject:object.objectID];
+        fetch.includesSubentities = update.includesSubentities;
+        NSArray *ids = CDBatch(self, context, fetch, error, ^(NSManagedObject *object, NSManagedObjectContext *own) {
+            NSMutableDictionary *values = [NSMutableDictionary dictionary]; /* (all worked out from what was there) */
             for (id key in update.propertiesToUpdate) {
-                NSString *name = [key isKindOfClass:[NSString class]] ? key : [key name];
                 id value = [update.propertiesToUpdate objectForKey:key];
                 if ([value isKindOfClass:[NSExpression class]]) value = [value expressionValueWithObject:object context:nil];
-                [object setValue:value forKey:name];
+                [values setObject:value ?: [NSNull null] forKey:[key isKindOfClass:[NSString class]] ? key : [key name]];
             }
-        }
-        if (![context save:error]) return nil;
+            for (NSString *name in values) { id value = [values objectForKey:name]; [object setValue:value == [NSNull null] ? nil : value forKey:name]; }
+        });
+        if (!ids) return nil;
         NSBatchUpdateResult *result = [[[NSBatchUpdateResult alloc] init] autorelease];
         CDSet(result, @"resultType", [NSNumber numberWithUnsignedInteger:update.resultType]);
-        CDSet(result, @"result", update.resultType == NSUpdatedObjectIDsResultType ? ids : [NSNumber numberWithUnsignedInteger:objects.count]);
+        CDSet(result, @"result", update.resultType == NSStatusOnlyResultType ? (id)[NSNumber numberWithBool:YES] : update.resultType == NSUpdatedObjectIDsResultType ? (id)ids : [NSNumber numberWithUnsignedInteger:ids.count]);
         return result;
     }
     CDReturnError(error, CDError(134091, @"This persistent store request type is not supported."));

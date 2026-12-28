@@ -616,6 +616,8 @@ arithmetic(NSString *f, NSArray *args)
     if ([f isEqualToString:@"rightshift:by:"]) return [NSNumber numberWithLongLong:[a longLongValue] >> [b longLongValue]];
     if ([f isEqualToString:@"uppercase:"]) return [a uppercaseString];
     if ([f isEqualToString:@"lowercase:"]) return [a lowercaseString];
+    if ([f isEqualToString:@"length:"]) return a ? [NSNumber numberWithUnsignedInteger:[a length]] : nil;
+    if ([f isEqualToString:@"canonical:"]) return [a stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
     if ([f isEqualToString:@"now"]) return [NSDate date];
     if ([f isEqualToString:@"random"]) return number_result((double)arc4random() / UINT32_MAX);
     if ([f isEqualToString:@"randomn:"]) return [NSNumber numberWithUnsignedInt:arc4random_uniform((uint32_t)[a unsignedIntValue])];

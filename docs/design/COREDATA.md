@@ -141,6 +141,14 @@ changed or deleted the row since, the merge policy settles it, or the save fails
 changes kept read the row again, with its version. After a saved deletion the object has left its
 context (`coredata-conflicts-test` has these under every policy).
 
+`CDValidation.m` checks what is saved by the model: values that have to be there, how many a
+relationship may have, a property's predicates with their warnings, and deletes that a rule denies,
+all told at once with Apple's codes and user info. The setters refuse a value of the wrong class
+(`coredata-validation-test`). `CDPredicate.m` puts the context's own objects in place of the
+identifiers and other contexts' objects that a predicate names; batch updates and deletes change the
+store alone (`coredata-objects-test`). Two things are macOS's alone, because it asks SQL: `a != object`
+leaves out the rows whose `a` is nil, and `SELF.objectID` is refused in a SQLite store.
+
 Models archive in Apple's format in both directions. A subentity has its own copies of what it
 inherits. `CoreDataErrors_Generated.swift` is written from the SDK by `tools/gen-coredata-errors.py`;
 `coredata-overlay-test` checks every code, the overlay's types and calls, and history requests.

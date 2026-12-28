@@ -365,6 +365,7 @@ NSArray *CDStoreFetch(NSManagedObjectContext *context, NSFetchRequest *request, 
         }
         sqlite3 *db = CDStoreDatabase(store);
         if (!db) continue;
+        NSPredicate *predicate = CDPredicateForContext(request.predicate, context);
         for (NSEntityDescription *kind in kinds) {
             CDEntityMap *map = CDMapOf(store, kind);
             if (!map || kind.isAbstract) continue;
@@ -380,7 +381,7 @@ NSArray *CDStoreFetch(NSManagedObjectContext *context, NSFetchRequest *request, 
                     CDSet(object, @"fault", [NSNumber numberWithBool:NO]);
                     [object awakeFromFetch];
                 }
-                if (!request.predicate || [request.predicate evaluateWithObject:object]) [objects addObject:object];
+                if (!predicate || [predicate evaluateWithObject:object]) [objects addObject:object];
             }
             sqlite3_finalize(statement);
         }

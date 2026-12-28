@@ -646,6 +646,8 @@ build/userland/finch-coredata-xml-test /usr/local/bin/finch-coredata-xml-test
 build/userland/finch-coredata-binary-test /usr/local/bin/finch-coredata-binary-test
 build/userland/finch-coredata-sqlite-test /usr/local/bin/finch-coredata-sqlite-test
 build/userland/finch-coredata-conflicts-test /usr/local/bin/finch-coredata-conflicts-test
+build/userland/finch-coredata-validation-test /usr/local/bin/finch-coredata-validation-test
+build/userland/finch-coredata-objects-test /usr/local/bin/finch-coredata-objects-test
 build/userland/finch-coredata-overlay-test /usr/local/bin/finch-coredata-overlay-test
 build/userland/finch-filewrapper-rtfd-test /usr/local/bin/finch-filewrapper-rtfd-test
 build/userland/finch-pasteboard-rich-test /usr/local/bin/finch-pasteboard-rich-test
