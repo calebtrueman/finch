@@ -27,6 +27,7 @@
 
 #define MESSAGE_ID 'FnAE'
 #define MESSAGE_VERSION 1
+#define TIMER_ID 'FnAT' /* the handler of an event needs more time (_FinchAEResetTimer) */
 #define TICKS_PER_SECOND 60
 #define kInternetEventClass 'GURL' /* (InternetConfig.h's) */
 #define kAEGetURL 'GURL'
@@ -395,6 +396,58 @@ well_formed(const mach_msg_header_t *h)
            m->body.msgh_descriptor_count == 1 && m->event.type == MACH_MSG_OOL_DESCRIPTOR && m->version == MESSAGE_VERSION;
 }
 
+/* The right to answer went with the request for more time: this is another. */
+static void
+give_time(mach_msg_header_t *h)
+{
+    mach_msg_header_t m = {
+        .msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0),
+        .msgh_size = sizeof m,
+        .msgh_remote_port = h->msgh_remote_port,
+        .msgh_local_port = h->msgh_local_port,
+        .msgh_id = TIMER_ID,
+    };
+    if (MACH_MSGH_BITS_REMOTE(h->msgh_bits) != MACH_MSG_TYPE_PORT_SEND_ONCE || mach_msg(&m, MACH_SEND_MSG, sizeof m, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL))
+        mach_msg_destroy(h);
+}
+
+/* For HIToolbox: the sender of the event this is the reply to is to wait its whole time again. */
+FINCH_EXPORT OSErr
+_FinchAEResetTimer(const AppleEvent *reply)
+{
+    struct ae_store *s = reply ? ae_store(reply) : NULL;
+    if (!s || s->kind != AE_EVENT)
+        return errAEReplyNotValid;
+    if (!s->reply_port)
+        return procNotFound; /* (nobody waits for it) */
+    mach_port_t own;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &own))
+        return memFullErr;
+    struct {
+        mach_msg_header_t header;
+        mach_msg_max_trailer_t trailer;
+    } m = {{
+        .msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0),
+        .msgh_size = sizeof m.header,
+        .msgh_remote_port = s->reply_port,
+        .msgh_local_port = own,
+        .msgh_id = TIMER_ID,
+    }};
+    mach_port_type_t type = 0;
+    if (mach_port_type(mach_task_self(), s->reply_port, &type) || !(type & MACH_PORT_TYPE_SEND_ONCE)) {
+        mach_port_mod_refs(mach_task_self(), own, MACH_PORT_RIGHT_RECEIVE, -1);
+        return noErr; /* (a port of its own to answer to: it sees to the time itself) */
+    }
+    kern_return_t kr = mach_msg(&m.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT, sizeof m.header, sizeof m, own, 5000, MACH_PORT_NULL);
+    s->reply_port = MACH_PORT_NULL;
+    if (!kr && m.header.msgh_id == TIMER_ID)
+        s->reply_port = m.header.msgh_remote_port;
+    else if (!kr)
+        mach_msg_destroy(&m.header);
+    mach_port_mod_refs(mach_task_self(), own, MACH_PORT_RIGHT_RECEIVE, -1);
+    return s->reply_port ? noErr : connectionInvalid;
+}
+
 OSStatus
 AEDecodeMessage(mach_msg_header_t *header, AppleEvent *event, AppleEvent *reply)
 {
@@ -404,7 +457,10 @@ AEDecodeMessage(mach_msg_header_t *header, AppleEvent *event, AppleEvent *reply)
     if (reply)
         AEInitializeDesc(reply);
     if (!well_formed(header)) {
-        mach_msg_destroy(header);
+        if (header->msgh_id == TIMER_ID && header->msgh_size == sizeof *header)
+            give_time(header);
+        else
+            mach_msg_destroy(header);
         return paramErr;
     }
     struct message *m = (struct message *)header;
@@ -627,6 +683,23 @@ _FinchAEProcessPending(void)
     }
 }
 
+/* Handles the first event that is waiting: its handler's result, or noOutstandingHLE for none. */
+FINCH_EXPORT OSStatus
+_FinchAEProcessNext(void)
+{
+    struct received r;
+    for (;;) {
+        kern_return_t kr = mach_msg(&r.m.header, RECEIVE_OPTIONS | MACH_RCV_TIMEOUT, 0, sizeof r, registered_port(), 0, MACH_PORT_NULL);
+        if (kr == MACH_RCV_TOO_LARGE)
+            continue;
+        if (kr)
+            return noOutstandingHLE;
+        struct incoming in;
+        if (!AEDecodeMessage(&r.m.header, &in.event, &in.reply))
+            return ae_handle(&in.event, &in.reply, NULL);
+    }
+}
+
 #pragma mark - Sending
 
 static mach_msg_timeout_t
@@ -639,7 +712,7 @@ left_until(uint64_t end)
 
 /* Waits for the answer to a call on its own port. */
 static OSStatus
-wait_for_reply(mach_port_t port, uint64_t end, bool others, AppleEvent *reply)
+wait_for_reply(mach_port_t port, uint64_t end, uint64_t whole, bool others, AppleEvent *reply)
 {
     struct received r;
     for (;;) {
@@ -660,6 +733,12 @@ wait_for_reply(mach_port_t port, uint64_t end, bool others, AppleEvent *reply)
             return connectionInvalid;
         if (r.m.header.msgh_id == MACH_NOTIFY_SEND_ONCE)
             return connectionInvalid; /* the receiver is gone, or dropped the event */
+        if (r.m.header.msgh_id == TIMER_ID && r.m.header.msgh_size == sizeof r.m.header) {
+            give_time(&r.m.header);
+            if (end != UINT64_MAX)
+                end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + whole;
+            continue;
+        }
         return AEDecodeMessage(&r.m.header, reply, NULL);
     }
 }
@@ -675,8 +754,9 @@ ae_send(const AppleEvent *event, AppleEvent *reply, AESendMode mode, long ticks)
     uint64_t end = UINT64_MAX;
     if (ticks == kAEDefaultTimeout)
         ticks = DEFAULT_SECONDS * TICKS_PER_SECOND;
+    uint64_t whole = ticks > 0 ? (uint64_t)ticks * NSEC_PER_SEC / TICKS_PER_SECOND : 0;
     if (ticks > 0)
-        end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)ticks * NSEC_PER_SEC / TICKS_PER_SECOND;
+        end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + whole;
 
     mach_port_t back = MACH_PORT_NULL, own = MACH_PORT_NULL;
     mach_msg_type_name_t back_how = MACH_MSG_TYPE_MAKE_SEND_ONCE;
@@ -718,7 +798,7 @@ ae_send(const AppleEvent *event, AppleEvent *reply, AESendMode mode, long ticks)
     if (own) {
         AppleEvent answer = {typeNull, NULL};
         if (!e)
-            e = wait_for_reply(own, end, (mode & kAEProcessNonReplyEvents) && pthread_main_np(), &answer);
+            e = wait_for_reply(own, end, whole, (mode & kAEProcessNonReplyEvents) && pthread_main_np(), &answer);
         mach_port_mod_refs(mach_task_self(), own, MACH_PORT_RIGHT_RECEIVE, -1);
         if (reply)
             *reply = answer;

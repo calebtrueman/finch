@@ -9,6 +9,7 @@
 #include "CarbonEvents_Finch.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #define NEVER 1e10 /* seconds */
@@ -354,6 +355,77 @@ Boolean
 IsEventInQueue(EventQueueRef inQueue, EventRef inEvent)
 {
     return inQueue && inEvent && FinchEventGetQueue(inEvent) == inQueue;
+}
+
+EventPriority
+FinchEventGetPriority(EventRef e)
+{
+    EventQueueRef q = FinchEventGetQueue(e);
+    EventPriority priority = kEventPriorityStandard;
+    if (!q)
+        return priority;
+    pthread_mutex_lock(&q->lock);
+    for (Entry *n = q->first; n; n = n->next)
+        if (n->event == e)
+            priority = n->priority;
+    pthread_mutex_unlock(&q->lock);
+    return priority;
+}
+
+void
+DebugPrintMainEventQueue(void)
+{
+    EventQueueRef q = GetMainEventQueue();
+    unsigned count = 0;
+    pthread_mutex_lock(&q->lock);
+    Entry *last = NULL;
+    for (Entry *n = q->first; n; last = n, n = n->next)
+        count++;
+    fprintf(stderr, "\nPrinting event queue %p...\nRunLoop: %p\nCount: %u Header: %p Head: %p Tail: %p\n\n", (void *)q, (void *)q->loop->run_loop, count,
+           (void *)&q->first, q->first ? (void *)q->first->event : (void *)&q->first, last ? (void *)last->event : (void *)&q->first);
+    if (count)
+        fprintf(stderr, "EventRef       Event Kind           Time       P Desc\n-------------- -------------------- ---------- - --------------------\n");
+    for (Entry *n = q->first; n; n = n->next) {
+        char name[64], text[128];
+        FinchEventDescribe(n->event, name, sizeof name, text, sizeof text);
+        fprintf(stderr, "%p %-20.20s %10.9g %c %s\n", (void *)n->event, name, GetEventTime(n->event), "LSH"[n->priority < 0 || n->priority > 2 ? 1 : n->priority], text);
+    }
+    pthread_mutex_unlock(&q->lock);
+}
+
+/* Whether the event is one of the kinds in a classic event mask. FlushEvents has never flushed the
+   others of these kinds (activation, high-level and system events): only keys and the mouse's buttons. */
+static Boolean
+in_mask(EventRef e, EventMask mask)
+{
+    static const EventMask keys[] = {0, keyDownMask, autoKeyMask, keyUpMask};
+    UInt32 kind = GetEventKind(e);
+    EventMouseButton button = 0;
+    if (GetEventClass(e) == kEventClassKeyboard)
+        return kind <= kEventRawKeyUp && mask & keys[kind];
+    if (GetEventClass(e) != kEventClassMouse || (kind != kEventMouseDown && kind != kEventMouseUp))
+        return false;
+    GetEventParameter(e, kEventParamMouseButton, typeMouseButton, NULL, sizeof button, NULL, &button);
+    return (button == kEventMouseButtonPrimary || button == kEventMouseButtonSecondary) && mask & (kind == kEventMouseDown ? mDownMask : mUpMask);
+}
+
+void
+FlushEvents(EventMask whichMask, EventMask stopMask)
+{
+    EventQueueRef q = GetMainEventQueue();
+    for (;;) {
+        EventRef e = NULL;
+        pthread_mutex_lock(&q->lock);
+        for (Entry **p = &q->first; *p && !in_mask((*p)->event, stopMask); p = &(*p)->next)
+            if (in_mask((*p)->event, whichMask)) {
+                e = take(p);
+                break;
+            }
+        pthread_mutex_unlock(&q->lock);
+        if (!e)
+            return;
+        ReleaseEvent(e);
+    }
 }
 
 /* --- timers --- */

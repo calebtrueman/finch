@@ -76,6 +76,31 @@ purpose or by neglect:
 - The numbers of a pop-up button, list header or textured button smaller than its own arrow or border may differ.
 - Window regions by numbers no header names (9 to 44, but for 32 to 34 and 40) are empty.
 
+### The rest of HIToolbox
+
+Every function that HIToolbox's headers declare for 64 bits is there but `HIDictionaryWindowShow` and
+`HISearchWindowShow` (Finch has no dictionary and no Spotlight window to show). `HIObject.c` has HIObject: classes made
+from an event handler, objects that are CF types with an event target, and delegates, whose handlers get an object's
+events before or after its own. `EventTargets.c` works out the way an event goes when it's sent, so a handler that
+passes it on with `CallNextEventHandler` doesn't have the rest called twice. `Toolbox.m` has the calls that stand by
+themselves; the UI mode is AppKit's presentation options. `hitoolbox-test` compares them. Different from macOS:
+
+- A delegate that is both before and after an object is called once on each side; macOS's `CallNextEventHandler` goes
+  round for ever.
+- `AEResetTimer` can be called more than once for an event (macOS's sender then waits for ever).
+- `AEInteractWithUser` doesn't ask for attention in the Dock while it waits, nor show the notification it's given.
+- `DebugPrintEvent` names the keyboard's and the mouse's events; the others are printed by class and number.
+- A Carbon menu is never being tracked, and AppKit's text isn't a document of the Text Services Manager's:
+  `GetMenuTrackingData` and `TSMGetActiveDocument` say so.
+
+**Left out: the functions no header declares any more.** macOS's HIToolbox still exports 476 functions that its headers
+have only for 32 bits: Carbon's windows (104), menus (82), HIView (77), controls (48), the data browser, toolbars,
+dialogs, nibs and help tags. They do still work there. Together they are a second window, view and menu system beside
+AppKit's, with its own drawing, layout and event handling, and no 64-bit program can call them from a header: the ones
+that do have declared them themselves. Some of the family (`CreateDataBrowserControl`, `GetControl32BitValue`) aren't
+exported even on macOS, so what uses the whole of it can't run there either. They aren't stubbed, so a program that needs
+one fails to load and says which.
+
 ## Testing
 
 As Finch's other frameworks: test programs built against the SDK, run on the

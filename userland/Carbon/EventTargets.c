@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Carbon event targets and handlers, and hot keys. A target (the application's,
- * or the event dispatcher's, which passes on to the application's what it doesn't handle) has a stack of handlers, each for some event
- * classes and kinds; SendEventToEventTarget calls them newest first until one handles
- * the event, and CallNextEventHandler passes it along. Hot keys are registered with the
+ * Carbon event targets and handlers, and hot keys. A target (the application's, the event
+ * dispatcher's, which passes on to the application's what it doesn't handle, or an HIObject's) has a
+ * stack of handlers, each for some event classes and kinds; SendEventToEventTarget calls them
+ * newest first until one handles the event, and CallNextEventHandler passes it along. An HIObject's
+ * delegates' handlers come before or after its own. Hot keys are registered with the
  * window server, which sends the key to this app whichever app is active; AppKit hands
  * those to FinchHIToolboxHotKey, which sends kEventHotKeyPressed/Released to the hot
  * key's target, as on macOS. Symbolic (system) hot keys: Finch has none yet.
  */
-#include <Carbon/Carbon.h>
+#include "CarbonEvents_Finch.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,19 +19,31 @@ void FWSUnregisterHotKey(uint32_t id);
 
 struct OpaqueEventHandlerRef {
     struct OpaqueEventHandlerRef *next;
-    struct OpaqueEventTargetRef *target;
+    struct OpaqueEventTargetRef *target; /* NULL once it's removed */
     EventHandlerUPP handler;
     void *userData;
     EventTypeSpec *types;
     ItemCount count;
+    int refs; /* the target's, and those of the events going through it */
 };
 
 struct OpaqueEventTargetRef {
     struct OpaqueEventHandlerRef *handlers; /* newest first */
+    HIObjectRef object;                     /* whose it is (it isn't retained); NULL for ours until it's asked for */
+    Boolean ends;                           /* what it doesn't handle goes nowhere else */
+};
+
+/* An event on its way: the handlers it can go to, in order. NULL is what the object does itself. */
+struct Way {
+    struct OpaqueEventTargetRef *target;
+    struct OpaqueEventHandlerRef **handlers;
+    size_t count, capacity;
+    size_t reached; /* how far it has gone: what CallNextEventHandler went to isn't gone to again */
 };
 
 struct OpaqueEventHandlerCallRef {
-    struct OpaqueEventHandlerRef *at; /* the handler being called */
+    struct Way *way;
+    size_t next;
 };
 
 static struct OpaqueEventTargetRef application_target;
@@ -50,6 +63,7 @@ InstallEventHandler(EventTargetRef inTarget, EventHandlerUPP inHandler, ItemCoun
     if (!inTarget || !inHandler)
         return paramErr;
     EventHandlerRef h = calloc(1, sizeof *h);
+    h->refs = 1;
     h->target = inTarget;
     h->handler = inHandler;
     h->userData = inUserData;
@@ -67,6 +81,16 @@ InstallEventHandler(EventTargetRef inTarget, EventHandlerUPP inHandler, ItemCoun
     return noErr;
 }
 
+/* With the lock held. */
+static void
+release(EventHandlerRef h)
+{
+    if (!h || --h->refs)
+        return;
+    free(h->types);
+    free(h);
+}
+
 OSStatus
 RemoveEventHandler(EventHandlerRef inHandlerRef)
 {
@@ -78,9 +102,9 @@ RemoveEventHandler(EventHandlerRef inHandlerRef)
             *p = inHandlerRef->next;
             break;
         }
+    inHandlerRef->target = NULL;
+    release(inHandlerRef);
     pthread_mutex_unlock(&lock);
-    free(inHandlerRef->types);
-    free(inHandlerRef);
     return noErr;
 }
 
@@ -120,61 +144,155 @@ wants(EventHandlerRef h, EventRef e)
     return false;
 }
 
-/* Calls the handlers from `from` on until one handles the event. */
-static OSStatus
-dispatch(EventTargetRef target, EventHandlerRef from, EventRef e)
+static void
+add(struct Way *way, EventHandlerRef h)
 {
-    if (!from && target == &dispatcher_target)
-        target = &application_target, from = target->handlers;
-    for (EventHandlerRef h = from; h; h = h->next) {
-        if (!wants(h, e))
-            continue;
-        struct OpaqueEventHandlerCallRef call = {h};
-        OSStatus r = h->handler(&call, e, h->userData);
-        if (r != eventNotHandledErr)
-            return r;
+    if (way->count == way->capacity) {
+        way->capacity = way->capacity ? way->capacity * 2 : 8;
+        way->handlers = realloc(way->handlers, way->capacity * sizeof *way->handlers);
     }
-    if (target == &dispatcher_target)
-        return dispatch(&application_target, application_target.handlers, e);
+    way->handlers[way->count++] = h;
+    if (h)
+        h->refs++;
+}
+
+static void
+add_target(struct Way *way, EventTargetRef target, EventRef e)
+{
+    for (EventHandlerRef h = target->handlers; h; h = h->next)
+        if (wants(h, e))
+            add(way, h);
+}
+
+static void
+add_delegates(struct Way *way, bool after, EventRef e)
+{
+    CFArrayRef list = way->target->object ? FinchHIObjectGetDelegates(way->target->object, after) : NULL;
+    for (CFIndex i = 0; list && i < CFArrayGetCount(list); i++)
+        add_target(way, HIObjectGetEventTarget((HIObjectRef)CFArrayGetValueAtIndex(list, i)), e);
+}
+
+/* Goes on from the handler at `at` until one handles the event, or (`all`) through them all: the last answer. */
+static OSStatus
+go(struct Way *way, size_t at, EventRef e, bool all)
+{
+    OSStatus result = eventNotHandledErr;
+    while (at < way->count) {
+        EventHandlerRef h = way->handlers[at++];
+        way->reached = at;
+        OSStatus r = eventNotHandledErr;
+        if (!h) {
+            r = FinchHIObjectHandleEvent(way->target->object, e);
+        } else if (h->target) {
+            struct OpaqueEventHandlerCallRef call = {way, at};
+            r = h->handler(&call, e, h->userData);
+            if (way->reached > at)
+                at = way->reached;
+        }
+        if (r != eventNotHandledErr) {
+            result = r;
+            if (!all)
+                return r;
+        }
+    }
     /* the application's standard handling of an Apple event */
-    if (target == &application_target && GetEventClass(e) == kEventClassAppleEvent && GetEventKind(e) == kEventAppleEvent) {
+    if (result == eventNotHandledErr && !way->target->ends && GetEventClass(e) == kEventClassAppleEvent && GetEventKind(e) == kEventAppleEvent) {
         OSStatus r = AEProcessEvent(e);
         return r == errAEEventNotHandled ? eventNotHandledErr : r;
     }
-    return eventNotHandledErr;
+    return result;
 }
 
 OSStatus
-SendEventToEventTarget(EventRef inEvent, EventTargetRef inTarget)
+FinchEventTargetSend(EventTargetRef target, EventRef e, OptionBits options, bool ending)
 {
-    if (!inEvent || !inTarget)
-        return paramErr;
-    if (inTarget != &dispatcher_target)
-        return dispatch(inTarget, inTarget->handlers, inEvent);
-    EventRef outer = current;
-    OSType cls = GetEventClass(inEvent);
-    if (cls == kEventClassMouse || cls == kEventClassKeyboard || cls == kEventClassTablet)
-        current = inEvent;
-    OSStatus r = dispatch(inTarget, inTarget->handlers, inEvent);
-    current = outer;
+    struct Way way = {.target = target};
+    HIObjectRef object = target->object;
+    pthread_mutex_lock(&lock);
+    if (object)
+        add_delegates(&way, false, e);
+    add_target(&way, target, e);
+    if (object && target->ends)
+        add(&way, NULL);
+    /* (an object's delegates after it don't hear of its end, as on macOS) */
+    if (object && !ending)
+        add_delegates(&way, true, e);
+    if (target == &dispatcher_target && !(options & kEventTargetDontPropagate))
+        add_target(&way, &application_target, e);
+    pthread_mutex_unlock(&lock);
+    if (object && !ending)
+        CFRetain(object);
+    FinchEventSetSent(e);
+    OSStatus r = go(&way, 0, e, options & kEventTargetSendToAllHandlers);
+    pthread_mutex_lock(&lock);
+    for (size_t i = 0; i < way.count; i++)
+        release(way.handlers[i]);
+    pthread_mutex_unlock(&lock);
+    free(way.handlers);
+    if (object && !ending)
+        CFRelease(object);
     return r;
 }
 
-EventRef GetCurrentEvent(void) { return current; }
+EventTargetRef
+FinchEventTargetCreate(HIObjectRef object)
+{
+    EventTargetRef t = calloc(1, sizeof *t);
+    t->object = object;
+    t->ends = true;
+    return t;
+}
+
+void
+FinchEventTargetDispose(EventTargetRef target)
+{
+    while (target->handlers)
+        RemoveEventHandler(target->handlers);
+    free(target);
+}
+
+EventHandlerRef FinchEventTargetGetFirstHandler(EventTargetRef target) { return target->handlers; }
+
+/* The application's object, and the dispatcher's (which has no class), are made when they're asked for. */
+HIObjectRef
+FinchEventTargetGetObject(EventTargetRef target)
+{
+    pthread_mutex_lock(&lock);
+    if (!target->object)
+        target->object = FinchHIObjectCreateForTarget(target, target == &application_target ? CFSTR("com.apple.HIApplication") : NULL);
+    pthread_mutex_unlock(&lock);
+    return target->object;
+}
 
 OSStatus
 SendEventToEventTargetWithOptions(EventRef inEvent, EventTargetRef inTarget, OptionBits inOptions)
 {
-    return SendEventToEventTarget(inEvent, inTarget);
+    if (!inEvent || !inTarget)
+        return paramErr;
+    if (inTarget != &dispatcher_target)
+        return FinchEventTargetSend(inTarget, inEvent, inOptions, false);
+    EventRef outer = current;
+    OSType cls = GetEventClass(inEvent);
+    if (cls == kEventClassMouse || cls == kEventClassKeyboard || cls == kEventClassTablet)
+        current = inEvent;
+    OSStatus r = FinchEventTargetSend(inTarget, inEvent, inOptions, false);
+    current = outer;
+    return r;
 }
+
+OSStatus SendEventToEventTarget(EventRef inEvent, EventTargetRef inTarget) { return SendEventToEventTargetWithOptions(inEvent, inTarget, kNilOptions); }
+EventRef GetCurrentEvent(void) { return current; }
 
 OSStatus
 CallNextEventHandler(EventHandlerCallRef inCallRef, EventRef inEvent)
 {
-    if (!inCallRef || !inCallRef->at)
+    if (!inCallRef || !inCallRef->way)
         return paramErr;
-    return dispatch(inCallRef->at->target, inCallRef->at->next, inEvent);
+    return go(inCallRef->way, inCallRef->next, inEvent, false);
 }
+
+/* The object the event was sent to, for a delegate's handler as well. */
+HIObjectRef HIObjectGetEventHandlerObject(EventHandlerCallRef inCallRef) { return FinchEventTargetGetObject(inCallRef->way->target); }
 
 /* --- hot keys --- */
 

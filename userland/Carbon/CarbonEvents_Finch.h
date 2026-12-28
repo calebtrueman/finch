@@ -18,10 +18,36 @@ void FinchEventSetQueue(EventRef event, EventQueueRef queue);
 void FinchEventSetAppleEvent(EventRef event, void *apple_event);
 void *FinchEventTakeAppleEvent(EventRef event);
 
+/* An event has been sent to a target (for DebugPrintEvent). */
+void FinchEventSetSent(EventRef event);
+
+/* EventTargets.c: an HIObject's target, and sending to one. `ending`: the object is going. */
+EventTargetRef FinchEventTargetCreate(HIObjectRef object);
+void FinchEventTargetDispose(EventTargetRef target);
+HIObjectRef FinchEventTargetGetObject(EventTargetRef target);
+EventHandlerRef FinchEventTargetGetFirstHandler(EventTargetRef target);
+OSStatus FinchEventTargetSend(EventTargetRef target, EventRef event, OptionBits options, bool ending);
+
+/* HIObject.c: what every object does with an event, and its delegates (NULL for none). */
+OSStatus FinchHIObjectHandleEvent(HIObjectRef object, EventRef event);
+CFArrayRef FinchHIObjectGetDelegates(HIObjectRef object, bool after);
+HIObjectRef FinchHIObjectCreateForTarget(EventTargetRef target, CFStringRef identifier);
+
+/* EventLoop.c: what an event was posted with (Standard when it isn't in a queue). */
+EventPriority FinchEventGetPriority(EventRef event);
+
+/* CarbonEvents.c: "kEventRawKeyDown" and "keycode 0, ..." */
+void FinchEventDescribe(EventRef event, char *name, size_t name_size, char *text, size_t text_size);
+
 /* AEInteraction.c: ReceiveNextEvent waits on the main thread and would take Apple events. */
 void FinchAppleEventsBeginWait(Boolean asked);
 void FinchAppleEventsEndWait(void);
 void FinchAppleEventDispose(void *apple_event);
+
+/* Toolbox.m: AppKit's application, if this process has one. */
+Boolean FinchApplicationIsThere(void);
+Boolean FinchApplicationIsActive(void);
+void FinchApplicationActivate(void);
 
 /* Quartz's modifier flags as Carbon's. */
 UInt32 FinchCarbonModifiers(CGEventFlags flags);

@@ -155,7 +155,7 @@ flattening(void)
 
 /* --- handlers, suspending --- */
 
-enum { SUSPENDS = 10, SUSPENDS_RETURNING, REDISPATCHED, OWN_DISPATCHER, RESUMED_INSIDE = 20, FAILS = 30, DIES = 31, SLOW = 32 };
+enum { SUSPENDS = 10, SUSPENDS_RETURNING, REDISPATCHED, OWN_DISPATCHER, RESUMED_INSIDE = 20, FAILS = 30, DIES = 31, SLOW = 32, ASKS_TIME = 33 };
 
 static AppleEvent kept, kept_reply;
 static int calls;
@@ -197,6 +197,12 @@ handler(const AppleEvent *e, AppleEvent *reply, SRefCon refcon)
 		_exit(0);
 	if (v == SLOW)
 		sleep(3);
+	if (v == ASKS_TIME) {
+		/* (once: asked twice, macOS's sender waits for ever) */
+		usleep(700000);
+		printf("  more time: %d\n", AEResetTimer(reply));
+		usleep(700000);
+	}
 	put(reply, v + 1);
 	return v == FAILS ? -1234 : noErr;
 }
@@ -366,6 +372,7 @@ main(int argc, char **argv)
 	to_another(self, "its own dispatcher", 'test', OWN_DISPATCHER, kAEWaitReply, 300);
 	to_another(self, "resumed inside", 'test', RESUMED_INSIDE, kAEWaitReply, 300);
 	to_another(self, "too slow", 'test', SLOW, kAEWaitReply, 60);
+	to_another(self, "asks for time", 'test', ASKS_TIME, kAEWaitReply, 60);
 	to_another(self, "dies", 'test', DIES, kAEWaitReply, 300);
 	return 0;
 }

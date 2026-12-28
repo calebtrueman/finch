@@ -9,6 +9,7 @@
 #include "CarbonEvents_Finch.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -32,7 +33,10 @@ struct OpaqueEventRef {
     CGEventRef cg;
     _Atomic(EventQueueRef) queue;
     _Atomic(void *) apple_event;
+    Boolean sent;
 };
+
+void FinchEventSetSent(EventRef event) { event->sent = true; }
 
 void
 FinchEventSetCGEvent(EventRef event, CGEventRef cg)
@@ -304,6 +308,10 @@ SetEventTime(EventRef inEvent, EventTime inTime)
     return noErr;
 }
 
+extern OSStatus TSMProcessRawKeyCode(EventRef inEvent);
+extern UInt32 TSMGetDeadKeyState(void);
+extern UInt32 TSMSetDeadKeyState(UInt32 inState);
+
 /* Script Editor asks these while a script runs. Command-period isn't watched for yet. */
 Boolean
 CheckEventQueueForUserCancel(void)
@@ -318,4 +326,113 @@ IsCmdChar(const EventRecord *event, short test)
     if (!event || !(event->modifiers & cmdKey))
         return false;
     return (short)(event->message & charCodeMask) == test;
+}
+
+/* Whether the key cancels: Escape (not Clear, which types it too), or a period with Command. */
+Boolean
+IsUserCancelEventRef(EventRef event)
+{
+    if (!event || GetEventClass(event) != kEventClassKeyboard || (GetEventKind(event) != kEventRawKeyDown && GetEventKind(event) != kEventRawKeyRepeat))
+        return false;
+    UInt32 code = 0, modifiers = 0, plain;
+    if (GetEventParameter(event, kEventParamKeyCode, typeUInt32, NULL, sizeof code, NULL, &code))
+        return false;
+    GetEventParameter(event, kEventParamKeyModifiers, typeUInt32, NULL, sizeof modifiers, NULL, &modifiers);
+    EventRef e = CopyEvent(event);
+    if (!e)
+        return false;
+    /* (what the key types without Command and the button) */
+    plain = modifiers & 0xfe00;
+    SetEventParameter(e, kEventParamKeyModifiers, typeUInt32, sizeof plain, &plain);
+    UInt32 dead = TSMGetDeadKeyState();
+    Boolean cancels = false;
+    UniChar text[32];
+    ByteCount size = 0;
+    if (TSMProcessRawKeyCode(e) == noErr && GetEventParameter(e, kEventParamKeyUnicodes, typeUnicodeText, NULL, sizeof text, &size, text) == noErr)
+        for (ByteCount i = 0; i < size / 2 && i < 32; i++)
+            cancels |= (text[i] == kEscapeCharCode && code != kVK_ANSI_KeypadClear) || (text[i] == '.' && modifiers & cmdKey);
+    TSMSetDeadKeyState(dead);
+    ReleaseEvent(e);
+    return cancels;
+}
+
+/* --- printed for debugging, as macOS prints them --- */
+
+static const char *const key_names[] = {NULL, "kEventRawKeyDown", "kEventRawKeyRepeat", "kEventRawKeyUp", "kEventRawKeyModifiersChanged"};
+static const char *const mouse_names[] = {NULL, "kEventMouseDown", "kEventMouseUp", NULL, NULL, "kEventMouseMoved", "kEventMouseDragged", NULL, "kEventMouseEntered",
+                                          "kEventMouseExited", "kEventMouseWheelMoved", "kEventMouseScroll"};
+
+#define FOUR(t) (int)((t) >> 24 & 0xff), (int)((t) >> 16 & 0xff), (int)((t) >> 8 & 0xff), (int)((t) & 0xff)
+
+/* The names are the keyboard's and the mouse's events' (the others are by class and number, as an app's own are). */
+void
+FinchEventDescribe(EventRef e, char *name, size_t name_size, char *text, size_t text_size)
+{
+    const char *known = NULL;
+    *text = 0;
+    if (e->event_class == kEventClassKeyboard && e->kind < sizeof key_names / sizeof key_names[0])
+        known = key_names[e->kind];
+    if (e->event_class == kEventClassMouse && e->kind < sizeof mouse_names / sizeof mouse_names[0])
+        known = mouse_names[e->kind];
+    if (known)
+        snprintf(name, name_size, "%s", known);
+    else if (e->kind >= 0x10000)
+        snprintf(name, name_size, "%c%c%c%c %c%c%c%c", FOUR(e->event_class), FOUR(e->kind));
+    else
+        snprintf(name, name_size, "%c%c%c%c %u", FOUR(e->event_class), (unsigned)e->kind);
+    if (e->event_class == kEventClassKeyboard && e->kind >= kEventRawKeyDown && e->kind <= kEventRawKeyUp) {
+        UInt32 code = 0, modifiers = 0;
+        char c = ' ';
+        GetEventParameter(e, kEventParamKeyCode, typeUInt32, NULL, sizeof code, NULL, &code);
+        GetEventParameter(e, kEventParamKeyModifiers, typeUInt32, NULL, sizeof modifiers, NULL, &modifiers);
+        GetEventParameter(e, kEventParamKeyMacCharCodes, typeChar, NULL, sizeof c, NULL, &c);
+        snprintf(text, text_size, "keycode %u, keychar '%c', modifiers 0x%x", (unsigned)code, c, (unsigned)modifiers);
+    }
+}
+
+void
+DebugPrintEvent(EventRef inEvent)
+{
+    static const char *const priorities[] = {"Low", "Standard", "High"};
+    EventRef e = inEvent;
+    if (!e)
+        return;
+    char name[64], text[128], attributes[64] = "";
+    FinchEventDescribe(e, name, sizeof name, text, sizeof text);
+    if (e->attributes & kEventAttributeUserEvent)
+        strlcat(attributes, ", UserEvent", sizeof attributes);
+    if (e->attributes & kEventAttributeMonitored)
+        strlcat(attributes, ", Monitored", sizeof attributes);
+    if (e->sent)
+        strlcat(attributes, ", HasBeenSent", sizeof attributes);
+    EventPriority priority = FinchEventGetPriority(e);
+    fprintf(stderr, "Displaying event %p...\n", (void *)e);
+    fprintf(stderr, "   Class:           %c%c%c%c\n", FOUR(e->event_class));
+    if (e->kind >= 0x10000)
+        fprintf(stderr, "   Kind:            %c%c%c%c\n", FOUR(e->kind));
+    else
+        fprintf(stderr, "   Kind:            %u\n", (unsigned)e->kind);
+    fprintf(stderr, "   When:            %-10g\n", e->when);
+    fprintf(stderr, "   Priority:        %s\n", priority >= 0 && priority <= kEventPriorityHigh ? priorities[priority] : "Standard");
+    fprintf(stderr, "   Attributes:      %s\n", *attributes ? attributes + 2 : "<none>");
+    fprintf(stderr, "   RetainCount:     %u\n", (unsigned)e->refs);
+    fprintf(stderr, "   Queued:          %s\n", e->queue ? "Yes" : "No");
+    fprintf(stderr, "   Info:            %s%s%s\n", name, *text ? ", " : "", text);
+    fprintf(stderr, "   Parameters:\n");
+    pthread_mutex_lock(&e->lock);
+    for (size_t i = 0; i < e->count; i++) {
+        Param *p = &e->params[i];
+        const UInt8 *bytes = p->data;
+        fprintf(stderr, "        param: %c%c%c%c\n           type: %c%c%c%c\n           size: %u\n", FOUR(p->name), FOUR(p->type), (unsigned)p->size);
+        if (p->size == sizeof(void *))
+            fprintf(stderr, "           ptrd: %p\n", *(void **)p->data);
+        fprintf(stderr, "           data: ");
+        for (ByteCount j = 0; j < p->size; j++)
+            fprintf(stderr, "%02X", bytes[j]);
+        fprintf(stderr, "\n                 ");
+        for (ByteCount j = 0; j < p->size; j++)
+            fprintf(stderr, " %c", bytes[j] >= 0x20 && bytes[j] < 0x7f ? bytes[j] : ' ');
+        fprintf(stderr, "\n");
+    }
+    pthread_mutex_unlock(&e->lock);
 }
