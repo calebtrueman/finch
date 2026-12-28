@@ -105,8 +105,10 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   and `AVAudioUnit` with every named unit (delay, distortion, EQ, reverb,
   time-pitch, varispeed, sampler) followed; `avaudio-unit-test` matches Apple's
   output, as do unit components and their manager. `AUAudioUnit` (the version 3
-  interface), the environment node (3D mixing), the sequencer and MIDI player,
-  and the recorder remain open. `AVAudioCompressedBuffer` now owns packet bytes
+  interface), the sequencer and MIDI player, and the recorder remain open. The
+  environment node places mono sources by equal power, distance and obstruction as
+  macOS does (`avaudio-environment-test`); the renderings that model a head (HRTF,
+  spherical head, sound field) are open, and its reverb is Finch's own. `AVAudioCompressedBuffer` now owns packet bytes
   and packet descriptions; its comparison test matches Apple's.
 
 - CoreMedia's sound descriptions: audio format descriptions to and from QuickTime
@@ -154,8 +156,8 @@ audio stored in memory and files; hardware playback and recording remain open.
 1. **AudioToolbox**: continue the remaining audio-file component calls, codec plug-ins
    and hardware-backed services. Recording waits for a driver with an input.
 2. **AVFAudio**: the sequencer, MIDI player and recorder now have stateful paths. Add
-   `AUAudioUnit` and the environment node when their processing and device behavior
-   can be matched.
+   `AUAudioUnit` when its processing and device behavior can be matched, and head
+   models for the environment node.
 3. **VideoToolbox**: the first software codec path is in place. Add 10-bit and 4:2:2
    buffers, HEVC encoding and wider public API coverage after the owner decides whether
    Finch should distribute its

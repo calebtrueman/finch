@@ -64,6 +64,9 @@ zero(AVAudioPCMBuffer *b, AVAudioFrameCount frames)
 /* The input bus's source rendered (nil when nothing is connected). */
 OSStatus finch_pull_input(AVAudioNode *node, AVAudioNodeBus bus, AVAudioFrameCount frames, AVAudioFramePosition time,
     AVAudioPCMBuffer **out);
+/* The same at the node's output rate, and at a speed of its own (what converts is kept in stages and scratch). */
+OSStatus finch_rated_input(AVAudioNode *node, NSMutableDictionary *stages, AVAudioPCMBuffer **scratch, AVAudioNodeBus bus, double speed,
+    AVAudioFrameCount frames, AVAudioFramePosition time, AVAudioPCMBuffer **out);
 AVAudioMixingDestination *finch_destination(AVAudioNode *source, AVAudioNode *mixer, AVAudioNodeBus bus);
 
 /* --- mixing parameters, on every node that can feed a mixer --- */

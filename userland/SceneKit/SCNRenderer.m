@@ -4,7 +4,7 @@
 #import <Metal/Metal.h>
 
 @implementation SCNRenderer { id<MTLDevice> _device; }
-@synthesize scene = _scene, delegate = _delegate, sceneTime = _sceneTime, playing = _playing, loops = _loops, pointOfView = _pointOfView;
+@synthesize scene = _scene, delegate = _delegate, sceneTime = _sceneTime, playing = _playing, loops = _loops, pointOfView = _pointOfView, audioListener = _audioListener, _finchEnvironment = _finchEnvironment, _finchPlaying = _finchPlaying;
 
 + (instancetype)rendererWithDevice:(id<MTLDevice>)device options:(NSDictionary *)options
 {
@@ -12,6 +12,7 @@
     r->_device = device;
     return r;
 }
+- (void)dealloc { [self _finchSilence]; }
 - (id<MTLDevice>)device { return _device; }
 - (void)updateAtTime:(CFTimeInterval)time
 {
@@ -32,6 +33,7 @@
         [update->constrained sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"_finchTurn" ascending:YES] ]];
         FSCNSolve(update->constrained, _pointOfView ?: FSCNFirstCamera(scene.rootNode), time);
     }
+    if (update->sounding.count || _finchPlaying || _finchEnvironment) [self _finchSound:update->sounding eye:_audioListener ?: _pointOfView ?: FSCNFirstCamera(scene.rootNode)];
     FSCNQuiet(quiet);
     FSCNCommitNow();        /* what blocks and finished animations changed */
     FSCNUnlock();

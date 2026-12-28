@@ -11,5 +11,5 @@ export CFLAGS="${CFLAGS:-} -I${HERE} -Wno-nullability-completeness -Wno-incomple
 OBJC_ARC=1 "${FINCH_ROOT}/tools/build-small-framework.sh" \
     /System/Library/Frameworks/SceneKit.framework/Versions/A/SceneKit 608.255 1 com.apple.SceneKit 1.0 \
     "${HERE}/SCNMath.m" "${HERE}/SCNTransaction.m" "${HERE}/SCNNode.m" "${HERE}/SCNGeometry.m" "${HERE}/SCNShapes.m" "${HERE}/SCNExtrusion.m" "${HERE}/SCNConstraint.m" \
-    "${HERE}/SCNDeform.m" "${HERE}/SCNMaterial.m" "${HERE}/SCNLight.m" "${HERE}/SCNScene.m" "${HERE}/SCNAction.m" "${HERE}/SCNAnimation.m" "${HERE}/SCNPlaying.m" "${HERE}/SCNSolver.m" "${HERE}/SCNRenderer.m" \
-    -- -framework Foundation -framework CoreFoundation -framework AppKit -framework CoreGraphics -framework CoreText -framework CoreImage -framework QuartzCore
+    "${HERE}/SCNDeform.m" "${HERE}/SCNMaterial.m" "${HERE}/SCNLight.m" "${HERE}/SCNScene.m" "${HERE}/SCNAction.m" "${HERE}/SCNAnimation.m" "${HERE}/SCNPlaying.m" "${HERE}/SCNSolver.m" "${HERE}/SCNAudio.m" "${HERE}/SCNRenderer.m" \
+    -- -framework Foundation -framework CoreFoundation -framework AppKit -framework CoreGraphics -framework CoreText -framework CoreImage -framework QuartzCore -framework AVFAudio

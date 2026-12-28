@@ -47,6 +47,8 @@ enum { FSCNPositionPart = 1, FSCNScalePart = 2, FSCNRotationPart = 4, FSCNTransf
     SCNNodeFocusBehavior _focusBehavior;
     NSArray<SCNConstraint *> *_constraints;
     FSCNActions *_actions;
+    NSMutableArray<SCNAudioPlayer *> *_players;
+    NSArray<SCNAudioPlayer *> *_audioPlayers;           /* what the last transaction left of them */
 }
 @synthesize name = _name, light = _light, camera = _camera, geometry = _geometry, skinner = _skinner, morpher = _morpher;
 @synthesize renderingOrder = _renderingOrder, castsShadow = _castsShadow, movabilityHint = _movabilityHint;
@@ -130,6 +132,7 @@ FSCN_ANIMATABLE_METHODS
     if (_moved) _shown = _committed;
     _moved = NO;
     _driven = 0;
+    if (_audioPlayers.count) [update->sounding addObject:self];
     if (acts && !_hiddenAbove && !_committed.hidden) [update->constrained addObject:self];
     for (id part in @[ _light ?: (id)NSNull.null, _camera ?: (id)NSNull.null, _geometry ?: (id)NSNull.null, _morpher ?: (id)NSNull.null ])
         if (part != NSNull.null) [update collect:part paused:paused];
@@ -192,6 +195,7 @@ static void Take(FSCNTransform *to, const FSCNTransform *from, int parts)
         _committed.hidden = _own.hidden;
     }
     _changed = 0;
+    if (_players) _audioPlayers = [_players copy];
     if (!_moved && !_animations.changing) _shown = _committed;  /* else with the next frame */
 }
 
@@ -470,10 +474,41 @@ static simd_float4x4 Between(SCNNode *from, SCNNode *to)
     FSCNTouch(self);
     FSCNTouch(child);
 }
+- (NSArray<SCNAudioPlayer *> *)audioPlayers { return MODEL()->_audioPlayers; }
+- (void)addAudioPlayer:(SCNAudioPlayer *)player
+{
+    CHANGE();
+    if (!player) return;
+    FSCNLock();
+    if (!_players) _players = [NSMutableArray new];
+    if (![_players containsObject:player]) [_players addObject:player];
+    FSCNUnlock();
+}
+- (void)removeAudioPlayer:(SCNAudioPlayer *)player
+{
+    CHANGE();
+    FSCNLock();
+    if (player) [_players removeObjectIdenticalTo:player];
+    FSCNUnlock();
+}
+- (void)removeAllAudioPlayers
+{
+    CHANGE();
+    FSCNLock();
+    [_players removeAllObjects];
+    FSCNUnlock();
+}
+/* Who leaves a scene is no longer heard. */
+- (void)_finchHush
+{
+    if (_players.count) [self removeAllAudioPlayers];
+    for (SCNNode *child in _children) [child _finchHush];
+}
 - (void)removeFromParentNode
 {
     SCNNode *parent = _parent;
     if (!parent) return;
+    [self _finchHush];
     _parent = nil;
     FSCNTouch(parent);
     [parent->_children removeObjectIdenticalTo:self];

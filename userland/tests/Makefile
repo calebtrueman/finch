@@ -1551,11 +1551,11 @@ $(SPRITEKIT_TESTS): $(OUT)/finch-%: %.m spritekit-physics.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework Metal -framework QuartzCore -framework SpriteKit
 
-SCENEKIT_TESTS := $(OUT)/finch-scenekit-nodes-test $(OUT)/finch-scenekit-geometry-test $(OUT)/finch-scenekit-shapes-test $(OUT)/finch-scenekit-deform-test $(OUT)/finch-scenekit-materials-test $(OUT)/finch-scenekit-scene-test $(OUT)/finch-scenekit-actions-test $(OUT)/finch-scenekit-animation-test $(OUT)/finch-scenekit-constraints-test
+SCENEKIT_TESTS := $(OUT)/finch-scenekit-nodes-test $(OUT)/finch-scenekit-geometry-test $(OUT)/finch-scenekit-shapes-test $(OUT)/finch-scenekit-deform-test $(OUT)/finch-scenekit-materials-test $(OUT)/finch-scenekit-scene-test $(OUT)/finch-scenekit-actions-test $(OUT)/finch-scenekit-animation-test $(OUT)/finch-scenekit-constraints-test $(OUT)/finch-scenekit-sound-test
 all: $(SCENEKIT_TESTS)
 $(SCENEKIT_TESTS): $(OUT)/finch-%: %.m scenekit-print.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework Metal -framework QuartzCore -framework SceneKit
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-nonnull -fobjc-arc -o $@ $< -framework AppKit -framework AVFAudio -framework Metal -framework QuartzCore -framework SceneKit
 
 all: $(OUT)/finch-safariservices-test
 $(OUT)/finch-safariservices-test: safariservices-test.m
@@ -2325,7 +2325,7 @@ $(OUT)/finch-mdnsd-test: mdnsd-test.c
 
 # PCM files, format conversion and software audio units.
 all: $(OUT)/finch-extaudiofile-test $(OUT)/finch-audiounit-test $(OUT)/finch-avaudio-buffer-test $(OUT)/finch-audioqueue-test
-all: $(OUT)/finch-avaudio-file-test $(OUT)/finch-avaudio-converter-test $(OUT)/finch-avaudio-engine-test $(OUT)/finch-avaudio-player-test $(OUT)/finch-avaudio-services-test $(OUT)/finch-avaudio-compressed-buffer-test
+all: $(OUT)/finch-avaudio-file-test $(OUT)/finch-avaudio-converter-test $(OUT)/finch-avaudio-engine-test $(OUT)/finch-avaudio-environment-test $(OUT)/finch-avaudio-player-test $(OUT)/finch-avaudio-services-test $(OUT)/finch-avaudio-compressed-buffer-test
 all: $(OUT)/finch-avexport-test
 all: $(OUT)/finch-audiounit-effects-test $(OUT)/finch-avaudio-unit-test
 all: $(OUT)/finch-itemprovider-test $(OUT)/finch-formatters2-test $(OUT)/finch-urlcache-test $(OUT)/finch-appkit-small3-test $(OUT)/finch-compositional-test $(OUT)/finch-filepromise-test $(OUT)/finch-appkit-swift2-test $(OUT)/finch-private-calls-test $(OUT)/finch-mobilegestalt-test $(OUT)/finch-utilities-test $(OUT)/finch-foundation-audit-test $(OUT)/finch-tree-test $(OUT)/finch-tree-controller-test $(OUT)/finch-controllers-coredata-test $(OUT)/finch-browser-bindings-test $(OUT)/finch-outline-tree-test $(OUT)/finch-persistent-document-test $(OUT)/finch-appkit-swift3-test $(OUT)/finch-appkit-small4-test $(OUT)/finch-xml-test $(OUT)/finch-document-more-test $(OUT)/finch-print-operation-test $(OUT)/finch-textview-more-test $(OUT)/finch-windowing-more-test $(OUT)/finch-appkit-drag-window-test $(OUT)/finch-appkit-drag-apps-test $(OUT)/finch-outline-bindings-test $(OUT)/finch-typeselect-test $(OUT)/finch-screencapturekit-test $(OUT)/finch-appkit-screencapture-test $(OUT)/finch-appkit-compat-test $(OUT)/finch-pdf-image-rep-test $(OUT)/finch-sounddesc-test $(OUT)/finch-avasset-test $(OUT)/finch-avreader-test $(OUT)/finch-avwriter-test $(OUT)/finch-avimage-test $(OUT)/finch-avplayer-test $(OUT)/finch-appkit-avplayer-test $(OUT)/finch-opengl-test $(OUT)/finch-opengl-core-test $(OUT)/finch-appkit-opengl-test $(OUT)/finch-appkit-typedstream-test $(OUT)/finch-system-images-test $(OUT)/finch-quartzfilters-test $(OUT)/finch-printcore-test $(OUT)/finch-symbols-test $(OUT)/finch-symbol-effects-test $(OUT)/finch-symbol-effects-swift-test $(OUT)/finch-appkit-symbol-effects-test $(OUT)/finch-appkit-symbol-motion-test $(OUT)/finch-appkit-symbol-effects-swift-test $(OUT)/finch-data-detection-test $(OUT)/finch-pasteboard-detection-test $(OUT)/finch-quartzcore-scene-test $(OUT)/finch-appkit-suggestions-test $(OUT)/finch-appkit-focus-test $(OUT)/finch-appkit-small5-test
@@ -2435,6 +2435,9 @@ $(OUT)/finch-avaudio-codec-test: avaudio-codec-test.m
 $(OUT)/finch-avaudio-converter-test: avaudio-converter-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AVFAudio -framework AudioToolbox -framework Foundation
+$(OUT)/finch-avaudio-environment-test: avaudio-environment-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fobjc-arc -o $@ $< -framework AVFAudio -framework Foundation
 $(OUT)/finch-avaudio-engine-test: avaudio-engine-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unused-parameter -o $@ $< -framework AVFAudio -framework AudioToolbox -framework Foundation

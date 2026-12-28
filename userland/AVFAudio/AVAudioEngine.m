@@ -328,7 +328,7 @@ finch_pull_input(AVAudioNode *node, AVAudioNodeBus bus, AVAudioFrameCount frames
 AVAudioMixingDestination *
 finch_destination(AVAudioNode *source, AVAudioNode *mixer, AVAudioNodeBus bus)
 {
-    if (![mixer isKindOfClass:[AVAudioMixerNode class]] || bus >= 64 || mixer->_in[bus].source != source)
+    if (![mixer respondsToSelector:@selector(nextAvailableInputBus)] || bus >= 64 || mixer->_in[bus].source != source)
         return nil;
     AVAudioConnectionPoint *p = [[[AVAudioConnectionPoint alloc] initWithNode:mixer bus:bus] autorelease];
     return [[[AVAudioMixingDestination alloc] _initWithSource:source point:p] autorelease];
@@ -435,6 +435,49 @@ rate_input(AudioConverterRef c, UInt32 *packets, AudioBufferList *data, AudioStr
     return noErr;
 }
 
+/* One input, in its own format, brought to the output's rate, and played so many times as fast. */
+OSStatus
+finch_rated_input(AVAudioNode *node, NSMutableDictionary *stages, AVAudioPCMBuffer **scratch, AVAudioNodeBus bus, double speed,
+    AVAudioFrameCount frames, AVAudioFramePosition time, AVAudioPCMBuffer **out)
+{
+    AVAudioFormat *in = node->_in[bus].format, *outFormat = [node outputFormatForBus:0];
+    if (!in || in.sampleRate * speed == outFormat.sampleRate)
+        return finch_pull_input(node, bus, frames, time, out);
+    FinchRateStage *s = stages[@(bus)];
+    AVAudioFormat *target = standard(outFormat.sampleRate, in.channelCount);
+    if (speed != 1)
+        in = standard(in.sampleRate * speed, in.channelCount);
+    if (!s || ![s->from isEqual:in] || ![s->to isEqual:target]) {
+        /* (another speed goes on where the last one was) */
+        AVAudioFramePosition start = s ? s->sourceTime : (AVAudioFramePosition)llround(time * in.sampleRate / speed / outFormat.sampleRate);
+        s = [[FinchRateStage new] autorelease];
+        s->from = [in retain];
+        s->to = [target retain];
+        s->mixer = node;
+        s->bus = bus;
+        s->sourceTime = start;
+        if (AudioConverterNew(in.streamDescription, target.streamDescription, &s->converter))
+            return kAudioUnitErr_FormatNotSupported;
+        stages[@(bus)] = s;
+    }
+    if (!*scratch || (*scratch).frameCapacity < frames || ![(*scratch).format isEqual:target]) {
+        [*scratch release];
+        *scratch = [[AVAudioPCMBuffer alloc] initWithPCMFormat:target frameCapacity:frames > 4096 ? frames : 4096];
+    }
+    AVAudioPCMBuffer *b = *scratch;
+    UInt32 n = frames;
+    b.frameLength = frames;
+    OSStatus e = AudioConverterFillComplexBuffer(s->converter, rate_input, s, &n, b.mutableAudioBufferList, NULL);
+    if (e)
+        return e;
+    for (UInt32 c = 0; c < target.channelCount; c++)
+        if (n < frames)
+            memset(b.floatChannelData[c] + n, 0, (frames - n) * sizeof(float));
+    b.frameLength = frames;
+    *out = b;
+    return noErr;
+}
+
 /* AudioToolbox works out what converts between two rates the first time, and keeps it: that is done here, not where
  * the device waits for the first cycle. */
 static void
@@ -512,40 +555,9 @@ MIXING_ACCESSORS
             prepare_rates(_in[b].format, out);
 }
 
-/* One input, in its own format, brought to the output's rate. */
 - (OSStatus)_input:(AVAudioNodeBus)bus frames:(AVAudioFrameCount)frames at:(AVAudioFramePosition)time into:(AVAudioPCMBuffer **)out
 {
-    AVAudioFormat *in = _in[bus].format, *outFormat = [self outputFormatForBus:0];
-    if (!in || in.sampleRate == outFormat.sampleRate)
-        return finch_pull_input(self, bus, frames, time, out);
-    FinchRateStage *s = _stages[@(bus)];
-    AVAudioFormat *target = standard(outFormat.sampleRate, in.channelCount);
-    if (!s || ![s->from isEqual:in] || ![s->to isEqual:target]) {
-        s = [[FinchRateStage new] autorelease];
-        s->from = [in retain];
-        s->to = [target retain];
-        s->mixer = self;
-        s->bus = bus;
-        s->sourceTime = (AVAudioFramePosition)llround(time * in.sampleRate / outFormat.sampleRate);
-        if (AudioConverterNew(in.streamDescription, target.streamDescription, &s->converter))
-            return kAudioUnitErr_FormatNotSupported;
-        _stages[@(bus)] = s;
-    }
-    if (!_scratch || _scratch.frameCapacity < frames || ![_scratch.format isEqual:target]) {
-        [_scratch release];
-        _scratch = [[AVAudioPCMBuffer alloc] initWithPCMFormat:target frameCapacity:frames > 4096 ? frames : 4096];
-    }
-    UInt32 n = frames;
-    _scratch.frameLength = frames;
-    OSStatus e = AudioConverterFillComplexBuffer(s->converter, rate_input, s, &n, _scratch.mutableAudioBufferList, NULL);
-    if (e)
-        return e;
-    for (UInt32 c = 0; c < target.channelCount; c++)
-        if (n < frames)
-            memset(_scratch.floatChannelData[c] + n, 0, (frames - n) * sizeof(float));
-    _scratch.frameLength = frames;
-    *out = _scratch;
-    return noErr;
+    return finch_rated_input(self, _stages, &_scratch, bus, 1, frames, time, out);
 }
 
 - (OSStatus)_render:(AVAudioPCMBuffer *)out bus:(AVAudioNodeBus)bus at:(AVAudioFramePosition)time
@@ -1443,7 +1455,7 @@ device_changed(void *data, AudioUnit unit, AudioUnitPropertyID property, AudioUn
 
 - (void)connect:(AVAudioNode *)node1 to:(AVAudioNode *)node2 format:(AVAudioFormat *)format
 {
-    AVAudioNodeBus bus = [node2 isKindOfClass:[AVAudioMixerNode class]] ? ((AVAudioMixerNode *)node2).nextAvailableInputBus : 0;
+    AVAudioNodeBus bus = [node2 respondsToSelector:@selector(nextAvailableInputBus)] ? ((AVAudioMixerNode *)node2).nextAvailableInputBus : 0;
     [self connect:node1 to:node2 fromBus:0 toBus:bus format:format];
 }
 

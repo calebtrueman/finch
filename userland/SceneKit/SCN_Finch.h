@@ -214,7 +214,7 @@ void FSCNCommitNow(void);
 @interface FSCNFrameUpdate : NSObject {
 @public
     double time, sceneTime;
-    NSMutableArray<SCNNode *> *constrained;
+    NSMutableArray<SCNNode *> *constrained, *sounding;
 }
 - (void)add:(id<FSCNAnimated>)object paused:(BOOL)paused;
 /* Collects an object with what is in it. */
@@ -297,6 +297,43 @@ void FSCNPend(FSCNPlaying *change);
 @interface SCNMorpher () <FSCNAnimated>
 @end
 @interface SCNConstraint () <FSCNAnimated>
+@end
+
+/* An action as SCNAction.m runs it: _step: gives when it ended, or infinity. */
+@interface SCNAction () {
+@public
+    double _duration;
+    SCNActionTimingMode _timingMode;
+    SCNActionTimingFunction _timingFunction;
+    double _speed;
+    BOOL _begun;
+    float _lastRatio;
+}
+- (void)_restart;
+- (void)_begin:(SCNNode *)node;
+- (void)_apply:(float)ratio node:(SCNNode *)node;
+- (double)_step:(double)time node:(SCNNode *)node;
+@end
+
+@interface SCNActionPlaySound : SCNAction { SCNAudioSource *_source; BOOL _wait; SCNAudioPlayer *_player; }
++ (SCNAction *)_play:(SCNAudioSource *)source wait:(BOOL)wait;
+@end
+
+/* Sounds (SCNAudio.m). */
+@class AVAudioFormat, AVAudioPCMBuffer;
+@interface SCNAudioSource ()
+@property(nonatomic, readonly) AVAudioFormat *_finchFormat;         /* nil if there is no sound in the file */
+@property(nonatomic, readonly) AVAudioPCMBuffer *_finchBuffer;      /* all of it, unless it is streamed */
+@property(nonatomic, readonly) NSURL *_finchURL;
+@property(nonatomic, readonly) double _finchDuration;
+@end
+@interface SCNRenderer ()
+@property(nonatomic, strong) AVAudioEnvironmentNode *_finchEnvironment;
+@property(nonatomic, strong) NSSet<SCNAudioPlayer *> *_finchPlaying;
+@end
+@interface SCNRenderer (Sounds)
+- (void)_finchSound:(NSArray<SCNNode *> *)nodes eye:(SCNNode *)eye;
+- (void)_finchSilence;
 @end
 
 /* The actions that run on a node. */

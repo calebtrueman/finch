@@ -2,24 +2,9 @@
 /*
  * SceneKit: actions. The classes and the names of their values are those of macOS's archives. What
  * runs is a copy, which keeps where it is. Each step gives the time that has passed for the action;
- * the answer is when it ended, or infinity. What isn't here yet: scripts and sounds.
+ * the answer is when it ended, or infinity. Sounds are in SCNAudio.m; scripts aren't here yet.
  */
 #import "SCN_Finch.h"
-
-@interface SCNAction () {
-@public
-    double _duration;
-    SCNActionTimingMode _timingMode;
-    SCNActionTimingFunction _timingFunction;
-    double _speed;
-    BOOL _begun;
-    float _lastRatio;
-}
-- (void)_restart;
-- (void)_begin:(SCNNode *)node;
-- (void)_apply:(float)ratio node:(SCNNode *)node;
-- (double)_step:(double)time node:(SCNNode *)node;
-@end
 
 /* A value is relative (by) or absolute (to). Going back from an absolute one moves nothing, as on macOS. */
 @interface SCNActionMove : SCNAction { @public simd_float3 _target, _start; BOOL _isRelative, _isReversed; } @end
@@ -212,6 +197,7 @@ static SCNVector3 Vector3(simd_float3 v) { return SCNVector3Make(v.x, v.y, v.z);
     a->_range = range;
     return a;
 }
++ (SCNAction *)playAudioSource:(SCNAudioSource *)source waitForCompletion:(BOOL)wait { return [SCNActionPlaySound _play:source wait:wait]; }
 + (SCNAction *)removeFromParentNode { return [SCNActionRemove _lasting:0]; }
 + (SCNAction *)runBlock:(void (^)(SCNNode *))block { return [self _block:block queue:nil]; }
 + (SCNAction *)runBlock:(void (^)(SCNNode *))block queue:(dispatch_queue_t)queue { return [self _block:block queue:queue]; }

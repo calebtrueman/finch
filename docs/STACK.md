@@ -294,7 +294,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
-| SceneKit | Finch | 3D scenes as objects: nodes, geometry, text, materials, lights, cameras, archives, and actions, animations and constraints on a renderer's clock; nothing is drawn, simulated or loaded from files yet ([design](design/SCENEKIT.md)) |
+| SceneKit | Finch | 3D scenes as objects: nodes, geometry, text, materials, lights, cameras, archives, and actions, animations, constraints and sounds on a renderer's clock; nothing is drawn, simulated or loaded from files yet ([design](design/SCENEKIT.md)) |
 | PDFKit, QuickLook, Symbols | Finch | PDF viewing, forms and search; previews; symbol effects ([design](design/PDFKIT.md)) |
 | Accessibility, libAccessibility, libScreenReader, AXCoreUtilities, HIServices | Finch | The accessibility API and the user's display options; no screen reader |
 

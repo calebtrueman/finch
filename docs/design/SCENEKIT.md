@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`). Nothing is drawn or loaded from files yet.** 750 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`), and the sounds. Nothing is drawn or loaded from files yet.** 773 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -15,7 +15,7 @@ Each part ends with tests that run on Apple's framework and on Finch's and are c
 7. **Physics** (below): bodies, shapes, joints, vehicles, fields, contacts, ray and sweep tests.
 8. **ModelIO bridge** and the Swift overlay. macOS's SceneKit reads `.usdz`, `.obj`, `.stl`, `.ply` and `.abc` through ModelIO, which Finch doesn't have (688 items). It's a framework of its own; until it's there SceneKit says that it can't read those files.
 
-Audio (`SCNAudioSource`, `SCNAudioPlayer`) comes with part 4, over AVFAudio's environment node as far as Finch has it.
+Sounds (`SCNAudioSource`, `SCNAudioPlayer`, with part 4) play through one `AVAudioEngine` for all renderers, as on macOS, and an environment node for each; they start with the first frame that has their node.
 
 ## How animations play
 
@@ -77,8 +77,9 @@ What macOS forgets when it copies a light (temperature, shadow map's size, mode 
 
 ## Open in parts 1 to 4
 
-- Nodes: hit tests, particle systems, audio players, `SCNReferenceNode`. They come with their parts.
-- Actions with a script or a sound.
+- Nodes: hit tests, particle systems, `SCNReferenceNode`. They come with their parts.
+- Actions with a script, and `SCNExportJavaScriptModule`: a script sees all of SceneKit's classes, so they come last.
+- Sounds: AVFAudio's environment places a source by equal power only; the reverb is Finch's, not macOS's.
 - Animations: `animationNamed:` and `animationWithContentsOfURL:`, and a node's animations in its archive. They come with the files. A `CAKeyframeAnimation` with a path, and `valueFunction`, aren't followed.
 - `SCNSliderConstraint` needs the physics to act, and `SCNAvoidOccluderConstraint` the hit tests.
 - Scenes can't be loaded or written yet, and have no physics world.

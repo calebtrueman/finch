@@ -878,6 +878,7 @@ static void WatchAll(void)
         _objects = [NSMutableArray new];
         _inner = [NSMutableArray new];
         constrained = [NSMutableArray new];
+        sounding = [NSMutableArray new];
         _paused = [NSMutableIndexSet new];
     }
     return self;
