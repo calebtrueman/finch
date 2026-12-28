@@ -37,6 +37,9 @@ clip_init(NSClipView *self)
 
 - (void)dealloc
 {
+    /* (a document that outlives it stops watching it) */
+    if ([_documentView respondsToSelector:@selector(_finchClipGone)])
+        [_documentView performSelector:@selector(_finchClipGone)];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_backgroundColor release];
     [_documentCursor release];

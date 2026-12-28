@@ -262,8 +262,13 @@ tcell(NSTextField *t)
 
 - (BOOL)becomeFirstResponder
 {
-    if ([self isSelectable] && ![self currentEditor])
-        [self selectText:self];
+    if ([self isSelectable]) {
+        /* (chosen again while it's being edited: its editor has just resigned) */
+        if ([self currentEditor] && [[self window] firstResponder] != [self currentEditor])
+            [self _finchStopEditor];
+        if (![self currentEditor])
+            [self selectText:self];
+    }
     return YES;
 }
 

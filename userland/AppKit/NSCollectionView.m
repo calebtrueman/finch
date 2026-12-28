@@ -657,6 +657,12 @@ pixel_rect(NSCollectionView *self, NSRect r)
     }
 }
 
+- (void)_finchClipGone
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:nil object:_observedClip];
+    _observedClip = nil;
+}
+
 - (void)_finchClipFrameChanged:(NSNotification *)note
 {
     NSSize c = [_observedClip bounds].size;

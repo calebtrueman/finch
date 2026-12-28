@@ -1183,6 +1183,12 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     [self tile];
 }
 
+- (void)_finchClipGone
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:nil object:_observedClip];
+    _observedClip = nil;
+}
+
 - (void)_finchClipFrameChanged:(NSNotification *)note
 {
     NSClipView *clip = (NSClipView *)_observedClip;

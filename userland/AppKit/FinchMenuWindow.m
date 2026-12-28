@@ -802,6 +802,8 @@ FinchMenuBarDidLaunch(void)
     NSMenuItem *_chosen;
     BOOL _done, _sticky, _moved, _keyboard;
     NSTimeInterval _start;
+    NSString *_typed; /* the beginning of a title that is being typed, */
+    NSTimeInterval _typedAt; /* and when last */
     NSPoint _startPoint;
 }
 
@@ -816,6 +818,7 @@ FinchMenuBarDidLaunch(void)
 - (void)dealloc
 {
     [_stack release];
+    [_typed release];
     [_font release];
     [super dealloc];
 }
@@ -1030,6 +1033,8 @@ static NSAppearance *over_appearance;
     unichar c = [chars characterAtIndex:0];
     _keyboard = YES;
     _sticky = YES;
+    if (c >= 0xf700 && c <= 0xf8ff)
+        _typedAt = 0; /* (an arrow: what is typed next is new) */
     FinchMenuView *top = [_stack count] ? view_of([_stack lastObject]) : nil;
     switch (c) {
     case 0x1b:
@@ -1038,6 +1043,10 @@ static NSAppearance *over_appearance;
     case '\r':
     case 3:
     case ' ': {
+        if (c == ' ' && _typed && [NSDate timeIntervalSinceReferenceDate] - _typedAt < 1) {
+            [self typed:@" " in:top]; /* (within a title) */
+            break;
+        }
         NSMenuItem *item = [top itemAtRow:[top highlightedRow]];
         if ([item hasSubmenu])
             [self openSubmenuOfLevel:[_stack count] - 1 selectFirst:YES];
@@ -1065,7 +1074,26 @@ static NSAppearance *over_appearance;
         else if (_bar && [_bar titleCount])
             [self openBarTitle:(_barTitle + [_bar titleCount] - 1) % [_bar titleCount]];
         break;
+    default:
+        [self typed:[e characters] in:top];
     }
+}
+
+/* Typing the beginning of an item's title goes to it, as on macOS; after a pause it begins anew. */
+- (void)typed:(NSString *)text in:(FinchMenuView *)v
+{
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (![text length] || [text characterAtIndex:0] < ' ' || ([text characterAtIndex:0] >= 0xf700 && [text characterAtIndex:0] <= 0xf8ff))
+        return;
+    NSString *all = _typed && now - _typedAt < 1 ? [_typed stringByAppendingString:text] : text;
+    [_typed release];
+    _typed = [all copy];
+    _typedAt = now;
+    for (NSInteger r = 0; r < [v rowCount]; r++)
+        if ([v isSelectableRow:r] && [[[v itemAtRow:r] title] rangeOfString:all options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSAnchoredSearch].length) {
+            [v setHighlightedRow:r];
+            return;
+        }
 }
 
 - (void)relayout
