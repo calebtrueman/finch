@@ -63,7 +63,7 @@ fills in.
 | **System** | Services, users, login by text or window, locking, keychains, privileges, networking, logs, cron. Tested through restarts on a data disk. | Printing to printers. The system itself is loaded into memory at each boot. |
 | **Frameworks** | 71.3% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
-| **Web** | Finch's build of WebKit shows pages of local servers in a window. | Ordinary sites, which need root certificates inside WebKit's sandbox. |
+| **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for the root user. | The same for every user (their cache folders aren't made yet); ordinary sites, not tried yet. |
 | **Desktop** | Login window, launcher, menus, the Rail, a file manager, window placement, Day and Night. | Settings, saved workbenches, icons. |
 | **Hardware** | Nothing on the real machine yet. | All of it. |
 
@@ -81,37 +81,40 @@ single apps.
   - [x] Perspective, transitions, symbol effects, text as wide as Apple's
   - [x] HITheme and Appearance
   - [x] ImageKit's views and panels
-  - [ ] The rest of HIToolbox's 64-bit API, CoreImage's missing filters
+  - [x] The rest of HIToolbox's 64-bit API; eight keyboard layouts
+  - [ ] CoreImage's missing filters (most are in)
   - [x] Perspective and transitions in layers another process shows
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
-  - [ ] The sizes of some controls, pinned list headers
-  - [ ] SwiftData and the rest of Core Data
+  - [x] The sizes of controls, pinned list headers
+  - [x] SwiftData's models, history and migrations; Core Data's conflicts and checks
   - [ ] Swift Charts
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
   - [x] Metal's first GPU family, Common1, and indirect command buffers
-  - [ ] Metal: tessellation, for the family Common2; then Mac2, which browsers need for WebGL and
-        WebGPU
-  - [ ] Metal fast enough to be on by default; Metal Performance Shaders
+  - [x] Tessellation, and all else of Common2 and Common3 but Metal Performance Shaders
+  - [ ] Metal Performance Shaders; then Mac2, which browsers need for WebGL and WebGPU
+  - [ ] Metal fast enough to be on by default
   - [x] SpriteKit with physics, particles and tile maps
   - [x] SpriteKit's scene files and packed atlases
   - [ ] SpriteKit's shaders, lights, sound and video; SceneKit
 - **Media**
   - [x] Playing, editing, exporting and recording; an audio server
   - [x] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4
-  - [ ] Ogg, ID3 tags
-  - [ ] Captions, content keys, asset downloads
+  - [x] Ogg files, tags in sound files and movies, media over HTTP, timed metadata
+  - [ ] Closed captions, content keys, asset downloads
 - **Network**
   - [x] TCP to QUIC, HTTP/3, proxies and relays
   - [ ] QUIC migration and early data
   - [ ] VPN tunnels and content filters, beyond their settings
 - **Web**
   - [x] WebKit in the system's build
-  - [ ] A trust service, so that ordinary sites load
-  - [ ] Downloads, media and printing in pages; WebGL and WebRTC
-- **Not started, by how much apps want them:** MapKit, EventKit, Photos, StoreKit's
-  larger part, NaturalLanguage, Speech, Metal Performance Shaders, RealityKit, CoreHID, HealthKit,
+  - [x] A trust service: HTTPS under roots the system trusts
+  - [x] Downloads, media and printing in pages
+  - [ ] Pages for every user, not just root
+  - [ ] Ordinary sites on the internet; WebGL and WebRTC
+- **Not started, by how much apps want them:** MapKit, EventKit, Photos,
+  NaturalLanguage, Speech, ModelIO, RealityKit, CoreHID, HealthKit,
   MusicKit, Create ML, Matter.
 
 ### Apps

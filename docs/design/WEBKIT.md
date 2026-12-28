@@ -4,7 +4,9 @@ WebKit is the framework that blocks the most apps ([APPS.md](../APPS.md)). Apple
 its source, so Finch builds Apple's: JavaScriptCore, then WebCore and WebKitLegacy, whose
 `WebView` draws a page in the app's own process, and WebKit, whose `WKWebView` draws it in
 others, on Finch's frameworks alone. All of it is in the system's build and works in the VM, with pages from a
-local server and in a window on screen; sites on the internet haven't been tried ([below](#the-plan)).
+local server and in a window on screen, so far for the root user only: other users' cache folders under
+`/private/var/folders` aren't made yet, without which WebKit's processes end. Sites on the internet haven't been
+tried ([below](#the-plan)).
 
 ## The source
 

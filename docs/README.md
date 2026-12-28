@@ -32,7 +32,7 @@
 [Image Capture](design/IMAGECAPTURE.md) · [WebKit](design/WEBKIT.md)
 
 **Data and computing:** [Foundation](design/FOUNDATION.md) ·
-[CoreFoundation](design/COREFOUNDATION.md) · [Core Data](design/COREDATA.md) ·
+[CoreFoundation](design/COREFOUNDATION.md) · [Core Data](design/COREDATA.md) · [SwiftData](design/SWIFTDATA.md) ·
 [Accelerate](design/ACCELERATE.md) · [Core ML](design/COREML.md) · [Vision](design/VISION.md)
 
 **Network and security:** [Network](design/NETWORK.md) · [Security](design/SECURITY.md) ·

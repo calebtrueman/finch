@@ -205,6 +205,7 @@ flowchart TB
     security["Security: TLS, certificates,<br/>keychains, signatures"]:::finch
     crypto["OpenSSL, ngtcp2"]:::upstream
     keyd["securityd<br/>(holds the user's keys)"]:::finch
+    trustd["trustd<br/>(judges certificates for<br/>sandboxed processes)"]:::finch
     roots["Mozilla's root<br/>certificates"]:::upstream
     sc["SystemConfiguration"]:::finch
     configd["configd"]:::apple
@@ -218,6 +219,7 @@ flowchart TB
     network --> security --> crypto
     security --> keyd
     security --> roots
+    security --> trustd --> roots
     foundation --> sc --> configd
     network --> sc
     network --> dns
@@ -289,7 +291,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | CoreGraphics, CoreText, ImageIO, ColorSync, ATS | Finch, Skia, FreeType, HarfBuzz, dav1d | Drawing, PDF, fonts, image formats, colour profiles, HDR ([design](design/COREGRAPHICS.md)) |
 | QuartzCore | Finch | Layers, perspective, transitions, animation, and layers shown in another process ([design](design/QUARTZCORE.md)) |
 | CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, browser, slide show and picture taker, asset catalogs ([design](design/ASSETS.md)) |
-| Metal, MetalKit | Finch, Mesa's texture decoders, Clang 20 | A software device: computes, draws, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
+| Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
 | PDFKit, QuickLook, Symbols | Finch | PDF viewing, forms and search; previews; symbol effects ([design](design/PDFKIT.md)) |
@@ -301,8 +303,8 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 |---|---|---|
 | AVFoundation, AVFAudio, AVKit, _AVKit_SwiftUI, MediaPlayer | Finch | Playback, editing, reading, writing and export of movies and sound ([design](design/MEDIA.md)) |
 | CoreMedia, CoreVideo, IOSurface | Finch | Samples, clocks, pixel buffers, surfaces shared between processes |
-| VideoToolbox | Finch, OpenH264, libvpx, dav1d | H.264, VP9 and AV1; HEVC with the optional module |
-| AudioToolbox, AudioUnit, CoreAudio, CoreMIDI | Finch, FLAC, Opus, Apple Lossless, minimp3, vo-aacenc, libxaac's tables | Files, conversion, effects, queues; programs play through the audio server |
+| VideoToolbox, MediaToolbox | Finch, OpenH264, libvpx, dav1d | Audio taps; H.264, VP9 and AV1; HEVC with the optional module |
+| AudioToolbox, AudioUnit, CoreAudio, CoreMIDI | Finch, FLAC, Opus, Vorbis, Apple Lossless, minimp3, vo-aacenc, libxaac's tables | Files, conversion, effects, queues; programs play through the audio server |
 | ScreenCaptureKit, screencapture | Finch | Streams, screenshots and recordings, with sound |
 | HEVC module (libfinch_hevc) | libhevc | HEIC and HEVC; built only with `FINCH_HEVC=1` |
 | CoreMediaIO, ImageCaptureCore, ICADevices, CoreHaptics, MediaAccessibility | Finch | Answer as a Mac without cameras or scanners would |
@@ -311,11 +313,11 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 
 | Component | From | What it does today |
 |---|---|---|
-| WebKit, WebCore, WebKitLegacy and WebKit's services | Apple's source, tag WebKit-7624.1.16.11.4, three small patches | `WKWebView` in sandboxed processes, `WebView` in the app; no WebGL, WebGPU or WebRTC ([design](design/WEBKIT.md)) |
+| WebKit, WebCore, WebKitLegacy and WebKit's services | Apple's source, tag WebKit-7624.1.16.11.4, three small patches | `WKWebView` in sandboxed processes (so far for the root user only), `WebView` in the app; no WebGL, WebGPU or WebRTC ([design](design/WEBKIT.md)) |
 | JavaScriptCore | Apple's source, same tag | All its compilers, and WebAssembly |
 | Accelerate | Finch, LAPACK from OpenBLAS | vDSP, vMisc, vImage, BLAS, LAPACK, sparse solvers, BNNS without its model compiler ([design](design/ACCELERATE.md)) |
 | CoreML, Vision | Finch, coremltools' format | Runs models on the CPU; image requests that need no model of Apple's ([CoreML](design/COREML.md), [Vision](design/VISION.md)) |
-| Core Data (CoreData), SwiftData | Finch, SQLite | Stores, migration, fetching; SwiftData in part ([design](design/COREDATA.md)) |
+| Core Data (CoreData), SwiftData | Finch, SQLite | Stores, history, migration, fetching ([Core Data](design/COREDATA.md), [SwiftData](design/SWIFTDATA.md)) |
 
 ### System frameworks
 
@@ -356,7 +358,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 |---|---|---|
 | finch-init, launchctl | Finch | Process 1; starts and keeps services as launchd does ([design](design/SERVICES.md)) |
 | logd, firehose, syslog | Finch; Apple's source | The system log ([design](design/LOGD.md)) |
-| securityd, authd, securityagent, security-tool | Finch | Keychains, privileges and their dialogs |
+| securityd, trustd, authd, securityagent, security-tool | Finch | Keychains, certificates judged for sandboxed processes, privileges and their dialogs |
 | audiod | Finch | The audio server; its one output needs no hardware ([design](design/AUDIO.md)) |
 | pboard, pbcopy, distnoted, appleeventsd, openandsavepanel, usernotificationcenter | Finch | Pasteboard, notifications, Apple events, file panels, alerts |
 | update, finch-setup, data-volume, provenance | Finch | Signed updates, the first user, the data disk, the record of sources ([design](design/RELEASE.md)) |
