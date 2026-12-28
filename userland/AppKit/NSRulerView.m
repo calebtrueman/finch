@@ -297,9 +297,9 @@ unitToPointsConversionFactor:(CGFloat)factor
     NSRect b = [self bounds];
     [[NSColor separatorColor] setFill];
     if (_orientation == NSHorizontalRuler)
-        NSRectFill(NSMakeRect(NSMinX(b), NSMaxY(b) - 1, NSWidth(b), 1));
+        NSRectFillUsingOperation(NSMakeRect(NSMinX(b), NSMaxY(b) - 1, NSWidth(b), 1), NSCompositingOperationSourceOver);
     else
-        NSRectFill(NSMakeRect(NSMaxX(b) - 1, NSMinY(b), 1, NSHeight(b)));
+        NSRectFillUsingOperation(NSMakeRect(NSMaxX(b) - 1, NSMinY(b), 1, NSHeight(b)), NSCompositingOperationSourceOver);
 }
 
 - (void)drawHashMarksAndLabelsInRect:(NSRect)rect

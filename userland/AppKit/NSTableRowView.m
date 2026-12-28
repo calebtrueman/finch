@@ -196,7 +196,7 @@ update_interiors(NSTableRowView *self)
     NSRect b = [self bounds];
     CGFloat px = 1 / MAX(1, FinchViewBackingScale(self));
     [[_tableView gridColor] setFill];
-    NSRectFill(NSMakeRect(NSMinX(b), NSMaxY(b) - px, NSWidth(b), px));
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(b), NSMaxY(b) - px, NSWidth(b), px), NSCompositingOperationSourceOver);
 }
 
 - (void)drawDraggingDestinationFeedbackInRect:(NSRect)dirty

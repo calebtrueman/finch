@@ -326,7 +326,7 @@ draw_arrow(CGFloat x, CGFloat midY, NSColor *color)
         NSRect r = [self rectOfRow:row];
         if ([item isSeparatorItem]) {
             [rule_color() setFill];
-            NSRectFill(NSMakeRect(10, floor(NSMidY(r)), r.size.width - 20, 1));
+            NSRectFillUsingOperation(NSMakeRect(10, floor(NSMidY(r)), r.size.width - 20, 1), NSCompositingOperationSourceOver);
             continue;
         }
         if ([item view])

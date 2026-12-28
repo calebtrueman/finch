@@ -544,7 +544,7 @@ bind_table(NSTableView *t, NSString *binding, id object, NSString *keyPath)
         [(fill ?: [NSColor controlBackgroundColor]) setFill];
         NSRectFill(frame);
         [(FinchThemePaletteColor(@"outline") ?: [NSColor separatorColor]) setFill];
-        NSRectFill(NSMakeRect(NSMaxX(frame) - 1, NSMinY(frame) + 3, 1, MAX(0, NSHeight(frame) - 6)));
+        NSRectFillUsingOperation(NSMakeRect(NSMaxX(frame) - 1, NSMinY(frame) + 3, 1, MAX(0, NSHeight(frame) - 6)), NSCompositingOperationSourceOver);
         [self drawInteriorWithFrame:frame inView:controlView];
         return;
     }

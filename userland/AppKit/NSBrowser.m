@@ -1093,7 +1093,7 @@ FLAG(allowsTypeSelect, setAllowsTypeSelect, _typeSelect)
             [self drawTitleOfColumn:i inRect:[self titleFrameOfColumn:i]];
         NSRect frame = [self frameOfColumn:i];
         [FinchControlStroke() setFill];
-        NSRectFill(NSMakeRect(NSMaxX(frame), self.bounds.origin.y, 1, self.bounds.size.height));
+        NSRectFillUsingOperation(NSMakeRect(NSMaxX(frame), self.bounds.origin.y, 1, self.bounds.size.height), NSCompositingOperationSourceOver);
     }
 }
 - (void)scrollColumnToVisible:(NSInteger)index

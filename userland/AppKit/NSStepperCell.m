@@ -236,7 +236,7 @@ chevron(NSRect half, BOOL up, BOOL flipped, NSColor *color)
         FinchDrawBezel(r, 4, FinchControlFill(YES), nil);
     }
     [FinchDisabled(FinchControlStroke(), enabled) setFill];
-    NSRectFill(NSMakeRect(body.origin.x + 3, round(NSMidY(body)) - 0.5, body.size.width - 6, 1));
+    NSRectFillUsingOperation(NSMakeRect(body.origin.x + 3, round(NSMidY(body)) - 0.5, body.size.width - 6, 1), NSCompositingOperationSourceOver);
     NSColor *ink = FinchDisabled([NSColor controlTextColor], enabled);
     chevron(upper, YES, flipped, ink);
     chevron(lower, NO, flipped, ink);

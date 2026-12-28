@@ -163,10 +163,23 @@
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return [self isEnabled] && [self isEditable] && ![self refusesFirstResponder]; }
 
+/* On an emphasized background (a selected row of the list with the keyboard) a label in one of the
+   system's text colours is drawn in the selection's; a colour of the app's own stays. */
+static BOOL
+is_label_color(NSColor *c)
+{
+    for (NSColor *l in @[ [NSColor controlTextColor], [NSColor labelColor], [NSColor secondaryLabelColor], [NSColor tertiaryLabelColor], [NSColor textColor] ])
+        if ([c isEqual:l])
+            return YES;
+    return NO;
+}
+
 - (NSDictionary *)_finchTextAttributes
 {
     NSMutableDictionary *a = [[[super _finchTextAttributes] mutableCopy] autorelease];
     NSColor *c = _textColor ?: [NSColor controlTextColor];
+    if ([self backgroundStyle] == NSBackgroundStyleEmphasized && ![self isBezeled] && ![self drawsBackground] && is_label_color(c))
+        c = [NSColor alternateSelectedControlTextColor];
     a[NSForegroundColorAttributeName] = [self isEnabled] ? c : [NSColor disabledControlTextColor];
     return a;
 }
@@ -285,6 +298,8 @@
     if ([self _finchIsEditing] && [self focusRingType] != NSFocusRingTypeNone && ([self isBezeled] || [self isBordered]) &&
         [[controlView window] isKeyWindow]) {
         CGFloat r = [self isBezeled] && _bezelStyle == NSTextFieldRoundedBezel ? frame.size.height / 2 : 3;
+        if (!FinchThemeIsClassic()) /* (the bezel's corners) */
+            r = MIN(r, FinchThemeMetric(@"controlCornerRadius", 3));
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 1, 1) xRadius:r yRadius:r];
         [p setLineWidth:2];
         [(FinchThemeIsClassic() ? [FinchAccentColor() colorWithAlphaComponent:0.7] : [NSColor keyboardFocusIndicatorColor]) setStroke];

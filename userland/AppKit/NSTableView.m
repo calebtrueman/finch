@@ -2089,7 +2089,7 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
 - (void)drawBackgroundInClipRect:(NSRect)clip
 {
     [[self backgroundColor] setFill];
-    NSRectFill(clip);
+    NSRectFillUsingOperation(clip, NSCompositingOperationSourceOver); /* (it may be clear) */
     if (!_tv.alternating)
         return;
     NSArray *colors = [NSColor alternatingContentBackgroundColors];
@@ -2164,14 +2164,14 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
             NSRect r = [self rectOfColumn:i];
             if (NSWidth(r) <= 0)
                 continue;
-            NSRectFill(NSIntersectionRect(clip, NSMakeRect(NSMaxX(r) - px, NSMinY(clip), px, NSHeight(clip))));
+            NSRectFillUsingOperation(NSIntersectionRect(clip, NSMakeRect(NSMaxX(r) - px, NSMinY(clip), px, NSHeight(clip))), NSCompositingOperationSourceOver);
         }
     }
     if (_gridMask & (NSTableViewSolidHorizontalGridLineMask | NSTableViewDashedHorizontalGridLineMask)) {
         NSRange rows = [self rowsInRect:clip];
         for (NSUInteger r = rows.location; r < NSMaxRange(rows); r++) {
             NSRect rr = [self rectOfRow:r];
-            NSRectFill(NSIntersectionRect(clip, NSMakeRect(NSMinX(clip), NSMaxY(rr) - px, NSWidth(clip), px)));
+            NSRectFillUsingOperation(NSIntersectionRect(clip, NSMakeRect(NSMinX(clip), NSMaxY(rr) - px, NSWidth(clip), px)), NSCompositingOperationSourceOver);
         }
     }
 }

@@ -158,8 +158,18 @@
 {
     NSRect r = [self drawingRectForBounds:frame];
     CGFloat alpha = [self isEnabled] ? 1 : 0.5;
+    NSImage *image = _image;
+    if ([image isTemplate]) {
+        /* a template takes the view's tint, or the colour of the text beside it */
+        NSColor *tint = [controlView respondsToSelector:@selector(contentTintColor)] ? [(id)controlView contentTintColor] : nil;
+        if ([self backgroundStyle] == NSBackgroundStyleEmphasized)
+            tint = [NSColor alternateSelectedControlTextColor];
+        else if (!tint)
+            tint = [NSColor controlTextColor];
+        image = FinchTintedImage(image, tint);
+    }
     if (!FinchDrawSymbolEffects(controlView, _image, r, _scaling, _alignment, alpha))
-        FinchDrawImageInRect(_image, r, _scaling, _alignment, [controlView isFlipped], alpha);
+        FinchDrawImageInRect(image, r, _scaling, _alignment, [controlView isFlipped], alpha);
 }
 
 @end

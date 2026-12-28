@@ -420,9 +420,9 @@ box_defaults(NSBox *self)
     case NSBoxSeparator: {
         [[NSColor separatorColor] setFill];
         if (b.size.width >= b.size.height)
-            NSRectFill(NSMakeRect(NSMinX(b), floor(NSMidY(b)), b.size.width, 1));
+            NSRectFillUsingOperation(NSMakeRect(NSMinX(b), floor(NSMidY(b)), b.size.width, 1), NSCompositingOperationSourceOver);
         else
-            NSRectFill(NSMakeRect(floor(NSMidX(b)), NSMinY(b), 1, b.size.height));
+            NSRectFillUsingOperation(NSMakeRect(floor(NSMidX(b)), NSMinY(b), 1, b.size.height), NSCompositingOperationSourceOver);
         return;
     }
     case NSBoxCustom: {

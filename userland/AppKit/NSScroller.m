@@ -189,8 +189,9 @@ knob_length(NSScroller *self, NSRect track)
     if (!FinchThemeIsClassic()) {
         /* Fieldwork: a hairline track down the slot's middle */
         [[NSColor separatorColor] setFill];
-        NSRectFill(_horizontal ? NSMakeRect(NSMinX(slotRect), floor(NSMidY(slotRect)), NSWidth(slotRect), 1)
-                               : NSMakeRect(floor(NSMidX(slotRect)), NSMinY(slotRect), 1, NSHeight(slotRect)));
+        NSRectFillUsingOperation(_horizontal ? NSMakeRect(NSMinX(slotRect), floor(NSMidY(slotRect)), NSWidth(slotRect), 1)
+                                             : NSMakeRect(floor(NSMidX(slotRect)), NSMinY(slotRect), 1, NSHeight(slotRect)),
+                                 NSCompositingOperationSourceOver);
         return;
     }
     [[NSColor colorWithWhite:0.5 alpha:0.12] setFill];

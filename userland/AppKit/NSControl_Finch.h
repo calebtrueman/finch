@@ -128,6 +128,7 @@ FINCH_PRIVATE CGFloat FinchCellLineHeight(NSFont *font);
 /* The option of UIFoundation's string drawing (UIFTextLayout.h) for lines as tall as cells' are. */
 #define FinchStringDrawingCellLines ((NSStringDrawingOptions)1 << 40)
 /* Draw an image into rect (scaled, aligned), respecting the view's flippedness. */
+FINCH_PRIVATE NSImage *FinchTintedImage(NSImage *image, NSColor *color); /* if it is a template */
 FINCH_PRIVATE void FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImageAlignment align,
                                         BOOL flipped, CGFloat alpha);
 /* Where that puts it. */

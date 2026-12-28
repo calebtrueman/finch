@@ -120,7 +120,7 @@ header_init(NSTableHeaderView *self)
     }
     [(fieldwork ? (FinchThemePaletteColor(@"outline") ?: [NSColor separatorColor]) : [NSColor colorWithWhite:0.85 alpha:1]) setFill];
     CGFloat px = 1 / MAX(1, FinchViewBackingScale(self));
-    NSRectFill(NSIntersectionRect(dirty, NSMakeRect(NSMinX(b), NSMaxY(b) - px, NSWidth(b), px)));
+    NSRectFillUsingOperation(NSIntersectionRect(dirty, NSMakeRect(NSMinX(b), NSMaxY(b) - px, NSWidth(b), px)), NSCompositingOperationSourceOver);
 }
 
 /* The column whose trailing edge is under the point (for resizing), or -1. */

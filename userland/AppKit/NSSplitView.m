@@ -370,13 +370,13 @@ half(CGFloat v)
 {
     [[self dividerColor] setFill];
     if (_style == NSSplitViewDividerStyleThin) {
-        NSRectFill(rect);
+        NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
         return;
     }
     /* Finch's divider: a hairline centred in the gap */
     NSRect line = _vertical ? NSMakeRect(NSMidX(rect) - 0.5, NSMinY(rect), 1, rect.size.height)
                             : NSMakeRect(NSMinX(rect), NSMidY(rect) - 0.5, rect.size.width, 1);
-    NSRectFill(line);
+    NSRectFillUsingOperation(line, NSCompositingOperationSourceOver);
 }
 
 - (void)drawRect:(NSRect)dirty

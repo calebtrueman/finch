@@ -272,6 +272,20 @@ FinchDrawImageInRect(NSImage *image, NSRect rect, NSImageScaling scaling, NSImag
         [image drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
 }
 
+/* A template image in a colour (that of the text beside it), any other as it is. */
+NSImage *
+FinchTintedImage(NSImage *image, NSColor *color)
+{
+    if (![image isTemplate] || !color)
+        return image;
+    return [NSImage imageWithSize:[image size] flipped:NO drawingHandler:^BOOL(NSRect b) {
+        [image drawInRect:b];
+        [color set];
+        NSRectFillUsingOperation(b, NSCompositingOperationSourceAtop);
+        return YES;
+    }];
+}
+
 /* Apple's three- and nine-part image functions (NSCell.h). */
 void
 NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill, NSImage *endCap, BOOL vertical,

@@ -190,14 +190,16 @@ sized(NSMenuItemCell *self)
                     : s == NSControlStateValueMixed ? [_menuItem mixedStateImage]
                                                     : [_menuItem offStateImage];
     if (mark)
-        FinchDrawImageInRect(mark, [self stateImageRectForBounds:frame], NSImageScaleProportionallyDown,
+        FinchDrawImageInRect(FinchTintedImage(mark, [self _finchItemColor]), [self stateImageRectForBounds:frame], NSImageScaleProportionallyDown,
                              NSImageAlignCenter, [view isFlipped], 1);
 }
 
 - (void)drawImageWithFrame:(NSRect)frame inView:(NSView *)view
 {
     if ([_menuItem image])
-        FinchDrawImageInRect([_menuItem image], [self imageRectForBounds:frame], NSImageScaleProportionallyDown,
+        FinchDrawImageInRect(FinchTintedImage([_menuItem image], [_menuItem isEnabled] ? [self _finchItemColor]
+                                                                                        : [NSColor controlTextColor]),
+                             [self imageRectForBounds:frame], NSImageScaleProportionallyDown,
                              NSImageAlignCenter, [view isFlipped], [_menuItem isEnabled] ? 1 : 0.5);
 }
 

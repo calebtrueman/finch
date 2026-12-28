@@ -980,6 +980,24 @@ extra_leading(NSFont *font)
     [@"?" drawAtPoint:NSMakePoint(NSMidX(r) - q.width / 2, NSMidY(r) - q.height / 2) withAttributes:a];
 }
 
+/* The colour of the title, and of a template image, on a bezel that has one of its own; or nil. */
+- (NSColor *)_finchColorOnBezel:(NSRect)frame inView:(NSView *)controlView
+{
+    if (![self isBordered] || _b.transparent || [self _finchIsSwitch])
+        return nil;
+    if (!FinchThemeIsClassic()) {
+        /* on: ink on sage; paper on the accent; whichever reads better on the app's own colour */
+        unsigned look = [self _finchLook:frame inView:controlView];
+        NSColor *tint = [self _finchPlateTint];
+        if (![self _finchDrawsBezel] || !(tint || (look & FinchLookPrimary)))
+            return nil;
+        return tint ? FinchTextOnColor(FinchPlateFill(look, tint)) : FinchOnAccentColor();
+    }
+    BOOL light = [self _finchIsDefault] || _bezelStyle == NSBezelStyleBadge ||
+                 ([self state] != NSControlStateValueOff && (_showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask)));
+    return light ? FinchOnAccentColor() : nil;
+}
+
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView
 {
     BOOL enabled = [self isEnabled];
@@ -1000,6 +1018,10 @@ extra_leading(NSFont *font)
             FinchDrawCheckbox(frame, [self state], pressed, enabled);
         return;
     }
+    if ([image isTemplate]) {
+        NSColor *tint = [controlView respondsToSelector:@selector(contentTintColor)] ? [(id)controlView contentTintColor] : nil;
+        image = FinchTintedImage(image, tint ?: [self _finchColorOnBezel:frame inView:controlView] ?: [NSColor controlTextColor]);
+    }
     FinchDrawImageInRect(image, frame, _imageScaling, NSImageAlignCenter, [controlView isFlipped],
                          enabled || !self.imageDimsWhenDisabled ? 1 : 0.5);
 }
@@ -1008,19 +1030,9 @@ extra_leading(NSFont *font)
 {
     NSMutableAttributedString *t = [[title mutableCopy] autorelease];
     NSRange all = NSMakeRange(0, [t length]);
-    BOOL light = [self isBordered] && !_b.transparent && ![self _finchIsSwitch] &&
-                 ([self _finchIsDefault] || ([self state] != NSControlStateValueOff &&
-                                             (_showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask))) ||
-                  _bezelStyle == NSBezelStyleBadge);
-    if (!FinchThemeIsClassic() && [self isBordered] && !_b.transparent && ![self _finchIsSwitch]) {
-        /* on: ink on sage; paper on the accent; whichever reads better on the app's own colour */
-        unsigned look = [self _finchLook:frame inView:controlView];
-        NSColor *tint = [self _finchPlateTint];
-        if ([self _finchDrawsBezel] && (tint || (look & FinchLookPrimary)))
-            [t addAttribute:NSForegroundColorAttributeName
-                      value:tint ? FinchTextOnColor(FinchPlateFill(look, tint)) : FinchOnAccentColor() range:all];
-    } else if (light)
-        [t addAttribute:NSForegroundColorAttributeName value:FinchOnAccentColor() range:all];
+    NSColor *on = [self _finchColorOnBezel:frame inView:controlView];
+    if (on)
+        [t addAttribute:NSForegroundColorAttributeName value:on range:all];
     if (![self isEnabled])
         [t addAttribute:NSForegroundColorAttributeName value:[NSColor disabledControlTextColor] range:all];
     FinchDrawCellText(t, frame, [controlView isFlipped]);

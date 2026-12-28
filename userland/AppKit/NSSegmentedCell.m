@@ -570,7 +570,8 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
     CGFloat x = r.origin.x + MAX(0, (r.size.width - content) / 2);
     if (image) {
         NSRect ir = NSMakeRect(x, r.origin.y + 2, iw, r.size.height - 4);
-        FinchDrawImageInRect(image, ir, item.imageScaling, NSImageAlignCenter, [controlView isFlipped],
+        NSColor *tint = [self isEnabled] && !item.disabled ? attrs[NSForegroundColorAttributeName] : nil;
+        FinchDrawImageInRect(FinchTintedImage(image, tint ?: [NSColor controlTextColor]), ir, item.imageScaling, NSImageAlignCenter, [controlView isFlipped],
                              [self isEnabled] && !item.disabled ? 1 : 0.4);
         x += iw + 4;
     }
@@ -624,7 +625,7 @@ check_segment(NSSegmentedCell *self, SEL cmd, NSInteger s)
         }
         if (s > 0) {
             [FinchDisabled(FinchControlStroke(), enabled) setFill];
-            NSRectFill(NSMakeRect(NSMinX(r), NSMinY(body) + 4, 1, body.size.height - 8));
+            NSRectFillUsingOperation(NSMakeRect(NSMinX(r), NSMinY(body) + 4, 1, body.size.height - 8), NSCompositingOperationSourceOver);
         }
     }
     for (NSUInteger s = 0; s < [rects count]; s++)

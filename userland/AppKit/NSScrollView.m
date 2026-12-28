@@ -443,10 +443,10 @@ shows(NSScrollView *self, NSScroller *s, BOOL has)
     NSColor *c = _borderType == NSLineBorder ? [NSColor colorWithWhite:0 alpha:0.5] : [NSColor colorWithWhite:0.6 alpha:1];
     [c setFill];
     CGFloat w = border_width(_borderType);
-    NSRectFill(NSMakeRect(NSMinX(b), NSMinY(b), NSWidth(b), w));
-    NSRectFill(NSMakeRect(NSMinX(b), NSMaxY(b) - w, NSWidth(b), w));
-    NSRectFill(NSMakeRect(NSMinX(b), NSMinY(b), w, NSHeight(b)));
-    NSRectFill(NSMakeRect(NSMaxX(b) - w, NSMinY(b), w, NSHeight(b)));
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(b), NSMinY(b), NSWidth(b), w), NSCompositingOperationSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(b), NSMaxY(b) - w, NSWidth(b), w), NSCompositingOperationSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(b), NSMinY(b), w, NSHeight(b)), NSCompositingOperationSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(NSMaxX(b) - w, NSMinY(b), w, NSHeight(b)), NSCompositingOperationSourceOver);
 }
 
 #pragma mark - Scrolling
