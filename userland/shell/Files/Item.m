@@ -107,7 +107,7 @@ set_tags(NSURL *url, NSArray<NSString *> *tags, NSError **error)
     return YES;
 }
 
-/* A dot in the tag's colour; a ring for one that has none. */
+/* A dot in the tag's colour, with an edge of the paper's that sets it off on a selected row; a ring for one that has none. */
 NSImage *
 tag_dots(NSArray<NSString *> *tags)
 {
@@ -119,11 +119,11 @@ tag_dots(NSArray<NSString *> *tags)
                               NSColor.systemBlueColor, NSColor.systemPurpleColor, NSColor.systemGrayColor ];
         for (NSUInteger k = n; k-- > 0;) {
             NSUInteger c = [coloured() indexOfObjectPassingTest:^BOOL(NSString *s, NSUInteger x, BOOL *stop) { return [s caseInsensitiveCompare:tags[k]] == NSOrderedSame; }];
-            NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1 + 7 * k, 1, 8, 8)];
+            NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:c == NSNotFound ? NSMakeRect(1 + 7 * k, 1, 8, 8) : NSMakeRect(0.75 + 7 * k, 0.75, 8.5, 8.5)];
             [c == NSNotFound ? NSColor.controlBackgroundColor : colours[c] setFill];
             [dot fill];
-            [c == NSNotFound ? NSColor.secondaryLabelColor : [NSColor.labelColor colorWithAlphaComponent:0.35] setStroke];
-            dot.lineWidth = 1;
+            [c == NSNotFound ? NSColor.secondaryLabelColor : NSColor.controlBackgroundColor setStroke];
+            dot.lineWidth = c == NSNotFound ? 1 : 1.5;
             [dot stroke];
         }
         return YES;
