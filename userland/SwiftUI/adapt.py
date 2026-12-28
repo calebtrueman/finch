@@ -224,7 +224,23 @@ FIXES = [
     open var firstTextLineCenter: CGFloat? { _finchTextOffset(._firstTextLineCenter).offset }
 
     @objc public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        item.action.flatMap { _finchCommandResponder(for: $0, in: self) }?.validateUserInterfaceItem(item) ?? false
+        guard let command = item.action.flatMap({ _FinchCommands.command(for: $0, in: self) }) else { return false }
+        return command.action != nil && command.isEnabled()
+    }
+
+    open override func responds(to selector: Selector!) -> Bool {
+        if super.responds(to: selector) { return true }
+        guard let selector, Thread.isMainThread, _FinchCommands.isAction(selector) else { return false }
+        return _FinchCommands.command(for: selector, in: self) != nil
+    }
+
+    open override func forwardingTarget(for selector: Selector!) -> Any? {
+        guard let selector, let command = _FinchCommands.command(for: selector, in: self) else { return super.forwardingTarget(for: selector) }
+        return _FinchCommandTarget(selector) { command.action?($0) }
+    }
+
+    open override func keyDown(with event: NSEvent) {
+        if !_FinchCommands.handle(event, in: self) { super.keyDown(with: event) }
     }
 
     @objc public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -1376,6 +1392,15 @@ extension _FocusableModifier: Sendable {}'''),
         if focusDisabledChanged || !hasValue {
             responder.isFocusDisabled = focusDisabled
         }'''),
+    # an AppKit view has the environment there is now, and not the one it was made in: commands
+    # (Finch/SwiftUI/Commands+Responder.swift) are found by it
+    ('SwiftUI/Integration/Representable/Platform/PlatformViewHost.swift',
+     '''    func updateEnvironment(_ environment: EnvironmentValues, viewPhase: _GraphInputs.Phase) {
+        _openSwiftUIUnimplementedWarning()
+''', '''    func updateEnvironment(_ environment: EnvironmentValues, viewPhase: _GraphInputs.Phase) {
+        self.environment = environment
+        self.viewPhase = viewPhase
+'''),
     # a child of a variadic view is made again when it is another child, or its views are gone; it was
     # when it was the same one, which made it disappear and appear, and lose its state
     ('SwiftUICore/View/Input/ViewListContent.swift',
@@ -1398,6 +1423,23 @@ extension _FocusableModifier: Sendable {}'''),
     ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
      '    private var _rootView: Content\n',
      '    private var _rootView: Content\n\n    final var _finchDrawsFrames = true\n'),
+    # the commands of the views around a focusable one (Finch/SwiftUI/Commands+Responder.swift)
+    ('SwiftUI/Event/Focus/Focusable.swift', '''    var keyPressHandlers: [KeyPress.Handler] = []
+''', '''    var keyPressHandlers: [KeyPress.Handler] = []
+    var finchCommands: [_FinchCommand] = []
+'''),
+    ('SwiftUI/Event/Focus/Focusable.swift', '''    @Attribute var keyPressHandlers: [KeyPress.Handler]
+''', '''    @Attribute var keyPressHandlers: [KeyPress.Handler]
+    @Attribute var environment: EnvironmentValues
+'''),
+    ('SwiftUI/Event/Focus/Focusable.swift', '''        _keyPressHandlers = inputs.base.keyPressHandlers
+''', '''        _keyPressHandlers = inputs.base.keyPressHandlers
+        _environment = inputs.environment
+'''),
+    ('SwiftUI/Event/Focus/Focusable.swift', '''        responder.keyPressHandlers = keyPressHandlers
+''', '''        responder.keyPressHandlers = keyPressHandlers
+        responder.finchCommands = environment._finchCommands
+'''),
     ('SwiftUI/Event/Focus/FocusEffectView.swift',
      '''        let view = _FocusRingView(responder: responder)''',
      '''        let view = FinchFocusKeyView(responder: responder)'''),

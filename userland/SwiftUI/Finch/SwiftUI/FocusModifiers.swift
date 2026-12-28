@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// Which view gets the keyboard first, arrow keys as commands, and objects as focused values,
+// Which view gets the keyboard first, and objects as focused values,
 // to Apple's interface.
 
 import AppKit
@@ -133,33 +133,6 @@ extension FocusBridge {
     fileprivate func focusDefault() {
         guard let responder = finchHost?.responderNode, let item = FinchFocusBridgeSupport.defaultFocusItem(for: responder) else { return }
         FinchFocusBridgeSupport.moveFocus(self, to: item, designatedPlatformResponder: nil)
-    }
-}
-
-// MARK: - Arrow keys
-
-@available(macOS 10.15, *)
-public enum MoveCommandDirection: Sendable {
-    case up
-    case down
-    case left
-    case right
-}
-
-@available(macOS 10.15, *)
-extension View {
-    /// Tells of arrow keys pressed while the view, or one in it, has the keyboard.
-    nonisolated public func onMoveCommand(perform action: ((MoveCommandDirection) -> Void)?) -> some View {
-        onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
-            guard let action, press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
-            switch press.key {
-            case .upArrow: action(.up)
-            case .downArrow: action(.down)
-            case .leftArrow: action(.left)
-            default: action(.right)
-            }
-            return .handled
-        }
     }
 }
 

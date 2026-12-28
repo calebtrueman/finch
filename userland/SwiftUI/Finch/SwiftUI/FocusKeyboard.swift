@@ -131,6 +131,9 @@ final class FinchFocusKeyView: NSView, FocusRingDelegate {
         return resigned
     }
 
+    /// The commands of the views around the focused one.
+    var commands: [_FinchCommand] { (focusResponderForAnchor as? FocusableViewResponder)?.finchCommands ?? [] }
+
     override func keyDown(with event: NSEvent) {
         handleKeyEvent(event, phase: event.isARepeat ? .repeat : .down) {
             super.keyDown(with: event)
@@ -145,7 +148,7 @@ final class FinchFocusKeyView: NSView, FocusRingDelegate {
 
     private func handleKeyEvent(_ event: NSEvent, phase: KeyPress.Phases, fallback: () -> Void) {
         guard !isForwardingKeyEvent else { return }
-        guard window?.firstResponder === self,
+        guard window?.firstResponder === self, !_FinchCommands.isCommandOnly(event),
               dispatchKeyPress(event, phase: phase) else {
             isForwardingKeyEvent = true
             defer { isForwardingKeyEvent = false }

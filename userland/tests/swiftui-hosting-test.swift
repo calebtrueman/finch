@@ -88,6 +88,35 @@ let commands = ["copy:", "cut:", "paste:", "delete:", "selectAll:", "undo:", "pr
     print("  \(name):", commands.filter { view.validateUserInterfaceItem(Item($0)) })
 }
 
+/// Which commands keys and AppKit's own command methods come to, with the keyboard in the view.
+@MainActor func keys<Content: View>(_ name: String, _ content: Content, by selectors: Bool = false) {
+    let view = host(content)
+    print("  \(name)")
+    func said(_ what: String, _ action: () -> Void) {
+        heard = []
+        action()
+        if !heard.isEmpty { print("    \(what):", heard.joined(separator: " ")) }
+    }
+    if selectors {
+        for name in ["cancelOperation:", "moveUp:", "moveDown:", "moveLeft:", "moveRight:", "moveUpAndModifySelection:", "delete:", "deleteBackward:",
+                     "deleteForward:", "deleteWordBackward:", "insertNewline:", "nonsense:"] {
+            let selector = NSSelectorFromString(name)
+            said(name + (view.responds(to: selector) ? " (responds)" : "")) { view.doCommand(by: selector) }
+        }
+    }
+    let modifiers: [(String, NSEvent.ModifierFlags)] = [("", []), ("shift ", .shift), ("option ", .option), ("command ", .command)]
+    for (prefix, flags) in modifiers {
+        for (name, code, characters) in [("escape", 53, "\u{1b}"), ("up", 126, "\u{F700}"), ("left", 123, "\u{F702}"), ("delete", 51, "\u{7f}"),
+                                         ("forward delete", 117, "\u{F728}"), ("a", 0, "a"), ("return", 36, "\r")] as [(String, UInt16, String)] {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: view.window!.windowNumber,
+                                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+            said(prefix + name) { view.window!.sendEvent(event) }
+        }
+    }
+}
+
+nonisolated(unsafe) var heard: [String] = []
+
 struct Shown: View {
     @Environment(\.supportsMultipleWindows) var multiple
     @Environment(\.isUserAuthenticationEnabled) var authentication
@@ -106,6 +135,173 @@ struct Shown: View {
     print("  made", windows(), scenes.environment.supportsMultipleWindows)
     NSApp.addSceneRepresentation(scenes)
     print("  added", windows(), scenes.environment.supportsMultipleWindows)
+}
+
+@Observable final class Width {
+    var width = 1.0
+}
+
+struct Wide: View {
+    var model: Width
+    var height = 10.0
+    var body: some View { Color.red.frame(width: 10 * model.width, height: height) }
+}
+
+nonisolated(unsafe) var observed = 0
+
+/// Who is told that a renderer's image would be another now.
+@MainActor func renderers() {
+    for isEnabled in [false, true] {
+        let model = Width(), renderer = ImageRenderer(content: Wide(model: model))
+        print("  observation", renderer.isObservationEnabled, "then", isEnabled)
+        renderer.isObservationEnabled = isEnabled
+        var willChange = 0
+        let sink = renderer.objectWillChange.sink { willChange += 1 }
+        func after(_ what: String, reading read: () -> Void, _ change: () -> Void) {
+            (observed, willChange) = (0, 0)
+            withObservationTracking(read) { observed += 1 }
+            change()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            print("    \(what): observed \(observed), will change \(willChange)")
+        }
+        after("the model, not yet rendered", reading: {}) { model.width = 2 }
+        after("the model", reading: { _ = renderer.cgImage }) { model.width = 3 }
+        renderer.content = Wide(model: model, height: 20)
+        print("    other content:", renderer.cgImage?.height ?? 0)
+        after("nothing", reading: { _ = renderer.cgImage }) {}
+        after("the proposed size", reading: { _ = renderer.cgImage }) { renderer.proposedSize = .init(width: 5, height: 5) }
+        sink.cancel()
+    }
+}
+
+/// An AppKit view that takes the keyboard.
+struct Keyed: NSViewRepresentable {
+    final class View: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    func makeNSView(context: Context) -> View { View() }
+    func updateNSView(_ view: View, context: Context) {}
+}
+
+struct Changing: View {
+    var width: Width
+    var body: some View {
+        let width = width.width
+        Keyed().frame(width: 20, height: 20).onDeleteCommand(perform: width > 1 ? { print("  deleted at", width) } : nil)
+    }
+}
+
+struct Deleting: View {
+    @State private var names = ["a", "b", "c"]
+    @Bindable var chosen: Chosen
+    var body: some View {
+        List(selection: $chosen.name) {
+            ForEach(names, id: \.self) { Text($0) }.onDelete { print("  delete", Array($0)); names.remove(atOffsets: $0) }
+        }
+    }
+}
+
+@Observable final class Chosen { var name: String? }
+
+/// The commands around an AppKit view are the ones there are now.
+@MainActor func changingCommands() {
+    func inWindow(_ content: some View, _ use: (NSWindow, NSView, () -> Void) -> Void) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: content)
+        window.contentView = view
+        func settle() {
+            for _ in 0..<3 {
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+        }
+        settle()
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        // (Apple's list has it in a table view, in scroll views that take it too)
+        guard let focused = all(view).last(where: { $0.acceptsFirstResponder && $0 !== view }) else { return print("  nothing takes the keyboard") }
+        window.makeFirstResponder(focused)
+        use(window, focused, settle)
+    }
+    func delete(_ window: NSWindow, _ view: NSView) {
+        view.interpretKeyEvents([NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                            characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)!])
+    }
+    let width = Width()
+    inWindow(Changing(width: width)) { window, view, settle in
+        for step in 1...3 {
+            width.width = Double(step)
+            settle()
+            delete(window, view)
+        }
+    }
+    let chosen = Chosen()
+    inWindow(Deleting(chosen: chosen)) { window, view, settle in
+        for name in ["b", "a"] {
+            chosen.name = name
+            settle()
+            delete(window, view)
+            settle()
+        }
+    }
+}
+
+/// A page of a tab view, which counts how often it is made and comes and goes.
+struct Page: View {
+    nonisolated(unsafe) static var made = 0, came = 0, went = 0
+
+    var body: some View {
+        let _ = Page.made += 1
+        Text("page").onAppear { Page.came += 1 }.onDisappear { Page.went += 1 }
+    }
+}
+
+struct Pages: View {
+    var width: Width
+    @State private var custom = TabViewCustomization()
+
+    var body: some View {
+        TabView {
+            Tab("Home", image: "none") { Page() }.customizationID("home")
+            TabSection("Section") { Tab("Inner", image: "none") { Text("inner") } }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabViewCustomization($custom)
+        .tabViewSidebarBottomBar { Button("Hide") { custom[tab: "home"].sidebarVisibility = .hidden } }
+        .environment(\.controlSize, width.width > 1 ? .small : .regular)
+    }
+}
+
+/// A tab's page is the same view when what is around it changes.
+@MainActor func pages() {
+    let width = Width(), window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 250), styleMask: .titled, backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let view = NSHostingView(rootView: Pages(width: width))
+    window.contentView = view
+    for step in 0..<4 {
+        if step > 0 { width.width = Double(step) }
+        for _ in 0..<3 {
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        print("  made \(Page.made), came \(Page.came), went \(Page.went)")
+    }
+}
+
+/// A hosting view a nib has, by its class.
+final class FromNib: NSHostingView<Text> {
+    required init(rootView: Text) { super.init(rootView: rootView) }
+    required init?(coder: NSCoder) { super.init(coder: coder, rootView: Text("from a nib")) }
+}
+
+@MainActor func decoded() throws {
+    let data = try NSKeyedArchiver.archivedData(withRootObject: NSView(frame: NSRect(x: 5, y: 6, width: 70, height: 80)), requiringSecureCoding: false)
+    let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+    unarchiver.requiresSecureCoding = false
+    unarchiver.setClass(FromNib.self, forClassName: "NSView")
+    guard let view = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? FromNib else { return print("  not decoded") }
+    print("  ", view.frame, view.fittingSize == NSHostingView(rootView: Text("from a nib")).fittingSize, view.fittingSize.width > 0)
 }
 
 struct Tinted: PreviewModifier {
@@ -140,8 +336,30 @@ MainActor.assumeIsolated {
     menus("no action", Focused(content: Text("a").focusable()).onDeleteCommand(perform: nil))
     menus("by selector", Focused(content: Text("a").focusable()).onCommand(#selector(NSResponder.selectAll(_:))) {}.onCommand(NSSelectorFromString("nonsense:")) {})
     menus("copyable", Focused(content: Text("a").focusable()).copyable(["a"]))
+    print("commands by keys")
+    let text = Focused(content: Text("a").focusable())
+    keys("exit", text.onExitCommand { heard.append("exit") }, by: true)
+    keys("move", text.onMoveCommand { heard.append("move \($0)") }, by: true)
+    keys("delete", text.onDeleteCommand { heard.append("delete") }, by: true)
+    keys("by selector", text.onCommand(NSSelectorFromString("moveUpAndModifySelection:")) { heard.append("selection") }
+        .onCommand(NSSelectorFromString("nonsense:")) { heard.append("nonsense") }.onMoveCommand { heard.append("move \($0)") }, by: true)
+    keys("the innermost", text.onExitCommand { heard.append("inner") }.onExitCommand { heard.append("outer") })
+    keys("no action inside", text.onExitCommand(perform: nil).onExitCommand { heard.append("outer") })
+    keys("disabled", text.onExitCommand { heard.append("exit") }.disabled(true))
+    keys("the keyboard elsewhere", VStack { text; Text("b").onExitCommand { heard.append("exit") } })
+    keys("nothing focused", Text("a").focusable().onExitCommand { heard.append("exit") }.onMoveCommand { heard.append("move \($0)") })
+    keys("pressed first", text.onKeyPress { heard.append("press \($0.key.character.unicodeScalars.first!.value)"); return .ignored }
+        .onMoveCommand { heard.append("move \($0)") })
     print("scenes")
     scenes()
+    print("commands that change")
+    changingCommands()
+    print("a tab's page")
+    pages()
+    print("from a nib")
+    do { try decoded() } catch { print("  \(error)") }
+    print("image renderers")
+    renderers()
     print("previews")
     print(" ", type(of: Preview("Name", traits: .modifier(Tinted()), .sizeThatFitsLayout) { Text("a") }))
 }

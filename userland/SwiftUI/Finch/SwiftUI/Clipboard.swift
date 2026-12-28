@@ -95,11 +95,11 @@ private func _finchCopy(_ providers: [NSItemProvider]) {
 @available(OpenSwiftUI_v1_0, *)
 extension View {
     nonisolated public func onCopyCommand(perform payloadAction: (() -> [NSItemProvider])?) -> some View {
-        background(_FinchCommandHost(selector: #selector(NSText.copy(_:)), action: payloadAction.map { action in { _finchCopy(action()) } }))
+        _finchCommand([#selector(NSText.copy(_:))], perform: payloadAction.map { action in { _ in _finchCopy(action()) } })
     }
 
     nonisolated public func onCutCommand(perform payloadAction: (() -> [NSItemProvider])?) -> some View {
-        background(_FinchCommandHost(selector: #selector(NSText.cut(_:)), action: payloadAction.map { action in { _finchCopy(action()) } }))
+        _finchCommand([#selector(NSText.cut(_:))], perform: payloadAction.map { action in { _ in _finchCopy(action()) } })
     }
 
     nonisolated public func onPasteCommand(of supportedContentTypes: [UTType],
@@ -110,9 +110,9 @@ extension View {
     nonisolated public func onPasteCommand<Payload>(of supportedContentTypes: [UTType], validator: @escaping ([NSItemProvider]) -> Payload?,
                                                     perform payloadAction: @escaping (Payload) -> Void) -> some View {
         let payload = { validator(_finchItemProviders(.general, supportedContentTypes)) }
-        return background(_FinchCommandHost(selector: #selector(NSText.paste(_:)), isEnabled: { payload() != nil }, action: {
+        return _finchCommand([#selector(NSText.paste(_:))], isEnabled: { payload() != nil }) { _ in
             if let payload = payload() { payloadAction(payload) }
-        }))
+        }
     }
 
     nonisolated public func onPasteCommand(of supportedTypes: [String], perform payloadAction: @escaping ([NSItemProvider]) -> Void) -> some View {
