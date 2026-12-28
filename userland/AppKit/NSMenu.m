@@ -587,6 +587,8 @@ exact_item(NSMenu *menu, NSString *chars, NSString *erase, NSEventModifierFlags 
 {
     if ([event type] != NSEventTypeKeyDown)
         return NO;
+    if (self == [NSApp mainMenu])
+        FinchWindowsMenuPrepare(nil);
     if (delegates_pass(self, event))
         return YES;
     if (FinchEventIsTyped(event)) {
@@ -602,36 +604,6 @@ exact_item(NSMenu *menu, NSString *chars, NSString *erase, NSEventModifierFlags 
 }
 
 #pragma mark - Opening
-
-/* The Windows menu lists the app's windows after its own items. */
-static NSString *const windows_item_id = @"_FinchWindowsMenuItem";
-
-static void
-sync_windows_menu(NSMenu *menu)
-{
-    for (NSInteger i = [menu numberOfItems] - 1; i >= 0; i--)
-        if ([[[menu itemAtIndex:i] identifier] isEqualToString:windows_item_id])
-            [menu removeItemAtIndex:i];
-    BOOL first = YES;
-    for (NSWindow *w in [NSApp windows]) {
-        if (![w isVisible] || [w isExcludedFromWindowsMenu] || ![[w title] length] ||
-            !([w styleMask] & NSWindowStyleMaskTitled))
-            continue;
-        if (first && [menu numberOfItems]) {
-            NSMenuItem *sep = [NSMenuItem separatorItem];
-            [sep setIdentifier:windows_item_id];
-            [menu addItem:sep];
-        }
-        first = NO;
-        NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:[w title] action:@selector(makeKeyAndOrderFront:)
-                                            keyEquivalent:@""];
-        [i setTarget:w];
-        [i setIdentifier:windows_item_id];
-        [i setState:[w isMainWindow] || [w isKeyWindow] ? NSControlStateValueOn : NSControlStateValueOff];
-        [menu addItem:i];
-        [i release];
-    }
-}
 
 - (void)_finchPrepareToOpen
 {
@@ -658,8 +630,7 @@ sync_windows_menu(NSMenu *menu)
                         break;
         }
     }
-    if (self == [NSApp windowsMenu])
-        sync_windows_menu(self);
+    FinchWindowsMenuPrepare(self);
     [self update];
 }
 

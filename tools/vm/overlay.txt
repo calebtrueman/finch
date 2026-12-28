@@ -177,6 +177,8 @@ build/userland/finch-appkit-tooltip-window-test /usr/local/bin/finch-appkit-tool
 userland/tests/appkit-tooltip-window-test.expected /usr/local/share/finch/appkit-tooltip-window-test.expected
 build/userland/finch-appkit-titlebar-window-test /usr/local/bin/finch-appkit-titlebar-window-test
 userland/tests/appkit-titlebar-window-test.expected /usr/local/share/finch/appkit-titlebar-window-test.expected
+build/userland/finch-appkit-tabs-window-test /usr/local/bin/finch-appkit-tabs-window-test
+userland/tests/appkit-tabs-window-test.expected /usr/local/share/finch/appkit-tabs-window-test.expected
 build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-appkit-secure-window-test /usr/local/bin/finch-appkit-secure-window-test

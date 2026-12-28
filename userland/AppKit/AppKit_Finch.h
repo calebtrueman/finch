@@ -69,6 +69,13 @@ FINCH_PRIVATE void FinchWindowTabWillClose(NSWindow *window);
 FINCH_PRIVATE void FinchWindowTabWillOrderIn(NSWindow *window);
 FINCH_PRIVATE void FinchWindowTabTitleChanged(NSWindow *window);
 enum { FinchTabBarHeight = 28 };
+/* Whether a window on screen could be a tab beside another, and isn't. */
+FINCH_PRIVATE BOOL FinchWindowCanJoin(NSWindow *window, NSWindow *other);
+/* What AppKit puts in the app's menus (NSWindowsMenu.m). */
+FINCH_PRIVATE void FinchWindowsMenuChanged(void);
+FINCH_PRIVATE void FinchWindowsMenuForget(NSWindow *window);
+FINCH_PRIVATE void FinchWindowsMenuHasTabs(void);
+FINCH_PRIVATE void FinchWindowsMenuPrepare(NSMenu *menu);
 FINCH_PRIVATE NSView *FinchWindowTabBar(NSWindow *window); /* the row of its tabs, or nil */
 FINCH_PRIVATE void FinchApplicationSetKeyWindow(NSWindow *window);
 FINCH_PRIVATE void FinchApplicationSetMainWindow(NSWindow *window);

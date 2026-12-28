@@ -4,7 +4,8 @@
  * a group of its own until another is added to it as a tab. The windows of a group share
  * one frame and only the selected one is on screen, as on macOS. Each has the group's tabs in
  * a row under its title bar (FinchTabBar), which the Window menu's commands (Show Next Tab, ...)
- * switch as well. Closing a tab selects the one beside it.
+ * switch as well. Closing a tab selects the one beside it. A tab is dragged along its row, out of it
+ * into a window of its own, and into another window's row.
  */
 #import "AppKit_Finch.h"
 #import "FinchTheme.h"
@@ -12,6 +13,7 @@
 @interface NSWindowTabGroup ()
 - (instancetype)_finchInitWithIdentifier:(NSWindowTabbingIdentifier)identifier;
 - (void)_finchToggleBar;
+- (void)_finchMove:(NSWindow *)window toIndex:(NSUInteger)i;
 @end
 
 @implementation NSWindowTab {
@@ -68,7 +70,7 @@
 
 @end
 
-static char group_key, tab_key, identifier_key, bar_key, stale_key;
+static char group_key, tab_key, identifier_key, bar_key, stale_key, shown_key;
 static void tabs_changed(NSArray<NSWindow *> *windows);
 
 @implementation NSWindowTabGroup {
@@ -107,6 +109,16 @@ static void tabs_changed(NSArray<NSWindow *> *windows);
 }
 - (NSWindow *)selectedWindow { return _selected; }
 
+- (void)_finchMove:(NSWindow *)window toIndex:(NSUInteger)i
+{
+    NSUInteger was = [_windows indexOfObject:window];
+    if (was == NSNotFound || was == i || i >= [_windows count])
+        return;
+    [_windows removeObjectAtIndex:was];
+    [_windows insertObject:window atIndex:i];
+    tabs_changed(_windows);
+}
+
 /* Shows the selected window where the group is, and takes the others off screen. */
 - (void)setSelectedWindow:(NSWindow *)window
 {
@@ -118,10 +130,11 @@ static void tabs_changed(NSArray<NSWindow *> *windows);
         tabs_changed(_windows);
     if (previous && previous != window && [previous isVisible]) {
         [window setFrame:[previous frame] display:NO];
+        BOOL key = [previous isKeyWindow]; /* (which goes over first: else another window gets it as this one goes) */
         [window orderWindow:NSWindowAbove relativeTo:[previous windowNumber]];
-        [previous orderOut:nil];
-        if ([previous isKeyWindow])
+        if (key)
             [window makeKeyWindow];
+        [previous orderOut:nil];
     }
 }
 
@@ -230,9 +243,10 @@ static void tabs_changed(NSArray<NSWindow *> *windows);
     NSWindowTabGroup *g = [self tabGroup];
     NSUInteger at = [[g windows] indexOfObject:self];
     [g insertWindow:window atIndex:(NSInteger)(ordered == NSWindowBelow ? at : at + 1)];
-    [window setFrame:[self frame] display:NO];
-    if ([self isVisible]) {
-        [g setSelectedWindow:self];
+    NSWindow *shown = [self isVisible] ? self : [g selectedWindow]; /* (this one may be behind another tab) */
+    [window setFrame:[shown frame] display:NO];
+    if ([shown isVisible]) {
+        [g setSelectedWindow:shown];
         [g setSelectedWindow:window];
     }
 }
@@ -256,16 +270,16 @@ static void tabs_changed(NSArray<NSWindow *> *windows);
         return;
     NSRect frame = [self frame];
     [g removeWindow:self];
-    [self setFrame:NSOffsetRect(frame, 24, -24) display:NO];
+    [self setFrame:NSOffsetRect(frame, 29, -29) display:NO];
     [self makeKeyAndOrderFront:nil];
 }
 
 - (IBAction)mergeAllWindows:(id)sender
 {
     for (NSWindow *w in [NSApp windows])
-        if (w != self && [w isVisible] && [[w tabbingIdentifier] isEqualToString:[self tabbingIdentifier]] &&
-            [w tabbingMode] != NSWindowTabbingModeDisallowed)
-            [self addTabbedWindow:w ordered:NSWindowAbove];
+        if (FinchWindowCanJoin(w, self))
+            for (NSWindow *tab in [w tabbedWindows] ?: @[ w ]) /* (each at the end, in their order) */
+                [[[self tabGroup] windows].lastObject addTabbedWindow:tab ordered:NSWindowAbove];
     [[self tabGroup] setSelectedWindow:self];
 }
 
@@ -276,6 +290,44 @@ static void tabs_changed(NSArray<NSWindow *> *windows);
 }
 
 @end
+
+/* Whether a window has, or could have, a row of tabs. */
+static BOOL
+can_be_tab(NSWindow *w)
+{
+    return ([w styleMask] & NSWindowStyleMaskTitled) && [w tabbingMode] != NSWindowTabbingModeDisallowed && ![w isKindOfClass:[NSPanel class]] && ![w isSheet];
+}
+
+BOOL
+FinchWindowCanJoin(NSWindow *w, NSWindow *other)
+{
+    return w != other && [w isVisible] && can_be_tab(w) && can_be_tab(other) && [[w tabbingIdentifier] isEqualToString:[other tabbingIdentifier]] &&
+           ![[[other tabGroup] windows] containsObject:w];
+}
+
+/* A window that shows for the first time becomes a tab of one of its kind, if it or the user prefers that. */
+static void
+tab_automatically(NSWindow *window)
+{
+    if (objc_getAssociatedObject(window, &shown_key))
+        return;
+    objc_setAssociatedObject(window, &shown_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!can_be_tab(window))
+        return;
+    FinchWindowsMenuHasTabs();
+    if (![NSWindow allowsAutomaticWindowTabbing] || [[window tabbedWindows] count] > 1)
+        return;
+    NSWindow *host = nil;
+    for (NSWindow *w in [@[ [NSApp mainWindow] ?: window ] arrayByAddingObjectsFromArray:[NSApp orderedWindows]])
+        if (w != window && [w isVisible] && can_be_tab(w) && [[w tabbingIdentifier] isEqualToString:[window tabbingIdentifier]]) {
+            host = w;
+            break;
+        }
+    NSWindowUserTabbingPreference user = [NSWindow userTabbingPreference];
+    if (host && ([window tabbingMode] == NSWindowTabbingModePreferred || user == NSWindowUserTabbingPreferenceAlways ||
+                 (user == NSWindowUserTabbingPreferenceInFullScreen && ([host styleMask] & NSWindowStyleMaskFullScreen))))
+        [host addTabbedWindow:window ordered:NSWindowAbove];
+}
 
 void
 FinchWindowTabWillClose(NSWindow *window)
@@ -294,6 +346,7 @@ FinchWindowTabWillClose(NSWindow *window)
 void
 FinchWindowTabWillOrderIn(NSWindow *window)
 {
+    tab_automatically(window);
     if (objc_getAssociatedObject(window, &stale_key)) {
         objc_setAssociatedObject(window, &stale_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [window _finchTabBarChanged];
@@ -304,6 +357,8 @@ FinchWindowTabWillOrderIn(NSWindow *window)
 }
 
 #pragma mark - The tabs' row
+
+static void drag_tab(NSWindow *tab, NSEvent *down, CGFloat hold);
 
 /* One tab: its window's title, and a button that closes it, seen on the selected tab and under the mouse. */
 @interface FinchTabButton : NSView
@@ -405,6 +460,8 @@ enum { CLOSE = 16, INSET = 8 };
     [[self retain] autorelease];
     if (![self closable] || !NSPointInRect([self convertPoint:[event locationInWindow] fromView:nil], [self closeRect])) {
         [self accessibilityPerformPress];
+        [tab makeKeyWindow];
+        drag_tab(tab, event, [self convertPoint:[event locationInWindow] fromView:nil].x);
         return;
     }
     BOOL inside = _overClose = _pressing = YES;
@@ -426,6 +483,7 @@ enum { CLOSE = 16, INSET = 8 };
 {
     NSMenu *m = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     [[m addItemWithTitle:@"Close Tab" action:@selector(performClose:) keyEquivalent:@""] setTarget:_tab];
+    [[m addItemWithTitle:@"Close Other Tabs" action:@selector(performCloseOtherTabs:) keyEquivalent:@""] setTarget:_tab];
     [[m addItemWithTitle:@"Move Tab to New Window" action:@selector(moveTabToNewWindow:) keyEquivalent:@""] setTarget:_tab];
     return m;
 }
@@ -448,6 +506,15 @@ enum { CLOSE = 16, INSET = 8 };
 
 @implementation FinchTabBar {
     NSButton *_more;
+    NSMutableArray<FinchTabButton *> *_tabs; /* in the group's order */
+    __weak NSWindow *_held;                  /* the one that is being dragged, and where its left edge is */
+    CGFloat _heldAt;
+}
+
+- (void)dealloc
+{
+    [_tabs release];
+    [super dealloc];
 }
 
 enum { WIDEST = 220, NARROWEST = 48, MORE = 28 };
@@ -468,10 +535,9 @@ enum { WIDEST = 220, NARROWEST = 48, MORE = 28 };
 - (void)showGroup:(NSWindowTabGroup *)g
 {
     NSArray *ws = [g windows];
-    NSMutableArray *tabs = [NSMutableArray array];
-    for (NSView *v in [self subviews])
-        if ([v isKindOfClass:[FinchTabButton class]])
-            [tabs addObject:v];
+    if (!_tabs)
+        _tabs = [[NSMutableArray alloc] init];
+    NSMutableArray *tabs = _tabs;
     while ([tabs count] > [ws count]) {
         [[tabs lastObject] removeFromSuperview];
         [tabs removeLastObject];
@@ -507,18 +573,34 @@ enum { WIDEST = 220, NARROWEST = 48, MORE = 28 };
 - (void)layout
 {
     [super layout];
-    NSRect b = [self bounds];
-    NSUInteger n = 0;
-    for (NSView *v in [self subviews])
-        n += [v isKindOfClass:[FinchTabButton class]];
-    CGFloat room = NSWidth(b) - (_more ? MORE : 0), x = 0;
-    CGFloat w = n ? MAX((CGFloat)NARROWEST, MIN((CGFloat)WIDEST, floor(room / n))) : 0;
-    for (NSView *v in [self subviews])
-        if ([v isKindOfClass:[FinchTabButton class]]) {
-            [v setFrame:NSMakeRect(x, 0, w, NSHeight(b))];
-            x += w;
-        }
-    [_more setFrame:NSMakeRect(MIN(x, room) + 4, 4, MORE - 8, NSHeight(b) - 8)];
+    CGFloat w = [self tabWidth], x = 0, high = NSHeight([self bounds]), room = [self room];
+    for (FinchTabButton *b in _tabs) {
+        BOOL held = _held && b->_tab == _held;
+        [b setFrame:NSMakeRect(held ? MAX(0, MIN(_heldAt, MAX(0, w * ([_tabs count] - 1)))) : x, 0, w, high)];
+        x += w;
+    }
+    [_more setFrame:NSMakeRect(MIN(x, room) + 4, 4, MORE - 8, high - 8)];
+}
+
+- (CGFloat)room { return NSWidth([self bounds]) - (_more ? MORE : 0); }
+- (CGFloat)tabWidth
+{
+    NSUInteger n = [_tabs count];
+    return n ? MAX((CGFloat)NARROWEST, MIN((CGFloat)WIDEST, floor([self room] / n))) : 0;
+}
+
+/* Holds a tab's left edge at x while it's dragged (nil: lets go of it). It's drawn over the others. */
+- (void)hold:(NSWindow *)tab at:(CGFloat)x
+{
+    if (tab && _held != tab)
+        for (FinchTabButton *b in _tabs)
+            if (b->_tab == tab)
+                [self addSubview:b positioned:NSWindowAbove relativeTo:nil];
+    _held = tab;
+    _heldAt = x;
+    [self setNeedsLayout:YES];
+    [self layoutSubtreeIfNeeded];
+    [self setNeedsDisplay:YES];
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -538,6 +620,104 @@ enum { WIDEST = 220, NARROWEST = 48, MORE = 28 };
 - (NSString *)accessibilityLabel { return @"Tabs"; }
 
 @end
+
+/* The row of a window on screen, in the screen's coordinates; empty without one. */
+static NSRect
+row_on_screen(NSWindow *w)
+{
+    FinchTabBar *bar = objc_getAssociatedObject(w, &bar_key);
+    return bar && [bar window] == w ? [w convertRectToScreen:[bar convertRect:[bar bounds] toView:nil]] : NSZeroRect;
+}
+
+/* The window whose row a tab held at a point would join: the frontmost there, if it's of the same kind. */
+static NSWindow *
+row_at(NSPoint p, NSWindow *tab)
+{
+    for (NSWindow *w in [NSApp orderedWindows]) {
+        if (w == tab || ![w isVisible] || [w ignoresMouseEvents] || !NSPointInRect(p, [w frame]))
+            continue;
+        return FinchWindowCanJoin(w, tab) && NSPointInRect(p, row_on_screen(w)) ? w : nil;
+    }
+    return nil;
+}
+
+/* From the press on a tab until the button is let go. In its row a tab moves among the others; pulled away from the
+   row it's a window of its own, under the pointer; over another window's row it's a tab there. Escape puts it back.
+   hold: how far into the tab it's held. */
+static void
+drag_tab(NSWindow *tab, NSEvent *down, CGFloat hold)
+{
+    enum { SLACK = 4, AWAY = 20 };
+    [[tab retain] autorelease];
+    NSWindowTabGroup *home = [[[tab tabGroup] retain] autorelease];
+    NSWindow *beside = nil; /* (one of those it's with now, to put it back to) */
+    NSUInteger place = [[home windows] indexOfObject:tab];
+    for (NSWindow *w in [home windows])
+        if (w != tab)
+            beside = w;
+    NSRect frame = [tab frame];
+    NSPoint start = FinchEventScreenLocation(down);
+    BOOL moving = NO, apart = [[tab tabbedWindows] count] < 2;
+    NSPoint grip = NSMakePoint(start.x - NSMinX(frame), NSMaxY(frame) - start.y);
+    for (;;) {
+        NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp | NSEventMaskKeyDown
+                                        untilDate:[NSDate distantFuture] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        if (!e || [e type] == NSEventTypeLeftMouseUp)
+            break;
+        if ([e type] == NSEventTypeKeyDown) {
+            if (![[e charactersIgnoringModifiers] isEqualToString:@"\x1b"])
+                continue;
+            [(FinchTabBar *)objc_getAssociatedObject(tab, &bar_key) hold:nil at:0];
+            if (beside && ![[home windows] containsObject:tab]) {
+                [beside addTabbedWindow:tab ordered:NSWindowAbove];
+                [tab makeKeyWindow];
+            }
+            if (beside)
+                [home _finchMove:tab toIndex:place];
+            else
+                [tab setFrameOrigin:frame.origin];
+            moving = NO;
+            break;
+        }
+        NSPoint p = FinchEventScreenLocation(e);
+        if (!moving && hypot(p.x - start.x, p.y - start.y) < SLACK)
+            continue;
+        moving = YES;
+        if (!apart) {
+            NSRect row = row_on_screen(tab);
+            if (NSPointInRect(p, NSInsetRect(row, -AWAY, -AWAY))) {
+                FinchTabBar *bar = objc_getAssociatedObject(tab, &bar_key);
+                CGFloat x = p.x - NSMinX(row) - hold, w = MAX(1, [bar tabWidth]);
+                NSInteger to = (NSInteger)floor((x + w / 2) / w), n = (NSInteger)[[[tab tabGroup] windows] count];
+                [[tab tabGroup] _finchMove:tab toIndex:(NSUInteger)MAX(0, MIN(to, n - 1))];
+                [bar hold:tab at:x];
+                continue;
+            }
+            [(FinchTabBar *)objc_getAssociatedObject(tab, &bar_key) hold:nil at:0];
+            [[tab tabGroup] removeWindow:tab];
+            apart = YES;
+            /* it hangs from its title, where the pointer has it */
+            grip = NSMakePoint(MIN(p.x - NSMinX(row), NSWidth(frame) - 12), 14);
+            [tab setFrameOrigin:NSMakePoint(p.x - grip.x, p.y + grip.y - NSHeight([tab frame]))];
+            [tab makeKeyAndOrderFront:nil];
+        }
+        NSWindow *into = row_at(p, tab);
+        if (into) {
+            FinchTabBar *bar = objc_getAssociatedObject(into, &bar_key);
+            CGFloat w = MAX(1, MIN((CGFloat)WIDEST, floor([bar room] / ([[[into tabGroup] windows] count] + 1))));
+            hold = w / 2;
+            [[[into tabGroup] windows].lastObject addTabbedWindow:tab ordered:NSWindowAbove];
+            [tab makeKeyWindow];
+            CGFloat x = p.x - NSMinX(row_on_screen(tab)) - hold;
+            [[tab tabGroup] _finchMove:tab toIndex:(NSUInteger)MAX(0, MIN(floor((x + hold) / w), (CGFloat)[[[tab tabGroup] windows] count] - 1))];
+            [(FinchTabBar *)objc_getAssociatedObject(tab, &bar_key) hold:tab at:x];
+            apart = NO;
+            continue;
+        }
+        [tab setFrameOrigin:NSMakePoint(p.x - grip.x, p.y + grip.y - NSHeight([tab frame]))];
+    }
+    [(FinchTabBar *)objc_getAssociatedObject(tab, &bar_key) hold:nil at:0];
+}
 
 NSView *
 FinchWindowTabBar(NSWindow *window)

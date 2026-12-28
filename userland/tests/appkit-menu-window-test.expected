@@ -22,7 +22,7 @@ submenu opened right of the menu 1
   Recent still highlighted (80,117): 41 112 240
 submenu: willOpen File; didClose File; docA: from Doc A in Recent
 drag to Paste: pasteIt: from Paste
-Window menu: Minimize, ---, Main (on)
+Window menu: Minimize, ---, Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows, Show Tab Bar, ---, Main (on)
 switch to Window: willOpen File; didClose File
 cmd-n cmd-q cmd-x: newDoc: from New; quitIt: from Quit Menus
 context menu:

@@ -1364,15 +1364,16 @@ resolve_target(NSApplication *self, SEL action, id target)
     FinchMenuBarUpdate();  /* redraws the menu bar, once launched (FinchMenuWindow.m) */
 }
 - (NSMenu *)windowsMenu { return _windowsMenu; }
-- (void)setWindowsMenu:(NSMenu *)menu { [_windowsMenu autorelease]; _windowsMenu = [menu retain]; }
+- (void)setWindowsMenu:(NSMenu *)menu
+{
+    [_windowsMenu autorelease];
+    _windowsMenu = [menu retain];
+    FinchWindowsMenuChanged();
+}
 - (NSMenu *)servicesMenu { return _servicesMenu; }
 - (void)setServicesMenu:(NSMenu *)menu { [_servicesMenu autorelease]; _servicesMenu = [menu retain]; }
 - (NSMenu *)helpMenu { return _helpMenu; }
 - (void)setHelpMenu:(NSMenu *)menu { [_helpMenu autorelease]; _helpMenu = [menu retain]; }
-- (void)addWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename {}
-- (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename {}
-- (void)removeWindowsItem:(NSWindow *)win {}
-- (void)updateWindowsItem:(NSWindow *)win {}
 /* One the app set, or its bundle's. */
 - (NSImage *)applicationIconImage
 {

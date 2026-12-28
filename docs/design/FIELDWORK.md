@@ -284,7 +284,9 @@ on the desktop, and can't be quit; from the Rail, where it's first, it opens a w
   Volumes aren't on it: they are among the places.
 - **Tabs** are a row under the title bar, in every app: cards of one width, the one that is shown joined to
   what is below it, with the accent on its top edge. A plus after them makes another. Command-T,
-  Control-Tab and Command-W are as on macOS. A window with one folder has no row.
+  Control-Tab and Command-W are as on macOS. A window with one folder has no row. A tab is dragged along the row, the
+  others making way; pulled out of it, it's a window at once, under the pointer; over another window's row it's
+  a tab there. Escape puts it back.
 - **Go to Folder** (Shift-Command-G) takes a path from `/`, `~` or the folder shown. Tab completes it, and
   the folders it could go on to are listed as one types. A path to a file selects the file.
 - **Places** are Home and the usual folders in it, Applications, the volumes, and the Trash. What is
@@ -508,8 +510,7 @@ without touching the compatibility stack.
 - 2026-12-28: Files has tabs, tags and Go to Folder, chooses the default app, answers to Finder's name and
   clears away what a killed copy left (`filemanager-test`). For it AppKit draws a window's tabs, in every app
   that has them; menus go to an item whose title is typed; key equivalents with Control and no Command work.
-  Open: dragging tabs to another place or window; a menu's own tab commands, which macOS adds to every app's
-  Window menu; colours for tags of one's own; Finder's scripting
+  Open: colours for tags of one's own; Finder's scripting
   dictionary beyond `activate`, `open` and `reveal`.
 - 2026-12-28: Files shows the desktop's items, ejects volumes, has a Trash per volume, undoes tags and has them among
   the places (`files-desktop-test`, with a volume of the test's own). For it Foundation knows each volume's Trash and unmounts

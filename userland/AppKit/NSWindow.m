@@ -137,6 +137,10 @@ static CFMutableArrayRef all_windows;  /* not retaining; in creation order */
 
 #pragma mark - The frame view
 
+@interface NSWindow (FinchTabItems)
+- (int)_finchValidatesTabItem:(id<NSValidatedUserInterfaceItem>)item; /* NSWindowsMenu.m */
+@end
+
 @interface NSView (FinchKeyViews)
 - (void)_finchAddKeyViewsTo:(NSMutableArray<NSView *> *)views; /* NSView.m */
 @end
@@ -1384,6 +1388,7 @@ check_chrome(NSWindow *w, NSRect *last)
         [[_toolbar _finchView] setNeedsLayout:YES];
     [_toolbar _finchChanged];
     FinchWindowTabTitleChanged(self);
+    FinchWindowsMenuForget(self);
 }
 
 /* What a unified toolbar shows of the title, after the items that navigate; nil: nothing. */
@@ -1570,7 +1575,11 @@ check_chrome(NSWindow *w, NSRect *last)
 - (BOOL)isOneShot { return _w.oneShot; }
 - (void)setOneShot:(BOOL)flag { _w.oneShot = flag; }
 - (BOOL)isExcludedFromWindowsMenu { return _w.excluded; }
-- (void)setExcludedFromWindowsMenu:(BOOL)flag { _w.excluded = flag; }
+- (void)setExcludedFromWindowsMenu:(BOOL)flag
+{
+    _w.excluded = flag;
+    FinchWindowsMenuChanged();
+}
 - (BOOL)hidesOnDeactivate { return _w.hidesOnDeactivate; }
 - (void)setHidesOnDeactivate:(BOOL)flag { _w.hidesOnDeactivate = flag; }
 - (BOOL)canHide { return _w.canHide; }
@@ -1607,9 +1616,16 @@ check_chrome(NSWindow *w, NSRect *last)
 - (void)setAnimationBehavior:(NSWindowAnimationBehavior)b {}
 - (NSWindowTabbingMode)tabbingMode { return _tabbingMode; }
 - (void)setTabbingMode:(NSWindowTabbingMode)mode { _tabbingMode = mode; }
-+ (BOOL)allowsAutomaticWindowTabbing { return NO; }
-+ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag {}
-+ (NSWindowUserTabbingPreference)userTabbingPreference { return NSWindowUserTabbingPreferenceManual; }
+static BOOL no_automatic_tabs;
++ (BOOL)allowsAutomaticWindowTabbing { return !no_automatic_tabs; }
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag { no_automatic_tabs = !flag; }
++ (NSWindowUserTabbingPreference)userTabbingPreference
+{
+    NSString *mode = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleWindowTabbingMode"];
+    return [mode isEqualToString:@"always"]   ? NSWindowUserTabbingPreferenceAlways
+           : [mode isEqualToString:@"manual"] ? NSWindowUserTabbingPreferenceManual
+                                              : NSWindowUserTabbingPreferenceInFullScreen;
+}
 - (NSWindowSharingType)sharingType { return _sharingType; }
 - (void)setSharingType:(NSWindowSharingType)type
 {
@@ -2217,11 +2233,13 @@ check_chrome(NSWindow *w, NSRect *last)
         if (wasKey)
             pass_key_on(self);
         FinchApplicationWindowOrderedOut(self);
+        FinchWindowsMenuChanged();
         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidOrderOffScreenNotification object:self];
         [self _finchOcclusionMayHaveChanged];
         return;
     }
     FinchWindowTabWillOrderIn(self);
+    FinchWindowsMenuChanged();
     if (![self _finchServerWindow]) {
         _w.visible = YES;  /* no window server: keep the state, for tests */
         [self _finchFindKeyViews];
@@ -2892,6 +2910,9 @@ static const void *kIdentifier = &kIdentifier, *kRestoration = &kRestoration;
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     SEL a = [item action];
+    int tab = [self _finchValidatesTabItem:item];
+    if (tab >= 0)
+        return tab;
     if (a == @selector(performClose:))
         return [self styleMask] & NSWindowStyleMaskClosable ? YES : [self _finchHasCloseTarget];
     if (a == @selector(performMiniaturize:))

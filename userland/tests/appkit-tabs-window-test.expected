@@ -1,0 +1,48 @@
+-- before any window
+  File: Open (off), Close (off),
+  View: Zoom In (off),
+  Window: Minimize (off),
+-- three windows
+  File: Open (off), Close,
+  View: Show Tab Bar, | Zoom In (off),
+  Window: Minimize (off), | Show Previous Tab (off), Show Next Tab (off), Move Tab to New Window (off), Merge All Windows, | Ash, Birch, *Cedar,
+-- tabs
+three of four are tabs: [Cedar 420,252] [Birch Ash *Dogwood key 60,522]
+the menus
+  File: Open (off), Close Window, Close Tab, /Close Other Tabs,
+  View: Hide Tab Bar (off), | Zoom In (off),
+  Window: Minimize (off), | Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows, | Ash, Birch, Cedar, *Dogwood,
+Control-Tab: [*Birch Ash Dogwood key 60,522] [Cedar 420,252]
+Control-Shift-Tab: [Cedar 420,252] [Birch Ash *Dogwood key 60,522]
+a press chooses: [*Birch Ash Dogwood key 60,522] [Cedar 420,252]
+dragged along the row: [Ash *Birch Dogwood key 60,522] [Cedar 420,252]
+pulled out: [Birch key 105,340] [Cedar 420,252] [Ash *Dogwood 60,522]
+let go: [Birch key 105,340] [Cedar 420,252] [Ash *Dogwood 60,522]
+over another window's row: [*Birch Ash Dogwood key 60,522] [Cedar 420,252]
+pulled out: [*Ash Dogwood 60,522] [Birch key 105,370] [Cedar 420,252]
+Escape puts it back: [*Birch Ash Dogwood key 60,522] [Cedar 420,252]
+-- commands
+Move Tab to New Window: [*Ash Dogwood 60,522] [Birch key 89,493] [Cedar 420,252]
+Merge All Windows: [*Birch Ash Dogwood Cedar key 89,493]
+the menus
+  File: Open (off), Close Window, Close Tab, /Close Other Tabs,
+  View: Hide Tab Bar (off), | Zoom In (off),
+  Window: Minimize (off), | Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows (off), | Ash, *Birch, Cedar, Dogwood,
+Command-W closes a tab: [*Ash Dogwood Cedar key 89,493]
+with Option the others: [Ash key 89,493]
+the menus
+  File: Open (off), Close Window,
+  View: Show Tab Bar, | Zoom In (off),
+  Window: Minimize (off), | Show Previous Tab (off), Show Next Tab (off), Move Tab to New Window (off), Merge All Windows (off), | *Ash,
+tabs again: [*Cedar Ash key 89,493]
+with Shift all of them:
+-- by themselves
+one that prefers it, beside the main window: [Elm 60,492] [Fir *Ginkgo 300,232] [Hazel key 300,232]
+not when the app has turned it off: [Ivy key 300,232]
+-- the Window menu's own calls
+the list: Elm, Fir, Ginkgo, Hazel, Ivy,
+a file's name: Elder.txt, Fir, Ginkgo, Hazel,
+changed: Fir, Ginkgo, Hazel, Zelkova,
+removed: Fir, Ginkgo, Hazel,
+updated: Elm, Fir, Ginkgo, Hazel,
+one that is excluded: Elm, Ginkgo, Hazel,

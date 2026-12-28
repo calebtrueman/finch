@@ -1057,6 +1057,15 @@ draws (`userland/tests/app-test.c`).
 - 2026-12-28: `NSWorkspace`'s centre tells of volumes that mount, unmount, will unmount and are renamed, and
   `unmountAndEjectDeviceAtPath:` / `AtURL:error:` work, with macOS's notes and errors (compared on a disk image).
   Quick Look's panel has its keys (Space, Escape, arrows) also when its preview could take the keyboard.
+- 2026-12-28: tabs are dragged: along their row, out into a window, into another window's row; Escape puts one back.
+  A window that prefers tabs, or any when `AppleWindowTabbingMode` is "always" (in full screen by default), opens
+  as a tab of the main window's kind. `NSWindowsMenu.m` puts into an app's menus what macOS does: the windows, by title, in the
+  Window menu; the tabs' commands there and Show Tab Bar in View, once a window can have tabs; Close Tab, Close Window
+  and Close Other Tabs while the key window has some. It leaves out what the app has itself. `addWindowsItem:title:filename:` and
+  the calls beside it work. Choosing a tab no longer gives the keyboard to another window. Open: Show
+  All Tabs and the overview; tabs' accessory views; the marks for edited and minimized windows in the list; Minimize
+  All, Zoom All and the window placement items macOS adds. Unlike macOS, the tabs' commands are always before the list of windows.
+  Tests: `finch-appkit-tabs-window-test`.
 
 ## 2026-12-28: the title bar
 

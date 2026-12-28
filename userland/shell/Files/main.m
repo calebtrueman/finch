@@ -97,7 +97,7 @@ key(unichar c)
     item(m, @"Sort By", nil, @"", 0).submenu = sort;
     item(m, @"Hidden Files", @selector(toggleHidden:), @">", shift);
     [m addItem:NSMenuItem.separatorItem];
-    item(m, @"Tab Bar", @selector(toggleTabBar:), @"t", shift);
+    item(m, @"Show Tab Bar", @selector(toggleTabBar:), @"t", shift); /* (AppKit adds the tabs' other commands) */
 
     m = menu(bar, @"Go");
     item(m, @"Back", @selector(goBack:), @"[", 0);
@@ -119,11 +119,6 @@ key(unichar c)
     m = menu(bar, @"Window");
     item(m, @"Minimize", @selector(performMiniaturize:), @"m", 0);
     item(m, @"Zoom", @selector(performZoom:), @"", 0);
-    [m addItem:NSMenuItem.separatorItem];
-    item(m, @"Previous Tab", @selector(selectPreviousTab:), @"\t", 0).keyEquivalentModifierMask = control | shift;
-    item(m, @"Next Tab", @selector(selectNextTab:), @"\t", 0).keyEquivalentModifierMask = control;
-    item(m, @"Move Tab to New Window", @selector(moveTabToNewWindow:), @"", 0);
-    item(m, @"Merge All Windows", @selector(mergeAllWindows:), @"", 0);
     [m addItem:NSMenuItem.separatorItem];
     item(m, @"Bring All to Front", @selector(arrangeInFront:), @"", 0);
     NSApp.windowsMenu = m;
