@@ -1387,6 +1387,13 @@ $(OUT)/finch-cups-test: cups-test.c
 	$(CC) $(CFLAGS) $< -lcups -o $@
 	codesign -f -s - -i org.finch.test.cups-test $@
 
+# AppExtension.main() in processes that launchd starts, for an app's connections.
+all: $(OUT)/finch-extension-main-test
+$(OUT)/apps/FinchExtensionTest.app/Contents/MacOS/finch-extension-main-test: extension-main-test.swift extension-main-service.swift extension-main-launcher.c apps/FinchExtensionTest/build.sh
+	apps/FinchExtensionTest/build.sh "$(abspath $(OUT)/apps/FinchExtensionTest.app)"
+$(OUT)/finch-extension-main-test: app-exec.c $(OUT)/apps/FinchExtensionTest.app/Contents/MacOS/finch-extension-main-test
+	$(CC) $(CFLAGS) -DAPP='"FinchExtensionTest.app/Contents/MacOS/finch-extension-main-test"' -o $@ $<
+
 all: $(OUT)/finch-nsxpc-test $(OUT)/finch-xpc-multi-test
 $(OUT)/finch-nsxpc-test: app-exec.c $(NSXPC_APP)/Contents/MacOS/finch-nsxpc-test
 	$(CC) $(CFLAGS) -DAPP='"FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test"' -o $@ $<

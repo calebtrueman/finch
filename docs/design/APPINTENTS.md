@@ -57,8 +57,9 @@ What needs a service Finch doesn't have:
 
 - Extensions are never started: Finch has no register of them. ExtensionFoundation has the
   extension's side (`AppExtension` and its `main()`, configurations, extension points), and not the
-  host's (`AppExtensionPoint.Monitor`, `AppExtensionIdentity`, `AppExtensionProcess`). `main()` is
-  written to the interface and has only been built.
+  host's (`AppExtensionPoint.Monitor`, `AppExtensionIdentity`, `AppExtensionProcess`). `main()`
+  serves the connections and sessions of a process that launchd started for them
+  (extension-main-test, whose XPC services become the extensions).
 - `EntityIdentifier(activityIdentifier:)`: it needs the app's entity types by name.
 - Dates within a sentence: the date resolvers read text that is a date and nothing else, until
   Finch's data detector knows dates.

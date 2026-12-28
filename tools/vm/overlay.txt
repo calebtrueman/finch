@@ -245,6 +245,17 @@ build/userland/apps/FinchXPCTest.app/Contents/MacOS/finch-nsxpc-test /Applicatio
 build/userland/apps/FinchXPCTest.app/Contents/Info.plist /Applications/FinchXPCTest.app/Contents/Info.plist
 build/userland/apps/FinchXPCTest.app/Contents/XPCServices/org.finch.test.nsxpc.xpc/Contents/MacOS/org.finch.test.nsxpc /Applications/FinchXPCTest.app/Contents/XPCServices/org.finch.test.nsxpc.xpc/Contents/MacOS/org.finch.test.nsxpc
 build/userland/apps/FinchXPCTest.app/Contents/XPCServices/org.finch.test.nsxpc.xpc/Contents/Info.plist /Applications/FinchXPCTest.app/Contents/XPCServices/org.finch.test.nsxpc.xpc/Contents/Info.plist
+build/userland/finch-extension-main-test /usr/local/bin/finch-extension-main-test
+build/userland/apps/FinchExtensionTest.app/Contents/Info.plist /Applications/FinchExtensionTest.app/Contents/Info.plist
+build/userland/apps/FinchExtensionTest.app/Contents/MacOS/finch-extension-main-test /Applications/FinchExtensionTest.app/Contents/MacOS/finch-extension-main-test
+build/userland/apps/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.connections.xpc/Contents/Info.plist /Applications/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.connections.xpc/Contents/Info.plist
+build/userland/apps/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.connections.xpc/Contents/MacOS/org.finch.test.extension.connections /Applications/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.connections.xpc/Contents/MacOS/org.finch.test.extension.connections
+build/userland/apps/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.connections.appex/Contents/Info.plist /Applications/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.connections.appex/Contents/Info.plist
+build/userland/apps/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.connections.appex/Contents/MacOS/org.finch.test.extension.connections /Applications/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.connections.appex/Contents/MacOS/org.finch.test.extension.connections
+build/userland/apps/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.sessions.xpc/Contents/Info.plist /Applications/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.sessions.xpc/Contents/Info.plist
+build/userland/apps/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.sessions.xpc/Contents/MacOS/org.finch.test.extension.sessions /Applications/FinchExtensionTest.app/Contents/XPCServices/org.finch.test.extension.sessions.xpc/Contents/MacOS/org.finch.test.extension.sessions
+build/userland/apps/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.sessions.appex/Contents/Info.plist /Applications/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.sessions.appex/Contents/Info.plist
+build/userland/apps/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.sessions.appex/Contents/MacOS/org.finch.test.extension.sessions /Applications/FinchExtensionTest.app/Contents/Extensions/org.finch.test.extension.sessions.appex/Contents/MacOS/org.finch.test.extension.sessions
 build/userland/finch-nsxpc-test /usr/local/bin/finch-nsxpc-test
 build/userland/finch-xpc-multi-test /usr/local/bin/finch-xpc-multi-test
 build/userland/apps/FinchXPCMulti.app/Contents/MacOS/FinchXPCMulti /Applications/FinchXPCMulti.app/Contents/MacOS/FinchXPCMulti

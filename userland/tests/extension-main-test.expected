@@ -1,0 +1,4 @@
+connections: made on the main thread: true, in org.finch.test.extension.connections.appex, with the test's framework, first!
+connections: made on the main thread: true, in org.finch.test.extension.connections.appex, with the test's framework, second!
+sessions: made on the main thread: true, in org.finch.test.extension.sessions.appex, with the test's framework, third!
+sessions: made on the main thread: true, in org.finch.test.extension.sessions.appex, with the test's framework, fourth!
