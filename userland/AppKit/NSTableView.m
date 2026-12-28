@@ -62,6 +62,7 @@ typedef struct {
 
 @interface NSTableView (FinchDraggingStart)
 - (BOOL)_finchMaybeBeginDragWithEvent:(NSEvent *)event pressedRow:(NSInteger)row start:(NSPoint)start;
+- (BOOL)_finchWritesRows;
 @end
 
 @implementation NSTableView {
@@ -2285,7 +2286,11 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     NSIndexSet *base = [[_selRows copy] autorelease];
     NSEventModifierFlags mods = [event modifierFlags];
     NSInteger anchor = [self selectedRow];
-    NSIndexSet *proposed = [self _finchSelectionForClickAt:row modifiers:mods anchor:anchor base:base];
+    /* a plain click on one of several selected rows may begin a drag of them all: only when the
+       button goes up without one does it select that row alone */
+    BOOL waits = row >= 0 && [base count] > 1 && [base containsIndex:row] && [self _finchWritesRows] &&
+                 !(mods & (NSEventModifierFlagCommand | NSEventModifierFlagShift));
+    NSIndexSet *proposed = waits ? base : [self _finchSelectionForClickAt:row modifiers:mods anchor:anchor base:base];
     proposed = [self _finchProposedSelection:proposed];
     [self _finchSetSelectedRows:proposed anchor:row >= 0 && [proposed containsIndex:row] ? row : [self selectedRow]
                          notify:NO];
@@ -2296,8 +2301,11 @@ shift_for_remove(NSIndexSet *set, NSIndexSet *removed)
     /* drag to extend */
     for (;;) {
         NSEvent *e = [w nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged];
-        if (!e || [e type] == NSEventTypeLeftMouseUp)
+        if (!e || [e type] == NSEventTypeLeftMouseUp) {
+            if (e && waits)
+                [self _finchSetSelectedRows:[self _finchProposedSelection:[NSIndexSet indexSetWithIndex:row]] anchor:row notify:NO];
             break;
+        }
         /* a drag of the rows, when they can be dragged (NSTableViewDragging.m) */
         if ([self _finchMaybeBeginDragWithEvent:e pressedRow:row start:p])
             return;

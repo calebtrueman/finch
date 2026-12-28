@@ -37,6 +37,11 @@ static char press_key, local_mask_key, external_mask_key, drag_paths_key, drop_p
 @end
 
 /* (mouseDown: notes where a drag would start from) */
+@interface NSCollectionView (FinchSelecting) /* NSCollectionView.m */
+- (void)_finchBandTo:(NSEvent *)event;
+- (void)_finchForgetPress;
+@end
+
 void
 FinchCollectionViewNoteMouseDown(NSCollectionView *cv, NSEvent *event)
 {
@@ -102,13 +107,16 @@ indexes_of(NSSet<NSIndexPath *> *paths)
 - (void)mouseDragged:(NSEvent *)event
 {
     NSArray *press = objc_getAssociatedObject(self, &press_key);
-    if (!press)
+    if (!press) {
+        [self _finchBandTo:event];
         return;
+    }
     NSIndexPath *hit = press[0];
     NSPoint start = [press[1] pointValue], p = [self convertPoint:[event locationInWindow] fromView:nil];
     if (hypot(p.x - start.x, p.y - start.y) < 4)
         return;
     objc_setAssociatedObject(self, &press_key, nil, OBJC_ASSOCIATION_RETAIN);
+    [self _finchForgetPress];
     id d = [self delegate];
     NSSet *selected = [self selectionIndexPaths];
     NSSet *paths = [selected containsObject:hit] ? selected : [NSSet setWithObject:hit];

@@ -138,7 +138,8 @@ extern void _FinchCoreDragSetCurrent(void *drag, void (*setter)(void *drag, CGIm
             id contents = [c contents];
             NSRect f = NSOffsetRect([c frame], NSMinX([item draggingFrame]) - NSMinX(all), NSMinY([item draggingFrame]) - NSMinY(all));
             if ([contents isKindOfClass:[NSImage class]])
-                [contents drawInRect:f fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.75];
+                [(NSImage *)contents drawInRect:f fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.75
+                      respectFlipped:YES hints:nil];
         }
     [image unlockFocus];
     NSRect inWindow = [_sourceView convertRect:all toView:nil];
@@ -302,6 +303,23 @@ send_drag(uint32_t window, int phase, NSPoint screen, NSDragOperation mask, NSIn
     return NSDragOperationNone;
 }
 
+/* What the source allows with the modifier keys that are down: Option leaves copying, Control linking and
+   Command what the destination does by itself, unless the source wants none of that. */
+- (NSDragOperation)_finchMask:(NSDragOperation)mask withModifiers:(NSEventModifierFlags)flags
+{
+    NSDragOperation keys = (flags & NSEventModifierFlagOption ? NSDragOperationCopy : 0) |
+                           (flags & NSEventModifierFlagControl ? NSDragOperationLink : 0) |
+                           (flags & NSEventModifierFlagCommand ? NSDragOperationGeneric : 0);
+    if (!keys)
+        return mask;
+    if (_legacy) {
+        if ([_source respondsToSelector:@selector(ignoreModifierKeysWhileDragging)] && [_source ignoreModifierKeysWhileDragging])
+            return mask;
+    } else if ([_source respondsToSelector:@selector(ignoreModifierKeysForDraggingSession:)] && [_source ignoreModifierKeysForDraggingSession:self])
+        return mask;
+    return mask & keys;
+}
+
 - (NSDragOperation)_finchSourceMask { return [self _finchSourceMaskLocal:YES]; }
 
 static NSWindow *
@@ -313,6 +331,7 @@ drag_image_window(NSImage *image, NSPoint origin)
     [w setOpaque:NO];
     [w setBackgroundColor:[NSColor clearColor]];
     [w setIgnoresMouseEvents:YES];
+    [w setHasShadow:NO];
     [w setLevel:NSPopUpMenuWindowLevel];
     [w setContentView:[NSImageView imageViewWithImage:image]];
     [w orderFront:nil];
@@ -360,7 +379,7 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
         [types addObjectsFromArray:FinchPasteboardTypeNames(t)];
     id current = nil;
     uint32_t external = 0; /* another app's window the drag is over */
-    NSDragOperation op = NSDragOperationNone;
+    NSDragOperation op = NSDragOperationNone, outside = NSDragOperationNone;
     NSPoint screen = _startScreen;
     BOOL cancelled = NO;
     for (;;) {
@@ -381,7 +400,9 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
             }
             continue;
         }
-        screen = [e window] ? [[e window] convertPointToScreen:[e locationInWindow]] : [NSEvent mouseLocation];
+        mask = [self _finchMask:[self _finchSourceMask] withModifiers:[e modifierFlags]];
+        info->_sourceMask = mask;
+        screen = [e window] && [e type] != NSEventTypeFlagsChanged ? [[e window] convertPointToScreen:[e locationInWindow]] : [NSEvent mouseLocation];
         _location = screen;
         info->_screenLocation = screen;
         if (_newImage) {
@@ -407,7 +428,7 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
             if ([current respondsToSelector:@selector(draggingExited:)])
                 [current draggingExited:info];
             current = nil;
-            NSDragOperation outside = [self _finchSourceMaskLocal:NO];
+            outside = [self _finchMask:[self _finchSourceMaskLocal:NO] withModifiers:[e modifierFlags]];
             if (under != external) {
                 if (external)
                     send_drag(external, FWS_DRAG_EXIT, screen, outside, _sequence);
@@ -444,7 +465,6 @@ set_core_drag_image(void *drag, CGImageRef cg, CGPoint offset)
     }
     BOOL done = NO;
     if (external) {
-        NSDragOperation outside = [self _finchSourceMaskLocal:NO];
         if (!cancelled && op != NSDragOperationNone) {
             op = choose(send_drag(external, FWS_DRAG_DROP, screen, outside, _sequence), outside);
             done = op != NSDragOperationNone;

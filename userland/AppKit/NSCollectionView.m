@@ -107,6 +107,23 @@
 
 #pragma mark - NSCollectionView
 
+/* The rubber band. */
+@interface _FinchBandView : NSView
+@end
+
+@implementation _FinchBandView
+- (BOOL)isOpaque { return NO; }
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect r = NSInsetRect([self bounds], 0.5, 0.5);
+    [[[NSColor controlAccentColor] colorWithAlphaComponent:0.15] setFill];
+    NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
+    [[NSColor controlAccentColor] setStroke];
+    [NSBezierPath strokeRect:r];
+}
+@end
+
 @implementation NSCollectionView {
     NSCollectionViewLayout *_layout;
     id _dataSource, _delegate, _prefetch; /* not retained */
@@ -126,6 +143,11 @@
     NSMutableArray *_legacyItems;    /* items for the content, in order */
     NSView *_observedClip;
     BOOL _selectable, _multiple, _empty, _laying, _firstResponderOK, _backgroundScrolls;
+    NSIndexPath *_alone;             /* pressed among several selected: selected alone if it isn't dragged */
+    NSIndexPath *_anchor, *_lead;    /* what the arrow keys extend from, and where they are */
+    NSSet *_bandBase;                /* what was selected before a rubber band */
+    NSPoint _bandStart;
+    NSView *_band;
 }
 
 static void
@@ -209,6 +231,11 @@ collection_init(NSCollectionView *self)
     [_reuse release];
     [_counts release];
     [_legacyItems release];
+    [_alone release];
+    [_anchor release];
+    [_lead release];
+    [_bandBase release];
+    [_band release];
     [super dealloc];
 }
 
@@ -964,20 +991,69 @@ show_selection(NSCollectionView *self)
         return;
     }
     BOOL toggle = _multiple && ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagShift));
-    NSMutableSet *gone = [NSMutableSet set], *add = [NSMutableSet set];
-    if (!toggle) {
-        [gone unionSet:_selection];
-        if (hit)
-            [gone removeObject:hit];
-        if (!hit && !_empty)
-            [gone removeAllObjects];
+    [self _finchForgetPress];
+    if (!hit && _multiple) {
+        _bandBase = toggle ? [_selection copy] : [[NSSet alloc] init];
+        _bandStart = p;
     }
-    if (hit) {
-        if (toggle && [_selection containsObject:hit])
-            [gone addObject:hit];
-        else if (![_selection containsObject:hit])
-            [add addObject:hit];
+    if (hit && !toggle && [_selection count] > 1 && [_selection containsObject:hit]) {
+        _alone = [hit retain]; /* (it may be the beginning of a drag of them all) */
+        return;
     }
+    NSMutableSet *to = [[_selection mutableCopy] autorelease];
+    if (!hit) {
+        if (!toggle && _empty)
+            [to removeAllObjects];
+    } else if (toggle && [to containsObject:hit]) {
+        [to removeObject:hit];
+    } else {
+        if (!toggle)
+            [to removeAllObjects];
+        [to addObject:hit];
+    }
+    [self _finchChangeSelection:to];
+    if (hit)
+        [self _finchAnchor:hit lead:hit];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    NSIndexPath *alone = [[_alone retain] autorelease];
+    [self _finchForgetPress];
+    if (alone) {
+        [self _finchChangeSelection:[NSSet setWithObject:alone]];
+        [self _finchAnchor:alone lead:alone];
+    }
+    [super mouseUp:event];
+}
+
+- (void)_finchForgetPress
+{
+    [_alone release];
+    _alone = nil;
+    [_bandBase release];
+    _bandBase = nil;
+    [_band removeFromSuperview];
+    [_band release];
+    _band = nil;
+}
+
+- (void)_finchAnchor:(NSIndexPath *)anchor lead:(NSIndexPath *)lead
+{
+    [anchor retain];
+    [lead retain];
+    [_anchor release];
+    [_lead release];
+    _anchor = anchor;
+    _lead = lead;
+}
+
+/* As the user changes the selection: the delegate may say no, and hears of it. */
+- (void)_finchChangeSelection:(NSSet<NSIndexPath *> *)to
+{
+    NSMutableSet *gone = [[_selection mutableCopy] autorelease], *add = [[to mutableCopy] autorelease];
+    [gone minusSet:to];
+    [add minusSet:_selection];
     if ([gone count] && [_delegate respondsToSelector:@selector(collectionView:shouldDeselectItemsAtIndexPaths:)])
         gone = [[[_delegate collectionView:self shouldDeselectItemsAtIndexPaths:gone] mutableCopy] autorelease];
     if ([add count] && [_delegate respondsToSelector:@selector(collectionView:shouldSelectItemsAtIndexPaths:)])
@@ -993,6 +1069,113 @@ show_selection(NSCollectionView *self)
             [_delegate collectionView:self didSelectItemsAtIndexPaths:add];
     }
 }
+
+/* A drag that begins beside the items selects what it goes round. */
+- (void)_finchBandTo:(NSEvent *)event
+{
+    if (!_bandBase)
+        return;
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    if (!_band) {
+        if (hypot(p.x - _bandStart.x, p.y - _bandStart.y) < 4)
+            return;
+        _band = [[_FinchBandView alloc] initWithFrame:NSZeroRect];
+        [self addSubview:_band];
+    }
+    [self autoscroll:event];
+    NSRect r = NSMakeRect(MIN(p.x, _bandStart.x), MIN(p.y, _bandStart.y), fabs(p.x - _bandStart.x), fabs(p.y - _bandStart.y));
+    r = NSIntersectionRect(r, [self bounds]);
+    [_band setFrame:r];
+    NSMutableSet *to = [[_bandBase mutableCopy] autorelease];
+    for (NSCollectionViewLayoutAttributes *a in [_layout layoutAttributesForElementsInRect:r])
+        if ([a representedElementCategory] == NSCollectionElementCategoryItem && NSIntersectsRect([a frame], r))
+            [to addObject:[a indexPath]];
+    if (![to isEqualToSet:_selection])
+        [self _finchChangeSelection:to];
+}
+
+#pragma mark Keys
+
+- (void)keyDown:(NSEvent *)event
+{
+    if (!_selectable || [self _finchLegacy]) {
+        [super keyDown:event];
+        return;
+    }
+    [self interpretKeyEvents:@[ event ]];
+}
+
+static NSArray<NSIndexPath *> *
+paths_in_order(NSCollectionView *self)
+{
+    return [[[self _finchAllPaths] allObjects] sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* The item beside one: the next or the one before; or the nearest across in the closest row above or below. */
+- (NSIndexPath *)_finchItemFrom:(NSIndexPath *)from across:(NSInteger)across down:(NSInteger)down
+{
+    NSArray<NSIndexPath *> *all = paths_in_order(self);
+    if (!from || ![all containsObject:from])
+        return across + down > 0 ? [all firstObject] : [all lastObject];
+    if (across) {
+        NSInteger i = (NSInteger)[all indexOfObject:from] + across;
+        return i < 0 || i >= (NSInteger)[all count] ? nil : all[i];
+    }
+    NSRect f = [[self layoutAttributesForItemAtIndexPath:from] frame];
+    NSIndexPath *best = nil;
+    CGFloat row = 0, off = 0;
+    for (NSIndexPath *p in all) {
+        NSRect g = [[self layoutAttributesForItemAtIndexPath:p] frame];
+        CGFloat away = (NSMidY(g) - NSMidY(f)) * down, aside = fabs(NSMidX(g) - NSMidX(f));
+        if (down > 0 ? NSMinY(g) < NSMaxY(f) - 1 : NSMaxY(g) > NSMinY(f) + 1)
+            continue; /* the same row, or the other way */
+        if (!best || away < row - 1 || (away < row + 1 && aside < off)) {
+            best = p;
+            row = away;
+            off = aside;
+        }
+    }
+    return best;
+}
+
+- (void)_finchGo:(NSIndexPath *)to extend:(BOOL)extend
+{
+    if (!to || !_selectable)
+        return;
+    NSMutableSet *selection = [NSMutableSet setWithObject:to];
+    NSArray *all = paths_in_order(self);
+    if (extend && _multiple && _anchor && [all containsObject:_anchor]) {
+        NSUInteger a = [all indexOfObject:_anchor], b = [all indexOfObject:to];
+        [selection addObjectsFromArray:[all subarrayWithRange:NSMakeRange(MIN(a, b), MAX(a, b) - MIN(a, b) + 1)]];
+        [self _finchAnchor:_anchor lead:to];
+    } else {
+        [self _finchAnchor:to lead:to];
+    }
+    [self _finchChangeSelection:selection];
+    [self scrollToItemsAtIndexPaths:[NSSet setWithObject:to] scrollPosition:NSCollectionViewScrollPositionNone];
+}
+
+- (void)_finchMoveAcross:(NSInteger)across down:(NSInteger)down extend:(BOOL)extend
+{
+    /* (the app may have changed the selection since) */
+    NSIndexPath *from = _lead && [_selection containsObject:_lead]
+                            ? _lead
+                            : [[[_selection allObjects] sortedArrayUsingSelector:@selector(compare:)] firstObject];
+    if (from != _lead)
+        [self _finchAnchor:from lead:from];
+    [self _finchGo:[self _finchItemFrom:from across:across down:down] extend:extend];
+}
+
+- (void)moveLeft:(id)sender { [self _finchMoveAcross:-1 down:0 extend:NO]; }
+- (void)moveRight:(id)sender { [self _finchMoveAcross:1 down:0 extend:NO]; }
+- (void)moveUp:(id)sender { [self _finchMoveAcross:0 down:-1 extend:NO]; }
+- (void)moveDown:(id)sender { [self _finchMoveAcross:0 down:1 extend:NO]; }
+- (void)moveLeftAndModifySelection:(id)sender { [self _finchMoveAcross:-1 down:0 extend:YES]; }
+- (void)moveRightAndModifySelection:(id)sender { [self _finchMoveAcross:1 down:0 extend:YES]; }
+- (void)moveUpAndModifySelection:(id)sender { [self _finchMoveAcross:0 down:-1 extend:YES]; }
+- (void)moveDownAndModifySelection:(id)sender { [self _finchMoveAcross:0 down:1 extend:YES]; }
+- (void)scrollPageUp:(id)sender { [[self enclosingScrollView] scrollPageUp:sender]; }
+- (void)scrollPageDown:(id)sender { [[self enclosingScrollView] scrollPageDown:sender]; }
 
 #pragma mark The older collection view
 

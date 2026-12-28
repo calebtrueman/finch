@@ -118,12 +118,37 @@ static char drop_row_key, drop_op_key, local_mask_key, external_mask_key, feedba
         [ds tableView:self draggingSession:session endedAtPoint:p operation:op];
 }
 
+/* What is dragged of a row: its first column's cell view, if that's a table's own kind, or else all of it. */
+- (NSTableCellView *)_finchDraggedCellOfRow:(NSInteger)row
+{
+    NSView *v = [[self tableColumns] count] ? [self viewAtColumn:0 row:row makeIfNecessary:NO] : nil;
+    return [v isKindOfClass:[NSTableCellView class]] ? (NSTableCellView *)v : nil;
+}
+
+- (NSRect)_finchDraggedRectOfRow:(NSInteger)row
+{
+    NSTableCellView *cell = [self _finchDraggedCellOfRow:row];
+    return cell ? [self convertRect:[cell bounds] fromView:cell] : [self rectOfRow:row];
+}
+
 /* A row's picture, for its dragging item. */
 - (NSImage *)_finchImageOfRow:(NSInteger)row
 {
-    NSRect r = [self rectOfRow:row];
+    NSRect r = [self _finchDraggedRectOfRow:row];
     if (NSIsEmptyRect(r))
         return nil;
+    NSTableCellView *cell = [self _finchDraggedCellOfRow:row];
+    if (cell) {
+        /* as it is when it isn't selected, as it leaves the selection's colour behind */
+        NSBackgroundStyle style = [cell backgroundStyle];
+        [cell setBackgroundStyle:NSBackgroundStyleNormal];
+        NSBitmapImageRep *rep = [cell bitmapImageRepForCachingDisplayInRect:[cell bounds]];
+        [cell cacheDisplayInRect:[cell bounds] toBitmapImageRep:rep];
+        [cell setBackgroundStyle:style];
+        NSImage *image = [[[NSImage alloc] initWithSize:[cell bounds].size] autorelease];
+        [image addRepresentation:rep];
+        return image;
+    }
     NSBitmapImageRep *rep = [self bitmapImageRepForCachingDisplayInRect:r];
     [self cacheDisplayInRect:r toBitmapImageRep:rep];
     NSImage *image = [[[NSImage alloc] initWithSize:r.size] autorelease];
@@ -157,7 +182,7 @@ static char drop_row_key, drop_op_key, local_mask_key, external_mask_key, feedba
         if (!writer)
             continue;
         NSDraggingItem *item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
-        NSRect frame = [self rectOfRow:(NSInteger)r];
+        NSRect frame = [self _finchDraggedRectOfRow:(NSInteger)r];
         [item setDraggingFrame:frame contents:[self _finchImageOfRow:(NSInteger)r]];
         [items addObject:item];
     }
@@ -263,6 +288,9 @@ static char drop_row_key, drop_op_key, local_mask_key, external_mask_key, feedba
         v->_line = NO;
     } else if (op == NSTableViewDropOn && row >= 0 && row < [self numberOfRows]) {
         v->_mark = [self convertRect:[self rectOfRow:row] toView:v];
+        v->_line = NO;
+    } else if (op == NSTableViewDropOn && row < 0) {
+        v->_mark = [self convertRect:[self visibleRect] toView:v]; /* the whole table */
         v->_line = NO;
     } else {
         NSInteger n = [self numberOfRows];
