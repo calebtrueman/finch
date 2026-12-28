@@ -1356,6 +1356,51 @@ static const struct {
     {kUtilitiesFolderType, "Applications/Utilities", "/Applications/Utilities", "/Applications/Utilities"},
 };
 
+/* Types of folders that programs describe. FSFindFolder finds none of them, as on macOS. */
+struct folder_description {
+    OSType type;
+    struct folder_description *next;
+};
+static struct folder_description *described;
+static pthread_mutex_t described_lock = PTHREAD_MUTEX_INITIALIZER;
+
+OSErr
+RemoveFolderDescriptor(FolderType type)
+{
+    pthread_mutex_lock(&described_lock);
+    struct folder_description **at = &described, *gone;
+    while (*at && (*at)->type != type)
+        at = &(*at)->next;
+    if ((gone = *at))
+        *at = gone->next;
+    pthread_mutex_unlock(&described_lock);
+    free(gone);
+    return noErr;
+}
+
+OSErr
+AddFolderDescriptor(FolderType type, FolderDescFlags flags, FolderClass folderClass, FolderLocation location, OSType badgeSignature,
+                    OSType badgeType, ConstStrFileNameParam name, Boolean replace)
+{
+    (void)flags, (void)folderClass, (void)location, (void)badgeSignature, (void)badgeType, (void)name;
+    if (replace)
+        RemoveFolderDescriptor(type);
+    pthread_mutex_lock(&described_lock);
+    bool known = false;
+    for (size_t i = 0; i < sizeof folders / sizeof *folders; i++)
+        known |= folders[i].type == type && !replace;
+    for (struct folder_description *each = described; each; each = each->next)
+        known |= each->type == type;
+    struct folder_description *added = known ? NULL : calloc(1, sizeof *added);
+    if (added) {
+        added->type = type;
+        added->next = described;
+        described = added;
+    }
+    pthread_mutex_unlock(&described_lock);
+    return known ? duplicateFolderDescErr : noErr;
+}
+
 OSErr
 FSFindFolder(FSVolumeRefNum vRefNum, OSType folderType, Boolean createFolder, FSRef *foundRef)
 {

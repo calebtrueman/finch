@@ -287,44 +287,49 @@ locale_component(CFLocaleRef locale, CFStringRef key)
     return value && CFGetTypeID(value) == CFStringGetTypeID() ? value : NULL;
 }
 
-static Boolean
-locale_component_equal(CFLocaleRef locale, CFStringRef key, CFStringRef wanted)
+enum { kLanguages = 152, kRegions = 109, kNoCode = -128 };
+
+/* A code's language, script and region, as CoreFoundation names the Script Manager's codes. */
+struct locale_code {
+    CFStringRef language, script, region;
+};
+static struct locale_code languages[kLanguages], regions[kRegions];
+
+static struct locale_code
+locale_code_of(LangCode language, RegionCode region)
 {
-    CFStringRef value = locale_component(locale, key);
-    return value && CFStringCompare(value, wanted, kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    struct locale_code code = {0};
+    CFStringRef identifier = CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes(NULL, language, region);
+    CFLocaleRef locale = identifier ? CFLocaleCreate(NULL, identifier) : NULL;
+    if (locale) { /* (kept: these are the tables) */
+        code.language = locale_component(locale, kCFLocaleLanguageCode);
+        code.script = locale_component(locale, kCFLocaleScriptCode);
+        code.region = locale_component(locale, kCFLocaleCountryCode);
+    }
+    if (identifier)
+        CFRelease(identifier);
+    return code;
 }
 
-static LangCode
-locale_language_code(CFStringRef language)
+static void
+locale_make_codes(void *context)
 {
-    for (LangCode code = 0; code <= 151; code++) {
-        CFStringRef identifier = CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes(NULL, code, verUS);
-        CFLocaleRef candidate = identifier ? CFLocaleCreate(NULL, identifier) : NULL;
-        Boolean matches = candidate && locale_component_equal(candidate, kCFLocaleLanguageCode, language);
-        if (candidate) CFRelease(candidate);
-        if (identifier) CFRelease(identifier);
-        if (matches) return code;
-    }
-    return langUnspecified;
+    (void)context;
+    for (LangCode i = 0; i < kLanguages; i++)
+        languages[i] = locale_code_of(i, -1);
+    for (RegionCode i = 0; i < kRegions; i++)
+        if (i != verYugoCroatian) /* (verCroatia since) */
+            regions[i] = locale_code_of(-1, i);
 }
 
-static RegionCode
-locale_region_code(CFStringRef country)
-{
-    for (RegionCode code = 0; code <= 108; code++) {
-        CFStringRef identifier = CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes(NULL, langEnglish, code);
-        CFLocaleRef candidate = identifier ? CFLocaleCreate(NULL, identifier) : NULL;
-        Boolean matches = candidate && locale_component_equal(candidate, kCFLocaleCountryCode, country);
-        if (candidate) CFRelease(candidate);
-        if (identifier) CFRelease(identifier);
-        if (matches) return code;
-    }
-    return -1;
-}
+static bool same(CFStringRef a, CFStringRef b) { return a == b || (a && b && CFEqual(a, b)); }
 
 OSStatus
 LocaleStringToLangAndRegionCodes(const char localeString[], LangCode *language, RegionCode *region)
 {
+    static dispatch_once_t once;
+    if (language) *language = kNoCode;
+    if (region) *region = kNoCode;
     if (!localeString || (!language && !region)) return paramErr;
     CFStringRef string = CFStringCreateWithCString(NULL, localeString, kCFStringEncodingUTF8);
     if (!string) return paramErr;
@@ -334,14 +339,154 @@ LocaleStringToLangAndRegionCodes(const char localeString[], LangCode *language, 
     CFLocaleRef locale = CFLocaleCreate(NULL, identifier);
     CFRelease(identifier);
     if (!locale) return paramErr;
-    if (language) {
-        CFStringRef value = locale_component(locale, kCFLocaleLanguageCode);
-        *language = value ? locale_language_code(value) : langUnspecified;
+    dispatch_once_f(&once, NULL, locale_make_codes);
+    CFStringRef wanted = locale_component(locale, kCFLocaleLanguageCode), script = locale_component(locale, kCFLocaleScriptCode),
+                country = locale_component(locale, kCFLocaleCountryCode);
+    int found = -1, place = -1;
+    if (same(wanted, CFSTR("zh"))) { /* written in one of two ways, wherever it is */
+        bool traditional = script ? same(script, CFSTR("Hant")) : same(country, CFSTR("TW")) || same(country, CFSTR("HK")) || same(country, CFSTR("MO"));
+        found = traditional ? langTradChinese : langSimpChinese;
+        place = traditional ? verTaiwan : verChina;
     }
-    if (region) {
-        CFStringRef value = locale_component(locale, kCFLocaleCountryCode);
-        *region = value ? locale_region_code(value) : -1;
-    }
+    /* The language in its script, or else in any. */
+    for (int i = 0; wanted && i < kLanguages && found < 0; i++)
+        if (languages[i].language && same(languages[i].language, wanted) && same(languages[i].script, script) && !languages[i].region)
+            found = i;
+    for (int i = 0; wanted && i < kLanguages && found < 0; i++)
+        if (languages[i].language && same(languages[i].language, wanted) && !languages[i].region)
+            found = i;
+    if (country && same(wanted, CFSTR("nl")) && same(country, CFSTR("BE")))
+        found = langFlemish;
+    if (found >= 0 && language) *language = (LangCode)found;
+    /* The region with that language, or else the first that has it. */
+    if (country && same(wanted, CFSTR("es")) && (same(country, CFSTR("MX")) || same(country, CFSTR("US"))))
+        country = CFSTR("419");
+    for (int i = 0; found >= 0 && country && i < kRegions && place < 0; i++)
+        if (regions[i].language && same(regions[i].language, wanted) && same(regions[i].region, country))
+            place = i;
+    if (found == langPortuguese && place < 0)
+        place = verBrazil;
+    for (int i = 0; found >= 0 && i < kRegions && place < 0; i++)
+        if (regions[i].language && same(regions[i].language, wanted))
+            place = i;
+    if (place >= 0 && region) *region = (RegionCode)place;
     CFRelease(locale);
+    return found >= 0 ? noErr : paramErr;
+}
+
+/* A locale's language and region, as a locale of the reader's says them: "French (France)". */
+static CFStringRef
+locale_copy_name(LocaleRef locale, CFLocaleRef reader)
+{
+    CFStringRef language = locale_component(locale->value, kCFLocaleLanguageCode), region = locale_component(locale->value, kCFLocaleCountryCode);
+    if (!language)
+        return NULL;
+    CFStringRef identifier = region ? CFStringCreateWithFormat(NULL, NULL, CFSTR("%@_%@"), language, region) : CFRetain(language);
+    CFLocaleRef used = reader ? (CFLocaleRef)CFRetain(reader) : CFLocaleCopyCurrent();
+    CFStringRef name = CFLocaleCopyDisplayNameForPropertyValue(used, kCFLocaleIdentifier, identifier);
+    CFRelease(used);
+    if (name)
+        CFRelease(identifier);
+    return name ?: identifier;
+}
+
+static OSStatus
+locale_give_name(CFStringRef name, UniCharCount room, UniCharCount *length, UniChar out[])
+{
+    if (!name)
+        return paramErr;
+    CFIndex count = CFStringGetLength(name);
+    bool fits = (UniCharCount)count <= room;
+    if (fits)
+        CFStringGetCharacters(name, CFRangeMake(0, count), out);
+    *length = fits ? (UniCharCount)count : 0;
+    CFRelease(name);
+    return fits ? noErr : kLocalesBufferTooSmallErr;
+}
+
+OSStatus
+LocaleGetName(LocaleRef locale, LocaleOperationVariant opVariant, LocaleNameMask nameMask, LocaleRef displayLocale,
+              UniCharCount maxNameLen, UniCharCount *actualNameLen, UniChar displayName[])
+{
+    (void)opVariant, (void)nameMask; /* (macOS gives the whole name for each) */
+    if (!locale || locale->magic != FINCH_LOCALE_MAGIC || !actualNameLen || !displayName)
+        return paramErr;
+    return locale_give_name(locale_copy_name(locale, displayLocale ? displayLocale->value : NULL), maxNameLen, actualNameLen, displayName);
+}
+
+static CFComparisonResult in_order(const void *a, const void *b, void *context) { (void)context; return CFStringCompare(a, b, 0); }
+
+/* The languages that names are known in, in the order of their codes. */
+static CFArrayRef
+locale_readers(void)
+{
+    static CFArrayRef readers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFArrayRef all = CFLocaleCopyAvailableLocaleIdentifiers();
+        CFMutableArrayRef languages = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
+            CFStringRef each = CFArrayGetValueAtIndex(all, i);
+            if (CFStringFind(each, CFSTR("_"), 0).location == kCFNotFound && CFStringFind(each, CFSTR("-"), 0).location == kCFNotFound)
+                CFArrayAppendValue(languages, each);
+        }
+        CFArraySortValues(languages, CFRangeMake(0, CFArrayGetCount(languages)), in_order, NULL);
+        if (all)
+            CFRelease(all);
+        readers = languages;
+    });
+    return readers;
+}
+
+OSStatus
+LocaleCountNames(LocaleRef locale, LocaleOperationVariant opVariant, LocaleNameMask nameMask, ItemCount *nameCount)
+{
+    (void)opVariant, (void)nameMask;
+    if (!locale || locale->magic != FINCH_LOCALE_MAGIC || !nameCount)
+        return paramErr;
+    *nameCount = (ItemCount)CFArrayGetCount(locale_readers());
     return noErr;
+}
+
+OSStatus
+LocaleGetIndName(LocaleRef locale, LocaleOperationVariant opVariant, LocaleNameMask nameMask, ItemCount nameIndex,
+                 UniCharCount maxNameLen, UniCharCount *actualNameLen, UniChar displayName[], LocaleRef *displayLocale)
+{
+    CFArrayRef readers = locale_readers();
+    char identifier[64];
+    LocaleRef reader = NULL;
+    if (nameIndex >= (ItemCount)CFArrayGetCount(readers) ||
+        !locale_copy_cstring(CFArrayGetValueAtIndex(readers, (CFIndex)nameIndex), identifier, sizeof identifier))
+        return paramErr;
+    OSStatus status = LocaleRefFromLocaleString(identifier, &reader);
+    if (!status)
+        status = LocaleGetName(locale, opVariant, nameMask, reader, maxNameLen, actualNameLen, displayName);
+    if (!status && displayLocale)
+        *displayLocale = reader;
+    return status;
+}
+
+/* Operations have no names; macOS finds no resource with them either. */
+OSStatus
+LocaleOperationGetName(LocaleOperationClass opClass, LocaleRef displayLocale, UniCharCount maxNameLen, UniCharCount *actualNameLen, UniChar displayName[])
+{
+    (void)opClass, (void)displayLocale, (void)maxNameLen, (void)actualNameLen, (void)displayName;
+    return resNotFound;
+}
+
+OSStatus
+LocaleOperationCountNames(LocaleOperationClass opClass, ItemCount *nameCount)
+{
+    (void)opClass;
+    if (nameCount)
+        *nameCount = 0;
+    return resNotFound;
+}
+
+OSStatus
+LocaleOperationGetIndName(LocaleOperationClass opClass, ItemCount nameIndex, UniCharCount maxNameLen, UniCharCount *actualNameLen,
+                          UniChar displayName[], LocaleRef *displayLocale)
+{
+    (void)opClass, (void)nameIndex, (void)maxNameLen, (void)actualNameLen, (void)displayName, (void)displayLocale;
+    return resNotFound;
 }

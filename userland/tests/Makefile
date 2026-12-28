@@ -2055,6 +2055,11 @@ all: $(OUT)/finch-thread-manager-test
 $(OUT)/finch-thread-manager-test: thread-manager-test.c
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -o $@ $< -framework CoreServices
 
+# CarbonCore's smaller headers: decimals, debugging, queues, locales' names, resource chains (diff Apple's and Finch's).
+all: $(OUT)/finch-carboncore-small-test
+$(OUT)/finch-carboncore-small-test: carboncore-small-test.m
+	$(CC) $(CFLAGS) -fpascal-strings -Wno-deprecated-declarations -Wno-four-char-constants -Wno-multichar -framework Foundation -framework CoreServices -o $@ $<
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m

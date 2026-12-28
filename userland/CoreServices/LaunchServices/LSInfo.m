@@ -646,3 +646,54 @@ LSCopyApplicationForMIMEType(CFStringRef inMIMEType, LSRolesMask inRoleMask, CFU
         return noErr;
     }
 }
+
+/* Whether an item's extension is shown is Finder's flag 0x10, in its information's tenth byte. */
+static OSStatus
+set_extension_hidden(NSString *path, bool hide)
+{
+    unsigned char info[32] = {0}, none[32] = {0};
+    const char *file = path.fileSystemRepresentation;
+    struct stat st;
+    if (lstat(file, &st))
+        return fnfErr;
+    getxattr(file, XATTR_FINDERINFO_NAME, info, sizeof info, 0, XATTR_NOFOLLOW);
+    info[9] = (unsigned char)(hide ? info[9] | 0x10 : info[9] & ~0x10);
+    int failed = memcmp(info, none, sizeof info) ? setxattr(file, XATTR_FINDERINFO_NAME, info, sizeof info, 0, XATTR_NOFOLLOW)
+                                                 : removexattr(file, XATTR_FINDERINFO_NAME, XATTR_NOFOLLOW) && errno != ENOATTR;
+    return !failed ? noErr : errno == EACCES || errno == EPERM ? afpAccessDenied : ioErr;
+}
+
+OSStatus
+LSSetExtensionHiddenForURL(CFURLRef inURL, Boolean inHide)
+{
+    NSString *path = inURL ? path_of(inURL) : nil;
+    return path ? set_extension_hidden(path, inHide) : paramErr;
+}
+
+OSStatus
+LSSetExtensionHiddenForRef(const FSRef *inRef, Boolean inHide)
+{
+    CFURLRef url = inRef ? CFURLCreateFromFSRef(NULL, inRef) : NULL;
+    if (!url)
+        return inRef ? fnfErr : paramErr;
+    OSStatus status = LSSetExtensionHiddenForURL(url, inHide);
+    CFRelease(url);
+    return status;
+}
+
+/* Of an item's attributes, its quarantine is the one to be set. */
+OSStatus
+LSSetItemAttribute(const FSRef *inItem, LSRolesMask inRoles, CFStringRef inAttributeName, CFTypeRef inValue)
+{
+    (void)inRoles;
+    if (!inItem || !inAttributeName)
+        return paramErr;
+    if (!CFEqual(inAttributeName, kLSItemQuarantineProperties))
+        return kLSAttributeNotSettableErr;
+    CFURLRef url = CFURLCreateFromFSRef(NULL, inItem);
+    if (!url)
+        return fnfErr;
+    Boolean set = CFURLSetResourcePropertyForKey(url, CFSTR("NSURLQuarantinePropertiesKey"), inValue ?: kCFNull, NULL);
+    CFRelease(url);
+    return set ? noErr : kLSAttributeNotSettableErr;
+}

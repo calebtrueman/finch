@@ -128,6 +128,7 @@ DEFINE_UPP_CREATE(NewKCCallbackUPP, KCCallbackUPP, KCCallbackProcPtr)
 DEFINE_UPP_DISPOSE(DisposeKCCallbackUPP, KCCallbackUPP)
 DEFINE_UPP_CREATE(NewResErrUPP, ResErrUPP, ResErrProcPtr)
 DEFINE_UPP_DISPOSE(DisposeResErrUPP, ResErrUPP)
+void InvokeResErrUPP(OSErr error, ResErrUPP upp) { upp(error); }
 DEFINE_UPP_CREATE(NewSleepQUPP, SleepQUPP, SleepQProcPtr)
 DEFINE_UPP_DISPOSE(DisposeSleepQUPP, SleepQUPP)
 DEFINE_UPP_CREATE(NewThreadEntryUPP, ThreadEntryUPP, ThreadEntryProcPtr)

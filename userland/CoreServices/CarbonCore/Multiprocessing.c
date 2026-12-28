@@ -1138,3 +1138,69 @@ MPBlockClear(LogicalAddress address, ByteCount size)
 {
     if (address && size) memset(address, 0, (size_t)size);
 }
+
+/* The header's iteration: from kInvalidID on, until kMPIterationEndErr. (macOS 26 answers noErr for ever.) */
+OSStatus
+MPGetNextCpuID(MPCoherenceID owningCoherenceID, MPCpuID *cpuID)
+{
+    if (!cpuID)
+        return paramErr;
+    (void)owningCoherenceID;
+    uintptr_t next = (uintptr_t)*cpuID + 1;
+    if (next > MPProcessors())
+        return kMPIterationEndErr;
+    *cpuID = (MPCpuID)next;
+    return noErr;
+}
+
+OSStatus
+MPGetNextTaskID(MPProcessID owningProcessID, MPTaskID *taskID)
+{
+    (void)owningProcessID;
+    if (!taskID)
+        return paramErr;
+    OSStatus status = kMPIterationEndErr;
+    bool found = !*taskID;
+    pthread_mutex_lock(&mp_objects_lock);
+    for (struct mp_header *each = mp_objects; each; each = each->next) {
+        if (each->kind != kMPObjectTask || each->deleted)
+            continue;
+        if (found) {
+            *taskID = (MPTaskID)each;
+            status = noErr;
+            break;
+        }
+        found = each == &(*taskID)->header;
+    }
+    pthread_mutex_unlock(&mp_objects_lock);
+    return found ? status : kMPInvalidIDErr;
+}
+
+struct mp_remote {
+    MPRemoteProcedure call;
+    void *parameter, *result;
+};
+
+static void
+mp_remote_run(void *context)
+{
+    struct mp_remote *remote = context;
+    remote->result = remote->call(remote->parameter);
+}
+
+/* On the main thread, while this one waits. */
+void *
+MPRemoteCall(MPRemoteProcedure remoteProc, void *parameter, MPRemoteContext context)
+{
+    (void)context; /* (there's one application context) */
+    struct mp_remote remote = {remoteProc, parameter, NULL};
+    if (!remoteProc)
+        return NULL;
+    if (pthread_main_np())
+        mp_remote_run(&remote);
+    else
+        dispatch_sync_f(dispatch_get_main_queue(), &remote, mp_remote_run);
+    return remote.result;
+}
+
+void *MPRemoteCallCFM(MPRemoteProcedure remoteProc, void *parameter, MPRemoteContext context) { return MPRemoteCall(remoteProc, parameter, context); }

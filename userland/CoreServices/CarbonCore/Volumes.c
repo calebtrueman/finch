@@ -510,3 +510,41 @@ FSEjectVolumeAsync(FSVolumeRefNum volume, OptionBits flags, FSVolumeOperation op
 OSStatus FSGetAsyncMountStatus(FSVolumeOperation op, FSMountStatus *status, OSStatus *error, FSVolumeRefNum *volume, void **data) { return status_of(op, kAsyncMountInProgress, status, error, volume, NULL, data); }
 OSStatus FSGetAsyncUnmountStatus(FSVolumeOperation op, FSUnmountStatus *status, OSStatus *error, FSVolumeRefNum *volume, pid_t *dissenter, void **data) { return status_of(op, kAsyncUnmountInProgress, status, error, volume, dissenter, data); }
 OSStatus FSGetAsyncEjectStatus(FSVolumeOperation op, FSEjectStatus *status, OSStatus *error, FSVolumeRefNum *volume, pid_t *dissenter, void **data) { return status_of(op, kAsyncEjectInProgress, status, error, volume, dissenter, data); }
+
+/* Nothing here can be purged: there are no caches that the system may empty, and no local snapshots. */
+UInt64
+CSDiskSpaceGetRecoveryEstimate(CFURLRef volumeURL)
+{
+    (void)volumeURL;
+    return 0;
+}
+
+/* So this only tells whether there's enough already. */
+void
+CSDiskSpaceStartRecovery(CFURLRef volumeURL, UInt64 bytesNeeded, CSDiskSpaceRecoveryOptions options, CFUUIDRef *outOperationUUID,
+                         dispatch_queue_t callbackQueue, CSDiskSpaceRecoveryCallback callback)
+{
+    (void)options;
+    if (outOperationUUID)
+        *outOperationUUID = CFUUIDCreate(NULL);
+    char path[PATH_MAX];
+    struct statfs volume;
+    int error = 0;
+    if (!volumeURL || !CFURLGetFileSystemRepresentation(volumeURL, true, (UInt8 *)path, sizeof path))
+        error = EINVAL;
+    else if (statfs(path, &volume))
+        error = errno;
+    UInt64 available = error ? 0 : (UInt64)volume.f_bavail * volume.f_bsize;
+    if (!error && available < bytesNeeded)
+        error = ENOSPC;
+    if (!callback)
+        return;
+    dispatch_async(callbackQueue ?: dispatch_get_main_queue(), ^{
+        CFErrorRef why = error ? CFErrorCreate(NULL, kCFErrorDomainPOSIX, error, NULL) : NULL;
+        callback(!error, available, why);
+        if (why)
+            CFRelease(why);
+    });
+}
+
+void CSDiskSpaceCancelRecovery(CFUUIDRef operationUUID) { (void)operationUUID; } /* (it's over as soon as it's begun) */

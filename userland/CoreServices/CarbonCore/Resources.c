@@ -48,6 +48,7 @@ struct rfile {
 };
 
 static struct rfile *top;
+static struct rfile *orphans; /* open, but in no chain */
 static ResFileRefNum current = -1;
 static ResFileRefNum next_ref = 4000;
 static __thread OSErr res_err;
@@ -476,11 +477,105 @@ CloseResFile(ResFileRefNum refNum)
     pthread_mutex_lock(&lock);
     struct rfile *f = file_of(refNum);
     res_err = noErr;
-    if (f)
+    struct rfile **orphan = &orphans;
+    while (*orphan && (*orphan)->ref != refNum)
+        orphan = &(*orphan)->next;
+    if (f) {
         close_file(f);
-    else
+    } else if (*orphan) {
+        f = *orphan;
+        *orphan = f->next;
+        f->next = NULL;
+        ResFileRefNum used = current;
+        close_file(f);
+        current = used;
+    } else {
         res_err = resFNotFound;
+    }
     pthread_mutex_unlock(&lock);
+}
+
+static struct rfile *
+unchain(struct rfile **list, ResFileRefNum ref)
+{
+    while (*list && (*list)->ref != ref)
+        list = &(*list)->next;
+    struct rfile *f = *list;
+    if (f)
+        *list = f->next;
+    return f;
+}
+
+OSErr
+DetachResourceFile(ResFileRefNum refNum)
+{
+    pthread_mutex_lock(&lock);
+    struct rfile *f = file_of(refNum), *over = top;
+    while (over && over->next != f)
+        over = over->next;
+    bool joined = f && (f->joined || (over && over->joined));
+    if (f && !joined) {
+        unchain(&top, refNum);
+        if (current == refNum)
+            current = f->next ? f->next->ref : top ? top->ref : 0;
+        f->next = orphans;
+        orphans = f;
+    }
+    pthread_mutex_unlock(&lock);
+    return !f ? resFNotFound : joined ? paramErr : noErr;
+}
+
+/* There is no application's map to put one above or below, as on macOS for a program without resources. */
+OSErr
+InsertResourceFile(ResFileRefNum refNum, RsrcChainLocation where)
+{
+    pthread_mutex_lock(&lock);
+    struct rfile *f = orphans;
+    while (f && f->ref != refNum)
+        f = f->next;
+    if (!f)
+        f = file_of(refNum);
+    if (f && where != kRsrcChainAboveAllMaps) {
+        pthread_mutex_unlock(&lock);
+        return where == kRsrcChainBelowSystemMap ? paramErr : resFNotFound;
+    }
+    if (f) {
+        unchain(file_of(refNum) ? &top : &orphans, refNum);
+        f->next = top;
+        top = f;
+        current = refNum;
+    }
+    pthread_mutex_unlock(&lock);
+    return f ? noErr : resFNotFound;
+}
+
+OSErr
+FSOpenOrphanResFile(const FSRef *ref, SInt8 permission, ResFileRefNum *refNum)
+{
+    Boolean chained = false;
+    if (!ref || !refNum)
+        return res_err = paramErr;
+    ResFileRefNum used = current, opened = 0;
+    if (FSResourceFileAlreadyOpen(ref, &chained, &opened) && chained)
+        return res_err = paramErr;
+    HFSUniStr255 fork;
+    FSGetResourceForkName(&fork);
+    OSErr error = FSOpenResourceFile(ref, fork.length, fork.unicode, permission, &opened);
+    if (!error) {
+        error = DetachResourceFile(opened);
+        current = used;
+        *refNum = opened;
+    }
+    return res_err = error;
+}
+
+/* There are no font families in resources that go on in another. */
+Handle
+GetNextFOND(Handle fondHandle)
+{
+    (void)fondHandle;
+    res_err = resNotFound;
+    return NULL;
 }
 
 ResFileRefNum CurResFile(void) { res_err = noErr; return current; }
@@ -992,5 +1087,11 @@ FSResourceFileAlreadyOpen(const FSRef *resourceFileRef, Boolean *inChain, ResFil
         }
     if (inChain)
         *inChain = false;
+    for (struct rfile *f = orphans; f; f = f->next)
+        if (!strcmp(f->path, path)) {
+            if (refNum)
+                *refNum = f->ref;
+            return true;
+        }
     return false;
 }

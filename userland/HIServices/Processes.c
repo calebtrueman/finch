@@ -353,3 +353,30 @@ ExitToShell(void)
 {
     exit(0);
 }
+
+/* An application's bundle, or the program itself if it's in none. */
+OSStatus
+GetProcessBundleLocation(const ProcessSerialNumber *psn, FSRef *location)
+{
+    if (!psn || !location)
+        return paramErr;
+    pid_t pid = psn_pid(psn);
+    char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+    if (pid < 0 || !alive(pid) || proc_pidpath(pid, path, sizeof path) <= 0)
+        return procNotFound;
+    char *inside = strstr(path, "/Contents/MacOS/");
+    if (inside)
+        *inside = 0;
+    return FSPathMakeRef((const UInt8 *)path, location, NULL);
+}
+
+OSErr
+LaunchApplication(LaunchPBPtr parameters)
+{
+    if (!parameters || !parameters->launchAppRef)
+        return paramErr;
+    LSApplicationParameters launch = {0};
+    launch.flags = kLSLaunchDefaults | (parameters->launchControlFlags & launchDontSwitch ? kLSLaunchDontSwitch : 0);
+    launch.application = parameters->launchAppRef;
+    return (OSErr)LSOpenApplication(&launch, &parameters->launchProcessSN);
+}

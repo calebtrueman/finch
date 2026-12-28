@@ -250,6 +250,9 @@ RevertTextEncodingToScriptInfo(TextEncoding encoding, ScriptCode *script, LangCo
 
 struct converter {
     CFStringEncoding from, to;
+    UnicodeToTextFallbackUPP fallback; /* a program's own, for what can't be converted */
+    OptionBits fallback_order;
+    LogicalAddress fallback_info;
 };
 
 static CFStringEncoding cf_encoding(TextEncoding te);
@@ -391,7 +394,7 @@ CreateTextToUnicodeInfoByEncoding(TextEncoding iEncoding, TextToUnicodeInfo *oTe
 {
     if (!oTextToUnicodeInfo || !CFStringIsEncodingAvailable(cf_encoding(iEncoding)))
         return paramErr;
-    struct converter *c = malloc(sizeof *c);
+    struct converter *c = calloc(1, sizeof *c);
     c->from = cf_encoding(iEncoding);
     c->to = kCFStringEncodingUTF16LE;
     *oTextToUnicodeInfo = (TextToUnicodeInfo)c;
@@ -411,7 +414,7 @@ CreateUnicodeToTextInfoByEncoding(TextEncoding iEncoding, UnicodeToTextInfo *oUn
 {
     if (!oUnicodeToTextInfo || !CFStringIsEncodingAvailable(cf_encoding(iEncoding)))
         return paramErr;
-    struct converter *c = malloc(sizeof *c);
+    struct converter *c = calloc(1, sizeof *c);
     c->from = kCFStringEncodingUTF16LE;
     c->to = cf_encoding(iEncoding);
     *oUnicodeToTextInfo = (UnicodeToTextInfo)c;
@@ -477,6 +480,21 @@ ConvertFromTextToUnicode(TextToUnicodeInfo iTextToUnicodeInfo, ByteCount iSource
     return n == len ? noErr : kTECOutputBufferFullStatus;
 }
 
+/* What stands for characters that an encoding doesn't have: the same without accents and the like, if it has that. */
+static ByteCount
+fallback_text(const UniChar *source, CFIndex length, CFStringEncoding encoding, UInt8 *text, ByteCount size)
+{
+    CFMutableStringRef s = CFStringCreateMutable(NULL, 0);
+    CFStringAppendCharacters(s, source, length);
+    CFStringTransform(s, NULL, kCFStringTransformStripCombiningMarks, false);
+    CFStringNormalize(s, kCFStringNormalizationFormKD);
+    CFIndex used = 0, count = CFStringGetLength(s);
+    if (!count || CFStringGetBytes(s, CFRangeMake(0, count), encoding, 0, false, text, (CFIndex)size, &used) != count)
+        used = 0;
+    CFRelease(s);
+    return (ByteCount)used;
+}
+
 OSStatus
 ConvertFromUnicodeToText(UnicodeToTextInfo iUnicodeToTextInfo, ByteCount iUnicodeLen, const UniChar *iUnicodeStr,
                          OptionBits iControlFlags, ItemCount iOffsetCount, const ByteOffset *iOffsetArray,
@@ -488,17 +506,85 @@ ConvertFromUnicodeToText(UnicodeToTextInfo iUnicodeToTextInfo, ByteCount iUnicod
         return paramErr;
     if (oOffsetCount)
         *oOffsetCount = 0;
-    CFStringRef s = CFStringCreateWithCharacters(NULL, iUnicodeStr, iUnicodeLen / sizeof(UniChar));
-    CFIndex used = 0, len = CFStringGetLength(s);
-    UInt8 lossByte = (iControlFlags & kUnicodeUseFallbacksMask) ? '?' : 0;
-    CFIndex converted = CFStringGetBytes(s, CFRangeMake(0, len), c->to, lossByte, false, oOutputStr, iOutputBufLen, &used);
+    CFIndex length = (CFIndex)(iUnicodeLen / sizeof(UniChar)), done = 0;
+    ByteCount written = 0;
+    bool fell_back = false;
+    OSStatus status = noErr;
+    CFStringRef s = CFStringCreateWithCharacters(NULL, iUnicodeStr, length);
+    while (done < length) {
+        CFIndex used = 0;
+        done += CFStringGetBytes(s, CFRangeMake(done, length - done), c->to, 0, false, (UInt8 *)oOutputStr + written,
+                                 (CFIndex)(iOutputBufLen - written), &used);
+        written += (ByteCount)used;
+        if (done == length)
+            break;
+        CFRange next = CFStringGetRangeOfComposedCharactersAtIndex(s, done);
+        CFIndex needed = 0;
+        next.length -= done - next.location; /* (the first part of it may have been converted) */
+        if (CFStringIsSurrogateHighCharacter(iUnicodeStr[done]) && next.length > 2)
+            next.length = 2;
+        else if (!CFStringIsSurrogateHighCharacter(iUnicodeStr[done]))
+            next.length = 1;
+        if (CFStringGetBytes(s, CFRangeMake(done, next.length), c->to, 0, false, NULL, 0, &needed) == next.length) {
+            status = kTECOutputBufferFullStatus;
+            break;
+        }
+        if (!(iControlFlags & kUnicodeUseFallbacksMask)) {
+            status = kTECUnmappableElementErr;
+            break;
+        }
+        UInt8 text[64];
+        ByteCount taken = 0, made = 0;
+        bool converted = false;
+        OptionBits order = c->fallback ? c->fallback_order & kUnicodeFallbackSequencingMask : kUnicodeFallbackDefaultOnly;
+        for (int turn = 0; turn < 2 && !converted; turn++) {
+            bool own = order == kUnicodeFallbackCustomOnly || (order == kUnicodeFallbackCustomFirst) == !turn;
+            if (turn && (order == kUnicodeFallbackCustomOnly || order == kUnicodeFallbackDefaultOnly))
+                break;
+            if (own && order != kUnicodeFallbackDefaultOnly) {
+                UniChar source[32];
+                CFIndex count = next.length < 32 ? next.length : 32;
+                memcpy(source, iUnicodeStr + done, (size_t)count * sizeof *source);
+                UnicodeMapping mapping = {CreateTextEncoding(kTextEncodingUnicodeDefault, 0, kUnicode16BitFormat), c->to, kUnicodeUseLatestMapping};
+                ByteCount room = iOutputBufLen - written < sizeof text ? iOutputBufLen - written : sizeof text;
+                converted = c->fallback(source, (ByteCount)count * sizeof *source, &taken, text, room, &made, c->fallback_info, &mapping) == noErr && taken;
+            } else {
+                made = fallback_text(iUnicodeStr + done, next.length, c->to, text, sizeof text);
+                taken = (ByteCount)next.length * sizeof(UniChar);
+                converted = made > 0;
+            }
+        }
+        if (!converted) { /* after all else */
+            *text = '?';
+            made = 1;
+            taken = (ByteCount)next.length * sizeof(UniChar);
+        }
+        if (written + made > iOutputBufLen) {
+            status = kTECOutputBufferFullStatus;
+            break;
+        }
+        memcpy((UInt8 *)oOutputStr + written, text, made);
+        written += made;
+        done += (CFIndex)(taken / sizeof(UniChar));
+        fell_back = true;
+    }
     CFRelease(s);
     if (oInputRead)
-        *oInputRead = converted * sizeof(UniChar);
+        *oInputRead = (ByteCount)done * sizeof(UniChar);
     if (oOutputLen)
-        *oOutputLen = used;
-    if (converted < len)
-        return used >= (CFIndex)iOutputBufLen ? kTECOutputBufferFullStatus : kTECUnmappableElementErr;
+        *oOutputLen = written;
+    return status ? status : fell_back ? kTECUsedFallbacksStatus : noErr;
+}
+
+OSStatus
+SetFallbackUnicodeToText(UnicodeToTextInfo iUnicodeToTextInfo, UnicodeToTextFallbackUPP iFallback, OptionBits iControlFlags, LogicalAddress iInfoPtr)
+{
+    struct converter *c = (struct converter *)iUnicodeToTextInfo;
+    if (!c)
+        return paramErr;
+    c->fallback = iFallback;
+    c->fallback_order = iControlFlags;
+    c->fallback_info = iInfoPtr;
     return noErr;
 }
 
@@ -1435,3 +1521,97 @@ GetMacOSStatusCommentString(OSStatus err)
 /* Turns off CarbonCore's check for system fixes; Finch's has none. */
 FINCH_EXPORT void _CSCheckFixDisable(void);
 void _CSCheckFixDisable(void) {}
+
+/* The encodings that Unicode is converted to and from: each with Unicode's three forms. */
+OSStatus
+QueryUnicodeMappings(OptionBits iFilter, ConstUnicodeMappingPtr iFindMapping, ItemCount iMaxCount, ItemCount *oActualCount,
+                     UnicodeMapping oReturnedMappings[])
+{
+    static const TextEncodingFormat forms[] = {kUnicode16BitFormat, kUnicodeUTF8Format, kUnicode32BitFormat};
+    if (!oActualCount || (iFilter && !iFindMapping) || (iMaxCount && !oReturnedMappings))
+        return paramErr;
+    UnicodeMapping want = iFindMapping ? *iFindMapping : (UnicodeMapping){0};
+    ItemCount count = 0;
+    for (const CFStringEncoding *each = CFStringGetListOfAvailableEncodings(); *each != kCFStringEncodingInvalidId; each++) {
+        TextEncodingBase base = GetTextEncodingBase(*each);
+        if (base >= kTextEncodingUnicodeDefault && base < kTextEncodingISOLatin1)
+            continue;
+        if ((iFilter & kUnicodeMatchOtherBaseMask && base != GetTextEncodingBase(want.otherEncoding)) ||
+            (iFilter & kUnicodeMatchOtherVariantMask && GetTextEncodingVariant(*each) != GetTextEncodingVariant(want.otherEncoding)) ||
+            (iFilter & kUnicodeMatchOtherFormatMask && GetTextEncodingFormat(*each) != GetTextEncodingFormat(want.otherEncoding)))
+            continue;
+        for (size_t i = 0; i < sizeof forms / sizeof *forms; i++) {
+            TextEncoding unicode = CreateTextEncoding(kTextEncodingUnicodeDefault, kTextEncodingDefaultVariant, forms[i]);
+            if ((iFilter & kUnicodeMatchUnicodeBaseMask && GetTextEncodingBase(want.unicodeEncoding) != kTextEncodingUnicodeDefault) ||
+                (iFilter & kUnicodeMatchUnicodeVariantMask && GetTextEncodingVariant(want.unicodeEncoding) != kTextEncodingDefaultVariant) ||
+                (iFilter & kUnicodeMatchUnicodeFormatMask && GetTextEncodingFormat(want.unicodeEncoding) != forms[i]))
+                continue;
+            if (count < iMaxCount)
+                oReturnedMappings[count] = (UnicodeMapping){unicode, *each, kUnicodeUseLatestMapping};
+            count++;
+        }
+    }
+    *oActualCount = count;
+    return count > iMaxCount && oReturnedMappings ? kTECArrayFullErr : noErr;
+}
+
+OSStatus
+CountUnicodeMappings(OptionBits iFilter, ConstUnicodeMappingPtr iFindMapping, ItemCount *oActualCount)
+{
+    return QueryUnicodeMappings(iFilter, iFindMapping, 0, oActualCount, NULL);
+}
+
+/* The Mac's encoding with the most of another's characters. */
+OSStatus
+NearestMacTextEncodings(TextEncoding generalEncoding, TextEncoding *bestMacEncoding, TextEncoding *alternateMacEncoding)
+{
+    if (!bestMacEncoding || !alternateMacEncoding)
+        return paramErr;
+    *bestMacEncoding = *alternateMacEncoding = kTextEncodingUnknown;
+    TextEncodingBase base = GetTextEncodingBase(generalEncoding);
+    if (base >= kTextEncodingUnicodeDefault && base < 0x200)
+        return paramErr;
+    /* The Mac's own are the nearest to themselves, in the variant with the euro sign if they have one. */
+    static const TextEncoding with_euro[][2] = {
+        {kTextEncodingMacRoman, 0x20000}, {kTextEncodingMacGreek, 0x20006}, {kTextEncodingMacCyrillic, 0x30007},
+        {kTextEncodingMacCroatian, 0x20024}, {kTextEncodingMacIcelandic, 0x40025}, {kTextEncodingMacRomanian, 0x20026},
+        {kTextEncodingMacUkrainian, 0x30007}, {kTextEncodingMacVT100, 0x200fc}, {kTextEncodingMacHFS, 0x20000},
+    };
+    if (base < kTextEncodingUnicodeDefault) {
+        *bestMacEncoding = base;
+        for (size_t i = 0; i < sizeof with_euro / sizeof *with_euro; i++)
+            if (with_euro[i][0] == base)
+                *bestMacEncoding = with_euro[i][1];
+        return noErr;
+    }
+    /* Latin sets that go beyond MacRoman: a terminal's is nearer, but for one. */
+    static const TextEncoding terminal[] = {0x201, 0x204, 0x209, 0x20e, 0x400, 0x410, 0xc02};
+    for (size_t i = 0; i < sizeof terminal / sizeof *terminal; i++)
+        if (terminal[i] == base) {
+            *bestMacEncoding = base == kTextEncodingISOLatin4 ? kTextEncodingMacCentralEurRoman : kTextEncodingMacVT100;
+            *alternateMacEncoding = kTextEncodingMacRoman;
+            return noErr;
+        }
+    static const struct {
+        TextEncoding mac, others[24];
+    } nearest[] = {
+        {0x1d, {0x202, 0x20d, 0x406, 0x412, 0x501, 0x507}},
+        {0x0, {0x203, 0x20f, 0x414, 0x415, 0x416, 0x418, 0x41a, 0x500, 0x504, 0x508, 0x600, 0xa04, 0xb01, 0xc01}},
+        {0x7, {0x205, 0x413, 0x41b, 0x502, 0xa02}},
+        {0x4, {0x206, 0x419, 0x506}},
+        {0x6, {0x207, 0x405, 0x411, 0x41c, 0x503}},
+        {0x5, {0x208, 0x417, 0x505}},
+        {0x15, {0x41d}},
+        {0x1, {0x420, 0x620, 0x621, 0x622, 0x624, 0x820, 0x920, 0xa01}},
+        {0x19, {0x421, 0x630, 0x631, 0x830, 0x930, 0xa05}},
+        {0x3, {0x422, 0x510, 0x640, 0x641, 0x840, 0x940}},
+        {0x2, {0x423, 0x651, 0x931, 0xa03}},
+    };
+    for (size_t i = 0; i < sizeof nearest / sizeof *nearest; i++)
+        for (size_t k = 0; k < 24 && nearest[i].others[k]; k++)
+            if (nearest[i].others[k] == base) {
+                *bestMacEncoding = nearest[i].mac;
+                return noErr;
+            }
+    return kTextUnsupportedEncodingErr;
+}

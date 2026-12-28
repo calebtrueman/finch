@@ -984,3 +984,47 @@ InvokeCollectionExceptionUPP(Collection c, OSErr status, CollectionExceptionUPP 
 {
     return userUPP ? userUPP(c, status) : paramErr;
 }
+
+/* A flattened collection comes as a header (what it starts with and how many items), 16 bytes for each
+   item, the size of the data, and the data. */
+OSErr
+UnflattenCollection(Collection collection, CollectionFlattenUPP callback, void *refCon)
+{
+    if (!collection_get(collection) || !callback)
+        return paramErr;
+    UInt8 header[12], size[4];
+    OSErr status = callback(sizeof header, header, refCon);
+    if (status)
+        return status;
+    size_t records = (size_t)collection_read_be32(header + 8) * 16;
+    if (records > INT32_MAX)
+        return paramErr;
+    Handle flattened = NewHandle((Size)(sizeof header + records + sizeof size));
+    if (!flattened)
+        return memFullErr;
+    HLock(flattened);
+    memcpy(*flattened, header, sizeof header);
+    if (records)
+        status = callback((SInt32)records, *flattened + sizeof header, refCon);
+    if (!status)
+        status = callback(sizeof size, size, refCon);
+    HUnlock(flattened);
+    size_t length = status ? 0 : collection_read_be32(size);
+    if (length > INT32_MAX)
+        status = paramErr;
+    if (!status) {
+        size_t start = sizeof header + records + sizeof size;
+        memcpy(*flattened + sizeof header + records, size, sizeof size);
+        SetHandleSize(flattened, (Size)(start + length));
+        status = MemError();
+        if (!status && length) {
+            HLock(flattened);
+            status = callback((SInt32)length, *flattened + start, refCon);
+            HUnlock(flattened);
+        }
+    }
+    if (!status)
+        status = UnflattenCollectionFromHdl(collection, flattened);
+    DisposeHandle(flattened);
+    return status;
+}
