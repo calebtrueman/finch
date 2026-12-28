@@ -87,8 +87,21 @@ index 392d171..a3e0e39 100644
  };
  
  template <typename Result>
+diff --git a/Sources/ComputeCxx/Comparison/Builder.h b/Sources/ComputeCxx/Comparison/Builder.h
+index 7829078..2f2b578 100644
+--- a/Sources/ComputeCxx/Comparison/Builder.h
++++ b/Sources/ComputeCxx/Comparison/Builder.h
+@@ -85,7 +85,7 @@ class Builder : public swift::metadata_visitor {
+         bool _invalid = false;
+ 
+       public:
+-        Emitter(vector<unsigned char, 512, uint64_t> *data);
++        Emitter(vector<unsigned char, 512, uint64_t> *data, size_t emitted_size = 0);
+ 
+         void operator()(const DataItem &item);
+         void operator()(const EqualsItem &item);
 diff --git a/Sources/ComputeCxx/Comparison/LayoutDescriptor.cpp b/Sources/ComputeCxx/Comparison/LayoutDescriptor.cpp
-index 5710b86..3a1dd3c 100644
+index 5710b86..00d6dd2 100644
 --- a/Sources/ComputeCxx/Comparison/LayoutDescriptor.cpp
 +++ b/Sources/ComputeCxx/Comparison/LayoutDescriptor.cpp
 @@ -3,6 +3,9 @@
@@ -225,6 +238,29 @@ index 5710b86..3a1dd3c 100644
  }
  
  void print(std::string &output, ValueLayout layout) {
+@@ -1253,8 +1302,9 @@ bool Builder::visit_native_object(const swift::metadata &type) {
+ 
+ #pragma mark - Builder::Emitter
+ 
+-Builder::Emitter<vector<unsigned char, 512, uint64_t>>::Emitter(vector<unsigned char, 512, uint64_t> *data)
+-    : _data(data) {}
++Builder::Emitter<vector<unsigned char, 512, uint64_t>>::Emitter(vector<unsigned char, 512, uint64_t> *data,
++                                                                 size_t emitted_size)
++    : _data(data), _emitted_size(emitted_size) {}
+ 
+ void Builder::Emitter<vector<unsigned char, 512, uint64_t>>::operator()(const DataItem &item) {
+     enter(item);
+@@ -1383,7 +1433,9 @@ void Builder::Emitter<vector<unsigned char, 512, uint64_t>>::operator()(const En
+                 emit_value((void *)item.type);
+             }
+ 
+-            auto children_emitter = Emitter<vector<unsigned char, 512, uint64_t>>(_data);
++            // Finch: the children's offsets are from the start of the whole type, as the enum's is;
++            // counted from 0 they were read that much too far on in an enum that isn't first
++            auto children_emitter = Emitter<vector<unsigned char, 512, uint64_t>>(_data, item.offset);
+             for (auto &&child : enum_case.children) {
+                 std::visit(children_emitter, child);
+             }
 diff --git a/Sources/ComputeCxx/Data/Table.cpp b/Sources/ComputeCxx/Data/Table.cpp
 index 3b3cfae..476ddb0 100644
 --- a/Sources/ComputeCxx/Data/Table.cpp
@@ -539,6 +575,38 @@ index 7d7137e..b173742 100644
      auto type = reinterpret_cast<const IAG::swift::metadata *>(typeID);
      auto value_witness = type->getValueWitnesses();
      if (!value_witness || !value_witness->flags.hasEnumWitnesses()) {
+diff --git a/Sources/ComputeCxx/Swift/SwiftFunction.h b/Sources/ComputeCxx/Swift/SwiftFunction.h
+new file mode 100644
+index 0000000..6ad7285
+--- /dev/null
++++ b/Sources/ComputeCxx/Swift/SwiftFunction.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#if __has_include(<ptrauth.h>)
++#include <ptrauth.h>
++#endif
++
++namespace IAG {
++namespace swift {
++
++// A Swift closure's function pointer, as C++ calls it. On arm64e Swift signs a closure's
++// function pointer with a discriminator of the closure's Swift type, which a C++ function
++// pointer type can't name; it is re-signed as a plain function pointer.
++template <typename Function> inline Function function(Function f) {
++#if __has_feature(ptrauth_calls)
++    if (f == nullptr) {
++        return f;
++    }
++    return (Function)ptrauth_sign_unauthenticated(ptrauth_strip((void *)f, ptrauth_key_function_pointer),
++                                                  ptrauth_key_function_pointer, 0);
++#else
++    return f;
++#endif
++}
++
++} // namespace swift
++} // namespace IAG
 diff --git a/Sources/ComputeCxx/Vector/Vector.h b/Sources/ComputeCxx/Vector/Vector.h
 index fb1c0a9..9604293 100644
 --- a/Sources/ComputeCxx/Vector/Vector.h
