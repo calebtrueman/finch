@@ -697,6 +697,7 @@ build/userland/finch-avmovie-test /usr/local/bin/finch-avmovie-test
 build/userland/finch-avmutable-movie-test /usr/local/bin/finch-avmutable-movie-test
 build/userland/finch-avsoundfile-test /usr/local/bin/finch-avsoundfile-test
 build/userland/finch-avwriter-sound-test /usr/local/bin/finch-avwriter-sound-test
+build/userland/finch-avwriter-metadata-test /usr/local/bin/finch-avwriter-metadata-test
 build/userland/finch-avfragment-test /usr/local/bin/finch-avfragment-test
 build/userland/finch-avrender-sync-test /usr/local/bin/finch-avrender-sync-test
 build/userland/finch-avasset-compat-test /usr/local/bin/finch-avasset-compat-test

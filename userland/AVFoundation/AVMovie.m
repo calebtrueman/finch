@@ -222,10 +222,11 @@
 
 - (NSData *)_finchHeaderForURL:(NSURL *)url quickTime:(BOOL)quickTime
 {
-    return AVFMovieHeader(_fparsedMovie, url, quickTime, AVFMetadataBoxes(self.metadata), ^NSArray<NSData *> *(AVFTrack *t) {
+    AVFileType type = quickTime ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+    return AVFMovieHeader(_fparsedMovie, url, quickTime, AVFMetadataBoxes(self.metadata, type, NO), ^NSArray<NSData *> *(AVFTrack *t) {
         for (AVMovieTrack *track in self->_fmovieTracks)
             if ([track _finchTrack] == t)
-                return AVFMetadataBoxes(track.metadata);
+                return AVFMetadataBoxes(track.metadata, type, YES);
         return @[];
     });
 }

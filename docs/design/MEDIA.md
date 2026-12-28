@@ -366,6 +366,16 @@ metadata. In an MPEG-4 file a track whose sound is described as only QuickTime d
 as on macOS. `avmetadata-files-test` (788 lines) compares it with files made byte by byte. Not read:
 texts in the Japanese, Korean, Chinese, Hebrew and Arabic Macintosh encodings.
 
+`AVAssetWriter` writes a movie's and its tracks' items (`AVFMetadataWriting.m`). A QuickTime file has
+iTunes' items, QuickTime's metadata and its user data; an MPEG-4 or 3GPP file has ISO's user data; an
+M4A file has the movie's in iTunes' list if they are in English or no language, else in ISO's user
+data, and its tracks' there. An item of another kind goes under the key that says the same, and is
+left out if there is none: the tables are what macOS 26.4 does, for every identifier in the SDK.
+`avwriter-metadata-test` compares them. Different on purpose, where macOS loses something: whole
+numbers stay ratings, dates given as `NSDate` reach MPEG-4 files, and user data that isn't Macintosh
+text is written in UTF-8 (question marks on macOS). Not written: artwork as 3GPP's thumbnail. The
+encoder's delay is in an edit list, without iTunes' `iTunSMPB` item.
+
 ## 2026-12-27: Ogg files
 
 macOS 26.4 opens Ogg files of Vorbis, Opus (mapping family 0: one or two channels) and FLAC, so Finch reads those

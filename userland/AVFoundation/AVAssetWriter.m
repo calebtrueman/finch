@@ -4,8 +4,7 @@
  * QuickTime and MPEG-4 files with Finch's own muxer: 'ftyp' ('qt  ', or 'mp42' with
  * 'mp41', 'mp42' and 'isom'), 'wide', 'mdat' as samples arrive, then 'moov' with a
  * track per input (edit list, sample table, the sample description CoreMedia writes)
- * and the metadata ('meta' with 'keys' and 'ilst' for QuickTime metadata, 'udta' text
- * for user data). As Apple's (macOS 26.4, avwriter-test.m):
+ * and the metadata (AVFMetadataWriting.m). As Apple's (macOS 26.4, avwriter-test.m):
  *   - Inputs are ready for data once writing has started; the adaptor's pool exists from
  *     then on. Inputs can't be added after starting (NSInternalInconsistencyException).
  *   - A file already at the URL fails startWriting with AVErrorFileAlreadyExists.
@@ -239,87 +238,6 @@ check_settings(AVMediaType type, NSDictionary *settings)
     for (NSString *key in settings[AVVideoCompressionPropertiesKey])
         if (codec == 'jpeg' ? ![key isEqualToString:AVVideoQualityKey] : ![known containsObject:key])
             bad_settings(@"Compression property %@ is not supported for video codec type %@", key, settings[AVVideoCodecKey]);
-}
-
-extern const char *uloc_getISO3Language(const char *locale); /* (ICU's) */
-
-static uint16_t
-text_language_code(NSString *tag)
-{
-    return writer_language_code(tag ? @(uloc_getISO3Language([tag stringByReplacingOccurrencesOfString:@"-" withString:@"_"].UTF8String)) : nil);
-}
-
-/* 'meta' for the QuickTime metadata keys; 'udta' text for user data. */
-NSArray<NSData *> *
-AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata)
-{
-    NSMutableArray *out = [NSMutableArray array];
-    NSMutableArray *mdta = [NSMutableArray array], *udta = [NSMutableArray array];
-    for (AVMetadataItem *m in metadata) {
-        if ([m.keySpace isEqualToString:AVMetadataKeySpaceQuickTimeMetadata] && [m.key isKindOfClass:[NSString class]])
-            [mdta addObject:m];
-        else if ([m.keySpace isEqualToString:AVMetadataKeySpaceQuickTimeUserData])
-            [udta addObject:m];
-    }
-    if (mdta.count) {
-        NSData *hdlr = full_box('hdlr', 0, ^(NSMutableData *d) {
-            w32(d, 0), w32(d, 'mdta'), w32(d, 0), w32(d, 0), w32(d, 0), w16(d, 0);
-        });
-        NSData *keys = full_box('keys', 0, ^(NSMutableData *d) {
-            w32(d, (uint32_t)mdta.count);
-            for (AVMetadataItem *m in mdta) {
-                NSData *k = [(NSString *)m.key dataUsingEncoding:NSUTF8StringEncoding];
-                w32(d, (uint32_t)(8 + k.length)), w32(d, 'mdta');
-                [d appendData:k];
-            }
-        });
-        NSMutableArray *items = [NSMutableArray array];
-        [mdta enumerateObjectsUsingBlock:^(AVMetadataItem *m, NSUInteger i, BOOL *stop) {
-            NSMutableData *data = [NSMutableData data];
-            id v = m.value;
-            if ([v isKindOfClass:[NSString class]]) {
-                w32(data, 1), w32(data, 0);
-                [data appendData:[v dataUsingEncoding:NSUTF8StringEncoding]];
-            } else if ([v isKindOfClass:[NSData class]]) {
-                w32(data, 0), w32(data, 0);
-                [data appendData:v];
-            } else if ([v isKindOfClass:[NSNumber class]]) {
-                w32(data, 21), w32(data, 0), w32(data, (uint32_t)[v intValue]);
-            } else if ([v isKindOfClass:[NSDate class]]) {
-                w32(data, 1), w32(data, 0);
-                [data appendData:[[[[NSISO8601DateFormatter alloc] init] stringFromDate:v] dataUsingEncoding:NSUTF8StringEncoding]];
-            } else {
-                return;
-            }
-            [items addObject:boxes((uint32_t)i + 1, @[ box('data', data) ])];
-        }];
-        [out addObject:boxes('meta', @[ hdlr, keys, boxes('ilst', items) ])];
-    }
-    if (udta.count) {
-        NSMutableArray *items = [NSMutableArray array];
-        for (AVMetadataItem *m in udta) {
-            uint32_t code = [m.key isKindOfClass:[NSNumber class]] ? [(NSNumber *)m.key unsignedIntValue] : 0;
-            NSString *text = [m.value isKindOfClass:[NSDate class]] ? [[[NSISO8601DateFormatter alloc] init] stringFromDate:(NSDate *)m.value] : m.stringValue;
-            if (!code || !text)
-                continue;
-            NSData *t = [text dataUsingEncoding:NSUTF8StringEncoding];
-            NSMutableData *d = [NSMutableData data];
-            if (code >> 24 == 0xA9) { /* international text: the length, the language (0x7fff: not said), the text */
-                w16(d, (uint32_t)t.length), w16(d, m.extendedLanguageTag ? text_language_code(m.extendedLanguageTag) : 0x7FFF);
-                [d appendData:t];
-            } else if (code == 'tnam') {
-                w32(d, 0), w16(d, text_language_code(m.extendedLanguageTag));
-                [d appendData:t];
-                w8(d, 0);
-            } else {
-                [d appendData:t];
-            }
-            [items addObject:box(code, d)];
-        }
-        if (items.count)
-            [out addObject:boxes('udta', items)];
-    }
-    return out;
 }
 
 @implementation AVAssetWriterInputPassDescription
@@ -1971,6 +1889,7 @@ by_time(const void *a, const void *b)
     }];
     if (references.count)
         [trak addObject:boxes('tref', references)];
+    [trak addObjectsFromArray:AVFMetadataBoxes(_metadata, _fwriter.outputFileType, YES)];
     return boxes('trak', trak);
 }
 
@@ -2631,7 +2550,7 @@ by_time(const void *a, const void *b)
     [moovParts addObjectsFromArray:traks];
     if (extends.count)
         [moovParts addObject:boxes('mvex', extends)];
-    [moovParts addObjectsFromArray:AVFMetadataBoxes([self metadata])];
+    [moovParts addObjectsFromArray:AVFMetadataBoxes([self metadata], _ffileType, NO)];
     return boxes('moov', moovParts);
 }
 

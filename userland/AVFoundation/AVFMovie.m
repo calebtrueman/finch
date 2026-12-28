@@ -335,14 +335,14 @@ read_udta(Span s, BOOL quickTime, NSMutableArray<AVFMetadataEntry *> *out)
             e = user_entry(YES, type, raw, 0);
         } else {
             switch (type) {
-            case 'titl': case 'auth': case 'cprt': case 'dscp': case 'gnre': case 'perf': case 'coll':
+            case 'titl': case 'auth': case 'cprt': case 'dscp': case 'gnre': case 'perf': case 'coll': case 'ades': case 'swre':
                 e = language_text(NO, type, body);
                 break;
             case 'loci':
                 e = place(body);
                 break;
             case 'yrrc':
-                e = body.n == 6 ? user_entry(NO, type, @(be16(body.p + 4)), 0) : nil;
+                e = body.n == 6 ? user_entry(NO, type, @((int16_t)be16(body.p + 4)), 0) : nil;
                 break;
             case 'urat':
                 e = body.n >= 8 ? user_entry(NO, type, @(body.p[7]), 0) : nil;
@@ -368,9 +368,11 @@ data_value(Span d, NSString **dataType, NSString **language)
     uint32_t locale = be32(d.p + 4);
     const uint8_t *v = d.p + 8;
     size_t n = d.n - 8;
-    if (locale && language) {
-        uint32_t country = locale & 0xFFFF;
-        (void)country;
+    if (locale && language) { /* a country's two letters and a language */
+        *language = text_language(locale & 0xFFFF);
+        uint32_t country = locale >> 16;
+        if (country > 0x4040 && *language)
+            *language = [NSString stringWithFormat:@"%@-%c%c", *language, (int)(country >> 8), (int)(country & 0xFF)];
     }
     switch (wellKnown) {
     case 1:
@@ -384,6 +386,12 @@ data_value(Span d, NSString **dataType, NSString **language)
         return [NSData dataWithBytes:v length:n];
     case 14:
         *dataType = (__bridge NSString *)kCMMetadataBaseDataType_PNG;
+        return [NSData dataWithBytes:v length:n];
+    case 12:
+        *dataType = (__bridge NSString *)kCMMetadataBaseDataType_GIF;
+        return [NSData dataWithBytes:v length:n];
+    case 27:
+        *dataType = (__bridge NSString *)kCMMetadataBaseDataType_BMP;
         return [NSData dataWithBytes:v length:n];
     case 21:
     case 22: {
@@ -466,6 +474,14 @@ read_meta(Span m, NSMutableArray<AVFMetadataEntry *> *out)
             NSString *dataType = nil, *language = nil;
             e->value = data_value(data, &dataType, &language);
             e->dataType = dataType;
+            e->language = language;
+            if (data.n >= 8) {
+                uint32_t kind = be32(data.p) & 0xFFFFFF;
+                NSMutableDictionary *extra = [@{@"dataType" : @(kind), @"dataTypeNamespace" : handler == 'mdta' ? @"com.apple.quicktime.mdta" : @"com.apple.itunes"} mutableCopy];
+                if (kind == 21 || kind == 22)
+                    extra[@"dataLength"] = @(data.n - 8);
+                e->extra = extra;
+            }
             if (handler == 'mdta' && type >= 1 && type <= keys.count) {
                 e->keySpace = @"mdta";
                 e->key = keys[type - 1];
@@ -476,13 +492,6 @@ read_meta(Span m, NSMutableArray<AVFMetadataEntry *> *out)
                 if (type == '----' && mean && name) { /* (one with a name of its own) */
                     e->keySpace = @"itlk";
                     e->key = [NSString stringWithFormat:@"%@.%@", mean, name];
-                }
-                if (data.n >= 4) {
-                    uint32_t kind = be32(data.p) & 0xFFFFFF;
-                    NSMutableDictionary *extra = [@{@"dataType" : @(kind), @"dataTypeNamespace" : @"com.apple.itunes"} mutableCopy];
-                    if (kind == 21 || kind == 22)
-                        extra[@"dataLength"] = @(data.n - 8);
-                    e->extra = extra;
                 }
                 if (data.n <= 8) /* (nothing) */
                     continue;

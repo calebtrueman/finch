@@ -99,5 +99,5 @@ hdlr_box(BOOL quickTime, uint32_t component, uint32_t subtype, NSString *name)
     });
 }
 
-/* 'meta' and 'udta' for metadata items (AVAssetWriter.m). */
-NSArray<NSData *> *AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata);
+/* 'meta' and 'udta' for metadata items in a file's or a track's (AVFMetadataWriting.m). */
+NSArray<NSData *> *AVFMetadataBoxes(NSArray<AVMetadataItem *> *metadata, NSString *fileType, BOOL track);

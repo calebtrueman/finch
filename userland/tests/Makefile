@@ -2289,6 +2289,9 @@ all: $(OUT)/finch-avstreamparser-test
 $(OUT)/finch-avstreamparser-test: avstreamparser-test.m ../AVFoundation/AVFBoxes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreGraphics -framework CoreMedia -framework Foundation
+all: $(OUT)/finch-avwriter-metadata-test
+$(OUT)/finch-avwriter-metadata-test: avwriter-metadata-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
 
 all: $(OUT)/finch-avfragment-test
 $(OUT)/finch-avfragment-test: avfragment-test.m
