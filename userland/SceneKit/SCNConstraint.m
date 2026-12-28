@@ -296,7 +296,8 @@ VECTOR(scaleOffset, setScaleOffset, _scale)
 }
 @end
 
-@implementation SCNAccelerationConstraint
+@implementation SCNAccelerationConstraint { NSMapTable *_motions; }
+- (NSMapTable *)_finchMotions { return _motions ?: (_motions = [NSMapTable weakToStrongObjectsMapTable]); }
 @synthesize maximumLinearAcceleration = _maximumLinearAcceleration, maximumLinearVelocity = _maximumLinearVelocity, decelerationDistance = _decelerationDistance, damping = _damping;
 + (instancetype)accelerationConstraint { return [self new]; }
 - (instancetype)init

@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions and the animations, which run on a renderer's clock (`updateAtTime:`). Nothing is drawn or loaded from files yet.** 750 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`). Nothing is drawn or loaded from files yet.** 750 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -20,6 +20,8 @@ Audio (`SCNAudioSource`, `SCNAudioPlayer`) comes with part 4, over AVFAudio's en
 ## How animations play
 
 Each frame collects the objects that a renderer shows. Every animation works out its value and writes it into a copy of the object that its key path leads to; the copies are what presentation nodes give out, and the app's objects keep their own values. A node's copy is only its transform, pivot, opacity and visibility. An object that a frame has seen moves when a transaction with a duration changes it, from what shows to the new value; one that hasn't been shown yet (it was made in the same transaction, say) is where it was put at once. A transaction's completion waits for the last of these and for the animations added in it.
+
+After the animations the constraints change what shows of their nodes, in the order in which the nodes were given them. An incremental constraint (all are, by default) starts the next frame where it left the node, and what it did stays until the app moves that part of the node; the others start again each time from where the node was. The numbers of the inverse kinematics (joints from the end, up to ten rounds, near enough under 0.9) and of the acceleration were measured on macOS.
 
 An animation without a place to go (a key path that isn't there) never plays and never ends, as on macOS.
 
@@ -66,6 +68,7 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 - An animation from one `CGColor` to another shows colors; on macOS it shows clear black. `spotOuterAngle` and `yFov` can be animated too.
 - An animation of a material's or a material property's leaves its keys when it has ended, as those of nodes do.
 - `isAnimationForKeyPaused:` and the player's `speed` say what was set; macOS keeps answering no, and 1.
+- A joint's largest angle in an `SCNIKConstraint` is that joint's; set while the constraint is at work, macOS takes it for all joints.
 - `presentationNode.light` (and `camera`, `geometry`, `morpher`) is the node's own object while nothing in it moves; on macOS it's always another one.
 
 As on macOS, `startDelay` is a time on the clock that `CACurrentMediaTime` reads, not a delay, an `animationDidStart` block isn't called, and `animationDidStop` gets no receiver.
@@ -77,7 +80,7 @@ What macOS forgets when it copies a light (temperature, shadow map's size, mode 
 - Nodes: hit tests, particle systems, audio players, `SCNReferenceNode`. They come with their parts.
 - Actions with a script or a sound.
 - Animations: `animationNamed:` and `animationWithContentsOfURL:`, and a node's animations in its archive. They come with the files. A `CAKeyframeAnimation` with a path, and `valueFunction`, aren't followed.
-- Constraints hold their values and are archived; they don't act yet.
+- `SCNSliderConstraint` needs the physics to act, and `SCNAvoidOccluderConstraint` the hit tests.
 - Scenes can't be loaded or written yet, and have no physics world.
 - `SCNText` truncated in the middle keeps a little less text than on macOS (`CTLineCreateTruncatedLine`).
 - An ambient light probe has no `sphericalHarmonicsCoefficients` until there's a renderer to light it.

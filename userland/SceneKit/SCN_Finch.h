@@ -105,6 +105,23 @@ typedef enum { FSCNWholeTransform, FSCNPosition, FSCNOrientation } FSCNTransform
 @property(nonatomic, readonly) BOOL _finchWorldSpace;
 @end
 
+/* Constraints at work (SCNSolver.m): the nodes in the order in which they were given theirs, and the node that sees the scene. */
+void FSCNSolve(NSArray<SCNNode *> *nodes, SCNNode *eye, double time);
+BOOL FSCNActs(SCNConstraint *constraint);
+SCNNode *FSCNFirstCamera(SCNNode *root);
+@interface SCNConstraint (Solving)
+- (void)_finchSolve:(SCNNode *)node eye:(SCNNode *)eye time:(double)time influence:(float)influence;
+@end
+@interface SCNAccelerationConstraint ()
+- (NSMapTable *)_finchMotions;
+@end
+@interface SCNNode ()
+@property(nonatomic, readonly) uint64_t _finchTurn;     /* when it was given its constraints */
+- (FSCNTransform)_finchShownTransform;
+/* What a constraint makes of it; keep: the next frame starts there. */
+- (void)_finchShow:(FSCNTransform)transform keep:(BOOL)keep;
+@end
+
 @interface SCNMorpher () <NSCopying>
 @end
 @interface SCNSkinner () <NSCopying>
@@ -197,6 +214,7 @@ void FSCNCommitNow(void);
 @interface FSCNFrameUpdate : NSObject {
 @public
     double time, sceneTime;
+    NSMutableArray<SCNNode *> *constrained;
 }
 - (void)add:(id<FSCNAnimated>)object paused:(BOOL)paused;
 /* Collects an object with what is in it. */

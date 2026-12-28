@@ -23,9 +23,17 @@ static const FSCNNodeState FSCNNodeStateNew = {
     .opacity = 1,
 };
 
+/* Parts of a node's state. */
+enum { FSCNPositionPart = 1, FSCNScalePart = 2, FSCNRotationPart = 4, FSCNTransformParts = 7, FSCNOtherParts = 8, FSCNMatrixPart = 16 };
+
 @implementation SCNNode {
     FSCNNodeState _own, _committed, _shown;     /* the app's, what the last transaction left, and that with what moves */
     BOOL _moved;                                /* the last two differ */
+    int _changed;                               /* the parts of _own that the next commit is about */
+    int _driven;                                /* the parts that an animation moves in this frame */
+    FSCNTransform _free;                        /* where it is without the constraints that start again with each frame */
+    BOOL _hasFree, _hiddenAbove;
+    uint64_t _finchTurn;
     FSCNAnimations *_animations;
     NSMutableArray<SCNNode *> *_children;
     __weak SCNNode *_parent;
@@ -43,7 +51,7 @@ static const FSCNNodeState FSCNNodeStateNew = {
 @synthesize name = _name, light = _light, camera = _camera, geometry = _geometry, skinner = _skinner, morpher = _morpher;
 @synthesize renderingOrder = _renderingOrder, castsShadow = _castsShadow, movabilityHint = _movabilityHint;
 @synthesize physicsBody = _physicsBody, physicsField = _physicsField, filters = _filters, paused = _paused;
-@synthesize rendererDelegate = _rendererDelegate, categoryBitMask = _categoryBitMask;
+@synthesize rendererDelegate = _rendererDelegate, categoryBitMask = _categoryBitMask, _finchTurn = _finchTurn;
 
 + (instancetype)node { return [[self alloc] init]; }
 + (SCNNode *)nodeWithGeometry:(SCNGeometry *)geometry
@@ -112,13 +120,25 @@ FSCN_ANIMATABLE_METHODS
 - (void)_finchCollect:(FSCNFrameUpdate *)update paused:(BOOL)paused
 {
     paused |= _paused;
+    BOOL acts = NO;
+    for (SCNConstraint *each in _constraints) acts |= FSCNActs(each);
+    if (acts && _hasFree) {
+        _committed.transform = _free;
+        _hasFree = NO;
+        _moved = YES;
+    }
     if (_moved) _shown = _committed;
     _moved = NO;
+    _driven = 0;
+    if (acts && !_hiddenAbove && !_committed.hidden) [update->constrained addObject:self];
     for (id part in @[ _light ?: (id)NSNull.null, _camera ?: (id)NSNull.null, _geometry ?: (id)NSNull.null, _morpher ?: (id)NSNull.null ])
         if (part != NSNull.null) [update collect:part paused:paused];
     for (SCNConstraint *each in _constraints) [update collect:each paused:paused];
     if (paused) [update add:self paused:YES];     /* (before anyone says it goes on) */
-    for (SCNNode *child in [_children copy]) [update collect:child paused:paused];
+    for (SCNNode *child in [_children copy]) {
+        child->_hiddenAbove = _hiddenAbove || _committed.hidden;
+        [update collect:child paused:paused];
+    }
 }
 - (void)_finchCompose
 {
@@ -127,14 +147,52 @@ FSCN_ANIMATABLE_METHODS
     if (!work) return;
     _shown = work->_own;
     _moved = YES;
+    const FSCNTransform *is = &_shown.transform, *was = &_committed.transform;
+    if (!simd_equal(is->position, was->position)) _driven |= FSCNPositionPart;
+    if (!simd_equal(is->scale, was->scale)) _driven |= FSCNScalePart;
+    if (is->kind != was->kind || !simd_equal(is->rotation, was->rotation)) _driven |= FSCNRotationPart;
+}
+static void Take(FSCNTransform *to, const FSCNTransform *from, int parts)
+{
+    if (parts & FSCNPositionPart) to->position = from->position;
+    if (parts & FSCNScalePart) to->scale = from->scale;
+    if (parts & FSCNRotationPart) {
+        to->rotation = from->rotation;
+        to->kind = from->kind;
+    }
+    to->hasMatrix = (parts & FSCNMatrixPart) && from->hasMatrix;
+    to->matrix = from->matrix;
+}
+- (FSCNTransform)_finchShownTransform { return _shown.transform; }
+- (void)_finchShow:(FSCNTransform)t keep:(BOOL)keep
+{
+    if (keep) _hasFree = NO;
+    else if (!_hasFree) {
+        _free = _committed.transform;
+        _hasFree = YES;
+    }
+    _shown.transform = t;
+    Take(&_committed.transform, &t, FSCNTransformParts & ~_driven);     /* an animation goes on by itself */
+    _moved = YES;
 }
 
 #pragma mark - What is shown
 
 - (void)_finchCommit
 {
-    _committed = _own;
-    if (!_moved && !_animations.changing) _shown = _own;        /* else with the next frame */
+    /* only what was changed, for a constraint may have moved the rest */
+    if (_changed & FSCNTransformParts) {
+        Take(&_committed.transform, &_own.transform, _changed);
+        if (_hasFree) Take(&_free, &_own.transform, _changed);
+    }
+    if (_changed & FSCNOtherParts) {
+        _committed.pivot = _own.pivot;
+        _committed.hasPivot = _own.hasPivot;
+        _committed.opacity = _own.opacity;
+        _committed.hidden = _own.hidden;
+    }
+    _changed = 0;
+    if (!_moved && !_animations.changing) _shown = _committed;  /* else with the next frame */
 }
 
 /* A node that shows another: what is set on it stays without effect, as on macOS. */
@@ -166,7 +224,7 @@ static FSCNNodeState State(SCNNode *n)
 /* Ends the setter for a presentation node, and has the change shown with the transaction for others. */
 #define CHANGE() do { if (_isPresentation) return; FSCNTouch(self); } while (0)
 
-#define CHANGES(key) do { CHANGE(); FSCNWillChange(self, key); } while (0)
+#define CHANGES(key, part) do { CHANGE(); FSCNWillChange(self, key); _changed |= part; } while (0)
 
 #define PART(type, getter, setter, ivar) \
     - (type)getter { return MODEL()->ivar; } \
@@ -196,12 +254,12 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
 - (NSArray<CIFilter *> *)filters { return MODEL()->_filters; }
 - (void)setFilters:(NSArray<CIFilter *> *)filters { CHANGE(); _filters = [filters copy]; }
 - (NSArray<SCNConstraint *> *)constraints { return MODEL()->_constraints; }
-- (void)setConstraints:(NSArray<SCNConstraint *> *)constraints { CHANGE(); _constraints = [constraints copy]; }
+- (void)setConstraints:(NSArray<SCNConstraint *> *)constraints { CHANGE(); static _Atomic uint64_t turns; _finchTurn = ++turns; _constraints = [constraints copy]; }
 
 - (BOOL)isHidden { return State(self).hidden; }
-- (void)setHidden:(BOOL)hidden { CHANGES(@"hidden"); _own.hidden = hidden; }
+- (void)setHidden:(BOOL)hidden { CHANGES(@"hidden", FSCNOtherParts); _own.hidden = hidden; }
 - (CGFloat)opacity { return State(self).opacity; }
-- (void)setOpacity:(CGFloat)opacity { CHANGES(@"opacity"); _own.opacity = (float)fmin(fmax(opacity, 0), 1); }
+- (void)setOpacity:(CGFloat)opacity { CHANGES(@"opacity", FSCNOtherParts); _own.opacity = (float)fmin(fmax(opacity, 0), 1); }
 
 #pragma mark - The transform
 
@@ -210,23 +268,26 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
     FSCNNodeState s = State(self);
     return FSCNTransformMatrix(&s.transform);
 }
-- (void)setSimdTransform:(simd_float4x4)m { CHANGES(@"transform"); FSCNTransformSetMatrix(&_own.transform, m); }
+- (void)setSimdTransform:(simd_float4x4)m { if (!_isPresentation && simd_equal(m, self.simdTransform)) return; CHANGES(@"transform", FSCNTransformParts | FSCNMatrixPart); FSCNTransformSetMatrix(&_own.transform, m); }
 - (SCNMatrix4)transform { return SCNMatrix4FromMat4(self.simdTransform); }
 - (void)setTransform:(SCNMatrix4)m { self.simdTransform = SCNMatrix4ToMat4(m); }
 
 - (simd_float3)simdPosition { return State(self).transform.position; }
-- (void)setSimdPosition:(simd_float3)p { CHANGES(@"position"); _own.transform.position = p; _own.transform.hasMatrix = NO; }
+- (void)setSimdPosition:(simd_float3)p { if (!_isPresentation && simd_equal(p, _own.transform.position)) return; CHANGES(@"position", FSCNPositionPart); _own.transform.position = p; _own.transform.hasMatrix = NO; }
 - (SCNVector3)position { return V3(self.simdPosition); }
 - (void)setPosition:(SCNVector3)p { self.simdPosition = F3(p); }
 
 - (simd_float3)simdScale { return State(self).transform.scale; }
-- (void)setSimdScale:(simd_float3)s { CHANGES(@"scale"); _own.transform.scale = s; _own.transform.hasMatrix = NO; }
+- (void)setSimdScale:(simd_float3)s { if (!_isPresentation && simd_equal(s, _own.transform.scale)) return; CHANGES(@"scale", FSCNScalePart); _own.transform.scale = s; _own.transform.hasMatrix = NO; }
 - (SCNVector3)scale { return V3(self.simdScale); }
 - (void)setScale:(SCNVector3)s { self.simdScale = F3(s); }
 
 - (void)_finchSetRotation:(simd_float4)r kind:(FSCNRotationKind)kind
 {
-    CHANGES((@[ @"orientation", @"eulerAngles", @"rotation" ][kind]));
+    if (_isPresentation) return;
+    const FSCNTransform *t = &_own.transform;
+    simd_float4 is = kind == FSCNEuler ? simd_make_float4(FSCNTransformEuler(t), 0) : kind == FSCNAxisAngle ? FSCNTransformAxisAngle(t) : FSCNTransformQuaternion(t);
+    if (!simd_equal(is, r)) CHANGES((@[ @"orientation", @"eulerAngles", @"rotation" ][kind]), FSCNRotationPart);
     _own.transform.rotation = r;
     _own.transform.kind = kind;
     _own.transform.hasMatrix = NO;
@@ -259,7 +320,7 @@ PART(SCNNodeFocusBehavior, focusBehavior, setFocusBehavior, _focusBehavior)
 - (simd_float4x4)simdPivot { return State(self).pivot; }
 - (void)setSimdPivot:(simd_float4x4)m
 {
-    CHANGES(@"pivot");
+    CHANGES(@"pivot", FSCNOtherParts);
     _own.pivot = m;
     _own.hasPivot = !simd_equal(m, matrix_identity_float4x4);
 }

@@ -877,6 +877,7 @@ static void WatchAll(void)
     if ((self = [super init])) {
         _objects = [NSMutableArray new];
         _inner = [NSMutableArray new];
+        constrained = [NSMutableArray new];
         _paused = [NSMutableIndexSet new];
     }
     return self;

@@ -28,6 +28,10 @@
     [scene _finchCollect:update];
     [update collect:scene.rootNode paused:NO];
     [update run];
+    if (update->constrained.count) {
+        [update->constrained sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"_finchTurn" ascending:YES] ]];
+        FSCNSolve(update->constrained, _pointOfView ?: FSCNFirstCamera(scene.rootNode), time);
+    }
     FSCNQuiet(quiet);
     FSCNCommitNow();        /* what blocks and finished animations changed */
     FSCNUnlock();
