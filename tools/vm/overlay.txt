@@ -378,6 +378,7 @@ build/userland/finch-metal-render-test /usr/local/bin/finch-metal-render-test
 build/userland/finch-metal-source-test /usr/local/bin/finch-metal-source-test
 build/userland/finch-metal-claims-test /usr/local/bin/finch-metal-claims-test
 build/userland/finch-metal-common-test /usr/local/bin/finch-metal-common-test
+build/userland/finch-metal-common3-test /usr/local/bin/finch-metal-common3-test
 build/userland/finch-metal-indirect-test /usr/local/bin/finch-metal-indirect-test
 build/userland/finch-metal-tessellation-test /usr/local/bin/finch-metal-tessellation-test
 userland/tests/metal-limits-test.expected /usr/local/share/finch/metal-limits-test.expected

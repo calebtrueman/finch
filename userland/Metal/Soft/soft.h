@@ -237,8 +237,9 @@ bool soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const S
                const SoftArguments *fragment, const SoftDrawCall *call);
 /* (Unlike a depth that's drawn, one that's cleared to is rounded down in 16 bits.) */
 void soft_clear(const SoftTarget *target, uint32_t width, uint32_t height, uint32_t layers, const SoftTexel *value);
-/* One sample from several: the mean for colours; for depth and stencil, sample 0, the least or the most (MTLMultisampleDepthResolveFilter). */
-void soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter);
+/* One sample from several: the mean for colours; for depth, sample 0, the least or the most (MTLMultisampleDepthResolveFilter); for stencil,
+   sample 0, or by a depth target the one that filter takes there. */
+void soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter, const SoftTarget *by);
 
 /* --- commands encoded ahead, by the CPU or by shaders (commands.cpp) --- */
 

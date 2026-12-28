@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <set>
 #include <unordered_map>
 
 using namespace air;
@@ -86,6 +87,16 @@ air::drawingInput(const char *kind)
     return false;
 }
 
+// Whether anything a function is given is said to be in a raster order group, also in argument buffers.
+static bool
+ordered(const Metadata *m, std::set<const Metadata *> &seen)
+{
+    if (!m || m->kind != Metadata::Node || !seen.insert(m).second) return false;
+    if (air::says(m, "air.raster_order_group")) return true;
+    for (auto *o : m->operands) if (ordered(o, seen)) return true;
+    return false;
+}
+
 struct SoftPipeline {
     SoftPipelineInfo info;
     const Program *vertex, *fragment = nullptr;
@@ -97,7 +108,7 @@ struct SoftPipeline {
     struct { const Output *color = nullptr, *second = nullptr; } colors[8];
     const Output *depth = nullptr, *stencil = nullptr, *mask = nullptr;
     const SoftFormat *formats[8] = {};
-    bool late = false, eachSample = false, reads = false;    // tests after the function; it runs once a sample; it reads the targets
+    bool late = false, eachSample = false, reads = false;    // tests after the function; it runs once a sample; what it reads, those before it may have left
 };
 
 namespace {
@@ -225,7 +236,7 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
                             p->varyings.push_back({from->second, in.at});
                         }
                     }
-                    if (in.kind == Input::Target) in.target = (uint32_t)a.node->number(at + 1) & 7, p->reads = true;
+                    if (in.kind == Input::Target) in.target = (uint32_t)a.node->number(at + 1) & 7, p->reads = true, p->eachSample = info->samples > 1;     // (each sample has a colour of its own)
                     if (in.kind == Input::SampleID || (in.place == Input::Sample && in.way != Input::Flat)) p->eachSample = info->samples > 1;
                     p->inputs.push_back(in);
                 }
@@ -239,6 +250,8 @@ soft_pipeline_new(const SoftPipelineInfo *info, char *error, size_t errorSize)
                 else if (!strcmp(kind, "air.sample_mask")) p->mask = &o;
                 else if (*kind) throw Error(std::string("fragment functions that answer ") + kind + " aren't supported");
             }
+            std::set<const Metadata *> looked;
+            for (const Argument &a : p->fragment->arguments) p->reads = p->reads || ordered(a.node, looked);
             p->late = !p->fragment->earlyFragmentTests && (p->fragment->discards || p->fragment->writes || p->depth || p->stencil || p->mask || info->alpha_to_coverage);
         }
         return p.release();
@@ -900,7 +913,7 @@ struct Tile : Pixels {
     {
         if (!p.late && !testQuad(q)) return;
         if (!p.fragment) return;
-        // (what reads the targets has to see what the quads before it left)
+        // (what reads the targets, or has things in raster order groups, has to see what the quads before it left)
         if (p.reads)
             for (uint32_t i = 0; i < count; i++)
                 if (quads[i].x == q.x && quads[i].y == q.y && quads[i].s->layer == q.s->layer) { flush(); break; }
@@ -1096,7 +1109,7 @@ Tile::shade(uint32_t only, int sample)
                 switch (in.kind) {
                 case Input::FrontFacing: v = q.s->front; break;
                 case Input::SampleID: v = sample >= 0 ? (uint32_t)sample : 0; break;
-                case Input::SampleMask: v = q.cover[l & 3] & only; break;
+                case Input::SampleMask: v = q.cover[l & 3]; break;      // (all it covers, also when run once a sample)
                 case Input::PrimitiveID: v = q.s->id; break;
                 case Input::Layer: v = q.s->layer; break;
                 case Input::Viewport: v = q.s->viewport; break;
@@ -1613,7 +1626,7 @@ soft_clear(const SoftTarget *t, uint32_t width, uint32_t height, uint32_t layers
 }
 
 void
-soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter)
+soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint32_t height, uint32_t layers, int filter, const SoftTarget *by)
 {
     const SoftTexture &a = *from->texture, &b = *to->texture;
     uint8_t kind = a.format->kind;
@@ -1623,8 +1636,16 @@ soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint3
             for (uint32_t x = 0; x < width; x++) {
                 uint32_t layer = (uint32_t)(i / height), y = (uint32_t)(i % height);
                 SoftTexel sum, v;
-                a.format->load(soft_texel(&a, from->level, from->slice + layer, x, y, from->plane, 0), &sum);
-                for (uint32_t k = 1; k < a.samples && (kind == SOFT_KIND_FLOAT || filter); k++) {
+                uint32_t which = 0;
+                if (by && filter) {                          // (the sample the depth is taken from: of equals the last for the least, the first for the most, as the M4 does)
+                    float best = 0;
+                    for (uint32_t k = 0; k < a.samples; k++) {
+                        by->texture->format->load(soft_texel(by->texture, by->level, by->slice + layer, x, y, by->plane, k), &v);
+                        if (!k || (filter == 1 ? v.f[0] <= best : v.f[0] > best)) best = v.f[0], which = k;
+                    }
+                }
+                a.format->load(soft_texel(&a, from->level, from->slice + layer, x, y, from->plane, which), &sum);
+                for (uint32_t k = 1; k < a.samples && (kind == SOFT_KIND_FLOAT || (filter && !by)); k++) {
                     a.format->load(soft_texel(&a, from->level, from->slice + layer, x, y, from->plane, k), &v);
                     if (kind == SOFT_KIND_FLOAT) for (int c = 0; c < 4; c++) sum.f[c] += v.f[c];
                     else if (kind == SOFT_KIND_DEPTH || kind == SOFT_KIND_DEPTH_STENCIL) sum.f[0] = filter == 1 ? fminf(sum.f[0], v.f[0]) : fmaxf(sum.f[0], v.f[0]);

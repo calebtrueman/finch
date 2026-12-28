@@ -124,7 +124,8 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 - A draw runs its vertices 32 at a time, each index once a batch, then cuts, places and sorts primitives into tiles of
   64×64 pixels. Each CPU takes a tile and draws its primitives in order: quads of pixels, 8 to a wave,
   go through the fragment function, and what comes out is tested, blended and stored. Tests come before the function
-  unless it discards, writes memory, or answers a depth, a stencil or a mask.
+  unless it discards, writes memory, or answers a depth, a stencil or a mask. When the function reads the targets, or
+  has something in a raster order group, a quad waits until the ones before it at its place have left the function; which group doesn't matter.
 - Every access to memory is checked against the buffers there are: outside them reads are 0 and writes do nothing.
 - Metal leaves some results open; there the interpreter does what the M4 does, found by measuring it: weights of
   1/256 for filters, explicit levels in steps of 1/64, the lengths and the logarithm for levels from gradients (and
@@ -177,6 +178,10 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 - On the M4 an atomic in a fragment function is done once for each sample the pixel covers, though the function runs once. Finch does it once.
 - A constant that takes one of the library's functions (`constant float x = sin(2.0);`) is an error on macOS. Finch works it out when the
   pipeline is made. So are values taken out of a vector that has none yet in a `constexpr` function: Finch's are 0.
+- With several samples, a raster order group holds on the M4 between fragments that share a sample. Finch orders all of a pixel's. The M4 also runs a function
+  once for a pixel that two triangles of a strip share, or twice where it cuts a triangle at the picture's edge; Finch once for each triangle.
+- In a pass of many layers the M4 resolves depth and stencil for the first only (colors for all). Finch resolves all.
+- macOS's compiler gives a `half`'s bits as a number when `quad_shuffle_rotate_up` and its like turned it round and it's made a `float`. Finch gives its value.
 - Arrays in threadgroup memory with an initializer hold it on Finch, and zeros on the M4.
 - A program that runs on is ended, and its command buffer fails with macOS's time-out error, after 10 seconds of a processor's time
   for one group of threads. The next buffer runs; macOS may refuse some of a queue's after such an error.
@@ -184,8 +189,7 @@ the service starts anew. What comes back is a metallib with one module, or Clang
 
 ## What shaders can't use yet
 
-In source, besides what's below: `bias()` in a `constexpr sampler`, raster order groups
-(accepted and not kept to), and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
+In source, besides what's below: `bias()` in a `constexpr sampler`, and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
 accepts 1,753 and Finch's 1,667 of those (2026-12-27); the other 86 were tessellation (since done), mesh functions and ray tracing.
 The first error is the same for all 29 that both refuse.
 Of the programs both compile, and of every twentieth of Tint's 19,073 test shaders, each function's pipeline is made by both or by
@@ -266,10 +270,20 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 | Indirect command buffers | `metal-indirect-test` |
 | Tessellation | `metal-tessellation-test` |
 
+**Common3 isn't claimed** for the same reason (it includes Common2). All it adds works (2026-12-28):
+
+| Common3 adds | Test |
+|---|---|
+| Raster order groups, on buffers, textures, colors and in argument buffers | `metal-common3-test` |
+| Layered rendering, also to textures with samples; several viewports | `metal-render-test`, `metal-common3-test` |
+| Depth resolved by filter, stencil resolved | `metal-common3-test` |
+| Stencil values from fragment functions | `metal-common3-test` |
+| Textures read and written by any function | `metal-common3-test`, `metal-claims-test` |
+| Permuting values in a quad | `metal-common3-test`, `metal-compute-test` |
+| Threadgroups of uneven sizes | `metal-common3-test`, `metal-compute-test` |
+
 What others still need:
 
-- Common3: raster order groups and
-  multisampled layers, among others.
 - Mac2, which WebGL needs, and Apple7 and up: all that, and mesh functions, ray tracing in compute functions, function pointers and dynamic libraries.
 
 Of the single queries, those are answered with yes that `metal-claims-test` or another test shows to work: read-write textures of tier 2, argument buffers of tier 2,
@@ -342,6 +356,7 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
+- `metal-common3-test`: the same for Common3.
 - `metal-indirect-test`: draws and dispatches encoded ahead by the CPU and by kernels, with pipelines and buffers set or inherited, run whole, in part and by a range in a buffer; reset and copied by the CPU, blits and kernels; reflection.
 - `metal-tessellation-test`: patches of triangles and quads: places, factors by patch and instance, scales, control points with and without indices, all partition modes and windings as pictures, reflection, errors, indirect draws and patches encoded ahead.
 - `metal-limits-test` (Finch only): sources that end the compiler or fill its memory, and shaders that never end; what comes next works.

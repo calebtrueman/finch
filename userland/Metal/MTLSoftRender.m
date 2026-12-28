@@ -251,6 +251,7 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
     _depth = attachment(b, d.depthAttachment, NO), _stencil = attachment(b, d.stencilAttachment, YES);
     _depth.clear.f[0] = (float)d.depthAttachment.clearDepth, _depth.filter = (int)d.depthAttachment.depthResolveFilter;
     _stencil.clear.u[0] = d.stencilAttachment.clearStencil & 255;
+    _stencil.filter = d.stencilAttachment.stencilResolveFilter == MTLMultisampleStencilResolveFilterDepthResolvedSample && _depth.target.texture ? _depth.filter : 0;
     t.depth = _depth.target, t.stencil = _stencil.target;
     for (unsigned i = 0; i < 10; i++) {
         const SoftTarget *a = i < 8 ? &t.colors[i] : i == 8 ? &t.depth : &t.stencil;
@@ -294,7 +295,7 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
     for (unsigned i = 0; i < 10; i++) {
         Attachment *a = [self at:i];
         if (a->target.texture && a->resolve.texture && (a->store == MTLStoreActionMultisampleResolve || a->store == MTLStoreActionStoreAndMultisampleResolve))
-            soft_resolve(&a->target, &a->resolve, _targets->width, _targets->height, _targets->layers, a->filter);
+            soft_resolve(&a->target, &a->resolve, _targets->width, _targets->height, _targets->layers, a->filter, a == &_stencil && a->filter ? &_depth.target : NULL);
     }
     const Counter *c = _counters.bytes;
     for (NSUInteger i = 0; i < _counters.length / sizeof *c; i++)
