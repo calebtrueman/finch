@@ -743,7 +743,6 @@ launching(void)
 
     /* A script takes no Apple events: without the server for them it gets the file by name, on the
        Mac and in the guest (appleevents-finch-test.m has the events). */
-    setenv("FINCH_APPLEEVENTSD", "org.finch.test.none", 1);
     NSWorkspace *w = [NSWorkspace sharedWorkspace];
     NSMutableArray *notes = [NSMutableArray array];
     id o1 = [w.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil
@@ -798,6 +797,8 @@ launching(void)
 int
 main(int argc, char **argv)
 {
+    /* (looked for once in a process, by whatever asks first; what for: test of launching, below) */
+    setenv("FINCH_APPLEEVENTSD", "org.finch.test.none", 1);
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         const char *server = argc > 1 ? argv[1] : "/usr/libexec/finch-windowserver";
