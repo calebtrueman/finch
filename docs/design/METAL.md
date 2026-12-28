@@ -181,8 +181,21 @@ neither.
 
 Run, not only compiled: 5,022 kernels and fragment functions of those programs, one thread or pixel each on the same inputs (2026-12-27), gave the M4's result to the
 last bit in 4,770 cases (479 of them write nothing that can be seen) and nearly it in 90. In 8 the M4's compiler finds that an argument isn't used and Finch's doesn't. The
-other 154 are programs whose result Metal leaves open: 124 read other threads of a SIMD group that has one, the rest index past an array, leave a function without a result,
-use textures for atomics that weren't made for that, or round a half the other way; and Finch may copy what lies between a matrix's columns of three. Vertex functions'
+other 154 differ. 124 of them ask for other threads' values in a SIMD group that has one thread; they were sorted out by the functions they call. The other 30 were gone through
+one by one again (2026-12-28), from their source and inputs alone:
+
+| Programs | Why they differ | |
+|---|---|---|
+| 7: `constant-array` (2), `constant-composites` (2), `defer-parens` (2), `complex-composite-constant-array` | The given index, 2, is past the end of an array or vector of two | Confirmed: undefined |
+| 6: `unord-relational-op` (4), `spec-constant` (2) | They add two constants of 1.4e-45. macOS's compiler does it and keeps the denormal; Finch gives 0, as the M4 does while running | Confirmed: may be flushed |
+| 6: `coherent-image-atomic` (2), `pixel-interlock-ordered` (2), `image-array-atomic`, `image-atomic-mismatch-sign` | Atomics on textures made without `MTLTextureUsageShaderAtomic`, in a format of four components; the last also uses slices that aren't there | Confirmed: not allowed |
+| 6: `BlendColorDodge`, `BlendSoftLight`, `texture-sampling-fp16` (2), Tint's `acos` (2) | The last bit of a half or float. Worked out exactly, the blends give -2.52679 (M4 -2.52930, Finch -2.53125) and -15.8958 (-15.9063, -15.8984), `acos` 0.249999996 (0.24999998, 0.25) | Confirmed: rounding |
+| 1: `InterpolantIn` | The M4 drops a conversion to half and back: 0.30625 where a half has 0.30615 | Confirmed: rounding |
+| 2: `inverse` | Only what lies between a matrix's columns of three, which Finch copies | Confirmed: padding |
+| 1: `implicit-integer-promotion` | All results are no number in both, with other bits | Confirmed |
+| 1: `texture-access-function.swizzle` | `gather_compare` on a color's cube array. Metal has it for depth formats only. The M4 answers 0 here and the plain gather for 2D, which Finch gives for all | Open by the specification; the 0 isn't explained |
+
+Programs that may index past an end are no longer given to a real GPU: two of them ended in GPU errors. Vertex functions'
 own results and several threads at once aren't covered by this; the tests below do that for fewer programs.
 
 A pipeline with one of these fails to be made, with an error that names it. Of the 6,232 kernels in this Mac's own
