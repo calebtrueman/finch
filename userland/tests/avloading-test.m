@@ -37,6 +37,8 @@ sound(int rate, int channels)
     return d;
 }
 
+static dispatch_queue_t loader_queue; /* where the delegate is asked: it has said its last line once this is idle */
+
 static void
 show(AVURLAsset *a, double seconds)
 {
@@ -45,6 +47,8 @@ show(AVURLAsset *a, double seconds)
     [a loadValuesAsynchronouslyForKeys:keys completionHandler:^{ dispatch_semaphore_signal(s); }];
     if (dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * 1e9))))
         printf("  still loading\n");
+    if (loader_queue)
+        dispatch_sync(loader_queue, ^{});
     for (NSString *key in keys) {
         NSError *e = nil;
         AVKeyValueStatus status = [a statusOfValueForKey:key error:&e];
@@ -124,6 +128,7 @@ static const char *const manners[] = {"answers", "refuses", "fails", "answers no
 static void
 loader_delegates(NSDictionary<NSString *, NSData *> *files)
 {
+    loader_queue = dispatch_queue_create("loader", DISPATCH_QUEUE_SERIAL);
     for (NSString *name in @[ @"two.wav", @"movie.mov" ])
         for (Manner m = Answers; m <= NeverAnswers; m++) {
             printf("%s, a delegate that %s\n", name.UTF8String, manners[m]);
@@ -132,7 +137,7 @@ loader_delegates(NSDictionary<NSString *, NSData *> *files)
             l->type = [name hasSuffix:@"wav"] ? AVFileTypeWAVE : AVFileTypeQuickTimeMovie;
             l->manner = m;
             AVURLAsset *a = [AVURLAsset URLAssetWithURL:[NSURL URLWithString:[@"finch-test://h/" stringByAppendingString:name]] options:nil];
-            [a.resourceLoader setDelegate:l queue:dispatch_queue_create("loader", DISPATCH_QUEUE_SERIAL)];
+            [a.resourceLoader setDelegate:l queue:loader_queue];
             show(a, m == NeverAnswers ? 0.5 : 20);
             if (m == NeverAnswers) {
                 puts(" and is cancelled");
@@ -142,6 +147,7 @@ loader_delegates(NSDictionary<NSString *, NSData *> *files)
             }
             [a.resourceLoader setDelegate:nil queue:NULL];
         }
+    loader_queue = nil;
     puts("no delegate");
     show([AVURLAsset URLAssetWithURL:[NSURL URLWithString:@"finch-test://h/none"] options:nil], 20);
 }

@@ -4104,7 +4104,7 @@ resume_unarchive(NSData *data, Class kind)
         NSString *etag = [got valueForHTTPHeaderField:@"ETag"], *date = [got valueForHTTPHeaderField:@"Last-Modified"];
         /* (a decoded file's size isn't a place in what the server sends) */
         BOOL coded = [got valueForHTTPHeaderField:@"Content-Encoding"] != nil;
-        if (got && !coded && dl->written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || !finished)) {
+        if (got && !coded && dl->written > 0 && (etag || date) && [[request HTTPMethod] isEqualToString:@"GET"] && (handler || (!finished && !transfer->cancelled))) {
             NSMutableDictionary *info = [NSMutableDictionary dictionary];
             info[@"NSURLSessionResumeInfoVersion"] = @6;
             info[@"NSURLSessionDownloadURL"] = [[_original URL] absoluteString];
