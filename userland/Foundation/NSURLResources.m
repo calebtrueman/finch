@@ -8,6 +8,7 @@
  * first asked for (Apple's Foundation asks LaunchServices).
  */
 #import <Foundation/Foundation.h>
+#include "Foundation_Finch.h"
 #include <dlfcn.h>
 #include <sys/attr.h>
 #include <sys/mount.h>
@@ -215,9 +216,11 @@ volume_value(NSString *path, NSString *key)
     if ([key isEqualToString:NSURLVolumeIsJournalingKey])
         return BOOLEAN(fs.f_flags & MNT_JOURNALED);
     if ([key isEqualToString:NSURLVolumeIsInternalKey])
-        return BOOLEAN(fs.f_flags & MNT_LOCAL);
-    if ([key isEqualToString:NSURLVolumeIsRemovableKey] || [key isEqualToString:NSURLVolumeIsEjectableKey])
-        return @NO;
+        return _FinchVolumeSays(@(fs.f_mntonname), @"DADeviceInternal"); /* (nil: it isn't known) */
+    if ([key isEqualToString:NSURLVolumeIsRemovableKey])
+        return _FinchVolumeSays(@(fs.f_mntonname), @"DAMediaRemovable") ?: @NO;
+    if ([key isEqualToString:NSURLVolumeIsEjectableKey])
+        return _FinchVolumeSays(@(fs.f_mntonname), @"DAMediaEjectable") ?: @NO;
     if ([key isEqualToString:NSURLVolumeIsEncryptedKey])
         return BOOLEAN(fs.f_flags & MNT_CPROTECT);
     if ([key isEqualToString:NSURLVolumeLocalizedFormatDescriptionKey]) {

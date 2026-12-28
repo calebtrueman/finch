@@ -87,4 +87,9 @@ NSError *_FinchNoValueError(NSString *key);
                                timeZone:(NSTimeZone *)zone;
 @end
 
+/* NSVolumes.m */
+NSString *_FinchTrashFor(NSString *path, BOOL create);
+NSNumber *_FinchVolumeSays(NSString *mount, NSString *key);
+void _FinchUnmountVolume(NSURL *url, BOOL eject, void (^done)(NSError *));
+
 #endif

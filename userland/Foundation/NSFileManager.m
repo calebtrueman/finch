@@ -25,6 +25,8 @@
 
 #include "Foundation_Finch.h"
 
+static NSError *cocoa_error(NSInteger code, NSURL *url, int posix);
+
 NSFileAttributeKey const NSFileType = @"NSFileType";
 NSFileAttributeType const NSFileTypeDirectory = @"NSFileTypeDirectory";
 NSFileAttributeType const NSFileTypeRegular = @"NSFileTypeRegular";
@@ -441,8 +443,12 @@ remove_tree(const char *path)
    ("name 2.ext" and so on), as the Finder does. */
 - (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)outResultingURL error:(NSError **)error
 {
-    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
-    [self createDirectoryAtPath:trash withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *trash = _FinchTrashFor([url path], YES);
+    if (!trash) {
+        if (error)
+            *error = cocoa_error(NSFeatureUnsupportedError, url, 0);
+        return NO;
+    }
     NSString *name = [[url path] lastPathComponent];
     NSString *base = [name stringByDeletingPathExtension], *ext = [name pathExtension];
     NSString *dest = [trash stringByAppendingPathComponent:name];
@@ -719,6 +725,12 @@ remove_tree(const char *path)
         if (![self createDirectoryAtPath:t withIntermediateDirectories:YES attributes:nil error:error]) return nil;
         return [NSURL fileURLWithPath:t isDirectory:YES];
     }
+    if (directory == NSTrashDirectory && url && (domain & NSUserDomainMask)) { /* its volume's */
+        NSString *t = _FinchTrashFor([url path], shouldCreate);
+        if (!t && error)
+            *error = cocoa_error(NSFeatureUnsupportedError, url, 0);
+        return t ? [NSURL fileURLWithPath:t isDirectory:YES] : nil;
+    }
     NSURL *u = [[self URLsForDirectory:directory inDomains:domain] firstObject];
     if (u && shouldCreate && ![self createDirectoryAtURL:u withIntermediateDirectories:YES attributes:nil error:error]) return nil;
     return u;
@@ -923,13 +935,7 @@ cocoa_error(NSInteger code, NSURL *url, int posix)
 
 - (void)unmountVolumeAtURL:(NSURL *)url options:(NSFileManagerUnmountOptions)mask completionHandler:(void (^)(NSError *))completionHandler
 {
-    NSString *path = [url path];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-        NSError *e = nil;
-        if (!path || unmount([path fileSystemRepresentation], (mask & NSFileManagerUnmountAllPartitionsAndEjectDisk) ? MNT_FORCE : 0) != 0)
-            e = cocoa_error(NSFileManagerUnmountUnknownError, url, errno);
-        if (completionHandler) completionHandler(e);
-    });
+    _FinchUnmountVolume(url, (mask & NSFileManagerUnmountAllPartitionsAndEjectDisk) != 0, completionHandler);
 }
 
 /* The old handler methods: the current ones, asking the handler whether to go on after an

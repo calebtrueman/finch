@@ -847,3 +847,8 @@ optional attribute providers; it does not load a missing UI framework.
 - 2026-12-28: a file's tags and label (`NSURLTagNamesKey`, `NSURLLabelNumberKey`, `NSURLLocalizedLabelKey`,
   `NSURLLabelColorKey`) are read and set as macOS keeps them: the names in the item's
   `com.apple.metadata:_kMDItemUserTags`, the label's number in its Finder information. `finch-uti-test`.
+- 2026-12-28: volumes (`NSVolumes.m`), measured against Apple's with a disk image. What is on another volume is thrown into
+  its `.Trashes/UID`, which `URLForDirectory:NSTrashDirectory` also gives; one that someone else prepared isn't
+  used. `unmountVolumeAtURL:` asks DiskArbitration, with macOS's errors (busy names the process that holds
+  it), ejects if told to, and no longer forces. A volume says whether it's ejectable, removable and internal. Unlike
+  macOS's, a name that is taken in the Trash gets " 2", not the time. `files-desktop-test`.
