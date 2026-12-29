@@ -76,6 +76,62 @@ func pixel(_ p: CVPixelBuffer?) -> String {
     ready.cancel()
     print("ready", (try? await ready.value) ?? "error")
 }
+/// Interstitial events made in Swift, and a timeline's times, awaited.
+@MainActor func timeline(_ url: URL) async throws {
+    let item = AVPlayerItem(url: url), ad = AVPlayerItem(url: url)
+    let event = AVPlayerInterstitialEvent(primaryItem: item, identifier: "ad", time: T(0.5), templateItems: [ad])
+    let whole = AVPlayerInterstitialEvent(primaryItem: item, identifier: nil, date: Date(timeIntervalSince1970: 0), templateItems: [], restrictions: [.constrainsSeekingForwardInPrimaryContent],
+                                          resumptionOffset: .zero, playoutLimit: T(1), userDefinedAttributes: ["X-A": 1])
+    for e in [event, whole] {
+        print("event", e.identifier.count, t(e.time), e.date as Any, e.templateItems.count, e.restrictions.rawValue, t(e.resumptionOffset), t(e.playoutLimit), e.userDefinedAttributes.count, e.cue.rawValue)
+    }
+    if #available(macOS 26.4, *) {
+        typealias Message = AVPlayerInterstitialEventMonitor.ScheduleRequestCompleted
+        print("message", Message.name.rawValue)
+        let keys = ["Identifier", "Response", "Error"].map { "InterstitialScheduleRequestCompleted\($0)Key" }
+        for info: [AnyHashable: Any] in [[keys[0]: "i", keys[1]: Data([1, 2])], [keys[0]: "i", keys[2]: CocoaError(.fileNoSuchFile)], [keys[0]: "i"], [:]] {
+            guard let m = Message.makeMessage(Notification(name: Message.name, object: nil, userInfo: info)) else { print(" none"); continue }
+            let back = Message.makeNotification(m)
+            print("", m.scheduleIdentifier, (try? m.result.get().count) as Any, back.name.rawValue, back.userInfo?.count as Any)
+        }
+    }
+    let player = AVPlayer(playerItem: item), controller = AVPlayerInterstitialEventController(primaryPlayer: player)
+    let timeline = item.integratedTimeline /* (macOS lays it out a moment after it's asked for) */
+    player.isMuted = true
+    event.resumptionOffset = .zero
+    event.timelineOccupancy = .fill
+    event.plannedDuration = T(1)
+    for _ in 0..<500 where item.status == .unknown { try await Task.sleep(for: .milliseconds(20)) }
+    controller.events = [event]
+    try await Task.sleep(for: .milliseconds(300))
+    let snapshot = timeline.currentSnapshot
+    print("timeline", t(snapshot.duration), snapshot.segments.count)
+    for s in snapshot.segments { print("segment", s.segmentType.rawValue, s.loadedTimeRanges.map(r), r(s.timeMapping.target)) }
+    let inside = snapshot.segments[1] /* (segmentAndOffsetIntoSegment(forTimelineTime:) traps on macOS 26.4, whatever the time) */
+    let ticks = Task {
+        var all: [Double] = []
+        for await time in timeline.periodicTimes(forInterval: T(0.2)) where all.last != (time.seconds * 10).rounded() {
+            all.append((time.seconds * 10).rounded())
+            if all.last! >= 4 { break }
+        }
+        return all
+    }
+    let bounds = Task {
+        for await time in timeline.boundaryTimes(for: snapshot.segments[0], offsetsIntoSegment: [T(0.3)]) { return (time.seconds * 10).rounded() }
+        return -1
+    }
+    let gone = Task {
+        var n = 0
+        for await _ in timeline.boundaryTimes(for: inside, offsetsIntoSegment: [T(0.3)]) { n += 1 }
+        return n
+    }
+    try await Task.sleep(for: .milliseconds(200))
+    player.play()
+    print("ticks", await ticks.value, await bounds.value)
+    controller.events = []
+    print("gone", await gone.value)
+    player.pause()
+}
 @MainActor func tagged_frames(of output: AVPlayerVideoOutput, _ url: URL) async throws {
     let item = AVPlayerItem(url: url), player = AVPlayer(playerItem: item)
     player.isMuted = true
@@ -414,6 +470,7 @@ typealias Layer = AVVideoCompositionLayerInstruction
         print("tagged", tagged.sample(forHostTime: now) == nil, tagged.taggedBuffers(forHostTime: now) == nil)
         try await tagged_frames(of: tagged, asset.url)
         try await metrics(asset.url)
+        try await timeline(asset.url)
 
         let composition = AVMutableComposition()
         try await composition.insertTimeRange(R(0, 0.5), of: asset, at: .zero)

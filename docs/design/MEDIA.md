@@ -639,6 +639,15 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
 - **Access logs** (`AVPlayerItemLogs.m`) are kept for films over HTTP only: an entry when it's ready, and one for each seek and
   when the item leaves the player, with what was transferred and watched. The error log is nil: macOS has one for HLS only.
 - `AVPlayerItemTimeJumpedNotification` comes when an item is ready and after each seek.
+- **Interstitial events** (`AVPlayerInterstitials.m`): events, monitors and controllers. A schedule belongs to its primary
+  item and is dropped when that leaves its player. On macOS events play only over HTTP Live Streaming; over a plain film they
+  have places in the timeline and are never the current event. Finch has no HLS, so that's all it does. macOS keeps the old
+  event when a new one has the same identifier and time, whatever else differs; Finch takes the new one.
+- **Integrated timelines** (`AVPlayerItemIntegratedTimeline.m`) lay a film and its events out as macOS does: planned durations,
+  limits, resumption offsets, points and fills, events that cut each other short. A seek can stop inside an event; playing goes
+  past it. An event's duration is the planned one, where macOS loads a near event's items and takes theirs. Differences: a removed
+  observer is quiet (macOS goes on telling it), the first multiple of an interval after an event isn't late, and
+  Swift's `segmentAndOffsetIntoSegment(forTimelineTime:)` works (it traps on macOS 26.4, whatever the time).
 - A queue's item tells of its end while it's still the current one. When the last has ended the queue keeps its rate and waits
   with no item, so one that is added plays, and a looper goes round for as long as it's asked to.
 - **Tagged frames.** `AVPlayerVideoOutput` (`AVPlayerVideoOutput.m`) gives a player's pictures by host time as tagged
@@ -722,10 +731,10 @@ description's extensions (macOS keeps an identifier of its own); an export's pro
 Open: tagged buffers, since there is no MV-HEVC encoder or decoder: a composition that gives them fails
 as it does on macOS with a plain output, and `TaggedPixelBufferGroupReceiver` and
 `AVAssetWriterInputTaggedPixelBufferGroupAdaptor` are missing. So are the classes behind the rest of the
-Swift overlay: `AVPlayerItemIntegratedTimeline`, `AVPlayerInterstitialEvent`, `AVSampleBufferVideoRenderer`, `AVRenderedCaptionImage`,
+Swift overlay: `AVSampleBufferVideoRenderer`, `AVRenderedCaptionImage`,
 `AVAnnotation`, `AVDepthData`, `AVCaptureDevice.Format` and the capture controls.
 
-`avanimationtool-test` (86 lines) and `avcomposition-overlay-test` compare both; `avplayer-metrics-test` compares events, logs and queues.
+`avanimationtool-test` (86 lines) and `avcomposition-overlay-test` compare both; `avplayer-metrics-test` compares events, logs and queues, `avplayer-timeline-test` interstitials and timelines.
 
 ## 2026-12-28: captions written and read
 

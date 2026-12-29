@@ -23,6 +23,7 @@
 #import "AVFPlayerSound.h"
 #import "AVFTimeline.h"
 #import "AVFPlaybackLog.h"
+#import "AVFInterstitials.h"
 
 /* (the initialisers chain as Apple's headers allow, not as they mark them) */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
@@ -163,6 +164,9 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     CMTimebaseRef _fclock, _ftimebase; /* the time played, and what others see of it */
     AVFPlaybackLog *_flog;
     double _fmade; /* host seconds */
+    AVPlayerItemIntegratedTimeline *_fintegrated;
+    NSArray<AVPlayerInterstitialEvent *> *_fschedule;
+    BOOL _fignoresInterstitials;
 }
 
 - (void)dealloc
@@ -245,8 +249,10 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     }
     [self didChangeValueForKey:@"status"];
     [_fplayer performSelector:@selector(_finchItemLoaded:) withObject:self];
-    if (_fstatus == AVPlayerItemStatusReadyToPlay)
+    if (_fstatus == AVPlayerItemStatusReadyToPlay) {
+        [_fintegrated _finchLayOut];
         [self _finchTimeJumped];
+    }
 }
 
 - (AVAsset *)asset { return _fasset; }
@@ -354,9 +360,33 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     }
     dispatch_group_notify(told, dispatch_get_main_queue(), then);
 }
-- (void)_finchAttachPlayer:(AVPlayer *)player { _fplayer = player; }
+- (AVPlayer *)_finchPlayer { return _fplayer; }
+- (void)_finchAttachPlayer:(AVPlayer *)player
+{
+    _fplayer = player;
+    [_fintegrated _finchPlayerChanged];
+}
+- (AVPlayerItemIntegratedTimeline *)integratedTimeline
+{
+    @synchronized(self) {
+        if (!_fintegrated)
+            _fintegrated = [[AVPlayerItemIntegratedTimeline alloc] _initWithFinchItem:self];
+        return _fintegrated;
+    }
+}
+- (NSArray<AVPlayerInterstitialEvent *> *)_finchSchedule { return _fschedule; }
+- (void)_finchSetSchedule:(NSArray<AVPlayerInterstitialEvent *> *)schedule
+{
+    _fschedule = [schedule copy];
+    [_fintegrated _finchLayOut];
+}
+- (BOOL)automaticallyHandlesInterstitialEvents { return !_fignoresInterstitials; }
+- (void)setAutomaticallyHandlesInterstitialEvents:(BOOL)handles { _fignoresInterstitials = !handles; }
+- (AVPlayerItem *)templatePlayerItem { return nil; } /* (no interstitial player plays any) */
+- (NSString *)interstitialEventIdentifier { return nil; }
 - (void)_finchTimeJumped /* (told when it can be played, too) */
 {
+    [_fintegrated _finchJumped];
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemTimeJumpedNotification object:self];
     });
@@ -366,6 +396,8 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     if (_fplayer != player) /* (another has it now) */
         return;
     _fplayer = nil;
+    _fschedule = nil; /* (what the timeline shows stays) */
+    [_fintegrated _finchPlayerChanged];
     [_flog left];
 }
 
@@ -848,6 +880,7 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     dispatch_queue_t queue;
     void (^periodic)(CMTime);
     void (^boundary)(void);
+    double (^next)(double, BOOL); /* instead of an interval or times */
     double at; /* what was crossed up to here has been told */
 }
 @end
@@ -919,6 +952,8 @@ host_seconds(void)
     _fitem = item;
     [self didChangeValueForKey:@"currentItem"];
     [item _finchAttachPlayer:self];
+    if (item._finchSchedule.count)
+        AVFTellInterstitialMonitors(self);
     if (item && item.status != AVPlayerItemStatusUnknown)
         [self _finchItemLoaded:item];
 }
@@ -1212,6 +1247,8 @@ static double
 next_time(AVFTimeObserver *o, BOOL forward)
 {
     const double close = 1e-7;
+    if (o->next)
+        return o->next(o->at, forward);
     if (o->periodic) { /* (the interval's multiples) */
         double step = CMTimeGetSeconds(o->interval);
         return step * (forward ? floor(o->at / step + close) + 1 : ceil(o->at / step - close) - 1);
@@ -1436,6 +1473,22 @@ next_time(AVFTimeObserver *o, BOOL forward)
     dispatch_async(o->queue, ^{
         b(now);
     });
+    return o;
+}
+
+- (id)_finchObserveTimes:(double (^)(double, BOOL))next jumps:(BOOL)jumps queue:(dispatch_queue_t)queue usingBlock:(void (^)(CMTime))block
+{
+    AVFTimeObserver *o = [AVFTimeObserver new];
+    o->next = [next copy];
+    o->queue = queue;
+    __weak AVPlayer *weakSelf = self;
+    if (jumps)
+        o->periodic = [block copy];
+    else
+        o->boundary = ^{ block([weakSelf currentTime]); };
+    o->at = CMTimeGetSeconds([self currentTime]);
+    [_fobservers addObject:o];
+    [self _finchAwaitObservers];
     return o;
 }
 
