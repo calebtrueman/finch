@@ -18,6 +18,7 @@ testDevice(const char *file, const char *mode)
         "metal-indirect-test.m", "metal-layer-test.m", "metal-mac2-test.m",         "metal-render-test.m",     "metal-source-test.m",  "metal-tessellation-test.m",
         "mps-conversion-test.m", "mps-core-test.m",    "mps-image-test.m",          "mps-image2-test.m",       "mps-matrix-test.m",    "mps-ndarray-test.m",
     };
+    setvbuf(stdout, NULL, _IOLBF, 0);       /* (a test that is stopped shows how far it got) */
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device || [device.name isEqual:@"Finch Software Renderer"]) return device;
     /* (Who sets the path, be it to nothing, wants Finch's.) */
