@@ -50,9 +50,9 @@ started 1
   kMDQueryDidFinishNotification
 Apple Pie.txt apple.txt myBestNote.txt star*.txt
   update: added [new.txt] removed [], now Apple Pie.txt apple.txt myBestNote.txt new.txt star*.txt
-  update: added [] removed [(gone)], now Apple Pie.txt apple.txt new.txt star*.txt
-held back: Apple Pie.txt apple.txt (gone) star*.txt
-  update: added [] removed [(gone)], now Apple Pie.txt apple.txt star*.txt
+  update: added [] removed [myBestNote.txt], now Apple Pie.txt apple.txt new.txt star*.txt
+held back: Apple Pie.txt apple.txt new.txt star*.txt
+  update: added [] removed [new.txt], now Apple Pie.txt apple.txt star*.txt
 stopped: Apple Pie.txt apple.txt star*.txt
 == a queue
 started 1

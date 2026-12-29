@@ -788,6 +788,8 @@ build/userland/finch-defaults-arguments-test /usr/local/bin/finch-defaults-argum
 build/userland/finch-bnns-test /usr/local/bin/finch-bnns-test
 build/userland/finch-coreservices-additions-test /usr/local/bin/finch-coreservices-additions-test
 build/userland/finch-coreservices-locales-test /usr/local/bin/finch-coreservices-locales-test
+build/userland/finch-coreservices-query-test /usr/local/bin/finch-coreservices-query-test
+userland/tests/coreservices-query-files-test.expected /usr/local/share/finch/coreservices-query-files-test.expected
 build/userland/finch-coreservices-threads-test /usr/local/bin/finch-coreservices-threads-test
 build/userland/finch-coreservices-time-manager-test /usr/local/bin/finch-coreservices-time-manager-test
 build/userland/finch-coreservices-mp-timers-test /usr/local/bin/finch-coreservices-mp-timers-test

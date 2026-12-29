@@ -9,7 +9,7 @@
 #   CarbonCore      handles, the File Manager's FSRefs, aliases, resources, Gestalt, text encodings
 #   OSServices      the odds and ends apps call (UpdateSystemActivity, ...)
 #   FSEvents        file system event streams
-#   Metadata        MDItem over the file system
+#   Metadata        MDItem and MDQuery over the file system
 #   LaunchServices  the UTType C API, the application database, opening, LSApplicationWorkspace & co.
 #   AE              Apple event descriptors, coercion, dispatch, sending between processes, the Object
 #                   Support Library

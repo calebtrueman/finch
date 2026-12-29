@@ -24,9 +24,31 @@ frameworks into the image.
 
 ## Current limits
 
-User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries
-walk the folders, for want of an index. DictionaryServices is not implemented.
+User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries go through the
+files themselves, as there is no index ("Metadata queries" below). DictionaryServices is not implemented.
 Some private CoreServices helpers remain.
+
+## Metadata queries
+
+`MDQuery.h` is whole (`Metadata/MDQuery.m`; `MDQueryGetSortOptionFlagsForAttribute` is left out, as Apple declares it but
+doesn't export it). macOS asks Spotlight's index. Finch has none yet: a query walks its scopes on a queue of its own and
+tests each file, so its time grows with the number of files. `coreservices-query-test` compares the query language, what is
+found in the system's apps, sorting, value lists and notifications with Apple's; `coreservices-query-files-test` is Finch's alone, as
+Spotlight doesn't index temporary folders.
+
+- **What a file says** (`kMDItemTextContent`, `Metadata/MDText.m`) is read when a query asks: text of every kind, HTML and XML
+  without their tags, RTF, RTFD, Word, OpenDocument and web archives through UIFoundation, PDFs through PDFKit. The
+  first 8 MB of a text and documents of up to 64 MB are read; what is only in the cloud isn't. Words are matched whole,
+  as in the index, unless a `*` says otherwise. An expression's cheaper side is tried first.
+- **Not found**, as in Spotlight: hidden files, what is inside packages, folders with a `.metadata_never_index`, and a scope's own
+  folder.
+- **Different from macOS:** a `*` in the middle or alone matches in every place; Apple's index misses some of these for the system's
+  apps. A caller's own result objects are made when asked for, as the header says, and not all at once. Relevance is
+  Finch's own measure, from 0 to 1. The system's apps have the dates and owners that Apple's index leaves out.
+- **Live queries** watch their scopes and up to 512 of the folders in them, as Finch's FSEvents tells of one folder and
+  has no daemon yet (`FSEvents/FSEvents.c`). A file whose contents alone change is noticed with the next change beside it.
+- **Open:** an index, and a service that keeps it. Text in spreadsheets, presentations and pictures; titles, authors and
+  what else importers give (MDImporter). `NSMetadataQuery` still tests its predicate itself, without texts or live updates.
 
 ## Apple events between processes
 
@@ -159,26 +181,17 @@ isn't there. `finch-speech-synthesis-test` compares this and the constants
 with Apple's without making a sound. What works only with a voice (speaking,
 phonemes, dictionaries, properties) is open until there is an engine.
 
-Metadata has no index either, so `MDQuery` walks what it's to search
-(`MDQuery.m`) and asks each item for the attributes in the expression
-(`MDExpression.m`): exact, but a search of the whole computer takes as long as
-reading its folders. Hidden files and the insides of packages are left out.
-Live updates watch the folders that were walked, 512 at most; as Finch's
-FSEvents tells of folders only, a file whose contents alone change is noticed
-with the next change beside it. `kMDItemTextContent` finds nothing, and there
-is no relevance. `MDSchema` has the public attributes with macOS's types and
-names, no descriptions, and its lists for a type of content follow the groups
-of Apple's documentation, not macOS's own lists. `MDLabel` keeps private
-labels in `~/Library/Metadata/Labels.plist`, has none from label bundles, and
-its notifications stay in the process.
+`MDSchema` has the public attributes with macOS's types and names, no
+descriptions, and its lists for a type of content follow the groups of Apple's
+documentation, not macOS's own lists. `MDLabel` keeps private labels in
+`~/Library/Metadata/Labels.plist`, has none from label bundles, and its
+notifications stay in the process. A label's expression is read by
+`MDExpression.m`, a query's by `MDQuery.m`.
 
-`finch-metadata-query-test` compares with Apple's what works without an index:
-which strings are expressions, a query's own state, an empty search, the
-schema, and labels where there are none. What a search finds, updates and new
-labels are in `finch-metadata-query-finch-test`, whose expected output is
-written from Apple's documentation and **unconfirmed**: the Mac it was written
-on had no working Spotlight index. To confirm it, run the test's search part
-on a Mac with one.
+`finch-metadata-query-test` compares with Apple's a query's own state, an empty
+search, the schema, and labels where there are none. New labels and a search
+among them are in `finch-metadata-query-finch-test`, whose expected output is
+written from Apple's documentation and **unconfirmed**.
 
 `CarbonCore/FileOperations.c` copies, moves, trashes and replaces files and
 folders: at once, or on a thread with progress told on a run loop. A copy is

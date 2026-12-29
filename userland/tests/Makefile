@@ -354,6 +354,13 @@ $(OUT)/finch-coreservices-test: coreservices-test.m coreservices-uttypes.inc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework CoreServices -framework Foundation
 
+all: $(OUT)/finch-coreservices-query-test $(OUT)/finch-coreservices-query-files-test
+$(OUT)/finch-coreservices-query-test: coreservices-query-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework CoreServices -framework Foundation -framework CoreText -framework CoreGraphics
+$(OUT)/finch-coreservices-query-files-test: $(OUT)/finch-coreservices-query-test
+	ln -sf finch-coreservices-query-test $@
+
 $(OUT)/finch-coreservices-option-keys-test: coreservices-test.m coreservices-uttypes.inc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework CoreServices -framework Foundation

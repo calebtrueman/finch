@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* What Metadata's own files share. */
+/* What Metadata's files share. */
 #import <Foundation/Foundation.h>
 #include "../CarbonCore/CarbonCore_Finch.h"
 
@@ -29,3 +29,10 @@ extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID typ
 /* anything with named values */
 - (BOOL)matches:(id (^)(NSString *name))value named:(NSArray *(^)(void))names;
 @end
+
+/* MDItem.m: an item's attribute, by its path; and the names of those the file system knows. */
+__attribute__((visibility("hidden"))) id FinchMDAttribute(NSString *path, NSString *name);
+__attribute__((visibility("hidden"))) NSArray *FinchMDNames(void);
+
+/* MDText.m: the text in a file, or NULL if it has none that can be read. Foundation's items ask for it too. */
+__attribute__((visibility("default"))) CFStringRef _FinchMDCopyTextContent(CFStringRef path);

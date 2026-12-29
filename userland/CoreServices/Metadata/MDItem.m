@@ -6,7 +6,8 @@
  * content type (and its supertypes, depth first as macOS lists them), kind,
  * bundle identifier, and those stored with the file (com.apple.metadata:NAME
  * extended attributes, as a download's origin is). Attributes only an importer
- * would provide (titles, authors, ...) are absent. MDItemRef is a CF type.
+ * would provide (titles, authors, ...) are absent; the text in a file is only for
+ * queries (MDText.m), as macOS doesn't give it out either. MDItemRef is a CF type.
  */
 #import "Metadata_Finch.h"
 #include <dlfcn.h>
@@ -186,9 +187,14 @@ stored_attribute(NSString *path, NSString *name)
     return [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
 }
 
-static id
-attribute(NSString *path, NSString *name)
+id
+FinchMDAttribute(NSString *path, NSString *name)
 {
+    /* (an item has these when its file is gone too: a live query tells of it) */
+    if ([name isEqualToString:(id)kMDItemPath])
+        return path;
+    if ([name isEqualToString:(id)kMDItemFSName])
+        return [path lastPathComponent];
     struct stat st;
     if (lstat(path.fileSystemRepresentation, &st))
         return nil;
@@ -198,10 +204,6 @@ attribute(NSString *path, NSString *name)
     unsigned char fi[32] = {0};
     BOOL hasFinderInfo = getxattr(path.fileSystemRepresentation, XATTR_FINDERINFO_NAME, fi, 32, 0, 0) == 32;
     UInt16 finderFlags = (UInt16)(fi[8] << 8 | fi[9]);
-    if ([name isEqualToString:(id)kMDItemPath])
-        return path;
-    if ([name isEqualToString:(id)kMDItemFSName])
-        return [path lastPathComponent];
     if ([name isEqualToString:(id)kMDItemDisplayName]) {
         NSString *type = content_type(path);
         return [type isEqualToString:@"com.apple.application-bundle"] ? [[path lastPathComponent] stringByDeletingPathExtension]
@@ -255,8 +257,8 @@ attribute(NSString *path, NSString *name)
     return stored_attribute(path, name);
 }
 
-static NSArray *
-names(void)
+NSArray *
+FinchMDNames(void)
 {
     return @[
         (id)kMDItemPath, (id)kMDItemFSName, (id)kMDItemDisplayName, (id)kMDItemFSSize, (id)kMDItemFSCreationDate,
@@ -274,7 +276,7 @@ MDItemCopyAttribute(MDItemRef item, CFStringRef name)
     if (!item || !name)
         return NULL;
     @autoreleasepool {
-        return (CFTypeRef)[attribute((NSString *)((struct __MDItem *)item)->path, (NSString *)name) retain];
+        return (CFTypeRef)[FinchMDAttribute((NSString *)((struct __MDItem *)item)->path, (NSString *)name) retain];
     }
 }
 
@@ -300,7 +302,7 @@ MDItemCopyAttributes(MDItemRef item, CFArrayRef attrNames)
     @autoreleasepool {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
         for (NSString *n in (NSArray *)attrNames) {
-            id v = attribute((NSString *)((struct __MDItem *)item)->path, n);
+            id v = FinchMDAttribute((NSString *)((struct __MDItem *)item)->path, n);
             if (v)
                 d[n] = v;
         }
@@ -329,8 +331,8 @@ MDItemCopyAttributeNames(MDItemRef item)
         return NULL;
     @autoreleasepool {
         NSMutableArray *a = [NSMutableArray array];
-        for (NSString *n in names())
-            if (attribute((NSString *)((struct __MDItem *)item)->path, n))
+        for (NSString *n in FinchMDNames())
+            if (FinchMDAttribute((NSString *)((struct __MDItem *)item)->path, n))
                 [a addObject:n];
         return (CFArrayRef)[a copy];
     }

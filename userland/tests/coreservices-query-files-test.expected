@@ -1,0 +1,40 @@
+-- text in files
+kMDItemTextContent == "heron": 1, 4: code.c, page.html, plain.txt, twice.txt
+kMDItemTextContent == "heron"c: 1, 4: code.c, page.html, plain.txt, twice.txt
+kMDItemTextContent == "hero"c: 1, 0
+kMDItemTextContent == "hero*"c: 1, 4: code.c, page.html, plain.txt, twice.txt
+kMDItemTextContent == "*eron"c: 1, 4: code.c, page.html, plain.txt, twice.txt
+kMDItemTextContent == "waits for a fish": 1, 1: plain.txt
+kMDItemTextContent == "kingfisher": 1, 1: page.html
+kMDItemTextContent == "king": 1, 0
+kMDItemTextContent == "fisher & a": 1, 0
+kMDItemTextContent == "wagtail": 1, 0
+kMDItemTextContent == "b": 1, 0
+kMDItemTextContent == "curlew"c: 1, 1: letter.rtf
+kMDItemTextContent == "ansi": 1, 0
+kMDItemTextContent == "bittern": 1, 1: other.md
+kMDItemTextContent == "naive": 1, 0
+kMDItemTextContent == "naive"d: 1, 1: code.c
+kMDItemTextContent == "avocet": 1, 1: wide.txt
+kMDItemTextContent == "dunlin": 1, 1: paper.pdf
+kMDItemTextContent == "nowhere": 1, 0
+kMDItemTextContent == "heron"c && kMDItemFSName == "*.txt": 1, 2: plain.txt, twice.txt
+kMDItemTextContent == "dunlin" || kMDItemFSName == "twice*": 1, 2: paper.pdf, twice.txt
+kMDItemTextContent != "heron"c && kMDItemContentTypeTree == "public.text": 1, 3: letter.rtf, other.md, wide.txt
+kMDItemFSName == "*heron*": 1, 0
+kMDItemFSName == "*.txt" && kMDItemFSSize < 20: 1, 1: twice.txt
+InRange(kMDItemFSContentChangeDate, $time.now(-600), $time.now(60)) && kMDItemFSName == "t*": 1, 1: twice.txt
+kMDItemFSContentChangeDate < $time.today(-1): 1, 0
+an item doesn't give its text: 1
+the most relevant: twice.txt; as own value: TWICE.TXT
+-- as files change
+finished 1, 0
+one comes: 1, told one.txt
+a folder with two: 1, in order one.txt,three.txt,two.txt
+one changes: 1
+it no longer answers: 1, told one.txt
+the folder is renamed: 1
+updates held: 2, let go: 1
+stopped: 0
+on a queue: 1, off the main thread 1, 1
+true: 0, 0
