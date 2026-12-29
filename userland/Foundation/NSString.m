@@ -631,13 +631,49 @@ transformed(NSString *self, void (*fn)(CFMutableStringRef, CFLocaleRef), CFLocal
     return CFStringConvertEncodingToNSStringEncoding(CFStringGetSmallestEncoding((CFStringRef)self));
 }
 
+/* Where the line or paragraph around a range starts and ends. (CFStringGetLineBounds asks a string that isn't
+   CoreFoundation's own, as Swift's are, by these very methods: so they can't ask it.) */
+static BOOL
+ends_line(unichar c, BOOL lines)
+{
+    return c == '\n' || c == '\r' || c == 0x2029 || (lines && (c == 0x85 || c == 0x2028));
+}
+static void
+line_bounds(NSString *self, NSRange range, BOOL lines, NSUInteger *startPtr, NSUInteger *endPtr, NSUInteger *contentsEndPtr)
+{
+    CFIndex n = (CFIndex)[self length], at = (CFIndex)range.location, last = at + (CFIndex)range.length - (range.length ? 1 : 0);
+    if (NSMaxRange(range) > (NSUInteger)n || NSMaxRange(range) < range.location)
+        [NSException raise:NSRangeException format:@"-[%@ %@]: Range {%lu, %lu} out of bounds; string length %lu", [self class],
+            lines ? @"getLineStart:end:contentsEnd:forRange:" : @"getParagraphStart:end:contentsEnd:forRange:",
+            (unsigned long)range.location, (unsigned long)range.length, (unsigned long)n];
+    CFStringInlineBuffer b;
+    CFStringInitInlineBuffer((CFStringRef)self, &b, CFRangeMake(0, n));
+#define AT(i) CFStringGetCharacterFromInlineBuffer(&b, i)
+    if (startPtr) {
+        /* (between a return and its newline is still the line before) */
+        if (at > 0 && at < n && AT(at) == '\n' && AT(at - 1) == '\r')
+            at--;
+        while (at > 0 && !ends_line(AT(at - 1), lines))
+            at--;
+        *startPtr = (NSUInteger)at;
+    }
+    if (endPtr || contentsEndPtr) {
+        CFIndex end = last;
+        if (end > 0 && end < n && AT(end) == '\n' && AT(end - 1) == '\r')
+            end--;
+        while (end < n && !ends_line(AT(end), lines))
+            end++;
+        if (contentsEndPtr)
+            *contentsEndPtr = (NSUInteger)end;
+        if (endPtr)
+            *endPtr = (NSUInteger)(end >= n ? n : end + 1 < n && AT(end) == '\r' && AT(end + 1) == '\n' ? end + 2 : end + 1);
+    }
+#undef AT
+}
+
 - (void)getLineStart:(NSUInteger *)startPtr end:(NSUInteger *)lineEndPtr contentsEnd:(NSUInteger *)contentsEndPtr forRange:(NSRange)range
 {
-    CFIndex s, e, c;
-    CFStringGetLineBounds((CFStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), &s, &e, &c);
-    if (startPtr) *startPtr = (NSUInteger)s;
-    if (lineEndPtr) *lineEndPtr = (NSUInteger)e;
-    if (contentsEndPtr) *contentsEndPtr = (NSUInteger)c;
+    line_bounds(self, range, YES, startPtr, lineEndPtr, contentsEndPtr);
 }
 
 - (NSRange)lineRangeForRange:(NSRange)range
@@ -650,11 +686,7 @@ transformed(NSString *self, void (*fn)(CFMutableStringRef, CFLocaleRef), CFLocal
 - (void)getParagraphStart:(NSUInteger *)startPtr end:(NSUInteger *)parEndPtr contentsEnd:(NSUInteger *)contentsEndPtr
                  forRange:(NSRange)range
 {
-    CFIndex s, e, c;
-    CFStringGetParagraphBounds((CFStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), &s, &e, &c);
-    if (startPtr) *startPtr = (NSUInteger)s;
-    if (parEndPtr) *parEndPtr = (NSUInteger)e;
-    if (contentsEndPtr) *contentsEndPtr = (NSUInteger)c;
+    line_bounds(self, range, NO, startPtr, parEndPtr, contentsEndPtr);
 }
 
 - (NSRange)paragraphRangeForRange:(NSRange)range
