@@ -377,7 +377,7 @@ $(OUT)/finch-fsevents-feed: fsevents-feed.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -idirafter ../../build/sdk/include -o $@ $< -framework CoreServices
 
 all: $(OUT)/finch-coreservices-query-test $(OUT)/finch-coreservices-query-files-test
-$(OUT)/finch-coreservices-query-test: coreservices-query-test.m
+$(OUT)/finch-coreservices-query-test: coreservices-query-test.m fsevents-host.h $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-unentitled
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework CoreServices -framework Foundation -framework CoreText -framework CoreGraphics
 $(OUT)/finch-coreservices-query-files-test: $(OUT)/finch-coreservices-query-test

@@ -3,9 +3,7 @@
  * MDQuery (MDQuery.h) over the file system. macOS asks Spotlight's index; Finch has none yet, so a query walks its
  * scopes on a queue of its own and tests each file, and text content is read out of the files as it goes (MDText.m).
  * Results reach the query on the run loop of the thread that executes it, or on its dispatch queue, in the batches
- * its parameters ask for; a live query then watches its scopes through FSEvents. Finch's
- * only tells of changes in a folder itself, not further down (FSEvents.c), so up to MOST_WATCHED of the folders that
- * were walked are watched too. As in Spotlight, hidden files, what is inside packages, and folders with a .metadata_never_index aren't found, nor is a scope's own folder.
+ * its parameters ask for; a live query then hears through FSEvents of what changes anywhere below its scopes. As in Spotlight, hidden files, what is inside packages, and folders with a .metadata_never_index aren't found, nor is a scope's own folder.
  *
  * The query language: NAME OP VALUE with == = != < <= > >=, &&, ||, ! and parentheses, InRange(NAME, A, B),
  * true and false, * for any attribute, $time functions, and strings with * for anything and the flags c (case),
@@ -16,8 +14,6 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-enum { MOST_WATCHED = 512 };
 
 #pragma mark - Expressions
 
@@ -495,7 +491,6 @@ typedef struct {
     BOOL gathered, scheduled, progressed;
     FSEventStreamRef stream;
     dispatch_queue_t work;
-    NSMutableArray *walked; /* the folders gone through, for watching; the gathering queue's */
     time_t looked; /* when the folders were last gone through */
 }
 - (NSArray *)places;
@@ -536,7 +531,6 @@ of(MDQueryRef r)
     [compareBlock release];
     [found release];
     [byPath release];
-    [walked release];
     [incoming release];
     if (queue)
         dispatch_release(queue);
@@ -642,9 +636,9 @@ is_hidden(const char *name, const struct stat *st)
     return name[0] == '.' || (st->st_flags & UF_HIDDEN);
 }
 
-/* Calls `each` with what is in a folder, all the way down, until it says no. The folders are added to `walked`. */
+/* Calls `each` with what is in a folder, all the way down, until it says no. */
 static BOOL
-walk(NSString *folder, NSMutableArray *walked, BOOL (^each)(NSString *))
+walk(NSString *folder, BOOL (^each)(NSString *))
 {
     char *roots[] = {(char *)folder.fileSystemRepresentation, NULL};
     FTS *fts = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
@@ -662,8 +656,6 @@ walk(NSString *folder, NSMutableArray *walked, BOOL (^each)(NSString *))
             if (dir && (!strcmp(e->fts_path, "/System/Volumes") || !access([path stringByAppendingPathComponent:@".metadata_never_index"].fileSystemRepresentation, F_OK) ||
                         (e->fts_level > 0 && is_package(path))))
                 fts_set(fts, e, FTS_SKIP);
-            else if (dir && walked.count < MOST_WATCHED && ![walked containsObject:path])
-                [walked addObject:path];
             if (e->fts_level > 0)
                 on = each(path);
         }
@@ -756,7 +748,7 @@ is_apart(NSString *inner, NSString *outer)
             }
     } else {
         for (NSString *f in self.places)
-            if (!walk(f, walked, each))
+            if (!walk(f, each))
                 break;
     }
     @synchronized(self) {
@@ -910,16 +902,12 @@ is_apart(NSString *inner, NSString *outer)
     if (there && inside) {
         FinchMDResult *r = [self test:path];
         [self handOver:r ?: path];
-        if (deep && S_ISDIR(st.st_mode) && !is_package(path)) {
-            NSUInteger before = walked.count;
-            walk(path, walked, ^BOOL(NSString *p) {
+        if (deep && S_ISDIR(st.st_mode) && !is_package(path))
+            walk(path, ^BOOL(NSString *p) {
                 FinchMDResult *x = [self test:p];
                 [self handOver:x ?: p];
                 return !stopped;
             });
-            if (walked.count > before && !stopped)
-                [self watchAgain];
-        }
         return;
     }
     [self handOver:path];
@@ -951,13 +939,14 @@ changed(ConstFSEventStreamRef stream, void *context, size_t n, void *paths, cons
             NSString *p = [(NSArray *)paths objectAtIndex:i];
             if ([p hasSuffix:@"/"] && p.length > 1)
                 p = [p substringToIndex:p.length - 1];
-            if (!(fl[i] & (kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemIsSymlink | kFSEventStreamEventFlagMustScanSubDirs))) {
-                time_t since = q->looked;
+            if (!(fl[i] & (kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemIsSymlink))) {
+                /* (events were lost, or the scope itself came or went: anything may be different) */
+                time_t since = fl[i] & (kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) ? 1 : q->looked;
                 q->looked = time(NULL);
                 [q rescan:p since:since];
                 continue;
             }
-            BOOL deep = (fl[i] & (kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagMustScanSubDirs)) != 0;
+            BOOL deep = (fl[i] & kFSEventStreamEventFlagItemIsDir) != 0;
             [q look:p deep:deep];
         }
     }
@@ -974,24 +963,9 @@ changed(ConstFSEventStreamRef stream, void *context, size_t n, void *paths, cons
     }
 }
 
-/* With folders that weren't there before. (The stream that told of them is still calling, so not at once.) */
-- (void)watchAgain
-{
-    [self retain];
-    dispatch_async(work, ^{
-        if (!stopped) {
-            [self endStream];
-            [self watch];
-        }
-        [self release];
-    });
-}
-
 - (void)watch
 {
-    NSMutableOrderedSet *all = [NSMutableOrderedSet orderedSetWithArray:self.places];
-    [all addObjectsFromArray:walked];
-    NSArray *places = all.array;
+    NSArray *places = self.places;
     looked = time(NULL);
     if (!places.count || items)
         return;
@@ -1069,7 +1043,6 @@ MDQueryCreate(CFAllocatorRef allocator, CFStringRef queryString, CFArrayRef valu
         q->made = [NSMutableDictionary new];
         q->found = [NSMutableArray new];
         q->byPath = [NSMutableDictionary new];
-        q->walked = [NSMutableArray new];
         q->incoming = [NSMutableArray new];
         q->batch = (MDQueryBatchingParams){5000, 200, 50000, 1000, 5000, 1000}; /* as macOS's */
         return (MDQueryRef)r;
@@ -1192,8 +1165,6 @@ MDQueryExecute(MDQueryRef r, CFOptionFlags options)
             if (q->live)
                 [q watch]; /* (first, so that nothing that changes meanwhile is missed) */
             [q gather:NO];
-            if (q->live && q->walked.count)
-                [q watchAgain];
             [q schedule];
         });
         return true;

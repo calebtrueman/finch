@@ -49,8 +49,8 @@ Spotlight doesn't index temporary folders.
 - **Different from macOS:** a `*` in the middle or alone matches in every place; Apple's index misses some of these for the system's
   apps. A caller's own result objects are made when asked for, as the header says, and not all at once. Relevance is
   Finch's own measure, from 0 to 1. The system's apps have the dates and owners that Apple's index leaves out.
-- **Live queries** watch their scopes and up to 512 of the folders in them, as Finch's FSEvents tells of one folder and
-  has no daemon yet (`FSEvents/FSEvents.c`). A file whose contents alone change is noticed with the next change beside it.
+- **Live queries** hear through FSEvents (docs/design/SERVICES.md, "What changes in the file system") of what comes, changes
+  and goes anywhere below their scopes, and look at that alone. Where events were lost they look through the folder again.
 - **Open:** an index, and a service that keeps it. Text in spreadsheets, presentations and pictures; titles, authors and
   what else importers give (MDImporter). `NSMetadataQuery` still tests its predicate itself, without texts or live updates.
 

@@ -7,6 +7,7 @@
  * With --files (Finch only: Spotlight doesn't index temporary folders): the text in files of each kind, relevance,
  * what is never found, and a live query while files come, change and go.
  */
+#include "fsevents-host.h"
 #import <CoreServices/CoreServices.h>
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
@@ -172,6 +173,8 @@ files(void)
     CFRelease(q);
 
     printf("-- as files change\n");
+    if (!fsevents_host_beside(folder.fileSystemRepresentation))
+        printf("no fseventsd\n");
     NSString *away = [folder stringByAppendingString:@"-away"];
     [fm createDirectoryAtPath:[away stringByAppendingPathComponent:@"deep"] withIntermediateDirectories:YES attributes:nil error:NULL];
     for (NSString *n in @[ @"two.txt", @"deep/three.txt" ])
@@ -214,6 +217,14 @@ files(void)
             [a addObject:[CFBridgingRelease(MDItemCopyAttribute((MDItemRef)MDQueryGetResultAtIndex(q, i), kMDItemPath)) stringByDeletingLastPathComponent].lastPathComponent];
         return [sorted(a) isEqual:@[ @"deep", @"moved" ]];
     }));
+    put(@"moved/deep/four.txt", @"plover");
+    printf("one comes further down: %d", wait_for(^BOOL { return MDQueryGetResultCount(q) == 3; }));
+    save(@"moved/deep/four.txt", @"a duck");
+    printf(", and goes: %d\n", wait_for(^BOOL { return MDQueryGetResultCount(q) == 2; }));
+    put(@"moved/.hidden/five.txt", @"plover");
+    put(@"moved/Thing.app/Contents/six.txt", @"plover");
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+    printf("but none that is hidden or inside a package: %ld\n", MDQueryGetResultCount(q));
     MDQueryDisableUpdates(q);
     [fm removeItemAtPath:at(@"moved") error:NULL];
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.5]];

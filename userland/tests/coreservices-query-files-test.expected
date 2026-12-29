@@ -34,6 +34,8 @@ a folder with two: 1, in order one.txt,three.txt,two.txt
 one changes: 1
 it no longer answers: 1, told one.txt
 the folder is renamed: 1
+one comes further down: 1, and goes: 1
+but none that is hidden or inside a package: 2
 updates held: 2, let go: 1
 stopped: 0
 on a queue: 1, off the main thread 1, 1
