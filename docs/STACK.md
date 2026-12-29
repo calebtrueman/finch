@@ -279,7 +279,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Window server (finch-windowserver, SkyLight) | Finch, Skia | Windows over shared memory, two frames each so none is torn; pointer, input, window capture; passes layers and surfaces between processes ([design](design/WINDOWSERVER.md)) |
 | Login window (LoginWindow) | Finch | First account, login, lock, log out, restart, shut down ([design](design/FIELDWORK.md#logging-in)) |
 | Files | Finch | The file manager: lists, icons, tabs, tags, copying with progress, a Trash on each volume, ejecting, search by name and by what is in files, Quick Look ([design](design/FIELDWORK.md)) |
-| Settings | Finch | Appearance, keyboard, sound and default apps so far ([design](design/FIELDWORK.md)) |
+| Settings | Finch | Appearance, keyboard, sound, default apps, network, accounts ([design](design/FIELDWORK.md)) |
 | The Rail, the Instrument Bar (InstrumentBar) | Finch | Running and pinned apps, workbenches; launcher, menus, network, battery, clock ([design](design/FIELDWORK.md)) |
 
 ### Interface and drawing

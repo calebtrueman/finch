@@ -64,7 +64,7 @@ fills in.
 | **Frameworks** | 72.1% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
 | **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for every user. With the same build, Wikipedia works on the Mac. | Ordinary sites on Finch itself, not tried yet; WebGL, WebRTC. |
-| **Desktop** | Login window, launcher, menus, the Rail, a file manager, the first of Settings, window placement and resizing, Day and Night. | The rest of Settings, saved workbenches, icons. |
+| **Desktop** | Login window, launcher, menus, the Rail, a file manager, Settings, window placement and resizing, Day and Night. | Displays and Wi-Fi in Settings, saved workbenches, icons. |
 | **Hardware** | Nothing on the real machine yet. | All of it. |
 
 ## What's being done
@@ -142,8 +142,8 @@ single apps.
 - [x] First account, login, lock, log out, restart and shut down
 - [x] A file manager, Files
 - [x] In Files: tags, tabs, searching inside files, ejecting volumes
-- [x] Settings for the look, the keyboard, sound and default apps
-- [ ] Settings for the network, accounts and displays
+- [x] Settings: the look, the keyboard, sound, default apps, the network, accounts
+- [ ] Settings for displays, Wi-Fi and proxies; removing accounts
 - [ ] Workbenches that are named and kept, in text files
 - [ ] Finch's own icons; the mascot in first use and empty states
 
