@@ -500,15 +500,20 @@ copy_callback(int what, int stage, copyfile_state_t state, const char *from, con
     if (stage == COPYFILE_ERR || w.stopped)
         return COPYFILE_QUIT;
     if (what == COPYFILE_COPY_DATA && stage == COPYFILE_PROGRESS) {
-        off_t n = 0, before;
+        off_t n = 0;
+        long long half;
         copyfile_state_get(state, COPYFILE_STATE_COPIED, &n);
         @synchronized(w) {
-            before = w->_inFile;
             w->_inFile = n;
+            half = w->_total / 2;
         }
-        const char *pause = getenv("FINCH_FILES_PAUSE"); /* for each MB, however large the volume's blocks are */
-        if (pause && n >> 20 > before >> 20)
-            usleep((useconds_t)atoi(pause) * 1000);
+        /* (a test that watches a copy: half of it is made until the test takes this file away, or it's stopped) */
+        const char *hold = getenv("FINCH_FILES_HOLD");
+        if (hold && n >= half) {
+            [w tell:YES];
+            while (!w.stopped && !access(hold, F_OK))
+                usleep(20000);
+        }
     } else if (what == COPYFILE_RECURSE_FILE && stage == COPYFILE_FINISH) {
         struct stat st;
         @synchronized(w) {
@@ -539,7 +544,7 @@ copy_callback(int what, int stage, copyfile_state_t state, const char *from, con
     copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, copy_callback);
     copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, (__bridge void *)self);
     copyfile_flags_t flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW_SRC | COPYFILE_EXCL;
-    if (!getenv("FINCH_FILES_PAUSE")) /* (a test that watches a copy grow) */
+    if (!getenv("FINCH_FILES_HOLD"))
         flags |= COPYFILE_CLONE;
     int e = copyfile(from.fileSystemRepresentation, to.fileSystemRepresentation, state, flags) ? errno ?: EIO : 0;
     copyfile_state_free(state);

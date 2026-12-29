@@ -155,6 +155,52 @@ row(FWSWindowInfo w, int i)
     return NSMakePoint(w.frame.x + 240, w.frame.y + 52 + 2 + HEADER + 24 * i + 12);
 }
 
+/* How many rows a window's list shows from its top on, by what is drawn where the names are. */
+static int
+rows(FWSWindowInfo w)
+{
+    CGImageRef im = FWSCopyScreenImage();
+    if (!im)
+        return -1;
+    size_t width = CGImageGetWidth(im), height = CGImageGetHeight(im);
+    double scale = width / [NSScreen mainScreen].frame.size.width;
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb, (uint32_t)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(rgb);
+    CGContextDrawImage(c, CGRectMake(0, 0, width, height), im);
+    CGImageRelease(im);
+    const uint8_t *all = CGBitmapContextGetData(c);
+    const uint8_t *(^pixel)(double, double) = ^(double x, double y) { return all + ((size_t)(y * scale) * width + (size_t)(x * scale)) * 4; };
+    const uint8_t *empty = pixel(w.frame.x + 250, w.frame.y + w.frame.height - 28 - 8);
+    int n = 0;
+    for (BOOL drawn = YES; drawn; n += drawn) {
+        double y = row(w, n).y;
+        drawn = NO;
+        for (double x = w.frame.x + 170; x < w.frame.x + 250 && y < w.frame.y + w.frame.height - 60; x += 0.5)
+            for (double dy = -6; dy <= 6; dy += 0.5)
+                for (int i = 0; i < 3; i++)
+                    drawn |= abs(pixel(x, y + dy)[i] - empty[i]) > 24;
+    }
+    CGContextRelease(c);
+    return n;
+}
+
+/* While this file is there, half of a copy is made (shell/Files/Work.m). */
+static const char *
+hold_file(void)
+{
+    return [home stringByAppendingPathComponent:@"hold"].fileSystemRepresentation;
+}
+
+static void
+hold(BOOL on)
+{
+    if (on)
+        close(open(hold_file(), O_CREAT | O_WRONLY, 0600));
+    else
+        unlink(hold_file());
+}
+
 static void
 drag(NSPoint a, NSPoint b, NSUInteger flags)
 {
@@ -247,7 +293,7 @@ start_files(char **argv)
     char service[64];
     snprintf(service, sizeof service, "org.finch.test.appleeventsd.%d", getpid());
     setenv("FINCH_APPLEEVENTSD", service, 1);
-    setenv("FINCH_FILES_PAUSE", "25", 1); /* (so that a copy can be watched) */
+    setenv("FINCH_FILES_HOLD", hold_file(), 1); /* (so that a copy can be watched) */
     char *ae[] = {argv[3], "--service", service, NULL};
     if (posix_spawn(&events, argv[3], NULL, NULL, ae, environ))
         exit(1);

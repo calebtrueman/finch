@@ -167,7 +167,7 @@ enum { FOOT = 28, WORK = 34 };
     FSEventStreamRef _below;               /* what happens to the files themselves, and in the folders below */
     BOOL _searchingAgain;
     BOOL _searching;
-    NSTimeInterval _searchTook;
+    NSTimeInterval _searchNext; /* not to search again before */
     BOOL _changing;                   /* a reload is on its way */
     NSArray<NSURL *> *_wanted;        /* to be selected once they're listed */
     BOOL _renames;                    /* and renamed */
@@ -847,14 +847,15 @@ happened_below(ConstFSEventStreamRef s, void *info, size_t n, void *paths, const
     });
 }
 
-/* Something is different where was searched: what is found now takes the place of what was, all at once. Not
-   more often than takes a twentieth of the time, at least a second apart. */
+/* Something is different where was searched: what is found now takes the place of what was, all at once. A second
+   later, and where changes go on, not more often than takes a twentieth of the time. */
 - (void)searchAgain
 {
     if (_searchingAgain)
         return;
     _searchingAgain = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(1, 20 * _searchTook) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSTimeInterval wait = MAX(1, _searchNext - NSProcessInfo.processInfo.systemUptime);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self->_searchingAgain = NO;
         NSString *text = [self->_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if (!text.length || !self->_below)
@@ -919,7 +920,8 @@ happened_below(ConstFSEventStreamRef s, void *info, size_t n, void *paths, const
                 }
                 if (go_on && done) {
                     self->_searching = NO;
-                    self->_searchTook = NSProcessInfo.processInfo.systemUptime - began;
+                    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+                    self->_searchNext = again ? now + 20 * (now - began) : 0;
                 }
                 if (go_on && again) {
                     [all addObjectsFromArray:found];

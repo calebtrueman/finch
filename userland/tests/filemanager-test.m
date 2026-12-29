@@ -164,12 +164,14 @@ main(int argc, char **argv)
         shown(@"Home");
         press(3, 'f', CMD);
         type("plan");
+        until(^BOOL { return rows(window(@"Home")) == 1; });
         settle();
         picture(@"2026-12-27-fieldwork-files-search.png");
         RETURN;
         settle();
         press(2, 'd', CMD);
         printf("a file two folders down is found, and duplicated where it is: %d\n", comes(@"Drawings/plan copy.txt"));
+        until(^BOOL { return rows(window(@"Home")) == 2; }); /* (the copy, which is then what's selected) */
         settle();
         press(34, 'i', CMD);
         __block FWSWindowInfo about = {0};
@@ -187,6 +189,7 @@ main(int argc, char **argv)
         shown(@"Home");
         press(3, 'f', CMD);
         type("mezza");
+        until(^BOOL { return rows(window(@"Home")) == 1; });
         settle();
         picture(@"2026-12-28-fieldwork-files-search-text.png");
         RETURN;
@@ -202,12 +205,12 @@ main(int argc, char **argv)
         write_file(@"Letters/later one.txt", @"1");
         press(3, 'f', CMD);
         type("later");
+        until(^BOOL { return rows(window(@"Home")) == 1; });
         settle();
         RETURN;
         settle();
-        NSData *without = screen();
         write_file(@"Drawings/deep/later two.txt", @"2");
-        until(^BOOL { return ![screen() isEqual:without]; }); /* (it shows) */
+        until(^BOOL { return rows(window(@"Home")) == 2; });
         settle();
         press(0, 'a', CMD);
         press(2, 'd', CMD);
@@ -243,22 +246,28 @@ main(int argc, char **argv)
                     return YES;
             return NO;
         };
+        hold(YES);
         press(2, 'd', CMD);
         BOOL began = until(half);
-        usleep(700000);
+        settle();
         printf("a copy grows under another name: %d %d\n", began, !there(@"film copy.data"));
         picture(@"2026-12-27-fieldwork-files-copying.png");
+        hold(NO);
         printf("and has its own when it's whole: %d, %lld bytes, none left over: %d\n", comes(@"film copy.data"),
                [fm attributesOfItemAtPath:at(@"film copy.data") error:NULL].fileSize, !half());
         settle();
+        hold(YES);
         press(2, 'd', CMD);
         until(half);
-        usleep(600000);
+        settle();
         w = window(@"Documents");
         click(w.frame.x + w.frame.width - 42, w.frame.y + w.frame.height - 28 - 17);
         BOOL cleared = until(^BOOL { return !half(); });
         settle();
         printf("one that is stopped leaves nothing: %d %d\n", cleared, !there(@"film copy 2.data"));
+        hold(NO);
+        [ws selectFile:at(@"film copy.data") inFileViewerRootedAtPath:@""];
+        settle();
 
         printf("-- putting back, places, Quick Look\n");
         press(51, NSDeleteCharacter, CMD);
@@ -311,7 +320,12 @@ main(int argc, char **argv)
         printf(" %d\n", shown(@"Pictures"));
         settle();
         printf("open, a document: %s\n", opened_since(^{ tell_finder(kCoreEventClass, kAEOpenDocuments, @[ at(@"minutes.finchnote") ]); }).UTF8String);
-        [[NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.desktoptest.Reader"].firstObject activateWithOptions:0];
+        until(^BOOL {
+            for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.desktoptest.Reader"])
+                if ([a.bundleURL.path containsString:home.lastPathComponent]) /* (not one a test that was cut short has left) */
+                    return [a activateWithOptions:0];
+            return NO;
+        });
         wait_active(@"Reader", "then");
         printf("activate: %d\n", tell_finder(kAEMiscStandards, kAEActivate, nil));
         wait_active(@"Files", "then");
@@ -456,14 +470,15 @@ main(int argc, char **argv)
         [ws selectFile:at(@"film.data") inFileViewerRootedAtPath:@""];
         wait_active(@"Files", "then");
         settle();
+        hold(YES);
         press(2, 'd', CMD);
         printf("a copy grows: %d", until(half));
-        usleep(300000);
         for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.Files"])
             if ([a.bundleURL.path containsString:home.lastPathComponent])
                 kill(a.processIdentifier, SIGKILL);
         closed(@"Documents");
         printf(", and is still there when Files is killed: %d\n", half());
+        hold(NO);
         [ws openURL:[NSURL fileURLWithPath:docs isDirectory:YES]];
         shown(@"Documents");
         printf("the next Files clears it away: %d, and leaves the original: %d\n", until(^BOOL { return !half(); }), there(@"film.data"));
