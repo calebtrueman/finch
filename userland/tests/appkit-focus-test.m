@@ -325,6 +325,41 @@ key_characters(void)
         }
 }
 
+@interface Canceller : NSObject
+@end
+@implementation Canceller
+- (void)no:(id)sender { printf("  the button\n"); }
+- (void)cancelOperation:(id)sender { printf("  the delegate\n"); }
+@end
+
+/* Escape in a field is the button's whose key it is. */
+static void
+escape(void)
+{
+    printf("-- Escape in a field; NSWindow has cancelOperation: %d\n", [NSWindow instancesRespondToSelector:@selector(cancelOperation:)]);
+    Canceller *c = [Canceller new];
+    for (int i = 0; i < 4; i++) {
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        w.releasedWhenClosed = NO;
+        w.alphaValue = 0;
+        [w orderFront:nil];
+        NSTextField *f = i & 1 ? [NSSecureTextField new] : [NSTextField new];
+        f.frame = NSMakeRect(10, 10, 100, 24);
+        [w.contentView addSubview:f];
+        if (i < 2) {
+            NSButton *b = [NSButton buttonWithTitle:@"Cancel" target:c action:@selector(no:)];
+            b.keyEquivalent = @"\e";
+            [w.contentView addSubview:b];
+        } else
+            w.delegate = (id)c;
+        [w makeFirstResponder:f];
+        [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil
+                                    characters:@"\e" charactersIgnoringModifiers:@"\e" isARepeat:NO keyCode:53]];
+        [w orderOut:nil];
+        printf("  %d done\n", i);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         Dl_info info;
@@ -335,6 +370,7 @@ int main(void) {
         first_focus();
         editing_ends();
         key_characters();
+        escape();
     }
     return 0;
 }

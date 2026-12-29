@@ -93,6 +93,9 @@ install_monitor(void)
     [r release];
     objc_setAssociatedObject(sheet, &parent_key, self, OBJC_ASSOCIATION_ASSIGN);
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification object:self];
+    /* As Apple's: it has no title bar from here on, and its frame is its content's. */
+    if ([sheet styleMask] & NSWindowStyleMaskTitled)
+        [sheet setStyleMask:[sheet styleMask] | NSWindowStyleMaskDocModalWindow];
     [sheet setFrame:FinchSheetFrame(sheet, self) display:NO];
     [self addChildWindow:sheet ordered:NSWindowAbove];
     [sheet makeKeyAndOrderFront:nil];

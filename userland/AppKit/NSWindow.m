@@ -48,11 +48,11 @@ NSNotificationName const NSWindowDidChangeOcclusionStateNotification = @"NSWindo
 NSString *const NSBackingPropertyOldScaleFactorKey = @"NSBackingPropertyOldScaleFactorKey";
 NSString *const NSBackingPropertyOldColorSpaceKey = @"NSBackingPropertyOldColorSpaceKey";
 
-/* Finch's title bar: 32 points, as macOS 26's; 24 for utility windows. */
+/* Finch's title bar: 32 points, as macOS 26's; 24 for utility windows; none on a sheet. */
 static CGFloat
 bar_height(NSWindowStyleMask style)
 {
-    if (!(style & NSWindowStyleMaskTitled))
+    if (!(style & NSWindowStyleMaskTitled) || (style & NSWindowStyleMaskDocModalWindow))
         return 0;
     return (style & NSWindowStyleMaskUtilityWindow) ? 24 : 32;
 }
@@ -2815,6 +2815,18 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSWindow *window, BOOL inW
         return;
     }
     [super keyDown:event];
+}
+
+/* Escape (or Command-period) in a text field comes here: the button whose key it is, or whatever is after the window. */
+- (void)cancelOperation:(id)sender
+{
+    NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                 timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[self windowNumber] context:nil
+                                characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53];
+    if ([self performKeyEquivalent:e] || [[self nextResponder] tryToPerform:_cmd with:sender])
+        return;
+    if (_delegate && [(id)_delegate respondsToSelector:_cmd])
+        ((void (*)(id, SEL, id))objc_msgSend)(_delegate, _cmd, sender);
 }
 
 - (BOOL)tryToPerform:(SEL)action with:(id)object

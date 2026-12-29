@@ -325,7 +325,8 @@ draws (`userland/tests/app-test.c`).
   in Finch's own look (icon, bold message, informative text, accessory, checkbox, buttons from
   the right, help button at the left; a caution sign badged with the app icon when critical) and
   runs app-modally or as a sheet. Sheets (`FinchSheet.m`, NSWindow's sheet API) have no animation:
-  the sheet is a child window placed over its parent, centred under the title bar, and an event
+  the sheet is a child window without a title bar (as on macOS, where it also gets
+  `NSWindowStyleMaskDocModalWindow`), placed over its parent, centred under the title bar, and an event
   monitor sends clicks and keys meant for the parent to the sheet. `NSApplication`'s
   `presentError:` family now shows an alert and calls the error's recovery attempter.
   `NSSavePanel`/`NSOpenPanel` (`NSSavePanel.m`) are Finch's own browser: message, "Save As:"
