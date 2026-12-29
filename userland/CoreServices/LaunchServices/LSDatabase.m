@@ -458,6 +458,7 @@ _LSHandler(NSString *key, NSString *value)
 void
 _LSSetHandler(NSString *key, NSString *value, NSString *bundleID)
 {
+    [defaults() synchronize]; /* (the list is written whole: not over what another app has chosen) */
     NSMutableArray *list = [NSMutableArray array];
     for (NSDictionary *h in [defaults() arrayForKey:@"LSHandlers"])
         if ([h isKindOfClass:[NSDictionary class]] &&
