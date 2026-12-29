@@ -35,5 +35,5 @@ OBJC_ARC=1 CFLAGS="-Wno-deprecated-declarations -fblocks" \
     /System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo 734.4 1.2 com.apple.CoreVideo 1.8 \
     "${HERE}/CVConstants.m" "${HERE}/CVDisplayLink.c" "${HERE}/CVBuffer.c" "${HERE}/CVPixelBuffer.c" "${HERE}/CVPixelBufferPool.c" \
     "${HERE}/CVPixelFormatDescription.c" "${HERE}/CVPixelFormats.c" "${HERE}/CVMisc.m" \
-    "${HERE}/CVOpenGL.c" "${HERE}/CVMetalBuffer.m" \
+    "${HERE}/CVOpenGL.c" "${HERE}/CVMetalBuffer.m" "${HERE}/CVMetalTexture.m" \
     -- "${OBJ}/CoreVideo-swift.o" -L"${SDKROOT}/usr/lib/swift" -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework IOSurface -framework OpenGL -framework Metal

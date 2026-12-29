@@ -2011,6 +2011,12 @@ $(OUT)/finch-corevideo-test: corevideo-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework CoreVideo -framework IOSurface -framework CoreGraphics -framework CoreFoundation -framework OpenGL
 
+# CoreVideo's Metal textures (diff host and VM runs).
+all: $(OUT)/finch-corevideo-metal-test
+$(OUT)/finch-corevideo-metal-test: corevideo-metal-test.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework Metal -framework CoreVideo -framework IOSurface -framework Foundation -framework CoreFoundation
+
 # AudioToolbox: AudioFormat's properties (diff host and VM runs).
 $(OUT)/finch-audiotoolbox-test: audiotoolbox-test.c
 	@mkdir -p $(OUT)

@@ -160,7 +160,7 @@ textures(void)
     id<MTLTexture> on = [dev newTextureWithDescriptor:descriptor(MTLTextureType2D, MTLPixelFormatBGRA8Unorm, 32, 16, 1, 1, 1) iosurface:s plane:0];
     [on replaceRegion:MTLRegionMake2D(3, 2, 8, 8) mipmapLevel:0 withBytes:px bytesPerRow:32];
     uint8_t *base = IOSurfaceGetBaseAddress(s);
-    P(on.iosurface == s), P(!memcmp(base + 2 * IOSurfaceGetBytesPerRow(s) + 12, px, 32)), P(on.iosurfacePlane);
+    P(on.iosurface == s), P(!memcmp(base + 2 * IOSurfaceGetBytesPerRow(s) + 12, px, 32)), P(on.iosurfacePlane), P(IOSurfaceGetUseCount(s)), P(IOSurfaceIsInUse(s));
     CFRelease(s);
 }
 

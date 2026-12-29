@@ -405,6 +405,7 @@ build/userland/finch-pasteboard-test /usr/local/bin/finch-pasteboard-test
 build/userland/finch-coremedia-test /usr/local/bin/finch-coremedia-test
 build/userland/finch-coremedia-bridge-test /usr/local/bin/finch-coremedia-bridge-test
 build/userland/finch-corevideo-test /usr/local/bin/finch-corevideo-test
+build/userland/finch-corevideo-metal-test /usr/local/bin/finch-corevideo-metal-test
 build/userland/finch-videotoolbox-test /usr/local/bin/finch-videotoolbox-test
 build/userland/finch-audiotoolbox-test /usr/local/bin/finch-audiotoolbox-test
 build/userland/finch-audiounit-framework-test /usr/local/bin/finch-audiounit-framework-test

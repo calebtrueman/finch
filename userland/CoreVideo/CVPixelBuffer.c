@@ -57,6 +57,8 @@ static void
 finalize(CFTypeRef cf)
 {
     CVPixelBufferRef b = (CVPixelBufferRef)cf;
+    if (b->surface)
+        IOSurfaceDecrementUseCount(b->surface); /* (first: the pool may give it away at once) */
     if (b->pool) {
         _FinchCVPoolReturn(b->pool, b->ownsMemory ? b->block : NULL, b->allocSize, b->surface);
         CFRelease(b->pool);
@@ -371,9 +373,10 @@ allocate(CVPixelBufferRef b, CFDictionaryRef attributes, CVPixelBufferPoolRef po
         b->ownsMemory = true;
     }
     b->block = memory;
-    if (b->surface)
+    if (b->surface) {
+        IOSurfaceIncrementUseCount(b->surface); /* (a buffer is a use of its surface while it lives) */
         memory = IOSurfaceGetBaseAddress(b->surface);
-    else {
+    } else {
         /* (the allocation moved on so the first visible pixel is 64-byte aligned, as Apple's is) */
         size_t lead = b->extended[2] * b->bytesPerRow + lead_bytes(b);
         memory = (char *)memory + (64 - lead % 64) % 64;
@@ -514,6 +517,7 @@ CVPixelBufferCreateWithIOSurface(CFAllocatorRef allocator, IOSurfaceRef surface,
         return kCVReturnAllocationFailed;
     }
     b->surface = (IOSurfaceRef)CFRetain(surface);
+    IOSurfaceIncrementUseCount(surface);
     b->allocSize = IOSurfaceGetAllocSize(surface);
     char *memory = IOSurfaceGetBaseAddress(surface);
     size_t planes = IOSurfaceGetPlaneCount(surface);

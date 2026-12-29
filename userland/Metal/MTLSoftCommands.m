@@ -336,6 +336,15 @@ unfinished(void)
     _scheduledDone = YES;
     [_changed broadcast];
     [_changed unlock];
+    /* (work that runs uses the surfaces it draws in and reads) */
+    NSMutableArray *surfaces = [NSMutableArray array];
+    @synchronized(_kept) {
+        for (id each in _kept)
+            if ([each isKindOfClass:FinchMTLTexture.class] && ((FinchMTLTexture *)each).iosurface)
+                [surfaces addObject:(__bridge id)((FinchMTLTexture *)each).iosurface];
+    }
+    for (id each in surfaces)
+        IOSurfaceIncrementUseCount((__bridge IOSurfaceRef)each);
     _start = now();
     for (void (^work)(void) in _work) {
         /* (after an error, the rest of the buffer isn't run) */
@@ -347,6 +356,8 @@ unfinished(void)
     }
     [_work removeAllObjects];
     [_kept removeAllObjects];
+    for (id each in surfaces)
+        IOSurfaceDecrementUseCount((__bridge IOSurfaceRef)each);
     _bytes = nil;
     [_changed lock];
     _end = now();

@@ -193,7 +193,8 @@ _FinchCVPoolTake(CVPixelBufferPoolRef pool, size_t size, bool surface, void **me
     pthread_mutex_lock(&pool->lock);
     age_out(pool, false);
     for (size_t i = pool->freeCount; i-- > 0;)
-        if (pool->free[i].size == size && (pool->free[i].surface != NULL) == surface) {
+        if (pool->free[i].size == size && (pool->free[i].surface != NULL) == surface &&
+            !(surface && IOSurfaceIsInUse((IOSurfaceRef)pool->free[i].surface))) { /* (a texture or another process still shows it) */
             *memory = pool->free[i].memory;
             *surfaceOut = pool->free[i].surface;
             pool->free[i] = pool->free[--pool->freeCount];

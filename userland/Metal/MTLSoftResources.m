@@ -141,14 +141,15 @@ FinchMTLBufferNew(FinchMTLMemory *memory, NSUInteger length, MTLResourceOptions 
     NSUInteger _parentLevel, _parentSlice, _bufferOffset, _bufferBytesPerRow, _plane;
     id<MTLBuffer> _buffer;
     IOSurfaceRef _surface;
-    BOOL _framebufferOnly;
+    BOOL _framebufferOnly, _drawable;
     BOOL _optimized;
 }
 - (void)dealloc
 {
     soft_handle_free(_handle);
     if (_surface) {
-        IOSurfaceDecrementUseCount(_surface);
+        if (_drawable)
+            IOSurfaceDecrementUseCount(_surface);
         CFRelease(_surface);
     }
 }
@@ -175,8 +176,8 @@ FinchMTLBufferNew(FinchMTLMemory *memory, NSUInteger length, MTLResourceOptions 
 }
 - (void)setSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
 {
+    /* (as on macOS that isn't a use of the surface: only work that runs is, and a drawable) */
     _surface = (IOSurfaceRef)CFRetain(surface), _plane = plane;
-    IOSurfaceIncrementUseCount(surface);
 }
 
 static BOOL
@@ -281,7 +282,13 @@ FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteg
 - (MTLTextureUsage)usage { return _usage; }
 - (BOOL)isShareable { return NO; }
 - (BOOL)isFramebufferOnly { return _framebufferOnly; }
-- (void)_finchSetFramebufferOnly:(BOOL)flag { _framebufferOnly = flag; }   /* (CAMetalLayer's drawables) */
+/* CAMetalLayer's drawables: the layer gives the surface to no other while this texture is there. */
+- (void)_finchIsDrawable:(BOOL)framebufferOnly
+{
+    _framebufferOnly = framebufferOnly;
+    if (_surface && !_drawable)
+        _drawable = YES, IOSurfaceIncrementUseCount(_surface);
+}
 - (BOOL)isSparse { return NO; }
 - (BOOL)allowGPUOptimizedContents { return _optimized; }
 - (MTLTextureCompressionType)compressionType { return MTLTextureCompressionTypeLossless; }

@@ -20,7 +20,7 @@
 @interface NSObject (FinchMetalDevice)
 - (void)_finchAfterCommittedWork:(dispatch_block_t)block;
 /* (and its textures) */
-- (void)_finchSetFramebufferOnly:(BOOL)flag;
+- (void)_finchIsDrawable:(BOOL)framebufferOnly;
 @end
 
 @class CAMetalDrawable;
@@ -383,8 +383,8 @@ default_space(MTLPixelFormat format)
             d->_surface = s;
             d->_texture = [_finchDevice newTextureWithDescriptor:t iosurface:s plane:0];
             d->_texture.label = @"CAMetalLayer Display Drawable";
-            if ([(id)d->_texture respondsToSelector:@selector(_finchSetFramebufferOnly:)])
-                [(id)d->_texture _finchSetFramebufferOnly:_framebufferOnly];
+            if ([(id)d->_texture respondsToSelector:@selector(_finchIsDrawable:)])
+                [(id)d->_texture _finchIsDrawable:_framebufferOnly];
             d->_layer = [self retain];
             d->_drawableID = _nextID++;
         }
