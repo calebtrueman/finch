@@ -98,9 +98,9 @@ single apps.
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
   - [x] Metal's first GPU family, Common1; indirect command buffers
-  - [x] Tessellation, and all else of Common2 and Common3; dynamic libraries
+  - [x] Tessellation, and all else of Common2 and Common3; dynamic libraries, function pointers
   - [x] Metal Performance Shaders' filters, matrices and arrays
-  - [ ] The rest of Mac2: function pointers, mesh shaders, ray tracing; then MPS's neural networks
+  - [ ] The rest of Mac2: mesh shaders, ray tracing; then MPS's neural networks
   - [ ] Metal fast enough to be on by default
   - [x] SpriteKit with physics, particles and tile maps
   - [x] SpriteKit's scene files and packed atlases

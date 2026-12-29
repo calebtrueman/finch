@@ -293,7 +293,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | CoreGraphics, CoreText, ImageIO, ColorSync, ATS | Finch, Skia, FreeType, HarfBuzz, dav1d | Drawing, PDF, fonts, image formats, colour profiles, HDR ([design](design/COREGRAPHICS.md)) |
 | QuartzCore | Finch | Layers, perspective, transitions, animation, and layers shown in another process ([design](design/QUARTZCORE.md)) |
 | CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, browser, slide show and picture taker, asset catalogs ([design](design/ASSETS.md)) |
-| Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source, has dynamic libraries. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
+| Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source, has dynamic libraries and function pointers. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
 | MetalPerformanceShaders | Finch | Image filters, matrices and arrays on the software device; no neural networks or ray tracing ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
