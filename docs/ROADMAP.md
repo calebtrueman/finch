@@ -88,14 +88,15 @@ single apps.
         captured, the title bar's buttons, subtitle and accessories
   - [ ] Calls that are there and do nothing yet, by what a user notices: hiding and activating other
         apps, badges, spelling, focus rings
-  - [ ] Accessibility between apps, for window managers and screen readers
+  - [ ] What controls tell accessibility; then accessibility between apps, for window managers and
+        screen readers
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
   - [x] The sizes of controls, pinned list headers
   - [x] SwiftData's models, history and migrations; Core Data's conflicts and checks
   - [x] Swift Charts; SwiftData in SwiftUI and beside Core Data
   - [x] EventKit: calendars and reminders kept on the computer
-  - [ ] Calendar accounts and syncing
+  - [ ] Alarms of events and reminders going off; calendar accounts and syncing
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
   - [x] Metal's first GPU family, Common1; indirect command buffers
