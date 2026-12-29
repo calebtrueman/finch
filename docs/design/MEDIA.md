@@ -643,6 +643,13 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
 - **Audio processing taps.** `MediaToolbox.framework` (`userland/MediaToolbox`) has `MTAudioProcessingTap` and the
   names of media types and codecs. `AVAssetReaderAudioMixOutput` and the player run taps before or after the
   volume. `MTRegisterProfessionalVideoWorkflowFormatReaders` is missing: Finch has no such readers.
+- **What the decoders can do** (`VTCapabilities.c`): `VTCopyAV1DecoderCapabilitiesDictionary` and its kin, private, which
+  WebKit's MediaCapabilities asks. The answers are Finch's: software, AV1's main profile only (4:2:0 and
+  monochrome, 8 and 10 bits), HEVC only with the optional module, no Dolby Vision, and nothing for VP9, as on macOS.
+  Playback levels are from decoding clips made for this on an M4 with a load of 50 to 60 from other work, pictures a
+  second: AV1 in 8 bits 140 at 1080p and 40 at 4K (so level 5.0), in 10 bits 16 at 4K (4.1 for HDR); H.264
+  70 at 1080p and 10 at 4K (4.2); HEVC 45 to 65 at 1080p, 26 to 37 in 10 bits (4.0). WebKit has one level for all AV1 that
+  isn't HDR, so 4K in 10 bits without HDR is called smooth and isn't. VP9 was not measured.
 - **VideoToolbox** has `VTPixelBufferConformer`, private, which WebKit uses to have pictures in one format.
 
 `avloading-test` compares loaders, HTTP, types, taps and names with macOS's. The media step of `wkwebview-test` plays

@@ -89,7 +89,7 @@ OBJC_ARC=1 CFLAGS="-fvisibility=hidden -I${OPENH264}/codec/api/wels -I${VPX} -I$
     /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox \
     1.0.0 1.0.0 com.apple.VideoToolbox 1.0.0 \
     "${HERE}/VTConstants.c" "${HERE}/VTSession.c" "${HERE}/VTPixelSessions.c" \
-    "${HERE}/VTCodecs.c" "${HERE}/VTDecompression.c" "${HERE}/VTPlanes.c" "${HERE}/VTCompression.c" "${HERE}/VTH264.cpp" "${HERE}/VTHEVC.c" \
+    "${HERE}/VTCodecs.c" "${HERE}/VTDecompression.c" "${HERE}/VTCapabilities.c" "${HERE}/VTPlanes.c" "${HERE}/VTCompression.c" "${HERE}/VTH264.cpp" "${HERE}/VTHEVC.c" \
     "${HERE}/VTPixelBufferConformer.c" "${HERE}/VTStorage.c" "${HERE}/VTUnavailable.c" "${HERE}/VTFrameProcessor.m" \
     -- "${OPENH264_LIB}" "${VPX_LIB}" "${DAV1D_LIB}" -lc++ -lm \
     -framework CoreFoundation -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation \

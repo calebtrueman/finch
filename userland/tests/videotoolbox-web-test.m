@@ -526,6 +526,45 @@ files(void)
         printf("%s %d\n", codecs.UTF8String, [AVURLAsset isPlayableExtendedMIMEType:[NSString stringWithFormat:@"video/mp4; codecs=\"%@\"", codecs]]);
 }
 
+/* What the decoders say they can do. The levels, and which profiles beyond the first, are the machine's (a Mac without an AV1
+ * decoder in hardware says nothing about it); the names, the form and the first profile's chroma and depths are the same. */
+CFDictionaryRef VTCopyAV1DecoderCapabilitiesDictionary(void);
+CFDictionaryRef VTCopyVP9DecoderCapabilitiesDictionary(void);
+CFDictionaryRef VTCopyHEVCDecoderCapabilitiesDictionary(void);
+CFDictionaryRef VTCopyDecoderCapabilitiesDictionaryForCodecTypes(CFArrayRef codecTypes);
+
+static void
+capabilities(void)
+{
+    const char *names[] = {"kVTDecoderCapability_ChromaSubsampling", "kVTDecoderCapability_CodecSupportDict", "kVTDecoderCapability_ColorDepth",
+        "kVTDecoderCapability_IsHDRAllowedOnDevice", "kVTDecoderCodecCapability_PerProfileSupport", "kVTDecoderCodecCapability_SupportedProfiles",
+        "kVTDecoderProfileCapability_IsHardwareAccelerated", "kVTDecoderProfileCapability_MaxDecodeLevel", "kVTDecoderProfileCapability_MaxHDRPlaybackLevel",
+        "kVTDecoderProfileCapability_MaxPlaybackLevel", "kVTDolbyVisionDecoderCapability_IsHardwareAccelerated", "kVTDolbyVisionDecoderCapability_SupportedLevels",
+        "kVTDolbyVisionDecoderCapability_SupportedProfiles", "kVTHEVCDecoderCapability_PerProfileSupport", "kVTHEVCDecoderCapability_SupportedProfiles",
+        "kVTHEVCDecoderProfileCapability_IsHardwareAccelerated", "kVTHEVCDecoderProfileCapability_MaxDecodeLevel", "kVTHEVCDecoderProfileCapability_MaxPlaybackLevel"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        CFStringRef *name = (CFStringRef *)dlsym(RTLD_DEFAULT, names[i]);
+        printf("%s %s\n", names[i], name ? [(__bridge NSString *)*name UTF8String] : "missing");
+    }
+    NSDictionary *av1 = (__bridge_transfer NSDictionary *)VTCopyAV1DecoderCapabilitiesDictionary();
+    printf("av1: %s\n", [[av1.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String);
+    NSDictionary *first = av1[@"VTPerProfileSupport"][@"0"];
+    printf("  profile 0 %d: %s\n", [av1[@"VTSupportedProfiles"] containsObject:@0], [[first.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String);
+    printf("  chroma %s depths %s hardware %d\n", [first[@"VTChromaSubsampling"] componentsJoinedByString:@" "].UTF8String, [first[@"VTColorDepth"] componentsJoinedByString:@" "].UTF8String,
+           [first[@"VTIsHardwareAccelerated"] boolValue] == VTIsHardwareDecodeSupported('av01'));
+    printf("  a level for each profile: %d\n", [av1[@"VTPerProfileSupport"] count] == [av1[@"VTSupportedProfiles"] count] && [first[@"VTMaxDecodeLevel"] intValue] >= [first[@"VTMaxPlaybackLevel"] intValue]);
+    printf("vp9: %d\n", VTCopyVP9DecoderCapabilitiesDictionary() != NULL);
+    NSArray *lists[] = {@[], @[ @((uint32_t)'zzzz') ], @[ @((uint32_t)'vp09') ], @[ @((uint32_t)'av01'), @((uint32_t)'avc1'), @((uint32_t)'zzzz') ]};
+    for (int i = 0; i < 4; i++) {
+        NSDictionary *all = (__bridge_transfer NSDictionary *)VTCopyDecoderCapabilitiesDictionaryForCodecTypes((__bridge CFArrayRef)lists[i]);
+        NSDictionary *codecs = all[@"VTCodecSupportDict"];
+        printf("for %lu: %s, %s\n", lists[i].count, [[all.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String,
+               [[codecs.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "].UTF8String);
+        if (codecs[@"av01"])
+            printf("  the same as alone %d, h264 high %d\n", [codecs[@"av01"] isEqual:av1], codecs[@"avc1"][@"VTPerProfileSupport"][@"100"] != nil);
+    }
+}
+
 int
 main(void)
 {
@@ -541,6 +580,7 @@ main(void)
         descriptions();
         sessions();
         files();
+        capabilities();
         [NSFileManager.defaultManager removeItemAtPath:dir error:NULL];
     }
     return 0;

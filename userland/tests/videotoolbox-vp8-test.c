@@ -38,9 +38,52 @@ picture(void *context, void *frame, OSStatus status, VTDecodeInfoFlags flags, CV
     puts("");
 }
 
+CFDictionaryRef VTCopyHEVCDecoderCapabilitiesDictionary(void);
+CFDictionaryRef VTCopyDecoderCapabilitiesDictionaryForCodecTypes(CFArrayRef codecTypes);
+
+/* What Finch's own decoders say of themselves, H.264's and AV1's; and whether HEVC's is as there as the optional module. */
+static void
+capabilities(void)
+{
+    const char *codecs[] = {"avc1", "av01"}, *profiles[2][4] = {{"66", "77", "100", "110"}, {"0", "1", "2", "3"}};
+    int types[] = {'avc1', 'av01'};
+    for (int c = 0; c < 2; c++) {
+        CFNumberRef type = CFNumberCreate(NULL, kCFNumberIntType, &types[c]);
+        CFArrayRef list = CFArrayCreate(NULL, (const void **)&type, 1, &kCFTypeArrayCallBacks);
+        CFDictionaryRef all = VTCopyDecoderCapabilitiesDictionaryForCodecTypes(list), d = CFDictionaryGetValue(all, CFSTR("VTCodecSupportDict"));
+        CFStringRef code = CFStringCreateWithCString(NULL, codecs[c], kCFStringEncodingASCII);
+        d = CFDictionaryGetValue(CFDictionaryGetValue(d, code), CFSTR("VTPerProfileSupport"));
+        for (int i = 0; i < 4; i++) {
+            CFStringRef name = CFStringCreateWithCString(NULL, profiles[c][i], kCFStringEncodingASCII);
+            CFDictionaryRef one = CFDictionaryGetValue(d, name);
+            const CFStringRef keys[] = {CFSTR("VTMaxDecodeLevel"), CFSTR("VTMaxPlaybackLevel"), CFSTR("VTMaxHDRPlaybackLevel")};
+            printf("%s profile %s:", codecs[c], profiles[c][i]);
+            for (int k = 0; one && k < 3; k++) {
+                int value = -1;
+                CFNumberRef n = CFDictionaryGetValue(one, keys[k]);
+                if (n)
+                    CFNumberGetValue(n, kCFNumberIntType, &value);
+                printf(" %d", value);
+            }
+            printf(one ? " hardware %d\n" : " none\n", one && CFDictionaryGetValue(one, CFSTR("VTIsHardwareAccelerated")) == kCFBooleanTrue);
+            CFRelease(name);
+        }
+        CFRelease(code);
+        CFRelease(all);
+        CFRelease(list);
+        CFRelease(type);
+    }
+    CFDictionaryRef hevc = VTCopyHEVCDecoderCapabilitiesDictionary();
+    void *module = dlopen("/usr/lib/finch/libfinch_hevc.dylib", RTLD_LAZY);
+    printf("HEVC as the module is: %d\n", (hevc != NULL) == (module != NULL));
+    if (hevc)
+        CFRelease(hevc);
+}
+
 int
 main(void)
 {
+    capabilities();
     Dl_info info;
     dladdr((void *)VTDecompressionSessionCreate, &info);
     fprintf(stderr, "VideoToolbox: %s\n", info.dli_fname);

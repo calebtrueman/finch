@@ -1,3 +1,12 @@
+avc1 profile 66: 52 42 -1 hardware 0
+avc1 profile 77: 52 42 -1 hardware 0
+avc1 profile 100: 52 42 -1 hardware 0
+avc1 profile 110: none
+av01 profile 0: 19 12 9 hardware 0
+av01 profile 1: none
+av01 profile 2: none
+av01 profile 3: none
+HEVC as the module is: 1
 not registered: -12906
 hardware: 0
 with a vpcC: 0
