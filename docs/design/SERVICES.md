@@ -33,6 +33,7 @@ clients find them by the usual names.
 | `com.apple.logd` | finch-logd (Finch's; `docs/design/LOGD.md`) | At boot; kept alive |
 | `com.apple.aslmanager` | aslmanager (syslog) | On demand, by syslogd |
 | `com.apple.newsyslog` | newsyslog (syslog) | Every hour at :30 |
+| `com.apple.fseventsd` | finch-fseventsd (Finch's; see "What changes in the file system") | At boot; kept alive |
 | `com.apple.dynamic_pager` | dynamic_pager (system_cmds) | At boot; again only if it fails |
 
 ## Supported keys
@@ -434,3 +435,42 @@ image, verifies the attached device belongs to that image, runs Finch's formatte
 with Finch's CoreFoundation and IOKit, then runs its checker. The image is
 detached and deleted afterward. This guest uses Apple's kernel; mounting through
 Finch's disk service and testing on Finch's kernel remain open.
+
+## What changes in the file system
+
+`finch-fseventsd` (`userland/fseventsd`) is what FSEvents (`userland/CoreServices/FSEvents`) speaks to. It's Finch's
+own: Apple's fseventsd is closed. It has the kernel's `/dev/fsevents` (xnu, `bsd/vfs/vfs_fsevents.c`), which only root
+can open, and with the entitlement `com.apple.private.vfs.fsevents-watcher` the kernel lets its queue fill up before
+it drops events. The service has macOS's name, `com.apple.FSEvents`, which sandbox profiles know.
+
+- **Streams.** Requests are XPC pipe routines (`fseventsd.h`). A stream's events go to a port of the client's as Mach
+  messages which the service never waits to send, one at a time: until the client has taken one in, what happens is
+  joined by path. One that has more than 32768 paths waiting is told to look for itself
+  (`MustScanSubDirs`, `UserDropped`).
+- **What is told.** With `FileEvents` the item, and without it the folder that it's in, with a slash at the end. A
+  latency is counted from the last delivery, as on macOS: what comes after a quiet time is told at once.
+  `RootChanged` is told when the root or a folder above it is renamed, removed or made. Where the kernel dropped
+  events, or cut a path short, the folder in question is to be looked through (`MustScanSubDirs`, `KernelDropped`).
+- **Privacy.** A stream is told of an item only if its user could list the folder it's in: the service asks the file
+  system as that user (`pthread_setugid_np`, `faccessat`), and the sandbox if the process has one. If the folder has
+  gone since, what was known of it counts, or the event's owner; otherwise the nearest folder that is still there is
+  to be looked through. Answers are kept for two seconds, and not over a change of a folder's owner, mode or name.
+- **Numbers and history.** Event numbers only rise. History is kept in `/private/var/db/fseventsd` (root's only), in a
+  folder for each volume, in chunks joined by path, written every 30 seconds or 8192 paths, and at most 48 MB for each
+  volume. It's kept only for the system's volume and the one with that folder: another system could have changed the
+  rest, so theirs begins anew when they are mounted, with another UUID. After a crash or a power cut the numbers jump
+  and whoever asks for earlier ones is told to look through everything.
+- **A service that ends** is started again by finch-init, and streams ask it for what happened meanwhile.
+
+Different from macOS on purpose: flags are what happened since the last time a path was told of, where macOS repeats
+earlier ones for a while ("created" with a later write), and new files don't have the attribute that macOS marks them
+with. `FSEventStreamFlushAsync` returns the last waiting event's number, as its documentation says; macOS's returned 0.
+
+Open: what processes do after the service was asked to end at shutdown isn't recorded (finch-init ends it with the
+others); the history of a volume that is moved between systems, in its own `.fseventsd` folder, is neither read nor
+written; `no_log` files there aren't honoured.
+
+Tests: `fsevents-test` compares with macOS. On macOS only root can read the kernel's events, so there Finch's service
+gets them from `fsevents-feed.c`, which looks at one temporary folder and says what changed as the kernel would; in the VM
+the test runs against the kernel's. `fseventsd-test` has the service alone with records of its own: drops, whose event it
+is, a client that doesn't listen, restarts and crashes, purging.

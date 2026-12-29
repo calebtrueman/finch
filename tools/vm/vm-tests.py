@@ -75,6 +75,9 @@ OVERRIDES = {
     'ws-test': ('expected', SERVER, 'userland/tests/ws-test.expected'),
     'cg-draw-test': ('exit', 'userland/tests/cg-draw-reference.bin', None),
     'ctfonts-test': ('expected', '', 'userland/tests/ctfonts-expected.txt'),
+    # (the image's service, and the kernel; Apple's output is from macOS. And one of the test's own.)
+    'fsevents-test': ('expected', '--whole', 'userland/tests/fsevents-test.expected'),
+    'fseventsd-test': ('expected', '/usr/libexec/finch-fseventsd', 'userland/tests/fseventsd-test.expected'),
     'pam-test': ('exit', 'login', None),
     # (the client: finch-init starts the job, org.finch.test.socket, on demand)
     'socket-test': ('exit', 'connect /var/run/org.finch.test.socket', None),

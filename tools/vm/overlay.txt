@@ -20,6 +20,7 @@ userland/LaunchDaemons/com.apple.syslogd.plist /System/Library/Finch/LaunchDaemo
 userland/LaunchDaemons/com.apple.logd.plist /System/Library/Finch/LaunchDaemons/com.apple.logd.plist
 userland/coreaudiod/com.apple.audio.coreaudiod.plist /System/Library/Finch/LaunchDaemons/com.apple.audio.coreaudiod.plist
 userland/pboard/com.apple.pboard.plist /System/Library/Finch/LaunchDaemons/com.apple.pboard.plist
+userland/fseventsd/com.apple.fseventsd.plist /System/Library/Finch/LaunchDaemons/com.apple.fseventsd.plist
 userland/appleeventsd/org.finch.appleeventsd.plist /System/Library/Finch/LaunchDaemons/org.finch.appleeventsd.plist
 userland/screencapture/com.apple.screencapture.plist /System/Library/Finch/LaunchDaemons/com.apple.screencapture.plist
 userland/LaunchDaemons/com.apple.aslmanager.plist /System/Library/Finch/LaunchDaemons/com.apple.aslmanager.plist
@@ -809,6 +810,10 @@ build/userland/finch-defaults-arguments-test /usr/local/bin/finch-defaults-argum
 build/userland/finch-bnns-test /usr/local/bin/finch-bnns-test
 build/userland/finch-coreservices-additions-test /usr/local/bin/finch-coreservices-additions-test
 build/userland/finch-coreservices-locales-test /usr/local/bin/finch-coreservices-locales-test
+build/userland/finch-fsevents-test /usr/local/bin/finch-fsevents-test
+userland/tests/fsevents-test.expected /usr/local/share/finch/fsevents-test.expected
+build/userland/finch-fseventsd-test /usr/local/bin/finch-fseventsd-test
+userland/tests/fseventsd-test.expected /usr/local/share/finch/fseventsd-test.expected
 build/userland/finch-coreservices-query-test /usr/local/bin/finch-coreservices-query-test
 userland/tests/coreservices-query-files-test.expected /usr/local/share/finch/coreservices-query-files-test.expected
 build/userland/finch-coreservices-threads-test /usr/local/bin/finch-coreservices-threads-test

@@ -354,6 +354,28 @@ $(OUT)/finch-coreservices-test: coreservices-test.m coreservices-uttypes.inc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework CoreServices -framework Foundation
 
+all: $(OUT)/finch-fsevents-test $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-test
+$(OUT)/finch-fseventsd-test: fseventsd-test.c fsevents-host.h $(OUT)/finch-fseventsd-unentitled
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -idirafter ../../build/sdk/include -o $@ $< -framework CoreServices
+
+$(OUT)/finch-fsevents-test: fsevents-test.m fsevents-host.h $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-unentitled
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Foundation -framework CoreServices
+
+# finch-fseventsd without its entitlement, with which macOS doesn't let it run
+$(OUT)/finch-fseventsd-unentitled: $(wildcard ../fseventsd/*)
+	@mkdir -p $(OUT)
+	$(MAKE) -C ../fseventsd
+	cp ../../build/root/usr/libexec/finch-fseventsd $@.new
+	codesign -f -s - $@.new
+	mv $@.new $@
+
+# (only for tests on macOS, where it stands in for the kernel; it is run with macOS's frameworks)
+$(OUT)/finch-fsevents-feed: fsevents-feed.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -idirafter ../../build/sdk/include -o $@ $< -framework CoreServices
+
 all: $(OUT)/finch-coreservices-query-test $(OUT)/finch-coreservices-query-files-test
 $(OUT)/finch-coreservices-query-test: coreservices-query-test.m
 	@mkdir -p $(OUT)
@@ -1080,10 +1102,10 @@ $(OUT)/finch-login-driver: login-driver.c ../WindowServer/FinchWSProtocol.h
 	$(CC) $(CFLAGS) -o $@ $< ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # Files, the file manager (userland/shell/Files), by what is on the disk afterwards (Finch-only, as above).
-$(OUT)/finch-filemanager-test: filemanager-test.m files-desk.h desktop-test.h ../WindowServer/FinchWSProtocol.h
+$(OUT)/finch-filemanager-test: filemanager-test.m files-desk.h fsevents-host.h $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-unentitled desktop-test.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
-$(OUT)/finch-files-desktop-test: files-desktop-test.m files-desk.h desktop-test.h ../WindowServer/FinchWSProtocol.h
+$(OUT)/finch-files-desktop-test: files-desktop-test.m files-desk.h fsevents-host.h $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-unentitled desktop-test.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 

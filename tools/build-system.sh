@@ -374,6 +374,8 @@ steps=(
     # the audio server (CoreAudio's devices)
     "audiod|make -s -C userland/coreaudiod"
     "appleeventsd|make -s -C userland/appleeventsd"
+    # what changes in the file system, for FSEvents
+    "fseventsd|make -s -C userland/fseventsd"
     # pbcopy and pbpaste (the pasteboard from the command line)
     "pbcopy|make -s -C userland/pbcopy"
     # Finch's sounds (made by userland/sounds/mksound.py)

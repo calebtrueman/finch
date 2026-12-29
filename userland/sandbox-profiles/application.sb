@@ -74,7 +74,7 @@
 
 ;;; Finch's services an app uses: the window server (a UNIX socket), the
 ;;; pasteboard, distributed notifications, Apple events, Launch Services, keychains,
-;;; authorization and fonts.
+;;; authorization, fonts, and FSEvents (which tells an app only of folders it may read).
 (allow network-outbound
        (literal "/tmp/finch-windowserver")
        (literal "/private/tmp/finch-windowserver"))
@@ -99,6 +99,7 @@
        (global-name "com.apple.fonts")
        (global-name "com.apple.coreservices.launchservicesd")
        (global-name "com.apple.lsd.mapdb")
+       (global-name "com.apple.FSEvents")
        (global-name "com.apple.pasteboard.1"))
 
 ;;; XPC services by name. finch-init decides which the app has: those of its own bundle

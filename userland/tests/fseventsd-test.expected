@@ -1,0 +1,86 @@
+its folder is its own: 1
+-- each kind of record
+files:
+    create  Created File
+    delete  Removed File
+    stat  InodeMeta File
+    rename  Renamed File
+    new  Renamed File
+    content  Modified File
+    exchange  Renamed File
+    other  Renamed File
+    finder  FinderInfo File
+    folder  Created Dir
+    owner  Owner Dir
+    attribute  Xattr File
+    less  Xattr Symlink
+    source  File Cloned
+    clone  Created File Cloned
+    hard  Created File Hardlink
+    last  Removed File LastHardlink
+after a quiet time:
+    at once  Created File
+a path's are joined, by its last:
+    b  Created File
+    a  Created Modified File
+-- what the kernel dropped
+some:
+      MustScan KernelDropped
+the end of a path:
+    long/  MustScan KernelDropped
+some in a folder:
+    joined/  MustScan KernelDropped
+some above it:
+    deep/  MustScan KernelDropped
+-- whose
+without one's own:
+    theirs  Created File
+marked:
+    mine  Created File Own
+    theirs  Created File
+with the document's number:
+    document  Modified File document 7
+-- one that doesn't listen
+it hears first, then that it's to look for itself: 1, and the rest: 1
+-- over a restart
+asked to end: it did
+the same history: 1, the numbers go on: 1
+since before it:
+    before  Created File
+    meanwhile  Created File
+    .  HistoryDone
+since the last:
+    meanwhile  Created File
+    .  HistoryDone
+in folders:
+      none
+    .  HistoryDone
+a stream that was there all the time:
+    before  Created File
+    meanwhile  Created File
+    .  HistoryDone
+    after  Created File
+killed: the same history: 1, the numbers rise: 1
+since before that:
+      MustScan UserDropped
+    .  HistoryDone
+and the old stream:
+      MustScan UserDropped
+    .  HistoryDone
+-- numbers
+one that never was:
+      MustScan Wrapped
+    .  HistoryDone
+two:
+    one  Created File
+    two  Created File
+    .  HistoryDone
+forgotten up to the first: 1, up to one that isn't: 0
+since before that:
+    two  Created File
+      MustScan UserDropped
+    .  HistoryDone
+since the first:
+    two  Created File
+    .  HistoryDone
+the last by now: 1, a year ago: 0, of no volume: 0
