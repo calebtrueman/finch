@@ -61,7 +61,7 @@ fills in.
 |---|---|---|
 | **Kernel** | XNU built from source boots Finch on an emulated M4, with Finch's own sandbox. | Apple's platform drivers are still borrowed from macOS. |
 | **System** | Services, users, login by text or window, locking, keychains, privileges, networking, logs, cron. Tested through restarts on a data disk. | Printing to printers. The system itself is loaded into memory at each boot. |
-| **Frameworks** | 71.3% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
+| **Frameworks** | 72.1% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
 | **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for every user. | Ordinary sites, not tried on Finch yet; WebGL, WebRTC. |
 | **Desktop** | Login window, launcher, menus, the Rail, a file manager, window placement, Day and Night. | Resizing windows with the mouse, Settings, saved workbenches, icons. |

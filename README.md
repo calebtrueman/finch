@@ -27,7 +27,7 @@ haven't been started. As of 2026-12-28:
 - **Nothing above the kernel is closed.** Everything is built from open source or written for
   Finch, and a check ([how](docs/design/PHASE1-EXIT.md)) keeps it so. In the kernel, Apple's
   hardware drivers are still borrowed from the user's own macOS.
-- **71.3% of the Mac's public API is there**, counted item by item against Apple's SDK
+- **72.1% of the Mac's public API is there**, counted item by item against Apple's SDK
   ([by framework](docs/COMPATIBILITY.md)). Test programs run on Apple's frameworks and on Finch's
   and must print the same.
 - **Some Mac apps run unmodified.** 19 of the 65 that come with macOS have all they need and
