@@ -486,6 +486,44 @@ marks(void)
     }
 }
 
+/* Where three faces of a cube meet: how much of each a filter takes, near all corners. */
+static void
+cubeCorners(void)
+{
+    NSError *error = nil;
+    id<MTLLibrary> l = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "kernel void near_corners(texturecube<float> t [[texture(0)]], const device packed_float3 *p [[buffer(0)]], device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {\n"
+        "  constexpr sampler s(filter::linear); out[i] = t.sample(s, float3(p[i]), level(0)); }\n" options:nil error:&error];
+    id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:[l newFunctionWithName:@"near_corners"] error:&error];
+    static const struct { MTLPixelFormat format; const char *name; } formats[] = {{MTLPixelFormatRGBA8Unorm, "rgba8"}, {MTLPixelFormatRGBA8Snorm, "rgba8 snorm"}, {MTLPixelFormatRGBA16Float, "rgba16f"}};
+    static const float in[3][2] = {{.03f, .03f}, {.02f, .09f}, {.1f, .04f}};     /* from the edges */
+    for (int k = 0; k < 3; k++) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:formats[k].format size:4 mipmapped:NO];
+        id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+        for (NSUInteger f = 0; f < 6; f++) {     /* each axis a color */
+            uint8_t small[64] = {0};
+            uint16_t half[64] = {0};
+            for (NSUInteger i = 0; i < 16; i++)
+                small[i * 4 + f / 2] = k ? 127 : 255, half[i * 4 + f / 2] = 0x3c00;
+            [t replaceRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0 slice:f withBytes:k == 2 ? (void *)half : small bytesPerRow:k == 2 ? 32 : 16 bytesPerImage:0];
+        }
+        id<MTLBuffer> from = [dev newBufferWithLength:72 * 12 options:0], to = [dev newBufferWithLength:72 * 16 options:0];
+        float *at = from.contents;
+        for (int i = 0; i < 72; i++) {
+            int face = i / 12, axis = face / 2, corner = i / 3 % 4;
+            at[i * 3 + axis] = face & 1 ? -1 : 1;
+            at[i * 3 + (axis + 1) % 3] = (corner & 1 ? 1 : -1) * (1 - 2 * in[i % 3][0]), at[i * 3 + (axis + 2) % 3] = (corner & 2 ? 1 : -1) * (1 - 2 * in[i % 3][1]);
+        }
+        id<MTLCommandBuffer> b = [[dev newCommandQueue] commandBuffer];
+        id<MTLComputeCommandEncoder> e = [b computeCommandEncoder];
+        [e setComputePipelineState:p], [e setTexture:t atIndex:0], [e setBuffer:from offset:0 atIndex:0], [e setBuffer:to offset:0 atIndex:1];
+        [e dispatchThreads:MTLSizeMake(72, 1, 1) threadsPerThreadgroup:MTLSizeMake(8, 1, 1)], [e endEncoding], [b commit], [b waitUntilCompleted];
+        const float *v = to.contents;
+        for (int i = 0; i < 72; i++)
+            printf("%s, face %d corner %d: %.2f %.2f %.2f\n", formats[k].name, i / 12, i / 3 % 4, v[i * 4], v[i * 4 + 1], v[i * 4 + 2]);
+    }
+}
+
 int
 main(void)
 {
@@ -508,7 +546,7 @@ main(void)
             printf("no library: %s\n", error.localizedDescription.UTF8String);
             return 1;
         }
-        several(), comparisons(), marks();
+        several(), comparisons(), marks(), cubeCorners();
     }
     return 0;
 }

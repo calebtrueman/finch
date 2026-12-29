@@ -105,6 +105,14 @@ struct Sampling {
     const int *offset;
 };
 
+// Whether a format's numbers are floating point ones.
+bool
+hasFloats(const SoftFormat &f)
+{
+    static const uint16_t all[] = {25, 55, 65, 92, 93, 105, 115, 125, 150, 151, 252, 260};     // (MTLPixelFormat)
+    return std::binary_search(std::begin(all), std::end(all), (uint16_t)f.format);
+}
+
 // The texel at a place that may be outside of the level.
 void
 fetch(const Sampling &q, uint32_t level, int x, int y, int z, SoftTexel &to)
@@ -114,7 +122,7 @@ fetch(const Sampling &q, uint32_t level, int x, int y, int z, SoftTexel &to)
     uint32_t slice = q.slice;
     if (q.cube) {
         bool aside = x < 0 || x >= w, above = y < 0 || y >= h;
-        // At a corner are three texels: that of the face across x counts twice, and is to the side of the others.
+        // At a corner are three texels: that of the face across x stands for it. (What filters fixed point asks for all of them.)
         if (aside && above) {
             y = std::clamp(y, 0, h - 1);
             if (slice % 6 < 2) x = std::clamp(x, 0, w - 1), aside = false;
@@ -211,7 +219,17 @@ filtered(const Sampling &q, uint32_t level, const float c[3], bool linear, SoftT
         float weight = (k & 1 ? px.part : 1 - px.part) * (k & 2 ? py.part : 1 - py.part) * (k & 4 ? pz.part : 1 - pz.part);
         if (weight == 0) continue;
         SoftTexel v;
-        tap(q, level, px.at + (k & 1), py.at + (k >> 1 & 1), pz.at + (k >> 2), v);
+        const int tx = px.at + (k & 1), ty = py.at + (k >> 1 & 1);
+        const bool corner = q.cube && (tx < 0 || tx >= (int)l.width) && (ty < 0 || ty >= (int)l.height);
+        if (corner && !q.compares && !q.s.reduction && !hasFloats(*q.t.format)) {
+            // Three texels meet there. Formats of fixed point have a part of each, that of the face across x a little more.
+            const int inX = std::clamp(tx, 0, (int)l.width - 1), inY = std::clamp(ty, 0, (int)l.height - 1);
+            const bool own = q.slice % 6 < 2;
+            SoftTexel mine, aside, above;
+            tap(q, level, inX, inY, 0, mine), tap(q, level, tx, inY, 0, aside), tap(q, level, inX, ty, 0, above);
+            for (int i = 0; i < 4; i++) v.f[i] = .375f * (own ? mine : aside).f[i] + .3125f * ((own ? aside : mine).f[i] + above.f[i]);
+        } else
+            tap(q, level, tx, ty, pz.at + (k >> 2), v);
         for (int i = 0; i < 4; i++)
             if (q.s.reduction) sum[i] = first ? v.f[i] : q.s.reduction == 1 ? fminf(sum[i], v.f[i]) : fmaxf(sum[i], v.f[i]);
             else sum[i] += weight * v.f[i];
