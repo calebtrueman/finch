@@ -595,6 +595,20 @@ FWSSetCursorShape(int32_t shape)
     simple(FWS_SET_CURSOR, 0, &c, sizeof c);
 }
 
+/* A cursor of the app's own: premultiplied BGRA pixels at the display's scale; the hot spot in points. */
+FWS_EXPORT void
+FWSSetCursorImage(const void *pixels, uint32_t width, uint32_t height, double hot_x, double hot_y)
+{
+    size_t size = (size_t)4 * width * height;
+    FWSCursor c = {FWS_CURSOR_IMAGE, hot_x, hot_y, width, height};
+    std::vector<uint8_t> body(sizeof c + size);
+    memcpy(body.data(), &c, sizeof c);
+    memcpy(body.data() + sizeof c, pixels, size);
+    simple(FWS_SET_CURSOR, 0, body.data(), body.size());
+}
+/* Not shown until the pointer moves. */
+FWS_EXPORT void FWSHideCursorUntilMoved(void) { FWSInt i = {FWS_CURSOR_HIDDEN_UNTIL_MOVED}; simple(FWS_SET_CURSOR_VISIBLE, 0, &i, sizeof i); }
+
 /* The window list, front to back; free() the result. */
 FWS_EXPORT FWSWindowInfo *
 FWSCopyWindowList(uint32_t *count)

@@ -36,6 +36,8 @@ extern BOOL FinchRestoringKeyWindow; /* (NSApplication.m) */
 void FWSWarpCursor(double x, double y);
 void FWSSetCursorVisible(bool visible);
 void FWSSetCursorShape(int32_t shape);
+void FWSSetCursorImage(const void *pixels, uint32_t width, uint32_t height, double hot_x, double hot_y);
+void FWSHideCursorUntilMoved(void);
 void FWSPostEvent(const FWSEvent *event);
 bool FWSIsActive(void);
 void FWSActivateApplication(int32_t pid);

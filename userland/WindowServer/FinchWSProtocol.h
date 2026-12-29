@@ -221,15 +221,24 @@ FWSFrameDone(FWSFrames *f, uint32_t next)
     __atomic_store_n(&f->last, next, __ATOMIC_SEQ_CST);
 }
 
-/* FWS_SET_CURSOR */
+/* FWS_SET_CURSOR. Each client has a cursor of its own, shown while the pointer is over its windows, or while
+   it is the active one and the pointer is over none; so an app in the background doesn't change what
+   the user sees. */
 enum { FWS_CURSOR_ARROW, FWS_CURSOR_IBEAM, FWS_CURSOR_POINTING_HAND, FWS_CURSOR_RESIZE_LEFT_RIGHT,
        FWS_CURSOR_RESIZE_UP_DOWN, FWS_CURSOR_CROSSHAIR, FWS_CURSOR_CLOSED_HAND, FWS_CURSOR_OPEN_HAND,
-       FWS_CURSOR_IMAGE, FWS_CURSOR_RESIZE_DOWN_RIGHT /* and up left */, FWS_CURSOR_RESIZE_UP_RIGHT };
+       FWS_CURSOR_IMAGE, FWS_CURSOR_RESIZE_DOWN_RIGHT /* and up left */, FWS_CURSOR_RESIZE_UP_RIGHT,
+       FWS_CURSOR_NOT_ALLOWED, FWS_CURSOR_DRAG_COPY, FWS_CURSOR_DRAG_LINK, FWS_CURSOR_CONTEXTUAL_MENU,
+       FWS_CURSOR_DISAPPEARING, FWS_CURSOR_IBEAM_VERTICAL, FWS_CURSOR_ZOOM_IN, FWS_CURSOR_ZOOM_OUT };
 typedef struct {
     int32_t shape;
     double hot_x, hot_y;
-    uint32_t pixel_width, pixel_height;  /* FWS_CURSOR_IMAGE: BGRA premultiplied pixels follow */
+    uint32_t pixel_width, pixel_height;  /* FWS_CURSOR_IMAGE: BGRA premultiplied pixels follow, at the display's scale */
 } FWSCursor;
+
+#define FWS_CURSOR_MOST_PIXELS 1024 /* each way */
+
+/* FWS_SET_CURSOR_VISIBLE (FWSInt): the client's cursor */
+enum { FWS_CURSOR_HIDDEN = 0, FWS_CURSOR_SHOWN = 1, FWS_CURSOR_HIDDEN_UNTIL_MOVED = 2 };
 
 /* FWS_WARP_CURSOR */
 typedef struct {

@@ -209,6 +209,10 @@ struct Client {
     bool secure = false;   /* FWS_SECURE_INPUT */
     bool watches = false;  /* FWS_WATCH_WINDOWS */
     uint32_t roles = 0;    /* bits: 1 << FWS_ROLE_* */
+    int32_t cursor = FWS_CURSOR_ARROW;
+    sk_sp<SkImage> cursor_image;  /* FWS_CURSOR_IMAGE */
+    double hot_x = 0, hot_y = 0;  /* its hot spot, points */
+    bool cursor_hidden = false, hidden_until_moved = false;
 };
 }  // namespace
 
@@ -223,8 +227,6 @@ static Shm screen;  /* the composited frame, BGRA premultiplied */
 static sk_sp<SkSurface> surface;
 static SkIRect damage = SkIRect::MakeEmpty();
 static double cursor_x = 100, cursor_y = 100;
-static bool cursor_visible = true;
-static int32_t cursor_shape = FWS_CURSOR_ARROW;
 static uint32_t capture_window, key_window, pointer_window;
 static uint32_t resize_window;     /* the one whose edge is held */
 static uint32_t edges_under;       /* the edges a press would take hold of here */
@@ -257,10 +259,47 @@ damage_all(void)
     damage = SkIRect::MakeWH((int)pixel_w, (int)pixel_h);
 }
 
+/* The screen is locked: only the lock's own process has windows on it, and gets input. */
+static bool locked;
+
+static bool
+is_lock(const Client *c)
+{
+    return c->roles & 1u << FWS_ROLE_LOCK;
+}
+
+/* Whose cursor it is: the client's whose window has the pointer (or had it when a button went down), or the
+   active one's. */
+static Client *
+cursor_client(void)
+{
+    if (locked) {
+        for (Client *c : clients)
+            if (is_lock(c))
+                return c;
+        return nullptr;
+    }
+    auto w = windows.find(capture_window);
+    if (w == windows.end())
+        w = windows.find(pointer_window);
+    if (w != windows.end())
+        return w->second->owner;
+    for (Client *c : clients)
+        if (c->pid == active_pid)
+            return c;
+    return nullptr;
+}
+
+/* (24 points beyond this are damaged as well, for shadows: more than the shapes need) */
 static void
 damage_cursor(void)
 {
-    damage_points({cursor_x - 12, cursor_y - 12, 40, 40});
+    FWSRect r = {cursor_x, cursor_y, 1, 1};
+    if (Client *c = cursor_client(); c && c->cursor == FWS_CURSOR_IMAGE && c->cursor_image) {
+        r = {cursor_x - c->hot_x, cursor_y - c->hot_y, c->cursor_image->width() / scale, c->cursor_image->height() / scale};
+        damage_points({cursor_x, cursor_y, 1, 1}); /* (over an edge it is an arrow) */
+    }
+    damage_points(r);
 }
 
 /* Windows from the back to the front. */
@@ -290,62 +329,182 @@ edge_cursor(uint32_t edges)
     return left || right ? FWS_CURSOR_RESIZE_LEFT_RIGHT : FWS_CURSOR_RESIZE_UP_DOWN;
 }
 
+/* A cursor's outline in black on white, or filled; in points, its hot spot at the origin. */
+static void
+cursor_line(SkCanvas *c, const SkPath &p, float width = 1.2f)
+{
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    paint.setStrokeWidth(width + 1.8f);
+    paint.setColor(SK_ColorWHITE);
+    c->drawPath(p, paint);
+    paint.setStrokeWidth(width);
+    paint.setColor(SK_ColorBLACK);
+    c->drawPath(p, paint);
+}
+
+static void
+cursor_shape(SkCanvas *c, const SkPath &p, SkColor inside, SkColor outside, float width)
+{
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    paint.setStrokeWidth(2 * width);
+    paint.setColor(outside);
+    c->drawPath(p, paint);
+    paint.setStyle(SkPaint::kFill_Style);
+    paint.setColor(inside);
+    c->drawPath(p, paint);
+}
+
+/* What an arrow carries at its lower right: a disc of a colour with a sign. */
+static void
+cursor_badge(SkCanvas *c, SkColor colour, const SkPath &sign)
+{
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColor(SK_ColorWHITE);
+    c->drawCircle(17, 17, 6.6f, paint);
+    paint.setColor(colour);
+    c->drawCircle(17, 17, 5.6f, paint);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeWidth(1.5f);
+    paint.setColor(SK_ColorWHITE);
+    c->drawPath(sign, paint);
+}
+
+static void
+draw_shape(SkCanvas *c, int32_t shape)
+{
+    SkPathBuilder b;
+    switch (shape) {
+    case FWS_CURSOR_IBEAM_VERTICAL:
+        c->rotate(90);
+        [[fallthrough]];
+    case FWS_CURSOR_IBEAM:
+        b.moveTo(-3, -8).lineTo(3, -8).moveTo(0, -8).lineTo(0, 8).moveTo(-3, 8).lineTo(3, 8);
+        cursor_line(c, b.snapshot());
+        return;
+    case FWS_CURSOR_CROSSHAIR:
+        b.moveTo(-9, 0).lineTo(9, 0).moveTo(0, -9).lineTo(0, 9);
+        cursor_line(c, b.snapshot(), 1);
+        return;
+    case FWS_CURSOR_RESIZE_LEFT_RIGHT:
+    case FWS_CURSOR_RESIZE_UP_DOWN:
+    case FWS_CURSOR_RESIZE_DOWN_RIGHT:
+    case FWS_CURSOR_RESIZE_UP_RIGHT:
+        /* two arrow heads on a shaft, turned */
+        c->rotate(shape == FWS_CURSOR_RESIZE_LEFT_RIGHT ? 0 : shape == FWS_CURSOR_RESIZE_UP_DOWN ? 90
+                  : shape == FWS_CURSOR_RESIZE_DOWN_RIGHT ? 45 : -45);
+        b.moveTo(-9, 0).lineTo(-4, -4.5f).lineTo(-4, -1).lineTo(4, -1).lineTo(4, -4.5f).lineTo(9, 0).lineTo(4, 4.5f)
+            .lineTo(4, 1).lineTo(-4, 1).lineTo(-4, 4.5f).close();
+        cursor_shape(c, b.snapshot(), SK_ColorBLACK, SK_ColorWHITE, 1.2f);
+        return;
+    case FWS_CURSOR_ZOOM_IN:
+    case FWS_CURSOR_ZOOM_OUT: {
+        SkPaint glass;
+        glass.setAntiAlias(true);
+        glass.setColor(SkColorSetARGB(0x90, 0xff, 0xff, 0xff));
+        c->drawCircle(0, 0, 6.5f, glass);
+        b.addCircle(0, 0, 6.5f).moveTo(4.8f, 4.8f).lineTo(10, 10);
+        cursor_line(c, b.detach(), 1.8f);
+        b.moveTo(-3, 0).lineTo(3, 0);
+        if (shape == FWS_CURSOR_ZOOM_IN)
+            b.moveTo(0, -3).lineTo(0, 3);
+        cursor_line(c, b.snapshot(), 1.2f);
+        return;
+    }
+    case FWS_CURSOR_POINTING_HAND:
+        /* the forefinger's tip is the hot spot */
+        b.moveTo(-1.8f, 1.5f).quadTo(-1.8f, -0.4f, 0, -0.4f).quadTo(1.8f, -0.4f, 1.8f, 1.5f).lineTo(1.8f, 7)
+            .quadTo(3.6f, 5.8f, 5, 7.4f).quadTo(6.8f, 6.6f, 8, 8.2f).quadTo(10.6f, 7.8f, 10.6f, 10.4f).lineTo(10.6f, 13)
+            .quadTo(10.4f, 16, 8.6f, 18.4f).lineTo(0.2f, 18.4f).quadTo(-2.4f, 15, -5.6f, 11.4f).quadTo(-6, 9, -3.6f, 9.6f)
+            .lineTo(-1.8f, 11).close();
+        cursor_shape(c, b.snapshot(), SK_ColorWHITE, SK_ColorBLACK, 0.9f);
+        return;
+    case FWS_CURSOR_OPEN_HAND:
+        for (int i = 0; i < 4; i++) {
+            static const float top[4] = {-6.5f, -8.5f, -8.2f, -6};
+            b.addRRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(-5.2f + 3 * i, top[i], -2.4f + 3 * i, 3), 1.4f, 1.4f));
+        }
+        b.moveTo(-5.2f, 0).lineTo(6.6f, 0).lineTo(6.4f, 5).quadTo(5.6f, 9, 2.6f, 9).lineTo(-1.6f, 9).quadTo(-4, 8, -8.6f, 1.6f)
+            .quadTo(-8.4f, -0.4f, -6.4f, 0.4f).lineTo(-5.2f, 1.6f).close();
+        cursor_shape(c, b.snapshot(), SK_ColorWHITE, SK_ColorBLACK, 0.9f);
+        return;
+    case FWS_CURSOR_CLOSED_HAND:
+        b.addRRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(-6.6f, -4, 6.6f, 8), 3.2f, 3.2f));
+        cursor_shape(c, b.detach(), SK_ColorWHITE, SK_ColorBLACK, 0.9f);
+        b.moveTo(-3, -3.4f).lineTo(-3, 0).moveTo(0, -3.4f).lineTo(0, 0).moveTo(3, -3.4f).lineTo(3, 0);
+        {
+            SkPaint knuckles;
+            knuckles.setAntiAlias(true);
+            knuckles.setStyle(SkPaint::kStroke_Style);
+            knuckles.setStrokeWidth(0.9f);
+            c->drawPath(b.snapshot(), knuckles);
+        }
+        return;
+    default:
+        break;
+    }
+    /* the arrow, and what it may carry */
+    b.moveTo(0, 0).lineTo(0, 17).lineTo(4.2f, 13).lineTo(7, 19.5f).lineTo(9.5f, 18.5f).lineTo(6.8f, 12.2f).lineTo(12, 12).close();
+    SkPath arrow = b.detach();
+    SkPaint p;
+    p.setAntiAlias(true);
+    p.setColor(SK_ColorBLACK);
+    c->drawPath(arrow, p);
+    p.setStyle(SkPaint::kStroke_Style);
+    p.setStrokeWidth(1.2f);
+    p.setColor(SK_ColorWHITE);
+    c->drawPath(arrow, p);
+    if (shape == FWS_CURSOR_DRAG_COPY) {
+        b.moveTo(14, 17).lineTo(20, 17).moveTo(17, 14).lineTo(17, 20);
+        cursor_badge(c, SkColorSetRGB(0x3d, 0x70, 0x58), b.snapshot());
+    } else if (shape == FWS_CURSOR_DRAG_LINK) {
+        b.moveTo(14.4f, 19.4f).quadTo(14.4f, 15.4f, 19.4f, 15.4f).moveTo(17.4f, 13.4f).lineTo(19.6f, 15.4f).lineTo(17.4f, 17.4f);
+        cursor_badge(c, SkColorSetRGB(0x24, 0x29, 0x25), b.snapshot());
+    } else if (shape == FWS_CURSOR_NOT_ALLOWED) {
+        b.addCircle(17, 17, 3.4f).moveTo(14.6f, 14.6f).lineTo(19.4f, 19.4f);
+        cursor_badge(c, SkColorSetRGB(0xa8, 0x3a, 0x32), b.snapshot());
+    } else if (shape == FWS_CURSOR_DISAPPEARING) {
+        b.moveTo(14.8f, 14.8f).lineTo(19.2f, 19.2f).moveTo(19.2f, 14.8f).lineTo(14.8f, 19.2f);
+        cursor_badge(c, SkColorSetRGB(0x6b, 0x70, 0x6b), b.snapshot());
+    } else if (shape == FWS_CURSOR_CONTEXTUAL_MENU) {
+        SkRect r = SkRect::MakeXYWH(13, 8, 10, 12);
+        p.setStyle(SkPaint::kFill_Style);
+        c->drawRoundRect(r, 1.5f, 1.5f, p);
+        p.setStyle(SkPaint::kStroke_Style);
+        p.setStrokeWidth(1);
+        p.setColor(SK_ColorBLACK);
+        c->drawRoundRect(r, 1.5f, 1.5f, p);
+        for (float y = 11; y < 19; y += 3)
+            c->drawLine(15, y, 21, y, p);
+    }
+}
+
 static void
 draw_cursor(SkCanvas *c)
 {
-    if (!cursor_visible)
-        return;
-    c->save();
-    c->scale((float)scale, (float)scale);
-    c->translate((float)cursor_x, (float)cursor_y);
-    SkPathBuilder b;
     /* over an edge that can be dragged, or dragging one, the pointer says which way it goes */
     auto held = windows.find(resize_window);
     uint32_t edges = held != windows.end() ? held->second->edges : edges_under;
-    int32_t cursor_shape = edges ? edge_cursor(edges) : ::cursor_shape;
-    if (cursor_shape == FWS_CURSOR_RESIZE_LEFT_RIGHT || cursor_shape == FWS_CURSOR_RESIZE_UP_DOWN ||
-        cursor_shape == FWS_CURSOR_RESIZE_DOWN_RIGHT || cursor_shape == FWS_CURSOR_RESIZE_UP_RIGHT) {
-        /* two arrow heads on a shaft, turned */
-        c->rotate(cursor_shape == FWS_CURSOR_RESIZE_LEFT_RIGHT   ? 0
-                  : cursor_shape == FWS_CURSOR_RESIZE_UP_DOWN    ? 90
-                  : cursor_shape == FWS_CURSOR_RESIZE_DOWN_RIGHT ? 45
-                                                                 : -45);
-        b.moveTo(-9, 0).lineTo(-4, -4.5f).lineTo(-4, -1).lineTo(4, -1).lineTo(4, -4.5f).lineTo(9, 0).lineTo(4, 4.5f)
-            .lineTo(4, 1).lineTo(-4, 1).lineTo(-4, 4.5f).close();
-        SkPaint p;
-        p.setAntiAlias(true);
-        p.setStyle(SkPaint::kStroke_Style);
-        p.setStrokeWidth(2.4f);
-        p.setStrokeJoin(SkPaint::kRound_Join);
-        p.setColor(SK_ColorWHITE);
-        c->drawPath(b.snapshot(), p);
-        p.setStyle(SkPaint::kFill_Style);
-        p.setColor(SK_ColorBLACK);
-        c->drawPath(b.snapshot(), p);
-    } else if (cursor_shape == FWS_CURSOR_IBEAM) {
-        b.moveTo(-3, -8).lineTo(3, -8).moveTo(0, -8).lineTo(0, 8).moveTo(-3, 8).lineTo(3, 8);
-        SkPaint p;
-        p.setAntiAlias(true);
-        p.setStyle(SkPaint::kStroke_Style);
-        p.setStrokeWidth(3);
-        p.setColor(SK_ColorWHITE);
-        c->drawPath(b.snapshot(), p);
-        p.setStrokeWidth(1.2f);
-        p.setColor(SK_ColorBLACK);
-        c->drawPath(b.snapshot(), p);
-    } else {
-        /* the arrow */
-        b.moveTo(0, 0).lineTo(0, 17).lineTo(4.2f, 13).lineTo(7, 19.5f).lineTo(9.5f, 18.5f).lineTo(6.8f, 12.2f)
-            .lineTo(12, 12).close();
-        SkPaint p;
-        p.setAntiAlias(true);
-        p.setColor(SK_ColorBLACK);
-        c->drawPath(b.snapshot(), p);
-        p.setStyle(SkPaint::kStroke_Style);
-        p.setStrokeWidth(1.2f);
-        p.setColor(SK_ColorWHITE);
-        c->drawPath(b.snapshot(), p);
+    Client *whose = cursor_client();
+    if (!edges && whose && (whose->cursor_hidden || whose->hidden_until_moved))
+        return;
+    int32_t shape = edges ? edge_cursor(edges) : whose ? whose->cursor : FWS_CURSOR_ARROW;
+    if (shape == FWS_CURSOR_IMAGE && whose->cursor_image) {
+        c->drawImage(whose->cursor_image, (float)round((cursor_x - whose->hot_x) * scale), (float)round((cursor_y - whose->hot_y) * scale));
+        return;
     }
+    c->save();
+    c->scale((float)scale, (float)scale);
+    c->translate((float)cursor_x, (float)cursor_y);
+    draw_shape(c, shape);
     c->restore();
 }
 
@@ -439,15 +598,6 @@ draw_desktop(SkCanvas *c)
     bg.setColor(!fieldwork() ? SkColorSetRGB(0x2b, 0x3a, 0x4a)
                 : night() ? SkColorSetRGB(0x18, 0x1d, 0x1c) : SkColorSetRGB(0xf0, 0xef, 0xe9));
     c->drawPaint(bg);
-}
-
-/* The screen is locked: only the lock's own process has windows on it, and gets input. */
-static bool locked;
-
-static bool
-is_lock(const Client *c)
-{
-    return c->roles & 1u << FWS_ROLE_LOCK;
 }
 
 static bool
@@ -1116,7 +1266,9 @@ pointer_over(Window *w, const FWSEvent &e)
     if (id == pointer_window)
         return;
     auto it = windows.find(pointer_window);
+    damage_cursor();
     pointer_window = id;
+    damage_cursor();
     if (it == windows.end())
         return;
     FWSEvent left = e;
@@ -1263,6 +1415,9 @@ handle_input(FWSEvent e)
                  e.type == FWS_EVENT_SCROLL;
     if (mouse) {
         damage_cursor();
+        if (e.screen_x != cursor_x || e.screen_y != cursor_y)
+            for (Client *c : clients)
+                c->hidden_until_moved = false;
         cursor_x = std::min(screen_w - 1, std::max(0.0, e.screen_x));
         cursor_y = std::min(screen_h - 1, std::max(0.0, e.screen_y));
         e.screen_x = cursor_x, e.screen_y = cursor_y;
@@ -1408,7 +1563,6 @@ set_locked(bool on)
         key_unlocked = key_window, active_unlocked = active_pid;
         key_window = 0;
         set_active(0);
-        cursor_visible = true;
         locked = true;
     } else {
         locked = false;
@@ -1577,7 +1731,20 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         break;
     case FWS_SET_CURSOR:
         if (want(sizeof(FWSCursor))) {
-            cursor_shape = ((const FWSCursor *)body)->shape;
+            FWSCursor m;
+            memcpy(&m, body, sizeof m);
+            bool image = m.shape == FWS_CURSOR_IMAGE;
+            if (image && (!m.pixel_width || !m.pixel_height || m.pixel_width > FWS_CURSOR_MOST_PIXELS ||
+                          m.pixel_height > FWS_CURSOR_MOST_PIXELS || !want(sizeof m + (size_t)4 * m.pixel_width * m.pixel_height)))
+                break;
+            damage_cursor();
+            c->cursor = m.shape;
+            c->cursor_image = nullptr;
+            if (image) {
+                SkImageInfo info = SkImageInfo::Make((int)m.pixel_width, (int)m.pixel_height, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+                c->cursor_image = SkImages::RasterFromPixmapCopy(SkPixmap(info, body + sizeof m, (size_t)4 * m.pixel_width));
+                c->hot_x = m.hot_x, c->hot_y = m.hot_y;
+            }
             damage_cursor();
         }
         break;
@@ -1590,8 +1757,12 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         }
         break;
     case FWS_SET_CURSOR_VISIBLE:
-        if (want(sizeof(FWSInt)) && (!locked || is_lock(c))) {
-            cursor_visible = ((const FWSInt *)body)->value != 0;
+        if (want(sizeof(FWSInt))) {
+            int32_t v = ((const FWSInt *)body)->value;
+            if (v == FWS_CURSOR_HIDDEN_UNTIL_MOVED)
+                c->hidden_until_moved = true;
+            else
+                c->cursor_hidden = v == FWS_CURSOR_HIDDEN;
             damage_cursor();
         }
         break;
