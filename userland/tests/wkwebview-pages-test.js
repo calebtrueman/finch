@@ -10,6 +10,42 @@ const wasm = Uint8Array.from([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,
 
 // What Finch doesn't have yet (docs/design/WEBKIT.md). These run only when they are named.
 const missing = ['webGL', 'webGL2', 'mediaTypesMore', 'webRTC', 'offeredMore'];
+// These play sound: where there is a device for it. On a Mac Finch's WebKit has none (its sandbox knows macOS's audio
+// server only), so there they run only when they are named.
+const sounding = ['streamSoundPieces', 'streamSoundSeen', 'streamSoundPlays', 'streamSoundWaits', 'streamSoundRemoved'];
+
+// What video sites do: a page fetches a film's pieces and gives them to the player itself.
+const pictures = 'video/mp4; codecs="avc1.42E01E"', sound = 'audio/mp4; codecs="mp4a.40.2"';
+const ranges = r => [...Array(r.length).keys()].map(i => r.start(i).toFixed(1) + '-' + r.end(i).toFixed(1)).join(',') || 'none';
+const piece = async (kind, n) => (await fetch('/stream/' + kind + '/' + n)).arrayBuffer();
+async function give(buffer, data) { const w = once(buffer, 'updateend'); buffer.appendBuffer(data); await w; return ranges(buffer.buffered); }
+async function player(...types) {
+    const v = document.createElement('video'), m = new MediaSource();
+    v.volume = 0; v.playsInline = true; v.width = 160; v.height = 96; document.body.append(v);
+    const w = once(m, 'sourceopen'); v.src = URL.createObjectURL(m); await w;
+    return [v, m, ...types.map(t => m.addSourceBuffer(t))];
+}
+const both = async (b, n) => { for (const k in b) await give(b[k], await piece(k, n)); };
+async function film(withSound, ...parts) {
+    const [v, m, p, q] = await player(...(withSound ? [pictures, sound] : [pictures])), b = withSound ? { pictures: p, sound: q } : { pictures: p };
+    for (const n of parts) await both(b, n);
+    return [v, m, b];
+}
+const films = {
+    async pieces(q) { const [v, m, b] = await film(q, 0, 1); const one = ranges(v.buffered); await both(b, 2); while (v.readyState < 3) await new Promise(y => setTimeout(y, 20)); return [one, ranges(v.buffered), ranges(b.pictures.buffered), m.duration.toFixed(1)].join(' '); },
+    async seen(q) { const [v, m] = await film(q, 0, 1, 2, 3, 4); m.endOfStream(); const out = [m.readyState, m.duration.toFixed(1)]; for (const t of [.5, 2.5, 1.5, 3.5]) out.push(await goTo(v, t)); return out.join(', '); },
+    async plays(q) { const [v, m] = await film(q, 0, 1, 2); m.endOfStream(); const w = once(v, 'ended'), t = performance.now(); await v.play(); await w; const took = (performance.now() - t) / 1000;
+        return [v.ended, v.currentTime.toFixed(1), took > 1.5 && took < 8, seen(v)].join(' '); },
+    async waits(q) { const [v, m, b] = await film(q, 0, 1); m.duration = 4; const w = new Promise(y => v.addEventListener('waiting', () => v.currentTime > .5 && y())); await v.play(); await w; const at = v.currentTime, on = new Promise(y => v.addEventListener('timeupdate', () => v.currentTime > 1.3 && y()));
+        await both(b, 2); await on; v.pause(); return [at > .7 && at < 1.1, 'went on', seen(v)].join(' '); },
+    async removed(q) { const [v, m, b] = await film(q, 0, 1, 2, 3); const w = once(b.pictures, 'updateend'); b.pictures.remove(1, 2); await w; return ranges(b.pictures.buffered) + ' ' + ranges(v.buffered); },
+};
+function seen(v) {
+    const c = document.createElement('canvas'); c.width = 160; c.height = 96; const x = c.getContext('2d'); x.drawImage(v, 0, 0);
+    const d = [...x.getImageData(80, 48, 1, 1).data].map(n => n > 150 ? 1 : n < 100 ? 0 : '?').join('');
+    return {1001: 'red', '0101': 'green', '0011': 'blue', 1111: 'white', '0001': 'black', '0000': 'nothing'}[d] || d;
+}
+async function goTo(v, t) { const w = once(v, 'seeked'); v.currentTime = t; await w; return v.currentTime.toFixed(1) + ' ' + seen(v); }
 
 const checks = {
     // the network
@@ -115,7 +151,29 @@ const checks = {
     async svgImage() { const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><filter id="b"><feFlood flood-color="#0f0"/></filter><rect width="10" height="20" fill="red"/><rect x="10" width="10" height="20" filter="url(#b)"/></svg>'); await i.decode(); const c = document.createElement('canvas'), x = c.getContext('2d'); x.drawImage(i, 0, 0); return pixel(x, 5, 10) + ' ' + pixel(x, 15, 10); },
     async imageFormats() { const all = { gif: 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', webp: 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', bmp: 'data:image/bmp;base64,Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAATCwAAEwsAAAAAAAAAAAAAAAD/AA==' }; const out = []; for (const k in all) { const i = new Image(); i.src = all[k]; out.push(k + ' ' + await i.decode().then(() => i.naturalWidth, () => 'no')); } return out.join(', '); },
     async mediaTypes() { const v = document.createElement('video'); return ['video/mp4; codecs="avc1.42E01E, mp4a.40.2"', 'video/mp4; codecs="av01.0.05M.08"', 'audio/mpeg', 'audio/ogg; codecs="opus"', 'audio/wav', 'audio/flac', 'application/vnd.apple.mpegurl'].map(t => v.canPlayType(t) || '-').join(' ') + ' ' + ('MediaSource' in window) + ' ' + ('ManagedMediaSource' in window); },
-    async mediaTypesMore() { const v = document.createElement('video'); return ['video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/webm; codecs="vp9, opus"', 'video/webm; codecs="vp8"'].map(t => v.canPlayType(t) || '-').join(' ') + ' ' + ['video/mp4; codecs="avc1.42E01E, mp4a.40.2"', 'video/webm; codecs="vp9"'].map(t => +MediaSource.isTypeSupported(t)).join(''); },
+    async mediaTypesMore() { const v = document.createElement('video'); return ['video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/webm; codecs="vp9, opus"', 'video/webm; codecs="vp8"'].map(t => v.canPlayType(t) || '-').join(' ') + ' ' + ['video/webm; codecs="vp9"'].map(t => +MediaSource.isTypeSupported(t)).join(''); },
+    async streamTypes() { return [pictures, sound, 'video/mp4; codecs="avc1.640028, mp4a.40.2"', 'video/mp4', 'video/nothing', 'audio/mp4; codecs="Opus"', 'audio/mp4; codecs="fLaC"', 'video/mp4; codecs="bogus"', ''].map(t => +MediaSource.isTypeSupported(t)).join(''); },
+    async streamHeader() { const [v, m, p] = await player(pictures); const w = once(v, 'loadedmetadata'); const b = await give(p, await piece('pictures', 0)); await w;
+        return [b, m.readyState, v.readyState, v.videoWidth, v.videoHeight, m.duration, m.sourceBuffers.length, m.activeSourceBuffers.length].join(' '); },
+    async streamPieces() { return films.pieces(false); },
+    async streamSoundPieces() { return films.pieces(true); },
+    async streamSmallPieces() { const [v, m, p] = await player(pictures); const d = await piece('pictures', 0), e = await piece('pictures', 1), all = new Uint8Array(d.byteLength + e.byteLength);
+        all.set(new Uint8Array(d)); all.set(new Uint8Array(e), d.byteLength); for (let i = 0; i < all.length; i += 777) await give(p, all.slice(i, i + 777)); return ranges(p.buffered); },
+    async streamSeen() { return films.seen(false); },
+    async streamSoundSeen() { return films.seen(true); },
+    async streamOutOfOrder() { const [v, m, b] = await film(false, 0, 3); const one = ranges(v.buffered), at = await goTo(v, 2.5); await both(b, 1); return [one, at, ranges(v.buffered), await goTo(v, .5)].join(', '); },
+    async streamPlays() { return films.plays(false); },
+    async streamSoundPlays() { return films.plays(true); },
+    async streamWaits() { return films.waits(false); },
+    async streamSoundWaits() { return films.waits(true); },
+    async streamRemoved() { return films.removed(false); },
+    async streamSoundRemoved() { return films.removed(true); },
+    async streamMoved() { const [v, m, p] = await player(pictures); await give(p, await piece('pictures', 0)); p.timestampOffset = 10; return give(p, await piece('pictures', 1)); },
+    async streamInOrder() { const [v, m, p] = await player(pictures); p.mode = 'sequence'; await give(p, await piece('pictures', 0)); await give(p, await piece('pictures', 3)); return give(p, await piece('pictures', 1)); },
+    async streamAborted() { const [v, m, p] = await player(pictures); await give(p, await piece('pictures', 0)); const d = await piece('pictures', 1); await give(p, d.slice(0, d.byteLength / 2)); p.abort(); return give(p, await piece('pictures', 2)).then(r => r.split(',').pop()); },
+    async streamBroken() { const [v, m, p] = await player(pictures); await give(p, await piece('pictures', 0)); const d = new Uint8Array(await piece('pictures', 1)); for (let i = 0; i < d.length - 8; i++) if (d[i + 4] == 0x74 && d[i + 5] == 0x66 && d[i + 6] == 0x68 && d[i + 7] == 0x64) d[i + 15] = 77;
+        const w = once(v, 'error'); p.appendBuffer(d); await w; return [v.error.code, m.readyState].join(' '); },
+    async streamNewHeader() { const [v, m, p] = await player(pictures); await give(p, await piece('pictures', 0)); await give(p, await piece('pictures', 1)); await give(p, await piece('pictures', 0)); const r = await give(p, await piece('pictures', 2)); p.changeType(pictures); return r; },
     async audio() { const a = new Audio('/tone.wav'); a.preload = 'auto'; await once(a, 'loadedmetadata'); return a.duration.toFixed(2) + ' ' + a.paused; },
     async webAudio() { const c = new OfflineAudioContext(1, 4410, 44100), o = c.createOscillator(), g = c.createGain(); g.gain.value = .5; o.connect(g).connect(c.destination); o.start(); const b = await c.startRendering(); return b.length + ' ' + Math.max(...b.getChannelData(0)).toFixed(2); },
     async decodeAudio() { const c = new OfflineAudioContext(1, 1, 8000), b = await c.decodeAudioData(await (await fetch('/tone.wav')).arrayBuffer()); return [b.numberOfChannels, b.sampleRate, b.length].join(' '); },

@@ -258,7 +258,8 @@ What differs or is missing:
   (`color-scheme: dark`) has the values of Finch's Night theme, not macOS's dark ones;
 - a text field is 155 points wide where Apple's is 156, by the system font's digits;
 - media plays what Finch's AVFoundation does ([MEDIA.md](MEDIA.md)): H.264, AAC, ALAC, MP3, FLAC and PCM, and not HEVC,
-  Dolby's sound, WebM, HTTP live streams or media source extensions. A sound or film is fetched whole before it plays;
+  Dolby's sound, WebM or HTTP live streams. A sound or film that a page names by its address is fetched whole before it
+  plays; one that it gives piece by piece (`MediaSource`, below) isn't;
 - the print panel offers a PDF only, as elsewhere in Finch;
 - not tried: WebSocket, service workers, storage kept on disk, PDFs as pages, full screen, drag and drop, input
   methods, the inspector, web extensions;
@@ -325,8 +326,18 @@ framework has put `CMTime` into `NSValue`, which is CoreMedia's part in Finch.
 What it finds missing is left out of the comparison and runs by name (`missing` in its script). In order of how many
 sites it breaks:
 
-1. `MediaSource` takes no format: most video sites stream through it. It needs AVFoundation's `AVStreamDataParser`.
-2. WebGL: maps, games, 3D. WebKit is built without ANGLE.
-3. `getUserMedia` and WebRTC: calls and meetings.
-4. WebM (VP8, VP9) and HEVC: few sites have no other format. AV1 is there.
-5. WebCodecs, WebTransport, WebGPU: sites that use them mostly have another way.
+1. WebGL: maps, games, 3D. WebKit is built without ANGLE.
+2. `getUserMedia` and WebRTC: calls and meetings.
+3. WebM (VP8, VP9) and HEVC: few sites have no other format. AV1 is there.
+4. WebCodecs, WebTransport, WebGPU: sites that use them mostly have another way.
+
+### Films that a page gives in pieces
+
+Video sites fetch a film in segments and give them to `MediaSource`. WebKit has them parsed by AVFoundation's
+`AVStreamDataParser`, and shows and plays them through its sample buffer renderers ([MEDIA.md](MEDIA.md)). The checks
+named `stream...` make a film of four colours and compare with macOS: what counts as buffered, small and broken pieces,
+pieces out of order, removed or moved in time, seeking, playing to the end, and waiting for a piece that comes late.
+
+On a Mac these have pictures only. WebKit's sandbox lets its GPU process at macOS's audio server and no other, so Finch
+has no sound device there, its sound renderer fails, and WebKit gives up the film. The checks with sound
+(`streamSound...`) run where the audio server is Finch's own.

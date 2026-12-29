@@ -6,6 +6,8 @@
  *
  *   finch-wkwebview-pages-test wkwebview-pages-test.js FONT.ttf [CHECK...]
  */
+#import <AVFoundation/AVFoundation.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <WebKit/WebKit.h>
@@ -133,6 +135,86 @@ web_socket(int fd, NSString *key)
     }
 }
 
+/* Four seconds of pictures (a second each of red, green, blue and white) and of sound, in segments of a second as video
+   sites have them: the header first. */
+static NSMutableArray<NSData *> *stream_pictures, *stream_sound;
+
+@interface Segments : NSObject <AVAssetWriterDelegate> {
+@public
+    NSMutableArray<NSData *> *parts;
+}
+@end
+@implementation Segments
+- (void)assetWriter:(AVAssetWriter *)w didOutputSegmentData:(NSData *)d segmentType:(AVAssetSegmentType)type { [parts addObject:d]; }
+@end
+
+static CMSampleBufferRef
+quiet(int k)
+{
+    AudioStreamBasicDescription a = {44100, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    static CMFormatDescriptionRef f;
+    if (!f)
+        CMAudioFormatDescriptionCreate(NULL, &a, 0, NULL, 0, NULL, NULL, &f);
+    CMBlockBufferRef b = NULL;
+    CMSampleBufferRef s = NULL;
+    CMBlockBufferCreateWithMemoryBlock(NULL, NULL, 4410 * 4, NULL, NULL, 0, 4410 * 4, kCMBlockBufferAssureMemoryNowFlag, &b);
+    CMBlockBufferFillDataBytes(0, b, 0, 4410 * 4);
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, b, f, 4410, CMTimeMake(4410 * k, 44100), NULL, &s);
+    CFRelease(b);
+    return s;
+}
+
+static void
+make_stream(BOOL sound)
+{
+    Segments *to = [Segments new];
+    to->parts = [NSMutableArray array];
+    AVAssetWriter *w = [[AVAssetWriter alloc] initWithContentType:UTTypeMPEG4Movie];
+    w.outputFileTypeProfile = AVFileTypeProfileMPEG4AppleHLS;
+    w.preferredOutputSegmentInterval = CMTimeMake(1, 1);
+    w.initialSegmentStartTime = kCMTimeZero;
+    w.delegate = to;
+    AVAssetWriterInput *in = sound
+        ? [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
+                                             outputSettings:@{ AVFormatIDKey : @(kAudioFormatMPEG4AAC), AVSampleRateKey : @44100, AVNumberOfChannelsKey : @2, AVEncoderBitRateKey : @64000 }]
+        : [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+                                             outputSettings:@{ AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @160, AVVideoHeightKey : @96,
+                                                               AVVideoCompressionPropertiesKey : @{ AVVideoMaxKeyFrameIntervalKey : @10, AVVideoAllowFrameReorderingKey : @NO } }];
+    AVAssetWriterInputPixelBufferAdaptor *frames = sound ? nil : [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
+        sourcePixelBufferAttributes:@{ (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA) }];
+    [w addInput:in];
+    [w startWriting];
+    [w startSessionAtSourceTime:kCMTimeZero];
+    for (int i = 0; i < 40; i++) {
+        for (int tries = 0; tries < 1000 && !in.readyForMoreMediaData; tries++)
+            usleep(10000);
+        if (sound) {
+            CMSampleBufferRef s = quiet(i);
+            [in appendSampleBuffer:s];
+            CFRelease(s);
+            continue;
+        }
+        static const uint32_t colors[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
+        CVPixelBufferRef frame = NULL;
+        CVPixelBufferCreate(NULL, 160, 96, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)@{ (id)kCVPixelBufferIOSurfacePropertiesKey : @{} }, &frame);
+        CVPixelBufferLockBaseAddress(frame, 0);
+        for (size_t y = 0; y < 96; y++)
+            memset_pattern4((char *)CVPixelBufferGetBaseAddress(frame) + y * CVPixelBufferGetBytesPerRow(frame), &colors[i / 10], 640);
+        CVPixelBufferUnlockBaseAddress(frame, 0);
+        [frames appendPixelBuffer:frame withPresentationTime:CMTimeMake(i, 10)];
+        CVPixelBufferRelease(frame);
+    }
+    [in markAsFinished];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [w finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+    printf("%s in %lu parts\n", sound ? "sound" : "pictures", (unsigned long)to->parts.count);
+    if (sound)
+        stream_sound = to->parts;
+    else
+        stream_pictures = to->parts;
+}
+
 static void
 answer(int fd, BOOL other)
 {
@@ -226,6 +308,11 @@ answer(int fd, BOOL other)
             extra = [NSString stringWithFormat:@"Accept-Ranges: bytes\r\nContent-Range: bytes %d-%d/%lu\r\n", from, to, out.length];
             out = [out subdataWithRange:NSMakeRange((NSUInteger)from, (NSUInteger)(to - from + 1))];
         }
+    } else if ([path hasPrefix:@"/stream/"]) {
+        NSArray<NSData *> *parts = [path containsString:@"sound"] ? stream_sound : stream_pictures;
+        NSUInteger n = (NSUInteger)path.lastPathComponent.integerValue;
+        out = n < parts.count ? parts[n] : nil;
+        type = @"video/mp4";
     } else if ([path isEqualToString:@"/gzip"]) {
         extra = @"Content-Encoding: gzip\r\n";
         out = gzipped(utf8(@"unpacked"));
@@ -316,6 +403,7 @@ main(int argc, char **argv)
         if (!checks || !font)
             return 2;
         printf("%s\n", [NSBundle bundleForClass:[WKWebView class]].bundlePath.UTF8String);
+        make_stream(NO), make_stream(YES);
         serve(0);
         serve(1);
         [NSApplication sharedApplication];
@@ -361,9 +449,13 @@ main(int argc, char **argv)
             NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"^    async (\\w+)\\(\\)" options:NSRegularExpressionAnchorsMatchLines error:NULL];
             for (NSTextCheckingResult *m in [r matchesInString:checks options:0 range:NSMakeRange(0, checks.length)])
                 [names addObject:[checks substringWithRange:[m rangeAtIndex:1]]];
-            NSRange from = [checks rangeOfString:@"const missing = ["], to = [checks rangeOfString:@"];" options:0 range:NSMakeRange(from.location, checks.length - from.location)];
-            for (NSString *name in [[checks substringWithRange:NSMakeRange(NSMaxRange(from), to.location - NSMaxRange(from))] componentsSeparatedByString:@", "])
-                [names removeObject:[name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"'"]]];
+            BOOL plays = !access("/System/Library/Finch/LaunchDaemons/com.apple.audio.coreaudiod.plist", F_OK);
+            for (NSString *list in plays ? @[ @"const missing = [" ] : @[ @"const missing = [", @"const sounding = [" ]) {
+                NSUInteger from = NSMaxRange([checks rangeOfString:list]);
+                NSUInteger to = [checks rangeOfString:@"];" options:0 range:NSMakeRange(from, checks.length - from)].location;
+                for (NSString *name in [[checks substringWithRange:NSMakeRange(from, to - from)] componentsSeparatedByString:@", "])
+                    [names removeObject:[name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"'"]]];
+            }
         }
         for (NSString *name in names) {
             __block NSString *said = nil;
