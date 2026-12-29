@@ -20,6 +20,8 @@ Apple's SwiftUI under both, what differs is Charts'.
 - `AxisView.swift`, `Legend.swift`, `ChartView.swift`: the layout around the plot. Axes take the room
   their labels want, and the legend the room its rows want at the chart's width.
 - `Accessibility.swift`: the elements that assistive technologies find in a plot.
+- `Transition.swift`: a chart on its way from its last data to its new. Every mark has an identity, its
+  place in the builder and its `ForEach` ids, and what is mixed is what is drawn, not the data.
 - `Proxy.swift`: `ChartProxy`, and selection by pointer. `Scrolling.swift`: scrolled plots.
 
 ## Rules measured on macOS
@@ -57,7 +59,25 @@ Apple's SwiftUI under both, what differs is Charts'.
   label (names, then the place, then the other numbers), the rest as the value. Axes, legends made by the
   chart, annotations and symbols aren't elements.
 
+- **Changes with an animation.** A kept mark goes in a straight line, in points, to its new picture:
+  place, size, colour, opacity, line and corners, also where the scale is logarithmic. A symbol's shape
+  and a function change at once; interpolation, gradients and the drawing order when the animation ends.
+  A line has its new points at once and loses its old ones at the end. A mark that comes is seen with
+  the animation's progress (bars and areas with its square); lines and rules widen, and the area of
+  points grows. What goes does the same backwards. A name that a scale hasn't got has no width, where
+  it would be. Axis values move from and to their places on the other scale, at most 100 points.
+- **A layer's style** (`compositingLayer(style:)`) has the picture of its marks and their annotations in a
+  view 10 points larger than the chart on each side, drawn from its top left corner, in the order of the
+  content whatever its `zIndex`. Effects on the layer are the marks', inside what the style makes.
+- **Marks without a style** have the chart's `foregroundStyle`, the accent colour if there is none.
+  Annotations don't take it. SwiftUI has no public way to say either, or to give a placeholder its
+  content: Finch's has two functions for it (`Finch/SwiftUI/PlaceholderContents.swift`), and on Apple's
+  SwiftUI, where Charts is only measured, such marks have the accent colour and no layer's style.
+
 ## Tests
+
+`charts-animation-test` takes pictures of 36 changes at whatever moments it gets, and compares places,
+strengths and areas with the rules above at that moment, on macOS's Charts and on Finch's.
 
 `charts-values-test` (bins, domains, axis values, conversions), `charts-layout-test` (plots, legends,
 scrolled plots; within 2.5 points, 5 for scrolled ones, as the font isn't Apple's), `charts-marks-test`
@@ -77,9 +97,10 @@ compared in the selection test with the rule measured from macOS's behaviours, n
 
 ## Open
 
-- Charts in three dimensions: `Chart3D`, `SurfacePlot`, the z axis, scale, selection and marks.
-- `compositingLayer(style:)`, on marks and on axes.
-- Changes of a chart's data aren't animated from mark to mark: the new picture is drawn.
+- Charts in three dimensions: `Chart3D`, `SurfacePlot`, the z axis, scale, selection and marks. They
+  need a scene drawn in three dimensions, which Finch's SceneKit doesn't do yet.
+- `compositingLayer(style:)` on axes, whose grid lines and labels aren't one picture here. On marks, the
+  layer's view is up to 7 points taller on macOS where an axis's top label sticks out of the chart.
 - With a legend or an axis title a chart's group is as large as what is left, on macOS often the whole
   chart. `accessibilityElement(children: .combine)` on a chart doesn't join its marks' labels.
 - Audio graphs and descriptions for VoiceOver that macOS makes from a chart's data by itself.

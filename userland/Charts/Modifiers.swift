@@ -82,6 +82,12 @@ extension ChartContent {
 extension ChartContent {
     nonisolated public func compositingLayer() -> some ChartContent { LayeredContent(self) }
 
+    nonisolated public func compositingLayer<V>(style: (PlaceholderContentView<Self>) -> V) -> some ChartContent where V: View {
+        // (the placeholder has nothing in it but its type)
+        let styled = style(unsafeBitCast((), to: PlaceholderContentView<Self>.self))
+        return LayeredContent(self, LayerStyle { [styled = UncheckedView(view: styled)] in Placeholder.fill(Self.self, in: AnyView(styled.view), with: $0) })
+    }
+
     nonisolated public func mask<C>(@ChartContentBuilder content: () -> C) -> some ChartContent where C: ChartContent {
         let mask = content()
         return StyledContent(LayeredContent(self)) { style, collector in
@@ -125,7 +131,7 @@ extension ChartContent {
     nonisolated public func symbol<V>(@ViewBuilder symbol: () -> V) -> some ChartContent where V: View {
         let view = AnyView(symbol())
         return StyledContent(self) { style, collector in
-            collector.symbolViews.append(view)
+            collector.symbolViews.append(SymbolView(view))
             (style.symbol, style.symbolBy) = (.view(collector.symbolViews.count - 1), nil)
         }
     }

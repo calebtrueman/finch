@@ -28,16 +28,21 @@ extension Chart: Sendable {}
 private struct ChartView: View {
     let render: @MainActor (_ChartContentRenderInputs) -> Void
     @Environment(\.chartSettings) private var settings
+    @State private var history = ChartHistory()
 
     var body: some View {
         let collector = MarkCollector()
         render(_ChartContentRenderInputs(collector: collector))
         let model = ChartModel(items: collector.items, symbolViews: collector.symbolViews, settings: settings)
-        return ChartWithLegend(model: model) {
-            if model.padsForAnnotations {
-                PaddedChart(model: model)
-            } else {
-                ChartBody(model: model)
+        history.change(to: model)
+        return InSteps(progress: history.step) { [history] progress in
+            let phase = history.phase(at: progress)
+            ChartWithLegend(model: model) {
+                if model.padsForAnnotations {
+                    PaddedChart(model: model, phase: phase).transition(.identity)
+                } else {
+                    ChartBody(model: model, phase: phase).transition(.identity)
+                }
             }
         }
         // what is inside a chart isn't the chart's own business
@@ -98,6 +103,7 @@ private final class AnnotationSizes { var sizes: [CGSize] = [] }
 /// Measures the annotations before the chart is made.
 private struct PaddedChart: View {
     let model: ChartModel
+    let phase: ChartPhase
 
     var body: some View {
         let sizes = AnnotationSizes()
@@ -105,7 +111,11 @@ private struct PaddedChart: View {
         let geometry = PlotGeometry(model, CGSize(width: 100, height: 100))
         let annotations = PlacedAnnotation.all(geometry.place(model.items, from: &first), geometry)
         return Measured(sizes: sizes) {
-            GeometryReader { proxy in ChartBody(model: model.padded(proxy.size, sizes.sizes), measured: model) }
+            GeometryReader { proxy in
+                let padded = model.padded(proxy.size, sizes.sizes)
+                let _ = model.shown = padded
+                ChartBody(model: padded, phase: phase, measured: model)
+            }
             ForEach(annotations.indices, id: \.self) { annotations[$0].view.hidden() }
         }
     }
@@ -223,6 +233,7 @@ private struct ChartLayout: Layout {
 
 struct ChartBody: View {
     let model: ChartModel
+    let phase: ChartPhase
     /// the chart that the axes' room is for, where it isn't the same one
     var measured: ChartModel?
 
@@ -231,7 +242,7 @@ struct ChartBody: View {
         if scrolls.isEmpty {
             let surroundings = PlotSurroundings()
             ChartLayout(model: model, surroundings: surroundings) {
-                PlotView(model: model, surroundings: surroundings).layoutValue(key: ChartSlotKey.self, value: .plot)
+                PlotView(model: model, phase: phase, surroundings: surroundings).layoutValue(key: ChartSlotKey.self, value: .plot)
                 axes([.top, .bottom, .leading, .trailing], room: false, surroundings)
                 titles
             }
@@ -242,7 +253,7 @@ struct ChartBody: View {
                 ScrollingPlot(model: model, outside: outside) {
                     let surroundings = PlotSurroundings(sharing: outside)
                     ChartLayout(model: model, surroundings: surroundings) {
-                        PlotView(model: model, surroundings: surroundings).layoutValue(key: ChartSlotKey.self, value: .plot)
+                        PlotView(model: model, phase: phase, surroundings: surroundings).layoutValue(key: ChartSlotKey.self, value: .plot)
                         axes(along, room: false, surroundings)
                     }
                 }
@@ -269,9 +280,9 @@ struct ChartBody: View {
     private enum Use { case shown, room, both }
 
     private func regions(_ edges: [Edge], _ model: ChartModel, _ use: Use, _ surroundings: PlotSurroundings) -> some View {
-        let shown = edges.filter { !model.groups($0).isEmpty }, room = use == .room
+        let shown = edges.filter { !model.groups($0).isEmpty || !(phase.from?.model.shown.groups($0).isEmpty ?? true) }, room = use == .room
         return ForEach(shown, id: \.self) { edge in
-            AxisRegion(edge, model, surroundings)
+            AxisRegion(edge, model, phase, surroundings)
                 .opacity(room ? 0 : 1).accessibilityHidden(true)
                 .layoutValue(key: ChartSlotKey.self, value: room ? .axisRoom(edge) : .axis(edge, isMeasured: use == .both))
         }

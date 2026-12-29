@@ -51,8 +51,8 @@ extension BuilderConditional: ChartContent where TrueContent: ChartContent, Fals
 
     public static func _renderChartContent(_ content: BuilderConditional<TrueContent, FalseContent>, _ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
         switch content.storage {
-        case .trueContent(let content): TrueContent._renderChartContent(content, inputs)
-        case .falseContent(let content): FalseContent._renderChartContent(content, inputs)
+        case .trueContent(let content): TrueContent._renderChartContent(content, inputs.part(true))
+        case .falseContent(let content): FalseContent._renderChartContent(content, inputs.part(false))
         }
     }
 }
@@ -131,8 +131,8 @@ extension BuilderPair: ChartContent where T0: ChartContent, T1: ChartContent {
     }
 
     @usableFromInline @MainActor internal static func _renderChartContent(_ content: BuilderPair<T0, T1>, _ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
-        _ = T0._renderChartContent(content.first, inputs)
-        return T1._renderChartContent(content.second, inputs)
+        _ = T0._renderChartContent(content.first, inputs.part(0))
+        return T1._renderChartContent(content.second, inputs.part(1))
     }
 }
 
@@ -189,7 +189,12 @@ extension BuilderTuple: ChartContent where repeat each T: ChartContent {
     }
 
     @usableFromInline @MainActor internal static func _renderChartContent(_ content: BuilderTuple<repeat each T>, _ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
-        repeat _ = (each T)._renderChartContent(each content.elements, inputs)
+        var place = 0
+        func render<C: ChartContent>(_ content: C) {
+            _ = C._renderChartContent(content, inputs.part(place))
+            place += 1
+        }
+        repeat render(each content.elements)
         return .init()
     }
 }

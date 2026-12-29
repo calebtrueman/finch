@@ -98,4 +98,24 @@ MainActor.assumeIsolated {
  save("corner", Chart(0..<4, id: \.self) { i in BarMark(x: .value("x", "I\(i % 2)"), y: .value("y", i + 3)).cornerRadius(8).foregroundStyle(by: .value("k", "\(i)")) }.chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 200, height: 150))
  for (n, m) in [("cat", InterpolationMethod.catmullRom), ("card", .cardinal), ("mono", .monotone), ("s", .stepStart), ("c", .stepCenter), ("e", .stepEnd)] { save("curve-" + n, Chart(0..<9, id: \.self) { i in AreaMark(x: .value("x", Double(i * i)), y: .value("y", (i * 7) % 11)).interpolationMethod(m).opacity(0.3); LineMark(x: .value("x", Double(i * i)), y: .value("y", (i * 7) % 11)).interpolationMethod(m) }.chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 200, height: 150)) }
  for (n, a) in [("top", AnnotationPosition.top), ("bottom", .bottom), ("leading", .leading), ("trailing", .trailing), ("topLeading", .topLeading), ("bottomTrailing", .bottomTrailing), ("overlay", .overlay)] { save("ann-" + n, Chart(0..<3, id: \.self) { i in BarMark(x: .value("x", "I\(i)"), y: .value("y", i + 4)).annotation(position: a, alignment: .trailing) { Color.red.frame(width: 12, height: 10) } }.chartXAxis(.hidden).frame(width: 200, height: 150)) }
+ // a layer whose style is a view around the picture of its marks
+ @MainActor func layer(_ name: String, @ChartContentBuilder _ content: () -> some ChartContent) { save("layer-" + name, Chart(content: content).chartXScale(domain: 0...10).chartYScale(domain: 0...10).chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 200, height: 150)) }
+ @MainActor func box(_ x: Double) -> some ChartContent { RectangleMark(xStart: .value("x", x), xEnd: .value("x", x + 3), yStart: .value("y", 2), yEnd: .value("y", 8)) }
+ layer("plain") { box(1).foregroundStyle(.red).compositingLayer { $0 } }
+ layer("background") { box(0).foregroundStyle(.green); box(1).foregroundStyle(.red).compositingLayer { $0.background(.blue.opacity(0.5)) }; box(5).foregroundStyle(.green) }
+ layer("opacity") { Plot { box(1).foregroundStyle(.red); box(3).foregroundStyle(.blue) }.compositingLayer { $0.opacity(0.5) } }
+ layer("twice") { box(1).foregroundStyle(.red).compositingLayer { layer in ZStack { layer; layer.offset(x: 80) } } }
+ layer("without") { box(1).foregroundStyle(.red).compositingLayer { _ in Color.clear } }
+ layer("stack") { box(1).foregroundStyle(.red).compositingLayer { layer in VStack(spacing: 0) { layer; Color.blue } } }
+ layer("frame") { box(1).foregroundStyle(.red).compositingLayer { $0.frame(width: 100, height: 50) } }
+ layer("padding") { box(1).foregroundStyle(.red).compositingLayer { $0.padding(20).background(.blue) } }
+ layer("effects") { box(1).foregroundStyle(.red).compositingLayer { $0.background(.blue) }.opacity(0.5).offset(x: 40) }
+ layer("order") { box(1).foregroundStyle(.red).compositingLayer { $0.background(.blue) }.zIndex(1); box(5).foregroundStyle(.green) }
+ layer("annotation") { box(1).foregroundStyle(.red).annotation(position: .overlay) { Color.green.frame(width: 20, height: 20) }.compositingLayer { $0.offset(x: 80) } }
+ layer("style") { box(1).compositingLayer { $0.foregroundStyle(.green) } }
+ // the style of what has none
+ save("foreground", Chart { box(1); box(5).foregroundStyle(.secondary) }.chartXAxis(.hidden).chartYAxis(.hidden).foregroundStyle(.red).frame(width: 200, height: 150))
+ save("foreground-none", Chart { box(1).foregroundStyle(.primary); box(5).foregroundStyle(.secondary) }.chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 200, height: 150))
+ save("foreground-annotation", Chart { box(1).annotation(position: .overlay) { Rectangle().frame(width: 50, height: 50) } }.chartXAxis(.hidden).chartYAxis(.hidden).foregroundStyle(.red).frame(width: 200, height: 150))
+ save("foreground-symbol", Chart { PointMark(x: .value("x", 5), y: .value("y", 5)).symbol { Rectangle().frame(width: 60, height: 60) } }.chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 200, height: 150))
 }

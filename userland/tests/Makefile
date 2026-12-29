@@ -3043,7 +3043,7 @@ $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test): $(OUT)/finch-swiftui-%-test: swi
 	codesign -f -s - -i org.finch.test.swiftui.$* $@
 
 # Swift Charts, likewise: values, layouts, pictures and selection.
-CHARTS_TESTS = values layout marks selection accessibility
+CHARTS_TESTS = values layout marks selection animation accessibility
 all: $(CHARTS_TESTS:%=$(OUT)/finch-charts-%-test)
 $(CHARTS_TESTS:%=$(OUT)/finch-charts-%-test): $(OUT)/finch-charts-%-test: charts-%-test.swift swiftui-test-support.swift
 	@mkdir -p $(OUT)/charts-$*

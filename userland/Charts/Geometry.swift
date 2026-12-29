@@ -23,8 +23,57 @@ struct PlotGeometry {
     var circle: (center: CGPoint, radius: CGFloat) { (CGPoint(x: size.width / 2, y: size.height / 2), min(size.width, size.height) / 2) }
 }
 
+/// A point's symbol.
+struct PlacedSymbol {
+    enum Picture {
+        case path(Path)
+        case view(SymbolView)
+    }
+
+    var picture: Picture
+    var rect: CGRect
+}
+
+/// A line's points, or an area's two sides.
+struct PlacedCurve {
+    /// the marks' identities
+    var ids: [[AnyHashable]]
+    var top: [CGPoint]
+    /// (empty for a line)
+    var base: [CGPoint] = []
+    var method: InterpolationMethod
+    var stroke: StrokeStyle?
+    var symbols: [PlacedSymbol?]
+}
+
 /// A mark, or a line's or an area's marks together, ready to be drawn.
 struct PlacedMark {
+    struct Box {
+        var rect: CGRect
+        var radii = RectangleCornerRadii()
+        var cornerStyle = RoundedCornerStyle.continuous
+        var isBar = false
+        /// whether it has corners at all, even if they are 0 for now
+        var isRound = false
+    }
+
+    struct Sector {
+        var center: CGPoint
+        var inner: CGFloat, outer: CGFloat
+        var from: Double, to: Double
+        var inset: CGFloat, corner: CGFloat
+        var offset: CGSize
+    }
+
+    enum Shape {
+        case box(Box)
+        case symbol(PlacedSymbol)
+        case rule(CGPoint, CGPoint, StrokeStyle)
+        case sector(Sector)
+        case curve(PlacedCurve)
+        case function(Drawing)
+    }
+
     enum Drawing {
         case fill(Path)
         /// a rectangle cut to a rounded one
@@ -32,17 +81,56 @@ struct PlacedMark {
         /// a stroke within the path
         case outline(Path, CGFloat)
         case stroke(Path, StrokeStyle)
-        case view(Int, CGRect)
+        case view(SymbolView, CGRect)
     }
 
+    /// what it is known by from one state of the chart to the next
+    var id: [AnyHashable]
     /// the marks that it is made of
     var indices: [Int]
-    var drawings: [Drawing]
-    /// inside these, what is under the mark's symbols isn't drawn
-    var holes: [Path] = []
+    var shape: Shape
     /// what an annotation is placed by, for each of the marks
     var frames: [CGRect]
     var style: MarkStyle
+    var foreground: AnyShapeStyle
+    var annotations: [[MarkAnnotation]] = []
+    var annotationPresence = 1.0
+
+    var drawings: [Drawing] {
+        switch shape {
+        case .box(let box):
+            let r = box.radii, all = [r.topLeading, r.bottomLeading, r.bottomTrailing, r.topTrailing]
+            if all.allSatisfy({ $0 <= 0 }) { return [.fill(Path(box.rect))] }
+            if all.allSatisfy({ $0 == r.topLeading }) { return [.rounded(Path(roundedRect: box.rect, cornerRadius: min(r.topLeading, box.rect.width / 2, box.rect.height / 2), style: box.cornerStyle))] }
+            func fit(_ radius: CGFloat) -> CGFloat { min(radius, box.rect.width / 2, box.rect.height / 2) }
+            let radii = RectangleCornerRadii(topLeading: fit(r.topLeading), bottomLeading: fit(r.bottomLeading), bottomTrailing: fit(r.bottomTrailing), topTrailing: fit(r.topTrailing))
+            return [.rounded(Path(roundedRect: box.rect, cornerRadii: radii, style: box.cornerStyle))]
+        case .symbol(let symbol):
+            switch symbol.picture {
+            case .path(let path): return [.fill(path)]
+            case .view(let view): return [.view(view, symbol.rect)]
+            }
+        case .rule(let from, let to, let stroke): return [.stroke(Path { $0.move(to: from); $0.addLine(to: to) }, stroke)]
+        case .sector(let sector):
+            let path = Sectors.path(sector.center, inner: sector.inner, outer: sector.outer, from: sector.from, to: sector.to, inset: sector.inset, corner: sector.corner)
+            return [.fill(path.offsetBy(dx: sector.offset.width, dy: sector.offset.height))]
+        case .curve(let curve):
+            guard let stroke = curve.stroke else { return [.fill(Curves.area(curve.top, curve.base, curve.method))] }
+            return [.stroke(Curves.path(curve.top, curve.method), stroke)] + curve.symbols.compactMap { symbol in
+                symbol.map { switch $0.picture {
+                case .path(let path): .outline(path, 2)
+                case .view(let view): .view(view, $0.rect)
+                } }
+            }
+        case .function(let drawing): return [drawing]
+        }
+    }
+
+    /// Inside these, what is under the mark's symbols isn't drawn.
+    var holes: [Path] {
+        guard case .curve(let curve) = shape, curve.stroke != nil else { return [] }
+        return curve.symbols.compactMap { if case .path(let path) = $0?.picture { path } else { nil } }
+    }
 }
 
 extension PlotGeometry {
@@ -128,7 +216,7 @@ extension PlotGeometry {
         var series: [SeriesKey: [Int]] = [:], places: [SeriesKey: Int] = [:]
         for item in items {
             switch item {
-            case .layer(let items, let style): placed.append(PlacedItem(content: .layer(place(items, from: &first)), style: style))
+            case .layer(let items, let style, let layerStyle): placed.append(PlacedItem(content: .layer(place(items, from: &first)), style: style, layerStyle: layerStyle))
             case .mark(let mark):
                 let index = first
                 first += 1
@@ -161,56 +249,67 @@ extension PlotGeometry {
             var ends = (x: x, y: y)
             if mark.kind == .bar { if Stacking.valueAxis(mark) == .horizontal { ends.x = (pixel(x.0), pixel(x.1)) } else { ends.y = (pixel(y.0), pixel(y.1)) } }
             let rect = CGRect(x: ends.x.0, y: ends.y.0, width: max(ends.x.1 - ends.x.0, 0), height: max(ends.y.1 - ends.y.0, 0))
-            return PlacedMark(indices: [index], drawings: [box(rect, mark, index)], frames: [rect], style: mark.style)
+            return placed([index], .box(box(rect, mark, index)), [rect])
         case .point:
             guard let at = point(index) else { return nil }
-            let (drawing, rect) = symbol(at, mark.style, outlined: false)
-            return PlacedMark(indices: [index], drawings: [drawing], frames: [rect], style: mark.style)
+            let symbol = symbol(at, mark.style)
+            return placed([index], .symbol(symbol), [symbol.rect])
         case .rule:
             guard let x = span(index, .horizontal, sizes: false), let y = span(index, .vertical, sizes: false) else { return nil }
             func isWide(_ channel: Channel) -> Bool { switch channel { case .value, .point: false; default: true } }
             let across = isWide(mark.x), down = isWide(mark.y)
             let from = CGPoint(x: across ? x.0 : (x.0 + x.1) / 2, y: down ? y.0 : (y.0 + y.1) / 2), to = CGPoint(x: across ? x.1 : (x.0 + x.1) / 2, y: down ? y.1 : (y.0 + y.1) / 2)
             let line = model.line(mark.style) ?? StrokeStyle(lineWidth: mark.isThin ? 1 : 2)
-            let path = Path { $0.move(to: from); $0.addLine(to: to) }
             let rect = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
-            return PlacedMark(indices: [index], drawings: [.stroke(path, line)], frames: [rect], style: mark.style)
+            return placed([index], .rule(from, to, line), [rect])
         case .sector: return sector(mark, index)
         case .line, .area: return nil
         }
     }
 
+    /// The marks as one, known by the first of them or by the series that they are of.
+    private func placed(_ indices: [Int], id: [AnyHashable]? = nil, _ shape: PlacedMark.Shape, _ frames: [CGRect]) -> PlacedMark {
+        let style = model.marks[indices[0]].style
+        return PlacedMark(id: id ?? style.id, indices: indices, shape: shape, frames: frames, style: style, foreground: model.foreground(style), annotations: indices.map { model.marks[$0].style.annotations })
+    }
+
     /// A bar's or a rectangle's outline.
-    private func box(_ rect: CGRect, _ mark: Mark, _ index: Int) -> PlacedMark.Drawing {
+    private func box(_ rect: CGRect, _ mark: Mark, _ index: Int) -> PlacedMark.Box {
         let corner = mark.style.cornerRadius
+        var box = PlacedMark.Box(rect: rect, isBar: mark.kind == .bar)
         guard mark.kind == .bar, model.stacks[index] != nil else {
             let corner = corner ?? (mark.kind == .bar ? (2, .continuous) : nil)
-            guard let corner, corner.radius > 0 else { return .fill(Path(rect)) }
-            return .rounded(Path(roundedRect: rect, cornerRadius: min(corner.radius, rect.width / 2, rect.height / 2), style: corner.style))
+            guard let corner, corner.radius > 0 else { return box }
+            let radius = min(corner.radius, rect.width / 2, rect.height / 2)
+            box.radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+            (box.cornerStyle, box.isRound) = (corner.style, true)
+            return box
         }
-        guard let end = model.outerEnds[index], corner?.radius != 0 else { return .fill(Path(rect)) }
+        guard corner?.radius != 0 else { return box }
+        (box.cornerStyle, box.isRound) = (corner?.style ?? .continuous, true)
+        guard let end = model.outerEnds[index] else { return box }
         // only the end that the bars grow towards is round
         let radius = min(corner?.radius ?? 2, rect.width / 2, rect.height / 2)
         let upwards = (ruler(end.axis).position(1) > ruler(end.axis).position(0)) == end.isPositive
-        let radii = switch (end.axis, upwards) {
+        box.radii = switch (end.axis, upwards) {
         case (.vertical, true): RectangleCornerRadii(bottomLeading: radius, bottomTrailing: radius)
         case (.vertical, false): RectangleCornerRadii(topLeading: radius, topTrailing: radius)
         case (.horizontal, true): RectangleCornerRadii(bottomTrailing: radius, topTrailing: radius)
         case (.horizontal, false): RectangleCornerRadii(topLeading: radius, bottomLeading: radius)
         }
-        return .rounded(Path(roundedRect: rect, cornerRadii: radii, style: corner?.style ?? .continuous))
+        return box
     }
 
-    /// A symbol around a point; a line's has only an outline.
-    private func symbol(_ at: CGPoint, _ style: MarkStyle, outlined: Bool) -> (PlacedMark.Drawing, CGRect) {
+    /// A symbol around a point.
+    private func symbol(_ at: CGPoint, _ style: MarkStyle) -> PlacedSymbol {
         let size = model.symbolSize(style), rect = CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height)
         switch model.symbol(style) ?? .shape(AnyChartSymbolShape(.circle)) {
-        case .view(let index): return (.view(index, rect), rect)
+        case .view(let index): return PlacedSymbol(picture: .view(model.symbolViews[index]), rect: rect)
         case .shape(let shape):
             // the size is the square's that has the symbol's area
             let unit = shape.perceptualUnitRect
             let around = CGRect(x: rect.minX + unit.minX * size.width, y: rect.minY + unit.minY * size.height, width: unit.width * size.width, height: unit.height * size.height)
-            return (.fill(shape.path(in: around)), around)
+            return PlacedSymbol(picture: .path(shape.path(in: around)), rect: around)
         }
     }
 
@@ -220,17 +319,14 @@ extension PlotGeometry {
         let style = model.marks[first].style
         let known = places.filter { $0.at != nil }
         if known.count < 2, model.symbol(style) == nil { return nil }
-        let path = Curves.path(known.map { $0.at! }, style.interpolation)
-        let stroke = model.line(style) ?? StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-        var drawings = [PlacedMark.Drawing.stroke(path, stroke)], holes: [Path] = []
-        for (index, at) in known where model.symbol(model.marks[index].style) != nil {
-            let (drawing, rect) = symbol(at!, model.marks[index].style, outlined: true)
-            if case .fill(let shape) = drawing {
-                drawings.append(.outline(shape, 2))
-                holes.append(shape)
-            } else { drawings.append(drawing); _ = rect }
-        }
-        return PlacedMark(indices: known.map(\.index), drawings: drawings, holes: holes, frames: known.map { CGRect(origin: $0.at!, size: .zero) }, style: style)
+        let curve = PlacedCurve(ids: known.map { model.marks[$0.index].style.id }, top: known.map { $0.at! }, method: style.interpolation,
+                                stroke: model.line(style) ?? StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round),
+                                symbols: known.map { index, at in
+                                    let style = model.marks[index].style
+                                    return model.symbol(style) == nil ? nil : symbol(at!, style)
+                                })
+        guard !known.isEmpty else { return nil }
+        return placed(known.map(\.index), id: SeriesKey(model.marks[first]).id, .curve(curve), known.map { CGRect(origin: $0.at!, size: .zero) })
     }
 
     private func area(_ indices: [Int]) -> PlacedMark? {
@@ -258,7 +354,8 @@ extension PlotGeometry {
             frames.append(CGRect(x: min(base.last!.x, top.last!.x), y: min(base.last!.y, top.last!.y), width: abs(base.last!.x - top.last!.x), height: abs(base.last!.y - top.last!.y)))
         }
         guard !top.isEmpty else { return nil }
-        return PlacedMark(indices: known, drawings: [.fill(Curves.area(top, base, mark.style.interpolation))], frames: frames, style: mark.style)
+        let curve = PlacedCurve(ids: known.map { model.marks[$0].style.id }, top: top, base: base, method: mark.style.interpolation, symbols: known.map { _ in nil })
+        return placed(known, id: SeriesKey(mark).id, .curve(curve), frames)
     }
 
     private func sector(_ mark: Mark, _ index: Int) -> PlacedMark? {
@@ -273,11 +370,12 @@ extension PlotGeometry {
             }
         }
         let outer = radius(mark.outerRadius, whole), inner = min(radius(mark.innerRadius, 0), outer)
-        let path = Sectors.path(center, inner: inner, outer: outer, from: from, to: to, inset: mark.angularInset ?? 0, corner: mark.style.cornerRadius?.radius ?? 0)
+        let shape = PlacedMark.Sector(center: center, inner: inner, outer: outer, from: from, to: to, inset: mark.angularInset ?? 0, corner: mark.style.cornerRadius?.radius ?? 0,
+                                      offset: CGSize(width: mark.style.offset.xStart, height: mark.style.offset.yStart))
         // an annotation goes around the middle of it
         let angle = (from + to) / 2, reach = (inner + outer) / 2
         let middle = CGPoint(x: center.x + reach * sin(angle), y: center.y - reach * cos(angle))
-        return PlacedMark(indices: [index], drawings: [.fill(path.offsetBy(dx: mark.style.offset.xStart, dy: mark.style.offset.yStart))], frames: [CGRect(origin: middle, size: .zero)], style: mark.style)
+        return placed([index], .sector(shape), [CGRect(origin: middle, size: .zero)])
     }
 
     private func function(_ function: Mark.Function, _ domain: ClosedRange<Double>?, _ mark: Mark, _ index: Int) -> PlacedMark? {
@@ -305,7 +403,7 @@ extension PlotGeometry {
             let base = points(range) { CGPoint(x: x.position($0), y: y.position(values($0).yStart)) }, top = points(range) { CGPoint(x: x.position($0), y: y.position(values($0).yEnd)) }
             drawing = .fill(Path { path in for (base, top) in zip(base, top) { path.addLines(top + base.reversed()); path.closeSubpath() } })
         }
-        return PlacedMark(indices: [index], drawings: [drawing], frames: [CGRect(origin: .zero, size: size)], style: mark.style)
+        return placed([index], .function(drawing), [CGRect(origin: .zero, size: size)])
     }
 }
 
@@ -317,12 +415,17 @@ struct PlacedItem {
 
     var content: Content
     var style: MarkStyle
+    /// how much of it is there, of a mark that comes or goes
+    var presence = 1.0
+    /// of a layer that is a view of its own
+    var layerStyle: LayerStyle?
 }
 
 /// Marks with the same styles and series belong to one line.
 private struct SeriesKey: Hashable {
     var kind: Mark.Kind
     var data: [Datum?]
+    var id: [AnyHashable] { [self] }
 
     init(_ mark: Mark) {
         kind = mark.kind

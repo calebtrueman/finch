@@ -32,82 +32,180 @@ extension ChartPlotContent: Sendable {}
 
 struct PlotView: View {
     let model: ChartModel
+    let phase: ChartPhase
     let surroundings: PlotSurroundings
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { proxy in
             let geometry = PlotGeometry(model, proxy.size, labelInset: surroundings.labelInset, displayScale: displayScale)
-            let content = AnyView(PlotDrawing(geometry: geometry, origin: surroundings.plotOrigin, chartSize: surroundings.chartSize))
+            let content = AnyView(PlotDrawing(geometry: geometry, phase: phase, origin: surroundings.plotOrigin, chartSize: surroundings.chartSize))
             model.settings.plotStyles.reversed().reduce(content) { view, style in AnyView(style(ChartPlotContent(view: view))) }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .transformAnchorPreference(key: ChartProxyKey.self, value: .bounds) { $0.plot = ChartProxy(geometry: geometry, frame: $1) }
                 .modifier(PlotGestures(geometry: geometry))
+                .modifier(PlotForeground(isPlot: true))
         }
     }
 }
 
 struct PlotDrawing: View {
     let geometry: PlotGeometry
+    let phase: ChartPhase
     let origin: CGPoint
     let chartSize: CGSize
 
     var body: some View {
         var first = 0
-        let items = geometry.place(geometry.model.items, from: &first)
-        let views = geometry.model.symbolViews
+        // (a chart on its way to another is that one already for who is told of its marks)
+        let final = geometry.place(geometry.model.items, from: &first)
+        let items = phase.from == nil ? final : geometry.items(phase)
+        let views = (phase.from?.symbolViews ?? []) + geometry.model.symbolViews
         let whole = chartSize == .zero ? geometry.size : chartSize
+        let parts = PlotPart.all(items)
         ZStack(alignment: .topLeading) {
             // marks reach over the plot's edges, as far as the chart's
             Canvas { context, _ in
                 var context = context
                 context.translateBy(x: origin.x, y: origin.y)
-                PlotPainter(geometry: geometry).drawGrid(context, top: origin.y)
-                PlotPainter(geometry: geometry).draw(items, context)
+                for line in PlotPainter.grid(geometry, phase, top: origin.y) { line.draw(context) }
+                if case .drawn(let items)? = parts.first { PlotPainter(geometry: geometry).draw(items, context) }
             } symbols: {
-                ForEach(views.indices, id: \.self) { views[$0].tag($0) }
+                ForEach(views.indices, id: \.self) { views[$0].view.tag(ObjectIdentifier(views[$0])) }
             }
             .frame(width: whole.width, height: whole.height)
             .offset(x: -origin.x, y: -origin.y)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-            .accessibilityChildren { MarkElements(geometry: geometry, items: items) }
-            let annotations = PlacedAnnotation.all(items, geometry)
-            if !annotations.isEmpty {
-                AnnotationLayout(geometry: geometry, chart: CGRect(x: -origin.x, y: -origin.y, width: whole.width, height: whole.height)) {
-                    ForEach(annotations.indices, id: \.self) { index in annotations[index].view.layoutValue(key: AnnotationKey.self, value: annotations[index]) }
+            .accessibilityChildren { MarkElements(geometry: geometry, items: final) }
+            // what comes after a layer that its style has made a view of is over that view
+            ForEach(Array(parts.enumerated().dropFirst()), id: \.offset) { _, part in
+                switch part {
+                case .drawn(let items): PlotLayer(geometry: geometry, items: items, views: views, origin: origin, whole: whole, hasAnnotations: false)
+                case .styled(let item, let style):
+                    style.apply(AnyView(PlotLayer(geometry: geometry, items: [item], views: views, origin: origin, whole: whole, hasAnnotations: true)))
+                        .frame(width: whole.width + 2 * PlotLayer.margin, height: whole.height + 2 * PlotLayer.margin, alignment: .topLeading)
+                        .offset(x: -origin.x - PlotLayer.margin, y: -origin.y - PlotLayer.margin)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 }
-                .accessibilityHidden(true)
             }
+            .transition(.identity)
+            .accessibilityHidden(true)
+            PlotAnnotations(geometry: geometry, items: items, chart: CGRect(x: -origin.x, y: -origin.y, width: whole.width, height: whole.height))
         }
         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
     }
 }
 
+/// What of the plot is drawn as one, and the layers between that are views of their own.
+enum PlotPart {
+    case drawn([PlacedItem])
+    case styled(PlacedItem, LayerStyle)
+
+    /// The first one is always drawn, with the grid.
+    static func all(_ items: [PlacedItem]) -> [PlotPart] {
+        var parts: [PlotPart] = [], drawn: [PlacedItem] = []
+        for item in items {
+            guard let style = item.layerStyle else { drawn.append(item); continue }
+            if parts.isEmpty || !drawn.isEmpty { parts.append(.drawn(drawn)) }
+            parts.append(.styled(item, style))
+            drawn = []
+        }
+        if parts.isEmpty || !drawn.isEmpty { parts.append(.drawn(drawn)) }
+        return parts
+    }
+}
+
+/// Some of a plot's marks, in a view as large as the chart; as a layer it has a margin around it and
+/// its own annotations.
+private struct PlotLayer: View {
+    static let margin: CGFloat = 10
+
+    let geometry: PlotGeometry
+    let items: [PlacedItem]
+    let views: [SymbolView]
+    let origin: CGPoint
+    let whole: CGSize
+    let hasAnnotations: Bool
+
+    var body: some View {
+        let origin = hasAnnotations ? CGPoint(x: origin.x + Self.margin, y: origin.y + Self.margin) : origin
+        let size = hasAnnotations ? CGSize(width: whole.width + 2 * Self.margin, height: whole.height + 2 * Self.margin) : whole
+        Canvas { context, _ in
+            var context = context
+            context.translateBy(x: origin.x, y: origin.y)
+            PlotPainter(geometry: geometry).draw(items, context)
+        } symbols: {
+            ForEach(views.indices, id: \.self) { views[$0].view.tag(ObjectIdentifier(views[$0])) }
+        }
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .topLeading) {
+            if hasAnnotations {
+                PlotAnnotations(geometry: geometry, items: items.map { var item = $0; item.layerStyle = nil; return item },
+                                chart: CGRect(x: -origin.x, y: -origin.y, width: size.width, height: size.height).insetBy(dx: Self.margin, dy: Self.margin))
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                    .offset(x: origin.x, y: origin.y)
+            }
+        }
+        // (its style can offer it any room, and it draws where it always does)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .offset(x: hasAnnotations ? 0 : -self.origin.x, y: hasAnnotations ? 0 : -self.origin.y)
+    }
+}
+
+private struct PlotAnnotations: View {
+    let geometry: PlotGeometry
+    let items: [PlacedItem]
+    let chart: CGRect
+
+    var body: some View {
+        let annotations = PlacedAnnotation.all(items, geometry)
+        if !annotations.isEmpty {
+                AnnotationLayout(geometry: geometry, chart: chart) {
+                    ForEach(annotations.indices.map { (id: annotations[$0].id + [annotations[..<$0].count { [id = annotations[$0].id] in $0.id == id }], index: $0) }, id: \.id) { _, index in
+                        annotations[index].view.modifier(PlotForeground(isPlot: false)).opacity(annotations[index].presence).transition(.identity).layoutValue(key: AnnotationKey.self, value: annotations[index])
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct PlotPainter {
     let geometry: PlotGeometry
-    private var model: ChartModel { geometry.model }
 
-    func drawGrid(_ context: GraphicsContext, top: CGFloat) {
-        for (groups, ruler, axis) in [(model.yGroups, geometry.y, Axis.vertical), (model.xGroups, geometry.x, .horizontal)] {
-            for group in groups {
-                let places = AxisPlaces(group, ruler)
+    static func grid(_ geometry: PlotGeometry, _ phase: ChartPhase, top: CGFloat) -> [PlacedLine] {
+        guard let from = phase.from?.model.shown else { return grid(geometry, other: nil, top: top) }
+        let old = geometry.with(from)
+        return PlacedLine.mixed(grid(old, other: geometry, top: top), grid(geometry, other: old, top: top), phase.part)
+    }
+
+    /// The grid lines, with how far their values are from here on another chart's scales.
+    private static func grid(_ geometry: PlotGeometry, other: PlotGeometry?, top: CGFloat) -> [PlacedLine] {
+        let model = geometry.model
+        var lines: [PlacedLine] = []
+        for (groups, ruler, elsewhere, axis) in [(model.yGroups, geometry.y, other?.y, Axis.vertical), (model.xGroups, geometry.x, other?.x, .horizontal)] {
+            for (number, group) in groups.enumerated() {
+                let places = AxisPlaces(group, ruler), others = elsewhere.map { AxisPlaces(group, $0.known(ruler)) }
                 for (index, parts) in group.parts.enumerated() {
-                    for part in parts {
+                    for (place, part) in parts.enumerated() {
                         guard case .grid(let centered, let stroke, let style) = part else { continue }
                         var line = stroke ?? AxisMetrics.stroke(axis)
                         // the dashes begin with the ticks above the plot
                         if group.position.edge(axis) == .top, parts.contains(where: { if case .tick = $0 { true } else { false } }) { line.dashPhase += top }
-                        for at in places.lines(index, centered: centered) {
-                            let path = Path { path in
-                                path.move(to: axis == .horizontal ? CGPoint(x: at, y: 0) : CGPoint(x: 0, y: at))
-                                path.addLine(to: axis == .horizontal ? CGPoint(x: at, y: geometry.size.height) : CGPoint(x: geometry.size.width, y: at))
-                            }
-                            context.stroke(path.offsetBy(dx: style.offset.width, dy: style.offset.height), with: .style(style.foreground ?? AxisMetrics.lineStyle), style: line)
+                        let away = others?.lines(index, centered: centered) ?? []
+                        for (end, at) in places.lines(index, centered: centered).enumerated() {
+                            let (dx, dy) = (style.offset.width, style.offset.height), shift = PlacedLine.shift(at, end < away.count ? away[end] : nil)
+                            lines.append(PlacedLine(id: [axis == .horizontal, number, group.values[index], place, end],
+                                                    from: axis == .horizontal ? CGPoint(x: at + dx, y: dy) : CGPoint(x: dx, y: at + dy),
+                                                    to: axis == .horizontal ? CGPoint(x: at + dx, y: geometry.size.height + dy) : CGPoint(x: geometry.size.width + dx, y: at + dy),
+                                                    stroke: line, foreground: style.foreground ?? AxisMetrics.lineStyle,
+                                                    shift: axis == .horizontal ? CGSize(width: shift, height: 0) : CGSize(width: 0, height: shift)))
                         }
                     }
                 }
             }
         }
+        return lines
     }
 
     func draw(_ items: [PlacedItem], _ context: GraphicsContext) {
@@ -117,7 +215,7 @@ struct PlotPainter {
     private func draw(_ item: PlacedItem, _ context: GraphicsContext) {
         var context = context
         let style = item.style
-        context.opacity *= style.opacity
+        context.opacity *= style.opacity * item.presence
         for shadow in style.shadows { context.addFilter(.shadow(color: shadow.color, radius: shadow.radius, x: shadow.x, y: shadow.y)) }
         if style.blur > 0 { context.addFilter(.blur(radius: style.blur)) }
         // a clip is of the mark, whose shadow is of what is left
@@ -146,17 +244,17 @@ struct PlotPainter {
     }
 
     private func draw(_ mark: PlacedMark, _ context: GraphicsContext) {
-        let foreground = GraphicsContext.Shading.style(model.foreground(mark.style))
+        let foreground = GraphicsContext.Shading.style(mark.foreground), holes = mark.holes
         for (index, drawing) in mark.drawings.enumerated() {
             if index == 1 {
                 // a line stops at its symbols
                 var context = context
                 context.blendMode = .destinationOut
-                for hole in mark.holes { context.fill(hole, with: .color(.black)) }
+                for hole in holes { context.fill(hole, with: .color(.black)) }
             }
             switch drawing {
-            case .view(let index, let rect):
-                if let view = context.resolveSymbol(id: index) { context.draw(view, at: CGPoint(x: rect.midX, y: rect.midY)) }
+            case .view(let view, let rect):
+                if let view = context.resolveSymbol(id: ObjectIdentifier(view)) { context.draw(view, at: CGPoint(x: rect.midX, y: rect.midY)) }
             case .fill(let path):
                 if mark.style.stylesWithPlot { fillPlot(path, foreground, context) } else { context.fill(path, with: foreground) }
             case .rounded(let path):
@@ -195,6 +293,8 @@ extension PlotGeometry {
 // MARK: - Annotations
 
 struct PlacedAnnotation {
+    var id: [AnyHashable]
+    var presence: Double
     var annotation: MarkAnnotation
     var target: CGRect
     /// the marks' value on each axis, where the axis can grow
@@ -202,11 +302,16 @@ struct PlacedAnnotation {
 
     static func all(_ items: [PlacedItem], _ geometry: PlotGeometry) -> [PlacedAnnotation] {
         items.flatMap { item -> [PlacedAnnotation] in
-            switch item.content {
+            // a layer that is a view has its own
+            if item.layerStyle != nil { return [] }
+            return switch item.content {
             case .layer(let items): all(items, geometry)
             case .mark(let mark):
-                zip(mark.indices, mark.frames).flatMap { index, frame in
-                    geometry.model.marks[index].style.annotations.map { PlacedAnnotation(annotation: $0, target: frame, view: $0.content(AnnotationContext(targetSize: frame.size))) }
+                zip(mark.annotations.indices, zip(mark.annotations, mark.frames)).flatMap { place, both in
+                    both.0.map { annotation in
+                        let id: [AnyHashable] = if case .curve(let curve) = mark.shape, curve.ids.indices.contains(place) { curve.ids[place] } else { mark.id }
+                        return PlacedAnnotation(id: id, presence: mark.annotationPresence, annotation: annotation, target: both.1, view: annotation.content(AnnotationContext(targetSize: both.1.size)))
+                    }
                 }
             }
         }

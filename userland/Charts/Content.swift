@@ -17,6 +17,9 @@ public struct _ChartContentRenderInputs {
     let collector: MarkCollector
     var style = MarkStyle()
 
+    /// For a part of the content.
+    func part(_ id: AnyHashable) -> Self { styled { $0.id.append(id) } }
+
     func styled(_ change: (inout MarkStyle) -> Void) -> Self {
         var copy = self
         change(&copy.style)
@@ -42,7 +45,7 @@ public protocol VectorizedChartContent<DataElement>: ChartContent {
 @MainActor final class MarkCollector {
     var items: [ChartItem] = []
     /// views that marks have as symbols
-    var symbolViews: [AnyView] = []
+    var symbolViews: [SymbolView] = []
 
     /// What some content comes to, kept apart from the rest.
     func group(_ body: () -> Void) -> [ChartItem] {
@@ -54,10 +57,22 @@ public protocol VectorizedChartContent<DataElement>: ChartContent {
     }
 }
 
+/// A view that is a symbol, drawn wherever the symbol is.
+final class SymbolView {
+    let view: AnyView
+    init(_ view: AnyView) { self.view = view }
+}
+
 enum ChartItem {
     case mark(Mark)
     /// drawn as one picture
-    case layer([ChartItem], MarkStyle)
+    case layer([ChartItem], MarkStyle, LayerStyle? = nil)
+}
+
+/// What a layer's style makes of the picture of its marks.
+final class LayerStyle {
+    let apply: @MainActor (AnyView) -> AnyView
+    init(_ apply: @escaping @MainActor (AnyView) -> AnyView) { self.apply = apply }
 }
 
 extension Never: ChartContent {
@@ -133,8 +148,18 @@ extension ForEach: ChartContent where Content: ChartContent {
     }
 
     @MainActor @preconcurrency public static func _renderChartContent(_ content: ForEach<Data, ID, Content>, _ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
-        for element in content.data { _ = Content._renderChartContent(content.content(element), inputs) }
+        let id = content.identity
+        for (index, element) in content.data.enumerated() { _ = Content._renderChartContent(content.content(element), inputs.part(id?(element) ?? AnyHashable(index))) }
         return .init()
+    }
+}
+
+extension ForEach {
+    /// What its elements are known by, which it keeps to itself. (Nil for a range: their places.)
+    var identity: ((Data.Element) -> AnyHashable)? {
+        guard let generator = Mirror(reflecting: self).children.first(where: { $0.label == "idGenerator" })?.value else { return nil }
+        for child in Mirror(reflecting: generator).children { if let path = child.value as? KeyPath<Data.Element, ID> { return { AnyHashable($0[keyPath: path]) } } }
+        return nil
     }
 }
 
@@ -170,6 +195,8 @@ struct MarkAnnotation {
 
 /// Everything that modifiers say of a mark. What is nearest to the mark wins.
 struct MarkStyle {
+    /// where in the chart's content the mark is: the builders' places and the data's identities
+    var id: [AnyHashable] = []
     var foreground: AnyShapeStyle?
     var foregroundBy: Plotted?
     var opacity = 1.0
@@ -231,10 +258,19 @@ extension StyledContent: VectorizedChartContent where Content: VectorizedChartCo
 struct LayeredContent<Content: ChartContent>: ChartContent {
     typealias Body = Never
     var content: Content
-    nonisolated init(_ content: Content) { self.content = content }
+    var layerStyle: LayerStyle?
+    nonisolated init(_ content: Content, _ layerStyle: LayerStyle? = nil) { (self.content, self.layerStyle) = (content, layerStyle) }
     var body: Never { fatalError() }
 
     static func _renderChartContent(_ content: LayeredContent<Content>, _ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
+        if let style = content.layerStyle {
+            // the effects are the marks' own, inside what the style makes of them
+            let items = inputs.collector.group { _ = Content._renderChartContent(content.content, inputs) }
+            var plain = MarkStyle()
+            plain.id = inputs.style.id
+            inputs.collector.items.append(.layer(items, plain, style))
+            return .init()
+        }
         // the layer has the effects, its content the styles
         var inner = inputs
         inner.style.opacity = 1

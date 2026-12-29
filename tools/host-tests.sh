@@ -95,7 +95,7 @@ COMPARE=(
     "javascriptcore-test|" "javascriptcore-swift-test|"
     "swiftui-effects-test|userland/tests/swiftui-effects.pixels" "swiftui-canvas-test|userland/tests/swiftui-canvas.pixels" "swiftui-styles-test|userland/tests/swiftui-styles.pixels" "swiftui-keyframes-test|userland/tests/swiftui-keyframes.pixels"
     "swiftui-values-test|userland/tests/swiftui-values.pixels" "swiftui-containers-test|userland/tests/swiftui-containers.pixels"
-    "charts-values-test|" "charts-layout-test|userland/tests/charts-layout.pixels" "charts-marks-test|userland/tests/charts-marks.pixels" "charts-selection-test|" "charts-accessibility-test|userland/tests/charts-accessibility.pixels"
+    "charts-values-test|" "charts-layout-test|userland/tests/charts-layout.pixels" "charts-marks-test|userland/tests/charts-marks.pixels" "charts-selection-test|" "charts-animation-test|" "charts-accessibility-test|userland/tests/charts-accessibility.pixels"
     "swiftui-scrolling-test|userland/tests/swiftui-scrolling.pixels"
     "swiftui-stress-test|" "swiftui-hosting-test|" "swiftui-forms-test|" "swiftui-list-test|"
     "swiftui-modifiers-test|userland/tests/swiftui-modifiers.pixels"

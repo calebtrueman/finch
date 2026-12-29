@@ -47,6 +47,8 @@ struct PositionScale {
     var startPadding: CGFloat = 0, endPadding: CGFloat = 0
     var interval: (CGFloat, CGFloat)?
     var isEmpty = false
+    /// the names of another chart's scale, for finding where one of them that isn't here would be
+    var elsewhere: [String] = []
     /// the values that marks have, before the axis's round ones
     var data: (low: Double, high: Double)?
 
@@ -87,8 +89,13 @@ struct Ruler {
     }
 
     func band(_ name: String) -> (CGFloat, CGFloat)? {
-        guard case .names(let names) = scale.values, let index = names.firstIndex(of: name) else { return nil }
-        return band(at: index, of: names.count)
+        guard case .names(let names) = scale.values else { return nil }
+        if let index = names.firstIndex(of: name) { return band(at: index, of: names.count) }
+        guard let place = scale.elsewhere.firstIndex(of: name), !names.isEmpty else { return nil }
+        // no room, after the name that it comes after
+        let before = scale.elsewhere[..<place].last { names.contains($0) }.flatMap { names.firstIndex(of: $0) }
+        let first = band(at: before ?? 0, of: names.count), at = before == nil ? (first.0 + first.1) / 2 : scale.isReversed ? first.0 : first.1
+        return (at, at + 1e-6)
     }
 
     func band(at index: Int, of count: Int) -> (CGFloat, CGFloat) {
@@ -147,7 +154,13 @@ struct StyleScale<Style> {
 final class ChartModel {
     let settings: ChartSettings
     let items: [ChartItem]
-    let symbolViews: [AnyView]
+    let symbolViews: [SymbolView]
+    /// with the room for its annotations, once that is known
+    private var padded: ChartModel?
+    var shown: ChartModel {
+        get { padded ?? self }
+        set { padded = newValue }
+    }
     /// all the marks, layers' included
     private(set) var marks: [Mark] = []
     var x = PositionScale(values: .numbers(low: 0, high: 0))
@@ -171,7 +184,7 @@ final class ChartModel {
     var isSectors: Bool { marks.contains { $0.kind == .sector } }
 
     /// `padding` is how much further than the data the domains go, so that annotations fit.
-    init(items: [ChartItem], symbolViews: [AnyView], settings: ChartSettings, padding: Insets = Insets()) {
+    init(items: [ChartItem], symbolViews: [SymbolView], settings: ChartSettings, padding: Insets = Insets()) {
         self.settings = settings
         self.items = items
         self.symbolViews = symbolViews
@@ -180,7 +193,7 @@ final class ChartModel {
             for item in items {
                 switch item {
                 case .mark(let mark): marks.append(mark)
-                case .layer(let items, _): add(items)
+                case .layer(let items, _, _): add(items)
                 }
             }
         }
@@ -325,7 +338,7 @@ final class ChartModel {
     }
 
     func foreground(_ style: MarkStyle) -> AnyShapeStyle {
-        style.foreground ?? style.foregroundBy.flatMap { foreground?.style($0.start) } ?? AnyShapeStyle(Color.accentColor)
+        style.foreground ?? style.foregroundBy.flatMap { foreground?.style($0.start) } ?? PlotForeground.style
     }
 
     func line(_ style: MarkStyle) -> StrokeStyle? { style.line ?? style.lineBy.flatMap { lines?.style($0.start) } }

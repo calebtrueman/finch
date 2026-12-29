@@ -9,8 +9,12 @@ struct ElementMarks<Element>: @unchecked Sendable {
     let mark: (Element) -> Mark
 
     @MainActor func render(_ inputs: _ChartContentRenderInputs) -> _ChartContentRenderOutputs {
+        var index = 0
+        func id(_ element: some Identifiable) -> AnyHashable { AnyHashable(element.id) }
         for element in data {
             var mark = mark(element)
+            let inputs = inputs.part((element as? any Identifiable).map { id($0) } ?? AnyHashable(index))
+            index += 1
             mark.style = inputs.style.elementChanges.isEmpty ? inputs.style : inputs.style.applied(to: element)
             inputs.collector.items.append(.mark(mark))
         }
