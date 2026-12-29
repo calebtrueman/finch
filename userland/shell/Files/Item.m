@@ -173,15 +173,15 @@ NSArray<NSURL *> *
 volumes(void)
 {
     NSMutableArray *found = [NSMutableArray array];
-    const char *more = getenv("FINCH_FILES_VOLUMES"); /* (a test's, which are mounted where only it looks) */
+    const char *only = getenv("FINCH_FILES_VOLUMES"); /* (a test's, which are mounted where only it looks; not the user's then) */
     struct statfs *m = NULL;
     int n = getfsstat(NULL, 0, MNT_NOWAIT);
     if (n <= 0 || !(m = calloc((size_t)n + 4, sizeof *m)))
         return found;
     n = getfsstat(m, (n + 4) * (int)sizeof *m, MNT_NOWAIT);
     for (int i = 0; i < n; i++)
-        if ((!strncmp(m[i].f_mntonname, "/Volumes/", 9) && !(m[i].f_flags & MNT_DONTBROWSE)) ||
-            (more && *more && !strncmp(m[i].f_mntonname, more, strlen(more)) && m[i].f_mntonname[strlen(more)] == '/'))
+        if (only && *only ? !strncmp(m[i].f_mntonname, only, strlen(only)) && m[i].f_mntonname[strlen(only)] == '/'
+                          : !strncmp(m[i].f_mntonname, "/Volumes/", 9) && !(m[i].f_flags & MNT_DONTBROWSE))
             [found addObject:[NSURL fileURLWithFileSystemRepresentation:m[i].f_mntonname isDirectory:YES relativeToURL:nil]];
     free(m);
     return found;
