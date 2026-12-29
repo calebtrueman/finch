@@ -98,6 +98,8 @@ MainActor.assumeIsolated {
     go("hnum", Chart(0..<4, id: \.self) { BarMark(x: .value("X", $0 + 1), y: .value("Y", $0 * 3), height: 5) })
     go("heat", Chart(0..<4, id: \.self) { RectangleMark(x: .value("X", "x\($0 / 2)"), y: .value("Y", "y\($0 % 2)")).foregroundStyle(by: .value("V", $0)) })
     go("sym", Chart(0..<4, id: \.self) { PointMark(x: .value("X", $0), y: .value("Y", $0)).foregroundStyle(by: .value("C", "c\($0)")).symbol(by: .value("S", "s\($0 % 2)")).symbolSize(by: .value("Z", $0 * 10)) })
+    // a legend whose rows fit one by one, though its columns together don't
+    go("legend rows", Chart(0..<8, id: \.self) { PointMark(x: .value("X", 1), y: .value("Y", $0)).foregroundStyle(by: .value("C", ["long name one", "b", "c", "d", "e", "another long name, longer", "a third long name", "g"][$0])) })
     go("axisel", Chart(0..<3, id: \.self) { PointMark(x: .value("X", $0), y: .value("Y", $0)) }.chartXAxisLabel("Across").chartYAxis { AxisMarks { AxisValueLabel() } }.chartLegend(.visible))
     go("ann", Chart(0..<3, id: \.self) { i in PointMark(x: .value("X", i), y: .value("Y", i)).annotation { Text("an\(i)") } })
     go("lines2", Chart(0..<24, id: \.self) { i in LineMark(x: .value("X", i / 2), y: .value("Y", i)).foregroundStyle(by: .value("S", "s\(i % 2)")) })

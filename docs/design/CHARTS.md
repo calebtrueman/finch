@@ -18,7 +18,9 @@ Apple's SwiftUI under both, what differs is Charts'.
 - `Geometry.swift`, `PlotView.swift`, `Symbols.swift`: where marks are in a plot, and drawing them. A
   symbol that is a view is a symbol of the canvas.
 - `AxisView.swift`, `Legend.swift`, `ChartView.swift`: the layout around the plot. Axes take the room
-  their labels want, and the legend the room its rows want at the chart's width.
+  their labels want, and the legend the room its rows want at the chart's width. It has as many columns
+  as each row by itself has room for, each as wide as its widest item, so the columns together may go
+  beyond the edge.
 - `Accessibility.swift`: the elements that assistive technologies find in a plot.
 - `Transition.swift`: a chart on its way from its last data to its new. Every mark has an identity, its
   place in the builder and its `ForEach` ids, and what is mixed is what is drawn, not the data.
@@ -56,7 +58,7 @@ Apple's SwiftUI under both, what differs is Charts'.
   as high as the plot and as wide as the band, step or bar. Rectangles, ranges, rules and sectors have
   their own frames. A mark alone gives the element its label, or else the name or step, the range
   and the names it is styled by. Up to nine marks are its custom content: what sets each apart as the
-  label (names, then the place, then the other numbers), the rest as the value. Axes, legends made by the
+  label (names and the place together, then the other numbers), the rest as the value. Axes, legends made by the
   chart, annotations and symbols aren't elements.
 
 - **Changes with an animation.** A kept mark goes in a straight line, in points, to its new picture:

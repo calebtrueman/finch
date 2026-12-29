@@ -87,7 +87,8 @@ private struct LegendLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
-        let legend = subviews[1].sizeThatFits(ProposedViewSize(bounds.size)), axis = edge.axis
+        // (it may be wider than its room, and is told of the room, not of its size, so that its rows stay the same)
+        let room = ProposedViewSize(bounds.size), legend = subviews[1].sizeThatFits(room), axis = edge.axis
         // as far apart as a chart and a legend under it are, on every side
         let gap = spacing ?? subviews[0].spacing.distance(to: subviews[1].spacing, along: axis == .horizontal ? .vertical : .horizontal)
         var chart = bounds, place = bounds.origin
@@ -101,7 +102,7 @@ private struct LegendLayout: Layout {
             if edge == .leading { chart.origin.x = bounds.maxX - chart.width } else { place.x = bounds.maxX - legend.width }
         }
         subviews[0].place(at: chart.origin, proposal: ProposedViewSize(chart.size))
-        subviews[1].place(at: place, proposal: ProposedViewSize(legend))
+        subviews[1].place(at: place, proposal: room)
     }
 }
 
@@ -171,7 +172,8 @@ private struct LegendView: View {
     }
 }
 
-/// Items in as many columns as fit, each as wide as its widest.
+/// Items in columns, each as wide as its widest: as many as each row has room for by itself, so that the
+/// columns together may go beyond the edge, as on macOS.
 struct LegendRows: Layout {
     let isColumn: Bool
     static let columnSpacing: CGFloat = 8, rowSpacing: CGFloat = 8
@@ -183,7 +185,10 @@ struct LegendRows: Layout {
             (0..<columns).map { column in stride(from: column, to: sizes.count, by: columns).map { sizes[$0].width }.max() ?? 0 }
         }
         func total(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + Self.columnSpacing * CGFloat(widths.count - 1) }
-        let columns = isColumn ? 1 : (1...sizes.count).reversed().first { total(widths($0)) <= width } ?? 1, across = widths(columns)
+        func fits(_ columns: Int) -> Bool {
+            stride(from: 0, to: sizes.count, by: columns).allSatisfy { total(sizes[$0..<min($0 + columns, sizes.count)].map(\.width)) <= width }
+        }
+        let columns = isColumn ? 1 : (1...sizes.count).reversed().first(where: fits) ?? 1, across = widths(columns)
         var places: [CGPoint] = [], y: CGFloat = 0
         for start in stride(from: 0, to: sizes.count, by: columns) {
             let row = sizes[start..<min(start + columns, sizes.count)], height = row.map(\.height).max()!
@@ -200,7 +205,7 @@ struct LegendRows: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { arrange(proposal.width ?? .infinity, subviews).size }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, place) in zip(subviews, arrange(bounds.width + 0.01, subviews).places) {
+        for (subview, place) in zip(subviews, arrange(proposal.width ?? .infinity, subviews).places) {
             subview.place(at: CGPoint(x: bounds.minX + place.x, y: bounds.minY + place.y), proposal: .unspecified)
         }
     }
