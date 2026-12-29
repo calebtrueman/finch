@@ -16,6 +16,8 @@
  * one of its subviews (and NSHeaderClipView).
  */
 #import "NSTableView_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchTheme.h"
 
 @implementation NSTableHeaderView {
@@ -136,6 +138,16 @@ header_init(NSTableHeaderView *self)
             return i;
     }
     return -1;
+}
+
+- (NSArray<NSArray *> *)_finchToolTipParts
+{
+    NSMutableArray *a = [NSMutableArray array];
+    NSArray<NSTableColumn *> *cols = [_tableView tableColumns];
+    for (NSUInteger i = 0; i < [cols count]; i++)
+        if ([cols[i] headerToolTip] && ![cols[i] isHidden])
+            [a addObject:@[ [NSValue valueWithRect:[self headerRectOfColumn:(NSInteger)i]], [cols[i] headerToolTip] ]];
+    return a;
 }
 
 - (void)resetCursorRects

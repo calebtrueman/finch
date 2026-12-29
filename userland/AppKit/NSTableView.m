@@ -39,6 +39,8 @@
  * registered nibs (and the views a nib archived as prototypes).
  */
 #import "NSTableView_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "NSKeyValueBinding_Finch.h"
 
 NSNotificationName NSTableViewSelectionDidChangeNotification = @"NSTableViewSelectionDidChangeNotification";
@@ -506,7 +508,8 @@ table_init(NSTableView *self)
 {
     [self tile];
     [_headerView setNeedsDisplay:YES];
-    [[self window] invalidateCursorRectsForView:_headerView];
+    if (_headerView)
+        FinchViewTrackingChanged(_headerView);
     [self setNeedsLayout:YES];
     [self _finchLayoutRowViews];
 }

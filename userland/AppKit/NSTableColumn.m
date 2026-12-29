@@ -23,6 +23,8 @@
  * NSTableView, NSHeaderToolTip, NSSortDescriptorPrototype.
  */
 #import "NSTableView_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchTheme.h"
 #import "NSKeyValueBinding_Finch.h"
 
@@ -231,6 +233,8 @@ clamp_width(NSTableColumn *self, CGFloat w)
 {
     [_headerToolTip autorelease];
     _headerToolTip = [tip copy];
+    if ([_tableView headerView])
+        FinchViewTrackingChanged([_tableView headerView]);
 }
 
 - (NSSortDescriptor *)sortDescriptorPrototype { return _sortPrototype; }

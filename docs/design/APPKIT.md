@@ -1045,6 +1045,18 @@ draws (`userland/tests/app-test.c`).
   prepared, not performed); a drag session only goes to a destination that has an implementation of
   its own.
 
+## 2026-12-28: tool tips
+
+`FinchToolTips.m`. As Apple's, each tip is a tracking area with options 0x1081 owned by
+`NSToolTipManager`: a view's `toolTip` covers its bounds, `addToolTipRect:` its rect. It shows
+1.5 seconds after the pointer comes in (`NSInitialToolTipDelay`, in milliseconds), 18 points
+below the pointer, for ten seconds, or until the pointer leaves, a button or a key goes down, or
+the app is left; within 0.4 seconds of one going, the next shows at once. Segments, tab view
+items, table headers, matrix cells and toolbar items have tips of their own; so have links and
+`NSToolTipAttributeName` in a text view, and menu items while they are highlighted. The look is
+the theme's, and no line is wider than 300 points (Finch's own choice). Open: a cell-based
+table's `tableView:toolTipForCell:…`, and expansion tool tips.
+
 ## 2026-12-28: print operations
 
 A print operation asks its view for the number of pages once, then for each page's rectangle as it prints it; it prints

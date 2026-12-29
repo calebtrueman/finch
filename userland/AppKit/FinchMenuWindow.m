@@ -16,6 +16,8 @@
  * Escape work in an open menu; a click outside cancels.
  */
 #import "NSMenu_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchTheme.h"
 
 #define BAR_HEIGHT 24
@@ -104,6 +106,7 @@ rule_color(void)
     if (!self)
         return nil;
     [self setLevel:level];
+    [self setAllowsToolTipsWhenApplicationIsInactive:YES]; /* (a status item's menu) */
     [self setHidesOnDeactivate:NO];
     [self setExcludedFromWindowsMenu:YES];
     [self setOpaque:opaque];
@@ -276,7 +279,9 @@ current_modifiers(void)
     if (row == _highlighted)
         return;
     _highlighted = row;
-    [_menu _finchSetHighlightedItem:[self itemAtRow:row]];
+    NSMenuItem *item = [self itemAtRow:row];
+    [_menu _finchSetHighlightedItem:item];
+    [[NSToolTipManager sharedToolTipManager] _finchPointerOver:[item toolTip] key:[NSValue valueWithPointer:item] inView:self];
     [self setNeedsDisplay:YES];
 }
 

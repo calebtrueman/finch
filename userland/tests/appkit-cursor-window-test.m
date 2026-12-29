@@ -47,7 +47,7 @@ at(const char *what, NSView *v, double x, double y)
 @property (copy) NSString *name;
 @end
 @implementation Hears
-- (void)mouseEntered:(NSEvent *)e { printf("  %s entered\n", self.name.UTF8String); }
+- (void)mouseEntered:(NSEvent *)e { printf("  %s entered%s\n", self.name.UTF8String, e.trackingArea.owner == self ? "" : ", of no area"); }
 - (void)mouseExited:(NSEvent *)e { printf("  %s exited\n", self.name.UTF8String); }
 - (void)cursorUpdate:(NSEvent *)e
 {

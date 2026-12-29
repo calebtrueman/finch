@@ -106,11 +106,7 @@ set_region(NSWindow *w, FinchPointer *p, id region, NSEvent *event)
         [((FinchCursorRect *)region)->_cursor set];
     } else {
         id owner = [region owner];
-        NSEvent *e = [NSEvent enterExitEventWithType:NSEventTypeCursorUpdate location:p->point
-                                       modifierFlags:event ? [event modifierFlags] : [NSEvent modifierFlags]
-                                           timestamp:event ? [event timestamp] : [NSProcessInfo processInfo].systemUptime
-                                        windowNumber:[w windowNumber] context:nil eventNumber:0 trackingNumber:(NSInteger)region
-                                            userData:(void *)[region userInfo]];
+        NSEvent *e = [NSEvent _finchEventWithType:NSEventTypeCursorUpdate area:region location:p->point of:event window:w];
         if ([owner respondsToSelector:@selector(cursorUpdate:)])
             [owner cursorUpdate:e];
     }

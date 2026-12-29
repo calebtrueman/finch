@@ -173,6 +173,8 @@ build/userland/finch-appkit-resize-window-test /usr/local/bin/finch-appkit-resiz
 userland/tests/appkit-resize-window-test.expected /usr/local/share/finch/appkit-resize-window-test.expected
 build/userland/finch-appkit-cursor-window-test /usr/local/bin/finch-appkit-cursor-window-test
 userland/tests/appkit-cursor-window-test.expected /usr/local/share/finch/appkit-cursor-window-test.expected
+build/userland/finch-appkit-tooltip-window-test /usr/local/bin/finch-appkit-tooltip-window-test
+userland/tests/appkit-tooltip-window-test.expected /usr/local/share/finch/appkit-tooltip-window-test.expected
 build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-appkit-secure-window-test /usr/local/bin/finch-appkit-secure-window-test

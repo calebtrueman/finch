@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A matrix owns a row-by-row array of cells and a separate selection. */
 #import "NSControl_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchLook.h"
 #import "NSKeyValueBinding_Finch.h"
 
@@ -458,16 +460,16 @@
 - (void)setIntegerValue:(NSInteger)n { [[self selectedCell] setIntegerValue:n]; }
 - (double)doubleValue { return [[self selectedCell] doubleValue]; }
 - (void)setDoubleValue:(double)n { [[self selectedCell] setDoubleValue:n]; }
-- (void)setToolTip:(NSString *)tip forCell:(NSCell *)cell { if (tip) [_toolTips setObject:tip forKey:cell]; else [_toolTips removeObjectForKey:cell]; }
+- (void)setToolTip:(NSString *)tip forCell:(NSCell *)cell { if (tip) [_toolTips setObject:tip forKey:cell]; else [_toolTips removeObjectForKey:cell]; FinchViewTrackingChanged(self); }
 - (NSString *)toolTipForCell:(NSCell *)cell { return [_toolTips objectForKey:cell]; }
-- (NSString *)view:(NSView *)view stringForToolTip:(NSToolTipTag)tag point:(NSPoint)point userData:(void *)data { return [self toolTipForCell:(id)data]; }
-- (void)resetCursorRects
+- (NSArray<NSArray *> *)_finchToolTipParts
 {
-    [self removeAllToolTips];
+    NSMutableArray *a = [NSMutableArray array];
     for (NSCell *cell in _cells) if ([self toolTipForCell:cell]) {
         NSInteger row, column; [self getRow:&row column:&column ofCell:cell];
-        [self addToolTipRect:[self cellFrameAtRow:row column:column] owner:self userData:cell];
+        [a addObject:@[ [NSValue valueWithRect:[self cellFrameAtRow:row column:column]], [self toolTipForCell:cell] ]];
     }
+    return a;
 }
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item { return [self isEnabled]; }
 + (NSArray *)_finchBuiltinBindings { return [[super _finchBuiltinBindings] arrayByAddingObjectsFromArray:@[NSSelectedIndexBinding, NSSelectedTagBinding, NSSelectedObjectBinding, NSSelectedValueBinding]]; }

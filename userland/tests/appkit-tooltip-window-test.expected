@@ -1,0 +1,34 @@
+-- a view's
+at once: none
+a little later: "Does what a button does", 0 right of the pointer, 18 below
+moved within it: "Does what a button does", -30 right of the pointer, 18 below
+the next one, at once: "Outer", 0 right of the pointer, 18 below
+the one in it: "Inner", 0 right of the pointer, 18 below
+out of the inner one: "Outer", 0 right of the pointer, 18 below
+nowhere: none
+the button again: "Does what a button does", 0 right of the pointer, 18 below
+clicked: none
+nowhere: none
+the button again: "Does what a button does", 0 right of the pointer, 18 below
+a key: none
+nowhere: none
+the button again: "Does what a button does", 0 right of the pointer, 18 below
+the button is gone: none
+-- rects
+left: "asked at 20, 20 for 7", 0 right of the pointer, 18 below
+right: "A string's own", 0 right of the pointer, 18 below
+-- parts of controls
+first segment: "The first", 0 right of the pointer, 18 below
+second: none
+third: "The last", 0 right of the pointer, 18 below
+nowhere: none
+third: "The very last", 0 right of the pointer, 18 below
+a column's header: "Column two", 0 right of the pointer, 18 below
+-- text
+a link: "https://example.com/a", 0 right of the pointer, 18 below
+a tip: "Of the text", 0 right of the pointer, 18 below
+below: none
+links without: none
+-- at the edges of the screen
+right and low: "A tip that is long enough to be on two lines, because no line of a tip is wider than three hundred points", -247 right of the pointer, -36 below
+inside 1, more than a line 1

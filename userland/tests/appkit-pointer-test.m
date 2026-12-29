@@ -7,6 +7,7 @@
  */
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
+#include <objc/runtime.h>
 
 static NSMutableString *heard;
 
@@ -59,6 +60,51 @@ areas(const char *what, NSView *v)
     for (NSTrackingArea *a in v.trackingAreas)
         printf("  %s options %#lx owner %s\n", a.options & NSTrackingInVisibleRect ? "visible" : NSStringFromRect(a.rect).UTF8String,
                (unsigned long)a.options, a.owner == v ? "itself" : "another");
+}
+
+/* A view's tips, by their tracking areas. */
+static void
+tips(const char *what, NSView *v)
+{
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSTrackingArea *a in v.trackingAreas)
+        if (a.owner != v)
+            [all addObject:[NSString stringWithFormat:@"%@ %#lx %s", NSStringFromRect(a.rect), (unsigned long)a.options, object_getClassName(a.owner)]];
+    [all sortUsingSelector:@selector(compare:)];
+    printf("%s: %s\n", what, [all componentsJoinedByString:@", "].UTF8String);
+}
+
+static void
+tool_tips(NSWindow *w)
+{
+    NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    v.toolTip = @"", tips("an empty tip", v);
+    NSTrackingArea *was = v.trackingAreas.firstObject;
+    v.toolTip = @"b", tips("another", v);
+    printf("the same area %d\n", was == v.trackingAreas.firstObject);
+    NSToolTipTag tag = [v addToolTipRect:NSMakeRect(1, 1, 5, 5) owner:v userData:NULL];
+    printf("tag %d\n", tag != 0);
+    [v addToolTipRect:NSMakeRect(40, 40, 50, 50) owner:@"text" userData:NULL], tips("two rects", v);
+    [v removeToolTip:tag], tips("one removed", v);
+    [v removeAllToolTips], tips("all removed", v);
+    printf("its own is %s\n", v.toolTip.UTF8String);
+    v.toolTip = @"c", v.toolTip = nil, tips("set to nil", v);
+    v.toolTip = @"d";
+    [w.contentView addSubview:v];
+    [w orderBack:nil], say("shown");
+    [v setFrameSize:NSMakeSize(70, 60)], say("resized"), tips("resized", v);
+    NSSegmentedControl *s = [NSSegmentedControl segmentedControlWithLabels:@[ @"a", @"b", @"c" ] trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                    target:nil action:NULL];
+    [s setToolTip:@"one" forSegment:0], [s setToolTip:@"three" forSegment:2];
+    printf("segments' %s %s\n", [s toolTipForSegment:0].UTF8String, [s toolTipForSegment:1].UTF8String);
+    NSTextView *text = [NSTextView new];
+    printf("links' tips %d", text.displaysLinkToolTips);
+    text.displaysLinkToolTips = NO;
+    printf(" %d\n", text.displaysLinkToolTips);
+    printf("inactive %d", w.allowsToolTipsWhenApplicationIsInactive);
+    w.allowsToolTipsWhenApplicationIsInactive = YES;
+    printf(" %d\n", w.allowsToolTipsWhenApplicationIsInactive);
+    [w orderOut:nil];
 }
 
 int
@@ -127,6 +173,7 @@ main(void)
                                                               drawingHandler:^BOOL(NSRect r) { return YES; }]
                                               hotSpot:NSMakePoint(3, 4)];
         printf("a cursor's hot spot %s\n", NSStringFromPoint(c.hotSpot).UTF8String);
+        tool_tips(w);
     }
     return 0;
 }

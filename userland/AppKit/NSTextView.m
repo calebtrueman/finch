@@ -44,6 +44,8 @@
  * NSTextViewSharedData, which nibs archive a text view's settings in.
  */
 #import "AppKit_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 
 @interface FinchSecureTextView : NSTextView /* NSSecureTextField.m */
 @end
@@ -268,7 +270,7 @@ enum { SIDE_UNKNOWN, SIDE_START, SIDE_END };
         unsigned smartInsert : 1, continuousSpelling : 1, grammar : 1, quotes : 1, dashes : 1, links : 1, data : 1;
         unsigned replacement : 1, spellingCorrection : 1, completion : 1, findBar : 1, incremental : 1;
         unsigned documentBackground : 1, imageEditing : 1, inspectorBar : 1, findPanel : 1;
-        unsigned editing : 1, caretOn : 1, stillSelecting : 1, hasGoal : 1, selfEdit : 1, dragging : 1;
+        unsigned editing : 1, caretOn : 1, noLinkTips : 1, stillSelecting : 1, hasGoal : 1, selfEdit : 1, dragging : 1;
         unsigned smartCopyPaste : 1, writingTools : 1;
     } _t;
 }
@@ -708,8 +710,8 @@ FLAG(smartCopyPasteEnabled, setSmartCopyPasteEnabled, smartCopyPaste)
 {
     [self setBaseWritingDirection:direction range:NSMakeRange(0, [_storage length])];
 }
-- (BOOL)displaysLinkToolTips { return YES; }
-- (void)setDisplaysLinkToolTips:(BOOL)flag {}
+- (BOOL)displaysLinkToolTips { return !_t.noLinkTips; }
+- (void)setDisplaysLinkToolTips:(BOOL)flag { _t.noLinkTips = !flag; }
 - (BOOL)acceptsGlyphInfo { return NO; }
 - (void)setAcceptsGlyphInfo:(BOOL)flag {}
 - (NSTextCheckingTypes)enabledTextCheckingTypes { return 0; }
@@ -2901,11 +2903,33 @@ start_blinking(NSTextView *self)
 
 - (void)cursorUpdate:(NSEvent *)event { [self _finchSetCursorFor:event]; }
 
+/* The tip of the text under the pointer: its tool tip attribute, or where a link goes. */
+- (void)_finchTipFor:(NSEvent *)event
+{
+    NSUInteger i = event ? [self _finchCharacterAt:[self convertPoint:[event locationInWindow] fromView:nil]] : NSNotFound;
+    NSString *tip = nil;
+    NSRange r = {0, 0};
+    if (i != NSNotFound) {
+        NSTextStorage *text = [self textStorage];
+        NSRange all = NSMakeRange(0, [text length]);
+        tip = [text attribute:NSToolTipAttributeName atIndex:i longestEffectiveRange:&r inRange:all];
+        id link = tip || _t.noLinkTips ? nil : [text attribute:NSLinkAttributeName atIndex:i longestEffectiveRange:&r inRange:all];
+        if (link)
+            tip = [link isKindOfClass:[NSURL class]] ? [link absoluteString] : [link description];
+    }
+    [[NSToolTipManager sharedToolTipManager] _finchPointerOver:tip key:[NSValue valueWithRange:r] inView:self];
+}
+
+- (void)mouseEntered:(NSEvent *)event { [self _finchTipFor:event]; }
+- (void)mouseExited:(NSEvent *)event { [self _finchTipFor:nil]; }
+
 /* (only while the text has the cursor: a view over it may have set its own) */
 - (void)mouseMoved:(NSEvent *)event
 {
-    if ([[[self window] contentView] hitTest:[[[[self window] contentView] superview] convertPoint:[event locationInWindow] fromView:nil]] == self)
+    if ([[[self window] contentView] hitTest:[[[[self window] contentView] superview] convertPoint:[event locationInWindow] fromView:nil]] == self) {
         [self _finchSetCursorFor:event];
+        [self _finchTipFor:event];
+    }
 }
 
 - (void)mouseDown:(NSEvent *)event

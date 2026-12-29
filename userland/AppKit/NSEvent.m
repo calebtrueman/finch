@@ -189,6 +189,18 @@ check_tablet_device(NSEvent *e)
     return e;
 }
 
++ (NSEvent *)_finchEventWithType:(NSEventType)type area:(NSTrackingArea *)area location:(NSPoint)location of:(NSEvent *)event
+                          window:(NSWindow *)window
+{
+    NSEvent *e = [self enterExitEventWithType:type location:location
+                                modifierFlags:event ? [event modifierFlags] : [NSEvent modifierFlags]
+                                    timestamp:event ? [event timestamp] : [NSProcessInfo processInfo].systemUptime
+                                 windowNumber:[window windowNumber] context:nil eventNumber:0 trackingNumber:(NSInteger)area
+                                     userData:(void *)[area userInfo]];
+    e->_trackingArea = [area retain];
+    return e;
+}
+
 + (NSEvent *)otherEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)flags
                       timestamp:(NSTimeInterval)time windowNumber:(NSInteger)wNum
                         context:(NSGraphicsContext *)unusedPassNil subtype:(short)subtype data1:(NSInteger)d1

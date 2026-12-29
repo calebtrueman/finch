@@ -8,6 +8,8 @@
  * window updates, and send their actions through NSApp.
  */
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 
 NSToolbarItemIdentifier NSToolbarSeparatorItemIdentifier = @"NSToolbarSeparatorItem";
 NSToolbarItemIdentifier NSToolbarSpaceItemIdentifier = @"NSToolbarSpaceItem";
@@ -104,7 +106,7 @@ const CGFloat FinchToolbarHeight = 34;
 - (NSString *)title { return _title ?: @""; }
 - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; [_toolbar _finchChanged]; }
 - (NSString *)toolTip { return _toolTip; }
-- (void)setToolTip:(NSString *)t { [_toolTip autorelease]; _toolTip = [t copy]; }
+- (void)setToolTip:(NSString *)t { [_toolTip autorelease]; _toolTip = [t copy]; [_toolbar _finchChanged]; }
 - (NSImage *)image { return _image; }
 /* With a control for its view, the item passes its image, action, target and state on to it,
    as Apple's does (Script Editor's toolbar buttons get their symbols this way). */
@@ -674,6 +676,8 @@ badge_size(NSItemBadge *badge)
 - (void)_finchChanged
 {
     [_view setNeedsDisplay:YES];
+    if (_view)
+        FinchViewTrackingChanged(_view);
 }
 
 @end
@@ -752,6 +756,8 @@ window_title_attributes(BOOL key)
         if ([[i itemIdentifier] isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] && flexible)
             w = floor(spare / flexible);
         NSRect r = NSMakeRect(x, 4, w, [self bounds].size.height - 8);
+        if (!NSEqualRects(r, [i _finchFrame]))
+            FinchViewTrackingChanged(self);
         [i _finchSetFrame:r];
         if ([i view]) {
             if ([[i view] superview] != self)
@@ -796,6 +802,15 @@ window_title_attributes(BOOL key)
             [badge removeFromSuperview];
     }
     [subviews release];
+}
+
+- (NSArray<NSArray *> *)_finchToolTipParts
+{
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSToolbarItem *i in [_toolbar visibleItems])
+        if ([i toolTip] && !is_space(i))
+            [a addObject:@[ [NSValue valueWithRect:[i _finchFrame]], [i toolTip] ]];
+    return a;
 }
 
 - (void)drawRect:(NSRect)dirty

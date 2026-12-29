@@ -15,6 +15,7 @@
 #import "FinchLook.h"
 #import "NSView_Finch.h"
 #import "FinchPointer.h"
+#import "FinchToolTips.h"
 
 NSNotificationName NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSNotificationName NSWindowDidBecomeMainNotification = @"NSWindowDidBecomeMainNotification";
@@ -2149,11 +2150,8 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSWindow *window, BOOL inW
                 [a _finchSetInside:inside];
                 SEL selector = inside ? @selector(mouseEntered:) : @selector(mouseExited:);
                 if ((o & NSTrackingMouseEnteredAndExited) && [owner respondsToSelector:selector]) {
-                    NSEvent *e = [NSEvent enterExitEventWithType:inside ? NSEventTypeMouseEntered : NSEventTypeMouseExited
-                                                        location:inWindow modifierFlags:[event modifierFlags]
-                                                       timestamp:[event timestamp] windowNumber:[window windowNumber] context:nil
-                                                     eventNumber:0 trackingNumber:(NSInteger)a
-                                                        userData:[a userInfo] ? (void *)[a userInfo] : NULL];
+                    NSEvent *e = [NSEvent _finchEventWithType:inside ? NSEventTypeMouseEntered : NSEventTypeMouseExited area:a
+                                                     location:inWindow of:event window:window];
                     [owner performSelector:selector withObject:e];
                 }
             } else if (inside && !dragging && (o & NSTrackingMouseMoved) && [owner respondsToSelector:@selector(mouseMoved:)]) {
@@ -2189,6 +2187,9 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSWindow *window, BOOL inW
 - (void)sendEvent:(NSEvent *)event
 {
     NSEventType type = [event type];
+    if (type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown || type == NSEventTypeOtherMouseDown ||
+        type == NSEventTypeKeyDown || type == NSEventTypeScrollWheel)
+        [[NSToolTipManager sharedToolTipManager] orderOutToolTips];
     switch (type) {
     case NSEventTypeLeftMouseDown:
     case NSEventTypeRightMouseDown:

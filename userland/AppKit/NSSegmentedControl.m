@@ -5,6 +5,8 @@
  * action; momentary segments are selected only while the action is sent.
  */
 #import "NSControl_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchLook.h"
 
 @interface NSSegmentedCell (FinchSegments)
@@ -98,7 +100,16 @@ seg(NSSegmentedControl *c)
 - (BOOL)isSelectedForSegment:(NSInteger)s { return [seg(self) isSelectedForSegment:s]; }
 - (void)setEnabled:(BOOL)f forSegment:(NSInteger)s { [seg(self) setEnabled:f forSegment:s]; }
 - (BOOL)isEnabledForSegment:(NSInteger)s { return [seg(self) isEnabledForSegment:s]; }
-- (void)setToolTip:(NSString *)t forSegment:(NSInteger)s { [seg(self) setToolTip:t forSegment:s]; }
+- (void)setToolTip:(NSString *)t forSegment:(NSInteger)s { [seg(self) setToolTip:t forSegment:s]; FinchViewTrackingChanged(self); }
+- (NSArray<NSArray *> *)_finchToolTipParts
+{
+    NSMutableArray *a = [NSMutableArray array];
+    NSArray<NSValue *> *rects = [seg(self) _finchSegmentRects:[self bounds]];
+    for (NSUInteger i = 0; i < [rects count]; i++)
+        if ([self toolTipForSegment:(NSInteger)i])
+            [a addObject:@[ rects[i], [self toolTipForSegment:(NSInteger)i] ]];
+    return a;
+}
 - (NSString *)toolTipForSegment:(NSInteger)s { return [seg(self) toolTipForSegment:s]; }
 - (void)setTag:(NSInteger)t forSegment:(NSInteger)s { [seg(self) setTag:t forSegment:s]; }
 - (NSInteger)tagForSegment:(NSInteger)s { return [seg(self) tagForSegment:s]; }

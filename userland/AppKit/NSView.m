@@ -14,6 +14,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "NSView_Finch.h"
 #import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import <objc/runtime.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -55,6 +56,7 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
     CGFloat _frameRotation, _boundsRotation;
     CGAffineTransform *_frameTransform;  /* setFrameTransform:'s, about the frame's origin; NULL: none */
     NSString *_toolTip;
+    NSMutableArray<NSToolTip *> *_toolTips;
     __weak NSView *_nextKeyView, *_previousKeyView;
     NSMutableArray *_trackingAreas;
     NSMutableArray<FinchCursorRect *> *_cursorRects;
@@ -152,7 +154,10 @@ views_clip(void)
         [v setNextResponder:nil];
     }
     [_subviews release];
+    if ([_toolTips count])
+        [self removeAllToolTips];
     [_toolTip release];
+    [_toolTips release];
     [_trackingAreas release];
     [_cursorRects release];
     [_identifier release];
@@ -199,6 +204,8 @@ static void
 did_move_to_window(NSView *view, NSWindow *window)
 {
     view->_window = window;
+    if (!window)
+        [[NSToolTipManager sharedToolTipManager] _finchViewGone:view];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, count_turn, NULL);
@@ -457,7 +464,32 @@ FinchViewNeedsLayer(NSView *view)
 - (BOOL)postsBoundsChangedNotifications { return _f.postsBounds; }
 - (void)setPostsBoundsChangedNotifications:(BOOL)flag { _f.postsBounds = flag; }
 - (NSString *)toolTip { return _toolTip; }
-- (void)setToolTip:(NSString *)toolTip { [_toolTip autorelease]; _toolTip = [toolTip copy]; }
+- (void)setToolTip:(NSString *)toolTip
+{
+    [_toolTip autorelease];
+    _toolTip = [toolTip copy];
+    NSToolTip *was = nil;
+    for (NSToolTip *t in _toolTips)
+        if (t->_whole)
+            was = t;
+    if (_toolTip && was) {
+        [was->_owner release];
+        was->_owner = [_toolTip copy];
+    } else if (_toolTip) {
+        [[NSToolTipManager sharedToolTipManager] _finchAddRect:_bounds owner:_toolTip data:NULL whole:YES part:NO view:self];
+    } else if (was) {
+        [[NSToolTipManager sharedToolTipManager] _finchRemove:was];
+    }
+}
+
+- (NSMutableArray<NSToolTip *> *)_finchToolTips:(BOOL)make
+{
+    if (!_toolTips && make)
+        _toolTips = [[NSMutableArray alloc] init];
+    return _toolTips;
+}
+
+- (NSArray<NSArray *> *)_finchToolTipParts { return nil; }
 - (NSUserInterfaceItemIdentifier)identifier { return _identifier; }
 - (void)setIdentifier:(NSUserInterfaceItemIdentifier)identifier { [_identifier autorelease]; _identifier = [identifier copy]; }
 /*
@@ -1423,8 +1455,10 @@ FinchViewTrackingChanged(NSView *view)
     if (!moved && !all && !_f.trackingBelow)
         return;
     _f.trackingMoved = _f.trackingBelow = NO;
-    if (moved)
+    if (moved) {
+        [[NSToolTipManager sharedToolTipManager] _finchRecompute:self];
         [self updateTrackingAreas];
+    }
     if ((moved || all) && enabled) {
         [self discardCursorRects];
         [self resetCursorRects];
@@ -1493,9 +1527,28 @@ FinchViewTrackingChanged(NSView *view)
 }
 - (void)resetCursorRects {}
 
-- (NSToolTipTag)addToolTipRect:(NSRect)rect owner:(id)owner userData:(void *)data { return 0; }
-- (void)removeToolTip:(NSToolTipTag)tag {}
-- (void)removeAllToolTips {}
+- (NSToolTipTag)addToolTipRect:(NSRect)rect owner:(id)owner userData:(void *)data
+{
+    return [[NSToolTipManager sharedToolTipManager] _finchAddRect:rect owner:owner data:data whole:NO part:NO view:self];
+}
+
+- (void)removeToolTip:(NSToolTipTag)tag
+{
+    for (NSToolTip *t in _toolTips)
+        if ((NSToolTipTag)t == tag) {
+            [[NSToolTipManager sharedToolTipManager] _finchRemove:t];
+            return;
+        }
+}
+
+/* (the view's own goes as well, as on macOS) */
+- (void)removeAllToolTips
+{
+    for (NSToolTip *t in [[_toolTips copy] autorelease])
+        [[NSToolTipManager sharedToolTipManager] _finchRemove:t];
+    [_toolTip release];
+    _toolTip = nil;
+}
 
 #pragma mark - Scrolling
 

@@ -47,6 +47,12 @@
 - (NSView *)_finchView;
 @end
 
+@interface NSEvent (FinchTracking)
+/* The pointer has come into an area, left it, or is to have its cursor; `event` is what moved it, or nil. */
++ (NSEvent *)_finchEventWithType:(NSEventType)type area:(NSTrackingArea *)area location:(NSPoint)location of:(NSEvent *)event
+                          window:(NSWindow *)window;
+@end
+
 FINCH_PRIVATE CGFloat FinchDefaultBackingScale(void);
 FINCH_PRIVATE NSViewController *FinchViewControllerOf(NSView *view);
 FINCH_PRIVATE CGFloat FinchViewBackingScale(NSView *view);

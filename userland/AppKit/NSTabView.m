@@ -7,6 +7,8 @@
  * Finch's own look, a segmented strip centred over the content.
  */
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
+#import "FinchToolTips.h"
 #import "FinchTheme.h"
 #import "NSControl_Finch.h"
 #import "NSKeyValueBinding_Finch.h"
@@ -79,7 +81,7 @@ static char tab_state_key, tab_rect_key;
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)label { [_label autorelease]; _label = [label copy] ?: @""; [_tabView setNeedsDisplay:YES]; }
 - (NSString *)toolTip { return _toolTip; }
-- (void)setToolTip:(NSString *)t { [_toolTip autorelease]; _toolTip = [t copy]; }
+- (void)setToolTip:(NSString *)t { [_toolTip autorelease]; _toolTip = [t copy]; if ([self tabView]) FinchViewTrackingChanged([self tabView]); }
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)image { [_image autorelease]; _image = [image retain]; }
 - (NSColor *)color { return _color ?: [NSColor controlColor]; }
@@ -542,6 +544,15 @@ static char tab_state_key, tab_rect_key;
         if (NSPointInRect(point, [self _finchTabRect:i]))
             return _items[i];
     return nil;
+}
+
+- (NSArray<NSArray *> *)_finchToolTipParts
+{
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [_items count]; i++)
+        if ([_items[i] toolTip] && !NSIsEmptyRect([self _finchTabRect:i]))
+            [a addObject:@[ [NSValue valueWithRect:[self _finchTabRect:i]], [_items[i] toolTip] ]];
+    return a;
 }
 
 - (void)mouseDown:(NSEvent *)event
