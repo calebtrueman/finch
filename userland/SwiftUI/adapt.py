@@ -46,6 +46,15 @@ KINDS = [
 
 # (file, upstream code, Finch's): fixes to upstream code
 FIXES = [
+    # there is no RenderBox to ask: CoreGraphics knows what a path of any kind contains
+    ('SwiftUICore/Shape/Path.swift',
+     """            let path = box.retainRBPath()
+            // TBA
+            defer { path.release() }
+            return path.contains(point: p, eoFill: eoFill)
+""",
+     """            return cgPath.contains(p, using: eoFill ? .evenOdd : .winding)
+"""),
     # feedback for the parts of a control (Finch/SwiftUI/ControlInits.swift)
     ('SwiftUI/View/Control/SensoryFeedback/SensoryFeedback.swift',
      '        case impactFlexibility(SensoryFeedback.Flexibility.Storage)\n    }',
@@ -1871,6 +1880,12 @@ def rename(m):
     return 'SwiftUICore' if m.group(1) else 'SwiftUI'
 
 
+# Protocols that are asked for together with View. Swift passes the witness tables of a type's
+# conformances in the order of the modules that the protocols were first in, so these have to say
+# the same as View does (patches/OpenSwiftUI-z-originally-defined.patch): else an app's Animatable
+# view gives _makeView its two tables the other way around. Their extensions say it too.
+ORIGINAL = re.compile(r'^(?:@MainActor |@preconcurrency )*(?:public protocol|(?:public )?extension) (?:Animatable|ShapeStyle)\b', re.M)
+
 def main():
     root = sys.argv[1]
     p = os.path.join(root, 'Package.swift')
@@ -1930,6 +1945,9 @@ def main():
                 # the real Observation, not OpenObservation (see build.sh); its SPI group is SwiftUI
                 u = u.replace('@_spi(OpenSwiftUI)\npackage import OpenObservation', '@_spi(SwiftUI)\npackage import Observation')
                 u = re.sub(r'\b(import|public import|package import) OpenObservation\b', r'\1 Observation', u)
+            if f.endswith('.swift') and (os.sep + 'SwiftUICore') in dirpath:
+                u = ORIGINAL.sub(lambda m: m.group(0) if '_originallyDefinedIn' in m.string[:m.start()].rsplit('\n\n', 1)[-1] else
+                                 '@available(macOS 10.15, *)\n@_originallyDefinedIn(module: "SwiftUI", macOS 15.0)\n' + m.group(0), u)
             if u != t:
                 open(path, 'w', encoding='utf-8', errors='surrogateescape').write(u)
 

@@ -221,7 +221,22 @@ struct Shift: GeometryEffect, Equatable {
     print("paragraph", text.alignment as Any, text.lineHeight == .loose, text.runs.first?.swiftUI.alignment as Any)
 }
 
+func contents() {
+    let square = CGRect(x: 0, y: 0, width: 10, height: 10)
+    var two = Path(square)
+    two.addPath(Path(square.offsetBy(dx: 20, dy: 0)))
+    var ring = Path(square)
+    ring.addRect(square.insetBy(dx: 3, dy: 3))
+    var triangle = Path()
+    triangle.addLines([CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 0, y: 10)])
+    for (name, path) in [("none", Path()), ("square", Path(square)), ("circle", Path(ellipseIn: square)), ("round", Path(roundedRect: square, cornerRadius: 5)), ("two", two), ("ring", ring), ("triangle", triangle), ("moved", two.applying(.init(translationX: 5, y: 0)))] {
+        let points = [CGPoint(x: 5.5, y: 4), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 9, y: 9), CGPoint(x: 16, y: 5), CGPoint(x: 24, y: 5)]
+        print("contents \(name)", points.map { path.contains($0) ? 1 : 0 }, points.map { path.contains($0, eoFill: true) ? 1 : 0 })
+    }
+}
+
 MainActor.assumeIsolated {
+    contents()
     colors()
     pieces()
     corners()

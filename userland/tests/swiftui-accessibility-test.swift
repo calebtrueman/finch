@@ -112,6 +112,8 @@ private struct Chart: AXChartDescriptorRepresentable {
 
 
 printImage()
+struct Backed: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label.background(.blue) } }
+
 MainActor.assumeIsolated {
     // assistive apps are here (for this process only)
     (NSApplication.shared as NSObject).accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
@@ -287,6 +289,13 @@ MainActor.assumeIsolated {
     frames("labelled", shape.accessibilityLabel("a").padding(10).accessibilityIdentifier("id"))
     frames("two named", VStack(spacing: 0) { shape.accessibilityLabel("a"); shape.accessibilityLabel("b") }.accessibilityIdentifier("id"))
     frames("button", Button { } label: { shape }.buttonStyle(.plain).padding(10).accessibilityIdentifier("id"))
+    // a button is where something is drawn, not the room around it
+    frames("plain button with room", Button { } label: { shape.padding(10) }.buttonStyle(.plain))
+    frames("borderless button with room", Button { } label: { shape.padding(10) }.buttonStyle(.borderless))
+    frames("plain button with a shape", Button { } label: { shape.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain))
+    frames("plain button with a circle", Button { } label: { Circle().frame(width: 40, height: 20) }.buttonStyle(.plain))
+    frames("plain button with two", Button { } label: { HStack(spacing: 30) { shape; shape } }.buttonStyle(.plain))
+    frames("button of its own style", Button { } label: { shape.padding(10) }.buttonStyle(Backed()).padding(5))
     frames("child", Color.red.accessibilityChildren { shape.accessibilityLabel("a") })
     frames("child of a named view", Color.red.accessibilityChildren { shape.accessibilityElement().accessibilityLabel("a") }.accessibilityIdentifier("id"))
     frames("text as a child", Color.red.accessibilityChildren { Text("a") })

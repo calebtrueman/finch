@@ -30,6 +30,53 @@ struct Focused<Content: View>: View {
     var body: some View { content.focused($isFocused).onAppear { isFocused = true } }
 }
 
+/// Views that are animatable themselves: SwiftUI gives their bodies the values on the way.
+nonisolated(unsafe) var seen: [Double] = []
+struct Meter: View, Animatable {
+    var value: Double
+    nonisolated var animatableData: Double { get { value } set { value = newValue } }
+    var body: some View { let _ = seen.append(value); Color.clear }
+}
+final class Switch: ObservableObject { @Published var isOn = false }
+struct Metered: View {
+    @ObservedObject var model: Switch
+    var body: some View { Meter(value: model.isOn ? 1 : 0) }
+}
+struct Mixed: View, @preconcurrency Animatable, ShapeStyle {
+    var width: Double
+    var animatableData: Double { get { width } set { width = newValue } }
+    var body: some View { Color.clear.frame(width: width, height: 7) }
+    func resolve(in environment: EnvironmentValues) -> Color { .red }
+}
+
+/// Which points along the middle of a button press it.
+struct Backed: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label.background(.blue) } }
+struct Bare: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
+@MainActor func pressed(_ name: String, _ button: (@escaping () -> Void) -> some View) {
+    var count = 0, row = ""
+    let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 100, height: 60), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    let view = NSHostingView(rootView: button { count += 1 }.frame(width: 100, height: 60))
+    window.contentView = view
+    window.orderFrontRegardless()
+    turn(view)
+    for x in stride(from: 2, to: 100, by: 8) {
+        count = 0
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 30), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        // a control may wait for the end of the press in its own loop
+        NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        window.sendEvent(event(.leftMouseDown))
+        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) { window.sendEvent(up) }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        row += count == 0 ? "." : "\(count)"
+    }
+    window.orderOut(nil)
+    print("  \(name): \(row)")
+}
+
 @MainActor func turn(_ view: NSView) {
     for _ in 0..<3 {
         view.layoutSubtreeIfNeeded()
@@ -362,4 +409,34 @@ MainActor.assumeIsolated {
     renderers()
     print("previews")
     print(" ", type(of: Preview("Name", traits: .modifier(Tinted()), .sizeThatFitsLayout) { Text("a") }))
+    print("where buttons are pressed")
+    let square = Rectangle().frame(width: 20, height: 20), roomy = square.padding(20), two = HStack(spacing: 30) { square; square }
+    pressed("plain") { Button(action: $0) { roomy }.buttonStyle(.plain) }
+    pressed("borderless") { Button(action: $0) { roomy }.buttonStyle(.borderless) }
+    pressed("link") { Button(action: $0) { roomy }.buttonStyle(.link) }
+    pressed("bordered") { Button(action: $0) { roomy }.buttonStyle(.bordered) }
+    pressed("default") { Button(action: $0) { roomy } }
+    pressed("plain with a shape") { Button(action: $0) { roomy.contentShape(Rectangle()) }.buttonStyle(.plain) }
+    pressed("plain with two") { Button(action: $0) { two }.buttonStyle(.plain) }
+    pressed("borderless with two") { Button(action: $0) { two }.buttonStyle(.borderless) }
+    pressed("plain text") { Button(action: $0) { Text("a      b") }.buttonStyle(.plain) }
+    pressed("its own style with a background") { Button(action: $0) { roomy }.buttonStyle(Backed()) }
+    pressed("its own style") { Button(action: $0) { two }.buttonStyle(Bare()) }
+    print("animatable views")
+    print(" ", NSHostingView(rootView: Mixed(width: 9)).fittingSize)
+    for isAnimated in [false, true] {
+        let model = Switch(), view = host(Metered(model: model))
+        let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 200, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = view
+        window.orderFrontRegardless()
+        turn(view)
+        seen = []
+        if isAnimated { withAnimation(.linear(duration: 0.3)) { model.isOn = true } } else { model.isOn = true }
+        let end = Date(timeIntervalSinceNow: 20)
+        while seen.last != 1, Date() < end { view.needsDisplay = true; turn(view); view.displayIfNeeded() }
+        print("  from 0 to", seen.last ?? -1, "in order", seen == seen.sorted(), "on the way", seen.contains { $0 > 0 && $0 < 1 })
+        window.orderOut(nil)
+    }
 }

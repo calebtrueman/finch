@@ -106,6 +106,7 @@ extension View {
             $0.actions = [AnyAccessibilityAction(action: AccessibilityVoidAction(kind: .default), label: nil, image: nil,
                                                  handler: { _ in action(); return .success }, bridged: false)]
         }
+        .accessibilityCaptureViewResponders()
     }
 }
 
@@ -251,7 +252,12 @@ extension AccessibilityNode {
            let frame = attachmentsStorage.lazy.compactMap(\.geometry).last(where: \.isRepresentation)?.frame { return frame }
         // the innermost is the content's own, and a control's is its own and not its label's
         let control = attachmentsStorage.lastIndex { $0.attachment.properties[AccessibilityProperties._FinchControlKey.self] } ?? 0
-        if let frame = attachmentsStorage[control...].lazy.compactMap(\.geometry?.frame).first { return frame }
+        if let geometry = attachmentsStorage[control...].lazy.compactMap(\.geometry).first(where: { $0.frame != nil }) {
+            // what is drawn of a button, without the room around it
+            if control > 0 || attachmentsStorage[0].attachment.properties[AccessibilityProperties._FinchControlKey.self],
+               let path = geometry.path { return path.boundingRect }
+            if let frame = geometry.frame { return frame }
+        }
         if let frame = attachmentsStorage.lazy.compactMap(\.geometry?.frame).first { return frame }
         let frames = Self._finchElements(children).map(\._finchFrame)
         return frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }

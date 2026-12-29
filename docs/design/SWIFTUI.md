@@ -569,6 +569,15 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - `ForEach.create` makes one of any content, as Charts and other frameworks do for their own.
   - An element of the accessibility tree is where its own content is, also under padding and
     identifiers around it; several under one identifier had no place at all. A lone text or control
-    that represents a view, or is its only child, has the view's place. Open: several children given
-    with `accessibilityChildren` begin at the view's corner on macOS, in the middle here; and a plain
-    button with padding in its label has the place of the padded label, on macOS of what is drawn.
+    that represents a view, or is its only child, has the view's place. Several children given with
+    `accessibilityChildren` are laid out in the view's own area, as Apple documents it; macOS gives
+    them the window's size from the view's corner, so they stick out of the view. That is left so.
+  - A button's place is what is drawn of it (or its content shape), without the padding in its label,
+    and a plain one is pressed only there; borderless ones and links anywhere in their label, bordered
+    ones on all of their bezel. `Path.contains` was never true for a path of more than one simple shape.
+  - A view can be `Animatable` itself. Such views stopped the program: a client passes the witness
+    tables of two protocols in the order of the modules that the protocols were first in, and here only
+    `View` said that it was first in SwiftUI. `Animatable` and `ShapeStyle` say it now too; they are the
+    only others that the public interface asks for together with `View`.
+  - Open: AppKit's own controls (`NSSlider`, `NSTextField` and so on) tell accessibility nothing yet, so
+    neither do SwiftUI's that are made of them, beyond what their labels say.

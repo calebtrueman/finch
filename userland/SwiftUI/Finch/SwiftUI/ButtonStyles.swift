@@ -7,7 +7,7 @@
 // around it make it, as Apple's is: each style is applied with the ones outside it in force.
 
 import AppKit
-import SwiftUICore
+@_spi(ForOpenSwiftUIOnly) import SwiftUICore
 
 // MARK: - Styles in the environment
 
@@ -88,7 +88,10 @@ struct _FinchStyledButton<Label: View>: View {
 struct _FinchButtonStyleHost<Style: ButtonStyle>: View {
     var style: Style
     var configuration: PrimitiveButtonStyleConfiguration
+    /// Whether the room around what is drawn is pressed too.
+    var hasRoom = false
     @State private var isPressed = false
+    @State private var drawn = _FinchDrawnContent()
     @Environment(\.self) private var environment
     @Environment(\.buttonRepeatBehavior) private var repeatBehavior
 
@@ -100,8 +103,28 @@ struct _FinchButtonStyleHost<Style: ButtonStyle>: View {
         }
         }
             .viewAlias(ButtonStyleConfiguration.Label.self) { configuration.label }
+            .transformPreference(ViewRespondersKey.self) { [drawn] in drawn.responders = $0.map { WeakBox($0) } }
             .overlay(_FinchPressTracker(isPressed: $isPressed, action: configuration.trigger,
-                                        repeats: repeatBehavior == .enabled))
+                                        repeats: repeatBehavior == .enabled, drawn: hasRoom ? nil : drawn))
+    }
+}
+
+/// What is drawn of a plain button, or of one of an app's own style, where alone it is pressed: not
+/// the room around its label, unless a `contentShape` says so, as with Apple's.
+final class _FinchDrawnContent {
+    var responders: [WeakBox<ViewResponder>] = []
+
+    /// Whether a point of the hosting view is on it (nil if nothing of it has a shape).
+    func contains(_ point: CGPoint) -> Bool? {
+        var isKnown = false
+        for responder in responders.compactMap(\.base) {
+            var path = Path()
+            responder.addContentPath(to: &path, kind: .interaction, in: .global, observer: nil)
+            guard !path.isEmpty else { continue }
+            if path.contains(point) { return true }
+            isKnown = true
+        }
+        return isKnown ? false : nil
     }
 }
 
@@ -110,8 +133,10 @@ struct _FinchPressTracker: NSViewRepresentable {
     @Binding var isPressed: Bool
     var action: () -> Void
     var repeats = false
+    var drawn: _FinchDrawnContent?
 
     final class TrackingView: NSView {
+        var drawn: _FinchDrawnContent?
         var pressed: (Bool) -> Void = { _ in }
         var action: () -> Void = {}
         var repeats = false
@@ -119,7 +144,11 @@ struct _FinchPressTracker: NSViewRepresentable {
         private var repeatTimer: Timer?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            frame.contains(point) ? self : nil
+            guard frame.contains(point) else { return nil }
+            var host = superview
+            while let view = host, !(view is any ViewRendererHost) { host = view.superview }
+            guard let host, let superview, let drawn else { return self }
+            return drawn.contains(superview.convert(point, to: host)) == false ? nil : self
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -167,6 +196,7 @@ struct _FinchPressTracker: NSViewRepresentable {
         view.pressed = { if binding.wrappedValue != $0 { binding.wrappedValue = $0 } }
         view.action = action
         view.repeats = repeats
+        view.drawn = drawn
     }
 }
 
@@ -336,6 +366,7 @@ struct _FinchBorderedButtonStyle: ButtonStyle {
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .modifier(_FinchButtonPadding())
             .background(_FinchBezel(isPressed: configuration.isPressed, isProminent: prominent, isEnabled: isEnabled))
+            .contentShape(Rectangle())
     }
 }
 
@@ -351,7 +382,6 @@ struct _FinchUnborderedButtonStyle: ButtonStyle {
         }
             .foregroundStyle(isLink ? Color.accentColor : Color.primary)
             .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(Rectangle())
     }
 }
 
@@ -375,7 +405,7 @@ private struct _FinchDefaultButton: View {
 
     var body: some View {
         if isLink {
-            _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: true), configuration: configuration)
+            _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: true), configuration: configuration, hasRoom: true)
         } else {
             _FinchButtonStyleHost(style: _FinchBorderedButtonStyle(isProminent: false), configuration: configuration)
         }
@@ -414,7 +444,7 @@ public struct BorderlessButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration, hasRoom: true)
     }
 }
 
@@ -432,7 +462,7 @@ public struct LinkButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: true), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(isLink: true), configuration: configuration, hasRoom: true)
     }
 }
 
@@ -442,7 +472,7 @@ public struct AccessoryBarButtonStyle: PrimitiveButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration)
+        _FinchButtonStyleHost(style: _FinchUnborderedButtonStyle(), configuration: configuration, hasRoom: true)
     }
 }
 
