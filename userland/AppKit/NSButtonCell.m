@@ -983,6 +983,9 @@ extra_leading(NSFont *font)
 /* The colour of the title, and of a template image, on a bezel that has one of its own; or nil. */
 - (NSColor *)_finchColorOnBezel:(NSRect)frame inView:(NSView *)controlView
 {
+    /* (in a list's selected row) */
+    if (([self _finchIsSwitch] || ![self isBordered]) && [self backgroundStyle] == NSBackgroundStyleEmphasized)
+        return [NSColor alternateSelectedControlTextColor];
     if (![self isBordered] || _b.transparent || [self _finchIsSwitch])
         return nil;
     if (!FinchThemeIsClassic()) {
@@ -1010,6 +1013,12 @@ extra_leading(NSFont *font)
                 FinchDrawRadioMark(frame, [self controlSize], [self state], look);
             else
                 FinchDrawCheckMark(frame, [self controlSize], [self state], look);
+            if ([self backgroundStyle] == NSBackgroundStyleEmphasized) { /* (accent on accent has an edge of its own) */
+                NSRect g = NSMakeRect(NSMidX(frame) - 7, NSMidY(frame) - 7, 14, 14);
+                CGFloat r = [self _finchIsRadio] ? 7 : 2;
+                [[NSColor alternateSelectedControlTextColor] setStroke];
+                [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(g, 0.5, 0.5) xRadius:r yRadius:r] stroke];
+            }
             return;
         }
         if ([self _finchIsRadio])

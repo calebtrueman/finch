@@ -66,6 +66,7 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
     _edge = NSRectEdgeMinY;
     _arrow = NSPopUpArrowAtBottom;
     _p.pullsDown = pullDown;
+    [self _finchFollowMenu];
     if ([string length])
         [self addItemWithTitle:string];
     return self;
@@ -96,6 +97,7 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
     _shown = _selected;
     if (_p.pullsDown && !_shown && [_menu numberOfItems])
         _shown = [_menu itemAtIndex:0];
+    [self _finchFollowMenu];
     return self;
 }
 
@@ -116,6 +118,7 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_menu release];
     [_selected release];
     [_display release];
@@ -131,6 +134,7 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
     for (NSMenuItem *item in [c->_menu itemArray])
         if ([item target] == self)
             [item setTarget:c];
+    [c _finchFollowMenu];
     return c;
 }
 
@@ -147,10 +151,11 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
     _shown = nil;
     [_selected release];
     _selected = nil;
-    if (!_p.pullsDown && [_menu numberOfItems])
+    [self _finchFollowMenu];
+    if ([_menu numberOfItems]) {
         [self selectItemAtIndex:0];
-    else if ([_menu numberOfItems])
         _shown = [_menu itemAtIndex:0];
+    }
     [self _finchChanged];
 }
 
@@ -230,6 +235,62 @@ NSNotificationName NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUp
                                          keyEquivalent:@""] autorelease];
     [i setTarget:self];
     return i;
+}
+
+/* As Apple's: however an item comes into the menu, it chooses itself in the button, unless it has an action of
+   its own (and then it's still the selected one, before that is sent); and what leaves it isn't selected. */
+- (void)_finchFollowMenu
+{
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    for (NSNotificationName n in @[ NSMenuDidAddItemNotification, NSMenuDidRemoveItemNotification, @"NSMenuDidRemoveAllItemsNotification", NSMenuWillSendActionNotification ])
+        [nc removeObserver:self name:n object:nil];
+    if (!_menu)
+        return;
+    [nc addObserver:self selector:@selector(_finchMenuAdded:) name:NSMenuDidAddItemNotification object:_menu];
+    [nc addObserver:self selector:@selector(_finchMenuRemoved:) name:NSMenuDidRemoveItemNotification object:_menu];
+    [nc addObserver:self selector:@selector(_finchMenuRemoved:) name:@"NSMenuDidRemoveAllItemsNotification" object:_menu];
+    [nc addObserver:self selector:@selector(_finchMenuChose:) name:NSMenuWillSendActionNotification object:_menu];
+    for (NSMenuItem *item in [_menu itemArray])
+        [self _finchAdopt:item];
+}
+
+- (void)_finchAdopt:(NSMenuItem *)item
+{
+    if ([item action] || [item hasSubmenu])
+        return;
+    [item setAction:@selector(_popUpItemAction:)];
+    [item setTarget:self];
+}
+
+- (void)_finchMenuAdded:(NSNotification *)n
+{
+    NSMenuItem *item = [self itemAtIndex:[[[n userInfo] objectForKey:@"NSMenuItemIndex"] integerValue]];
+    if (!item)
+        return;
+    [self _finchAdopt:item];
+    [self _finchAdded:item];
+}
+
+- (void)_finchMenuRemoved:(NSNotification *)n
+{
+    if (_shown && [_menu indexOfItem:_shown] < 0)
+        _shown = nil;
+    if (_selected && [_menu indexOfItem:_selected] < 0) {
+        [_selected release];
+        _selected = nil;
+        if (_p.pullsDown)
+            _shown = nil; /* (its title goes too, there) */
+        else if ([_menu numberOfItems])
+            [self selectItemAtIndex:0];
+    }
+    [self _finchChanged];
+}
+
+- (void)_finchMenuChose:(NSNotification *)n
+{
+    NSMenuItem *item = [[n userInfo] objectForKey:@"MenuItem"];
+    if ([item menu] == _menu && [item target] != self)
+        [self selectItem:item];
 }
 
 - (void)_finchAdded:(NSMenuItem *)item

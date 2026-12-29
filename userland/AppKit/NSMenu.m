@@ -363,6 +363,8 @@ check_index(NSMenu *self, NSInteger index, NSUInteger limit)
     for (NSMenuItem *i in old)
         [i setMenu:nil];
     [old release];
+    /* (one for all of them, as Apple's; it has no constant) */
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"NSMenuDidRemoveAllItemsNotification" object:self];
 }
 
 - (NSArray<NSMenuItem *> *)itemArray { return [[_items copy] autorelease]; }

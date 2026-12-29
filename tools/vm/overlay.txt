@@ -706,6 +706,7 @@ build/userland/finch-avaudio-compressed-buffer-test /usr/local/bin/finch-avaudio
 build/userland/finch-appkit-swift3-test /usr/local/bin/finch-appkit-swift3-test
 build/userland/finch-appkit-suggestions-test /usr/local/bin/finch-appkit-suggestions-test
 build/userland/finch-appkit-focus-test /usr/local/bin/finch-appkit-focus-test
+build/userland/finch-appkit-popup-menu-test /usr/local/bin/finch-appkit-popup-menu-test
 build/userland/finch-quartzcore-scene-test /usr/local/bin/finch-quartzcore-scene-test
 build/userland/finch-appkit-small5-test /usr/local/bin/finch-appkit-small5-test
 build/userland/finch-appkit-pointer-test /usr/local/bin/finch-appkit-pointer-test

@@ -211,7 +211,10 @@ FinchDrawCellText(NSAttributedString *text, NSRect rect, BOOL flipped)
         return;
     NSSize s = [text boundingRectWithSize:NSMakeSize(rect.size.width, 1e7)
                                   options:NSStringDrawingUsesLineFragmentOrigin | FinchStringDrawingCellLines].size;
-    CGFloat h = MIN(s.height, rect.size.height + 1);
+    CGFloat h = MIN(s.height, rect.size.height + 1), line;
+    /* (of more lines than fit, those that are drawn are in the middle: the last one is truncated) */
+    if (s.height > h && (line = [text size].height) > 0 && line <= h)
+        h = floor(h / line) * line;
     NSRect r = rect;
     r.origin.y += floor((rect.size.height - h) / 2);
     r.size.height = h;
