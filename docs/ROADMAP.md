@@ -111,8 +111,9 @@ single apps.
   - [x] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4
   - [x] Ogg files, tags in sound files and movies, media over HTTP, timed metadata
   - [x] Closed captions, WebVTT and iTunes text; VP8, VP9 and AV1; films given in pieces
-  - [x] Playing told of in metric events and access logs
-  - [ ] Content keys, asset downloads, HTTP Live Streaming
+  - [x] Playing told of in metric events and access logs; interstitials and timelines, as schedules
+  - [ ] HTTP Live Streaming, then content keys and asset downloads
+  - [ ] Stereo video
 - **Network**
   - [x] TCP to QUIC, HTTP/3, proxies and relays
   - [ ] QUIC migration and early data
