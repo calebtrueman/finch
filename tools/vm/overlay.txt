@@ -762,7 +762,6 @@ build/userland/finch-cryptokit-test /usr/local/bin/finch-cryptokit-test
 build/userland/finch-urlsession-trust-test /usr/local/bin/finch-urlsession-trust-test
 build/userland/finch-urlsession-private-test /usr/local/bin/finch-urlsession-private-test
 build/userland/finch-urlsession-become-test /usr/local/bin/finch-urlsession-become-test
-build/userland/finch-urlsession-addresses-test /usr/local/bin/finch-urlsession-addresses-test
 build/userland/finch-cookie-rules-test /usr/local/bin/finch-cookie-rules-test
 build/userland/finch-urlsession-redirects-test /usr/local/bin/finch-urlsession-redirects-test
 build/userland/finch-lapack-qz-test /usr/local/bin/finch-lapack-qz-test
