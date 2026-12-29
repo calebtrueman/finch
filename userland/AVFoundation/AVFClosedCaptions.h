@@ -39,6 +39,21 @@ AVCaptionGroup *AVFWebVTTGroup(NSData *sample, NSDictionary *styles, CMTimeRange
 extern NSString *const AVFScenaristHeader;
 NSString *AVFScenaristLine(int64_t frame, NSData *sample);
 
+/* iTunes Timed Text of captions. */
+NSString *AVFTimedText(NSArray<AVCaption *> *captions, NSString *language);
+
+/* What has been said of a region, rather than left as it was. */
+typedef NS_OPTIONS(NSUInteger, AVFCaptionRegionSaid) {
+    AVFCaptionRegionOrigin = 1, AVFCaptionRegionSize = 2, AVFCaptionRegionAlignment = 4, AVFCaptionRegionWritingMode = 8,
+    AVFCaptionRegionPreset = 16 /* one of iTunes Timed Text's own */
+};
+@interface AVCaptionRegion (FinchSaid)
+- (AVFCaptionRegionSaid)_finchSaid;
+@end
+@interface AVCaption (FinchSaid)
+- (BOOL)_finchAligned;
+@end
+
 @interface AVCaption (FinchCaption)
 - (void)_finchConfigureWithAttributedText:(NSAttributedString *)text timeRange:(CMTimeRange)timeRange region:(AVCaptionRegion *)region alignment:(AVCaptionTextAlignment)alignment animation:(AVCaptionAnimation)animation;
 @end

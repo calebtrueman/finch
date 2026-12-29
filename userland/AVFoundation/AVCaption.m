@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Caption values keep their text, timing, region, and per-character styles. */
-#import "AVFInternal.h"
+#import "AVFClosedCaptions.h"
 #import <AVFoundation/AVCaption.h>
 #import <AVFoundation/AVCaptionGroup.h>
 #import <AVFoundation/AVCaptionGrouper.h>
@@ -14,8 +14,8 @@ static NSString * const AVFCaptionDecorationKey = @"FinchCaptionDecoration";
 static NSString * const AVFCaptionTextCombineKey = @"FinchCaptionTextCombine";
 static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 
-@interface AVCaptionRegion (FinchCaptionRegion)
-- (instancetype)initWithFinchIdentifier:(NSString *)identifier origin:(AVCaptionPoint)origin size:(AVCaptionSize)size scroll:(AVCaptionRegionScroll)scroll alignment:(AVCaptionRegionDisplayAlignment)alignment writingMode:(AVCaptionRegionWritingMode)writingMode;
+@interface AVCaptionRegion (FinchCaptionRegionSetting)
+- (void)_finchSetSaid:(AVFCaptionRegionSaid)said;
 - (void)_finchSetOrigin:(AVCaptionPoint)origin;
 - (void)_finchSetSize:(AVCaptionSize)size;
 - (void)_finchSetScroll:(AVCaptionRegionScroll)scroll;
@@ -24,18 +24,14 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 + (AVCaptionRegion *)_finchPreset:(NSString *)identifier origin:(AVCaptionPoint)origin size:(AVCaptionSize)size scroll:(AVCaptionRegionScroll)scroll alignment:(AVCaptionRegionDisplayAlignment)alignment writingMode:(AVCaptionRegionWritingMode)writingMode;
 @end
 
-@interface AVCaption (FinchCaption)
-- (void)_finchConfigureWithAttributedText:(NSAttributedString *)text timeRange:(CMTimeRange)timeRange region:(AVCaptionRegion *)region alignment:(AVCaptionTextAlignment)alignment animation:(AVCaptionAnimation)animation;
+@interface AVCaption (FinchCaptionSetting)
 - (NSMutableAttributedString *)_finchAttributedText;
 - (void)_finchSetAttributedText:(NSAttributedString *)text;
 - (void)_finchSetRegion:(AVCaptionRegion *)region;
 - (void)_finchSetAlignment:(AVCaptionTextAlignment)alignment;
+- (void)_finchSetAligned:(BOOL)aligned;
 - (void)_finchSetAnimation:(AVCaptionAnimation)animation;
 - (void)_finchSetTimeRange:(CMTimeRange)timeRange;
-@end
-
-@interface AVCaptionGroup (FinchCaptionGroup)
-- (instancetype)initWithFinchCaptions:(NSArray<AVCaption *> *)captions timeRange:(CMTimeRange)timeRange;
 @end
 
 @implementation AVCaptionRegion {
@@ -45,6 +41,7 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
     AVCaptionRegionScroll _finchScroll;
     AVCaptionRegionDisplayAlignment _finchAlignment;
     AVCaptionRegionWritingMode _finchWritingMode;
+    AVFCaptionRegionSaid _finchSaid;
 }
 
 @dynamic appleITTTopRegion, appleITTBottomRegion, appleITTLeftRegion, appleITTRightRegion, subRipTextBottomRegion;
@@ -70,11 +67,13 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
 - (AVCaptionRegionScroll)scroll { return _finchScroll; }
 - (AVCaptionRegionDisplayAlignment)displayAlignment { return _finchAlignment; }
 - (AVCaptionRegionWritingMode)writingMode { return _finchWritingMode; }
-- (void)_finchSetOrigin:(AVCaptionPoint)value { _finchOrigin = value; }
-- (void)_finchSetSize:(AVCaptionSize)value { _finchSize = value; }
+- (AVFCaptionRegionSaid)_finchSaid { return _finchSaid; }
+- (void)_finchSetSaid:(AVFCaptionRegionSaid)said { _finchSaid = said; }
+- (void)_finchSetOrigin:(AVCaptionPoint)value { _finchOrigin = value; _finchSaid |= AVFCaptionRegionOrigin; }
+- (void)_finchSetSize:(AVCaptionSize)value { _finchSize = value; _finchSaid |= AVFCaptionRegionSize; }
 - (void)_finchSetScroll:(AVCaptionRegionScroll)value { _finchScroll = value; }
-- (void)_finchSetAlignment:(AVCaptionRegionDisplayAlignment)value { _finchAlignment = value; }
-- (void)_finchSetWritingMode:(AVCaptionRegionWritingMode)value { _finchWritingMode = value; }
+- (void)_finchSetAlignment:(AVCaptionRegionDisplayAlignment)value { _finchAlignment = value; _finchSaid |= AVFCaptionRegionAlignment; }
+- (void)_finchSetWritingMode:(AVCaptionRegionWritingMode)value { _finchWritingMode = value; _finchSaid |= AVFCaptionRegionWritingMode; }
 
 - (void)encodeWithCoder:(NSCoder *)coder
 {
@@ -90,6 +89,7 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
     [coder encodeInteger:_finchScroll forKey:@"scroll"];
     [coder encodeInteger:_finchAlignment forKey:@"alignment"];
     [coder encodeInteger:_finchWritingMode forKey:@"writingMode"];
+    [coder encodeInteger:(NSInteger)_finchSaid forKey:@"said"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder
@@ -102,14 +102,18 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
         { [coder decodeDoubleForKey:@"width"], [coder decodeIntegerForKey:@"widthUnits"] },
         { [coder decodeDoubleForKey:@"height"], [coder decodeIntegerForKey:@"heightUnits"] }
     };
-    return [self initWithFinchIdentifier:[coder decodeObjectOfClass:[NSString class] forKey:@"identifier"]
+    self = [self initWithFinchIdentifier:[coder decodeObjectOfClass:[NSString class] forKey:@"identifier"]
         origin:origin size:size scroll:[coder decodeIntegerForKey:@"scroll"]
         alignment:[coder decodeIntegerForKey:@"alignment"] writingMode:[coder decodeIntegerForKey:@"writingMode"]];
+    _finchSaid = (AVFCaptionRegionSaid)[coder decodeIntegerForKey:@"said"];
+    return self;
 }
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    return [[AVCaptionRegion allocWithZone:zone] initWithFinchIdentifier:_finchIdentifier origin:_finchOrigin size:_finchSize scroll:_finchScroll alignment:_finchAlignment writingMode:_finchWritingMode];
+    AVCaptionRegion *copy = [[AVCaptionRegion allocWithZone:zone] initWithFinchIdentifier:_finchIdentifier origin:_finchOrigin size:_finchSize scroll:_finchScroll alignment:_finchAlignment writingMode:_finchWritingMode];
+    [copy _finchSetSaid:_finchSaid];
+    return copy;
 }
 
 - (id)mutableCopyWithZone:(NSZone *)zone
@@ -122,6 +126,7 @@ static NSString * const AVFCaptionRubyKey = @"FinchCaptionRuby";
     [copy _finchSetScroll:_finchScroll];
     [copy _finchSetAlignment:_finchAlignment];
     [copy _finchSetWritingMode:_finchWritingMode];
+    [copy _finchSetSaid:_finchSaid];
     return copy;
 }
 
@@ -179,6 +184,8 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
         AVCaptionRegion *region = presets[identifier];
         if (!region) {
             region = [[AVCaptionRegion alloc] initWithFinchIdentifier:identifier origin:origin size:size scroll:scroll alignment:alignment writingMode:writingMode];
+            if (size.width.units == AVCaptionUnitsTypePercent)
+                [region _finchSetSaid:AVFCaptionRegionOrigin | AVFCaptionRegionSize | AVFCaptionRegionAlignment | AVFCaptionRegionWritingMode | AVFCaptionRegionPreset];
             presets[identifier] = region;
         }
         return region;
@@ -256,6 +263,7 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
     AVCaptionRegion *_finchRegion;
     AVCaptionTextAlignment _finchTextAlignment;
     AVCaptionAnimation _finchAnimation;
+    BOOL _finchAligned; /* the alignment was said, by itself or with a region */
 }
 + (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithText:(NSString *)text timeRange:(CMTimeRange)timeRange
@@ -285,6 +293,8 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
 - (void)_finchSetRegion:(AVCaptionRegion *)region { _finchRegion = [region copy]; }
 - (void)_finchSetAlignment:(AVCaptionTextAlignment)alignment { if (alignment > AVCaptionTextAlignmentRight) [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption _setTextAlignment:] textAlignment is not one of the supported value."]; _finchTextAlignment = alignment; }
 - (void)_finchSetAnimation:(AVCaptionAnimation)animation { _finchAnimation = animation; }
+- (BOOL)_finchAligned { return _finchAligned; }
+- (void)_finchSetAligned:(BOOL)aligned { _finchAligned = aligned; }
 - (void)_finchSetTimeRange:(CMTimeRange)timeRange { _finchTimeRange = timeRange; }
 - (void)encodeWithCoder:(NSCoder *)coder
 {
@@ -293,14 +303,17 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
     [coder encodeObject:_finchRegion forKey:@"region"];
     [coder encodeInteger:_finchTextAlignment forKey:@"alignment"];
     [coder encodeInteger:_finchAnimation forKey:@"animation"];
+    [coder encodeBool:_finchAligned forKey:@"aligned"];
 }
 - (instancetype)initWithCoder:(NSCoder *)coder
 {
     NSAttributedString *content = [coder decodeObjectOfClass:[NSAttributedString class] forKey:@"content"] ?: [[NSAttributedString alloc] initWithString:@""];
     NSValue *time = [coder decodeObjectOfClass:[NSValue class] forKey:@"timeRange"];
     AVCaptionRegion *region = [coder decodeObjectOfClass:[AVCaptionRegion class] forKey:@"region"];
-    if ((self = [self initWithText:content.string timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeZero]))
+    if ((self = [self initWithText:content.string timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeZero])) {
         [self _finchConfigureWithAttributedText:content timeRange:time ? time.CMTimeRangeValue : kCMTimeRangeZero region:region alignment:[coder decodeIntegerForKey:@"alignment"] animation:[coder decodeIntegerForKey:@"animation"]];
+        _finchAligned = [coder decodeBoolForKey:@"aligned"];
+    }
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone
@@ -309,9 +322,10 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
         return self;
     AVCaption *copy = [[AVCaption allocWithZone:zone] initWithText:self.text timeRange:_finchTimeRange];
     [copy _finchConfigureWithAttributedText:_finchContent timeRange:_finchTimeRange region:_finchRegion alignment:_finchTextAlignment animation:_finchAnimation];
+    [copy _finchSetAligned:_finchAligned];
     return copy;
 }
-- (id)mutableCopyWithZone:(NSZone *)zone { AVMutableCaption *copy = [[AVMutableCaption allocWithZone:zone] initWithText:self.text timeRange:_finchTimeRange]; [copy _finchConfigureWithAttributedText:_finchContent timeRange:_finchTimeRange region:_finchRegion alignment:_finchTextAlignment animation:_finchAnimation]; return copy; }
+- (id)mutableCopyWithZone:(NSZone *)zone { AVMutableCaption *copy = [[AVMutableCaption allocWithZone:zone] initWithText:self.text timeRange:_finchTimeRange]; [copy _finchConfigureWithAttributedText:_finchContent timeRange:_finchTimeRange region:_finchRegion alignment:_finchTextAlignment animation:_finchAnimation]; [copy _finchSetAligned:_finchAligned]; return copy; }
 
 - (id)_finchAttribute:(NSString *)key atIndex:(NSInteger)index range:(NSRange *)range defaultValue:(id)value
 {
@@ -360,22 +374,40 @@ static const AVCaptionSize NowhereSize = {{0, AVCaptionUnitsTypeUnspecified}, {0
 {
     if (!region)
         return;
+    AVFCaptionRegionSaid said = region._finchSaid;
     AVCaptionPoint origin = region.origin;
     AVCaptionSize size = region.size;
-    BOOL nowhere = !origin.x.value && !origin.y.value && !size.height.value && size.width.units == AVCaptionUnitsTypeUnspecified && size.height.units == AVCaptionUnitsTypeCells;
-    if (origin.x.units == AVCaptionUnitsTypeCells && !nowhere) {
-        NSString *problem = size.height.units == AVCaptionUnitsTypeCells && !size.height.value ? @"[height numberOfCells] != 0"
-            : size.height.value > 1 && region.scroll != AVCaptionRegionScrollRollUp ? @"scroll == AVCaptionRegionScrollRollUp"
-            : origin.x.value < 1 ? @"[position cellX] >= 1" : origin.x.value > 32 ? @"[position cellX] <= 32"
+    AVCaptionUnitsType place = said & AVFCaptionRegionOrigin ? origin.x.units : AVCaptionUnitsTypeUnspecified;
+    AVCaptionUnitsType wide = said & AVFCaptionRegionSize ? size.width.units : AVCaptionUnitsTypeUnspecified, high = said & AVFCaptionRegionSize ? size.height.units : AVCaptionUnitsTypeUnspecified;
+    NSString *problem = nil;
+    if (high == AVCaptionUnitsTypeCells)
+        problem = !size.height.value ? @"[height numberOfCells] != 0" : size.height.value > 1 && region.scroll != AVCaptionRegionScrollRollUp ? @"scroll == AVCaptionRegionScrollRollUp" : nil;
+    if (!problem && place == AVCaptionUnitsTypeCells)
+        problem = origin.x.value < 1 ? @"[position cellX] >= 1" : origin.x.value > 32 ? @"[position cellX] <= 32"
             : origin.y.value < 1 ? @"[position cellY] >= 1" : origin.y.value > 15 ? @"[position cellY] <= 15" : nil;
-        if (problem)
-            [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption setRegion:] invalid parameter not satisfying: %@", problem];
+    if (problem)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption setRegion:] invalid parameter not satisfying: %@", problem];
+    if (wide != AVCaptionUnitsTypeUnspecified && high != AVCaptionUnitsTypeUnspecified) {
+        BOOL cells = wide == AVCaptionUnitsTypeCells;
+        if (wide != high)
+            [NSException raise:NSInternalInconsistencyException format:@"*** -[%@ _endPosition] endPosition uses different units for width and height.", region.class];
+        if (place != AVCaptionUnitsTypeUnspecified && place != wide)
+            [NSException raise:NSInvalidArgumentException format:@"*** -[AVCaptionPosition %@] invalid parameter not satisfying: [self unitType] == %@", cells ? @"cellX" : @"relativeToEnclosingRegionX",
+                               cells ? @"AVCaptionUnitTypeCell" : @"AVCaptionUnitTypeRelativeToEnclosingRegion"];
+        for (int i = 0; i < 2; i++) {
+            CGFloat value = i ? size.height.value : size.width.value;
+            if (cells ? value < 0 : value <= 0)
+                [NSException raise:NSInvalidArgumentException format:@"*** -[AVMutableCaption _setRegion:] region %@ is negative.", i ? @"height" : @"width"];
+        }
     }
     [self _finchSetRegion:region];
-    if ([region isEqual:AVCaptionRegion.appleITTTopRegion] || [region isEqual:AVCaptionRegion.appleITTBottomRegion])
-        [self _finchSetAlignment:AVCaptionTextAlignmentCenter]; /* (as iTT's styles for them are) */
+    if ((said & AVFCaptionRegionPreset) && !self._finchAligned) { /* (as iTT's styles for them are) */
+        if ([@[ @"top", @"bottom" ] containsObject:region.identifier])
+            [self _finchSetAlignment:AVCaptionTextAlignmentCenter];
+        [self _finchSetAligned:YES];
+    }
 }
-- (void)setTextAlignment:(AVCaptionTextAlignment)alignment { [self _finchSetAlignment:alignment]; }
+- (void)setTextAlignment:(AVCaptionTextAlignment)alignment { [self _finchSetAlignment:alignment]; [self _finchSetAligned:YES]; }
 - (void)setAnimation:(AVCaptionAnimation)animation { [self _finchSetAnimation:animation]; }
 - (void)_finchSetAttribute:(NSString *)key value:(id)value range:(NSRange)range
 {

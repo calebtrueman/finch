@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * Captions through asset writers and readers: closed captions are written (CEA-608, in movies and Scenarist's files), and
- * they and WebVTT are read.
+ * Captions through asset writers and readers: closed captions are written (CEA-608, in movies and Scenarist's files) and
+ * iTunes Timed Text; closed captions and WebVTT are read.
  */
 #import "AVFClosedCaptions.h"
 #import <objc/runtime.h>
@@ -14,6 +14,8 @@
 
 @interface AVAssetWriter (FinchCaptionAdaptor)
 - (void)_finchFailWithError:(NSError *)error;
+- (BOOL)_finchTimedText;
+- (void)_finchAddTimedText:(AVCaption *)caption;
 @end
 
 @interface AVAssetReaderOutput (FinchCaptionAdaptor)
@@ -121,12 +123,16 @@ static const void *AVFCaptionAdaptorKey = &AVFCaptionAdaptorKey;
 
 - (BOOL)_finchEncode:(AVCaption *)caption
 {
+    if (_finchInput._finchWriter._finchTimedText) { /* (written in one, at the end) */
+        [_finchInput._finchWriter _finchAddTimedText:[caption copy]];
+        return YES;
+    }
     OSStatus status = noErr;
     NSArray<AVFCaptionRun *> *runs = nil;
     if ([_finchInput.mediaType isEqualToString:AVMediaTypeClosedCaption])
         runs = [_encoder add:caption error:&status];
     else
-        status = -12780; /* (no file has text made of captions) */
+        status = -12780; /* (no movie has text made of captions) */
     if (!runs) {
         [_finchInput._finchWriter _finchFailWithError:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil])];
         return NO;

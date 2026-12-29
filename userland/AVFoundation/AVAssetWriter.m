@@ -92,6 +92,7 @@
 - (BOOL)_finchSoundFile;
 - (BOOL)_finchScenarist;
 - (BOOL)_finchWriteScenarist:(NSData *)sample at:(CMTime)time;
+- (BOOL)_finchTimedText;
 - (BOOL)_finchQuickTime;
 - (BOOL)_finchFragments;
 - (BOOL)_finchSampleAdded;
@@ -106,7 +107,8 @@ static NSArray<AVFileType> *
 writer_types(void)
 {
     return @[ AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP,
-              AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeSCC ];
+              AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeSCC,
+              AVFileTypeAppleiTT ];
 }
 
 static uint32_t
@@ -183,6 +185,8 @@ check_settings(AVMediaType type, NSDictionary *settings)
 {
     if (!settings)
         return;
+    if (!settings.count && ([type isEqualToString:AVMediaTypeText] || [type isEqualToString:AVMediaTypeClosedCaption]))
+        return; /* (captions are made into what the file has) */
     if (!settings.count)
         bad_settings(@"Output settings dictionary is empty and valid");
     if ([type isEqualToString:AVMediaTypeAudio]) {
@@ -550,9 +554,19 @@ generic_media_header(uint32_t handler, BOOL quickTime)
    or none (samples as they're given). */
 + (BOOL)_finchCanWriteSettings:(NSDictionary *)settings mediaType:(AVMediaType)mediaType fileType:(AVFileType)fileType
 {
-    if (!settings)
-        return YES;
-    BOOL phone = [fileType isEqualToString:AVFileType3GPP];
+    BOOL phone = [fileType isEqualToString:AVFileType3GPP], captions = [mediaType isEqualToString:AVMediaTypeText] || [mediaType isEqualToString:AVMediaTypeClosedCaption];
+    if ([fileType isEqualToString:AVFileTypeAppleiTT]) /* (captions, that have to be made into it) */
+        return settings && !settings.count && [mediaType isEqualToString:AVMediaTypeText];
+    if (!settings) { /* (as it comes: what the file has a place for) */
+        NSArray *kinds = AVFIsSoundOutputType(fileType) ? @[ AVMediaTypeAudio ]
+            : [fileType isEqualToString:AVFileTypeSCC] ? @[ AVMediaTypeClosedCaption ]
+            : phone ? @[ AVMediaTypeVideo, AVMediaTypeAudio, AVMediaTypeText ]
+            : [fileType isEqualToString:AVFileTypeMPEG4] ? @[ AVMediaTypeVideo, AVMediaTypeAudio, AVMediaTypeText, AVMediaTypeSubtitle, AVMediaTypeClosedCaption, AVMediaTypeMetadata ]
+            : [@[ AVFileTypeAppleM4V, AVFileTypeAppleM4A ] containsObject:fileType] ? @[ AVMediaTypeVideo, AVMediaTypeAudio, AVMediaTypeText, AVMediaTypeSubtitle, AVMediaTypeClosedCaption ] : nil;
+        return !kinds || [kinds containsObject:mediaType];
+    }
+    if (captions && !settings.count && !AVFIsSoundOutputType(fileType))
+        return ![fileType isEqualToString:AVFileTypeSCC] || [mediaType isEqualToString:AVMediaTypeClosedCaption];
     if (AVFIsSoundOutputType(fileType) &&
         !([mediaType isEqualToString:AVMediaTypeAudio] && AVFSoundOutputTakesSettings(fileType, settings)))
         return NO;
@@ -1213,6 +1227,8 @@ give_pcm(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, Au
         _givenScale = MAX(CMSampleBufferGetPresentationTimeStamp(sample).timescale, 600);
     [self _finchSetWritten:CMSampleBufferGetFormatDescription(sample)];
     NSData *data = bytes_of(sample);
+    if (_fwriter._finchTimedText) /* (only captions are) */
+        return [self _finchFail:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12780 userInfo:nil])];
     if (_fwriter._finchScenarist)
         return [_fwriter _finchWriteScenarist:data at:CMSampleBufferGetPresentationTimeStamp(sample)];
     CMItemCount sizeCount = 0, timeCount = 0;
@@ -2076,6 +2092,7 @@ by_time(const void *a, const void *b)
     uint64_t _fmdatStart, _fat;
     NSURL *_fdirectory;
     AVFSoundOutput *_fsound;
+    NSMutableArray<AVCaption *> *_fcaptions; /* of iTunes Timed Text */
 
     int64_t _cuts;              /* fragments (or segments) so far */
     uint64_t _headStart;        /* the first 'mdat', which in the end holds everything */
@@ -2204,6 +2221,8 @@ by_time(const void *a, const void *b)
         return @[ AVMediaTypeAudio ];
     if (self._finchScenarist)
         return @[ AVMediaTypeClosedCaption ];
+    if (self._finchTimedText)
+        return @[ AVMediaTypeText ];
     return @[
         AVMediaTypeSubtitle, AVMediaTypeHaptic, AVMediaTypeMetadata, AVMediaTypeText, AVMediaTypeAudio, AVMediaTypeAuxiliaryPicture,
         AVMediaTypeClosedCaption, AVMediaTypeTimecode, @"scen", AVMediaTypeVideo
@@ -2234,6 +2253,8 @@ by_time(const void *a, const void *b)
 /* Whether a type of file has media other than pictures and sound: QuickTime's all, the others some. */
 - (BOOL)_finchTakesStored:(CMFormatDescriptionRef)format media:(AVMediaType)media
 {
+    if (self._finchTimedText)
+        return [media isEqualToString:AVMediaTypeText] && format && CMFormatDescriptionGetMediaSubType(format) == 'aitt';
     if (self._finchScenarist)
         return [media isEqualToString:AVMediaTypeClosedCaption] && format && CMFormatDescriptionGetMediaSubType(format) == kCMClosedCaptionFormatType_CEA608;
     if (self._finchQuickTime || [media isEqualToString:AVMediaTypeVideo] || [media isEqualToString:AVMediaTypeAudio])
@@ -2251,6 +2272,8 @@ by_time(const void *a, const void *b)
 {
     if (_fstatus != AVAssetWriterStatusUnknown)
         [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter addInput:] Cannot call method when status is %ld", (long)_fstatus];
+    if (input && (self._finchSoundFile || self._finchScenarist || self._finchTimedText) && ![self.availableMediaTypes containsObject:input.mediaType])
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriter addInput:] media type %@ is not allowed for this asset writer", input.mediaType];
     if (input && !input.outputSettings && !input.sourceFormatHint && !self._finchQuickTime && !self._finchSoundFile)
         [NSException raise:NSInvalidArgumentException
                     format:@"*** -[AVAssetWriter addInput:] In order to perform passthrough to file type %@, please provide a format hint in "
@@ -2331,7 +2354,7 @@ by_time(const void *a, const void *b)
 
 - (BOOL)_finchQuickTime
 {
-    return ![@[ AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP, AVFileTypeSCC ] containsObject:_ffileType];
+    return ![@[ AVFileTypeMPEG4, AVFileTypeAppleM4V, AVFileTypeAppleM4A, AVFileType3GPP, AVFileTypeSCC, AVFileTypeAppleiTT ] containsObject:_ffileType];
 }
 
 - (BOOL)_finchScenarist { return [_ffileType isEqualToString:AVFileTypeSCC]; }
@@ -2341,6 +2364,34 @@ by_time(const void *a, const void *b)
     NSData *line = [[(_fat ? @"" : AVFScenaristHeader) stringByAppendingString:AVFScenaristLine(frame, sample)] dataUsingEncoding:NSASCIIStringEncoding];
     uint64_t at;
     return [self _finchWriteBytes:line.bytes length:line.length offset:&at];
+}
+
+- (BOOL)_finchTimedText { return [_ffileType isEqualToString:AVFileTypeAppleiTT]; }
+- (void)_finchAddTimedText:(AVCaption *)caption
+{
+    if (!_fcaptions)
+        _fcaptions = [NSMutableArray array];
+    [_fcaptions addObject:caption];
+}
+
+- (void)_finchFinishTimedText
+{
+    uint64_t at;
+    AVAssetWriterInput *input = _finputs.firstObject;
+    NSString *language = input.extendedLanguageTag ?: input.languageCode;
+    if (_fcaptions && !language) {
+        NSString *what = @"iTT requires languageCode or extendedLanguageTag property to be set";
+        NSMutableDictionary *info = [AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-17540 userInfo:nil]).userInfo mutableCopy];
+        info[NSDebugDescriptionErrorKey] = what;
+        [self _finchWriteBytes:"\n" length:1 offset:&at]; /* (all that is in the file, as with no captions) */
+        [self _finchFailWithError:[NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorUnknown userInfo:info]];
+        return;
+    }
+    NSString *made = _fcaptions ? AVFTimedText(_fcaptions, language) : @"\n";
+    NSData *text = [made ?: @"\n" dataUsingEncoding:NSUTF8StringEncoding];
+    [self _finchWriteBytes:text.bytes length:text.length offset:&at];
+    if (!made)
+        [self _finchFailWithError:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12780 userInfo:nil])];
 }
 
 - (void)_finchFailWithError:(NSError *)error
@@ -2432,7 +2483,13 @@ by_time(const void *a, const void *b)
         [self _finchBegin];
         return YES;
     }
-    if (self._finchScenarist) {
+    if (self._finchTimedText && _finputs.count > 1) {
+        [self _finchFailWithError:AVFError(AVErrorUnknown, [NSError errorWithDomain:NSOSStatusErrorDomain code:-12782 userInfo:nil])];
+        fclose(_ffile);
+        _ffile = NULL;
+        return NO;
+    }
+    if (self._finchScenarist || self._finchTimedText) {
         [self _finchBegin];
         return YES;
     }
@@ -2513,9 +2570,13 @@ by_time(const void *a, const void *b)
     }
     if (self._finchFragments && ![self _finchFinishFragments])
         return;
-    if (self._finchScenarist) {
+    if (self._finchScenarist || self._finchTimedText) {
+        if (self._finchTimedText)
+            [self _finchFinishTimedText];
         fclose(_ffile);
         _ffile = NULL;
+        if (_fstatus == AVAssetWriterStatusFailed)
+            return;
     } else if (_furl) {
         NSData *moov = [self _finchMovieSoFar:NO];
         if (_fstatus == AVAssetWriterStatusFailed) { /* (a format this type of file has no description for) */
@@ -2637,7 +2698,7 @@ by_time(const void *a, const void *b)
 
 - (BOOL)_finchFragments
 {
-    return !_furl || (CMTIME_IS_NUMERIC(_fmovieFragmentInterval) && _fmovieFragmentInterval.value > 0 && !self._finchSoundFile && !self._finchScenarist);
+    return !_furl || (CMTIME_IS_NUMERIC(_fmovieFragmentInterval) && _fmovieFragmentInterval.value > 0 && !self._finchSoundFile && !self._finchScenarist && !self._finchTimedText);
 }
 
 /* Which segment a time is in. */

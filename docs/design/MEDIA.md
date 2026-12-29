@@ -694,8 +694,18 @@ has around them: caption receivers and providers, and the looks of a caption at 
 Differences: a caption followed by a group that touches it is written with the group (macOS loses
 both); vertical WebVTT has a writing mode (macOS raises when it is asked). A movie whose closed
 captions are cut by the session at the start has another `nominalFrameRate`. Style sheets with CR LF at the
-end of lines are taken too, and `beige` is beige (macOS's has almost no blue). Open: writing iTunes Timed Text, and WebVTT from captions (macOS
-fails to write that too).
+end of lines are taken too, and `beige` is beige (macOS's has almost no blue). Open: reading iTunes Timed Text, and writing WebVTT from
+captions (macOS fails to write that too).
+
+**iTunes Timed Text** (`AVFTimedText.m`, `AVFileTypeAppleiTT`) is written from captions at the end of writing, as
+macOS writes it to the byte: an input for text with empty output settings and a language, in frames of 23.976 a
+second. What all runs of a caption, all captions of the body or (alignment) all captions of a region say of a look
+is said once, for the most frequent value. Regions that change while the file plays have `<set>` elements. A region
+knows which of its properties were said, and a caption whether its alignment was, since only those are written.
+`avtimed-text-test` compares it. Different on purpose: a run combining a set number of digits keeps its colour and
+other looks, and a caption with several rubies the alignment of each, which macOS drops; a look said twice for
+neighbouring text is one `<span>`, where macOS at times writes two; and with
+`shouldOptimizeForNetworkUse` the file is the same, where macOS's starts with an empty line and can't be read.
 
 `avcaption-adaptor-test` (7615 lines) compares both, with 154 Scenarist files; the Swift side is in
 `avfoundation-async-test` and `avfoundation-overlay-test`.
