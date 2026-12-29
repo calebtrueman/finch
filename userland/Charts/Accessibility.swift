@@ -257,7 +257,7 @@ struct MarkElement {
             } else { rest.append(text(value.start, along)) }
         }
         rest += numbers(mark)
-        return [names, key, rest].filter { !$0.isEmpty }.map { $0.joined(separator: ", ") }
+        return [names + key, rest].filter { !$0.isEmpty }.map { $0.joined(separator: ", ") }
     }
 
     /// The numbers that a mark is styled by.
