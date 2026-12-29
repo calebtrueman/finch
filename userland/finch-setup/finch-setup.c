@@ -143,9 +143,12 @@ main(void)
 		fflush(stdout);
 		hand_over_to_login();
 	}
-	if (made != FIRST_ACCOUNT_MADE) {
+	if (made == FIRST_ACCOUNT_FAILED) {
 		printf("Your account couldn't be made: %s\n", error);
 		return 1;	/* finch-init starts setup again */
+	}
+	if (made == FIRST_ACCOUNT_MADE_ORDINARY) {
+		printf("Your account was made, but it isn't an administrator's: %s\n", error);
 	}
 	if (!named) {
 		printf("(The computer name couldn't be set; set it later with scutil.)\n");

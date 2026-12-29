@@ -613,6 +613,14 @@ OSStatus AuthorizationRightRemove(AuthorizationRef authRef, const char *rightNam
 }
 
 /* Runs a tool as root, which only a process that's already root can do here. */
+/* The caller's end of a tool's input and output. Writing to a tool that has ended fails; it doesn't end the caller. */
+static FILE *toolStream(int fd)
+{
+	int on = 1;
+	setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+	return fdopen(fd, "r+");
+}
+
 OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization, const char *pathToTool,
     AuthorizationFlags options, char *const *arguments, FILE **communicationsPipe)
 {
@@ -643,7 +651,7 @@ OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization, cons
 		if (fd < 0)
 			return errAuthorizationToolExecuteFailure;
 		if (communicationsPipe)
-			*communicationsPipe = fdopen(fd, "r+");
+			*communicationsPipe = toolStream(fd);
 		else
 			close(fd);
 		return errAuthorizationSuccess;
@@ -674,7 +682,7 @@ OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization, cons
 	}
 	if (communicationsPipe) {
 		close(fds[1]);
-		*communicationsPipe = fdopen(fds[0], "r+");
+		*communicationsPipe = toolStream(fds[0]);
 	}
 	return errAuthorizationSuccess;
 }

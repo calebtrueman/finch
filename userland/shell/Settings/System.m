@@ -126,14 +126,18 @@ run(AuthorizationRef authorization, NSString *tool, NSArray<NSString *> *argumen
     free(argv);
     if (status)
         return [NSString stringWithFormat:@"%@ can’t be run (%d).", tool.lastPathComponent, (int)status];
-    if (out && input.length) {
-        fwrite(input.bytes, 1, input.length, out);
-        fflush(out);
+    /* (not through the stream's buffer: a password would stay in it, and a tool that doesn't take its input still has its say) */
+    int fd = out ? fileno(out) : -1;
+    for (NSUInteger at = 0; out && at < input.length;) {
+        ssize_t n = write(fd, (const char *)input.bytes + at, input.length - at);
+        if (n < 0 && errno != EINTR)
+            break;
+        at += MAX(n, 0);
     }
     NSMutableData *said = [NSMutableData data];
     char bytes[512];
-    for (size_t n; out && (n = fread(bytes, 1, sizeof bytes, out)) > 0;)
-        [said appendBytes:bytes length:n];
+    for (ssize_t n; out && ((n = read(fd, bytes, sizeof bytes)) > 0 || (n < 0 && errno == EINTR));)
+        [said appendBytes:bytes length:MAX(n, 0)];
     if (out)
         fclose(out);
     NSString *text = [[NSString alloc] initWithData:said encoding:NSUTF8StringEncoding] ?: @"The change wasn’t made.";
@@ -197,13 +201,13 @@ people(void)
 
 /* One's own record, asked elsewhere than on the main thread: a wrong password is answered late on purpose. */
 static void
-with_record(NSString *(^change)(ODRecord *), void (^done)(NSString *))
+with_record(NSString *(^change)(ODRecord *, NSString **), Answer done)
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         ODNode *node = [ODNode nodeWithSession:ODSession.defaultSession type:kODNodeTypeLocalNodes error:NULL];
         ODRecord *r = [node recordWithRecordType:kODRecordTypeUsers name:NSUserName() attributes:nil error:NULL];
-        NSString *wrong = r ? change(r) : @"This account isn’t one of the computer’s own.";
-        dispatch_async(dispatch_get_main_queue(), ^{ done(wrong); });
+        NSString *but = nil, *wrong = r ? change(r, &but) : @"This account isn’t one of the computer’s own.";
+        dispatch_async(dispatch_get_main_queue(), ^{ done(wrong, but); });
     });
 }
 
@@ -215,9 +219,9 @@ why(NSError *e)
 }
 
 void
-change_full_name(NSString *full, NSString *password, void (^done)(NSString *))
+change_full_name(NSString *full, NSString *password, Answer done)
 {
-    with_record(^NSString *(ODRecord *r) {
+    with_record(^NSString *(ODRecord *r, NSString **but) {
         NSError *e = nil;
         return [r setNodeCredentials:NSUserName() password:password error:&e] && [r setValue:full forAttribute:kODAttributeTypeFullName error:&e] &&
                        [r synchronizeAndReturnError:&e] ? nil : why(e);
@@ -225,30 +229,32 @@ change_full_name(NSString *full, NSString *password, void (^done)(NSString *))
 }
 
 /* (Apple's SPI, which Finch's Security has too) */
+OSStatus SecKeychainCopyLogin(SecKeychainRef *);
 OSStatus SecKeychainChangePassword(SecKeychainRef, UInt32, const void *, UInt32, const void *);
 
 void
-change_password(NSString *old, NSString *password, void (^done)(NSString *))
+change_password(NSString *old, NSString *password, Answer done)
 {
-    with_record(^NSString *(ODRecord *r) {
+    with_record(^NSString *(ODRecord *r, NSString **but) {
         NSError *e = nil;
         if (![r changePassword:old toPassword:password error:&e])
             return why(e);
-        /* the keychain opens with the password one logs in with */
+        /* the login keychain opens with the password one logs in with; others have their own */
         SecKeychainRef k = NULL;
         const char *a = old.UTF8String, *b = password.UTF8String;
-        OSStatus status = SecKeychainCopyDefault(&k);
+        OSStatus status = SecKeychainCopyLogin(&k);
         if (!status)
             status = SecKeychainChangePassword(k, (UInt32)strlen(a), a, (UInt32)strlen(b), b);
         if (k)
             CFRelease(k);
-        return status && status != errSecNoDefaultKeychain && status != errSecNoSuchKeychain
-                   ? @"Your password is changed, but your keychain still opens with the old one." : nil;
+        if (status && status != errSecNoSuchKeychain)
+            *but = @"Your password is changed, but your login keychain still opens with the one it had.";
+        return nil;
     }, done);
 }
 
 void
-add_person(Person *p, NSString *password, void (^done)(NSString *))
+add_person(Person *p, NSString *password, Answer done)
 {
     NSMutableArray *a = [NSMutableArray arrayWithObjects:@"--create", p.name, nil];
     if (p.administrator)
@@ -257,5 +263,9 @@ add_person(Person *p, NSString *password, void (^done)(NSString *))
     /* (no name and password of an administrator's: authd has seen to that) */
     NSMutableData *input = [NSMutableData dataWithBytes:"\0" length:2];
     [input appendBytes:password.UTF8String length:strlen(password.UTF8String) + 1];
-    as_administrator(@"/usr/libexec/finch-account-update", @[ a ], input, done);
+    BOOL taken = getpwnam(p.name.UTF8String) != NULL;
+    as_administrator(@"/usr/libexec/finch-account-update", @[ a ], input, ^(NSString *said) {
+        BOOL made = said && !taken && getpwnam(p.name.UTF8String);
+        done(made ? nil : said, made ? said : nil);
+    });
 }

@@ -11,7 +11,7 @@ enum { kShortest = 12 }; /* characters in a password (account_tools.h) */
 @property (readonly) Form *form;
 /* What is wrong with the answers, or nil; asked before `act`. */
 @property (copy) NSString *(^check)(void);
-@property (copy) void (^act)(void (^done)(NSString *wrong));
+@property (copy) void (^act)(Answer done);
 @property (copy) void (^typed)(NSTextField *field);
 @end
 
@@ -91,12 +91,17 @@ enum { kShortest = 12 }; /* characters in a password (account_tools.h) */
         return;
     }
     _yes.enabled = _no.enabled = NO;
-    _act(^(NSString *failed) {
+    _act(^(NSString *wrong, NSString *but) {
         self->_yes.enabled = self->_no.enabled = YES;
-        if (failed)
-            [self say:failed];
-        else
-            [self cancel:nil];
+        if (wrong)
+            return [self say:wrong];
+        NSWindow *window = self->_sheet.sheetParent;
+        [self cancel:nil];
+        if (but) { /* (it's done, so there's nothing to try again here) */
+            NSAlert *a = [NSAlert new];
+            a.messageText = but;
+            [a beginSheetModalForWindow:window completionHandler:nil];
+        }
     });
 }
 
@@ -240,10 +245,10 @@ pair(NSButton *a, NSButton *b)
     [q.form row:@"Name" control:full wide:NO];
     [q.form row:@"Your password" control:password wide:NO];
     q.check = ^{ return wrong_name(trimmed(full)); };
-    q.act = ^(void (^done)(NSString *)) {
-        change_full_name(trimmed(full), password.stringValue, ^(NSString *wrong) {
+    q.act = ^(Answer done) {
+        change_full_name(trimmed(full), password.stringValue, ^(NSString *wrong, NSString *but) {
             [self refresh];
-            done(wrong);
+            done(wrong, but);
         });
     };
     [q askOn:self.form.window];
@@ -258,7 +263,7 @@ pair(NSButton *a, NSButton *b)
     [q.form row:@"Again" control:again wide:NO];
     [q.form note:[NSString stringWithFormat:@"%d characters or more.", kShortest]];
     q.check = ^{ return wrong_password(once, again); };
-    q.act = ^(void (^done)(NSString *)) { change_password(old.stringValue, once.stringValue, done); };
+    q.act = ^(Answer done) { change_password(old.stringValue, once.stringValue, done); };
     [q askOn:self.form.window];
 }
 
@@ -299,15 +304,15 @@ suggested(NSString *full)
     q.check = ^NSString * {
         NSString *wrong = wrong_name(trimmed(full));
         if (!wrong && [account.stringValue rangeOfString:@"^[a-z_][a-z0-9_.-]{0,30}$" options:NSRegularExpressionSearch].location == NSNotFound)
-            wrong = @"The account’s name is small letters and digits, and starts with a letter.";
+            wrong = @"The account’s name is small letters and digits, and starts with a letter or “_”.";
         return wrong ?: wrong_password(once, again);
     };
-    q.act = ^(void (^done)(NSString *)) {
+    q.act = ^(Answer done) {
         Person *p = [Person new];
         p.full = trimmed(full), p.name = account.stringValue, p.administrator = administrator.state == NSControlStateValueOn;
-        add_person(p, once.stringValue, ^(NSString *wrong) {
+        add_person(p, once.stringValue, ^(NSString *wrong, NSString *but) {
             [self refresh];
-            done(wrong);
+            done(wrong, but);
         });
     };
     [q askOn:self.form.window];

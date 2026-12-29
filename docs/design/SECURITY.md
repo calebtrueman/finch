@@ -665,7 +665,11 @@ caller isn't root. With `--create NAME` an administrator's password, or root
 (which is how authd runs it), makes an account and its home, as the first
 account's is made (`finch-setup/first_account.c`). New passwords come on its input
 too, and keep the rule of 12 characters or more. The login keychain isn't the
-helper's: Settings gives it the new password, as `passwd` does through PAM.
+helper's: Settings gives it the new password, as `passwd` does through PAM. Both mean the
+login keychain, whichever is the default, and leave others alone; when it can't follow
+(it had another password), Settings says so. `tools/vm/test-login.sh` checks this in a real
+login, since only that has a `securityd`. An account that is made but can't join `admin` is
+reported as made and an ordinary one.
 
 Non-root password checks (`ODRecordVerifyPassword`, `ODRecordSetNodeCredentials`)
 use the helper's `--verify` mode, since only root reads password hashes. The VM
@@ -677,7 +681,7 @@ user changes their own shell and finger information; a shell outside
 user's own uid or home, a wrong or another user's password and no credentials
 are refused by the helper; an administrator's password changes another account;
 root changes a uid and home without a password, and `/etc/passwd` shows the new
-uid without the hash.
+uid without the hash. The checks of passwords and new accounts, added since, haven't run yet.
 
 ## SystemConfiguration
 
@@ -850,4 +854,5 @@ has ended since. Only its refusals are compared so far, not a real sender.
 
 Still missing from the public API: CSSM and MDS, and the functions that hand out CSSM handles or ACLs; shared
 web credentials; `SecIdentitySetSystemIdentity`; a preference domain's default keychain and search list;
-`SecKeychainAttributeInfoForItemID`; and `sec_protocol_options_set_key_update_block`.
+`SecKeychainAttributeInfoForItemID`; and `sec_protocol_options_set_key_update_block`. `SecKeychainSetDefault`
+succeeds but changes nothing: the default keychain is always the login keychain.

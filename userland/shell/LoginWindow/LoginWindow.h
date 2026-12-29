@@ -33,6 +33,7 @@ struct login_system {
     /* After LOGIN_YES: the login. The real one doesn't come back. */
     void (*begin)(const char *name);
     /* The first account, called off the main thread; false with an error to show, or none when there is an account now. */
+    /* (made and `error`: the account isn't an administrator's, and why) */
     bool (*create)(const char *full, const char *account, const char *password, const char *computer, char *error, size_t size);
     bool (*account_name_valid)(const char *name);
     void (*suggest_name)(const char *full, char *out, size_t size);

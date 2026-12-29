@@ -680,7 +680,7 @@ fill(NSRect r)
     if (!full.length || [full rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@":,\n"]].location != NSNotFound)
         return [self refuse:full.length ? @"A full name can’t have a colon or a comma." : @"Give the full name of the person whose account this is." at:_full];
     if (!_system->account_name_valid(account.UTF8String))
-        return [self refuse:@"An account name has lowercase letters, digits, “_”, “-” or “.”, and starts with a letter." at:_account];
+        return [self refuse:@"An account name has lowercase letters, digits, “_”, “-” or “.”, and starts with a letter or “_”." at:_account];
     if (!at_password_is_acceptable([_password bytes])) {
         [_password clear], [_again clear];
         return [self refuse:[NSString stringWithFormat:@"Use a password of at least %d characters.", AT_PASSWORD_MIN] at:_password];
@@ -700,13 +700,14 @@ fill(NSRect r)
         char error[256] = "";
         BOOL made = system->create(full.UTF8String, account.UTF8String, [password bytes], computer.UTF8String, error, sizeof error);
         NSString *why = made || !error[0] ? nil : [NSString stringWithFormat:@"The account couldn’t be made: %s.", error];
+        NSString *but = made && error[0] ? [NSString stringWithFormat:@"The account is ready, but it isn’t an administrator’s: %s.", error] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             [password clear];
             [self setBusy:NO];
             if (why)
                 return [self refuse:why at:self->_password];
             [self build];
-            [self say:made ? @"The account is ready. Log in with its password." : @"An account was made in the meantime. Log in with it."];
+            [self say:but ?: made ? @"The account is ready. Log in with its password." : @"An account was made in the meantime. Log in with it."];
         });
     });
 }

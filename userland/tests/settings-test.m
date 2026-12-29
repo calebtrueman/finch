@@ -352,6 +352,26 @@ main(int argc, char **argv)
         until(^BOOL { return [person_now(0) hasSuffix:@"second engine 1843"]; });
         printf("a new one is: %s\n", person_now(0).UTF8String);
         settle();
+        /* a login keychain that didn't follow: said once the password is changed, which isn't asked for again */
+        NSMutableDictionary *now = [NSPropertyListSerialization propertyListWithData:[NSData dataWithContentsOfFile:computer]
+                                                                             options:NSPropertyListMutableContainers format:NULL error:NULL];
+        now[@"people"][0][@"keychain"] = @"its own";
+        [now writeToFile:computer atomically:YES];
+        hit(520, 153);
+        settle();
+        type("second engine 1843");
+        TAB;
+        type("third engine 1843");
+        TAB;
+        type("third engine 1843");
+        RETURN;
+        until(^BOOL { return [person_now(0) hasSuffix:@"third engine 1843"]; });
+        printf("one that the keychain doesn't follow: %s\n", person_now(0).UTF8String);
+        usleep(500000);
+        settle();
+        picture(@"settings-accounts-keychain.png");
+        RETURN;
+        settle();
         hit(420, 395); /* Add Account... */
         settle();
         type("Grace Hopper");

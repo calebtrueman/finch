@@ -68,10 +68,12 @@ void as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, NSDa
 @end
 
 NSArray<Person *> *people(void);
-/* One's own, with one's password. Afterwards as above. */
-void change_full_name(NSString *full, NSString *password, void (^done)(NSString *wrong));
-void change_password(NSString *old, NSString *password, void (^done)(NSString *wrong));
-void add_person(Person *p, NSString *password, void (^done)(NSString *wrong));
+/* What was asked for wasn't done: `wrong` says why. Or it was, but not all that belongs to it: `but` says what. */
+typedef void (^Answer)(NSString *wrong, NSString *but);
+/* One's own, with one's password. */
+void change_full_name(NSString *full, NSString *password, Answer done);
+void change_password(NSString *old, NSString *password, Answer done);
+void add_person(Person *p, NSString *password, Answer done);
 
 #pragma mark Panes
 

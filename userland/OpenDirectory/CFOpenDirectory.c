@@ -28,6 +28,7 @@
 #include <CoreFoundation/CFRuntime.h>
 #include <account_tools.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -459,6 +460,8 @@ static int run_helper(char *const argv[], const char *auth, const char *password
         close(input[1]);
         return -1;
     }
+    /* (a helper that has already ended is an answer, not the end of the app) */
+    fcntl(input[1], F_SETNOSIGPIPE, 1);
     /* The credentials: a name and a password, each ending in a NUL. */
     (void)!write(input[1], auth, strlen(auth) + 1);
     (void)!write(input[1], password, strlen(password) + 1);

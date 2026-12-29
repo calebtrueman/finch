@@ -150,22 +150,22 @@ run(char *const argv[])
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-bool
+enum person_result
 person_create(const char *full, const char *account, const char *password, bool administrator,
     char *error, size_t error_size)
 {
 	struct at_store store = { .directory_fd = -1 };
 	char root[PATH_MAX], home[PATH_MAX];
-	bool made = false;
+	enum person_result made = PERSON_FAILED;
 
 	snprintf(home, sizeof(home), "/Users/%s", account);
 	if (!home_root(root, sizeof(root))) {
 		snprintf(error, error_size, "there's no folder for homes at /Users");
 	} else if (at_store_open_default(&store, error, error_size) == 0 &&
 	    at_store_create_user_with_home_root(&store, account, free_uid(), STAFF_GID, full,
-	        home, "/bin/zsh", password, root, error, error_size) == 0 &&
-	    (!administrator || at_store_add_group_member(&store, "admin", account, error, error_size) == 0)) {
-		made = true;
+	        home, "/bin/zsh", password, root, error, error_size) == 0) {
+		made = administrator && at_store_add_group_member(&store, "admin", account, error, error_size) != 0 ?
+		    PERSON_MADE_ORDINARY : PERSON_MADE;
 	}
 	if (store.directory_fd >= 0) {
 		at_store_close(&store);
@@ -186,11 +186,13 @@ first_account_create(const char *full, const char *account, const char *password
 		if (lock >= 0) close(lock);
 		return FIRST_ACCOUNT_EXISTS;
 	}
-	if (person_create(full, account, password, true, error, error_size)) {
-		result = FIRST_ACCOUNT_MADE;
+	switch (person_create(full, account, password, true, error, error_size)) {
+	case PERSON_MADE: result = FIRST_ACCOUNT_MADE; break;
+	case PERSON_MADE_ORDINARY: result = FIRST_ACCOUNT_MADE_ORDINARY; break;
+	case PERSON_FAILED: break;
 	}
 	if (lock >= 0) close(lock);
-	if (result == FIRST_ACCOUNT_MADE) {
+	if (result != FIRST_ACCOUNT_FAILED) {
 		local_host_name(computer, local, sizeof(local));
 		char *set_computer[] = { SCUTIL, "--set", "ComputerName", (char *)computer, NULL };
 		char *set_local[] = { SCUTIL, "--set", "LocalHostName", local, NULL };

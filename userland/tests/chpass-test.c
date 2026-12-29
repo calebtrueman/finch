@@ -9,6 +9,7 @@
 #include "account_tools.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -117,6 +118,40 @@ field(const char *name, char which)
 	case 'u': snprintf(value, sizeof(value), "%u", pw->pw_uid); break;
 	}
 	return value;
+}
+
+/* A group's name in /etc/group ("name:"), changed in place to one as long. */
+static bool
+rename_group(const char *from, const char *to)
+{
+	int fd = open("/private/etc/group", O_RDWR);
+	char text[65536];
+	ssize_t n = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
+	bool done = false;
+	if (n > 0) {
+		text[n] = '\0';
+		for (char *line = text; line && !done; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL)
+			if (!strncmp(line, from, strlen(from)))
+				done = pwrite(fd, to, strlen(to), line - text) == (ssize_t)strlen(to);
+	}
+	if (fd >= 0)
+		close(fd);
+	return done;
+}
+
+/* Whether that is all the helper said. */
+static bool
+said(const char *text)
+{
+	char got[512] = "";
+	FILE *f = fopen("/private/tmp/chptest.said", "r");
+	size_t n = f ? fread(got, 1, sizeof(got) - 1, f) : 0;
+	if (f)
+		fclose(f);
+	got[n] = '\0';
+	if (strcmp(got, text))
+		printf("said: %s\n", got);
+	return !strcmp(got, text);
 }
 
 /* What the editor changes: "PREFIX=VALUE|PREFIX=VALUE", each line starting
@@ -253,6 +288,16 @@ main(int argc, char *argv[])
 	for (char **m = admins ? admins->gr_mem : NULL; m && *m; m++)
 		among |= !strcmp(*m, MADE);
 	CHECK(!among, "that isn't an administrator");
+
+	/* An administrator's account that couldn't join the group (here, one with another name for a moment): it's there, and that is said. */
+#define HALF "chptesthalf"
+	char *half[] = { "/bin/sh", "-c", "exec " HELPER " --create " HALF " admin full=Half > /private/tmp/chptest.said", NULL };
+	CHECK(rename_group("admin:", "xdmin:"), "the group admin is away");
+	int first = run_as_bytes(NULL, HELPER_NEW("", "", NEW_PASSWORD), half);
+	bool told = said("The account was made, but it isn't an administrator's: no group named admin.\n");
+	CHECK(rename_group("xdmin:", "admin:"), "and back");
+	CHECK(first == 1 && told && getpwnam(HALF) != NULL && VERIFIES(HALF, NEW_PASSWORD), "an account that couldn't be made an administrator's is said to be made");
+	unlink("/private/tmp/chptest.said");
 
 	/* Root: no password, and the ids and home too. */
 	set_editor("Uid [#]:=6530|Home directory:=/Users/chptestother");

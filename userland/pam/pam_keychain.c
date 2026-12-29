@@ -18,6 +18,7 @@
 #include "pam_keychain_data.h"
 
 /* Apple's SPI (SecKeychainPriv.h), which Finch's Security exports. */
+OSStatus SecKeychainCopyLogin(SecKeychainRef *keychain);
 OSStatus SecKeychainChangePassword(SecKeychainRef keychain, UInt32 oldPasswordLength, const void *oldPassword,
     UInt32 newPasswordLength, const void *newPassword);
 
@@ -26,9 +27,9 @@ OSStatus SecKeychainChangePassword(SecKeychainRef keychain, UInt32 oldPasswordLe
 #endif
 
 static void
-unlockOrCreateDefaultKeychain(const struct finch_pam_keychain_password *secret)
+unlockOrCreateLoginKeychain(const struct finch_pam_keychain_password *secret)
 {
-	SecKeychainRef defaultKeychain = NULL;
+	SecKeychainRef loginKeychain = NULL;
 	SecKeychainRef keychain = NULL;
 	char path[PATH_MAX];
 	UInt32 pathLength = sizeof(path);
@@ -36,10 +37,10 @@ unlockOrCreateDefaultKeychain(const struct finch_pam_keychain_password *secret)
 
 	if (!secret || !secret->length || secret->length > UINT32_MAX)
 		return;
-	status = SecKeychainCopyDefault(&defaultKeychain);
-	if (status != errSecSuccess || !defaultKeychain)
+	status = SecKeychainCopyLogin(&loginKeychain);
+	if (status != errSecSuccess || !loginKeychain)
 		goto done;
-	status = SecKeychainGetPath(defaultKeychain, &pathLength, path);
+	status = SecKeychainGetPath(loginKeychain, &pathLength, path);
 	if (status != errSecSuccess || path[0] != '/')
 		goto done;
 
@@ -62,8 +63,8 @@ unlockOrCreateDefaultKeychain(const struct finch_pam_keychain_password *secret)
 done:
 	if (keychain)
 		CFRelease(keychain);
-	if (defaultKeychain)
-		CFRelease(defaultKeychain);
+	if (loginKeychain)
+		CFRelease(loginKeychain);
 }
 
 PAM_EXTERN int
@@ -96,7 +97,7 @@ pam_sm_open_session(pam_handle_t *pamh, int flags, int argc,
 		goto skip;
 	if (seteuid(targetUID) != 0)
 		goto skip;
-	unlockOrCreateDefaultKeychain(secret);
+	unlockOrCreateLoginKeychain(secret);
 	clearStatus = finch_pam_keychain_password_clear(pamh);
 	if (seteuid(originalEUID) != 0 || clearStatus != PAM_SUCCESS)
 		return PAM_SYSTEM_ERR;
@@ -145,7 +146,7 @@ pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char *argv[])
 		return PAM_SUCCESS;
 	size_t oldLength = strlen(oldPassword), newLength = strlen(newPassword);
 	if (oldLength && newLength && oldLength <= UINT32_MAX && newLength <= UINT32_MAX &&
-	    SecKeychainCopyDefault(&keychain) == errSecSuccess && keychain)
+	    SecKeychainCopyLogin(&keychain) == errSecSuccess && keychain)
 		(void)SecKeychainChangePassword(keychain, (UInt32)oldLength, oldPassword,
 		    (UInt32)newLength, newPassword);
 	if (keychain)

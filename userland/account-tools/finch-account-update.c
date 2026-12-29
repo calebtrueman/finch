@@ -189,17 +189,24 @@ create(const char *name, const char *full, bool administrator, struct input *in)
 			return denied("only an administrator may add an account");
 	}
 	if (!first_account_name_valid(name)) {
-		printf("An account's name has small letters, digits, \"_\", \"-\" and \".\", and starts with a letter.\n");
+		printf("An account's name has small letters, digits, \"_\", \"-\" and \".\", and starts with a letter or \"_\".\n");
 	} else if (getpwnam(name) != NULL || getgrnam(name) != NULL) {
 		printf("The name \"%s\" is taken.\n", name);
 	} else if (!full[0] || strpbrk(full, ":,\n") != NULL) {
 		printf("The full name can't be used.\n");
 	} else if (!at_password_is_acceptable(in->new_password)) {
 		printf("A password has %d characters or more.\n", AT_PASSWORD_MIN);
-	} else if (!person_create(full, name, in->new_password, administrator, message, sizeof(message))) {
-		printf("%s\n", message[0] ? message : "The account could not be made.");
 	} else {
-		return 0;
+		switch (person_create(full, name, in->new_password, administrator, message, sizeof(message))) {
+		case PERSON_MADE:
+			return 0;
+		case PERSON_MADE_ORDINARY:
+			printf("The account was made, but it isn't an administrator's: %s.\n", message);
+			break;
+		case PERSON_FAILED:
+			printf("%s\n", message[0] ? message : "The account could not be made.");
+			break;
+		}
 	}
 	return 1;
 }

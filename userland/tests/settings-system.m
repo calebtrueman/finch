@@ -106,13 +106,13 @@ people(void)
 }
 
 static void
-change(void (^done)(NSString *), NSString *(^how)(NSMutableArray<NSMutableDictionary *> *))
+change(Answer done, NSString *(^how)(NSMutableArray<NSMutableDictionary *> *, NSString **))
 {
     NSMutableDictionary *all = [NSPropertyListSerialization propertyListWithData:[NSData dataWithContentsOfFile:file()]
                                                                          options:NSPropertyListMutableContainers format:NULL error:NULL];
-    NSString *wrong = how(all[@"people"]);
+    NSString *but = nil, *wrong = how(all[@"people"], &but);
     [all writeToFile:file() atomically:YES];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ done(wrong); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ done(wrong, but); });
 }
 
 static NSString *
@@ -125,21 +125,27 @@ set(NSMutableDictionary *me, NSString *password, NSString *key, NSString *value)
 }
 
 void
-change_full_name(NSString *full, NSString *password, void (^done)(NSString *))
+change_full_name(NSString *full, NSString *password, Answer done)
 {
-    change(done, ^(NSMutableArray<NSMutableDictionary *> *all) { return set(all[0], password, @"full", full); });
+    change(done, ^(NSMutableArray<NSMutableDictionary *> *all, NSString **but) { return set(all[0], password, @"full", full); });
 }
 
 void
-change_password(NSString *old, NSString *password, void (^done)(NSString *))
+change_password(NSString *old, NSString *password, Answer done)
 {
-    change(done, ^(NSMutableArray<NSMutableDictionary *> *all) { return set(all[0], old, @"password", password); });
+    change(done, ^(NSMutableArray<NSMutableDictionary *> *all, NSString **but) {
+        NSString *wrong = set(all[0], old, @"password", password);
+        /* (the test's login keychain, when it has one with a password of its own) */
+        if (!wrong && all[0][@"keychain"])
+            *but = @"Your password is changed, but your login keychain still opens with the one it had.";
+        return wrong;
+    });
 }
 
 void
-add_person(Person *p, NSString *password, void (^done)(NSString *))
+add_person(Person *p, NSString *password, Answer done)
 {
-    change(done, ^NSString *(NSMutableArray<NSMutableDictionary *> *all) {
+    change(done, ^NSString *(NSMutableArray<NSMutableDictionary *> *all, NSString **but) {
         for (NSDictionary *d in all)
             if ([d[@"name"] isEqualToString:p.name])
                 return [NSString stringWithFormat:@"The name \"%@\" is taken.", p.name];

@@ -101,11 +101,12 @@ create(const char *full, const char *account, const char *password, const char *
 {
     bool named = false;
     enum first_account_result r = first_account_create(full, account, password, computer_name, &named, error, size);
-    if (r == FIRST_ACCOUNT_MADE && !named)
+    bool made = r == FIRST_ACCOUNT_MADE || r == FIRST_ACCOUNT_MADE_ORDINARY;
+    if (made && !named)
         os_log_error(logs(), "the computer's name couldn't be set");
-    if (r == FIRST_ACCOUNT_EXISTS)
+    if (r == FIRST_ACCOUNT_EXISTS || r == FIRST_ACCOUNT_MADE)
         error[0] = '\0';
-    return r == FIRST_ACCOUNT_MADE;
+    return made;
 }
 
 /* The appearance is in a file that the user may write, or make a link or a pipe of, so a process

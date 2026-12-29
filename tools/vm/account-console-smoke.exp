@@ -5,7 +5,8 @@
 # unlocks it at each login, but leaves one with another password locked
 # (finch-security-keychain-login-test, run as the user after each login), and that the
 # user's own passwd (a setuid copy, root's, on the guest tmpfs) changes the password and
-# their keychain's with it, so the next login unlocks it with the new one.
+# their keychain's with it, so the next login unlocks it with the new one; and that Settings
+# (finch-settings-system-test --password) does the same through the account helper.
 # Run under tools/vm/with-vm-lock.sh. All test files live in guest tmpfs.
 set timeout 300
 log_user 1
@@ -199,6 +200,8 @@ run_checked {mkdir /private/var/rw/Users/finchconsole && chown 6000:20 /private/
 # passwd as installed: setuid root (the image's own files can't be root's; this copy is,
 # on a tmpfs of its own, since rc mounts /private/var/rw nosuid)
 run_checked {mkdir /private/var/rw/finch-passwd && /sbin/mount_tmpfs /private/var/rw/finch-passwd && chown 0:0 /private/var/rw/finch-passwd && chmod 755 /private/var/rw/finch-passwd && cp /usr/bin/passwd /private/var/rw/finch-passwd/passwd && chown 0:0 /private/var/rw/finch-passwd/passwd && chmod 4555 /private/var/rw/finch-passwd/passwd && test -u /private/var/rw/finch-passwd/passwd && test "$(stat -f %u /private/var/rw/finch-passwd/passwd)" = 0} stage-setuid-passwd
+# and the account helper, by its own path, which is OpenDirectory's: the tmpfs has all of the folder
+run_checked {cp -RNp /usr/libexec "$FINCH_SMOKE_STAGE/libexec" && /sbin/mount_tmpfs /usr/libexec && cp -RNp "$FINCH_SMOKE_STAGE/libexec/." /usr/libexec/ && chown 0:0 /usr/libexec /usr/libexec/finch-account-update && chmod 755 /usr/libexec && chmod 4755 /usr/libexec/finch-account-update && test -u /usr/libexec/finch-account-update} stage-setuid-account-helper
 send -s -- "/usr/sbin/accountctl -d /private/etc create $username 6000 20 'Finch Console Smoke' '$home' /bin/sh; finch_accountctl_status=\$?; printf '\\nFINCH_VM_STATUS_accountctl=%d\\n' \$finch_accountctl_status\r"
 expect {
     -exact "New password: " {}
@@ -341,6 +344,11 @@ expect {
 user_run "$kc --verify-changed-password" keychain-changed-password
 relogin "the new-password login" $changed_password
 user_run "$kc --verify-unlocked" keychain-new-password-login
+# The same from Settings, also when another keychain is the default or the login keychain can't
+# follow (it leaves the account with the password passwd gave it).
+user_run "/usr/local/bin/finch-settings-system-test --password" settings-password
+relogin "the login after Settings" $changed_password
+user_run "$kc --verify-unlocked" keychain-after-settings
 send -s -- "exit\r"
 expect {
     -re $root_prompt {}
@@ -351,4 +359,4 @@ expect {
 }
 send -- "\x01x"
 expect eof
-puts "console login: wrong password refused; correct password opened UID 6000, GID 20 shell in its own home; the login keychain was made and unlocked at login, unlocked again after a relogin, and one with another password left locked; passwd changed the password and the keychain's, which the next login unlocked; logout returned to the setup shell"
+puts "console login: wrong password refused; correct password opened UID 6000, GID 20 shell in its own home; the login keychain was made and unlocked at login, unlocked again after a relogin, and one with another password left locked; passwd and Settings changed the password and the keychain's, which the next login unlocked; logout returned to the setup shell"
