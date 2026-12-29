@@ -236,7 +236,7 @@ VTCompressionSessionCreate(CFAllocatorRef allocator, int32_t width, int32_t heig
         return kVTCouldNotFindVideoEncoderErr;
 
     struct OpaqueVTCompressionSession *session = (struct OpaqueVTCompressionSession *)
-        _VTCreateSession(allocator, VTKindCompression, sizeof(struct OpaqueVTCompressionSession));
+        _VTCreateSession(allocator, VTKindCompression, 0, sizeof(struct OpaqueVTCompressionSession));
     if (!session)
         return kVTAllocationFailedErr;
     session->width = width;

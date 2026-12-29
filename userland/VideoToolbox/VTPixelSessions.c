@@ -249,29 +249,30 @@ copy_attachments(CVPixelBufferRef source, CVPixelBufferRef destination)
     }
 }
 
+/* Which part of the source goes to which part of the destination. */
+static void
+place(CFStringRef mode, double sourceWidth, double sourceHeight, double width, double height, CGRect *source, CGRect *destination)
+{
+    *source = CGRectMake(0, 0, sourceWidth, sourceHeight);
+    *destination = CGRectMake(0, 0, width, height);
+    double from = sourceWidth / sourceHeight, to = width / height;
+    if (from == to) return;
+    if (CFEqual(mode, kVTScalingMode_Trim) || CFEqual(mode, kVTScalingMode_CropSourceToCleanAperture)) {
+        double w = from > to ? sourceHeight * to : sourceWidth, h = from > to ? sourceHeight : sourceWidth / to;
+        *source = CGRectMake((sourceWidth - w) / 2, (sourceHeight - h) / 2, w, h);
+    } else if (CFEqual(mode, kVTScalingMode_Letterbox)) {
+        double w = from > to ? width : height * from, h = from > to ? width / from : height;
+        *destination = CGRectMake((width - w) / 2, (height - h) / 2, w, h);
+    }
+}
+
 static void
 transfer_pixels(const VTPixelView *source, const VTPixelView *destination, CFStringRef mode, CFStringRef downsamplingMode)
 {
-    double srcX = 0, srcY = 0, srcW = (double)source->width, srcH = (double)source->height;
-    double dstX = 0, dstY = 0, dstW = (double)destination->width, dstH = (double)destination->height;
-    double srcAspect = srcW / srcH, dstAspect = dstW / dstH;
-    if ((CFEqual(mode, kVTScalingMode_Trim) || CFEqual(mode, kVTScalingMode_CropSourceToCleanAperture)) && srcAspect != dstAspect) {
-        if (srcAspect > dstAspect) {
-            srcW = srcH * dstAspect;
-            srcX = ((double)source->width - srcW) / 2;
-        } else {
-            srcH = srcW / dstAspect;
-            srcY = ((double)source->height - srcH) / 2;
-        }
-    } else if (CFEqual(mode, kVTScalingMode_Letterbox) && srcAspect != dstAspect) {
-        if (srcAspect > dstAspect) {
-            dstH = dstW / srcAspect;
-            dstY = ((double)destination->height - dstH) / 2;
-        } else {
-            dstW = dstH * srcAspect;
-            dstX = ((double)destination->width - dstW) / 2;
-        }
-    }
+    CGRect from, to;
+    place(mode, (double)source->width, (double)source->height, (double)destination->width, (double)destination->height, &from, &to);
+    double srcX = from.origin.x, srcY = from.origin.y, srcW = from.size.width, srcH = from.size.height;
+    double dstX = to.origin.x, dstY = to.origin.y, dstW = to.size.width, dstH = to.size.height;
     if (CFEqual(mode, kVTScalingMode_Letterbox)) {
         uint8_t y = destination->format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ? 0 : 16;
         for (size_t plane = 0; plane < destination->planeCount; plane++) {
@@ -333,13 +334,62 @@ transfer_pixels(const VTPixelView *source, const VTPixelView *destination, CFStr
     }
 }
 
+/* Whether a transfer goes through ten-bit planes: from Y'CbCr, when either side is deeper than eight bits or the range changes. */
+static Boolean
+goes_through_planes(OSType from, OSType to)
+{
+    if (!_VTPlanesRead(from) || !_VTPlanesWrite(to)) return false;
+    return _VTIsDeepFormat(from) || _VTIsDeepFormat(to) || (_VTPlanesRead(to) && _VTIsFullRangeFormat(from) != _VTIsFullRangeFormat(to)) ||
+        to == kCVPixelFormatType_OneComponent8 || from == kCVPixelFormatType_420YpCbCr8PlanarFullRange || to == kCVPixelFormatType_420YpCbCr8PlanarFullRange;
+}
+
+static OSStatus
+transfer_planes(CVPixelBufferRef source, CVPixelBufferRef destination, CFStringRef mode)
+{
+    VTPlanes planes, scaled;
+    if (!_VTPlanesFromBuffer(source, &planes))
+        return kVTAllocationFailedErr;
+    size_t width = CVPixelBufferGetWidth(destination), height = CVPixelBufferGetHeight(destination);
+    if (width != planes.width || height != planes.height) {
+        CGRect from, to;
+        place(mode, (double)planes.width, (double)planes.height, (double)width, (double)height, &from, &to);
+        Boolean good = _VTPlanesAllocate(&scaled, width, height, planes.full);
+        if (good) _VTPlanesScale(&planes, from, &scaled, to);
+        _VTPlanesFree(&planes);
+        if (!good) return kVTAllocationFailedErr;
+        planes = scaled;
+    }
+    CFTypeRef name = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
+    VTMatrix matrix = _VTMatrixNamed(name, CVPixelBufferGetIOSurface(source) ? kMatrix601 : kMatrix709);
+    if (name) CFRelease(name);
+    Boolean good = _VTPlanesToBuffer(&planes, matrix, destination);
+    _VTPlanesFree(&planes);
+    return good ? noErr : kVTPixelTransferNotSupportedErr;
+}
+
+/* R'G'B' of eight bits to a deeper format: by way of 4:2:0 in eight. */
+static OSStatus
+transfer_by_eight_bits(VTPixelTransferSessionRef session, CVPixelBufferRef source, CVPixelBufferRef destination)
+{
+    CVPixelBufferRef middle = NULL;
+    OSType format = _VTIsFullRangeFormat(CVPixelBufferGetPixelFormatType(destination)) ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange :
+                                                                                         kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    if (CVPixelBufferCreate(NULL, CVPixelBufferGetWidth(destination), CVPixelBufferGetHeight(destination), format, NULL, &middle) != kCVReturnSuccess)
+        return kVTAllocationFailedErr;
+    OSStatus status = VTPixelTransferSessionTransferImage(session, source, middle);
+    if (status == noErr)
+        status = VTPixelTransferSessionTransferImage(session, middle, destination);
+    CFRelease(middle);
+    return status;
+}
+
 OSStatus
 VTPixelTransferSessionCreate(CFAllocatorRef allocator, VTPixelTransferSessionRef *sessionOut)
 {
     if (!sessionOut)
         return kVTParameterErr;
     *sessionOut = NULL;
-    *sessionOut = (VTPixelTransferSessionRef)_VTCreateSession(allocator, VTKindPixelTransfer, sizeof(struct OpaqueVTPixelTransferSession));
+    *sessionOut = (VTPixelTransferSessionRef)_VTCreateSession(allocator, VTKindPixelTransfer, 0, sizeof(struct OpaqueVTPixelTransferSession));
     return *sessionOut ? noErr : kVTAllocationFailedErr;
 }
 
@@ -366,11 +416,25 @@ VTPixelTransferSessionTransferImage(VTPixelTransferSessionRef sessionRef, CVPixe
         return kVTInvalidSessionErr;
     if (sourceBuffer == destinationBuffer)
         return kVTParameterErr;
+    OSType from = CVPixelBufferGetPixelFormatType(sourceBuffer), to = CVPixelBufferGetPixelFormatType(destinationBuffer);
+    Boolean throughPlanes = goes_through_planes(from, to);
+    if (!throughPlanes && (from == kCVPixelFormatType_32BGRA || from == kCVPixelFormatType_32ARGB || from == kCVPixelFormatType_32RGBA) &&
+        _VTPlanesRead(to) && (_VTIsDeepFormat(to) || to == kCVPixelFormatType_420YpCbCr8PlanarFullRange))
+        return transfer_by_eight_bits(sessionRef, sourceBuffer, destinationBuffer);
     if (CVPixelBufferLockBaseAddress(sourceBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
         return kVTPixelTransferNotSupportedErr;
     if (CVPixelBufferLockBaseAddress(destinationBuffer, 0) != kCVReturnSuccess) {
         CVPixelBufferUnlockBaseAddress(sourceBuffer, kCVPixelBufferLock_ReadOnly);
         return kVTPixelTransferNotSupportedErr;
+    }
+    if (throughPlanes) {
+        CFStringRef mode = scaling_mode(session);
+        OSStatus status = transfer_planes(sourceBuffer, destinationBuffer, mode);
+        CFRelease(mode);
+        CVPixelBufferUnlockBaseAddress(destinationBuffer, 0);
+        CVPixelBufferUnlockBaseAddress(sourceBuffer, kCVPixelBufferLock_ReadOnly);
+        if (status == noErr) copy_attachments(sourceBuffer, destinationBuffer);
+        return status;
     }
     VTPixelView source, destination;
     if (!pixel_view(sourceBuffer, &source) || !pixel_view(destinationBuffer, &destination)) {
@@ -413,7 +477,7 @@ VTPixelRotationSessionCreate(CFAllocatorRef allocator, VTPixelRotationSessionRef
     if (!sessionOut)
         return kVTParameterErr;
     *sessionOut = NULL;
-    *sessionOut = (VTPixelRotationSessionRef)_VTCreateSession(allocator, VTKindPixelRotation, sizeof(struct OpaqueVTPixelRotationSession));
+    *sessionOut = (VTPixelRotationSessionRef)_VTCreateSession(allocator, VTKindPixelRotation, 0, sizeof(struct OpaqueVTPixelRotationSession));
     return *sessionOut ? noErr : kVTAllocationFailedErr;
 }
 

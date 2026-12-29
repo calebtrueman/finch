@@ -25,56 +25,54 @@ _VTDecodedFrameFree(VTDecodedFrame *frame)
     memset(frame, 0, sizeof(*frame));
 }
 
-static OSStatus
-copy_vpx_image(const vpx_image_t *image, VTDecodedFrame *frame)
+/* Copies a decoder's planes, 4:2:0 or luma alone; above eight bits each sample is a 16-bit word, kept in ten bits. */
+OSStatus
+_VTDecodedFrameSet(VTDecodedFrame *frame, size_t width, size_t height, int depth, const void *const planes[3], const size_t strides[3],
+                   Boolean fullRange)
 {
-    if (!image || !frame || image->d_w == 0 || image->d_h == 0)
+    if (!width || !height || width > INT32_MAX || height > INT32_MAX || !planes[0] || !planes[1] != !planes[2] || depth < 8 || depth > 16)
         return kVTVideoDecoderBadDataErr;
-    if (image->fmt != VPX_IMG_FMT_I420 && image->fmt != VPX_IMG_FMT_YV12 && image->fmt != VPX_IMG_FMT_I42016)
-        return kVTVideoDecoderUnsupportedDataFormatErr;
-    size_t width = image->d_w, height = image->d_h;
-    size_t chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
-    size_t ySize = width * height, chromaSize = chromaWidth * chromaHeight;
-    uint8_t *data = malloc(ySize + chromaSize * 2);
+    size_t chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2, sample = depth > 8 ? 2 : 1;
+    size_t luma = width * height * sample, chroma = chromaWidth * chromaHeight * sample;
+    uint8_t *data = malloc(luma + 2 * chroma), *to = data;
     if (!data)
         return kVTAllocationFailedErr;
-    int highBit = image->fmt == VPX_IMG_FMT_I42016;
-    unsigned shift = image->bit_depth > 8 ? image->bit_depth - 8 : 0;
-    const uint8_t *uPlane = image->planes[VPX_PLANE_U];
-    const uint8_t *vPlane = image->planes[VPX_PLANE_V];
-    if (image->fmt == VPX_IMG_FMT_YV12) {
-        uPlane = image->planes[VPX_PLANE_V];
-        vPlane = image->planes[VPX_PLANE_U];
-    }
-    for (size_t y = 0; y < height; y++) {
-        if (highBit) {
-            const uint16_t *src = (const uint16_t *)(image->planes[VPX_PLANE_Y] + y * image->stride[VPX_PLANE_Y]);
-            for (size_t x = 0; x < width; x++) data[y * width + x] = (uint8_t)(src[x] >> shift);
-        } else {
-            memcpy(data + y * width, image->planes[VPX_PLANE_Y] + y * image->stride[VPX_PLANE_Y], width);
-        }
-    }
-    for (size_t y = 0; y < chromaHeight; y++) for (size_t x = 0; x < chromaWidth; x++) {
-        size_t index = y * chromaWidth + x;
-        if (highBit) {
-            const uint16_t *u = (const uint16_t *)(uPlane + y * image->stride[VPX_PLANE_U]);
-            const uint16_t *v = (const uint16_t *)(vPlane + y * image->stride[VPX_PLANE_V]);
-            data[ySize + index] = (uint8_t)(u[x] >> shift);
-            data[ySize + chromaSize + index] = (uint8_t)(v[x] >> shift);
-        } else {
-            data[ySize + index] = uPlane[y * image->stride[VPX_PLANE_U] + x];
-            data[ySize + chromaSize + index] = vPlane[y * image->stride[VPX_PLANE_V] + x];
+    for (int i = 0; i < 3; i++) {
+        size_t columns = i ? chromaWidth : width, rows = i ? chromaHeight : height;
+        for (size_t y = 0; y < rows; y++, to += columns * sample) {
+            const uint8_t *from = planes[i] ? (const uint8_t *)planes[i] + y * strides[i] : NULL;
+            if (depth == 8 || (from && depth == 10)) {
+                if (from) memcpy(to, from, columns * sample);
+                else memset(to, 128, columns);
+                continue;
+            }
+            for (size_t x = 0; x < columns; x++) {
+                unsigned v = !from ? 512 : depth < 10 ? (unsigned)((const uint16_t *)from)[x] << (10 - depth) :
+                                                        (unsigned)((const uint16_t *)from)[x] >> (depth - 10);
+                ((uint16_t *)to)[x] = (uint16_t)(v > 1023 ? 1023 : v);
+            }
         }
     }
     _VTDecodedFrameFree(frame);
-    frame->width = (int32_t)width;
-    frame->height = (int32_t)height;
-    frame->data = data;
-    frame->size = ySize + chromaSize * 2;
-    frame->yStride = width;
-    frame->uStride = frame->vStride = chromaWidth;
-    frame->bitsPerComponent = highBit ? (int)image->bit_depth : 8;
+    *frame = (VTDecodedFrame){
+        .width = (int32_t)width, .height = (int32_t)height, .size = luma + 2 * chroma, .data = data, .yStride = width * sample,
+        .uStride = chromaWidth * sample, .vStride = chromaWidth * sample, .bitsPerComponent = depth > 8 ? 10 : 8,
+        .fullRange = fullRange, .monochrome = !planes[1],
+    };
     return noErr;
+}
+
+static OSStatus
+copy_vpx_image(const vpx_image_t *image, VTDecodedFrame *frame)
+{
+    if (image->fmt != VPX_IMG_FMT_I420 && image->fmt != VPX_IMG_FMT_YV12 && image->fmt != VPX_IMG_FMT_I42016)
+        return kVTVideoDecoderUnsupportedDataFormatErr;
+    Boolean swapped = image->fmt == VPX_IMG_FMT_YV12;
+    const void *planes[3] = {image->planes[VPX_PLANE_Y], image->planes[swapped ? VPX_PLANE_V : VPX_PLANE_U],
+                             image->planes[swapped ? VPX_PLANE_U : VPX_PLANE_V]};
+    size_t strides[3] = {(size_t)image->stride[VPX_PLANE_Y], (size_t)image->stride[VPX_PLANE_U], (size_t)image->stride[VPX_PLANE_V]};
+    return _VTDecodedFrameSet(frame, image->d_w, image->d_h, image->fmt == VPX_IMG_FMT_I42016 ? (int)image->bit_depth : 8, planes, strides,
+                              image->range == VPX_CR_FULL_RANGE);
 }
 
 void *
@@ -93,6 +91,8 @@ _VTVpxDecoderCreate(CMVideoCodecType codecType, int threads)
         return NULL;
     }
     decoder->initialized = true;
+    if (codecType == kCMVideoCodecType_VP9) /* rows of blocks side by side, not only tiles */
+        vpx_codec_control(&decoder->context, VP9D_SET_ROW_MT, 1);
     return decoder;
 }
 
@@ -133,6 +133,7 @@ _VTDav1dDecoderCreate(int threads)
     settings.n_threads = threads > 0 ? threads : 1;
     settings.max_frame_delay = 1;
     settings.apply_grain = 1;
+    settings.all_layers = 0;
     if (dav1d_open(&decoder->context, &settings) < 0) {
         free(decoder);
         return NULL;
@@ -149,57 +150,16 @@ _VTDav1dDecoderDestroy(void *context)
     free(decoder);
 }
 
-/* A 10-bit sample rounded to 8 (1022 and 1023 would round to 256). */
-static uint8_t
-eight_bits(uint16_t v)
-{
-    return v >= 1021 ? 255 : (uint8_t)((v + 2) >> 2);
-}
-
 static OSStatus
 copy_dav1d_picture(const Dav1dPicture *picture, VTDecodedFrame *frame)
 {
-    if (!picture || !frame || picture->p.w <= 0 || picture->p.h <= 0 || picture->p.layout != DAV1D_PIXEL_LAYOUT_I420)
+    if (picture->p.w <= 0 || picture->p.h <= 0 || (picture->p.layout != DAV1D_PIXEL_LAYOUT_I420 && picture->p.layout != DAV1D_PIXEL_LAYOUT_I400))
         return kVTVideoDecoderUnsupportedDataFormatErr;
-    size_t width = (size_t)picture->p.w, height = (size_t)picture->p.h;
-    size_t chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
-    size_t ySize = width * height, chromaSize = chromaWidth * chromaHeight;
-    uint8_t *data = malloc(ySize + 2 * chromaSize);
-    if (!data)
-        return kVTAllocationFailedErr;
-    if (picture->p.bpc == 8) {
-        for (size_t y = 0; y < height; y++)
-            memcpy(data + y * width, (const uint8_t *)picture->data[0] + y * (size_t)picture->stride[0], width);
-        for (size_t y = 0; y < chromaHeight; y++) {
-            memcpy(data + ySize + y * chromaWidth, (const uint8_t *)picture->data[1] + y * (size_t)picture->stride[1], chromaWidth);
-            memcpy(data + ySize + chromaSize + y * chromaWidth, (const uint8_t *)picture->data[2] + y * (size_t)picture->stride[1], chromaWidth);
-        }
-    } else if (picture->p.bpc == 10) {
-        for (size_t y = 0; y < height; y++) {
-            const uint16_t *src = (const uint16_t *)((const uint8_t *)picture->data[0] + y * (size_t)picture->stride[0]);
-            for (size_t x = 0; x < width; x++) data[y * width + x] = eight_bits(src[x]);
-        }
-        for (size_t y = 0; y < chromaHeight; y++) {
-            const uint16_t *u = (const uint16_t *)((const uint8_t *)picture->data[1] + y * (size_t)picture->stride[1]);
-            const uint16_t *v = (const uint16_t *)((const uint8_t *)picture->data[2] + y * (size_t)picture->stride[1]);
-            for (size_t x = 0; x < chromaWidth; x++) {
-                data[ySize + y * chromaWidth + x] = eight_bits(u[x]);
-                data[ySize + chromaSize + y * chromaWidth + x] = eight_bits(v[x]);
-            }
-        }
-    } else {
-        free(data);
-        return kVTVideoDecoderUnsupportedDataFormatErr;
-    }
-    _VTDecodedFrameFree(frame);
-    frame->width = (int32_t)width;
-    frame->height = (int32_t)height;
-    frame->data = data;
-    frame->size = ySize + 2 * chromaSize;
-    frame->yStride = width;
-    frame->uStride = frame->vStride = chromaWidth;
-    frame->bitsPerComponent = picture->p.bpc;
-    return noErr;
+    Boolean gray = picture->p.layout == DAV1D_PIXEL_LAYOUT_I400;
+    const void *planes[3] = {picture->data[0], gray ? NULL : picture->data[1], gray ? NULL : picture->data[2]};
+    size_t strides[3] = {(size_t)picture->stride[0], (size_t)picture->stride[1], (size_t)picture->stride[1]};
+    return _VTDecodedFrameSet(frame, (size_t)picture->p.w, (size_t)picture->p.h, picture->p.bpc, planes, strides,
+                              picture->seq_hdr && picture->seq_hdr->color_range);
 }
 
 OSStatus

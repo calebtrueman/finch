@@ -77,6 +77,10 @@ struct OpaqueVTDecompressionSession {
     void *multiImageRefCon;
     void *codec;
     Boolean h264HeadersSent;
+    Boolean decoding;           /* there has been a frame, and none that failed since the last whole one */
+    int32_t threadCount;        /* 0: as many as suit the size */
+    OSType poolFormat;
+    int32_t poolWidth, poolHeight;
 };
 
 struct OpaqueVTCompressionSession {
@@ -98,11 +102,14 @@ struct OpaqueVTCompressionSession {
     Boolean inPass;
 };
 
+/* QuickTime's codecExtensionNotFoundErr: a format without its codec's configuration record. */
+enum { kVTCodecExtensionNotFoundErr = -8971 };
+
 /* A multi-image encode by an encoder of single images. */
 enum { kVTMultiImageNotSupportedErr = -12782 };
 
 CFTypeID _VTTypeID(VTKind kind);
-CFTypeRef _VTCreateSession(CFAllocatorRef allocator, VTKind kind, size_t size);
+CFTypeRef _VTCreateSession(CFAllocatorRef allocator, VTKind kind, CMVideoCodecType codecType, size_t size);
 VTSessionBase *_VTGetSession(CFTypeRef object);
 CFDictionaryRef _VTCreateSupportedProperties(VTKind kind, CMVideoCodecType codecType);
 OSStatus _VTSetSessionProperty(VTSessionBase *session, CFStringRef key, CFTypeRef value);
@@ -116,12 +123,15 @@ Boolean _VTIsCFBoolean(CFTypeRef value);
 Boolean _VTIsCFNumber(CFTypeRef value);
 Boolean _VTIsCFString(CFTypeRef value);
 
+/* A picture as a decoder made it: Y', Cb and Cr one after another, in bytes, or above eight bits in
+ * 16-bit words with the value in the low ten. The strides are in bytes. */
 typedef struct {
     int32_t width, height;
     size_t size;
     uint8_t *data;
     size_t yStride, uStride, vStride;
     int bitsPerComponent;
+    Boolean fullRange, monochrome;
 } VTDecodedFrame;
 
 #ifdef __cplusplus
@@ -152,12 +162,25 @@ void _VTDav1dDecoderDestroy(void *codec);
 OSStatus _VTDav1dDecoderDecode(void *codec, const uint8_t *bytes, size_t length, VTDecodedFrame *frame);
 Boolean _VTHEVCDecoderAvailable(void);
 OSStatus _VTHEVCDecoderCreate(CMVideoFormatDescriptionRef format, void **codecOut);
+Boolean _VTHEVCStartsHere(CMVideoFormatDescriptionRef format, const uint8_t *bytes, size_t length);
 void _VTHEVCDecoderDestroy(void *codec);
 OSStatus _VTHEVCDecoderDecode(void *codec, const uint8_t *bytes, size_t length, VTDecodedFrame *frame);
 void _VTDecodedFrameFree(VTDecodedFrame *frame);
+OSStatus _VTDecodedFrameSet(VTDecodedFrame *frame, size_t width, size_t height, int depth, const void *const planes[3], const size_t strides[3],
+                            Boolean fullRange);
 
-OSStatus _VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CMVideoFormatDescriptionRef format, CFDictionaryRef attributes,
-                                              CVPixelBufferRef *bufferOut);
+/* Fills a buffer of the frame's size or another, in any format the planes are written in, and tags its colours. */
+OSStatus _VTFillPixelBuffer(const VTDecodedFrame *frame, CMVideoFormatDescriptionRef format, CVPixelBufferRef buffer);
+
+/* The packed ten-bit formats macOS's decoders give: three samples in a 32-bit word. (CoreVideo has them; no header names them.) */
+enum { VTPixelFormatPacked10Video = 'p420', VTPixelFormatPacked10Full = 'pf20' };
+
+/* What a format's configuration record says of its pictures, and whether Finch's decoders take them. */
+typedef struct { int bits, chroma; Boolean fullRange, monochrome; } VTPictureKind;     /* chroma: as vpcC says it, 1 for 4:2:0 */
+OSStatus _VTPictureKindOfFormat(CMVideoFormatDescriptionRef format, VTPictureKind *kind);
+OSType _VTOutputFormat(CFDictionaryRef attributes, VTPictureKind kind);
+CFTypeRef _VTCopyDecompressionProperty(struct OpaqueVTDecompressionSession *session, CFStringRef key);
+OSStatus _VTDecompressionPropertyChanged(struct OpaqueVTDecompressionSession *session, CFStringRef key, CFTypeRef value);
 
 /* The Y'CbCr matrix an image buffer's or a format's YCbCrMatrix names: its red and blue weights. */
 typedef struct { double red, blue; } VTMatrix;
@@ -165,6 +188,22 @@ VTMatrix _VTMatrixNamed(CFTypeRef name, VTMatrix otherwise);
 /* Fixed-point (16 bits) factors to R'G'B' for luma and chroma of a range. */
 typedef struct { int32_t offset, y, rv, gu, gv, bu; } VTToRGB;
 VTToRGB _VTToRGBMake(VTMatrix matrix, Boolean fullRange);
+
+/* 4:2:0 pictures in ten bits (VTPlanes.c). */
+typedef struct {
+    size_t width, height, chromaWidth, chromaHeight;
+    uint16_t *y, *u, *v;    /* one allocation, rows without padding */
+    Boolean full;
+} VTPlanes;
+Boolean _VTPlanesRead(OSType format);
+Boolean _VTPlanesWrite(OSType format);
+Boolean _VTIsDeepFormat(OSType format);
+Boolean _VTIsFullRangeFormat(OSType format);
+Boolean _VTPlanesAllocate(VTPlanes *planes, size_t width, size_t height, Boolean full);
+void _VTPlanesFree(VTPlanes *planes);
+Boolean _VTPlanesFromBuffer(CVPixelBufferRef locked, VTPlanes *planes);
+void _VTPlanesScale(const VTPlanes *from, CGRect source, VTPlanes *to, CGRect destination);
+Boolean _VTPlanesToBuffer(const VTPlanes *planes, VTMatrix matrix, CVPixelBufferRef locked);
 
 static inline uint8_t
 _VTClampByte(int32_t value)

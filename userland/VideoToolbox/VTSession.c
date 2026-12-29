@@ -62,7 +62,7 @@ _VTTypeID(VTKind kind)
 }
 
 CFTypeRef
-_VTCreateSession(CFAllocatorRef allocator, VTKind kind, size_t size)
+_VTCreateSession(CFAllocatorRef allocator, VTKind kind, CMVideoCodecType codecType, size_t size)
 {
     CFTypeID type = _VTTypeID(kind);
     if (!type || size < sizeof(VTSessionBase))
@@ -79,7 +79,7 @@ _VTCreateSession(CFAllocatorRef allocator, VTKind kind, size_t size)
     }
     session->lockInitialized = true;
     session->properties = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    session->supportedProperties = _VTCreateSupportedProperties(kind, 0);
+    session->supportedProperties = _VTCreateSupportedProperties(kind, codecType);
     if (!session->properties || !session->supportedProperties) {
         CFRelease(object);
         return NULL;
@@ -174,7 +174,6 @@ string_values(const CFStringRef *values, CFIndex count)
 CFDictionaryRef
 _VTCreateSupportedProperties(VTKind kind, CMVideoCodecType codecType)
 {
-    (void)codecType;
     CFMutableDictionaryRef properties = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!properties)
         return NULL;
@@ -195,6 +194,20 @@ _VTCreateSupportedProperties(VTKind kind, CMVideoCodecType codecType)
         add_property(properties, kVTPixelRotationPropertyKey_Rotation, kVTPropertyType_Enumeration, kVTPropertyReadWriteStatus_ReadWrite, true, rotationValues);
         add_property(properties, kVTPixelRotationPropertyKey_FlipHorizontalOrientation, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadWrite, true, NULL);
         add_property(properties, kVTPixelRotationPropertyKey_FlipVerticalOrientation, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadWrite, true, NULL);
+    } else if (kind == VTKindDecompression) {
+        add_property(properties, kVTDecompressionPropertyKey_PixelBufferPool, NULL, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_PixelBufferPoolIsShared, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_OutputPoolRequestedMinimumBufferCount, kVTPropertyType_Number, kVTPropertyReadWriteStatus_ReadWrite, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_NumberOfFramesBeingDecoded, kVTPropertyType_Number, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_MinOutputPresentationTimeStampOfFramesBeingDecoded, NULL, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_MaxOutputPresentationTimeStampOfFramesBeingDecoded, NULL, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_RealTime, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadWrite, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_ThreadCount, kVTPropertyType_Number, kVTPropertyReadWriteStatus_ReadWrite, false, NULL);
+        add_property(properties, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        if (codecType == kCMVideoCodecType_AV1) {
+            add_property(properties, kVTDecompressionPropertyKey_SupportedPixelFormatsOrderedByQuality, NULL, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+            add_property(properties, kVTDecompressionPropertyKey_AllowBitstreamToChangeFrameDimensions, kVTPropertyType_Boolean, kVTPropertyReadWriteStatus_ReadOnly, false, NULL);
+        }
     } else if (kind == VTKindCompression) {
         add_property(properties, kVTCompressionPropertyKey_AverageBitRate, kVTPropertyType_Number, kVTPropertyReadWriteStatus_ReadWrite, true, NULL);
         add_property(properties, kVTCompressionPropertyKey_ExpectedFrameRate, kVTPropertyType_Number, kVTPropertyReadWriteStatus_ReadWrite, true, NULL);
@@ -262,6 +275,13 @@ _VTSetSessionProperty(VTSessionBase *session, CFStringRef key, CFTypeRef value)
             return changed;
         }
     }
+    if (session->kind == VTKindDecompression) {
+        OSStatus changed = _VTDecompressionPropertyChanged((struct OpaqueVTDecompressionSession *)session, key, value);
+        if (changed != noErr) {
+            pthread_mutex_unlock(&session->lock);
+            return changed;
+        }
+    }
     if (value)
         CFDictionarySetValue(session->properties, key, value);
     else
@@ -282,6 +302,8 @@ _VTCopySessionProperty(VTSessionBase *session, CFStringRef key)
     pthread_mutex_unlock(&session->lock);
     if (value)
         return value;
+    if (session->kind == VTKindDecompression)
+        return _VTCopyDecompressionProperty((struct OpaqueVTDecompressionSession *)session, key);
     if (session->kind == VTKindPixelTransfer && CFEqual(key, kVTPixelTransferPropertyKey_ScalingMode))
         return CFRetain(kVTScalingMode_Normal);
     if (session->kind == VTKindPixelRotation && CFEqual(key, kVTPixelRotationPropertyKey_Rotation))
@@ -384,7 +406,8 @@ VTSessionCopyProperty(VTSessionRef sessionRef, CFStringRef key, CFAllocatorRef a
     if (!session || !key || !propertyValueOut)
         return kVTParameterErr;
     CFTypeRef value = _VTCopySessionProperty(session, key);
-    if (!value)
+    /* (a decompression session's that nobody has set: there, and nothing) */
+    if (!value && (session->kind != VTKindDecompression || !CFDictionaryContainsKey(session->supportedProperties, key)))
         return kVTPropertyNotSupportedErr;
     *(CFTypeRef *)propertyValueOut = value;
     return noErr;

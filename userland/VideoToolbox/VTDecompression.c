@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static Boolean
 requires_hardware(CFDictionaryRef specification)
@@ -13,29 +14,152 @@ requires_hardware(CFDictionaryRef specification)
     return value == kCFBooleanTrue;
 }
 
-static CFDictionaryRef
-pixel_buffer_attributes(CFDictionaryRef input, int32_t width, int32_t height)
+static int32_t
+wanted_size(CFDictionaryRef attributes, CFStringRef key, int32_t otherwise)
 {
-    CFMutableDictionaryRef attributes = input ? CFDictionaryCreateMutableCopy(NULL, 0, input) :
-        CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (!attributes)
-        return NULL;
-    CFNumberRef w = CFNumberCreate(NULL, kCFNumberSInt32Type, &width);
-    CFNumberRef h = CFNumberCreate(NULL, kCFNumberSInt32Type, &height);
-    OSType format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-    CFTypeRef existingFormat = CFDictionaryGetValue(attributes, kCVPixelBufferPixelFormatTypeKey);
-    if (existingFormat && CFGetTypeID(existingFormat) == CFNumberGetTypeID())
-        CFNumberGetValue(existingFormat, kCFNumberSInt32Type, &format);
-    CFNumberRef f = CFNumberCreate(NULL, kCFNumberSInt32Type, &format);
-    if (w && h && f) {
-        CFDictionarySetValue(attributes, kCVPixelBufferWidthKey, w);
-        CFDictionarySetValue(attributes, kCVPixelBufferHeightKey, h);
-        CFDictionarySetValue(attributes, kCVPixelBufferPixelFormatTypeKey, f);
+    CFTypeRef value = attributes ? CFDictionaryGetValue(attributes, key) : NULL;
+    int32_t size = 0;
+    return _VTIsCFNumber(value) && CFNumberGetValue(value, kCFNumberSInt32Type, &size) && size > 0 ? size : otherwise;
+}
+
+/* A codec's configuration record in a format description ("vpcC", "av1C"), or NULL. */
+static CFDataRef
+configuration_record(CMVideoFormatDescriptionRef format, CFStringRef name)
+{
+    CFTypeRef atoms = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+    CFTypeRef record = atoms && CFGetTypeID(atoms) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(atoms, name) : NULL;
+    if (record && CFGetTypeID(record) == CFArrayGetTypeID())
+        record = CFArrayGetCount(record) ? CFArrayGetValueAtIndex(record, 0) : NULL;
+    return record && CFGetTypeID(record) == CFDataGetTypeID() ? record : NULL;
+}
+
+/* VP9 and AV1 are decoded in 4:2:0 or, AV1, luma alone, with 8 or 10 bits: what macOS's decoders do. */
+OSStatus
+_VTPictureKindOfFormat(CMVideoFormatDescriptionRef format, VTPictureKind *kind)
+{
+    CMVideoCodecType codec = CMFormatDescriptionGetMediaSubType(format);
+    CFTypeRef bits = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_BitsPerComponent);
+    *kind = (VTPictureKind){.bits = 8, .chroma = 1};
+    kind->fullRange = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_FullRangeVideo) == kCFBooleanTrue;
+    if (codec == kCMVideoCodecType_VP9) {
+        CFDataRef record = configuration_record(format, CFSTR("vpcC"));
+        if (!record || CFDataGetLength(record) < 8)
+            return kVTCodecExtensionNotFoundErr;
+        /* (as on macOS the profile tells whether it's 4:2:0; a record that contradicts it makes a session no sample suits) */
+        uint8_t profile = CFDataGetBytePtr(record)[4], shape = CFDataGetBytePtr(record)[6];
+        kind->bits = shape >> 4;
+        kind->fullRange = shape & 1;
+        kind->chroma = (shape >> 1 & 7) > 1 ? shape >> 1 & 7 : 1;
+        if (profile & 1 || kind->chroma > 3)
+            return kVTVideoDecoderUnsupportedDataFormatErr;
+        if (kind->bits != 8 && kind->bits != 10)
+            return kVTVideoDecoderMalfunctionErr;
+    } else if (codec == kCMVideoCodecType_AV1) {
+        CFDataRef record = configuration_record(format, CFSTR("av1C"));
+        if (!record || CFDataGetLength(record) < 4)
+            return kVTCodecExtensionNotFoundErr;
+        uint8_t profile = CFDataGetBytePtr(record)[1] >> 5, shape = CFDataGetBytePtr(record)[2];
+        kind->bits = shape & 0x40 ? (shape & 0x20 && profile == 2 ? 12 : 10) : 8;
+        kind->monochrome = shape >> 4 & 1;
+        if ((shape & 0x0c) != 0x0c)
+            return kVTVideoDecoderUnsupportedDataFormatErr;
+    } else if (codec == kCMVideoCodecType_HEVC && _VTIsCFNumber(bits))
+        CFNumberGetValue(bits, kCFNumberIntType, &kind->bits);
+    return kind->bits > 10 ? kVTVideoDecoderMalfunctionErr : noErr;
+}
+
+/* The pixel format wanted: the decoder's own unless another is asked for; of several, the decoder's own if it is there. */
+OSType
+_VTOutputFormat(CFDictionaryRef attributes, VTPictureKind kind)
+{
+    Boolean deep = kind.bits > 8;
+    OSType own = kind.monochrome ? (deep ? kCVPixelFormatType_OneComponent10 : kCVPixelFormatType_OneComponent8) :
+                 deep ? (kind.fullRange ? VTPixelFormatPacked10Full : VTPixelFormatPacked10Video) :
+                 kind.fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    CFTypeRef wanted = attributes ? CFDictionaryGetValue(attributes, kCVPixelBufferPixelFormatTypeKey) : NULL;
+    OSType format = own;
+    if (_VTIsCFNumber(wanted))
+        CFNumberGetValue(wanted, kCFNumberSInt32Type, &format);
+    else if (wanted && CFGetTypeID(wanted) == CFArrayGetTypeID()) {
+        OSType best = 0;
+        int most = -1;
+        for (CFIndex i = 0; i < CFArrayGetCount(wanted); i++) {
+            OSType one = 0;
+            CFTypeRef value = CFArrayGetValueAtIndex(wanted, i);
+            if (!_VTIsCFNumber(value) || !CFNumberGetValue(value, kCFNumberSInt32Type, &one) || !_VTPlanesWrite(one))
+                continue;
+            int points = one == own ? 8 : 4 * (_VTIsDeepFormat(one) == deep) + 2 * _VTPlanesRead(one) + (_VTIsFullRangeFormat(one) == kind.fullRange);
+            if (points > most)
+                most = points, best = one;
+        }
+        if (best) format = best;
     }
-    if (w) CFRelease(w);
-    if (h) CFRelease(h);
-    if (f) CFRelease(f);
-    return attributes;
+    return format;
+}
+
+/* The pool for pictures of a kind and size, made anew when that changes. Its buffers are surfaces, as macOS's are. */
+static CVPixelBufferPoolRef
+output_pool(struct OpaqueVTDecompressionSession *session, VTPictureKind kind, int32_t width, int32_t height)
+{
+    CFDictionaryRef wanted = session->outputAttributes;
+    OSType format = _VTOutputFormat(wanted, kind);
+    width = wanted_size(wanted, kCVPixelBufferWidthKey, width);
+    height = wanted_size(wanted, kCVPixelBufferHeightKey, height);
+    if (session->pixelBufferPool && session->poolFormat == format && session->poolWidth == width && session->poolHeight == height)
+        return session->pixelBufferPool;
+    CFMutableDictionaryRef attributes = wanted ? CFDictionaryCreateMutableCopy(NULL, 0, wanted) :
+        CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef w = CFNumberCreate(NULL, kCFNumberSInt32Type, &width), h = CFNumberCreate(NULL, kCFNumberSInt32Type, &height);
+    CFNumberRef f = CFNumberCreate(NULL, kCFNumberSInt32Type, &format);
+    CFDictionaryRef surface = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(attributes, kCVPixelBufferWidthKey, w);
+    CFDictionarySetValue(attributes, kCVPixelBufferHeightKey, h);
+    CFDictionarySetValue(attributes, kCVPixelBufferPixelFormatTypeKey, f);
+    CFDictionaryAddValue(attributes, kCVPixelBufferIOSurfacePropertiesKey, surface);
+    CVPixelBufferPoolRef pool = NULL;
+    if (CVPixelBufferPoolCreate(NULL, NULL, attributes, &pool) != kCVReturnSuccess)
+        pool = NULL;
+    CFRelease(w); CFRelease(h); CFRelease(f); CFRelease(surface); CFRelease(attributes);
+    if (session->pixelBufferPool) CFRelease(session->pixelBufferPool);
+    session->pixelBufferPool = pool;
+    session->poolFormat = format;
+    session->poolWidth = width;
+    session->poolHeight = height;
+    return pool;
+}
+
+/* The decoders of codecs that macOS has only for programs that ask. */
+static _Atomic(uint32_t) registeredDecoders;
+
+static uint32_t
+supplemental_decoder(CMVideoCodecType codecType)
+{
+    return codecType == kCMVideoCodecType_VP9 ? 1 : codecType == VTCodecTypeVP8 ? 2 : 0;
+}
+
+static int
+suitable_threads(struct OpaqueVTDecompressionSession *session)
+{
+    int cores = (int)sysconf(_SC_NPROCESSORS_ONLN), threads = session->width >= 2048 ? 8 : session->width >= 1024 ? 4 : 2;
+    if (session->threadCount > 0)
+        threads = session->threadCount < 16 ? session->threadCount : 16;
+    return threads < cores ? threads : cores > 0 ? cores : 1;
+}
+
+static OSStatus
+create_decoder(struct OpaqueVTDecompressionSession *session)
+{
+    session->h264HeadersSent = false;
+    session->decoding = false;
+    if (session->codecType == kCMVideoCodecType_H264)
+        session->codec = _VTH264DecoderCreate();
+    else if (session->codecType == VTCodecTypeVP8 || session->codecType == kCMVideoCodecType_VP9)
+        session->codec = _VTVpxDecoderCreate(session->codecType, suitable_threads(session));
+    else if (session->codecType == kCMVideoCodecType_AV1)
+        session->codec = _VTDav1dDecoderCreate(suitable_threads(session));
+    else
+        return _VTHEVCDecoderCreate(session->formatDescription, &session->codec);
+    return session->codec ? noErr : kVTCouldNotCreateInstanceErr;
 }
 
 static void
@@ -82,8 +206,17 @@ VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDescriptionR
     CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(formatDescription);
     if (dimensions.width <= 0 || dimensions.height <= 0)
         return kVTParameterErr;
+    uint32_t supplemental = supplemental_decoder(codecType);
+    if (supplemental ? !(atomic_load(&registeredDecoders) & supplemental) :
+        codecType != kCMVideoCodecType_H264 && codecType != kCMVideoCodecType_AV1 &&
+        (codecType != kCMVideoCodecType_HEVC || !_VTHEVCDecoderAvailable()))
+        return kVTCouldNotFindVideoDecoderErr;
+    VTPictureKind kind;
+    OSStatus status = _VTPictureKindOfFormat(formatDescription, &kind);
+    if (status != noErr)
+        return status;
     struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)
-        _VTCreateSession(allocator, VTKindDecompression, sizeof(struct OpaqueVTDecompressionSession));
+        _VTCreateSession(allocator, VTKindDecompression, codecType, sizeof(struct OpaqueVTDecompressionSession));
     if (!session)
         return kVTAllocationFailedErr;
     session->codecType = codecType;
@@ -94,34 +227,13 @@ VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDescriptionR
         session->callback = *outputCallback;
     if (destinationImageBufferAttributes)
         session->outputAttributes = CFRetain(destinationImageBufferAttributes);
-    CFDictionaryRef attributes = pixel_buffer_attributes(destinationImageBufferAttributes, session->width, session->height);
-    if (attributes) {
-        CVReturn result = CVPixelBufferPoolCreate(allocator, NULL, attributes, &session->pixelBufferPool);
-        CFRelease(attributes);
-        if (result != kCVReturnSuccess) {
-            CFRelease(session);
-            return kVTAllocationFailedErr;
-        }
-    }
-    if (codecType == kCMVideoCodecType_H264)
-        session->codec = _VTH264DecoderCreate();
-    else if (codecType == VTCodecTypeVP8 || codecType == kCMVideoCodecType_VP9)
-        session->codec = _VTVpxDecoderCreate(codecType, 1);
-    else if (codecType == kCMVideoCodecType_AV1)
-        session->codec = _VTDav1dDecoderCreate(1);
-    else if (codecType == kCMVideoCodecType_HEVC && _VTHEVCDecoderAvailable()) {
-        OSStatus status = _VTHEVCDecoderCreate(formatDescription, &session->codec);
-        if (status != noErr) {
-            CFRelease(session);
-            return status;
-        }
-    } else {
+    if (!output_pool(session, kind, session->width, session->height))
+        status = kVTAllocationFailedErr;
+    if (status == noErr)
+        status = create_decoder(session);
+    if (status != noErr) {
         CFRelease(session);
-        return kVTCouldNotFindVideoDecoderErr;
-    }
-    if (!session->codec) {
-        CFRelease(session);
-        return kVTCouldNotCreateInstanceErr;
+        return status;
     }
     *sessionOut = session;
     return noErr;
@@ -141,16 +253,39 @@ VTDecompressionSessionInvalidate(VTDecompressionSessionRef sessionRef)
     pthread_mutex_unlock(&base->lock);
 }
 
+static Boolean
+same_extension(CMFormatDescriptionRef a, CMFormatDescriptionRef b, CFStringRef key)
+{
+    CFTypeRef one = CMFormatDescriptionGetExtension(a, key), other = CMFormatDescriptionGetExtension(b, key);
+    return one == other || (one && other && CFEqual(one, other));
+}
+
+/* The same codec, size, depth, range and colours; parameter sets may be others. */
+static Boolean
+accepts_format(struct OpaqueVTDecompressionSession *session, CMVideoFormatDescriptionRef format)
+{
+    CMVideoFormatDescriptionRef own = session->formatDescription;
+    if (format == own)
+        return true;
+    if (CMFormatDescriptionGetMediaType(format) != kCMMediaType_Video || CMFormatDescriptionGetMediaSubType(format) != session->codecType)
+        return false;
+    CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(format);
+    VTPictureKind kind, ownKind;
+    return dimensions.width == session->width && dimensions.height == session->height &&
+        _VTPictureKindOfFormat(format, &kind) == noErr && _VTPictureKindOfFormat(own, &ownKind) == noErr &&
+        kind.bits == ownKind.bits && kind.chroma == ownKind.chroma && kind.fullRange == ownKind.fullRange && kind.monochrome == ownKind.monochrome &&
+        same_extension(format, own, kCMFormatDescriptionExtension_ColorPrimaries) &&
+        same_extension(format, own, kCMFormatDescriptionExtension_TransferFunction) &&
+        same_extension(format, own, kCMFormatDescriptionExtension_YCbCrMatrix);
+}
+
 Boolean
 VTDecompressionSessionCanAcceptFormatDescription(VTDecompressionSessionRef sessionRef, CMVideoFormatDescriptionRef formatDescription)
 {
     VTSessionBase *base = _VTGetSession(sessionRef);
     if (!base || base->kind != VTKindDecompression || !formatDescription)
         return false;
-    struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
-    CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(formatDescription);
-    return !base->invalidated && CMFormatDescriptionGetMediaSubType(formatDescription) == session->codecType &&
-        dimensions.width == session->width && dimensions.height == session->height;
+    return !base->invalidated && accepts_format((struct OpaqueVTDecompressionSession *)base, formatDescription);
 }
 
 /* Whether data is NAL units with a length of so many bytes in front of each. A length can look like
@@ -262,142 +397,151 @@ h264_annex_b(struct OpaqueVTDecompressionSession *session, const uint8_t *source
     return noErr;
 }
 
-static int32_t
-wanted_size(CFDictionaryRef attributes, CFStringRef key, int32_t otherwise)
+static Boolean
+is_said(CFTypeRef value)
 {
-    CFTypeRef value = attributes ? CFDictionaryGetValue(attributes, key) : NULL;
-    int32_t size = 0;
-    return _VTIsCFNumber(value) && CFNumberGetValue(value, kCFNumberSInt32Type, &size) && size > 0 ? size : otherwise;
+    /* (light levels that are all zero say nothing) */
+    if (!value || CFGetTypeID(value) != CFDataGetTypeID())
+        return value != NULL;
+    for (CFIndex i = 0; i < CFDataGetLength(value); i++)
+        if (CFDataGetBytePtr(value)[i]) return true;
+    return false;
 }
 
-/* Colours as the format says; without that by the picture's size, as macOS does: SD is NTSC's or PAL's, the rest 709. */
+/* Colours as the format says; when it says none, by the picture's size, as macOS does: SD is NTSC's or PAL's, the rest 709.
+ * The picture's shape, sites of chroma and what it was mastered for go along. */
 static void
-tag_colors(CVPixelBufferRef buffer, CMVideoFormatDescriptionRef format, int32_t width, int32_t height, VTMatrix *matrixOut)
+tag_picture(CVPixelBufferRef buffer, CMVideoFormatDescriptionRef format, int32_t width, int32_t height, VTMatrix *matrixOut)
 {
-    CFStringRef primaries = NULL, transfer = NULL, matrix = NULL;
-    if (format) {
-        primaries = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_ColorPrimaries);
-        transfer = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_TransferFunction);
-        matrix = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_YCbCrMatrix);
+    const CFStringRef kept[] = {
+        kCMFormatDescriptionExtension_FieldCount, kCMFormatDescriptionExtension_FieldDetail, kCMFormatDescriptionExtension_PixelAspectRatio,
+        kCMFormatDescriptionExtension_CleanAperture, kCMFormatDescriptionExtension_ChromaLocationTopField,
+        kCMFormatDescriptionExtension_ChromaLocationBottomField, kCMFormatDescriptionExtension_GammaLevel,
+        kCMFormatDescriptionExtension_MasteringDisplayColorVolume, kCMFormatDescriptionExtension_ContentLightLevelInfo,
+        kCMFormatDescriptionExtension_AmbientViewingEnvironment,
+    };
+    CFStringRef primaries = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_ColorPrimaries);
+    CFStringRef transfer = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_TransferFunction);
+    CFStringRef matrix = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_YCbCrMatrix);
+    Boolean none = !primaries && !transfer && !matrix;
+    Boolean hd = (primaries && CFEqual(primaries, kCVImageBufferColorPrimaries_ITU_R_709_2)) || (matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2));
+    if (none || (hd && (!primaries || !transfer || !matrix))) {
+        Boolean ntsc = !hd && width <= 704 && height <= 486, pal = !hd && !ntsc && width <= 704 && height <= 576;
+        if (!primaries) primaries = ntsc ? kCVImageBufferColorPrimaries_SMPTE_C : pal ? kCVImageBufferColorPrimaries_EBU_3213 : kCVImageBufferColorPrimaries_ITU_R_709_2;
+        if (!transfer) transfer = kCVImageBufferTransferFunction_ITU_R_709_2;
+        if (!matrix) matrix = ntsc || pal ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2;
+        CVBufferSetAttachment(buffer, CFSTR("ColorInfoGuessedBy"), CFSTR("VideoToolbox"), kCVAttachmentMode_ShouldPropagate);
     }
-    Boolean ntsc = width <= 704 && height <= 486, pal = !ntsc && width <= 704 && height <= 576;
-    if (!primaries) primaries = ntsc ? kCVImageBufferColorPrimaries_SMPTE_C : pal ? kCVImageBufferColorPrimaries_EBU_3213 : kCVImageBufferColorPrimaries_ITU_R_709_2;
-    if (!transfer) transfer = kCVImageBufferTransferFunction_ITU_R_709_2;
-    if (!matrix) matrix = ntsc || pal ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2;
-    if (buffer) {
-        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, primaries, kCVAttachmentMode_ShouldPropagate);
-        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, transfer, kCVAttachmentMode_ShouldPropagate);
-        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, matrix, kCVAttachmentMode_ShouldPropagate);
-        CFTypeRef location = format ? CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_ChromaLocationTopField) : NULL;
-        if (location) CVBufferSetAttachment(buffer, kCVImageBufferChromaLocationTopFieldKey, location, kCVAttachmentMode_ShouldPropagate);
+    if (primaries) CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, primaries, kCVAttachmentMode_ShouldPropagate);
+    if (transfer) CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, transfer, kCVAttachmentMode_ShouldPropagate);
+    if (matrix) CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, matrix, kCVAttachmentMode_ShouldPropagate);
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        CFTypeRef value = CMFormatDescriptionGetExtension(format, kept[i]);
+        if (is_said(value)) CVBufferSetAttachment(buffer, kept[i], value, kCVAttachmentMode_ShouldPropagate);
     }
+    OSType pixels = CVPixelBufferGetPixelFormatType(buffer);
+    if (pixels == kCVPixelFormatType_32BGRA || pixels == kCVPixelFormatType_32ARGB || pixels == kCVPixelFormatType_32RGBA)
+        CVBufferSetAttachment(buffer, kCVImageBufferAlphaChannelIsOpaque, kCFBooleanTrue, kCVAttachmentMode_ShouldPropagate);
     *matrixOut = _VTMatrixNamed(matrix, _VTMatrixNamed(kCVImageBufferYCbCrMatrix_ITU_R_709_2, (VTMatrix){0}));
 }
 
-static CFDictionaryRef
-without_size(CFDictionaryRef attributes)
+/* Eight bits to eight bits of the same range, or to R'G'B': no need to go through ten. */
+static Boolean
+fill_directly(const VTDecodedFrame *frame, VTMatrix matrix, CVPixelBufferRef buffer)
 {
-    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(NULL, 0, attributes);
-    if (copy) {
-        CFDictionaryRemoveValue(copy, kCVPixelBufferWidthKey);
-        CFDictionaryRemoveValue(copy, kCVPixelBufferHeightKey);
-    }
-    return copy;
-}
-
-OSStatus
-_VTCreatePixelBufferFromDecodedFrame(VTDecodedFrame *frame, CMVideoFormatDescriptionRef formatDescription, CFDictionaryRef inputAttributes,
-                                     CVPixelBufferRef *bufferOut)
-{
-    /* A session that was asked for another size scales. */
-    int32_t wantWidth = wanted_size(inputAttributes, kCVPixelBufferWidthKey, frame ? frame->width : 0);
-    int32_t wantHeight = wanted_size(inputAttributes, kCVPixelBufferHeightKey, frame ? frame->height : 0);
-    if (frame && bufferOut && (wantWidth != frame->width || wantHeight != frame->height)) {
-        *bufferOut = NULL;
-        CFDictionaryRef attributes = without_size(inputAttributes);
-        CVPixelBufferRef whole = NULL, scaled = NULL;
-        VTPixelTransferSessionRef transfer = NULL;
-        OSStatus status = attributes ? _VTCreatePixelBufferFromDecodedFrame(frame, formatDescription, attributes, &whole) : kVTAllocationFailedErr;
-        if (status == noErr && CVPixelBufferCreate(NULL, (size_t)wantWidth, (size_t)wantHeight, CVPixelBufferGetPixelFormatType(whole),
-                                                   attributes, &scaled) != kCVReturnSuccess)
-            status = kVTAllocationFailedErr;
-        if (status == noErr) status = VTPixelTransferSessionCreate(NULL, &transfer);
-        if (status == noErr) status = VTPixelTransferSessionTransferImage(transfer, whole, scaled);
-        if (transfer) CFRelease(transfer);
-        if (attributes) CFRelease(attributes);
-        if (whole) CFRelease(whole);
-        if (status == noErr) *bufferOut = scaled;
-        else if (scaled) CFRelease(scaled);
-        return status;
-    }
-    if (!frame || !frame->data || !frame->width || !frame->height || !bufferOut)
-        return kVTVideoDecoderBadDataErr;
-    *bufferOut = NULL;
-    OSType format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-    CFTypeRef value = inputAttributes ? CFDictionaryGetValue(inputAttributes, kCVPixelBufferPixelFormatTypeKey) : NULL;
-    if (value && CFGetTypeID(value) == CFNumberGetTypeID())
-        CFNumberGetValue(value, kCFNumberSInt32Type, &format);
-    if (format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange && format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange &&
-        format != kCVPixelFormatType_420YpCbCr8Planar && format != kCVPixelFormatType_32BGRA &&
-        format != kCVPixelFormatType_32ARGB && format != kCVPixelFormatType_32RGBA)
-        return kVTVideoDecoderUnsupportedDataFormatErr;
-    CVPixelBufferRef buffer = NULL;
-    CVReturn result = CVPixelBufferCreate(NULL, (size_t)frame->width, (size_t)frame->height, format, inputAttributes, &buffer);
-    if (result != kCVReturnSuccess || !buffer)
-        return kVTAllocationFailedErr;
-    if (CVPixelBufferLockBaseAddress(buffer, 0) != kCVReturnSuccess) {
-        CFRelease(buffer);
-        return kVTVideoDecoderMalfunctionErr;
-    }
-    VTMatrix matrix;
-    tag_colors(buffer, formatDescription, frame->width, frame->height, &matrix);
-    VTToRGB toRGB = _VTToRGBMake(matrix, formatDescription &&
-        CMFormatDescriptionGetExtension(formatDescription, kCMFormatDescriptionExtension_FullRangeVideo) == kCFBooleanTrue);
-    size_t width = (size_t)frame->width, height = (size_t)frame->height;
-    size_t chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
-    size_t ySize = frame->yStride * height, chromaSize = frame->uStride * chromaHeight;
-    if (format == kCVPixelFormatType_420YpCbCr8Planar) {
-        if (CVPixelBufferGetPlaneCount(buffer) < 3) result = kCVReturnInvalidPixelFormat;
-        else {
-            for (size_t y = 0; y < height; y++) memcpy((uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 0) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 0), frame->data + y * frame->yStride, width);
-            for (size_t y = 0; y < chromaHeight; y++) {
-                memcpy((uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 1) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 1), frame->data + ySize + y * frame->uStride, chromaWidth);
-                memcpy((uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 2) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 2), frame->data + ySize + chromaSize + y * frame->vStride, chromaWidth);
-            }
-        }
-    } else if (format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
-        if (CVPixelBufferGetPlaneCount(buffer) < 2) result = kCVReturnInvalidPixelFormat;
-        else {
-            for (size_t y = 0; y < height; y++) memcpy((uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 0) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 0), frame->data + y * frame->yStride, width);
-            for (size_t y = 0; y < chromaHeight; y++) {
-                uint8_t *uv = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 1) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 1);
-                for (size_t x = 0; x < chromaWidth; x++) {
-                    uv[2 * x] = frame->data[ySize + y * frame->uStride + x];
-                    uv[2 * x + 1] = frame->data[ySize + chromaSize + y * frame->vStride + x];
-                }
-            }
-        }
-    } else {
+    OSType format = CVPixelBufferGetPixelFormatType(buffer);
+    Boolean rgb = format == kCVPixelFormatType_32BGRA || format == kCVPixelFormatType_32ARGB || format == kCVPixelFormatType_32RGBA;
+    if (frame->bitsPerComponent != 8 || _VTIsDeepFormat(format) || (!rgb && format != kCVPixelFormatType_OneComponent8 &&
+                                                                    _VTIsFullRangeFormat(format) != frame->fullRange))
+        return false;
+    size_t width = (size_t)frame->width, height = (size_t)frame->height, chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
+    const uint8_t *luma = frame->data, *cb = luma + frame->yStride * height, *cr = cb + frame->uStride * chromaHeight;
+    if (rgb) {
+        VTToRGB toRGB = _VTToRGBMake(matrix, frame->fullRange);
         uint8_t *base = CVPixelBufferGetBaseAddress(buffer);
         size_t rowBytes = CVPixelBufferGetBytesPerRow(buffer);
-        if (!base) result = kCVReturnInvalidArgument;
-        else for (size_t y = 0; y < height; y++) for (size_t x = 0; x < width; x++) {
-            uint8_t r, g, b;
-            _VTConvertToRGB(&toRGB, frame->data[y * frame->yStride + x], frame->data[ySize + (y / 2) * frame->uStride + x / 2],
-                            frame->data[ySize + chromaSize + (y / 2) * frame->vStride + x / 2], &r, &g, &b);
-            uint8_t *pixel = base + y * rowBytes + 4 * x;
+        for (size_t y = 0; base && y < height; y++) for (size_t x = 0; x < width; x++) {
+            uint8_t r, g, b, *pixel = base + y * rowBytes + 4 * x;
+            _VTConvertToRGB(&toRGB, luma[y * frame->yStride + x], cb[(y / 2) * frame->uStride + x / 2], cr[(y / 2) * frame->vStride + x / 2], &r, &g, &b);
             if (format == kCVPixelFormatType_32BGRA) { pixel[0] = b; pixel[1] = g; pixel[2] = r; pixel[3] = 255; }
             else if (format == kCVPixelFormatType_32ARGB) { pixel[0] = 255; pixel[1] = r; pixel[2] = g; pixel[3] = b; }
             else { pixel[0] = r; pixel[1] = g; pixel[2] = b; pixel[3] = 255; }
         }
+        return base != NULL;
     }
-    CVPixelBufferUnlockBaseAddress(buffer, 0);
-    if (result != kCVReturnSuccess) {
-        CFRelease(buffer);
+    Boolean gray = format == kCVPixelFormatType_OneComponent8;
+    uint8_t *to = gray ? CVPixelBufferGetBaseAddress(buffer) : CVPixelBufferGetBaseAddressOfPlane(buffer, 0);
+    size_t stride = gray ? CVPixelBufferGetBytesPerRow(buffer) : CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+    if (!to) return false;
+    for (size_t y = 0; y < height; y++) memcpy(to + y * stride, luma + y * frame->yStride, width);
+    if (gray) return true;
+    Boolean planar = CVPixelBufferGetPlaneCount(buffer) == 3;
+    for (size_t y = 0; y < chromaHeight; y++) {
+        const uint8_t *u = cb + y * frame->uStride, *v = cr + y * frame->vStride;
+        uint8_t *uv = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 1) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 1);
+        if (planar) {
+            memcpy(uv, u, chromaWidth);
+            memcpy((uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buffer, 2) + y * CVPixelBufferGetBytesPerRowOfPlane(buffer, 2), v, chromaWidth);
+        } else for (size_t x = 0; x < chromaWidth; x++) {
+            uv[2 * x] = u[x];
+            uv[2 * x + 1] = v[x];
+        }
+    }
+    return true;
+}
+
+static Boolean
+fill_through_planes(const VTDecodedFrame *frame, VTMatrix matrix, CVPixelBufferRef buffer)
+{
+    VTPlanes planes, scaled;
+    size_t width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer);
+    if (!_VTPlanesAllocate(&planes, (size_t)frame->width, (size_t)frame->height, frame->fullRange))
+        return false;
+    size_t samples = planes.width * planes.height + 2 * planes.chromaWidth * planes.chromaHeight;
+    if (frame->bitsPerComponent > 8)
+        memcpy(planes.y, frame->data, samples * sizeof(uint16_t));
+    else for (size_t i = 0; i < samples; i++)
+        planes.y[i] = (uint16_t)(frame->fullRange ? (frame->data[i] * 1023 + 127) / 255 : frame->data[i] << 2);
+    Boolean same = width == planes.width && height == planes.height, good = true;
+    if (!same && (good = _VTPlanesAllocate(&scaled, width, height, planes.full))) {
+        _VTPlanesScale(&planes, CGRectMake(0, 0, frame->width, frame->height), &scaled, CGRectMake(0, 0, width, height));
+        _VTPlanesFree(&planes);
+        planes = scaled;
+    }
+    good = good && _VTPlanesToBuffer(&planes, matrix, buffer);
+    _VTPlanesFree(&planes);
+    return good;
+}
+
+OSStatus
+_VTFillPixelBuffer(const VTDecodedFrame *frame, CMVideoFormatDescriptionRef formatDescription, CVPixelBufferRef buffer)
+{
+    if (!frame->data || !_VTPlanesWrite(CVPixelBufferGetPixelFormatType(buffer)))
+        return kVTPixelTransferNotSupportedErr;
+    if (CVPixelBufferLockBaseAddress(buffer, 0) != kCVReturnSuccess)
         return kVTVideoDecoderMalfunctionErr;
-    }
-    *bufferOut = buffer;
-    return noErr;
+    VTMatrix matrix;
+    CVBufferRemoveAllAttachments(buffer);
+    tag_picture(buffer, formatDescription, frame->width, frame->height, &matrix);
+    Boolean same = CVPixelBufferGetWidth(buffer) == (size_t)frame->width && CVPixelBufferGetHeight(buffer) == (size_t)frame->height;
+    Boolean good = (same && fill_directly(frame, matrix, buffer)) || fill_through_planes(frame, matrix, buffer);
+    CVPixelBufferUnlockBaseAddress(buffer, 0);
+    return good ? noErr : kVTVideoDecoderMalfunctionErr;
+}
+
+static OSStatus
+create_output(struct OpaqueVTDecompressionSession *session, const VTDecodedFrame *frame, CVPixelBufferRef *bufferOut)
+{
+    *bufferOut = NULL;
+    VTPictureKind kind = {.bits = frame->bitsPerComponent, .fullRange = frame->fullRange, .monochrome = frame->monochrome};
+    CVPixelBufferPoolRef pool = output_pool(session, kind, frame->width, frame->height);
+    CVPixelBufferRef buffer = NULL;
+    if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buffer) != kCVReturnSuccess || !buffer)
+        return kVTAllocationFailedErr;
+    OSStatus status = _VTFillPixelBuffer(frame, session->formatDescription, buffer);
+    if (status == noErr) *bufferOut = buffer;
+    else CFRelease(buffer);
+    return status;
 }
 
 /* A decoded frame, or why there is none, to the frame's handler or the session's callback. */
@@ -435,6 +579,26 @@ decode_frame(VTDecompressionSessionRef sessionRef, CMSampleBufferRef sampleBuffe
         pthread_mutex_unlock(&base->lock);
         return kVTInvalidSessionErr;
     }
+    CMVideoFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sampleBuffer);
+    if (format && format != session->formatDescription) {
+        if (!accepts_format(session, format)) {
+            pthread_mutex_unlock(&base->lock);
+            return kVTFormatDescriptionChangeNotSupportedErr;
+        }
+        if (!CFEqual(format, session->formatDescription)) {
+            CFRelease(session->formatDescription);
+            session->formatDescription = CFRetain(format);
+            session->h264HeadersSent = false;
+            if (session->codecType == kCMVideoCodecType_HEVC) {
+                destroy_decoder(session);
+                OSStatus created = create_decoder(session);
+                if (created != noErr) {
+                    pthread_mutex_unlock(&base->lock);
+                    return created;
+                }
+            }
+        }
+    }
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sampleBuffer);
     size_t length = block ? CMBlockBufferGetDataLength(block) : 0;
     if (!length || !CMSampleBufferDataIsReady(sampleBuffer)) {
@@ -456,49 +620,43 @@ decode_frame(VTDecompressionSessionRef sessionRef, CMSampleBufferRef sampleBuffe
     }
     uint8_t *annexB = NULL;
     size_t inputLength = length;
+    VTDecodedFrame frame = {0};
+    status = noErr;
     if (session->codecType == kCMVideoCodecType_H264) {
         status = h264_annex_b(session, bytes, length, &annexB, &inputLength);
-        if (status != noErr) {
-            free(copied); pthread_mutex_unlock(&base->lock); return status;
-        }
-        bytes = annexB;
-    }
-    VTDecodedFrame frame = {0};
-    if (session->codecType == kCMVideoCodecType_H264)
-        status = _VTH264DecoderDecode(session->codec, bytes, inputLength, &frame);
-    else if (session->codecType == VTCodecTypeVP8 || session->codecType == kCMVideoCodecType_VP9)
-        status = _VTVpxDecoderDecode(session->codec, bytes, inputLength, &frame);
+        if (status == noErr)
+            status = _VTH264DecoderDecode(session->codec, annexB, inputLength, &frame);
+        if (status == noErr)
+            session->h264HeadersSent = true;
+        frame.fullRange = CMFormatDescriptionGetExtension(session->formatDescription, kCMFormatDescriptionExtension_FullRangeVideo) == kCFBooleanTrue;
+    } else if (session->codecType == VTCodecTypeVP8 || session->codecType == kCMVideoCodecType_VP9)
+        status = _VTVpxDecoderDecode(session->codec, bytes, length, &frame);
     else if (session->codecType == kCMVideoCodecType_HEVC)
-        status = _VTHEVCDecoderDecode(session->codec, bytes, inputLength, &frame);
+        status = !session->decoding && !_VTHEVCStartsHere(session->formatDescription, bytes, length) ? kVTVideoDecoderBadDataErr :
+                                                                                                        _VTHEVCDecoderDecode(session->codec, bytes, length, &frame);
     else
-        status = _VTDav1dDecoderDecode(session->codec, bytes, inputLength, &frame);
-    if (session->codecType == kCMVideoCodecType_H264 && status == noErr)
-        session->h264HeadersSent = true;
+        status = _VTDav1dDecoderDecode(session->codec, bytes, length, &frame);
     free(annexB); free(copied);
-    pthread_mutex_unlock(&base->lock);
-    if (status != noErr) {
-        _VTDecodedFrameFree(&frame);
-        return status;
-    }
-    if (frame.data && (frame.width != session->width || frame.height != session->height)) {
-        _VTDecodedFrameFree(&frame);
-        return kVTVideoDecoderUnsupportedDataFormatErr;
-    }
-    if ((decodeFlags & kVTDecodeFrame_DoNotOutputFrame) || !frame.data) {
-        deliver(session, sourceFrameRefCon, handler, noErr, 0, NULL, sampleBuffer);
-        _VTDecodedFrameFree(&frame);
-        return noErr;
+    /* (AV1's pictures may change size on the way, the others' not) */
+    if (status == noErr && frame.data && session->codecType != kCMVideoCodecType_AV1 &&
+        (frame.width != session->width || frame.height != session->height))
+        status = kVTVideoDecoderBadDataErr;
+    if (status == noErr && !frame.data && !session->decoding)
+        status = kVTVideoDecoderBadDataErr;
+    if (status == noErr && frame.data)
+        session->decoding = true;
+    else if (status != noErr) {
+        /* What follows a damaged frame can't be decoded before the next key frame. */
+        destroy_decoder(session);
+        create_decoder(session);
     }
     CVPixelBufferRef output = NULL;
-    status = _VTCreatePixelBufferFromDecodedFrame(&frame, session->formatDescription, session->outputAttributes, &output);
+    if (status == noErr && frame.data && !(decodeFlags & kVTDecodeFrame_DoNotOutputFrame))
+        status = create_output(session, &frame, &output);
+    pthread_mutex_unlock(&base->lock);
     _VTDecodedFrameFree(&frame);
-    if (status != noErr) {
-        deliver(session, sourceFrameRefCon, handler, status, 0, NULL, sampleBuffer);
-        return noErr;
-    }
-    if (infoFlagsOut) *infoFlagsOut = kVTDecodeInfo_ImageBufferModifiable;
-    deliver(session, sourceFrameRefCon, handler, noErr, kVTDecodeInfo_ImageBufferModifiable, output, sampleBuffer);
-    CFRelease(output);
+    deliver(session, sourceFrameRefCon, handler, status, 0, output, sampleBuffer);
+    if (output) CFRelease(output);
     return noErr;
 }
 
@@ -573,20 +731,92 @@ VTDecompressionSessionCopyBlackPixelBuffer(VTDecompressionSessionRef sessionRef,
     struct OpaqueVTDecompressionSession *session = (struct OpaqueVTDecompressionSession *)base;
     if (base->invalidated)
         return kVTInvalidSessionErr;
-    size_t chroma = ((size_t)session->width + 1) / 2 * (((size_t)session->height + 1) / 2);
-    size_t luma = (size_t)session->width * (size_t)session->height;
-    VTDecodedFrame black = {.width = session->width, .height = session->height, .size = luma + 2 * chroma};
-    black.yStride = (size_t)session->width;
-    black.uStride = black.vStride = ((size_t)session->width + 1) / 2;
-    black.bitsPerComponent = 8;
-    black.data = malloc(black.size);
-    if (!black.data)
+    VTPictureKind kind;
+    OSStatus status = _VTPictureKindOfFormat(session->formatDescription, &kind);
+    if (status != noErr)
+        return status;
+    size_t luma = (size_t)session->width * (size_t)session->height, chromaWidth = ((size_t)session->width + 1) / 2;
+    size_t chroma = chromaWidth * (((size_t)session->height + 1) / 2);
+    VTDecodedFrame black = {.width = session->width, .height = session->height, .size = luma + 2 * chroma, .yStride = (size_t)session->width,
+                            .uStride = chromaWidth, .vStride = chromaWidth, .bitsPerComponent = 8, .fullRange = kind.fullRange,
+                            .monochrome = kind.monochrome};
+    if (!(black.data = malloc(black.size)))
         return kVTAllocationFailedErr;
-    memset(black.data, 16, luma);
+    memset(black.data, kind.fullRange ? 0 : 16, luma);
     memset(black.data + luma, 128, 2 * chroma);
-    OSStatus status = _VTCreatePixelBufferFromDecodedFrame(&black, session->formatDescription, session->outputAttributes, pixelBufferOut);
+    pthread_mutex_lock(&base->lock);
+    CVPixelBufferPoolRef pool = output_pool(session, kind, session->width, session->height);
+    status = pool && CVPixelBufferPoolCreatePixelBuffer(NULL, pool, pixelBufferOut) == kCVReturnSuccess ? noErr : kVTAllocationFailedErr;
+    pthread_mutex_unlock(&base->lock);
+    if (status == noErr && (status = _VTFillPixelBuffer(&black, session->formatDescription, *pixelBufferOut)) != noErr) {
+        CFRelease(*pixelBufferOut);
+        *pixelBufferOut = NULL;
+    }
     _VTDecodedFrameFree(&black);
     return status;
+}
+
+/* --- properties --- */
+
+static CFTypeRef
+copy_time(CMTime time)
+{
+    return CMTimeCopyAsDictionary(time, NULL);
+}
+
+/* (Frames are decoded as they come in, so none is ever on the way when these are asked.) */
+CFTypeRef
+_VTCopyDecompressionProperty(struct OpaqueVTDecompressionSession *session, CFStringRef key)
+{
+    int32_t none = 0;
+    if (CFEqual(key, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder))
+        return CFRetain(kCFBooleanFalse);
+    if (CFEqual(key, kVTDecompressionPropertyKey_RealTime) || CFEqual(key, kVTDecompressionPropertyKey_AllowBitstreamToChangeFrameDimensions))
+        return CFRetain(kCFBooleanTrue);
+    if (CFEqual(key, kVTDecompressionPropertyKey_PixelBufferPoolIsShared))
+        return CFRetain(kCFBooleanFalse);
+    if (CFEqual(key, kVTDecompressionPropertyKey_NumberOfFramesBeingDecoded))
+        return CFNumberCreate(NULL, kCFNumberSInt32Type, &none);
+    if (CFEqual(key, kVTDecompressionPropertyKey_ThreadCount))
+        return CFNumberCreate(NULL, kCFNumberSInt32Type, &session->threadCount);
+    if (CFEqual(key, kVTDecompressionPropertyKey_MinOutputPresentationTimeStampOfFramesBeingDecoded))
+        return copy_time(kCMTimeInvalid);
+    if (CFEqual(key, kVTDecompressionPropertyKey_MaxOutputPresentationTimeStampOfFramesBeingDecoded))
+        return copy_time(kCMTimeNegativeInfinity);
+    if (CFEqual(key, kVTDecompressionPropertyKey_PixelBufferPool)) {
+        pthread_mutex_lock(&session->session.lock);
+        CFTypeRef pool = session->pixelBufferPool ? CFRetain(session->pixelBufferPool) : NULL;
+        pthread_mutex_unlock(&session->session.lock);
+        return pool;
+    }
+    if (CFEqual(key, kVTDecompressionPropertyKey_SupportedPixelFormatsOrderedByQuality)) {
+        VTPictureKind kind;
+        if (_VTPictureKindOfFormat(session->formatDescription, &kind) != noErr)
+            return NULL;
+        OSType format = kind.bits > 8 && !kind.monochrome ? (kind.fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) :
+                        _VTOutputFormat(NULL, kind);
+        CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, &format);
+        CFArrayRef formats = CFArrayCreate(NULL, (const void **)&number, 1, &kCFTypeArrayCallBacks);
+        CFRelease(number);
+        return formats;
+    }
+    return NULL;
+}
+
+/* (with the session's lock) */
+OSStatus
+_VTDecompressionPropertyChanged(struct OpaqueVTDecompressionSession *session, CFStringRef key, CFTypeRef value)
+{
+    if (!CFEqual(key, kVTDecompressionPropertyKey_ThreadCount))
+        return noErr;
+    int32_t count = 0;
+    if (value && (!CFNumberGetValue(value, kCFNumberSInt32Type, &count) || count < 0))
+        return kVTPropertyNotSupportedErr;
+    session->threadCount = count;
+    if (session->decoding || !session->codec)
+        return noErr;   /* (from the next key frame after an error; otherwise as it is) */
+    destroy_decoder(session);
+    return create_decoder(session);
 }
 
 OSStatus
@@ -618,8 +848,7 @@ VTIsStereoMVHEVCDecodeSupported(void)
 void
 VTRegisterSupplementalVideoDecoderIfAvailable(CMVideoCodecType codecType)
 {
-    (void)codecType;
-    /* Finch has no downloadable or extension-provided decoders to register. */
+    atomic_fetch_or(&registeredDecoders, supplemental_decoder(codecType));
 }
 
 OSStatus

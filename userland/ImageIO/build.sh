@@ -38,7 +38,7 @@ if [[ ! -f "${DAV1D_OBJ}/src/libdav1d.a" ]]; then
     log "building dav1d as a static library"
     rm -rf "${DAV1D_OBJ}"
     CC="${CC}" CFLAGS="-arch arm64e -isysroot ${SDKROOT} -mmacosx-version-min=26.0 -fvisibility=hidden" \
-        meson setup "${DAV1D_OBJ}" "${DAV1D}" --buildtype=release --default-library=static -Denable_asm=false \
+        meson setup "${DAV1D_OBJ}" "${DAV1D}" --buildtype=release --default-library=static -Denable_asm=true \
         -Denable_tools=false -Denable_examples=false -Denable_tests=false -Dbitdepths=8,16 -Dlogging=false
     meson compile -C "${DAV1D_OBJ}" -j "${FINCH_BUILD_JOBS:-3}"
 fi
