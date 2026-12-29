@@ -3159,6 +3159,10 @@ $(OUT)/metal-dynamic-test-lib.metallib: metal-dynamic-test-lib.metal
 	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -dynamiclib -install_name @loader_path/lib.metallib -o $@ $<
 $(OUT)/metal-dynamic-test-use.metallib: metal-dynamic-test-use.metal $(OUT)/metal-dynamic-test-lib.metallib
 	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -o $@ $^
+all: $(OUT)/finch-metal-conversions-test
+$(OUT)/finch-metal-conversions-test: metal-conversions-test.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-pointers-test
 $(OUT)/finch-metal-pointers-test: metal-pointers-test.m metal-device.h
 	@mkdir -p $(OUT)

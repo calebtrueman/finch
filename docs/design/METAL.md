@@ -500,6 +500,7 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `metal-functions-test`: pointers to functions, from source and from Metal's tools: handles, tables as arguments, in argument buffers, by their id and passed on, functions that differ by thread,
   that call others, are specialized or added later; calls by name; both stages of a drawing; what's said when one is missing or there twice; constants in descriptors.
 - `metal-pointers-test` (Finch only): nulls, wrong types and places, calls from too deep, too many functions, a sampler from the source as an argument.
+- `metal-conversions-test`: what bools and numbers become as vectors, packed vectors and matrices, arithmetic with vectors of bools, and samplers made with nothing said.
 - `metal-dynamic-test`: dynamic libraries from source and from Metal's tools, linked, preloaded, saved, loaded and found by their install names; what's called when several have a name;
   structures, matrices, textures, samplers and pointers as arguments across them; the errors when one isn't there.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.

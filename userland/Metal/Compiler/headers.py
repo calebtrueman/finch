@@ -491,7 +491,7 @@ struct __sampler_state {
 // Either where a sampler of the program's caller is, or the word that says what one made here does.
 struct sampler {
     ulong __v;
-    sampler() thread = default;
+    constexpr METAL_INTERNAL sampler() thread : __v(0) { __sampler_state s; __v = s.word(); }
     template <typename... A, typename = enable_if_t<(sizeof...(A) > 0) && !(is_same<A, sampler>::value || ...)>> constexpr sampler(A... a) thread : __v(0) { __sampler_state s; (s.set(a), ...); __v = s.word(); }
 };
 constant __sampler_t *__sampler_of(ulong v) __AIR("finch.sampler") __PURE;

@@ -11,7 +11,7 @@ index 1bcec212..674347cd 100644
  LANGOPT(HLSLStrictAvailability, 1, 0,
          "Strict availability diagnostic mode for HLSL built-in functions.")
 diff --git a/clang/include/clang/Basic/TokenKinds.def b/clang/include/clang/Basic/TokenKinds.def
-index 8902a20b..a1248d21 100644
+index 8902a20b..bf86834f 100644
 --- a/clang/include/clang/Basic/TokenKinds.def
 +++ b/clang/include/clang/Basic/TokenKinds.def
 @@ -294,6 +294,7 @@ PUNCTUATOR(greatergreatergreater, ">>>")
@@ -22,7 +22,7 @@ index 8902a20b..a1248d21 100644
  //
  KEYWORD(auto                        , KEYALL)
  KEYWORD(break                       , KEYALL)
-@@ -629,6 +630,17 @@ ALIAS("generic", __generic          , KEYOPENCLC | KEYOPENCLCXX)
+@@ -629,6 +630,19 @@ ALIAS("generic", __generic          , KEYOPENCLC | KEYOPENCLCXX)
  // OpenCL function qualifiers
  KEYWORD(__kernel                    , KEYOPENCLC | KEYOPENCLCXX)
  ALIAS("kernel", __kernel            , KEYOPENCLC | KEYOPENCLCXX)
@@ -36,16 +36,18 @@ index 8902a20b..a1248d21 100644
 +KEYWORD(fragment                    , KEYMETAL)
 +KEYWORD(kernel                      , KEYMETAL)
 +KEYWORD(__coherent                  , KEYMETAL)
++KEYWORD(__object_data               , KEYMETAL)
++KEYWORD(__ray_data                  , KEYMETAL)
 +ALIAS("bfloat", __bf16              , KEYMETAL)
  // OpenCL access qualifiers
  KEYWORD(__read_only                 , KEYOPENCLC | KEYOPENCLCXX)
  KEYWORD(__write_only                , KEYOPENCLC | KEYOPENCLCXX)
 diff --git a/clang/include/clang/Parse/MetalAttributes.def b/clang/include/clang/Parse/MetalAttributes.def
 new file mode 100644
-index 00000000..235944db
+index 00000000..b5e86eac
 --- /dev/null
 +++ b/clang/include/clang/Parse/MetalAttributes.def
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,114 @@
 +// The attributes of the Metal Shading Language, by what's in their parentheses.
 +#ifndef NONE
 +#define NONE(X)
@@ -122,14 +124,20 @@ index 00000000..235944db
 +NONE(max_distance)
 +NONE(distance)
 +NONE(primitive_culled)
-+NONE(culled)
 +NONE(accept_intersection)
 +NONE(continue_search)
 +NONE(instance_acceleration_structure)
 +NONE(geometry_id)
 +NONE(geometry_intersection_function_table_offset)
 +NONE(user_instance_id)
-+NONE(opaque_primitive)
++NONE(opaque)
++NONE(object_to_world_transform)
++NONE(world_to_object_transform)
++NONE(instance_intersection_function_table_offset)
++NONE(curve_parameter)
++NONE(key_frame_count)
++NONE(motion_start_time)
++NONE(motion_end_time)
 +NONE(primitive_data)
 +NONE(world_space_origin)
 +NONE(world_space_direction)
@@ -155,10 +163,10 @@ index 00000000..235944db
 +#undef NONE
 +#undef EXPRS
 diff --git a/clang/include/clang/Parse/Parser.h b/clang/include/clang/Parse/Parser.h
-index e99d2cf2..92e3fcc8 100644
+index e99d2cf2..b45ad6e3 100644
 --- a/clang/include/clang/Parse/Parser.h
 +++ b/clang/include/clang/Parse/Parser.h
-@@ -3086,6 +3086,18 @@ private:
+@@ -3086,6 +3086,19 @@ private:
    void ParseOpenCLQualifiers(ParsedAttributes &Attrs);
    void ParseNullabilityTypeSpecifiers(ParsedAttributes &attrs);
    void ParseCUDAFunctionAttributes(ParsedAttributes &attrs);
@@ -167,7 +175,8 @@ index e99d2cf2..92e3fcc8 100644
 +  bool isMetalQualifier(const Token &Tok) const {
 +    return Tok.isOneOf(tok::kw_device, tok::kw_constant, tok::kw_threadgroup,
 +                       tok::kw_thread, tok::kw_vertex, tok::kw_fragment,
-+                       tok::kw_kernel, tok::kw___coherent);
++                       tok::kw_kernel, tok::kw___coherent,
++                       tok::kw___object_data, tok::kw___ray_data);
 +  }
 +  void ParseMetalQualifier(ParsedAttributes &Attrs);
 +  /// Says that Metal doesn't have what the current token begins.
@@ -276,21 +285,24 @@ index e892c159..1650f6db 100644
      // Handle 'l' flag
      case LengthModifier::AsLong: // or AsWideChar
 diff --git a/clang/lib/AST/ItaniumMangle.cpp b/clang/lib/AST/ItaniumMangle.cpp
-index f84ccefd..18a00526 100644
+index f84ccefd..74584102 100644
 --- a/clang/lib/AST/ItaniumMangle.cpp
 +++ b/clang/lib/AST/ItaniumMangle.cpp
-@@ -2754,7 +2754,14 @@ void CXXNameMangler::mangleQualifiers(Qualifiers Quals, const DependentAddressSp
+@@ -2754,7 +2754,17 @@ void CXXNameMangler::mangleQualifiers(Qualifiers Quals, const DependentAddressSp
      SmallString<64> ASString;
      LangAS AS = Quals.getAddressSpace();
  
 -    if (Context.getASTContext().addressSpaceMapManglingFor(AS)) {
 +    if (Context.getASTContext().getLangOpts().Metal &&
 +        (AS == LangAS::opencl_global || AS == LangAS::opencl_constant ||
-+         AS == LangAS::opencl_local)) {
++         AS == LangAS::opencl_local || AS == LangAS::opencl_global_device ||
++         AS == LangAS::opencl_global_host)) {
 +      // (as in the libraries of Apple's compiler)
 +      ASString = AS == LangAS::opencl_global     ? "MTLdevice"
 +                 : AS == LangAS::opencl_constant ? "MTLconstant"
-+                                                 : "MTLthreadgroup";
++                 : AS == LangAS::opencl_local    ? "MTLthreadgroup"
++                 : AS == LangAS::opencl_global_host ? "MTLobjectdata"
++                                                    : "MTLraydata";
 +    } else if (Context.getASTContext().addressSpaceMapManglingFor(AS)) {
        //  <target-addrspace> ::= "AS" <address-space-number>
        unsigned TargetAS = Context.getASTContext().getTargetAddressSpace(AS);
@@ -309,11 +321,27 @@ index 2181591b..280ad8f3 100644
    PrintfConversionSpecifier CS(conversionPosition, k);
    FS.setConversionSpecifier(CS);
    if (CS.consumesDataArgument() && !FS.usesPositionalArg())
+diff --git a/clang/lib/AST/Type.cpp b/clang/lib/AST/Type.cpp
+index fde0746a..c6861b18 100644
+--- a/clang/lib/AST/Type.cpp
++++ b/clang/lib/AST/Type.cpp
+@@ -77,8 +77,9 @@ bool Qualifiers::isTargetAddressSpaceSupersetOf(LangAS A, LangAS B,
+          // We also define global_device and global_host address spaces,
+          // to distinguish global pointers allocated on host from pointers
+          // allocated on device, which are a subset of __global.
+-         (A == LangAS::opencl_global && (B == LangAS::opencl_global_device ||
+-                                         B == LangAS::opencl_global_host)) ||
++         (A == LangAS::opencl_global && !Ctx.getLangOpts().Metal &&
++          (B == LangAS::opencl_global_device ||
++           B == LangAS::opencl_global_host)) ||
+          (A == LangAS::sycl_global &&
+           (B == LangAS::sycl_global_device || B == LangAS::sycl_global_host)) ||
+          // Consider pointer size address spaces to be equivalent to default.
 diff --git a/clang/lib/AST/TypePrinter.cpp b/clang/lib/AST/TypePrinter.cpp
-index 31695374..2b2f8002 100644
+index 31695374..223821e2 100644
 --- a/clang/lib/AST/TypePrinter.cpp
 +++ b/clang/lib/AST/TypePrinter.cpp
-@@ -2523,15 +2523,15 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
+@@ -2523,23 +2523,23 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
      return "";
    case LangAS::opencl_global:
    case LangAS::sycl_global:
@@ -333,6 +361,16 @@ index 31695374..2b2f8002 100644
    case LangAS::opencl_generic:
      return "__generic";
    case LangAS::opencl_global_device:
+   case LangAS::sycl_global_device:
+-    return "__global_device";
++    return "ray_data";
+   case LangAS::opencl_global_host:
+   case LangAS::sycl_global_host:
+-    return "__global_host";
++    return "object_data";
+   case LangAS::cuda_device:
+     return "__device__";
+   case LangAS::cuda_constant:
 diff --git a/clang/lib/Basic/IdentifierTable.cpp b/clang/lib/Basic/IdentifierTable.cpp
 index 16151c94..2f8d5a6a 100644
 --- a/clang/lib/Basic/IdentifierTable.cpp
@@ -674,10 +712,10 @@ index 5c75e985..62871e3a 100644
    void setCCs();
  };
 diff --git a/clang/lib/Parse/ParseDecl.cpp b/clang/lib/Parse/ParseDecl.cpp
-index f136d500..99af06a8 100644
+index f136d500..cb0b59eb 100644
 --- a/clang/lib/Parse/ParseDecl.cpp
 +++ b/clang/lib/Parse/ParseDecl.cpp
-@@ -1147,6 +1147,124 @@ void Parser::ParseOpenCLQualifiers(ParsedAttributes &Attrs) {
+@@ -1147,6 +1147,142 @@ void Parser::ParseOpenCLQualifiers(ParsedAttributes &Attrs) {
                 Tok.getKind());
  }
  
@@ -716,6 +754,13 @@ index f136d500..99af06a8 100644
 +  case tok::kw_threadgroup:
 +    As = tok::kw___local, Name = "__local";
 +    break;
++  case tok::kw___object_data: // (6 and 5, as AIR has them)
++  case tok::kw___ray_data:
++    Attrs.addNew(PP.getIdentifierInfo(Tok.is(tok::kw___ray_data)
++                                          ? "opencl_global_device"
++                                          : "opencl_global_host"),
++                 Loc, nullptr, Loc, nullptr, 0, ParsedAttr::Form::GNU());
++    return;
 +  case tok::kw_thread: // Where memory is when nothing else is said.
 +    return;
 +  case tok::kw___coherent: // May say between whom, in parentheses.
@@ -768,9 +813,20 @@ index f136d500..99af06a8 100644
 +    while (!Tok.isOneOf(tok::r_paren, tok::eof)) {
 +      if ((Kind == Names || (Kind == NameFirst && Args.size() == 1)) &&
 +          Tok.getIdentifierInfo()) {
-+        Args.push_back(metalString(Actions, Tok.getIdentifierInfo()->getName(),
-+                                   Tok.getLocation()));
-+        ConsumeToken();
++        std::string Name = Tok.getIdentifierInfo()->getName().str();
++        SourceLocation NameLoc = ConsumeToken();
++        // (as in max_levels<2>)
++        if (Kind == Names && Tok.is(tok::less) &&
++            NextToken().is(tok::numeric_constant)) {
++          ConsumeToken();
++          Name += "<" + PP.getSpelling(Tok) + ">";
++          ConsumeAnyToken();
++          if (Tok.isNot(tok::greater))
++            Diag(Tok, diag::err_expected) << tok::greater;
++          else
++            ConsumeToken();
++        }
++        Args.push_back(metalString(Actions, Name, NameLoc));
 +      } else {
 +        ExprResult E = Kind == Constant ? ParseAssignmentExpression()
 +                                        : ParseConstantExpression();
@@ -802,7 +858,7 @@ index f136d500..99af06a8 100644
  bool Parser::isHLSLQualifier(const Token &Tok) const {
    return Tok.is(tok::kw_groupshared);
  }
-@@ -4403,6 +4521,7 @@ void Parser::ParseDeclarationSpecifiers(
+@@ -4403,6 +4539,7 @@ void Parser::ParseDeclarationSpecifiers(
        isInvalid = DS.setFunctionSpecInline(Loc, PrevSpec, DiagID);
        break;
      case tok::kw_virtual:
@@ -810,7 +866,7 @@ index f136d500..99af06a8 100644
        // C++ for OpenCL does not allow virtual function qualifier, to avoid
        // function pointers restricted in OpenCL v2.0 s6.9.a.
        if (getLangOpts().OpenCLCPlusPlus &&
-@@ -4567,6 +4686,7 @@ void Parser::ParseDeclarationSpecifiers(
+@@ -4567,6 +4704,7 @@ void Parser::ParseDeclarationSpecifiers(
                                       DiagID, Policy);
        break;
      case tok::kw_double:
@@ -818,7 +874,7 @@ index f136d500..99af06a8 100644
        isInvalid = DS.SetTypeSpecType(DeclSpec::TST_double, Loc, PrevSpec,
                                       DiagID, Policy);
        break;
-@@ -4826,6 +4946,17 @@ void Parser::ParseDeclarationSpecifiers(
+@@ -4826,6 +4964,19 @@ void Parser::ParseDeclarationSpecifiers(
        ParseOpenCLQualifiers(DS.getAttributes());
        break;
  
@@ -826,6 +882,8 @@ index f136d500..99af06a8 100644
 +    case tok::kw_constant:
 +    case tok::kw_threadgroup:
 +    case tok::kw_thread:
++    case tok::kw___object_data:
++    case tok::kw___ray_data:
 +    case tok::kw_vertex:
 +    case tok::kw_fragment:
 +    case tok::kw_kernel:
@@ -836,7 +894,7 @@ index f136d500..99af06a8 100644
      case tok::kw_groupshared:
      case tok::kw_in:
      case tok::kw_inout:
-@@ -5986,6 +6117,10 @@ bool Parser::isTypeSpecifierQualifier() {
+@@ -5986,6 +6137,12 @@ bool Parser::isTypeSpecifierQualifier() {
  
    case tok::kw___kindof:
  
@@ -844,10 +902,12 @@ index f136d500..99af06a8 100644
 +  case tok::kw_constant:
 +  case tok::kw_threadgroup:
 +  case tok::kw_thread:
++  case tok::kw___object_data:
++  case tok::kw___ray_data:
    case tok::kw___private:
    case tok::kw___local:
    case tok::kw___global:
-@@ -6275,6 +6410,14 @@ bool Parser::isDeclarationSpecifier(
+@@ -6275,6 +6432,16 @@ bool Parser::isDeclarationSpecifier(
  
    case tok::kw___kindof:
  
@@ -855,6 +915,8 @@ index f136d500..99af06a8 100644
 +  case tok::kw_constant:
 +  case tok::kw_threadgroup:
 +  case tok::kw_thread:
++  case tok::kw___object_data:
++  case tok::kw___ray_data:
 +  case tok::kw_vertex:
 +  case tok::kw_fragment:
 +  case tok::kw_kernel:
@@ -862,7 +924,7 @@ index f136d500..99af06a8 100644
    case tok::kw___private:
    case tok::kw___local:
    case tok::kw___global:
-@@ -6523,6 +6666,17 @@ void Parser::ParseTypeQualifierListOpt(
+@@ -6523,6 +6690,19 @@ void Parser::ParseTypeQualifierListOpt(
        ParseOpenCLQualifiers(DS.getAttributes());
        break;
  
@@ -870,6 +932,8 @@ index f136d500..99af06a8 100644
 +    case tok::kw_constant:
 +    case tok::kw_threadgroup:
 +    case tok::kw_thread:
++    case tok::kw___object_data:
++    case tok::kw___ray_data:
 +    case tok::kw_vertex:
 +    case tok::kw_fragment:
 +    case tok::kw_kernel:
@@ -880,7 +944,7 @@ index f136d500..99af06a8 100644
      case tok::kw_groupshared:
      case tok::kw_in:
      case tok::kw_inout:
-@@ -6616,7 +6770,8 @@ void Parser::ParseTypeQualifierListOpt(
+@@ -6616,7 +6796,8 @@ void Parser::ParseTypeQualifierListOpt(
        assert(PrevSpec && "Method did not return previous specifier!");
        Diag(Tok, DiagID) << PrevSpec;
      }
@@ -890,7 +954,7 @@ index f136d500..99af06a8 100644
    }
  }
  
-@@ -7528,7 +7683,7 @@ void Parser::InitCXXThisScopeForDeclaratorIfRelevant(
+@@ -7528,7 +7709,7 @@ void Parser::InitCXXThisScopeForDeclaratorIfRelevant(
    // Carry on using the first addr space for the qualifiers of 'this'.
    // The diagnostic will be given later while creating the function
    // prototype for the method.
@@ -1043,10 +1107,10 @@ index b2cb3d71..3635cea3 100644
    return ParseDeclGroup(DS, Context, DeclAttrs, TemplateInfo, &DeclEnd);
  }
 diff --git a/clang/lib/Parse/ParseTentative.cpp b/clang/lib/Parse/ParseTentative.cpp
-index ff27ef70..32d55a0f 100644
+index ff27ef70..3c4c1710 100644
 --- a/clang/lib/Parse/ParseTentative.cpp
 +++ b/clang/lib/Parse/ParseTentative.cpp
-@@ -1537,6 +1537,14 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
+@@ -1537,6 +1537,16 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
      if (!getLangOpts().OpenCL)
        return TPResult::False;
      [[fallthrough]];
@@ -1058,6 +1122,8 @@ index ff27ef70..32d55a0f 100644
 +  case tok::kw_fragment:
 +  case tok::kw_kernel:
 +  case tok::kw___coherent:
++  case tok::kw___object_data:
++  case tok::kw___ray_data:
    case tok::kw___private:
    case tok::kw___local:
    case tok::kw___global:
@@ -1281,7 +1347,7 @@ index 41d5f9f2..b2bb7881 100644
        return;
      // C++03 [dcl.init]p9:
 diff --git a/clang/lib/Sema/SemaExpr.cpp b/clang/lib/Sema/SemaExpr.cpp
-index 23d0f953..2dc7dcf1 100644
+index 23d0f953..0fe0054b 100644
 --- a/clang/lib/Sema/SemaExpr.cpp
 +++ b/clang/lib/Sema/SemaExpr.cpp
 @@ -3839,7 +3839,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
@@ -1318,7 +1384,39 @@ index 23d0f953..2dc7dcf1 100644
      if (FDecl->hasAttr<AnyX86InterruptAttr>()) {
        Diag(Fn->getExprLoc(), diag::err_anyx86_interrupt_called);
        return ExprError();
-@@ -12696,7 +12705,7 @@ QualType Sema::GetSignedVectorType(QualType V) {
+@@ -7677,7 +7686,9 @@ ExprResult Sema::prepareVectorSplat(QualType VectorTy, Expr *SplattedExpr) {
+          DestElemTy->isIntegralOrEnumerationType());
+ 
+   CastKind CK;
+-  if (VectorTy->isExtVectorType() && SplattedExpr->getType()->isBooleanType()) {
++  // (Metal's true is 1 there too.)
++  if (!getLangOpts().Metal && VectorTy->isExtVectorType() &&
++      SplattedExpr->getType()->isBooleanType()) {
+     // OpenCL requires that we convert `true` boolean expressions to -1, but
+     // only when splatting vectors.
+     if (DestElemTy->isFloatingType()) {
+@@ -10187,7 +10198,7 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+     return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
+ 
+   // This operation may not be performed on boolean vectors.
+-  if (!AllowBoolOperation &&
++  if (!AllowBoolOperation && !getLangOpts().Metal &&
+       (LHSType->isExtVectorBoolType() || RHSType->isExtVectorBoolType()))
+     return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
+ 
+@@ -11357,8 +11368,9 @@ static QualType checkVectorShift(Sema &S, ExprResult &LHS, ExprResult &RHS,
+   QualType RHSEleType = RHSVecTy ? RHSVecTy->getElementType() : RHSType;
+ 
+   // Do not allow shifts for boolean vectors.
+-  if ((LHSVecTy && LHSVecTy->isExtVectorBoolType()) ||
+-      (RHSVecTy && RHSVecTy->isExtVectorBoolType())) {
++  if (!S.getLangOpts().Metal &&
++      ((LHSVecTy && LHSVecTy->isExtVectorBoolType()) ||
++       (RHSVecTy && RHSVecTy->isExtVectorBoolType()))) {
+     S.Diag(Loc, diag::err_typecheck_invalid_operands)
+         << LHS.get()->getType() << RHS.get()->getType()
+         << LHS.get()->getSourceRange();
+@@ -12696,7 +12708,7 @@ QualType Sema::GetSignedVectorType(QualType V) {
    unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
  
    if (isa<ExtVectorType>(VTy)) {
@@ -1327,7 +1425,7 @@ index 23d0f953..2dc7dcf1 100644
        return Context.getExtVectorType(Context.BoolTy, VTy->getNumElements());
      if (TypeSize == Context.getTypeSize(Context.CharTy))
        return Context.getExtVectorType(Context.CharTy, VTy->getNumElements());
-@@ -12978,9 +12987,12 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
+@@ -12978,9 +12990,12 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
    QualType vType = CheckVectorOperands(LHS, RHS, Loc, false,
                                         /*AllowBothBool*/ true,
                                         /*AllowBoolConversions*/ false,
@@ -1342,7 +1440,7 @@ index 23d0f953..2dc7dcf1 100644
      return InvalidOperands(Loc, LHS, RHS);
    if (getLangOpts().OpenCL &&
        getLangOpts().getOpenCLCompatibleVersion() < 120 &&
-@@ -14022,7 +14034,8 @@ static QualType CheckIncrementDecrementOperand(Sema &S, Expr *Op,
+@@ -14022,7 +14037,8 @@ static QualType CheckIncrementDecrementOperand(Sema &S, Expr *Op,
      if (PR.isInvalid()) return QualType();
      return CheckIncrementDecrementOperand(S, PR.get(), VK, OK, OpLoc,
                                            IsInc, IsPrefix);
@@ -1352,7 +1450,7 @@ index 23d0f953..2dc7dcf1 100644
      // OK! ( C/C++ Language Extensions for CBEA(Version 2.6) 10.3 )
    } else if (S.getLangOpts().ZVector && ResType->isVectorType() &&
               (ResType->castAs<VectorType>()->getVectorKind() !=
-@@ -15363,6 +15376,45 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
+@@ -15363,6 +15379,45 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
    LHSExpr = LHS.get();
    RHSExpr = RHS.get();
  
@@ -1398,7 +1496,7 @@ index 23d0f953..2dc7dcf1 100644
    // We want to end up calling one of SemaPseudoObject::checkAssignment
    // (if the LHS is a pseudo-object), BuildOverloadedBinOp (if
    // both expressions are overloadable or either is type-dependent),
-@@ -15670,6 +15722,11 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
+@@ -15670,6 +15725,11 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
              return ExprError(Diag(OpLoc, diag::err_typecheck_unary_expr)
                               << resultType << Input.get()->getSourceRange());
          }
