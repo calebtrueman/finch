@@ -180,6 +180,23 @@ struct Window {
     uint32_t taken = 0;  /* the frame being drawn from, between take_frame and leave_frame */
 
     FWSFrames *frames() const { return FWSWindowFrames(buffer.ptr, bpr, ph); }
+
+    /* what the window had when it was resized, to show until the app has drawn the new size */
+    Shm held;
+    uint32_t held_pw = 0, held_ph = 0, held_bpr = 0, held_half = 0;
+
+    /* an edge being dragged (FWS_SET_RESIZING) */
+    FWSResizing limits = {};
+    bool resizing = false;       /* until the app has answered the last of it */
+    bool released = false, ended = false;  /* the button is up; and the app has been told */
+    bool live = false;           /* the app is late: the screen shows `wanted`, not `frame` */
+    uint32_t edges = 0;
+    FWSRect wanted, asked_for;
+    uint64_t resize_modifiers = 0;
+    uint32_t asked = 0, answered = 0;
+    double asked_at = 0;
+
+    const FWSRect &shown() const { return live ? wanted : frame; }
 };
 
 struct Client {
@@ -209,6 +226,8 @@ static double cursor_x = 100, cursor_y = 100;
 static bool cursor_visible = true;
 static int32_t cursor_shape = FWS_CURSOR_ARROW;
 static uint32_t capture_window, key_window, pointer_window;
+static uint32_t resize_window;     /* the one whose edge is held */
+static uint32_t edges_under;       /* the edges a press would take hold of here */
 static uint32_t key_before;       /* what was key when a nonactivating panel took the keyboard */
 static bool windows_changed;       /* for the clients that watch */
 static std::vector<FWSGuide> guides;  /* over the windows, while one is dragged */
@@ -241,7 +260,7 @@ damage_all(void)
 static void
 damage_cursor(void)
 {
-    damage_points({cursor_x - 4, cursor_y - 4, 32, 32});
+    damage_points({cursor_x - 12, cursor_y - 12, 40, 40});
 }
 
 /* Windows from the back to the front. */
@@ -260,6 +279,17 @@ stacking(void)
 
 #pragma mark - Compositing
 
+static int32_t
+edge_cursor(uint32_t edges)
+{
+    bool left = edges & FWS_EDGE_LEFT, right = edges & FWS_EDGE_RIGHT, top = edges & FWS_EDGE_TOP, bottom = edges & FWS_EDGE_BOTTOM;
+    if ((left && top) || (right && bottom))
+        return FWS_CURSOR_RESIZE_DOWN_RIGHT;
+    if ((right && top) || (left && bottom))
+        return FWS_CURSOR_RESIZE_UP_RIGHT;
+    return left || right ? FWS_CURSOR_RESIZE_LEFT_RIGHT : FWS_CURSOR_RESIZE_UP_DOWN;
+}
+
 static void
 draw_cursor(SkCanvas *c)
 {
@@ -269,7 +299,30 @@ draw_cursor(SkCanvas *c)
     c->scale((float)scale, (float)scale);
     c->translate((float)cursor_x, (float)cursor_y);
     SkPathBuilder b;
-    if (cursor_shape == FWS_CURSOR_IBEAM) {
+    /* over an edge that can be dragged, or dragging one, the pointer says which way it goes */
+    auto held = windows.find(resize_window);
+    uint32_t edges = held != windows.end() ? held->second->edges : edges_under;
+    int32_t cursor_shape = edges ? edge_cursor(edges) : ::cursor_shape;
+    if (cursor_shape == FWS_CURSOR_RESIZE_LEFT_RIGHT || cursor_shape == FWS_CURSOR_RESIZE_UP_DOWN ||
+        cursor_shape == FWS_CURSOR_RESIZE_DOWN_RIGHT || cursor_shape == FWS_CURSOR_RESIZE_UP_RIGHT) {
+        /* two arrow heads on a shaft, turned */
+        c->rotate(cursor_shape == FWS_CURSOR_RESIZE_LEFT_RIGHT   ? 0
+                  : cursor_shape == FWS_CURSOR_RESIZE_UP_DOWN    ? 90
+                  : cursor_shape == FWS_CURSOR_RESIZE_DOWN_RIGHT ? 45
+                                                                 : -45);
+        b.moveTo(-9, 0).lineTo(-4, -4.5f).lineTo(-4, -1).lineTo(4, -1).lineTo(4, -4.5f).lineTo(9, 0).lineTo(4, 4.5f)
+            .lineTo(4, 1).lineTo(-4, 1).lineTo(-4, 4.5f).close();
+        SkPaint p;
+        p.setAntiAlias(true);
+        p.setStyle(SkPaint::kStroke_Style);
+        p.setStrokeWidth(2.4f);
+        p.setStrokeJoin(SkPaint::kRound_Join);
+        p.setColor(SK_ColorWHITE);
+        c->drawPath(b.snapshot(), p);
+        p.setStyle(SkPaint::kFill_Style);
+        p.setColor(SK_ColorBLACK);
+        c->drawPath(b.snapshot(), p);
+    } else if (cursor_shape == FWS_CURSOR_IBEAM) {
         b.moveTo(-3, -8).lineTo(3, -8).moveTo(0, -8).lineTo(0, 8).moveTo(-3, 8).lineTo(3, 8);
         SkPaint p;
         p.setAntiAlias(true);
@@ -407,8 +460,11 @@ in_reach(const Window *w)
 static void
 take_frame(Window *w)
 {
-    if (w->buffer.ptr)
-        w->taken = FWSFrameTake(w->frames());
+    if (!w->buffer.ptr)
+        return;
+    w->taken = FWSFrameTake(w->frames());
+    if (w->taken)
+        shm_free(w->held);
 }
 
 static void
@@ -425,8 +481,16 @@ draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
 {
     if (!w->buffer.ptr)
         return;
-    SkRect dst = SkRect::MakeXYWH((float)(w->frame.x * scale), (float)(w->frame.y * scale), (float)w->pw,
-                                  (float)w->ph);
+    /* the last picture there is; on the way to another size, it may not be the window's size */
+    bool held = w->held.ptr && !w->taken;
+    uint32_t pw = held ? w->held_pw : w->pw, ph = held ? w->held_ph : w->ph, bpr = held ? w->held_bpr : w->bpr;
+    const uint8_t *pixels = held ? (const uint8_t *)w->held.ptr + (size_t)w->held_half * bpr * ph
+                                 : (const uint8_t *)w->buffer.ptr + (size_t)(w->taken & 1) * bpr * ph;
+    const FWSRect &f = w->shown();
+    bool other_size = held || w->live;
+    SkRect dst = SkRect::MakeXYWH((float)(f.x * scale), (float)(f.y * scale),
+                                  other_size ? (float)ceil(f.width * scale) : (float)pw,
+                                  other_size ? (float)ceil(f.height * scale) : (float)ph);
     if (!SkRect::Make(region).intersects(dst.makeOutset(40, 40)))
         return;
     bool shaped = fieldwork() && (w->flags & FWS_WINDOW_SHADOW);
@@ -451,16 +515,36 @@ draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
         sp.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 9 * (float)scale));
         c->drawRRect(SkRRect::MakeRectXY(dst.makeOffset(0, 6 * (float)scale), 10 * (float)scale, 10 * (float)scale), sp);
     }
-    SkImageInfo info = SkImageInfo::Make((int)w->pw, (int)w->ph, kBGRA_8888_SkColorType,
+    SkImageInfo info = SkImageInfo::Make((int)pw, (int)ph, kBGRA_8888_SkColorType,
                                          (w->flags & FWS_WINDOW_OPAQUE) ? kOpaque_SkAlphaType : kPremul_SkAlphaType);
-    sk_sp<SkImage> img = SkImages::RasterFromPixmap(SkPixmap(info, (uint8_t *)w->buffer.ptr + (size_t)(w->taken & 1) * w->bpr * w->ph, w->bpr), nullptr, nullptr);
+    sk_sp<SkImage> img = SkImages::RasterFromPixmap(SkPixmap(info, pixels, bpr), nullptr, nullptr);
     SkPaint wp;
     wp.setAlphaf((float)w->alpha);
+    auto picture = [&] {
+        if (other_size && (w->flags & FWS_WINDOW_OPAQUE) && (dst.width() > (float)pw || dst.height() > (float)ph)) {
+            /* what the app hasn't drawn yet, in the colour it has near its bottom right corner */
+            uint32_t inset = std::min({(uint32_t)(8 * scale), pw - 1, ph - 1});
+            const uint8_t *p = pixels + (size_t)(ph - 1 - inset) * bpr + (size_t)(pw - 1 - inset) * 4;
+            SkPaint fill;
+            fill.setColor(SkColorSetARGB((U8CPU)(255 * w->alpha), p[2], p[1], p[0]));
+            c->save();
+            c->clipRect(SkRect::MakeXYWH(dst.x(), dst.y(), (float)pw, (float)ph), SkClipOp::kDifference);
+            c->drawRect(dst, fill);
+            c->restore();
+            /* (beside it, each row goes on as it ends: the title bar is one) */
+            float beside = dst.width() - (float)pw;
+            if (beside > 0)
+                c->drawImageRect(img, SkRect::MakeXYWH((float)pw - 1, 0, 1, (float)ph),
+                                 SkRect::MakeXYWH(dst.x() + (float)pw, dst.y(), beside, (float)ph), SkSamplingOptions(), &wp,
+                                 SkCanvas::kStrict_SrcRectConstraint);
+        }
+        c->drawImage(img, dst.x(), dst.y(), SkSamplingOptions(), &wp);
+    };
     if (shaped) {
         SkRRect shape = window_shape(dst, w->flags);
         c->save();
         c->clipRRect(shape, true);
-        c->drawImage(img, dst.x(), dst.y(), SkSamplingOptions(), &wp);
+        picture();
         c->restore();
         /* the structural outline: one device pixel, just inside the edge */
         SkPaint outline;
@@ -473,7 +557,10 @@ draw_window(SkCanvas *c, Window *w, SkIRect region, bool shadow = true)
         in.inset(0.5f, 0.5f);
         c->drawRRect(in, outline);
     } else {
-        c->drawImage(img, dst.x(), dst.y(), SkSamplingOptions(), &wp);
+        c->save();
+        c->clipRect(dst);
+        picture();
+        c->restore();
     }
 }
 
@@ -523,7 +610,7 @@ composite(void)
         /* a frame whose flush is still to be read: what it changed isn't known, and part of it
            would show next to the last one's */
         if (w->buffer.ptr && w->taken != w->told)
-            damage_points(w->frame);
+            damage_points(w->shown());
     }
     SkCanvas *c = surface->getCanvas();
     c->save();
@@ -642,6 +729,12 @@ allocate_buffer(Window *w)
     Shm s = shm_create((size_t)FWSWindowMemory(bpr, ph));
     if (!s.ptr)
         return false;
+    if (w->ordered && w->buffer.ptr && w->frames()->last) {
+        shm_free(w->held);
+        w->held = w->buffer;
+        w->held_pw = w->pw, w->held_ph = w->ph, w->held_bpr = w->bpr, w->held_half = w->frames()->last & 1;
+        w->buffer = Shm();
+    }
     shm_free(w->buffer);
     w->buffer = s;
     w->pw = pw, w->ph = ph, w->bpr = bpr, w->told = 0;
@@ -661,14 +754,17 @@ static void
 destroy_window(Window *w)
 {
     if (w->ordered)
-        damage_points(w->frame);
+        damage_points(w->shown());
     if (capture_window == w->id)
         capture_window = 0;
     give_key_back(w);
     if (pointer_window == w->id)
         pointer_window = 0;
+    if (resize_window == w->id)
+        resize_window = 0;
     windows_changed |= w->ordered;
     shm_free(w->buffer);
+    shm_free(w->held);
     windows.erase(w->id);
     delete w;
 }
@@ -706,7 +802,8 @@ window_at(double x, double y)
         Window *w = *it;
         if ((w->flags & FWS_WINDOW_IGNORES_MOUSE) || !in_reach(w))
             continue;
-        if (x >= w->frame.x && x < w->frame.x + w->frame.width && y >= w->frame.y && y < w->frame.y + w->frame.height)
+        const FWSRect &f = w->shown();
+        if (x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height)
             return w;
     }
     return nullptr;
@@ -718,9 +815,224 @@ deliver(Window *w, FWSEvent e)
     if (!w || !in_reach(w))
         return;
     e.window = w->id;
-    e.x = e.screen_x - w->frame.x;
-    e.y = e.screen_y - w->frame.y;
+    e.x = e.screen_x - w->shown().x;
+    e.y = e.screen_y - w->shown().y;
     send_message(w->owner, FWS_EVENT, 0, w->id, &e, sizeof e);
+}
+
+/*
+ * Resizing by the edges. An edge can be taken hold of a few points outside the window and just
+ * inside it; a corner is both its edges.
+ */
+static const double EDGE_OUT = 4, EDGE_IN = 3, CORNER = 14;
+static const double LATE = 0.1; /* how long an app may take before its window goes on without it */
+
+static uint32_t
+edges_at(const Window *w, double x, double y)
+{
+    const FWSRect &f = w->shown();
+    double l = x - f.x, r = f.x + f.width - x, t = y - f.y, b = f.y + f.height - y;
+    if (l < -EDGE_OUT || r <= -EDGE_OUT || t < -EDGE_OUT || b <= -EDGE_OUT || !w->limits.edges)
+        return 0;
+    if (l >= EDGE_IN && r > EDGE_IN && t >= EDGE_IN && b > EDGE_IN)
+        return 0;
+    uint32_t e = 0;
+    if (l < CORNER || r <= CORNER)
+        e |= l < r ? FWS_EDGE_LEFT : FWS_EDGE_RIGHT;
+    if (t < CORNER || b <= CORNER)
+        e |= t < b ? FWS_EDGE_TOP : FWS_EDGE_BOTTOM;
+    return e & w->limits.edges;
+}
+
+/* The window whose edge a press here takes hold of, or null: what's in front of it comes first. */
+static Window *
+edge_window(double x, double y, uint32_t *edges)
+{
+    std::vector<Window *> s = stacking();
+    for (auto it = s.rbegin(); it != s.rend(); ++it) {
+        Window *w = *it;
+        if ((w->flags & FWS_WINDOW_IGNORES_MOUSE) || !in_reach(w))
+            continue;
+        if ((*edges = edges_at(w, x, y)))
+            return w;
+        const FWSRect &f = w->shown();
+        if (x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height)
+            return nullptr;
+    }
+    return nullptr;
+}
+
+static FWSRect resize_start;   /* the held window's frame, and the pointer, when it was taken hold of */
+static double resize_x, resize_y;
+
+/* The frame for the pointer's place. Option moves the opposite edge as well, Shift keeps the proportions. */
+static FWSRect
+resized_frame(const Window *w, uint64_t modifiers)
+{
+    const FWSRect &s = resize_start;
+    const FWSResizing &l = w->limits;
+    bool both = modifiers & 0x80000, same = modifiers & 0x20000;
+    double dx = cursor_x - resize_x, dy = cursor_y - resize_y;
+    if (w->edges & FWS_EDGE_LEFT)
+        dx = -dx;
+    if (w->edges & FWS_EDGE_TOP)
+        dy = -dy;
+    bool across = w->edges & (FWS_EDGE_LEFT | FWS_EDGE_RIGHT), up = w->edges & (FWS_EDGE_TOP | FWS_EDGE_BOTTOM);
+    double width = s.width + (across ? dx * (both ? 2 : 1) : 0), height = s.height + (up ? dy * (both ? 2 : 1) : 0);
+    double max_width = l.max_width > 0 ? std::max(l.max_width, l.min_width) : INFINITY;
+    double max_height = l.max_height > 0 ? std::max(l.max_height, l.min_height) : INFINITY;
+    if (w->edges & FWS_EDGE_TOP)
+        max_height = std::min(max_height, std::max(s.height, s.height + (s.y - l.top) * (both ? 2 : 1)));
+    auto fit_width = [&](double v) { return std::max({1.0, l.min_width, std::min(v, max_width)}); };
+    auto fit_height = [&](double v) { return std::max({1.0, l.min_height, std::min(v, max_height)}); };
+    width = fit_width(width), height = fit_height(height);
+    double rw = l.ratio_width, rh = l.ratio_height, iw = l.inset_width, ih = l.inset_height;
+    if (!(rw > 0 && rh > 0) && same)
+        rw = s.width, rh = s.height, iw = ih = 0;
+    if (rw > 0 && rh > 0) {
+        /* the edge that's held says how large; at a corner, the one that asks for more */
+        bool by_width = across && (!up || (width - iw) / rw >= (height - ih) / rh);
+        if (by_width) {
+            height = fit_height((width - iw) * rh / rw + ih);
+            width = fit_width((height - ih) * rw / rh + iw);
+        } else {
+            width = fit_width((height - ih) * rw / rh + iw);
+            height = fit_height((width - iw) * rh / rw + ih);
+        }
+    } else {
+        auto step = [](double v, double from, double by, double least, double most) {
+            if (!(by > 1))
+                return v;
+            double r = from + trunc((v - from) / by) * by;
+            return r < least ? r + by : r > most ? r - by : r;
+        };
+        width = step(width, s.width, l.step_width, l.min_width, max_width);
+        height = step(height, s.height, l.step_height, l.min_height, max_height);
+    }
+    width = round(width), height = round(height);
+    FWSRect r = {s.x, s.y, width, height};
+    if (both)
+        r.x = round(s.x + (s.width - width) / 2), r.y = round(s.y + (s.height - height) / 2);
+    else {
+        if (w->edges & FWS_EDGE_LEFT)
+            r.x = s.x + s.width - width;
+        if (w->edges & FWS_EDGE_TOP)
+            r.y = s.y + s.height - height;
+    }
+    return r;
+}
+
+static bool
+same_rect(const FWSRect &a, const FWSRect &b)
+{
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+static void
+ask_resize(Window *w, uint32_t phase)
+{
+    FWSEvent e = {};
+    e.type = FWS_EVENT_RESIZE;
+    e.window = w->id;
+    e.timestamp = now();
+    e.key_code = phase;
+    e.button = w->edges;
+    e.click_count = ++w->asked;
+    e.modifiers = w->resize_modifiers;
+    e.screen_x = cursor_x, e.screen_y = cursor_y;
+    e.x = w->wanted.x, e.y = w->wanted.y, e.delta_x = w->wanted.width, e.delta_y = w->wanted.height;
+    w->asked_for = w->wanted;
+    w->asked_at = now();
+    w->ended = phase == FWS_RESIZE_END;
+    send_message(w->owner, FWS_EVENT, 0, w->id, &e, sizeof e);
+}
+
+/* The next thing to ask of an app that has answered the last; nothing when there's no more. */
+static void
+go_on_resizing(Window *w)
+{
+    if (!w->resizing || w->asked != w->answered)
+        return;
+    if (w->ended) {
+        damage_points(w->shown());
+        w->resizing = w->live = false;
+        damage_points(w->shown());
+        windows_changed = true;
+    } else if (w->released)
+        ask_resize(w, FWS_RESIZE_END);
+    else if (!same_rect(w->wanted, w->asked_for))
+        ask_resize(w, FWS_RESIZE_CHANGE);
+    else if (w->live) {
+        /* it has caught up */
+        damage_points(w->shown());
+        w->live = false;
+        damage_points(w->shown());
+    }
+}
+
+/* Seconds until a window goes on without its app, or a negative number; `go`: those due do now. */
+static double
+late_resizes(bool go)
+{
+    double next = -1;
+    for (auto &kv : windows) {
+        Window *w = kv.second;
+        if (!w->resizing || w->live || w->asked == w->answered)
+            continue;
+        double left = w->asked_at + LATE - now();
+        if (left <= 0 && go) {
+            damage_points(w->shown());
+            w->live = true;
+            damage_points(w->shown());
+        } else
+            next = next < 0 ? std::max(0.0, left) : std::min(next, std::max(0.0, left));
+    }
+    return next;
+}
+
+static void
+begin_resize(Window *w, uint32_t edges, uint64_t modifiers)
+{
+    resize_window = w->id;
+    resize_start = w->shown();
+    resize_x = cursor_x, resize_y = cursor_y;
+    w->edges = edges;
+    w->resize_modifiers = modifiers;
+    w->wanted = resize_start;
+    w->resizing = true;
+    w->released = w->ended = false;
+    ask_resize(w, FWS_RESIZE_BEGIN);
+}
+
+/* The pointer has moved, or a modifier has changed, with an edge held. */
+static void
+move_resize(uint64_t modifiers)
+{
+    auto it = windows.find(resize_window);
+    if (it == windows.end())
+        return;
+    Window *w = it->second;
+    FWSRect r = resized_frame(w, modifiers);
+    w->resize_modifiers = modifiers;
+    if (same_rect(r, w->wanted))
+        return;
+    if (w->live)
+        damage_points(w->wanted);
+    w->wanted = r;
+    if (w->live)
+        damage_points(w->wanted);
+    go_on_resizing(w);
+}
+
+static void
+end_resize(void)
+{
+    auto it = windows.find(resize_window);
+    resize_window = 0;
+    if (it == windows.end())
+        return;
+    it->second->released = true;
+    go_on_resizing(it->second);
 }
 
 /* Drags between apps: a message goes to the target window's owner; its reply goes back to
@@ -778,7 +1090,7 @@ activate_app(int32_t pid)
     for (Window *w : stacking())
         if (w->owner->pid == pid && w->level == 0) {
             w->order = (order_counter += 2);
-            damage_points(w->frame);
+            damage_points(w->shown());
         }
     set_active(pid, true);
 }
@@ -953,6 +1265,19 @@ handle_input(FWSEvent e)
             click_count = 1;
         last_click_time = t, last_click_x = e.screen_x, last_click_y = e.screen_y;
         e.click_count = click_count;
+        uint32_t edges = 0;
+        Window *edge = e.type == FWS_EVENT_LEFT_DOWN && !buttons_down && !(e.modifiers & 0x40000)
+                           ? edge_window(e.screen_x, e.screen_y, &edges) : nullptr;
+        if (edge) {
+            buttons_down |= 1ull << e.button;
+            down_outside(edge, e);
+            if (!(edge->flags & FWS_WINDOW_NONACTIVATING) && !(e.modifiers & 0x100000))
+                set_active(edge->owner->pid);
+            begin_resize(edge, edges, e.modifiers);
+            return;
+        }
+        if (resize_window)
+            return;
         Window *w = window_at(e.screen_x, e.screen_y);
         capture_window = w ? w->id : 0;
         buttons_down |= 1ull << e.button;
@@ -960,6 +1285,14 @@ handle_input(FWSEvent e)
         if (w && !(w->flags & FWS_WINDOW_NONACTIVATING))
             set_active(w->owner->pid);
         deliver(w, e);
+        return;
+    }
+    if (up && resize_window) {
+        if (e.type == FWS_EVENT_LEFT_UP) {
+            buttons_down &= ~(1ull << e.button);
+            move_resize(e.modifiers);
+            end_resize();
+        }
         return;
     }
     if (up) {
@@ -973,7 +1306,18 @@ handle_input(FWSEvent e)
             pointer_over(window_at(e.screen_x, e.screen_y), e);
         return;
     }
+    if (mouse && resize_window) {
+        if (e.type != FWS_EVENT_SCROLL)
+            move_resize(e.modifiers);
+        return;
+    }
+    if (e.type == FWS_EVENT_FLAGS_CHANGED && resize_window)
+        move_resize(e.modifiers);
     if (mouse) {
+        uint32_t edges = 0;
+        if (!buttons_down)
+            edge_window(e.screen_x, e.screen_y, &edges);
+        edges_under = edges;
         Window *w = capture_window && windows.count(capture_window) ? windows[capture_window] : window_at(e.screen_x, e.screen_y);
         if (!capture_window)
             pointer_over(w, e);
@@ -1043,6 +1387,8 @@ set_locked(bool on)
                 e.button = b;
                 deliver(windows[capture_window], e);
             }
+        end_resize();
+        edges_under = 0;
         pointer_over(nullptr, e);
         buttons_down = 0, capture_window = 0;
         memset(keys_down, 0, sizeof keys_down);
@@ -1119,12 +1465,12 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             return;
         const FWSWindowSpec *m = (const FWSWindowSpec *)body;
         if (w->ordered)
-            damage_points(w->frame);
+            damage_points(w->shown());
         bool resized = m->frame.width != w->frame.width || m->frame.height != w->frame.height;
         windows_changed |= w->ordered && (resized || m->frame.x != w->frame.x || m->frame.y != w->frame.y);
         w->frame = m->frame;
         if (w->ordered)
-            damage_points(w->frame);
+            damage_points(w->shown());
         if (resized) {
             allocate_buffer(w);
             send_buffer(c, h.serial, w);
@@ -1134,6 +1480,24 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         }
         break;
     }
+    case FWS_SET_RESIZING:
+        if (Window *w = find_window(c, h.window); w && want(sizeof(FWSResizing)))
+            memcpy(&w->limits, body, sizeof w->limits);
+        break;
+    case FWS_RESIZED:
+        if (Window *w = find_window(c, h.window); w && want(sizeof(FWSResized))) {
+            const FWSResized *m = (const FWSResized *)body;
+            if (!w->resizing || m->number != w->asked)
+                break;
+            w->answered = m->number;
+            if (m->refused) {
+                if (resize_window == w->id)
+                    resize_window = 0;
+                w->ended = true;
+            }
+            go_on_resizing(w);
+        }
+        break;
     case FWS_ORDER: {
         Window *w = find_window(c, h.window);
         if (!w || !want(sizeof(FWSOrder)))
@@ -1160,25 +1524,25 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
                 w->order = m->mode == FWS_ORDER_ABOVE ? (order_counter += 2) : 0;
             }
         }
-        damage_points(w->frame);
+        damage_points(w->shown());
         break;
     }
     case FWS_SET_LEVEL:
         if (Window *w = find_window(c, h.window); w && want(sizeof(FWSInt))) {
             w->level = ((const FWSInt *)body)->value;
-            damage_points(w->frame);
+            damage_points(w->shown());
         }
         break;
     case FWS_SET_ALPHA:
         if (Window *w = find_window(c, h.window); w && want(sizeof(FWSDouble))) {
             w->alpha = std::min(1.0, std::max(0.0, ((const FWSDouble *)body)->alpha));
-            damage_points(w->frame);
+            damage_points(w->shown());
         }
         break;
     case FWS_SET_FLAGS:
         if (Window *w = find_window(c, h.window); w && want(sizeof(FWSInt))) {
             w->flags = (uint32_t)((const FWSInt *)body)->value;
-            damage_points(w->frame);
+            damage_points(w->shown());
         }
         break;
     case FWS_SET_TITLE:
@@ -1335,7 +1699,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             Window *w = *it;
             FWSWindowInfo i = {};
             i.window = w->id, i.pid = w->owner->pid, i.level = w->level, i.flags = w->flags, i.on_screen = 1;
-            i.alpha = w->alpha, i.frame = w->frame;
+            i.alpha = w->alpha, i.frame = w->shown();
             snprintf(i.owner, sizeof i.owner, "%s", w->owner->name.c_str());
             snprintf(i.title, sizeof i.title, "%s", w->title.c_str());
             list.push_back(i);
@@ -1355,7 +1719,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
                 Window *w = kv.second;
                 FWSWindowInfo i = {};
                 i.window = w->id, i.pid = w->owner->pid, i.level = w->level, i.flags = w->flags, i.on_screen = 0;
-                i.alpha = w->alpha, i.frame = w->frame;
+                i.alpha = w->alpha, i.frame = w->shown();
                 snprintf(i.owner, sizeof i.owner, "%s", w->owner->name.c_str());
                 snprintf(i.title, sizeof i.title, "%s", w->title.c_str());
                 list.push_back(i);
@@ -1730,6 +2094,13 @@ main(int argc, char **argv)
         for (Client *c : clients)
             fds.push_back({c->fd, POLLIN, 0});
         int timeout = damage.isEmpty() ? -1 : std::max(0, (int)((last + frame_interval - now()) * 1000));
+        double late = late_resizes(true);
+        if (!damage.isEmpty() && timeout < 0)
+            timeout = 0;
+        if (late >= 0) {
+            int ms = (int)(late * 1000) + 1;
+            timeout = timeout < 0 ? ms : std::min(timeout, ms);
+        }
         /* a line with no viewer attached: the beacon, every two seconds */
         if (viewer_tty && !viewer_attached) {
             static double beacon = 0;

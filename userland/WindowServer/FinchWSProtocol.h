@@ -50,6 +50,8 @@ enum {
     FWS_SET_NIGHT,         /* FWSInt, from the desktop's own processes: Day or Night, for what the server draws */
     FWS_SET_KEY_LAYOUT,    /* a keyboard layout's identifier, UTF-8: what the keyboard's keys type from now on */
     FWS_LIST_CLIENTS,      /* replies the clients' pids (int32_t), in the order they connected */
+    FWS_SET_RESIZING,      /* FWSResizing: which of a window's edges the user can drag, and how far */
+    FWS_RESIZED,           /* FWSResized: the app has dealt with an FWS_EVENT_RESIZE */
     /* server -> client */
     FWS_REPLY = 100,
     FWS_EVENT,
@@ -220,7 +222,7 @@ FWSFrameDone(FWSFrames *f, uint32_t next)
 /* FWS_SET_CURSOR */
 enum { FWS_CURSOR_ARROW, FWS_CURSOR_IBEAM, FWS_CURSOR_POINTING_HAND, FWS_CURSOR_RESIZE_LEFT_RIGHT,
        FWS_CURSOR_RESIZE_UP_DOWN, FWS_CURSOR_CROSSHAIR, FWS_CURSOR_CLOSED_HAND, FWS_CURSOR_OPEN_HAND,
-       FWS_CURSOR_IMAGE };
+       FWS_CURSOR_IMAGE, FWS_CURSOR_RESIZE_DOWN_RIGHT /* and up left */, FWS_CURSOR_RESIZE_UP_RIGHT };
 typedef struct {
     int32_t shape;
     double hot_x, hot_y;
@@ -277,7 +279,38 @@ enum {
     FWS_EVENT_SCREEN_LOCKED = 1012,
     /* the keyboard has another layout (FWSInputState has which) */
     FWS_EVENT_KEY_LAYOUT_CHANGED = 1013,
+    /* an edge of the window is being dragged (FWS_SET_RESIZING): key_code the phase, button the edges,
+       click_count a number to answer with, x, y, delta_x (width) and delta_y (height) the frame it would have */
+    FWS_EVENT_RESIZE = 1014,
 };
+
+/* FWS_EVENT_RESIZE's phase */
+enum { FWS_RESIZE_BEGIN = 1, FWS_RESIZE_CHANGE = 2, FWS_RESIZE_END = 3 };
+
+/* A window's edges, for dragging. */
+enum { FWS_EDGE_LEFT = 1, FWS_EDGE_RIGHT = 2, FWS_EDGE_TOP = 4, FWS_EDGE_BOTTOM = 8, FWS_EDGE_ALL = 15 };
+
+/*
+ * FWS_SET_RESIZING. The server has the pointer near a window's edges, so a drag there is its own: it
+ * works out the frame within these limits and asks the app for it (FWS_EVENT_RESIZE), one frame at a
+ * time. The app sets the frame it wants to have (FWS_SET_FRAME) and answers (FWS_RESIZED). While an app
+ * doesn't answer, the window has the frame on the screen all the same, with what the app last drew.
+ */
+typedef struct {
+    double min_width, min_height, max_width, max_height; /* the frame's */
+    double step_width, step_height;     /* the size changes by multiples of these; 0: any */
+    double ratio_width, ratio_height;   /* the size less the insets keeps this ratio; 0: none */
+    double inset_width, inset_height;
+    double top;                         /* the top edge can't be dragged above this (the menu bar) */
+    uint32_t edges;                     /* FWS_EDGE_*; 0: not resizable */
+    uint32_t reserved;
+} FWSResizing;
+
+/* FWS_RESIZED */
+typedef struct {
+    uint32_t number;   /* the event's click_count */
+    uint32_t refused;  /* the window isn't to be resized now (a modal window is in front) */
+} FWSResized;
 
 /* A key's `length` when it's posted without characters: the server gives it those of the keyboard's
    layout, as it does the keys of the keyboard itself (which types a dead key as no character). */

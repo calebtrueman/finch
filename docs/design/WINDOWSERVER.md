@@ -151,9 +151,8 @@ order, and hands that rect to the backend.
 
 Mouse events go to the window under the pointer, or, while a button is
 held, to the window the press went to. Key events go to the key window: the
-last window the active app ordered front and asked to make key. Moving and
-resizing windows is the app's business (AppKit tracks the drag and sets the
-frame), as on macOS.
+last window the active app ordered front and asked to make key. Moving a
+window is the app's business (AppKit tracks the drag and sets the frame).
 
 Drags between apps: the app running a drag finds the frontmost window under the
 pointer in the window list; when another app owns it, the app sends that window
@@ -162,6 +161,27 @@ window's owner as an FWS_EVENT_DRAG event. The owner answers with FWS_DRAG (an
 FWS_EVENT_DRAG_REPLY carrying the operation its destination takes), which the server
 routes back to the sender by message id; a message for a window that's gone is answered
 at once, with no operation. The drag pasteboard is the pasteboard server's.
+
+## Resizing
+
+A window's edges are the server's. The app says which of them the user can drag and within what limits
+(`FWS_SET_RESIZING`: least and most size, steps, proportions, how high the top may go). A press within 4
+points outside the frame or 3 inside it takes hold of an edge, within 14 of a corner of both; the
+pointer shows which way it goes, and what is in front of an edge comes first. The app's views don't hear that press.
+
+The server works out the frame for the pointer (Option moves the opposite edge as well, Shift keeps the
+proportions) and asks the app for it with `FWS_EVENT_RESIZE`, one at a time: the next goes out when
+the app has answered the last (`FWS_RESIZED`), with wherever the pointer is by then. The app has the last word on
+its frame (`windowWillResize:toSize:`), or refuses, as when a modal window is in front. If no answer comes
+within a tenth of a second, the window has the new frame on the screen without the app, with what the
+app last drew, each row carried on to the side and the rest in one colour, until the app catches up.
+
+After any change of size, the server shows the last picture until the app has flushed one of the new size, so
+a window is never seen empty in between.
+
+In AppKit (`FinchWindowResizing.m`) the first question begins a live resize when the app next handles events: the
+notifications, `viewWillStartLiveResize`, `viewDidEndLiveResize`, and the run loop in the event tracking mode
+in between. `appkit-resize-window-test` has all of it.
 
 ## The host viewer
 

@@ -1,0 +1,64 @@
+-- what the app hears
+delegate: will start, live 1
+view: will start, live 1
+delegate: 220x160, live 1
+delegate: did resize to 220x160
+delegate: 240x160, live 1
+delegate: did resize to 240x160
+view: did end, live 0
+delegate: did end, live 0
+right edge: 300,200 240x160
+-- edges and corners
+right, from inside: 300,200 240x160
+right, from three outside: 300,200 240x160
+left: 340,200 160x160
+top: 300,200 200x180
+bottom: 300,220 200x140
+top left: 270,200 230x180
+top right: 300,200 230x180
+bottom left: 270,180 230x180
+bottom right: 300,180 230x180
+six outside: nothing: 300,200 200x160
+-- a press inside is the view's
+view: mouse down
+inside: 300,200 200x160
+-- limits
+least: 300,240 150x120
+most: 300,150 260x210
+least from the left: 350,200 150x160
+no narrower than its buttons: 300,200 76x160
+not under the menu bar: 300,200 200x376
+workbench's top: 576
+-- proportions and steps
+5 to 4, by the right: 300,160 250x200
+5 to 4, by the bottom: 300,160 250x200
+content 1 to 1: 300,88 240x272
+steps: 300,150 232x210
+Option: the other edge as well: 280,200 240x160
+Shift: its proportions: 300,160 250x200
+-- the delegate's size
+delegate: will start, live 1
+delegate: did end, live 0
+square, by the left: 270,130 230x230
+-- not resizable
+right: 300,200 200x160
+-- a window behind another
+key: Front
+behind: 300,200 240x160
+key: Front
+behind: 300,200 240x160
+key: Sizes
+-- the pointer over the edges
+across 000000 below e8e7e1
+-- an app that doesn't answer
+the app's: 300,200 200x160
+the screen's: 300,200 300x160
+the new part is as the old
+and on: 320x160
+then: 300,200 320x160
+let go: 300,200 310x160
+the screen's: 310x160, live 0
+-- a modal window in front
+blocked: 300,200 200x160
+after: 300,200 200x160
+free again: 300,200 240x160

@@ -439,6 +439,17 @@ FWSSetWindowFrame(uint32_t window, FWSRect frame)
     pthread_mutex_unlock(&lock);
 }
 
+static void simple(uint32_t type, uint32_t window, const void *body, size_t size);
+
+/* Which edges the user can drag, and how far; and that an FWS_EVENT_RESIZE has been dealt with. */
+FWS_EXPORT void FWSSetWindowResizing(uint32_t w, const FWSResizing *r) { simple(FWS_SET_RESIZING, w, r, sizeof *r); }
+FWS_EXPORT void
+FWSWindowResized(uint32_t w, uint32_t number, bool refused)
+{
+    FWSResized r = {number, refused};
+    simple(FWS_RESIZED, w, &r, sizeof r);
+}
+
 static void
 simple(uint32_t type, uint32_t window, const void *body, size_t size)
 {

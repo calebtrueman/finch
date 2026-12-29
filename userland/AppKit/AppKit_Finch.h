@@ -40,6 +40,8 @@ void FWSPostEvent(const FWSEvent *event);
 bool FWSIsActive(void);
 void FWSActivateApplication(int32_t pid);
 void FWSWatchWindows(bool on);
+void FWSSetWindowResizing(uint32_t window, const FWSResizing *resizing);
+void FWSWindowResized(uint32_t window, uint32_t number, bool refused);
 void FWSSetGuides(const FWSGuide *guides, uint32_t count);
 bool FWSNextEvent(FWSEvent *out, bool wait);
 bool FWSSetEventHandler(void (*callback)(const FWSEvent *event, void *info), void *info);
@@ -69,9 +71,15 @@ FINCH_PRIVATE NSEvent *FinchEventApplyLocalMonitors(NSEvent *event);
 /* NSWindow (NSWindow.m) */
 FINCH_PRIVATE NSArray *FinchAllWindows(void);
 FINCH_PRIVATE NSWindow *FinchWindowForNumber(NSInteger number);
+/* An AppKit-defined event that begins a window's live resize (FinchWindowResizing.m). */
+enum { FinchEventSubtypeLiveResize = 0x4652 };
 @interface NSWindow (FinchDesktop)
 - (void)_finchPointerLeft;           /* the pointer is over another app's window now (NSWindow.m) */
 - (void)_finchTitlebarDoubleClicked; /* (FinchWindowPlacement.m) */
+- (uint32_t)_finchServerNumber;
+- (void)_finchTellResizing;          /* what the window server lets the user drag (FinchWindowResizing.m) */
+- (void)_finchResizeAsked:(const FWSEvent *)event;
+- (void)_finchRunLiveResize;
 @end
 FINCH_PRIVATE NSArray *FinchOrderedWindows(void);
 FINCH_PRIVATE void FinchWindowServerEvent(const FWSEvent *e);

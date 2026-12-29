@@ -404,7 +404,7 @@ FinchViewNeedsLayer(NSView *view)
 - (void)viewDidChangeEffectiveAppearance {}
 - (void)viewWillStartLiveResize {}
 - (void)viewDidEndLiveResize {}
-- (BOOL)inLiveResize { return NO; }
+- (BOOL)inLiveResize { return [_window inLiveResize]; }
 - (BOOL)preservesContentDuringLiveResize { return NO; }
 
 #pragma mark - Properties

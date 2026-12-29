@@ -477,7 +477,11 @@ chrome_changed(NSWindow *w)
     __weak NSView *_mouseDownView; /* where a mouse-down went: drags and the up follow it, unless the click removed it */
     NSColor *_backgroundColor;
     CGFloat _alpha;
-    NSSize _minSize, _maxSize, _contentMinSize, _contentMaxSize, _resizeIncrements, _aspectRatio;
+    NSSize _minSize, _maxSize, _contentMinSize, _contentMaxSize;
+    NSSize _resizing; /* the aspect ratio or the increments, whichever was set last, */
+    struct {
+        unsigned aspect : 1, contentAspect : 1, contentIncrements : 1; /* and which of the four it is */
+    } _resizingKind;
     NSRect _dirty;  /* window coordinates */
     NSWindowCollectionBehavior _collectionBehavior;
     NSInteger _number;
@@ -578,7 +582,7 @@ chrome_changed(NSWindow *w)
     _minSize = NSMakeSize(0, titlebar_height(style));
     _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
     _contentMaxSize = NSMakeSize(FLT_MAX, FLT_MAX);
-    _resizeIncrements = NSMakeSize(1, 1);
+    _resizing = NSMakeSize(1, 1);
     _number = -1;
     _w.released = YES;
     _w.opaque = YES;
@@ -725,6 +729,7 @@ server_flags(NSWindow *w)
     FWSSetWindowTitle(_server, [_title UTF8String]);
     if (_alpha < 1)
         FWSSetWindowAlpha(_server, _alpha);
+    [self _finchTellResizing];
     [self _finchMakeContext];
     _dirty = NSMakeRect(0, 0, _frame.size.width, _frame.size.height);
     return _server;
@@ -745,7 +750,11 @@ server_flags(NSWindow *w)
     if (_server)
         FWSDestroyWindow(_server);
     _server = 0;
+    [self _finchTellResizing];
 }
+
+/* The window server's window, or 0 before there is one (it isn't made). */
+- (uint32_t)_finchServerNumber { return _server; }
 
 - (CGContextRef)_finchCGContext
 {
@@ -1206,6 +1215,7 @@ check_chrome(NSWindow *w, NSRect *last)
     [self setFrame:frame display:YES];
     [self _finchToolbarChangedFrom:chrome_height(self)];  /* the toolbar's row and the title bar overlay */
     chrome_changed(self);
+    [self _finchTellResizing];
 }
 
 - (id<NSWindowDelegate>)delegate { return _delegate; }
@@ -1556,29 +1566,65 @@ check_chrome(NSWindow *w, NSRect *last)
 }
 
 - (NSSize)minSize { return _minSize; }
-- (void)setMinSize:(NSSize)size { _minSize = size; }
+- (void)setMinSize:(NSSize)size
+{
+    _minSize = size;
+    _contentMinSize = NSMakeSize(size.width, MAX(0, size.height - chrome_height(self)));
+    [self _finchTellResizing];
+}
 - (NSSize)maxSize { return _maxSize; }
-- (void)setMaxSize:(NSSize)size { _maxSize = size; }
+- (void)setMaxSize:(NSSize)size
+{
+    _maxSize = size;
+    _contentMaxSize = NSMakeSize(size.width, MAX(0, size.height - chrome_height(self)));
+    [self _finchTellResizing];
+}
 - (NSSize)contentMinSize { return _contentMinSize; }
 - (void)setContentMinSize:(NSSize)size
 {
     _contentMinSize = size;
     _minSize = [self frameRectForContentRect:NSMakeRect(0, 0, size.width, size.height)].size;
+    [self _finchTellResizing];
 }
 - (NSSize)contentMaxSize { return _contentMaxSize; }
 - (void)setContentMaxSize:(NSSize)size
 {
     _contentMaxSize = size;
     _maxSize = [self frameRectForContentRect:NSMakeRect(0, 0, size.width, size.height)].size;
+    [self _finchTellResizing];
 }
-- (NSSize)resizeIncrements { return _resizeIncrements; }
-- (void)setResizeIncrements:(NSSize)size { _resizeIncrements = size; }
-- (NSSize)contentResizeIncrements { return _resizeIncrements; }
-- (void)setContentResizeIncrements:(NSSize)size { _resizeIncrements = size; }
-- (NSSize)aspectRatio { return _aspectRatio; }
-- (void)setAspectRatio:(NSSize)ratio { _aspectRatio = ratio; }
-- (NSSize)contentAspectRatio { return _aspectRatio; }
-- (void)setContentAspectRatio:(NSSize)ratio { _aspectRatio = ratio; }
+
+/* One value, as on macOS: setting one of the four takes the others away (what each then says was measured). */
+- (void)_finchSetResizing:(NSSize)size aspect:(BOOL)aspect content:(BOOL)content
+{
+    _resizing = size;
+    if (aspect) {
+        _resizingKind.aspect = !content && !NSEqualSizes(size, NSZeroSize);
+        _resizingKind.contentAspect = content && !NSEqualSizes(size, NSZeroSize);
+    } else {
+        _resizingKind.aspect = _resizingKind.contentAspect = NO;
+        _resizingKind.contentIncrements = content;
+    }
+    [self _finchTellResizing];
+}
+- (NSSize)resizeIncrements
+{
+    return _resizingKind.contentIncrements                        ? NSMakeSize(1, 1)
+           : _resizingKind.aspect || _resizingKind.contentAspect ? NSZeroSize
+                                                                  : _resizing;
+}
+- (void)setResizeIncrements:(NSSize)size { [self _finchSetResizing:size aspect:NO content:NO]; }
+- (NSSize)contentResizeIncrements
+{
+    return !_resizingKind.contentIncrements                       ? NSMakeSize(1, 1)
+           : _resizingKind.aspect || _resizingKind.contentAspect ? NSZeroSize
+                                                                  : _resizing;
+}
+- (void)setContentResizeIncrements:(NSSize)size { [self _finchSetResizing:size aspect:NO content:YES]; }
+- (NSSize)aspectRatio { return _resizingKind.aspect ? _resizing : NSZeroSize; }
+- (void)setAspectRatio:(NSSize)ratio { [self _finchSetResizing:ratio aspect:YES content:NO]; }
+- (NSSize)contentAspectRatio { return _resizingKind.contentAspect ? _resizing : NSZeroSize; }
+- (void)setContentAspectRatio:(NSSize)ratio { [self _finchSetResizing:ratio aspect:YES content:YES]; }
 
 #pragma mark - Frame
 
@@ -2354,6 +2400,13 @@ void
 FinchWindowServerEvent(const FWSEvent *e)
 {
     NSWindow *w = FinchWindowForNumber(e->window);
+    if (e->type == FWS_EVENT_RESIZE) {
+        if (w)
+            [w _finchResizeAsked:e];
+        else
+            FWSWindowResized(e->window, e->click_count, true);
+        return;
+    }
     if (e->type == FWS_EVENT_WINDOW_MOVED && w) {
         NSRect screen = [[NSScreen mainScreen] frame];
         NSRect f = NSMakeRect(e->x, NSMaxY(screen) - e->y - e->delta_y, e->delta_x, e->delta_y);

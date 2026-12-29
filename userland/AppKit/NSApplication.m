@@ -381,7 +381,7 @@ set_current(NSApplication *app, NSEvent *e)
         }
         return;
     }
-    if (e->type == FWS_EVENT_WINDOW_MOVED) {
+    if (e->type == FWS_EVENT_WINDOW_MOVED || e->type == FWS_EVENT_RESIZE) {
         FinchWindowServerEvent(e);
         return;
     }
@@ -598,6 +598,9 @@ take_matching(NSEventMask mask, BOOL dequeue)
         [[self keyWindow] sendEvent:event];
         break;
     case NSEventTypeAppKitDefined:
+        if ([event subtype] == FinchEventSubtypeLiveResize)
+            [[event window] _finchRunLiveResize];
+        break;
     case NSEventTypeSystemDefined:
     case NSEventTypeApplicationDefined:
     case NSEventTypePeriodic:
