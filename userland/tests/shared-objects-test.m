@@ -79,6 +79,27 @@ main(void)
         check("ISO 8601", ^{ return @[ [NSISO8601DateFormatter new] ]; }, ^BOOL(NSArray *a, int t) {
           return t % 2 ? [[a[0] dateFromString:@"2027-02-01T10:00:00Z"] isEqual:when] : [[a[0] stringFromDate:when] isEqual:@"2027-02-01T10:00:00Z"];
         });
+        check("calendars", ^{
+          NSCalendar *c = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+          c.timeZone = gmt;
+          return @[ c ];
+        }, ^BOOL(NSArray *a, int t) {
+          NSDateComponents *c = [a[0] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour fromDate:when];
+          return c.year == 2027 && c.month == 2 && c.day == 1 && c.hour == 10 && [[a[0] dateFromComponents:c] isEqual:when];
+        });
+        check("calendars, changed meanwhile", ^{
+          NSCalendar *c = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+          c.timeZone = gmt;
+          return @[ c ];
+        }, ^BOOL(NSArray *a, int t) {
+          if (t < 2) {
+              [a[0] setTimeZone:gmt];
+              [a[0] setFirstWeekday:(NSUInteger)t + 1];
+              return YES;
+          }
+          NSDateComponents *c = [a[0] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour fromDate:when];
+          return c.year == 2027 && c.month == 2 && c.day == 1 && c.hour == 10 && [[a[0] dateFromComponents:c] isEqual:when];
+        });
         check("regular expressions", ^{ return @[ [NSRegularExpression regularExpressionWithPattern:@"(\\d+) (\\w+)" options:0 error:NULL] ]; }, ^BOOL(NSArray *a, int t) {
           return NSEqualRanges([a[0] firstMatchInString:text options:0 range:NSMakeRange(0, text.length)].range, NSMakeRange(5, 6));
         });

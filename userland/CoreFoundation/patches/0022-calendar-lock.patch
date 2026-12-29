@@ -1,0 +1,313 @@
+--- a/Sources/CoreFoundation/CFCalendar.c
++++ b/Sources/CoreFoundation/CFCalendar.c
+@@ -33,6 +33,17 @@
+ 
+ #define ICU_LOG(FMT, ...) do { } while (0)
+ 
++// Finch: threads may share a calendar, and answering changes its UCalendar. Every function here that others call holds the
++// calendar's lock (recursive, as they call each other) once it's known to be a CFCalendar. The functions that call a block of
++// the caller's (CFCalendar_Enumerate.c) don't.
++static pthread_mutex_t *__CFCalendarLock(CFCalendarRef calendar) {
++    pthread_mutex_lock(&calendar->_lock);
++    return &calendar->_lock;
++}
++static void __CFCalendarUnlock(pthread_mutex_t **lock) { pthread_mutex_unlock(*lock); }
++#define __CFCalendarHold(calendar) \
++    pthread_mutex_t *held __attribute__((cleanup(__CFCalendarUnlock), unused)) = __CFCalendarLock(calendar)
++
+ #define MIN_CALENDAR_TIME -211845067200.0 // Julian day 0 (-4712-01-01 12:00:00 +0000) in CFAbsoluteTime.
+ #define MAX_CALENDAR_TIME 15927175497600.0 // 506713-02-07 00:00:00 +0000, smaller than the max time ICU supported.
+ #define __CFCalendarValidateAndCapTimeRange(at) do { \
+@@ -397,6 +408,7 @@
+     if (calendar->_cal) {
+         __cficu_ucal_close(calendar->_cal);
+     }
++    pthread_mutex_destroy(&calendar->_lock);
+ }
+ 
+ const CFRuntimeClass __CFCalendarClass = {
+@@ -468,6 +480,7 @@
+ }
+ 
+ CF_PRIVATE Boolean _CFCalendarIsDateInWeekend(CFCalendarRef calendar, CFDateRef date) {
++    __CFCalendarHold(calendar);
+     if (calendar->_cal == NULL) {
+         __CFCalendarSetupCal(calendar);
+     }
+@@ -479,6 +492,7 @@
+ }
+ 
+ CF_PRIVATE Boolean _CFCalendarGetNextWeekend(CFCalendarRef calendar, _CFCalendarWeekendRange *range) {
++    __CFCalendarHold(calendar);
+     // TODO: Double check this logic vs that in _NSCFCalendar
+     CFIndex weekdaysIndex[7];
+     memset(weekdaysIndex, '\0', sizeof(CFIndex)*7);
+@@ -618,6 +632,11 @@
+ }
+ 
+ static bool _CFCalendarInitialize(CFCalendarRef calendar, CFAllocatorRef allocator, CFStringRef identifier, CFTimeZoneRef tz, CFLocaleRef locale, CFIndex firstDayOfWeek, CFIndex minDaysInFirstWeek, CFDateRef gregorianStartDate) {
++    pthread_mutexattr_t attributes;
++    pthread_mutexattr_init(&attributes);
++    pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
++    pthread_mutex_init(&calendar->_lock, &attributes);
++    pthread_mutexattr_destroy(&attributes);
+     ICU_LOG("                // CFCalendarCreateWithIdentifier enter\n");
+     if (allocator == NULL) allocator = __CFGetDefaultAllocator();
+     __CFGenericValidateType(allocator, CFAllocatorGetTypeID());
+@@ -743,6 +762,7 @@
+         if (locale) CFRelease(locale);
+         if (gsd) CFRelease(gsd);
+     } else {
++        __CFCalendarHold(calendar);
+         result = _CFCalendarCreate(allocator, calendar->_identifier, calendar->_tz, calendar->_locale, calendar->_firstWeekday, calendar->_minDaysInFirstWeek, calendar->_gregorianStart);
+     }
+     
+@@ -752,12 +772,14 @@
+ CFStringRef CFCalendarGetIdentifier(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFStringRef, (NSCalendar *)calendar, calendarIdentifier);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return calendar->_identifier;
+ }
+ 
+ CFLocaleRef CFCalendarCopyLocale(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFLocaleRef, (NSCalendar *)calendar, _copyLocale);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return CFLocaleCreateCopy(CFGetAllocator(calendar->_locale), calendar->_locale);
+ }
+ 
+@@ -765,6 +787,7 @@
+     ICU_LOG("                // CFCalendarSetLocale enter\n");
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, void, (NSCalendar *)calendar, setLocale:(NSLocale *)locale);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     __CFGenericValidateType(locale, CFLocaleGetTypeID());
+     if (locale && (locale != calendar->_locale)) {
+         CFRelease(calendar->_locale);
+@@ -823,6 +846,7 @@
+ CFTimeZoneRef CFCalendarCopyTimeZone(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFTimeZoneRef, (NSCalendar *)calendar, _copyTimeZone);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return (CFTimeZoneRef)CFRetain(calendar->_tz);
+ }
+ 
+@@ -830,6 +854,7 @@
+     ICU_LOG("                // CFCalendarSetTimeZone enter\n");
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, void, (NSCalendar *)calendar, setTimeZone:(NSTimeZone *)tz);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     if (tz) __CFGenericValidateType(tz, CFTimeZoneGetTypeID());
+     if (tz != calendar->_tz) {
+         if (calendar->_tz) CFRelease(calendar->_tz);
+@@ -842,6 +867,7 @@
+ CFIndex CFCalendarGetFirstWeekday(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFIndex, (NSCalendar *)calendar, firstWeekday);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return calendar->_firstWeekday;
+ }
+ 
+@@ -849,6 +875,7 @@
+     ICU_LOG("                // CFCalendarSetFirstWeekday enter\n");
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, void, (NSCalendar *)calendar, setFirstWeekday:(NSUInteger)wkdy);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     calendar->_firstWeekday = wkdy;
+     if (calendar->_cal) {
+         __cficu_ucal_setAttribute(calendar->_cal, UCAL_FIRST_DAY_OF_WEEK, wkdy);
+@@ -861,6 +888,7 @@
+ CFIndex CFCalendarGetMinimumDaysInFirstWeek(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFIndex, (NSCalendar *)calendar, minimumDaysInFirstWeek);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return calendar->_minDaysInFirstWeek;
+ }
+ 
+@@ -868,6 +896,7 @@
+     ICU_LOG("                // CFCalendarSetMinimumDaysInFirstWeek enter\n");
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, void, (NSCalendar *)calendar, setMinimumDaysInFirstWeek:(NSUInteger)mwd);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     calendar->_minDaysInFirstWeek = mwd;
+     if (calendar->_cal) {
+         __cficu_ucal_setAttribute(calendar->_cal, UCAL_MINIMAL_DAYS_IN_FIRST_WEEK, mwd);
+@@ -880,6 +909,7 @@
+ CFDateRef CFCalendarCopyGregorianStartDate(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFDateRef, (NSCalendar *)calendar, _copyGregorianStartDate);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return calendar->_gregorianStart ? (CFDateRef)CFRetain(calendar->_gregorianStart) : NULL;
+ }
+ 
+@@ -887,6 +917,7 @@
+     ICU_LOG("                // CFCalendarSetGregorianStartDate enter\n");
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, void, (NSCalendar *)calendar, _setGregorianStartDate:(NSDate *)date);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     if (date) __CFGenericValidateType(date, CFDateGetTypeID());
+     if (calendar->_gregorianStart) CFRelease(calendar->_gregorianStart);
+     calendar->_gregorianStart = NULL;
+@@ -1070,6 +1101,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFCalendar, CFRange, (NSCalendar *)calendar, _minimumRangeOfUnit:(NSCalendarUnit)unit);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     switch (unit) {
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wswitch-enum"
+@@ -1123,6 +1155,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), CFRange, (NSCalendar *)calendar, _maximumRangeOfUnit:(NSCalendarUnit)unit);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     switch (unit) {
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wswitch-enum"
+@@ -1172,6 +1205,7 @@
+ }
+ 
+ Boolean _CFCalendarComposeAbsoluteTimeV(CFCalendarRef calendar, /* out */ CFAbsoluteTime *atp, const char *componentDesc, int32_t *vector, int32_t count) {
++    __CFCalendarHold(calendar);
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
+     if (calendar->_cal) {
+         UErrorCode status = U_ZERO_ERROR;
+@@ -1258,6 +1292,7 @@
+ }
+ 
+ Boolean _CFCalendarDecomposeAbsoluteTimeV(CFCalendarRef calendar, CFAbsoluteTime at, const char *componentDesc, int32_t **vector, int32_t count) {
++    __CFCalendarHold(calendar);
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
+     if (calendar->_cal) {
+         UErrorCode status = U_ZERO_ERROR;
+@@ -1288,6 +1323,7 @@
+ }
+ 
+ Boolean _CFCalendarAddComponentsV(CFCalendarRef calendar, /* inout */ CFAbsoluteTime *atp, CFOptionFlags options, const char *componentDesc, int32_t *vector, int32_t count) {
++    __CFCalendarHold(calendar);
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
+     if (calendar->_cal) {
+         UErrorCode status = U_ZERO_ERROR;
+@@ -1328,6 +1364,7 @@
+ #pragma mark -
+ 
+ Boolean _CFCalendarGetComponentDifferenceV(CFCalendarRef calendar, CFAbsoluteTime startingAT, CFAbsoluteTime resultAT, CFOptionFlags options, const char *componentDesc, int32_t **vector, int32_t count) {
++    __CFCalendarHold(calendar);
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
+     if (calendar->_cal) {
+         UErrorCode status = U_ZERO_ERROR;
+@@ -1385,6 +1422,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), Boolean, (NSCalendar *)calendar, _composeAbsoluteTime:atp :(const unsigned char *)componentDesc :args);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     int32_t idx, cnt = strlen((char *)componentDesc);
+     STACK_BUFFER_DECL(int32_t, vector, cnt);
+     for (idx = 0; idx < cnt; idx++) {
+@@ -1402,6 +1440,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), Boolean, (NSCalendar *)calendar, _decomposeAbsoluteTime:at :(const unsigned char *)componentDesc :args);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     int32_t idx, cnt = strlen((char *)componentDesc);
+     STACK_BUFFER_DECL(int32_t *, vector, cnt);
+     for (idx = 0; idx < cnt; idx++) {
+@@ -1419,6 +1458,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), Boolean, (NSCalendar *)calendar, _addComponents:atp :options :(const unsigned char *)componentDesc :args);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     int32_t idx, cnt = strlen((char *)componentDesc);
+     STACK_BUFFER_DECL(int32_t, vector, cnt);
+     for (idx = 0; idx < cnt; idx++) {
+@@ -1430,6 +1470,7 @@
+ }
+ 
+ CF_PRIVATE CFDateRef _CFCalendarCreateDateByAddingValueOfUnitToDate(CFCalendarRef calendar, CFIndex val, CFCalendarUnit unit, CFDateRef date) {
++    __CFCalendarHold(calendar);
+     const char *units;
+     // TODO: Combine with other switch on single unit, use a table
+     switch (unit) {
+@@ -1473,6 +1514,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), Boolean, (NSCalendar *)calendar, _diffComponents:startingAT :resultAT :options :(const unsigned char *)componentDesc :args);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     int32_t idx, cnt = strlen((char *)componentDesc);
+     STACK_BUFFER_DECL(int32_t *, vector, cnt);
+     for (idx = 0; idx < cnt; idx++) {
+@@ -1489,6 +1531,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), Boolean, (NSCalendar *)calendar, _rangeOfUnit:(NSCalendarUnit)unit startTime:startp interval:tip forAT:at);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+ 
+     const CFTimeInterval inf_ti = 4398046511104.0;
+     CFStringRef ident = CFCalendarGetIdentifier(calendar);
+@@ -2737,6 +2780,7 @@
+ } while (0);
+ 
+ CFDateRef CFCalendarCreateDateFromComponents(CFAllocatorRef allocator, CFCalendarRef calendar, CFDateComponentsRef dateComp) {
++    __CFCalendarHold(calendar);
+     CFAbsoluteTime at;
+     int32_t vector[20];
+     char compDesc[20 + 1];
+@@ -2780,6 +2824,7 @@
+ }
+ 
+ CFIndex CFCalendarGetComponentFromDate(CFCalendarRef calendar, CFCalendarUnit unit, CFDateRef date) {
++    __CFCalendarHold(calendar);
+     
+     // One character for most, two characters for month (incl leap month), plus a terminating null
+     char compDesc[3];
+@@ -2839,6 +2884,7 @@
+     }} while (0);
+ 
+ CFDateComponentsRef CFCalendarCreateDateComponentsFromDate(CFAllocatorRef allocator, CFCalendarRef calendar, CFCalendarUnit units, CFDateRef date) {
++    __CFCalendarHold(calendar);
+     CFAbsoluteTime at = CFDateGetAbsoluteTime(date);
+     int32_t ints[20];
+     int32_t *vector[20] = {&ints[0], &ints[1], &ints[2], &ints[3], &ints[4], &ints[5], &ints[6], &ints[7], &ints[8], &ints[9], &ints[10], &ints[11], &ints[12], &ints[13], &ints[14], &ints[15], &ints[16], &ints[17], &ints[18], &ints[19]};
+@@ -2904,6 +2950,7 @@
+ }
+ 
+ CF_PRIVATE CFDateRef _CFCalendarCreateDateByAddingDateComponentsToDate(CFAllocatorRef allocator, CFCalendarRef calendar, CFDateComponentsRef dateComp, CFDateRef date, CFOptionFlags opts) {
++    __CFCalendarHold(calendar);
+     assert(calendar != NULL);
+     assert(dateComp != NULL);
+     assert(date != NULL);
+@@ -2995,6 +3042,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), CFRange, (NSCalendar *)calendar, _rangeOfUnit:(NSCalendarUnit)smallerUnit inUnit:(NSCalendarUnit)biggerUnit forAT:at);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return __CFCalendarGetRangeOfUnit3(calendar, smallerUnit, biggerUnit, at);
+ }
+ 
+@@ -3003,6 +3051,7 @@
+     // Note: We do not toll-free bridge for Swift
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), CFIndex, (NSCalendar *)calendar, _ordinalityOfUnit:(NSCalendarUnit)smallerUnit inUnit:(NSCalendarUnit)biggerUnit forAT:at);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
++    __CFCalendarHold(calendar);
+     return __CFCalendarGetOrdinalityOfUnit3(calendar, smallerUnit, biggerUnit, at);
+ }
+ 
+--- a/Sources/CoreFoundation/internalInclude/CFCalendar_Internal.h
++++ b/Sources/CoreFoundation/internalInclude/CFCalendar_Internal.h
+@@ -10,6 +10,7 @@
+ #if !defined(__COREFOUNDATION_CFCALENDAR_INTERNAL__)
+ #define __COREFOUNDATION_CFCALENDAR_INTERNAL__ 1
+ 
++#include <pthread.h>
+ #include "CFBase.h"
+ #include "CFRuntime.h"
+ #include "CFPriv.h"
+@@ -48,6 +49,7 @@
+     Boolean _userSet_firstWeekday;
+     Boolean _userSet_minDaysInFirstWeek;
+     Boolean _userSet_gregorianStart;
++    pthread_mutex_t _lock; // Finch: held by CFCalendar.c while _cal or the settings are used or changed
+ };
+ 
+ struct __CFDateComponents {
