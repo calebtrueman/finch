@@ -68,6 +68,7 @@ FINCH_PRIVATE void FinchViewDrawTree(NSView *view, CGContextRef cg, NSRect rect,
 /* Tell a view and its subviews (but for those with an appearance of their own) that their
    effective appearance changed: viewDidChangeEffectiveAppearance, and drawing again. */
 FINCH_PRIVATE void FinchViewAppearanceDidChange(NSView *view, BOOL top);
+FINCH_PRIVATE void FinchWindowAppearanceDidChange(NSWindow *window);
 
 /* Auto Layout's hooks in NSView (NSViewLayout.m). */
 FINCH_PRIVATE void FinchLayoutViewFrameDidChange(NSView *view);

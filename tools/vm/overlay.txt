@@ -193,6 +193,8 @@ userland/tests/ws-session-test.expected /usr/local/share/finch/ws-session-test.e
 build/userland/finch-system-display-test /usr/local/bin/finch-system-display-test
 userland/tests/system-display-test.expected /usr/local/share/finch/system-display-test.expected
 build/userland/finch-login-driver /usr/local/bin/finch-login-driver
+build/userland/finch-appearance-change-test /usr/local/bin/finch-appearance-change-test
+userland/tests/appearance-change-test.expected /usr/local/share/finch/appearance-change-test.expected
 build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
 build/userland/finch-instrumentbar-powerless /usr/local/bin/finch-instrumentbar-powerless
 userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected

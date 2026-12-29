@@ -345,8 +345,16 @@ numeric(id v)
     return [(id)all autorelease];
 }
 
+/* As Apple's: NSGlobalDomain is the name of the user's domain for every app, which CFPreferences calls otherwise. */
+static id
+domain_name(id name)
+{
+    return [name isEqual:@"NSGlobalDomain"] ? (id)kCFPreferencesAnyApplication : name;
+}
+
 - (id)persistentDomainForName:(id)domain
 {
+    domain = domain_name(domain);
     CFDictionaryRef d = CFPreferencesCopyMultiple(NULL, (CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (d && CFDictionaryGetCount(d) == 0) { CFRelease(d); return nil; }
     return d ? [(id)d autorelease] : nil;
@@ -354,6 +362,7 @@ numeric(id v)
 
 - (void)setPersistentDomain:(id)domain forName:(id)name
 {
+    name = domain_name(name);
     [self removePersistentDomainForName:name];
     CFPreferencesSetMultiple((CFDictionaryRef)domain, NULL, (CFStringRef)name, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((CFStringRef)name, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -362,6 +371,7 @@ numeric(id v)
 
 - (void)removePersistentDomainForName:(id)name
 {
+    name = domain_name(name);
     CFArrayRef keys = CFPreferencesCopyKeyList((CFStringRef)name, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (keys) {
         CFPreferencesSetMultiple(NULL, keys, (CFStringRef)name, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);

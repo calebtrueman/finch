@@ -1656,6 +1656,14 @@ static BOOL no_automatic_tabs;
         FinchViewAppearanceDidChange(_frameView, YES);
 }
 - (NSAppearance *)effectiveAppearance { return _appearance ?: [NSApp effectiveAppearance]; }
+void
+FinchWindowAppearanceDidChange(NSWindow *window) /* the app's, which it has */
+{
+    [window willChangeValueForKey:@"effectiveAppearance"];
+    [window didChangeValueForKey:@"effectiveAppearance"];
+    if (window->_frameView)
+        FinchViewAppearanceDidChange(window->_frameView, YES);
+}
 - (NSToolbar *)toolbar { return _toolbar; }
 - (void)setToolbar:(NSToolbar *)toolbar
 {

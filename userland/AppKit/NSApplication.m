@@ -16,6 +16,7 @@
 #import "NSStoryboard_Finch.h"
 #import "FinchPanels.h"
 #include <dlfcn.h>
+#include <notify.h>
 
 id NSApp = nil;
 
@@ -862,6 +863,7 @@ schedule_view_dump(void)
         return;
     _a.launched = YES;
     schedule_view_dump();
+    [self _finchFollowAppearance];
     [self _finchInstallAppleEventHandlers];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
@@ -1151,7 +1153,14 @@ wake_event(void)
 - (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag {}
 
 - (NSAppearance *)appearance { return _appearance; }
-- (void)setAppearance:(NSAppearance *)appearance { [_appearance autorelease]; _appearance = [appearance retain]; }
+- (void)setAppearance:(NSAppearance *)appearance
+{
+    [self _finchChangeAppearance:^{
+        [_appearance autorelease];
+        _appearance = [appearance retain];
+    }];
+}
+static NSAppearance *system_appearance;
 /*
  * As Apple's: the system's appearance (AppleInterfaceStyle Dark in the global domain) unless the
  * app sets its own or asks for Aqua (NSRequiresAquaSystemAppearance). Fieldwork draws Night for it.
@@ -1160,15 +1169,42 @@ wake_event(void)
 {
     if (_appearance)
         return _appearance;
-    static NSAppearance *system;
-    if (!system) {
+    if (!system_appearance) {
         NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
         BOOL dark = style && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame;
         if ([[[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSRequiresAquaSystemAppearance"] boolValue])
             dark = NO;
-        system = [[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] retain];
+        system_appearance = [[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] retain];
     }
-    return system;
+    return system_appearance;
+}
+
+/* When the app's appearance is another one after that, observers of effectiveAppearance hear it, and every window
+   without one of its own draws again. */
+- (void)_finchChangeAppearance:(void (NS_NOESCAPE ^)(void))change
+{
+    NSAppearanceName before = [[[self effectiveAppearance] name] retain];
+    [self willChangeValueForKey:@"effectiveAppearance"];
+    change();
+    [self didChangeValueForKey:@"effectiveAppearance"];
+    if (![[[self effectiveAppearance] name] isEqualToString:before])
+        for (NSWindow *w in [self windows])
+            if (![w appearance])
+                FinchWindowAppearanceDidChange(w);
+    [before release];
+}
+
+/* The user chose Day or Night (SkyLight's SLSSetAppearanceThemeLegacy, which Settings calls). */
+- (void)_finchFollowAppearance
+{
+    int token;
+    notify_register_dispatch("org.finch.appearance", &token, dispatch_get_main_queue(), ^(int t) {
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        [self _finchChangeAppearance:^{
+            [system_appearance release];
+            system_appearance = nil;
+        }];
+    });
 }
 
 #pragma mark - Modal sessions

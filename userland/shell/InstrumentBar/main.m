@@ -734,12 +734,17 @@ power_changed(void *info)
     if (session_open())
         session_begin();
     /* the server's desktop is Day's or Night's with the user's apps */
-    FWSSetNight([[NSApp effectiveAppearance].name rangeOfString:@"Dark"].location != NSNotFound);
+    [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial context:NULL];
     [nc addObserver:self selector:@selector(screenLocked:) name:@"FinchScreenLockedNotification" object:nil];
 
     [self localeChanged:nil];
     [self refresh];
     [_panel orderFrontRegardless];
+}
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    FWSSetNight([[NSApp effectiveAppearance].name rangeOfString:@"Dark"].location != NSNotFound);
 }
 
 /* As macOS tells the session's processes. (On the system's server only: a test's screen is nobody else's.) */

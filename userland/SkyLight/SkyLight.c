@@ -8,6 +8,7 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <notify.h>
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -47,6 +48,33 @@ SLSHWCaptureWindowListInRect(SLSConnectionID cid, const uint32_t *windows, int c
 
 /* (Finch's displays are standard range: no headroom above reference white) */
 EXPORT float SLSDisplayGetCurrentHeadroom(CGDirectDisplayID display) { return 1.0f; }
+
+/* The user's appearance, Day or Night ("legacy" to macOS, which has another call for it to change by itself): it's
+   the global preference, and whoever draws hears of a change: Finch's AppKit by notify(3), where each process
+   looks again (NSApplication.m), and others by macOS's distributed notification. */
+static const CFStringRef kStyle = CFSTR("AppleInterfaceStyle");
+
+EXPORT bool
+SLSGetAppearanceThemeLegacy(void)
+{
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFTypeRef style = CFPreferencesCopyValue(kStyle, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    bool dark = style && CFGetTypeID(style) == CFStringGetTypeID() && CFStringCompare(style, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    if (style)
+        CFRelease(style);
+    return dark;
+}
+
+EXPORT void
+SLSSetAppearanceThemeLegacy(bool dark)
+{
+    if (dark == SLSGetAppearanceThemeLegacy())
+        return;
+    CFPreferencesSetValue(kStyle, dark ? CFSTR("Dark") : NULL, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post("org.finch.appearance");
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(), CFSTR("AppleInterfaceThemeChangedNotification"), NULL, NULL, true);
+}
 
 /* (no reference presets) */
 EXPORT int SLSDisplayGetPresetCount(CGDirectDisplayID display) { return 0; }
