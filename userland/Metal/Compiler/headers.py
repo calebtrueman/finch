@@ -819,6 +819,20 @@ enum class triangle_fill_mode { fill, lines };
 enum class depth_clip_mode { clip, clamp };''')
 for o in OBJECTS:
     w(f'struct __{o}_t; struct {o} {{ device __{o}_t *__p;' + (' METAL_INTERNAL size_t size() const thread; METAL_INTERNAL size_t size() const device; METAL_INTERNAL size_t size() const constant;' if o == 'command_buffer' else '') + ' };')
+w('''struct __visible_function_table_t;
+template <typename T> struct visible_function_table;
+template <typename T> METAL_FUNC bool is_null_visible_function_table(visible_function_table<T> t);
+uint __table_size(const device __visible_function_table_t *) __AIR("air.get_size_visible_function_table") __PURE;
+bool __table_null(const device __visible_function_table_t *) __AIR("air.is_null_visible_function_table") __PURE;
+thread void *__table_function(const device __visible_function_table_t *, uint) __AIR("air.get_function_pointer_visible_function_table") __PURE;
+template <typename T> struct visible_function_table {''')
+for s in ('thread', 'device', 'constant'):
+    w(f'    METAL_INTERNAL uint size() const {s} {{ return __table_size(__t); }}\n    METAL_INTERNAL T *operator[](uint i) const {s} {{ return reinterpret_cast<T *>(__table_function(__t, i)); }}')
+w('''private:
+    const device __visible_function_table_t *__t;
+    template <typename U> friend bool is_null_visible_function_table(visible_function_table<U>);
+};
+template <typename T> METAL_FUNC bool is_null_visible_function_table(visible_function_table<T> t) { return __table_null(t.__t); }''')
 B = 'device __command_buffer_t *, uint'
 w('uint __size(device __command_buffer_t *) __AIR("air.get_size_command_buffer") __PURE;')
 for s in ('thread', 'device', 'constant'):
@@ -909,7 +923,7 @@ def main():
             packed_vector quadgroup raytracing relational simdgroup simdgroup_matrix tensor tessellation texture type_traits types uniform
             visible_function_table'''.split():
         # (what isn't there yet has no header: asking whether it's there gets the right answer)
-        if name in ('imageblocks', 'mesh', 'raytracing', 'tensor', 'visible_function_table'):
+        if name in ('imageblocks', 'mesh', 'raytracing', 'tensor'):
             continue
         with open(f'{where}/metal_{name}', 'w') as f:
             f.write(guard)

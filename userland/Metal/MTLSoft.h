@@ -160,7 +160,7 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
 }
 @end
 
-@class FinchMTLLibrary, FinchMTLDynamicLibrary;
+@class FinchMTLLibrary, FinchMTLDynamicLibrary, FinchMTLLinks;
 
 @interface FinchMTLFunction : NSObject <MTLFunction> {
 @public
@@ -170,9 +170,13 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
     NSString *_name;
     MTLFunctionType _type;
     NSDictionary *_values;       /* of function constants */
+    MTLFunctionOptions _options;
 }
-/* With what it calls of dynamic libraries': those given first, then the ones its own library was linked with. */
-- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error;
+/* With what it calls of dynamic libraries': those given first, then the ones its own library was linked with. And with the functions linked with
+   its pipeline, which it calls by their names or through pointers. */
+- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded links:(FinchMTLLinks *)links error:(NSError **)error;
+/* Its module read once more, for this function alone: the same one can't have two sets of constants in a program. */
+- (FinchMTLModule *)ownModule:(const SoftMeta **)node;
 @end
 
 @interface FinchMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
@@ -232,6 +236,18 @@ BOOL FinchMTLInArchives(id descriptor, MTLPipelineOption options, NSError **erro
 /* The modules of the libraries a function may call, in the order they're looked in. When one can't be loaded there are
    none, and the error says which: functions that need nothing of theirs run all the same. */
 NSArray<FinchMTLModule *> *FinchMTLLinkedModules(FinchMTLLibrary *library, NSArray<id<MTLDynamicLibrary>> *preloaded, NSError **error);
+
+/* (MTLSoftFunctions.m) The functions linked with a stage of a pipeline; a pointer to one is its place there, from 1 on. nil, and what's wrong, when it can't be. */
+@interface FinchMTLLinks : NSObject
+- (instancetype)initWithFunctions:(MTLLinkedFunctions *)linked depth:(NSUInteger)depth error:(NSError **)error;
+- (FinchMTLLinks *)with:(NSArray<id<MTLFunction>> *)functions error:(NSError **)error;
+@property (readonly) NSArray<FinchMTLFunction *> *functions;
+@property (readonly) NSUInteger depth;
+- (id<MTLFunctionHandle>)handleOf:(id<MTLFunction>)function;
+- (id<MTLFunctionHandle>)handleNamed:(NSString *)name;
+@end
+id<MTLVisibleFunctionTable> FinchMTLVisibleFunctionTableNew(MTLVisibleFunctionTableDescriptor *d);
+void FinchMTLSetTable(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLVisibleFunctionTable> table, NSUInteger index);
 
 /* The buffers, textures and samplers a function takes (with a program: those its constants leave). */
 NSArray *FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program);

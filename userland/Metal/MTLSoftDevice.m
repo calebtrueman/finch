@@ -162,8 +162,8 @@ FinchMTLUnsupported(NSString *what)
 - (BOOL)supportsRaytracing { return NO; }
 - (BOOL)supportsRaytracingFromRender { return NO; }
 - (BOOL)supportsPrimitiveMotionBlur { return NO; }
-- (BOOL)supportsFunctionPointers { return NO; }
-- (BOOL)supportsFunctionPointersFromRender { return NO; }
+- (BOOL)supportsFunctionPointers { return YES; }
+- (BOOL)supportsFunctionPointersFromRender { return YES; }
 
 /* --- memory --- */
 

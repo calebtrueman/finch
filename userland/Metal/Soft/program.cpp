@@ -85,13 +85,21 @@ struct Memory {
     std::map<uint64_t, bool> defined;                // function constants, by address
     std::map<const Global *, uint64_t> samplers;
     std::map<const Function *, const Function *> links;   // the bodies of what modules only name
+    std::vector<const Function *> callables;         // pointers to functions are their numbers here, from 1 on
+    unsigned levels = 1;                             // of calls through pointers
+    uint64_t pointer(const Function *f) const
+    {
+        if (auto at = links.find(f); at != links.end()) f = at->second;
+        auto at = std::find(callables.begin(), callables.end(), f);
+        return at == callables.end() ? 0 : (uint64_t)(at - callables.begin()) + 1;
+    }
 };
 
 // How a module names what it calls in another: AIR marks those that are [[visible]].
+const std::string mark = ".MTL_VISIBLE_FN_REF";
 std::string
 symbol(const std::string &name)
 {
-    static const std::string mark = ".MTL_VISIBLE_FN_REF";
     return name.size() > mark.size() && !name.compare(name.size() - mark.size(), mark.size(), mark) ? name.substr(0, name.size() - mark.size()) : name;
 }
 
@@ -113,7 +121,7 @@ public:
     Lower(Program &p, Memory &m) : program(p), memory(m) {}
 
     void function(const Function *f, const Metadata *node);
-    std::set<std::string> undefined;                 // what it calls and isn't anywhere
+    std::set<std::string> undefined, notLoaded;      // what it calls and isn't anywhere; those of them that are [[visible]]
 
 private:
     Program &program;
@@ -124,6 +132,7 @@ private:
     std::vector<std::pair<Refs, Place>> packed;      // vectors put together in this block
     uint32_t current = 0;
     int depth = 0;
+    unsigned level = 0, inlined = 0;                 // calls through pointers: how deep this is in them, and how many bodies they've brought
     using Values = std::unordered_map<const Value *, Refs>;
     Values *values = nullptr;
 
@@ -315,7 +324,11 @@ private:
             return r;
         }
         case Value::Expression: return operation(v);
-        case Value::FunctionRef: throw Error("pointers to functions aren't supported");
+        case Value::FunctionRef: {
+            uint64_t p = memory.pointer(v->function);
+            if (!p) throw Error("the function " + v->function->name + " is pointed to and isn't linked with the pipeline");
+            return {constant(I64, p)};
+        }
         case Value::MetadataRef: return {};
         default: throw Error("a value is never made");
         }
@@ -716,6 +729,7 @@ private:
     // --- calls ---
 
     Refs call(const Value *v);
+    Refs callPointer(const Value *v);
     Refs group(const std::string &full, const std::string &op, const std::string &sign, bool quad, const Value *v);
     Refs atomic(const std::string &full, const std::vector<std::string> &words, const Function *f, const Value *v);
     Refs texture(const std::string &name, const Value *v);
@@ -972,13 +986,81 @@ Lower::group(const std::string &full, const std::string &op, const std::string &
     return r;
 }
 
+// (what pointers point to isn't looked at)
+bool
+alike(const Type *a, const Type *b)
+{
+    if (a == b) return true;
+    if (a->kind != b->kind || a->bits != b->bits || a->space != b->space) return false;
+    if (a->kind == Type::Pointer) return true;
+    if (a->count != b->count || a->elements.size() != b->elements.size()) return false;
+    for (size_t i = 0; i < a->elements.size(); i++) if (!alike(a->elements[i], b->elements[i])) return false;
+    return true;
+}
+
+// A call through a pointer goes to one of the functions linked with the pipeline that take and give the same. Each of their bodies is put here; threads
+// go to the one they call. What points to none of them gives zeros.
+Refs
+Lower::callPointer(const Value *v)
+{
+    auto &o = v->instruction->operands;
+    std::vector<uint64_t> to;
+    for (size_t i = 0; i < memory.callables.size(); i++) {
+        const Function *f = memory.callables[i];
+        bool same = f->arguments.size() == o.size() - 1 && alike(f->type->elements[0], v->type);
+        for (size_t k = 0; same && k < f->arguments.size(); k++) same = alike(f->arguments[k]->type, o[k]->type);
+        if (same) to.push_back(i + 1);
+    }
+    Refs which = value(o.back());
+    std::vector<Refs> a;
+    for (size_t i = 0; i + 1 < o.size(); i++) a.push_back(value(o[i]));
+    if (to.empty()) return zeros(v->type);
+    Refs answer = reserve(v->type);
+    LowEdge none{newBlock(), {}};
+    if (!answer.empty()) movesOnto(none.code, {{answer, zeros(v->type)}});
+    const uint32_t last = none.to;
+    blocks[current].end = Code::Switch, blocks[current].cond = Nowhere;
+    Place at = place(which);
+    std::vector<LowEdge> edges{none};
+    const bool deep = level == memory.levels;
+    for (size_t i = 0; i < to.size(); i++) edges.push_back({deep && i ? edges[1].to : newBlock(), {}});
+    LowBlock &l = blocks[current];
+    l.cond = at, l.condSize = 8, l.cases = to;
+    std::vector<uint32_t> starts;
+    for (size_t i = 1; i < edges.size(); i++) starts.push_back(edges[i].to);
+    l.edges = std::move(edges);
+    if (deep) {
+        go(starts[0]);
+        emit(tooDeep, Nowhere, 1, {});
+        blocks[current].end = Code::Stop;
+        go(last);
+        return answer;
+    }
+    level++;
+    const uint32_t stack = program.stack;                    // (only one of them runs at a time for a thread)
+    uint32_t most = stack;
+    for (size_t i = 0; i < to.size(); i++) {
+        if (++inlined > 20000) throw Error("the functions called through pointers are too many for the depth the pipeline allows");
+        go(starts[i]);
+        program.stack = stack;
+        Refs r = body(memory.callables[to[i] - 1], a);
+        most = std::max(most, program.stack);
+        LowEdge e{last, {}};
+        if (!r.empty()) movesOnto(e.code, {{answer, r}});
+        blocks[current].end = Code::Jump, blocks[current].edges.push_back(std::move(e));
+    }
+    program.stack = most, level--;
+    go(last);
+    return answer;
+}
+
 Refs
 Lower::call(const Value *v)
 {
     auto &o = v->instruction->operands;
     const Value *callee = withoutCasts(o.back());
     size_t count = o.size() - 1;
-    if (callee->kind != Value::FunctionRef) throw Error("pointers to functions aren't supported");
+    if (callee->kind != Value::FunctionRef) return callPointer(v);
     const Function *f = callee->function;
     const std::string &full = f->name;
     auto linked = f->declared ? memory.links.find(f) : memory.links.end();
@@ -990,7 +1072,7 @@ Lower::call(const Value *v)
         return body(f, a);
     }
     if (!starts(full, "air.") && !starts(full, "llvm.") && !starts(full, "___metal") && !program.points.count(f)) {
-        undefined.insert(symbol(full));
+        (symbol(full) == full ? undefined : notLoaded).insert(symbol(full));
         return zeros(v->type);
     }
     auto argument = [&](size_t i) { if (i >= count) throw Error("the function " + full + " is called wrongly"); return value(o[i]); };
@@ -1081,6 +1163,28 @@ Lower::call(const Value *v)
         return each(castHandler(1, I1, a[0].element), a[0].element, c);
     }
     if (name == "is_uniform") return {constant(I1, 0)};     // (whether the compiler knows it's the same for all)
+    // (a table is how many functions it has room for, then their pointers: MTLSoftFunctions.m)
+    if (name == "get_size_visible_function_table") {
+        Low *size;
+        Refs r = result(loadHandler(4), I32, 1, 1, place(argument(0)), Nowhere, Nowhere, &size);
+        size->i.aux = program.caches++;
+        return r;
+    }
+    if (name == "is_null_visible_function_table") {
+        Refs a = argument(0), none{constant(I64, 0)};
+        return each(compareHandler(32, I64), I1, a, &none);
+    }
+    if (name == "get_function_pointer_visible_function_table") {
+        Refs table = argument(0), index = argument(1);
+        if (index[0].element != I64) index = each(castHandler(1, index[0].element, I64), I64, index);
+        Low *l1, *l2;
+        Place base = place(table), at = place(index);
+        Refs p = result(addressOf, I64, 1, Lanes, base, at, Nowhere, &l1);
+        l1->i.imm = 8, l1->i.imm2 = 8;
+        Refs r = result(loadHandler(8), I64, 1, 1, place(p), Nowhere, Nowhere, &l2);
+        l2->i.aux = program.caches++;
+        return r;
+    }
     if (name == "get_read_sampler") return {constant(I64, 0)};
     if (name == "get_simdgroup_size") return {constant(elementOf(v->type), Lanes)};
     if (starts(name, "fence_texture")) return {};
@@ -1488,7 +1592,7 @@ Lower::finish()
 
 // Writes a constant as it lies in memory.
 void
-fill(const Value *v, const Type *t, uint8_t *to, const std::map<const Global *, uint64_t> &places, int depth = 0)
+fill(const Value *v, const Type *t, uint8_t *to, const Memory &memory, int depth = 0)
 {
     if (depth > 100) throw Error("a constant is too deep");
     switch (v->kind) {
@@ -1497,22 +1601,21 @@ fill(const Value *v, const Type *t, uint8_t *to, const std::map<const Global *, 
     case Value::Aggregate:
         for (size_t i = 0; i < v->elements.size(); i++) {
             const Type *e = t->kind == Type::Struct ? t->elements.at(i) : t->elements.at(0);
-            fill(v->elements[i], e, to + (t->kind == Type::Struct ? t->offsets.at(i) : i * e->size), places, depth + 1);
+            fill(v->elements[i], e, to + (t->kind == Type::Struct ? t->offsets.at(i) : i * e->size), memory, depth + 1);
         }
         return;
     case Value::GlobalRef: {
-        auto at = places.find(v->global);
-        if (at != places.end()) memcpy(to, &at->second, 8);
+        auto at = memory.places.find(v->global);
+        if (at != memory.places.end()) memcpy(to, &at->second, 8);
         return;
     }
     case Value::FunctionRef: {
-        // (nothing but itself: only what a table of functions is for could call it)
-        const Function *f = v->function;
-        memcpy(to, &f, sizeof f);
+        uint64_t p = memory.pointer(v->function);
+        memcpy(to, &p, sizeof p);
         return;
     }
     case Value::Expression:
-        if (v->instruction->op == Instruction::Cast && t->kind == Type::Pointer) return fill(v->instruction->operands[0], t, to, places, depth + 1);
+        if (v->instruction->op == Instruction::Cast && t->kind == Type::Pointer) return fill(v->instruction->operands[0], t, to, memory, depth + 1);
         break;
     default: break;
     }
@@ -1544,11 +1647,15 @@ samplerFrom(uint64_t a, uint64_t b)
 
 // The bodies of functions that modules only name, and the libraries' modules that have them.
 Modules
-link(const std::shared_ptr<Module> &first, const Modules &libraries, std::map<const Function *, const Function *> &links)
+link(const std::shared_ptr<Module> &first, const Modules &libraries, const std::vector<Callable> &callables, std::map<const Function *, const Function *> &links)
 {
     Modules used, waiting{first};
-    if (libraries.empty()) return used;
+    if (libraries.empty() && callables.empty()) return used;
     std::map<std::string, std::pair<const Function *, std::shared_ptr<Module>>> known;
+    for (auto &c : callables) {
+        known.try_emplace(c.name, c.function, c.module);
+        if (c.module != first && std::find(used.begin(), used.end(), c.module) == used.end()) used.push_back(c.module), waiting.push_back(c.module);
+    }
     for (auto &m : libraries)
         for (auto &f : m->functions)
             if (f->exported) known.try_emplace(f->name, f.get(), m);
@@ -1570,12 +1677,15 @@ link(const std::shared_ptr<Module> &first, const Modules &libraries, std::map<co
 }  // namespace
 
 std::unique_ptr<Program>
-compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries)
+compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries,
+        const std::vector<Callable> &callables, unsigned depth)
 {
     std::unique_ptr<Program> p(new Program);
     p->module = module, p->node = node;
     Memory memory;
-    p->linked = link(module, libraries, memory.links);
+    p->linked = link(module, libraries, callables, memory.links);
+    for (auto &c : callables) memory.callables.push_back(c.function);
+    memory.levels = depth;
     Modules modules{module};
     modules.insert(modules.end(), p->linked.begin(), p->linked.end());
 
@@ -1607,13 +1717,18 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
     for (auto &[g, at] : memory.places)
         if (g->space != 3) at += base;
     for (auto &[g, at] : memory.places)
-        if (g->space != 3 && g->initial) fill(g->initial, g->type, (uint8_t *)at, memory.places);
+        if (g->space != 3 && g->initial) fill(g->initial, g->type, (uint8_t *)at, memory);
 
+    auto given = [&](const std::shared_ptr<Module> &m, const char *name, uint32_t index) {
+        if (m == module) return constants ? constants(name, index) : FunctionConstant();
+        for (auto &c : callables) if (c.module == m) return c.constants ? c.constants(name, index) : FunctionConstant();
+        return FunctionConstant();
+    };
     for (auto &m : modules) for (auto *c : m->named["air.function_constants"]) {
         const Value *g = withoutCasts(c->at(0) ? c->at(0)->value : nullptr);
         if (!g || !g->global || !memory.places.count(g->global)) continue;
         uint64_t at = memory.places[g->global];
-        FunctionConstant k = constants && m == module ? constants(c->text(2), (uint32_t)c->number(3)) : FunctionConstant();
+        FunctionConstant k = given(m, c->text(2), (uint32_t)c->number(3));
         memory.defined[at] = k.defined;
         if (k.defined) memcpy((void *)at, k.bytes, std::min<uint64_t>(sizeof k.bytes, g->global->type->size));
     }
@@ -1646,6 +1761,11 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
         }
     Lower lower(*p, memory);
     lower.function(function, node);
+    if (!lower.notLoaded.empty()) {
+        std::string all;
+        for (auto &name : lower.notLoaded) all += "error: unresolved visible function reference: " + name + "\n  Reason: visible function not loaded\n";
+        throw NotLoaded(all);
+    }
     if (!lower.undefined.empty()) {
         std::string all = "Undefined symbols:\n";
         for (auto &name : lower.undefined) all += "  " + name + ", referenced from: " + function->name + "\n";

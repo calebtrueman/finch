@@ -87,8 +87,10 @@ isObject(QualType t)
 {
     for (const char *n : {"command_buffer", "render_pipeline_state", "compute_pipeline_state", "depth_stencil_state"})
         if (library(t, n)) return true;
-    return false;
+    return library(t, "visible_function_table");
 }
+// (Tables of functions are set where buffers are.)
+bool isTable(QualType t) { return library(t, "visible_function_table"); }
 bool isInterpolant(QualType t) { return library(t, "interpolant"); }
 bool isControlPoints(QualType t) { return library(t, "patch_control_point"); }
 // The patches a vertex function is for: "triangle", "quad" or nothing.
@@ -386,7 +388,7 @@ private:
             known = true;
             int limit = k == "buffer" || k == "threadgroup" ? 31 : k == "texture" ? 128 : k == "sampler" ? 16 : 0;
             if (limit) {
-                bool fits = k == "texture" ? isTexture(element) : k == "sampler" ? isSampler(element) : pointer;
+                bool fits = k == "texture" ? isTexture(element) : k == "sampler" ? isSampler(element) : k == "buffer" ? pointer || isTable(t) : pointer;
                 if (!fits) { say(p->getBeginLoc(), "type %0 is not valid for attribute '%1'") << t << k; continue; }
                 int64_t at = number(a, 0, 0);
                 if (at < 0 || at >= limit) {
@@ -397,7 +399,7 @@ private:
                 if (!constantValue && !taken[k].insert(at).second) say(p->getLocation(), "cannot reserve '%0' resource location at index %1") << k << (int)at;
             } else if (!allowed(k, t)) say(a->getLocation(), "type %0 is not valid for attribute '%1'") << t << k;
         }
-        if (!known && !color && !pointer && !isTexture(element) && !isSampler(element) && !isControlPoints(t)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
+        if (!known && !color && !pointer && !isTexture(element) && !isSampler(element) && !isControlPoints(t) && !isTable(t)) say(p->getBeginLoc(), "invalid type %0 for input declaration in a %1 function") << t << stageNames[stage];
     }
     void result(const FunctionDecl *f, unsigned stage)
     {
@@ -546,8 +548,17 @@ Builder::nameVisible(const DeclContext *in)
         mangler->mangleName(GlobalDecl(f), o);
         auto *made = m.getFunction(name);
         if (!made) continue;
+        // (Calls by name are always references, which are looked for when a pipeline is made, but in a dynamic library to what it has itself.)
+        const FunctionDecl *body = f->getDefinition() ? f->getDefinition() : f;
+        if (!options.dynamic || made->isDeclaration()) {
+            auto *reference = llvm::Function::Create(made->getFunctionType(), llvm::GlobalValue::ExternalLinkage, nameOf(f) + ".MTL_VISIBLE_FN_REF", m);
+            reference->copyAttributesFrom(made);
+            made->replaceUsesWithIf(reference, [&](llvm::Use &u) { auto *call = dyn_cast<llvm::CallBase>(u.getUser()); return call && call->isCallee(&u); });
+            if (reference->use_empty()) reference->eraseFromParent();
+            else m.getOrInsertNamedMetadata("air.visible_function_references")->addOperand(n.node({n.s("air.visible_function_reference"), llvm::ConstantAsMetadata::get(reference), n.s(nameOf(f))}));
+        }
         made->setName(nameOf(f));
-        all[made] = f->getDefinition() ? f->getDefinition() : f;
+        all[made] = body;
     }
     return all;
 }
@@ -559,7 +570,7 @@ Builder::link(const std::set<llvm::GlobalValue *> &bodies)
     std::map<std::string, std::set<std::string>> missing;
     for (auto &f : m) {
         std::string name = f.getName().str();
-        bool ours = StringRef(name).starts_with("air.") || StringRef(name).starts_with("llvm.") || StringRef(name).starts_with("___metal") || StringRef(name).starts_with("finch.") || StringRef(name).ends_with(".MTL_CONTROL_POINT_FN");
+        bool ours = StringRef(name).starts_with("air.") || StringRef(name).starts_with("llvm.") || StringRef(name).starts_with("___metal") || StringRef(name).starts_with("finch.") || StringRef(name).ends_with(".MTL_CONTROL_POINT_FN") || StringRef(name).ends_with(".MTL_VISIBLE_FN_REF");
         if (!f.isDeclaration() || f.use_empty() || ours || std::find(options.symbols.begin(), options.symbols.end(), name) != options.symbols.end()) continue;
         std::set<llvm::Function *> seen;
         std::vector<llvm::Function *> from{&f};
@@ -630,6 +641,7 @@ Builder::resource(QualType t, int64_t location, int64_t count, List &words, cons
     words.push_back(n.s(isTexture(element) ? "air.texture" : isSampler(element) ? "air.sampler" : "air." + typeName(element, c)));
     words.push_back(n.s("air.location_index")), words.push_back(n.i(location)), words.push_back(n.i(count));
     if (isTexture(element)) words.push_back(n.s(std::string("air.") + accesses[textureAccess(element)])), ordered(d, words);
+    if (isTable(element)) words.push_back(n.s("air.read"));
 }
 
 void
@@ -832,8 +844,8 @@ Builder::wrap(Entry &e)
         if (auto *a = attribute(p, "msl.function_constant")) in.when = variable(a);
         uint64_t count = 1;
         bool array = isArray(t, element, count, c);
-        if (isTexture(element) || isSampler(element)) {
-            const char *kind = isTexture(element) ? "msl.texture" : "msl.sampler";
+        if (isTexture(element) || isSampler(element) || isTable(t)) {
+            const char *kind = isTexture(element) ? "msl.texture" : isTable(t) ? "msl.buffer" : "msl.sampler";
             resource(t, location(p, kind, (int64_t)count), (int64_t)count, in.words, p);
             types.push_back(array ? llvm::PointerType::get(x, 0) : valueType(t));
             moves.push_back({i, !array ? Move::Into : member ? Move::Copy : Move::Pointer, offset, t, in.argument});

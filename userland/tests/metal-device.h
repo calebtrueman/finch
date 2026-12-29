@@ -14,7 +14,7 @@ static inline id<MTLDevice>
 testDevice(const char *file, const char *mode)
 {
     static const char *const harmless[] = {
-        "corevideo-metal-test.m", "metal-claims-test.m", "metal-common-test.m", "metal-common3-test.m",      "metal-compressed-test.m", "metal-compute-test.m", "metal-device-test.m", "metal-dynamic-test.m", "metal-files-test.m",
+        "corevideo-metal-test.m", "metal-claims-test.m", "metal-common-test.m", "metal-common3-test.m",      "metal-compressed-test.m", "metal-compute-test.m", "metal-device-test.m", "metal-dynamic-test.m", "metal-files-test.m", "metal-functions-test.m",
         "metal-indirect-test.m", "metal-layer-test.m", "metal-mac2-test.m",         "metal-render-test.m",     "metal-source-test.m",  "metal-start-test.m",   "metal-tessellation-test.m",
         "mps-conversion-test.m", "mps-core-test.m",    "mps-image-test.m",          "mps-image2-test.m",       "mps-matrix-test.m",    "mps-ndarray-test.m",
     };

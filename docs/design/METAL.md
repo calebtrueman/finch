@@ -108,6 +108,10 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
   of Metal's tools and ones compiled on Finch can call each other's. For that a structure's members are arguments of their own and structures come back as values, as in AIR
   (`clang.patch`). The library keeps its code as AIR. When a pipeline is made, what its function calls is looked for in the library itself, in `preloadedLibraries`, then in those
   its own list names, in order and through all that they name, and is put into the program: a call into another library costs nothing extra.
+- **Pointers to functions** (`MTLSoftFunctions.m`). A pointer is a function's number among those linked with the pipeline. Where something is called through one, the bodies of all linked
+  functions that take and give the same types are put into the program, and threads go to the one they call; so there is no call at run time, but a program grows with the number of functions,
+  and with `maxCallStackDepth` as the exponent. More than 20,000 bodies are refused when the pipeline is made. A function with constants of its own gets its module read once more. A table is
+  a number and the pointers after it, and its `gpuResourceID` its address.
 - **Settings.** Language versions 1.0 to 4.0 (C++14, and C++17 from 4.0), the maths modes, precise or fast functions, and macros, which macOS's service reads as
   a command line: a space ends one.
 - **Building it.** `userland/Metal/clang.sh` builds the parts of Clang it needs, about an hour the first time. Without them
@@ -228,6 +232,8 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 - Where three faces of a cube meet a filter takes the texel of the face across x for the one that's missing, as the M4 does, and for formats of fixed point 3/8 of that and 5/16 of each other.
 - `sin`, `cos`, `exp`, `log` and `pow` give the `float` nearest to the true value but for a few in millions. The M4's `sin` may be a bit or two off, so noise functions that multiply it by 43758 differ in a few pixels.
 - `newFunctionWithName:` for a function of a dynamic library gives nil and an error, where macOS's ends the app, and so does loading a library of another kind as a dynamic one.
+- Calling a null, a pointer to a function of another type or one from outside a table gives zeros. Calls through pointers from deeper than `maxCallStackDepth` end the command buffer with
+  `MTLCommandBufferErrorStackOverflow`; a GPU may do anything there. What the M4's compiler refuses with an error of the driver's own domain is `MTLLibraryErrorCompileFailure` here, with the same words.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet
@@ -356,11 +362,11 @@ each compared with the M4's. It isn't in the repository, as it needs Apple's lib
 anisotropic filtering, up to 4/255; directions with x equal to y in cubes, up to 12/255 where rounding decides the texel; and pixels on the line where the M4 cuts
 a triangle, whose function runs there twice with part of the samples each time (`gl_SampleMaskIn`). Chromium and WebKit themselves haven't been run on it.
 
-Of the rest of Mac2, float atomics and cubes that are read and written work too (`metal-mac2-test`). So do dynamic libraries (`metal-dynamic-test`). It still lacks mesh functions,
-ray tracing in compute functions, and what MetalPerformanceShaders needs to be claimed. MetalFX and device notifications haven't been looked at. Apple7 and up need those and function pointers.
+Of the rest of Mac2, float atomics and cubes that are read and written work too (`metal-mac2-test`). So do dynamic libraries (`metal-dynamic-test`) and pointers to functions (`metal-functions-test`). It still lacks mesh functions,
+ray tracing in compute functions, and what MetalPerformanceShaders needs to be claimed. MetalFX and device notifications haven't been looked at. Apple7 and up need those too.
 
 Of the single queries, those are answered with yes that `metal-claims-test` or another test shows to work: read-write textures of tier 2, argument buffers of tier 2,
-levels asked for in shaders, interpolants, barycentric coordinates. dynamic libraries, in kernels and in render pipelines. `supportsRaytracing`, `supportsFunctionPointers` and the like say no.
+levels asked for in shaders, interpolants, barycentric coordinates. dynamic libraries and function pointers, in kernels and in render pipelines. `supportsRaytracing` and the like say no.
 
 It becomes the default when a family can be claimed honestly and one of these holds: the window server or an app that has no other way needs it, or it is faster
 for pages than drawing without it.
@@ -491,6 +497,9 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `corevideo-metal-test`: textures over pixel buffers: formats, planes, live memory, how they count as uses of the surface, pools.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
+- `metal-functions-test`: pointers to functions, from source and from Metal's tools: handles, tables as arguments, in argument buffers, by their id and passed on, functions that differ by thread,
+  that call others, are specialized or added later; calls by name; both stages of a drawing; what's said when one is missing or there twice; constants in descriptors.
+- `metal-pointers-test` (Finch only): nulls, wrong types and places, calls from too deep, too many functions, a sampler from the source as an argument.
 - `metal-dynamic-test`: dynamic libraries from source and from Metal's tools, linked, preloaded, saved, loaded and found by their install names; what's called when several have a name;
   structures, matrices, textures, samplers and pointers as arguments across them; the errors when one isn't there.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.

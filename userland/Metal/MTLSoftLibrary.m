@@ -32,7 +32,7 @@ data_type(NSString *name)
     if ([name hasPrefix:@"array<"])
         name = [name substringFromIndex:6];
     static const struct { const char *name; MTLDataType type; } objects[] = {{"command_buffer", MTLDataTypeIndirectCommandBuffer}, {"render_pipeline_state", MTLDataTypeRenderPipeline},
-        {"compute_pipeline_state", MTLDataTypeComputePipeline}, {"depth_stencil_state", MTLDataTypeDepthStencilState}};
+        {"compute_pipeline_state", MTLDataTypeComputePipeline}, {"depth_stencil_state", MTLDataTypeDepthStencilState}, {"visible_function_table", MTLDataTypeVisibleFunctionTable}};
     for (size_t i = 0; i < sizeof objects / sizeof *objects; i++)
         if ([name hasPrefix:@(objects[i].name)])
             return objects[i].type;
@@ -69,6 +69,7 @@ type_kind(MTLDataType type)
     case MTLDataTypeRenderPipeline: return 'r';
     case MTLDataTypeComputePipeline: return 'k';
     case MTLDataTypeDepthStencilState: return 'd';
+    case MTLDataTypeVisibleFunctionTable: return 'v';
     default: return 'c';
     }
 }
@@ -254,7 +255,7 @@ struct_type(const SoftMeta *info, unsigned base)
             [a setValue:@(MTLDataTypeArray) forKey:@"dataType"];
             [a setValue:@(element) forKey:@"elementType"];
             [a setValue:@(length) forKey:@"arrayLength"];
-            [a setValue:@(strchr("tsirkd", type_kind(element)) ? 0 : size) forKey:@"stride"];
+            [a setValue:@(strchr("tsirkdv", type_kind(element)) ? 0 : size) forKey:@"stride"];
             [a setValue:@(*p.kind ? 1 : 0) forKey:@"argumentIndexStride"];
             if (element == MTLDataTypeStruct) a.elementStructType = inner;
             if (element == MTLDataTypeTexture) a.elementTextureReferenceType = inner;
@@ -355,6 +356,9 @@ FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
         } else if (!strcmp(p.kind, "air.sampler")) {
             b = [[FinchMTLSamplerBinding alloc] init];
             [b setValue:@(MTLArgumentTypeSampler) forKey:@"type"];
+        } else if (!strcmp(p.kind, "air.visible_function_table")) {
+            b = [[FinchMTLBinding alloc] init];
+            [b setValue:@(MTLArgumentTypeVisibleFunctionTable) forKey:@"type"];
         } else
             continue;
         [b setValue:@(p.name) forKey:@"name"];
@@ -406,13 +410,13 @@ FinchMTLFetchedBindings(id<MTLFunction> function, NSString *name, const uint8_t 
 
 /* --- argument encoders --- */
 
-typedef struct { unsigned index, count, offset, stride; char kind; const SoftMeta *inner; } Slot;    /* b, t, s, i (commands), r, k, d (pipelines, depth and stencil) or c (a constant) */
+typedef struct { unsigned index, count, offset, stride; char kind; const SoftMeta *inner; } Slot;    /* b, t, s, i (commands), r, k, d (pipelines, depth and stencil), v (function tables) or c (a constant) */
 
 static char
 slot_kind(const char *kind)
 {
     static const struct { const char *name; char kind; } kinds[] = {{"air.buffer", 'b'}, {"air.indirect_buffer", 'b'}, {"air.texture", 't'}, {"air.sampler", 's'},
-        {"air.command_buffer", 'i'}, {"air.render_pipeline_state", 'r'}, {"air.compute_pipeline_state", 'k'}, {"air.depth_stencil_state", 'd'}};
+        {"air.command_buffer", 'i'}, {"air.render_pipeline_state", 'r'}, {"air.compute_pipeline_state", 'k'}, {"air.depth_stencil_state", 'd'}, {"air.visible_function_table", 'v'}};
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (!strcmp(kinds[i].name, kind))
             return kinds[i].kind;
@@ -555,6 +559,12 @@ slot_kind(const char *kind)
     for (NSUInteger i = 0; i < range.length; i++)
         [self setComputePipelineState:pipelines[i] atIndex:range.location + i];
 }
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atIndex:(NSUInteger)index { [self set:table.gpuResourceID._impl at:index kind:'v']; }
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable>[])tables withRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setVisibleFunctionTable:tables[i] atIndex:range.location + i];
+}
 - (void *)constantDataAtIndex:(NSUInteger)index { return [self at:index kind:'c' slot:NULL]; }
 - (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index
 {
@@ -609,12 +619,15 @@ slot_kind(const char *kind)
 - (void)dealloc { soft_module_free(_module); }
 @end
 
-@implementation FinchMTLFunction
+@implementation FinchMTLFunction {
+    FinchMTLModule *_own;
+    const SoftMeta *_ownNode;
+}
 @synthesize label = _label;
 - (id<MTLDevice>)device { return FinchMTLDevice.shared; }
 - (NSString *)name { return _name; }
 - (MTLFunctionType)functionType { return _type; }
-- (MTLFunctionOptions)options { return MTLFunctionOptionNone; }
+- (MTLFunctionOptions)options { return _options; }
 /* What it says of the patches it's for, if it is. */
 - (const SoftMeta *)patchNode
 {
@@ -710,20 +723,54 @@ constant_value(void *context, const char *name, unsigned index, uint8_t value[32
     memcpy(value, d.bytes, MIN(d.length, 32u));
     return true;
 }
-- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error
+- (FinchMTLModule *)ownModule:(const SoftMeta **)node
 {
+    @synchronized(self) {
+        if (!_own) {
+            FinchMTLModule *m = [[FinchMTLModule alloc] init];
+            char why[256];
+            m->_file = _module->_file, m->_range = _module->_range;
+            m->_module = soft_module_new((const uint8_t *)m->_file.bytes + m->_range.location, m->_range.length, why, sizeof why);
+            const SoftMeta *n;
+            const char *name = soft_meta_function(_node);
+            for (unsigned i = 0; m->_module && (n = soft_module_named(m->_module, "air.visible", i)); i++)
+                if (!strcmp(soft_meta_function(n), name))
+                    _own = m, _ownNode = n;
+        }
+        *node = _ownNode;
+        return _own;
+    }
+}
+- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded links:(FinchMTLLinks *)linkedFunctions error:(NSError **)error
+{
+    NSArray<FinchMTLFunction *> *callables = linkedFunctions.functions;
     char why[4096] = "";
     NSError *unloaded = nil;
-    NSArray<FinchMTLModule *> *linked = FinchMTLLinkedModules(_library, preloaded, &unloaded);
+    NSMutableArray<FinchMTLModule *> *linked = [FinchMTLLinkedModules(_library, preloaded, &unloaded) mutableCopy];
+    SoftCallable called[callables.count + 1];
+    unsigned count = 0;
+    for (FinchMTLFunction *f in callables) {
+        SoftCallable c = {f->_module->_module, f->_node, f->_name.UTF8String, NULL, NULL};
+        if (f->_values.count || (_values.count && f->_module == _module)) {
+            FinchMTLModule *own = [f ownModule:&c.function];
+            c.module = own ? own->_module : c.module, c.constant = constant_value, c.context = (__bridge void *)f->_values;
+        }
+        called[count++] = c;
+        /* (what it calls may be in the libraries its own was linked with) */
+        if (f->_library != _library)
+            for (FinchMTLModule *m in FinchMTLLinkedModules(f->_library, nil, unloaded ? NULL : &unloaded))
+                if (![linked containsObject:m])
+                    [linked addObject:m];
+    }
     SoftModule *modules[linked.count + 1];
-    SoftLinks links = {modules, 0, false};
+    SoftLinks links = {.modules = modules, .callables = called, .callable_count = count, .depth = (unsigned)linkedFunctions.depth};
     for (FinchMTLModule *m in linked)
         modules[links.count++] = m->_module;
     SoftProgram *p = soft_program_new(_module->_module, _node, constant_value, (__bridge void *)_values, &links, why, sizeof why);
     if (error && unloaded)
         *error = unloaded;       /* (also when it isn't needed, as on macOS) */
     if (!p && error)
-        *error = links.undefined ? FinchMTLError(MTLDynamicLibraryDomain, (NSInteger)MTLDynamicLibraryErrorDependencyLoadFailure, @(why)) :
+        *error = links.not_loaded ? FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorCompileFailure, @(why)) : links.undefined ? FinchMTLError(MTLDynamicLibraryDomain, (NSInteger)MTLDynamicLibraryErrorDependencyLoadFailure, @(why)) :
                  FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported,
                                [NSString stringWithFormat:@"The software device can't run the function %@: %s.", _name, why]);
     return p;
@@ -859,9 +906,10 @@ number(NSData *d, uint64_t at, int size)
     if (!entry)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, @"Function %@ was not found in the library", name);
     static const struct { MTLFunctionType type; const char *stage; } types[] = {
-        {MTLFunctionTypeVertex, "air.vertex"}, {MTLFunctionTypeFragment, "air.fragment"}, {MTLFunctionTypeKernel, "air.kernel"}};
+        {MTLFunctionTypeVertex, "air.vertex"}, {MTLFunctionTypeFragment, "air.fragment"}, {MTLFunctionTypeKernel, "air.kernel"},
+        {(MTLFunctionType)0 /* (one of a dynamic library that others call) */, ""}, {MTLFunctionTypeVisible, "air.visible"}};
     unsigned type = [entry[0] unsignedIntValue];
-    if (type >= sizeof types / sizeof *types)
+    if (type >= sizeof types / sizeof *types || !types[type].type)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device doesn't support functions of the kind of %@.", name);
     char why[256] = "";
     FinchMTLModule *module = [self moduleAt:entry why:why size:sizeof why];
@@ -900,6 +948,8 @@ number(NSData *d, uint64_t at, int size)
     FinchMTLFunction *f = [self function:d.name values:d.constantValues error:error];
     if (f && d.specializedName)
         f->_name = [d.specializedName copy];
+    if (f)
+        f->_options = d.options;
     return f;
 }
 - (void)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d completionHandler:(void (^)(id<MTLFunction>, NSError *))handler

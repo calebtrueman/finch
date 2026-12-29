@@ -146,10 +146,19 @@ int64_t soft_meta_number(const SoftMeta *node, unsigned i);       /* 0 when that
 typedef struct SoftProgram SoftProgram;
 typedef bool (*SoftConstant)(void *context, const char *name, unsigned index, uint8_t value[32]);
 /* Functions the module only names are looked for in libraries, in their order. Answers whether any is missing everywhere. */
+typedef struct SoftCallable {        /* a [[visible]] function that's linked with a pipeline */
+    SoftModule *module;
+    const SoftMeta *function;
+    const char *name;            /* what it's called by */
+    SoftConstant constant;
+    void *context;
+} SoftCallable;
 typedef struct SoftLinks {
     SoftModule *const *modules;
     unsigned count;
-    bool undefined;              /* (written) */
+    const SoftCallable *callables;   /* what a table holds is a function's number here, from 1 on; 0 is none */
+    unsigned callable_count, depth;  /* (of calls through pointers) */
+    bool undefined, not_loaded;      /* (written) */
 } SoftLinks;
 SoftProgram *soft_program_new(SoftModule *module, const SoftMeta *function, SoftConstant constant, void *context, SoftLinks *links, char *error, size_t error_size);
 void soft_program_free(SoftProgram *program);
@@ -183,6 +192,7 @@ typedef struct {
     void *threads;               /* a concurrent dispatch queue; NULL: any */
     uint64_t until;              /* CLOCK_UPTIME_RAW, in ns; 0: there's no limit. (What never ends is found all the same, if it can be.) */
     bool over;                   /* (written) */
+    bool deep;                   /* (written) because functions called others through pointers from too deep */
 } SoftRun;
 void soft_run_in(SoftRun *run);  /* NULL: no longer */
 bool soft_run_over(SoftRun *run);

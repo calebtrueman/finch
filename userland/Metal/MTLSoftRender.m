@@ -9,6 +9,8 @@
     FinchMTLProgram *_vertex, *_fragment;
     BOOL _indirect;
     MTLRenderPipelineReflection *_reflection;
+    FinchMTLLinks *_vertexLinks, *_fragmentLinks;
+    MTLRenderPipelineDescriptor *_descriptor;       /* (when functions may be added) */
 }
 /* A colour attachment's format as errors name it: on the M4, the one it is drawn as, whose components
    are in another order (and for RGBA16Uint, one it isn't). */
@@ -26,7 +28,7 @@ format_name(unsigned format)
     return MTLPixelFormatGetName((MTLPixelFormat)format);
 }
 static FinchMTLProgram *
-program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray *libraries, NSError **error)
+program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray *libraries, FinchMTLLinks *links, NSError **error)
 {
     FinchMTLFunction *f = (FinchMTLFunction *)function;
     if (f->_type != type) {
@@ -34,7 +36,7 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray 
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"the function %@ isn't a %@ function", f->_name, name]);
         return nil;
     }
-    SoftProgram *p = [f newProgramWithLibraries:libraries error:error];
+    SoftProgram *p = [f newProgramWithLibraries:libraries links:links error:error];
     if (!p)
         return nil;
     FinchMTLProgram *made = [[FinchMTLProgram alloc] init];
@@ -42,6 +44,12 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray 
     return made;
 }
 - (instancetype)initWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)error
+{
+    FinchMTLLinks *vertex = [[FinchMTLLinks alloc] initWithFunctions:d.vertexLinkedFunctions depth:d.maxVertexCallStackDepth error:error];
+    FinchMTLLinks *fragment = vertex ? [[FinchMTLLinks alloc] initWithFunctions:d.fragmentLinkedFunctions depth:d.maxFragmentCallStackDepth error:error] : nil;
+    return fragment ? [self initWithDescriptor:d vertexLinks:vertex fragmentLinks:fragment error:error] : nil;
+}
+- (instancetype)initWithDescriptor:(MTLRenderPipelineDescriptor *)d vertexLinks:(FinchMTLLinks *)vertexLinks fragmentLinks:(FinchMTLLinks *)fragmentLinks error:(NSError **)error
 {
     if (!(self = [super init]))
         return nil;
@@ -57,9 +65,9 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray 
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, wrong);
         return nil;
     }
-    if (!(_vertex = program(d.vertexFunction, MTLFunctionTypeVertex, @"vertex", d.vertexPreloadedLibraries, error)))
+    if (!(_vertex = program(d.vertexFunction, MTLFunctionTypeVertex, @"vertex", d.vertexPreloadedLibraries, vertexLinks, error)))
         return nil;
-    if (d.fragmentFunction && !(_fragment = program(d.fragmentFunction, MTLFunctionTypeFragment, @"fragment", d.fragmentPreloadedLibraries, error)))
+    if (d.fragmentFunction && !(_fragment = program(d.fragmentFunction, MTLFunctionTypeFragment, @"fragment", d.fragmentPreloadedLibraries, fragmentLinks, error)))
         return nil;
     SoftPipelineInfo info = {.vertex = _vertex->_program, .fragment = _fragment ? _fragment->_program : NULL};
     _samples = MAX(d.rasterSampleCount, 1u);
@@ -91,6 +99,9 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray 
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @(what));
         return nil;
     }
+    _vertexLinks = vertexLinks, _fragmentLinks = fragmentLinks;
+    if (d.supportAddingVertexBinaryFunctions || d.supportAddingFragmentBinaryFunctions)
+        _descriptor = [d copy];
     _label = [d.label copy];
     _indirect = d.supportIndirectCommandBuffers;
     _reflection = [[MTLRenderPipelineReflection alloc] init];
@@ -139,14 +150,22 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray 
 - (BOOL)supportIndirectCommandBuffers { return _indirect; }
 - (MTLResourceID)gpuResourceID { return (MTLResourceID){_handle}; }
 - (MTLShaderValidation)shaderValidation { return MTLShaderValidationDefault; }
-- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function stage:(MTLRenderStages)stage { return nil; }
-- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return nil; }
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function stage:(MTLRenderStages)stage { return [[self linksOf:stage] handleOf:function]; }
+- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name stage:(MTLRenderStages)stage { return [[self linksOf:stage] handleNamed:name]; }
+- (FinchMTLLinks *)linksOf:(MTLRenderStages)stage { return stage == MTLRenderStageVertex ? _vertexLinks : stage == MTLRenderStageFragment ? _fragmentLinks : nil; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return [self linksOf:stage] ? FinchMTLVisibleFunctionTableNew(d) : nil; }
 - (id<MTLIntersectionFunctionTable>)newIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor *)d stage:(MTLRenderStages)stage { return nil; }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithAdditionalBinaryFunctions:(MTLRenderPipelineFunctionsDescriptor *)functions error:(NSError **)error
 {
-    if (error)
-        *error = FinchMTLUnsupported(@"function pointers");
-    return nil;
+    if (!_descriptor || (functions.vertexAdditionalBinaryFunctions.count && !_descriptor.supportAddingVertexBinaryFunctions) ||
+        (functions.fragmentAdditionalBinaryFunctions.count && !_descriptor.supportAddingFragmentBinaryFunctions)) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The pipeline wasn't made to have functions added.");
+        return nil;
+    }
+    FinchMTLLinks *vertex = [_vertexLinks with:functions.vertexAdditionalBinaryFunctions error:error];
+    FinchMTLLinks *fragment = vertex ? [_fragmentLinks with:functions.fragmentAdditionalBinaryFunctions error:error] : nil;
+    return fragment ? [[FinchMTLRenderPipelineState alloc] initWithDescriptor:_descriptor vertexLinks:vertex fragmentLinks:fragment error:error] : nil;
 }
 @end
 
@@ -443,6 +462,18 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
     }
 STAGE(Vertex, _vertexSet, _vertexCopy)
 STAGE(Fragment, _fragmentSet, _fragmentCopy)
+#define FUNCTIONS(Name, SET, COPY)                                                                                                                     \
+    -(void)set##Name##VisibleFunctionTable : (id<MTLVisibleFunctionTable>)table atBufferIndex : (NSUInteger)index                                      \
+    {                                                                                                                                                  \
+        FinchMTLSetTable(&SET, _buffer, table, index), COPY = NULL;                                                                                    \
+    }                                                                                                                                                  \
+    -(void)set##Name##VisibleFunctionTables : (const id<MTLVisibleFunctionTable>[])tables withBufferRange : (NSRange)range                             \
+    {                                                                                                                                                  \
+        for (NSUInteger i = 0; i < range.length; i++)                                                                                                  \
+            [self set##Name##VisibleFunctionTable:tables[i] atBufferIndex:range.location + i];                                                         \
+    }
+FUNCTIONS(Vertex, _vertexSet, _vertexCopy)
+FUNCTIONS(Fragment, _fragmentSet, _fragmentCopy)
 
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index
 {

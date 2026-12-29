@@ -12,8 +12,15 @@
     MTLSize _required;
     BOOL _indirect;
     MTLComputePipelineReflection *_reflection;
+    FinchMTLLinks *_links;
+    MTLComputePipelineDescriptor *_descriptor;      /* (when functions may be added) */
 }
 - (instancetype)initWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error
+{
+    FinchMTLLinks *links = [[FinchMTLLinks alloc] initWithFunctions:d.linkedFunctions depth:d.maxCallStackDepth error:error];
+    return links ? [self initWithDescriptor:d links:links error:error] : nil;
+}
+- (instancetype)initWithDescriptor:(MTLComputePipelineDescriptor *)d links:(FinchMTLLinks *)links error:(NSError **)error
 {
     FinchMTLFunction *f = (FinchMTLFunction *)d.computeFunction;
     NSString *wrong = !f ? @"no function was given" : f->_type != MTLFunctionTypeKernel ? @"the function isn't a kernel" : nil;
@@ -22,11 +29,14 @@
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, wrong);
         return nil;
     }
-    SoftProgram *p = [f newProgramWithLibraries:[d.preloadedLibraries ?: @[] arrayByAddingObjectsFromArray:d.insertLibraries ?: @[]] error:error];
+    SoftProgram *p = [f newProgramWithLibraries:[d.preloadedLibraries ?: @[] arrayByAddingObjectsFromArray:d.insertLibraries ?: @[]] links:links error:error];
     if (!p)
         return nil;
     if (!(self = [super init]))
         return nil;
+    _links = links;
+    if (d.supportAddingBinaryFunctions)
+        _descriptor = [d copy];
     _program = [[FinchMTLProgram alloc] init];
     _program->_program = p;
     if (d.stageInputDescriptor) {
@@ -85,15 +95,19 @@
 - (MTLShaderValidation)shaderValidation { return MTLShaderValidationDefault; }
 - (MTLSize)requiredThreadsPerThreadgroup { return _required; }
 - (MTLComputePipelineReflection *)reflection { return _reflection; }
-- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function { return nil; }
-- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name { return nil; }
-- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d { return nil; }
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function { return [_links handleOf:function]; }
+- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name { return [_links handleNamed:name]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d { return FinchMTLVisibleFunctionTableNew(d); }
 - (id<MTLIntersectionFunctionTable>)newIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor *)d { return nil; }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray<id<MTLFunction>> *)functions error:(NSError **)error
 {
-    if (error)
-        *error = FinchMTLUnsupported(@"function pointers");
-    return nil;
+    if (!_descriptor) {
+        if (error)
+            *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The pipeline wasn't made with supportAddingBinaryFunctions.");
+        return nil;
+    }
+    FinchMTLLinks *links = [_links with:functions error:error];
+    return links ? [[FinchMTLComputePipelineState alloc] initWithDescriptor:_descriptor links:links error:error] : nil;
 }
 @end
 
@@ -209,6 +223,12 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
 - (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index
 {
     FinchMTLSetBuffer(&_set, _buffer, buffer, offset, stride, index);
+}
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)index { FinchMTLSetTable(&_set, _buffer, table, index); }
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable>[])tables withBufferRange:(NSRange)range
+{
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setVisibleFunctionTable:tables[i] atBufferIndex:range.location + i];
 }
 - (void)setBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index
 {

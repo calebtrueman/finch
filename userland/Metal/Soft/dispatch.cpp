@@ -75,7 +75,7 @@ soft_meta_function(const SoftMeta *m)
 int64_t soft_meta_number(const SoftMeta *m, unsigned i) { return m ? meta(m)->number(i) : 0; }
 
 // The kinds of parameters each stage may have.
-static const char *const resources[] = {"air.buffer", "air.indirect_buffer", "air.texture", "air.sampler"};
+static const char *const resources[] = {"air.buffer", "air.indirect_buffer", "air.texture", "air.sampler", "air.visible_function_table"};
 
 SoftProgram *
 soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant, void *context, SoftLinks *links, char *error, size_t size)
@@ -92,16 +92,28 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
         Modules libraries;
         for (unsigned i = 0; links && i < links->count; i++) libraries.push_back(links->modules[i]->module);
         auto p = std::make_unique<SoftProgram>();
-        p->program = compile(m->module, f->function, node, constants, libraries);
+        std::vector<Callable> callables;
+        for (unsigned i = 0; links && i < links->callable_count; i++) {
+            const SoftCallable &c = links->callables[i];
+            const Metadata *n = meta(c.function);
+            const Value *v = n && n->at(0) ? n->at(0)->value : nullptr;
+            if (!v || v->kind != Value::FunctionRef || v->function->declared) throw Error("a linked function has no body");
+            callables.push_back({c.module->module, v->function, c.name, [&c](const char *name, uint32_t index) {
+                FunctionConstant k;
+                k.defined = c.constant && c.constant(c.context, name, index, k.bytes);
+                return k;
+            }});
+        }
+        p->program = compile(m->module, f->function, node, constants, libraries, callables, links && links->depth ? links->depth : 1);
         for (const Argument &a : p->program->arguments) {
             if (!a.node) continue;
             bool known = std::any_of(std::begin(resources), std::end(resources), [&](const char *r) { return !strcmp(a.kind, r); });
-            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind) && !drawingInput(a.kind) && strcmp(a.kind, "air.stage_in"))
+            if (known ? a.location + std::max(a.count, 1u) > (strstr(a.kind, "buffer") || strstr(a.kind, "table") ? 31u : strcmp(a.kind, "air.sampler") ? 128u : 16u) : !knownInput(a.kind) && !drawingInput(a.kind) && strcmp(a.kind, "air.stage_in"))
                 throw Error(std::string("parameters of the kind ") + a.kind + " aren't supported");
         }
         return p.release();
     } catch (const std::exception &e) {
-        if (links) links->undefined = dynamic_cast<const Undefined *>(&e);
+        if (links) links->undefined = dynamic_cast<const Undefined *>(&e), links->not_loaded = dynamic_cast<const NotLoaded *>(&e);
         say(error, size, e.what());
         return nullptr;
     }
@@ -167,7 +179,7 @@ bind(Wave &w, const SoftArguments &from, const uint64_t *threadgroupOffsets)
     for (const Argument &a : w.program->arguments) {
         if (!a.node) continue;
         uint64_t v;
-        if (!strcmp(a.kind, "air.buffer") || !strcmp(a.kind, "air.indirect_buffer"))
+        if (!strcmp(a.kind, "air.buffer") || !strcmp(a.kind, "air.indirect_buffer") || !strcmp(a.kind, "air.visible_function_table"))
             v = a.space == 3 && threadgroupOffsets ? (uint64_t)w.threadgroup + threadgroupOffsets[a.location] : from.buffers[a.location];
         // (an array of them is an address of the first)
         else if (!strcmp(a.kind, "air.texture")) v = a.array ? (uint64_t)&from.textures[a.location] : from.textures[a.location];

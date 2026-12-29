@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * What belongs to features the software device says it hasn't: function tables, ray tracing, tile and mesh functions, tensors, Metal 4,
+ * What belongs to features the software device says it hasn't: ray tracing, tile and mesh functions, tensors, Metal 4,
  * counters. Making one of their objects fails, with the error Metal has for a device without the feature where the call can give one; so what
  * an encoder is asked to set of them is never there, and setting it does nothing. Work that can't be done fails its command buffer: no picture
  * lacks something without a word. (Metal's own encoders end the process there.) A feature that comes moves out of here.
@@ -88,7 +88,6 @@
 @end
 
 @implementation FinchMTLRenderPipelineState (Optional)
-- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name stage:(MTLRenderStages)stage { return nil; }
 - (id<MTLFunctionHandle>)functionHandleWithBinaryFunction:(id<MTL4BinaryFunction>)function stage:(MTLRenderStages)stage { return nil; }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithBinaryFunctions:(MTL4RenderPipelineBinaryFunctionsDescriptor *)functions error:(NSError **)error { NOT_METAL4(error); }
 - (MTL4PipelineDescriptor *)newRenderPipelineDescriptorForSpecialization { return nil; }
@@ -96,8 +95,6 @@
 
 /* The tables and structures of a stage. */
 #define TABLES(Stage)                                                                                                                          \
-    -(void)set##Stage##VisibleFunctionTable : (id<MTLVisibleFunctionTable>)table atBufferIndex : (NSUInteger)index {}                          \
-    -(void)set##Stage##VisibleFunctionTables : (const id<MTLVisibleFunctionTable>[])tables withBufferRange : (NSRange)range {}                 \
     -(void)set##Stage##IntersectionFunctionTable : (id<MTLIntersectionFunctionTable>)table atBufferIndex : (NSUInteger)index {}                \
     -(void)set##Stage##IntersectionFunctionTables : (const id<MTLIntersectionFunctionTable>[])tables withBufferRange : (NSRange)range {}       \
     -(void)set##Stage##AccelerationStructure : (id<MTLAccelerationStructure>)structure atBufferIndex : (NSUInteger)index {}
@@ -136,6 +133,8 @@ TABLES()
 TABLES(Vertex)
 TABLES(Fragment)
 TABLES(Tile)
+- (void)setTileVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)index {}
+- (void)setTileVisibleFunctionTables:(const id<MTLVisibleFunctionTable>[])tables withBufferRange:(NSRange)range {}
 ARGUMENTS(Object)
 ARGUMENTS(Mesh)
 ARGUMENTS(Tile)

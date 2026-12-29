@@ -291,6 +291,12 @@ now(void)
 /* What takes too long is ended, and the buffer fails as on macOS. */
 - (void)failTimedOut
 {
+    if (_run.deep) {
+        [self failWith:[NSError errorWithDomain:MTLCommandBufferErrorDomain
+                                           code:MTLCommandBufferErrorStackOverflow
+                                       userInfo:@{NSLocalizedDescriptionKey : @"Caused GPU Stack Overflow Error: functions called others through pointers from deeper than the pipeline's maxCallStackDepth"}]];
+        return;
+    }
     [self failWith:[NSError errorWithDomain:MTLCommandBufferErrorDomain
                                        code:MTLCommandBufferErrorTimeout
                                    userInfo:@{NSLocalizedDescriptionKey : @"Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)"}]];

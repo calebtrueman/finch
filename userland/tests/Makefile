@@ -3130,6 +3130,16 @@ $(OUT)/metal-dynamic-test-lib.metallib: metal-dynamic-test-lib.metal
 	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -dynamiclib -install_name @loader_path/lib.metallib -o $@ $<
 $(OUT)/metal-dynamic-test-use.metallib: metal-dynamic-test-use.metal $(OUT)/metal-dynamic-test-lib.metallib
 	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -o $@ $^
+all: $(OUT)/finch-metal-pointers-test
+$(OUT)/finch-metal-pointers-test: metal-pointers-test.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Metal -framework Foundation
+all: $(OUT)/finch-metal-functions-test
+$(OUT)/metal-functions-test.metallib: metal-functions-test.metal
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx metal -std=metal3.2 -mmacosx-version-min=26.0 -o $@ $<
+$(OUT)/finch-metal-functions-test: metal-functions-test.m metal-device.h metal-functions-test.metal $(OUT)/metal-functions-test.metallib
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -sectcreate __DATA source metal-functions-test.metal -sectcreate __DATA library $(OUT)/metal-functions-test.metallib -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-dynamic-test
 $(OUT)/finch-metal-dynamic-test: metal-dynamic-test.m metal-device.h $(OUT)/metal-dynamic-test-lib.metallib $(OUT)/metal-dynamic-test-use.metallib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -sectcreate __DATA lib $(OUT)/metal-dynamic-test-lib.metallib -sectcreate __DATA use $(OUT)/metal-dynamic-test-use.metallib -framework Metal -framework Foundation

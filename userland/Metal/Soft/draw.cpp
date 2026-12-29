@@ -51,7 +51,7 @@ enum VertexInput { VertexID, InstanceID, BaseVertex, BaseInstance, Attribute, Am
 bool
 isBound(const char *kind)
 {
-    return !strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") || !strcmp(kind, "air.texture") || !strcmp(kind, "air.sampler");
+    return !strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") || !strcmp(kind, "air.texture") || !strcmp(kind, "air.sampler") || !strcmp(kind, "air.visible_function_table");
 }
 
 // What follows a word there.

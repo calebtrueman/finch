@@ -106,11 +106,21 @@ struct Program {
 };
 
 using Modules = std::vector<std::shared_ptr<Module>>;
+// A [[visible]] function linked with a pipeline. A pointer to one is its number in the pipeline's list, from 1 on. One with constants of its own has a module of its own.
+struct Callable {
+    std::shared_ptr<Module> module;
+    const Function *function;
+    std::string name;
+    FunctionConstants constants;
+};
 // A function calls some that no library has.
 struct Undefined : Error { using Error::Error; };
+// The same for [[visible]] ones.
+struct NotLoaded : Error { using Error::Error; };
 // Throws Error for what can't be run, and says what that is. What the function's module only names is looked for in the
 // libraries, the first that has it.
-std::unique_ptr<Program> compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries = {});
+std::unique_ptr<Program> compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries = {},
+                                 const std::vector<Callable> &callables = {}, unsigned depth = 1 /* of calls through pointers */);
 
 // --- running ---
 
@@ -207,7 +217,7 @@ Handler commandHandler(const std::string &name, size_t operands, int64_t &verb);
 Handler loadHandler(uint32_t size), storeHandler(uint32_t size);
 Handler moveHandler(uint32_t size);                          // for the running threads only
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,
-    discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply[2][2][2] /* what comes out, and what goes in: half, float */,
+    discard, tooDeep, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply[2][2][2] /* what comes out, and what goes in: half, float */,
     sampleCount, samplePlace, interpolateAt, controlPoint, controlPoints, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
 
 // What a sampler's word stands for: a handle, or with the last bit set what a `constexpr sampler` does, as another library's function was given it. Good until the thread has asked for four others.

@@ -754,6 +754,14 @@ doAnyAll(Wave &w, const Instr &i)
     vst1q_u8_x2(d, all);
 }
 
+// A call through a pointer from as deep as the pipeline allows.
+void
+doTooDeep(Wave &w, const Instr &)
+{
+    if (SoftRun *run = w.shared->run) __atomic_store_n(&run->deep, true, __ATOMIC_RELAXED), __atomic_store_n(&run->over, true, __ATOMIC_RELAXED);
+    w.shared->stopped = true;
+}
+
 void doDiscard(Wave &w, const Instr &) { w.helpers |= w.mask; }
 void
 doHelper(Wave &w, const Instr &i)
@@ -1266,7 +1274,7 @@ Handler moveHandler(uint32_t size) { return size == 1 ? doMove<uint8_t> : size =
 #define BY_SIZE(f) {f<uint8_t>, f<uint16_t>, f<uint32_t>, f<uint64_t>}
 const Handler copyBytes = doCopy, addressOf = doAddress, threadgroupAddress = doThreadgroupAddress, stackAddress = doStackAddress,
               reinterpret = doReinterpret, dotF16 = doDot<half>, dotF32 = doDot<float>, anyOf = doAnyAll<false>, allOf = doAnyAll<true>,
-              discard = doDiscard, helperThread = doHelper, copyMemory = doCopyMemory, fillMemory = doFillMemory, signExtend = doSignExtend,
+              discard = doDiscard, tooDeep = doTooDeep, helperThread = doHelper, copyMemory = doCopyMemory, fillMemory = doFillMemory, signExtend = doSignExtend,
               
               sampleCount = doSampleCount, samplePlace = doSamplePlace, interpolateAt = doInterpolate, controlPoint = doControlPoint, controlPoints = doControlPoints,
               matrixDiagonal16 = doMatrixDiagonal<half>, matrixDiagonal32 = doMatrixDiagonal<float>,

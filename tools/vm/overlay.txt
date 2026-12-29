@@ -416,6 +416,9 @@ build/userland/finch-metal-claims-test /usr/local/bin/finch-metal-claims-test
 build/userland/finch-metal-common-test /usr/local/bin/finch-metal-common-test
 build/userland/finch-metal-common3-test /usr/local/bin/finch-metal-common3-test
 build/userland/finch-metal-dynamic-test /usr/local/bin/finch-metal-dynamic-test
+build/userland/finch-metal-functions-test /usr/local/bin/finch-metal-functions-test
+build/userland/finch-metal-pointers-test /usr/local/bin/finch-metal-pointers-test
+userland/tests/metal-pointers-test.expected /usr/local/share/finch/metal-pointers-test.expected
 build/userland/finch-metal-start-test /usr/local/bin/finch-metal-start-test
 build/userland/finch-metal-files-test /usr/local/bin/finch-metal-files-test
 build/userland/finch-metal-missing-test /usr/local/bin/finch-metal-missing-test
