@@ -427,12 +427,16 @@ for entry in "${FINCH_ONLY[@]}"; do
         skip=$((skip + 1))
         continue
     fi
+    unset FINCH_METAL_COMPILER
+    # (these compile shaders)
+    [[ "${name}" == metal-* ]] && export FINCH_METAL_COMPILER="${FINCH_ROOT}/${B}/metal-compiler/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService"
     # shellcheck disable=SC2086
     DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" ${args} > "${TMP}/finch" 2> "${TMP}/finch.err"
     finch_status=$?
     if [[ "${finch_status}" -ne 0 ]]; then
         report "${name}" "FAILED (exit ${finch_status})"
         cat "${TMP}/finch.err" >&2
+        tail -5 "${TMP}/finch"
         count_fail
     elif diff -q "${TMP}/finch" "${expected}" > /dev/null; then
         report "${name}" "ok (expected)"
