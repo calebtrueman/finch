@@ -65,7 +65,11 @@ flat inputs went into registers a quad at a time, and what a kernel asks about i
 | A chain of image filters in kernels | 394-537 ms | 97-107 | 103-110 | 1,923-1,937 ms | 641-652 |
 | MetalPerformanceShaders' filters | 906-1,016 ms | 337-338 | 274-300 | 4,275-4,361 ms | 1,760-1,818 |
 
-Compressed, multisampled, 1D, 3D and cube textures, anisotropic filters, border colours and comparisons still go thread by thread, and targets other than RGBA8 and BGRA8 pixel by pixel.
+Then the small draws of a pass were put together, and what WebGL asks for with four samples got quicker ways: a depth with a stencil beside it that isn't used, tests after functions
+that say which samples they're for (what's hidden already isn't run at all), and reads of single samples. ANGLE's 100 cubes of about 60 pixels at 800x600 took 49 ms, or 111 with four
+samples; now 12 and 27, on the same busy Mac. `sin`, `cos`, `exp`, `log` and `pow` work on a wave at once (`quick.h`); a noise shader over the picture takes half as long.
+
+Compressed, 1D, 3D and cube textures, anisotropic filters, border colours and comparisons still go thread by thread, and targets other than RGBA8 and BGRA8 pixel by pixel.
 In the kernels most of what's left is the interpreter itself: many small instructions, each a call.
 
 ## Stages
@@ -218,7 +222,7 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 - Who runs programs it doesn't know, as a browser does, can set how long a queue's buffers may take: `FinchMTLCommandQueueSetTimeLimit(queue, seconds)`, a private export
   beside `FinchMTLCreateSoftwareDevice`. It's time on the clock from the buffer's start, without what it waits for events, and ends in the same error.
 - Where three faces of a cube meet a filter takes the texel of the face across x for the one that's missing, as the M4 does, and for formats of fixed point 3/8 of that and 5/16 of each other.
-- `sin` and `cos` are right to the last bit or nearly, as on the M4, but not the same bit: noise functions that multiply them by 43758 differ in a few pixels.
+- `sin`, `cos`, `exp`, `log` and `pow` give the `float` nearest to the true value but for a few in millions. The M4's `sin` may be a bit or two off, so noise functions that multiply it by 43758 differ in a few pixels.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet

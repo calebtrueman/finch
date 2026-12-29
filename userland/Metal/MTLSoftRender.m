@@ -501,7 +501,9 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
     _state.depth_stencil = (SoftDepthStencil){.compare = d ? (uint8_t)d.depthCompareFunction : MTLCompareFunctionAlways, .write = d.depthWriteEnabled};
     MTLStencilDescriptor *sides[2] = {d.frontFaceStencil, d.backFaceStencil};
     SoftStencil *to[2] = {&_state.depth_stencil.front, &_state.depth_stencil.back};
-    _state.depth_stencil.stencils = sides[0] || sides[1];
+    /* (one that always passes and keeps what's there is as good as none) */
+    for (int i = 0; i < 2; i++)
+        _state.depth_stencil.stencils |= sides[i] && (sides[i].stencilCompareFunction != MTLCompareFunctionAlways || sides[i].depthFailureOperation || sides[i].depthStencilPassOperation);
     for (int i = 0; i < 2; i++)
         *to[i] = sides[i] ? (SoftStencil){(uint8_t)sides[i].stencilCompareFunction, (uint8_t)sides[i].stencilFailureOperation, (uint8_t)sides[i].depthFailureOperation,
                                           (uint8_t)sides[i].depthStencilPassOperation, sides[i].readMask, sides[i].writeMask}

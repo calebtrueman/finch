@@ -2,6 +2,7 @@
 // Runs programs (program.h): the loop that takes a wave of threads through its blocks, and the
 // instructions, each a loop over the elements of its registers that the compiler makes vectors of.
 #include "program.h"
+#include "quick.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1045,6 +1046,34 @@ real1()
     h[F16] = un<half, half, [](half a) { return (half)F((float)a); }>;
     return h;
 }
+// The same by a quicker way when it's for all the numbers there are (quick.h). Both loops have no calls or branches, so that the compiler makes vectors of them.
+template <class T, auto Fits, auto Quick, auto F> void
+unQuick(Wave &w, const Instr &i)
+{
+    T *__restrict d = w.reg<T>(i.dst);
+    const T *a = w.reg<T>(i.a);
+    uint32_t all = 1;
+    for (uint32_t k = 0, n = i.n; k < n; k++) all &= Fits((float)a[k]);
+    if (all) for (uint32_t k = 0, n = i.n; k < n; k++) d[k] = (T)Quick((float)a[k]);
+    else for (uint32_t k = 0, n = i.n; k < n; k++) d[k] = (T)F((float)a[k]);
+}
+template <auto Fits, auto Quick, auto F> Handlers
+quick1()
+{
+    Handlers h{};
+    h[F32] = unQuick<float, Fits, Quick, F>, h[F16] = unQuick<half, Fits, Quick, F>;
+    return h;
+}
+template <class T, auto F> void
+powers(Wave &w, const Instr &i)
+{
+    T *__restrict d = w.reg<T>(i.dst);
+    const T *a = w.reg<T>(i.a), *b = w.reg<T>(i.b);
+    uint32_t all = 1;
+    for (uint32_t k = 0, n = i.n; k < n; k++) all &= quick::power((float)a[k], (float)b[k]);
+    if (all) for (uint32_t k = 0, n = i.n; k < n; k++) d[k] = (T)quick::powf((float)a[k], (float)b[k]);
+    else for (uint32_t k = 0, n = i.n; k < n; k++) d[k] = (T)F((float)a[k], (float)b[k]);
+}
 template <auto F> Handlers
 real2()
 {
@@ -1127,16 +1156,18 @@ table()
         auto *m = new std::unordered_map<std::string, Handlers>;
         auto &h = *m;
 #define R1(name, expr) h[name] = real1<[](float a) { return expr; }>()
+#define Q1(name, fits, way, exact) h[name] = quick1<quick::fits, quick::way, [](float a) { return exact(a); }>()
 #define R2(name, expr) h[name] = real2<[](float a, float b) { return expr; }>()
 #define R3(name, expr) h[name] = real3<[](float a, float b, float c) { return expr; }>()
         R1("fneg", -a); R1("fabs", fabsf(a)); R1("ceil", ceilf(a)); R1("floor", floorf(a)); R1("trunc", truncf(a)); R1("rint", rintf(a)); R1("round", roundf(a));
         R1("nearbyint", rintf(a)); R1("sqrt", sqrtf(a)); R1("rsqrt", 1.f / sqrtf(a)); R1("fract", fminf(a - floorf(a), 0x1.fffffep-1f)); R1("sign", signOf(a));
-        R1("saturate", clampTo(a, 0.f, 1.f)); R1("sin", sinf(a)); R1("cos", cosf(a)); R1("tan", tanf(a)); R1("asin", asinf(a)); R1("acos", acosf(a));
+        R1("saturate", clampTo(a, 0.f, 1.f)); Q1("sin", angle, sine, sinf); Q1("cos", angle, cosine, cosf); R1("tan", tanf(a)); R1("asin", asinf(a)); R1("acos", acosf(a));
         R1("atan", atanf(a)); R1("sinh", sinhf(a)); R1("cosh", coshf(a)); R1("tanh", tanhf(a)); R1("asinh", asinhf(a)); R1("acosh", acoshf(a)); R1("atanh", atanhf(a));
-        R1("sinpi", sinpi(a)); R1("cospi", cospi(a)); R1("tanpi", tanpi(a)); R1("exp", expf(a)); R1("exp2", exp2f(a)); R1("exp10", __exp10f(a));
-        R1("log", logf(a)); R1("log2", log2f(a)); R1("log10", log10f(a)); R1("cbrt", cbrtf(a));
+        R1("sinpi", sinpi(a)); R1("cospi", cospi(a)); R1("tanpi", tanpi(a)); Q1("exp", small, expf, expf); Q1("exp2", small, exp2f, exp2f); R1("exp10", __exp10f(a));
+        Q1("log", positive, logf, logf); Q1("log2", positive, log2f, log2f); R1("log10", log10f(a)); R1("cbrt", cbrtf(a));
         R1("frexp", ([](float x) { int e; return frexpf(x, &e); })(a));
-        R2("fmin", fminf(a, b)); R2("fmax", fmaxf(a, b)); R2("fmod", a - b * truncf(a / b)); R2("pow", powf(a, b)); R2("powr", powf(a, b)); R2("atan2", atan2f(a, b));
+        for (const char *name : {"pow", "powr"}) h[name][F32] = powers<float, [](float a, float b) { return powf(a, b); }>, h[name][F16] = powers<half, [](float a, float b) { return powf(a, b); }>;
+        R2("fmin", fminf(a, b)); R2("fmax", fmaxf(a, b)); R2("fmod", a - b * truncf(a / b)); R2("atan2", atan2f(a, b));
         R2("copysign", copysignf(a, b)); R2("fdim", fdimf(a, b)); R2("divide", a / b); R2("hypot", hypotf(a, b));
         R3("fma", fmaf(a, b, c)); R3("mad", a * b + c); R3("clamp", clampTo(a, b, c)); R3("mix", a + (b - a) * c); R3("fmin3", fminf(a, fminf(b, c)));
         R3("fmax3", fmaxf(a, fmaxf(b, c))); R3("fmedian3", fmaxf(fminf(a, b), fminf(fmaxf(a, b), c)));

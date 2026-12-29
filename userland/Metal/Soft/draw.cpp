@@ -800,6 +800,24 @@ passes(uint8_t compare, float a, float b)
     }
 }
 
+// Of four at once: a bit for each that does.
+uint32_t
+passesAll(uint8_t compare, float32x4_t a, float32x4_t b)
+{
+    uint32x4_t m;
+    switch (compare) {
+    case 0: return 0;
+    case 1: m = vcltq_f32(a, b); break;
+    case 2: m = vceqq_f32(a, b); break;
+    case 3: m = vcleq_f32(a, b); break;
+    case 4: m = vcgtq_f32(a, b); break;
+    case 5: m = vmvnq_u32(vceqq_f32(a, b)); break;
+    case 6: m = vcgeq_f32(a, b); break;
+    default: return 15;
+    }
+    return vaddvq_u32(vandq_u32(m, (uint32x4_t){1, 2, 4, 8}));
+}
+
 struct Tile : Pixels {
     Drawing &d;
     const SoftPipeline &p;
@@ -813,7 +831,7 @@ struct Tile : Pixels {
     uint64_t visible = 0;
     const SoftTexture *depth, *stencil;
     uint32_t stencilAt;
-    bool tests, depthOnly;                                   // depth or stencil matter; only a depth of 32 bits
+    bool tests, depthOnly, hides;                                 // depth or stencil matter; only a depth of 32 bits
 
     Tile(Drawing &from, Wave &w) : d(from), p(from.p), state(from.state), wave(w)
     {
@@ -827,7 +845,9 @@ struct Tile : Pixels {
         depth = d.targets.depth.texture, stencil = d.targets.stencil.texture;
         stencilAt = stencil && stencil->format->bytes == 8 ? 4 : 0;
         tests = (depth && (state.depth_stencil.compare != 7 || state.depth_stencil.write)) || (stencil && state.depth_stencil.stencils);
-        depthOnly = tests && depth && depth->format->format == 252 && !(stencil && state.depth_stencil.stencils);
+        depthOnly = tests && depth && (depth->format->format == 252 || depth->format->format == 260) && !(stencil && state.depth_stencil.stencils);
+        const uint8_t compare = state.depth_stencil.compare;
+        hides = depthOnly && p.late && !p.depth && !p.fragment->writes && (compare == 1 || compare == 3 || compare == 4 || compare == 6);
         wave.quads = true, wave.pixels = this;
     }
 
@@ -899,13 +919,14 @@ struct Tile : Pixels {
     }
 
     // The same for a quad, when there's only a depth of 32 bits: a sample of the four pixels at a time.
-    bool testDepths(Quad &q)
+    // Or only looks which would pass now.
+    bool testDepths(Quad &q, bool look = false)
     {
         const Shape &s = *q.s;
         const double *view = state.viewports[s.viewport];
         const float32x4_t least = vdupq_n_f32((float)std::min(view[4], view[5])), most = vdupq_n_f32((float)std::max(view[4], view[5]));
         const float left = (float)q.x, right = (float)(q.x + 1), up = (float)q.y, down = (float)(q.y + 1);
-        const size_t row = depth->level[d.targets.depth.level].row_bytes, pixel = 4 * samples;
+        const size_t row = depth->level[d.targets.depth.level].row_bytes, one = depth->format->bytes, pixel = one * samples;
         uint8_t *first = texel(d.targets.depth, s, q.x, q.y, 0);
         const uint32_t any = q.cover[0] | q.cover[1] | q.cover[2] | q.cover[3];
         uint32_t stay = 0;
@@ -916,17 +937,19 @@ struct Tile : Pixels {
             Float4 dx = x - s.x, dy = y - s.y;
             Float4 z = s.z + (dx * s.l1x + dy * s.l1y) * s.dz1 + (dx * s.l2x + dy * s.l2y) * s.dz2;
             z = vminnmq_f32(vmaxnmq_f32(z, least), most);
-            uint8_t *at[4] = {first + 4 * k, first + 4 * k + pixel, first + 4 * k + row, first + 4 * k + row + pixel};
+            uint8_t *at[4] = {first + one * k, first + one * k + pixel, first + one * k + row, first + one * k + row + pixel};
+            const uint32_t covers = (q.cover[0] >> k & 1) | (q.cover[1] >> k & 1) << 1 | (q.cover[2] >> k & 1) << 2 | (q.cover[3] >> k & 1) << 3;
+            float was[4] = {0, 0, 0, 0}, now[4];
+            for (int i = 0; i < 4; i++) if (covers >> i & 1) memcpy(&was[i], at[i], 4);
+            const uint32_t pass = covers & passesAll(state.depth_stencil.compare, z, vld1q_f32(was));
+            vst1q_f32(now, z);
             for (int i = 0; i < 4; i++) {
-                if (!(q.cover[i] >> k & 1)) continue;
-                float was, now = z[i];
-                memcpy(&was, at[i], 4);
-                if (!passes(state.depth_stencil.compare, now, was)) { q.cover[i] &= (uint8_t)~(1 << k); continue; }
-                if (state.depth_stencil.write) memcpy(at[i], &now, 4);
-                stay++;
+                if (!(pass >> i & 1)) q.cover[i] &= (uint8_t)~(1 << k);
+                else if (state.depth_stencil.write && !look) memcpy(at[i], &now[i], 4);
             }
+            stay += (uint32_t)__builtin_popcount(pass);
         }
-        visible += stay;
+        if (!look) visible += stay;
         return stay;
     }
 
@@ -953,6 +976,11 @@ struct Tile : Pixels {
     {
         if (!p.late && !testQuad(q)) return;
         if (!p.fragment) return;
+        // (what's behind already won't come before anything by the time its function has run, and that would do nothing else)
+        if (hides && !q.s->point) {
+            Quad seen = q;
+            if (!testDepths(seen, true)) return;
+        }
         // (what reads the targets, or has things in raster order groups, has to see what the quads before it left)
         if (p.reads)
             for (uint32_t i = 0; i < count; i++)
@@ -1314,6 +1342,7 @@ void
 Tile::output(uint32_t lanes, uint32_t only)
 {
     uint32_t cover[Lanes] = {};
+    const bool together = p.late && !p.depth && !p.stencil;  // (the tests are what they'd have been before)
     for (uint32_t left = lanes; left; left &= left - 1) {
         uint32_t l = (uint32_t)__builtin_ctz(left);
         const Quad &q = quads[l / 4];
@@ -1326,7 +1355,7 @@ Tile::output(uint32_t lanes, uint32_t only)
             uint32_t n = (uint32_t)lrintf(fminf(fmaxf(alpha, 0), 1) * (float)samples);
             c &= (1u << n) - 1;
         }
-        if (p.late && c) {
+        if (p.late && c && !together) {
             int32_t x = q.x + (int32_t)(l & 1), y = q.y + (int32_t)(l >> 1 & 1);
             uint32_t reference = p.stencil ? get(wave, *p.stencil, 0, l) : 0;
             for (uint32_t k = 0; k < samples; k++) {
@@ -1344,6 +1373,13 @@ Tile::output(uint32_t lanes, uint32_t only)
             }
         }
         cover[l] = c;
+    }
+    for (uint32_t i = 0; together && i < count; i++) {
+        uint32_t *c = cover + i * 4;
+        Quad q = quads[i];
+        for (int k = 0; k < 4; k++) q.cover[k] = (uint8_t)c[k];
+        if (c[0] | c[1] | c[2] | c[3]) testQuad(q);
+        for (int k = 0; k < 4; k++) c[k] = q.cover[k];
     }
     for (int i = 0; i < 8; i++) {
         const SoftTarget &t = d.targets.colors[i];
@@ -1396,6 +1432,14 @@ Tile::triangle(const Shape &s, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     constexpr int32_t Block = 8;
     const uint32_t n = s.edgeCount;
     const uint8_t full = (uint8_t)((1u << samples) - 1);
+    // For each sample of a quad the least that an edge's value at the quad's corner has to be for it to be inside.
+    const uint32_t each = samples == 1 ? 4 : 16;             // (four for each pixel; those that aren't there are masked)
+    int64_t least[4][16];
+    for (uint32_t e = 0; e < n; e++)
+        for (uint32_t i = 0; i < each; i++) {
+            const uint32_t pixel = samples == 1 ? i : i >> 2, k = samples == 1 ? 0 : std::min(i & 3, samples - 1);
+            least[e][i] = -(s.edges[e].a * ((pixel & 1) * 256 + offsets[k][0]) + s.edges[e].b * ((pixel >> 1) * 256 + offsets[k][1]));
+        }
     for (int32_t by = y0 & ~(Block - 1); by < y1; by += Block)
         for (int32_t bx = x0 & ~(Block - 1); bx < x1; bx += Block) {
             bool in = bx >= x0 && by >= y0 && bx + Block <= x1 && by + Block <= y1, out = false, whole = true;
@@ -1411,12 +1455,19 @@ Tile::triangle(const Shape &s, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
                     Quad q{&s, x, y, {full, full, full, full}};
                     for (int i = 0; i < 4; i++) {
                         int32_t px = x + (i & 1), py = y + (i >> 1);
-                        if (!in && (px < x0 || px >= x1 || py < y0 || py >= y1)) { q.cover[i] = 0; continue; }
-                        if (whole) continue;
-                        for (uint32_t k = 0; k < samples; k++) {
-                            int64_t ax = (int64_t)px * 256 + offsets[k][0], ay = (int64_t)py * 256 + offsets[k][1];
-                            for (uint32_t e = 0; e < n; e++)
-                                if (s.edges[e].a * ax + s.edges[e].b * ay + s.edges[e].c < 0) { q.cover[i] &= (uint8_t)~(1 << k); break; }
+                        if (!in && (px < x0 || px >= x1 || py < y0 || py >= y1)) q.cover[i] = 0;
+                    }
+                    if (!whole) {
+                        uint64x2_t inside[8];
+                        for (uint32_t i = 0; i < each / 2; i++) inside[i] = vdupq_n_u64(~0ull);
+                        for (uint32_t e = 0; e < n; e++) {
+                            const int64x2_t v = vdupq_n_s64(s.edges[e].a * x * 256 + s.edges[e].b * y * 256 + s.edges[e].c);
+                            for (uint32_t i = 0; i < each / 2; i++) inside[i] = vandq_u64(inside[i], vcgeq_s64(v, vld1q_s64(&least[e][i * 2])));
+                        }
+                        for (uint32_t i = 0; i < 4; i++) {
+                            if (samples == 1) { q.cover[i] &= (uint8_t)(i & 1 ? vgetq_lane_u64(inside[i / 2], 1) : vgetq_lane_u64(inside[i / 2], 0)); continue; }
+                            const uint32x4_t m = vuzp1q_u32(vreinterpretq_u32_u64(inside[i * 2]), vreinterpretq_u32_u64(inside[i * 2 + 1]));
+                            q.cover[i] &= (uint8_t)vaddvq_u32(vandq_u32(m, (uint32x4_t){1, 2, 4, 8}));
                         }
                     }
                     if (q.cover[0] | q.cover[1] | q.cover[2] | q.cover[3]) add(q);

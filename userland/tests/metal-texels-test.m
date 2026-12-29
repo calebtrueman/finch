@@ -107,6 +107,10 @@ static NSString *const kDrawing = @"#include <metal_stdlib>\n"
 "kernel void one(texture2d<float> t [[texture(0)]], device float4 *out [[buffer(0)]], uint2 p [[thread_position_in_grid]]) { out[(p.y * 64 + p.x) * 4] = t.read(p); }\n"
 "kernel void many(texture2d_ms<float> t [[texture(0)]], device float4 *out [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
 "  for (uint k = 0; k < t.get_num_samples(); k++) out[(p.y * 64 + p.x) * 4 + k] = t.read(p, k); }\n"
+"struct Masked { float4 a [[color(0)]]; uint m [[sample_mask]]; };\n"
+"fragment Masked masked(V v [[stage_in]]) { return {v.color, v.color.r > -9 ? ~0u : 0}; }\n"
+"kernel void manyMixed(texture2d_ms<float> t [[texture(0)]], device float4 *out [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
+"  uint n = t.get_num_samples(); for (uint k = 0; k < n; k++) { uint s = (k + p.x) % n; out[(p.y * 64 + p.x) * 4 + s] = t.read(p, s); } }\n"
 "kernel void oneDepth(depth2d<float> t [[texture(0)]], device float4 *out [[buffer(0)]], uint2 p [[thread_position_in_grid]]) { out[(p.y * 64 + p.x) * 4] = t.read(p); }\n"
 "kernel void manyDepths(depth2d_ms<float> t [[texture(0)]], device float4 *out [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
 "  for (uint k = 0; k < t.get_num_samples(); k++) out[(p.y * 64 + p.x) * 4 + k] = t.read(p, k); }\n";
@@ -120,9 +124,9 @@ target(MTLPixelFormat format, NSUInteger samples)
     return [dev newTextureWithDescriptor:d];
 }
 static NSData *
-samplesOf(id<MTLLibrary> library, id<MTLTexture> t, BOOL depth)
+samplesOf(id<MTLLibrary> library, id<MTLTexture> t, BOOL depth, NSString *name)
 {
-    NSString *name = depth ? (t.sampleCount > 1 ? @"manyDepths" : @"oneDepth") : t.sampleCount > 1 ? @"many" : @"one";
+    name = name ?: depth ? (t.sampleCount > 1 ? @"manyDepths" : @"oneDepth") : t.sampleCount > 1 ? @"many" : @"one";
     id<MTLBuffer> out = [dev newBufferWithLength:64 * 64 * 4 * 16 options:0];
     id<MTLCommandBuffer> b = [queue commandBuffer];
     id<MTLComputeCommandEncoder> e = [b computeCommandEncoder];
@@ -154,13 +158,17 @@ drawing(void)
     for (NSUInteger samples = 1; samples <= 4; samples *= 2)
         for (int format = 0; format < 2; format++)
             for (int way = 0; way < 40; way++) @autoreleasepool {
-                NSData *colors[2], *depths[2];
-                for (int general = 0; general < 2; general++) {
+                /* as quick as it goes; the general ways; a stencil beside the depth that isn't used; and a function that says which samples it's for */
+                NSData *colors[4], *depths[4];
+                for (int kind = 0; kind < 4; kind++) {
+                    const BOOL general = kind == 1;
+                    if (kind == 3 && way & 1)
+                        continue;                /* (there's one with floats only) */
                     MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
                     d.vertexFunction = [library newFunctionWithName:@"corner"];
-                    d.fragmentFunction = [library newFunctionWithName:way & 1 ? (general ? @"generalHalves" : @"halves") : general ? @"general" : @"plain"];
+                    d.fragmentFunction = [library newFunctionWithName:kind == 3 ? @"masked" : way & 1 ? (general ? @"generalHalves" : @"halves") : general ? @"general" : @"plain"];
                     d.rasterSampleCount = samples, d.depthAttachmentPixelFormat = d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
-                    if (!general)
+                    if (!kind)
                         d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float, d.stencilAttachmentPixelFormat = MTLPixelFormatInvalid;
                     MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
                     c.pixelFormat = format ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm;
@@ -184,7 +192,7 @@ drawing(void)
                     pass.colorAttachments[0].texture = color, pass.colorAttachments[0].loadAction = MTLLoadActionClear, pass.colorAttachments[0].clearColor = MTLClearColorMake(.2, .4, .6, .7);
                     pass.colorAttachments[0].storeAction = resolved ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionStore, pass.colorAttachments[0].resolveTexture = resolved;
                     pass.depthAttachment.texture = z, pass.depthAttachment.loadAction = MTLLoadActionClear, pass.depthAttachment.clearDepth = .5, pass.depthAttachment.storeAction = MTLStoreActionStore;
-                    if (general)
+                    if (kind)
                         pass.stencilAttachment.texture = z, pass.stencilAttachment.loadAction = MTLLoadActionClear;
                     id<MTLCommandBuffer> b = [queue commandBuffer];
                     id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:pass];
@@ -193,10 +201,12 @@ drawing(void)
                     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:Triangles * 3], [e endEncoding], [b commit], [b waitUntilCompleted];
                     if (b.error)
                         printf("%s\n", b.error.localizedDescription.UTF8String), wrong++;
-                    colors[general] = samplesOf(library, color, NO), depths[general] = samplesOf(library, z, YES);
+                    colors[kind] = samplesOf(library, color, NO, nil), depths[kind] = samplesOf(library, z, YES, nil);
                     if (resolved) {
                         /* what the samples' mean is, rounded as the general way does it */
-                        const float *f = colors[general].bytes;
+                        NSData *mixed = samplesOf(library, color, NO, @"manyMixed");
+                        compare([NSString stringWithFormat:@"%lu samples, format %d, way %d", (unsigned long)samples, format, way], "read", colors[kind].bytes, mixed.bytes, mixed.length);
+                        const float *f = colors[kind].bytes;
                         uint8_t mean[64 * 64 * 4], got[64 * 64 * 4];
                         for (int i = 0; i < 64 * 64; i++)
                             for (int k = 0; k < 4; k++) {
@@ -210,7 +220,10 @@ drawing(void)
                     }
                 }
                 NSString *name = [NSString stringWithFormat:@"%lu samples, format %d, way %d", (unsigned long)samples, format, way];
-                compare(name, "colour", colors[0].bytes, colors[1].bytes, colors[0].length), compare(name, "depth", depths[0].bytes, depths[1].bytes, depths[0].length);
+                static const char *const kinds[4][2] = {{"colour", "depth"}, {NULL, NULL}, {"colour beside a stencil", "depth beside a stencil"}, {"colour with a mask", "depth with a mask"}};
+                for (int kind = 0; kind < 4; kind++)
+                    if (kind != 1 && colors[kind])
+                        compare(name, kinds[kind][0], colors[kind].bytes, colors[1].bytes, colors[1].length), compare(name, kinds[kind][1], depths[kind].bytes, depths[1].bytes, depths[1].length);
             }
 }
 

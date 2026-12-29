@@ -373,15 +373,16 @@ spots(const Wave &w, const TextureOp &op, const uint32_t *list, uint32_t mask, S
     if (op.dimensions != 2 || op.cube) return false;
     uint64_t handle = sameHandle((const uint64_t *)(w.regs + list[op.texture]), mask);
     const SoftTexture *t = p.t = handle ? (const SoftTexture *)soft_handle_get(handle, SOFT_HANDLE_TEXTURE) : nullptr;
-    if (!t || !t->base || t->samples != 1 || t->format->decode || !isReal(*t)) return false;
-    uint32_t level = 0, slice = 0;
+    if (!t || !t->base || (op.sample == None) != (t->samples == 1) || t->format->decode || !isReal(*t)) return false;
+    uint32_t level = 0, slice = 0, sample = 0;
     if (op.level != None && !sameNumber((const uint32_t *)(w.regs + list[op.level]), mask, level)) return false;
     if (op.slice != None && !sameNumber((const uint32_t *)(w.regs + list[op.slice]), mask, slice)) return false;
     if (level >= t->levels || slice >= t->slices) return false;
-    if (op.sample != None) return false;
+    if (op.sample != None && (!sameNumber((const uint32_t *)(w.regs + list[op.sample]), mask, sample) || sample >= t->samples)) return false;
     const SoftLevel &v = t->level[level];
     const uint32_t *x = (const uint32_t *)(w.regs + list[op.coord]), *y = x + Lanes;
-    const uint64_t start = slice * t->slice_bytes + v.offset;
+    const uint64_t start = slice * t->slice_bytes + v.offset + sample * t->format->bytes;
+    const uint32_t pixel = t->format->bytes * t->samples;    // (its samples lie side by side)
     if (v.row_bytes >> 32) return false;
     const uint32x4_t width = vdupq_n_u32(v.width), height = vdupq_n_u32(v.height), x0 = vdupq_n_u32(x[0]), y0 = vdupq_n_u32(y[0]);
     uint32x4_t aside = vdupq_n_u32(0);
@@ -398,11 +399,11 @@ spots(const Wave &w, const TextureOp &op, const uint32_t *list, uint32_t mask, S
         const uint64x2_t s = vdupq_n_u64(start);
         uint64x2_t low = vandq_u64(s, vreinterpretq_u64_s64(vmovl_s32(vget_low_s32(vreinterpretq_s32_u32(in))))),
                    high = vandq_u64(s, vreinterpretq_u64_s64(vmovl_high_s32(vreinterpretq_s32_u32(in))));
-        low = vmlal_n_u32(vmlal_n_u32(low, vget_low_u32(a), t->format->bytes), vget_low_u32(b), (uint32_t)v.row_bytes);
-        high = vmlal_high_n_u32(vmlal_high_n_u32(high, a, t->format->bytes), b, (uint32_t)v.row_bytes);
+        low = vmlal_n_u32(vmlal_n_u32(low, vget_low_u32(a), pixel), vget_low_u32(b), (uint32_t)v.row_bytes);
+        high = vmlal_high_n_u32(vmlal_high_n_u32(high, a, pixel), b, (uint32_t)v.row_bytes);
         vst1q_u64(p.at + 4 * i, low), vst1q_u64(p.at + 4 * i + 2, high);
     }
-    p.row = p.mask == AllLanes && !vmaxvq_u32(aside);
+    p.row = t->samples == 1 && p.mask == AllLanes && !vmaxvq_u32(aside);
     return true;
 }
 

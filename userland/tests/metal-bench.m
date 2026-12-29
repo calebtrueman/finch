@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * How long the software device takes for ordinary frames: no test, nothing compares it. Time on the clock and on all CPUs, a frame, in ms (the median of
- * the frames). finch-metal-bench [SCENE [FRAMES]]
+ * the frames), and instructions, which other work going on changes least. finch-metal-bench [SCENE [FRAMES]]
  *
  * ui     1600x1000: a background picture, 12 cards with shadow and round corners, 400 glyphs from an atlas, and a bar that blurs what's behind it (a
  *        quarter of the size, a Gaussian across and down)
@@ -14,6 +14,7 @@
 #import "metal-device.h"
 #import <Foundation/Foundation.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
+#include <libproc.h>
 #include <math.h>
 #include <sys/resource.h>
 
@@ -313,26 +314,27 @@ order(const void *a, const void *b)
 static void
 measure(const char *name, int frames, void (^draw)(id<MTLCommandBuffer>))
 {
-    double wall[1000], cpu[1000];
+    double wall[1000], cpu[1000], work[1000];
     frames = MIN(frames, 1000);
     for (int i = -2; i < frames; i++) {
         @autoreleasepool {
             struct rusage from, to;
-            getrusage(RUSAGE_SELF, &from);
+            struct rusage_info_v4 before = {}, after = {};
+            getrusage(RUSAGE_SELF, &from), proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&before);
             CFTimeInterval at = CFAbsoluteTimeGetCurrent();
             id<MTLCommandBuffer> b = [queue commandBuffer];
             draw(b);
             [b commit], [b waitUntilCompleted];
             if (b.error)
                 printf("%s\n", b.error.localizedDescription.UTF8String), exit(1);
-            getrusage(RUSAGE_SELF, &to);
+            getrusage(RUSAGE_SELF, &to), proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&after);
             if (i >= 0)
-                wall[i] = 1000 * (CFAbsoluteTimeGetCurrent() - at),
+                work[i] = (double)(after.ri_instructions - before.ri_instructions) / 1e6, wall[i] = 1000 * (CFAbsoluteTimeGetCurrent() - at),
                 cpu[i] = 1000 * (seconds(to.ru_utime) + seconds(to.ru_stime) - seconds(from.ru_utime) - seconds(from.ru_stime));
         }
     }
-    qsort(wall, (size_t)frames, sizeof *wall, order), qsort(cpu, (size_t)frames, sizeof *cpu, order);
-    printf("%-7s %6.1f ms, %6.1f ms on all CPUs\n", name, wall[frames / 2], cpu[frames / 2]);
+    qsort(wall, (size_t)frames, sizeof *wall, order), qsort(cpu, (size_t)frames, sizeof *cpu, order), qsort(work, (size_t)frames, sizeof *work, order);
+    printf("%-7s %6.1f ms, %6.1f ms on all CPUs, %5.0f million instructions\n", name, wall[frames / 2], cpu[frames / 2], work[frames / 2]);
 }
 
 int
