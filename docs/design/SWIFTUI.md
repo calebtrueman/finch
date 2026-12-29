@@ -575,6 +575,10 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - A button's place is what is drawn of it (or its content shape), without the padding in its label,
     and a plain one is pressed only there; borderless ones and links anywhere in their label, bordered
     ones on all of their bezel. `Path.contains` was never true for a path of more than one simple shape.
+    Where that is gets asked in the hosting view's own space, with the responders brought up to date first:
+    the global space is the window's, with its title bar, and responders are from an earlier layout until
+    an event asks for them. swiftui-hosting-test presses under a title bar too, and swiftui-controls-app-test
+    clicks on a button of each style through the window server.
   - A view can be `Animatable` itself. Such views stopped the program: a client passes the witness
     tables of two protocols in the order of the modules that the protocols were first in, and here only
     `View` said that it was first in SwiftUI. `Animatable` and `ShapeStyle` say it now too; they are the

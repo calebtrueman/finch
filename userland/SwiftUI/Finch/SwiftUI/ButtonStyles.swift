@@ -119,7 +119,8 @@ final class _FinchDrawnContent {
         var isKnown = false
         for responder in responders.compactMap(\.base) {
             var path = Path()
-            responder.addContentPath(to: &path, kind: .interaction, in: .global, observer: nil)
+            // not the global space: that one is the window's, with its title bar
+            responder.addContentPath(to: &path, kind: .interaction, in: .id(hostingViewCoordinateSpace), observer: nil)
             guard !path.isEmpty else { continue }
             if path.contains(point) { return true }
             isKnown = true
@@ -148,6 +149,9 @@ struct _FinchPressTracker: NSViewRepresentable {
             var host = superview
             while let view = host, !(view is any ViewRendererHost) { host = view.superview }
             guard let host, let superview, let drawn else { return self }
+            // the responders are as they were when they were last asked for: before the first event,
+            // that may have been in another layout
+            _ = (host as? any ViewRendererHost)?.responderNode
             return drawn.contains(superview.convert(point, to: host)) == false ? nil : self
         }
 

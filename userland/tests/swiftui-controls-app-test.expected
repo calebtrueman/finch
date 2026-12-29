@@ -4,6 +4,8 @@ page home true
 home: hidden
 page inner true
 window "Bar": shown 400x282
+tab: 2
+tab: 1
 amount: 2.5
 text selection: 0 to 5
 text selection: 1 to 5
@@ -22,3 +24,13 @@ rows: ["a+", "b"]
 tab: 4
 outline: true false
 outline: true true
+window "Buttons": shown 160x302
+pressed: default
+pressed: bordered
+pressed: prominent
+pressed: borderless
+pressed: plain
+pressed: link
+pressed: bar
+pressed: own style
+pressed: toggle true

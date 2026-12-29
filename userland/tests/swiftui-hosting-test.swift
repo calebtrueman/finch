@@ -52,12 +52,19 @@ struct Mixed: View, @preconcurrency Animatable, ShapeStyle {
 /// Which points along the middle of a button press it.
 struct Backed: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label.background(.blue) } }
 struct Bare: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
-@MainActor func pressed(_ name: String, _ button: (@escaping () -> Void) -> some View) {
+/// A window that stays off the screen with a title bar too.
+final class Unseen: NSWindow {
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+}
+
+/// Across a button from the left, what it is pressed at, in a window with or without a title bar.
+@MainActor func pressed(_ name: String, titled: Bool = false, _ button: (@escaping () -> Void) -> some View) {
     var count = 0, row = ""
-    let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 100, height: 60), styleMask: .borderless, backing: .buffered, defer: false)
+    let window = Unseen(contentRect: NSRect(x: -5000, y: -5000, width: titled ? 200 : 100, height: 60), styleMask: titled ? .titled : .borderless,
+                        backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.alphaValue = 0
-    let view = NSHostingView(rootView: button { count += 1 }.frame(width: 100, height: 60))
+    let view = NSHostingView(rootView: button { count += 1 }.frame(width: 100, height: 60).frame(maxWidth: .infinity, alignment: .leading))
     window.contentView = view
     window.orderFrontRegardless()
     turn(view)
@@ -422,6 +429,15 @@ MainActor.assumeIsolated {
     pressed("plain text") { Button(action: $0) { Text("a      b") }.buttonStyle(.plain) }
     pressed("its own style with a background") { Button(action: $0) { roomy }.buttonStyle(Backed()) }
     pressed("its own style") { Button(action: $0) { two }.buttonStyle(Bare()) }
+    print("under a title bar")
+    pressed("plain", titled: true) { Button(action: $0) { roomy }.buttonStyle(.plain) }
+    pressed("borderless", titled: true) { Button(action: $0) { roomy }.buttonStyle(.borderless) }
+    pressed("link", titled: true) { Button(action: $0) { roomy }.buttonStyle(.link) }
+    pressed("bordered", titled: true) { Button(action: $0) { square }.buttonStyle(.bordered) }
+    pressed("prominent", titled: true) { Button(action: $0) { square }.buttonStyle(.borderedProminent) }
+    pressed("default", titled: true) { Button(action: $0) { square } }
+    pressed("plain text", titled: true) { Button(action: $0) { Text("a      b") }.buttonStyle(.plain) }
+    pressed("its own style", titled: true) { Button(action: $0) { two }.buttonStyle(Bare()) }
     print("animatable views")
     print(" ", NSHostingView(rootView: Mixed(width: 9)).fittingSize)
     for isAnimated in [false, true] {

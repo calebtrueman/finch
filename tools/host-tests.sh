@@ -520,14 +520,16 @@ if want swiftui-desktop-test; then
 fi
 
 if want swiftui-controls-app-test; then
-    # (Finch-only: tabs in a sidebar and a bar, and the editable views in them)
+    # (Finch-only: tabs in a sidebar and a bar, the editable views in them, and a button of each style)
     DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" "${B}/finch-app-test" "${SERVER}" \
         "${B}/apps/Controls.app/Contents/MacOS/Controls" window:Bar window:Side wait:3000 output click:33,262 wait:500 output \
-        window:Bar click:200,12 wait:200 click:206,129 wait:300 output click:150,174 wait:300 output click:130,212 wait:400 output \
+        window:Bar click:200,12 wait:200 click:165,48 wait:500 click:100,48 wait:500 output click:206,129 wait:300 output click:150,174 wait:300 output click:130,212 wait:400 output \
         type:Z wait:200 output click:165,48 wait:500 click:12,78 wait:300 output type:X wait:300 output \
         click:222,48 wait:500 output click:21,82 wait:300 output click:200,106 wait:300 output drag:200,132,200,82 wait:500 output \
         click:200,106 wait:200 key:51,127 wait:300 output click:285,48 wait:300 output click:195,79 wait:300 output \
-        click:177,79 wait:600 click:187,113 wait:300 output > "${TMP}/finch" 2> "${TMP}/finch.err"
+        click:177,79 wait:600 click:187,113 wait:300 output \
+        window:Buttons click:80,43 wait:150 click:80,73 wait:150 click:80,103 wait:150 click:80,133 wait:150 click:80,163 wait:150 \
+        click:80,193 wait:150 click:80,223 wait:150 click:80,253 wait:150 click:80,283 wait:300 output > "${TMP}/finch" 2> "${TMP}/finch.err"
     finch_status=$?
     if [[ "${finch_status}" -eq 0 ]] && diff -q "${TMP}/finch" userland/tests/swiftui-controls-app-test.expected > /dev/null; then
         report swiftui-controls-app-test "ok (expected)"

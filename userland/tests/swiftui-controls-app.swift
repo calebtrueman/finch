@@ -2,7 +2,8 @@
 //
 // An app for the headless window server (tools/host-tests.sh swiftui-controls-app-test): tabs
 // chosen in a bar and in a sidebar, a stepper's field, text fields and editors that report
-// and take a selection, attributed text typed into, editable lists, and outlines of bindings.
+// and take a selection, attributed text typed into, editable lists, outlines of bindings, and
+// a button of each style.
 // It prints what happens.
 import AppKit
 import SwiftUI
@@ -117,6 +118,32 @@ struct Side: View {
     }
 }
 
+struct Tinted: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.padding(4).background(.yellow) }
+}
+
+/// A button of each style, 30 points a row.
+struct Buttons: View {
+    @State private var isOn = false
+
+    private func row(_ name: String) -> some View { Button(name) { print("pressed: \(name)") }.frame(width: 160, height: 30) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row("default")
+            row("bordered").buttonStyle(.bordered)
+            row("prominent").buttonStyle(.borderedProminent)
+            row("borderless").buttonStyle(.borderless)
+            row("plain").buttonStyle(.plain)
+            row("link").buttonStyle(.link)
+            row("bar").buttonStyle(.accessoryBar)
+            row("own style").buttonStyle(Tinted())
+            Toggle("toggle", isOn: $isOn).toggleStyle(.button).frame(width: 160, height: 30)
+        }
+        .onChange(of: isOn) { print("pressed: toggle \($1)") }
+    }
+}
+
 @main
 struct Controls: App {
     init() { setvbuf(stdout, nil, _IONBF, 0) }
@@ -126,5 +153,7 @@ struct Controls: App {
             .defaultSize(width: 400, height: 250).defaultPosition(.topLeading).defaultLaunchBehavior(.presented)
         Window("Side", id: "side") { Side().frame(minWidth: 300, minHeight: 200) }
             .defaultSize(width: 400, height: 250).defaultPosition(.topTrailing).defaultLaunchBehavior(.presented)
+        Window("Buttons", id: "buttons") { Buttons() }
+            .windowResizability(.contentSize).defaultPosition(.bottomTrailing).defaultLaunchBehavior(.presented)
     }
 }
