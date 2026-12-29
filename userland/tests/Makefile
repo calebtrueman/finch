@@ -2162,7 +2162,7 @@ $(OUT)/finch-file-trash-finch-test: file-trash-finch-test.c
 
 # What MDQuery finds, updates and labels (Finch only: metadata-query-finch-test.expected).
 all: $(OUT)/finch-metadata-query-finch-test
-$(OUT)/finch-metadata-query-finch-test: metadata-query-finch-test.m
+$(OUT)/finch-metadata-query-finch-test: metadata-query-finch-test.m fsevents-host.h $(OUT)/finch-fsevents-feed $(OUT)/finch-fseventsd-unentitled
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-unused-parameter -Wno-nullability -Wno-nonnull -framework Foundation -framework CoreServices -o $@ $<
 
 # -enumeratorAtURL:'s options (diff Apple's and Finch's).

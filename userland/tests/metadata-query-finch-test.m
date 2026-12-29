@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #include <CoreServices/CoreServices.h>
 #include <sys/xattr.h>
+#include "fsevents-host.h"
 
 static NSString *folder;
 
@@ -158,6 +159,9 @@ int main(void)
         printf("== updates\n");
         for (NSString *name in @[(id)kMDQueryProgressNotification, (id)kMDQueryDidFinishNotification, (id)kMDQueryDidUpdateNotification])
             CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), NULL, noted, (CFStringRef)name, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        /* (on macOS, FSEvents of the test's own) */
+        if (!fsevents_host_beside(folder.fileSystemRepresentation))
+            printf("no fseventsd\n");
         MDQueryRef live = search("kMDItemFSName == '*.txt'", nil, @[(id)kMDItemFSName]);
         printf("started %d\n", MDQueryExecute(live, kMDQueryWantsUpdates));
         wait_for(^BOOL { return MDQueryIsGatheringComplete(live); });
