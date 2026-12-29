@@ -233,9 +233,8 @@ plays_codec(NSString *codec)
         if (parts.count != 3 || ![parts[1] isEqualToString:@"40"])
             return NO;
         switch (parts[2].intValue) {
-        case 2: return decodes_audio(kAudioFormatMPEG4AAC);
-        case 5: return decodes_audio(kAudioFormatMPEG4AAC_HE);
-        case 29: return decodes_audio(kAudioFormatMPEG4AAC_HE_V2);
+        /* (High Efficiency too: AudioFormat lists it apart from its core for nobody, here or on macOS) */
+        case 2: case 5: case 29: return decodes_audio(kAudioFormatMPEG4AAC);
         }
         return NO;
     }
