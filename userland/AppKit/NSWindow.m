@@ -583,6 +583,7 @@ chrome_changed(NSWindow *w)
     _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
     _contentMaxSize = NSMakeSize(FLT_MAX, FLT_MAX);
     _resizing = NSMakeSize(1, 1);
+    _sharingType = NSWindowSharingReadOnly;
     _number = -1;
     _w.released = YES;
     _w.opaque = YES;
@@ -711,7 +712,9 @@ static uint32_t
 server_flags(NSWindow *w)
 {
     return (w->_w.opaque && w->_alpha >= 1 ? FWS_WINDOW_OPAQUE : 0) | (w->_w.shadow ? FWS_WINDOW_SHADOW : 0) |
-           (w->_w.ignoresMouse ? FWS_WINDOW_IGNORES_MOUSE : 0) | FWS_WINDOW_SHARED |
+           (w->_w.ignoresMouse ? FWS_WINDOW_IGNORES_MOUSE : 0) |
+           (w->_sharingType == NSWindowSharingNone ? FWS_WINDOW_PRIVATE : 0) |
+           (w->_sharingType == NSWindowSharingReadWrite ? FWS_WINDOW_WRITABLE : 0) |
            ((w->_style & NSWindowStyleMaskTitled) ? FWS_WINDOW_TITLED : 0) |
            ((w->_style & NSWindowStyleMaskNonactivatingPanel) ? FWS_WINDOW_NONACTIVATING : 0);
 }
@@ -1376,7 +1379,12 @@ check_chrome(NSWindow *w, NSRect *last)
 + (void)setAllowsAutomaticWindowTabbing:(BOOL)flag {}
 + (NSWindowUserTabbingPreference)userTabbingPreference { return NSWindowUserTabbingPreferenceManual; }
 - (NSWindowSharingType)sharingType { return _sharingType; }
-- (void)setSharingType:(NSWindowSharingType)type { _sharingType = type; }
+- (void)setSharingType:(NSWindowSharingType)type
+{
+    _sharingType = type;
+    if (_server)
+        FWSSetWindowFlags(_server, server_flags(self));
+}
 - (NSWindowOcclusionState)occlusionState { return _w.occlusionVisible ? NSWindowOcclusionStateVisible : 0; }
 
 /* As Apple's window server does, the occlusion state follows ordering a moment later,

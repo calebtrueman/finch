@@ -5,7 +5,8 @@
  * content, captures through each kind of content filter (a window alone, the display
  * without a window, only a window, an app's windows but one), screenshots of a rect
  * (one written to a file), CGWindowListCreateImage, and streams in BGRA and 4:2:0,
- * checking frames follow a change on screen. Finch-only (Apple's asks the user for
+ * checking frames follow a change on screen, and what is seen of a window that isn't to be
+ * captured. Finch-only (Apple's asks the user for
  * screen access): compare with appkit-screencapture-test.expected.
  *
  *   finch-appkit-screencapture-test [path to finch-windowserver]
@@ -14,6 +15,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <spawn.h>
+#include <sys/wait.h>
 #include "../WindowServer/FinchWSProtocol.h"
 
 extern char **environ;
@@ -21,6 +23,8 @@ bool FWSConnect(void);
 void FWSSetCursorVisible(bool v);
 /* (still in CoreGraphics, apps call it; the SDK marks it obsoleted) */
 CGImageRef window_list_image(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) __asm("_CGWindowListCreateImage");
+CGImageRef window_array_image(CGRect, CFArrayRef, CGWindowImageOption) __asm("_CGWindowListCreateImageFromArray");
+CGImageRef display_image(CGDirectDisplayID) __asm("_CGDisplayCreateImage");
 
 static const double kScreenHeight = 600;
 
@@ -144,11 +148,75 @@ native_config(void)
     return c;
 }
 
+/* A colour as pixel() names it, in a capture of the display. */
+static NSString *
+display_pixel(CGPoint p, CFArrayRef windows)
+{
+    CGImageRef im = windows ? window_array_image(CGRectInfinite, windows, kCGWindowImageDefault) : display_image(CGMainDisplayID());
+    NSString *s = pixel(im, p.x * 2, p.y * 2);
+    CGImageRelease(im);
+    return s;
+}
+
+/* What a process sees of the window `number`, which has its centre at p, by every way there is to look. */
+static void
+look(const char *who, CGWindowID number, CGPoint p)
+{
+    NSArray *info = (__bridge_transfer NSArray *)CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number);
+    printf("%s: listed %lu, sharing state %d\n", who, (unsigned long)info.count, [info.firstObject[(id)kCGWindowSharingState] intValue]);
+    printf("  display %s", display_pixel(p, NULL).UTF8String);
+    CGImageRef im = window_list_image(CGRectInfinite, kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageDefault);
+    printf(", all windows %s", pixel(im, p.x * 2, p.y * 2).UTF8String);
+    CGImageRelease(im);
+    im = window_list_image(CGRectInfinite, kCGWindowListOptionIncludingWindow, number, kCGWindowImageDefault);
+    printf(", that window %s", pixel(im, p.x * 2, p.y * 2).UTF8String);
+    CGImageRelease(im);
+    CFArrayRef one = CFArrayCreate(NULL, (const void *[]){(void *)(uintptr_t)number}, 1, NULL);
+    printf(", a list of it %s\n", display_pixel(p, one).UTF8String);
+    CFRelease(one);
+    __block SCShareableContent *content = nil;
+    __block BOOL done = NO;
+    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *e) {
+        content = c;
+        done = YES;
+    }];
+    wait_for(&done);
+    SCWindow *window = nil;
+    for (SCWindow *w in content.windows)
+        if (w.windowID == number)
+            window = w;
+    im = capture([[SCContentFilter alloc] initWithDisplay:content.displays.firstObject excludingWindows:@[]], native_config());
+    printf("  ScreenCaptureKit: display %s", pixel(im, p.x * 2, p.y * 2).UTF8String);
+    CGImageRelease(im);
+    im = capture([[SCContentFilter alloc] initWithDisplay:content.displays.firstObject includingWindows:@[ window ]], native_config());
+    printf(", that window %s\n", pixel(im, p.x * 2, p.y * 2).UTF8String);
+    CGImageRelease(im);
+}
+
+/* The same from another process. */
+static void
+other_looks(const char *self, NSWindow *w, CGPoint p)
+{
+    char number[16], x[16], y[16];
+    snprintf(number, sizeof number, "%ld", (long)w.windowNumber);
+    snprintf(x, sizeof x, "%g", p.x), snprintf(y, sizeof y, "%g", p.y);
+    char *args[] = {(char *)self, "look", number, x, y, NULL};
+    pid_t pid;
+    fflush(stdout);
+    if (posix_spawn(&pid, self, NULL, NULL, args, environ) == 0)
+        waitpid(pid, NULL, 0);
+}
+
 int
 main(int argc, char **argv)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
+        if (argc == 5 && !strcmp(argv[1], "look")) {
+            [NSApplication sharedApplication]; /* (wait_for waits for its events) */
+            look("another process", (CGWindowID)atoi(argv[2]), CGPointMake(atof(argv[3]), atof(argv[4])));
+            return 0;
+        }
         const char *server = argc > 1 ? argv[1] : "/usr/libexec/finch-windowserver";
         char sock[64];
         snprintf(sock, sizeof sock, "/tmp/finch-ascr.%d", getpid());
@@ -454,6 +522,17 @@ main(int argc, char **argv)
 
         SCRecordingOutput *rec = [[SCRecordingOutput alloc] initWithConfiguration:[SCRecordingOutputConfiguration new] delegate:(id)frames];
         printf("recording output added %d\n", [ys addRecordingOutput:rec error:&err]);
+
+        /* a window that isn't to be captured (the green one, which was blue) */
+        printf("sharing type %ld\n", (long)blue.sharingType);
+        other_looks(argv[0], blue, bc);
+        blue.sharingType = NSWindowSharingNone;
+        printf("sharing type %ld\n", (long)blue.sharingType);
+        look("its own process", (CGWindowID)blue.windowNumber, bc);
+        other_looks(argv[0], blue, bc);
+        other_looks(argv[0], red, rc);
+        blue.sharingType = NSWindowSharingReadOnly;
+        other_looks(argv[0], blue, bc);
 
         kill(pid, SIGTERM);
         unlink(sock);

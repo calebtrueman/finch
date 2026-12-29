@@ -91,10 +91,11 @@ enum {
     FWS_WINDOW_OPAQUE = 1 << 0,
     FWS_WINDOW_SHADOW = 1 << 1,
     FWS_WINDOW_IGNORES_MOUSE = 1 << 2,
-    FWS_WINDOW_SHARED = 1 << 3,    /* listed for other apps */
+    FWS_WINDOW_WRITABLE = 1 << 3,  /* NSWindowSharingReadWrite; only told (kCGWindowSharingState) */
     FWS_WINDOW_TITLED = 1 << 4,    /* a document window: Fieldwork's window silhouette */
     FWS_WINDOW_DESKTOP = 1 << 5,   /* the server's desktop, listed as a window (FWS_DESKTOP_WINDOW) */
     FWS_WINDOW_NONACTIVATING = 1 << 6, /* a click in it leaves the active app active */
+    FWS_WINDOW_PRIVATE = 1 << 7,   /* NSWindowSharingNone: on the screen, and in no picture of it */
 };
 
 /* FWS_CREATE_WINDOW, FWS_SET_FRAME */
@@ -115,7 +116,8 @@ typedef struct {
 
 /* FWS_CAPTURE (ScreenCaptureKit, CGWindowListCreateImage): part of the screen composited
    afresh from some of the windows, `count` window IDs following. The reply's pixels are
-   the rect at the display's scale, premultiplied BGRA. */
+   the rect at the display's scale, premultiplied BGRA. A private window (FWS_WINDOW_PRIVATE) is
+   in none, as if it weren't there, but one that its own client asks for alone. */
 enum {
     FWS_CAPTURE_DESKTOP = 1 << 0,   /* the desktop under the windows, whether listed or not */
     FWS_CAPTURE_CURSOR = 1 << 1,

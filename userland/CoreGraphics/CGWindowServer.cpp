@@ -1149,7 +1149,9 @@ CGWindowListCopyWindowInfo(CGWindowListOption option, CGWindowID relativeToWindo
         put(d, kCGWindowNumber, num(w.window));
         put(d, kCGWindowLayer, num(w.level));
         put(d, kCGWindowOwnerPID, num(w.pid));
-        put(d, kCGWindowSharingState, num(kCGWindowSharingReadOnly));
+        put(d, kCGWindowSharingState, num(w.flags & FWS_WINDOW_PRIVATE    ? kCGWindowSharingNone
+                                       : w.flags & FWS_WINDOW_WRITABLE ? kCGWindowSharingReadWrite
+                                                                       : kCGWindowSharingReadOnly));
         put(d, kCGWindowStoreType, num(kCGBackingStoreBuffered));
         put(d, kCGWindowMemoryUsage, num((int64_t)(w.frame.width * w.frame.height * 4)));
         CFNumberRef alpha = CFNumberCreate(NULL, kCFNumberDoubleType, &w.alpha);

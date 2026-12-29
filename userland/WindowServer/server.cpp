@@ -599,6 +599,25 @@ damage_guides(void)
         damage_points(g.rect);
 }
 
+/* What the screen shows, in part of it (pixels); a picture of it leaves the private windows out. */
+static void
+draw_screen(SkCanvas *c, SkIRect part, bool secrets)
+{
+    draw_desktop(c);
+    for (Window *w : stacking()) {
+        if (!in_reach(w) || (!secrets && (w->flags & FWS_WINDOW_PRIVATE)))
+            continue;
+        /* (composite has taken the frames that are for the screen, to know what changed) */
+        if (!secrets)
+            take_frame(w);
+        draw_window(c, w, part);
+        leave_frame(w);
+    }
+    if (!locked)
+        draw_guides(c);
+    draw_cursor(c);
+}
+
 static void
 composite(void)
 {
@@ -615,15 +634,9 @@ composite(void)
     SkCanvas *c = surface->getCanvas();
     c->save();
     c->clipRect(SkRect::Make(damage));
-    draw_desktop(c);
-    for (Window *w : shown) {
-        if (in_reach(w))
-            draw_window(c, w, damage);
+    draw_screen(c, damage, true);
+    for (Window *w : shown)
         leave_frame(w);
-    }
-    if (!locked)
-        draw_guides(c);
-    draw_cursor(c);
     c->restore();
     /* to the viewer */
     if (viewer_fd >= 0 && viewer_attached && viewer_tty) {
@@ -1708,7 +1721,7 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             /* the desktop, below every window */
             FWSWindowInfo i = {};
             i.window = FWS_DESKTOP_WINDOW, i.pid = getpid(), i.level = FWS_DESKTOP_LEVEL;
-            i.flags = FWS_WINDOW_DESKTOP | FWS_WINDOW_OPAQUE | FWS_WINDOW_SHARED, i.on_screen = 1, i.alpha = 1;
+            i.flags = FWS_WINDOW_DESKTOP | FWS_WINDOW_OPAQUE, i.on_screen = 1, i.alpha = 1;
             i.frame = {0, 0, screen_w, screen_h};
             snprintf(i.owner, sizeof i.owner, "WindowServer");
             snprintf(i.title, sizeof i.title, "Desktop");
@@ -1809,7 +1822,10 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
             for (Window *w : stacking()) {
                 bool in = std::find(listed.begin(), listed.end(), w->id) != listed.end();
                 /* (locked, a process sees its own windows, and never the lock) */
-                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE) && (!locked || w->owner == c)) {
+                bool mine = w->owner == c, asked = n == 1 && in && (cap.options & FWS_CAPTURE_INCLUDE);
+                if ((w->flags & FWS_WINDOW_PRIVATE) && !(mine && asked))
+                    continue;
+                if (in == !!(cap.options & FWS_CAPTURE_INCLUDE) && (!locked || mine)) {
                     take_frame(w);
                     draw_window(canvas.get(), w, area, cap.options & FWS_CAPTURE_SHADOWS);
                     leave_frame(w);
@@ -1827,8 +1843,18 @@ handle(Client *c, const FWSHeader &h, const uint8_t *body)
         composite();
         size_t len = (size_t)pixel_w * pixel_h * 4;
         Shm copy = shm_create(len);
-        if (copy.ptr && !(locked && access_now.system && c->uid != 0))
-            memcpy(copy.ptr, screen.ptr, len);
+        if (copy.ptr && !(locked && access_now.system && c->uid != 0)) {
+            bool secrets = false;
+            for (Window *w : stacking())
+                secrets |= (w->flags & FWS_WINDOW_PRIVATE) != 0;
+            if (secrets) {
+                /* the screen as it would be without them */
+                SkImageInfo info = SkImageInfo::Make((int)pixel_w, (int)pixel_h, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+                std::unique_ptr<SkCanvas> canvas = SkCanvas::MakeRasterDirect(info, copy.ptr, (size_t)pixel_w * 4);
+                draw_screen(canvas.get(), SkIRect::MakeWH((int)pixel_w, (int)pixel_h), false);
+            } else
+                memcpy(copy.ptr, screen.ptr, len);
+        }
         FWSBuffer b = {0, pixel_w, pixel_h, pixel_w * 4, copy.ptr ? len : 0};
         send_message(c, FWS_REPLY, h.serial, 0, &b, sizeof b, copy.fd);
         shm_free(copy);

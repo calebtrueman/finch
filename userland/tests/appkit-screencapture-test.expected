@@ -35,3 +35,20 @@ stream: add output 1, clock 1
   last frame at blue's place: B 0 G 1 R 0
 4:2:0 stream of red: frames 1, format 420v, planes 2, centre Y 63 Cb 102 Cr 240
 recording output added 0
+sharing type 1
+another process: listed 1, sharing state 1
+  display green, all windows green, that window green, a list of it green
+  ScreenCaptureKit: display green, that window green
+sharing type 0
+its own process: listed 1, sharing state 0
+  display other, all windows other, that window green, a list of it green
+  ScreenCaptureKit: display other, that window green
+another process: listed 1, sharing state 0
+  display other, all windows other, that window clear, a list of it clear
+  ScreenCaptureKit: display other, that window clear
+another process: listed 1, sharing state 1
+  display red, all windows red, that window red, a list of it red
+  ScreenCaptureKit: display red, that window red
+another process: listed 1, sharing state 1
+  display green, all windows green, that window green, a list of it green
+  ScreenCaptureKit: display green, that window green

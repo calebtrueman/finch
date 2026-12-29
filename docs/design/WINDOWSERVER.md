@@ -162,6 +162,13 @@ FWS_EVENT_DRAG_REPLY carrying the operation its destination takes), which the se
 routes back to the sender by message id; a message for a window that's gone is answered
 at once, with no operation. The drag pasteboard is the pasteboard server's.
 
+## Windows that aren't to be captured
+
+A window whose `sharingType` is `NSWindowSharingNone` (a password manager's, a call's own controls) is on the
+screen and in no picture of it: `FWS_CAPTURE` and `FWS_SNAPSHOT` draw what is behind it, so a screenshot,
+a recording and `CGWindowListCreateImage` all go without. Its own process can still have its picture by asking for
+that window alone. The window list goes on listing it, with `kCGWindowSharingState` 0.
+
 ## Resizing
 
 A window's edges are the server's. The app says which of them the user can drag and within what limits
