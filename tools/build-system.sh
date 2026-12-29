@@ -335,6 +335,8 @@ steps=(
     "openandsavepanel|make -s -C userland/openandsavepanel"
     # finch-distnoted: distributed notifications between processes
     "distnoted|make -s -C userland/distnoted"
+    # dirhelper: users' folders in /var/folders
+    "dirhelper|make -s -C userland/dirhelper"
     # trustd: certificates judged for processes whose sandbox refuses the system's roots
     "trustd|make -s -C userland/trustd"
     # finch-securityagent: authorization's password dialog

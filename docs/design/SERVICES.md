@@ -341,6 +341,16 @@ the submitting process as `finchtest`; it verifies both the submitting user
 and the finished job have user ID 501. This does not establish that `su` works
 with the development image's user-owned PAM files.
 
+## Users' folders in /var/folders
+
+`confstr` gives each user a folder for temporary files and one for caches in `/var/folders`, which is root's.
+The first time a user who isn't root needs them, libsystem_coreservices asks `com.apple.bsd.dirhelper`, a
+service of root's that starts on demand (`userland/dirhelper`). It makes the folder of the user who asks, by the
+kernel's word for who that is, under another name first, so that nobody finds half of one. The service has
+macOS's name, which sandbox profiles allow; what is said to it is Finch's own. Without these folders no
+WebKit process starts. macOS's dirhelper also removes temporary files unused for three days; Finch's doesn't yet.
+`tools/vm/test-dirhelper.sh` checks it as an ordinary user.
+
 ## Shared settings and disk service
 
 Finch's `configd` service now runs under finch-init. A QEMU test checks shared

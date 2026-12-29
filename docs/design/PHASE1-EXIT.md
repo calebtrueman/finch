@@ -41,7 +41,7 @@ no published source shows were read from the entry points of macOS 26.4's librar
 | libsystem_trial | 6 | 0 | Trial experiment factors: none |
 | libsystem_secinit | 5 | 0 | App sandbox initializer: no-op until Finch has an app sandbox |
 | libsystem_sanitizers | 57 | 1 | ASan ABI entry points: report "no sanitizer" |
-| libsystem_coreservices | 18 | 10 | `sysdir` search paths and per-user dirhelper directories |
+| libsystem_coreservices | 18 | 10 | `sysdir` search paths and per-user directories, which dirhelper makes for users other than root |
 | libRosetta | 42 | 14 | No x86 translation: report "not translated" |
 | libquarantine | 78 | 40 | Quarantine xattrs via the kernel's Quarantine kext interface |
 | libsystem_containermanager | 422 | 25 | No container daemon yet: lookups answer as macOS answers an unsandboxed, unentitled process (26,971 checks against Apple's) |

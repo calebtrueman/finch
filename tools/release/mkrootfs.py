@@ -98,6 +98,7 @@ def collect(stage, overlay, repo=REPO):
     for path in ('dev', 'Users', 'Volumes', 'Library/LaunchDaemons', 'Library/LaunchAgents',
                  'Library/Preferences', 'Library/Preferences/SystemConfiguration', 'private/tmp', 'private/var/tmp',
                  'private/var/run', 'private/var/log', 'private/var/root', 'private/var/empty', 'private/var/db',
+                 'private/var/folders',
                  'private/var/db/timezone', 'usr/lib/cron', 'usr/lib/cron/tabs', 'usr/lib/cron/tmp',
                  'usr/lib/cron/jobs', 'usr/lib/cron/spool'):
         entries[path] = record(path, 'directory', 0o755)

@@ -125,6 +125,7 @@ WRITE_AND_READ = {name: B + '/CoreDataTest.momd'
 # Tests that need a guest set up first: their own scripts run them (with --scripts).
 SCRIPTS = {
     'tools/vm/test-bootstrap-startup-failure.sh': [],
+    'tools/vm/test-dirhelper.sh': [],
     'tools/vm/test-trustd.sh': ['trustd-test'],
     'tools/vm/test-coredata.py': ['coredata-test'],
     'tools/vm/test-accounts.sh': ['account-login-test', 'account-tools-test'],

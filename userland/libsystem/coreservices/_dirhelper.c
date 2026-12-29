@@ -23,10 +23,9 @@
 
 /*
  * Finch: from Libc-997.90.3 darwin/_dirhelper.c (APSL 2.0), now part of
- * Finch's libsystem_coreservices. Changes, marked "Finch:": Apple's dirhelper
- * daemon (com.apple.bsd.dirhelper, MIG) isn't available, so a non-root user's
- * missing /var/folders directory is created directly when permissions allow
- * and fails with EPERM otherwise; the user-dir suffix can also be set with
+ * Finch's libsystem_coreservices. Changes, marked "Finch:": a non-root user's
+ * missing /var/folders directory is made by Finch's own dirhelper
+ * (userland/dirhelper), asked by XPC and not by MIG; the user-dir suffix can also be set with
  * _set_user_dir_suffix(); exported names follow libsystem_coreservices.
  */
 
@@ -263,6 +262,29 @@ _dirhelper_fork_child(void)
     if(userdir) *userdir = 0;
 }
 
+/* Finch: have this user's folder made. Returns 0 or an errno. */
+static int
+ask_dirhelper(void)
+{
+    xpc_connection_t c = xpc_connection_create_mach_service(DIRHELPER_BOOTSTRAP_NAME, NULL,
+	XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    if (c == NULL)
+	return EPERM;
+    xpc_connection_set_event_handler(c, ^(xpc_object_t event) { (void)event; });
+    xpc_connection_resume(c);
+    xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(c, request);
+    int error = EPERM;
+    if (reply && xpc_get_type(reply) == XPC_TYPE_DICTIONARY)
+	error = (int)xpc_dictionary_get_int64(reply, "error");
+    if (reply)
+	xpc_release(reply);
+    xpc_release(request);
+    xpc_connection_cancel(c);
+    xpc_release(c);
+    return error;
+}
+
 char *_dirhelper(dirhelper_which_t which, char *path, size_t pathlen);
 char *_finch_user_dir_suffix(void);
 char *
@@ -321,17 +343,15 @@ _dirhelper(dirhelper_which_t which, char *path, size_t pathlen)
 			return NULL;
 		    }
 		} else {
-		    /*
-		     * Finch: no dirhelper daemon yet (FINCH-NOT-YET). Try to
-		     * create the directory ourselves; this works only where
-		     * /var/folders lets this user, and fails with EPERM
-		     * otherwise.
-		     */
-		    if (__user_local_mkdir_p(userdir) == NULL) {
+		    /* Finch: dirhelper makes the folder of the user who asks */
+		    int error = ask_dirhelper();
+		    if (error == 0 && stat(userdir, &sb) < 0)
+			error = errno;
+		    if (error != 0) {
 			setcrashlogmessage("no dirhelper: can't create %s", userdir);
 			*userdir = 0;
-			errno = EPERM;
 			MUTEX_UNLOCK(&lock);
+			errno = error;
 			return NULL;
 		    }
 		}
