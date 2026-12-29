@@ -309,6 +309,22 @@ static void editing_ends(void) {
     }
 }
 
+/* Keys whose characters AppKit gives other than the layout. */
+static void
+key_characters(void)
+{
+    printf("-- keys\n");
+    for (int i = 0; i < 4; i++)
+        for (int m = 0; m < 4; m++) {
+            CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)(int[]){48, 51, 36, 53}[i], true);
+            CGEventSetFlags(e, (m & 1 ? kCGEventFlagMaskShift : 0) | (m & 2 ? kCGEventFlagMaskCommand : 0));
+            NSEvent *n = [NSEvent eventWithCGEvent:e];
+            printf("  %d with%s%s: %x %x\n", n.keyCode, m & 1 ? " Shift" : "", m & 2 ? " Command" : "", [n.characters characterAtIndex:0],
+                   [n.charactersIgnoringModifiers characterAtIndex:0]);
+            CFRelease(e);
+        }
+}
+
 int main(void) {
     @autoreleasepool {
         Dl_info info;
@@ -318,6 +334,7 @@ int main(void) {
         key_views();
         first_focus();
         editing_ends();
+        key_characters();
     }
     return 0;
 }

@@ -638,8 +638,8 @@ VALUE_SETTER(setAttributedStringValue:, NSAttributedString *, setAttributedStrin
     NSWindow *w = [self window];
     /* Return in a field that has nothing to do with it is the window's: its default button's */
     if (movement == NSTextMovementReturn && !sent && [[NSApp currentEvent] type] == NSEventTypeKeyDown && [[NSApp currentEvent] window] == w &&
-        [w performKeyEquivalent:[NSApp currentEvent]])
-        return;
+        [w performKeyEquivalent:[NSApp currentEvent]] && (![w isVisible] || ![self isEnabled]))
+        return; /* (a window that stays open has its field selected again) */
     if (movement == NSTextMovementTab)
         [w selectKeyViewFollowingView:self];
     else if (movement == NSTextMovementBacktab)

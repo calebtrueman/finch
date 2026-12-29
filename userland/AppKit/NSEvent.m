@@ -222,6 +222,15 @@ check_tablet_device(NSEvent *e)
     return e;
 }
 
+/* What AppKit says where the layout says otherwise: Shift-Tab is a back tab, and Delete a DEL. */
+static NSString *
+key_characters(NSString *s, unsigned key, NSEventModifierFlags flags)
+{
+    if (key == 48 && (flags & NSEventModifierFlagShift) && [s isEqualToString:@"\t"])
+        return @"\x19";
+    return key == 51 && [s isEqualToString:@"\b"] ? @"\x7f" : s;
+}
+
 /* A Quartz event as an NSEvent: its location from the top-left of the main display
    to AppKit's screen coordinates, in no window. */
 + (NSEvent *)eventWithCGEvent:(CGEventRef)cgEvent
@@ -238,6 +247,7 @@ check_tablet_device(NSEvent *e)
         CGEventKeyboardGetUnicodeString(cgEvent, 20, &n, u);
         NSString *chars = [NSString stringWithCharacters:u length:n];
         unsigned short key = (unsigned short)CGEventGetIntegerValueField(cgEvent, kCGKeyboardEventKeycode);
+        chars = key_characters(chars, key, flags);
         NSEventType type = t == kCGEventKeyDown ? NSEventTypeKeyDown : t == kCGEventKeyUp ? NSEventTypeKeyUp : NSEventTypeFlagsChanged;
         if (type == NSEventTypeFlagsChanged)
             return [self keyEventWithType:type location:p modifierFlags:flags timestamp:time windowNumber:0 context:nil
@@ -666,7 +676,8 @@ FinchEventFromServer(const FWSEvent *e, NSWindow *window)
         if (type == NSEventTypeFlagsChanged)
             chars = unmod = @"";
         ev = [NSEvent keyEventWithType:type location:loc modifierFlags:flags timestamp:e->timestamp
-                          windowNumber:number context:nil characters:chars charactersIgnoringModifiers:unmod
+                          windowNumber:number context:nil characters:key_characters(chars, e->key_code, flags)
+           charactersIgnoringModifiers:key_characters(unmod, e->key_code, flags)
                              isARepeat:e->is_repeat != 0 keyCode:(unsigned short)e->key_code];
         ev->_typed = YES;
         break;
