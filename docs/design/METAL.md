@@ -112,6 +112,7 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 | `MTLSoftResources.m` | Memory, buffers, textures and views (also over IOSurfaces and buffers), heaps, samplers |
 | `MTLSoftCommands.m` | Queues, command buffers, events, fences, the blit encoder |
 | `MTLSoftArchive.m` | Binary archives: which functions of which pipelines were added, not their code |
+| `MTLSoftFiles.m` | File queues: plain files and those of `MTLIOCompressor.m` into memory, buffers and textures; order, barriers, events, cancelling |
 | `MTLSoftOptional.m` | What belongs to features the device says it hasn't |
 | `Soft/formats.cpp` | Pixel formats (57 of them), texture layout, mipmaps |
 | `Soft/compressed.cpp`, `Soft/mesa/` | 52 compressed formats: BC, ETC2, EAC, ASTC (LDR); Mesa's decoders for all but BC1 to BC5 |
@@ -242,6 +243,7 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - Vertex amplification
 - `bfloat`; bicubic filtering; 64-bit texture atomics
 - In indirect commands, macOS 26's ways to say how to draw (`setCullMode:` and the like): they end in an exception, `APINotSupported`, as on the M4
+- Files compressed with LZBitmap: Finch's libcompression doesn't know the format, so loading such a chunk ends in an error status. The other four methods work
 - Log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
@@ -282,12 +284,14 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 | Limits on a sampler's levels, function constants, bits extracted, inserted and reversed | `metal-compute-test` |
 | SIMD-group barriers | `metal-source-test` |
 | Sample positions of the app's own | `metal-common-test` |
+| Fast resource loading (file queues) | `metal-files-test`; LZBitmap is missing (above). The table lists this row for every family. It was overlooked when Common1 was first claimed, and built on 2026-12-28 |
 
-**Common2 isn't claimed**, for one row: MetalPerformanceShaders, a framework of which Finch has only the beginning (below). All else it lists works (2026-12-28):
+**Common2 isn't claimed yet.** MetalPerformanceShaders no longer holds it back, as `MPSSupportsMTLDevice` speaks for that (below). What does is LZBitmap in file queues, a row of all
+families. All else it lists works (2026-12-28):
 
 | Common2 adds | Test |
 |---|---|
-| MetalPerformanceShaders | Core and many image filters (below): not enough |
+| MetalPerformanceShaders | Not promised by a family on Finch (below) |
 | Compressed volume textures | `metal-compressed-test` |
 | Arrays of textures (read, written), arrays of samplers | `metal-common-test` |
 | Cube arrays | `metal-common-test`, `metal-compute-test`, `metal-render-test` |
@@ -454,6 +458,8 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-start-test`: what apps do beside drawing as they start: capture scopes, libraries that aren't there, binary archives, encoders for a binding, the stage-in region from a buffer.
 - `metal-missing-test` (Finch only): the features the device says it hasn't, their errors, and that every method of the protocols is there.
+- `metal-files-test`: file queues: plain and compressed files, parts across chunks and over the end, textures, the app's own scratch memory, status in buffers, events,
+  cancelling, order, a load the GPU waits for; the errors for files that can't be used.
 - `corevideo-metal-test`: textures over pixel buffers: formats, planes, live memory, how they count as uses of the surface, pools.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.

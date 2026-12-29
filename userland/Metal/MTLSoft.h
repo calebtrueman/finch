@@ -61,6 +61,9 @@ FinchMTLTexture *FinchMTLTextureNew(MTLTextureDescriptor *d, FinchMTLMemory *mem
 FinchMTLTexture *FinchMTLTextureOnSurface(MTLTextureDescriptor *d, IOSurfaceRef surface, NSUInteger plane);
 uint64_t FinchMTLTextureLayout(MTLTextureDescriptor *d, SoftTexture *t);
 void FinchMTLBlocks(const SoftFormat *f, MTLOrigin *o, NSUInteger *width, NSUInteger *height);
+/* (MTLSoftFiles.m) */
+id<MTLIOFileHandle> FinchMTLFileNew(NSURL *url, BOOL compressed, MTLIOCompressionMethod method, NSError **error);
+id<MTLIOCommandQueue> FinchMTLFileQueueNew(MTLIOCommandQueueDescriptor *d);
 /* (MTLRuntime.m) */
 const char *MTLPixelFormatGetName(MTLPixelFormat format);
 

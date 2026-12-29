@@ -264,17 +264,17 @@ FinchMTLUnsupported(NSString *what)
     return nil
 - (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
 - (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
-- (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url error:(NSError **)error { UNSUPPORTED(@"file queues"); }
+- (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url error:(NSError **)error { return FinchMTLFileNew(url, NO, 0, error); }
 - (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url compressionMethod:(MTLIOCompressionMethod)method error:(NSError **)error
 {
-    UNSUPPORTED(@"file queues");
+    return FinchMTLFileNew(url, YES, method, error);
 }
-- (id<MTLIOFileHandle>)newIOHandleWithURL:(NSURL *)url error:(NSError **)error { UNSUPPORTED(@"file queues"); }
+- (id<MTLIOFileHandle>)newIOHandleWithURL:(NSURL *)url error:(NSError **)error { return FinchMTLFileNew(url, NO, 0, error); }
 - (id<MTLIOFileHandle>)newIOHandleWithURL:(NSURL *)url compressionMethod:(MTLIOCompressionMethod)method error:(NSError **)error
 {
-    UNSUPPORTED(@"file queues");
+    return FinchMTLFileNew(url, YES, method, error);
 }
-- (id<MTLIOCommandQueue>)newIOCommandQueueWithDescriptor:(MTLIOCommandQueueDescriptor *)d error:(NSError **)error { UNSUPPORTED(@"file queues"); }
+- (id<MTLIOCommandQueue>)newIOCommandQueueWithDescriptor:(MTLIOCommandQueueDescriptor *)d error:(NSError **)error { return FinchMTLFileQueueNew(d); }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithTileDescriptor:(MTLTileRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
                                                             reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
                                                                  error:(NSError **)error

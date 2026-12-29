@@ -1865,6 +1865,10 @@ all: $(OUT)/finch-metal-missing-test
 $(OUT)/finch-metal-missing-test: metal-start-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -DMISSING -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+all: $(OUT)/finch-metal-files-test
+$(OUT)/finch-metal-files-test: metal-files-test.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
 all: $(OUT)/finch-metal-texels-test
 $(OUT)/finch-metal-texels-test: metal-texels-test.m metal-device.h
 	@mkdir -p $(OUT)
