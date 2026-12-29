@@ -1609,11 +1609,9 @@ AudioFileWriteBytes(AudioFileID inAudioFile, Boolean inUseCache, SInt64 inStarti
         return kAudioFilePermissionsError;
     if (inStartingByte < 0) /* (past the end leaves a gap) */
         return kAudioFileInvalidPacketOffsetError;
-    OSStatus e = raw_write(inAudioFile, inAudioFile->dataOffset + inStartingByte, *ioNumBytes, inBuffer);
-    if (e) {
-        *ioNumBytes = 0;
+    OSStatus e = raw_write_some(inAudioFile, inAudioFile->dataOffset + inStartingByte, ioNumBytes, inBuffer);
+    if (e)
         return e;
-    }
     if (inStartingByte + *ioNumBytes > inAudioFile->dataSize)
         inAudioFile->dataSize = inStartingByte + *ioNumBytes;
     /* (the header's sizes are put in when the file is closed or optimized, as Apple's are) */

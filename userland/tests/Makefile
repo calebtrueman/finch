@@ -2014,10 +2014,13 @@ $(OUT)/finch-audiofile-ima-test: audiofile-ima-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
 
-all: $(OUT)/finch-audiofile-layout-test $(OUT)/finch-audiofile-tags-test
+all: $(OUT)/finch-audiofile-layout-test $(OUT)/finch-audiofile-far-test $(OUT)/finch-audiofile-tags-test
 $(OUT)/finch-audiofile-layout-test: audiofile-layout-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
+$(OUT)/finch-audiofile-far-test: audiofile-layout-test.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -DFAR -Wno-unused-function -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation
 $(OUT)/finch-audiofile-tags-test: audiofile-tags-test.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AudioToolbox -framework CoreFoundation

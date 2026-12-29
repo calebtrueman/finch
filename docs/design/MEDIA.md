@@ -472,6 +472,11 @@ More channels than were asked for are mixed, not dropped, by AudioFormat's `Matr
 exists; ambisonic layouts have their channels. `AudioFile` keeps the layouts a WAVE mask can say and
 refuses the others, reads masks into the layouts macOS reads, writes `in24` and `in32`, RF64 files that
 grow past 4 GB, and audio that isn't page-aligned. `avwriter-sound-test` and `audiofile-layout-test` compare it.
+Writes that a file has no room for say `kAudioFilePositionError`, and partial ones how much was written, as on
+macOS. The files past 4 GB are `audiofile-far-test`, on the host only: the VM's HFS+ disk has no sparse files.
+
+`AVPlayer` reads and queues the sound before its clock starts, however long that takes, so that the clock doesn't
+run ahead of what is heard on a slow system.
 
 Different on purpose: a CAF file of coded sound says how much of it is lead-in and tail, where macOS's
 packet table counts that as sound; six channels nobody laid out go to stereo as the first two, where

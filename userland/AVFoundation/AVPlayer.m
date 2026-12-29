@@ -940,7 +940,7 @@ host_seconds(void)
 {
     _foutputDevice = [uid copy];
     if (_fsound)
-        [self _finchStartSound];
+        [self _finchRestartSound];
 }
 - (BOOL)appliesMediaSelectionCriteriaAutomatically { return _fappliesMediaSelectionCriteriaAutomatically; }
 - (void)setAppliesMediaSelectionCriteriaAutomatically:(BOOL)flag
@@ -962,7 +962,7 @@ host_seconds(void)
         return;
     _fsuppressesSound = suppresses;
     if (_ftimer)
-        [self _finchStartSound];
+        [self _finchRestartSound];
 }
 /* (for WebKit) The best range to play for displays: standard, as Finch plays no other; nil without displays. */
 + (NSString *)preferredVideoRangeForDisplays:(NSArray<NSNumber *> *)displays { return displays.count ? AVVideoRangeSDR : nil; }
@@ -1066,25 +1066,39 @@ host_seconds(void)
     return tracks;
 }
 
-/* Starts the sound with the clock, or again where the clock is when what is heard changes. */
-- (void)_finchStartSound
+/* The sound from a time on, read and queued, that starts when it's told. */
+- (AVFPlayerSound *)_finchSoundFrom:(CMTime)from
 {
-    [_fsound stop];
-    _fsound = nil;
     NSArray *tracks = _frate > 0 ? [self _finchSoundTracks] : nil;
     if (!tracks.count)
-        return;
-    double now = host_seconds(), lead = 0.05;
-    BOOL running = now > _fanchorHost;
-    /* (while the clock runs, from where it will be when the sound is ready) */
-    CMTime from = running ? CMTimeAdd(_fanchorTime, CMTimeMakeWithSeconds((now + lead - _fanchorHost) * _frate, 48000)) : _fanchorTime;
+        return nil;
     AVFPlayerSound *sound = [[AVFPlayerSound alloc] initWithAsset:_fitem.asset tracks:tracks mix:_fitem.audioMix from:from
         rate:_frate device:_foutputDevice];
-    if (!sound)
-        return;
     sound.volume = _fmuted ? 0 : _fvolume;
-    [sound startAtHostTime:CMClockConvertHostTimeToSystemUnits(CMTimeMakeWithSeconds(running ? now + lead : _fanchorHost, 1000000000))];
+    return sound;
+}
+
+- (void)_finchPlay:(AVFPlayerSound *)sound atHost:(double)host
+{
+    [sound startAtHostTime:CMClockConvertHostTimeToSystemUnits(CMTimeMakeWithSeconds(host, 1000000000))];
     _fsound = sound;
+}
+
+/* The sound again, where the running clock is, when what is heard changes: from where the clock will be when it's ready. */
+- (void)_finchRestartSound
+{
+    [self _finchStopSound];
+    for (double lead = 0.05;; lead *= 4) {
+        double start = MAX(host_seconds() + lead, _fanchorHost);
+        AVFPlayerSound *sound = [self _finchSoundFrom:CMTimeAdd(_fanchorTime, CMTimeMakeWithSeconds((start - _fanchorHost) * _frate, 48000))];
+        if (!sound)
+            return;
+        if (host_seconds() < start || lead > 2) {
+            [self _finchPlay:sound atHost:start];
+            return;
+        }
+        [sound stop]; /* (it took longer: the time has passed) */
+    }
 }
 
 - (void)_finchStopSound
@@ -1101,15 +1115,17 @@ host_seconds(void)
     if (_frate > 0 && CMTIME_IS_NUMERIC(d) && CMTimeCompare([_fitem _finchStoredTime], d) >= 0)
         return;
     _fanchorTime = [_fitem _finchStoredTime];
+    /* (the clock starts when the sound is ready, however long that takes, so that none of it is lost) */
+    AVFPlayerSound *sound = [self _finchSoundFrom:_fanchorTime];
     _fanchorHost = host_seconds();
     if (_fstartHost > _fanchorHost) /* (told when) */
         _fanchorHost = _fstartHost;
-    else if (_frate > 0 && [self _finchSoundTracks].count && AVFHasSoundDevice(_foutputDevice))
-        _fanchorHost += 0.05; /* (its sound is got ready first, so that none of it is lost) */
+    else if (sound)
+        _fanchorHost += 0.05; /* (a device takes a moment to start) */
     _fstartHost = 0;
     [_fitem _finchRunFrom:_fanchorTime atHost:_fanchorHost rate:_frate];
     [self _finchTellTime:_fanchorTime];
-    [self _finchStartSound];
+    [self _finchPlay:sound atHost:_fanchorHost];
     __weak AVPlayer *weakSelf = self;
     _ftimer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
         [weakSelf _finchTick];
@@ -1183,7 +1199,7 @@ host_seconds(void)
     [_fitem _finchSetTime:now];
     double after = CMTimeGetSeconds(now);
     if (_fsound && (_fsound.mix != _fitem.audioMix || ![_fsound.tracks isEqual:[self _finchSoundTracks]]))
-        [self _finchStartSound];
+        [self _finchRestartSound];
     [self _finchFireObserversFrom:before to:after];
     CMTime d = _fitem.duration;
     if (_frate > 0 && CMTIME_IS_NUMERIC(d) && CMTimeCompare(now, d) >= 0)

@@ -67,15 +67,32 @@ raw_read(AudioFileID f, SInt64 at, UInt32 size, void *out, UInt32 *got)
     return noErr;
 }
 
+/* As much as there is room for: *size is what was written. */
+static inline OSStatus
+raw_write_some(AudioFileID f, SInt64 at, UInt32 *size, const void *in)
+{
+    UInt32 asked = *size;
+    ssize_t n;
+    if (f->write) {
+        UInt32 wrote = 0;
+        OSStatus e = f->write(f->client, at, asked, in, &wrote);
+        *size = 0;
+        if (!e && wrote != asked)
+            return kAudioFileUnspecifiedError;
+        *size = e ? 0 : wrote;
+        return e;
+    }
+    n = pwrite(f->fd, in, asked, at);
+    *size = n > 0 ? (UInt32)n : 0;
+    return n < 0 ? kAudioFilePositionError : noErr;
+}
+
 static inline OSStatus
 raw_write(AudioFileID f, SInt64 at, UInt32 size, const void *in)
 {
-    if (f->write) {
-        UInt32 wrote = 0;
-        OSStatus e = f->write(f->client, at, size, in, &wrote);
-        return e ? e : wrote == size ? noErr : kAudioFileUnspecifiedError;
-    }
-    return pwrite(f->fd, in, size, at) == (ssize_t)size ? noErr : kAudioFilePermissionsError;
+    UInt32 wrote = size;
+    OSStatus e = raw_write_some(f, at, &wrote, in);
+    return e ? e : wrote == size ? noErr : kAudioFilePositionError;
 }
 
 static inline SInt64

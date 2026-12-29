@@ -2,13 +2,20 @@
 /*
  * finch-audiofile-layout-test: channel layouts in WAVE, AIFF, AIFC and CAF files, how a layout is
  * mixed to another, the headers those files start with, files with room for 64-bit sizes, audio
- * that isn't page-aligned, and what opening something that isn't sound says. Compared with macOS.
+ * that isn't page-aligned, files that can't grow, and what opening something that isn't sound says.
+ * Compared with macOS.
+ *
+ * finch-audiofile-far-test (FAR): audio past 4 GB. Its files are mostly holes, which HFS+ hasn't, so it isn't for the VM,
+ * whose disk of 1 GB is that.
  */
 #include <AudioToolbox/AudioToolbox.h>
 #include <dlfcn.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 
@@ -261,15 +268,44 @@ test_not_sound(void)
     }
 }
 
+/* What is written past the size a file can have, all of it or in part. */
+static void
+test_full(void)
+{
+    AudioFileTypeID types[] = {kAudioFileWAVEType, kAudioFileCAFType};
+    static UInt8 bytes[40000];
+    struct rlimit before, limit;
+    signal(SIGXFSZ, SIG_IGN);
+    getrlimit(RLIMIT_FSIZE, &before);
+    for (size_t t = 0; t < COUNT(types); t++) {
+        AudioFileID f;
+        struct { SInt64 at; UInt32 size; } writes[] = {{40000, 64}, {0, 40000}, {0, 64}};
+        create(types[t], pcm(16, 2, kAudioFormatFlagIsSignedInteger), 0, &f);
+        limit = before;
+        limit.rlim_cur = 20000;
+        setrlimit(RLIMIT_FSIZE, &limit);
+        printf("%s in 20000 bytes:", code((OSStatus)types[t]));
+        for (size_t w = 0; w < COUNT(writes); w++) {
+            UInt32 size = writes[w].size;
+            OSStatus e = AudioFileWriteBytes(f, false, writes[w].at, &size, bytes);
+            printf(" %u at %lld: %s %u;", (unsigned)writes[w].size, writes[w].at, code(e), (unsigned)size);
+        }
+        UInt32 packets = 10000;
+        OSStatus e = AudioFileWritePackets(f, false, sizeof bytes, NULL, 0, &packets, bytes);
+        printf(" packets %s %u", code(e), (unsigned)packets);
+        printf(" close %s\n", code(AudioFileClose(f)));
+        setrlimit(RLIMIT_FSIZE, &before);
+    }
+}
+
 /* Audio put past the end, as far as sizes of more than 32 bits. */
 static void
-test_far(void)
+test_far(const SInt64 *places, size_t count)
 {
     AudioFileTypeID types[] = {kAudioFileWAVEType, kAudioFileRF64Type, kAudioFileCAFType};
-    SInt64 places[] = {4000, 4294963100, 4300000000};
     for (size_t t = 0; t < COUNT(types); t++)
-        for (size_t p = 0; p < COUNT(places); p++) {
-            if (types[t] == kAudioFileWAVEType && p == 2)
+        for (size_t p = 0; p < count; p++) {
+            if (types[t] == kAudioFileWAVEType && places[p] > UINT32_MAX)
                 continue; /* (WAVE's sizes end there) */
             AudioFileID f;
             create(types[t], pcm(16, 2, kAudioFormatFlagIsSignedInteger), 0, &f);
@@ -365,18 +401,23 @@ int
 main(void)
 {
     const char *folder = getenv("TMPDIR");
-    snprintf(path, sizeof path, "%s/finch-audiofile-layout-test", folder ? folder : "/tmp");
+    snprintf(path, sizeof path, "%s/finch-audiofile-layout-test-%d", folder ? folder : "/tmp", getpid());
     url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
     Dl_info info;
     if (dladdr((void *)AudioFileCreateWithURL, &info))
         fprintf(stderr, "AudioToolbox: %s\n", info.dli_fname);
+#ifdef FAR
+    test_far((const SInt64[]){4294963100, 4300000000}, 2);
+#else
     test_headers();
     test_wave_layouts();
     test_wave_masks();
     test_other_layouts();
     test_not_sound();
-    test_far();
+    test_far((const SInt64[]){4000}, 1);
+    test_full();
     test_mixes();
+#endif
     remove(path);
     return 0;
 }
