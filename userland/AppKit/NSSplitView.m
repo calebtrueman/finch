@@ -8,6 +8,7 @@
  * dragged with the mouse; the delegate constrains them as on macOS.
  */
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
 #include <float.h>
 
 NSNotificationName NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillResizeSubviewsNotification";
@@ -208,6 +209,7 @@ half(CGFloat v)
         pos += len + [self dividerThickness];
     }
     _laidOutSize = [self bounds].size;
+    FinchViewTrackingChanged(self); /* (the dividers' cursor rects) */
     [[NSNotificationCenter defaultCenter] postNotificationName:NSSplitViewDidResizeSubviewsNotification object:self];
     [self setNeedsDisplay:YES];
 }
@@ -281,6 +283,7 @@ half(CGFloat v)
         pos += len + [self dividerThickness];
     }
     _laidOutSize = [self bounds].size;
+    FinchViewTrackingChanged(self); /* (the dividers' cursor rects) */
     [[NSNotificationCenter defaultCenter] postNotificationName:NSSplitViewDidResizeSubviewsNotification object:self];
     [self setNeedsDisplay:YES];
 }
@@ -344,6 +347,7 @@ half(CGFloat v)
     [a setFrame:along(self, aStart, position - aStart)];
     CGFloat bStart = position + [self dividerThickness];
     [b setFrame:along(self, bStart, MAX(0, bEnd - bStart))];
+    FinchViewTrackingChanged(self); /* (the dividers' cursor rects) */
     [[NSNotificationCenter defaultCenter] postNotificationName:NSSplitViewDidResizeSubviewsNotification object:self];
     [self setNeedsDisplay:YES];
 }
@@ -389,14 +393,41 @@ half(CGFloat v)
     }
 }
 
+/* Where a press takes hold of a divider: a little beside it as well, and what the delegate adds. */
+- (void)_finchGripsOfDivider:(NSUInteger)i into:(NSRect[2])out
+{
+    NSRect drawn = [self _finchDividerRect:i], grip = NSInsetRect(drawn, _vertical ? -2 : 0, _vertical ? 0 : -2);
+    id d = [self delegate];
+    if ([d respondsToSelector:@selector(splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:)])
+        grip = [d splitView:self effectiveRect:grip forDrawnRect:drawn ofDividerAtIndex:(NSInteger)i];
+    out[0] = grip;
+    out[1] = [d respondsToSelector:@selector(splitView:additionalEffectiveRectOfDividerAtIndex:)]
+                 ? [d splitView:self additionalEffectiveRectOfDividerAtIndex:(NSInteger)i] : NSZeroRect;
+}
+
+- (void)resetCursorRects
+{
+    NSUInteger n = [[self arrangedSubviews] count];
+    for (NSUInteger i = 0; i + 1 < n; i++) {
+        NSRect grips[2];
+        [self _finchGripsOfDivider:i into:grips];
+        for (int k = 0; k < 2; k++)
+            [self addCursorRect:grips[k] cursor:_vertical ? [NSCursor columnResizeCursor] : [NSCursor rowResizeCursor]];
+    }
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
     NSArray *views = [self arrangedSubviews];
     _dragging = -1;
     for (NSUInteger i = 0; i + 1 < [views count]; i++)
-        if (NSMouseInRect(p, NSInsetRect([self _finchDividerRect:i], _vertical ? -2 : 0, _vertical ? 0 : -2), YES))
+    {
+        NSRect grips[2];
+        [self _finchGripsOfDivider:i into:grips];
+        if (NSMouseInRect(p, grips[0], YES) || NSMouseInRect(p, grips[1], YES))
             _dragging = (NSInteger)i;
+    }
     if (_dragging < 0) {
         [super mouseDown:event];
         return;

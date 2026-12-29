@@ -14,6 +14,7 @@
 #import "FinchTheme.h"
 #import "FinchLook.h"
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
 
 NSNotificationName NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSNotificationName NSWindowDidBecomeMainNotification = @"NSWindowDidBecomeMainNotification";
@@ -847,11 +848,14 @@ check_chrome(NSWindow *w, NSRect *last)
         _w.displaying = YES;
         [_frameView layoutSubtreeIfNeeded];
         _w.displaying = NO;
+        [self _finchUpdateTracking];
         if (NSIsEmptyRect(_dirty))
             return;
     }
-    if (![self _finchCGContext])
+    if (![self _finchCGContext]) {
+        [self _finchUpdateTracking];
         return;
+    }
     _w.displaying = YES;
     /* layout can resize the window, which replaces its context: take the context after it */
     [_frameView layoutSubtreeIfNeeded];
@@ -873,6 +877,7 @@ check_chrome(NSWindow *w, NSRect *last)
         CGContextRestoreGState(cg);
         _w.displaying = NO;
     }
+    [self _finchUpdateTracking];
     CGContextFlush(cg);
     if (!_w.flushDisabled)
         FWSFlushWindow(_server, (FWSRect){dirty.origin.x, _frame.size.height - NSMaxY(dirty), dirty.size.width,
@@ -1944,6 +1949,7 @@ pass_key_on(NSWindow *leaving)
     [self _finchFocusInitially];
     [_frameView setNeedsDisplay:YES];
     [_frameView _windowChangedKeyState];
+    [self _finchPointerKeyChanged];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidBecomeKeyNotification object:self];
 }
 
@@ -1956,6 +1962,7 @@ pass_key_on(NSWindow *leaving)
     FinchApplicationSetKeyWindow(nil);
     [_frameView setNeedsDisplay:YES];
     [_frameView _windowChangedKeyState];
+    [self _finchPointerKeyChanged];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidResignKeyNotification object:self];
 }
 
@@ -2125,7 +2132,7 @@ pass_key_on(NSWindow *leaving)
  * window whose rect (in its view) the pointer has come into or gone out of tells its owner it
  * entered or exited, and one that asks for moves hears them while the pointer is in it. */
 static void
-track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inWindowAtAll)
+track(NSView *view, NSPoint inWindow, NSEvent *event, NSWindow *window, BOOL inWindowAtAll, BOOL dragging)
 {
     if ([view isHidden])
         inWindowAtAll = NO;
@@ -2134,7 +2141,9 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
         NSPoint p = [view convertPoint:inWindow fromView:nil];
         for (NSTrackingArea *a in areas) {
             NSTrackingAreaOptions o = [a options];
-            BOOL inside = inWindowAtAll && NSPointInRect(p, [a rect]);
+            if (dragging && !(o & NSTrackingEnabledDuringMouseDrag))
+                continue;
+            BOOL inside = inWindowAtAll && FinchTrackingAreaIsActive(a, window) && NSPointInRect(p, [a rect]);
             id owner = [a owner];
             if (inside != [a _finchInside]) {
                 [a _finchSetInside:inside];
@@ -2142,18 +2151,18 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
                 if ((o & NSTrackingMouseEnteredAndExited) && [owner respondsToSelector:selector]) {
                     NSEvent *e = [NSEvent enterExitEventWithType:inside ? NSEventTypeMouseEntered : NSEventTypeMouseExited
                                                         location:inWindow modifierFlags:[event modifierFlags]
-                                                       timestamp:[event timestamp] windowNumber:window context:nil
+                                                       timestamp:[event timestamp] windowNumber:[window windowNumber] context:nil
                                                      eventNumber:0 trackingNumber:(NSInteger)a
                                                         userData:[a userInfo] ? (void *)[a userInfo] : NULL];
                     [owner performSelector:selector withObject:e];
                 }
-            } else if (inside && (o & NSTrackingMouseMoved) && [owner respondsToSelector:@selector(mouseMoved:)]) {
+            } else if (inside && !dragging && (o & NSTrackingMouseMoved) && [owner respondsToSelector:@selector(mouseMoved:)]) {
                 [owner mouseMoved:event];
             }
         }
     }
     for (NSView *sub in [view subviews])
-        track(sub, inWindow, event, window, inWindowAtAll);
+        track(sub, inWindow, event, window, inWindowAtAll, dragging);
 }
 
 - (void)_finchMouseEntered:(NSView *)view event:(NSEvent *)event
@@ -2162,7 +2171,8 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
     NSPoint p = [event locationInWindow];
     BOOL inside = NSPointInRect(p, NSMakeRect(0, 0, _frame.size.width, _frame.size.height));
     FinchHoverMoved(self, inside ? view : nil, p);
-    track(_frameView, p, event, _number, inside);
+    [self _finchPointerAt:p inside:inside event:event];
+    track(_frameView, p, event, self, inside, NO);
 }
 
 /* Over another app's window now, or nothing: what was entered is exited. */
@@ -2172,7 +2182,8 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
                                modifierFlags:[NSEvent modifierFlags] timestamp:[NSProcessInfo processInfo].systemUptime
                                 windowNumber:_number context:nil eventNumber:0 clickCount:0 pressure:0];
     FinchHoverLeft(self);
-    track(_frameView, [e locationInWindow], e, _number, NO);
+    [self _finchPointerAt:[e locationInWindow] inside:NO event:e];
+    track(_frameView, [e locationInWindow], e, self, NO, NO);
 }
 
 - (void)sendEvent:(NSEvent *)event
@@ -2195,6 +2206,7 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
             }
             fprintf(stderr, "\n");
         }
+        [self _finchPointerButton:YES event:event];
         BOOL wasKey = _w.key;
         if (!wasKey && type == NSEventTypeLeftMouseDown) {
             [NSApp activateIgnoringOtherApps:YES];
@@ -2249,6 +2261,7 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
             [view _finchDeliverGestureEvent:event selector:@selector(otherMouseUp:)];
             [view otherMouseUp:event];
         }
+        [self _finchPointerButton:NO event:event];
         break;
     }
     case NSEventTypeLeftMouseDragged:
@@ -2270,6 +2283,8 @@ track(NSView *view, NSPoint inWindow, NSEvent *event, NSInteger window, BOOL inW
             [view _finchDeliverGestureEvent:event selector:@selector(otherMouseDragged:)];
             [view otherMouseDragged:event];
         }
+        track(_frameView, [event locationInWindow], event, self,
+              NSPointInRect([event locationInWindow], NSMakeRect(0, 0, _frame.size.width, _frame.size.height)), YES);
         break;
     }
     case NSEventTypeMagnify:
@@ -2556,8 +2571,12 @@ static char bottom_corner_key;
 
 - (void)invalidateCursorRectsForView:(NSView *)view
 {
-    [view discardCursorRects];
-    [view resetCursorRects];
+    /* (as on macOS, only in the key window: another asks for them all when it is) */
+    if (view && _w.key && [self areCursorRectsEnabled]) {
+        [view discardCursorRects];
+        [view resetCursorRects];
+        [self _finchPointerKeyChanged];
+    }
 }
 
 /* (dragging: NSDraggingSession.m) */

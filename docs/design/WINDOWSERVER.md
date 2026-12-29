@@ -169,6 +169,21 @@ screen and in no picture of it: `FWS_CAPTURE` and `FWS_SNAPSHOT` draw what is be
 a recording and `CGWindowListCreateImage` all go without. Its own process can still have its picture by asking for
 that window alone. The window list goes on listing it, with `kCGWindowSharingState` 0.
 
+## Cursors
+
+Each client has a cursor of its own: one of the shapes, which the server draws, or
+an image with a hot spot (`FWS_CURSOR_IMAGE`, pixels at the display's scale). The one
+on the screen is that of the client whose window is under the pointer, or had it when
+the button went down, and over no window the active client's. An app in the background
+can set, hide or show only its own. Hidden "until the mouse moves" ends with the next
+move. Over an edge that can be dragged the server shows which way it goes.
+
+Which cursor an app sets is AppKit's affair (`FinchPointer.m`): the frontmost cursor
+rect or cursor-updating tracking area under the pointer has it, cursor rects only in
+the key window, and it stays while a button is down. A view whose geometry in the
+window has changed gets `updateTrackingAreas`, `discardCursorRects` and
+`resetCursorRects`, and its subviews do, with the window's next display.
+
 ## Resizing
 
 A window's edges are the server's. The app says which of them the user can drag and within what limits

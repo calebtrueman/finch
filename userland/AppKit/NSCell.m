@@ -1295,7 +1295,12 @@ value_integer(id v)
     return @[];
 }
 
-- (void)resetCursorRect:(NSRect)cellFrame inView:(NSView *)controlView {}
+/* Text that can be edited or selected has the I-beam over it. */
+- (void)resetCursorRect:(NSRect)cellFrame inView:(NSView *)controlView
+{
+    if ([self type] == NSTextCellType && [self isEnabled] && [self isSelectable])
+        [controlView addCursorRect:cellFrame cursor:[NSCursor IBeamCursor]];
+}
 
 #pragma mark Drawing
 

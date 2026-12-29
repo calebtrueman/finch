@@ -11,6 +11,7 @@
  *   - gesture recognizer state queries, and whether to load a main nib or storyboard.
  */
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
 #import <objc/runtime.h>
 
 #pragma mark - Geometry in window
@@ -39,6 +40,7 @@ static NSHashTable *geometry_observers;
 void
 FinchViewGeometryInWindowDidChange(NSView *view)
 {
+    FinchViewTrackingChanged(view);
     if (!geometry_observers)
         return;
     /* (the pool: an observer is over when its keeper lets go of it) */

@@ -14,6 +14,7 @@
 @implementation NSClipView {
     NSView *_documentView;  /* a subview, retained through the subview list */
     NSColor *_backgroundColor;
+    NSCursor *_documentCursor;
     NSEdgeInsets _insets;
     BOOL _drawsBackground, _copiesOnScroll, _adjustsInsets;
 }
@@ -38,6 +39,7 @@ clip_init(NSClipView *self)
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_backgroundColor release];
+    [_documentCursor release];
     [super dealloc];
 }
 
@@ -82,8 +84,20 @@ fit_document(NSClipView *self)
 }
 - (BOOL)automaticallyAdjustsContentInsets { return _adjustsInsets; }
 - (void)setAutomaticallyAdjustsContentInsets:(BOOL)flag { _adjustsInsets = flag; }
-- (NSCursor *)documentCursor { return nil; }
-- (void)setDocumentCursor:(NSCursor *)cursor {}
+- (NSCursor *)documentCursor { return _documentCursor; }
+- (void)setDocumentCursor:(NSCursor *)cursor
+{
+    if (cursor == _documentCursor)
+        return;
+    [_documentCursor release];
+    _documentCursor = [cursor retain];
+    [[self window] invalidateCursorRectsForView:self];
+}
+- (void)resetCursorRects
+{
+    if (_documentCursor)
+        [self addCursorRect:[self bounds] cursor:_documentCursor];
+}
 
 - (void)drawRect:(NSRect)rect
 {

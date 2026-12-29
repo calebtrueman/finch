@@ -10,6 +10,7 @@
  * deprecated leftovers apps still call.
  */
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -554,7 +555,14 @@ edge_key(NSRectEdge edge)
     NSNumber *n = objc_getAssociatedObject(self, &cursor_rects_key);
     return n ? [n boolValue] : YES;
 }
-- (void)enableCursorRects { objc_setAssociatedObject(self, &cursor_rects_key, @YES, OBJC_ASSOCIATION_RETAIN); }
+- (void)enableCursorRects
+{
+    if ([self areCursorRectsEnabled])
+        return;
+    objc_setAssociatedObject(self, &cursor_rects_key, @YES, OBJC_ASSOCIATION_RETAIN);
+    if ([self isKeyWindow])
+        [self _finchTrackingChanged:YES];
+}
 - (void)disableCursorRects { objc_setAssociatedObject(self, &cursor_rects_key, @NO, OBJC_ASSOCIATION_RETAIN); }
 
 static void
@@ -570,14 +578,18 @@ each_view(NSView *v, void (^block)(NSView *))
     NSView *top = [[self contentView] superview] ?: [self contentView];
     if (top)
         each_view(top, ^(NSView *v) { [v discardCursorRects]; });
+    [self _finchPointerKeyChanged];
 }
 
 - (void)resetCursorRects
 {
-    [self discardCursorRects];
     NSView *top = [[self contentView] superview] ?: [self contentView];
     if (top)
-        each_view(top, ^(NSView *v) { [v resetCursorRects]; });
+        each_view(top, ^(NSView *v) {
+          [(NSMutableArray *)[v _finchCursorRects] removeAllObjects];
+          [v resetCursorRects];
+        });
+    [self _finchPointerKeyChanged];
 }
 
 /* (Finch keeps every window in main memory) */
@@ -706,9 +718,16 @@ each_view(NSView *v, void (^block)(NSView *))
 
 #pragma mark - Cursors
 
+@interface NSCursor (FinchShapes) /* NSCursor.m */
++ (NSCursor *)_finchZoomIn;
++ (NSCursor *)_finchZoomOut;
++ (NSCursor *)_finchResizeDownRight;
++ (NSCursor *)_finchResizeUpRight;
+@end
+
 @implementation NSCursor (FinchWindowingMore)
-+ (NSCursor *)zoomInCursor { return [NSCursor crosshairCursor]; }
-+ (NSCursor *)zoomOutCursor { return [NSCursor crosshairCursor]; }
++ (NSCursor *)zoomInCursor { return [NSCursor _finchZoomIn]; }
++ (NSCursor *)zoomOutCursor { return [NSCursor _finchZoomOut]; }
 + (NSCursor *)columnResizeCursor { return [NSCursor resizeLeftRightCursor]; }
 + (NSCursor *)rowResizeCursor { return [NSCursor resizeUpDownCursor]; }
 + (NSCursor *)columnResizeCursorInDirections:(NSHorizontalDirections)directions
@@ -735,7 +754,8 @@ each_view(NSView *v, void (^block)(NSView *))
         return [NSCursor resizeLeftRightCursor];
     if (vertical)
         return [NSCursor resizeUpDownCursor];
-    return [NSCursor crosshairCursor];
+    return position == NSCursorFrameResizePositionTopLeft || position == NSCursorFrameResizePositionBottomRight
+               ? [NSCursor _finchResizeDownRight] : [NSCursor _finchResizeUpRight];
 }
 @end
 

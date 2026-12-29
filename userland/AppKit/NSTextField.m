@@ -330,13 +330,6 @@ tcell(NSTextField *t)
     return [super textView:textView doCommandBySelector:selector] || FinchSuggestionsDoCommand(self, textView, selector);
 }
 
-- (void)resetCursorRects
-{
-    id cursor = [(id)FINCH_CLASS(NSCursor) respondsToSelector:@selector(IBeamCursor)] ? [(id)FINCH_CLASS(NSCursor) IBeamCursor] : nil;
-    if ([self isSelectable] && cursor)
-        [self addCursorRect:[self bounds] cursor:cursor];
-}
-
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item { return YES; }
 
 @end

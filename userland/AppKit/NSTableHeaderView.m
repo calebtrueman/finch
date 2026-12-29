@@ -138,6 +138,16 @@ header_init(NSTableHeaderView *self)
     return -1;
 }
 
+- (void)resetCursorRects
+{
+    NSArray *cols = [_tableView tableColumns];
+    for (NSInteger i = 0; i < (NSInteger)[cols count]; i++) {
+        NSRect r = [self headerRectOfColumn:i];
+        if (!NSIsEmptyRect(r) && [self _finchResizableColumnAt:NSMakePoint(NSMaxX(r), NSMidY(r))] == i)
+            [self addCursorRect:NSMakeRect(NSMaxX(r) - 3, NSMinY(r), 6, NSHeight(r)) cursor:[NSCursor columnResizeCursor]];
+    }
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     NSWindow *w = [self window];

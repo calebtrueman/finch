@@ -1,0 +1,64 @@
+-- controls
+text field: I-beam
+label: arrow
+text field again: I-beam
+button: arrow
+label that can be selected: I-beam
+the window: arrow
+-- a text view
+words: I-beam
+link: pointing hand
+below the text: I-beam
+the selection: arrow
+-- a split view and a table
+divider: left-right
+beside it: arrow
+where it was: arrow
+where it is: left-right
+a column's edge: left-right
+its middle: arrow
+-- cursor rects
+the one behind: open hand
+the one in front: crosshair
+it is hidden: open hand
+shown again: crosshair
+disabled: arrow
+enabled: open hand
+it moved from under the pointer: arrow
+and back: open hand
+dragged over the other: open hand
+let go there: crosshair
+a document's cursor: closed hand
+-- on the screen
+over: its own
+the image ff0080, its top left 008000, past its left no more
+hidden until it moves: hidden
+it moved: ff0080
+another app set and hid its own: ff0080
+-- a window that isn't key
+text field: arrow
+it becomes key: I-beam
+-- tracking areas
+  in the key window cursor update, type 17
+  always entered
+  in the active app entered
+  in the key window entered
+  while dragging entered
+in: crosshair
+  always exited
+  in the active app exited
+  in the key window exited
+  while dragging exited
+out: arrow
+the other window is key
+  always entered
+  in the active app entered
+  while dragging entered
+in: arrow
+  always exited
+  in the active app exited
+  while dragging exited
+out: arrow
+dragged in and out
+  while dragging entered
+  while dragging exited

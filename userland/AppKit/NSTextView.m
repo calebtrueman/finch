@@ -2855,6 +2855,59 @@ start_blinking(NSTextView *self)
 
 #pragma mark - Mouse and keys
 
+/* The character whose glyph is under a point (in the view), or NSNotFound. */
+- (NSUInteger)_finchCharacterAt:(NSPoint)p
+{
+    NSUInteger n = [[self textStorage] length], i = [self characterIndexForInsertionAtPoint:p];
+    if (![self window])
+        return NSNotFound;
+    for (NSUInteger k = i ? i - 1 : 0; k <= i && k < n; k++) {
+        NSRect r = [self firstRectForCharacterRange:NSMakeRange(k, 1) actualRange:NULL];
+        if (NSMouseInRect(p, [self convertRect:[[self window] convertRectFromScreen:r] fromView:nil], [self isFlipped]))
+            return k;
+    }
+    return NSNotFound;
+}
+
+/* The I-beam over text that can be selected, the link attributes' cursor over a link, and the
+   arrow over the selection (which can be dragged) and where there's nothing to select. */
+- (void)_finchSetCursorFor:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSUInteger i = [self _finchCharacterAt:p];
+    NSCursor *cursor = _t.selectable ? [NSCursor IBeamCursor] : [NSCursor arrowCursor];
+    if (i != NSNotFound) {
+        if ([[self textStorage] attribute:NSLinkAttributeName atIndex:i effectiveRange:NULL])
+            cursor = [self linkTextAttributes][NSCursorAttributeName] ?: [NSCursor pointingHandCursor];
+        else if (_t.selectable && NSLocationInRange(i, _sel))
+            cursor = [NSCursor arrowCursor];
+    }
+    if (cursor != [NSCursor currentCursor])
+        [cursor set];
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    for (NSTrackingArea *a in [self trackingAreas])
+        if ([a owner] == self && ([a options] & NSTrackingCursorUpdate) && ([a options] & NSTrackingInVisibleRect))
+            return;
+    [self addTrackingArea:[[[NSTrackingArea alloc]
+                              initWithRect:NSZeroRect
+                                   options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingCursorUpdate |
+                                           NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                     owner:self userInfo:nil] autorelease]];
+}
+
+- (void)cursorUpdate:(NSEvent *)event { [self _finchSetCursorFor:event]; }
+
+/* (only while the text has the cursor: a view over it may have set its own) */
+- (void)mouseMoved:(NSEvent *)event
+{
+    if ([[[self window] contentView] hitTest:[[[[self window] contentView] superview] convertPoint:[event locationInWindow] fromView:nil]] == self)
+        [self _finchSetCursorFor:event];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     if (!_t.selectable) {
@@ -2927,6 +2980,13 @@ start_blinking(NSTextView *self)
         return;
     _t.dragging = NO;
     [self setSelectedRange:_sel affinity:_affinity stillSelecting:NO];
+    if (!_sel.length && [event clickCount] == 1) {
+        /* a click on a link follows it */
+        NSUInteger i = [self _finchCharacterAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+        id link = i == NSNotFound ? nil : [[self textStorage] attribute:NSLinkAttributeName atIndex:i effectiveRange:NULL];
+        if (link)
+            [self clickedOnLink:link atIndex:i];
+    }
     if (is_first_responder(self) && _t.editable)
         start_blinking(self);
 }

@@ -13,6 +13,7 @@
 #import "AppKit_Finch.h"
 #import <QuartzCore/QuartzCore.h>
 #import "NSView_Finch.h"
+#import "FinchPointer.h"
 #import <objc/runtime.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -56,6 +57,7 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
     NSString *_toolTip;
     __weak NSView *_nextKeyView, *_previousKeyView;
     NSMutableArray *_trackingAreas;
+    NSMutableArray<FinchCursorRect *> *_cursorRects;
     NSString *_identifier;
     NSRect _arExact, _arAligned;  /* the last autoresized frame before and after pixel alignment */
     NSAppearance *_appearance;
@@ -79,6 +81,8 @@ void FinchViewFlipLayer(NSView *view, CALayer *layer);
         unsigned layerBacked : 1;     /* the layer was made for the view, or given after it wanted one */
         unsigned bestResolutionGL : 1;  /* (NSOpenGL's view options: kept for when there's OpenGL) */
         unsigned extendedRangeGL : 1;
+        unsigned trackingMoved : 1;   /* its tracking areas and cursor rects are to be made again, and its subviews' */
+        unsigned trackingBelow : 1;   /* those of a view somewhere below it are */
     } _f;
     CGFloat _alpha;
     unsigned _windowTurn;         /* the run loop's turn when it came into its window */
@@ -150,6 +154,7 @@ views_clip(void)
     [_subviews release];
     [_toolTip release];
     [_trackingAreas release];
+    [_cursorRects release];
     [_identifier release];
     [_appearance release];
     [_mask release];
@@ -204,6 +209,16 @@ did_move_to_window(NSView *view, NSWindow *window)
     for (NSView *v in view->_subviews)
         did_move_to_window(v, window);
     [view viewDidMoveToWindow];
+}
+
+static void
+discard_cursor_rects(NSView *view, BOOL say)
+{
+    if (say)
+        [view discardCursorRects];
+    [view->_cursorRects removeAllObjects];
+    for (NSView *v in view->_subviews)
+        discard_cursor_rects(v, say);
 }
 
 BOOL
@@ -275,6 +290,7 @@ FinchViewNeedsLayer(NSView *view)
     [self didAddSubview:view];
     if (view->_window != _window)
         did_move_to_window(view, _window);
+    [_window _finchTrackingChanged:YES];
     FinchLayoutViewDidMoveToSuperview(view);
     [view viewDidMoveToSuperview];
     FinchViewGeometryInWindowDidChange(view);
@@ -306,8 +322,12 @@ FinchViewNeedsLayer(NSView *view)
     [superview->_subviews removeObjectIdenticalTo:self];
     _superview = nil;
     [self setNextResponder:nil];
-    if (_window)
+    if (_window) {
+        /* (as on macOS, the views hear it at once if their window is on the screen) */
+        discard_cursor_rects(self, [_window isVisible]);
+        [_window _finchTrackingChanged:NO];
         did_move_to_window(self, nil);
+    }
     [self viewDidMoveToSuperview];
     FinchViewGeometryInWindowDidChange(self);
     [self autorelease];
@@ -646,7 +666,7 @@ FinchViewAppearanceDidChange(NSView *view, BOOL top)
 - (NSRect)frame { return _frame; }
 - (NSRect)bounds { return _bounds; }
 - (CGFloat)frameRotation { return _frameRotation; }
-- (void)setFrameRotation:(CGFloat)angle { _frameRotation = angle; }
+- (void)setFrameRotation:(CGFloat)angle { _frameRotation = angle; FinchViewTrackingChanged(self); }
 /* Private, as Apple's (SwiftUI's display list sets it): a transform of the view's frame,
    about its origin, in drawing, hit testing and coordinate conversion. */
 - (CGAffineTransform)frameTransform { return _frameTransform ? *_frameTransform : CGAffineTransformIdentity; }
@@ -660,14 +680,15 @@ FinchViewAppearanceDidChange(NSView *view, BOOL top)
             _frameTransform = malloc(sizeof *_frameTransform);
         *_frameTransform = transform;
     }
+    FinchViewTrackingChanged(self);
     [[self superview] setNeedsDisplayInRect:[self frame]];
     [self setNeedsDisplay:YES];
 }
 - (CGFloat)frameCenterRotation { return _frameRotation; }
-- (void)setFrameCenterRotation:(CGFloat)angle { _frameRotation = angle; }
+- (void)setFrameCenterRotation:(CGFloat)angle { _frameRotation = angle; FinchViewTrackingChanged(self); }
 - (CGFloat)boundsRotation { return _boundsRotation; }
-- (void)setBoundsRotation:(CGFloat)angle { _boundsRotation = angle; }
-- (void)rotateByAngle:(CGFloat)angle { _boundsRotation += angle; }
+- (void)setBoundsRotation:(CGFloat)angle { _boundsRotation = angle; FinchViewTrackingChanged(self); }
+- (void)rotateByAngle:(CGFloat)angle { [self setBoundsRotation:_boundsRotation + angle]; }
 
 /* (a view whose size changes next: its geometry changes once) */
 static NSView *resized_next;
@@ -738,6 +759,7 @@ static NSView *resized_next;
     if (NSEqualPoints(origin, _bounds.origin))
         return;
     _bounds.origin = origin;
+    FinchViewTrackingChanged(self);
     [self setNeedsDisplay:YES];
     if (_f.postsBounds)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
@@ -749,6 +771,7 @@ static NSView *resized_next;
         return;
     _bounds.size = size;
     _f.boundsScaled = !NSEqualSizes(size, _frame.size);
+    FinchViewTrackingChanged(self);
     [self setNeedsDisplay:YES];
     if (_f.postsBounds)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
@@ -1383,11 +1406,41 @@ to_backing(NSView *self)
 {
 }
 
+void
+FinchViewTrackingChanged(NSView *view)
+{
+    if (!view->_window)
+        return;
+    view->_f.trackingMoved = YES;
+    for (NSView *v = view->_superview; v && !v->_f.trackingBelow; v = v->_superview)
+        v->_f.trackingBelow = YES;
+    [view->_window _finchTrackingChanged:NO];
+}
+
+- (void)_finchUpdateTracking:(BOOL)moved cursorRects:(BOOL)all enabled:(BOOL)enabled
+{
+    moved |= _f.trackingMoved;
+    if (!moved && !all && !_f.trackingBelow)
+        return;
+    _f.trackingMoved = _f.trackingBelow = NO;
+    if (moved)
+        [self updateTrackingAreas];
+    if ((moved || all) && enabled) {
+        [self discardCursorRects];
+        [self resetCursorRects];
+    }
+    for (NSView *v in [[_subviews copy] autorelease])
+        [v _finchUpdateTracking:moved cursorRects:all enabled:enabled];
+}
+
+- (NSArray<FinchCursorRect *> *)_finchCursorRects { return _cursorRects; }
+
 - (NSTrackingRectTag)addTrackingRect:(NSRect)rect owner:(id)owner userData:(void *)data assumeInside:(BOOL)flag
 {
     NSTrackingArea *area = [(NSTrackingArea *)[FINCH_CLASS(NSTrackingArea) alloc]
         initWithRect:rect
-             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | (flag ? NSTrackingAssumeInside : 0)
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | (flag ? NSTrackingAssumeInside : 0) |
+                     0x1000 /* (private: an area made this way) */
                owner:owner userInfo:nil];
     [self addTrackingArea:area];
     [area release];
@@ -1401,9 +1454,43 @@ to_backing(NSView *self)
             [self removeTrackingArea:a];
 }
 
-- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {}
-- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {}
-- (void)discardCursorRects {}
+- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)cursor
+{
+    if (!cursor || NSIsEmptyRect(rect))
+        return;
+    FinchCursorRect *r = [[FinchCursorRect alloc] init];
+    r->_rect = rect;
+    r->_cursor = [cursor retain];
+    if (!_cursorRects)
+        _cursorRects = [[NSMutableArray alloc] init];
+    [_cursorRects addObject:r];
+    [r release];
+}
+
+- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor
+{
+    for (NSUInteger i = [_cursorRects count]; i-- > 0;) {
+        FinchCursorRect *r = _cursorRects[i];
+        if (NSEqualRects(r->_rect, rect) && r->_cursor == cursor) {
+            [_cursorRects removeObjectAtIndex:i];
+            break;
+        }
+    }
+}
+
+- (void)discardCursorRects { [_cursorRects removeAllObjects]; }
+
+/* The cursor of the view's own cursor rects, or its superview's say. */
+- (void)cursorUpdate:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    for (FinchCursorRect *r in [_cursorRects reverseObjectEnumerator])
+        if (NSMouseInRect(p, r->_rect, [self isFlipped])) {
+            [r->_cursor set];
+            return;
+        }
+    [super cursorUpdate:event];
+}
 - (void)resetCursorRects {}
 
 - (NSToolTipTag)addToolTipRect:(NSRect)rect owner:(id)owner userData:(void *)data { return 0; }

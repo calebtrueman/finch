@@ -506,6 +506,7 @@ table_init(NSTableView *self)
 {
     [self tile];
     [_headerView setNeedsDisplay:YES];
+    [[self window] invalidateCursorRectsForView:_headerView];
     [self setNeedsLayout:YES];
     [self _finchLayoutRowViews];
 }

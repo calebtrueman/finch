@@ -171,6 +171,8 @@ build/userland/finch-appkit-fieldwork-windows-test /usr/local/bin/finch-appkit-f
 userland/tests/appkit-fieldwork-windows-test.expected /usr/local/share/finch/appkit-fieldwork-windows-test.expected
 build/userland/finch-appkit-resize-window-test /usr/local/bin/finch-appkit-resize-window-test
 userland/tests/appkit-resize-window-test.expected /usr/local/share/finch/appkit-resize-window-test.expected
+build/userland/finch-appkit-cursor-window-test /usr/local/bin/finch-appkit-cursor-window-test
+userland/tests/appkit-cursor-window-test.expected /usr/local/share/finch/appkit-cursor-window-test.expected
 build/userland/finch-ws-input-test /usr/local/bin/finch-ws-input-test
 userland/tests/ws-input-test.expected /usr/local/share/finch/ws-input-test.expected
 build/userland/finch-appkit-secure-window-test /usr/local/bin/finch-appkit-secure-window-test
@@ -694,6 +696,7 @@ build/userland/finch-appkit-suggestions-test /usr/local/bin/finch-appkit-suggest
 build/userland/finch-appkit-focus-test /usr/local/bin/finch-appkit-focus-test
 build/userland/finch-quartzcore-scene-test /usr/local/bin/finch-quartzcore-scene-test
 build/userland/finch-appkit-small5-test /usr/local/bin/finch-appkit-small5-test
+build/userland/finch-appkit-pointer-test /usr/local/bin/finch-appkit-pointer-test
 build/userland/finch-appkit-small4-test /usr/local/bin/finch-appkit-small4-test
 build/userland/finch-tree-controller-test /usr/local/bin/finch-tree-controller-test
 build/userland/finch-controllers-coredata-test /usr/local/bin/finch-controllers-coredata-test
