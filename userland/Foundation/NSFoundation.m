@@ -663,24 +663,43 @@ base64_decode(const uint8_t *in, NSUInteger n, NSDataBase64DecodingOptions opts)
 
 + (instancetype)dataWithContentsOfFile:(NSString *)path { return [self dataWithContentsOfFile:path options:0 error:NULL]; }
 
+/* Why a file couldn't be read or written, as Cocoa says it. */
+static NSError *file_error(NSString *path, int err, BOOL writing)
+{
+    NSInteger code = writing ? NSFileWriteUnknownError : NSFileReadUnknownError;
+    switch (err) {
+    case ENOENT: code = writing ? NSFileNoSuchFileError : NSFileReadNoSuchFileError; break;
+    case EPERM: case EACCES: code = writing ? NSFileWriteNoPermissionError : NSFileReadNoPermissionError; break;
+    case ENAMETOOLONG: code = writing ? NSFileWriteInvalidFileNameError : NSFileReadInvalidFileNameError; break;
+    case EFBIG: if (!writing) code = NSFileReadTooLargeError; break;
+    case EEXIST: if (writing) code = NSFileWriteFileExistsError; break;
+    case ENOSPC: case EDQUOT: if (writing) code = NSFileWriteOutOfSpaceError; break;
+    case EROFS: if (writing) code = NSFileWriteVolumeReadOnlyError; break;
+    }
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code
+                           userInfo:path ? @{ NSFilePathErrorKey: path, NSUnderlyingErrorKey: [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil] } : nil];
+}
+
 - (instancetype)initWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr
 {
-    int fd = path ? open([path fileSystemRepresentation], O_RDONLY | O_CLOEXEC) : -1;
+    int fd = path ? open([path fileSystemRepresentation], O_RDONLY | O_CLOEXEC) : -1, err = fd < 0 ? (path ? errno : ENOENT) : 0;
     struct stat st;
-    if (fd < 0 || fstat(fd, &st) != 0) {
-        int err = errno;
-        if (fd >= 0) close(fd);
-        if (errorPtr)
-            *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:err == ENOENT ? NSFileReadNoSuchFileError : NSFileReadUnknownError
-                userInfo:path ? @{ NSFilePathErrorKey: path, NSUnderlyingErrorKey: [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil] } : nil];
+    NSMutableData *d = nil;
+    if (fd >= 0 && fstat(fd, &st) != 0) err = errno;
+    else if (fd >= 0) {
+        d = [NSMutableData dataWithCapacity:(NSUInteger)st.st_size];
+        char buf[65536];
+        ssize_t r;
+        while ((r = read(fd, buf, sizeof(buf))) > 0 || (r < 0 && errno == EINTR))
+            if (r > 0) [d appendBytes:buf length:(NSUInteger)r];
+        if (r < 0) err = errno;
+    }
+    if (fd >= 0) close(fd);
+    if (err) {
+        if (errorPtr) *errorPtr = file_error(path, err, NO);
         [self release];
         return nil;
     }
-    NSMutableData *d = [NSMutableData dataWithCapacity:(NSUInteger)st.st_size];
-    char buf[65536];
-    ssize_t r;
-    while ((r = read(fd, buf, sizeof(buf))) > 0) [d appendBytes:buf length:(NSUInteger)r];
-    close(fd);
     return [self initWithData:d];
 }
 
@@ -693,28 +712,45 @@ base64_decode(const uint8_t *in, NSUInteger n, NSDataBase64DecodingOptions opts)
 
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr
 {
-    NSString *target = (writeOptionsMask & NSDataWritingAtomic) ? [path stringByAppendingFormat:@".%d.tmp", getpid()] : path;
-    int fd = open([target fileSystemRepresentation], O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-    /* A file a sandboxed app was given (an extension covers it, not its folder),
-       or one in a folder the writer can't add to: written in place. */
-    if (fd < 0 && target != path && (errno == EPERM || errno == EACCES)) {
-        target = path;
-        fd = open([target fileSystemRepresentation], O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    BOOL fresh = (writeOptionsMask & NSDataWritingWithoutOverwriting) != 0, atomic = !fresh && (writeOptionsMask & NSDataWritingAtomic);
+    const char *file = path ? [path fileSystemRepresentation] : "";
+    char target[PATH_MAX];
+    int fd = -1, err = 0;
+    if (atomic) {       /* a file beside it that takes its place when it is whole, with the permissions of the one there */
+        const char *slash = strrchr(file, '/');
+        struct stat st;
+        BOOL there = lstat(file, &st) == 0;
+        if (strlen(slash ? slash + 1 : file) > NAME_MAX) err = ENAMETOOLONG;
+        else if (there && S_ISDIR(st.st_mode)) err = EISDIR;
+        else for (int i = 0; i < 16 && fd < 0 && (!i || err == EEXIST); i++) {
+            err = 0;
+            if (snprintf(target, sizeof target, "%.*s.dat.nosync%x.%08x", slash ? (int)(slash + 1 - file) : 0, file, getpid(), arc4random()) >= (int)sizeof target) err = ENAMETOOLONG;
+            else if ((fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666)) < 0) err = errno;
+        }
+        if (fd >= 0) {
+            if (there && S_ISREG(st.st_mode)) fchmod(fd, st.st_mode & 07777);
+        } else if (there && (err == EPERM || err == EACCES)) {
+            /* A file a sandboxed app was given (an extension covers it, not its folder),
+               or one in a folder the writer can't add to: written in place. */
+            atomic = NO;
+            err = 0;
+        }
     }
-    BOOL ok = fd >= 0;
-    if (ok) {
+    if (!atomic && !err && (fd = open(file, O_WRONLY | O_CREAT | (fresh ? O_EXCL : O_TRUNC) | O_CLOEXEC, 0666)) < 0) err = errno;
+    if (fd >= 0) {
         const char *p = [self bytes];
         NSUInteger left = [self length];
-        while (ok && left) {
-            ssize_t w = write(fd, p, left);
-            if (w < 0) ok = errno == EINTR;
-            else { p += w; left -= (NSUInteger)w; }
+        while (!err && left) {
+            ssize_t w = write(fd, p, MIN(left, (NSUInteger)1 << 30));
+            if (w >= 0) { p += w; left -= (NSUInteger)w; }
+            else if (errno != EINTR) err = errno;
         }
-        ok = close(fd) == 0 && ok;
+        if (close(fd) != 0 && !err) err = errno;
+        if (atomic && !err && rename(target, file) != 0) err = errno;
+        if (atomic && err) unlink(target);
     }
-    if (ok && target != path) ok = rename([target fileSystemRepresentation], [path fileSystemRepresentation]) == 0;
-    if (!ok && errorPtr)
-        *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{ NSFilePathErrorKey: path }];
+    BOOL ok = !err;
+    if (!ok && errorPtr) *errorPtr = file_error(path, err, YES);
     return ok;
 }
 

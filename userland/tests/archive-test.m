@@ -257,6 +257,11 @@ missing_classes(void)
     }
 }
 
+@interface OwnArchiver : NSKeyedArchiver
+@end
+@implementation OwnArchiver
+@end
+
 int
 main(int argc, char **argv)
 {
@@ -385,6 +390,18 @@ main(int argc, char **argv)
         ar = [[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
         ar.outputFormat = NSPropertyListXMLFormat_v1_0;
         [ar encodeObject:@"x" forKey:@"root"];
+        /* An archive with a value where an object with a class belongs: a list or a dictionary would get past the classes. */
+        for (id raw in @[ @"y", @5, NSData.data, @[ @1 ], @{ @"a": @1 } ]) {
+            NSMutableDictionary *whole = [NSPropertyListSerialization propertyListWithData:[NSKeyedArchiver archivedDataWithRootObject:@"x" requiringSecureCoding:NO error:NULL]
+                                                                                   options:NSPropertyListMutableContainers format:NULL error:NULL];
+            whole[@"$objects"][1] = raw;
+            NSError *no = nil;
+            id made = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSURL class] fromData:[NSPropertyListSerialization dataWithPropertyList:whole format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL] error:&no];
+            printf("in place: %s error %ld\n", made ? "something" : "nil", (long)no.code);
+        }
+        OwnArchiver *own = [[OwnArchiver alloc] initRequiringSecureCoding:NO];
+        [own encodeObject:@"x" forKey:@"root"];
+        printf("archiver: %s\n", [[NSPropertyListSerialization propertyListWithData:own.encodedData options:0 format:NULL error:NULL][@"$archiver"] UTF8String]);
         printf("xml: %d\n", [[[NSString alloc] initWithData:ar.encodedData encoding:NSUTF8StringEncoding] hasPrefix:@"<?xml"]);
     }
     return 0;

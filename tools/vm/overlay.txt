@@ -100,6 +100,7 @@ build/userland/finch-scenekit-actions-test /usr/local/bin/finch-scenekit-actions
 build/userland/finch-scenekit-animation-test /usr/local/bin/finch-scenekit-animation-test
 build/userland/finch-scenekit-constraints-test /usr/local/bin/finch-scenekit-constraints-test
 build/userland/finch-scenekit-sound-test /usr/local/bin/finch-scenekit-sound-test
+build/userland/finch-foundation-data-errors-test /usr/local/bin/finch-foundation-data-errors-test
 build/userland/finch-spritekit-node-test /usr/local/bin/finch-spritekit-node-test
 build/userland/finch-spritekit-action-test /usr/local/bin/finch-spritekit-action-test
 build/userland/finch-spritekit-render-test /usr/local/bin/finch-spritekit-render-test

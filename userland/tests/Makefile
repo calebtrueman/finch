@@ -13,7 +13,7 @@ all: $(OUT)/finch-ca-webkit-test $(OUT)/finch-constants-test
 all: $(OUT)/finch-foundation-private-test
 all: $(OUT)/finch-javascriptcore-test $(OUT)/finch-javascriptcore-swift-test
 all: $(OUT)/finch-cf-usernotification-test
-all: $(OUT)/finch-foundation-old-test
+all: $(OUT)/finch-foundation-old-test $(OUT)/finch-foundation-data-errors-test
 all: $(OUT)/finch-swift-text-test
 all: $(OUT)/finch-swift-values-test
 all: $(OUT)/finch-swift-messages-test
@@ -773,6 +773,9 @@ $(OUT)/finch-swift-text-test: swift-text-test.swift
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.4 -swift-version 5 -O -o $@ $<
 
 $(OUT)/finch-foundation-old-test: foundation-old-test.m
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -framework Foundation $< -o $@
+$(OUT)/finch-foundation-data-errors-test: foundation-data-errors-test.m
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-nonnull -framework Foundation $< -o $@
 

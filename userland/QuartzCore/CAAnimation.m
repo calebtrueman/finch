@@ -202,7 +202,9 @@ bezier(double a, double b, double t)
 {
     self = [self init];
     if (self) {
-        NSDictionary *d = [coder decodeObjectForKey:@"values"];
+        NSSet *kept = [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSValue class], [NSURL class],
+                                            [CAAnimation class], [CAMediaTimingFunction class], [CAValueFunction class], nil];
+        NSDictionary *d = [coder decodeObjectOfClasses:kept forKey:@"values"];
         if ([d isKindOfClass:[NSDictionary class]])
             [_v setDictionary:d];
     }

@@ -440,7 +440,7 @@ inline_value(id object, Class cls)
     }
     [_pending removeAllObjects];
     NSDictionary *plist = @{
-        @"$archiver": @"NSKeyedArchiver",
+        @"$archiver": NSStringFromClass([self class]),        /* (a subclass says its own name) */
         @"$version": @100000,
         @"$top": ((_FinchEncodingFrame *)[_frames objectAtIndex:0])->dict,
         @"$objects": _objects,
@@ -761,13 +761,13 @@ class_label(Class cls)
     return c == [NSObject class] && ![name isEqual:@"NSObject"] ? Nil : c;
 }
 
-/* The object a value in a dictionary stands for: a reference, or a plist
- * value stored in place. */
+/* The object a value in a dictionary stands for: a reference, or a string,
+ * number, data or date stored in place. */
 - (id)objectForValue:(id)value key:(NSString *)key allowed:(NSSet *)allowed
 {
     if (_error) return nil;
     if (!value) return nil;
-    if (!is_uid(value)) return value;
+    if (!is_uid(value)) return [value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]] ? nil : value;
     NSUInteger n = _CFKeyedArchiverUIDGetValue((CFKeyedArchiverUIDRef)value);
     if (n == 0) return nil;
     if (n >= [_objects count]) {
@@ -785,8 +785,14 @@ class_label(Class cls)
     id stored = [_objects objectAtIndex:n];
     NSDictionary *classRef = [stored isKindOfClass:[NSDictionary class]] ? [stored objectForKey:@"$class"] : nil;
     if (!is_uid(classRef)) {
-        /* A string, number or data in place: allowed whatever the classes
-         * asked for, as Apple's are. */
+        /* A string, number, data or date in place: allowed whatever the
+         * classes asked for, as Apple's are. A list or a dictionary without
+         * a class isn't: no archiver writes one, and it would get past the
+         * check of the classes. */
+        if ([stored isKindOfClass:[NSDictionary class]] || [stored isKindOfClass:[NSArray class]]) {
+            [self failWithError:corrupt([NSString stringWithFormat:@"value for key '%@' has no class", key])];
+            return nil;
+        }
         CFDictionarySetValue(_decoded, (const void *)(uintptr_t)n, stored);
         return stored;
     }
