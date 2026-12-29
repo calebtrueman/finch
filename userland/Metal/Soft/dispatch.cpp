@@ -234,6 +234,13 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
     uint64_t offsets[31], bytes = (p.threadgroup + 15) & ~15u;
     for (int i = 0; i < 31; i++) offsets[i] = bytes, bytes += (arguments->threadgroup[i] + 15) & ~15u;
 
+    // What the function asks about its threads.
+    std::vector<std::pair<const Argument *, int>> own, same;
+    for (const Argument &a : p.arguments) {
+        int k = a.node ? kernelInput(a.kind) : -1;
+        if (k >= 0) (k >= FirstUniform ? same : own).push_back({&a, k});
+    }
+
     inParallel(count, [&](const std::function<bool(size_t &)> &next) {
         std::vector<uint64_t> memory(bytes / 8 + 2);
         std::vector<RangeCache> caches(32, RangeCache{1, 0});
@@ -256,23 +263,25 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
                     {grid->group[0], grid->group[1], grid->group[2]}, {waveCount}, {(planned + Lanes - 1) / Lanes}, {(threads + 3) / 4}, {(planned + 3) / 4},
                     {Lanes}, {Lanes}, {grid->origin[0], grid->origin[1], grid->origin[2]}, {grid->size[0], grid->size[1], grid->size[2]}};
                 for (Wave &w : waves)
-                    for (const Argument &a : p.arguments) {
-                        int k = a.node ? kernelInput(a.kind) : -1;
-                        if (k >= FirstUniform) for (uint32_t c = 0; c < a.components && c < 3; c++) splat(w, a, c, uniform[k - FirstUniform][c]);
-                    }
+                    for (auto &[a, k] : same)
+                        for (uint32_t c = 0; c < a->components && c < 3; c++) splat(w, *a, c, uniform[k - FirstUniform][c]);
             }
             auto start = [&](Wave &w, uint32_t wave) {
                 uint32_t first = wave * Lanes, lanes = std::min(threads - first, Lanes);
-                for (const Argument &a : p.arguments) {
-                    int k = a.node ? kernelInput(a.kind) : -1;
-                    if (k < 0 || k >= FirstUniform) continue;
+                uint32_t in[3][Lanes], place[3] = {first % here[0], first / here[0] % here[1], first / here[0] / here[1]};
+                for (uint32_t l = 0; l < Lanes; l++) {
+                    for (int c = 0; c < 3; c++) in[c][l] = place[c];
+                    if (++place[0] == here[0] && (place[0] = 0, ++place[1]) == here[1]) place[1] = 0, place[2]++;
+                }
+                for (auto &[which, k] : own) {
+                    const Argument &a = *which;
                     for (uint32_t c = 0; c < a.components && c < 3; c++) {
                         uint32_t v[Lanes];
                         for (uint32_t l = 0; l < Lanes; l++) {
-                            uint32_t i = first + l, in[3] = {i % here[0], i / here[0] % here[1], i / here[0] / here[1]};
+                            uint32_t i = first + l;
                             switch (k) {
-                            case PositionInGrid: v[l] = at[c] * grid->group[c] + in[c]; break;
-                            case PositionInGroup: v[l] = in[c]; break;
+                            case PositionInGrid: v[l] = at[c] * grid->group[c] + in[c][l]; break;
+                            case PositionInGroup: v[l] = in[c][l]; break;
                             case IndexInGroup: v[l] = i; break;
                             case GroupPosition: v[l] = at[c]; break;
                             case IndexInWave: v[l] = l; break;
@@ -287,10 +296,8 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
                 }
                 if (grid->stage_in) {
                     uint32_t places[Lanes][3];
-                    for (uint32_t l = 0; l < lanes; l++) {
-                        uint32_t i = first + l, in[3] = {i % here[0], i / here[0] % here[1], i / here[0] / here[1]};
-                        for (int c = 0; c < 3; c++) places[l][c] = at[c] * grid->group[c] + in[c];
-                    }
+                    for (uint32_t l = 0; l < lanes; l++)
+                        for (int c = 0; c < 3; c++) places[l][c] = at[c] * grid->group[c] + in[c][l];
                     stageIn(w, *arguments, *grid, caches, lanes, places);
                 }
                 w.begin(lanes == Lanes ? AllLanes : (1u << lanes) - 1);

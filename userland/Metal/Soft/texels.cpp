@@ -34,19 +34,11 @@ all(float *out, float v)
     for (int i = 0; i < 32; i += 4) vst1q_f32(out + i, vdupq_n_f32(v));
 }
 
-// To the nearest of max steps, halves to even, as a double's product has them; no number is 0.
-uint32x4_t
-steps(float32x4_t v, double max)
-{
-    v = vminnmq_f32(vmaxnmq_f32(v, vdupq_n_f32(0)), vdupq_n_f32(1));
-    uint64x2_t a = vcvtnq_u64_f64(vmulq_n_f64(vcvt_f64_f32(vget_low_f32(v)), max)), b = vcvtnq_u64_f64(vmulq_n_f64(vcvt_high_f64_f32(v), max));
-    return vcombine_u32(vmovn_u64(a), vmovn_u64(b));
-}
 uint8x16_t
 bytes(const float *in)
 {
-    uint16x8_t a = vcombine_u16(vmovn_u32(steps(vld1q_f32(in), 255)), vmovn_u32(steps(vld1q_f32(in + 4), 255)));
-    uint16x8_t b = vcombine_u16(vmovn_u32(steps(vld1q_f32(in + 8), 255)), vmovn_u32(steps(vld1q_f32(in + 12), 255)));
+    uint16x8_t a = vcombine_u16(vmovn_u32(soft_bytes(vld1q_f32(in))), vmovn_u32(soft_bytes(vld1q_f32(in + 4))));
+    uint16x8_t b = vcombine_u16(vmovn_u32(soft_bytes(vld1q_f32(in + 8))), vmovn_u32(soft_bytes(vld1q_f32(in + 12))));
     return vcombine_u8(vmovn_u16(a), vmovn_u16(b));
 }
 // What doesn't fit a half is cut off, and what's too large is the largest.

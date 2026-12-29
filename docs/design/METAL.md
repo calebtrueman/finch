@@ -53,18 +53,20 @@ Apps bring shaders in two forms:
 
 ### How long ordinary frames take
 
-`finch-metal-bench` on the same M4, all CPUs, best to worst of a few runs with other work going on (2026-12-28), before and after threads that use
-the same texture were given their texels 32 at once (`userland/Metal/Soft/texels.cpp`, `sampleWave` and `spots` in `sample.cpp`):
+`finch-metal-bench` on the same M4 with other work going on (2026-12-28; that work differs from run to run, so the processors' time says more than the clock's). First, threads that use
+the same texture were given their texels 32 at once (`texels.cpp`, `sampleWave` and `spots` in `sample.cpp`); then blending, depth tests and resolves of the commonest kinds got vectors,
+flat inputs went into registers a quad at a time, and what a kernel asks about its threads was looked up once a dispatch and not once a wave.
 
-| Frame | Before | After |
-| --- | --- | --- |
-| A window with blurred panels | 30 ms | 19-20 ms |
-| 800x600, a few thousand triangles, 4 samples | 25-29 ms | 11-12 ms |
-| The same with 1 sample | 15-17 ms | 6 ms |
-| A chain of image filters in kernels | 394-537 ms | 97-107 ms |
-| MetalPerformanceShaders' filters | 906-1,016 ms | 337-338 ms |
+| Frame | At first | Texels | Now | All processors at first | Now |
+| --- | --- | --- | --- | --- | --- |
+| A window with blurred panels | 30 ms | 19-20 | 14-15 | 138-140 ms | 88-93 |
+| 800x600, a few thousand triangles, 4 samples | 25-29 ms | 11-12 | 9-10 | 119-125 ms | 52 |
+| The same with 1 sample | 15-17 ms | 6 | 5-6 | 71-77 ms | 34-35 |
+| A chain of image filters in kernels | 394-537 ms | 97-107 | 103-110 | 1,923-1,937 ms | 641-652 |
+| MetalPerformanceShaders' filters | 906-1,016 ms | 337-338 | 274-300 | 4,275-4,361 ms | 1,760-1,818 |
 
-Compressed, multisampled, 1D, 3D and cube textures, anisotropic filters, border colours and comparisons still go thread by thread.
+Compressed, multisampled, 1D, 3D and cube textures, anisotropic filters, border colours and comparisons still go thread by thread, and targets other than RGBA8 and BGRA8 pixel by pixel.
+In the kernels most of what's left is the interpreter itself: many small instructions, each a call.
 
 ## Stages
 
@@ -457,7 +459,8 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-texels-test` (Finch only): sampling, reading and writing a wave at once gives the bits that going thread by thread gives, for 23 formats, all ways of
-  addressing and filtering, swizzles, levels, and coordinates that are far away or no number.
+  addressing and filtering, swizzles, levels, and coordinates that are far away or no number. Blending, depth
+  tests and resolves are held against the general ways too.
 - `finch-metal-bench` isn't a test: it says how long ordinary frames take.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-start-test`: what apps do beside drawing as they start: capture scopes, libraries that aren't there, binary archives, encoders for a binding, the stage-in region from a buffer.

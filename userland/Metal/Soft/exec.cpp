@@ -398,14 +398,26 @@ namespace {
 
 // --- moving things ---
 
-void doCopy(Wave &w, const Instr &i) { memcpy(w.regs + i.dst, w.regs + i.a, i.n); }
+// Registers are 32 elements a component, so what's copied is always a multiple of 32 bytes, and mostly few of them.
+[[gnu::always_inline]] inline void
+copyRegisters(void *to, const void *from, size_t bytes)
+{
+    uint8_t *__restrict d = (uint8_t *)to;
+    const uint8_t *a = (const uint8_t *)from, *end = a + bytes;
+    do {
+        uint8x16x2_t v = vld1q_u8_x2(a);
+        vst1q_u8_x2(d, v);
+        a += 32, d += 32;
+    } while (a < end);
+}
+void doCopy(Wave &w, const Instr &i) { copyRegisters(w.regs + i.dst, w.regs + i.a, i.n); }
 
 template <class T> void
 doMove(Wave &w, const Instr &i)
 {
     T *__restrict d = w.reg<T>(i.dst);
     const T *a = w.reg<T>(i.a);
-    if (w.mask == AllLanes) { memcpy(d, a, i.n * sizeof(T)); return; }
+    if (w.mask == AllLanes) return copyRegisters(d, a, i.n * sizeof(T));
     T keep[Lanes];
     for (uint32_t l = 0; l < Lanes; l++) keep[l] = (T)(w.mask >> l & 1 ? ~(T)0 : 0);
     for (uint32_t k = 0; k < i.n; k += Lanes)
@@ -719,9 +731,12 @@ doAnyAll(Wave &w, const Instr &i)
 {
     uint8_t *__restrict d = w.reg<uint8_t>(i.dst);
     const uint8_t *a = w.reg<uint8_t>(i.a);
-    memcpy(d, a, Lanes);
-    for (uint32_t c = 1; c < (uint64_t)i.imm; c++)
-        for (uint32_t l = 0; l < Lanes; l++) d[l] = All ? d[l] & a[c * Lanes + l] : d[l] | a[c * Lanes + l];
+    uint8x16x2_t all = vld1q_u8_x2(a);
+    for (uint32_t c = 1; c < (uint64_t)i.imm; c++) {
+        uint8x16x2_t v = vld1q_u8_x2(a + c * Lanes);
+        for (int k = 0; k < 2; k++) all.val[k] = All ? vandq_u8(all.val[k], v.val[k]) : vorrq_u8(all.val[k], v.val[k]);
+    }
+    vst1q_u8_x2(d, all);
 }
 
 void doDiscard(Wave &w, const Instr &) { w.helpers |= w.mask; }

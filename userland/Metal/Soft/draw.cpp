@@ -5,6 +5,7 @@
 // comes out is tested, blended and stored.
 #include "stages.h"
 #include "tessellate.h"
+#include "texels.h"
 #include <algorithm>
 #include <arm_neon.h>
 #include <atomic>
@@ -804,7 +805,7 @@ struct Tile : Pixels {
     uint64_t visible = 0;
     const SoftTexture *depth, *stencil;
     uint32_t stencilAt;
-    bool tests;                                              // depth or stencil matter
+    bool tests, depthOnly;                                   // depth or stencil matter; only a depth of 32 bits
 
     explicit Tile(Drawing &from) : d(from), p(from.p), state(from.state)
     {
@@ -818,6 +819,7 @@ struct Tile : Pixels {
         depth = d.targets.depth.texture, stencil = d.targets.stencil.texture;
         stencilAt = stencil && stencil->format->bytes == 8 ? 4 : 0;
         tests = (depth && (state.depth_stencil.compare != 7 || state.depth_stencil.write)) || (stencil && state.depth_stencil.stencils);
+        depthOnly = tests && depth && depth->format->format == 252 && !(stencil && state.depth_stencil.stencils);
         if (p.fragment) {
             wave.quads = true, wave.pixels = this;
             wave.prepare(&d.fragmentShared);
@@ -892,6 +894,38 @@ struct Tile : Pixels {
         return true;
     }
 
+    // The same for a quad, when there's only a depth of 32 bits: a sample of the four pixels at a time.
+    bool testDepths(Quad &q)
+    {
+        const Shape &s = *q.s;
+        const double *view = state.viewports[s.viewport];
+        const float32x4_t least = vdupq_n_f32((float)std::min(view[4], view[5])), most = vdupq_n_f32((float)std::max(view[4], view[5]));
+        const float left = (float)q.x, right = (float)(q.x + 1), up = (float)q.y, down = (float)(q.y + 1);
+        const size_t row = depth->level[d.targets.depth.level].row_bytes, pixel = 4 * samples;
+        uint8_t *first = texel(d.targets.depth, s, q.x, q.y, 0);
+        const uint32_t any = q.cover[0] | q.cover[1] | q.cover[2] | q.cover[3];
+        uint32_t stay = 0;
+        for (uint32_t k = 0; k < samples; k++) {
+            if (!(any >> k & 1)) continue;
+            Float4 x = {left, right, left, right}, y = {up, up, down, down};
+            x += places[k][0], y += places[k][1];
+            Float4 dx = x - s.x, dy = y - s.y;
+            Float4 z = s.z + (dx * s.l1x + dy * s.l1y) * s.dz1 + (dx * s.l2x + dy * s.l2y) * s.dz2;
+            z = vminnmq_f32(vmaxnmq_f32(z, least), most);
+            uint8_t *at[4] = {first + 4 * k, first + 4 * k + pixel, first + 4 * k + row, first + 4 * k + row + pixel};
+            for (int i = 0; i < 4; i++) {
+                if (!(q.cover[i] >> k & 1)) continue;
+                float was, now = z[i];
+                memcpy(&was, at[i], 4);
+                if (!passes(state.depth_stencil.compare, now, was)) { q.cover[i] &= (uint8_t)~(1 << k); continue; }
+                if (state.depth_stencil.write) memcpy(at[i], &now, 4);
+                stay++;
+            }
+        }
+        visible += stay;
+        return stay;
+    }
+
     bool testQuad(Quad &q)
     {
         bool any = false;
@@ -900,6 +934,7 @@ struct Tile : Pixels {
             visible += n;
             return n;
         }
+        if (depthOnly && !q.s->point) return testDepths(q);
         for (int i = 0; i < 4; i++)
             for (uint32_t k = 0; k < samples; k++) {
                 if (!(q.cover[i] >> k & 1)) continue;
@@ -1042,6 +1077,11 @@ Tile::shade(uint32_t only, int sample)
             bool real = a.element == F32 || a.element == F16;
             for (uint32_t c = 0; c < a.components; c++) {
                 float v[Lanes];
+                if ((in.way == Input::Flat || !real) && (a.element == F32 || a.element == I32)) {
+                    uint32_t *to = w.reg<uint32_t>(a.reg) + c * Lanes;
+                    for (uint32_t i = 0; i < count; i++) vst1q_u32(to + i * 4, vdupq_n_u32(quads[i].s->v[0][in.at + c]));
+                    continue;
+                }
                 if (in.way == Input::Flat || !real) {
                     for (uint32_t l = 0; l < lanes; l++) {
                         uint32_t bits = quads[l / 4].s->v[0][in.at + c];
@@ -1176,80 +1216,91 @@ limits(unsigned f)
     }
 }
 
-Float4
-factors(uint8_t f, Float4 src, Float4 dst, Float4 constant)
+// A channel of four pixels.
+[[gnu::always_inline]] inline Float4
+factors(uint8_t f, int c, const Float4 *src, const Float4 *dst, const float *constant)
 {
     switch (f) {
     case 0: return 0;
     case 1: return 1;
-    case 2: return src;
-    case 3: return 1 - src;
-    case 4: return src.wwww;
-    case 5: return 1 - src.wwww;
-    case 6: return dst;
-    case 7: return 1 - dst;
-    case 8: return dst.wwww;
-    case 9: return 1 - dst.wwww;
-    case 10: { float least = fminf(src.w, 1 - dst.w); return (Float4){least, least, least, 1}; }
-    case 11: return constant;
-    case 12: return 1 - constant;
-    case 13: return constant.wwww;
-    default: return 1 - constant.wwww;
+    case 2: return src[c];
+    case 3: return 1 - src[c];
+    case 4: return src[3];
+    case 5: return 1 - src[3];
+    case 6: return dst[c];
+    case 7: return 1 - dst[c];
+    case 8: return dst[3];
+    case 9: return 1 - dst[3];
+    case 10: return c == 3 ? (Float4)1 : (Float4)vminnmq_f32(src[3], 1 - dst[3]);
+    case 11: return constant[c];
+    case 12: return 1 - constant[c];
+    case 13: return constant[3];
+    default: return 1 - constant[3];
     }
 }
-Float4
-blendAll(uint8_t op, uint8_t from, uint8_t to, Float4 src, Float4 dst, Float4 constant)
+[[gnu::always_inline]] inline Float4
+blendAll(uint8_t op, uint8_t from, uint8_t to, int c, const Float4 *src, const Float4 *dst, const float *constant)
 {
     switch (op) {
-    case 0: return src * factors(from, src, dst, constant) + dst * factors(to, src, dst, constant);
-    case 1: return src * factors(from, src, dst, constant) - dst * factors(to, src, dst, constant);
-    case 2: return dst * factors(to, src, dst, constant) - src * factors(from, src, dst, constant);
-    case 3: return vminnmq_f32(src, dst);
-    default: return vmaxnmq_f32(src, dst);
+    case 0: return src[c] * factors(from, c, src, dst, constant) + dst[c] * factors(to, c, src, dst, constant);
+    case 1: return src[c] * factors(from, c, src, dst, constant) - dst[c] * factors(to, c, src, dst, constant);
+    case 2: return dst[c] * factors(to, c, src, dst, constant) - src[c] * factors(from, c, src, dst, constant);
+    case 3: return vminnmq_f32(src[c], dst[c]);
+    default: return vmaxnmq_f32(src[c], dst[c]);
     }
 }
 
-// What most drawing is, faster, with the general way's numbers: all of a colour into a target of four bytes and one sample.
+// Four pixels of four bytes, by channel, and back.
+inline void
+apart(uint32x4_t v, bool blueFirst, Float4 *to)
+{
+    const uint32x4_t low = vdupq_n_u32(255);
+    const float32x4_t top = vdupq_n_f32(255);
+    to[blueFirst ? 2 : 0] = vdivq_f32(vcvtq_f32_u32(vandq_u32(v, low)), top), to[1] = vdivq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 8), low)), top);
+    to[blueFirst ? 0 : 2] = vdivq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 16), low)), top), to[3] = vdivq_f32(vcvtq_f32_u32(vshrq_n_u32(v, 24)), top);
+}
+inline uint32x4_t
+together(const Float4 *of, bool blueFirst)
+{
+    uint32x4_t v = vsliq_n_u32(soft_bytes(of[blueFirst ? 2 : 0]), soft_bytes(of[1]), 8);
+    return vsliq_n_u32(vsliq_n_u32(v, soft_bytes(of[blueFirst ? 0 : 2]), 16), soft_bytes(of[3]), 24);
+}
+
+// What most drawing is, faster, with the general way's numbers: all of a colour into a target of four bytes.
 bool
 Tile::outputPlain(const SoftTarget &t, const SoftColor &how, const Output &o, const float *constant, const uint32_t *cover)
 {
-    unsigned format = t.texture->format->format;
-    if ((format != 70 && format != 80) || samples != 1 || (o.element != F32 && o.element != F16)) return false;
-    static const uint8_t orders[2][8] = {{0, 1, 2, 3, 4, 5, 6, 7}, {2, 1, 0, 3, 6, 5, 4, 7}};
-    const uint8x8_t order = vld1_u8(orders[format == 80]);
-    Float4 fixed;
-    memcpy(&fixed, constant, 16);
+    const unsigned format = t.texture->format->format;
+    if ((format != 70 && format != 80) || (o.element != F32 && o.element != F16)) return false;
+    const bool blueFirst = format == 80;
+    const size_t row = t.texture->level[t.level].row_bytes, pixel = 4 * samples;
+    const float32x4_t zero = vdupq_n_f32(0), one = vdupq_n_f32(1);
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t *covered = cover + i * 4;
-        if (!(covered[0] | covered[1] | covered[2] | covered[3])) continue;
+        const uint32_t any = covered[0] | covered[1] | covered[2] | covered[3];
+        if (!any) continue;
         const Quad &q = quads[i];
-        float32x4_t of[4] = {vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(1)};    // (a channel of the four)
+        Float4 src[4] = {zero, zero, zero, one};
         for (uint32_t c = 0; c < o.components && c < 4; c++)
-            of[c] = o.element == F32 ? vld1q_f32(wave.reg<float>(o.reg) + c * Lanes + i * 4) : vcvt_f32_f16(vld1_f16(wave.reg<__fp16>(o.reg) + c * Lanes + i * 4));
-        if (p.info.alpha_to_one) of[3] = vdupq_n_f32(1);
-        float32x4x2_t rg = vzipq_f32(of[0], of[1]), ba = vzipq_f32(of[2], of[3]);
-        Float4 pixels[4] = {vcombine_f32(vget_low_f32(rg.val[0]), vget_low_f32(ba.val[0])), vcombine_f32(vget_high_f32(rg.val[0]), vget_high_f32(ba.val[0])),
-                            vcombine_f32(vget_low_f32(rg.val[1]), vget_low_f32(ba.val[1])), vcombine_f32(vget_high_f32(rg.val[1]), vget_high_f32(ba.val[1]))};
-        for (uint32_t k = 0; k < 4; k++) {
-            if (!covered[k]) continue;
-            uint8_t *at = texel(t, *q.s, q.x + (int32_t)(k & 1), q.y + (int32_t)(k >> 1), 0);
-            Float4 src = vminnmq_f32(vmaxnmq_f32(pixels[k], vdupq_n_f32(0)), vdupq_n_f32(1));
+            src[c] = o.element == F32 ? vld1q_f32(wave.reg<float>(o.reg) + c * Lanes + i * 4) : vcvt_f32_f16(vld1_f16(wave.reg<__fp16>(o.reg) + c * Lanes + i * 4));
+        if (p.info.alpha_to_one) src[3] = one;
+        for (int c = 0; c < 4; c++) src[c] = vminnmq_f32(vmaxnmq_f32(src[c], zero), one);
+        uint32_t bits[4];
+        if (!how.blends) vst1q_u32(bits, together(src, blueFirst));
+        uint8_t *first = texel(t, *q.s, q.x, q.y, 0);
+        for (uint32_t k = 0; k < samples; k++) {
+            if (!(any >> k & 1)) continue;
+            uint8_t *at[4] = {first + 4 * k, first + 4 * k + pixel, first + 4 * k + row, first + 4 * k + row + pixel};
             if (how.blends) {
-                uint32_t bits;
-                memcpy(&bits, at, 4);
-                uint8x8_t raw = vtbl1_u8(vreinterpret_u8_u32(vdup_n_u32(bits)), order);
-                Float4 old = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(raw)))), vdupq_n_f32(255));
-                Float4 out = blendAll(how.op, how.from, how.to, src, old, fixed);
-                if (how.alpha_op != how.op || how.alpha_from != how.from || how.alpha_to != how.to)
-                    out.w = blendAll(how.alpha_op, how.alpha_from, how.alpha_to, src, old, fixed).w;
-                src = vminnmq_f32(vmaxnmq_f32(out, vdupq_n_f32(0)), vdupq_n_f32(1));
+                uint32_t old[4] = {};
+                for (int n = 0; n < 4; n++) if (covered[n] >> k & 1) memcpy(&old[n], at[n], 4);
+                Float4 dst[4], out[4];
+                apart(vld1q_u32(old), blueFirst, dst);
+                for (int c = 0; c < 3; c++) out[c] = blendAll(how.op, how.from, how.to, c, src, dst, constant);
+                out[3] = blendAll(how.alpha_op, how.alpha_from, how.alpha_to, 3, src, dst, constant);
+                vst1q_u32(bits, together(out, blueFirst));
             }
-            // (in doubles, for the same one of two that are as near)
-            int64x2_t low = vcvtnq_s64_f64(vmulq_n_f64(vcvt_f64_f32(vget_low_f32(src)), 255)), high = vcvtnq_s64_f64(vmulq_n_f64(vcvt_high_f64_f32(src), 255));
-            uint16x4_t narrow = vmovn_u32(vreinterpretq_u32_s32(vcombine_s32(vmovn_s64(low), vmovn_s64(high))));
-            uint8x8_t bytes = vtbl1_u8(vmovn_u16(vcombine_u16(narrow, narrow)), order);
-            uint32_t bits = vget_lane_u32(vreinterpret_u32_u8(bytes), 0);
-            memcpy(at, &bits, 4);
+            for (int n = 0; n < 4; n++) if (covered[n] >> k & 1) memcpy(at[n], &bits[n], 4);
         }
     }
     return true;
@@ -1631,9 +1682,28 @@ soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint3
 {
     const SoftTexture &a = *from->texture, &b = *to->texture;
     uint8_t kind = a.format->kind;
+    const bool plain = a.format == b.format && (a.format->format == 70 || a.format->format == 80) && (a.samples == 2 || a.samples == 4) && !by;
     inParallel((size_t)height * layers, [&](const std::function<bool(size_t &)> &next) {
         size_t i;
-        while (next(i))
+        while (next(i)) {
+            if (plain) {
+                const uint32_t layer = (uint32_t)(i / height), y = (uint32_t)(i % height);
+                const uint8_t *in = soft_texel(&a, from->level, from->slice + layer, 0, y, from->plane, 0);
+                uint8_t *out = soft_texel(&b, to->level, to->slice + layer, 0, y, to->plane, 0);
+                for (uint32_t x = 0; x < width; x++, in += 4 * a.samples, out += 4) {
+                    uint32_t v[4] = {};
+                    memcpy(v, in, 4 * a.samples);
+                    // (samples that are the same stay what they are)
+                    if (v[1] == v[0] && (a.samples == 2 || (v[2] == v[0] && v[3] == v[0]))) { memcpy(out, v, 4); continue; }
+                    Float4 sum = 0;
+                    for (uint32_t k = 0; k < a.samples; k++)
+                        sum += (Float4)vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(v[k])))))), vdupq_n_f32(255));
+                    uint16x4_t half = vmovn_u32(soft_bytes(sum / (float)a.samples));
+                    uint32_t bits = vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(half, half))), 0);
+                    memcpy(out, &bits, 4);
+                }
+                continue;
+            }
             for (uint32_t x = 0; x < width; x++) {
                 uint32_t layer = (uint32_t)(i / height), y = (uint32_t)(i % height);
                 SoftTexel sum, v;
@@ -1654,5 +1724,6 @@ soft_resolve(const SoftTarget *from, const SoftTarget *to, uint32_t width, uint3
                 if (kind == SOFT_KIND_FLOAT) for (int c = 0; c < 4; c++) sum.f[c] /= a.samples;
                 b.format->store(soft_texel(&b, to->level, to->slice + layer, x, y, to->plane, 0), &sum);
             }
+        }
     });
 }
