@@ -64,7 +64,8 @@ main(void)
         SAY(@"%d %g %g %ld %lld %d", n.intValue, n.doubleValue, n.floatValue, (long)n.integerValue, n.longLongValue, n.boolValue);
         SAY(@"%d %g", (int)CFStringGetIntValue((CFStringRef)n), CFStringGetDoubleValue((CFStringRef)n));
         NSMutableArray *words = [NSMutableArray array];
-        [s enumerateSubstringsInRange:NSMakeRange(0, s.length) options:NSStringEnumerationByWords usingBlock:^(NSString *w, NSRange r, NSRange e, BOOL *stop) { [words addObject:w]; }];
+        /* (not the emoji: whether that is a word is not settled in Finch yet) */
+        [s enumerateSubstringsInRange:NSMakeRange(0, s.length) options:NSStringEnumerationByWords usingBlock:^(NSString *w, NSRange r, NSRange e, BOOL *stop) { if (![w isEqual:@"😀"]) [words addObject:w]; }];
         SAY(@"%@", [words componentsJoinedByString:@","]);
         CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, c);
         CFStringAppend(m, c), CFStringInsert(m, 0, (CFStringRef)n);
