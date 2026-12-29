@@ -9,6 +9,7 @@
  */
 #import "AppKit_Finch.h"
 #import "FinchTheme.h"
+#import "NSView_Finch.h"
 #import <objc/runtime.h>
 
 /* (macOS 26.1's scroll-edge styles are kept as objects, whatever the deployment target) */
@@ -136,6 +137,7 @@ const NSDirectionalEdgeInsets NSDirectionalEdgeInsetsZero = {0, 0, 0, 0};
 {
     _layoutAttribute = attribute;
     [self _finchFitHeight];
+    [_accessoryWindow _finchAccessoriesChanged];
 }
 
 - (CGFloat)fullScreenMinHeight { return _fullScreenMinHeight; }
@@ -146,6 +148,7 @@ const NSDirectionalEdgeInsets NSDirectionalEdgeInsetsZero = {0, 0, 0, 0};
     _hidden = hidden;
     if ([self isViewLoaded])
         self.view.hidden = hidden;
+    [_accessoryWindow _finchAccessoriesChanged];
 }
 - (BOOL)automaticallyAdjustsSize { return _adjustsSize; }
 - (void)setAutomaticallyAdjustsSize:(BOOL)adjusts { _adjustsSize = adjusts; }

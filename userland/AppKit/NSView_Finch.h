@@ -25,6 +25,12 @@
 @interface NSWindow (FinchToolbar)
 - (void)_finchToolbarChanged;
 - (NSString *)_finchToolbarTitle; /* what a unified toolbar shows of the title, or nil */
+- (NSString *)_finchToolbarSubtitle; /* and under it */
+- (CGFloat)_finchTitlebarLeft; /* the room between the buttons and accessories */
+- (CGFloat)_finchTitlebarRight;
+- (void)_finchPlaceButtons;
+- (void)_finchPlaceAccessories;
+- (void)_finchAccessoriesChanged;
 @end
 
 @interface NSToolbar (Finch)

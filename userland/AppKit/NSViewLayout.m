@@ -259,7 +259,7 @@ static id
 superitem_of(id item)
 {
     if ([item isKindOfClass:[NSLayoutGuide class]])
-        return [(NSLayoutGuide *)item owningView];
+        return [item _finchLayoutSuperitem];
     return [item superview];
 }
 
@@ -1198,7 +1198,7 @@ FinchLayoutViewWillLeaveSuperview(NSView *view, NSView *superview)
             continue;
         for (NSLayoutConstraint *c in [[s->constraints copy] autorelease]) {
             for (id item in [c _finchItems]) {
-                NSView *iv = [item isKindOfClass:[NSLayoutGuide class]] ? [(NSLayoutGuide *)item owningView] : item;
+                NSView *iv = [item isKindOfClass:[NSLayoutGuide class]] ? [item _finchLayoutSuperitem] : item;
                 if (![iv isKindOfClass:[NSView class]])
                     continue;
                 if ([iv isDescendantOf:view] || ![iv isDescendantOf:v]) {
@@ -1537,7 +1537,7 @@ gather_fitting(NSView *view, NSView *top, NSMutableArray *out)
     for (NSLayoutConstraint *c in s->constraints) {
         BOOL inside = YES;
         for (id item in [c _finchItems]) {
-            NSView *iv = [item isKindOfClass:[NSLayoutGuide class]] ? [(NSLayoutGuide *)item owningView] : item;
+            NSView *iv = [item isKindOfClass:[NSLayoutGuide class]] ? [item _finchLayoutSuperitem] : item;
             if (![iv isKindOfClass:[NSView class]] || ![iv isDescendantOf:top]) {
                 inside = NO;
                 break;
@@ -1793,7 +1793,7 @@ gather_fitting(NSView *view, NSView *top, NSMutableArray *out)
         s->guides = [[NSMutableArray alloc] init];
     if ([s->guides indexOfObjectIdenticalTo:guide] != NSNotFound)
         return;
-    NSView *old = [guide owningView];
+    NSView *old = [(id)guide _finchLayoutSuperitem];
     if (old && old != self)
         [old removeLayoutGuide:guide];
     [s->guides addObject:guide];

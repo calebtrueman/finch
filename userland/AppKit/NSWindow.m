@@ -85,17 +85,36 @@ with_toolbar(NSWindow *w, CGFloat t)
     return unified_toolbar(w) ? MAX(t, UNIFIED_BAND) : t + FinchToolbarHeight;
 }
 
+/* The title bar and toolbar as drawn: over the content's top when the content is full size. */
 static CGFloat
-chrome_height(NSWindow *w)
+bars_height(NSWindow *w)
 {
-    return with_toolbar(w, titlebar_height([w styleMask]));
+    return with_toolbar(w, bar_height([w styleMask]));
 }
 
-/* The title bar and toolbar as drawn: over the content's top when the content is full size. */
+/* The accessories under them (NSLayoutAttributeBottom), each as tall as its view. */
+static CGFloat
+accessories_height(NSWindow *w)
+{
+    CGFloat h = 0;
+    if (bar_height([w styleMask]))
+        for (NSTitlebarAccessoryViewController *a in [w titlebarAccessoryViewControllers])
+            if ([a layoutAttribute] == NSLayoutAttributeBottom && ![a isHidden])
+                h += NSHeight([[a view] frame]);
+    return h;
+}
+
 static CGFloat
 visible_chrome_height(NSWindow *w)
 {
-    return with_toolbar(w, bar_height([w styleMask]));
+    return bars_height(w) + accessories_height(w);
+}
+
+static CGFloat
+chrome_height(NSWindow *w)
+{
+    CGFloat t = titlebar_height([w styleMask]);
+    return t ? with_toolbar(w, t) + accessories_height(w) : 0;
 }
 
 /* The height the window controls are in the middle of: the title bar's, or the whole band a
@@ -104,7 +123,7 @@ static CGFloat
 controls_height(NSWindow *w)
 {
     CGFloat t = bar_height([w styleMask]);
-    return t && unified_toolbar(w) ? visible_chrome_height(w) : t;
+    return t && unified_toolbar(w) ? bars_height(w) : t;
 }
 
 static CFMutableArrayRef all_windows;  /* not retaining; in creation order */
@@ -120,16 +139,7 @@ static CFMutableArrayRef all_windows;  /* not retaining; in creation order */
 
 enum { BUTTON_CLOSE, BUTTON_MINIATURIZE, BUTTON_ZOOM };
 
-@implementation NSThemeFrame {
-    int _pressed;  /* the title-bar button held, or -1 */
-}
-
-- (instancetype)initWithFrame:(NSRect)frame
-{
-    self = [super initWithFrame:frame];
-    _pressed = -1;
-    return self;
-}
+@implementation NSThemeFrame
 
 - (BOOL)isOpaque
 {
@@ -165,12 +175,12 @@ set_stroke(CGContextRef cg, NSColor *c)
         CGContextSetStrokeColorWithColor(cg, cc);
 }
 
-/* The cluster: a machined strip of three segments, close (x), minimise (-) and zoom (a square), in ink. */
+/* Segments side by side: a machined strip of close (x), minimise (-) and zoom (a square), in ink. */
 static void
-draw_fieldwork_controls(CGContextRef cg, NSRect b, CGFloat t, BOOL key, const BOOL enabled[3], int pressed, BOOL edited)
+draw_fieldwork_controls(CGContextRef cg, const NSRect seg[3], const int kind[3], int n, BOOL key, const BOOL enabled[3], int pressed,
+                        BOOL edited)
 {
-    NSRect all = NSUnionRect(button_rect(0, b, t), button_rect(2, b, t));
-    CGRect r = NSRectToCGRect(NSInsetRect(all, 0.5, 0.5));
+    CGRect r = NSRectToCGRect(NSInsetRect(NSUnionRect(seg[0], seg[n - 1]), 0.5, 0.5));
     CGFloat radius = FinchThemeMetric(@"controlCornerRadius", 3);
     CGPathRef path = CGPathCreateWithRoundedRect(r, radius, radius, NULL);
     set_fill(cg, [NSColor controlColor]);
@@ -181,7 +191,7 @@ draw_fieldwork_controls(CGContextRef cg, NSRect b, CGFloat t, BOOL key, const BO
         CGContextAddPath(cg, path);
         CGContextClip(cg);
         set_fill(cg, [NSColor selectedTextBackgroundColor]);
-        CGContextFillRect(cg, NSRectToCGRect(button_rect(pressed, b, t)));
+        CGContextFillRect(cg, NSRectToCGRect(seg[pressed]));
         CGContextRestoreGState(cg);
     }
     set_stroke(cg, FinchThemePaletteColor(@"outline") ?: [NSColor separatorColor]);
@@ -191,29 +201,26 @@ draw_fieldwork_controls(CGContextRef cg, NSRect b, CGFloat t, BOOL key, const BO
     CGPathRelease(path);
     /* the dividers */
     set_fill(cg, [NSColor separatorColor]);
-    for (int i = 1; i < 3; i++) {
-        NSRect seg = button_rect(i, b, t);
-        CGContextFillRect(cg, CGRectMake(NSMinX(seg), NSMinY(seg) + 4, 1, NSHeight(seg) - 8));
-    }
+    for (int i = 1; i < n; i++)
+        CGContextFillRect(cg, CGRectMake(NSMinX(seg[i]), NSMinY(seg[i]) + 4, 1, NSHeight(seg[i]) - 8));
     NSColor *ink = key ? [NSColor labelColor] : [NSColor secondaryLabelColor];
-    for (int i = 0; i < 3; i++) {
-        NSRect seg = button_rect(i, b, t);
-        CGFloat cx = floor(NSMidX(seg)) + 0.5, cy = floor(NSMidY(seg)) + 0.5;
+    for (int i = 0; i < n; i++) {
+        CGFloat cx = floor(NSMidX(seg[i])) + 0.5, cy = floor(NSMidY(seg[i])) + 0.5;
         CGContextSaveGState(cg);
         set_stroke(cg, ink);
         CGContextSetAlpha(cg, enabled[i] ? 1 : 0.3);
         CGContextSetLineWidth(cg, 1.25);
         CGContextSetLineCap(cg, kCGLineCapRound);
-        if (i == BUTTON_CLOSE && edited && pressed != BUTTON_CLOSE) {
+        if (kind[i] == BUTTON_CLOSE && edited && pressed != i) {
             /* unsaved changes: a dot in the close button, as Apple's */
             set_fill(cg, ink);
             CGContextFillEllipseInRect(cg, CGRectMake(cx - 3, cy - 3, 6, 6));
-        } else if (i == BUTTON_CLOSE) {
+        } else if (kind[i] == BUTTON_CLOSE) {
             CGContextMoveToPoint(cg, cx - 3.5, cy - 3.5);
             CGContextAddLineToPoint(cg, cx + 3.5, cy + 3.5);
             CGContextMoveToPoint(cg, cx - 3.5, cy + 3.5);
             CGContextAddLineToPoint(cg, cx + 3.5, cy - 3.5);
-        } else if (i == BUTTON_MINIATURIZE) {
+        } else if (kind[i] == BUTTON_MINIATURIZE) {
             CGContextMoveToPoint(cg, cx - 4, cy);
             CGContextAddLineToPoint(cg, cx + 4, cy);
         } else {
@@ -246,15 +253,13 @@ fill_circle(CGContextRef cg, NSRect r, CGFloat red, CGFloat green, CGFloat blue,
     else
         CGContextSetRGBFillColor(cg, 0.925, 0.925, 0.925, 1);
     CGContextFillRect(cg, NSRectToCGRect(dirty));
-    if (titlebar_height([w styleMask]))
-        [self _finchDrawTitlebar:cg];
 }
 
 /*
  * The title bar (and the toolbar's row): a band a little lighter than the
- * background with a hairline under it, the buttons and the title, in the
- * frame view's coordinates. Full-size content windows draw it from
- * FinchTitlebarView, over the content.
+ * background with a hairline under it, and the title, in the frame view's
+ * coordinates. NSTitlebarView draws it, over the content where that is full
+ * size; the buttons are views in it.
  */
 /* As Apple's: a document that autosaves says "Edited" after its title, where others put
    a dot in the close button. */
@@ -276,19 +281,16 @@ edited_in_title(NSWindow *w)
     CGFloat chrome = visible_chrome_height(w);
     NSRect bar = NSMakeRect(0, NSMaxY(b) - chrome, b.size.width, chrome);
     BOOL key = [w isKeyWindow];
-    NSWindowStyleMask style = [w styleMask];
-    BOOL enabled[3] = {(style & NSWindowStyleMaskClosable) != 0, (style & NSWindowStyleMaskMiniaturizable) != 0,
-                       (style & NSWindowStyleMaskResizable) != 0};
     BOOL fieldwork = !FinchThemeIsClassic();
-    /* a transparent title bar with no controls enabled (an alert's) shows none */
-    BOOL bare = [w titlebarAppearsTransparent] && !enabled[0] && !enabled[1] && !enabled[2];
+    BOOL line = [w titlebarSeparatorStyle] != NSTitlebarSeparatorStyleNone;
     if (fieldwork) {
         /* slate, a hairline under it, a faint highlight along the top edge, and the key window's green mark */
         if (![w titlebarAppearsTransparent]) {
             set_fill(cg, FinchThemePaletteColor(@"slate") ?: [NSColor controlBackgroundColor]);
             CGContextFillRect(cg, NSRectToCGRect(bar));
             set_fill(cg, [NSColor separatorColor]);
-            CGContextFillRect(cg, CGRectMake(0, NSMinY(bar), b.size.width, 1));
+            if (line)
+                CGContextFillRect(cg, CGRectMake(0, NSMinY(bar), b.size.width, 1));
         }
         set_fill(cg, FinchThemePaletteColor(@"edgeHighlight") ?: [NSColor highlightColor]);
         CGContextFillRect(cg, CGRectMake(0, NSMaxY(b) - 1, b.size.width, 1));
@@ -297,22 +299,13 @@ edited_in_title(NSWindow *w)
             CGFloat mark = FinchThemeMetric(@"keyWindowMarkWidth", 2);
             CGContextFillRect(cg, CGRectMake(0, NSMaxY(b) - mark, b.size.width, mark));
         }
-        if (!bare)
-            draw_fieldwork_controls(cg, b, controls_height(w), key, enabled, _pressed, [w isDocumentEdited] && !edited_in_title(w));
     } else {
         if (![w titlebarAppearsTransparent]) {
             CGContextSetRGBFillColor(cg, key ? 0.965 : 0.945, key ? 0.965 : 0.945, key ? 0.965 : 0.945, 1);
             CGContextFillRect(cg, NSRectToCGRect(bar));
             CGContextSetRGBFillColor(cg, 0, 0, 0, 0.1);
-            CGContextFillRect(cg, CGRectMake(0, NSMinY(bar), b.size.width, 0.5));
-        }
-        static const CGFloat colours[3][3] = {{0.93, 0.33, 0.30}, {0.96, 0.73, 0.22}, {0.30, 0.76, 0.33}};
-        for (int i = 0; i < 3 && !bare; i++) {
-            NSRect r = button_rect(i, b, controls_height(w));
-            if (enabled[i] && key)
-                fill_circle(cg, r, colours[i][0], colours[i][1], colours[i][2], _pressed == i ? 0.8 : 1);
-            else
-                fill_circle(cg, r, 0.82, 0.82, 0.82, 1);
+            if (line)
+                CGContextFillRect(cg, CGRectMake(0, NSMinY(bar), b.size.width, 0.5));
         }
     }
     /* (a unified toolbar has the title among its items: NSToolbar.m) */
@@ -334,13 +327,19 @@ edited_in_title(NSWindow *w)
         if (color)
             attrs[@"NSColor"] = color;
         if ([title respondsToSelector:@selector(sizeWithAttributes:)]) {
-            NSString *suffix = edited_in_title(w) ? @" \u2014 Edited" : nil;
+            /* (the subtitle, where a toolbar doesn't have it under the title, and "Edited" follow it) */
+            NSString *suffix = [[w subtitle] length] ? [@" \u2013 " stringByAppendingString:[w subtitle]] : nil;
+            if (edited_in_title(w))
+                suffix = [suffix ?: @"" stringByAppendingString:@" \u2014 Edited"];
             NSMutableDictionary *suffixAttrs = [[attrs mutableCopy] autorelease];
             suffixAttrs[@"NSColor"] = [NSColor secondaryLabelColor];
             NSSize size = [title sizeWithAttributes:attrs];
             CGFloat suffixWidth = suffix ? [suffix sizeWithAttributes:suffixAttrs].width : 0;
-            CGFloat left = NSMaxX(button_rect(2, b, t)) + 12;
-            CGFloat x = MAX(left, floor((b.size.width - size.width - suffixWidth) / 2));
+            CGFloat left = [w _finchTitlebarLeft] + 4, right = [w _finchTitlebarRight] - 4;
+            NSButton *doc = [w standardWindowButton:NSWindowDocumentIconButton];
+            CGFloat x = floor((b.size.width - size.width - suffixWidth) / 2);
+            x = MAX(left + (doc ? 20 : 0), MIN(x, right - size.width - suffixWidth));
+            [doc setFrameOrigin:[self convertPoint:NSMakePoint(x - 20, NSMaxY(b) - t + floor((t - 16) / 2)) toView:[doc superview]]];
             CGFloat y = NSMaxY(b) - t + floor((t - size.height) / 2);
             [title drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
             if (suffix)
@@ -349,54 +348,17 @@ edited_in_title(NSWindow *w)
     }
 }
 
-- (int)_buttonAt:(NSPoint)p
-{
-    NSWindow *w = [self window];
-    CGFloat t = bar_height([w styleMask]);
-    if (t == 0)
-        return -1;
-    t = controls_height(w);
-    for (int i = 0; i < 3; i++)
-        if (NSPointInRect(p, NSInsetRect(button_rect(i, [self bounds], t), -2, -2)))
-            return i;
-    return -1;
-}
-
 - (BOOL)_inTitlebar:(NSPoint)p
 {
     CGFloat t = visible_chrome_height([self window]);
     return t > 0 && p.y >= NSMaxY([self bounds]) - t;
 }
 
-/* Title-bar buttons, and moving the window by its title bar or background. */
+/* Moving the window by its title bar or background. */
 - (void)mouseDown:(NSEvent *)event
 {
     NSWindow *w = [self window];
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-    int button = [self _buttonAt:p];
-    if (button >= 0) {
-        _pressed = button;
-        [self setNeedsDisplay:YES];
-        [w displayIfNeeded];
-        NSEvent *e;
-        BOOL inside = YES;
-        while ((e = [w nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged])) {
-            inside = [self _buttonAt:[self convertPoint:[e locationInWindow] fromView:nil]] == button;
-            if ([e type] == NSEventTypeLeftMouseUp)
-                break;
-        }
-        _pressed = -1;
-        [self setNeedsDisplay:YES];
-        if (inside) {
-            if (button == BUTTON_CLOSE)
-                [w performClose:self];
-            else if (button == BUTTON_MINIATURIZE)
-                [w performMiniaturize:self];
-            else
-                [w performZoom:self];
-        }
-        return;
-    }
     if ([self _inTitlebar:p] && [event clickCount] == 2)
         [w _finchTitlebarDoubleClicked];
     else if ([self _inTitlebar:p] || [w isMovableByWindowBackground])
@@ -405,37 +367,235 @@ edited_in_title(NSWindow *w)
 
 @end
 
-#pragma mark - The title bar over full-size content
+#pragma mark - The title bar's views
 
-/* Above a full-size content view (and under the toolbar's row): the frame view draws it and takes its clicks. */
-@interface FinchTitlebarView : NSView
+/*
+ * As Apple's, a container over the content with the title bar in it, and the window's
+ * buttons in that: apps go up from a button to either and hide or move them.
+ */
+@interface NSTitlebarContainerView : NSView
+@end
+@implementation NSTitlebarContainerView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return YES; }
 @end
 
-@implementation FinchTitlebarView
+@interface NSTitlebarView : NSView
+@end
+
+@implementation NSTitlebarView
 
 - (void)drawRect:(NSRect)dirty
 {
     CGContextRef cg = [[NSGraphicsContext currentContext] CGContext];
-    NSThemeFrame *frame = (NSThemeFrame *)[self superview];
+    NSThemeFrame *frame = (NSThemeFrame *)[[self window] _finchFrameView];
     if (!cg || !frame)
         return;
-    NSPoint o = [self frame].origin;
+    NSPoint o = [self convertPoint:NSZeroPoint toView:frame];
     CGContextSaveGState(cg);
     CGContextTranslateCTM(cg, -o.x, -o.y);
     [frame _finchDrawTitlebar:cg];
     CGContextRestoreGState(cg);
 }
 
-- (void)mouseDown:(NSEvent *)event
-{
-    [[self superview] mouseDown:event];
-}
-
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return YES; }
 
 @end
 
+/* The close, minimise and zoom buttons. Those side by side look like one piece. */
+@interface FinchWindowButton : NSButton {
+@public
+    int _kind;
+    BOOL _pressed;
+}
+@end
+
+@implementation FinchWindowButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstResponder { return NO; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (BOOL)isFlipped { return NO; }
+
+- (void)setNeedsDisplay:(BOOL)flag
+{
+    [super setNeedsDisplay:flag];
+    if (flag && [self superview]) /* (the others' corners) */
+        [[self superview] setNeedsDisplayInRect:NSInsetRect([self frame], -FW_SEGMENT, 0)];
+}
+
+- (void)setHidden:(BOOL)hidden
+{
+    [super setHidden:hidden];
+    [self setNeedsDisplay:YES];
+}
+
+/* The button of the row that is right beside this one, or nil. */
+- (FinchWindowButton *)_finchBeside:(BOOL)right
+{
+    NSRect f = [self frame];
+    for (FinchWindowButton *o in [[self superview] subviews])
+        if (o != self && [o isKindOfClass:[FinchWindowButton class]] && ![o isHidden] && NSMinY([o frame]) == NSMinY(f) &&
+            fabs(right ? NSMinX([o frame]) - NSMaxX(f) : NSMinX(f) - NSMaxX([o frame])) < 0.5)
+            return o;
+    return nil;
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    CGContextRef cg = [[NSGraphicsContext currentContext] CGContext];
+    if (!cg)
+        return;
+    NSWindow *w = [self window];
+    BOOL key = [w isKeyWindow], edited = [w isDocumentEdited] && !edited_in_title(w);
+    if (FinchThemeIsClassic()) {
+        static const CGFloat colours[3][3] = {{0.93, 0.33, 0.30}, {0.96, 0.73, 0.22}, {0.30, 0.76, 0.33}};
+        const CGFloat *c = colours[_kind];
+        if ([self isEnabled] && key)
+            fill_circle(cg, [self bounds], c[0], c[1], c[2], _pressed ? 0.8 : 1);
+        else
+            fill_circle(cg, [self bounds], 0.82, 0.82, 0.82, 1);
+        return;
+    }
+    FinchWindowButton *first = self, *b;
+    for (int i = 0; i < 2 && (b = [first _finchBeside:NO]); i++)
+        first = b;
+    NSRect seg[3];
+    int kind[3], n = 0, pressed = -1;
+    BOOL enabled[3];
+    for (b = first; b && n < 3; b = [b _finchBeside:YES]) {
+        seg[n] = NSOffsetRect([b frame], -NSMinX([self frame]), -NSMinY([self frame]));
+        kind[n] = b->_kind;
+        enabled[n] = [b isEnabled];
+        if (b->_pressed)
+            pressed = n;
+        n++;
+    }
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, NSRectToCGRect([self bounds]));
+    draw_fieldwork_controls(cg, seg, kind, n, key, enabled, pressed, edited);
+    CGContextRestoreGState(cg);
+}
+
+- (void)_finchPress:(BOOL)pressed
+{
+    if (_pressed == pressed)
+        return;
+    _pressed = pressed;
+    [self setNeedsDisplay:YES];
+    [[self window] displayIfNeeded];
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    if (![self isEnabled])
+        return;
+    NSWindow *w = [self window];
+    NSEvent *e;
+    BOOL inside = YES;
+    [self _finchPress:YES];
+    while ((e = [w nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged])) {
+        inside = NSPointInRect([self convertPoint:[e locationInWindow] fromView:nil], NSInsetRect([self bounds], -2, -2));
+        if ([e type] == NSEventTypeLeftMouseUp)
+            break;
+        [self _finchPress:inside];
+    }
+    [[self retain] autorelease];
+    [self _finchPress:NO];
+    if (inside)
+        [self sendAction:[self action] to:[self target]];
+}
+
+- (void)performClick:(id)sender
+{
+    if (![self isEnabled])
+        return;
+    [[self retain] autorelease];
+    [self _finchPress:YES];
+    [self _finchPress:NO];
+    [self sendAction:[self action] to:[self target]];
+}
+
+- (NSAccessibilitySubrole)accessibilitySubrole
+{
+    return _kind == BUTTON_CLOSE ? NSAccessibilityCloseButtonSubrole
+           : _kind == BUTTON_MINIATURIZE ? NSAccessibilityMinimizeButtonSubrole : NSAccessibilityZoomButtonSubrole;
+}
+
+@end
+
+/* The represented file's icon before the title; dragging it drags the file. */
+@interface NSThemeDocumentButton : NSButton <NSDraggingSource>
+@end
+
+@implementation NSThemeDocumentButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstResponder { return NO; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+
+- (void)mouseDown:(NSEvent *)event
+{
+    NSWindow *w = [self window];
+    NSPoint from = [event locationInWindow];
+    NSEvent *e;
+    while ((e = [w nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged]) && [e type] != NSEventTypeLeftMouseUp) {
+        NSPoint p = [e locationInWindow];
+        if (hypot(p.x - from.x, p.y - from.y) < 4)
+            continue;
+        NSURL *url = [w representedURL];
+        if (!url)
+            return;
+        NSDraggingItem *item = [[[NSDraggingItem alloc] initWithPasteboardWriter:url] autorelease];
+        [item setDraggingFrame:[self bounds] contents:[self image]];
+        [self beginDraggingSessionWithItems:@[ item ] event:event source:self];
+        return;
+    }
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
+{
+    return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric;
+}
+
+@end
+
+static NSButton *
+make_window_button(NSWindowButton b, NSWindowStyleMask style)
+{
+    if (b == NSWindowDocumentIconButton) {
+        NSButton *d = [[[NSThemeDocumentButton alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)] autorelease];
+        [d setBordered:NO];
+        [d setImagePosition:NSImageOnly];
+        [d setImageScaling:NSImageScaleProportionallyDown];
+        [d setTag:b];
+        return d;
+    }
+    if (b > NSWindowZoomButton)
+        return nil;
+    NSRect f = button_rect((int)b, NSMakeRect(0, 0, 100, 32), 32);
+    f.origin = NSZeroPoint;
+    FinchWindowButton *w = [[[FinchWindowButton alloc] initWithFrame:f] autorelease];
+    w->_kind = (int)b;
+    [w setTag:b];
+    [w setAction:b == NSWindowCloseButton ? @selector(_close:) : b == NSWindowMiniaturizeButton ? @selector(miniaturize:)
+                                                                                                : @selector(_setNeedsZoom:)];
+    return w;
+}
+
 #pragma mark - NSWindow
+
+@interface NSObject (FinchLayoutItem)
+- (id)_finchLayoutSuperitem; /* NSViewLayout.m */
+@end
+
+@interface FinchContentLayoutGuide : NSLayoutGuide
+@end
+@implementation FinchContentLayoutGuide
+- (NSView *)owningView { return [(NSView *)[self _finchLayoutSuperitem] superview]; }
+- (NSRect)frame { return [[[self owningView] window] contentLayoutRect]; }
+@end
 
 
 /* Scroll views under the title bar and toolbar adjust their insets to them (NSScrollView.m). */
@@ -462,7 +622,13 @@ chrome_changed(NSWindow *w)
     NSWindowStyleMask _style;
     NSBackingStoreType _backing;
     NSThemeFrame *_frameView;
-    FinchTitlebarView *_titlebarView;  /* full-size content windows only */
+    NSTitlebarContainerView *_titlebarView;  /* over the content's top; titled windows' */
+    FinchWindowButton *_buttons[3];          /* the title bar has them */
+    NSThemeDocumentButton *_documentButton;
+    NSLayoutGuide *_layoutGuide;             /* contentLayoutGuide, once asked for */
+    NSLayoutConstraint *_layoutGuideTop;
+    NSString *_subtitle;
+    NSTitlebarSeparatorStyle _separatorStyle;
     NSMutableArray<NSTitlebarAccessoryViewController *> *_accessories;
     NSView *_contentView;  /* retained by the frame view */
     NSString *_title, *_representedFilename;
@@ -524,6 +690,7 @@ chrome_changed(NSWindow *w)
         unsigned titlebarTransparent : 1;
         unsigned restorable : 1;
         unsigned canHide : 1;
+        unsigned placingAccessories : 1;
     } _w;
 }
 
@@ -639,15 +806,20 @@ chrome_changed(NSWindow *w)
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     for (NSTitlebarAccessoryViewController *c in _accessories)
         [c _finchSetAccessoryWindow:nil];
     [_accessories release];
+    _accessories = nil;
     CFIndex i = CFArrayGetFirstIndexOfValue(all_windows, CFRangeMake(0, CFArrayGetCount(all_windows)), self);
     if (i != kCFNotFound)
         CFArrayRemoveValueAtIndex(all_windows, i);
     [self _finchDestroyServerWindow];
     [_frameView _finchSetWindow:nil];
     [_frameView release];
+    [_layoutGuide release];
+    [_layoutGuideTop release];
+    [_subtitle release];
     [_titlebarView release];
     [_title release];
     [_representedFilename release];
@@ -974,6 +1146,7 @@ check_chrome(NSWindow *w, NSRect *last)
         [view setFrame:[self _contentFrameInFrameView]];
         [_frameView addSubview:view positioned:NSWindowBelow relativeTo:nil];  /* under the title bar and toolbar */
         [view setNextResponder:self];
+        [self _finchPlaceLayoutGuide];
         if (_firstResponder == old && old)
             [self _finchResetFirstResponder];
     }
@@ -1007,7 +1180,36 @@ check_chrome(NSWindow *w, NSRect *last)
     return r;
 }
 
-- (NSLayoutGuide *)contentLayoutGuide { return nil; }
+/* contentLayoutRect for constraints. It says it's the frame view's, as Apple's does; it is laid out with the
+   content view, whose constraints are solved apart from those of the views around it (NSViewLayout.m). */
+- (id)contentLayoutGuide
+{
+    if (!_layoutGuide) {
+        _layoutGuide = [[FinchContentLayoutGuide alloc] init];
+        [_layoutGuide setIdentifier:@"NSWindow-contentLayoutGuide"];
+        [self _finchPlaceLayoutGuide];
+    }
+    return _layoutGuide;
+}
+
+- (void)_finchPlaceLayoutGuide
+{
+    CGFloat over = visible_chrome_height(self) - chrome_height(self);
+    if (!_layoutGuide || !_contentView)
+        return;
+    if ([(id)_layoutGuide _finchLayoutSuperitem] == _contentView) {
+        [_layoutGuideTop setConstant:over];
+        return;
+    }
+    [_contentView addLayoutGuide:_layoutGuide];
+    [_layoutGuideTop release];
+    _layoutGuideTop = [[[_layoutGuide topAnchor] constraintEqualToAnchor:[_contentView topAnchor] constant:over] retain];
+    [NSLayoutConstraint activateConstraints:@[
+        _layoutGuideTop, [[_layoutGuide leftAnchor] constraintEqualToAnchor:[_contentView leftAnchor]],
+        [[_layoutGuide rightAnchor] constraintEqualToAnchor:[_contentView rightAnchor]],
+        [[_layoutGuide bottomAnchor] constraintEqualToAnchor:[_contentView bottomAnchor]]
+    ]];
+}
 
 - (NSView *)_finchFrameView { return _frameView; }
 
@@ -1170,9 +1372,6 @@ check_chrome(NSWindow *w, NSRect *last)
     _title = [title copy];
     if (_server)
         FWSSetWindowTitle(_server, [_title UTF8String]);
-    if (bar_height(_style))
-        [_frameView setNeedsDisplayInRect:NSMakeRect(0, _frame.size.height - bar_height(_style),
-                                                     _frame.size.width, bar_height(_style))];
     [_titlebarView setNeedsDisplay:YES];
     if (unified_toolbar(self))
         [[_toolbar _finchView] setNeedsLayout:YES];
@@ -1187,12 +1386,28 @@ check_chrome(NSWindow *w, NSRect *last)
     return edited_in_title(self) ? [[self title] stringByAppendingString:@" \u2014 Edited"] : [self title];
 }
 
-- (NSString *)subtitle { return @""; }
-- (void)setSubtitle:(NSString *)subtitle {}
+/* What a unified toolbar shows under the title. */
+- (NSString *)_finchToolbarSubtitle { return [self _finchToolbarTitle] ? _subtitle : nil; }
+
+- (NSString *)subtitle { return _subtitle ?: @""; }
+- (void)setSubtitle:(NSString *)subtitle
+{
+    [_subtitle autorelease];
+    _subtitle = [subtitle copy];
+    [_titlebarView setNeedsDisplay:YES];
+    if (unified_toolbar(self))
+        [[_toolbar _finchView] setNeedsLayout:YES];
+    [_toolbar _finchChanged];
+}
 - (NSString *)representedFilename { return _representedFilename ?: @""; }
 - (void)setRepresentedFilename:(NSString *)name { [_representedFilename autorelease]; _representedFilename = [name copy]; }
 - (NSURL *)representedURL { return _representedURL; }
-- (void)setRepresentedURL:(NSURL *)url { [_representedURL autorelease]; _representedURL = [url copy]; }
+- (void)setRepresentedURL:(NSURL *)url
+{
+    [_representedURL autorelease];
+    _representedURL = [url copy];
+    [self _finchPlaceButtons];
+}
 - (void)setTitleWithRepresentedFilename:(NSString *)filename
 {
     [self setRepresentedFilename:filename];
@@ -1222,7 +1437,10 @@ check_chrome(NSWindow *w, NSRect *last)
     _style = style;
     NSRect frame = [self frameRectForContentRect:content];
     [self setFrame:frame display:YES];
-    [self _finchToolbarChangedFrom:chrome_height(self)];  /* the toolbar's row and the title bar overlay */
+    [self _finchToolbarChangedFrom:chrome_height(self)];  /* the toolbar's row and the title bar */
+    [_buttons[BUTTON_CLOSE] setEnabled:(style & NSWindowStyleMaskClosable) != 0];
+    [_buttons[BUTTON_MINIATURIZE] setEnabled:(style & NSWindowStyleMaskMiniaturizable) != 0];
+    [_buttons[BUTTON_ZOOM] setEnabled:(style & NSWindowStyleMaskResizable) != 0];
     chrome_changed(self);
     [self _finchTellResizing];
 }
@@ -1359,7 +1577,7 @@ check_chrome(NSWindow *w, NSRect *last)
     if (_w.documentEdited == (unsigned)flag)
         return;
     _w.documentEdited = flag;
-    [_frameView setNeedsDisplay:YES];  /* the close button's dot, or "Edited" after the title */
+    [_titlebarView setNeedsDisplay:YES];  /* the close button's dot, or "Edited" after the title */
 }
 - (BOOL)isRestorable { return _w.restorable; }
 - (void)setRestorable:(BOOL)flag { _w.restorable = flag; }
@@ -1453,9 +1671,8 @@ check_chrome(NSWindow *w, NSRect *last)
         [self setFrame:f display:NO];
     }
     if (shown && unified_toolbar(self)) {
-        CGFloat band = visible_chrome_height(self);
-        CGFloat left = NSMaxX(button_rect(2, NSMakeRect(0, 0, _frame.size.width, _frame.size.height), t)) + 12;
-        [row setFrame:NSMakeRect(left, _frame.size.height - band, _frame.size.width - left, band)];
+        CGFloat band = bars_height(self), left = [self _finchTitlebarLeft] + 4;
+        [row setFrame:NSMakeRect(left, _frame.size.height - band, [self _finchTitlebarRight] - left, band)];
         [row setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
         if ([row superview] != _frameView)
             [_frameView addSubview:row];
@@ -1472,28 +1689,150 @@ check_chrome(NSWindow *w, NSRect *last)
     [_frameView setNeedsDisplay:YES];
 }
 
-/* The overlay title bar of a full-size content window, sized to the title bar and toolbar, under the toolbar's row. */
+/* The title bar's view, as tall as the title bar, toolbar and accessories, under the toolbar's row. */
 - (void)_finchUpdateTitlebarView
 {
-    BOOL want = (_style & NSWindowStyleMaskFullSizeContentView) && bar_height(_style);
-    if (!want) {
+    if (!bar_height(_style)) {
         [_titlebarView removeFromSuperview];
         [_titlebarView release];
         _titlebarView = nil;
+        _buttons[0] = _buttons[1] = _buttons[2] = nil;
+        _documentButton = nil;
         return;
     }
-    if (!_titlebarView)
-        _titlebarView = [[FinchTitlebarView alloc] initWithFrame:NSZeroRect];
+    if (!_titlebarView) {
+        _titlebarView = [[NSTitlebarContainerView alloc] initWithFrame:NSZeroRect];
+        NSTitlebarView *bar = [[NSTitlebarView alloc] initWithFrame:NSZeroRect];
+        [bar setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+        [_titlebarView addSubview:bar];
+        [bar release];
+    }
     CGFloat h = visible_chrome_height(self);
-    [_titlebarView setFrame:NSMakeRect(0, _frame.size.height - h, _frame.size.width, h)];
     [_titlebarView setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
+    [_titlebarView setFrame:NSMakeRect(0, _frame.size.height - h, _frame.size.width, h)];
+    [self _finchPlaceLayoutGuide];
     NSView *row = [_toolbar isVisible] ? [_toolbar _finchView] : nil;
     if ([row superview] == _frameView)
         [_frameView addSubview:_titlebarView positioned:NSWindowBelow relativeTo:row];
     else
         [_frameView addSubview:_titlebarView positioned:NSWindowAbove relativeTo:nil];
+    [self _finchPlaceButtons];
+    [self _finchPlaceAccessories];
     [_titlebarView setNeedsDisplay:YES];
 }
+
+/* The buttons where the title bar has them, with what the style allows; one that only has a title has none. */
+- (void)_finchPlaceButtons
+{
+    NSView *bar = [[_titlebarView subviews] firstObject];
+    if (!bar)
+        return;
+    BOOL enabled[3] = {(_style & NSWindowStyleMaskClosable) != 0, (_style & NSWindowStyleMaskMiniaturizable) != 0,
+                       (_style & NSWindowStyleMaskResizable) != 0};
+    BOOL any = enabled[0] || enabled[1] || enabled[2];
+    for (int i = 0; i < 3; i++) {
+        if (!any) {
+            [_buttons[i] removeFromSuperview];
+            _buttons[i] = nil;
+            continue;
+        }
+        if (!_buttons[i]) {
+            _buttons[i] = (FinchWindowButton *)make_window_button((NSWindowButton)i, _style);
+            [_buttons[i] setTarget:self];
+            [_buttons[i] setAutoresizingMask:NSViewMinYMargin];
+            [_buttons[i] setEnabled:enabled[i]];
+            [bar addSubview:_buttons[i]];
+        }
+        [_buttons[i] setFrame:button_rect(i, [bar bounds], controls_height(self))];
+    }
+    if (_representedURL && !_documentButton) {
+        _documentButton = (NSThemeDocumentButton *)make_window_button(NSWindowDocumentIconButton, _style);
+        [_documentButton setAutoresizingMask:NSViewMinYMargin];
+        [bar addSubview:_documentButton];
+    } else if (!_representedURL) {
+        [_documentButton removeFromSuperview];
+        _documentButton = nil;
+    }
+    if (_documentButton) {
+        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:[_representedURL path] ?: @"/"];
+        icon = [[icon copy] autorelease];
+        [icon setSize:NSMakeSize(16, 16)];
+        [_documentButton setImage:icon];
+        /* (its place is before the title's: _finchDrawTitlebar:; a unified toolbar shows none) */
+        [_documentButton setHidden:unified_toolbar(self) || [self titleVisibility] == NSWindowTitleHidden];
+    }
+}
+
+/* Where the title, or a unified toolbar, may begin and end: past the buttons and the accessories at the sides. */
+- (CGFloat)_finchTitlebarLeft
+{
+    CGFloat x = _buttons[0] ? NSMaxX(button_rect(2, NSMakeRect(0, 0, 100, 32), 32)) + 8 : 8;
+    for (NSTitlebarAccessoryViewController *a in _accessories)
+        if (([a layoutAttribute] == NSLayoutAttributeLeft || [a layoutAttribute] == NSLayoutAttributeLeading) && ![a isHidden])
+            x += NSWidth([[a view] frame]);
+    return x;
+}
+
+- (CGFloat)_finchTitlebarRight
+{
+    CGFloat x = _frame.size.width;
+    for (NSTitlebarAccessoryViewController *a in _accessories)
+        if (([a layoutAttribute] == NSLayoutAttributeRight || [a layoutAttribute] == NSLayoutAttributeTrailing) && ![a isHidden])
+            x -= NSWidth([[a view] frame]);
+    return x;
+}
+
+/* At the sides as tall as the title bar, in order from the buttons or from the right edge; at the bottom as
+   wide as the window, one under another. */
+- (void)_finchPlaceAccessories
+{
+    NSRect b = [_titlebarView bounds];
+    CGFloat t = controls_height(self), y = NSMaxY(b) - bars_height(self);
+    CGFloat left = _buttons[0] ? NSMaxX(button_rect(2, NSMakeRect(0, 0, 100, 32), 32)) + 8 : 8, right = NSMaxX(b);
+    _w.placingAccessories = YES;
+    for (NSTitlebarAccessoryViewController *a in _accessories) {
+        NSView *v = [a view];
+        if (!_titlebarView)
+            break;
+        if ([v superview] != _titlebarView)
+            [_titlebarView addSubview:v];
+        [v setHidden:[a isHidden]];
+        if ([a isHidden])
+            continue;
+        NSRect f = [v frame];
+        switch ([a layoutAttribute]) {
+        case NSLayoutAttributeLeft:
+        case NSLayoutAttributeLeading:
+            f = NSMakeRect(left, NSMaxY(b) - t, NSWidth(f), t);
+            left = NSMaxX(f);
+            [v setAutoresizingMask:NSViewMinYMargin];
+            break;
+        case NSLayoutAttributeRight:
+        case NSLayoutAttributeTrailing:
+            right -= NSWidth(f);
+            f = NSMakeRect(right, NSMaxY(b) - t, NSWidth(f), t);
+            [v setAutoresizingMask:NSViewMinYMargin | NSViewMinXMargin];
+            break;
+        default:
+            y -= NSHeight(f);
+            f = NSMakeRect(0, y, NSWidth(b), NSHeight(f));
+            [v setAutoresizingMask:NSViewMinYMargin | NSViewWidthSizable];
+        }
+        [v setFrame:f];
+    }
+    _w.placingAccessories = NO;
+}
+
+/* An accessory came, went, was hidden or shown, or has another size: the frame stays, the content gives way. */
+- (void)_finchAccessoriesChanged
+{
+    if (_w.placingAccessories || !_titlebarView)
+        return;
+    [self _finchToolbarChangedFrom:chrome_height(self)];
+    chrome_changed(self);
+}
+
+- (void)_finchAccessoryResized:(NSNotification *)n { [self _finchAccessoriesChanged]; }
 
 - (IBAction)toggleToolbarShown:(id)sender
 {
@@ -1514,10 +1853,13 @@ check_chrome(NSWindow *w, NSRect *last)
     if (_toolbar)
         [self _finchToolbarChangedFrom:before];
 }
-- (NSTitlebarSeparatorStyle)titlebarSeparatorStyle { return NSTitlebarSeparatorStyleAutomatic; }
-- (void)setTitlebarSeparatorStyle:(NSTitlebarSeparatorStyle)style {}
-/* Titlebar accessories: kept in order, each knowing its window (NSAccessoryClasses.m).
-   Their views aren't placed in the title bar yet. */
+- (NSTitlebarSeparatorStyle)titlebarSeparatorStyle { return _separatorStyle; }
+- (void)setTitlebarSeparatorStyle:(NSTitlebarSeparatorStyle)style
+{
+    _separatorStyle = style;
+    [_titlebarView setNeedsDisplay:YES];
+}
+/* Titlebar accessories: kept in order, each knowing its window (NSAccessoryClasses.m). */
 - (NSArray<NSTitlebarAccessoryViewController *> *)titlebarAccessoryViewControllers
 {
     return _accessories ? [[_accessories copy] autorelease] : @[];
@@ -1542,6 +1884,15 @@ check_chrome(NSWindow *w, NSRect *last)
         index = (NSInteger)_accessories.count;
     [_accessories insertObject:c atIndex:(NSUInteger)index];
     [c _finchSetAccessoryWindow:self];
+    /* as on macOS, one at the bottom begins a little taller than the title bar, whatever its view's height
+       was; the app may then give it another */
+    NSView *v = [c view];
+    if ([c layoutAttribute] == NSLayoutAttributeBottom)
+        [v setFrameSize:NSMakeSize(_frame.size.width, bar_height(_style) + 4)];
+    [v setPostsFrameChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_finchAccessoryResized:)
+                                                 name:NSViewFrameDidChangeNotification object:v];
+    [self _finchAccessoriesChanged];
 }
 
 - (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)c
@@ -1556,9 +1907,21 @@ check_chrome(NSWindow *w, NSRect *last)
     NSTitlebarAccessoryViewController *c = [[_accessories[(NSUInteger)index] retain] autorelease];
     [_accessories removeObjectAtIndex:(NSUInteger)index];
     [c _finchSetAccessoryWindow:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSViewFrameDidChangeNotification object:[c view]];
+    if (_titlebarView && [[c view] superview] == _titlebarView)
+        [[c view] removeFromSuperview];
+    [self _finchAccessoriesChanged];
 }
-- (NSButton *)standardWindowButton:(NSWindowButton)b { return nil; }
-+ (NSButton *)standardWindowButton:(NSWindowButton)b forStyleMask:(NSWindowStyleMask)styleMask { return nil; }
+- (NSButton *)standardWindowButton:(NSWindowButton)b
+{
+    return b <= NSWindowZoomButton ? _buttons[b] : b == NSWindowDocumentIconButton ? _documentButton : nil;
+}
+
+/* One for the app to put where it likes. */
++ (NSButton *)standardWindowButton:(NSWindowButton)b forStyleMask:(NSWindowStyleMask)styleMask
+{
+    return make_window_button(b, styleMask);
+}
 - (NSWindow *)parentWindow { return _parent; }
 - (void)setParentWindow:(NSWindow *)parent { _parent = parent; }
 - (NSArray<NSWindow *> *)childWindows { return _children ? [[_children copy] autorelease] : nil; }
@@ -1672,6 +2035,9 @@ check_chrome(NSWindow *w, NSRect *last)
         /* the frame view sizes the content view itself; its autoresizing mask is the app's */
         [_frameView setFrameSize:frame.size];
         [_contentView setFrame:[self _contentFrameInFrameView]];
+        /* (what an app has moved in the title bar goes back, as on macOS) */
+        [self _finchPlaceButtons];
+        [self _finchPlaceAccessories];
         [self _finchInvalidateRect:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     }
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -1995,12 +2361,24 @@ pass_key_on(NSWindow *leaving)
 
 #pragma mark - Closing, miniaturizing, zooming
 
+/* As on macOS, performClose: and the like click the button, with whatever the app has given it to do. */
+static BOOL
+click_button(NSButton *b)
+{
+    if ([b isEnabled])
+        [b performClick:nil];
+    else
+        NSBeep();
+    return [b isEnabled];
+}
+
 - (void)performClose:(id)sender
 {
-    if (!(_style & NSWindowStyleMaskClosable)) {
-        NSBeep();
-        return;
-    }
+    click_button(_buttons[BUTTON_CLOSE]);
+}
+
+- (void)_close:(id)sender
+{
     BOOL should = YES;
     if ([(id)_delegate respondsToSelector:@selector(windowShouldClose:)])
         should = [_delegate windowShouldClose:self];
@@ -2049,7 +2427,7 @@ pass_key_on(NSWindow *leaving)
 
 - (void)performMiniaturize:(id)sender
 {
-    [self miniaturize:sender];
+    click_button(_buttons[BUTTON_MINIATURIZE]);
 }
 
 - (void)miniaturize:(id)sender
@@ -2073,6 +2451,11 @@ pass_key_on(NSWindow *leaving)
 }
 
 - (void)performZoom:(id)sender
+{
+    click_button(_buttons[BUTTON_ZOOM]);
+}
+
+- (void)_setNeedsZoom:(id)sender
 {
     [self zoom:sender];
 }

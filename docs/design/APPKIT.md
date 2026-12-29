@@ -1045,6 +1045,21 @@ draws (`userland/tests/app-test.c`).
   prepared, not performed); a drag session only goes to a destination that has an implementation of
   its own.
 
+## 2026-12-28: the title bar
+
+A titled window has, as Apple's, a container over the content's top with the title bar's view
+in it, and the close, minimise and zoom buttons in that, so an app can hide, disable, move or
+retarget them (`standardWindowButton:`) or go up from one to the bar. Buttons side by side are
+drawn as Fieldwork's one cluster. What the app moved goes back when the window's size changes.
+`performClose:`, `performMiniaturize:` and `performZoom:` click the button. A window whose style
+has none of the three has no buttons. A represented URL puts its icon before the title, which
+can be dragged. Accessories at the sides are as tall as the title bar; those at the bottom start
+four points taller than it, whatever their view's height was, and then follow the view's; the
+window's frame stays and the content gives way. `contentLayoutGuide` says it belongs to the
+frame view, and is solved with the content view. All measured on macOS 26
+(`appkit-titlebar-test`, compared). Open: the path menu of a click on the title with Command,
+`fullScreenMinHeight`, the icon's appearing only under the pointer.
+
 ## 2026-12-28: tool tips
 
 `FinchToolTips.m`. As Apple's, each tip is a tracking area with options 0x1081 owned by

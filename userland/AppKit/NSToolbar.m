@@ -727,6 +727,15 @@ window_title_attributes(BOOL key)
              NSForegroundColorAttributeName : key ? [NSColor labelColor] : [NSColor secondaryLabelColor]};
 }
 
+static NSDictionary *
+subtitle_attributes(void)
+{
+    NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [p setLineBreakMode:NSLineBreakByTruncatingTail];
+    return @{NSFontAttributeName : [NSFont systemFontOfSize:11], NSParagraphStyleAttributeName : p,
+             NSForegroundColorAttributeName : [NSColor secondaryLabelColor]};
+}
+
 - (void)layout
 {
     /* the engine's frames first, then the items' places over them: placed after, the engine
@@ -744,7 +753,10 @@ window_title_attributes(BOOL key)
     CGFloat x = 8;
     /* the window's title, when the toolbar shares its band: as wide as it needs, or as there's room for */
     NSString *title = [[self window] _finchToolbarTitle];
-    CGFloat titleWidth = [title length] ? MIN(spare, ceil([title sizeWithAttributes:window_title_attributes(YES)].width) + 16) : 0;
+    NSString *subtitle = [[self window] _finchToolbarSubtitle];
+    CGFloat wide = MAX([title sizeWithAttributes:window_title_attributes(YES)].width,
+                       [subtitle length] ? [subtitle sizeWithAttributes:subtitle_attributes()].width : 0);
+    CGFloat titleWidth = [title length] ? MIN(spare, ceil(wide) + 16) : 0;
     _titleRect = NSZeroRect;
     spare -= titleWidth;
     for (NSToolbarItem *i in items) {
@@ -816,8 +828,11 @@ window_title_attributes(BOOL key)
 - (void)drawRect:(NSRect)dirty
 {
     [self layout];
+    NSString *subtitle = [[self window] _finchToolbarSubtitle];
+    if (!NSIsEmptyRect(_titleRect) && [subtitle length])
+        [subtitle drawInRect:NSOffsetRect(NSInsetRect(_titleRect, 4, 0), 0, 10) withAttributes:subtitle_attributes()];
     if (!NSIsEmptyRect(_titleRect))
-        [[[self window] _finchToolbarTitle] drawInRect:NSInsetRect(_titleRect, 4, 0)
+        [[[self window] _finchToolbarTitle] drawInRect:NSOffsetRect(NSInsetRect(_titleRect, 4, 0), 0, [subtitle length] ? -8 : 0)
                                         withAttributes:window_title_attributes([[self window] isKeyWindow])];
     for (NSToolbarItem *i in [_toolbar visibleItems]) {
         if (is_space(i) || [i view])
