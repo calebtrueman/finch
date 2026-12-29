@@ -53,7 +53,7 @@ BOOT_FAILED = '### VM exited before the shell started'
 # killed (exit 137) and the rest still run.
 LIMIT = 240
 # (the desktop's waits for each state, on a busy host; movies encoded as they're recorded; shaders compiled from source)
-LIMITS = {'instrumentbar-test': 600, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200}
+LIMITS = {'instrumentbar-test': 600, 'metal-common-test': 900, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200}
 EXCEPTIONS = ROOT / 'tools/vm/vm-test-exceptions.txt'
 # A failed test's output from the VM (NAME.vm, NAME.err) and what it should be (NAME.want)
 OUTPUTS = ROOT / 'build/vm-tests'
