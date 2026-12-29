@@ -199,6 +199,28 @@ is_jpeg(FourCharCode codec)
     return codec == 'jpeg' || codec == 'mjpa' || codec == 'dmb1';
 }
 
+static NSError *
+decoding_error(OSStatus status)
+{
+    return AVFError(status == kVTCouldNotFindVideoDecoderErr ? AVErrorDecoderNotFound :
+                    status == kVTVideoDecoderUnsupportedDataFormatErr ? AVErrorUndecodableMediaData : AVErrorDecodeFailed,
+                    status ? [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil] : nil);
+}
+
+NSError *
+AVFErrorDecoding(CMVideoFormatDescriptionRef format)
+{
+    if (is_jpeg(CMFormatDescriptionGetMediaSubType(format)))
+        return nil;
+    VTDecompressionSessionRef session = NULL;
+    OSStatus status = VTDecompressionSessionCreate(NULL, format, NULL, NULL, NULL, &session);
+    if (session) {
+        VTDecompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    return status == noErr ? nil : decoding_error(status);
+}
+
 /* JPEG goes through ImageIO, tagged with the colours a JPEG implies, as Apple's decoder tags them. */
 static CVPixelBufferRef
 decode_jpeg(NSData *data, NSDictionary *attributes)
@@ -428,8 +450,7 @@ presentation_at(const AVFTrack *track, size_t index)
                 [_decoded removeObjectForKey:held];
     }
     if (!out && error)
-        *error = AVFError(status == kVTCouldNotFindVideoDecoderErr ? AVErrorDecoderNotFound : AVErrorDecodeFailed,
-                          status ? [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil] : nil);
+        *error = decoding_error(status);
     return out;
 }
 

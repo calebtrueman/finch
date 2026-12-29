@@ -25,3 +25,4 @@ NSString *AVFExtensionForMediaType(NSString *type);
 
 /* Whether what a "type/subtype; codecs=..." names can be played (AVFTypes.m). */
 BOOL AVFCanPlayExtendedType(NSString *type);
+BOOL AVFDecodesVideo(CMVideoCodecType codec);

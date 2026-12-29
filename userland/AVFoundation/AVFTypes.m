@@ -217,16 +217,58 @@ decodes_audio(AudioFormatID format)
     return NO;
 }
 
+/* Whether VideoToolbox has a decoder. It has VP9's and VP8's once the program has asked for them, so this isn't kept. A bare
+ * description is enough to ask: a decoder that wants a configuration record says that it is missing. */
+BOOL
+AVFDecodesVideo(CMVideoCodecType codec)
+{
+    if (codec == kCMVideoCodecType_H264 || codec == kCMVideoCodecType_AV1)
+        return YES;
+    CMVideoFormatDescriptionRef format = NULL;
+    VTDecompressionSessionRef session = NULL;
+    if (CMVideoFormatDescriptionCreate(NULL, codec, 64, 64, NULL, &format) != noErr)
+        return NO;
+    OSStatus status = VTDecompressionSessionCreate(NULL, format, NULL, NULL, NULL, &session);
+    if (session) {
+        VTDecompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    CFRelease(format);
+    return status != kVTCouldNotFindVideoDecoderErr;
+}
+
+/* "av01.P.LLT.DD…": a profile up to 2, a level up to 17 (6.1) in either tier, 8 or 10 bits, or 12 in the third profile. */
+static BOOL
+plays_av1(NSArray<NSString *> *parts)
+{
+    if (parts.count == 1)
+        return YES;
+    if (parts.count < 4 || parts[1].length != 1 || parts[2].length < 2)
+        return NO;
+    unichar profile = [parts[1] characterAtIndex:0];
+    NSString *level = [parts[2] substringToIndex:parts[2].length - 1], *tier = [parts[2] substringFromIndex:parts[2].length - 1];
+    if (profile < '0' || profile > '2' || level.integerValue > 17 || (![tier isEqualToString:@"M"] && ![tier isEqualToString:@"H"]))
+        return NO;
+    NSInteger depth = parts[3].integerValue;
+    if (depth != 8 && depth != 10 && (depth != 12 || profile != '2'))
+        return NO;
+    return profile != '0' || parts.count < 6 || [parts[5] hasPrefix:@"11"];
+}
+
 /* A codec of RFC 6381, in a file of movies' kind. Those are left out that Finch has no decoder for. */
 static BOOL
 plays_codec(NSString *codec)
 {
     NSArray<NSString *> *parts = [codec componentsSeparatedByString:@"."];
     NSString *name = parts[0];
-    if ([name isEqualToString:@"avc1"] || [name isEqualToString:@"av01"])
+    if ([name isEqualToString:@"avc1"])
         return YES;
+    if ([name isEqualToString:@"av01"])
+        return plays_av1(parts);
+    if ([name isEqualToString:@"vp09"])
+        return (parts.count == 1 || parts.count >= 4) && AVFDecodesVideo(kCMVideoCodecType_VP9);
     if ([name isEqualToString:@"hvc1"])
-        return VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
+        return AVFDecodesVideo(kCMVideoCodecType_HEVC);
     if ([name isEqualToString:@"mp4a"]) {
         if (parts.count == 2)
             return [parts[1] isEqualToString:@"67"] && decodes_audio(kAudioFormatMPEG4AAC);

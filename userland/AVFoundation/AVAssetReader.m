@@ -1362,6 +1362,18 @@ supply(AudioConverterRef c, UInt32 *packets, AudioBufferList *io, AudioStreamPac
     if (_fstatus != AVAssetReaderStatusUnknown)
         [NSException raise:NSInternalInconsistencyException format:@"-[AVAssetReader startReading] cannot be called again after reading has already started"];
     _fstatus = AVAssetReaderStatusReading;
+    /* (video that is to be decoded, and can't be) */
+    for (AVAssetReaderOutput *o in _foutputs) {
+        AVAssetReaderTrackOutput *output = (AVAssetReaderTrackOutput *)o;
+        if (![o isKindOfClass:AVAssetReaderTrackOutput.class] || !output.outputSettings || ![output.track.mediaType isEqualToString:AVMediaTypeVideo])
+            continue;
+        id description = output.track.formatDescriptions.firstObject;
+        NSError *error = description ? AVFErrorDecoding((__bridge CMVideoFormatDescriptionRef)description) : nil;
+        if (error) {
+            [self _finchFailWithError:error];
+            return NO;
+        }
+    }
     for (AVAssetReaderOutput *o in _foutputs)
         if (_fstatus == AVAssetReaderStatusReading)
             [o _finchStartWithReader:self movie:_fmovie range:_frange];

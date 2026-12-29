@@ -106,6 +106,11 @@ fitted(CGImageRef im, CGSize max, CGAffineTransform transform, BOOL turn)
                 *outError = AVFError(AVErrorOperationNotSupportedForAsset, nil);
             return NULL;
         }
+        if (!_fcompositor && !track.decodable) {
+            if (outError)
+                *outError = AVFError(AVErrorNoSourceTrack, nil);
+            return NULL;
+        }
         /* (a time outside the track shows its first or last frame) */
         CMTime time = AVFTimeInTrack(track, requestedTime), shown = kCMTimeInvalid;
         CVPixelBufferRef picture = NULL;

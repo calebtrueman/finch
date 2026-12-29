@@ -31,6 +31,8 @@ NSArray<AVFSegment *> *AVFSegmentsOfTrack(AVAssetTrack *track);
 NSArray<AVFSegment *> *AVFSegmentsInRange(NSArray<AVFSegment *> *segments, CMTimeRange range);
 
 /* The pictures of a stored track, in presentation order. */
+NSError *AVFErrorDecoding(CMVideoFormatDescriptionRef format); /* why pictures of a format can't be decoded, or nil */
+
 @interface AVFVideoSource : NSObject
 /* attributes: pixel buffer attributes (a format, a size), or nil for the decoder's own format. */
 - (instancetype)initWithTrack:(AVFTrack *)track data:(NSData *)data attributes:(NSDictionary *)attributes;

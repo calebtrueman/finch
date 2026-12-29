@@ -114,6 +114,22 @@ asset_keys(void)
 - (id)copyWithZone:(NSZone *)zone { return self; }
 @end
 
+/* Whether a video track's descriptions name an HDR transfer function, or primaries wider than HDTV's. */
+static BOOL
+says_color(NSArray *descriptions, BOOL hdr)
+{
+    for (id description in descriptions) {
+        CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)description;
+        NSString *said = (__bridge NSString *)CMFormatDescriptionGetExtension(format, hdr ? kCMFormatDescriptionExtension_TransferFunction
+                                                                                         : kCMFormatDescriptionExtension_ColorPrimaries);
+        NSArray *names = hdr ? @[ (id)kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, (id)kCVImageBufferTransferFunction_ITU_R_2100_HLG ]
+                             : @[ (id)kCVImageBufferColorPrimaries_ITU_R_2020, (id)kCVImageBufferColorPrimaries_P3_D65, (id)kCVImageBufferColorPrimaries_DCI_P3 ];
+        if (said && [names containsObject:said])
+            return YES;
+    }
+    return NO;
+}
+
 @implementation AVAssetTrack {
     AVFTrack *_ftrack;
     AVFMovie *_fmovie;
@@ -163,7 +179,18 @@ asset_keys(void)
 }
 
 - (NSArray *)formatDescriptions { return [_ftrack->formatDescriptions copy]; }
-- (BOOL)isPlayable { return [_ftrack->formatDescriptions count] > 0; }
+/* (JPEG goes through ImageIO, not VideoToolbox) */
+- (BOOL)isPlayable
+{
+    if (_ftrack->handler != 'vide')
+        return _ftrack->formatDescriptions.count > 0;
+    for (id description in _ftrack->formatDescriptions) {
+        FourCharCode codec = CMFormatDescriptionGetMediaSubType((__bridge CMFormatDescriptionRef)description);
+        if (codec == 'jpeg' || codec == 'mjpa' || codec == 'dmb1' || AVFDecodesVideo(codec))
+            return YES;
+    }
+    return NO;
+}
 - (BOOL)isDecodable { return [self isPlayable]; }
 - (BOOL)isEnabled { return (_ftrack->flags & 1) != 0; }
 - (BOOL)isSelfContained { return _ftrack->selfContained; }
@@ -346,6 +373,8 @@ asset_keys(void)
         return h == 'text' || h == 'sbtl' || h == 'clcp';
     if ([characteristic isEqualToString:AVMediaCharacteristicFrameBased])
         return h == 'vide';
+    if ([characteristic isEqualToString:AVMediaCharacteristicContainsHDRVideo] || [characteristic isEqualToString:AVMediaCharacteristicUsesWideGamutColorSpace])
+        return h == 'vide' && says_color(_ftrack->formatDescriptions, [characteristic isEqualToString:AVMediaCharacteristicContainsHDRVideo]);
     /* what a track is tagged with; without tags it is the main program's */
     BOOL tagged = NO;
     for (AVMetadataItem *item in [self metadata])
@@ -906,8 +935,9 @@ asset_keys(void)
 {
     [self _finchAsked:key keeping:nil];
     [self _finchRead];
+    BOOL decoded = [key isEqualToString:@"playable"];
     for (AVAssetTrack *t in _tracks)
-        if (t.playable)
+        if (decoded ? t.playable : t.formatDescriptions.count > 0)
             return YES;
     return NO;
 }
