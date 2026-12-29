@@ -94,7 +94,8 @@ single apps.
   - [x] The sizes of controls, pinned list headers
   - [x] SwiftData's models, history and migrations; Core Data's conflicts and checks
   - [x] Swift Charts; SwiftData in SwiftUI and beside Core Data
-  - [ ] EventKit
+  - [x] EventKit: calendars and reminders kept on the computer
+  - [ ] Calendar accounts and syncing
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
   - [x] Metal's first GPU family, Common1; indirect command buffers
@@ -124,7 +125,7 @@ single apps.
   - [x] Downloads, media and printing in pages
   - [x] Pages for every user, not just root
   - [ ] Ordinary sites on the internet; WebGL and WebRTC
-- **Not started, by how much apps want them:** MapKit, EventKit, Photos,
+- **Not started, by how much apps want them:** MapKit, Photos,
   NaturalLanguage, Speech, ModelIO, RealityKit, CoreHID, HealthKit,
   MusicKit, Create ML, Matter.
 

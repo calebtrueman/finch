@@ -336,6 +336,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | CoreServices (with SearchKit and DictionaryServices), UniformTypeIdentifiers, Carbon, PrintCore, OpenScripting, OSAKit | Finch | Finding and opening apps, file types, Apple events, AppleScript, HITheme (drawn with AppKit's cells), printing to PDF ([design](design/CORESERVICES.md)) |
 | AppIntents, _AppIntents_AppKit, _AppIntents_SwiftUI, Intents, RelevanceKit, ExtensionFoundation, WidgetKit | Finch | Apps describe and run their own actions; an app can be an extension, not host one ([design](design/APPINTENTS.md)) |
 | DataDetection, DataDetectorsCore | Finch | Links, dates, addresses, phone numbers, money, flights and parcels in text |
+| EventKit | Finch | Calendars, events, repeats and reminders in a store of the user's own; no accounts, so nothing is synced ([design](design/EVENTKIT.md)) |
 | Contacts, ContactsUI, CoreSpotlight, LinkPresentation, CloudKit, StoreKit, GameKit ([design](design/GAMEKIT.md)), UserNotifications, CoreLocation, SafariServices | Finch | Local data where there is any; otherwise as a Mac without the service ([design](design/CONTACTS-SEARCH-LINKS.md)) |
 | _StoreKit_SwiftUI | Finch | The store's SwiftUI views; there is no store, so nothing is bought and the views say so ([design](design/STOREKIT.md)) |
 | SpeechSynthesis | Finch | The Speech Synthesis Manager, which says that there is no voice ([design](design/CORESERVICES.md)) |
