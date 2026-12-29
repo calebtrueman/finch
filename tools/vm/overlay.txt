@@ -591,6 +591,8 @@ build/userland/finch-appleevents-build-test /usr/local/bin/finch-appleevents-bui
 build/userland/finch-collation-keys-test /usr/local/bin/finch-collation-keys-test
 build/userland/finch-file-operations-test /usr/local/bin/finch-file-operations-test
 build/userland/finch-searchkit-test /usr/local/bin/finch-searchkit-test
+build/userland/finch-internet-config-test /usr/local/bin/finch-internet-config-test
+build/userland/finch-translation-test /usr/local/bin/finch-translation-test
 build/userland/finch-components-test /usr/local/bin/finch-components-test
 build/userland/finch-iconref-test /usr/local/bin/finch-iconref-test
 build/userland/finch-carboncore-small-test /usr/local/bin/finch-carboncore-small-test
@@ -601,6 +603,8 @@ build/userland/finch-directory-enumerator-test /usr/local/bin/finch-directory-en
 userland/tests/metadata-query-finch-test.expected /usr/local/share/finch/metadata-query-finch-test.expected
 build/userland/finch-file-trash-finch-test /usr/local/bin/finch-file-trash-finch-test
 build/userland/finch-iconref-finch-test /usr/local/bin/finch-iconref-finch-test
+build/userland/finch-internet-config-finch-test /usr/local/bin/finch-internet-config-finch-test
+userland/tests/internet-config-finch-test.expected /usr/local/share/finch/internet-config-finch-test.expected
 userland/tests/iconref-finch-test.expected /usr/local/share/finch/iconref-finch-test.expected
 userland/tests/file-trash-finch-test.expected /usr/local/share/finch/file-trash-finch-test.expected
 build/userland/finch-speech-synthesis-test /usr/local/bin/finch-speech-synthesis-test

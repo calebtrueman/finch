@@ -282,3 +282,19 @@ in it, so these come with the file's order of bytes.
   the bundle itself to be registered.
 - Aliases (`thga`) and public resources (`thnr`) aren't read, and no list of public
   resources is made: that takes QuickTime's atom containers.
+
+## The rest of HIServices
+
+**Internet Config** (`HIServices/InternetConfig.m`) finds URLs in a text, keeps shared
+preferences and maps files by the end of their name. `internet-config-test` compares what
+needs no preferences; those are in `internet-config-finch-test`, in a home folder of its
+own. Finch's preferences are in the domain `com.apple.internetconfig` in a form of its
+own, so ones that macOS wrote aren't read. The helper of a URL scheme is Launch Services'.
+The table of files comes from Uniform Type Identifiers for about 90 common endings and
+names no programs; macOS's has 339 with those of its time. A locked preference can't be
+changed; macOS ignores what `ICBegin` allowed, and so does Finch.
+
+**Translation Services** (`HIServices/Translation.m`) has macOS's translations: between
+encodings of plain text, and from pictures to what ImageIO writes, which are fewer types
+in Finch. Text for the old Mac encoding is whole, with "?" for what it lacks; macOS 26
+stops at the first character beyond ASCII.

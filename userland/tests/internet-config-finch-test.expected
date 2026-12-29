@@ -1,0 +1,24 @@
+at first 1 0 Mapping
+get -666 ffffffff 0 delete -666
+set 0
+seed moved 1
+size 0 2 6
+three of it -670 6 abc
+all of it 0 6 abcdef
+file in the home folder 1
+lock 0 set -667 unlock 0 set 0
+handle 0 2 xy; none 0 0
+count 2 delete 0 count 1
+mapping 0 default 0 the same 1 count 0 many 1
+a.txt: 0 54455854 flags 4 [.txt] [text/plain] []
+a.html: 0 48544d4c flags 4 [.html] [text/html] []
+a.PDF: 0 50444620 flags 5 [.pdf] [application/pdf] []
+a.jpg: 0 4a504547 flags 5 [.jpg] [image/jpeg] []
+a.tar.gz: 0 3f3f3f3f flags 5 [.gz] [application/x-gzip] []
+a.nosuchend: -666
+with one more 0
+a.fnch: 0 466e6368 flags 0 [.fnch] [] []
+without the change 0
+a.fnch: -666
+profiles: another -677, away -667, set 0 -676
+open what isn't a URL -673

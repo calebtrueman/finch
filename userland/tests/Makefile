@@ -2081,6 +2081,15 @@ all: $(OUT)/finch-components-test
 $(OUT)/finch-components-test: components-test.c
 	$(CC) $(CFLAGS) -Wno-unused-parameter -fpascal-strings -Wno-multichar -Wno-four-char-constants -Wno-deprecated-declarations -framework Carbon -o $@ $<
 
+# Internet Config and Translation Services (diff Apple's and Finch's; the preferences are Finch's alone, .expected).
+all: $(OUT)/finch-internet-config-test $(OUT)/finch-internet-config-finch-test $(OUT)/finch-translation-test
+$(OUT)/finch-internet-config-test: internet-config-test.c
+	$(CC) $(CFLAGS) -fpascal-strings -Wno-multichar -Wno-four-char-constants -Wno-deprecated-declarations -framework Carbon -o $@ $<
+$(OUT)/finch-internet-config-finch-test: internet-config-finch-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -fpascal-strings -Wno-multichar -Wno-four-char-constants -Wno-deprecated-declarations -framework Carbon -framework Foundation -o $@ $<
+$(OUT)/finch-translation-test: translation-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -framework Carbon -framework Foundation -framework ImageIO -o $@ $<
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m
