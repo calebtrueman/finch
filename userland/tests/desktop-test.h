@@ -43,7 +43,7 @@ click(double x, double y)
 static BOOL
 until(BOOL (^done)(void))
 {
-    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:90]; end.timeIntervalSinceNow > 0; usleep(20000))
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:getenv("FINCH_TEST_WAIT") ? atof(getenv("FINCH_TEST_WAIT")) : 90]; end.timeIntervalSinceNow > 0; usleep(20000))
         if (done())
             return YES;
     return done();

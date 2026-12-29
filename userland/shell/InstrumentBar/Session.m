@@ -158,12 +158,21 @@ use_layout(void)
         FWSSetKeyLayout(identifier);
 }
 
+/* All there are; those the user has chosen from (in Settings), when there's more than one, come first. */
 NSMenu *
 session_layouts(id target, SEL action)
 {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Keyboard"];
-    NSArray *sources = CFBridgingRelease(TISCreateInputSourceList(NULL, true));
+    NSArray *all = CFBridgingRelease(TISCreateInputSourceList(NULL, true)), *own = CFBridgingRelease(TISCreateInputSourceList(NULL, false));
+    if (own.count < 2)
+        own = @[];
+    NSMutableArray *sources = [own mutableCopy];
+    for (id source in all)
+        if (![own containsObject:source])
+            [sources addObject:source];
     for (id source in sources) {
+        if (own.count && menu.numberOfItems == (NSInteger)own.count)
+            [menu addItem:[NSMenuItem separatorItem]];
         TISInputSourceRef s = (__bridge TISInputSourceRef)source;
         NSMenuItem *i = [menu addItemWithTitle:(__bridge NSString *)TISGetInputSourceProperty(s, kTISPropertyLocalizedName) action:action keyEquivalent:@""];
         i.target = target;

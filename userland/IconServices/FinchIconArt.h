@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Finch's generic icons, in Fieldwork's style (docs/design/FIELDWORK.md, "Icons"): a buff
- * archival folder, a sheet of paper, a drive of slate, an app's sheet of tools and a wire
- * basket for the Trash. Drawn with y up, in a square, sharp from 16 pixels on; the same by
+ * archival folder, a sheet of paper, a drive of slate, an app's sheet of tools, a wire
+ * basket for the Trash and Settings' machined dial. Drawn with y up, in a square, sharp from 16 pixels on; the same by
  * day and by night, so each has an outline of its own. IconServices, AppKit and Files draw
  * them.
  */
@@ -10,6 +10,7 @@
 #define FINCH_ICON_ART_H
 
 #include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 #include <stdbool.h>
 
 typedef enum {
@@ -19,6 +20,7 @@ typedef enum {
     FinchArtVolume,
     FinchArtTrash,
     FinchArtTrashFull,
+    FinchArtDial,
 } FinchArt;
 
 static inline void
@@ -133,6 +135,47 @@ FinchDrawIconArt(CGContextRef c, FinchArt art, CGRect sq)
         CGContextAddLineToPoint(c, CGRectGetMinX(sq) + 73 * u, CGRectGetMinY(sq) + 43 * u);
         CGContextStrokePath(c);
         break;
+    case FinchArtDial: {
+        CGPoint mid = {CGRectGetMidX(sq), CGRectGetMidY(sq)};
+#define DISC(r) CGContextBeginPath(c), CGContextAddEllipseInRect(c, CGRectMake(mid.x - (r) * u, mid.y - (r) * u, 2 * (r) * u, 2 * (r) * u))
+        DISC(43); /* the plate, with its marks */
+        finch_art_filled(c, 0xEDEBE2, 0x4C554F, line);
+        finch_art_color(c, 0x3A413C, 1);
+        for (int i = 0; i <= 10; i += small ? 5 : 1) {
+            CGFloat a = (225 - 27 * i) * M_PI / 180, in = i % 5 ? 36.5 : 34;
+            CGContextSetLineWidth(c, small ? line : (i % 5 ? 1.6 : 2.8) * u);
+            CGContextMoveToPoint(c, mid.x + cos(a) * in * u, mid.y + sin(a) * in * u);
+            CGContextAddLineToPoint(c, mid.x + cos(a) * 40 * u, mid.y + sin(a) * 40 * u);
+            CGContextStrokePath(c);
+        }
+        if (small) {
+            DISC(29);
+            finch_art_filled(c, 0x8C958E, 0x4C554F, line);
+        } else {
+            DISC(31);
+            finch_art_filled(c, 0x8C958E, 0x4C554F, line);
+            CGContextSetLineWidth(c, 0.9 * u); /* the knob's milled edge */
+            for (int i = 0; i < 60; i++) {
+                CGFloat a = i * M_PI / 30;
+                CGContextMoveToPoint(c, mid.x + cos(a) * 26 * u, mid.y + sin(a) * 26 * u);
+                CGContextAddLineToPoint(c, mid.x + cos(a) * 30.5 * u, mid.y + sin(a) * 30.5 * u);
+            }
+            finch_art_color(c, 0x5A635D, 1);
+            CGContextStrokePath(c);
+            DISC(25);
+            finch_art_filled(c, 0xB9BFB7, 0x5A635D, line / 2);
+            DISC(22.5);
+            finch_art_filled(c, 0xCDD1C9, 0xE3E5DE, line / 2);
+        }
+        CGContextSetLineCap(c, kCGLineCapButt); /* where it's set */
+        finch_art_color(c, 0x3D7058, 1);
+        CGContextSetLineWidth(c, (small ? 11 : 5) * u);
+        CGContextMoveToPoint(c, mid.x + (small ? 4 : 8) * u * .7071, mid.y + (small ? 4 : 8) * u * .7071);
+        CGContextAddLineToPoint(c, mid.x + 28 * u * .7071, mid.y + 28 * u * .7071);
+        CGContextStrokePath(c);
+#undef DISC
+        break;
+    }
     case FinchArtTrash:
     case FinchArtTrashFull:
         if (art == FinchArtTrashFull) {

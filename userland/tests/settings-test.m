@@ -1,0 +1,271 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * Settings, by what the services that own the settings say afterwards: in a temporary home, on a headless window
+ * server, with an audio server of the test's own.
+ * (Finch-only: compare with settings-test.expected)
+ *
+ *   finch-settings-test FINCH-WINDOWSERVER SETTINGS.APP APPLEEVENTSD [PICTURE-FOLDER]
+ */
+#include "files-desk.h"
+#include "audioserver.h"
+#import <Carbon/Carbon.h>
+
+static pid_t settings;
+static NSPoint origin; /* the window's top left on the screen */
+
+static BOOL
+pane(NSString *title)
+{
+    __block NSRect f = NSZeroRect;
+    BOOL found = until(^BOOL {
+        return find(^BOOL(const FWSWindowInfo *w) {
+            if (w->pid != settings || strcmp(w->title, title.UTF8String) || w->level)
+                return NO;
+            f = NSMakeRect(w->frame.x, w->frame.y, w->frame.width, w->frame.height);
+            return YES;
+        }, NULL);
+    });
+    origin = f.origin;
+    return found;
+}
+
+/* A press at a place in the window. */
+static void
+hit(double x, double y)
+{
+    click(origin.x + x, origin.y + y);
+}
+
+static NSString *
+of(CFStringRef key, CFStringRef domain)
+{
+    CFPreferencesAppSynchronize(domain);
+    CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    id v = CFBridgingRelease(CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return v ? [v description] : @"nothing";
+}
+
+static BOOL
+becomes(CFStringRef key, CFStringRef domain, NSString *value)
+{
+    BOOL is = until(^BOOL { return [of(key, domain) isEqualToString:value]; });
+    if (!is)
+        printf("(%s is %s) ", CFStringGetCStringPtr(key, kCFStringEncodingUTF8), of(key, domain).UTF8String);
+    return is;
+}
+
+/* A pop-up button's item, by its name. */
+static void
+choose(double x, double y, const char *name)
+{
+    hit(x, y);
+    settle();
+    type(name);
+    RETURN;
+    settle();
+}
+
+static BOOL
+enabled(NSString *layout)
+{
+    CFPreferencesAppSynchronize(CFSTR("com.apple.HIToolbox"));
+    for (id s in CFBridgingRelease(TISCreateInputSourceList(NULL, false)))
+        if ([(__bridge NSString *)TISGetInputSourceProperty((__bridge TISInputSourceRef)s, kTISPropertyLocalizedName) isEqualToString:layout])
+            return YES;
+    return NO;
+}
+
+static const AudioObjectPropertyAddress volume = {kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput, 0},
+                                        mute = {kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, 0};
+
+static AudioObjectID
+output(void)
+{
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+    AudioObjectID d = 0;
+    UInt32 size = sizeof d;
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &d);
+    return d;
+}
+
+static double
+level(void)
+{
+    Float32 v = -1;
+    UInt32 size = sizeof v;
+    AudioObjectGetPropertyData(output(), &volume, 0, NULL, &size, &v);
+    return v;
+}
+
+static BOOL
+muted(void)
+{
+    UInt32 v = 9, size = sizeof v;
+    AudioObjectGetPropertyData(output(), &mute, 0, NULL, &size, &v);
+    return v == 1;
+}
+
+/* An app that says it opens all that the pane has. */
+static void
+opener_app(NSString *name, NSString *apps)
+{
+    NSString *path = make_app(name), *info = [path stringByAppendingPathComponent:@"Contents/Info.plist"];
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithContentsOfFile:info];
+    d[@"CFBundleDocumentTypes"] = @[ @{@"CFBundleTypeRole" : @"Editor", @"LSItemContentTypes" : @[ @"public.html", @"public.plain-text", @"com.adobe.pdf", @"public.png", @"public.jpeg", @"public.mp3", @"public.mpeg-4" ]} ];
+    d[@"CFBundleURLTypes"] = @[ @{@"CFBundleURLName" : @"links", @"CFBundleURLSchemes" : @[ @"http", @"https", @"mailto" ]} ];
+    [d writeToFile:info atomically:YES];
+    [NSFileManager.defaultManager moveItemAtPath:path toPath:[apps stringByAppendingPathComponent:[name stringByAppendingString:@".app"]] error:NULL];
+}
+
+static NSString *
+opens(NSString *what)
+{
+    NSString *s = [what containsString:@"."] ? CFBridgingRelease(LSCopyDefaultRoleHandlerForContentType((__bridge CFStringRef)what, kLSRolesAll))
+                                             : CFBridgingRelease(LSCopyDefaultHandlerForURLScheme((__bridge CFStringRef)what));
+    return s.pathExtension ?: @"nothing";
+}
+
+int
+main(int argc, char **argv)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IONBF, 0);
+        if (argc < 4)
+            return app(); /* (a copy of this, that opens files) */
+        if (argc > 4)
+            folder = @(argv[4]);
+        audio_server_start();
+        server = start_desktop(argv[1]);
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *apps = [home stringByAppendingPathComponent:@"Applications"];
+        [fm createDirectoryAtPath:apps withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString *me = [apps stringByAppendingPathComponent:@"Settings.app"];
+        [fm copyItemAtPath:@(argv[2]) toPath:me error:NULL];
+        opener_app(@"Reader", apps);
+        opener_app(@"Writer", apps);
+        /* (before anything is shown: what the computer the test runs on has for these is its user's) */
+        for (NSString *what in @[ @"http", @"https", @"mailto", @"public.html", @"public.plain-text", @"com.adobe.pdf", @"public.png", @"public.mp3", @"public.mpeg-4" ])
+            if ([what containsString:@"."])
+                LSSetDefaultRoleHandlerForContentType((__bridge CFStringRef)what, kLSRolesAll, CFSTR("org.finch.desktoptest.Reader"));
+            else
+                LSSetDefaultHandlerForURLScheme((__bridge CFStringRef)what, CFSTR("org.finch.desktoptest.Reader"));
+
+        settings = start([me stringByAppendingPathComponent:@"Contents/MacOS/Settings"]);
+        printf("-- appearance: %d\n", pane(@"Appearance"));
+        settle();
+        picture(@"settings-appearance.png");
+        const CFStringRef global = kCFPreferencesAnyApplication, access = CFSTR("com.apple.universalaccess"), keys = CFSTR("com.apple.HIToolbox");
+        hit(523, 91);
+        printf("Night: %d\n", becomes(CFSTR("AppleInterfaceStyle"), global, @"Dark"));
+        settle();
+        picture(@"settings-appearance-night.png");
+        choose(493, 193, "Classic");
+        printf("the Classic style: %d\n", becomes(CFSTR("FinchTheme"), global, @"Classic"));
+        hit(373, 319);
+        printf("less motion: %d\n", becomes(CFSTR("reduceMotion"), access, @"1"));
+        settle();
+        picture(@"settings-appearance-all.png");
+        choose(493, 193, "Fieldwork");
+        printf("Finch's own style is no choice: %d\n", becomes(CFSTR("FinchTheme"), global, @"nothing"));
+        if (!getenv("FINCH_TEST_NIGHT"))
+            hit(420, 91);
+        printf("Day is none either: %d\n", getenv("FINCH_TEST_NIGHT") || becomes(CFSTR("AppleInterfaceStyle"), global, @"nothing"));
+
+        press(19, '2', CMD);
+        printf("-- keyboard: %d\n", pane(@"Keyboard"));
+        settle();
+        hit(391, 182);
+        printf("French is one to choose from: %d\n", until(^BOOL { return enabled(@"French"); }));
+        choose(493, 92, "French");
+        printf("it's in use: %d, with the window server %d\n", becomes(CFSTR("AppleCurrentKeyboardLayoutInputSourceID"), keys, @"com.apple.keylayout.French"),
+               until(^BOOL { FWSInputState st; return FWSGetInputState(&st) && !strcmp(st.key_layout, "com.apple.keylayout.French"); }));
+        picture(@"settings-keyboard.png");
+        /* by the keyboard: from the pop-up button to the layouts, their second */
+        press(48, '\t', 0);
+        settle();
+        picture(@"settings-keyboard-popup.png");
+        press(48, '\t', 0);
+        DOWN;
+        press(49, ' ', 0);
+        settle();
+        picture(@"settings-keyboard-list.png");
+        printf("British, with the keyboard: %d\n", until(^BOOL { return enabled(@"British"); }));
+        hit(391, 182);
+        printf("French goes: %d, and what's left is in use %d\n", until(^BOOL { return !enabled(@"French"); }),
+               until(^BOOL { FWSInputState st; return FWSGetInputState(&st) && strcmp(st.key_layout, "com.apple.keylayout.French"); }));
+
+        press(20, '3', CMD);
+        printf("-- sound: %d\n", pane(@"Sound"));
+        settle();
+        hit(493, 128);
+        printf("the volume at the middle: %d\n", until(^BOOL { return fabs(level() - 0.5) < 0.06; }));
+        hit(373, 159);
+        printf("muted: %d\n", until(^BOOL { return muted(); }));
+        settle();
+        picture(@"settings-sound.png");
+        Float32 quiet = 0.1f;
+        UInt32 off = 0;
+        AudioObjectSetPropertyData(output(), &volume, 0, NULL, sizeof quiet, &quiet);
+        AudioObjectSetPropertyData(output(), &mute, 0, NULL, sizeof off, &off);
+        settle();
+        picture(@"settings-sound-elsewhere.png"); /* (what another program sets shows) */
+        hit(373, 159);
+        printf("after another program let it sound: muted again %d\n", until(^BOOL { return muted(); }));
+
+        press(21, '4', CMD);
+        printf("-- default apps: %d\n", pane(@"Default Apps"));
+        settle();
+        picture(@"settings-apps.png");
+        printf("text: %s, web pages: %s\n", opens(@"public.plain-text").UTF8String, opens(@"http").UTF8String);
+        choose(493, 164, "Writer");
+        until(^BOOL { return [opens(@"public.plain-text") isEqualToString:@"Writer"]; });
+        choose(493, 92, "Writer");
+        until(^BOOL { return [opens(@"https") isEqualToString:@"Writer"]; });
+        printf("text: %s, web pages: %s and %s, their files: %s, mail still: %s\n", opens(@"public.plain-text").UTF8String, opens(@"http").UTF8String,
+               opens(@"https").UTF8String, opens(@"public.html").UTF8String, opens(@"mailto").UTF8String);
+        settle();
+        picture(@"settings-apps-chosen.png");
+
+        press(13, 'w', CMD);
+        int status = -1;
+        waitpid(settings, &status, 0);
+        printf("-- closing its window ends it: %d\n", WIFEXITED(status) && !WEXITSTATUS(status));
+        settings = start([me stringByAppendingPathComponent:@"Contents/MacOS/Settings"]);
+        printf("it opens where it was: %d\n", pane(@"Default Apps"));
+
+        /* the links apps have to macOS's panes */
+        kill(settings, SIGTERM);
+        waitpid(settings, &status, 0);
+        char service[64];
+        snprintf(service, sizeof service, "org.finch.test.appleeventsd.%d", getpid());
+        setenv("FINCH_APPLEEVENTSD", service, 1);
+        char *ae[] = {argv[3], "--service", service, NULL};
+        posix_spawn(&events, argv[3], NULL, NULL, ae, environ);
+        const char *named = service;
+        until(^BOOL {
+            mach_port_t port = MACH_PORT_NULL;
+            return bootstrap_look_up(bootstrap_port, named, &port) == 0;
+        });
+        LSSetDefaultHandlerForURLScheme(CFSTR("x-apple.systempreferences"), CFSTR("org.finch.Settings"));
+        NSURL *link = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.Sound-Settings.extension"];
+        BOOL own = [[NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:link].path containsString:home.lastPathComponent];
+        settings = 0;
+        if (own) /* (never the computer's own) */
+            [NSWorkspace.sharedWorkspace openURL:link];
+        NSRunningApplication *(^running)(void) = ^NSRunningApplication * {
+            return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.Settings"].firstObject;
+        };
+        if (own && until(^BOOL { return running() != nil; }))
+            settings = running().processIdentifier;
+        printf("a link to macOS's Sound: %d\n", settings && pane(@"Sound"));
+        if (settings)
+            [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts"]];
+        printf("and to its Keyboard, while it's open: %d\n", settings && pane(@"Keyboard"));
+        if (settings)
+            kill(settings, SIGTERM);
+        kill(events, SIGTERM);
+        kill(server, SIGTERM);
+        [fm removeItemAtPath:home error:NULL];
+    }
+    return 0;
+}
