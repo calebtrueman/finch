@@ -63,8 +63,8 @@ fills in.
 | **System** | Services, users, login by text or window, locking, keychains, privileges, networking, logs, cron. Tested through restarts on a data disk. | Printing to printers. The system itself is loaded into memory at each boot. |
 | **Frameworks** | 72.1% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
-| **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for every user. | Ordinary sites, not tried on Finch yet; WebGL, WebRTC. |
-| **Desktop** | Login window, launcher, menus, the Rail, a file manager, window placement, Day and Night. | Resizing windows with the mouse, Settings, saved workbenches, icons. |
+| **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for every user. With the same build, Wikipedia works on the Mac. | Ordinary sites on Finch itself, not tried yet; WebGL, WebRTC. |
+| **Desktop** | Login window, launcher, menus, the Rail, a file manager, the first of Settings, window placement and resizing, Day and Night. | The rest of Settings, saved workbenches, icons. |
 | **Hardware** | Nothing on the real machine yet. | All of it. |
 
 ## What's being done
@@ -84,29 +84,35 @@ single apps.
   - [x] The rest of HIToolbox's 64-bit API; eight keyboard layouts
   - [ ] CoreImage's missing filters (most are in)
   - [x] Perspective and transitions in layers another process shows
-  - [ ] Calls that are there and do nothing yet, by what a user notices: resizing a window with the
-        mouse, an app's own cursors, tooltips, windows that mustn't be captured, moving or hiding the
-        window's buttons, subtitles, hiding and activating other apps, badges, spelling, focus rings
+  - [x] Resizing windows with the mouse, an app's own cursors, tooltips, windows that mustn't be
+        captured, the title bar's buttons, subtitle and accessories
+  - [ ] Calls that are there and do nothing yet, by what a user notices: hiding and activating other
+        apps, badges, spelling, focus rings
   - [ ] Accessibility between apps, for window managers and screen readers
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
   - [x] The sizes of controls, pinned list headers
   - [x] SwiftData's models, history and migrations; Core Data's conflicts and checks
-  - [ ] Swift Charts
+  - [x] Swift Charts; SwiftData in SwiftUI and beside Core Data
+  - [ ] EventKit
 - **Graphics**
   - [x] Metal's software device: compute, drawing, shaders from source
-  - [x] Metal's first GPU family, Common1, but for its file queues; indirect command buffers
-  - [x] Tessellation, and all else of Common2 and Common3 but Metal Performance Shaders
-  - [ ] Metal Performance Shaders; then Mac2, which browsers need for WebGL and WebGPU
+  - [x] Metal's first GPU family, Common1; indirect command buffers
+  - [x] Tessellation, and all else of Common2 and Common3; dynamic libraries
+  - [x] Metal Performance Shaders' filters, matrices and arrays
+  - [ ] The rest of Mac2: function pointers, mesh shaders, ray tracing; then MPS's neural networks
   - [ ] Metal fast enough to be on by default
   - [x] SpriteKit with physics, particles and tile maps
   - [x] SpriteKit's scene files and packed atlases
-  - [ ] SpriteKit's shaders, lights, sound and video; SceneKit
+  - [x] SceneKit's scenes, files, actions, animations and constraints
+  - [ ] SceneKit's drawing and physics; SpriteKit's shaders, lights, sound and video
 - **Media**
   - [x] Playing, editing, exporting and recording; an audio server
   - [x] Writing WAVE, AIFF and CAF from AVFoundation; fragmented MP4
   - [x] Ogg files, tags in sound files and movies, media over HTTP, timed metadata
-  - [ ] Closed captions, content keys, asset downloads
+  - [x] Closed captions, WebVTT and iTunes text; VP8, VP9 and AV1; films given in pieces
+  - [x] Playing told of in metric events and access logs
+  - [ ] Content keys, asset downloads, HTTP Live Streaming
 - **Network**
   - [x] TCP to QUIC, HTTP/3, proxies and relays
   - [ ] QUIC migration and early data
@@ -135,8 +141,9 @@ single apps.
 - [x] Every control, the Rail, the Instrument Bar, window zones
 - [x] First account, login, lock, log out, restart and shut down
 - [x] A file manager, Files
-- [ ] In Files: tags, tabs, searching inside files, ejecting volumes
-- [ ] Settings
+- [x] In Files: tags, tabs, searching inside files, ejecting volumes
+- [x] Settings for the look, the keyboard, sound and default apps
+- [ ] Settings for the network, accounts and displays
 - [ ] Workbenches that are named and kept, in text files
 - [ ] Finch's own icons; the mascot in first use and empty states
 

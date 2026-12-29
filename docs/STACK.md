@@ -25,7 +25,7 @@ flowchart TB
     subgraph L6["Apps"]
         direction TB
         macapps["Mac apps,<br/>unmodified"]:::app
-        shell["Fieldwork desktop:<br/>login window, the Rail,<br/>the Instrument Bar, Files"]:::finch
+        shell["Fieldwork desktop:<br/>login window, the Rail,<br/>the Instrument Bar,<br/>Files, Settings"]:::finch
     end
     subgraph L5["App frameworks"]
         direction TB
@@ -278,7 +278,8 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Apple's apps: Calculator, TextEdit, Stickies, Terminal, Grapher, Script Editor, Console and more | macOS, for testing | Run sandboxed in the VM on Finch's frameworks ([which ones](APPS.md)) |
 | Window server (finch-windowserver, SkyLight) | Finch, Skia | Windows over shared memory, two frames each so none is torn; pointer, input, window capture; passes layers and surfaces between processes ([design](design/WINDOWSERVER.md)) |
 | Login window (LoginWindow) | Finch | First account, login, lock, log out, restart, shut down ([design](design/FIELDWORK.md#logging-in)) |
-| Files | Finch | The file manager: lists, icons, copying with progress, the Trash, search, Quick Look ([design](design/FIELDWORK.md)) |
+| Files | Finch | The file manager: lists, icons, tabs, tags, copying with progress, a Trash on each volume, ejecting, search by name and by what is in files, Quick Look ([design](design/FIELDWORK.md)) |
+| Settings | Finch | Appearance, keyboard, sound and default apps so far ([design](design/FIELDWORK.md)) |
 | The Rail, the Instrument Bar (InstrumentBar) | Finch | Running and pinned apps, workbenches; launcher, menus, network, battery, clock ([design](design/FIELDWORK.md)) |
 
 ### Interface and drawing
@@ -287,11 +288,13 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 |---|---|---|
 | AppKit, UIFoundation, Cocoa, ApplicationServices, SystemAdministration, IconServices | Finch | Windows, controls, text, nibs and storyboards, Auto Layout, bindings, panels, drag and drop; Fieldwork and Classic themes ([design](design/APPKIT.md)) |
 | SwiftUI, SwiftUICore, DeveloperToolsSupport, CoreTransferable, TipKit | OpenSwiftUI, Finch | Windows, forms, lists, tables, navigation, menus, documents, text; AppKit views in SwiftUI and the other way round ([design](design/SWIFTUI.md)) |
+| Charts | Finch | Swift Charts, drawn on SwiftUI's canvas ([design](design/CHARTS.md)) |
 | Combine | OpenCombine, Finch | [design](design/COMBINE.md) |
 | CoreGraphics, CoreText, ImageIO, ColorSync, ATS | Finch, Skia, FreeType, HarfBuzz, dav1d | Drawing, PDF, fonts, image formats, colour profiles, HDR ([design](design/COREGRAPHICS.md)) |
 | QuartzCore | Finch | Layers, perspective, transitions, animation, and layers shown in another process ([design](design/QUARTZCORE.md)) |
 | CoreImage, Quartz, ImageKit, QuartzFilters, CoreUI | Finch | Filters on the CPU, image views, browser, slide show and picture taker, asset catalogs ([design](design/ASSETS.md)) |
-| Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
+| Metal, MetalKit | Finch, Mesa's texture decoders and tessellator, Clang 20 | A software device: computes, draws, tessellates, runs indirect command buffers, compiles shaders from source, has dynamic libraries. Apps get it only on request, as it's slow ([design](design/METAL.md)) |
+| MetalPerformanceShaders | Finch | Image filters, matrices and arrays on the software device; no neural networks or ray tracing ([design](design/METAL.md)) |
 | OpenGL | Finch, Mesa 25, LLVM 20 | OpenGL 4.5 in software ([design](design/OPENGL.md)) |
 | SpriteKit | Finch, Box2D | Scenes, actions, physics, particles, tile maps, scene files, atlases (through CoreUI), warps, the Swift overlay; no shaders or lights yet ([design](design/SPRITEKIT.md)) |
 | SceneKit | Finch | 3D scenes as objects: nodes, geometry, text, materials, lights, cameras, `.scn` and COLLADA files, and actions, animations, constraints and sounds on a renderer's clock; nothing is drawn or simulated yet ([design](design/SCENEKIT.md)) |
@@ -304,7 +307,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 |---|---|---|
 | AVFoundation, AVFAudio, AVKit, _AVKit_SwiftUI, MediaPlayer | Finch | Playback, editing, reading, writing and export of movies and sound ([design](design/MEDIA.md)) |
 | CoreMedia, CoreVideo, IOSurface | Finch | Samples, clocks, pixel buffers, surfaces shared between processes |
-| VideoToolbox, MediaToolbox | Finch, OpenH264, libvpx, dav1d | Audio taps; H.264, VP9 and AV1; HEVC with the optional module |
+| VideoToolbox, MediaToolbox | Finch, OpenH264, libvpx, dav1d | Audio taps; H.264, VP8, VP9 and AV1; HEVC with the optional module |
 | AudioToolbox, AudioUnit, CoreAudio, CoreMIDI | Finch, FLAC, Opus, Vorbis, Apple Lossless, minimp3, vo-aacenc, libxaac's tables | Files, conversion, effects, queues; programs play through the audio server |
 | ScreenCaptureKit, screencapture | Finch | Streams, screenshots and recordings, with sound |
 | HEVC module (libfinch_hevc) | libhevc | HEIC and HEVC; built only with `FINCH_HEVC=1` |
@@ -318,7 +321,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | JavaScriptCore | Apple's source, same tag | All its compilers, and WebAssembly |
 | Accelerate | Finch, LAPACK from OpenBLAS | vDSP, vMisc, vImage, BLAS, LAPACK, sparse solvers, BNNS without its model compiler ([design](design/ACCELERATE.md)) |
 | CoreML, Vision | Finch, coremltools' format | Runs models on the CPU; image requests that need no model of Apple's ([CoreML](design/COREML.md), [Vision](design/VISION.md)) |
-| Core Data (CoreData), SwiftData | Finch, SQLite | Stores, history, migration, fetching ([Core Data](design/COREDATA.md), [SwiftData](design/SWIFTDATA.md)) |
+| Core Data (CoreData), SwiftData, _SwiftData_SwiftUI, _SwiftData_CoreData | Finch, SQLite | Stores, history, migration, fetching ([Core Data](design/COREDATA.md), [SwiftData](design/SWIFTDATA.md)) |
 
 ### System frameworks
 
@@ -330,11 +333,12 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | Network, NetworkExtension, CFNetwork | Finch | TCP, UDP, TLS, QUIC, WebSocket, Bonjour, proxies, relays; VPN settings, but nothing carries a VPN ([design](design/NETWORK.md)) |
 | SystemConfiguration, CoreWLAN, OpenDirectory, ServiceManagement | Finch | Network settings, accounts, login items |
 | AuthenticationServices, LocalAuthentication, LocalAuthenticationEmbeddedUI, Accounts | Finch | Answer as a Mac without Touch ID or online accounts |
-| CoreServices, UniformTypeIdentifiers, Carbon, PrintCore, OpenScripting, OSAKit | Finch | Finding and opening apps, file types, Apple events, AppleScript, HITheme (drawn with AppKit's cells), printing to PDF ([design](design/CORESERVICES.md)) |
+| CoreServices (with SearchKit and DictionaryServices), UniformTypeIdentifiers, Carbon, PrintCore, OpenScripting, OSAKit | Finch | Finding and opening apps, file types, Apple events, AppleScript, HITheme (drawn with AppKit's cells), printing to PDF ([design](design/CORESERVICES.md)) |
 | AppIntents, _AppIntents_AppKit, _AppIntents_SwiftUI, Intents, RelevanceKit, ExtensionFoundation, WidgetKit | Finch | Apps describe and run their own actions; an app can be an extension, not host one ([design](design/APPINTENTS.md)) |
 | DataDetection, DataDetectorsCore | Finch | Links, dates, addresses, phone numbers, money, flights and parcels in text |
 | Contacts, ContactsUI, CoreSpotlight, LinkPresentation, CloudKit, StoreKit, GameKit ([design](design/GAMEKIT.md)), UserNotifications, CoreLocation, SafariServices | Finch | Local data where there is any; otherwise as a Mac without the service ([design](design/CONTACTS-SEARCH-LINKS.md)) |
 | _StoreKit_SwiftUI | Finch | The store's SwiftUI views; there is no store, so nothing is bought and the views say so ([design](design/STOREKIT.md)) |
+| SpeechSynthesis | Finch | The Speech Synthesis Manager, which says that there is no voice ([design](design/CORESERVICES.md)) |
 | MetricKit | Finch | Payloads and their archives; nothing is measured yet, so apps hear nothing ([design](design/SMALL-FRAMEWORKS.md)) |
 | CoreBluetooth, IOBluetooth, IOBluetoothUI, GameController, ForceFeedback, DiskArbitration | Finch | Answer as a Mac without the devices; disks mount |
 | IOKit, IOHIDLib | Apple's source | |
@@ -362,6 +366,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | logd, firehose, syslog | Finch; Apple's source | The system log ([design](design/LOGD.md)) |
 | securityd, trustd, authd, securityagent, security-tool | Finch | Keychains, certificates judged for sandboxed processes, privileges and their dialogs |
 | dirhelper | Finch | Makes each user's own folders for temporary files and caches; doesn't clear old files yet |
+| fseventsd | Finch | Tells programs what changed in folders, at any depth, and keeps the history ([design](design/SERVICES.md)) |
 | audiod | Finch | The audio server; its one output needs no hardware ([design](design/AUDIO.md)) |
 | pboard, pbcopy, distnoted, appleeventsd, openandsavepanel, usernotificationcenter | Finch | Pasteboard, notifications, Apple events, file panels, alerts |
 | update, finch-setup, data-volume, provenance | Finch | Signed updates, the first user, the data disk, the record of sources ([design](design/RELEASE.md)) |
