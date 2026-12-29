@@ -1,0 +1,10 @@
+version 1: described at 22050 Hz, status 1, the right length 1
+  channel 0, 200 to 10000 Hz: there 1, as strong 1
+  channel 0, 12000 to 15000 Hz: there 1, as strong 1
+  channel 1, 200 to 10000 Hz: there 1, as strong 1
+  channel 1, 12000 to 15000 Hz: there 1, as strong 1
+version 2: described at 22050 Hz, status 1, the right length 1
+  channel 0, 200 to 10000 Hz: there 1, as strong 1
+  channel 0, 12000 to 15000 Hz: there 1, as strong 1
+  channel 1, 200 to 10000 Hz: there 1, as strong 1
+  channel 1, 12000 to 15000 Hz: there 1, as strong 1

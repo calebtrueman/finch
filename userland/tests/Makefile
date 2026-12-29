@@ -2275,6 +2275,11 @@ $(OUT)/finch-avwriter-sound-test: avwriter-sound-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
 
+all: $(OUT)/finch-avaudio-renderer-he-test
+$(OUT)/finch-avaudio-renderer-he-test: avaudio-renderer-he-test.m audiocodec-he.h audioserver.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-function -o $@ $< -framework AVFoundation -framework CoreAudio -framework CoreMedia -framework Foundation
+
 all: $(OUT)/finch-avvideo-renderer-test
 $(OUT)/finch-avvideo-renderer-test: avvideo-renderer-test.m audioserver.h
 	@mkdir -p $(OUT)

@@ -6,6 +6,7 @@
  * audio device enqueueing fails with AVErrorDeviceNotConnected.
  */
 #import "AVFInternal.h"
+#import "AVFTimeline.h"
 #import "AVFPlayerSound.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFoundation/AVQueuedSampleBufferRendering.h>
@@ -156,7 +157,7 @@ host_now(void)
 /* Puts a sample buffer's data in the queue, without its first frames, at its own time. */
 - (void)_queueSample:(CMSampleBufferRef)s trim:(UInt32)trim
 {
-    const AudioStreamBasicDescription *f = CMAudioFormatDescriptionGetStreamBasicDescription(_queueFormat);
+    const AudioStreamBasicDescription *f = AVFFullestFormat(_queueFormat);
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(s);
     size_t bytes = block ? CMBlockBufferGetDataLength(block) : 0, size = 0;
     const AudioStreamPacketDescription *packets = NULL;
@@ -196,7 +197,7 @@ host_now(void)
 {
     CMSampleBufferRef first = (__bridge CMSampleBufferRef)samples.firstObject;
     CMFormatDescriptionRef description = CMSampleBufferGetFormatDescription(first);
-    const AudioStreamBasicDescription *f = description ? CMAudioFormatDescriptionGetStreamBasicDescription(description) : NULL;
+    const AudioStreamBasicDescription *f = description ? AVFFullestFormat(description) : NULL; /* (High Efficiency AAC describes its core) */
     /* (from where the time will be when it can be heard) */
     double from = time + 0.03 * rate, starts = start_of(first);
     if (from < starts)
