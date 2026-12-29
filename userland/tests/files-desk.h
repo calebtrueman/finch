@@ -102,6 +102,16 @@ text_of(NSString *path)
     return [NSString stringWithContentsOfFile:at(path) encoding:NSUTF8StringEncoding error:NULL] ?: @"(none)";
 }
 
+/* What the screen shows below the bar, whose clock goes on. */
+static NSData *
+screen(void)
+{
+    CGImageRef im = FWSCopyScreenImage();
+    NSData *d = im ? CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(im))) : nil;
+    CGImageRelease(im);
+    return [d subdataWithRange:NSMakeRange(d.length / 20, d.length - d.length / 20)];
+}
+
 /* Until the picture on the screen has stayed as it is for a while. */
 static void
 settle(void)
@@ -109,9 +119,7 @@ settle(void)
     NSData *last = nil;
     for (int i = 0, same = 0; i < 80 && same < 5; i++) {
         usleep(100000);
-        CGImageRef im = FWSCopyScreenImage();
-        NSData *now = im ? CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(im))) : nil;
-        CGImageRelease(im);
+        NSData *now = screen();
         same = [now isEqual:last] ? same + 1 : 0;
         last = now;
     }

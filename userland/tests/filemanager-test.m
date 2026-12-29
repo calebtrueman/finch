@@ -205,8 +205,10 @@ main(int argc, char **argv)
         settle();
         RETURN;
         settle();
+        NSData *without = screen();
         write_file(@"Drawings/deep/later two.txt", @"2");
-        usleep(3500000);
+        until(^BOOL { return ![screen() isEqual:without]; }); /* (it shows) */
+        settle();
         press(0, 'a', CMD);
         press(2, 'd', CMD);
         printf("one that comes later is found as well: %d %d\n", comes(@"Letters/later one copy.txt"), comes(@"Drawings/deep/later two copy.txt"));
