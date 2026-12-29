@@ -9,8 +9,33 @@
  * and make the CF formatter again when the style or locale changes.
  */
 #import <Foundation/Foundation.h>
+#include <pthread.h>
 
 #include "Foundation_Finch.h"
+
+/* Threads may share a formatter (as on macOS): each has a lock, held while its CF formatter is made, used or
+   dropped. Recursive, as one method asks another. */
+static void
+lock_init(pthread_mutex_t *m)
+{
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(m, &a);
+    pthread_mutexattr_destroy(&a);
+}
+static pthread_mutex_t *
+lock_take(pthread_mutex_t *m)
+{
+    pthread_mutex_lock(m);
+    return m;
+}
+static void
+lock_leave(pthread_mutex_t **m)
+{
+    pthread_mutex_unlock(*m);
+}
+#define HOLD(object) pthread_mutex_t *held __attribute__((cleanup(lock_leave), unused)) = lock_take(&(object)->_lock)
 
 @implementation NSFormatter
 /* (Apple's words for it) */
@@ -42,6 +67,7 @@
 
 @implementation NSDateFormatter {
     CFDateFormatterRef _f;
+    pthread_mutex_t _lock;
     NSLocale *_locale;
     NSTimeZone *_timeZone;
     NSCalendar *_calendar;
@@ -56,13 +82,17 @@
 
 - (instancetype)init
 {
-    if ((self = [super init])) _properties = [[NSMutableDictionary alloc] init];
+    if ((self = [super init])) {
+        lock_init(&_lock);
+        _properties = [[NSMutableDictionary alloc] init];
+    }
     return self;
 }
 
 - (void)dealloc
 {
     if (_f) CFRelease(_f);
+    pthread_mutex_destroy(&_lock);
     [_locale release];
     [_timeZone release];
     [_calendar release];
@@ -74,6 +104,7 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
+    HOLD(self);
     NSDateFormatter *c = [[NSDateFormatter alloc] init];
     c->_locale = [_locale retain];
     c->_timeZone = [_timeZone retain];
@@ -91,12 +122,14 @@
 
 - (void)_finchInvalidate
 {
+    HOLD(self);
     if (_f) CFRelease(_f);
     _f = NULL;
 }
 
 - (CFDateFormatterRef)_finchFormatter
 {
+    HOLD(self);
     if (_f) return _f;
     CFLocaleRef l = (CFLocaleRef)(_locale ? [_locale retain] : [[NSLocale currentLocale] retain]);
     _f = CFDateFormatterCreate(NULL, l, (CFDateFormatterStyle)_dateStyle, (CFDateFormatterStyle)_timeStyle);
@@ -126,6 +159,7 @@
 
 - (NSString *)stringFromDate:(NSDate *)date
 {
+    HOLD(self);
     if (!date) return nil;
     if (_calendarFormat) return [date descriptionWithCalendarFormat:_format timeZone:[NSTimeZone systemTimeZone] locale:nil];
     return [(id)CFDateFormatterCreateStringWithDate(NULL, [self _finchFormatter], (CFDateRef)date) autorelease];
@@ -133,6 +167,7 @@
 
 - (NSDate *)dateFromString:(NSString *)string
 {
+    HOLD(self);
     if (!string) return nil;
     if (_calendarFormat) {
         NSDate *date = [NSCalendarDate dateWithString:string calendarFormat:_format];
@@ -160,6 +195,7 @@
 
 - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string range:(inout NSRange *)rangep error:(out NSError **)error
 {
+    HOLD(self);
     if (!rangep) {
         NSDate *date = [self dateFromString:string];
         if (obj) *obj = date;
@@ -198,11 +234,12 @@
 
 - (NSString *)dateFormat
 {
-    if (_format) return _format;
-    return (NSString *)CFDateFormatterGetFormat([self _finchFormatter]);
+    HOLD(self);
+    return [[(_format ? _format : (NSString *)CFDateFormatterGetFormat([self _finchFormatter])) retain] autorelease];
 }
 - (void)setDateFormat:(NSString *)fmt
 {
+    HOLD(self);
     NSString *o = _format;
     _format = [fmt copy];
     [o release];
@@ -212,6 +249,7 @@
 - (NSDateFormatterStyle)dateStyle { return _dateStyle; }
 - (void)setDateStyle:(NSDateFormatterStyle)s
 {
+    HOLD(self);
     _dateStyle = s;
     [_format release];
     _format = nil;
@@ -220,50 +258,54 @@
 - (NSDateFormatterStyle)timeStyle { return _timeStyle; }
 - (void)setTimeStyle:(NSDateFormatterStyle)s
 {
+    HOLD(self);
     _timeStyle = s;
     [_format release];
     _format = nil;
     [self _finchInvalidate];
 }
 
-- (NSLocale *)locale { return _locale ? _locale : [NSLocale currentLocale]; }
+- (NSLocale *)locale { HOLD(self); return _locale ? [[_locale retain] autorelease] : [NSLocale currentLocale]; }
 - (void)setLocale:(NSLocale *)l
 {
+    HOLD(self);
     NSLocale *o = _locale;
     _locale = [l retain];
     [o release];
     [self _finchInvalidate];
 }
-- (NSTimeZone *)timeZone { return _timeZone ? _timeZone : [NSTimeZone defaultTimeZone]; }
+- (NSTimeZone *)timeZone { HOLD(self); return _timeZone ? [[_timeZone retain] autorelease] : [NSTimeZone defaultTimeZone]; }
 - (void)setTimeZone:(NSTimeZone *)tz
 {
+    HOLD(self);
     NSTimeZone *o = _timeZone;
     _timeZone = [tz retain];
     [o release];
     [self _finchInvalidate];
 }
-- (NSCalendar *)calendar { return _calendar ? _calendar : [(id)CFDateFormatterCopyProperty([self _finchFormatter], kCFDateFormatterCalendar) autorelease]; }
+- (NSCalendar *)calendar { HOLD(self); return _calendar ? [[_calendar retain] autorelease] : [(id)CFDateFormatterCopyProperty([self _finchFormatter], kCFDateFormatterCalendar) autorelease]; }
 - (void)setCalendar:(NSCalendar *)c
 {
+    HOLD(self);
     NSCalendar *o = _calendar;
     _calendar = [c copy];
     [o release];
     [self _finchInvalidate];
 }
 - (BOOL)isLenient { return _lenient; }
-- (void)setLenient:(BOOL)b { _lenient = b; [self _finchInvalidate]; }
+- (void)setLenient:(BOOL)b { HOLD(self); _lenient = b; [self _finchInvalidate]; }
 - (BOOL)doesRelativeDateFormatting { return _relative; }
 - (void)setDoesRelativeDateFormatting:(BOOL)b { _relative = b; }
 - (BOOL)generatesCalendarDates { return NO; }
 - (void)setGeneratesCalendarDates:(BOOL)b { }
 - (NSDate *)defaultDate { return _defaultDate; }
 - (void)setDefaultDate:(NSDate *)d { NSDate *o = _defaultDate; _defaultDate = [d retain]; [o release]; }
-- (NSDate *)twoDigitStartDate { return [(id)CFDateFormatterCopyProperty([self _finchFormatter], kCFDateFormatterTwoDigitStartDate) autorelease]; }
-- (void)setTwoDigitStartDate:(NSDate *)d { [_properties setObject:d forKey:(id)kCFDateFormatterTwoDigitStartDate]; [self _finchInvalidate]; }
+- (NSDate *)twoDigitStartDate { HOLD(self); return [(id)CFDateFormatterCopyProperty([self _finchFormatter], kCFDateFormatterTwoDigitStartDate) autorelease]; }
+- (void)setTwoDigitStartDate:(NSDate *)d { HOLD(self); [_properties setObject:d forKey:(id)kCFDateFormatterTwoDigitStartDate]; [self _finchInvalidate]; }
 
 #define PROPERTY(get, Set, key) \
-    - (id)get { return [(id)CFDateFormatterCopyProperty([self _finchFormatter], key) autorelease]; } \
-    - (void)set##Set:(id)v { if (v) [_properties setObject:v forKey:(id)key]; else [_properties removeObjectForKey:(id)key]; [self _finchInvalidate]; }
+    - (id)get { HOLD(self); return [(id)CFDateFormatterCopyProperty([self _finchFormatter], key) autorelease]; } \
+    - (void)set##Set:(id)v { HOLD(self); if (v) [_properties setObject:v forKey:(id)key]; else [_properties removeObjectForKey:(id)key]; [self _finchInvalidate]; }
 PROPERTY(eraSymbols, EraSymbols, kCFDateFormatterEraSymbols)
 PROPERTY(longEraSymbols, LongEraSymbols, kCFDateFormatterLongEraSymbols)
 PROPERTY(monthSymbols, MonthSymbols, kCFDateFormatterMonthSymbols)
@@ -293,6 +335,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 @implementation NSNumberFormatter {
     CFNumberFormatterRef _f;
+    pthread_mutex_t _lock;
     NSLocale *_locale;
     NSNumberFormatterStyle _style;
     NSString *_positiveFormat, *_negativeFormat;
@@ -306,6 +349,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 - (instancetype)init
 {
     if ((self = [super init])) {
+        lock_init(&_lock);
         _properties = [[NSMutableDictionary alloc] init];
         _allowsFloats = YES;
         _nilSymbol = @"";
@@ -318,6 +362,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 - (void)dealloc
 {
     if (_f) CFRelease(_f);
+    pthread_mutex_destroy(&_lock);
     [_locale release];
     [_positiveFormat release];
     [_negativeFormat release];
@@ -339,6 +384,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 - (id)copyWithZone:(NSZone *)zone
 {
+    HOLD(self);
     NSNumberFormatter *c = [[NSNumberFormatter alloc] init];
     c->_locale = [_locale retain];
     c->_style = _style;
@@ -366,12 +412,14 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 - (void)_finchInvalidate
 {
+    HOLD(self);
     if (_f) CFRelease(_f);
     _f = NULL;
 }
 
 - (CFNumberFormatterRef)_finchFormatter
 {
+    HOLD(self);
     if (_f) return _f;
     CFLocaleRef l = (CFLocaleRef)(_locale ? [_locale retain] : [[NSLocale currentLocale] retain]);
     _f = CFNumberFormatterCreate(NULL, l, (CFNumberFormatterStyle)_style);
@@ -387,6 +435,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 - (NSString *)stringFromNumber:(NSNumber *)number
 {
+    HOLD(self);
     if (!number) return nil;
     double v = [number doubleValue];
     if (isinf(v) && (v > 0 ? _positiveInfinitySymbol : _negativeInfinitySymbol)) return v > 0 ? _positiveInfinitySymbol : _negativeInfinitySymbol;
@@ -395,6 +444,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
 
 - (NSNumber *)numberFromString:(NSString *)string
 {
+    HOLD(self);
     if (!string) return nil;
     CFRange r = CFRangeMake(0, CFStringGetLength((CFStringRef)string));
     CFNumberRef n = CFNumberFormatterCreateNumberFromString(NULL, [self _finchFormatter], (CFStringRef)string, &r,
@@ -419,6 +469,7 @@ PROPERTY(gregorianStartDate, GregorianStartDate, kCFDateFormatterGregorianStartD
    number, without an error. */
 - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string range:(inout NSRange *)rangep error:(out NSError **)error
 {
+    HOLD(self);
     CFRange r = rangep ? CFRangeMake((CFIndex)rangep->location, (CFIndex)rangep->length) : CFRangeMake(0, (CFIndex)[string length]);
     if (![string length]) {
         if (obj) *obj = nil;
@@ -526,6 +577,7 @@ first_attributes(NSAttributedString *s)
 - (NSNumberFormatterStyle)numberStyle { return _style; }
 - (void)setNumberStyle:(NSNumberFormatterStyle)s
 {
+    HOLD(self);
     _style = s;
     [_positiveFormat release];
     [_negativeFormat release];
@@ -533,9 +585,10 @@ first_attributes(NSAttributedString *s)
     [_properties removeAllObjects];
     [self _finchInvalidate];
 }
-- (NSLocale *)locale { return _locale ? _locale : [NSLocale currentLocale]; }
+- (NSLocale *)locale { HOLD(self); return _locale ? [[_locale retain] autorelease] : [NSLocale currentLocale]; }
 - (void)setLocale:(NSLocale *)l
 {
+    HOLD(self);
     NSLocale *o = _locale;
     _locale = [l retain];
     [o release];
@@ -544,25 +597,28 @@ first_attributes(NSAttributedString *s)
 
 - (NSString *)positiveFormat
 {
+    HOLD(self);
     if (_positiveFormat) return _positiveFormat;
-    NSString *f = (NSString *)CFNumberFormatterGetFormat([self _finchFormatter]);
+    NSString *f = [[(NSString *)CFNumberFormatterGetFormat([self _finchFormatter]) retain] autorelease];
     NSRange semi = [f rangeOfString:@";"];
     return semi.location == NSNotFound ? f : [f substringToIndex:semi.location];
 }
-- (void)setPositiveFormat:(NSString *)f { NSString *o = _positiveFormat; _positiveFormat = [f copy]; [o release]; [self _finchInvalidate]; }
+- (void)setPositiveFormat:(NSString *)f { HOLD(self); NSString *o = _positiveFormat; _positiveFormat = [f copy]; [o release]; [self _finchInvalidate]; }
 - (NSString *)negativeFormat
 {
+    HOLD(self);
     if (_negativeFormat) return _negativeFormat;
-    NSString *f = (NSString *)CFNumberFormatterGetFormat([self _finchFormatter]);
+    NSString *f = [[(NSString *)CFNumberFormatterGetFormat([self _finchFormatter]) retain] autorelease];
     NSRange semi = [f rangeOfString:@";"];
     return semi.location == NSNotFound ? [@"-" stringByAppendingString:f] : [f substringFromIndex:semi.location + 1];
 }
-- (void)setNegativeFormat:(NSString *)f { NSString *o = _negativeFormat; _negativeFormat = [f copy]; [o release]; [self _finchInvalidate]; }
+- (void)setNegativeFormat:(NSString *)f { HOLD(self); NSString *o = _negativeFormat; _negativeFormat = [f copy]; [o release]; [self _finchInvalidate]; }
 
 /* The old combined format: positive;zero;negative (the zero part as zero formats; the
    negative part as written, or as the pattern's own when none was) */
 - (NSString *)format
 {
+    HOLD(self);
     NSString *neg = _negativeFormat;
     if (!neg) {
         NSString *f = (NSString *)CFNumberFormatterGetFormat([self _finchFormatter]);
@@ -585,12 +641,14 @@ first_attributes(NSAttributedString *s)
 static id
 get(NSNumberFormatter *self, CFStringRef key)
 {
+    HOLD(self);
     return [(id)CFNumberFormatterCopyProperty([self _finchFormatter], key) autorelease];
 }
 
 static void
 set(NSNumberFormatter *self, NSMutableDictionary *props, CFStringRef key, id value)
 {
+    HOLD(self);
     if (value) [props setObject:value forKey:(id)key];
     else [props removeObjectForKey:(id)key];
     [self _finchInvalidate];

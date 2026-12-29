@@ -2808,6 +2808,10 @@ $(OUT)/finch-appkit-small3-test: appkit-small3-test.m
 $(OUT)/finch-urlcache-test: urlcache-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
+all: $(OUT)/finch-shared-objects-test
+$(OUT)/finch-shared-objects-test: shared-objects-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
 $(OUT)/finch-formatters2-test: formatters2-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
