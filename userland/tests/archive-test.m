@@ -403,6 +403,25 @@ main(int argc, char **argv)
         [own encodeObject:@"x" forKey:@"root"];
         printf("archiver: %s\n", [[NSPropertyListSerialization propertyListWithData:own.encodedData options:0 format:NULL error:NULL][@"$archiver"] UTF8String]);
         printf("xml: %d\n", [[[NSString alloc] initWithData:ar.encodedData encoding:NSUTF8StringEncoding] hasPrefix:@"<?xml"]);
+
+        /* What the classes say they can do, and that they can */
+        NSDateComponents *parts = [NSDateComponents new];
+        parts.year = 2001;
+        for (id o in @[ [NSDate dateWithTimeIntervalSinceReferenceDate:820622525.123456717], [NSData dataWithBytes:"abc" length:3], [NSMutableData dataWithLength:2], @[ @1 ], [@[ @2 ] mutableCopy],
+                        @{@"k" : @3}, [@{@"k" : @4} mutableCopy], [NSSet setWithObject:@5], [NSMutableSet setWithObject:@6], [NSOrderedSet orderedSetWithObjects:@8, @7, nil],
+                        [NSMutableOrderedSet orderedSetWithObjects:@9, @8, nil], [NSURL URLWithString:@"http://h/p"], NSNull.null, [NSLocale localeWithLocaleIdentifier:@"de_DE"],
+                        [NSTimeZone timeZoneWithName:@"Europe/Berlin"], [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian], parts,
+                        [NSException exceptionWithName:@"n" reason:@"r" userInfo:nil], @"s", [@"m" mutableCopy], @1.5, [NSValue valueWithRange:NSMakeRange(1, 2)], [NSUUID UUID],
+                        [NSIndexSet indexSetWithIndex:3], [NSIndexPath indexPathWithIndex:4], [NSCharacterSet decimalDigitCharacterSet], [NSError errorWithDomain:@"d" code:1 userInfo:nil] ]) {
+            Class c = [o classForCoder];
+            NSError *e = nil;
+            NSData *d = [NSKeyedArchiver archivedDataWithRootObject:o requiringSecureCoding:YES error:&e];
+            id back = d ? [NSKeyedUnarchiver unarchivedObjectOfClass:c fromData:d error:&e] : nil;
+            BOOL same = [o isKindOfClass:NSException.class] ? [[back name] isEqual:[o name]] : [back isEqual:o];
+            printf("%s: copies %d, mutably %d, codes %d, securely %d; an instance %d; copied %d, back %d\n", NSStringFromClass(c).UTF8String, [c conformsToProtocol:@protocol(NSCopying)],
+                   [c conformsToProtocol:@protocol(NSMutableCopying)], [c conformsToProtocol:@protocol(NSCoding)], [c conformsToProtocol:@protocol(NSSecureCoding)],
+                   [o conformsToProtocol:@protocol(NSSecureCoding)], [[o copy] isEqual:o], same);
+        }
     }
     return 0;
 }

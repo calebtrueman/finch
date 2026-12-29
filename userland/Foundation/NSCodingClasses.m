@@ -825,3 +825,27 @@ read_leb128(const uint8_t **p, const uint8_t *end, NSUInteger *out)
 }
 
 @end
+
+/* MARK: - What these classes say of themselves */
+
+/*
+ * CoreFoundation makes the classes, without the protocols the headers give them: conformsToProtocol: is right only when a
+ * category adopts them. (Subclasses take after them.)
+ */
+#define SAYS(CLASS, ...) \
+    @interface CLASS (FinchConforms) <__VA_ARGS__> @end \
+    @implementation CLASS (FinchConforms) @end
+
+SAYS(NSDate, NSCopying, NSSecureCoding)
+SAYS(NSData, NSCopying, NSMutableCopying, NSSecureCoding)
+SAYS(NSArray, NSCopying, NSMutableCopying, NSSecureCoding)
+SAYS(NSDictionary, NSCopying, NSMutableCopying, NSSecureCoding)
+SAYS(NSSet, NSCopying, NSMutableCopying, NSSecureCoding)
+SAYS(NSOrderedSet, NSCopying, NSMutableCopying, NSSecureCoding)
+SAYS(NSURL, NSCopying, NSSecureCoding)
+SAYS(NSNull, NSCopying, NSSecureCoding)
+SAYS(NSLocale, NSCopying, NSSecureCoding)
+SAYS(NSTimeZone, NSCopying, NSSecureCoding)
+SAYS(NSCalendar, NSCopying, NSSecureCoding)
+SAYS(NSDateComponents, NSCopying, NSSecureCoding)
+SAYS(NSException, NSCopying, NSSecureCoding)
