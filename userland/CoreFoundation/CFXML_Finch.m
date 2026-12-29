@@ -5,6 +5,7 @@
 #include <CoreFoundation/CFXMLParser.h>
 #include "CFRuntime_Internal.h"
 #include <libxml/parser.h>
+#include <libxml/SAX2.h>
 #include <libxml/tree.h>
 #include <pthread.h>
 #include <limits.h>
@@ -349,8 +350,8 @@ create_node_from_xml(CFAllocatorRef allocator, xmlDocPtr doc, xmlNodePtr source,
             if (key) CFRelease(key);
             if (value) CFRelease(value);
         }
-        element.attributes = attributes;
-        element.attributeOrder = order;
+        element.attributes = source->properties ? attributes : NULL;
+        element.attributeOrder = source->properties ? order : NULL;
         element.isEmpty = source->children == NULL;
         raw = &element;
         CFXMLNodeRef result = (string && attributes && order) ? CFXMLNodeCreate(allocator, type, string, raw, kCFXMLNodeCurrentVersion) : NULL;
@@ -436,6 +437,31 @@ create_tree_from_xml(CFAllocatorRef allocator, xmlDocPtr doc, xmlNodePtr source,
     return tree;
 }
 
+/* CFXML knows nothing of namespaces: names keep their prefixes, and xmlns attributes are
+   attributes in their place. So the parser's older callback is used, which has names whole. */
+static void
+start_element(void *context, const xmlChar *name, const xmlChar **attributes)
+{
+    xmlParserCtxtPtr parser = context;
+    xmlNodePtr parent = parser->node;
+    xmlSAX2StartElement(parser, BAD_CAST "element", NULL);
+    xmlNodePtr node = parser->node;
+    if (!node || node == parent)
+        return;
+    xmlNodeSetName(node, name);
+    for (int i = 0; attributes && attributes[i]; i += 2) {
+        if (parser->replaceEntities) { /* the parser did it */
+            xmlNewProp(node, attributes[i], attributes[i + 1]);
+            continue;
+        }
+        xmlNodePtr parts = xmlStringGetNodeList(parser->myDoc, attributes[i + 1]);
+        xmlChar *value = xmlNodeListGetString(parser->myDoc, parts, 1);
+        xmlNewProp(node, attributes[i], value ? value : BAD_CAST "");
+        if (value) xmlFree(value);
+        if (parts) xmlFreeNodeList(parts);
+    }
+}
+
 FINCH_EXPORT CFXMLTreeRef
 CFXMLTreeCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFURLRef sourceURL, CFOptionFlags options, CFIndex version)
 {
@@ -457,7 +483,15 @@ CFXMLTreeCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFURLRef sourc
         if (absolute && CFStringGetCString(absolute, base, sizeof(base), kCFStringEncodingUTF8))
             baseName = base;
     }
-    xmlDocPtr doc = xmlReadMemory((const char *)CFDataGetBytePtr(data), (int)length, baseName, NULL, parseOptions);
+    xmlParserCtxtPtr parser = xmlNewParserCtxt();
+    if (!parser)
+        return NULL;
+    parser->sax->startElement = start_element;
+    parser->sax->endElement = xmlSAX2EndElement;
+    parser->sax->startElementNs = NULL;
+    parser->sax->endElementNs = NULL;
+    xmlDocPtr doc = xmlCtxtReadMemory(parser, (const char *)CFDataGetBytePtr(data), (int)length, baseName, NULL, parseOptions);
+    xmlFreeParserCtxt(parser);
     if (!doc)
         return NULL;
     CFTreeRef tree = create_tree_from_xml(allocator, doc, (xmlNodePtr)doc, sourceURL, options);

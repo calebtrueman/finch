@@ -238,6 +238,10 @@ still link. That's the work list for "nothing closed". On 2026-10-08 it found 14
   C API audit finds 1,180 of 1,193 entries. The 13 still missing are three old
   bundle resource-map calls and ten `CFUserNotification` calls; Finch has not
   added those resource APIs or the notification UI service.
+- 2026-12-28: CFXML's names keep their prefixes, and `xmlns` attributes are among the
+  others in the document's order, as on macOS. Still different: macOS has a node of its
+  own for each entity (`&amp;`, `&#233;`) where Finch has the character in the text, and
+  leaves entities in attributes as they are written.
 - 2026-10-16: IOKit now exports 228 of 393 public C entries. Finch builds nine
   network calls from the published IOKitUser source and adds HID element, value,
   and manager state and callback handling. `iokit-test` matches Apple's in 13

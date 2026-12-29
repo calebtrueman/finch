@@ -141,6 +141,21 @@ main(void)
     if (errorStatus) CFNumberGetValue(errorStatus, kCFNumberLongType, &errorCode);
     printf("malformed xml: tree:%d dictionary:%d status:%ld\n", badTree != NULL, errors != NULL, errorCode);
 
+    /* Prefixes and xmlns stay in the names, in the order of the document. */
+    const char *spaces = "<e:a b='2' xmlns:e='urn:e' xmlns='urn:d'><m:c e:d='4' xmlns:m='urn:m'>t</m:c><n/></e:a>";
+    CFDataRef spacesData = CFDataCreate(NULL, (const UInt8 *)spaces, (CFIndex)strlen(spaces));
+    CFXMLTreeRef spacesTree = CFXMLTreeCreateFromData(NULL, spacesData, NULL, kCFXMLParserReplacePhysicalEntities, kCFXMLNodeCurrentVersion);
+    CFDataRef spacesAgain = CFXMLTreeCreateXMLData(NULL, spacesTree);
+    CFXMLNodeRef outer = CFXMLTreeGetNode(CFTreeGetFirstChild(spacesTree));
+    char outerName[32] = "";
+    CFStringGetCString(CFXMLNodeGetString(outer), outerName, sizeof(outerName), kCFStringEncodingUTF8);
+    CFXMLNodeRef last = CFXMLTreeGetNode(CFTreeGetChildAtIndex(CFTreeGetFirstChild(spacesTree), 1));
+    printf("prefixes: %s attributes:%ld none:%d\n%.*s\n", outerName, CFArrayGetCount(((const CFXMLElementInfo *)CFXMLNodeGetInfoPtr(outer))->attributeOrder),
+           ((const CFXMLElementInfo *)CFXMLNodeGetInfoPtr(last))->attributes == NULL, (int)CFDataGetLength(spacesAgain), CFDataGetBytePtr(spacesAgain));
+    CFRelease(spacesAgain);
+    CFRelease(spacesTree);
+    CFRelease(spacesData);
+
     CFIndex objectCount = counts.created;
     for (CFIndex i = 0; i < objectCount; i++) free(counts.objects[i]);
     if (parser) CFRelease(parser);
