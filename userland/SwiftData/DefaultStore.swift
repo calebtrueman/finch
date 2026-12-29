@@ -14,7 +14,7 @@ public final class DefaultStore: DataStore, DataStoreBatching {
     public let schema: Schema
     public let configuration: ModelConfiguration
     let model: NSManagedObjectModel
-    private let coordinator: NSPersistentStoreCoordinator
+    let coordinator: NSPersistentStoreCoordinator
     private nonisolated(unsafe) var store: NSPersistentStore!
     /// What each context reads with.
     private let readers = _Guarded([UUID: NSManagedObjectContext]())
@@ -47,6 +47,7 @@ public final class DefaultStore: DataStore, DataStoreBatching {
         description.shouldMigrateStoreAutomatically = true
         description.shouldInferMappingModelAutomatically = true
         description.setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)
+        description.setOption(true as NSNumber, forKey: NSPersistentStoreRemoteChangeNotificationPostOptionKey)
         do {
             store = try coordinator.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil, at: url, options: description.options)
         } catch {

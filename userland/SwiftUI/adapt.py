@@ -1572,6 +1572,8 @@ extension _FocusableModifier: Sendable {}'''),
         }
         environment.focusBridge = focusBridge
         environment.accessibilityEnabled = viewGraph.accessibilityEnabled
+        // a view in an app's own window has the window's undo manager
+        if environment._finchUndoManager == nil { environment._finchUndoManager = window?.undoManager }
         viewGraph.setEnvironment(environment)'''),
     ('SwiftUI/Integration/Hosting/AppKit/View/NSHostingView.swift',
      '''    package func `as`<T>(_ type: T.Type) -> T? {
@@ -1736,7 +1738,7 @@ extension _FocusableModifier: Sendable {}'''),
             invalidateProperties([.transform, .safeArea])''',
      '''        if window != nil {
             applyPreferredColorScheme()
-            invalidateProperties([.transform, .safeArea])'''),
+            invalidateProperties([.transform, .safeArea, .environment])'''),
     # the accessibility tree, given to AppKit (Finch/SwiftUI/AccessibilityNodes.swift)
     ('SwiftUI/Accessibility/AccessibilityNode.swift',
      '    private var attachmentsStorage: [',

@@ -1,10 +1,89 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Core Data's fetches by objects: predicates that name an object, its identifier, or the object as
 // another context has it, on every kind of store; and deletes of everything that a request finds.
+// Also models merged into one.
 #import <CoreData/CoreData.h>
 #import <dlfcn.h>
 
 static NSString *kind(id value) { return [value isKindOfClass:[NSManagedObjectID class]] ? @"id" : @"object"; }
+
+static NSEntityDescription *entity(NSString *name, NSArray *names, NSArray *subentities) {
+    NSEntityDescription *entity = [NSEntityDescription new];
+    NSMutableArray *properties = [NSMutableArray array];
+    for (NSString *each in names) {
+        NSAttributeDescription *attribute = [NSAttributeDescription new];
+        attribute.name = each; attribute.attributeType = NSStringAttributeType;
+        [properties addObject:attribute];
+    }
+    entity.name = name; entity.properties = properties; entity.subentities = subentities;
+    return entity;
+}
+
+static NSManagedObjectModel *modelOf(NSArray *entities, NSString *version) {
+    NSManagedObjectModel *model = [NSManagedObjectModel new];
+    model.entities = entities; model.versionIdentifiers = [NSSet setWithObject:version];
+    return model;
+}
+
+static NSString *names(NSArray *values) {
+    return [[[values valueForKey:@"description"] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "];
+}
+
+static void merge(const char *what, NSArray *models) {
+    NSManagedObjectModel *merged = nil;
+    @try { merged = [NSManagedObjectModel modelByMergingModels:models]; }
+    @catch (NSException *exception) { printf("%s: %s, %s\n", what, exception.name.UTF8String, exception.reason.UTF8String); return; }
+    printf("%s: versions %s, templates %s, words %s\n", what, names(merged.versionIdentifiers.allObjects).UTF8String,
+           names(merged.fetchRequestTemplatesByName.allKeys).UTF8String, names(merged.localizationDictionary.allKeys).UTF8String);
+    for (NSString *name in [merged.configurations sortedArrayUsingSelector:@selector(compare:)])
+        printf("  configuration %s: %s\n", name.UTF8String, names([[merged entitiesForConfiguration:name] valueForKey:@"name"]).UTF8String);
+    for (NSString *name in [merged.entitiesByName.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSEntityDescription *each = merged.entitiesByName[name];
+        BOOL isGiven = NO;
+        for (NSManagedObjectModel *model in models) isGiven |= [model.entities indexOfObjectIdenticalTo:each] != NSNotFound;
+        printf("  %s of %s with %s, own %d, given %d\n", name.UTF8String, (each.superentity.name ?: @"nothing").UTF8String,
+               names(each.propertiesByName.allKeys).UTF8String, each.managedObjectModel == merged, isGiven);
+    }
+}
+
+static NSFetchRequest *requestFor(NSEntityDescription *entity) {
+    NSFetchRequest *request = [NSFetchRequest new];
+    request.entity = entity;
+    return request;
+}
+
+static void merges(void) {
+    NSEntityDescription *leaf = entity(@"Leaf", @[ @"l" ], @[]), *root = entity(@"Root", @[ @"r" ], @[ leaf ]);
+    NSManagedObjectModel *a = modelOf(@[ root, leaf ], @"a"), *b = modelOf(@[ entity(@"B", @[ @"b" ], @[]) ], @"b");
+    [a setEntities:@[ leaf ] forConfiguration:@"C"];
+    [a setFetchRequestTemplate:requestFor(leaf) forName:@"T"];
+    a.localizationDictionary = @{ @"x" : @"y" };
+    [b setEntities:b.entities forConfiguration:@"C"];
+    [b setEntities:b.entities forConfiguration:@"D"];
+    [b setFetchRequestTemplate:requestFor(b.entities[0]) forName:@"U"];
+    b.localizationDictionary = @{ @"z" : @"w" };
+    merge("two models", @[ a, b ]);
+    printf("the first is as it was: %d\n", [a.entities containsObject:root] && root.managedObjectModel == a);
+    merge("one", @[ a ]);
+    merge("none", @[]);
+    merge("twice the same", @[ a, a ]);
+    merge("a copy", @[ a, [a copy], b ]);
+    merge("another property", @[ b, modelOf(@[ entity(@"B", @[ @"b", @"c" ], @[]) ], @"c") ]);
+    NSEntityDescription *each = entity(@"B", @[ @"b" ], @[]);
+    each.attributesByName[@"b"].defaultValue = @"q";
+    merge("another default", @[ b, modelOf(@[ each ], @"c") ]);
+    (each = entity(@"B", @[ @"b" ], @[])).attributesByName[@"b"].optional = NO;
+    merge("not optional", @[ b, modelOf(@[ each ], @"c") ]);
+    (each = entity(@"B", @[ @"b" ], @[])).managedObjectClassName = @"Other";
+    merge("another class", @[ b, modelOf(@[ each ], @"c") ]);
+    (each = entity(@"B", @[ @"b" ], @[])).userInfo = @{ @"k" : @"v" };
+    merge("other information", @[ b, modelOf(@[ each ], @"c") ]);
+    (each = entity(@"B", @[ @"b" ], @[])).abstract = YES;
+    merge("abstract", @[ b, modelOf(@[ each ], @"c") ]);
+    NSManagedObjectModel *other = modelOf(@[ entity(@"D", @[], @[]) ], @"d");
+    [other setFetchRequestTemplate:requestFor(other.entities[0]) forName:@"U"];
+    merge("another template", @[ b, other ]);
+}
 
 int main(void) {
     @autoreleasepool {
@@ -74,5 +153,6 @@ int main(void) {
             }
         }
         [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
+        merges();
     }
 }

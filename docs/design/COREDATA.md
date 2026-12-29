@@ -133,7 +133,14 @@ in them (`coredata-sqlite-test` writes one with every kind of property on both a
   `cachedModelForPersistentStoreAtURL:` finds it.
 - `CDHistory.m` keeps the persistent history: transactions, changes with their properties and
   tombstones, requests by token, date, transaction or predicate, deletion, expired tokens (134301)
-  and the remote-change notice.
+  and the remote-change notice. With `NSPersistentStoreRemoteChangeNotificationPostOptionKey`
+  every coordinator that has the file open is told of a write, in every process: the writer posts
+  a notify(3) name made of the file's path (`org.finch.coredata.remote-change.HASH`).
+- Files: replacing a store copies it with SQLite's own backup, so what is still in the log and what
+  others have open is taken along, and external data too. Destroying one empties it and leaves the
+  file. `setURL:forPersistentStore:` opens the store at the other place for the same contexts.
+- Models are merged as copies. An entity that two models have the same way is one, and one that they
+  have differently raises. (macOS doesn't look at an attribute's default value for that.)
 
 A save looks at the version of each row it changes or deletes. When another context or process has
 changed or deleted the row since, the merge policy settles it, or the save fails with

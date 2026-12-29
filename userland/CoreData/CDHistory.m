@@ -6,6 +6,9 @@
  * a store has changed.
  */
 #import "CDSQLiteStore.h"
+#import <CommonCrypto/CommonDigest.h>
+#import <notify.h>
+#import <objc/runtime.h>
 
 enum { CDChangeEntity = 16001, CDTransactionEntity = 16002, CDStringEntity = 16003 };
 
@@ -422,13 +425,80 @@ NSEntityDescription *CDHistoryEntity(BOOL changes) {
 
 /* MARK: Remote changes */
 
-void CDPostRemoteChange(NSPersistentStoreCoordinator *coordinator, NSPersistentStore *store) {
-    NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    if (store.identifier) [info setObject:store.identifier forKey:NSStoreUUIDKey];
-    if (store.URL) [info setObject:store.URL forKey:NSPersistentStoreURLKey];
-    NSPersistentHistoryToken *token = CDCurrentHistoryToken([NSArray arrayWithObject:store]);
-    if (token) [info setObject:token forKey:NSPersistentHistoryTokenKey];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+/* Everything that has a store open with NSPersistentStoreRemoteChangeNotificationPostOptionKey is
+   told when anything writes to it so, in any process: a notify(3) name stands for the file. */
+@interface CDStoreWatch : NSObject {
+    id _coordinator, _store; /* weak */
+}
+@end
+
+static char *CDRemoteChangeName(NSPersistentStore *store) {
+    char path[PATH_MAX], *name = NULL;
+    const char *file = store.URL.isFileURL ? store.URL.fileSystemRepresentation : NULL;
+    /* (a store that is only in memory is only its coordinator's) */
+    if (!file || !strcmp(file, "/dev/null") || !realpath(file, path)) {
+        asprintf(&name, "org.finch.coredata.remote-change.%d.%p", getpid(), (void *)store);
+        return name;
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(path, (CC_LONG)strlen(path), digest);
+    char hex[33];
+    for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    asprintf(&name, "org.finch.coredata.remote-change.%s", hex);
+    return name;
+}
+
+@implementation CDStoreWatch
+- (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator store:(NSPersistentStore *)store {
+    if ((self = [super init])) {
+        objc_storeWeak(&_coordinator, coordinator);
+        objc_storeWeak(&_store, store);
+    }
+    return self;
+}
+- (void)post {
+    NSPersistentStoreCoordinator *coordinator = objc_loadWeak(&_coordinator);
+    NSPersistentStore *store = objc_loadWeak(&_store);
+    if (coordinator && store) {
+        NSMutableDictionary *info = [NSMutableDictionary dictionary];
+        [coordinator lock];
+        if (store.identifier) [info setObject:store.identifier forKey:NSStoreUUIDKey];
+        if (store.URL) [info setObject:store.URL forKey:NSPersistentStoreURLKey];
+        NSPersistentHistoryToken *token = CDCurrentHistoryToken([NSArray arrayWithObject:store]);
+        if (token) [info setObject:token forKey:NSPersistentHistoryTokenKey];
+        [coordinator unlock];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSPersistentStoreRemoteChangeNotification object:coordinator userInfo:info];
-    });
+    }
+}
+- (void)dealloc {
+    objc_storeWeak(&_coordinator, nil);
+    objc_storeWeak(&_store, nil);
+    [super dealloc];
+}
+@end
+
+void CDWatchStore(NSPersistentStoreCoordinator *coordinator, NSPersistentStore *store) {
+    if (!CDStoreDatabase(store) || ![[store.options objectForKey:NSPersistentStoreRemoteChangeNotificationPostOptionKey] boolValue]) return;
+    CDStoreWatch *watch = [[[CDStoreWatch alloc] initWithCoordinator:coordinator store:store] autorelease];
+    char *name = CDRemoteChangeName(store);
+    int token;
+    if (notify_register_dispatch(name, &token, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int t) {
+            (void)t;
+            @autoreleasepool { [watch post]; }
+        }) == NOTIFY_STATUS_OK) CDSet(store, @"watch", [NSNumber numberWithInt:token]);
+    free(name);
+}
+
+void CDUnwatchStore(NSPersistentStore *store) {
+    NSNumber *token = CDGet(store, @"watch");
+    if (!token) return;
+    notify_cancel(token.intValue);
+    CDSet(store, @"watch", nil);
+}
+
+void CDPostRemoteChange(NSPersistentStore *store) {
+    if (!CDGet(store, @"watch")) return;
+    char *name = CDRemoteChangeName(store);
+    notify_post(name);
+    free(name);
 }

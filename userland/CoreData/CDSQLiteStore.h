@@ -3,6 +3,8 @@
 
 NSError *CDSQLiteError(sqlite3 *db, NSString *action);
 BOOL CDExec(sqlite3 *db, NSString *sql, NSError **error);
+BOOL CDReplaceSQLite(NSString *from, NSString *to, NSError **error);
+BOOL CDDestroySQLite(NSString *path, NSError **error);
 BOOL CDTableExists(sqlite3 *db, NSString *name);
 NSString *CDNewUUID(void);
 NSDictionary *CDReadMetadata(sqlite3 *db);
@@ -42,7 +44,9 @@ NSPersistentHistoryToken *CDCurrentHistoryToken(NSArray *stores);
 NSEntityDescription *CDHistoryEntity(BOOL changes);
 /* Opens a store only to read it; NULL where it can't be. */
 sqlite3 *CDOpenForReading(NSString *path);
-void CDPostRemoteChange(NSPersistentStoreCoordinator *coordinator, NSPersistentStore *store);
+void CDWatchStore(NSPersistentStoreCoordinator *coordinator, NSPersistentStore *store);
+void CDUnwatchStore(NSPersistentStore *store);
+void CDPostRemoteChange(NSPersistentStore *store);
 void CDRemapHistory(sqlite3 *db, CDStoreMap *from, CDStoreMap *to);
 
 void CDBindValue(sqlite3_stmt *statement, int index, NSAttributeDescription *attribute, id value);

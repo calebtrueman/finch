@@ -159,7 +159,11 @@ static NSArray *CDBatch(NSPersistentStoreCoordinator *coordinator, NSManagedObje
         if (!ok) problem = [failure retain];
     }];
     [problem autorelease];
-    if (ok) return ids;
+    if (ok) {
+        /* (a batch that found nothing is one that wrote, as on macOS) */
+        if (!ids.count) for (NSPersistentStore *store in coordinator.persistentStores) CDPostRemoteChange(store);
+        return ids;
+    }
     if (error) *error = problem;
     return nil;
 }
@@ -193,8 +197,18 @@ static NSArray *CDBatch(NSPersistentStoreCoordinator *coordinator, NSManagedObje
 - (NSURL *)URLForPersistentStore:(NSPersistentStore *)store { return store.URL; }
 - (BOOL)setURL:(NSURL *)url forPersistentStore:(NSPersistentStore *)store {
     if (![self.persistentStores containsObject:store]) return NO;
+    if (!CDStoreDatabase(store) || ![store.type isEqualToString:NSSQLiteStoreType]) {
+        store.URL = url;
+        return YES;
+    }
+    /* (the store at the other place is the one that contexts read and save from now on) */
+    [self lock];
+    CDCloseStore(store);
     store.URL = url;
-    return YES;
+    BOOL ok = CDOpenStore(store, self.managedObjectModel, NULL);
+    if (ok) CDWatchStore(self, store);
+    [self unlock];
+    return ok;
 }
 - (NSPersistentStore *)addPersistentStoreWithType:(NSString *)type configuration:(NSString *)configuration URL:(NSURL *)url options:(NSDictionary *)options error:(NSError **)error {
     NSPersistentStore *store = [self _finchAttachStoreWithType:type configuration:configuration URL:url options:options error:error];
@@ -213,6 +227,7 @@ static NSArray *CDBatch(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     } else if (!CDOpenStore(store, self.managedObjectModel, error)) return nil;
     [CDGet(self, @"stores") addObject:store];
     [store didAddToPersistentStoreCoordinator:self];
+    CDWatchStore(self, store);
     return store;
 }
 - (void)addPersistentStoreWithDescription:(NSPersistentStoreDescription *)description completionHandler:(void (^)(NSPersistentStoreDescription *, NSError *))block {
@@ -385,17 +400,12 @@ static NSArray *CDBatch(NSPersistentStoreCoordinator *coordinator, NSManagedObje
 - (BOOL)destroyPersistentStoreAtURL:(NSURL *)url withType:(NSString *)type options:(NSDictionary *)options error:(NSError **)error {
     (void)options;
     if (![type isEqualToString:NSSQLiteStoreType]) return CDReturnError(error, CDError(134000, @"Only SQLite stores can be destroyed."));
-    for (NSString *suffix in @[@"", @"-wal", @"-shm"]) {
-        NSString *path = [[url path] stringByAppendingString:suffix];
-        if ([NSFileManager.defaultManager fileExistsAtPath:path] && ![NSFileManager.defaultManager removeItemAtPath:path error:error]) return NO;
-    }
-    return YES;
+    return CDDestroySQLite([url path], error);
 }
 - (BOOL)replacePersistentStoreAtURL:(NSURL *)destinationURL destinationOptions:(NSDictionary *)destinationOptions withPersistentStoreFromURL:(NSURL *)sourceURL sourceOptions:(NSDictionary *)sourceOptions storeType:(NSString *)type error:(NSError **)error {
     (void)destinationOptions; (void)sourceOptions;
     if (![type isEqualToString:NSSQLiteStoreType]) return CDReturnError(error, CDError(134000, @"Only SQLite stores can be replaced."));
-    if ([NSFileManager.defaultManager fileExistsAtPath:[destinationURL path]] && ![NSFileManager.defaultManager removeItemAtURL:destinationURL error:error]) return NO;
-    return [NSFileManager.defaultManager copyItemAtURL:sourceURL toURL:destinationURL error:error];
+    return CDReplaceSQLite([sourceURL path], [destinationURL path], error);
 }
 /* The coordinator's own queue: its blocks are run one after another. */
 static char CDCoordinatorQueueKey;

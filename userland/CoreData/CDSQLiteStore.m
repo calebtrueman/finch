@@ -972,7 +972,7 @@ BOOL CDStoreSave(NSManagedObjectContext *context, NSError **error) {
         if (CDIsCustomStore(store)) ok = CDCustomStoreSave(context, store, a, b, c, error);
         else {
             ok = CDSaveSQLite(context, store, a, b, c, error);
-            if (ok && [[store.options objectForKey:NSPersistentStoreRemoteChangeNotificationPostOptionKey] boolValue]) [remote addObject:store];
+            if (ok) [remote addObject:store];
         }
     }
     [coordinator unlock];
@@ -999,6 +999,6 @@ BOOL CDStoreSave(NSManagedObjectContext *context, NSError **error) {
         CDWithdraw(context, object);
     }
     CDRekeyRegisteredObjects(context);
-    for (NSPersistentStore *store in remote) CDPostRemoteChange(coordinator, store);
+    for (NSPersistentStore *store in remote) CDPostRemoteChange(store);
     return YES;
 }

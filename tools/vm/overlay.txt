@@ -743,6 +743,7 @@ build/userland/finch-swiftdata-schema-test /usr/local/bin/finch-swiftdata-schema
 build/userland/finch-swiftdata-context-test /usr/local/bin/finch-swiftdata-context-test
 build/userland/finch-swiftdata-store-test /usr/local/bin/finch-swiftdata-store-test
 build/userland/finch-swiftdata-migration-test /usr/local/bin/finch-swiftdata-migration-test
+build/userland/finch-swiftdata-swiftui-test /usr/local/bin/finch-swiftdata-swiftui-test
 build/userland/finch-tipkit-test /usr/local/bin/finch-tipkit-test
 build/userland/finch-avaudio-compressed-buffer-test /usr/local/bin/finch-avaudio-compressed-buffer-test
 build/userland/finch-appkit-swift3-test /usr/local/bin/finch-appkit-swift3-test
@@ -782,6 +783,7 @@ build/userland/finch-coredata-sqlite-test /usr/local/bin/finch-coredata-sqlite-t
 build/userland/finch-coredata-conflicts-test /usr/local/bin/finch-coredata-conflicts-test
 build/userland/finch-coredata-validation-test /usr/local/bin/finch-coredata-validation-test
 build/userland/finch-coredata-objects-test /usr/local/bin/finch-coredata-objects-test
+build/userland/finch-coredata-files-test /usr/local/bin/finch-coredata-files-test
 build/userland/finch-coredata-overlay-test /usr/local/bin/finch-coredata-overlay-test
 build/userland/finch-filewrapper-rtfd-test /usr/local/bin/finch-filewrapper-rtfd-test
 build/userland/finch-pasteboard-rich-test /usr/local/bin/finch-pasteboard-rich-test

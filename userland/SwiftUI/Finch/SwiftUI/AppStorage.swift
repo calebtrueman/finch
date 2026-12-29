@@ -170,6 +170,16 @@ private struct AppStorageBox<Value>: DynamicPropertyBox {
     }
 }
 
+/// For values of other frameworks' types.
+@_spi(SwiftData)
+@available(OpenSwiftUI_v2_0, *)
+extension AppStorage {
+    public init(key: String, store: UserDefaults?, defaultValue: Value, read: @escaping (UserDefaults, String) -> Value?,
+                write: @escaping (UserDefaults, String, Value) -> Void) {
+        self.init(location: UserDefaultLocation(key: key, store: store, defaultValue: defaultValue, read: read, write: write))
+    }
+}
+
 // MARK: - Values
 
 private func object<T>(_ store: UserDefaults, _ key: String) -> T? {

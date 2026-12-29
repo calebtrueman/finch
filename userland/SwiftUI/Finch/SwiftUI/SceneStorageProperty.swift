@@ -45,7 +45,9 @@ public struct SceneStorage<Value>: DynamicProperty {
     @usableFromInline
     var _transformBox: SceneStorageTransformBox
 
-    init(key: String, store: UserDefaults? = nil, defaultValue: Value, read: @escaping (UserDefaults, String) -> Value?,
+    /// (public for values of other frameworks' types)
+    @_spi(SwiftData)
+    public init(key: String, store: UserDefaults? = nil, defaultValue: Value, read: @escaping (UserDefaults, String) -> Value?,
          write: @escaping (UserDefaults, String, Value) -> Void) {
         _key = key
         _domain = nil

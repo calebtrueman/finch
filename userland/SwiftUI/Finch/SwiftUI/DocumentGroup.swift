@@ -103,6 +103,45 @@ extension DocumentGroup where Document: ReferenceFileDocument {
     }
 }
 
+// MARK: - Packages
+
+/// A document that keeps itself at a place of its own: SwiftData's, whose store is in a package.
+@_spi(SwiftData)
+open class _FinchPackage {
+    public init() {}
+
+    @MainActor open var view: AnyView { AnyView(EmptyView()) }
+    /// The document's undo manager, when it has one.
+    @MainActor open func attach(_ undoManager: UndoManager?) {}
+    /// Keeps what changed where the document is.
+    @MainActor open func save() throws {}
+    /// Writes a copy of the document as it is now.
+    @MainActor open func copy(to url: URL) throws {}
+    /// The document is at another place now, where it was copied or moved.
+    @MainActor open func move(to url: URL) {}
+    /// Everything as it was last saved.
+    @MainActor open func revert() {}
+}
+
+@_spi(SwiftData)
+@available(OpenSwiftUI_v2_0, *)
+extension DocumentGroup {
+    /// Documents of a type of package: new ones are made, unless they are only viewed, and others
+    /// opened, by whether they can be edited.
+    nonisolated public init(package type: UTType, make: (@MainActor () throws -> _FinchPackage)?,
+                            open: @escaping @MainActor (URL, Bool) throws -> _FinchPackage) {
+        group = _FinchDocumentGroup(package: type, make: make, open: open)
+    }
+}
+
+private final class PackageBox: _FinchDocumentBox {
+    let package: _FinchPackage
+
+    init(_ package: _FinchPackage) { self.package = package }
+
+    func attach() { MainActor.assumeIsolated { package.attach(document?.undoManager) } }
+}
+
 // MARK: - Boxes
 
 /// An open document, its type known only to its group.
@@ -202,6 +241,22 @@ struct _FinchDocumentGroup {
     /// The box of a document the app made.
     var box: (Any) -> _FinchDocumentBox?
     var view: (_FinchDocumentBox) -> AnyView
+    /// Opens a package, which can be edited or not.
+    var open: ((URL, Bool) throws -> _FinchDocumentBox)?
+
+    init(package type: UTType, make: (@MainActor () throws -> _FinchPackage)?, open: @escaping @MainActor (URL, Bool) throws -> _FinchPackage) {
+        readable = [type]
+        writable = make == nil ? [] : [type]
+        self.make = make.map { make in
+            {
+                do { return try MainActor.assumeIsolated { PackageBox(try make()) } } catch { fatalError("A new document can't be made: \(error)") }
+            }
+        }
+        read = { _ in throw CocoaError(.fileReadUnsupportedScheme) }
+        box = { _ in nil }
+        view = { box in MainActor.assumeIsolated { (box as! PackageBox).package.view } }
+        self.open = { url, isEditable in try MainActor.assumeIsolated { PackageBox(try open(url, isEditable)) } }
+    }
 
     init<D: FileDocument, Content: View>(make: (() -> D)?, editor: @escaping (FileDocumentConfiguration<D>) -> Content) {
         readable = D.readableContentTypes
@@ -331,6 +386,7 @@ final class _FinchDocument: NSDocument {
         box.document = self
         box.fileURL = fileURL
         box.isEditable = MainActor.assumeIsolated { _FinchDocuments.group(id)?.make != nil }
+        (box as? PackageBox)?.attach()
     }
 
     convenience init(type typeName: String) throws {
@@ -354,7 +410,29 @@ final class _FinchDocument: NSDocument {
     }
 
     override var fileURL: URL? {
-        didSet { box?.fileURL = fileURL }
+        didSet {
+            box?.fileURL = fileURL
+            if let package = (box as? PackageBox)?.package, let fileURL { MainActor.assumeIsolated { package.move(to: fileURL) } }
+        }
+    }
+
+    override func read(from url: URL, ofType typeName: String) throws {
+        guard let type = UTType(typeName), let entry = MainActor.assumeIsolated({ _FinchDocuments.group(reading: type) }), let open = entry.group.open
+        else { return try super.read(from: url, ofType: typeName) }
+        if let package = (box as? PackageBox)?.package {
+            MainActor.assumeIsolated { package.revert() }
+        } else {
+            adopt(entry.id, try open(url, entry.group.make != nil))
+        }
+    }
+
+    override func writeSafely(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType) throws {
+        guard let package = (box as? PackageBox)?.package else { return try super.writeSafely(to: url, ofType: typeName, for: operation) }
+        try MainActor.assumeIsolated {
+            try package.save()
+            if operation == .saveOperation || operation == .autosaveInPlaceOperation, url.standardizedFileURL == fileURL?.standardizedFileURL { return }
+            try package.copy(to: url)
+        }
     }
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {

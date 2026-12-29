@@ -291,6 +291,13 @@ $(OUT)/finch-coredata-overlay-test: coredata-overlay-test.swift
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -module-name overlaytest -o $@ $< -framework CoreData
 	codesign -f -s - -i org.finch.test.coredata-overlay $@
 
+# Files replaced, destroyed and moved under those who use them, and who is told of a change.
+all: $(OUT)/finch-coredata-files-test
+$(OUT)/finch-coredata-files-test: coredata-files-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -module-name filestest -o $@ $< -framework CoreData
+	codesign -f -s - -i org.finch.test.coredata-files $@
+
 # Compiled-model loading, fetches and SQLite stores shared with Apple's CoreData.
 $(OUT)/finch-coredata-test: coredata-test.swift $(OUT)/CoreDataTest.momd
 	@mkdir -p $(OUT)
@@ -1326,6 +1333,12 @@ $(OUT)/apps/Tables.app/Contents/MacOS/Tables: swiftui-tables-app.swift
 # Another: text files in a document group.
 all: $(OUT)/apps/Notes.app/Contents/MacOS/Notes
 $(OUT)/apps/Notes.app/Contents/MacOS/Notes: swiftui-document-app.swift
+	@mkdir -p $(@D)
+	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
+
+# And one whose documents are SwiftData's.
+all: $(OUT)/apps/Cards.app/Contents/MacOS/Cards
+$(OUT)/apps/Cards.app/Contents/MacOS/Cards: swiftdata-document-app.swift
 	@mkdir -p $(@D)
 	xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -o $@ $<
 
@@ -2929,7 +2942,7 @@ $(OUT)/finch-swiftdata-test: swiftdata-test.swift
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -O -o $@ $<
 	codesign -f -s - -i org.finch.test.swiftdata $@
-SWIFTDATA_TESTS = swiftdata-schema-test swiftdata-context-test swiftdata-store-test swiftdata-migration-test
+SWIFTDATA_TESTS = swiftdata-schema-test swiftdata-context-test swiftdata-store-test swiftdata-migration-test swiftdata-swiftui-test
 all: $(SWIFTDATA_TESTS:%=$(OUT)/finch-%)
 $(SWIFTDATA_TESTS:%=$(OUT)/finch-%): $(OUT)/finch-%: %.swift
 	@mkdir -p $(OUT)/$*

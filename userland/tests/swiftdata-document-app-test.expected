@@ -1,0 +1,24 @@
+window "first.rtfd": shown 300x272
+document: one, two
+document undoes true, saves by itself false
+container true
+document: card 3, one, two
+document: one, renamed, two
+document: card 3, one, two
+document: card 3, card 4, one, two
+document: card 3, one, two
+  window "" 1024x24 level 24
+  window "Window" 300x272 level 0
+  window "first.rtfd" 300x272 level 0
+window: 
+window undoes true, saves by itself true
+window: card 1
+window: 
+  window "" 1024x24 level 24
+  window "first.rtfd" 300x272 level 0
+  window "" 1024x24 level 24
+  window "Untitled" 300x272 level 0
+  window "first.rtfd" 300x272 level 0
+document: given
+document undoes true, saves by itself false
+first.rtfd has card 3, one, two

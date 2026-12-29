@@ -209,6 +209,9 @@ steps=(
     # TipKit, AppIntents (which gives out RelevanceKit, and has extensions), AXCoreUtilities (private)
     "CalculateUI|userland/CalculateUI/build.sh"
     "SwiftData|userland/SwiftData/build.sh"
+    # (what SwiftData has with Core Data, and with SwiftUI, against Finch's SwiftUI modules)
+    "_SwiftData_CoreData|userland/_SwiftData_CoreData/build.sh"
+    "_SwiftData_SwiftUI|userland/_SwiftData_SwiftUI/build.sh"
     "TipKit|userland/TipKit/build.sh"
     "RelevanceKit|userland/RelevanceKit/build.sh"
     "ExtensionFoundation|userland/ExtensionFoundation/build.sh"

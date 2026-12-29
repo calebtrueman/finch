@@ -174,6 +174,8 @@ public class ModelContainer: Equatable, @unchecked Sendable {
 protocol _StoreAccess: AnyObject {
     var identifier: String { get }
     var historyType: Any.Type? { get }
+    /// Core Data's, for a store of SwiftData's.
+    var coordinator: NSPersistentStoreCoordinator? { get }
     func has(_ entity: String) -> Bool
     func initialize(_ state: EditingState)
     func invalidate(_ state: EditingState)
@@ -202,6 +204,7 @@ private final class _StoreBox<S: DataStore>: _StoreAccess {
     init(_ store: S) { self.store = store }
 
     var identifier: String { store.identifier }
+    var coordinator: NSPersistentStoreCoordinator? { (store as? DefaultStore)?.coordinator }
     func has(_ entity: String) -> Bool { store.schema.entitiesByName[entity] != nil }
     func initialize(_ state: EditingState) { store.initializeState(for: state) }
     func invalidate(_ state: EditingState) { store.invalidateState(for: state) }

@@ -612,10 +612,72 @@ static BOOL CDOpenSchema(NSPersistentStore *store, sqlite3 **database, NSManaged
 }
 
 void CDCloseStore(NSPersistentStore *store) {
+    CDUnwatchStore(store);
     sqlite3 *db = CDStoreDatabase(store);
     if (!db) return;
     sqlite3_close(db);
     CDSet(store, @"database", nil);
+}
+
+static BOOL CDReplaceError(sqlite3 *db, int code, NSError **error) {
+    NSString *message = [NSString stringWithUTF8String:db ? sqlite3_errmsg(db) : sqlite3_errstr(code)];
+    return CDReturnError(error, [NSError errorWithDomain:NSSQLiteErrorDomain code:code userInfo:[NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey]]);
+}
+
+/* What a store has, in place of what another has, whoever has either of them open: SQLite copies
+   it, with what is only in the store's log, and the files of its external data come with it. */
+BOOL CDReplaceSQLite(NSString *from, NSString *to, NSError **error) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    sqlite3 *source = NULL, *copy = NULL;
+    int code = sqlite3_open_v2([from fileSystemRepresentation], &source, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (code == SQLITE_CANTOPEN && [files fileExistsAtPath:from]) {
+        sqlite3_close(source);
+        source = CDOpenForReading(from);
+        code = source ? SQLITE_OK : code;
+    }
+    if (code == SQLITE_OK) code = sqlite3_open_v2([to fileSystemRepresentation], &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (code != SQLITE_OK) {
+        CDReplaceError(copy ?: source, code, error);
+        sqlite3_close(copy);
+        sqlite3_close(source);
+        return NO;
+    }
+    sqlite3_busy_timeout(source, 5000);
+    sqlite3_busy_timeout(copy, 5000);
+    sqlite3_backup *backup = sqlite3_backup_init(copy, "main", source, "main");
+    if (backup) {
+        do code = sqlite3_backup_step(backup, -1); while ((code == SQLITE_BUSY || code == SQLITE_LOCKED) && sqlite3_sleep(20));
+        code = sqlite3_backup_finish(backup);
+    } else code = sqlite3_errcode(copy);
+    BOOL ok = code == SQLITE_OK || CDReplaceError(copy, code, error);
+    if (ok) CDExec(copy, @"PRAGMA journal_mode=WAL", NULL);
+    sqlite3_close(copy);
+    sqlite3_close(source);
+    if (!ok) return NO;
+    NSString *old = CDExternalDirectory(from), *new = CDExternalDirectory(to);
+    [files removeItemAtPath:new error:NULL];
+    if (![files fileExistsAtPath:old]) return YES;
+    return [files createDirectoryAtPath:[new stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:error] &&
+        [files copyItemAtPath:old toPath:new error:error];
+}
+
+/* Nothing is left in the store, whoever has it open. The file stays, as on macOS. */
+BOOL CDDestroySQLite(NSString *path, NSError **error) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![files fileExistsAtPath:path]) return YES;
+    sqlite3 *db = NULL;
+    int code = sqlite3_open_v2([path fileSystemRepresentation], &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (code == SQLITE_OK) {
+        sqlite3_busy_timeout(db, 5000);
+        sqlite3_db_config(db, SQLITE_DBCONFIG_RESET_DATABASE, 1, 0);
+        code = sqlite3_exec(db, "VACUUM", NULL, NULL, NULL);
+        sqlite3_db_config(db, SQLITE_DBCONFIG_RESET_DATABASE, 0, 0);
+        sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_TRUNCATE, NULL, NULL);
+    }
+    BOOL ok = code == SQLITE_OK || CDReplaceError(db, code, error);
+    sqlite3_close(db);
+    if (ok) [files removeItemAtPath:[CDExternalDirectory(path) stringByDeletingLastPathComponent] error:NULL];
+    return ok;
 }
 
 BOOL CDOpenStore(NSPersistentStore *store, NSManagedObjectModel *model, NSError **error) {
@@ -680,5 +742,13 @@ BOOL CDOpenStore(NSPersistentStore *store, NSManagedObjectModel *model, NSError 
         return NO;
     }
     store.identifier = [store.metadata objectForKey:NSStoreUUIDKey] ?: store.identifier;
+    if (!memory && !store.isReadOnly && ![store.URL.path isEqualToString:@"/dev/null"]) {
+        for (NSEntityDescription *entity in model.entities)
+            for (NSAttributeDescription *attribute in entity.attributesByName.allValues)
+                if (attribute.allowsExternalBinaryDataStorage) {
+                    [NSFileManager.defaultManager createDirectoryAtPath:CDExternalDirectory(store.URL.path) withIntermediateDirectories:YES attributes:nil error:NULL];
+                    return YES;
+                }
+    }
     return YES;
 }

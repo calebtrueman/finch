@@ -4,6 +4,7 @@
 // were loaded, which is saved to their stores, rolled back or undone; and fetches, which take what
 // isn't saved yet into account. What is saved is what is in the stores for every other context.
 
+import CoreData
 import Foundation
 
 public class ModelContext: Equatable, SendableMetatype {
@@ -30,6 +31,7 @@ public class ModelContext: Equatable, SendableMetatype {
     private var deletions: [_ModelState] = []
     private var autosave: Timer?
     private var willProcess = false
+    private var isAnnounced = false
 
     /// What the models that changed since the last time had before, for an undo.
     private struct Before { var state: _ModelState, contents: _ModelState.Contents, saves: Int }
@@ -91,7 +93,15 @@ public class ModelContext: Equatable, SendableMetatype {
             pending[ObjectIdentifier(state)] = nil
             state.pendingModel = nil
         }
+        announce()
         scheduleAutosave()
+    }
+
+    /// Tells those that show the context's models that they may be others now: once, until something is fetched again.
+    private func announce() {
+        guard !isAnnounced else { return }
+        isAnnounced = true
+        NotificationCenter.default.post(name: _Watch.changed, object: self)
     }
 
     private func scheduleProcessing() {
@@ -135,10 +145,11 @@ public class ModelContext: Equatable, SendableMetatype {
         state.ownContext()
     }
 
-    /// Has a state for what a store has. One that the context has already keeps what it has.
+    /// Has a state for what a store has. One that the context has already gets what is in the store
+    /// now, unless something of it isn't saved.
     private func state(_ snapshot: DefaultSnapshot) -> _ModelState {
         let state = state(for: snapshot.persistentIdentifier)
-        if !state.isLoaded { state.fill(snapshot) }
+        if !state.isLoaded || state.contents.phase == .registered && !state.contents.isPending { state.fill(snapshot) }
         return state
     }
 
@@ -347,32 +358,42 @@ public class ModelContext: Equatable, SendableMetatype {
 
     // MARK: Fetching
 
-    /// The models that a descriptor asks for: from the stores, and with what isn't saved yet.
+    /// The models that a descriptor asks for: from the stores, and with what isn't saved yet. The
+    /// descriptor's offset and limit are for the stores, and what isn't saved comes on top of that.
     private func fetchStates<T: PersistentModel>(_ descriptor: FetchDescriptor<T>) throws -> [_ModelState] {
         processPendingChanges()
+        isAnnounced = false
         let entity = _entityName(T.self), stores = container.stores.filter { $0.has(entity) }
-        if stores.isEmpty { throw SwiftDataError.unknownSchema }
+        if stores.isEmpty { return [] }
         let mixes = descriptor.includePendingChanges && !pending.isEmpty
         if stores.count == 1, !mixes { return try stores[0].fetch(descriptor, self).map { state($0) } }
-        var plain = descriptor
-        (plain.fetchLimit, plain.fetchOffset) = (nil, nil)
+        func sort(_ states: [_ModelState]) -> [_ModelState] {
+            if descriptor.sortBy.isEmpty { return states }
+            return states.map { ($0, $0.model as! T) }.sorted { a, b in descriptor.sortBy.compare(a.1, b.1) == .orderedAscending }.map(\.0)
+        }
+        func limit(_ states: [_ModelState]) -> [_ModelState] { descriptor.fetchLimit.map { $0 > 0 ? Array(states.prefix($0)) : states } ?? states }
+        var plain = descriptor, filters = false
         if mixes, descriptor.predicate != nil {
             _ = try stores[0].check(descriptor)
             // (what a predicate says of related models may be something that isn't saved)
-            if pending.values.contains(where: { !($0.type is T.Type) }) { plain.predicate = nil }
+            if pending.values.contains(where: { !($0.type is T.Type) }) { (plain.predicate, filters) = (nil, true) }
         }
+        let isWhole = stores.count == 1 && !filters
+        if !isWhole { (plain.fetchLimit, plain.fetchOffset) = (nil, nil) }
         var found = try stores.flatMap { try $0.fetch(plain, self) }.map { state($0) }
+        if filters, let predicate = descriptor.predicate { found = try found.filter { try $0.contents.isPending || predicate.evaluate($0.model as! T) } }
+        if !isWhole {
+            if stores.count > 1 { found = sort(found) }
+            found = limit(Array(found.dropFirst(descriptor.fetchOffset ?? 0)))
+        }
         if mixes {
             found.removeAll { $0.contents.isPending }
-            if plain.predicate == nil, let predicate = descriptor.predicate { found = try found.filter { try predicate.evaluate($0.model as! T) } }
             for state in pending.values.sorted(by: { $0.order < $1.order }) where state.contents.phase != .deleted {
                 guard let model = state.model as? T, try descriptor.predicate?.evaluate(model) ?? true else { continue }
                 found.append(state)
             }
+            found = limit(sort(found))
         }
-        if !descriptor.sortBy.isEmpty { found = found.map { ($0, $0.model as! T) }.sorted { a, b in descriptor.sortBy.compare(a.1, b.1) == .orderedAscending }.map(\.0) }
-        if let offset = descriptor.fetchOffset { found = Array(found.dropFirst(offset)) }
-        if let limit = descriptor.fetchLimit, limit > 0 { found = Array(found.prefix(limit)) }
         return found
     }
 
@@ -456,6 +477,50 @@ public class ModelContext: Equatable, SendableMetatype {
 }
 
 extension ModelContext: @unchecked Sendable {}
+
+/// Tells when what a context's fetches find may have changed: in the context, by a save of another
+/// of its container, or by anything else that wrote to its stores. Called on any thread.
+final class _Watch: @unchecked Sendable {
+    static let changed = Notification.Name("_FinchModelContextChanged")
+    private var observers: [any NSObjectProtocol] = []
+
+    init(_ context: ModelContext, _ change: @escaping @Sendable () -> Void) {
+        let container = context.container, own = ObjectIdentifier(context), center = NotificationCenter.default
+        func observe(_ name: Notification.Name, _ object: Any?, _ block: @escaping @Sendable (Notification) -> Void) {
+            observers.append(center.addObserver(forName: name, object: object, queue: nil, using: block))
+        }
+        observe(Self.changed, context) { _ in change() }
+        observe(ModelContext.didSave, nil) { [weak container] note in
+            guard let other = note.object as? ModelContext, ObjectIdentifier(other) != own, other.container === container else { return }
+            change()
+        }
+        for coordinator in container.stores.compactMap(\.coordinator) { observe(.NSPersistentStoreRemoteChange, coordinator) { _ in change() } }
+    }
+
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+}
+
+/// For _SwiftData_SwiftUI's queries: what it gives watches for as long as it is there.
+@_silgen_name("_FinchWatchModelContext")
+public func _finchWatch(_ context: ModelContext, _ change: @escaping @Sendable () -> Void) -> AnyObject { _Watch(context, change) }
+
+/// For _SwiftData_CoreData.
+@_silgen_name("_FinchManagedObjectModel")
+public func _finchManagedModel(_ schema: Schema) -> NSManagedObjectModel? { try? schema.managedModel() }
+
+/// For _SwiftData_SwiftUI's documents: the store is at another place from now on, where a copy of it is.
+@_silgen_name("_FinchMoveModelContainer")
+public func _finchMove(_ container: ModelContainer, _ url: URL) -> Bool {
+    guard container.stores.count == 1, let store = container.stores[0].coordinator?.persistentStores.first, store.coordinator(set: url) else { return false }
+    container.configurations = Set(container.configurations.map { old in
+        ModelConfiguration(old.name, schema: old.schema, url: url, allowsSave: old.allowsSave, cloudKitDatabase: old.cloudKitDatabase)
+    })
+    return true
+}
+
+private extension NSPersistentStore {
+    func coordinator(set url: URL) -> Bool { persistentStoreCoordinator?.setURL(url, for: self) ?? false }
+}
 
 /// Saves what isn't saved in contexts that save on their own when the app ends or isn't in front any more.
 enum _Closing {

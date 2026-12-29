@@ -917,13 +917,70 @@ static NSSet *CDNamesOfEntities(NSArray *entities) { return [NSSet setWithArray:
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id *)buffer count:(NSUInteger)len {
     return [self.entities countByEnumeratingWithState:state objects:buffer count:len];
 }
+static BOOL CDIsSameEntity(NSEntityDescription *a, NSEntityDescription *b) {
+    return [a.versionHash isEqual:b.versionHash] && [a.managedObjectClassName ?: @"" isEqual:b.managedObjectClassName ?: @""] &&
+        [a.userInfo ?: @{} isEqual:b.userInfo ?: @{}];
+}
 + (NSManagedObjectModel *)modelByMergingModels:(NSArray *)models {
     NSManagedObjectModel *merged = [[[self alloc] init] autorelease];
     NSMutableArray *entities = [NSMutableArray array];
+    NSMutableDictionary *byName = [NSMutableDictionary dictionary], *configurations = [NSMutableDictionary dictionary], *templates = [NSMutableDictionary dictionary];
     NSMutableSet *versions = [NSMutableSet set];
-    for (NSManagedObjectModel *model in models) { [entities addObjectsFromArray:model.entities]; [versions unionSet:model.versionIdentifiers]; }
+    NSDictionary *localization = nil;
+    for (NSManagedObjectModel *model in models) {
+        /* (the models that are merged keep their entities; an entity that two of them have is one) */
+        NSManagedObjectModel *copy = [[model copy] autorelease];
+        NSMutableArray *new = [NSMutableArray array];
+        for (NSEntityDescription *entity in copy.entities) {
+            NSEntityDescription *other = [byName objectForKey:entity.name];
+            if (!other) [new addObject:entity];
+            else if (!CDIsSameEntity(entity, other))
+                [NSException raise:NSInvalidArgumentException format:@"Can't merge models with two different entities named '%@'", entity.name];
+        }
+        for (NSEntityDescription *entity in new) [byName setObject:entity forKey:entity.name];
+        for (NSEntityDescription *entity in new) {
+            NSEntityDescription *parent = entity.superentity, *kept = parent ? [byName objectForKey:parent.name] : nil;
+            if (kept && kept != parent) kept.subentities = [kept.subentities arrayByAddingObject:entity];
+            for (NSPropertyDescription *property in entity.properties) {
+                if (![property isKindOfClass:[NSRelationshipDescription class]]) continue;
+                NSRelationshipDescription *relationship = (NSRelationshipDescription *)property, *inverse = relationship.inverseRelationship;
+                NSEntityDescription *to = relationship.destinationEntity, *destination = to ? [byName objectForKey:to.name] : nil;
+                if (!destination || destination == to) continue;
+                NSRelationshipDescription *keptInverse = inverse ? [destination.relationshipsByName objectForKey:inverse.name] : nil;
+                relationship.destinationEntity = destination;
+                relationship.inverseRelationship = keptInverse;
+            }
+        }
+        [entities addObjectsFromArray:new];
+        for (NSString *name in copy.configurations) {
+            NSMutableSet *names = [configurations objectForKey:name];
+            if (!names) [configurations setObject:names = [NSMutableSet set] forKey:name];
+            for (NSEntityDescription *entity in [copy entitiesForConfiguration:name]) [names addObject:entity.name];
+        }
+        NSDictionary *own = copy.fetchRequestTemplatesByName;
+        for (NSString *name in own) {
+            NSFetchRequest *request = [own objectForKey:name], *other = [templates objectForKey:name];
+            if (other && ![other.entityName isEqual:request.entityName])
+                [NSException raise:NSInvalidArgumentException format:@"Can't merge models with two different fetch request templates for name'%@'", name];
+            if (!other) [templates setObject:request forKey:name];
+        }
+        [versions unionSet:model.versionIdentifiers];
+        if (model != [models objectAtIndex:0] || [models indexOfObject:model inRange:NSMakeRange(1, models.count - 1)] != NSNotFound) localization = model.localizationDictionary ?: localization;
+    }
     merged.entities = entities;
     merged.versionIdentifiers = versions;
+    for (NSString *name in configurations) {
+        NSMutableArray *own = [NSMutableArray array];
+        for (NSEntityDescription *entity in entities) if ([[configurations objectForKey:name] containsObject:entity.name]) [own addObject:entity];
+        [merged setEntities:own forConfiguration:name];
+    }
+    for (NSString *name in templates) {
+        NSFetchRequest *request = [[[templates objectForKey:name] copy] autorelease];
+        NSEntityDescription *entity = [byName objectForKey:request.entityName];
+        if (entity) request.entity = entity;
+        [merged setFetchRequestTemplate:request forName:name];
+    }
+    merged.localizationDictionary = localization ?: (models.count ? @{} : nil);
     return merged;
 }
 + (NSManagedObjectModel *)mergedModelFromBundles:(NSArray *)bundles {
