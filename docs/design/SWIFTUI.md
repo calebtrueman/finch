@@ -464,7 +464,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     isn't an item checked: the spatial events, AppKit gesture recognizers, custom detents,
     hosted sheets and suggestion panels are built but have no test.
   - `size(_:anchor:)` adds its rectangle's origin, which Apple's leaves out.
-  - Still missing: the Touch Bar, preview modifiers, section actions, scene hosting in AppKit
+  - Still missing: preview modifiers, section actions, scene hosting in AppKit
     apps, immersive spaces.
 - 2026-12-27, later: text and data, compared with Apple's by `swiftui-text-test` and
   `swiftui-coredata-test`.
@@ -537,7 +537,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   - A child of a variadic view (a tab's page) was made again whenever its parent was laid out, so it
     lost its state and appeared twice (OpenSwiftUI compared the ids the wrong way round).
   - `contentToolbar(for:)` can't be called on macOS: no `ContentToolbarPlacement` is available there.
-  - Not there: the Touch Bar; widgets and control widgets; immersive spaces, their styles, compositor
+  - Not there: widgets and control widgets; immersive spaces, their styles, compositor
     content and world tracking, with `pose3D` and `selectionRay`; `LimitedAvailabilityConfiguration`;
     the private `SwiftUIGlue` classes. The coverage tool also counts CoreTransferable's and
     DeveloperToolsSupport's types as missing here, which are in those frameworks and re-exported.
@@ -581,3 +581,7 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     only others that the public interface asks for together with `View`.
   - Open: AppKit's own controls (`NSSlider`, `NSTextField` and so on) tell accessibility nothing yet, so
     neither do SwiftUI's that are made of them, beyond what their labels say.
+  - `touchBar` and what its items say of themselves are there. A view with a touch bar is the view as it
+    is without, as macOS has it on a Mac that has no Touch Bar: the bar's content is never made.
+  - Left out, since nothing here could be behind them: widgets and control widgets (no program shows
+    them), immersive spaces and compositor content (a headset's).

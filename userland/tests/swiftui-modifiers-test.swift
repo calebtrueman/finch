@@ -249,6 +249,12 @@ MainActor.assumeIsolated {
     }
     size("prominent glass button", Button {} label: { box }.buttonStyle(.glassProminent))
 
+    // the Touch Bar's (Macs without one lay a view out as if it had none)
+    size("a touch bar", box.touchBar { Button("One") {}.touchBarItemPresence(.required("one")).touchBarCustomizationLabel(Text("One")) })
+    size("a named touch bar", box.touchBar(TouchBar(id: "bar") { box.touchBarItemPresence(.default("a")).touchBarItemPrincipal(); box.touchBarItemPresence(.optional("b")) }))
+    size("a touch bar over several views", VStack(spacing: 7) { Group { box; box; box }.touchBar { Text("One") } })
+    size("an item's presence", box.touchBarItemPresence(.optional("b")).touchBarItemPrincipal(false).padding(3))
+
     // split views
     panes("two", HSplitView { Pane(name: "a"); Pane(name: "b") }, width: 201, height: 100)
     panes("limited", HSplitView { Pane(name: "a").frame(minWidth: 50, maxWidth: 60); Pane(name: "b").frame(minWidth: 40) }, width: 201, height: 100)
