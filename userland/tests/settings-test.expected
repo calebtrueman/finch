@@ -21,6 +21,13 @@ an address that isn't one is said to be wrong, and nothing is asked for: 0
   networksetup -setsearchdomains Ethernet refused.example
   networksetup -setcomputername Cellar
   networksetup -setnetworkserviceenabled Ethernet off
+-- accounts: 1
+with a wrong password the name stays: ada, Ada Lovelace, administrator, first engine 1843
+with the right one it's another: 1
+too short a password isn't taken: ada, Ada King, administrator, first engine 1843
+a new one is: ada, Ada King, administrator, second engine 1843
+another account: gracehopper, Grace Hopper, first compiler 1952
+and one that's cancelled: 1
 -- default apps: 1
 text: Reader, web pages: Reader
 text: Writer, web pages: Writer and Writer, their files: Writer, mail still: Reader

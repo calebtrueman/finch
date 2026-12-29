@@ -258,7 +258,7 @@ is_mask(NSString *s)
         at = [at delegate];
     _busy = YES;
     [self enable];
-    as_administrator(@"/usr/sbin/networksetup", runs, ^(NSString *failed) {
+    as_administrator(@"/usr/sbin/networksetup", runs, nil, ^(NSString *failed) {
         self->_busy = NO;
         if (failed) { /* (cancelled or refused: what was typed is still there) */
             [self enable];

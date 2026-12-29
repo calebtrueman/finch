@@ -14,8 +14,8 @@ OBJ="${FINCH_ROOT}/build/obj/Settings"
 # (Finch's own libraries, for what is private on macOS)
 compile() {
     xcrun -sdk macosx clang -arch arm64e -mmacosx-version-min=26.0 -O2 -fobjc-arc -Wall -Wextra -Werror \
-        -Wno-unused-parameter -Wno-deprecated-declarations -I "${HERE}" -o "$1" "${HERE}"/{main,Parts,Appearance,Keyboard,Sound,Apps,Network}.m "${SYSTEM}" \
-        -framework Cocoa -framework Carbon -framework CoreAudio -framework Security -framework SystemConfiguration \
+        -Wno-unused-parameter -Wno-deprecated-declarations -I "${HERE}" -o "$1" "${HERE}"/{main,Parts,Appearance,Keyboard,Sound,Apps,Network,Accounts}.m "${SYSTEM}" \
+        -framework Cocoa -framework Carbon -framework CoreAudio -framework Security -framework SystemConfiguration -framework OpenDirectory \
         "${ROOT}/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight" \
         "${ROOT}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/HIServices"
 }

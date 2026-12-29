@@ -46,7 +46,7 @@ watch_network(void (^changed)(void))
 }
 
 void
-as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void (^done)(NSString *))
+as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, NSData *input, void (^done)(NSString *))
 {
     NSMutableDictionary *all = [NSPropertyListSerialization propertyListWithData:[NSData dataWithContentsOfFile:file()]
                                                                          options:NSPropertyListMutableContainers format:NULL error:NULL];
@@ -87,4 +87,63 @@ as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void (^do
     [all writeToFile:file() atomically:YES];
     /* (not at once: a question to a person takes a while) */
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ done(wrong); });
+}
+
+@implementation Person
+@end
+
+/* The test's people, the first of whom is at the computer; their passwords are in the file. */
+NSArray<Person *> *
+people(void)
+{
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSDictionary *d in [NSDictionary dictionaryWithContentsOfFile:file()][@"people"]) {
+        Person *p = [Person new];
+        p.name = d[@"name"], p.full = d[@"full"], p.administrator = [d[@"administrator"] boolValue], p.me = !found.count;
+        [found addObject:p];
+    }
+    return found;
+}
+
+static void
+change(void (^done)(NSString *), NSString *(^how)(NSMutableArray<NSMutableDictionary *> *))
+{
+    NSMutableDictionary *all = [NSPropertyListSerialization propertyListWithData:[NSData dataWithContentsOfFile:file()]
+                                                                         options:NSPropertyListMutableContainers format:NULL error:NULL];
+    NSString *wrong = how(all[@"people"]);
+    [all writeToFile:file() atomically:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ done(wrong); });
+}
+
+static NSString *
+set(NSMutableDictionary *me, NSString *password, NSString *key, NSString *value)
+{
+    if (![me[@"password"] isEqualToString:password])
+        return @"That isn’t your password.";
+    me[key] = value;
+    return nil;
+}
+
+void
+change_full_name(NSString *full, NSString *password, void (^done)(NSString *))
+{
+    change(done, ^(NSMutableArray<NSMutableDictionary *> *all) { return set(all[0], password, @"full", full); });
+}
+
+void
+change_password(NSString *old, NSString *password, void (^done)(NSString *))
+{
+    change(done, ^(NSMutableArray<NSMutableDictionary *> *all) { return set(all[0], old, @"password", password); });
+}
+
+void
+add_person(Person *p, NSString *password, void (^done)(NSString *))
+{
+    change(done, ^NSString *(NSMutableArray<NSMutableDictionary *> *all) {
+        for (NSDictionary *d in all)
+            if ([d[@"name"] isEqualToString:p.name])
+                return [NSString stringWithFormat:@"The name \"%@\" is taken.", p.name];
+        [all addObject:[@{@"name" : p.name, @"full" : p.full, @"administrator" : @(p.administrator), @"password" : password} mutableCopy]];
+        return nil;
+    });
 }

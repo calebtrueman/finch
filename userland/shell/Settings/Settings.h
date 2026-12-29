@@ -9,7 +9,8 @@
  *   Sound.m       devices, volume                             (the audio server)
  *   Apps.m        which app opens what                        (Launch Services)
  *   Network.m     services, addresses, names                  (System.m)
- *   System.m      what belongs to the computer: configd's settings, and tools run as its administrator
+ *   Accounts.m    the people who use the computer             (System.m)
+ *   System.m      what belongs to the computer: configd's settings, accounts, and tools run as its administrator
  *                 (settings-test has its own in place of it)
  *
  * A pane keeps nothing: it shows what the service that owns a setting says, asks that service for a change, and
@@ -59,7 +60,18 @@ void watch_network(void (^changed)(void));        /* on the main thread */
 
 /* Runs a tool of the system's as an administrator, once for each list of arguments, and asks for the password when
    it has to. Afterwards, on the main thread: nil, or what went wrong (empty when the question was cancelled). */
-void as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void (^done)(NSString *wrong));
+void as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, NSData *input, void (^done)(NSString *wrong));
+
+@interface Person : NSObject
+@property (copy) NSString *name, *full;
+@property BOOL administrator, me;
+@end
+
+NSArray<Person *> *people(void);
+/* One's own, with one's password. Afterwards as above. */
+void change_full_name(NSString *full, NSString *password, void (^done)(NSString *wrong));
+void change_password(NSString *old, NSString *password, void (^done)(NSString *wrong));
+void add_person(Person *p, NSString *password, void (^done)(NSString *wrong));
 
 #pragma mark Panes
 
@@ -80,4 +92,6 @@ void as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void
 @interface AppsPane : Pane
 @end
 @interface NetworkPane : Pane
+@end
+@interface AccountsPane : Pane
 @end

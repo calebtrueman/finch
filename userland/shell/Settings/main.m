@@ -192,6 +192,8 @@ menu(NSMenu *bar, NSString *title)
 }
 
 - (void)showPane:(NSMenuItem *)i { [self show:i.representedObject]; }
+/* (a question is about the pane it's asked over) */
+- (BOOL)validateMenuItem:(NSMenuItem *)i { return i.action != @selector(showPane:) || !_window.attachedSheet; }
 
 /* What macOS's links name (x-apple.systempreferences:PANE, with an anchor after a question mark); one that Finch
    has no pane for opens Settings as it was. */
@@ -205,6 +207,7 @@ pane_of(NSURL *link)
         @"com.apple.preference.keyboard" : @"keyboard", @"com.apple.keyboard-settings.extension" : @"keyboard",
         @"com.apple.preference.sound" : @"sound", @"com.apple.sound-settings.extension" : @"sound",
         @"com.apple.preference.network" : @"network", @"com.apple.network-settings.extension" : @"network",
+        @"com.apple.preferences.users" : @"accounts", @"com.apple.users-groups-settings.extension" : @"accounts",
     };
     return panes[text ?: @""];
 }
@@ -212,7 +215,9 @@ pane_of(NSURL *link)
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls
 {
     NSString *key = pane_of(urls.firstObject) ?: [NSUserDefaults.standardUserDefaults stringForKey:@"Pane"];
-    if (_window)
+    if (_window.attachedSheet)
+        [_window makeKeyAndOrderFront:nil];
+    else if (_window)
         [self show:key];
     else
         _asked = key;
@@ -222,7 +227,7 @@ pane_of(NSURL *link)
 {
     /* (here Tab goes to every control unless the user has said otherwise: it's where that is set) */
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"AppleKeyboardUIMode" : @2}];
-    _panes = @[ [AppearancePane new], [KeyboardPane new], [SoundPane new], [NetworkPane new], [AppsPane new] ];
+    _panes = @[ [AppearancePane new], [KeyboardPane new], [SoundPane new], [NetworkPane new], [AccountsPane new], [AppsPane new] ];
     [self makeMenus];
 }
 

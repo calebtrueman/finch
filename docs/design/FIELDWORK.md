@@ -342,6 +342,8 @@ name and its control.
   Apply, or are put back; both buttons stay in sight, and what is wrong is said beside them.
 - What belongs to the computer is changed by the system's own tools, which authd runs for an administrator
   (`System.m`). Settings itself has no rights that other apps don't have.
+- What needs a password is asked for on a sheet, which stays until the answer is taken or it's cancelled, and says what is
+  wrong with it.
 - The keyboard reaches every control here, whatever is set for other apps, and what has it is brought into sight. The panes are
   Command-1 and on.
 - It opens where it was left. Apps' links to macOS's panes (`x-apple.systempreferences:`) open the one that
@@ -353,6 +355,7 @@ name and its control.
 | Keyboard | the layout in use and those to choose from, which come first in the session menu; Tab to every control | Text Input Sources and the window server; AppKit (`AppleKeyboardUIMode`) |
 | Sound | the devices sound goes to and comes from, their volume and mute | the audio server |
 | Network | the services in use; an address from the network or by hand; name servers and search domains; the computer's name | configd, through `networksetup` |
+| Accounts | one's own full name and password; new accounts, administrators' or not | OpenDirectory, and `finch-account-update` (`SECURITY.md`) |
 | Default Apps | what opens web pages, mail, text, PDF, pictures, music and films | Launch Services |
 
 ## Workbenches
@@ -555,8 +558,9 @@ without touching the compatibility stack.
   apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
   console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's
   domain, the console user and restarting, which the host can't.
-- 2026-12-28: Settings, with Appearance, Keyboard, Sound, Network and Default Apps (`settings-test`: by what the services
-  say afterwards, with a network of the test's own; `settings-system-test`, in the VM, for the real one;
+- 2026-12-28: Settings, with Appearance, Keyboard, Sound, Network, Accounts and Default Apps (`settings-test`: by what the services
+  say afterwards, with a network and people of the test's own; `settings-system-test`, in the VM, for the real one;
   `appearance-change-test`). Day and Night change in apps that are open. Left out, as nothing is
   behind them yet: displays (there's one size and one scale), contrast and transparency (Finch's own drawing has
-  no other), an automatic change of Day and Night, key repeat, and an alert sound to choose. Network has no Wi-Fi, no IPv6 by hand, no proxies and no new services or order.
+  no other), an automatic change of Day and Night, key repeat, and an alert sound to choose. Network has no Wi-Fi, no IPv6 by hand, no proxies and no new services or order. Accounts can't be deleted, made an administrator's later, or given
+  another person's password there.

@@ -1154,7 +1154,7 @@ $(OUT)/finch-settings-fixture: settings-system.m $(wildcard ../shell/Settings/*.
 # What Settings asks of the computer itself (Finch-only, as root in the VM).
 $(OUT)/finch-settings-system-test: settings-system-test.m ../shell/Settings/System.m ../shell/Settings/Settings.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Cocoa -framework Security -framework SystemConfiguration
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Cocoa -framework Security -framework SystemConfiguration -framework OpenDirectory
 
 $(OUT)/finch-settings-test: settings-test.m $(OUT)/finch-settings-fixture files-desk.h fsevents-host.h audioserver.h desktop-test.h ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)

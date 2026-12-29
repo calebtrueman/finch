@@ -10,7 +10,7 @@ runs(NSArray *all)
 {
     __block BOOL done = NO;
     __block NSString *wrong = nil;
-    as_administrator(@"/usr/sbin/networksetup", all, ^(NSString *w) { wrong = w; done = YES; });
+    as_administrator(@"/usr/sbin/networksetup", all, nil, ^(NSString *w) { wrong = w; done = YES; });
     for (int i = 0; i < 300 && !done; i++)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     return done ? wrong ?: @"done" : @"no answer";
@@ -49,6 +49,13 @@ main(void)
         printf("%d %d\n", comes(^BOOL { return [now() isEqual:@[ @"192.0.2.5", @"2001:db8::5" ]]; }),
                comes(^BOOL { return [network_services().firstObject.domains isEqual:@[ @"example.com" ]]; }));
         printf("what the tool refuses is said: %s\n", runs(@[ @[ @"-setdnsservers", s.name, @"nowhere" ] ]).UTF8String);
+        /* (an account that can't be made: its name, asked for with a password on the tool's input) */
+        __block NSString *said = nil;
+        Person *p = [Person new];
+        p.name = @"daemon", p.full = @"Nobody New";
+        add_person(p, @"a long enough one", ^(NSString *w) { said = w ?: @"made"; });
+        comes(^BOOL { return said != nil; });
+        printf("an account whose name is taken: %s\n", said.UTF8String ?: "no answer");
         NSArray *servers = s.servers.count ? s.servers : @[ @"Empty" ], *domains = s.domains.count ? s.domains : @[ @"Empty" ];
         printf("all put back: %s", runs(@[ [@[ @"-setdnsservers", s.name ] arrayByAddingObjectsFromArray:servers],
                                             [@[ @"-setsearchdomains", s.name ] arrayByAddingObjectsFromArray:domains], @[ @"-setcomputername", name.length ? name : @"Finch" ] ]).UTF8String);

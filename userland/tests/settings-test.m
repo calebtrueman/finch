@@ -45,6 +45,14 @@ runs(void)
     return [NSDictionary dictionaryWithContentsOfFile:computer][@"runs"];
 }
 
+static NSString *
+person_now(NSUInteger i)
+{
+    NSArray *all = [NSDictionary dictionaryWithContentsOfFile:computer][@"people"];
+    NSDictionary *d = i < all.count ? all[i] : nil;
+    return d ? [NSString stringWithFormat:@"%@, %@, %@%@", d[@"name"], d[@"full"], [d[@"administrator"] boolValue] ? @"administrator, " : @"", d[@"password"]] : nil;
+}
+
 #define TAB press(48, '\t', 0)
 
 /* What a text field has, typed anew. */
@@ -175,7 +183,9 @@ main(int argc, char **argv)
                                 @"givenDomains" : @[ @"example.org" ], @"connected" : @YES};
         NSMutableDictionary *other = [wired mutableCopy];
         [other addEntriesFromDictionary:@{@"name" : @"USB Ethernet", @"address" : @"", @"mask" : @"", @"router" : @"", @"connected" : @NO, @"givenServers" : @[], @"givenDomains" : @[]}];
-        [@{@"name" : @"Workshop", @"runs" : @[], @"services" : @[ wired, other ]} writeToFile:computer atomically:YES];
+        [@{@"name" : @"Workshop", @"runs" : @[], @"people" : @[ @{@"name" : @"ada", @"full" : @"Ada Lovelace", @"administrator" : @YES, @"password" : @"first engine 1843"},
+                                                                    @{@"name" : @"mary", @"full" : @"Mary Somerville", @"password" : @"on the connexion"} ],
+           @"services" : @[ wired, other ]} writeToFile:computer atomically:YES];
         opener_app(@"Reader", apps);
         opener_app(@"Writer", apps);
         /* (before anything is shown: what the computer the test runs on has for these is its user's) */
@@ -304,6 +314,66 @@ main(int argc, char **argv)
             printf("  %s\n", r.UTF8String);
 
         press(23, '5', CMD);
+        printf("-- accounts: %d\n", pane(@"Accounts"));
+        settle();
+        picture(@"settings-accounts.png");
+        hit(400, 153); /* Change Name... */
+        settle();
+        press(0, 'a', CMD);
+        type("Ada King");
+        TAB;
+        type("not this one");
+        RETURN;
+        usleep(700000);
+        settle();
+        picture(@"settings-accounts-wrong.png");
+        printf("with a wrong password the name stays: %s\n", person_now(0).UTF8String);
+        press(0, 'a', CMD);
+        type("first engine 1843");
+        RETURN;
+        printf("with the right one it's another: %d\n", until(^BOOL { return [person_now(0) hasPrefix:@"ada, Ada King,"]; }));
+        settle();
+        hit(520, 153); /* Change Password... */
+        settle();
+        type("first engine 1843");
+        TAB;
+        type("short");
+        TAB;
+        type("short");
+        RETURN;
+        settle();
+        picture(@"settings-accounts-short.png");
+        printf("too short a password isn't taken: %s\n", person_now(0).UTF8String);
+        press(48, '\t', SHIFT);
+        type("second engine 1843");
+        TAB;
+        type("second engine 1843");
+        RETURN;
+        until(^BOOL { return [person_now(0) hasSuffix:@"second engine 1843"]; });
+        printf("a new one is: %s\n", person_now(0).UTF8String);
+        settle();
+        hit(420, 395); /* Add Account... */
+        settle();
+        type("Grace Hopper");
+        settle();
+        picture(@"settings-accounts-add.png");
+        TAB, TAB;
+        type("first compiler 1952");
+        TAB;
+        type("first compiler 1952");
+        RETURN;
+        until(^BOOL { return person_now(2) != nil; });
+        printf("another account: %s\n", person_now(2).UTF8String);
+        usleep(500000);
+        settle();
+        picture(@"settings-accounts-added.png");
+        hit(420, 395);
+        settle();
+        ESCAPE;
+        settle();
+        printf("and one that's cancelled: %d\n", person_now(3) == nil);
+
+        press(22, '6', CMD);
         printf("-- default apps: %d\n", pane(@"Default Apps"));
         settle();
         picture(@"settings-apps.png");
