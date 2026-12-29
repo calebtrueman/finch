@@ -1,0 +1,22 @@
+renderers 2, one timebase 1 1
+picture at 0.25: 10, while playing -1
+picture at 0.75: 20, while playing -1
+picture at 1.25: 30, while playing -1
+picture at 1.75: 40, while playing -1
+paused: 40, pictures 1 sound 1
+to 2.25: 50
+to 3: 60
+at once: 100
+not to be shown: 100
+through the layer: 102
+not yet: 102
+flushed before its time: 102
+removed: -1
+asked for some, not all: 1
+in the end: 60, 209
+dropped few: 1
+ready with too many: 0, status 1
+kept 600 of 5000
+after a flush: ready 1, kept few
+and shows: 201
+taken from the synchronizer: 1, left 1

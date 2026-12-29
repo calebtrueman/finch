@@ -709,6 +709,8 @@ build/userland/finch-avcaption-validator-test /usr/local/bin/finch-avcaption-val
 build/userland/finch-avcaption-renderer-test /usr/local/bin/finch-avcaption-renderer-test
 build/userland/finch-avsample-cursor-test /usr/local/bin/finch-avsample-cursor-test
 build/userland/finch-avsample-buffer-generator-test /usr/local/bin/finch-avsample-buffer-generator-test
+build/userland/finch-avstreamparser-test /usr/local/bin/finch-avstreamparser-test
+build/userland/finch-avvideo-renderer-test /usr/local/bin/finch-avvideo-renderer-test
 build/userland/finch-avsample-buffer-layer-test /usr/local/bin/finch-avsample-buffer-layer-test
 build/userland/finch-avsample-reference-test /usr/local/bin/finch-avsample-reference-test
 build/userland/finch-avvideo-composition-reader-test /usr/local/bin/finch-avvideo-composition-reader-test

@@ -2275,6 +2275,16 @@ $(OUT)/finch-avwriter-sound-test: avwriter-sound-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework Foundation
 
+all: $(OUT)/finch-avvideo-renderer-test
+$(OUT)/finch-avvideo-renderer-test: avvideo-renderer-test.m audioserver.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AVFoundation -framework CoreAudio -framework CoreMedia -framework CoreVideo -framework Foundation -framework QuartzCore
+
+all: $(OUT)/finch-avstreamparser-test
+$(OUT)/finch-avstreamparser-test: avstreamparser-test.m ../AVFoundation/AVFBoxes.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreGraphics -framework CoreMedia -framework Foundation
+
 all: $(OUT)/finch-avfragment-test
 $(OUT)/finch-avfragment-test: avfragment-test.m
 	@mkdir -p $(OUT)
@@ -2992,7 +3002,7 @@ $(OUT)/finch-trustd-test: trustd-test.c ../Security/SecTrustService.h
 all: $(OUT)/finch-wkwebview-pages-test
 $(OUT)/finch-wkwebview-pages-test: wkwebview-pages-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework WebKit -lz
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers -framework AppKit -framework WebKit -lz
 	codesign -f -s - $@ 2>/dev/null
 
 all: $(OUT)/finch-trust-chains-test

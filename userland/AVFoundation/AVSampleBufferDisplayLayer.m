@@ -1,31 +1,34 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Display uncompressed BGRA and ARGB image samples in Finch's CoreAnimation tree. */
+/*
+ * A layer that shows video. Its AVSampleBufferVideoRenderer (AVSampleBufferVideoRenderer.m) holds what is enqueued, on
+ * either of them, and decodes it; the layer puts up each picture when it is due.
+ */
 #import "AVFInternal.h"
 #import <AVFoundation/AVSampleBufferDisplayLayer.h>
+#import "AVFVideoRendering.h"
 #import <AVFoundation/AVAnimation.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
 
+/* (the SDK says so in a category, of which the class itself would know nothing) */
+@interface AVSampleBufferDisplayLayer () <AVQueuedSampleBufferRendering>
+@end
+
 @implementation AVSampleBufferDisplayLayer {
-    CMTimebaseRef _finchTimebase;
+    AVSampleBufferVideoRenderer *_finchRenderer;
     CMTimebaseRef _finchControlTimebase;
     AVLayerVideoGravity _finchVideoGravity;
-    AVQueuedSampleBufferRenderingStatus _finchStatus;
-    NSError *_finchError;
     BOOL _finchReadyForDisplay;
     BOOL _finchPreventsCapture;
     BOOL _finchPreventsSleep;
-    dispatch_queue_t _finchRequestQueue;
-    dispatch_block_t _finchRequestBlock;
-    BOOL _finchRequestScheduled;
 }
 
 - (instancetype)init
 {
     if ((self = [super init])) {
         _finchVideoGravity = AVLayerVideoGravityResizeAspect;
-        _finchStatus = AVQueuedSampleBufferRenderingStatusUnknown;
-        CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &_finchTimebase);
+        _finchRenderer = [AVSampleBufferVideoRenderer new];
+        [_finchRenderer _finchSetLayer:self];
         self.contentsGravity = kCAGravityResizeAspect;
     }
     return self;
@@ -35,9 +38,9 @@
 {
     if (_finchControlTimebase)
         CFRelease(_finchControlTimebase);
-    if (_finchTimebase)
-        CFRelease(_finchTimebase);
 }
+
+- (AVSampleBufferVideoRenderer *)sampleBufferRenderer { return _finchRenderer; }
 
 - (CMTimebaseRef)controlTimebase { return _finchControlTimebase; }
 
@@ -68,23 +71,26 @@
 }
 
 - (BOOL)isReadyForDisplay { return _finchReadyForDisplay; }
-- (CMTimebaseRef)timebase { return _finchTimebase; }
-- (AVQueuedSampleBufferRenderingStatus)status { return _finchStatus; }
-- (NSError *)error { return _finchError; }
-- (BOOL)isReadyForMoreMediaData { return _finchStatus != AVQueuedSampleBufferRenderingStatusFailed; }
-- (BOOL)hasSufficientMediaDataForReliablePlaybackStart { return NO; }
-- (BOOL)requiresFlushToResumeDecoding { return NO; }
+- (CMTimebaseRef)timebase { return _finchRenderer.timebase; }
+- (AVQueuedSampleBufferRenderingStatus)status { return _finchRenderer.status; }
+- (NSError *)error { return _finchRenderer.error; }
+- (BOOL)isReadyForMoreMediaData { return _finchRenderer.readyForMoreMediaData; }
+- (BOOL)hasSufficientMediaDataForReliablePlaybackStart { return _finchRenderer.hasSufficientMediaDataForReliablePlaybackStart; }
+- (BOOL)requiresFlushToResumeDecoding { return _finchRenderer.requiresFlushToResumeDecoding; }
+- (CVPixelBufferRef)copyDisplayedPixelBuffer { return [_finchRenderer copyDisplayedPixelBuffer]; }
+- (AVVideoPerformanceMetrics *)videoPerformanceMetrics { return [_finchRenderer videoPerformanceMetrics]; }
+- (void)_finchSetRenderSynchronizer:(AVSampleBufferRenderSynchronizer *)synchronizer { [_finchRenderer _finchSetRenderSynchronizer:synchronizer]; }
+
+/* (the renderer says when these change) */
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
+{
+    return [key isEqualToString:@"status"] || [key isEqualToString:@"error"] ? NO : [super automaticallyNotifiesObserversForKey:key];
+}
 - (BOOL)outputObscuredDueToInsufficientExternalProtection { return NO; }
 - (BOOL)preventsCapture { return _finchPreventsCapture; }
 - (void)setPreventsCapture:(BOOL)value { _finchPreventsCapture = value; }
 - (BOOL)preventsDisplaySleepDuringVideoPlayback { return _finchPreventsSleep; }
 - (void)setPreventsDisplaySleepDuringVideoPlayback:(BOOL)value { _finchPreventsSleep = value; }
-
-- (void)_finchSetFailed:(NSError *)error
-{
-    _finchError = error;
-    _finchStatus = AVQueuedSampleBufferRenderingStatusFailed;
-}
 
 - (CGImageRef)_finchCopyImageFromPixelBuffer:(CVPixelBufferRef)pixelBuffer
 {
@@ -118,88 +124,43 @@
     return image;
 }
 
-- (void)_finchScheduleRequestBlock
+- (BOOL)_finchShow:(CVPixelBufferRef)pixels
 {
-    @synchronized(self) {
-        if (!_finchRequestBlock || !_finchRequestQueue || _finchRequestScheduled || !self.readyForMoreMediaData)
-            return;
-        _finchRequestScheduled = YES;
-        dispatch_async(_finchRequestQueue, ^{
-            dispatch_block_t block;
-            @synchronized(self) {
-                block = self->_finchRequestBlock;
-                self->_finchRequestScheduled = NO;
-            }
-            if (block && self.readyForMoreMediaData)
-                block();
-        });
-    }
-}
-
-- (void)enqueueSampleBuffer:(CMSampleBufferRef)sampleBuffer
-{
-    if (_finchStatus == AVQueuedSampleBufferRenderingStatusFailed || !sampleBuffer)
-        return;
-    CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!imageBuffer) {
-        [self _finchSetFailed:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
-        return;
-    }
-    OSType format = CVPixelBufferGetPixelFormatType(imageBuffer);
-    if (CVPixelBufferGetIOSurface(imageBuffer) &&
+    OSType format = CVPixelBufferGetPixelFormatType(pixels);
+    if (CVPixelBufferGetIOSurface(pixels) &&
         (format == kCVPixelFormatType_32BGRA || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
          format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)) {
         /* (shown from the buffer itself, here or in another process) */
-        self.contents = (__bridge id)imageBuffer;
+        self.contents = (__bridge id)pixels;
     } else {
-        CGImageRef image = [self _finchCopyImageFromPixelBuffer:(CVPixelBufferRef)imageBuffer];
-        if (!image) {
-            [self _finchSetFailed:AVFError(AVErrorOperationNotSupportedForAsset, nil)];
-            return;
-        }
+        CGImageRef image = [self _finchCopyImageFromPixelBuffer:pixels];
+        if (!image)
+            return NO;
         self.contents = (__bridge id)image;
         CGImageRelease(image);
     }
-    BOOL changed = !_finchReadyForDisplay;
-    _finchReadyForDisplay = YES;
-    _finchStatus = AVQueuedSampleBufferRenderingStatusRendering;
-    _finchError = nil;
-    if (changed)
-        [[NSNotificationCenter defaultCenter] postNotificationName:AVSampleBufferDisplayLayerReadyForDisplayDidChangeNotification object:self];
-    [self _finchScheduleRequestBlock];
+    [self _finchSetReady:YES];
+    return YES;
 }
 
-- (void)flush
+- (void)_finchShowNothing
 {
-    _finchStatus = AVQueuedSampleBufferRenderingStatusUnknown;
-    _finchError = nil;
-}
-
-- (void)flushAndRemoveImage
-{
-    [self flush];
     self.contents = nil;
-    BOOL changed = _finchReadyForDisplay;
-    _finchReadyForDisplay = NO;
-    if (changed)
-        [[NSNotificationCenter defaultCenter] postNotificationName:AVSampleBufferDisplayLayerReadyForDisplayDidChangeNotification object:self];
+    [self _finchSetReady:NO];
 }
 
-- (void)requestMediaDataWhenReadyOnQueue:(dispatch_queue_t)queue usingBlock:(void (^)(void))block
+- (void)_finchSetReady:(BOOL)ready
 {
-    @synchronized(self) {
-        _finchRequestQueue = queue;
-        _finchRequestBlock = [block copy];
-    }
-    [self _finchScheduleRequestBlock];
+    if (ready == _finchReadyForDisplay)
+        return;
+    _finchReadyForDisplay = ready;
+    [[NSNotificationCenter defaultCenter] postNotificationName:AVSampleBufferDisplayLayerReadyForDisplayDidChangeNotification object:self];
 }
 
-- (void)stopRequestingMediaData
-{
-    @synchronized(self) {
-        _finchRequestBlock = nil;
-        _finchRequestQueue = nil;
-    }
-}
+- (void)enqueueSampleBuffer:(CMSampleBufferRef)sampleBuffer { [_finchRenderer enqueueSampleBuffer:sampleBuffer]; }
+- (void)flush { [_finchRenderer flush]; }
+- (void)flushAndRemoveImage { [_finchRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil]; }
+- (void)requestMediaDataWhenReadyOnQueue:(dispatch_queue_t)queue usingBlock:(void (^)(void))block { [_finchRenderer requestMediaDataWhenReadyOnQueue:queue usingBlock:block]; }
+- (void)stopRequestingMediaData { [_finchRenderer stopRequestingMediaData]; }
 
 @end

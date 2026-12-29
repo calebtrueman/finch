@@ -284,7 +284,8 @@ ramps applied to supported PCM in reader and export paths, mutable video-composi
 values and ramps, media selection, timed metadata, writer input groups, asset variants,
 sample cursors and sample-reference buffers, sample generation, display-layer state,
 render synchronization, caption conversion and rendering, and `AVTimeFormatter`.
-`AVSampleBufferAudioRenderer` plays linear and compressed buffers on its synchronizer's clock. Movies are read,
+`AVSampleBufferAudioRenderer` plays linear and compressed buffers on its synchronizer's clock, and
+`AVSampleBufferVideoRenderer` shows pictures on it (below, "Pictures and films in pieces"). Movies are read,
 edited and rewritten (below, "Movies that are edited").
 
 The AVFoundation API audit now reports 2,440 of 2,681 entries and AVFAudio reports 638
@@ -592,9 +593,32 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
 through WebKit.
 
 What differs or is missing: an asset is held in memory whole and nothing plays before all of it has come; no HTTP live
-streams, WebM or stream parser (so no media source extensions); a seek takes effect at once, where macOS answers later;
+streams or WebM; a seek takes effect at once, where macOS answers later;
 an item loads before it is given to a player; at the end, observers hear of the last time after the rate is 0, not
 before; a player without a sound device doesn't run its taps, and one that has a device restarts them on a seek and
 feeds them 48 kHz. A dropped connection gives macOS's error without the same error beneath it. FairPlay keys, AirPlay,
 picture in picture and coordinated playback are missing. `AVPlayerItemLegibleOutput` and the metadata
 output are untested.
+
+## Pictures and films in pieces
+
+`AVSampleBufferVideoRenderer` is what `AVSampleBufferDisplayLayer` shows its pictures with, whichever of the two is
+given them. It decodes a few pictures ahead with VideoToolbox and shows each at its time, by the clock of the
+synchronizer, or of the layer's `controlTimebase`, or else its own, which runs with the host's. `DisplayImmediately` and
+`DoNotDisplay` hold. It asks for more until it has about a second of pictures. Who doesn't ask can enqueue 600 that
+nobody shows; later ones are dropped up to a key frame there is room for, where macOS keeps them all. `status` and
+`error` are announced for the layer and the renderer, and each only when it changes: WebKit takes any notice of `error`
+for a failure.
+
+The time observers of `AVSampleBufferRenderSynchronizer` are told what macOS's are: a boundary each time playing crosses
+it, not when a jump passes it or playing starts on it; those who ask for intervals also of jumps and changes of rate.
+
+`AVStreamDataParser`, private and used by WebKit, takes an MPEG-4 or QuickTime movie in fragments, cut anywhere, and
+gives its tracks and samples. H.264, AAC, Opus and FLAC are tested; other codecs that Finch plays from files should work,
+and aren't tried. Missing: HEVC and Dolby's sound (no decoders),
+HE-AAC, H.264 with its parameter sets in the stream (`avc3`), transport streams, bare MP3 and AAC, WebVTT, and films
+protected by keys. It says no to them, where macOS says yes. Also missing: showing one renderer's pictures in several
+layers.
+
+`avstreamparser-test` and `avrender-sync-test` compare with macOS. `avvideo-renderer-test` runs on Finch only, against
+answers from the SDK's headers: macOS gives the picture only of a layer in a visible window.
