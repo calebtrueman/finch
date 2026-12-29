@@ -47,9 +47,11 @@ private final class ExportWatch: @unchecked Sendable {
     func start(_ told: AsyncStream<AVAssetExportSession.State>.Continuation) {
         queue.async { [self] in
             guard tell(told) else { return }
-            observation = session.observe(\.status) { [weak self] _, _ in
+            /* (the status it is told of: a short export is over before the queue gets to it) */
+            observation = session.observe(\.status) { [weak self] session, _ in
                 guard let self else { return }
-                queue.async { _ = self.tell(told) }
+                let status = session.status
+                queue.async { _ = self.tell(told, status) }
             }
             _ = tell(told)
         }
@@ -65,8 +67,8 @@ private final class ExportWatch: @unchecked Sendable {
     }
 
     /// False once there is nothing more to tell.
-    private func tell(_ told: AsyncStream<AVAssetExportSession.State>.Continuation) -> Bool {
-        let status = session.status
+    private func tell(_ told: AsyncStream<AVAssetExportSession.State>.Continuation, _ now: AVAssetExportSession.Status? = nil) -> Bool {
+        let status = now ?? session.status
         guard status != last else { return true }
         last = status
         switch status {
